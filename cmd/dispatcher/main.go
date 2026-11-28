@@ -262,6 +262,15 @@ func run(ctx context.Context, args []string) error {
 		return deployed(ctx, mc, nil, nil, os.Stdin)
 	}
 	c := &api.Client{URL: os.Getenv("DISPATCHER_URL"), Token: os.Getenv("DISPATCHER_TOKEN")}
+	if c.Token == "" && (args[0] == "status" || args[0] == "log" || args[0] == "plan") {
+		// What is read, an agent the installation names as a reader reads
+		// too, by its pod's own token (dispatcher.readers).
+		mc, err := client()
+		if err != nil {
+			return err
+		}
+		c = mc
+	}
 	if c.URL == "" || c.Token == "" {
 		return errors.New("set DISPATCHER_URL and DISPATCHER_TOKEN")
 	}
@@ -889,7 +898,13 @@ func serve(ctx context.Context) error {
 			accountAgents = append(accountAgents, a)
 		}
 	}
-	srv := &api.Server{AccountAgents: accountAgents, ModelAccounts: modelAccounts, Store: d, Tokens: tokens, OwnerSHA256: ownerSHA256, Check: check, Log: logger, Messages: messages, Verify: verify, Improve: list, Budget: priorities, Outside: outside, ProxyLimits: proxyLimits,
+	var readers []string
+	for _, a := range strings.Split(os.Getenv("DISPATCHER_READERS"), ",") {
+		if a = strings.TrimSpace(a); a != "" {
+			readers = append(readers, a)
+		}
+	}
+	srv := &api.Server{Readers: readers, AccountAgents: accountAgents, ModelAccounts: modelAccounts, Store: d, Tokens: tokens, OwnerSHA256: ownerSHA256, Check: check, Log: logger, Messages: messages, Verify: verify, Improve: list, Budget: priorities, Outside: outside, ProxyLimits: proxyLimits,
 		Dump: func(ctx context.Context, f *os.File) error {
 			args := []string{"--no-owner", "--no-privileges", "--format=plain"}
 			if dbURL != "" {

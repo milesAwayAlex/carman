@@ -251,7 +251,10 @@ Built so far:
 - The owner's token off the cluster (ADR 0051, proposed): the dispatcher
   knows only its SHA-256; the token is in `.local/dispatcher-owner.token`,
   and `scripts/deploy.sh CONTEXT dispatch ...` runs the client on the
-  owner's machine with it (`dispatch owner-token new|back`).
+  owner's machine with it (`dispatch owner-token new|back`). Agents
+  listed in `dispatcher.readers` read `dispatcher status|plan|log` in
+  their pods too, reading only, with the words of messages that are not
+  theirs withheld.
 
 - A trial's agents reach the model (ADR 0065,
   proposed): with `egress.model.trials.enabled` the meter listens on a port

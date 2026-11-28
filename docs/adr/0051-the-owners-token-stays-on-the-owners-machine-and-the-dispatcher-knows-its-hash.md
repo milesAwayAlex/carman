@@ -106,3 +106,35 @@ restarted.
   `.local/dispatcher.env`.
 - `dispatch` commands no longer depend on the dispatcher's image having a
   client in it.
+
+## Agents named as readers (2026-11-28)
+
+The owner: "why can you not read the nightly dreamer and backup runs? i'd
+rather give you that permission than you have to ask the host session each
+time." What the owner reads of the dispatcher was the owner's token's
+alone, so a session that directs the work from a pod asked a session on
+the owner's machine for every reading.
+
+`dispatcher.readers` names agents that may read it too, each by its pod's
+own token (never the token all agents share): `dispatcher status [TASK]`,
+`dispatcher plan` and `dispatcher log` in their pods, which are `GET
+/v1/events`, `/v1/tasks`, `/v1/tasks/{id}` and `/v1/meter/standing`.
+
+What a named reader sees: every event of the log (how each job ended and
+the last lines of its output, usage readings and what each agent used,
+schedules, sessions, the list of improvements, who wrote to whom and
+when), the tasks, and the account's standing. What it does not: the words
+of a message (`message.sent`, `message.timed`, `message.refused`) unless
+its agent sent it or it is for that agent or a session of its; they are
+replaced by a line that says so. Other events that quote a person's words
+(a brief, a reason a message waits) are shown as they are.
+
+It reads and nothing else: submitting, emitting, the dump, lifting a
+sender's limit and every other door are as they were. An agent that is
+kept from messages on purpose (the surveyor, ADR 0058 and 0061) is not to
+be named here: its own door to the evidence is unchanged, and this one
+would show it more than that door does.
+
+`internal/dispatch/api` (`TestNamedReadersReadTheLog`): the named reader
+reads a job's end and its own messages' words, not another's; changes
+nothing; an agent not named, and the shared token, read none of it.

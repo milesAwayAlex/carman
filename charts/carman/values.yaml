@@ -159,6 +159,15 @@ dispatcher:
   # switches nothing. `reserve` is the share of each weekly window kept for
   # the owner's own sessions, `fiveHourCeiling` where the agents stop in a
   # five-hour window. `dispatcher plan` shows the plan either way.
+  # Agents that may read what the owner reads of the dispatcher (a dated
+  # note in ADR 0051): `dispatcher status [TASK]`, `dispatcher plan` and
+  # `dispatcher log` in their pods, so the log's events (a job's end and
+  # the last lines of its output, usage, schedules), the tasks and the
+  # account's standing. Reading only. The words of a message are shown to
+  # such a reader only where its agent sent it or it is for that agent or
+  # a session of its. Do not name an agent that is kept from messages on
+  # purpose (the surveyor, ADR 0058).
+  readers: []
   plan:
     enabled: false
     reserve: 0.25

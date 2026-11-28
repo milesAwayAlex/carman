@@ -109,6 +109,10 @@ type Server struct {
 	Now func() time.Time
 	// Improve is the list of improvements to the platform (ADR 0058).
 	Improve *improve.Service
+	// Readers are the agents that may read the log, the tasks and the
+	// account's standing as the owner does, less the words of messages
+	// that are not theirs.
+	Readers []string
 	// AccountAgents are the agents that may say which of the model's
 	// accounts the proxy holds, beside the owner and the owner's machine.
 	AccountAgents []string
@@ -141,6 +145,18 @@ type route struct {
 	method, pattern string
 	roles           []Role
 	handle          func(w http.ResponseWriter, r *http.Request, role Role) (any, error)
+}
+
+// readable says a route is also for an agent the installation names as a
+// reader (Server.Readers), known by its pod's own token: what the owner
+// reads of the log, the tasks and the account's standing.
+func (rt route) readable() bool {
+	return rt.method == http.MethodGet && slices.Contains([]string{"/v1/events", "/v1/tasks", "/v1/tasks/{id}", "/v1/meter/standing"}, rt.pattern)
+}
+
+// reader says whether the caller is an agent named as a reader.
+func (s *Server) reader(role Role, c message.Caller) bool {
+	return role == RoleAgent && c.Agent != "" && c.Pod != "" && slices.Contains(s.Readers, c.Agent)
 }
 
 func (s *Server) routes() []route {
@@ -216,8 +232,11 @@ func (s *Server) serve(rt route) http.HandlerFunc {
 		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 		role, caller, err := s.authenticate(r)
 		r = r.WithContext(context.WithValue(r.Context(), callerKey{}, caller))
-		if err == nil && !slices.Contains(rt.roles, role) {
+		if err == nil && !slices.Contains(rt.roles, role) && !(rt.readable() && s.reader(role, caller)) {
 			err = fmt.Errorf("%w: %s %s is for %v", errForbidden, rt.method, rt.pattern, rt.roles)
+			if rt.readable() {
+				err = fmt.Errorf("%w, and for the agents the installation names as readers of the log (dispatcher.readers), by their pod's own token", err)
+			}
 		}
 		var body any
 		if err == nil {
@@ -437,7 +456,7 @@ func intParam(r *http.Request, name string, def, most int64) (int64, error) {
 
 // events is the log: after a sequence number (?after=, ?type=, ?limit=),
 // or its last records (?last=, ?type=).
-func (s *Server) events(_ http.ResponseWriter, r *http.Request, _ Role) (any, error) {
+func (s *Server) events(_ http.ResponseWriter, r *http.Request, role Role) (any, error) {
 	typ := r.URL.Query().Get("type")
 	limit, err := intParam(r, "limit", 100, 1000)
 	if err != nil {
@@ -468,10 +487,64 @@ func (s *Server) events(_ http.ResponseWriter, r *http.Request, _ Role) (any, er
 		}
 	}
 	out := make([]Record, len(recs))
+	c := callerOf(r)
+	mine := map[string]bool{}
 	for i, rec := range recs {
 		out[i] = Record{Seq: rec.Seq, Event: rec.Event}
+		if role != RoleOwner {
+			out[i].Data = s.withoutWords(r, c.Agent, rec.Event, mine)
+		}
 	}
 	return out, nil
+}
+
+// Withheld stands in a message's event for its words, for a reader that is
+// neither its sender's agent nor its addressee's.
+const Withheld = "[withheld: a message between others; its sender, addressee and time are here, its words are theirs]"
+
+// withoutWords is an event's data as a named reader sees it: a message's
+// words (message.sent, message.timed, message.refused) only where the
+// reader's agent sent it or it is for that agent or a session of its.
+func (s *Server) withoutWords(r *http.Request, agent string, e dispatch.Event, mine map[string]bool) json.RawMessage {
+	if !strings.HasPrefix(e.Type, "message.") {
+		return e.Data
+	}
+	var m map[string]json.RawMessage
+	if json.Unmarshal(e.Data, &m) != nil {
+		return e.Data
+	}
+	if _, has := m["body"]; !has {
+		return e.Data
+	}
+	str := func(k string) string {
+		var v string
+		_ = json.Unmarshal(m[k], &v)
+		return v
+	}
+	party := func(addr string) bool {
+		if addr == message.AgentAddress(agent) {
+			return true
+		}
+		id, ok := strings.CutPrefix(addr, "session/")
+		if !ok || s.Messages == nil {
+			return false
+		}
+		if known, seen := mine[id]; seen {
+			return known
+		}
+		x, found, err := s.Messages.Store.GetSession(r.Context(), id)
+		mine[id] = err == nil && found && x.Agent == agent
+		return mine[id]
+	}
+	if str("agent") == agent || party(str("to")) || party(str("from")) {
+		return e.Data
+	}
+	m["body"], _ = json.Marshal(Withheld)
+	out, err := json.Marshal(m)
+	if err != nil {
+		return json.RawMessage(`{}`)
+	}
+	return out
 }
 
 // SubmitRequest is a task as a caller sends it; the timeout is a duration
