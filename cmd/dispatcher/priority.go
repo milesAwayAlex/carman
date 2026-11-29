@@ -70,7 +70,7 @@ func priorityCmd(ctx context.Context, c *api.Client, pos []string, flags map[str
 		if err := need(2, "add NAME 'WHAT' [--hard] [--model M] [--first]"); err != nil {
 			return err
 		}
-		ch := budget.Change{Priority: pos[0], Title: strings.Join(pos[1:], " "), Model: one(flags, "model", ""), Effort: one(flags, "effort", ""), First: first}
+		ch := budget.Change{Priority: pos[0], Title: strings.Join(pos[1:], " "), Model: one(flags, "model", ""), Effort: one(flags, "effort", ""), Kind: one(flags, "kind", ""), First: first}
 		if hard {
 			ch.Hard = &hard
 		}
@@ -115,6 +115,9 @@ func priorityItemLine(it budget.Item) string {
 	}
 	if it.Effort != "" {
 		s += " (effort " + it.Effort + ")"
+	}
+	if it.Kind != "" {
+		s += " (kind " + it.Kind + ")"
 	}
 	if it.By != "" && it.State != budget.Waiting {
 		s += ", by " + it.By

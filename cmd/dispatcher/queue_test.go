@@ -76,7 +76,7 @@ func TestR2TheQueueRunsItself(t *testing.T) {
 		t.Fatal(err)
 	}
 	hard := true
-	for _, ch := range []budget.Change{{Priority: "work", Title: "one\nmore words"}, {Priority: "work", Title: "two", Hard: &hard}, {Priority: "work", Title: "three"}, {Priority: "work", Title: "four"}} {
+	for _, ch := range []budget.Change{{Priority: "work", Title: "one\nmore words", Kind: "review"}, {Priority: "work", Title: "two", Hard: &hard}, {Priority: "work", Title: "three"}, {Priority: "work", Title: "four"}} {
 		if _, err := list.Change(ctx, owner, ch); err != nil {
 			t.Fatal(err)
 		}
@@ -87,14 +87,14 @@ func TestR2TheQueueRunsItself(t *testing.T) {
 		return []dispatch.Record{{Seq: 1, Event: dispatch.Event{Type: TypeUsageObserved, Time: l.now, Data: json.RawMessage(fmt.Sprintf(
 			`{"model":"strong","rate_limit_info":null,"refused":{"limit":"seven_day","resets_at":%d,"message":"limit"}}`, reset.Unix()))}}}, nil
 	}
-	type sent struct{ id, to, model, effort, body string }
+	type sent struct{ id, to, model, effort, kind, body string }
 	var sends []sent
 	statuses := map[string]message.Status{}
 	q := &queueRunner{cfg: queueConfig{Agent: "builder", Running: 2, Model: "plain", Strongest: "strong", StrongestEffort: "xhigh"}, list: list, store: l, now: now,
 		log:  slog.New(slog.NewTextHandler(io.Discard, nil)),
 		hold: queueHold(readings, func(context.Context) (meter.Logged, error) { return meter.Logged{}, nil }, paceConfig{target: 1, soon: 3 * time.Hour}, 0.85, now),
-		send: func(_ context.Context, id, to, body, model, effort string) error {
-			sends = append(sends, sent{id, to, model, effort, body})
+		send: func(_ context.Context, id, to, body, model, effort, kind string) error {
+			sends = append(sends, sent{id, to, model, effort, kind, body})
 			statuses[id] = message.Status{Message: message.Message{ID: id}}
 			return nil
 		},
@@ -166,6 +166,13 @@ func TestR2TheQueueRunsItself(t *testing.T) {
 	pass()
 	// Effort (ADR 0082): a hard item's is
 	// the installation's for hard ones; the others said none.
+	// A kind an item names goes with its message, for the run's record.
+	if sends[0].kind != "review" || sends[1].kind != "" {
+		t.Errorf("kinds: %q, %q", sends[0].kind, sends[1].kind)
+	}
+	if _, err := list.Change(ctx, owner, budget.Change{Priority: "work", Title: "x", Kind: "Not A Word"}); err == nil {
+		t.Error("a kind that is not a short lowercase word was added")
+	}
 	if sends[0].effort != "" || len(sends) != 4 || sends[3].effort != "xhigh" {
 		t.Errorf("efforts: the first %q, the hard one %q", sends[0].effort, sends[len(sends)-1].effort)
 	}

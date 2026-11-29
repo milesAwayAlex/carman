@@ -113,7 +113,7 @@ dispatcher priority [list]                    the priorities, their parts of the
 dispatcher priority set NAME --share N [--default] [--note 'WORDS']
                                               the owner's or his machine's: make or change one; a part is a share of the sum
 dispatcher priority remove NAME               the same: remove one with nothing waiting under it
-dispatcher priority add NAME 'WHAT' [--hard] [--model M] [--effort LEVEL] [--first]
+dispatcher priority add NAME 'WHAT' [--hard] [--model M] [--effort LEVEL] [--kind LABEL] [--first]
                                               the same: something to be done under it; --hard: for the strongest model
 dispatcher priority start|done ID ['NOTE']    an item is begun or finished (an agent may say this of its own work)
 dispatcher priority drop|first ID             the owner's: not to be done; or before the others of its priority
@@ -132,7 +132,7 @@ on the owner's machine (ADR 0049) with DISPATCHER_URL, DISPATCHER_TOKEN (the
 host role's) and DISPATCHER_PLACE:
 dispatcher peers [--since 168h] [--all]   who is worth writing to: running sessions, and of the rest the latest of each
                                           AGENT/NAME or one a message was exchanged with; --all: every session seen
-dispatcher send TO 'TEXT' [--answers ID] [--again-after-limit]
+dispatcher send TO 'TEXT' [--answers ID] [--again-after-limit] [--kind LABEL]
                                           TO: owner, an agent's name, AGENT/SESSION-NAME or session/ID; TEXT - reads stdin;
                                           --again-after-limit: if its run stops at the plan's usage limit, sent again once after the reset
 dispatcher send --at TIME TO 'TEXT'       the same, sent at TIME: a clock time in UTC (15:40), a date and time
@@ -881,8 +881,8 @@ func serve(ctx context.Context) error {
 	} else if on {
 		q := &queueRunner{cfg: qc, list: priorities, store: d, now: time.Now, log: logger,
 			hold: queueHold(readings, modelAccounts, pacing, planCeiling, time.Now),
-			send: func(ctx context.Context, id, to, body, model, effort string) error {
-				res, err := messages.SendQueued(ctx, id, to, body, model, effort)
+			send: func(ctx context.Context, id, to, body, model, effort, kind string) error {
+				res, err := messages.SendQueued(ctx, id, to, body, model, effort, kind)
 				if err == nil && res.State == "refused" {
 					err = errors.New(res.Detail)
 				}

@@ -168,10 +168,36 @@ func (c *command) harnessArgs(model, prompt string) []string {
 	args := append([]string{"-p", prompt, "--model", model, "--output-format", "stream-json", "--verbose"}, c.harnessFlags()...)
 	// The effort the installation's definition gives this agent (ADR
 	// 0082); none, and none is said.
-	if effort := c.getenv("AGENT_EFFORT"); effort != "" {
+	if effort := c.runEffort(); effort != Unknown {
 		args = append(args, "--effort", effort)
 	}
 	return args
+}
+
+// Unknown is what a run's effort or kind reads when nothing said it.
+const Unknown = "unknown"
+
+// runEffort is the effort this run's harness is started with: the one the
+// dispatcher gave this run (TASK_EFFORT), else the agent's own
+// (AGENT_EFFORT), else unknown, which is the harness's own default.
+func (c *command) runEffort() string {
+	for _, k := range []string{"TASK_EFFORT", "AGENT_EFFORT"} {
+		if v := c.getenv(k); v != "" {
+			return v
+		}
+	}
+	return Unknown
+}
+
+var kindRe = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
+
+// runKind is a run's kind as said, or unknown where nothing, or nothing
+// that is a short lowercase word, was said.
+func runKind(said string) string {
+	if kindRe.MatchString(said) {
+		return said
+	}
+	return Unknown
 }
 
 // runHarness starts the harness on a prompt. Tests put a stand-in here.
@@ -569,6 +595,8 @@ func (c *command) routine(args []string) (err error) {
 	spent, carried, report := 0.0, "", ""
 	used := runUsage{Agent: c.getenv("AGENT_NAME"), Pod: c.podName(), Routine: strings.TrimSuffix(filepath.Base(c.flags.Arg(0)), ".md"),
 		Task: c.getenv("TASK_ID"), Started: started, Tokens: map[string]int64{}}
+	// A routine's run is of its routine's kind.
+	used.Effort, used.Kind = c.runEffort(), runKind(used.Routine)
 	defer func() {
 		used.Cost, used.Ended, used.Outcome = spent, time.Now().UTC(), "done"
 		if err != nil {
@@ -667,11 +695,18 @@ type runUsage struct {
 	Agent string `json:"agent,omitempty"`
 	// The pod it ran in, where it ran in one: what the egress proxy's
 	// record of model use is kept by, to set the two side by side (ADR 0050).
-	Pod      string           `json:"pod,omitempty"`
-	Routine  string           `json:"routine"`
-	Task     string           `json:"task,omitempty"`
-	Message  string           `json:"message,omitempty"`
-	Models   []string         `json:"models"`
+	Pod     string   `json:"pod,omitempty"`
+	Routine string   `json:"routine"`
+	Task    string   `json:"task,omitempty"`
+	Message string   `json:"message,omitempty"`
+	Models  []string `json:"models"`
+	// Effort is the effort the harness was started with (the queue's for
+	// this run, else the agent's own), and Kind a short label of what the
+	// run was for (a routine's name; what a queue item or a message said).
+	// Either is "unknown" where nothing said it: never a guess. A record
+	// from before these has neither, and is read as unknown.
+	Effort   string           `json:"effort"`
+	Kind     string           `json:"kind"`
 	Attempts int              `json:"attempts"`
 	Cost     float64          `json:"cost_usd"`
 	Tokens   map[string]int64 `json:"tokens,omitempty"`
@@ -717,6 +752,8 @@ func (c *command) recordRun(file, msg, model, since string, failed bool) {
 	}
 	used := runUsage{Agent: c.getenv("AGENT_NAME"), Pod: c.podName(), Routine: "message", Task: c.getenv("TASK_ID"), Message: msg,
 		Started: started.UTC(), Ended: time.Now().UTC(), Outcome: "done", Tokens: map[string]int64{}}
+	// A run for a message is of the kind the message carried, if it did.
+	used.Effort, used.Kind = c.runEffort(), runKind(c.getenv("TASK_KIND"))
 	out, err := os.ReadFile(file)
 	if err != nil {
 		fmt.Fprintf(c.stderr, "cmem routine: the run's output is not readable: %v\n", err)

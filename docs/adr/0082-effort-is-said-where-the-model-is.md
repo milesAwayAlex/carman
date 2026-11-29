@@ -40,6 +40,17 @@ asked for it); an effort per session of a standing agent, remembered like
 its model (`agent-open --effort`): left until somebody needs two
 sessions of one agent at different efforts.
 
+**Each run records it** (added 2026-11-29). A run's record (`run.usage`)
+has the effort its harness was started with, `effort`, beside its models
+and cost, and a `kind`: a short lowercase label of what the run was for,
+which is its routine's name for a routine's run, and for a run a message
+started what the message carried (`dispatcher send ... --kind LABEL`,
+`dispatcher priority add ... --kind LABEL`). Where nothing said one it is
+`unknown`, and so is a record from before: a label is never guessed from
+the agent or the words. A standing session is not a run and has no record.
+`dispatcher status` shows the week's runs by model, effort and kind; the
+records are read with `GET /v1/events?type=run.usage`.
+
 ## Consequences
 
 - An effort is a property of an agent, with the queue able to say

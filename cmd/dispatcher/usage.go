@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -467,6 +468,9 @@ func standing(ctx context.Context, c *api.Client) error {
 		}
 		fmt.Printf("  runs, %s: $%.2f: %s\n", p.name, total, strings.Join(parts, ", "))
 	}
+	for _, l := range runsByLabel(now, runs) {
+		fmt.Println(l)
+	}
 	var seen []api.Record
 	if err := c.Do(ctx, http.MethodGet, "/v1/events", url.Values{"type": {meter.TypeModelUsage}, "last": {"2000"}}, nil, &seen); err != nil {
 		return err
@@ -808,6 +812,65 @@ func differs(run, seen tokens, basis string, finished bool) (kind string, known 
 		return "counted the old way, from the last result alone: the harness went on after an earlier result, and this is the last part only", true
 	}
 	return "counted the old way, from the result's own usage, which leaves out a subagent's calls and the harness's small ones: the proxy saw " + more, true
+}
+
+// runLabels are a run's labels as its record (run.usage) has them: the
+// model it ended on, the effort it was started with and its kind. One the
+// record does not say reads "unknown": a record from before runs said
+// them, or a run nothing told. It is never guessed.
+type runLabels struct {
+	Model, Effort, Kind string
+}
+
+func labelsOf(data json.RawMessage) (runLabels, float64) {
+	var u struct {
+		Models []string `json:"models"`
+		Effort string   `json:"effort"`
+		Kind   string   `json:"kind"`
+		Cost   float64  `json:"cost_usd"`
+	}
+	_ = json.Unmarshal(data, &u)
+	l := runLabels{Model: "unknown", Effort: or(u.Effort, "unknown"), Kind: or(u.Kind, "unknown")}
+	if len(u.Models) > 0 && u.Models[len(u.Models)-1] != "" {
+		l.Model = u.Models[len(u.Models)-1]
+	}
+	return l, u.Cost
+}
+
+// runsByLabel is the last seven days' runs by model, effort and kind, the
+// dearest first: what a view groups spend by. The same labels are on each
+// run.usage record of GET /v1/events?type=run.usage.
+func runsByLabel(now time.Time, runs []api.Record) []string {
+	type sum struct {
+		cost float64
+		n    int
+	}
+	by := map[runLabels]*sum{}
+	for _, r := range runs {
+		if now.Sub(r.Time) > 7*24*time.Hour {
+			continue
+		}
+		l, cost := labelsOf(r.Data)
+		if by[l] == nil {
+			by[l] = &sum{}
+		}
+		by[l].cost += cost
+		by[l].n++
+	}
+	if len(by) == 0 {
+		return nil
+	}
+	keys := slices.SortedFunc(maps.Keys(by), func(a, b runLabels) int {
+		if c := cmp.Compare(by[b].cost, by[a].cost); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.Model+" "+a.Effort+" "+a.Kind, b.Model+" "+b.Effort+" "+b.Kind)
+	})
+	out := []string{"  runs by model, effort and kind, last seven days:"}
+	for _, k := range keys {
+		out = append(out, fmt.Sprintf("    %s, effort %s, %s: $%.2f (%d runs)", k.Model, k.Effort, k.Kind, by[k].cost, by[k].n))
+	}
+	return out
 }
 
 // modelStanding is what the egress proxy saw of the model (ADR 0050), by

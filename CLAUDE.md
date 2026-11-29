@@ -74,7 +74,9 @@ Built so far:
   held (ADR 0061, proposed). An agent's `effort:` (low to max; `agent.effort`
   for all) is the effort its harness is started with, in every start the
   platform makes; the queue's hard items take `queue.strongestEffort`, and
-  an item may name its own (ADR 0082,
+  an item may name its own; each run's record (`run.usage`) says its
+  effort and a kind (its routine, or the label a message or a queue item
+  carried with `--kind`), `unknown` where nothing said it (ADR 0082,
   proposed).
 
 - Several accounts for the model (ADR 0055, proposed): the installation's

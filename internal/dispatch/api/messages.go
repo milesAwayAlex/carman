@@ -56,6 +56,8 @@ type SendRequest struct {
 	// At: send it at this time, not now (a clock time in UTC, a date and
 	// time, or how long from now; message.ParseAt).
 	At string `json:"at,omitempty"`
+	// Kind: a short label of what the run it starts is for.
+	Kind string `json:"kind,omitempty"`
 }
 
 func (s *Server) send(_ http.ResponseWriter, r *http.Request, _ Role) (any, error) {
@@ -74,10 +76,10 @@ func (s *Server) send(_ http.ResponseWriter, r *http.Request, _ Role) (any, erro
 		if req.Answers != "" {
 			return nil, fmt.Errorf("%w: an answer is sent now; a message at a time is sent to an address", errBadRequest)
 		}
-		res, err := m.SendAt(r.Context(), c, req.Session, req.To, req.Body, req.At, message.SendOptions{AgainAfterLimit: req.AgainAfterLimit})
+		res, err := m.SendAt(r.Context(), c, req.Session, req.To, req.Body, req.At, message.SendOptions{AgainAfterLimit: req.AgainAfterLimit, Kind: req.Kind})
 		return res, messageErr(err)
 	}
-	res, err := m.SendWith(r.Context(), c, req.Session, req.To, req.Body, req.Answers, message.SendOptions{AgainAfterLimit: req.AgainAfterLimit})
+	res, err := m.SendWith(r.Context(), c, req.Session, req.To, req.Body, req.Answers, message.SendOptions{AgainAfterLimit: req.AgainAfterLimit, Kind: req.Kind})
 	return res, messageErr(err)
 }
 

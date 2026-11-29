@@ -90,6 +90,9 @@ type Message struct {
 	Model string `json:"model,omitempty"`
 	// Effort is the effort that run is started with, said the same way.
 	Effort string `json:"effort,omitempty"`
+	// Kind is a short label of what the run it starts is for, as its
+	// sender said; it goes on that run's record (run.usage).
+	Kind string `json:"kind,omitempty"`
 	// Resends is the message this one sends again, after a limit.
 	Resends string `json:"resends,omitempty"`
 }
@@ -444,6 +447,8 @@ type SendOptions struct {
 	// Model: the model its run is to use (SendQueued only); Effort, its effort.
 	Model  string
 	Effort string
+	// Kind: a short lowercase label of what the run it starts is for.
+	Kind string
 }
 
 // SendQueued sends an item of the owner's queue to an agent, as the owner,
@@ -451,8 +456,8 @@ type SendOptions struct {
 // starts uses the model given, and its answer goes to the owner like any
 // answer to him. The id is the message's, made by the caller, which has
 // recorded it before sending.
-func (s *Service) SendQueued(ctx context.Context, id, to, body, model, effort string) (Result, error) {
-	return s.send(ctx, Caller{Owner: true}, "", to, body, "", true, SendOptions{Model: model, Effort: effort, id: id})
+func (s *Service) SendQueued(ctx context.Context, id, to, body, model, effort, kind string) (Result, error) {
+	return s.send(ctx, Caller{Owner: true}, "", to, body, "", true, SendOptions{Model: model, Effort: effort, Kind: kind, id: id})
 }
 
 // SendWith is Send with options.
@@ -468,6 +473,9 @@ func (s *Service) SendVouched(ctx context.Context, c Caller, session, to, body s
 	return s.send(ctx, c, session, to, body, "", true, SendOptions{})
 }
 
+// KindRe is what a kind is: a short lowercase word.
+var KindRe = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
+
 // NewID is an id for something in the log: when, and six random bytes.
 func NewID() string { return newID() }
 
@@ -478,7 +486,10 @@ func (s *Service) send(ctx context.Context, c Caller, session, given, body, answ
 	if len(body) > 64<<10 {
 		return Result{}, fmt.Errorf("%w: a message is at most 64 KiB; put more in a file or a repository and send where it is", ErrInvalid)
 	}
-	m := Message{ID: newID(), Given: given, Body: body, Answers: answers, Sent: s.now().UTC(), AgainAfterLimit: o.AgainAfterLimit, Model: o.Model, Effort: o.Effort}
+	m := Message{ID: newID(), Given: given, Body: body, Answers: answers, Sent: s.now().UTC(), AgainAfterLimit: o.AgainAfterLimit, Model: o.Model, Effort: o.Effort, Kind: o.Kind}
+	if m.Kind != "" && !KindRe.MatchString(m.Kind) {
+		return Result{}, fmt.Errorf("%w: a kind is a short lowercase word (letters, digits and dashes, at most 32)", ErrInvalid)
+	}
 	if o.id != "" {
 		m.ID = o.id
 	}
@@ -695,6 +706,9 @@ func (s *Service) start(ctx context.Context, m Message, agent, session string, l
 	}
 	if m.Effort != "" {
 		env["TASK_EFFORT"] = m.Effort
+	}
+	if m.Kind != "" {
+		env["TASK_KIND"] = m.Kind
 	}
 	if session != "" {
 		env["TASK_SESSION"] = session

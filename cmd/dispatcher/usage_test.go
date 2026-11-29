@@ -374,3 +374,31 @@ func TestR7ReadingsOfAnotherAccount(t *testing.T) {
 		t.Errorf("with every reading from before the change: %v", lines)
 	}
 }
+
+// TestR7RunsSayEffortAndKind: status groups the week's runs by the model
+// each ended on, the effort it was started with and its kind; a record
+// that does not say one (a run from before they were recorded) reads
+// unknown, and is not guessed from its routine or its agent.
+func TestR7RunsSayEffortAndKind(t *testing.T) {
+	now := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
+	rec := func(ago time.Duration, data string) api.Record {
+		return api.Record{Event: dispatch.Event{Type: TypeRunUsage, Time: now.Add(-ago), Data: json.RawMessage(data)}}
+	}
+	got := strings.Join(runsByLabel(now, []api.Record{
+		rec(time.Hour, `{"agent":"a","routine":"consolidate","models":["cheap","strong"],"effort":"high","kind":"consolidate","cost_usd":2}`),
+		rec(2*time.Hour, `{"agent":"a","routine":"consolidate","models":["strong"],"effort":"high","kind":"consolidate","cost_usd":1}`),
+		rec(3*time.Hour, `{"agent":"b","routine":"message","models":["cheap"],"effort":"unknown","kind":"review","cost_usd":0.5}`),
+		rec(4*time.Hour, `{"agent":"b","routine":"message","models":["cheap"],"cost_usd":0.25}`),
+		rec(9*24*time.Hour, `{"agent":"b","routine":"message","models":["cheap"],"effort":"low","kind":"old","cost_usd":9}`),
+	}), "\n")
+	want := `  runs by model, effort and kind, last seven days:
+    strong, effort high, consolidate: $3.00 (2 runs)
+    cheap, effort unknown, review: $0.50 (1 runs)
+    cheap, effort unknown, unknown: $0.25 (1 runs)`
+	if got != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+	if runsByLabel(now, nil) != nil {
+		t.Error("no runs, and lines")
+	}
+}

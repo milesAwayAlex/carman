@@ -98,7 +98,7 @@ func messages(ctx context.Context, c *api.Client, cmd string, pos []string, flag
 			return err
 		}
 		again := has(flags, "again-after-limit")
-		req := api.SendRequest{To: pos[0], Body: body, Answers: one(flags, "answers", ""), Session: me, AgainAfterLimit: again, At: one(flags, "at", "")}
+		req := api.SendRequest{To: pos[0], Body: body, Answers: one(flags, "answers", ""), Session: me, AgainAfterLimit: again, At: one(flags, "at", ""), Kind: one(flags, "kind", "")}
 		if cmd == "reply" {
 			req.To, req.Answers = "", pos[0]
 		}

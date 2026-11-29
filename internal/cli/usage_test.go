@@ -252,3 +252,29 @@ func TestR2ARoutinesHarnessIsStartedWithTheAgentsEffort(t *testing.T) {
 		t.Errorf("with none: %s", got)
 	}
 }
+
+// TestR7ARunRecordsItsEffortAndKind: a run's record says the effort its
+// harness was started with (the dispatcher's for this run, else the
+// agent's, else unknown) and its kind (a message's run: what the message
+// carried, else unknown; never a guess).
+func TestR7ARunRecordsItsEffortAndKind(t *testing.T) {
+	for _, c := range []struct {
+		env          map[string]string
+		effort, kind string
+	}{
+		{map[string]string{"TASK_EFFORT": "max", "AGENT_EFFORT": "low", "TASK_KIND": "review"}, "max", "review"},
+		{map[string]string{"AGENT_EFFORT": "low"}, "low", "unknown"},
+		{map[string]string{"TASK_KIND": "Not A Word"}, "unknown", "unknown"},
+		{nil, "unknown", "unknown"},
+	} {
+		cmd := &command{getenv: func(k string) string { return c.env[k] }}
+		if e, k := cmd.runEffort(), runKind(c.env["TASK_KIND"]); e != c.effort || k != c.kind {
+			t.Errorf("%v: effort %q, kind %q", c.env, e, k)
+		}
+	}
+	// On the record: both are written, also when unknown.
+	b, _ := json.Marshal(runUsage{Routine: "message", Effort: Unknown, Kind: Unknown})
+	if !strings.Contains(string(b), `"effort":"unknown","kind":"unknown"`) {
+		t.Errorf("the record: %s", b)
+	}
+}
