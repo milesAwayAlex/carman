@@ -38,8 +38,8 @@ func topInstallation(t *testing.T, broken string) (config, func(context.Context,
 	}
 	events := map[string][]api.Record{
 		"run.usage": {
-			usageEvent("run.usage", 2*time.Hour, `{"agent":"builder","cost_usd":1.25}`),
-			usageEvent("run.usage", 30*time.Hour, `{"agent":"builder","cost_usd":10}`),
+			usageEvent("run.usage", 2*time.Hour, `{"agent":"builder","cost_usd":1.25,"models":["claude-small-1","claude-big-1"],"effort":"high","kind":"queue"}`),
+			usageEvent("run.usage", 30*time.Hour, `{"agent":"builder","cost_usd":10,"models":["claude-big-1"],"effort":"high","kind":"queue"}`),
 			usageEvent("run.usage", 50*time.Hour, `{"agent":"dreamer","cost_usd":3.5}`),
 			usageEvent("run.usage", 9*24*time.Hour, `{"agent":"dreamer","cost_usd":99}`),
 		},
@@ -63,7 +63,7 @@ func topInstallation(t *testing.T, broken string) (config, func(context.Context,
 			say(peers)
 		case "tasks":
 			if r.URL.Query().Get("state") == "running" {
-				say([]api.Task{{ID: "message/m1", Class: "agent-builder", State: "running", Attempt: 2}})
+				say([]api.Task{{ID: "message/m1", Class: "agent-builder", State: "running", Attempt: 2, Payload: json.RawMessage(`{"env":{"TASK_KIND":"queue","TASK_EFFORT":"high","TASK_MODEL":"big"}}`)}})
 			} else if r.URL.Query().Get("state") == "waiting" {
 				say([]api.Task{{ID: "nightly", Class: "agent-dreamer", State: "waiting", Reason: "after", Detail: "the backup"}})
 			} else {
@@ -136,7 +136,7 @@ func TestR2TopOneFrame(t *testing.T) {
 		"! desk/report                    idle, finished 11:40, not seen               heard from 20m ago",
 		"  desk/vpn                       idle, seen                                   heard from 3h ago",
 		"  session/dddd4444               not running, a job's conversation            heard from 10h ago",
-		"== 2 running ==\ntasks of the dispatcher: 2\n  running  agent-builder            message/m1, attempt 2\n  waiting  agent-dreamer            nightly: after the backup\n",
+		"== 2 running ==\ntasks of the dispatcher: 2\n  running  agent-builder            message/m1 (kind queue, effort high, big), attempt 2\n  waiting  agent-dreamer            nightly (kind unknown, effort unknown): after the backup\n",
 		"calling the model in the last 5m, at the proxy: 2 ",
 		"  builder                            message   high     big-1                  30m      5    2000",
 		"  trial/t1/worker                    unknown   unknown  small-1                 1m      7     12k",
@@ -147,6 +147,7 @@ func TestR2TopOneFrame(t *testing.T) {
 		"dreamer                                    -     0     $3.50     1         -        -",
 		"desk                                       -     0         -     0         0      20k",
 		"all                                    $1.25          $14.75",
+		"runs by model, effort and kind, last seven days:\n  claude-big-1, effort high, queue: $11.25 (2 runs)\n  unknown, effort unknown, unknown: $3.50 (1 runs)\n",
 		"== 6 cluster ==\nNAMESPACE  POD                                  PHASE    CPU                  MEMORY\nagents     agent-desk-0                         Running  500m of 2 (25%)      2.0Gi of 4.1Gi (49%)\nbox        trial-db-0                           Pending  ? of no limit        ? of no limit\nagents: succeeded, not listed: 1\n",
 	} {
 		if !strings.Contains(frame, want) {

@@ -47,7 +47,8 @@ type topData struct {
 	AccountsErr error
 
 	Spend    []spendRow
-	Reach    time.Time // how far back the proxy's records that were read go
+	ByLabel  []labelRow // the runs of seven days by model, effort and kind
+	Reach    time.Time  // how far back the proxy's records that were read go
 	SpendErr error
 
 	Pods       []podRow
@@ -114,6 +115,15 @@ type spendRow struct {
 	anything, hasCalls bool
 }
 
+// labelRow is the runs that ended on a model, started with an effort, of
+// a kind, as their records (run.usage) say; what a record does not say is
+// "unknown", never guessed.
+type labelRow struct {
+	Model, Effort, Kind string
+	Cost                float64
+	Runs                int
+}
+
 type podRow struct {
 	Namespace, Name, Phase string
 	CPU, CPULimit          float64 // cores; a limit of 0 is none
@@ -171,6 +181,7 @@ func gather(ctx context.Context, c config, now time.Time, run func(ctx context.C
 			return
 		}
 		d.Spend, d.Reach = spend(runs, seen, now)
+		d.ByLabel = byLabel(runs, now)
 		d.Calls = calls(seen, now)
 	})
 	part(func() {
@@ -234,6 +245,7 @@ type usageData struct {
 	Agent    string           `json:"agent"`
 	Pod      string           `json:"pod"`
 	Model    string           `json:"model"`
+	Models   []string         `json:"models"`
 	Kind     string           `json:"kind"`
 	Effort   string           `json:"effort"`
 	Requests int64            `json:"requests"`
@@ -301,6 +313,54 @@ func spend(runs, seen []api.Record, now time.Time) (rows []spendRow, reach time.
 		return a.Agent < b.Agent
 	})
 	return rows, reach
+}
+
+// byLabel groups the last seven days' runs by the model each ended on, its
+// effort and its kind, the dearest first: as `dispatcher status` does.
+func byLabel(runs []api.Record, now time.Time) []labelRow {
+	by := map[[3]string]*labelRow{}
+	for _, r := range runs {
+		var u usageData
+		if json.Unmarshal(r.Data, &u) != nil || now.Sub(r.Time) > 7*24*time.Hour {
+			continue
+		}
+		model := "unknown"
+		if n := len(u.Models); n > 0 && u.Models[n-1] != "" {
+			model = u.Models[n-1]
+		}
+		key := [3]string{model, or(u.Effort, "unknown"), or(u.Kind, "unknown")}
+		if by[key] == nil {
+			by[key] = &labelRow{Model: key[0], Effort: key[1], Kind: key[2]}
+		}
+		by[key].Cost, by[key].Runs = by[key].Cost+u.Cost, by[key].Runs+1
+	}
+	var rows []labelRow
+	for _, x := range by {
+		rows = append(rows, *x)
+	}
+	sort.Slice(rows, func(i, j int) bool {
+		a, b := rows[i], rows[j]
+		if a.Cost != b.Cost {
+			return a.Cost > b.Cost
+		}
+		return a.Model+" "+a.Effort+" "+a.Kind < b.Model+" "+b.Effort+" "+b.Kind
+	})
+	return rows
+}
+
+// taskLabels are a task's kind, effort and model as the dispatcher gave
+// them to its run (TASK_KIND, TASK_EFFORT, TASK_MODEL in its payload);
+// "unknown" for what the task was not given.
+func taskLabels(t api.Task) string {
+	var p struct {
+		Env map[string]string `json:"env"`
+	}
+	_ = json.Unmarshal(t.Payload, &p)
+	l := "kind " + or(p.Env["TASK_KIND"], "unknown") + ", effort " + or(p.Env["TASK_EFFORT"], "unknown")
+	if m := p.Env["TASK_MODEL"]; m != "" {
+		l += ", " + m
+	}
+	return l
 }
 
 // calls are the pods that called the model within callsWithin, the one
@@ -524,7 +584,7 @@ func (d topData) runningLines() []string {
 	} else {
 		lines = append(lines, fmt.Sprintf("tasks of the dispatcher: %d", len(d.Tasks)))
 		for _, t := range d.Tasks {
-			l := fmt.Sprintf("  %-8s %-24s %s", t.State, t.Class, t.ID)
+			l := fmt.Sprintf("  %-8s %-24s %s (%s)", t.State, t.Class, t.ID, taskLabels(t))
 			if t.Attempt > 1 {
 				l += fmt.Sprintf(", attempt %d", t.Attempt)
 			}
@@ -540,7 +600,7 @@ func (d topData) runningLines() []string {
 	if len(d.Calls) == 0 {
 		return append(lines, fmt.Sprintf("calling the model in the last %s, at the proxy: nobody", span(callsWithin)))
 	}
-	lines = append(lines, fmt.Sprintf("calling the model in the last %s, at the proxy: %d (a run's cost is known when it ends)", span(callsWithin), len(d.Calls)),
+	lines = append(lines, fmt.Sprintf("calling the model in the last %s, at the proxy: %d (their kind and effort are not known there)", span(callsWithin), len(d.Calls)),
 		fmt.Sprintf("  %-34s %-9s %-8s %-18s %7s %6s %7s", "AGENT", "KIND", "EFFORT", "MODEL", "FOR", "CALLS", "OUT"))
 	for _, x := range d.Calls {
 		lines = append(lines, fmt.Sprintf("  %-34s %-9s %-8s %-18s %7s %6d %7s", cut(x.Agent, 34), or(x.Kind, "unknown"), or(x.Effort, "unknown"),
@@ -697,7 +757,14 @@ func (d topData) spendLines() []string {
 		lines = append(lines, fmt.Sprintf("%-34s %9s %5d %9s %5d  %8s %8s", cut(x.Agent, 34), dollars(x.Today, x.RunsToday), x.RunsToday,
 			dollars(x.Week, x.RunsWk), x.RunsWk, out(x.OutToday), out(x.OutWeek)))
 	}
-	return append(lines, fmt.Sprintf("%-34s %9s %5s %9s", "all", fmt.Sprintf("$%.2f", today), "", fmt.Sprintf("$%.2f", week)))
+	lines = append(lines, fmt.Sprintf("%-34s %9s %5s %9s", "all", fmt.Sprintf("$%.2f", today), "", fmt.Sprintf("$%.2f", week)))
+	if len(d.ByLabel) > 0 {
+		lines = append(lines, "", "runs by model, effort and kind, last seven days:")
+		for _, x := range d.ByLabel {
+			lines = append(lines, fmt.Sprintf("  %s, effort %s, %s: $%.2f (%d runs)", x.Model, x.Effort, x.Kind, x.Cost, x.Runs))
+		}
+	}
+	return lines
 }
 
 func cores(v float64) string {

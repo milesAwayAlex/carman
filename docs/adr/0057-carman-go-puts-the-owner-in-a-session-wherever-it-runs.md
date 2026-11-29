@@ -273,13 +273,16 @@ prints every pane once, as text.
   escape sequences draw. The module gains no dependency, and so the Nix
   packages' vendor hash does not change.
 - Who is at the model is read from the meter's records of the last five
-  minutes, by agent and model; a run's kind and effort are shown when a
-  record says them and as unknown when not. A run's cost is known when
-  it ends, so a running one shows its calls and output tokens.
+  minutes, by agent and model. The meter does not know a run's kind or
+  effort, so those are shown for the dispatcher's tasks, from what each
+  was given (`TASK_KIND`, `TASK_EFFORT`), and as unknown for a caller
+  that is no task (a session, a trial's agent). A run's cost is known
+  when it ends, so a running one shows its calls and output tokens.
 - The spend is what runs that ended reported, in dollars, today and in
   seven days; beside it the output tokens at the proxy, from its latest
   thousand records, which the pane says when they reach back less than
-  seven days.
+  seven days. Under it, the runs of seven days by the model each ended
+  on, its effort and its kind, as `dispatcher status` groups them.
 
 ## Tried
 
