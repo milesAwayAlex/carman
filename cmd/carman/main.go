@@ -9,6 +9,7 @@
 //	carman go --new NAME      open a new session of that name in a standing agent's pod
 //	                          (--in AGENT, --dir DIR, --model MODEL) and go to it
 //
+//	carman top                a live screen of all of it, read again every few seconds
 //	carman status [TASK-ID]   the model's usage, what runs and ran, usage by agent
 //	carman plan [--json]      which account to hold and why, and each one's standing
 //	carman queue              the owner's priorities and what waits, runs and is done under each
@@ -40,6 +41,7 @@ carman go --list [--names]                            print the sessions and exi
 carman go --print [NAME]                              pick or resolve, and print what it is gone to by
 carman go --new NAME [--in AGENT] [--dir DIR] [--model MODEL] [--keep]
                                                       open a new session in a standing agent's pod and go to it
+carman top [--once] [--every SECONDS]                 a live screen: sessions, what runs, the queue, accounts, spend, the cluster
 carman status [TASK-ID]                               the model's usage, what runs and ran lately, usage by agent
 carman plan [--json]                                  which account to hold and why; each account's standing
 carman queue                                          the priorities, and what waits, runs and is done under each
@@ -61,6 +63,12 @@ seconds after it is opened.
 Ending a session for good: /exit in it, then exit in the shell it leaves.
 That closes its window, and the pod no longer opens it again; its
 conversation is kept. Closing your own window only leaves it, running.
+
+carman top changes nothing. Its keys: q quits, tab or 1 to 6 change the pane,
+j and k move, enter on a session goes to it and comes back on leaving.
+--once prints every pane once. It reads as the owner (CARMAN_OWNER_TOKEN_FILE);
+the cluster's pods are read with kubectl, and CARMAN_SANDBOX names the
+sandbox's namespace to show beside the installation's.
 
 The list says which sessions need you, and how many: one with unread
 messages for you, and one that finished a turn since you last went to it
@@ -87,6 +95,8 @@ func main() {
 	switch {
 	case word == "go":
 		os.Exit(goCmd(rest))
+	case word == "top":
+		os.Exit(topCmd(rest))
 	case word == "inbox" || word == "read":
 		os.Exit(inboxCmd(word, rest, os.Stdout))
 	case views[word].Ask != nil:

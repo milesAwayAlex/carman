@@ -210,6 +210,13 @@ seen`). A session's record keeps when it went idle; going to a session
 records the visit (`session.visited`, the owner's to record) as it marks
 its messages read.
 
+`carman top` is a live screen of the installation, read again every few
+seconds and changing nothing: the sessions, the dispatcher's tasks and
+who is calling the model, the queue, the accounts and their windows, the
+spend by agent, and the pods against their limits; enter on a session
+goes to it. It reads the dispatcher's API as the owner, the client's
+`plan --json`, and kubectl; `--once` prints it as text.
+
 The same program gives the owner what he otherwise reads from a checkout:
 `carman status`, `carman plan` and `carman queue` run the dispatcher's
 client (`status`, `plan`, `priority list`) and print its words, and

@@ -254,6 +254,33 @@ and so showed nothing.
   of them. It was read from the owner's oldest 200 unread messages, so a
   session that wrote today counted for nothing behind 200 old ones.
 
+**A live screen** (added 2026-11-29). `carman top` shows the installation
+on one screen, read again every five seconds (`--every`), and changes
+nothing: the sessions with those that need the owner marked; the
+dispatcher's tasks and who is calling the model at the proxy; the queue;
+the accounts held and each one's windows; the spend by agent; the pods
+of the installation's namespace and of the sandbox (`CARMAN_SANDBOX`)
+against their limits. One pane at a time under a line of what matters;
+tab or 1 to 6 change the pane, enter on a session goes to it as `carman
+go --keep` does and comes back on leaving, q leaves. `carman top --once`
+prints every pane once, as text.
+
+- It reads what the views read, as the owner: the dispatcher's API, the
+  client's `plan --json` for the accounts' windows (the plan's arithmetic
+  is the client's), and kubectl for the cluster. Nothing was added to the
+  API. A part that cannot be had is said in its own pane.
+- No library draws it: stty puts the terminal in raw mode and a few
+  escape sequences draw. The module gains no dependency, and so the Nix
+  packages' vendor hash does not change.
+- Who is at the model is read from the meter's records of the last five
+  minutes, by agent and model; a run's kind and effort are shown when a
+  record says them and as unknown when not. A run's cost is known when
+  it ends, so a running one shows its calls and output tokens.
+- The spend is what runs that ended reported, in dollars, today and in
+  seven days; beside it the output tokens at the proxy, from its latest
+  thousand records, which the pane says when they reach back less than
+  seven days.
+
 ## Tried
 
 In a standing agent's pod, with two trial sessions and a tmux server of

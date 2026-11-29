@@ -157,6 +157,15 @@ func sessions(peers []message.Peer) []session {
 
 // line is how a session is shown: what it is gone to by, then what it is doing.
 func (s session) line(now time.Time) string {
+	where := s.Pod
+	if !s.Seen.IsZero() {
+		where += ", " + ago(now.Sub(s.Seen))
+	}
+	return fmt.Sprintf("%-32s %-40s %s  %s", s.By(), s.what(now), short(s.ID), where)
+}
+
+// what is what a session is doing and whether it needs the owner.
+func (s session) what(now time.Time) string {
 	what := s.State
 	// An idle session at a terminal: whether he has seen what it finished.
 	if s.judged() {
@@ -175,11 +184,7 @@ func (s session) line(now time.Time) string {
 	case s.Running && s.Mode != "interactive":
 		what += ", headless"
 	}
-	where := s.Pod
-	if !s.Seen.IsZero() {
-		where += ", " + ago(now.Sub(s.Seen))
-	}
-	return fmt.Sprintf("%-32s %-40s %s  %s", s.By(), what, short(s.ID), where)
+	return what
 }
 
 // clock is a time as the owner's clock shows it: the hour and minute, with

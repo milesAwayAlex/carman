@@ -894,6 +894,16 @@ pod is refused: `carman go NAME` goes to that one. To end a session for
 good, `/exit` in it and then `exit` in the shell it leaves: its window
 closes and the pod no longer opens it again (its conversation is kept).
 
+`carman top` is a live screen of the installation: the sessions (those
+that need you marked), what runs, the queue, the accounts and their
+windows, the spend by agent, and the pods with their CPU and memory
+against their limits. It changes nothing. `q` quits, tab or `1` to `6`
+change the pane, `j` and `k` move, and enter on a session goes to it and
+comes back when you leave it. `carman top --once` prints every pane once.
+It reads as the owner (`CARMAN_OWNER_TOKEN_FILE`); set `CARMAN_SANDBOX` to
+the sandbox's namespace to see its pods beside the installation's, and
+without a metrics API in the cluster the pane says so.
+
 The same program has the views you would otherwise read from the checkout,
 and your inbox:
 
