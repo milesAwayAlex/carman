@@ -245,6 +245,8 @@ Built so far:
   [--dir DIR] [--model MODEL]` opens a session in a standing agent's pod
   (`agent-open` there, so the pod remembers it) and goes to it; a name
   taken there is refused.
+  `carman top` is a live screen of it all (sessions, what runs, the
+  queue, accounts, spend, the cluster's pods), read-only, `--once` as text.
   `carman status|plan|queue` print the dispatcher's client's `status`,
   `plan` and `priority list` (`carman queue add|drop|first|again` its
   `priority add|drop|first|again`), and `carman inbox [--read]` and `carman read

@@ -28,6 +28,9 @@ type config struct {
 	// OwnerTokenFile holds the owner's token for the dispatcher, for what
 	// only the owner may ask; Dispatcher is the dispatcher's client.
 	OwnerTokenFile, Dispatcher string
+	// Sandbox is the namespace agents run what a task needs in, for the
+	// screen's cluster pane; none unless said.
+	Sandbox string
 	// Term and Host say what attaches, for the pod: the terminal's kind,
 	// and a name for this place, so that a client a dropped connection
 	// left behind is ended by the next attach from here.
@@ -54,6 +57,7 @@ func configFrom(getenv func(string) string) config {
 		Token:          or(getenv("CARMAN_DISPATCHER_TOKEN"), getenv("DISPATCHER_TOKEN")),
 		OwnerTokenFile: getenv("CARMAN_OWNER_TOKEN_FILE"),
 		Dispatcher:     or(getenv("CARMAN_DISPATCHER"), dispatcherBin),
+		Sandbox:        getenv("CARMAN_SANDBOX"),
 		Term:           getenv("TERM"),
 		Host:           host,
 	}
@@ -252,6 +256,7 @@ func goCmd(args []string) int {
 func stay(ctx context.Context, c config, s session, keep bool) int {
 	left := make(chan os.Signal, 2)
 	signal.Notify(left, syscall.SIGHUP, syscall.SIGTERM, syscall.SIGINT)
+	defer signal.Stop(left)
 	by := s.By()
 	// Going to a session is looking at it: what it sent the owner is read,
 	// and what it has finished is seen; so is what it finished while he
