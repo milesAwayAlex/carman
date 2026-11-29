@@ -161,6 +161,15 @@ func (s *Server) inbox(_ http.ResponseWriter, r *http.Request, _ Role) (any, err
 	return items, messageErr(err)
 }
 
+// visited records that the owner went to a session.
+func (s *Server) visited(_ http.ResponseWriter, r *http.Request, _ Role) (any, error) {
+	m, c, err := s.messaging(r)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]string{"visited": r.PathValue("id")}, messageErr(m.Visit(r.Context(), c, r.PathValue("id")))
+}
+
 type ReadRequest struct {
 	Session string   `json:"session,omitempty"`
 	IDs     []string `json:"ids"`

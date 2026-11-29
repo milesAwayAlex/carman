@@ -62,6 +62,9 @@ Ending a session for good: /exit in it, then exit in the shell it leaves.
 That closes its window, and the pod no longer opens it again; its
 conversation is kept. Closing your own window only leaves it, running.
 
+The list says which sessions need you, and how many: one with unread
+messages for you, and one that finished a turn since you last went to it
+(idle, finished 07:25, not seen). Going to one records that you looked.
 Unread: going to a session marks what it sent you as read, with the owner's
 token; carman inbox shows everything unread, also from sessions that are gone.
 status, plan and queue are the dispatcher's client's own words (dispatcher

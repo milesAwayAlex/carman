@@ -124,6 +124,9 @@ func ownerInbox(t *testing.T, now time.Time) (c config, marked func() string) {
 		case !owner:
 			w.WriteHeader(http.StatusForbidden)
 			json.NewEncoder(w).Encode(map[string]string{"error": "the owner's"})
+		case strings.HasPrefix(r.URL.Path, "/v1/sessions/") && strings.HasSuffix(r.URL.Path, "/visited"):
+			order = append(order, "visited:"+strings.Split(r.URL.Path, "/")[3])
+			json.NewEncoder(w).Encode(map[string]string{})
 		case r.URL.Path == "/v1/inbox":
 			var out []message.InboxItem
 			for _, it := range items {
@@ -215,26 +218,38 @@ func TestR2GoingToASessionReadsItsMessages(t *testing.T) {
 	}
 	s, _ := resolve(all, "platform/build")
 	codes("0\n")
-	if got := stay(context.Background(), c, s, false); got != exitLeft || marked() != "m3 m2" || !strings.Contains(calls(), "agent-view") {
-		t.Errorf("gone to platform/build: status %d, marked %q", got, marked())
+	// The visit is recorded as it is gone to, and again as it is left, so
+	// that what it finished while he was there is seen too.
+	const went = "visited:cccc3333-0000 m3 m2 visited:cccc3333-0000"
+	if got := stay(context.Background(), c, s, false); got != exitLeft || marked() != went || !strings.Contains(calls(), "agent-view") {
+		t.Errorf("gone to platform/build: status %d, recorded %q, want %q", got, marked(), went)
 	}
 	// A headless run cannot be gone to: nothing of it is read.
 	h, _ := resolve(all, "eeee")
-	if got := stay(context.Background(), c, h, false); got != exitError || marked() != "m3 m2" {
+	if got := stay(context.Background(), c, h, false); got != exitError || marked() != went {
 		t.Errorf("a session that cannot be gone to: status %d, marked %q", got, marked())
 	}
 	var out bytes.Buffer
 	c.OwnerTokenFile = ""
 	other, _ := resolve(all, "platform/vpn")
 	looked(context.Background(), c, other, &out)
-	if marked() != "m3 m2" || !strings.Contains(out.String(), "1 unread from platform/vpn stay unread") || !strings.Contains(out.String(), "CARMAN_OWNER_TOKEN_FILE") {
+	if marked() != went || !strings.Contains(out.String(), "1 unread from platform/vpn stay unread") || !strings.Contains(out.String(), "CARMAN_OWNER_TOKEN_FILE") {
 		t.Errorf("with no owner's token: marked %q, said %q", marked(), out.String())
 	}
 	out.Reset()
-	quiet, _ := resolve(all, "desk/prices")
+	// One that finished a turn he has not seen: the visit cannot be
+	// recorded, and it says the list will go on saying so.
+	unseen, _ := resolve(all, "desk/prices")
+	unseen.Told = true
+	looked(context.Background(), c, unseen, &out)
+	if !strings.Contains(out.String(), "desk/prices is not recorded") {
+		t.Errorf("an unseen session and no owner's token: %q", out.String())
+	}
+	out.Reset()
+	quiet, _ := resolve(all, "desk/vpn")
 	looked(context.Background(), c, quiet, &out)
 	if out.String() != "" {
-		t.Errorf("with nothing unread and no owner's token it says %q", out.String())
+		t.Errorf("with nothing for him and no owner's token it says %q", out.String())
 	}
 }
 
@@ -285,5 +300,30 @@ func TestR2QueueIsAddedTo(t *testing.T) {
 	argv, env, err := clientCommand(c, "queue", []string{"priority", "add", "general", "x"}, false, []string{"DISPATCHER_PLACE=host"})
 	if err != nil || strings.Join(argv, " ") != "/bin/the-client priority add general x" || !slices.Contains(env, "DISPATCHER_TOKEN=machine-secret") || !slices.Contains(env, "DISPATCHER_PLACE=host") {
 		t.Errorf("a change as the machine: %v, %v, %v", argv, env, err)
+	}
+}
+
+// TestR2GoVisitOlderDispatcher: a dispatcher from before visits were kept
+// answers that there is no such thing, which is not an error to show; any
+// other refusal is said.
+func TestR2GoVisitOlderDispatcher(t *testing.T) {
+	status := http.StatusNotFound
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(status)
+		json.NewEncoder(w).Encode(map[string]string{"error": "no"})
+	}))
+	defer srv.Close()
+	file := filepath.Join(t.TempDir(), "owner.token")
+	os.WriteFile(file, []byte("owner-secret"), 0o600)
+	c := config{URL: srv.URL, OwnerTokenFile: file}
+	var out bytes.Buffer
+	visited(context.Background(), c, session{ID: "abcd", Agent: "desk", Name: "x", Latest: true}, &out)
+	if out.String() != "" {
+		t.Errorf("an older dispatcher: %q", out.String())
+	}
+	status = http.StatusForbidden
+	visited(context.Background(), c, session{ID: "abcd", Agent: "desk", Name: "x", Latest: true}, &out)
+	if !strings.Contains(out.String(), "desk/x is not recorded") {
+		t.Errorf("a refusal: %q", out.String())
 	}
 }

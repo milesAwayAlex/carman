@@ -290,6 +290,13 @@ func (s *Service) Present(ctx context.Context, c Caller, p Presence) error {
 	if found {
 		x.Name, x.Kind, x.Cwd = or(p.Name, known.Name), or(p.Kind, known.Kind), or(p.Cwd, known.Cwd)
 	}
+	// When it went idle: at this word, unless it was idle already.
+	if state == Idle {
+		x.IdleAt = s.now().UTC()
+		if found && known.State == Idle {
+			x.IdleAt = known.IdleAt
+		}
+	}
 	switch {
 	case state == Idle && p.Cut != "":
 		// A turn cut by an error: the session is told to go on, after a

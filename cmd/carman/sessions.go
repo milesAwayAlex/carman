@@ -22,6 +22,13 @@ type session struct {
 	ForOwner int
 	Standing bool // in a standing agent's pod: gone to at its window
 	Seen     time.Time
+	// For an idle session: Finished is when it went idle (its turn ended),
+	// zero when the dispatcher does not say; Visited when the owner last
+	// went to it, zero if never. Told says the dispatcher tells these at
+	// all: one from before it did says them of no session, and then no
+	// session is judged.
+	Finished, Visited time.Time
+	Told              bool
 	// Latest says a name reaches this one: the last seen of its name.
 	Latest bool
 }
@@ -35,22 +42,70 @@ func (s session) By() string {
 	return "session/" + s.ID
 }
 
+// unseen says the session finished a turn the owner has not seen: it is
+// idle, at a terminal he can go to, and went idle after he last went to it
+// (or he never did). One that went idle before the dispatcher kept when is
+// judged by when it was last heard from.
+func (s session) unseen() bool {
+	if !s.judged() {
+		return false
+	}
+	return s.Visited.IsZero() || s.finished().After(s.Visited)
+}
+
+// judged says the session is one of which seen or not seen is said: idle,
+// at a terminal the owner can go to, with a dispatcher that tells.
+func (s session) judged() bool {
+	return s.Told && s.Running && s.State == message.Idle && s.Mode == "interactive"
+}
+
+func (s session) finished() time.Time {
+	if s.Finished.IsZero() {
+		return s.Seen
+	}
+	return s.Finished
+}
+
+// needs says the session needs the owner: it sent him something he has
+// not read, or finished a turn he has not seen.
+func (s session) needs() bool { return s.ForOwner > 0 || s.unseen() }
+
+// needing is the line above the list: how many need the owner.
+func needing(all []session) string {
+	n := 0
+	for _, s := range all {
+		if s.needs() {
+			n++
+		}
+	}
+	switch n {
+	case 0:
+		return "none needs you"
+	case 1:
+		return "1 needs you"
+	}
+	return fmt.Sprintf("%d need you", n)
+}
+
 // rank orders sessions by how much each needs the owner: one that sent him
 // a message he has not read and now waits (idle), then one that sent him
-// one and works on, then idle ones, then busy ones, then those not
-// running. Within a rank, the one heard from last comes first.
+// one and works on, then one that finished a turn he has not seen, then
+// idle ones he has seen, then busy ones, then those not running. Within a
+// rank, the one heard from last comes first.
 func (s session) rank() int {
 	switch {
-	case !s.Running:
-		return 4
-	case s.ForOwner > 0 && s.State == message.Idle:
+	case s.ForOwner > 0 && s.Running && s.State == message.Idle:
 		return 0
 	case s.ForOwner > 0:
 		return 1
-	case s.State == message.Idle:
+	case s.unseen():
 		return 2
+	case !s.Running:
+		return 5
+	case s.State == message.Idle:
+		return 3
 	}
-	return 3
+	return 4
 }
 
 // sessions are the peers the owner can go to, in order. Sessions on the
@@ -60,13 +115,17 @@ func (s session) rank() int {
 // kept conversation.
 func sessions(peers []message.Peer) []session {
 	var out []session
+	told := false
+	for _, p := range peers {
+		told = told || !p.IdleSince.IsZero() || !p.Visited.IsZero()
+	}
 	for _, p := range peers {
 		if p.Kind != "session" || strings.Contains(p.Where, "on the owner's machine") {
 			continue
 		}
 		_, id := message.Split(p.Address)
 		s := session{ID: id, Agent: p.Agent, Name: p.Name, Pod: p.Pod, Mode: p.Mode, Running: p.Running, ForOwner: p.ForOwner,
-			Standing: p.Standing, Seen: p.Seen, Latest: p.Named != "", State: "not running"}
+			Standing: p.Standing, Seen: p.Seen, Latest: p.Named != "", State: "not running", Finished: p.IdleSince, Visited: p.Visited, Told: told}
 		// A dispatcher from before these were told apart says them in words:
 		// "interactive in POD", "last in POD".
 		if i := strings.LastIndex(p.Where, " in "); s.Pod == "" && i >= 0 {
@@ -99,6 +158,14 @@ func sessions(peers []message.Peer) []session {
 // line is how a session is shown: what it is gone to by, then what it is doing.
 func (s session) line(now time.Time) string {
 	what := s.State
+	// An idle session at a terminal: whether he has seen what it finished.
+	if s.judged() {
+		if s.unseen() {
+			what += ", finished " + clock(s.finished(), now) + ", not seen"
+		} else {
+			what += ", seen"
+		}
+	}
 	if s.ForOwner > 0 {
 		what += fmt.Sprintf(", %d unread for you", s.ForOwner)
 	}
@@ -112,7 +179,17 @@ func (s session) line(now time.Time) string {
 	if !s.Seen.IsZero() {
 		where += ", " + ago(now.Sub(s.Seen))
 	}
-	return fmt.Sprintf("%-32s %-28s %s  %s", s.By(), what, short(s.ID), where)
+	return fmt.Sprintf("%-32s %-40s %s  %s", s.By(), what, short(s.ID), where)
+}
+
+// clock is a time as the owner's clock shows it: the hour and minute, with
+// the day when it is not today.
+func clock(t, now time.Time) string {
+	t = t.In(now.Location())
+	if y, m, d := t.Date(); y == now.Year() && m == now.Month() && d == now.Day() {
+		return t.Format("15:04")
+	}
+	return t.Format("Jan 2 15:04")
 }
 
 func short(id string) string {

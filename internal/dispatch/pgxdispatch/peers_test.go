@@ -244,3 +244,92 @@ func TestR2PeersSayWhatWaitsOnTheOwner(t *testing.T) {
 		t.Errorf("after the owner read them: %+v", p)
 	}
 }
+
+// TestR2PeersSayWhatTheOwnerHasNotSeen: an idle session says when it went
+// idle, and when the owner last went to it, to the owner and his machine;
+// the time it went idle is kept while it stays idle, and begins again
+// after a turn. A visit is the owner's to record, of a session there is.
+func TestR2PeersSayWhatTheOwnerHasNotSeen(t *testing.T) {
+	s, cl, _ := messaging(t)
+	s.Place = "host"
+	ctx := context.Background()
+	owner := message.Caller{Owner: true}
+	d := pod("desk", "pod-d")
+	start(t, s, cl, d, "seen-1", "a", message.Busy)
+	start(t, s, cl, d, "busy-1", "b", message.Busy)
+	start(t, s, cl, d, "seen-1", "a", message.Idle)
+	first := peers(t, s, owner, false)["session/seen-1"]
+	if first.IdleSince.IsZero() || !first.Visited.IsZero() {
+		t.Fatalf("idle and never gone to: %+v", first)
+	}
+	if b := peers(t, s, owner, false)["session/busy-1"]; !b.IdleSince.IsZero() {
+		t.Errorf("a busy session says it went idle: %+v", b)
+	}
+	// Idle again with no turn between: the same moment.
+	time.Sleep(5 * time.Millisecond)
+	start(t, s, cl, d, "seen-1", "a", message.Idle)
+	if again := peers(t, s, owner, false)["session/seen-1"]; !again.IdleSince.Equal(first.IdleSince) {
+		t.Errorf("idle since %s, then %s with no turn between", first.IdleSince, again.IdleSince)
+	}
+	if err := s.Visit(ctx, owner, "seen-1"); err != nil {
+		t.Fatal(err)
+	}
+	seen := peers(t, s, owner, false)["session/seen-1"]
+	if !seen.Visited.After(seen.IdleSince) {
+		t.Errorf("gone to after it went idle: idle %s, visited %s", seen.IdleSince, seen.Visited)
+	}
+	// The owner's machine reads it too; an agent's pod does not.
+	if h := peers(t, s, host, false)["session/seen-1"]; h.Visited.IsZero() || h.IdleSince.IsZero() {
+		t.Errorf("the owner's machine is not told: %+v", h)
+	}
+	if a := peers(t, s, d, false)["session/seen-1"]; !a.Visited.IsZero() || !a.IdleSince.IsZero() {
+		t.Errorf("an agent's pod is told when the owner looked: %+v", a)
+	}
+	// Another turn, finished after the visit.
+	time.Sleep(5 * time.Millisecond)
+	start(t, s, cl, d, "seen-1", "a", message.Busy)
+	start(t, s, cl, d, "seen-1", "a", message.Idle)
+	if later := peers(t, s, owner, false)["session/seen-1"]; !later.IdleSince.After(later.Visited) {
+		t.Errorf("a turn finished after the visit: idle %s, visited %s", later.IdleSince, later.Visited)
+	}
+	for _, c := range []message.Caller{host, d} {
+		if err := s.Visit(ctx, c, "seen-1"); err == nil {
+			t.Errorf("%+v records a visit", c)
+		}
+	}
+	if err := s.Visit(ctx, owner, "no-such"); err == nil {
+		t.Error("a visit to a session there is not")
+	}
+}
+
+// TestR2PeersCountEveryUnread: what a session sent the owner that he has
+// not read is counted among all his unread messages, however many older
+// ones there are (it was counted among the oldest 200).
+func TestR2PeersCountEveryUnread(t *testing.T) {
+	s, cl, _ := messaging(t)
+	ctx := context.Background()
+	owner := message.Caller{Owner: true}
+	old := pod("trial", "pod-old")
+	start(t, s, cl, old, "old-1", "", message.Busy)
+	for i := 0; i < 201; i++ {
+		if _, err := s.Send(ctx, old, "old-1", "owner", "an old notice", ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d := pod("desk", "pod-d")
+	start(t, s, cl, d, "today-1", "a", message.Idle)
+	res, err := s.Send(ctx, d, "today-1", "owner", "done, and a question", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := peers(t, s, owner, false)
+	if got["session/today-1"].ForOwner != 1 || got["session/old-1"].ForOwner != 201 {
+		t.Errorf("unread for the owner: today's %d, the old one's %d; want 1 and 201", got["session/today-1"].ForOwner, got["session/old-1"].ForOwner)
+	}
+	if _, err := s.Read(ctx, owner, "", []string{res.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if n := peers(t, s, owner, false)["session/today-1"].ForOwner; n != 0 {
+		t.Errorf("after it is read: %d", n)
+	}
+}

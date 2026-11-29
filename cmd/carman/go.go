@@ -132,7 +132,7 @@ func pick(all []session, in io.Reader, out io.Writer, tty bool) (session, error)
 		lines[i] = s.line(now)
 	}
 	if fzf, err := exec.LookPath("fzf"); err == nil && tty {
-		cmd := exec.Command(fzf, "--no-sort", "--no-multi", "--height=40%", "--reverse", "--prompt=go to> ")
+		cmd := exec.Command(fzf, "--no-sort", "--no-multi", "--height=40%", "--reverse", "--prompt=go to> ", "--header="+needing(all))
 		cmd.Stdin = strings.NewReader(strings.Join(lines, "\n") + "\n")
 		cmd.Stderr = os.Stderr
 		chosen, err := cmd.Output()
@@ -141,6 +141,7 @@ func pick(all []session, in io.Reader, out io.Writer, tty bool) (session, error)
 		}
 		return resolve(all, strings.Fields(string(chosen))[0])
 	}
+	fmt.Fprintln(out, needing(all))
 	for i, l := range lines {
 		fmt.Fprintf(out, "%2d  %s\n", i+1, l)
 	}
@@ -209,6 +210,9 @@ func goCmd(args []string) int {
 	}
 	if list {
 		now := time.Now()
+		if !names {
+			fmt.Println(needing(all))
+		}
 		for _, s := range all {
 			if names {
 				fmt.Println(s.By())
@@ -248,9 +252,12 @@ func stay(ctx context.Context, c config, s session, keep bool) int {
 	left := make(chan os.Signal, 2)
 	signal.Notify(left, syscall.SIGHUP, syscall.SIGTERM, syscall.SIGINT)
 	by := s.By()
-	// Going to a session is looking at it: what it sent the owner is read.
+	// Going to a session is looking at it: what it sent the owner is read,
+	// and what it has finished is seen; so is what it finished while he
+	// was there, which leaving says.
 	if _, _, err := attach(c, s); err == nil {
 		looked(ctx, c, s, os.Stderr)
+		defer func() { visited(ctx, c, s, io.Discard) }()
 	}
 	wait, quick := firstWait, 0
 	for {

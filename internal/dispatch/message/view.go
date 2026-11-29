@@ -58,6 +58,22 @@ func (s *Service) Inbox(ctx context.Context, c Caller, session string) ([]InboxI
 	return out, nil
 }
 
+// Visit records that the owner went to a session: what it has finished
+// by now, he has seen. Only the owner's to say.
+func (s *Service) Visit(ctx context.Context, c Caller, id string) error {
+	if !c.Owner {
+		return fmt.Errorf("%w: a visit is the owner's to record", ErrForbidden)
+	}
+	if _, ok, err := s.Store.GetSession(ctx, id); err != nil {
+		return err
+	} else if !ok {
+		return fmt.Errorf("%w: session %s", ErrUnknown, id)
+	}
+	at := s.now().UTC()
+	return s.Store.Emit(ctx, dispatch.Event{ID: TypeVisited + "/" + id + "/" + at.Format(time.RFC3339Nano),
+		Type: TypeVisited, Source: Source, Subject: id, Time: at})
+}
+
 // Read marks messages read by the caller; only messages to it.
 func (s *Service) Read(ctx context.Context, c Caller, session string, ids []string) ([]string, error) {
 	if !c.Owner {
@@ -208,6 +224,11 @@ type Peer struct {
 	Mode     string `json:"mode,omitempty"`
 	Standing bool   `json:"standing,omitempty"`
 	ForOwner int    `json:"for_owner,omitempty"`
+	// For an idle session, to the owner and the owner's machine: when it
+	// went idle (zero if that was before it was kept), and when the owner
+	// last went to it (zero if never).
+	IdleSince time.Time `json:"idle_since,omitzero"`
+	Visited   time.Time `json:"visited,omitzero"`
 	// Refused says, for a session whose pod's client the dispatcher is
 	// refusing, since when and why; empty otherwise.
 	Refused string `json:"refused,omitempty"`
@@ -242,15 +263,8 @@ func (s *Service) Peers(ctx context.Context, c Caller, since time.Duration, all 
 	// the owner and the owner's machine, which is where the owner looks.
 	forOwner := map[string]int{}
 	if c.Owner || c.Host {
-		recs, err := s.Store.Unmarked(ctx, []string{Owner}, "read", 200)
-		if err != nil {
+		if forOwner, err = s.Store.UnreadFrom(ctx, Owner); err != nil {
 			return nil, err
-		}
-		for _, r := range recs {
-			var m Message
-			if json.Unmarshal(r.Data, &m) == nil {
-				forOwner[m.From]++
-			}
 		}
 	}
 	var running, stopped []Peer
@@ -278,6 +292,14 @@ func (s *Service) Peers(ctx context.Context, c Caller, since time.Duration, all 
 		// A name reaches the session seen last of that name (Resolve).
 		if x.Name != "" && first {
 			p.Named = x.Agent + "/" + x.Name
+		}
+		// Whether it needs the owner (ADR 0057): when it went idle, and
+		// when he last went to it. For him and his machine.
+		if on && x.State == Idle && (c.Owner || c.Host) && !s.isPlace(x.Agent) {
+			p.IdleSince = x.IdleAt
+			if vs, err := s.Store.OfTypeAbout(ctx, TypeVisited, x.ID); err == nil && len(vs) > 0 {
+				p.Visited = vs[len(vs)-1].Time
+			}
 		}
 		if s.isPlace(x.Agent) && !on {
 			p.State = "not running: a message waits for it, or for the next session of its name there"

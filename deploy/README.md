@@ -917,6 +917,12 @@ package has its own built in; otherwise `dispatcher` has to be on PATH, or
 that session sent you as read, so the list's "unread for you" clears when
 you have looked; without the owner's token it says that it could not.
 
+The list begins with how many sessions need you. One needs you when it
+has unread messages for you, or when it finished a turn since you last
+went to it: `idle, finished 07:25, not seen`, against `idle, seen`. Going
+to a session records that you looked; that needs the owner's token, like
+marking read.
+
 In the pod each attach is a view of its own of that one session's window,
 with no status line and no prefix key, so it sits in a window of your own
 tmux as if it ran there; two windows can show two sessions of one pod. It
