@@ -164,7 +164,7 @@ func TestR2TheQueueRunsItself(t *testing.T) {
 	// The model's reset passes: the hard item runs, on the strongest.
 	l.now = reset.Add(time.Minute)
 	pass()
-	// Effort (ADR new-effort-is-said-where-the-model-is): a hard item's is
+	// Effort (ADR 0082): a hard item's is
 	// the installation's for hard ones; the others said none.
 	if sends[0].effort != "" || len(sends) != 4 || sends[3].effort != "xhigh" {
 		t.Errorf("efforts: the first %q, the hard one %q", sends[0].effort, sends[len(sends)-1].effort)

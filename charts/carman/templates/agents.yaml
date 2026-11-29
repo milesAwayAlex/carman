@@ -81,7 +81,7 @@ containers:
         value: {{ .name | quote }}
       {{- with (.effort | default $root.Values.agent.effort) }}
       {{- if not (has . (list "low" "medium" "high" "xhigh" "max")) }}{{ fail (printf "agents: effort %q is not one of low, medium, high, xhigh, max" .) }}{{ end }}
-      # The effort its harness is started with (ADR new-effort-is-said-where-the-model-is).
+      # The effort its harness is started with (ADR 0082).
       - name: AGENT_EFFORT
         value: {{ . | quote }}
       {{- end }}

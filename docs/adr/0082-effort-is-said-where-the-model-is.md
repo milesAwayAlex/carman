@@ -1,4 +1,4 @@
-# new-effort-is-said-where-the-model-is: The effort a harness is started with is said where its model is
+# 0082: The effort a harness is started with is said where its model is
 
 Status: Proposed (2026-11-29).
 

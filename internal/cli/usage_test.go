@@ -237,7 +237,7 @@ To undo: cmem consolidate revert 20261127-0300 'REASON'`
 
 // TestR2ARoutinesHarnessIsStartedWithTheAgentsEffort: a routine's run
 // passes the harness the effort the installation's definition gives the
-// agent (AGENT_EFFORT; ADR new-effort-is-said-where-the-model-is), and
+// agent (AGENT_EFFORT; ADR 0082), and
 // with none says nothing of effort.
 func TestR2ARoutinesHarnessIsStartedWithTheAgentsEffort(t *testing.T) {
 	var errs bytes.Buffer

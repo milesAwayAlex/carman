@@ -167,7 +167,7 @@ func harnessResult(out []byte) (result struct {
 func (c *command) harnessArgs(model, prompt string) []string {
 	args := append([]string{"-p", prompt, "--model", model, "--output-format", "stream-json", "--verbose"}, c.harnessFlags()...)
 	// The effort the installation's definition gives this agent (ADR
-	// new-effort-is-said-where-the-model-is); none, and none is said.
+	// 0082); none, and none is said.
 	if effort := c.getenv("AGENT_EFFORT"); effort != "" {
 		args = append(args, "--effort", effort)
 	}

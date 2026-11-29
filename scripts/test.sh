@@ -125,7 +125,7 @@ if command -v helm >/dev/null; then
         --set-json 'egress.credentials=[{"host":"a.example.com","key":"app"},{"host":"a.example.com","key":"c"}]' >/dev/null 2>&1; then
         echo "the chart renders two credentials of one host for one header" >&2; exit 1
     fi
-    # Effort (ADR new-effort-is-said-where-the-model-is): an agent's own
+    # Effort (ADR 0082): an agent's own
     # before the one for all, in every agent's pod; none said, none set;
     # a level the harness does not take is refused.
     all=(helm template t charts/carman --set memory.image=m:0 --set agent.image=a:0 --set dispatcher.image=d:0 --set backup.repository=r)
@@ -555,7 +555,7 @@ run; grep -qx -- '--name trial --model cheap-model' "$fake/harness" || { rm -rf 
 open --model default trial "$fake" && : > "$fake/harness" && run && grep -qx -- '--name trial' "$fake/harness" ||
     { rm -rf "$fake"; echo "agent-open --model default does not give the session back the pod's model" >&2; exit 1; }
 # The effort the definition gives the agent (AGENT_EFFORT; ADR
-# new-effort-is-said-where-the-model-is) is passed to the harness, and
+# 0082) is passed to the harness, and
 # with none nothing is (the run just above).
 : > "$fake/harness"; AGENT_EFFORT=high run; grep -qx -- '--name trial --effort high' "$fake/harness" ||
     { rm -rf "$fake"; echo "agent-open does not start the harness with the agent's effort: $(cat "$fake/harness" 2>/dev/null)" >&2; exit 1; }

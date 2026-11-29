@@ -910,7 +910,7 @@ Decisions are recorded one per file in `docs/adr/`. The index,
    way, by naming its tools in its entry (ADR 0061, proposed).
    The effort a harness is started with is said where its model is: in
    an agent's entry (or for all), and by the queue for an item (ADR
-   new-effort-is-said-where-the-model-is, proposed).
+   0082, proposed).
    Not yet: distilling long documents, a comparison of models, a check on
    unattended runs.
 8. Walking skeleton of the task path: one trigger, one worker, one verifier,
