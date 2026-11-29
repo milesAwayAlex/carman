@@ -33,6 +33,11 @@
 # limit for trials), or a night fails, it stops with status 3 and leaves
 # the trial up and its place in DIR: --resume DIR goes on from there. A
 # task that was given more than once says so in its result (attempts).
+#
+# Runs side by side: all of them from one checkout (two checkouts rebuild
+# the owner's client under each other), each with a STREAM_TAG of its own
+# when two are of the same arm, and no more at once than the namespace's
+# quota of pods holds (an arm is five while a task runs).
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -77,8 +82,9 @@ fi
 tasks="bench/stream/$world.json"
 [ -f "$tasks" ] || die "no stream of tasks at $tasks"
 
-export TRIAL_NAME="stream-$arm"
-name="$TRIAL_NAME" pre="stream-$arm-"
+# STREAM_TAG: a word after the trial's name, for runs of one arm side by side.
+export TRIAL_NAME="stream-$arm${STREAM_TAG:-}"
+name="$TRIAL_NAME" pre="stream-$arm${STREAM_TAG:-}-"
 namespace="${TRIAL_NAMESPACE:-$(kubectl config view --minify --context "$context" -o 'jsonpath={..namespace}')}"
 kube=(kubectl --context "$context" --namespace "$namespace")
 out="${resume:-${CARMAN_BENCH_ROOT:-$HOME/carman-bench}/stream/$(date -u +%Y%m%d-%H%M%S)-$world-$arm}"
@@ -91,7 +97,11 @@ if [ -z "$resume" ]; then
 # The arm's agent: the same in every arm but for memory. It is held to the
 # world's commands (ADR 0061), and to the memory command where the arm has
 # memory; with none, the hook that shows memory is off too.
-memory=false hook=off builtin="" storage=""
+memory=false hook=off builtin="" storage="" effort=""
+# STREAM_EFFORT: the harness's effort for the task sessions (low, medium,
+# high, xhigh, max), which it reads from its environment.
+[ -z "${STREAM_EFFORT:-}" ] || effort="
+      CLAUDE_CODE_EFFORT_LEVEL: \"$STREAM_EFFORT\""
 case "$arm" in
 notes | tidied) memory=true hook=on ;;
 builtin)
@@ -117,7 +127,7 @@ agents:
     deadlineSeconds: 600
     env:
       WORLD_URL: http://${pre}world:8080
-      CMEM_HOOK: "$hook"$builtin$storage
+      CMEM_HOOK: "$hook"$effort$builtin$storage
 dreamer:
   models: [$model]
 dispatcher:
