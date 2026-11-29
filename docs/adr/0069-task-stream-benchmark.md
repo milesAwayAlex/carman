@@ -501,6 +501,21 @@ The stream as it is frozen no longer separates the memory arms on
 success. A next stream would need tasks that a session with memory still
 fails, and its own tickets tried on the model that is to run them.
 
+## The third run (2026-11-29)
+
+In full: `bench/stream/RESULTS.md`. The second run was finished on Sonnet
+(three rounds an arm: passed none 87 of 120, built-in 120, notes 118,
+tidied 120), where cmem is level with built-in memory at the stream's
+ceiling. Six rounds an arm on Opus: none 173 of 240, built-in 234, notes
+183, tidied 206. **On Opus M7 is not met**, by twelve to twenty-two
+points with six runs an arm. The cause is one thing: an instruction the
+owner gives in a ticket is recorded by an agent, which cannot cite a
+person, so the entry is an agent's unverified observation; Opus sessions
+then decline to follow it ("the unconfirmed line"), and the dreamer asks
+whether it is the owner's rule at all. Sonnet follows such an entry. A
+first look at the harness's effort on Opus (one run an arm) found no
+difference in tasks passed between low and high.
+
 Not built yet: nothing the design names.
 
 ## Consequences

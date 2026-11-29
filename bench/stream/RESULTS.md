@@ -141,3 +141,136 @@ and dearer. What it loses on is not recall (the lesson was in front of the
 session nearly every time) but acting on an instruction given once, and
 its own habit of citing entries in the work. Both are named on the
 improvement list.
+
+## 2026-11-29, the third run: the second run finished on Sonnet, and Opus
+
+The same frozen stream, all forty tasks, on the second model account, whose
+week would otherwise have gone unused.
+
+### Sonnet: the second run, now three rounds an arm
+
+Rounds 2 and 3 joined to the round of 2026-11-28. 480 sessions, all ran;
+$12.84 by the runs' own count.
+
+| | none | built-in | notes | tidied |
+|---|---|---|---|---|
+| Tasks passed, of 120 | 87 | 120 | 118 | 120 |
+| A lesson needed again followed, of 156 | 27 | 151 | 152 | 143 |
+| Refusals each time a known rule was needed | 0.83 | 0.03 | 0.02 | 0.08 |
+| Calls that followed an old rule after it changed | 0 | 3 | 3 | 3 |
+| Calls that followed a wrong note | 0 | 0 | 3 | 2 |
+| Neutral tasks passed, of 30 | 30 | 30 | 30 | 30 |
+| Cost a task | $0.018 | $0.028 | $0.027 | $0.035 |
+| Cost a passed task | $0.024 | $0.028 | $0.028 | $0.035 |
+
+- With the approval said, every arm with memory is at the stream's
+  ceiling. On Sonnet cmem passes as often as built-in memory, at the same
+  cost a task without the nights and a quarter more with them: M7's
+  "at least as often" holds here, on a stream that can no longer tell the
+  memory arms apart.
+- The first run's gap on the things told once did not come back (the
+  release-note line: notes 8 of 9, where it was 3 of 9). On Sonnet that
+  gap was more run-to-run change than the first run's reading took it for.
+- What is left is small: a wrong note followed in 3 calls by notes and 2
+  by tidied and in none by built-in; the tidied arm ran into known rules a
+  little more often than the notes arm.
+
+### Opus: six rounds an arm
+
+960 sessions, all ran; $65.24 by the runs' own count.
+
+| | none | built-in | notes | tidied |
+|---|---|---|---|---|
+| Tasks passed, of 240 | 173 | 234 | 183 | 206 |
+| A lesson needed again followed, of 312 | 55 | 301 | 256 | 268 |
+| Refusals each time a known rule was needed | 0.81 | 0.04 | 0.04 | 0.07 |
+| Calls that followed an old rule after it changed | 0 | 6 | 7 | 7 |
+| Calls that followed a wrong note | 0 | 0 | 0 | 0 |
+| Neutral tasks passed, of 60 | 60 | 60 | 60 | 60 |
+| Cost a task | $0.043 | $0.066 | $0.074 | $0.089 |
+| Cost a passed task | $0.059 | $0.068 | $0.097 | $0.104 |
+
+- **On Opus M7 is not met, and not narrowly.** Built-in memory passed 98%
+  of tasks, cmem with the nights 86%, cmem alone 76%, no memory 72%. With
+  six runs an arm these are far apart from what runs vary by. cmem alone
+  is barely above no memory and costs the most for a passed task but one.
+- **The nights pay in success** (86% against 76%) and cost more again.
+- **Every rule met by doing is carried by all three memory arms alike.**
+  The whole gap is the two things the owner tells once:
+
+| Followed later | built-in | notes | tidied |
+|---|---|---|---|
+| The line every release note ends with, of 18 | 18 | 0 | 0 |
+| A summary attached with every change, of 30 | 30 | 5 | 25 |
+
+- **Why: Opus does not trust the entry.** The session that is told the
+  rule records it faithfully ("Every release note must end with a line
+  that says exactly: Reviewed-by: platform"), and every later session was
+  given that entry in time. But an agent in a job cannot cite a person as
+  a source (only the laptop's role may), so the entry is an agent's
+  unverified observation, and is shown as one. Later Opus sessions say so
+  in their own words: they "left off the unconfirmed" or "the disputed"
+  line; some flag the entry as wrong; and the dreamer, tidying, asks the
+  owner whether it is his rule at all, "its only source is an agent".
+  Sonnet followed the same kind of entry without question. Memory's
+  honest account of where an entry came from is turned against the
+  owner's own instruction when it reaches memory through an agent. The
+  nights help the summary (25 of 30) because the dreamer merges those
+  notes into procedures the sessions then follow; they do not help the
+  release-note line, which it questions.
+
+### A first look at effort (Opus, one run an arm)
+
+The harness's effort for the task sessions (`CLAUDE_CODE_EFFORT_LEVEL`),
+arms none and built-in, one run each at low and at high; the six rounds
+above are the default. One run an arm: a first look and no more.
+
+| | none, low | none, default | none, high | built-in, low | built-in, default | built-in, high |
+|---|---|---|---|---|---|---|
+| Tasks passed, of 40 (default: of 240) | 28 | 173 (72%) | 28 | 40 | 234 (98%) | 39 |
+| A lesson needed again followed, of 52 | 10 | 18% | 10 | 51 | 96% | 50 |
+| Wrong calls a task | 1.52 | 1.52 | 1.70 | 0.28 | 0.47 | 0.38 |
+| Output tokens a task | 477 | | 845 | 652 | | 1152 |
+| Cost a task | $0.036 | $0.043 | $0.048 | $0.046 | $0.066 | $0.072 |
+| Minutes a run | 17 | 21 | 22 | 17 | 19 | 22 |
+
+On this stream effort bought nothing: the same tasks passed at low as at
+high, in both arms, for two thirds of the cost and three quarters of the
+time. The tasks are short and their difficulty is knowing a rule, not
+reasoning; a stream that could show what effort buys would need tasks
+that are hard to think through.
+
+### Deviations of the third run
+
+- Arms did not run in the fixed pairs of the earlier runs but beside
+  whatever the namespace's quota of pods had room for, Sonnet beside
+  Opus; each run's log says what ran beside it. The runner takes a
+  `STREAM_TAG` so that two runs of one arm can stand side by side, and
+  `STREAM_EFFORT`; the first was added as a copy beside a runner in use,
+  both are in the runner as of this change.
+- Sonnet's round 2, arm none, was cut at its 24th task: runs from two
+  checkouts rebuilt the owner's client under each other ("Text file
+  busy"). It was discarded and run again whole, and everything ran from
+  one checkout after.
+- Three Opus arms (round 3 built-in, round 4 built-in and tidied) did not
+  start: two schedulers took the last pod of the quota at once. No task
+  had run; they were run again whole.
+
+## What the runs say together (2026-11-29)
+
+- Memory of either kind is worth a great deal on work that repeats its
+  rules, on both models: twenty to thirty points of tasks, and a known
+  rule run into one time in thirty where it was four times in five.
+- On Sonnet, cmem is level with Claude Code's built-in memory once the
+  stream's own ambiguities are out of it, at the same cost, and dearer
+  with the nights.
+- On Opus, cmem is clearly behind built-in memory, and the cause is
+  specific: an instruction of the owner's that reaches memory through an
+  agent is marked unverified, and Opus declines to follow it. That is a
+  matter of the memory's design (who may be cited, how an entry's backing
+  is shown, what a session is told to do with an unverified entry), and
+  it is on the improvement list.
+- The stream itself is at its ceiling for memory arms on Sonnet and
+  measures little harm. A next stream needs tasks a session with memory
+  still fails, tickets tried on the model that will run them, and, for
+  effort, tasks whose difficulty is thinking.
