@@ -95,7 +95,7 @@ Built so far:
   its prompt cache and needs `--now` while a session is in a turn
   (`scripts/check-account.sh CONTEXT`). There too an account can be held
   for named agents only (`account hold NAME --for AGENT,AGENT 'WHY'`,
-  `account release --for ...`; ADR new-an-account-held-for-named-agents,
+  `account release --for ...`; ADR 0081,
   proposed): their requests go out on it with no falling back, everybody
   else's on the account held, and readings say which account they are of.
   `dispatcher plan` (ADR 0077, proposed)

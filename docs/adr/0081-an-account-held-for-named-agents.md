@@ -1,4 +1,4 @@
-# new-an-account-held-for-named-agents: Beside the account the proxy holds for everybody, one may be held for named agents
+# 0081: Beside the account the proxy holds for everybody, one may be held for named agents
 
 Status: Proposed (2026-11-29). Adds to ADR 0078's manual mode.
 
