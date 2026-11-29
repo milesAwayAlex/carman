@@ -28,10 +28,36 @@ func accountCmd(ctx context.Context, c *api.Client, pos []string, flags map[stri
 		}
 		return nil
 	}
-	if pos[0] != "hold" || len(pos) < 3 {
-		return errors.New("say: dispatcher account, or dispatcher account hold NAME 'WHY' [--now]")
-	}
 	_, now := flags["now"]
+	var agents []string
+	for _, a := range strings.Split(one(flags, "for", ""), ",") {
+		if a = strings.TrimSpace(a); a != "" {
+			agents = append(agents, a)
+		}
+	}
+	if (pos[0] == "release" && len(agents) > 0) || (pos[0] == "hold" && len(agents) > 0 && len(pos) >= 3) {
+		req := api.AccountRequest{For: agents, Now: now, Session: own, Release: pos[0] == "release"}
+		if req.Release {
+			req.Why = strings.Join(pos[1:], " ")
+		} else {
+			req.Account, req.Why = pos[1], strings.Join(pos[2:], " ")
+		}
+		var a api.AccountHeld
+		if err := c.Do(ctx, http.MethodPost, "/v1/model/account", nil, req, &a); err != nil {
+			return err
+		}
+		if req.Release {
+			fmt.Printf("no account is held for %s any more: their requests go out on the account held for everybody (%s); the meter follows within a quarter of a minute\n", strings.Join(agents, ", "), a.Held)
+		} else {
+			fmt.Printf("account %s is held for %s: their requests go out on it and everybody else's on the account held (%s); the meter follows within a quarter of a minute\n", req.Account, strings.Join(agents, ", "), a.Held)
+			fmt.Println("a request that account refuses is refused: none goes to the other account")
+		}
+		fmt.Println("only the conversations of the agents named lose their prompt cache")
+		return nil
+	}
+	if pos[0] != "hold" || len(pos) < 3 {
+		return errors.New("say: dispatcher account, dispatcher account hold NAME [--for AGENT,AGENT] 'WHY' [--now], or dispatcher account release --for AGENT,AGENT")
+	}
 	var a api.AccountHeld
 	if err := c.Do(ctx, http.MethodPost, "/v1/model/account", nil,
 		api.AccountRequest{Account: pos[1], Why: strings.Join(pos[2:], " "), Now: now, Session: own}, &a); err != nil {
@@ -69,6 +95,9 @@ func accountLines(a api.AccountHeld) []string {
 			l += "; it has not followed yet"
 		}
 		out = append(out, l)
+	}
+	for _, agent := range sortedKeys(a.For) {
+		out = append(out, fmt.Sprintf("for agent %s the proxy is to hold account %s (dispatcher account release --for %s ends it)", agent, a.For[agent], agent))
 	}
 	if len(a.Busy) > 0 {
 		out = append(out, "in the middle of a turn: "+strings.Join(a.Busy, ", ")+" (a change of account loses every live conversation's prompt cache; with sessions in a turn it needs --now)")

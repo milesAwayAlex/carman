@@ -14,7 +14,10 @@
 #      call goes out on the other credential;
 #   4. the meter is started again: it holds the account the log names;
 #   5. a name the meter has no credential for is refused; the owner tells
-#      it back.
+#      it back;
+#   6. the other account is held for one named agent only: its calls go
+#      out on it, the others' stay, a refusal of it is a refusal, the
+#      readings say which account they are of; then it is released.
 #
 #   TRIAL_AGENT_BASE=IMAGE scripts/check-account.sh CONTEXT   stands the trial up, checks, leaves it up
 #   scripts/trial.sh CONTEXT down                             afterwards
@@ -150,4 +153,52 @@ has "$out" "the proxy is told to hold account first"
 holds first >/dev/null
 has "$(owner account)" "said by owner: back to the first"
 step "a name the meter has no credential for is refused; the owner told it back to the first and the meter followed"
+# 6. An account held for a named agent only, beside the one held for
+# everybody: its requests go out on it, the others' stay; a refusal of that
+# account is a refusal; the readings say which account they are of.
+ask_as() { in_pod "$1" 'dispatcher stand-in ask' 2>&1 || true; }
+standing() { in_pod named "curl -s --noproxy '*' -H 'content-type: application/json' -d '$1' http://${pre}model.$namespace.svc:8080/stand-in/standing" 2>&1 || true; }
+out="$(in_pod named "dispatcher account hold second --for other 'its week ends tonight'" 2>&1)"
+has "$out" "account second is held for other"
+has "$out" "none goes to the other account"
+# A standing of its own, so that the reading of it is a new one (the meter
+# records an account's standing when it changes, or every few minutes).
+standing '{"account":"second","status":"allowed_warning","windows":{"7d":{"utilization":0.54,"reset_in":40000,"status":"allowed_warning"}}}'
+ev="$(owner log --type model.account.agents --last 3)"
+has "$ev" '"agents":["other"]'
+has "$ev" '"by":"agent/named"'
+for _ in $(seq 20); do
+    before="$(asked_of second)"
+    out="$(ask_as other)"
+    [ "$(asked_of second)" -gt "$before" ] && break
+    sleep 3
+done
+has "$out" "status 200"
+[ "$(asked_of second)" -gt "$before" ] || die "the named agent's call did not go out on the account held for it: $(seen)
+$(meter_log | tail -5)"
+first_before="$(asked_of first)" second_before="$(asked_of second)"
+out="$(ask)"; has "$out" "status 200"
+[ "$(asked_of first)" -gt "$first_before" ] && [ "$(asked_of second)" -eq "$second_before" ] || die "another agent's call did not stay on the account held for everybody: $(seen)"
+has "$(owner account)" "for agent other the proxy is to hold account second"
+has "$(owner account)" "the meter holds account first"
+[ -z "$(owner log --type model.account --last 20 | grep -F '"rule":"told"' | tail -1 | grep -F '"to":"second"' || true)" ] || die "the account held for everybody was changed"
+for _ in $(seq 30); do owner log --type usage.observed --last 30 2>/dev/null | grep -F '"account":"second"' | grep -qF '"agent":"other"' && break; sleep 2; done
+owner log --type usage.observed --last 30 | grep -F '"account":"second"' | grep -qF '"agent":"other"' || die "no reading says it is of the second account, from the named agent's call: $(owner log --type usage.observed --last 6)"
+has "$(owner status)" "account second, not the one held for everybody"
+# That account refuses: the call is refused, and none goes out on the other.
+standing '{"account":"second","status":"rejected","windows":{"7d":{"utilization":1,"reset_in":3600,"status":"rejected"}}}'
+first_before="$(asked_of first)"
+out="$(ask_as other)"; has "$out" "status 429"
+[ "$(asked_of first)" -eq "$first_before" ] || die "a call the named account refused went out on the other account: $(seen)"
+standing '{"account":"second","status":"allowed","windows":{"7d":{"utilization":0.5,"reset_in":3600,"status":"allowed"}}}'
+out="$(owner account release --for other)"
+has "$out" "no account is held for other any more"
+for _ in $(seq 20); do
+    before="$(asked_of first)"
+    out="$(ask_as other)"
+    [ "$(asked_of first)" -gt "$before" ] && break
+    sleep 3
+done
+[ "$(asked_of first)" -gt "$before" ] || die "released, the agent's call did not go out on the account held for everybody: $(seen)"
+step "the second account was held for one named agent: its calls went out on it and another agent's stayed on the first; a reading says it is of the second account and dispatch status shows it apart; a call that account refused was refused and went nowhere else; released, its calls went out on the first again"
 echo "check-account: all passed; scripts/trial.sh $context down takes the trial down"

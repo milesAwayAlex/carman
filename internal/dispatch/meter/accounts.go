@@ -58,10 +58,13 @@ type Accounts struct {
 	// model, as that model's answers gave it; aside is the account a
 	// model's requests go out on while the held one's limit for it is
 	// spent.
-	own     map[string]map[string]Window
-	aside   map[string]string
-	seeded  bool
-	refused string // the account the log last named that the meter has not
+	own    map[string]map[string]Window
+	aside  map[string]string
+	seeded bool
+	// forAgents is the account held for a named agent, by agent, in the
+	// manual mode.
+	forAgents map[string]string
+	refused   string // the account the log last named that the meter has not
 }
 
 // TypeModelAccountFor is recorded when the requests of one model begin or
@@ -299,6 +302,53 @@ func (a *Accounts) UseFor(model string) (string, string, error) {
 	return name, cred, nil
 }
 
+// TypeModelAccountAgents is recorded when an account is held for named
+// agents, or released for them; its subject is the account.
+const TypeModelAccountAgents = "model.account.agents"
+
+// AgentsChange is a model.account.agents event's data.
+type AgentsChange struct {
+	Account string   `json:"account,omitempty"`
+	Agents  []string `json:"agents"`
+	Release bool     `json:"release,omitempty"`
+	By      string   `json:"by,omitempty"`
+	Why     string   `json:"why,omitempty"`
+}
+
+// AgentFor is the account held for an agent among those named: by its own
+// name, or by the first part of it (a trial's agents are trial/TRIAL/NAME,
+// and "trial" names them all; "trial/TRIAL" one trial's).
+func AgentFor(named map[string]string, agent string) (string, bool) {
+	for a := agent; a != ""; {
+		if account, ok := named[a]; ok {
+			return account, true
+		}
+		i := strings.LastIndexByte(a, '/')
+		if i < 0 {
+			break
+		}
+		a = a[:i]
+	}
+	return "", false
+}
+
+// UseForAgent is the account a request of this agent goes out on. In the
+// manual mode an account held for the agent by name is the one, whatever
+// it answers: a request it refuses is refused, and none goes to another
+// account. Everybody else's go out on the account held.
+func (a *Accounts) UseForAgent(agent, model string) (string, string, error) {
+	if a.Manual {
+		a.mu.Lock()
+		account, ok := AgentFor(a.forAgents, agent)
+		cred := a.creds[account]
+		a.mu.Unlock()
+		if ok && cred != "" {
+			return account, cred, nil
+		}
+	}
+	return a.UseFor(model)
+}
+
 // Names are the accounts the meter has a credential for.
 func (a *Accounts) Names() []string {
 	a.mu.Lock()
@@ -464,7 +514,10 @@ func (a *Accounts) choose(now time.Time) (string, string, string) {
 // Logged is what the dispatcher's log holds of the accounts: which one
 // the proxy held last, and each one's standing as last read.
 type Logged struct {
-	Held     string                   `json:"held,omitempty"`
+	Held string `json:"held,omitempty"`
+	// For is the account held for named agents, by agent, beside the one
+	// held for everybody (the manual mode).
+	For      map[string]string        `json:"for,omitempty"`
 	Accounts map[string]LoggedAccount `json:"accounts"`
 }
 
@@ -490,7 +543,27 @@ func (a *Accounts) Seed(l Logged) {
 			a.held, a.since = l.Held, a.now()
 		}
 		a.seeded = true
+		// The accounts held for named agents, as the log has them now:
+		// only those the meter has a credential for.
+		forAgents, changed := map[string]string{}, false
+		for agent, account := range l.For {
+			if _, has := a.creds[account]; has {
+				forAgents[agent] = account
+			}
+		}
+		if len(forAgents) != len(a.forAgents) {
+			changed = true
+		}
+		for agent, account := range forAgents {
+			if a.forAgents[agent] != account {
+				changed = true
+			}
+		}
+		a.forAgents = forAgents
 		a.mu.Unlock()
+		if changed {
+			a.log().Info("the accounts held for named agents changed", "for", fmt.Sprint(forAgents))
+		}
 		switch {
 		case ok && l.Held != was:
 			a.log().Info("the model's account at the proxy changed", "from", was, "to", l.Held, "rule", "told", "why", "the dispatcher's log names it as held")

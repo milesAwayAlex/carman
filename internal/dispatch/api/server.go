@@ -427,10 +427,16 @@ func (s *Server) modelAccounts(_ http.ResponseWriter, r *http.Request, role Role
 		}
 		s.metered.Unlock()
 	}
-	if s.ModelAccounts == nil {
-		return meter.Logged{Accounts: map[string]meter.LoggedAccount{}}, nil
+	l := meter.Logged{Accounts: map[string]meter.LoggedAccount{}}
+	if s.ModelAccounts != nil {
+		var err error
+		if l, err = s.ModelAccounts(r.Context()); err != nil {
+			return nil, err
+		}
 	}
-	return s.ModelAccounts(r.Context())
+	var err error
+	l.For, err = s.heldFor(r.Context())
+	return l, err
 }
 
 // Record is a log entry as the API shows it.

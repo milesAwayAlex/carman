@@ -513,6 +513,12 @@ proxy once, as above (`model-account --all`). A change loses the prompt
 cache of every live conversation: the command says so, names the
 sessions in the middle of a turn, and needs `--now` then.
 
+To spend one account on chosen work without moving anybody else: `dispatcher
+account hold NAME --for AGENT,AGENT 'WHY'` holds it for those agents only
+(`trial` names every trial's agents), and `dispatcher account release --for
+AGENT,AGENT` ends it. A request that account refuses is refused; none goes
+to the other. `dispatch status` shows that account's standing apart.
+
 The model's credential can be held at the proxy too (ADR 0050), by one
 switch in the values:
 

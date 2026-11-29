@@ -1,9 +1,11 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -32,6 +34,31 @@ type AccountHeld struct {
 	// Busy are the sessions in the middle of a turn: a change of account
 	// loses the prompt cache of every live conversation, theirs at once.
 	Busy []string `json:"busy,omitempty"`
+	// For is the account held for named agents, by agent, beside Held.
+	For map[string]string `json:"for,omitempty"`
+}
+
+// heldFor is the account held for each named agent, by the log.
+func (s *Server) heldFor(ctx context.Context) (map[string]string, error) {
+	recs, err := s.Store.Last(ctx, meter.TypeModelAccountAgents, 500)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]string{}
+	for _, r := range recs {
+		var c meter.AgentsChange
+		if json.Unmarshal(r.Data, &c) != nil {
+			continue
+		}
+		for _, a := range c.Agents {
+			if c.Release {
+				delete(out, a)
+			} else {
+				out[a] = c.Account
+			}
+		}
+	}
+	return out, nil
 }
 
 // AccountRequest asks for another account to be held.
@@ -42,6 +69,10 @@ type AccountRequest struct {
 	Now bool `json:"now,omitempty"`
 	// Session is the asker's own, which is in a turn by asking.
 	Session string `json:"session,omitempty"`
+	// For: hold the account for these agents only, by name, beside the
+	// one held for everybody; with Release, stop holding one for them.
+	For     []string `json:"for,omitempty"`
+	Release bool     `json:"release,omitempty"`
 }
 
 func (s *Server) mayHold(c message.Caller) bool {
@@ -66,6 +97,9 @@ func (s *Server) accountNow(r *http.Request, own string) (AccountHeld, error) {
 	s.metered.Lock()
 	out.Has, out.Holds, out.Said = slices.Clone(s.meterHas), s.meterHolds, s.meterSaid
 	s.metered.Unlock()
+	if out.For, err = s.heldFor(r.Context()); err != nil {
+		return out, err
+	}
 	if s.Messages != nil {
 		busy, err := s.Messages.InTurn(r.Context())
 		if err != nil {
@@ -103,12 +137,15 @@ func (s *Server) accountHold(_ http.ResponseWriter, r *http.Request, _ Role) (an
 	if err := decode(r, &req); err != nil {
 		return nil, err
 	}
-	if strings.TrimSpace(req.Why) == "" {
+	if strings.TrimSpace(req.Why) == "" && !req.Release {
 		return nil, fmt.Errorf("%w: say why: it is recorded with the change", errBadRequest)
 	}
 	now, err := s.accountNow(r, req.Session)
 	if err != nil {
 		return nil, err
+	}
+	if len(req.For) > 0 || req.Release {
+		return s.accountForAgents(r, c, req, now)
 	}
 	switch {
 	case len(now.Has) == 0 || time.Since(now.Said) > 5*time.Minute:
@@ -139,6 +176,79 @@ func (s *Server) accountHold(_ http.ResponseWriter, r *http.Request, _ Role) (an
 	}
 	now.Held, now.Since, now.By, now.Why = req.Account, t, by, req.Why
 	return now, nil
+}
+
+var agentName = regexp.MustCompile(`^[a-z0-9][a-z0-9/-]{0,80}$`)
+
+// accountForAgents holds an account for named agents only, or releases
+// it: their requests go out on it and everybody else's on the account
+// held, so nobody else's conversation loses its prompt cache.
+func (s *Server) accountForAgents(r *http.Request, c message.Caller, req AccountRequest, now AccountHeld) (any, error) {
+	if len(req.For) == 0 {
+		return nil, fmt.Errorf("%w: say for which agents (--for NAME,NAME)", errBadRequest)
+	}
+	for _, a := range req.For {
+		if !agentName.MatchString(a) {
+			return nil, fmt.Errorf("%w: %q is not an agent's name (trial names every trial's agents, trial/NAME one trial's)", errBadRequest, a)
+		}
+	}
+	// The sessions of the agents named that are in a turn: theirs are
+	// the caches lost.
+	var busy []string
+	for _, b := range now.Busy {
+		agent, _, _ := strings.Cut(b, "/")
+		if _, named := meter.AgentFor(sliceSet(req.For), agent); named {
+			busy = append(busy, b)
+		}
+	}
+	change := meter.AgentsChange{Account: req.Account, Agents: req.For, Release: req.Release, Why: req.Why}
+	switch {
+	case req.Release:
+		change.Account = ""
+		var held []string
+		for _, a := range req.For {
+			if _, ok := now.For[a]; ok {
+				held = append(held, a)
+			}
+		}
+		if len(held) == 0 {
+			return nil, fmt.Errorf("%w: no account is held for %s", errBadRequest, strings.Join(req.For, ", "))
+		}
+	case len(now.Has) == 0 || time.Since(now.Said) > 5*time.Minute:
+		return nil, fmt.Errorf("%w: the proxy's meter has not said which accounts it has a credential for; nothing is changed", errBadRequest)
+	case !slices.Contains(now.Has, req.Account):
+		return nil, fmt.Errorf("%w: the proxy has no credential for an account %q; it has: %s", errBadRequest, req.Account, strings.Join(now.Has, ", "))
+	}
+	if len(busy) > 0 && !req.Now {
+		return nil, fmt.Errorf("%w: the conversations of the agents named lose their prompt cache, and these sessions of theirs are in the middle of a turn: %s. Wait for them, or say --now", errHeld, strings.Join(busy, ", "))
+	}
+	change.By = message.Owner
+	switch {
+	case c.Host:
+		change.By = "place/" + c.Agent
+	case !c.Owner:
+		change.By = "agent/" + c.Agent
+	}
+	data, _ := json.Marshal(change)
+	t := time.Now().UTC()
+	if err := s.Store.Emit(r.Context(), dispatch.Event{ID: meter.TypeModelAccountAgents + "/" + t.Format(time.RFC3339Nano),
+		Type: meter.TypeModelAccountAgents, Source: "dispatcher", Subject: change.Account, Time: t, Data: data}); err != nil {
+		return nil, err
+	}
+	var err error
+	if now.For, err = s.heldFor(r.Context()); err != nil {
+		return nil, err
+	}
+	now.Busy = busy
+	return now, nil
+}
+
+func sliceSet(names []string) map[string]string {
+	out := map[string]string{}
+	for _, n := range names {
+		out[n] = n
+	}
+	return out
 }
 
 func orNoAgents(a []string) string {

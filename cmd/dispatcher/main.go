@@ -99,6 +99,9 @@ dispatcher limit [AGENT [--day N] [--pod N] | AGENT off | AGENT definition]
                                           the owner's: agents' limits at the proxy, in weighted tokens, and
                                           their standing; set, lift, or go back to the definition's
 dispatcher account                        which of the model's accounts the proxy holds, since when, and who said so
+dispatcher account hold NAME --for AGENT,AGENT 'WHY' [--now]   the same may: hold an account for named agents only
+                                          (trial: every trial's agents); everybody else stays on the account held
+dispatcher account release --for AGENT,AGENT   stop holding an account for them
 dispatcher account hold NAME 'WHY' [--now]   the owner's, his machine's and the agents' the installation names: tell the
                                           proxy to hold another account. Every live conversation loses its prompt
                                           cache; --now: though sessions are in the middle of a turn

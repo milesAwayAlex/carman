@@ -392,7 +392,26 @@ func standing(ctx context.Context, c *api.Client) error {
 	if len(account) > 0 {
 		a := account[len(account)-1]
 		fmt.Printf("model account: %s, since %s; readings from before are of another account and are left out\n", a.Subject, a.Time.UTC().Format("2006-01-02 15:04 UTC"))
+		all := rs
 		rs = sinceAccount(rs, []dispatch.Record{{Seq: a.Seq, Event: a.Event}})
+		defer func() {
+			// The other accounts, by the readings that say they are
+			// theirs: requests sent out on an account held for named
+			// agents.
+			others := map[string][]dispatch.Record{}
+			for _, r := range all {
+				var rd reading
+				if json.Unmarshal(r.Data, &rd) == nil && rd.Account != "" && rd.Account != a.Subject && r.Seq > a.Seq {
+					others[rd.Account] = append(others[rd.Account], r)
+				}
+			}
+			for _, n := range sortedKeys(others) {
+				fmt.Printf("account %s, not the one held for everybody; by the requests that went out on it:\n", n)
+				for _, l := range usageLines(others[n], now) {
+					fmt.Println("  " + l)
+				}
+			}
+		}()
 	}
 	for _, l := range usageLines(rs, now) {
 		fmt.Println(l)

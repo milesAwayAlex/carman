@@ -143,7 +143,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if p.Accounts != nil {
 		// By the request's model: one whose own limit is spent on the
 		// account held goes out on another.
-		account, cred, err = p.Accounts.UseFor(peekModel(r))
+		account, cred, err = p.Accounts.UseForAgent(who.Agent, peekModel(r))
 	} else {
 		cred, err = p.Credential()
 	}

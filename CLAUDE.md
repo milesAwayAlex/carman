@@ -93,7 +93,11 @@ Built so far:
   for the owner, his machine and the agents listed in
   `egress.model.accounts.agents`; it says that every conversation loses
   its prompt cache and needs `--now` while a session is in a turn
-  (`scripts/check-account.sh CONTEXT`).
+  (`scripts/check-account.sh CONTEXT`). There too an account can be held
+  for named agents only (`account hold NAME --for AGENT,AGENT 'WHY'`,
+  `account release --for ...`; ADR new-an-account-held-for-named-agents,
+  proposed): their requests go out on it with no falling back, everybody
+  else's on the account held, and readings say which account they are of.
   `dispatcher plan` (ADR 0077, proposed)
   says which account the proxy should hold now and over the next seven
   days, by arithmetic on the readings (each account's five-hour, seven-day

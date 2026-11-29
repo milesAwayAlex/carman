@@ -291,3 +291,44 @@ func TestAccountsChangeOnlyWhenTold(t *testing.T) {
 		t.Fatalf("on a name it has not: %q", a.Held())
 	}
 }
+
+// An account held for named agents: their requests go out on it and
+// everybody else's on the account held; a trial's agents are named by
+// "trial"; nothing falls back; released, they are as everybody.
+func TestAccountsHeldForNamedAgents(t *testing.T) {
+	a, _, switches := twoAccounts(t)
+	a.Manual = true
+	a.Seed(Logged{Held: "one", For: map[string]string{"trial": "two", "assistant": "two", "ghost": "three"}})
+	for agent, want := range map[string]string{"platform": "one", "assistant": "two", "trial/stream-notes/worker": "two", "trial": "two", "trials": "one", "": "one", "ghost": "one"} {
+		if n, cred, err := a.UseForAgent(agent, "strong-1"); err != nil || n != want || cred != "Bearer cred-"+want {
+			t.Errorf("agent %q goes out on %q (%v), want %q", agent, n, err, want)
+		}
+	}
+	// The named account refuses: the request still goes out on it.
+	a.SawFor("two", "strong-1", LimitInfo{Status: "rejected", RateLimitType: "seven_day", ResetsAt: 1,
+		Windows: map[string]Window{"seven_day": {Utilization: 1, ResetsAt: 1 << 40}, "five_hour": {Utilization: 1, ResetsAt: 1 << 40}}})
+	if n, _, _ := a.UseForAgent("assistant", "strong-1"); n != "two" {
+		t.Fatalf("after a refusal the named agent goes out on %q", n)
+	}
+	if a.Held() != "one" || len(*switches) != 0 {
+		t.Fatalf("the account held for everybody moved: %q %+v", a.Held(), *switches)
+	}
+	// One trial only; then released.
+	a.Seed(Logged{Held: "one", For: map[string]string{"trial/evals": "two"}})
+	if n, _, _ := a.UseForAgent("trial/evals/worker", ""); n != "two" {
+		t.Errorf("the named trial goes out on %q", n)
+	}
+	if n, _, _ := a.UseForAgent("trial/other/worker", ""); n != "one" {
+		t.Errorf("another trial goes out on %q", n)
+	}
+	a.Seed(Logged{Held: "one"})
+	if n, _, _ := a.UseForAgent("trial/evals/worker", ""); n != "one" {
+		t.Errorf("released, it goes out on %q", n)
+	}
+	// Outside the manual mode nothing is held for anybody by name.
+	b, _, _ := twoAccounts(t)
+	b.Seed(Logged{Held: "one", For: map[string]string{"assistant": "two"}})
+	if n, _, _ := b.UseForAgent("assistant", ""); n != "one" {
+		t.Errorf("in the rules mode a named agent goes out on %q", n)
+	}
+}

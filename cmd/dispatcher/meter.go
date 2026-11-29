@@ -470,8 +470,15 @@ func serveTrials(ctx context.Context, tl string, proxy *meter.Proxy, credential 
 	if _, err := fmt.Sscan(envOr("METER_TRIAL_REQUESTS", "0"), &limits.Requests); err != nil || limits.Requests < 0 {
 		return meter.Listener{}, errors.New("METER_TRIAL_REQUESTS is how many requests trials may make in a day, a whole number")
 	}
+	// With several accounts a trial's request goes out on the account held
+	// for it by name, if one is, and what its answers say of that account's
+	// standing is read as any other's.
 	trials := &meter.Proxy{Upstream: up, Transport: proxy.Transport, Credential: credential, Identify: taddrs.Lookup,
-		CallerHeader: proxy.CallerHeader, Direct: true, Admit: limits.Admit, Ledger: ledger, Log: log, Shapes: proxy.Shapes}
+		CallerHeader: proxy.CallerHeader, Direct: true, Admit: limits.Admit, Ledger: ledger, Log: log, Shapes: proxy.Shapes,
+		Accounts: proxy.Accounts}
+	if proxy.Accounts != nil {
+		trials.Observer = proxy.Observer
+	}
 	ln, err := net.Listen("tcp", tl)
 	if err != nil {
 		return meter.Listener{}, err
