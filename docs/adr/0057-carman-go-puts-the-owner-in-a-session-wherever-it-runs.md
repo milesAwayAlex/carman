@@ -218,6 +218,35 @@ in his own command, from any directory).
   is listed keeps its count until it is gone to or its messages are
   marked: nothing is marked read by age.
 
+**Which sessions need him** (added 2026-11-29; the owner: "i do not know
+which conversations actually need my attention"). A session that finishes
+its turn and waits, its report being its last answer, sent him no message
+and so showed nothing.
+
+- A session needs him when it has unread messages for him, or when it is
+  idle at a terminal and went idle after he last went to it (or he never
+  did): it finished a turn he has not seen. The list says which: `idle,
+  finished 07:25, not seen` (his clock; with the day when it is not
+  today) against `idle, seen`. A line above the list says how many need
+  him (`3 need you`); `--list --names` stays names only.
+- The order: unread and idle, unread and working, finished and not seen,
+  idle and seen, busy, not running.
+- Two facts are new in the dispatcher. A session's record keeps when it
+  went idle (kept while it stays idle, set again after a turn). A visit is
+  an event, `session.visited`, recorded with the owner's token as marking
+  read is (`POST /v1/sessions/ID/visited`); the machine's token cannot.
+  Peers give both, for an idle session, to the owner and his machine.
+- `carman go` records the visit as it attaches and again as it leaves, so
+  that what the session finished while he was in it is seen. Without the
+  owner's token it cannot, and says the list will go on saying not seen.
+- Judged only where it means something: not a busy session, a headless
+  run, or one not running. A session that went idle before the dispatcher
+  kept when is judged by when it was last heard from. With a dispatcher
+  that tells none of this, no session is judged and the list is as before.
+- The count of unread messages is made in the query, per sender, over all
+  of them. It was read from the owner's oldest 200 unread messages, so a
+  session that wrote today counted for nothing behind 200 old ones.
+
 ## Tried
 
 In a standing agent's pod, with two trial sessions and a tmux server of

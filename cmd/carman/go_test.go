@@ -57,6 +57,71 @@ func TestR2GoOrder(t *testing.T) {
 	}
 }
 
+// TestR2GoNeedsYou: the list says of each idle session whether the owner
+// has seen what it finished: it went idle after he last went to it, or he
+// never went. Those are listed before the idle ones he has seen, after the
+// ones with something unread for him, and a line above says how many need
+// him. A busy session, a headless run and one not running are not judged.
+func TestR2GoNeedsYou(t *testing.T) {
+	now := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
+	at := func(m int) time.Time { return now.Add(-time.Duration(m) * time.Minute) }
+	idle := func(id, name string, finished, visited time.Time, unread int) message.Peer {
+		return message.Peer{Address: "session/" + id, Kind: "session", Agent: "desk", Name: name, Named: "desk/" + name, Running: true, State: "idle",
+			Pod: "agent-desk-0", Mode: "interactive", Standing: true, Seen: at(1), IdleSince: finished, Visited: visited, ForOwner: unread}
+	}
+	all := sessions([]message.Peer{
+		idle("aaaa0001", "seen", at(300), at(200), 0),
+		idle("aaaa0002", "finished-since", at(275), at(400), 0),
+		idle("aaaa0003", "never-gone-to", at(60*30), time.Time{}, 0),
+		idle("aaaa0004", "wrote", at(10), at(5), 2),
+		// One that went idle before the dispatcher kept when: by when it was heard from.
+		idle("aaaa0005", "old-and-seen", time.Time{}, at(0), 0),
+		{Address: "session/aaaa0006", Kind: "session", Agent: "desk", Name: "working", Named: "desk/working", Running: true, State: "busy", Pod: "agent-desk-0", Mode: "interactive", Standing: true, Seen: at(1)},
+		{Address: "session/aaaa0007", Kind: "session", Agent: "review", Running: true, State: "idle", Pod: "review-1", Mode: "headless", Seen: at(1)},
+		{Address: "session/aaaa0008", Kind: "session", Agent: "desk", Name: "closed", Named: "desk/closed", State: "not running (kept)", Pod: "agent-desk-0", Mode: "interactive", Standing: true, Seen: at(9)},
+	})
+	var got []string
+	lines := map[string]string{}
+	for _, s := range all {
+		got = append(got, s.By())
+		lines[s.By()] = strings.Join(strings.Fields(s.line(now)), " ")
+	}
+	want := "desk/wrote desk/finished-since desk/never-gone-to desk/seen desk/old-and-seen session/aaaa0007 desk/working desk/closed"
+	if strings.Join(got, " ") != want {
+		t.Errorf("order:\n got %s\nwant %s", strings.Join(got, " "), want)
+	}
+	for by, has := range map[string]string{
+		"desk/finished-since": "idle, finished 07:25, not seen aaaa0002",
+		"desk/never-gone-to":  "idle, finished Nov 28 06:00, not seen aaaa0003",
+		"desk/seen":           "idle, seen aaaa0001",
+		"desk/old-and-seen":   "idle, seen aaaa0005",
+		"desk/wrote":          "idle, seen, 2 unread for you aaaa0004",
+		"desk/working":        "busy aaaa0006",
+		"session/aaaa0007":    "idle, headless aaaa0007",
+		"desk/closed":         "not running aaaa0008",
+	} {
+		if !strings.Contains(lines[by], has) {
+			t.Errorf("%s: %q lacks %q", by, lines[by], has)
+		}
+	}
+	if needing(all) != "3 need you" || needing(all[:1]) != "1 needs you" || needing(all[3:]) != "none needs you" {
+		t.Errorf("the total: %q, %q, %q", needing(all), needing(all[:1]), needing(all[3:]))
+	}
+	// A dispatcher from before it told of this says it of no session:
+	// then none is judged, and the list is as it was.
+	for _, s := range sessions(somePeers(now)) {
+		if l := s.line(now); strings.Contains(l, "seen") || s.unseen() {
+			t.Errorf("judged with a dispatcher that does not tell: %q", l)
+		}
+	}
+	// The numbered list begins with it.
+	var out bytes.Buffer
+	pick(all, strings.NewReader("\n"), &out, false)
+	if !strings.HasPrefix(out.String(), "3 need you\n 1  desk/wrote") {
+		t.Errorf("the list: %q", out.String())
+	}
+}
+
 // TestR2GoOlderDispatcher: a dispatcher that does not yet say a session's
 // pod and how it runs apart says them in words, which are read.
 func TestR2GoOlderDispatcher(t *testing.T) {

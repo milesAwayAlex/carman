@@ -246,7 +246,9 @@ Built so far:
   `priority add|drop|first|again`), and `carman inbox [--read]` and `carman read
   ID` show and mark what is unread for the owner, as the owner (the token
   in the file `CARMAN_OWNER_TOKEN_FILE` names); going to a session marks
-  read what it sent him.
+  read what it sent him and records the visit, and the list says which
+  sessions need him: those with unread messages, and those that finished
+  a turn since he last went to them (`idle, finished 07:25, not seen`).
 - The definition from within (ADR 0056, proposed): an agent with
   `definition: true` reads the installation's definition in its pod
   (`agent-definition clone|update|propose`), and its proposal, a message

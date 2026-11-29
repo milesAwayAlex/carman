@@ -45,6 +45,7 @@ const (
 	TypeSessionStarted = "session.started" // subject the session's id; data a Session
 	TypeSessionEnded   = "session.ended"   // subject the session's id; data a Session and why
 	TypeSessionCut     = "session.cut"     // a turn ended on an error of the model's API; data which, how many running, and what was done
+	TypeVisited        = "session.visited" // subject the session's id: the owner went to it (ADR 0057)
 	TypeWatch          = "session.watch"   // subject the watched session; data who to tell
 	TypeWatched        = "session.watched" // ID session.watched/WATCH: the watch was answered
 
@@ -117,6 +118,9 @@ type Session struct {
 	Cwd     string    `json:"cwd,omitempty"`
 	Started time.Time `json:"started,omitzero"`
 	Seen    time.Time `json:"seen,omitzero"`
+	// IdleAt is when it last went idle (a turn of its ended), kept while
+	// it stays idle; zero for one that went idle before this was kept.
+	IdleAt time.Time `json:"idle_at,omitzero"`
 	// Woke are the messages a wake handed this session with no word from
 	// it since: if its harness is then found gone, they were handed to
 	// nobody (ADR 0053).
@@ -156,6 +160,9 @@ type Store interface {
 	Emit(ctx context.Context, e dispatch.Event) error
 	Claim(ctx context.Context, e dispatch.Event) (bool, error)
 	Unmarked(ctx context.Context, to []string, kind string, limit int) ([]dispatch.Record, error)
+	// UnreadFrom is how many messages to an address are not read, by
+	// who sent each: all of them, however many there are.
+	UnreadFrom(ctx context.Context, to string) (map[string]int, error)
 	About(ctx context.Context, subject string) ([]dispatch.Record, error)
 	Answers(ctx context.Context, id string) ([]dispatch.Record, error)
 	OfTypeAbout(ctx context.Context, typ, subject string) ([]dispatch.Record, error)

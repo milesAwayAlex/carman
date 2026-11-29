@@ -56,6 +56,30 @@ func (d *Dispatcher) Unmarked(ctx context.Context, to []string, kind string, lim
 	return pgx.CollectRows(rows, scanRecord)
 }
 
+// UnreadFrom counts the messages to an address that are not read, by sender.
+func (d *Dispatcher) UnreadFrom(ctx context.Context, to string) (map[string]int, error) {
+	rows, err := d.pool.Query(ctx, `SELECT m.data->>'from', count(*) FROM events m
+		WHERE m.type = 'message.sent' AND (m.data->>'to') = $1
+		  AND NOT EXISTS (SELECT 1 FROM events x WHERE x.id = 'message.read/' || m.subject)
+		GROUP BY 1`, to)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]int{}
+	for rows.Next() {
+		var from *string
+		var n int
+		if err := rows.Scan(&from, &n); err != nil {
+			return nil, err
+		}
+		if from != nil {
+			out[*from] = n
+		}
+	}
+	return out, rows.Err()
+}
+
 // About is every event whose subject is the one given, in order.
 func (d *Dispatcher) About(ctx context.Context, subject string) ([]dispatch.Record, error) {
 	rows, err := d.pool.Query(ctx, `SELECT seq, id, type, source, subject, time, data

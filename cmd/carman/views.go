@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"slices"
@@ -346,9 +347,23 @@ func inboxCmd(word string, args []string, out io.Writer) int {
 	return exitLeft
 }
 
-// looked marks read what the session gone to sent the owner: he went to
-// look. Without the owner's token nothing is marked, and that is said when
-// something of the session's is unread.
+// visited tells the dispatcher that the owner went to a session, as the
+// owner: what it has finished by now, he has seen. A dispatcher from before
+// visits were kept is not an error to tell him of.
+func visited(ctx context.Context, c config, s session, out io.Writer) {
+	cl, err := asOwner(c)
+	if err != nil || s.ID == "" {
+		return
+	}
+	err = cl.Do(ctx, http.MethodPost, "/v1/sessions/"+url.PathEscape(s.ID)+"/visited", nil, nil, nil)
+	if err != nil && !strings.Contains(err.Error(), ": 404 ") {
+		fmt.Fprintf(out, "carman go: that you went to %s is not recorded: %v\n", s.By(), err)
+	}
+}
+
+// looked records the visit and marks read what the session gone to sent
+// the owner: he went to look. Without the owner's token neither is done,
+// and that is said when the session has something for him.
 func looked(ctx context.Context, c config, s session, out io.Writer) {
 	if s.ID == "" {
 		return
@@ -357,9 +372,12 @@ func looked(ctx context.Context, c config, s session, out io.Writer) {
 	if err != nil {
 		if s.ForOwner > 0 {
 			fmt.Fprintf(out, "carman go: %d unread from %s stay unread: %v\n", s.ForOwner, s.By(), err)
+		} else if s.unseen() {
+			fmt.Fprintf(out, "carman go: that you went to %s is not recorded, and the list goes on saying not seen: %v\n", s.By(), err)
 		}
 		return
 	}
+	visited(ctx, c, s, out)
 	items, err := unread(ctx, cl)
 	if err != nil {
 		fmt.Fprintf(out, "carman go: what %s sent you is not marked read: %v\n", s.By(), err)
