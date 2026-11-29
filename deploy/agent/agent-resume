@@ -176,7 +176,7 @@ PY
     # ends the session, and with it this process and the pod.
     cat > /tmp/agent-resume-window <<EOF
 . /usr/local/lib/agent-env
-claude --resume '$resume' ${model:+--model $model} $flags
+claude --resume '$resume' ${model:+--model $model} ${AGENT_EFFORT:+--effort $AGENT_EFFORT} $flags
 echo
 echo "The harness has ended. Leave this shell too (exit) and the pod ends."
 exec "\${SHELL:-/bin/bash}" -l
@@ -227,6 +227,9 @@ EOF
     # A run the queue started names its model (TASK_MODEL); else the
     # conversation's own, else the agent's first.
     [ -z "${TASK_MODEL:-}" ] || model="$TASK_MODEL"
+    # Its effort the same way: the queue's for this run (TASK_EFFORT), else
+    # the agent's (AGENT_EFFORT), else none is said.
+    effort="${TASK_EFFORT:-${AGENT_EFFORT:-}}"
     [ -n "$model" ] || model="$(echo "${CMEM_ROUTINE_MODELS:-}" | cut -d, -f1)"
     # The message, taken: from now it is this session's, delivered at its start.
     # A dispatcher that is restarting is waited for, a minute at most.
@@ -242,12 +245,12 @@ EOF
 $text"
     flags="$(cmem routine --flags)" || flags="--permission-mode dontAsk --allowedTools 'Bash(dispatcher *)'"
     eval "set -- $flags"
-    echo "agent-resume: message $msg for $id, in $cwd, ${model:-the harness's default model}"
+    echo "agent-resume: message $msg for $id, in $cwd, ${model:-the harness's default model}${effort:+, effort $effort}"
     out="$(mktemp)" rc=0 since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     # shellcheck disable=SC2086
     # The prompt on stdin: the flags end with lists that would take it.
     # A stream, for the plan's limits as the harness last saw them.
-    (cd "$cwd" && printf '%s\n' "$text" | claude -p $how ${model:+--model "$model"} \
+    (cd "$cwd" && printf '%s\n' "$text" | claude -p $how ${model:+--model "$model"} ${effort:+--effort "$effort"} \
         ${CMEM_ROUTINE_BUDGET_USD:+--max-budget-usd "$CMEM_ROUTINE_BUDGET_USD"} --output-format stream-json --verbose "$@") > "$out" 2>/tmp/harness.err || rc=$?
     # What it cost, as a routine's run records it (run.usage); never a failure.
     cmem routine --usage-of "$out" --message "$msg" --since "$since" ${model:+--models "$model"} \

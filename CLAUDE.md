@@ -71,7 +71,11 @@ Built so far:
   and can be given plugins, MCP servers, a cloud
   identity and commands of the installation's own. An entry's `tools:`
   is `all`, `memory`, or a map naming all it may do, as the dreamer is
-  held (ADR 0061, proposed).
+  held (ADR 0061, proposed). An agent's `effort:` (low to max; `agent.effort`
+  for all) is the effort its harness is started with, in every start the
+  platform makes; the queue's hard items take `queue.strongestEffort`, and
+  an item may name its own (ADR new-effort-is-said-where-the-model-is,
+  proposed).
 
 - Several accounts for the model (ADR 0055, proposed): the installation's
   definition lists them by name with the command that prints each one's

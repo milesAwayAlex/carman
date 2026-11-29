@@ -87,6 +87,8 @@ type Message struct {
 	// dispatcher itself sends it for the owner's queue (ADR
 	// 0079); a sender cannot say it.
 	Model string `json:"model,omitempty"`
+	// Effort is the effort that run is started with, said the same way.
+	Effort string `json:"effort,omitempty"`
 	// Resends is the message this one sends again, after a limit.
 	Resends string `json:"resends,omitempty"`
 }
@@ -429,8 +431,9 @@ type SendOptions struct {
 	AgainAfterLimit bool
 	// id: the id it is sent under, for a message asked for at a time.
 	id string
-	// Model: the model its run is to use (SendQueued only).
-	Model string
+	// Model: the model its run is to use (SendQueued only); Effort, its effort.
+	Model  string
+	Effort string
 }
 
 // SendQueued sends an item of the owner's queue to an agent, as the owner,
@@ -438,8 +441,8 @@ type SendOptions struct {
 // starts uses the model given, and its answer goes to the owner like any
 // answer to him. The id is the message's, made by the caller, which has
 // recorded it before sending.
-func (s *Service) SendQueued(ctx context.Context, id, to, body, model string) (Result, error) {
-	return s.send(ctx, Caller{Owner: true}, "", to, body, "", true, SendOptions{Model: model, id: id})
+func (s *Service) SendQueued(ctx context.Context, id, to, body, model, effort string) (Result, error) {
+	return s.send(ctx, Caller{Owner: true}, "", to, body, "", true, SendOptions{Model: model, Effort: effort, id: id})
 }
 
 // SendWith is Send with options.
@@ -465,7 +468,7 @@ func (s *Service) send(ctx context.Context, c Caller, session, given, body, answ
 	if len(body) > 64<<10 {
 		return Result{}, fmt.Errorf("%w: a message is at most 64 KiB; put more in a file or a repository and send where it is", ErrInvalid)
 	}
-	m := Message{ID: newID(), Given: given, Body: body, Answers: answers, Sent: s.now().UTC(), AgainAfterLimit: o.AgainAfterLimit, Model: o.Model}
+	m := Message{ID: newID(), Given: given, Body: body, Answers: answers, Sent: s.now().UTC(), AgainAfterLimit: o.AgainAfterLimit, Model: o.Model, Effort: o.Effort}
 	if o.id != "" {
 		m.ID = o.id
 	}
@@ -679,6 +682,9 @@ func (s *Service) start(ctx context.Context, m Message, agent, session string, l
 	env := map[string]string{"TASK_MESSAGE": m.ID}
 	if m.Model != "" {
 		env["TASK_MODEL"] = m.Model
+	}
+	if m.Effort != "" {
+		env["TASK_EFFORT"] = m.Effort
 	}
 	if session != "" {
 		env["TASK_SESSION"] = session

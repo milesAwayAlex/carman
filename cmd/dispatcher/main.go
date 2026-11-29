@@ -113,7 +113,7 @@ dispatcher priority [list]                    the priorities, their parts of the
 dispatcher priority set NAME --share N [--default] [--note 'WORDS']
                                               the owner's or his machine's: make or change one; a part is a share of the sum
 dispatcher priority remove NAME               the same: remove one with nothing waiting under it
-dispatcher priority add NAME 'WHAT' [--hard] [--model M] [--first]
+dispatcher priority add NAME 'WHAT' [--hard] [--model M] [--effort LEVEL] [--first]
                                               the same: something to be done under it; --hard: for the strongest model
 dispatcher priority start|done ID ['NOTE']    an item is begun or finished (an agent may say this of its own work)
 dispatcher priority drop|first ID             the owner's: not to be done; or before the others of its priority
@@ -881,8 +881,8 @@ func serve(ctx context.Context) error {
 	} else if on {
 		q := &queueRunner{cfg: qc, list: priorities, store: d, now: time.Now, log: logger,
 			hold: queueHold(readings, modelAccounts, pacing, planCeiling, time.Now),
-			send: func(ctx context.Context, id, to, body, model string) error {
-				res, err := messages.SendQueued(ctx, id, to, body, model)
+			send: func(ctx context.Context, id, to, body, model, effort string) error {
+				res, err := messages.SendQueued(ctx, id, to, body, model, effort)
 				if err == nil && res.State == "refused" {
 					err = errors.New(res.Detail)
 				}

@@ -112,6 +112,8 @@ case "${1:-}" in
     # the one to go on with. None starts a new one.
     name="$2"; id="${3:-}"
     model="$(model_of "$name")"
+    # The effort the definition gives this agent, if any (AGENT_EFFORT).
+    effort="${AGENT_EFFORT:-}"
     set +eu
     . "${AGENT_ENV_FILE:-/usr/local/lib/agent-env}"
     # Messages reach it as AGENT/NAME (ADR 0045).
@@ -127,10 +129,10 @@ case "${1:-}" in
     if [ -n "$id" ]; then
         # If the harness gives the conversation up at once, start new.
         began="$(date +%s)"
-        claude --name "$name" ${model:+--model "$model"} --resume "$id" ||
-            { [ $(( $(date +%s) - began )) -gt 10 ] || claude --name "$name" ${model:+--model "$model"} || true; }
+        claude --name "$name" ${model:+--model "$model"} ${effort:+--effort "$effort"} --resume "$id" ||
+            { [ $(( $(date +%s) - began )) -gt 10 ] || claude --name "$name" ${model:+--model "$model"} ${effort:+--effort "$effort"} || true; }
     else
-        claude --name "$name" ${model:+--model "$model"} || true
+        claude --name "$name" ${model:+--model "$model"} ${effort:+--effort "$effort"} || true
     fi
     # The window outlives the harness: a shell is left in the directory.
     # Leaving that shell as well says the session is done with, and it is

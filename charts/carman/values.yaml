@@ -237,6 +237,9 @@ dispatcher:
     # Not the strongest model: that is for what is marked hard.
     model: ""
     strongest: ""
+    # The effort a hard item's run is started with; an item may name its
+    # own (priority add --effort). Empty: the agent's own.
+    strongestEffort: ""
   # The improvement loop (ADR 0058): the list of what should be improved in
   # the platform itself is kept in the dispatcher's log, and read with
   # `scripts/deploy.sh CONTEXT dispatch improve`. The owner and the owner's
@@ -327,6 +330,11 @@ dispatcher:
 agent:
   # The agent image: the harness, the memory client and the routines. Required.
   image: ""
+  # The effort every agent's harness is started with, for models that take
+  # one: low, medium, high, xhigh or max. An agent's own entry (effort:
+  # LEVEL) says otherwise for it, as its models do; the dreamer's is
+  # dreamer.effort. Empty: nothing is said and the harness's own stands.
+  effort: ""
   # The secret holding the harness's model credential, under the key `token`.
   modelSecret: model-credential
   # Who holds that credential (ADR 0050):

@@ -186,7 +186,7 @@ spec:
             {{- if and .model (eq .model .strongest) }}{{ fail "dispatcher.queue: model is what an item runs on unless it is hard, and is not the strongest" }}{{ end }}
             # The owner's queue, worked through by itself (ADR 0079).
             - name: DISPATCHER_QUEUE
-              value: {{ dict "agent" .agent "running" (.running | default 1 | int) "model" (.model | default "") "strongest" (.strongest | default "") | toJson | quote }}
+              value: {{ dict "agent" .agent "running" (.running | default 1 | int) "model" (.model | default "") "strongest" (.strongest | default "") "strongestEffort" (.strongestEffort | default "") | toJson | quote }}
             {{- end }}
             {{- end }}
             # The improvement loop's settings (ADR 0058).

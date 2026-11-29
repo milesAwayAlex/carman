@@ -163,6 +163,17 @@ func harnessResult(out []byte) (result struct {
 	return result, rateLimit, ok
 }
 
+// harnessArgs is what the harness is started with for a routine's run.
+func (c *command) harnessArgs(model, prompt string) []string {
+	args := append([]string{"-p", prompt, "--model", model, "--output-format", "stream-json", "--verbose"}, c.harnessFlags()...)
+	// The effort the installation's definition gives this agent (ADR
+	// new-effort-is-said-where-the-model-is); none, and none is said.
+	if effort := c.getenv("AGENT_EFFORT"); effort != "" {
+		args = append(args, "--effort", effort)
+	}
+	return args
+}
+
 // runHarness starts the harness on a prompt. Tests put a stand-in here.
 var runHarness = func(c *command, model, prompt string) attempt {
 	// CMEM_ROUTINE_HARNESS_CMD is a shell command that reads the prompt on standard
@@ -175,7 +186,7 @@ var runHarness = func(c *command, model, prompt string) attempt {
 	} else {
 		// A stream, for the plan's limits as the harness last saw them
 		// beside its result.
-		args := append([]string{"-p", prompt, "--model", model, "--output-format", "stream-json", "--verbose"}, c.harnessFlags()...)
+		args := c.harnessArgs(model, prompt)
 		cmd = exec.CommandContext(c.ctx, "claude", args...)
 		// A restricted harness reads files in its working directory without
 		// asking. Its own is empty, so that it reads what it was given and

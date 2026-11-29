@@ -40,6 +40,7 @@ type queueStarted struct {
 	Item    string `json:"item"`
 	Message string `json:"message"`
 	Model   string `json:"model"`
+	Effort  string `json:"effort,omitempty"`
 	Agent   string `json:"agent"`
 }
 
@@ -53,6 +54,9 @@ type queueConfig struct {
 	// hard item runs on. Empty: the agent's own first model.
 	Model     string `json:"model"`
 	Strongest string `json:"strongest"`
+	// StrongestEffort is the effort a hard item's run is started with;
+	// an item's own comes first. Empty: the agent's own.
+	StrongestEffort string `json:"strongestEffort"`
 }
 
 func parseQueue(raw string) (queueConfig, bool, error) {
@@ -68,6 +72,9 @@ func parseQueue(raw string) (queueConfig, bool, error) {
 	}
 	if c.Running <= 0 {
 		c.Running = 1
+	}
+	if !budget.Efforts[c.StrongestEffort] {
+		return c, false, errors.New("DISPATCHER_QUEUE: strongestEffort is low, medium, high, xhigh or max")
 	}
 	if c.Model != "" && c.Model == c.Strongest {
 		return c, false, errors.New("DISPATCHER_QUEUE: model is what an item runs on unless it is hard, and is not the strongest")
@@ -87,7 +94,7 @@ type queueRunner struct {
 	store queueStore
 	// send sends an item's words to the agent under the id given; status
 	// is what became of a message.
-	send   func(ctx context.Context, id, to, body, model string) error
+	send   func(ctx context.Context, id, to, body, model, effort string) error
 	status func(ctx context.Context, id string) (message.Status, error)
 	// hold says whether work on a model waits for usage, and why.
 	hold func(ctx context.Context, model string) (bool, string)
@@ -106,6 +113,18 @@ func (q *queueRunner) model(it budget.Item) string {
 		return q.cfg.Strongest
 	}
 	return q.cfg.Model
+}
+
+// effort is the effort an item's run is started with: its own, the
+// installation's for a hard one, or none, which leaves the agent's.
+func (q *queueRunner) effort(it budget.Item) string {
+	switch {
+	case it.Effort != "":
+		return it.Effort
+	case it.Hard:
+		return q.cfg.StrongestEffort
+	}
+	return ""
 }
 
 // started are the queue's own starts, the latest for each item.
@@ -235,17 +254,17 @@ func (q *queueRunner) Pass(ctx context.Context) error {
 
 func (q *queueRunner) start(ctx context.Context, it budget.Item, model string) error {
 	id := message.NewID()
-	data, _ := json.Marshal(queueStarted{Item: it.ID, Message: id, Model: model, Agent: q.cfg.Agent})
+	data, _ := json.Marshal(queueStarted{Item: it.ID, Message: id, Model: model, Effort: q.effort(it), Agent: q.cfg.Agent})
 	// The item first: two dispatchers at once (a rolling restart) make one
 	// change of the list's same reading, and the other is refused.
-	if _, err := q.list.ChangeAs(ctx, "the queue", budget.Change{ID: it.ID, State: budget.Started, Note: "on " + or(model, "the agent's own model")}); err != nil {
+	if _, err := q.list.ChangeAs(ctx, "the queue", budget.Change{ID: it.ID, State: budget.Started, Note: "on " + or(model, "the agent's own model") + map[bool]string{true: ", effort " + q.effort(it)}[q.effort(it) != ""]}); err != nil {
 		return err
 	}
 	if _, err := q.store.Claim(ctx, dispatch.Event{ID: TypeQueueStarted + "/" + it.ID + "/" + id, Type: TypeQueueStarted, Source: "dispatcher", Subject: it.ID, Time: q.now(), Data: data}); err != nil {
 		return err
 	}
 	body := fmt.Sprintf("From the owner's queue, item %s (priority %s). Do it, unattended: nobody is at hand to ask. What you say last is the result he is told, and its first line is what his list shows: start with one plain sentence that says what came of it.\n\n%s", it.ID, it.Priority, it.Title)
-	if err := q.send(ctx, id, q.cfg.Agent, body, model); err != nil {
+	if err := q.send(ctx, id, q.cfg.Agent, body, model, q.effort(it)); err != nil {
 		_, _ = q.list.ChangeAs(ctx, "the queue", budget.Change{ID: it.ID, State: budget.Failed, Note: "it could not be sent to " + q.cfg.Agent + ": " + firstLine(err.Error())})
 		return nil
 	}

@@ -125,12 +125,20 @@ if command -v helm >/dev/null; then
         --set-json 'egress.credentials=[{"host":"a.example.com","key":"app"},{"host":"a.example.com","key":"c"}]' >/dev/null 2>&1; then
         echo "the chart renders two credentials of one host for one header" >&2; exit 1
     fi
+    # Effort (ADR new-effort-is-said-where-the-model-is): an agent's own
+    # before the one for all, in every agent's pod; none said, none set;
+    # a level the harness does not take is refused.
+    all=(helm template t charts/carman --set memory.image=m:0 --set agent.image=a:0 --set dispatcher.image=d:0 --set backup.repository=r)
+    eff="$("${all[@]}" --set agent.effort=medium --set-json 'agents=[{"name":"a","routines":["x"],"effort":"xhigh"},{"name":"b","routines":["x"]},{"name":"c","interactive":true}]' | grep -A1 'name: AGENT_EFFORT' | sed -n 's/.*value: //p' | sort | uniq -c | tr -s ' \n' ' ')"
+    case "$eff" in ' '[3-9]' "medium" 1 "xhigh" ') ;; *) echo "the chart does not give each agent its effort (a's own, the others' and the dreamer's the default): $eff" >&2; exit 1 ;; esac
+    ! "${all[@]}" --set-json 'agents=[{"name":"a","routines":["x"]}]' | grep -q AGENT_EFFORT || { echo "the chart sets an effort nobody said" >&2; exit 1; }
+    if "${all[@]}" --set agent.effort=highest >/dev/null 2>&1; then echo "the chart takes an effort the harness does not" >&2; exit 1; fi
     # The queue (ADR 0079): off unless said; on, the
     # dispatcher is told its agent and models, and an agent that takes no
     # messages is refused.
     ! "${render[@]}" | grep -q DISPATCHER_QUEUE || { echo "the chart turns the queue on by itself" >&2; exit 1; }
     "${render[@]}" --set-json 'agents=[{"name":"b","takesMessages":true}]' --set-json 'dispatcher.queue={"enabled":true,"agent":"b","model":"plain","strongest":"strong"}' |
-        grep -F '{\"agent\":\"b\",\"model\":\"plain\",\"running\":1,\"strongest\":\"strong\"}' >/dev/null || { echo "the chart does not hand the dispatcher the queue's settings" >&2; exit 1; }
+        grep -F '{\"agent\":\"b\",\"model\":\"plain\",\"running\":1,\"strongest\":\"strong\",\"strongestEffort\":\"\"}' >/dev/null || { echo "the chart does not hand the dispatcher the queue's settings" >&2; exit 1; }
     if "${render[@]}" --set-json 'agents=[{"name":"b","routines":["x"]}]' --set-json 'dispatcher.queue={"enabled":true,"agent":"b"}' >/dev/null 2>&1; then
         echo "the chart gives the queue an agent that takes no messages" >&2; exit 1
     fi
@@ -546,7 +554,16 @@ open --model cheap-model trial "$fake" && open trial "$fake" && [ "$(awk -F '\t'
 run; grep -qx -- '--name trial --model cheap-model' "$fake/harness" || { rm -rf "$fake"; echo "agent-open does not give the harness the session's model: $(cat "$fake/harness" 2>/dev/null)" >&2; exit 1; }
 open --model default trial "$fake" && : > "$fake/harness" && run && grep -qx -- '--name trial' "$fake/harness" ||
     { rm -rf "$fake"; echo "agent-open --model default does not give the session back the pod's model" >&2; exit 1; }
+# The effort the definition gives the agent (AGENT_EFFORT; ADR
+# new-effort-is-said-where-the-model-is) is passed to the harness, and
+# with none nothing is (the run just above).
+: > "$fake/harness"; AGENT_EFFORT=high run; grep -qx -- '--name trial --effort high' "$fake/harness" ||
+    { rm -rf "$fake"; echo "agent-open does not start the harness with the agent's effort: $(cat "$fake/harness" 2>/dev/null)" >&2; exit 1; }
 rm -rf "$fake"
+# The same in the two starts of agent-resume: read, as it needs a pod to run.
+grep -q 'claude --resume .* ${AGENT_EFFORT:+--effort $AGENT_EFFORT}' deploy/agent/agent-resume &&
+    grep -q 'effort="${TASK_EFFORT:-${AGENT_EFFORT:-}}"' deploy/agent/agent-resume && grep -q 'claude -p $how .*${effort:+--effort "$effort"}' deploy/agent/agent-resume ||
+    { echo "agent-resume does not pass an effort to both of its starts, the queue's before the agent's" >&2; exit 1; }
 # ADR numbers (scripts/adr-number.sh): no two records share one; one not
 # numbered yet is named, and fails --strict, for the merge to number it.
 dup="$(ls docs/adr | sed -n 's/^\([0-9]\{4\}\)-.*/\1/p' | uniq -d)"

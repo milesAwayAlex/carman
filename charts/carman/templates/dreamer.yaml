@@ -88,6 +88,11 @@ spec:
                   value: "off"
                 - name: CMEM_ROUTINE_MODELS
                   value: {{ join "," .Values.dreamer.models | quote }}
+                {{- with (.Values.dreamer.effort | default .Values.agent.effort) }}
+                {{- if not (has . (list "low" "medium" "high" "xhigh" "max")) }}{{ fail (printf "dreamer.effort %q is not one of low, medium, high, xhigh, max" .) }}{{ end }}
+                - name: AGENT_EFFORT
+                  value: {{ . | quote }}
+                {{- end }}
                 {{- range $routine, $models := .Values.dreamer.modelsFor }}
                 - name: CMEM_ROUTINE_MODELS_{{ $routine | upper | replace "-" "_" }}
                   value: {{ join "," $models | quote }}

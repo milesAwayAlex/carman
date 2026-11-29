@@ -40,6 +40,9 @@ const (
 	Failed = "failed"
 )
 
+// Efforts are the efforts a harness takes, and none.
+var Efforts = map[string]bool{"": true, "low": true, "medium": true, "high": true, "xhigh": true, "max": true}
+
 var (
 	ErrForbidden = errors.New("not allowed")
 	ErrInvalid   = dispatch.ErrInvalid
@@ -66,10 +69,12 @@ type Change struct {
 	// with a record of such work is tried first.
 	Hard  *bool  `json:"hard,omitempty"`
 	Model string `json:"model,omitempty"` // the model it must run on, when the owner says
-	State string `json:"state,omitempty"`
-	First bool   `json:"first,omitempty"` // before the others of its priority
-	Note  string `json:"note,omitempty"`
-	Who   string `json:"who,omitempty"`
+	// Effort is the effort its run is started with, when the owner says.
+	Effort string `json:"effort,omitempty"`
+	State  string `json:"state,omitempty"`
+	First  bool   `json:"first,omitempty"` // before the others of its priority
+	Note   string `json:"note,omitempty"`
+	Who    string `json:"who,omitempty"`
 }
 
 // Item is something to be done under a priority.
@@ -79,6 +84,7 @@ type Item struct {
 	Title    string    `json:"title"`
 	Hard     bool      `json:"hard,omitempty"`
 	Model    string    `json:"model,omitempty"`
+	Effort   string    `json:"effort,omitempty"`
 	State    string    `json:"state"`
 	Note     string    `json:"note,omitempty"`
 	By       string    `json:"by,omitempty"` // who last changed its state
@@ -219,6 +225,9 @@ func (s *Service) fold(ctx context.Context) (*state, error) {
 				}
 				if c.Model != "" {
 					it.Model = strings.TrimPrefix(c.Model, "-")
+				}
+				if c.Effort != "" {
+					it.Effort = c.Effort
 				}
 				if c.Note != "" {
 					it.Note = c.Note
@@ -371,6 +380,9 @@ func (s *Service) change(ctx context.Context, c message.Caller, by string, ch Ch
 	default:
 		return Item{}, fmt.Errorf("%w: an item is %s, %s, %s, %s or %s", ErrInvalid, Waiting, Started, Done, Failed, Dropped)
 	}
+	if !Efforts[ch.Effort] {
+		return Item{}, fmt.Errorf("%w: an effort is low, medium, high, xhigh or max", ErrInvalid)
+	}
 	if ch.Priority != "" {
 		if _, ok := st.streams[ch.Priority]; !ok {
 			return Item{}, fmt.Errorf("%w: no priority %s", ErrNotFound, ch.Priority)
@@ -393,7 +405,7 @@ func (s *Service) change(ctx context.Context, c message.Caller, by string, ch Ch
 		if !ok {
 			return Item{}, fmt.Errorf("%w: no item %s", ErrNotFound, ch.ID)
 		}
-		onlyState := ch.Priority == "" && ch.Title == "" && ch.Hard == nil && ch.Model == "" && !ch.First && (ch.State == Started || ch.State == Done)
+		onlyState := ch.Priority == "" && ch.Title == "" && ch.Hard == nil && ch.Model == "" && ch.Effort == "" && !ch.First && (ch.State == Started || ch.State == Done)
 		if !owns(c) && !onlyState {
 			return Item{}, fmt.Errorf("%w: an agent may say it started or finished an item; the rest is the owner's. %s is an agent", ErrForbidden, ch.Who)
 		}

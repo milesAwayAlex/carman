@@ -234,3 +234,21 @@ To undo: cmem consolidate revert 20261127-0300 'REASON'`
 		t.Errorf("emitted %+v (%v); stderr %q", got, data, errs.String())
 	}
 }
+
+// TestR2ARoutinesHarnessIsStartedWithTheAgentsEffort: a routine's run
+// passes the harness the effort the installation's definition gives the
+// agent (AGENT_EFFORT; ADR new-effort-is-said-where-the-model-is), and
+// with none says nothing of effort.
+func TestR2ARoutinesHarnessIsStartedWithTheAgentsEffort(t *testing.T) {
+	var errs bytes.Buffer
+	args := func(env map[string]string) string {
+		c := &command{ctx: context.Background(), getenv: func(k string) string { return env[k] }, stderr: &errs}
+		return strings.Join(c.harnessArgs("a-model", "the prompt"), " ")
+	}
+	if got := args(map[string]string{"AGENT_EFFORT": "high"}); !strings.HasPrefix(got, "-p the prompt --model a-model ") || !strings.HasSuffix(got, " --effort high") {
+		t.Errorf("with an effort: %s", got)
+	}
+	if got := args(nil); strings.Contains(got, "--effort") {
+		t.Errorf("with none: %s", got)
+	}
+}

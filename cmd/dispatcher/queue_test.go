@@ -87,14 +87,14 @@ func TestR2TheQueueRunsItself(t *testing.T) {
 		return []dispatch.Record{{Seq: 1, Event: dispatch.Event{Type: TypeUsageObserved, Time: l.now, Data: json.RawMessage(fmt.Sprintf(
 			`{"model":"strong","rate_limit_info":null,"refused":{"limit":"seven_day","resets_at":%d,"message":"limit"}}`, reset.Unix()))}}}, nil
 	}
-	type sent struct{ id, to, model, body string }
+	type sent struct{ id, to, model, effort, body string }
 	var sends []sent
 	statuses := map[string]message.Status{}
-	q := &queueRunner{cfg: queueConfig{Agent: "builder", Running: 2, Model: "plain", Strongest: "strong"}, list: list, store: l, now: now,
+	q := &queueRunner{cfg: queueConfig{Agent: "builder", Running: 2, Model: "plain", Strongest: "strong", StrongestEffort: "xhigh"}, list: list, store: l, now: now,
 		log:  slog.New(slog.NewTextHandler(io.Discard, nil)),
 		hold: queueHold(readings, func(context.Context) (meter.Logged, error) { return meter.Logged{}, nil }, paceConfig{target: 1, soon: 3 * time.Hour}, 0.85, now),
-		send: func(_ context.Context, id, to, body, model string) error {
-			sends = append(sends, sent{id, to, model, body})
+		send: func(_ context.Context, id, to, body, model, effort string) error {
+			sends = append(sends, sent{id, to, model, effort, body})
 			statuses[id] = message.Status{Message: message.Message{ID: id}}
 			return nil
 		},
@@ -164,6 +164,11 @@ func TestR2TheQueueRunsItself(t *testing.T) {
 	// The model's reset passes: the hard item runs, on the strongest.
 	l.now = reset.Add(time.Minute)
 	pass()
+	// Effort (ADR new-effort-is-said-where-the-model-is): a hard item's is
+	// the installation's for hard ones; the others said none.
+	if sends[0].effort != "" || len(sends) != 4 || sends[3].effort != "xhigh" {
+		t.Errorf("efforts: the first %q, the hard one %q", sends[0].effort, sends[len(sends)-1].effort)
+	}
 	if len(sends) != 4 || sends[3].model != "strong" || !strings.Contains(sends[3].body, "work-2") {
 		t.Fatalf("after the reset: %+v", sends[len(sends)-1])
 	}
@@ -171,6 +176,14 @@ func TestR2TheQueueRunsItself(t *testing.T) {
 	// began by hand is not the queue's to end.
 	if _, err := list.Change(ctx, owner, budget.Change{ID: "work-3", State: budget.Waiting}); err != nil {
 		t.Fatal(err)
+	}
+	// An item may name its effort, which comes before any other; one the
+	// harness does not take is refused when it is added.
+	if _, err := list.Change(ctx, owner, budget.Change{Priority: "work", Title: "x", Effort: "highest"}); err == nil {
+		t.Error("an effort the harness does not take was added")
+	}
+	if e := q.effort(budget.Item{Hard: true, Effort: "low"}); e != "low" {
+		t.Errorf("an item's own effort: %q", e)
 	}
 	it, _ := list.Change(ctx, owner, budget.Change{Priority: "work", Title: "his own"})
 	if _, err := list.Change(ctx, owner, budget.Change{ID: it.ID, State: budget.Started}); err != nil {

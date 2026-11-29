@@ -2,6 +2,10 @@
 # A headless harness started from a session in an agent's pod, for a trial:
 #
 #   child-harness MODEL 'PROMPT' [ARGS...]   claude -p PROMPT --model MODEL ARGS
+#
+# An effort is one of the ARGS, as the harness takes it: child-harness
+# MODEL 'PROMPT' --effort high. None is passed unless said: the agent's own
+# (AGENT_EFFORT) is for its own sessions, not for what it starts.
 #   child-harness MODEL - [ARGS...]          the prompt from standard input
 #
 # MODEL "default" is the pod's. The child has none of the image's hooks
