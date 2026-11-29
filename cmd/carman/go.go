@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -255,9 +256,16 @@ func stay(ctx context.Context, c config, s session, keep bool) int {
 	// Going to a session is looking at it: what it sent the owner is read,
 	// and what it has finished is seen; so is what it finished while he
 	// was there, which leaving says.
+	// What could not be done is said now and again on leaving: the view
+	// takes the screen at once, and words said only before it are not read.
 	if _, _, err := attach(c, s); err == nil {
-		looked(ctx, c, s, os.Stderr)
-		defer func() { visited(ctx, c, s, io.Discard) }()
+		var said bytes.Buffer
+		looked(ctx, c, s, &said)
+		os.Stderr.Write(said.Bytes())
+		defer func() {
+			visited(ctx, c, s, io.Discard)
+			os.Stderr.Write(said.Bytes())
+		}()
 	}
 	wait, quick := firstWait, 0
 	for {

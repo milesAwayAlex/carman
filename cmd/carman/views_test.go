@@ -100,6 +100,10 @@ func TestR2ViewsPrintWhatTheClientPrints(t *testing.T) {
 	}
 }
 
+// inboxAtOnce is how many unread messages the fake dispatcher gives at
+// once when no sender is named; a test lowers it.
+var inboxAtOnce = 200
+
 // ownerInbox is a dispatcher that keeps an inbox for the owner: it gives
 // what is unread to the owner's token only, and marks what it is told.
 func ownerInbox(t *testing.T, now time.Time) (c config, marked func() string) {
@@ -128,9 +132,14 @@ func ownerInbox(t *testing.T, now time.Time) (c config, marked func() string) {
 			order = append(order, "visited:"+strings.Split(r.URL.Path, "/")[3])
 			json.NewEncoder(w).Encode(map[string]string{})
 		case r.URL.Path == "/v1/inbox":
+			// As the dispatcher: the latest two at once, or one sender's.
 			var out []message.InboxItem
+			from := r.URL.Query().Get("from")
 			for _, it := range items {
-				if !read[it.ID] {
+				if from == "" && len(out) == inboxAtOnce {
+					break
+				}
+				if !read[it.ID] && (from == "" || it.From == from) {
 					out = append(out, it)
 				}
 			}
@@ -325,5 +334,32 @@ func TestR2GoVisitOlderDispatcher(t *testing.T) {
 	visited(context.Background(), c, session{ID: "abcd", Agent: "desk", Name: "x", Latest: true}, &out)
 	if !strings.Contains(out.String(), "desk/x is not recorded") {
 		t.Errorf("a refusal: %q", out.String())
+	}
+}
+
+// TestR2GoingToASessionReadsThemBehindOthers: the session's messages are
+// marked read when they are not among what the dispatcher gives of the
+// inbox at once (it was read whole, and a session behind many other unread
+// messages kept its count with nothing said). A count that marking does
+// not account for is said.
+func TestR2GoingToASessionReadsThemBehindOthers(t *testing.T) {
+	inboxAtOnce = 1
+	defer func() { inboxAtOnce = 200 }()
+	c, marked := ownerInbox(t, time.Now())
+	all, err := fetch(context.Background(), c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// platform/vpn's one message is third in the inbox, which gives one.
+	s, _ := resolve(all, "platform/vpn")
+	var out bytes.Buffer
+	looked(context.Background(), c, s, &out)
+	if marked() != "visited:dddd4444-0000 m1" || out.String() != "" {
+		t.Errorf("recorded %q, said %q", marked(), out.String())
+	}
+	s.ForOwner = 3
+	looked(context.Background(), c, s, &out)
+	if !strings.Contains(out.String(), "shows 3 unread for you and 0 were found") {
+		t.Errorf("a count with nothing to mark: %q", out.String())
 	}
 }

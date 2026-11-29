@@ -56,6 +56,21 @@ func (d *Dispatcher) Unmarked(ctx context.Context, to []string, kind string, lim
 	return pgx.CollectRows(rows, scanRecord)
 }
 
+// Unread are the unread messages to these addresses, the latest limit of
+// them, in order; from, when given, only that sender's.
+func (d *Dispatcher) Unread(ctx context.Context, to []string, from string, limit int) ([]dispatch.Record, error) {
+	rows, err := d.pool.Query(ctx, `SELECT * FROM (
+		SELECT seq, id, type, source, subject, time, data FROM events m
+		WHERE m.type = 'message.sent' AND (m.data->>'to') = ANY($1)
+		  AND ($2 = '' OR (m.data->>'from') = $2)
+		  AND NOT EXISTS (SELECT 1 FROM events x WHERE x.id = 'message.read/' || m.subject)
+		ORDER BY seq DESC LIMIT $3) latest ORDER BY seq`, to, from, limit)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, scanRecord)
+}
+
 // UnreadFrom counts the messages to an address that are not read, by sender.
 func (d *Dispatcher) UnreadFrom(ctx context.Context, to string) (map[string]int, error) {
 	rows, err := d.pool.Query(ctx, `SELECT m.data->>'from', count(*) FROM events m

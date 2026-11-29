@@ -243,6 +243,13 @@ and so showed nothing.
   run, or one not running. A session that went idle before the dispatcher
   kept when is judged by when it was last heard from. With a dispatcher
   that tells none of this, no session is judged and the list is as before.
+- Marking read asks the dispatcher for the session's own unread messages
+  (`/v1/inbox?from=session/ID`), and the inbox gives the latest 200. It
+  gave the oldest 200 of everything unread, so going to a session behind
+  that many older ones marked nothing and said nothing (seen on the
+  owner's machine, 2026-11-29). A count that marking does not account for
+  is said, and what could not be done is said again on leaving, since the
+  view takes the screen at once.
 - The count of unread messages is made in the query, per sender, over all
   of them. It was read from the owner's oldest 200 unread messages, so a
   session that wrote today counted for nothing behind 200 old ones.

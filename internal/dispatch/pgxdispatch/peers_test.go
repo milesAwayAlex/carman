@@ -233,7 +233,7 @@ func TestR2PeersSayWhatWaitsOnTheOwner(t *testing.T) {
 		t.Errorf("another agent is told what waits on the owner: %+v", p)
 	}
 	// Read, it no longer waits.
-	in, err := s.Inbox(ctx, owner, "")
+	in, err := s.Inbox(ctx, owner, "", "")
 	if err != nil || len(in) != 2 {
 		t.Fatalf("the owner's inbox: %d, %v", len(in), err)
 	}
@@ -325,6 +325,15 @@ func TestR2PeersCountEveryUnread(t *testing.T) {
 	got := peers(t, s, owner, false)
 	if got["session/today-1"].ForOwner != 1 || got["session/old-1"].ForOwner != 201 {
 		t.Errorf("unread for the owner: today's %d, the old one's %d; want 1 and 201", got["session/today-1"].ForOwner, got["session/old-1"].ForOwner)
+	}
+	// His inbox gives the latest, so today's is in it; and one sender's
+	// alone, however much else is unread.
+	in, err := s.Inbox(ctx, owner, "", "")
+	if err != nil || len(in) != 200 || in[len(in)-1].ID != res.ID {
+		t.Errorf("the inbox: %d, the last %v, %v; want the latest 200, today's last", len(in), in[len(in)-1].ID, err)
+	}
+	if in, err := s.Inbox(ctx, owner, "", "session/today-1"); err != nil || len(in) != 1 || in[0].ID != res.ID {
+		t.Errorf("the inbox of one sender: %+v, %v", in, err)
 	}
 	if _, err := s.Read(ctx, owner, "", []string{res.ID}); err != nil {
 		t.Fatal(err)

@@ -110,17 +110,17 @@ func TestR2MessageIdentity(t *testing.T) {
 	if _, err := s.Send(ctx, a, "sess-b", "trial/alpha", "as b", ""); !errors.Is(err, message.ErrForbidden) {
 		t.Errorf("pod a sending as session b, which runs in pod b: %v", err)
 	}
-	if _, err := s.Inbox(ctx, a, "sess-b"); !errors.Is(err, message.ErrForbidden) {
+	if _, err := s.Inbox(ctx, a, "sess-b", ""); !errors.Is(err, message.ErrForbidden) {
 		t.Errorf("pod a reading session b's inbox: %v", err)
 	}
 	if _, err := s.Take(ctx, other, "sess-a", "tool", nil, 0); !errors.Is(err, message.ErrForbidden) {
 		t.Errorf("another agent taking session a's messages: %v", err)
 	}
 	cl.set("pod-b", false)
-	if _, err := s.Inbox(ctx, a, "sess-b"); err != nil {
+	if _, err := s.Inbox(ctx, a, "sess-b", ""); err != nil {
 		t.Errorf("session b's pod has gone; a pod of its agent resumes it: %v", err)
 	}
-	if _, err := s.Inbox(ctx, other, "sess-b"); !errors.Is(err, message.ErrForbidden) {
+	if _, err := s.Inbox(ctx, other, "sess-b", ""); !errors.Is(err, message.ErrForbidden) {
 		t.Errorf("another agent, after b's pod has gone: %v", err)
 	}
 }
@@ -158,7 +158,7 @@ func TestR2MessageInbox(t *testing.T) {
 	if total := got[0] + got[1] + got[2] + got[3]; total != 1 {
 		t.Fatalf("delivered %d times, want once (%v)", total, got)
 	}
-	items, err := s.Inbox(ctx, b, "sess-b")
+	items, err := s.Inbox(ctx, b, "sess-b", "")
 	if err != nil || len(items) != 1 || items[0].Delivered == nil || items[0].Delivered.How != "tool" {
 		t.Fatalf("inbox after delivery: %+v, %v", items, err)
 	}
@@ -169,7 +169,7 @@ func TestR2MessageInbox(t *testing.T) {
 	if err != nil || ans.To != "session/sess-a" {
 		t.Fatalf("reply: %+v, %v", ans, err)
 	}
-	if items, _ := s.Inbox(ctx, b, "sess-b"); len(items) != 0 {
+	if items, _ := s.Inbox(ctx, b, "sess-b", ""); len(items) != 0 {
 		t.Errorf("answering did not read it: %+v", items)
 	}
 	st, err := s.Status(ctx, a, res.ID)

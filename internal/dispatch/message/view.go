@@ -21,7 +21,10 @@ type InboxItem struct {
 	Delivered *Delivery `json:"delivered,omitempty"`
 }
 
-func (s *Service) Inbox(ctx context.Context, c Caller, session string) ([]InboxItem, error) {
+// Inbox is what is unread for the caller: the latest 200, in order; with
+// from, only what that sender sent, so that all of one sender's can be
+// had however much else is unread.
+func (s *Service) Inbox(ctx context.Context, c Caller, session, from string) ([]InboxItem, error) {
 	to := []string{Owner}
 	if !c.Owner {
 		if _, _, err := s.Act(ctx, c, session); err != nil {
@@ -37,7 +40,7 @@ func (s *Service) Inbox(ctx context.Context, c Caller, session string) ([]InboxI
 		}
 		to = append(to, heirs...)
 	}
-	recs, err := s.Store.Unmarked(ctx, to, "read", 200)
+	recs, err := s.Store.Unread(ctx, to, from, 200)
 	if err != nil {
 		return nil, err
 	}

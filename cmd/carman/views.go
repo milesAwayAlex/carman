@@ -216,11 +216,16 @@ func asOwner(c config) (*api.Client, error) {
 	return &api.Client{URL: c.URL, Token: token, HTTP: &http.Client{Timeout: 15 * time.Second}}, nil
 }
 
-// unread is what was sent to the owner that he has not read, as the
-// dispatcher keeps it: the latest first.
-func unread(ctx context.Context, cl *api.Client) ([]message.InboxItem, error) {
+// unread is what was sent to the owner that he has not read, in order: the
+// latest the dispatcher gives at once (200), or, with from, that sender's
+// only, so that one session's are all found however much else is unread.
+func unread(ctx context.Context, cl *api.Client, from string) ([]message.InboxItem, error) {
 	var items []message.InboxItem
-	if err := cl.Do(ctx, http.MethodGet, "/v1/inbox", nil, nil, &items); err != nil {
+	var q url.Values
+	if from != "" {
+		q = url.Values{"from": {from}}
+	}
+	if err := cl.Do(ctx, http.MethodGet, "/v1/inbox", q, nil, &items); err != nil {
 		return nil, fmt.Errorf("the dispatcher at %s: %w", cl.URL, err)
 	}
 	return items, nil
@@ -320,7 +325,7 @@ func inboxCmd(word string, args []string, out io.Writer) int {
 		fmt.Fprintf(out, "marked read: %s\n", strings.Join(ids, " "))
 		return exitLeft
 	}
-	items, err := unread(ctx, cl)
+	items, err := unread(ctx, cl, "")
 	if err != nil {
 		return fail(exitError, err)
 	}
@@ -335,6 +340,9 @@ func inboxCmd(word string, args []string, out io.Writer) int {
 	for _, it := range items {
 		fmt.Fprintln(out, inboxEntry(it, all, now))
 		ids = append(ids, it.ID)
+	}
+	if len(items) >= 200 {
+		fmt.Fprintln(out, "These are the latest 200; there may be older ones, shown once these are read.")
 	}
 	if !read {
 		fmt.Fprintf(out, "%d unread. carman read ID marks one read, carman inbox --read all of these; going to a session marks its own.\n", len(items))
@@ -378,18 +386,32 @@ func looked(ctx context.Context, c config, s session, out io.Writer) {
 		return
 	}
 	visited(ctx, c, s, out)
-	items, err := unread(ctx, cl)
-	if err != nil {
-		fmt.Fprintf(out, "carman go: what %s sent you is not marked read: %v\n", s.By(), err)
-		return
-	}
-	var ids []string
-	for _, it := range items {
-		if it.From == "session/"+s.ID {
-			ids = append(ids, it.ID)
+	// The session's own, asked for by sender: among everything unread
+	// they may not be in what the dispatcher gives at once. Again while
+	// there are more than it gives at once.
+	from, marked := "session/"+s.ID, map[string]bool{}
+	for range 10 {
+		items, err := unread(ctx, cl, from)
+		if err != nil {
+			fmt.Fprintf(out, "carman go: what %s sent you is not marked read: %v\n", s.By(), err)
+			return
+		}
+		var ids []string
+		for _, it := range items {
+			if it.From == from && !marked[it.ID] {
+				ids = append(ids, it.ID)
+				marked[it.ID] = true
+			}
+		}
+		if len(ids) == 0 {
+			break
+		}
+		if err := markRead(ctx, cl, ids); err != nil {
+			fmt.Fprintf(out, "carman go: what %s sent you is not marked read: %v\n", s.By(), err)
+			return
 		}
 	}
-	if err := markRead(ctx, cl, ids); err != nil {
-		fmt.Fprintf(out, "carman go: what %s sent you is not marked read: %v\n", s.By(), err)
+	if s.ForOwner > len(marked) {
+		fmt.Fprintf(out, "carman go: %s shows %d unread for you and %d were found to mark read; carman inbox shows what is unread\n", s.By(), s.ForOwner, len(marked))
 	}
 }

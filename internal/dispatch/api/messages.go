@@ -157,7 +157,7 @@ func (s *Server) inbox(_ http.ResponseWriter, r *http.Request, _ Role) (any, err
 	if err != nil {
 		return nil, err
 	}
-	items, err := m.Inbox(r.Context(), c, r.URL.Query().Get("session"))
+	items, err := m.Inbox(r.Context(), c, r.URL.Query().Get("session"), r.URL.Query().Get("from"))
 	return items, messageErr(err)
 }
 

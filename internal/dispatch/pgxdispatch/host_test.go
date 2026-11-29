@@ -39,7 +39,7 @@ func TestR2HostIdentity(t *testing.T) {
 	if got, err := s.Resolve(ctx, "host/proj"); err != nil || got != "session/h-1" {
 		t.Errorf("host/proj: %q, %v", got, err)
 	}
-	if _, err := s.Inbox(ctx, a, "h-1"); !errors.Is(err, message.ErrForbidden) {
+	if _, err := s.Inbox(ctx, a, "h-1", ""); !errors.Is(err, message.ErrForbidden) {
 		t.Errorf("a pod reading a host session's inbox: %v", err)
 	}
 	if _, err := s.Send(ctx, pod("host", "pod-x"), "", "trial", "I am the owner's machine", ""); !errors.Is(err, message.ErrForbidden) {
@@ -115,7 +115,7 @@ func TestR2HostRights(t *testing.T) {
 	if err != nil || toOwner.To != message.Owner {
 		t.Fatalf("host to the owner: %+v, %v", toOwner, err)
 	}
-	items, err := s.Inbox(ctx, host, "h-1")
+	items, err := s.Inbox(ctx, host, "h-1", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +127,7 @@ func TestR2HostRights(t *testing.T) {
 	if _, err := s.Read(ctx, host, "h-1", []string{toOwner.ID}); !errors.Is(err, message.ErrForbidden) {
 		t.Errorf("the host marking the owner's message read: %v", err)
 	}
-	owner, err := s.Inbox(ctx, message.Caller{Owner: true}, "")
+	owner, err := s.Inbox(ctx, message.Caller{Owner: true}, "", "")
 	if err != nil || len(owner) != 1 || owner[0].ID != toOwner.ID || !owner[0].Host {
 		t.Errorf("the owner's inbox: %+v, %v", owner, err)
 	}

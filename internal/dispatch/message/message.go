@@ -162,6 +162,9 @@ type Store interface {
 	Emit(ctx context.Context, e dispatch.Event) error
 	Claim(ctx context.Context, e dispatch.Event) (bool, error)
 	Unmarked(ctx context.Context, to []string, kind string, limit int) ([]dispatch.Record, error)
+	// Unread are the messages to these addresses that are not read, the
+	// latest limit of them, in order; from, when given, only that sender's.
+	Unread(ctx context.Context, to []string, from string, limit int) ([]dispatch.Record, error)
 	// UnreadFrom is how many messages to an address are not read, by
 	// who sent each: all of them, however many there are.
 	UnreadFrom(ctx context.Context, to string) (map[string]int, error)
