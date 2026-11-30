@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
@@ -64,7 +65,7 @@ func configFrom(getenv func(string) string) config {
 }
 
 // Exit statuses. A view in the pod that cannot be had (no such window, a
-// headless run) says so with viewRefused, which is never tried again.
+// pod with no tmux session yet) says so with viewRefused.
 const (
 	exitLeft    = 0
 	exitError   = 1
@@ -83,25 +84,71 @@ func attach(c config, s session) (argv []string, dir string, err error) {
 	if c.Context == "" {
 		return nil, "", errors.New("CARMAN_CONTEXT is not set: the kubectl context of the installation's cluster")
 	}
+	in := func(pod string, what ...string) []string {
+		return append([]string{c.Kubectl, "--context", c.Context, "--namespace", c.Namespace, "exec", "-it", pod, "--",
+			"env", "AGENT_TERM=" + c.Term, "AGENT_ATTACH_ID=" + c.Host + "/" + s.By()}, what...)
+	}
 	switch {
 	case s.Running && s.Mode != "interactive":
 		return nil, "", fmt.Errorf("%s runs headless in %s: there is no terminal to go to. It can be gone to once it has ended, as a kept conversation", s.By(), s.Pod)
-	case s.Running || s.Standing:
-		if s.Pod == "" {
-			return nil, "", fmt.Errorf("the dispatcher does not say which pod %s is in", s.By())
-		}
+	case (s.Running || s.Standing) && s.Pod == "":
+		return nil, "", fmt.Errorf("the dispatcher does not say which pod %s is in", s.By())
+	case s.Standing:
 		// A view of its own in the pod's tmux, at that session's window.
-		argv = []string{c.Kubectl, "--context", c.Context, "--namespace", c.Namespace, "exec", "-it", s.Pod, "--",
-			"env", "AGENT_TERM=" + c.Term, "AGENT_ATTACH_ID=" + c.Host + "/" + s.By(), "AGENT_VIEW_BEAT=1", "agent-view", s.ID, s.Name}
-		return argv, "", nil
+		return in(s.Pod, "AGENT_VIEW_BEAT=1", "agent-view", s.ID, s.Name), "", nil
+	case s.Running:
+		// A kept conversation that is open, in the pod made for it (ADR
+		// 0040): that pod's tmux session holds the conversation and nothing
+		// else, and has no window by the session's name or record of its
+		// harness for a view to find. Attached to as the script that made
+		// the pod attaches.
+		return in(s.Pod, "agent-attach"), "", nil
 	}
 	// A job's kept conversation goes on as its agent in a pod of its own
-	// (ADR 0040): the checkout's script does that, until this program does.
+	// (ADR 0040). One that is open in such a pod already is gone to there,
+	// and no other pod is made: the cluster says so, whatever the
+	// dispatcher knows of the session in it.
+	pod, asked := resumePod(c, s.ID)
+	if pod != "" {
+		return in(pod, "agent-attach"), "", nil
+	}
+	// Making the pod is the checkout's script's to do, until this program does.
 	if c.Checkout == "" {
-		return nil, "", fmt.Errorf("%s is a job's kept conversation: going on with it is done by a checkout's script for now. "+
+		err := fmt.Errorf("%s is a job's kept conversation that is not open in a pod: opening it is done by a checkout's script for now. "+
 			"Set CARMAN_CHECKOUT to a checkout of the repository, or run there: scripts/deploy.sh %s agent resume %s", s.By(), c.Context, short(s.ID))
+		if asked != nil {
+			err = fmt.Errorf("%w (whether a pod has it open could not be asked: %v)", err, asked)
+		}
+		return nil, "", err
 	}
 	return []string{filepath.Join(c.Checkout, "scripts", "deploy.sh"), c.Context, "agent", "resume", s.ID}, c.Checkout, nil
+}
+
+// conversationID is what a conversation's id is made of, and so what can
+// be asked of the cluster as a label's value.
+var conversationID = regexp.MustCompile(`^[0-9a-f][0-9a-f-]*$`)
+
+// resumePod is the pod a kept conversation is open in, none when it is
+// open in none: the pod a resume makes carries the conversation's id as
+// its label `conversation`, and is there until it is left.
+func resumePod(c config, id string) (string, error) {
+	if !conversationID.MatchString(id) {
+		return "", nil
+	}
+	cmd := exec.Command(c.Kubectl, "--context", c.Context, "--namespace", c.Namespace, "get", "pods",
+		"--selector", "conversation="+id, "--field-selector", "status.phase!=Succeeded,status.phase!=Failed",
+		"--output", "jsonpath={.items[*].metadata.name}")
+	var said bytes.Buffer
+	cmd.Stderr = &said
+	out, err := cmd.Output()
+	if err != nil {
+		return "", fmt.Errorf("%w: %s", err, strings.TrimSpace(said.String()))
+	}
+	// One conversation has one writer (its lock), and so one pod.
+	if pods := strings.Fields(string(out)); len(pods) > 0 {
+		return pods[0], nil
+	}
+	return "", nil
 }
 
 // fetchPeers asks the dispatcher who there is.
@@ -206,9 +253,14 @@ func goCmd(args []string) int {
 		if o.Name == "" || word != "" || list || names || print {
 			return fail(exitNoMatch, errors.New("a new session is opened with --new NAME [--in AGENT] [--dir DIR] [--model MODEL] [--keep], and nothing else"))
 		}
-		return goNew(context.Background(), c, o, keep)
+		return pause(goNew(context.Background(), c, o, keep))
 	}
 	ctx := context.Background()
+	if !list && !print {
+		// Asked to go somewhere: why it could not is kept on the screen.
+		said := fail
+		fail = func(code int, err error) int { return pause(said(code, err)) }
+	}
 	all, err := fetch(ctx, c)
 	if err != nil {
 		return fail(exitError, err)
@@ -241,7 +293,7 @@ func goCmd(args []string) int {
 		fmt.Println(s.By())
 		return exitLeft
 	}
-	return stay(ctx, c, s, keep)
+	return pause(stay(ctx, c, s, keep))
 }
 
 // stay goes to the session and, with keep, goes again after a dropped
@@ -253,17 +305,26 @@ func goCmd(args []string) int {
 // show; kubectl gives those back. Anything else (kubectl's own failure
 // when the connection goes, a signal) is a drop. A signal to this program
 // itself (the terminal closed, an interrupt while it waits) is a leave.
+//
+// With keep, a way that does not hold is tried again for keepTrying,
+// counted from when it last held, and a refusal with it: a pod that
+// restarts cannot be reached at all for a while, and then has no tmux
+// session, and then not yet the session's window (its sessions are opened
+// again one by one). Without keep a refusal is given back at once. Only
+// attaching is done again: what makes a pod for a kept conversation runs
+// once.
 func stay(ctx context.Context, c config, s session, keep bool) int {
 	left := make(chan os.Signal, 2)
 	signal.Notify(left, syscall.SIGHUP, syscall.SIGTERM, syscall.SIGINT)
 	defer signal.Stop(left)
 	by := s.By()
+	argv, dir, err := attach(c, s)
 	// Going to a session is looking at it: what it sent the owner is read,
 	// and what it has finished is seen; so is what it finished while he
 	// was there, which leaving says.
 	// What could not be done is said now and again on leaving: the view
 	// takes the screen at once, and words said only before it are not read.
-	if _, _, err := attach(c, s); err == nil {
+	if err == nil {
 		var said bytes.Buffer
 		looked(ctx, c, s, &said)
 		os.Stderr.Write(said.Bytes())
@@ -272,37 +333,45 @@ func stay(ctx context.Context, c config, s session, keep bool) int {
 			os.Stderr.Write(said.Bytes())
 		}()
 	}
-	wait, quick := firstWait, 0
+	wait := firstWait
+	var failing time.Time // since when the way has not held
 	for {
-		argv, dir, err := attach(c, s)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "carman go:", err)
 			return exitError
 		}
 		began := time.Now()
 		code, gone := run(argv, dir, left)
-		if gone {
+		if gone || code == 0 {
 			return exitLeft
 		}
-		switch {
-		case code == 0:
-			return exitLeft
-		case code == viewRefused:
-			return viewRefused
-		case !keep:
-			fmt.Fprintf(os.Stderr, "carman go: the way to %s ended (status %d); carman go --keep %s attaches again by itself\n", by, code, by)
-			return exitError
+		refused := code == viewRefused
+		status := exitError
+		if refused {
+			status = viewRefused
 		}
-		// A drop. Attach again, unless it keeps failing at once.
-		if time.Since(began) < quickFailure {
-			if quick++; quick >= 5 {
-				fmt.Fprintf(os.Stderr, "carman go: the way to %s failed five times at once; giving up\n", by)
-				return exitError
+		if !keep {
+			if refused {
+				fmt.Fprintf(os.Stderr, "carman go: there is no view of %s to go to in %s (it says why above)\n", by, or(s.Pod, "its pod"))
+			} else {
+				fmt.Fprintf(os.Stderr, "carman go: the way to %s ended (status %d); carman go --keep %s attaches again by itself\n", by, code, by)
 			}
-		} else {
-			wait, quick = firstWait, 0
+			return status
 		}
-		fmt.Fprintf(os.Stderr, "\r\ncarman go: the connection to %s dropped; attaching again in %s (interrupt to leave)\r\n", by, wait)
+		// A drop, or nothing to show yet. Go again, unless it has not held
+		// for too long.
+		if failing.IsZero() || (!refused && time.Since(began) >= quickFailure) {
+			wait, failing = firstWait, time.Now()
+		}
+		if time.Since(failing) >= keepTrying {
+			fmt.Fprintf(os.Stderr, "\r\ncarman go: the way to %s has not held for %s; giving up\r\n", by, keepTrying)
+			return status
+		}
+		what := "the connection to " + by + " dropped"
+		if refused {
+			what = "there is no view of " + by + " yet"
+		}
+		fmt.Fprintf(os.Stderr, "\r\ncarman go: %s; going again in %s (interrupt to leave)\r\n", what, wait)
 		select {
 		case <-left:
 			return exitLeft
@@ -315,14 +384,60 @@ func stay(ctx context.Context, c config, s session, keep bool) int {
 				s = again
 			}
 		}
+		if argv, dir, err = attach(c, s); err == nil && dir != "" {
+			// Only what is open is gone to again. A kept conversation that
+			// is open in no pod now was left there, or its pod has ended:
+			// opening it again makes a pod, which is for him to ask.
+			fmt.Fprintf(os.Stderr, "carman go: %s is not open in a pod now; carman go %s opens it\n", by, by)
+			return exitError
+		}
 	}
 }
 
+// pause keeps what was said on the screen until a key is pressed, when
+// going to a session failed: a pane or a window made for this program
+// closes as it ends, and takes the reason with it. Nothing with no
+// terminal to press a key at.
+func pause(code int) int {
+	if code == exitLeft || code == exitCancelled || !isTerminal(os.Stdin) || !isTerminal(os.Stderr) {
+		return code
+	}
+	saved, err := stty("-g")
+	if err != nil {
+		return code
+	}
+	left := make(chan os.Signal, 2)
+	signal.Notify(left, syscall.SIGHUP, syscall.SIGTERM, syscall.SIGINT)
+	defer signal.Stop(left)
+	fmt.Fprint(os.Stderr, "carman go: press a key to leave ")
+	// A key at once, not a line; the read gives up five times a second,
+	// so that a signal, or a terminal that has gone, ends the wait.
+	stty("-icanon", "-echo", "min", "0", "time", "2")
+	defer func() {
+		stty(saved)
+		fmt.Fprintln(os.Stderr)
+	}()
+	for terminalThere() {
+		select {
+		case <-left:
+			return code
+		default:
+		}
+		if readKey() != "" {
+			return code
+		}
+	}
+	return code
+}
+
 // How long before attaching again after a drop (doubling to half a minute),
-// and how short an attach counts as having failed at once.
+// how short an attach counts as having failed at once, and for how long a
+// way that fails at once is tried again: longer than a pod takes to start
+// again and open its sessions.
 var (
 	firstWait    = 2 * time.Second
 	quickFailure = 5 * time.Second
+	keepTrying   = 5 * time.Minute
 )
 
 // beat is the command that tells the pod, beside an attach, that this end

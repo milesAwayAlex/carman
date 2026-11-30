@@ -245,7 +245,9 @@ Built so far:
   agent's pod, at a view of its own (`agent-view`: a tmux session that
   holds that one window, with no status line and no prefix; ADR
   0071), attached again after a
-  dropped connection with `--keep`. `carman go --new NAME [--in AGENT]
+  dropped connection or a pod's restart with `--keep`; a job's kept
+  conversation that is open in its own pod is attached to there, and no
+  other pod made. `carman go --new NAME [--in AGENT]
   [--dir DIR] [--model MODEL]` opens a session in a standing agent's pod
   (`agent-open` there, so the pod remembers it) and goes to it; a name
   taken there is refused.

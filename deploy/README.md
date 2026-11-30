@@ -881,9 +881,18 @@ machine's token as the `dispatcher` client has them (`CARMAN_NAMESPACE`,
 carman go                    # pick one: those waiting on you first
 carman go --list             # the same list, printed
 carman go desk/paris-vpn     # by name; or a name alone, or the start of an id
-carman go --keep NAME        # attach again after a dropped connection, until it is left
+carman go --keep NAME        # attach again after a dropped connection or a pod's restart, until it is left
 carman go --new NAME --in desk --dir project --model MODEL   # open a new session there and go to it
 ```
+
+A job's kept conversation that is open in a pod (`agent resume` below
+made one) is gone to there, with that pod's own tmux and its prefix, and
+no other pod is made; one that is open nowhere is opened by the
+checkout's script, which needs `CARMAN_CHECKOUT`. With `--keep`, a pod
+that has restarted is gone to again for five minutes, until it has the
+session's window again. When going to a session fails, the reason stays
+on the screen until a key is pressed, so that a window made for the
+command does not close on it.
 
 `--new` opens the session with `agent-open` in the standing agent's pod, so
 the pod remembers it and opens it again when it restarts. `--in` is not
@@ -1085,8 +1094,8 @@ no personal data, internal identifiers or keys (ADR 0048). With `agent.sessionSt
 after its pod is gone, and a notice can give you its id to carry on.
 The dispatcher's notice of a message to you ends with how to go to the
 session that sent it, `carman go ID` with the start of the session's id
-(above, "Going to a session from the owner's machine"; a job's kept conversation needs
-`CARMAN_CHECKOUT`, or the `agent resume` that `carman go` then names). A
+(above, "Going to a session from the owner's machine"; a job's kept conversation that is
+open in no pod needs `CARMAN_CHECKOUT`, or the `agent resume` that `carman go` then names). A
 `notify-owner` of your own can say the same from `DISPATCHER_SESSION`.
 
 ### Resuming an agent's conversation

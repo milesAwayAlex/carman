@@ -193,7 +193,7 @@ func screen(ctx context.Context, c config, every time.Duration) int {
 				// As carman go does, and back to the screen on leaving.
 				cooked()
 				signal.Stop(left)
-				stay(ctx, c, d.Sessions[st.Cursor], true)
+				pause(stay(ctx, c, d.Sessions[st.Cursor], true))
 				signal.Notify(left, syscall.SIGHUP, syscall.SIGTERM, syscall.SIGINT)
 				raw()
 				select {

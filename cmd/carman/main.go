@@ -5,7 +5,8 @@
 //	carman go --list          print the sessions, as the picker shows them, and exit
 //	carman go --list --names  only what each is gone to by, one to a line
 //	carman go --print [NAME]  pick or resolve, print what it is gone to by, and go nowhere
-//	carman go --keep ...      after a dropped connection, attach again, until it is left
+//	carman go --keep ...      after a dropped connection or a pod's restart, attach again,
+//	                          until it is left
 //	carman go --new NAME      open a new session of that name in a standing agent's pod
 //	                          (--in AGENT, --dir DIR, --model MODEL) and go to it
 //
@@ -24,7 +25,8 @@
 // CARMAN_DISPATCHER_TOKEN (DISPATCHER_URL and DISPATCHER_TOKEN unless set:
 // the dispatcher, with the owner's machine's token), CARMAN_KUBECTL (kubectl
 // unless set), and CARMAN_CHECKOUT (optional: a checkout whose
-// scripts/deploy.sh resumes a job's kept conversation, ADR 0040),
+// scripts/deploy.sh opens a job's kept conversation that is open in no
+// pod, ADR 0040),
 // CARMAN_OWNER_TOKEN_FILE (the file with the owner's token for the
 // dispatcher: status, plan, the inbox and marking read are the owner's)
 // and CARMAN_DISPATCHER (the dispatcher's client, which prints status, plan

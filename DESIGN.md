@@ -191,8 +191,12 @@ tmux session of its own that holds that session's window and no other
 (ADR 0071), with no status line and no
 prefix, and ends with the window. How the attach ended tells a
 leave (status 0) from a dropped connection, after which `--keep` attaches
-again. A job's kept conversation is still gone to by the checkout's
-`agent resume`.
+again, and goes again for five minutes to a pod that has restarted and
+has no view to show yet. A job's kept conversation that is open in the
+pod made for it is attached to there (`agent-attach`), found by what the
+dispatcher says or by the pod's label; one open nowhere is still opened
+by the checkout's `agent resume`. Why going to a session failed stays on
+the screen until a key is pressed.
 
 `carman go --new NAME` opens a session in a standing agent's pod and goes
 to it: `kubectl exec` runs `agent-open` there, in `--dir` (the pod's
