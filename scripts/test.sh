@@ -105,6 +105,19 @@ if command -v helm >/dev/null; then
         ! "${dreamer[@]}" $off | grep -E 'agent: dreamer|DISPATCHER_HOOK|audience: dispatcher' >/dev/null ||
             { echo "the dreamer is a party to messages with $off" >&2; exit 1; }
     done
+    # The dreamer's own writtenBy (ADR new-the-dreamer-may-be-written-to-by-named-agents):
+    # none unless said; named agents reach the dispatcher as an agent's
+    # list does; a name that is no agent, the dreamer itself, the surveyor,
+    # and a list where the dreamer takes no messages are refused.
+    "${render[@]}" --set-json 'agents=[{"name":"a","routines":["x"]}]' | grep -F 'value: "{}"' >/dev/null || { echo "the chart lets somebody write to the dreamer when nobody is named" >&2; exit 1; }
+    "${render[@]}" --set-json 'agents=[{"name":"a","routines":["x"]},{"name":"b","routines":["x"],"writtenBy":["a"]}]' --set-json 'dreamer.writtenBy=["a"]' |
+        grep -F 'value: "{\"b\":[\"a\"],\"dreamer\":[\"a\"]}"' >/dev/null || { echo "the chart does not hand the dispatcher the dreamer's writtenBy" >&2; exit 1; }
+    for bad in "--set-json dreamer.writtenBy=[\"nobody\"]" "--set-json dreamer.writtenBy=[\"dreamer\"]" "--set-json dreamer.writtenBy=[\"a\"] --set dispatcher.improvement.surveyor=a" "--set-json dreamer.writtenBy=[\"a\"] --set dreamer.messages=false"; do
+        # shellcheck disable=SC2086
+        if "${render[@]}" --set-json 'agents=[{"name":"a","routines":["x"]}]' $bad >/dev/null 2>&1; then
+            echo "the chart renders a dreamer.writtenBy it should refuse: $bad" >&2; exit 1
+        fi
+    done
     if "${render[@]}" --set-json 'agents=[{"name":"b","routines":["x"],"writtenBy":["dreamer"]}]' >/dev/null 2>&1; then
         echo "the chart renders a writtenBy that names the dreamer" >&2
         exit 1
@@ -547,7 +560,8 @@ kill "$idle" "$job" "$harness" 2>/dev/null || true
 printf '#!/bin/sh\necho "$*" >> "$FAKE/harness"\n' > "$fake/claude"
 mkdir -p "$fake/home"
 open() { FAKE="$fake" AGENT_TMUX="$fake/tmux" AGENT_SESSIONS_FILE="$fake/list" HOME="$fake/home" sh deploy/agent/agent-open "$@" >/dev/null 2>&1; }
-run() { (cd "$fake" && FAKE="$fake" PATH="$fake:$PATH" SHELL=/bin/true AGENT_ENV_FILE=/dev/null AGENT_TMUX="$fake/tmux" AGENT_SESSIONS_FILE="$fake/list" HOME="$fake/home" \
+# (The effort is the one the check gives, not the one of the pod it runs in.)
+run() { (cd "$fake" && AGENT_EFFORT="${effort:-}" FAKE="$fake" PATH="$fake:$PATH" SHELL=/bin/true AGENT_ENV_FILE=/dev/null AGENT_TMUX="$fake/tmux" AGENT_SESSIONS_FILE="$fake/list" HOME="$fake/home" \
     sh "$OLDPWD/deploy/agent/agent-open" --run trial >/dev/null 2>&1); }
 open --model cheap-model trial "$fake" && open trial "$fake" && [ "$(awk -F '\t' '$1 == "trial" {print $3}' "$fake/list")" = cheap-model ] ||
     { rm -rf "$fake"; echo "agent-open does not remember a session's model, or loses it when the session is opened again" >&2; exit 1; }
@@ -557,7 +571,7 @@ open --model default trial "$fake" && : > "$fake/harness" && run && grep -qx -- 
 # The effort the definition gives the agent (AGENT_EFFORT; ADR
 # 0082) is passed to the harness, and
 # with none nothing is (the run just above).
-: > "$fake/harness"; AGENT_EFFORT=high run; grep -qx -- '--name trial --effort high' "$fake/harness" ||
+: > "$fake/harness"; effort=high run; grep -qx -- '--name trial --effort high' "$fake/harness" ||
     { rm -rf "$fake"; echo "agent-open does not start the harness with the agent's effort: $(cat "$fake/harness" 2>/dev/null)" >&2; exit 1; }
 rm -rf "$fake"
 # The same in the two starts of agent-resume: read, as it needs a pod to run.

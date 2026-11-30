@@ -147,7 +147,9 @@ Built so far:
   its own (`scripts/deploy.sh CONTEXT agent resume ID`, ADR 0040). The dreamer's too: a report of its with questions for the
   owner sends one notice, or, where the dispatcher is on, a message he
   answers with `dispatch reply`; the dreamer is written to by name and
-  writes only to the owner and in answer (ADR 0070).
+  writes only to the owner and in answer (ADR 0070); agents named in
+  `dreamer.writtenBy` may write to it too (ADR
+  new-the-dreamer-may-be-written-to-by-named-agents, proposed).
 
 - The warm image (ADR 0041): agents' jobs start from the agent
   image with the harness already in it, made in the cluster by a job

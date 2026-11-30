@@ -691,8 +691,11 @@ which are the weakest parts. Three things are meant to keep that manageable:
   dispatcher will start one where a message arrives and end it when idle.
 - The dreamer is a party to messages where the dispatcher is on (ADR
   0070): a message to `dreamer` resumes or starts a
-  conversation of its with its own restrictions; it writes only to the
-  owner and in answer; its questions for the owner are a message from the
+  conversation of its with its own restrictions; it is written to by the
+  owner's side and by the agents `dreamer.writtenBy` names, if any (ADR
+  new-the-dreamer-may-be-written-to-by-named-agents, proposed: each can
+  start a run of it and is answered from what memory holds); it writes
+  only to the owner and in answer; its questions for the owner are a message from the
   conversation that wrote them, and his reply resumes it.
 - A job's pod, and so a resumed conversation's, finds the harness already
   there (ADR 0041): it starts from a warm image, the agent image

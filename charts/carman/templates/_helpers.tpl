@@ -187,6 +187,22 @@ A name there that is not an agent of the installation fails the render. */ -}}
 {{- end }}
 {{- with .writtenBy }}{{ $_ := set $out $agent . }}{{ end }}
 {{- end }}
+{{- /* The dreamer may be written to by the agents its own list names (ADR
+new-the-dreamer-may-be-written-to-by-named-agents), under the checks of an
+agent's list; only where it is a party to messages. */}}
+{{- with .Values.dreamer.writtenBy }}
+{{- if not $.Values.dreamer.messages }}{{ fail "dreamer.writtenBy: the dreamer takes no messages here (dreamer.messages is off)" }}{{ end }}
+{{- range . }}
+{{- if eq . "dreamer" }}{{ fail "dreamer.writtenBy names the dreamer itself; its own sessions may write to it already" }}{{ end }}
+{{- if and $.Values.dispatcher.improvement.surveyor (eq . $.Values.dispatcher.improvement.surveyor) }}
+{{- fail (printf "dreamer.writtenBy names %s, the surveyor of the improvement list, which reads what every session wrote and so reaches another agent only by a brief the dispatcher lets through (ADR 0058)" .) }}
+{{- end }}
+{{- if not (has . $names) }}
+{{- fail (printf "dreamer.writtenBy names %q, which is not an agent here (the agents are %s)" . (join ", " $names)) }}
+{{- end }}
+{{- end }}
+{{- $_ := set $out "dreamer" . }}
+{{- end }}
 {{- with .Values.dispatcher.host }}
 {{- if has .place $names }}
 {{- fail (printf "dispatcher.host.place: %q is the name of an agent here; the owner's machine needs a name of its own" .place) }}
