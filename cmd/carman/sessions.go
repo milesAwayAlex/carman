@@ -128,8 +128,11 @@ func sessions(peers []message.Peer) []session {
 			Standing: p.Standing, Seen: p.Seen, Latest: p.Named != "", State: "not running", Finished: p.IdleSince, Visited: p.Visited, Told: told}
 		// A dispatcher from before these were told apart says them in words:
 		// "interactive in POD", "last in POD".
+		// Such a one does not say which agents are standing either: a
+		// session that runs at a terminal is gone to as one of theirs.
 		if i := strings.LastIndex(p.Where, " in "); s.Pod == "" && i >= 0 {
 			s.Pod = p.Where[i+len(" in "):]
+			s.Standing = s.Standing || (p.Running && strings.HasPrefix(p.Where, "interactive "))
 		}
 		if s.Mode == "" {
 			s.Mode = strings.Fields(p.Where + " ?")[0]

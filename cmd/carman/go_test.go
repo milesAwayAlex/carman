@@ -132,6 +132,12 @@ func TestR2GoOlderDispatcher(t *testing.T) {
 	if len(got) != 2 || got[0].Pod != "agent-desk-0" || got[0].Mode != "interactive" || got[1].Mode != "headless" || got[1].Pod != "review-1-abc" {
 		t.Errorf("read from words: %+v", got)
 	}
+	// It does not say which agents are standing: a session at a terminal
+	// is gone to at a view, as it was then.
+	c := config{Context: "local", Namespace: "agents", Kubectl: "kubectl"}
+	if argv, _, err := attach(c, got[0]); err != nil || !strings.Contains(strings.Join(argv, " "), " agent-view aaaa1111 vpn") {
+		t.Errorf("gone to: %v, %v", argv, err)
+	}
 }
 
 // TestR2GoResolve: a session is named by AGENT/NAME, by its name alone when
@@ -178,8 +184,13 @@ func TestR2GoWhatIsRun(t *testing.T) {
 		}
 		return s
 	}
-	c := config{Context: "local", Namespace: "agents", Kubectl: "kubectl", Term: "xterm-256color", Host: "laptop"}
+	// A kubectl that knows of no pod (it is asked whether a kept
+	// conversation is open in one).
+	kubectl := filepath.Join(t.TempDir(), "kubectl")
+	os.WriteFile(kubectl, []byte("#!/bin/sh\nexit 0\n"), 0o755)
+	c := config{Context: "local", Namespace: "agents", Kubectl: kubectl, Term: "xterm-256color", Host: "laptop"}
 	argv, _, err := attach(c, by("platform/build"))
+	argv[0] = "kubectl"
 	want := "kubectl --context local --namespace agents exec -it agent-platform-0 -- env AGENT_TERM=xterm-256color AGENT_ATTACH_ID=laptop/platform/build AGENT_VIEW_BEAT=1 agent-view cccc3333-0000 build"
 	if err != nil || strings.Join(argv, " ") != want {
 		t.Errorf("a standing session:\n got %s, %v\nwant %s", strings.Join(argv, " "), err, want)
@@ -327,8 +338,117 @@ func TestR2GoKeep(t *testing.T) {
 		t.Errorf("the pod was not told that this end left, its attach having ended first: %q", b)
 	}
 	os.WriteFile(script, []byte("#!/bin/sh\ncase \"$*\" in *--beat) cat >/dev/null; exit 0 ;; esac\necho \"$*\" >> "+calls+"\ncode=$(head -1 "+dir+"/codes)\nsed -i.bak 1d "+dir+"/codes\nexit ${code:-0}\n"), 0o755)
-	codes("1\n3\n0\n")
-	if got := stay(context.Background(), c, s, true); got != viewRefused || count() != 2 {
-		t.Errorf("a drop, then nothing to show: status %d after %d attaches", got, count())
+	// Nothing to show (the pod has no tmux session yet, or not that
+	// window): given back at once without --keep; with it, gone to again,
+	// as a pod that has restarted opens its sessions one by one.
+	codes("3\n0\n")
+	if got := stay(context.Background(), c, s, false); got != viewRefused || count() != 1 {
+		t.Errorf("nothing to show, without --keep: status %d after %d attaches", got, count())
+	}
+	codes("1\n3\n3\n0\n")
+	if got := stay(context.Background(), c, s, true); got != exitLeft || count() != 4 {
+		t.Errorf("a drop, nothing to show twice, then left: status %d after %d attaches", got, count())
+	}
+	// Not for ever: a way that has not held for long enough is given up,
+	// with what it last ended as.
+	quickFailure, keepTrying = time.Hour, 60*time.Millisecond
+	defer func() { keepTrying = 5 * time.Minute }()
+	codes("3\n3\n3\n3\n3\n3\n3\n3\n3\n3\n3\n3\n")
+	began = time.Now()
+	if got := stay(context.Background(), c, s, true); got != viewRefused || count() < 2 || count() > 8 || time.Since(began) < keepTrying {
+		t.Errorf("nothing to show for too long: status %d after %d attaches and %s", got, count(), time.Since(began))
+	}
+	codes("1\n1\n1\n1\n1\n1\n1\n1\n1\n1\n1\n1\n")
+	if got := stay(context.Background(), c, s, true); got != exitError || count() < 2 || count() > 8 {
+		t.Errorf("dropped at once for too long: status %d after %d attaches", got, count())
+	}
+}
+
+// TestR2GoResumePods: a job's kept conversation that is open, in the pod
+// made for it, is gone to there with agent-attach (that pod has no window
+// for a view to find), whether the dispatcher knows a session that runs in
+// the pod or only the cluster knows the pod, by its label. No other pod is
+// made and no checkout is needed. One that is open nowhere is opened by
+// the checkout's script, once: going again never makes a pod.
+func TestR2GoResumePods(t *testing.T) {
+	now := time.Now()
+	peers := []message.Peer{
+		{Address: "session/abcd1111-0000", Kind: "session", Agent: "review", Name: "resumed", Named: "review/resumed", Running: true, State: "idle", Pod: "resume-review-abcd1111-1-x", Mode: "interactive", Seen: now},
+		{Address: "session/abcd2222-0000", Kind: "session", Agent: "review", Name: "nightly", Named: "review/nightly", State: "not running (kept)", Pod: "review-0-zzzzz", Mode: "headless", Seen: now.Add(-time.Hour)},
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(peers)
+	}))
+	defer srv.Close()
+	dir := t.TempDir()
+	file := func(name string) string { return filepath.Join(dir, name) }
+	read := func(name string) string { b, _ := os.ReadFile(file(name)); return string(b) }
+	// A kubectl that says which pods have a conversation open as a file
+	// says, and ends an exec as the next line of another says.
+	script := file("kubectl")
+	os.WriteFile(script, []byte("#!/bin/sh\ncase \"$*\" in\n*--beat) cat >/dev/null; exit 0 ;;\n*' get pods '*) echo \"$*\" >> "+file("asked")+
+		"; [ ! -f "+file("fails")+" ] || { echo 'no such context' >&2; exit 1; }; cat "+file("open")+" 2>/dev/null; exit 0 ;;\nesac\n"+
+		"echo \"$*\" >> "+file("calls")+"\ncode=$(head -1 "+file("codes")+")\nsed -i.bak 1d "+file("codes")+"\nexit ${code:-0}\n"), 0o755)
+	// The checkout's script, which only says it was run.
+	checkout := file("checkout")
+	os.MkdirAll(filepath.Join(checkout, "scripts"), 0o755)
+	os.WriteFile(filepath.Join(checkout, "scripts", "deploy.sh"), []byte("#!/bin/sh\necho \"$*\" >> "+file("made")+"\nexit 1\n"), 0o755)
+	c := config{Context: "local", Namespace: "agents", Kubectl: script, URL: srv.URL, Token: "t", Term: "xterm", Host: "laptop"}
+	all := sessions(peers)
+	by := func(word string) session {
+		s, err := resolve(all, word)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+
+	// The dispatcher knows the session that runs in the pod.
+	argv, _, err := attach(c, by("review/resumed"))
+	if want := script + " --context local --namespace agents exec -it resume-review-abcd1111-1-x -- env AGENT_TERM=xterm AGENT_ATTACH_ID=laptop/review/resumed agent-attach"; err != nil || strings.Join(argv, " ") != want {
+		t.Errorf("a conversation open in its pod:\n got %s, %v\nwant %s", strings.Join(argv, " "), err, want)
+	}
+	if beat(argv) != nil || read("asked") != "" {
+		t.Errorf("beside it: a beat %v, the cluster asked %q", beat(argv), read("asked"))
+	}
+	// Only the cluster knows: a pod that carries the conversation's id.
+	os.WriteFile(file("open"), []byte("resume-review-abcd2222-7-y"), 0o644)
+	argv, _, err = attach(c, by("review/nightly"))
+	if err != nil || !strings.HasSuffix(strings.Join(argv, " "), " exec -it resume-review-abcd2222-7-y -- env AGENT_TERM=xterm AGENT_ATTACH_ID=laptop/review/nightly agent-attach") {
+		t.Errorf("a kept conversation a pod has open: %v, %v", argv, err)
+	}
+	if asked := read("asked"); !strings.Contains(asked, "--context local --namespace agents get pods --selector conversation=abcd2222-0000 --field-selector status.phase!=Succeeded,status.phase!=Failed") {
+		t.Errorf("what the cluster was asked: %q", asked)
+	}
+	if got := stay(context.Background(), c, by("review/nightly"), false); got != exitLeft || read("made") != "" || !strings.Contains(read("calls"), "resume-review-abcd2222-7-y") {
+		t.Errorf("going to it: status %d, made %q, ran %q", got, read("made"), read("calls"))
+	}
+	// Open nowhere: the checkout's script opens it, and is said when no
+	// checkout is named; so is a cluster that could not be asked.
+	os.Remove(file("open"))
+	if _, _, err = attach(c, by("review/nightly")); err == nil || !strings.Contains(err.Error(), "CARMAN_CHECKOUT") || strings.Contains(err.Error(), "could not be asked") {
+		t.Errorf("open nowhere, no checkout named: %v", err)
+	}
+	os.WriteFile(file("fails"), nil, 0o644)
+	if _, _, err = attach(c, by("review/nightly")); err == nil || !strings.Contains(err.Error(), "could not be asked") || !strings.Contains(err.Error(), "no such context") {
+		t.Errorf("a cluster that could not be asked: %v", err)
+	}
+	os.Remove(file("fails"))
+	c.Checkout = checkout
+	if argv, in, err := attach(c, by("review/nightly")); err != nil || strings.Join(argv, " ") != checkout+"/scripts/deploy.sh local agent resume abcd2222-0000" || in != checkout {
+		t.Errorf("open nowhere: %v in %s, %v", argv, in, err)
+	}
+	// With --keep the script that makes a pod is run once, however it ends.
+	firstWait, quickFailure = 10*time.Millisecond, 0
+	defer func() { firstWait, quickFailure = 2*time.Second, 5*time.Second }()
+	if got := stay(context.Background(), c, by("review/nightly"), true); got != exitError || strings.Count(read("made"), "agent resume") != 1 {
+		t.Errorf("a pod that could not be made, with --keep: status %d, made %q", got, read("made"))
+	}
+	// A pod it did make, whose connection then dropped, is gone to again there.
+	os.Remove(file("made"))
+	os.Remove(file("calls"))
+	os.WriteFile(filepath.Join(checkout, "scripts", "deploy.sh"), []byte("#!/bin/sh\necho \"$*\" >> "+file("made")+"\necho resume-review-abcd2222-9-z > "+file("open")+"\nexit 1\n"), 0o755)
+	if got := stay(context.Background(), c, by("review/nightly"), true); got != exitLeft || strings.Count(read("made"), "agent resume") != 1 || !strings.Contains(read("calls"), "exec -it resume-review-abcd2222-9-z") {
+		t.Errorf("a pod made, then dropped, with --keep: status %d, made %q, ran %q", got, read("made"), read("calls"))
 	}
 }

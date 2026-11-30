@@ -51,10 +51,17 @@ of his already.
 
 - A session in a standing agent's pod: `kubectl exec -it POD -- agent-view
   ID NAME`, in the cluster and namespace of the configuration.
-- A job's kept conversation: the checkout's `scripts/deploy.sh CONTEXT
-  agent resume ID` when `CARMAN_CHECKOUT` names a checkout, which makes the
-  pod that goes on as its agent (ADR 0040); with none it says so, and what
-  to run. That logic moves into the program later.
+- A job's kept conversation that is open, in the pod made for it (ADR
+  0040): `kubectl exec -it POD -- agent-attach`, as the script that made
+  the pod attaches. The pod is the one the dispatcher says its session
+  runs in, or, when the dispatcher knows no session that runs, the pod
+  the cluster has with the conversation's id as its label `conversation`.
+  No pod is made and no checkout is needed ("A kept conversation that is
+  open", below).
+- A job's kept conversation that is open nowhere: the checkout's
+  `scripts/deploy.sh CONTEXT agent resume ID` when `CARMAN_CHECKOUT` names
+  a checkout, which makes the pod that goes on as its agent; with none it
+  says so, and what to run. That logic moves into the program later.
 - A headless run that is going on has no terminal: it says so.
 
 **Configuration is the environment.** `CARMAN_CONTEXT` (the kubectl
@@ -95,10 +102,24 @@ status back; any other ending is a drop. A signal to the program itself
 (its terminal closed, an interrupt while it waits) is a leave. Without
 `--keep` a drop is an error. With `--keep` it attaches again after two
 seconds, doubling to thirty, asking the dispatcher each time which session
-the name reaches by then; five attaches in a row that each fail within five
-seconds end it with an error. So `carman go --keep NAME` ends with 0
-exactly when the session was left, with 3 when there is nothing to go to,
-and with another status on an error; a cancelled picker is 130.
+the name reaches by then; a way that has not held for five minutes (every
+attach since ended within five seconds) ends it with an error. With
+`--keep` a refusal (3) is gone to again in the same way and within the
+same five minutes: a pod that restarts cannot be reached for a while, then
+has no tmux session, then not yet the session's window, and a window of
+the owner's that keeps has to outlast all three (until 2026-11-30 a
+refusal ended it at once, and five quick failures did, about half a minute:
+a pod's restart ended every window that kept). Only attaching is done
+again: the script that makes a pod for a kept conversation runs once. So
+`carman go --keep NAME` ends with 0 exactly when the session was left,
+with 3 when there was nothing to go to for five minutes, and with another
+status on an error; a cancelled picker is 130.
+
+**Why it failed stays on the screen.** When going to a session fails (no
+such session, no view, a way that ended) and there is a terminal, the
+program says so and waits for a key before it ends: a pane or a window
+made for the command closes when it ends, and took the reason with it.
+With no terminal it ends at once, with the same status.
 
 **What a drop leaves in the pod.** The view's client there is not hung up
 when the connection goes (seen from the owner's machine, 2026-11-27: the
@@ -305,6 +326,53 @@ changed; `/exit` and then `exit` ended the program with status 0, closed
 the window and made the pod forget the name; closing the outer terminal
 left the session running and removed its view. Not tried: through a real
 `kubectl exec`.
+
+## A kept conversation that is open (2026-11-30)
+
+A fault, seen from the owner's machine: a job's kept conversation that was
+open in its pod could not be gone to. The dispatcher lists the session
+there as running at a terminal, and the program went to it as to a
+standing agent's session, with `agent-view ID NAME`; that pod has no
+window by the session's name and, as seen there, no record of its
+harness, so the view ended with 3 and the owner's pane closed with it.
+
+Two ways to mend it. The pod's side: `agent-resume` records the harness
+and names the window, so that a view finds it. Or this program's:
+it attaches there with `agent-attach`, as `scripts/deploy.sh CONTEXT agent
+resume ID` does. The second is taken. It is the smaller, one case in what
+is run; it mends the pods that are open now, which hold the conversations
+the owner wants back, and the first only those made after; and that pod's
+tmux session holds one window, so a view of one window among several has
+nothing to add. What it gives up is the view's beat: a client a dropped
+connection leaves in such a pod stays until the next attach from the same
+place ends it, as with the script.
+
+A kept conversation the dispatcher knows no running session of may be
+open all the same (its harness was left and its shell not, or its session
+never told the dispatcher of itself). The cluster is asked: a pod that is
+not ended and carries the conversation's id as its label `conversation`
+is attached to, and nothing else is made. Only with none is the checkout's
+script run.
+
+**Tried** in the sandbox, with a real `kubectl exec`, on a pod from the
+agent image that ran this checkout's `agent-resume --hold` on a made-up
+conversation (the harness found no such conversation and ended, leaving
+the shell: no model was asked), a tmux server standing for the owner's
+terminal and a stand-in for the dispatcher's list. `agent-view` there
+ended with 3, as the owner saw. `carman go` to the session listed as
+running attached to the pod's tmux session, what was typed arrived, and
+detaching ended it with 0 and left no client. Listed as a kept
+conversation that does not run, with no checkout named: the same pod was
+attached to and no pod was made. Leaving the pod's shell under `--keep`
+ended with 0 and the pod ended. A view under `--keep` whose pod was
+deleted and made again under the same name: the drop, then "no tmux
+session yet" for the 36 seconds the pod took to set up, then no such
+window, each gone to again; the view came back at the next try after the
+window was opened, a minute after the pod was deleted. In a window made for the command, a view that could
+not be opened left its reason on the screen until a key was pressed, and
+a name that is no session too; with no terminal it ended at once with 3.
+Not tried: from the owner's machine, on a pod a real resume made, with a
+harness in its conversation.
 
 ## Consequences
 
