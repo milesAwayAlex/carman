@@ -149,7 +149,7 @@ Built so far:
   answers with `dispatch reply`; the dreamer is written to by name and
   writes only to the owner and in answer (ADR 0070); agents named in
   `dreamer.writtenBy` may write to it too (ADR
-  new-the-dreamer-may-be-written-to-by-named-agents, proposed).
+  0083, proposed).
 
 - The warm image (ADR 0041): agents' jobs start from the agent
   image with the harness already in it, made in the cluster by a job

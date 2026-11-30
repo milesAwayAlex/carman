@@ -188,7 +188,7 @@ A name there that is not an agent of the installation fails the render. */ -}}
 {{- with .writtenBy }}{{ $_ := set $out $agent . }}{{ end }}
 {{- end }}
 {{- /* The dreamer may be written to by the agents its own list names (ADR
-new-the-dreamer-may-be-written-to-by-named-agents), under the checks of an
+0083), under the checks of an
 agent's list; only where it is a party to messages. */}}
 {{- with .Values.dreamer.writtenBy }}
 {{- if not $.Values.dreamer.messages }}{{ fail "dreamer.writtenBy: the dreamer takes no messages here (dreamer.messages is off)" }}{{ end }}

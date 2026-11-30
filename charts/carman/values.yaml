@@ -561,7 +561,7 @@ dreamer:
   # ADR 0036 as before.
   messages: true
   # Agents that may write to the dreamer, beside the owner and his
-  # machine's sessions (ADR new-the-dreamer-may-be-written-to-by-named-agents):
+  # machine's sessions (ADR 0083):
   # as an agent's own writtenBy, and none unless said. Whoever is named can
   # start a run of the dreamer with a message, which spends, and is
   # answered by it, so what memory holds can reach that agent in an

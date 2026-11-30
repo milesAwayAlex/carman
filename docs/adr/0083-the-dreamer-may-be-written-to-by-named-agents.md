@@ -1,4 +1,4 @@
-# new-the-dreamer-may-be-written-to-by-named-agents: The dreamer may be written to by the agents its own list names
+# 0083: The dreamer may be written to by the agents its own list names
 
 Status: Proposed (2026-11-30). Amends ADR 0070 in one point: who may
 write to the dreamer. The rest of ADR 0070 stands.

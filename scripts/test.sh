@@ -105,7 +105,7 @@ if command -v helm >/dev/null; then
         ! "${dreamer[@]}" $off | grep -E 'agent: dreamer|DISPATCHER_HOOK|audience: dispatcher' >/dev/null ||
             { echo "the dreamer is a party to messages with $off" >&2; exit 1; }
     done
-    # The dreamer's own writtenBy (ADR new-the-dreamer-may-be-written-to-by-named-agents):
+    # The dreamer's own writtenBy (ADR 0083):
     # none unless said; named agents reach the dispatcher as an agent's
     # list does; a name that is no agent, the dreamer itself, the surveyor,
     # and a list where the dreamer takes no messages are refused.
