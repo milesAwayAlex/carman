@@ -312,7 +312,8 @@ func goCmd(args []string) int {
 // session, and then not yet the session's window (its sessions are opened
 // again one by one). Without keep a refusal is given back at once. Only
 // attaching is done again: what makes a pod for a kept conversation runs
-// once.
+// once. A closed session that its pod cannot open again (cannotOpen) is
+// not gone to again either: waiting does not change that.
 func stay(ctx context.Context, c config, s session, keep bool) int {
 	left := make(chan os.Signal, 2)
 	signal.Notify(left, syscall.SIGHUP, syscall.SIGTERM, syscall.SIGINT)
@@ -341,9 +342,22 @@ func stay(ctx context.Context, c config, s session, keep bool) int {
 			return exitError
 		}
 		began := time.Now()
-		code, gone := run(argv, dir, left)
+		// A standing agent's session that was closed is opened again where
+		// it lived first, and then shown as any is.
+		code, gone := 0, false
+		if s.closed() {
+			code = reopen(ctx, c, s, os.Stderr)
+		}
+		if code == 0 {
+			code, gone = run(argv, dir, left)
+		}
 		if gone || code == 0 {
 			return exitLeft
+		}
+		if code == cannotOpen {
+			// Waiting changes nothing: never gone to again.
+			fmt.Fprintf(os.Stderr, "carman go: %s is closed and could not be opened again in %s (it says why above)\n", by, s.Pod)
+			return viewRefused
 		}
 		refused := code == viewRefused
 		status := exitError

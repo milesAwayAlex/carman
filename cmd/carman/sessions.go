@@ -170,6 +170,10 @@ func (s session) line(now time.Time) string {
 // what is what a session is doing and whether it needs the owner.
 func (s session) what(now time.Time) string {
 	what := s.State
+	// One the owner closed, which going to it opens again.
+	if s.closed() {
+		what = "closed, opens again when gone to"
+	}
 	// An idle session at a terminal: whether he has seen what it finished.
 	if s.judged() {
 		if s.unseen() {

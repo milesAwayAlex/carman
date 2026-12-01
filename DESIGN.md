@@ -192,7 +192,12 @@ tmux session of its own that holds that session's window and no other
 prefix, and ends with the window. How the attach ended tells a
 leave (status 0) from a dropped connection, after which `--keep` attaches
 again, and goes again for five minutes to a pod that has restarted and
-has no view to show yet. A job's kept conversation that is open in the
+has no view to show yet. A standing agent's session that the owner closed
+(its harness and then its shell left, so that the pod has no window for it
+and has forgotten its name) is opened again in its pod first, with
+`agent-open NAME DIR ID`, the directory read from the conversation, and
+never beside a harness that has the conversation open; the list says of
+it `closed, opens again when gone to`. A job's kept conversation that is open in the
 pod made for it is attached to there (`agent-attach`), found by what the
 dispatcher says or by the pod's label; one open nowhere is still opened
 by the checkout's `agent resume`. Why going to a session failed stays on

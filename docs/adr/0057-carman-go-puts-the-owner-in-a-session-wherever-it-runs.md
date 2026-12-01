@@ -110,10 +110,14 @@ has no tmux session, then not yet the session's window, and a window of
 the owner's that keeps has to outlast all three (until 2026-11-30 a
 refusal ended it at once, and five quick failures did, about half a minute:
 a pod's restart ended every window that kept). Only attaching is done
-again: the script that makes a pod for a kept conversation runs once. So
+again: the script that makes a pod for a kept conversation runs once. A
+closed session that its pod says it cannot open again ("A session the
+owner closed", below) is not gone to again at all: waiting does not
+change that. So
 `carman go --keep NAME` ends with 0 exactly when the session was left,
-with 3 when there was nothing to go to for five minutes, and with another
-status on an error; a cancelled picker is 130.
+with 3 when there was nothing to go to for five minutes or the session
+cannot be opened again, and with another status on an error; a cancelled
+picker is 130.
 
 **Why it failed stays on the screen.** When going to a session fails (no
 such session, no view, a way that ended) and there is a terminal, the
@@ -373,6 +377,95 @@ not be opened left its reason on the screen until a key was pressed, and
 a name that is no session too; with no terminal it ended at once with 3.
 Not tried: from the owner's machine, on a pod a real resume made, with a
 harness in its conversation.
+
+## A session the owner closed (2026-12-01)
+
+A fault, seen from the owner's machine: a standing agent's session he had
+closed could not be gone to. He had left its harness and then the shell
+after it, which closes its window and makes the pod forget its name
+(`agent-open --forget`). The list said it was not running, and going to it
+ran `agent-view ID NAME`, which finds no window and can open again only
+what the pod remembers: it ended with 3, and with `--keep` that was tried
+for five minutes.
+
+Going to such a session now opens it again where it lived, and then shows
+it, in one step. Before the view of a standing agent's session that the
+dispatcher says is not running, the program runs a script in the pod, with
+the conversation's id and the session's name as its arguments (never in
+its text), by a `kubectl exec` with no terminal:
+
+- A window of that name is there (the harness was left and its shell was
+  not), or the session's harness runs after all: nothing is done, and the
+  view shows it as before (`agent-view` opens the harness again in a window
+  that only an idle shell is left in, when the pod remembers the name).
+- Otherwise `agent-open NAME DIR ID`: a window of that name, the harness on
+  that conversation, and the pod remembers the session again, so it comes
+  back after a restart. It is started as any session of that pod is: the
+  pod's model, the agent's effort and its permission mode. A model the
+  session had been opened with (`--model`) went when the pod forgot the
+  name, and is not looked for.
+
+DIR is read from the conversation. The dispatcher's record of a session
+has the directory too, but does not give it to whoever lists the sessions,
+and the conversation is the one thing that has to be in the pod anyway:
+each of its records says the directory it was written in (`cwd`), and the
+one the conversation's folder is named for is where the harness finds the
+conversation again. The folder's name alone does not give the directory
+back (every character that is no letter or digit is a dash in it), so it
+is used only to choose among the directories the records say. When none
+of them fits, or the directory is gone, the session is not opened and the
+owner is told how to do it by hand; it is never opened somewhere the
+harness would start a new conversation under the old name.
+
+Only where the conversation lived: the script runs in the pod the
+dispatcher last saw the session in, and opens only a conversation that
+pod's home holds. A job's kept conversation is not a standing agent's and
+keeps its own way (above, and ADR 0040). And only by the owner going to
+it: a message for a closed session opens nothing, as before, and closing
+means what it meant.
+
+**Never a second harness on one conversation.** The dispatcher has to say
+the session is not running, and the pod has to agree: no window of the
+name, no live process under the session's harness record (ADR 0053), and
+no harness started on that conversation's id. One found with no window to
+show is refused, not doubled. The pod's own opening of its remembered
+sessions at its start is waited for. Two terminals that go to one closed
+session at the same moment take turns in the pod (a lock), so the second
+finds the window the first made and both are shown the one session.
+
+**What the script ends with.** 0 when there is something to show; 3 while
+the pod is still starting (no tmux session yet), which `--keep` waits
+out; 6 when the session cannot be opened again there (no such
+conversation in that home, no directory, a harness that has it open
+elsewhere, `agent-open` failing), which is said with the reason and never
+tried again. A refusal by the view itself (3) is still waited out with
+`--keep`, because waiting can change it: a session the dispatcher still
+takes for running, whose window is gone, is found to have ended by the
+pod's watcher within a minute, and is then opened again as above.
+
+**The list** says of such a session `closed, opens again when gone to`,
+where it said `not running`: it is not a session that is idle, and not
+one that cannot be gone to.
+
+Nothing in the pod changes: the script is the program's, and uses the
+`agent-open` and `agent-view` the image has.
+
+**Tried** in a standing agent's pod, with the image's own `agent-open`
+and `agent-view`, a kubectl that runs there what follows `--`, a tmux
+server of its own standing for the owner's terminal, and the real
+dispatcher. A session opened in a directory with a dot and a dash in its
+name, given one turn, its harness left and then its shell: no window, the
+name forgotten, the list saying closed; `agent-view` alone ended with 3,
+as the owner saw. `carman go NAME` then said in one line that it was
+opening the conversation again, and within three seconds the view showed
+the harness on the same conversation, under the same id, in that
+directory; the pod remembered the name again. From two terminals at the
+same moment: one window, one harness, both shown it, the second saying
+its window was there. With only the harness left: the window stayed, and
+the view opened the harness again in it. With the conversation moved out
+of the home and `--keep`: refused once, with the reason, and ended at
+once. Not tried: through a real `kubectl exec` from the owner's machine,
+and at a pod's restart.
 
 ## Consequences
 

@@ -98,7 +98,7 @@ func TestR2GoNeedsYou(t *testing.T) {
 		"desk/wrote":          "idle, seen, 2 unread for you aaaa0004",
 		"desk/working":        "busy aaaa0006",
 		"session/aaaa0007":    "idle, headless aaaa0007",
-		"desk/closed":         "not running aaaa0008",
+		"desk/closed":         "closed, opens again when gone to aaaa0008",
 	} {
 		if !strings.Contains(lines[by], has) {
 			t.Errorf("%s: %q lacks %q", by, lines[by], has)

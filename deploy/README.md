@@ -903,6 +903,14 @@ pod is refused: `carman go NAME` goes to that one. To end a session for
 good, `/exit` in it and then `exit` in the shell it leaves: its window
 closes and the pod no longer opens it again (its conversation is kept).
 
+A session closed that way stays in the list as `closed, opens again when
+gone to`, and `carman go NAME` opens it again in its pod, on the same
+conversation and in the directory it was held in, and shows it; the pod
+remembers it again. It comes back on the pod's model, whatever `--model`
+it was first opened with. If the pod cannot open it (its conversation or
+its directory is no longer there), it says why and how to do it by hand,
+and `--keep` does not try again.
+
 `carman top` is a live screen of the installation: the sessions (those
 that need you marked), what runs, the queue, the accounts and their
 windows, the spend by agent, and the pods with their CPU and memory

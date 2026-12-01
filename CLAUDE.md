@@ -250,7 +250,8 @@ Built so far:
   0071), attached again after a
   dropped connection or a pod's restart with `--keep`; a job's kept
   conversation that is open in its own pod is attached to there, and no
-  other pod made. `carman go --new NAME [--in AGENT]
+  other pod made; a standing agent's session the owner closed is opened
+  again in its pod, on its conversation, when he goes to it. `carman go --new NAME [--in AGENT]
   [--dir DIR] [--model MODEL]` opens a session in a standing agent's pod
   (`agent-open` there, so the pod remembers it) and goes to it; a name
   taken there is refused.
