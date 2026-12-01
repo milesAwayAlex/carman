@@ -63,7 +63,7 @@ if python3 -c "" 2>/dev/null; then  # one that runs: a stub that only names itse
             "$home/.claude/settings.json" "${case#*:}" || { echo "agent_harness_settings: the image's allow rules are wrong for tools ${case%%:*}" >&2; rm -rf "$home"; exit 1; }
         rm -rf "$home"
     done
-    # Tools the installation withholds (ADR new-an-installation-withholds-tools):
+    # Tools the installation withholds (ADR 0084):
     # a deny rule for each, whatever the agent's tools; a rule the user set
     # stays, and ours go when the installation no longer names them.
     home="$(mktemp -d)" && mkdir "$home/.claude"
@@ -164,7 +164,7 @@ if command -v helm >/dev/null; then
     case "$eff" in ' '[3-9]' "medium" 1 "xhigh" ') ;; *) echo "the chart does not give each agent its effort (a's own, the others' and the dreamer's the default): $eff" >&2; exit 1 ;; esac
     ! "${all[@]}" --set-json 'agents=[{"name":"a","routines":["x"]}]' | grep -q AGENT_EFFORT || { echo "the chart sets an effort nobody said" >&2; exit 1; }
     if "${all[@]}" --set agent.effort=highest >/dev/null 2>&1; then echo "the chart takes an effort the harness does not" >&2; exit 1; fi
-    # Tools withheld (ADR new-an-installation-withholds-tools): named once,
+    # Tools withheld (ADR 0084): named once,
     # in every pod that starts a harness (a job with every tool, a restricted
     # one, a standing pod, the notice and usage jobs, the dreamer); none
     # named, none set; a rule that is not a tool's name is refused.

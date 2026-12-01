@@ -73,7 +73,7 @@ Built so far:
   is `all`, `memory`, or a map naming all it may do, as the dreamer is
   held (ADR 0061, proposed). `agent.deniedTools` names tools of the
   harness no agent of the installation is given, as deny rules in every
-  agent's harness settings (ADR new-an-installation-withholds-tools,
+  agent's harness settings (ADR 0084,
   proposed). An agent's `effort:` (low to max; `agent.effort`
   for all) is the effort its harness is started with, in every start the
   platform makes; the queue's hard items take `queue.strongestEffort`, and

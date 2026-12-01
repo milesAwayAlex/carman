@@ -52,7 +52,7 @@ the root and whether the pod is a standing one. */ -}}
 {{- end -}}
 
 {{- /* Tools of the harness no agent of this installation is given
-(agent.deniedTools, ADR new-an-installation-withholds-tools): names only,
+(agent.deniedTools, ADR 0084): names only,
 which agent_setup writes as deny rules in the harness's settings. */ -}}
 {{- define "agent.deniedTools" -}}
 {{- with .Values.agent.deniedTools }}

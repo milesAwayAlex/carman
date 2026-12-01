@@ -1,4 +1,4 @@
-# new-an-installation-withholds-tools: An installation may withhold a tool of the harness from all its agents
+# 0084: An installation may withhold a tool of the harness from all its agents
 
 Status: Proposed (2026-12-01). Adds to ADR 0061; changes nothing of it.
 
