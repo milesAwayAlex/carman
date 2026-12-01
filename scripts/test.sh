@@ -63,6 +63,24 @@ if python3 -c "" 2>/dev/null; then  # one that runs: a stub that only names itse
             "$home/.claude/settings.json" "${case#*:}" || { echo "agent_harness_settings: the image's allow rules are wrong for tools ${case%%:*}" >&2; rm -rf "$home"; exit 1; }
         rm -rf "$home"
     done
+    # Tools the installation withholds (ADR new-an-installation-withholds-tools):
+    # a deny rule for each, whatever the agent's tools; a rule the user set
+    # stays, and ours go when the installation no longer names them.
+    home="$(mktemp -d)" && mkdir "$home/.claude"
+    echo '{"permissions":{"deny":["WebFetch"]},"model":"m"}' > "$home/.claude/settings.json"
+    for case in "all:Publish,WebFetch:WebFetch Publish" "memory:Publish,Other:WebFetch Publish Other" "memory:Other:WebFetch Other" "all::WebFetch"; do
+        tools="${case%%:*}" rest="${case#*:}"
+        HOME="$home" CMEM_ROUTINE_TOOLS="$tools" AGENT_DENIED_TOOLS="${rest%%:*}" AGENT_SETTINGS=deploy/agent/settings.json \
+            sh -c '. deploy/agent/agent-env && agent_harness_settings'
+        got="$(python3 -c 'import json,sys; s=json.load(open(sys.argv[1])); print(" ".join(s["permissions"].get("deny", [])), s["model"])' "$home/.claude/settings.json")"
+        [ "$got" = "${rest#*:} m" ] || { echo "agent_harness_settings: with AGENT_DENIED_TOOLS=${rest%%:*} the deny rules are '$got', not '${rest#*:}' and the user's settings" >&2; rm -rf "$home"; exit 1; }
+    done
+    rm -rf "$home"
+    home="$(mktemp -d)" && mkdir "$home/.claude"
+    HOME="$home" AGENT_INTERACTIVE=1 AGENT_SETTINGS=deploy/agent/settings.json sh -c '. deploy/agent/agent-env && agent_harness_settings'
+    python3 -c 'import json,sys; sys.exit("deny" in json.load(open(sys.argv[1]))["permissions"])' "$home/.claude/settings.json" ||
+        { echo "agent_harness_settings writes deny rules nobody named" >&2; rm -rf "$home"; exit 1; }
+    rm -rf "$home"
 else
     skip "the harness's first start and settings (agent_harness_state, agent_harness_settings): no python3"
 fi
@@ -146,6 +164,21 @@ if command -v helm >/dev/null; then
     case "$eff" in ' '[3-9]' "medium" 1 "xhigh" ') ;; *) echo "the chart does not give each agent its effort (a's own, the others' and the dreamer's the default): $eff" >&2; exit 1 ;; esac
     ! "${all[@]}" --set-json 'agents=[{"name":"a","routines":["x"]}]' | grep -q AGENT_EFFORT || { echo "the chart sets an effort nobody said" >&2; exit 1; }
     if "${all[@]}" --set agent.effort=highest >/dev/null 2>&1; then echo "the chart takes an effort the harness does not" >&2; exit 1; fi
+    # Tools withheld (ADR new-an-installation-withholds-tools): named once,
+    # in every pod that starts a harness (a job with every tool, a restricted
+    # one, a standing pod, the notice and usage jobs, the dreamer); none
+    # named, none set; a rule that is not a tool's name is refused.
+    denied="$("${all[@]}" --set dispatcher.enabled=true --set-json 'agent.deniedTools=["Publish","mcp__a__b"]' --set-json 'agents=[{"name":"a","routines":["x"],"tools":"all"},{"name":"b","routines":["x"],"tools":{"memory":true}},{"name":"c","interactive":true}]')"
+    for object in "CronJob agent-a" "CronJob agent-b" "StatefulSet agent-c" "CronJob notify" "CronJob agent-usage" "CronJob dreamer"; do
+        awk -v kind="${object% *}" -v name="${object#* }" '/^---/ { k = ""; n = "" } /^kind: / { k = $2 } /^  name: / && n == "" { n = $2 }
+            /name: AGENT_DENIED_TOOLS/ && k == kind && n == name { found = 1 } END { exit !found }' <<<"$denied" ||
+            { echo "the chart does not tell $object the tools the installation withholds" >&2; exit 1; }
+    done
+    [ "$(grep -c 'name: AGENT_DENIED_TOOLS' <<<"$denied")" = "$(grep -A1 'name: AGENT_DENIED_TOOLS' <<<"$denied" | grep -c 'value: "Publish,mcp__a__b"')" ] ||
+        { echo "the chart does not name the withheld tools as the installation did" >&2; exit 1; }
+    ! "${all[@]}" --set-json 'agents=[{"name":"a","routines":["x"]}]' | grep -q AGENT_DENIED_TOOLS || { echo "the chart withholds tools nobody named" >&2; exit 1; }
+    if "${all[@]}" --set-json 'agent.deniedTools=["Bash(curl *)"]' >/dev/null 2>&1; then echo "the chart takes a rule where agent.deniedTools takes a tool's name" >&2; exit 1; fi
+    if "${all[@]}" --set agent.deniedTools=Publish >/dev/null 2>&1; then echo "the chart takes agent.deniedTools that is not a list" >&2; exit 1; fi
     # The queue (ADR 0079): off unless said; on, the
     # dispatcher is told its agent and models, and an agent that takes no
     # messages is refused.

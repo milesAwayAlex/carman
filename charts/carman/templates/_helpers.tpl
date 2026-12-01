@@ -51,6 +51,20 @@ the root and whether the pod is a standing one. */ -}}
   value: {{ ternary (required "agent.image is required" .root.Values.agent.image) (include "agent.jobImageName" .root) .standing | quote }}
 {{- end -}}
 
+{{- /* Tools of the harness no agent of this installation is given
+(agent.deniedTools, ADR new-an-installation-withholds-tools): names only,
+which agent_setup writes as deny rules in the harness's settings. */ -}}
+{{- define "agent.deniedTools" -}}
+{{- with .Values.agent.deniedTools }}
+{{- if not (kindIs "slice" .) }}{{ fail "agent.deniedTools is a list of tools' names" }}{{ end }}
+{{- range . }}
+{{- if not (regexMatch "^[A-Za-z][A-Za-z0-9_-]*$" (toString .)) }}{{ fail (printf "agent.deniedTools: %q is not a tool's name (a name only: no rule in brackets)" (toString .)) }}{{ end }}
+{{- end }}
+- name: AGENT_DENIED_TOOLS
+  value: {{ join "," . | quote }}
+{{- end }}
+{{- end -}}
+
 {{- /* A pod's own account, which is nothing to the cluster's API. */ -}}
 {{- define "pod.account" -}}
 apiVersion: v1

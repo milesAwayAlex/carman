@@ -93,6 +93,10 @@ spec:
                 - name: AGENT_EFFORT
                   value: {{ . | quote }}
                 {{- end }}
+                {{- with (include "agent.deniedTools" .) }}
+                # Tools no agent here is given, whatever else it may do.
+                {{- . | trim | nindent 16 }}
+                {{- end }}
                 {{- range $routine, $models := .Values.dreamer.modelsFor }}
                 - name: CMEM_ROUTINE_MODELS_{{ $routine | upper | replace "-" "_" }}
                   value: {{ join "," $models | quote }}

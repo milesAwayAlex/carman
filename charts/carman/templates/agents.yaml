@@ -86,6 +86,10 @@ containers:
         value: {{ . | quote }}
       {{- end }}
       {{- include "agent.imageEnv" (dict "root" $root "standing" (default false .interactive)) | nindent 6 }}
+      {{- with (include "agent.deniedTools" $root) }}
+      # Tools no agent here is given, whatever else it may do.
+      {{- . | trim | nindent 6 }}
+      {{- end }}
       {{- if .interactive }}
       - name: AGENT_INTERACTIVE
         value: "1"

@@ -71,7 +71,10 @@ Built so far:
   and can be given plugins, MCP servers, a cloud
   identity and commands of the installation's own. An entry's `tools:`
   is `all`, `memory`, or a map naming all it may do, as the dreamer is
-  held (ADR 0061, proposed). An agent's `effort:` (low to max; `agent.effort`
+  held (ADR 0061, proposed). `agent.deniedTools` names tools of the
+  harness no agent of the installation is given, as deny rules in every
+  agent's harness settings (ADR new-an-installation-withholds-tools,
+  proposed). An agent's `effort:` (low to max; `agent.effort`
   for all) is the effort its harness is started with, in every start the
   platform makes; the queue's hard items take `queue.strongestEffort`, and
   an item may name its own; each run's record (`run.usage`) says its

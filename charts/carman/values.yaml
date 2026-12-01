@@ -335,6 +335,13 @@ agent:
   # LEVEL) says otherwise for it, as its models do; the dreamer's is
   # dreamer.effort. Empty: nothing is said and the harness's own stands.
   effort: ""
+  # Tools of the harness that no agent here is given at all, by name (for
+  # example a tool that publishes to a service outside the installation):
+  # every agent's harness is started with a deny rule for each, which holds
+  # in every permission mode, for its subagents too, and over anything that
+  # allows the tool. Names only; an agent's own `tools:` says what it may do
+  # of the rest. Empty: nothing is withheld.
+  deniedTools: []
   # The secret holding the harness's model credential, under the key `token`.
   modelSecret: model-credential
   # Who holds that credential (ADR 0050):

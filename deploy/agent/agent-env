@@ -93,6 +93,26 @@ settings["hooks"] = {**settings.get("hooks", {}), **ours.get("hooks", {})}
 mode = os.environ.get("AGENT_PERMISSION_MODE")
 if mode:
     settings["permissions"]["defaultMode"] = mode
+# Tools the installation withholds from every agent (AGENT_DENIED_TOOLS, names
+# separated by commas): a deny rule for each, which the harness honours in
+# every permission mode. Ours are replaced at each start, by the record of
+# what was put here last time; a rule the user set stays.
+record = os.path.expanduser("~/.claude/agent-denied-tools")
+try:
+    before = open(record).read().split()
+except Exception:
+    before = []
+deny = [rule for rule in settings["permissions"].get("deny", []) if rule not in before]
+denied = [tool for tool in os.environ.get("AGENT_DENIED_TOOLS", "").replace(",", " ").split() if tool not in deny]
+denied = list(dict.fromkeys(denied))
+if denied:
+    open(record, "w").write("\n".join(denied) + "\n")
+elif os.path.exists(record):
+    os.remove(record)
+if deny or denied:
+    settings["permissions"]["deny"] = deny + denied
+else:
+    settings["permissions"].pop("deny", None)
 # The harness's own memory, where an agent is given it: one directory, whatever
 # directory a session runs in.
 builtin = os.environ.get("AGENT_BUILTIN_MEMORY")

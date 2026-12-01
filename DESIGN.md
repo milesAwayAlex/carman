@@ -928,7 +928,11 @@ Decisions are recorded one per file in `docs/adr/`. The index,
    tools to check a claim; it is told its limits (ADR 0044). (2026-11-25)
    It may also be given command prefixes that only read, such as
    `gh pr view` (ADR 0046, proposed). Any agent may be held the same
-   way, by naming its tools in its entry (ADR 0061, proposed).
+   way, by naming its tools in its entry (ADR 0061, proposed). An
+   installation may withhold a tool of the harness from all its agents by
+   name (`agent.deniedTools`): a deny rule in every agent's harness
+   settings, written at each start (ADR new-an-installation-withholds-tools,
+   proposed).
    The effort a harness is started with is said where its model is: in
    an agent's entry (or for all), and by the queue for an item (ADR
    0082, proposed).

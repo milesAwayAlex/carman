@@ -1133,6 +1133,17 @@ In an interactive agent, `agent-resume` lists the same conversations and
 fine for reading it, or for carrying it on as yourself. It says so and asks
 before it opens another agent's conversation.
 
+What no agent is given: `agent.deniedTools` lists tools of the harness by
+name that the installation withholds from all its agents, whatever each
+one's `tools:` or `permissionMode` says. Every pod that starts a harness
+writes a deny rule for each into the harness's settings, which takes the
+tool out of what the model is offered in every permission mode, in
+subagents too, and over anything that allows it. Names only (an MCP tool's
+is `mcp__SERVER__TOOL`); a deny rule a person set in a standing pod's home
+stays, and a name taken off the list is given back at the pod's next start.
+An agent with every tool can write its own settings, so this keeps a tool
+out of use, and is no wall against an agent set on it: the proxy is.
+
 What an agent can be given, each by a line in its entry:
 
 - `tools: all`. Every tool of the harness, where the default is the memory
