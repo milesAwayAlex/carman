@@ -757,7 +757,7 @@ which are the weakest parts. Three things are meant to keep that manageable:
   five minutes, and the trials' day is read back from the log (ADR
   0072, proposed).
   A credential may be kept for named agents (ADR
-  new-a-credential-kept-for-named-agents, proposed): the proxy never
+  0085, proposed): the proxy never
   holds it; for a request that asks for it by name the proxy asks the
   meter, over a socket only the two share, whether the pod it came from
   is one of those agents', and puts on the request what the meter

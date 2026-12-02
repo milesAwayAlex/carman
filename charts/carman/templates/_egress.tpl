@@ -18,7 +18,7 @@ use (ADR 0050): "true" or "". */}}
 own (Authorization unless the entry names one): the host is answered once,
 under the key of its first entry, and every entry of it is added there.
 One with `for` is kept for the agents it names (ADR
-new-a-credential-kept-for-named-agents): the proxy never holds it, and
+0085): the proxy never holds it, and
 asks the meter for it for a request that asks by name. */}}
 {{- $hosts := list }}{{- $firsts := list }}{{- $set := list }}{{- $keys := list }}{{- $agents := list "dreamer" }}
 {{- range .Values.agents }}{{- $agents = append $agents .name }}{{- end }}

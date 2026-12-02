@@ -70,7 +70,7 @@ Built so far:
   header its entry names; one with `for: [AGENT]` is kept for those
   agents, put on a request only when it asks by name with the placeholder
   `held-by-the-egress-proxy.KEY` and comes from a pod of theirs, the proxy
-  asking the meter: ADR new-a-credential-kept-for-named-agents, proposed;
+  asking the meter: ADR 0085, proposed;
   `scripts/check-kept-credential.sh CONTEXT`) and renews the ones that do not last (ADR 0035),
   and can be given plugins, MCP servers, a cloud
   identity and commands of the installation's own. An entry's `tools:`

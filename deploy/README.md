@@ -414,7 +414,7 @@ has an entry for each under different keys; the proxy answers the host
 once and adds both, replacing whatever the agent sent in either header.
 
 A credential with `for: [AGENT, ...]` is kept for those agents (ADR
-new-a-credential-kept-for-named-agents): the owner's own token for a
+0085): the owner's own token for a
 service, beside the bot's that every agent has for the same host. It goes
 into the same secret by the same pipe, under its own key, and is put on a
 request only when the request asks for it by name, sending `Authorization:

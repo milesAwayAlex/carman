@@ -373,7 +373,7 @@ data:
       {{- range $server, $url := .mcp }}
       {{- if not $first }},{{ end }}{{ $first = false }}
       {{- /* Where the server's host has a credential kept for this agent
-      (ADR new-a-credential-kept-for-named-agents), the placeholder asks
+      (ADR 0085), the placeholder asks
       for it by its key. */}}
       {{- $ask := "" }}
       {{- if kindIs "string" $url }}

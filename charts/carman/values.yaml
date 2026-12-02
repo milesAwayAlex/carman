@@ -691,7 +691,7 @@ egress:
   #     - {host: app.example.com, key: app}
   #     - {host: app.example.com, key: app-front, header: Proxy-Authorization}
   # A credential with `for` is kept for the agents it names, and not given
-  # to the others (ADR new-a-credential-kept-for-named-agents): the owner's
+  # to the others (ADR 0085): the owner's
   # own token for a service, say, beside one every agent has for the same
   # host. It is put on a request only when the request asks for it by name,
   # with the placeholder "Bearer held-by-the-egress-proxy.KEY" where the

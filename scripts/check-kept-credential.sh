@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # A credential kept for named agents (ADR
-# new-a-credential-kept-for-named-agents), end to end with the real proxy
+# 0085), end to end with the real proxy
 # and meter in a trial (ADR 0068): a host with two credentials, one every
 # agent has and one kept for one agent, both made up. The host is an echo
 # outside the cluster, which answers with the headers it was sent.

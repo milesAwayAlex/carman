@@ -3,7 +3,7 @@
 {{- $renewals := .Values.egress.renewals }}
 {{- $renewed := list }}{{- range $renewals }}{{- $renewed = append $renewed .key }}{{- range (.also | default list) }}{{- $renewed = append $renewed . }}{{- end }}{{- end }}
 {{- $hosts := list }}{{- $keys := list }}
-{{- /* Credentials kept for named agents (ADR new-a-credential-kept-for-named-agents):
+{{- /* Credentials kept for named agents (ADR 0085):
 the meter's, and not the proxy's own. */}}
 {{- $kept := list }}{{- $keptKeys := list }}{{- $own := list }}
 {{- range $creds }}{{- if hasKey . "for" }}{{- $kept = append $kept (dict "key" .key "host" .host "header" (.header | default "Authorization") "for" .for) }}{{- $keptKeys = append $keptKeys .key }}{{- else if not (has .key $renewed) }}{{- $own = append $own .key }}{{- end }}{{- end }}

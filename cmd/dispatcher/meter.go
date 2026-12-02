@@ -268,7 +268,7 @@ func meterCmd(ctx context.Context) error {
 		}
 	}
 	// Credentials kept for named agents (ADR
-	// new-a-credential-kept-for-named-agents): the proxy asks here, over a
+	// 0085): the proxy asks here, over a
 	// socket only its container shares, whether a request that asks for one
 	// comes from a pod of an agent it is kept for. Wrong settings are said
 	// and leave no listener: the proxy then refuses every such request, and

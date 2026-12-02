@@ -171,7 +171,7 @@ if command -v helm >/dev/null; then
         --set-json 'egress.credentials=[{"host":"a.example.com","key":"app"},{"host":"a.example.com","key":"c"}]' >/dev/null 2>&1; then
         echo "the chart renders two credentials of one host for one header" >&2; exit 1
     fi
-    # A credential kept for named agents (ADR new-a-credential-kept-for-named-agents):
+    # A credential kept for named agents (ADR 0085):
     # the proxy holds no secret and no file of it, asks the meter for a
     # request that asks by name and for no other, and the meter's container
     # alone has it; with none kept nothing of this is rendered; what the

@@ -20,7 +20,7 @@ import (
 )
 
 // A credential kept for named agents (ADR
-// new-a-credential-kept-for-named-agents). The egress proxy puts a host's
+// 0085). The egress proxy puts a host's
 // credential on every agent's request to that host. One that only some
 // agents may use, the owner's own token for a service, say, is kept here
 // and not by the proxy: the proxy asks the meter, for each request that

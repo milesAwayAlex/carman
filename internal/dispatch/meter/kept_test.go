@@ -18,7 +18,7 @@ import (
 )
 
 // TestR10KeptCredentialOnlyForItsAgents: a credential kept for named
-// agents (ADR new-a-credential-kept-for-named-agents) is answered only to
+// agents (ADR 0085) is answered only to
 // a request that asks for it by name, from a pod of an agent it is kept
 // for, at the host it is for; every other request is refused and told
 // why, and no answer or log line of a refusal holds the credential.

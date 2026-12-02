@@ -1,4 +1,4 @@
-# new-a-credential-kept-for-named-agents: A credential at the proxy may be kept for named agents, who ask for it by name
+# 0085: A credential at the proxy may be kept for named agents, who ask for it by name
 
 Status: Proposed (2026-12-02). Adds to ADR 0031, which gave every agent
 whatever credential the proxy holds for a host.

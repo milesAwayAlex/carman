@@ -117,7 +117,7 @@ func TestAddressesOfTrials(t *testing.T) {
 }
 
 // TestR10AddressesAreSureOrSayNobody: for a credential kept for named
-// agents (ADR new-a-credential-kept-for-named-agents) the meter answers
+// agents (ADR 0085) the meter answers
 // only from a table the cluster's API confirmed lately. When the API
 // cannot be read and the table is old, an address is nobody's; so is one
 // that two running pods are listed with; and a list that was being read
