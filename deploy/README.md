@@ -1068,6 +1068,13 @@ starts goes straight to the harness's prompt: the pod's set-up marks the
 harness's first-start screens as seen, and `agent-open` marks the directory
 it was asked to open as trusted, and no other. A `claude` started by hand in
 another directory asks whether to trust it, as anywhere.
+The set-up also answers what the harness would ask once, later, of a session
+nobody is at: in auto mode, at the first read outside the working
+directories, whether to allow such reads (allowed; a user who blocked them
+in the home's settings, `permissions.blockReadsOutsideWorkingDirectories`,
+keeps the block), and, where an agent's `permissionMode` is not `auto`,
+whether to make auto mode the default (not offered). A question that is
+already open in a session stays open until it is answered there.
 A deploy does not restart it, so what you have running goes on; it takes a
 new image when you restart it (`scripts/deploy.sh CONTEXT agent restart
 NAME`). It has the memory hook, the laptop's role in memory, and whatever

@@ -49,6 +49,20 @@ if python3 -c "" 2>/dev/null; then  # one that runs: a stub that only names itse
     HOME="$home" sh -c '. deploy/agent/agent-env && agent_harness_state "$HOME"' >/dev/null
     python3 -c 'import json,sys; s=json.load(open(sys.argv[1]+"/.claude.json")); sys.exit(not (s["numStartups"] == 3 and s["hasCompletedOnboarding"] and s["projects"][sys.argv[1]]["hasTrustDialogAccepted"]))' "$(cd "$home" && pwd -P)" ||
         { echo "agent_harness_state does not seed the harness's first start" >&2; rm -rf "$home"; exit 1; }
+    # The questions the harness asks once in a session nobody is at are
+    # answered there: reads outside the working directories in auto mode,
+    # and auto mode as the default. What the user set in the settings (here,
+    # to block such reads) and in the state stays as it is.
+    echo '{"permissions":{"blockReadsOutsideWorkingDirectories":true}}' > "$home/user-settings" && mkdir "$home/.claude" && cp "$home/user-settings" "$home/.claude/settings.json"
+    python3 -c 'import json,sys; s=json.load(open(sys.argv[1]+"/.claude.json")); sys.exit(not (s["hasSeenAutoModeOutsideReadPrompt"] is True and s["hasSeenAutoDefaultNudge"] is True))' "$home" ||
+        { echo "agent_harness_state leaves the harness to ask about reads outside the working directories, or about auto mode as the default" >&2; rm -rf "$home"; exit 1; }
+    echo '{"hasSeenAutoModeOutsideReadPrompt":false,"theme":"x"}' > "$home/.claude.json"
+    HOME="$home" sh -c '. deploy/agent/agent-env && agent_harness_state' >/dev/null
+    python3 -c 'import json,sys; s=json.load(open(sys.argv[1]+"/.claude.json")); sys.exit(not (s["hasSeenAutoModeOutsideReadPrompt"] is True and s["hasSeenAutoDefaultNudge"] is True and s["theme"] == "x"))' "$home" &&
+        cmp -s "$home/user-settings" "$home/.claude/settings.json" &&
+        HOME="$home" AGENT_INTERACTIVE=1 AGENT_SETTINGS=deploy/agent/settings.json sh -c '. deploy/agent/agent-env && agent_harness_settings' &&
+        python3 -c 'import json,sys; sys.exit(json.load(open(sys.argv[1]))["permissions"].get("blockReadsOutsideWorkingDirectories") is not True)' "$home/.claude/settings.json" ||
+        { echo "agent_harness_state does not answer the harness's questions in a home that has a state already, or the user's block on such reads is lost" >&2; rm -rf "$home"; exit 1; }
     rm -rf "$home"
     # A restricted job's harness has only the allow rules cmem routine gives
     # it, not the image's beside them (ADR 0061); one with every tool, and a

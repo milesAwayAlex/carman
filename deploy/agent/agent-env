@@ -46,6 +46,18 @@ except FileNotFoundError:
     state = {}
 before = json.dumps(state, sort_keys=True)
 state.setdefault("hasCompletedOnboarding", True)
+# What the harness asks once and keeps the answer to here, answered: nobody
+# is at a pod's session to be asked, and it stands at the question.
+# - In auto mode, at the first Read, Grep or Glob outside the working
+#   directories: whether to allow such reads from now on. Allowed, as auto
+#   mode allows them once the question is answered. A user who chose to
+#   block them has that in the settings
+#   (permissions.blockReadsOutsideWorkingDirectories), which this leaves.
+# - At the start of a session whose mode is not auto: whether to make auto
+#   mode the default. The mode is the installation's to say.
+for answered in ("hasSeenAutoModeOutsideReadPrompt", "hasSeenAutoDefaultNudge"):
+    if not state.get(answered):
+        state[answered] = True
 trust = os.environ.get("AGENT_TRUST_DIR")
 if trust:
     project = state.setdefault("projects", {}).setdefault(os.path.realpath(trust), {})
