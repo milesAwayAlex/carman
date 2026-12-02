@@ -67,7 +67,11 @@ Built so far:
   and a tmux session to attach to (`agent attach NAME`, ADR 0034). They
   leave the cluster only through the egress proxy, which holds their
   credentials (ADR 0031; a host may have more than one, each on the
-  header its entry names) and renews the ones that do not last (ADR 0035),
+  header its entry names; one with `for: [AGENT]` is kept for those
+  agents, put on a request only when it asks by name with the placeholder
+  `held-by-the-egress-proxy.KEY` and comes from a pod of theirs, the proxy
+  asking the meter: ADR new-a-credential-kept-for-named-agents, proposed;
+  `scripts/check-kept-credential.sh CONTEXT`) and renews the ones that do not last (ADR 0035),
   and can be given plugins, MCP servers, a cloud
   identity and commands of the installation's own. An entry's `tools:`
   is `all`, `memory`, or a map naming all it may do, as the dreamer is

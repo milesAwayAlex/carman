@@ -91,7 +91,8 @@ if python3 -c "" 2>/dev/null; then  # one that runs: a stub that only names itse
     done
     rm -rf "$home"
     home="$(mktemp -d)" && mkdir "$home/.claude"
-    HOME="$home" AGENT_INTERACTIVE=1 AGENT_SETTINGS=deploy/agent/settings.json sh -c '. deploy/agent/agent-env && agent_harness_settings'
+    # (None named here, whatever the pod this runs in is denied.)
+    HOME="$home" AGENT_INTERACTIVE=1 AGENT_DENIED_TOOLS="" AGENT_SETTINGS=deploy/agent/settings.json sh -c '. deploy/agent/agent-env && agent_harness_settings'
     python3 -c 'import json,sys; sys.exit("deny" in json.load(open(sys.argv[1]))["permissions"])' "$home/.claude/settings.json" ||
         { echo "agent_harness_settings writes deny rules nobody named" >&2; rm -rf "$home"; exit 1; }
     rm -rf "$home"
@@ -169,6 +170,38 @@ if command -v helm >/dev/null; then
     if helm template t charts/carman --set memory.image=m:0 --set agent.image=a:0 --set dispatcher.image=d:0 --set backup.repository=r \
         --set-json 'egress.credentials=[{"host":"a.example.com","key":"app"},{"host":"a.example.com","key":"c"}]' >/dev/null 2>&1; then
         echo "the chart renders two credentials of one host for one header" >&2; exit 1
+    fi
+    # A credential kept for named agents (ADR new-a-credential-kept-for-named-agents):
+    # the proxy holds no secret and no file of it, asks the meter for a
+    # request that asks by name and for no other, and the meter's container
+    # alone has it; with none kept nothing of this is rendered; what the
+    # chart refuses.
+    kept=(helm template t charts/carman --set memory.image=m:0 --set agent.image=a:0 --set dispatcher.image=d:0 --set backup.repository=r
+        --set agent.modelCredential=proxy --set-json 'agent.sandbox.api.addresses=["10.0.0.1"]' --set-json 'agents=[{"name":"desk","interactive":true},{"name":"job","routines":["x"]}]')
+    k="$("${kept[@]}" --set-json 'egress.credentials=[{"host":"a.example.com","key":"bot"},{"host":"a.example.com","key":"own","for":["desk"]},{"host":"b.example.com","key":"b"}]')"
+    ! grep -q 'name: credential-own' <<<"$k" && grep -q 'name: credential-bot' <<<"$k" && grep -q 'suffix: "held-by-the-egress-proxy.own"' <<<"$k" &&
+        [ "$(grep -c 'name: envoy.filters.http.ext_authz' <<<"$k")" = 1 ] && grep -q 'pipe: {path: /run/egress/kept.sock}' <<<"$k" &&
+        [ "$(grep -c 'skip_xff_append: false' <<<"$k")" = 1 ] && grep -q 'keys: "bot own b"' <<<"$k" ||
+        { echo "the chart does not have the proxy ask the meter for a kept credential, at its host alone" >&2; exit 1; }
+    grep -A1 'name: METER_KEPT$' <<<"$k" | grep -qF '[{\"for\":[\"desk\"],\"header\":\"Authorization\",\"host\":\"a.example.com\",\"key\":\"own\"}]' &&
+        grep -A6 'name: kept-credentials$' <<<"$k" | grep -q -- '- {key: own, path: own}' && ! grep -A6 'name: kept-credentials$' <<<"$k" | grep -q 'key: bot' &&
+        grep -A8 'name: credentials$' <<<"$k" | grep -q -- '- {key: bot, path: bot}' && ! grep -A8 'name: credentials$' <<<"$k" | grep -q 'key: own' ||
+        { echo "the chart does not give the kept credential to the meter's container alone" >&2; exit 1; }
+    # An MCP server at a host with a credential kept for the agent asks for it by name; another agent's does not.
+    m="$(helm template t charts/carman --set memory.image=m:0 --set agent.image=a:0 --set dispatcher.image=d:0 --set backup.repository=r --set agent.modelCredential=proxy \
+        --set-json 'agent.sandbox.api.addresses=["10.0.0.1"]' --set-json 'egress.credentials=[{"host":"mcp.example.com","key":"own","for":["desk"]}]' \
+        --set-json 'agents=[{"name":"desk","interactive":true,"mcp":{"chat":"https://mcp.example.com/mcp"}},{"name":"job","routines":["x"],"mcp":{"chat":"https://mcp.example.com/mcp"}}]' | grep '"type": "http"')"
+    [ "$(grep -c '"Bearer held-by-the-egress-proxy.own"' <<<"$m")" = 1 ] && [ "$(grep -c '"Bearer held-by-the-egress-proxy"' <<<"$m")" = 1 ] ||
+        { echo "the chart does not have an agent's MCP server ask for the credential kept for that agent, and for no other agent" >&2; exit 1; }
+    ! "${kept[@]}" --set-json 'egress.credentials=[{"host":"a.example.com","key":"bot"}]' | grep -q 'ext_authz\|METER_KEPT\|kept-' ||
+        { echo "the chart renders the keeping of credentials where none is kept" >&2; exit 1; }
+    for bad in '[{"host":"a.example.com","key":"own","for":["nobody"]}]' '[{"host":"a.example.com","key":"own","for":[]}]' '[{"host":"a.example.com","key":"Own","for":["desk"]}]' \
+        '[{"host":"a.example.com","key":"own","for":["desk"]},{"host":"b.example.com","key":"own"}]'; do
+        if "${kept[@]}" --set-json "egress.credentials=$bad" >/dev/null 2>&1; then echo "the chart renders a kept credential it should refuse: $bad" >&2; exit 1; fi
+    done
+    if helm template t charts/carman --set memory.image=m:0 --set agent.image=a:0 --set dispatcher.image=d:0 --set backup.repository=r \
+        --set-json 'agents=[{"name":"desk","interactive":true}]' --set-json 'egress.credentials=[{"host":"a.example.com","key":"own","for":["desk"]}]' >/dev/null 2>&1; then
+        echo "the chart keeps a credential for named agents with no meter to ask" >&2; exit 1
     fi
     # Every connection the proxy opens to a real host offers TLS 1.2 to
     # 1.3: left unsaid, the proxy as a client stops at 1.2, and a host that

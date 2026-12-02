@@ -3,6 +3,10 @@
 {{- $renewals := .Values.egress.renewals }}
 {{- $renewed := list }}{{- range $renewals }}{{- $renewed = append $renewed .key }}{{- range (.also | default list) }}{{- $renewed = append $renewed . }}{{- end }}{{- end }}
 {{- $hosts := list }}{{- $keys := list }}
+{{- /* Credentials kept for named agents (ADR new-a-credential-kept-for-named-agents):
+the meter's, and not the proxy's own. */}}
+{{- $kept := list }}{{- $keptKeys := list }}{{- $own := list }}
+{{- range $creds }}{{- if hasKey . "for" }}{{- $kept = append $kept (dict "key" .key "host" .host "header" (.header | default "Authorization") "for" .for) }}{{- $keptKeys = append $keptKeys .key }}{{- else if not (has .key $renewed) }}{{- $own = append $own .key }}{{- end }}{{- end }}
 {{- range $creds }}{{- if not (has .host $hosts) }}{{- $hosts = append $hosts .host }}{{- end }}{{- if not (has .key $renewed) }}{{- $keys = append $keys .key }}{{- end }}{{- end }}
 {{- $model := include "egress.model" . }}
 {{- if $model }}{{- $hosts = append $hosts .Values.egress.model.host }}{{- end }}
@@ -306,6 +310,16 @@ spec:
               value: {{ .readEvery | quote }}
             {{- end }}
             {{- end }}
+            {{- if $kept }}
+            # Credentials kept for named agents: which, for whom, and where
+            # the proxy asks (a socket only the two containers share).
+            - name: METER_KEPT
+              value: {{ $kept | toJson | quote }}
+            - name: METER_KEPT_DIR
+              value: /etc/meter/kept
+            - name: METER_KEPT_SOCKET
+              value: /run/egress/kept.sock
+            {{- end }}
             - name: METER_IDLE
               value: {{ .Values.egress.model.idle | quote }}
             - name: METER_LONGEST
@@ -346,6 +360,13 @@ spec:
             - name: model-credential
               mountPath: /etc/meter/credential
               readOnly: true
+            {{- if $kept }}
+            - name: kept-credentials
+              mountPath: /etc/meter/kept
+              readOnly: true
+            - name: kept-socket
+              mountPath: /run/egress
+            {{- end }}
             # The pod's account, to read which pod has which address; the
             # rest of the pod has no account token.
             - name: meter-account
@@ -390,10 +411,14 @@ spec:
               mountPath: /etc/envoy/renewed
               readOnly: true
             {{- end }}
-            {{- if $creds }}
+            {{- if or (and $creds (not $kept)) $own }}
             - name: credentials
               mountPath: /etc/envoy/credentials
               readOnly: true
+            {{- end }}
+            {{- if $kept }}
+            - name: kept-socket
+              mountPath: /run/egress
             {{- end }}
             {{- if or $creds $model }}
             - name: tls
@@ -417,6 +442,25 @@ spec:
         - name: credentials
           secret:
             secretName: {{ .Values.egress.credentialsSecret }}
+            {{- if and $kept $own }}
+            # Only what the proxy itself adds: not what is kept for named agents.
+            items:
+              {{- range $own }}
+              - {key: {{ . }}, path: {{ . }}}
+              {{- end }}
+            {{- end }}
+        {{- end }}
+        {{- if $kept }}
+        # What is kept for named agents: the meter's container alone has it.
+        - name: kept-credentials
+          secret:
+            secretName: {{ .Values.egress.credentialsSecret }}
+            items:
+              {{- range $keptKeys }}
+              - {key: {{ . }}, path: {{ . }}}
+              {{- end }}
+        - name: kept-socket
+          emptyDir: {medium: Memory}
         {{- end }}
         {{- if or $creds $model }}
         # The certificate the proxy answers with, issued by scripts/deploy.sh

@@ -39,6 +39,9 @@
 # model's address, a placeholder for a credential, and the label that lets
 # them out to it. Without them a trial's agents have no model, as before.
 #
+# TRIAL_PROXY_HOSTS and TRIAL_PROXY_KEYS, with TRIAL_PROXY: hosts the trial's
+# proxy holds credentials for (egress.credentials in TRIAL_VALUES) and the
+# keys of those, each given a made-up value, "Bearer made-up-KEY".
 # TRIAL_PROXY=1: the trial has an egress proxy and meter of its own, made from
 # this checkout (ADR 0068), so that a change to
 # the meter, the proxy's configuration, a budget or a credential's reload is
@@ -162,13 +165,21 @@ proxy_secrets() {
     printf '[req]\ndistinguished_name=dn\nx509_extensions=v3\nprompt=no\n[dn]\nCN=trial egress proxy\n[v3]\nbasicConstraints=critical,CA:TRUE\nkeyUsage=critical,keyCertSign\n' > "$dir/ca.cnf"
     openssl ecparam -name prime256v1 -genkey -noout -out "$dir/ca.key"
     openssl req -new -x509 -key "$dir/ca.key" -out "$dir/ca.crt" -sha256 -days 30 -config "$dir/ca.cnf"
-    printf 'subjectAltName=DNS:%s\nextendedKeyUsage=serverAuth\nbasicConstraints=CA:FALSE\n' "$host" > "$dir/tls.ext"
+    # TRIAL_PROXY_HOSTS: other hosts the trial's proxy answers for (its
+    # values' egress.credentials), named in the certificate too.
+    sans="DNS:$host"
+    for h in ${TRIAL_PROXY_HOSTS:-}; do sans="$sans,DNS:$h"; done
+    printf 'subjectAltName=%s\nextendedKeyUsage=serverAuth\nbasicConstraints=CA:FALSE\n' "$sans" > "$dir/tls.ext"
     openssl ecparam -name prime256v1 -genkey -noout -out "$dir/tls.key"
     openssl req -new -key "$dir/tls.key" -out "$dir/tls.csr" -subj "/CN=$host"
     openssl x509 -req -in "$dir/tls.csr" -CA "$dir/ca.crt" -CAkey "$dir/ca.key" -CAcreateserial -out "$dir/tls.crt" -sha256 -days 30 -extfile "$dir/tls.ext" 2>/dev/null
     "${kube[@]}" create configmap "${pre}egress-ca" "--from-file=ca.crt=$dir/ca.crt" --dry-run=client -o yaml | "${kube[@]}" apply -f - >/dev/null
     "${kube[@]}" create secret generic "${pre}egress-tls" "--from-file=tls.crt=$dir/tls.crt" "--from-file=tls.key=$dir/tls.key" >/dev/null
-    "${kube[@]}" create secret generic "${pre}egress-credentials" >/dev/null
+    # TRIAL_PROXY_KEYS: a made-up value for each key those credentials
+    # name, which says its key: "Bearer made-up-KEY".
+    made=()
+    for key in ${TRIAL_PROXY_KEYS:-}; do made+=("--from-literal=$key=Bearer made-up-$key"); done
+    "${kube[@]}" create secret generic "${pre}egress-credentials" ${made[@]+"${made[@]}"} >/dev/null
     # With TRIAL_ACCOUNTS (names), a made-up credential for each as well,
     # under account.NAME: the first is the one the proxy starts on.
     accounts=() first=""

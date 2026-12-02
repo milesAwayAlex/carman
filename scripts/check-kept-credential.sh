@@ -1,0 +1,145 @@
+#!/usr/bin/env bash
+# A credential kept for named agents (ADR
+# new-a-credential-kept-for-named-agents), end to end with the real proxy
+# and meter in a trial (ADR 0068): a host with two credentials, one every
+# agent has and one kept for one agent, both made up. The host is an echo
+# outside the cluster, which answers with the headers it was sent.
+#
+# Tried, by what the echo saw: a request that asks for nothing carries the
+# credential every agent has, whoever sends it; a request that asks for the
+# kept one by name carries it when it comes from a pod of its agent, and is
+# refused, with the reason, from another agent's pod; asking for one that
+# is not kept is refused; a token of the caller's own does not pass; the
+# address is not sent on to the host; and the proxy's container has no
+# file of the kept credential.
+#
+#   TRIAL_AGENT_BASE=IMAGE scripts/check-kept-credential.sh CONTEXT    stands the trial up, checks, and leaves it up
+#   scripts/trial.sh CONTEXT down                                      afterwards
+#
+# TRIAL_AGENT_BASE is an image with curl (the agent image). ECHO_HOST is
+# the echo (httpbin.org): GET /headers answers the request's headers as
+# JSON. Take a trial that is up down first: its proxy's certificate names
+# the hosts it started with.
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+die() { echo "check-kept-credential: $*" >&2; exit 1; }
+context="${1:-}"
+[ -n "$context" ] || die "say: TRIAL_AGENT_BASE=IMAGE scripts/check-kept-credential.sh CONTEXT"
+[ -n "${TRIAL_AGENT_BASE:-}" ] || die "set TRIAL_AGENT_BASE, an image with curl"
+echo_host="${ECHO_HOST:-httpbin.org}"
+name="$(scripts/trial.sh "$context" name)"
+pre="$name-"
+namespace="${TRIAL_NAMESPACE:-$(kubectl config view --minify --context "$context" -o 'jsonpath={..namespace}')}"
+kube=(kubectl --context "$context" --namespace "$namespace")
+step() { echo "ok: $*"; }
+
+values="$(mktemp)"
+cat > "$values" <<YAML
+agents:
+  - name: named
+    takesMessages: true
+    tools: all
+  - name: other
+    takesMessages: true
+    tools: all
+egress:
+  credentials:
+    - {host: $echo_host, key: everybody}
+    - {host: $echo_host, key: kept-one, for: [named]}
+YAML
+TRIAL_PROXY=1 TRIAL_MODEL="" TRIAL_PROXY_HOSTS="$echo_host" TRIAL_PROXY_KEYS="everybody kept-one" TRIAL_VALUES="$values" scripts/trial.sh "$context" up | tail -1
+rm -f "$values"
+"${kube[@]}" rollout status "deployment/${pre}egress" --timeout=180s >/dev/null
+
+# A pod of each agent, as the chart labels an agent's, leaving through the trial's proxy.
+for agent in named other; do
+    "${kube[@]}" apply -f - >/dev/null <<YAML
+apiVersion: v1
+kind: Pod
+metadata:
+  name: ${pre}pod-of-$agent
+  labels: {trial: "$name", app: "${pre}pod-of-$agent", agent: "$agent", app.kubernetes.io/component: agent}
+spec:
+  restartPolicy: Never
+  containers:
+    - name: main
+      image: $TRIAL_AGENT_BASE
+      command: ["sleep", "1800"]
+      resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 128Mi}}
+      env:
+        - {name: HTTPS_PROXY, value: "http://${pre}egress:3128"}
+      volumeMounts: [{name: ca, mountPath: /etc/agent/egress, readOnly: true}]
+  volumes:
+    - name: ca
+      configMap: {name: ${pre}egress-ca}
+YAML
+done
+"${kube[@]}" wait --for=condition=ready "pod/${pre}pod-of-named" "pod/${pre}pod-of-other" --timeout=180s >/dev/null
+sleep 3   # the network knows a new pod a moment after it starts
+
+# What the echo saw of a request from a pod: the status, then the body.
+ask() {  # AGENT [curl arguments]
+    local agent="$1"; shift
+    "${kube[@]}" exec "${pre}pod-of-$agent" -- curl -sS -m 20 --cacert /etc/agent/egress/ca.crt -w '\nstatus %{http_code}\n' "$@" "https://$echo_host/headers" 2>&1 || true
+}
+has() { grep -qF -- "$2" <<<"$1" || die "expected \"$2\" in:
+$1"; }
+hasnot() { ! grep -qiF -- "$2" <<<"$1" || die "did not expect \"$2\" in:
+$1"; }
+
+for agent in named other; do
+    out="$(ask "$agent")"; has "$out" "status 200"; has "$out" "Bearer made-up-everybody"; hasnot "$out" "made-up-kept-one"; hasnot "$out" "X-Forwarded-For"
+    out="$(ask "$agent" -H 'Authorization: Bearer a-token-of-the-pods-own')"; has "$out" "Bearer made-up-everybody"; hasnot "$out" "a-token-of-the-pods-own"
+done
+step "a request that asks for nothing carries what every agent has, from either agent's pod, whatever it sent; its address is not sent on"
+
+out="$(ask named -H 'Authorization: Bearer held-by-the-egress-proxy.kept-one')"
+has "$out" "status 200"; has "$out" "Bearer made-up-kept-one"; hasnot "$out" "made-up-everybody"; hasnot "$out" "X-Forwarded-For"
+step "asked for by name from a pod of its agent, the kept credential is on the request, and the other is not"
+
+out="$(ask other -H 'Authorization: Bearer held-by-the-egress-proxy.kept-one')"
+has "$out" "status 403"; has "$out" "kept-one is kept for named, and this is a pod of agent other"; hasnot "$out" "made-up"
+step "from another agent's pod it is refused, and says why: $(sed -n 's/.*"message":"\([^"]*\)".*/\1/p' <<<"$out" | cut -c1-150)"
+
+out="$(ask other -H 'Authorization: Bearer held-by-the-egress-proxy.kept-one' -H 'X-Forwarded-For: 10.9.9.9')"
+has "$out" "status 403"
+out="$(ask named -H 'Authorization: Bearer held-by-the-egress-proxy.no-such')"
+has "$out" "status 403"; has "$out" 'no credential \"no-such\" is kept'; hasnot "$out" "made-up"
+out="$(ask named -H 'Authorization: Bearer xheld-by-the-egress-proxy.kept-one')"
+has "$out" "status 403"; hasnot "$out" "made-up"
+step "an address the request claims changes nothing; a name nobody keeps, and a placeholder that is not exactly one, are refused and not given what every agent has"
+
+files="$("${kube[@]}" exec "deployment/${pre}egress" -c envoy -- ls /etc/envoy/credentials 2>&1 | tr '\n' ' ')"
+[ "$files" = "everybody " ] || die "the proxy's own container has: $files"
+log="$("${kube[@]}" logs "deployment/${pre}egress" -c meter --tail=200)"
+has "$log" "a kept credential was put on a request"; has "$log" "agent=named"; has "$log" "a kept credential was refused"; hasnot "$log" "made-up"
+# The proxy writes its own log every few seconds.
+for _ in $(seq 15); do "${kube[@]}" logs "deployment/${pre}egress" -c envoy --tail=200 | grep -q "asked=kept-one" && break; sleep 2; done
+has "$("${kube[@]}" logs "deployment/${pre}egress" -c envoy --tail=200)" "asked=kept-one"
+step "the proxy's container has only what every agent has ($files); the meter's log says who was given the kept one and who was refused, and holds no value"
+# A host whose only credential is kept (as a service only the owner's own
+# agents use would be): the same trial, its values changed.
+values="$(mktemp)"
+cat > "$values" <<YAML
+agents:
+  - name: named
+    takesMessages: true
+    tools: all
+  - name: other
+    takesMessages: true
+    tools: all
+egress:
+  credentials:
+    - {host: $echo_host, key: kept-one, for: [named]}
+YAML
+TRIAL_PROXY=1 TRIAL_MODEL="" TRIAL_VALUES="$values" scripts/trial.sh "$context" up | tail -1
+rm -f "$values"
+"${kube[@]}" rollout status "deployment/${pre}egress" --timeout=180s >/dev/null
+sleep 3
+out="$(ask named -H 'Authorization: Bearer held-by-the-egress-proxy.kept-one')"; has "$out" "status 200"; has "$out" "Bearer made-up-kept-one"
+out="$(ask other -H 'Authorization: Bearer held-by-the-egress-proxy.kept-one')"; has "$out" "status 403"; hasnot "$out" "made-up"
+out="$(ask named)"; has "$out" "status 200"; hasnot "$out" "made-up"; hasnot "$out" "Authorization"
+"${kube[@]}" exec "deployment/${pre}egress" -c envoy -- ls /etc/envoy/credentials >/dev/null 2>&1 && die "the proxy's own container has a credentials directory, with nothing of its own to hold"
+step "a host whose only credential is kept: on a request of its agent that asks, refused to another's, and a request that asks for nothing carries none"
+echo "a credential is kept for its agents in the trial $name. Take it down with: scripts/trial.sh $context down"

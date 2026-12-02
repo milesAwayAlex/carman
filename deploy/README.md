@@ -413,6 +413,17 @@ application behind a front that asks for its own in `Proxy-Authorization`,
 has an entry for each under different keys; the proxy answers the host
 once and adds both, replacing whatever the agent sent in either header.
 
+A credential with `for: [AGENT, ...]` is kept for those agents (ADR
+new-a-credential-kept-for-named-agents): the owner's own token for a
+service, beside the bot's that every agent has for the same host. It goes
+into the same secret by the same pipe, under its own key, and is put on a
+request only when the request asks for it by name, sending `Authorization:
+Bearer held-by-the-egress-proxy.KEY`, from a pod of one of those agents;
+any other request that asks is refused with 403 and the reason. The
+meter's log says who was given it:
+
+    kubectl --context CONTEXT -n NAMESPACE logs deploy/egress -c meter | grep 'kept credential'
+
 A deploy refuses to go on while a named credential is missing. Tried from an
 agent pod with no credential in its environment: the code host's API
 answered as the token's owner, and the issue tracker's MCP endpoint accepted

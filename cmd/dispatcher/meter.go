@@ -38,6 +38,9 @@ import (
 // send what it holds (within the pod's grace period); METER_SHAPES (on: log the names of what passes, never
 // values); DISPATCHER_URL and DISPATCHER_TOKEN_FILE, where the records go,
 // as this pod. Without a dispatcher the records are only in the log.
+// For credentials kept for named agents: METER_KEPT (a JSON list: key,
+// host, header, for), METER_KEPT_DIR (/etc/meter/kept, a file for each
+// key) and METER_KEPT_SOCKET (/run/egress/kept.sock), where the proxy asks.
 // For trials: METER_TRIAL_LISTEN (none), METER_TRIAL_NAMESPACE (the
 // sandbox), METER_TRIAL_MODELS (the models a trial may ask for, with
 // commas) and METER_TRIAL_REQUESTS (how many requests in a day, all trials).
@@ -262,6 +265,26 @@ func meterCmd(ctx context.Context) error {
 			log.Error("no listener for trials", "error", err)
 		} else {
 			servers = append(servers, trial)
+		}
+	}
+	// Credentials kept for named agents (ADR
+	// new-a-credential-kept-for-named-agents): the proxy asks here, over a
+	// socket only its container shares, whether a request that asks for one
+	// comes from a pod of an agent it is kept for. Wrong settings are said
+	// and leave no listener: the proxy then refuses every such request, and
+	// the model is reached as before.
+	if raw := os.Getenv("METER_KEPT"); raw != "" {
+		kept, err := meter.ParseKept(raw)
+		var kl net.Listener
+		if err == nil {
+			kl, err = meter.ListenKept(envOr("METER_KEPT_SOCKET", "/run/egress/kept.sock"))
+		}
+		if err != nil {
+			log.Error("no listener for credentials kept for named agents", "error", err)
+		} else {
+			keeper := &meter.Keeper{Kept: kept, Dir: envOr("METER_KEPT_DIR", "/etc/meter/kept"), Identify: addrs.Lookup, Log: log}
+			servers = append(servers, meter.Listener{Server: &http.Server{Handler: keeper, ReadHeaderTimeout: 10 * time.Second}, Listener: kl})
+			log.Info("keeping credentials for named agents", "credentials", len(kept))
 		}
 	}
 	log.Info("meter listening", "listen", listen, "upstream", up.Host)

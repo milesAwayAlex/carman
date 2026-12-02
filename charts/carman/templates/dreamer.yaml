@@ -16,7 +16,7 @@
 {{- $messages := and .Values.dispatcher.enabled (ne .Values.dreamer.messages false) }}
 {{- with .Values.dreamer.mcp }}
 ---
-{{ include "agent.mcpConfigMap" (dict "name" "dreamer-mcp" "mcp" . "root" $) }}
+{{ include "agent.mcpConfigMap" (dict "name" "dreamer-mcp" "mcp" . "agent" "dreamer" "root" $) }}
 {{- end }}
 ---
 apiVersion: batch/v1
