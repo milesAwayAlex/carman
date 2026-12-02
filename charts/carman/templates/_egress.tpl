@@ -8,6 +8,19 @@ use (ADR 0050): "true" or "". */}}
 {{- if ne $mode "pod" }}true{{ end }}
 {{- end -}}
 
+{{/* The address ranges the proxy takes nobody to, as a JSON list: its own
+(loopback, in every spelling an address has, and the unspecified address,
+which a connection reaches the same machine by), link-local ones, and
+whatever egress.closedTo names. */}}
+{{- define "egress.refused" -}}
+{{- $ranges := list "127.0.0.0/8" "0.0.0.0/8" "169.254.0.0/16" "::1/128" "::/128" "fe80::/10" "::ffff:0:0/96" }}
+{{- range .Values.egress.closedTo }}
+{{- if not (regexMatch "^[0-9a-fA-F:.]+/[0-9]+$" .) }}{{ fail (printf "egress.closedTo: %q is not a range of addresses (ADDRESS/BITS)" .) }}{{ end }}
+{{- if not (has . $ranges) }}{{- $ranges = append $ranges . }}{{- end }}
+{{- end }}
+{{- $ranges | toJson }}
+{{- end -}}
+
 {{/* What the egress proxy runs on: see egress.yaml and ADR 0031. */}}
 {{- define "egress.envoy" -}}
 {{- $creds := .Values.egress.credentials }}
@@ -137,6 +150,31 @@ static_resources:
                     typed_config:
                       "@type": type.googleapis.com/envoy.extensions.filters.http.dynamic_forward_proxy.v3.FilterConfig
                       dns_cache_config: {name: outside, dns_lookup_family: V4_ONLY}
+                      # The address the name resolved to, for the refusal below.
+                      save_upstream_address: true
+                  # The proxy takes nobody to itself, nor to what it is
+                  # closed to (ADR new-the-proxy-takes-nobody-to-itself):
+                  # refused by the address a tunnel or a request would go
+                  # to, whatever name or spelling it was asked by. A tunnel
+                  # that ends at a listener of the proxy's own has no such
+                  # address and is not judged here.
+                  - name: envoy.filters.http.rbac
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.rbac.v3.RBAC
+                      rules:
+                        action: DENY
+                        policies:
+                          inside:
+                            principals: [{any: true}]
+                            permissions:
+                              {{- range (include "egress.refused" . | fromJsonArray) }}
+                              {{- $range := splitList "/" . }}
+                              - matcher:
+                                  name: envoy.rbac.matchers.upstream_ip_port
+                                  typed_config:
+                                    "@type": type.googleapis.com/envoy.extensions.rbac.matchers.upstream_ip_port.v3.UpstreamIpPortMatcher
+                                    upstream_ip: {address_prefix: "{{ index $range 0 }}", prefix_len: {{ index $range 1 }}}
+                              {{- end }}
                   - name: envoy.filters.http.router
                     typed_config:
                       "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
@@ -344,7 +382,10 @@ static_resources:
                     envoy_internal_address:
                       server_listener_name: answer-model
       {{- include "egress.internalUpstream" . | nindent 6 }}
-    # The meter, in the same pod.
+    # The meter, in the same pod: at a socket in a directory only the two
+    # containers share, not at an address. What the meter is told of the
+    # caller it believes, so nothing else may be able to tell it (ADR
+    # new-the-proxy-takes-nobody-to-itself).
     - name: meter
       type: STATIC
       connect_timeout: 2s
@@ -354,7 +395,7 @@ static_resources:
           - lb_endpoints:
               - endpoint:
                   address:
-                    socket_address: {address: 127.0.0.1, port_value: {{ .Values.egress.model.port }}}
+                    pipe: {path: /run/meter/model.sock}
     {{- end }}
     - name: outside
       lb_policy: CLUSTER_PROVIDED

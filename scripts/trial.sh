@@ -50,6 +50,10 @@
 # answers, counted there as trial/NAME/proxy (the installation's meter knows
 # a trial's proxy by its pod's labels trial and dispatcher-role: meter).
 #
+# TRIAL_PROXY_CLOSED, with TRIAL_PROXY: the address ranges the trial's proxy
+# takes nobody to (egress.closedTo, a JSON list; none unless said), as the
+# proxy itself refuses them: a trial makes no network policy.
+#
 # TRIAL_VALUES=FILE: values on top of the trial's own (deploy/values/trial.yaml),
 # for a trial of something they leave off.
 #
@@ -219,7 +223,11 @@ render() {
         tick=(--set-json 'dispatcher.schedules=[{"name":"first","class":"first","cron":"0-59/4 * * * *","startWithin":"5m","timeout":"10m","priority":100},{"name":"second","class":"second","cron":"1-59/4 * * * *","startWithin":"10m","timeout":"5m","priority":100,"after":"first"}]')
     local proxy=()
     [ -z "${TRIAL_PROXY:-}" ] ||
-        proxy=(--set egress.enabled=true --set agent.modelCredential=proxy --set-json 'egress.closedTo=[]' --set "egress.model.upstream=${TRIAL_MODEL:-http://model:8080}")
+        proxy=(--set egress.enabled=true --set agent.modelCredential=proxy --set-json "egress.closedTo=${TRIAL_PROXY_CLOSED:-[]}" --set "egress.model.upstream=${TRIAL_MODEL:-http://model:8080}")
+    # Ranges closed to the trial's proxy are refused by the proxy itself; the
+    # chart then wants the cluster's API named for the policy that would
+    # close them, which a trial does not make.
+    [ -z "${TRIAL_PROXY_CLOSED:-}" ] || proxy+=(--set-json 'agent.sandbox.api.addresses=["192.0.2.1/32"]')
     helm template "$name" "$src/charts/carman" --namespace "$namespace" -f deploy/values/trial.yaml ${TRIAL_VALUES:+-f "$TRIAL_VALUES"} \
         --set "memory.image=$memory_image" --set "dispatcher.image=$dispatcher_image" --set "agent.image=${agent_image:-$dispatcher_image}" "${tick[@]}" "${proxy[@]}" |
         kubectl --context "$context" create --dry-run=client -o json -f - |

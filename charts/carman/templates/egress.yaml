@@ -278,8 +278,11 @@ spec:
           imagePullPolicy: IfNotPresent
           command: ["dispatcher", "meter"]
           env:
+            # A socket the proxy's container shares, not an address: the
+            # meter believes what it is told of the caller, and an address
+            # could be asked by whatever reaches it.
             - name: METER_LISTEN
-              value: "127.0.0.1:{{ .Values.egress.model.port }}"
+              value: /run/meter/model.sock
             - name: METER_UPSTREAM
               value: {{ .Values.egress.model.upstream | default (printf "https://%s" .Values.egress.model.host) | quote }}
             {{- if hasPrefix "http://" (.Values.egress.model.upstream | default "") }}
@@ -346,6 +349,8 @@ spec:
             - name: model-credential
               mountPath: /etc/meter/credential
               readOnly: true
+            - name: meter-socket
+              mountPath: /run/meter
             # The pod's account, to read which pod has which address; the
             # rest of the pod has no account token.
             - name: meter-account
@@ -400,7 +405,16 @@ spec:
               mountPath: /etc/envoy/tls
               readOnly: true
             {{- end }}
+            {{- if $model }}
+            - name: meter-socket
+              mountPath: /run/meter
+            {{- end }}
       volumes:
+        {{- if $model }}
+        # Where the proxy asks the meter: the two containers' alone.
+        - name: meter-socket
+          emptyDir: {medium: Memory}
+        {{- end }}
         - name: config
           configMap:
             name: egress

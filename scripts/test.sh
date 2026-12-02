@@ -178,6 +178,29 @@ if command -v helm >/dev/null; then
         [ "$(grep -c 'tls_maximum_protocol_version: TLSv1_3' <<<"$two")" = "$opens" ] &&
         [ "$(awk '/tls.v3.UpstreamTlsContext/ {n = NR} /tls_maximum_protocol_version: TLSv1_3/ && n && NR - n < 12 {found++; n = 0} END {print found + 0}' <<<"$two")" = "$opens" ] ||
         { echo "the chart's egress proxy opens a connection to a real host without saying it takes TLS 1.2 to 1.3 (tls_params)" >&2; exit 1; }
+    # The proxy takes nobody to itself (ADR new-the-proxy-takes-nobody-to-itself):
+    # the meter is asked at a socket the two containers share and listens on
+    # no address; and a tunnel or a request is refused by the address it
+    # would go to: the proxy's own (the loopback in each family, the
+    # unspecified address, IPv4 spelled as IPv6), link-local ones, and what
+    # egress.closedTo names, judged after the name is resolved and before
+    # anything is sent.
+    reach=(helm template t charts/carman --set memory.image=m:0 --set agent.image=a:0 --set dispatcher.image=d:0 --set backup.repository=r)
+    r="$("${reach[@]}" --set agent.modelCredential=proxy --set-json 'agent.sandbox.api.addresses=["10.0.0.1"]' --set-json 'egress.closedTo=["10.42.0.0/16","169.254.0.0/16"]')"
+    grep -q 'pipe: {path: /run/meter/model.sock}' <<<"$r" && grep -A1 'name: METER_LISTEN$' <<<"$r" | grep -q 'value: /run/meter/model.sock' &&
+        [ "$(grep -c 'mountPath: /run/meter$' <<<"$r")" = 2 ] && ! grep -q 'address: 127.0.0.1' <<<"$r" && ! grep -q '"127.0.0.1:' <<<"$r" ||
+        { echo "the chart's meter listens on an address, or the proxy asks it at one: a pod could reach it through the proxy and say whose pod it is" >&2; exit 1; }
+    order="$(grep -n 'name: envoy.filters.http.dynamic_forward_proxy$\|save_upstream_address: true\|name: envoy.filters.http.rbac$\|action: DENY\|name: envoy.filters.http.router$' <<<"$r" | head -5 | sed 's/^[0-9]*: *//' | tr '\n' ' ')"
+    [ "$order" = "- name: envoy.filters.http.dynamic_forward_proxy save_upstream_address: true - name: envoy.filters.http.rbac action: DENY - name: envoy.filters.http.router " ] ||
+        { echo "the chart's egress proxy does not refuse by the address a name resolves to, between resolving it and sending: $order" >&2; exit 1; }
+    for range in '"127.0.0.0", prefix_len: 8' '"0.0.0.0", prefix_len: 8' '"169.254.0.0", prefix_len: 16' '"::1", prefix_len: 128' '"::", prefix_len: 128' '"fe80::", prefix_len: 10' '"::ffff:0:0", prefix_len: 96' '"10.42.0.0", prefix_len: 16'; do
+        [ "$(grep -c "upstream_ip: {address_prefix: $range}" <<<"$r")" = 1 ] || { echo "the chart's egress proxy does not refuse $range" >&2; exit 1; }
+    done
+    [ "$(grep -c 'upstream_ip:' <<<"$r")" = 8 ] || { echo "the chart's egress proxy refuses other ranges than its own and egress.closedTo" >&2; exit 1; }
+    # With nothing closed, and with no meter, its own addresses are refused all the same.
+    [ "$("${reach[@]}" --set-json 'egress.closedTo=[]' | grep -c 'upstream_ip:')" = 7 ] ||
+        { echo "the chart's egress proxy with nothing closed to it does not refuse its own addresses" >&2; exit 1; }
+    if "${reach[@]}" --set-json 'egress.closedTo=["the cluster"]' >/dev/null 2>&1; then echo "the chart takes a closedTo that is no range of addresses" >&2; exit 1; fi
     # Effort (ADR 0082): an agent's own
     # before the one for all, in every agent's pod; none said, none set;
     # a level the harness does not take is refused.

@@ -28,7 +28,7 @@ import (
 // address in a header; it refuses an address that is no agent's pod, puts
 // the credential on the rest, and records what each pod used.
 //
-// From the environment: METER_LISTEN (127.0.0.1:3130), METER_UPSTREAM
+// From the environment: METER_LISTEN (a socket's path, as the chart gives it; 127.0.0.1:3130 unless set), METER_UPSTREAM
 // (https://api.anthropic.com), METER_CREDENTIAL_FILE (the token alone, or
 // the whole header value if it starts with "Bearer "; read again when it
 // changes), METER_CALLER_HEADER
@@ -247,9 +247,12 @@ func meterCmd(ctx context.Context) error {
 	// through it. What is wrong with the trials' settings is said, and the
 	// trials' listener is then not there.
 	// It answers at once: a request before the pods are listed lists them.
-	ln, err := net.Listen("tcp", listen)
+	ln, loopback, err := meter.ListenAt(listen)
 	if err != nil {
 		return err
+	}
+	if loopback {
+		log.Warn("the meter listens on an address, not a socket: whatever reaches it there is believed about whose pod asks", "listen", listen)
 	}
 	servers := []meter.Listener{{Server: &http.Server{Handler: proxy, ReadHeaderTimeout: 30 * time.Second}, Listener: ln}}
 	if tl := os.Getenv("METER_TRIAL_LISTEN"); tl != "" {

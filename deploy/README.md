@@ -164,7 +164,11 @@ setting in the values:
   node-local cache), list its addresses under `egress.nameServers`. The
   proxy itself goes only to public addresses (`egress.closedTo` lists the
   ranges it may not reach), so an agent cannot use it as a way to the
-  cluster's other workloads or its private network.
+  cluster's other workloads or its private network. The proxy refuses
+  those ranges itself too, by the address a name resolves to, and always
+  its own (the loopback, the unspecified address) and link-local ones (ADR
+  new-the-proxy-takes-nobody-to-itself;
+  `scripts/check-proxy-reach.sh CONTEXT` tries it in a trial).
 - **Secrets.** With `externalSecrets.enabled`, External Secrets Operator
   makes the role tokens: from the cluster's store, or in the cluster itself
   with `memoryTokens.generate`. Read the laptop's once:
@@ -545,7 +549,9 @@ read pods in the namespace, and reaches the cluster's API at
 `agent.sandbox.api`, which the network policy needs where
 `egress.closedTo` closes it). A request from an address that is no agent's
 pod (no label `agent`, no `AGENT_NAME`) is refused with 403 and counted. A
-header that claims another address is not believed. What each agent's pod
+header that claims another address is not believed, and nothing but the
+proxy can ask the meter: it listens at a socket the two containers share,
+on no address. What each agent's pod
 used, by model and kind of token, is a line in the meter's log and a
 `model.usage` event in the dispatcher's log, one for each pod and model when
 the pod has been quiet for `egress.model.idle` (2m) or has been asking for

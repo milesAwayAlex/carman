@@ -710,7 +710,6 @@ egress:
     # stand-in for the model or to the installation's meter for trials,
     # inside the cluster, where http:// is taken.
     upstream: ""
-    port: 3130
     image: ""            # dispatcher.image unless set
     idle: 2m
     longest: 5m
