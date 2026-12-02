@@ -286,7 +286,7 @@ check_definition_files() {
     [ -z "$bad" ] || die "a file the cluster holds by its name is letters, digits, dots, dashes and underscores; the definition has:$bad. Nothing was changed"
 }
 # Makes the cluster's copies the definition's (ADR
-# new-a-deploy-publishes-the-definitions-routines-and-commands): each
+# 0086): each
 # routine and command the definition has that the cluster lacks or has
 # otherwise is put there, and one the cluster has that the definition no
 # longer has is taken away. A line for each file changed; nothing where

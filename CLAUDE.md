@@ -76,7 +76,7 @@ Built so far:
   identity and commands of the installation's own; a deploy publishes the
   installation's routines and commands (`routines/`, `tools/` of its
   definition) and takes away what the definition no longer has (ADR
-  new-a-deploy-publishes-the-definitions-routines-and-commands, proposed;
+  0086, proposed;
   `deploy.sh CONTEXT definition publish` does only that). An entry's `tools:`
   is `all`, `memory`, or a map naming all it may do, as the dreamer is
   held (ADR 0061, proposed). `agent.deniedTools` names tools of the

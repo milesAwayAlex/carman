@@ -1,4 +1,4 @@
-# new-a-deploy-publishes-the-definitions-routines-and-commands: A deploy publishes the definition's routines and commands
+# 0086: A deploy publishes the definition's routines and commands
 
 Status: Proposed (2026-12-02).
 

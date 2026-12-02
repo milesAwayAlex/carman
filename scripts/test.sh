@@ -678,7 +678,7 @@ grep -q 'claude --resume .* ${AGENT_EFFORT:+--effort $AGENT_EFFORT}' deploy/agen
     grep -q 'effort="${TASK_EFFORT:-${AGENT_EFFORT:-}}"' deploy/agent/agent-resume && grep -q 'claude -p $how .*${effort:+--effort "$effort"}' deploy/agent/agent-resume ||
     { echo "agent-resume does not pass an effort to both of its starts, the queue's before the agent's" >&2; exit 1; }
 # A deploy publishes the definition's routines and commands (ADR
-# new-a-deploy-publishes-the-definitions-routines-and-commands): the deploy
+# 0086): the deploy
 # script's own step, against a stand-in for kubectl that keeps a config map
 # as a directory and a key as a file. What is new or changed is put there
 # with a line each, what the definition no longer has is taken away, nothing

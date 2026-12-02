@@ -788,7 +788,7 @@ which are the weakest parts. Three things are meant to keep that manageable:
   same commits, refusing what a change to the definition may not touch,
   and deploys nothing.
 - A deploy publishes the definition's routines and commands (ADR
-  new-a-deploy-publishes-the-definitions-routines-and-commands, proposed):
+  0086, proposed):
   after it the cluster's two config maps hold the files of the
   definition's `routines/` and `tools/` as they are on the deploying
   machine, what the definition no longer has taken away, and a routine

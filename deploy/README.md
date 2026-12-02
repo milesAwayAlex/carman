@@ -1052,7 +1052,7 @@ script adds to the values when it is there.
 
 An installation's own routines are `.local/routines/NAME.md` and its own
 commands for agents the files of `.local/tools/` (ADR
-new-a-deploy-publishes-the-definitions-routines-and-commands). **A deploy
+0086). **A deploy
 publishes them**: after it, the cluster's routines and commands are the
 ones in those two directories as they are on your machine, committed or
 not (as the values are; where the definition is a git repository, what it
