@@ -40,10 +40,27 @@ tunnel came from as the proxy itself appended it, and the host, in the
 listener's own word. The meter knows whose pod has an address (as it does
 for the model, ADR 0050), and answers with the header to set, or refuses:
 a pod of another agent, no agent's pod, a key that is not kept for that
-host, a placeholder that is not exactly one. The refusal's words go back
-to the caller with status 403. A meter that does not answer refuses too.
-A request that asks for a key nobody keeps is refused and is not given
-the common credential in its place.
+host, a placeholder that is not exactly one. A meter that does not answer
+refuses too. A request that asks for a key nobody keeps is refused and is
+not given the common credential in its place.
+
+**The meter answers only when it is sure whose pod asks.** For this
+question it does not answer from a table of addresses however old (as it
+does for the model): the cluster's API must have confirmed the table
+within three seconds, by a list or by word from its watch, and the pods
+are listed again if not; when the API cannot be read, or two running pods
+are listed with the address, the address is nobody's and the request is
+refused. A list that was being read while the watch brought a change is
+not put over the change. Of forwarded addresses it reads the last element
+of the last line, which is the proxy's own. The proxy waits ten seconds
+for the answer, longer than the meter waits for a pod that has just
+started (eight).
+
+**A refusal says little.** It goes back to the caller with status 403
+and says that the key asked for is not one kept for the caller's agent at
+that host: the same words whether the key is kept for others or for
+nobody, never for whom, and a key that is not a key's shape is not
+repeated. The meter's log has the whole of it.
 
 **Where it is held.** The kept credential's value is a key of the same
 secret (`egress-credentials`, put there by the same pipe), mounted into
@@ -57,9 +74,13 @@ which key a request asked for (`asked=KEY`).
 
 **Limits of this version.** A kept credential needs the meter
 (`agent.modelCredential: proxy` or `both`); it cannot be one that is
-renewed (ADR 0035); its key is lowercase letters, digits and dashes; the
-agents named must be agents of the installation. The chart refuses the
-rest at the render.
+renewed (ADR 0035), at the model's own host, or in a header the proxy or
+the connection uses (`Host`, `X-Forwarded-For` and the like); its key is
+lowercase letters, digits and dashes; the agents named must be agents of
+the installation. An entry says `host`, `key`, `header` and `for` and
+nothing else: a mistyped word (`For`, `fors`) would otherwise render a
+credential meant to be kept as one every agent has. The chart refuses all
+of this at the render.
 
 Not chosen:
 
@@ -79,9 +100,25 @@ Not chosen:
   session there, and whatever it runs, can ask. It keeps the credential
   from *other agents'* pods, which is the line the installation draws
   when it names agents.
+- Naming an agent names whoever may write to it. An agent whose
+  `writtenBy` lists another, or whose sessions another's may write to,
+  can be asked by that one to use the credential: a message starts a pod
+  of the named agent, which may ask. Who may write to a named agent is
+  part of who has the credential's use.
 - The named agent's pod never has the value: it has the placeholder. What
   it can do is have the proxy use the credential on requests to that one
-  host.
+  host. That holds only while the host never gives a token back: a
+  service with a call that echoes the request's headers, or one that
+  issues further tokens to a caller holding this one, hands the pod a
+  value after all.
+- The mounts keep the value out of the proxy's own container's files and
+  configuration, not out of its reach: that container shares the socket,
+  and can put the question to the meter itself. The two containers are
+  one pod and one trust; the socket keeps the *other* containers of the
+  pod (the renewals) and everything outside it from asking.
+- On a host with a kept credential the proxy removes a caller's own
+  `X-Forwarded-For` before the host is called (it holds the pod's
+  address there); on other hosts it is passed as before.
 - The meter knows a caller by its pod's address. In the moment an address
   passes from an ended pod to a new one the meter may still know the old
   owner; the same holds for the model's credential today.
@@ -100,11 +137,17 @@ Not chosen:
   that asks for nothing carries the common credential from either agent's
   pod; asked for by name from its agent's pod, the kept one is on the
   request and the common one is not; from the other agent's pod it is
-  refused with the reason; a claimed address, a key nobody keeps and a
-  malformed placeholder are refused; the address is not sent on; the
+  refused, also when it claims the first pod's own address, in one line
+  and in two; a key nobody keeps and a malformed placeholder are refused; the address is not sent on; the
   proxy's container has no file of the kept key; and a host whose only
   credential is kept passes a request that asks for nothing with no
   credential at all.
+- The trial's host is an echo outside the cluster (httpbin.org unless
+  `ECHO_HOST` says another), so the check fails when that is away. An
+  echo of the trial's own was considered: the proxy calls a credential's
+  host over TLS checked against the public authorities, on port 443, and
+  an echo inside the cluster would need a way to turn that off, which is
+  not a switch to add to the proxy for a check.
 - Not tried: a real service's token; an MCP client asking (the chart's
   placeholder is rendered and checked, no client was run); the proxy's
   behaviour when the meter restarts mid-question beyond "refused".

@@ -419,8 +419,8 @@ service, beside the bot's that every agent has for the same host. It goes
 into the same secret by the same pipe, under its own key, and is put on a
 request only when the request asks for it by name, sending `Authorization:
 Bearer held-by-the-egress-proxy.KEY`, from a pod of one of those agents;
-any other request that asks is refused with 403 and the reason. The
-meter's log says who was given it:
+any other request that asks is refused with 403. The refusal says little;
+the meter's log says who was given it, who was refused and why:
 
     kubectl --context CONTEXT -n NAMESPACE logs deploy/egress -c meter | grep 'kept credential'
 

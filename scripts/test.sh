@@ -195,7 +195,18 @@ if command -v helm >/dev/null; then
         { echo "the chart does not have an agent's MCP server ask for the credential kept for that agent, and for no other agent" >&2; exit 1; }
     ! "${kept[@]}" --set-json 'egress.credentials=[{"host":"a.example.com","key":"bot"}]' | grep -q 'ext_authz\|METER_KEPT\|kept-' ||
         { echo "the chart renders the keeping of credentials where none is kept" >&2; exit 1; }
-    for bad in '[{"host":"a.example.com","key":"own","for":["nobody"]}]' '[{"host":"a.example.com","key":"own","for":[]}]' '[{"host":"a.example.com","key":"Own","for":["desk"]}]' \
+    # With only kept credentials the proxy's pod has no volume of the whole secret.
+    only="$("${kept[@]}" --set-json 'egress.credentials=[{"host":"a.example.com","key":"own","for":["desk"]}]')"
+    ! grep -q 'name: credentials$' <<<"$only" && [ "$(grep -c "secretName: egress-credentials" <<<"$only")" = 1 ] && grep -q 'timeout: 10s' <<<"$only" ||
+        { echo "with only kept credentials the chart still gives the proxy's pod the whole secret, or the proxy waits less for the meter than the meter may take" >&2; exit 1; }
+    # A mistyped word in an entry (For, fors) would make a kept credential
+    # common: any word but host, key, header, for is refused; so are a kept
+    # credential at the model's own host, and one in a header the proxy uses.
+    for bad in '[{"host":"a.example.com","key":"own","For":["desk"]}]' '[{"host":"a.example.com","key":"own","fors":["desk"]}]' '[{"host":"a.example.com","key":"own","agents":["desk"]}]' \
+        '[{"host":"a.example.com","for":["desk"]}]' '[{"host":"api.anthropic.com","key":"own","for":["desk"]}]' \
+        '[{"host":"a.example.com","key":"own","header":"Host","for":["desk"]}]' '[{"host":"a.example.com","key":"own","header":"X-Forwarded-For","for":["desk"]}]' \
+        '[{"host":"a.example.com","key":"bot","header":"host"}]' \
+        '[{"host":"a.example.com","key":"own","for":["nobody"]}]' '[{"host":"a.example.com","key":"own","for":[]}]' '[{"host":"a.example.com","key":"Own","for":["desk"]}]' \
         '[{"host":"a.example.com","key":"own","for":["desk"]},{"host":"b.example.com","key":"own"}]'; do
         if "${kept[@]}" --set-json "egress.credentials=$bad" >/dev/null 2>&1; then echo "the chart renders a kept credential it should refuse: $bad" >&2; exit 1; fi
     done

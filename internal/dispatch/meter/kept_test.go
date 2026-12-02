@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"carman/internal/dispatch/message"
 )
@@ -40,7 +41,9 @@ func TestR10KeptCredentialOnlyForItsAgents(t *testing.T) {
 	ask := func(host, from string, headers map[string]string) (int, http.Header, string) {
 		r := httptest.NewRequest(http.MethodPost, "/credential/api/chat.postMessage", nil)
 		r.Header.Set("x-egress-host", host)
-		r.Header.Set("X-Forwarded-For", from)
+		for _, line := range strings.Split(from, "\n") { // each a line of its own
+			r.Header.Add("X-Forwarded-For", line)
+		}
 		for h, v := range headers {
 			r.Header.Set(h, v)
 		}
@@ -56,8 +59,15 @@ func TestR10KeptCredentialOnlyForItsAgents(t *testing.T) {
 		t.Fatalf("its own agent: %d, %q", code, h.Get("Authorization"))
 	}
 	// The address is the one the proxy appended, not one the request claimed before it.
-	if code, _, why := ask("chat.example.com", "10.0.0.1, 10.0.0.2", placeholder); code != 403 || !strings.Contains(why, "this is a pod of agent builder") {
+	if code, _, why := ask("chat.example.com", "10.0.0.1, 10.0.0.2", placeholder); code != 403 || !strings.Contains(why, "not a credential kept for agent builder") {
 		t.Errorf("a claimed address before the real one: %d, %q", code, why)
+	}
+	// And in a line of its own before the proxy's: the last line's last element counts.
+	if code, _, why := ask("chat.example.com", "10.0.0.1\n10.0.0.2", placeholder); code != 403 || !strings.Contains(why, "agent builder") {
+		t.Errorf("a claimed address in a line of its own: %d, %q", code, why)
+	}
+	if code, h, _ := ask("chat.example.com", "10.0.0.2\n10.0.0.9, 10.0.0.1", placeholder); code != 200 || h.Get("Authorization") != "Bearer the-owners-own" {
+		t.Errorf("the proxy's own line last: %d", code)
 	}
 	// A credential in another header, asked for there.
 	if code, h, _ := ask("chat.example.com", "10.0.0.1", map[string]string{"Proxy-Authorization": AskPrefix + "front"}); code != 200 || h.Get("Proxy-Authorization") != "Basic the-front" || h.Get("Authorization") != "" {
@@ -68,18 +78,20 @@ func TestR10KeptCredentialOnlyForItsAgents(t *testing.T) {
 		headers    map[string]string
 		why        string
 	}{
-		"another agent's pod": {"chat.example.com", "10.0.0.2", placeholder, "chat-personal is kept for desk, assistant, and this is a pod of agent builder"},
-		"no agent's pod":      {"chat.example.com", "10.0.0.9", placeholder, "the pod at 10.0.0.9 is not an agent's pod"},
-		"no address":          {"chat.example.com", "", placeholder, "is not an agent's pod"},
-		"not an address":      {"chat.example.com", "desk", placeholder, "is not an agent's pod"},
-		"another host's":      {"chat.example.com", "10.0.0.1", map[string]string{"Authorization": "Bearer " + AskPrefix + "elsewhere"}, `no credential "elsewhere" is kept for chat.example.com`},
-		"at another host":     {"other.example.com", "10.0.0.1", placeholder, `no credential "chat-personal" is kept for other.example.com`},
-		"one nobody keeps":    {"chat.example.com", "10.0.0.1", map[string]string{"Authorization": "Bearer " + AskPrefix + "nothing"}, `no credential "nothing" is kept`},
+		"another agent's pod": {"chat.example.com", "10.0.0.2", placeholder, "chat-personal is not a credential kept for agent builder at this host"},
+		"no agent's pod":      {"chat.example.com", "10.0.0.9", placeholder, "the pod at 10.0.0.9 is not known to be an agent's pod"},
+		"no address":          {"chat.example.com", "", placeholder, "is not known to be an agent's pod"},
+		"not an address":      {"chat.example.com", "desk", placeholder, "is not known to be an agent's pod"},
+		"another host's":      {"chat.example.com", "10.0.0.1", map[string]string{"Authorization": "Bearer " + AskPrefix + "elsewhere"}, "elsewhere is not a credential kept for agent desk at this host"},
+		"at another host":     {"other.example.com", "10.0.0.1", placeholder, "chat-personal is not a credential kept for agent desk at this host"},
+		"one nobody keeps":    {"chat.example.com", "10.0.0.1", map[string]string{"Authorization": "Bearer " + AskPrefix + "nothing"}, "nothing is not a credential kept for agent desk at this host"},
 		"not asking":          {"chat.example.com", "10.0.0.1", map[string]string{"Authorization": "Bearer held-by-the-egress-proxy"}, "it asks for none by name"},
 		"a real token sent":   {"chat.example.com", "10.0.0.1", map[string]string{"Authorization": "Bearer xoxp-something"}, "it asks for none by name"},
-		"the wrong header":    {"chat.example.com", "10.0.0.1", map[string]string{"Authorization": "Bearer " + AskPrefix + "front"}, `no credential "front" is kept`},
+		"the wrong header":    {"chat.example.com", "10.0.0.1", map[string]string{"Authorization": "Bearer " + AskPrefix + "front"}, "front is not a credential kept for agent desk at this host"},
 		"no host said":        {"", "10.0.0.1", placeholder, "did not say which host"},
 		"a value not there":   {"chat.example.com", "10.0.0.1", map[string]string{"Authorization": "Bearer " + AskPrefix + "empty"}, "the proxy has no value for empty"},
+		"a key of any length": {"chat.example.com", "10.0.0.2", map[string]string{"Authorization": "Bearer " + AskPrefix + strings.Repeat("a", 5000)}, "(not a key's name) is not a credential kept for agent builder"},
+		"a key of any shape":  {"chat.example.com", "10.0.0.2", map[string]string{"Authorization": "Bearer " + AskPrefix + "x\" y"}, "(not a key's name) is not a credential kept"},
 	} {
 		code, h, why := ask(c.host, c.from, c.headers)
 		if code != 403 || !strings.Contains(why, c.why) || !strings.HasPrefix(why, keptRefusal) {
@@ -88,6 +100,19 @@ func TestR10KeptCredentialOnlyForItsAgents(t *testing.T) {
 		if h.Get("Authorization") != "" || h.Get("Proxy-Authorization") != "" {
 			t.Errorf("%s: a refusal carries a credential: %v", name, h)
 		}
+		if len(why) > 300 {
+			t.Errorf("%s: a refusal of %d characters", name, len(why))
+		}
+	}
+	// A pod it is not kept for is told the same of a key that is kept for
+	// others as of one nobody keeps, and not for whom it is kept.
+	_, _, kept1 := ask("chat.example.com", "10.0.0.2", placeholder)
+	_, _, none := ask("chat.example.com", "10.0.0.2", map[string]string{"Authorization": "Bearer " + AskPrefix + "nothing"})
+	if strings.Replace(kept1, "chat-personal", "nothing", 1) != none || strings.Contains(kept1, "desk") || strings.Contains(kept1, "assistant") {
+		t.Errorf("a stranger learns which keys are kept, or for whom:\n%s\n%s", kept1, none)
+	}
+	if !strings.Contains(logged.String(), `why="kept for desk, assistant; this is a pod of agent builder"`) {
+		t.Errorf("the log does not say why:\n%s", logged.String())
 	}
 	if strings.Contains(logged.String(), "the-owners-own") || strings.Contains(logged.String(), "the-front") {
 		t.Errorf("the log holds a credential:\n%s", logged.String())
@@ -130,6 +155,33 @@ func TestR10KeptCredentialsAreAskedForOnASocket(t *testing.T) {
 	resp.Body.Close()
 	if string(b) != "here" {
 		t.Errorf("answered %q", b)
+	}
+	// Its file taken away while it listens: it is made again, and answers.
+	old := keptLook
+	keptLook = 40 * time.Millisecond
+	defer func() { keptLook = old }()
+	ln2, err := ListenKept(filepath.Join(t.TempDir(), "again.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln2.Close()
+	path2 := ln2.Addr().String()
+	go http.Serve(ln2, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "again") }))
+	os.Remove(path2)
+	answered := ""
+	for i := 0; i < 50 && answered == ""; i++ {
+		time.Sleep(40 * time.Millisecond)
+		c2 := &http.Client{Transport: &http.Transport{DisableKeepAlives: true, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "unix", path2)
+		}}}
+		if resp, err := c2.Get("http://kept/"); err == nil {
+			b, _ := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			answered = string(b)
+		}
+	}
+	if answered != "again" {
+		t.Errorf("the socket was not made again after its file went: %q", answered)
 	}
 	for _, bad := range []string{"127.0.0.1:3132", ":3132", "kept.sock"} {
 		if l, err := ListenKept(bad); err == nil {

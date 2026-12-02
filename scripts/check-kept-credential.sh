@@ -8,7 +8,8 @@
 # Tried, by what the echo saw: a request that asks for nothing carries the
 # credential every agent has, whoever sends it; a request that asks for the
 # kept one by name carries it when it comes from a pod of its agent, and is
-# refused, with the reason, from another agent's pod; asking for one that
+# refused from another agent's pod, also when that pod claims the address
+# of the first; asking for one that
 # is not kept is refused; a token of the caller's own does not pass; the
 # address is not sent on to the host; and the proxy's container has no
 # file of the kept credential.
@@ -99,16 +100,22 @@ has "$out" "status 200"; has "$out" "Bearer made-up-kept-one"; hasnot "$out" "ma
 step "asked for by name from a pod of its agent, the kept credential is on the request, and the other is not"
 
 out="$(ask other -H 'Authorization: Bearer held-by-the-egress-proxy.kept-one')"
-has "$out" "status 403"; has "$out" "kept-one is kept for named, and this is a pod of agent other"; hasnot "$out" "made-up"
+has "$out" "status 403"; has "$out" "kept-one is not a credential kept for agent other at this host"; hasnot "$out" "made-up"; hasnot "$out" "named"
 step "from another agent's pod it is refused, and says why: $(sed -n 's/.*"message":"\([^"]*\)".*/\1/p' <<<"$out" | cut -c1-150)"
 
-out="$(ask other -H 'Authorization: Bearer held-by-the-egress-proxy.kept-one' -H 'X-Forwarded-For: 10.9.9.9')"
-has "$out" "status 403"
+# The other agent's pod claims the address of the pod the credential is kept
+# for, in one line and in two: the proxy's own word comes last and counts.
+theirs="$("${kube[@]}" get pod "${pre}pod-of-named" -o 'jsonpath={.status.podIP}')"
+[ -n "$theirs" ] || die "the pod of the named agent has no address"
+out="$(ask other -H 'Authorization: Bearer held-by-the-egress-proxy.kept-one' -H "X-Forwarded-For: $theirs")"
+has "$out" "status 403"; has "$out" "agent other"; hasnot "$out" "made-up"
+out="$(ask other -H 'Authorization: Bearer held-by-the-egress-proxy.kept-one' -H "X-Forwarded-For: $theirs" -H "X-Forwarded-For: $theirs")"
+has "$out" "status 403"; has "$out" "agent other"; hasnot "$out" "made-up"
 out="$(ask named -H 'Authorization: Bearer held-by-the-egress-proxy.no-such')"
-has "$out" "status 403"; has "$out" 'no credential \"no-such\" is kept'; hasnot "$out" "made-up"
+has "$out" "status 403"; has "$out" "no-such is not a credential kept for agent named at this host"; hasnot "$out" "made-up"
 out="$(ask named -H 'Authorization: Bearer xheld-by-the-egress-proxy.kept-one')"
 has "$out" "status 403"; hasnot "$out" "made-up"
-step "an address the request claims changes nothing; a name nobody keeps, and a placeholder that is not exactly one, are refused and not given what every agent has"
+step "claiming the named pod's own address ($theirs) changes nothing; a name nobody keeps, and a placeholder that is not exactly one, are refused and not given what every agent has"
 
 files="$("${kube[@]}" exec "deployment/${pre}egress" -c envoy -- ls /etc/envoy/credentials 2>&1 | tr '\n' ' ')"
 [ "$files" = "everybody " ] || die "the proxy's own container has: $files"

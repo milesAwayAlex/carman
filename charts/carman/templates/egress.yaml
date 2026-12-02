@@ -436,7 +436,7 @@ spec:
           persistentVolumeClaim:
             claimName: egress-renewals
         {{- end }}
-        {{- if $creds }}
+        {{- if or (and $creds (not $kept)) $own }}
         # One key for each host, holding the whole header value, for example
         # "Bearer ...". Put there by a pipe (scripts/deploy.sh CONTEXT secret).
         - name: credentials

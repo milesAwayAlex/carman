@@ -2,6 +2,7 @@ package kube
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -112,5 +113,110 @@ func TestAddressesOfTrials(t *testing.T) {
 		if c, ok := a.find(ip); !ok || c.Agent != want {
 			t.Errorf("%s is %q (found %v), want %q", ip, c.Agent, ok, want)
 		}
+	}
+}
+
+// TestR10AddressesAreSureOrSayNobody: for a credential kept for named
+// agents (ADR new-a-credential-kept-for-named-agents) the meter answers
+// only from a table the cluster's API confirmed lately. When the API
+// cannot be read and the table is old, an address is nobody's; so is one
+// that two running pods are listed with; and a list that was being read
+// while the watch brought a change is not put over the change.
+func TestR10AddressesAreSureOrSayNobody(t *testing.T) {
+	one := `{"metadata":{"name":"desk-0","uid":"u-1","labels":{"agent":"desk"}},"status":{"phase":"Running","podIP":"10.0.0.1"}}`
+	other := `{"metadata":{"name":"job-1","uid":"u-2","labels":{"agent":"job"}},"status":{"phase":"Running","podIP":"10.0.0.1"}}`
+	var items atomic.Value
+	items.Store(one)
+	var down atomic.Bool
+	var lists atomic.Int32
+	hold, held := make(chan struct{}), make(chan struct{}, 1)
+	var holding atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if down.Load() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		lists.Add(1)
+		body := fmt.Sprintf(`{"metadata":{"resourceVersion":"1"},"items":[%s]}`, items.Load())
+		if holding.Load() {
+			held <- struct{}{}
+			<-hold
+		}
+		fmt.Fprint(w, body)
+	}))
+	defer srv.Close()
+	a := &Addresses{Client: &Client{Base: srv.URL, Namespace: "carman", HTTP: srv.Client()}, Settle: 300 * time.Millisecond, Fresh: 150 * time.Millisecond}
+	ctx := context.Background()
+	if _, err := a.list(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// Confirmed just now: answered from the table, with no list.
+	n := lists.Load()
+	if c, ok := a.Sure(ctx, "10.0.0.1"); !ok || c.Agent != "desk" || lists.Load() != n {
+		t.Fatalf("a fresh table: %+v, %v, %d lists", c, ok, lists.Load()-n)
+	}
+	// Old: the pods are listed again before it answers.
+	time.Sleep(200 * time.Millisecond)
+	if c, ok := a.Sure(ctx, "10.0.0.1"); !ok || c.Agent != "desk" || lists.Load() != n+1 {
+		t.Fatalf("an old table: %+v, %v, %d lists", c, ok, lists.Load()-n)
+	}
+	// Old, and the API does not answer: nobody, though the table has it.
+	time.Sleep(200 * time.Millisecond)
+	down.Store(true)
+	if c, ok := a.Sure(ctx, "10.0.0.1"); ok {
+		t.Errorf("an old table and no API: %+v", c)
+	}
+	if c, ok := a.Lookup(ctx, "10.0.0.1"); !ok || c.Agent != "desk" {
+		t.Errorf("Lookup, for the model, still answers from the table: %+v, %v", c, ok)
+	}
+	down.Store(false)
+	// Word from the watch confirms the table as a list does.
+	a.mu.Lock()
+	a.confirmed = time.Now()
+	a.mu.Unlock()
+	n = lists.Load()
+	if _, ok := a.Sure(ctx, "10.0.0.1"); !ok || lists.Load() != n {
+		t.Errorf("confirmed by the watch: %v, %d lists", ok, lists.Load()-n)
+	}
+	// Two running pods listed with the address: nobody's.
+	items.Store(one + "," + other)
+	time.Sleep(200 * time.Millisecond)
+	if c, ok := a.Sure(ctx, "10.0.0.1"); ok {
+		t.Errorf("an address two pods are listed with: %+v", c)
+	}
+	// The same seen by the watch: the second pod comes while the first is still listed.
+	items.Store(one)
+	if _, err := a.list(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var second podObject
+	json.Unmarshal([]byte(other), &second)
+	a.apply("ADDED", second)
+	items.Store(one + "," + other)
+	if c, ok := a.Sure(ctx, "10.0.0.1"); ok {
+		t.Errorf("a second pod with the address, by the watch: %+v", c)
+	}
+	// A list read while the watch brought a change: the first pod went and
+	// the second has the address; the list, which still has the first, is
+	// not put over that.
+	items.Store(one)
+	if _, err := a.list(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var first podObject
+	json.Unmarshal([]byte(one), &first)
+	holding.Store(true)
+	done := make(chan error, 1)
+	go func() { _, err := a.list(ctx); done <- err }()
+	<-held
+	holding.Store(false)
+	a.apply("DELETED", first)
+	a.apply("ADDED", second)
+	close(hold)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if c, ok := a.find("10.0.0.1"); !ok || c.Agent != "job" {
+		t.Errorf("an older list was put over the watch's change: %+v, %v", c, ok)
 	}
 }

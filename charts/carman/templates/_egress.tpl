@@ -23,10 +23,17 @@ asks the meter for it for a request that asks by name. */}}
 {{- $hosts := list }}{{- $firsts := list }}{{- $set := list }}{{- $keys := list }}{{- $agents := list "dreamer" }}
 {{- range .Values.agents }}{{- $agents = append $agents .name }}{{- end }}
 {{- range $creds }}
+{{- /* An entry says host, key, header and for, and nothing else: a word
+mistyped ("For", "fors") would otherwise make a credential that is meant
+to be kept one that every agent has. */}}
+{{- range $word, $_ := . }}{{- if not (has $word (list "host" "key" "header" "for")) }}{{ fail (printf "egress.credentials: an entry says %q, which is not one of host, key, header, for (for: [AGENT] keeps a credential for the agents named; the letters' case counts)" $word) }}{{ end }}{{- end }}
+{{- if or (not .host) (not .key) (not (kindIs "string" .host)) (not (kindIs "string" .key)) }}{{ fail "egress.credentials: an entry names its host and its key" }}{{ end }}
+{{- if has (lower (.header | default "Authorization")) (list "host" "x-forwarded-for" "x-egress-host" "x-egress-caller" "content-length" "transfer-encoding" "connection" "te" "upgrade") }}{{ fail (printf "egress.credentials: %s: a credential is not put in the header %s, which the proxy and the connection use" .key .header) }}{{ end }}
 {{- if has .key $keys }}{{ fail (printf "egress.credentials: two entries have the key %s" .key) }}{{ end }}
 {{- $keys = append $keys .key }}
 {{- if hasKey . "for" }}
 {{- if not $model }}{{ fail (printf "egress.credentials: %s is kept for named agents (for), which needs the meter beside the proxy: agent.modelCredential proxy or both" .key) }}{{ end }}
+{{- if eq .host $modelHost }}{{ fail (printf "egress.credentials: %s is kept for named agents at %s, the model's own host, whose requests are the meter's (ADR 0050)" .key .host) }}{{ end }}
 {{- if not (regexMatch "^[a-z0-9][a-z0-9-]{0,62}$" .key) }}{{ fail (printf "egress.credentials: %q is kept for named agents, who ask for it by its key: lowercase letters, digits and dashes" .key) }}{{ end }}
 {{- if or (not (kindIs "slice" .for)) (not .for) }}{{ fail (printf "egress.credentials: %s: for is a list of agents, and not empty (leave it out for a credential every agent has)" .key) }}{{ end }}
 {{- $key := .key }}{{- range .for }}{{- if not (has . $agents) }}{{ fail (printf "egress.credentials: %s is kept for %q, which is not an agent here (the agents are %s)" $key . (join ", " $agents)) }}{{ end }}{{- end }}
@@ -301,7 +308,9 @@ static_resources:
                           - {exact: {{ .header | default "Authorization" | lower }}, ignore_case: true}
                           {{- end }}
                       http_service:
-                        server_uri: {uri: "http://kept", cluster: meter-kept, timeout: 3s}
+                        # Longer than the meter waits to know a pod that has
+                        # just started (eight seconds).
+                        server_uri: {uri: "http://kept", cluster: meter-kept, timeout: 10s}
                         path_prefix: /kept
                         authorization_request:
                           # Which host this listener answers for: its own

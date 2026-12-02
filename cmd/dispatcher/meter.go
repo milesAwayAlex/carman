@@ -282,7 +282,7 @@ func meterCmd(ctx context.Context) error {
 		if err != nil {
 			log.Error("no listener for credentials kept for named agents", "error", err)
 		} else {
-			keeper := &meter.Keeper{Kept: kept, Dir: envOr("METER_KEPT_DIR", "/etc/meter/kept"), Identify: addrs.Lookup, Log: log}
+			keeper := &meter.Keeper{Kept: kept, Dir: envOr("METER_KEPT_DIR", "/etc/meter/kept"), Identify: addrs.Sure, Log: log}
 			servers = append(servers, meter.Listener{Server: &http.Server{Handler: keeper, ReadHeaderTimeout: 10 * time.Second}, Listener: kl})
 			log.Info("keeping credentials for named agents", "credentials", len(kept))
 		}
