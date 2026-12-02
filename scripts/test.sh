@@ -677,6 +677,99 @@ rm -rf "$fake"
 grep -q 'claude --resume .* ${AGENT_EFFORT:+--effort $AGENT_EFFORT}' deploy/agent/agent-resume &&
     grep -q 'effort="${TASK_EFFORT:-${AGENT_EFFORT:-}}"' deploy/agent/agent-resume && grep -q 'claude -p $how .*${effort:+--effort "$effort"}' deploy/agent/agent-resume ||
     { echo "agent-resume does not pass an effort to both of its starts, the queue's before the agent's" >&2; exit 1; }
+# A deploy publishes the definition's routines and commands (ADR
+# new-a-deploy-publishes-the-definitions-routines-and-commands): the deploy
+# script's own step, against a stand-in for kubectl that keeps a config map
+# as a directory and a key as a file. What is new or changed is put there
+# with a line each, what the definition no longer has is taken away, nothing
+# is said or done when nothing differs, a routine the values name that
+# nobody has is refused before anything is changed, and the commands for
+# one file still work.
+if command -v helm >/dev/null; then
+    pub="$(mktemp -d)"
+    (
+        set -e
+        mkdir -p "$pub/bin" "$pub/cluster" "$pub/d/routines" "$pub/d/tools"
+        cat > "$pub/bin/kubectl" <<'FAKE'
+#!/bin/sh
+shift 4   # --context C --namespace N
+echo "$*" >> "$FAKE_CLUSTER/calls"
+case "$1 $2" in
+"get configmap")
+    dir="$FAKE_CLUSTER/$3"
+    [ -d "$dir" ] || { echo "not found" >&2; exit 1; }
+    case "${5:-}" in
+    go-template=*) ls "$dir" ;;
+    jsonpath=*) cat "$dir/$(printf %s "$5" | sed 's/^jsonpath={\.data\.//; s/}$//; s/\\\././g')" ;;
+    esac ;;
+"create configmap")
+    name="$3"; shift 3
+    case " $* " in
+    *" --dry-run=client "*) for a in "$@"; do case "$a" in --from-file=*) printf '%s;' "${a#--from-file=}" ;; esac; done ;;
+    *) mkdir -p "$FAKE_CLUSTER/$name" ;;
+    esac ;;
+"patch configmap")
+    dir="$FAKE_CLUSTER/$3"
+    case " $* " in
+    *" --patch-file /dev/stdin "*) sed 's/^{"data"://; s/}$//' | tr ';' '\n' | while IFS== read -r k path; do [ -z "$k" ] || cp "$path" "$dir/$k"; done ;;
+    *) rm -f "$dir/$(printf %s "$*" | sed -n 's/.*{"data":{"\([^"]*\)":null}}.*/\1/p')" ;;
+    esac ;;
+esac
+FAKE
+        chmod +x "$pub/bin/kubectl"
+        values() { printf 'backup: {enabled: false}\nagents:\n  - {name: a, routines: [%s]}\n' "$1" > "$pub/values.yaml"; }
+        publish() { PATH="$pub/bin:$PATH" FAKE_CLUSTER="$pub/cluster" CARMAN_INSTALLATION="$pub/d" CARMAN_VALUES="$pub/values.yaml" scripts/deploy.sh none "$@" 2>"$pub/err"; }
+        changes() { grep -c -e '^patch ' -e '^create configmap [a-z]*$' "$pub/cluster/calls" || true; }
+        said() { [ "$1" = "$2" ] || { echo "a deploy's publishing, $3: it said:" >&2; printf '%s\n' "$1" >&2; echo "and not:" >&2; printf '%s\n' "$2" >&2; cat "$pub/err" >&2; exit 1; }; }
+        echo one > "$pub/d/routines/review.md"; printf '#!/bin/sh\necho t\n' > "$pub/d/tools/t"
+        values "review, improve"   # the definition's, and one of the image's own
+        said "$(publish definition publish)" "the cluster holds routine review (new)
+agents have the command t (new)" "the first time"
+        cmp -s "$pub/d/routines/review.md" "$pub/cluster/routines/review.md" && cmp -s "$pub/d/tools/t" "$pub/cluster/tools/t" || { echo "what a deploy published is not the definition's file" >&2; exit 1; }
+        : > "$pub/cluster/calls"
+        said "$(publish definition publish)" "" "with nothing to change"
+        [ "$(changes)" = 0 ] || { echo "a deploy with nothing to publish changed the cluster: $(cat "$pub/cluster/calls")" >&2; exit 1; }
+        echo two > "$pub/d/routines/review.md"; echo new > "$pub/d/routines/second.md"; echo mine > "$pub/d/routines/improve.md"
+        rm "$pub/d/tools/t"; printf '#!/bin/sh\necho u\n' > "$pub/d/tools/u"
+        mkdir "$pub/d/tools/sub"; echo x > "$pub/d/tools/sub/deep"; ln -s "$pub/d/tools/u" "$pub/d/tools/link"; echo notes > "$pub/d/routines/notes.txt"
+        said "$(publish definition publish)" "the cluster holds routine improve (new)
+the cluster holds routine second (new)
+the cluster holds routine review (changed)
+agents have the command u (new)
+agents no longer have the command t: the definition has none" "after changes"
+        [ "$(ls "$pub/cluster/routines" | tr '\n' ' ')" = "improve.md review.md second.md " ] && [ "$(ls "$pub/cluster/tools" | tr '\n' ' ')" = "u " ] && [ "$(cat "$pub/cluster/routines/review.md")" = two ] ||
+            { echo "after a deploy the cluster's copies are not the definition's: $(ls "$pub/cluster/routines" "$pub/cluster/tools" | tr '\n' ' ')" >&2; exit 1; }
+        rm "$pub/d/routines/improve.md"
+        said "$(publish definition publish)" "the cluster no longer holds routine improve: the definition has none; the agent image's own is run again" "a routine of the image's name taken away"
+        # A routine the values name that neither has: refused, and nothing changed.
+        values "review, nowhere"; echo three > "$pub/d/routines/review.md"; : > "$pub/cluster/calls"
+        if publish definition publish >/dev/null; then echo "a definition that names a routine nobody has is published" >&2; exit 1; fi
+        grep -q 'neither the installation.s definition .* nor the agent image .* has: nowhere' "$pub/err" && [ "$(changes)" = 0 ] && [ "$(cat "$pub/cluster/routines/review.md")" = two ] ||
+            { echo "a routine nobody has is not refused before anything is changed: $(cat "$pub/err" "$pub/cluster/calls")" >&2; exit 1; }
+        values "review"
+        # A definition kept in git: what is new and not ignored is the definition's, and said to be not committed; what its own rules leave out is not.
+        export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
+        printf 'tools/private\n' > "$pub/d/.gitignore"
+        git -C "$pub/d" init -q && git -C "$pub/d" add -A && git -C "$pub/d" commit -q -m first
+        echo p > "$pub/d/tools/private"; echo v > "$pub/d/tools/v"
+        said "$(publish definition publish)" "the cluster holds routine review (changed)
+agents have the command v (new, not committed)" "from a repository"
+        [ ! -e "$pub/cluster/tools/private" ] && [ ! -e "$pub/cluster/tools/link" ] && [ ! -e "$pub/cluster/tools/deep" ] && [ ! -e "$pub/cluster/routines/notes.txt" ] ||
+            { echo "a deploy published what is not the definition's: $(ls "$pub/cluster/tools" "$pub/cluster/routines" | tr '\n' ' ')" >&2; exit 1; }
+        # The commands for one file, as before.
+        echo w > "$pub/w"
+        said "$(publish tool "$pub/w")" "agents have the command w" "one command by itself"
+        [ "$(cat "$pub/cluster/tools/w")" = w ] || { echo "deploy.sh tool FILE does not put the file in the cluster" >&2; exit 1; }
+        # An installation with no directory of them: the cluster's are left, and said.
+        rm -rf "$pub/d/tools"
+        said "$(publish definition publish)" "" "with no tools directory"
+        grep -q "has no tools directory; what the cluster holds of them is left as it is" "$pub/err" && [ -e "$pub/cluster/tools/u" ] ||
+            { echo "with no tools directory the cluster's commands are taken away, or nothing is said: $(cat "$pub/err")" >&2; exit 1; }
+    ) || { rm -rf "$pub"; exit 1; }
+    rm -rf "$pub"
+else
+    skip "a deploy's publishing of the definition's routines and commands: no helm"
+fi
 # ADR numbers (scripts/adr-number.sh): no two records share one; one not
 # numbered yet is named, and fails --strict, for the merge to number it.
 dup="$(ls docs/adr | sed -n 's/^\([0-9]\{4\}\)-.*/\1/p' | uniq -d)"

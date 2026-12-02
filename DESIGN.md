@@ -787,6 +787,14 @@ which are the weakest parts. Three things are meant to keep that manageable:
   definition apply MESSAGE-ID` on the owner's machine applies them as the
   same commits, refusing what a change to the definition may not touch,
   and deploys nothing.
+- A deploy publishes the definition's routines and commands (ADR
+  new-a-deploy-publishes-the-definitions-routines-and-commands, proposed):
+  after it the cluster's two config maps hold the files of the
+  definition's `routines/` and `tools/` as they are on the deploying
+  machine, what the definition no longer has taken away, and a routine
+  the values name that neither the definition nor the image has stops
+  the deploy before anything is changed. No pod restarts: a running pod
+  has a change a minute or two later.
 - Nothing the chart puts on a cluster carries the project's name, and
   `scripts/chart-export.sh` writes the chart out under another (ADR 0032).
 - One token per role, generated at the first deploy and kept in a Secret.

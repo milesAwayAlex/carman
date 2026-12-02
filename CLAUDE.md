@@ -73,7 +73,11 @@ Built so far:
   asking the meter: ADR 0085, proposed;
   `scripts/check-kept-credential.sh CONTEXT`) and renews the ones that do not last (ADR 0035),
   and can be given plugins, MCP servers, a cloud
-  identity and commands of the installation's own. An entry's `tools:`
+  identity and commands of the installation's own; a deploy publishes the
+  installation's routines and commands (`routines/`, `tools/` of its
+  definition) and takes away what the definition no longer has (ADR
+  new-a-deploy-publishes-the-definitions-routines-and-commands, proposed;
+  `deploy.sh CONTEXT definition publish` does only that). An entry's `tools:`
   is `all`, `memory`, or a map naming all it may do, as the dreamer is
   held (ADR 0061, proposed). `agent.deniedTools` names tools of the
   harness no agent of the installation is given, as deny rules in every

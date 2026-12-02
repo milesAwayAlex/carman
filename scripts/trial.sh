@@ -551,6 +551,11 @@ EOF
             die "a config map ${pre}installation is in $namespace and is not this trial's"
         deploy_sh definition put
         "${kube[@]}" label --overwrite configmap/${pre}installation "$label" >/dev/null
+        # Its routines and commands, as a deploy publishes them.
+        deploy_sh definition publish
+        for map in routines tools; do
+            ! "${kube[@]}" get configmap "${pre}$map" >/dev/null 2>&1 || "${kube[@]}" label --overwrite "configmap/${pre}$map" "$label" >/dev/null
+        done
         "${kube[@]}" apply -f - >/dev/null <<EOF
 apiVersion: v1
 kind: Pod
