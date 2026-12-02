@@ -321,6 +321,12 @@ static_resources:
           "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext
           sni: {{ .host }}
           common_tls_context:
+            # Said, not left to the proxy: as a client it offers TLS 1.2
+            # at most unless told, and a host that takes only 1.3 then
+            # refuses the connection (an alert, protocol version).
+            tls_params:
+              tls_minimum_protocol_version: TLSv1_2
+              tls_maximum_protocol_version: TLSv1_3
             validation_context:
               trusted_ca: {filename: /etc/ssl/certs/ca-certificates.crt}
               match_typed_subject_alt_names:

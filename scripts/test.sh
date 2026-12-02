@@ -156,6 +156,14 @@ if command -v helm >/dev/null; then
         --set-json 'egress.credentials=[{"host":"a.example.com","key":"app"},{"host":"a.example.com","key":"c"}]' >/dev/null 2>&1; then
         echo "the chart renders two credentials of one host for one header" >&2; exit 1
     fi
+    # Every connection the proxy opens to a real host offers TLS 1.2 to
+    # 1.3: left unsaid, the proxy as a client stops at 1.2, and a host that
+    # takes only 1.3 refuses it.
+    opens="$(grep -c 'tls.v3.UpstreamTlsContext' <<<"$two")"
+    [ "$opens" = 2 ] && [ "$(grep -c 'tls_minimum_protocol_version: TLSv1_2' <<<"$two")" = "$opens" ] &&
+        [ "$(grep -c 'tls_maximum_protocol_version: TLSv1_3' <<<"$two")" = "$opens" ] &&
+        [ "$(awk '/tls.v3.UpstreamTlsContext/ {n = NR} /tls_maximum_protocol_version: TLSv1_3/ && n && NR - n < 12 {found++; n = 0} END {print found + 0}' <<<"$two")" = "$opens" ] ||
+        { echo "the chart's egress proxy opens a connection to a real host without saying it takes TLS 1.2 to 1.3 (tls_params)" >&2; exit 1; }
     # Effort (ADR 0082): an agent's own
     # before the one for all, in every agent's pod; none said, none set;
     # a level the harness does not take is refused.
