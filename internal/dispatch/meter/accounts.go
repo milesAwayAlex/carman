@@ -561,6 +561,10 @@ type Logged struct {
 	// binds sessions to accounts and that decides, as the meter last
 	// said: what the queue's holds judge in place of the account held.
 	Placing string `json:"placing,omitempty"`
+	// PlacingOf names the models whose new session is placed elsewhere
+	// than Placing, and where: an account's limit for the model alone is
+	// spent or resting there.
+	PlacingOf map[string]string `json:"placing_of,omitempty"`
 	// For is the account held for named agents, by agent, beside the one
 	// held for everybody (the manual mode).
 	For      map[string]string        `json:"for,omitempty"`

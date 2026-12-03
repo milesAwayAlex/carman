@@ -28,6 +28,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"os"
 	"slices"
@@ -125,6 +126,9 @@ type Server struct {
 	meterSaid    time.Time
 	meterBinding string
 	meterPlacing string
+	// meterPlacingOf: the models whose new session goes elsewhere than
+	// meterPlacing, and where.
+	meterPlacingOf map[string]string
 	// ModelAccounts is what the log holds of the model's accounts, for a
 	// meter that switches between them (ADR 0078).
 	ModelAccounts func(ctx context.Context) (meter.Logged, error)
@@ -437,12 +441,32 @@ func (s *Server) emit(_ http.ResponseWriter, r *http.Request, role Role) (any, e
 // bindings decide and it has said so within the last minutes: what the
 // queue and the admission rule judge, in place of the account held.
 func (s *Server) Placing() (string, bool) {
+	return s.PlacingOf("")
+}
+
+// PlacingOf is the same for a session of a model: an account's limit for
+// that model alone may send it elsewhere than a session of any other.
+func (s *Server) PlacingOf(model string) (string, bool) {
 	s.metered.Lock()
 	defer s.metered.Unlock()
 	if s.meterBinding != "live" || s.meterPlacing == "" || time.Since(s.meterSaid) > 5*time.Minute {
 		return "", false
 	}
+	if to := s.meterPlacingOf[model]; to != "" && model != "" {
+		return to, true
+	}
 	return s.meterPlacing, true
+}
+
+// PlacingElsewhere is the models whose new session is placed elsewhere
+// than Placing says, and where each goes.
+func (s *Server) PlacingElsewhere() map[string]string {
+	if _, live := s.Placing(); !live {
+		return nil
+	}
+	s.metered.Lock()
+	defer s.metered.Unlock()
+	return maps.Clone(s.meterPlacingOf)
 }
 
 // KeptBindings is what the log holds of sessions bound to accounts (ADR
@@ -541,6 +565,16 @@ func (s *Server) modelAccounts(_ http.ResponseWriter, r *http.Request, role Role
 	if q := r.URL.Query(); role == RoleMeter && q.Has("have") {
 		s.metered.Lock()
 		s.meterHas, s.meterHolds, s.meterSaid, s.meterBinding, s.meterPlacing = nil, q.Get("holding"), time.Now(), q.Get("binding"), q.Get("placing")
+		s.meterPlacingOf = nil
+		for _, of := range q["placing_of"] {
+			// MODEL=ACCOUNT, of so many models and no more.
+			if m, to, ok := strings.Cut(of, "="); ok && m != "" && to != "" && len(s.meterPlacingOf) < 64 {
+				if s.meterPlacingOf == nil {
+					s.meterPlacingOf = map[string]string{}
+				}
+				s.meterPlacingOf[m] = to
+			}
+		}
 		for _, n := range strings.Split(q.Get("have"), ",") {
 			if n != "" {
 				s.meterHas = append(s.meterHas, n)

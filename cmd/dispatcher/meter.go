@@ -209,7 +209,7 @@ func meterCmd(ctx context.Context) error {
 	// seedBindings, when the bindings' shadow is on, is given what the log
 	// holds of the accounts each time the meter asks for it.
 	var seedBindings func(meter.Logged)
-	var placing func() string
+	var placing func() (string, map[string]string)
 	bindingsDone := make(chan struct{})
 	shadowed := false
 	if accounts != nil {
@@ -277,7 +277,12 @@ func meterCmd(ctx context.Context) error {
 			}
 			go func() {
 				defer close(bindingsDone)
-				bindingsLoop(ctx, bindings, told, dispatcher, host, every, accounts, log)
+				// The account held is heard from the log before what was
+				// kept is taken up: the sessions at work are on that one.
+				heard := func(ctx context.Context) error {
+					return seedAccounts(ctx, accounts, dispatcher, binding, nil, seedBindings)
+				}
+				bindingsLoop(ctx, bindings, told, dispatcher, host, every, accounts, heard, log)
 			}()
 			if bindings.Live {
 				log.Info("sessions are bound to accounts: a session's requests go out on its account, and one refused for a limit is sent again on the account it moves to", "order", strings.Join(bindings.Order, ","))
@@ -386,13 +391,15 @@ func meterCmd(ctx context.Context) error {
 // table, are bound to the account each is on (the one held, or the one
 // held for its agent), and none is moved. Otherwise the table is taken as
 // it is, with when each session last asked brought up by the records of
-// use.
+// use; where it is the table of bindings that decided, the sessions at
+// work that it does not bind are bound to the account each is on as well
+// (live, off for a while, live again: the table's bindings have lapsed).
 func takeUp(b *meter.Bindings, kept api.KeptBindings, accounts *meter.Accounts) {
 	last := map[string]time.Time{}
 	for id, a := range kept.Active {
 		last[id] = a.Last
 	}
-	if !b.Live || (kept.Table != nil && kept.Table.Live) {
+	if !b.Live {
 		b.Restore(kept.Table, kept.Since)
 		b.Touch(last)
 		return
@@ -406,6 +413,14 @@ func takeUp(b *meter.Bindings, kept api.KeptBindings, accounts *meter.Accounts) 
 	at := map[string]meter.Adopted{}
 	for id, a := range kept.Active {
 		at[id] = meter.Adopted{Last: a.Last, Account: on(a.Agent), Agent: a.Agent, Model: a.Model}
+	}
+	if kept.Table != nil && kept.Table.Live {
+		// The table of bindings that decided. A session at work that it
+		// does not bind went out as held (it was not bound yet, or the
+		// bindings were off since and the table's have lapsed): it is
+		// bound where it is.
+		b.Resume(kept.Table, kept.Since, last, at)
+		return
 	}
 	also := func(id, agent, model string, when time.Time) {
 		a, known := at[id]
@@ -430,9 +445,33 @@ func takeUp(b *meter.Bindings, kept api.KeptBindings, accounts *meter.Accounts) 
 	b.Adopt(at)
 }
 
+// takeUpFrom asks the dispatcher for what the meter before this kept and
+// takes it up. The log's word on which account is held is heard first: a
+// meter that has not heard it holds the first account by name, and the
+// sessions at work would be bound to that one, which they are not on.
+func takeUpFrom(ctx context.Context, b *meter.Bindings, dispatcher func() (*api.Client, error), accounts *meter.Accounts, heard func(context.Context) error) error {
+	if heard != nil {
+		if err := heard(ctx); err != nil {
+			return err
+		}
+	}
+	c, err := dispatcher()
+	if err != nil {
+		return err
+	}
+	var kept api.KeptBindings
+	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if err := c.Do(cctx, http.MethodGet, "/v1/meter/bindings", nil, nil, &kept); err != nil {
+		return err
+	}
+	takeUp(b, kept, accounts)
+	return nil
+}
+
 // seedAccounts gives the meter what the dispatcher's log holds of the
 // accounts.
-func seedAccounts(ctx context.Context, a *meter.Accounts, dispatcher func() (*api.Client, error), binding string, placing func() string, also ...func(meter.Logged)) error {
+func seedAccounts(ctx context.Context, a *meter.Accounts, dispatcher func() (*api.Client, error), binding string, placing func() (string, map[string]string), also ...func(meter.Logged)) error {
 	c, err := dispatcher()
 	if err != nil {
 		return err
@@ -447,7 +486,12 @@ func seedAccounts(ctx context.Context, a *meter.Accounts, dispatcher func() (*ap
 		q.Set("binding", binding)
 	}
 	if placing != nil {
-		q.Set("placing", placing())
+		// Where a new session goes, and the models whose session goes elsewhere.
+		account, of := placing()
+		q.Set("placing", account)
+		for m, to := range of {
+			q.Add("placing_of", m+"="+to)
+		}
 	}
 	if err := c.Do(cctx, http.MethodGet, "/v1/meter/accounts", q, nil, &l); err != nil {
 		return err
@@ -464,7 +508,7 @@ func seedAccounts(ctx context.Context, a *meter.Accounts, dispatcher func() (*ap
 // a meter before this kept, records what would have been done as it is
 // told, lets bindings lapse, and every few minutes records what went where
 // and, when it changed, the table. Nothing here touches a request.
-func bindingsLoop(ctx context.Context, b *meter.Bindings, told <-chan meter.Would, dispatcher func() (*api.Client, error), host string, every time.Duration, accounts *meter.Accounts, log *slog.Logger) {
+func bindingsLoop(ctx context.Context, b *meter.Bindings, told <-chan meter.Would, dispatcher func() (*api.Client, error), host string, every time.Duration, accounts *meter.Accounts, heard func(context.Context) error, log *slog.Logger) {
 	emit := func(typ, subject string, at time.Time, v any) error {
 		c, err := dispatcher()
 		if err != nil {
@@ -482,15 +526,8 @@ func bindingsLoop(ctx context.Context, b *meter.Bindings, told <-chan meter.Woul
 	go func() {
 		wait := 2 * time.Second
 		for ctx.Err() == nil {
-			var kept api.KeptBindings
-			c, err := dispatcher()
+			err := takeUpFrom(ctx, b, dispatcher, accounts, heard)
 			if err == nil {
-				cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-				err = c.Do(cctx, http.MethodGet, "/v1/meter/bindings", nil, nil, &kept)
-				cancel()
-			}
-			if err == nil {
-				takeUp(b, kept, accounts)
 				return
 			}
 			log.Warn("the bindings a meter before this kept could not be read yet; every request goes out as held until they are", "error", err, "again in", wait)

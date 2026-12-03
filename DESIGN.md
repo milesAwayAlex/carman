@@ -732,10 +732,11 @@ which are the weakest parts. Three things are meant to keep that manageable:
   account, which then rests for that limit until its reset. In shadow the
   meter works this out and records it and what it would have cost, and
   changes nothing about where a request goes. Live, a session's requests
-  go out on its account; the sessions at work when it begins stay where
-  they are; a request refused for a limit is sent again on the account
-  the session moves to; and the account held is where requests with no
-  session go and where a person's word brings every session at once.
+  go out on its account; the sessions at work when it begins, or begins
+  again, stay where they are; a request refused for a limit is sent again
+  on the account the session moves to; and the account held is where
+  requests with no session go and where a person's word brings every
+  session at once.
   Which account it should hold is computed by the dispatcher from the
   readings, with no model (`dispatcher plan`; ADR
   0077, proposed): each account's room after

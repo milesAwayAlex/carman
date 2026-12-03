@@ -162,8 +162,32 @@ func TestR10WhereBindingsDecide(t *testing.T) {
 	if account, ok := s.Placing(); !ok || account != "two" {
 		t.Errorf("placing: %q, %v", account, ok)
 	}
-	call("m", "GET", "/v1/meter/accounts?have=one,two&holding=one&binding=shadow&placing=two", nil)
+	// And the models whose session goes elsewhere: one's own limit is
+	// spent on the account the others are placed on.
+	call("m", "GET", "/v1/meter/accounts?have=one,two&holding=one&binding=live&placing=two&placing_of=strong%3Done&placing_of=odd&placing_of=%3Dtwo", nil)
+	if account, ok := s.PlacingOf("strong"); !ok || account != "one" {
+		t.Errorf("placing a session of strong: %q, %v", account, ok)
+	}
+	if account, ok := s.PlacingOf("plain"); !ok || account != "two" {
+		t.Errorf("placing a session of plain: %q, %v", account, ok)
+	}
+	if of := s.PlacingElsewhere(); len(of) != 1 || of["strong"] != "one" {
+		t.Errorf("the models placed elsewhere: %v", of)
+	}
+	call("m", "GET", "/v1/meter/accounts?have=one,two&holding=one&binding=live&placing=two", nil)
+	if account, _ := s.PlacingOf("strong"); account != "two" {
+		t.Errorf("said no more, strong is still placed on %s", account)
+	}
+	// Nothing said (the meter has not taken up what was kept): the account held is judged.
+	call("m", "GET", "/v1/meter/accounts?have=one,two&holding=one&binding=live&placing=", nil)
+	if account, ok := s.Placing(); ok {
+		t.Errorf("placing, the meter saying none yet: %s", account)
+	}
+	call("m", "GET", "/v1/meter/accounts?have=one,two&holding=one&binding=shadow&placing=two&placing_of=strong%3Done", nil)
 	if _, ok := s.Placing(); ok {
 		t.Error("a shadow's placing is taken for where work goes out")
+	}
+	if of := s.PlacingElsewhere(); of != nil {
+		t.Errorf("a shadow's placing by model is taken for where work goes out: %v", of)
 	}
 }

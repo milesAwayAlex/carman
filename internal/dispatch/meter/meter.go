@@ -114,6 +114,9 @@ type request struct {
 	body  []byte
 	noted bool
 	again bool
+	// sent is when it was sent on, by the bindings' clock: an answer says
+	// of an account's rest only what came after the rest began.
+	sent time.Time
 }
 
 func (p *Proxy) log() *slog.Logger {
@@ -197,6 +200,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			defer p.keep(r, rq)()
 			rq.asked.Kept = rq.body != nil
 		}
+		rq.sent = p.Bindings.Sent()
 		rq.would = p.Bindings.Ask(rq.asked)
 		if p.Bindings.Live && rq.would != Unbound {
 			// Live: the request goes out on its session's account.
@@ -313,7 +317,7 @@ func (p *Proxy) note(rq *request, status int, h http.Header) {
 			p.Accounts.SawFor(rq.account, asked, li)
 		}
 		p.Bindings.Answered(Answered{Session: rq.session, Agent: rq.who.Agent, Model: or(asked, rq.model), Would: rq.would,
-			Actual: rq.account, Status: status, Info: li, Said: ok})
+			Actual: rq.account, Status: status, Info: li, Said: ok, Sent: rq.sent})
 	}
 }
 
@@ -355,6 +359,7 @@ func (t sendingAgain) RoundTrip(out *http.Request) (*http.Response, error) {
 	again.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(rq.body)), nil }
 	again.Header.Set("Authorization", cred)
 	rq.account, rq.credential, rq.would, rq.again, rq.noted = to, cred, to, true, false
+	rq.sent = p.Bindings.Sent()
 	return way.RoundTrip(again)
 }
 

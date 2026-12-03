@@ -1,0 +1,212 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"carman/internal/dispatch"
+	"carman/internal/dispatch/api"
+	"carman/internal/dispatch/meter"
+)
+
+func heldOfTwo(t *testing.T, held string, heldFor map[string]string) *meter.Accounts {
+	t.Helper()
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, meter.AccountPrefix+"a"), []byte("cred-a\n"), 0o600)
+	os.WriteFile(filepath.Join(dir, meter.AccountPrefix+"b"), []byte("cred-b\n"), 0o600)
+	accounts := &meter.Accounts{Dir: dir, Manual: true}
+	if err := accounts.Load(); err != nil {
+		t.Fatal(err)
+	}
+	accounts.Seed(meter.Logged{Held: held, HeldAt: time.Now().Add(-24 * time.Hour), For: heldFor})
+	return accounts
+}
+
+// TestR10LiveAgainAfterOffMovesNobody: bindings that decided, were off for
+// a while and decide again. The last table the log holds is the one they
+// kept then (a meter with bindings off keeps none): its bindings have
+// lapsed, and the sessions at work, all on the account held, are bound
+// where they are and not placed anew by the order. So after a shadow
+// between, whose table says only where they would have been.
+func TestR10LiveAgainAfterOffMovesNobody(t *testing.T) {
+	const model = "claude-fable-5-2"
+	ask := func(b *meter.Bindings, session, agent string) string {
+		return b.Ask(meter.Asked{Session: session, Agent: agent, Model: model, Message: true, Hour: true, Actual: "b"})
+	}
+	now := time.Now()
+	then := now.Add(-6 * time.Hour)
+	active := map[string]api.ActiveSession{
+		"at-work": {Last: now.Add(-time.Minute), Agent: "desk", Model: model},
+		"its-own": {Last: now.Add(-time.Minute), Agent: "job", Model: model},
+		"bound":   {Last: now.Add(-time.Minute), Agent: "desk", Model: model},
+	}
+	accounts := heldOfTwo(t, "b", map[string]string{"job": "a"})
+	var told []meter.Would
+	b := &meter.Bindings{Names: accounts.Names, Live: true, Wait: true, Order: []string{"a"}, Told: func(w meter.Would) { told = append(told, w) }}
+	takeUp(b, api.KeptBindings{Active: active, Table: &meter.BindingTable{At: then, Live: true, Bindings: []meter.Bound{
+		{Session: "then", Account: "a", Model: model, Placed: then, Last: then},
+		// One the table binds, and that is at work: it stays where the table has it.
+		{Session: "bound", Account: "a", Model: model, Placed: now.Add(-20 * time.Minute), Last: now.Add(-20 * time.Minute)},
+	}}}, accounts)
+	if to := ask(b, "at-work", "desk"); to != "b" {
+		t.Errorf("bindings decide again after six hours off: a session at work on the account held (b) goes out on %s", to)
+	}
+	if s, _ := b.Bound("its-own"); s.Account != "a" {
+		t.Errorf("a session of an agent an account is held for is bound to %q, not that account", s.Account)
+	}
+	if to := ask(b, "bound", "desk"); to != "a" {
+		t.Errorf("a session the table binds goes out on %s", to)
+	}
+	if to := ask(b, "new", "desk"); to != "a" {
+		t.Errorf("a session new after that is placed on %s, not by the order", to)
+	}
+	kinds := ""
+	for _, w := range told {
+		kinds += fmt.Sprintf("%s %s>%s (%d); ", w.Kind, w.From, w.To, w.Requests)
+	}
+	if !strings.HasPrefix(kinds, "adopted >a (1); adopted >b (1); placed") {
+		t.Errorf("told: %s", kinds)
+	}
+
+	// With a shadow between.
+	b = &meter.Bindings{Names: accounts.Names, Live: true, Wait: true, Order: []string{"a"}}
+	takeUp(b, api.KeptBindings{Active: active, Table: &meter.BindingTable{At: now.Add(-time.Minute), Bindings: []meter.Bound{
+		{Session: "at-work", Account: "a", Model: model, Placed: now.Add(-time.Hour), Last: now.Add(-time.Minute)}}}}, accounts)
+	if to := ask(b, "at-work", "desk"); to != "b" {
+		t.Errorf("going live after a shadow: a session at work on b goes out on %s", to)
+	}
+
+	// In shadow nothing is adopted: the table is taken as it is.
+	b = &meter.Bindings{Names: accounts.Names, Wait: true, Order: []string{"a"}}
+	takeUp(b, api.KeptBindings{Active: active, Table: &meter.BindingTable{At: then, Bindings: []meter.Bound{{Session: "then", Account: "a", Model: model, Placed: then, Last: then}}}}, accounts)
+	if _, bound := b.Bound("at-work"); bound {
+		t.Error("a shadow adopted a session")
+	}
+}
+
+// TestR10TheAccountHeldIsHeardBeforeWhatWasKeptIsTakenUp: a meter that
+// starts while the dispatcher does not answer holds the first account by
+// name until it hears the log's word. What was kept is taken up only after
+// that word: the sessions at work are bound to the account the log says is
+// held, which is the one they are on.
+func TestR10TheAccountHeldIsHeardBeforeWhatWasKeptIsTakenUp(t *testing.T) {
+	const model = "claude-fable-5-2"
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, meter.AccountPrefix+"a"), []byte("cred-a\n"), 0o600)
+	os.WriteFile(filepath.Join(dir, meter.AccountPrefix+"b"), []byte("cred-b\n"), 0o600)
+	accounts := &meter.Accounts{Dir: dir, Manual: true}
+	if err := accounts.Load(); err != nil {
+		t.Fatal(err)
+	}
+	if accounts.Held() != "a" {
+		t.Fatalf("before the log's word the meter holds %s", accounts.Held())
+	}
+	answers := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !answers {
+			http.Error(w, "not yet", http.StatusServiceUnavailable)
+			return
+		}
+		switch r.URL.Path {
+		case "/v1/meter/accounts":
+			json.NewEncoder(w).Encode(meter.Logged{Held: "b", HeldAt: time.Now().Add(-time.Hour)})
+		case "/v1/meter/bindings":
+			json.NewEncoder(w).Encode(api.KeptBindings{Active: map[string]api.ActiveSession{"at-work": {Last: time.Now().Add(-time.Minute), Agent: "desk", Model: model}}})
+		}
+	}))
+	defer srv.Close()
+	dispatcher := func() (*api.Client, error) { return &api.Client{URL: srv.URL, Token: "m"}, nil }
+	b := &meter.Bindings{Names: accounts.Names, Live: true, Wait: true, Order: []string{"a"}}
+	accounts.Told = b.Gather
+	heard := func(ctx context.Context) error { return seedAccounts(ctx, accounts, dispatcher, "live", nil, b.Seed) }
+	if err := takeUpFrom(context.Background(), b, dispatcher, accounts, heard); err == nil || b.Taken() {
+		t.Fatalf("taken up from a dispatcher that does not answer: %v", err)
+	}
+	answers = true
+	if err := takeUpFrom(context.Background(), b, dispatcher, accounts, heard); err != nil || !b.Taken() {
+		t.Fatalf("not taken up: %v", err)
+	}
+	if s, _ := b.Bound("at-work"); s.Account != "b" {
+		t.Errorf("a session at work on the account the log says is held (b) is bound to %q", s.Account)
+	}
+}
+
+// TestR10AnItemIsJudgedByTheAccountItsOwnSessionGoesTo: where sessions
+// are bound to accounts, a session of a model whose own limit is spent on
+// the account the others are placed on goes to another, and the queue's
+// holds and the admission rule judge an item of that model by that
+// account: its readings, and its windows.
+func TestR10AnItemIsJudgedByTheAccountItsOwnSessionGoesTo(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 3, 3, 0, 0, 0, time.UTC)
+	week := now.Add(100 * time.Hour).Unix()
+	reading := func(seq int64, account, model, data string) dispatch.Record {
+		return dispatch.Record{Seq: seq, Event: dispatch.Event{Type: TypeUsageObserved, Subject: model, Time: now.Add(-10 * time.Minute),
+			Data: json.RawMessage(fmt.Sprintf(`{"model":%q,"account":%q,%s}`, model, account, data))}}
+	}
+	// Account a refuses strong for its own week; account b answers it.
+	all := []dispatch.Record{
+		reading(1, "a", "strong", fmt.Sprintf(`"rate_limit_info":null,"refused":{"limit":"seven_day_strong","resets_at":%d,"message":"limit"}`, week)),
+		reading(2, "b", "strong", fmt.Sprintf(`"rate_limit_info":{"status":"allowed","unifiedWindows":{"seven_day":{"utilization":0.1,"resetsAt":%d}}}`, week)),
+		reading(3, "a", "plain", fmt.Sprintf(`"rate_limit_info":{"status":"allowed","unifiedWindows":{"seven_day":{"utilization":0.1,"resetsAt":%d}}}`, week)),
+	}
+	logged := meter.Logged{Held: "b", Placing: "a", PlacingOf: map[string]string{"strong": "b"}, Accounts: map[string]meter.LoggedAccount{
+		"a": {Stood: meter.Stood{FiveHour: meter.Window{Utilization: 0.9, ResetsAt: now.Add(2 * time.Hour).Unix()}, SevenDay: meter.Window{Utilization: 0.1, ResetsAt: week}, At: now}},
+		"b": {Stood: meter.Stood{SevenDay: meter.Window{Utilization: 0.1, ResetsAt: week}, At: now}, NoFiveHour: true},
+	}}
+	placing := func(model string) string {
+		if to := logged.PlacingOf[model]; to != "" {
+			return to
+		}
+		return logged.Placing
+	}
+	var asked []string
+	readingsOf := func(_ context.Context, model string) ([]dispatch.Record, error) {
+		asked = append(asked, model)
+		return ofAccount(all, placing(model)), nil
+	}
+	hold := queueHoldOf(readingsOf, func(context.Context) (meter.Logged, error) { return logged, nil }, paceConfig{target: 0.95, soon: time.Hour}, 0.85, func() time.Time { return now })
+	if held, why := hold(ctx, "strong"); held {
+		t.Errorf("an item of strong, whose session goes to b (which answers it, with room): held, %s", why)
+	}
+	if held, why := hold(ctx, "plain"); !held || !strings.Contains(why, "of account a") {
+		t.Errorf("an item of plain, whose session goes to a (five-hour at 90%%): held=%v %q", held, why)
+	}
+	// Said of no model, strong is judged by a, which refuses it.
+	logged.PlacingOf = nil
+	if held, why := hold(ctx, "strong"); !held || !strings.Contains(why, "strong is refused") {
+		t.Errorf("with nothing said of strong, judged by a: held=%v %q", held, why)
+	}
+
+	// The admission rule asks for the readings of its task's first model.
+	logged.PlacingOf = map[string]string{"strong": "b"}
+	asked = nil
+	rule := budgetRule{Below: 50, Above: 0.9, MaxAge: 2 * time.Hour, Now: func() time.Time { return now },
+		Readings:   func(ctx context.Context) ([]dispatch.Record, error) { return readingsOf(ctx, "") },
+		ReadingsOf: readingsOf,
+		Models: func(_ context.Context, task dispatch.TaskSpec) ([]string, error) {
+			if task.Class == "no-ladder" {
+				return nil, nil
+			}
+			return []string{task.Class, "plain"}, nil
+		}}
+	if ok, why := rule.admit(ctx, dispatch.TaskSpec{Class: "strong", Priority: 60}, nil); !ok {
+		t.Errorf("a task whose ladder starts with strong, which its account answers: not admitted, %s", why)
+	}
+	rule.admit(ctx, dispatch.TaskSpec{Class: "no-ladder", Priority: 60}, nil)
+	if strings.Join(asked, ",") != "strong," {
+		t.Errorf("the readings asked for: %q", asked)
+	}
+	logged.PlacingOf = nil
+	if ok, why := rule.admit(ctx, dispatch.TaskSpec{Class: "strong", Priority: 60}, nil); ok || !strings.Contains(why, "strong, the first model of this task's ladder, is refused") {
+		t.Errorf("with nothing said of strong: admitted=%v %q", ok, why)
+	}
+}

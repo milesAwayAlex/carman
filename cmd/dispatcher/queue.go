@@ -310,23 +310,35 @@ func (q *queueRunner) Run(ctx context.Context) {
 //     the plan keeps for the owner (ADR 0077): under it a week is spent,
 //     not saved.
 func queueHold(readings func(context.Context) ([]dispatch.Record, error), accounts func(context.Context) (meter.Logged, error), pacing paceConfig, ceiling float64, now func() time.Time) func(context.Context, string) (bool, string) {
+	return queueHoldOf(func(ctx context.Context, _ string) ([]dispatch.Record, error) { return readings(ctx) }, accounts, pacing, ceiling, now)
+}
+
+// queueHoldOf is queueHold with readings that depend on the item's model:
+// where sessions are bound to accounts (ADR 0088) a session of one model
+// may be placed on another account than a session of any other, and an
+// item is judged by the account its own session goes out on.
+func queueHoldOf(readings func(context.Context, string) ([]dispatch.Record, error), accounts func(context.Context) (meter.Logged, error), pacing paceConfig, ceiling float64, now func() time.Time) func(context.Context, string) (bool, string) {
 	const week = 7 * 24 * time.Hour
 	return func(ctx context.Context, model string) (bool, string) {
 		at := now()
 		if model != "" {
 			// Only the refusal: no priority is below nothing.
-			rule := budgetRule{Readings: readings, Now: now, Models: func(context.Context, dispatch.TaskSpec) ([]string, error) { return []string{model}, nil }}
+			of := func(ctx context.Context) ([]dispatch.Record, error) { return readings(ctx, model) }
+			rule := budgetRule{Readings: of, Now: now, Models: func(context.Context, dispatch.TaskSpec) ([]string, error) { return []string{model}, nil }}
 			if ok, why := rule.admit(ctx, dispatch.TaskSpec{}, nil); !ok {
 				return true, strings.NewReplacer(", the first model of this task's ladder,", "", "; this task waits for it", "").Replace(why)
 			}
 		}
 		l, err := accounts(ctx)
 		// The account a run started now goes out on: the one held, or,
-		// where sessions are bound to accounts, the one a new session is
-		// placed on.
+		// where sessions are bound to accounts, the one a new session of
+		// the item's model is placed on.
 		judged := l.Held
 		if l.Placing != "" {
 			judged = l.Placing
+			if to := l.PlacingOf[model]; to != "" && model != "" {
+				judged = to
+			}
 		}
 		a, known := l.Accounts[judged]
 		if err != nil || !known || a.At.IsZero() {

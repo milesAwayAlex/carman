@@ -239,6 +239,11 @@ type budgetRule struct {
 	Soon     time.Duration
 	MaxAge   time.Duration
 	Readings func(ctx context.Context) ([]dispatch.Record, error)
+	// ReadingsOf, when set, is asked in place of Readings for a task whose
+	// ladder is known, with its first model: where sessions are bound to
+	// accounts, the readings of the account a session of that model goes
+	// out on.
+	ReadingsOf func(ctx context.Context, model string) ([]dispatch.Record, error)
 	// Models is the ladder a task starts with, first model first; nil, or an error,
 	// and no model is looked at.
 	Models func(ctx context.Context, task dispatch.TaskSpec) ([]string, error)
@@ -246,7 +251,19 @@ type budgetRule struct {
 }
 
 func (b budgetRule) admit(ctx context.Context, task dispatch.TaskSpec, _ []dispatch.TaskSpec) (bool, string) {
-	rs, err := b.Readings(ctx)
+	var ladder []string
+	if b.Models != nil {
+		if l, err := b.Models(ctx, task); err == nil && len(l) > 0 {
+			ladder = l
+		}
+	}
+	var rs []dispatch.Record
+	var err error
+	if b.ReadingsOf != nil && len(ladder) > 0 {
+		rs, err = b.ReadingsOf(ctx, ladder[0])
+	} else {
+		rs, err = b.Readings(ctx)
+	}
 	if err != nil || len(rs) == 0 {
 		return true, ""
 	}
@@ -254,17 +271,13 @@ func (b budgetRule) admit(ctx context.Context, task dispatch.TaskSpec, _ []dispa
 	if b.Now != nil {
 		now = b.Now()
 	}
-	var ladder []string
-	if b.Models != nil {
-		if l, err := b.Models(ctx, task); err == nil && len(l) > 0 {
-			ladder = l
-			if r, ok := latestByModel(rs)[ladder[0]]; ok {
-				var rd reading
-				_ = json.Unmarshal(r.Data, &rd)
-				if until, refused := rd.refusedUntil(); refused && until.After(now) {
-					return false, fmt.Sprintf("%s, the first model of this task's ladder, is refused (%s) until %s; this task waits for it",
-						ladder[0], rd.refusedLimit(), until.Format("2006-01-02 15:04 UTC"))
-				}
+	if len(ladder) > 0 {
+		if r, ok := latestByModel(rs)[ladder[0]]; ok {
+			var rd reading
+			_ = json.Unmarshal(r.Data, &rd)
+			if until, refused := rd.refusedUntil(); refused && until.After(now) {
+				return false, fmt.Sprintf("%s, the first model of this task's ladder, is refused (%s) until %s; this task waits for it",
+					ladder[0], rd.refusedLimit(), until.Format("2006-01-02 15:04 UTC"))
 			}
 		}
 	}

@@ -29,7 +29,10 @@
 #      sent again on the other and answered, and the session has moved;
 #   9. told to hold an account, every session comes to it; an account held
 #      for the agent by name is above its sessions' bindings;
-#  10. the meter is restarted: the bindings are as they were.
+#  10. the meter is restarted: the bindings are as they were;
+#  11. the bindings are turned off for a while and then decide again: a
+#      session that was at work meanwhile, on the account held, stays
+#      there, and a new one is placed.
 #
 #   scripts/check-binding.sh CONTEXT      stands the trial up, checks, and leaves it up
 #   scripts/trial.sh CONTEXT down         afterwards
@@ -293,4 +296,42 @@ has "$account" "sessions bound to accounts (each session's requests go out on it
 has "$account" "bindings began to decide"; has "$account" "the proxy was told to hold account first"
 step "live: the meter was restarted and the bindings were as they had been; dispatch account says what was done:
 $(sed -n '/sessions bound to accounts (each/,$p' <<<"$account" | sed 's/^/    /')"
+# 11. Off for a while, then deciding again. The second account is held and
+# the first is where a new session is placed: a session that began while
+# the bindings were off is on the second, and stays.
+owner account hold second 'everybody on the second' --now >/dev/null
+for _ in $(seq 20); do [ "$(would | grep -cF '"kind":"held"')" -ge 2 ] && break; sleep 2; done
+[ "$(goes message fresh)" = second ] || die "told to hold the second account, the session did not come to it"
+sleep 8   # the table is kept
+adopted="$(would | grep -cF '"kind":"adopted"')"
+turn() {  # off|live
+    values="$(mktemp)"
+    cat > "$values" <<YAML
+egress:
+  model:
+    idle: 5s
+    longest: 20s
+    accounts:
+      enabled: true
+      mode: manual
+      binding: $1
+      bindingLapse: 10m
+      bindingEvery: 5s
+YAML
+    TRIAL_PROXY=1 TRIAL_MODEL="" TRIAL_ACCOUNTS="second first" TRIAL_VALUES="$values" scripts/trial.sh "$context" up | tail -1
+    rm -f "$values"
+    "${kube[@]}" rollout status "deployment/${pre}egress" --timeout=180s >/dev/null
+    sleep 8
+}
+turn off
+[ "$(goes message meanwhile)" = second ] || die "with bindings off a request did not go out on the account held"
+sleep 8   # its use is recorded
+turn live
+[ "$(goes message meanwhile)" = second ] || die "bindings decide again: a session at work on the account held was moved off it: $(would | tail -3 | cut -c1-300)"
+sleep 6
+[ "$(count meanwhile placed)" = 0 ] || die "bindings decide again: a session at work was placed anew: $(would | grep '"session":"meanwhile"' | cut -c1-200)"
+[ "$(would | grep -cF '"kind":"adopted"')" -gt "$adopted" ] || die "bindings decide again: no session at work was adopted: $(would | tail -3 | cut -c1-300)"
+[ "$(goes message fresh)" = second ] || die "bindings decide again: a session the table binds went out elsewhere"
+[ "$(goes message later)" = first ] || die "bindings decide again: a new session was not placed on the preferred account: $(would | tail -3 | cut -c1-300)"
+step "live again after the bindings were off: the session that began meanwhile stayed on the account held (second), the one the table bound stayed, and a new one was placed on the preferred account (first)"
 echo "sessions are bound to accounts, in shadow and then live, in the trial $name. Take it down with: scripts/trial.sh $context down"

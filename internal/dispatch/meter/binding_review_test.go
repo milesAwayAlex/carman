@@ -95,13 +95,13 @@ func TestR10ARestEndsWhenTheAccountShowsTheLimitAllowed(t *testing.T) {
 	s.kinds()
 	// An answer of another model says nothing of this one's own limit.
 	s.now = time.Date(2026, 12, 1, 7, 33, 0, 0, time.UTC)
-	s.Answered(Answered{Session: "s2", Agent: "desk", Model: "claude-haiku-5-5", Actual: "a", Status: 200, Info: other, Said: true})
+	s.Answered(Answered{Session: "s2", Agent: "desk", Model: "claude-haiku-5-5", Actual: "a", Status: 200, Info: other, Said: true, Sent: s.Sent()})
 	if got := s.main("meanwhile", model, "a"); got != "b" {
 		t.Errorf("while it rests: %s", got)
 	}
 	s.kinds()
 	s.now = time.Date(2026, 12, 1, 7, 37, 17, 0, time.UTC)
-	s.Answered(Answered{Session: "s1", Agent: "desk", Model: model, Actual: "a", Status: 200, Info: allowed, Said: true})
+	s.Answered(Answered{Session: "s1", Agent: "desk", Model: model, Actual: "a", Status: 200, Info: allowed, Said: true, Sent: s.Sent()})
 	if len(s.told) != 1 || s.told[0].Kind != "woke" || s.told[0].From != "a" || s.told[0].Limit != "own/"+model || s.told[0].Until != 1796407200 {
 		t.Fatalf("at the answer that shows the limit allowed: %+v", s.told)
 	}
@@ -371,6 +371,11 @@ func TestR10WhatIsKeptOfRequestsIsBounded(t *testing.T) {
 	if kept > 16<<20 || kept < 9<<20 {
 		t.Errorf("%d requests of 3 MiB under way together: %d MiB kept, the most being 16 MiB", n, kept>>20)
 	}
+	// The room is given back as each request's handler ends, which is a
+	// moment after its caller has the answer.
+	for i := 0; i < 200 && p.kept.Load() != 0; i++ {
+		time.Sleep(10 * time.Millisecond)
+	}
 	if left := p.kept.Load(); left != 0 {
 		t.Errorf("%d bytes still counted as kept when all are answered", left)
 	}
@@ -396,8 +401,8 @@ func TestR10ARefusalIsTheAnswersOwnWord(t *testing.T) {
 // TestR10AHoldToldWhileNoMeterListened: told to hold an account while no
 // meter listens (as one ends, or while it is down), the meter that starts
 // follows the word once it has taken up the table, if the word is newer
-// than the table and than any hold a meter recorded; a word the table
-// already knew is not followed again.
+// than the last one the table says was followed and than any hold a meter
+// recorded; a word the table already knew is not followed again.
 func TestR10AHoldToldWhileNoMeterListened(t *testing.T) {
 	accounts := twoHeld(t, "b")
 	var told []Would
@@ -410,7 +415,7 @@ func TestR10AHoldToldWhileNoMeterListened(t *testing.T) {
 	if len(told) != 0 {
 		t.Fatalf("a hold was followed before the table was taken up: %+v", told)
 	}
-	bindings.Restore(&BindingTable{At: keptAt, Live: true, Bindings: []Bound{{Session: "s", Account: "b", Model: "claude-fable-5-2", Placed: keptAt, Last: keptAt}}}, nil)
+	bindings.Restore(&BindingTable{At: keptAt, Held: keptAt.Add(-time.Hour), Live: true, Bindings: []Bound{{Session: "s", Account: "b", Model: "claude-fable-5-2", Placed: keptAt, Last: keptAt}}}, nil)
 	if b, _ := bindings.Bound("s"); b.Account != "a" || len(told) != 1 || told[0].Kind != "held" {
 		t.Errorf("the proxy was told to hold a after the table was kept; the session is bound to %s (%+v)", b.Account, told)
 	}
@@ -419,16 +424,16 @@ func TestR10AHoldToldWhileNoMeterListened(t *testing.T) {
 		t.Errorf("the same word was followed twice: %+v", told)
 	}
 
-	// A hold the meter before recorded, or one older than the table, is
-	// not followed again: sessions placed since stay where they are.
+	// A hold the meter before followed, as its table says, is not
+	// followed again: sessions placed since stay where they are.
 	accounts = twoHeld(t, "b")
 	told = nil
 	bindings = &Bindings{Names: accounts.Names, Live: true, Wait: true, Told: func(w Would) { told = append(told, w) }}
 	accounts.Told = bindings.Gather
 	accounts.Seed(Logged{Held: "a", HeldAt: keptAt.Add(-time.Minute)})
-	bindings.Restore(&BindingTable{At: keptAt, Live: true, Bindings: []Bound{{Session: "s", Account: "b", Last: keptAt}}}, nil)
+	bindings.Restore(&BindingTable{At: keptAt, Held: keptAt.Add(-time.Minute), Live: true, Bindings: []Bound{{Session: "s", Account: "b", Last: keptAt}}}, nil)
 	if b, _ := bindings.Bound("s"); b.Account != "b" || len(told) != 0 {
-		t.Errorf("a hold older than the table moved the session to %s (%+v)", b.Account, told)
+		t.Errorf("a hold the table had followed moved the session to %s (%+v)", b.Account, told)
 	}
 }
 
