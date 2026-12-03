@@ -75,11 +75,18 @@ func TestR10EveryAccountIsReadByName(t *testing.T) {
 		up, _ := url.Parse(srv.URL)
 		observer := &Observer{Every: time.Hour}
 		p := &Proxy{Upstream: up, Transport: srv.Client().Transport, Accounts: accounts, Bindings: bindings, CallerHeader: "X-Egress-Caller",
-			Ledger: &Ledger{Idle: time.Minute, Longest: time.Hour}, Observer: observer, ReadingAgent: "usage",
-			Identify: func(_ context.Context, ip string) (message.Caller, bool) {
-				agent := map[string]string{"10.0.0.1": "desk", "10.0.0.7": "usage"}[ip]
-				return message.Caller{Agent: agent, Pod: agent + "-0", PodUID: agent}, agent != ""
-			}}
+			Ledger: &Ledger{Idle: time.Minute, Longest: time.Hour}, Observer: observer, ReadingAgent: "usage"}
+		// The table of pods as the meter has it, and as the cluster says
+		// now: 10.0.0.8 was a reading pod's address, and is another pod's
+		// since; of 10.0.0.9 the cluster cannot be asked.
+		p.Identify = func(_ context.Context, ip string) (message.Caller, bool) {
+			agent := map[string]string{"10.0.0.1": "desk", "10.0.0.7": "usage", "10.0.0.8": "usage", "10.0.0.9": "usage"}[ip]
+			return message.Caller{Agent: agent, Pod: agent + "-0", PodUID: agent + ip}, agent != ""
+		}
+		p.Sure = func(_ context.Context, ip string) (message.Caller, bool) {
+			agent := map[string]string{"10.0.0.1": "desk", "10.0.0.7": "usage", "10.0.0.8": "desk"}[ip]
+			return message.Caller{Agent: agent, Pod: agent + "-0", PodUID: agent + ip}, agent != ""
+		}
 		front := httptest.NewServer(p)
 		ask := func(from, session, account string) (int, string) {
 			req, _ := http.NewRequest(http.MethodPost, front.URL+"/v1/messages?beta=true", strings.NewReader(`{"model":"claude-haiku-5-5","max_tokens":32000,"messages":[{"role":"user","content":"Reply with the single word ok."}]}`))
@@ -144,6 +151,16 @@ func TestR10EveryAccountIsReadByName(t *testing.T) {
 		if !strings.Contains(kinds(), "placed s1 >a") {
 			t.Errorf("live=%v: another agent's request was not placed as any is", live)
 		}
+		// A pod the table still takes for the reading agent's, which the
+		// cluster says is another's now, or cannot say: its word on the
+		// account is not followed, and the request goes as any other.
+		for _, from := range []string{"10.0.0.8", "10.0.0.9"} {
+			ask(from, "stale-"+from, "b")
+			if want := map[bool]string{false: "b", true: "a"}[live]; last().cred != want || last().named != "" {
+				t.Errorf("live=%v: a pod not surely the reading agent's (%s) named account b: went out %+v", live, from, last())
+			}
+		}
+		kinds()
 		// An account the meter has not: refused, and nothing goes out.
 		mu.Lock()
 		n := len(wentOut)

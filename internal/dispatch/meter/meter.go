@@ -90,6 +90,12 @@ type Proxy struct {
 	// standing is taken as any answer's. The header is taken off every
 	// request, whoever sent it, and honoured for no other agent.
 	ReadingAgent string
+	// Sure is Identify for a decision that must not rest on an old table
+	// of the pods: a request that names its account is followed only when
+	// Sure says the caller is the reading agent's pod (a pod given the
+	// address of a reading pod that has just ended is not it). Nil: no
+	// request's word on the account is followed.
+	Sure func(ctx context.Context, ip string) (message.Caller, bool)
 	// AccountHeader is that header (X-Egress-Account when empty).
 	AccountHeader string
 	// MostKept is the longest request kept whole to be sent again (4 MiB
@@ -195,9 +201,25 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	named := strings.TrimSpace(r.Header.Get(p.accountHeader()))
 	r.Header.Del(p.accountHeader())
 	reading := false
-	if named != "" && (p.Accounts == nil || p.ReadingAgent == "" || who.Agent != p.ReadingAgent) {
+	switch {
+	case named == "":
+	case p.Accounts == nil:
+		// One credential: there is no account to name.
+		named = ""
+	case p.ReadingAgent == "" || who.Agent != p.ReadingAgent:
 		p.log().Warn("a request named the account to go out on, which only the agent that reads the accounts may: it goes as any other", "agent", who.Agent, "pod", who.Pod)
 		named = ""
+	default:
+		// The reading agent's, by the table of pods as it is: followed
+		// only when the cluster says so now.
+		sure, ok := message.Caller{}, false
+		if p.Sure != nil {
+			sure, ok = p.Sure(r.Context(), ip)
+		}
+		if !ok || sure.Agent != p.ReadingAgent || sure.PodUID != who.PodUID {
+			p.log().Warn("a request named the account to go out on, and its pod is not surely the reading agent's now: it goes as any other", "agent", who.Agent, "pod", who.Pod)
+			named = ""
+		}
 	}
 	if p.Accounts != nil {
 		// By the request's model: one whose own limit is spent on the

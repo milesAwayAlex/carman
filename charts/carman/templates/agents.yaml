@@ -411,6 +411,11 @@ data:
 {{ include "pod.account" (dict "name" "agent" "root" .) }}
 {{- end }}
 {{- range .Values.agents }}
+{{- /* The usage reading's job is the agent "usage" to the platform: where
+the proxy holds several accounts the meter follows that agent's word on the
+account its request goes out on (ADR 0088). No agent of the installation
+takes its name. */ -}}
+{{- if and (eq .name "usage") $.Values.usage.enabled }}{{ fail "agents: usage: the name is the usage reading's own job's (usage.enabled), which the proxy's meter knows by it; name the agent otherwise" }}{{ end }}
 {{- if and (kindIs "map" .google) .google.serviceAccount $.Values.cloud.google.audience }}
 ---
 # An agent with a cloud identity of its own has an account of its own, so

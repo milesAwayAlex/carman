@@ -207,6 +207,7 @@ func meterCmd(ctx context.Context) error {
 		// The agent that reads each account's standing may name the
 		// account its request goes out on.
 		ReadingAgent: os.Getenv("METER_READING_AGENT"),
+		Sure:         addrs.Sure,
 	}
 	credential := cred.Get
 	// seedBindings, when the bindings' shadow is on, is given what the log

@@ -279,7 +279,13 @@ account in a header (`X-Egress-Account`; the harness sends what
 that account when the caller's pod is the reading agent's, as the meter
 itself knows the pod (by its address, told by the proxy at the socket: ADR
 0087), and for no other agent: another's request that names an account
-goes as it would have. The header is taken off every request, whoever
+goes as it would have. The meter is sure of the pod before it follows the
+name, as it is for a credential kept for named agents (ADR 0085): by a
+list of the pods the cluster confirmed within seconds, so that a pod
+given the address of a reading pod that has just ended is not taken for
+it; not sure, it drops the name and the request goes as any other. The
+chart refuses an agent of the installation named `usage` while the
+reading is on. The header is taken off every request, whoever
 sent it, and never reaches the API. An account the meter has not is
 refused (400). The chart names the agent to the meter (`usage`, the job's)
 where there are several accounts and the reading is on; the meter says so
