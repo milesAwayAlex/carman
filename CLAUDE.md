@@ -67,9 +67,17 @@ Built so far:
   and a tmux session to attach to (`agent attach NAME`, ADR 0034). They
   leave the cluster only through the egress proxy, which holds their
   credentials (ADR 0031; a host may have more than one, each on the
-  header its entry names) and renews the ones that do not last (ADR 0035),
+  header its entry names; one with `for: [AGENT]` is kept for those
+  agents, put on a request only when it asks by name with the placeholder
+  `held-by-the-egress-proxy.KEY` and comes from a pod of theirs, the proxy
+  asking the meter: ADR 0085, proposed;
+  `scripts/check-kept-credential.sh CONTEXT`) and renews the ones that do not last (ADR 0035),
   and can be given plugins, MCP servers, a cloud
-  identity and commands of the installation's own. An entry's `tools:`
+  identity and commands of the installation's own; a deploy publishes the
+  installation's routines and commands (`routines/`, `tools/` of its
+  definition) and takes away what the definition no longer has (ADR
+  0086, proposed;
+  `deploy.sh CONTEXT definition publish` does only that). An entry's `tools:`
   is `all`, `memory`, or a map naming all it may do, as the dreamer is
   held (ADR 0061, proposed). `agent.deniedTools` names tools of the
   harness no agent of the installation is given, as deny rules in every

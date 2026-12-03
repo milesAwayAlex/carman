@@ -28,13 +28,24 @@ type Addresses struct {
 	// is of (its label trial), and its agent is then TrialAgent(trial,
 	// agent), which no agent of the installation's own can be called.
 	Trials bool
+	// Fresh is how lately the table must have been confirmed, by a list or
+	// by word from the watch, for Sure to answer from it (3s when zero).
+	Fresh time.Duration
 
 	mu     sync.RWMutex
 	byIP   map[string]podObject
 	listed time.Time
-	ready  chan struct{}
-	once   sync.Once
-	relist sync.Mutex
+	// shared are addresses more than one running pod is listed with.
+	shared map[string]bool
+	// confirmed is when the cluster's API last said the table is as it
+	// is: a list, or any word from the watch (a change, a bookmark).
+	confirmed time.Time
+	// changes counts the watch's changes, so that a list that was under
+	// way while one arrived does not put its older picture over it.
+	changes int64
+	ready   chan struct{}
+	once    sync.Once
+	relist  sync.Mutex
 }
 
 func (a *Addresses) init() {
@@ -122,6 +133,41 @@ func (a *Addresses) find(ip string) (message.Caller, bool) {
 	return message.Caller{Agent: agent, Pod: p.Metadata.Name, PodUID: p.Metadata.UID}, true
 }
 
+// Sure is Lookup for a decision that must not rest on an old table (a
+// credential kept for named agents): it answers only from a table the
+// cluster's API confirmed within Fresh, listing the pods again if not, and
+// says nobody when the API cannot be read or when more than one running
+// pod is listed with the address.
+func (a *Addresses) Sure(ctx context.Context, ip string) (message.Caller, bool) {
+	if _, ok := a.Lookup(ctx, ip); !ok {
+		return message.Caller{}, false
+	}
+	fresh := a.Fresh
+	if fresh == 0 {
+		fresh = 3 * time.Second
+	}
+	a.mu.RLock()
+	stale, shared := time.Since(a.confirmed) > fresh, a.shared[ip]
+	a.mu.RUnlock()
+	if stale || shared {
+		a.relist.Lock()
+		_, err := a.list(ctx)
+		a.relist.Unlock()
+		if err != nil {
+			a.log().Warn("the pods could not be listed to be sure of an address; it is nobody's", "address", ip, "error", err)
+			return message.Caller{}, false
+		}
+	}
+	a.mu.RLock()
+	shared = a.shared[ip]
+	a.mu.RUnlock()
+	if shared {
+		a.log().Warn("more than one running pod is listed with an address; it is nobody's", "address", ip)
+		return message.Caller{}, false
+	}
+	return a.find(ip)
+}
+
 // TrialAgent is what an agent of a trial is called in the meter's record:
 // trial/TRIAL/AGENT. A trial's name says whose it is (the session that
 // stood it up, unless it chose another).
@@ -137,18 +183,30 @@ type podList struct {
 // list reads every pod of the namespace and replaces the index.
 func (a *Addresses) list(ctx context.Context) (string, error) {
 	a.init()
+	a.mu.RLock()
+	before := a.changes
+	a.mu.RUnlock()
 	var l podList
 	if err := a.Client.do(ctx, http.MethodGet, a.Client.path("pods"), nil, &l); err != nil {
 		return "", err
 	}
-	idx := map[string]podObject{}
+	idx, shared := map[string]podObject{}, map[string]bool{}
 	for _, p := range l.Items {
 		for _, ip := range p.addresses() {
+			if q, ok := idx[ip]; ok && q.Metadata.UID != p.Metadata.UID {
+				shared[ip] = true
+			}
 			idx[ip] = p
 		}
 	}
 	a.mu.Lock()
-	a.byIP, a.listed = idx, time.Now()
+	// A change the watch brought while this list was read is newer than
+	// the list may be: the table stays as the watch has it, which is
+	// alive, and the list is not put over it.
+	if a.changes == before || a.byIP == nil {
+		a.byIP, a.shared = idx, shared
+	}
+	a.listed, a.confirmed = time.Now(), time.Now()
 	a.mu.Unlock()
 	select {
 	case <-a.ready:
@@ -162,6 +220,8 @@ func (a *Addresses) list(ctx context.Context) (string, error) {
 func (a *Addresses) apply(kind string, p podObject) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	a.changes++
+	a.confirmed = time.Now()
 	for ip, q := range a.byIP {
 		if q.Metadata.UID == p.Metadata.UID {
 			delete(a.byIP, ip)
@@ -170,7 +230,15 @@ func (a *Addresses) apply(kind string, p podObject) {
 	if kind == "DELETED" {
 		return
 	}
+	if a.shared == nil {
+		a.shared = map[string]bool{}
+	}
 	for _, ip := range p.addresses() {
+		// Another pod still listed with it: nobody's for Sure, until a
+		// list shows one pod with it.
+		if q, ok := a.byIP[ip]; ok && q.Metadata.UID != p.Metadata.UID {
+			a.shared[ip] = true
+		}
 		a.byIP[ip] = p
 	}
 }
@@ -236,6 +304,11 @@ func (a *Addresses) watch(ctx context.Context, rv string) error {
 			if json.Unmarshal(ev.Object, &p) == nil {
 				a.apply(ev.Type, p)
 			}
+		case "BOOKMARK":
+			// Nothing changed: the watch is alive and the table is as it is.
+			a.mu.Lock()
+			a.confirmed = time.Now()
+			a.mu.Unlock()
 		case "ERROR":
 			// Most often: the place in the log the watch started from is
 			// gone. A new list starts again from now.

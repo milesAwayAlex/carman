@@ -758,6 +758,12 @@ which are the weakest parts. Three things are meant to keep that manageable:
   finish and sends what it holds, a long session's use is written every
   five minutes, and the trials' day is read back from the log (ADR
   0072, proposed).
+  A credential may be kept for named agents (ADR
+  0085, proposed): the proxy never
+  holds it; for a request that asks for it by name the proxy asks the
+  meter, over a socket only the two share, whether the pod it came from
+  is one of those agents', and puts on the request what the meter
+  answers; every other request that asks is refused.
 - The queue (ADR 0079, proposed): where the
   installation turns it on, the dispatcher takes the next item of the
   owner's list that waits and sends it, as the owner, to one agent, as
@@ -783,6 +789,14 @@ which are the weakest parts. Three things are meant to keep that manageable:
   definition apply MESSAGE-ID` on the owner's machine applies them as the
   same commits, refusing what a change to the definition may not touch,
   and deploys nothing.
+- A deploy publishes the definition's routines and commands (ADR
+  0086, proposed):
+  after it the cluster's two config maps hold the files of the
+  definition's `routines/` and `tools/` as they are on the deploying
+  machine, what the definition no longer has taken away, and a routine
+  the values name that neither the definition nor the image has stops
+  the deploy before anything is changed. No pod restarts: a running pod
+  has a change a minute or two later.
 - Nothing the chart puts on a cluster carries the project's name, and
   `scripts/chart-export.sh` writes the chart out under another (ADR 0032).
 - One token per role, generated at the first deploy and kept in a Secret.

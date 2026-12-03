@@ -417,6 +417,17 @@ application behind a front that asks for its own in `Proxy-Authorization`,
 has an entry for each under different keys; the proxy answers the host
 once and adds both, replacing whatever the agent sent in either header.
 
+A credential with `for: [AGENT, ...]` is kept for those agents (ADR
+0085): the owner's own token for a
+service, beside the bot's that every agent has for the same host. It goes
+into the same secret by the same pipe, under its own key, and is put on a
+request only when the request asks for it by name, sending `Authorization:
+Bearer held-by-the-egress-proxy.KEY`, from a pod of one of those agents;
+any other request that asks is refused with 403. The refusal says little;
+the meter's log says who was given it, who was refused and why:
+
+    kubectl --context CONTEXT -n NAMESPACE logs deploy/egress -c meter | grep 'kept credential'
+
 A deploy refuses to go on while a named credential is missing. Tried from an
 agent pod with no credential in its environment: the code host's API
 answered as the token's owner, and the issue tracker's MCP endpoint accepted
@@ -1042,10 +1053,39 @@ the cloud identity its agents take are the installation's own business:
 they go in `.local/values.yaml`, which is git-ignored and which the deploy
 script adds to the values when it is there.
 
-    scripts/deploy.sh CONTEXT routine .local/routines/NAME.md   # put a routine in the cluster
-    scripts/deploy.sh CONTEXT tool .local/tools/NAME            # put a command of your own on agents' PATH
     scripts/deploy.sh CONTEXT agent run NAME                    # run it once and show its report
     scripts/deploy.sh CONTEXT agent log NAME
+
+An installation's own routines are `.local/routines/NAME.md` and its own
+commands for agents the files of `.local/tools/` (ADR
+0086). **A deploy
+publishes them**: after it, the cluster's routines and commands are the
+ones in those two directories as they are on your machine, committed or
+not (as the values are; where the definition is a git repository, what it
+ignores is not published). It prints a line for each file it put there or
+took away and nothing when none differs:
+
+    the cluster holds routine review (changed, not committed)
+    agents have the command lookup (new)
+    agents no longer have the command old-one: the definition has none
+
+A routine or command in the cluster that the directory no longer has is
+taken away; a routine of the image's own name is then the image's again.
+So a file in `tools/` is on every agent's PATH: keep what is for your own
+machine elsewhere. A deploy stops before it builds or changes anything
+when an agent's entry names a routine that neither `.local/routines` nor
+the agent image has. Where the installation has no `routines` or `tools`
+directory, the cluster's are left as they are, and it says so.
+
+No pod is restarted for this. A job that starts after the deploy has the
+new files; a pod that is running has them when the cluster next brings its
+mounted files up to date, a minute or two later (86 seconds when
+measured), so a standing agent's session may run the old command once
+more in that time.
+
+    scripts/deploy.sh CONTEXT definition publish                # only that, without deploying
+    scripts/deploy.sh CONTEXT routine .local/routines/NAME.md   # one routine by itself
+    scripts/deploy.sh CONTEXT tool .local/tools/NAME            # one command by itself
 
 ### An interactive agent
 
@@ -1100,8 +1140,8 @@ and a deploy that finds it gone makes it again.
 
 ### Telling the owner, and picking a job up
 
-Put a command named `notify-owner` among your tools (`scripts/deploy.sh
-CONTEXT tool FILE`) that sends you a message however you like to be reached,
+Put a command named `notify-owner` among your tools (`.local/tools/`,
+which a deploy publishes) that sends you a message however you like to be reached,
 with the recipient fixed inside it (ADR 0036). It is called as
 
     notify-owner --urgency now|today|whenever --importance high|normal|low [--link URL] TITLE TEXT

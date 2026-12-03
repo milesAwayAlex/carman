@@ -6,16 +6,17 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"sync"
+	"time"
 )
 
-// ListenAt is where the meter hears the proxy beside it (ADR
+// ListenAt is where the meter hears the proxy beside it for the model (ADR
 // new-the-proxy-takes-nobody-to-itself). The meter believes what it is
 // told there of the caller (the header the proxy sets), so only the proxy
 // may be able to tell it:
 //
-//   - a path is a socket, in a directory the proxy's container shares; one
-//     a meter before this left behind is replaced, and only the user both
-//     run as may connect;
+//   - a path is a socket (ListenSocket), in a directory the proxy's
+//     container shares;
 //   - an address is taken only on the loopback, for a meter run by hand
 //     beside something that stands for the proxy. Whatever can reach it
 //     there is believed too, which the caller is told (loopback is true).
@@ -24,18 +25,8 @@ import (
 // pod it is.
 func ListenAt(where string) (ln net.Listener, loopback bool, err error) {
 	if filepath.IsAbs(where) {
-		if err := os.Remove(where); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return nil, false, err
-		}
-		ln, err := net.Listen("unix", where)
-		if err != nil {
-			return nil, false, err
-		}
-		if err := os.Chmod(where, 0o600); err != nil {
-			ln.Close()
-			return nil, false, err
-		}
-		return ln, false, nil
+		ln, err := ListenSocket(where)
+		return ln, false, err
 	}
 	host, _, err := net.SplitHostPort(where)
 	if err != nil {
@@ -46,4 +37,137 @@ func ListenAt(where string) (ln net.Listener, loopback bool, err error) {
 	}
 	ln, err = net.Listen("tcp", where)
 	return ln, true, err
+}
+
+// ListenSocket listens at a socket the proxy beside the meter asks at: the
+// model's, and the one for credentials kept for named agents (ADR 0085).
+// One convention for both: a path, never an address (an address would let
+// whoever reached it ask); a socket a meter before this left behind is
+// replaced; only the user the meter and the proxy both run as may connect;
+// and it is made again if its file is taken away while it listens.
+func ListenSocket(path string) (net.Listener, error) {
+	if !filepath.IsAbs(path) {
+		return nil, fmt.Errorf("the meter is asked at a socket, which is a path, not an address: %q", path)
+	}
+	l := &socketListener{path: path, done: make(chan struct{})}
+	if err := l.bind(); err != nil {
+		return nil, err
+	}
+	go l.watch()
+	return l, nil
+}
+
+// socketLook is how often the socket's file is looked at.
+var socketLook = 2 * time.Second
+
+type socketListener struct {
+	path string
+	done chan struct{}
+
+	mu     sync.Mutex
+	ln     *net.UnixListener
+	info   os.FileInfo
+	gone   bool // its file went and it is not made again yet
+	closed bool
+}
+
+// bind makes the socket; the caller holds mu, or nobody else has l yet.
+func (l *socketListener) bind() error {
+	if err := os.Remove(l.path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: l.path, Net: "unix"})
+	if err != nil {
+		return err
+	}
+	// The proxy's container runs as the same user and nobody else is given
+	// the directory; a socket that cannot be kept to that user is not
+	// listened at.
+	if err := os.Chmod(l.path, 0o600); err != nil {
+		ln.Close()
+		return err
+	}
+	info, err := os.Stat(l.path)
+	if err != nil {
+		ln.Close()
+		return err
+	}
+	l.ln, l.info, l.gone = ln, info, false
+	return nil
+}
+
+func (l *socketListener) watch() {
+	t := time.NewTicker(socketLook)
+	defer t.Stop()
+	for {
+		select {
+		case <-l.done:
+			return
+		case <-t.C:
+		}
+		l.mu.Lock()
+		if l.closed {
+			l.mu.Unlock()
+			return
+		}
+		if info, err := os.Stat(l.path); l.gone || err != nil || !os.SameFile(info, l.info) {
+			// Not ours any more: the old one is closed without taking
+			// the path's file with it, and a new one is made there.
+			l.gone = true
+			l.ln.SetUnlinkOnClose(false)
+			l.ln.Close()
+			_ = l.bind()
+		}
+		l.mu.Unlock()
+	}
+}
+
+func (l *socketListener) Accept() (net.Conn, error) {
+	for {
+		l.mu.Lock()
+		ln, closed := l.ln, l.closed
+		l.mu.Unlock()
+		if closed {
+			return nil, net.ErrClosed
+		}
+		c, err := ln.Accept()
+		if err == nil {
+			return c, nil
+		}
+		l.mu.Lock()
+		closed, again, gone := l.closed, ln != l.ln, l.gone
+		l.mu.Unlock()
+		switch {
+		case closed:
+			return nil, net.ErrClosed
+		case again:
+			// Made again meanwhile: go on with the new one.
+		case gone:
+			// Not made again yet: the next look tries.
+			select {
+			case <-l.done:
+				return nil, net.ErrClosed
+			case <-time.After(socketLook / 4):
+			}
+		default:
+			return nil, err
+		}
+	}
+}
+
+func (l *socketListener) Close() error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.closed {
+		return nil
+	}
+	l.closed = true
+	close(l.done)
+	return l.ln.Close()
+}
+
+func (l *socketListener) Addr() net.Addr {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.ln.Addr()
 }

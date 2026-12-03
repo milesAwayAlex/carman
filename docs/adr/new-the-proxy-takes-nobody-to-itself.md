@@ -35,6 +35,16 @@ Run by hand it still takes an address on the loopback, and says in its log
 that whatever reaches it there is believed; any other address it refuses to
 listen on.
 
+**One directory and one convention for the meter's sockets.** The socket
+for credentials kept for named agents (ADR 0085) is beside the model's
+(`/run/meter/kept.sock`), in the same directory, which a pod has whenever
+it has a meter, mounted in those two containers and no other. Both are
+made the same way (`ListenSocket`): a path and never an address, a socket
+left behind replaced, mode 0600 or not listened at, and made again if its
+file is taken away. What each answers stays its own: the model's believes
+the proxy's header, and the kept one answers only when it is sure whose
+pod asks (ADR 0085).
+
 **The proxy refuses by where a tunnel or a request would go.** After the
 name is resolved and before anything is sent, it refuses (403) an address
 of its own (the loopback of each family, the unspecified address, an IPv4
@@ -43,7 +53,13 @@ names. This is in the proxy itself, beside the network policy that the
 same list makes: it does not depend on the cluster keeping policies, and
 it covers the pod's own addresses, which no policy does. A tunnel that
 ends at a listener of the proxy's own (a host it holds a credential for,
-the model's) is not judged: it has no such address.
+the model's) is not judged: it has no such address. That is safe for a
+host with a kept credential: its listener is reached only by a tunnel
+asked for by that host's own name, from the caller's own connection, whose
+address the proxy carries to the meter itself; and the one way there used
+to be to arrive from another address, through a tunnel to the proxy's own
+port, is refused here (and was already answered as the proxy's pod, which
+is no agent's).
 
 Not chosen:
 

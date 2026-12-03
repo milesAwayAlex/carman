@@ -17,6 +17,7 @@
 #                                       a change an agent proposed in a message (ADR 0056); deploys nothing
 #                                       (--file FILE in place of the id: the message's text, saved)
 #   scripts/deploy.sh CONTEXT definition put   put the definition's bundle in the cluster, without deploying
+#   scripts/deploy.sh CONTEXT definition publish   make the cluster's routines and commands the definition's, without deploying
 #   scripts/deploy.sh CONTEXT secrets   make the secrets a deploy makes, and move an old dispatcher
 #                                       token secret, without deploying (for scripts/trial.sh)
 #   scripts/deploy.sh CONTEXT token ROLE | ...
@@ -31,8 +32,10 @@
 #   scripts/deploy.sh CONTEXT agent-image       build the agent image and print its name
 #   scripts/deploy.sh CONTEXT warm run|log      make the warm image now, if it needs making;
 #                                       or each kept run's line (ADR 0041)
-#   scripts/deploy.sh CONTEXT routine FILE      put a routine of this installation's own in the cluster
-#   scripts/deploy.sh CONTEXT tool FILE         put a command of this installation's own on agents' PATH
+#   scripts/deploy.sh CONTEXT routine FILE      put one routine of this installation's own in the cluster
+#   scripts/deploy.sh CONTEXT tool FILE         put one command of this installation's own on agents' PATH
+#                                       (a deploy publishes all of the definition's by itself, and takes away
+#                                       what the definition no longer has; definition publish does only that)
 #   scripts/deploy.sh CONTEXT model-account      which account for the model the egress proxy holds, where the
 #                                       installation has more than one (its definition lists them)
 #   scripts/deploy.sh CONTEXT model-account --all   put every listed account's credential at the proxy, each under
@@ -110,12 +113,14 @@ pre="${CARMAN_OBJECT_PREFIX:-}"
 kube=(kubectl --context "$context" --namespace "$namespace")
 # CARMAN_KUBE_SERVER overrides the API address, for reaching it through a tunnel.
 [ -z "${CARMAN_KUBE_SERVER:-}" ] || kube+=(--server "$CARMAN_KUBE_SERVER")
-values="deploy/values/${CARMAN_VALUES:-local}.yaml"
+# CARMAN_VALUES names the values: one of deploy/values (local unless said), or a file by its path.
+case "${CARMAN_VALUES:-}" in */*) values="$CARMAN_VALUES" ;; *) values="deploy/values/${CARMAN_VALUES:-local}.yaml" ;; esac
 [ -f "$values" ] || die "no values file at $values"
 # What belongs to one installation and not to the repository: its agents,
 # the cloud identity they take. Git-ignored, and optional.
 chart_values=(-f "$values")
-[ ! -f .local/values.yaml ] || chart_values+=(-f .local/values.yaml)
+# (Values named by their path are all there is: this machine's own are not laid over them.)
+case "${CARMAN_VALUES:-}" in */*) ;; *) [ ! -f .local/values.yaml ] || chart_values+=(-f .local/values.yaml) ;; esac
 url="${CMEM_URL:-http://127.0.0.1:8377}"
 
 answers() { curl -fsS -m 3 -o /dev/null "$url/healthz" 2>/dev/null; }
@@ -231,6 +236,111 @@ put_definition() {
     rm -f "$bundle"
     echo "deploy: no copy of the installation's definition was put in the cluster (a bundle over 900 kB does not fit a config map, or the cluster refused it); the backup goes on without it" >&2
     return 1
+}
+
+# The definition's routines and commands: the files of the installation's
+# routines/ (NAME.md) and tools/ directories as they are on this machine
+# now, which is what a deploy deploys of the values too. Where the
+# definition is a git repository, that is what it tracks and what is new
+# and not ignored by its own rules; a link is not a file of it.
+definition_files() {  # routines|tools: a name on each line
+    local dir="$1" path
+    [ -d "$installation/$dir" ] || return 0
+    if [ -e "$installation/.git" ] && git -C "$installation" rev-parse --git-dir >/dev/null 2>&1; then
+        git -C "$installation" ls-files --cached --others --exclude-standard -- "$dir"
+    else
+        (cd "$installation" && ls -d "$dir"/* 2>/dev/null) || true
+    fi | while IFS= read -r path; do
+        case "${path#"$dir"/}" in */* | .*) continue ;; esac
+        [ -f "$installation/$path" ] && [ ! -L "$installation/$path" ] || continue
+        [ "$dir" != routines ] || case "$path" in *.md) ;; *) continue ;; esac
+        echo "${path#"$dir"/}"
+    done | sort
+}
+# The names the cluster's config map holds.
+cluster_files() {  # routines|tools
+    "${kube[@]}" get configmap "${pre}$1" -o 'go-template={{range $k, $v := .data}}{{$k}}{{"\n"}}{{end}}' 2>/dev/null || true
+}
+# Holds what the values name against what there will be, and what the
+# definition has against what a config map takes, before anything is
+# changed. A routine an agent's entry names has to be the definition's or
+# the image's own (routines/ of this checkout): a job that finds neither
+# ends in seconds with "no routine named".
+check_definition_files() {
+    local named name missing="" dir bad=""
+    named="$(helm template carman charts/carman --namespace "$namespace" "${chart_values[@]}" --set memory.image=registry.invalid/m:0 --set agent.image=registry.invalid/a:0 --set dispatcher.image=registry.invalid/d:0 --show-only templates/named.yaml | sed -n 's/^# routines named: //p')" ||
+        die "the chart does not render to say which routines the values name; see above"
+    # Where the installation has no routines directory nothing is published
+    # or removed, and what the cluster holds stays.
+    local there
+    if [ -d "$installation/routines" ]; then there="$(definition_files routines)"; else there="$(cluster_files routines)"; fi
+    for name in $named; do
+        grep -qxF -- "$name.md" <<<"$there" || [ -f "routines/$name.md" ] || missing="$missing $name"
+    done
+    [ -z "$missing" ] || die "the values name these routines, which neither the installation's definition ($installation/routines) nor the agent image (routines/) has:$missing. Nothing was changed. Write $installation/routines/NAME.md for each, or take it out of the agent's entry"
+    for dir in routines tools; do
+        while IFS= read -r name; do
+            [ -z "$name" ] || [[ "$name" =~ ^[A-Za-z0-9._-]+$ ]] || bad="$bad $dir/$name"
+        done <<<"$(definition_files "$dir")"
+    done
+    [ -z "$bad" ] || die "a file the cluster holds by its name is letters, digits, dots, dashes and underscores; the definition has:$bad. Nothing was changed"
+}
+# Makes the cluster's copies the definition's (ADR
+# 0086): each
+# routine and command the definition has that the cluster lacks or has
+# otherwise is put there, and one the cluster has that the definition no
+# longer has is taken away. A line for each file changed; nothing where
+# nothing was. No pod restarts: the config maps are mounted, and a pod
+# that runs has a change within about a minute.
+publish_definition_files() {
+    local dir map what name files held args new changed gone note
+    for dir in routines tools; do
+        map="${pre}$dir"
+        held="$(cluster_files "$dir")"
+        if [ ! -d "$installation/$dir" ]; then
+            [ -z "$held" ] || echo "deploy: the installation at $installation has no $dir directory; what the cluster holds of them is left as it is ($(echo $held))" >&2
+            continue
+        fi
+        files="$(definition_files "$dir")"
+        args=() new="" changed="" gone=""
+        while IFS= read -r name; do
+            [ -n "$name" ] || continue
+            if ! grep -qxF -- "$name" <<<"$held"; then
+                new="$new $name"
+            elif [ "$("${kube[@]}" get configmap "$map" -o "jsonpath={.data.${name//./\\.}}" | shasum -a 256)" != "$(shasum -a 256 < "$installation/$dir/$name")" ]; then
+                changed="$changed $name"
+            else
+                continue
+            fi
+            args+=("--from-file=$name=$installation/$dir/$name")
+        done <<<"$files"
+        while IFS= read -r name; do
+            [ -z "$name" ] || grep -qxF -- "$name" <<<"$files" || gone="$gone $name"
+        done <<<"$held"
+        [ ${#args[@]} -gt 0 ] || [ -n "$gone" ] || continue
+        "${kube[@]}" get configmap "$map" >/dev/null 2>&1 || "${kube[@]}" create configmap "$map" >/dev/null
+        if [ ${#args[@]} -gt 0 ]; then
+            "${kube[@]}" create configmap "$map" "${args[@]}" --dry-run=client -o 'jsonpath={.data}' | only_data |
+                "${kube[@]}" patch configmap "$map" --type merge --patch-file /dev/stdin >/dev/null ||
+                die "the definition's $dir did not reach the cluster:$new$changed"
+        fi
+        for name in $gone; do
+            "${kube[@]}" patch configmap "$map" --type merge -p "{\"data\":{\"$name\":null}}" >/dev/null || die "$dir/$name could not be taken out of the cluster"
+        done
+        for name in $new $changed; do
+            what=changed; case " $new " in *" $name "*) what=new ;; esac
+            note=""
+            [ ! -e "$installation/.git" ] || [ -z "$(git -C "$installation" status --porcelain -- "$dir/$name" 2>/dev/null)" ] || note=", not committed"
+            if [ "$dir" = routines ]; then echo "the cluster holds routine ${name%.md} ($what$note)"; else echo "agents have the command $name ($what$note)"; fi
+        done
+        for name in $gone; do
+            if [ "$dir" = routines ]; then
+                echo "the cluster no longer holds routine ${name%.md}: the definition has none$([ ! -f "routines/$name" ] || echo "; the agent image's own is run again")"
+            else
+                echo "agents no longer have the command $name: the definition has none"
+            fi
+        done
+    done
 }
 
 # Applies a change to the definition that an agent proposed in a message
@@ -727,6 +837,8 @@ EOF
 case "$action" in
 deploy)
     [ -z "$pre" ] || die "the chart is applied with its own names; a trial with a prefix applies it with scripts/trial.sh"
+    # Before anything is built or changed: every routine the values name is there to be had.
+    check_definition_files
     if [ -z "${CARMAN_IMAGE:-}" ]; then
         root="$build_root/service"
         mkdir -p "$root"
@@ -792,6 +904,9 @@ EOF
     # unless set. What is not committed is deployed all the same, and is
     # not in the copy.
     ! put_definition || chart_values+=(--set backup.installation=true)
+    # Its routines and commands, as they are here: before the chart, so
+    # that no job of this deploy starts without what it is to run.
+    publish_definition_files
     rendered="$(helm template carman charts/carman --namespace "$namespace" "${chart_values[@]}" \
         --set "memory.image=$CARMAN_IMAGE" --set "agent.image=$CARMAN_AGENT_IMAGE" --set "dispatcher.image=$DISPATCHER_IMAGE" --set "egress.renewalImage=$renewal_image" --set "dreamer.suspend=${dreaming:-true}" \
         --set "dispatcher.notices.context=$context")" ||
@@ -935,11 +1050,16 @@ definition)
         # The bundle a deploy puts in the cluster, without deploying.
         put_definition || die "no copy of the definition was put in the cluster"
         ;;
+    publish)
+        # The definition's routines and commands, as a deploy publishes them, without deploying.
+        check_definition_files
+        publish_definition_files
+        ;;
     apply)
         [ -n "${4:-}" ] || die "say which message holds the proposal: scripts/deploy.sh $context definition apply MESSAGE-ID"
         apply_definition "$4" "${5:-}"
         ;;
-    *) die "say: definition apply MESSAGE-ID, definition apply --file FILE, or definition put" ;;
+    *) die "say: definition apply MESSAGE-ID, definition apply --file FILE, definition put, or definition publish" ;;
     esac
     ;;
 secrets)
@@ -1123,9 +1243,9 @@ agent-image)
 routine)
     file="${3:-}"
     [ -f "$file" ] || die "name the routine's file, for example .local/routines/review.md"
-    "${kube[@]}" get configmap routines >/dev/null 2>&1 || "${kube[@]}" create configmap routines >/dev/null
-    "${kube[@]}" create configmap routines "--from-file=$(basename "$file")=$file" --dry-run=client -o 'jsonpath={.data}' | only_data |
-        "${kube[@]}" patch configmap routines --type merge --patch-file /dev/stdin >/dev/null
+    "${kube[@]}" get configmap ${pre}routines >/dev/null 2>&1 || "${kube[@]}" create configmap ${pre}routines >/dev/null
+    "${kube[@]}" create configmap ${pre}routines "--from-file=$(basename "$file")=$file" --dry-run=client -o 'jsonpath={.data}' | only_data |
+        "${kube[@]}" patch configmap ${pre}routines --type merge --patch-file /dev/stdin >/dev/null
     echo "the cluster holds routine $(basename "$file" .md)"
     ;;
 signin)
@@ -1144,9 +1264,9 @@ signin)
 tool)
     file="${3:-}"
     [ -f "$file" ] || die "name the command's file, for example .local/tools/NAME"
-    "${kube[@]}" get configmap tools >/dev/null 2>&1 || "${kube[@]}" create configmap tools >/dev/null
-    "${kube[@]}" create configmap tools "--from-file=$(basename "$file")=$file" --dry-run=client -o 'jsonpath={.data}' | only_data |
-        "${kube[@]}" patch configmap tools --type merge --patch-file /dev/stdin >/dev/null
+    "${kube[@]}" get configmap ${pre}tools >/dev/null 2>&1 || "${kube[@]}" create configmap ${pre}tools >/dev/null
+    "${kube[@]}" create configmap ${pre}tools "--from-file=$(basename "$file")=$file" --dry-run=client -o 'jsonpath={.data}' | only_data |
+        "${kube[@]}" patch configmap ${pre}tools --type merge --patch-file /dev/stdin >/dev/null
     echo "agents have the command $(basename "$file")"
     ;;
 agent)

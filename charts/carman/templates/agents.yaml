@@ -372,7 +372,17 @@ data:
       {{- $first := true }}
       {{- range $server, $url := .mcp }}
       {{- if not $first }},{{ end }}{{ $first = false }}
-      {{ $server | quote }}: {{ if kindIs "string" $url }}{"type": "http", "url": {{ $url | quote }}, "headers": {"Authorization": "Bearer held-by-the-egress-proxy"}}{{ else }}{{ toJson $url }}{{ end }}
+      {{- /* Where the server's host has a credential kept for this agent
+      (ADR 0085), the placeholder asks
+      for it by its key. */}}
+      {{- $ask := "" }}
+      {{- if kindIs "string" $url }}
+      {{- $host := (urlParse $url).host }}
+      {{- range $.root.Values.egress.credentials }}
+      {{- if and (eq .host $host) (hasKey . "for") (has $.agent .for) (eq (.header | default "Authorization" | lower) "authorization") }}{{- $ask = printf ".%s" .key }}{{- end }}
+      {{- end }}
+      {{- end }}
+      {{ $server | quote }}: {{ if kindIs "string" $url }}{"type": "http", "url": {{ $url | quote }}, "headers": {"Authorization": "Bearer held-by-the-egress-proxy{{ $ask }}"}}{{ else }}{{ toJson $url }}{{ end }}
       {{- end }}
     }}
 {{- end -}}
@@ -445,7 +455,7 @@ spec:
 {{- range .Values.agents }}
 {{- if .mcp }}
 ---
-{{ include "agent.mcpConfigMap" (dict "name" (printf "agent-%s-mcp" .name) "mcp" .mcp "root" $) }}
+{{ include "agent.mcpConfigMap" (dict "name" (printf "agent-%s-mcp" .name) "mcp" .mcp "agent" .name "root" $) }}
 {{- end }}
 {{- if .interactive }}
 ---

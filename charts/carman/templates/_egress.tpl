@@ -24,20 +24,41 @@ whatever egress.closedTo names. */}}
 {{/* What the egress proxy runs on: see egress.yaml and ADR 0031. */}}
 {{- define "egress.envoy" -}}
 {{- $creds := .Values.egress.credentials }}
-{{- /* A host may have more than one credential, each on a header of its
-own (Authorization unless the entry names one): the host is answered once,
-under the key of its first entry, and every entry of it is added there. */}}
-{{- $hosts := list }}{{- $firsts := list }}{{- $set := list }}
-{{- range $creds }}
-{{- $on := printf "%s %s" .host (lower (.header | default "Authorization")) }}
-{{- if has $on $set }}{{ fail (printf "egress.credentials: %s has two credentials for the header %s; a second credential of a host names another header (header: NAME)" .host (.header | default "Authorization")) }}{{ end }}
-{{- $set = append $set $on }}
-{{- if not (regexMatch "^[A-Za-z][A-Za-z0-9-]*$" (.header | default "Authorization")) }}{{ fail (printf "egress.credentials: %s: header %q is not a header's name" .key .header) }}{{ end }}
-{{- if not (has .host $hosts) }}{{- $hosts = append $hosts .host }}{{- $firsts = append $firsts . }}{{- end }}
-{{- end }}
 {{- $model := include "egress.model" . }}
 {{- $modelHost := .Values.egress.model.host }}
 {{- $renewed := list }}{{- range .Values.egress.renewals }}{{- $renewed = append $renewed .key }}{{- range (.also | default list) }}{{- $renewed = append $renewed . }}{{- end }}{{- end }}
+{{- /* A host may have more than one credential, each on a header of its
+own (Authorization unless the entry names one): the host is answered once,
+under the key of its first entry, and every entry of it is added there.
+One with `for` is kept for the agents it names (ADR
+0085): the proxy never holds it, and
+asks the meter for it for a request that asks by name. */}}
+{{- $hosts := list }}{{- $firsts := list }}{{- $set := list }}{{- $keys := list }}{{- $agents := list "dreamer" }}
+{{- range .Values.agents }}{{- $agents = append $agents .name }}{{- end }}
+{{- range $creds }}
+{{- /* An entry says host, key, header and for, and nothing else: a word
+mistyped ("For", "fors") would otherwise make a credential that is meant
+to be kept one that every agent has. */}}
+{{- range $word, $_ := . }}{{- if not (has $word (list "host" "key" "header" "for")) }}{{ fail (printf "egress.credentials: an entry says %q, which is not one of host, key, header, for (for: [AGENT] keeps a credential for the agents named; the letters' case counts)" $word) }}{{ end }}{{- end }}
+{{- if or (not .host) (not .key) (not (kindIs "string" .host)) (not (kindIs "string" .key)) }}{{ fail "egress.credentials: an entry names its host and its key" }}{{ end }}
+{{- if has (lower (.header | default "Authorization")) (list "host" "x-forwarded-for" "x-egress-host" "x-egress-caller" "content-length" "transfer-encoding" "connection" "te" "upgrade") }}{{ fail (printf "egress.credentials: %s: a credential is not put in the header %s, which the proxy and the connection use" .key .header) }}{{ end }}
+{{- if has .key $keys }}{{ fail (printf "egress.credentials: two entries have the key %s" .key) }}{{ end }}
+{{- $keys = append $keys .key }}
+{{- if hasKey . "for" }}
+{{- if not $model }}{{ fail (printf "egress.credentials: %s is kept for named agents (for), which needs the meter beside the proxy: agent.modelCredential proxy or both" .key) }}{{ end }}
+{{- if eq .host $modelHost }}{{ fail (printf "egress.credentials: %s is kept for named agents at %s, the model's own host, whose requests are the meter's (ADR 0050)" .key .host) }}{{ end }}
+{{- if not (regexMatch "^[a-z0-9][a-z0-9-]{0,62}$" .key) }}{{ fail (printf "egress.credentials: %q is kept for named agents, who ask for it by its key: lowercase letters, digits and dashes" .key) }}{{ end }}
+{{- if or (not (kindIs "slice" .for)) (not .for) }}{{ fail (printf "egress.credentials: %s: for is a list of agents, and not empty (leave it out for a credential every agent has)" .key) }}{{ end }}
+{{- $key := .key }}{{- range .for }}{{- if not (has . $agents) }}{{ fail (printf "egress.credentials: %s is kept for %q, which is not an agent here (the agents are %s)" $key . (join ", " $agents)) }}{{ end }}{{- end }}
+{{- if has .key $renewed }}{{ fail (printf "egress.credentials: %s is kept for named agents and cannot be one that is renewed" .key) }}{{ end }}
+{{- else }}
+{{- $on := printf "%s %s" .host (lower (.header | default "Authorization")) }}
+{{- if has $on $set }}{{ fail (printf "egress.credentials: %s has two credentials for the header %s that every agent has; a second names another header (header: NAME) or the agents it is kept for (for: [AGENT])" .host (.header | default "Authorization")) }}{{ end }}
+{{- $set = append $set $on }}
+{{- end }}
+{{- if not (regexMatch "^[A-Za-z][A-Za-z0-9-]*$" (.header | default "Authorization")) }}{{ fail (printf "egress.credentials: %s: header %q is not a header's name" .key .header) }}{{ end }}
+{{- if not (has .host $hosts) }}{{- $hosts = append $hosts .host }}{{- $firsts = append $firsts . }}{{- end }}
+{{- end }}
 {{- if $renewed }}
 # A credential that is read again when its file changes is fetched as a
 # discovered secret, and the proxy has to have a name to ask for one.
@@ -53,7 +74,7 @@ static_resources:
   {{- if $creds }}
   secrets:
     {{- range $creds }}
-    {{- if not (has .key $renewed) }}
+    {{- if and (not (has .key $renewed)) (not (hasKey . "for")) }}
     - name: credential-{{ .key }}
       generic_secret:
         secret: {filename: /etc/envoy/credentials/{{ .key }}}
@@ -185,6 +206,9 @@ static_resources:
     # certificate from an authority of this installation; the credential is added;
     # and the request goes on to the real host over TLS that is checked
     # against the public authorities.
+    {{- $host := .host }}
+    {{- /* The credentials of this host that are kept for named agents. */}}
+    {{- $kept := list }}{{- range $creds }}{{- if and (eq .host $host) (hasKey . "for") }}{{- $kept = append $kept . }}{{- end }}{{- end }}
     - name: answer-{{ .key }}
       internal_listener: {}
       {{- if $model }}
@@ -214,7 +238,15 @@ static_resources:
                 # in front said; a header that claims otherwise is not
                 # believed, and none is added.
                 use_remote_address: true
+                {{- if $kept }}
+                # For the meter's answer about a kept credential, the
+                # address is appended to X-Forwarded-For, after anything
+                # the request claimed; it is taken off before the host
+                # is called (the routes below).
+                skip_xff_append: false
+                {{- else }}
                 skip_xff_append: true
+                {{- end }}
                 {{- end }}
                 # With a credential attached, each request is on record:
                 # what was asked of the host (the start of its path, which
@@ -226,19 +258,112 @@ static_resources:
                       "@type": type.googleapis.com/envoy.extensions.access_loggers.stream.v3.StdoutAccessLog
                       log_format:
                         text_format_source:
-                          inline_string: "%START_TIME% egress credential={{ .key }} {{ if $model }}from=%DOWNSTREAM_REMOTE_ADDRESS_WITHOUT_PORT% {{ end }}%REQ(:METHOD)% %REQ(:AUTHORITY)%%REQ(:PATH):160% status=%RESPONSE_CODE% flags=%RESPONSE_FLAGS% ms=%DURATION%\n"
+                          inline_string: "%START_TIME% egress credential={{ .key }} {{ if $model }}from=%DOWNSTREAM_REMOTE_ADDRESS_WITHOUT_PORT% {{ end }}%REQ(:METHOD)% %REQ(:AUTHORITY)%%REQ(:PATH):160% status=%RESPONSE_CODE% flags=%RESPONSE_FLAGS% ms=%DURATION%{{ if $kept }} asked=%ROUTE_NAME%{{ end }}\n"
                 route_config:
                   name: real-{{ .key }}
                   virtual_hosts:
                     - name: host
                       domains: ["{{ .host }}", "{{ .host }}:443"]
                       routes:
+                        {{- $key := .key }}
+                        {{- range $kept }}
+                        # A request that asks for {{ .key }} by name, which is
+                        # kept for {{ join ", " .for }}: the meter is asked
+                        # (the filter below), and what every agent has is
+                        # not put on it.
+                        - name: {{ .key }}
+                          match:
+                            prefix: "/"
+                            headers:
+                              - name: {{ .header | default "Authorization" | lower }}
+                                string_match: {suffix: "held-by-the-egress-proxy.{{ .key }}"}
+                          route: {cluster: real-{{ $key }}, timeout: 0s}
+                          request_headers_to_remove: ["x-forwarded-for"]
+                          typed_per_filter_config:
+                            {{- range $creds }}
+                            {{- if and (eq .host $host) (not (hasKey . "for")) }}
+                            credential-{{ .key }}:
+                              "@type": type.googleapis.com/envoy.config.route.v3.FilterConfig
+                              disabled: true
+                            {{- end }}
+                            {{- end }}
+                        {{- end }}
+                        {{- if $kept }}
+                        # A placeholder that names a credential not kept
+                        # for this host: refused by the meter, and not
+                        # given what every agent has in its place.
+                        {{- $headers := list }}{{- range $kept }}{{- $headers = append $headers (.header | default "Authorization" | lower) }}{{- end }}
+                        {{- range ($headers | uniq) }}
+                        - name: not-kept
+                          match:
+                            prefix: "/"
+                            headers:
+                              - name: {{ . }}
+                                string_match: {contains: "held-by-the-egress-proxy."}
+                          route: {cluster: real-{{ $key }}, timeout: 0s}
+                          request_headers_to_remove: ["x-forwarded-for"]
+                          typed_per_filter_config:
+                            {{- range $creds }}
+                            {{- if and (eq .host $host) (not (hasKey . "for")) }}
+                            credential-{{ .key }}:
+                              "@type": type.googleapis.com/envoy.config.route.v3.FilterConfig
+                              disabled: true
+                            {{- end }}
+                            {{- end }}
+                        {{- end }}
+                        {{- end }}
+                        {{- if not $kept }}
                         - match: {prefix: "/"}
                           route: {cluster: real-{{ .key }}, timeout: 0s}
+                        {{- else }}
+                        - name: "-"
+                          match: {prefix: "/"}
+                          route: {cluster: real-{{ .key }}, timeout: 0s}
+                          # A request that asks for nothing by name: the
+                          # meter is not asked.
+                          request_headers_to_remove: ["x-forwarded-for"]
+                          typed_per_filter_config:
+                            envoy.filters.http.ext_authz:
+                              "@type": type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthzPerRoute
+                              disabled: true
+                          {{- end }}
                 http_filters:
-                  {{- $host := .host }}
+                  {{- if $kept }}
+                  # The meter is asked whether the pod this came from is an
+                  # agent the credential is kept for, and its answer's
+                  # header is put on the request; anything but a yes is
+                  # refused here, with the meter's words, and so is a meter
+                  # that does not answer.
+                  - name: envoy.filters.http.ext_authz
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthz
+                      transport_api_version: V3
+                      failure_mode_allow: false
+                      allowed_headers:
+                        patterns:
+                          - {exact: x-forwarded-for, ignore_case: true}
+                          {{- range $kept }}
+                          - {exact: {{ .header | default "Authorization" | lower }}, ignore_case: true}
+                          {{- end }}
+                      http_service:
+                        # Longer than the meter waits to know a pod that has
+                        # just started (eight seconds).
+                        server_uri: {uri: "http://kept", cluster: meter-kept, timeout: 10s}
+                        path_prefix: /kept
+                        authorization_request:
+                          # Which host this listener answers for: its own
+                          # word, not the request's.
+                          headers_to_add:
+                            - {key: x-egress-host, value: "{{ $host }}"}
+                        authorization_response:
+                          allowed_upstream_headers:
+                            patterns:
+                              {{- range $kept }}
+                              - {exact: {{ .header | default "Authorization" | lower }}, ignore_case: true}
+                              {{- end }}
+                  {{- end }}
                   {{- range $creds }}
-                  {{- if eq .host $host }}
+                  {{- if and (eq .host $host) (not (hasKey . "for")) }}
                   - name: credential-{{ .key }}
                     typed_config:
                       "@type": type.googleapis.com/envoy.extensions.filters.http.credential_injector.v3.CredentialInjector
@@ -396,6 +521,21 @@ static_resources:
               - endpoint:
                   address:
                     pipe: {path: /run/meter/model.sock}
+    {{- $anyKept := false }}{{- range $creds }}{{- if hasKey . "for" }}{{- $anyKept = true }}{{- end }}{{- end }}
+    {{- if $anyKept }}
+    # Where the meter answers for credentials kept for named agents: a
+    # socket of its own in the same directory.
+    - name: meter-kept
+      type: STATIC
+      connect_timeout: 2s
+      load_assignment:
+        cluster_name: meter-kept
+        endpoints:
+          - lb_endpoints:
+              - endpoint:
+                  address:
+                    pipe: {path: /run/meter/kept.sock}
+    {{- end }}
     {{- end }}
     - name: outside
       lb_policy: CLUSTER_PROVIDED
