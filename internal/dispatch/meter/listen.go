@@ -11,7 +11,7 @@ import (
 )
 
 // ListenAt is where the meter hears the proxy beside it for the model (ADR
-// new-the-proxy-takes-nobody-to-itself). The meter believes what it is
+// 0087). The meter believes what it is
 // told there of the caller (the header the proxy sets), so only the proxy
 // may be able to tell it:
 //

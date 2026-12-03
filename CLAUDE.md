@@ -143,7 +143,7 @@ Built so far:
   beside the proxy puts the credential on each request to the model. It
   knows the caller by its pod's address (told only by the proxy, at a socket;
   the proxy takes nobody to its own or to closed addresses: ADR
-  new-the-proxy-takes-nobody-to-itself, proposed), refuses a pod that is no agent's,
+  0087, proposed), refuses a pod that is no agent's,
   and records what each agent's pod used, by model and kind of token, as
   `model.usage` in the dispatcher's log; `dispatch status` sets each run's
   own report against it and says what kind a difference is (a run counts

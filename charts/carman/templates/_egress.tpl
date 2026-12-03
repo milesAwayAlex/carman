@@ -174,7 +174,7 @@ static_resources:
                       # The address the name resolved to, for the refusal below.
                       save_upstream_address: true
                   # The proxy takes nobody to itself, nor to what it is
-                  # closed to (ADR new-the-proxy-takes-nobody-to-itself):
+                  # closed to (ADR 0087):
                   # refused by the address a tunnel or a request would go
                   # to, whatever name or spelling it was asked by. A tunnel
                   # that ends at a listener of the proxy's own has no such
@@ -510,7 +510,7 @@ static_resources:
     # The meter, in the same pod: at a socket in a directory only the two
     # containers share, not at an address. What the meter is told of the
     # caller it believes, so nothing else may be able to tell it (ADR
-    # new-the-proxy-takes-nobody-to-itself).
+    # 0087).
     - name: meter
       type: STATIC
       connect_timeout: 2s

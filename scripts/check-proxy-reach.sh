@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The proxy takes nobody to itself (ADR
-# new-the-proxy-takes-nobody-to-itself), end to end in a trial with a
+# 0087), end to end in a trial with a
 # proxy and meter of its own (ADR 0068) and a stand-in for the model: what
 # an agent's pod can and cannot reach through the proxy, and whom the meter
 # takes a call to be from.

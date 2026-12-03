@@ -741,7 +741,7 @@ which are the weakest parts. Three things are meant to keep that manageable:
   the proxy hands it every request to the model's API with the
   caller's address, over a socket only the two share (the proxy takes
   nobody to its own addresses, so no pod can say it is another; ADR
-  new-the-proxy-takes-nobody-to-itself), the meter refuses an address that is no agent's pod of
+  0087), the meter refuses an address that is no agent's pod of
   the namespace, puts the credential on the rest, and adds up from the
   answers what each agent's pod used, by model and kind of token. Those
   records reach the dispatcher's log as `model.usage`, from the proxy's pod

@@ -12,7 +12,7 @@ import (
 
 // TestR10MeterListensWhereOnlyTheProxyAsks: the meter believes what it is
 // told of the caller, so it listens where only the proxy beside it can
-// tell it (ADR new-the-proxy-takes-nobody-to-itself): at a socket only its
+// tell it (ADR 0087): at a socket only its
 // own user connects to, which replaces one left behind; or, run by hand, on
 // the loopback, which the caller is told; never on an address others reach.
 func TestR10MeterListensWhereOnlyTheProxyAsks(t *testing.T) {

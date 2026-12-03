@@ -1,4 +1,4 @@
-# new-the-proxy-takes-nobody-to-itself: The proxy takes nobody to itself, and the meter is asked at a socket
+# 0087: The proxy takes nobody to itself, and the meter is asked at a socket
 
 Status: Proposed (2026-12-02). Adds to ADR 0031 (the proxy and where it may
 go) and ADR 0050 (the meter beside it, which knows a caller by its pod's

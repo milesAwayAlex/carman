@@ -222,7 +222,7 @@ if command -v helm >/dev/null; then
         [ "$(grep -c 'tls_maximum_protocol_version: TLSv1_3' <<<"$two")" = "$opens" ] &&
         [ "$(awk '/tls.v3.UpstreamTlsContext/ {n = NR} /tls_maximum_protocol_version: TLSv1_3/ && n && NR - n < 12 {found++; n = 0} END {print found + 0}' <<<"$two")" = "$opens" ] ||
         { echo "the chart's egress proxy opens a connection to a real host without saying it takes TLS 1.2 to 1.3 (tls_params)" >&2; exit 1; }
-    # The proxy takes nobody to itself (ADR new-the-proxy-takes-nobody-to-itself):
+    # The proxy takes nobody to itself (ADR 0087):
     # the meter is asked at a socket the two containers share and listens on
     # no address; and a tunnel or a request is refused by the address it
     # would go to: the proxy's own (the loopback in each family, the

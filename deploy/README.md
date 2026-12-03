@@ -167,7 +167,7 @@ setting in the values:
   cluster's other workloads or its private network. The proxy refuses
   those ranges itself too, by the address a name resolves to, and always
   its own (the loopback, the unspecified address) and link-local ones (ADR
-  new-the-proxy-takes-nobody-to-itself;
+  0087;
   `scripts/check-proxy-reach.sh CONTEXT` tries it in a trial).
 - **Secrets.** With `externalSecrets.enabled`, External Secrets Operator
   makes the role tokens: from the cluster's store, or in the cluster itself
