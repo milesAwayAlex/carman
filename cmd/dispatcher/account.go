@@ -120,6 +120,12 @@ func accountLines(a api.AccountHeld) []string {
 		}
 		out = append(out, l)
 	}
+	switch a.Binding {
+	case "live":
+		out = append(out, "sessions are bound to accounts: a session's requests go out on its own account, and the account held is where requests with no session go; told to hold an account (the one held too), every session comes to it")
+	case "shadow":
+		out = append(out, "sessions are bound to accounts in shadow: worked out and recorded, and every request goes out on the account held")
+	}
 	for _, agent := range sortedKeys(a.For) {
 		out = append(out, fmt.Sprintf("for agent %s the proxy is to hold account %s (dispatcher account release --for %s ends it)", agent, a.For[agent], agent))
 	}

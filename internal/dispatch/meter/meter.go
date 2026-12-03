@@ -75,10 +75,20 @@ type Proxy struct {
 	Observer *Observer
 	// Budget holds agents to their limits at the proxy; nil holds none.
 	Budget *Budget
-	// Bindings, when set, works out which account each session would be
-	// on were sessions bound to accounts, and records it (shadow). It
-	// changes nothing about which account a request goes out on.
+	// Bindings, when set, binds sessions to accounts (ADR
+	// new-sessions-bound-to-accounts). In shadow it works out which account
+	// each session would be on and records it, and changes nothing about
+	// which account a request goes out on. Live, a session's requests go
+	// out on its binding's account, and one the API refuses for a limit is
+	// sent again on the account the session moves to.
 	Bindings *Bindings
+	// MostKept is the longest request kept whole to be sent again (4 MiB
+	// when zero), and MostKeptAll how much is kept of all requests under
+	// way together (64 MiB): beyond either a request is passed on as it
+	// comes, and a refusal of it reaches the caller.
+	MostKept, MostKeptAll int64
+
+	kept atomic.Int64
 
 	once sync.Once
 	like atomic.Pointer[http.Header]
@@ -94,9 +104,16 @@ type request struct {
 	metered    bool
 	session    string
 	sniff      *sniffer
-	// would is the account the request would have gone out on by its
-	// session's binding (shadow), and model the one it named at first.
+	// would is the account the request goes out on by its session's
+	// binding (in shadow: would have), and model the one it named at first.
 	would, model string
+	// asked is what the bindings were asked of it; body the request whole,
+	// when it is kept to be sent again; noted says its answer's standing
+	// was taken already; again that it was sent a second time.
+	asked Asked
+	body  []byte
+	noted bool
+	again bool
 }
 
 func (p *Proxy) log() *slog.Logger {
@@ -172,8 +189,22 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	rq := &request{who: who, credential: cred, account: account, metered: metered(r), session: r.Header.Get("X-Claude-Code-Session-Id"), model: model}
 	if p.Bindings != nil && p.Accounts != nil {
 		_, held := p.Accounts.HeldFor(who.Agent)
-		rq.would = p.Bindings.Ask(Asked{Session: rq.session, Agent: who.Agent, Model: model, Message: rq.metered && model != "" && !small,
-			Hour: strings.Contains(strings.Join(r.Header.Values("Anthropic-Beta"), ","), "extended-cache-ttl"), Actual: account, Held: held})
+		rq.asked = Asked{Session: rq.session, Agent: who.Agent, Model: model, Message: rq.metered && model != "" && !small,
+			Hour: strings.Contains(strings.Join(r.Header.Values("Anthropic-Beta"), ","), "extended-cache-ttl"), Actual: account, Held: held}
+		rq.would = p.Bindings.Ask(rq.asked)
+		if p.Bindings.Live && rq.would != Unbound {
+			// Live: the request goes out on its session's account.
+			if c, ok := p.Accounts.CredentialOf(rq.would); ok {
+				rq.account, rq.credential = rq.would, c
+			} else {
+				rq.would = Unbound
+			}
+			// Kept whole, where it is not too long, to be sent again if
+			// that account refuses it for a limit.
+			if rq.metered && rq.would != Unbound {
+				defer p.keep(r, rq)()
+			}
+		}
 	}
 	if rq.metered && r.Body != nil && r.Body != http.NoBody {
 		rq.sniff = &sniffer{body: r.Body}
@@ -224,9 +255,95 @@ func (p *Proxy) Like() http.Header {
 	return nil
 }
 
+// keep reads a request whole, to be sent again, unless it is too long or
+// too much is kept already; it gives what forgets it when the request is
+// over.
+func (p *Proxy) keep(r *http.Request, rq *request) func() {
+	most, all := p.MostKept, p.MostKeptAll
+	if most <= 0 {
+		most = 4 << 20
+	}
+	if all <= 0 {
+		all = 64 << 20
+	}
+	if r.Body == nil || r.Body == http.NoBody || r.ContentLength > most || p.kept.Load() > all {
+		return func() {}
+	}
+	buf, err := io.ReadAll(io.LimitReader(r.Body, most+1))
+	body := r.Body
+	if err != nil || int64(len(buf)) > most {
+		// Too long, or it did not all come: passed on as it comes.
+		r.Body = struct {
+			io.Reader
+			io.Closer
+		}{io.MultiReader(bytes.NewReader(buf), body), body}
+		return func() {}
+	}
+	_ = body.Close()
+	r.Body, r.ContentLength, r.TransferEncoding = io.NopCloser(bytes.NewReader(buf)), int64(len(buf)), nil
+	rq.body = buf
+	p.kept.Add(int64(len(buf)))
+	return func() { p.kept.Add(-int64(len(buf))) }
+}
+
+// note takes an answer's standing: for the readings, for the accounts,
+// and for the bindings, which rest an account the API refused and move
+// the session.
+func (p *Proxy) note(rq *request, status int, h http.Header) {
+	asked := rq.sniff.model()
+	if rq.metered && (asked != "" || status/100 != 2) {
+		p.Observer.ObserveOn(rq.account, asked, rq.who.Agent, status, h)
+	}
+	if rq.metered && p.Accounts != nil {
+		li, ok := ReadHeaders(h)
+		if ok {
+			p.Accounts.SawFor(rq.account, asked, li)
+		}
+		p.Bindings.Answered(Answered{Session: rq.session, Agent: rq.who.Agent, Model: or(asked, rq.model), Would: rq.would,
+			Actual: rq.account, Status: status, Info: li, Said: ok})
+	}
+}
+
+// sendingAgain is the meter's way out to the API, with one thing added
+// where bindings decide: a request the API refuses for a limit of its
+// account is sent once more, on the account its session moves to (or, a
+// side request, goes to for that model), so that the caller sees the
+// answer and not the refusal. Only a request kept whole is sent again.
+type sendingAgain struct{ p *Proxy }
+
+func (t sendingAgain) RoundTrip(out *http.Request) (*http.Response, error) {
+	p := t.p
+	resp, err := p.Transport.RoundTrip(out)
+	rq, _ := out.Context().Value(ctxKey{}).(*request)
+	if err != nil || rq == nil || rq.body == nil || rq.again || p.Bindings == nil || !p.Bindings.Live || resp.StatusCode != http.StatusTooManyRequests {
+		return resp, err
+	}
+	// The refusal is taken for what it says: its account rests, and the
+	// session moves if it is the refusal of its own model.
+	p.note(rq, resp.StatusCode, resp.Header)
+	rq.noted = true
+	q := rq.asked
+	q.Again, q.Actual = true, rq.account
+	to := p.Bindings.Ask(q)
+	cred, ok := p.Accounts.CredentialOf(to)
+	if to == Unbound || to == rq.account || !ok {
+		return resp, nil
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
+	_ = resp.Body.Close()
+	p.Ledger.add(rq.who, "", func(t *Record) { t.Requests++; t.Errors++ })
+	p.log().Info("a request refused for a limit is sent again on another account", "agent", rq.who.Agent, "session", rq.session, "from", rq.account, "to", to)
+	again := out.Clone(out.Context())
+	again.Body, again.ContentLength = io.NopCloser(bytes.NewReader(rq.body)), int64(len(rq.body))
+	again.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(rq.body)), nil }
+	again.Header.Set("Authorization", cred)
+	rq.account, rq.credential, rq.would, rq.again, rq.noted = to, cred, to, true, false
+	return p.Transport.RoundTrip(again)
+}
+
 func (p *Proxy) build() {
 	p.rp = &httputil.ReverseProxy{
-		Transport: p.Transport,
+		Transport: sendingAgain{p},
 		// Each piece of an answer goes on as soon as it arrives.
 		FlushInterval: -1,
 		Rewrite: func(pr *httputil.ProxyRequest) {
@@ -264,16 +381,8 @@ func (p *Proxy) build() {
 					"content_type", resp.Header.Get("Content-Type"), "headers", names(resp.Header))
 			}
 			asked := rq.sniff.model()
-			if rq.metered && (asked != "" || resp.StatusCode/100 != 2) {
-				p.Observer.ObserveOn(rq.account, asked, rq.who.Agent, resp.StatusCode, resp.Header)
-			}
-			if rq.metered && p.Accounts != nil {
-				li, ok := ReadHeaders(resp.Header)
-				if ok {
-					p.Accounts.SawFor(rq.account, asked, li)
-				}
-				p.Bindings.Answered(Answered{Session: rq.session, Agent: rq.who.Agent, Model: or(asked, rq.model), Would: rq.would,
-					Actual: rq.account, Status: resp.StatusCode, Info: li, Said: ok})
+			if !rq.noted {
+				p.note(rq, resp.StatusCode, resp.Header)
 			}
 			if !rq.metered || resp.StatusCode/100 != 2 {
 				p.Ledger.add(rq.who, "", func(t *Record) {

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Sessions bound to accounts, in shadow (ADR new-sessions-bound-to-accounts),
-# end to end in a trial with its own proxy and meter in front of the
-# stand-in for the model's API, and two made-up accounts there. The meter
-# holds one account, as told; beside it, it works out where each session
-# would be and records it. Tried:
+# Sessions bound to accounts (ADR new-sessions-bound-to-accounts), end to
+# end in a trial with its own proxy and meter in front of the stand-in for
+# the model's API, and two made-up accounts there: first in shadow, then
+# live. In shadow the meter holds one account, as told; beside it, it works
+# out where each session would be and records it. Tried:
 #
 #   1. a check of the quota (one token) binds nothing; a session's first
 #      message places it: on the account whose week ends soonest, both
@@ -18,6 +18,17 @@
 #   5. the meter is restarted: bindings and the rest are taken up;
 #   6. all the while every request went out on the account held, and
 #      `dispatch account` says what would have been done.
+#
+# Then the same trial with the bindings deciding (live):
+#
+#   7. a session at work when they begin stays on the account held; a new
+#      one is placed on the preferred account and its request really goes
+#      out there; a request with no session goes out on the account held;
+#   8. the API refuses the new session's account: the refused request is
+#      sent again on the other and answered, and the session has moved;
+#   9. told to hold an account, every session comes to it; an account held
+#      for the agent by name is above its sessions' bindings;
+#  10. the meter is restarted: the bindings are as they were.
 #
 #   scripts/check-binding.sh CONTEXT      stands the trial up, checks, and leaves it up
 #   scripts/trial.sh CONTEXT down         afterwards
@@ -81,7 +92,9 @@ YAML
 sleep 2   # the network knows a new pod a moment after it starts
 
 owner() { scripts/trial.sh "$context" deploy dispatch "$@"; }
-would() { owner log --type model.binding.would --last 200 2>/dev/null || true; }
+# What the bindings would have done (in shadow), or did (live).
+records=model.binding.would
+would() { owner log --type "$records" --last 200 2>/dev/null || true; }
 # The latest thing told of a session, of a kind: waited for.
 told() {  # SESSION KIND [SECONDS]
     local out
@@ -186,4 +199,93 @@ has "$account" "would have gone out on:"; has "$account" "went out on:          
 has "$account" "moves on the API's refusal: 2"
 step "every request went out on the account held (second: $(asked_of second), first: 0); dispatch account says what would have been done:
 $(sed -n '/sessions bound to accounts/,$p' <<<"$account" | sed 's/^/    /')"
-echo "sessions are bound to accounts in shadow in the trial $name. Take it down with: scripts/trial.sh $context down"
+
+# Live. A session is at work on the account held when the bindings begin to
+# decide; bindings live ten minutes here.
+message atwork >/dev/null
+values="$(mktemp)"
+cat > "$values" <<'YAML'
+egress:
+  model:
+    idle: 5s
+    longest: 20s
+    accounts:
+      enabled: true
+      mode: manual
+      binding: live
+      bindingLapse: 10m
+      bindingEvery: 5s
+YAML
+sleep 8   # its use is recorded: the meter's tallies close after five seconds here
+TRIAL_PROXY=1 TRIAL_MODEL="" TRIAL_ACCOUNTS="second first" TRIAL_VALUES="$values" scripts/trial.sh "$context" up | tail -1
+rm -f "$values"
+"${kube[@]}" rollout status "deployment/${pre}egress" --timeout=180s >/dev/null
+sleep 8
+records=model.binding
+now="$(date +%s)"
+# The first account is the preferred one: a five-hour window with room, and
+# its week ends sooner.
+standing '{"account":"first","status":"allowed","windows":{"5h":{"utilization":0.1,"reset_in":9000,"status":"allowed"},"7d":{"utilization":0.4,"reset_in":86400}}}'
+standing '{"account":"second","status":"allowed","windows":{"5h":{"utilization":0.2,"reset_in":9000,"status":"allowed"},"7d":{"utilization":0.3,"reset_in":400000}}}'
+reading first "{\"five_hour\":{\"utilization\":0.1,\"resetsAt\":$((now + 9000))},\"seven_day\":{\"utilization\":0.4,\"resetsAt\":$((now + 86400))}}"
+has "$("${kube[@]}" logs "deployment/${pre}egress" -c meter --tail=-1 2>&1)" "a session's requests go out on its account"
+# Where the next request goes out: the account whose count rises.
+goes() {  # what to run
+    local f s
+    f="$(asked_of first)" s="$(asked_of second)"
+    out="$("$@")"
+    case "$(( $(asked_of first) - f )),$(( $(asked_of second) - s ))" in
+    1,0) echo first ;; 0,1) echo second ;; *) echo "first +$(( $(asked_of first) - f )), second +$(( $(asked_of second) - s ))" ;;
+    esac
+}
+
+# 7. The session at work stays; a new one is placed and goes out there.
+[ "$(goes message atwork)" = second ] || die "a session at work when bindings began to decide was moved off the account held: $(would | cut -c1-300)"
+[ "$(goes message fresh)" = first ] || die "a new session's request did not go out on the preferred account: $(would | cut -c1-300)"
+placed="$(told fresh placed)"; [ "$(to "$placed")" = first ] || die "placed: $placed"
+has "$placed" '"live":true'
+[ "$(goes "${kube[@]}" exec "${pre}caller" -- dispatcher stand-in ask)" = second ] || die "a request with no session did not go out on the account held"
+has "$(would)" '"kind":"adopted"'
+step "live: the session at work stayed on the account held (second); a new session was placed on the preferred account (first) and its request went out there; one with no session went out on the account held"
+
+# 8. The API refuses the first account's five-hour window: the request is
+# sent again on the second, and the caller sees an answer.
+standing '{"account":"first","status":"rejected","windows":{"5h":{"utilization":1,"reset_in":600,"status":"rejected"}}}'
+f="$(asked_of first)" s="$(asked_of second)"
+out="$(message fresh)"; has "$out" "status 200"
+[ "$(( $(asked_of second) - s ))" = 1 ] || die "the refused request was not answered by the other account: $(seen)"
+moved="$(told fresh moved)"; [ "$(to "$moved")" = second ] || die "moved: $moved"
+[ "$(goes message fresh)" = second ] || die "after the move the session's next request did not go out on its new account"
+step "live: the API refused the first account; the refused request was sent again on the second and answered (status 200), and the session is bound there"
+
+# 9. A hold. The first account answers again; told to hold it, every
+# session comes to it. Then the second is held for the agent by name, which
+# is above its sessions' bindings, until that is released.
+standing '{"account":"first","status":"allowed","windows":{"5h":{"utilization":0.1,"reset_in":9000,"status":"allowed"}}}'
+owner account hold first 'everybody on the first' --now >/dev/null
+for _ in $(seq 20); do grep -q '"kind":"held"' <<<"$(would)" && break; sleep 2; done
+has "$(would)" '"kind":"held"'
+[ "$(goes message fresh)" = first ] && [ "$(goes message atwork)" = first ] || die "told to hold the first account, the sessions did not come to it: $(would | tail -3 | cut -c1-300)"
+owner account hold second --for caller 'the agent on the second' >/dev/null
+sleep 18
+[ "$(goes message fresh)" = second ] || die "an account held for the agent by name did not win over its session's binding"
+owner account release --for caller >/dev/null
+sleep 18
+[ "$(goes message fresh)" = first ] || die "the hold released, the session did not go on where it was bound"
+step "live: told to hold the first account, every session came to it; an account held for the agent by name won over its sessions' bindings, and they went on where they were bound when it was released"
+
+# 10. The meter restarts: nothing is placed again, and requests go where they did.
+sleep 8
+"${kube[@]}" delete pod -l "app=egress,trial=$name" --wait=true >/dev/null
+"${kube[@]}" rollout status "deployment/${pre}egress" --timeout=180s >/dev/null
+sleep 8
+[ "$(goes message fresh)" = first ] || die "after the meter's restart the session's request went out elsewhere"
+sleep 6
+[ "$(count fresh placed)" = 1 ] || die "after the meter's restart the session was placed again: $(would | grep '"session":"fresh"' | cut -c1-200)"
+for _ in $(seq 20); do account="$(owner account 2>&1)"; grep -q "went out on:" <<<"$account" && break; sleep 3; done
+has "$account" "sessions are bound to accounts: a session's requests go out on its own account"
+has "$account" "sessions bound to accounts (each session's requests go out on its account"
+has "$account" "bindings began to decide"; has "$account" "the proxy was told to hold account first"
+step "live: the meter was restarted and the bindings were as they had been; dispatch account says what was done:
+$(sed -n '/sessions bound to accounts (each/,$p' <<<"$account" | sed 's/^/    /')"
+echo "sessions are bound to accounts, in shadow and then live, in the trial $name. Take it down with: scripts/trial.sh $context down"

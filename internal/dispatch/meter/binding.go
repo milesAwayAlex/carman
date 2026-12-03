@@ -10,10 +10,11 @@ import (
 	"time"
 )
 
-// Sessions bound to accounts (ADR new-sessions-bound-to-accounts), in
-// shadow: the meter works out, for each session, which account it would be
-// on, and records it. It changes nothing about which account a request goes
-// out on.
+// Sessions bound to accounts (ADR new-sessions-bound-to-accounts). In
+// shadow the meter works out, for each session, which account it would be
+// on, and records it, and changes nothing about which account a request
+// goes out on. Live, a session's requests go out on the account it is
+// bound to.
 //
 // A session (the harness's X-Claude-Code-Session-Id) is bound to one
 // account for as long as its prompt cache can live: an hour and a little
@@ -29,14 +30,23 @@ const (
 	TypeBindingWould = "model.binding.would"
 	TypeBindingTally = "model.binding.tally"
 	TypeBindingTable = "model.binding.table"
+	// TypeBinding is what was done to a binding, live: the same record as
+	// what would have been done in shadow.
+	TypeBinding = "model.binding"
 )
 
 // Would is one thing the meter would have done to a session's binding.
 type Would struct {
 	// Kind: placed (at first sight, or after a lapse), moved (its account
 	// refused its model), diverted (requests of another model than the
-	// session's own go elsewhere, the binding staying), lapsed.
-	Kind    string `json:"kind"`
+	// session's own go elsewhere, the binding staying), lapsed; and of an
+	// account, not a session: rested (the API refused it for a limit, From
+	// being the account), held (every binding was put on To, the account
+	// a person told the proxy to hold), adopted (the sessions at work when
+	// bindings began to decide were bound to To, the account they were on).
+	Kind string `json:"kind"`
+	// Live says it was done, not only worked out.
+	Live    bool   `json:"live,omitempty"`
 	Session string `json:"session"`
 	Agent   string `json:"agent,omitempty"`
 	Model   string `json:"model,omitempty"`
@@ -94,7 +104,10 @@ type Bound struct {
 
 // BindingTable is the bindings as kept between two meters.
 type BindingTable struct {
-	At       time.Time                   `json:"at"`
+	At time.Time `json:"at"`
+	// Live says the bindings decided where requests went: a table kept in
+	// shadow says only where sessions would have been.
+	Live     bool                        `json:"live,omitempty"`
 	Bindings []Bound                     `json:"bindings"`
 	Rests    map[string]map[string]int64 `json:"rests,omitempty"`
 	Turn     string                      `json:"turn,omitempty"`
@@ -136,7 +149,10 @@ type Bindings struct {
 	Ceiling, Full, OwnFull float64
 	Now                    func() time.Time
 	Log                    *slog.Logger
-	// Told is given each thing that would have been done.
+	// Live says the bindings decide: whoever asks sends the request out on
+	// the account Ask names. Otherwise they are a shadow.
+	Live bool
+	// Told is given each thing done (live) or that would have been done.
 	Told func(Would)
 
 	mu      sync.Mutex
@@ -519,8 +535,9 @@ func (b *Bindings) readings(now time.Time) map[string]BoundStanding {
 
 func (b *Bindings) tell(w Would) {
 	b.changed = true
+	w.Live = b.Live
 	if b.Log != nil {
-		b.Log.Info("a session's binding, in shadow", "kind", w.Kind, "session", w.Session, "agent", w.Agent, "model", w.Model, "from", w.From, "to", w.To, "why", w.Why)
+		b.Log.Info("a session's binding", "live", b.Live, "kind", w.Kind, "session", w.Session, "agent", w.Agent, "model", w.Model, "from", w.From, "to", w.To, "why", w.Why)
 	}
 	if b.Told != nil {
 		// Not under the lock for long: whoever is told only queues it.
@@ -544,6 +561,9 @@ type Asked struct {
 	// Held says an account is held for the agent by name: a hold is above
 	// a binding.
 	Held bool
+	// Again says the request was asked about before (it is sent a second
+	// time, its first account having refused it): it is not counted twice.
+	Again bool
 }
 
 // Ask says which account a request would go out on, were bindings live.
@@ -602,7 +622,7 @@ func (b *Bindings) Ask(q Asked) string {
 	if s.by == nil {
 		s.by = map[string]int64{}
 	}
-	if len(s.by) < 16 || s.by[q.Model] != 0 {
+	if !q.Again && (len(s.by) < 16 || s.by[q.Model] != 0) {
 		s.by[q.Model]++
 		if q.Hour {
 			s.by[q.Model] += 1000
@@ -751,7 +771,9 @@ func (b *Bindings) Answered(a Answered) {
 		}
 		if r.Until > st.Rests[k] {
 			st.Rests[k] = r.Until
-			b.changed = true
+			info := a.Info
+			b.tell(Would{Kind: "rested", From: a.Actual, Model: a.Model, Limit: k, Until: r.Until, Standing: &info, Agent: a.Agent,
+				Why: fmt.Sprintf("the API refused account %s for %s (asked on %s): it takes no session that the limit binds until %s", a.Actual, strings.TrimPrefix(k, "own/"), orNone(a.Model), at(r.Until)), At: now})
 		}
 	}
 	s := b.byID[a.Session]
@@ -836,7 +858,7 @@ func (b *Bindings) Table() (BindingTable, bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	now := b.now()
-	t := BindingTable{At: now, Turn: b.turn, Bindings: make([]Bound, 0, len(b.byID))}
+	t := BindingTable{At: now, Live: b.Live, Turn: b.turn, Bindings: make([]Bound, 0, len(b.byID))}
 	for _, s := range b.byID {
 		t.Bindings = append(t.Bindings, Bound{Session: s.Session, Account: s.Account, Agent: s.Agent, Model: s.Model, Turns: s.Turns, Placed: s.Placed, Last: s.Last, Prefix: s.Prefix})
 	}
@@ -912,9 +934,73 @@ func (b *Bindings) Restore(t *BindingTable, since []Would) {
 			}
 		case "lapsed":
 			delete(b.byID, w.Session)
+		case "rested":
+			rest(w.From, w.Limit, w.Until)
+		case "held":
+			for _, s := range b.byID {
+				s.Account = w.To
+			}
+			if st := b.stand[w.To]; st != nil {
+				st.Rests = map[string]int64{}
+			}
 		}
 	}
 	b.bound()
+}
+
+// Adopt binds the sessions at work when bindings begin to decide to the
+// account they are on, each from when it last asked: going live moves no
+// session and costs no prompt cache. One bound already is left as it is.
+func (b *Bindings) Adopt(sessions map[string]time.Time, account string) {
+	if b == nil || account == "" {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	now := b.now()
+	if b.byID == nil {
+		b.byID = map[string]*Bound{}
+	}
+	n := int64(0)
+	for id, last := range sessions {
+		if id == "" || b.byID[id] != nil || now.Sub(last) > b.lapse() {
+			continue
+		}
+		if last.After(now) {
+			last = now
+		}
+		b.byID[id] = &Bound{Session: id, Account: account, Placed: last, Last: last, by: map[string]int64{}}
+		n++
+	}
+	b.bound()
+	if n > 0 {
+		b.tell(Would{Kind: "adopted", To: account, Requests: n, At: now,
+			Why: fmt.Sprintf("%d sessions at work when bindings began to decide are bound to account %s, which they were on: none is moved", n, account)})
+	}
+}
+
+// Gather puts every binding on one account: a person told the proxy to
+// hold it, which is above the bindings. That account's rests are
+// forgotten: the next refusal of the API's says if it still rests. A
+// session new after this is placed as any is.
+func (b *Bindings) Gather(account string) {
+	if b == nil || account == "" {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	n := int64(0)
+	for _, s := range b.byID {
+		if s.Account != account {
+			s.Account, s.aside = account, nil
+			n++
+		}
+	}
+	if st := b.stand[account]; st != nil {
+		st.Rests = map[string]int64{}
+	}
+	b.tell(Would{Kind: "held", To: account, Requests: n, At: b.now(),
+		Why: fmt.Sprintf("the proxy was told to hold account %s: every session bound elsewhere (%d) is on it from its next request", account, n)})
 }
 
 // Bound says the account a session is bound to now, if it is.

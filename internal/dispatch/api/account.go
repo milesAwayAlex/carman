@@ -31,6 +31,9 @@ type AccountHeld struct {
 	Has   []string  `json:"has,omitempty"`
 	Holds string    `json:"holds,omitempty"`
 	Said  time.Time `json:"said,omitzero"`
+	// Binding is how the meter binds sessions to accounts, as it last
+	// said: nothing, shadow or live.
+	Binding string `json:"binding,omitempty"`
 	// Busy are the sessions in the middle of a turn: a change of account
 	// loses the prompt cache of every live conversation, theirs at once.
 	Busy []string `json:"busy,omitempty"`
@@ -95,7 +98,7 @@ func (s *Server) accountNow(r *http.Request, own string) (AccountHeld, error) {
 		}
 	}
 	s.metered.Lock()
-	out.Has, out.Holds, out.Said = slices.Clone(s.meterHas), s.meterHolds, s.meterSaid
+	out.Has, out.Holds, out.Said, out.Binding = slices.Clone(s.meterHas), s.meterHolds, s.meterSaid, s.meterBinding
 	s.metered.Unlock()
 	if out.For, err = s.heldFor(r.Context()); err != nil {
 		return out, err
@@ -152,7 +155,9 @@ func (s *Server) accountHold(_ http.ResponseWriter, r *http.Request, _ Role) (an
 		return nil, fmt.Errorf("%w: the proxy's meter has not said which accounts it has a credential for (it says so every quarter of a minute where egress.model.accounts.mode is manual); nothing is changed", errBadRequest)
 	case !slices.Contains(now.Has, req.Account):
 		return nil, fmt.Errorf("%w: the proxy has no credential for an account %q; it has: %s", errBadRequest, req.Account, strings.Join(now.Has, ", "))
-	case req.Account == now.Held && req.Account == now.Holds:
+	case req.Account == now.Held && req.Account == now.Holds && now.Binding != "live":
+		// (Where sessions are bound to accounts, holding the account held
+		// already says something: every session bound elsewhere comes to it.)
 		return nil, fmt.Errorf("%w: the proxy holds account %s already, since %s", errBadRequest, now.Held, now.Since.UTC().Format("2006-01-02 15:04 UTC"))
 	case len(now.Busy) > 0 && !req.Now:
 		return nil, fmt.Errorf("%w: a change of account loses the prompt cache of every live conversation, and these sessions are in the middle of a turn: %s. Wait for them, or say --now", errHeld, strings.Join(now.Busy, ", "))

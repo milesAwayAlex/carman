@@ -765,10 +765,15 @@ egress:
       # cache can live, is placed by the accounts' last readings and moved
       # only when the API refuses its account. `shadow` works this out and
       # records what it would do (`dispatcher account` shows it) and changes
-      # nothing about which account a request goes out on; that is all
-      # there is yet. `bindingOrder` names accounts to prefer, in order,
-      # above the learned order (accounts with a five-hour window first,
-      # then the week that ends soonest).
+      # nothing about which account a request goes out on. `live` (with
+      # `mode: manual`) sends each session's requests out on its account:
+      # sessions at work when it begins stay on the account held, new ones
+      # are placed, a request refused for a limit is sent again on the
+      # account its session moves to, and `dispatcher account hold NAME`
+      # still puts everybody on one account at once. Run shadow first and
+      # read it. `bindingOrder` names accounts to prefer, in order, above
+      # the learned order (accounts with a five-hour window first, then the
+      # week that ends soonest).
       binding: "off"
       bindingOrder: []
       # bindingLapse: how long after a session's last request its binding

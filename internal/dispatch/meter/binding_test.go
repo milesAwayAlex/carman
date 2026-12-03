@@ -137,7 +137,7 @@ func TestR10TheLogsRefusalsReplayed(t *testing.T) {
 	s.now = time.Date(2026, 12, 2, 20, 37, 51, 0, time.UTC)
 	refused := Answered{Session: "fable-1", Agent: "desk", Model: "claude-fable-5-2", Would: "a", Actual: "a", Status: 429, Info: info(t, fiveHourRefused), Said: true}
 	s.Answered(refused)
-	if got := s.kinds(); got != "moved fable-1 a>b" {
+	if got := s.kinds(); got != "rested  a>; moved fable-1 a>b" {
 		t.Errorf("at the refusal: %s", got)
 	}
 	// The same refusal again, of this session and of others: nothing more.
@@ -186,7 +186,7 @@ func TestR10TheLogsRefusalsReplayed(t *testing.T) {
 	s.kinds()
 	s.now = time.Date(2026, 12, 1, 7, 29, 46, 0, time.UTC)
 	s.Answered(Answered{Session: "fable-1", Model: "claude-fable-5-2", Actual: "a", Status: 429, Info: info(t, ownLimitRefused), Said: true})
-	if got := s.kinds(); got != "moved fable-1 a>b" {
+	if got := s.kinds(); got != "rested  a>; moved fable-1 a>b" {
 		t.Errorf("the model's own limit refused: %s", got)
 	}
 	if got := s.main("fable-2", "claude-fable-5-2", "a"); got != "b" || s.kinds() != "moved fable-2 a>b" {
@@ -377,7 +377,7 @@ func TestR10BindingsSurviveTheMeter(t *testing.T) {
 	s.Answered(Answered{Session: "one", Model: "m", Actual: "a", Status: 429, Info: info(t, fiveHourRefused), Said: true})
 	s.main("late", "m", "a")
 	since := append([]Would(nil), s.told...)
-	if len(since) != 2 || since[0].Kind != "moved" || since[0].CacheTokens != 20500 || since[0].Standing == nil {
+	if len(since) != 3 || since[0].Kind != "rested" || since[0].From != "a" || since[1].Kind != "moved" || since[1].CacheTokens != 20500 || since[1].Standing == nil {
 		t.Fatalf("told since: %+v", since)
 	}
 	b, _ := json.Marshal(table)

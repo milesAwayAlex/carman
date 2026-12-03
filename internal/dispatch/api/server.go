@@ -31,6 +31,7 @@ import (
 	"net/http"
 	"os"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -118,10 +119,11 @@ type Server struct {
 	AccountAgents []string
 	// What the proxy's meter last said of itself: the accounts it has a
 	// credential for, and the one it holds.
-	metered    sync.Mutex
-	meterHas   []string
-	meterHolds string
-	meterSaid  time.Time
+	metered      sync.Mutex
+	meterHas     []string
+	meterHolds   string
+	meterSaid    time.Time
+	meterBinding string
 	// ModelAccounts is what the log holds of the model's accounts, for a
 	// meter that switches between them (ADR 0078).
 	ModelAccounts func(ctx context.Context) (meter.Logged, error)
@@ -399,6 +401,18 @@ func (s *Server) emit(_ http.ResponseWriter, r *http.Request, role Role) (any, e
 			s.Log.Warn("the owner was not told of a change of a model's account", "error", err)
 		}
 	}
+	if role == RoleMeter && e.Type == meter.TypeBinding && s.Messages != nil {
+		// Where sessions are bound to accounts and that decides: the owner
+		// is told when the API refuses an account, once for each limit.
+		var w meter.Would
+		if json.Unmarshal(e.Data, &w) == nil && w.Kind == "rested" && w.Live {
+			line := fmt.Sprintf("The model's account %s was refused by the API for %s and takes no new session that limit binds until %s; the sessions bound to it move to another account as they ask",
+				w.From, strings.TrimPrefix(w.Limit, "own/"), time.Unix(w.Until, 0).UTC().Format("2006-01-02 15:04 UTC"))
+			if err := s.Messages.FromDispatcher(r.Context(), message.Owner, line+"."); err != nil && s.Log != nil {
+				s.Log.Warn("the owner was not told that an account rests", "error", err)
+			}
+		}
+	}
 	if role == RoleMeter && e.Type == meter.TypeModelAccount && s.Messages != nil {
 		// The proxy changed the model's account by itself: the owner is
 		// told, in one line.
@@ -424,6 +438,10 @@ func (s *Server) emit(_ http.ResponseWriter, r *http.Request, role Role) (any, e
 type KeptBindings struct {
 	Table *meter.BindingTable `json:"table,omitempty"`
 	Since []meter.Would       `json:"since,omitempty"`
+	// Active are the sessions that asked the model within the last hour
+	// and a little, each with when it last did, by the meter's records of
+	// use: the ones at work, for a meter whose bindings begin to decide.
+	Active map[string]time.Time `json:"active,omitempty"`
 }
 
 func (s *Server) modelBindings(_ http.ResponseWriter, r *http.Request, _ Role) (any, error) {
@@ -440,19 +458,47 @@ func (s *Server) modelBindings(_ http.ResponseWriter, r *http.Request, _ Role) (
 		}
 	}
 	var told []dispatch.Record
-	if out.Table != nil {
-		told, err = s.Store.EventsOf(r.Context(), after, meter.TypeBindingWould, 1000)
-	} else {
-		// No table kept yet: what was told lately says the same, less well.
-		told, err = s.Store.Last(r.Context(), meter.TypeBindingWould, 1000)
+	for _, typ := range []string{meter.TypeBindingWould, meter.TypeBinding} {
+		var recs []dispatch.Record
+		if out.Table != nil {
+			recs, err = s.Store.EventsOf(r.Context(), after, typ, 1000)
+		} else {
+			// No table kept yet: what was told lately says the same, less well.
+			recs, err = s.Store.Last(r.Context(), typ, 1000)
+		}
+		if err != nil {
+			return nil, err
+		}
+		told = append(told, recs...)
 	}
+	sort.SliceStable(told, func(i, j int) bool { return told[i].Seq < told[j].Seq })
+	for _, rec := range told {
+		var w meter.Would
+		if json.Unmarshal(rec.Data, &w) == nil && w.Kind != "" {
+			out.Since = append(out.Since, w)
+		}
+	}
+	// The sessions at work, by what the meter recorded of use.
+	used, err := s.Store.Last(r.Context(), meter.TypeModelUsage, 2000)
 	if err != nil {
 		return nil, err
 	}
-	for _, rec := range told {
-		var w meter.Would
-		if json.Unmarshal(rec.Data, &w) == nil && w.Session != "" {
-			out.Since = append(out.Since, w)
+	now := time.Now()
+	if s.Now != nil {
+		now = s.Now()
+	}
+	for _, rec := range used {
+		var u meter.Record
+		if json.Unmarshal(rec.Data, &u) != nil || now.Sub(u.To) > 70*time.Minute {
+			continue
+		}
+		for _, id := range u.Sessions {
+			if out.Active == nil {
+				out.Active = map[string]time.Time{}
+			}
+			if u.To.After(out.Active[id]) {
+				out.Active[id] = u.To
+			}
 		}
 	}
 	return out, nil
@@ -461,7 +507,7 @@ func (s *Server) modelBindings(_ http.ResponseWriter, r *http.Request, _ Role) (
 func (s *Server) modelAccounts(_ http.ResponseWriter, r *http.Request, role Role) (any, error) {
 	if q := r.URL.Query(); role == RoleMeter && q.Has("have") {
 		s.metered.Lock()
-		s.meterHas, s.meterHolds, s.meterSaid = nil, q.Get("holding"), time.Now()
+		s.meterHas, s.meterHolds, s.meterSaid, s.meterBinding = nil, q.Get("holding"), time.Now(), q.Get("binding")
 		for _, n := range strings.Split(q.Get("have"), ",") {
 			if n != "" {
 				s.meterHas = append(s.meterHas, n)

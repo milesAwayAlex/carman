@@ -47,6 +47,10 @@ type Accounts struct {
 	Seen func(account string, li LimitInfo, at time.Time)
 	// Switched is told each switch after it is made.
 	Switched func(Switch)
+	// Told is told, in the manual mode, each time a person tells the proxy
+	// which account to hold, after the first word the meter takes: the
+	// account, also when it is the one held already.
+	Told func(account string)
 
 	mu     sync.Mutex
 	creds  map[string]string
@@ -65,6 +69,7 @@ type Accounts struct {
 	// manual mode.
 	forAgents map[string]string
 	refused   string // the account the log last named that the meter has not
+	heldAt    time.Time
 }
 
 // TypeModelAccountFor is recorded when the requests of one model begin or
@@ -361,6 +366,17 @@ func (a *Accounts) HeldFor(agent string) (string, bool) {
 	return account, ok && a.creds[account] != ""
 }
 
+// CredentialOf is one account's credential, if the meter has it.
+func (a *Accounts) CredentialOf(name string) (string, bool) {
+	if a == nil {
+		return "", false
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	cred, ok := a.creds[name]
+	return cred, ok && cred != ""
+}
+
 // Names are the accounts the meter has a credential for.
 func (a *Accounts) Names() []string {
 	a.mu.Lock()
@@ -527,6 +543,8 @@ func (a *Accounts) choose(now time.Time) (string, string, string) {
 // the proxy held last, and each one's standing as last read.
 type Logged struct {
 	Held string `json:"held,omitempty"`
+	// HeldAt is when the proxy was last told which account to hold.
+	HeldAt time.Time `json:"held_at,omitzero"`
 	// For is the account held for named agents, by agent, beside the one
 	// held for everybody (the manual mode).
 	For      map[string]string        `json:"for,omitempty"`
@@ -556,6 +574,12 @@ func (a *Accounts) Seed(l Logged) {
 		was := a.held
 		if ok && l.Held != a.held {
 			a.held, a.since = l.Held, a.now()
+		}
+		// Told again since the meter last asked, the same account or
+		// another: whoever listens is told (not of the word it starts on).
+		told := a.seeded && ok && (l.Held != was || l.HeldAt.After(a.heldAt))
+		if ok && l.HeldAt.After(a.heldAt) {
+			a.heldAt = l.HeldAt
 		}
 		a.seeded = true
 		// The accounts held for named agents, as the log has them now:
@@ -587,6 +611,9 @@ func (a *Accounts) Seed(l Logged) {
 		}
 		if !ok {
 			a.refused = l.Held
+		}
+		if told && a.Told != nil {
+			a.Told(l.Held)
 		}
 		return
 	}

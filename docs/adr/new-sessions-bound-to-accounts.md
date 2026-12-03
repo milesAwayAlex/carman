@@ -1,10 +1,12 @@
-# new-sessions-bound-to-accounts: A session is bound to one account while its prompt cache lives, placed by readings and moved only by the API's refusal; built in shadow
+# new-sessions-bound-to-accounts: A session is bound to one account while its prompt cache lives, placed by readings and moved only by the API's refusal; in shadow first, then live
 
 Status: Proposed (2026-12-03). The owner: "i like the idea of sticky
 sessions until cache expiration. it's a go in principle"; "in general the
 5-hour bound accounts should be preferred over the 7-day ones. go to build
-the system in shadow". Stands beside ADRs 0077, 0078 and 0081, and changes
-none of them: see "How it stands to the others".
+the system in shadow"; and, the same day: "once the account-switching
+logic is ready, be sure to start using account A for new or reassigned
+agents ... we should be preferring it". Stands beside ADRs 0077, 0078 and
+0081, and changes none of them: see "How it stands to the others".
 
 ## Context
 
@@ -90,12 +92,21 @@ nothing and take no turn, so an id nobody uses again is never placed.
 
 **A hold is above a binding.** `dispatcher account hold NAME --for
 AGENTS` wins for those agents: their sessions are neither placed nor moved
-while it stands. A binding they had is kept, not dropped: it lapses by its
+while it stands, and their requests go out on that account, a refused one
+being refused. A binding they had is kept, not dropped: it lapses by its
 own time, and if the hold is released before, the session goes on where it
-was bound. The hold for everybody (`dispatcher account hold NAME`) is, in
-the manual mode, where every request goes today; when bindings decide, it
-will mean the same as a hold for every agent, and its release hands the
-sessions back to their bindings.
+was bound.
+
+The account held for everybody (`dispatcher account hold NAME`) is, where
+bindings decide, three things. It is where a request with no session goes,
+and one of a session not bound yet. It is the account the sessions at work
+are bound to when bindings begin to decide. And telling the proxy to hold
+an account, the one held already too, brings every session to it at once:
+every binding is put on it, its rests are forgotten (the API's next
+refusal says if it still rests), and the command says, as before, that
+every conversation loses its prompt cache. A session new after that is
+placed as any is: to keep everything on one account for good, turn the
+bindings off or name the account first in `bindingOrder`.
 
 **It survives the meter.** The table is recorded in the dispatcher's log
 when it has changed, every five minutes and when the meter is told to end
@@ -103,12 +114,16 @@ when it has changed, every five minutes and when the meter is told to end
 latest and for what was told since (`GET /v1/meter/bindings`). It is
 bounded: 2000 bindings, the one longest silent going first.
 
-## Shadow
+## Shadow, then live
 
-This is built in shadow and decides nothing. With
-`egress.model.accounts.binding: shadow` every request goes out exactly as
-without it, on the account held or held for its agent, and gets the API's
-own answer. Beside that the meter records:
+`egress.model.accounts.binding` is `off` (the default), `shadow` or
+`live`. By the owner's rule for anything that moves usage by itself, an
+installation runs shadow on its real traffic first, its placements are
+read, and live is turned on by the owner's word.
+
+With `shadow` every request goes out exactly as without it, on the account
+held or held for its agent, and gets the API's own answer. Beside that the
+meter records:
 
 - `model.binding.would`, a few a session: placed (with every account's
   reading as it was used, and what plain taking turns would have chosen),
@@ -127,10 +142,35 @@ A refusal there moves the bindings on that account; of an account nothing
 goes out on, it knows what the log last held. It cannot show what the
 other account would have answered.
 
-`binding` takes `off` (the default) and `shadow`. A value that decides is
-refused by the chart and by the meter: it is not built, and by the owner's
-rule it is not until the shadow has been read against what the API really
-answered.
+With `live` (which needs `mode: manual`: the two rules of ADR 0078 do not
+run beside it) the bindings decide:
+
+- **Going live moves nobody.** The meter that starts live binds every
+  session at work to the account held, which is the one it is on: the
+  sessions the meter's own records of use name within the last hour and a
+  little, and those a shadow's table held. What a shadow kept says where
+  sessions would have been, and is not taken for where they are. They
+  lapse as any binding does, and are placed by the order then.
+- **A new session, or one whose binding lapsed, is placed, and its
+  requests go out on that account.**
+- **A refused request is sent again.** The request is kept whole while it
+  is under way (up to 4 MiB a request and 64 MiB together; a longer one is
+  passed on as it comes). When the API refuses it for a limit of its
+  account, the account rests, the session moves (or, a side request, goes
+  elsewhere for that model), and the same request is sent once more on the
+  new account: the caller sees the answer, not the refusal. A request not
+  kept, and one for which no other account is to be had, gets the API's
+  refusal as it was. A request of an agent an account is held for is never
+  sent elsewhere.
+- **The owner is told** when the API refuses an account, once for each
+  limit: one line, by the dispatcher.
+- The same records are kept, as what was done (`model.binding`, and the
+  tally and the table marked live), and `dispatcher account` says where
+  things went.
+
+Going back from live to shadow or off sends every request out on the
+account held again: the sessions bound elsewhere lose their prompt cache
+once.
 
 ## How it stands to the others
 
@@ -151,8 +191,10 @@ answered.
 
 ## What it does not do
 
-- It does not replay a refused request on the account the session moves
-  to: the session sees that one refusal.
+- In shadow nothing is sent again: what a move would have saved the
+  caller is not seen there.
+- Where the model's own limit is refused on every account, or every
+  account rests, the session stays and its request is refused.
 - Sessions on different accounts each write the prompts they share (the
   system prefix) once on each: not counted in the shadow's cost.
 - A model's own limit is told by "another window in that model's answers",
@@ -171,14 +213,21 @@ what is none; those two replayed through the bindings (every session moves
 once and none comes back; sessions of the refused model move, the others
 stay, a side request on it goes elsewhere); placement and its order; lapse;
 ids nobody uses again; a hold; the table taken up by a new meter.
-`binding_proxy_test.go`: through the meter itself, every request goes out
-as held and a refusal reaches the caller as it was. `scripts/check-binding.sh
-CONTEXT`: in a trial with the real proxy and meter and two made-up accounts
-on the stand-in: placement, the order, a refusal and the rest until its
-reset, a lapse, a restart of the meter, and that every request went out on
-the account held. `dispatcher account replay` against the installation's
+`binding_proxy_test.go`: through the meter itself in shadow, every request
+goes out as held and a refusal reaches the caller as it was.
+`binding_live_test.go`: live, a session at work stays, a new one goes out
+on the preferred account, a refused request is sent again and answered, one
+too long to keep is not, a held agent's is never, and a hold brings every
+session to its account. `scripts/check-binding.sh CONTEXT`: in a trial with
+the real proxy and meter and two made-up accounts on the stand-in, in
+shadow (placement, the order, a refusal and the rest until its reset, a
+lapse, a restart of the meter, every request on the account held) and then
+live (a session at work stays, a new one really goes out on the preferred
+account, a refused request is answered by the other, a hold wins, a hold
+for the agent wins, a restart). `dispatcher account replay` against the installation's
 log (2026-12-03): the 12-02 refusals, nine readings, one rest of account a
 for its five-hour window until 00:00 UTC; the 12-01 one, a rest of account
 a for that model alone.
-Not tried: on the installation's own meter; a session with no id; a
+Not tried: on the installation's own meter, in either mode; a real
+harness against live bindings (a request sent again mid-conversation); a
 subagent started by a subagent.

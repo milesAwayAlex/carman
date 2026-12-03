@@ -253,8 +253,11 @@ if command -v helm >/dev/null; then
     b="$("${bound[@]}" --set egress.model.accounts.binding=shadow --set-json 'egress.model.accounts.bindingOrder=["b","a"]')"
     grep -A1 'name: METER_BINDING$' <<<"$b" | grep -q 'value: shadow' && grep -A1 'name: METER_BINDING_ORDER$' <<<"$b" | grep -q 'value: "b,a"' ||
         { echo "the chart does not tell the meter to bind sessions to accounts in shadow, in the order given" >&2; exit 1; }
-    if "${bound[@]}" --set egress.model.accounts.binding=on >/dev/null 2>&1 || "${reach[@]}" --set agent.modelCredential=proxy --set-json 'agent.sandbox.api.addresses=["10.0.0.1"]' --set egress.model.accounts.binding=shadow >/dev/null 2>&1; then
-        echo "the chart takes a binding that decides (not built), or one with a single account" >&2; exit 1
+    "${bound[@]}" --set egress.model.accounts.binding=live | grep -A1 'name: METER_BINDING$' | grep -q 'value: live' ||
+        { echo "the chart does not tell the meter that sessions' bindings decide (live)" >&2; exit 1; }
+    if "${bound[@]}" --set egress.model.accounts.binding=on >/dev/null 2>&1 || "${reach[@]}" --set agent.modelCredential=proxy --set-json 'agent.sandbox.api.addresses=["10.0.0.1"]' --set egress.model.accounts.binding=shadow >/dev/null 2>&1 ||
+        "${bound[@]}" --set egress.model.accounts.mode=rules --set egress.model.accounts.binding=live >/dev/null 2>&1; then
+        echo "the chart takes a binding it does not know, one with a single account, or live bindings beside the meter's own switching rules" >&2; exit 1
     fi
     # Effort (ADR 0082): an agent's own
     # before the one for all, in every agent's pod; none said, none set;

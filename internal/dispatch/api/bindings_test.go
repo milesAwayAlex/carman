@@ -86,3 +86,71 @@ func TestR10AMeterTakesUpTheBindingsTheLogKeeps(t *testing.T) {
 		t.Errorf("an agent records a binding: %d", code)
 	}
 }
+
+// TestR10WhereBindingsDecide: a meter whose bindings decide says so; the
+// dispatcher gives it the sessions at work by the records of use, for the
+// moment bindings begin to decide; what it did is kept apart from what a
+// shadow would have done and given back in the log's order; and holding
+// the account that is held already is then taken, since it brings the
+// sessions bound elsewhere to it.
+func TestR10WhereBindingsDecide(t *testing.T) {
+	store := &bindingStore{}
+	now := time.Now()
+	s := &Server{Store: store, Tokens: map[string]Role{"o": RoleOwner, "m": RoleMeter}, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	srv := httptest.NewServer(s.Handler())
+	defer srv.Close()
+	call := func(token, method, path string, body any) (int, string) {
+		b, _ := json.Marshal(body)
+		req, _ := http.NewRequest(method, srv.URL+path, strings.NewReader(string(b)))
+		req.Header.Set("Authorization", "Bearer "+token)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		out, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(out)
+	}
+	emit := func(typ string, v any) {
+		data, _ := json.Marshal(v)
+		if code, body := call("m", "POST", "/v1/events", EmitRequest{Type: typ, Subject: "s", Data: data}); code != 200 {
+			t.Fatalf("%s: %d %s", typ, code, body)
+		}
+	}
+	emit(meter.TypeModelUsage, meter.Record{Agent: "desk", Sessions: []string{"at-work", "also"}, To: now.Add(-10 * time.Minute)})
+	emit(meter.TypeModelUsage, meter.Record{Agent: "desk", Sessions: []string{"at-work"}, To: now.Add(-2 * time.Minute)})
+	emit(meter.TypeModelUsage, meter.Record{Agent: "desk", Sessions: []string{"long-silent"}, To: now.Add(-3 * time.Hour)})
+	emit(meter.TypeBindingTable, meter.BindingTable{At: now, Live: true})
+	emit(meter.TypeBinding, meter.Would{Kind: "placed", Live: true, Session: "new", To: "a", At: now})
+	emit(meter.TypeBindingWould, meter.Would{Kind: "placed", Session: "shadowed", To: "b", At: now})
+	emit(meter.TypeBinding, meter.Would{Kind: "rested", Live: true, From: "a", Limit: "five_hour", Until: now.Add(time.Hour).Unix(), At: now})
+	var kept KeptBindings
+	code, body := call("m", "GET", "/v1/meter/bindings", nil)
+	if code != 200 || json.Unmarshal([]byte(body), &kept) != nil || kept.Table == nil || !kept.Table.Live {
+		t.Fatalf("%d %s", code, body)
+	}
+	if len(kept.Active) != 2 || now.Sub(kept.Active["at-work"]) > 3*time.Minute || kept.Active["also"].IsZero() {
+		t.Errorf("the sessions at work: %v", kept.Active)
+	}
+	if len(kept.Since) != 3 || kept.Since[0].Session != "new" || kept.Since[1].Session != "shadowed" || kept.Since[2].Kind != "rested" {
+		t.Errorf("what was told since, in the log's order: %+v", kept.Since)
+	}
+	// A hold of the account held already: refused where bindings do not
+	// decide, taken where they do.
+	hold := AccountRequest{Account: "one", Why: "everybody on it", Now: true}
+	call("m", "GET", "/v1/meter/accounts?have=one,two&holding=one", nil)
+	if code, body := call("o", "POST", "/v1/model/account", hold); code != 200 {
+		t.Fatalf("the first hold: %d %s", code, body)
+	}
+	if code, body := call("o", "POST", "/v1/model/account", hold); code != 400 || !strings.Contains(body, "already") {
+		t.Errorf("held already, no bindings: %d %s", code, body)
+	}
+	call("m", "GET", "/v1/meter/accounts?have=one,two&holding=one&binding=live", nil)
+	if code, body := call("o", "POST", "/v1/model/account", hold); code != 200 {
+		t.Errorf("held already, bindings deciding: %d %s", code, body)
+	}
+	var held AccountHeld
+	if _, body := call("o", "GET", "/v1/model/account", nil); json.Unmarshal([]byte(body), &held) != nil || held.Binding != "live" {
+		t.Errorf("how the meter binds: %s", body)
+	}
+}

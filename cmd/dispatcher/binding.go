@@ -25,13 +25,16 @@ func eventsOf(ctx context.Context, c *api.Client, typ string, last int) ([]api.R
 	return out, err
 }
 
-// shadowLines reads the shadow's records of the last day and says them.
+// shadowLines reads the bindings' records of the last day and says them:
+// what was done where they decide, what would have been done in shadow.
 // Nothing when there are none, or when the caller may not read the log.
 func shadowLines(ctx context.Context, c *api.Client, now time.Time) []string {
 	told, err := eventsOf(ctx, c, meter.TypeBindingWould, 1000)
 	if err != nil {
 		return nil
 	}
+	done, _ := eventsOf(ctx, c, meter.TypeBinding, 1000)
+	told = append(told, done...)
 	tallies, _ := eventsOf(ctx, c, meter.TypeBindingTally, 1000)
 	tables, _ := eventsOf(ctx, c, meter.TypeBindingTable, 1)
 	return bindingLines(told, tallies, tables, now)
@@ -67,15 +70,27 @@ func byAccount[T any](m map[string]T, say func(T) string) string {
 
 func bindingLines(told, tallies, tables []api.Record, now time.Time) []string {
 	since := now.Add(-24 * time.Hour)
+	// Which is said: what the bindings did, where they decide now (the
+	// table as last kept says), else what they would have done.
+	live := false
+	var table *meter.BindingTable
+	if len(tables) == 1 {
+		var t meter.BindingTable
+		if json.Unmarshal(tables[0].Data, &t) == nil {
+			table, live = &t, t.Live
+		}
+	}
 	placed, turns, lapsed, diverted := map[string]int{}, map[string]int{}, 0, 0
-	var moves []meter.Would
+	var moves, words []meter.Would
 	cache := int64(0)
 	for _, r := range told {
 		var w meter.Would
-		if r.Time.Before(since) || json.Unmarshal(r.Data, &w) != nil {
+		if r.Time.Before(since) || json.Unmarshal(r.Data, &w) != nil || w.Live != live {
 			continue
 		}
 		switch w.Kind {
+		case "adopted", "held":
+			words = append(words, w)
 		case "placed":
 			placed[w.To]++
 			if w.Turns != "" {
@@ -104,9 +119,10 @@ func bindingLines(told, tallies, tables []api.Record, now time.Time) []string {
 	}
 	for _, r := range tallies {
 		var t struct {
+			Live bool               `json:"live"`
 			Rows []meter.BoundTally `json:"rows"`
 		}
-		if r.Time.Before(since) || json.Unmarshal(r.Data, &t) != nil {
+		if r.Time.Before(since) || json.Unmarshal(r.Data, &t) != nil || t.Live != live {
 			continue
 		}
 		for _, row := range t.Rows {
@@ -115,20 +131,23 @@ func bindingLines(told, tallies, tables []api.Record, now time.Time) []string {
 			add(byTurns, row.Turns, row)
 		}
 	}
-	if len(placed) == 0 && len(moves) == 0 && len(would) == 0 {
+	if len(placed) == 0 && len(moves) == 0 && len(would) == 0 && len(words) == 0 {
 		return nil
 	}
 	out := []string{"sessions bound to accounts, in shadow (what would have been done; every request went out as held), the last 24 hours:"}
-	if len(tables) == 1 {
-		var t meter.BindingTable
-		if json.Unmarshal(tables[0].Data, &t) == nil {
-			live := map[string]int{}
+	if live {
+		out = []string{"sessions bound to accounts (each session's requests go out on its account; one with no session on the account held), the last 24 hours:"}
+	}
+	if table != nil {
+		{
+			t := *table
+			bound := map[string]int{}
 			for _, b := range t.Bindings {
 				if now.Sub(b.Last) <= 65*time.Minute {
-					live[b.Account]++
+					bound[b.Account]++
 				}
 			}
-			l := fmt.Sprintf("  bound now (as kept %s): %s", t.At.UTC().Format("15:04 UTC"), byAccount(live, strconv.Itoa))
+			l := fmt.Sprintf("  bound now (as kept %s): %s", t.At.UTC().Format("15:04 UTC"), byAccount(bound, strconv.Itoa))
 			var rests []string
 			for _, n := range sortedKeys(t.Rests) {
 				for _, k := range sortedKeys(t.Rests[n]) {
@@ -145,13 +164,30 @@ func bindingLines(told, tallies, tables []api.Record, now time.Time) []string {
 	}
 	out = append(out, fmt.Sprintf("  sessions placed: %s; plain taking turns would have placed: %s", byAccount(placed, strconv.Itoa), byAccount(turns, strconv.Itoa)))
 	say := func(s sum) string { return fmt.Sprintf("%s tokens in %d requests", tokenCount(s.tokens), s.requests) }
-	if len(would) > 0 {
+	sort.Slice(words, func(i, j int) bool { return words[i].At.Before(words[j].At) })
+	for _, w := range words {
+		switch w.Kind {
+		case "adopted":
+			out = append(out, fmt.Sprintf("  %s: bindings began to decide; the %d sessions at work stayed on account %s", w.At.UTC().Format("01-02 15:04"), w.Requests, w.To))
+		case "held":
+			out = append(out, fmt.Sprintf("  %s: the proxy was told to hold account %s; %d sessions bound elsewhere came to it", w.At.UTC().Format("01-02 15:04"), w.To, w.Requests))
+		}
+	}
+	switch {
+	case len(would) > 0 && live:
+		out = append(out, "  went out on:            "+byAccount(went, say))
+		out = append(out, "  by taking turns it would have been: "+byAccount(byTurns, say))
+	case len(would) > 0:
 		out = append(out, "  would have gone out on: "+byAccount(would, say))
 		out = append(out, "  by taking turns:        "+byAccount(byTurns, say))
 		out = append(out, "  went out on:            "+byAccount(went, say))
 	}
-	out = append(out, fmt.Sprintf("  moves on the API's refusal: %d, which would have had %s tokens of prompt cache written again; side requests sent elsewhere: %d; bindings lapsed: %d",
-		len(moves), tokenCount(cache), diverted, lapsed))
+	cost := "which would have had"
+	if live {
+		cost = "which had"
+	}
+	out = append(out, fmt.Sprintf("  moves on the API's refusal: %d, %s %s tokens of prompt cache written again; side requests sent elsewhere: %d; bindings lapsed: %d",
+		len(moves), cost, tokenCount(cache), diverted, lapsed))
 	sort.Slice(moves, func(i, j int) bool { return moves[i].At.Before(moves[j].At) })
 	if len(moves) > 8 {
 		out = append(out, fmt.Sprintf("    (the latest 8 of %d)", len(moves)))

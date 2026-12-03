@@ -105,7 +105,7 @@ func TestR10ShadowChangesNothingThatGoesOut(t *testing.T) {
 	if code := ask("s1", message); code != 429 {
 		t.Errorf("the API's refusal did not reach the caller as it was: %d", code)
 	}
-	if b, _ := bindings.Bound("s1"); b.Account != "b" || len(told) != 2 || told[1].Kind != "moved" || told[1].Limit != "five_hour" || told[1].Until != reset || told[1].CacheTokens != 9000 {
+	if b, _ := bindings.Bound("s1"); b.Account != "b" || len(told) != 3 || told[1].Kind != "rested" || told[2].Kind != "moved" || told[2].Limit != "five_hour" || told[2].Until != reset || told[2].CacheTokens != 9000 || told[2].Live {
 		t.Fatalf("moved: %+v, %+v", b, told)
 	}
 	refuse = false

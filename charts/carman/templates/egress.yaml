@@ -313,13 +313,15 @@ spec:
               value: {{ .readEvery | quote }}
             {{- end }}
             {{- $binding := .binding | default "off" | toString }}
-            {{- if not (has $binding (list "off" "shadow")) }}{{ fail (printf "egress.model.accounts.binding is off or shadow (sessions bound to accounts are worked out and recorded, and decide nothing yet); got %q" $binding) }}{{ end }}
-            {{- if eq $binding "shadow" }}
-            {{- if not .enabled }}{{ fail "egress.model.accounts.binding: shadow needs egress.model.accounts.enabled: there is nothing to bind a session to with one account" }}{{ end }}
-            # Sessions bound to accounts, in shadow: worked out and recorded,
+            {{- if not (has $binding (list "off" "shadow" "live")) }}{{ fail (printf "egress.model.accounts.binding is off, shadow (worked out and recorded, deciding nothing) or live; got %q" $binding) }}{{ end }}
+            {{- if ne $binding "off" }}
+            {{- if not .enabled }}{{ fail (printf "egress.model.accounts.binding: %s needs egress.model.accounts.enabled: there is nothing to bind a session to with one account" $binding) }}{{ end }}
+            {{- if and (eq $binding "live") (ne (.mode | default "rules") "manual") }}{{ fail "egress.model.accounts.binding: live needs egress.model.accounts.mode: manual: where the meter's own rules change the account held, sessions are not bound as well" }}{{ end }}
+            # Sessions bound to accounts. shadow: worked out and recorded,
             # nothing changed about which account a request goes out on.
+            # live: a session's requests go out on its account.
             - name: METER_BINDING
-              value: shadow
+              value: {{ $binding }}
             {{- with .bindingOrder }}
             - name: METER_BINDING_ORDER
               value: {{ join "," . | quote }}

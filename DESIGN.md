@@ -725,13 +725,17 @@ which are the weakest parts. Three things are meant to keep that manageable:
   changes the account itself by two rules (the week that ends soonest
   with room; another at the ceiling of a five-hour window, until its
   reset), reading the account it does not hold once an hour (ADR
-  0078, proposed). Sessions bound to accounts (ADR
-  new-sessions-bound-to-accounts, proposed) is built in shadow: the meter
-  works out where each session would be (one account while its prompt
-  cache lives; placed by the last readings, accounts with a five-hour
-  window first; moved only when the API refuses its account, which then
-  rests for that limit until its reset) and records it and what it would
-  have cost, and changes nothing about where a request goes.
+  0078, proposed). Sessions may be bound to accounts (ADR
+  new-sessions-bound-to-accounts, proposed): one account for a session
+  while its prompt cache lives; placed by the last readings, accounts
+  with a five-hour window first; moved only when the API refuses its
+  account, which then rests for that limit until its reset. In shadow the
+  meter works this out and records it and what it would have cost, and
+  changes nothing about where a request goes. Live, a session's requests
+  go out on its account; the sessions at work when it begins stay where
+  they are; a request refused for a limit is sent again on the account
+  the session moves to; and the account held is where requests with no
+  session go and where a person's word brings every session at once.
   Which account it should hold is computed by the dispatcher from the
   readings, with no model (`dispatcher plan`; ADR
   0077, proposed): each account's room after

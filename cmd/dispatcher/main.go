@@ -864,7 +864,13 @@ func serve(ctx context.Context) error {
 		if err != nil {
 			return meter.Logged{}, err
 		}
-		return loggedAccounts(planOf(rs, changes, time.Now(), defaultPlan())), nil
+		l := loggedAccounts(planOf(rs, changes, time.Now(), defaultPlan()))
+		// When the proxy was last told which account to hold: told again,
+		// the same one or another, the meter hears of it.
+		if len(changes) > 0 {
+			l.HeldAt = changes[len(changes)-1].Time
+		}
+		return l, nil
 	}
 	// The owner's list of what is to be done (ADR 0077), and, where the
 	// installation says, the queue that works through it by itself (ADR
