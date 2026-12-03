@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -97,18 +98,18 @@ type accountPlan struct {
 	// Extra is the latest word on the account's extra usage (allowed:
 	// past a limit the API answers, paid for apart from the plan), and
 	// Past the limits it is past now and answered on all the same.
-	Extra    string   `json:"extra_usage,omitempty"`
-	Past     []string `json:"past_limits,omitempty"`
-	Cost     float64  `json:"cost"`          // of the week, for one full five-hour window
-	CostOwn  float64  `json:"cost_own"`      // of a model's own week, the same
-	Measured float64  `json:"measured_over"` // five-hour windows the cost was measured over; 0: the default
-	Room     float64  `json:"room"`          // of the week, for the agents
-	RoomOwn  float64  `json:"room_own"`      // of the tightest model's own week
-	OwnModel string   `json:"own_model,omitempty"`
-	Windows  float64  `json:"windows"`     // full five-hour windows the room is
-	WindowsO float64  `json:"windows_own"` // of them, on the model whose own week is tightest
-	Urgency  float64  `json:"urgency"`     // windows per hour to the weekly reset
-	Admits   bool     `json:"admits"`      // rule 5: work that can wait may run on it now
+	Extra    string      `json:"extra_usage,omitempty"`
+	Past     []pastLimit `json:"past_limits,omitempty"`
+	Cost     float64     `json:"cost"`          // of the week, for one full five-hour window
+	CostOwn  float64     `json:"cost_own"`      // of a model's own week, the same
+	Measured float64     `json:"measured_over"` // five-hour windows the cost was measured over; 0: the default
+	Room     float64     `json:"room"`          // of the week, for the agents
+	RoomOwn  float64     `json:"room_own"`      // of the tightest model's own week
+	OwnModel string      `json:"own_model,omitempty"`
+	Windows  float64     `json:"windows"`     // full five-hour windows the room is
+	WindowsO float64     `json:"windows_own"` // of them, on the model whose own week is tightest
+	Urgency  float64     `json:"urgency"`     // windows per hour to the weekly reset
+	Admits   bool        `json:"admits"`      // rule 5: work that can wait may run on it now
 	// Goes: the same for the account held, which is worked until it is a
 	// band ahead of its line, so that two accounts on their lines are not
 	// switched between at every look.
@@ -352,9 +353,12 @@ type advice struct {
 // choose is rules 3 and 4 among the accounts. Those whose five-hour
 // window has room come first, of them those rule 5 admits work on, of them
 // the one with the most room for the time it has left. sinceSwitch is how
-// long the held one has been held.
+// long the held one has been held. An account that is past a limit and
+// answered all the same, on extra usage, is none to hold: what goes out
+// on it is paid for apart from the plan (ADR 0088).
 func choose(as []accountPlan, held string, sinceSwitch time.Duration, c planConfig) advice {
 	var cur, best *accountPlan
+	var paid []string
 	admits := func(a *accountPlan) bool {
 		if a.Name == held {
 			return a.Goes
@@ -372,6 +376,10 @@ func choose(as []accountPlan, held string, sinceSwitch time.Duration, c planConf
 		if a.Name == held {
 			cur = a
 		}
+		if len(a.Past) > 0 {
+			paid = append(paid, label(a.Name)+" is past "+pastLimits(a.Past)+" and answered on extra usage")
+			continue
+		}
 		if !a.Known || a.Five.Used >= c.Ceiling {
 			continue
 		}
@@ -387,6 +395,8 @@ func choose(as []accountPlan, held string, sinceSwitch time.Duration, c planConf
 		return s
 	}
 	switch {
+	case best == nil && cur != nil && len(paid) > 0:
+		return advice{Account: held, Rule: 4, Why: fmt.Sprintf("%s, and no other account's five-hour window is under %s: only work that cannot wait runs until one resets", strings.Join(paid, "; "), pct(c.Ceiling))}
 	case best == nil && cur != nil:
 		return advice{Account: held, Rule: 4, Why: fmt.Sprintf("every account's five-hour window is at %s or more: only work that cannot wait runs until one resets", pct(c.Ceiling))}
 	case best == nil:
@@ -394,6 +404,9 @@ func choose(as []accountPlan, held string, sinceSwitch time.Duration, c planConf
 	case cur == nil || !cur.Known:
 		return advice{Account: best.Name, Rule: 3, Switch: best.Name != held,
 			Why: rate(best) + ", the most; the standing of the one held is not known"}
+	case len(cur.Past) > 0:
+		return advice{Account: best.Name, Rule: 4, Switch: true,
+			Why: fmt.Sprintf("%s is past %s and answered on extra usage, which is paid for apart from the plan; %s", label(cur.Name), pastLimits(cur.Past), rate(best))}
 	case cur.Five.Used >= c.Ceiling:
 		return advice{Account: best.Name, Rule: 4, Switch: true,
 			Why: fmt.Sprintf("the five-hour window of %s is at %s, of %s at %s", label(cur.Name), pct(cur.Five.Used), label(best.Name), pct(best.Five.Used))}
@@ -538,6 +551,8 @@ func simulate(start []accountPlan, held string, now time.Time, c planConfig) ([]
 		cut := false
 		for i := range as {
 			a := &as[i]
+			// A limit it was past is new at its reset.
+			a.Past = slices.DeleteFunc(slices.Clone(a.Past), func(p pastLimit) bool { return p.Until.IsZero() || !p.Until.After(t) })
 			if !a.Five.Reset.IsZero() && !a.Five.Reset.After(t) {
 				a.Five = winAt{}
 			}
@@ -644,7 +659,7 @@ func planLines(p budgetPlan) []string {
 		}
 		switch {
 		case len(a.Past) > 0:
-			l += "; EXTRA USAGE IN USE (paid for apart from the plan): past " + strings.Join(a.Past, "; ")
+			l += "; EXTRA USAGE IN USE (paid for apart from the plan): past " + pastLimits(a.Past)
 		case a.Extra == "allowed" || a.Extra == "allowed_warning":
 			l += "; extra usage allowed (past a limit it is answered, and paid for)"
 		}

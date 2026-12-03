@@ -308,7 +308,42 @@ func TestR10ARejectedStandingThatWasAnswered(t *testing.T) {
 		t.Errorf("readings that say nothing of extra usage:\n%s", got)
 	}
 	a := standingOf("a", records(logged(day(18, 7, 3), "claude-haiku-5-5", room, ""), logged(day(20, 1, 20), "claude-fable-5-2", own, "")), day(20, 30, 0), defaultPlan())
-	if a.Extra != "allowed" || len(a.Past) != 1 || a.Past[0] != "claude-fable-5-2's own limit until 12-04 18:00 UTC" {
+	if a.Extra != "allowed" || len(a.Past) != 1 || a.Past[0].String() != "claude-fable-5-2's own limit until 12-04 18:00 UTC" {
 		t.Errorf("the plan's account: extra usage %q, past %v", a.Extra, a.Past)
+	}
+}
+
+// TestR10ThePlanAdvisesNoAccountOnExtraUsage: an account that is past a
+// limit and answered all the same is none to hold, however much room its
+// week has: what goes out on it is paid for apart from the plan. The plan
+// does not advise switching to it, advises leaving it where it is the one
+// held and another has room, and counts it again after the limit's reset.
+func TestR10ThePlanAdvisesNoAccountOnExtraUsage(t *testing.T) {
+	now := time.Date(2026, 12, 3, 21, 22, 0, 0, time.UTC)
+	c := defaultPlan()
+	a := accountPlan{Name: "a", Known: true, Admits: true, Goes: true, Urgency: 0.116,
+		Five: winAt{Used: 0.74, Reset: now.Add(3 * time.Hour)}, Week: winAt{Used: 0.6, Reset: now.Add(21 * time.Hour)},
+		Extra: "allowed", Past: []pastLimit{{Limit: "claude-fable-5-2's own limit", Until: now.Add(21 * time.Hour)}}}
+	b := accountPlan{Name: "b", Known: true, Admits: true, Goes: true, Urgency: 0.091, NoFive: true, Week: winAt{Used: 0.21, Reset: now.Add(69 * time.Hour)}}
+	// As the installation stood: b held, a with more room an hour.
+	if adv := choose([]accountPlan{a, b}, "b", 24*time.Hour, c); adv.Switch || adv.Account != "b" {
+		t.Errorf("b held, a on extra usage: %+v", adv)
+	}
+	// a held: leave it.
+	adv := choose([]accountPlan{a, b}, "a", 24*time.Hour, c)
+	if !adv.Switch || adv.Account != "b" || adv.Rule != 4 || !strings.Contains(adv.Why, "account a is past claude-fable-5-2's own limit until 12-04 18:22 UTC and answered on extra usage") {
+		t.Errorf("a held, on extra usage: %+v", adv)
+	}
+	// No other account to go to: it stays, and says why.
+	full := b
+	full.NoFive, full.Five = false, winAt{Used: 0.9, Reset: now.Add(time.Hour)}
+	adv = choose([]accountPlan{a, full}, "a", 24*time.Hour, c)
+	if adv.Switch || adv.Account != "a" || !strings.Contains(adv.Why, "answered on extra usage") {
+		t.Errorf("a held on extra usage, b at its ceiling: %+v", adv)
+	}
+	// Without the mark it is as it was: a, by its room.
+	a.Past = nil
+	if adv := choose([]accountPlan{a, b}, "b", 24*time.Hour, c); !adv.Switch || adv.Account != "a" {
+		t.Errorf("a not on extra usage: %+v", adv)
 	}
 }

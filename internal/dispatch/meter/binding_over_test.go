@@ -259,3 +259,71 @@ func TestR10AnAnswerPastTheLimitThroughTheMeter(t *testing.T) {
 		}
 	}
 }
+
+// TestR10AnAnswerPastAWindowAlreadyOverRestsNothing: an answer given just
+// before a window's reset arrives after it, and says rejected for a
+// window whose reset has passed. Nothing was refused and that window is
+// over: no rest, nothing told. A 429 that names no reset to come rests the
+// account a little, as before.
+func TestR10AnAnswerPastAWindowAlreadyOverRestsNothing(t *testing.T) {
+	after := time.Date(2026, 12, 3, 19, 0, 2, 0, time.UTC) // the 18:55 answer's window reset at 19:00:00
+	if got, why := Classify(200, info(t, fiveHourOver), true, after); len(got) != 0 || !strings.Contains(why, "whose reset has passed") {
+		t.Errorf("an answer past a window that is over: %+v, %q", got, why)
+	}
+	if got, _ := Classify(429, info(t, fiveHourOver), true, after); len(got) != 1 || got[0].Named || got[0].Over || got[0].Until != after.Add(noReset).Unix() {
+		t.Errorf("a refusal that names a reset already past: %+v", got)
+	}
+	s := newShadow("a", "b")
+	s.Live = true
+	s.now = after
+	s.Answered(Answered{Session: "desk-1", Agent: "desk", Model: "claude-fable-5-2", Actual: "a", Status: 200, Info: info(t, fiveHourOver), Said: true, Sent: after.Add(-9 * time.Second)})
+	if got := s.kinds(); got != "" {
+		t.Errorf("told: %s", got)
+	}
+	if table, _ := s.Table(); len(table.Rests) != 0 {
+		t.Errorf("it rests: %+v", table.Rests)
+	}
+}
+
+// TestR10WhenEveryAccountRestsOneThatAnswersComesFirst: every account
+// rests, one because it is past its limit and answered on extra usage,
+// the other because the API refuses it. A new session goes to the one
+// that answers, whichever reset comes first, as the sessions bound there
+// stay; and a session on the refused one moves to it. With none that
+// answers, it is the one free again soonest, as before.
+func TestR10WhenEveryAccountRestsOneThatAnswersComesFirst(t *testing.T) {
+	const fable = "claude-fable-5-2"
+	// Account b refused (429) until an hour from then; a past its limit until three hours on.
+	const refusedSoon = `{"status":"rejected","resetsAt":1796326800,"rateLimitType":"seven_day","unifiedWindows":{"seven_day":{"utilization":1,"resetsAt":1796326800,"status":"rejected"}}}`
+	const overLong = `{"status":"rejected","resetsAt":1796334000,"rateLimitType":"five_hour","utilization":1,"unifiedWindows":{"five_hour":{"utilization":1,"resetsAt":1796334000,"status":"rejected"},"seven_day":{"utilization":0.48,"resetsAt":1796407200,"status":"allowed"}}}`
+	s := newShadow("a", "b")
+	s.Live = true
+	s.now = time.Date(2026, 12, 3, 18, 40, 0, 0, time.UTC)
+	s.read("a", info(t, roomBefore))
+	s.read("b", info(t, otherRoom))
+	s.Answered(Answered{Session: "x", Model: fable, Actual: "b", Status: 429, Info: info(t, refusedSoon), Said: true, Sent: s.now})
+	if to := s.main("on-b", fable, "b"); to != "a" {
+		t.Fatalf("placed on %s", to)
+	}
+	s.Answered(Answered{Session: "y", Model: fable, Actual: "a", Status: 200, Info: info(t, overLong), Said: true, Sent: s.now})
+	s.kinds()
+	if to := s.main("new", fable, "b"); to != "a" {
+		t.Errorf("every account rests, a answers and b refuses (b is free sooner): a new session is placed on %s", to)
+	}
+	if len(s.told) != 1 || !strings.Contains(s.told[0].Why, "answers still, on extra usage") {
+		t.Errorf("told: %+v", s.told)
+	}
+	if to, _ := s.Placing(); to != "a" {
+		t.Errorf("what the queue is told: %s", to)
+	}
+	// Both refused: the one free again soonest.
+	s = newShadow("a", "b")
+	s.Live = true
+	s.now = time.Date(2026, 12, 3, 18, 40, 0, 0, time.UTC)
+	s.Answered(Answered{Session: "x", Model: fable, Actual: "b", Status: 429, Info: info(t, refusedSoon), Said: true, Sent: s.now})
+	s.Answered(Answered{Session: "y", Model: fable, Actual: "a", Status: 429, Info: info(t, overLong), Said: true, Sent: s.now})
+	s.kinds()
+	if to := s.main("new", fable, "b"); to != "b" {
+		t.Errorf("every account refused: a new session is placed on %s, not the one free again soonest", to)
+	}
+}

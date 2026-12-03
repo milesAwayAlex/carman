@@ -449,7 +449,7 @@ func usageLines(rs []dispatch.Record, now time.Time) []string {
 // latest word on whether it has it (allowed, rejected, or nothing said),
 // and the limits it is past now and answered on all the same, by each
 // model's latest reading.
-func extraUsage(rs []dispatch.Record, now time.Time) (status string, past []string) {
+func extraUsage(rs []dispatch.Record, now time.Time) (status string, past []pastLimit) {
 	for _, r := range rs {
 		var rd reading
 		if json.Unmarshal(r.Data, &rd) == nil && rd.Info.OverageStatus != "" {
@@ -464,20 +464,40 @@ func extraUsage(rs []dispatch.Record, now time.Time) (status string, past []stri
 		if !refused || !rd.answeredOver(r.Source) || (!until.IsZero() && !until.After(now)) {
 			continue
 		}
-		limit := strings.ReplaceAll(rd.refusedLimit(), "_", "-")
+		p := pastLimit{Limit: strings.ReplaceAll(rd.refusedLimit(), "_", "-"), Until: until}
 		if !sharedWindows[rd.refusedLimit()] {
-			limit = rd.Model + "'s own limit"
+			p.Limit = rd.Model + "'s own limit"
 		}
-		if !until.IsZero() {
-			limit += " until " + until.Format("01-02 15:04 UTC")
-		}
-		if !seen[limit] {
-			seen[limit] = true
-			past = append(past, limit)
+		if !seen[p.String()] {
+			seen[p.String()] = true
+			past = append(past, p)
 		}
 	}
-	sort.Strings(past)
+	sort.Slice(past, func(i, j int) bool { return past[i].String() < past[j].String() })
 	return status, past
+}
+
+// pastLimit is a limit an account is past and answered on all the same,
+// on extra usage, and until when (its reset), if the answer said.
+type pastLimit struct {
+	Limit string    `json:"limit"`
+	Until time.Time `json:"until,omitzero"`
+}
+
+func (p pastLimit) String() string {
+	if p.Until.IsZero() {
+		return p.Limit
+	}
+	return p.Limit + " until " + p.Until.UTC().Format("01-02 15:04 UTC")
+}
+
+// pastLimits says them in words.
+func pastLimits(past []pastLimit) string {
+	out := make([]string, len(past))
+	for i, p := range past {
+		out[i] = p.String()
+	}
+	return strings.Join(out, "; ")
 }
 
 // extraUsageLine says it in a line of the standing, or nothing where the
@@ -486,7 +506,7 @@ func extraUsageLine(rs []dispatch.Record, now time.Time) string {
 	status, past := extraUsage(rs, now)
 	switch {
 	case len(past) > 0:
-		return "  EXTRA USAGE IN USE (paid for apart from the plan): past " + strings.Join(past, "; ") + ", and answered all the same"
+		return "  EXTRA USAGE IN USE (paid for apart from the plan): past " + pastLimits(past) + ", and answered all the same"
 	case status == "allowed" || status == "allowed_warning":
 		return "  extra usage: allowed (past a limit the API answers all the same, paid for apart from the plan)"
 	case status != "":

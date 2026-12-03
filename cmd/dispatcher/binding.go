@@ -263,7 +263,11 @@ func replayLines(readings []api.Record) []string {
 				limit = "own/" + k.model
 			}
 			if allowed, says := meter.Shows(rd.Info, limit, rd.Model); says && allowed {
-				h.ended = r.Time
+				// Before its reset: the account's own word ended it. After:
+				// it was over at the reset.
+				if r.Time.Unix() < h.until {
+					h.ended = r.Time
+				}
 				delete(resting, k)
 			}
 		}

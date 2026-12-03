@@ -98,8 +98,10 @@ from a refusal:
 
 - a session moves only to an account that does not rest for its model.
   Where every other account rests, it stays where it is answered: extra
-  usage, not a refusal. Whether extra usage is wanted at all then is the
-  owner's to say, at the account;
+  usage, not a refusal. A new session then goes the same way: when every
+  account rests, one that answers still comes before one the API
+  refuses, whichever reset is sooner. Whether extra usage is wanted at
+  all then is the owner's to say, at the account;
 - nothing is sent to such an account to find out whether it still rests
   (the hourly try): the message would be answered and paid for. Its rest
   ends at its reset, or when a reading of it shows the limit allowed.
@@ -114,14 +116,19 @@ while it is past a limit and answered, that extra usage is in use and for
 what; `dispatcher account replay` says "answered past its limit, on extra
 usage" for those readings, not "refused".
 
+An answer given just before a window's reset arrives after it, still
+saying rejected for a window that is over: nothing rests for that. And
+`dispatcher plan` advises no account whose extra usage is in use: it does
+not say to switch to one, and says to leave the one held for another that
+has room.
+
 Read again by that, the two earlier cases in the log the first build took
 for refusals (2026-12-01 07:29:46, one model's own limit; 2026-12-02
 20:37:51 to 20:51:05, the five-hour window) were the same: no reading of
 them carries the mark of a 429. The tests that replay them as 429s stand
 as tests of a refusal; what the installation has shown so far is only the
 answered kind. Not known: the headers of extra usage on a real answer
-beyond the status (the meter kept only the windows), and the plan's
-advice does not yet weigh an account being on extra usage.
+beyond the status (the meter kept only the windows).
 
 **A rest ends when the account itself says so.** The reset a refusal
 named is not the last word: on 2026-12-01 an account refused one model's

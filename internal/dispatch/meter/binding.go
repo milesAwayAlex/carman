@@ -309,10 +309,18 @@ func Classify(status int, li LimitInfo, said bool, now time.Time) ([]Refused, st
 			until = li.ResetsAt
 		}
 		named := until > now.Unix()
+		if !named && over {
+			// Answered, and the window it was past is over (an answer
+			// given just before the reset arrives after it): nothing rests.
+			continue
+		}
 		if !named {
 			until = now.Add(noReset).Unix()
 		}
 		out = append(out, Refused{Limit: n, Own: n != "five_hour" && n != "seven_day", Until: until, Named: named, Over: over})
+	}
+	if len(out) == 0 {
+		return nil, "answered past a limit whose reset has passed: the window is new"
 	}
 	return out, ""
 }
@@ -597,8 +605,12 @@ func (b *Bindings) place(session, agent, model string, now time.Time, try bool) 
 	}
 	var unknown, awake []string
 	soonest, free := "", int64(0)
+	answering, paidUntil := "", int64(0)
 	for _, n := range names {
 		if limit, until := b.resting(n, model, now); until != 0 {
+			if b.answers(n, model, now) && (answering == "" || until < paidUntil) {
+				answering, paidUntil = n, until
+			}
 			if try && b.due(n, limit, now) {
 				if b.tried == nil {
 					b.tried = map[string]map[string]time.Time{}
@@ -630,7 +642,32 @@ func (b *Bindings) place(session, agent, model string, now time.Time, try bool) 
 	case len(awake) > 0:
 		return awake[0], fmt.Sprintf("no account has room for %s by its last reading; account %s is the first in the order that does not rest", orNone(model), awake[0])
 	}
+	if answering != "" {
+		// Past its limit and answered all the same: a session there is
+		// answered, on extra usage; on one the API refuses it is refused.
+		return answering, fmt.Sprintf("every account rests for %s; account %s is past its limit and answers still, on extra usage, until %s", orNone(model), answering, at(paidUntil))
+	}
 	return soonest, fmt.Sprintf("every account rests for %s; account %s is free again soonest (%s)", orNone(model), soonest, at(free))
+}
+
+// answers says an account that rests for a model is answered all the
+// same: every limit it rests for is one it is past on extra usage, and
+// none one the API refuses for.
+func (b *Bindings) answers(account, model string, now time.Time) bool {
+	s := b.stand[account]
+	if s == nil {
+		return false
+	}
+	rests := false
+	for _, k := range []string{"five_hour", "seven_day", "own/" + model} {
+		if s.Rests[k] > now.Unix() {
+			if !b.over[account][k] {
+				return false
+			}
+			rests = true
+		}
+	}
+	return rests
 }
 
 // due says a resting account is to be tried now: it has rested, and has
@@ -954,7 +991,7 @@ func (b *Bindings) move(s *Bound, limit string, until int64, standing *LimitInfo
 	if over {
 		// Its account answers still, on extra usage: it moves only to an
 		// account that does not rest for its model.
-		if _, rests := b.resting(to, s.Model, now); rests != 0 {
+		if _, rests := b.resting(to, s.Model, now); rests != 0 && !(b.answers(to, s.Model, now) && !b.answers(from, s.Model, now)) {
 			return
 		}
 	}

@@ -8,6 +8,9 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
+# What an agent's pod is started with is not the checks' to inherit: the
+# harness flags they expect are those of an environment that says nothing.
+unset AGENT_SKILLS_TREE AGENT_EFFORT AGENT_DENIED_TOOLS
 strict=""
 [ "${1:-}" != --strict ] || { strict=1; shift; }
 skipped=()
