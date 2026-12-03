@@ -284,9 +284,12 @@ setting in the values:
 
   `apply` refuses a proposal that does not apply as it is, that touches
   git's own files, an ignored file, a link, or one of this machine's
-  files, or that adds a file outside `routines/` and `tools/`. It names
-  what to look at closely: a command agents run, what an agent is told, and
-  `model-accounts`, whose commands run on this machine.
+  files, or that adds a file outside `routines/`, `tools/` and `skills/`.
+  It names what to look at closely: a command agents run, what an agent is
+  told (a routine, a skill), and `model-accounts`, whose commands run on
+  this machine. If your definition's `.gitignore` lists what it tracks,
+  give it a line for `skills/` (`!/skills/`) before the first skill is
+  proposed: a proposal cannot add it, and is refused, saying so.
 
 Every pod meets the restricted pod security standard and has its own
 service account.

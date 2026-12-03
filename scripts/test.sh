@@ -552,6 +552,32 @@ defn="$(mktemp -d)"
     done
     propose "A new routine" 'mkdir -p routines && echo "Do it." > routines/new.md'
     quiet apply && [ -f "$defn/d/routines/new.md" ] || { echo "a proposal that adds a routine is refused" >&2; exit 1; }
+    # A new skill, with a file beside its SKILL.md (ADR 0089): taken as a
+    # routine and a command are, and named as what an agent is told.
+    propose "A new skill" 'mkdir -p skills/telling/ref && echo "Tell." > skills/telling/SKILL.md && echo more > skills/telling/ref/more.md'
+    apply > "$defn/said" 2>&1 && [ -f "$defn/d/skills/telling/SKILL.md" ] && [ -f "$defn/d/skills/telling/ref/more.md" ] || { echo "a proposal that adds a skill is refused: $(cat "$defn/said")" >&2; exit 1; }
+    grep -q '^Look closely at:.* skills/telling/SKILL.md(what an agent is told)' "$defn/said" || { echo "an applied skill is not named as something to look at: $(cat "$defn/said")" >&2; exit 1; }
+    propose "A skill changed" 'echo "Tell, briefly." > skills/telling/SKILL.md'
+    quiet apply && [ "$(cat "$defn/d/skills/telling/SKILL.md")" = "Tell, briefly." ] || { echo "a proposal that changes a skill is refused" >&2; exit 1; }
+    # A definition whose own rules list what it takes in, and not skills/:
+    # a new skill is refused, with or without a change to those rules, and
+    # the refusal says what whoever keeps the definition does about it, once.
+    (cd "$defn/d" && git rm -q -r skills && printf '/*\n!/.gitignore\n!/values.yaml\n!/routines/\n!/tools/\n' > .gitignore && git add .gitignore && git commit -q -m "The definition lists what it tracks")
+    for how in "the skill alone:mkdir -p skills/other && echo Other. > skills/other/SKILL.md && git add -f skills/other/SKILL.md" \
+        "the skill and the rules:echo '!/skills/' >> .gitignore && mkdir -p skills/other && echo Other. > skills/other/SKILL.md"; do
+        before="$(git -C "$defn/d" rev-parse HEAD)"
+        propose "A skill the rules leave out, ${how%%:*}" "${how#*:}"
+        if apply > "$defn/said" 2>&1 || [ "$(git -C "$defn/d" rev-parse HEAD)" != "$before" ] || [ -n "$(git -C "$defn/d" status --porcelain)" ]; then
+            echo "a proposal of a skill the definition's rules leave out (${how%%:*}) is applied, or leaves something behind" >&2; exit 1
+        fi
+        grep -q "skills/other/SKILL.md(ignored by the definition)" "$defn/said" && grep -q "leave out all of skills/: a proposal may not change those rules, so whoever keeps the definition adds a line there once (for skills: !/skills/)" "$defn/said" ||
+            { echo "the refusal of a skill the definition's rules leave out does not say what to do: $(cat "$defn/said")" >&2; exit 1; }
+    done
+    grep -q ".gitignore(git's own)" "$defn/said" || { echo "a proposal that changes the definition's rules is not refused for that: $(cat "$defn/said")" >&2; exit 1; }
+    # The line added once by whoever keeps the definition: the same skill, proposed without the rules, is taken.
+    (cd "$defn/d" && echo '!/skills/' >> .gitignore && git commit -q -am "The definition takes skills in")
+    propose "A skill, the rules having a line for skills" 'mkdir -p skills/other && echo Other. > skills/other/SKILL.md'
+    quiet apply && [ -f "$defn/d/skills/other/SKILL.md" ] || { echo "a skill is refused though the definition's rules take skills in" >&2; exit 1; }
     # Made against a definition that has moved on where it changes: refused whole.
     propose "Stale" 'echo "echo mine" >> tools/hello'
     (cd "$defn/d" && echo "echo theirs" >> tools/hello && git commit -q -am "Newer")
@@ -912,6 +938,10 @@ agents have the skill telling (it was for agent b)" "skills, kept for others tha
         refused "a skill the values keep for an agent and the definition lacks" "has no such skill: nowhere"
         skills '{posting: {for: [nobody]}}'
         refused "a skill kept for an agent there is not" 'names "nobody", which is no agent of this installation'
+        # A skill the values name whose files are there and left out by the definition's own rules.
+        mkdir "$pub/d/skills/hidden"; echo x > "$pub/d/skills/hidden/SKILL.md"; echo 'skills/hidden/' >> "$pub/d/.gitignore"; skills '{hidden: {for: [a]}}'
+        refused "a skill the definition's own rules leave out" "whose own rules (.gitignore) leave them out: hidden"
+        rm -r "$pub/d/skills/hidden"; git -C "$pub/d" checkout -q .gitignore
         # A skill the definition drops is taken away; with no skills at all, so is the rest.
         skills '{}'; rm -r "$pub/d/skills/posting"
         said "$(publish definition publish)" "agents no longer have the skill posting: the definition has none" "a skill taken away"

@@ -82,10 +82,19 @@ refused, and nothing changes, when
 - a commit touches git's own files (`.gitignore`, `.gitattributes`,
   `.gitmodules`), a file the definition's rules ignore, one of the
   machine's own files above, a symbolic link or a repository within it;
-- a commit adds a file anywhere but under `routines/` or `tools/`. What
-  the definition tracks may change; a new file elsewhere (one the deploy
-  script would read or source, such as `bench.env`) is for the owner's
-  side to add.
+- a commit adds a file anywhere but under `routines/`, `tools/` or
+  `skills/` (ADR 0089). What the definition tracks may change; a new file
+  elsewhere (one the deploy script would read or source, such as
+  `bench.env`) is for the owner's side to add.
+
+A definition whose `.gitignore` lists what it takes in (everything left
+out, then a line for each directory kept) leaves a new directory out
+until it has a line of its own: a proposal of the first skill is then
+refused as ignored, and one that adds the line is refused for touching
+`.gitignore`. That stays so: what the definition takes in is not for an
+agent's proposal to widen. The refusal says it, and whoever keeps the
+definition adds the line (`!/skills/`) once; every skill after that
+needs no change to the rules.
 
 It then prints the commits, the files, and what to look at closely, and
 how to take it back (`git reset --hard` to the commit before). Deploying is
@@ -103,11 +112,13 @@ change to the definition can do that needs reading:
   the model's credential is held, `definition: true` itself;
 - `tools/`: a command that agents run, with whatever those agents reach;
 - `routines/`: what an agent is told to do, in words;
+- `skills/`: what an agent's sessions are told when they are about to do
+  something, in words (ADR 0089);
 - `model-accounts`: a command the deploy script runs on the owner's
   machine when the account is switched. A change to it is code that runs
   there.
 
-The action names the last three when a proposal touches them.
+The action names the last four when a proposal touches them.
 
 **Staying in step.** A deploy replaces the config map, and the pod's mount
 follows it (seen: within 40 to 80 seconds). `agent-definition update`

@@ -335,6 +335,11 @@ check_skills() {
     while IFS= read -r skill; do
         [ -z "$skill" ] || grep -q -- "^$skill/" <<<"$files" || missing="$missing $skill"
     done <<<"$(sed -n 's/: .*//p' <<<"$skills_for")"
+    local ignored=""
+    for skill in $missing; do
+        [ ! -f "$installation/skills/$skill/SKILL.md" ] || ignored="$ignored $skill"
+    done
+    [ -z "$ignored" ] || die "the values say who these skills are for, and their files are in $installation/skills but are not the definition's, whose own rules (.gitignore) leave them out:$ignored. Nothing was changed. Add a line for skills/ there (!/skills/), or take them out of skills in the values"
     [ -z "$missing" ] || die "the values say who these skills are for, and the installation's definition ($installation/skills) has no such skill:$missing. Nothing was changed. Write $installation/skills/NAME/SKILL.md for each, or take it out of skills in the values"
 }
 # Says who has a skill, by the config maps that hold it: "agents have",
@@ -499,7 +504,7 @@ publish_definition_files() {
 # apply as it is, or touches what a definition's change may not. Deploys
 # nothing.
 apply_definition() {  # MESSAGE-ID
-    local id="$1" dir from base was commit path n=0 bad="" look=""
+    local id="$1" dir from base was commit path n=0 bad="" look="" hint=""
     [ -e "$installation/.git" ] || die "the installation's definition at $installation is not a git repository"
     [ -z "$(git -C "$installation" status --porcelain --untracked-files=no)" ] || die "the definition at $installation has changes that are not committed; commit them or put them aside first"
     dir="$(mktemp -d)"
@@ -540,27 +545,37 @@ apply_definition() {  # MESSAGE-ID
             model-accounts) look="$look model-accounts(commands that run on this machine)" ;;
             tools/*) look="$look $path(a command agents run)" ;;
             routines/*) look="$look $path(what an agent is told)" ;;
+            skills/*) look="$look $path(what an agent is told)" ;;
             esac
             for never in $definition_never; do [ "$path" != "$never" ] || bad="$bad $path(this machine's own)"; done
             # What the definition's own rules leave out is not the definition's.
-            ! git -C "$installation" check-ignore -q --no-index -- "$path" || bad="$bad $path(ignored by the definition)"
+            if git -C "$installation" check-ignore -q --no-index -- "$path"; then
+                bad="$bad $path(ignored by the definition)"
+                # A definition whose own rules list what it takes in, and
+                # do not list this directory yet: said, since no proposal
+                # can mend it (it would have to change those rules).
+                case "$path" in routines/* | tools/* | skills/*)
+                    ! git -C "$installation" check-ignore -q --no-index -- "${path%%/*}/x" || case "$hint" in *" ${path%%/*}/"*) ;; *) hint="$hint ${path%%/*}/" ;; esac ;;
+                esac
+            fi
             # A link, or a repository inside it, is not a file of the definition.
             case "$(git -C "$dir/tried" ls-tree "$commit" -- "$path" | cut -c1-6)" in 120000 | 160000) bad="$bad $path(a link or a repository)" ;; esac
             # What the definition tracks may change; a new file only where
-            # routines and commands are kept. Anything else new (a file this
-            # script would read, one that is here and not tracked) is for
-            # the owner's side to add.
+            # routines, commands and skills are kept. Anything else new (a
+            # file this script would read, one that is here and not
+            # tracked) is for the owner's side to add.
             if ! git -C "$installation" ls-files --error-unmatch -- "$path" >/dev/null 2>&1; then
                 case "$path" in
-                routines/* | tools/*) [ ! -e "$installation/$path" ] || bad="$bad $path(here already, and not the definition's)" ;;
-                *) bad="$bad $path(new, and not a routine or a command)" ;;
+                routines/* | tools/* | skills/*) [ ! -e "$installation/$path" ] || bad="$bad $path(here already, and not the definition's)" ;;
+                *) bad="$bad $path(new, and not a routine, a command or a skill)" ;;
                 esac
             fi
         done < <(git -C "$dir/tried" diff-tree --no-commit-id --name-only -r --no-renames -z "$commit")
     done
     if [ -n "$bad" ]; then
         undo
-        die "message $id touches what a change to the definition may not, and nothing was applied:$bad"
+        [ -z "$hint" ] || hint=". The definition's own rules ($installation/.gitignore) leave out all of$hint: a proposal may not change those rules, so whoever keeps the definition adds a line there once (for skills: !/skills/), commits it, and the proposal is sent again without its change to them"
+        die "message $id touches what a change to the definition may not, and nothing was applied:$bad$hint"
     fi
     new="$(git -C "$dir/tried" rev-parse HEAD)"
     git -C "$installation" merge -q --ff-only "$new" || { undo; die "the definition could not be moved to the proposed commits; nothing was applied"; }

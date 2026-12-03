@@ -131,6 +131,13 @@ skills. No deploy needs a restart for a skill. The one exception is the
 deploy that first brings this to an installation: a standing pod gets the
 two mounts when it is next restarted, as with any change to its pod.
 
+**An agent may propose a skill** (ADR 0056): `definition apply` takes
+new and changed files under `skills/` as it does routines and commands,
+and names them among what to read closely, as what an agent is told. It
+does not take a change to the definition's `.gitignore`: where those
+rules list what the definition takes in, whoever keeps it adds a line for
+`skills/` once, and the refusal says so.
+
 Not chosen: the skills as a plugin given with a flag at each start (every
 way an agent's harness is started would have to pass it, and its skills
 would be named `plugin:NAME`); the machine-wide place (not read under an
