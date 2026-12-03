@@ -135,7 +135,7 @@ func meterCmd(ctx context.Context) error {
 	// had put there.
 	var accounts *meter.Accounts
 	// How sessions are bound to accounts (ADR
-	// new-sessions-bound-to-accounts): off, shadow or live.
+	// 0088): off, shadow or live.
 	binding := envOr("METER_BINDING", "off")
 	if mode := os.Getenv("METER_ACCOUNTS"); mode == "on" || mode == "manual" {
 		accounts = &meter.Accounts{Dir: filepath.Dir(credFile), Log: log, Manual: mode == "manual"}
@@ -224,7 +224,7 @@ func meterCmd(ctx context.Context) error {
 			log.Warn("METER_ACCOUNT_READ_MODEL is not set: an account not held is not read, and is known only as it was when last held")
 		}
 		// Sessions bound to accounts, in shadow (ADR
-		// new-sessions-bound-to-accounts): worked out and recorded, and
+		// 0088): worked out and recorded, and
 		// nothing changed about where a request goes.
 		switch mode := binding; {
 		case mode == "off":
@@ -399,7 +399,7 @@ func seedAccounts(ctx context.Context, a *meter.Accounts, dispatcher func() (*ap
 }
 
 // bindingsLoop is the shadow of sessions bound to accounts (ADR
-// new-sessions-bound-to-accounts) beside the meter: it takes up the table
+// 0088) beside the meter: it takes up the table
 // a meter before this kept, records what would have been done as it is
 // told, lets bindings lapse, and every few minutes records what went where
 // and, when it changed, the table. Nothing here touches a request.

@@ -245,7 +245,7 @@ if command -v helm >/dev/null; then
     [ "$("${reach[@]}" --set-json 'egress.closedTo=[]' | grep -c 'upstream_ip:')" = 7 ] ||
         { echo "the chart's egress proxy with nothing closed to it does not refuse its own addresses" >&2; exit 1; }
     if "${reach[@]}" --set-json 'egress.closedTo=["the cluster"]' >/dev/null 2>&1; then echo "the chart takes a closedTo that is no range of addresses" >&2; exit 1; fi
-    # Sessions bound to accounts (ADR new-sessions-bound-to-accounts): off
+    # Sessions bound to accounts (ADR 0088): off
     # unless said; shadow tells the meter, with the order the installation
     # prefers; nothing else is taken, and not with one account.
     bound=("${reach[@]}" --set agent.modelCredential=proxy --set-json 'agent.sandbox.api.addresses=["10.0.0.1"]' --set egress.model.accounts.enabled=true --set egress.model.accounts.mode=manual)

@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-// Sessions bound to accounts (ADR new-sessions-bound-to-accounts). In
+// Sessions bound to accounts (ADR 0088). In
 // shadow the meter works out, for each session, which account it would be
 // on, and records it, and changes nothing about which account a request
 // goes out on. Live, a session's requests go out on the account it is

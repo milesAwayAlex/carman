@@ -760,7 +760,7 @@ egress:
       fiveHourCeiling: 0.85
       hold: 30m
       readEvery: 1h
-      # Sessions bound to accounts (ADR new-sessions-bound-to-accounts):
+      # Sessions bound to accounts (ADR 0088):
       # each session of a harness stays on one account while its prompt
       # cache can live, is placed by the accounts' last readings and moved
       # only when the API refuses its account. `shadow` works this out and

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Sessions bound to accounts (ADR new-sessions-bound-to-accounts), end to
+# Sessions bound to accounts (ADR 0088), end to
 # end in a trial with its own proxy and meter in front of the stand-in for
 # the model's API, and two made-up accounts there: first in shadow, then
 # live. In shadow the meter holds one account, as told; beside it, it works

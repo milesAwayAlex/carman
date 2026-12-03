@@ -433,7 +433,7 @@ func (s *Server) emit(_ http.ResponseWriter, r *http.Request, role Role) (any, e
 }
 
 // KeptBindings is what the log holds of sessions bound to accounts (ADR
-// new-sessions-bound-to-accounts): the table as a meter last kept it, and
+// 0088): the table as a meter last kept it, and
 // what was told since. A meter that starts takes up from it.
 type KeptBindings struct {
 	Table *meter.BindingTable `json:"table,omitempty"`

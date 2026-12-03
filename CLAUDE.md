@@ -115,7 +115,7 @@ Built so far:
   `account release --for ...`; ADR 0081,
   proposed): their requests go out on it with no falling back, everybody
   else's on the account held, and readings say which account they are of.
-  Sessions bound to accounts (ADR new-sessions-bound-to-accounts,
+  Sessions bound to accounts (ADR 0088,
   proposed; `egress.model.accounts.binding`: off, shadow, live): one
   account for a session while its prompt cache lives, placed by readings
   (five-hour accounts first), moved only by the API's refusal. Shadow

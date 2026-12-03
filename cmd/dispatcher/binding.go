@@ -15,7 +15,7 @@ import (
 	"carman/internal/dispatch/meter"
 )
 
-// Sessions bound to accounts, in shadow (ADR new-sessions-bound-to-accounts):
+// Sessions bound to accounts, in shadow (ADR 0088):
 // what `dispatcher account` says of it, from the log, and the replay of
 // the log's refusals through the rule that tells a refusal.
 

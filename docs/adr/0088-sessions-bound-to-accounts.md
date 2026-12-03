@@ -1,4 +1,4 @@
-# new-sessions-bound-to-accounts: A session is bound to one account while its prompt cache lives, placed by readings and moved only by the API's refusal; in shadow first, then live
+# 0088: A session is bound to one account while its prompt cache lives, placed by readings and moved only by the API's refusal; in shadow first, then live
 
 Status: Proposed (2026-12-03). The owner: "i like the idea of sticky
 sessions until cache expiration. it's a go in principle"; "in general the

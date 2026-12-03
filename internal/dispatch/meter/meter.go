@@ -76,7 +76,7 @@ type Proxy struct {
 	// Budget holds agents to their limits at the proxy; nil holds none.
 	Budget *Budget
 	// Bindings, when set, binds sessions to accounts (ADR
-	// new-sessions-bound-to-accounts). In shadow it works out which account
+	// 0088). In shadow it works out which account
 	// each session would be on and records it, and changes nothing about
 	// which account a request goes out on. Live, a session's requests go
 	// out on its binding's account, and one the API refuses for a limit is

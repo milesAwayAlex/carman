@@ -535,7 +535,7 @@ account hold NAME --for AGENT,AGENT 'WHY'` holds it for those agents only
 AGENT,AGENT` ends it. A request that account refuses is refused; none goes
 to the other. `dispatch status` shows that account's standing apart.
 
-Sessions bound to accounts (ADR new-sessions-bound-to-accounts): each
+Sessions bound to accounts (ADR 0088): each
 session of a harness on one account for as long as its prompt cache lives,
 placed by the accounts' last readings (accounts with a five-hour window
 first) and moved only when the API refuses its account.
