@@ -79,7 +79,7 @@ func TestR10LiveBindingsDecideWhereARequestGoes(t *testing.T) {
 		"a": {Stood: Stood{FiveHour: Window{Utilization: 0.2, ResetsAt: reset}, SevenDay: Window{Utilization: 0.3, ResetsAt: week}, At: time.Now()}},
 		"b": {Stood: Stood{SevenDay: Window{Utilization: 0.1, ResetsAt: week + 86400}, At: time.Now()}, NoFiveHour: true}}})
 	// Bindings begin to decide: the session at work stays where it is.
-	bindings.Adopt(map[string]time.Time{"at-work": time.Now().Add(-10 * time.Minute), "long-silent": time.Now().Add(-3 * time.Hour)}, accounts.Held())
+	bindings.Adopt(map[string]Adopted{"at-work": {Last: time.Now().Add(-10 * time.Minute), Account: accounts.Held()}, "long-silent": {Last: time.Now().Add(-3 * time.Hour), Account: accounts.Held()}})
 	p := &Proxy{Upstream: up, Transport: api.Client().Transport, Accounts: accounts, Bindings: bindings, CallerHeader: "X-Egress-Caller",
 		Ledger: &Ledger{Idle: time.Minute, Longest: time.Hour},
 		Identify: func(_ context.Context, ip string) (message.Caller, bool) {

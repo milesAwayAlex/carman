@@ -100,6 +100,9 @@ type Bound struct {
 	by       map[string]int64  // what it sent, by model: says which is its main one
 	prefixes []int64           // of its main model's last answers
 	aside    map[string]string // a model's requests sent elsewhere, by model
+	// trying says the session was placed on an account that rests, to
+	// find out whether it still does: it stays until that account answers.
+	trying bool
 }
 
 // BindingTable is the bindings as kept between two meters.
@@ -155,13 +158,42 @@ type Bindings struct {
 	// Told is given each thing done (live) or that would have been done.
 	Told func(Would)
 
+	// Wait says the bindings are not to decide until what a meter before
+	// this kept is taken up (Restore or Adopt): until then every request
+	// goes as held, and nothing is placed that the table would place
+	// otherwise.
+	Wait bool
+	// TryAfter is how long an account has rested, and how long since it
+	// was last tried, before a new session's first message is sent to it
+	// to find out whether it still rests (an hour when zero; live only,
+	// and only a message that can be sent again elsewhere).
+	TryAfter time.Duration
+
 	mu      sync.Mutex
 	byID    map[string]*Bound
 	stand   map[string]*BoundStanding
 	turn    string
 	tally   map[[3]string]*BoundTally
 	changed bool
+	// touched says a session asked since the table was last given; keptAt
+	// when it was. taken says what was kept has been taken up.
+	touched bool
+	keptAt  time.Time
+	taken   bool
+	// since is when each rest began, and tried when a resting account was
+	// last tried, by account and limit.
+	since, tried map[string]map[string]time.Time
+	// heldSeen is the latest word on which account to hold that the
+	// bindings have followed; pending one told before they were taken up.
+	heldSeen    time.Time
+	pendingHold string
+	pendingAt   time.Time
 }
+
+// most is how many models' own limits are kept for an account, and how
+// many models' requests sent elsewhere for a session: the names are the
+// caller's to choose.
+const mostModels = 64
 
 func (b *Bindings) now() time.Time {
 	if b.Now != nil {
@@ -193,6 +225,9 @@ type Refused struct {
 	// that model only.
 	Own   bool  `json:"own,omitempty"`
 	Until int64 `json:"until"`
+	// Named says the answer named the reset: otherwise Until is a little
+	// from now.
+	Named bool `json:"named,omitempty"`
 }
 
 // noReset is how long an account rests for a limit whose refusal named no
@@ -201,19 +236,22 @@ const noReset = 5 * time.Minute
 
 // Classify says whether an answer is the API's refusal of the account for
 // a limit of the plan's, for which limits, and otherwise why not. Only a
-// 429 whose own headers show a window rejected is one: the account's
-// five-hour or seven-day window, or another, which is the asked model's
-// own. Not one: any other status; a 429 that says nothing of the
-// account's standing (the harness's own quota check is answered so while
-// real requests pass); one whose windows are all allowed (a limit by the
-// minute); and one refused for something that is no window of the answer
-// (overage alone).
+// 429 whose own status is rejected and whose headers show a window
+// rejected is one: the account's five-hour or seven-day window, or
+// another, which is the asked model's own. Not one: any other status; a
+// 429 that says nothing of the account's standing (the harness's own
+// quota check is answered so while real requests pass); one whose own
+// status is allowed, whatever a window says (a limit by the minute, an
+// account going on in overage); and one refused for something that is no
+// window of the answer (overage alone).
 func Classify(status int, li LimitInfo, said bool, now time.Time) ([]Refused, string) {
 	switch {
 	case status != http.StatusTooManyRequests:
 		return nil, fmt.Sprintf("status %d is not a refusal for a limit", status)
 	case !said:
 		return nil, "a 429 that says nothing of the account's standing"
+	case li.Status != "" && li.Status != "rejected":
+		return nil, fmt.Sprintf("a 429 whose own status is %q: a limit by the minute, not of the plan's windows", li.Status)
 	}
 	rejected := map[string]bool{}
 	for n, w := range li.Windows {
@@ -245,12 +283,44 @@ func Classify(status int, li LimitInfo, said bool, now time.Time) ([]Refused, st
 		if until == 0 {
 			until = li.ResetsAt
 		}
-		if until <= now.Unix() {
+		named := until > now.Unix()
+		if !named {
 			until = now.Add(noReset).Unix()
 		}
-		out = append(out, Refused{Limit: n, Own: n != "five_hour" && n != "seven_day", Until: until})
+		out = append(out, Refused{Limit: n, Own: n != "five_hour" && n != "seven_day", Until: until, Named: named})
 	}
 	return out, ""
+}
+
+// Shows says what an answer's standing shows of a limit an account rests
+// for (five_hour, seven_day, or own/MODEL), the answer being to a request
+// of model: whether it says anything of that limit, and if so whether the
+// limit is allowed. A shared window that an answer with the other one no
+// longer carries is gone, which is allowed; a model's own limit is said
+// only by that model's answers, and is whatever window they carry beside
+// the shared ones.
+func Shows(li LimitInfo, limit, model string) (allowed, says bool) {
+	_, five := li.Windows["five_hour"]
+	_, week := li.Windows["seven_day"]
+	if !five && !week {
+		return false, false
+	}
+	if own, ok := strings.CutPrefix(limit, "own/"); ok {
+		if model == "" || model != own {
+			return false, false
+		}
+		for n, w := range li.Windows {
+			if n != "five_hour" && n != "seven_day" && (w.Status == "rejected" || w.Utilization >= 1) {
+				return false, true
+			}
+		}
+		return true, true
+	}
+	w, ok := li.Windows[limit]
+	if !ok {
+		return true, true
+	}
+	return w.Status != "rejected" && w.Utilization < 1, true
 }
 
 // restKey is what an account rests under for a refused limit: the limit
@@ -276,13 +346,15 @@ func (b *Bindings) standing(account string) *BoundStanding {
 
 // Seed takes what the dispatcher's log holds of the accounts, where it is
 // newer than what the meter read itself: an account that requests do not
-// go out on is known by this.
+// go out on is known by this. A reading newer than a rest's beginning that
+// shows the limit with room again ends the rest.
 func (b *Bindings) Seed(l Logged) {
 	if b == nil {
 		return
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	now := b.now()
 	for n, a := range l.Accounts {
 		s := b.standing(n)
 		if a.At.IsZero() || !a.At.After(s.At) {
@@ -290,14 +362,56 @@ func (b *Bindings) Seed(l Logged) {
 		}
 		s.Stood, s.FiveHourWindow = a.Stood, !a.NoFiveHour
 		for m, w := range a.Own {
+			if _, known := s.Own[m]; !known && len(s.Own) >= mostModels {
+				continue
+			}
 			if s.Own[m].Status != "rejected" {
 				s.Own[m] = w
+			}
+		}
+		// What the reading shows, as an answer's standing would.
+		li := LimitInfo{Windows: map[string]Window{"seven_day": a.SevenDay}}
+		if !a.NoFiveHour {
+			li.Windows["five_hour"] = a.FiveHour
+		}
+		for k := range s.Rests {
+			if !a.At.After(b.since[n][k]) {
+				continue
+			}
+			shown := li
+			if m, own := strings.CutPrefix(k, "own/"); own {
+				w, read := a.Own[m]
+				if !read {
+					continue
+				}
+				shown = LimitInfo{Windows: map[string]Window{"seven_day": a.SevenDay, "own": w}}
+			}
+			if allowed, says := Shows(shown, k, strings.TrimPrefix(k, "own/")); says && allowed {
+				b.wake(n, k, "a reading of the account newer than the refusal shows it with room", now)
 			}
 		}
 	}
 }
 
+// wake ends an account's rest for a limit before its time: the account
+// itself shows the limit allowed again.
+func (b *Bindings) wake(account, limit, why string, now time.Time) {
+	s := b.stand[account]
+	if s == nil || s.Rests[limit] <= now.Unix() {
+		return
+	}
+	until := s.Rests[limit]
+	delete(s.Rests, limit)
+	delete(b.since[account], limit)
+	b.tell(Would{Kind: "woke", From: account, Limit: limit, Until: until, At: now,
+		Why: fmt.Sprintf("account %s rested for %s until %s; %s: it rests no more", account, strings.TrimPrefix(limit, "own/"), at(until), why)})
+}
+
 // saw takes an account's standing from an answer to a request of model.
+// An answer that shows a limit the account rests for allowed again ends
+// that rest: the reset a refusal named is not the last word (seen
+// 2026-12-01: a limit refused until three days later was allowed again
+// eight minutes on, its owner having reset it).
 func (b *Bindings) saw(account, model string, li LimitInfo, now time.Time) {
 	five, ok5 := li.Windows["five_hour"]
 	week, ok7 := li.Windows["seven_day"]
@@ -310,6 +424,11 @@ func (b *Bindings) saw(account, model string, li LimitInfo, now time.Time) {
 		s.SevenDay = week
 	}
 	s.Status, s.At = li.Status, now
+	for k := range s.Rests {
+		if allowed, says := Shows(li, k, model); says && allowed {
+			b.wake(account, k, "its own answer shows the limit allowed again", now)
+		}
+	}
 	if model == "" {
 		return
 	}
@@ -323,10 +442,11 @@ func (b *Bindings) saw(account, model string, li LimitInfo, now time.Time) {
 			own, has = w, true
 		}
 	}
-	if has {
-		s.Own[model] = own
-	} else {
+	switch _, known := s.Own[model]; {
+	case !has:
 		delete(s.Own, model)
+	case known || len(s.Own) < mostModels:
+		s.Own[model] = own
 	}
 }
 
@@ -431,7 +551,14 @@ func (b *Bindings) candidates(session, agent string, now time.Time) []string {
 // by its last reading; with none, one never read (its first answer says);
 // with none, the first that does not rest; and when every one rests, the
 // one that is free again soonest.
-func (b *Bindings) place(session, agent, model string, now time.Time) (string, string) {
+//
+// With try (live, and the request can be sent again elsewhere): an account
+// that has rested for a while, and comes before the one chosen, is tried
+// with this session's message, once in a while. Nothing else ever asks an
+// account that rests, so nothing else would find out that it rests no
+// more; refused, the message is sent again where the session is placed
+// then, and the rest stands.
+func (b *Bindings) place(session, agent, model string, now time.Time, try bool) (string, string) {
 	names := b.candidates(session, agent, now)
 	if len(names) == 0 {
 		return "", "no account the session may use"
@@ -439,7 +566,18 @@ func (b *Bindings) place(session, agent, model string, now time.Time) (string, s
 	var unknown, awake []string
 	soonest, free := "", int64(0)
 	for _, n := range names {
-		if _, until := b.resting(n, model, now); until != 0 {
+		if limit, until := b.resting(n, model, now); until != 0 {
+			if try && b.due(n, limit, now) {
+				if b.tried == nil {
+					b.tried = map[string]map[string]time.Time{}
+				}
+				if b.tried[n] == nil {
+					b.tried[n] = map[string]time.Time{}
+				}
+				b.tried[n][limit] = now
+				return n, fmt.Sprintf("account %s has rested for %s since %s, until %s: it is asked once whether it still does (refused, this message is sent again elsewhere)",
+					n, strings.TrimPrefix(limit, "own/"), b.since[n][limit].UTC().Format("15:04 UTC"), at(until))
+			}
 			if soonest == "" || until < free {
 				soonest, free = n, until
 			}
@@ -461,6 +599,29 @@ func (b *Bindings) place(session, agent, model string, now time.Time) (string, s
 		return awake[0], fmt.Sprintf("no account has room for %s by its last reading; account %s is the first in the order that does not rest", orNone(model), awake[0])
 	}
 	return soonest, fmt.Sprintf("every account rests for %s; account %s is free again soonest (%s)", orNone(model), soonest, at(free))
+}
+
+// due says a resting account is to be tried now: it has rested, and has
+// not been tried, for TryAfter.
+func (b *Bindings) due(account, limit string, now time.Time) bool {
+	after := b.TryAfter
+	if after <= 0 {
+		after = time.Hour
+	}
+	began, ok := b.since[account][limit]
+	return ok && now.Sub(began) >= after && now.Sub(b.tried[account][limit]) >= after
+}
+
+// Placing is the account a session new now would be placed on: what the
+// queue and the admission rule judge where bindings decide.
+func (b *Bindings) Placing() string {
+	if b == nil {
+		return ""
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	to, _ := b.place("", "", "", b.now(), false)
+	return to
 }
 
 // describe says an account's reading in words.
@@ -564,6 +725,9 @@ type Asked struct {
 	// Again says the request was asked about before (it is sent a second
 	// time, its first account having refused it): it is not counted twice.
 	Again bool
+	// Kept says the request is kept whole and can be sent again on
+	// another account if the one it goes out on refuses it.
+	Kept bool
 }
 
 // Ask says which account a request would go out on, were bindings live.
@@ -579,10 +743,16 @@ func (b *Bindings) Ask(q Asked) string {
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if b.Wait && !b.taken {
+		// What a meter before this kept is not taken up yet: nothing is
+		// decided that it might decide otherwise.
+		return Unbound
+	}
 	now := b.now()
 	if b.byID == nil {
 		b.byID = map[string]*Bound{}
 	}
+	b.touched = true
 	s := b.byID[q.Session]
 	if s != nil && now.Sub(s.Last) > b.lapse() {
 		b.lapsed(s, now)
@@ -601,12 +771,14 @@ func (b *Bindings) Ask(q Asked) string {
 		if !q.Message || q.Model == "" {
 			return Unbound
 		}
-		to, why := b.place(q.Session, q.Agent, q.Model, now)
+		to, why := b.place(q.Session, q.Agent, q.Model, now, b.Live && q.Kept)
 		if to == "" {
 			return Unbound
 		}
 		s = &Bound{Session: q.Session, Account: to, Agent: q.Agent, Model: q.Model, Placed: now, Last: now,
 			Turns: b.takeTurns(q.Session, q.Agent, q.Model, now), by: map[string]int64{q.Model: 0}}
+		_, until := b.resting(to, q.Model, now)
+		s.trying = until != 0 && b.Live && q.Kept
 		b.byID[q.Session] = s
 		b.bound()
 		b.tell(Would{Kind: "placed", Session: s.Session, Agent: s.Agent, Model: s.Model, To: to, Why: why, Turns: s.Turns,
@@ -633,8 +805,9 @@ func (b *Bindings) Ask(q Asked) string {
 	}
 	if q.Model == s.Model {
 		// Its account was refused for this model since (by its own
-		// request or another session's): it moves, once.
-		if limit, until := b.resting(s.Account, s.Model, now); limit != "" {
+		// request or another session's): it moves, once. Not while it is
+		// the one sent to find out whether the account still rests.
+		if limit, until := b.resting(s.Account, s.Model, now); limit != "" && !s.trying {
 			b.move(s, limit, until, nil, q.Actual, now)
 		}
 		return s.Account
@@ -651,12 +824,15 @@ func (b *Bindings) Ask(q Asked) string {
 		}
 		return s.Account
 	}
-	to, why := b.place(q.Session, q.Agent, q.Model, now)
+	to, why := b.place(q.Session, q.Agent, q.Model, now, false)
 	if to == "" || to == s.Account {
 		return s.Account
 	}
 	if s.aside == nil {
 		s.aside = map[string]string{}
+	}
+	if _, known := s.aside[q.Model]; !known && len(s.aside) >= mostModels {
+		return to
 	}
 	if s.aside[q.Model] != to {
 		s.aside[q.Model] = to
@@ -671,7 +847,7 @@ func (b *Bindings) Ask(q Asked) string {
 // session's model, and rests for that limit.
 func (b *Bindings) move(s *Bound, limit string, until int64, standing *LimitInfo, actual string, now time.Time) {
 	from := s.Account
-	to, why := b.place(s.Session, s.Agent, s.Model, now)
+	to, why := b.place(s.Session, s.Agent, s.Model, now, false)
 	if to == "" || to == from {
 		return
 	}
@@ -723,10 +899,12 @@ func (b *Bindings) Sweep() {
 	for _, s := range gone {
 		b.lapsed(s, now)
 	}
-	for _, s := range b.stand {
+	for n, s := range b.stand {
 		for k, u := range s.Rests {
 			if u <= now.Unix() {
 				delete(s.Rests, k)
+				delete(b.since[n], k)
+				delete(b.tried[n], k)
 			}
 		}
 	}
@@ -761,6 +939,9 @@ func (b *Bindings) Answered(a Answered) {
 	}
 	refused, _ := Classify(a.Status, a.Info, a.Said, now)
 	if len(refused) == 0 {
+		if s := b.byID[a.Session]; s != nil && s.Account == a.Actual {
+			s.trying = false
+		}
 		return
 	}
 	st := b.standing(a.Actual)
@@ -769,17 +950,37 @@ func (b *Bindings) Answered(a Answered) {
 		if r.Own && a.Model == "" {
 			continue
 		}
-		if r.Until > st.Rests[k] {
+		// A model's own limit rests the account under the model's name,
+		// which the caller chose: of so many models and no more.
+		if _, known := st.Rests[k]; !known && len(st.Rests) >= mostModels+2 {
+			continue
+		}
+		resting := st.Rests[k] > now.Unix()
+		switch {
+		case !resting:
+			// A rest begins: told once.
 			st.Rests[k] = r.Until
+			if b.since == nil {
+				b.since = map[string]map[string]time.Time{}
+			}
+			if b.since[a.Actual] == nil {
+				b.since[a.Actual] = map[string]time.Time{}
+			}
+			b.since[a.Actual][k] = now
 			info := a.Info
 			b.tell(Would{Kind: "rested", From: a.Actual, Model: a.Model, Limit: k, Until: r.Until, Standing: &info, Agent: a.Agent,
 				Why: fmt.Sprintf("the API refused account %s for %s (asked on %s): it takes no session that the limit binds until %s", a.Actual, strings.TrimPrefix(k, "own/"), orNone(a.Model), at(r.Until)), At: now})
+		case r.Named && r.Until > st.Rests[k]:
+			// Refused again while it rests, naming a later reset: the rest
+			// is the longer; not a new one.
+			st.Rests[k], b.changed = r.Until, true
 		}
 	}
 	s := b.byID[a.Session]
 	if s == nil || s.Account != a.Actual || s.Model != a.Model {
 		return
 	}
+	s.trying = false
 	if limit, until := b.resting(s.Account, s.Model, now); limit != "" {
 		info := a.Info
 		b.move(s, limit, until, &info, a.Actual, now)
@@ -849,14 +1050,22 @@ func (b *Bindings) TakeTally() []BoundTally {
 	return out
 }
 
-// Table gives the bindings as they are, to be kept, and whether they
-// changed since they were last given.
+// Table gives the bindings as they are, to be kept, and whether they are
+// to be kept again: something was done to one, or sessions went on asking
+// and the table as kept is a quarter of a binding's life old, so that a
+// meter that is killed takes up times fresh enough to keep the bindings
+// of sessions at work.
 func (b *Bindings) Table() (BindingTable, bool) {
 	if b == nil {
 		return BindingTable{}, false
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if b.Wait && !b.taken {
+		// Nothing of its own to keep yet, and nothing to put over what
+		// the meter before this kept.
+		return BindingTable{}, false
+	}
 	now := b.now()
 	t := BindingTable{At: now, Live: b.Live, Turn: b.turn, Bindings: make([]Bound, 0, len(b.byID))}
 	for _, s := range b.byID {
@@ -876,14 +1085,18 @@ func (b *Bindings) Table() (BindingTable, bool) {
 			}
 		}
 	}
-	changed := b.changed
-	b.changed = false
+	changed := b.changed || (b.touched && now.Sub(b.keptAt) >= b.lapse()/4)
+	if changed {
+		b.changed, b.touched, b.keptAt = false, false, now
+	}
 	return t, changed
 }
 
 // Restore takes up the bindings a meter before this kept: the table, and
 // what was told since it was kept. Bindings whose time has passed and
-// rests that are over are left out.
+// rests that are over are left out. A session's own model is taken as the
+// table had it: a helper's request on another model does not make that
+// the session's.
 func (b *Bindings) Restore(t *BindingTable, since []Would) {
 	if b == nil {
 		return
@@ -894,24 +1107,44 @@ func (b *Bindings) Restore(t *BindingTable, since []Would) {
 	if b.byID == nil {
 		b.byID = map[string]*Bound{}
 	}
-	rest := func(account, limit string, until int64) {
-		if account != "" && limit != "" && until > now.Unix() && until > b.standing(account).Rests[limit] {
-			b.standing(account).Rests[limit] = until
+	rest := func(account, limit string, until int64, began time.Time) {
+		if account == "" || limit == "" || until <= now.Unix() || until <= b.standing(account).Rests[limit] {
+			return
+		}
+		b.standing(account).Rests[limit] = until
+		if b.since == nil {
+			b.since = map[string]map[string]time.Time{}
+		}
+		if b.since[account] == nil {
+			b.since[account] = map[string]time.Time{}
+		}
+		if began.IsZero() || began.After(now) {
+			began = now
+		}
+		b.since[account][limit] = began
+	}
+	weigh := func(s *Bound) {
+		s.by = map[string]int64{}
+		if s.Model != "" {
+			s.by[s.Model] = 1000 // as its main thread's one request would
 		}
 	}
 	if t != nil {
 		b.turn = t.Turn
+		if t.At.After(b.heldSeen) {
+			b.heldSeen = t.At
+		}
 		for _, s := range t.Bindings {
 			if s.Session == "" || s.Account == "" || now.Sub(s.Last) > b.lapse() {
 				continue
 			}
 			c := s
-			c.by = map[string]int64{}
+			weigh(&c)
 			b.byID[s.Session] = &c
 		}
 		for n, rs := range t.Rests {
 			for k, u := range rs {
-				rest(n, k, u)
+				rest(n, k, u, t.At)
 			}
 		}
 	}
@@ -919,13 +1152,15 @@ func (b *Bindings) Restore(t *BindingTable, since []Would) {
 		switch w.Kind {
 		case "placed":
 			if now.Sub(w.At) <= b.lapse() && w.To != "" {
-				b.byID[w.Session] = &Bound{Session: w.Session, Account: w.To, Agent: w.Agent, Model: w.Model, Turns: w.Turns, Placed: w.At, Last: w.At, by: map[string]int64{}}
+				c := &Bound{Session: w.Session, Account: w.To, Agent: w.Agent, Model: w.Model, Turns: w.Turns, Placed: w.At, Last: w.At}
+				weigh(c)
+				b.byID[w.Session] = c
 				if w.Turns != "" {
 					b.turn = w.Turns
 				}
 			}
 		case "moved":
-			rest(w.From, w.Limit, w.Until)
+			rest(w.From, w.Limit, w.Until, w.At)
 			if s := b.byID[w.Session]; s != nil && w.To != "" {
 				s.Account = w.To
 				if w.At.After(s.Last) {
@@ -935,7 +1170,12 @@ func (b *Bindings) Restore(t *BindingTable, since []Would) {
 		case "lapsed":
 			delete(b.byID, w.Session)
 		case "rested":
-			rest(w.From, w.Limit, w.Until)
+			rest(w.From, w.Limit, w.Until, w.At)
+		case "woke":
+			if st := b.stand[w.From]; st != nil {
+				delete(st.Rests, w.Limit)
+				delete(b.since[w.From], w.Limit)
+			}
 		case "held":
 			for _, s := range b.byID {
 				s.Account = w.To
@@ -943,16 +1183,69 @@ func (b *Bindings) Restore(t *BindingTable, since []Would) {
 			if st := b.stand[w.To]; st != nil {
 				st.Rests = map[string]int64{}
 			}
+			if w.At.After(b.heldSeen) {
+				b.heldSeen = w.At
+			}
 		}
 	}
 	b.bound()
+	b.takenUp()
+}
+
+// takenUp says what was kept has been taken up: the bindings decide from
+// here, and a word on which account to hold that came before is followed
+// now if it is newer than what the table knew.
+func (b *Bindings) takenUp() {
+	b.taken, b.keptAt = true, b.now()
+	if b.pendingHold != "" {
+		account, at := b.pendingHold, b.pendingAt
+		b.pendingHold = ""
+		b.gatherIfAfter(account, at)
+	}
+}
+
+// Taken says what a meter before this kept has been taken up, or that the
+// bindings do not wait for it.
+func (b *Bindings) Taken() bool {
+	if b == nil {
+		return false
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return !b.Wait || b.taken
+}
+
+// Touch takes when sessions last asked, by the meter's own records of
+// use: a table is kept every few minutes at best, and a session that went
+// on asking after it is at work still.
+func (b *Bindings) Touch(last map[string]time.Time) {
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	now := b.now()
+	for id, at := range last {
+		if s := b.byID[id]; s != nil && at.After(s.Last) && !at.After(now) {
+			s.Last = at
+		}
+	}
+}
+
+// Adopted is one session at work when bindings begin to decide: when it
+// last asked, the account it is on, and, where the records say, its agent
+// and its own model.
+type Adopted struct {
+	Last         time.Time
+	Account      string
+	Agent, Model string
 }
 
 // Adopt binds the sessions at work when bindings begin to decide to the
-// account they are on, each from when it last asked: going live moves no
+// accounts they are on, each from when it last asked: going live moves no
 // session and costs no prompt cache. One bound already is left as it is.
-func (b *Bindings) Adopt(sessions map[string]time.Time, account string) {
-	if b == nil || account == "" {
+func (b *Bindings) Adopt(sessions map[string]Adopted) {
+	if b == nil {
 		return
 	}
 	b.mu.Lock()
@@ -961,34 +1254,61 @@ func (b *Bindings) Adopt(sessions map[string]time.Time, account string) {
 	if b.byID == nil {
 		b.byID = map[string]*Bound{}
 	}
-	n := int64(0)
-	for id, last := range sessions {
-		if id == "" || b.byID[id] != nil || now.Sub(last) > b.lapse() {
+	on := map[string]int64{}
+	for id, a := range sessions {
+		if id == "" || a.Account == "" || b.byID[id] != nil || now.Sub(a.Last) > b.lapse() {
 			continue
 		}
-		if last.After(now) {
-			last = now
+		if a.Last.After(now) {
+			a.Last = now
 		}
-		b.byID[id] = &Bound{Session: id, Account: account, Placed: last, Last: last, by: map[string]int64{}}
-		n++
+		s := &Bound{Session: id, Account: a.Account, Agent: a.Agent, Model: a.Model, Placed: a.Last, Last: a.Last, by: map[string]int64{}}
+		if a.Model != "" {
+			s.by[a.Model] = 1000
+		}
+		b.byID[id] = s
+		on[a.Account]++
 	}
 	b.bound()
-	if n > 0 {
-		b.tell(Would{Kind: "adopted", To: account, Requests: n, At: now,
-			Why: fmt.Sprintf("%d sessions at work when bindings began to decide are bound to account %s, which they were on: none is moved", n, account)})
+	names := make([]string, 0, len(on))
+	for n := range on {
+		names = append(names, n)
 	}
+	sort.Strings(names)
+	for _, n := range names {
+		b.tell(Would{Kind: "adopted", To: n, Requests: on[n], At: now,
+			Why: fmt.Sprintf("%d sessions at work when bindings began to decide are bound to account %s, which they were on: none is moved", on[n], n)})
+	}
+	b.heldSeen = now
+	b.takenUp()
 }
 
 // Gather puts every binding on one account: a person told the proxy to
-// hold it, which is above the bindings. That account's rests are
+// hold it, at a time, which is above the bindings. A word no newer than
+// the last one followed is not followed again; one that comes before what
+// a meter kept is taken up waits for that. The account's rests are
 // forgotten: the next refusal of the API's says if it still rests. A
 // session new after this is placed as any is.
-func (b *Bindings) Gather(account string) {
+func (b *Bindings) Gather(account string, at time.Time) {
 	if b == nil || account == "" {
 		return
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if b.Wait && !b.taken {
+		if at.After(b.pendingAt) {
+			b.pendingHold, b.pendingAt = account, at
+		}
+		return
+	}
+	b.gatherIfAfter(account, at)
+}
+
+func (b *Bindings) gatherIfAfter(account string, at time.Time) {
+	if !at.After(b.heldSeen) {
+		return
+	}
+	b.heldSeen = at
 	n := int64(0)
 	for _, s := range b.byID {
 		if s.Account != account {
@@ -999,6 +1319,7 @@ func (b *Bindings) Gather(account string) {
 	if st := b.stand[account]; st != nil {
 		st.Rests = map[string]int64{}
 	}
+	delete(b.since, account)
 	b.tell(Would{Kind: "held", To: account, Requests: n, At: b.now(),
 		Why: fmt.Sprintf("the proxy was told to hold account %s: every session bound elsewhere (%d) is on it from its next request", account, n)})
 }

@@ -117,8 +117,8 @@ func TestR10WhereBindingsDecide(t *testing.T) {
 			t.Fatalf("%s: %d %s", typ, code, body)
 		}
 	}
-	emit(meter.TypeModelUsage, meter.Record{Agent: "desk", Sessions: []string{"at-work", "also"}, To: now.Add(-10 * time.Minute)})
-	emit(meter.TypeModelUsage, meter.Record{Agent: "desk", Sessions: []string{"at-work"}, To: now.Add(-2 * time.Minute)})
+	emit(meter.TypeModelUsage, meter.Record{Agent: "desk", Model: "claude-fable-5-2", Sessions: []string{"at-work", "also"}, To: now.Add(-10 * time.Minute), Tokens: map[string]int64{"cache_read_input_tokens": 90000}})
+	emit(meter.TypeModelUsage, meter.Record{Agent: "desk", Model: "claude-haiku-5-5", Sessions: []string{"at-work"}, To: now.Add(-2 * time.Minute), Tokens: map[string]int64{"input_tokens": 300}})
 	emit(meter.TypeModelUsage, meter.Record{Agent: "desk", Sessions: []string{"long-silent"}, To: now.Add(-3 * time.Hour)})
 	emit(meter.TypeBindingTable, meter.BindingTable{At: now, Live: true})
 	emit(meter.TypeBinding, meter.Would{Kind: "placed", Live: true, Session: "new", To: "a", At: now})
@@ -129,7 +129,7 @@ func TestR10WhereBindingsDecide(t *testing.T) {
 	if code != 200 || json.Unmarshal([]byte(body), &kept) != nil || kept.Table == nil || !kept.Table.Live {
 		t.Fatalf("%d %s", code, body)
 	}
-	if len(kept.Active) != 2 || now.Sub(kept.Active["at-work"]) > 3*time.Minute || kept.Active["also"].IsZero() {
+	if len(kept.Active) != 2 || now.Sub(kept.Active["at-work"].Last) > 3*time.Minute || kept.Active["also"].Last.IsZero() || kept.Active["at-work"].Agent != "desk" || kept.Active["at-work"].Model != "claude-fable-5-2" {
 		t.Errorf("the sessions at work: %v", kept.Active)
 	}
 	if len(kept.Since) != 3 || kept.Since[0].Session != "new" || kept.Since[1].Session != "shadowed" || kept.Since[2].Kind != "rested" {
@@ -152,5 +152,18 @@ func TestR10WhereBindingsDecide(t *testing.T) {
 	var held AccountHeld
 	if _, body := call("o", "GET", "/v1/model/account", nil); json.Unmarshal([]byte(body), &held) != nil || held.Binding != "live" {
 		t.Errorf("how the meter binds: %s", body)
+	}
+	// Where a new session is placed, as the meter says while its bindings
+	// decide: what the queue and the admission rule judge.
+	if account, ok := s.Placing(); ok {
+		t.Errorf("placing, the meter having said none: %s", account)
+	}
+	call("m", "GET", "/v1/meter/accounts?have=one,two&holding=one&binding=live&placing=two", nil)
+	if account, ok := s.Placing(); !ok || account != "two" {
+		t.Errorf("placing: %q, %v", account, ok)
+	}
+	call("m", "GET", "/v1/meter/accounts?have=one,two&holding=one&binding=shadow&placing=two", nil)
+	if _, ok := s.Placing(); ok {
+		t.Error("a shadow's placing is taken for where work goes out")
 	}
 }

@@ -47,10 +47,11 @@ type Accounts struct {
 	Seen func(account string, li LimitInfo, at time.Time)
 	// Switched is told each switch after it is made.
 	Switched func(Switch)
-	// Told is told, in the manual mode, each time a person tells the proxy
-	// which account to hold, after the first word the meter takes: the
-	// account, also when it is the one held already.
-	Told func(account string)
+	// Told is told, in the manual mode, each word of a person's on which
+	// account the proxy is to hold, with when it was said: the one the
+	// meter starts on too, and one that names the account held already.
+	// Whoever listens knows which words it has followed.
+	Told func(account string, at time.Time)
 
 	mu     sync.Mutex
 	creds  map[string]string
@@ -366,6 +367,17 @@ func (a *Accounts) HeldFor(agent string) (string, bool) {
 	return account, ok && a.creds[account] != ""
 }
 
+// HeldAt is when the proxy was last told which account to hold, by the
+// word the meter last took.
+func (a *Accounts) HeldAt() time.Time {
+	if a == nil {
+		return time.Time{}
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.heldAt
+}
+
 // CredentialOf is one account's credential, if the meter has it.
 func (a *Accounts) CredentialOf(name string) (string, bool) {
 	if a == nil {
@@ -545,6 +557,10 @@ type Logged struct {
 	Held string `json:"held,omitempty"`
 	// HeldAt is when the proxy was last told which account to hold.
 	HeldAt time.Time `json:"held_at,omitzero"`
+	// Placing is the account a new session is placed on, where the meter
+	// binds sessions to accounts and that decides, as the meter last
+	// said: what the queue's holds judge in place of the account held.
+	Placing string `json:"placing,omitempty"`
 	// For is the account held for named agents, by agent, beside the one
 	// held for everybody (the manual mode).
 	For      map[string]string        `json:"for,omitempty"`
@@ -575,10 +591,10 @@ func (a *Accounts) Seed(l Logged) {
 		if ok && l.Held != a.held {
 			a.held, a.since = l.Held, a.now()
 		}
-		// Told again since the meter last asked, the same account or
-		// another: whoever listens is told (not of the word it starts on).
-		told := a.seeded && ok && (l.Held != was || l.HeldAt.After(a.heldAt))
-		if ok && l.HeldAt.After(a.heldAt) {
+		// A word newer than the last the meter took, the same account or
+		// another: whoever listens is told.
+		told := ok && l.HeldAt.After(a.heldAt)
+		if told {
 			a.heldAt = l.HeldAt
 		}
 		a.seeded = true
@@ -613,7 +629,7 @@ func (a *Accounts) Seed(l Logged) {
 			a.refused = l.Held
 		}
 		if told && a.Told != nil {
-			a.Told(l.Held)
+			a.Told(l.Held, l.HeldAt)
 		}
 		return
 	}

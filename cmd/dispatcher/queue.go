@@ -321,13 +321,20 @@ func queueHold(readings func(context.Context) ([]dispatch.Record, error), accoun
 			}
 		}
 		l, err := accounts(ctx)
-		a, known := l.Accounts[l.Held]
+		// The account a run started now goes out on: the one held, or,
+		// where sessions are bound to accounts, the one a new session is
+		// placed on.
+		judged := l.Held
+		if l.Placing != "" {
+			judged = l.Placing
+		}
+		a, known := l.Accounts[judged]
 		if err != nil || !known || a.At.IsZero() {
-			return false, "" // nothing is known of the account held: nothing is held for it
+			return false, "" // nothing is known of that account: nothing is held for it
 		}
 		of := ""
 		if len(l.Accounts) > 1 {
-			of = " of account " + l.Held
+			of = " of account " + judged
 		}
 		if w := a.FiveHour; ceiling > 0 && w.Utilization >= ceiling && time.Unix(w.ResetsAt, 0).After(at) {
 			return true, fmt.Sprintf("the five-hour window%s is at %s, at the ceiling of %s above which only the owner's own work runs; it resets at %s",

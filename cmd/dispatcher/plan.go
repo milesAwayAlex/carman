@@ -150,10 +150,17 @@ func accountsOf(readings, changes []dispatch.Record) (map[string][]dispatch.Reco
 	out := map[string][]dispatch.Record{}
 	var own time.Time // the weekly reset of the present stretch, before any doubt
 	stretch := -2
+	from, named := firstNamed(readings)
 	for _, r := range readings {
 		// A reading that says its account is that account's.
 		if n := said(r); n != "" {
 			out[n] = append(out[n], r)
+			continue
+		}
+		// Once readings say their account, one that says none is nobody's
+		// by default: it is the reading job's word of an answer the meter
+		// read too, of whichever account that job went out on.
+		if named && r.Seq > from {
 			continue
 		}
 		name, i := nameAt(r.Seq)

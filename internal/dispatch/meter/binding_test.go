@@ -76,11 +76,11 @@ func (s *shadow) kinds() string {
 func TestR10ARefusalIsToldFromWhatIsNotOne(t *testing.T) {
 	now := time.Date(2026, 12, 2, 20, 37, 51, 0, time.UTC)
 	got, _ := Classify(429, info(t, fiveHourRefused), true, now)
-	if len(got) != 1 || got[0] != (Refused{Limit: "five_hour", Until: 1796256000}) {
+	if len(got) != 1 || got[0] != (Refused{Limit: "five_hour", Until: 1796256000, Named: true}) {
 		t.Errorf("the five-hour window refused: %+v", got)
 	}
 	got, _ = Classify(429, info(t, ownLimitRefused), true, time.Date(2026, 12, 1, 7, 29, 46, 0, time.UTC))
-	if len(got) != 1 || got[0] != (Refused{Limit: "seven_day_overage_included", Own: true, Until: 1796407200}) {
+	if len(got) != 1 || got[0] != (Refused{Limit: "seven_day_overage_included", Own: true, Until: 1796407200, Named: true}) {
 		t.Errorf("a model's own limit refused: %+v", got)
 	}
 	allowed := standingOf(0.5, 0.5, now.Add(48*time.Hour), true, nil)
@@ -104,7 +104,7 @@ func TestR10ARefusalIsToldFromWhatIsNotOne(t *testing.T) {
 	}
 	// A window refused that names no reset: the account rests a little.
 	li := LimitInfo{Status: "rejected", RateLimitType: "five_hour", Windows: map[string]Window{"five_hour": {Status: "rejected", Utilization: 1}}}
-	if got, _ := Classify(429, li, true, now); len(got) != 1 || got[0].Until != now.Add(noReset).Unix() {
+	if got, _ := Classify(429, li, true, now); len(got) != 1 || got[0].Until != now.Add(noReset).Unix() || got[0].Named {
 		t.Errorf("no reset named: %+v", got)
 	}
 }

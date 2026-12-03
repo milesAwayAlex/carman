@@ -13,7 +13,8 @@
 #      comes after one whose do;
 #   3. the API refuses the bound account's five-hour window: the session
 #      moves, once, the account rests until the reset the answer named and
-#      takes no new session meanwhile, and does again after;
+#      takes no new session meanwhile, and does again after; its rest ends
+#      before that when its own answer shows the window allowed again;
 #   4. a binding lapses after its time, and the session is placed anew;
 #   5. the meter is restarted: bindings and the rest are taken up;
 #   6. all the while every request went out on the account held, and
@@ -165,6 +166,10 @@ message three >/dev/null
 [ "$(to "$(told three moved)")" = first ] || die "the other session bound to the refused account did not move: $(would | grep '"session":"three"')"
 standing '{"account":"second","status":"allowed","windows":{"5h":{"utilization":0.1,"reset_in":9000,"status":"allowed"}}}'
 out="$(message two)"; has "$out" "status 200"
+# The account's own answer shows the window allowed again: its rest is
+# over then, before the reset the refusal named.
+woke="$(would | grep -F '"kind":"woke"' | tail -1)"
+has "$woke" '"from":"second"'; has "$woke" '"limit":"five_hour"'
 while [ $(( $(date +%s) - refused_at )) -lt 66 ]; do sleep 2; done
 reading first "{\"five_hour\":{\"utilization\":0.9,\"resetsAt\":$((now + 9000))},\"seven_day\":{\"utilization\":0.4,\"resetsAt\":$((now + 86400))}}"
 message five >/dev/null

@@ -191,6 +191,12 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_, held := p.Accounts.HeldFor(who.Agent)
 		rq.asked = Asked{Session: rq.session, Agent: who.Agent, Model: model, Message: rq.metered && model != "" && !small,
 			Hour: strings.Contains(strings.Join(r.Header.Values("Anthropic-Beta"), ","), "extended-cache-ttl"), Actual: account, Held: held}
+		if p.Bindings.Live && rq.metered && rq.session != "" && !held {
+			// Kept whole, where it is not too long, to be sent again if
+			// the account it goes out on refuses it for a limit.
+			defer p.keep(r, rq)()
+			rq.asked.Kept = rq.body != nil
+		}
 		rq.would = p.Bindings.Ask(rq.asked)
 		if p.Bindings.Live && rq.would != Unbound {
 			// Live: the request goes out on its session's account.
@@ -198,11 +204,6 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				rq.account, rq.credential = rq.would, c
 			} else {
 				rq.would = Unbound
-			}
-			// Kept whole, where it is not too long, to be sent again if
-			// that account refuses it for a limit.
-			if rq.metered && rq.would != Unbound {
-				defer p.keep(r, rq)()
 			}
 		}
 	}
@@ -266,13 +267,25 @@ func (p *Proxy) keep(r *http.Request, rq *request) func() {
 	if all <= 0 {
 		all = 64 << 20
 	}
-	if r.Body == nil || r.Body == http.NoBody || r.ContentLength > most || p.kept.Load() > all {
+	if r.Body == nil || r.Body == http.NoBody || r.ContentLength > most {
+		return func() {}
+	}
+	// Room for it is taken before it is read, as long as it says it is,
+	// or the longest it may be: requests that come together cannot all
+	// find room that only one of them has.
+	room := r.ContentLength
+	if room <= 0 {
+		room = most
+	}
+	if p.kept.Add(room) > all {
+		p.kept.Add(-room)
 		return func() {}
 	}
 	buf, err := io.ReadAll(io.LimitReader(r.Body, most+1))
 	body := r.Body
 	if err != nil || int64(len(buf)) > most {
 		// Too long, or it did not all come: passed on as it comes.
+		p.kept.Add(-room)
 		r.Body = struct {
 			io.Reader
 			io.Closer
@@ -282,7 +295,7 @@ func (p *Proxy) keep(r *http.Request, rq *request) func() {
 	_ = body.Close()
 	r.Body, r.ContentLength, r.TransferEncoding = io.NopCloser(bytes.NewReader(buf)), int64(len(buf)), nil
 	rq.body = buf
-	p.kept.Add(int64(len(buf)))
+	p.kept.Add(int64(len(buf)) - room)
 	return func() { p.kept.Add(-int64(len(buf))) }
 }
 
@@ -313,7 +326,11 @@ type sendingAgain struct{ p *Proxy }
 
 func (t sendingAgain) RoundTrip(out *http.Request) (*http.Response, error) {
 	p := t.p
-	resp, err := p.Transport.RoundTrip(out)
+	way := p.Transport
+	if way == nil {
+		way = http.DefaultTransport
+	}
+	resp, err := way.RoundTrip(out)
 	rq, _ := out.Context().Value(ctxKey{}).(*request)
 	if err != nil || rq == nil || rq.body == nil || rq.again || p.Bindings == nil || !p.Bindings.Live || resp.StatusCode != http.StatusTooManyRequests {
 		return resp, err
@@ -338,7 +355,7 @@ func (t sendingAgain) RoundTrip(out *http.Request) (*http.Response, error) {
 	again.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(rq.body)), nil }
 	again.Header.Set("Authorization", cred)
 	rq.account, rq.credential, rq.would, rq.again, rq.noted = to, cred, to, true, false
-	return p.Transport.RoundTrip(again)
+	return way.RoundTrip(again)
 }
 
 func (p *Proxy) build() {

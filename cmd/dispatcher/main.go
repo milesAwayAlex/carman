@@ -60,6 +60,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -751,6 +752,17 @@ func serve(ctx context.Context) error {
 		}
 	}
 	defer d.Kill() // nothing is flushed: the dispatcher is safe to stop at any moment
+	// The account work that is admitted now goes out on: the one held, or,
+	// where the meter binds sessions to accounts and that decides, the one
+	// it says a new session is placed on (ADR
+	// 0088). The admission rule and the queue's holds judge that account.
+	var serving atomic.Pointer[api.Server] // the meter tells the server; it is made further down
+	placing := func() (string, bool) {
+		if s := serving.Load(); s != nil {
+			return s.Placing()
+		}
+		return "", false
+	}
 	readings = func(ctx context.Context) ([]dispatch.Record, error) {
 		rs, err := d.Last(ctx, TypeUsageObserved, readingsKept)
 		if err != nil {
@@ -759,6 +771,9 @@ func serve(ctx context.Context) error {
 		changed, err := d.Last(ctx, TypeModelAccount, 1)
 		if err != nil {
 			return nil, err
+		}
+		if account, live := placing(); live && (len(changed) == 0 || changed[len(changed)-1].Subject != account) {
+			return ofAccount(rs, account), nil
 		}
 		return sinceAccount(rs, changed), nil
 	}
@@ -865,6 +880,9 @@ func serve(ctx context.Context) error {
 			return meter.Logged{}, err
 		}
 		l := loggedAccounts(planOf(rs, changes, time.Now(), defaultPlan()))
+		if account, live := placing(); live {
+			l.Placing = account
+		}
 		// When the proxy was last told which account to hold: told again,
 		// the same one or another, the meter hears of it.
 		if len(changes) > 0 {
@@ -927,6 +945,7 @@ func serve(ctx context.Context) error {
 			}
 			return nil
 		}}
+	serving.Store(srv)
 	listen := os.Getenv("DISPATCHER_LISTEN")
 	if listen == "" {
 		listen = ":8379"

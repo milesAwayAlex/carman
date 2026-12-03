@@ -556,8 +556,16 @@ first and read it.
   account held too) brings every session to NAME at once. `dispatcher
   account` says where things went.
 
+An account the API refused rests for that limit until the reset the
+refusal named, or until its own answer shows the limit allowed again; live,
+an account that has rested an hour is asked once an hour, by a new
+session's first message, which is sent again elsewhere if it is refused.
+Live, the queue and the admission rule judge the account a new session is
+placed on, not the one held.
+
 `dispatcher account replay` puts the refusals the log holds through the
-rule that tells a refusal. `scripts/check-binding.sh CONTEXT` tries both
+rule that tells a refusal, and ends each rest where the log's next answer
+of that account shows the limit allowed. `scripts/check-binding.sh CONTEXT` tries both
 modes in a trial.
 
 The model's credential can be held at the proxy too (ADR 0050), by one

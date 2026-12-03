@@ -62,20 +62,44 @@ session's model, the first in an order that has room by its last reading:
 Readings only place. They never move a binding.
 
 **A move, only on the API's refusal.** A refusal is a 429 whose own
-headers show a window of the plan's rejected: the five-hour or the
-seven-day window, which are the account's, or another, which is the asked
-model's own limit. The account then rests *for that limit* until the reset
-the answer named (five minutes when it names none): for every model when
-the window is the account's, for that model alone when it is the model's
-own. A session bound there whose own model was refused moves at once, to
-where it would be placed now; the other sessions bound there move at their
-next request of a model the account rests for. Each moves once. Nothing
-returns at the reset.
+status is rejected and whose headers show a window of the plan's rejected:
+the five-hour or the seven-day window, which are the account's, or
+another, which is the asked model's own limit. The account then rests *for
+that limit* until the reset the answer named (five minutes when it names
+none): for every model when the window is the account's, for that model
+alone when it is the model's own. A session bound there whose own model
+was refused moves at once, to where it would be placed now; the other
+sessions bound there move at their next request of a model the account
+rests for. Each moves once. Nothing returns at the reset.
 
 Not a refusal: any other status; a 429 that says nothing of the standing
-(the quota check's); one whose windows are all allowed (a limit by the
-minute); and one refused for something that is no window of the answer
-(overage alone).
+(the quota check's); one whose own status is allowed, whatever a window of
+it is marked (a limit by the minute, an account going on in overage); and
+one refused for something that is no window of the answer (overage alone).
+
+**A rest ends when the account itself says so.** The reset a refusal
+named is not the last word: on 2026-12-01 an account refused one model's
+own limit until three days later and answered it allowed, at nothing,
+eight minutes on, its owner having reset the limits. An answer of the
+account, or a reading of it in the log, newer than the refusal, that shows
+the limit allowed ends the rest, and that is recorded (`woke`). A model's
+own limit is shown only by that model's answers; a shared window an
+answer no longer carries is gone, which is allowed. A rest is told once,
+when it begins: refused again while it rests, it is at most made longer.
+
+*What asks an account that rests.* In shadow the account held goes on
+being asked, and its answers end its rests. Live, nothing goes out on an
+account that rests, so nothing would find out that it rests no more. Of
+the ways to ask (the usage reading held to each account; a placement that
+tries; nothing) the placement was chosen: an account that has rested an
+hour is sent the first message of a session new then, once an hour, and
+only a message kept whole, which is sent again elsewhere if the account
+refuses it. It costs one refused request an hour and nobody sees it;
+answered, the rest is over and the session stays, which is where the
+order wanted it. The usage reading was not chosen for this: it is a
+session like any other and is placed like one, and holding it to an
+account would need the job to know of accounts. Nothing was not chosen: a
+week's rest that ended early would cost the account's room for days.
 
 **A side request on another model** than the session's own, where the
 bound account rests or has no room for that model, goes out on another
@@ -109,10 +133,18 @@ placed as any is: to keep everything on one account for good, turn the
 bindings off or name the account first in `bindingOrder`.
 
 **It survives the meter.** The table is recorded in the dispatcher's log
-when it has changed, every five minutes and when the meter is told to end
-(`model.binding.table`); a meter that starts asks the dispatcher for the
-latest and for what was told since (`GET /v1/meter/bindings`). It is
-bounded: 2000 bindings, the one longest silent going first.
+(`model.binding.table`) every five minutes when something was done to a
+binding, a quarter of a binding's life after it was last kept when
+sessions only went on asking, and when the meter is told to end. A meter
+that starts asks the dispatcher for the latest and for what was told
+since (`GET /v1/meter/bindings`), and brings when each session last asked
+up to the minute by its own records of use, so that a meter that was
+killed drops no binding of a session at work. Until it has taken that up
+it decides nothing: every request goes out as held, nothing is placed,
+and it keeps no table of its own over the one there; it asks until the
+dispatcher answers. It is bounded: 2000 bindings, the one longest silent
+going first, and so many models' limits, rests and side requests for an
+account or a session and no more.
 
 ## Shadow, then live
 
@@ -171,6 +203,31 @@ run beside it) the bindings decide:
 Going back from live to shadow or off sends every request out on the
 account held again: the sessions bound elsewhere lose their prompt cache
 once.
+
+## Readings, the queue and the admission rule, where bindings decide
+
+**A reading is of the account it names.** The meter says the account of
+every answer it reads. The usage reading's own record names none: the job
+is a harness, which sees no headers, and its session is placed as any
+other, so its reading may be of another account than the one held. Such a
+record was taken for the held account's. Now, from where the log's
+readings begin to name their account, one that names none is nobody's by
+default: the plan, the pace, the queue's holds and what the meter is
+seeded with leave it out. Nothing is lost by that, since the meter reads
+the same answer and names its account. Where no reading names an account
+(one credential, or no meter), they are the held account's as before.
+
+**The queue's holds and the admission rule judge the account new work
+goes out on.** A run they admit is a new session, and live a new session
+is placed, not sent to the account held. The meter says, each quarter of
+a minute, which account a session new now would be placed on; while it
+says so and its bindings decide, the admission rule paces against that
+account's readings and the queue holds by that account's standing, in
+place of the account held. Without bindings, in shadow, or when the meter
+has said nothing for five minutes, they judge the account held as before.
+What this leaves: a run of a model whose own limit is spent on that
+account is placed elsewhere, and is judged by the first account all the
+same; and `dispatcher plan` still speaks of the account held.
 
 ## How it stands to the others
 
@@ -231,3 +288,11 @@ a for that model alone.
 Not tried: on the installation's own meter, in either mode; a real
 harness against live bindings (a request sent again mid-conversation); a
 subagent started by a subagent.
+
+A review of the first build (2026-12-03) found what is now in the
+sections above; each finding has a test, most of them the reviewer's own
+probe (`binding_review_test.go`, and in `cmd/dispatcher/binding_test.go`
+the reading that names no account). `dispatcher account replay` now also
+ends a rest where the log's next answer of that account shows the limit
+allowed: against the installation's log, the rest of 2026-12-01 07:29:46
+ends at 07:37:17, not on 12-04.

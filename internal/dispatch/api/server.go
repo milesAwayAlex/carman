@@ -124,6 +124,7 @@ type Server struct {
 	meterHolds   string
 	meterSaid    time.Time
 	meterBinding string
+	meterPlacing string
 	// ModelAccounts is what the log holds of the model's accounts, for a
 	// meter that switches between them (ADR 0078).
 	ModelAccounts func(ctx context.Context) (meter.Logged, error)
@@ -432,6 +433,18 @@ func (s *Server) emit(_ http.ResponseWriter, r *http.Request, role Role) (any, e
 	return map[string]string{"id": e.ID}, nil
 }
 
+// Placing is the account a session new now is placed on, where the meter's
+// bindings decide and it has said so within the last minutes: what the
+// queue and the admission rule judge, in place of the account held.
+func (s *Server) Placing() (string, bool) {
+	s.metered.Lock()
+	defer s.metered.Unlock()
+	if s.meterBinding != "live" || s.meterPlacing == "" || time.Since(s.meterSaid) > 5*time.Minute {
+		return "", false
+	}
+	return s.meterPlacing, true
+}
+
 // KeptBindings is what the log holds of sessions bound to accounts (ADR
 // 0088): the table as a meter last kept it, and
 // what was told since. A meter that starts takes up from it.
@@ -439,9 +452,19 @@ type KeptBindings struct {
 	Table *meter.BindingTable `json:"table,omitempty"`
 	Since []meter.Would       `json:"since,omitempty"`
 	// Active are the sessions that asked the model within the last hour
-	// and a little, each with when it last did, by the meter's records of
-	// use: the ones at work, for a meter whose bindings begin to decide.
-	Active map[string]time.Time `json:"active,omitempty"`
+	// and a little, by the meter's records of use: the ones at work, for
+	// a meter whose bindings begin to decide, and when each last asked,
+	// for one that takes a table up.
+	Active map[string]ActiveSession `json:"active,omitempty"`
+}
+
+// ActiveSession is a session at work, by the meter's records of use: when
+// it last asked, its agent, and the model it read the most cached prompt
+// on, which is its main thread's.
+type ActiveSession struct {
+	Last  time.Time `json:"last"`
+	Agent string    `json:"agent,omitempty"`
+	Model string    `json:"model,omitempty"`
 }
 
 func (s *Server) modelBindings(_ http.ResponseWriter, r *http.Request, _ Role) (any, error) {
@@ -487,18 +510,28 @@ func (s *Server) modelBindings(_ http.ResponseWriter, r *http.Request, _ Role) (
 	if s.Now != nil {
 		now = s.Now()
 	}
+	most := map[string]int64{}
 	for _, rec := range used {
 		var u meter.Record
 		if json.Unmarshal(rec.Data, &u) != nil || now.Sub(u.To) > 70*time.Minute {
 			continue
 		}
+		cached := u.Tokens["cache_read_input_tokens"] + u.Tokens["cache_creation_input_tokens"]
 		for _, id := range u.Sessions {
 			if out.Active == nil {
-				out.Active = map[string]time.Time{}
+				out.Active = map[string]ActiveSession{}
 			}
-			if u.To.After(out.Active[id]) {
-				out.Active[id] = u.To
+			a := out.Active[id]
+			if u.To.After(a.Last) {
+				a.Last = u.To
 			}
+			if a.Agent == "" {
+				a.Agent = u.Agent
+			}
+			if u.Model != "" && (a.Model == "" || cached > most[id]) {
+				a.Model, most[id] = u.Model, cached
+			}
+			out.Active[id] = a
 		}
 	}
 	return out, nil
@@ -507,7 +540,7 @@ func (s *Server) modelBindings(_ http.ResponseWriter, r *http.Request, _ Role) (
 func (s *Server) modelAccounts(_ http.ResponseWriter, r *http.Request, role Role) (any, error) {
 	if q := r.URL.Query(); role == RoleMeter && q.Has("have") {
 		s.metered.Lock()
-		s.meterHas, s.meterHolds, s.meterSaid, s.meterBinding = nil, q.Get("holding"), time.Now(), q.Get("binding")
+		s.meterHas, s.meterHolds, s.meterSaid, s.meterBinding, s.meterPlacing = nil, q.Get("holding"), time.Now(), q.Get("binding"), q.Get("placing")
 		for _, n := range strings.Split(q.Get("have"), ",") {
 			if n != "" {
 				s.meterHas = append(s.meterHas, n)

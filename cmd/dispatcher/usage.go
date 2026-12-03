@@ -104,26 +104,62 @@ func sortedWindows(ws map[string]window) []string {
 // have more than one, and a reading taken on one says nothing of another.
 const TypeModelAccount = "model.account"
 
-// sinceAccount is the readings taken since the account was last changed,
-// less those that say they are of another account: the proxy reads the
-// accounts it does not hold too.
+// accountOf is the account a reading says it is of; none when it says none.
+func accountOf(r dispatch.Record) string {
+	var rd struct {
+		Account string `json:"account"`
+	}
+	_ = json.Unmarshal(r.Data, &rd)
+	return rd.Account
+}
+
+// firstNamed is where in the log readings begin to say which account they
+// are of: the place of the first that does, and whether any does. From
+// there a reading that says none is not the held account's by default: the
+// meter says the account of every answer it reads, and what says none is
+// the reading job's own word of an answer the meter read too, of whichever
+// account that job's session went out on (ADR
+// 0088).
+func firstNamed(rs []dispatch.Record) (int64, bool) {
+	for _, r := range rs {
+		if accountOf(r) != "" {
+			return r.Seq, true
+		}
+	}
+	return 0, false
+}
+
+// sinceAccount is the readings of the account held, taken since the
+// account was last changed: those that say they are of it, and, where no
+// reading yet says which account it is of, those that say none.
 func sinceAccount(rs, changed []dispatch.Record) []dispatch.Record {
 	if len(changed) == 0 {
 		return rs
 	}
 	at, held := changed[len(changed)-1].Seq, changed[len(changed)-1].Subject
+	from, named := firstNamed(rs)
 	var out []dispatch.Record
 	for _, r := range rs {
 		if r.Seq <= at {
 			continue
 		}
-		var rd struct {
-			Account string `json:"account"`
-		}
-		if json.Unmarshal(r.Data, &rd) == nil && rd.Account != "" && rd.Account != held {
+		if n := accountOf(r); (n != "" && n != held) || (n == "" && named && r.Seq > from) {
 			continue
 		}
 		out = append(out, r)
+	}
+	return out
+}
+
+// ofAccount is the readings that say they are of one account, whenever
+// they were taken: for an account the proxy does not hold, which sessions
+// bound to it go out on (ADR 0088).
+func ofAccount(rs []dispatch.Record, account string) []dispatch.Record {
+	var out []dispatch.Record
+	for _, r := range rs {
+		if accountOf(r) == account {
+			out = append(out, r)
+		}
 	}
 	return out
 }
