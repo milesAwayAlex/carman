@@ -1124,7 +1124,7 @@ more in that time.
 
 What a session should know at the moment it is about to do something (how
 to use one of your commands, and the rule that goes with it) is a skill
-(ADR new-installation-skills): a folder of `.local/skills/` with a
+(ADR 0089): a folder of `.local/skills/` with a
 `SKILL.md` in the harness's format, a name, a description and the
 instructions, and any files beside it:
 

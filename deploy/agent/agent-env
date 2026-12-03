@@ -146,7 +146,7 @@ json.dump(settings, open(path, "w"), indent=2)
 PY
 }
 
-# The installation's skills (ADR new-installation-skills): the skills of the
+# The installation's skills (ADR 0089): the skills of the
 # definition this agent is given are mounted as plain files, one for each
 # file of a skill (SKILL__PATH__TO__FILE), all agents' in one directory and
 # this agent's own in another. They are laid out here as the harness reads

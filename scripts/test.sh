@@ -90,7 +90,7 @@ if python3 -c "" 2>/dev/null; then  # one that runs: a stub that only names itse
         [ "$got" = "${rest#*:} m" ] || { echo "agent_harness_settings: with AGENT_DENIED_TOOLS=${rest%%:*} the deny rules are '$got', not '${rest#*:}' and the user's settings" >&2; rm -rf "$home"; exit 1; }
     done
     rm -rf "$home"
-    # The installation's skills in a pod (ADR new-installation-skills):
+    # The installation's skills in a pod (ADR 0089):
     # what is mounted for every agent and for this one, a file for each
     # file of a skill, is laid out as the harness reads a skill and linked
     # into the home's skills by name. A skill of the user's own by that
@@ -133,7 +133,7 @@ else
 fi
 # Skills are laid out at every start of a pod and of a session in a standing
 # one, and what runs a restricted routine is told where (ADR
-# new-installation-skills).
+# 0089).
 grep -q '^    agent_skills$' deploy/agent/agent-env && grep -q '^    agent_skills$' deploy/agent/agent-open && grep -q '^export AGENT_SKILLS_TREE=' deploy/agent/agent-env ||
     { echo "the installation's skills are not laid out at an agent's set-up and at each session opened in a standing pod" >&2; exit 1; }
 # The notice job runs the installation's own command, which is on the PATH
@@ -296,7 +296,7 @@ if command -v helm >/dev/null; then
         "${bound[@]}" --set egress.model.accounts.mode=rules --set egress.model.accounts.binding=live >/dev/null 2>&1; then
         echo "the chart takes a binding it does not know, one with a single account, or live bindings beside the meter's own switching rules" >&2; exit 1
     fi
-    # Skills (ADR new-installation-skills): every agent's pod, a job's, a
+    # Skills (ADR 0089): every agent's pod, a job's, a
     # standing one's and the dreamer's, mounts the skills for every agent and
     # those for itself by name, neither of which has to be there; an entry
     # that keeps a skill for an agent there is not is refused, and so is one
@@ -770,7 +770,7 @@ grep -q 'claude --resume .* ${AGENT_EFFORT:+--effort $AGENT_EFFORT}' deploy/agen
     grep -q 'effort="${TASK_EFFORT:-${AGENT_EFFORT:-}}"' deploy/agent/agent-resume && grep -q 'claude -p $how .*${effort:+--effort "$effort"}' deploy/agent/agent-resume ||
     { echo "agent-resume does not pass an effort to both of its starts, the queue's before the agent's" >&2; exit 1; }
 # A deploy publishes the definition's routines and commands (ADR
-# 0086) and its skills (ADR new-installation-skills): the deploy
+# 0086) and its skills (ADR 0089): the deploy
 # script's own step, against a stand-in for kubectl that keeps a config map
 # as a directory and a key as a file. What is new or changed is put there
 # with a line each, what the definition no longer has is taken away, nothing
@@ -860,7 +860,7 @@ agents have the command v (new, not committed)" "from a repository"
         said "$(publish definition publish)" "" "with no tools directory"
         grep -q "has no tools directory; what the cluster holds of them is left as it is" "$pub/err" && [ -e "$pub/cluster/tools/u" ] ||
             { echo "with no tools directory the cluster's commands are taken away, or nothing is said: $(cat "$pub/err")" >&2; exit 1; }
-        # Skills (ADR new-installation-skills): each folder of the
+        # Skills (ADR 0089): each folder of the
         # definition's skills/ with a SKILL.md, its files as keys of a
         # config map; one for every agent in the map all agents mount, one
         # the values keep for named agents in a map of each of theirs and

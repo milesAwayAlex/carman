@@ -318,7 +318,7 @@ func (c *command) harnessFlags() []string {
 			tools = "Bash," + tools
 		}
 		// The installation's skills, where this pod was given any (ADR
-		// new-installation-skills): the Skill tool, which is not among a
+		// 0089): the Skill tool, which is not among a
 		// restricted agent's otherwise, and the files beside a skill, read
 		// where the skill is linked and where it lies. Seen on 2.1.332: a
 		// skill loads under dontAsk with no rule of its own, one that

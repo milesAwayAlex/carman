@@ -885,7 +885,7 @@ egress:
 #         run: [dispatcher improve]
 agents: []
 
-# Skills of the installation's own (ADR new-installation-skills): each
+# Skills of the installation's own (ADR 0089): each
 # folder of the definition's skills/ directory is a skill in the harness's
 # format, a SKILL.md and any files beside it. A deploy publishes them as it
 # does routines and commands, and every agent's sessions are shown each

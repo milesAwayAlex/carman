@@ -303,7 +303,7 @@ func TestAnAgentCanBeHeldToNamedToolsAndCommands(t *testing.T) {
 	}
 }
 
-// ADR new-installation-skills, measured 2026-12-03 with the harness itself
+// ADR 0089, measured 2026-12-03 with the harness itself
 // (2.1.332): a restricted routine whose pod was given skills of the
 // installation's has the Skill tool, without which no skill loads, and may
 // read the files beside a skill where it lies and where it is linked; it

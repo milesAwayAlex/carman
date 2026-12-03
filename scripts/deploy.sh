@@ -286,7 +286,7 @@ check_definition_files() {
     [ -z "$bad" ] || die "a file the cluster holds by its name is letters, digits, dots, dashes and underscores; the definition has:$bad. Nothing was changed"
     check_skills
 }
-# The definition's skills (ADR new-installation-skills): each folder of
+# The definition's skills (ADR 0089): each folder of
 # its skills/ directory is one, in the harness's own format: a SKILL.md and
 # any files beside it, in folders of their own if it likes. Each file of
 # each skill, as SKILL/PATH, a line each; what a definition kept in git

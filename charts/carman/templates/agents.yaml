@@ -207,7 +207,7 @@ containers:
       - name: tools
         mountPath: /etc/agent/bin
         readOnly: true
-      # The installation's skills (ADR new-installation-skills): those for
+      # The installation's skills (ADR 0089): those for
       # every agent, and those for this one by name. Laid out for the
       # harness at each start (agent-env, agent_skills).
       - name: skills

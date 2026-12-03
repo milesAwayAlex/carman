@@ -82,7 +82,7 @@ Built so far:
   format): each for every agent or, with `skills.NAME.for` in the values,
   for the agents named and in no other agent's pod, laid out at each start
   outside the home and linked into `~/.claude/skills`, where a skill of
-  the user's own by that name stays (ADR new-installation-skills,
+  the user's own by that name stays (ADR 0089,
   proposed; `scripts/check-skills.sh CONTEXT` tries it in a trial with a
   real harness and the cheapest model). An entry's `tools:`
   is `all`, `memory`, or a map naming all it may do, as the dreamer is

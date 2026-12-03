@@ -808,7 +808,7 @@ which are the weakest parts. Three things are meant to keep that manageable:
   the values name that neither the definition nor the image has stops
   the deploy before anything is changed. No pod restarts: a running pod
   has a change a minute or two later.
-- An installation's skills (ADR new-installation-skills, proposed): each
+- An installation's skills (ADR 0089, proposed): each
   folder of the definition's `skills/` is a skill in the harness's own
   format, a `SKILL.md` and any files beside it, and a deploy publishes
   them as it does routines and commands. A skill is for every agent

@@ -3,7 +3,7 @@ No object: a line that says which routines the values name (each agent's,
 and the dreamer's), for a deploy to hold against the routines there are
 before it changes anything (scripts/deploy.sh, ADR
 0086), and a line for each skill the values keep for named agents (ADR
-new-installation-skills), which a deploy publishes to those agents only.
+0089), which a deploy publishes to those agents only.
 */ -}}
 {{- $named := list }}
 {{- range .Values.agents }}{{- if not .command }}{{- range (.routines | default list) }}{{- $named = append $named . }}{{- end }}{{- end }}{{- end }}

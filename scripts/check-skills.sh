@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The installation's skills (ADR new-installation-skills), end to end in a
+# The installation's skills (ADR 0089), end to end in a
 # trial with a real harness and the cheapest model. A definition with two
 # skills, one for every agent and one kept for the desk, is published as a
 # deploy publishes it. Tried:

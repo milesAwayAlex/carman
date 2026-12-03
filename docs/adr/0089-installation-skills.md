@@ -1,4 +1,4 @@
-# new-installation-skills: An installation's definition carries skills, published by a deploy and given to agents' sessions, each to every agent or to the agents the values name
+# 0089: An installation's definition carries skills, published by a deploy and given to agents' sessions, each to every agent or to the agents the values name
 
 Status: Proposed (2026-12-03). The owner: "go for the skills".
 
