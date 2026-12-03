@@ -485,7 +485,10 @@ agent:
 # run reads the models due: the reading's own every hour, the others every
 # everyHours, spread over the day. At list price a reading costs about
 # $0.0015 on the cheapest model and about $0.03, $0.06 and $0.12 on the
-# three above it.
+# three above it. Where the egress proxy holds several accounts for the
+# model (egress.model.accounts), each account is read: a model that is due
+# is asked once for each account, unless the proxy read it on that account
+# within its period (ADR 0088).
 usage:
   enabled: true
   schedule: "7 * * * *"

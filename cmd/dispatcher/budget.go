@@ -37,9 +37,14 @@ const freshMargin = 10 * time.Minute
 
 // notFresh leaves out of the due models (MODEL=HOURS) those whose standing
 // was read within their period, by the proxy or the job. When the
-// dispatcher cannot say, every due model is read.
-func notFresh(ctx context.Context, due []string, now time.Time, warn io.Writer) []string {
-	if len(due) == 0 {
+// dispatcher cannot say, every due model is read. With accounts, and
+// where the proxy's meter sends the reading job's request out on the
+// account it names, each model is due for each account
+// (MODEL=HOURS@ACCOUNT), and left out where that account's standing on it
+// was read within its period. With all, nothing is left out for being
+// fresh.
+func notFresh(ctx context.Context, due []string, now time.Time, warn io.Writer, accounts, all bool) []string {
+	if len(due) == 0 || (all && !accounts) {
 		return due
 	}
 	c := &api.Client{URL: os.Getenv("DISPATCHER_URL"), Token: os.Getenv("DISPATCHER_TOKEN")}
@@ -53,7 +58,41 @@ func notFresh(ctx context.Context, due []string, now time.Time, warn io.Writer) 
 		fmt.Fprintf(warn, "when each model was last read is not known (%v); reading every due model\n", err)
 		return due
 	}
-	return freshFilter(due, latest.Models, now, warn)
+	return dueOf(due, latest, now, warn, accounts, all)
+}
+
+// dueOf is notFresh on what the dispatcher said.
+func dueOf(due []string, latest api.UsageLatest, now time.Time, warn io.Writer, accounts, all bool) []string {
+	if !accounts || len(latest.Named) == 0 {
+		if all {
+			return due
+		}
+		return freshFilter(due, latest.Models, now, warn)
+	}
+	var out []string
+	for _, account := range latest.Named {
+		of := due
+		if !all {
+			of = freshFilter(due, latest.Accounts[account], now, linePrefix{warn, "account " + account + ": "})
+		}
+		for _, entry := range of {
+			out = append(out, entry+"@"+account)
+		}
+	}
+	return out
+}
+
+// linePrefix writes each thing written with a prefix before it.
+type linePrefix struct {
+	w      io.Writer
+	prefix string
+}
+
+func (p linePrefix) Write(b []byte) (int, error) {
+	if _, err := io.WriteString(p.w, p.prefix); err != nil {
+		return 0, err
+	}
+	return p.w.Write(b)
 }
 
 func freshFilter(due []string, latest map[string]time.Time, now time.Time, warn io.Writer) []string {

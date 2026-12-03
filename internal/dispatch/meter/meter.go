@@ -82,6 +82,16 @@ type Proxy struct {
 	// out on its binding's account, and one the API refuses for a limit is
 	// sent again on the account the session moves to.
 	Bindings *Bindings
+	// ReadingAgent is the agent whose requests may name the account they
+	// go out on, in AccountHeader: the job that reads each account's
+	// standing (ADR 0088). The agent is the one
+	// the meter knows the caller's pod to be, never one a request claims.
+	// Such a request binds no session and is placed nowhere; its answer's
+	// standing is taken as any answer's. The header is taken off every
+	// request, whoever sent it, and honoured for no other agent.
+	ReadingAgent string
+	// AccountHeader is that header (X-Egress-Account when empty).
+	AccountHeader string
 	// MostKept is the longest request kept whole to be sent again (4 MiB
 	// when zero), and MostKeptAll how much is kept of all requests under
 	// way together (64 MiB): beyond either a request is passed on as it
@@ -117,6 +127,16 @@ type request struct {
 	// sent is when it was sent on, by the bindings' clock: an answer says
 	// of an account's rest only what came after the rest began.
 	sent time.Time
+	// reading says it is a request of the reading agent that named its
+	// account: no binding was asked for it.
+	reading bool
+}
+
+func (p *Proxy) accountHeader() string {
+	if p.AccountHeader != "" {
+		return p.AccountHeader
+	}
+	return "X-Egress-Account"
 }
 
 func (p *Proxy) log() *slog.Logger {
@@ -170,11 +190,30 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	account, cred, err := "", "", error(nil)
 	model, small := "", false
+	// The account a request names: not sent on, and honoured only for the
+	// agent that reads the accounts, as the meter knows the pod to be.
+	named := strings.TrimSpace(r.Header.Get(p.accountHeader()))
+	r.Header.Del(p.accountHeader())
+	reading := false
+	if named != "" && (p.Accounts == nil || p.ReadingAgent == "" || who.Agent != p.ReadingAgent) {
+		p.log().Warn("a request named the account to go out on, which only the agent that reads the accounts may: it goes as any other", "agent", who.Agent, "pod", who.Pod)
+		named = ""
+	}
 	if p.Accounts != nil {
 		// By the request's model: one whose own limit is spent on the
 		// account held goes out on another.
 		model, small = peekMessage(r)
-		account, cred, err = p.Accounts.UseForAgent(who.Agent, model)
+		if named != "" {
+			c, known := p.Accounts.CredentialOf(named)
+			if !known {
+				p.Ledger.add(who, "", func(t *Record) { t.Requests++; t.Errors++ })
+				refuse(w, http.StatusBadRequest, "invalid_request_error", "the egress proxy has no account for the model named as this request names one")
+				return
+			}
+			account, cred, reading = named, c, true
+		} else {
+			account, cred, err = p.Accounts.UseForAgent(who.Agent, model)
+		}
 	} else {
 		cred, err = p.Credential()
 	}
@@ -189,8 +228,12 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	// The harness names its session on each request: the agent's own word,
 	// kept beside the proxy's, to find a conversation by.
-	rq := &request{who: who, credential: cred, account: account, metered: metered(r), session: r.Header.Get("X-Claude-Code-Session-Id"), model: model}
-	if p.Bindings != nil && p.Accounts != nil {
+	rq := &request{who: who, credential: cred, account: account, metered: metered(r), session: r.Header.Get("X-Claude-Code-Session-Id"), model: model, reading: reading}
+	if reading {
+		// A reading: no session is bound by it and none is placed. Its
+		// answer says how the account stands, a resting one too.
+		rq.sent = p.Bindings.Sent()
+	} else if p.Bindings != nil && p.Accounts != nil {
 		_, held := p.Accounts.HeldFor(who.Agent)
 		rq.asked = Asked{Session: rq.session, Agent: who.Agent, Model: model, Message: rq.metered && model != "" && !small,
 			Hour: strings.Contains(strings.Join(r.Header.Values("Anthropic-Beta"), ","), "extended-cache-ttl"), Actual: account, Held: held}
@@ -317,7 +360,7 @@ func (p *Proxy) note(rq *request, status int, h http.Header) {
 			p.Accounts.SawFor(rq.account, asked, li)
 		}
 		p.Bindings.Answered(Answered{Session: rq.session, Agent: rq.who.Agent, Model: or(asked, rq.model), Would: rq.would,
-			Actual: rq.account, Status: status, Info: li, Said: ok, Sent: rq.sent})
+			Actual: rq.account, Status: status, Info: li, Said: ok, Sent: rq.sent, Reading: rq.reading})
 	}
 }
 
@@ -424,7 +467,9 @@ func (p *Proxy) build() {
 					p.Observer.ObserveOn(rq.account, u.model, rq.who.Agent, resp.StatusCode, header)
 				}
 				p.Budget.Count(rq.who, u.tokens)
-				p.Bindings.Counted(rq.session, or(asked, rq.model, u.model), rq.would, rq.account, u.tokens)
+				if !rq.reading {
+					p.Bindings.Counted(rq.session, or(asked, rq.model, u.model), rq.would, rq.account, u.tokens)
+				}
 				p.Ledger.add(rq.who, u.model, func(t *Record) {
 					t.Requests++
 					if u.failed {

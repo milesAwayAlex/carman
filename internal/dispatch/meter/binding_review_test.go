@@ -278,13 +278,20 @@ func TestR10TheTableIsKeptWhileSessionsGoOnAsking(t *testing.T) {
 	if rekept < 3 || rekept > 5 {
 		t.Errorf("kept again %d times in 65 minutes of asking", rekept)
 	}
-	// With nobody asking it is not kept again.
+	// A meter that takes it up keeps it once, as its own (what the log
+	// holds is the table of the meter before it); with nobody asking it is
+	// not kept again.
 	now = now.Add(time.Hour)
 	idle := &Bindings{Names: b.Names, Now: b.Now}
 	idle.Restore(&latest, nil)
+	if _, changed := idle.Table(); !changed {
+		t.Error("the table taken up was not kept as this meter's")
+	}
+	now = now.Add(time.Hour)
 	if _, changed := idle.Table(); changed {
 		t.Error("kept again with nothing asked")
 	}
+	now = now.Add(-time.Hour)
 	now = now.Add(-time.Hour + time.Minute) // the meter is killed a minute after the last request, and another starts
 	after := &Bindings{Names: b.Names, Now: b.Now}
 	after.Restore(&latest, nil)

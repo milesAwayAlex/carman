@@ -129,6 +129,9 @@ type Server struct {
 	// meterPlacingOf: the models whose new session goes elsewhere than
 	// meterPlacing, and where.
 	meterPlacingOf map[string]string
+	// meterReads: the agent whose requests the meter sends out on the
+	// account they name (the job that reads each account), if it says so.
+	meterReads string
 	// ModelAccounts is what the log holds of the model's accounts, for a
 	// meter that switches between them (ADR 0078).
 	ModelAccounts func(ctx context.Context) (meter.Logged, error)
@@ -565,7 +568,7 @@ func (s *Server) modelAccounts(_ http.ResponseWriter, r *http.Request, role Role
 	if q := r.URL.Query(); role == RoleMeter && q.Has("have") {
 		s.metered.Lock()
 		s.meterHas, s.meterHolds, s.meterSaid, s.meterBinding, s.meterPlacing = nil, q.Get("holding"), time.Now(), q.Get("binding"), q.Get("placing")
-		s.meterPlacingOf = nil
+		s.meterPlacingOf, s.meterReads = nil, q.Get("reading")
 		for _, of := range q["placing_of"] {
 			// MODEL=ACCOUNT, of so many models and no more.
 			if m, to, ok := strings.Cut(of, "="); ok && m != "" && to != "" && len(s.meterPlacingOf) < 64 {

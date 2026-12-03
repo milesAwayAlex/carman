@@ -128,3 +128,71 @@ func TestR10TrialsUsedByTheLog(t *testing.T) {
 		t.Errorf("used: %+v", u)
 	}
 }
+
+// TestR10TheReadingJobIsToldWhichAccountsToRead: where the proxy's meter
+// says it sends the reading agent's request out on the account it names,
+// the job is told the accounts the meter has, and when each model was
+// last read on each by the readings that name their account (whichever
+// account is held, and whenever it came to be). Where the meter says no
+// such thing, or has said nothing for a while, no account is named and
+// the job reads as before.
+func TestR10TheReadingJobIsToldWhichAccountsToRead(t *testing.T) {
+	now := time.Now()
+	store := &lastStore{byType: map[string][]dispatch.Record{
+		meter.TypeUsageObserved: {
+			ev(1, meter.TypeUsageObserved, "meter/proxy", "m1", now.Add(-9*time.Hour), map[string]string{"model": "m1", "account": "first"}),
+			ev(2, meter.TypeUsageObserved, "meter/proxy", "m1", now.Add(-3*time.Hour), map[string]string{"model": "m1", "account": "second"}),
+			ev(4, meter.TypeUsageObserved, "agent/usage", "m1", now.Add(-time.Minute), map[string]string{"model": "m1"}), // names none
+			ev(5, meter.TypeUsageObserved, "meter/proxy", "m2", now.Add(-time.Minute), map[string]string{"model": "m2", "account": "second"}),
+			ev(6, meter.TypeUsageObserved, "meter/proxy", "m1", now.Add(-2*time.Minute), map[string]string{"model": "m1", "account": "second"}),
+		},
+		"model.account": {ev(3, "model.account", "owner", "second", now.Add(-2*time.Hour), nil)},
+	}}
+	s := &Server{Store: store, Tokens: map[string]Role{"a": RoleAgent, "m": RoleMeter}}
+	srv := httptest.NewServer(s.Handler())
+	defer srv.Close()
+	get := func(token, path string, v any) {
+		req, _ := http.NewRequest(http.MethodGet, srv.URL+path, nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil || resp.StatusCode != 200 {
+			t.Fatalf("%s: %v %v", path, err, resp.Status)
+		}
+		defer resp.Body.Close()
+		if v != nil {
+			json.NewDecoder(resp.Body).Decode(v)
+		}
+	}
+	var latest UsageLatest
+	get("a", "/v1/usage/latest", &latest)
+	if len(latest.Named) != 0 {
+		t.Errorf("the meter said nothing: %v", latest.Named)
+	}
+	if got := latest.Accounts; !got["first"]["m1"].Equal(store.byType[meter.TypeUsageObserved][0].Time) || !got["second"]["m1"].Equal(store.byType[meter.TypeUsageObserved][4].Time) || got["second"]["m2"].IsZero() || len(got) != 2 {
+		t.Errorf("when each account was last read: %v", got)
+	}
+	// As before, by model, since the account held came to be.
+	if len(latest.Models) != 2 || !latest.Models["m1"].Equal(store.byType[meter.TypeUsageObserved][2].Time) {
+		t.Errorf("by model: %v", latest.Models)
+	}
+	get("m", "/v1/meter/accounts?have=first,second&holding=second&binding=live", nil)
+	latest = UsageLatest{}
+	get("a", "/v1/usage/latest", &latest)
+	if len(latest.Named) != 0 {
+		t.Errorf("a meter that does not say it reads by name: %v", latest.Named)
+	}
+	get("m", "/v1/meter/accounts?have=first,second&holding=second&binding=live&reading=usage", nil)
+	latest = UsageLatest{}
+	get("a", "/v1/usage/latest", &latest)
+	if len(latest.Named) != 2 || latest.Named[0] != "first" || latest.Named[1] != "second" {
+		t.Errorf("the accounts to read by name: %v", latest.Named)
+	}
+	s.metered.Lock()
+	s.meterSaid = time.Now().Add(-6 * time.Minute)
+	s.metered.Unlock()
+	latest = UsageLatest{}
+	get("a", "/v1/usage/latest", &latest)
+	if len(latest.Named) != 0 {
+		t.Errorf("a meter that has said nothing for six minutes: %v", latest.Named)
+	}
+}

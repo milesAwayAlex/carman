@@ -446,8 +446,8 @@ func standing(ctx context.Context, c *api.Client) error {
 		rs = sinceAccount(rs, []dispatch.Record{{Seq: a.Seq, Event: a.Event}})
 		defer func() {
 			// The other accounts, by the readings that say they are
-			// theirs: requests sent out on an account held for named
-			// agents.
+			// theirs: the usage reading's own request to each, and
+			// whatever else went out on them.
 			others := map[string][]dispatch.Record{}
 			for _, r := range all {
 				var rd reading
@@ -456,7 +456,7 @@ func standing(ctx context.Context, c *api.Client) error {
 				}
 			}
 			for _, n := range sortedKeys(others) {
-				fmt.Printf("account %s, not the one held for everybody; by the requests that went out on it:\n", n)
+				fmt.Printf("account %s, not the one held for everybody; by its own answers (the usage reading's, and whatever went out on it):\n", n)
 				for _, l := range usageLines(others[n], now) {
 					fmt.Println("  " + l)
 				}
