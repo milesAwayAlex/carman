@@ -982,6 +982,11 @@ type Answered struct {
 	// Sent is when the request was sent (Sent of the bindings, asked then).
 	// An answer that does not say ends no rest.
 	Sent time.Time
+	// Reading says the request was a reading of the account, sent to it
+	// by name whether it rests or not: refused, it has asked the account
+	// whether it still rests, as a session's first message would be sent
+	// to (TryAfter), and none is for a while.
+	Reading bool
 }
 
 // Answered takes an answer's standing for the account it came from, and,
@@ -1016,6 +1021,15 @@ func (b *Bindings) Answered(a Answered) {
 		// which the caller chose: of so many models and no more.
 		if _, known := st.Rests[k]; !known && len(st.Rests) >= mostModels+2 {
 			continue
+		}
+		if a.Reading {
+			if b.tried == nil {
+				b.tried = map[string]map[string]time.Time{}
+			}
+			if b.tried[a.Actual] == nil {
+				b.tried[a.Actual] = map[string]time.Time{}
+			}
+			b.tried[a.Actual][k] = now
 		}
 		resting := st.Rests[k] > now.Unix()
 		switch {
@@ -1165,30 +1179,39 @@ func (b *Bindings) Restore(t *BindingTable, since []Would) {
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.restore(t, since)
+	b.restore(t, since, nil)
 	b.takenUp()
 }
 
-// Resume takes up the table of a meter whose bindings decided, as Restore
-// does, with when each session last asked (Touch), and then binds the
+// Resume takes up what a meter before this kept, as Restore does, with
+// when each session last asked by the records of use, and then binds the
 // sessions at work that the table does not bind to the accounts they are
-// on (Adopt). Bindings that decided, were off for a while and decide again
-// find a table whose bindings have lapsed, and every session at work on
-// the account held: none of them is placed anew.
+// on (Adopt; none where atWork is nil). A binding's time is brought up
+// before it is judged to have lapsed: a table is kept every few minutes at
+// best, and a session that went on asking after it is at work still.
+// Bindings that decided, were off for a while and decide again find a
+// table whose bindings have lapsed, and every session at work on the
+// account held: none of them is placed anew.
 func (b *Bindings) Resume(t *BindingTable, since []Would, last map[string]time.Time, atWork map[string]Adopted) {
 	if b == nil {
 		return
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.restore(t, since)
-	b.touch(last)
+	b.restore(t, since, last)
 	b.adopt(atWork)
 	b.takenUp()
 }
 
-func (b *Bindings) restore(t *BindingTable, since []Would) {
+func (b *Bindings) restore(t *BindingTable, since []Would, last map[string]time.Time) {
 	now := b.now()
+	// When a session last asked: as kept, or later by the records of use.
+	asked := func(session string, kept time.Time) time.Time {
+		if at := last[session]; at.After(kept) && !at.After(now) {
+			return at
+		}
+		return kept
+	}
 	if b.byID == nil {
 		b.byID = map[string]*Bound{}
 	}
@@ -1222,6 +1245,7 @@ func (b *Bindings) restore(t *BindingTable, since []Would) {
 			b.heldSeen = t.Held
 		}
 		for _, s := range t.Bindings {
+			s.Last = asked(s.Session, s.Last)
 			if s.Session == "" || s.Account == "" || now.Sub(s.Last) > b.lapse() {
 				continue
 			}
@@ -1238,8 +1262,8 @@ func (b *Bindings) restore(t *BindingTable, since []Would) {
 	for _, w := range since {
 		switch w.Kind {
 		case "placed":
-			if now.Sub(w.At) <= b.lapse() && w.To != "" {
-				c := &Bound{Session: w.Session, Account: w.To, Agent: w.Agent, Model: w.Model, Turns: w.Turns, Placed: w.At, Last: w.At}
+			if at := asked(w.Session, w.At); now.Sub(at) <= b.lapse() && w.To != "" {
+				c := &Bound{Session: w.Session, Account: w.To, Agent: w.Agent, Model: w.Model, Turns: w.Turns, Placed: w.At, Last: at}
 				weigh(c)
 				b.byID[w.Session] = c
 				if w.Turns != "" {
@@ -1288,7 +1312,10 @@ func (b *Bindings) restore(t *BindingTable, since []Would) {
 // here, and a word on which account to hold that came before is followed
 // now if it is newer than what the table knew.
 func (b *Bindings) takenUp() {
-	b.taken, b.keptAt = true, b.now()
+	// The table is this meter's from here, and is kept as it is now at
+	// the next occasion: the one in the log is the meter's before it,
+	// without what was adopted or followed since.
+	b.taken, b.keptAt, b.changed = true, b.now(), true
 	if b.pendingHold != "" {
 		account, at := b.pendingHold, b.pendingAt
 		b.pendingHold = ""

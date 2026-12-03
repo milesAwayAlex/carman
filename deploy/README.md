@@ -854,7 +854,13 @@ one model on its own, and a call refused for a limit is recorded as that
 model's reading, with the limit, its reset and the harness's words. A
 model's reading failing does not stop the others. At list price a
 reading costs about $0.0015 on the cheapest model and $0.03 to $0.12 on
-the others; with the dreamer's ladder of three, about $0.88 a day. Every
+the others; with the dreamer's ladder of three, about $0.88 a day. Where
+the proxy holds several accounts for the model
+(`egress.model.accounts.enabled`), each is read: a model that is due is
+asked once for each account, less those the proxy read on that account
+within the period, so at most that cost for each account; the job names
+the account in a header the meter follows for its pods alone (ADR 0088).
+`dispatch status` shows each account's reading with its age. Every
 routine run records its cost, models, attempts and tokens (`run.usage`).
 `dispatch status` begins with them:
 

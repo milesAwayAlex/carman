@@ -8,24 +8,39 @@
 # One model's reading failing does not stop the others; the job fails only
 # when none could be taken.
 #
+#
+# Where the egress proxy holds several accounts for the model, each is read:
+# a model that is due is asked once for each account, the call naming the
+# account in a header (X-Egress-Account) that the proxy's meter takes off
+# and follows for this job's pods alone. The meter records each answer's
+# standing under the account it went out on; what is recorded here names
+# none.
+#
 # From the environment: the harness's model credential, DISPATCHER_URL and
 # DISPATCHER_TOKEN, and USAGE_MODELS (MODEL=HOURS,...: each model and how
 # many hours apart it is read).
 set -eu
 . /usr/local/lib/agent-env
 agent_setup || exit 1
-due="$(dispatcher reading --due)"
+due="$(dispatcher reading --due --accounts)"
 [ -n "$due" ] || { echo "no model is due for a reading this hour"; exit 0; }
 taken=0
 failed=""
 for entry in $due; do
     model="${entry%%=*}"
     every="${entry#*=}"
-    if claude -p "Reply with the single word ok." --model "$model" --output-format stream-json --verbose |
+    account=""
+    case "$every" in *@*) account="${every#*@}"; every="${every%%@*}" ;; esac
+    if [ -n "$account" ]; then
+        ask() { ANTHROPIC_CUSTOM_HEADERS="X-Egress-Account: $account" claude "$@"; }
+    else
+        ask() { claude "$@"; }
+    fi
+    if ask -p "Reply with the single word ok." --model "$model" --output-format stream-json --verbose |
         dispatcher reading --model "$model" --every "$every"; then
         taken=$((taken + 1))
     else
-        failed="$failed $model"
+        failed="$failed $model${account:+@$account}"
     fi
 done
 [ -z "$failed" ] || echo "no reading of:$failed" >&2

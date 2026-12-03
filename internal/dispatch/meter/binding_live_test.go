@@ -192,6 +192,11 @@ func TestR10LiveBindingsDecideWhereARequestGoes(t *testing.T) {
 			t.Errorf("told as if in shadow: %+v", w)
 		}
 	}
+	// The room is given back as each request's handler ends, a moment
+	// after its caller has the answer.
+	for i := 0; i < 200 && p.kept.Load() != 0; i++ {
+		time.Sleep(10 * time.Millisecond)
+	}
 	if p.kept.Load() != 0 {
 		t.Errorf("%d bytes of requests still kept", p.kept.Load())
 	}

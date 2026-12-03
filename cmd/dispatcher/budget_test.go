@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"carman/internal/dispatch/api"
 	"carman/internal/dispatch/meter"
 )
 
@@ -23,6 +24,53 @@ func TestR7FreshReadingsSkipped(t *testing.T) {
 	got := freshFilter([]string{"cheap=1", "hourly=1", "strong=6", "never=6"}, latest, now, io.Discard)
 	if !slices.Equal(got, []string{"hourly=1", "never=6"}) {
 		t.Errorf("due: %v", got)
+	}
+}
+
+// TestR10EachAccountIsDueForItsOwnReading: where the proxy's meter reads
+// an account by its name, the job is given each due model for each
+// account, less those whose standing on that account was read within the
+// period: the proxy sees the answers of the account sessions are on, so
+// that one is seldom asked, and the other is asked each period. Where no
+// account is named, or the job does not ask by account, it is as before.
+func TestR10EachAccountIsDueForItsOwnReading(t *testing.T) {
+	now := time.Date(2026, 12, 3, 18, 7, 0, 0, time.UTC)
+	latest := api.UsageLatest{
+		Models: map[string]time.Time{"cheap": now.Add(-5 * time.Minute), "strong": now.Add(-5 * time.Minute)},
+		Named:  []string{"a", "b"},
+		Accounts: map[string]map[string]time.Time{
+			"a": {"cheap": now.Add(-5 * time.Minute), "strong": now.Add(-5 * time.Minute)}, // where the sessions are
+			"b": {"cheap": now.Add(-9 * time.Hour), "strong": now.Add(-2 * time.Hour)},     // read by nothing since the morning
+		},
+	}
+	due := []string{"cheap=1", "strong=6"}
+	var said strings.Builder
+	if got := dueOf(due, latest, now, &said, true, false); !slices.Equal(got, []string{"cheap=1@b"}) {
+		t.Errorf("due by account: %v", got)
+	}
+	if !strings.Contains(said.String(), "account a: cheap was read 5m0s ago; not read now") {
+		t.Errorf("said: %s", said.String())
+	}
+	if got := dueOf(due, latest, now, io.Discard, true, true); !slices.Equal(got, []string{"cheap=1@a", "strong=6@a", "cheap=1@b", "strong=6@b"}) {
+		t.Errorf("all, by account: %v", got)
+	}
+	// An account never read is due for everything.
+	latest.Named = []string{"a", "c"}
+	if got := dueOf(due, latest, now, io.Discard, true, false); !slices.Equal(got, []string{"cheap=1@c", "strong=6@c"}) {
+		t.Errorf("an account never read: %v", got)
+	}
+	// Not asked by account (a job older than this), or no account named
+	// (one credential, or a meter that does not follow the name): by model.
+	if got := dueOf(due, latest, now, io.Discard, false, false); len(got) != 0 {
+		t.Errorf("not asked by account: %v", got)
+	}
+	latest.Named = nil
+	latest.Models["cheap"] = now.Add(-55 * time.Minute)
+	if got := dueOf(due, latest, now, io.Discard, true, false); !slices.Equal(got, []string{"cheap=1"}) {
+		t.Errorf("no account named: %v", got)
+	}
+	if got := dueOf(due, latest, now, io.Discard, true, true); !slices.Equal(got, due) {
+		t.Errorf("all, no account named: %v", got)
 	}
 }
 

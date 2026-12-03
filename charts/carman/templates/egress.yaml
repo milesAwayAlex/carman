@@ -311,6 +311,13 @@ spec:
               value: {{ .hold | quote }}
             - name: METER_ACCOUNT_READ
               value: {{ .readEvery | quote }}
+            {{- if $.Values.usage.enabled }}
+            # The usage reading's job reads every account: its pods' requests
+            # go out on the account each names (X-Egress-Account), which the
+            # meter follows for that agent alone and takes off every request.
+            - name: METER_READING_AGENT
+              value: usage
+            {{- end }}
             {{- end }}
             {{- $binding := .binding | default "off" | toString }}
             {{- if not (has $binding (list "off" "shadow" "live")) }}{{ fail (printf "egress.model.accounts.binding is off, shadow (worked out and recorded, deciding nothing) or live; got %q" $binding) }}{{ end }}

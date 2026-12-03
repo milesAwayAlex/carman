@@ -292,6 +292,17 @@ if command -v helm >/dev/null; then
         { echo "the chart does not tell the meter to bind sessions to accounts in shadow, in the order given" >&2; exit 1; }
     "${bound[@]}" --set egress.model.accounts.binding=live | grep -A1 'name: METER_BINDING$' | grep -q 'value: live' ||
         { echo "the chart does not tell the meter that sessions' bindings decide (live)" >&2; exit 1; }
+    # Every account is read: with several, the meter is told which agent's
+    # requests may name their account, the usage reading's; with none, or
+    # with no reading, it is told nothing.
+    "${bound[@]}" | grep -A1 'name: METER_READING_AGENT$' | grep -q 'value: usage' ||
+        { echo "the chart does not tell the meter that the usage reading's job may name the account it reads" >&2; exit 1; }
+    ! "${bound[@]}" --set usage.enabled=false | grep -q 'METER_READING_AGENT' && ! "${reach[@]}" --set agent.modelCredential=proxy --set-json 'agent.sandbox.api.addresses=["10.0.0.1"]' | grep -q 'METER_READING_AGENT' ||
+        { echo "the chart names a reading agent to the meter with no reading, or with one account" >&2; exit 1; }
+    # No agent of the installation takes the reading job's name while that job is on.
+    if "${reach[@]}" --set-json 'agents=[{"name":"usage","routines":["improve"]}]' >/dev/null 2>&1; then echo "the chart takes an agent named usage beside the usage reading's job" >&2; exit 1; fi
+    "${reach[@]}" --set usage.enabled=false --set-json 'agents=[{"name":"usage","routines":["improve"]}]' >/dev/null ||
+        { echo "the chart refuses an agent named usage where there is no usage reading" >&2; exit 1; }
     if "${bound[@]}" --set egress.model.accounts.binding=on >/dev/null 2>&1 || "${reach[@]}" --set agent.modelCredential=proxy --set-json 'agent.sandbox.api.addresses=["10.0.0.1"]' --set egress.model.accounts.binding=shadow >/dev/null 2>&1 ||
         "${bound[@]}" --set egress.model.accounts.mode=rules --set egress.model.accounts.binding=live >/dev/null 2>&1; then
         echo "the chart takes a binding it does not know, one with a single account, or live bindings beside the meter's own switching rules" >&2; exit 1

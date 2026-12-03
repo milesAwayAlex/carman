@@ -52,7 +52,7 @@ import (
 //	dispatcher stand-in                     the service
 //	dispatcher stand-in compare --api URL --stand-in URL
 //	                                        the stand-in's shapes beside the API's (standin_compare.go)
-//	dispatcher stand-in ask [--model M] [--stream] [--url URL] [--say TEXT] [--session ID] [--hour] [--max-tokens N]
+//	dispatcher stand-in ask [--model M] [--stream] [--url URL] [--say TEXT] [--session ID] [--hour] [--max-tokens N] [--account NAME]
 //	                                        one message, as a harness would send it, through the
 //	                                        proxy the environment names; prints the answer's status,
 //	                                        text and usage
@@ -556,6 +556,10 @@ func standInAsk(ctx context.Context, flags map[string][]string) error {
 	req.Header.Set("User-Agent", "stand-in-ask")
 	if id := one(flags, "session", ""); id != "" {
 		req.Header.Set("X-Claude-Code-Session-Id", id)
+	}
+	if account := one(flags, "account", ""); account != "" {
+		// As the usage reading's job asks for one account by name.
+		req.Header.Set("X-Egress-Account", account)
 	}
 	if _, hour := flags["hour"]; hour {
 		req.Header.Set("anthropic-beta", "extended-cache-ttl-2025-04-11")

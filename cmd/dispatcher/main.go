@@ -122,7 +122,7 @@ dispatcher priority again ID                  the owner's: an item that failed w
 
 dispatcher meter                          the egress proxy's meter of model use (ADR 0050)
 dispatcher stand-in                       a stand-in for the model's API, for a trial's proxy and meter: the API's shapes,
-                                          no model; "stand-in ask [--model M] [--stream] [--session ID] [--hour] [--max-tokens N]" sends it one message through the proxy
+                                          no model; "stand-in ask [--model M] [--stream] [--session ID] [--hour] [--max-tokens N] [--account NAME]" sends it one message through the proxy
 dispatcher ready [--for 20s] [-- COMMAND ARG...]   first in a pod: wait until the dispatcher, the memory and the proxy
                                           answer (a pod just made is not known to the network at once), then run COMMAND
 dispatcher source [--print]               a watch's job (ADR 0063): ask the source WATCH describes and tell the dispatcher
@@ -171,8 +171,10 @@ func run(ctx context.Context, args []string) error {
 	}
 	if args[0] == "reading" && slices.Contains(args[1:], "--due") {
 		due, err := dueModels(os.Getenv("USAGE_MODELS"), time.Now().UTC().Hour())
-		if err == nil && os.Getenv("USAGE_ALL") == "" {
-			due = notFresh(ctx, due, time.Now(), os.Stderr)
+		if err == nil {
+			// --accounts: where the proxy's meter reads an account by its
+			// name, each model for each account (MODEL=HOURS@ACCOUNT).
+			due = notFresh(ctx, due, time.Now(), os.Stderr, slices.Contains(args[1:], "--accounts"), os.Getenv("USAGE_ALL") != "")
 		}
 		for _, m := range due {
 			fmt.Println(m)

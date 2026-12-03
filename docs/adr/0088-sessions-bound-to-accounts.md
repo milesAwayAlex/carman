@@ -153,6 +153,12 @@ is not where the sessions at work are). It is bounded: 2000 bindings, the one lo
 going first, and so many models' limits, rests and side requests for an
 account or a session and no more.
 
+A meter that has taken the table up keeps it as its own within five
+minutes, with what it adopted and followed, so that `dispatcher account`
+shows what is bound now and not the table of the meter before it. And
+when each session last asked is brought up, by the records of use, before
+a binding is judged to have lapsed.
+
 The table says when the last word on which account to hold that its
 bindings followed was said, and the record of a hold says it too. The
 meter that takes them up follows a word said later than that, and no
@@ -257,6 +263,82 @@ still goes as held), or when it has said nothing for five minutes, they
 judge the account held as before. What this leaves: `dispatcher plan`
 still speaks of the account held.
 
+## Every account is read
+
+With sessions bound, the hourly usage reading's sessions were placed like
+any other, so they read the preferred account, and the other was read by
+nothing once no session was bound to it: its reading aged all day, the
+owner's view, the pace and the plan for it went stale, and the first
+placement on it when the preferred one filled was made on an old reading.
+
+**The reading job asks for each account by name, and the meter follows
+that for the job alone.** Where the meter holds several accounts, the job
+asks each model that is due once for each account, its request naming the
+account in a header (`X-Egress-Account`; the harness sends what
+`ANTHROPIC_CUSTOM_HEADERS` names). The meter sends such a request out on
+that account when the caller's pod is the reading agent's, as the meter
+itself knows the pod (by its address, told by the proxy at the socket: ADR
+0087), and for no other agent: another's request that names an account
+goes as it would have. The meter is sure of the pod before it follows the
+name, as it is for a credential kept for named agents (ADR 0085): by a
+list of the pods the cluster confirmed within seconds, so that a pod
+given the address of a reading pod that has just ended is not taken for
+it; not sure, it drops the name and the request goes as any other. The
+chart refuses an agent of the installation named `usage` while the
+reading is on. The header is taken off every request, whoever
+sent it, and never reaches the API. An account the meter has not is
+refused (400). The chart names the agent to the meter (`usage`, the job's)
+where there are several accounts and the reading is on; the meter says so
+to the dispatcher, which tells the job the accounts to read and when each
+model was last read on each.
+
+The other way was the meter sending a small request of its own for each
+account, on a timer, with no job. It does not work on the model's API as
+it is: a request no harness wrote is refused (429) with nothing of the
+standing (ADR 0078 found it for the account not held, and the harness's
+own check of its quota, one token long, is answered the same), and the
+meter is not made to pass for a harness. The job is a harness, and is
+there already.
+
+This is the reading's, not a binding's: it is so with bindings off, in
+shadow and live alike, wherever the meter holds several accounts and the
+reading is on. In shadow it is the one kind of request that does not go
+out on the account held.
+
+- **It binds nothing.** A reading's request is not put to the bindings:
+  no session is bound, placed or moved by it, nothing is told of it, it
+  takes no turn and is not in the tally. Its sessions are left out of
+  those adopted at a start.
+- **Its answer is the account's word.** The meter records the standing
+  under the account the request went out on (`usage.observed`, agent
+  `usage`), which is what the plan, the pace, the queue and `dispatcher
+  status` read for that account; what the job records itself names no
+  account, as before. The bindings take it as any answer's.
+- **An account that rests is read all the same.** A reading that shows
+  the limit allowed ends the rest (`woke`); one refused leaves it, begins
+  one if none was known (told once, the owner too), and counts as having
+  asked the account. So the hourly try, a new session's first message sent
+  to an account that has rested an hour, is seldom needed now for the
+  shared windows: every answer carries them, and each account is read
+  within the hour. It stays for a model's own limit, which only that
+  model's answers show and which is read every `usage.everyHours`, and for
+  an installation whose reading is off or failing.
+- **What is asked, and what it costs.** A model is due for an account
+  when no answer of that model on that account was read within its period
+  (the proxy reads every answer, so the account sessions are on is seldom
+  asked): at most one small call an hour for each account on the reading's
+  own model, and one every `usage.everyHours` on each other model, each
+  about what a reading cost before. On an account with a five-hour window
+  a reading starts one if none is open, as the job did on the account it
+  landed on; now on every account, so each such account has a window open
+  most of the time, its reset moving with the reading and not with the
+  first work on it.
+
+Not done: the job's own record does not name the account (a job cannot
+know where its request went; the meter's record does). A meter older than
+this ignores the name, and a job older than this does not ask by account:
+either way readings go as before.
+
 ## How it stands to the others
 
 - **ADR 0078** (the proxy switches by two rules; a manual mode). Its
@@ -334,3 +416,17 @@ rest; a hold told just before a meter ended is followed by the next; the
 meter says no placing account before it has taken up the table, and says
 the models placed elsewhere. `scripts/check-binding.sh` turns the
 bindings off and on again as its last step.
+
+Reading every account: `internal/dispatch/meter/reading_test.go` (through
+the meter, in shadow and live: the reading agent's request goes out on the
+account it names and binds, places and tallies nothing; another agent's
+goes as it would have and the name reaches nobody; an account the meter
+has not is refused; a resting account is read, a refused reading counts as
+having asked it, an allowed one ends the rest; and a binding's time is
+brought up before a lapse is judged), the dispatcher's word to the job
+(`TestR10TheReadingJobIsToldWhichAccountsToRead`) and what the job is
+given to read (`TestR10EachAccountIsDueForItsOwnReading`).
+`scripts/check-reading.sh CONTEXT`: in a trial with the real proxy and
+meter, two made-up accounts and bindings live, the same by requests made
+from a pod of the reading agent and from another's, and, with an image
+that has the harness, the usage reading's own job reading each account.

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"time"
 
 	"carman/internal/dispatch/meter"
@@ -92,6 +93,13 @@ func (s *Server) standing(_ http.ResponseWriter, r *http.Request, _ Role) (any, 
 // account at the proxy was last changed.
 type UsageLatest struct {
 	Models map[string]time.Time `json:"models"`
+	// Named are the accounts the proxy's meter sends a request of the
+	// reading agent out on when the request names one, as the meter said
+	// within the last minutes: each is read by name. Accounts is when each
+	// model's standing was last read on each, by the readings that say
+	// which account they are of.
+	Named    []string                        `json:"named,omitempty"`
+	Accounts map[string]map[string]time.Time `json:"accounts,omitempty"`
 }
 
 // usageLatest lets the reading job leave out a model whose standing is
@@ -111,15 +119,32 @@ func (s *Server) usageLatest(_ http.ResponseWriter, r *http.Request, _ Role) (an
 		after, held = changed[len(changed)-1].Seq, changed[len(changed)-1].Subject
 	}
 	out := UsageLatest{Models: map[string]time.Time{}}
+	s.metered.Lock()
+	if s.meterReads != "" && time.Since(s.meterSaid) <= 5*time.Minute {
+		out.Named = slices.Clone(s.meterHas)
+	}
+	s.metered.Unlock()
 	for _, e := range rs {
-		if e.Seq <= after {
-			continue
-		}
 		var rd struct {
 			Model   string `json:"model"`
 			Account string `json:"account"`
 		}
-		if json.Unmarshal(e.Data, &rd) != nil || rd.Model == "" || (rd.Account != "" && held != "" && rd.Account != held) {
+		if json.Unmarshal(e.Data, &rd) != nil || rd.Model == "" {
+			continue
+		}
+		if rd.Account != "" {
+			// Of the account it names, whichever is held, and whenever.
+			if out.Accounts == nil {
+				out.Accounts = map[string]map[string]time.Time{}
+			}
+			if out.Accounts[rd.Account] == nil {
+				out.Accounts[rd.Account] = map[string]time.Time{}
+			}
+			if e.Time.After(out.Accounts[rd.Account][rd.Model]) {
+				out.Accounts[rd.Account][rd.Model] = e.Time
+			}
+		}
+		if e.Seq <= after || (rd.Account != "" && held != "" && rd.Account != held) {
 			continue
 		}
 		if e.Time.After(out.Models[rd.Model]) {

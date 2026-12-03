@@ -736,7 +736,12 @@ which are the weakest parts. Three things are meant to keep that manageable:
   again, stay where they are; a request refused for a limit is sent again
   on the account the session moves to; and the account held is where
   requests with no session go and where a person's word brings every
-  session at once.
+  session at once. Every account is read, whoever is on it: the usage
+  reading's job asks each model that is due once for each account, naming
+  the account in a header that the meter follows for that job's pods
+  alone (as it knows them, by address) and takes off every request; such
+  a request binds no session, and its answer is recorded as that
+  account's standing, a resting account's too.
   Which account it should hold is computed by the dispatcher from the
   readings, with no model (`dispatcher plan`; ADR
   0077, proposed): each account's room after

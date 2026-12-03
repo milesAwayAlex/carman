@@ -132,7 +132,11 @@ Built so far:
   request again on the account the session moves to, and a hold still
   brings everybody to one account. `dispatcher account` shows it,
   `dispatcher account replay` checks the rule on the log's refusals
-  (`scripts/check-binding.sh CONTEXT`).
+  (`scripts/check-binding.sh CONTEXT`). Every account is read: the usage
+  reading's job asks each account by name (a header the meter follows
+  for that job's pods alone and takes off every request), which binds
+  nothing and reads a resting account too
+  (`scripts/check-reading.sh CONTEXT`).
   `dispatcher plan` (ADR 0077, proposed)
   says which account the proxy should hold now and over the next seven
   days, by arithmetic on the readings (each account's five-hour, seven-day

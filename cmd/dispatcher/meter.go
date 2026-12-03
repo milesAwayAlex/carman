@@ -204,6 +204,10 @@ func meterCmd(ctx context.Context) error {
 		Observer:     observer,
 		Budget:       budget,
 		Accounts:     accounts,
+		// The agent that reads each account's standing may name the
+		// account its request goes out on.
+		ReadingAgent: os.Getenv("METER_READING_AGENT"),
+		Sure:         addrs.Sure,
 	}
 	credential := cred.Get
 	// seedBindings, when the bindings' shadow is on, is given what the log
@@ -400,8 +404,7 @@ func takeUp(b *meter.Bindings, kept api.KeptBindings, accounts *meter.Accounts) 
 		last[id] = a.Last
 	}
 	if !b.Live {
-		b.Restore(kept.Table, kept.Since)
-		b.Touch(last)
+		b.Resume(kept.Table, kept.Since, last, nil)
 		return
 	}
 	on := func(agent string) string {
@@ -465,6 +468,15 @@ func takeUpFrom(ctx context.Context, b *meter.Bindings, dispatcher func() (*api.
 	if err := c.Do(cctx, http.MethodGet, "/v1/meter/bindings", nil, nil, &kept); err != nil {
 		return err
 	}
+	// The reading job's sessions are bound to nothing: each went out on
+	// the account it named.
+	if reader := os.Getenv("METER_READING_AGENT"); reader != "" {
+		for id, a := range kept.Active {
+			if a.Agent == reader {
+				delete(kept.Active, id)
+			}
+		}
+	}
 	takeUp(b, kept, accounts)
 	return nil
 }
@@ -484,6 +496,11 @@ func seedAccounts(ctx context.Context, a *meter.Accounts, dispatcher func() (*ap
 	q := url.Values{"have": {strings.Join(a.Names(), ",")}, "holding": {a.Held()}}
 	if binding != "" && binding != "off" {
 		q.Set("binding", binding)
+	}
+	if agent := os.Getenv("METER_READING_AGENT"); agent != "" {
+		// A request of this agent goes out on the account it names: the
+		// job that reads the accounts asks for each by name.
+		q.Set("reading", agent)
 	}
 	if placing != nil {
 		// Where a new session goes, and the models whose session goes elsewhere.
