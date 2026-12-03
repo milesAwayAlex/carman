@@ -68,6 +68,9 @@ type Would struct {
 	Readings map[string]BoundStanding `json:"readings,omitempty"`
 	// Of a lapse: what the session asked while bound.
 	Requests int64 `json:"requests,omitempty"`
+	// Of a rest, and of a move from it: the account was not refused but
+	// answered past its limit, on extra usage.
+	Over bool `json:"over,omitempty"`
 	// Of a hold: when the proxy was told, which is before it was followed.
 	Said *time.Time `json:"said,omitempty"`
 	At   time.Time  `json:"at"`
@@ -115,7 +118,9 @@ type BindingTable struct {
 	Live     bool                        `json:"live,omitempty"`
 	Bindings []Bound                     `json:"bindings"`
 	Rests    map[string]map[string]int64 `json:"rests,omitempty"`
-	Turn     string                      `json:"turn,omitempty"`
+	// Over are the rests an account answers through, on extra usage.
+	Over map[string]map[string]bool `json:"over,omitempty"`
+	Turn string                     `json:"turn,omitempty"`
 	// Held is when the proxy was told the latest word on which account to
 	// hold that these bindings followed: the meter that takes the table up
 	// follows a later one, and no other. Not the table's own time: a meter
@@ -190,6 +195,9 @@ type Bindings struct {
 	// since is when each rest began, and tried when a resting account was
 	// last tried, by account and limit.
 	since, tried map[string]map[string]time.Time
+	// over says an account's rest for a limit is one it answers through:
+	// past the limit, on extra usage.
+	over map[string]map[string]bool
 	// heldSeen is the latest word on which account to hold that the
 	// bindings have followed; pending one told before they were taken up.
 	heldSeen    time.Time
@@ -235,6 +243,10 @@ type Refused struct {
 	// Named says the answer named the reset: otherwise Until is a little
 	// from now.
 	Named bool `json:"named,omitempty"`
+	// Over says the request was answered all the same: the account is
+	// past the limit and goes on, on extra usage that is paid for apart
+	// from the plan.
+	Over bool `json:"over,omitempty"`
 }
 
 // noReset is how long an account rests for a limit whose refusal named no
@@ -252,7 +264,13 @@ const noReset = 5 * time.Minute
 // account going on in overage); and one refused for something that is no
 // window of the answer (overage alone).
 func Classify(status int, li LimitInfo, said bool, now time.Time) ([]Refused, string) {
+	// An answer (2xx) whose own status is rejected: the account is past a
+	// limit of the plan's and the API answered on extra usage. Seen
+	// 2026-12-03: an account at 100% of its five-hour window went on
+	// answering for twenty minutes, every answer saying rejected.
+	over := status/100 == 2 && said && li.Status == "rejected"
 	switch {
+	case over:
 	case status != http.StatusTooManyRequests:
 		return nil, fmt.Sprintf("status %d is not a refusal for a limit", status)
 	case !said:
@@ -294,7 +312,7 @@ func Classify(status int, li LimitInfo, said bool, now time.Time) ([]Refused, st
 		if !named {
 			until = now.Add(noReset).Unix()
 		}
-		out = append(out, Refused{Limit: n, Own: n != "five_hour" && n != "seven_day", Until: until, Named: named})
+		out = append(out, Refused{Limit: n, Own: n != "five_hour" && n != "seven_day", Until: until, Named: named, Over: over})
 	}
 	return out, ""
 }
@@ -410,6 +428,7 @@ func (b *Bindings) wake(account, limit, why string, now time.Time) {
 	until := s.Rests[limit]
 	delete(s.Rests, limit)
 	delete(b.since[account], limit)
+	delete(b.over[account], limit)
 	b.tell(Would{Kind: "woke", From: account, Limit: limit, Until: until, At: now,
 		Why: fmt.Sprintf("account %s rested for %s until %s; %s: it rests no more", account, strings.TrimPrefix(limit, "own/"), at(until), why)})
 }
@@ -621,8 +640,29 @@ func (b *Bindings) due(account, limit string, now time.Time) bool {
 	if after <= 0 {
 		after = time.Hour
 	}
+	if b.over[account][limit] {
+		// It answers, on extra usage: a message sent to find out would be
+		// answered and paid for. Its readings and its reset end the rest.
+		return false
+	}
 	began, ok := b.since[account][limit]
 	return ok && now.Sub(began) >= after && now.Sub(b.tried[account][limit]) >= after
+}
+
+// setOver notes whether an account's rest for a limit is one it answers
+// through, on extra usage.
+func (b *Bindings) setOver(account, limit string, over bool) {
+	if !over {
+		delete(b.over[account], limit)
+		return
+	}
+	if b.over == nil {
+		b.over = map[string]map[string]bool{}
+	}
+	if b.over[account] == nil {
+		b.over[account] = map[string]bool{}
+	}
+	b.over[account][limit] = true
 }
 
 // Placing is the account a session new now would be placed on: what the
@@ -910,9 +950,20 @@ func (b *Bindings) move(s *Bound, limit string, until int64, standing *LimitInfo
 	if to == "" || to == from {
 		return
 	}
+	over := b.over[from][limit]
+	if over {
+		// Its account answers still, on extra usage: it moves only to an
+		// account that does not rest for its model.
+		if _, rests := b.resting(to, s.Model, now); rests != 0 {
+			return
+		}
+	}
 	s.Account, s.aside = to, nil
-	b.tell(Would{Kind: "moved", Session: s.Session, Agent: s.Agent, Model: s.Model, From: from, To: to,
-		Why:   fmt.Sprintf("the API refused account %s for %s (%s), and it rests for that until %s; %s", from, s.Model, strings.TrimPrefix(limit, "own/"), at(until), why),
+	said := fmt.Sprintf("the API refused account %s for %s (%s), and it rests for that until %s; %s", from, s.Model, strings.TrimPrefix(limit, "own/"), at(until), why)
+	if over {
+		said = fmt.Sprintf("account %s is past its limit for %s (%s) and answers on extra usage, and rests for that until %s; %s", from, s.Model, strings.TrimPrefix(limit, "own/"), at(until), why)
+	}
+	b.tell(Would{Kind: "moved", Session: s.Session, Agent: s.Agent, Model: s.Model, From: from, To: to, Why: said, Over: over,
 		Limit: limit, Until: until, Standing: standing, CacheTokens: s.Prefix, Actual: actual, At: now})
 }
 
@@ -964,6 +1015,7 @@ func (b *Bindings) Sweep() {
 				delete(s.Rests, k)
 				delete(b.since[n], k)
 				delete(b.tried[n], k)
+				delete(b.over[n], k)
 			}
 		}
 	}
@@ -1043,13 +1095,22 @@ func (b *Bindings) Answered(a Answered) {
 				b.since[a.Actual] = map[string]time.Time{}
 			}
 			b.since[a.Actual][k] = now
+			b.setOver(a.Actual, k, r.Over)
 			info := a.Info
-			b.tell(Would{Kind: "rested", From: a.Actual, Model: a.Model, Limit: k, Until: r.Until, Standing: &info, Agent: a.Agent,
-				Why: fmt.Sprintf("the API refused account %s for %s (asked on %s): it takes no session that the limit binds until %s", a.Actual, strings.TrimPrefix(k, "own/"), orNone(a.Model), at(r.Until)), At: now})
+			why := fmt.Sprintf("the API refused account %s for %s (asked on %s): it takes no session that the limit binds until %s", a.Actual, strings.TrimPrefix(k, "own/"), orNone(a.Model), at(r.Until))
+			if r.Over {
+				why = fmt.Sprintf("account %s is past its limit for %s and the API answers it on extra usage (asked on %s): it takes no session that the limit binds until %s, and those bound to it move where another account has room", a.Actual, strings.TrimPrefix(k, "own/"), orNone(a.Model), at(r.Until))
+			}
+			b.tell(Would{Kind: "rested", From: a.Actual, Model: a.Model, Limit: k, Until: r.Until, Standing: &info, Agent: a.Agent, Over: r.Over, Why: why, At: now})
 		case r.Named && r.Until > st.Rests[k]:
 			// Refused again while it rests, naming a later reset: the rest
 			// is the longer; not a new one.
 			st.Rests[k], b.changed = r.Until, true
+		}
+		if resting && b.over[a.Actual][k] && !r.Over {
+			// It answered past the limit, and refuses now: the rest is one
+			// that nothing is to be asked through.
+			b.setOver(a.Actual, k, false)
 		}
 	}
 	s := b.byID[a.Session]
@@ -1158,6 +1219,15 @@ func (b *Bindings) Table() (BindingTable, bool) {
 					t.Rests[n] = map[string]int64{}
 				}
 				t.Rests[n][k] = u
+				if b.over[n][k] {
+					if t.Over == nil {
+						t.Over = map[string]map[string]bool{}
+					}
+					if t.Over[n] == nil {
+						t.Over[n] = map[string]bool{}
+					}
+					t.Over[n][k] = true
+				}
 			}
 		}
 	}
@@ -1215,11 +1285,12 @@ func (b *Bindings) restore(t *BindingTable, since []Would, last map[string]time.
 	if b.byID == nil {
 		b.byID = map[string]*Bound{}
 	}
-	rest := func(account, limit string, until int64, began time.Time) {
+	rest := func(account, limit string, until int64, began time.Time, over bool) {
 		if account == "" || limit == "" || until <= now.Unix() || until <= b.standing(account).Rests[limit] {
 			return
 		}
 		b.standing(account).Rests[limit] = until
+		b.setOver(account, limit, over)
 		if b.since == nil {
 			b.since = map[string]map[string]time.Time{}
 		}
@@ -1255,7 +1326,7 @@ func (b *Bindings) restore(t *BindingTable, since []Would, last map[string]time.
 		}
 		for n, rs := range t.Rests {
 			for k, u := range rs {
-				rest(n, k, u, t.At)
+				rest(n, k, u, t.At, t.Over[n][k])
 			}
 		}
 	}
@@ -1271,7 +1342,7 @@ func (b *Bindings) restore(t *BindingTable, since []Would, last map[string]time.
 				}
 			}
 		case "moved":
-			rest(w.From, w.Limit, w.Until, w.At)
+			rest(w.From, w.Limit, w.Until, w.At, w.Over)
 			if s := b.byID[w.Session]; s != nil && w.To != "" {
 				s.Account = w.To
 				if w.At.After(s.Last) {
@@ -1281,11 +1352,12 @@ func (b *Bindings) restore(t *BindingTable, since []Would, last map[string]time.
 		case "lapsed":
 			delete(b.byID, w.Session)
 		case "rested":
-			rest(w.From, w.Limit, w.Until, w.At)
+			rest(w.From, w.Limit, w.Until, w.At, w.Over)
 		case "woke":
 			if st := b.stand[w.From]; st != nil {
 				delete(st.Rests, w.Limit)
 				delete(b.since[w.From], w.Limit)
+				delete(b.over[w.From], w.Limit)
 			}
 		case "held":
 			for _, s := range b.byID {
@@ -1454,6 +1526,7 @@ func (b *Bindings) gatherIfAfter(account string, at time.Time) {
 		st.Rests = map[string]int64{}
 	}
 	delete(b.since, account)
+	delete(b.over, account)
 	b.tell(Would{Kind: "held", To: account, Requests: n, At: b.now(), Said: &at,
 		Why: fmt.Sprintf("the proxy was told to hold account %s: every session bound elsewhere (%d) is on it from its next request", account, n)})
 }

@@ -729,7 +729,9 @@ which are the weakest parts. Three things are meant to keep that manageable:
   0088, proposed): one account for a session
   while its prompt cache lives; placed by the last readings, accounts
   with a five-hour window first; moved only when the API refuses its
-  account, which then rests for that limit until its reset. In shadow the
+  account, which then rests for that limit until its reset; an account
+  that is past a limit and answered all the same, on extra usage, rests
+  as one refused, and its sessions move where another account has room. In shadow the
   meter works this out and records it and what it would have cost, and
   changes nothing about where a request goes. Live, a session's requests
   go out on its account; the sessions at work when it begins, or begins

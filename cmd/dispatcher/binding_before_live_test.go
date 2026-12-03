@@ -210,3 +210,72 @@ func TestR10AnItemIsJudgedByTheAccountItsOwnSessionGoesTo(t *testing.T) {
 		t.Errorf("with nothing said of strong: admitted=%v %q", ok, why)
 	}
 }
+
+// TestR10ARejectedStandingThatWasAnswered: what the installation's log
+// holds of 2026-12-03. The proxy's readings of account a said rejected
+// from 18:40 to 18:55 (the five-hour window) and from 20:01 (one model's
+// weekly allowance), and none carried the mark of a refusal (a 429): the
+// API answered each, on extra usage. The replay says so, the rule rests
+// the account all the same, and the standing reads "over its limit", not
+// "refused". A reading the proxy marked as refused, and one a job
+// recorded of a refused call, are refusals as before.
+func TestR10ARejectedStandingThatWasAnswered(t *testing.T) {
+	const (
+		five = `{"status":"rejected","resetsAt":1796324400,"rateLimitType":"five_hour","utilization":1,"unifiedWindows":{"five_hour":{"utilization":1,"resetsAt":1796324400,"status":"rejected"},"seven_day":{"utilization":0.48,"resetsAt":1796407200,"status":"allowed"},"seven_day_overage_included":{"utilization":0.77,"resetsAt":1796407200,"status":"allowed_warning"}}}`
+		own  = `{"status":"rejected","resetsAt":1796407200,"rateLimitType":"seven_day_overage_included","utilization":1,"unifiedWindows":{"five_hour":{"utilization":0.72,"resetsAt":1796342400,"status":"allowed"},"seven_day":{"utilization":0.6,"resetsAt":1796407200,"status":"allowed"},"seven_day_overage_included":{"utilization":1,"resetsAt":1796407200,"status":"rejected"}}}`
+	)
+	// As the log has them: the proxy's, with no status and no mark.
+	logged := func(at time.Time, model, info string, more string) api.Record {
+		data := fmt.Sprintf(`{"model":%q,"rate_limit_info":%s,"agent":"desk","account":"a","seen":%q%s}`, model, info, at.Format(time.RFC3339Nano), more)
+		return api.Record{Event: dispatch.Event{Type: TypeUsageObserved, Subject: model, Source: "meter/proxy", Time: at, Data: json.RawMessage(data)}}
+	}
+	day := func(h, m, s int) time.Time { return time.Date(2026, 12, 3, h, m, s, 0, time.UTC) }
+	rs := []api.Record{
+		logged(day(18, 40, 3), "claude-fable-5-2", five, ""),
+		logged(day(18, 45, 5), "claude-fable-5-2", five, ""),
+		logged(day(18, 55, 17), "claude-fable-5-2", five, ""),
+		logged(day(20, 1, 20), "claude-fable-5-2", own, ""),
+		logged(day(20, 34, 14), "claude-fable-5-2", own, ""),
+	}
+	out := strings.Join(replayLines(rs), "\n")
+	for _, want := range []string{
+		"2026-12-03 18:40:03 to 18:55:17, 3 such readings: account a answered past its limit, on extra usage, for five_hour",
+		"2026-12-03 20:01:20 to 20:34:14, 2 such readings: account a answered past its limit, on extra usage, claude-fable-5-2 for its own limit (seven_day_overage_included): it rests for that model until 12-04 18:00 UTC",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the replay does not say %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "account a refused") {
+		t.Errorf("the replay calls an answer a refusal:\n%s", out)
+	}
+	// The same as the proxy records them now, and a real refusal beside them.
+	rs = []api.Record{
+		logged(day(18, 40, 3), "claude-fable-5-2", five, `,"code":200,"over":true`),
+		logged(day(20, 1, 20), "claude-opus-5-5", five, `,"code":429,"refused":{"limit":"five_hour","resets_at":1796324400}`),
+	}
+	out = strings.Join(replayLines(rs), "\n")
+	if !strings.Contains(out, "account a answered past its limit, on extra usage, for five_hour") {
+		t.Errorf("a reading that says it was an answer:\n%s", out)
+	}
+
+	// The standing, as dispatcher status says it.
+	now := day(18, 50, 0)
+	line := func(r api.Record) string {
+		return strings.Join(modelLines(map[string]dispatch.Record{r.Subject: {Event: r.Event}}, now), "\n")
+	}
+	if got := line(logged(day(18, 45, 5), "claude-fable-5-2", five, "")); !strings.Contains(got, "OVER ITS LIMIT, answered on extra usage: five_hour, until 2026-12-03 19:00 UTC") {
+		t.Errorf("a rejected standing of an answer: %s", got)
+	}
+	if got := line(logged(day(18, 45, 5), "claude-fable-5-2", five, `,"code":200,"over":true`)); !strings.Contains(got, "OVER ITS LIMIT") {
+		t.Errorf("a reading that says it was an answer: %s", got)
+	}
+	if got := line(logged(day(18, 45, 5), "claude-fable-5-2", five, `,"code":429,"refused":{"limit":"five_hour","resets_at":1796324400}`)); !strings.Contains(got, "REFUSED: five_hour") {
+		t.Errorf("a refusal: %s", got)
+	}
+	job := logged(day(18, 45, 5), "claude-fable-5-2", five, `,"refused":{"limit":"five_hour","resets_at":1796324400,"message":"limit"}`)
+	job.Source = "agent/usage-reading"
+	if got := line(job); !strings.Contains(got, "REFUSED: five_hour") {
+		t.Errorf("a refused call a job recorded: %s", got)
+	}
+}

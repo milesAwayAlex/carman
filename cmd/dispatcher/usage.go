@@ -46,6 +46,10 @@ type reading struct {
 	EveryHours int       `json:"every_hours,omitempty"`
 	Info       limitInfo `json:"rate_limit_info"`
 	Refused    *refusal  `json:"refused,omitempty"`
+	// Code is the answer's HTTP status, where the proxy read it; Over
+	// says the answer was given past a limit, on extra usage.
+	Code int  `json:"code,omitempty"`
+	Over bool `json:"over,omitempty"`
 }
 
 // limitInfo is the part of the harness's rate_limit_info read here. The
@@ -195,6 +199,17 @@ func latestShared(rs []dispatch.Record) (dispatch.Record, reading, bool) {
 
 // refusedUntil is when a reading says its model is refused until, if it
 // says so: zero when it is not refused or names no time.
+// answeredOver says a reading whose standing is rejected was of an answer
+// all the same: the account was past a limit and the API answered on
+// extra usage. The proxy says so; of its readings from before it did, one
+// it did not mark as refused (a 429) was an answer.
+func (rd reading) answeredOver(source string) bool {
+	if rd.Over || (rd.Code/100 == 2 && rd.Info.Status == "rejected") {
+		return true
+	}
+	return rd.Code == 0 && rd.Refused == nil && rd.Info.Status == "rejected" && strings.HasPrefix(source, "meter/")
+}
+
 func (rd reading) refusedUntil() (time.Time, bool) {
 	if rd.Refused != nil {
 		if rd.Refused.ResetsAt > 0 {
@@ -353,6 +368,10 @@ func modelLines(latest map[string]dispatch.Record, now time.Time) []string {
 				when = fmt.Sprintf("until %s (in %s)", until.Format("2006-01-02 15:04 UTC"), until.Sub(now).Round(time.Minute))
 			}
 			l.text = fmt.Sprintf("REFUSED: %s, %s", rd.refusedLimit(), when)
+			if rd.answeredOver(r.Source) {
+				// Not refused: the API answered, past the limit.
+				l.text = fmt.Sprintf("OVER ITS LIMIT, answered on extra usage: %s, %s", rd.refusedLimit(), when)
+			}
 			if rd.Refused != nil && rd.Refused.Message != "" {
 				l.text += fmt.Sprintf(`; "%s"`, rd.Refused.Message)
 			}

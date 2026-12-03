@@ -30,6 +30,11 @@ type Reading struct {
 	Account string `json:"account,omitempty"`
 	// Seen is when the answer passed.
 	Seen time.Time `json:"seen"`
+	// Code is the answer's HTTP status. An answer (2xx) whose standing
+	// says rejected is Over: the account is past a limit and the API
+	// answered on extra usage; it is not a refusal (429).
+	Code int  `json:"code,omitempty"`
+	Over bool `json:"over,omitempty"`
 }
 
 // LimitInfo is the harness's rate_limit_info, as the harness makes it
@@ -230,7 +235,7 @@ func (o *Observer) ObserveOn(account, model, agent string, code int, h http.Head
 		return false
 	}
 	o.last[key] = observed{at: now, sig: sig}
-	rd := Reading{Model: model, Info: li, Agent: agent, Account: account, Seen: now}
+	rd := Reading{Model: model, Info: li, Agent: agent, Account: account, Seen: now, Code: code, Over: code/100 == 2 && li.Status == "rejected"}
 	if refused {
 		rd.Refused = &Refusal{Limit: li.RateLimitType, ResetsAt: li.ResetsAt, Message: "refused by the model's API (429), as seen at the egress proxy"}
 		if rd.Refused.Limit == "" {

@@ -74,8 +74,41 @@ rests for. Each moves once. Nothing returns at the reset.
 
 Not a refusal: any other status; a 429 that says nothing of the standing
 (the quota check's); one whose own status is allowed, whatever a window of
-it is marked (a limit by the minute, an account going on in overage); and
+it is marked (a limit by the minute); and
 one refused for something that is no window of the answer (overage alone).
+
+**An account answered past its limit rests too.** Where the account has
+extra usage (paid for apart from the plan), the API does not refuse a
+request past a limit: it answers it, 200, and the answer says its own
+status rejected and the window rejected. On 2026-12-03, the bindings
+deciding, an account at 100% of its five-hour window was answered so for
+twenty minutes (229 requests), and then, past one model's weekly
+allowance, for that model; no answer was a 429, so nothing rested, no
+session moved, and nobody was told, while the other account had room. The
+readings then did not say an answer's status, and the replay had taken
+every rejected reading for a 429.
+
+Such an answer is taken for the refusal it would have been: the account
+rests for that limit until its reset, the session whose answer it was
+moves for its next request (the answer itself is the caller's already),
+the others bound there move as they ask, and a new session is placed
+elsewhere. It is recorded and told as what it is (`rested` and `moved`
+with `over`), and the owner's line says extra usage. Two things differ
+from a refusal:
+
+- a session moves only to an account that does not rest for its model.
+  Where every other account rests, it stays where it is answered: extra
+  usage, not a refusal. Whether extra usage is wanted at all then is the
+  owner's to say, at the account;
+- nothing is sent to such an account to find out whether it still rests
+  (the hourly try): the message would be answered and paid for. Its rest
+  ends at its reset, or when a reading of it shows the limit allowed.
+
+A reading now says its answer's status (`code`) and whether it was
+answered past a limit (`over`); of the proxy's older readings, a rejected
+one without the mark of a refusal was such an answer, and `dispatcher
+status` and `dispatcher account replay` say "over its limit, answered on
+extra usage" for those, not "refused".
 
 **A rest ends when the account itself says so.** The reset a refusal
 named is not the last word: on 2026-12-01 an account refused one model's
@@ -416,6 +449,14 @@ rest; a hold told just before a meter ended is followed by the next; the
 meter says no placing account before it has taken up the table, and says
 the models placed elsewhere. `scripts/check-binding.sh` turns the
 bindings off and on again as its last step.
+
+An account answered past its limit: `binding_over_test.go`, on the
+standing the log holds of 2026-12-03 18:40 and 20:01 (the rule; the
+sessions that move and those that stay; no try; the table; the same
+through the meter in shadow and live), and in `cmd/dispatcher`
+`TestR10ARejectedStandingThatWasAnswered` (the replay and the standing's
+words on those readings). `scripts/check-binding.sh`, step 12: the
+stand-in answers an account past its limit as the API did.
 
 Reading every account: `internal/dispatch/meter/reading_test.go` (through
 the meter, in shadow and live: the reading agent's request goes out on the

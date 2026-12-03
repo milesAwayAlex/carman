@@ -189,16 +189,30 @@ func bindingLines(told, tallies, tables []api.Record, now time.Time) []string {
 	if live {
 		cost = "which had"
 	}
-	out = append(out, fmt.Sprintf("  moves on the API's refusal: %d, %s %s tokens of prompt cache written again; side requests sent elsewhere: %d; bindings lapsed: %d",
-		len(moves), cost, tokenCount(cache), diverted, lapsed))
+	over := 0
+	for _, w := range moves {
+		if w.Over {
+			over++
+		}
+	}
+	refusal := "moves on the API's refusal"
+	if over > 0 {
+		refusal = fmt.Sprintf("moves on the API's refusal, or off an account answered past its limit on extra usage (%d of them)", over)
+	}
+	out = append(out, fmt.Sprintf("  %s: %d, %s %s tokens of prompt cache written again; side requests sent elsewhere: %d; bindings lapsed: %d",
+		refusal, len(moves), cost, tokenCount(cache), diverted, lapsed))
 	sort.Slice(moves, func(i, j int) bool { return moves[i].At.Before(moves[j].At) })
 	if len(moves) > 8 {
 		out = append(out, fmt.Sprintf("    (the latest 8 of %d)", len(moves)))
 		moves = moves[len(moves)-8:]
 	}
 	for _, w := range moves {
-		out = append(out, fmt.Sprintf("    %s session %s (%s, %s) from %s to %s: %s refused, resting until %s", w.At.UTC().Format("01-02 15:04"), shortID(w.Session), w.Agent, w.Model,
-			w.From, w.To, strings.TrimPrefix(w.Limit, "own/"), time.Unix(w.Until, 0).UTC().Format("01-02 15:04 UTC")))
+		did := "refused"
+		if w.Over {
+			did = "past its limit and answered on extra usage"
+		}
+		out = append(out, fmt.Sprintf("    %s session %s (%s, %s) from %s to %s: %s %s, resting until %s", w.At.UTC().Format("01-02 15:04"), shortID(w.Session), w.Agent, w.Model,
+			w.From, w.To, strings.TrimPrefix(w.Limit, "own/"), did, time.Unix(w.Until, 0).UTC().Format("01-02 15:04 UTC")))
 	}
 	return out
 }
@@ -228,6 +242,7 @@ func replayLines(readings []api.Record) []string {
 		ended       time.Time
 		n           int
 		models      map[string]bool
+		over        bool // answered all the same, on extra usage
 	}
 	var rests []*rest
 	resting := map[key]*rest{}
@@ -256,7 +271,16 @@ func replayLines(readings []api.Record) []string {
 			continue
 		}
 		refusals++
-		got, why := meter.Classify(http.StatusTooManyRequests, rd.Info, true, r.Time)
+		// What the answer was: the proxy marks a 429 as refused and, since
+		// it records it, says the status; a rejected standing of the
+		// proxy's without that mark was an answer, on extra usage.
+		status := http.StatusTooManyRequests
+		if rd.Code != 0 {
+			status = rd.Code
+		} else if rd.Refused == nil && strings.HasPrefix(r.Source, "meter/") {
+			status = http.StatusOK
+		}
+		got, why := meter.Classify(status, rd.Info, true, r.Time)
 		if len(got) == 0 {
 			nothing[why]++
 			continue
@@ -268,7 +292,7 @@ func replayLines(readings []api.Record) []string {
 			}
 			h := resting[k]
 			if h == nil || r.Time.Unix() >= h.until {
-				h = &rest{key: k, until: g.Until, first: r.Time, models: map[string]bool{}}
+				h = &rest{key: k, until: g.Until, first: r.Time, models: map[string]bool{}, over: g.Over}
 				resting[k] = h
 				rests = append(rests, h)
 			}
@@ -290,13 +314,19 @@ func replayLines(readings []api.Record) []string {
 		if !h.ended.IsZero() {
 			until = fmt.Sprintf("until %s, when its own answer showed the limit allowed again (the refusal named %s)", h.ended.UTC().Format("01-02 15:04:05 UTC"), time.Unix(h.until, 0).UTC().Format("01-02 15:04 UTC"))
 		}
+		// Refused, or answered all the same: past the limit, on extra usage.
+		did := "refused"
+		if h.over {
+			did = "answered past its limit, on extra usage,"
+			when = strings.Replace(when, " refusals", " such readings", 1)
+		}
 		if h.model != "" {
-			out = append(out, fmt.Sprintf("  %s: account %s refused %s for its own limit (%s): it rests for that model %s. Sessions whose own model that is move, once each; the others stay, and their side requests on it go elsewhere",
-				when, account, h.model, h.limit, until))
+			out = append(out, fmt.Sprintf("  %s: account %s %s %s for its own limit (%s): it rests for that model %s. Sessions whose own model that is move, once each; the others stay, and their side requests on it go elsewhere",
+				when, account, did, h.model, h.limit, until))
 			continue
 		}
-		out = append(out, fmt.Sprintf("  %s: account %s refused for %s (asked on %s): it rests %s. Every session bound there moves, once each; none comes back at the reset",
-			when, account, h.limit, strings.Join(sortedKeys(h.models), ", "), until))
+		out = append(out, fmt.Sprintf("  %s: account %s %s for %s (asked on %s): it rests %s. Every session bound there moves, once each; none comes back at the reset",
+			when, account, did, h.limit, strings.Join(sortedKeys(h.models), ", "), until))
 	}
 	for _, why := range sortedKeys(nothing) {
 		out = append(out, fmt.Sprintf("  %d refused calls move nothing: %s", nothing[why], why))

@@ -32,7 +32,11 @@
 #  10. the meter is restarted: the bindings are as they were;
 #  11. the bindings are turned off for a while and then decide again: a
 #      session that was at work meanwhile, on the account held, stays
-#      there, and a new one is placed.
+#      there, and a new one is placed;
+#  12. an account past its limit that the API answers all the same, on
+#      extra usage (each answer saying rejected): the caller has its
+#      answer, the account rests, and the session's next request goes out
+#      on the other account.
 #
 #   scripts/check-binding.sh CONTEXT      stands the trial up, checks, and leaves it up
 #   scripts/trial.sh CONTEXT down         afterwards
@@ -334,4 +338,19 @@ sleep 6
 [ "$(goes message fresh)" = second ] || die "bindings decide again: a session the table binds went out elsewhere"
 [ "$(goes message later)" = first ] || die "bindings decide again: a new session was not placed on the preferred account: $(would | tail -3 | cut -c1-300)"
 step "live again after the bindings were off: the session that began meanwhile stayed on the account held (second), the one the table bound stayed, and a new one was placed on the preferred account (first)"
+# 12. The first account is past its five-hour window and has extra usage:
+# the API answers, 200, and says rejected. The session bound there (later)
+# has its answer, and moves.
+standing '{"account":"first","overage":"allowed","status":"rejected","windows":{"5h":{"utilization":1,"reset_in":600,"status":"rejected"}}}'
+[ "$(goes message later)" = first ] || die "the request of a session bound to the first account did not go out on it: $out"
+has "$out" "status 200"
+moved="$(told later moved)"; [ "$(to "$moved")" = second ] || die "moved: $moved"
+has "$moved" '"over":true'
+has "$(would | grep -F '"kind":"rested"' | tail -1)" '"over":true'
+[ "$(goes message later)" = second ] || die "after an answer past the limit the session's next request did not go out on the other account"
+[ "$(goes message newest)" = second ] || die "a new session was placed on an account that is past its limit"
+for _ in $(seq 20); do account="$(owner account 2>&1)"; grep -q "extra usage" <<<"$account" && break; sleep 3; done
+has "$account" "extra usage"
+standing '{"account":"first","overage":"","status":"allowed","windows":{"5h":{"utilization":0.1,"reset_in":9000,"status":"allowed"}}}'
+step "live: the first account, past its five-hour window, was answered all the same (status 200, saying rejected): it rests, as on extra usage; the session bound to it moved to the second for its next request, and a new one was placed there"
 echo "sessions are bound to accounts, in shadow and then live, in the trial $name. Take it down with: scripts/trial.sh $context down"

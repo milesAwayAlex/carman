@@ -414,8 +414,7 @@ func (s *Server) emit(_ http.ResponseWriter, r *http.Request, role Role) (any, e
 		// is told when the API refuses an account, once for each limit.
 		var w meter.Would
 		if json.Unmarshal(e.Data, &w) == nil && w.Kind == "rested" && w.Live {
-			line := fmt.Sprintf("The model's account %s was refused by the API for %s and takes no new session that limit binds until %s; the sessions bound to it move to another account as they ask",
-				w.From, strings.TrimPrefix(w.Limit, "own/"), time.Unix(w.Until, 0).UTC().Format("2006-01-02 15:04 UTC"))
+			line := restedLine(w)
 			if err := s.Messages.FromDispatcher(r.Context(), message.Owner, line+"."); err != nil && s.Log != nil {
 				s.Log.Warn("the owner was not told that an account rests", "error", err)
 			}
@@ -438,6 +437,19 @@ func (s *Server) emit(_ http.ResponseWriter, r *http.Request, role Role) (any, e
 		}
 	}
 	return map[string]string{"id": e.ID}, nil
+}
+
+// restedLine is what the owner is told when an account begins to rest
+// where bindings decide: refused by the API, or answered past its limit on
+// extra usage, which is not a refusal and is paid for apart from the plan.
+func restedLine(w meter.Would) string {
+	limit, until := strings.TrimPrefix(w.Limit, "own/"), time.Unix(w.Until, 0).UTC().Format("2006-01-02 15:04 UTC")
+	if w.Over {
+		return fmt.Sprintf("The model's account %s is past its limit for %s and the API answers it on extra usage, which is paid for apart from the plan. It takes no new session that limit binds until %s, and the sessions bound to it move to another account as they ask, where one has room; where none has, they stay and go on being answered on extra usage",
+			w.From, limit, until)
+	}
+	return fmt.Sprintf("The model's account %s was refused by the API for %s and takes no new session that limit binds until %s; the sessions bound to it move to another account as they ask",
+		w.From, limit, until)
 }
 
 // Placing is the account a session new now is placed on, where the meter's

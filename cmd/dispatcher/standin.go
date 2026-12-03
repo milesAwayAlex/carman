@@ -68,6 +68,7 @@ import (
 // check:
 //
 //	POST /stand-in/standing   {"status": "allowed|allowed_warning|rejected", "windows": {"5h": {"utilization": 0.4, "reset_in": 3600}, ...}}
+//	                          with "account" and "overage": "allowed", that account is answered past a limit, each answer saying rejected
 //	GET  /stand-in/seen       what it has been asked: requests, by model, refused for the credential, the last caller's
 type standIn struct {
 	tokenFile string
@@ -96,6 +97,9 @@ type standIn struct {
 type standAccount struct {
 	status  string
 	windows map[string]standWindow
+	// overage "allowed": past a limit the account is answered all the
+	// same, on extra usage, each answer saying rejected.
+	overage string
 }
 
 // account is the standing of the account named, made when first named.
@@ -151,10 +155,10 @@ func newStandIn(tokenFile string) *standIn {
 func (s *standIn) headers(h http.Header, account, model string) bool {
 	const p = "anthropic-ratelimit-unified-"
 	now := s.now()
-	status, windows := s.status, s.windows
+	status, windows, overage := s.status, s.windows, ""
 	if account != "" {
 		a := s.account(account)
-		status, windows = a.status, a.windows
+		status, windows, overage = a.status, a.windows, a.overage
 	}
 	claim, soonest := "", int64(0)
 	refused := status == "rejected"
@@ -185,6 +189,14 @@ func (s *standIn) headers(h http.Header, account, model string) bool {
 		h.Set(p+"representative-claim", c)
 		h.Set(p+"reset", strconv.FormatInt(soonest, 10))
 	}
+	if overage != "" {
+		h.Set(p+"overage-status", overage)
+		if overage == "allowed" {
+			// Extra usage: the request is answered, and the answer says
+			// rejected (as seen of the API, 2026-12-03).
+			return false
+		}
+	}
 	return refused
 }
 
@@ -205,6 +217,7 @@ func (s *standIn) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			Readings string                 `json:"readings"` // refused or allowed
 			Status   string                 `json:"status"`
 			Windows  map[string]standWindow `json:"windows"`
+			Overage  *string                `json:"overage"` // allowed: answered past a limit, on extra usage
 		}
 		if err := json.NewDecoder(r.Body).Decode(&set); err != nil {
 			apiError(w, http.StatusBadRequest, "invalid_request_error", err.Error())
@@ -218,6 +231,9 @@ func (s *standIn) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			a := s.account(set.Account)
 			if set.Status != "" {
 				a.status = set.Status
+			}
+			if set.Overage != nil {
+				a.overage = *set.Overage
 			}
 			for k, v := range set.Windows {
 				a.windows[k] = v

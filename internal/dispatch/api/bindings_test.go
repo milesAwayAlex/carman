@@ -191,3 +191,19 @@ func TestR10WhereBindingsDecide(t *testing.T) {
 		t.Errorf("a shadow's placing by model is taken for where work goes out: %v", of)
 	}
 }
+
+// TestR10TheOwnerIsToldWhatARestIs: an account the API refused, and one
+// it answers past its limit on extra usage, are told apart in the line
+// the owner gets.
+func TestR10TheOwnerIsToldWhatARestIs(t *testing.T) {
+	until := time.Date(2026, 12, 3, 19, 0, 0, 0, time.UTC).Unix()
+	refused := restedLine(meter.Would{Kind: "rested", Live: true, From: "a", Limit: "five_hour", Until: until})
+	if !strings.Contains(refused, "account a was refused by the API for five_hour") || strings.Contains(refused, "extra usage") {
+		t.Errorf("refused: %s", refused)
+	}
+	over := restedLine(meter.Would{Kind: "rested", Live: true, From: "a", Limit: "own/claude-fable-5-2", Until: until, Over: true})
+	if !strings.Contains(over, "account a is past its limit for claude-fable-5-2 and the API answers it on extra usage, which is paid for apart from the plan") ||
+		!strings.Contains(over, "until 2026-12-03 19:00 UTC") || strings.Contains(over, "refused") {
+		t.Errorf("past its limit: %s", over)
+	}
+}

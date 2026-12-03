@@ -96,7 +96,7 @@ func TestR10ARefusalIsToldFromWhatIsNotOne(t *testing.T) {
 		"overage alone":              {429, overage, true, "overage alone"},
 		"the API overloaded":         {529, allowed, true, "not a refusal for a limit"},
 		"an error of the API's":      {500, LimitInfo{}, false, "not a refusal for a limit"},
-		"an answer":                  {200, info(t, fiveHourRefused), true, "not a refusal for a limit"},
+		"an answer, all allowed":     {200, allowed, true, "not a refusal for a limit"},
 	} {
 		if got, why := Classify(c.status, c.li, c.said, now); len(got) != 0 || !strings.Contains(why, c.why) {
 			t.Errorf("%s: %+v, %q", name, got, why)
