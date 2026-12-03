@@ -278,4 +278,37 @@ func TestR10ARejectedStandingThatWasAnswered(t *testing.T) {
 	if got := line(job); !strings.Contains(got, "REFUSED: five_hour") {
 		t.Errorf("a refused call a job recorded: %s", got)
 	}
+
+	// Whether the account has extra usage, and that it is in use, in the
+	// standing and in the plan.
+	records := func(rs ...api.Record) []dispatch.Record {
+		var out []dispatch.Record
+		for i, r := range rs {
+			out = append(out, dispatch.Record{Seq: int64(i + 1), Event: r.Event})
+		}
+		return out
+	}
+	const room = `{"status":"allowed","overageStatus":"allowed","rateLimitType":"five_hour","unifiedWindows":{"five_hour":{"utilization":0.4,"resetsAt":1796324400,"status":"allowed"},"seven_day":{"utilization":0.39,"resetsAt":1796407200,"status":"allowed"}}}`
+	before := records(logged(day(18, 7, 3), "claude-haiku-5-5", room, ""))
+	if got := strings.Join(usageLines(before, now), "\n"); !strings.Contains(got, "extra usage: allowed (past a limit the API answers all the same, paid for apart from the plan)") {
+		t.Errorf("an account with extra usage, under its limits:\n%s", got)
+	}
+	during := records(logged(day(18, 7, 3), "claude-haiku-5-5", room, ""), logged(day(18, 45, 5), "claude-fable-5-2", five, ""))
+	if got := strings.Join(usageLines(during, now), "\n"); !strings.Contains(got, "EXTRA USAGE IN USE (paid for apart from the plan): past five-hour until 12-03 19:00 UTC, and answered all the same") {
+		t.Errorf("an account past its five-hour window, answered:\n%s", got)
+	}
+	if got := strings.Join(usageLines(during, day(19, 0, 30)), "\n"); strings.Contains(got, "IN USE") || !strings.Contains(got, "extra usage: allowed") {
+		t.Errorf("after the window's reset:\n%s", got)
+	}
+	off := records(logged(day(18, 7, 3), "claude-haiku-5-5", strings.Replace(room, `"overageStatus":"allowed"`, `"overageStatus":"rejected"`, 1), ""))
+	if got := strings.Join(usageLines(off, now), "\n"); !strings.Contains(got, "extra usage: rejected (past a limit the API refuses)") {
+		t.Errorf("an account without extra usage:\n%s", got)
+	}
+	if got := strings.Join(usageLines(records(logged(day(18, 7, 3), "claude-haiku-5-5", strings.Replace(room, `"overageStatus":"allowed",`, "", 1), "")), now), "\n"); strings.Contains(got, "extra usage") {
+		t.Errorf("readings that say nothing of extra usage:\n%s", got)
+	}
+	a := standingOf("a", records(logged(day(18, 7, 3), "claude-haiku-5-5", room, ""), logged(day(20, 1, 20), "claude-fable-5-2", own, "")), day(20, 30, 0), defaultPlan())
+	if a.Extra != "allowed" || len(a.Past) != 1 || a.Past[0] != "claude-fable-5-2's own limit until 12-04 18:00 UTC" {
+		t.Errorf("the plan's account: extra usage %q, past %v", a.Extra, a.Past)
+	}
 }

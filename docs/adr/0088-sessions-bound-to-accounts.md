@@ -104,11 +104,24 @@ from a refusal:
   (the hourly try): the message would be answered and paid for. Its rest
   ends at its reset, or when a reading of it shows the limit allowed.
 
-A reading now says its answer's status (`code`) and whether it was
-answered past a limit (`over`); of the proxy's older readings, a rejected
-one without the mark of a refusal was such an answer, and `dispatcher
-status` and `dispatcher account replay` say "over its limit, answered on
-extra usage" for those, not "refused".
+A reading now says its answer's status (`code`), whether it was answered
+past a limit (`over`), and what the answer said of the account's extra
+usage (`overageStatus`: allowed or rejected, as the harness's own
+readings name it). Of the proxy's older readings, a rejected one without
+the mark of a refusal was such an answer. `dispatcher status` and
+`dispatcher plan` say of each account whether it has extra usage and,
+while it is past a limit and answered, that extra usage is in use and for
+what; `dispatcher account replay` says "answered past its limit, on extra
+usage" for those readings, not "refused".
+
+Read again by that, the two earlier cases in the log the first build took
+for refusals (2026-12-01 07:29:46, one model's own limit; 2026-12-02
+20:37:51 to 20:51:05, the five-hour window) were the same: no reading of
+them carries the mark of a 429. The tests that replay them as 429s stand
+as tests of a refusal; what the installation has shown so far is only the
+answered kind. Not known: the headers of extra usage on a real answer
+beyond the status (the meter kept only the windows), and the plan's
+advice does not yet weigh an account being on extra usage.
 
 **A rest ends when the account itself says so.** The reset a refusal
 named is not the last word: on 2026-12-01 an account refused one model's

@@ -91,19 +91,24 @@ type accountPlan struct {
 	Five  winAt  `json:"five_hour"`
 	// NoFive: its latest readings carry no five-hour window; it is bound
 	// by its week alone.
-	NoFive   bool             `json:"no_five_hour,omitempty"`
-	Week     winAt            `json:"seven_day"`
-	Own      map[string]winAt `json:"own,omitempty"` // a model's own weekly window, by model
-	Cost     float64          `json:"cost"`          // of the week, for one full five-hour window
-	CostOwn  float64          `json:"cost_own"`      // of a model's own week, the same
-	Measured float64          `json:"measured_over"` // five-hour windows the cost was measured over; 0: the default
-	Room     float64          `json:"room"`          // of the week, for the agents
-	RoomOwn  float64          `json:"room_own"`      // of the tightest model's own week
-	OwnModel string           `json:"own_model,omitempty"`
-	Windows  float64          `json:"windows"`     // full five-hour windows the room is
-	WindowsO float64          `json:"windows_own"` // of them, on the model whose own week is tightest
-	Urgency  float64          `json:"urgency"`     // windows per hour to the weekly reset
-	Admits   bool             `json:"admits"`      // rule 5: work that can wait may run on it now
+	NoFive bool             `json:"no_five_hour,omitempty"`
+	Week   winAt            `json:"seven_day"`
+	Own    map[string]winAt `json:"own,omitempty"` // a model's own weekly window, by model
+	// Extra is the latest word on the account's extra usage (allowed:
+	// past a limit the API answers, paid for apart from the plan), and
+	// Past the limits it is past now and answered on all the same.
+	Extra    string   `json:"extra_usage,omitempty"`
+	Past     []string `json:"past_limits,omitempty"`
+	Cost     float64  `json:"cost"`          // of the week, for one full five-hour window
+	CostOwn  float64  `json:"cost_own"`      // of a model's own week, the same
+	Measured float64  `json:"measured_over"` // five-hour windows the cost was measured over; 0: the default
+	Room     float64  `json:"room"`          // of the week, for the agents
+	RoomOwn  float64  `json:"room_own"`      // of the tightest model's own week
+	OwnModel string   `json:"own_model,omitempty"`
+	Windows  float64  `json:"windows"`     // full five-hour windows the room is
+	WindowsO float64  `json:"windows_own"` // of them, on the model whose own week is tightest
+	Urgency  float64  `json:"urgency"`     // windows per hour to the weekly reset
+	Admits   bool     `json:"admits"`      // rule 5: work that can wait may run on it now
 	// Goes: the same for the account held, which is worked until it is a
 	// band ahead of its line, so that two accounts on their lines are not
 	// switched between at every look.
@@ -245,6 +250,7 @@ func standingOf(name string, rs []dispatch.Record, now time.Time, c planConfig) 
 			prevOwn[rd.Model] = cur
 		}
 	}
+	a.Extra, a.Past = extraUsage(rs, now)
 	if sum5 >= c.MinCost5 && sum7 > 0 {
 		a.Cost, a.Measured = sum7/sum5, sum5
 	}
@@ -635,6 +641,12 @@ func planLines(p budgetPlan) []string {
 			five, pct(a.Week.Used), a.Week.Reset.UTC().Format("Mon 01-02 15:04"))
 		for _, m := range sortedKeys(a.Own) {
 			l += fmt.Sprintf("; %s's own week %s", m, pct(a.Own[m].Used))
+		}
+		switch {
+		case len(a.Past) > 0:
+			l += "; EXTRA USAGE IN USE (paid for apart from the plan): past " + strings.Join(a.Past, "; ")
+		case a.Extra == "allowed" || a.Extra == "allowed_warning":
+			l += "; extra usage allowed (past a limit it is answered, and paid for)"
 		}
 		out = append(out, l)
 		cost := fmt.Sprintf("a full five-hour window costs %s of its week and %s of a model's own (measured over %.1f windows)", pct(a.Cost), pct(a.CostOwn), a.Measured)

@@ -254,7 +254,7 @@ func TestR10AnAnswerPastTheLimitThroughTheMeter(t *testing.T) {
 			}
 		}
 		rds := observer.Take()
-		if len(rds) == 0 || rds[0].Code != 200 || !rds[0].Over || rds[0].Refused != nil || rds[0].Account != on {
+		if len(rds) == 0 || rds[0].Code != 200 || !rds[0].Over || rds[0].Refused != nil || rds[0].Account != on || rds[0].Info.OverageStatus != "allowed" {
 			t.Errorf("live=%v: the reading of the answer past the limit: %+v", live, rds)
 		}
 	}

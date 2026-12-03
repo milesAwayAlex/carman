@@ -61,6 +61,10 @@ type limitInfo struct {
 	RateLimitType string            `json:"rateLimitType"`
 	Utilization   *float64          `json:"utilization"`
 	Windows       map[string]window `json:"unifiedWindows"`
+	// Whether the account has extra usage, paid for apart from the plan
+	// (allowed: the API answers past a limit), as the proxy's readings
+	// and the harness's both say it.
+	OverageStatus string `json:"overageStatus"`
 }
 
 type window struct {
@@ -434,8 +438,61 @@ func usageLines(rs []dispatch.Record, now time.Time) []string {
 	} else {
 		out = append(out, "usage: no reading has the shared windows")
 	}
+	if l := extraUsageLine(rs, now); l != "" {
+		out = append(out, l)
+	}
 	out = append(out, "  models, most constrained first:")
 	return append(out, modelLines(latestByModel(rs), now)...)
+}
+
+// extraUsage is what the readings say of an account's extra usage: the
+// latest word on whether it has it (allowed, rejected, or nothing said),
+// and the limits it is past now and answered on all the same, by each
+// model's latest reading.
+func extraUsage(rs []dispatch.Record, now time.Time) (status string, past []string) {
+	for _, r := range rs {
+		var rd reading
+		if json.Unmarshal(r.Data, &rd) == nil && rd.Info.OverageStatus != "" {
+			status = rd.Info.OverageStatus
+		}
+	}
+	seen := map[string]bool{}
+	for _, r := range latestByModel(rs) {
+		var rd reading
+		_ = json.Unmarshal(r.Data, &rd)
+		until, refused := rd.refusedUntil()
+		if !refused || !rd.answeredOver(r.Source) || (!until.IsZero() && !until.After(now)) {
+			continue
+		}
+		limit := strings.ReplaceAll(rd.refusedLimit(), "_", "-")
+		if !sharedWindows[rd.refusedLimit()] {
+			limit = rd.Model + "'s own limit"
+		}
+		if !until.IsZero() {
+			limit += " until " + until.Format("01-02 15:04 UTC")
+		}
+		if !seen[limit] {
+			seen[limit] = true
+			past = append(past, limit)
+		}
+	}
+	sort.Strings(past)
+	return status, past
+}
+
+// extraUsageLine says it in a line of the standing, or nothing where the
+// readings say nothing of it.
+func extraUsageLine(rs []dispatch.Record, now time.Time) string {
+	status, past := extraUsage(rs, now)
+	switch {
+	case len(past) > 0:
+		return "  EXTRA USAGE IN USE (paid for apart from the plan): past " + strings.Join(past, "; ") + ", and answered all the same"
+	case status == "allowed" || status == "allowed_warning":
+		return "  extra usage: allowed (past a limit the API answers all the same, paid for apart from the plan)"
+	case status != "":
+		return "  extra usage: " + status + " (past a limit the API refuses)"
+	}
+	return ""
 }
 
 // readingsKept is how many readings are looked back over for each model's

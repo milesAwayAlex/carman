@@ -45,6 +45,12 @@ type LimitInfo struct {
 	RateLimitType string            `json:"rateLimitType,omitempty"`
 	Utilization   *float64          `json:"utilization,omitempty"`
 	Windows       map[string]Window `json:"unifiedWindows,omitempty"`
+	// OverageStatus says whether the account has extra usage, paid for
+	// apart from the plan: allowed (the API answers past a limit), or
+	// rejected. OverageInUse is the API's own word that this answer was
+	// given on it. As the harness names them.
+	OverageStatus string `json:"overageStatus,omitempty"`
+	OverageInUse  bool   `json:"isUsingOverage,omitempty"`
 }
 
 type Window struct {
@@ -109,6 +115,12 @@ func ReadHeaders(h http.Header) (LimitInfo, bool) {
 		case "representative-claim":
 			li.RateLimitType = v
 			continue
+		case "overage-status":
+			li.OverageStatus = v
+			continue
+		case "overage-in-use":
+			li.OverageInUse = v == "true"
+			continue
 		}
 		i := strings.LastIndexByte(rest, '-')
 		if i < 0 {
@@ -146,7 +158,7 @@ func ReadHeaders(h http.Header) (LimitInfo, bool) {
 
 // signature is what, changed, is worth a record at once: each status.
 func (li LimitInfo) signature(refused bool) string {
-	parts := []string{li.Status, li.RateLimitType, strconv.FormatBool(refused)}
+	parts := []string{li.Status, li.RateLimitType, strconv.FormatBool(refused) + li.OverageStatus}
 	for n, w := range li.Windows {
 		parts = append(parts, n+"="+w.Status)
 	}
@@ -235,7 +247,7 @@ func (o *Observer) ObserveOn(account, model, agent string, code int, h http.Head
 		return false
 	}
 	o.last[key] = observed{at: now, sig: sig}
-	rd := Reading{Model: model, Info: li, Agent: agent, Account: account, Seen: now, Code: code, Over: code/100 == 2 && li.Status == "rejected"}
+	rd := Reading{Model: model, Info: li, Agent: agent, Account: account, Seen: now, Code: code, Over: code/100 == 2 && (li.Status == "rejected" || li.OverageInUse)}
 	if refused {
 		rd.Refused = &Refusal{Limit: li.RateLimitType, ResetsAt: li.ResetsAt, Message: "refused by the model's API (429), as seen at the egress proxy"}
 		if rd.Refused.Limit == "" {
