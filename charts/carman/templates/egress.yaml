@@ -329,6 +329,10 @@ spec:
             # live: a session's requests go out on its account.
             - name: METER_BINDING
               value: {{ $binding }}
+            {{- $extra := .extraUsage | default "avoid" | toString }}
+            {{- if not (has $extra (list "avoid" "use")) }}{{ fail (printf "egress.model.accounts.extraUsage is avoid (no new session goes to an account answered on extra usage) or use; got %q" $extra) }}{{ end }}
+            - name: METER_EXTRA_USAGE
+              value: {{ $extra }}
             {{- with .bindingOrder }}
             - name: METER_BINDING_ORDER
               value: {{ join "," . | quote }}

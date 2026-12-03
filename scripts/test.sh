@@ -295,6 +295,12 @@ if command -v helm >/dev/null; then
         { echo "the chart does not tell the meter to bind sessions to accounts in shadow, in the order given" >&2; exit 1; }
     "${bound[@]}" --set egress.model.accounts.binding=live | grep -A1 'name: METER_BINDING$' | grep -q 'value: live' ||
         { echo "the chart does not tell the meter that sessions' bindings decide (live)" >&2; exit 1; }
+    # Extra usage (an account answered past a limit, paid for apart from the
+    # plan): avoided by new sessions unless the installation says use.
+    grep -A1 'name: METER_EXTRA_USAGE$' <<<"$b" | grep -q 'value: avoid' &&
+        "${bound[@]}" --set egress.model.accounts.binding=live --set egress.model.accounts.extraUsage=use | grep -A1 'name: METER_EXTRA_USAGE$' | grep -q 'value: use' ||
+        { echo "the chart does not tell the meter what new sessions do about extra usage (avoid, or use where said)" >&2; exit 1; }
+    if "${bound[@]}" --set egress.model.accounts.binding=live --set egress.model.accounts.extraUsage=yes >/dev/null 2>&1; then echo "the chart takes an extraUsage that is neither avoid nor use" >&2; exit 1; fi
     # Every account is read: with several, the meter is told which agent's
     # requests may name their account, the usage reading's; with none, or
     # with no reading, it is told nothing.

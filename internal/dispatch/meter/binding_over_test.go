@@ -285,13 +285,15 @@ func TestR10AnAnswerPastAWindowAlreadyOverRestsNothing(t *testing.T) {
 	}
 }
 
-// TestR10WhenEveryAccountRestsOneThatAnswersComesFirst: every account
-// rests, one because it is past its limit and answered on extra usage,
-// the other because the API refuses it. A new session goes to the one
-// that answers, whichever reset comes first, as the sessions bound there
-// stay; and a session on the refused one moves to it. With none that
-// answers, it is the one free again soonest, as before.
-func TestR10WhenEveryAccountRestsOneThatAnswersComesFirst(t *testing.T) {
+// TestR10WhenEveryAccountRestsExtraUsageIsAvoidedUnlessSaid: every
+// account rests, one because it is past its limit and answered on extra
+// usage, the other because the API refuses it. By default (avoid) a new
+// session goes to the refused one and waits, whichever reset comes
+// first: nothing new is paid for that the owner has not said he wants.
+// With use, it goes to the one that answers. The sessions bound to the
+// answering one stay either way. With none that answers, it is the one
+// free again soonest, as before; with only ones that answer, the same.
+func TestR10WhenEveryAccountRestsExtraUsageIsAvoidedUnlessSaid(t *testing.T) {
 	const fable = "claude-fable-5-2"
 	// Account b refused (429) until an hour from then; a past its limit until three hours on.
 	const refusedSoon = `{"status":"rejected","resetsAt":1796326800,"rateLimitType":"seven_day","unifiedWindows":{"seven_day":{"utilization":1,"resetsAt":1796326800,"status":"rejected"}}}`
@@ -306,15 +308,46 @@ func TestR10WhenEveryAccountRestsOneThatAnswersComesFirst(t *testing.T) {
 		t.Fatalf("placed on %s", to)
 	}
 	s.Answered(Answered{Session: "y", Model: fable, Actual: "a", Status: 200, Info: info(t, overLong), Said: true, Sent: s.now})
+	if last := s.told[len(s.told)-1]; last.Kind != "rested" || !last.Over || last.Extra != "avoid" {
+		t.Errorf("the rest of the account past its limit: %+v", last)
+	}
 	s.kinds()
-	if to := s.main("new", fable, "b"); to != "a" {
-		t.Errorf("every account rests, a answers and b refuses (b is free sooner): a new session is placed on %s", to)
+	// Avoid: the refused one, and it waits. Its reset is the sooner here; were
+	// it the later, the same.
+	if to := s.main("new", fable, "b"); to != "b" {
+		t.Errorf("avoid: every account rests, a answers and b refuses: a new session is placed on %s", to)
+	}
+	if len(s.told) != 1 || !strings.Contains(s.told[0].Why, "account a, which answers still on extra usage, takes no new session") {
+		t.Errorf("told: %+v", s.told)
+	}
+	if to, _ := s.Placing(); to != "b" {
+		t.Errorf("avoid: what the queue is told: %s", to)
+	}
+	// The session bound to the answering one stays.
+	if to := s.main("on-b", fable, "b"); to != "a" {
+		t.Errorf("a session bound to the account that answers goes out on %s", to)
+	}
+	// Use: the one that answers.
+	s.UseExtra = true
+	s.kinds()
+	if to := s.main("newer", fable, "b"); to != "a" {
+		t.Errorf("use: every account rests, a answers and b refuses (b is free sooner): a new session is placed on %s", to)
 	}
 	if len(s.told) != 1 || !strings.Contains(s.told[0].Why, "answers still, on extra usage") {
 		t.Errorf("told: %+v", s.told)
 	}
 	if to, _ := s.Placing(); to != "a" {
-		t.Errorf("what the queue is told: %s", to)
+		t.Errorf("use: what the queue is told: %s", to)
+	}
+	// Only accounts that answer: there is nowhere else, avoid or not.
+	s = newShadow("a", "b")
+	s.Live = true
+	s.now = time.Date(2026, 12, 3, 18, 40, 0, 0, time.UTC)
+	s.Answered(Answered{Session: "x", Model: fable, Actual: "b", Status: 200, Info: info(t, refusedSoon), Said: true, Sent: s.now})
+	s.Answered(Answered{Session: "y", Model: fable, Actual: "a", Status: 200, Info: info(t, overLong), Said: true, Sent: s.now})
+	s.kinds()
+	if to := s.main("new", fable, "b"); to != "b" {
+		t.Errorf("every account answers past its limit: a new session is placed on %s, not the one free again soonest", to)
 	}
 	// Both refused: the one free again soonest.
 	s = newShadow("a", "b")

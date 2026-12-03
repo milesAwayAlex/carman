@@ -779,6 +779,14 @@ egress:
       # week that ends soonest).
       binding: "off"
       bindingOrder: []
+      # An account with extra usage is answered past a limit of its plan,
+      # and that is paid for apart from the plan. Such an account rests as
+      # one refused: its sessions move where another account has room, and
+      # stay where none has. extraUsage says what a NEW session does when
+      # every account rests: `avoid` (it goes to one the API refuses, and
+      # waits: nothing new is paid for) or `use` (it goes to the one that
+      # answers, on extra usage).
+      extraUsage: avoid
       # bindingLapse: how long after a session's last request its binding
       # lives (65m: the prompt cache's hour and a margin).
     trials:

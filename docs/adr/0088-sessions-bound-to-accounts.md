@@ -98,10 +98,18 @@ from a refusal:
 
 - a session moves only to an account that does not rest for its model.
   Where every other account rests, it stays where it is answered: extra
-  usage, not a refusal. A new session then goes the same way: when every
-  account rests, one that answers still comes before one the API
-  refuses, whichever reset is sooner. Whether extra usage is wanted at
-  all then is the owner's to say, at the account;
+  usage, not a refusal; work in flight is finished, and the owner is told
+  once;
+- a new session, when every account rests, does what the installation
+  says (`egress.model.accounts.extraUsage`). `avoid`, the default: it
+  goes to an account the API refuses, the one free again soonest, and
+  waits, whichever reset is sooner: money spent without the owner's word
+  is the worse error. `use`: it goes to the account that answers. Where
+  only accounts that answer rest, there is nowhere else, and it goes to
+  the one free again soonest. The queue's hold and the admission rule
+  agree: a model past its limit on the account its session would go to
+  is held as one refused, and says why. The owner's line says which of
+  the two the installation does;
 - nothing is sent to such an account to find out whether it still rests
   (the hourly try): the message would be answered and paid for. Its rest
   ends at its reset, or when a reading of it shows the limit allowed.
@@ -126,9 +134,13 @@ Read again by that, the two earlier cases in the log the first build took
 for refusals (2026-12-01 07:29:46, one model's own limit; 2026-12-02
 20:37:51 to 20:51:05, the five-hour window) were the same: no reading of
 them carries the mark of a 429. The tests that replay them as 429s stand
-as tests of a refusal; what the installation has shown so far is only the
-answered kind. Not known: the headers of extra usage on a real answer
-beyond the status (the meter kept only the windows).
+as tests of a refusal. Up to then the installation had shown only the
+answered kind; at 21:58:13 that evening came its first real refusal, a 429
+for that model on that account, six seconds after its last answer past
+the limit, and the bindings deployed then rested the account and moved
+the session. Not known: the headers of extra usage on a real answer
+beyond the status (the meter kept only the windows), and no header that
+says "this answer was on extra usage" was seen, so none is read.
 
 **A rest ends when the account itself says so.** The reset a refusal
 named is not the last word: on 2026-12-01 an account refused one model's

@@ -445,8 +445,12 @@ func (s *Server) emit(_ http.ResponseWriter, r *http.Request, role Role) (any, e
 func restedLine(w meter.Would) string {
 	limit, until := strings.TrimPrefix(w.Limit, "own/"), time.Unix(w.Until, 0).UTC().Format("2006-01-02 15:04 UTC")
 	if w.Over {
-		return fmt.Sprintf("The model's account %s is past its limit for %s and the API answers it on extra usage, which is paid for apart from the plan. It takes no new session that limit binds until %s, and the sessions bound to it move to another account as they ask, where one has room; where none has, they stay and go on being answered on extra usage",
+		line := fmt.Sprintf("The model's account %s is past its limit for %s and the API answers it on extra usage, which is paid for apart from the plan. The sessions bound to it move to another account as they ask, where one has room; where none has, they stay and go on being answered on extra usage until %s",
 			w.From, limit, until)
+		if w.Extra == "use" {
+			return line + ". New sessions are placed elsewhere while another account has room, and on it, on extra usage, when every account rests (extraUsage: use)"
+		}
+		return line + ". No new session is placed on it: when every other account is refused, new work waits (extraUsage: avoid)"
 	}
 	return fmt.Sprintf("The model's account %s was refused by the API for %s and takes no new session that limit binds until %s; the sessions bound to it move to another account as they ask",
 		w.From, limit, until)

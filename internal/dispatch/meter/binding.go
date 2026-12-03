@@ -71,6 +71,9 @@ type Would struct {
 	// Of a rest, and of a move from it: the account was not refused but
 	// answered past its limit, on extra usage.
 	Over bool `json:"over,omitempty"`
+	// Of such a rest: what new sessions do about extra usage when every
+	// account rests, avoid or use (Bindings.UseExtra).
+	Extra string `json:"extra_usage,omitempty"`
 	// Of a hold: when the proxy was told, which is before it was followed.
 	Said *time.Time `json:"said,omitempty"`
 	At   time.Time  `json:"at"`
@@ -152,6 +155,13 @@ type Bindings struct {
 	// Order, when set, comes before the learned order: the accounts named,
 	// in that order, then the rest.
 	Order []string
+	// UseExtra says what a new session does when every account rests and
+	// one of them is past its limit and answered all the same, on extra
+	// usage, which is paid for apart from the plan. False (avoid): it goes
+	// to one the API refuses, and waits, so that nothing new is paid for.
+	// True (use): it goes to the one that answers. Either way a session
+	// bound to such an account, with nowhere else to go, stays there.
+	UseExtra bool
 	// Lapse is how long after a session's last request its binding lives:
 	// its prompt cache's hour and a margin (65m when zero).
 	Lapse time.Duration
@@ -606,10 +616,15 @@ func (b *Bindings) place(session, agent, model string, now time.Time, try bool) 
 	var unknown, awake []string
 	soonest, free := "", int64(0)
 	answering, paidUntil := "", int64(0)
+	refusing, refusedUntil := "", int64(0)
 	for _, n := range names {
 		if limit, until := b.resting(n, model, now); until != 0 {
-			if b.answers(n, model, now) && (answering == "" || until < paidUntil) {
-				answering, paidUntil = n, until
+			if b.answers(n, model, now) {
+				if answering == "" || until < paidUntil {
+					answering, paidUntil = n, until
+				}
+			} else if refusing == "" || until < refusedUntil {
+				refusing, refusedUntil = n, until
 			}
 			if try && b.due(n, limit, now) {
 				if b.tried == nil {
@@ -642,10 +657,14 @@ func (b *Bindings) place(session, agent, model string, now time.Time, try bool) 
 	case len(awake) > 0:
 		return awake[0], fmt.Sprintf("no account has room for %s by its last reading; account %s is the first in the order that does not rest", orNone(model), awake[0])
 	}
-	if answering != "" {
-		// Past its limit and answered all the same: a session there is
-		// answered, on extra usage; on one the API refuses it is refused.
+	// One of them is past its limit and answered all the same: a session
+	// there is answered, on extra usage; on one the API refuses it is
+	// refused, and waits.
+	switch {
+	case answering != "" && b.UseExtra:
 		return answering, fmt.Sprintf("every account rests for %s; account %s is past its limit and answers still, on extra usage, until %s", orNone(model), answering, at(paidUntil))
+	case answering != "" && refusing != "":
+		return refusing, fmt.Sprintf("every account rests for %s; account %s is refused until %s, and account %s, which answers still on extra usage, takes no new session", orNone(model), refusing, at(refusedUntil), answering)
 	}
 	return soonest, fmt.Sprintf("every account rests for %s; account %s is free again soonest (%s)", orNone(model), soonest, at(free))
 }
@@ -991,7 +1010,7 @@ func (b *Bindings) move(s *Bound, limit string, until int64, standing *LimitInfo
 	if over {
 		// Its account answers still, on extra usage: it moves only to an
 		// account that does not rest for its model.
-		if _, rests := b.resting(to, s.Model, now); rests != 0 && !(b.answers(to, s.Model, now) && !b.answers(from, s.Model, now)) {
+		if _, rests := b.resting(to, s.Model, now); rests != 0 {
 			return
 		}
 	}
@@ -1138,7 +1157,11 @@ func (b *Bindings) Answered(a Answered) {
 			if r.Over {
 				why = fmt.Sprintf("account %s is past its limit for %s and the API answers it on extra usage (asked on %s): it takes no session that the limit binds until %s, and those bound to it move where another account has room", a.Actual, strings.TrimPrefix(k, "own/"), orNone(a.Model), at(r.Until))
 			}
-			b.tell(Would{Kind: "rested", From: a.Actual, Model: a.Model, Limit: k, Until: r.Until, Standing: &info, Agent: a.Agent, Over: r.Over, Why: why, At: now})
+			extra := ""
+			if r.Over {
+				extra = map[bool]string{false: "avoid", true: "use"}[b.UseExtra]
+			}
+			b.tell(Would{Kind: "rested", From: a.Actual, Model: a.Model, Limit: k, Until: r.Until, Standing: &info, Agent: a.Agent, Over: r.Over, Extra: extra, Why: why, At: now})
 		case r.Named && r.Until > st.Rests[k]:
 			// Refused again while it rests, naming a later reset: the rest
 			// is the longer; not a new one.

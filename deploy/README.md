@@ -566,6 +566,16 @@ session's first message, which is sent again elsewhere if it is refused.
 Live, the queue and the admission rule judge the account a new session is
 placed on, not the one held.
 
+An account that has extra usage is not refused past a limit: the API
+answers, each answer saying rejected, and that is paid for apart from the
+plan. Such an account rests as one refused, and the owner is told that it
+is extra usage. Its sessions move where another account has room and stay
+where none has. `egress.model.accounts.extraUsage` says what a new
+session does when every account rests: `avoid` (the default: it goes to
+an account the API refuses, and waits) or `use` (it goes to the one that
+answers). `dispatcher status` and `dispatcher plan` say of each account
+whether it has extra usage and when it is in use.
+
 `dispatcher account replay` puts the refusals the log holds through the
 rule that tells a refusal, and ends each rest where the log's next answer
 of that account shows the limit allowed. `scripts/check-binding.sh CONTEXT` tries both

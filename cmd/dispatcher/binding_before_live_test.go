@@ -307,6 +307,13 @@ func TestR10ARejectedStandingThatWasAnswered(t *testing.T) {
 	if got := strings.Join(usageLines(records(logged(day(18, 7, 3), "claude-haiku-5-5", strings.Replace(room, `"overageStatus":"allowed",`, "", 1), "")), now), "\n"); strings.Contains(got, "extra usage") {
 		t.Errorf("readings that say nothing of extra usage:\n%s", got)
 	}
+	// The queue's hold agrees: an item whose session would go to an
+	// account past its limit and answered is held, as for one refused.
+	held, why := queueHold(func(context.Context) ([]dispatch.Record, error) { return during, nil },
+		func(context.Context) (meter.Logged, error) { return meter.Logged{}, nil }, paceConfig{target: 0.95, soon: time.Hour}, 0.85, func() time.Time { return now })(context.Background(), "claude-fable-5-2")
+	if !held || !strings.Contains(why, "claude-fable-5-2 is past its limit (five_hour) and answered only on extra usage until 2026-12-03 19:00 UTC") {
+		t.Errorf("an item of a model past its limit on the account it would go to: held=%v %q", held, why)
+	}
 	a := standingOf("a", records(logged(day(18, 7, 3), "claude-haiku-5-5", room, ""), logged(day(20, 1, 20), "claude-fable-5-2", own, "")), day(20, 30, 0), defaultPlan())
 	if a.Extra != "allowed" || len(a.Past) != 1 || a.Past[0].String() != "claude-fable-5-2's own limit until 12-04 18:00 UTC" {
 		t.Errorf("the plan's account: extra usage %q, past %v", a.Extra, a.Past)

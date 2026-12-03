@@ -201,9 +201,14 @@ func TestR10TheOwnerIsToldWhatARestIs(t *testing.T) {
 	if !strings.Contains(refused, "account a was refused by the API for five_hour") || strings.Contains(refused, "extra usage") {
 		t.Errorf("refused: %s", refused)
 	}
-	over := restedLine(meter.Would{Kind: "rested", Live: true, From: "a", Limit: "own/claude-fable-5-2", Until: until, Over: true})
+	over := restedLine(meter.Would{Kind: "rested", Live: true, From: "a", Limit: "own/claude-fable-5-2", Until: until, Over: true, Extra: "avoid"})
 	if !strings.Contains(over, "account a is past its limit for claude-fable-5-2 and the API answers it on extra usage, which is paid for apart from the plan") ||
-		!strings.Contains(over, "until 2026-12-03 19:00 UTC") || strings.Contains(over, "refused") {
+		!strings.Contains(over, "until 2026-12-03 19:00 UTC") || strings.Contains(over, "was refused by the API") ||
+		!strings.Contains(over, "No new session is placed on it: when every other account is refused, new work waits (extraUsage: avoid)") {
 		t.Errorf("past its limit: %s", over)
+	}
+	use := restedLine(meter.Would{Kind: "rested", Live: true, From: "a", Limit: "five_hour", Until: until, Over: true, Extra: "use"})
+	if !strings.Contains(use, "on it, on extra usage, when every account rests (extraUsage: use)") || strings.Contains(use, "avoid") {
+		t.Errorf("past its limit, extra usage to be used: %s", use)
 	}
 }

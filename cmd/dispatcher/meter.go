@@ -249,6 +249,15 @@ func meterCmd(ctx context.Context) error {
 					default: // never in a request's way
 					}
 				}}
+			// What a new session does about extra usage when every account
+			// rests: avoid it (wait on a refused account), or use it.
+			switch extra := envOr("METER_EXTRA_USAGE", "avoid"); extra {
+			case "avoid":
+			case "use":
+				bindings.UseExtra = true
+			default:
+				return fmt.Errorf("METER_EXTRA_USAGE is avoid or use; got %q", extra)
+			}
 			for _, n := range strings.Split(os.Getenv("METER_BINDING_ORDER"), ",") {
 				if n = strings.TrimSpace(n); n != "" {
 					bindings.Order = append(bindings.Order, n)

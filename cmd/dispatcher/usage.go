@@ -295,6 +295,11 @@ func (b budgetRule) admit(ctx context.Context, task dispatch.TaskSpec, _ []dispa
 			var rd reading
 			_ = json.Unmarshal(r.Data, &rd)
 			if until, refused := rd.refusedUntil(); refused && until.After(now) {
+				if rd.answeredOver(r.Source) {
+					// Not refused: answered, and paid for apart from the plan.
+					return false, fmt.Sprintf("%s, the first model of this task's ladder, is past its limit (%s) and answered only on extra usage until %s; this task waits for it",
+						ladder[0], rd.refusedLimit(), until.Format("2006-01-02 15:04 UTC"))
+				}
 				return false, fmt.Sprintf("%s, the first model of this task's ladder, is refused (%s) until %s; this task waits for it",
 					ladder[0], rd.refusedLimit(), until.Format("2006-01-02 15:04 UTC"))
 			}
