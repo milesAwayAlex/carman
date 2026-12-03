@@ -77,7 +77,14 @@ Built so far:
   installation's routines and commands (`routines/`, `tools/` of its
   definition) and takes away what the definition no longer has (ADR
   0086, proposed;
-  `deploy.sh CONTEXT definition publish` does only that). An entry's `tools:`
+  `deploy.sh CONTEXT definition publish` does only that), and its skills
+  (`skills/NAME/SKILL.md` and the files beside it, in the harness's own
+  format): each for every agent or, with `skills.NAME.for` in the values,
+  for the agents named and in no other agent's pod, laid out at each start
+  outside the home and linked into `~/.claude/skills`, where a skill of
+  the user's own by that name stays (ADR new-installation-skills,
+  proposed; `scripts/check-skills.sh CONTEXT` tries it in a trial with a
+  real harness and the cheapest model). An entry's `tools:`
   is `all`, `memory`, or a map naming all it may do, as the dreamer is
   held (ADR 0061, proposed). `agent.deniedTools` names tools of the
   harness no agent of the installation is given, as deny rules in every

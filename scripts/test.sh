@@ -90,6 +90,38 @@ if python3 -c "" 2>/dev/null; then  # one that runs: a stub that only names itse
         [ "$got" = "${rest#*:} m" ] || { echo "agent_harness_settings: with AGENT_DENIED_TOOLS=${rest%%:*} the deny rules are '$got', not '${rest#*:}' and the user's settings" >&2; rm -rf "$home"; exit 1; }
     done
     rm -rf "$home"
+    # The installation's skills in a pod (ADR new-installation-skills):
+    # what is mounted for every agent and for this one, a file for each
+    # file of a skill, is laid out as the harness reads a skill and linked
+    # into the home's skills by name. A skill of the user's own by that
+    # name stays and is said; one the definition no longer gives is taken
+    # away, and nothing else in the home's skills is touched; a session
+    # that may read anything is allowed the files beside a skill, a
+    # restricted job by what runs it (internal/cli, cmem routine).
+    home="$(mktemp -d)" && mkdir -p "$home/.claude/skills/mine" "$home/from/all/..data" "$home/from/own" && echo "the user's" > "$home/.claude/skills/mine/SKILL.md"
+    ln -s /somewhere/else "$home/.claude/skills/theirs"
+    echo telling > "$home/from/all/telling__SKILL.md"; echo more > "$home/from/all/telling__ref__more.md"; echo "not the user's" > "$home/from/all/mine__SKILL.md"
+    echo posting > "$home/from/own/posting__SKILL.md"; echo stray > "$home/from/all/stray"; echo nothing > "$home/from/all/headless__notes.md"
+    lay() { HOME="$home" AGENT_SKILLS_FROM="$home/from" AGENT_SKILLS_TREE="$home/tree" sh -c '. deploy/agent/agent-env && agent_skills' 2>"$home/err"; }
+    [ "$(lay)" = "agent: skills of the installation: posting telling" ] && grep -q "skill mine is not given here: the home has a skill of its own by that name" "$home/err" &&
+        [ "$(cat "$home/.claude/skills/telling/ref/more.md" "$home/.claude/skills/posting/SKILL.md" "$home/.claude/skills/mine/SKILL.md")" = "more
+posting
+the user's" ] && [ "$(readlink "$home/.claude/skills/telling")" = "$home/tree/telling" ] && [ ! -e "$home/tree/headless" ] && [ ! -e "$home/tree/stray" ] ||
+        { echo "agent_skills does not lay the installation's skills out and link them into the home, or it took the place of a skill of the user's: $(ls -la "$home/.claude/skills"; cat "$home/err")" >&2; rm -rf "$home"; exit 1; }
+    # A changed file, a skill no longer given, and one that is new.
+    echo "more, changed" > "$home/from/all/telling__ref__more.md"; rm "$home/from/own/posting__SKILL.md"; echo new > "$home/from/own/another__SKILL.md"
+    [ "$(lay)" = "agent: skills of the installation: another telling" ] && [ "$(cat "$home/.claude/skills/telling/ref/more.md")" = "more, changed" ] &&
+        [ ! -e "$home/.claude/skills/posting" ] && [ ! -L "$home/.claude/skills/posting" ] && [ ! -e "$home/tree/posting" ] && [ "$(cat "$home/.claude/skills/another/SKILL.md")" = new ] &&
+        [ "$(cat "$home/.claude/skills/mine/SKILL.md")" = "the user's" ] && [ "$(readlink "$home/.claude/skills/theirs")" = /somewhere/else ] ||
+        { echo "agent_skills does not bring a change, take away a skill no longer given, or it touched what is the user's: $(ls -la "$home/.claude/skills"; cat "$home/err")" >&2; rm -rf "$home"; exit 1; }
+    # Nothing given any more: the links made here go, the user's stay.
+    rm -r "$home/from"
+    [ -z "$(lay)" ] && [ "$(ls "$home/.claude/skills" | tr '\n' ' ')" = "mine theirs " ] && [ -z "$(ls "$home/tree")" ] ||
+        { echo "with no skill given, agent_skills leaves some of its own in the home or takes the user's: $(ls -la "$home/.claude/skills")" >&2; rm -rf "$home"; exit 1; }
+    HOME="$home" AGENT_INTERACTIVE=1 AGENT_SKILLS_TREE="$home/tree" AGENT_SETTINGS=deploy/agent/settings.json sh -c '. deploy/agent/agent-env && agent_harness_settings' &&
+        python3 -c 'import json,sys; a=json.load(open(sys.argv[1]+"/.claude/settings.json"))["permissions"]["allow"]; sys.exit(not ("Read(~/.claude/skills/**)" in a and "Read(/%s/tree/**)" % sys.argv[1] in a))' "$home" ||
+        { echo "agent_harness_settings does not allow a session the files beside a skill" >&2; rm -rf "$home"; exit 1; }
+    rm -rf "$home"
     home="$(mktemp -d)" && mkdir "$home/.claude"
     # (None named here, whatever the pod this runs in is denied.)
     HOME="$home" AGENT_INTERACTIVE=1 AGENT_DENIED_TOOLS="" AGENT_SETTINGS=deploy/agent/settings.json sh -c '. deploy/agent/agent-env && agent_harness_settings'
@@ -99,6 +131,11 @@ if python3 -c "" 2>/dev/null; then  # one that runs: a stub that only names itse
 else
     skip "the harness's first start and settings (agent_harness_state, agent_harness_settings): no python3"
 fi
+# Skills are laid out at every start of a pod and of a session in a standing
+# one, and what runs a restricted routine is told where (ADR
+# new-installation-skills).
+grep -q '^    agent_skills$' deploy/agent/agent-env && grep -q '^    agent_skills$' deploy/agent/agent-open && grep -q '^export AGENT_SKILLS_TREE=' deploy/agent/agent-env ||
+    { echo "the installation's skills are not laid out at an agent's set-up and at each session opened in a standing pod" >&2; exit 1; }
 # The notice job runs the installation's own command, which is on the PATH
 # only once the agent's environment is set up (seen 2026-11-27: every notice
 # failed with "notify-owner: not found").
@@ -259,6 +296,24 @@ if command -v helm >/dev/null; then
         "${bound[@]}" --set egress.model.accounts.mode=rules --set egress.model.accounts.binding=live >/dev/null 2>&1; then
         echo "the chart takes a binding it does not know, one with a single account, or live bindings beside the meter's own switching rules" >&2; exit 1
     fi
+    # Skills (ADR new-installation-skills): every agent's pod, a job's, a
+    # standing one's and the dreamer's, mounts the skills for every agent and
+    # those for itself by name, neither of which has to be there; an entry
+    # that keeps a skill for an agent there is not is refused, and so is one
+    # with a word the chart does not know.
+    skilled=(helm template t charts/carman --set memory.image=m:0 --set agent.image=a:0 --set dispatcher.image=d:0 --set backup.enabled=false
+        --set-json 'agents=[{"name":"desk","interactive":true},{"name":"job","routines":["x"]}]')
+    sk="$("${skilled[@]}" --set-json 'skills={"posting":{"for":["desk","dreamer"]}}')"
+    for own in skills-for-desk skills-for-job skills-for-dreamer; do
+        grep -A3 'name: skills-own$' <<<"$sk" | grep -A1 "name: $own\$" | grep -q 'optional: true' ||
+            { echo "the chart does not mount $own, if there is one, in that agent's pod" >&2; exit 1; }
+    done
+    [ "$(grep -c 'mountPath: /etc/agent/skills/all$' <<<"$sk")" -ge 3 ] && [ "$(grep -c 'mountPath: /etc/agent/skills/own$' <<<"$sk")" -ge 3 ] &&
+        [ "$(grep -A3 'name: skills$' <<<"$sk" | grep -c 'optional: true')" -ge 3 ] && grep -q '^# skill posting for: desk dreamer$' <<<"$sk" ||
+        { echo "the chart does not mount the installation's skills in every agent's pod, or does not say who a skill is kept for" >&2; exit 1; }
+    for bad in '{"posting":{"for":["nobody"]}}' '{"posting":{"for":[]}}' '{"posting":{"for":["desk"],"mode":"x"}}' '{"Posting":{"for":["desk"]}}'; do
+        if "${skilled[@]}" --set-json "skills=$bad" >/dev/null 2>&1; then echo "the chart takes a skill's entry it should refuse: $bad" >&2; exit 1; fi
+    done
     # Effort (ADR 0082): an agent's own
     # before the one for all, in every agent's pod; none said, none set;
     # a level the harness does not take is refused.
@@ -715,7 +770,7 @@ grep -q 'claude --resume .* ${AGENT_EFFORT:+--effort $AGENT_EFFORT}' deploy/agen
     grep -q 'effort="${TASK_EFFORT:-${AGENT_EFFORT:-}}"' deploy/agent/agent-resume && grep -q 'claude -p $how .*${effort:+--effort "$effort"}' deploy/agent/agent-resume ||
     { echo "agent-resume does not pass an effort to both of its starts, the queue's before the agent's" >&2; exit 1; }
 # A deploy publishes the definition's routines and commands (ADR
-# 0086): the deploy
+# 0086) and its skills (ADR new-installation-skills): the deploy
 # script's own step, against a stand-in for kubectl that keeps a config map
 # as a directory and a key as a file. What is new or changed is put there
 # with a line each, what the definition no longer has is taken away, nothing
@@ -733,6 +788,7 @@ shift 4   # --context C --namespace N
 echo "$*" >> "$FAKE_CLUSTER/calls"
 case "$1 $2" in
 "get configmap")
+    [ "$3" != -o ] || { for d in "$FAKE_CLUSTER"/*/; do [ -d "$d" ] && echo "configmap/$(basename "$d")"; done; exit 0; }
     dir="$FAKE_CLUSTER/$3"
     [ -d "$dir" ] || { echo "not found" >&2; exit 1; }
     case "${5:-}" in
@@ -745,6 +801,8 @@ case "$1 $2" in
     *" --dry-run=client "*) for a in "$@"; do case "$a" in --from-file=*) printf '%s;' "${a#--from-file=}" ;; esac; done ;;
     *) mkdir -p "$FAKE_CLUSTER/$name" ;;
     esac ;;
+"delete configmap")
+    rm -r "$FAKE_CLUSTER/$3" ;;
 "patch configmap")
     dir="$FAKE_CLUSTER/$3"
     case " $* " in
@@ -802,6 +860,70 @@ agents have the command v (new, not committed)" "from a repository"
         said "$(publish definition publish)" "" "with no tools directory"
         grep -q "has no tools directory; what the cluster holds of them is left as it is" "$pub/err" && [ -e "$pub/cluster/tools/u" ] ||
             { echo "with no tools directory the cluster's commands are taken away, or nothing is said: $(cat "$pub/err")" >&2; exit 1; }
+        # Skills (ADR new-installation-skills): each folder of the
+        # definition's skills/ with a SKILL.md, its files as keys of a
+        # config map; one for every agent in the map all agents mount, one
+        # the values keep for named agents in a map of each of theirs and
+        # nowhere else. A line for each skill, not for each file.
+        skills() { printf 'backup: {enabled: false}\nagents:\n  - {name: a, routines: [review]}\n  - {name: b, routines: [review]}\nskills: %s\n' "$1" > "$pub/values.yaml"; }
+        mkdir -p "$pub/d/skills/posting/ref" "$pub/d/skills/telling"
+        printf -- '---\ndescription: post\n---\nbody\n' > "$pub/d/skills/posting/SKILL.md"; echo more > "$pub/d/skills/posting/ref/more.md"
+        printf -- '---\ndescription: tell\n---\nbody\n' > "$pub/d/skills/telling/SKILL.md"
+        echo x > "$pub/d/skills/.DS_Store"; echo y > "$pub/d/skills/posting/.hidden"; echo z > "$pub/d/skills/README.md"; ln -s "$pub/d/skills/telling/SKILL.md" "$pub/d/skills/telling/link.md"
+        skills '{posting: {for: [a, dreamer]}}'
+        said "$(publish definition publish)" "agents a and dreamer have the skill posting (new, not committed)
+agents have the skill telling (new, not committed)" "skills, the first time"
+        [ "$(ls "$pub/cluster/skills-for-a" | tr '\n' ' ')" = "posting__SKILL.md posting__ref__more.md " ] && [ "$(ls "$pub/cluster/skills-for-dreamer" | tr '\n' ' ')" = "posting__SKILL.md posting__ref__more.md " ] &&
+            [ "$(ls "$pub/cluster/skills" | tr '\n' ' ')" = "telling__SKILL.md " ] && [ ! -e "$pub/cluster/skills-for-b" ] && cmp -s "$pub/d/skills/posting/ref/more.md" "$pub/cluster/skills-for-a/posting__ref__more.md" ||
+            { echo "the skills a deploy published are not the definition's, each for whom the values say: $(cd "$pub/cluster" && ls -d skills*/* | tr '\n' ' ')" >&2; exit 1; }
+        : > "$pub/cluster/calls"
+        said "$(publish definition publish)" "" "skills, with nothing to change"
+        [ "$(changes)" = 0 ] && ! grep -q '^delete ' "$pub/cluster/calls" || { echo "a deploy with no skill to publish changed the cluster: $(cat "$pub/cluster/calls")" >&2; exit 1; }
+        git -C "$pub/d" add -A && git -C "$pub/d" commit -q -m skills
+        # One changed in a file beside its SKILL.md, the other for b only now.
+        echo "more, changed" > "$pub/d/skills/posting/ref/more.md"; skills '{posting: {for: [a, dreamer]}, telling: {for: [b]}}'
+        said "$(publish definition publish)" "agents a and dreamer have the skill posting (changed, not committed)
+agent b has the skill telling (it was for every agent)" "skills, one changed and one kept for an agent"
+        [ ! -e "$pub/cluster/skills" ] && [ "$(ls "$pub/cluster/skills-for-b" | tr '\n' ' ')" = "telling__SKILL.md " ] && [ "$(cat "$pub/cluster/skills-for-dreamer/posting__ref__more.md")" = "more, changed" ] ||
+            { echo "a skill kept for one agent is still where every agent has it, or a changed file did not reach the cluster: $(cd "$pub/cluster" && ls -d skills*/* | tr '\n' ' ')" >&2; exit 1; }
+        # A file of a skill taken away, and a skill for every agent again.
+        rm -r "$pub/d/skills/posting/ref"; skills '{posting: {for: [a]}}'
+        said "$(publish definition publish)" "agent a has the skill posting (it was for agents a and dreamer, not committed)
+agents have the skill telling (it was for agent b)" "skills, kept for others than before"
+        [ "$(ls "$pub/cluster/skills-for-a" | tr '\n' ' ')" = "posting__SKILL.md " ] && [ ! -e "$pub/cluster/skills-for-dreamer" ] && [ ! -e "$pub/cluster/skills-for-b" ] && [ -e "$pub/cluster/skills/telling__SKILL.md" ] ||
+            { echo "after a deploy the cluster's skills are not the definition's: $(cd "$pub/cluster" && ls -d skills*/* | tr '\n' ' ')" >&2; exit 1; }
+        # What is refused before anything is changed: a folder with no
+        # SKILL.md, a name the cluster or the harness does not take, a file
+        # that is not text, and a skill the values name that is not there.
+        refused() {  # WHAT WORDS
+            : > "$pub/cluster/calls"
+            if publish definition publish >/dev/null; then echo "a deploy published $1" >&2; exit 1; fi
+            grep -q "$2" "$pub/err" && [ "$(changes)" = 0 ] && ! grep -q '^delete ' "$pub/cluster/calls" || { echo "$1 is not refused before anything is changed: $(cat "$pub/err" "$pub/cluster/calls")" >&2; exit 1; }
+        }
+        mkdir "$pub/d/skills/empty"; echo notes > "$pub/d/skills/empty/notes.md"
+        refused "a skill with no SKILL.md" "these folders of .* have none: empty"
+        rm -r "$pub/d/skills/empty"; mkdir "$pub/d/skills/Shouting"; echo x > "$pub/d/skills/Shouting/SKILL.md"
+        refused "a skill whose name is not small letters, digits and dashes" "the definition has: skills/Shouting/SKILL.md"
+        rm -r "$pub/d/skills/Shouting"; echo x > "$pub/d/skills/telling/a__b.md"
+        refused "a skill's file with two underscores together in its name" "the definition has: skills/telling/a__b.md"
+        rm "$pub/d/skills/telling/a__b.md"; printf '\377\376\000' > "$pub/d/skills/telling/picture.png"
+        refused "a skill's file that is not text" "these are not: skills/telling/picture.png"
+        rm "$pub/d/skills/telling/picture.png"; skills '{posting: {for: [a]}, nowhere: {for: [b]}}'
+        refused "a skill the values keep for an agent and the definition lacks" "has no such skill: nowhere"
+        skills '{posting: {for: [nobody]}}'
+        refused "a skill kept for an agent there is not" 'names "nobody", which is no agent of this installation'
+        # A skill the definition drops is taken away; with no skills at all, so is the rest.
+        skills '{}'; rm -r "$pub/d/skills/posting"
+        said "$(publish definition publish)" "agents no longer have the skill posting: the definition has none" "a skill taken away"
+        # An installation with no skills directory: the cluster's are left, and said.
+        mv "$pub/d/skills" "$pub/skills-kept"
+        said "$(publish definition publish)" "" "with no skills directory"
+        grep -q "has no skills directory; what the cluster holds of them is left as it is" "$pub/err" && [ -e "$pub/cluster/skills/telling__SKILL.md" ] ||
+            { echo "with no skills directory the cluster's skills are taken away, or nothing is said: $(cat "$pub/err")" >&2; exit 1; }
+        # The directory with no skill in it: the last one is taken away.
+        mv "$pub/skills-kept" "$pub/d/skills"; rm -r "$pub/d/skills/telling"
+        said "$(publish definition publish)" "agents no longer have the skill telling: the definition has none" "the last skill taken away"
+        [ -z "$(cd "$pub/cluster" && ls -d skills* 2>/dev/null)" ] || { echo "with no skill in the definition the cluster still holds some: $(cd "$pub/cluster" && ls -d skills*/* | tr '\n' ' ')" >&2; exit 1; }
     ) || { rm -rf "$pub"; exit 1; }
     rm -rf "$pub"
 else

@@ -317,6 +317,20 @@ func (c *command) harnessFlags() []string {
 		if len(allowed) > 0 {
 			tools = "Bash," + tools
 		}
+		// The installation's skills, where this pod was given any (ADR
+		// new-installation-skills): the Skill tool, which is not among a
+		// restricted agent's otherwise, and the files beside a skill, read
+		// where the skill is linked and where it lies. Seen on 2.1.332: a
+		// skill loads under dontAsk with no rule of its own, one that
+		// grants tools (allowed-tools) is refused, and a file beside it is
+		// refused without a Read rule for both places.
+		l.skills = c.skillDirs()
+		if len(l.skills) > 0 {
+			tools += ",Skill"
+			for _, dir := range l.skills {
+				allowed = append(allowed, "Read(/"+dir+"/**)")
+			}
+		}
 		flags = []string{"--permission-mode", "dontAsk", "--tools", tools, "--allowedTools"}
 		flags = append(flags, append(allowed, l.tools...)...)
 		if dirs := append(append([]string{}, l.read...), l.write...); len(dirs) > 0 {
@@ -333,6 +347,30 @@ func (c *command) harnessFlags() []string {
 		}
 	}
 	return flags
+}
+
+// skillDirs is where the installation's skills are in this pod, if it was
+// given any: where the agent's set-up laid them out (agent_skills), and the
+// home's skills, where each is linked by its name.
+func (c *command) skillDirs() []string {
+	tree := c.getenv("AGENT_SKILLS_TREE")
+	if tree == "" {
+		return nil
+	}
+	entries, err := os.ReadDir(tree)
+	if err != nil {
+		return nil
+	}
+	for _, e := range entries {
+		if e.IsDir() {
+			dirs := []string{tree}
+			if home := c.getenv("HOME"); home != "" {
+				dirs = append(dirs, filepath.Join(home, ".claude", "skills"))
+			}
+			return dirs
+		}
+	}
+	return nil
 }
 
 // hasIdentity says whether the pod has its own token for the dispatcher,
@@ -453,6 +491,8 @@ type limits struct {
 	run []string
 	// write: directories it may also write files under.
 	write []string
+	// skills: where the installation's skills are, if it was given any.
+	skills []string
 }
 
 // limitsText is what a restricted agent is told of its limits, appended to
@@ -488,6 +528,9 @@ func limitsText(l limits) string {
 	}
 	if len(l.tools) > 0 {
 		fmt.Fprintf(&b, "- You may call these tools: %s.\n", strings.Join(l.tools, ", "))
+	}
+	if len(l.skills) > 0 {
+		b.WriteString("- You may load the skills listed to you, with the Skill tool, and read the files beside a skill, with Read. A skill gives you no tool you do not have here.\n")
 	}
 	b.WriteString("Anything else is refused.\n\n")
 	if l.memory || l.messages || len(l.run) > 0 || len(l.commands) > 0 {

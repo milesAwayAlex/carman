@@ -207,6 +207,15 @@ containers:
       - name: tools
         mountPath: /etc/agent/bin
         readOnly: true
+      # The installation's skills (ADR new-installation-skills): those for
+      # every agent, and those for this one by name. Laid out for the
+      # harness at each start (agent-env, agent_skills).
+      - name: skills
+        mountPath: /etc/agent/skills/all
+        readOnly: true
+      - name: skills-own
+        mountPath: /etc/agent/skills/own
+        readOnly: true
       {{- if $root.Values.dispatcher.enabled }}
       # A token the cluster makes for this pod to show the dispatcher, which
       # tells it which agent is speaking (ADR 0045).
@@ -283,6 +292,16 @@ volumes:
       name: tools
       optional: true
       defaultMode: 0555
+  # Its skills: a deploy publishes them (scripts/deploy.sh), and a pod
+  # that runs has a change within about a minute.
+  - name: skills
+    configMap:
+      name: skills
+      optional: true
+  - name: skills-own
+    configMap:
+      name: skills-for-{{ .name }}
+      optional: true
   {{- if .definition }}
   - name: definition
     configMap:

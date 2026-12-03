@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -299,5 +300,56 @@ func TestAnAgentCanBeHeldToNamedToolsAndCommands(t *testing.T) {
 	flags, _ = flagsFor(map[string]string{"DISPATCHER_URL": "http://dispatcher:8379", "DISPATCHER_IDENTITY": identity})
 	if got := between(flags, "--allowedTools", "--append-system-prompt"); !slices.Equal(got, []string{"Bash(cmem *)", "Bash(dispatcher *)"}) {
 		t.Errorf("memory: allowed %q", got)
+	}
+}
+
+// ADR new-installation-skills, measured 2026-12-03 with the harness itself
+// (2.1.332): a restricted routine whose pod was given skills of the
+// installation's has the Skill tool, without which no skill loads, and may
+// read the files beside a skill where it lies and where it is linked; it
+// is told so. One whose pod has none is started as before, and so is one
+// with every tool.
+func TestARestrictedRoutineHasItsPodsSkills(t *testing.T) {
+	tree := t.TempDir()
+	env := map[string]string{"AGENT_SKILLS_TREE": tree, "HOME": "/home/agent"}
+	flagsOf := func() []string {
+		t.Helper()
+		var out, errOut strings.Builder
+		if code := Run(context.Background(), []string{"routine", "--flags"}, func(k string) string { return env[k] }, nil, &out, &errOut); code != 0 {
+			t.Fatalf("cmem routine --flags: exit %d: %s", code, errOut.String())
+		}
+		words, err := exec.Command("sh", "-c", `eval "set -- $0"; printf '%s\0' "$@"`, out.String()).Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Split(strings.TrimSuffix(string(words), "\x00"), "\x00")
+	}
+	// No skill laid out: as before.
+	none := flagsOf()
+	if i := slices.Index(none, "--tools"); i < 0 || strings.Contains(none[i+1], "Skill") || slices.ContainsFunc(none, func(f string) bool { return strings.HasPrefix(f, "Read(") }) {
+		t.Fatalf("with no skill in the pod: %q", none)
+	}
+	if err := os.MkdirAll(filepath.Join(tree, "notify-the-owner"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	flags := flagsOf()
+	i, j := slices.Index(flags, "--tools"), slices.Index(flags, "--append-system-prompt")
+	if i < 0 || j < 0 || flags[i+1] != "Bash,Read,Glob,Grep,Skill" {
+		t.Fatalf("the tools of a restricted routine with skills: %q", flags)
+	}
+	for _, rule := range []string{"Bash(cmem *)", "Read(/" + tree + "/**)", "Read(//home/agent/.claude/skills/**)"} {
+		if !slices.Contains(flags[:j], rule) {
+			t.Errorf("no rule %s among %q", rule, flags[:j])
+		}
+	}
+	expectContains(t, flags[j+1], "You may load the skills listed to you, with the Skill tool", "gives you no tool you do not have here")
+	// What it had without skills is all still there, in its order.
+	if k := slices.Index(none, "--append-system-prompt"); !slices.Equal(none[slices.Index(none, "--allowedTools")+1:k], flags[slices.Index(flags, "--allowedTools")+1:j-2]) {
+		t.Errorf("the rules it had changed: %q, then %q", none, flags)
+	}
+	// Every tool: nothing to add.
+	env["CMEM_ROUTINE_TOOLS"] = "all"
+	if all := flagsOf(); !slices.Equal(all, []string{"--permission-mode", "bypassPermissions"}) {
+		t.Errorf("an agent with every tool: %q", all)
 	}
 }

@@ -5,6 +5,7 @@
 #   agent_setup        what takes a moment: the cloud identity, the harness
 #                      (linked from a warm image, or installed), the plugins
 #                      the agent was given
+#   agent_skills       the installation's skills, laid out for the harness
 
 # The harness's own memory is off: there is one memory, and the hook that
 # agent_setup puts in the harness's settings is how it reaches the agent.
@@ -25,6 +26,9 @@ fi
 # Commands of this installation's own (scripts/deploy.sh CONTEXT tool FILE),
 # and the harness where its installer puts it.
 export PATH="/etc/agent/bin:$HOME/.local/bin:$PATH"
+# Where the installation's skills are laid out for the harness (agent_skills):
+# what runs a restricted routine reads it from here.
+export AGENT_SKILLS_TREE="${AGENT_SKILLS_TREE:-/tmp/agent-skills}"
 # Go turns cgo off by itself only where its default compiler is missing by
 # name, and a toolchain an installation brings may not: with no C compiler
 # here, a plain go build or go test fails until cgo is off. Off where none is.
@@ -101,6 +105,13 @@ allow = settings.setdefault("permissions", {}).setdefault("allow", [])
 restricted = not os.environ.get("AGENT_INTERACTIVE") and os.environ.get("CMEM_ROUTINE_TOOLS") != "all"
 if not restricted:
     allow += [rule for rule in ours.get("permissions", {}).get("allow", []) if rule not in allow]
+    # The files beside a skill (the installation's are laid out outside the
+    # home and linked into it): read without a question in any mode. What
+    # runs a restricted job allows it the same (cmem routine).
+    skills = ["Read(~/.claude/skills/**)"]
+    if os.environ.get("AGENT_SKILLS_TREE"):
+        skills.append("Read(/%s/**)" % os.environ["AGENT_SKILLS_TREE"])
+    allow += [rule for rule in skills if rule not in allow]
 settings["hooks"] = {**settings.get("hooks", {}), **ours.get("hooks", {})}
 mode = os.environ.get("AGENT_PERMISSION_MODE")
 if mode:
@@ -132,6 +143,96 @@ if builtin:
     os.makedirs(builtin, exist_ok=True)
     settings["autoMemoryDirectory"] = builtin
 json.dump(settings, open(path, "w"), indent=2)
+PY
+}
+
+# The installation's skills (ADR new-installation-skills): the skills of the
+# definition this agent is given are mounted as plain files, one for each
+# file of a skill (SKILL__PATH__TO__FILE), all agents' in one directory and
+# this agent's own in another. They are laid out here as the harness reads
+# a skill, a directory with SKILL.md and the files beside it, outside the
+# home, and each is linked into the home's skills (~/.claude/skills) by its
+# name. The home's skills are the user's: a name taken there is left as it
+# is and said; only links made here are ever changed or removed, and one
+# whose skill the definition no longer has, or no longer gives this agent,
+# is taken away. Run at every start of a pod and of a session in it, so a
+# change reaches a session at its harness's next start.
+agent_skills() {
+    AGENT_SKILLS_FROM="${AGENT_SKILLS_FROM:-/etc/agent/skills}" python3 - <<'PY' || echo "agent: the installation's skills could not be laid out; the agent goes on without them" >&2
+import os, shutil, sys
+source, tree = os.environ["AGENT_SKILLS_FROM"], os.path.normpath(os.environ["AGENT_SKILLS_TREE"])
+home = os.path.expanduser("~/.claude/skills")
+# What is given: skill -> path in it -> the mounted file.
+given = {}
+for part in ("all", "own"):
+    d = os.path.join(source, part)
+    try:
+        keys = sorted(os.listdir(d))
+    except OSError:
+        continue
+    for key in keys:
+        skill, sep, rest = key.partition("__")
+        if key.startswith(".") or not sep or not skill or not rest:
+            continue
+        path = os.path.join(d, key)
+        if os.path.isfile(path):
+            given.setdefault(skill, {})[rest.replace("__", "/")] = path
+given = {s: fs for s, fs in given.items() if "SKILL.md" in fs}
+def read(path):
+    with open(path, "rb") as f:
+        return f.read()
+def held(d):
+    out = {}
+    for top, _, names in os.walk(d):
+        for n in names:
+            p = os.path.join(top, n)
+            out[os.path.relpath(p, d)] = read(p)
+    return out
+os.makedirs(tree, exist_ok=True)
+for skill, files in given.items():
+    want = {rel: read(path) for rel, path in files.items()}
+    dest = os.path.join(tree, skill)
+    if os.path.isdir(dest) and not os.path.islink(dest) and held(dest) == want:
+        continue
+    # Whole or not at all: a harness may be reading the one there.
+    fresh = "%s.new.%d" % (dest, os.getpid())
+    shutil.rmtree(fresh, ignore_errors=True)
+    for rel, data in want.items():
+        p = os.path.join(fresh, rel)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "wb") as f:
+            f.write(data)
+    old = "%s.old.%d" % (dest, os.getpid())
+    if os.path.lexists(dest):
+        os.rename(dest, old)
+    os.rename(fresh, dest)
+    shutil.rmtree(old, ignore_errors=True)
+for name in os.listdir(tree):
+    if name not in given:
+        shutil.rmtree(os.path.join(tree, name), ignore_errors=True)
+# The links in the home: ours are the ones that point into the tree.
+ours = lambda p: os.path.islink(p) and os.path.dirname(os.path.join(os.path.dirname(p), os.readlink(p))) == tree
+if os.path.isdir(home):
+    for name in os.listdir(home):
+        p = os.path.join(home, name)
+        if ours(p) and name not in given:
+            os.unlink(p)
+if given:
+    os.makedirs(home, exist_ok=True)
+linked = []
+for skill in sorted(given):
+    p = os.path.join(home, skill)
+    if os.path.lexists(p) and not ours(p):
+        print("agent: the installation's skill %s is not given here: the home has a skill of its own by that name (%s)" % (skill, p), file=sys.stderr)
+        continue
+    linked.append(skill)
+    if os.path.lexists(p):
+        if os.readlink(p) == os.path.join(tree, skill):
+            continue
+        os.unlink(p)
+    os.symlink(os.path.join(tree, skill), p)
+if linked:
+    print("agent: skills of the installation: " + " ".join(linked))
 PY
 }
 
@@ -214,6 +315,8 @@ agent_setup() {
     fi
     agent_harness_settings "$harness_from_image"
     agent_harness_state
+    # The installation's skills, where it gives this agent any.
+    agent_skills
     # Plugins the agent was given: skills, subagents and MCP servers that come
     # as one package. Fetched now, so the agent has each as it is today; where
     # the home outlives the pod, what is there already is brought up to date.

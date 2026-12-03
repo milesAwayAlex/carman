@@ -561,7 +561,7 @@ EOF
         "${kube[@]}" label --overwrite configmap/${pre}installation "$label" >/dev/null
         # Its routines and commands, as a deploy publishes them.
         deploy_sh definition publish
-        for map in routines tools; do
+        for map in routines tools $("${kube[@]}" get configmap -o name 2>/dev/null | sed -n "s|^configmap/${pre}\\(skills.*\\)\$|\\1|p"); do
             ! "${kube[@]}" get configmap "${pre}$map" >/dev/null 2>&1 || "${kube[@]}" label --overwrite "configmap/${pre}$map" "$label" >/dev/null
         done
         "${kube[@]}" apply -f - >/dev/null <<EOF

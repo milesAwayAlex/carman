@@ -808,6 +808,22 @@ which are the weakest parts. Three things are meant to keep that manageable:
   the values name that neither the definition nor the image has stops
   the deploy before anything is changed. No pod restarts: a running pod
   has a change a minute or two later.
+- An installation's skills (ADR new-installation-skills, proposed): each
+  folder of the definition's `skills/` is a skill in the harness's own
+  format, a `SKILL.md` and any files beside it, and a deploy publishes
+  them as it does routines and commands. A skill is for every agent
+  unless the values keep it for named ones (`skills.NAME.for`); the
+  cluster holds those for every agent in one config map and each named
+  agent's in one of its own, and an agent's pod mounts the first and its
+  own, so an agent a skill is not for has none of its files. At each
+  start of a pod, and of a session in a standing one, the skills are laid
+  out outside the home and linked into `~/.claude/skills` by name; a
+  skill of the user's own by that name stays, and only those links are
+  ever removed. A session is shown each skill's name and description at
+  its start and loads one when it applies; a restricted job is given the
+  Skill tool and the reading of a skill's files by what runs it, and no
+  tool besides. A change reaches a session at its harness's next start
+  or sooner, with no restart.
 - Nothing the chart puts on a cluster carries the project's name, and
   `scripts/chart-export.sh` writes the chart out under another (ADR 0032).
 - One token per role, generated at the first deploy and kept in a Secret.

@@ -284,6 +284,155 @@ check_definition_files() {
         done <<<"$(definition_files "$dir")"
     done
     [ -z "$bad" ] || die "a file the cluster holds by its name is letters, digits, dots, dashes and underscores; the definition has:$bad. Nothing was changed"
+    check_skills
+}
+# The definition's skills (ADR new-installation-skills): each folder of
+# its skills/ directory is one, in the harness's own format: a SKILL.md and
+# any files beside it, in folders of their own if it likes. Each file of
+# each skill, as SKILL/PATH, a line each; what a definition kept in git
+# ignores, a link, and a file or folder whose name begins with a dot are
+# not the definition's.
+skill_files() {
+    local path rel
+    [ -d "$installation/skills" ] || return 0
+    if [ -e "$installation/.git" ] && git -C "$installation" rev-parse --git-dir >/dev/null 2>&1; then
+        git -C "$installation" ls-files --cached --others --exclude-standard -- skills
+    else
+        (cd "$installation" && find skills -type f 2>/dev/null) || true
+    fi | while IFS= read -r path; do
+        rel="${path#skills/}"
+        case "$rel" in */*) ;; *) continue ;; esac
+        case "/$rel" in */.*) continue ;; esac
+        [ -f "$installation/$path" ] && [ ! -L "$installation/$path" ] || continue
+        echo "$rel"
+    done | LC_ALL=C sort
+}
+# Holds the skills against what the cluster and the harness take, and the
+# values' word on who each is for against the skills there are, before
+# anything is changed. skills_for is left for the publishing: a line
+# "SKILL: AGENT AGENT" for each skill kept for named agents.
+skills_for=""
+check_skills() {
+    local files rel skill rest bad="" none="" binary="" missing="" size=0
+    skills_for="$(helm template carman charts/carman --namespace "$namespace" "${chart_values[@]}" --set memory.image=registry.invalid/m:0 --set agent.image=registry.invalid/a:0 --set dispatcher.image=registry.invalid/d:0 --show-only templates/named.yaml | sed -n 's/^# skill \([^ ]*\) for: /\1: /p')" ||
+        die "the chart does not render to say who the values keep each skill for; see above"
+    files="$(skill_files)"
+    while IFS= read -r rel; do
+        [ -n "$rel" ] || continue
+        skill="${rel%%/*}" rest="${rel#*/}"
+        if ! [[ "$skill" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$ ]] || ! [[ "$rest" =~ ^[A-Za-z0-9._/-]+$ ]] || [[ "$rest" == *__* ]] || [ ${#rel} -gt 200 ]; then
+            bad="$bad skills/$rel"
+            continue
+        fi
+        grep -qxF -- "$skill/SKILL.md" <<<"$files" || case " $none " in *" $skill "*) ;; *) none="$none $skill" ;; esac
+        iconv -f UTF-8 -t UTF-8 < "$installation/skills/$rel" >/dev/null 2>&1 || binary="$binary skills/$rel"
+        size=$((size + $(wc -c < "$installation/skills/$rel")))
+    done <<<"$files"
+    [ -z "$bad" ] || die "a skill's folder is named in small letters, digits and dashes, and its files in letters, digits, dots, dashes and single underscores; the definition has:$bad. Nothing was changed"
+    [ -z "$none" ] || die "a skill is a folder with a SKILL.md in it; these folders of $installation/skills have none:$none. Nothing was changed"
+    [ -z "$binary" ] || die "a skill's files are text (UTF-8): the cluster holds them as text; these are not:$binary. Nothing was changed"
+    [ "$size" -le 900000 ] || die "the definition's skills are $size bytes together, and a config map holds under a megabyte. Nothing was changed"
+    while IFS= read -r skill; do
+        [ -z "$skill" ] || grep -q -- "^$skill/" <<<"$files" || missing="$missing $skill"
+    done <<<"$(sed -n 's/: .*//p' <<<"$skills_for")"
+    [ -z "$missing" ] || die "the values say who these skills are for, and the installation's definition ($installation/skills) has no such skill:$missing. Nothing was changed. Write $installation/skills/NAME/SKILL.md for each, or take it out of skills in the values"
+}
+# Says who has a skill, by the config maps that hold it: "agents have",
+# "agent desk has", "agents assistant and desk have".
+skill_holders() {  # the config maps, a line each
+    local maps="$1" names n=0 out="" name
+    if grep -qxF -- "${pre}skills" <<<"$maps"; then echo "agents have"; return; fi
+    names="$(sed -n "s/^${pre}skills-for-//p" <<<"$maps" | sort)"
+    n="$(grep -c . <<<"$names")"
+    while IFS= read -r name; do
+        if [ -z "$out" ]; then out="$name"; elif [ "$name" = "$(tail -1 <<<"$names")" ]; then out="$out and $name"; else out="$out, $name"; fi
+    done <<<"$names"
+    if [ "$n" = 1 ]; then echo "agent $out has"; else echo "agents $out have"; fi
+}
+# Makes the cluster's skills the definition's: a config map with the
+# skills for every agent (skills), and one for each agent a skill is kept
+# for (skills-for-AGENT), with that agent's; a file of a skill is a key,
+# SKILL__PATH__TO__FILE. An agent's pod mounts the first and its own, so an
+# agent a skill is not for does not have its files. A line for each skill
+# that is new, changed, kept for others than before, or taken away; nothing
+# where nothing was. No pod restarts: a pod that runs has a change within
+# about a minute, and lays it out at its next start of a harness.
+publish_skills() {
+    local stage files rel skill key agents agent map maps all held want name args gone note b a was
+    # Where the installation has no skills directory nothing is published
+    # or taken away, as with routines and commands: a deploy from a checkout
+    # that does not hold the definition must not empty the cluster.
+    if [ ! -d "$installation/skills" ]; then
+        held="$("${kube[@]}" get configmap -o name 2>/dev/null | sed -n 's|^configmap/||p' | grep -E "^${pre}skills(-for-.+)?\$" || true)"
+        [ -z "$held" ] || echo "deploy: the installation at $installation has no skills directory; what the cluster holds of them is left as it is ($(echo $held))" >&2
+        return 0
+    fi
+    stage="$(mktemp -d)"
+    mkdir -p "$stage/want" "$stage/before" "$stage/after" "$stage/touched"
+    files="$(skill_files)"
+    while IFS= read -r rel; do
+        [ -n "$rel" ] || continue
+        skill="${rel%%/*}" key="${rel//\//__}"
+        agents="$(sed -n "s/^$skill: //p" <<<"$skills_for")"
+        maps="${pre}skills"
+        [ -z "$agents" ] || { maps=""; for agent in $agents; do maps="$maps ${pre}skills-for-$agent"; done; }
+        for map in $maps; do
+            mkdir -p "$stage/want/$map"
+            cp "$installation/skills/$rel" "$stage/want/$map/$key"
+            echo "$map" >> "$stage/after/$skill"
+        done
+    done <<<"$files"
+    all="$({ "${kube[@]}" get configmap -o name 2>/dev/null | sed -n 's|^configmap/||p' | grep -E "^${pre}skills(-for-.+)?\$" || true; ls "$stage/want"; } | sort -u)"
+    for map in $all; do
+        held="$(cluster_files "${map#"$pre"}")"
+        want="$(ls "$stage/want/$map" 2>/dev/null || true)"
+        args=() gone=""
+        while IFS= read -r name; do
+            [ -n "$name" ] || continue
+            echo "$map" >> "$stage/before/${name%%__*}"
+            grep -qxF -- "$name" <<<"$want" || { gone="$gone $name"; : > "$stage/touched/${name%%__*}"; }
+        done <<<"$held"
+        while IFS= read -r name; do
+            [ -n "$name" ] || continue
+            if grep -qxF -- "$name" <<<"$held" &&
+                [ "$("${kube[@]}" get configmap "$map" -o "jsonpath={.data.${name//./\\.}}" | shasum -a 256)" = "$(shasum -a 256 < "$stage/want/$map/$name")" ]; then
+                continue
+            fi
+            args+=("--from-file=$name=$stage/want/$map/$name")
+            : > "$stage/touched/${name%%__*}"
+        done <<<"$want"
+        [ ${#args[@]} -gt 0 ] || [ -n "$gone" ] || continue
+        if [ -z "$want" ]; then
+            "${kube[@]}" delete configmap "$map" >/dev/null || die "the skills in $map could not be taken out of the cluster"
+            continue
+        fi
+        "${kube[@]}" get configmap "$map" >/dev/null 2>&1 || "${kube[@]}" create configmap "$map" >/dev/null
+        if [ ${#args[@]} -gt 0 ]; then
+            "${kube[@]}" create configmap "$map" "${args[@]}" --dry-run=client -o 'jsonpath={.data}' | only_data |
+                "${kube[@]}" patch configmap "$map" --type merge --patch-file /dev/stdin >/dev/null ||
+                die "the definition's skills did not reach the cluster ($map)"
+        fi
+        for name in $gone; do
+            "${kube[@]}" patch configmap "$map" --type merge -p "{\"data\":{\"$name\":null}}" >/dev/null || die "a skill's file ($name) could not be taken out of the cluster"
+        done
+    done
+    for skill in $(ls "$stage/before" "$stage/after" | grep -v ':$' | sort -u); do
+        b="$(sort -u "$stage/before/$skill" 2>/dev/null || true)" a="$(sort -u "$stage/after/$skill" 2>/dev/null || true)"
+        note=""
+        [ ! -e "$installation/.git" ] || [ -z "$(git -C "$installation" status --porcelain -- "skills/$skill" 2>/dev/null)" ] || note=", not committed"
+        if [ -z "$a" ]; then
+            echo "agents no longer have the skill $skill: the definition has none"
+        elif [ -z "$b" ]; then
+            echo "$(skill_holders "$a") the skill $skill (new$note)"
+        elif [ "$a" != "$b" ]; then
+            was="$(skill_holders "$b")"; was="${was% have}"; was="${was% has}"
+            [ "$was" != agents ] || was="every agent"
+            echo "$(skill_holders "$a") the skill $skill (it was for $was$note)"
+        elif [ -e "$stage/touched/$skill" ]; then
+            echo "$(skill_holders "$a") the skill $skill (changed$note)"
+        fi
+    done
+    rm -rf "$stage"
 }
 # Makes the cluster's copies the definition's (ADR
 # 0086): each
@@ -341,6 +490,7 @@ publish_definition_files() {
             fi
         done
     done
+    publish_skills
 }
 
 # Applies a change to the definition that an agent proposed in a message

@@ -166,6 +166,14 @@ spec:
                 - name: tools
                   mountPath: /etc/agent/bin
                   readOnly: true
+                # The installation's skills: those for every agent, and
+                # those for the dreamer by name.
+                - name: skills
+                  mountPath: /etc/agent/skills/all
+                  readOnly: true
+                - name: skills-own
+                  mountPath: /etc/agent/skills/own
+                  readOnly: true
                 {{- if .Values.dreamer.definitions }}
                 - name: definitions
                   mountPath: /etc/agent/definitions
@@ -208,6 +216,14 @@ spec:
                 name: tools
                 optional: true
                 defaultMode: 0555
+            - name: skills
+              configMap:
+                name: skills
+                optional: true
+            - name: skills-own
+              configMap:
+                name: skills-for-dreamer
+                optional: true
             {{- if .Values.dreamer.definitions }}
             # One directory: agents.yaml, and each of the installation's
             # routines as NAME.md.

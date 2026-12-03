@@ -1120,6 +1120,58 @@ more in that time.
     scripts/deploy.sh CONTEXT routine .local/routines/NAME.md   # one routine by itself
     scripts/deploy.sh CONTEXT tool .local/tools/NAME            # one command by itself
 
+### Skills
+
+What a session should know at the moment it is about to do something (how
+to use one of your commands, and the rule that goes with it) is a skill
+(ADR new-installation-skills): a folder of `.local/skills/` with a
+`SKILL.md` in the harness's format, a name, a description and the
+instructions, and any files beside it:
+
+    .local/skills/posting-as-the-owner/SKILL.md
+
+    ---
+    name: posting-as-the-owner
+    description: How to post in the owner's name, and when it is allowed. Use before posting anything as the owner.
+    ---
+
+    Draft the text, show it to the owner, and post only after his review ...
+
+Every session of an agent is shown each skill's name and description when
+it starts, which costs some forty tokens a skill in every request, and
+loads the instructions when it uses the skill: write the description for
+a session that is about to do the thing, and keep it short. A deploy
+publishes the skills with the routines and commands, a line for each:
+
+    agents have the skill notifying-the-owner (new)
+    agents assistant and desk have the skill posting-as-the-owner (changed, not committed)
+    agents no longer have the skill old-one: the definition has none
+
+A skill is for every agent unless the values keep it for some, and then
+no other agent's pod has its files:
+
+    skills:
+      posting-as-the-owner:
+        for: [desk, assistant]
+
+A folder's name is small letters, digits and dashes, and its files are
+text; a deploy stops before it changes anything at a folder with no
+`SKILL.md` or at an entry in the values for a skill that is not there.
+Where the installation has no `skills` directory the cluster's are left as
+they are: to take the last skill away, keep the directory.
+
+No pod is restarted. A session opened after the deploy has the change; a
+session that is running sees a skill added or taken away when another
+session is next opened in its pod, and reads a skill's changed
+instructions the next time it loads them after that. The first deploy
+that brings skills to an installation is the exception: a standing agent
+gets them at its next restart (`agent restart NAME`). In a standing
+agent's home, `~/.claude/skills` stays yours: a skill you put there by
+the name of one of the installation's is the one its sessions use, and
+the pod's log says so. A skill instructs and does not guard: what must
+never happen is refused elsewhere (a credential kept for named agents, a
+denied tool), and the skill says why.
+
 ### An interactive agent
 
 An entry with `interactive: true` is not a job but a pod that stays, with a
