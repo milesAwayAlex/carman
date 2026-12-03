@@ -245,6 +245,17 @@ if command -v helm >/dev/null; then
     [ "$("${reach[@]}" --set-json 'egress.closedTo=[]' | grep -c 'upstream_ip:')" = 7 ] ||
         { echo "the chart's egress proxy with nothing closed to it does not refuse its own addresses" >&2; exit 1; }
     if "${reach[@]}" --set-json 'egress.closedTo=["the cluster"]' >/dev/null 2>&1; then echo "the chart takes a closedTo that is no range of addresses" >&2; exit 1; fi
+    # Sessions bound to accounts (ADR new-sessions-bound-to-accounts): off
+    # unless said; shadow tells the meter, with the order the installation
+    # prefers; nothing else is taken, and not with one account.
+    bound=("${reach[@]}" --set agent.modelCredential=proxy --set-json 'agent.sandbox.api.addresses=["10.0.0.1"]' --set egress.model.accounts.enabled=true --set egress.model.accounts.mode=manual)
+    ! "${bound[@]}" | grep -q 'METER_BINDING' || { echo "the chart binds sessions to accounts where nobody said so" >&2; exit 1; }
+    b="$("${bound[@]}" --set egress.model.accounts.binding=shadow --set-json 'egress.model.accounts.bindingOrder=["b","a"]')"
+    grep -A1 'name: METER_BINDING$' <<<"$b" | grep -q 'value: shadow' && grep -A1 'name: METER_BINDING_ORDER$' <<<"$b" | grep -q 'value: "b,a"' ||
+        { echo "the chart does not tell the meter to bind sessions to accounts in shadow, in the order given" >&2; exit 1; }
+    if "${bound[@]}" --set egress.model.accounts.binding=on >/dev/null 2>&1 || "${reach[@]}" --set agent.modelCredential=proxy --set-json 'agent.sandbox.api.addresses=["10.0.0.1"]' --set egress.model.accounts.binding=shadow >/dev/null 2>&1; then
+        echo "the chart takes a binding that decides (not built), or one with a single account" >&2; exit 1
+    fi
     # Effort (ADR 0082): an agent's own
     # before the one for all, in every agent's pod; none said, none set;
     # a level the harness does not take is refused.

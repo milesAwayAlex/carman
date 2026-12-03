@@ -287,3 +287,43 @@ func TestR7PaceReadingsClose(t *testing.T) {
 		t.Errorf("rate %v, want 0.2 over 48 hours", p.Rate)
 	}
 }
+
+// TestR7PaceOfAWindowNoLongerCarried: an account's answers may stop
+// carrying a window (seen: the five-hour one, the week alone from then).
+// Its last reading is not paced on, its reset still to come or not; a
+// model's own window is judged by that model's readings, not by another's;
+// and the plan says the account has no five-hour window.
+func TestR7PaceOfAWindowNoLongerCarried(t *testing.T) {
+	now := time.Date(2026, 12, 3, 1, 37, 0, 0, time.UTC)
+	five, week := now.Add(13*time.Minute), now.Add(88*time.Hour)
+	rs := []dispatch.Record{
+		rec(1, now.Add(-4*time.Hour), "big", map[string]win{"five_hour": {0.9, five}, "seven_day": {0.02, week}, "seven_day_big": {0.05, week}}),
+		rec(2, now.Add(-3*time.Hour), "small", map[string]win{"seven_day": {0.03, week}}),
+		rec(3, now.Add(-2*time.Hour), "big", map[string]win{"seven_day": {0.05, week}, "seven_day_big": {0.1, week}}),
+		rec(4, now.Add(-time.Hour), "small", map[string]win{"seven_day": {0.07, week}}),
+	}
+	ps := paces(rs, now, 0.95)
+	for _, p := range ps {
+		if p.Window == "five_hour" {
+			t.Errorf("a pace for a window the readings no longer carry: %+v", p)
+		}
+	}
+	if find(t, ps, "seven_day", "").Used != 0.07 || find(t, ps, "seven_day_big", "big").Used != 0.1 {
+		t.Errorf("the windows still carried: %+v", ps)
+	}
+	if lines := strings.Join(paceLines(rs, now, 0.95), "\n"); strings.Contains(lines, "five-hour") {
+		t.Errorf("status paces a five-hour window that is gone:\n%s", lines)
+	}
+	// Carried again by the latest reading: paced again.
+	rs = append(rs, rec(5, now.Add(-time.Minute), "small", map[string]win{"five_hour": {0.1, now.Add(4 * time.Hour)}, "seven_day": {0.07, week}}))
+	if find(t, paces(rs, now, 0.95), "five_hour", "").Used != 0.1 {
+		t.Error("a window carried again is not paced")
+	}
+	a := standingOf("b", rs[:4], now, planConfig{})
+	if !a.NoFive || a.Five.Used != 0 || !a.Known {
+		t.Errorf("the plan's account: %+v", a)
+	}
+	if b := standingOf("b", rs, now, planConfig{}); b.NoFive || b.Five.Used != 0.1 {
+		t.Errorf("with the window carried again: %+v", b)
+	}
+}

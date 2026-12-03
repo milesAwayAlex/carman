@@ -115,14 +115,31 @@ func sameReset(a, b time.Time) bool { return a.Sub(b).Abs() < 30*time.Minute }
 
 // paces is every window's pace by the readings, in the log's order and
 // since the account last changed: the shared windows from every model's
-// readings, a model's own from its own.
+// readings, a model's own from its own. A window the latest readings no
+// longer carry has none: an account may stop having a five-hour window
+// (seen 2026-12-02: its answers carried the week alone from then, and the
+// last five-hour reading was paced until its reset).
 func paces(rs []dispatch.Record, now time.Time, target float64) []pace {
 	type key struct{ window, model string }
 	series := map[key][]point{}
+	// When each window was last carried, and when a reading that could
+	// have carried it was last read: any reading for a shared window, the
+	// model's own readings for a model's own.
+	carried, could := map[key]time.Time{}, map[string]time.Time{}
 	for _, r := range rs {
 		var rd reading
 		if json.Unmarshal(r.Data, &rd) != nil {
 			continue
+		}
+		if len(rd.Info.Windows) > 0 {
+			could[""], could[rd.Model] = r.Time, r.Time
+		}
+		for n := range rd.Info.Windows {
+			k := key{window: n}
+			if !sharedWindows[n] {
+				k.model = rd.Model
+			}
+			carried[k] = r.Time
 		}
 		for n, w := range rd.Info.Windows {
 			if windowLength(n) == 0 || w.ResetsAt == 0 {
@@ -137,6 +154,9 @@ func paces(rs []dispatch.Record, now time.Time, target float64) []pace {
 	}
 	var out []pace
 	for k, ps := range series {
+		if carried[k].Before(could[k.model]) {
+			continue
+		}
 		sort.SliceStable(ps, func(i, j int) bool { return ps[i].at.Before(ps[j].at) })
 		out = append(out, paceOf(k.window, k.model, ps, now, target))
 	}

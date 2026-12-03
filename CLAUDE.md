@@ -115,6 +115,14 @@ Built so far:
   `account release --for ...`; ADR 0081,
   proposed): their requests go out on it with no falling back, everybody
   else's on the account held, and readings say which account they are of.
+  Sessions bound to accounts (ADR new-sessions-bound-to-accounts,
+  proposed) is built in shadow only (`egress.model.accounts.binding:
+  shadow`): the meter records where each session would be (one account
+  while its prompt cache lives, placed by readings, moved only by the
+  API's refusal) and what that would have cost, and every request goes
+  out as held; `dispatcher account` shows it, `dispatcher account replay`
+  checks the rule on the log's refusals (`scripts/check-binding.sh
+  CONTEXT`).
   `dispatcher plan` (ADR 0077, proposed)
   says which account the proxy should hold now and over the next seven
   days, by arithmetic on the readings (each account's five-hour, seven-day

@@ -52,7 +52,7 @@ import (
 //	dispatcher stand-in                     the service
 //	dispatcher stand-in compare --api URL --stand-in URL
 //	                                        the stand-in's shapes beside the API's (standin_compare.go)
-//	dispatcher stand-in ask [--model M] [--stream] [--url URL] [--say TEXT]
+//	dispatcher stand-in ask [--model M] [--stream] [--url URL] [--say TEXT] [--session ID] [--hour] [--max-tokens N]
 //	                                        one message, as a harness would send it, through the
 //	                                        proxy the environment names; prints the answer's status,
 //	                                        text and usage
@@ -537,7 +537,14 @@ func standInAsk(ctx context.Context, flags map[string][]string) error {
 	base := one(flags, "url", envOr("ANTHROPIC_BASE_URL", "https://api.anthropic.com"))
 	model := one(flags, "model", "claude-haiku-5-5")
 	_, stream := flags["stream"]
-	body, _ := json.Marshal(map[string]any{"model": model, "max_tokens": 16, "stream": stream,
+	// As a harness's requests differ: the most to answer with (its check
+	// of its quota asks for one token), the session it is of, and whether
+	// it asks for the hour's prompt cache, as a main thread does.
+	most, err := strconv.Atoi(one(flags, "max-tokens", "16"))
+	if err != nil {
+		return errors.New("--max-tokens is a number")
+	}
+	body, _ := json.Marshal(map[string]any{"model": model, "max_tokens": most, "stream": stream,
 		"messages": []map[string]string{{"role": "user", "content": one(flags, "say", "Reply with the single word ok.")}}})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(base, "/")+"/v1/messages", bytes.NewReader(body))
 	if err != nil {
@@ -547,6 +554,12 @@ func standInAsk(ctx context.Context, flags map[string][]string) error {
 	req.Header.Set("anthropic-version", "2023-06-01")
 	req.Header.Set("Authorization", "Bearer "+envOr("CLAUDE_CODE_OAUTH_TOKEN", "a-placeholder"))
 	req.Header.Set("User-Agent", "stand-in-ask")
+	if id := one(flags, "session", ""); id != "" {
+		req.Header.Set("X-Claude-Code-Session-Id", id)
+	}
+	if _, hour := flags["hour"]; hour {
+		req.Header.Set("anthropic-beta", "extended-cache-ttl-2025-04-11")
+	}
 	resp, err := sourceClient().Do(req)
 	if err != nil {
 		return err

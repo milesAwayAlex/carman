@@ -349,6 +349,18 @@ func (a *Accounts) UseForAgent(agent, model string) (string, string, error) {
 	return a.UseFor(model)
 }
 
+// HeldFor is the account held for an agent by name, in the manual mode,
+// if one is.
+func (a *Accounts) HeldFor(agent string) (string, bool) {
+	if a == nil || !a.Manual {
+		return "", false
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	account, ok := AgentFor(a.forAgents, agent)
+	return account, ok && a.creds[account] != ""
+}
+
 // Names are the accounts the meter has a credential for.
 func (a *Accounts) Names() []string {
 	a.mu.Lock()
@@ -526,6 +538,9 @@ type LoggedAccount struct {
 	Stood
 	// Own is each model's own weekly limit on the account, by model.
 	Own map[string]Window `json:"own,omitempty"`
+	// NoFiveHour says the account's latest readings carry no five-hour
+	// window: it is bound by its week alone.
+	NoFiveHour bool `json:"no_five_hour,omitempty"`
 }
 
 // Seed takes the standings the log holds, where they are newer than what

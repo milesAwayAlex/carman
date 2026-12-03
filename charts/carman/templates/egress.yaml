@@ -312,6 +312,27 @@ spec:
             - name: METER_ACCOUNT_READ
               value: {{ .readEvery | quote }}
             {{- end }}
+            {{- $binding := .binding | default "off" | toString }}
+            {{- if not (has $binding (list "off" "shadow")) }}{{ fail (printf "egress.model.accounts.binding is off or shadow (sessions bound to accounts are worked out and recorded, and decide nothing yet); got %q" $binding) }}{{ end }}
+            {{- if eq $binding "shadow" }}
+            {{- if not .enabled }}{{ fail "egress.model.accounts.binding: shadow needs egress.model.accounts.enabled: there is nothing to bind a session to with one account" }}{{ end }}
+            # Sessions bound to accounts, in shadow: worked out and recorded,
+            # nothing changed about which account a request goes out on.
+            - name: METER_BINDING
+              value: shadow
+            {{- with .bindingOrder }}
+            - name: METER_BINDING_ORDER
+              value: {{ join "," . | quote }}
+            {{- end }}
+            {{- with .bindingLapse }}
+            - name: METER_BINDING_LAPSE
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .bindingEvery }}
+            - name: METER_BINDING_EVERY
+              value: {{ . | quote }}
+            {{- end }}
+            {{- end }}
             {{- end }}
             {{- if $kept }}
             # Credentials kept for named agents: which, for whom, and where

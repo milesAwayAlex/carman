@@ -172,6 +172,7 @@ func (s *Server) routes() []route {
 		{http.MethodGet, "/v1/meter/standing", []Role{RoleOwner, RoleMeter}, s.standing},
 		{http.MethodGet, "/v1/meter/trials", []Role{RoleOwner, RoleMeter}, s.trialsUsed},
 		{http.MethodGet, "/v1/meter/accounts", []Role{RoleOwner, RoleMeter}, s.modelAccounts},
+		{http.MethodGet, "/v1/meter/bindings", []Role{RoleOwner, RoleMeter}, s.modelBindings},
 		{http.MethodGet, "/v1/model/account", messengers, s.accountHeld},
 		{http.MethodPost, "/v1/model/account", messengers, s.accountHold},
 		{http.MethodGet, "/v1/usage/latest", []Role{RoleOwner, RoleAgent}, s.usageLatest},
@@ -415,6 +416,46 @@ func (s *Server) emit(_ http.ResponseWriter, r *http.Request, role Role) (any, e
 		}
 	}
 	return map[string]string{"id": e.ID}, nil
+}
+
+// KeptBindings is what the log holds of sessions bound to accounts (ADR
+// new-sessions-bound-to-accounts): the table as a meter last kept it, and
+// what was told since. A meter that starts takes up from it.
+type KeptBindings struct {
+	Table *meter.BindingTable `json:"table,omitempty"`
+	Since []meter.Would       `json:"since,omitempty"`
+}
+
+func (s *Server) modelBindings(_ http.ResponseWriter, r *http.Request, _ Role) (any, error) {
+	var out KeptBindings
+	after := int64(0)
+	last, err := s.Store.Last(r.Context(), meter.TypeBindingTable, 1)
+	if err != nil {
+		return nil, err
+	}
+	if len(last) == 1 {
+		var t meter.BindingTable
+		if json.Unmarshal(last[0].Data, &t) == nil {
+			out.Table, after = &t, last[0].Seq
+		}
+	}
+	var told []dispatch.Record
+	if out.Table != nil {
+		told, err = s.Store.EventsOf(r.Context(), after, meter.TypeBindingWould, 1000)
+	} else {
+		// No table kept yet: what was told lately says the same, less well.
+		told, err = s.Store.Last(r.Context(), meter.TypeBindingWould, 1000)
+	}
+	if err != nil {
+		return nil, err
+	}
+	for _, rec := range told {
+		var w meter.Would
+		if json.Unmarshal(rec.Data, &w) == nil && w.Session != "" {
+			out.Since = append(out.Since, w)
+		}
+	}
+	return out, nil
 }
 
 func (s *Server) modelAccounts(_ http.ResponseWriter, r *http.Request, role Role) (any, error) {

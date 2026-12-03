@@ -24,7 +24,9 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -73,6 +75,10 @@ type Proxy struct {
 	Observer *Observer
 	// Budget holds agents to their limits at the proxy; nil holds none.
 	Budget *Budget
+	// Bindings, when set, works out which account each session would be
+	// on were sessions bound to accounts, and records it (shadow). It
+	// changes nothing about which account a request goes out on.
+	Bindings *Bindings
 
 	once sync.Once
 	like atomic.Pointer[http.Header]
@@ -88,6 +94,9 @@ type request struct {
 	metered    bool
 	session    string
 	sniff      *sniffer
+	// would is the account the request would have gone out on by its
+	// session's binding (shadow), and model the one it named at first.
+	would, model string
 }
 
 func (p *Proxy) log() *slog.Logger {
@@ -140,10 +149,12 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	account, cred, err := "", "", error(nil)
+	model, small := "", false
 	if p.Accounts != nil {
 		// By the request's model: one whose own limit is spent on the
 		// account held goes out on another.
-		account, cred, err = p.Accounts.UseForAgent(who.Agent, peekModel(r))
+		model, small = peekMessage(r)
+		account, cred, err = p.Accounts.UseForAgent(who.Agent, model)
 	} else {
 		cred, err = p.Credential()
 	}
@@ -158,7 +169,12 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	// The harness names its session on each request: the agent's own word,
 	// kept beside the proxy's, to find a conversation by.
-	rq := &request{who: who, credential: cred, account: account, metered: metered(r), session: r.Header.Get("X-Claude-Code-Session-Id")}
+	rq := &request{who: who, credential: cred, account: account, metered: metered(r), session: r.Header.Get("X-Claude-Code-Session-Id"), model: model}
+	if p.Bindings != nil && p.Accounts != nil {
+		_, held := p.Accounts.HeldFor(who.Agent)
+		rq.would = p.Bindings.Ask(Asked{Session: rq.session, Agent: who.Agent, Model: model, Message: rq.metered && model != "" && !small,
+			Hour: strings.Contains(strings.Join(r.Header.Values("Anthropic-Beta"), ","), "extended-cache-ttl"), Actual: account, Held: held})
+	}
 	if rq.metered && r.Body != nil && r.Body != http.NoBody {
 		rq.sniff = &sniffer{body: r.Body}
 		r.Body = rq.sniff
@@ -252,9 +268,12 @@ func (p *Proxy) build() {
 				p.Observer.ObserveOn(rq.account, asked, rq.who.Agent, resp.StatusCode, resp.Header)
 			}
 			if rq.metered && p.Accounts != nil {
-				if li, ok := ReadHeaders(resp.Header); ok {
+				li, ok := ReadHeaders(resp.Header)
+				if ok {
 					p.Accounts.SawFor(rq.account, asked, li)
 				}
+				p.Bindings.Answered(Answered{Session: rq.session, Agent: rq.who.Agent, Model: or(asked, rq.model), Would: rq.would,
+					Actual: rq.account, Status: resp.StatusCode, Info: li, Said: ok})
 			}
 			if !rq.metered || resp.StatusCode/100 != 2 {
 				p.Ledger.add(rq.who, "", func(t *Record) {
@@ -274,6 +293,7 @@ func (p *Proxy) build() {
 					p.Observer.ObserveOn(rq.account, u.model, rq.who.Agent, resp.StatusCode, header)
 				}
 				p.Budget.Count(rq.who, u.tokens)
+				p.Bindings.Counted(rq.session, or(asked, rq.model, u.model), rq.would, rq.account, u.tokens)
 				p.Ledger.add(rq.who, u.model, func(t *Record) {
 					t.Requests++
 					if u.failed {
@@ -521,13 +541,23 @@ func keys(m map[string]bool) string {
 	return strings.Join(out, ",")
 }
 
-// askedModel reads which model a message asks for, and puts the body back.
-// Other requests name none.
 // peekModel is the model a request names in its first bytes, with the
 // body left whole for what reads it next; nothing when it is not there.
 func peekModel(r *http.Request) string {
+	model, _ := peekMessage(r)
+	return model
+}
+
+// smallAnswer finds the most tokens a message asks to be answered with,
+// where its first bytes say.
+var smallAnswer = regexp.MustCompile(`"max_tokens"\s*:\s*([0-9]+)`)
+
+// peekMessage is peekModel, and whether the message asks for an answer of
+// one token at most: the harness's check of its quota, which is no
+// message of a conversation.
+func peekMessage(r *http.Request) (model string, small bool) {
 	if !metered(r) || r.Body == nil || r.Body == http.NoBody {
-		return ""
+		return "", false
 	}
 	buf := make([]byte, mostSniffed)
 	n, _ := io.ReadFull(r.Body, buf)
@@ -537,8 +567,24 @@ func peekModel(r *http.Request) string {
 		io.Reader
 		io.Closer
 	}{io.MultiReader(bytes.NewReader(buf), body), body}
-	return modelIn(buf)
+	if m := smallAnswer.FindSubmatch(buf); m != nil {
+		most, err := strconv.Atoi(string(m[1]))
+		small = err == nil && most <= 1
+	}
+	return modelIn(buf), small
 }
+
+func or(vs ...string) string {
+	for _, v := range vs {
+		if v != "" && v != "unknown" {
+			return v
+		}
+	}
+	return ""
+}
+
+// askedModel reads which model a message asks for, and puts the body back.
+// Other requests name none.
 
 func askedModel(r *http.Request) (string, error) {
 	if !metered(r) || r.Body == nil {

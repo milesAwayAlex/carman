@@ -535,6 +535,19 @@ account hold NAME --for AGENT,AGENT 'WHY'` holds it for those agents only
 AGENT,AGENT` ends it. A request that account refuses is refused; none goes
 to the other. `dispatch status` shows that account's standing apart.
 
+Sessions bound to accounts (ADR new-sessions-bound-to-accounts) is built in
+shadow only. With `egress.model.accounts.binding: shadow` the meter works
+out, for each session of a harness, which account it would be on (one
+account for as long as its prompt cache lives; placed by the accounts' last
+readings, accounts with a five-hour window first; moved only when the API
+refuses its account) and records it, and every request still goes out on
+the account held. `dispatcher account` then says the last day of it: where
+sessions would have been placed, what would have gone out on each account
+against what did, and the moves with the prompt cache each would have cost.
+`dispatcher account replay` puts the refusals the log holds through the
+rule that tells a refusal. `scripts/check-binding.sh CONTEXT` tries it in a
+trial.
+
 The model's credential can be held at the proxy too (ADR 0050), by one
 switch in the values:
 

@@ -121,7 +121,7 @@ dispatcher priority again ID                  the owner's: an item that failed w
 
 dispatcher meter                          the egress proxy's meter of model use (ADR 0050)
 dispatcher stand-in                       a stand-in for the model's API, for a trial's proxy and meter: the API's shapes,
-                                          no model; "stand-in ask [--model M] [--stream]" sends it one message through the proxy
+                                          no model; "stand-in ask [--model M] [--stream] [--session ID] [--hour] [--max-tokens N]" sends it one message through the proxy
 dispatcher ready [--for 20s] [-- COMMAND ARG...]   first in a pod: wait until the dispatcher, the memory and the proxy
                                           answer (a pod just made is not known to the network at once), then run COMMAND
 dispatcher source [--print]               a watch's job (ADR 0063): ask the source WATCH describes and tell the dispatcher
@@ -326,7 +326,7 @@ func parse(args []string) ([]string, map[string][]string, error) {
 			flags[n] = append(flags[n], v)
 			continue
 		}
-		if name == "read" || name == "all" || name == "once" || name == "body" || name == "from" || name == "print" || name == "stream" || name == "again-after-limit" || name == "failed" || name == "json" || name == "default" || name == "hard" || name == "first" || name == "now" { // a switch, not a flag with a value
+		if name == "read" || name == "all" || name == "once" || name == "body" || name == "from" || name == "print" || name == "stream" || name == "hour" || name == "again-after-limit" || name == "failed" || name == "json" || name == "default" || name == "hard" || name == "first" || name == "now" { // a switch, not a flag with a value
 			flags[name] = append(flags[name], "yes")
 			continue
 		}

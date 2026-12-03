@@ -7,10 +7,12 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
 	"carman/internal/dispatch/api"
+	"carman/internal/dispatch/meter"
 )
 
 // accountCmd is `dispatcher account [hold NAME 'WHY' [--now]]`: which of
@@ -24,6 +26,28 @@ func accountCmd(ctx context.Context, c *api.Client, pos []string, flags map[stri
 			return err
 		}
 		for _, l := range accountLines(a) {
+			fmt.Println(l)
+		}
+		for _, l := range shadowLines(ctx, c, time.Now()) {
+			fmt.Println(l)
+		}
+		return nil
+	}
+	if pos[0] == "replay" {
+		// The log's refusals through the rule that would move a binding.
+		last := 3000
+		if v := one(flags, "last", ""); v != "" {
+			n, err := strconv.Atoi(v)
+			if err != nil || n <= 0 {
+				return errors.New("--last is how many readings to read, a number")
+			}
+			last = n
+		}
+		readings, err := eventsOf(ctx, c, meter.TypeUsageObserved, last)
+		if err != nil {
+			return err
+		}
+		for _, l := range replayLines(readings) {
 			fmt.Println(l)
 		}
 		return nil
@@ -56,7 +80,7 @@ func accountCmd(ctx context.Context, c *api.Client, pos []string, flags map[stri
 		return nil
 	}
 	if pos[0] != "hold" || len(pos) < 3 {
-		return errors.New("say: dispatcher account, dispatcher account hold NAME [--for AGENT,AGENT] 'WHY' [--now], or dispatcher account release --for AGENT,AGENT")
+		return errors.New("say: dispatcher account, dispatcher account hold NAME [--for AGENT,AGENT] 'WHY' [--now], dispatcher account release --for AGENT,AGENT, or dispatcher account replay [--last N]")
 	}
 	var a api.AccountHeld
 	if err := c.Do(ctx, http.MethodPost, "/v1/model/account", nil,

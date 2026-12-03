@@ -85,10 +85,13 @@ type winAt struct {
 
 // accountPlan is one account's standing and what the rules make of it.
 type accountPlan struct {
-	Name     string           `json:"account"`
-	Held     bool             `json:"held"`
-	Known    bool             `json:"known"` // its weekly window was read
-	Five     winAt            `json:"five_hour"`
+	Name  string `json:"account"`
+	Held  bool   `json:"held"`
+	Known bool   `json:"known"` // its weekly window was read
+	Five  winAt  `json:"five_hour"`
+	// NoFive: its latest readings carry no five-hour window; it is bound
+	// by its week alone.
+	NoFive   bool             `json:"no_five_hour,omitempty"`
 	Week     winAt            `json:"seven_day"`
 	Own      map[string]winAt `json:"own,omitempty"` // a model's own weekly window, by model
 	Cost     float64          `json:"cost"`          // of the week, for one full five-hour window
@@ -206,6 +209,12 @@ func standingOf(name string, rs []dispatch.Record, now time.Time, c planConfig) 
 		if okW && w.ResetsAt != 0 {
 			a.Week = winAt{Used: w.Utilization, Reset: w.resets(), ReadAt: r.Time}
 			a.Known = true
+		}
+		if okF || okW {
+			// An account's answers may stop carrying a five-hour window.
+			if a.NoFive = !okF; a.NoFive {
+				a.Five = winAt{}
+			}
 		}
 		if !(okF && okW && f.ResetsAt != 0 && w.ResetsAt != 0) {
 			continue
@@ -608,6 +617,8 @@ func planLines(p budgetPlan) []string {
 		}
 		five := "five-hour " + pct(a.Five.Used)
 		switch {
+		case a.NoFive:
+			five = "no five-hour window (its answers carry none)"
 		case a.Five.Rolled:
 			five = "five-hour empty (it has reset since it was read)"
 		case !a.Five.Reset.IsZero():
@@ -765,7 +776,7 @@ func loggedAccounts(p budgetPlan) meter.Logged {
 		if !a.Known || a.Name == "" {
 			continue
 		}
-		la := meter.LoggedAccount{Stood: meter.Stood{FiveHour: win(a.Five), SevenDay: win(a.Week), At: a.Week.ReadAt}, Own: map[string]meter.Window{}}
+		la := meter.LoggedAccount{Stood: meter.Stood{FiveHour: win(a.Five), SevenDay: win(a.Week), At: a.Week.ReadAt}, NoFiveHour: a.NoFive, Own: map[string]meter.Window{}}
 		for m, o := range a.Own {
 			la.Own[m] = win(o)
 		}

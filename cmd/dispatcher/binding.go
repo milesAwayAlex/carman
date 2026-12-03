@@ -1,0 +1,245 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/url"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"carman/internal/dispatch/api"
+	"carman/internal/dispatch/meter"
+)
+
+// Sessions bound to accounts, in shadow (ADR new-sessions-bound-to-accounts):
+// what `dispatcher account` says of it, from the log, and the replay of
+// the log's refusals through the rule that tells a refusal.
+
+func eventsOf(ctx context.Context, c *api.Client, typ string, last int) ([]api.Record, error) {
+	var out []api.Record
+	err := c.Do(ctx, http.MethodGet, "/v1/events", url.Values{"type": {typ}, "last": {strconv.Itoa(last)}}, nil, &out)
+	return out, err
+}
+
+// shadowLines reads the shadow's records of the last day and says them.
+// Nothing when there are none, or when the caller may not read the log.
+func shadowLines(ctx context.Context, c *api.Client, now time.Time) []string {
+	told, err := eventsOf(ctx, c, meter.TypeBindingWould, 1000)
+	if err != nil {
+		return nil
+	}
+	tallies, _ := eventsOf(ctx, c, meter.TypeBindingTally, 1000)
+	tables, _ := eventsOf(ctx, c, meter.TypeBindingTable, 1)
+	return bindingLines(told, tallies, tables, now)
+}
+
+func tokensOf(t map[string]int64) int64 {
+	return t["input_tokens"] + t["cache_read_input_tokens"] + t["cache_creation_input_tokens"] + t["output_tokens"]
+}
+
+func tokenCount(n int64) string {
+	switch {
+	case n >= 10_000_000:
+		return fmt.Sprintf("%.0fM", float64(n)/1e6)
+	case n >= 1_000_000:
+		return fmt.Sprintf("%.1fM", float64(n)/1e6)
+	case n >= 10_000:
+		return fmt.Sprintf("%.0fk", float64(n)/1e3)
+	}
+	return strconv.FormatInt(n, 10)
+}
+
+// byAccount says a count for each account, in the accounts' order.
+func byAccount[T any](m map[string]T, say func(T) string) string {
+	var out []string
+	for _, n := range sortedKeys(m) {
+		out = append(out, n+" "+say(m[n]))
+	}
+	if len(out) == 0 {
+		return "none"
+	}
+	return strings.Join(out, ", ")
+}
+
+func bindingLines(told, tallies, tables []api.Record, now time.Time) []string {
+	since := now.Add(-24 * time.Hour)
+	placed, turns, lapsed, diverted := map[string]int{}, map[string]int{}, 0, 0
+	var moves []meter.Would
+	cache := int64(0)
+	for _, r := range told {
+		var w meter.Would
+		if r.Time.Before(since) || json.Unmarshal(r.Data, &w) != nil {
+			continue
+		}
+		switch w.Kind {
+		case "placed":
+			placed[w.To]++
+			if w.Turns != "" {
+				turns[w.Turns]++
+			}
+		case "moved":
+			moves = append(moves, w)
+			cache += w.CacheTokens
+		case "lapsed":
+			lapsed++
+		case "diverted":
+			if w.From != "" && w.To != "" {
+				diverted++
+			}
+		}
+	}
+	type sum struct{ requests, tokens int64 }
+	would, went, byTurns := map[string]sum{}, map[string]sum{}, map[string]sum{}
+	add := func(m map[string]sum, k string, row meter.BoundTally) {
+		if k == "" {
+			k = meter.Unbound
+		}
+		s := m[k]
+		s.requests, s.tokens = s.requests+row.Requests, s.tokens+tokensOf(row.Tokens)
+		m[k] = s
+	}
+	for _, r := range tallies {
+		var t struct {
+			Rows []meter.BoundTally `json:"rows"`
+		}
+		if r.Time.Before(since) || json.Unmarshal(r.Data, &t) != nil {
+			continue
+		}
+		for _, row := range t.Rows {
+			add(would, row.Would, row)
+			add(went, row.Actual, row)
+			add(byTurns, row.Turns, row)
+		}
+	}
+	if len(placed) == 0 && len(moves) == 0 && len(would) == 0 {
+		return nil
+	}
+	out := []string{"sessions bound to accounts, in shadow (what would have been done; every request went out as held), the last 24 hours:"}
+	if len(tables) == 1 {
+		var t meter.BindingTable
+		if json.Unmarshal(tables[0].Data, &t) == nil {
+			live := map[string]int{}
+			for _, b := range t.Bindings {
+				if now.Sub(b.Last) <= 65*time.Minute {
+					live[b.Account]++
+				}
+			}
+			l := fmt.Sprintf("  bound now (as kept %s): %s", t.At.UTC().Format("15:04 UTC"), byAccount(live, strconv.Itoa))
+			var rests []string
+			for _, n := range sortedKeys(t.Rests) {
+				for _, k := range sortedKeys(t.Rests[n]) {
+					if u := t.Rests[n][k]; u > now.Unix() {
+						rests = append(rests, fmt.Sprintf("%s for %s until %s", n, strings.TrimPrefix(k, "own/"), time.Unix(u, 0).UTC().Format("01-02 15:04 UTC")))
+					}
+				}
+			}
+			if len(rests) > 0 {
+				l += "; resting: " + strings.Join(rests, ", ")
+			}
+			out = append(out, l)
+		}
+	}
+	out = append(out, fmt.Sprintf("  sessions placed: %s; plain taking turns would have placed: %s", byAccount(placed, strconv.Itoa), byAccount(turns, strconv.Itoa)))
+	say := func(s sum) string { return fmt.Sprintf("%s tokens in %d requests", tokenCount(s.tokens), s.requests) }
+	if len(would) > 0 {
+		out = append(out, "  would have gone out on: "+byAccount(would, say))
+		out = append(out, "  by taking turns:        "+byAccount(byTurns, say))
+		out = append(out, "  went out on:            "+byAccount(went, say))
+	}
+	out = append(out, fmt.Sprintf("  moves on the API's refusal: %d, which would have had %s tokens of prompt cache written again; side requests sent elsewhere: %d; bindings lapsed: %d",
+		len(moves), tokenCount(cache), diverted, lapsed))
+	sort.Slice(moves, func(i, j int) bool { return moves[i].At.Before(moves[j].At) })
+	if len(moves) > 8 {
+		out = append(out, fmt.Sprintf("    (the latest 8 of %d)", len(moves)))
+		moves = moves[len(moves)-8:]
+	}
+	for _, w := range moves {
+		out = append(out, fmt.Sprintf("    %s session %s (%s, %s) from %s to %s: %s refused, resting until %s", w.At.UTC().Format("01-02 15:04"), shortID(w.Session), w.Agent, w.Model,
+			w.From, w.To, strings.TrimPrefix(w.Limit, "own/"), time.Unix(w.Until, 0).UTC().Format("01-02 15:04 UTC")))
+	}
+	return out
+}
+
+func shortID(id string) string {
+	if len(id) > 8 {
+		return id[:8]
+	}
+	return id
+}
+
+// replayLines puts the log's readings of refused calls through the rule
+// that tells the API's refusal of an account (meter.Classify), and says
+// what each would have done to sessions bound there: the check of that
+// rule against what the real API has answered.
+func replayLines(readings []api.Record) []string {
+	type key struct {
+		account, limit, model string
+		until                 int64
+	}
+	type hit struct {
+		key
+		first, last time.Time
+		n           int
+		models      map[string]bool
+	}
+	var hits []*hit
+	seen := map[key]*hit{}
+	nothing := map[string]int{}
+	refusals := 0
+	for _, r := range readings {
+		var rd meter.Reading
+		if json.Unmarshal(r.Data, &rd) != nil || (rd.Refused == nil && rd.Info.Status != "rejected") {
+			continue
+		}
+		refusals++
+		got, why := meter.Classify(http.StatusTooManyRequests, rd.Info, true, r.Time)
+		if len(got) == 0 {
+			nothing[why]++
+			continue
+		}
+		for _, g := range got {
+			k := key{account: rd.Account, limit: g.Limit, until: g.Until}
+			if g.Own {
+				k.model = rd.Model
+			}
+			h := seen[k]
+			if h == nil {
+				h = &hit{key: k, first: r.Time, models: map[string]bool{}}
+				seen[k] = h
+				hits = append(hits, h)
+			}
+			h.last, h.n = r.Time, h.n+1
+			h.models[rd.Model] = true
+		}
+	}
+	out := []string{fmt.Sprintf("the log's refused calls (%d readings) through the rule that tells a refusal:", refusals)}
+	for _, h := range hits {
+		account := h.account
+		if account == "" {
+			account = "(the one account of then)"
+		}
+		when := h.first.UTC().Format("2006-01-02 15:04:05")
+		if h.n > 1 {
+			when += fmt.Sprintf(" to %s, %d refusals", h.last.UTC().Format("15:04:05"), h.n)
+		}
+		until := time.Unix(h.until, 0).UTC().Format("01-02 15:04 UTC")
+		if h.model != "" {
+			out = append(out, fmt.Sprintf("  %s: account %s refused %s for its own limit (%s): it rests for that model until %s. Sessions whose own model that is move, once each; the others stay, and their side requests on it go elsewhere",
+				when, account, h.model, h.limit, until))
+			continue
+		}
+		out = append(out, fmt.Sprintf("  %s: account %s refused for %s (asked on %s): it rests until %s. Every session bound there moves, once each; none comes back at the reset",
+			when, account, h.limit, strings.Join(sortedKeys(h.models), ", "), until))
+	}
+	for _, why := range sortedKeys(nothing) {
+		out = append(out, fmt.Sprintf("  %d refused calls move nothing: %s", nothing[why], why))
+	}
+	if len(hits) == 0 && len(nothing) == 0 {
+		out = append(out, "  none in the readings read")
+	}
+	return out
+}

@@ -203,6 +203,11 @@ func meterCmd(ctx context.Context) error {
 		Accounts:     accounts,
 	}
 	credential := cred.Get
+	// seedBindings, when the bindings' shadow is on, is given what the log
+	// holds of the accounts each time the meter asks for it.
+	var seedBindings func(meter.Logged)
+	bindingsDone := make(chan struct{})
+	shadowed := false
 	if accounts != nil {
 		credential = func() (string, error) { _, v, err := accounts.Use(); return v, err }
 		if model := os.Getenv("METER_ACCOUNT_READ_MODEL"); model != "" {
@@ -214,6 +219,46 @@ func meterCmd(ctx context.Context) error {
 			}
 		} else if !accounts.Manual {
 			log.Warn("METER_ACCOUNT_READ_MODEL is not set: an account not held is not read, and is known only as it was when last held")
+		}
+		// Sessions bound to accounts, in shadow (ADR
+		// new-sessions-bound-to-accounts): worked out and recorded, and
+		// nothing changed about where a request goes.
+		switch mode := os.Getenv("METER_BINDING"); {
+		case mode == "" || mode == "off":
+		case mode != "shadow":
+			return fmt.Errorf("METER_BINDING is off or shadow: bindings that decide where a request goes are not built; got %q", mode)
+		case du == "" || tf == "":
+			log.Warn("no dispatcher: sessions are not bound to accounts in shadow, there being nowhere to record it")
+		default:
+			told := make(chan meter.Would, 256)
+			bindings := &meter.Bindings{Names: accounts.Names, Log: log, Ceiling: accounts.Ceiling,
+				Told: func(w meter.Would) {
+					select {
+					case told <- w:
+					default: // never in a request's way
+					}
+				}}
+			for _, n := range strings.Split(os.Getenv("METER_BINDING_ORDER"), ",") {
+				if n = strings.TrimSpace(n); n != "" {
+					bindings.Order = append(bindings.Order, n)
+				}
+			}
+			every := 5 * time.Minute
+			if s := os.Getenv("METER_BINDING_LAPSE"); s != "" {
+				if bindings.Lapse, err = time.ParseDuration(s); err != nil || bindings.Lapse <= 0 {
+					return fmt.Errorf("METER_BINDING_LAPSE is a duration above nothing: %q", s)
+				}
+			}
+			if s := os.Getenv("METER_BINDING_EVERY"); s != "" {
+				if every, err = time.ParseDuration(s); err != nil || every <= 0 {
+					return fmt.Errorf("METER_BINDING_EVERY is a duration above nothing: %q", s)
+				}
+			}
+			proxy.Bindings, shadowed = bindings, true
+			seedBindings = bindings.Seed
+			_ = seedAccounts(ctx, accounts, dispatcher, seedBindings)
+			go func() { defer close(bindingsDone); bindingsLoop(ctx, bindings, told, dispatcher, host, every, log) }()
+			log.Info("sessions are bound to accounts in shadow: what would be done is recorded, and every request goes out as before", "order", strings.Join(bindings.Order, ","))
 		}
 		if du != "" && tf != "" {
 			go func() {
@@ -230,7 +275,11 @@ func meterCmd(ctx context.Context) error {
 						return
 					case <-time.After(every):
 					}
-					_ = seedAccounts(ctx, accounts, dispatcher)
+					if seedBindings != nil {
+						_ = seedAccounts(ctx, accounts, dispatcher, seedBindings)
+					} else {
+						_ = seedAccounts(ctx, accounts, dispatcher)
+					}
 				}
 			}()
 		}
@@ -294,13 +343,20 @@ func meterCmd(ctx context.Context) error {
 	// Told to end, it lets the answers under way finish and sends all it
 	// holds before it goes.
 	err = meter.Serve(ctx, sender, drain, final, servers...)
+	if shadowed {
+		// The bindings' table, kept for the meter that follows.
+		select {
+		case <-bindingsDone:
+		case <-time.After(10 * time.Second):
+		}
+	}
 	log.Info("meter ended")
 	return err
 }
 
 // seedAccounts gives the meter what the dispatcher's log holds of the
 // accounts.
-func seedAccounts(ctx context.Context, a *meter.Accounts, dispatcher func() (*api.Client, error)) error {
+func seedAccounts(ctx context.Context, a *meter.Accounts, dispatcher func() (*api.Client, error), also ...func(meter.Logged)) error {
 	c, err := dispatcher()
 	if err != nil {
 		return err
@@ -315,7 +371,88 @@ func seedAccounts(ctx context.Context, a *meter.Accounts, dispatcher func() (*ap
 		return err
 	}
 	a.Seed(l)
+	for _, f := range also {
+		f(l)
+	}
 	return nil
+}
+
+// bindingsLoop is the shadow of sessions bound to accounts (ADR
+// new-sessions-bound-to-accounts) beside the meter: it takes up the table
+// a meter before this kept, records what would have been done as it is
+// told, lets bindings lapse, and every few minutes records what went where
+// and, when it changed, the table. Nothing here touches a request.
+func bindingsLoop(ctx context.Context, b *meter.Bindings, told <-chan meter.Would, dispatcher func() (*api.Client, error), host string, every time.Duration, log *slog.Logger) {
+	emit := func(typ, subject string, at time.Time, v any) error {
+		c, err := dispatcher()
+		if err != nil {
+			return err
+		}
+		data, _ := json.Marshal(v)
+		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		return c.Do(cctx, http.MethodPost, "/v1/events", nil, api.EmitRequest{
+			ID: typ + "/" + subject + "/" + at.UTC().Format(time.RFC3339Nano), Type: typ, Subject: subject, Source: "proxy", Time: at, Data: data}, nil)
+	}
+	// What a meter before this kept. The network knows a new pod a moment
+	// after it starts: asked a few times.
+	for try := 0; try < 10 && ctx.Err() == nil; try++ {
+		var kept api.KeptBindings
+		c, err := dispatcher()
+		if err == nil {
+			cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			err = c.Do(cctx, http.MethodGet, "/v1/meter/bindings", nil, nil, &kept)
+			cancel()
+		}
+		if err == nil {
+			b.Restore(kept.Table, kept.Since)
+			break
+		}
+		log.Warn("the bindings a meter before this kept could not be read yet", "error", err)
+		time.Sleep(2 * time.Second)
+	}
+	keep := func(final bool) {
+		now := time.Now()
+		if rows := b.TakeTally(); len(rows) > 0 {
+			if err := emit(meter.TypeBindingTally, host, now, map[string]any{"meter": host, "to": now, "rows": rows}); err != nil {
+				log.Warn("what went where, by the bindings in shadow, was not recorded", "error", err)
+			}
+		}
+		if t, changed := b.Table(); changed || final {
+			if err := emit(meter.TypeBindingTable, host, now, t); err != nil {
+				log.Warn("the bindings in shadow were not kept", "error", err)
+			}
+		}
+	}
+	sweep, tick := time.NewTicker(time.Minute), time.NewTicker(every)
+	defer sweep.Stop()
+	defer tick.Stop()
+	var pending []meter.Would
+	for {
+		select {
+		case <-ctx.Done():
+			// Told to end: the table as it is, for the meter that follows.
+			keep(true)
+			return
+		case w := <-told:
+			pending = append(pending, w)
+		case <-sweep.C:
+			b.Sweep()
+		case <-tick.C:
+			keep(false)
+		}
+		if len(pending) > 500 {
+			pending = pending[len(pending)-500:]
+		}
+		for len(pending) > 0 {
+			w := pending[0]
+			if err := emit(meter.TypeBindingWould, w.Session, w.At, w); err != nil {
+				log.Warn("what a binding in shadow would have done is not recorded yet", "kind", w.Kind, "error", err)
+				break
+			}
+			pending = pending[1:]
+		}
+	}
 }
 
 // probeAccount asks the model one small thing with one account's
