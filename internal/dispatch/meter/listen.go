@@ -46,10 +46,17 @@ func ListenAt(where string) (ln net.Listener, loopback bool, err error) {
 // replaced; only the user the meter and the proxy both run as may connect;
 // and it is made again if its file is taken away while it listens.
 func ListenSocket(path string) (net.Listener, error) {
+	return listenSocket(path, socketLook)
+}
+
+// listenSocket is ListenSocket with how often the socket's file is looked
+// at. Each listener is given it when it is made: its watcher reads it in
+// a goroutine of its own, so it is no value that anything else may change.
+func listenSocket(path string, look time.Duration) (net.Listener, error) {
 	if !filepath.IsAbs(path) {
 		return nil, fmt.Errorf("the meter is asked at a socket, which is a path, not an address: %q", path)
 	}
-	l := &socketListener{path: path, done: make(chan struct{})}
+	l := &socketListener{path: path, look: look, done: make(chan struct{})}
 	if err := l.bind(); err != nil {
 		return nil, err
 	}
@@ -57,11 +64,12 @@ func ListenSocket(path string) (net.Listener, error) {
 	return l, nil
 }
 
-// socketLook is how often the socket's file is looked at.
-var socketLook = 2 * time.Second
+// socketLook is how often a socket's file is looked at.
+const socketLook = 2 * time.Second
 
 type socketListener struct {
 	path string
+	look time.Duration // how often its file is looked at; set once, when it is made
 	done chan struct{}
 
 	mu     sync.Mutex
@@ -97,7 +105,7 @@ func (l *socketListener) bind() error {
 }
 
 func (l *socketListener) watch() {
-	t := time.NewTicker(socketLook)
+	t := time.NewTicker(l.look)
 	defer t.Stop()
 	for {
 		select {
@@ -147,7 +155,7 @@ func (l *socketListener) Accept() (net.Conn, error) {
 			select {
 			case <-l.done:
 				return nil, net.ErrClosed
-			case <-time.After(socketLook / 4):
+			case <-time.After(l.look / 4):
 			}
 		default:
 			return nil, err
