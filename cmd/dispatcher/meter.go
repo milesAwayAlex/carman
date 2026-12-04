@@ -135,6 +135,44 @@ func meterCmd(ctx context.Context) error {
 	// the meter chooses among them. It begins on the one the installation
 	// had put there.
 	var accounts *meter.Accounts
+	// The proof switch (ADR 0088): what the dispatcher says is armed, at
+	// every asking; nothing armed, it changes no answer. Each answer it
+	// changes is in this log and, where there is a dispatcher, an event.
+	proofs := &meter.Proofs{}
+	proofs.Told = func(act meter.ProofAct) {
+		log.Warn("the proof switch changed the standing on an answer", "session", act.Session, "agent", act.Agent, "phase", act.Phase,
+			"account", act.Account, "model", act.Model, "was", fmt.Sprint(act.Was), "sent", fmt.Sprint(act.Sent))
+		if du == "" || tf == "" {
+			return
+		}
+		go func() {
+			c, err := dispatcher()
+			if err != nil {
+				return
+			}
+			data, _ := json.Marshal(act)
+			cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+			defer cancel()
+			if err := c.Do(cctx, http.MethodPost, "/v1/events", nil, api.EmitRequest{
+				ID:   meter.TypeModelProofAct + "/" + act.Session + "/" + act.At.UTC().Format(time.RFC3339Nano),
+				Type: meter.TypeModelProofAct, Subject: act.Session, Source: "proxy", Time: act.At, Data: data}, nil); err != nil {
+				log.Warn("an answer the proof switch changed could not be recorded", "error", err)
+			}
+		}()
+	}
+	var proofWas string
+	armProof := func(l meter.Logged) {
+		proofs.Arm(l.Proof)
+		now, _ := proofs.Armed()
+		if is := now.Session + " " + now.Phase; is != proofWas {
+			proofWas = is
+			if now.Session == "" {
+				log.Warn("the proof switch is off: no answer's standing is changed")
+			} else {
+				log.Warn("the proof switch is armed: the standing on one session's answers is forged", "session", now.Session, "phase", now.Phase, "agents", strings.Join(now.Agents, ","), "until", now.Until.UTC().Format(time.RFC3339))
+			}
+		}
+	}
 	// How sessions are bound to accounts (ADR
 	// 0088): off, shadow or live.
 	binding := envOr("METER_BINDING", "off")
@@ -165,14 +203,14 @@ func meterCmd(ctx context.Context) error {
 				// Before anything is decided: a switch made at the start
 				// is recorded as any other.
 				accounts.Switched = func(sw meter.Switch) { go sendSwitch(ctx, dispatcher, sw, log) }
-				err := seedAccounts(ctx, accounts, dispatcher, binding, nil, nil)
+				err := seedAccounts(ctx, accounts, dispatcher, binding, nil, nil, armProof)
 				// Told which account to hold, it does not begin on another:
 				// the network knows a new pod a moment after it starts, so
 				// the log is asked for a little while before any call is
 				// passed on the account the secret names.
 				for try := 0; err != nil && accounts.Manual && try < 15 && ctx.Err() == nil; try++ {
 					time.Sleep(2 * time.Second)
-					err = seedAccounts(ctx, accounts, dispatcher, binding, nil, nil)
+					err = seedAccounts(ctx, accounts, dispatcher, binding, nil, nil, armProof)
 				}
 				if err != nil {
 					log.Warn("the accounts' standings could not be read from the dispatcher's log; nothing is switched on what is not known", "error", err)
@@ -185,6 +223,7 @@ func meterCmd(ctx context.Context) error {
 	}
 
 	proxy := &meter.Proxy{
+		Proofs:   proofs,
 		Upstream: up,
 		Transport: &http.Transport{
 			Proxy:                 nil,
@@ -327,7 +366,7 @@ func meterCmd(ctx context.Context) error {
 					}
 				}
 			}
-			_ = seedAccounts(ctx, accounts, dispatcher, binding, nil, leaving, seedBindings)
+			_ = seedAccounts(ctx, accounts, dispatcher, binding, nil, leaving, seedBindings, armProof)
 			if bindings.Live {
 				// A person's word on which account to hold is above the
 				// bindings: every session comes to it. The word the meter
@@ -344,7 +383,7 @@ func meterCmd(ctx context.Context) error {
 				// The account held is heard from the log before what was
 				// kept is taken up: the sessions at work are on that one.
 				heard := func(ctx context.Context) error {
-					return seedAccounts(ctx, accounts, dispatcher, binding, nil, leaving, seedBindings)
+					return seedAccounts(ctx, accounts, dispatcher, binding, nil, leaving, seedBindings, armProof)
 				}
 				bindingsLoop(ctx, bindings, told, dispatcher, host, every, accounts, heard, log)
 			}()
@@ -384,9 +423,9 @@ func meterCmd(ctx context.Context) error {
 						}
 					}
 					if seedBindings != nil {
-						_ = seedAccounts(ctx, accounts, dispatcher, binding, placing, leaving, seedBindings)
+						_ = seedAccounts(ctx, accounts, dispatcher, binding, placing, leaving, seedBindings, armProof)
 					} else {
-						_ = seedAccounts(ctx, accounts, dispatcher, binding, nil, nil)
+						_ = seedAccounts(ctx, accounts, dispatcher, binding, nil, nil, armProof)
 					}
 				}
 			}()

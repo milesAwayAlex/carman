@@ -33,6 +33,9 @@ func accountCmd(ctx context.Context, c *api.Client, pos []string, flags map[stri
 		}
 		return nil
 	}
+	if pos[0] == "proof" {
+		return proofCmd(ctx, c, pos[1:], flags)
+	}
 	if pos[0] == "replay" {
 		// The log's refusals through the rule that would move a binding.
 		last := 3000

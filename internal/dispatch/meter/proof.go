@@ -42,6 +42,9 @@ const (
 	TypeModelProofAct = "model.proof.act"
 )
 
+// StandingPrefix is what every header of the standing begins with.
+const StandingPrefix = unified
+
 // StandingHeader says a name is one a header of the standing may have
 // after the common beginning: lower-case letters, digits, "-" and "_".
 func StandingHeader(name string) (string, bool) {
