@@ -1,6 +1,7 @@
 package meter
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -499,4 +500,143 @@ func TestR10CompactedThenMovedThroughTheMeter(t *testing.T) {
 	if on := ask("large"); on != "b" {
 		t.Errorf("and the next on %s", on)
 	}
+}
+
+// TestR10TheKeptTableIsItsOwn: the table given out to be kept is a copy:
+// what the meter goes on writing of a session's stay (its count of
+// requests, what it was asked for) is not written into a table that is
+// being sent off meanwhile.
+func TestR10TheKeptTableIsItsOwn(t *testing.T) {
+	const fable = "claude-fable-5-2"
+	s := compacting(t)
+	s.asks("large", "desk", fable, 221000)
+	s.now = time.Date(2026, 12, 3, 18, 40, 3, 0, time.UTC)
+	s.over(t, "large", "desk", fable)
+	table, _ := s.Table()
+	kept := table.Bindings[0]
+	if kept.Leaving == nil || kept.Leaving.Requests != 0 || len(kept.Asked) != 1 {
+		t.Fatalf("the table kept: %+v", kept)
+	}
+	s.asks("large", "desk", fable, 222000)
+	s.asks("large", "desk", fable, 222000)
+	s.Bindings.mu.Lock()
+	s.Bindings.byID["large"].Asked["seven_day"] = 1
+	s.Bindings.mu.Unlock()
+	if kept.Leaving.Requests != 0 || len(kept.Asked) != 1 {
+		t.Errorf("the table given out changed after it was given: %+v, asked %v", kept.Leaving, kept.Asked)
+	}
+}
+
+// TestR10RequestsThatSayTheyAreTheCompactionAreBounded: a request that
+// says it is the session's compaction is kept on the account it leaves
+// whatever bound of requests has run out, also after a first was answered
+// (the harness was seen to make two for one compaction). That is the
+// caller's own word, and each such request is paid for: so many are kept
+// there and no more, and none once the stay's time is over.
+func TestR10RequestsThatSayTheyAreTheCompactionAreBounded(t *testing.T) {
+	const fable = "claude-fable-5-2"
+	s := compacting(t)
+	s.asks("large", "desk", fable, 221000)
+	s.now = time.Date(2026, 12, 3, 18, 40, 3, 0, time.UTC)
+	s.over(t, "large", "desk", fable)
+	s.kinds()
+	compaction := Asked{Session: "large", Agent: "desk", Model: fable, Message: true, Actual: "b", Compacting: true, Class: "compaction"}
+	on := map[string]int{}
+	for i := 0; i < 30; i++ {
+		to := s.Ask(compaction)
+		on[to]++
+		if i == 0 { // the first is answered
+			s.Answered(Answered{Session: "large", Agent: "desk", Model: fable, Actual: "a", Status: 200, Info: info(t, fiveHourOver), Said: true, Sent: s.now, Compacting: true})
+		}
+	}
+	if on["a"] != mostCompactions || on["b"] != 30-mostCompactions {
+		t.Errorf("thirty requests that say they are the compaction went out on %v", on)
+	}
+	if got := s.kinds(); !strings.HasPrefix(got, "moved large a>b") {
+		t.Errorf("told: %s", got)
+	}
+	// One compaction answered, and half a minute on: a request that says
+	// it is the compaction goes as any request.
+	s = compacting(t)
+	s.asks("large", "desk", fable, 221000)
+	s.now = time.Date(2026, 12, 3, 18, 40, 3, 0, time.UTC)
+	s.over(t, "large", "desk", fable)
+	if to := s.Ask(compaction); to != "a" {
+		t.Fatalf("the compaction went out on %s", to)
+	}
+	s.Answered(Answered{Session: "large", Agent: "desk", Model: fable, Actual: "a", Status: 200, Info: info(t, fiveHourOver), Said: true, Sent: s.now, Compacting: true})
+	if to := s.Ask(compaction); to != "a" { // what follows at once, as the harness was seen to send
+		t.Errorf("a second at once after the first was answered went out on %s", to)
+	}
+	s.now = s.now.Add(31 * time.Second)
+	if to := s.Ask(compaction); to != "b" {
+		t.Errorf("half a minute after a compaction was answered, a request that says it is one went out on %s", to)
+	}
+	// Past the stay's time, none.
+	s = compacting(t)
+	s.asks("large", "desk", fable, 221000)
+	s.now = time.Date(2026, 12, 3, 18, 40, 3, 0, time.UTC)
+	s.over(t, "large", "desk", fable)
+	s.now = s.now.Add(11 * time.Minute)
+	if to := s.Ask(compaction); to != "b" {
+		t.Errorf("eleven minutes into the stay a request that says it is the compaction went out on %s", to)
+	}
+}
+
+// TestR10TheTableIsWrittenOutWhileStaysBegin: the table is given out and
+// written out (as the meter's loop does, with no lock) while requests
+// begin stays and go on, each writing its session's stay and what it was
+// asked for. The copy given out is not written to: under the race
+// detector this is quiet, and without it the program is not ended by a
+// map read while it is written.
+func TestR10TheTableIsWrittenOutWhileStaysBegin(t *testing.T) {
+	const fable = "claude-fable-5-2"
+	now := time.Date(2026, 12, 3, 18, 9, 12, 0, time.UTC)
+	var clock sync.Mutex
+	b := &Bindings{Names: func() []string { return []string{"a", "b"} }, Order: []string{"a"}, Live: true, Compact: true,
+		CanCompact: func(string, string) bool { return true },
+		Now:        func() time.Time { clock.Lock(); defer clock.Unlock(); return now }}
+	b.Answered(Answered{Model: "any", Actual: "a", Status: 200, Info: info(t, roomBefore), Said: true})
+	b.Answered(Answered{Model: "any", Actual: "b", Status: 200, Info: info(t, otherRoom), Said: true})
+	const sessions = 40
+	for i := 0; i < sessions; i++ {
+		id := "s" + itoa(int64(i))
+		b.Ask(Asked{Session: id, Agent: "desk", Model: fable, Message: true, Hour: true, Actual: "b"})
+		b.Counted(id, fable, "a", "a", map[string]int64{"cache_read_input_tokens": 221000})
+	}
+	clock.Lock()
+	now = time.Date(2026, 12, 3, 18, 40, 3, 0, time.UTC)
+	clock.Unlock()
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() { // the loop that keeps the table
+		defer wg.Done()
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			table, _ := b.Table()
+			if _, err := json.Marshal(table); err != nil {
+				t.Error(err)
+				return
+			}
+		}
+	}()
+	for round := 0; round < 50; round++ { // requests: stays begin, go on, are asked for another limit
+		for i := 0; i < sessions; i++ {
+			id := "s" + itoa(int64(i))
+			b.Answered(Answered{Session: id, Agent: "desk", Model: fable, Actual: "a", Status: 200, Info: info(t, fiveHourOver), Said: true, Sent: now})
+			b.Ask(Asked{Session: id, Agent: "desk", Model: fable, Message: true, Hour: true, Actual: "b"})
+			b.mu.Lock()
+			if s := b.byID[id]; s != nil && s.Asked != nil {
+				s.Asked["own/"+fable+itoa(int64(round))] = int64(round)
+			}
+			b.mu.Unlock()
+		}
+	}
+	close(stop)
+	wg.Wait()
 }

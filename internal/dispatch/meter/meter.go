@@ -488,8 +488,11 @@ func (p *Proxy) build() {
 			if !rq.noted {
 				p.note(rq, resp.StatusCode, resp.Header)
 			}
+			// What the API said, for whatever reads the standing when the
+			// answer ends: taken before anything is withheld from the caller.
+			header := resp.Header.Clone()
 			// The standing is read; what the caller is shown of it may
-			// differ, for a session kept on its account to be compacted.
+			// differ, for a session that leaves the account it is of.
 			if resp.StatusCode/100 == 2 && !rq.reading && saysRejected(resp.Header) && p.Bindings.Withholds(rq.session, rq.account) {
 				withhold(resp.Header)
 			}
@@ -505,7 +508,6 @@ func (p *Proxy) build() {
 				return nil
 			}
 			sse := strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream")
-			header := resp.Header.Clone()
 			resp.Body = &reading{body: resp.Body, sse: sse, shapes: p.Shapes, log: p.log(), done: func(u answer) {
 				if asked == "" && u.model != "unknown" {
 					p.Observer.ObserveOn(rq.account, u.model, rq.who.Agent, resp.StatusCode, header)

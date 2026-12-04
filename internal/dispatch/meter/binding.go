@@ -3,6 +3,7 @@ package meter
 import (
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"sort"
 	"strings"
@@ -130,6 +131,16 @@ type Bound struct {
 	Asked   map[string]int64 `json:"asked_to_compact,omitempty"`
 }
 
+// copy is a stay of its own: what is given out to be kept is not the
+// meter's to go on writing.
+func (l *Leaving) copy() *Leaving {
+	if l == nil {
+		return nil
+	}
+	c := *l
+	return &c
+}
+
 // Leaving is a session that stays on an account past a limit until its
 // harness has compacted, or a bound is reached.
 type Leaving struct {
@@ -149,7 +160,23 @@ type Leaving struct {
 	// Withheld is how many of its answers were passed on with the
 	// account's rejected standing made allowed (withhold.go).
 	Withheld int `json:"withheld,omitempty"`
+	// Compactions is how many requests that said they were the
+	// compaction went out on the account, and DoneAt when the first of
+	// them was answered.
+	Compactions int       `json:"compactions,omitempty"`
+	DoneAt      time.Time `json:"done_at,omitzero"`
 }
+
+// A request that says it is the session's compaction is kept on the
+// account it leaves, whatever bound of requests has run out. That is the
+// caller's own word, and each such request is paid for apart from the
+// plan: so many for a stay and no more (the harness makes one, and was
+// seen to make a second at once after the first was answered), within the
+// stay's time, and after one has been answered only for a moment longer.
+const (
+	mostCompactions   = 4
+	compactionsFollow = 30 * time.Second
+)
 
 // BindingTable is the bindings as kept between two meters.
 type BindingTable struct {
@@ -1007,9 +1034,12 @@ func (b *Bindings) Ask(q Asked) string {
 	s.Last = now
 	if l := s.Leaving; l != nil && !q.Again {
 		switch {
-		case q.Compacting:
+		case q.Compacting && l.Compactions < mostCompactions && now.Sub(l.Since) < b.compactWait() && (l.DoneAt.IsZero() || now.Sub(l.DoneAt) < compactionsFollow):
 			// The one request worth paying for: it reads the prompt where
-			// it is cached, whatever bound has run out meanwhile.
+			// it is cached, whatever bound of requests has run out
+			// meanwhile. Until one has been answered, and what follows it
+			// at once; of so many and no more, and within the stay's time.
+			l.Compactions++
 			return s.Account
 		case q.Compacted || l.Done:
 			// It has compacted (its compaction was answered, or the
@@ -1403,6 +1433,9 @@ func (b *Bindings) Answered(a Answered) {
 		// elsewhere (its move is made when it asks, or when a hook says
 		// the compaction is done, whichever is first).
 		s.Leaving.Done, b.changed = true, true
+		if s.Leaving.DoneAt.IsZero() {
+			s.Leaving.DoneAt = now
+		}
 		return
 	}
 	refused, _ := Classify(a.Status, a.Info, a.Said, now)
@@ -1470,7 +1503,18 @@ func (b *Bindings) Answered(a Answered) {
 		}
 	}
 	s := b.byID[a.Session]
-	if s == nil || s.Account != a.Actual || s.Model != a.Model {
+	if s == nil || s.Account != a.Actual {
+		return
+	}
+	// A limit that is the account's (its five-hour window, its week) is
+	// every model's: the answer to a title's or a helper's request says it
+	// as the main thread's would, and the session leaves on it whatever
+	// model was asked. A model's own limit moves the sessions of that model.
+	shared := false
+	for _, r := range refused {
+		shared = shared || !r.Own
+	}
+	if s.Model != a.Model && !shared {
 		return
 	}
 	s.trying = false
@@ -1568,7 +1612,7 @@ func (b *Bindings) Table() (BindingTable, bool) {
 	now := b.now()
 	t := BindingTable{At: now, Live: b.Live, Turn: b.turn, Held: b.heldSeen, Bindings: make([]Bound, 0, len(b.byID))}
 	for _, s := range b.byID {
-		t.Bindings = append(t.Bindings, Bound{Session: s.Session, Account: s.Account, Agent: s.Agent, Model: s.Model, Turns: s.Turns, Placed: s.Placed, Last: s.Last, Prefix: s.Prefix, Leaving: s.Leaving, Asked: s.Asked})
+		t.Bindings = append(t.Bindings, Bound{Session: s.Session, Account: s.Account, Agent: s.Agent, Model: s.Model, Turns: s.Turns, Placed: s.Placed, Last: s.Last, Prefix: s.Prefix, Leaving: s.Leaving.copy(), Asked: maps.Clone(s.Asked)})
 	}
 	sort.Slice(t.Bindings, func(i, j int) bool { return t.Bindings[i].Session < t.Bindings[j].Session })
 	for n, s := range b.stand {

@@ -374,8 +374,13 @@ pays for itself up to about twelve requests. The session leaves as it is:
   request is sent again elsewhere, as any refused one;
 - when its harness cannot be asked, or a person at its window went on.
 
-The compaction's own request is never cut off by a bound: it is the one
-request worth paying for, and goes out where the prompt is cached.
+The compaction's own request is not cut off by the bound of requests: it
+is the one request worth paying for, and goes out where the prompt is
+cached. That it is the compaction is the caller's own word, so such
+requests are kept there only until one has been answered and for half a
+minute after (the harness makes one, and was seen to make a second at
+once after the first), four for a stay at most, and none once the stay's
+time is over; after that such a request goes as any other.
 
 **The order is the meter's.** The harness says what each request is
 (`x-claude-code-request-class` on every one: main, subagent, workflow,
@@ -455,6 +460,15 @@ shows "Now using usage credits"; one answer that says allowed puts it
 back on the hour (seen with the harness). A session kept on that account
 to be compacted would find its prompt in no cache five minutes after its
 last request, and its compaction would pay for all of it as input.
+
+A limit that is the account's (its five-hour window, its week) is said by
+every model's answers, so the answer to a title's or a helper's request
+moves the session as its main thread's would, and is withheld the same;
+a model's own limit moves the sessions of that model. For a session of
+another model, a helper's answer past that helper's model's own limit is
+no limit of the session's: the helper's requests go elsewhere from the
+next, as before, and that answer is passed on as it was (a harness reads
+its standing from its main thread's answers, by what was seen of it).
 
 So a session that leaves an account is not told that account's trouble.
 Where the bindings decide, an answer (2xx) whose standing says rejected
@@ -709,6 +723,16 @@ and from whom), in `cmd/dispatcher` the watcher
 (`TestR10TheWatcherAsksAHarnessToCompact`) and the hook
 (`TestR10TheHookSaysTheHarnessCompacted`), and against Postgres the
 dispatcher's record (`internal/dispatch/pgxdispatch/compact_test.go`).
+A review of it found four things, each now with the reviewer's probe as
+a test: a side request's answer past the account's own limit moves the
+session and is withheld (`TestR10AnAccountsLimitIsEveryModels`, which
+also has the reading taken when an answer ends being what the API said);
+the kept table is a copy (`TestR10TheKeptTableIsItsOwn`, and
+`TestR10TheTableIsWrittenOutWhileStaysBegin`, which writes the table out
+while stays begin: it ends the program without the copy, and is for the
+race detector where one can be run); and requests
+that say they are the compaction are bounded
+(`TestR10RequestsThatSayTheyAreTheCompactionAreBounded`).
 `scripts/check-compact.sh CONTEXT`: in a trial with a real harness in a
 standing agent's pod, the stand-in answering an account past its limit: a
 session stays, `/compact` is typed, its harness compacts on the old

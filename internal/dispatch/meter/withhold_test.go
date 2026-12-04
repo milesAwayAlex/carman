@@ -11,21 +11,26 @@ import (
 )
 
 // overHeaders are an answer's headers as the API sent them on 2026-12-03
-// past one model's weekly allowance, answered on extra usage.
-func overHeaders() http.Header {
+// past one model's weekly allowance, answered on extra usage: with the
+// resets of that day, or those given (the five-hour window's, the week's).
+func overHeaders(resets ...string) http.Header {
+	five, week := "1796342400", "1796407200"
+	if len(resets) == 2 {
+		five, week = resets[0], resets[1]
+	}
 	h := http.Header{}
 	for k, v := range map[string]string{
 		"Anthropic-Ratelimit-Unified-Status":               "rejected",
 		"Anthropic-Ratelimit-Unified-Representative-Claim": "seven_day_overage_included",
-		"Anthropic-Ratelimit-Unified-Reset":                "1796407200",
+		"Anthropic-Ratelimit-Unified-Reset":                week,
 		"Anthropic-Ratelimit-Unified-5h-Utilization":       "0.72",
-		"Anthropic-Ratelimit-Unified-5h-Reset":             "1796342400",
+		"Anthropic-Ratelimit-Unified-5h-Reset":             five,
 		"Anthropic-Ratelimit-Unified-5h-Status":            "allowed",
 		"Anthropic-Ratelimit-Unified-7d-Utilization":       "0.6",
-		"Anthropic-Ratelimit-Unified-7d-Reset":             "1796407200",
+		"Anthropic-Ratelimit-Unified-7d-Reset":             week,
 		"Anthropic-Ratelimit-Unified-7d-Status":            "allowed",
 		"Anthropic-Ratelimit-Unified-7d_oi-Utilization":    "1",
-		"Anthropic-Ratelimit-Unified-7d_oi-Reset":          "1796407200",
+		"Anthropic-Ratelimit-Unified-7d_oi-Reset":          week,
 		"Anthropic-Ratelimit-Unified-7d_oi-Status":         "rejected",
 		"Anthropic-Ratelimit-Unified-Overage-Status":       "allowed",
 		"Anthropic-Ratelimit-Unified-Overage-Reset":        "1798761600",
@@ -118,17 +123,18 @@ func TestR10TheStandingIsWithheldThroughTheMeter(t *testing.T) {
 			past := over && cred == on
 			mu.Unlock()
 			h := w.Header()
+			five, week := itoa(time.Now().Add(3*time.Hour).Unix()), itoa(time.Now().Add(48*time.Hour).Unix())
 			if past {
-				for k, v := range overHeaders() {
+				for k, v := range overHeaders(five, week) {
 					h[k] = v
 				}
 			} else {
 				h.Set("Anthropic-Ratelimit-Unified-Status", "allowed")
 				h.Set("Anthropic-Ratelimit-Unified-5h-Utilization", "0.5")
-				h.Set("Anthropic-Ratelimit-Unified-5h-Reset", "1796342400")
+				h.Set("Anthropic-Ratelimit-Unified-5h-Reset", five)
 				h.Set("Anthropic-Ratelimit-Unified-5h-Status", "allowed")
 				h.Set("Anthropic-Ratelimit-Unified-7d-Utilization", "0.48")
-				h.Set("Anthropic-Ratelimit-Unified-7d-Reset", "1796407200")
+				h.Set("Anthropic-Ratelimit-Unified-7d-Reset", week)
 				h.Set("Anthropic-Ratelimit-Unified-7d-Status", "allowed")
 			}
 			h.Set("Content-Type", "application/json")
@@ -238,5 +244,164 @@ func TestR10TheStandingIsWithheldFromASessionThatLeaves(t *testing.T) {
 	s.Answered(Answered{Session: "stays", Agent: "desk", Model: fable, Actual: "a", Status: 200, Info: info(t, fiveHourOver), Said: true, Sent: s.now.Add(-time.Second)})
 	if s.Withholds("stays", "a") {
 		t.Error("a session that stays on extra usage is not shown the true standing")
+	}
+}
+
+// TestR10AnAccountsLimitIsEveryModels: what a review of the compaction
+// found. A limit that is the account's (its five-hour window, its week)
+// is said by every model's answers: the answer to a title's or a
+// helper's request on another model than the session's own moves the
+// session as its main thread's would, and is withheld the same, so that
+// a session about to leave is not told by a side request what the rule
+// keeps from its main thread. A model's own limit, told by another
+// session's model, moves nobody else. Through the meter: the caller of
+// the side request is shown allowed, and the reading taken when an
+// answer ends, of a request whose model was not read at its start, is
+// what the API said and not what was passed on.
+func TestR10AnAccountsLimitIsEveryModels(t *testing.T) {
+	const fable, haiku = "claude-fable-5-2", "claude-haiku-5-5"
+	s := newShadow("a", "b")
+	s.Order, s.Live = []string{"a"}, true
+	s.now = time.Date(2026, 12, 3, 18, 9, 12, 0, time.UTC)
+	s.read("b", info(t, otherRoom))
+	s.read("a", info(t, roomBefore))
+	s.main("s", fable, "b")
+	s.main("opus", "claude-opus-5-5", "b")
+	s.kinds()
+	s.now = time.Date(2026, 12, 3, 18, 40, 3, 0, time.UTC)
+	// A title on the small model, answered past the account's five-hour window.
+	s.Answered(Answered{Session: "s", Agent: "desk", Model: haiku, Actual: "a", Status: 200, Info: info(t, fiveHourOverOpus), Said: true, Sent: s.now.Add(-time.Second)})
+	if got := s.kinds(); got != "rested  a>; moved s a>b" {
+		t.Errorf("a side request's answer past the account's limit: %s", got)
+	}
+	if !s.Withholds("s", "a") {
+		t.Error("that answer is not withheld from the session that leaves on it")
+	}
+	// A model's own limit, told by a session of that model: a session of another model stays.
+	s = newShadow("a", "b")
+	s.Order, s.Live = []string{"a"}, true
+	s.now = time.Date(2026, 12, 3, 19, 30, 0, 0, time.UTC)
+	s.read("b", info(t, otherRoom))
+	s.read("a", info(t, roomBefore))
+	s.main("opus", "claude-opus-5-5", "b")
+	s.kinds()
+	s.now = time.Date(2026, 12, 3, 20, 1, 20, 0, time.UTC)
+	s.Answered(Answered{Session: "opus", Agent: "desk", Model: fable, Actual: "a", Status: 200, Info: info(t, ownOver), Said: true, Sent: s.now.Add(-time.Second)})
+	if got := s.kinds(); got != "rested  a>" {
+		t.Errorf("a side request's answer past that model's own limit: %s", got)
+	}
+	if got, _ := s.Bound("opus"); got.Account != "a" || s.Withholds("opus", "a") {
+		t.Errorf("a session of another model: %+v", got)
+	}
+	// Its helper's requests on that model go elsewhere from the next, as
+	// before; its own go on where it is. The helper's answer past the
+	// model's limit was passed on as it was: a harness reads its
+	// standing from its main thread's answers.
+	if to := s.Ask(Asked{Session: "opus", Agent: "desk", Model: fable, Message: true, Actual: "b"}); to != "b" {
+		t.Errorf("its helper's next request on the model past its limit goes out on %s", to)
+	}
+	if to := s.main("opus", "claude-opus-5-5", "b"); to != "a" {
+		t.Errorf("its own next request goes out on %s", to)
+	}
+	// The mirror: its own model past its own limit, a helper on another
+	// model answered allowed in between: nothing follows from the helper's.
+	s = newShadow("a", "b")
+	s.Order, s.Live = []string{"a"}, true
+	s.now = time.Date(2026, 12, 3, 19, 30, 0, 0, time.UTC)
+	s.read("b", info(t, otherRoom))
+	s.read("a", info(t, roomBefore))
+	s.main("s", fable, "b")
+	s.kinds()
+	s.now = time.Date(2026, 12, 3, 20, 1, 20, 0, time.UTC)
+	s.Answered(Answered{Session: "s", Agent: "desk", Model: haiku, Actual: "a", Status: 200, Info: info(t, roomBefore), Said: true, Sent: s.now.Add(-time.Second)})
+	if got := s.kinds(); got != "" || s.Withholds("s", "a") {
+		t.Errorf("a helper's answer that says allowed: %s", got)
+	}
+	s.Answered(Answered{Session: "s", Agent: "desk", Model: fable, Actual: "a", Status: 200, Info: info(t, ownOver), Said: true, Sent: s.now.Add(-time.Second)})
+	if got := s.kinds(); got != "rested  a>; moved s a>b" || !s.Withholds("s", "a") {
+		t.Errorf("its own model's answer past that model's limit: %s", got)
+	}
+
+	// Through the meter.
+	accounts := twoHeld(t, "b")
+	var mu sync.Mutex
+	var told []string
+	bindings := &Bindings{Names: accounts.Names, Order: []string{"a"}, Live: true,
+		Told: func(w Would) { mu.Lock(); told = append(told, w.Kind+" "+w.Session+" "+w.From+">"+w.To); mu.Unlock() }}
+	over := false
+	reset := itoa(time.Now().Add(3 * time.Hour).Unix())
+	p, _ := meterOf(t, accounts, bindings, func(w http.ResponseWriter, r *http.Request) {
+		io.Copy(io.Discard, r.Body)
+		mu.Lock()
+		past := over && strings.HasSuffix(r.Header.Get("Authorization"), "cred-a")
+		mu.Unlock()
+		h := w.Header()
+		if past {
+			h.Set("Anthropic-Ratelimit-Unified-Status", "rejected")
+			h.Set("Anthropic-Ratelimit-Unified-Representative-Claim", "five_hour")
+			h.Set("Anthropic-Ratelimit-Unified-Reset", reset)
+			h.Set("Anthropic-Ratelimit-Unified-5h-Utilization", "1")
+			h.Set("Anthropic-Ratelimit-Unified-5h-Reset", reset)
+			h.Set("Anthropic-Ratelimit-Unified-5h-Status", "rejected")
+		} else {
+			h.Set("Anthropic-Ratelimit-Unified-Status", "allowed")
+			h.Set("Anthropic-Ratelimit-Unified-5h-Utilization", "0.3")
+			h.Set("Anthropic-Ratelimit-Unified-5h-Reset", reset)
+			h.Set("Anthropic-Ratelimit-Unified-5h-Status", "allowed")
+		}
+		h.Set("Anthropic-Ratelimit-Unified-7d-Utilization", "0.48")
+		h.Set("Anthropic-Ratelimit-Unified-7d-Reset", itoa(time.Now().Add(48*time.Hour).Unix()))
+		h.Set("Anthropic-Ratelimit-Unified-7d-Status", "allowed")
+		h.Set("Content-Type", "application/json")
+		io.WriteString(w, `{"id":"m","model":"claude-fable-5-2","content":[],"usage":{"input_tokens":7,"output_tokens":3}}`)
+	})
+	observer := &Observer{Every: time.Nanosecond}
+	p.Observer = observer
+	front := httptest.NewServer(p)
+	defer front.Close()
+	ask := func(session, body string) string {
+		t.Helper()
+		req, _ := http.NewRequest(http.MethodPost, front.URL+"/v1/messages?beta=true", strings.NewReader(body))
+		req.Header.Set("X-Egress-Caller", "10.0.0.1")
+		req.Header.Set("X-Claude-Code-Session-Id", session)
+		req.Header.Set("Anthropic-Beta", "oauth-2025-04-20,extended-cache-ttl-2025-04-11")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		io.Copy(io.Discard, resp.Body)
+		resp.Body.Close()
+		return resp.Header.Get("Anthropic-Ratelimit-Unified-Status") + " " + resp.Header.Get("Anthropic-Ratelimit-Unified-5h-Utilization")
+	}
+	const side = `{"model":"claude-haiku-5-5","max_tokens":2000,"messages":[{"role":"user","content":"a title"}]}`
+	ask("s", aMessage)
+	ask("late", aMessage)
+	mu.Lock()
+	over = true
+	mu.Unlock()
+	if saw := ask("s", side); saw != "allowed 0.99" {
+		t.Errorf("the caller of a side request answered past the account's limit was shown %q", saw)
+	}
+	if got, _ := bindings.Bound("s"); got.Account != "b" {
+		t.Errorf("the session is bound to %s after it: %v", got.Account, told)
+	}
+	// A request that names its model beyond what the meter reads at its
+	// start: its reading is taken when the answer ends, from what the API said.
+	observer.Take()
+	late := `{"messages":[{"role":"user","content":"` + strings.Repeat("x", 70<<10) + `"}],"max_tokens":32000,"model":"claude-fable-5-2"}`
+	if saw := ask("late", late); saw != "allowed 0.99" {
+		t.Errorf("the caller of the session that leaves was shown %q", saw)
+	}
+	for i := 0; i < 100 && len(observer.pending) == 0; i++ {
+		time.Sleep(5 * time.Millisecond)
+	}
+	rds := observer.Take()
+	if len(rds) == 0 {
+		t.Fatal("no reading was taken of the answer")
+	}
+	for _, rd := range rds {
+		if rd.Account == "a" && (rd.Info.Status != "rejected" || rd.Info.Windows["five_hour"].Utilization != 1 || !rd.Over) {
+			t.Errorf("the meter's reading of an answer it passed on withheld is not what the API said: %+v", rd)
+		}
 	}
 }
