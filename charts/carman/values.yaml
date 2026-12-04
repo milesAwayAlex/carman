@@ -759,6 +759,13 @@ egress:
       enabled: false
       mode: rules
       agents: []
+      # The proof switch (ADR 0088): the agents whose throwaway session it
+      # may be armed for, and which may arm it beside the owner
+      # (`dispatcher account proof SESSION past|other|withheld`, `off`).
+      # For that one session, for an hour at most, the meter forges the
+      # standing on the answers, to see what a harness does with it. None
+      # named: it cannot be armed.
+      proofAgents: []
       readModel: ""
       fiveHourCeiling: 0.85
       hold: 30m

@@ -238,6 +238,10 @@ spec:
             - name: DISPATCHER_ACCOUNT_AGENTS
               value: {{ join "," . | quote }}
             {{- end }}
+            {{- with .Values.egress.model.accounts.proofAgents }}
+            - name: DISPATCHER_PROOF_AGENTS
+              value: {{ join "," . | quote }}
+            {{- end }}
             {{- with .Values.dispatcher.plan }}
             {{- if .enabled }}
             - name: DISPATCHER_PLAN

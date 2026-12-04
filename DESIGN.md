@@ -739,7 +739,11 @@ which are the weakest parts. Three things are meant to keep that manageable:
   the compaction's own request pass), so that the account it moves to
   writes a small prompt. A session that leaves such an account is not
   told its trouble: the answers passed on to it say allowed, which is the
-  one place the meter changes what a caller sees. In shadow the
+  one place the meter changes what a caller sees, but for the proof
+  switch: for one session of an agent the installation names for it
+  (`proofAgents`, none as shipped), armed by a word for an hour at most,
+  the meter forges the standing on the answers, each act recorded, to
+  show on the installation what a harness does with it. In shadow the
   meter works this out and records it and what it would have cost, and
   changes nothing about where a request goes. Live, a session's requests
   go out on its account; the sessions at work when it begins, or begins

@@ -357,6 +357,11 @@ if command -v helm >/dev/null; then
         { echo "the chart does not tell the meter that the usage reading's job may name the account it reads" >&2; exit 1; }
     ! "${bound[@]}" --set usage.enabled=false | grep -q 'METER_READING_AGENT' && ! "${reach[@]}" --set agent.modelCredential=proxy --set-json 'agent.sandbox.api.addresses=["10.0.0.1"]' | grep -q 'METER_READING_AGENT' ||
         { echo "the chart names a reading agent to the meter with no reading, or with one account" >&2; exit 1; }
+    # The proof switch: the dispatcher is told no agent it may be armed for
+    # unless the installation names one.
+    ! "${bound[@]}" | grep -q 'DISPATCHER_PROOF_AGENTS' &&
+        "${bound[@]}" --set-json 'egress.model.accounts.proofAgents=["platform"]' | grep -A1 'name: DISPATCHER_PROOF_AGENTS$' | grep -q 'value: "platform"' ||
+        { echo "the chart names an agent for the proof switch where none was said, or does not name the one said" >&2; exit 1; }
     # No agent of the installation takes the reading job's name while that job is on.
     if "${reach[@]}" --set-json 'agents=[{"name":"usage","routines":["improve"]}]' >/dev/null 2>&1; then echo "the chart takes an agent named usage beside the usage reading's job" >&2; exit 1; fi
     "${reach[@]}" --set usage.enabled=false --set-json 'agents=[{"name":"usage","routines":["improve"]}]' >/dev/null ||

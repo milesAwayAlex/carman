@@ -507,15 +507,82 @@ connection with a real account, and no trial behind a relay made it come
 (the harness asks for the account's policy only when it connects
 directly). It follows from the gate's own description: a harness never
 told that the model runs on credits has no consent that a later account
-cannot honour. Proposed, not built, to prove it before it is relied on:
-a value of the meter that names one session (a throwaway one of the
-platform's own agent, by its id), lapses by itself after an hour, and for
-that session alone passes on the standing of a past-the-limit account, or
-withholds it, on answers that did not say so; each time it acts is
-recorded; the session's own record then shows whether the switch comes
-with the true standing and not with the withheld one. It forges a
-standing for one session on the installation's meter, so it is the
-owner's to allow.
+cannot honour. To prove it before it is relied on there is the proof
+switch, below.
+
+**The proof switch.** For one session, for an hour at most, the meter
+forges the standing on the answers, so that a harness on the installation
+can be shown the standing of an account past its limit, then that of an
+account with credits off, or the first with the rejection withheld, and
+its own record says whether the switch of model comes. It forges what an
+agent's harness is told, on the installation's own meter, so it is held
+narrowly:
+
+- *Unset, it cannot act.* `egress.model.accounts.proofAgents` names the
+  agents whose session it may be armed for; the list is empty as shipped,
+  and with it empty the dispatcher refuses to arm it for anybody, the
+  owner too. The meter starts with nothing armed. The list is read again
+  each time the meter asks: a proof is named to the meter only for the
+  agents the installation names then, so one armed before the list was
+  emptied or changed, or a word the owner wrote raw for another agent,
+  reaches no meter.
+- *Armed by a word, with no deploy,* as a hold is told: `dispatcher
+  account proof SESSION past|other|withheld [--set NAME=VALUE]` (`POST
+  /v1/model/proof`), by the owner or from a pod of an agent in that list,
+  and by nobody else: not the owner's machine, not the shared agent
+  token, not the meter (which may not write the event either). The
+  session is named by its harness's id, as the meter reads it on a
+  request; one the dispatcher knows as another agent's is refused. The
+  word is an event, `model.proof`, and the meter is told what is armed
+  each time it asks for the accounts (every 15 s where a person holds the
+  account, a minute otherwise), so it needs the several accounts to be
+  on.
+- *One session.* A new word takes the place of the last. The meter
+  changes an answer only when the request carries that session's id and
+  comes from a pod of an agent the proof names (the pod's address, as the
+  meter knows every caller), so an id copied into another agent's request
+  gets nothing; only an answer (2xx) to a request of the main thread; no
+  reading, no trial's request (the trials' listener has no switch).
+- *An hour.* The dispatcher stops naming it an hour after it was armed,
+  and the meter, which keeps the time it was armed, stops by its own
+  clock too and holds a longer life to the hour. Each counts the hour on
+  its own clock: a word armed ahead of it is not taken. A meter that
+  restarts within the hour is told it again; after the hour, nothing.
+- *Undone at once:* `dispatcher account proof off`, heard at the meter's
+  next asking; `dispatcher account proof` says what is armed, for whom,
+  by whom and until when.
+- *Recorded.* Each answer changed is `model.proof.act` (the session, the
+  agent, the phase, the account and model, the standing the API sent and
+  the one passed on) and a line of the meter's log, as is its arming and
+  its end.
+
+What it changes is the headers of the standing and nothing else: not the
+request, its model or its body, not the answer's body, not which account
+the request went out on. The meter's own reading of the answer, and what
+the bindings decide on it, are taken from the API's headers before; the
+readings in the log stay true. The shared windows (`5h`, `7d`) are passed
+on as the API sent them, made allowed; every other header of the standing
+is set by the phase:
+
+| phase | what the session's harness is told |
+|---|---|
+| `past` | status `rejected`, the claim `seven_day_overage_included` with the week's reset, that window at 1 and `rejected`, overage `allowed`: an account past the model's own weekly limit that answers on credits |
+| `other` | status `allowed`, that window at 0.6, overage `rejected` with the reason `org_level_disabled`: an account with room and credits off |
+| `withheld` | `past`, then what the meter withholds from a session that leaves |
+
+`--set` gives any header of the standing a value of the asker's own (by
+its name after `anthropic-ratelimit-unified-`; an empty value takes it
+off; sixteen at most), for where the first try shows the harness wants
+another form.
+
+*What it cannot see to.* The session for it has to be a throwaway with a
+harness home of its own (`CLAUDE_CONFIG_DIR`): the harness writes what it
+hears of credits to a file every session of a home reads, and an agent's
+sessions share one home in its pod, so that file is the one way the
+forgery reaches a session it does not name. The meter cannot know either
+thing, and an agent named for the switch can arm it for any session of
+the agents named, a working one too. The lines printed at the arming say
+both; seeing to it is the armer's.
 
 Also not settled: the gate's words read `cachedExtraUsageDisabledReason`,
 which the harness writes to one file for every session of a pod's home
@@ -685,6 +752,19 @@ for the agent wins, a restart). `dispatcher account replay` against the installa
 log (2026-12-03): the 12-02 refusals, nine readings, one rest of account a
 for its five-hour window until 00:00 UTC; the 12-01 one, a rest of account
 a for that model alone.
+The proof switch: `internal/dispatch/meter/proof_test.go` (what each
+phase forges, on an answer as the API sends it; one session, one agent's
+pods, main requests, 2xx; the hour; through the meter itself, the reading
+kept true), `internal/dispatch/api/proof_test.go` (who arms it and for
+what, unset, the hour, off, what the meter is told) and
+`cmd/dispatcher/proof_test.go` (the meter takes up and lets go what the
+dispatcher says, and records each act). `scripts/check-proof.sh CONTEXT`:
+in a trial with the real proxy and meter in front of the stand-in and two
+standing agents, one named: nothing armed, who may not arm it, the three
+phases for one session and nothing for another session or the other
+agent's pod, a header set by hand, each act recorded and the readings
+true, a restart of the meter, off. Not tried with a real harness or on
+the installation: that is the proof itself.
 Not tried: on the installation's own meter, in either mode; a real
 harness against live bindings (a request sent again mid-conversation); a
 subagent started by a subagent.

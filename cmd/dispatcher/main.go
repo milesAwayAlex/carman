@@ -103,6 +103,10 @@ dispatcher account                        which of the model's accounts the prox
 dispatcher account hold NAME --for AGENT,AGENT 'WHY' [--now]   the same may: hold an account for named agents only
                                           (trial: every trial's agents); everybody else stays on the account held
 dispatcher account release --for AGENT,AGENT   stop holding an account for them
+dispatcher account proof [SESSION past|other|withheld [--set NAME=VALUE] | off]
+                                          the owner's and the agents' the installation names for it: for one
+                                          session of such an agent, for an hour at most, the meter forges the
+                                          standing on its answers (ADR 0088); off undoes it at once
 dispatcher account hold NAME 'WHY' [--now]   the owner's, his machine's and the agents' the installation names: tell the
                                           proxy to hold another account. Every live conversation loses its prompt
                                           cache; --now: though sessions are in the middle of a turn
@@ -122,7 +126,7 @@ dispatcher priority again ID                  the owner's: an item that failed w
 
 dispatcher meter                          the egress proxy's meter of model use (ADR 0050)
 dispatcher stand-in                       a stand-in for the model's API, for a trial's proxy and meter: the API's shapes,
-                                          no model; "stand-in ask [--model M] [--stream] [--session ID] [--hour] [--max-tokens N] [--account NAME]" sends it one message through the proxy
+                                          no model; "stand-in ask [--model M] [--stream] [--session ID] [--hour] [--max-tokens N] [--account NAME] [--standing]" sends it one message through the proxy
 dispatcher ready [--for 20s] [-- COMMAND ARG...]   first in a pod: wait until the dispatcher, the memory and the proxy
                                           answer (a pod just made is not known to the network at once), then run COMMAND
 dispatcher source [--print]               a watch's job (ADR 0063): ask the source WATCH describes and tell the dispatcher
@@ -329,7 +333,7 @@ func parse(args []string) ([]string, map[string][]string, error) {
 			flags[n] = append(flags[n], v)
 			continue
 		}
-		if name == "read" || name == "all" || name == "once" || name == "body" || name == "from" || name == "print" || name == "stream" || name == "hour" || name == "again-after-limit" || name == "failed" || name == "json" || name == "default" || name == "hard" || name == "first" || name == "now" { // a switch, not a flag with a value
+		if name == "read" || name == "all" || name == "once" || name == "body" || name == "from" || name == "print" || name == "stream" || name == "hour" || name == "again-after-limit" || name == "failed" || name == "json" || name == "default" || name == "hard" || name == "first" || name == "now" || name == "standing" { // a switch, not a flag with a value
 			flags[name] = append(flags[name], "yes")
 			continue
 		}
@@ -935,13 +939,19 @@ func serve(ctx context.Context) error {
 			accountAgents = append(accountAgents, a)
 		}
 	}
+	var proofAgents []string
+	for _, a := range strings.Split(os.Getenv("DISPATCHER_PROOF_AGENTS"), ",") {
+		if a = strings.TrimSpace(a); a != "" {
+			proofAgents = append(proofAgents, a)
+		}
+	}
 	var readers []string
 	for _, a := range strings.Split(os.Getenv("DISPATCHER_READERS"), ",") {
 		if a = strings.TrimSpace(a); a != "" {
 			readers = append(readers, a)
 		}
 	}
-	srv := &api.Server{Readers: readers, AccountAgents: accountAgents, ModelAccounts: modelAccounts, Store: d, Tokens: tokens, OwnerSHA256: ownerSHA256, Check: check, Log: logger, Messages: messages, Verify: verify, Improve: list, Budget: priorities, Outside: outside, ProxyLimits: proxyLimits,
+	srv := &api.Server{Readers: readers, AccountAgents: accountAgents, ProofAgents: proofAgents, ModelAccounts: modelAccounts, Store: d, Tokens: tokens, OwnerSHA256: ownerSHA256, Check: check, Log: logger, Messages: messages, Verify: verify, Improve: list, Budget: priorities, Outside: outside, ProxyLimits: proxyLimits,
 		Dump: func(ctx context.Context, f *os.File) error {
 			args := []string{"--no-owner", "--no-privileges", "--format=plain"}
 			if dbURL != "" {

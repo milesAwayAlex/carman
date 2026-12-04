@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -645,6 +646,19 @@ func standInAsk(ctx context.Context, flags map[string][]string) error {
 	}
 	fmt.Printf("status %d\ntext %s\nusage %s\nstanding %s, 5h at %s\n", resp.StatusCode, text, usage,
 		resp.Header.Get("anthropic-ratelimit-unified-status"), resp.Header.Get("anthropic-ratelimit-unified-5h-utilization"))
+	if _, all := flags["standing"]; all {
+		// Every header of the standing, as the caller was given it.
+		var lines []string
+		for name, vs := range resp.Header {
+			if short, ok := strings.CutPrefix(strings.ToLower(name), meter.StandingPrefix); ok && len(vs) > 0 {
+				lines = append(lines, "header "+short+": "+vs[0])
+			}
+		}
+		sort.Strings(lines)
+		for _, l := range lines {
+			fmt.Println(l)
+		}
+	}
 	if resp.StatusCode/100 != 2 {
 		os.Exit(3)
 	}

@@ -140,6 +140,10 @@ Built so far:
   watcher types /compact; bounded in requests and time) and moves small
   (`scripts/check-compact.sh CONTEXT`); a session that leaves such an
   account is passed its answers with the rejected standing made allowed.
+  The proof switch: `dispatcher account proof SESSION past|other|withheld`
+  (`off`), by the owner or an agent in `proofAgents` (none as shipped),
+  forges the standing on one session's answers for an hour at most, each
+  act recorded as `model.proof.act` (`scripts/check-proof.sh CONTEXT`).
   Every account is read: the usage
   reading's job asks each account by name (a header the meter follows
   for that job's pods alone and takes off every request), which binds

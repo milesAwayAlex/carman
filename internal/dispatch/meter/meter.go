@@ -98,6 +98,10 @@ type Proxy struct {
 	Sure func(ctx context.Context, ip string) (message.Caller, bool)
 	// AccountHeader is that header (X-Egress-Account when empty).
 	AccountHeader string
+	// Proofs, when set and armed, forges the standing on the answers of
+	// one named session (the proof switch, proof.go). Nil, or nothing
+	// armed: nothing.
+	Proofs *Proofs
 	// MostKept is the longest request kept whole to be sent again (4 MiB
 	// when zero), and MostKeptAll how much is kept of all requests under
 	// way together (64 MiB): beyond either a request is passed on as it
@@ -137,8 +141,10 @@ type request struct {
 	// account: no binding was asked for it.
 	reading bool
 	// side says it is not of its session's main thread (a subagent's, a
-	// helper's, the compaction's own): the harness said so.
-	side bool
+	// helper's, the compaction's own): the harness said so. class is what
+	// it said the request is, where it said.
+	side  bool
+	class string
 }
 
 func (p *Proxy) accountHeader() string {
@@ -253,7 +259,8 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	// The harness names its session on each request: the agent's own word,
 	// kept beside the proxy's, to find a conversation by.
-	rq := &request{who: who, credential: cred, account: account, metered: metered(r), session: r.Header.Get("X-Claude-Code-Session-Id"), model: model, reading: reading}
+	rq := &request{who: who, credential: cred, account: account, metered: metered(r), session: r.Header.Get("X-Claude-Code-Session-Id"), model: model, reading: reading,
+		class: strings.ToLower(r.Header.Get("X-Claude-Code-Request-Class"))}
 	if reading {
 		// A reading: no session is bound by it and none is placed. Its
 		// answer says how the account stands, a resting one too.
@@ -495,6 +502,11 @@ func (p *Proxy) build() {
 			// differ, for a session that leaves the account it is of.
 			if resp.StatusCode/100 == 2 && !rq.reading && saysRejected(resp.Header) && p.Bindings.Withholds(rq.session, rq.account) {
 				withhold(resp.Header)
+			}
+			// The proof switch: for the one session a proof is armed for,
+			// the standing the caller is shown is forged (proof.go).
+			if rq.metered && !rq.reading {
+				p.Proofs.Forge(rq.session, rq.who.Agent, rq.class, rq.account, or(asked, rq.model), resp.StatusCode, resp.Header)
 			}
 			if !rq.metered || resp.StatusCode/100 != 2 {
 				p.Ledger.add(rq.who, "", func(t *Record) {
