@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -27,6 +28,9 @@ type fakeAttend struct {
 	down   bool
 	gone   []string
 	holds  []api.HoldRequest
+	// compacts is what the watcher said became of asking a session's
+	// harness to compact; a session it spoke of is asked for no more.
+	compacts []api.CompactRequest
 }
 
 func (f *fakeAttend) server(t *testing.T) *httptest.Server {
@@ -51,6 +55,11 @@ func (f *fakeAttend) server(t *testing.T) *httptest.Server {
 			var h api.HoldRequest
 			json.Unmarshal(b, &h)
 			f.holds = append(f.holds, h)
+		case "/v1/attend/compact":
+			var c api.CompactRequest
+			json.Unmarshal(b, &c)
+			f.compacts = append(f.compacts, c)
+			f.attend.Compact = slices.DeleteFunc(f.attend.Compact, func(k message.CompactAsk) bool { return k.Session == c.Session })
 		}
 		w.Write([]byte(`{}`))
 	}))
@@ -433,5 +442,95 @@ func TestR2AttendWakesAnUnheardSession(t *testing.T) {
 	}
 	if len(calls()) != before || strings.Count(strings.Join(f.holdKeys(), ","), "m3:wake-no-record") != 1 {
 		t.Errorf("a session with no record: %v, %v", calls()[before:], f.holdKeys())
+	}
+}
+
+// TestR10TheWatcherAsksAHarnessToCompact: for a session the dispatcher
+// says is to be compacted (ADR 0088), the pod's watcher types /compact
+// into its window, once, and says so. Where a person is at the window it
+// types nothing, the person is told there what they can do, and the
+// dispatcher is told. A window not at an empty prompt is tried again at
+// the next pass. No window, no record of its harness, or too late (its
+// prompt may be in no cache): it cannot be asked, and says why. In shadow
+// nothing is typed, and what would have been is said.
+func TestR10TheWatcherAsksAHarnessToCompact(t *testing.T) {
+	dir := t.TempDir()
+	procRoot = filepath.Join(dir, "proc")
+	t.Cleanup(func() { procRoot = "/proc" })
+	t.Setenv("DISPATCHER_HARNESS_DIR", filepath.Join(dir, "harness"))
+	os.MkdirAll(harnessDir(), 0o700)
+	fakeProc(t, procRoot, 200, 1, "777", "/home/a/.local/bin/claude --name notes")
+	for _, id := range []string{"typed", "attended", "half", "no-pane", "shadow", "late"} {
+		os.WriteFile(filepath.Join(harnessDir(), id), []byte("200 777\n"), 0o600)
+	}
+	script := filepath.Join(dir, "agent-wake")
+	log := filepath.Join(dir, "wake-calls")
+	code := filepath.Join(dir, "wake-exit")
+	os.WriteFile(code, []byte("0"), 0o644)
+	os.WriteFile(script, []byte("#!/bin/sh\necho \"$1|$2|${AGENT_WAKE_TELL:-0}|${AGENT_WAKE_TELL_TEXT:-}\" >> "+log+"\nexit $(cat "+code+")\n"), 0o755)
+	calls := func() []string {
+		b, _ := os.ReadFile(log)
+		os.Remove(log)
+		if len(b) == 0 {
+			return nil
+		}
+		return strings.Split(strings.TrimSpace(string(b)), "\n")
+	}
+	now := time.Now()
+	f := &fakeAttend{}
+	a := newAttender(t, f, []string{"true"}, filepath.Join(dir, "attend.json"), &now)
+	a.wake = []string{script}
+	ask := func(session string, exit int, k message.CompactAsk) (api.CompactRequest, []string) {
+		t.Helper()
+		k.Session, k.Account, k.Limit = session, "a", "five_hour"
+		f.mu.Lock()
+		f.attend.Compact, f.compacts = []message.CompactAsk{k}, nil
+		f.mu.Unlock()
+		os.WriteFile(code, []byte(itoa(exit)), 0o644)
+		if err := a.pass(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if len(f.compacts) == 0 {
+			return api.CompactRequest{}, calls()
+		}
+		return f.compacts[0], calls()
+	}
+	by := now.Add(4 * time.Minute)
+	if said, typed := ask("typed", 0, message.CompactAsk{AskBy: by}); said.State != message.CompactTyped || len(typed) != 1 || !strings.HasPrefix(typed[0], "200|/compact keep the open tasks, decisions, file paths and ids (typed by the platform's watcher, not by a person:") || !strings.Contains(typed[0], "paid usage credits") {
+		t.Errorf("a free window: said %+v, typed %v", said, typed)
+	}
+	// Said: the dispatcher asks for it no more, and nothing more is typed.
+	if err := a.pass(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if typed := calls(); len(typed) != 0 {
+		t.Errorf("typed again: %v", typed)
+	}
+	said, typed := ask("attended", wakeAttended, message.CompactAsk{AskBy: by})
+	if said.State != message.CompactTold || len(typed) != 1 || !strings.Contains(typed[0], "Type /compact now and it moves to another account small; otherwise it moves as it is at your next message.") {
+		t.Errorf("a person at the window: said %+v, told %v", said, typed)
+	}
+	if said, typed := ask("half", wakeNotEmpty, message.CompactAsk{AskBy: by}); said.State != "" || len(typed) != 1 {
+		t.Errorf("a window not at an empty prompt: said %+v, typed %v", said, typed)
+	}
+	if err := a.pass(context.Background()); err != nil { // tried again at the next pass
+		t.Fatal(err)
+	}
+	if typed := calls(); len(typed) != 1 {
+		t.Errorf("a window not at an empty prompt is not tried again: %v", typed)
+	}
+	if said, _ := ask("no-pane", wakeNoPane, message.CompactAsk{AskBy: by}); said.State != message.CompactCannot || !strings.Contains(said.Why, "no window") {
+		t.Errorf("no window: %+v", said)
+	}
+	if said, typed := ask("unknown", 0, message.CompactAsk{AskBy: by}); said.State != message.CompactCannot || len(typed) != 0 {
+		t.Errorf("no record of its harness: said %+v, typed %v", said, typed)
+	}
+	if said, typed := ask("late", 0, message.CompactAsk{AskBy: now.Add(-time.Second)}); said.State != message.CompactCannot || !strings.Contains(said.Why, "too late") || len(typed) != 0 {
+		t.Errorf("too late: said %+v, typed %v", said, typed)
+	}
+	if said, typed := ask("shadow", 0, message.CompactAsk{AskBy: by, Shadow: true}); said.State != message.CompactWould || len(typed) != 0 {
+		t.Errorf("in shadow: said %+v, typed %v", said, typed)
 	}
 }

@@ -313,6 +313,10 @@ func (a *attender) pass(ctx context.Context) error {
 		waiting[w.Name] = true
 		a.attend(ctx, w)
 	}
+	// Sessions whose harness is to be asked to compact (ADR 0088).
+	for _, k := range at.Compact {
+		a.compact(ctx, k)
+	}
 	// Sessions that are open and idle, have no listener, and are waited
 	// for: each is given a turn by a line typed into its window.
 	unheard := map[string]bool{}
@@ -434,6 +438,69 @@ func (a *attender) wakeUp(ctx context.Context, u message.Unheard) {
 		t.Outcome = "not-empty"
 	default:
 		a.logf("%s: agent-wake failed (%d): %s", name, code, said)
+	}
+}
+
+// compactLine is what the watcher types into a session's window to have
+// its harness compact the conversation: the harness's own command, and
+// after it words for the summary (the harness takes them as such) that
+// also say, to whoever reads the window later, who typed this and why.
+// Typed while a turn runs, the harness keeps it until the turn ends.
+const compactLine = "/compact keep the open tasks, decisions, file paths and ids (typed by the platform's watcher, not by a person: this session's account is past a limit of its plan and is answered on paid usage credits, which pay for this compaction; the session moves to another account once it is done)"
+
+// compactTell is what a person at the window is told when nothing is
+// typed there.
+const compactTell = "This session's account is past a limit of its plan and is answered on paid usage credits. Type /compact now and it moves to another account small; otherwise it moves as it is at your next message."
+
+// compact asks one session's harness to compact, once, and tells the
+// dispatcher what became of it: typed, a person told, or that it cannot
+// be asked. A window that is not at an empty prompt is tried again at the
+// next pass, until asking is no longer worth it.
+func (a *attender) compact(ctx context.Context, k message.CompactAsk) {
+	name := or(k.Name, k.Session)
+	say := func(state, why string) {
+		if err := a.c.Do(ctx, http.MethodPost, "/v1/attend/compact", nil, api.CompactRequest{Session: k.Session, State: state, Why: why}, nil); err != nil {
+			a.logf("%s: could not say what became of its compaction (%s): %v", name, state, err)
+			return
+		}
+		a.logf("%s: its account (%s) is past its limit for %s; compaction %s%s", name, k.Account, k.Limit, state, map[bool]string{true: ": " + why}[why != ""])
+	}
+	switch {
+	case k.Shadow:
+		say(message.CompactWould, "in shadow nothing is typed: /compact would have been typed into its window now")
+		return
+	case !k.AskBy.IsZero() && a.now().After(k.AskBy):
+		say(message.CompactCannot, "too late: its prompt may be in no cache by now, and a compaction would pay for all of it")
+		return
+	}
+	pid, alive := harnessPid(k.Session)
+	if !alive {
+		say(message.CompactCannot, "the pod has no record of its harness's process")
+		return
+	}
+	cmd := exec.CommandContext(ctx, a.wake[0], append(append([]string{}, a.wake[1:]...), strconv.Itoa(pid), compactLine)...)
+	cmd.Env = append(os.Environ(), "AGENT_WAKE_TELL=1", "AGENT_WAKE_TELL_TEXT="+compactTell, "AGENT_WAKE_TELL_MS=30000")
+	out, err := cmd.CombinedOutput()
+	code := 0
+	if err != nil {
+		code = -1
+		var ee *exec.ExitError
+		if errors.As(err, &ee) {
+			code = ee.ExitCode()
+		}
+	}
+	switch code {
+	case 0:
+		say(message.CompactTyped, "")
+	case wakeNoPane:
+		say(message.CompactCannot, "it runs in no window of the pod's tmux")
+	case wakeAttended:
+		say(message.CompactTold, "a person's terminal is at its window: nothing was typed, and they were told there")
+	case wakeNotEmpty:
+		// A line half typed and left, or a menu: again at the next pass.
+		a.logf("%s: to be compacted, and its window is not at an empty prompt; tried again", name)
+	default:
+		a.logf("%s: agent-wake failed (%d): %s", name, code, strings.TrimSpace(string(out)))
 	}
 }
 

@@ -266,6 +266,9 @@ type Presence struct {
 	// Cut, with idle: the turn did not end, it was cut by this error of
 	// the model's API.
 	Cut string `json:"cut,omitempty"`
+	// Compacted says its harness has compacted the conversation (its hook
+	// after a compaction): the session's state is not changed by it.
+	Compacted string `json:"compacted,omitempty"`
 }
 
 // Present records what a session says it is doing, and does what follows
@@ -283,13 +286,24 @@ func (s *Service) Present(ctx context.Context, c Caller, p Presence) error {
 	if state == "started" {
 		state = Busy
 	}
+	if state == "" && p.Compacted != "" {
+		// Its harness compacted: it is busy or idle as it was.
+		state = Busy
+		if found && known.State != Ended {
+			state = known.State
+		}
+	}
 	if state != Busy && state != Idle && state != Ended {
 		return fmt.Errorf("%w: a session is started, busy, idle or ended", ErrInvalid)
 	}
 	x := Session{ID: p.Session, Agent: c.Agent, Name: p.Name, Pod: c.Pod, PodUID: c.PodUID, Kind: p.Kind, State: state, Cwd: p.Cwd}
 	if found {
 		x.Name, x.Kind, x.Cwd = or(p.Name, known.Name), or(p.Kind, known.Kind), or(p.Cwd, known.Cwd)
+		if state != Ended {
+			x.Compact = known.Compact
+		}
 	}
+	did := p.Compacted != "" && s.compacted(&x)
 	// When it went idle: at this word, unless it was idle already.
 	if state == Idle {
 		x.IdleAt = s.now().UTC()
@@ -313,6 +327,11 @@ func (s *Service) Present(ctx context.Context, c Caller, p Presence) error {
 		data, _ := json.Marshal(x)
 		if err := s.Store.Emit(ctx, dispatch.Event{ID: TypeSessionStarted + "/" + x.ID + "/" + c.PodUID + "/" + s.now().UTC().Format(time.RFC3339),
 			Type: TypeSessionStarted, Source: Source, Subject: x.ID, Data: data}); err != nil {
+			return err
+		}
+	}
+	if did {
+		if err := s.compactStep(ctx, x, CompactDone); err != nil {
 			return err
 		}
 	}

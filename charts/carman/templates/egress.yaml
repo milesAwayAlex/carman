@@ -330,9 +330,23 @@ spec:
             - name: METER_BINDING
               value: {{ $binding }}
             {{- $extra := .extraUsage | default "avoid" | toString }}
-            {{- if not (has $extra (list "avoid" "use")) }}{{ fail (printf "egress.model.accounts.extraUsage is avoid (no new session goes to an account answered on extra usage) or use; got %q" $extra) }}{{ end }}
+            {{- if not (has $extra (list "avoid" "use" "compact")) }}{{ fail (printf "egress.model.accounts.extraUsage is avoid (no new session goes to an account answered on extra usage), use, or compact (as avoid, and a large session there is compacted before it moves); got %q" $extra) }}{{ end }}
             - name: METER_EXTRA_USAGE
               value: {{ $extra }}
+            {{- if eq $extra "compact" }}
+            {{- with .compactOver }}
+            - name: METER_COMPACT_OVER
+              value: {{ int64 . | quote }}
+            {{- end }}
+            {{- with .compactWithin }}
+            - name: METER_COMPACT_WITHIN
+              value: {{ int . | quote }}
+            {{- end }}
+            {{- with .compactWait }}
+            - name: METER_COMPACT_WAIT
+              value: {{ . | quote }}
+            {{- end }}
+            {{- end }}
             {{- with .bindingOrder }}
             - name: METER_BINDING_ORDER
               value: {{ join "," . | quote }}

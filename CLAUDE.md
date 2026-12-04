@@ -133,7 +133,14 @@ Built so far:
   request again on the account the session moves to, and a hold still
   brings everybody to one account. `dispatcher account` shows it,
   `dispatcher account replay` checks the rule on the log's refusals
-  (`scripts/check-binding.sh CONTEXT`). Every account is read: the usage
+  (`scripts/check-binding.sh CONTEXT`). `extraUsage` says what is done
+  about an account answered past a limit on paid extra usage: `avoid`
+  (no new session there), `use`, or `compact`: a session with a large
+  prompt is kept there until its harness has compacted (the pod's
+  watcher types /compact; bounded in requests and time) and moves small
+  (`scripts/check-compact.sh CONTEXT`); a session that leaves such an
+  account is passed its answers with the rejected standing made allowed.
+  Every account is read: the usage
   reading's job asks each account by name (a header the meter follows
   for that job's pods alone and takes off every request), which binds
   nothing and reads a resting account too

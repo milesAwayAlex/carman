@@ -74,6 +74,15 @@ type Would struct {
 	// Of such a rest: what new sessions do about extra usage when every
 	// account rests, avoid or use (Bindings.UseExtra).
 	Extra string `json:"extra_usage,omitempty"`
+	// Of a move after a stay to be compacted: that it compacted first, or
+	// why it did not. Of a stay to be compacted (leaving): until when the
+	// session's harness is to be asked, after which its prompt may be in
+	// no cache and a compaction would pay for all of it.
+	Compacted string     `json:"compacted,omitempty"`
+	AskBy     *time.Time `json:"ask_by,omitempty"`
+	// Of a move after such a stay: how many of the session's answers were
+	// passed on to it with the account's rejected standing made allowed.
+	Withheld int `json:"withheld,omitempty"`
 	// Of a hold: when the proxy was told, which is before it was followed.
 	Said *time.Time `json:"said,omitempty"`
 	At   time.Time  `json:"at"`
@@ -107,10 +116,39 @@ type Bound struct {
 	requests int64
 	by       map[string]int64  // what it sent, by model: says which is its main one
 	prefixes []int64           // of its main model's last answers
+	prompts  []int64           // the same with what was not cached
+	before   time.Time         // when it asked last before this request
+	leftOver string            // the account it moved off because that one is past a limit and answered
 	aside    map[string]string // a model's requests sent elsewhere, by model
 	// trying says the session was placed on an account that rests, to
 	// find out whether it still does: it stays until that account answers.
 	trying bool
+	// Leaving is set while the session stays on an account that is past
+	// a limit, to be compacted before it moves; Asked is, by limit, the
+	// rest (its end) for which it was asked to compact: once for each.
+	Leaving *Leaving         `json:"leaving,omitempty"`
+	Asked   map[string]int64 `json:"asked_to_compact,omitempty"`
+}
+
+// Leaving is a session that stays on an account past a limit until its
+// harness has compacted, or a bound is reached.
+type Leaving struct {
+	Limit    string    `json:"limit"`
+	Until    int64     `json:"until"`
+	Since    time.Time `json:"since"`
+	Requests int       `json:"requests"` // sent on since, each paid for apart from the plan
+	Prefix   int64     `json:"prefix"`   // its prompt then, in tokens
+	// Next says it moves at its next request as it is, unless it has
+	// compacted before: a person is at its window and was told. Done
+	// says its harness has compacted.
+	Next bool `json:"next,omitempty"`
+	Done bool `json:"done,omitempty"`
+	// AskBy is until when its prompt is surely cached on the account: a
+	// compaction asked for later would pay for the whole of it as input.
+	AskBy time.Time `json:"ask_by"`
+	// Withheld is how many of its answers were passed on with the
+	// account's rejected standing made allowed (withhold.go).
+	Withheld int `json:"withheld,omitempty"`
 }
 
 // BindingTable is the bindings as kept between two meters.
@@ -162,6 +200,23 @@ type Bindings struct {
 	// True (use): it goes to the one that answers. Either way a session
 	// bound to such an account, with nowhere else to go, stays there.
 	UseExtra bool
+	// Compact: a session with a large prompt, bound to an account that
+	// is past a limit and answered on extra usage, is not moved at once.
+	// It stays, its harness is asked to compact (by whoever listens to
+	// what is told: kind leaving), and it moves when that is done, so
+	// that the other account writes a small prompt. New sessions are
+	// placed as with avoid. CompactOver is the prompt, in tokens, above
+	// which a session is large (200000 when zero); CompactWithin how many
+	// requests, and CompactWait how long, it may go on past the limit
+	// before it moves as it is (12 and ten minutes when zero): each such
+	// request is paid for apart from the plan. CanCompact says whether a
+	// session's harness can be asked at all: one with a window in a
+	// standing agent's pod (none when nil).
+	Compact       bool
+	CompactOver   int64
+	CompactWithin int
+	CompactWait   time.Duration
+	CanCompact    func(session, agent string) bool
 	// Lapse is how long after a session's last request its binding lives:
 	// its prompt cache's hour and a margin (65m when zero).
 	Lapse time.Duration
@@ -883,6 +938,13 @@ type Asked struct {
 	// Kept says the request is kept whole and can be sent again on
 	// another account if the one it goes out on refuses it.
 	Kept bool
+	// Compacting says the request is the harness's own compaction of the
+	// session (it says so in a header), and Compacted that it is the
+	// first of the session's main thread after one.
+	Compacting, Compacted bool
+	// Class is what the harness says the request is, where it says: main,
+	// subagent, workflow, compaction or auxiliary.
+	Class string
 }
 
 // Ask says which account a request would go out on, were bindings live.
@@ -939,7 +1001,25 @@ func (b *Bindings) Ask(q Asked) string {
 		b.tell(Would{Kind: "placed", Session: s.Session, Agent: s.Agent, Model: s.Model, To: to, Why: why, Turns: s.Turns,
 			Actual: q.Actual, Readings: b.readings(now), At: now})
 	}
+	if !q.Again {
+		s.before = s.Last
+	}
 	s.Last = now
+	if l := s.Leaving; l != nil && !q.Again {
+		switch {
+		case q.Compacting:
+			// The one request worth paying for: it reads the prompt where
+			// it is cached, whatever bound has run out meanwhile.
+			return s.Account
+		case q.Compacted || l.Done:
+			// It has compacted (its compaction was answered, or the
+			// harness says this is the first request after one): this
+			// request is the first to go out elsewhere.
+			l.Done = true
+			b.move(s, l.Limit, l.Until, nil, q.Actual, now)
+			return s.Account
+		}
+	}
 	if q.Model == "" {
 		return s.Account
 	}
@@ -950,9 +1030,17 @@ func (b *Bindings) Ask(q Asked) string {
 		s.by = map[string]int64{}
 	}
 	if !q.Again && (len(s.by) < 16 || s.by[q.Model] != 0) {
-		s.by[q.Model]++
-		if q.Hour {
-			s.by[q.Model] += 1000
+		switch {
+		case q.Class == "main":
+			// The harness's own word: its main thread asks on this model.
+			s.by[q.Model] += 1001
+		case q.Class != "":
+			s.by[q.Model] += 0 // a subagent's, a helper's: not the session's own
+		default:
+			s.by[q.Model]++
+			if q.Hour {
+				s.by[q.Model] += 1000
+			}
 		}
 	}
 	if s.by[q.Model] > s.by[s.Model] && q.Model != s.Model {
@@ -964,6 +1052,14 @@ func (b *Bindings) Ask(q Asked) string {
 		// the one sent to find out whether the account still rests.
 		if limit, until := b.resting(s.Account, s.Model, now); limit != "" && !s.trying {
 			b.move(s, limit, until, nil, q.Actual, now)
+			if s.Leaving != nil && !q.Again {
+				s.Leaving.Requests++ // this one goes out past the limit
+			}
+		} else if s.Leaving != nil && limit == "" {
+			// The rest is over: there is nothing to leave.
+			s.Leaving, b.changed = nil, true
+			b.tell(Would{Kind: "stays", Session: s.Session, Agent: s.Agent, Model: s.Model, From: s.Account, Actual: q.Actual, At: now,
+				Why: fmt.Sprintf("account %s rests no more: the session stays, and need not be compacted for that", s.Account)})
 		}
 		return s.Account
 	}
@@ -1002,25 +1098,212 @@ func (b *Bindings) Ask(q Asked) string {
 // session's model, and rests for that limit.
 func (b *Bindings) move(s *Bound, limit string, until int64, standing *LimitInfo, actual string, now time.Time) {
 	from := s.Account
-	to, why := b.place(s.Session, s.Agent, s.Model, now, false)
-	if to == "" || to == from {
+	over := b.over[from][limit]
+	// To be compacted first: it stays, and whoever listens asks its
+	// harness to compact. Once for a rest.
+	compacted := ""
+	switch l := s.Leaving; {
+	case l != nil && !over:
+		// Refused now: the extra usage is spent. It leaves as it is.
+		compacted = fmt.Sprintf("not compacted: the API refuses the account now, after %d requests past the limit", l.Requests)
+	case l != nil && l.Done:
+		// Compacted: it leaves with a small prompt.
+	case l != nil:
+		within, wait := b.compactWithin(), b.compactWait()
+		switch {
+		case l.Requests >= within:
+			compacted = fmt.Sprintf("not compacted: its turn went on for %d requests past the limit without ending", l.Requests)
+		case now.Sub(l.Since) >= wait:
+			compacted = fmt.Sprintf("not compacted: %s past the limit, and its harness has not compacted", now.Sub(l.Since).Round(time.Second))
+		case l.Next && l.Requests > 0:
+			compacted = "not compacted: a person is at its window and went on"
+		default:
+			return // it stays, to be compacted
+		}
+	case over && b.Compact && s.Asked[limit] != until && s.prompt() >= b.compactOver() && b.CanCompact != nil && b.CanCompact(s.Session, s.Agent) && b.cached(s, standing != nil, now).After(now):
+		if s.Asked == nil {
+			s.Asked = map[string]int64{}
+		}
+		s.Asked[limit] = until
+		s.Leaving = &Leaving{Limit: limit, Until: until, Since: now, Prefix: s.prompt(), AskBy: b.cached(s, standing != nil, now)}
+		b.changed = true
+		b.tell(Would{Kind: "leaving", Session: s.Session, Agent: s.Agent, Model: s.Model, From: from, Over: true, Limit: limit, Until: until,
+			CacheTokens: s.prompt(), Actual: actual, At: now, AskBy: &s.Leaving.AskBy,
+			Why: fmt.Sprintf("account %s is past its limit for %s (%s) and answers on extra usage; the session's prompt is %s tokens, so it stays to be compacted, and moves when that is done: at most %d more requests or %s",
+				from, s.Model, strings.TrimPrefix(limit, "own/"), tokens(s.prompt()), b.compactWithin(), b.compactWait())})
 		return
 	}
-	over := b.over[from][limit]
+	left := s.Leaving
+	s.Leaving = nil
+	if left != nil {
+		b.changed = true
+		if compacted == "" {
+			compacted = fmt.Sprintf("compacted first: its prompt was %s tokens", tokens(left.Prefix))
+			// What it writes from here is not known until it asks.
+			s.Prefix, s.prefixes, s.prompts = 0, nil, nil
+		}
+	}
+	// stays says it is not moved after all, having been held to compact.
+	stays := func(why string) {
+		if left != nil {
+			b.tell(Would{Kind: "stays", Session: s.Session, Agent: s.Agent, Model: s.Model, From: from, Over: over, Limit: limit, Until: until,
+				Compacted: compacted, Requests: int64(left.Requests), Actual: actual, At: now, Why: compacted + "; " + why})
+		}
+	}
+	to, why := b.place(s.Session, s.Agent, s.Model, now, false)
+	if to == "" || to == from {
+		stays(fmt.Sprintf("no other account to go to: it stays on account %s", from))
+		return
+	}
 	if over {
 		// Its account answers still, on extra usage: it moves only to an
 		// account that does not rest for its model.
 		if _, rests := b.resting(to, s.Model, now); rests != 0 {
+			stays(fmt.Sprintf("every other account rests for %s: it stays on account %s, where it is answered on extra usage", s.Model, from))
 			return
 		}
 	}
-	s.Account, s.aside = to, nil
+	s.Account, s.aside, s.leftOver = to, nil, ""
+	if over {
+		s.leftOver = from
+	}
 	said := fmt.Sprintf("the API refused account %s for %s (%s), and it rests for that until %s; %s", from, s.Model, strings.TrimPrefix(limit, "own/"), at(until), why)
 	if over {
 		said = fmt.Sprintf("account %s is past its limit for %s (%s) and answers on extra usage, and rests for that until %s; %s", from, s.Model, strings.TrimPrefix(limit, "own/"), at(until), why)
 	}
-	b.tell(Would{Kind: "moved", Session: s.Session, Agent: s.Agent, Model: s.Model, From: from, To: to, Why: said, Over: over,
-		Limit: limit, Until: until, Standing: standing, CacheTokens: s.Prefix, Actual: actual, At: now})
+	w := Would{Kind: "moved", Session: s.Session, Agent: s.Agent, Model: s.Model, From: from, To: to, Why: said, Over: over,
+		Limit: limit, Until: until, Standing: standing, CacheTokens: s.Prefix, Actual: actual, At: now}
+	if left != nil {
+		w.Why, w.Compacted, w.Requests, w.Withheld = said+"; "+compacted, compacted, int64(left.Requests), left.Withheld
+	}
+	b.tell(w)
+}
+
+// cached is until when a session's prompt is surely in the cache of the
+// account it is on. Past a limit, on extra usage, the harness asks for the
+// five-minute cache only (seen in its documentation, not tried): a session
+// answered past the limit (own) has four minutes from now. One that was
+// quiet when the limit came wrote its prompt for the hour at its last
+// request before: it has what is left of that hour.
+func (b *Bindings) cached(s *Bound, own bool, now time.Time) time.Time {
+	if own || s.before.IsZero() {
+		return now.Add(4 * time.Minute)
+	}
+	return s.before.Add(55 * time.Minute)
+}
+
+// prompt is the session's prompt, in tokens: the largest its main model's
+// last answers were asked with.
+func (s *Bound) prompt() int64 {
+	n := s.Prefix
+	for _, p := range s.prompts {
+		n = max(n, p)
+	}
+	return n
+}
+
+func (b *Bindings) compactOver() int64 {
+	if b.CompactOver > 0 {
+		return b.CompactOver
+	}
+	return 200000
+}
+
+func (b *Bindings) compactWithin() int {
+	if b.CompactWithin > 0 {
+		return b.CompactWithin
+	}
+	return 12
+}
+
+func (b *Bindings) compactWait() time.Duration {
+	if b.CompactWait > 0 {
+		return b.CompactWait
+	}
+	return 10 * time.Minute
+}
+
+// tokens says a count of tokens shortly.
+func tokens(n int64) string {
+	if n >= 1000 {
+		return fmt.Sprintf("%dk", (n+500)/1000)
+	}
+	return fmt.Sprintf("%d", n)
+}
+
+// Withholds says an answer of an account to a session is to be passed on
+// with the account's rejected standing made allowed (withhold.go). It is,
+// where the bindings decide, for a session that leaves that account
+// because it is past a limit and answered all the same: one kept there a
+// little longer to be compacted, and one that has just moved off it (the
+// answer that set off the move, and any still on its way from there). It
+// is not for a session that stays on such an account, having nowhere to
+// go. It counts the answers of a stay.
+func (b *Bindings) Withholds(session, account string) bool {
+	if b == nil || !b.Live || session == "" {
+		return false
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	s := b.byID[session]
+	switch {
+	case s == nil:
+		return false
+	case s.Leaving != nil && s.Account == account:
+		s.Leaving.Withheld++
+		return true
+	}
+	// Moved off that account because it is past a limit: what still comes
+	// from there is not this session's standing any more.
+	return s.leftOver == account && s.Account != account
+}
+
+// LeavingSessions are the sessions kept on an account to be compacted.
+func (b *Bindings) LeavingSessions() []string {
+	if b == nil {
+		return nil
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	var out []string
+	for id, s := range b.byID {
+		if s.Leaving != nil {
+			out = append(out, id)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// Compacted is told what became of asking a session's harness to compact:
+// "done" (it has compacted: the session moves now), "cannot" (it cannot be
+// asked: it moves now, as it is), or "told" (a person is at its window and
+// was told: it moves at its next request as it is, unless it compacts
+// before). A session that is not leaving is left alone.
+func (b *Bindings) Compacted(session, outcome string) {
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	s := b.byID[session]
+	if s == nil || s.Leaving == nil {
+		return
+	}
+	now, l := b.now(), s.Leaving
+	switch outcome {
+	case "told":
+		l.Next, b.changed = true, true
+		return
+	case "done":
+		l.Done = true
+	case "cannot":
+		// As the bound of requests would: it leaves as it is.
+		l.Requests = max(l.Requests, b.compactWithin())
+	default:
+		return
+	}
+	b.move(s, l.Limit, l.Until, nil, s.Account, now)
 }
 
 func (b *Bindings) lapsed(s *Bound, now time.Time) {
@@ -1090,6 +1373,9 @@ type Answered struct {
 	// Sent is when the request was sent (Sent of the bindings, asked then).
 	// An answer that does not say ends no rest.
 	Sent time.Time
+	// Compacting says the request was the harness's compaction of the
+	// session: answered, the session has compacted.
+	Compacting bool
 	// Reading says the request was a reading of the account, sent to it
 	// by name whether it rests or not: refused, it has asked the account
 	// whether it still rests, as a session's first message would be sent
@@ -1111,6 +1397,13 @@ func (b *Bindings) Answered(a Answered) {
 	now := b.now()
 	if a.Said {
 		b.saw(a.Actual, a.Model, a.Info, a.Sent, now)
+	}
+	if s := b.byID[a.Session]; a.Compacting && a.Status/100 == 2 && s != nil && s.Leaving != nil && s.Account == a.Actual {
+		// Its compaction is answered: whatever it asks next goes out
+		// elsewhere (its move is made when it asks, or when a hook says
+		// the compaction is done, whichever is first).
+		s.Leaving.Done, b.changed = true, true
+		return
 	}
 	refused, _ := Classify(a.Status, a.Info, a.Said, now)
 	if len(refused) == 0 {
@@ -1160,6 +1453,9 @@ func (b *Bindings) Answered(a Answered) {
 			extra := ""
 			if r.Over {
 				extra = map[bool]string{false: "avoid", true: "use"}[b.UseExtra]
+				if b.Compact {
+					extra = fmt.Sprintf("compact, over %s tokens, within %d requests or %s", tokens(b.compactOver()), b.compactWithin(), b.compactWait())
+				}
 			}
 			b.tell(Would{Kind: "rested", From: a.Actual, Model: a.Model, Limit: k, Until: r.Until, Standing: &info, Agent: a.Agent, Over: r.Over, Extra: extra, Why: why, At: now})
 		case r.Named && r.Until > st.Rests[k]:
@@ -1186,7 +1482,7 @@ func (b *Bindings) Answered(a Answered) {
 
 // Counted takes what an answer said it used, for the tally and for the
 // size of the session's cached prompt.
-func (b *Bindings) Counted(session, model, would, actual string, tokens map[string]int64) {
+func (b *Bindings) Counted(session, model, would, actual string, tokens map[string]int64, side ...bool) {
 	if b == nil || actual == "" {
 		return
 	}
@@ -1196,7 +1492,7 @@ func (b *Bindings) Counted(session, model, would, actual string, tokens map[stri
 	if s := b.byID[session]; s != nil {
 		turns = s.Turns
 		s.requests++
-		if model == s.Model {
+		if model == s.Model && !(len(side) > 0 && side[0]) {
 			// Its cached prompt: the most its last few answers read or wrote.
 			s.prefixes = append(s.prefixes, tokens["cache_read_input_tokens"]+tokens["cache_creation_input_tokens"])
 			if len(s.prefixes) > 4 {
@@ -1205,6 +1501,12 @@ func (b *Bindings) Counted(session, model, would, actual string, tokens map[stri
 			s.Prefix = 0
 			for _, p := range s.prefixes {
 				s.Prefix = max(s.Prefix, p)
+			}
+			// Its whole prompt, what was not cached too: what the harness
+			// counts when it decides to compact.
+			s.prompts = append(s.prompts, tokens["input_tokens"]+tokens["cache_read_input_tokens"]+tokens["cache_creation_input_tokens"])
+			if len(s.prompts) > 4 {
+				s.prompts = s.prompts[len(s.prompts)-4:]
 			}
 		}
 	}
@@ -1266,7 +1568,7 @@ func (b *Bindings) Table() (BindingTable, bool) {
 	now := b.now()
 	t := BindingTable{At: now, Live: b.Live, Turn: b.turn, Held: b.heldSeen, Bindings: make([]Bound, 0, len(b.byID))}
 	for _, s := range b.byID {
-		t.Bindings = append(t.Bindings, Bound{Session: s.Session, Account: s.Account, Agent: s.Agent, Model: s.Model, Turns: s.Turns, Placed: s.Placed, Last: s.Last, Prefix: s.Prefix})
+		t.Bindings = append(t.Bindings, Bound{Session: s.Session, Account: s.Account, Agent: s.Agent, Model: s.Model, Turns: s.Turns, Placed: s.Placed, Last: s.Last, Prefix: s.Prefix, Leaving: s.Leaving, Asked: s.Asked})
 	}
 	sort.Slice(t.Bindings, func(i, j int) bool { return t.Bindings[i].Session < t.Bindings[j].Session })
 	for n, s := range b.stand {

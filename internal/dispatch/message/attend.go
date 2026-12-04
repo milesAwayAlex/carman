@@ -26,6 +26,9 @@ type Attend struct {
 	// Unheard are the sessions that run in the caller's pod, idle with no
 	// listener, that messages wait for.
 	Unheard []Unheard `json:"unheard"`
+	// Compact are the sessions that run in the caller's pod whose harness
+	// is to be asked to compact (ADR 0088).
+	Compact []CompactAsk `json:"compact,omitempty"`
 }
 
 // Awaited is a name of a session that messages wait for.
@@ -57,6 +60,9 @@ func (s *Service) Attending(ctx context.Context, c Caller) (Attend, error) {
 	all, err := s.Store.Sessions(ctx, c.Agent, s.now().Add(-s.keep()))
 	if err != nil {
 		return out, err
+	}
+	if !c.Host {
+		out.Compact = s.compactsFor(all, c)
 	}
 	byName := map[string][]Session{} // the latest first
 	running := map[string]bool{}

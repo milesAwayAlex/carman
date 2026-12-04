@@ -2,15 +2,19 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"carman/internal/dispatch/message"
 )
 
 // TestR2HookOff: with CMEM_HOOK=off (or DISPATCHER_HOOK=off) the
@@ -223,5 +227,65 @@ func TestR2ClientKnowsItsSession(t *testing.T) {
 	}
 	if got := session(map[string][]string{"session": {"given"}}); got != "given" {
 		t.Errorf("named on the command line: %q", got)
+	}
+}
+
+// TestR10TheHookSaysTheHarnessCompacted: the harness's hook after a
+// compaction (PostCompact), and its session beginning again after one
+// (SessionStart, source compact), tell the dispatcher that the session
+// compacted and leave its state as it was: a compaction comes in the
+// middle of a turn too. A session that starts otherwise is registered as
+// before.
+func TestR10TheHookSaysTheHarnessCompacted(t *testing.T) {
+	var mu sync.Mutex
+	var said []message.Presence
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/sessions" {
+			var p message.Presence
+			json.NewDecoder(r.Body).Decode(&p)
+			mu.Lock()
+			said = append(said, p)
+			mu.Unlock()
+		}
+		w.Write([]byte(`{}`))
+	}))
+	defer srv.Close()
+	token := filepath.Join(t.TempDir(), "token")
+	os.WriteFile(token, []byte("t"), 0o600)
+	t.Setenv("DISPATCHER_URL", srv.URL)
+	t.Setenv("DISPATCHER_IDENTITY", token)
+	t.Setenv("DISPATCHER_HARNESS_DIR", t.TempDir())
+	t.Setenv("CMEM_HOOK", "")
+	t.Setenv("DISPATCHER_HOOK", "")
+	run := func(input string) message.Presence {
+		t.Helper()
+		mu.Lock()
+		said = nil
+		mu.Unlock()
+		r, w, _ := os.Pipe()
+		w.WriteString(input)
+		w.Close()
+		old, out := os.Stdin, os.Stdout
+		os.Stdin = r
+		os.Stdout, _ = os.Open(os.DevNull)
+		defer func() { os.Stdin, os.Stdout = old, out }()
+		if err := hook(context.Background(), map[string][]string{}); err != nil {
+			t.Fatal(err)
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if len(said) != 1 {
+			t.Fatalf("%s: the dispatcher was told %d things: %+v", input, len(said), said)
+		}
+		return said[0]
+	}
+	if p := run(`{"session_id":"s1","hook_event_name":"PostCompact","trigger":"manual","cwd":"/work"}`); p.Compacted != "manual" || p.State != "" || p.Session != "s1" {
+		t.Errorf("after a compaction: %+v", p)
+	}
+	if p := run(`{"session_id":"s1","hook_event_name":"SessionStart","source":"compact","cwd":"/work"}`); p.Compacted != "compact" || p.State != "" {
+		t.Errorf("the session beginning again after a compaction: %+v", p)
+	}
+	if p := run(`{"session_id":"s1","hook_event_name":"SessionStart","source":"startup","cwd":"/work"}`); p.Compacted != "" || p.State == "" {
+		t.Errorf("a session starting: %+v", p)
 	}
 }

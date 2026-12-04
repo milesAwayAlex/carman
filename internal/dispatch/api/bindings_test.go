@@ -207,6 +207,13 @@ func TestR10TheOwnerIsToldWhatARestIs(t *testing.T) {
 		!strings.Contains(over, "No new session is placed on it: when every other account is refused, new work waits (extraUsage: avoid)") {
 		t.Errorf("past its limit: %s", over)
 	}
+	compact := restedLine(meter.Would{Kind: "rested", Live: true, From: "a", Limit: "five_hour", Until: until, Over: true, Extra: "compact, over 200k tokens, within 12 requests or 10m0s"})
+	for _, want := range []string{"is asked to compact first, which those usage credits pay for", "one whose turn in flight ends within the bound", "a longer turn moves as it is",
+		"(extraUsage: compact, over 200k tokens, within 12 requests or 10m0s)"} {
+		if !strings.Contains(compact, want) {
+			t.Errorf("past its limit, to be compacted: %q is not in: %s", want, compact)
+		}
+	}
 	use := restedLine(meter.Would{Kind: "rested", Live: true, From: "a", Limit: "five_hour", Until: until, Over: true, Extra: "use"})
 	if !strings.Contains(use, "on it, on extra usage, when every account rests (extraUsage: use)") || strings.Contains(use, "avoid") {
 		t.Errorf("past its limit, extra usage to be used: %s", use)

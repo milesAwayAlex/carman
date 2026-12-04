@@ -301,6 +301,15 @@ if command -v helm >/dev/null; then
         "${bound[@]}" --set egress.model.accounts.binding=live --set egress.model.accounts.extraUsage=use | grep -A1 'name: METER_EXTRA_USAGE$' | grep -q 'value: use' ||
         { echo "the chart does not tell the meter what new sessions do about extra usage (avoid, or use where said)" >&2; exit 1; }
     if "${bound[@]}" --set egress.model.accounts.binding=live --set egress.model.accounts.extraUsage=yes >/dev/null 2>&1; then echo "the chart takes an extraUsage that is neither avoid nor use" >&2; exit 1; fi
+    # compact: the word and its bounds reach the meter; the bounds only with the word.
+    k="$("${bound[@]}" --set egress.model.accounts.binding=live --set egress.model.accounts.extraUsage=compact --set egress.model.accounts.compactOver=150000 --set egress.model.accounts.compactWithin=8 --set egress.model.accounts.compactWait=5m)"
+    grep -A1 'name: METER_EXTRA_USAGE$' <<<"$k" | grep -q 'value: compact' && grep -A1 'name: METER_COMPACT_OVER$' <<<"$k" | grep -q 'value: "150000"' &&
+        grep -A1 'name: METER_COMPACT_WITHIN$' <<<"$k" | grep -q 'value: "8"' && grep -A1 'name: METER_COMPACT_WAIT$' <<<"$k" | grep -q 'value: "5m"' ||
+        { echo "the chart does not tell the meter to compact at the limit, with its bounds" >&2; exit 1; }
+    ! "${bound[@]}" --set egress.model.accounts.binding=live --set egress.model.accounts.compactOver=150000 | grep -q 'METER_COMPACT' ||
+        { echo "the chart gives the meter bounds for compacting where extraUsage is not compact" >&2; exit 1; }
+    grep -q '"PostCompact"' deploy/agent/settings.json && grep -q '"PostCompact"' adapters/claude-code/dispatcher.settings.example.json ||
+        { echo "the harness's settings have no PostCompact hook: the dispatcher would not hear that a session compacted" >&2; exit 1; }
     # Every account is read: with several, the meter is told which agent's
     # requests may name their account, the usage reading's; with none, or
     # with no reading, it is told nothing.

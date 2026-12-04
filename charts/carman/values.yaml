@@ -786,7 +786,21 @@ egress:
       # every account rests: `avoid` (it goes to one the API refuses, and
       # waits: nothing new is paid for) or `use` (it goes to the one that
       # answers, on extra usage).
+      # `compact` is avoid for new sessions, and puts the extra usage to a
+      # use: a session of a standing agent whose prompt is over
+      # `compactOver` tokens is kept on the account a little longer, its
+      # harness is asked to compact (/compact, typed into its window by the
+      # pod's watcher; a turn in flight is compacted at its end), and it
+      # moves when that is done, so that the account it moves to writes a
+      # small prompt. It moves as it is after `compactWithin` more requests
+      # or `compactWait`, each of which is paid for, when the API refuses,
+      # and when it cannot be asked (a job's session). While it is kept its
+      # answers are passed on saying allowed, so that its harness keeps the
+      # hour's cache for the compaction to read.
       extraUsage: avoid
+      # compactOver: 200000
+      # compactWithin: 12
+      # compactWait: 10m
       # bindingLapse: how long after a session's last request its binding
       # lives (65m: the prompt cache's hour and a margin).
     trials:

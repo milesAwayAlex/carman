@@ -126,7 +126,9 @@ func TestR10TheAccountHeldIsHeardBeforeWhatWasKeptIsTakenUp(t *testing.T) {
 	dispatcher := func() (*api.Client, error) { return &api.Client{URL: srv.URL, Token: "m"}, nil }
 	b := &meter.Bindings{Names: accounts.Names, Live: true, Wait: true, Order: []string{"a"}}
 	accounts.Told = b.Gather
-	heard := func(ctx context.Context) error { return seedAccounts(ctx, accounts, dispatcher, "live", nil, b.Seed) }
+	heard := func(ctx context.Context) error {
+		return seedAccounts(ctx, accounts, dispatcher, "live", nil, nil, b.Seed)
+	}
 	if err := takeUpFrom(context.Background(), b, dispatcher, accounts, heard); err == nil || b.Taken() {
 		t.Fatalf("taken up from a dispatcher that does not answer: %v", err)
 	}

@@ -731,7 +731,15 @@ which are the weakest parts. Three things are meant to keep that manageable:
   with a five-hour window first; moved only when the API refuses its
   account, which then rests for that limit until its reset; an account
   that is past a limit and answered all the same, on extra usage, rests
-  as one refused, and its sessions move where another account has room. In shadow the
+  as one refused, and its sessions move where another account has room.
+  With `extraUsage: compact` a session with a large prompt is first kept
+  there, within bounds, until its harness has compacted (the meter
+  records the stay, the dispatcher keeps the compaction wanted on the
+  session's record, the pod's watcher types /compact, and the meter sees
+  the compaction's own request pass), so that the account it moves to
+  writes a small prompt. A session that leaves such an account is not
+  told its trouble: the answers passed on to it say allowed, which is the
+  one place the meter changes what a caller sees. In shadow the
   meter works this out and records it and what it would have cost, and
   changes nothing about where a request goes. Live, a session's requests
   go out on its account; the sessions at work when it begins, or begins

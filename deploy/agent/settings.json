@@ -149,6 +149,17 @@
           }
         ]
       }
+    ],
+    "PostCompact": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "dispatcher hook claude-code",
+            "timeout": 10
+          }
+        ]
+      }
     ]
   }
 }

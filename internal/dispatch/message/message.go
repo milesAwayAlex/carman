@@ -136,6 +136,9 @@ type Session struct {
 	Cuts   int       `json:"cuts,omitempty"`
 	CutAt  time.Time `json:"cut_at,omitzero"`
 	Resume bool      `json:"resume,omitempty"`
+	// Compact is the compaction wanted of its harness, if one is or was
+	// (ADR 0088): kept so that it is asked for once.
+	Compact *Compaction `json:"compact,omitempty"`
 }
 
 const (

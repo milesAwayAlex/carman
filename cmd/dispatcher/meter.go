@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"carman/internal/dispatch/api"
@@ -164,14 +165,14 @@ func meterCmd(ctx context.Context) error {
 				// Before anything is decided: a switch made at the start
 				// is recorded as any other.
 				accounts.Switched = func(sw meter.Switch) { go sendSwitch(ctx, dispatcher, sw, log) }
-				err := seedAccounts(ctx, accounts, dispatcher, binding, nil)
+				err := seedAccounts(ctx, accounts, dispatcher, binding, nil, nil)
 				// Told which account to hold, it does not begin on another:
 				// the network knows a new pod a moment after it starts, so
 				// the log is asked for a little while before any call is
 				// passed on the account the secret names.
 				for try := 0; err != nil && accounts.Manual && try < 15 && ctx.Err() == nil; try++ {
 					time.Sleep(2 * time.Second)
-					err = seedAccounts(ctx, accounts, dispatcher, binding, nil)
+					err = seedAccounts(ctx, accounts, dispatcher, binding, nil, nil)
 				}
 				if err != nil {
 					log.Warn("the accounts' standings could not be read from the dispatcher's log; nothing is switched on what is not known", "error", err)
@@ -213,6 +214,10 @@ func meterCmd(ctx context.Context) error {
 	// seedBindings, when the bindings' shadow is on, is given what the log
 	// holds of the accounts each time the meter asks for it.
 	var seedBindings func(meter.Logged)
+	var leaving func() []string
+	// hurry is told when a session begins to be kept to be compacted: what
+	// becomes of its compaction is asked for soon, not at the next round.
+	hurry := make(chan struct{}, 1)
 	var placing func() (string, map[string]string)
 	bindingsDone := make(chan struct{})
 	shadowed := false
@@ -248,6 +253,12 @@ func meterCmd(ctx context.Context) error {
 					case told <- w:
 					default: // never in a request's way
 					}
+					if w.Kind == "leaving" {
+						select {
+						case hurry <- struct{}{}:
+						default:
+						}
+					}
 				}}
 			// What a new session does about extra usage when every account
 			// rests: avoid it (wait on a refused account), or use it.
@@ -255,8 +266,27 @@ func meterCmd(ctx context.Context) error {
 			case "avoid":
 			case "use":
 				bindings.UseExtra = true
+			case "compact":
+				// As avoid for new sessions; a large session on an account
+				// past its limit stays to be compacted before it moves.
+				bindings.Compact = true
+				if s := os.Getenv("METER_COMPACT_OVER"); s != "" {
+					if bindings.CompactOver, err = strconv.ParseInt(s, 10, 64); err != nil || bindings.CompactOver <= 0 {
+						return fmt.Errorf("METER_COMPACT_OVER is a count of tokens above nothing: %q", s)
+					}
+				}
+				if s := os.Getenv("METER_COMPACT_WITHIN"); s != "" {
+					if bindings.CompactWithin, err = strconv.Atoi(s); err != nil || bindings.CompactWithin <= 0 {
+						return fmt.Errorf("METER_COMPACT_WITHIN is a count of requests above nothing: %q", s)
+					}
+				}
+				if s := os.Getenv("METER_COMPACT_WAIT"); s != "" {
+					if bindings.CompactWait, err = time.ParseDuration(s); err != nil || bindings.CompactWait <= 0 {
+						return fmt.Errorf("METER_COMPACT_WAIT is a duration above nothing: %q", s)
+					}
+				}
 			default:
-				return fmt.Errorf("METER_EXTRA_USAGE is avoid or use; got %q", extra)
+				return fmt.Errorf("METER_EXTRA_USAGE is avoid, use or compact; got %q", extra)
 			}
 			for _, n := range strings.Split(os.Getenv("METER_BINDING_ORDER"), ",") {
 				if n = strings.TrimSpace(n); n != "" {
@@ -276,7 +306,28 @@ func meterCmd(ctx context.Context) error {
 			}
 			proxy.Bindings, shadowed = bindings, true
 			seedBindings = bindings.Seed
-			_ = seedAccounts(ctx, accounts, dispatcher, binding, nil, seedBindings)
+			if bindings.Compact {
+				// Compaction at the limit: the dispatcher says whose harness
+				// can be asked, and what became of each compaction waited for.
+				var askable atomic.Pointer[map[string]bool]
+				bindings.CanCompact = func(session, _ string) bool {
+					m := askable.Load()
+					return m != nil && (*m)[session]
+				}
+				leaving = bindings.LeavingSessions
+				seedBindings = func(l meter.Logged) {
+					m := map[string]bool{}
+					for _, id := range l.Compactable {
+						m[id] = true
+					}
+					askable.Store(&m)
+					bindings.Seed(l)
+					for id, state := range l.Compact {
+						bindings.Compacted(id, state)
+					}
+				}
+			}
+			_ = seedAccounts(ctx, accounts, dispatcher, binding, nil, leaving, seedBindings)
 			if bindings.Live {
 				// A person's word on which account to hold is above the
 				// bindings: every session comes to it. The word the meter
@@ -293,7 +344,7 @@ func meterCmd(ctx context.Context) error {
 				// The account held is heard from the log before what was
 				// kept is taken up: the sessions at work are on that one.
 				heard := func(ctx context.Context) error {
-					return seedAccounts(ctx, accounts, dispatcher, binding, nil, seedBindings)
+					return seedAccounts(ctx, accounts, dispatcher, binding, nil, leaving, seedBindings)
 				}
 				bindingsLoop(ctx, bindings, told, dispatcher, host, every, accounts, heard, log)
 			}()
@@ -313,15 +364,29 @@ func meterCmd(ctx context.Context) error {
 					every = accounts.Read
 				}
 				for {
+					wait := every
+					if leaving != nil && len(leaving()) > 0 {
+						// A session is kept to be compacted: each request it
+						// sends on is paid for, so its compaction is heard soon.
+						wait = min(every, 3*time.Second)
+					}
 					select {
 					case <-ctx.Done():
 						return
-					case <-time.After(every):
+					case <-time.After(wait):
+					case <-hurry:
+						// A session has just been kept to be compacted: the
+						// dispatcher has the record a moment after it is told.
+						select {
+						case <-ctx.Done():
+							return
+						case <-time.After(3 * time.Second):
+						}
 					}
 					if seedBindings != nil {
-						_ = seedAccounts(ctx, accounts, dispatcher, binding, placing, seedBindings)
+						_ = seedAccounts(ctx, accounts, dispatcher, binding, placing, leaving, seedBindings)
 					} else {
-						_ = seedAccounts(ctx, accounts, dispatcher, binding, nil)
+						_ = seedAccounts(ctx, accounts, dispatcher, binding, nil, nil)
 					}
 				}
 			}()
@@ -492,7 +557,7 @@ func takeUpFrom(ctx context.Context, b *meter.Bindings, dispatcher func() (*api.
 
 // seedAccounts gives the meter what the dispatcher's log holds of the
 // accounts.
-func seedAccounts(ctx context.Context, a *meter.Accounts, dispatcher func() (*api.Client, error), binding string, placing func() (string, map[string]string), also ...func(meter.Logged)) error {
+func seedAccounts(ctx context.Context, a *meter.Accounts, dispatcher func() (*api.Client, error), binding string, placing func() (string, map[string]string), leaving func() []string, also ...func(meter.Logged)) error {
 	c, err := dispatcher()
 	if err != nil {
 		return err
@@ -505,6 +570,13 @@ func seedAccounts(ctx context.Context, a *meter.Accounts, dispatcher func() (*ap
 	q := url.Values{"have": {strings.Join(a.Names(), ",")}, "holding": {a.Held()}}
 	if binding != "" && binding != "off" {
 		q.Set("binding", binding)
+	}
+	if leaving != nil {
+		// The sessions kept on an account to be compacted (ADR 0088): the
+		// dispatcher says what became of each one's compaction.
+		for _, id := range leaving() {
+			q.Add("leaving", id)
+		}
 	}
 	if agent := os.Getenv("METER_READING_AGENT"); agent != "" {
 		// A request of this agent goes out on the account it names: the

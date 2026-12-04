@@ -251,6 +251,26 @@ type GoneRequest struct {
 	Why     string `json:"why,omitempty"`
 }
 
+// CompactRequest: what became of asking a session's harness to compact
+// (ADR 0088): typed, told, cannot, or would.
+type CompactRequest struct {
+	Session string `json:"session"`
+	State   string `json:"state"`
+	Why     string `json:"why,omitempty"`
+}
+
+func (s *Server) compactAsked(_ http.ResponseWriter, r *http.Request, _ Role) (any, error) {
+	m, c, err := s.messaging(r)
+	if err != nil {
+		return nil, err
+	}
+	var req CompactRequest
+	if err := decode(r, &req); err != nil {
+		return nil, err
+	}
+	return map[string]string{"session": req.Session}, messageErr(m.CompactAsked(r.Context(), c, req.Session, req.State, req.Why))
+}
+
 // LimitedRequest: a session's harness stopped at the plan's usage limit.
 type LimitedRequest struct {
 	Session string `json:"session"`

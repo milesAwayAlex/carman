@@ -573,8 +573,22 @@ is extra usage. Its sessions move where another account has room and stay
 where none has. `egress.model.accounts.extraUsage` says what a new
 session does when every account rests: `avoid` (the default: it goes to
 an account the API refuses, and waits) or `use` (it goes to the one that
-answers). `dispatcher status` and `dispatcher plan` say of each account
-whether it has extra usage and when it is in use.
+answers); or `compact`, which is `avoid` for new sessions and puts the
+credits to a use: a standing agent's session whose prompt is over
+`compactOver` tokens (200000) is kept on the account until its harness
+has compacted, and moves small. The pod's watcher types `/compact` into
+its window (never over a person's line; a person at the window is told
+instead), a turn in flight is compacted at its end, and the session moves
+as it is after `compactWithin` more requests (12) or `compactWait` (10m),
+each of which is paid for. `dispatcher status` and `dispatcher plan` say
+of each account whether it has extra usage and when it is in use, and
+`dispatcher account` what became of each compaction.
+
+A session that leaves an account past a limit is passed that account's
+answers with the rejected standing made allowed (ADR 0088 says exactly
+which headers): its harness would otherwise carry what one account said
+of usage credits to the next. `scripts/check-compact.sh CONTEXT` tries
+the whole of it in a trial with a real harness.
 
 `dispatcher account replay` puts the refusals the log holds through the
 rule that tells a refusal, and ends each rest where the log's next answer

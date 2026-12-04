@@ -205,6 +205,7 @@ func (s *Server) routes() []route {
 		{http.MethodPost, "/v1/attend/gone", []Role{RoleAgent, RoleHost}, s.gone},
 		{http.MethodPost, "/v1/attend/hold", []Role{RoleAgent, RoleHost}, s.hold},
 		{http.MethodPost, "/v1/attend/limited", []Role{RoleAgent}, s.limited},
+		{http.MethodPost, "/v1/attend/compact", []Role{RoleAgent}, s.compactAsked},
 		{http.MethodPost, "/v1/watches/{name}", []Role{RoleOwner, RoleAgent}, s.observed},
 		{http.MethodGet, "/v1/budget/priorities", messengers, s.priorities},
 		{http.MethodPost, "/v1/budget/priorities", messengers, s.prioritySet},
@@ -409,6 +410,30 @@ func (s *Server) emit(_ http.ResponseWriter, r *http.Request, role Role) (any, e
 			s.Log.Warn("the owner was not told of a change of a model's account", "error", err)
 		}
 	}
+	if role == RoleMeter && (e.Type == meter.TypeBinding || e.Type == meter.TypeBindingWould) && s.Messages != nil {
+		// A session the meter keeps on an account to be compacted (ADR
+		// 0088): its pod's watcher is to ask its harness. And one the
+		// meter stopped waiting for.
+		var w meter.Would
+		if json.Unmarshal(e.Data, &w) == nil && w.Session != "" {
+			var err error
+			switch {
+			case w.Kind == "leaving":
+				want := message.Compaction{Account: w.From, Limit: w.Limit, Rest: w.Until, Shadow: !w.Live}
+				if w.AskBy != nil {
+					want.AskBy = *w.AskBy
+				}
+				_, err = s.Messages.WantCompaction(r.Context(), w.Session, want)
+			case (w.Kind == "moved" || w.Kind == "stays") && strings.HasPrefix(w.Compacted, "not compacted"):
+				err = s.Messages.LeftUncompacted(r.Context(), w.Session, w.Compacted)
+			case w.Kind == "lapsed":
+				err = s.Messages.LeftUncompacted(r.Context(), w.Session, "not compacted: its binding lapsed")
+			}
+			if err != nil && s.Log != nil {
+				s.Log.Warn("a session's compaction was not recorded", "session", w.Session, "kind", w.Kind, "error", err)
+			}
+		}
+	}
 	if role == RoleMeter && e.Type == meter.TypeBinding && s.Messages != nil {
 		// Where sessions are bound to accounts and that decides: the owner
 		// is told when the API refuses an account, once for each limit.
@@ -449,6 +474,13 @@ func restedLine(w meter.Would) string {
 			w.From, limit, until)
 		if w.Extra == "use" {
 			return line + ". New sessions are placed elsewhere while another account has room, and on it, on extra usage, when every account rests (extraUsage: use)"
+		}
+		if strings.HasPrefix(w.Extra, "compact") {
+			// What it does, at its honest size.
+			return fmt.Sprintf("The model's account %s is past its limit for %s and the API answers it on extra usage, which is paid for apart from the plan, until %s. "+
+				"A session with a large prompt there is asked to compact first, which those usage credits pay for, and moves to another account after, small: one that is idle, and one whose turn in flight ends within the bound; "+
+				"a longer turn moves as it is, and so does a small session, at once. No new session is placed on it (extraUsage: %s)",
+				w.From, limit, until, w.Extra)
 		}
 		return line + ". No new session is placed on it: when every other account is refused, new work waits (extraUsage: avoid)"
 	}
@@ -606,6 +638,23 @@ func (s *Server) modelAccounts(_ http.ResponseWriter, r *http.Request, role Role
 		var err error
 		if l, err = s.ModelAccounts(r.Context()); err != nil {
 			return nil, err
+		}
+	}
+	if role == RoleMeter && s.Messages != nil {
+		// Compaction at the limit: whose harness can be asked, and what
+		// became of the compactions the meter waits for.
+		if ids, err := s.Messages.Compactable(r.Context()); err == nil {
+			l.Compactable = ids
+		}
+		for _, id := range r.URL.Query()["leaving"] {
+			state, err := s.Messages.CompactionOf(r.Context(), id)
+			if err != nil || state == "" {
+				continue
+			}
+			if l.Compact == nil {
+				l.Compact = map[string]string{}
+			}
+			l.Compact[id] = state
 		}
 	}
 	var err error

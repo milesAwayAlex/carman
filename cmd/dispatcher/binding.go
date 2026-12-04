@@ -211,8 +211,13 @@ func bindingLines(told, tallies, tables []api.Record, now time.Time) []string {
 		if w.Over {
 			did = "past its limit and answered on extra usage"
 		}
-		out = append(out, fmt.Sprintf("    %s session %s (%s, %s) from %s to %s: %s %s, resting until %s", w.At.UTC().Format("01-02 15:04"), shortID(w.Session), w.Agent, w.Model,
-			w.From, w.To, strings.TrimPrefix(w.Limit, "own/"), did, time.Unix(w.Until, 0).UTC().Format("01-02 15:04 UTC")))
+		l := fmt.Sprintf("    %s session %s (%s, %s) from %s to %s: %s %s, resting until %s", w.At.UTC().Format("01-02 15:04"), shortID(w.Session), w.Agent, w.Model,
+			w.From, w.To, strings.TrimPrefix(w.Limit, "own/"), did, time.Unix(w.Until, 0).UTC().Format("01-02 15:04 UTC"))
+		if w.Compacted != "" {
+			// Kept there to be compacted first (ADR 0088): what came of it.
+			l += fmt.Sprintf("; %s, after %d more requests there", w.Compacted, w.Requests)
+		}
+		out = append(out, l)
 	}
 	return out
 }

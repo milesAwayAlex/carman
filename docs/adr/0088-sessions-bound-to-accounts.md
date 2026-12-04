@@ -328,6 +328,217 @@ still goes as held), or when it has said nothing for five minutes, they
 judge the account held as before. What this leaves: `dispatcher plan`
 still speaks of the account held.
 
+## Compaction at the limit
+
+The owner, 2026-12-04, of an account answered past its limit on extra
+usage: "can we treat those refused-but-replied responses specially and
+trigger autocompact (or regular compaction) when we detect it? this way
+extra credits go to good use. on account A it's okay to use those, but we
+are capped pretty low." A session moved as it is writes its whole prompt
+again on the account it moves to; compacted first, it writes a small one
+(seen with the harness: a conversation of 75k tokens compacted to a
+prompt of about 25k, the compaction itself reading the 75k from the cache
+and writing 5k of summary).
+
+**A third word for `extraUsage`: `compact`.** New sessions are placed as
+with `avoid`. A session bound to an account that is past a limit for its
+own model and answered all the same:
+
+- moves at once, as with `avoid`, where its prompt is small (under
+  `compactOver`, 200000 tokens: input, cache read and cache written of
+  its main thread's last answers), or where its harness cannot be asked
+  (a job's session, one with no window in a standing agent's pod, one
+  whose prompt may be in no cache any more);
+- otherwise **stays to be compacted**: its requests go on going out on
+  that account, its harness is asked to compact, and it moves when the
+  compaction is done. It is asked once for a rest.
+
+What it compacts, at its honest size: a session that is idle when it next
+asks, and a turn in flight if it ends within the bound; the compaction of
+a turn in flight comes at the turn's end. A turn that goes on past the
+bound moves as it is.
+
+**The bounds.** Every request sent on past the limit is paid for apart
+from the plan, and the owner's credits are capped low. By the day's
+numbers (a session of about 190k tokens of prompt, 1.3k out, ten requests
+a minute; cache read at a tenth of input, output at five times, the
+hour's cache written at twice): writing that prompt again elsewhere costs
+about 380k input-equivalents of the plan, each request past the limit
+about 25k of credits, the compaction itself about three such. So waiting
+pays for itself up to about twelve requests. The session leaves as it is:
+
+- after `compactWithin` more requests (12) or `compactWait` (ten
+  minutes; a turn waiting on a long command sends nothing and costs
+  nothing, the minutes only bound the stay);
+- when the API refuses the account (the credits' cap is reached): that
+  request is sent again elsewhere, as any refused one;
+- when its harness cannot be asked, or a person at its window went on.
+
+The compaction's own request is never cut off by a bound: it is the one
+request worth paying for, and goes out where the prompt is cached.
+
+**The order is the meter's.** The harness says what each request is
+(`x-claude-code-request-class` on every one: main, subagent, workflow,
+compaction, auxiliary; `x-claude-code-compaction` on the summarizing
+request; `x-claude-code-context-compacted` on the first main request
+after), on a direct connection, which a pod's is; seen at a meter. So the
+session stays until a request that says it is the compaction has been
+answered on the old account, and whatever it asks next goes out
+elsewhere. A request goes out on one account: the compaction on the old
+one, the first after it on the new. The harness's hook (`PostCompact`,
+and `SessionStart` with source compact) through the dispatcher is the
+record and the second witness, for where the headers do not come.
+The class is also what a session's size and its own model are told by,
+where it is said: a subagent's requests carry the session's id and
+another prompt.
+
+**Asking.** The meter records the stay (`leaving`); the dispatcher keeps,
+on the session's record, that a compaction is wanted; the pod's watcher
+(`dispatcher attend`), at its next pass (ten seconds), types `/compact`
+into the session's window with `agent-wake`, with words after it that the
+harness takes as instructions for the summary and that say, to whoever
+reads the window, who typed it and why (usage credits pay for it).
+Nothing else starts a compaction in a running session: a message
+delivered to it arrives as words. Typed while a turn runs, the harness
+keeps the line and runs it when the turn ends; the turn is not cut.
+
+A person's terminal at the window: nothing is typed (a line typed over
+theirs would go off with it). They are told there, in one line, that
+typing `/compact` now moves the session small and that otherwise it
+moves as it is at their next message; if they compact, it counts.
+
+**The state, and that it is asked once.** On the binding, in the table a
+meter keeps: `leaving` (the limit and its reset, since when, how many
+requests sent on, until when asking is worth it) and `asked_to_compact`
+(by limit, the rest it was asked for). On the session's record in the
+dispatcher: the compaction wanted and what became of it. Neither a meter
+nor a watcher that restarts asks again.
+
+| the session is | on | then |
+|---|---|---|
+| bound, account past a limit | prompt small, or cannot be asked | **moved** at once |
+| bound, account past a limit | prompt large, not asked for this rest | **leaving**: stays; `/compact` wanted |
+| leaving | the watcher typed `/compact` | stays; nothing more is typed |
+| leaving | a person is at the window, told | stays for the request under way; **moved** as it is at its next, unless it compacts first |
+| leaving | a request that says it is the compaction | goes out on the old account, whatever bound ran out |
+| leaving | that request answered, or the hook says compacted | **moved** (compacted first) for its next request; with nowhere to go, **stays** |
+| leaving | 12 more requests, ten minutes, or cannot be asked | **moved** as it is (not compacted, and why) |
+| leaving | the API refuses the account | **moved** as it is; that request is sent again elsewhere |
+| leaving | the account rests no more | **stays**, no longer leaving |
+| moved or stays, asked for this rest | the same rest again | **moved** at once: not asked twice |
+| moved, compacted | a limit on its new account | **moved** at once: its prompt is small |
+
+A compaction the harness starts by itself, or a person types, while the
+session is leaving is the compaction. One the platform typed that runs
+after the session has moved as it was (the turn outran the bound) cannot
+be taken back safely (it can be, with keys typed into a live window, and
+that is riskier than what it saves): it runs at the turn's end on the new
+account, reading the prompt from that account's cache, inside the plan,
+and leaves the session small. The record says so.
+
+**What a session that leaves is not told.** What a harness hears of one
+account it goes on believing on the next. On 2026-12-04 a session
+answered past a model's weekly allowance on one account (its harness
+told, by those answers, that the model runs on usage credits) was moved
+to the other, where credits are off; one answer later its harness
+switched it to another model for the rest of its life ("requires usage
+credits"; the record's entry is `model_consent_fallback`, choice
+`cancelled`), and only a restart undid that. The harness's own gate reads
+whether credits are on from what the latest answers said, and the session
+believed both accounts at once. That was the mode deployed then (`avoid`):
+the answer that sets off a move carries the rejected standing to the
+harness.
+
+And, the lesser thing: from the first answer that says rejected the
+harness asks for the five-minute cache for its main conversation and
+shows "Now using usage credits"; one answer that says allowed puts it
+back on the hour (seen with the harness). A session kept on that account
+to be compacted would find its prompt in no cache five minutes after its
+last request, and its compaction would pay for all of it as input.
+
+So a session that leaves an account is not told that account's trouble.
+Where the bindings decide, an answer (2xx) whose standing says rejected
+is passed on to the caller with the standing made allowed, when it is to
+a session the meter has just moved off that account for it (the answer
+that set off the move, and any still on its way from there) or keeps
+there a little longer to be compacted (`avoid` and `compact` alike):
+
+    anthropic-ratelimit-unified-status               rejected -> allowed
+    anthropic-ratelimit-unified-WINDOW-status        rejected -> allowed, each window that says rejected
+    anthropic-ratelimit-unified-WINDOW-utilization   of such a window, 1 or more -> 0.99
+    anthropic-ratelimit-unified-representative-claim -> the fullest window that did not say rejected, or taken off
+    anthropic-ratelimit-unified-reset                -> that window's reset, or taken off
+
+The other windows' utilization, the overage headers and every other
+header are as the API sent them. Never a 429 (a refused request is sent
+again elsewhere, or passed on as it is), never in shadow, never for a
+session that stays on the account having nowhere to go: it is on usage
+credits, and its harness should say so. The meter reads the true standing
+first: its readings, the accounts and the bindings have what the API
+said, and the record of a move after a stay counts the answers passed on
+so (`withheld`). This is the one place where the meter changes what a
+caller sees (`internal/dispatch/meter/withhold.go`). Since the harness
+then does not say that credits are in use, the line typed into the
+window, the line a person is told and the owner's notice say it.
+
+The same care without it: a compaction is asked for only while the prompt
+is surely cached (four minutes after an answer past the limit; for a
+session that was quiet when the limit came, what is left of the hour its
+last request wrote its prompt for), and a session whose time has passed
+is not kept.
+
+*What this does not settle.* It was not shown on the installation that
+withholding prevents the switch: the gate needs a harness on a direct
+connection with a real account, and no trial behind a relay made it come
+(the harness asks for the account's policy only when it connects
+directly). It follows from the gate's own description: a harness never
+told that the model runs on credits has no consent that a later account
+cannot honour. Proposed, not built, to prove it before it is relied on:
+a value of the meter that names one session (a throwaway one of the
+platform's own agent, by its id), lapses by itself after an hour, and for
+that session alone passes on the standing of a past-the-limit account, or
+withholds it, on answers that did not say so; each time it acts is
+recorded; the session's own record then shows whether the switch comes
+with the true standing and not with the withheld one. It forges a
+standing for one session on the installation's meter, so it is the
+owner's to allow.
+
+Also not settled: the gate's words read `cachedExtraUsageDisabledReason`,
+which the harness writes to one file for every session of a pod's home
+from the overage headers of ordinary answers; sessions of one pod on
+different accounts overwrite each other's. Proposed, not built: pass on
+`anthropic-ratelimit-unified-overage-status` and
+`-overage-disabled-reason` as one account's for the life of a session's
+binding (the account it is bound to), so that a session's harness hears
+one account's word on credits; a pod's sessions would still share the
+file, which only one account for a pod, or the harness, can mend.
+
+And the harness's `CLAUDE_CODE_NO_MODEL_FALLBACK`, not set: by the
+harness's own text it turns the switch into an error
+(`model_substitution_disabled`) where a switch was needed. A standing
+session's turn would then end on that error and stay on its model, for a
+person or the dispatcher's "go on" to take up; a job's attempt would
+fail, and its ladder would take the next model openly, recorded as such.
+Today a job that meets the gate with nobody to answer could be switched
+to the harness's default model and run to its end there: its record of
+use names the models it ran on, so it would show, but nothing would say
+so. Not seen happen, and not tried.
+
+**Shadow.** The meter records the same stay and move as what would be
+done; the dispatcher tells the watcher to type nothing, records what
+would have been typed, and takes the compaction as done when the
+session's turn has ended. Nothing is withheld.
+
+**The threshold is the platform's.** The harness's own automatic
+compaction is no guide: its window is 1M tokens in the pods today (400k
+from a later version), less 33k. 200000 is the harness's own default for
+compacting an idle conversation.
+
+Not done: compacting a large session that is idle and bound to the
+account before it next asks (it would spend credits on a session that may
+never ask again); withdrawing a typed `/compact`; a window for the
+harness's own compaction given to standing sessions at their start.
+
 ## Every account is read
 
 With sessions bound, the hourly usage reading's sessions were placed like
@@ -489,6 +700,21 @@ through the meter in shadow and live), and in `cmd/dispatcher`
 `TestR10ARejectedStandingThatWasAnswered` (the replay and the standing's
 words on those readings). `scripts/check-binding.sh`, step 12: the
 stand-in answers an account past its limit as the API did.
+
+Compaction at the limit: `binding_compact_test.go` (the stay and what
+ends it, each bound, once for a rest across a restart of the meter, a
+compacted session is small, the harness's own word, one account for a
+request through the meter), `withhold_test.go` (exactly which headers,
+and from whom), in `cmd/dispatcher` the watcher
+(`TestR10TheWatcherAsksAHarnessToCompact`) and the hook
+(`TestR10TheHookSaysTheHarnessCompacted`), and against Postgres the
+dispatcher's record (`internal/dispatch/pgxdispatch/compact_test.go`).
+`scripts/check-compact.sh CONTEXT`: in a trial with a real harness in a
+standing agent's pod, the stand-in answering an account past its limit: a
+session stays, `/compact` is typed, its harness compacts on the old
+account, it moves; its main requests go on asking for the hour's cache
+meanwhile; a session with a person at its window is not typed into and
+moves as it is; one `/compact` in all.
 
 Reading every account: `internal/dispatch/meter/reading_test.go` (through
 the meter, in shadow and live: the reading agent's request goes out on the

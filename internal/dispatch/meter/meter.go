@@ -136,6 +136,9 @@ type request struct {
 	// reading says it is a request of the reading agent that named its
 	// account: no binding was asked for it.
 	reading bool
+	// side says it is not of its session's main thread (a subagent's, a
+	// helper's, the compaction's own): the harness said so.
+	side bool
 }
 
 func (p *Proxy) accountHeader() string {
@@ -258,7 +261,21 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	} else if p.Bindings != nil && p.Accounts != nil {
 		_, held := p.Accounts.HeldFor(who.Agent)
 		rq.asked = Asked{Session: rq.session, Agent: who.Agent, Model: model, Message: rq.metered && model != "" && !small,
-			Hour: strings.Contains(strings.Join(r.Header.Values("Anthropic-Beta"), ","), "extended-cache-ttl"), Actual: account, Held: held}
+			Hour: strings.Contains(strings.Join(r.Header.Values("Anthropic-Beta"), ","), "extended-cache-ttl"), Actual: account, Held: held,
+			// What the harness says of the request itself, where it does.
+			Compacting: strings.EqualFold(r.Header.Get("X-Claude-Code-Request-Class"), "compaction") || r.Header.Get("X-Claude-Code-Compaction") != "",
+			Compacted:  r.Header.Get("X-Claude-Code-Context-Compacted") != "",
+			Class:      strings.ToLower(r.Header.Get("X-Claude-Code-Request-Class"))}
+		// A subagent's, a helper's or the compaction's own request has the
+		// session's id and another prompt: the session's size is its main
+		// thread's (the harness says which a request is; where it does
+		// not, every request of the session's model counts).
+		if class := strings.ToLower(r.Header.Get("X-Claude-Code-Request-Class")); class != "" && class != "main" {
+			rq.side = true
+		}
+		if rq.asked.Compacting && rq.session != "" {
+			p.log().Info("a session's harness is compacting: its request says so", "agent", who.Agent, "session", rq.session, "how", r.Header.Get("X-Claude-Code-Compaction"))
+		}
 		if p.Bindings.Live && rq.metered && rq.session != "" && !held {
 			// Kept whole, where it is not too long, to be sent again if
 			// the account it goes out on refuses it for a limit.
@@ -382,7 +399,7 @@ func (p *Proxy) note(rq *request, status int, h http.Header) {
 			p.Accounts.SawFor(rq.account, asked, li)
 		}
 		p.Bindings.Answered(Answered{Session: rq.session, Agent: rq.who.Agent, Model: or(asked, rq.model), Would: rq.would,
-			Actual: rq.account, Status: status, Info: li, Said: ok, Sent: rq.sent, Reading: rq.reading})
+			Actual: rq.account, Status: status, Info: li, Said: ok, Sent: rq.sent, Reading: rq.reading, Compacting: rq.asked.Compacting})
 	}
 }
 
@@ -471,6 +488,11 @@ func (p *Proxy) build() {
 			if !rq.noted {
 				p.note(rq, resp.StatusCode, resp.Header)
 			}
+			// The standing is read; what the caller is shown of it may
+			// differ, for a session kept on its account to be compacted.
+			if resp.StatusCode/100 == 2 && !rq.reading && saysRejected(resp.Header) && p.Bindings.Withholds(rq.session, rq.account) {
+				withhold(resp.Header)
+			}
 			if !rq.metered || resp.StatusCode/100 != 2 {
 				p.Ledger.add(rq.who, "", func(t *Record) {
 					t.Requests++
@@ -490,7 +512,7 @@ func (p *Proxy) build() {
 				}
 				p.Budget.Count(rq.who, u.tokens)
 				if !rq.reading {
-					p.Bindings.Counted(rq.session, or(asked, rq.model, u.model), rq.would, rq.account, u.tokens)
+					p.Bindings.Counted(rq.session, or(asked, rq.model, u.model), rq.would, rq.account, u.tokens, rq.side)
 				}
 				p.Ledger.add(rq.who, u.model, func(t *Record) {
 					t.Requests++

@@ -318,6 +318,10 @@ type hookInput struct {
 	SessionID string `json:"session_id"`
 	Event     string `json:"hook_event_name"`
 	Cwd       string `json:"cwd"`
+	// Of SessionStart: startup, resume, clear or compact. Of PostCompact:
+	// manual or auto.
+	Source  string `json:"source"`
+	Trigger string `json:"trigger"`
 	// What a StopFailure hook is told of the error, by whichever name.
 	Error        any `json:"error"`
 	ErrorMessage any `json:"error_message"`
@@ -501,7 +505,14 @@ func hook(ctx context.Context, flags map[string][]string) error {
 		if kind == "interactive" {
 			state = message.Idle
 		}
-		if err := present(state); err != nil {
+		if in.Source == "compact" {
+			// The session began again after its harness compacted it: it
+			// is busy or idle as it was (a compaction comes in a turn too),
+			// and the dispatcher is told that it compacted (ADR 0088).
+			state = ""
+		}
+		if err := c.Do(ctx, http.MethodPost, "/v1/sessions", nil, message.Presence{Session: in.SessionID, State: state,
+			Name: name, Kind: kind, Cwd: in.Cwd, Compacted: map[bool]string{true: "compact"}[in.Source == "compact"]}, nil); err != nil {
 			fmt.Fprintf(os.Stderr, "dispatcher: this session could not be registered for messages: %v\n", err)
 			return nil
 		}
@@ -549,6 +560,11 @@ func hook(ctx context.Context, flags map[string][]string) error {
 		// told why, and tells it to go on.
 		_ = c.Do(ctx, http.MethodPost, "/v1/sessions", nil, message.Presence{Session: in.SessionID, State: message.Idle,
 			Name: name, Kind: kind, Cwd: in.Cwd, Cut: in.failure()}, nil)
+	case "PostCompact":
+		// The harness has compacted the conversation: by its own rule, at
+		// a person's word, or at the platform's (ADR 0088).
+		_ = c.Do(ctx, http.MethodPost, "/v1/sessions", nil, message.Presence{Session: in.SessionID,
+			Name: name, Kind: kind, Cwd: in.Cwd, Compacted: or(in.Trigger, "compact")}, nil)
 	case "SessionEnd":
 		_ = present(message.Ended)
 	}

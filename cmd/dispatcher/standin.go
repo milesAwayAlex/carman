@@ -91,6 +91,13 @@ type standIn struct {
 	tokens   map[string]map[string]int // by model: input_tokens, output_tokens, as answered
 	denied   int
 	lastUA   string
+	// What the harness says of its requests, as they arrive: how many of
+	// each class (x-claude-code-request-class), the compactions by the
+	// account they came on, and of the main thread's requests, in order,
+	// whether each asked for the hour's cache (1) or not (0).
+	byClass     map[string]int
+	compactions map[string]int
+	mainHour    string
 }
 
 // standAccount is one account's standing, where there are several.
@@ -253,7 +260,8 @@ func (s *standIn) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"requests": s.requests, "by_model": s.byModel, "tokens": s.tokens, "refused_for_the_credential": s.denied, "last_user_agent": s.lastUA, "by_account": s.byAccount, "by_account_and_model": s.byAccountModel, "readings_refused": s.bare, "cut": s.cuts})
+		_ = json.NewEncoder(w).Encode(map[string]any{"requests": s.requests, "by_model": s.byModel, "tokens": s.tokens, "refused_for_the_credential": s.denied, "last_user_agent": s.lastUA, "by_account": s.byAccount, "by_account_and_model": s.byAccountModel, "readings_refused": s.bare, "cut": s.cuts,
+			"by_class": s.byClass, "compactions": s.compactions, "main_hour": s.mainHour})
 		return
 	}
 	// The API's own paths take the credential.
@@ -319,6 +327,22 @@ func (s *standIn) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.requests++
 	s.byModel[req.Model]++
 	s.lastUA = r.Header.Get("User-Agent")
+	if class := strings.ToLower(r.Header.Get("X-Claude-Code-Request-Class")); class != "" {
+		if s.byClass == nil {
+			s.byClass = map[string]int{}
+		}
+		s.byClass[class]++
+		if class == "main" && len(s.mainHour) < 200 {
+			hour := strings.Contains(strings.Join(r.Header.Values("Anthropic-Beta"), ","), "extended-cache-ttl")
+			s.mainHour += map[bool]string{true: "1", false: "0"}[hour]
+		}
+	}
+	if r.Header.Get("X-Claude-Code-Compaction") != "" {
+		if s.compactions == nil {
+			s.compactions = map[string]int{}
+		}
+		s.compactions[account]++
+	}
 	rejected := s.headers(w.Header(), account, req.Model)
 	if account != "" {
 		if s.byAccount == nil {

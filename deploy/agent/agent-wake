@@ -17,7 +17,9 @@
 #      menu, tmux's copy mode, or a prompt this does not know)
 #
 # With AGENT_WAKE_TELL=1, a client looking at the window is told, on its
-# status line, that a message waits and comes with the next line typed.
+# status line, that a message waits and comes with the next line typed; or,
+# with AGENT_WAKE_TELL_TEXT, those words in its place (what the platform
+# would have typed, and why).
 set -eu
 [ $# -eq 2 ] || { echo "usage: agent-wake PID 'LINE'" >&2; exit 1; }
 pid="$1" line="$2"
@@ -51,7 +53,7 @@ looking="$(t list-clients -F '#{window_id} #{client_name}' 2>/dev/null | awk -v 
 if [ -n "$looking" ]; then
     if [ "${AGENT_WAKE_TELL:-}" = 1 ]; then
         for c in $looking; do
-            t display-message -c "$c" -d 10000 "A message waits for this session, which has no listener: it comes with the next line typed here." 2>/dev/null || true
+            t display-message -c "$c" -d "${AGENT_WAKE_TELL_MS:-10000}" "${AGENT_WAKE_TELL_TEXT:-A message waits for this session, which has no listener: it comes with the next line typed here.}" 2>/dev/null || true
         done
     fi
     echo "agent-wake: a client is looking at the window" >&2
