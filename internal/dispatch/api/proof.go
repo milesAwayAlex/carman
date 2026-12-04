@@ -1,10 +1,12 @@
 package api
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"carman/internal/dispatch"
@@ -85,19 +87,28 @@ func (s *Server) proofArm(_ http.ResponseWriter, r *http.Request, _ Role) (any, 
 		if len(s.ProofAgents) == 0 {
 			return nil, fmt.Errorf("%w: the installation names no agent whose session the proof switch may be armed for (egress.model.accounts.proofAgents)", errBadRequest)
 		}
-		if s.Messages == nil {
-			return nil, fmt.Errorf("%w: no sessions are known here", errBadRequest)
+		// The harness's own id, as the meter reads it on a request.
+		p.Session = strings.TrimPrefix(strings.TrimSpace(req.Session), "session/")
+		if p.Session == "" || len(p.Session) > 128 || strings.ContainsAny(p.Session, " \t\r\n/") {
+			return nil, fmt.Errorf("%w: the proof switch is armed for one session, by its harness's id: %q is none", errBadRequest, req.Session)
 		}
-		x, ok, err := s.Messages.Store.GetSession(r.Context(), req.Session)
-		if err != nil {
-			return nil, err
+		// The meter gives it only to a pod of the agents named. A session
+		// known here as another agent's is refused before that.
+		if s.Messages != nil && s.Messages.Store != nil {
+			x, known, err := s.Messages.Store.GetSession(r.Context(), p.Session)
+			if err != nil {
+				return nil, err
+			}
+			if known && !slices.Contains(s.ProofAgents, x.Agent) {
+				return nil, fmt.Errorf("%w: %s is a session of %s; the proof switch is armed only for a session of %s", errBadRequest, p.Session, cmp.Or(x.Agent, "no agent"), orNoAgents(s.ProofAgents))
+			}
 		}
-		if !ok || !slices.Contains(s.ProofAgents, x.Agent) {
-			return nil, fmt.Errorf("%w: the proof switch is armed for a session of %s, by its whole id; %q is none", errBadRequest, orNoAgents(s.ProofAgents), req.Session)
-		}
-		for name := range req.Set {
-			if _, isWindow := meter.StandingHeader(name); !isWindow {
-				return nil, fmt.Errorf("%w: %q is no header of the standing (what follows anthropic-ratelimit-unified-)", errBadRequest, name)
+		for name, value := range req.Set {
+			if _, ok := meter.StandingHeader(name); !ok {
+				return nil, fmt.Errorf("%w: %q is no header of the standing (what follows %s)", errBadRequest, name, meter.StandingPrefix)
+			}
+			if !meter.StandingValue(value) {
+				return nil, fmt.Errorf("%w: %q is no value of a header (printable, 128 characters at most)", errBadRequest, value)
 			}
 		}
 	default:

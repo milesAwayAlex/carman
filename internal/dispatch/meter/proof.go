@@ -59,6 +59,17 @@ func StandingHeader(name string) (string, bool) {
 	return name, true
 }
 
+// StandingValue says a value is one such a header may be given: printable
+// ASCII and short (empty takes the header away).
+func StandingValue(v string) bool {
+	for _, c := range v {
+		if c < 0x20 || c > 0x7e {
+			return false
+		}
+	}
+	return len(v) <= 128
+}
+
 // ProofLife is the longest a proof stays armed.
 const ProofLife = time.Hour
 
@@ -154,7 +165,7 @@ func (p *Proofs) Forge(session, agent, class, account, model string, status int,
 	was := proofStanding(h)
 	forge(h, armed.Phase, now)
 	for name, value := range armed.Set {
-		if _, ok := StandingHeader(name); !ok || strings.ContainsAny(value, "\r\n") || len(value) > 128 {
+		if _, ok := StandingHeader(name); !ok || !StandingValue(value) {
 			continue
 		}
 		if value == "" {
