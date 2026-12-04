@@ -198,7 +198,12 @@ func testOverrun(t *testing.T, f Factory) {
 	e.submit(d, s)
 	start := e.waitEvent(d, tid(dispatch.TypeStarted, "slow", attempt("slow", 1)), react)
 	over := e.waitEvent(d, tid(dispatch.TypeOverran, "slow", attempt("slow", 1)), react)
-	if since := over.Time.Sub(start.Time); since < time.Second {
+	// The limit is counted from when the dispatcher took the attempt as
+	// started, which is a moment before it stamped the started event; the
+	// two events' times can be that moment less than the limit apart (seen:
+	// 999.984ms). Ten milliseconds is far more than that and far less than
+	// an overrun judged early would be.
+	if since := over.Time.Sub(start.Time); since < time.Second-10*time.Millisecond {
 		t.Errorf("overran %s after starting, before its limit of 1s", since)
 	}
 	e.waitState(d, "slow", dispatch.Failed)
