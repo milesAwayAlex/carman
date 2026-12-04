@@ -12,6 +12,10 @@
 #                                again without --model (--model default: the pod's again)
 #   agent-open --forget NAME     stop opening it at start; its window and conversation stay
 #                                (leaving a session's window with `exit` does the same)
+#   agent-open --close NAME      forget it and close its window: its harness ends, its
+#                                conversation stays
+#   agent-open --who             the remembered sessions, each with who opened it here
+#                                first and when, as was said in this pod
 #   agent-open --all             open every remembered session (what the pod does at start)
 #   agent-open --reopen NAME     open a remembered session again for a message (dispatcher
 #                                attend, ADR 0053): exit 3 if it is not remembered, 4 if its
@@ -20,6 +24,14 @@
 # A session is opened as `claude --name NAME`, so sessions in the pod can
 # find and message each other, and so that a session finds its own
 # conversation again among those of its directory.
+#
+# Who opens, opens again, closes or forgets a session is said to the
+# dispatcher before it is done (ADR new-who-opened-a-session), and what
+# was said here is kept with the remembered entry. The dispatcher knows by
+# this pod's token that the word comes from this pod; the rest is said:
+# the session that ran this (DISPATCHER_SESSION, where a session did), or
+# whoever is named by AGENT_OPEN_BY (a person's machine passes itself so),
+# and how (AGENT_OPEN_HOW, where the way is not the plain one).
 set -eu
 list="${AGENT_SESSIONS_FILE:-$HOME/.config/agent/sessions}"
 mkdir -p "$(dirname "$list")" && touch "$list"
@@ -43,6 +55,30 @@ model_of() { awk -F '\t' -v n="$1" '$1 == n {print $3; exit}' "$list"; }
 
 forget() { awk -F '\t' -v n="$1" '$1 != n' "$list" > "$list.new" && mv "$list.new" "$list"; }
 
+# Who does this, in words, for the pod's own entry: as said here.
+opener() {
+    if [ -n "${AGENT_OPEN_BY:-}" ]; then
+        printf '%s' "$AGENT_OPEN_BY" | tr '\t\n' '  '
+    elif [ -n "${DISPATCHER_SESSION:-}" ]; then
+        printf 'session %s%s' "$DISPATCHER_SESSION" "${DISPATCHER_SESSION_NAME:+ ($DISPATCHER_SESSION_NAME)}"
+    else
+        printf 'a shell in the pod, no session said'
+    fi
+}
+# Tells the dispatcher, which must not hold this up: opening or closing NAME, HOW.
+tell() {  # opening|closing NAME HOW
+    command -v dispatcher >/dev/null 2>&1 || return 0
+    [ -z "${AGENT_OPEN_QUIET:-}" ] || return 0
+    # One wait at most in a run: where the dispatcher did not answer in
+    # time (a pod that starts beside it), the rest are opened unsaid.
+    [ -z "${tell_out:-}" ] || return 0
+    if command -v timeout >/dev/null 2>&1; then
+        timeout 5 dispatcher "$1" "$2" --how "${AGENT_OPEN_HOW:-$3}" ${AGENT_OPEN_BY:+--from "$AGENT_OPEN_BY"} >/dev/null 2>&1 || { [ "$?" != 124 ] || tell_out=1; }
+    else
+        dispatcher "$1" "$2" --how "${AGENT_OPEN_HOW:-$3}" ${AGENT_OPEN_BY:+--from "$AGENT_OPEN_BY"} >/dev/null 2>&1 || true
+    fi
+}
+
 open_window() {  # NAME DIR [ID]
     [ -d "$2" ] || { echo "agent-open: $1: no directory $2" >&2; return 1; }
     t has-session -t main 2>/dev/null || t -u new-session -d -s main -c "$HOME/work"
@@ -61,11 +97,34 @@ case "${1:-}" in
     ;;
 --forget)
     [ $# -eq 2 ] || { echo "usage: agent-open --forget NAME" >&2; exit 1; }
+    tell closing "$2" "forgotten (agent-open --forget): its window and conversation stay"
     forget "$2"
+    ;;
+--close)
+    [ $# -eq 2 ] || { echo "usage: agent-open --close NAME" >&2; exit 1; }
+    tell closing "$2" "closed (agent-open --close)"
+    forget "$2"
+    if t list-windows -t main -F '#{window_name}' 2>/dev/null | grep -qxF "$2"; then
+        t kill-window -t "main:=$2"
+        echo "agent-open: $2 is closed and forgotten; its conversation stays"
+    else
+        echo "agent-open: $2 has no window here; it is forgotten"
+    fi
+    ;;
+--who)
+    [ -s "$list" ] || { echo "agent-open: no sessions remembered"; exit 0; }
+    awk -F '\t' '{printf "%-24s opened by %s%s\n", $1, ($4 == "" ? "nobody on record (before openers were kept)" : $4), ($5 == "" ? "" : ", " $5)}' "$list"
     ;;
 --all)
     while IFS="$(printf '\t')" read -r name dir _; do
-        [ -n "$name" ] && open_window "$name" "$dir" || true
+        [ -n "$name" ] || continue
+        # Run by a session, it is that session's doing, not the pod's start.
+        if [ -n "${DISPATCHER_SESSION:-}" ]; then
+            tell opening "$name" "agent-open --all, run in a session"
+        else
+            tell opening "$name" "the pod's start (agent-open --all)"
+        fi
+        open_window "$name" "$dir" || true
     done < "$list"
     ;;
 --reopen)
@@ -96,12 +155,14 @@ case "${1:-}" in
         esac
         case "$what" in
         bash | sh | zsh | dash | ash | fish | "$(basename "${SHELL:-bash}")")
+            tell opening "$2" "opened again in its window (agent-open --reopen)"
             t respawn-window -k -t "main:=$2" -c "$dir" "exec $self --run $2"
             echo "agent-open: $2 opened again in its window" ;;
         *)
             echo "agent-open: $2: its window runs $what" >&2; exit 4 ;;
         esac
     else
+        tell opening "$2" "opened again (agent-open --reopen)"
         open_window "$2" "$dir"
     fi
     ;;
@@ -144,7 +205,7 @@ case "${1:-}" in
     trap 'exit 0' HUP TERM
     left=0
     "${SHELL:-/bin/bash}" -l || left=$?
-    case "$left" in 129 | 137 | 143) ;; *) "$self" --forget "$name" ;; esac
+    case "$left" in 129 | 137 | 143) ;; *) AGENT_OPEN_HOW="forgotten: the shell its harness left in its window was left" "$self" --forget "$name" ;; esac
     ;;
 --model | [!-]*)
     model="-"
@@ -158,8 +219,16 @@ case "${1:-}" in
     echo "$name" | grep -qE '^[A-Za-z0-9][A-Za-z0-9._-]*$' || { echo "agent-open: a name is letters, digits, dots, dashes and underscores" >&2; exit 1; }
     dir="$(cd "${2:-.}" && pwd)" || { echo "agent-open: no directory ${2:-.}" >&2; exit 1; }
     [ "$model" != - ] || model="$(model_of "$name")"
+    # Who opened it here first, and when: kept when it is opened again.
+    by="$(awk -F '\t' -v n="$name" '$1 == n {print $4; exit}' "$list")"
+    first="$(awk -F '\t' -v n="$name" '$1 == n {print $5; exit}' "$list")"
+    known="$(awk -F '\t' -v n="$name" '$1 == n {print "yes"; exit}' "$list")"
+    if [ -z "$known" ]; then
+        by="$(opener)" first="$(date -u +%Y-%m-%dT%H:%MZ)"
+    fi
+    tell opening "$name" "agent-open"
     forget "$name"
-    printf '%s\t%s\t%s\n' "$name" "$dir" "$model" >> "$list"
+    printf '%s\t%s\t%s\t%s\t%s\n' "$name" "$dir" "$model" "$by" "$first" >> "$list"
     open_window "$name" "$dir" "${3:-}"
     ;;
 -*)

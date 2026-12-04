@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -81,7 +82,14 @@ func fakeKubectl(t *testing.T) (script string, calls func() string, codes func(s
 // pod; nothing is gone to then.
 func TestR2GoNewOpensAndGoes(t *testing.T) {
 	now := time.Now()
+	var said []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/sessions/opening" {
+			// Who opens it is said to the dispatcher (ADR new-who-opened-a-session).
+			b, _ := io.ReadAll(r.Body)
+			said = append(said, string(b))
+			return
+		}
 		json.NewEncoder(w).Encode(somePeers(now))
 	}))
 	defer srv.Close()
@@ -99,9 +107,13 @@ func TestR2GoNewOpensAndGoes(t *testing.T) {
 		t.Fatalf("opened: %+v, %v", s, err)
 	}
 	want := strings.Join([]string{"call", "--context", "local", "--namespace", "agents", "exec", "agent-platform-0", "--", "sh", "-c"}, "\n") + "\n" +
-		openInPod + "\nagent-open\nfresh\nsrc/project\nsome-model\n"
+		openInPod + "\nagent-open\nfresh\nsrc/project\nsome-model\nthe owner's machine, " + whereFrom(c) + " (carman go --new)\n"
 	if calls() != want {
 		t.Errorf("what opens it:\n got %q\nwant %q", calls(), want)
+	}
+	// The dispatcher was told who opens it, before the pod was asked to.
+	if len(said) != 1 || !strings.Contains(said[0], `"agent":"platform","name":"fresh"`) || !strings.Contains(said[0], `"how":"carman go --new","from":"host laptop, `) || !strings.HasPrefix(whereFrom(c), "host laptop, ") {
+		t.Errorf("what the dispatcher was told of the opening: %q", said)
 	}
 	for _, in := range []string{"fresh", "src/project", "some-model"} {
 		if strings.Contains(openInPod, in) {

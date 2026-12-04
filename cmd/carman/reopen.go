@@ -98,6 +98,8 @@ func reopen(ctx context.Context, c config, s session, out io.Writer) int {
 	fmt.Fprintf(out, "carman go: %s is closed; opening its conversation %s again in %s: ", s.By(), short(s.ID), s.Pod)
 	ctx, cancel := context.WithTimeout(ctx, reopenWait)
 	defer cancel()
+	// Who opens it again is said first (ADR new-who-opened-a-session).
+	sayOpening(ctx, c, s.Agent, s.Name, s.ID, "carman go (a closed session opened again)", io.Discard)
 	argv := reopenCommand(c, s)
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	var said, why bytes.Buffer

@@ -235,6 +235,15 @@ type Peer struct {
 	// Refused says, for a session whose pod's client the dispatcher is
 	// refusing, since when and why; empty otherwise.
 	Refused string `json:"refused,omitempty"`
+	// Who opened the session (ADR new-who-opened-a-session): in a few
+	// words, and in a line with how, where from and when; who opened it
+	// again last, and who closed or forgot it, each in a line, where
+	// somebody did. A session opened before openers were recorded says
+	// "not recorded (opened before DATE)".
+	OpenedBy string `json:"opened_by,omitempty"`
+	Opened   string `json:"opened,omitempty"`
+	Reopened string `json:"reopened,omitempty"`
+	Closed   string `json:"closed,omitempty"`
 }
 
 // Peers are who is worth writing to: the owner, the agents a message
@@ -252,6 +261,9 @@ func (s *Service) Peers(ctx context.Context, c Caller, since time.Duration, all 
 	if err != nil {
 		return nil, err
 	}
+	// Since when a session's opener is recorded: one with none was
+	// opened before.
+	recorded := s.openersSince(ctx)
 	talked := map[string]bool{}
 	if !all {
 		addrs, err := s.Store.Correspondents(ctx, s.now().Add(-since))
@@ -295,6 +307,21 @@ func (s *Service) Peers(ctx context.Context, c Caller, since time.Duration, all 
 		// A name reaches the session seen last of that name (Resolve).
 		if x.Name != "" && first {
 			p.Named = x.Agent + "/" + x.Name
+		}
+		// Who opened it, opened it again, and closed it.
+		p.OpenedBy, p.Opened = x.Opened.Who(), x.Opened.Words()
+		if x.Opened == nil {
+			p.Opened = "not recorded"
+			if !recorded.IsZero() {
+				p.Opened = "not recorded (opened before " + recorded.UTC().Format("2006-01-02") + ")"
+			}
+			p.OpenedBy = p.Opened
+		}
+		if x.Reopened != nil {
+			p.Reopened = x.Reopened.Words()
+		}
+		if x.Closed != nil {
+			p.Closed = x.Closed.Words()
 		}
 		// Whether it needs the owner (ADR 0057): when it went idle, and
 		// when he last went to it. For him and his machine.

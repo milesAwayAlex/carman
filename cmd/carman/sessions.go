@@ -31,6 +31,10 @@ type session struct {
 	Told              bool
 	// Latest says a name reaches this one: the last seen of its name.
 	Latest bool
+	// OpenedBy is who opened it, in a few words, as the dispatcher has it
+	// (ADR new-who-opened-a-session); empty where the dispatcher does not
+	// say. Closed is who closed or forgot it, in a line, if somebody did.
+	OpenedBy, Closed string
 }
 
 // By is what a session is gone to by, and what --print gives: AGENT/NAME
@@ -125,7 +129,8 @@ func sessions(peers []message.Peer) []session {
 		}
 		_, id := message.Split(p.Address)
 		s := session{ID: id, Agent: p.Agent, Name: p.Name, Pod: p.Pod, Mode: p.Mode, Running: p.Running, ForOwner: p.ForOwner,
-			Standing: p.Standing, Seen: p.Seen, Latest: p.Named != "", State: "not running", Finished: p.IdleSince, Visited: p.Visited, Told: told}
+			Standing: p.Standing, Seen: p.Seen, Latest: p.Named != "", State: "not running", Finished: p.IdleSince, Visited: p.Visited, Told: told,
+			OpenedBy: p.OpenedBy, Closed: p.Closed}
 		// A dispatcher from before these were told apart says them in words:
 		// "interactive in POD", "last in POD".
 		// Such a one does not say which agents are standing either: a
@@ -164,7 +169,20 @@ func (s session) line(now time.Time) string {
 	if !s.Seen.IsZero() {
 		where += ", " + ago(now.Sub(s.Seen))
 	}
-	return fmt.Sprintf("%-32s %-40s %s  %s", s.By(), s.what(now), short(s.ID), where)
+	return fmt.Sprintf("%-32s %-40s %s  %s%s", s.By(), s.what(now), short(s.ID), where, s.opener())
+}
+
+// opener is who opened a session, and who closed it, as the end of its
+// line; nothing where the dispatcher does not say.
+func (s session) opener() string {
+	out := ""
+	if s.OpenedBy != "" {
+		out = "  opened by " + s.OpenedBy
+	}
+	if s.Closed != "" {
+		out += "; closed by " + s.Closed
+	}
+	return out
 }
 
 // what is what a session is doing and whether it needs the owner.

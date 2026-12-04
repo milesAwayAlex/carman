@@ -202,6 +202,32 @@ func (s *Server) presence(_ http.ResponseWriter, r *http.Request, _ Role) (any, 
 	return map[string]string{"session": p.Session}, messageErr(m.Present(r.Context(), c, p))
 }
 
+// opening and closing: whoever opens (or opens again) a session, or closes
+// or forgets one, says so (ADR new-who-opened-a-session).
+func (s *Server) opening(_ http.ResponseWriter, r *http.Request, _ Role) (any, error) {
+	m, c, err := s.messaging(r)
+	if err != nil {
+		return nil, err
+	}
+	var req message.OpeningRequest
+	if err := decode(r, &req); err != nil {
+		return nil, err
+	}
+	return map[string]string{"opening": req.Name + req.Session}, messageErr(m.Opening(r.Context(), c, req))
+}
+
+func (s *Server) closing(_ http.ResponseWriter, r *http.Request, _ Role) (any, error) {
+	m, c, err := s.messaging(r)
+	if err != nil {
+		return nil, err
+	}
+	var req message.ClosingRequest
+	if err := decode(r, &req); err != nil {
+		return nil, err
+	}
+	return map[string]string{"closing": req.Name + req.Session}, messageErr(m.Closing(r.Context(), c, req))
+}
+
 type WatchRequest struct {
 	Session string `json:"session,omitempty"`
 	Target  string `json:"target"`

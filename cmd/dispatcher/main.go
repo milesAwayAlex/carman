@@ -151,6 +151,13 @@ dispatcher message ID [--body | --from]   what became of a message, and its answ
 dispatcher watch SESSION                  be told, by a message, when it next goes idle
 dispatcher lift SENDER                    the owner: lift the limit on runs a sender's messages start
 dispatcher whoami                         what the dispatcher makes of this caller
+dispatcher opening [NAME] [--agent AGENT] [--of SESSION-ID] [--how WORDS] [--from WORDS]
+                                          say that this caller opens, or opens again, a session, before it does: the
+                                          dispatcher knows who speaks by the token, and puts the word on the session's
+                                          record when it starts (peers ends its line with "opened by ..."); an agent's
+                                          pod speaks of its own agent's sessions. agent-open and carman go say it
+dispatcher closing [NAME] [--agent AGENT] [--of SESSION-ID] [--how WORDS]
+                                          the same of closing or forgetting one (agent-open --forget and --close say it)
 dispatcher attend [--every 10s] [--once]  in a standing agent's pod: say when a session's harness has gone, open again
                                           a remembered session a message waits for (ADR 0053), and type a line into the
                                           window of an idle one with no listener that a message waits for
@@ -197,7 +204,7 @@ func run(ctx context.Context, args []string) error {
 		return attendCmd(ctx, flags)
 	}
 	switch args[0] {
-	case "hook", "peers", "send", "reply", "inbox", "read", "message", "watch", "whoami", "take", "answer", "session", "lift", "timed":
+	case "hook", "peers", "send", "reply", "inbox", "read", "message", "watch", "whoami", "take", "answer", "session", "lift", "timed", "opening", "closing":
 		pos, flags, err := parse(args[1:])
 		if err != nil {
 			return err
@@ -837,7 +844,7 @@ func serve(ctx context.Context) error {
 	go notices.Run(work)
 	var messages *message.Service
 	if cluster.Client != nil {
-		messages = &message.Service{Store: d, Cluster: cluster, Context: contextName, Namespace: namespace,
+		messages = &message.Service{Store: d, Cluster: cluster, Context: contextName, Namespace: namespace, JobName: kube.JobName,
 			Priority: 50, Timeout: 30 * time.Minute, Retention: messagesKept, Writers: writers, Place: os.Getenv("DISPATCHER_PLACE"), Log: logger,
 			RunsPerSender: runsPerSender, RunsPeriod: runsPeriod, AgainAfterLimit: os.Getenv("DISPATCHER_MESSAGE_AGAIN_AFTER_LIMIT") == "true",
 			WaitNotice: waitNotice}

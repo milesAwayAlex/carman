@@ -829,17 +829,26 @@ display-message)
 esac
 SH
 printf '#!/bin/sh\nsleep 60\n' > "$fake/claude"
-chmod +x "$fake/tmux" "$fake/claude"
+# The dispatcher's client, which agent-open tells of what it opens and
+# closes (ADR new-who-opened-a-session): a stand-in that keeps what it was
+# told, in the order of what was done, and is the only one these checks reach.
+cat > "$fake/dispatcher" <<'SH'
+#!/bin/sh
+echo "dispatcher $*${DISPATCHER_SESSION:+ [session $DISPATCHER_SESSION]}" >> "$FAKE/calls"
+SH
+chmod +x "$fake/tmux" "$fake/claude" "$fake/dispatcher"
 mkfifo "$fake/fifo"
 bash -c "read -r x < '$fake/fifo'" & idle=$!
 sh -c 'sleep 60; true' & job=$!
 "$fake/claude" & harness=$!
 sleep 0.3
-reopen() { FAKE="$fake" AGENT_TMUX="$fake/tmux" AGENT_SESSIONS_FILE="$fake/list" FAKE_WINDOWS="$1" FAKE_PID="$2" FAKE_ATTACHED="${4:-0}" sh deploy/agent/agent-open --reopen "$3" >/dev/null 2>&1; echo $?; }
+reopen() { FAKE="$fake" PATH="$fake:$PATH" AGENT_TMUX="$fake/tmux" AGENT_SESSIONS_FILE="$fake/list" FAKE_WINDOWS="$1" FAKE_PID="$2" FAKE_ATTACHED="${4:-0}" sh deploy/agent/agent-open --reopen "$3" >/dev/null 2>&1; echo $?; }
 fail() { kill "$idle" "$job" "$harness" 2>/dev/null; rm -rf "$fake"; echo "$1" >&2; exit 1; }
 : > "$fake/calls"
 [ "$(reopen '' '' old)" = 3 ] || fail "agent-open --reopen opens a name it does not remember"
 [ "$(reopen '' '' vpn)" = 0 ] && grep -q '^new-window .* -n vpn ' "$fake/calls" || fail "agent-open --reopen does not make the window that is gone"
+[ "$(grep -n -e '^dispatcher opening vpn --how opened again' -e '^new-window ' "$fake/calls" | cut -d: -f2 | cut -d' ' -f1 | tr '\n' ' ')" = "dispatcher new-window " ] ||
+    fail "agent-open --reopen does not tell the dispatcher that it opens the session again, before it does: $(cat "$fake/calls")"
 # What a window runs is read from /proc, as in a pod: checked where there is one.
 if [ -r "/proc/$$/comm" ]; then
 : > "$fake/calls"
@@ -857,7 +866,7 @@ kill "$idle" "$job" "$harness" 2>/dev/null || true
 # again without one, given to the harness when its window runs, and cleared.
 printf '#!/bin/sh\necho "$*" >> "$FAKE/harness"\n' > "$fake/claude"
 mkdir -p "$fake/home"
-open() { FAKE="$fake" AGENT_TMUX="$fake/tmux" AGENT_SESSIONS_FILE="$fake/list" HOME="$fake/home" sh deploy/agent/agent-open "$@" >/dev/null 2>&1; }
+open() { FAKE="$fake" PATH="$fake:$PATH" AGENT_TMUX="$fake/tmux" AGENT_SESSIONS_FILE="$fake/list" HOME="$fake/home" sh deploy/agent/agent-open "$@" >/dev/null 2>&1; }
 # (The effort is the one the check gives, not the one of the pod it runs in.)
 run() { (cd "$fake" && AGENT_EFFORT="${effort:-}" FAKE="$fake" PATH="$fake:$PATH" SHELL=/bin/true AGENT_ENV_FILE=/dev/null AGENT_TMUX="$fake/tmux" AGENT_SESSIONS_FILE="$fake/list" HOME="$fake/home" \
     sh "$OLDPWD/deploy/agent/agent-open" --run trial >/dev/null 2>&1); }
@@ -871,6 +880,42 @@ open --model default trial "$fake" && : > "$fake/harness" && run && grep -qx -- 
 # with none nothing is (the run just above).
 : > "$fake/harness"; effort=high run; grep -qx -- '--name trial --effort high' "$fake/harness" ||
     { rm -rf "$fake"; echo "agent-open does not start the harness with the agent's effort: $(cat "$fake/harness" 2>/dev/null)" >&2; exit 1; }
+# Who opened a session (ADR new-who-opened-a-session): agent-open tells the
+# dispatcher before it opens, opens again, forgets or closes one, with how
+# and, where it was told so, on whose behalf; the pod's own entry keeps who
+# opened it first and when, through its being opened again and the pod's
+# start; --close ends the window and forgets it.
+: > "$fake/calls"; : > "$fake/list"
+unset DISPATCHER_SESSION DISPATCHER_SESSION_NAME AGENT_OPEN_BY AGENT_OPEN_HOW
+DISPATCHER_SESSION=s-1 DISPATCHER_SESSION_NAME=director open made "$fake"
+AGENT_OPEN_BY="the owner, from host mac (carman go --new)" open theirs "$fake"
+open plain "$fake"
+[ "$(grep -c -e '^dispatcher opening made --how agent-open \[session s-1\]$' -e '^dispatcher opening theirs --how agent-open --from the owner, from host mac (carman go --new)$' -e '^dispatcher opening plain --how agent-open$' "$fake/calls")" = 3 ] &&
+    [ "$(grep -n -e '^dispatcher opening made ' -e '^new-window .* -n made ' "$fake/calls" | cut -d: -f2 | cut -d' ' -f1 | tr '\n' ' ')" = "dispatcher new-window " ] ||
+    { echo "agent-open does not tell the dispatcher who opens a session, before it opens it: $(cat "$fake/calls")" >&2; rm -rf "$fake"; exit 1; }
+who() { AGENT_TMUX="$fake/tmux" AGENT_SESSIONS_FILE="$fake/list" sh deploy/agent/agent-open --who; }
+who | grep -q '^made  *opened by session s-1 (director), 20[0-9-]*T[0-9:]*Z$' && who | grep -q '^theirs  *opened by the owner, from host mac (carman go --new), ' &&
+    who | grep -q '^plain  *opened by a shell in the pod, no session said, ' ||
+    { echo "agent-open --who does not say who opened each session and when: $(who)" >&2; rm -rf "$fake"; exit 1; }
+# Opened again by another, and at the pod's start: the first opener stays.
+first="$(who | grep '^made ')"
+DISPATCHER_SESSION=s-2 open made "$fake"; : > "$fake/calls"; open --all
+[ "$(who | grep '^made ')" = "$first" ] && [ "$(grep -c "^dispatcher opening .* --how the pod's start (agent-open --all)\$" "$fake/calls")" = 3 ] ||
+    { echo "agent-open loses a session's first opener when it is opened again, or does not say that the pod's start opens its sessions: $(who; cat "$fake/calls")" >&2; rm -rf "$fake"; exit 1; }
+# Run in a session, opening them all is that session's doing, and says so.
+: > "$fake/calls"; DISPATCHER_SESSION=s-2 open --all
+[ "$(grep -c "^dispatcher opening .* --how agent-open --all, run in a session" "$fake/calls")" = 3 ] ||
+    { echo "agent-open --all run in a session says it is the pod's start: $(cat "$fake/calls")" >&2; rm -rf "$fake"; exit 1; }
+# An entry from before openers were kept says so.
+printf '%s\t%s\t%s\n' before "$fake" "" >> "$fake/list"
+who | grep -q '^before  *opened by nobody on record (before openers were kept)$' || { echo "agent-open --who: an entry from before: $(who)" >&2; rm -rf "$fake"; exit 1; }
+# Forgetting and closing say who, and --close ends the window.
+: > "$fake/calls"
+DISPATCHER_SESSION=s-1 open --forget plain
+FAKE_WINDOWS=made DISPATCHER_SESSION=s-1 open --close made
+grep -q '^dispatcher closing plain --how forgotten (agent-open --forget).* \[session s-1\]$' "$fake/calls" && grep -q '^dispatcher closing made --how closed (agent-open --close) \[session s-1\]$' "$fake/calls" &&
+    grep -q '^kill-window -t main:=made$' "$fake/calls" && ! who | grep -q -e '^made ' -e '^plain ' && who | grep -q '^theirs ' ||
+    { echo "agent-open does not say who forgets or closes a session, or --close does not end its window and forget it: $(cat "$fake/calls"; who)" >&2; rm -rf "$fake"; exit 1; }
 rm -rf "$fake"
 # The same in the two starts of agent-resume: read, as it needs a pod to run.
 grep -q 'claude --resume .* ${AGENT_EFFORT:+--effort $AGENT_EFFORT}' deploy/agent/agent-resume &&

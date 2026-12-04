@@ -452,3 +452,32 @@ func TestR2GoResumePods(t *testing.T) {
 		t.Errorf("a pod made, then dropped, with --keep: status %d, made %q, ran %q", got, read("made"), read("calls"))
 	}
 }
+
+// TestR2TheListSaysWhoOpenedASession: a session's line ends with who
+// opened it, and who closed it, as the dispatcher has them (ADR
+// new-who-opened-a-session); one of which it says nothing is as before.
+func TestR2TheListSaysWhoOpenedASession(t *testing.T) {
+	now := time.Now()
+	all := sessions([]message.Peer{
+		{Address: "session/aaaa1111-0000", Kind: "session", Agent: "platform", Name: "trial", Named: "platform/trial", Running: true, State: message.Idle,
+			Pod: "agent-platform-0", Mode: "interactive", Standing: true, Seen: now, OpenedBy: "platform/director", Closed: "the owner, agent-open --close"},
+		{Address: "session/bbbb2222-0000", Kind: "session", Agent: "platform", Name: "old", Named: "platform/old", Running: true, State: message.Idle,
+			Pod: "agent-platform-0", Mode: "interactive", Standing: true, Seen: now},
+	})
+	if len(all) != 2 {
+		t.Fatalf("sessions: %+v", all)
+	}
+	for _, s := range all {
+		line, row := s.line(now), s.row(now)
+		switch s.Name {
+		case "trial":
+			if !strings.HasSuffix(line, "  opened by platform/director; closed by the owner, agent-open --close") || !strings.Contains(row, "opened by platform/director") {
+				t.Errorf("who opened it is not said:\n%s\n%s", line, row)
+			}
+		case "old":
+			if strings.Contains(line, "opened by") || strings.Contains(row, "opened by") {
+				t.Errorf("an opener is said of a session the dispatcher says none of:\n%s\n%s", line, row)
+			}
+		}
+	}
+}

@@ -840,6 +840,10 @@ IN_POD
         local cronjob="agent-$agent"
         [ "$agent" != dreamer ] || cronjob=dreamer
         "${kube[@]}" get cronjob "$cronjob" >/dev/null 2>&1 || die "$agent is no longer an agent here (no cronjob/$cronjob); its conversation stays on the volume"
+        # Who opens the conversation again is said to the dispatcher first
+        # (ADR new-who-opened-a-session): the owner, from this machine. Where
+        # no dispatcher runs, or it cannot be told, the resume goes on.
+        (dispatch_client opening --agent "$agent" --of "$id" --how "scripts/deploy.sh agent resume, in a pod of its own" --from "host $(hostname 2>/dev/null || echo unnamed)") >/dev/null 2>&1 || true
         job="resume-$(printf %s "$agent" | cut -c1-30)-$(printf %s "$id" | cut -c1-8)-$(date -u +%H%M%S)"
         # The pod runs this checkout's agent-resume (--hold), handed to it
         # whole, so that a resume does not wait for an image to carry it.
