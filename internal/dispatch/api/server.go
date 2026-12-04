@@ -115,6 +115,10 @@ type Server struct {
 	// account's standing as the owner does, less the words of messages
 	// that are not theirs.
 	Readers []string
+	// ProofAgents are the agents whose sessions the proof switch may be
+	// armed for, and which may arm it beside the owner (ADR 0088). None:
+	// it cannot be armed.
+	ProofAgents []string
 	// AccountAgents are the agents that may say which of the model's
 	// accounts the proxy holds, beside the owner and the owner's machine.
 	AccountAgents []string
@@ -185,6 +189,8 @@ func (s *Server) routes() []route {
 		{http.MethodGet, "/v1/meter/bindings", []Role{RoleOwner, RoleMeter}, s.modelBindings},
 		{http.MethodGet, "/v1/model/account", messengers, s.accountHeld},
 		{http.MethodPost, "/v1/model/account", messengers, s.accountHold},
+		{http.MethodGet, "/v1/model/proof", messengers, s.proofShown},
+		{http.MethodPost, "/v1/model/proof", messengers, s.proofArm},
 		{http.MethodGet, "/v1/usage/latest", []Role{RoleOwner, RoleAgent}, s.usageLatest},
 		{http.MethodGet, "/v1/deployed", messengers, s.deployed},
 		{http.MethodGet, "/v1/whoami", messengers, s.whoami},
@@ -638,6 +644,12 @@ func (s *Server) modelAccounts(_ http.ResponseWriter, r *http.Request, role Role
 		var err error
 		if l, err = s.ModelAccounts(r.Context()); err != nil {
 			return nil, err
+		}
+	}
+	if role == RoleMeter {
+		// The proof switch: what is armed now, if anything is.
+		if now, err := s.proofNow(r); err == nil {
+			l.Proof = now.Armed
 		}
 	}
 	if role == RoleMeter && s.Messages != nil {

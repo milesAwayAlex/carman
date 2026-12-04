@@ -935,13 +935,19 @@ func serve(ctx context.Context) error {
 			accountAgents = append(accountAgents, a)
 		}
 	}
+	var proofAgents []string
+	for _, a := range strings.Split(os.Getenv("DISPATCHER_PROOF_AGENTS"), ",") {
+		if a = strings.TrimSpace(a); a != "" {
+			proofAgents = append(proofAgents, a)
+		}
+	}
 	var readers []string
 	for _, a := range strings.Split(os.Getenv("DISPATCHER_READERS"), ",") {
 		if a = strings.TrimSpace(a); a != "" {
 			readers = append(readers, a)
 		}
 	}
-	srv := &api.Server{Readers: readers, AccountAgents: accountAgents, ModelAccounts: modelAccounts, Store: d, Tokens: tokens, OwnerSHA256: ownerSHA256, Check: check, Log: logger, Messages: messages, Verify: verify, Improve: list, Budget: priorities, Outside: outside, ProxyLimits: proxyLimits,
+	srv := &api.Server{Readers: readers, AccountAgents: accountAgents, ProofAgents: proofAgents, ModelAccounts: modelAccounts, Store: d, Tokens: tokens, OwnerSHA256: ownerSHA256, Check: check, Log: logger, Messages: messages, Verify: verify, Improve: list, Budget: priorities, Outside: outside, ProxyLimits: proxyLimits,
 		Dump: func(ctx context.Context, f *os.File) error {
 			args := []string{"--no-owner", "--no-privileges", "--format=plain"}
 			if dbURL != "" {

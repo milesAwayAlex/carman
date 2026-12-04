@@ -571,6 +571,8 @@ type Logged struct {
 	// be compacted: done, cannot or told (ADR 0088).
 	Compactable []string          `json:"compactable,omitempty"`
 	Compact     map[string]string `json:"compact,omitempty"`
+	// Proof is the proof the log names as armed now, if one is (proof.go).
+	Proof *Proof `json:"proof,omitempty"`
 	// For is the account held for named agents, by agent, beside the one
 	// held for everybody (the manual mode).
 	For      map[string]string        `json:"for,omitempty"`

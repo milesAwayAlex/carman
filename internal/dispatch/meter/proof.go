@@ -34,6 +34,28 @@ const (
 	ProofWithheld = "withheld"
 )
 
+// The events of it in the dispatcher's log: a proof armed or undone (the
+// subject its session, the data a Proof; phase "off" undoes), and each
+// answer changed (a ProofAct).
+const (
+	TypeModelProof    = "model.proof"
+	TypeModelProofAct = "model.proof.act"
+)
+
+// StandingHeader says a name is one a header of the standing may have
+// after the common beginning: lower-case letters, digits, "-" and "_".
+func StandingHeader(name string) (string, bool) {
+	if name == "" || len(name) > 64 {
+		return "", false
+	}
+	for _, c := range name {
+		if !(c >= 'a' && c <= 'z') && !(c >= '0' && c <= '9') && c != '-' && c != '_' {
+			return "", false
+		}
+	}
+	return name, true
+}
+
 // ProofLife is the longest a proof stays armed.
 const ProofLife = time.Hour
 
@@ -129,8 +151,7 @@ func (p *Proofs) Forge(session, agent, class, account, model string, status int,
 	was := proofStanding(h)
 	forge(h, armed.Phase, now)
 	for name, value := range armed.Set {
-		name = strings.ToLower(strings.TrimSpace(name))
-		if name == "" || strings.ContainsAny(name, " \r\n:") || strings.ContainsAny(value, "\r\n") {
+		if _, ok := StandingHeader(name); !ok || strings.ContainsAny(value, "\r\n") || len(value) > 128 {
 			continue
 		}
 		if value == "" {
