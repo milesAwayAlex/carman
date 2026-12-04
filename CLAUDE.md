@@ -420,6 +420,14 @@ Go and git come from the Nix flake; nothing needs installing.
 - All checks: `nix develop -c scripts/test.sh`. It names at the end what it
   skipped (no Postgres, helm, restic, tmux or python3); before a merge, run
   it with `--strict` first, which fails on a skip.
+- The checks reach nothing of the installation they are run beside (an
+  agent's pod and the owner's machine name the real dispatcher, memory,
+  cluster and proxy in the environment, with tokens): `scripts/test.sh`
+  clears those variables for all it runs (`scripts/clean-env.sh`), every
+  package's tests begin by clearing them too (`internal/testenv`; a new
+  package's tests need the `TestMain` that calls `testenv.Clear()`), and
+  the suite is run with them set to an address that records what reaches
+  it, which nothing may. A test that needs one sets it itself.
 - One requirement's checks: `nix develop -c scripts/test.sh -run M2 -v`
 - The retrieval benchmark: `nix develop -c scripts/bench-retrieval.sh`
 - The transfer benchmark (calls a model; start with one case and read the
