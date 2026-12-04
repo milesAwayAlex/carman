@@ -1232,6 +1232,13 @@ starts goes straight to the harness's prompt: the pod's set-up marks the
 harness's first-start screens as seen, and `agent-open` marks the directory
 it was asked to open as trusted, and no other. A `claude` started by hand in
 another directory asks whether to trust it, as anywhere.
+The set-up removes what the harnesses of the pod before left in the home:
+the harness keeps a record of each running session in `~/.claude/sessions`,
+a home that outlives its pod keeps the records of harnesses that died with
+it, and the harness takes such a record for the session being open
+elsewhere and then never compacts that session while it is idle. Every
+start removes the records whose process does not run in the pod and says
+how many (`agent: N record(s) of harnesses that no longer run removed`).
 The set-up also answers what the harness would ask once, later, of a session
 nobody is at: in auto mode, at the first read outside the working
 directories, whether to allow such reads (allowed; a user who blocked them

@@ -239,6 +239,56 @@ if linked:
 PY
 }
 
+# The harness keeps a record of each running session in the home
+# (~/.claude/sessions: PID.json and PID.*.key, with the session's id and
+# the process namespace it runs in). A home that outlives its pod keeps the
+# records of the harnesses that died with the pod, and the harness takes
+# any record of a session's id from another process namespace for that
+# session being open elsewhere: it then never compacts the session while
+# idle. Records whose process does not run here are removed: at a pod's
+# start that is every one; a record of a harness that runs is left.
+agent_harness_records() {
+    [ -d "$HOME/.claude/sessions" ] || return 0
+    python3 - <<'PY' || echo "agent: the records of harnesses that no longer run could not be removed from ~/.claude/sessions; their sessions may not compact while idle" >&2
+import glob, json, os
+home = os.path.expanduser("~/.claude/sessions")
+
+def started(pid):
+    # When the process of that id here started, as the kernel counts it.
+    try:
+        return open(f"/proc/{pid}/stat").read().rsplit(")", 1)[1].split()[19]
+    except Exception:
+        return None
+
+runs, removed = set(), 0
+for path in glob.glob(os.path.join(home, "*.json")):
+    pid = os.path.basename(path)[: -len(".json")]
+    try:
+        record = json.load(open(path))
+        live = started(record["pid"]) is not None and str(record.get("procStart")) == started(record["pid"])
+    except Exception:
+        # Not whole: a harness that runs under that id may be writing it.
+        live = started(pid) is not None
+    if live:
+        runs.add(pid)
+        continue
+    try:
+        os.remove(path)
+        removed += 1
+    except OSError:
+        pass
+for path in glob.glob(os.path.join(home, "*.key")):
+    if os.path.basename(path).split(".", 1)[0] not in runs:
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+if removed or runs:
+    kept = f"; {len(runs)} of harnesses that run here are left" if runs else ""
+    print(f"agent: {removed} record(s) of harnesses that no longer run removed from ~/.claude/sessions{kept}")
+PY
+}
+
 agent_setup() {
     # A pod just made is not known to the cluster's network at once, and
     # what it asks first is refused: wait here, once, until the dispatcher,
@@ -316,6 +366,8 @@ agent_setup() {
     if [ -d /var/lib/agent/conversations ] && [ ! -e "$HOME/.claude/projects" ]; then
         ln -s /var/lib/agent/conversations "$HOME/.claude/projects"
     fi
+    # What harnesses of a pod that is gone left in a home that outlived it.
+    agent_harness_records
     agent_harness_settings "$harness_from_image"
     agent_harness_state
     # The installation's skills, where it gives this agent any.

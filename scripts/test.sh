@@ -138,6 +138,39 @@ the user's" ] && [ "$(readlink "$home/.claude/skills/telling")" = "$home/tree/te
     python3 -c 'import json,sys; sys.exit("deny" in json.load(open(sys.argv[1]))["permissions"])' "$home/.claude/settings.json" ||
         { echo "agent_harness_settings writes deny rules nobody named" >&2; rm -rf "$home"; exit 1; }
     rm -rf "$home"
+    # A home that outlived its pod holds the records of harnesses that
+    # died with it (~/.claude/sessions), and the harness takes one for its
+    # session being open elsewhere and never compacts it while idle: a
+    # start removes them, with their keys, and says how many. A harness
+    # opened afterwards writes its own, which a later start leaves (told
+    # by its process, where the machine has /proc).
+    home="$(mktemp -d)" && mkdir -p "$home/.claude/sessions"
+    for pid in 191 258; do
+        echo "{\"pid\": $pid, \"sessionId\": \"s-$pid\", \"procStart\": \"1\", \"pidDomain\": \"linux::pid:[1]\"}" > "$home/.claude/sessions/$pid.json"
+        : > "$home/.claude/sessions/$pid.0123abcd.key"
+    done
+    echo 'not json' > "$home/.claude/sessions/4999999.json"; : > "$home/.claude/sessions/7.feed.key"
+    said="$(HOME="$home" sh -c '. deploy/agent/agent-env && agent_harness_records')"
+    [ -z "$(ls "$home/.claude/sessions")" ] && [ "$said" = "agent: 3 record(s) of harnesses that no longer run removed from ~/.claude/sessions" ] ||
+        { echo "a pod's start does not remove the records of harnesses that no longer run, or does not say how many: $said; left: $(ls "$home/.claude/sessions")" >&2; rm -rf "$home"; exit 1; }
+    [ -z "$(HOME="$home" sh -c '. deploy/agent/agent-env && agent_harness_records')" ] && rmdir "$home/.claude/sessions" && [ -z "$(HOME="$home" sh -c '. deploy/agent/agent-env && agent_harness_records' 2>&1)" ] ||
+        { echo "agent_harness_records speaks where there is nothing to remove, or fails in a home with no records" >&2; rm -rf "$home"; exit 1; }
+    grep -q '^    agent_harness_records$' deploy/agent/agent-env && [ "$(grep -n -e '^    agent_harness_records$' -e '^    agent_harness_settings ' deploy/agent/agent-env | cut -d: -f2 | tr -d ' \n' | cut -c1-21)" = "agent_harness_records" ] ||
+        { echo "agent_setup does not remove a dead pod's harness records before the harness's settings are written and any harness is opened" >&2; rm -rf "$home"; exit 1; }
+    if [ -r "/proc/$$/stat" ]; then
+        mkdir -p "$home/.claude/sessions"
+        sleep 60 & harness=$!
+        start="$(python3 -c 'import sys; print(open("/proc/%s/stat" % sys.argv[1]).read().rsplit(")", 1)[1].split()[19])' "$harness")"
+        echo "{\"pid\": $harness, \"sessionId\": \"s-new\", \"procStart\": \"$start\"}" > "$home/.claude/sessions/$harness.json"
+        : > "$home/.claude/sessions/$harness.0123abcd.key"
+        echo "{\"pid\": $harness, \"sessionId\": \"s-old\", \"procStart\": \"1\"}" > "$home/.claude/sessions/191.json"; : > "$home/.claude/sessions/191.0123abcd.key"
+        said="$(HOME="$home" sh -c '. deploy/agent/agent-env && agent_harness_records')"
+        kill "$harness" 2>/dev/null; wait "$harness" 2>/dev/null || true
+        [ "$(ls "$home/.claude/sessions" | tr '\n' ' ')" = "$harness.0123abcd.key $harness.json " ] &&
+            [ "$said" = "agent: 1 record(s) of harnesses that no longer run removed from ~/.claude/sessions; 1 of harnesses that run here are left" ] ||
+            { echo "agent_harness_records does not leave the record of a harness that runs, or does not remove another's that names its process id: $said; left: $(ls "$home/.claude/sessions")" >&2; rm -rf "$home"; exit 1; }
+    fi
+    rm -rf "$home"
 else
     skip "the harness's first start and settings (agent_harness_state, agent_harness_settings): no python3"
 fi
