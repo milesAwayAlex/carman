@@ -1,4 +1,4 @@
-# new-who-opened-a-session: A session's record says who opened it, who opened it again and who closed it, by the opener's word and not the session's
+# 0091: A session's record says who opened it, who opened it again and who closed it, by the opener's word and not the session's
 
 Status: Proposed (2026-12-04). The owner, of a session nobody could say
 the origin of: "seriously how is it of unknown origin? sounds like a

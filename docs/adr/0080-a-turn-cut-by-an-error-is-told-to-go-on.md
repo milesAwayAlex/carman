@@ -65,7 +65,9 @@ turn, which has not been seen; if it is, this is the rule to add.
 - A session cut in the middle of a step may do part of it twice; the
   message says to look first.
 - An outage of an hour costs each open session five short turns that
-  fail, then silence until a person or a message comes.
+  fail; the owner is then told once that the session waits (ADR
+  0090), and nothing more happens until a person
+  or a message comes.
 - A harness without the `StopFailure` hook behaves as before this.
 
 ## The checks

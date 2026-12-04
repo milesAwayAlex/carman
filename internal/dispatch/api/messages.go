@@ -203,7 +203,7 @@ func (s *Server) presence(_ http.ResponseWriter, r *http.Request, _ Role) (any, 
 }
 
 // opening and closing: whoever opens (or opens again) a session, or closes
-// or forgets one, says so (ADR new-who-opened-a-session).
+// or forgets one, says so (ADR 0091).
 func (s *Server) opening(_ http.ResponseWriter, r *http.Request, _ Role) (any, error) {
 	m, c, err := s.messaging(r)
 	if err != nil {

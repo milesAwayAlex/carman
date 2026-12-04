@@ -26,7 +26,7 @@
 # conversation again among those of its directory.
 #
 # Who opens, opens again, closes or forgets a session is said to the
-# dispatcher before it is done (ADR new-who-opened-a-session), and what
+# dispatcher before it is done (ADR 0091), and what
 # was said here is kept with the remembered entry. The dispatcher knows by
 # this pod's token that the word comes from this pod; the rest is said:
 # the session that ran this (DISPATCHER_SESSION, where a session did), or

@@ -89,6 +89,12 @@ Built so far:
   held (ADR 0061, proposed). `agent.deniedTools` names tools of the
   harness no agent of the installation is given, as deny rules in every
   agent's harness settings (ADR 0084,
+  proposed). `agent.noModelFallback` (off unless set) tells every
+  agent's harness not to change a session's model by itself: a job's
+  attempt then ends and its ladder takes the next model openly; and a
+  run's record says, with or without it, when its main conversation was
+  answered by another model than the one asked for (`run.usage`:
+  `switched`, `switch_refused`; ADR 0090,
   proposed). An agent's `effort:` (low to max; `agent.effort`
   for all) is the effort its harness is started with, in every start the
   platform makes; the queue's hard items take `queue.strongestEffort`, and
@@ -301,7 +307,7 @@ Built so far:
   taken there is refused.
   A session's record says who opened it, by the opener's word given
   before it starts and not by the session's own (ADR
-  new-who-opened-a-session, proposed): the owner from his machine, a
+  0091, proposed): the owner from his machine, a
   session of the pod (`agent-open`), the dispatcher for a task, the pod's
   start; who opened it again, and who closed or forgot it (`agent-open
   --close NAME`); shown by `dispatcher peers`, `carman go --list` and

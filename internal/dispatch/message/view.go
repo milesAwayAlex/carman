@@ -235,7 +235,7 @@ type Peer struct {
 	// Refused says, for a session whose pod's client the dispatcher is
 	// refusing, since when and why; empty otherwise.
 	Refused string `json:"refused,omitempty"`
-	// Who opened the session (ADR new-who-opened-a-session): in a few
+	// Who opened the session (ADR 0091): in a few
 	// words, and in a line with how, where from and when; who opened it
 	// again last, and who closed or forgot it, each in a line, where
 	// somebody did. A session opened before openers were recorded says

@@ -97,6 +97,10 @@ containers:
       # Tools no agent here is given, whatever else it may do.
       {{- . | trim | nindent 6 }}
       {{- end }}
+      {{- with (include "agent.noModelFallback" $root) }}
+      # The harness changes no session's model by itself: it says so and stops.
+      {{- . | trim | nindent 6 }}
+      {{- end }}
       {{- if .interactive }}
       - name: AGENT_INTERACTIVE
         value: "1"

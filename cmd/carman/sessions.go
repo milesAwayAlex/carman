@@ -32,7 +32,7 @@ type session struct {
 	// Latest says a name reaches this one: the last seen of its name.
 	Latest bool
 	// OpenedBy is who opened it, in a few words, as the dispatcher has it
-	// (ADR new-who-opened-a-session); empty where the dispatcher does not
+	// (ADR 0091); empty where the dispatcher does not
 	// say. Closed is who closed or forgot it, in a line, if somebody did.
 	OpenedBy, Closed string
 }

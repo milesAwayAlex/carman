@@ -12,7 +12,7 @@ import (
 )
 
 // TestR2WhoOpenedASession: a session's record says who opened it (ADR
-// new-who-opened-a-session). The opener says so before the session
+// 0091). The opener says so before the session
 // starts, and the dispatcher knows who speaks by the token; the opened
 // session's own harness cannot say it. The owner's word comes before a
 // pod's own; an agent's session is named as that pod said, and marked as
@@ -193,7 +193,7 @@ func TestR2WhoOpenedASession(t *testing.T) {
 	}
 }
 
-// TestR2AWordOfOpeningIsUsedOnce (ADR new-who-opened-a-session): a word
+// TestR2AWordOfOpeningIsUsedOnce (ADR 0091): a word
 // of opening is of one start. It is not put on a later start of the same
 // session, nor on another session of the name; a person's word goes
 // before a pod's only where the two were said within a moment; which

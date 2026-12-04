@@ -388,6 +388,20 @@ if command -v helm >/dev/null; then
     for bad in '{"posting":{"for":["nobody"]}}' '{"posting":{"for":[]}}' '{"posting":{"for":["desk"],"mode":"x"}}' '{"Posting":{"for":["desk"]}}'; do
         if "${skilled[@]}" --set-json "skills=$bad" >/dev/null 2>&1; then echo "the chart takes a skill's entry it should refuse: $bad" >&2; exit 1; fi
     done
+    # The harness changes no session's model by itself (ADR
+    # 0090): nothing is said unless the installation
+    # says so; said, every agent's harness, a job's, a standing one's and
+    # the dreamer's, is told; a word that is not true or false is refused.
+    held=(helm template t charts/carman --set memory.image=m:0 --set agent.image=a:0 --set dispatcher.image=d:0 --set backup.enabled=false
+        --set-json 'agents=[{"name":"desk","interactive":true},{"name":"job","routines":["x"]}]')
+    ! "${held[@]}" | grep -q CLAUDE_CODE_NO_MODEL_FALLBACK || { echo "the chart tells the harness not to change models where nobody said so" >&2; exit 1; }
+    for part in agents dreamer; do
+        "${held[@]}" --set agent.noModelFallback=true --show-only "templates/$part.yaml" | grep -A1 'name: CLAUDE_CODE_NO_MODEL_FALLBACK$' | grep -q 'value: "1"' ||
+            { echo "the chart does not tell the harness of $part not to change a session's model (agent.noModelFallback)" >&2; exit 1; }
+    done
+    [ "$("${held[@]}" --set agent.noModelFallback=true --show-only templates/agents.yaml | grep -c 'name: CLAUDE_CODE_NO_MODEL_FALLBACK$')" -ge 2 ] ||
+        { echo "not every agent's pod is told not to change a session's model" >&2; exit 1; }
+    if "${held[@]}" --set agent.noModelFallback=yes >/dev/null 2>&1; then echo "the chart takes an agent.noModelFallback that is neither true nor false" >&2; exit 1; fi
     # Effort (ADR 0082): an agent's own
     # before the one for all, in every agent's pod; none said, none set;
     # a level the harness does not take is refused.
@@ -830,7 +844,7 @@ esac
 SH
 printf '#!/bin/sh\nsleep 60\n' > "$fake/claude"
 # The dispatcher's client, which agent-open tells of what it opens and
-# closes (ADR new-who-opened-a-session): a stand-in that keeps what it was
+# closes (ADR 0091): a stand-in that keeps what it was
 # told, in the order of what was done, and is the only one these checks reach.
 cat > "$fake/dispatcher" <<'SH'
 #!/bin/sh
@@ -880,7 +894,7 @@ open --model default trial "$fake" && : > "$fake/harness" && run && grep -qx -- 
 # with none nothing is (the run just above).
 : > "$fake/harness"; effort=high run; grep -qx -- '--name trial --effort high' "$fake/harness" ||
     { rm -rf "$fake"; echo "agent-open does not start the harness with the agent's effort: $(cat "$fake/harness" 2>/dev/null)" >&2; exit 1; }
-# Who opened a session (ADR new-who-opened-a-session): agent-open tells the
+# Who opened a session (ADR 0091): agent-open tells the
 # dispatcher before it opens, opens again, forgets or closes one, with how
 # and, where it was told so, on whose behalf; the pod's own entry keeps who
 # opened it first and when, through its being opened again and the pod's

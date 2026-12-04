@@ -167,7 +167,7 @@ func whereFrom(c config) string {
 }
 
 // sayOpening tells the dispatcher that a session is opened, or opened
-// again, from here (ADR new-who-opened-a-session), before it is: as the
+// again, from here (ADR 0091), before it is: as the
 // owner where his token is at hand, else as this machine. The dispatcher
 // knows which by the token; where from is as said. Not having said it
 // stops nothing: the session's record then has only the pod's word.

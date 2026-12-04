@@ -455,7 +455,7 @@ func TestR2GoResumePods(t *testing.T) {
 
 // TestR2TheListSaysWhoOpenedASession: a session's line ends with who
 // opened it, and who closed it, as the dispatcher has them (ADR
-// new-who-opened-a-session); one of which it says nothing is as before.
+// 0091); one of which it says nothing is as before.
 func TestR2TheListSaysWhoOpenedASession(t *testing.T) {
 	now := time.Now()
 	all := sessions([]message.Peer{

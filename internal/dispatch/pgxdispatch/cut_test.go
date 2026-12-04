@@ -92,6 +92,13 @@ func TestR2CutTurnIsToldToGoOn(t *testing.T) {
 	if ev := eventsOf(t, s, message.TypeSessionCut); !strings.Contains(strings.Join(ev, "\n"), `"gave_up":true`) {
 		t.Fatalf("giving up is not recorded: %v", ev)
 	}
+	// The owner is told that it gave up, once, with the error as it was said.
+	now.add(time.Hour)
+	resume()
+	if owner := fromDispatcherTo(t, s, "owner"); len(owner) != 1 || !strings.Contains(owner[0], "Session work of agent desk ended") ||
+		!strings.Contains(owner[0], "no longer tells it to go on") || !strings.Contains(owner[0], "as its harness said it: overloaded") {
+		t.Fatalf("the owner, when the dispatcher gave up: %v", owner)
+	}
 	// A person's line starts a turn; it ends well; all is as before.
 	say(message.Busy, "")
 	say(message.Idle, "")

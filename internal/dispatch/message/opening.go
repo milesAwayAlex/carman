@@ -12,7 +12,7 @@ import (
 	"carman/internal/dispatch"
 )
 
-// Who opened a session (ADR new-who-opened-a-session). A session's record
+// Who opened a session (ADR 0091). A session's record
 // says who opened it, how and when first, who opened it again, and who
 // closed it.
 //

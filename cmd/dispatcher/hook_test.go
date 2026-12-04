@@ -288,7 +288,7 @@ func TestR10TheHookSaysTheHarnessCompacted(t *testing.T) {
 	if p := run(`{"session_id":"s1","hook_event_name":"SessionStart","source":"startup","cwd":"/work"}`); p.Compacted != "" || p.State == "" || p.Resumed {
 		t.Errorf("a session starting: %+v", p)
 	}
-	// A conversation taken up again says so (ADR new-who-opened-a-session):
+	// A conversation taken up again says so (ADR 0091):
 	// its first opener is then not this start's.
 	if p := run(`{"session_id":"s1","hook_event_name":"SessionStart","source":"resume","cwd":"/work"}`); !p.Resumed || p.State == "" {
 		t.Errorf("a session taking up a conversation there was: %+v", p)

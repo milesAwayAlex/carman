@@ -85,7 +85,7 @@ func TestR2GoNewOpensAndGoes(t *testing.T) {
 	var said []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v1/sessions/opening" {
-			// Who opens it is said to the dispatcher (ADR new-who-opened-a-session).
+			// Who opens it is said to the dispatcher (ADR 0091).
 			b, _ := io.ReadAll(r.Body)
 			said = append(said, string(b))
 			return

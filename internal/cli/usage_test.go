@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -276,5 +277,192 @@ func TestR7ARunRecordsItsEffortAndKind(t *testing.T) {
 	b, _ := json.Marshal(runUsage{Routine: "message", Effort: Unknown, Kind: Unknown})
 	if !strings.Contains(string(b), `"effort":"unknown","kind":"unknown"`) {
 		t.Errorf("the record: %s", b)
+	}
+}
+
+// TestR7ARunSaysWhichModelAnswered (ADR 0090): a
+// run's record names the attempts whose main conversation was answered by
+// another model than the one asked for, read from the harness's stream; a
+// subagent's model, the model's name with a date, and a short name are no
+// change. Where the harness would have changed the model and was told not
+// to, the attempt ends there, is recorded as that, and the ladder's next
+// model is taken openly.
+func TestR7ARunSaysWhichModelAnswered(t *testing.T) {
+	stream := `{"type":"system","subtype":"init","model":"claude-strong-5"}
+{"type":"assistant","message":{"model":"claude-strong-5","content":[]}}
+{"type":"assistant","parent_tool_use_id":"t1","message":{"model":"claude-small-5","content":[]}}
+{"type":"assistant","message":{"model":"<synthetic>","content":[]}}
+{"type":"assistant","message":{"model":"claude-middle-5","content":[]}}
+{"type":"assistant","message":{"model":"claude-middle-5","content":[]}}
+{"type":"result","result":"done","is_error":false}
+`
+	if got := mainModels([]byte(stream)); strings.Join(got, ",") != "claude-strong-5,claude-middle-5" {
+		t.Errorf("the models that answered the main conversation: %v", got)
+	}
+	for _, c := range []struct {
+		asked string
+		ran   []string
+		want  string
+	}{
+		{"claude-strong-5", []string{"claude-strong-5"}, ""},
+		{"claude-strong-5", []string{"claude-strong-5-20261101"}, ""},
+		{"claude-strong-5[1m]", []string{"claude-strong-5"}, ""},
+		{"strong", []string{"claude-strong-5"}, ""},
+		{"claude-strong-5", nil, ""},
+		{"claude-strong-5", []string{"claude-strong-5", "claude-middle-5"}, "asked for claude-strong-5, answered by claude-middle-5"},
+		{"claude-strong-5", []string{"claude-middle-5", "claude-small-5"}, "asked for claude-strong-5, answered by claude-middle-5 and claude-small-5"},
+	} {
+		if got := switched(c.asked, c.ran); got != c.want {
+			t.Errorf("asked %s, ran %v: %q, want %q", c.asked, c.ran, got, c.want)
+		}
+	}
+
+	// Through a routine's run: the record and the job's log say it.
+	_, _, dreamer := newService(t)
+	file := filepath.Join(t.TempDir(), "tidy.md")
+	os.WriteFile(file, []byte("Tidy the memory."), 0o644)
+	defer func(h func(*command, string, string) attempt) { runHarness = h }(runHarness)
+	var emitted []runUsage
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var e api.EmitRequest
+		json.NewDecoder(r.Body).Decode(&e)
+		if e.Type == "run.usage" {
+			var u runUsage
+			json.Unmarshal(e.Data, &u)
+			emitted = append(emitted, u)
+		}
+		io.WriteString(w, `{"id":"x"}`)
+	}))
+	defer srv.Close()
+	dreamer.env["DISPATCHER_URL"], dreamer.env["DISPATCHER_TOKEN"] = srv.URL, "agent-token"
+	var models []string
+	runHarness = func(_ *command, model, _ string) attempt {
+		models = append(models, model)
+		return attempt{report: "done", cost: 1, ran: []string{"claude-strong-5", "claude-middle-5"}}
+	}
+	out := dreamer.ok("", "routine", "--models", "claude-strong-5", file)
+	expectContains(t, out, "The harness changed the model by itself: this attempt asked for claude-strong-5, answered by claude-middle-5.")
+	if len(emitted) != 1 || len(emitted[0].Switched) != 1 || emitted[0].Switched[0] != "asked for claude-strong-5, answered by claude-middle-5" || len(emitted[0].Held) != 0 {
+		t.Errorf("the run's record: %+v", emitted)
+	}
+
+	// The harness is told not to change the model: it ends on that, and
+	// the next model of the ladder is taken, said in the log and recorded.
+	models, emitted = nil, nil
+	runHarness = func(_ *command, model, _ string) attempt {
+		models = append(models, model)
+		if model == "claude-strong-5" {
+			return attempt{report: "CLAUDE_CODE_NO_MODEL_FALLBACK forbids model substitution", failed: true, held: true}
+		}
+		return attempt{report: "done", cost: 1, ran: []string{model}}
+	}
+	out = dreamer.ok("", "routine", "--models", "claude-strong-5,claude-middle-5", file)
+	if strings.Join(models, ",") != "claude-strong-5,claude-middle-5" {
+		t.Errorf("the ladder after a refused switch: %v\n%s", models, out)
+	}
+	expectContains(t, out, "the harness would have changed the model from claude-strong-5 by itself and is not allowed to (agent.noModelFallback); the ladder's next model, claude-middle-5, is taken",
+		"Done in 2 attempt(s)")
+	if len(emitted) != 1 || strings.Join(emitted[0].Held, ",") != "claude-strong-5" || len(emitted[0].Switched) != 0 || strings.Join(emitted[0].Models, ",") != "claude-strong-5,claude-middle-5" {
+		t.Errorf("the run's record after a refused switch: %+v", emitted)
+	}
+	// With no model after it the run ends as not finished, and says why,
+	// in the log and in the run's own error, which a notice carries.
+	models, emitted = nil, nil
+	if stdout, _, code := dreamer.run("", "routine", "--models", "claude-strong-5", file); code == 0 || !strings.Contains(stdout, "the ladder has no model after it") {
+		t.Errorf("a refused switch on the ladder's last model: exit %d\n%s", code, stdout)
+	}
+	if len(emitted) != 1 || !strings.Contains(emitted[0].Error, "would have changed the model from claude-strong-5 by itself and is not allowed to (agent.noModelFallback); the ladder has no model after it") {
+		t.Errorf("the run's error after a refused switch on the last model: %+v", emitted)
+	}
+}
+
+// TestR7OnlyTheHarnessOwnWordIsARefusedSwitch (ADR
+// 0090): that the harness would have changed the
+// model is taken from the harness's own word alone: its result, a line of
+// its own in the stream, its standard error. A conversation that merely
+// holds the words (it read the record of this decision, or this code) and
+// ends on another error is an attempt that failed, as on main.
+func TestR7OnlyTheHarnessOwnWordIsARefusedSwitch(t *testing.T) {
+	reads := `{"type":"system","subtype":"init","model":"claude-strong-5"}
+{"type":"assistant","message":{"model":"claude-strong-5","content":[{"type":"text","text":"The record says CLAUDE_CODE_NO_MODEL_FALLBACK forbids model substitution."},{"type":"tool_use","id":"t1","name":"Read","input":{"file_path":"docs/adr/no-silent-model-switch.md"}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"... the harness's error model_substitution_disabled is taken as ... forbids model substitution ..."}]}}
+`
+	other := reads + `{"type":"result","subtype":"error_during_execution","is_error":true,"result":"API Error: 500 Internal server error","total_cost_usd":0.1}
+`
+	// The model's last words hold it and the result is no error: the
+	// process failing afterwards does not make it one.
+	said := reads + `{"type":"result","subtype":"success","is_error":false,"result":"I read that it forbids model substitution.","total_cost_usd":0.1}
+`
+	refused := `{"type":"system","subtype":"init","model":"claude-strong-5"}
+{"type":"result","subtype":"error_during_execution","is_error":true,"result":"CLAUDE_CODE_NO_MODEL_FALLBACK forbids model substitution: claude-strong-5 would have been answered by another model","total_cost_usd":0}
+`
+	own := `{"type":"system","subtype":"init","model":"claude-strong-5"}
+{"type":"assistant","message":{"model":"<synthetic>","content":[{"type":"text","text":"API Error"}]},"error":"model_substitution_disabled"}
+{"type":"result","subtype":"error_during_execution","is_error":true,"result":"API Error","total_cost_usd":0}
+`
+	kind := `{"type":"system","subtype":"init","model":"claude-strong-5"}
+{"type":"result","subtype":"error_during_execution","is_error":true,"result":"API Error","api_error":"model_substitution_disabled","total_cost_usd":0}
+`
+	sub := `{"type":"system","subtype":"init","model":"claude-strong-5"}
+{"type":"assistant","parent_tool_use_id":"t9","message":{"model":"<synthetic>","content":[{"type":"text","text":"forbids model substitution"}]},"error":"model_substitution_disabled"}
+{"type":"result","subtype":"error_during_execution","is_error":true,"result":"API Error: 500","total_cost_usd":0}
+`
+	for name, c := range map[string]struct {
+		stream, stderr string
+		want           bool
+	}{
+		"a conversation that read the words, ended on another error": {other, "", false},
+		"the model's own last words, the process failing after":      {said, "", false},
+		"the harness's result says it":                               {refused, "", true},
+		"a line of the harness's own in the stream says it":          {own, "", true},
+		"the harness's result names the kind of the error":           {kind, "", true},
+		"a subagent's line": {sub, "", false},
+		"the harness's standard error says it, with nothing printed": {"", "Error: CLAUDE_CODE_NO_MODEL_FALLBACK forbids model substitution", true},
+		"standard error of another failure":                          {other, "Error: something else", false},
+	} {
+		result, _, ok := harnessResult([]byte(c.stream))
+		if got := switchRefused([]byte(c.stream), ok && result.IsError, result.Result, c.stderr); got != c.want {
+			t.Errorf("%s: refused switch %v, want %v", name, got, c.want)
+		}
+	}
+
+	// Through a real run of the harness's command: a stand-in program that
+	// prints such a stream and fails.
+	harness := func(stream string) {
+		t.Helper()
+		dir := t.TempDir()
+		os.WriteFile(filepath.Join(dir, "claude"), []byte("#!/bin/sh\ncat <<'STREAM'\n"+stream+"STREAM\nexit 1\n"), 0o755)
+		t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+	}
+	_, _, dreamer := newService(t)
+	file := filepath.Join(t.TempDir(), "tidy.md")
+	os.WriteFile(file, []byte("Tidy the memory."), 0o644)
+	harness(other)
+	stdout, stderr, code := dreamer.run("", "routine", "--models", "claude-strong-5", file)
+	if code == 0 || strings.Contains(stdout+stderr, "would have changed the model") || !strings.Contains(stdout, "Not finished: the attempt ended in an error.") {
+		t.Errorf("a conversation that read the words and ended on another error: exit %d\n%s\n%s", code, stdout, stderr)
+	}
+	harness(refused)
+	stdout, stderr, code = dreamer.run("", "routine", "--models", "claude-strong-5", file)
+	if code == 0 || !strings.Contains(stdout, "Not finished: the harness would have changed the model from claude-strong-5 by itself and is not allowed to (agent.noModelFallback); the ladder has no model after it.") ||
+		!strings.Contains(stderr, "is not allowed to (agent.noModelFallback); the ladder has no model after it") {
+		t.Errorf("the harness's own refusal: exit %d\n%s\n%s", code, stdout, stderr)
+	}
+
+	// A date is eight digits and nothing else.
+	for _, c := range []struct {
+		asked, ran string
+		same       bool
+	}{
+		{"claude-strong-5", "claude-strong-5-5", false},
+		{"claude-strong-5-5", "claude-strong-5", false},
+		{"claude-strong-5", "claude-strong-5-20261101", true},
+		{"claude-strong-5-20261101", "claude-strong-5", true},
+		{"claude-strong-5", "claude-strong-5-2026110", false},
+		{"claude-strong-5[1m]", "claude-strong-5-20261101", true},
+	} {
+		if got := sameModel(c.asked, c.ran); got != c.same {
+			t.Errorf("asked %s, answered %s: the same %v, want %v", c.asked, c.ran, got, c.same)
+		}
 	}
 }

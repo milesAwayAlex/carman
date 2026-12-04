@@ -605,7 +605,7 @@ func (a *attender) attend(ctx context.Context, w message.Awaited) {
 	args := append(append([]string{}, a.open[1:]...), w.Name)
 	cmd := exec.CommandContext(ctx, a.open[0], args...)
 	// Who opens it again, and why, for the session's record (ADR
-	// new-who-opened-a-session): this pod's watcher, for a message.
+	// 0091): this pod's watcher, for a message.
 	cmd.Env = append(os.Environ(), "AGENT_OPEN_HOW=opened again by the pod's watcher, for a message that waits ("+strings.Join(w.Messages, ", ")+")")
 	out, err := cmd.CombinedOutput()
 	code := 0

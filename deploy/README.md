@@ -1241,6 +1241,39 @@ the pod's log says so. A skill instructs and does not guard: what must
 never happen is refused elsewhere (a credential kept for named agents, a
 denied tool), and the skill says why.
 
+### The model a run was answered by
+
+A run's record says when its main conversation was answered by another
+model than the one it asked for (ADR 0090): the
+harness can put a session on another model by itself, where a model's
+allowance is spent or the model is not to be had. The job's log says it as
+the attempt ends, and `dispatch status` lists such runs:
+
+    runs whose model the harness changed by itself, or would have, last seven days:
+      12-04 20:00 price-review review: asked for claude-opus-5-5, answered by claude-sonnet-5-5
+
+To have the harness not do it at all:
+
+    agent:
+      noModelFallback: true
+
+Every agent's harness is then started with `CLAUDE_CODE_NO_MODEL_FALLBACK`
+(a variable of the harness's that its documentation does not list). Where
+it would have changed the model, a job's attempt ends and the routine's
+ladder takes its next model, which the log and the record say; a standing
+session's turn ends on the error and the session stays on its model, and
+after five such turns in a row the owner is told that it waits. Off
+unless set.
+
+Know what else the variable does before setting it (the ADR lists it,
+from the harness's own text): a request the model's safeguards refuse is
+no longer run again on another model; a session already past its
+allowance and answered on usage credits cannot be compacted; a hook run
+by a model that needs another model is blocked; and "would have" above
+is the swap at usage credits only: for a model that is unavailable the
+attempt fails as it always did. The record of which model answered needs
+no value set.
+
 ### An interactive agent
 
 An entry with `interactive: true` is not a job but a pod that stays, with a
@@ -1266,7 +1299,7 @@ pod and a message that opens it again use it too, and `--model default`
 gives it the pod's again. `agent-open --close NAME` forgets a session and
 closes its window (its harness ends, its conversation stays).
 
-Who opened a session is on its record (ADR new-who-opened-a-session):
+Who opened a session is on its record (ADR 0091):
 whoever opens one says so to the dispatcher before it starts, and
 `dispatcher peers`, `carman go --list` and `carman top` end a session's
 line with it: `opened by the owner` (from `carman go --new`),

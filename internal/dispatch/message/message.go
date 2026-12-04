@@ -143,7 +143,7 @@ type Session struct {
 	// Opened is who first opened it, how and when; Reopened who last
 	// opened it again (its pod's start, somebody going to it, a message),
 	// which does not replace the first; Closed who closed or forgot it,
-	// until it is opened again (ADR new-who-opened-a-session). A session
+	// until it is opened again (ADR 0091). A session
 	// with no Opened was opened before openers were recorded.
 	Opened   *Opening `json:"opened,omitempty"`
 	Reopened *Opening `json:"reopened,omitempty"`
@@ -292,7 +292,7 @@ type Service struct {
 	Place string
 	// JobName is the name of the Job the dispatcher starts for an attempt
 	// of a task: by it a session's pod is known to be a job's of the
-	// dispatcher's own (ADR new-who-opened-a-session). Nil: none is.
+	// dispatcher's own (ADR 0091). Nil: none is.
 	JobName func(taskID string, number int) string
 	// WaitNotice is how long a message may wait undelivered before its
 	// sender is told why, once (DefaultWaitNotice when zero; below zero,

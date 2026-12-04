@@ -244,7 +244,7 @@ func messages(ctx context.Context, c *api.Client, cmd string, pos []string, flag
 		return nil
 	case "opening", "closing":
 		// Whoever opens (or opens again), closes or forgets a session says
-		// so, before or as it does (ADR new-who-opened-a-session): the
+		// so, before or as it does (ADR 0091): the
 		// dispatcher knows who speaks by the token; the session the
 		// speaker says it is, how, and where from, are as said.
 		if len(pos) > 1 {
