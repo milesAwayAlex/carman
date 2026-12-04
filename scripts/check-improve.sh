@@ -63,7 +63,7 @@ $1"; }
 env="$("${kube[@]}" get cronjob "${pre}agent-watch" -o 'jsonpath={range .spec.jobTemplate.spec.template.spec.containers[0].env[*]}{.name}={.value}{"\n"}{end}' | grep '^CMEM_ROUTINE_')" ||
     die "no CronJob for the surveyor in the trial"
 flags="$(env -i PATH="$PATH" HOME="$HOME" CGO_ENABLED=0 DISPATCHER_URL=http://dispatcher:8379 sh -c 'while IFS= read -r kv; do export "$kv"; done; exec "$@"' sh \
-    go run ./cmd/cmem routine --flags <<<"$env")"
+    CGO_ENABLED=0 go run ./cmd/cmem routine --flags <<<"$env")"
 has "$flags" "'--permission-mode' 'dontAsk'"
 has "$flags" "'--allowedTools' 'Bash(dispatcher improve)' 'Bash(dispatcher improve *)' '--append-system-prompt'"
 lacks "$flags" "Bash(dispatcher *)"

@@ -355,7 +355,7 @@ PY
 done < "$out/order"
 
 world_do state > "$out/state.json"
-go run ./bench/stream score "$tasks" "$out/state.json" > "$out/score.json"
+CGO_ENABLED=0 go run ./bench/stream score "$tasks" "$out/state.json" > "$out/score.json"
 # The memory as it ended, and the trial's own record of its runs.
 "${kube[@]}" exec "${pre}cmem-0" -- tar -C /data -cf - library > "$out/library.tar" 2>/dev/null || true
 if [ "$arm" = builtin ]; then

@@ -435,6 +435,12 @@ Go and git come from the Nix flake; nothing needs installing.
   package's tests need the `TestMain` that calls `testenv.Clear()`), and
   the suite is run with them set to an address that records what reaches
   it, which nothing may. A test that needs one sets it itself.
+- Where there is a C compiler (the tools bring gcc on Linux, and so into
+  an agent's image; a Mac has its own), `scripts/test.sh` runs the
+  packages that do things at once again under Go's race detector, and a
+  data race fails the run. With a compiler on the path go builds with cgo
+  unless told otherwise: whatever is built to go into an image says
+  `CGO_ENABLED=0` itself, and the plain test run on Linux does too.
 - One requirement's checks: `nix develop -c scripts/test.sh -run M2 -v`
 - The retrieval benchmark: `nix develop -c scripts/bench-retrieval.sh`
 - The transfer benchmark (calls a model; start with one case and read the

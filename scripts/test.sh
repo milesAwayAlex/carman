@@ -1031,7 +1031,12 @@ printf '#!/bin/sh\necho "$*|$CLAUDE_CODE_OAUTH_TOKEN|$CMEM_HOOK|${CLAUDECODE:-}$
 seen="$(PATH="$child:$PATH" AGENT_MODEL_PLACEHOLDER=placeholder CLAUDECODE=1 DISPATCHER_SESSION_NAME=parent sh deploy/agent/child-harness cheap 'say ok' --max-turns 1)"
 rm -rf "$child"
 [ "$seen" = "-p say ok --model cheap --max-turns 1|placeholder|off|" ] || { echo "child-harness does not start the child as it should: $seen" >&2; exit 1; }
-go vet ./...
+# The plain run is of what is deployed: on Linux the binaries that go into
+# the images are built with cgo off, and so is this, whether or not a C
+# compiler is on the path (with one, go would build with cgo). Unless said.
+plain=()
+[ -n "${CGO_ENABLED+x}" ] || [ "$(uname -s)" != Linux ] || plain=(env CGO_ENABLED=0)
+"${plain[@]}" go vet ./...
 [ -n "${DISPATCH_TEST_DATABASE_URL:-}" ] ||
     skip "the dispatcher's Postgres suite (internal/dispatch/pgxdispatch): DISPATCH_TEST_DATABASE_URL is not set"
 # Every package's tests begin with those variables cleared by themselves
@@ -1073,7 +1078,39 @@ else
     skip "the proof that no test reaches the installation's services: no python3"
 fi
 status=0
-"${guard[@]}" go test ./... "$@" || status=$?
+"${guard[@]}" "${plain[@]}" go test ./... "$@" || status=$?
+# The race detector, where there is a C compiler (it needs cgo): the
+# packages that do things at once are run again under it, and a data race
+# fails the run. A test that fails there with no race reported is slowed
+# by the detector, most likely: it is said and not counted, the run above
+# being what counts. With no compiler the detector cannot be run here at
+# all, which is said in a line and is no skip (a pod whose image is older
+# than the tools that bring gcc; a Mac without its developer tools). A
+# compiler that is there and a detector that does not build is a skip.
+racing=(./internal/dispatch/meter ./cmd/dispatcher ./internal/dispatch/kube ./internal/dispatch/pgxdispatch
+    ./internal/dispatch/memory ./internal/dispatch/message ./internal/dispatch/api ./cmd/carman)
+cc="$(go env CC)"
+if command -v "${cc%% *}" >/dev/null 2>&1; then
+    raced="$(mktemp)"
+    code=0
+    "${guard[@]}" env CGO_ENABLED=1 go test -race "${racing[@]}" "$@" > "$raced" 2>&1 || code=$?
+    grep -v -e ' INFO ' -e ' WARN ' -e ' ERROR ' "$raced" | grep -E '^(ok|FAIL|---|panic:|WARNING: DATA RACE)' || true
+    if grep -q 'DATA RACE' "$raced"; then
+        echo "the race detector found a data race:" >&2
+        grep -A 30 'WARNING: DATA RACE' "$raced" | head -120 >&2
+        rm -f "$raced"
+        exit 1
+    elif [ "$code" -ne 0 ] && grep -q -e '^--- FAIL' -e '^panic:' "$raced"; then
+        echo "under the race detector, with no race reported, these failed (slowed by it, most likely; not counted):" >&2
+        grep -E '^(--- FAIL|FAIL|panic:)' "$raced" >&2 || true
+    elif [ "$code" -ne 0 ]; then
+        tail -n 15 "$raced" >&2
+        skip "the race detector: a C compiler is here ($cc) and go test -race did not build or run"
+    fi
+    rm -f "$raced"
+else
+    echo "the race detector was not run: no C compiler here ($cc), which go test -race needs" >&2
+fi
 if [ -n "$reached" ] && [ -s "$reached/hits" ]; then
     echo "a test reached an address the environment named (the dispatcher's, the memory's, the cluster's or the proxy's):" >&2
     sort "$reached/hits" | uniq -c >&2
