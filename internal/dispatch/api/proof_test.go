@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -163,9 +164,59 @@ func TestR10TheProofSwitchIsArmedByAWord(t *testing.T) {
 	if got := told(); strings.Contains(got, `"proof"`) {
 		t.Fatalf("armed after off: %s", got)
 	}
-	// The agents named are taken from the list at the arming: one named no
-	// longer arms nothing more, and what was written with a longer life
-	// than an hour is not believed.
+	// More headers set by hand than a proof may carry.
+	many := `{"session":"throwaway","phase":"past","set":{`
+	for i := range meter.MostProofSet + 1 {
+		many += fmt.Sprintf(`"x-%d":"1",`, i)
+	}
+	if code, body := call("o", "POST", "/v1/model/proof", strings.TrimSuffix(many, ",")+"}}"); code != 400 || !strings.Contains(body, "16 headers by hand at most") {
+		t.Fatalf("seventeen headers set: %d %s", code, body)
+	}
+	// Unset means it cannot act, not only that it cannot be armed: the
+	// meter is told a proof only for the agents the installation names
+	// now. One armed and then the list changed (a deploy within the hour)
+	// is no longer named to the meter.
+	if code, _ := call("o", "POST", "/v1/model/proof", arm); code != 200 || !strings.Contains(told(), `"agents":["platform"]`) {
+		t.Fatalf("armed again: %d", code)
+	}
+	for _, list := range [][]string{nil, {"desk"}} {
+		s.ProofAgents = list
+		if got := told(); strings.Contains(got, `"proof"`) {
+			t.Fatalf("with %v named, the meter is still told: %s", list, got)
+		}
+	}
+	// A word written raw by the owner, for an agent the installation does
+	// not name, or armed ahead of the clock, or with a longer life, or
+	// setting more headers than a proof may: the meter is told none.
+	s.ProofAgents = []string{"platform"}
+	if !strings.Contains(told(), `"proof"`) {
+		t.Fatal("named again within the hour, the proof is not told")
+	}
+	raw := func(data string) string {
+		t.Helper()
+		now = now.Add(time.Second)
+		if code, body := call("o", "POST", "/v1/events", `{"id":"model.proof/raw/`+now.Format(time.RFC3339)+`","type":"model.proof","subject":"x","data":`+data+`}`); code != 200 {
+			t.Fatalf("the owner's raw word: %d %s", code, body)
+		}
+		return told()
+	}
+	at := func(d time.Duration) string { return now.Add(d).Format(time.RFC3339) }
+	for name, data := range map[string]string{
+		"another agent": `{"session":"desk-1","phase":"past","agents":["desk"],"armed":"` + at(0) + `","until":"` + at(time.Hour) + `"}`,
+		"armed ahead":   `{"session":"throwaway","phase":"past","agents":["platform"],"armed":"` + at(10*time.Hour) + `","until":"` + at(11*time.Hour) + `"}`,
+		"a longer life": `{"session":"throwaway","phase":"past","agents":["platform"],"armed":"` + at(0) + `","until":"` + at(2*time.Hour) + `"}`,
+		"many set":      `{"session":"throwaway","phase":"past","agents":["platform"],"armed":"` + at(0) + `","until":"` + at(time.Hour) + `","set":{` + strings.TrimSuffix(strings.TrimPrefix(many, `{"session":"throwaway","phase":"past","set":{`), ",") + `}}`,
+	} {
+		if got := raw(data); strings.Contains(got, `"proof"`) {
+			t.Fatalf("%s: the meter is told %s", name, got)
+		}
+	}
+	// A raw word for two agents, one of them named: the meter is told it
+	// for the one named only.
+	if got := raw(`{"session":"throwaway","phase":"past","agents":["desk","platform"],"armed":"` + at(0) + `","until":"` + at(time.Hour) + `"}`); !strings.Contains(got, `"agents":["platform"]`) {
+		t.Fatalf("for the one named: %s", got)
+	}
+	// With no agent named nobody arms it.
 	s.ProofAgents = nil
 	if code, _ := call("o", "POST", "/v1/model/proof", arm); code != 400 {
 		t.Fatalf("armed with no agent named: %d", code)

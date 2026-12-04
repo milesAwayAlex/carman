@@ -68,6 +68,9 @@ func proofLines(now api.ProofNow, at time.Time) []string {
 		"  the meter's own readings stay what the API said, and each answer changed is recorded (" + meter.TypeModelProofAct + ").",
 		"  Only a session of " + strings.Join(p.Agents, ", ") + " is ever given it. The meter hears a change at its next asking (15 s where a person holds the account, a minute otherwise).",
 		"  Undone at once: dispatcher account proof off.",
+		"  It is for a throwaway session, started with a harness home of its own (CLAUDE_CONFIG_DIR=a new directory): the harness",
+		"  writes what it hears of usage credits to a file every session of a home reads, which is the one way this reaches",
+		"  a session it does not name. Whether the session named is a throwaway is yours to see to: the platform cannot tell.",
 	}
 	names := make([]string, 0, len(p.Set))
 	for n := range p.Set {

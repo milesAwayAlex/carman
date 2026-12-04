@@ -22,6 +22,10 @@
 #   TRIAL_AGENT_BASE=IMAGE scripts/check-proof.sh CONTEXT   stands the trial up, checks, leaves it up
 #   scripts/trial.sh CONTEXT down                           afterwards
 #
+# No harness runs here. With one (the proof itself), the session named is a
+# throwaway with a harness home of its own (CLAUDE_CONFIG_DIR): the harness
+# writes what it hears of credits to a file every session of a home reads.
+#
 # TRIAL_AGENT_BASE is an image for the agents' pods (the arming is by an
 # agent's pod, with its own token). No model is asked and nothing is
 # spent. That it lapses after an hour is not waited for here: the tests

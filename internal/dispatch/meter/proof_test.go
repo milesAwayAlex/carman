@@ -4,6 +4,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -88,6 +89,14 @@ func TestR10WhatAProofForges(t *testing.T) {
 // lapses an hour after it was armed, whatever it says of itself, and a
 // proof with no session, no agent or no phase of the three is not taken.
 // Each answer changed is told, with what the API had said.
+func manySet(n int) map[string]string {
+	m := map[string]string{}
+	for i := range n {
+		m["x-"+strconv.Itoa(i)] = "1"
+	}
+	return m
+}
+
 func TestR10AProofIsForOneSessionAndLapses(t *testing.T) {
 	now := time.Date(2026, 12, 4, 22, 0, 0, 0, time.UTC)
 	var told []ProofAct
@@ -105,10 +114,14 @@ func TestR10AProofIsForOneSessionAndLapses(t *testing.T) {
 		t.Fatal("forged with no switch at all")
 	}
 	for name, bad := range map[string]*Proof{
-		"no session": {Phase: ProofPast, Agents: []string{"platform"}, Armed: now, Until: now.Add(time.Hour)},
-		"no agent":   {Session: "proof", Phase: ProofPast, Armed: now, Until: now.Add(time.Hour)},
-		"no phase":   {Session: "proof", Phase: "everything", Agents: []string{"platform"}, Armed: now, Until: now.Add(time.Hour)},
-		"over":       {Session: "proof", Phase: ProofPast, Agents: []string{"platform"}, Armed: now.Add(-2 * time.Hour), Until: now.Add(time.Hour)},
+		"no session":     {Phase: ProofPast, Agents: []string{"platform"}, Armed: now, Until: now.Add(time.Hour)},
+		"no agent":       {Session: "proof", Phase: ProofPast, Armed: now, Until: now.Add(time.Hour)},
+		"no phase":       {Session: "proof", Phase: "everything", Agents: []string{"platform"}, Armed: now, Until: now.Add(time.Hour)},
+		"over":           {Session: "proof", Phase: ProofPast, Agents: []string{"platform"}, Armed: now.Add(-2 * time.Hour), Until: now.Add(time.Hour)},
+		"over, said":     {Session: "proof", Phase: ProofPast, Agents: []string{"platform"}, Armed: now.Add(-61 * time.Minute), Until: now.Add(time.Hour)},
+		"ahead":          {Session: "proof", Phase: ProofPast, Agents: []string{"platform"}, Armed: now.Add(10 * time.Hour), Until: now.Add(11 * time.Hour)},
+		"a minute ahead": {Session: "proof", Phase: ProofPast, Agents: []string{"platform"}, Armed: now.Add(time.Minute), Until: now.Add(61 * time.Minute)},
+		"many set":       {Session: "proof", Phase: ProofPast, Agents: []string{"platform"}, Armed: now, Until: now.Add(time.Hour), Set: manySet(MostProofSet + 1)},
 	} {
 		p.Arm(bad)
 		if _, armed := p.Armed(); armed {

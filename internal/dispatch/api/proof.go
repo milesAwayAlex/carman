@@ -47,7 +47,15 @@ func (s *Server) proofNow(r *http.Request) (ProofNow, error) {
 	if s.Now != nil {
 		now = s.Now()
 	}
-	if !now.Before(p.Until) || p.Until.Sub(p.Armed) > meter.ProofLife {
+	// The hour is counted on this clock, from a word not ahead of it.
+	if p.Armed.After(now) || !now.Before(p.Until) || p.Until.Sub(p.Armed) > meter.ProofLife || len(p.Set) > meter.MostProofSet {
+		return ProofNow{}, nil
+	}
+	// For the agents the installation names now, whatever the word says:
+	// one no longer named is not given it, and with none named nothing is
+	// armed (the list emptied within the hour, or a word written raw).
+	p.Agents = slices.DeleteFunc(slices.Clone(p.Agents), func(a string) bool { return !slices.Contains(s.ProofAgents, a) })
+	if len(p.Agents) == 0 {
 		return ProofNow{}, nil
 	}
 	return ProofNow{Armed: &p, By: last[len(last)-1].Source}, nil
@@ -102,6 +110,9 @@ func (s *Server) proofArm(_ http.ResponseWriter, r *http.Request, _ Role) (any, 
 			if known && !slices.Contains(s.ProofAgents, x.Agent) {
 				return nil, fmt.Errorf("%w: %s is a session of %s; the proof switch is armed only for a session of %s", errBadRequest, p.Session, cmp.Or(x.Agent, "no agent"), orNoAgents(s.ProofAgents))
 			}
+		}
+		if len(req.Set) > meter.MostProofSet {
+			return nil, fmt.Errorf("%w: a proof sets %d headers by hand at most, not %d", errBadRequest, meter.MostProofSet, len(req.Set))
 		}
 		for name, value := range req.Set {
 			if _, ok := meter.StandingHeader(name); !ok {

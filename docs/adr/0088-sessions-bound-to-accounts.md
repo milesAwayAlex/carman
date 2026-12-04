@@ -521,7 +521,11 @@ narrowly:
 - *Unset, it cannot act.* `egress.model.accounts.proofAgents` names the
   agents whose session it may be armed for; the list is empty as shipped,
   and with it empty the dispatcher refuses to arm it for anybody, the
-  owner too. The meter starts with nothing armed.
+  owner too. The meter starts with nothing armed. The list is read again
+  each time the meter asks: a proof is named to the meter only for the
+  agents the installation names then, so one armed before the list was
+  emptied or changed, or a word the owner wrote raw for another agent,
+  reaches no meter.
 - *Armed by a word, with no deploy,* as a hold is told: `dispatcher
   account proof SESSION past|other|withheld [--set NAME=VALUE]` (`POST
   /v1/model/proof`), by the owner or from a pod of an agent in that list,
@@ -541,8 +545,9 @@ narrowly:
   reading, no trial's request (the trials' listener has no switch).
 - *An hour.* The dispatcher stops naming it an hour after it was armed,
   and the meter, which keeps the time it was armed, stops by its own
-  clock too and holds a longer life to the hour. A meter that restarts
-  within the hour is told it again; after the hour, nothing.
+  clock too and holds a longer life to the hour. Each counts the hour on
+  its own clock: a word armed ahead of it is not taken. A meter that
+  restarts within the hour is told it again; after the hour, nothing.
 - *Undone at once:* `dispatcher account proof off`, heard at the meter's
   next asking; `dispatcher account proof` says what is armed, for whom,
   by whom and until when.
@@ -567,10 +572,17 @@ is set by the phase:
 
 `--set` gives any header of the standing a value of the asker's own (by
 its name after `anthropic-ratelimit-unified-`; an empty value takes it
-off), for where the first try shows the harness wants another form. The
-session for it should have a harness home of its own
-(`CLAUDE_CONFIG_DIR`): the harness writes what it hears of credits to a
-file every session of a home reads.
+off; sixteen at most), for where the first try shows the harness wants
+another form.
+
+*What it cannot see to.* The session for it has to be a throwaway with a
+harness home of its own (`CLAUDE_CONFIG_DIR`): the harness writes what it
+hears of credits to a file every session of a home reads, and an agent's
+sessions share one home in its pod, so that file is the one way the
+forgery reaches a session it does not name. The meter cannot know either
+thing, and an agent named for the switch can arm it for any session of
+the agents named, a working one too. The lines printed at the arming say
+both; seeing to it is the armer's.
 
 Also not settled: the gate's words read `cachedExtraUsageDisabledReason`,
 which the harness writes to one file for every session of a pod's home
@@ -746,8 +758,13 @@ pods, main requests, 2xx; the hour; through the meter itself, the reading
 kept true), `internal/dispatch/api/proof_test.go` (who arms it and for
 what, unset, the hour, off, what the meter is told) and
 `cmd/dispatcher/proof_test.go` (the meter takes up and lets go what the
-dispatcher says, and records each act). Not tried in a trial or on the
-installation: its first use is the proof itself.
+dispatcher says, and records each act). `scripts/check-proof.sh CONTEXT`:
+in a trial with the real proxy and meter in front of the stand-in and two
+standing agents, one named: nothing armed, who may not arm it, the three
+phases for one session and nothing for another session or the other
+agent's pod, a header set by hand, each act recorded and the readings
+true, a restart of the meter, off. Not tried with a real harness or on
+the installation: that is the proof itself.
 Not tried: on the installation's own meter, in either mode; a real
 harness against live bindings (a request sent again mid-conversation); a
 subagent started by a subagent.

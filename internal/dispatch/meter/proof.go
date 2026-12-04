@@ -70,6 +70,9 @@ func StandingValue(v string) bool {
 	return len(v) <= 128
 }
 
+// MostProofSet is how many headers a proof may set by hand.
+const MostProofSet = 16
+
 // ProofLife is the longest a proof stays armed.
 const ProofLife = time.Hour
 
@@ -116,8 +119,9 @@ func (p *Proofs) now() time.Time {
 }
 
 // Arm takes the proof the dispatcher's log names, or none. One that names
-// no session, a phase that is none of the three, or a life of more than
-// an hour from when it was armed, is not taken.
+// no session or no agent, a phase that is none of the three, more headers
+// to set than MostProofSet, or a time it was armed that is ahead of the
+// clock, is not taken; a life of more than an hour is held to the hour.
 func (p *Proofs) Arm(want *Proof) {
 	if p == nil {
 		return
@@ -125,14 +129,16 @@ func (p *Proofs) Arm(want *Proof) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.armed = nil
-	if want == nil || want.Session == "" || len(want.Agents) == 0 || !slices.Contains([]string{ProofPast, ProofOther, ProofWithheld}, want.Phase) {
+	if want == nil || want.Session == "" || len(want.Agents) == 0 || len(want.Set) > MostProofSet || !slices.Contains([]string{ProofPast, ProofOther, ProofWithheld}, want.Phase) {
 		return
 	}
 	c := *want
 	if c.Armed.IsZero() || c.Until.Sub(c.Armed) > ProofLife {
 		c.Until = c.Armed.Add(ProofLife)
 	}
-	if !p.now().Before(c.Until) {
+	// The hour is counted on this clock: a word armed ahead of it is not
+	// taken (it would be armed past its hour), nor one whose hour is over.
+	if now := p.now(); c.Armed.After(now) || !now.Before(c.Until) {
 		return
 	}
 	p.armed = &c
