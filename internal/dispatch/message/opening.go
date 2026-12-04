@@ -136,7 +136,7 @@ func (o *Opening) Words() string {
 		return "not recorded"
 	}
 	if o.Lost {
-		return "no longer on record (the session was not heard from for so long that its record was forgotten)"
+		return "no longer on record (the dispatcher had no record of this session when its conversation was taken up again: forgotten after it was long not heard from, or from before it reported here)"
 	}
 	out := o.who("")
 	if kind, _ := Split(o.By); kind == "agent" && (o.BySession != "" || o.ByName != "") {
