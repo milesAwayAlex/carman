@@ -199,6 +199,8 @@ func (s *Server) routes() []route {
 		{http.MethodPost, "/v1/inbox/take", messengers, s.take},
 		{http.MethodPost, "/v1/inbox/read", messengers, s.read},
 		{http.MethodPost, "/v1/sessions", messengers, s.presence},
+		{http.MethodPost, "/v1/sessions/opening", messengers, s.opening},
+		{http.MethodPost, "/v1/sessions/closing", messengers, s.closing},
 		{http.MethodPost, "/v1/watch", messengers, s.watch},
 		{http.MethodPost, "/v1/senders/lift", owner, s.lift},
 		{http.MethodGet, "/v1/attend", []Role{RoleAgent, RoleHost}, s.attending},

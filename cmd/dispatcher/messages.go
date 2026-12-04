@@ -242,6 +242,23 @@ func messages(ctx context.Context, c *api.Client, cmd string, pos []string, flag
 		}
 		fmt.Printf("%s %s: %s\n", res.ID, res.State, res.Detail)
 		return nil
+	case "opening", "closing":
+		// Whoever opens (or opens again), closes or forgets a session says
+		// so, before or as it does (ADR new-who-opened-a-session): the
+		// dispatcher knows who speaks by the token; the session the
+		// speaker says it is, how, and where from, are as said.
+		if len(pos) > 1 {
+			return fmt.Errorf("say: %s [NAME] [--agent AGENT] [--of SESSION-ID] [--how WORDS] [--from WORDS]", cmd)
+		}
+		req := message.OpeningRequest{Agent: one(flags, "agent", ""), Session: one(flags, "of", ""), BySession: me,
+			How: one(flags, "how", ""), From: one(flags, "from", "")}
+		if len(pos) == 1 {
+			req.Name = pos[0]
+		}
+		if cmd == "closing" {
+			return c.Do(ctx, http.MethodPost, "/v1/sessions/closing", nil, message.ClosingRequest(req), nil)
+		}
+		return c.Do(ctx, http.MethodPost, "/v1/sessions/opening", nil, req, nil)
 	case "session":
 		if len(pos) != 1 {
 			return errors.New("say: session started|busy|idle|ended [--name N] [--kind K]")
@@ -511,8 +528,11 @@ func hook(ctx context.Context, flags map[string][]string) error {
 			// and the dispatcher is told that it compacted (ADR 0088).
 			state = ""
 		}
+		// A job says which task of the dispatcher's it is of: believed
+		// there only where the pod's own name bears it out.
 		if err := c.Do(ctx, http.MethodPost, "/v1/sessions", nil, message.Presence{Session: in.SessionID, State: state,
-			Name: name, Kind: kind, Cwd: in.Cwd, Compacted: map[bool]string{true: "compact"}[in.Source == "compact"]}, nil); err != nil {
+			Name: name, Kind: kind, Cwd: in.Cwd, Compacted: map[bool]string{true: "compact"}[in.Source == "compact"],
+			Task: os.Getenv("TASK_ID"), Attempt: os.Getenv("TASK_ATTEMPT"), Resumed: in.Source == "resume"}, nil); err != nil {
 			fmt.Fprintf(os.Stderr, "dispatcher: this session could not be registered for messages: %v\n", err)
 			return nil
 		}
@@ -626,6 +646,13 @@ func peerLine(p message.Peer, me string) string {
 	mine := ""
 	if me != "" && p.Address == message.SessionAddress(me) {
 		mine = "  (you)"
+	}
+	// Who opened it, in a word; who closed it, where somebody did.
+	if p.Kind == "session" && p.OpenedBy != "" {
+		what += "; opened by " + p.OpenedBy
+		if p.Closed != "" {
+			what += "; closed by " + p.Closed
+		}
 	}
 	return fmt.Sprintf("%-28s %s: %s%s", addr, who, what, mine)
 }

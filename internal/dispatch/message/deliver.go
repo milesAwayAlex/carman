@@ -269,6 +269,14 @@ type Presence struct {
 	// Compacted says its harness has compacted the conversation (its hook
 	// after a compaction): the session's state is not changed by it.
 	Compacted string `json:"compacted,omitempty"`
+	// Task and Attempt are the dispatcher's task the session's pod says
+	// it is a job of, where it says one (its TASK_ID and TASK_ATTEMPT):
+	// believed only where the pod's own name bears it out.
+	Task    string `json:"task,omitempty"`
+	Attempt string `json:"attempt,omitempty"`
+	// Resumed, with a start: its harness says it took up a conversation
+	// there was, and did not begin one.
+	Resumed bool `json:"resumed,omitempty"`
 }
 
 // Present records what a session says it is doing, and does what follows
@@ -302,6 +310,18 @@ func (s *Service) Present(ctx context.Context, c Caller, p Presence) error {
 		if state != Ended {
 			x.Compact = known.Compact
 		}
+		// Who opened it, and who closed it, are not this word's to change.
+		x.Opened, x.Reopened, x.Closed = known.Opened, known.Reopened, known.Closed
+	}
+	// A session that starts: one never seen, one that had ended, or one
+	// whose pod is another. Who opened it is put on its record now.
+	starts := state != Ended && (!found || known.State == Ended || known.PodUID != c.PodUID)
+	if starts {
+		var before *Session
+		if found {
+			before = &known
+		}
+		s.opened(ctx, c, p, &x, before)
 	}
 	did := p.Compacted != "" && s.compacted(&x)
 	// When it went idle: at this word, unless it was idle already.

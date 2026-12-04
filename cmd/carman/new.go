@@ -6,13 +6,16 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
+	"carman/internal/dispatch/api"
 	"carman/internal/dispatch/message"
 )
 
@@ -129,6 +132,7 @@ if "$tmux" -S "/tmp/tmux-$(id -u)/default" list-windows -t main -F '#{window_nam
     exit 5
 fi
 [ -d "${2:-.}" ] || { echo "no directory $2 in this pod (from $(pwd))" >&2; exit 1; }
+[ -z "${4:-}" ] || export AGENT_OPEN_BY="$4"
 [ -z "$3" ] || exec agent-open --model "$3" "$1" "${2:-.}"
 exec agent-open "$1" "${2:-.}"`
 
@@ -136,7 +140,49 @@ exec agent-open "$1" "${2:-.}"`
 // directory and model as arguments of the pod's script, never in its text.
 func openCommand(c config, a standingAgent, o opening) []string {
 	return []string{c.Kubectl, "--context", c.Context, "--namespace", c.Namespace, "exec", a.Pod, "--",
-		"sh", "-c", openInPod, "agent-open", o.Name, o.Dir, o.Model}
+		"sh", "-c", openInPod, "agent-open", o.Name, o.Dir, o.Model, "the owner's machine, " + whereFrom(c) + " (carman go --new)"}
+}
+
+// whereFrom is this machine and terminal, in words: what is said, to the
+// dispatcher and in the pod, of where a session was opened from. Nobody
+// checks it.
+func whereFrom(c config) string {
+	host := c.Host
+	if host == "" {
+		host, _ = os.Hostname()
+	}
+	if host == "" {
+		host = "a host that does not say its name"
+	}
+	term := "no terminal"
+	if isTerminal(os.Stdin) {
+		term = "a terminal"
+		tty := exec.Command("tty")
+		tty.Stdin = os.Stdin
+		if out, err := tty.Output(); err == nil && strings.TrimSpace(string(out)) != "" {
+			term = "terminal " + strings.TrimSpace(string(out))
+		}
+	}
+	return "host " + host + ", " + term
+}
+
+// sayOpening tells the dispatcher that a session is opened, or opened
+// again, from here (ADR new-who-opened-a-session), before it is: as the
+// owner where his token is at hand, else as this machine. The dispatcher
+// knows which by the token; where from is as said. Not having said it
+// stops nothing: the session's record then has only the pod's word.
+func sayOpening(ctx context.Context, c config, agent, name, id, how string, out io.Writer) {
+	cl, err := asOwner(c)
+	if err != nil {
+		if c.URL == "" || c.Token == "" {
+			return
+		}
+		cl = &api.Client{URL: c.URL, Token: c.Token, HTTP: &http.Client{Timeout: 15 * time.Second}}
+	}
+	req := message.OpeningRequest{Agent: agent, Name: name, Session: id, How: how, From: whereFrom(c)}
+	if err := cl.Do(ctx, http.MethodPost, "/v1/sessions/opening", nil, req, nil); err != nil && !strings.Contains(err.Error(), ": 404 ") {
+		fmt.Fprintf(out, "carman go: the dispatcher was not told who opens %s/%s: %v\n", agent, name, err)
+	}
 }
 
 // open opens a new named session in a standing agent's pod and gives it as
@@ -167,6 +213,7 @@ func open(c config, peers []message.Peer, o opening, ask io.Reader, out io.Write
 			return session{}, fmt.Errorf("%s is a session already (%s): carman go %s goes to it. Nothing was opened", by, s.State, by)
 		}
 	}
+	sayOpening(context.Background(), c, a.Name, o.Name, "", "carman go --new", out)
 	argv := openCommand(c, a, o)
 	cmd := exec.Command(argv[0], argv[1:]...)
 	// What the pod says is for the owner, not for a caller that reads this

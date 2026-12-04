@@ -823,6 +823,20 @@ which are the weakest parts. Three things are meant to keep that manageable:
   the values name that neither the definition nor the image has stops
   the deploy before anything is changed. No pod restarts: a running pod
   has a change a minute or two later.
+- Who opened a session (ADR new-who-opened-a-session, proposed): whoever
+  opens one tells the dispatcher before it starts (`session.opening`),
+  and the dispatcher, which knows the speaker by its token, puts that
+  word on the session's record when its harness first reports; the
+  session itself is not asked. Trusted: the owner, his machine, an
+  agent's pod, and a job's pod by its name; said only: which session of
+  a pod, how, and where from, and the lists mark that as said. A word is
+  of one start: it counts only if said after the session's last start
+  and closing and not taken by another session of the name, and a
+  person's goes before a pod's only within a moment of it. The first
+  opener stays through the session being opened again, which is recorded
+  beside it, as is who closed or forgot it (`session.closed`), which
+  changes nothing else of the record; a session whose record was
+  forgotten says its first opener is no longer on record.
 - An installation's skills (ADR 0089, proposed): each
   folder of the definition's `skills/` is a skill in the harness's own
   format, a `SKILL.md` and any files beside it, and a deploy publishes

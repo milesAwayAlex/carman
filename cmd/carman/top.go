@@ -572,7 +572,18 @@ func (s session) row(now time.Time) string {
 	if !s.Seen.IsZero() {
 		heard = "heard from " + ago(now.Sub(s.Seen))
 	}
+	// Who opened it, in the words there is room for.
+	if s.OpenedBy != "" {
+		heard += prefixedBy(heard) + "opened by " + s.OpenedBy
+	}
 	return fmt.Sprintf("%-30s %-44s %s", cut(by, 30), cut(s.what(now), 44), heard)
+}
+
+func prefixedBy(before string) string {
+	if before == "" {
+		return ""
+	}
+	return ", "
 }
 
 func (d topData) runningLines() []string {

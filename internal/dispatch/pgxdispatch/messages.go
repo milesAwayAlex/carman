@@ -181,6 +181,32 @@ func (d *Dispatcher) PutSession(ctx context.Context, s message.Session) (message
 	return prev, found, err
 }
 
+// CloseSession puts who closed a session on its record and changes
+// nothing else of it.
+func (d *Dispatcher) CloseSession(ctx context.Context, id string, by message.Opening) (message.Session, bool, error) {
+	if d.schema < 4 {
+		return message.Session{}, false, errNoSessions
+	}
+	var x message.Session
+	found := false
+	err := pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT value FROM marks WHERE name = $1 FOR UPDATE`, sessionMark+id)
+		if err != nil {
+			return err
+		}
+		old, err := pgx.CollectRows(rows, scanSession)
+		if err != nil || len(old) != 1 {
+			return err
+		}
+		x, found = old[0], true
+		x.Closed = &by
+		b, _ := json.Marshal(x)
+		_, err = tx.Exec(ctx, `UPDATE marks SET value = $2 WHERE name = $1`, sessionMark+id, string(b))
+		return err
+	})
+	return x, found, err
+}
+
 // GetSession is one session, by its whole id.
 func (d *Dispatcher) GetSession(ctx context.Context, id string) (message.Session, bool, error) {
 	if d.schema < 4 {

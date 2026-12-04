@@ -61,7 +61,8 @@ const (
 
 // Types are the event types of messaging, for their retention.
 var Types = []string{TypeSent, TypeDelivered, TypeUndelivered, TypeRead, TypeWaiting, TypeRefused,
-	TypeSessionStarted, TypeSessionEnded, TypeWatch, TypeWatched, TypeClientRefused, TypeClientRefusedEnded, TypeWaited}
+	TypeSessionStarted, TypeSessionEnded, TypeWatch, TypeWatched, TypeClientRefused, TypeClientRefusedEnded, TypeWaited,
+	TypeSessionOpening, TypeSessionClosed}
 
 // Message is what a message.sent event carries.
 type Message struct {
@@ -139,6 +140,14 @@ type Session struct {
 	// Compact is the compaction wanted of its harness, if one is or was
 	// (ADR 0088): kept so that it is asked for once.
 	Compact *Compaction `json:"compact,omitempty"`
+	// Opened is who first opened it, how and when; Reopened who last
+	// opened it again (its pod's start, somebody going to it, a message),
+	// which does not replace the first; Closed who closed or forgot it,
+	// until it is opened again (ADR new-who-opened-a-session). A session
+	// with no Opened was opened before openers were recorded.
+	Opened   *Opening `json:"opened,omitempty"`
+	Reopened *Opening `json:"reopened,omitempty"`
+	Closed   *Opening `json:"closed,omitempty"`
 }
 
 const (
@@ -178,6 +187,10 @@ type Store interface {
 	Answers(ctx context.Context, id string) ([]dispatch.Record, error)
 	OfTypeAbout(ctx context.Context, typ, subject string) ([]dispatch.Record, error)
 	PutSession(ctx context.Context, s Session) (Session, bool, error)
+	// CloseSession puts who closed a session on its record as it is then,
+	// and changes nothing else of it: not what it last said it was doing,
+	// nor when it was last heard from. It gives the record, if there is one.
+	CloseSession(ctx context.Context, id string, by Opening) (Session, bool, error)
 	GetSession(ctx context.Context, id string) (Session, bool, error)
 	Sessions(ctx context.Context, agent string, since time.Time) ([]Session, error)
 	// Correspondents are the session addresses that sent or were sent a
@@ -277,6 +290,10 @@ type Service struct {
 	// Place is the name of the owner's own machine, whose sessions run
 	// outside the cluster (ADR 0049); empty when there is none.
 	Place string
+	// JobName is the name of the Job the dispatcher starts for an attempt
+	// of a task: by it a session's pod is known to be a job's of the
+	// dispatcher's own (ADR new-who-opened-a-session). Nil: none is.
+	JobName func(taskID string, number int) string
 	// WaitNotice is how long a message may wait undelivered before its
 	// sender is told why, once (DefaultWaitNotice when zero; below zero,
 	// never).

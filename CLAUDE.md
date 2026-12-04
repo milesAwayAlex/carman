@@ -295,6 +295,13 @@ Built so far:
   [--dir DIR] [--model MODEL]` opens a session in a standing agent's pod
   (`agent-open` there, so the pod remembers it) and goes to it; a name
   taken there is refused.
+  A session's record says who opened it, by the opener's word given
+  before it starts and not by the session's own (ADR
+  new-who-opened-a-session, proposed): the owner from his machine, a
+  session of the pod (`agent-open`), the dispatcher for a task, the pod's
+  start; who opened it again, and who closed or forgot it (`agent-open
+  --close NAME`); shown by `dispatcher peers`, `carman go --list` and
+  `carman top`.
   `carman top` is a live screen of it all (sessions, what runs, the
   queue, accounts, spend, the cluster's pods), read-only, `--once` as text.
   `carman status|plan|queue` print the dispatcher's client's `status`,

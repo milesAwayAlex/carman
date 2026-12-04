@@ -1227,7 +1227,25 @@ after its transcript has been copied into the home. `agent-open --model
 MODEL NAME [DIR]` opens one on a model other than the pod's default (for a
 cheap trial); the model is remembered with the session, so a restart of the
 pod and a message that opens it again use it too, and `--model default`
-gives it the pod's again. A session `agent-open`
+gives it the pod's again. `agent-open --close NAME` forgets a session and
+closes its window (its harness ends, its conversation stays).
+
+Who opened a session is on its record (ADR new-who-opened-a-session):
+whoever opens one says so to the dispatcher before it starts, and
+`dispatcher peers`, `carman go --list` and `carman top` end a session's
+line with it: `opened by the owner` (from `carman go --new`),
+`opened by platform/director (said)` (a session of the pod ran
+`agent-open`: the pod is known to the dispatcher, which of its sessions it
+was is that pod's word, and marked so), `opened by the dispatcher, for
+task ...` (a job), `opened by nobody said` (a harness started by hand in
+the pod), `not recorded (opened before DATE)` for a session older than the
+record, and `no longer on record` for one whose record was forgotten
+before it was opened again. The first opener stays when the pod's start,
+a message or `carman go` opens the session again, and who forgot or
+closed it (`--forget`, `--close`) is recorded too. A word of opening is
+of one start: the owner's word for a session is not put on it when the
+pod opens it again later, nor on another session of that name.
+`agent-open --who` says what the pod itself noted. A session `agent-open`
 starts goes straight to the harness's prompt: the pod's set-up marks the
 harness's first-start screens as seen, and `agent-open` marks the directory
 it was asked to open as trusted, and no other. A `claude` started by hand in
