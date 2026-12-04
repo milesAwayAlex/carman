@@ -172,6 +172,10 @@ func TestR10ACompactionNobodyCouldAskFor(t *testing.T) {
 	if told == nil || !told.Shadow {
 		t.Fatalf("what the pod is told in shadow: %+v", at.Compact)
 	}
+	// The words come with the ask, the dispatcher's own for the reason.
+	if words, tell := message.CompactWords(message.CompactAtLimit); told.Words != words || told.Tell != tell || words == "" {
+		t.Errorf("the words sent with the ask: %q, %q", told.Words, told.Tell)
+	}
 	if err := s.CompactAsked(ctx, d, "shadowed", message.CompactWould, ""); err != nil {
 		t.Fatal(err)
 	}

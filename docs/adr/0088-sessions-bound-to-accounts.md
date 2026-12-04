@@ -412,6 +412,29 @@ theirs would go off with it). They are told there, in one line, that
 typing `/compact` now moves the session small and that otherwise it
 moves as it is at their next message; if they compact, it counts.
 
+**Whose words are typed.** The command is the watcher's own, always. The
+words after it, and those a person at the window is told, come from the
+dispatcher with the ask, so that another reason for a compaction (an idle
+session, below) needs no new watcher in the agents' image. They are
+written in the dispatcher's code, one text for each reason it knows
+(`message.CompactWords`; the only reason today is the limit), and the
+reason is set by the dispatcher from what the meter recorded (a session
+kept to be compacted): no message, no event's text and no caller's word
+is put into them, and there is no way to ask for a compaction with words
+of one's own. That matters because they are typed into a session's
+window and read by its model as what the summary is to keep.
+
+The watcher does not rely on that. What comes over the wire is typed, or
+shown to a person, only if it is fit to be (`message.Typable`): one line
+of at most 600 bytes of valid UTF-8, with no control or format character
+(a newline would send the line off and begin another) and no `#` (the
+terminal multiplexer that shows a person the words reads it as a format
+of its own, which can run a command). Where the words are not fit, or
+none came (an older dispatcher), it types its own, which say only who
+typed and nothing of why, and says so on the compaction's record. Its
+other guards are as they were, in `agent-wake`: an empty prompt, nobody
+at the window, and the line typed as literal keys.
+
 **The state, and that it is asked once.** On the binding, in the table a
 meter keeps: `leaving` (the limit and its reset, since when, how many
 requests sent on, until when asking is worth it) and `asked_to_compact`
@@ -616,7 +639,9 @@ asked once, and the pod's watcher types.
   would each read their prompt at a tenth every time, and a compacted
   session is small for a day's work.
 - *Asking.* As at the limit: the watcher types `/compact` with words that
-  say who typed it and why (here: its cache is about to lapse), into a
+  say who typed it and why (here: its cache is about to lapse; a second
+  reason with words of its own in the dispatcher, which the watcher
+  already takes with the ask), into a
   window nobody is at and never over a person's line; with a person at
   the window nothing is typed and nothing is said, since nothing is
   wrong.
@@ -631,8 +656,9 @@ asked once, and the pod's watcher types.
 
 What needs a restart: the window is read by a harness at its start, so a
 standing session has it when its pod next starts. The platform's part
-needs the meter and the dispatcher, and the watcher for its own words in
-the typed line, which is the agents' image: the standing pods once more.
+needs the meter and the dispatcher. The watcher that takes the words with
+the ask is in the agents' image: the standing pods have it from their
+next start, and the platform's part then needs no further one.
 
 ## Every account is read
 

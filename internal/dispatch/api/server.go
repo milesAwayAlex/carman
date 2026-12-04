@@ -419,7 +419,7 @@ func (s *Server) emit(_ http.ResponseWriter, r *http.Request, role Role) (any, e
 			var err error
 			switch {
 			case w.Kind == "leaving":
-				want := message.Compaction{Account: w.From, Limit: w.Limit, Rest: w.Until, Shadow: !w.Live}
+				want := message.Compaction{Account: w.From, Limit: w.Limit, Rest: w.Until, Shadow: !w.Live, Reason: message.CompactAtLimit}
 				if w.AskBy != nil {
 					want.AskBy = *w.AskBy
 				}
