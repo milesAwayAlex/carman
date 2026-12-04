@@ -395,6 +395,13 @@ if command -v helm >/dev/null; then
     eff="$("${all[@]}" --set agent.effort=medium --set-json 'agents=[{"name":"a","routines":["x"],"effort":"xhigh"},{"name":"b","routines":["x"]},{"name":"c","interactive":true}]' | grep -A1 'name: AGENT_EFFORT' | sed -n 's/.*value: //p' | sort | uniq -c | tr -s ' \n' ' ')"
     case "$eff" in ' '[3-9]' "medium" 1 "xhigh" ') ;; *) echo "the chart does not give each agent its effort (a's own, the others' and the dreamer's the default): $eff" >&2; exit 1 ;; esac
     ! "${all[@]}" --set-json 'agents=[{"name":"a","routines":["x"]}]' | grep -q AGENT_EFFORT || { echo "the chart sets an effort nobody said" >&2; exit 1; }
+    # The size at which a harness compacts by itself (ADR 0088): the
+    # installation's for every agent and the dreamer, an agent's own where
+    # it has one, nothing where nobody said, and no size the harness refuses.
+    win="$("${all[@]}" --set agent.autoCompactWindow=400000 --set-json 'agents=[{"name":"a","routines":["x"],"autoCompactWindow":250000},{"name":"b","routines":["x"]},{"name":"c","interactive":true}]' | grep -A1 'name: CLAUDE_CODE_AUTO_COMPACT_WINDOW' | sed -n 's/.*value: //p' | sort | uniq -c | tr -s ' \n' ' ')"
+    [ "$win" = ' 1 "250000" 5 "400000" ' ] || { echo "the chart does not give each harness its window for compacting by itself (a: 250000; b, c, the dreamer, the usage reading and the notices: 400000): $win" >&2; exit 1; }
+    ! "${all[@]}" --set-json 'agents=[{"name":"a","routines":["x"]}]' | grep -q CLAUDE_CODE_AUTO_COMPACT_WINDOW || { echo "the chart sets a window for compacting that nobody said" >&2; exit 1; }
+    if "${all[@]}" --set agent.autoCompactWindow=50000 --set-json 'agents=[{"name":"a","routines":["x"]}]' >/dev/null 2>&1; then echo "the chart takes a window for compacting the harness refuses (under 100000)" >&2; exit 1; fi
     if "${all[@]}" --set agent.effort=highest >/dev/null 2>&1; then echo "the chart takes an effort the harness does not" >&2; exit 1; fi
     # Tools withheld (ADR 0084): named once,
     # in every pod that starts a harness (a job with every tool, a restricted

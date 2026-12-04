@@ -735,7 +735,8 @@ which are the weakest parts. Three things are meant to keep that manageable:
   With `extraUsage: compact` a session with a large prompt is first kept
   there, within bounds, until its harness has compacted (the meter
   records the stay, the dispatcher keeps the compaction wanted on the
-  session's record, the pod's watcher types /compact, and the meter sees
+  session's record, the pod's watcher types /compact with the dispatcher's own words for
+  the reason after it, only where they are fit to type, and the meter sees
   the compaction's own request pass), so that the account it moves to
   writes a small prompt. A session that leaves such an account is not
   told its trouble: the answers passed on to it say allowed, which is the

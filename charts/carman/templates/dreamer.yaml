@@ -93,6 +93,11 @@ spec:
                 - name: AGENT_EFFORT
                   value: {{ . | quote }}
                 {{- end }}
+                {{- with (.Values.dreamer.autoCompactWindow | default .Values.agent.autoCompactWindow) }}
+                {{- if lt (int64 .) 100000 }}{{ fail (printf "dreamer.autoCompactWindow is a count of tokens, 100000 at least (the harness takes no less); got %v" .) }}{{ end }}
+                - name: CLAUDE_CODE_AUTO_COMPACT_WINDOW
+                  value: {{ int64 . | quote }}
+                {{- end }}
                 {{- with (include "agent.deniedTools" .) }}
                 # Tools no agent here is given, whatever else it may do.
                 {{- . | trim | nindent 16 }}

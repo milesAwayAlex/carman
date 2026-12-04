@@ -85,6 +85,13 @@ containers:
       - name: AGENT_EFFORT
         value: {{ . | quote }}
       {{- end }}
+      {{- with (.autoCompactWindow | default $root.Values.agent.autoCompactWindow) }}
+      {{- if lt (int64 .) 100000 }}{{ fail (printf "agents: autoCompactWindow is a count of tokens, 100000 at least (the harness takes no less); got %v" .) }}{{ end }}
+      # The size at which its harness compacts a conversation by itself
+      # (ADR 0088): the harness reads it at every start, above its settings.
+      - name: CLAUDE_CODE_AUTO_COMPACT_WINDOW
+        value: {{ int64 . | quote }}
+      {{- end }}
       {{- include "agent.imageEnv" (dict "root" $root "standing" (default false .interactive)) | nindent 6 }}
       {{- with (include "agent.deniedTools" $root) }}
       # Tools no agent here is given, whatever else it may do.

@@ -335,6 +335,16 @@ agent:
   # LEVEL) says otherwise for it, as its models do; the dreamer's is
   # dreamer.effort. Empty: nothing is said and the harness's own stands.
   effort: ""
+  # The size, in tokens, at which every agent's harness compacts a
+  # conversation by itself (it does so a little under it). Unset: the
+  # harness's own, which is a million tokens on the large models in some of
+  # its versions and 400000 in later ones. An agent's own entry
+  # (autoCompactWindow: N) says otherwise for it; the dreamer's is
+  # dreamer.autoCompactWindow. 100000 at least. Given to the harness in its
+  # environment, which it reads at every start, above its own settings: a
+  # standing session has it from its pod's next start, and one that is
+  # over it then compacts at its first request, once (ADR 0088).
+  # autoCompactWindow: 400000
   # Tools of the harness that no agent here is given at all, by name (for
   # example a tool that publishes to a service outside the installation):
   # every agent's harness is started with a deny rule for each, which holds

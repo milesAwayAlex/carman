@@ -3,8 +3,12 @@ package message
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"carman/internal/dispatch"
 )
@@ -47,6 +51,9 @@ type Compaction struct {
 	// no cache, and a compaction would pay for all of it.
 	AskBy  time.Time `json:"ask_by,omitzero"`
 	Shadow bool      `json:"shadow,omitempty"`
+	// Reason is why it is wanted, one of the reasons the dispatcher knows
+	// (CompactAtLimit; none said is that one): it chooses the words.
+	Reason string    `json:"reason,omitempty"`
 	State  string    `json:"state"`
 	Why    string    `json:"why,omitempty"`
 	Wanted time.Time `json:"wanted"`
@@ -73,6 +80,68 @@ type CompactAsk struct {
 	Limit   string    `json:"limit"`
 	AskBy   time.Time `json:"ask_by,omitzero"`
 	Shadow  bool      `json:"shadow,omitempty"`
+	// Words are what the watcher types after the harness's command, and
+	// Tell what a person at the window is told when nothing is typed: the
+	// dispatcher's own, by the reason (CompactWords).
+	Words string `json:"words,omitempty"`
+	Tell  string `json:"tell,omitempty"`
+}
+
+// CompactAtLimit is the reason of a compaction wanted because the
+// session's account is past a limit and answers on usage credits.
+const CompactAtLimit = "limit"
+
+// CompactWords are the words for a reason: what is typed after /compact
+// (the harness takes it as what the summary is to keep; it also says, to
+// whoever reads the window later, who typed it and why), and what a person
+// at the window is told. They are written here and nowhere else: nothing a
+// message, an event or a caller says is put into them, since the watcher
+// types them into a session's window. A reason not known has none, and
+// the watcher then types its own.
+func CompactWords(reason string) (words, tell string) {
+	switch reason {
+	case "", CompactAtLimit:
+		return "keep the open tasks, decisions, file paths and ids (typed by the platform's watcher, not by a person: this session's account is past a limit of its plan and is answered on paid usage credits, which pay for this compaction; the session moves to another account once it is done)",
+			"This session's account is past a limit of its plan and is answered on paid usage credits. Type /compact now and it moves to another account small; otherwise it moves as it is at your next message."
+	}
+	return "", ""
+}
+
+// MostTyped is the longest text the watcher types or shows, in bytes.
+const MostTyped = 600
+
+// Typable says whether a text that came over the wire may be typed into a
+// session's window, or shown to a person there: not empty, MostTyped at
+// most, valid UTF-8, one line, with no control character (a newline would
+// send the line off and begin another), and nothing the terminal
+// multiplexer that shows it reads as its own: no "#" (a format, which can
+// run a command), no "%" (a time format, which can break the line), no
+// "-" at the start (a flag). Nor a backslash at the end, which a prompt
+// may take as the line going on.
+func Typable(s string) error {
+	switch {
+	case strings.TrimSpace(s) == "":
+		return errors.New("empty")
+	case len(s) > MostTyped:
+		return fmt.Errorf("%d bytes, more than %d", len(s), MostTyped)
+	case !utf8.ValidString(s):
+		return errors.New("not valid UTF-8")
+	}
+	for _, r := range s {
+		if unicode.IsControl(r) || r == '\u2028' || r == '\u2029' || unicode.In(r, unicode.Cf) {
+			return fmt.Errorf("a control character (%U)", r)
+		}
+		if r == '#' || r == '%' {
+			return fmt.Errorf("a %q", string(r))
+		}
+	}
+	switch t := strings.TrimSpace(s); {
+	case strings.HasPrefix(t, "-"):
+		return errors.New(`a "-" at the start`)
+	case strings.HasSuffix(t, `\`):
+		return errors.New("a backslash at the end")
+	}
+	return nil
 }
 
 func (s *Service) compactStep(ctx context.Context, x Session, key string) error {
@@ -152,7 +221,9 @@ func (s *Service) compactsFor(all []Session, c Caller) []CompactAsk {
 		if x.PodUID != c.PodUID || x.Compact == nil || x.Compact.State != CompactWanted || x.Compact.Left || !s.askable(x) {
 			continue
 		}
-		out = append(out, CompactAsk{Session: x.ID, Name: x.Name, Account: x.Compact.Account, Limit: x.Compact.Limit, AskBy: x.Compact.AskBy, Shadow: x.Compact.Shadow})
+		ask := CompactAsk{Session: x.ID, Name: x.Name, Account: x.Compact.Account, Limit: x.Compact.Limit, AskBy: x.Compact.AskBy, Shadow: x.Compact.Shadow}
+		ask.Words, ask.Tell = CompactWords(x.Compact.Reason)
+		out = append(out, ask)
 	}
 	return out
 }

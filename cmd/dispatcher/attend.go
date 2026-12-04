@@ -446,16 +446,47 @@ func (a *attender) wakeUp(ctx context.Context, u message.Unheard) {
 	}
 }
 
-// compactLine is what the watcher types into a session's window to have
-// its harness compact the conversation: the harness's own command, and
-// after it words for the summary (the harness takes them as such) that
-// also say, to whoever reads the window later, who typed this and why.
-// Typed while a turn runs, the harness keeps it until the turn ends.
-const compactLine = "/compact keep the open tasks, decisions, file paths and ids (typed by the platform's watcher, not by a person: this session's account is past a limit of its plan and is answered on paid usage credits, which pay for this compaction; the session moves to another account once it is done)"
+// What the watcher types into a session's window to have its harness
+// compact the conversation: the harness's own command, and after it words
+// for the summary (the harness takes them as such) that also say, to
+// whoever reads the window later, who typed this and why. Typed while a
+// turn runs, the harness keeps it until the turn ends.
+//
+// The command is the watcher's own, always: the dispatcher sends only the
+// words after it, with the ask, so that another reason for a compaction
+// needs no new watcher. What came over the wire is typed only if it is fit
+// to be (message.Typable: one short line, no control character); where it
+// is not, or none came, the watcher types its own words, which say less.
+const (
+	compactCommand = "/compact "
+	compactOwn     = "keep the open tasks, decisions, file paths and ids (typed by the platform's watcher, not by a person)"
+	// compactOwnTell is what a person at the window is told when nothing
+	// is typed there and the dispatcher's words for it are not fit.
+	compactOwnTell = "The platform would have this session compacted now, and types nothing while you are here. Type /compact if you want it."
+)
 
-// compactTell is what a person at the window is told when nothing is
-// typed there.
-const compactTell = "This session's account is past a limit of its plan and is answered on paid usage credits. Type /compact now and it moves to another account small; otherwise it moves as it is at your next message."
+// compactWords are the line to type and the words for a person at the
+// window, for an ask, and what was wrong with the dispatcher's if the
+// watcher's own are used.
+func compactWords(k message.CompactAsk) (line, tell, unfit string) {
+	line, tell = compactCommand+compactOwn, compactOwnTell
+	if k.Words == "" && k.Tell == "" {
+		return line, tell, "the dispatcher sent no words"
+	}
+	if err := message.Typable(k.Words); err != nil {
+		unfit = "the dispatcher's words were not fit to type (" + err.Error() + ")"
+	} else {
+		line = compactCommand + k.Words
+	}
+	if err := message.Typable(k.Tell); err != nil {
+		if unfit == "" {
+			unfit = "the dispatcher's words for a person at the window were not fit to show (" + err.Error() + ")"
+		}
+	} else {
+		tell = k.Tell
+	}
+	return line, tell, unfit
+}
 
 // compact asks one session's harness to compact, once, and tells the
 // dispatcher what became of it: typed, a person told, or that it cannot
@@ -483,8 +514,13 @@ func (a *attender) compact(ctx context.Context, k message.CompactAsk) {
 		say(message.CompactCannot, "the pod has no record of its harness's process")
 		return
 	}
-	cmd := exec.CommandContext(ctx, a.wake[0], append(append([]string{}, a.wake[1:]...), strconv.Itoa(pid), compactLine)...)
-	cmd.Env = append(os.Environ(), "AGENT_WAKE_TELL=1", "AGENT_WAKE_TELL_TEXT="+compactTell, "AGENT_WAKE_TELL_MS=30000")
+	line, tell, unfit := compactWords(k)
+	if unfit != "" {
+		unfit += ": the watcher's own were used"
+		a.logf("%s: %s", name, unfit)
+	}
+	cmd := exec.CommandContext(ctx, a.wake[0], append(append([]string{}, a.wake[1:]...), strconv.Itoa(pid), line)...)
+	cmd.Env = append(os.Environ(), "AGENT_WAKE_TELL=1", "AGENT_WAKE_TELL_TEXT="+tell, "AGENT_WAKE_TELL_MS=30000")
 	out, err := cmd.CombinedOutput()
 	code := 0
 	if err != nil {
@@ -496,7 +532,7 @@ func (a *attender) compact(ctx context.Context, k message.CompactAsk) {
 	}
 	switch code {
 	case 0:
-		say(message.CompactTyped, "")
+		say(message.CompactTyped, unfit)
 	case wakeNoPane:
 		say(message.CompactCannot, "it runs in no window of the pod's tmux")
 	case wakeAttended:
