@@ -157,10 +157,7 @@ func TestR10KeptCredentialsAreAskedForOnASocket(t *testing.T) {
 		t.Errorf("answered %q", b)
 	}
 	// Its file taken away while it listens: it is made again, and answers.
-	old := socketLook
-	socketLook = 40 * time.Millisecond
-	defer func() { socketLook = old }()
-	ln2, err := ListenSocket(filepath.Join(t.TempDir(), "again.sock"))
+	ln2, err := listenSocket(filepath.Join(t.TempDir(), "again.sock"), 40*time.Millisecond)
 	if err != nil {
 		t.Fatal(err)
 	}

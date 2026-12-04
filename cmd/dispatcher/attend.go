@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"carman/internal/dispatch/api"
@@ -125,10 +126,14 @@ func recordHarness(session string) {
 }
 
 // harnessGoneFunc says, each time it is asked, whether the harness that is
-// an ancestor of pid has gone; never, where none is found.
+// an ancestor of pid has gone; never, where none is found. What it gives
+// may be asked from more than one goroutine at once: a listener asks it in
+// its loop, and beside that while it waits for a message.
 func harnessGoneFunc(pid int) func() bool {
 	hp, start, ok := findHarness(pid)
-	asked := 0
+	// How often it was asked, counted for every asker together: nothing
+	// else of what it keeps changes after this.
+	var asked atomic.Int64
 	return func() bool {
 		if !ok {
 			return false
@@ -136,7 +141,7 @@ func harnessGoneFunc(pid int) func() bool {
 		if noProc() {
 			// ps is a process each time: asked whether it is the same
 			// process only now and then, and whether one is there each time.
-			if asked++; asked%15 != 0 {
+			if asked.Add(1)%15 != 0 {
 				return !psAlive(hp)
 			}
 		}

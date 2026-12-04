@@ -8,9 +8,16 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-# What an agent's pod is started with is not the checks' to inherit: the
-# harness flags they expect are those of an environment that says nothing.
-unset AGENT_SKILLS_TREE AGENT_EFFORT AGENT_DENIED_TOOLS
+# What the place the checks are run in is set up with is not theirs to
+# inherit: an agent's pod and the owner's machine name the real dispatcher,
+# the real memory and the cluster, with tokens. Nothing here may reach
+# them, and the harness flags the checks expect are those of an
+# environment that says nothing. The modules are fetched first, while the
+# way out (a proxy, in a pod) is still named.
+go mod download >/dev/null 2>&1 || true
+. scripts/clean-env.sh
+left="$(compgen -e | grep -E '^(DISPATCHER_|CMEM_|CARMAN_|AGENT_|TASK_|METER_|KUBERNETES_|KUBECONFIG$|HTTPS?_PROXY$|PG)' || true)"
+[ -z "$left" ] || { echo "scripts/clean-env.sh left these in the environment: $left" >&2; exit 1; }
 strict=""
 [ "${1:-}" != --strict ] || { strict=1; shift; }
 skipped=()
@@ -1027,8 +1034,51 @@ rm -rf "$child"
 go vet ./...
 [ -n "${DISPATCH_TEST_DATABASE_URL:-}" ] ||
     skip "the dispatcher's Postgres suite (internal/dispatch/pgxdispatch): DISPATCH_TEST_DATABASE_URL is not set"
+# Every package's tests begin with those variables cleared by themselves
+# (internal/testenv): each has a TestMain that says so.
+for dir in $(go list -f '{{if or .TestGoFiles .XTestGoFiles}}{{.Dir}}{{end}}' ./...); do
+    grep -lqE 'testenv\.Clear\(\)|^[[:space:]]+Clear\(\)$' "$dir"/*_test.go ||
+        { echo "the tests of $dir do not begin by clearing the clients' variables: a TestMain that calls testenv.Clear()" >&2; exit 1; }
+done
+# And that is proved at every run: the suite is run with the variables set
+# to an address of this script's own that writes down whatever reaches it
+# (the dispatcher's, the memory's, the cluster's, the proxy's), and
+# nothing may.
+guard=()
+reached=""
+if command -v python3 >/dev/null 2>&1; then
+    reached="$(mktemp -d)"
+    python3 -c '
+import http.server, sys
+out = sys.argv[1]
+class H(http.server.BaseHTTPRequestHandler):
+    def _do(self):
+        with open(out + "/hits", "a") as f:
+            f.write("%s %s\n" % (self.command, self.path))
+        self.send_response(200); self.end_headers()
+    do_GET = do_POST = do_PUT = do_DELETE = do_PATCH = do_HEAD = do_CONNECT = _do
+    def log_message(self, *a): pass
+s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+open(out + "/port", "w").write(str(s.server_address[1]))
+s.serve_forever()' "$reached" &
+    recorder=$!
+    trap 'kill "$recorder" 2>/dev/null; rm -rf "$reached"' EXIT
+    for _ in $(seq 50); do [ -s "$reached/port" ] && break; sleep 0.1; done
+    at="http://127.0.0.1:$(cat "$reached/port")"
+    printf 'apiVersion: v1\nkind: Config\nclusters: [{name: c, cluster: {server: "%s"}}]\nusers: [{name: u, user: {token: t}}]\ncontexts: [{name: c, context: {cluster: c, user: u}}]\ncurrent-context: c\n' "$at" > "$reached/kubeconfig"
+    guard=(env "DISPATCHER_URL=$at" DISPATCHER_TOKEN=a-token DISPATCHER_SESSION=a-session "CMEM_URL=$at" CMEM_TOKEN=a-token
+        "CARMAN_DISPATCHER_URL=$at" CARMAN_DISPATCHER_TOKEN=a-token "KUBECONFIG=$reached/kubeconfig"
+        KUBERNETES_SERVICE_HOST=127.0.0.1 "KUBERNETES_SERVICE_PORT=${at##*:}" "HTTPS_PROXY=$at" "HTTP_PROXY=$at" AGENT_NAME=an-agent)
+else
+    skip "the proof that no test reaches the installation's services: no python3"
+fi
 status=0
-go test ./... "$@" || status=$?
+"${guard[@]}" go test ./... "$@" || status=$?
+if [ -n "$reached" ] && [ -s "$reached/hits" ]; then
+    echo "a test reached an address the environment named (the dispatcher's, the memory's, the cluster's or the proxy's):" >&2
+    sort "$reached/hits" | uniq -c >&2
+    exit 1
+fi
 if [ ${#skipped[@]} -gt 0 ]; then
     {
         echo

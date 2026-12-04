@@ -56,6 +56,10 @@ also="${also//\/var\/lib\/backup/$mnt}"
 echo "$also" | grep -q '"sessions-desk"' || fail "the chart does not copy the standing agent's sessions: $also"
 echo "$also" | grep -q '"conversations"' || fail "the chart does not copy the kept conversations: $also"
 
+# Nothing of the installation this is run beside: the script that makes
+# the copy waits for the dispatcher and the memory the environment names,
+# and would take the library from that memory.
+. scripts/clean-env.sh
 export PATH="$PWD/deploy/agent:$PATH" BACKUP_REPOSITORY="$t/repo" RESTIC_PASSWORD=check RESTIC_CACHE_DIR="$t/cache"
 unset CMEM_URL BACKUP_KEEP
 BACKUP_ALSO="$also" backup-state > "$t/log" 2>&1 || { cat "$t/log" >&2; fail "the backup failed"; }
