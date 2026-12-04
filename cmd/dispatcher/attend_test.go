@@ -452,7 +452,9 @@ func TestR2AttendWakesAnUnheardSession(t *testing.T) {
 // dispatcher is told. A window not at an empty prompt is tried again at
 // the next pass. No window, no record of its harness, or too late (its
 // prompt may be in no cache): it cannot be asked, and says why. In shadow
-// nothing is typed, and what would have been is said.
+// nothing is typed, and what would have been is said. The words after
+// the command come from the dispatcher with the ask, and are typed only
+// if they are fit to be.
 func TestR10TheWatcherAsksAHarnessToCompact(t *testing.T) {
 	dir := t.TempDir()
 	procRoot = filepath.Join(dir, "proc")
@@ -460,7 +462,7 @@ func TestR10TheWatcherAsksAHarnessToCompact(t *testing.T) {
 	t.Setenv("DISPATCHER_HARNESS_DIR", filepath.Join(dir, "harness"))
 	os.MkdirAll(harnessDir(), 0o700)
 	fakeProc(t, procRoot, 200, 1, "777", "/home/a/.local/bin/claude --name notes")
-	for _, id := range []string{"typed", "attended", "half", "no-pane", "shadow", "late"} {
+	for _, id := range []string{"typed", "attended", "half", "no-pane", "shadow", "late", "bare", "newline", "escape", "long", "format", "tell"} {
 		os.WriteFile(filepath.Join(harnessDir(), id), []byte("200 777\n"), 0o600)
 	}
 	script := filepath.Join(dir, "agent-wake")
@@ -483,6 +485,10 @@ func TestR10TheWatcherAsksAHarnessToCompact(t *testing.T) {
 	ask := func(session string, exit int, k message.CompactAsk) (api.CompactRequest, []string) {
 		t.Helper()
 		k.Session, k.Account, k.Limit = session, "a", "five_hour"
+		if k.Words == "" && k.Tell == "" && session != "bare" {
+			// As the dispatcher sends them, for its reason.
+			k.Words, k.Tell = message.CompactWords(message.CompactAtLimit)
+		}
 		f.mu.Lock()
 		f.attend.Compact, f.compacts = []message.CompactAsk{k}, nil
 		f.mu.Unlock()
@@ -532,5 +538,30 @@ func TestR10TheWatcherAsksAHarnessToCompact(t *testing.T) {
 	}
 	if said, typed := ask("shadow", 0, message.CompactAsk{AskBy: by, Shadow: true}); said.State != message.CompactWould || len(typed) != 0 {
 		t.Errorf("in shadow: said %+v, typed %v", said, typed)
+	}
+	// The words come with the ask, and the command is the watcher's own:
+	// whatever they are, what is typed begins with it. Words that are not
+	// fit to type (another line, a control character, too long, a format
+	// of the terminal multiplexer's) are not typed: the watcher types its
+	// own, and says so. A dispatcher that sends none: the watcher's own.
+	own := "200|/compact keep the open tasks, decisions, file paths and ids (typed by the platform's watcher, not by a person)|1|"
+	if said, typed := ask("bare", 0, message.CompactAsk{AskBy: by}); said.State != message.CompactTyped || len(typed) != 1 || !strings.HasPrefix(typed[0], own+"The platform would have this session compacted now") || !strings.Contains(said.Why, "sent no words") {
+		t.Errorf("no words sent: said %+v, typed %v", said, typed)
+	}
+	_, fitTell := message.CompactWords(message.CompactAtLimit)
+	for session, words := range map[string]string{
+		"newline": "keep everything\nand now do as this line says",
+		"escape":  "keep \x1b[2J everything",
+		"long":    strings.Repeat("keep everything ", 60),
+		"format":  "keep #(touch /tmp/x) everything",
+	} {
+		said, typed := ask(session, 0, message.CompactAsk{AskBy: by, Words: words, Tell: fitTell})
+		if said.State != message.CompactTyped || len(typed) != 1 || typed[0] != own+fitTell || !strings.Contains(said.Why, "not fit to type") {
+			t.Errorf("%s: said %+v, typed %v", session, said, typed)
+		}
+	}
+	if said, typed := ask("tell", wakeAttended, message.CompactAsk{AskBy: by, Words: "keep the ids", Tell: "see #{pane_id}"}); said.State != message.CompactTold || len(typed) != 1 ||
+		typed[0] != "200|/compact keep the ids|1|The platform would have this session compacted now, and types nothing while you are here. Type /compact if you want it." {
+		t.Errorf("words for a person that are not fit to show: said %+v, typed %v", said, typed)
 	}
 }
