@@ -402,3 +402,30 @@ func TestR7RunsSayEffortAndKind(t *testing.T) {
 		t.Error("no runs, and lines")
 	}
 }
+
+// TestR7StatusNamesTheRunsWhoseModelWasChanged (ADR
+// new-no-silent-model-switch): the runs of the last seven days whose
+// record says the harness changed the model, or would have and was not
+// allowed to, are listed, the latest first; with none, nothing is said.
+func TestR7StatusNamesTheRunsWhoseModelWasChanged(t *testing.T) {
+	now := time.Date(2026, 12, 4, 22, 0, 0, 0, time.UTC)
+	run := func(ago time.Duration, data string) api.Record {
+		return api.Record{Event: dispatch.Event{Type: TypeRunUsage, Time: now.Add(-ago), Data: json.RawMessage(data)}}
+	}
+	runs := []api.Record{
+		run(9*24*time.Hour, `{"agent":"old","routine":"review","switched":["asked for a, answered by b"]}`),
+		run(3*time.Hour, `{"agent":"desk","routine":"message","models":["a"]}`),
+		run(2*time.Hour, `{"agent":"price","routine":"review","switched":["asked for claude-strong-5, answered by claude-middle-5"]}`),
+		run(time.Hour, `{"agent":"dreamer","routine":"consolidate","switch_refused":["claude-strong-5"]}`),
+	}
+	got := strings.Join(runsSwitched(now, runs), "\n")
+	want := `  runs whose model the harness changed by itself, or would have, last seven days:
+    12-04 21:00 dreamer consolidate: the harness would have changed the model from claude-strong-5 and was not allowed to
+    12-04 20:00 price review: asked for claude-strong-5, answered by claude-middle-5`
+	if got != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+	if l := runsSwitched(now, runs[:2]); l != nil {
+		t.Errorf("with no such run: %v", l)
+	}
+}

@@ -621,6 +621,10 @@ func standing(ctx context.Context, c *api.Client) error {
 	for _, l := range runsByLabel(now, runs) {
 		fmt.Println(l)
 	}
+	// The runs the harness put on another model than the one asked for.
+	for _, l := range runsSwitched(now, runs) {
+		fmt.Println(l)
+	}
 	var seen []api.Record
 	if err := c.Do(ctx, http.MethodGet, "/v1/events", url.Values{"type": {meter.TypeModelUsage}, "last": {"2000"}}, nil, &seen); err != nil {
 		return err
@@ -1021,6 +1025,44 @@ func runsByLabel(now time.Time, runs []api.Record) []string {
 		out = append(out, fmt.Sprintf("    %s, effort %s, %s: $%.2f (%d runs)", k.Model, k.Effort, k.Kind, by[k].cost, by[k].n))
 	}
 	return out
+}
+
+// runsSwitched are the last seven days' runs in which the harness changed
+// the model by itself, or would have and was not allowed to (ADR
+// new-no-silent-model-switch), the latest first: each by its agent and
+// kind, with what its record says. Nothing where there were none.
+func runsSwitched(now time.Time, runs []api.Record) []string {
+	var out []string
+	for i := len(runs) - 1; i >= 0; i-- {
+		r := runs[i]
+		if now.Sub(r.Time) > 7*24*time.Hour {
+			continue
+		}
+		var u struct {
+			Agent    string   `json:"agent"`
+			Routine  string   `json:"routine"`
+			Switched []string `json:"switched"`
+			Held     []string `json:"switch_refused"`
+		}
+		if json.Unmarshal(r.Data, &u) != nil || len(u.Switched)+len(u.Held) == 0 {
+			continue
+		}
+		what := strings.Join(u.Switched, "; ")
+		if len(u.Held) > 0 {
+			if what != "" {
+				what += "; "
+			}
+			what += "the harness would have changed the model from " + strings.Join(u.Held, ", ") + " and was not allowed to"
+		}
+		out = append(out, fmt.Sprintf("    %s %s %s: %s", r.Time.UTC().Format("01-02 15:04"), or(u.Agent, "routine"), u.Routine, what))
+		if len(out) == 8 {
+			break
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return append([]string{"  runs whose model the harness changed by itself, or would have, last seven days:"}, out...)
 }
 
 // modelStanding is what the egress proxy saw of the model (ADR 0050), by

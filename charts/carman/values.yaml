@@ -342,6 +342,17 @@ agent:
   # allows the tool. Names only; an agent's own `tools:` says what it may do
   # of the rest. Empty: nothing is withheld.
   deniedTools: []
+  # The harness does not change a session's model by itself (ADR
+  # new-no-silent-model-switch). Where it would put a session on another
+  # model than the one it was started on (the model's plan allowance is
+  # spent and usage credits are off, a model that is not to be had), it
+  # ends the turn on an error that says so, in every agent's harness: a
+  # standing session stays on its model and waits for a person or the
+  # dispatcher; a job's attempt fails, and its ladder takes the next model
+  # openly. Off: the harness's own behaviour, which may switch a session
+  # for the rest of its life. A run's record says which model it ran on
+  # either way.
+  noModelFallback: false
   # The secret holding the harness's model credential, under the key `token`.
   modelSecret: model-credential
   # Who holds that credential (ADR 0050):

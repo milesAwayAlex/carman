@@ -41,7 +41,21 @@ type attempt struct {
 	usage     json.RawMessage
 	basis     string
 	rateLimit json.RawMessage
+	// ran is the models its main conversation was answered by, in the
+	// order they first answered, where the harness's stream says.
+	ran []string
+	// held says the harness would have changed the model and was not
+	// allowed to (CLAUDE_CODE_NO_MODEL_FALLBACK): it ended on that.
+	held bool
 }
+
+// noSwitch is how the harness says it would have changed a session's
+// model and was told not to: its error's kind in its stream, and its
+// words (seen in the harness 2.1.332's own text, not in its documentation).
+const (
+	noSwitchKind  = "model_substitution_disabled"
+	noSwitchWords = "forbids model substitution"
+)
 
 // How a run's count of tokens was made, from the most to the least whole.
 const (
@@ -233,7 +247,8 @@ var runHarness = func(c *command, model, prompt string) attempt {
 		// Not the harness's own report: take what was printed as it is.
 		result.Result = strings.TrimSpace(string(out))
 	}
-	a := attempt{report: result.Result, cost: result.Cost, failed: err != nil || result.IsError, usage: result.Usage, basis: result.Basis, rateLimit: rateLimit}
+	a := attempt{report: result.Result, cost: result.Cost, failed: err != nil || result.IsError, usage: result.Usage, basis: result.Basis, rateLimit: rateLimit, ran: mainModels(out)}
+	a.held = a.failed && switchRefused(out, ok && result.IsError, result.Result, stderr.String())
 	if a.failed && a.report == "" {
 		a.report = strings.TrimSpace(stderr.String())
 	}
@@ -648,6 +663,9 @@ func (c *command) routine(args []string) (err error) {
 		c.emitUsage(used)
 		c.emitReport(used, report)
 	}()
+	// refused is why the last rung ended, where the harness would have
+	// changed the model there and may not.
+	refused := ""
 	for rung := 0; rung < len(ladder); rung++ {
 		model := ladder[rung]
 		if *budget > 0 && spent >= *budget {
@@ -659,6 +677,10 @@ func (c *command) routine(args []string) (err error) {
 		spent += a.cost
 		used.add(model, a)
 		fmt.Fprintf(c.stdout, "%s\n", strings.TrimSpace(a.report))
+		if w := switched(model, a.ran); w != "" {
+			// Said where the job's log ends up, not only in its record of use.
+			fmt.Fprintf(c.stdout, "\nThe harness changed the model by itself: this attempt %s.\n", w)
+		}
 		if !a.failed {
 			report = a.report
 		}
@@ -702,9 +724,21 @@ func (c *command) routine(args []string) (err error) {
 		if a.failed {
 			why = "the attempt ended in an error"
 		}
+		if a.held {
+			// Not a failure of the routine: the harness would have gone on
+			// on another model without saying, and was told not to.
+			why = fmt.Sprintf("the harness would have changed the model from %s by itself and is not allowed to (agent.noModelFallback)", model)
+			if rung+1 < len(ladder) {
+				why += fmt.Sprintf("; the ladder's next model, %s, is taken", ladder[rung+1])
+			} else {
+				why += "; the ladder has no model after it"
+				// The run's error carries it: that is what a notice says.
+				refused = ": " + why
+			}
+		}
 		fmt.Fprintf(c.stdout, "\nNot finished: %s.\n", why)
 	}
-	return fmt.Errorf("the routine was not finished after %d attempt(s) and $%.2f; what is still undone is in `cmem consolidate log`", len(ladder), spent)
+	return fmt.Errorf("the routine was not finished after %d attempt(s) and $%.2f%s; what is still undone is in `cmem consolidate log`", len(ladder), spent, refused)
 }
 
 // carryOver is what the next attempt is told about the one before: exactly
@@ -748,11 +782,21 @@ type runUsage struct {
 	// run was for (a routine's name; what a queue item or a message said).
 	// Either is "unknown" where nothing said it: never a guess. A record
 	// from before these has neither, and is read as unknown.
-	Effort   string           `json:"effort"`
-	Kind     string           `json:"kind"`
-	Attempts int              `json:"attempts"`
-	Cost     float64          `json:"cost_usd"`
-	Tokens   map[string]int64 `json:"tokens,omitempty"`
+	Effort   string `json:"effort"`
+	Kind     string `json:"kind"`
+	Attempts int    `json:"attempts"`
+	// Switched says, for each attempt whose main conversation was
+	// answered by another model than the one it asked for, which: the
+	// harness changed the model by itself (ADR new-no-silent-model-switch).
+	// Absent where every attempt ran on what it asked for, or where the
+	// harness's output does not say what answered.
+	Switched []string `json:"switched,omitempty"`
+	// Held names the models of the attempts in which the harness would
+	// have changed the model and was not allowed to: each ended there,
+	// and the ladder's next model was taken, where it has one.
+	Held   []string         `json:"switch_refused,omitempty"`
+	Cost   float64          `json:"cost_usd"`
+	Tokens map[string]int64 `json:"tokens,omitempty"`
 	// How the tokens were counted: whole (the harness's count of every
 	// call its process made), results (its results' own counts, which
 	// leave a subagent's out) or stream (it ended with no result: less
@@ -768,6 +812,12 @@ type runUsage struct {
 func (u *runUsage) add(model string, a attempt) {
 	u.Models = append(u.Models, model)
 	u.Attempts++
+	if w := switched(model, a.ran); w != "" {
+		u.Switched = append(u.Switched, w)
+	}
+	if a.held {
+		u.Held = append(u.Held, model)
+	}
 	var tokens map[string]any
 	if json.Unmarshal(a.usage, &tokens) == nil {
 		for k, v := range tokens {
@@ -803,12 +853,21 @@ func (c *command) recordRun(file, msg, model, since string, failed bool) {
 	}
 	result, rateLimit, ok := harnessResult(out)
 	// The model the stream says ran, before the one it was asked for.
+	asked := strings.TrimSpace(strings.Split(model, ",")[0])
 	if m := streamModel(out); m != "" {
 		model = m
-	} else if model = strings.TrimSpace(strings.Split(model, ",")[0]); model == "" {
+	} else if model = asked; model == "" {
 		model = "unknown"
 	}
 	used.add(model, attempt{cost: result.Cost, usage: result.Usage, basis: result.Basis, rateLimit: rateLimit})
+	// Answered by another model than the one the run was started on, or
+	// than the one its message asked for: the harness changed it.
+	if asked == "" {
+		asked = model
+	}
+	if w := switched(asked, mainModels(out)); w != "" {
+		used.Switched = []string{w}
+	}
 	used.Cost = result.Cost
 	if failed || !ok || result.IsError {
 		used.Outcome = "not finished"
@@ -817,6 +876,119 @@ func (c *command) recordRun(file, msg, model, since string, failed bool) {
 		}
 	}
 	c.emitUsage(used)
+}
+
+// mainModels are the models a run's main conversation was answered by, in
+// the order they first answered: each answer of the harness's stream that
+// is not a subagent's and not the harness's own word (an error it wrote
+// itself names no model that answered).
+func mainModels(out []byte) []string {
+	var ran []string
+	for _, line := range bytes.Split(out, []byte("\n")) {
+		var l struct {
+			Type    string  `json:"type"`
+			Parent  *string `json:"parent_tool_use_id"`
+			Message struct {
+				Model string `json:"model"`
+			} `json:"message"`
+		}
+		if json.Unmarshal(line, &l) != nil || l.Type != "assistant" || (l.Parent != nil && *l.Parent != "") {
+			continue
+		}
+		if m := l.Message.Model; m != "" && !strings.HasPrefix(m, "<") && !slices.Contains(ran, m) {
+			ran = append(ran, m)
+		}
+	}
+	return ran
+}
+
+// switchRefused says a failed attempt ended on the harness's own word that
+// it would have changed the model and may not. Only the harness's word
+// counts: its result, where that says it is an error; a line of its own
+// in the stream's main conversation (one it names no model for, as it
+// does an error it prints itself); and what it wrote to standard error.
+// Never the conversation: a session that reads this file, or the record
+// of the decision, holds the same words.
+func switchRefused(out []byte, resultIsError bool, result, stderr string) bool {
+	says := func(s string) bool { return strings.Contains(s, noSwitchWords) || strings.Contains(s, noSwitchKind) }
+	if (resultIsError && says(result)) || says(stderr) {
+		return true
+	}
+	for _, line := range bytes.Split(out, []byte("\n")) {
+		var l struct {
+			Type    string  `json:"type"`
+			Parent  *string `json:"parent_tool_use_id"`
+			IsError bool    `json:"is_error"`
+			Message struct {
+				Model   string `json:"model"`
+				Content []struct {
+					Type string `json:"type"`
+					Text string `json:"text"`
+				} `json:"content"`
+			} `json:"message"`
+		}
+		if json.Unmarshal(line, &l) != nil || (l.Parent != nil && *l.Parent != "") {
+			continue
+		}
+		// The kind of the error, in whichever field the harness names it,
+		// on a line that is its own: its result that is an error, or a
+		// message it wrote itself.
+		own := (l.Type == "result" && l.IsError) || (l.Type == "assistant" && strings.HasPrefix(l.Message.Model, "<"))
+		if !own {
+			continue
+		}
+		if bytes.Contains(line, []byte(`"`+noSwitchKind+`"`)) {
+			return true
+		}
+		for _, c := range l.Message.Content {
+			if c.Type == "text" && says(c.Text) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// dated says a model's name ends in a date: eight digits.
+var dated = regexp.MustCompile(`^-[0-9]{8}$`)
+
+// sameModel says the model that answered is the one that was asked for: by
+// its name, its name with a date after it (eight digits, and nothing else:
+// claude-x-5 is not claude-x-5-5), or a short name the full one holds
+// (sonnet, opus[1m]).
+func sameModel(asked, ran string) bool {
+	plain := func(m string) string {
+		if i := strings.IndexByte(m, '['); i >= 0 {
+			m = m[:i]
+		}
+		return strings.TrimSpace(m)
+	}
+	a, r := plain(asked), plain(ran)
+	switch {
+	case a == "" || r == "" || a == r:
+		return true
+	case strings.HasPrefix(r, a) && dated.MatchString(r[len(a):]), strings.HasPrefix(a, r) && dated.MatchString(a[len(r):]):
+		return true
+	case !strings.HasPrefix(a, "claude-") && strings.Contains(r, a):
+		return true
+	}
+	return false
+}
+
+// switched says, in a line, that an attempt's main conversation was
+// answered by another model than the one it asked for; nothing when it was
+// not, or when the stream does not say what answered.
+func switched(asked string, ran []string) string {
+	var other []string
+	for _, m := range ran {
+		if !sameModel(asked, m) {
+			other = append(other, m)
+		}
+	}
+	if len(other) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("asked for %s, answered by %s", asked, strings.Join(other, " and "))
 }
 
 // streamModel is the model the harness's stream says it started with.

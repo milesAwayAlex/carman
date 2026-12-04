@@ -372,8 +372,9 @@ func cutWords(s string) string {
 // the model's API to go on: a message from the dispatcher, which its
 // listener takes as any other and which starts a turn. After a minute
 // the first time, twice as long after each further cut in a row (the
-// error may last), and not after the fifth: that is recorded, and whoever
-// writes to it is told by the message's own standing.
+// error may last), and not after the fifth: that is recorded, the owner
+// is told once, and whoever writes to it is told by the message's own
+// standing.
 func (s *Service) Resume(ctx context.Context) error {
 	all, err := s.Store.Sessions(ctx, "", s.now().Add(-s.keep()))
 	if err != nil {
@@ -390,6 +391,31 @@ func (s *Service) Resume(ctx context.Context) error {
 			}
 			data, _ := json.Marshal(map[string]any{"session": x.ID, "name": x.Name, "agent": x.Agent, "cuts": x.Cuts, "gave_up": true})
 			_ = s.Store.Emit(ctx, dispatch.Event{ID: TypeSessionCut + "/" + x.ID + "/gave-up/" + x.CutAt.Format(time.RFC3339Nano), Type: TypeSessionCut, Source: Source, Subject: x.ID, Data: data})
+			// The owner is told, once for a row of cuts: an error that
+			// lasts (a limit, a harness that may not change the model)
+			// leaves the session idle until somebody starts a turn in it.
+			if x.Cuts != MaxCuts+1 {
+				continue
+			}
+			last := ""
+			if recs, err := s.Store.OfTypeAbout(ctx, TypeSessionCut, x.ID); err == nil {
+				for _, r := range recs {
+					var cut struct {
+						Error string `json:"error"`
+					}
+					if json.Unmarshal(r.Data, &cut) == nil && cut.Error != "" {
+						last = cut.Error
+					}
+				}
+			}
+			if last != "" {
+				last = " The error, as its harness said it: " + last
+			}
+			if err := s.fromDispatcher(ctx, Owner, fmt.Sprintf("Session %s of agent %s ended %d turns in a row on an error of the model's API, the last at %s, and the dispatcher no longer tells it to go on.%s\n\n"+
+				"It is idle and nothing of it is lost. A message to it, or a line typed in its window, starts a turn; if the error still holds, that turn ends the same way.",
+				or(x.Name, short(x.ID)), x.Agent, x.Cuts, x.CutAt.UTC().Format("2006-01-02 15:04 UTC"), last)); err != nil {
+				return err
+			}
 			continue
 		}
 		if s.now().Sub(x.CutAt) < ResumeAfter<<(x.Cuts-1) {

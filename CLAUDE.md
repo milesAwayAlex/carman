@@ -89,6 +89,12 @@ Built so far:
   held (ADR 0061, proposed). `agent.deniedTools` names tools of the
   harness no agent of the installation is given, as deny rules in every
   agent's harness settings (ADR 0084,
+  proposed). `agent.noModelFallback` (off unless set) tells every
+  agent's harness not to change a session's model by itself: a job's
+  attempt then ends and its ladder takes the next model openly; and a
+  run's record says, with or without it, when its main conversation was
+  answered by another model than the one asked for (`run.usage`:
+  `switched`, `switch_refused`; ADR new-no-silent-model-switch,
   proposed). An agent's `effort:` (low to max; `agent.effort`
   for all) is the effort its harness is started with, in every start the
   platform makes; the queue's hard items take `queue.strongestEffort`, and

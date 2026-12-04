@@ -278,7 +278,9 @@ ends with no `Stop` hook; the harness's `StopFailure` hook runs, and the
 dispatcher's client there says the session is idle and cut, and starts its
 listener. `session.cut` is recorded, and a minute later the dispatcher
 sends the session a message to go on, with a wait that doubles for each
-cut in a row and no more after the fifth.
+cut in a row and no more after the fifth; the owner is then told, once
+for the row, that the session waits, with the error as its harness said
+it.
 
 The plan's usage limit is said to whoever waits (ADR
 0067, proposed). A run started for a message that
@@ -823,6 +825,16 @@ which are the weakest parts. Three things are meant to keep that manageable:
   the values name that neither the definition nor the image has stops
   the deploy before anything is changed. No pod restarts: a running pod
   has a change a minute or two later.
+- No silent change of model (ADR new-no-silent-model-switch, proposed):
+  a run reads from the harness's stream which models answered its main
+  conversation, and its record says when that was another than the one
+  asked for; with `agent.noModelFallback` the harness is told not to
+  change a session's model at all, and where it would have (taken from
+  the harness's own word only, never from the conversation), a job's
+  attempt ends and the routine's ladder takes its next model, on record.
+  The value is off as shipped: the variable also stops the harness
+  running a refused request again on another model, and compaction of a
+  session answered on usage credits.
 - An installation's skills (ADR 0089, proposed): each
   folder of the definition's `skills/` is a skill in the harness's own
   format, a `SKILL.md` and any files beside it, and a deploy publishes

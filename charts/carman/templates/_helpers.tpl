@@ -65,6 +65,18 @@ which agent_setup writes as deny rules in the harness's settings. */ -}}
 {{- end }}
 {{- end -}}
 
+{{- /* The harness is not to change a session's model by itself
+(agent.noModelFallback, ADR new-no-silent-model-switch): where it would
+put a session on another model than the one asked for, it ends the turn
+on an error that says so. For every agent's harness. */ -}}
+{{- define "agent.noModelFallback" -}}
+{{- with .Values.agent.noModelFallback }}
+{{- if not (kindIs "bool" .) }}{{ fail "agent.noModelFallback is true or false" }}{{ end }}
+- name: CLAUDE_CODE_NO_MODEL_FALLBACK
+  value: "1"
+{{- end }}
+{{- end -}}
+
 {{- /* A pod's own account, which is nothing to the cluster's API. */ -}}
 {{- define "pod.account" -}}
 apiVersion: v1
