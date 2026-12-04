@@ -584,6 +584,12 @@ each of which is paid for. `dispatcher status` and `dispatcher plan` say
 of each account whether it has extra usage and when it is in use, and
 `dispatcher account` what became of each compaction.
 
+`agent.autoCompactWindow` (tokens; unset by default) is the size at which
+every agent's harness compacts a conversation by itself, given to it in
+its pod's environment; an agent's own entry says otherwise for it. A
+standing session has it from its pod's next start, and one over it then
+compacts once at its first request.
+
 A session that leaves an account past a limit is passed that account's
 answers with the rejected standing made allowed (ADR 0088 says exactly
 which headers): its harness would otherwise carry what one account said

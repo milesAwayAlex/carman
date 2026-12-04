@@ -553,6 +553,87 @@ account before it next asks (it would spend credits on a session that may
 never ask again); withdrawing a typed `/compact`; a window for the
 harness's own compaction given to standing sessions at their start.
 
+## Compaction when idle
+
+The owner, 2026-12-04: "what about compact-on-idle? it's a good point
+that some sessions are not worth compacting, but some (the director
+itself) sometimes are", and of the size, "400k sounds like a lot, but if
+it's the harness default, i'd say let's use that". A standing session's
+prompt grows for days (five of the installation's were between 441k and
+838k tokens that day). Its cache lives an hour; the first request after a
+longer pause writes the whole prompt again, at twice the price of input
+for the hour's cache.
+
+**The harness's own window, set by the installation (built).** The
+harness compacts by itself when a conversation reaches its window less
+33,000 tokens. The window is a million tokens on the large models in the
+version the pods ran then, and 400,000 from a later one.
+`agent.autoCompactWindow` (unset by default; an agent's own entry and
+`dreamer.autoCompactWindow` say otherwise for one) gives every harness
+the platform starts `CLAUDE_CODE_AUTO_COMPACT_WINDOW` in its pod's
+environment, which the harness reads at every start and takes above its
+settings, so that no session can lose it and nothing is written into a
+home. The chart refuses less than 100,000, as the harness does.
+
+A standing session has it from its pod's next start. One that is over
+the window then is expected to compact at its first request, once (the
+harness was seen to compact in the middle of a turn on reaching a window;
+a session that starts over one was not tried). That is no dearer than not
+doing it: after a restart longer than the cache's hour the first request
+would write the whole prompt to the cache at twice input's price, and the
+compaction reads it once as input and writes a small one. For the five
+sessions of that day, 3.6M tokens of prompt: about 3.6M input-equivalents
+for the compactions, once, against about 7.2M to go on uncompacted.
+
+**Compaction before the cache lapses, by the platform (designed, not
+built: it waits on whether the harness's own compaction of an idle
+conversation can be made to work in a pod, which it did until 2026-11-30
+and has not since).** The parts are those of compaction at the limit: the
+meter knows each bound session's size and when its main thread last
+asked, the dispatcher keeps what is wanted of a session and that it is
+asked once, and the pod's watcher types.
+
+- *When.* A session whose main thread last asked `idleCompactAfter` ago
+  (50 minutes: most of its cache's hour, and before it ends) with a
+  prompt over `idleCompactOver` (200,000, the harness's own figure for
+  this), and whose last main request asked for the hour's cache. After
+  the hour it is too late: the compaction would pay for the whole
+  prompt, and nothing is asked.
+- *Which sessions.* Not every session is worth it: a summary loses
+  detail, and a session nobody returns to gains nothing. By cost: the
+  compaction reads the prompt from the cache at a tenth and writes a
+  summary (about 5,000 tokens out); a return after the lapse without it
+  writes the whole prompt at twice. So it pays where the session is used
+  again with a probability above roughly a tenth. The sign of that, which
+  a person can check: a session of a standing agent that is open (its
+  harness runs, it is remembered), had a turn within the last
+  `idleCompactInUse` (three days), and is no trial's. Never a job's.
+- *How often.* Once for a pause: not again until its main thread has
+  asked again. Nothing where the harness compacted by itself meanwhile
+  (its hook says so). And at most once a day for a session unless its
+  prompt has grown by `idleCompactGrown` (100,000) since it last
+  compacted: five large sessions compacting at every hour-long pause
+  would each read their prompt at a tenth every time, and a compacted
+  session is small for a day's work.
+- *Asking.* As at the limit: the watcher types `/compact` with words that
+  say who typed it and why (here: its cache is about to lapse), into a
+  window nobody is at and never over a person's line; with a person at
+  the window nothing is typed and nothing is said, since nothing is
+  wrong.
+- *What it costs inside the plan.* It is plan allowance on whatever
+  account the session is on: for those five sessions, at most about
+  0.36M input-equivalents of cache read and 25k tokens of summary a day
+  at the daily bound, against 7.2M to bring all five back uncompacted
+  once.
+- *Shadow first.* `egress.model.accounts.idleCompact`: off, shadow (the
+  meter records the pauses it sees and the dispatcher what it would ask
+  and why not, and nothing is typed), live.
+
+What needs a restart: the window is read by a harness at its start, so a
+standing session has it when its pod next starts. The platform's part
+needs the meter and the dispatcher, and the watcher for its own words in
+the typed line, which is the agents' image: the standing pods once more.
+
 ## Every account is read
 
 With sessions bound, the hourly usage reading's sessions were placed like
