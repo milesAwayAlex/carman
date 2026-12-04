@@ -590,6 +590,36 @@ which headers): its harness would otherwise carry what one account said
 of usage credits to the next. `scripts/check-compact.sh CONTEXT` tries
 the whole of it in a trial with a real harness.
 
+To show on the installation what a harness does with such a standing
+there is the proof switch. Name the agent whose throwaway session may be
+given a forged standing (none is named as shipped, and then nobody can
+arm it):
+
+```yaml
+egress:
+  model:
+    accounts:
+      proofAgents: [platform]
+```
+
+Then, as the owner or in a pod of that agent, with no deploy:
+
+```
+dispatcher account proof SESSION past       # the session's answers say: past the model's weekly limit, on credits
+dispatcher account proof SESSION other      # ... say: room, and credits off
+dispatcher account proof SESSION withheld   # ... the first, with the rejection withheld
+dispatcher account proof                    # what is armed, for whom, until when
+dispatcher account proof off                # undone at once
+```
+
+SESSION is the harness's own id of one session. The meter hears the word
+at its next asking (15 s where a person holds the account), changes only
+the standing's headers on that session's main requests from that agent's
+pods, records each answer it changed (`dispatch log --type
+model.proof.act`), and stops by itself an hour after the word. Start the
+session with a harness home of its own (`CLAUDE_CONFIG_DIR`), so that
+what it is told of credits is not read by the pod's other sessions.
+
 `dispatcher account replay` puts the refusals the log holds through the
 rule that tells a refusal, and ends each rest where the log's next answer
 of that account shows the limit allowed. `scripts/check-binding.sh CONTEXT` tries both
