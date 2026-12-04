@@ -427,9 +427,11 @@ window and read by its model as what the summary is to keep.
 The watcher does not rely on that. What comes over the wire is typed, or
 shown to a person, only if it is fit to be (`message.Typable`): one line
 of at most 600 bytes of valid UTF-8, with no control or format character
-(a newline would send the line off and begin another) and no `#` (the
-terminal multiplexer that shows a person the words reads it as a format
-of its own, which can run a command). Where the words are not fit, or
+(a newline would send the line off and begin another), and nothing the
+terminal multiplexer that shows a person the words reads as its own: no
+`#` (a format, which can run a command), no `%` (a time format, which
+changes the text and can break the line), no `-` at the start (a flag);
+nor a backslash at the end. Where the words are not fit, or
 none came (an older dispatcher), it types its own, which say only who
 typed and nothing of why, and says so on the compaction's record. Its
 other guards are as they were, in `agent-wake`: an empty prompt, nobody

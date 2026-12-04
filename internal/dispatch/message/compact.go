@@ -113,8 +113,11 @@ const MostTyped = 600
 // Typable says whether a text that came over the wire may be typed into a
 // session's window, or shown to a person there: not empty, MostTyped at
 // most, valid UTF-8, one line, with no control character (a newline would
-// send the line off and begin another), and no "#", which the terminal
-// multiplexer that shows it would read as a format of its own.
+// send the line off and begin another), and nothing the terminal
+// multiplexer that shows it reads as its own: no "#" (a format, which can
+// run a command), no "%" (a time format, which can break the line), no
+// "-" at the start (a flag). Nor a backslash at the end, which a prompt
+// may take as the line going on.
 func Typable(s string) error {
 	switch {
 	case strings.TrimSpace(s) == "":
@@ -128,9 +131,15 @@ func Typable(s string) error {
 		if unicode.IsControl(r) || r == '\u2028' || r == '\u2029' || unicode.In(r, unicode.Cf) {
 			return fmt.Errorf("a control character (%U)", r)
 		}
-		if r == '#' {
-			return errors.New(`a "#"`)
+		if r == '#' || r == '%' {
+			return fmt.Errorf("a %q", string(r))
 		}
+	}
+	switch t := strings.TrimSpace(s); {
+	case strings.HasPrefix(t, "-"):
+		return errors.New(`a "-" at the start`)
+	case strings.HasSuffix(t, `\`):
+		return errors.New("a backslash at the end")
 	}
 	return nil
 }
