@@ -610,10 +610,20 @@ compaction reads it once as input and writes a small one. For the five
 sessions of that day, 3.6M tokens of prompt: about 3.6M input-equivalents
 for the compactions, once, against about 7.2M to go on uncompacted.
 
+**The harness's own compaction of an idle conversation comes first.** The
+harness compacts by itself 54 minutes after a session's last request on
+the hour's cache, where the conversation is over 200,000 tokens
+(`CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS`). In the pods it did until
+2026-11-30 and not since: records of sessions of earlier pods, left in
+the home (`~/.claude/sessions`), make it take the conversation as held
+elsewhere. Clearing them at a pod's start is being built apart from this.
+It does not compact while the account's standing is not allowed, which
+is one more thing the withholding above mends for a session that leaves.
+
 **Compaction before the cache lapses, by the platform (designed, not
-built: it waits on whether the harness's own compaction of an idle
-conversation can be made to work in a pod, which it did until 2026-11-30
-and has not since).** The parts are those of compaction at the limit: the
+built: the fallback, built only if the harness's own, once it works in a
+pod again, proves not to be enough).** The parts are those of compaction
+at the limit: the
 meter knows each bound session's size and when its main thread last
 asked, the dispatcher keeps what is wanted of a session and that it is
 asked once, and the pod's watcher types.
