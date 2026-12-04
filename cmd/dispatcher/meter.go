@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -136,43 +137,12 @@ func meterCmd(ctx context.Context) error {
 	// had put there.
 	var accounts *meter.Accounts
 	// The proof switch (ADR 0088): what the dispatcher says is armed, at
-	// every asking; nothing armed, it changes no answer. Each answer it
-	// changes is in this log and, where there is a dispatcher, an event.
-	proofs := &meter.Proofs{}
-	proofs.Told = func(act meter.ProofAct) {
-		log.Warn("the proof switch changed the standing on an answer", "session", act.Session, "agent", act.Agent, "phase", act.Phase,
-			"account", act.Account, "model", act.Model, "was", fmt.Sprint(act.Was), "sent", fmt.Sprint(act.Sent))
-		if du == "" || tf == "" {
-			return
-		}
-		go func() {
-			c, err := dispatcher()
-			if err != nil {
-				return
-			}
-			data, _ := json.Marshal(act)
-			cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-			defer cancel()
-			if err := c.Do(cctx, http.MethodPost, "/v1/events", nil, api.EmitRequest{
-				ID:   meter.TypeModelProofAct + "/" + act.Session + "/" + act.At.UTC().Format(time.RFC3339Nano),
-				Type: meter.TypeModelProofAct, Subject: act.Session, Source: "proxy", Time: act.At, Data: data}, nil); err != nil {
-				log.Warn("an answer the proof switch changed could not be recorded", "error", err)
-			}
-		}()
+	// every asking; nothing armed, it changes no answer.
+	var emitter func() (*api.Client, error)
+	if du != "" && tf != "" {
+		emitter = dispatcher
 	}
-	var proofWas string
-	armProof := func(l meter.Logged) {
-		proofs.Arm(l.Proof)
-		now, _ := proofs.Armed()
-		if is := now.Session + " " + now.Phase; is != proofWas {
-			proofWas = is
-			if now.Session == "" {
-				log.Warn("the proof switch is off: no answer's standing is changed")
-			} else {
-				log.Warn("the proof switch is armed: the standing on one session's answers is forged", "session", now.Session, "phase", now.Phase, "agents", strings.Join(now.Agents, ","), "until", now.Until.UTC().Format(time.RFC3339))
-			}
-		}
-	}
+	proofs, armProof := proofSwitch(ctx, emitter, log)
 	// How sessions are bound to accounts (ADR
 	// 0088): off, shadow or live.
 	binding := envOr("METER_BINDING", "off")
@@ -954,6 +924,51 @@ func trialsLoop(ctx context.Context, l *meter.TrialLimits, dispatcher func() (*a
 		case <-ctx.Done():
 			return
 		case <-time.After(time.Minute):
+		}
+	}
+}
+
+// proofSwitch is the proof switch (ADR 0088) at the meter: the proofs a
+// proxy forges by, and what arms them with the dispatcher's word at each
+// asking (none: off). Each answer changed is in the log and, where there
+// is a dispatcher, an event.
+func proofSwitch(ctx context.Context, dispatcher func() (*api.Client, error), log *slog.Logger) (*meter.Proofs, func(meter.Logged)) {
+	proofs := &meter.Proofs{}
+	proofs.Told = func(act meter.ProofAct) {
+		log.Warn("the proof switch changed the standing on an answer", "session", act.Session, "agent", act.Agent, "phase", act.Phase,
+			"account", act.Account, "model", act.Model, "was", fmt.Sprint(act.Was), "sent", fmt.Sprint(act.Sent))
+		if dispatcher == nil {
+			return
+		}
+		go func() {
+			c, err := dispatcher()
+			if err != nil {
+				return
+			}
+			data, _ := json.Marshal(act)
+			cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+			defer cancel()
+			if err := c.Do(cctx, http.MethodPost, "/v1/events", nil, api.EmitRequest{
+				ID:   meter.TypeModelProofAct + "/" + act.Session + "/" + act.At.UTC().Format(time.RFC3339Nano),
+				Type: meter.TypeModelProofAct, Subject: act.Session, Source: "proxy", Time: act.At, Data: data}, nil); err != nil {
+				log.Warn("an answer the proof switch changed could not be recorded", "error", err)
+			}
+		}()
+	}
+	var mu sync.Mutex
+	var was string
+	return proofs, func(l meter.Logged) {
+		proofs.Arm(l.Proof)
+		now, _ := proofs.Armed()
+		mu.Lock()
+		defer mu.Unlock()
+		if is := now.Session + " " + now.Phase; is != was {
+			was = is
+			if now.Session == "" {
+				log.Warn("the proof switch is off: no answer's standing is changed")
+			} else {
+				log.Warn("the proof switch is armed: the standing on one session's answers is forged", "session", now.Session, "phase", now.Phase, "agents", strings.Join(now.Agents, ","), "until", now.Until.UTC().Format(time.RFC3339))
+			}
 		}
 	}
 }
