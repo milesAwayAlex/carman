@@ -144,8 +144,8 @@ func (w *sessionRunning) FromMessage(ctx context.Context, m message.Message, age
 		return "", "", errNotReady
 	}
 	title, _, _ := strings.Cut(strings.TrimSpace(m.Body), "\n")
-	if len(title) > 100 {
-		title = title[:100] + "..."
+	if r := []rune(title); len(r) > 100 {
+		title = string(r[:100]) + "..."
 	}
 	t, err := rec.CreateAs(ctx, m.From, "", records.NewTask{Title: title, Brief: m.Body, Agent: agent, Model: m.Model, Effort: m.Effort})
 	if err != nil {
@@ -160,9 +160,13 @@ func (w *sessionRunning) FromMessage(ctx context.Context, m message.Message, age
 	}
 	session := t.Sessions[len(t.Sessions)-1]
 	// The session answers the message at its first turn.
-	_, err = rec.SessionEvent(ctx, session, "wake", records.Wake{Kind: "message", Ref: m.ID, At: time.Now()},
+	now := time.Now()
+	if r := w.run.Load(); r != nil && r.Now != nil {
+		now = r.Now()
+	}
+	_, err = rec.SessionEvent(ctx, session, "wake", records.Wake{Kind: "message", Ref: m.ID, At: now},
 		func(x *records.Session) error {
-			x.Wakes = append(x.Wakes, records.Wake{Kind: "message", Ref: m.ID, At: time.Now()})
+			x.Wakes = append(x.Wakes, records.Wake{Kind: "message", Ref: m.ID, At: now})
 			return nil
 		})
 	return session, t.ID, err

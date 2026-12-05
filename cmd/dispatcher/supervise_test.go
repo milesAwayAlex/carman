@@ -15,7 +15,7 @@ import (
 // allows it outside such a pod or when the supervisor does not answer.
 func TestR6_StopHookAsksTheSupervisor(t *testing.T) {
 	t.Setenv("SESSION_SUPERVISOR", "")
-	if block, reason := gateAsk("/x.jsonl"); block || reason != "" {
+	if block, reason := gateAsk("s1", "/x.jsonl"); block || reason != "" {
 		t.Errorf("outside a session's pod: block %v, %q", block, reason)
 	}
 	dir, err := os.MkdirTemp("", "gate")
@@ -25,7 +25,7 @@ func TestR6_StopHookAsksTheSupervisor(t *testing.T) {
 	t.Cleanup(func() { os.RemoveAll(dir) })
 	sock := filepath.Join(dir, "s.sock")
 	t.Setenv("SESSION_SUPERVISOR", sock)
-	if block, _ := gateAsk("/x.jsonl"); block {
+	if block, _ := gateAsk("s1", "/x.jsonl"); block {
 		t.Error("a supervisor that is not there blocked the stop")
 	}
 	l, err := net.Listen("unix", sock)
@@ -45,11 +45,11 @@ func TestR6_StopHookAsksTheSupervisor(t *testing.T) {
 		asked <- req
 		json.NewEncoder(c).Encode(supervisor.Response{Block: true, Reason: "sleep 600 still runs"})
 	}()
-	block, reason := gateAsk("/x.jsonl")
+	block, reason := gateAsk("s1", "/x.jsonl")
 	if !block || reason != "sleep 600 still runs" {
 		t.Errorf("block %v, %q; want the supervisor's refusal", block, reason)
 	}
-	if req := <-asked; req.Op != "gate" || req.Transcript != "/x.jsonl" {
+	if req := <-asked; req.Op != "gate" || req.Transcript != "/x.jsonl" || req.Session != "s1" {
 		t.Errorf("the supervisor was asked %+v", req)
 	}
 }

@@ -202,6 +202,9 @@ left for later.
   one the supervisor sends the session itself. A message for a hot session
   starts a pod (`TASK_LIFECYCLE=wake`); one for a lifecycle agent with no
   session makes a task (`message.lifecycle`), whose session answers it.
+  `writtenBy` says who may write to the agent; nothing yet bounds how many
+  tasks its messages make (each a pod and a volume), as `addsItems` bounds
+  an agent's items.
   Messages that arrive within 3 s of each other, up to 30 s after the
   first, are given in one turn.
 - **`dispatcher run`** registers a command: the dispatcher's client, in the

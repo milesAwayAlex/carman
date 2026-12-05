@@ -632,7 +632,7 @@ func hook(ctx context.Context, flags map[string][]string) error {
 		// A lifecycle session's pod ends after its turn (ADR
 		// new-session-lifecycle): its supervisor says whether anything
 		// still runs that would outlive the turn.
-		if block, reason := gateAsk(in.TranscriptPath); block {
+		if block, reason := gateAsk(in.SessionID, in.TranscriptPath); block {
 			json.NewEncoder(os.Stdout).Encode(map[string]string{"decision": "block", "reason": reason})
 			return nil
 		} else if reason != "" {

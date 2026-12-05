@@ -1,7 +1,7 @@
 // Package runner runs the sessions of agents whose entry says lifecycle:
 // sessions (ADR new-session-lifecycle): each session in a pod of its own on
 // a volume of its own, a Job for each wake made from the agent's own job
-// template on the session's frozen profile, with a supervisor as the pod's
+// template with the session's model and effort, with a supervisor as the pod's
 // first process (cmd/dispatcher supervise).
 //
 // What it does for the dispatcher: Begin starts a task's first session,
@@ -38,7 +38,7 @@ const (
 	EnvInput = "TASK_INPUT"
 	// EnvMessage is the message a wake was started for, if one was.
 	EnvMessage = "TASK_MESSAGE"
-	// EnvProfile is the frozen profile, JSON.
+	// EnvProfile is the session's profile, JSON.
 	EnvProfile = "SESSION_PROFILE"
 	// EnvDir is where the session's volume is mounted.
 	EnvDir = "SESSION_DIR"
@@ -227,11 +227,11 @@ func (r *Runner) submitStart(ctx context.Context, s Session) error {
 	return r.submit(ctx, s, class, "lifecycle-start/"+s.ID, map[string]string{EnvLifecycle: Start})
 }
 
-// freeze is the profile a task's session runs on: the agent's image as its
-// job template names it (its digest is read from the first pod), the
-// task's model and effort or else the agent's, and the session's working
-// directory and home. The harness's version, its flags and MCP servers
-// are filled in by the supervisor at the first start.
+// freeze is the profile a task's session starts on: the task's model and
+// effort or else the agent's, which it keeps, and, for the record, the
+// agent's image as its job template names it (its digest is read from the
+// first pod), the session's working directory and home. The harness's
+// version, its flags and MCP servers are filled in at the first start.
 func (r *Runner) freeze(ctx context.Context, class string, t Task) (Profile, error) {
 	p := Profile{Model: t.Model, Effort: t.Effort, Cwd: Mount + "/work", Home: "/home/agent"}
 	if r.Starter == nil {

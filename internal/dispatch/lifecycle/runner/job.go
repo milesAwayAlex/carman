@@ -18,7 +18,8 @@ const CacheMount = "/var/cache/agent"
 // Amend makes the Job the dispatcher's starter made from an agent's job
 // template into a session's (kube.Starter.Amend): the session's volume at
 // /session in place of the shared conversations, the supervisor as the
-// first process, the frozen image and profile, the pod's deadline. A Job
+// first process, the session's model and effort (the image and the rest
+// stay the template's, current at each wake), the pod's deadline. A Job
 // that is not a session's is left as it is.
 func (r *Runner) Amend(ctx context.Context, a dispatch.Attempt, job map[string]any) error {
 	p, err := kube.ParsePayload(a.Task.Payload)

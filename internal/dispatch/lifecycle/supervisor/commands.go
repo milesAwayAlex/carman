@@ -34,6 +34,7 @@ type commands struct {
 	next    int
 	live    map[string]*running
 	stopped bool
+	waits   sync.WaitGroup
 }
 
 type running struct {
@@ -123,11 +124,13 @@ func (c *commands) start(argv []string, timeout time.Duration, cwd string, env [
 	r := &running{cmd: runner.Command{ID: id, Cmd: words, Log: logPath, Timeout: timeout, Started: time.Now()}, proc: p}
 	c.live[id] = r
 	r.timer = time.AfterFunc(timeout, func() { c.kill(id, true) })
+	c.waits.Add(1)
 	go c.wait(id, r, out)
 	return r.cmd, nil
 }
 
 func (c *commands) wait(id string, r *running, out *os.File) {
+	defer c.waits.Done()
 	err := r.proc.Wait()
 	out.Close()
 	r.timer.Stop()
@@ -147,12 +150,28 @@ func (c *commands) wait(id string, r *running, out *os.File) {
 		code = codeTimedOut
 	}
 	r.cmd.Exited, r.cmd.Code = &now, &code
+	cmd := r.cmd
+	c.mu.Unlock()
+	b, _ := json.Marshal(cmd)
+	_ = os.WriteFile(filepath.Join(c.dir, id+".exit"), append(b, '\n'), 0o640)
+	// It counts as running, holding the pod, until its exit is told: a
+	// pod that ended first would lose the wake.
+	if c.exited != nil {
+		c.exited(cmd, tail(cmd.Log, 20))
+	}
+	c.mu.Lock()
 	delete(c.live, id)
 	c.mu.Unlock()
-	b, _ := json.Marshal(r.cmd)
-	_ = os.WriteFile(filepath.Join(c.dir, id+".exit"), append(b, '\n'), 0o640)
-	if c.exited != nil {
-		c.exited(r.cmd, tail(r.cmd.Log, 20))
+}
+
+// waitAll waits, as long as within at most, for every command's end to be
+// recorded and told.
+func (c *commands) waitAll(within time.Duration) {
+	done := make(chan struct{})
+	go func() { c.waits.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(within):
 	}
 }
 
@@ -160,6 +179,9 @@ func (c *commands) wait(id string, r *running, out *os.File) {
 func (c *commands) kill(id string, timedOut bool) {
 	c.mu.Lock()
 	r := c.live[id]
+	if r != nil && r.cmd.Exited != nil {
+		r = nil // ended already; its group may be another's now
+	}
 	if r != nil && timedOut {
 		r.killed = true
 	}
@@ -214,8 +236,10 @@ type Request struct {
 	Timeout string   `json:"timeout,omitempty"`
 	Cwd     string   `json:"cwd,omitempty"`
 	Env     []string `json:"env,omitempty"`
-	// Transcript is the conversation's record, for the gate.
+	// Transcript is the conversation's record, and Session its id, for
+	// the gate: a harness run inside the session is not the session.
 	Transcript string `json:"transcript,omitempty"`
+	Session    string `json:"session,omitempty"`
 }
 
 // Response is the supervisor's answer.
@@ -278,6 +302,9 @@ func (s *Supervisor) Handle(req Request) Response {
 	case "list":
 		return Response{Commands: s.cmds.list()}
 	case "gate":
+		if req.Session != "" && req.Session != s.Session {
+			return Response{} // another harness's stop, inside a command or a tool
+		}
 		return s.check(req.Transcript)
 	}
 	return Response{Error: fmt.Sprintf("the supervisor does run, list and gate; not %q", req.Op)}

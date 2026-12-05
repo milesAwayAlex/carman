@@ -54,7 +54,7 @@ type Report struct {
 }
 
 // PodReply is what a pod is told at its start: the task, what to answer,
-// the profile as frozen.
+// the session's profile.
 type PodReply struct {
 	Session string  `json:"session"`
 	Profile Profile `json:"profile"`
