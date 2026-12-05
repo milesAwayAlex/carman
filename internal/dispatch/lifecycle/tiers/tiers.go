@@ -629,7 +629,7 @@ func (r *Reconciler) copyWatch(ctx context.Context, s Session, now time.Time) er
 	l.Lock()
 	defer l.Unlock()
 	cp := &Copy{Repository: r.Params.Repository, Snapshot: got.Snapshot, Bytes: got.Bytes, At: now}
-	_, err = r.Store.Change(ctx, s.ID, KindCold, map[string]any{"copy": name, "snapshot": got.Snapshot, "bytes": got.Bytes, "files": got.Files, "volume": s.Volume},
+	_, err = r.Store.Change(ctx, s.ID, KindCold, map[string]any{"copy": name, "snapshot": got.Snapshot, "bytes": got.Bytes, "files": got.Files, "volume": s.Volume, "forgot": got.Forgot},
 		expect(OpCopy, name, func(c *Session) error {
 			if c.Tier != TierHot || c.Volume != s.Volume {
 				return errStale

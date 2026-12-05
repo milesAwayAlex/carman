@@ -503,10 +503,14 @@ seconds, from the records alone:
   deleted is woken on that volume.
 - **Archive.** 14 days after its task finished, a cold copy is reduced to
   the transcripts (the volume's `projects`), the record (`record.json`) and,
-  for each working directory with commits on no remote, changes, untracked
-  files or a stash, a git bundle of all its refs, a patch and a tar of its
-  untracked files (`kept.tsv` says why). The cold snapshot is forgotten once
-  the archive reads back; the nightly backup's prune removes its data.
+  all that is not pushed: for each repository or worktree with commits on
+  no remote (a detached HEAD's too), changes, untracked files or a stash, a
+  git bundle of all its refs, a patch and a tar of its untracked files
+  (`kept.tsv` says why), and every file in no repository. Files a
+  repository ignores (build output, caches, `.env`) are not kept;
+  `ignored.tsv` lists them with their sizes. The session's other copies
+  are forgotten once the archive reads back, as a cold copy forgets those
+  it replaces; the nightly backup's prune removes their data.
 
 Each step is a `lifecycle.session.KIND` event written with the record's
 change in one transaction (`compact.due`, `compacted`, `compact.failed`,

@@ -44,6 +44,18 @@ mk ahead && echo more >> "$v/work/ahead/README" && git -C "$v/work/ahead" commit
 mk dirty && echo changed >> "$v/work/dirty/README" && echo new > "$v/work/dirty/new.txt"
 git init -q -b main "$v/work/local" && echo l > "$v/work/local/f" && git -C "$v/work/local" add f && git -C "$v/work/local" commit -q -m local
 mk stashed && echo s >> "$v/work/stashed/README" && git -C "$v/work/stashed" stash -q
+# A worktree of a checkout with all pushed, with a change and a new file; its
+# .git names its gitdir by the pod's path, /session/..., as in a session's pod.
+mk main && git -C "$v/work/main" worktree add -q "$v/work/main-wt" -b feat origin/main 2>/dev/null &&
+    echo wip >> "$v/work/main-wt/README" && echo new > "$v/work/main-wt/new.txt" &&
+    sed -i "s|gitdir: $v/|gitdir: /session/|" "$v/work/main-wt/.git"
+# Commits on a detached HEAD; notes in no repository; a file its repository
+# ignores (a machine's settings), which the archive does not keep.
+mk detached && git -C "$v/work/detached" checkout -q --detach && echo d >> "$v/work/detached/README" &&
+    git -C "$v/work/detached" commit -q -am "on no branch"
+echo "my report" > "$v/work/report.md"
+mkdir "$v/work/pushed/.local" && echo 'token: secret' > "$v/work/pushed/.local/values.yaml" && echo '.local/' >> "$v/work/pushed/.gitignore" &&
+    git -C "$v/work/pushed" commit -q -am "ignore .local" && git -C "$v/work/pushed" push -q origin "main:pushed" && git -C "$v/work/pushed" fetch -q origin
 
 # A cold copy: kept, read back, said.
 out="$(tier copy "$s" "$s-c1" "$v")" || fail "a copy was not kept"
@@ -70,17 +82,26 @@ if quiet tier restore "$s" "$s-none" "$t/none"; then fail "a copy that is not th
 tier restore "$s" "$snap" "$t/byid" >/dev/null && diff -r --no-dereference "$v" "$t/byid" >/dev/null || fail "the copy was not restored by its snapshot's ID"
 if quiet tier restore 99999999-2222-4333-8444-555555555555 "$snap" "$t/other"; then fail "a session's copy was restored as another session's"; fi
 
+# A second round's cold copy forgets the one it replaces once it reads back.
+echo more >> "$v/supervisor.log"
+out2="$(tier copy "$s" "$s-c2" "$v")" || fail "a second cold copy was not kept"
+snap2="$(echo "$out2" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["forgot"]=="'"$snap"'", d; print(d["snapshot"])')" ||
+    fail "a second cold copy did not forget the first: $out2"
+snap="$snap2"
+# The archive Job has no volume: the pod's paths are not there.
+mv "$v" "$t/volume-gone" && v="$t/volume-gone"
 # Archived: the transcripts, the record, and what was not pushed.
 out="$(SESSION_RECORD='{"id":"'"$s"'","task":"t1"}' tier archive "$s" "$snap" "$s-a1")" || fail "the copy was not archived"
 echo "$out" | python3 -c 'import json,sys
 d = json.load(sys.stdin)
 assert d["copy"] == "'"$s-a1"'" and d["forgot"] == "'"$snap"'", d
-for w in ("ahead(commits)", "dirty(changes untracked)", "local(", "stashed(stash)"):
+for w in ("ahead(commits)", "dirty(changes untracked)", "local(", "stashed(stash)", "main-wt(changes untracked)",
+          "detached(commits)", "4 files in no repository", "ignored, not kept: 2 paths"):
     assert w in d["kept"], (w, d["kept"])
-assert "pushed" not in d["kept"], d["kept"]' || fail "the archive's line does not say what it kept and forgot: $out"
-restic -r "$t/repo" snapshots --json --tag "copy=$s-c1" | grep -q '"id"' && fail "the cold copy was not forgotten once archived"
+assert "pushed(" not in d["kept"] and "work/main(" not in d["kept"], d["kept"]' || fail "the archive's line does not say what it kept and forgot: $out"
+restic -r "$t/repo" snapshots --json --tag "tier=cold" | grep -q '"id"' && fail "a cold copy was not forgotten once archived"
 tier restore "$s" "$s-a1" "$t/arch" >/dev/null || fail "the archive cannot be restored"
-[ "$(cd "$t/arch" && find . -type f | LC_ALL=C sort | tr '\n' ' ')" = "./kept.tsv ./projects/-session-work/$s.jsonl ./record.json ./work/ahead/repo.bundle ./work/dirty/changes.patch ./work/dirty/repo.bundle ./work/dirty/untracked.tar ./work/local/repo.bundle ./work/stashed/repo.bundle " ] ||
+[ "$(cd "$t/arch" && find . -type f | LC_ALL=C sort | tr '\n' ' ')" = "./commands/1.exit ./commands/1.log ./ignored.tsv ./kept.tsv ./projects/-session-work/$s.jsonl ./record.json ./supervisor.log ./work/ahead/repo.bundle ./work/detached/repo.bundle ./work/dirty/changes.patch ./work/dirty/repo.bundle ./work/dirty/untracked.tar ./work/local/repo.bundle ./work/main-wt/changes.patch ./work/main-wt/repo.bundle ./work/main-wt/untracked.tar ./work/report.md ./work/stashed/repo.bundle " ] ||
     fail "the archive holds other than the transcript, the record and the work not pushed: $(cd "$t/arch" && find . -type f | LC_ALL=C sort | tr '\n' ' ')"
 cmp -s "$t/arch/projects/-session-work/$s.jsonl" "$v/projects/-session-work/$s.jsonl" || fail "the archive's transcript is not the session's"
 grep -q '"task":"t1"' "$t/arch/record.json" || fail "the archive does not hold the record"
@@ -89,6 +110,13 @@ git clone -q "$t/arch/work/ahead/repo.bundle" "$t/ahead" && [ "$(git -C "$t/ahea
 git clone -q "$t/arch/work/dirty/repo.bundle" "$t/dirty" && git -C "$t/dirty" apply "$t/arch/work/dirty/changes.patch" &&
     tar -C "$t/dirty" -xf "$t/arch/work/dirty/untracked.tar" && diff -r -x .git "$v/work/dirty" "$t/dirty" >/dev/null ||
     fail "the working directory with changes does not come back from its bundle, patch and untracked files"
+git clone -q "$t/arch/work/detached/repo.bundle" "$t/detached" 2>/dev/null; git -C "$t/detached" log --format=%s -1 HEAD 2>/dev/null | grep -qx "on no branch" ||
+    fail "the bundle does not hold the commit on a detached HEAD"
+[ "$(tar -xOf "$t/arch/work/main-wt/untracked.tar" new.txt)" = new ] && grep -q '^+wip' "$t/arch/work/main-wt/changes.patch" ||
+    fail "the worktree's change and new file are not kept"
+grep -qx 'my report' "$t/arch/work/report.md" || fail "a file in no repository is not kept"
+grep -q '^work/pushed/\.local/\?	' "$t/arch/ignored.tsv" && grep -q '^work/pushed/build/\?	' "$t/arch/ignored.tsv" ||
+    fail "the ignored paths are not listed: $(cat "$t/arch/ignored.tsv")"
 git -C "$t/arch/work/stashed/repo.bundle" bundle list-heads 2>/dev/null | grep -q refs/stash ||
     git bundle list-heads "$t/arch/work/stashed/repo.bundle" | grep -q refs/stash || fail "the stash is not in the bundle"
 # Tried again after it was kept: the same archive, nothing else forgotten.

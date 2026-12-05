@@ -148,12 +148,31 @@ grant.
   on that volume. The volume of a session a pod has is neither copied nor
   deleted.
 - The archive keeps the transcripts, `record.json` (the session's record and
-  its task's) and, for each working directory with commits on no remote,
-  changes, untracked files or a stash, a git bundle of all its refs, a patch
-  and a tar of its untracked files. The cold snapshot is forgotten once the
-  archive reads back; the nightly backup's prune removes its data. A wake of
-  an archived session restores the archive: its conversation resumes, and
-  its working directories are bundles to be put back.
+  its task's) and all that is not pushed: for each repository (a worktree
+  too, its `.git` naming the pod's path) with commits on no remote (on a
+  branch or a detached HEAD), changes, untracked files or a stash, a git
+  bundle of all its refs and HEAD, a patch and a tar of its untracked
+  files; and every file in no repository, as it is. It does not keep the
+  files a repository ignores: they are build output, caches and a machine's
+  settings, credentials among them (`.env`, `.local/`), which are not to be
+  kept for months. `ignored.tsv` lists the ignored paths it dropped, with
+  their sizes, and the result names their count and bytes; `kept.tsv` says
+  why each repository was kept. A directory whose `.git` git cannot read is
+  kept whole, since nothing can say what it ignores. The cold copy stays a
+  whole copy of the volume until then.
+- A cold copy forgets the cold copies it replaces (an earlier round's, one
+  abandoned for a wake) once it reads back, and an archive forgets all the
+  session's other copies; the nightly backup's prune removes their data. A
+  wake of an archived session restores the archive: its conversation
+  resumes, and its working directories are bundles to be put back.
+- A step's Job is named for the step and the time it started
+  (`copy-SESSION-UNIX`), so no Job of an earlier step answers for a later
+  one; a copy abandoned for a wake has its Job deleted. A failed restore
+  refuses the wake, saying when it is tried again, for the same backoff.
+- The reconciler's guards against a step and a wake on one session at once
+  are in the dispatcher's process: one replica of the dispatcher, as the
+  chart runs it. A second replica needs the record's step taken in the
+  database first.
 - Each step is a `lifecycle.session.*` event written with the record's
   change, the step in flight kept on the record, so a restart carries it
   on; the Jobs (`session-tier`) are idempotent by the copy's name. A failed

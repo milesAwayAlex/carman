@@ -420,11 +420,14 @@ func TestR6_ColdCopiesThenDeletes(t *testing.T) {
 	if got := st.kinds(); !slices.Equal(got, []string{KindCopying}) {
 		t.Fatalf("events while copying: %v", got)
 	}
-	rn.finish(name, 0, saidJSON(name, "5e5e", ""))
+	rn.finish(name, 0, saidJSON(name, "5e5e", `,"forgot":"c0c0"`))
 	tick(t, r)
 	s := st.get(t, sid)
 	if s.Tier != TierCold || s.Volume != "" || s.Tiering != nil || s.Cold == nil || s.Cold.Snapshot != "5e5e" || s.Cold.Repository != "s3:https://store.example/bucket" || s.Cold.Bytes != 4096 {
 		t.Fatalf("cold: %+v cold %+v tiering %+v", s, s.Cold, s.Tiering)
+	}
+	if d := st.detail(KindCold); d["forgot"] != "c0c0" {
+		t.Fatalf("the cold event does not say what the copy replaced: %v", d)
 	}
 	if !slices.Equal(rn.deleted, []string{"session-" + sid}) {
 		t.Fatalf("deleted %v", rn.deleted)
