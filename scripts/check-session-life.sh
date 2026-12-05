@@ -312,7 +312,7 @@ assert t["state"] == "done" and t["children"][0]["settled"] == "collected", t
 assert [s["tier"] for s in t["sessions"]][0] == "passed", t["sessions"]' "$shown" || die "the finished task: $shown"
 step "the next session finished it: $(python3 -c 'import json, sys; print(json.loads(sys.argv[1])["result"]["first"])' "$shown")"
 carman queue > "$work/queue-done.txt"
-grep -F "$task" "$work/queue-done.txt" | grep -qF DONE || die "carman queue does not show the task done: $(cat "$work/queue-done.txt")"
+grep -F "$task" "$work/queue-done.txt" | grep -F DONE >/dev/null || die "carman queue does not show the task done: $(cat "$work/queue-done.txt")"
 step "carman queue shows it done:"
 sed 's/^/    /' "$work/queue-done.txt"
 echo "check-session-life: the session lifecycle, whole, in the trial $name"
