@@ -241,12 +241,13 @@ await 300 lifecycle.session.pod "$session" >/dev/null
 await 180 lifecycle.task.progress "$task" 'a timer asked for' >/dev/null
 step "its pod ran the first turn, which asked for a timed message"
 await 120 lifecycle.session.hot "$session" 'within the grace' >/dev/null
-gone=""  # hot is recorded as the pod is told to end; a terminating pod still shows Running
+gone=""  # hot is recorded as the pod is told to end; it shows Running a while, then Completed
 for _ in $(seq 30); do
-    [ -n "$("${kube[@]}" get pods -l "session=$session,$lbl" -o name)" ] || { gone=1; break; }
+    phases="$("${kube[@]}" get pods -l "session=$session,$lbl" -o 'jsonpath={range .items[*]}{.status.phase}{"\n"}{end}')"
+    grep -qE '^(Pending|Running)$' <<<"$phases" || { gone=1; break; }
     sleep 3
 done
-[ -n "$gone" ] || die "the session is hot and its pod still there after 90s"
+[ -n "$gone" ] || die "the session is hot and its pod still runs after 90s"
 "${kube[@]}" get pvc "session-$session" >/dev/null || die "the session's volume is gone"
 step "suspended: its pod gone, its volume kept"
 
