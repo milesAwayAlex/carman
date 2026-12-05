@@ -303,7 +303,7 @@ func TestR7AnAgentsHardItemsAreCounted(t *testing.T) {
 	}
 	hard := true
 	plain := message.Caller{Agent: "plain", Pod: "plain-0"}
-	for _, ch := range []Change{{Hard: &hard}, {Model: "strong-1"}, {Model: "claude-fable-5-2"}, {Model: "-strong-1"}} {
+	for _, ch := range []Change{{Hard: &hard}, {Model: "strong-1"}, {Model: "claude-fable-5-2"}, {Model: "-strong-1"}, {Model: "strong-1-20261201"}, {Model: "strong-1[1m]"}} {
 		ch.Priority, ch.Title = "work", "x"
 		if _, err := s.Change(ctx, plain, ch); !errors.Is(err, ErrForbidden) || !strings.Contains(err.Error(), "addsHardItems") {
 			t.Fatalf("an agent with no hard items added %+v: %v", ch, err)

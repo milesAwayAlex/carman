@@ -206,7 +206,7 @@ type Grant struct {
 // or naming the queue's strongest or a model of the strongest family.
 func (s *Service) strong(hard bool, model string) bool {
 	model = strings.TrimPrefix(model, "-")
-	return hard || (model != "" && model == s.Strongest) || strings.Contains(strings.ToLower(model), "fable")
+	return hard || message.SameModel(model, s.Strongest) || strings.Contains(strings.ToLower(model), "fable")
 }
 
 // AddedOnBehalf says whether an item was added by an agent on the owner's
