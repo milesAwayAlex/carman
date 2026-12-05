@@ -18,10 +18,12 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"carman/internal/dispatch/lifecycle/records"
 	"carman/internal/dispatch/lifecycle/runner"
 	"carman/internal/dispatch/message"
 )
@@ -115,6 +117,9 @@ type Supervisor struct {
 	flags   []string
 	// childrenShown: the task's children are shown at the pod's first turn.
 	childrenShown bool
+	// handedOver: the session handed its task over in this turn; the pod
+	// ends when the turn does.
+	handedOver bool
 
 	// Reports go to the dispatcher in order, from a queue of their own,
 	// so that nothing waits on a slow dispatcher: not the socket's
@@ -243,6 +248,10 @@ func (s *Supervisor) Run(ctx context.Context) error {
 			s.end(ctx, "ended from outside")
 			return nil
 		}
+		if s.ended() {
+			s.end(ctx, "it handed its task over")
+			return nil
+		}
 		// Nothing came within the grace and nothing runs: the session goes
 		// hot. A message that came as the grace ended is taken first; once
 		// the session says it has ended, what comes starts another pod,
@@ -271,6 +280,9 @@ func (s *Supervisor) idle(ctx context.Context) error {
 	for {
 		if ctx.Err() != nil {
 			return ctx.Err()
+		}
+		if s.ended() {
+			return nil // what comes now is for the session that took over
 		}
 		wait := 30 * time.Second
 		if s.cmds.running() > 0 {
@@ -313,6 +325,13 @@ func (s *Supervisor) idle(ctx context.Context) error {
 		}
 		deadline = s.now().Add(s.grace())
 	}
+}
+
+// ended says the session handed its task over in a turn of this pod.
+func (s *Supervisor) ended() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.handedOver
 }
 
 // collect takes the messages waiting, waiting for one as long as wait, and
@@ -470,7 +489,12 @@ func (s *Supervisor) prompt(first bool, msgs message.Taken) string {
 	var b strings.Builder
 	t := s.reply.Task
 	if first {
-		fmt.Fprintf(&b, "You are a session of agent %s, given a task by the dispatcher (task %s).\n\n", os.Getenv("AGENT_NAME"), t.ID)
+		h, handed := handoverTo(t, s.Session)
+		if handed {
+			fmt.Fprintf(&b, "You are a session of agent %s, continuing task %s after the session before you handed it over.\n\n", os.Getenv("AGENT_NAME"), t.ID)
+		} else {
+			fmt.Fprintf(&b, "You are a session of agent %s, given a task by the dispatcher (task %s).\n\n", os.Getenv("AGENT_NAME"), t.ID)
+		}
 		fmt.Fprintf(&b, "Task: %s\n", t.Title)
 		if t.Done != "" {
 			fmt.Fprintf(&b, "Done when: %s\n", t.Done)
@@ -487,6 +511,9 @@ func (s *Supervisor) prompt(first bool, msgs message.Taken) string {
 		if t.Brief != "" {
 			fmt.Fprintf(&b, "\n%s\n", t.Brief)
 		}
+		if handed {
+			fmt.Fprintf(&b, "\n%s", handoverWords(t, h))
+		}
 		fmt.Fprintf(&b, "\n%s\n", lifeNote(s.grace()))
 	} else if len(s.reply.Children) > 0 && !s.childrenShown {
 		b.WriteString("Your task's children, as the dispatcher has them:\n")
@@ -500,6 +527,29 @@ func (s *Supervisor) prompt(first bool, msgs message.Taken) string {
 		b.WriteString(msgs.Text)
 	}
 	return strings.TrimSpace(b.String())
+}
+
+// handoverTo is the hand-over a session took its task over with, if any.
+func handoverTo(t runner.Task, session string) (records.Handover, bool) {
+	for i := len(t.Handovers) - 1; i >= 0; i-- {
+		if t.Handovers[i].To == session {
+			return t.Handovers[i], true
+		}
+	}
+	return records.Handover{}, false
+}
+
+// handoverWords is how a session is given the hand-over it starts with.
+func handoverWords(t runner.Task, h records.Handover) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "You take this task over from session %s, which handed it over (%s); you are session %d of it. Its hand-over, written by %s at %s:\n\n%s\n\n",
+		h.From, h.Why, slices.Index(t.Sessions, h.To)+1, h.By, h.At.UTC().Format(time.RFC3339), strings.TrimSpace(h.Text))
+	if h.Volume != "" {
+		b.WriteString("Its volume is yours: /session/work is as it left it, and its conversation is beside yours under /session/projects.\n")
+	} else {
+		b.WriteString("Its volume did not pass to you (it had none to give by then): what it left in its working directory is in its own storage; ask the owner if you need it.\n")
+	}
+	return b.String()
 }
 
 func prefixed(p, s string) string {
@@ -518,5 +568,7 @@ func lifeNote(grace time.Duration) string {
 		"Nothing may run past the end of a turn unless it is registered: `dispatcher run --detach --timeout 30m -- COMMAND` runs it " +
 		"beside the session (its output in /session/commands/N.log), holds the pod while it runs, and its exit wakes you with its code. " +
 		"A turn that ends with background shells, subagents still working or other processes running is not let end: you are told what " +
-		"runs, and if you end the turn again with them running they are ended."
+		"runs, and if you end the turn again with them running they are ended. " +
+		"At its second compaction, or when its task's budget is spent or its deadline passed, the platform asks the session for a hand-over " +
+		"(`dispatcher task handover`), and the task goes on in a new session that starts with it."
 }

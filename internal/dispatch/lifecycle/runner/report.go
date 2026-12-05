@@ -121,7 +121,7 @@ func (r *Runner) Report(ctx context.Context, agent, pod string, rep Report) (any
 		detail["reason"] = rep.Reason
 		change = func(x *Session) error {
 			if x.Tier == records.TierPod || x.Tier == records.TierHeld {
-				x.Tier = records.TierHot
+				x.Tier = offPod(*x)
 			}
 			x.Activity, x.Pod = records.NoHarn, ""
 			return nil
@@ -153,6 +153,38 @@ func (r *Runner) Report(ctx context.Context, agent, pod string, rep Report) (any
 	}
 	_, err = r.Records.SessionEvent(ctx, s.ID, rep.Kind, detail, change)
 	return map[string]string{"session": s.ID, "kind": rep.Kind}, err
+}
+
+// offPod is a session's tier once its pod has gone: hot, or passed for
+// one whose volume went to the session that took its task over.
+func offPod(x Session) string {
+	if x.PassedTo != "" {
+		return records.TierPassed
+	}
+	return records.TierHot
+}
+
+// Compacted counts a compaction of a session's conversation, as its
+// harness's PostCompact hook says it from the pod that runs the session.
+func (r *Runner) Compacted(ctx context.Context, agent, pod, session, trigger string) error {
+	s, err := r.session(ctx, session)
+	if err != nil {
+		return err
+	}
+	if !r.Runs(s.Agent) {
+		return fmt.Errorf("%w: session %s", ErrNotRun, s.ID)
+	}
+	if agent != s.Agent {
+		return fmt.Errorf("%w: session %s is agent %s's", ErrForbidden, s.ID, s.Agent)
+	}
+	if err := r.ours(ctx, pod, s.ID); err != nil {
+		return err
+	}
+	if s.Pod != "" && s.Pod != pod {
+		return fmt.Errorf("%w: pod %s no longer runs session %s", ErrForbidden, pod, s.ID)
+	}
+	_, err = r.Records.Compacted(ctx, s.ID, trigger)
+	return err
 }
 
 func trimCommands(cs []Command, keep int) []Command {
@@ -317,7 +349,7 @@ func (r *Runner) Reconcile(ctx context.Context, sessions []Session) (int, error)
 		}
 		if _, err := r.Records.SessionEvent(ctx, s.ID, KindHot, map[string]any{"reason": "its pod ended without saying so"}, func(x *Session) error {
 			if x.Tier == records.TierPod || x.Tier == records.TierHeld {
-				x.Tier, x.Activity, x.Pod = records.TierHot, records.NoHarn, ""
+				x.Tier, x.Activity, x.Pod = offPod(*x), records.NoHarn, ""
 			}
 			return nil
 		}); err != nil {

@@ -15,6 +15,7 @@ import (
 	"carman/internal/dispatch"
 	"carman/internal/dispatch/kube"
 	"carman/internal/dispatch/lifecycle/records"
+	"carman/internal/dispatch/message"
 )
 
 // fakeAPI is as much of the Kubernetes API as the runner uses, for one
@@ -555,5 +556,70 @@ func TestR6_OnlyTheCurrentPodReports(t *testing.T) {
 	}
 	if s, _, _ := h.records.Session(ctx, a); s.Tier != records.TierHot || s.Pod != "" {
 		t.Errorf("after its pod's hot: %s, pod %q", s.Tier, s.Pod)
+	}
+}
+
+// A hand-over (ADR new-session-lifecycle): the session's compactions are
+// counted from its own pod only; once it has handed over, the next session
+// starts on its volume, no new one made, and the old pod's end leaves the
+// old session passed, not hot.
+func TestR6_HandOverPassesTheVolume(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	task := h.task("a long change")
+	old := task.Sessions[0]
+	h.pod("p1", old)
+	h.pod("p9", "someone-else")
+	if _, err := h.runner.Report(ctx, "builder", "p1", Report{Session: old, Kind: KindPod, Lifecycle: Start, Harness: "2.1.332"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.runner.Compacted(ctx, "builder", "p9", old, "auto"); !errors.Is(err, ErrForbidden) {
+		t.Errorf("a compaction told from another session's pod: %v", err)
+	}
+	for range 2 {
+		if err := h.runner.Compacted(ctx, "builder", "p1", old, "auto"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if asked, _, err := h.records.Handovers(ctx); err != nil || asked != 1 {
+		t.Fatalf("asked %d, %v", asked, err)
+	}
+	s, _, _ := h.records.Session(ctx, old)
+	vol := s.Volume
+	claims := len(h.api.claims)
+	task, err := h.records.Handover(ctx, message.Caller{Agent: "builder", Pod: "p1"}, old, task.ID, "Done: A. Left: B.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := task.Sessions[1]
+	if len(h.api.claims) != claims {
+		t.Errorf("a new volume was made for the next session: %d claims, had %d", len(h.api.claims), claims)
+	}
+	n, _, _ := h.records.Session(ctx, next)
+	if n.Volume != vol || vol == "" {
+		t.Errorf("the next session's volume %q; want the old one's, %q", n.Volume, vol)
+	}
+	found := false
+	for _, ts := range h.submitted {
+		found = found || ts.ID == "lifecycle-start/"+next
+	}
+	if !found {
+		t.Errorf("the next session's start was not submitted: %+v", h.submitted)
+	}
+	if _, err := h.runner.Report(ctx, "builder", "p1", Report{Session: old, Kind: KindHot, Reason: "it handed its task over"}); err != nil {
+		t.Fatal(err)
+	}
+	s, _, _ = h.records.Session(ctx, old)
+	if s.Tier != records.TierPassed || s.PassedTo != next {
+		t.Errorf("the old session after its pod: %s, passed to %q", s.Tier, s.PassedTo)
+	}
+	h.pod("p2", next)
+	reply, err := h.runner.Report(ctx, "builder", "p2", Report{Session: next, Kind: KindPod, Lifecycle: Start, Harness: "2.1.332"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pr := reply.(PodReply)
+	if !pr.First || len(pr.Task.Handovers) != 1 || pr.Task.Handovers[0].To != next || pr.Task.Handovers[0].Text != "Done: A. Left: B." {
+		t.Errorf("the next session's pod is not given the hand-over: %+v", pr.Task.Handovers)
 	}
 }

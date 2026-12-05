@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"carman/internal/dispatch/lifecycle/records"
 	"carman/internal/dispatch/lifecycle/runner"
 	"carman/internal/dispatch/message"
 )
@@ -498,4 +499,43 @@ func startStray(t *testing.T) *exec.Cmd {
 	}
 	t.Cleanup(func() { c.Process.Kill() })
 	return c
+}
+
+// A session that takes its task over is started with the hand-over; one
+// that hands over in a turn ends its pod when the turn does, with a long
+// grace left and a message waiting, which is for the next session.
+func TestR6_HandOverInAndOut(t *testing.T) {
+	s, d, h := newSupervisor(t, runner.Start)
+	s.Grace = time.Hour
+	d.reply.Task.Sessions = []string{"old-session", sid}
+	d.reply.Task.Handovers = []records.Handover{{From: "old-session", To: sid, Why: records.ByCompactions, By: "agent/builder",
+		Text: "Done: the parser. Left: the printer.", Volume: "session-old-session"}}
+	h.during = func(Turn) {
+		if r := s.Handle(Request{Op: "ended", Session: "another"}); r.Error == "" {
+			t.Error("another session's hand-over was taken")
+		}
+		s.Handle(Request{Op: "ended", Session: sid})
+		d.send(message.Message{ID: "late", From: "owner", Body: "for whoever has the task"})
+	}
+	wait(t, run(t, s), 5*time.Second)
+	turns := h.all()
+	if len(turns) != 1 {
+		t.Fatalf("%d turns; want the first only", len(turns))
+	}
+	p := turns[0].Prompt
+	for _, want := range []string{"continuing task t1 after the session before you handed it over", "Done: the parser. Left: the printer.",
+		"you are session 2 of it", "Its volume is yours", "Change the thing."} {
+		if !strings.Contains(p, want) {
+			t.Errorf("the first prompt lacks %q:\n%s", want, p)
+		}
+	}
+	if strings.Contains(p, "given a task by the dispatcher") {
+		t.Error("a continuing session is told it was given the task anew")
+	}
+	if got := strings.Join(d.kinds(), ","); got != "pod,turn,idle,hot" {
+		t.Errorf("reports %s; want pod,turn,idle,hot", got)
+	}
+	if len(d.answers) != 0 {
+		t.Errorf("a message after the hand-over was answered by the old session: %v", d.answers)
+	}
 }

@@ -277,7 +277,9 @@ type Presence struct {
 	// the model's API.
 	Cut string `json:"cut,omitempty"`
 	// Compacted says its harness has compacted the conversation (its hook
-	// after a compaction): the session's state is not changed by it.
+	// after a compaction): the session's state is not changed by it. The
+	// PostCompact hook says how (auto, manual); the SessionStart after a
+	// compaction says CompactStart.
 	Compacted string `json:"compacted,omitempty"`
 	// Task and Attempt are the dispatcher's task the session's pod says
 	// it is a job of, where it says one (its TASK_ID and TASK_ATTEMPT):
@@ -290,6 +292,10 @@ type Presence struct {
 	// Model, with a start: the model its harness says it starts on.
 	Model string `json:"model,omitempty"`
 }
+
+// CompactStart is Presence.Compacted from the SessionStart hook that
+// follows a compaction, which the PostCompact hook has told already.
+const CompactStart = "compact"
 
 // Present records what a session says it is doing, and does what follows
 // from it: a session that ended has its waiting messages routed (a task

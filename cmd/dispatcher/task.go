@@ -25,7 +25,9 @@ dispatcher task cancel ID ['WHY']
 dispatcher task settle ID collect|cancel|hand ['NOTE']
 dispatcher task finish ID done|failed 'FIRST LINE' [--report FILE|-] [--link URL]...
 dispatcher task progress ID 'LINE'
-dispatcher task state ID open|waiting|escalated ['WHAT']`
+dispatcher task state ID open|waiting|escalated ['WHAT']
+dispatcher task handover ID --file FILE|-     (or the hand-over as words)
+dispatcher task extend ID [--budget TOKENS] [--deadline 2h|TIME]`
 
 // taskCmd is `dispatcher task ...`: the session lifecycle's tasks (ADR
 // new-session-lifecycle).
@@ -167,6 +169,51 @@ func taskCmd(ctx context.Context, c *api.Client, pos []string, flags map[string]
 			return err
 		}
 		return change(pos[0], api.TaskChange{Action: "state", State: pos[1], Words: strings.Join(pos[2:], " ")})
+	case "handover":
+		if err := need(1); err != nil {
+			return err
+		}
+		words := strings.Join(pos[1:], " ")
+		if f := one(flags, "file", ""); f != "" {
+			var b []byte
+			var err error
+			if f == "-" {
+				b, err = io.ReadAll(io.LimitReader(os.Stdin, 1<<20))
+			} else {
+				b, err = os.ReadFile(f)
+			}
+			if err != nil {
+				return err
+			}
+			words = string(b)
+		}
+		if err := change(pos[0], api.TaskChange{Action: "handover", Words: words}); err != nil {
+			return err
+		}
+		// The pod's supervisor ends the pod after this turn, not after its
+		// grace: the session has ended, and the next waits for its volume.
+		supervisorEnded(session(flags))
+		return nil
+	case "extend":
+		if err := need(1); err != nil {
+			return err
+		}
+		ch := api.TaskChange{Action: "extend"}
+		if b := one(flags, "budget", ""); b != "" {
+			n, err := parseTokens(b)
+			if err != nil {
+				return err
+			}
+			ch.Budget = n
+		}
+		if d := one(flags, "deadline", ""); d != "" {
+			t, err := parseWhen(d, time.Now())
+			if err != nil {
+				return err
+			}
+			ch.Deadline = t
+		}
+		return change(pos[0], ch)
 	}
 	return errors.New("say:\n" + taskUsage)
 }
@@ -267,6 +314,9 @@ func printTrees(w io.Writer, trees []records.Node, now time.Time) {
 			if n.Latest.Activity == records.Turn {
 				tier += ", a turn"
 			}
+			if n.Latest.Seq > 1 {
+				tier = fmt.Sprintf("session %d, %s", n.Latest.Seq, tier)
+			}
 			parts = append(parts, tier)
 		}
 		if n.ChildrenTotal > 0 {
@@ -354,10 +404,24 @@ func printShown(w io.Writer, sh records.Shown, now time.Time) {
 		if s.Profile.Model != "" {
 			fmt.Fprintf(w, ", on %s", s.Profile.Model)
 		}
+		if s.Compactions > 0 {
+			fmt.Fprintf(w, ", compacted %d times", s.Compactions)
+		}
 		if !s.Ended.IsZero() {
-			fmt.Fprintf(w, ", ended %s", s.EndReason)
+			fmt.Fprintf(w, ", ended: %s", s.EndReason)
+		}
+		if s.PassedTo != "" {
+			fmt.Fprintf(w, ", its volume passed to %s", s.PassedTo)
 		}
 		fmt.Fprintln(w)
+	}
+	for _, h := range t.Handovers {
+		to := "the task waits for the owner"
+		if h.To != "" {
+			to = "to " + h.To
+		}
+		fmt.Fprintf(w, "  hand-over %s from %s (%s, by %s), %s:\n    %s\n", h.At.Format("01-02 15:04"), h.From, h.Why, h.By, to,
+			strings.ReplaceAll(strings.TrimSpace(h.Text), "\n", "\n    "))
 	}
 	for _, i := range t.Interventions {
 		fmt.Fprintf(w, "  %s %s: %s\n", i.At.Format("01-02 15:04"), i.Who, i.What)

@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"time"
 
+	"carman/internal/dispatch"
+	"carman/internal/dispatch/lifecycle/runner"
 	"carman/internal/dispatch/message"
 )
 
@@ -199,7 +201,18 @@ func (s *Server) presence(_ http.ResponseWriter, r *http.Request, _ Role) (any, 
 	if err := decode(r, &p); err != nil {
 		return nil, err
 	}
-	return map[string]string{"session": p.Session}, messageErr(m.Present(r.Context(), c, p))
+	if err := m.Present(r.Context(), c, p); err != nil {
+		return nil, messageErr(err)
+	}
+	// A lifecycle session's compactions are counted, for its hand-over at
+	// the second (ADR new-session-lifecycle): from its PostCompact hook,
+	// not the SessionStart that follows a compaction (message.CompactStart).
+	if s.Runner != nil && p.Compacted != "" && p.Compacted != message.CompactStart && c.Pod != "" && !c.Owner && !c.Host {
+		if err := s.Runner.Compacted(r.Context(), c.Agent, c.Pod, p.Session, p.Compacted); err != nil && !errors.Is(err, runner.ErrNotRun) && !errors.Is(err, dispatch.ErrNotFound) && s.Log != nil {
+			s.Log.Warn("a session's compaction was not counted", "session", p.Session, "error", err)
+		}
+	}
+	return map[string]string{"session": p.Session}, nil
 }
 
 // opening and closing: whoever opens (or opens again) a session, or closes

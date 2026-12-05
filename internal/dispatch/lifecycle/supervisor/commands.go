@@ -229,7 +229,8 @@ func tail(path string, n int) string {
 }
 
 // Request is what is asked of the supervisor at its socket: run (a command
-// to register), list (those that run), gate (may the turn end).
+// to register), list (those that run), gate (may the turn end), ended (the
+// session handed its task over: the pod ends after this turn).
 type Request struct {
 	Op      string   `json:"op"`
 	Argv    []string `json:"argv,omitempty"`
@@ -306,8 +307,17 @@ func (s *Supervisor) Handle(req Request) Response {
 			return Response{} // another harness's stop, inside a command or a tool
 		}
 		return s.check(req.Transcript)
+	case "ended":
+		if req.Session != "" && req.Session != s.Session {
+			return Response{Error: "not this pod's session"}
+		}
+		s.mu.Lock()
+		s.handedOver = true
+		s.mu.Unlock()
+		s.logf("the session handed its task over: the pod ends after this turn")
+		return Response{}
 	}
-	return Response{Error: fmt.Sprintf("the supervisor does run, list and gate; not %q", req.Op)}
+	return Response{Error: fmt.Sprintf("the supervisor does run, list, gate and ended; not %q", req.Op)}
 }
 
 // Ask sends a request to the supervisor at a socket.

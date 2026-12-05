@@ -585,7 +585,7 @@ func hook(ctx context.Context, flags map[string][]string) error {
 		// A job says which task of the dispatcher's it is of: believed
 		// there only where the pod's own name bears it out.
 		if err := c.Do(ctx, http.MethodPost, "/v1/sessions", nil, message.Presence{Session: in.SessionID, State: state,
-			Name: name, Kind: kind, Cwd: in.Cwd, Compacted: map[bool]string{true: "compact"}[in.Source == "compact"],
+			Name: name, Kind: kind, Cwd: in.Cwd, Compacted: map[bool]string{true: message.CompactStart}[in.Source == "compact"],
 			Task: os.Getenv("TASK_ID"), Attempt: os.Getenv("TASK_ATTEMPT"), Resumed: in.Source == "resume", Model: in.Model}, nil); err != nil {
 			fmt.Fprintf(os.Stderr, "dispatcher: this session could not be registered for messages: %v\n", err)
 			return nil
@@ -651,7 +651,7 @@ func hook(ctx context.Context, flags map[string][]string) error {
 		// The harness has compacted the conversation: by its own rule, at
 		// a person's word, or at the platform's (ADR 0088).
 		_ = c.Do(ctx, http.MethodPost, "/v1/sessions", nil, message.Presence{Session: in.SessionID,
-			Name: name, Kind: kind, Cwd: in.Cwd, Compacted: or(in.Trigger, "compact")}, nil)
+			Name: name, Kind: kind, Cwd: in.Cwd, Compacted: or(in.Trigger, "post")}, nil)
 	case "SessionEnd":
 		// A supervised harness ends at every turn's end and its pod goes
 		// on: the supervisor says when the session has no pod.

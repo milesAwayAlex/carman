@@ -141,6 +141,9 @@ func (r *Runner) now() time.Time {
 	return time.Now()
 }
 
+// Clock is the runner's time.
+func (r *Runner) Clock() time.Time { return r.now() }
+
 func (r *Runner) class(ctx context.Context, agent string) (string, error) {
 	if r.Class != nil {
 		return r.Class(ctx, agent)

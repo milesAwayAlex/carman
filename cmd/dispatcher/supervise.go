@@ -278,6 +278,18 @@ command:
 	return nil
 }
 
+// supervisorEnded tells the pod's supervisor, if there is one, that its
+// session handed its task over.
+func supervisorEnded(session string) {
+	sock := os.Getenv("SESSION_SUPERVISOR")
+	if sock == "" {
+		return
+	}
+	if _, err := supervisor.Ask(sock, supervisor.Request{Op: "ended", Session: session}); err != nil {
+		fmt.Fprintf(os.Stderr, "the pod's supervisor was not told (%v): the pod ends after its grace\n", err)
+	}
+}
+
 // gateAsk is the Stop hook's question to the supervisor: may the turn end.
 func gateAsk(session, transcript string) (block bool, reason string) {
 	sock := os.Getenv("SESSION_SUPERVISOR")
