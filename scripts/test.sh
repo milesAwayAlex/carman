@@ -388,6 +388,30 @@ if command -v helm >/dev/null; then
     for bad in '{"posting":{"for":["nobody"]}}' '{"posting":{"for":[]}}' '{"posting":{"for":["desk"],"mode":"x"}}' '{"Posting":{"for":["desk"]}}'; do
         if "${skilled[@]}" --set-json "skills=$bad" >/dev/null 2>&1; then echo "the chart takes a skill's entry it should refuse: $bad" >&2; exit 1; fi
     done
+    # A word the chart does not know on an agent's entry or the dreamer's
+    # is refused, with the entry and the word (ADR new-agent-entry-keys):
+    # it would be left out without a sound. The repository's own values
+    # have none. An interactive agent's model is the one its sessions
+    # start on; on a job it is refused, with what a job has in its place.
+    known=(helm template t charts/carman --set memory.image=m:0 --set agent.image=a:0 --set dispatcher.image=d:0 --set backup.enabled=false)
+    for values in deploy/values/*.yaml; do
+        "${known[@]}" -f "$values" >/dev/null || { echo "the chart refuses the repository's own values: $values" >&2; exit 1; }
+    done
+    said="$("${known[@]}" --set-json 'agents=[{"name":"job","routines":["x"],"storge":"1Gi","modle":"m"},{"name":"desk","interactive":true,"permisionMode":"auto"}]' 2>&1 >/dev/null || true)"
+    grep -q 'agent job: modle, storge' <<<"$said" && grep -q 'agent desk: permisionMode' <<<"$said" && grep -q "An agent's entry has: after, " <<<"$said" ||
+        { echo "the chart does not refuse the words it does not know on agents' entries, each with its agent: $said" >&2; exit 1; }
+    said="$("${known[@]}" --set dreamer.modle=x 2>&1 >/dev/null || true)"
+    grep -q 'dreamer: modle' <<<"$said" || { echo "the chart does not refuse a word it does not know of the dreamer: $said" >&2; exit 1; }
+    said="$("${known[@]}" --set-json 'agents=[{"name":"job","routines":["x"],"model":"claude-haiku-5-5"}]' 2>&1 >/dev/null || true)"
+    grep -q "agent job: model (it is an interactive agent's" <<<"$said" || { echo "the chart takes a model on a job's entry, where it says nothing: $said" >&2; exit 1; }
+    # Every word the chart itself documents for an agent's entry is one it takes.
+    for word in $(sed -n '/^#   agents:$/,/^agents: \[\]$/p' charts/carman/values.yaml | sed -n 's/^#       \([a-zA-Z]*\):.*/\1/p' | sort -u); do
+        grep -q "\"$word\"" <<<"$(sed -n '/define "entries.known"/,/^{{- end -}}/p' charts/carman/templates/_helpers.tpl | sed -n '/\$words := list/p')" ||
+            { echo "charts/carman/values.yaml documents $word for an agent's entry, and the chart would refuse it" >&2; exit 1; }
+    done
+    started="$("${known[@]}" --set-json 'agents=[{"name":"desk","interactive":true,"model":"claude-haiku-5-5"},{"name":"plain","interactive":true},{"name":"job","routines":["x"]}]' | grep -A1 'name: AGENT_SESSION_MODEL$' | sed -n 's/.*value: //p' | tr '\n' ' ')"
+    [ "$started" = '"claude-haiku-5-5" ' ] || { echo "the chart does not give an interactive agent's pod the model its sessions start on, and only where one is said: $started" >&2; exit 1; }
+    if "${known[@]}" --set-json 'agents=[{"name":"desk","interactive":true,"model":"not a model"}]' >/dev/null 2>&1; then echo "the chart takes a model that is no model's name" >&2; exit 1; fi
     # The harness changes no session's model by itself (ADR
     # 0090): nothing is said unless the installation
     # says so; said, every agent's harness, a job's, a standing one's and
@@ -882,13 +906,23 @@ printf '#!/bin/sh\necho "$*" >> "$FAKE/harness"\n' > "$fake/claude"
 mkdir -p "$fake/home"
 open() { FAKE="$fake" PATH="$fake:$PATH" AGENT_TMUX="$fake/tmux" AGENT_SESSIONS_FILE="$fake/list" HOME="$fake/home" sh deploy/agent/agent-open "$@" >/dev/null 2>&1; }
 # (The effort is the one the check gives, not the one of the pod it runs in.)
-run() { (cd "$fake" && AGENT_EFFORT="${effort:-}" FAKE="$fake" PATH="$fake:$PATH" SHELL=/bin/true AGENT_ENV_FILE=/dev/null AGENT_TMUX="$fake/tmux" AGENT_SESSIONS_FILE="$fake/list" HOME="$fake/home" \
+run() { (cd "$fake" && AGENT_EFFORT="${effort:-}" AGENT_SESSION_MODEL="${session_model:-}" FAKE="$fake" PATH="$fake:$PATH" SHELL=/bin/true AGENT_ENV_FILE=/dev/null AGENT_TMUX="$fake/tmux" AGENT_SESSIONS_FILE="$fake/list" HOME="$fake/home" \
     sh "$OLDPWD/deploy/agent/agent-open" --run trial >/dev/null 2>&1); }
 open --model cheap-model trial "$fake" && open trial "$fake" && [ "$(awk -F '\t' '$1 == "trial" {print $3}' "$fake/list")" = cheap-model ] ||
     { rm -rf "$fake"; echo "agent-open does not remember a session's model, or loses it when the session is opened again" >&2; exit 1; }
 run; grep -qx -- '--name trial --model cheap-model' "$fake/harness" || { rm -rf "$fake"; echo "agent-open does not give the harness the session's model: $(cat "$fake/harness" 2>/dev/null)" >&2; exit 1; }
 open --model default trial "$fake" && : > "$fake/harness" && run && grep -qx -- '--name trial' "$fake/harness" ||
     { rm -rf "$fake"; echo "agent-open --model default does not give the session back the pod's model" >&2; exit 1; }
+# The model the definition gives the agent's sessions (AGENT_SESSION_MODEL;
+# ADR new-agent-entry-keys): given to the harness where the session was
+# not opened with one of its own, which stays; with neither, nothing is
+# (the run just above).
+: > "$fake/harness"; session_model=def-model run; grep -qx -- '--name trial --model def-model' "$fake/harness" ||
+    { rm -rf "$fake"; echo "agent-open does not start a session with no model of its own on the one the definition gives its agent: $(cat "$fake/harness" 2>/dev/null)" >&2; exit 1; }
+open --model cheap-model trial "$fake" && : > "$fake/harness" && session_model=def-model run && grep -qx -- '--name trial --model cheap-model' "$fake/harness" ||
+    { rm -rf "$fake"; echo "the definition's model takes the place of the one a session was opened with: $(cat "$fake/harness" 2>/dev/null)" >&2; exit 1; }
+open --model default trial "$fake" && : > "$fake/harness" && session_model=def-model run && grep -qx -- '--name trial --model def-model' "$fake/harness" ||
+    { rm -rf "$fake"; echo "agent-open --model default does not give the session the definition's model again: $(cat "$fake/harness" 2>/dev/null)" >&2; exit 1; }
 # The effort the definition gives the agent (AGENT_EFFORT; ADR
 # 0082) is passed to the harness, and
 # with none nothing is (the run just above).

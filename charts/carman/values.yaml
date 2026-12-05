@@ -878,6 +878,9 @@ egress:
 
 # Agents beyond the dreamer. Each runs its routines in the agent image, as a
 # working agent in memory, leaving the cluster only through the egress proxy.
+# An entry says only the words below (and effort, autoCompactWindow,
+# command, suspend, deadlineSeconds, resources): one the chart does not
+# know is refused, with the agent's name, and so is one of the dreamer's.
 #   agents:
 #     - name: example
 #       routines: [example]           # in the image, or put in the cluster with
@@ -920,6 +923,11 @@ egress:
 #                                     # scripts/deploy.sh CONTEXT agent attach desk
 #       storage: 20Gi                 # its home, which outlives the pod
 #       permissionMode: auto          # how the harness treats what it is about to do
+#       model: claude-sonnet-5-5      # the model its sessions start on, unless a session was opened
+#                                     # with one of its own (agent-open --model). Given to the
+#                                     # harness at every start, so it stands above what the harness
+#                                     # has saved as its default in the home. Unset: the harness's
+#                                     # own. A job has models, its ladder
 #       memoryRole: laptop            # the default when interactive: a person is at the keyboard
 #       hostPaths: [/srv/shared]      # directories of the node, mounted at the same path: for a
 #                                     # cluster on your own machine, never a shared one

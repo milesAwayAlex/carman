@@ -172,6 +172,7 @@ func (d *Dispatcher) PutSession(ctx context.Context, s message.Session) (message
 			// What only AmendSession changes stays as the row has it: a
 			// writer with an older copy does not undo it.
 			s.Opened, s.Reopened, s.Closed, s.Switched = prev.Opened, prev.Reopened, prev.Closed, prev.Switched
+			s.Model, s.ModelAtStart = prev.Model, prev.ModelAtStart
 		}
 		if s.Started.IsZero() {
 			s.Started = now

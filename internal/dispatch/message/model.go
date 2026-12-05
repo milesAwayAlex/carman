@@ -307,11 +307,33 @@ func (s *Service) ModelReported(ctx context.Context, c Caller, r ModelReport) er
 	// The mark before the record of the switch, which is what tells the
 	// owner: if either fails the hook says it all again, and neither is
 	// done twice.
-	if changed {
+	// Which model answers it, as its hook says when that changes: not the
+	// model a request alone was run again on.
+	answers := x.Model
+	if r.Model != "" && !elsewhere[r.Model] {
+		answers = r.Model
+	}
+	// And which it started on: what its harness first asked for since its
+	// start, which is what a switch says it was moved off, where the first
+	// word since the start is a switch, and else the first model that
+	// answered.
+	started := x.ModelAtStart
+	if started == "" {
+		for _, rec := range fresh {
+			if !rec.Local {
+				started = rec.From
+				break
+			}
+		}
+		if started == "" && r.Model != "" && !elsewhere[r.Model] {
+			started = r.Model
+		}
+	}
+	if changed || answers != x.Model || started != x.ModelAtStart {
 		// On the record as it is now: what the session's harness has said
 		// since it was read above stays.
 		to := mark
-		if _, _, err := s.Store.AmendSession(ctx, x.ID, func(y *Session) { y.Switched = to }); err != nil {
+		if _, _, err := s.Store.AmendSession(ctx, x.ID, func(y *Session) { y.Switched, y.Model, y.ModelAtStart = to, answers, started }); err != nil {
 			return err
 		}
 	}
@@ -354,4 +376,21 @@ func fnv32(s string) uint32 {
 		h = (h ^ uint32(s[i])) * 16777619
 	}
 	return h
+}
+
+// ModelWords says, for a session's line, which model it started on and
+// which answered it last, as far as its hook has said: nothing where it
+// has said nothing.
+func ModelWords(started, answers string) string {
+	switch {
+	case answers == "" && started == "":
+		return ""
+	case answers == "":
+		return "started on " + started
+	case started == "":
+		return "answered by " + answers
+	case SameModel(started, answers):
+		return "on " + answers + " since its start"
+	}
+	return "started on " + started + ", answered by " + answers
 }

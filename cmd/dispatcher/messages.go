@@ -709,9 +709,14 @@ func peerLine(p message.Peer, me string) string {
 			what += "; closed by " + p.Closed
 		}
 	}
-	// A model its harness changed by itself, while it is not back on it.
-	if p.Kind == "session" && p.Switched != "" {
+	// A model its harness changed by itself, while it is not back on it;
+	// else the model it started on and the one that answered it last,
+	// where its hook has said.
+	switch {
+	case p.Kind == "session" && p.Switched != "":
 		what += "; its harness changed its model: " + p.Switched
+	case p.Kind == "session" && message.ModelWords(p.StartedOn, p.Model) != "":
+		what += "; " + message.ModelWords(p.StartedOn, p.Model)
 	}
 	return fmt.Sprintf("%-28s %s: %s%s", addr, who, what, mine)
 }

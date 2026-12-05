@@ -502,7 +502,21 @@ func TestR2TheListSaysWhoseModelItsHarnessChanged(t *testing.T) {
 	job.Mode, job.Standing = "headless", false
 	gone := peer("gone", says)
 	gone.Running, gone.State = false, "not running (kept)"
-	all := sessions([]message.Peer{peer("fine", ""), job, peer("moved", says), gone})
+	fine := peer("fine", "")
+	fine.Model, fine.StartedOn = "claude-strong-5", "claude-strong-5-20261101"
+	all := sessions([]message.Peer{fine, job, peer("moved", says), gone})
+	// The model a session started on and the one that answered it last, as
+	// far as either is known.
+	for _, c := range [][3]string{
+		{"", "", ""},
+		{"", "claude-a-5", "answered by claude-a-5"},
+		{"claude-a-5", "claude-a-5", "on claude-a-5 since its start"},
+		{"claude-a-5", "claude-b-5", "started on claude-a-5, answered by claude-b-5"},
+	} {
+		if got := (session{StartedOn: c[0], Model: c[1]}).models(); got != c[2] {
+			t.Errorf("started on %q, answered by %q: %q, want %q", c[0], c[1], got, c[2])
+		}
+	}
 	if len(all) != 4 || needing(all) != "1 needs you" || all[0].Name != "moved" {
 		t.Fatalf("%s, first %s: %+v", needing(all), all[0].Name, all)
 	}
@@ -510,7 +524,7 @@ func TestR2TheListSaysWhoseModelItsHarnessChanged(t *testing.T) {
 		line, row := s.line(now), s.row(now)
 		switch s.Name {
 		case "moved":
-			if !s.needs() || !strings.Contains(line, "busy, its model was changed") || !strings.HasSuffix(line, "; its harness changed its model: "+says) || !strings.Contains(row, "its harness changed its model: asked for claude-strong-5, on claude-small-5") {
+			if !s.needs() || !strings.Contains(line, "busy, its model was changed") || !strings.HasSuffix(line, "  its harness changed its model: "+says) || !strings.Contains(row, "its harness changed its model: asked for claude-strong-5, on claude-small-5") {
 				t.Errorf("%s:\n%s\n%s", s.Name, line, row)
 			}
 		case "job", "gone":
@@ -518,7 +532,8 @@ func TestR2TheListSaysWhoseModelItsHarnessChanged(t *testing.T) {
 				t.Errorf("%s, which is not at a terminal he can go to:\n%s", s.Name, line)
 			}
 		case "fine":
-			if s.needs() || strings.Contains(line, "model") || strings.Contains(row, "model") {
+			// One on its model says which, and no more.
+			if s.needs() || strings.Contains(line, "changed") || !strings.HasSuffix(line, "  on claude-strong-5 since its start") || !strings.HasSuffix(row, "on claude-strong-5 since its start") {
 				t.Errorf("one on its model:\n%s\n%s", line, row)
 			}
 		}

@@ -153,6 +153,15 @@ type Session struct {
 	// (ADR 0092). Nil: on the model it asked for, as
 	// far as its harness said.
 	Switched *ModelSwitch `json:"switched,omitempty"`
+	// Model is the model that last answered its main conversation, as its
+	// hook read it in the conversation's record and said when it changed
+	// (ADR 0092); empty where its hook has not said.
+	Model string `json:"model,omitempty"`
+	// ModelAtStart is the model it started on, as far as its hook's words
+	// since its last start say: the first that answered it, or the one a
+	// switch said it was moved off before any did. Empty at a start, until
+	// its hook has said.
+	ModelAtStart string `json:"model_at_start,omitempty"`
 }
 
 const (
@@ -192,8 +201,9 @@ type Store interface {
 	Answers(ctx context.Context, id string) ([]dispatch.Record, error)
 	OfTypeAbout(ctx context.Context, typ, subject string) ([]dispatch.Record, error)
 	// PutSession records where a session is and what it is doing. Who
-	// opened it, opened it again and closed it, and the model its harness
-	// moved it to, are not its to change: of a session there is a record
+	// opened it, opened it again and closed it, the model its harness
+	// moved it to, and the models it started on and is answered by, are
+	// not its to change: of a session there is a record
 	// of, they stay as the record has them, whatever s says, and only
 	// AmendSession changes them. So a writer that read the record a
 	// moment ago does not undo what was amended since.

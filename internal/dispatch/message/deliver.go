@@ -349,8 +349,12 @@ func (s *Service) Present(ctx context.Context, c Caller, p Presence) error {
 	if starts && had {
 		// Who opened it again, on the record as it is now: a whole record
 		// does not change that of a session there is a record of.
+		// And which model it started on is not known again until its hook
+		// says which answers it.
 		opened, reopened := x.Opened, x.Reopened
-		if _, _, err := s.Store.AmendSession(ctx, x.ID, func(y *Session) { y.Opened, y.Reopened, y.Closed = opened, reopened, nil }); err != nil {
+		if _, _, err := s.Store.AmendSession(ctx, x.ID, func(y *Session) {
+			y.Opened, y.Reopened, y.Closed, y.ModelAtStart = opened, reopened, nil, ""
+		}); err != nil {
 			return err
 		}
 	}

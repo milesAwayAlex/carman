@@ -20,13 +20,14 @@ type modelSetup struct {
 	s     *message.Service
 	d     *Dispatcher
 	c     *clock
+	cl    *fakeCluster
 	desk  message.Caller
 	owner message.Caller
 }
 
 func modelTest(t *testing.T) *modelSetup {
 	s, cl, d := messaging(t)
-	m := &modelSetup{t: t, s: s, d: d, c: clocked(s), desk: pod("desk", "agent-desk-0"), owner: message.Caller{Owner: true}}
+	m := &modelSetup{t: t, s: s, d: d, cl: cl, c: clocked(s), desk: pod("desk", "agent-desk-0"), owner: message.Caller{Owner: true}}
 	start(t, s, cl, m.desk, "s-up", "upgrade", message.Idle)
 	return m
 }
@@ -115,6 +116,12 @@ func TestR2AHarnessSwitchOfModelIsRecorded(t *testing.T) {
 	if !strings.HasPrefix(p.Switched, "asked for claude-strong-5, on claude-small-5 since ") || !strings.HasSuffix(p.Switched, "(the model needs usage credits on this account)") || !p.SwitchedAt.Equal(at) || !p.Visited.IsZero() {
 		t.Fatalf("the session's line: %q, at %s, visited %s", p.Switched, p.SwitchedAt, p.Visited)
 	}
+	// Which model answers it is on its record and its line too, and which
+	// it started on: the one its first word since its start, a switch,
+	// says it was moved off.
+	if x, _, _ := m.d.GetSession(ctx, "s-up"); x.Model != "claude-small-5" || m.peer().Model != "claude-small-5" || x.ModelAtStart != "claude-strong-5" || m.peer().StartedOn != "claude-strong-5" {
+		t.Fatalf("the models: answered by %q, started on %q on the record; %q, %q on its line", x.Model, x.ModelAtStart, m.peer().Model, m.peer().StartedOn)
+	}
 	// The same entry told again (a hook that was not answered): once.
 	m.report(message.ModelReport{Switches: []message.ModelSwitch{consent}})
 	if evs := eventsOf(t, s, message.TypeModelSwitched); len(evs) != 1 || m.notices("s-up") != 1 {
@@ -125,8 +132,8 @@ func TestR2AHarnessSwitchOfModelIsRecorded(t *testing.T) {
 	local := m.sw("local-1", message.SwitchRefusal, "claude-small-5", "claude-middle-5")
 	local.Local = true
 	m.report(message.ModelReport{Switches: []message.ModelSwitch{local}, Model: "claude-middle-5"})
-	if evs := eventsOf(t, s, message.TypeModelSwitched); len(evs) != 2 || !strings.Contains(evs[1], `"local":true`) || strings.Contains(evs[1], `"tell":true`) || !strings.Contains(m.peer().Switched, "on claude-small-5") {
-		t.Fatalf("a request run again elsewhere: %v, %q", evs, m.peer().Switched)
+	if evs := eventsOf(t, s, message.TypeModelSwitched); len(evs) != 2 || !strings.Contains(evs[1], `"local":true`) || strings.Contains(evs[1], `"tell":true`) || !strings.Contains(m.peer().Switched, "on claude-small-5") || m.peer().Model != "claude-small-5" {
+		t.Fatalf("a request run again elsewhere: %v, %q, answered by %q", evs, m.peer().Switched, m.peer().Model)
 	}
 	// Moved again before it was back: recorded and not told; the line says
 	// where it is now, what it first asked for, and since when it has been
@@ -286,8 +293,8 @@ func TestR2TheMarkOfASwitchIsSettled(t *testing.T) {
 	if _, _, err := d.PutSession(ctx, stale); err != nil {
 		t.Fatal(err)
 	}
-	if x, _, _ := d.GetSession(ctx, "s-up"); x.Switched != nil || x.State != message.Busy {
-		t.Fatalf("a copy read before it was back, written after: marked %v, state %s", x.Switched != nil, x.State)
+	if x, _, _ := d.GetSession(ctx, "s-up"); x.Switched != nil || x.State != message.Busy || x.Model != "claude-strong-5" || x.ModelAtStart != "claude-strong-5" {
+		t.Fatalf("a copy read before it was back, written after: marked %v, state %s, answered by %q, started on %q", x.Switched != nil, x.State, x.Model, x.ModelAtStart)
 	}
 	before, _, _ := d.GetSession(ctx, "s-up")
 	off("e-4")
@@ -304,6 +311,31 @@ func TestR2TheMarkOfASwitchIsSettled(t *testing.T) {
 	}
 	if m.peer().Switched == "" {
 		t.Fatal("a turn took the mark off")
+	}
+
+	// The session starts again (its pod is another): which model it
+	// started on is not known until its hook says which answers it; the
+	// one that answered last is still said.
+	again := message.Caller{Agent: "desk", Pod: "agent-desk-0", PodUID: "another-uid"}
+	m.cl.set(m.desk.Pod, false) // the pod that was is gone (the tests' cluster knows a pod by its name)
+	if err := s.Present(ctx, again, message.Presence{Session: "s-up", Name: "upgrade", Kind: "interactive", State: message.Idle}); err != nil {
+		t.Fatal(err)
+	}
+	m.cl.set(m.desk.Pod, true)
+	if x, _, _ := d.GetSession(ctx, "s-up"); x.ModelAtStart != "" || x.Model == "" {
+		t.Fatalf("after a new start: started on %q, answered by %q", x.ModelAtStart, x.Model)
+	}
+	if err := s.ModelReported(ctx, again, message.ModelReport{Session: "s-up", Model: "claude-middle-5"}); err != nil {
+		t.Fatal(err)
+	}
+	if x, _, _ := d.GetSession(ctx, "s-up"); x.ModelAtStart != "claude-middle-5" || x.Model != "claude-middle-5" {
+		t.Fatalf("its first answer after the start: started on %q, answered by %q", x.ModelAtStart, x.Model)
+	}
+	if err := s.ModelReported(ctx, again, message.ModelReport{Session: "s-up", Model: "claude-strong-5"}); err != nil {
+		t.Fatal(err)
+	}
+	if p := m.peer(); p.StartedOn != "claude-middle-5" || p.Model != "claude-strong-5" || message.ModelWords(p.StartedOn, p.Model) != "started on claude-middle-5, answered by claude-strong-5" {
+		t.Fatalf("after another model answered: started on %q, answered by %q", p.StartedOn, p.Model)
 	}
 
 	// A job's session: recorded, not marked, not told.
