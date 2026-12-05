@@ -113,8 +113,8 @@ EOF
 "${kube[@]}" wait --for=condition=Ready "pod/${pre}session-store" --timeout=180s >/dev/null || die "the store did not start"
 
 # The owner's client and carman, from this checkout, through one forwarded port.
-bin="$work/bin"
-mkdir -p "$bin"
+mkdir -p "$work/bin"
+bin="$(cd "$work/bin" && pwd)"  # absolute: carman will not run a client found by a relative PATH
 CGO_ENABLED=0 go build -o "$bin/" ./cmd/dispatcher ./cmd/carman || die "the clients did not build"
 port="$("${kube[@]}" get service "${pre}dispatcher" -o 'jsonpath={.spec.ports[0].port}')"
 "${kube[@]}" port-forward "service/${pre}dispatcher" ":$port" > "$work/forward.log" 2>&1 &
