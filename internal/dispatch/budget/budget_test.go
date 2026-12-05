@@ -277,7 +277,8 @@ func TestR2AnAgentsDayIsNotRacedPast(t *testing.T) {
 	var failed int
 	for range 2 {
 		if err := <-errs; err != nil {
-			if !errors.Is(err, ErrInvalid) {
+			// Refused by the guard, or by the day's count when it read after the first.
+			if !errors.Is(err, ErrInvalid) && !errors.Is(err, ErrForbidden) {
 				t.Fatalf("the second add: %v", err)
 			}
 			failed++
