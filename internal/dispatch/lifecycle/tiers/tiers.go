@@ -220,6 +220,9 @@ type Runner interface {
 	NewVolume(ctx context.Context, session string) (string, error)
 	DeleteVolume(ctx context.Context, name string) error
 	PodOnVolume(ctx context.Context, volume string) (string, error)
+	// DeleteJob ends a Job that runs, and its pod, or removes one that
+	// ended; one that is not there is not an error.
+	DeleteJob(ctx context.Context, name string) error
 }
 
 // Reconciler runs the transitions.
@@ -331,9 +334,12 @@ func (r *Reconciler) Tick(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// Names of the Jobs, which are also the copies' names: unique by the try.
-func jobName(op, session string, try int) string {
-	return fmt.Sprintf("%s-%s-%d", op, session, try)
+// opName is a step's Job's name, and a copy's: the op, the session and the
+// second the step began, kept on the record (Tiering.Started), so it is
+// unique for the session's whole life and the same when made again. A Job
+// of an earlier round, kept after it ended, never answers for a later one.
+func opName(op, session string, started time.Time) string {
+	return fmt.Sprintf("%s-%s-%d", op, session, started.Unix())
 }
 
 func tries(s Session) int {
@@ -541,7 +547,7 @@ func (r *Reconciler) copyStart(ctx context.Context, s Session, now time.Time) er
 		return nil
 	}
 	n := tries(s) + 1
-	name := jobName(OpCopy, s.ID, n)
+	name := opName(OpCopy, s.ID, now)
 	_, err := r.Store.Change(ctx, s.ID, KindCopying, map[string]any{"volume": s.Volume, "copy": name},
 		func(c *Session) error {
 			if c.Tier != TierHot || c.Volume != s.Volume || tries(*c)+1 != n || Due(*c, now, r.Params) != OpCopy {
@@ -678,6 +684,9 @@ func (r *Reconciler) deleteOldLocked(ctx context.Context, s Session) error {
 
 // --- wake of a cold or archived session ---
 
+// restoreFailed begins the LastError of a failed restore.
+const restoreFailed = "restore failed: "
+
 // ErrNoCopy: a cold or archived session whose record has no copy.
 var ErrNoCopy = errors.New("the session is cold or archived and its record has no copy")
 
@@ -731,6 +740,11 @@ func (r *Reconciler) Ensure(ctx context.Context, id string) (string, error) {
 		if err != nil {
 			return "", err
 		}
+		// Its Job goes: on a cluster of several nodes, a volume it has
+		// attached keeps the woken session's pod from starting elsewhere.
+		if err := r.Runner.DeleteJob(ctx, s.Tiering.Ref); err != nil {
+			r.log().Warn("ending an abandoned copy's Job", "job", s.Tiering.Ref, "error", err)
+		}
 		return s.Volume, nil
 	case s.Tier != TierCold && s.Tier != TierArchive:
 		l.Unlock()
@@ -748,6 +762,13 @@ func (r *Reconciler) Ensure(ctx context.Context, id string) (string, error) {
 			return "", err
 		}
 		return vol, nil
+	case s.Tiering != nil && s.Tiering.Op == OpNone && strings.HasPrefix(s.Tiering.LastError, restoreFailed) &&
+		now.Before(s.Tiering.Started.Add(backoff(s.Tiering.Tries))):
+		// A restore that failed is not tried again at every wake: each
+		// try makes a volume.
+		l.Unlock()
+		return "", fmt.Errorf("the %s, and is tried again from %s", s.Tiering.LastError,
+			s.Tiering.Started.Add(backoff(s.Tiering.Tries)).UTC().Format(time.RFC3339))
 	case s.Tiering == nil || s.Tiering.Op != OpRestore:
 		if err := r.restoreStart(ctx, s, now); err != nil {
 			l.Unlock()
@@ -766,7 +787,7 @@ func (r *Reconciler) Ensure(ctx context.Context, id string) (string, error) {
 		if s.Tiering == nil || s.Tiering.Op != OpRestore {
 			why := "the restore failed"
 			if s.Tiering != nil && s.Tiering.LastError != "" {
-				why += ": " + s.Tiering.LastError
+				why = s.Tiering.LastError
 			}
 			return "", errors.New(why)
 		}
@@ -817,15 +838,15 @@ func (r *Reconciler) restoreStart(ctx context.Context, s Session, now time.Time)
 		_ = r.Runner.DeleteVolume(ctx, vol)
 		return err
 	}
-	return r.Runner.RunOnVolume(ctx, r.restoreJob(s, vol))
+	return r.Runner.RunOnVolume(ctx, r.restoreJob(s, vol, now))
 }
 
-func (r *Reconciler) restoreJob(s Session, vol string) Job {
+func (r *Reconciler) restoreJob(s Session, vol string, started time.Time) Job {
 	snap := ""
 	if from := restoreFrom(s); from != nil {
 		snap = from.Snapshot
 	}
-	return Job{Name: "restore-" + vol, Session: s.ID, Volume: vol,
+	return Job{Name: opName(OpRestore, s.ID, started), Session: s.ID, Volume: vol,
 		Command: []string{"session-tier", "restore", s.ID, snap, "/session"}}
 }
 
@@ -833,7 +854,7 @@ func (r *Reconciler) restoreJob(s Session, vol string) Job {
 // new volume, or the volume deleted and the failure kept.
 func (r *Reconciler) restoreWatch(ctx context.Context, s Session) (string, bool, error) {
 	vol := s.Tiering.Ref
-	res, err := r.result(ctx, r.restoreJob(s, vol))
+	res, err := r.result(ctx, r.restoreJob(s, vol, s.Tiering.Started))
 	if err != nil || !res.Done {
 		return "", false, err
 	}
@@ -860,8 +881,7 @@ func (r *Reconciler) restoreWatch(ctx context.Context, s Session) (string, bool,
 	}
 	_, cerr := r.Store.Change(ctx, s.ID, KindRestoreFailed, map[string]any{"volume": vol, "error": clip(err.Error())},
 		expect(OpRestore, vol, func(c *Session) error {
-			c.Tiering = failed(c.Tiering, now, err.Error())
-			c.Tiering.Started = time.Time{} // a wake may try again at once
+			c.Tiering = failed(c.Tiering, now, restoreFailed+err.Error())
 			return nil
 		}))
 	return "", true, errors.Join(err, ignoreStale(cerr))
@@ -872,7 +892,13 @@ func (r *Reconciler) restoreWatch(ctx context.Context, s Session) (string, bool,
 func (r *Reconciler) archiveJob(s Session, name string) Job {
 	env := map[string]string{}
 	if s.Record != nil {
-		if b, err := json.Marshal(s.Record); err == nil && len(b) <= 64<<10 {
+		b, err := json.Marshal(s.Record)
+		if err == nil && len(b) > 64<<10 {
+			// Too large for a variable: who it was, and where the rest is.
+			b, err = json.Marshal(map[string]any{"session": map[string]string{"id": s.ID, "agent": s.Agent, "task": s.Task},
+				"note": fmt.Sprintf("the record was %d bytes, too many to pass to the archive's Job; the dispatcher's log holds it", len(b))})
+		}
+		if err == nil {
 			env["SESSION_RECORD"] = string(b)
 		}
 	}
@@ -885,7 +911,7 @@ func (r *Reconciler) archiveJob(s Session, name string) Job {
 }
 
 func (r *Reconciler) archiveStart(ctx context.Context, s Session, now time.Time) error {
-	name := jobName(OpArchive, s.ID, tries(s)+1)
+	name := opName(OpArchive, s.ID, now)
 	_, err := r.Store.Change(ctx, s.ID, KindArchiving, map[string]any{"from": s.Cold.Snapshot, "copy": name},
 		func(c *Session) error {
 			if c.Tier != TierCold || Due(*c, now, r.Params) != OpArchive {

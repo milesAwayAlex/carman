@@ -48,7 +48,7 @@ func TestR6_ThroughTheRecords(t *testing.T) {
 
 	c.add(66 * time.Minute)
 	tick(t, r)
-	name := "copy-" + s.ID + "-1"
+	name := rn.last(t, "copy-")
 	rn.finish(name, 0, saidJSON(name, "5e5e", ""))
 	tick(t, r)
 	got, _, err := svc.Session(ctx, s.ID)
@@ -88,7 +88,7 @@ func TestR6_ThroughTheRecords(t *testing.T) {
 		t.Fatal(err)
 	}
 	tick(t, r)
-	j := rn.job(t, "archive-"+s.ID+"-1")
+	j := rn.job(t, rn.last(t, "archive-"))
 	var rec struct {
 		Session records.Session `json:"session"`
 		Task    struct {

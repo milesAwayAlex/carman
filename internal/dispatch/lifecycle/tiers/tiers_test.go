@@ -124,18 +124,19 @@ func (st *store) detail(kind string) map[string]any {
 
 // fakeRunner is life-runner's side, in memory.
 type fakeRunner struct {
-	mu       sync.Mutex
-	jobs     map[string]Job
-	made     []string // job names, in the order made
-	results  map[string]JobResult
-	volumes  map[string]bool
-	deleted  []string
-	pods     map[string]string // volume: pod
-	wakes    []string          // session kind input
-	wakeErr  error
-	runErr   error
-	nextVol  int
-	onResult func(name string) // called when a result is read
+	mu          sync.Mutex
+	jobs        map[string]Job
+	made        []string // job names, in the order made
+	results     map[string]JobResult
+	volumes     map[string]bool
+	deleted     []string
+	jobsDeleted []string
+	pods        map[string]string // volume: pod
+	wakes       []string          // session kind input
+	wakeErr     error
+	runErr      error
+	nextVol     int
+	onResult    func(name string) // called when a result is read
 }
 
 func newFakeRunner(volumes ...string) *fakeRunner {
@@ -202,6 +203,36 @@ func (r *fakeRunner) PodOnVolume(_ context.Context, volume string) (string, erro
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.pods[volume], nil
+}
+
+// last is the name of the latest Job made whose name begins so.
+func (r *fakeRunner) last(t *testing.T, prefix string) string {
+	t.Helper()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	n := r.lastLocked(prefix)
+	if n == "" {
+		t.Fatalf("no job %s*; made: %v", prefix, r.made)
+	}
+	return n
+}
+
+func (r *fakeRunner) lastLocked(prefix string) string {
+	for i := len(r.made) - 1; i >= 0; i-- {
+		if strings.HasPrefix(r.made[i], prefix) {
+			return r.made[i]
+		}
+	}
+	return ""
+}
+
+func (r *fakeRunner) DeleteJob(_ context.Context, name string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.jobsDeleted = append(r.jobsDeleted, name)
+	delete(r.jobs, name)
+	delete(r.results, name)
+	return nil
 }
 
 func (r *fakeRunner) finish(name string, code int, last string) {
@@ -377,7 +408,7 @@ func TestR6_ColdCopiesThenDeletes(t *testing.T) {
 	r, st, rn, c := setup(hot(finished))
 	c.add(56 * time.Minute)
 	tick(t, r)
-	name := "copy-" + sid + "-1"
+	name := rn.last(t, "copy-")
 	j := rn.job(t, name)
 	if !j.ReadOnly || j.Volume != "session-"+sid || strings.Join(j.Command, " ") != "session-tier copy "+sid+" "+name+" /session" {
 		t.Fatalf("the copy's job: %+v", j)
@@ -414,7 +445,7 @@ func TestColdWaitsForAPod(t *testing.T) {
 	}
 	delete(rn.pods, "session-"+sid)
 	tick(t, r)
-	name := "copy-" + sid + "-1"
+	name := rn.last(t, "copy-")
 	rn.finish(name, 0, saidJSON(name, "5e5e", ""))
 	rn.pods["session-"+sid] = "late-0"
 	tick(t, r)
@@ -434,7 +465,7 @@ func TestColdFailureBacksOff(t *testing.T) {
 	r, st, rn, c := setup(hot(finished))
 	c.add(56 * time.Minute)
 	tick(t, r)
-	rn.finish("copy-"+sid+"-1", 1, "session-tier: the copy abc does not hold what /session holds")
+	rn.finish(rn.last(t, "copy-"), 1, "session-tier: the copy abc does not hold what /session holds")
 	tick(t, r)
 	s := st.get(t, sid)
 	if s.Tier != TierHot || s.Volume == "" || s.Tiering == nil || s.Tiering.Op != OpNone || s.Tiering.Tries != 1 || !strings.Contains(s.Tiering.LastError, "does not hold") {
@@ -447,11 +478,11 @@ func TestColdFailureBacksOff(t *testing.T) {
 	}
 	c.add(time.Minute)
 	tick(t, r)
-	if !slices.Equal(rn.made, []string{"copy-" + sid + "-1", "copy-" + sid + "-2"}) || len(rn.deleted) != 0 {
+	if len(rn.made) != 2 || rn.made[0] == rn.made[1] || len(rn.deleted) != 0 {
 		t.Fatalf("made %v deleted %v", rn.made, rn.deleted)
 	}
 	// Code 0 and no result line is a failure too.
-	rn.finish("copy-"+sid+"-2", 0, "no line")
+	rn.finish(rn.last(t, "copy-"), 0, "no line")
 	tick(t, r)
 	if s := st.get(t, sid); s.Tiering.Tries != 2 || s.Tier != TierHot || !strings.Contains(s.Tiering.LastError, "not its result") {
 		t.Fatalf("a copy with no result line: %+v", s.Tiering)
@@ -472,7 +503,7 @@ func TestWakeAbandonsACopy(t *testing.T) {
 		t.Fatalf("ensure: %q %v", vol, err)
 	}
 	st.set(sid, func(s *Session) { s.Tier = TierPod })
-	rn.finish("copy-"+sid+"-1", 0, saidJSON("copy-"+sid+"-1", "5e5e", ""))
+	rn.finish(rn.last(t, "copy-"), 0, saidJSON(rn.last(t, "copy-"), "5e5e", ""))
 	tick(t, r)
 	st.set(sid, func(s *Session) { s.Tier = TierHot }) // back from its turn
 	tick(t, r)
@@ -503,7 +534,7 @@ func TestR6_WakeRestoresACold(t *testing.T) {
 	if err != nil || vol != "session-"+sid+"-1" {
 		t.Fatalf("ensure: %q %v", vol, err)
 	}
-	j := rn.job(t, "restore-"+vol)
+	j := rn.job(t, rn.last(t, "restore-"))
 	if j.ReadOnly || j.Volume != vol || strings.Join(j.Command, " ") != "session-tier restore "+sid+" 5e5e /session" {
 		t.Fatalf("the restore's job: %+v", j)
 	}
@@ -524,7 +555,7 @@ func TestWakeBeforeTheVolumeWent(t *testing.T) {
 	rn.mu.Unlock()
 	c.add(56 * time.Minute)
 	tick(t, r)
-	name := "copy-" + sid + "-1"
+	name := rn.last(t, "copy-")
 	rn.finish(name, 0, saidJSON(name, "5e5e", ""))
 	rn.pods["session-"+sid] = "leaving-0" // the delete waits
 	tick(t, r)
@@ -542,7 +573,7 @@ func TestWakeBeforeTheVolumeWent(t *testing.T) {
 
 // A restore that fails deletes its volume, says why, and a wake tries again.
 func TestRestoreFailure(t *testing.T) {
-	r, st, rn, _ := setup(hot(finished, func(s *Session) {
+	r, st, rn, c := setup(hot(finished, func(s *Session) {
 		s.Tier, s.Volume, s.Cold = TierCold, "", &Copy{Repository: "r", Snapshot: "5e5e"}
 	}))
 	rn.onResult = func(name string) { rn.finish(name, 1, "session-tier: restic did not restore 5e5e") }
@@ -554,6 +585,11 @@ func TestRestoreFailure(t *testing.T) {
 		t.Fatalf("after a failed restore: %+v %+v %v", s, s.Tiering, rn.deleted)
 	}
 	rn.onResult = func(name string) { rn.finish(name, 0, saidJSON("x", "5e5e", "")) }
+	// Not tried again at every wake (each try makes a volume): after the backoff.
+	if _, err := r.Ensure(context.Background(), sid); err == nil || !strings.Contains(err.Error(), "tried again from") || len(rn.made) != 1 {
+		t.Fatalf("a wake right after a failed restore: %v, made %v", err, rn.made)
+	}
+	c.add(15 * time.Minute)
 	if vol, err := r.Ensure(context.Background(), sid); err != nil || vol != "session-"+sid+"-2" {
 		t.Fatalf("a wake after a failed restore: %q %v", vol, err)
 	}
@@ -572,14 +608,15 @@ func TestR6_RestoreFinishedByTick(t *testing.T) {
 	// The dispatcher restarted: a new reconciler, the Job gone from the cluster.
 	r2 := &Reconciler{Store: st, Runner: rn, Params: r.Params, Now: r.Now}
 	rn.mu.Lock()
-	delete(rn.results, "restore-session-"+sid+"-1")
-	delete(rn.jobs, "restore-session-"+sid+"-1")
+	restore := rn.lastLocked("restore-")
+	delete(rn.results, restore)
+	delete(rn.jobs, restore)
 	rn.mu.Unlock()
 	tick(t, r2)
 	if len(rn.made) != 2 {
 		t.Fatalf("a restore whose Job is gone is not made again: %v", rn.made)
 	}
-	rn.finish("restore-session-"+sid+"-1", 0, saidJSON("x", "5e5e", ""))
+	rn.finish(restore, 0, saidJSON("x", "5e5e", ""))
 	tick(t, r2)
 	if s := st.get(t, sid); s.Tier != TierHot || s.Volume != "session-"+sid+"-1" {
 		t.Fatalf("not restored by Run: %+v", s)
@@ -592,7 +629,7 @@ func TestR6_CopyJobLostIsMadeAgain(t *testing.T) {
 	r, st, rn, c := setup(hot(finished))
 	c.add(56 * time.Minute)
 	tick(t, r)
-	name := "copy-" + sid + "-1"
+	name := rn.last(t, "copy-")
 	rn.mu.Lock()
 	delete(rn.jobs, name)
 	delete(rn.results, name)
@@ -617,7 +654,7 @@ func TestArchive(t *testing.T) {
 	}))
 	c.add(14 * 24 * time.Hour)
 	tick(t, r)
-	name := "archive-" + sid + "-1"
+	name := rn.last(t, "archive-")
 	j := rn.job(t, name)
 	if j.Volume != "" || strings.Join(j.Command, " ") != "session-tier archive "+sid+" 5e5e "+name || !strings.Contains(j.Env["SESSION_RECORD"], `"task":"t1"`) {
 		t.Fatalf("the archive's job: %+v", j)
@@ -634,7 +671,7 @@ func TestArchive(t *testing.T) {
 	// Woken from the archive: restored from it.
 	rn.onResult = func(n string) { rn.finish(n, 0, saidJSON("x", "a4a4", "")) }
 	vol, err := r.Ensure(context.Background(), sid)
-	if err != nil || strings.Join(rn.job(t, "restore-"+vol).Command, " ") != "session-tier restore "+sid+" a4a4 /session" {
+	if err != nil || strings.Join(rn.job(t, rn.last(t, "restore-")).Command, " ") != "session-tier restore "+sid+" a4a4 /session" {
 		t.Fatalf("woken from the archive: %q %v", vol, err)
 	}
 }
@@ -646,7 +683,7 @@ func TestWakeDuringArchive(t *testing.T) {
 	}))
 	c.add(14 * 24 * time.Hour)
 	tick(t, r)
-	name := "archive-" + sid + "-1"
+	name := rn.last(t, "archive-")
 	reads := 0
 	rn.onResult = func(n string) {
 		switch {
@@ -659,10 +696,10 @@ func TestWakeDuringArchive(t *testing.T) {
 		}
 	}
 	vol, err := r.Ensure(context.Background(), sid)
-	if err != nil {
-		t.Fatal(err)
+	if err != nil || rn.job(t, rn.last(t, "restore-")).Volume != vol {
+		t.Fatal(vol, err)
 	}
-	if got := strings.Join(rn.job(t, "restore-"+vol).Command, " "); got != "session-tier restore "+sid+" a4a4 /session" {
+	if got := strings.Join(rn.job(t, rn.last(t, "restore-")).Command, " "); got != "session-tier restore "+sid+" a4a4 /session" {
 		t.Fatalf("restored from %q", got)
 	}
 	if s := st.get(t, sid); s.Tier != TierHot || s.Archive == nil {
@@ -751,5 +788,81 @@ func TestBackoff(t *testing.T) {
 		if got := backoff(n); got != want {
 			t.Errorf("backoff(%d) = %s, want %s", n, got, want)
 		}
+	}
+}
+
+// R6: a copy abandoned for a wake is not taken for the next one (platform/loop's
+// probe): its Job is ended at the wake, the next copy has a name of its own,
+// and the session goes cold on what that one kept.
+func TestR6_AbandonedCopyDoesNotAnswerTheNext(t *testing.T) {
+	r, st, rn, c := setup(hot(finished))
+	c.add(56 * time.Minute)
+	tick(t, r)
+	first := rn.last(t, "copy-")
+	if _, err := r.Ensure(context.Background(), sid); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(rn.jobsDeleted, []string{first}) {
+		t.Fatalf("the abandoned copy's Job was not ended: %v", rn.jobsDeleted)
+	}
+	// Kept by the cluster all the same, with its result from before the wake.
+	rn.mu.Lock()
+	rn.results[first] = JobResult{Exists: true, Done: true, Last: saidJSON(first, "OLD-before-the-wake", "")}
+	rn.mu.Unlock()
+	c.add(10 * time.Minute)
+	st.set(sid, func(s *Session) { s.LastRequest, s.LastWake = c.now(), c.now() })
+	c.add(66 * time.Minute)
+	tick(t, r)
+	second := rn.last(t, "copy-")
+	if second == first {
+		t.Fatalf("the next copy took the abandoned one's name %s", first)
+	}
+	tick(t, r)
+	if s := st.get(t, sid); s.Tier != TierHot || len(rn.deleted) != 0 {
+		t.Fatalf("went cold on the abandoned copy: %+v %+v deleted %v", s, s.Cold, rn.deleted)
+	}
+	rn.finish(second, 0, saidJSON(second, "NEW-after-the-wake", ""))
+	tick(t, r)
+	if s := st.get(t, sid); s.Tier != TierCold || s.Cold == nil || s.Cold.Snapshot != "NEW-after-the-wake" {
+		t.Fatalf("cold on %+v", s.Cold)
+	}
+}
+
+// An archived session woken, cold again and archived again makes an archive
+// Job of its own (platform/loop's probe), and the record keeps the second.
+func TestSecondArchiveHasItsOwnName(t *testing.T) {
+	r, st, rn, c := setup(hot(finished, func(s *Session) {
+		s.Tier, s.Volume, s.Cold = TierCold, "", &Copy{Repository: "r", Snapshot: "cold-1"}
+	}))
+	c.add(14 * 24 * time.Hour)
+	tick(t, r)
+	first := rn.last(t, "archive-")
+	rn.finish(first, 0, saidJSON(first, "archive-1", `,"forgot":"cold-1"`))
+	tick(t, r)
+	rn.onResult = func(n string) {
+		if strings.HasPrefix(n, "restore-") {
+			rn.finish(n, 0, saidJSON("x", "archive-1", ""))
+		}
+	}
+	if _, err := r.Ensure(context.Background(), sid); err != nil {
+		t.Fatal(err)
+	}
+	rn.onResult = nil
+	c.add(10 * time.Minute)
+	st.set(sid, func(s *Session) { s.Tier, s.LastRequest, s.LastWake = TierHot, c.now(), c.now() })
+	c.add(66 * time.Minute)
+	tick(t, r)
+	cp := rn.last(t, "copy-")
+	rn.finish(cp, 0, saidJSON(cp, "cold-2", ""))
+	tick(t, r)
+	tick(t, r)
+	second := rn.last(t, "archive-")
+	if second == first {
+		t.Fatalf("the second archive took the first one's name %s", first)
+	}
+	rn.finish(second, 0, saidJSON(second, "archive-2", `,"forgot":"cold-2"`))
+	tick(t, r)
+	if s := st.get(t, sid); s.Tier != TierArchive || s.Archive == nil || s.Archive.Snapshot != "archive-2" || s.Cold != nil {
+		t.Fatalf("after the second archive: %+v archive %+v cold %+v", s, s.Archive, s.Cold)
 	}
 }

@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 
+	"carman/internal/dispatch/kube"
 	"carman/internal/dispatch/lifecycle/records"
 	"carman/internal/dispatch/lifecycle/runner"
 )
@@ -172,6 +174,18 @@ func (p Pods) NewVolume(ctx context.Context, session string) (string, error) {
 
 func (p Pods) DeleteVolume(ctx context.Context, name string) error {
 	return p.Runner.DeleteVolume(ctx, name)
+}
+
+func (p Pods) DeleteJob(ctx context.Context, name string) error {
+	if p.Runner.Kube == nil {
+		return errors.New("the runner has no cluster client")
+	}
+	err := p.Runner.Kube.Do(ctx, http.MethodDelete, p.Runner.Kube.Path("jobs")+"/"+name,
+		map[string]any{"propagationPolicy": "Background"}, nil)
+	if kube.IsStatus(err, http.StatusNotFound) {
+		return nil
+	}
+	return err
 }
 
 func (p Pods) PodOnVolume(ctx context.Context, volume string) (string, error) {
