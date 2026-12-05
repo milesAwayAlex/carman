@@ -163,7 +163,11 @@ claim "${pre}sv-2"
 said="$(tier_job "${pre}restore-1" "${pre}sv-2" false restore "$sid" "$snap" /session)"
 echo "restored: $said"
 run_pod "${pre}sv-read" "${pre}sv-2" "python3 -c '$manifest'" > "$work/restored"
-diff "$work/written" "$work/restored" >&2 || die "the restored volume differs from the one written"
+# Modes aside: every pod that mounts the volume with an fsGroup (as session
+# pods do) has the kubelet add the group's write bit; session-tier compares
+# modes as its own pod sees them.
+nomode() { awk '$1 == "f" {$3 = ""} {print}' "$1"; }
+diff <(nomode "$work/written") <(nomode "$work/restored") >&2 || die "the restored volume differs from the one written"
 said="$(tier_job "${pre}archive-1" "" true archive "$sid" "$snap" "archive-$sid-1")"
 printf '%s' "$said" | python3 -c 'import json,sys
 d = json.load(sys.stdin)
