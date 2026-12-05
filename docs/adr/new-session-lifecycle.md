@@ -79,8 +79,11 @@ that finishes ends its sessions in the records, on record, their tiers
 left for the tiers to take on; a hand-over ends one and starts the next.
 A task finished or cancelled by anyone but its own session (the owner,
 a parent, the reconciler, the dispatcher at a deadline) has its sessions'
-pods ended at once: the runner deletes their Jobs (`Stop`, found by the
-session's labels). A session that finishes its own task keeps its pod to
+pods ended at once: the runner deletes their pods (`Stop`, found by the
+session's labels). Not their Jobs: a Job deleted while it runs is never
+told ended, and the dispatcher's attempt would hold its place in the
+sessions' pool until its timeout (12 h); the Job ends of itself once its
+pod has gone (no retries), and its end is recorded as any other. A session that finishes its own task keeps its pod to
 the end of that turn: every reply to a supervisor's report says the
 session has ended, and the supervisor then ends the pod; one that still
 has a pod ten minutes after it ended has it ended by the runner's
@@ -99,8 +102,11 @@ the creator, once: its id is the message's (`tm` and the message id), and
 a message routed again (after a restart) finds the task made then. The
 message layer claims `message.lifecycle` only once the task is there; an
 error that is not final (the runner not wired yet, the database not
-answering) stops the router's pass at that message, which is routed again,
-and the router starts only once the runner is wired. A child: a session of a task, under its own task only, with no
+answering) has the router pass that message by and route it again at its
+next passes, about five minutes in all, then give it up on record; the
+messages after it go on. The router starts only once the runner is wired,
+and a dispatcher that will run no sessions (no cluster) refuses such a
+message at once. A child: a session of a task, under its own task only, with no
 grant.
 
 ### States and transitions
@@ -151,7 +157,9 @@ reconciler finds) is sent a message from the dispatcher saying so, which
 wakes it. Each at most three times, 2, 8 and 32 minutes after the failure
 or the try before; 32 minutes after the third, the task is escalated to
 the owner, and setting it open again gives it three tries more. A turn
-that ends well clears the count. A compaction's turn that fails is not
+stopped at the plan's usage limit is woken once the limit has reset, when
+its words say when (as ADR 0067 sends a message again), and not before. A
+turn that ends well clears the count. A compaction's turn that fails is not
 counted: the tiers try compaction again themselves.
 
 ### The tiers as built
@@ -249,7 +257,8 @@ left for later.
   `dispatcher.maxRunning`, so a pod that lives for hours (held by a
   registered command, or waiting for its volume) holds no place of the
   installation's other work; admission is given the pool's running tasks
-  only, and the reserve of ADR 0059 leaves them alone. Within the pool a
+  only (so the usage rules count no session pods among what runs), and the
+  reserve of ADR 0059 leaves them alone. Within the pool a
   wake to compact (priority 100) goes ahead of a message's wake (50) and a
   first start (0), as its window is fifteen minutes.
 - **The volume** is a PVC `session-ID` (`-2`, `-3` for a later one), its
@@ -257,9 +266,10 @@ left for later.
   directory), `commands/N.log` and `N.exit` (registered commands),
   `supervisor.log`, `last-turn.jsonl`. It is locked (`/session/.lock`) so
   that only one pod works on it. A pod to compact that finds it held ends
-  at once (the tiers try again while it is due); any other waits for the
-  pod that holds it, fifteen minutes at most (an ending pod takes a minute,
-  a compaction's turn seconds). Deleting it first removes the runner's
+  at once, and well (no failed Job; the tiers try again while it is due);
+  any other waits for the pod that holds it, fifteen minutes at most (an
+  ending pod takes a minute, a compaction's turn seconds), and fails once
+  that is over, what it was started for not given. Deleting it first removes the runner's
   ended pods on it, with their Jobs: an ended pod holds a claim.
 - **The supervisor** is the pod's first process and its reaper. It runs
   the harness a turn at a time (`claude -p --session-id ID`, then `--resume

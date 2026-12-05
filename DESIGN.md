@@ -441,9 +441,11 @@ the client; `carman queue` shows the tasks as trees, what needs the owner
 (escalated, failed, stalled) first, then his list. A task the dispatcher
 makes of a message has the message's id, so it is made once however often
 the message is routed; the router starts once the runner is wired, and an
-error that is not final stops its pass at that message to route it again.
+error that is not final has the router pass that message by and route it
+again, about five minutes, then give it up on record.
 A task finished or cancelled by anyone but its own session has its
-sessions' pods ended (their Jobs deleted); a session that finishes its own
+sessions' pods ended (the pods deleted, their Jobs left to end and be
+recorded); a session that finishes its own
 task ends its pod when that turn is over.
 
 ### A session's pods (ADR new-session-lifecycle, proposed)

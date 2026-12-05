@@ -1119,8 +1119,9 @@ has ended; a session whose turn failed (an error of the model's API, or
 its pod ended in the turn) is sent a message saying so, which wakes it,
 after 2, 8 and 32 minutes; 32 minutes after the third the task is
 escalated to you (`dispatch task state ID open` gives it three tries
-more). Cancelling a task, or finishing one yourself, ends its sessions'
-pods at once (their Jobs are deleted); a session that finishes its own
+more); one stopped at the plan's usage limit is woken after the reset.
+Cancelling a task, or finishing one yourself, ends its sessions' pods at
+once (the pods are deleted; their Jobs then end of themselves); a session that finishes its own
 task ends its pod when that turn is over. A message to such an agent is
 made a task once, by its id, however often it is routed. What goes on
 record of a command line (a registered command's, a process the gate saw)
