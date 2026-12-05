@@ -52,7 +52,7 @@ func (st *store) Sessions(_ context.Context, tier string) ([]Session, error) {
 	defer st.mu.Unlock()
 	var out []Session
 	for _, s := range st.sessions {
-		if s.Tier == tier {
+		if tier == "" || s.Tier == tier {
 			out = append(out, clone(s))
 		}
 	}
@@ -210,6 +210,16 @@ func (r *fakeRunner) NewVolume(_ context.Context, session string) (string, error
 	v := fmt.Sprintf("session-%s-%d", session, r.nextVol)
 	r.volumes[v] = true
 	return v, nil
+}
+
+func (r *fakeRunner) NewScratch(_ context.Context, session, name string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !strings.HasPrefix(name, "session-"+session+"-") {
+		return fmt.Errorf("scratch %s is not session %s's", name, session)
+	}
+	r.volumes[name] = true
+	return nil
 }
 
 func (r *fakeRunner) DeleteVolume(_ context.Context, name string) error {
@@ -690,15 +700,33 @@ func TestArchive(t *testing.T) {
 	}))
 	c.add(14 * 24 * time.Hour)
 	tick(t, r)
-	name := rn.last(t, "archive-")
-	j := rn.job(t, name)
-	if j.Volume != "" || strings.Join(j.Command, " ") != "session-tier archive "+sid+" 5e5e "+name || !strings.Contains(j.Env["SESSION_RECORD"], `"task":"t1"`) {
-		t.Fatalf("the archive's job: %+v", j)
+	// Three Jobs on a scratch volume of the archive's own, one after the
+	// other; the reduce, which reads the session's repositories, from the
+	// bare template with nothing of the store's (review M1).
+	fetch := rn.job(t, rn.last(t, "archive-"))
+	name := strings.TrimSuffix(fetch.Name, "-fetch")
+	scratch := fmt.Sprintf("session-%s-scratch-%d", sid, c.now().Unix())
+	if fetch.Name == name || fetch.Bare || fetch.Scratch != scratch || !rn.volumes[scratch] || fetch.Volume != "" ||
+		strings.Join(fetch.Command, " ") != "session-tier archive-fetch "+sid+" 5e5e "+name {
+		t.Fatalf("the archive's fetch: %+v", fetch)
 	}
-	// Reduced in a bare step between the two that hold the credentials (review M1).
-	if len(j.Before) != 2 || j.Before[0].Bare || strings.Join(j.Before[0].Command, " ") != "session-tier archive-fetch "+sid+" 5e5e "+name ||
-		!j.Before[1].Bare || strings.Join(j.Before[1].Command, " ") != "session-tier archive-reduce" {
-		t.Fatalf("the archive's steps: %+v", j.Before)
+	tick(t, r)
+	if rn.last(t, "archive-") != fetch.Name {
+		t.Fatalf("a step made before the fetch ended: %v", rn.made)
+	}
+	rn.finish(fetch.Name, 0, "fetched")
+	tick(t, r)
+	reduce := rn.job(t, rn.last(t, "archive-"))
+	if reduce.Name != name+"-reduce" || !reduce.Bare || reduce.Scratch != scratch || len(reduce.Env) != 0 || reduce.Volume != "" ||
+		strings.Join(reduce.Command, " ") != "session-tier archive-reduce" {
+		t.Fatalf("the archive's reduce: %+v", reduce)
+	}
+	rn.finish(reduce.Name, 0, "work(commits)")
+	tick(t, r)
+	j := rn.job(t, rn.last(t, "archive-"))
+	if j.Name != name || j.Bare || j.Scratch != scratch || strings.Join(j.Command, " ") != "session-tier archive "+sid+" 5e5e "+name ||
+		!strings.Contains(j.Env["SESSION_RECORD"], `"task":"t1"`) {
+		t.Fatalf("the archive's keep: %+v", j)
 	}
 	rn.finish(name, 0, saidJSON(name, "a4a4", `,"forgot":"5e5e","kept":"work(commits)"`))
 	tick(t, r)
@@ -708,6 +736,9 @@ func TestArchive(t *testing.T) {
 	}
 	if d := st.detail(KindArchived); d["forgot"] != "5e5e" {
 		t.Fatalf("the archived event: %v", d)
+	}
+	if rn.volumes[scratch] {
+		t.Fatalf("the scratch volume was left: deleted %v", rn.deleted)
 	}
 	// Woken from the archive: restored from it.
 	rn.onResult = func(n string) { rn.finish(n, 0, saidJSON("x", "a4a4", "")) }
@@ -724,10 +755,16 @@ func TestWakeDuringArchive(t *testing.T) {
 	}))
 	c.add(14 * 24 * time.Hour)
 	tick(t, r)
-	name := rn.last(t, "archive-")
+	name := strings.TrimSuffix(rn.last(t, "archive-"), "-fetch")
 	reads := 0
 	rn.onResult = func(n string) {
+		rn.mu.Lock()
+		_, made := rn.jobs[n]
+		rn.mu.Unlock()
 		switch {
+		case !made:
+		case n == name+"-fetch" || n == name+"-reduce":
+			rn.finish(n, 0, "ok")
 		case n == name:
 			if reads++; reads == 3 {
 				rn.finish(n, 0, saidJSON(n, "a4a4", `,"forgot":"5e5e"`))
@@ -877,7 +914,7 @@ func TestSecondArchiveHasItsOwnName(t *testing.T) {
 	}))
 	c.add(14 * 24 * time.Hour)
 	tick(t, r)
-	first := rn.last(t, "archive-")
+	first := archiveSteps(t, r, rn)
 	rn.finish(first, 0, saidJSON(first, "archive-1", `,"forgot":"cold-1"`))
 	tick(t, r)
 	rn.onResult = func(n string) {
@@ -897,7 +934,7 @@ func TestSecondArchiveHasItsOwnName(t *testing.T) {
 	rn.finish(cp, 0, saidJSON(cp, "cold-2", ""))
 	tick(t, r)
 	tick(t, r)
-	second := rn.last(t, "archive-")
+	second := archiveSteps(t, r, rn)
 	if second == first {
 		t.Fatalf("the second archive took the first one's name %s", first)
 	}
@@ -969,10 +1006,14 @@ func TestR6_DeleteRefusedOnRecord(t *testing.T) {
 // older than an hour, is deleted on record; one a record names, a young
 // one, one a pod mounts and one the runner refuses are left (review S9).
 func TestR6_SweepsLeftovers(t *testing.T) {
-	other := "22222222-2222-4333-8444-555555555555"
+	other, third := "22222222-2222-4333-8444-555555555555", "33333333-2222-4333-8444-555555555555"
+	arch := opName(OpArchive, third, t0.Add(-2*time.Hour))
 	r, st, rn, c := setup(hot(), hot(func(s *Session) {
 		s.ID, s.Tier, s.Volume, s.Cold = other, TierCold, "", &Copy{Snapshot: "5e5e"}
 		s.Tiering = &Tiering{Op: OpRestore, Ref: "session-" + other + "-3", Started: t0.Add(-2 * time.Hour)}
+	}), hot(func(s *Session) {
+		s.ID, s.Tier, s.Volume, s.Cold = third, TierCold, "", &Copy{Snapshot: "6e6e"}
+		s.Tiering = &Tiering{Op: OpArchive, Ref: arch, Started: t0.Add(-2 * time.Hour)}
 	}))
 	old, young := t0.Add(-2*time.Hour), t0.Add(-10*time.Minute)
 	restoreJob := opName(OpRestore, other, t0.Add(-2*time.Hour))
@@ -1013,4 +1054,49 @@ func TestR6_SweepsLeftovers(t *testing.T) {
 		t.Errorf("on record %q; want %q", got, want)
 	}
 	_ = c
+}
+
+// archiveSteps finishes an archive's fetch and reduce, a tick after each,
+// and gives its keep's name.
+func archiveSteps(t *testing.T, r *Reconciler, rn *fakeRunner) string {
+	t.Helper()
+	fetch := rn.last(t, "archive-")
+	if !strings.HasSuffix(fetch, "-fetch") {
+		t.Fatalf("the archive's first Job is %s", fetch)
+	}
+	keep := strings.TrimSuffix(fetch, "-fetch")
+	rn.finish(fetch, 0, "fetched")
+	tick(t, r)
+	if got := rn.last(t, "archive-"); got != keep+"-reduce" {
+		t.Fatalf("after the fetch: %s", got)
+	}
+	rn.finish(keep+"-reduce", 0, "kept")
+	tick(t, r)
+	if got := rn.last(t, "archive-"); got != keep {
+		t.Fatalf("after the reduce: %s", got)
+	}
+	return keep
+}
+
+// TestR6_ArchiveReduceFails: a reduce that fails fails the archive, the
+// keep never made and the scratch volume gone; the cold copy stays.
+func TestR6_ArchiveReduceFails(t *testing.T) {
+	r, st, rn, c := setup(hot(finished, func(s *Session) {
+		s.Tier, s.Volume, s.Cold = TierCold, "", &Copy{Repository: "r", Snapshot: "5e5e"}
+	}))
+	c.add(14 * 24 * time.Hour)
+	tick(t, r)
+	fetch := rn.last(t, "archive-")
+	scratch := rn.job(t, fetch).Scratch
+	rn.finish(fetch, 0, "fetched")
+	tick(t, r)
+	rn.finish(rn.last(t, "archive-"), 1, "the step failed")
+	tick(t, r)
+	s := st.get(t, sid)
+	if s.Tier != TierCold || s.Cold == nil || s.Tiering == nil || s.Tiering.Op != OpNone || !strings.Contains(s.Tiering.LastError, "archive-reduce ended with code 1") {
+		t.Fatalf("after a failed reduce: %+v %+v", s, s.Tiering)
+	}
+	if rn.volumes[scratch] || strings.HasSuffix(rn.last(t, "archive-"), "-reduce") == false {
+		t.Fatalf("scratch left %v, made %v", rn.volumes[scratch], rn.made)
+	}
 }

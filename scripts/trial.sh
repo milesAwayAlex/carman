@@ -322,7 +322,7 @@ def refs(v):
                 if where.get("template") in classes:
                     where["template"] = pre + where["template"]
             v["value"] = json.dumps(s)
-        elif n == "DISPATCHER_NOTICE_CLASS" and val in classes:
+        elif n in ("DISPATCHER_NOTICE_CLASS", "DISPATCHER_SESSION_REDUCE_TEMPLATE") and val in classes:
             v["value"] = pre + val
         elif n == "METER_UPSTREAM" and val == os.environ.get("TRIAL_MODEL"):
             pass  # the installation meter, not a service of the trial

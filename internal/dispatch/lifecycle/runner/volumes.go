@@ -2,7 +2,6 @@ package runner
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -22,33 +21,12 @@ func (r *Runner) NewVolume(ctx context.Context, sessionID string) (string, error
 	if !validID.MatchString(sessionID) {
 		return "", fmt.Errorf("%w: a session's id is lowercase hex digits and dashes; got %q", dispatch.ErrInvalid, sessionID)
 	}
-	size := r.VolumeSize
-	if size == "" {
-		size = "5Gi"
-	}
 	for n := 1; n <= 20; n++ {
 		name := "session-" + sessionID
 		if n > 1 {
 			name += "-" + strconv.Itoa(n)
 		}
-		spec := map[string]any{
-			"accessModes": []any{"ReadWriteOnce"},
-			"resources":   map[string]any{"requests": map[string]any{"storage": size}},
-		}
-		if r.StorageClass != "" {
-			spec["storageClassName"] = r.StorageClass
-		}
-		labels := map[string]any{LabelSession: kube.LabelValue(sessionID), LabelLifecycle: "session"}
-		for k, v := range r.Labels {
-			labels[k] = v
-		}
-		pvc := map[string]any{
-			"apiVersion": "v1", "kind": "PersistentVolumeClaim",
-			"metadata": map[string]any{"name": name, "namespace": r.Kube.Namespace, "labels": labels,
-				"annotations": map[string]any{"dispatcher/session": sessionID}},
-			"spec": spec,
-		}
-		err := r.Kube.Do(ctx, http.MethodPost, r.Kube.Path("persistentvolumeclaims"), pvc, nil)
+		err := r.makeVolume(ctx, name, sessionID)
 		if err == nil {
 			return name, nil
 		}
@@ -57,6 +35,46 @@ func (r *Runner) NewVolume(ctx context.Context, sessionID string) (string, error
 		}
 	}
 	return "", fmt.Errorf("session %s has twenty volumes already", sessionID)
+}
+
+// NewScratch makes a session's volume of the name given (session-...), for
+// a job's steps to pass their work on: the archive's fetch, reduce and
+// keep. One there already of the runner's is taken.
+func (r *Runner) NewScratch(ctx context.Context, sessionID, name string) error {
+	if !validID.MatchString(sessionID) || !strings.HasPrefix(name, "session-"+sessionID+"-") || len(name) > 63 {
+		return fmt.Errorf("%w: a scratch volume is session-ID-..., 63 characters at most; got %q", dispatch.ErrInvalid, name)
+	}
+	err := r.makeVolume(ctx, name, sessionID)
+	if kube.IsStatus(err, http.StatusConflict) {
+		_, err = r.own(ctx, r.Kube.Path("persistentvolumeclaims")+"/"+name, "volume "+name, "session")
+	}
+	return err
+}
+
+// makeVolume makes a claim labelled as a session's volume.
+func (r *Runner) makeVolume(ctx context.Context, name, sessionID string) error {
+	size := r.VolumeSize
+	if size == "" {
+		size = "5Gi"
+	}
+	spec := map[string]any{
+		"accessModes": []any{"ReadWriteOnce"},
+		"resources":   map[string]any{"requests": map[string]any{"storage": size}},
+	}
+	if r.StorageClass != "" {
+		spec["storageClassName"] = r.StorageClass
+	}
+	labels := map[string]any{LabelSession: kube.LabelValue(sessionID), LabelLifecycle: "session"}
+	for k, v := range r.Labels {
+		labels[k] = v
+	}
+	pvc := map[string]any{
+		"apiVersion": "v1", "kind": "PersistentVolumeClaim",
+		"metadata": map[string]any{"name": name, "namespace": r.Kube.Namespace, "labels": labels,
+			"annotations": map[string]any{"dispatcher/session": sessionID}},
+		"spec": spec,
+	}
+	return r.Kube.Do(ctx, http.MethodPost, r.Kube.Path("persistentvolumeclaims"), pvc, nil)
 }
 
 var validID = regexp.MustCompile(`^[0-9a-f][0-9a-f-]{7,62}$`)
@@ -273,23 +291,18 @@ type VolumeJob struct {
 	// Command replaces the first container's command; its arguments are
 	// emptied.
 	Command []string
-	// Before are run first, in order, each to its end, as init containers.
-	Before []Step
-}
-
-// Step is a container a volume job runs before its own.
-type Step struct {
-	Name    string
-	Command []string
-	// Bare: the step is given nothing of the template's but its image,
-	// resources and security context: no environment but SESSION_SCRATCH,
-	// no mount but /scratch, and the pod no account token. For a step that
-	// reads what a session wrote, out of reach of the job's credentials.
+	// Scratch is a claim mounted at /scratch in place of the empty
+	// directory: how one job of a sequence passes its work to the next.
+	Scratch string
+	// Bare: the job reads what a session wrote, and its template must hand
+	// it nothing (refused otherwise): no account token, no variable, envFrom
+	// or volume of the template's, and none of the labels that admit a pod
+	// to the egress proxy or the store's identity.
 	Bare bool
 }
 
-// ScratchMount is the empty directory every volume job has, and all its
-// steps share.
+// ScratchMount is where every volume job has its scratch directory: an
+// empty one, or the claim VolumeJob.Scratch names.
 const ScratchMount = "/scratch"
 
 // RunOnVolume makes a VolumeJob's Job, unless one of that name is there.
@@ -322,6 +335,12 @@ func (r *Runner) RunOnVolume(ctx context.Context, j VolumeJob) error {
 	if spec == nil || podSpec == nil || len(containers) == 0 {
 		return fmt.Errorf("the CronJob %s's job template has no pod or container", tmplName)
 	}
+	if j.Bare {
+		// Looked at as the template has it, before the job's own are added.
+		if err := bare(tmplName, tmpl, podSpec); err != nil {
+			return err
+		}
+	}
 	c, _ := containers[0].(map[string]any)
 	set := map[string]bool{}
 	for _, e := range asList(c["env"]) {
@@ -351,7 +370,11 @@ func (r *Runner) RunOnVolume(ctx context.Context, j VolumeJob) error {
 	delete(c, "args")
 	c["terminationMessagePolicy"] = "FallbackToLogsOnError"
 	mounts := append(asList(c["volumeMounts"]), map[string]any{"name": "scratch", "mountPath": ScratchMount})
-	volumes := append(asList(podSpec["volumes"]), map[string]any{"name": "scratch", "emptyDir": map[string]any{}})
+	scratch := map[string]any{"name": "scratch", "emptyDir": map[string]any{}}
+	if j.Scratch != "" {
+		scratch = map[string]any{"name": "scratch", "persistentVolumeClaim": map[string]any{"claimName": j.Scratch}}
+	}
+	volumes := append(asList(podSpec["volumes"]), scratch)
 	if j.Volume != "" {
 		mounts = append(mounts, map[string]any{"name": "session", "mountPath": Mount, "readOnly": j.ReadOnly})
 		volumes = append(volumes, map[string]any{"name": "session",
@@ -359,9 +382,6 @@ func (r *Runner) RunOnVolume(ctx context.Context, j VolumeJob) error {
 	}
 	c["volumeMounts"] = mounts
 	podSpec["volumes"] = volumes
-	if err := addSteps(podSpec, c, j.Before); err != nil {
-		return err
-	}
 	podSpec["restartPolicy"] = "Never"
 	spec["backoffLimit"] = 0
 	labels := map[string]any{LabelVolume: kube.LabelValue(j.Name), LabelLifecycle: "volume-job"}
@@ -383,58 +403,31 @@ func (r *Runner) RunOnVolume(ctx context.Context, j VolumeJob) error {
 	return err
 }
 
-// addSteps puts a job's steps before its container c, as init containers.
-func addSteps(podSpec, c map[string]any, steps []Step) error {
-	if len(steps) == 0 {
-		return nil
+// bare refuses a template that would hand a job anything: an account
+// token, a variable, envFrom or volume of its own, a label that admits its
+// pod to the egress proxy (component agent) or to the store's identity.
+func bare(name string, tmpl, podSpec map[string]any) error {
+	refuse := func(why string) error {
+		return fmt.Errorf("%w: the CronJob %s is not bare: %s", dispatch.ErrInvalid, name, why)
 	}
-	inits := asList(podSpec["initContainers"])
-	bare := false
-	for _, st := range steps {
-		if st.Name == "" || st.Name == c["name"] || len(st.Command) == 0 {
-			return fmt.Errorf("%w: a volume job's step needs a name of its own and a command", dispatch.ErrInvalid)
-		}
-		var ic map[string]any
-		if st.Bare {
-			bare = true
-			ic = map[string]any{"name": st.Name, "image": c["image"], "workingDir": ScratchMount,
-				"env":          []any{map[string]any{"name": "SESSION_SCRATCH", "value": ScratchMount}},
-				"volumeMounts": []any{map[string]any{"name": "scratch", "mountPath": ScratchMount}}}
-			for _, k := range []string{"imagePullPolicy", "resources", "securityContext"} {
-				if v, ok := c[k]; ok {
-					ic[k] = v
-				}
-			}
-		} else {
-			b, err := json.Marshal(c)
-			if err != nil {
-				return err
-			}
-			if err := json.Unmarshal(b, &ic); err != nil {
-				return err
-			}
-			ic["name"] = st.Name
-			delete(ic, "args")
-			// What an init container may not have.
-			for _, k := range []string{"lifecycle", "livenessProbe", "readinessProbe", "startupProbe"} {
-				delete(ic, k)
-			}
-		}
-		cmd := make([]any, len(st.Command))
-		for i, a := range st.Command {
-			cmd[i] = a
-		}
-		ic["command"] = cmd
-		ic["terminationMessagePolicy"] = "FallbackToLogsOnError"
-		inits = append(inits, ic)
+	if podSpec["automountServiceAccountToken"] != false {
+		return refuse("it does not say automountServiceAccountToken: false")
 	}
-	podSpec["initContainers"] = inits
-	if bare {
-		// Nothing of the cluster's for the bare step: no token, no
-		// variables naming the namespace's services.
-		podSpec["automountServiceAccountToken"] = false
-		podSpec["enableServiceLinks"] = false
-		delete(podSpec, "shareProcessNamespace")
+	if len(asList(podSpec["volumes"])) > 0 || len(asList(podSpec["initContainers"])) > 0 {
+		return refuse("it has volumes or init containers")
+	}
+	for _, c := range asList(podSpec["containers"]) {
+		m, _ := c.(map[string]any)
+		if len(asList(m["env"])) > 0 || len(asList(m["envFrom"])) > 0 || len(asList(m["volumeMounts"])) > 0 {
+			return refuse("a container has variables or mounts")
+		}
+	}
+	labels, _ := kube.Dig(tmpl, "spec", "template", "metadata", "labels").(map[string]any)
+	if _, ok := labels["app.kubernetes.io/component"]; ok {
+		return refuse("its pods carry app.kubernetes.io/component, which admits them to the egress proxy")
+	}
+	if app := fmt.Sprint(labels["app"]); app == "session-tier" || app == "backup" {
+		return refuse("its pods are labelled app: " + app + ", which may ask for the store's identity")
 	}
 	return nil
 }

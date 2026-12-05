@@ -21,7 +21,10 @@ func tiersOf(work context.Context, svc *records.Service, run *runner.Runner, log
 	if err != nil {
 		return nil, err
 	}
-	r := &tiers.Reconciler{Store: tiers.Records{Service: svc}, Runner: tiers.Pods{Runner: run}, Params: p, Log: logger}
+	// The archive's reduce runs from a bare template of its own (the
+	// chart's session-reduce; a trial's is prefixed).
+	pods := tiers.Pods{Runner: run, ReduceTemplate: os.Getenv("DISPATCHER_SESSION_REDUCE_TEMPLATE")}
+	r := &tiers.Reconciler{Store: tiers.Records{Service: svc}, Runner: pods, Params: p, Log: logger}
 	run.Tiers = r
 	logger.Info("the session tiers are on", "compact_after", p.CompactAfter.String(), "compact_at", p.CompactAt,
 		"cold_after", p.ColdAfter.String(), "archive_after", p.ArchiveAfter.String(), "store", p.Repository != "")

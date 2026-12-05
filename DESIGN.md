@@ -517,10 +517,12 @@ seconds, from the records alone:
   `ignored.tsv` lists them with their sizes. The session's other copies
   are forgotten once the archive reads back, as a cold copy forgets those
   it replaces; the nightly backup's prune removes their data. The reduce
-  reads the session's own repositories, so it runs in a container with no
-  credential, sharing only a scratch directory with the fetch and the keep
-  that have them, and git there runs nothing a repository's configuration
-  names (its config is cut to what names the repository and its remotes).
+  reads the session's own repositories, so the archive is three Jobs on a
+  scratch volume: the fetch and the keep with the store's credentials, and
+  between them the reduce from the bare template `session-reduce` (no
+  credential, account identity, token or network, no label the proxy
+  admits); git there runs nothing a repository's configuration names (its
+  config is cut to what names the repository and its remotes).
 - **Leftovers.** Every ten minutes, volumes and volume Jobs labelled as a
   session's that no record names and that are over an hour old are
   deleted (`swept`). Every delete reads the object first and refuses one
@@ -534,7 +536,8 @@ change in one transaction (`compact.due`, `compacted`, `compact.failed`,
 (`Session.Tiering`), so a restart carries it on. The copies, restores and
 archives are Jobs from the suspended CronJob `session-tier` (the backup's
 account, secret and way out), running `session-tier copy|restore|archive`
-(an archive after `archive-fetch` and `archive-reduce`), waiting for a lock
+(an archive after `archive-fetch` and, from `session-reduce`,
+`archive-reduce`), waiting for a lock
 the nightly backup holds, which is idempotent by the copy's name: a Job made again after its result
 was lost finds what an earlier try kept. A failed step is tried again after
 15 minutes, doubling to six hours. The times and sizes are the chart's

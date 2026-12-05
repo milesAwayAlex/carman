@@ -7,10 +7,9 @@
 # with the session's volume at /session, an empty directory at /scratch and
 # the command (session-tier copy|restore|archive) in place of this one. It
 # uses no model and reaches only the store, as the nightly backup does. An
-# archive's Job runs two steps first: the fetch, this container again, and
-# the reduce, which reads the session's repositories and is given only the
-# image, these limits and /scratch, none of the credentials below. So the
-# restic cache is in the home, which the reduce does not mount.
+# archive is three Jobs on a scratch volume of its own: the fetch and the
+# keep from this template, and between them the reduce, which reads the
+# session's repositories, from session-reduce below.
 apiVersion: batch/v1
 kind: CronJob
 metadata:
@@ -110,4 +109,78 @@ spec:
                 name: egress-ca
                 optional: true
             {{- end }}
+---
+# The archive's reduce: it reads what a session wrote (its repositories'
+# configuration among it), so it runs with nothing to steal and nowhere to
+# go. An account with no cloud identity and no token; no label the egress
+# proxy admits (app.kubernetes.io/component: agent) or the store's identity
+# policy does (app: session-tier); no variable, secret or volume of its own;
+# all its traffic denied (session-reduce-reaches-nothing). The dispatcher
+# refuses to run it from a template that is not so, and gives it only the
+# archive's scratch volume, which the fetch fills and the keep reads.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: session-reduce
+  namespace: {{ .Release.Namespace }}
+automountServiceAccountToken: false
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: session-reduce
+  namespace: {{ .Release.Namespace }}
+spec:
+  schedule: "0 0 1 1 *"
+  timeZone: "Etc/UTC"
+  suspend: true
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 5
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: {{ .Values.sessions.tierDeadlineSeconds }}
+      ttlSecondsAfterFinished: {{ .Values.agent.keepFinishedSeconds }}
+      template:
+        metadata:
+          labels:
+            app: session-reduce
+            {{- with (include "pod.labels" .) }}{{ . | trim | nindent 12 }}{{- end }}
+        spec:
+          restartPolicy: Never
+          serviceAccountName: session-reduce
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          {{- with (include "pod.placement" .) }}{{ . | trim | nindent 10 }}{{- end }}
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            fsGroup: 10001
+            seccompProfile: {type: RuntimeDefault}
+          containers:
+            - name: session-reduce
+              image: {{ required "agent.image is required" .Values.agent.image }}
+              imagePullPolicy: IfNotPresent
+              command: ["session-tier", "archive-reduce"]
+              resources:
+                {{- toYaml .Values.sessions.tierResources | nindent 16 }}
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop: ["ALL"]
+---
+# Nothing in, nothing out, for the archive's reduce: no other policy of the
+# chart selects its pods, so this one, with no rule, denies it all.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: session-reduce-reaches-nothing
+  namespace: {{ .Release.Namespace }}
+spec:
+  podSelector:
+    matchLabels:
+      app: session-reduce
+  policyTypes: ["Ingress", "Egress"]
 {{- end }}

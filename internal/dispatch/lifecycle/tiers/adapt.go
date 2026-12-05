@@ -141,10 +141,12 @@ func recordCopy(c *Copy) *records.Copy {
 var ErrRefused = runner.ErrNotOurs
 
 // Pods is the Runner over the lifecycle's runner. Template is the CronJob
-// the volume Jobs are made from ("session-tier" if empty).
+// the volume Jobs are made from ("session-tier" if empty), ReduceTemplate
+// the bare one the archive's reduce is ("session-reduce" if empty).
 type Pods struct {
-	Runner   *runner.Runner
-	Template string
+	Runner         *runner.Runner
+	Template       string
+	ReduceTemplate string
 }
 
 var _ Runner = Pods{}
@@ -159,12 +161,14 @@ func (p Pods) RunOnVolume(ctx context.Context, j Job) error {
 	if tmpl == "" {
 		tmpl = "session-tier"
 	}
-	var before []runner.Step
-	for _, st := range j.Before {
-		before = append(before, runner.Step{Name: st.Name, Command: st.Command, Bare: st.Bare})
+	if j.Bare {
+		tmpl = p.ReduceTemplate
+		if tmpl == "" {
+			tmpl = "session-reduce"
+		}
 	}
 	return p.Runner.RunOnVolume(ctx, runner.VolumeJob{Template: tmpl, Name: j.Name, Session: j.Session, Volume: j.Volume,
-		ReadOnly: j.ReadOnly, Env: j.Env, Command: j.Command, Before: before})
+		ReadOnly: j.ReadOnly, Env: j.Env, Command: j.Command, Scratch: j.Scratch, Bare: j.Bare})
 }
 
 func (p Pods) VolumeJobResult(ctx context.Context, name string) (JobResult, error) {
@@ -180,6 +184,10 @@ func (p Pods) VolumeJobResult(ctx context.Context, name string) (JobResult, erro
 
 func (p Pods) NewVolume(ctx context.Context, session string) (string, error) {
 	return p.Runner.NewVolume(ctx, session)
+}
+
+func (p Pods) NewScratch(ctx context.Context, session, name string) error {
+	return p.Runner.NewScratch(ctx, session, name)
 }
 
 func (p Pods) DeleteVolume(ctx context.Context, name string) error {

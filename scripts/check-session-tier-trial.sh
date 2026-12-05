@@ -83,10 +83,11 @@ claim() {  # NAME
 # A Job as the runner makes it from the template: its command replaced, the
 # volume at /session (read-only for a copy), an empty directory at /scratch.
 tier_job() {  # NAME CLAIM READONLY ARGS...: runs it to its end, prints its termination message
+    # TEMPLATE (session-tier) and SCRATCH (a claim at /scratch, else an empty directory) from the environment.
     local job="$1" vol="$2" ro="$3"
     shift 3
-    "${kube[@]}" get "cronjob/${pre}session-tier" -o json | python3 -c '
-import json, sys
+    "${kube[@]}" get "cronjob/${pre}${TEMPLATE:-session-tier}" -o json | SCRATCH="${SCRATCH:-}" python3 -c '
+import json, os, sys
 cj = json.load(sys.stdin)
 job, vol, ro, name, args = sys.argv[1], sys.argv[2], sys.argv[3] == "true", sys.argv[4], sys.argv[5:]
 spec = cj["spec"]["jobTemplate"]["spec"]
@@ -95,25 +96,14 @@ c = pod["containers"][0]
 c["command"], c["args"] = ["session-tier"] + args, []
 c["terminationMessagePolicy"] = "FallbackToLogsOnError"
 c.setdefault("env", []).append({"name": "SESSION_SCRATCH", "value": "/scratch"})
-c.setdefault("env", []).append({"name": "SESSION_RECORD", "value": json.dumps({"session": {"id": args[1]}, "task": {"title": "a trial"}})})
+if len(args) > 1:
+    c.setdefault("env", []).append({"name": "SESSION_RECORD", "value": json.dumps({"session": {"id": args[1]}, "task": {"title": "a trial"}})})
 c.setdefault("volumeMounts", []).append({"name": "scratch", "mountPath": "/scratch"})
-pod.setdefault("volumes", []).append({"name": "scratch", "emptyDir": {}})
+scratch = os.environ.get("SCRATCH")
+pod.setdefault("volumes", []).append({"name": "scratch", "persistentVolumeClaim": {"claimName": scratch}} if scratch else {"name": "scratch", "emptyDir": {}})
 if vol:
     c["volumeMounts"].append({"name": "session", "mountPath": "/session", "readOnly": ro})
     pod["volumes"].append({"name": "session", "persistentVolumeClaim": {"claimName": vol, "readOnly": ro}})
-if args[0] == "archive":
-    # As the runner makes an archive: the fetch, this container again, then
-    # the reduce with only the image, limits and /scratch (review M1).
-    fetch = json.loads(json.dumps(c))
-    fetch["name"], fetch["command"] = "fetch", ["session-tier", "archive-fetch"] + args[1:]
-    reduce = {"name": "reduce", "image": c["image"], "workingDir": "/scratch", "command": ["session-tier", "archive-reduce"],
-              "env": [{"name": "SESSION_SCRATCH", "value": "/scratch"}], "volumeMounts": [{"name": "scratch", "mountPath": "/scratch"}],
-              "terminationMessagePolicy": "FallbackToLogsOnError"}
-    for k in ("imagePullPolicy", "resources", "securityContext"):
-        if k in c:
-            reduce[k] = c[k]
-    pod["initContainers"] = [fetch, reduce]
-    pod["automountServiceAccountToken"], pod["enableServiceLinks"] = False, False
 spec["template"].setdefault("metadata", {}).setdefault("labels", {})["trial"] = name
 print(json.dumps({"apiVersion": "batch/v1", "kind": "Job", "metadata": {"name": job, "labels": {"trial": name}}, "spec": spec}))
 ' "$job" "$vol" "$ro" "$name" "$@" | "${kube[@]}" apply -f - >/dev/null
@@ -181,7 +171,12 @@ run_pod "${pre}sv-read" "${pre}sv-2" "python3 -c '$manifest'" > "$work/restored"
 # modes as its own pod sees them.
 nomode() { awk '$1 == "f" {$3 = ""} {print}' "$1"; }
 diff <(nomode "$work/written") <(nomode "$work/restored") >&2 || die "the restored volume differs from the one written"
-said="$(tier_job "${pre}archive-1" "" true archive "$sid" "$snap" "archive-$sid-1")"
+# The archive: three Jobs on a scratch claim; the reduce from the bare
+# template, in a pod with no credential, token or network (review M1).
+claim "${pre}sv-scratch"
+SCRATCH="${pre}sv-scratch" tier_job "${pre}archive-1-fetch" "" true archive-fetch "$sid" "$snap" "archive-$sid-1" >/dev/null
+TEMPLATE=session-reduce SCRATCH="${pre}sv-scratch" tier_job "${pre}archive-1-reduce" "" true archive-reduce >/dev/null
+said="$(SCRATCH="${pre}sv-scratch" tier_job "${pre}archive-1" "" true archive "$sid" "$snap" "archive-$sid-1")"
 printf '%s' "$said" | python3 -c 'import json,sys
 d = json.load(sys.stdin)
 assert d["forgot"] == sys.argv[1] and "work/repo(commits untracked)" in d["kept"], d' "$snap" || die "the archive's Job did not say it kept the work not pushed and forgot the copy: $said"

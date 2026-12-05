@@ -189,7 +189,7 @@ type Tiering struct {
 	CompactedFor time.Time
 }
 
-// Store is the records: sessions of a tier (ended ones too), one session,
+// Store is the records: sessions of a tier, or all for "" (ended ones too), one session,
 // and a change written with its event in one transaction. A change that
 // returns an error writes nothing.
 type Store interface {
@@ -201,7 +201,9 @@ type Store interface {
 }
 
 // Job is one run of session-tier, with the session's volume at /session
-// ("" for none) and an empty directory at /scratch, after its steps.
+// ("" for none) and at /scratch an empty directory or the claim Scratch
+// names. A Bare one is made from the template that hands it nothing: no
+// credential, account token, network or label the proxy admits.
 type Job struct {
 	Name     string
 	Session  string
@@ -209,15 +211,8 @@ type Job struct {
 	ReadOnly bool
 	Env      map[string]string
 	Command  []string
-	Before   []Step
-}
-
-// Step is a container a Job runs before its own, to its end. A bare one has
-// none of the Job's credentials and shares only /scratch with the rest.
-type Step struct {
-	Name    string
-	Command []string
-	Bare    bool
+	Scratch  string
+	Bare     bool
 }
 
 // JobResult is what a Job came to. Exists is false when there is no Job by
@@ -235,6 +230,9 @@ type Runner interface {
 	RunOnVolume(ctx context.Context, j Job) error
 	VolumeJobResult(ctx context.Context, name string) (JobResult, error)
 	NewVolume(ctx context.Context, session string) (string, error)
+	// NewScratch makes a volume of the session's of that name (one there
+	// already is taken), for the archive's Jobs to pass their work on.
+	NewScratch(ctx context.Context, session, name string) error
 	DeleteVolume(ctx context.Context, name string) error
 	PodOnVolume(ctx context.Context, volume string) (string, error)
 	// DeleteJob ends a Job that runs, and its pod, or removes one that
@@ -950,7 +948,23 @@ func (r *Reconciler) restoreWatch(ctx context.Context, s Session) (string, bool,
 
 // --- archive ---
 
-func (r *Reconciler) archiveJob(s Session, name string) Job {
+// The archive is three Jobs, one after the other, on a scratch volume of
+// its own (review M1): the fetch restores the cold copy there and the keep
+// keeps what was reduced, both with the store's credentials; between them
+// the reduce reads the session's own repositories in a pod of its own,
+// made from a bare template: no credential, no account token, no network
+// (a policy denies it all), no label the proxy or the store's identity
+// admits. The scratch volume goes when the archive is kept or fails.
+type archiveNames struct{ fetch, reduce, keep, scratch string }
+
+func namesOf(s Session) archiveNames {
+	keep := s.Tiering.Ref
+	return archiveNames{fetch: keep + "-fetch", reduce: keep + "-reduce", keep: keep,
+		scratch: fmt.Sprintf("session-%s-scratch-%d", s.ID, s.Tiering.Started.Unix())}
+}
+
+func (r *Reconciler) archiveJobs(s Session) (fetch, reduce, keep Job) {
+	n := namesOf(s)
 	env := map[string]string{}
 	if s.Record != nil {
 		b, err := json.Marshal(s.Record)
@@ -967,18 +981,15 @@ func (r *Reconciler) archiveJob(s Session, name string) Job {
 	if s.Cold != nil {
 		snap = s.Cold.Snapshot
 	}
-	// Reducing reads the session's own repositories: it runs in a step of
-	// its own with no credential, between the fetch and the keep that have
-	// them, only the scratch directory shared (review M1).
-	return Job{Name: name, Session: s.ID, Env: env,
-		Before: []Step{{Name: "fetch", Command: []string{"session-tier", "archive-fetch", s.ID, snap, name}},
-			{Name: "reduce", Command: []string{"session-tier", "archive-reduce"}, Bare: true}},
-		Command: []string{"session-tier", "archive", s.ID, snap, name}}
+	fetch = Job{Name: n.fetch, Session: s.ID, Scratch: n.scratch, Command: []string{"session-tier", "archive-fetch", s.ID, snap, n.keep}}
+	reduce = Job{Name: n.reduce, Session: s.ID, Scratch: n.scratch, Bare: true, Command: []string{"session-tier", "archive-reduce"}}
+	keep = Job{Name: n.keep, Session: s.ID, Scratch: n.scratch, Env: env, Command: []string{"session-tier", "archive", s.ID, snap, n.keep}}
+	return fetch, reduce, keep
 }
 
 func (r *Reconciler) archiveStart(ctx context.Context, s Session, now time.Time) error {
 	name := opName(OpArchive, s.ID, now)
-	_, err := r.Store.Change(ctx, s.ID, KindArchiving, map[string]any{"from": s.Cold.Snapshot, "copy": name},
+	s, err := r.Store.Change(ctx, s.ID, KindArchiving, map[string]any{"from": s.Cold.Snapshot, "copy": name},
 		func(c *Session) error {
 			if c.Tier != TierCold || Due(*c, now, r.Params) != OpArchive {
 				return errStale
@@ -989,17 +1000,57 @@ func (r *Reconciler) archiveStart(ctx context.Context, s Session, now time.Time)
 	if err != nil {
 		return err
 	}
-	return r.Runner.RunOnVolume(ctx, r.archiveJob(s, name))
+	return r.archiveWatch(ctx, s, now)
 }
 
+// archiveWatch takes an archive in flight one step: the next Job made once
+// the one before it succeeded, the end recorded once the keep has ended.
 func (r *Reconciler) archiveWatch(ctx context.Context, s Session, now time.Time) error {
-	name := s.Tiering.Ref
-	if s.Tier != TierCold {
+	if s.Tier != TierCold || s.Tiering == nil || s.Tiering.Op != OpArchive {
 		return nil
 	}
-	res, err := r.result(ctx, r.archiveJob(s, name))
-	if err != nil || !res.Done {
+	name := s.Tiering.Ref
+	fetch, reduce, keep := r.archiveJobs(s)
+	next := func(j Job) error {
+		if err := r.Runner.NewScratch(ctx, s.ID, j.Scratch); err != nil {
+			return fmt.Errorf("the archive's scratch volume: %w", err)
+		}
+		return r.Runner.RunOnVolume(ctx, j)
+	}
+	res, err := r.Runner.VolumeJobResult(ctx, keep.Name)
+	if err != nil {
 		return err
+	}
+	if !res.Exists {
+		// The keep is not made yet: which step is next.
+		rr, err := r.Runner.VolumeJobResult(ctx, reduce.Name)
+		if err != nil {
+			return err
+		}
+		if !rr.Exists {
+			fr, err := r.Runner.VolumeJobResult(ctx, fetch.Name)
+			switch {
+			case err != nil:
+				return err
+			case !fr.Exists:
+				return next(fetch)
+			case !fr.Done:
+				return nil
+			case fr.Code != 0:
+				return r.archiveFailed(ctx, s, now, fmt.Errorf("session-tier archive-fetch ended with code %d: %s", fr.Code, clip(fr.Last)))
+			}
+			return next(reduce)
+		}
+		switch {
+		case !rr.Done:
+			return nil
+		case rr.Code != 0:
+			return r.archiveFailed(ctx, s, now, fmt.Errorf("session-tier archive-reduce ended with code %d: %s", rr.Code, clip(rr.Last)))
+		}
+		return next(keep)
+	}
+	if !res.Done {
+		return nil
 	}
 	var got said
 	if res.Code == 0 {
@@ -1008,12 +1059,7 @@ func (r *Reconciler) archiveWatch(ctx context.Context, s Session, now time.Time)
 		err = fmt.Errorf("session-tier archive ended with code %d: %s", res.Code, clip(res.Last))
 	}
 	if err != nil {
-		_, cerr := r.Store.Change(ctx, s.ID, KindArchiveFailed, map[string]any{"copy": name, "error": clip(err.Error())},
-			expect(OpArchive, name, func(c *Session) error {
-				c.Tiering = failed(c.Tiering, now, err.Error())
-				return nil
-			}))
-		return ignoreStale(cerr)
+		return r.archiveFailed(ctx, s, now, err)
 	}
 	cp := &Copy{Repository: r.Params.Repository, Snapshot: got.Snapshot, Bytes: got.Bytes, At: now, Kept: got.Kept}
 	_, err = r.Store.Change(ctx, s.ID, KindArchived, map[string]any{"copy": name, "snapshot": got.Snapshot, "bytes": got.Bytes, "kept": got.Kept, "forgot": got.Forgot},
@@ -1024,7 +1070,33 @@ func (r *Reconciler) archiveWatch(ctx context.Context, s Session, now time.Time)
 			c.Tier, c.Archive, c.Cold, c.Tiering = TierArchive, cp, nil, nil
 			return nil
 		}))
-	return err
+	if err != nil {
+		return err
+	}
+	r.dropScratch(ctx, s.ID, keep.Scratch)
+	return nil
+}
+
+func (r *Reconciler) archiveFailed(ctx context.Context, s Session, now time.Time, err error) error {
+	name := s.Tiering.Ref
+	_, cerr := r.Store.Change(ctx, s.ID, KindArchiveFailed, map[string]any{"copy": name, "error": clip(err.Error())},
+		expect(OpArchive, name, func(c *Session) error {
+			c.Tiering = failed(c.Tiering, now, err.Error())
+			return nil
+		}))
+	if cerr == nil {
+		r.dropScratch(ctx, s.ID, namesOf(s).scratch)
+	}
+	return ignoreStale(cerr)
+}
+
+// dropScratch deletes an archive's scratch volume, and with it the ended
+// Jobs on it; what is left the sweep finds.
+func (r *Reconciler) dropScratch(ctx context.Context, id, vol string) {
+	if err := r.Runner.DeleteVolume(ctx, vol); err != nil {
+		r.log().Warn("deleting an archive's scratch volume", "volume", vol, "error", err)
+		r.noteRefused(ctx, id, "volume", vol, err)
+	}
 }
 
 func ignoreStale(err error) error {
@@ -1068,24 +1140,30 @@ func (r *Reconciler) Sweep(ctx context.Context) error {
 		return err
 	}
 	named := map[string]bool{}
-	for _, tier := range []string{TierPod, TierHeld, TierHot, TierCold, TierArchive} {
-		ss, err := r.Store.Sessions(ctx, tier)
-		if err != nil {
-			return fmt.Errorf("sweep: %w", err)
-		}
-		for _, s := range ss {
-			named[ObjectVolume+"/"+s.Volume] = true
-			if t := s.Tiering; t != nil {
-				switch t.Op {
-				case OpDelete, OpRestore:
-					named[ObjectVolume+"/"+t.Ref] = true
+	// One read of every session (no tier): one that moves between tiers
+	// while it is read is still named.
+	ss, err := r.Store.Sessions(ctx, "")
+	if err != nil {
+		return fmt.Errorf("sweep: %w", err)
+	}
+	for _, s := range ss {
+		named[ObjectVolume+"/"+s.Volume] = true
+		if t := s.Tiering; t != nil {
+			switch t.Op {
+			case OpDelete, OpRestore:
+				named[ObjectVolume+"/"+t.Ref] = true
+			}
+			switch t.Op {
+			case OpArchive:
+				n := namesOf(s)
+				for _, j := range []string{n.fetch, n.reduce, n.keep} {
+					named[ObjectJob+"/"+j] = true
 				}
-				switch t.Op {
-				case OpCopy, OpArchive:
-					named[ObjectJob+"/"+t.Ref] = true
-				case OpRestore:
-					named[ObjectJob+"/"+opName(OpRestore, s.ID, t.Started)] = true
-				}
+				named[ObjectVolume+"/"+n.scratch] = true
+			case OpCopy:
+				named[ObjectJob+"/"+t.Ref] = true
+			case OpRestore:
+				named[ObjectJob+"/"+opName(OpRestore, s.ID, t.Started)] = true
 			}
 		}
 	}

@@ -17,8 +17,8 @@ t="$(mktemp -d)"
 trap 'rm -rf "$t"' EXIT
 fail() { echo "check-session-tier: $*" >&2; exit 1; }
 tier() { sh deploy/agent/session-tier "$@"; }
-# The archive Job's three containers, the scratch directory all they share;
-# the middle one reads the session's repositories, with no credential.
+# The archive's three Jobs, the scratch volume all they share; the middle
+# one reads the session's repositories, with no credential.
 archive_steps() {  # SESSION FROM TO
     rm -rf "$t/scratch" && mkdir "$t/scratch"
     SESSION_SCRATCH="$t/scratch" tier archive-fetch "$@" >/dev/null &&

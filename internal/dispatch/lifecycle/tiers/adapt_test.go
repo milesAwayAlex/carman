@@ -101,6 +101,7 @@ func TestR6_ThroughTheRecords(t *testing.T) {
 	}
 
 	// The archive is given the record, the task's words with it.
+	rn.onResult = nil
 	c.add(15 * 24 * time.Hour)
 	if _, err := svc.SessionEvent(ctx, s.ID, "cold-again", nil, func(rs *records.Session) error {
 		rs.Tier, rs.Volume = records.TierCold, ""
@@ -109,7 +110,7 @@ func TestR6_ThroughTheRecords(t *testing.T) {
 		t.Fatal(err)
 	}
 	tick(t, r)
-	j := rn.job(t, rn.last(t, "archive-"))
+	j := rn.job(t, archiveSteps(t, r, rn))
 	var rec struct {
 		Session records.Session `json:"session"`
 		Task    struct {

@@ -10,7 +10,7 @@
 #   session-tier archive-fetch SESSION FROM TO
 #                                           the archive's first step: restore the copy FROM
 #                                           into the scratch directory, unless TO is kept
-#   session-tier archive-reduce             its second, in a container with no credential:
+#   session-tier archive-reduce             its second, in a pod with no credential or network:
 #                                           reduce what was fetched to the transcripts and
 #                                           the work not pushed (not the files a repository
 #                                           ignores: ignored.tsv lists them)
@@ -19,13 +19,14 @@
 #                                           session's other copies
 #   session-tier list SESSION               the session's copies
 #
-# The archive is three steps, each in a container of its own and only the
-# scratch directory shared, because reducing reads the session's own
-# repositories: git is run there with their configuration cut to what
-# names the repository (no fsmonitor, hooks, filters, external diff or
-# textconv, includes or transports), and with no credential to reach, so
-# that what a session wrote into a .git/config runs nowhere. Copy and
-# restore run nothing of the volume's.
+# The archive is three steps, each a Job of its own, a scratch volume all
+# they share, because reducing reads the session's own repositories: git
+# is run there with their configuration cut to what names the repository
+# (no fsmonitor, hooks, filters, external diff or textconv, includes,
+# transports or work tree elsewhere), in a pod with no credential, account
+# token or network, so that what a session wrote into a .git/config runs
+# nowhere and could reach nothing. Copy and restore run nothing of the
+# volume's.
 #
 # A copy is a restic snapshot tagged session=SESSION, copy=COPY and
 # tier=cold or archive, under the host name "sessions" (the nightly backup's
@@ -211,7 +212,7 @@ def git(repo, *args, check=True):
 # What of a repository's configuration is kept: what names it, its layout
 # and its remotes. Nothing that names a program, a file to include, a
 # filter or a driver.
-KEEP = re.compile(r"(core\.(repositoryformatversion|bare|worktree|filemode|symlinks|ignorecase|precomposeunicode"
+KEEP = re.compile(r"(core\.(repositoryformatversion|bare|filemode|symlinks|ignorecase|precomposeunicode"
                   r"|logallrefupdates|autocrlf|eol|safecrlf|checkstat|trustctime|splitindex|untrackedcache"
                   r"|sparsecheckout|sparsecheckoutcone|quotepath)|extensions\.[a-z]+|index\.[a-z]+"
                   r"|remote\..+\.(url|fetch|promisor|partialclonefilter)|branch\..+\.(remote|merge))")

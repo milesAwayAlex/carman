@@ -203,22 +203,29 @@ which must be the caller's).
   whole copy of the volume until then.
 - Reducing reads the session's own repositories, and a session could have
   written anything into a `.git/config` (an fsmonitor, an external diff, a
-  filter, hooks, an include), so the archive's Job is three containers
-  that share only `/scratch`: `archive-fetch` restores the cold copy there
-  and `archive` keeps what was reduced, both with the store's credentials;
-  between them `archive-reduce` runs in a bare init container, given only
-  the image, its limits and `/scratch` (no variable of the template's, no
-  other mount, no account token, no service links), and refuses to run with
-  a credential in its environment. Before git reads them, each git
-  directory's config in the copy is cut to the keys that name the
-  repository, its layout and remotes, and git runs with no system or user
+  filter, hooks, an include), so the archive is three Jobs on a scratch
+  volume of its own (`session-ID-scratch-UNIX`, labelled as a session's
+  volume), one after the other: `archive-fetch` restores the cold copy
+  there and `archive` keeps what was reduced, both from `session-tier` with
+  the store's credentials; between them `archive-reduce` runs in a pod of
+  its own from the bare template `session-reduce`: an account with no
+  annotations and no token, no variable, secret or volume but the scratch,
+  none of the labels the egress proxy (`app.kubernetes.io/component:
+  agent`) or the store's identity policy (`app: session-tier`) admits, and
+  a NetworkPolicy with no rule (`session-reduce-reaches-nothing`) that
+  denies it all traffic; no other policy of the chart selects it. The
+  dispatcher refuses to run the reduce from a template that is not bare
+  (`VolumeJob.Bare`), and the step refuses a credential in its
+  environment. Before git reads them, each git directory's config in the
+  copy is cut to the keys that name the repository, its layout and
+  remotes (not `core.worktree`), and git runs with no system or user
   configuration, `core.fsmonitor=false`, no hooks, no transport, no
   external diff or textconv, and submodules left alone. The keep refuses a
-  link in place of what was reduced, and the restic cache is in the home,
-  out of `/scratch`. Copy and restore run nothing of the volume's. What is
-  left: the reduce shares the pod's network, so where the store takes the
-  pod's cloud identity (a metadata server) a program that ran there could
-  ask for it; with the configuration cut, git runs none.
+  link in place of what was reduced. The scratch volume goes, with the
+  three Jobs, when the archive is kept or fails. Copy and restore run
+  nothing of the volume's. What is left: the deny-all policy holds only
+  where the cluster enforces NetworkPolicy; in a trial the sandbox's
+  policy that lets its pods reach each other selects the reduce's pod too.
 - Every restic command a tier Job runs waits for a lock another holds
   (`--retry-lock`, `BACKUP_RETRY_LOCK`, 20 minutes), and the nightly
   backup's forget, prune and check wait for a tier Job's (10 minutes). A
@@ -243,8 +250,11 @@ which must be the caller's).
   session's record names (its volume, a step's volume or Job) and that are
   older than an hour are deleted, each as `lifecycle.session.swept`. That
   takes a volume a first start or a restore made before a crash kept its
-  name off the record. The objects are listed before the records are read,
-  and a volume a pod mounts is left.
+  name off the record. The objects are listed before the records are read
+  (all of them at once, so a session changing tier is still named), and a
+  volume a pod mounts is left. A finished copy's or archive's Job, which
+  `agent.keepFinishedSeconds` kept three days, goes an hour after its step
+  is recorded, its log with it.
 - The reconciler's guards against a step and a wake on one session at once
   are in the dispatcher's process: one replica of the dispatcher, as the
   chart runs it. A second replica needs the record's step taken in the

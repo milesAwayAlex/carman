@@ -269,9 +269,13 @@ setting in the values:
   repository as they are, and `ignored.tsv` listing the ignored paths
   dropped, with their sizes. The Jobs come
   from the suspended CronJob `session-tier`, run by the dispatcher. An
-  archive reads the session's own repositories in a container of its own
-  with none of the store's credentials, git running nothing their
-  configuration names. Its commands and the nightly job's forget, prune
+  archive reads the session's own repositories in a Job of its own, from
+  the suspended CronJob `session-reduce`: its account `session-reduce` has
+  no cloud identity (give it no annotations) and no token, and the policy
+  `session-reduce-reaches-nothing` denies it all traffic, which holds where
+  the cluster enforces NetworkPolicy; git there runs nothing the
+  repositories' configuration names. Its work passes on a scratch volume
+  `session-ID-scratch-UNIX`, deleted after. Its commands and the nightly job's forget, prune
   and check wait for each other's lock (`BACKUP_RETRY_LOCK` in
   `backup.env`: 20m for the sessions', 10m for the night's; the night's
   `backup.deadlineSeconds` has to leave room for it). A hot session's

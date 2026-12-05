@@ -371,6 +371,9 @@ spec:
             {{- if .Values.backup.enabled }}
             - name: DISPATCHER_SESSION_REPOSITORY
               value: {{ required "backup.repository is required" .Values.backup.repository | quote }}
+            # The bare template the archive's reduce is made from (session-tier.yaml).
+            - name: DISPATCHER_SESSION_REDUCE_TEMPLATE
+              value: session-reduce
             {{- end }}
             {{- end }}
             # The database, as libpq's variables: the service and pg_dump
