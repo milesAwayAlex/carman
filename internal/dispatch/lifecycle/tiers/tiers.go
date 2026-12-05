@@ -63,6 +63,12 @@ const (
 	KindArchiving     = "archiving"
 	KindArchived      = "archived"
 	KindArchiveFailed = "archive.failed"
+	// KindDeleteRefused: a volume or Job the runner would not delete, as
+	// it is not labelled a session's; it is left as it is.
+	KindDeleteRefused = "delete.refused"
+	// KindSwept: a session's volume or volume Job that no record named,
+	// deleted by the sweep.
+	KindSwept = "swept"
 )
 
 // Params are the lifecycle's times and sizes (the chart's sessions: block).
@@ -190,6 +196,8 @@ type Store interface {
 	Sessions(ctx context.Context, tier string) ([]Session, error)
 	Session(ctx context.Context, id string) (Session, error)
 	Change(ctx context.Context, id, kind string, detail any, change func(*Session) error) (Session, error)
+	// Note is an event of a session, its record there or not, and no change.
+	Note(ctx context.Context, id, kind string, detail any) error
 }
 
 // Job is one run of session-tier, with the session's volume at /session
@@ -232,7 +240,23 @@ type Runner interface {
 	// DeleteJob ends a Job that runs, and its pod, or removes one that
 	// ended; one that is not there is not an error.
 	DeleteJob(ctx context.Context, name string) error
+	// Objects are the session volumes and volume Jobs there are, by label.
+	Objects(ctx context.Context) ([]Object, error)
 }
+
+// Object is a session's volume or volume Job, as the cluster lists it.
+type Object struct {
+	Kind    string // ObjectVolume or ObjectJob
+	Name    string
+	Session string // its session label
+	Created time.Time
+}
+
+// The kinds of Object.
+const (
+	ObjectVolume = "volume"
+	ObjectJob    = "job"
+)
 
 // Reconciler runs the transitions.
 type Reconciler struct {
@@ -245,6 +269,7 @@ type Reconciler struct {
 	mu    sync.Mutex
 	locks map[string]*sync.Mutex
 	woken map[string]time.Time
+	swept time.Time
 }
 
 // wokenWindow: a session Ensure gave its volume to is not copied for this
@@ -316,6 +341,12 @@ func (r *Reconciler) Run(ctx context.Context) {
 	for {
 		if err := r.Tick(ctx); err != nil && ctx.Err() == nil {
 			r.log().Warn("session tiers", "error", err)
+		}
+		if now := r.now(); now.Sub(r.swept) >= sweepEvery {
+			r.swept = now
+			if err := r.Sweep(ctx); err != nil && ctx.Err() == nil {
+				r.log().Warn("session tiers: sweep", "error", err)
+			}
 		}
 		select {
 		case <-ctx.Done():
@@ -612,10 +643,22 @@ func (r *Reconciler) result(ctx context.Context, j Job) (JobResult, error) {
 }
 
 func (r *Reconciler) copyWatch(ctx context.Context, s Session, now time.Time) error {
-	name := s.Tiering.Ref
-	if s.Tier != TierHot {
-		return nil // woken meanwhile: Ensure abandoned it
+	l := r.lock(s.ID)
+	if !l.TryLock() {
+		return nil // Ensure has it
 	}
+	defer l.Unlock()
+	// Read again under the lock: a wake may have abandoned the copy and
+	// deleted its Job since the tick read the record, and the Job is not
+	// to be made again (review S9).
+	s, err := r.Store.Session(ctx, s.ID)
+	if err != nil {
+		return err
+	}
+	if s.Tiering == nil || s.Tiering.Op != OpCopy || s.Tier != TierHot {
+		return nil
+	}
+	name := s.Tiering.Ref
 	res, err := r.result(ctx, r.copyJob(s.ID, s.Volume, name))
 	if err != nil || !res.Done {
 		return err
@@ -634,9 +677,6 @@ func (r *Reconciler) copyWatch(ctx context.Context, s Session, now time.Time) er
 			}))
 		return ignoreStale(cerr)
 	}
-	l := r.lock(s.ID)
-	l.Lock()
-	defer l.Unlock()
 	cp := &Copy{Repository: r.Params.Repository, Snapshot: got.Snapshot, Bytes: got.Bytes, At: now}
 	_, err = r.Store.Change(ctx, s.ID, KindCold, map[string]any{"copy": name, "snapshot": got.Snapshot, "bytes": got.Bytes, "files": got.Files, "volume": s.Volume, "forgot": got.Forgot},
 		expect(OpCopy, name, func(c *Session) error {
@@ -680,7 +720,15 @@ func (r *Reconciler) deleteOldLocked(ctx context.Context, s Session) error {
 	if pod, err := r.Runner.PodOnVolume(ctx, vol); err != nil || pod != "" {
 		return err
 	}
-	if err := r.Runner.DeleteVolume(ctx, vol); err != nil {
+	if err := r.Runner.DeleteVolume(ctx, vol); errors.Is(err, ErrRefused) {
+		// Not labelled a session's: left, the step dropped, on record (review S10).
+		_, cerr := r.Store.Change(ctx, s.ID, KindDeleteRefused, map[string]any{"volume": vol, "error": clip(err.Error())},
+			expect(OpDelete, vol, func(c *Session) error {
+				c.Tiering = nil
+				return nil
+			}))
+		return ignoreStale(cerr)
+	} else if err != nil {
 		return fmt.Errorf("deleting the volume %s: %w", vol, err)
 	}
 	_, err := r.Store.Change(ctx, s.ID, KindVolumeDeleted, map[string]any{"volume": vol},
@@ -753,6 +801,7 @@ func (r *Reconciler) Ensure(ctx context.Context, id string) (string, error) {
 		// attached keeps the woken session's pod from starting elsewhere.
 		if err := r.Runner.DeleteJob(ctx, s.Tiering.Ref); err != nil {
 			r.log().Warn("ending an abandoned copy's Job", "job", s.Tiering.Ref, "error", err)
+			r.noteRefused(ctx, id, "job", s.Tiering.Ref, err)
 		}
 		return s.Volume, nil
 	case s.Tier != TierCold && s.Tier != TierArchive:
@@ -844,7 +893,9 @@ func (r *Reconciler) restoreStart(ctx context.Context, s Session, now time.Time)
 			return nil
 		})
 	if err != nil {
-		_ = r.Runner.DeleteVolume(ctx, vol)
+		if derr := r.Runner.DeleteVolume(ctx, vol); derr != nil {
+			r.noteRefused(ctx, s.ID, "volume", vol, derr)
+		}
 		return err
 	}
 	return r.Runner.RunOnVolume(ctx, r.restoreJob(s, vol, now))
@@ -887,6 +938,7 @@ func (r *Reconciler) restoreWatch(ctx context.Context, s Session) (string, bool,
 	}
 	if derr := r.Runner.DeleteVolume(ctx, vol); derr != nil {
 		r.log().Warn("deleting a volume a restore failed on", "volume", vol, "error", derr)
+		r.noteRefused(ctx, s.ID, "volume", vol, derr)
 	}
 	_, cerr := r.Store.Change(ctx, s.ID, KindRestoreFailed, map[string]any{"volume": vol, "error": clip(err.Error())},
 		expect(OpRestore, vol, func(c *Session) error {
@@ -980,4 +1032,90 @@ func ignoreStale(err error) error {
 		return nil
 	}
 	return err
+}
+
+// noteRefused puts on record a delete the runner refused, as the object is
+// not labelled a session's (review S10); other errors are only logged.
+func (r *Reconciler) noteRefused(ctx context.Context, id, what, name string, err error) {
+	if !errors.Is(err, ErrRefused) {
+		return
+	}
+	if nerr := r.Store.Note(ctx, id, KindDeleteRefused, map[string]any{what: name, "error": clip(err.Error())}); nerr != nil {
+		r.log().Warn("recording a refused delete", what, name, "error", nerr)
+	}
+}
+
+// --- leftovers ---
+
+const (
+	// sweepEvery is how often Run looks for leftovers.
+	sweepEvery = 10 * time.Minute
+	// LeftoverAge is how old a volume or Job no record names must be to be
+	// swept: older than any step takes from making one to naming it.
+	LeftoverAge = time.Hour
+)
+
+// Sweep deletes the session volumes and volume Jobs that no session's
+// record names and that are older than LeftoverAge, each on record (review
+// S9): a volume made by a step that stopped before its record named it (a
+// first start's, a restore's), a Job made again for a step a wake had
+// abandoned. The objects are listed before the records are read, so one a
+// record names by then is kept; the runner deletes only what is labelled
+// a session's, and no volume a pod mounts.
+func (r *Reconciler) Sweep(ctx context.Context) error {
+	objs, err := r.Runner.Objects(ctx)
+	if err != nil || len(objs) == 0 {
+		return err
+	}
+	named := map[string]bool{}
+	for _, tier := range []string{TierPod, TierHeld, TierHot, TierCold, TierArchive} {
+		ss, err := r.Store.Sessions(ctx, tier)
+		if err != nil {
+			return fmt.Errorf("sweep: %w", err)
+		}
+		for _, s := range ss {
+			named[ObjectVolume+"/"+s.Volume] = true
+			if t := s.Tiering; t != nil {
+				switch t.Op {
+				case OpDelete, OpRestore:
+					named[ObjectVolume+"/"+t.Ref] = true
+				}
+				switch t.Op {
+				case OpCopy, OpArchive:
+					named[ObjectJob+"/"+t.Ref] = true
+				case OpRestore:
+					named[ObjectJob+"/"+opName(OpRestore, s.ID, t.Started)] = true
+				}
+			}
+		}
+	}
+	now := r.now()
+	var errs []error
+	for _, o := range objs {
+		if o.Name == "" || named[o.Kind+"/"+o.Name] || now.Sub(o.Created) < LeftoverAge {
+			continue
+		}
+		switch o.Kind {
+		case ObjectVolume:
+			if pod, err := r.Runner.PodOnVolume(ctx, o.Name); err != nil || pod != "" {
+				errs = append(errs, err)
+				continue
+			}
+			err = r.Runner.DeleteVolume(ctx, o.Name)
+		case ObjectJob:
+			err = r.Runner.DeleteJob(ctx, o.Name)
+		default:
+			continue
+		}
+		if err != nil {
+			errs = append(errs, fmt.Errorf("sweeping the %s %s: %w", o.Kind, o.Name, err))
+			r.noteRefused(ctx, o.Session, o.Kind, o.Name, err)
+			continue
+		}
+		if err := r.Store.Note(ctx, o.Session, KindSwept, map[string]any{o.Kind: o.Name, "created": o.Created,
+			"why": "no record names it, and it is older than " + LeftoverAge.String()}); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
 }

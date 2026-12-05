@@ -762,6 +762,23 @@ func (s *Service) SessionEvent(ctx context.Context, id, kind string, detail any,
 	return out, err
 }
 
+// SessionNote appends lifecycle.session.KIND with detail and changes no
+// record: what was done to a session's objects that no record names (the
+// tiers' sweep), the session's record there or not.
+func (s *Service) SessionNote(ctx context.Context, id, kind string, detail any) error {
+	if kind == "" || strings.ContainsAny(kind, " /") {
+		return fmt.Errorf("%w: a session event's kind is a word, dots between parts", ErrInvalid)
+	}
+	b, err := json.Marshal(map[string]any{"detail": detail})
+	if err != nil {
+		return err
+	}
+	typ := SessionPrefix + kind
+	return s.Store.Update(ctx, func(tx Tx) error {
+		return tx.Append(dispatch.Event{ID: eventID(typ, id), Type: typ, Source: dispatch.Source, Subject: id, Time: tx.Now(), Data: b})
+	})
+}
+
 func sessionEvent(tx Tx, typ string, ss Session, data map[string]any) error {
 	data["task"], data["tier"], data["activity"] = ss.Task, ss.Tier, ss.Activity
 	b, err := json.Marshal(data)

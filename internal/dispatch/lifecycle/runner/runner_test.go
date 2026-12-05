@@ -613,6 +613,20 @@ func TestR6_DeletesOnlyItsOwn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// What the tiers' sweep looks at: the labelled volumes and volume jobs only.
+	h.api.jobs["copy-x-3"] = map[string]any{"metadata": map[string]any{"name": "copy-x-3", "creationTimestamp": "2026-12-05T07:00:00Z",
+		"labels": map[string]any{"lifecycle": "volume-job", "session": "0123abcd"}}}
+	objs, err := h.runner.Objects(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, o := range objs {
+		names = append(names, fmt.Sprintf("%v %s %s %s", o.Volume, o.Name, o.Session, o.Created.Format(time.Kitchen)))
+	}
+	if want := "[true " + vol + " 0123abcd-0000-4000-8000-000000000002 12:00AM false copy-x-3 0123abcd 7:00AM]"; fmt.Sprint(names) != want {
+		t.Errorf("objects %v; want %s", names, want)
+	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodDelete && strings.HasSuffix(r.URL.Path, "/"+vol) {
 			h.api.mu.Lock()

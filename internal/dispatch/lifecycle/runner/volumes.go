@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"carman/internal/dispatch"
 	"carman/internal/dispatch/kube"
@@ -102,6 +103,44 @@ func (r *Runner) DeleteVolume(ctx context.Context, name string) error {
 		}
 	}
 	return r.deleteUID(ctx, path, uid)
+}
+
+// Object is a session's volume (labelled lifecycle=session) or a volume
+// job (lifecycle=volume-job), as the cluster lists it.
+type Object struct {
+	Volume  bool
+	Name    string
+	Session string
+	Created time.Time
+}
+
+// Objects lists the session volumes and volume jobs of the namespace.
+func (r *Runner) Objects(ctx context.Context) ([]Object, error) {
+	if r.Kube == nil {
+		return nil, errors.New("the runner has no cluster client")
+	}
+	var out []Object
+	for _, k := range []struct {
+		resource, lifecycle string
+	}{{"persistentvolumeclaims", "session"}, {"jobs", "volume-job"}} {
+		var list struct {
+			Items []struct {
+				Metadata struct {
+					Name    string            `json:"name"`
+					Created time.Time         `json:"creationTimestamp"`
+					Labels  map[string]string `json:"labels"`
+				} `json:"metadata"`
+			} `json:"items"`
+		}
+		if err := r.Kube.Do(ctx, http.MethodGet, r.Kube.List(k.resource, LabelLifecycle+"="+k.lifecycle), nil, &list); err != nil {
+			return nil, err
+		}
+		for _, it := range list.Items {
+			out = append(out, Object{Volume: k.resource == "persistentvolumeclaims", Name: it.Metadata.Name,
+				Session: it.Metadata.Labels[LabelSession], Created: it.Metadata.Created})
+		}
+	}
+	return out, nil
 }
 
 // DeleteJob ends a Job of the runner's (labelled lifecycle=session or

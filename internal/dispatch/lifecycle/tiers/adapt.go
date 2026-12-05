@@ -60,6 +60,10 @@ func (a Records) Session(ctx context.Context, id string) (Session, error) {
 	return view(s, t), nil
 }
 
+func (a Records) Note(ctx context.Context, id, kind string, detail any) error {
+	return a.Service.SessionNote(ctx, id, kind, detail)
+}
+
 // Change reads the session's task first: what a change checks of the task
 // is as it was a moment before, which only delays a step by one look.
 func (a Records) Change(ctx context.Context, id, kind string, detail any, change func(*Session) error) (Session, error) {
@@ -184,6 +188,22 @@ func (p Pods) DeleteVolume(ctx context.Context, name string) error {
 
 func (p Pods) DeleteJob(ctx context.Context, name string) error {
 	return p.Runner.DeleteJob(ctx, name)
+}
+
+func (p Pods) Objects(ctx context.Context) ([]Object, error) {
+	vs, err := p.Runner.Objects(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Object, 0, len(vs))
+	for _, o := range vs {
+		kind := ObjectJob
+		if o.Volume {
+			kind = ObjectVolume
+		}
+		out = append(out, Object{Kind: kind, Name: o.Name, Session: o.Session, Created: o.Created})
+	}
+	return out, nil
 }
 
 func (p Pods) PodOnVolume(ctx context.Context, volume string) (string, error) {

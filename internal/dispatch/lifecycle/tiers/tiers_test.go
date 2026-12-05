@@ -17,6 +17,10 @@ type store struct {
 	sessions map[string]Session
 	events   []string // KIND session
 	details  []map[string]any
+	notes    []string // KIND session object
+	// afterList runs once after Sessions lists, as if between a tick's
+	// read and its step.
+	afterList func()
 }
 
 func newStore(ss ...Session) *store {
@@ -53,7 +57,22 @@ func (st *store) Sessions(_ context.Context, tier string) ([]Session, error) {
 		}
 	}
 	slices.SortFunc(out, func(a, b Session) int { return strings.Compare(a.ID, b.ID) })
+	if f := st.afterList; f != nil && len(out) > 0 {
+		st.afterList = nil
+		st.mu.Unlock()
+		f()
+		st.mu.Lock()
+	}
 	return out, nil
+}
+
+func (st *store) Note(_ context.Context, id, kind string, detail any) error {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	d, _ := detail.(map[string]any)
+	obj := fmt.Sprint(d["volume"], d["job"])
+	st.notes = append(st.notes, kind+" "+id+" "+obj)
+	return nil
 }
 
 func (st *store) Session(_ context.Context, id string) (Session, error) {
@@ -137,6 +156,8 @@ type fakeRunner struct {
 	runErr      error
 	nextVol     int
 	onResult    func(name string) // called when a result is read
+	objects     []Object
+	refuse      map[string]bool // names DeleteVolume and DeleteJob refuse
 }
 
 func newFakeRunner(volumes ...string) *fakeRunner {
@@ -194,6 +215,9 @@ func (r *fakeRunner) NewVolume(_ context.Context, session string) (string, error
 func (r *fakeRunner) DeleteVolume(_ context.Context, name string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.refuse[name] {
+		return fmt.Errorf("%w: volume %s is labelled lifecycle=\"\"", ErrRefused, name)
+	}
 	delete(r.volumes, name)
 	r.deleted = append(r.deleted, name)
 	return nil
@@ -226,9 +250,18 @@ func (r *fakeRunner) lastLocked(prefix string) string {
 	return ""
 }
 
+func (r *fakeRunner) Objects(context.Context) ([]Object, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.objects), nil
+}
+
 func (r *fakeRunner) DeleteJob(_ context.Context, name string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.refuse[name] {
+		return fmt.Errorf("%w: job %s", ErrRefused, name)
+	}
 	r.jobsDeleted = append(r.jobsDeleted, name)
 	delete(r.jobs, name)
 	delete(r.results, name)
@@ -873,4 +906,111 @@ func TestSecondArchiveHasItsOwnName(t *testing.T) {
 	if s := st.get(t, sid); s.Tier != TierArchive || s.Archive == nil || s.Archive.Snapshot != "archive-2" || s.Cold != nil {
 		t.Fatalf("after the second archive: %+v archive %+v cold %+v", s, s.Archive, s.Cold)
 	}
+}
+
+// TestR6_CopyWatchReadsAgain: a wake that abandons a copy between the
+// tick's read and its look at the copy's Job leaves no Job made again
+// (review S9: copyWatch worked from the stale read and made the abandoned
+// copy's Job again, which on several nodes holds the volume).
+func TestR6_CopyWatchReadsAgain(t *testing.T) {
+	r, st, rn, c := setup(hot(finished))
+	c.add(2 * time.Hour)
+	tick(t, r)
+	name := rn.last(t, "copy-")
+	// The Job is gone (removed after it ended, or never there): a look
+	// at it makes it again, unless the copy was abandoned.
+	rn.mu.Lock()
+	delete(rn.jobs, name)
+	delete(rn.results, name)
+	rn.mu.Unlock()
+	st.afterList = func() {
+		if _, err := r.Ensure(context.Background(), sid); err != nil {
+			t.Errorf("ensure: %v", err)
+		}
+	}
+	tick(t, r)
+	rn.mu.Lock()
+	defer rn.mu.Unlock()
+	if _, ok := rn.jobs[name]; ok {
+		t.Fatalf("the abandoned copy's Job was made again: made %v", rn.made)
+	}
+	if s := st.sessions[sid]; s.Tier != TierHot || (s.Tiering != nil && s.Tiering.Op != OpNone) {
+		t.Fatalf("after the wake: %+v %+v", s, s.Tiering)
+	}
+}
+
+// TestR6_DeleteRefusedOnRecord: a volume the runner will not delete (not
+// labelled a session's, review S10) is left, and that is on the record;
+// the step is not tried again at every tick.
+func TestR6_DeleteRefusedOnRecord(t *testing.T) {
+	r, st, rn, c := setup(hot(finished))
+	vol := "session-" + sid
+	rn.refuse = map[string]bool{vol: true}
+	c.add(2 * time.Hour)
+	tick(t, r)
+	name := rn.last(t, "copy-")
+	rn.finish(name, 0, saidJSON(name, "5e5e", ""))
+	tick(t, r)
+	s := st.get(t, sid)
+	if s.Tier != TierCold || s.Tiering != nil || !rn.volumes[vol] {
+		t.Fatalf("after a refused delete: tier %s, tiering %+v, volume kept %v", s.Tier, s.Tiering, rn.volumes[vol])
+	}
+	if k := st.kinds(); k[len(k)-1] != KindDeleteRefused || st.detail(KindDeleteRefused)["volume"] != vol {
+		t.Fatalf("events %v, detail %v", k, st.detail(KindDeleteRefused))
+	}
+	n := len(st.kinds())
+	tick(t, r)
+	if len(st.kinds()) != n {
+		t.Errorf("tried again: %v", st.kinds()[n:])
+	}
+}
+
+// TestR6_SweepsLeftovers: a session volume or volume Job no record names,
+// older than an hour, is deleted on record; one a record names, a young
+// one, one a pod mounts and one the runner refuses are left (review S9).
+func TestR6_SweepsLeftovers(t *testing.T) {
+	other := "22222222-2222-4333-8444-555555555555"
+	r, st, rn, c := setup(hot(), hot(func(s *Session) {
+		s.ID, s.Tier, s.Volume, s.Cold = other, TierCold, "", &Copy{Snapshot: "5e5e"}
+		s.Tiering = &Tiering{Op: OpRestore, Ref: "session-" + other + "-3", Started: t0.Add(-2 * time.Hour)}
+	}))
+	old, young := t0.Add(-2*time.Hour), t0.Add(-10*time.Minute)
+	restoreJob := opName(OpRestore, other, t0.Add(-2*time.Hour))
+	rn.objects = []Object{
+		{Kind: ObjectVolume, Name: "session-" + sid, Session: sid, Created: old},             // named: the hot session's
+		{Kind: ObjectVolume, Name: "session-" + sid + "-2", Session: sid, Created: old},      // a leftover
+		{Kind: ObjectVolume, Name: "session-" + sid + "-4", Session: sid, Created: young},    // too young to tell
+		{Kind: ObjectVolume, Name: "session-" + other + "-3", Session: other, Created: old},  // named: a restore's
+		{Kind: ObjectVolume, Name: "session-" + other + "-2", Session: other, Created: old},  // a pod has it
+		{Kind: ObjectVolume, Name: "session-" + other + "-1", Session: other, Created: old},  // refused
+		{Kind: ObjectJob, Name: restoreJob, Session: other, Created: old},                    // named: the restore's Job
+		{Kind: ObjectJob, Name: "copy-" + sid + "-1700000000", Session: sid, Created: old},   // a leftover
+		{Kind: ObjectJob, Name: "copy-" + sid + "-1800000000", Session: sid, Created: young}, // too young
+	}
+	for _, o := range rn.objects {
+		if o.Kind == ObjectVolume {
+			rn.volumes[o.Name] = true
+		}
+	}
+	rn.pods["session-"+other+"-2"] = "someone"
+	rn.refuse = map[string]bool{"session-" + other + "-1": true}
+	if err := r.Sweep(context.Background()); err == nil || !errors.Is(err, ErrRefused) {
+		t.Fatalf("sweep: %v; want the refusal said", err)
+	}
+	slices.Sort(rn.deleted)
+	if want := []string{"session-" + sid + "-2"}; !slices.Equal(rn.deleted, want) {
+		t.Errorf("volumes deleted %v; want %v", rn.deleted, want)
+	}
+	if want := []string{"copy-" + sid + "-1700000000"}; !slices.Equal(rn.jobsDeleted, want) {
+		t.Errorf("jobs deleted %v; want %v", rn.jobsDeleted, want)
+	}
+	want := []string{KindDeleteRefused + " " + other + " session-" + other + "-1<nil>",
+		KindSwept + " " + sid + " <nil>copy-" + sid + "-1700000000", KindSwept + " " + sid + " session-" + sid + "-2<nil>"}
+	got := slices.Clone(st.notes)
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Errorf("on record %q; want %q", got, want)
+	}
+	_ = c
 }
