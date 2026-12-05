@@ -288,6 +288,12 @@ spec:
             - name: DISPATCHER_SESSION_VOLUME_CLASS
               value: {{ . | quote }}
             {{- end }}
+            {{- if .volume.madeElsewhere }}
+            # A trial's: the cluster lets its dispatcher make no volumes, and
+            # its check makes each session's.
+            - name: DISPATCHER_SESSION_VOLUMES_ELSEWHERE
+              value: "true"
+            {{- end }}
             {{- if .cache.storage }}
             - name: DISPATCHER_SESSION_CACHE_CLAIM
               value: agent-session-caches

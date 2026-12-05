@@ -470,3 +470,36 @@ func TestVolumes(t *testing.T) {
 		t.Errorf("result = %v %d %q %v", done, code, last, err)
 	}
 }
+
+// A dispatcher the cluster lets make no volumes: an error, unless the
+// installation (a trial) says its volumes are made elsewhere.
+func TestVolumeRefused(t *testing.T) {
+	for _, elsewhere := range []bool{false, true} {
+		h := newHarness(t)
+		h.runner.VolumesElsewhere = elsewhere
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.Contains(r.URL.Path, "persistentvolumeclaims") {
+				w.WriteHeader(http.StatusForbidden)
+				io.WriteString(w, `{"reason":"Forbidden"}`)
+				return
+			}
+			h.api.serve(w, r)
+		}))
+		t.Cleanup(srv.Close)
+		h.runner.Kube.Base = srv.URL
+		h.starter.Client.Base = srv.URL
+		task, err := h.records.CreateAs(context.Background(), "owner", "", records.NewTask{Title: "x", Agent: "builder"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		task, _, _ = h.records.Task(context.Background(), task.ID)
+		if elsewhere {
+			s, _, _ := h.records.Session(context.Background(), task.Sessions[0])
+			if s.Volume != "session-"+s.ID || len(h.submitted) != 1 {
+				t.Errorf("made elsewhere: volume %q, submitted %d", s.Volume, len(h.submitted))
+			}
+		} else if task.State != records.Escalated || len(h.submitted) != 0 {
+			t.Errorf("refused: task %s (%s), submitted %d; want escalated, nothing started", task.State, task.Waits, len(h.submitted))
+		}
+	}
+}

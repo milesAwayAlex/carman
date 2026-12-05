@@ -336,9 +336,10 @@ func answerable(t message.Taken, session string) []string {
 // turn runs one turn of the harness and answers what it was given.
 func (s *Supervisor) turn(ctx context.Context, prompt string, answer []string) (TurnResult, error) {
 	s.gate.reset()
-	s.report(ctx, runner.Report{Kind: runner.KindTurn, Messages: answer})
+	resume := s.Transcript() != ""
+	s.report(ctx, runner.Report{Kind: runner.KindTurn, Messages: answer, Resume: resume})
 	p := s.reply.Profile
-	t := Turn{Session: s.Session, Resume: s.Transcript() != "", Prompt: prompt, Model: p.Model, Effort: p.Effort,
+	t := Turn{Session: s.Session, Resume: resume, Prompt: prompt, Model: p.Model, Effort: p.Effort,
 		Budget: s.Budget, Flags: p.Flags, Cwd: filepath.Join(s.Dir, "work"), Name: s.reply.Task.ID,
 		Started: func(pid int) { s.mu.Lock(); s.harness = pid; s.mu.Unlock() }}
 	res, err := s.Harness.Turn(ctx, t)

@@ -86,6 +86,11 @@ type Config struct {
 	// Labels go on every object the runner makes (the installation's
 	// pod labels).
 	Labels map[string]string
+	// VolumesElsewhere is for a trial whose dispatcher the cluster lets
+	// make no volumes: refused, the runner takes the volume of the
+	// session's name as made by someone who may (the trial's check), and
+	// the pod waits for it. Off, a refusal is an error.
+	VolumesElsewhere bool
 }
 
 func (c Config) grace() time.Duration {
@@ -188,14 +193,24 @@ func (r *Runner) Begin(ctx context.Context, taskID string) (Session, error) {
 	if s.Volume == "" {
 		// Its first volume may be there from a Begin that did not finish.
 		vol := "session-" + s.ID
+		detail := map[string]any{"volume": vol}
 		err := r.Kube.Do(ctx, http.MethodGet, r.Kube.Path("persistentvolumeclaims")+"/"+vol, nil, nil)
 		if kube.IsStatus(err, http.StatusNotFound) {
 			vol, err = r.NewVolume(ctx, s.ID)
+			detail["volume"] = vol
+		}
+		if r.VolumesElsewhere && kube.IsStatus(err, http.StatusForbidden) {
+			// A dispatcher the cluster lets make no volumes (a trial's, where
+			// the installation has not given it the right): the volume of
+			// the session's name is to be made by someone who may, and its
+			// pod waits for it.
+			vol, err = "session-"+s.ID, nil
+			detail["volume"], detail["made"] = vol, "elsewhere: the cluster lets this dispatcher make no volumes"
 		}
 		if err != nil {
 			return s, fmt.Errorf("session %s: its volume: %w", s.ID, err)
 		}
-		s, err = r.Records.SessionEvent(ctx, s.ID, "volume", map[string]any{"volume": vol},
+		s, err = r.Records.SessionEvent(ctx, s.ID, "volume", detail,
 			func(x *Session) error { x.Volume = vol; return nil })
 		if err != nil {
 			return s, err

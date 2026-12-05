@@ -35,7 +35,9 @@ func sessionRunningOf(getenv func(string) string) (*sessionRunning, error) {
 		return nil, nil
 	}
 	cfg := runner.Config{Agents: map[string]bool{}, VolumeSize: getenv("DISPATCHER_SESSION_VOLUME_SIZE"),
-		StorageClass: getenv("DISPATCHER_SESSION_VOLUME_CLASS"), CacheClaim: getenv("DISPATCHER_SESSION_CACHE_CLAIM")}
+		StorageClass: getenv("DISPATCHER_SESSION_VOLUME_CLASS"), CacheClaim: getenv("DISPATCHER_SESSION_CACHE_CLAIM"),
+		// A trial's: volumes made by its check (sessions.volume.madeElsewhere).
+		VolumesElsewhere: getenv("DISPATCHER_SESSION_VOLUMES_ELSEWHERE") == "true"}
 	for _, a := range agents {
 		cfg.Agents[a] = true
 	}

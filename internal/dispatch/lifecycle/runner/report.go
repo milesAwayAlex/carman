@@ -47,8 +47,10 @@ type Report struct {
 	What []string `json:"what,omitempty"`
 	// Why, in words: of hot, failed, and the turn's messages.
 	Reason string `json:"reason,omitempty"`
-	// Of turn: the messages it was given.
+	// Of turn: the messages it was given, and whether the conversation was
+	// there to resume (else it began).
 	Messages []string `json:"messages,omitempty"`
+	Resume   bool     `json:"resume,omitempty"`
 }
 
 // PodReply is what a pod is told at its start: the task, what to answer,
@@ -94,7 +96,7 @@ func (r *Runner) Report(ctx context.Context, agent, pod string, rep Report) (any
 	case KindPod:
 		return r.pod(ctx, pod, s, rep)
 	case KindTurn:
-		detail["messages"] = rep.Messages
+		detail["messages"], detail["resume"] = rep.Messages, rep.Resume
 		change = func(x *Session) error {
 			x.Tier, x.Activity = records.TierPod, records.Turn
 			// The messages it was woken or started for are given to this
