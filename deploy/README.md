@@ -1253,7 +1253,7 @@ the attempt ends, and `dispatch status` lists such runs:
       12-04 20:00 price-review review: asked for claude-opus-5-5, answered by claude-sonnet-5-5
 
 A session at a terminal prints no such record, so its harness's own
-word is read (ADR new-model-switch-is-told): when a harness changes a
+word is read (ADR 0092): when a harness changes a
 session's model by itself it writes an entry into the conversation's
 record, the session's hook finds it at the end of the turn, and the
 dispatcher records it (`session.model.switched`). You are told through

@@ -16,7 +16,7 @@ import (
 // account has no consent for, where a request was refused and is run
 // again on another. It writes an entry of its own into the conversation's
 // record each time, and the session's hook reads those entries as the
-// record grows and tells the dispatcher (ADR new-model-switch-is-told).
+// record grows and tells the dispatcher (ADR 0092).
 // Only the harness's entries are told: a person's /model is theirs.
 
 const (

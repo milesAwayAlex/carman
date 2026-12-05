@@ -37,7 +37,7 @@ type session struct {
 	OpenedBy, Closed string
 	// Switched says, of a session the dispatcher marks as put off its
 	// model by its harness, what it asked for and what it is on (ADR
-	// new-model-switch-is-told); SwitchedAt since when.
+	// 0092); SwitchedAt since when.
 	Switched   string
 	SwitchedAt time.Time
 }

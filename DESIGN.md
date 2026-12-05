@@ -854,7 +854,7 @@ which are the weakest parts. Three things are meant to keep that manageable:
   The value is off as shipped: the variable also stops the harness
   running a refused request again on another model, and compaction of a
   session answered on usage credits.
-- A change of model by a harness is told (ADR new-model-switch-is-told,
+- A change of model by a harness is told (ADR 0092,
   proposed): the harness writes an entry of its own into the
   conversation's record when it changes a session's model by itself, and
   the session's hook, at the end of each turn, a moment after it (the

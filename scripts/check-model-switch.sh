@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # A change of model by a session's harness is told (ADR
-# new-model-switch-is-told), end to end in a trial with a real harness and
+# 0092), end to end in a trial with a real harness and
 # no model: a standing agent's pod with one session, in front of the
 # stand-in. The harness writes an entry into the conversation's record when
 # it changes the model by itself; getting a real harness to do that takes

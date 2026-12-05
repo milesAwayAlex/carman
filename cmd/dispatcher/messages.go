@@ -456,7 +456,7 @@ func hook(ctx context.Context, flags map[string][]string) error {
 	}
 	// What the harness wrote into the conversation's record about changing
 	// the model by itself, since the last look (ADR
-	// new-model-switch-is-told). Told when there is something to tell.
+	// 0092). Told when there is something to tell.
 	lookedBy := func(c *api.Client) {
 		r, tell := lookForSwitches(in.SessionID, in.TranscriptPath)
 		if !tell {

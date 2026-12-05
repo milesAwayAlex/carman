@@ -78,7 +78,7 @@ func (s *Service) Visit(ctx context.Context, c Caller, id string) error {
 		Type: TypeVisited, Source: Source, Subject: id, Time: at}); err != nil {
 		return err
 	}
-	// He has seen which model it is on (ADR new-model-switch-is-told).
+	// He has seen which model it is on (ADR 0092).
 	return s.seenSwitched(ctx, x)
 }
 
@@ -252,7 +252,7 @@ type Peer struct {
 	// Switched says, of a session whose harness put it off its model and
 	// that is marked so (not back on it, no other chosen, not seen by the
 	// owner), what it asked for, what it is on, since when and why (ADR
-	// new-model-switch-is-told); SwitchedAt is since when.
+	// 0092); SwitchedAt is since when.
 	Switched   string    `json:"switched,omitempty"`
 	SwitchedAt time.Time `json:"switched_at,omitzero"`
 }

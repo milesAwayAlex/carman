@@ -1,4 +1,4 @@
-# new-model-switch-is-told: A change of model by a session's harness is recorded, told to the owner when it puts the session off its model, and marked until it is settled
+# 0092: A change of model by a session's harness is recorded, told to the owner when it puts the session off its model, and marked until it is settled
 
 Status: Proposed (2026-12-05). Adds to ADR 0090 (a run says which model
 answered it).

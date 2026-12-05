@@ -76,7 +76,7 @@ func (m *modelSetup) sw(entry, kind, from, to string) message.ModelSwitch {
 	return message.ModelSwitch{Entry: entry, Kind: kind, From: from, To: to, At: m.c.now().UTC()}
 }
 
-// TestR2AHarnessSwitchOfModelIsRecorded (ADR new-model-switch-is-told):
+// TestR2AHarnessSwitchOfModelIsRecorded (ADR 0092):
 // what a session's hook found in its conversation's record is taken by
 // the dispatcher: each switch recorded once, by its entry; the session
 // marked as on another model than it asked for until that model answers

@@ -30,7 +30,7 @@ func answer(model string, side bool) string {
 }
 
 // TestR2TheRecordIsReadForTheHarnessSwitches (ADR
-// new-model-switch-is-told): what the hook finds in what a conversation's
+// 0092): what the hook finds in what a conversation's
 // record gained. Only the harness's own entries of a change of model, of
 // the main conversation; the model that answered last after the last of
 // them; each line once, across looks; and nothing that goes wrong (no

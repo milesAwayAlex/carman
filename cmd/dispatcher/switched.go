@@ -15,7 +15,7 @@ import (
 )
 
 // A harness that changes a session's model by itself writes an entry of
-// its own into the conversation's record (ADR new-model-switch-is-told):
+// its own into the conversation's record (ADR 0092):
 // a line of type system whose subtype is model_fallback,
 // model_consent_fallback or model_refusal_fallback, with the model asked
 // for and the model taken. The session's hook, at the end of each turn, a

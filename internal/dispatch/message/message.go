@@ -150,7 +150,7 @@ type Session struct {
 	Closed   *Opening `json:"closed,omitempty"`
 	// Switched is the change of model its harness made by itself that it
 	// has not come back from: asked for one model, answered by another
-	// (ADR new-model-switch-is-told). Nil: on the model it asked for, as
+	// (ADR 0092). Nil: on the model it asked for, as
 	// far as its harness said.
 	Switched *ModelSwitch `json:"switched,omitempty"`
 }

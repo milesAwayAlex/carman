@@ -44,7 +44,7 @@ var Watched = []string{kube.TypeJobEnded, kube.TypeRunMissed, dispatch.TypeNotSt
 	TypeModelSwitched, TypeRunUsage}
 
 // A harness that changed a model by itself (ADR
-// new-model-switch-is-told): a session's, as its conversation's record
+// 0092): a session's, as its conversation's record
 // said it, and a run's, as the run's own record of use says it.
 const (
 	TypeModelSwitched = "session.model.switched"

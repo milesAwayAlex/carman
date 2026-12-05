@@ -167,7 +167,7 @@ func TestR10AMessageToTheOwnerSaysWhatItIsAbout(t *testing.T) {
 	}
 }
 
-// TestR10TheOwnerIsToldOfAHarnessSwitch (ADR new-model-switch-is-told):
+// TestR10TheOwnerIsToldOfAHarnessSwitch (ADR 0092):
 // a session whose harness changed its model by itself is a notice, once,
 // that says which session, what it asked for, what answers it now, why as
 // the harness said it, and what puts it back; a switch for the turn says

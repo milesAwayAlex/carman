@@ -483,7 +483,7 @@ func TestR2TheListSaysWhoOpenedASession(t *testing.T) {
 }
 
 // TestR2TheListSaysWhoseModelItsHarnessChanged (ADR
-// new-model-switch-is-told): a session the dispatcher marks as put off
+// 0092): a session the dispatcher marks as put off
 // its model by its harness needs the owner, busy or idle, and its line
 // says what it asked for and what it is on; a job's session and one that
 // does not run do not.
