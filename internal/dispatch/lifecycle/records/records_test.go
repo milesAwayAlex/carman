@@ -1,0 +1,517 @@
+package records
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"carman/internal/dispatch/budget"
+	"carman/internal/dispatch/message"
+)
+
+type clock struct {
+	mu sync.Mutex
+	t  time.Time
+}
+
+func (c *clock) now() time.Time { c.mu.Lock(); defer c.mu.Unlock(); return c.t }
+func (c *clock) add(d time.Duration) {
+	c.mu.Lock()
+	c.t = c.t.Add(d)
+	c.mu.Unlock()
+}
+
+type told struct {
+	mu   sync.Mutex
+	msgs []string
+}
+
+func (t *told) tell(_ context.Context, to, body string) error {
+	t.mu.Lock()
+	t.msgs = append(t.msgs, to+": "+body)
+	t.mu.Unlock()
+	return nil
+}
+
+type starter struct {
+	s    *Service
+	fail error
+}
+
+func (st *starter) Begin(ctx context.Context, task string) (Session, error) {
+	if st.fail != nil {
+		return Session{}, st.fail
+	}
+	return st.s.StartSession(ctx, task, Profile{Model: "opus", Image: "agent@sha256:1"})
+}
+
+var (
+	owner = message.Caller{Owner: true}
+	place = message.Caller{Host: true, Agent: "mac"}
+)
+
+func agent(name string) message.Caller {
+	return message.Caller{Agent: name, Pod: "agent-" + name + "-0"}
+}
+
+func newService(t *testing.T) (*Service, *Memory, *clock, *told) {
+	t.Helper()
+	c := &clock{t: time.Date(2026, 12, 5, 8, 0, 0, 0, time.UTC)}
+	m := NewMemory()
+	m.Now = c.now
+	tl := &told{}
+	s := &Service{Store: m, Now: c.now, Tell: tl.tell, Creators: map[string]budget.Grant{"platform": {Items: 2, Hard: 1}}}
+	s.Starter = &starter{s: s}
+	return s, m, c, tl
+}
+
+func must[T any](t *testing.T) func(T, error) T {
+	return func(v T, err error) T {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+}
+
+func top(t *testing.T, s *Service, c message.Caller, title string) Task {
+	t.Helper()
+	return must[Task](t)(s.Create(context.Background(), c, NewTask{Title: title, Done: "it is done", Agent: "platform", Session: ""}))
+}
+
+func TestR1ATaskSaysHowItIsDoneBeforeWorkStarts(t *testing.T) {
+	s, _, _, _ := newService(t)
+	ctx := context.Background()
+	_, err := s.Create(ctx, owner, NewTask{Title: "x", Agent: "platform"})
+	if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "done-criterion") {
+		t.Fatalf("a task with no done-criterion: %v", err)
+	}
+	tk := must[Task](t)(s.CreateAs(ctx, "agent/director", message.Owner, NewTask{Title: "from a message", Brief: "do it", Agent: "platform"}))
+	if tk.Done == "" || tk.Creator != "agent/director" || tk.OnBehalf != message.Owner {
+		t.Fatalf("a task the dispatcher made of a message: %+v", tk)
+	}
+}
+
+func TestR1TaskRecordAndItsFirstSession(t *testing.T) {
+	s, m, _, _ := newService(t)
+	tk := top(t, s, owner, "build the records")
+	if tk.Creator != "owner" || tk.State != Open || tk.Depth != 1 || len(tk.Sessions) != 1 {
+		t.Fatalf("task: %+v", tk)
+	}
+	ss, ok, _ := s.Session(context.Background(), tk.Sessions[0])
+	if !ok || ss.Task != tk.ID || ss.Tier != TierPod || ss.Activity != NoHarn || ss.Profile.Model != "opus" || ss.Seq != 1 || len(ss.ID) != 36 {
+		t.Fatalf("session: %+v", ss)
+	}
+	var types []string
+	for _, e := range m.Events() {
+		types = append(types, e.Type)
+	}
+	want := []string{TaskCreated, TaskSession, SessionStarted}
+	if strings.Join(types, " ") != strings.Join(want, " ") {
+		t.Fatalf("events %v, want %v", types, want)
+	}
+}
+
+func TestATaskWhoseSessionDoesNotStartIsEscalated(t *testing.T) {
+	s, _, _, _ := newService(t)
+	s.Starter = &starter{s: s, fail: errors.New("no room for a volume")}
+	tk := top(t, s, owner, "x")
+	if tk.State != Escalated || !strings.Contains(tk.Waits, "no room for a volume") {
+		t.Fatalf("task: %+v", tk)
+	}
+}
+
+func TestWhoMayCreateTopLevelTasks(t *testing.T) {
+	s, _, c, _ := newService(t)
+	ctx := context.Background()
+	top(t, s, place, "from the owner's machine")
+	_, err := s.Create(ctx, agent("other"), NewTask{Title: "x", Done: "d", Agent: "platform"})
+	if !errors.Is(err, ErrForbidden) || !strings.Contains(err.Error(), "addsItems") {
+		t.Fatalf("an agent with no grant: %v", err)
+	}
+	_, err = s.Create(ctx, message.Caller{Agent: "platform"}, NewTask{Title: "x", Done: "d", Agent: "platform"})
+	if !errors.Is(err, ErrForbidden) {
+		t.Fatalf("the shared agent token, no pod: %v", err)
+	}
+	a := top(t, s, agent("platform"), "one")
+	if a.Creator != "agent/platform" || a.OnBehalf != message.Owner {
+		t.Fatalf("an agent's top-level task: %+v", a)
+	}
+	top(t, s, agent("platform"), "two")
+	_, err = s.Create(ctx, agent("platform"), NewTask{Title: "three", Done: "d", Agent: "platform"})
+	if !errors.Is(err, ErrForbidden) || !strings.Contains(err.Error(), "addsItems: 2") {
+		t.Fatalf("past the grant's count: %v", err)
+	}
+	c.add(25 * time.Hour)
+	top(t, s, agent("platform"), "a day later")
+}
+
+func TestOnlyLifecycleAgentsTakeTasks(t *testing.T) {
+	s, _, _, _ := newService(t)
+	s.Agents = func(n string) bool { return n == "platform" }
+	_, err := s.Create(context.Background(), owner, NewTask{Title: "x", Done: "d", Agent: "dreamer"})
+	if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "lifecycle: sessions") {
+		t.Fatalf("an agent not under the lifecycle: %v", err)
+	}
+}
+
+// child makes a child of the task as its latest session.
+func child(t *testing.T, s *Service, parent Task, title string, in NewTask) (Task, error) {
+	t.Helper()
+	p, _, _ := s.Task(context.Background(), parent.ID)
+	in.Title, in.Session = title, p.Sessions[len(p.Sessions)-1]
+	if in.Done == "" {
+		in.Done = "d"
+	}
+	return s.Create(context.Background(), agent(p.Agent), in)
+}
+
+func TestR2ChildrenDrawOnTheParentAndGoThreeDeep(t *testing.T) {
+	s, _, c, _ := newService(t)
+	ctx := context.Background()
+	deadline := c.now().Add(4 * time.Hour)
+	root := must[Task](t)(s.Create(ctx, owner, NewTask{Title: "root", Done: "d", Agent: "platform", Budget: 1000, Deadline: deadline}))
+	k1 := must[Task](t)(child(t, s, root, "k1", NewTask{Budget: 5000, Deadline: deadline.Add(time.Hour)}))
+	if k1.Parent != root.ID || k1.Depth != 2 || k1.Budget != 1000 || !k1.Deadline.Equal(deadline) || k1.Agent != "platform" || k1.OnBehalf != "owner" {
+		t.Fatalf("child: %+v", k1)
+	}
+	k2 := must[Task](t)(child(t, s, k1, "k2", NewTask{Budget: 300}))
+	if k2.Depth != 3 || k2.Budget != 300 {
+		t.Fatalf("grandchild: %+v", k2)
+	}
+	if _, err := child(t, s, k2, "k3", NewTask{}); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "deep") {
+		t.Fatalf("a fourth level: %v", err)
+	}
+	// What the tree used is spent from the root's budget.
+	must[error](t)(nil, s.Observe(ctx, map[string]Seen{k2.Sessions[0]: {Agent: "platform", Last: c.now(), Prompt: 9000, Weighted: 800}}))
+	k1b := must[Task](t)(child(t, s, root, "k1b", NewTask{}))
+	if k1b.Budget != 200 {
+		t.Fatalf("a child's budget after the tree used 800 of 1000: %d", k1b.Budget)
+	}
+	must[error](t)(nil, s.Observe(ctx, map[string]Seen{k1b.Sessions[0]: {Agent: "platform", Last: c.now(), Weighted: 200}}))
+	if _, err := child(t, s, root, "k1c", NewTask{}); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "spent its budget") {
+		t.Fatalf("a child when the budget is spent: %v", err)
+	}
+	// A session makes children of its own task only.
+	other := top(t, s, owner, "other")
+	_, err := s.Create(ctx, agent("platform"), NewTask{Title: "x", Done: "d", Parent: other.ID, Session: k1.Sessions[0]})
+	if !errors.Is(err, ErrForbidden) {
+		t.Fatalf("a child of another task: %v", err)
+	}
+	// Another agent may not act in a session that is not its own.
+	_, err = s.Create(ctx, agent("intruder"), NewTask{Title: "x", Done: "d", Session: k1.Sessions[0]})
+	if !errors.Is(err, ErrForbidden) {
+		t.Fatalf("another agent naming the session: %v", err)
+	}
+}
+
+func TestR2ATaskDoesNotFinishWithUnsettledChildren(t *testing.T) {
+	s, m, _, tl := newService(t)
+	ctx := context.Background()
+	root := top(t, s, owner, "root")
+	rs := root.Sessions[0]
+	a := must[Task](t)(child(t, s, root, "a", NewTask{}))
+	b := must[Task](t)(child(t, s, root, "b", NewTask{}))
+	cc := must[Task](t)(child(t, s, root, "c", NewTask{}))
+	_, err := s.Finish(ctx, agent("platform"), rs, root.ID, Done, Result{First: "all done"})
+	if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), a.ID) || !strings.Contains(err.Error(), "settle") {
+		t.Fatalf("finishing with children open: %v", err)
+	}
+	// A child finishes in its own session; its parent's session is told.
+	must[Task](t)(s.Finish(ctx, agent("platform"), a.Sessions[0], a.ID, Done, Result{First: "a is built", Links: []string{"https://example.test/pr/1"}}))
+	if len(tl.msgs) != 1 || !strings.HasPrefix(tl.msgs[0], "session/"+rs+": ") || !strings.Contains(tl.msgs[0], "a is built") || !strings.Contains(tl.msgs[0], "settle "+a.ID+" collect") {
+		t.Fatalf("told: %v", tl.msgs)
+	}
+	if _, err := s.Settle(ctx, agent("platform"), rs, b.ID, "collect", ""); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("collecting a child that has not finished: %v", err)
+	}
+	if _, err := s.Settle(ctx, agent("platform"), a.Sessions[0], a.ID, "collect", ""); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("a child settling itself: %v", err)
+	}
+	must[Task](t)(s.Settle(ctx, agent("platform"), rs, a.ID, "collect", ""))
+	bc := must[Task](t)(s.Settle(ctx, agent("platform"), rs, b.ID, "cancel", "not needed"))
+	if bc.State != Cancelled || bc.Settled != Dropped {
+		t.Fatalf("a child cancelled by its parent: %+v", bc)
+	}
+	ch := must[Task](t)(s.Settle(ctx, owner, "", cc.ID, "hand", "I will see to it"))
+	if ch.Settled != Handed || ch.State != Open || len(ch.Interventions) != 1 {
+		t.Fatalf("a child handed to the owner: %+v", ch)
+	}
+	done := must[Task](t)(s.Finish(ctx, agent("platform"), rs, root.ID, Done, Result{First: "all done"}))
+	if ss, _, _ := s.Session(ctx, rs); ss.Ended.IsZero() || ss.EndReason != "its task is done" || ss.Tier != TierPod {
+		t.Fatalf("a finished task's session: %+v", ss)
+	}
+	if live, _ := s.Sessions(ctx, SessionFilter{Task: root.ID}); len(live) != 0 {
+		t.Fatalf("ended sessions chosen as live: %d", len(live))
+	}
+	if all, _ := s.Sessions(ctx, SessionFilter{Task: root.ID, Ended: true}); len(all) != 1 {
+		t.Fatalf("ended sessions with Ended: %d", len(all))
+	}
+	if done.State != Done || done.Result.First != "all done" || done.Finished.IsZero() || len(done.Interventions) != 0 {
+		t.Fatalf("finished: %+v", done)
+	}
+	if _, err := s.Finish(ctx, agent("platform"), rs, root.ID, Failed, Result{First: "again"}); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("finishing twice: %v", err)
+	}
+	// The handed child is a root of the owner's view now.
+	trees := must[[]Node](t)(s.Tree(ctx, owner, time.Time{}))
+	if len(trees) != 1 || trees[0].ID != cc.ID {
+		t.Fatalf("roots: %+v", trees)
+	}
+	n := 0
+	for _, e := range m.Events() {
+		if e.Type == TaskSettled {
+			n++
+		}
+	}
+	if n != 3 {
+		t.Fatalf("settled events: %d", n)
+	}
+}
+
+func TestTheReconcilerCancelsChildrenOfAFinishedParentAfterTheGrace(t *testing.T) {
+	s, m, c, _ := newService(t)
+	ctx := context.Background()
+	root := top(t, s, owner, "root")
+	k := must[Task](t)(child(t, s, root, "k", NewTask{}))
+	kk := must[Task](t)(child(t, s, k, "kk", NewTask{}))
+	must[Task](t)(s.Cancel(ctx, owner, "", root.ID, "changed my mind"))
+	if n := must[int](t)(s.Reconcile(ctx)); n != 0 {
+		t.Fatalf("cancelled within the grace: %d", n)
+	}
+	c.add(11 * time.Minute)
+	if n := must[int](t)(s.Reconcile(ctx)); n != 1 {
+		t.Fatalf("cancelled after the grace: %d", n)
+	}
+	got, _, _ := s.Task(ctx, k.ID)
+	if got.State != Cancelled || got.Settled != Dropped || !strings.Contains(got.Result.First, root.ID) {
+		t.Fatalf("child: %+v", got)
+	}
+	c.add(11 * time.Minute)
+	if n := must[int](t)(s.Reconcile(ctx)); n != 1 {
+		t.Fatalf("the grandchild, a grace after its parent: %d", n)
+	}
+	got, _, _ = s.Task(ctx, kk.ID)
+	if got.State != Cancelled {
+		t.Fatalf("grandchild: %+v", got)
+	}
+	reconciled := 0
+	for _, e := range m.Events() {
+		if e.Type == TaskFinished && strings.Contains(string(e.Data), `"reconciled":true`) {
+			reconciled++
+		}
+	}
+	if reconciled != 2 {
+		t.Fatalf("reconciled on record: %d", reconciled)
+	}
+}
+
+func TestWhoMayCancel(t *testing.T) {
+	s, _, _, _ := newService(t)
+	ctx := context.Background()
+	mine := top(t, s, agent("platform"), "mine")
+	if _, err := s.Cancel(ctx, agent("other"), "", mine.ID, ""); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("another agent: %v", err)
+	}
+	if _, err := s.Cancel(ctx, agent("platform"), mine.Sessions[0], mine.ID, ""); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("a task's own session cancelling it (it fails it instead): %v", err)
+	}
+	got := must[Task](t)(s.Cancel(ctx, agent("platform"), "", mine.ID, "made by mistake"))
+	if got.State != Cancelled || len(got.Interventions) != 1 {
+		t.Fatalf("cancelled by its creator: %+v", got)
+	}
+}
+
+func TestR10TheOwnersViewPutsWhatNeedsHimFirst(t *testing.T) {
+	s, _, c, _ := newService(t)
+	ctx := context.Background()
+	running := top(t, s, owner, "running")
+	c.add(time.Minute)
+	top(t, s, owner, "stalled")
+	c.add(time.Minute)
+	esc := top(t, s, owner, "escalated")
+	must[Task](t)(s.SetState(ctx, agent("platform"), esc.Sessions[0], esc.ID, Escalated, "which account?"))
+	c.add(3 * time.Hour)
+	must[error](t)(nil, s.Observe(ctx, map[string]Seen{running.Sessions[0]: {Agent: "platform", Last: c.now(), Prompt: 120000, Weighted: 50}}))
+	must[Task](t)(s.Progress(ctx, agent("platform"), running.Sessions[0], running.ID, "tests pass, docs next"))
+	k := must[Task](t)(child(t, s, running, "k", NewTask{}))
+	must[Task](t)(s.Finish(ctx, agent("platform"), k.Sessions[0], k.ID, Done, Result{First: "ok"}))
+	trees := must[[]Node](t)(s.Tree(ctx, owner, c.now().Add(-time.Hour)))
+	var order []string
+	for _, n := range trees {
+		order = append(order, n.Title)
+	}
+	if strings.Join(order, ",") != "escalated,stalled,running" {
+		t.Fatalf("order: %v", order)
+	}
+	r := trees[2]
+	if r.ChildrenDone != 1 || r.ChildrenTotal != 1 || r.TreeUsage != 50 || r.Progress != "tests pass, docs next" || r.Latest == nil || r.Latest.PromptTokens != 120000 || !trees[1].Stalled {
+		t.Fatalf("running: %+v", r)
+	}
+	// An agent sees what it does or made, not the rest.
+	other := must[Task](t)(s.Create(ctx, owner, NewTask{Title: "elsewhere", Done: "d", Agent: "ops"}))
+	seen := must[[]Node](t)(s.Tree(ctx, agent("platform"), time.Time{}))
+	for _, n := range seen {
+		if n.ID == other.ID {
+			t.Fatal("an agent saw another agent's task")
+		}
+	}
+	if _, err := s.Show(ctx, agent("platform"), other.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("show of another agent's task: %v", err)
+	}
+	sh := must[Shown](t)(s.Show(ctx, owner, running.ID))
+	if len(sh.Sessions) != 1 || sh.ChildrenTotal != 1 {
+		t.Fatalf("show: %+v", sh)
+	}
+}
+
+func TestR6SessionEventsChangeTheRecordWithTheirEvent(t *testing.T) {
+	s, m, c, _ := newService(t)
+	ctx := context.Background()
+	tk := top(t, s, owner, "x")
+	id := tk.Sessions[0]
+	c.add(time.Minute)
+	ss := must[Session](t)(s.SessionEvent(ctx, id, "hot", map[string]string{"pod": "gone"}, func(x *Session) error {
+		x.Tier, x.Activity, x.Volume = TierHot, NoHarn, "vol-1"
+		return nil
+	}))
+	if ss.Tier != TierHot || ss.Volume != "vol-1" {
+		t.Fatalf("session: %+v", ss)
+	}
+	if _, err := s.SessionEvent(ctx, id, "cold", nil, func(x *Session) error { x.Tier = TierCold; return errors.New("copy failed") }); err == nil {
+		t.Fatal("a change that fails")
+	}
+	got, _, _ := s.Session(ctx, id)
+	if got.Tier != TierHot {
+		t.Fatalf("a failed change was kept: %+v", got)
+	}
+	ev := m.Events()
+	last := ev[len(ev)-1]
+	if last.Type != "lifecycle.session.hot" || last.Subject != id || !strings.Contains(string(last.Data), `"tier":"hot"`) {
+		t.Fatalf("event: %+v %s", last, last.Data)
+	}
+	hot := must[[]Session](t)(s.Sessions(ctx, SessionFilter{Tier: TierHot}))
+	if len(hot) != 1 {
+		t.Fatalf("hot sessions: %d", len(hot))
+	}
+	// The meter's word: the latest request stays the latest.
+	t1 := c.now()
+	must[error](t)(nil, s.Observe(ctx, map[string]Seen{id: {Agent: "platform", Last: t1, Prompt: 210000, Weighted: 10}, "not-ours": {Agent: "platform", Last: t1}}))
+	must[error](t)(nil, s.Observe(ctx, map[string]Seen{id: {Agent: "platform", Last: t1.Add(-time.Minute), Prompt: 5, Weighted: 5}}))
+	got, _, _ = s.Session(ctx, id)
+	if !got.LastRequest.Equal(t1) || got.PromptTokens != 210000 || got.Usage != 15 {
+		t.Fatalf("observed: %+v", got)
+	}
+	tk, _, _ = s.Task(ctx, tk.ID)
+	if tk.Usage != 15 {
+		t.Fatalf("task usage: %d", tk.Usage)
+	}
+}
+
+func TestR2SettlingByCancelFinishesTheChildAndEndsItsSessions(t *testing.T) {
+	s, m, _, tl := newService(t)
+	ctx := context.Background()
+	root := top(t, s, owner, "root")
+	k := must[Task](t)(child(t, s, root, "k", NewTask{}))
+	must[Task](t)(s.Settle(ctx, owner, "", k.ID, "cancel", "not now"))
+	ss, _, _ := s.Session(ctx, k.Sessions[0])
+	if ss.Ended.IsZero() || ss.EndReason != "its task is cancelled" {
+		t.Fatalf("the child's session: %+v", ss)
+	}
+	finished := 0
+	for _, e := range m.Events() {
+		if e.Type == TaskFinished && e.Subject == k.ID {
+			finished++
+		}
+	}
+	if finished != 1 {
+		t.Fatalf("finish events of the child: %d", finished)
+	}
+	// The owner cancelled it, so its parent is told.
+	if len(tl.msgs) != 1 || !strings.Contains(tl.msgs[0], "cancelled") {
+		t.Fatalf("told: %v", tl.msgs)
+	}
+}
+
+func TestAnEndedSessionActsOnItsTaskNoMore(t *testing.T) {
+	s, _, _, _ := newService(t)
+	ctx := context.Background()
+	tk := top(t, s, owner, "x")
+	first := tk.Sessions[0]
+	must[Session](t)(s.SessionEvent(ctx, first, "ended", nil, func(x *Session) error {
+		x.Ended, x.EndReason = time.Now(), "handed over"
+		return nil
+	}))
+	must[Session](t)(s.StartSession(ctx, tk.ID, Profile{}))
+	for name, err := range map[string]error{
+		"progress": errOf(s.Progress(ctx, agent("platform"), first, tk.ID, "x")),
+		"finish":   errOf(s.Finish(ctx, agent("platform"), first, tk.ID, Done, Result{First: "x"})),
+		"child":    errOf(s.Create(ctx, agent("platform"), NewTask{Title: "k", Done: "d", Session: first})),
+	} {
+		if !errors.Is(err, ErrForbidden) || !strings.Contains(err.Error(), "handed over") {
+			t.Errorf("%s from an ended session: %v", name, err)
+		}
+	}
+}
+
+func errOf[T any](_ T, err error) error { return err }
+
+func TestASessionIsCheckedAgainstItsPod(t *testing.T) {
+	s, _, _, _ := newService(t)
+	ctx := context.Background()
+	tk := top(t, s, owner, "x")
+	asked := 0
+	s.SessionOf = func(_ context.Context, c message.Caller, session string) (bool, error) {
+		asked++
+		if c.Pod != "agent-platform-0" {
+			return true, errors.New("session runs in pod agent-platform-0, not in this one")
+		}
+		return false, nil // not known to messaging yet: a records session may be
+	}
+	other := message.Caller{Agent: "platform", Pod: "agent-platform-other"}
+	if _, err := s.Progress(ctx, other, tk.Sessions[0], tk.ID, "x"); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("another pod of the same agent: %v", err)
+	}
+	must[Task](t)(s.Progress(ctx, agent("platform"), tk.Sessions[0], tk.ID, "x"))
+	// A session that is not of these records must be known.
+	if _, err := s.Create(ctx, agent("platform"), NewTask{Title: "t", Done: "d", Agent: "platform", Session: "unknown"}); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("an unknown session: %v", err)
+	}
+	if asked != 3 {
+		t.Fatalf("asked %d", asked)
+	}
+}
+
+func TestR10AMeterRecordChargesOnlyItsAgentsSessions(t *testing.T) {
+	s, _, c, _ := newService(t)
+	ctx := context.Background()
+	tk := top(t, s, owner, "x")
+	must[error](t)(nil, s.Observe(ctx, map[string]Seen{tk.Sessions[0]: {Agent: "intruder", Last: c.now(), Prompt: 1, Weighted: 1000000}}))
+	got, _, _ := s.Task(ctx, tk.ID)
+	ss, _, _ := s.Session(ctx, tk.Sessions[0])
+	if got.Usage != 0 || !ss.LastRequest.IsZero() {
+		t.Fatalf("charged by another agent's pod: %+v %+v", got, ss)
+	}
+}
+
+func TestTheGrantBoundsTasksOnTheStrongestModel(t *testing.T) {
+	s, _, _, _ := newService(t)
+	ctx := context.Background()
+	s.Strong = func(m string) bool { return m == "fable" }
+	must[Task](t)(s.Create(ctx, agent("platform"), NewTask{Title: "a", Done: "d", Agent: "platform", Model: "fable"}))
+	_, err := s.Create(ctx, agent("platform"), NewTask{Title: "b", Done: "d", Agent: "platform", Model: "fable"})
+	if !errors.Is(err, ErrForbidden) || !strings.Contains(err.Error(), "addsHardItems: 1") {
+		t.Fatalf("a second on the strongest model: %v", err)
+	}
+	must[Task](t)(s.Create(ctx, agent("platform"), NewTask{Title: "c", Done: "d", Agent: "platform", Model: "opus"}))
+	s.Creators["platform"] = budget.Grant{Items: 5}
+	if _, err := s.Create(ctx, agent("platform"), NewTask{Title: "d", Done: "d", Agent: "platform", Model: "fable"}); !errors.Is(err, ErrForbidden) || !strings.Contains(err.Error(), "no hard items") {
+		t.Fatalf("no hard items granted: %v", err)
+	}
+	// The owner's are not counted.
+	must[Task](t)(s.Create(ctx, owner, NewTask{Title: "e", Done: "d", Agent: "platform", Model: "fable"}))
+}

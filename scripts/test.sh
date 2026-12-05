@@ -203,6 +203,19 @@ if command -v helm >/dev/null; then
         echo "the chart renders a writtenBy that names no agent" >&2
         exit 1
     fi
+    # The session lifecycle is on for the agents whose entry says
+    # lifecycle: sessions, and for no other; any other word is refused (ADR
+    # new-session-lifecycle).
+    out="$("${render[@]}" --set-json 'agents=[{"name":"a","takesMessages":true,"lifecycle":"sessions"},{"name":"b","routines":["x"],"lifecycle":"sessions"},{"name":"c","interactive":true}]')"
+    grep -A1 'name: DISPATCHER_LIFECYCLE_AGENTS' <<<"$out" | grep -F 'value: "a,b"' >/dev/null || { echo "the chart does not hand the dispatcher the agents under the session lifecycle" >&2; exit 1; }
+    if "${render[@]}" --set-json 'agents=[{"name":"c","interactive":true}]' | grep -F DISPATCHER_LIFECYCLE_AGENTS >/dev/null; then
+        echo "the chart turns the session lifecycle on with no agent's entry saying so" >&2
+        exit 1
+    fi
+    if "${render[@]}" --set-json 'agents=[{"name":"a","interactive":true,"lifecycle":"on"}]' >/dev/null 2>&1; then
+        echo "the chart takes a lifecycle that is not sessions" >&2
+        exit 1
+    fi
     # The dreamer is a party to messages where the dispatcher is on: known
     # by its label, its pod's identity mounted, the dispatcher's hooks on;
     # with messages off, or no dispatcher, none of it. Nobody's writtenBy
@@ -1249,7 +1262,7 @@ status=0
 # all, which is said in a line and is no skip (a pod whose image is older
 # than the tools that bring gcc; a Mac without its developer tools). A
 # compiler that is there and a detector that does not build is a skip.
-racing=(./internal/dispatch/meter ./cmd/dispatcher ./internal/dispatch/kube ./internal/dispatch/pgxdispatch
+racing=(./internal/dispatch/meter ./internal/dispatch/lifecycle/records ./cmd/dispatcher ./internal/dispatch/kube ./internal/dispatch/pgxdispatch
     ./internal/dispatch/memory ./internal/dispatch/message ./internal/dispatch/api ./cmd/carman)
 cc="$(go env CC)"
 if command -v "${cc%% *}" >/dev/null 2>&1; then

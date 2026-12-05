@@ -177,6 +177,12 @@ func TestR10MeterStreamed(t *testing.T) {
 	if len(r.Sessions) != 1 || r.Sessions[0] != "s-1" {
 		t.Errorf("sessions: %v", r.Sessions)
 	}
+	// What the session lifecycle takes: the session's last request and
+	// its prompt (ADR new-session-lifecycle).
+	// "s-1" is not a session id of the harness's shape: not said by session.
+	if len(r.Seen) != 0 {
+		t.Errorf("seen: %+v", r.Seen)
+	}
 	if r.ServerTools["web_search_requests"] != 2 {
 		t.Errorf("server tools: %v", r.ServerTools)
 	}

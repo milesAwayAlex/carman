@@ -1,0 +1,365 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"strings"
+	"time"
+
+	"carman/internal/dispatch/api"
+	"carman/internal/dispatch/budget"
+	"carman/internal/dispatch/lifecycle/records"
+)
+
+const taskUsage = `dispatcher task create 'TITLE' --done 'HOW IT IS KNOWN DONE' [--brief 'TEXT'|-] [--agent A] [--model M]
+                     [--effort LEVEL] [--budget TOKENS] [--deadline 2h|TIME] [--parent ID] [--top]
+dispatcher task list [--since 72h] [--json]
+dispatcher task show ID [--json]
+dispatcher task cancel ID ['WHY']
+dispatcher task settle ID collect|cancel|hand ['NOTE']
+dispatcher task finish ID done|failed 'FIRST LINE' [--report FILE|-] [--link URL]...
+dispatcher task progress ID 'LINE'
+dispatcher task state ID open|waiting|escalated ['WHAT']`
+
+// taskCmd is `dispatcher task ...`: the session lifecycle's tasks (ADR
+// new-session-lifecycle).
+func taskCmd(ctx context.Context, c *api.Client, pos []string, flags map[string][]string, out io.Writer) error {
+	cmd := "list"
+	if len(pos) > 0 {
+		cmd, pos = pos[0], pos[1:]
+	}
+	need := func(n int) error {
+		if len(pos) < n {
+			return errors.New("say:\n" + taskUsage)
+		}
+		return nil
+	}
+	_, asJSON := flags["json"]
+	change := func(id string, ch api.TaskChange) error {
+		ch.Session = session(flags)
+		var t records.Task
+		if err := c.Do(ctx, http.MethodPost, "/v1/lifecycle/tasks/"+url.PathEscape(id), nil, ch, &t); err != nil {
+			return err
+		}
+		fmt.Fprintln(out, taskLine(t, time.Now()))
+		return nil
+	}
+	switch cmd {
+	case "list":
+		q := url.Values{"since": {one(flags, "since", "72h")}}
+		var trees []records.Node
+		err := c.Do(ctx, http.MethodGet, "/v1/lifecycle/tasks", q, nil, &trees)
+		if has(flags, "items") {
+			// The owner's view (carman queue): the tasks, where there are
+			// any, and the owner's list.
+			// A dispatcher that keeps none, or one from before them (no
+			// such route), shows the list alone.
+			if err != nil && !strings.Contains(err.Error(), "no lifecycle tasks") && !strings.Contains(err.Error(), "404") {
+				return err
+			}
+			if err == nil {
+				printTrees(out, trees, time.Now())
+				fmt.Fprintln(out)
+			}
+			var v budget.View
+			if err := c.Do(ctx, http.MethodGet, "/v1/budget/priorities", nil, nil, &v); err != nil {
+				return err
+			}
+			printPriorities(v)
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if asJSON {
+			return json.NewEncoder(out).Encode(trees)
+		}
+		printTrees(out, trees, time.Now())
+		return nil
+	case "show":
+		if err := need(1); err != nil {
+			return err
+		}
+		var sh records.Shown
+		if err := c.Do(ctx, http.MethodGet, "/v1/lifecycle/tasks/"+url.PathEscape(pos[0]), nil, nil, &sh); err != nil {
+			return err
+		}
+		if asJSON {
+			return json.NewEncoder(out).Encode(sh)
+		}
+		printShown(out, sh, time.Now())
+		return nil
+	case "create":
+		if err := need(1); err != nil {
+			return err
+		}
+		in := records.NewTask{Title: strings.Join(pos, " "), Done: one(flags, "done", ""), Agent: one(flags, "agent", ""),
+			Model: one(flags, "model", ""), Effort: one(flags, "effort", ""), Parent: one(flags, "parent", ""),
+			Top: has(flags, "top"), Session: session(flags)}
+		if b := one(flags, "brief", ""); b != "" {
+			var err error
+			if in.Brief, err = text([]string{b}); err != nil {
+				return err
+			}
+		}
+		if b := one(flags, "budget", ""); b != "" {
+			n, err := parseTokens(b)
+			if err != nil {
+				return err
+			}
+			in.Budget = n
+		}
+		if d := one(flags, "deadline", ""); d != "" {
+			t, err := parseWhen(d, time.Now())
+			if err != nil {
+				return err
+			}
+			in.Deadline = t
+		}
+		var t records.Task
+		if err := c.Do(ctx, http.MethodPost, "/v1/lifecycle/tasks", nil, in, &t); err != nil {
+			return err
+		}
+		fmt.Fprintln(out, taskLine(t, time.Now()))
+		return nil
+	case "cancel":
+		if err := need(1); err != nil {
+			return err
+		}
+		return change(pos[0], api.TaskChange{Action: "cancel", Words: strings.Join(pos[1:], " ")})
+	case "settle":
+		if err := need(2); err != nil {
+			return err
+		}
+		return change(pos[0], api.TaskChange{Action: "settle", How: pos[1], Words: strings.Join(pos[2:], " ")})
+	case "finish":
+		if err := need(3); err != nil {
+			return err
+		}
+		r := records.Result{First: strings.Join(pos[2:], " "), Links: flags["link"]}
+		if f := one(flags, "report", ""); f != "" {
+			var b []byte
+			var err error
+			if f == "-" {
+				b, err = io.ReadAll(io.LimitReader(os.Stdin, 1<<20))
+			} else {
+				b, err = os.ReadFile(f)
+			}
+			if err != nil {
+				return err
+			}
+			r.Report = string(b)
+		}
+		return change(pos[0], api.TaskChange{Action: "finish", State: pos[1], Result: &r})
+	case "progress":
+		if err := need(2); err != nil {
+			return err
+		}
+		return change(pos[0], api.TaskChange{Action: "progress", Words: strings.Join(pos[1:], " ")})
+	case "state":
+		if err := need(2); err != nil {
+			return err
+		}
+		return change(pos[0], api.TaskChange{Action: "state", State: pos[1], Words: strings.Join(pos[2:], " ")})
+	}
+	return errors.New("say:\n" + taskUsage)
+}
+
+// parseWhen reads a duration from now (2h) or a time (RFC 3339).
+func parseWhen(s string, now time.Time) (time.Time, error) {
+	if d, err := time.ParseDuration(s); err == nil {
+		return now.Add(d), nil
+	}
+	t, err := time.Parse(time.RFC3339, s)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("a deadline is a duration from now (2h) or a time (2026-12-06T09:00:00Z)")
+	}
+	return t, nil
+}
+
+// age says a duration short: 40s, 12m, 3h, 2d.
+func ageShort(d time.Duration) string {
+	switch {
+	case d < time.Minute:
+		return fmt.Sprintf("%ds", int(d.Seconds()))
+	case d < time.Hour:
+		return fmt.Sprintf("%dm", int(d.Minutes()))
+	case d < 48*time.Hour:
+		return fmt.Sprintf("%dh", int(d.Hours()))
+	}
+	return fmt.Sprintf("%dd", int(d.Hours()/24))
+}
+
+// taskLine is a task in one line, as a command that changed it says.
+func taskLine(t records.Task, now time.Time) string {
+	s := fmt.Sprintf("%s %s: %s (agent %s", t.ID, t.State, t.Title, t.Agent)
+	if t.Parent != "" {
+		s += ", child of " + t.Parent
+	}
+	if t.Settled != "" {
+		s += ", " + t.Settled
+	}
+	s += ")"
+	if t.Waits != "" {
+		s += " waits: " + t.Waits
+	}
+	if t.Result != nil {
+		s += " result: " + t.Result.First
+	}
+	if len(t.Sessions) > 0 {
+		s += " session " + t.Sessions[len(t.Sessions)-1]
+	}
+	return s
+}
+
+// waitsOn says what a task waits on, or where it is.
+func waitsOn(n records.Node, now time.Time) string {
+	switch {
+	case records.Finished(n.State):
+		if n.Result != nil {
+			return n.Result.First
+		}
+		return ""
+	case n.Waits != "":
+		return "waits: " + n.Waits
+	case n.Stalled:
+		return "stalled: nothing for " + ageShort(now.Sub(lastHappened(n)))
+	case n.ChildrenTotal > n.ChildrenDone:
+		return fmt.Sprintf("children: %d running", n.ChildrenTotal-n.ChildrenDone)
+	case n.Latest != nil && n.Latest.Activity == records.Turn:
+		return "a turn runs"
+	case n.Latest != nil:
+		return "idle, " + n.Latest.Tier
+	}
+	return "no session"
+}
+
+func lastHappened(n records.Node) time.Time {
+	last := n.Changed
+	if n.Latest != nil && n.Latest.LastRequest.After(last) {
+		last = n.Latest.LastRequest
+	}
+	return last
+}
+
+// printTrees is the owner's view of the tasks: each tree, the most urgent
+// first, one line a task and its progress under it.
+func printTrees(w io.Writer, trees []records.Node, now time.Time) {
+	if len(trees) == 0 {
+		fmt.Fprintln(w, "No tasks.")
+		return
+	}
+	var walk func(n records.Node, indent string)
+	walk = func(n records.Node, indent string) {
+		state := strings.ToUpper(n.State)
+		if n.Stalled {
+			state = "STALLED"
+		}
+		parts := []string{n.Agent, ageShort(now.Sub(n.Created)) + " old"}
+		if n.Latest != nil {
+			tier := n.Latest.Tier
+			if n.Latest.Activity == records.Turn {
+				tier += ", a turn"
+			}
+			parts = append(parts, tier)
+		}
+		if n.ChildrenTotal > 0 {
+			parts = append(parts, fmt.Sprintf("children %d/%d", n.ChildrenDone, n.ChildrenTotal))
+		}
+		parts = append(parts, tokenCount(n.TreeUsage)+" tokens")
+		fmt.Fprintf(w, "%s%-9s %s %s\n", indent, state, n.ID, n.Title)
+		fmt.Fprintf(w, "%s          %s; %s\n", indent, strings.Join(parts, ", "), waitsOn(n, now))
+		if n.Progress != "" && !records.Finished(n.State) {
+			fmt.Fprintf(w, "%s          progress: %s\n", indent, n.Progress)
+		}
+		for _, k := range n.Children {
+			walk(k, indent+"  ")
+		}
+	}
+	for _, n := range trees {
+		walk(n, "")
+	}
+}
+
+func printShown(w io.Writer, sh records.Shown, now time.Time) {
+	t := sh.Task
+	fmt.Fprintf(w, "%s %s: %s\n", t.ID, t.State, t.Title)
+	fmt.Fprintf(w, "  agent %s", t.Agent)
+	if t.Model != "" {
+		fmt.Fprintf(w, ", model %s", t.Model)
+	}
+	if t.Effort != "" {
+		fmt.Fprintf(w, ", effort %s", t.Effort)
+	}
+	fmt.Fprintf(w, "; made by %s", t.Creator)
+	if t.CreatorSession != "" {
+		fmt.Fprintf(w, " (session %s)", t.CreatorSession)
+	}
+	if t.OnBehalf != "" && t.OnBehalf != t.Creator {
+		fmt.Fprintf(w, " on behalf of %s", t.OnBehalf)
+	}
+	fmt.Fprintf(w, ", %s ago\n", ageShort(now.Sub(t.Created)))
+	if t.Parent != "" {
+		fmt.Fprintf(w, "  child of %s (depth %d)", t.Parent, t.Depth)
+		if t.Settled != "" {
+			fmt.Fprintf(w, ", %s", t.Settled)
+		}
+		fmt.Fprintln(w)
+	}
+	fmt.Fprintf(w, "  used %s tokens (%s with its children)", tokenCount(t.Usage), tokenCount(sh.TreeUsage))
+	if t.Budget > 0 {
+		fmt.Fprintf(w, " of a budget of %s", tokenCount(t.Budget))
+	}
+	if !t.Deadline.IsZero() {
+		fmt.Fprintf(w, "; deadline %s", t.Deadline.Format(time.RFC3339))
+	}
+	fmt.Fprintln(w)
+	fmt.Fprintf(w, "  done when: %s\n", t.Done)
+	if w2 := waitsOn(sh.Node, now); w2 != "" {
+		fmt.Fprintf(w, "  now: %s\n", w2)
+	}
+	if t.Progress != "" {
+		fmt.Fprintf(w, "  progress: %s\n", t.Progress)
+	}
+	if t.Brief != "" {
+		fmt.Fprintf(w, "  brief:\n    %s\n", strings.ReplaceAll(strings.TrimSpace(t.Brief), "\n", "\n    "))
+	}
+	if r := t.Result; r != nil {
+		fmt.Fprintf(w, "  result: %s\n", r.First)
+		for _, l := range r.Links {
+			fmt.Fprintf(w, "    %s\n", l)
+		}
+		if r.Report != "" {
+			fmt.Fprintf(w, "  report:\n    %s\n", strings.ReplaceAll(strings.TrimSpace(r.Report), "\n", "\n    "))
+		}
+	}
+	for _, k := range sh.Children {
+		fmt.Fprintf(w, "  child %s %s: %s", k.ID, k.State, k.Title)
+		if k.Settled != "" {
+			fmt.Fprintf(w, " (%s)", k.Settled)
+		}
+		fmt.Fprintln(w)
+	}
+	for _, s := range sh.Sessions {
+		fmt.Fprintf(w, "  session %d %s: %s, %s", s.Seq, s.ID, s.Tier, s.Activity)
+		if !s.LastRequest.IsZero() {
+			fmt.Fprintf(w, ", last asked %s ago with a prompt of %s", ageShort(now.Sub(s.LastRequest)), tokenCount(s.PromptTokens))
+		}
+		if s.Profile.Model != "" {
+			fmt.Fprintf(w, ", on %s", s.Profile.Model)
+		}
+		if !s.Ended.IsZero() {
+			fmt.Fprintf(w, ", ended %s", s.EndReason)
+		}
+		fmt.Fprintln(w)
+	}
+	for _, i := range t.Interventions {
+		fmt.Fprintf(w, "  %s %s: %s\n", i.At.Format("01-02 15:04"), i.Who, i.What)
+	}
+}

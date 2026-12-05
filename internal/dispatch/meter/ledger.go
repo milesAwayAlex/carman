@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -48,7 +49,14 @@ type Record struct {
 	ServerTools map[string]int64 `json:"server_tool_use,omitempty"`
 	// The sessions the requests named (the harness's own word, not the
 	// proxy's), at most a few.
-	Sessions []string  `json:"sessions,omitempty"`
+	Sessions []string `json:"sessions,omitempty"`
+	// Seen is, by session, its last answered request in the record: when
+	// it ended, its prompt (input, cache written and cache read tokens)
+	// and the weighted tokens of all its answers here; what the session
+	// lifecycle's records take (ADR new-session-lifecycle).
+	Seen map[string]*SessionSeen `json:"seen,omitempty"`
+	// SeenOver: answers of sessions past MaxSeen, not said by session.
+	SeenOver int64     `json:"seen_over,omitempty"`
 	From     time.Time `json:"from"`
 	To       time.Time `json:"to"`
 	// The proxy's pod that saw it.
@@ -68,6 +76,47 @@ func (t *Record) addTokens(tokens, tools map[string]int64) {
 		}
 		t.ServerTools[k] += n
 	}
+}
+
+// SessionSeen is what one record saw of one session. Last is zero when
+// it saw none of its main conversation's answers.
+type SessionSeen struct {
+	Last     time.Time `json:"last,omitzero"`
+	Prompt   int64     `json:"prompt,omitempty"`
+	Weighted int64     `json:"weighted,omitempty"`
+}
+
+// MaxSeen is how many sessions one record says what it saw of; the rest
+// are counted in SeenOver.
+const MaxSeen = 16
+
+var sessionIDRe = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+
+// see counts one answer of a session, at the record's latest time: its
+// weighted tokens always, its time and prompt where it was of the main
+// conversation (not a subagent's, a helper's or a side request's). Only
+// an id of the shape the harness and the lifecycle use is taken.
+func (t *Record) see(id string, tokens map[string]int64, main bool) {
+	if !sessionIDRe.MatchString(id) {
+		return
+	}
+	s := t.Seen[id]
+	if s == nil {
+		if len(t.Seen) >= MaxSeen {
+			t.SeenOver++
+			return
+		}
+		if t.Seen == nil {
+			t.Seen = map[string]*SessionSeen{}
+		}
+		s = &SessionSeen{}
+		t.Seen[id] = s
+	}
+	if main {
+		s.Last = t.To
+		s.Prompt = tokens["input_tokens"] + tokens["cache_creation_input_tokens"] + tokens["cache_read_input_tokens"]
+	}
+	s.Weighted += Weighted(tokens)
 }
 
 func (t *Record) addSession(id string) {

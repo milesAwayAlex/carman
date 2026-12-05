@@ -30,7 +30,7 @@ func TestR2ViewsAskTheClient(t *testing.T) {
 	environ := []string{"PATH=/bin", "DISPATCHER_SESSION=s1", "CLAUDE_CODE_SESSION_ID=s1", "DISPATCHER_PLACE=host", "DISPATCHER_TOKEN=stale", "DISPATCHER_URL=http://stale",
 		"DISPATCHER_IDENTITY=/somewhere", "DISPATCHER_PLAN_RESERVE=0.2"}
 	c := config{URL: "http://d", Token: "machine-secret", OwnerTokenFile: file, Dispatcher: "/bin/the-client"}
-	for word, want := range map[string]string{"status": "/bin/the-client status", "plan": "/bin/the-client plan", "queue": "/bin/the-client priority list"} {
+	for word, want := range map[string]string{"status": "/bin/the-client status", "plan": "/bin/the-client plan", "queue": "/bin/the-client task list --items"} {
 		argv, env, err := viewCommand(c, word, nil, environ)
 		if err != nil || strings.Join(argv, " ") != want {
 			t.Errorf("%s: %v, %v; want %s", word, argv, err, want)
@@ -63,7 +63,7 @@ func TestR2ViewsAskTheClient(t *testing.T) {
 		}
 	}
 	argv, env, err := viewCommand(c, "queue", nil, environ)
-	if err != nil || strings.Join(argv, " ") != "/bin/the-client priority list" || !slices.Contains(env, "DISPATCHER_TOKEN=machine-secret") || !slices.Contains(env, "DISPATCHER_PLACE=host") || slices.Contains(env, "DISPATCHER_SESSION=s1") {
+	if err != nil || strings.Join(argv, " ") != "/bin/the-client task list --items" || !slices.Contains(env, "DISPATCHER_TOKEN=machine-secret") || !slices.Contains(env, "DISPATCHER_PLACE=host") || slices.Contains(env, "DISPATCHER_SESSION=s1") {
 		t.Errorf("queue as the machine: %v, %v, %v", argv, env, err)
 	}
 	c.OwnerTokenFile = filepath.Join(t.TempDir(), "none")
@@ -91,7 +91,7 @@ func TestR2ViewsPrintWhatTheClientPrints(t *testing.T) {
 	b, _ := os.ReadFile(asked)
 	lines := strings.Split(strings.TrimSpace(string(b)), "\n")
 	slices.Sort(lines)
-	if got := strings.Join(lines, "; "); got != "plan as owner-secret at http://d; priority list as owner-secret at http://d; status as owner-secret at http://d" {
+	if got := strings.Join(lines, "; "); got != "plan as owner-secret at http://d; status as owner-secret at http://d; task list --items as owner-secret at http://d" {
 		t.Errorf("what the client was asked: %s", got)
 	}
 	t.Setenv("CARMAN_DISPATCHER", filepath.Join(dir, "no-such-client"))

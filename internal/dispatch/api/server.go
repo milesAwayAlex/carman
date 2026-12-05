@@ -41,6 +41,7 @@ import (
 	"carman/internal/dispatch"
 	"carman/internal/dispatch/budget"
 	"carman/internal/dispatch/improve"
+	"carman/internal/dispatch/lifecycle/records"
 	"carman/internal/dispatch/message"
 	"carman/internal/dispatch/meter"
 	"carman/internal/dispatch/trigger"
@@ -141,6 +142,9 @@ type Server struct {
 	ModelAccounts func(ctx context.Context) (meter.Logged, error)
 	// Budget is the owner's priorities for the model's usage.
 	Budget *budget.Service
+	// Lifecycle is the session lifecycle's tasks and sessions (ADR
+	// new-session-lifecycle); nil keeps none.
+	Lifecycle *records.Service
 	// Outside takes what watches saw and what hooks were told (ADR 0063).
 	Outside *trigger.Outside
 	Log     *slog.Logger
@@ -148,8 +152,9 @@ type Server struct {
 
 // Reserved are the prefixes of the types only the dispatcher, its job
 // watcher and the owner write (installation.*: what a deploy says it
-// deployed); and, for model.*, the meter.
-var Reserved = []string{"task.", "job.", "schedule.", "installation.", MeterPrefix}
+// deployed; lifecycle.*: the lifecycle's records, ADR
+// new-session-lifecycle); and, for model.*, the meter.
+var Reserved = []string{"task.", "job.", "schedule.", "installation.", records.Prefix, MeterPrefix}
 
 // MeterPrefix is the prefix of the types the meter writes, and the only
 // ones it may.
@@ -219,6 +224,10 @@ func (s *Server) routes() []route {
 		{http.MethodGet, "/v1/budget/priorities", messengers, s.priorities},
 		{http.MethodPost, "/v1/budget/priorities", messengers, s.prioritySet},
 		{http.MethodPost, "/v1/budget/items", messengers, s.priorityItem},
+		{http.MethodGet, "/v1/lifecycle/tasks", messengers, s.lifecycleTasks},
+		{http.MethodPost, "/v1/lifecycle/tasks", messengers, s.lifecycleCreate},
+		{http.MethodGet, "/v1/lifecycle/tasks/{id}", messengers, s.lifecycleTask},
+		{http.MethodPost, "/v1/lifecycle/tasks/{id}", messengers, s.lifecycleChange},
 		{http.MethodGet, "/v1/improvements", messengers, s.improvements},
 		{http.MethodPost, "/v1/improvements", messengers, s.improvementAdd},
 		{http.MethodGet, "/v1/improvements/evidence", messengers, s.evidence},
@@ -384,6 +393,11 @@ func (s *Server) emit(_ http.ResponseWriter, r *http.Request, role Role) (any, e
 	// from the answers' headers; an agent's limit is the owner's word.
 	if role == RoleMeter && (!strings.HasPrefix(e.Type, MeterPrefix) || e.Type == meter.TypeModelLimit || e.Type == meter.TypeModelProof) && e.Type != meter.TypeUsageObserved {
 		return nil, fmt.Errorf("%w: the meter emits only events of type %s* and %s, and not %s or %s", errForbidden, MeterPrefix, meter.TypeUsageObserved, meter.TypeModelLimit, meter.TypeModelProof)
+	}
+	// The lifecycle's records change only with their events, written by
+	// the dispatcher in one transaction: nobody emits those by hand.
+	if strings.HasPrefix(e.Type, records.Prefix) {
+		return nil, fmt.Errorf("%w: events of type %s* are the dispatcher's own, written with the records they change (dispatcher task ...)", errForbidden, records.Prefix)
 	}
 	if role != RoleOwner && role != RoleMeter {
 		for _, p := range append(slices.Clone(Reserved), trigger.Reserved...) {
