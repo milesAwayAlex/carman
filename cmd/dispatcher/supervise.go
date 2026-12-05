@@ -31,6 +31,7 @@ func supervise(ctx context.Context) error {
 		Lifecycle: or(os.Getenv(runner.EnvLifecycle), runner.Woken),
 		Message:   os.Getenv(runner.EnvMessage),
 		Input:     os.Getenv(runner.EnvInput),
+		Key:       os.Getenv(runner.EnvKey),
 		Socket:    or(os.Getenv("SESSION_SUPERVISOR"), "/tmp/session-supervisor.sock"),
 		Budget:    os.Getenv("CMEM_ROUTINE_BUDGET_USD"),
 		Pod:       os.Getenv("HOSTNAME"),
@@ -61,12 +62,18 @@ func supervise(ctx context.Context) error {
 		defer logFile.Close()
 		log = io.MultiWriter(os.Stdout, logFile)
 	}
-	// One pod at a time on a session's volume: a pod that is still ending
-	// is waited for, two minutes at most.
-	// A pod started for a message the last pod took as it ended waits for
-	// that pod to let go, then finds nothing and ends after its grace: no
-	// failure. The Job's deadline bounds the wait.
-	unlock, err := lockVolume(ctx, filepath.Join(cfg.Dir, ".lock"), 24*time.Hour)
+	// One pod at a time on a session's volume. A pod to compact that finds
+	// it held ends at once: another pod has the session, and the tiers ask
+	// again if the compaction is still due. Any other waits for the pod
+	// that holds it to end (its grace is a minute; a compaction's turn,
+	// seconds), fifteen minutes at most: a pod started for a message the
+	// last pod took as it ended then finds nothing and ends after its
+	// grace, no failure.
+	within := lockWait
+	if cfg.Lifecycle == runner.Compact {
+		within = 0
+	}
+	unlock, err := lockVolume(ctx, filepath.Join(cfg.Dir, ".lock"), within)
 	if err != nil {
 		return err
 	}
@@ -118,6 +125,11 @@ func reapPass() {
 	zombies = now
 }
 
+// lockWait is how long a session's pod waits for its volume.
+const lockWait = 15 * time.Minute
+
+// lockVolume takes the volume's lock, waiting for it as long as within
+// (zero: one try).
 func lockVolume(ctx context.Context, path string, within time.Duration) (func(), error) {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o640)
 	if err != nil {
@@ -131,10 +143,10 @@ func lockVolume(ctx context.Context, path string, within time.Duration) (func(),
 			fmt.Fprintf(f, "pod %s since %s\n", os.Getenv("HOSTNAME"), time.Now().UTC().Format(time.RFC3339))
 			return func() { _ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN); f.Close() }, nil
 		}
-		if time.Now().After(deadline) {
+		if !time.Now().Before(deadline) {
 			holder, _ := os.ReadFile(path)
 			f.Close()
-			return nil, fmt.Errorf("the session's volume is held by another pod (%s)", strings.TrimSpace(string(holder)))
+			return nil, fmt.Errorf("the session's volume is held by another pod (%s)%s", strings.TrimSpace(string(holder)), waited(within))
 		}
 		if !said {
 			said = true
@@ -148,6 +160,13 @@ func lockVolume(ctx context.Context, path string, within time.Duration) (func(),
 		case <-time.After(2 * time.Second):
 		}
 	}
+}
+
+func waited(d time.Duration) string {
+	if d <= 0 {
+		return ""
+	}
+	return "; waited " + d.String()
 }
 
 // podDispatcher is the dispatcher as a session's pod speaks to it.
@@ -164,12 +183,9 @@ func (p *podDispatcher) quick() *api.Client {
 }
 
 func (p *podDispatcher) Report(ctx context.Context, r runner.Report) (runner.PodReply, error) {
+	// Every reply is read: each says whether the session has ended.
 	var reply runner.PodReply
-	var out any = &reply
-	if r.Kind != runner.KindPod {
-		out = nil
-	}
-	err := retry(ctx, func() error { return p.quick().Do(ctx, http.MethodPost, "/v1/lifecycle/report", nil, r, out) })
+	err := retry(ctx, func() error { return p.quick().Do(ctx, http.MethodPost, "/v1/lifecycle/report", nil, r, &reply) })
 	return reply, err
 }
 
