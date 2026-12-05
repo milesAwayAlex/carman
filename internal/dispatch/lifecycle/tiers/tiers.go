@@ -149,10 +149,12 @@ type Session struct {
 	Volume          string
 	LastRequest     time.Time
 	PromptTokens    int64
-	LastWake        time.Time
-	Cold, Archive   *Copy
-	Tiering         *Tiering
-	Created         time.Time
+	// HarnessCompacted: when its harness last said it compacted (PostCompact).
+	HarnessCompacted time.Time
+	LastWake         time.Time
+	Cold, Archive    *Copy
+	Tiering          *Tiering
+	Created          time.Time
 	// Ended: the session will not be woken again (its task finished, or
 	// went on in a new session).
 	Ended bool
@@ -506,13 +508,14 @@ func (r *Reconciler) compact(ctx context.Context, s Session, now time.Time) erro
 }
 
 // compactWatch: the compaction is over once the session has asked the
-// model again (the compaction is a request), or failed if its cache lapsed
-// with no request.
+// model again (the compaction is a request) or its harness has said it
+// compacted since it was asked, which the meter's records, minutes late,
+// may not show yet; failed if its cache lapsed with neither.
 func (r *Reconciler) compactWatch(ctx context.Context, s Session, now time.Time) error {
 	asked := s.Tiering.CompactedFor
 	switch {
-	case s.LastRequest.After(asked):
-		_, err := r.Store.Change(ctx, s.ID, KindCompacted, map[string]any{"prompt_tokens": s.PromptTokens, "last_request": s.LastRequest},
+	case s.LastRequest.After(asked) || s.HarnessCompacted.After(s.Tiering.Started):
+		_, err := r.Store.Change(ctx, s.ID, KindCompacted, map[string]any{"prompt_tokens": s.PromptTokens, "last_request": s.LastRequest, "harness": s.HarnessCompacted},
 			expect(OpCompact, "wake", func(c *Session) error {
 				c.Tiering = keepCompacted(c.Tiering)
 				return nil

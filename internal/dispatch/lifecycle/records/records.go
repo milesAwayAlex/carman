@@ -200,6 +200,8 @@ type Session struct {
 	// Compactions are how many times its harness compacted the
 	// conversation (its PostCompact hook), the platform's too.
 	Compactions int `json:"compactions,omitempty"`
+	// CompactedAt is when its harness last said it compacted.
+	CompactedAt time.Time `json:"compacted_at,omitzero"`
 	// HandoverAsked is the dispatcher's request that it hand its task
 	// over, once one is made.
 	HandoverAsked *HandoverAsk `json:"handover_asked,omitempty"`

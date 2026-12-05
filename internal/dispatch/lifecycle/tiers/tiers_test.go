@@ -751,6 +751,31 @@ func TestCompaction(t *testing.T) {
 	}
 }
 
+// The meter's records come minutes late: a compaction its harness said it
+// made (PostCompact) is done though the meter has shown no request yet,
+// and is not judged failed at the lapse.
+func TestR6_CompactionSaidByTheHarness(t *testing.T) {
+	r, st, _, c := setup(hot(func(s *Session) { s.PromptTokens = 250_000 }))
+	c.add(40 * time.Minute)
+	tick(t, r)
+	c.add(time.Minute)
+	st.set(sid, func(s *Session) { s.HarnessCompacted = c.now() })
+	c.add(30 * time.Minute) // past the lapse, the meter still silent
+	tick(t, r)
+	if got := st.kinds(); !slices.Equal(got, []string{KindCompactDue, KindCompacted}) {
+		t.Fatalf("events: %v", got)
+	}
+	// One said before it was asked is not this compaction.
+	r2, st2, _, c2 := setup(hot(func(s *Session) { s.PromptTokens = 250_000; s.HarnessCompacted = t0.Add(-time.Minute) }))
+	c2.add(40 * time.Minute)
+	tick(t, r2)
+	c2.add(30 * time.Minute)
+	tick(t, r2)
+	if got := st2.kinds(); !slices.Equal(got, []string{KindCompactDue, KindCompactFailed}) {
+		t.Fatalf("events with an earlier compaction: %v", got)
+	}
+}
+
 // A wake to compact that fails, or no request before the lapse: on record,
 // not tried again in that window, and the session goes cold as any would.
 func TestCompactionFails(t *testing.T) {

@@ -177,9 +177,13 @@ which must be the caller's).
   last request, its request reading the whole prefix from the cache; the
   next prompt was about 41k, written to the cache once by the request after.
 - Compaction is asked at most once between two wakes for work (a wake to
-  compact does not move the last wake), and only while the cache lives: a
-  compaction that brings no request before the binding lapses is recorded
-  as failed, and the session goes cold as any other.
+  compact does not move the last wake), and only while the cache lives. It
+  is done when the meter shows a request after it was asked or the
+  session's harness says it compacted (`PostCompact`), whichever comes
+  first: the meter's records reach the log a minute or two after the
+  requests they count, which the trial's short lapse showed. One with
+  neither before the binding lapses is recorded as failed, and the
+  session goes cold as any other.
 - A cold copy is read back whole from the store and compared, file by file,
   with the volume before the volume is deleted; the record keeps the
   repository, the snapshot and its size. The copies are snapshots under the

@@ -80,6 +80,7 @@ func (s *Service) dueWhy(tx Tx, t Task, ss Session, now time.Time) (string, stri
 func (s *Service) Compacted(ctx context.Context, id, trigger string) (Session, error) {
 	return s.SessionEvent(ctx, id, "harness.compacted", map[string]any{"trigger": trigger}, func(x *Session) error {
 		x.Compactions++
+		x.CompactedAt = s.now()
 		return nil
 	})
 }
