@@ -221,7 +221,14 @@ left for later.
   agent says `lifecycle: sessions`, beside what it had (Jobs get, list,
   watch, create; pods get, list; CronJobs get, list). A trial's
   dispatcher has the same in the sandbox (`sandbox.yaml`). That is a new
-  right, which the owner grants with the deploy. Until a trial's has it,
+  right, which the owner grants with the deploy, and it is wide: RBAC
+  cannot name objects made later, so it reaches every PVC, pod and Job of
+  the namespace, the memory library's volume and the dispatcher's own
+  database volume among them. Only the dispatcher's code holds it to its
+  own (a volume named `session-...` that no live pod mounts; pods and Jobs
+  labelled `lifecycle=session` or `volume-job`). Narrowing it is for later:
+  the sessions in a namespace of their own, or an admission policy that
+  lets the dispatcher delete only objects with those labels. Until a trial's has it,
   `sessions.volume.madeElsewhere` (a trial's setting, off by default) takes
   a session's volume as made by the trial's check; off, a refused create is
   an error on the session's record.

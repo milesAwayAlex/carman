@@ -1108,7 +1108,10 @@ such agent the dispatcher's Role in its namespace gains
 `persistentvolumeclaims` get, list, create and delete, and delete on Jobs
 and pods (the ended ones on a volume it removes); the sandbox's
 `trial-dispatcher` Role gains the same. Deploying with such an agent
-grants it. `sessions.volume.madeElsewhere` is for a trial whose dispatcher
+grants it. It reaches every PVC, pod and Job of the namespace (the
+library's volume and the dispatcher's database volume too): Kubernetes'
+roles cannot name objects made later, and only the dispatcher's code keeps
+it to the sessions' own. `sessions.volume.madeElsewhere` is for a trial whose dispatcher
 has not been given it yet (the check makes the volume); leave it off in an
 installation.
 
