@@ -230,7 +230,7 @@ func (s *Supervisor) check(transcript string) Response {
 		s.logf("the turn's end refused: %s", strings.Join(what, "; "))
 		return Response{Block: true, Reason: "This turn cannot end yet: things still run that would outlive it, and the pod ends after the turn. " +
 			"Running now:\n- " + strings.Join(what, "\n- ") + "\n\nWait for them, end them, or register what is to go on with " +
-			"`carman run --detach --timeout DURATION -- COMMAND` (it runs beside the session, holds the pod and its exit wakes you). " +
+			"`dispatcher run --detach --timeout DURATION -- COMMAND` (it runs beside the session, holds the pod and its exit wakes you). " +
 			"If the turn ends again with them running, they are ended, on record."}
 	}
 	s.gate.refusals = 0

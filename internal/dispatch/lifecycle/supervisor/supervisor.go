@@ -2,7 +2,7 @@
 // (ADR new-session-lifecycle): it runs the harness a turn at a time on the
 // session's volume, waits out the grace with nothing for the session and
 // then ends the pod, holds the pod while registered commands run, runs
-// those commands (carman run --detach), and is asked by the harness's Stop
+// those commands (dispatcher run --detach), and is asked by the harness's Stop
 // hook whether the turn may end (the suspension gate).
 //
 // Every wake is a message to the session: a message, a timer (a timed
@@ -467,7 +467,7 @@ func lifeNote(grace time.Duration) string {
 		"It is then resumed, with this conversation, in a new pod when something wakes it: a message, a timed message " +
 		"(`dispatcher send --at TIME` to yourself), a child task ending, or a registered command exiting. " +
 		"Keep your work in /session/work, the working directory, which is kept between pods; the home and /tmp are not. " +
-		"Nothing may run past the end of a turn unless it is registered: `carman run --detach --timeout 30m -- COMMAND` runs it " +
+		"Nothing may run past the end of a turn unless it is registered: `dispatcher run --detach --timeout 30m -- COMMAND` runs it " +
 		"beside the session (its output in /session/commands/N.log), holds the pod while it runs, and its exit wakes you with its code. " +
 		"A turn that ends with background shells, subagents still working or other processes running is not let end: you are told what " +
 		"runs, and if you end the turn again with them running they are ended."

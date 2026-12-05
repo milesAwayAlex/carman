@@ -154,7 +154,7 @@ grant.
 
 ### Running shells
 
-Nothing may run past a turn's end unless registered: `carman run --detach
+Nothing may run past a turn's end unless registered: `dispatcher run --detach
 --timeout T -- CMD`. A small supervisor, the pod's first process, owns it,
 logs it to a file on the volume and reports its exit, which wakes the
 session. Waiting is done by the platform: a time is a timed message; another
@@ -193,8 +193,10 @@ left for later.
   session makes a task (`message.lifecycle`), whose session answers it.
   Messages that arrive within 3 s of each other, up to 30 s after the
   first, are given in one turn.
-- **`carman run`** is the image's wrapper of `dispatcher run`, which asks
-  the supervisor at its socket. The gate is the dispatcher's `Stop` hook,
+- **`dispatcher run`** registers a command: the dispatcher's client, in the
+  image already, asks the supervisor at its socket. (The contract said
+  `carman run`; nothing an installation runs on a cluster carries the
+  project's name, so it is the client's own command.) The gate is the dispatcher's `Stop` hook,
   which asks the supervisor what runs: the harness's background shells (by
   their shell-snapshot command line), native subagents launched to run
   async and not yet notified (from the transcript), and other processes

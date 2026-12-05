@@ -130,7 +130,7 @@ func (r *Runner) amend(job map[string]any, s Session, vol, kind string) error {
 		"AGENT_CONVERSATIONS":     Mount + "/projects",
 		"DISPATCHER_SESSION_KIND": "headless",
 		"DISPATCHER_SUPERVISED":   "1",
-		"CARMAN_SUPERVISOR":       "/tmp/carman-supervisor.sock",
+		"SESSION_SUPERVISOR":      "/tmp/session-supervisor.sock",
 	}
 	if r.CacheClaim != "" {
 		env["GOCACHE"] = CacheMount + "/go-build"

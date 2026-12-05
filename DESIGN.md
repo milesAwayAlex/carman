@@ -461,7 +461,7 @@ message to it (a timer's, a child's end from the dispatcher, a registered
 command's exit from the supervisor), given together when they come within
 seconds. With nothing for the session for the grace (90 s) the pod ends and
 the session is hot; a message for it then starts a pod again on the same
-volume. `carman run --detach --timeout T -- CMD` registers a command with
+volume. `dispatcher run --detach --timeout T -- CMD` registers a command with
 the supervisor, which logs it on the volume and holds the pod (`held`)
 while it runs. The `Stop` hook asks the supervisor what else runs
 (background shells, async subagents, processes not registered) and blocks

@@ -1097,7 +1097,7 @@ volume of its own (`session-ID`), from the agent's CronJob, which the chart
 then suspends: such an agent has no schedule and is not interactive. Its
 pod ends `sessions.grace` (90 s) after a turn with nothing for it and
 comes back for a message, a timer, a child's end or a registered command's
-exit (`carman run --detach --timeout T -- CMD` in the session). A pod
+exit (`dispatcher run --detach --timeout T -- CMD` in the session). A pod
 takes `sessions.resources` (400 MB asked, 600 MB at most) unless the
 agent's entry gives its own, and `sessions.cache.storage` gives every
 session's pod a shared volume of build caches. **A new right**: with any

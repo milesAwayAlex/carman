@@ -31,7 +31,7 @@ func supervise(ctx context.Context) error {
 		Lifecycle: or(os.Getenv(runner.EnvLifecycle), runner.Woken),
 		Message:   os.Getenv(runner.EnvMessage),
 		Input:     os.Getenv(runner.EnvInput),
-		Socket:    or(os.Getenv("CARMAN_SUPERVISOR"), "/tmp/carman-supervisor.sock"),
+		Socket:    or(os.Getenv("SESSION_SUPERVISOR"), "/tmp/session-supervisor.sock"),
 		Budget:    os.Getenv("CMEM_ROUTINE_BUDGET_USD"),
 		Pod:       os.Getenv("HOSTNAME"),
 	}
@@ -214,15 +214,15 @@ func retry(ctx context.Context, f func() error) error {
 	return err
 }
 
-// runCmd is carman run in a session's pod: a command registered with the
+// runCmd is dispatcher run in a session's pod: a command registered with the
 // supervisor, which runs it beside the session.
 func runCmd(args []string) error {
-	sock := or(os.Getenv("CARMAN_SUPERVISOR"), "/tmp/carman-supervisor.sock")
-	usage := errors.New("usage: carman run --detach --timeout DURATION -- COMMAND [ARG...]   (in a session's pod)\n       carman run --list")
+	sock := or(os.Getenv("SESSION_SUPERVISOR"), "/tmp/session-supervisor.sock")
+	usage := errors.New("usage: dispatcher run --detach --timeout DURATION -- COMMAND [ARG...]   (in a session's pod)\n       dispatcher run --list")
 	if len(args) == 1 && args[0] == "--list" {
 		resp, err := supervisor.Ask(sock, supervisor.Request{Op: "list"})
 		if err != nil {
-			return fmt.Errorf("carman run: the session's supervisor did not answer: %w", err)
+			return fmt.Errorf("dispatcher run: the session's supervisor did not answer: %w", err)
 		}
 		if len(resp.Commands) == 0 {
 			fmt.Println("No registered command runs.")
@@ -258,9 +258,9 @@ command:
 	resp, err := supervisor.Ask(sock, supervisor.Request{Op: "run", Argv: args[i:], Timeout: timeout, Cwd: cwd, Env: os.Environ()})
 	if err != nil {
 		if _, statErr := os.Stat(sock); statErr != nil {
-			return errors.New("carman run: this is not a lifecycle session's pod (no supervisor here); run it in the foreground or in the background yourself")
+			return errors.New("dispatcher run: this is not a lifecycle session's pod (no supervisor here); run it in the foreground or in the background yourself")
 		}
-		return fmt.Errorf("carman run: %w", err)
+		return fmt.Errorf("dispatcher run: %w", err)
 	}
 	fmt.Printf("Registered as command %s: it runs beside the session, at most %s; its output is in %s. Its exit wakes this session with its code.\n",
 		resp.Command.ID, resp.Command.Timeout, resp.Command.Log)
@@ -269,7 +269,7 @@ command:
 
 // gateAsk is the Stop hook's question to the supervisor: may the turn end.
 func gateAsk(transcript string) (block bool, reason string) {
-	sock := os.Getenv("CARMAN_SUPERVISOR")
+	sock := os.Getenv("SESSION_SUPERVISOR")
 	if sock == "" {
 		return false, ""
 	}

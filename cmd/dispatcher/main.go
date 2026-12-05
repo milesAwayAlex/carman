@@ -149,7 +149,7 @@ dispatcher priority again ID                  the owner's: an item that failed w
 
 dispatcher supervise                      the first process of a lifecycle session's pod (the runner's Job gives it
                                           what it needs): runs the harness a turn at a time, ends the pod after the grace
-dispatcher run --detach --timeout D -- COMMAND [ARG...]   in such a pod (as carman run): a command registered
+dispatcher run --detach --timeout D -- COMMAND [ARG...]   in such a pod: a command registered
                                           with the supervisor, run beside the session; its exit wakes the session
 dispatcher run --list                     the registered commands that run
 dispatcher meter                          the egress proxy's meter of model use (ADR 0050)
