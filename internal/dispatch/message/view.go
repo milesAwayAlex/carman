@@ -3,6 +3,7 @@ package message
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -424,6 +425,9 @@ type Router struct {
 	Service *Service
 	Logger  *slog.Logger
 	Every   time.Duration
+
+	// tries are the passes each message not routed yet was tried at.
+	tries map[string]int
 }
 
 const routerMark = "messages"
@@ -494,23 +498,62 @@ func (r *Router) Pass(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	// A message whose routing is not final yet (ErrRetry) is passed by,
+	// and the mark kept before it, so that it is routed again at the next
+	// pass; those after it go on (routing again does nothing more). After
+	// RouteTries passes it is given up, on record.
+	keep := int64(-1)
 	for _, rec := range recs {
 		var m Message
 		if json.Unmarshal(rec.Data, &m) == nil && m.To != Owner {
 			if ds, err := s.Store.OfTypeAbout(ctx, TypeDelivered, m.ID); err != nil {
 				return err
 			} else if len(ds) == 0 {
-				if _, err := s.Route(ctx, m); err != nil {
+				_, err := s.Route(ctx, m)
+				switch {
+				case errors.Is(err, ErrRetry) && r.again(m.ID) < RouteTries:
+					r.Logger.Warn("routing a message; again at the next pass", "message", m.ID, "error", err)
+					if keep < 0 {
+						keep = p.Seq
+					}
+				case errors.Is(err, ErrRetry):
+					r.Logger.Warn("routing a message; given up", "message", m.ID, "error", err)
+					delete(r.tries, m.ID)
+					reason := fmt.Sprintf("it could not be routed, tried %d times: %v", RouteTries, err)
+					if _, err := s.Store.Claim(ctx, s.waiting(m.ID, "routing", Wait{Reason: reason})); err != nil {
+						return err
+					}
+				case err != nil:
 					r.Logger.Warn("routing a message", "message", m.ID, "error", err)
+					delete(r.tries, m.ID)
+				default:
+					delete(r.tries, m.ID)
 				}
 			}
 		}
 		p.Seq = rec.Seq
 	}
+	if keep >= 0 {
+		p.Seq = keep
+	}
 	if len(recs) > 0 {
 		return s.Store.SetMark(ctx, routerMark, p)
 	}
 	return nil
+}
+
+// RouteTries is how many passes of the router a message whose routing is
+// not final yet is routed again in, about five minutes, before it is
+// given up.
+const RouteTries = 100
+
+// again counts a pass at which a message is to be routed again.
+func (r *Router) again(id string) int {
+	if r.tries == nil {
+		r.tries = map[string]int{}
+	}
+	r.tries[id]++
+	return r.tries[id]
 }
 
 // Sweep finds sessions that say they run in a pod that has gone, records

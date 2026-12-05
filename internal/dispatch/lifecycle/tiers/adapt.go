@@ -151,8 +151,12 @@ type Pods struct {
 
 var _ Runner = Pods{}
 
-func (p Pods) Wake(ctx context.Context, session, kind, input string) error {
-	_, err := p.Runner.Wake(ctx, session, kind, input)
+func (p Pods) WakeState(ctx context.Context, session, key string) (string, error) {
+	return p.Runner.WakeState(ctx, session, key)
+}
+
+func (p Pods) Wake(ctx context.Context, session, kind, input, key string) error {
+	_, err := p.Runner.Wake(ctx, session, kind, input, key)
 	return err
 }
 

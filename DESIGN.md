@@ -444,7 +444,15 @@ finished without settling them. The meter's records say, by session, its
 last request, prompt size and usage, which the records take in each minute.
 `dispatcher task create|list|show|cancel|settle|finish|progress|state` is
 the client; `carman queue` shows the tasks as trees, what needs the owner
-(escalated, failed, stalled) first, then his list.
+(escalated, failed, stalled) first, then his list. A task the dispatcher
+makes of a message has the message's id, so it is made once however often
+the message is routed; the router starts once the runner is wired, and an
+error that is not final has the router pass that message by and route it
+again, about five minutes, then give it up on record.
+A task finished or cancelled by anyone but its own session has its
+sessions' pods ended (the pods deleted, their Jobs left to end and be
+recorded); a session that finishes its own
+task ends its pod when that turn is over.
 
 ### A session's pods (ADR new-session-lifecycle, proposed)
 
@@ -473,7 +481,13 @@ while it runs. The `Stop` hook asks the supervisor what else runs
 (background shells, async subagents, processes not registered) and blocks
 the stop once with the reason, then ends them, on record. A pod that went
 without saying so is found by a reconciler each minute and its session set
-hot. The dispatcher needs the right to make and delete PVCs, and to delete
+hot (a turn it was in, failed). The runner keeps open tasks going each
+minute: it begins one left with no session, starts again a first pod that
+never came, and wakes with a message a session whose last turn failed, three
+times at 2, 8 and 32 minutes, then escalates the task to the owner. The
+sessions' pods are counted in a dispatcher pool of their own
+(`sessions.maxRunning`, 3), apart from `dispatcher.maxRunning`, a wake to
+compact first among them. The dispatcher needs the right to make and delete PVCs, and to delete
 its ended Jobs and pods, in its namespace (a new right, granted with the
 deploy).
 
@@ -491,8 +505,10 @@ seconds, from the records alone:
   `compact`: a headless `claude -p --resume ID /compact`, which compacted a
   354k-token session in 11 s reading its whole cache), so that its next wake does not read a large
   prompt at full price after the cache has lapsed. At most once between two
-  wakes for work; a compaction that brings no request before the lapse is
-  recorded as failed and not tried again in that window.
+  wakes for work; within the window a refused or lost wake is asked again by
+  the same name, and a pod that brought no request is followed by another,
+  three in all; a compaction that brings no request before the lapse is
+  recorded as failed.
 - **Cold.** Once its account binding has lapsed (65 minutes after its last
   request) and its task is finished (or the session has ended, its task
   gone on in another), or nothing woke it for 24 hours, its

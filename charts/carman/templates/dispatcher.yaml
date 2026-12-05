@@ -322,9 +322,12 @@ spec:
             {{- if $lifecycleAgents }}
             {{- with .Values.sessions }}
             # The sessions' pods (ADR new-session-lifecycle): the grace after a
-            # turn, the longest a pod runs, each session's volume, the caches.
+            # turn, the longest a pod runs, how many run at once (apart from
+            # DISPATCHER_MAX_RUNNING), each session's volume, the caches.
             - name: DISPATCHER_SESSION_GRACE
               value: {{ .grace | quote }}
+            - name: DISPATCHER_SESSION_MAX_RUNNING
+              value: {{ .maxRunning | default 3 | quote }}
             - name: DISPATCHER_SESSION_POD_DEADLINE
               value: {{ .podDeadline | quote }}
             - name: DISPATCHER_SESSION_VOLUME_SIZE

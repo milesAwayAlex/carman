@@ -90,11 +90,13 @@ type env struct {
 
 	mu        sync.Mutex
 	calls     []call
-	finished  map[string]int64  // attempt name -> clock when its first task.finished was emitted
-	hold      map[string]string // task ID -> admission's reason for holding it
-	blockNext bool              // the next Start blocks until its instance is killed
-	blocked   chan string       // attempt names of blocked Starts
-	started   chan string       // attempt names of Starts that returned nil
+	finished  map[string]int64    // attempt name -> clock when its first task.finished was emitted
+	hold      map[string]string   // task ID -> admission's reason for holding it
+	pools     map[string]int      // Config.Pools of every instance opened
+	admitted  map[string][]string // task ID -> the running tasks admission was given
+	blockNext bool                // the next Start blocks until its instance is killed
+	blocked   chan string         // attempt names of blocked Starts
+	started   chan string         // attempt names of Starts that returned nil
 	insts     []*inst
 }
 
@@ -162,6 +164,13 @@ func (s starter) Start(ctx context.Context, a dispatch.Attempt) error {
 func (e *env) admission(ctx context.Context, task dispatch.TaskSpec, running []dispatch.TaskSpec) (bool, string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if e.admitted != nil {
+		var ids []string
+		for _, r := range running {
+			ids = append(ids, r.ID)
+		}
+		e.admitted[task.ID] = ids
+	}
 	if why, ok := e.hold[task.ID]; ok {
 		return false, why
 	}
@@ -195,6 +204,7 @@ func (e *env) open(build string) *inst {
 		Starter:    starter{e: e, i: i},
 		Admission:  e.admission,
 		MaxRunning: e.max,
+		Pools:      e.pools,
 	}, build)
 	if err != nil {
 		e.t.Fatalf("open instance %d (build %s): %v", i.n, build, err)

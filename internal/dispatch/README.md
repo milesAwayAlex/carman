@@ -117,6 +117,13 @@ once; work submitted through one is visible and finished through the other.
   through; head-of-line blocking would stall both.
 - **The limit is checked before admission**; when the limit is reached,
   admission is not asked.
+- **A pool is a limit of its own.** A task whose `Pool` the config's
+  `Pools` names is counted against that pool's limit only, not
+  `MaxRunning` nor another pool's, and admission is given the running
+  tasks of its pool; a full pool holds its own tasks and no others. A pool
+  the config does not name is the main one's. The lifecycle's session pods
+  are one (`sessions`), so that pods that live for hours hold no place of
+  the other work.
 - **A pending task's reason is what happened the last time it was
   considered.** Pending tasks are considered in priority order whenever a
   place is free. A task admission refused shows `admission`, with

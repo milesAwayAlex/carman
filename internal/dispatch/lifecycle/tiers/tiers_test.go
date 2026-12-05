@@ -152,6 +152,8 @@ type fakeRunner struct {
 	jobsDeleted []string
 	pods        map[string]string // volume: pod
 	wakes       []string          // session kind input
+	keys        []string          // the key of each wake
+	wakeState   map[string]string // key: the dispatcher's state of its task
 	wakeErr     error
 	runErr      error
 	nextVol     int
@@ -168,11 +170,45 @@ func newFakeRunner(volumes ...string) *fakeRunner {
 	return r
 }
 
-func (r *fakeRunner) Wake(_ context.Context, session, kind, input string) error {
+func (r *fakeRunner) Wake(_ context.Context, session, kind, input, key string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.wakes = append(r.wakes, session+" "+kind+" "+input)
+	r.keys = append(r.keys, key)
+	if r.wakeErr == nil {
+		if r.wakeState == nil {
+			r.wakeState = map[string]string{}
+		}
+		if r.wakeState[key] == "" {
+			r.wakeState[key] = "pending"
+		}
+	}
 	return r.wakeErr
+}
+
+func (r *fakeRunner) WakeState(_ context.Context, session, key string) (string, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.wakeState[key], nil
+}
+
+func (r *fakeRunner) setWake(key, state string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.wakeState == nil {
+		r.wakeState = map[string]string{}
+	}
+	r.wakeState[key] = state
+}
+
+func (r *fakeRunner) lastKey(t *testing.T) string {
+	t.Helper()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(r.keys) == 0 {
+		t.Fatal("no wake to compact")
+	}
+	return r.keys[len(r.keys)-1]
 }
 
 func (r *fakeRunner) RunOnVolume(_ context.Context, j Job) error {
@@ -822,27 +858,105 @@ func TestCompaction(t *testing.T) {
 	}
 }
 
-// A wake to compact that fails, or no request before the lapse: on record,
-// not tried again in that window, and the session goes cold as any would.
-func TestCompactionFails(t *testing.T) {
+// S8: a wake to compact that is refused is asked again at the next look,
+// on record once for each error, with the same name (idempotent); one
+// lost to a restart between its record and its wake is asked again; with
+// no request before the lapse it fails, and the session goes cold as any
+// would.
+func TestCompactionWakeRetried(t *testing.T) {
 	r, st, rn, c := setup(hot(func(s *Session) { s.PromptTokens = 250_000 }))
 	rn.wakeErr = errors.New("no pod")
 	c.add(40 * time.Minute)
 	if err := r.Tick(context.Background()); err == nil {
-		t.Fatal("a failed wake is not said")
+		t.Fatal("a refused wake is not said")
 	}
-	tick2 := func() { _ = r.Tick(context.Background()) }
-	tick2()
-	if len(rn.wakes) != 1 || st.get(t, sid).Tiering.Op != OpNone {
-		t.Fatalf("after a failed wake: %v %+v", rn.wakes, st.get(t, sid).Tiering)
+	key := rn.lastKey(t)
+	_ = r.Tick(context.Background())
+	if got := st.kinds(); !slices.Equal(got, []string{KindCompactDue, KindCompactWake}) {
+		t.Fatalf("events: %v", got)
 	}
-	r2, st2, _, c2 := setup(hot(func(s *Session) { s.PromptTokens = 250_000 }))
+	if len(rn.wakes) != 2 || rn.lastKey(t) != key || st.get(t, sid).Tiering.Op != OpCompact {
+		t.Fatalf("a refused wake is not asked again, by the same name: %v %v %+v", rn.wakes, rn.keys, st.get(t, sid).Tiering)
+	}
+	rn.wakeErr = nil
+	c.add(time.Minute)
+	tick(t, r)
+	if len(rn.wakes) != 3 || rn.lastKey(t) != key {
+		t.Fatalf("wakes: %v %v", rn.wakes, rn.keys)
+	}
+	tick(t, r) // pending: nothing more
+	if len(rn.wakes) != 3 {
+		t.Fatalf("asked again while pending: %v", rn.wakes)
+	}
+	st.set(sid, func(s *Session) { s.LastRequest, s.PromptTokens = c.now(), 30_000 })
+	tick(t, r)
+	if got := st.kinds(); got[len(got)-1] != KindCompacted {
+		t.Fatalf("events: %v", got)
+	}
+
+	// The dispatcher restarted between the record and the wake: there is
+	// no task of it, and it is asked for.
+	r2, st2, rn2, c2 := setup(hot(func(s *Session) {
+		s.PromptTokens = 250_000
+		s.Tiering = &Tiering{Op: OpCompact, Ref: "compact-lost", Started: t0.Add(39 * time.Minute), Tries: 1, CompactedFor: t0.Add(-10 * time.Minute)}
+	}))
 	c2.add(40 * time.Minute)
 	tick(t, r2)
+	if len(rn2.keys) != 1 || rn2.keys[0] != "compact-lost" {
+		t.Fatalf("a lost wake is not asked again: %v", rn2.keys)
+	}
+	// No request before the lapse: failed.
 	c2.add(15 * time.Minute)
 	tick(t, r2)
-	if got := st2.kinds(); !slices.Equal(got, []string{KindCompactDue, KindCompactFailed}) {
+	if got := st2.kinds(); !slices.Equal(got, []string{KindCompactFailed}) {
 		t.Fatalf("events: %v", got)
+	}
+	if s := st2.get(t, sid); s.Tiering == nil || s.Tiering.Op != OpNone || s.Tiering.CompactedFor.IsZero() {
+		t.Fatalf("after the lapse: %+v", s.Tiering)
+	}
+}
+
+// S8: a compaction's pod that comes and goes with no request (it found the
+// volume held by a wake for work, or its harness failed) is followed by
+// another, CompactTries in all, then the compaction is failed.
+func TestCompactionPodAgain(t *testing.T) {
+	r, st, rn, c := setup(hot(func(s *Session) { s.PromptTokens = 250_000 }))
+	c.add(40 * time.Minute)
+	tick(t, r)
+	for try := 1; try < CompactTries; try++ {
+		rn.setWake(rn.lastKey(t), "failed")
+		c.add(time.Minute)
+		tick(t, r)
+		if len(rn.keys) != try+1 || rn.keys[try] == rn.keys[try-1] {
+			t.Fatalf("try %d: keys %v", try, rn.keys)
+		}
+		if s := st.get(t, sid); s.Tiering.Tries != try+1 || s.Tiering.Ref != rn.lastKey(t) {
+			t.Fatalf("try %d: %+v", try, s.Tiering)
+		}
+	}
+	rn.setWake(rn.lastKey(t), "done")
+	c.add(time.Minute)
+	tick(t, r)
+	if len(rn.keys) != CompactTries {
+		t.Fatalf("more than %d tries: %v", CompactTries, rn.keys)
+	}
+	want := []string{KindCompactDue, KindCompactAgain, KindCompactAgain, KindCompactFailed}
+	if got := st.kinds(); !slices.Equal(got, want) {
+		t.Fatalf("events %v, want %v", got, want)
+	}
+}
+
+// A compaction a wake for work overtook: the request is the work's, and
+// the record says so.
+func TestCompactionOvertaken(t *testing.T) {
+	r, st, _, c := setup(hot(func(s *Session) { s.PromptTokens = 250_000 }))
+	c.add(40 * time.Minute)
+	tick(t, r)
+	c.add(time.Minute)
+	st.set(sid, func(s *Session) { s.LastWake, s.LastRequest = c.now(), c.now() })
+	tick(t, r)
+	if d := st.detail(KindCompacted); d == nil || d["overtaken"] == nil {
+		t.Fatalf("compacted: %v", d)
 	}
 }
 

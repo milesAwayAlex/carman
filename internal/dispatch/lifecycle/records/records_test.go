@@ -516,6 +516,61 @@ func TestTheGrantBoundsTasksOnTheStrongestModel(t *testing.T) {
 	must[Task](t)(s.Create(ctx, owner, NewTask{Title: "e", Done: "d", Agent: "platform", Model: "fable"}))
 }
 
+// stopping is a starter that is a Stopper too, as the runner is.
+type stopping struct {
+	starter
+	mu      sync.Mutex
+	stopped []string
+}
+
+func (st *stopping) Stop(_ context.Context, session string) error {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	st.stopped = append(st.stopped, session)
+	return nil
+}
+
+func (st *stopping) got() []string {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return append([]string(nil), st.stopped...)
+}
+
+// S3: a task cancelled, by the owner or by the reconciler as a child of a
+// finished parent, or finished by the dispatcher (a deadline), has its sessions' pods ended
+// at once; one its own session finishes does not, its pod ending when the
+// turn is over.
+func TestS3CancellingOrFinishingATaskStopsItsPods(t *testing.T) {
+	s, _, c, _ := newService(t)
+	ctx := context.Background()
+	st := &stopping{starter: starter{s: s}}
+	s.Starter = st
+
+	a := top(t, s, owner, "cancelled by the owner")
+	must[Task](t)(s.Cancel(ctx, owner, "", a.ID, "changed my mind"))
+	if got := st.got(); len(got) != 1 || got[0] != a.Sessions[0] {
+		t.Fatalf("stopped %v, want %s", got, a.Sessions[0])
+	}
+
+	b := top(t, s, agent("platform"), "finished by its own session")
+	must[Task](t)(s.Finish(ctx, agent("platform"), b.Sessions[0], b.ID, Done, Result{First: "done"}))
+	if got := st.got(); len(got) != 1 {
+		t.Fatalf("its own session's finish stopped its pod mid-turn: %v", got)
+	}
+
+	root := top(t, s, owner, "root")
+	k := must[Task](t)(child(t, s, root, "k", NewTask{}))
+	must[Task](t)(s.FinishAs(ctx, "dispatcher", root.ID, Failed, Result{First: "deadline passed"}))
+	if got := st.got(); len(got) != 2 || got[1] != root.Sessions[0] {
+		t.Fatalf("the dispatcher's finish: stopped %v", got)
+	}
+	c.add(11 * time.Minute)
+	must[int](t)(s.Reconcile(ctx))
+	if got := st.got(); len(got) != 3 || got[2] != k.Sessions[0] {
+		t.Fatalf("the reconciler's cancel of a child: stopped %v, want %s", got, k.Sessions[0])
+	}
+}
+
 // S4 of the review: a task has at most MaxChildren children, all it ever
 // had counted, so that a session cannot fan out without end.
 func TestR2ATaskHasAtMostMaxChildren(t *testing.T) {

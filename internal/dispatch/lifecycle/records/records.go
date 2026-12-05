@@ -173,6 +173,14 @@ type Session struct {
 	// to compact does not move it.
 	LastWake     time.Time `json:"last_wake,omitzero"`
 	LastWakeKind string    `json:"last_wake_kind,omitempty"`
+	// TurnFailed is when its last turn failed (an error of the harness or
+	// the model, or its pod ended in the turn), TurnError why; zero once
+	// a turn ends well. Retries are the wakes the runner made since, for
+	// that or for a start that did not come, the last at RetriedAt.
+	TurnFailed time.Time `json:"turn_failed,omitzero"`
+	TurnError  string    `json:"turn_error,omitempty"`
+	Retries    int       `json:"retries,omitempty"`
+	RetriedAt  time.Time `json:"retried_at,omitzero"`
 	// Wakes are the conditions it waits on, as its runner set them.
 	Wakes    []Wake    `json:"wakes,omitempty"`
 	Commands []Command `json:"commands,omitempty"`

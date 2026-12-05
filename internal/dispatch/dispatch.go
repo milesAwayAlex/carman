@@ -76,6 +76,11 @@ type TaskSpec struct {
 	After string `json:"after,omitempty"`
 	// AfterWithin is required, positive, when After is set.
 	AfterWithin time.Duration `json:"after_within,omitempty"`
+	// Pool, when Config.Pools gives it a limit, is counted against that
+	// limit and not MaxRunning, and is given to admission with the
+	// running tasks of its pool only. A pool with no limit there is the
+	// main one's: MaxRunning.
+	Pool string `json:"pool,omitempty"`
 }
 
 // Check says whether a task can be submitted.
@@ -165,8 +170,29 @@ type Config struct {
 	// Admission is nil to admit everything.
 	Admission Admission
 	// MaxRunning limits how many tasks are running (or being started) at
-	// once. Must be positive.
+	// once, of those in no pool Pools names. Must be positive.
 	MaxRunning int
+	// Pools are limits of their own: a task whose Pool is named here is
+	// counted against it, apart from MaxRunning and the other pools. A
+	// limit must be positive.
+	Pools map[string]int
+}
+
+// PoolOf is the pool a task is counted in under cfg: its own when cfg
+// gives it a limit, else the main one ("").
+func (cfg Config) PoolOf(t TaskSpec) string {
+	if t.Pool != "" && cfg.Pools[t.Pool] > 0 {
+		return t.Pool
+	}
+	return ""
+}
+
+// Limit is how many tasks of a pool may run at once.
+func (cfg Config) Limit(pool string) int {
+	if pool == "" {
+		return cfg.MaxRunning
+	}
+	return cfg.Pools[pool]
 }
 
 // Schedule submits a task at every tick: every Interval, or at the times a
@@ -290,7 +316,7 @@ func ScheduledTaskID(name string, tick time.Time) string {
 //
 // A pending task's reason is what happened the last time the dispatcher
 // considered it. The dispatcher considers pending tasks, in priority order,
-// whenever a place under MaxRunning is free. A task that admission refused
+// whenever a place under its pool's limit (MaxRunning, or Config.Pools) is free. A task that admission refused
 // shows ReasonAdmission until it is considered again, even while the limit
 // is reached: the limit is not what holds it, and a place freeing would not
 // start it. A task that admission never refused shows ReasonLimit while the
@@ -301,8 +327,9 @@ const (
 	// ReasonNone: nothing holds the task back (it is about to start, or is
 	// running, or is final).
 	ReasonNone ReasonKind = ""
-	// ReasonLimit: MaxRunning tasks are running, and admission did not
-	// refuse the task the last time it was considered.
+	// ReasonLimit: as many tasks of its pool are running as its limit
+	// (MaxRunning, or Config.Pools), and admission did not refuse the task
+	// the last time it was considered.
 	ReasonLimit ReasonKind = "limit"
 	// ReasonAdmission: admission said no the last time the task was
 	// considered; Detail is its reason.

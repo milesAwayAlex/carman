@@ -123,6 +123,8 @@ type fakeHarness struct {
 	turns []Turn
 	// during runs inside a turn.
 	during func(Turn)
+	// fail: the turns end failed, as an error of the model's API.
+	fail bool
 }
 
 func (h *fakeHarness) Setup(context.Context) (string, []string, []string, error) {
@@ -141,6 +143,9 @@ func (h *fakeHarness) Turn(_ context.Context, t Turn) (TurnResult, error) {
 	f, _ := os.OpenFile(p, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o640)
 	fmt.Fprintf(f, "{\"turn\":%q}\n", t.Prompt)
 	f.Close()
+	if h.fail {
+		return TurnResult{Result: "API Error: 529 overloaded", Failed: true}, nil
+	}
 	return TurnResult{Result: fmt.Sprintf("done (turn %d)", len(h.turns))}, nil
 }
 
@@ -498,4 +503,124 @@ func startStray(t *testing.T) *exec.Cmd {
 	}
 	t.Cleanup(func() { c.Process.Kill() })
 	return c
+}
+
+func (d *fakeD) setReply(f func(*runner.PodReply)) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	f(&d.reply)
+}
+
+func (d *fakeD) lastReport() runner.Report {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.reports[len(d.reports)-1]
+}
+
+// S3: a session that finishes its own task in a turn has its pod end when
+// the turn is over (the dispatcher says so in reply to the report), not
+// after the grace; a pod that starts for an ended session runs no turn.
+func TestS3_APodEndsWhenItsSessionEnds(t *testing.T) {
+	s, d, h := newSupervisor(t, runner.Start)
+	s.Grace = time.Hour
+	h.during = func(Turn) { d.setReply(func(r *runner.PodReply) { r.Ended = "its task is done" }) }
+	wait(t, run(t, s), 5*time.Second)
+	if got := strings.Join(d.kinds(), ","); got != "pod,turn,idle,hot" {
+		t.Errorf("reports %s", got)
+	}
+	if last := d.lastReport(); !strings.Contains(last.Reason, "its task is done") {
+		t.Errorf("the pod ended for %q", last.Reason)
+	}
+
+	s, d, h = newSupervisor(t, runner.Woken)
+	d.reply.Ended = "its task is cancelled"
+	d.send(message.Message{ID: "m1", From: "owner", Body: "still there?"})
+	wait(t, run(t, s), 5*time.Second)
+	if len(h.all()) != 0 {
+		t.Errorf("an ended session's pod ran a turn: %+v", h.all())
+	}
+}
+
+// S8: a pod to compact that is no longer asked for runs no turn.
+func TestS8_ACompactionNoLongerAskedRunsNoTurn(t *testing.T) {
+	s, d, h := newSupervisor(t, runner.Compact)
+	d.reply.Skip = "no longer asked for"
+	wait(t, run(t, s), 5*time.Second)
+	if len(h.all()) != 0 {
+		t.Errorf("turns: %+v", h.all())
+	}
+	if last := d.lastReport(); last.Kind != runner.KindHot || !strings.Contains(last.Reason, "nothing to compact") {
+		t.Errorf("last report %+v", last)
+	}
+}
+
+// S1: a turn that ends failed is reported so (for the dispatcher to wake
+// the session again); a compaction's that fails is not.
+func TestS1_AFailedTurnIsReported(t *testing.T) {
+	s, d, h := newSupervisor(t, runner.Start)
+	h.fail = true
+	wait(t, run(t, s), 5*time.Second)
+	var idle *runner.Report
+	d.mu.Lock()
+	for i := range d.reports {
+		if d.reports[i].Kind == runner.KindIdle {
+			idle = &d.reports[i]
+			break
+		}
+	}
+	d.mu.Unlock()
+	if idle == nil || !idle.Failed || !strings.Contains(idle.Reason, "529") {
+		t.Fatalf("the idle report after a failed turn: %+v", idle)
+	}
+
+	s, d, h = newSupervisor(t, runner.Compact)
+	h.fail = true
+	wait(t, run(t, s), 5*time.Second)
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for _, r := range d.reports {
+		if r.Failed {
+			t.Errorf("a compaction's failed turn is reported as a failed turn: %+v", r)
+		}
+	}
+}
+
+// S6: the first turn tells the session how to work with its task: its
+// progress, its state, children, and that it must finish or escalate it.
+func TestS6_TheFirstTurnSaysHowToFinish(t *testing.T) {
+	s, _, h := newSupervisor(t, runner.Start)
+	wait(t, run(t, s), 5*time.Second)
+	p := h.all()[0].Prompt
+	for _, want := range []string{"dispatcher task progress t1", "dispatcher task state t1 waiting", "dispatcher task create",
+		"dispatcher task settle", "dispatcher task finish t1 done", "dispatcher task state t1 escalated", "must end your task"} {
+		if !strings.Contains(p, want) {
+			t.Errorf("the first prompt does not say %q", want)
+		}
+	}
+}
+
+// What a registered command's exit tells the session of its output is its
+// last 20 lines at most, and of its command line 200 characters.
+func TestACommandsExitTellsLittle(t *testing.T) {
+	s, _, h := newSupervisor(t, runner.Start)
+	long := "for i in $(seq 1 50); do echo line$i; done; : " + strings.Repeat("x", 300)
+	h.during = func(tn Turn) {
+		if len(h.all()) == 1 {
+			if _, err := Ask(s.Socket, Request{Op: "run", Argv: []string{long}, Timeout: "1m", Cwd: s.Dir, Env: os.Environ()}); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	wait(t, run(t, s), 10*time.Second)
+	turns := h.all()
+	if len(turns) != 2 {
+		t.Fatalf("turns = %+v", turns)
+	}
+	p := turns[1].Prompt
+	if strings.Contains(p, "line30\n") || !strings.Contains(p, "line31\n") || !strings.Contains(p, "line50") || strings.Count(p, "\nline") > 20 {
+		t.Errorf("the exit told more than its last 20 lines: %q", p)
+	}
+	if strings.Contains(p, strings.Repeat("x", 250)) {
+		t.Errorf("the exit told the whole command line")
+	}
 }

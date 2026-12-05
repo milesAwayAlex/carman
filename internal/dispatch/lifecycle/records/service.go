@@ -144,6 +144,14 @@ type Starter interface {
 	Begin(ctx context.Context, taskID string) (Session, error)
 }
 
+// Stopper ends the pods of a session that has ended (the runner deletes
+// its pods). A Starter that is one is asked to, for the sessions of a task
+// finished or cancelled by anyone other than its own session; a session
+// that finished its own task ends its pod when its turn is over.
+type Stopper interface {
+	Stop(ctx context.Context, sessionID string) error
+}
+
 func (s *Service) log(msg string, args ...any) {
 	if s.Log != nil {
 		s.Log(msg, args...)
@@ -231,6 +239,10 @@ type NewTask struct {
 	Top bool `json:"top,omitempty"`
 	// Session is the caller's own session, its claim.
 	Session string `json:"session,omitempty"`
+	// ID is chosen by the dispatcher itself (CreateAs), to make a task
+	// once: asked again with the same ID, it gives the task made then.
+	// Nobody else chooses one.
+	ID string `json:"-"`
 	// Message is the message the dispatcher makes it of (CreateAs only).
 	Message string `json:"-"`
 }
@@ -266,7 +278,18 @@ func (s *Service) CreateAs(ctx context.Context, creator, onBehalf string, in New
 }
 
 func (s *Service) create(ctx context.Context, a actor, agent string, in NewTask) (Task, error) {
+	if !a.dispatcher {
+		in.ID = ""
+	}
 	t, err := s.record(ctx, a, agent, in)
+	if errors.Is(err, errMadeAlready) {
+		// Made before (a message routed again): its session is started
+		// if it has none yet, and nothing more.
+		if Finished(t.State) || t.State == Escalated || s.Starter == nil {
+			return t, nil
+		}
+		err = nil
+	}
 	if err != nil || s.Starter == nil {
 		return t, err
 	}
@@ -375,7 +398,11 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 		parent = a.task
 	}
 	now := s.now()
-	t := Task{ID: newTaskID(now), Title: in.Title, Brief: in.Brief, Done: in.Done, Creator: a.who,
+	id := in.ID
+	if id == "" {
+		id = newTaskID(now)
+	}
+	t := Task{ID: id, Title: in.Title, Brief: in.Brief, Done: in.Done, Creator: a.who,
 		CreatorSession: a.session, Agent: in.Agent, Model: in.Model, Effort: in.Effort, Budget: in.Budget,
 		Deadline: in.Deadline.UTC(), State: Open, Depth: 1, Created: now, Changed: now}
 	if a.dispatcher {
@@ -404,7 +431,11 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 	var notInherited string
 	err := s.Store.Update(ctx, func(tx Tx) error {
 		t.Created, t.Changed = tx.Now(), tx.Now()
-		if _, taken, err := tx.Task(t.ID); err != nil || taken {
+		if had, taken, err := tx.Task(t.ID); err != nil || taken {
+			if err == nil && in.ID != "" && had.Creator == t.Creator {
+				t = had
+				return errMadeAlready
+			}
 			if err == nil {
 				err = fmt.Errorf("%w: a task's id was drawn twice; say it again", ErrInvalid)
 			}
@@ -519,6 +550,9 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 	return t, err
 }
 
+// errMadeAlready: a task of the ID chosen was made before; record gives it.
+var errMadeAlready = errors.New("the task was made already")
+
 // treeUsage is what a task and all below it used.
 func treeUsage(tx Tx, t Task) (int64, error) {
 	sum := t.Usage
@@ -553,7 +587,8 @@ func taskEvent(tx Tx, typ string, t Task, data map[string]any) error {
 func (s *Service) act(ctx context.Context, id string, change func(tx Tx, t *Task) (typ string, data map[string]any, err error)) (Task, error) {
 	var out Task
 	var told string
-	var finished, byParent bool
+	var finished, byParent, own bool
+	var ended []string
 	err := s.Store.Update(ctx, func(tx Tx) error {
 		t, ok, err := tx.Task(id)
 		if err != nil {
@@ -574,11 +609,12 @@ func (s *Service) act(ctx context.Context, id string, change func(tx Tx, t *Task
 		}
 		out, told = t, typ
 		byParent = data["by_parent"] == true
+		own = data["own_session"] == true
 		// A change that finished it (settle cancel too) ends its sessions
 		// and is recorded as its finish, whatever else it records.
 		finished = !Finished(was) && Finished(t.State)
 		if finished {
-			if err := endSessions(tx, t); err != nil {
+			if ended, err = endSessions(tx, t); err != nil {
 				return err
 			}
 			if typ != TaskFinished {
@@ -589,6 +625,11 @@ func (s *Service) act(ctx context.Context, id string, change func(tx Tx, t *Task
 		}
 		return taskEvent(tx, typ, t, data)
 	})
+	// Its pods are ended at once, unless its own session finished it,
+	// whose pod ends when the turn that did it is over.
+	if err == nil && !own {
+		s.stop(ctx, ended)
+	}
 	// Not when its parent's own session did it.
 	if err == nil && out.Parent != "" && !byParent && (finished || told == TaskSettled && out.Settled == Handed) {
 		s.tellParent(ctx, out)
@@ -596,27 +637,43 @@ func (s *Service) act(ctx context.Context, id string, change func(tx Tx, t *Task
 	return out, err
 }
 
+// stop asks the Starter, if it is a Stopper, to end the pods of sessions
+// that ended. One it could not is found again by the runner's reconciler.
+func (s *Service) stop(ctx context.Context, sessions []string) {
+	st, ok := s.Starter.(Stopper)
+	if !ok {
+		return
+	}
+	for _, id := range sessions {
+		if err := st.Stop(ctx, id); err != nil {
+			s.log("the pod of a session that ended was not ended", "session", id, "error", err)
+		}
+	}
+}
+
 // endSessions ends a finished task's sessions that have not ended: a
 // session ends with its task. Their tiers stay; the tiers take them on
-// to cold and archive.
-func endSessions(tx Tx, t Task) error {
+// to cold and archive. It gives those it ended.
+func endSessions(tx Tx, t Task) ([]string, error) {
+	var ended []string
 	for _, id := range t.Sessions {
 		ss, ok, err := tx.Session(id)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if !ok || !ss.Ended.IsZero() {
 			continue
 		}
 		ss.Ended, ss.EndReason, ss.Changed = tx.Now(), "its task is "+t.State, tx.Now()
 		if err := tx.PutSession(ss); err != nil {
-			return err
+			return nil, err
 		}
 		if err := sessionEvent(tx, SessionPrefix+"ended", ss, map[string]any{"reason": ss.EndReason}); err != nil {
-			return err
+			return nil, err
 		}
+		ended = append(ended, id)
 	}
-	return nil
+	return ended, nil
 }
 
 // tellParent tells the latest session of a child's parent that the child
@@ -727,7 +784,7 @@ func (s *Service) finish(ctx context.Context, a actor, id, state string, r Resul
 		}
 		t.State, t.Waits, t.Result, t.Finished = state, "", &r, tx.Now()
 		a.intervene(t, tx.Now(), "finished it "+state)
-		return TaskFinished, map[string]any{"first": r.First, "by": a.who, "parent": t.Parent, "unsettled": len(kids)}, nil
+		return TaskFinished, map[string]any{"first": r.First, "by": a.who, "parent": t.Parent, "unsettled": len(kids), "own_session": a.task == t.ID}, nil
 	})
 }
 
@@ -979,6 +1036,11 @@ func (s *Service) Sessions(ctx context.Context, f SessionFilter) ([]Session, err
 // Task is one task's record, for the dispatcher itself.
 func (s *Service) Task(ctx context.Context, id string) (Task, bool, error) {
 	return s.Store.Task(ctx, id)
+}
+
+// Tasks are the tasks a filter chooses, for the dispatcher itself.
+func (s *Service) Tasks(ctx context.Context, f TaskFilter) ([]Task, error) {
+	return s.Store.Tasks(ctx, f)
 }
 
 // Children are a task's children, for the dispatcher itself.
