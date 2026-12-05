@@ -62,6 +62,10 @@ type lookedState struct {
 	// NotBefore: the dispatcher is not asked before then. The record is
 	// read on meanwhile, and what is found is owed.
 	NotBefore time.Time `json:"not_before,omitzero"`
+	// Elsewhere is the model one request was run again on (a refusal's
+	// re-run, for that request only) whose answer the record may still
+	// bring: that model's answers are not what the session is on.
+	Elsewhere string `json:"elsewhere,omitempty"`
 }
 
 func lookedDir() string { return harnessDir() + "-record" }
@@ -148,8 +152,8 @@ func lookForSwitches(session, path string) (message.ModelReport, bool) {
 		lookFrom(session, path)
 		return r, false
 	}
-	found, model, end := readRecord(path, st.Offset, time.Now().Add(lookFor))
-	st.Offset = end
+	found, model, end, elsewhere := readRecord(path, st.Offset, time.Now().Add(lookFor), st.Elsewhere)
+	st.Offset, st.Elsewhere = end, elsewhere
 	st.Owed = append(st.Owed, found...)
 	if len(st.Owed) > message.MostSwitches {
 		st.Owed = st.Owed[len(st.Owed)-message.MostSwitches:]
@@ -214,16 +218,24 @@ type recordEntry struct {
 // the model that answered the main conversation last after the last of
 // them, and how far it read (the end of the last whole line). A record
 // shorter than the offset is another file: read from its start.
-func readRecord(path string, offset int64, until time.Time) (found []message.ModelSwitch, model string, end int64) {
-	end = offset
+//
+// A request run again on another model, for that request alone, is
+// answered by that model while the session stays on its own: such answers
+// are not counted as what answers the session, in this look or, where the
+// record brings them later (the harness writes a turn's last lines after
+// the turn's end), in the next. elsewhere is that model, from the look
+// before and for the look after; the first answer by any other model ends
+// it.
+func readRecord(path string, offset int64, until time.Time, elsewhere string) (found []message.ModelSwitch, model string, end int64, after string) {
+	end, after = offset, elsewhere
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, "", end
+		return nil, "", end, after
 	}
 	defer f.Close()
 	fi, err := f.Stat()
 	if err != nil {
-		return nil, "", end
+		return nil, "", end, after
 	}
 	size := fi.Size()
 	if size < offset {
@@ -235,7 +247,7 @@ func readRecord(path string, offset int64, until time.Time) (found []message.Mod
 		offset, skip = size-mostLooked, true
 	}
 	if _, err := f.Seek(offset, io.SeekStart); err != nil {
-		return nil, "", end
+		return nil, "", end, after
 	}
 	end = offset
 	rd := bufio.NewReaderSize(io.LimitReader(f, size-offset), 256<<10)
@@ -267,9 +279,17 @@ func readRecord(path string, offset int64, until time.Time) (found []message.Mod
 		}
 		switch {
 		case e.Type == "assistant":
-			if m := e.Message.Model; m != "" && !strings.HasPrefix(m, "<") {
-				model = m
+			m := e.Message.Model
+			if m == "" || strings.HasPrefix(m, "<") {
+				continue
 			}
+			if after != "" {
+				if message.SameModel(m, after) {
+					continue // the re-run's own answer
+				}
+				after = ""
+			}
+			model = m
 		case e.Type == "system" && (e.Subtype == message.SwitchFallback || e.Subtype == message.SwitchConsent || e.Subtype == message.SwitchRefusal):
 			if e.OriginalModel == "" || e.FallbackModel == "" {
 				continue
@@ -286,13 +306,15 @@ func readRecord(path string, offset int64, until time.Time) (found []message.Mod
 				w.At = t.UTC()
 			}
 			found = append(found, w)
-			if !w.Local {
+			if w.Local {
+				after = w.To
+			} else {
 				// What answered before it is not what the session is on now.
-				model = ""
+				model, after = "", ""
 			}
 		}
 	}
-	return found, model, end
+	return found, model, end, after
 }
 
 func cut(s string, n int) string {
