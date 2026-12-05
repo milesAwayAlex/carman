@@ -100,20 +100,29 @@ size="$(du -sk "$home/.claude/projects/$slug/$id.jsonl" | cut -f1)"
 [ "$grew" -lt "$((size / 2))" ] || fail "the second night stored ${grew} kB for a transcript of ${size} kB: the copy is not stored as a change"
 
 # A session's tier Job (session-tier) holding a lock as the night forgets,
-# prunes and checks: waited for, not the night failed (review S7). Without
-# the wait the same night fails, which shows the lock is in the way.
-hold() {  # SECONDS: a copy that holds the repository's lock that long
-    restic -r "$BACKUP_REPOSITORY" backup --quiet --host sessions --stdin-filename hold --stdin-from-command -- sh -c "sleep $1; echo x" >/dev/null &
+# prunes and checks: waited for, not the night failed (review S7).
+hold() {  # a copy that holds the repository's lock until released
+    rm -f "$t/release"
+    restic -r "$BACKUP_REPOSITORY" backup --quiet --host sessions --stdin-filename hold --stdin-from-command -- \
+        sh -c "while [ ! -e '$t/release' ]; do sleep 0.2; done; echo x" >/dev/null &
     holder=$!
     sleep 2
 }
-hold 6
-if BACKUP_KEEP="--keep-last 3" BACKUP_RETRY_LOCK=0s BACKUP_ALSO="$also" backup-state > "$t/log" 2>&1; then
-    fail "a night that did not wait for a lock passed: the check holds no lock"
+release() { touch "$t/release" && wait "$holder"; }
+# The lock is in the way: forget does not get it while it is held. (A
+# night that fails is not run here: it would tell the owner, through the
+# installation's own notify-owner where the check runs in an agent's pod.)
+hold
+if restic -r "$BACKUP_REPOSITORY" forget --retry-lock 0s --quiet --host sessions --tag hold --keep-last 1 >/dev/null 2>&1; then
+    release
+    fail "forget took the repository while a copy held its lock: the check holds no lock"
 fi
-grep -q 'failed:.*check' "$t/log" || fail "a night that did not wait for a lock failed otherwise: $(tail -3 "$t/log")"
-wait "$holder"
-hold 6
-BACKUP_KEEP="--keep-last 3" BACKUP_ALSO="$also" backup-state > "$t/log" 2>&1 || { cat "$t/log" >&2; fail "the night did not wait for a session's lock"; }
-wait "$holder"
+release
+hold
+BACKUP_KEEP="--keep-last 3" BACKUP_ALSO="$also" backup-state > "$t/log" 2>&1 &
+night=$!
+for _ in $(seq 1 300); do grep -q 'already locked' "$t/log" && break; sleep 0.2; done
+grep -q 'already locked' "$t/log" || { release; fail "the night did not wait for the lock: $(tail -3 "$t/log")"; }
+release
+wait "$night" || { cat "$t/log" >&2; fail "the night failed after it waited for a session's lock"; }
 echo "check-backup-copy: sessions and kept conversations copied, restored and compared; the next night stored ${grew} kB for a ${size} kB transcript; forget, prune and check wait for a lock"

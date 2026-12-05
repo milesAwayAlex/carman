@@ -246,10 +246,25 @@ for d, dirs, files in os.walk(whole):
         if text.startswith("gitdir: /session/"):
             open(f, "w").write("gitdir: " + os.path.join(whole, text[len("gitdir: /session/"):].strip()) + "\n")
     dirs[:] = [x for x in dirs if x != ".git"]
-# Every git directory in the copy, a submodule's and a worktree's too: one
-# with HEAD and its objects, or the common directory it shares.
+# Every git directory in the copy, a submodule's and a worktree's too, as
+# git knows one: a HEAD naming a ref or a commit, and its objects and refs,
+# or the common directory it shares.
+HEAD = re.compile(rb"(ref: refs/.*|[0-9a-f]{40}|[0-9a-f]{64})\s*")
+def git_dir(d, dirs, files):
+    if "HEAD" not in files or not ({"objects", "refs"} <= set(dirs) or "commondir" in files):
+        return False
+    head = os.path.join(d, "HEAD")
+    if os.path.islink(head):
+        return True  # an old symbolic ref: git takes it, so it is tamed unread
+    if not os.path.isfile(head):
+        return False
+    try:
+        with open(head, "rb") as f:
+            return HEAD.fullmatch(f.read(300)) is not None
+    except OSError:
+        return False
 for d, dirs, files in os.walk(whole):
-    if "HEAD" in files and ("objects" in dirs or "commondir" in files):
+    if git_dir(d, dirs, files):
         for name in ("config", "config.worktree"):
             if os.path.lexists(os.path.join(d, name)):
                 tame(os.path.join(d, name))

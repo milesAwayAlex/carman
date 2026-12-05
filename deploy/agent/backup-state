@@ -135,7 +135,8 @@ keep() {  # NAME: what the command after it prints becomes a copy of NAME
         echo "backup-state: kept a copy of $name"
         if [ -n "${BACKUP_KEEP:-}" ]; then
             # shellcheck disable=SC2086
-            restic forget --retry-lock "$lock_wait" --quiet --host "$from" --tag "$name" --group-by host,tags $BACKUP_KEEP || failed="$failed $name(old copies not removed)"
+            # Not quiet: a wait for a lock is said in the log.
+            restic forget --retry-lock "$lock_wait" --host "$from" --tag "$name" --group-by host,tags $BACKUP_KEEP || failed="$failed $name(old copies not removed)"
         fi
     else
         echo "backup-state: no copy of $name was kept" >&2
