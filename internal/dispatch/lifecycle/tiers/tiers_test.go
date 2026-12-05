@@ -1,0 +1,753 @@
+package tiers
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// store is the records in memory: a change and its event together.
+type store struct {
+	mu       sync.Mutex
+	sessions map[string]Session
+	events   []string // KIND session
+	details  []map[string]any
+}
+
+func newStore(ss ...Session) *store {
+	st := &store{sessions: map[string]Session{}}
+	for _, s := range ss {
+		st.sessions[s.ID] = s
+	}
+	return st
+}
+
+func clone(s Session) Session {
+	if s.Tiering != nil {
+		t := *s.Tiering
+		s.Tiering = &t
+	}
+	if s.Cold != nil {
+		c := *s.Cold
+		s.Cold = &c
+	}
+	if s.Archive != nil {
+		c := *s.Archive
+		s.Archive = &c
+	}
+	return s
+}
+
+func (st *store) Sessions(_ context.Context, tier string) ([]Session, error) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	var out []Session
+	for _, s := range st.sessions {
+		if s.Tier == tier {
+			out = append(out, clone(s))
+		}
+	}
+	slices.SortFunc(out, func(a, b Session) int { return strings.Compare(a.ID, b.ID) })
+	return out, nil
+}
+
+func (st *store) Session(_ context.Context, id string) (Session, error) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	s, ok := st.sessions[id]
+	if !ok {
+		return Session{}, fmt.Errorf("no session %s", id)
+	}
+	return clone(s), nil
+}
+
+func (st *store) Change(_ context.Context, id, kind string, detail any, change func(*Session) error) (Session, error) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	s, ok := st.sessions[id]
+	if !ok {
+		return Session{}, fmt.Errorf("no session %s", id)
+	}
+	s = clone(s)
+	if err := change(&s); err != nil {
+		return Session{}, err
+	}
+	st.sessions[id] = s
+	st.events = append(st.events, kind+" "+id)
+	d, _ := detail.(map[string]any)
+	st.details = append(st.details, d)
+	return clone(s), nil
+}
+
+func (st *store) set(id string, f func(*Session)) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	s := st.sessions[id]
+	f(&s)
+	st.sessions[id] = s
+}
+
+func (st *store) get(t *testing.T, id string) Session {
+	t.Helper()
+	s, err := st.Session(context.Background(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func (st *store) kinds() []string {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	var out []string
+	for _, e := range st.events {
+		out = append(out, strings.Fields(e)[0])
+	}
+	return out
+}
+
+func (st *store) detail(kind string) map[string]any {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	for i := len(st.events) - 1; i >= 0; i-- {
+		if strings.Fields(st.events[i])[0] == kind {
+			return st.details[i]
+		}
+	}
+	return nil
+}
+
+// fakeRunner is life-runner's side, in memory.
+type fakeRunner struct {
+	mu       sync.Mutex
+	jobs     map[string]Job
+	made     []string // job names, in the order made
+	results  map[string]JobResult
+	volumes  map[string]bool
+	deleted  []string
+	pods     map[string]string // volume: pod
+	wakes    []string          // session kind input
+	wakeErr  error
+	runErr   error
+	nextVol  int
+	onResult func(name string) // called when a result is read
+}
+
+func newFakeRunner(volumes ...string) *fakeRunner {
+	r := &fakeRunner{jobs: map[string]Job{}, results: map[string]JobResult{}, volumes: map[string]bool{}, pods: map[string]string{}}
+	for _, v := range volumes {
+		r.volumes[v] = true
+	}
+	return r
+}
+
+func (r *fakeRunner) Wake(_ context.Context, session, kind, input string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.wakes = append(r.wakes, session+" "+kind+" "+input)
+	return r.wakeErr
+}
+
+func (r *fakeRunner) RunOnVolume(_ context.Context, j Job) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.runErr != nil {
+		return r.runErr
+	}
+	if _, ok := r.jobs[j.Name]; !ok {
+		r.jobs[j.Name] = j
+		r.made = append(r.made, j.Name)
+		r.results[j.Name] = JobResult{Exists: true}
+	}
+	return nil
+}
+
+func (r *fakeRunner) VolumeJobResult(_ context.Context, name string) (JobResult, error) {
+	r.mu.Lock()
+	res := r.results[name]
+	f := r.onResult
+	r.mu.Unlock()
+	if f != nil {
+		f(name)
+		r.mu.Lock()
+		res = r.results[name]
+		r.mu.Unlock()
+	}
+	return res, nil
+}
+
+func (r *fakeRunner) NewVolume(_ context.Context, session string) (string, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.nextVol++
+	v := fmt.Sprintf("session-%s-%d", session, r.nextVol)
+	r.volumes[v] = true
+	return v, nil
+}
+
+func (r *fakeRunner) DeleteVolume(_ context.Context, name string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.volumes, name)
+	r.deleted = append(r.deleted, name)
+	return nil
+}
+
+func (r *fakeRunner) PodOnVolume(_ context.Context, volume string) (string, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.pods[volume], nil
+}
+
+func (r *fakeRunner) finish(name string, code int, last string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.results[name] = JobResult{Exists: true, Done: true, Code: code, Last: last}
+}
+
+func (r *fakeRunner) job(t *testing.T, name string) Job {
+	t.Helper()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	j, ok := r.jobs[name]
+	if !ok {
+		t.Fatalf("no job %s; made: %v", name, r.made)
+	}
+	return j
+}
+
+var t0 = time.Date(2026, 12, 5, 8, 0, 0, 0, time.UTC)
+
+type clock struct {
+	mu sync.Mutex
+	t  time.Time
+}
+
+func (c *clock) now() time.Time      { c.mu.Lock(); defer c.mu.Unlock(); return c.t }
+func (c *clock) add(d time.Duration) { c.mu.Lock(); c.t = c.t.Add(d); c.mu.Unlock() }
+
+func setup(ss ...Session) (*Reconciler, *store, *fakeRunner, *clock) {
+	st := newStore(ss...)
+	var vols []string
+	for _, s := range ss {
+		if s.Volume != "" {
+			vols = append(vols, s.Volume)
+		}
+	}
+	rn := newFakeRunner(vols...)
+	c := &clock{t: t0}
+	p := Defaults()
+	p.Repository = "s3:https://store.example/bucket"
+	p.Poll = time.Millisecond
+	return &Reconciler{Store: st, Runner: rn, Params: p, Now: c.now}, st, rn, c
+}
+
+const sid = "11111111-2222-4333-8444-555555555555"
+
+func hot(f ...func(*Session)) Session {
+	s := Session{ID: sid, Agent: "platform", Task: "t1", Tier: TierHot, Activity: NoHarness, Volume: "session-" + sid,
+		LastRequest: t0.Add(-10 * time.Minute), PromptTokens: 50_000, LastWake: t0.Add(-20 * time.Minute),
+		Created: t0.Add(-time.Hour), TaskState: "open"}
+	for _, g := range f {
+		g(&s)
+	}
+	return s
+}
+
+func finished(s *Session) {
+	s.TaskState, s.TaskFinished, s.TaskEnded = "done", true, t0.Add(-5*time.Minute)
+}
+
+func tick(t *testing.T, r *Reconciler) {
+	t.Helper()
+	if err := r.Tick(context.Background()); err != nil {
+		t.Fatalf("tick: %v", err)
+	}
+}
+
+func saidJSON(copy, snap string, extra string) string {
+	return fmt.Sprintf(`restic said things
+{"copy":%q,"snapshot":%q,"files":12,"bytes":4096%s}`, copy, snap, extra)
+}
+
+func TestDue(t *testing.T) {
+	p := Defaults()
+	p.Repository = "r"
+	at := func(d time.Duration) time.Time { return t0.Add(d) }
+	cases := []struct {
+		name string
+		s    Session
+		now  time.Time
+		want string
+	}{
+		{"hot, early", hot(), at(0), OpNone},
+		{"large prompt, open task, at last request plus 50 minutes: compact", hot(func(s *Session) { s.PromptTokens = 200_000 }), at(40 * time.Minute), OpCompact},
+		{"a little before the point", hot(func(s *Session) { s.PromptTokens = 300_000 }), at(39 * time.Minute), OpNone},
+		{"small prompt", hot(func(s *Session) { s.PromptTokens = 199_999 }), at(45 * time.Minute), OpNone},
+		{"finished task: no compaction", hot(finished, func(s *Session) { s.PromptTokens = 300_000 }), at(45 * time.Minute), OpNone},
+		{"past the lapse: no compaction, and not cold while the task is open", hot(func(s *Session) { s.PromptTokens = 300_000 }), at(56 * time.Minute), OpNone},
+		{"compacted already since the last wake", hot(func(s *Session) {
+			s.PromptTokens = 300_000
+			s.Tiering = &Tiering{CompactedFor: t0.Add(-10 * time.Minute)}
+		}), at(45 * time.Minute), OpNone},
+		{"compacted before the last wake: again", hot(func(s *Session) {
+			s.PromptTokens = 300_000
+			s.Tiering = &Tiering{CompactedFor: t0.Add(-30 * time.Minute)}
+			s.LastWake = t0.Add(-25 * time.Minute)
+		}), at(45 * time.Minute), OpCompact},
+		{"finished, binding lapsed: cold", hot(finished), at(55 * time.Minute), OpCopy},
+		{"finished, binding not yet lapsed", hot(finished), at(54 * time.Minute), OpNone},
+		{"open, nothing woke it for 24 h: cold", hot(), at(24*time.Hour - 10*time.Minute), OpCopy},
+		{"open, a little less than 24 h", hot(), at(24*time.Hour - 11*time.Minute), OpNone},
+		{"open, woken 23 h ago", hot(), at(23 * time.Hour), OpNone},
+		{"a harness runs", hot(finished, func(s *Session) { s.Activity = "idle" }), at(2 * time.Hour), OpNone},
+		{"in flight", hot(finished, func(s *Session) { s.Tiering = &Tiering{Op: OpCopy} }), at(2 * time.Hour), OpNone},
+		{"failed lately: backoff", hot(finished, func(s *Session) { s.Tiering = &Tiering{Tries: 2, Started: t0.Add(time.Hour)} }), at(time.Hour + 29*time.Minute), OpNone},
+		{"failed, backoff over", hot(finished, func(s *Session) { s.Tiering = &Tiering{Tries: 2, Started: t0.Add(time.Hour)} }), at(time.Hour + 30*time.Minute), OpCopy},
+		{"cold, finished 14 days ago: archive", hot(finished, func(s *Session) { s.Tier, s.Cold = TierCold, &Copy{Snapshot: "abc"} }), at(14*24*time.Hour - 5*time.Minute), OpArchive},
+		{"cold, finished 13 days ago", hot(finished, func(s *Session) { s.Tier, s.Cold = TierCold, &Copy{Snapshot: "abc"} }), at(13 * 24 * time.Hour), OpNone},
+		{"cold, task open", hot(func(s *Session) { s.Tier, s.Cold = TierCold, &Copy{Snapshot: "abc"} }), at(30 * 24 * time.Hour), OpNone},
+		{"pod", hot(finished, func(s *Session) { s.Tier = TierPod }), at(30 * time.Hour), OpNone},
+		{"held", hot(finished, func(s *Session) { s.Tier = TierHeld }), at(30 * time.Hour), OpNone},
+	}
+	for _, c := range cases {
+		if got := Due(c.s, c.now, p); got != c.want {
+			t.Errorf("%s: due %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+// With no store, nothing goes cold or is archived; compaction still runs.
+func TestDueWithoutAStore(t *testing.T) {
+	p := Defaults()
+	if got := Due(hot(finished), t0.Add(30*time.Hour), p); got != OpNone {
+		t.Errorf("cold with no store: %q", got)
+	}
+	if got := Due(hot(finished, func(s *Session) { s.Tier, s.Cold = TierCold, &Copy{Snapshot: "a"} }), t0.Add(30*24*time.Hour), p); got != OpNone {
+		t.Errorf("archived with no store: %q", got)
+	}
+	if got := Due(hot(func(s *Session) { s.PromptTokens = 300_000 }), t0.Add(45*time.Minute), p); got != OpCompact {
+		t.Errorf("no compaction with no store: %q", got)
+	}
+}
+
+func TestFromEnv(t *testing.T) {
+	env := map[string]string{"DISPATCHER_SESSION_COMPACT_AFTER": "40m", "DISPATCHER_SESSION_COMPACT_AT": "150000",
+		"DISPATCHER_SESSION_COLD_AFTER": "12h", "DISPATCHER_SESSION_ARCHIVE_AFTER": "720h", "DISPATCHER_SESSION_REPOSITORY": "s3:x"}
+	p, err := FromEnv(func(k string) string { return env[k] })
+	if err != nil || p.CompactAfter != 40*time.Minute || p.CompactAt != 150_000 || p.ColdAfter != 12*time.Hour ||
+		p.ArchiveAfter != 720*time.Hour || p.BindingLapse != 65*time.Minute || p.Repository != "s3:x" || p.CompactInput != "/compact" {
+		t.Fatalf("%+v %v", p, err)
+	}
+	env["DISPATCHER_SESSION_COMPACT_AFTER"] = "70m"
+	if _, err := FromEnv(func(k string) string { return env[k] }); err == nil {
+		t.Error("a compaction point past the lapse is taken")
+	}
+	env["DISPATCHER_SESSION_COMPACT_AFTER"] = "soon"
+	if _, err := FromEnv(func(k string) string { return env[k] }); err == nil {
+		t.Error("a word for a duration is taken")
+	}
+}
+
+func TestParamsCheck(t *testing.T) {
+	if err := Defaults().Check(); err != nil {
+		t.Fatal(err)
+	}
+	p := Defaults()
+	p.CompactAfter = 70 * time.Minute
+	if p.Check() == nil {
+		t.Error("a compaction point after the binding lapses is taken")
+	}
+	p = Defaults()
+	p.ColdAfter = 0
+	if p.Check() == nil {
+		t.Error("no cold age is taken")
+	}
+}
+
+// R6: cold, the volume copied, the copy recorded, the volume deleted.
+func TestR6_ColdCopiesThenDeletes(t *testing.T) {
+	r, st, rn, c := setup(hot(finished))
+	c.add(56 * time.Minute)
+	tick(t, r)
+	name := "copy-" + sid + "-1"
+	j := rn.job(t, name)
+	if !j.ReadOnly || j.Volume != "session-"+sid || strings.Join(j.Command, " ") != "session-tier copy "+sid+" "+name+" /session" {
+		t.Fatalf("the copy's job: %+v", j)
+	}
+	if s := st.get(t, sid); s.Tier != TierHot || s.Tiering == nil || s.Tiering.Op != OpCopy || s.Tiering.Ref != name {
+		t.Fatalf("in flight: %+v %+v", s, s.Tiering)
+	}
+	tick(t, r) // not done yet: nothing changes
+	if got := st.kinds(); !slices.Equal(got, []string{KindCopying}) {
+		t.Fatalf("events while copying: %v", got)
+	}
+	rn.finish(name, 0, saidJSON(name, "5e5e", ""))
+	tick(t, r)
+	s := st.get(t, sid)
+	if s.Tier != TierCold || s.Volume != "" || s.Tiering != nil || s.Cold == nil || s.Cold.Snapshot != "5e5e" || s.Cold.Repository != "s3:https://store.example/bucket" || s.Cold.Bytes != 4096 {
+		t.Fatalf("cold: %+v cold %+v tiering %+v", s, s.Cold, s.Tiering)
+	}
+	if !slices.Equal(rn.deleted, []string{"session-" + sid}) {
+		t.Fatalf("deleted %v", rn.deleted)
+	}
+	if got := st.kinds(); !slices.Equal(got, []string{KindCopying, KindCold, KindVolumeDeleted}) {
+		t.Fatalf("events: %v", got)
+	}
+}
+
+// A volume a pod has is neither copied nor deleted.
+func TestColdWaitsForAPod(t *testing.T) {
+	r, st, rn, c := setup(hot(finished))
+	rn.pods["session-"+sid] = "something-0"
+	c.add(56 * time.Minute)
+	tick(t, r)
+	if len(rn.made) != 0 || len(st.kinds()) != 0 {
+		t.Fatalf("copied a volume a pod has: %v %v", rn.made, st.kinds())
+	}
+	delete(rn.pods, "session-"+sid)
+	tick(t, r)
+	name := "copy-" + sid + "-1"
+	rn.finish(name, 0, saidJSON(name, "5e5e", ""))
+	rn.pods["session-"+sid] = "late-0"
+	tick(t, r)
+	if s := st.get(t, sid); s.Tier != TierCold || s.Tiering == nil || s.Tiering.Op != OpDelete || len(rn.deleted) != 0 {
+		t.Fatalf("deleted a volume a pod has: %+v %+v %v", s, s.Tiering, rn.deleted)
+	}
+	delete(rn.pods, "session-"+sid)
+	tick(t, r)
+	if s := st.get(t, sid); s.Tiering != nil || len(rn.deleted) != 1 {
+		t.Fatalf("the volume was not deleted once free: %+v %v", s.Tiering, rn.deleted)
+	}
+}
+
+// A copy that fails is kept on record, tried again after a backoff under a
+// new name, and the volume is kept meanwhile.
+func TestColdFailureBacksOff(t *testing.T) {
+	r, st, rn, c := setup(hot(finished))
+	c.add(56 * time.Minute)
+	tick(t, r)
+	rn.finish("copy-"+sid+"-1", 1, "session-tier: the copy abc does not hold what /session holds")
+	tick(t, r)
+	s := st.get(t, sid)
+	if s.Tier != TierHot || s.Volume == "" || s.Tiering == nil || s.Tiering.Op != OpNone || s.Tiering.Tries != 1 || !strings.Contains(s.Tiering.LastError, "does not hold") {
+		t.Fatalf("after a failure: %+v %+v", s, s.Tiering)
+	}
+	c.add(14 * time.Minute)
+	tick(t, r)
+	if len(rn.made) != 1 {
+		t.Fatalf("tried again before the backoff: %v", rn.made)
+	}
+	c.add(time.Minute)
+	tick(t, r)
+	if !slices.Equal(rn.made, []string{"copy-" + sid + "-1", "copy-" + sid + "-2"}) || len(rn.deleted) != 0 {
+		t.Fatalf("made %v deleted %v", rn.made, rn.deleted)
+	}
+	// Code 0 and no result line is a failure too.
+	rn.finish("copy-"+sid+"-2", 0, "no line")
+	tick(t, r)
+	if s := st.get(t, sid); s.Tiering.Tries != 2 || s.Tier != TierHot || !strings.Contains(s.Tiering.LastError, "not its result") {
+		t.Fatalf("a copy with no result line: %+v", s.Tiering)
+	}
+	if got := st.kinds(); !slices.Equal(got, []string{KindCopying, KindColdFailed, KindCopying, KindColdFailed}) {
+		t.Fatalf("events: %v", got)
+	}
+}
+
+// A session woken while its copy is made keeps its volume: the copy is
+// abandoned and nothing is deleted.
+func TestWakeAbandonsACopy(t *testing.T) {
+	r, st, rn, c := setup(hot(finished))
+	c.add(56 * time.Minute)
+	tick(t, r)
+	vol, err := r.Ensure(context.Background(), sid)
+	if err != nil || vol != "session-"+sid {
+		t.Fatalf("ensure: %q %v", vol, err)
+	}
+	st.set(sid, func(s *Session) { s.Tier = TierPod })
+	rn.finish("copy-"+sid+"-1", 0, saidJSON("copy-"+sid+"-1", "5e5e", ""))
+	tick(t, r)
+	st.set(sid, func(s *Session) { s.Tier = TierHot }) // back from its turn
+	tick(t, r)
+	s := st.get(t, sid)
+	if s.Tier != TierHot || s.Volume != "session-"+sid || s.Cold != nil || len(rn.deleted) != 0 {
+		t.Fatalf("after a wake during a copy: %+v %v", s, rn.deleted)
+	}
+	if got := st.kinds(); !slices.Equal(got, []string{KindCopying, KindColdAbandoned}) {
+		t.Fatalf("events: %v", got)
+	}
+	// Ensure gave the volume lately: the next copy waits for the fakeRunner's pod.
+	if len(rn.made) != 1 {
+		t.Fatalf("copied again right after a wake: %v", rn.made)
+	}
+}
+
+// R6: a cold session woken comes back on a new volume, restored from its copy.
+func TestR6_WakeRestoresACold(t *testing.T) {
+	r, st, rn, _ := setup(hot(finished, func(s *Session) {
+		s.Tier, s.Volume, s.Cold = TierCold, "", &Copy{Repository: "r", Snapshot: "5e5e"}
+	}))
+	rn.onResult = func(name string) {
+		if strings.HasPrefix(name, "restore-") {
+			rn.finish(name, 0, saidJSON("x", "5e5e", ""))
+		}
+	}
+	vol, err := r.Ensure(context.Background(), sid)
+	if err != nil || vol != "session-"+sid+"-1" {
+		t.Fatalf("ensure: %q %v", vol, err)
+	}
+	j := rn.job(t, "restore-"+vol)
+	if j.ReadOnly || j.Volume != vol || strings.Join(j.Command, " ") != "session-tier restore "+sid+" 5e5e /session" {
+		t.Fatalf("the restore's job: %+v", j)
+	}
+	s := st.get(t, sid)
+	if s.Tier != TierHot || s.Volume != vol || s.Tiering != nil || s.Cold == nil {
+		t.Fatalf("restored: %+v %+v", s, s.Tiering)
+	}
+	if got := st.kinds(); !slices.Equal(got, []string{KindRestoring, KindRestored}) {
+		t.Fatalf("events: %v", got)
+	}
+}
+
+// Woken after its copy was kept and before its volume went: that volume.
+func TestWakeBeforeTheVolumeWent(t *testing.T) {
+	r, st, rn, c := setup(hot(finished))
+	rn.mu.Lock()
+	rn.runErr = nil
+	rn.mu.Unlock()
+	c.add(56 * time.Minute)
+	tick(t, r)
+	name := "copy-" + sid + "-1"
+	rn.finish(name, 0, saidJSON(name, "5e5e", ""))
+	rn.pods["session-"+sid] = "leaving-0" // the delete waits
+	tick(t, r)
+	delete(rn.pods, "session-"+sid)
+	vol, err := r.Ensure(context.Background(), sid)
+	if err != nil || vol != "session-"+sid {
+		t.Fatalf("ensure: %q %v", vol, err)
+	}
+	tick(t, r)
+	s := st.get(t, sid)
+	if s.Tier != TierHot || s.Volume != vol || len(rn.deleted) != 0 || len(rn.made) != 1 {
+		t.Fatalf("after a wake on the volume not yet deleted: %+v deleted %v made %v", s, rn.deleted, rn.made)
+	}
+}
+
+// A restore that fails deletes its volume, says why, and a wake tries again.
+func TestRestoreFailure(t *testing.T) {
+	r, st, rn, _ := setup(hot(finished, func(s *Session) {
+		s.Tier, s.Volume, s.Cold = TierCold, "", &Copy{Repository: "r", Snapshot: "5e5e"}
+	}))
+	rn.onResult = func(name string) { rn.finish(name, 1, "session-tier: restic did not restore 5e5e") }
+	if _, err := r.Ensure(context.Background(), sid); err == nil || !strings.Contains(err.Error(), "did not restore") {
+		t.Fatalf("a failed restore: %v", err)
+	}
+	s := st.get(t, sid)
+	if s.Tier != TierCold || s.Tiering == nil || s.Tiering.Op != OpNone || !slices.Equal(rn.deleted, []string{"session-" + sid + "-1"}) {
+		t.Fatalf("after a failed restore: %+v %+v %v", s, s.Tiering, rn.deleted)
+	}
+	rn.onResult = func(name string) { rn.finish(name, 0, saidJSON("x", "5e5e", "")) }
+	if vol, err := r.Ensure(context.Background(), sid); err != nil || vol != "session-"+sid+"-2" {
+		t.Fatalf("a wake after a failed restore: %q %v", vol, err)
+	}
+}
+
+// Ensure that gives up waiting leaves the restore to Run.
+func TestR6_RestoreFinishedByTick(t *testing.T) {
+	r, st, rn, _ := setup(hot(finished, func(s *Session) {
+		s.Tier, s.Volume, s.Cold = TierCold, "", &Copy{Repository: "r", Snapshot: "5e5e"}
+	}))
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	if _, err := r.Ensure(ctx, sid); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("ensure with nothing finishing: %v", err)
+	}
+	// The dispatcher restarted: a new reconciler, the Job gone from the cluster.
+	r2 := &Reconciler{Store: st, Runner: rn, Params: r.Params, Now: r.Now}
+	rn.mu.Lock()
+	delete(rn.results, "restore-session-"+sid+"-1")
+	delete(rn.jobs, "restore-session-"+sid+"-1")
+	rn.mu.Unlock()
+	tick(t, r2)
+	if len(rn.made) != 2 {
+		t.Fatalf("a restore whose Job is gone is not made again: %v", rn.made)
+	}
+	rn.finish("restore-session-"+sid+"-1", 0, saidJSON("x", "5e5e", ""))
+	tick(t, r2)
+	if s := st.get(t, sid); s.Tier != TierHot || s.Volume != "session-"+sid+"-1" {
+		t.Fatalf("not restored by Run: %+v", s)
+	}
+}
+
+// A copy whose Job went while the dispatcher was down is made again under
+// its name (session-tier finds what it kept).
+func TestR6_CopyJobLostIsMadeAgain(t *testing.T) {
+	r, st, rn, c := setup(hot(finished))
+	c.add(56 * time.Minute)
+	tick(t, r)
+	name := "copy-" + sid + "-1"
+	rn.mu.Lock()
+	delete(rn.jobs, name)
+	delete(rn.results, name)
+	rn.mu.Unlock()
+	r2 := &Reconciler{Store: st, Runner: rn, Params: r.Params, Now: r.Now}
+	tick(t, r2)
+	if !slices.Equal(rn.made, []string{name, name}) {
+		t.Fatalf("made %v", rn.made)
+	}
+	rn.finish(name, 0, saidJSON(name, "5e5e", ""))
+	tick(t, r2)
+	if s := st.get(t, sid); s.Tier != TierCold {
+		t.Fatalf("not cold: %+v", s)
+	}
+}
+
+// Archive: 14 days after the task finished, from the store alone.
+func TestArchive(t *testing.T) {
+	r, st, rn, c := setup(hot(finished, func(s *Session) {
+		s.Tier, s.Volume, s.Cold = TierCold, "", &Copy{Repository: "r", Snapshot: "5e5e"}
+		s.Record = map[string]any{"id": sid, "task": "t1"}
+	}))
+	c.add(14 * 24 * time.Hour)
+	tick(t, r)
+	name := "archive-" + sid + "-1"
+	j := rn.job(t, name)
+	if j.Volume != "" || strings.Join(j.Command, " ") != "session-tier archive "+sid+" 5e5e "+name || !strings.Contains(j.Env["SESSION_RECORD"], `"task":"t1"`) {
+		t.Fatalf("the archive's job: %+v", j)
+	}
+	rn.finish(name, 0, saidJSON(name, "a4a4", `,"forgot":"5e5e","kept":"work(commits)"`))
+	tick(t, r)
+	s := st.get(t, sid)
+	if s.Tier != TierArchive || s.Cold != nil || s.Archive == nil || s.Archive.Snapshot != "a4a4" || s.Archive.Kept != "work(commits)" || s.Tiering != nil {
+		t.Fatalf("archived: %+v %+v", s, s.Archive)
+	}
+	if d := st.detail(KindArchived); d["forgot"] != "5e5e" {
+		t.Fatalf("the archived event: %v", d)
+	}
+	// Woken from the archive: restored from it.
+	rn.onResult = func(n string) { rn.finish(n, 0, saidJSON("x", "a4a4", "")) }
+	vol, err := r.Ensure(context.Background(), sid)
+	if err != nil || strings.Join(rn.job(t, "restore-"+vol).Command, " ") != "session-tier restore "+sid+" a4a4 /session" {
+		t.Fatalf("woken from the archive: %q %v", vol, err)
+	}
+}
+
+// A wake while the archive is made waits for it, and restores from it.
+func TestWakeDuringArchive(t *testing.T) {
+	r, st, rn, c := setup(hot(finished, func(s *Session) {
+		s.Tier, s.Volume, s.Cold = TierCold, "", &Copy{Repository: "r", Snapshot: "5e5e"}
+	}))
+	c.add(14 * 24 * time.Hour)
+	tick(t, r)
+	name := "archive-" + sid + "-1"
+	reads := 0
+	rn.onResult = func(n string) {
+		switch {
+		case n == name:
+			if reads++; reads == 3 {
+				rn.finish(n, 0, saidJSON(n, "a4a4", `,"forgot":"5e5e"`))
+			}
+		case strings.HasPrefix(n, "restore-"):
+			rn.finish(n, 0, saidJSON("x", "a4a4", ""))
+		}
+	}
+	vol, err := r.Ensure(context.Background(), sid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(rn.job(t, "restore-"+vol).Command, " "); got != "session-tier restore "+sid+" a4a4 /session" {
+		t.Fatalf("restored from %q", got)
+	}
+	if s := st.get(t, sid); s.Tier != TierHot || s.Archive == nil {
+		t.Fatalf("%+v", s)
+	}
+}
+
+// Compaction before the lapse: woken only to compact, once.
+func TestCompaction(t *testing.T) {
+	r, st, rn, c := setup(hot(func(s *Session) { s.PromptTokens = 250_000 }))
+	c.add(40 * time.Minute)
+	tick(t, r)
+	if !slices.Equal(rn.wakes, []string{sid + " compact /compact"}) {
+		t.Fatalf("wakes: %v", rn.wakes)
+	}
+	s := st.get(t, sid)
+	if s.Tiering == nil || s.Tiering.Op != OpCompact || !s.Tiering.CompactedFor.Equal(t0.Add(-10*time.Minute)) {
+		t.Fatalf("in flight: %+v", s.Tiering)
+	}
+	tick(t, r) // the meter has not seen its request yet
+	st.set(sid, func(s *Session) { s.LastRequest, s.PromptTokens = c.now(), 30_000 })
+	tick(t, r)
+	if got := st.kinds(); !slices.Equal(got, []string{KindCompactDue, KindCompacted}) {
+		t.Fatalf("events: %v", got)
+	}
+	if d := st.detail(KindCompacted); d["prompt_tokens"] != int64(30_000) {
+		t.Fatalf("compacted: %v", d)
+	}
+	// Large again with no wake for work in between: not again.
+	st.set(sid, func(s *Session) { s.PromptTokens = 260_000 })
+	c.add(51 * time.Minute)
+	tick(t, r)
+	if len(rn.wakes) != 1 {
+		t.Fatalf("compacted twice between wakes: %v", rn.wakes)
+	}
+	// Woken for work, and large again: once more.
+	st.set(sid, func(s *Session) { s.LastWake, s.LastRequest = c.now(), c.now() })
+	c.add(50 * time.Minute)
+	tick(t, r)
+	if len(rn.wakes) != 2 {
+		t.Fatalf("not compacted after a wake for work: %v", rn.wakes)
+	}
+}
+
+// A wake to compact that fails, or no request before the lapse: on record,
+// not tried again in that window, and the session goes cold as any would.
+func TestCompactionFails(t *testing.T) {
+	r, st, rn, c := setup(hot(func(s *Session) { s.PromptTokens = 250_000 }))
+	rn.wakeErr = errors.New("no pod")
+	c.add(40 * time.Minute)
+	if err := r.Tick(context.Background()); err == nil {
+		t.Fatal("a failed wake is not said")
+	}
+	tick2 := func() { _ = r.Tick(context.Background()) }
+	tick2()
+	if len(rn.wakes) != 1 || st.get(t, sid).Tiering.Op != OpNone {
+		t.Fatalf("after a failed wake: %v %+v", rn.wakes, st.get(t, sid).Tiering)
+	}
+	r2, st2, _, c2 := setup(hot(func(s *Session) { s.PromptTokens = 250_000 }))
+	c2.add(40 * time.Minute)
+	tick(t, r2)
+	c2.add(15 * time.Minute)
+	tick(t, r2)
+	if got := st2.kinds(); !slices.Equal(got, []string{KindCompactDue, KindCompactFailed}) {
+		t.Fatalf("events: %v", got)
+	}
+}
+
+// Ensure of a session that has its volume gives it at once.
+func TestEnsureHot(t *testing.T) {
+	r, st, rn, _ := setup(hot())
+	if vol, err := r.Ensure(context.Background(), sid); err != nil || vol != "session-"+sid {
+		t.Fatalf("%q %v", vol, err)
+	}
+	if len(st.kinds()) != 0 || len(rn.made) != 0 {
+		t.Fatal("ensure of a hot session did something")
+	}
+	r, _, _, _ = setup(hot(func(s *Session) { s.Tier, s.Volume = TierCold, "" }))
+	if _, err := r.Ensure(context.Background(), sid); !errors.Is(err, ErrNoCopy) {
+		t.Fatalf("a cold session with no copy: %v", err)
+	}
+}
+
+func TestBackoff(t *testing.T) {
+	for n, want := range map[int]time.Duration{1: 15 * time.Minute, 2: 30 * time.Minute, 3: time.Hour, 6: 6 * time.Hour, 20: 6 * time.Hour} {
+		if got := backoff(n); got != want {
+			t.Errorf("backoff(%d) = %s, want %s", n, got, want)
+		}
+	}
+}

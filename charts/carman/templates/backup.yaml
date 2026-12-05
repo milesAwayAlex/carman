@@ -223,9 +223,10 @@ metadata:
   name: backup-asks-for-its-identity
   namespace: {{ .Release.Namespace }}
 spec:
+  # The backup, and the Jobs that copy sessions to the same store.
   podSelector:
-    matchLabels:
-      app: backup
+    matchExpressions:
+      - {key: app, operator: In, values: [backup, session-tier]}
   policyTypes: ["Egress"]
   egress:
     - to:

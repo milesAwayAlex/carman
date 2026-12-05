@@ -1,0 +1,219 @@
+#!/bin/sh
+# Moves a session's volume between storage tiers (ADR new-session-lifecycle):
+# a cold copy in the installation's restic repository, back onto a volume,
+# and reduced to an archive. The dispatcher's reconciler runs it in a Job.
+#
+#   session-tier copy SESSION COPY DIR      copy DIR as the copy COPY of SESSION, then read
+#                                           it back from the store and compare it with DIR
+#   session-tier restore SESSION COPY DIR   put the copy back into DIR (empty), and compare
+#   session-tier archive SESSION FROM TO    reduce the copy FROM to the transcripts, the
+#                                           record and any work not pushed, keep that as
+#                                           the copy TO, read it back, and forget FROM
+#   session-tier list SESSION               the session's copies
+#
+# A copy is a restic snapshot tagged session=SESSION, copy=COPY and
+# tier=cold or archive, under the host name "sessions" (the nightly backup's
+# forget touches only its own host's). Its reference is the tag copy=COPY:
+# it selects one snapshot, and is chosen by the dispatcher before the copy
+# is made, so a Job tried again finds what an earlier try kept.
+#
+# Each command ends with one line of JSON on standard output, written to the
+# pod's termination log too: {"copy":..., "snapshot":..., "files":N, "bytes":N}.
+#
+# From the environment: BACKUP_REPOSITORY, RESTIC_PASSWORD and the store's
+# own credential, as backup-state takes them; SESSION_RECORD, for archive,
+# the session's record as JSON (kept as record.json); SESSION_SCRATCH, a
+# directory for archive's work (the system's temporary directory if not set).
+set -eu
+case "${1:-}" in
+copy | restore | archive) [ $# -eq 4 ] || { sed -n '5,12p' "$0" >&2; exit 2; } ;;
+list) [ $# -eq 2 ] || { sed -n '5,12p' "$0" >&2; exit 2; } ;;
+*) sed -n '5,12p' "$0" >&2; exit 2 ;;
+esac
+[ ! -r /usr/local/lib/agent-env ] || . /usr/local/lib/agent-env
+# A pod just made is not known to the cluster's network at once (ADR 0066).
+! command -v dispatcher >/dev/null 2>&1 || dispatcher ready >/dev/null 2>&1 || true
+[ -n "${BACKUP_REPOSITORY:-}" ] || { echo "session-tier: BACKUP_REPOSITORY must be set" >&2; exit 2; }
+[ -n "${RESTIC_PASSWORD:-}${RESTIC_PASSWORD_FILE:-}" ] || { echo "session-tier: RESTIC_PASSWORD must be set" >&2; exit 2; }
+export RESTIC_REPOSITORY="$BACKUP_REPOSITORY" RESTIC_CACHE_DIR="${RESTIC_CACHE_DIR:-${TMPDIR:-/tmp}/restic-cache}"
+host=sessions
+cmd="$1" session="$2"
+fail() { echo "session-tier: $*" >&2; exit 1; }
+said() {  # the result, on standard output and in the termination log
+    echo "$1"
+    [ ! -w /dev/termination-log ] || printf '%s' "$1" > /dev/termination-log || true
+}
+
+# The one snapshot a copy's name (its tag) or its snapshot's ID selects, of
+# this session's, or nothing.
+snapshot_of() {  # COPY
+    restic snapshots --json --host "$host" --tag "session=$session" | python3 -c 'import json,sys
+want = sys.argv[1]
+s = [x for x in json.load(sys.stdin) or []
+     if "copy=" + want in (x.get("tags") or []) or (len(want) >= 8 and x["id"].startswith(want))]
+if len(s) > 1: sys.exit("more than one snapshot is selected by " + want)
+print(s[0]["id"] if s else "")' "$1"
+}
+
+# What a tree holds, one line a thing in a stable order: a directory, a link
+# and where it points, a file with its mode, size and SHA-256. Read from a
+# directory, or from a tar on standard input (restic's dump of a snapshot).
+manifest() {  # DIR | -
+    python3 -c '
+import hashlib, os, stat, sys, tarfile
+out = []
+def file_line(rel, mode, size, h):
+    out.append("f %s %o %d %s" % (rel, mode, size, h))
+if sys.argv[1] == "-":
+    with tarfile.open(fileobj=sys.stdin.buffer, mode="r|") as t:
+        for m in t:
+            rel = os.path.normpath(m.name.lstrip("/"))
+            if rel == ".":
+                continue
+            if m.isdir():
+                out.append("d " + rel)
+            elif m.issym():
+                out.append("l %s %s" % (rel, m.linkname))
+            elif m.isfile():
+                h = hashlib.sha256()
+                f = t.extractfile(m)
+                for b in iter(lambda: f.read(1 << 20), b""):
+                    h.update(b)
+                file_line(rel, stat.S_IMODE(m.mode), m.size, h.hexdigest())
+else:
+    root = sys.argv[1]
+    for d, dirs, files in os.walk(root):
+        dirs.sort()
+        for name in sorted(dirs + files):
+            full = os.path.join(d, name)
+            rel = os.path.relpath(full, root)
+            st = os.lstat(full)
+            if stat.S_ISDIR(st.st_mode):
+                out.append("d " + rel)
+            elif stat.S_ISLNK(st.st_mode):
+                out.append("l %s %s" % (rel, os.readlink(full)))
+            elif stat.S_ISREG(st.st_mode):
+                h = hashlib.sha256()
+                with open(full, "rb") as f:
+                    for b in iter(lambda: f.read(1 << 20), b""):
+                        h.update(b)
+                file_line(rel, stat.S_IMODE(st.st_mode), st.st_size, h.hexdigest())
+for line in sorted(out):
+    print(line)
+' "$1"
+}
+
+# Copies DIR as COPY with TIER, unless COPY is kept already; then reads the
+# snapshot back whole from the store and compares it with DIR, byte for byte.
+keep() {  # COPY TIER DIR
+    [ -d "$3" ] || fail "$3 is not a directory"
+    restic cat config >/dev/null 2>&1 || restic init >/dev/null || fail "the repository can be neither read nor made"
+    snap="$(snapshot_of "$1")" || fail "the repository cannot be read"
+    if [ -z "$snap" ]; then
+        (cd "$3" && restic backup --quiet --host "$host" --tag "session=$session,copy=$1,tier=$2" .) || fail "restic did not keep the copy"
+        snap="$(snapshot_of "$1")"
+        [ -n "$snap" ] || fail "restic said it kept the copy, and there is none tagged copy=$1"
+    fi
+    work="$(mktemp -d)"
+    manifest "$3" > "$work/here" || fail "$3 cannot be read whole"
+    restic dump --quiet "$snap" / --archive tar | manifest - > "$work/there" || { rm -rf "$work"; fail "the copy $snap cannot be read back"; }
+    if ! cmp -s "$work/here" "$work/there"; then
+        diff "$work/here" "$work/there" | head -20 >&2
+        rm -rf "$work"
+        fail "the copy $snap does not hold what $3 holds"
+    fi
+    files="$(grep -c '^f ' "$work/here" || true)"
+    bytes="$(awk '$1 == "f" {n += $4} END {print n + 0}' "$work/here")"
+    rm -rf "$work"
+}
+
+case "$cmd" in
+list)
+    exec restic snapshots --host "$host" --tag "session=$session"
+    ;;
+copy)
+    copy="$3" dir="$4"
+    keep "$copy" cold "$dir"
+    said "{\"copy\":\"$copy\",\"snapshot\":\"$snap\",\"files\":$files,\"bytes\":$bytes}"
+    ;;
+restore)
+    copy="$3" dir="$4"
+    snap="$(snapshot_of "$copy")" || fail "the repository cannot be read"
+    [ -n "$snap" ] || fail "no copy of $session is tagged copy=$copy"
+    mkdir -p "$dir"
+    # A try that was cut off left part of it: start again from empty.
+    find "$dir" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+    restic restore --quiet "$snap" --target "$dir" >/dev/null || fail "restic did not restore $snap"
+    work="$(mktemp -d)"
+    manifest "$dir" > "$work/here"
+    restic dump --quiet "$snap" / --archive tar | manifest - > "$work/there" || { rm -rf "$work"; fail "the copy $snap cannot be read back"; }
+    cmp -s "$work/here" "$work/there" || { rm -rf "$work"; fail "what was restored into $dir is not the copy $snap"; }
+    files="$(grep -c '^f ' "$work/here" || true)"
+    bytes="$(awk '$1 == "f" {n += $4} END {print n + 0}' "$work/here")"
+    rm -rf "$work"
+    said "{\"copy\":\"$copy\",\"snapshot\":\"$snap\",\"files\":$files,\"bytes\":$bytes}"
+    ;;
+archive)
+    from="$3" to="$4"
+    scratch="$(mktemp -d "${SESSION_SCRATCH:-${TMPDIR:-/tmp}}/archive.XXXXXX")"
+    trap 'rm -rf "$scratch"' EXIT
+    kept=""
+    if [ -z "$(snapshot_of "$to")" ]; then
+        src="$(snapshot_of "$from")" || fail "the repository cannot be read"
+        [ -n "$src" ] || fail "no copy of $session is tagged copy=$from"
+        mkdir "$scratch/whole" "$scratch/archive"
+        restic restore --quiet "$src" --target "$scratch/whole" >/dev/null || fail "restic did not restore $src"
+        # The transcripts: the volume's projects directory (the harness's,
+        # linked into its home), or wherever a home on the volume keeps them.
+        (cd "$scratch/whole" && find . \( -path ./projects -o -path '*/.claude/projects' \) -type d -prune -print) | while IFS= read -r p; do
+            mkdir -p "$scratch/archive/$(dirname "$p")"
+            cp -a "$scratch/whole/$p" "$scratch/archive/$p"
+        done
+        [ -z "${SESSION_RECORD:-}" ] || printf '%s\n' "$SESSION_RECORD" > "$scratch/archive/record.json"
+        # A working directory with anything not pushed: commits on no remote,
+        # changes not committed, files not tracked and not ignored, stashes.
+        # It is kept as a bundle of all its refs, a patch of its changes and
+        # a tar of its untracked files; one with nothing of its own is not.
+        (cd "$scratch/whole" && find . -path '*/.claude' -prune -o -name .git -print) | sort > "$scratch/repos"
+        while IFS= read -r g; do
+            repo="$(dirname "$g")" why=""
+            r="$scratch/whole/$repo"
+            gitc() { git -c safe.directory='*' -C "$r" "$@"; }
+            gitc rev-parse --git-dir >/dev/null 2>&1 || continue
+            if gitc rev-parse --verify -q HEAD >/dev/null; then
+                [ -z "$(gitc rev-list --branches --tags --not --remotes -n 1)" ] || why="$why commits"
+            else
+                why="$why no-commits"
+            fi
+            [ -z "$(gitc status --porcelain --untracked-files=no)" ] || why="$why changes"
+            [ -z "$(gitc ls-files --others --exclude-standard)" ] || why="$why untracked"
+            ! gitc rev-parse --verify -q refs/stash >/dev/null || why="$why stash"
+            [ -n "$why" ] || continue
+            dest="$scratch/archive/$repo"
+            mkdir -p "$dest"
+            ! gitc rev-parse --verify -q HEAD >/dev/null || gitc bundle create -q "$dest/repo.bundle" --all 2>/dev/null ||
+                fail "the working directory $repo cannot be bundled"
+            gitc diff --binary HEAD > "$dest/changes.patch" 2>/dev/null || gitc diff --binary --cached > "$dest/changes.patch"
+            [ -s "$dest/changes.patch" ] || rm -f "$dest/changes.patch"
+            gitc ls-files -z --others --exclude-standard > "$scratch/untracked"
+            [ ! -s "$scratch/untracked" ] || tar -C "$r" --null -T "$scratch/untracked" -cf "$dest/untracked.tar"
+            printf '%s\t%s\n' "$repo" "${why# }" >> "$scratch/archive/kept.tsv"
+            kept="$kept ${repo#./}(${why# })"
+        done < "$scratch/repos"
+        keep "$to" archive "$scratch/archive"
+    else
+        # Kept by an earlier try, which may not have forgotten FROM.
+        snap="$(snapshot_of "$to")"
+        restic dump --quiet "$snap" / --archive tar | manifest - > "$scratch/there" || fail "the archive $snap cannot be read back"
+        files="$(grep -c '^f ' "$scratch/there" || true)"
+        bytes="$(awk '$1 == "f" {n += $4} END {print n + 0}' "$scratch/there")"
+        kept="(as an earlier try kept it)"
+    fi
+    # The whole copy goes once its archive reads back; the nightly backup's
+    # prune removes what nothing else holds.
+    old="$(snapshot_of "$from")" || fail "the repository cannot be read"
+    [ -z "$old" ] || restic forget --quiet "$old" >/dev/null || fail "the copy $old was not forgotten"
+    kept="$(printf '%s' "${kept# }" | sed 's/\\/\\\\/g; s/"/\\"/g')"
+    said "{\"copy\":\"$to\",\"snapshot\":\"$snap\",\"files\":$files,\"bytes\":$bytes,\"forgot\":\"$old\",\"kept\":\"$kept\"}"
+    ;;
+esac

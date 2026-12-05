@@ -248,6 +248,25 @@ setting in the values:
   encrypted with the repository's password before they leave the pod; the
   store's keys alone do not read them. Whoever has the password and the
   store reads all of it, as they read the library already.
+- **Sessions' copies** (ADR new-session-lifecycle, proposed). For an agent
+  whose entry says `lifecycle: sessions`, a session's volume is copied to
+  the same repository, with the same secret and account, once nothing needs
+  it (`sessions.coldAfter`), deleted, and put back on a new volume when the
+  session is woken; 14 days after its task finished (`sessions.archiveAfter`)
+  the copy is reduced to the transcript, the record and any working
+  directory with work not pushed. Without `backup.enabled` sessions stay on
+  their volumes. The copies are snapshots under the host name `sessions`,
+  tagged `session=ID`, `copy=NAME` and `tier=cold` or `tier=archive`, apart
+  from the nightly copies (its forget touches only its own host's):
+
+      restic -r REPOSITORY snapshots --host sessions --tag session=ID
+
+  lists one session's, and `restic restore SNAPSHOT --target DIR` puts one
+  back by hand. An archive holds `projects/` (the transcripts),
+  `record.json`, and under each working directory's path `repo.bundle`
+  (`git clone repo.bundle`), `changes.patch` (`git apply`) and
+  `untracked.tar`, with `kept.tsv` saying why each was kept. The Jobs come
+  from the suspended CronJob `session-tier`, run by the dispatcher.
 - **The installation's own definition.** Which agents run, on what
   schedule and models, what each is told to do, and the installation's
   commands are not in this repository: they are the values, routines and

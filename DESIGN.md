@@ -440,6 +440,54 @@ last request, prompt size and usage, which the records take in each minute.
 the client; `carman queue` shows the tasks as trees, what needs the owner
 (escalated, failed, stalled) first, then his list.
 
+### A session's storage tiers (ADR new-session-lifecycle, proposed)
+
+For an agent whose entry says `lifecycle: sessions`, a session outlives its
+pods: its volume holds the conversation and the working directory, and a pod
+runs it only while it works. Once the pod has gone, the dispatcher's tiers
+reconciler (`internal/dispatch/lifecycle/tiers`) moves its storage, every 30
+seconds, from the records alone:
+
+- **Compaction before the lapse.** A hot session (a volume, no pod) whose
+  task is open and whose last prompt was 200k tokens or more is woken, 50
+  minutes after its last request, only to compact (the runner's wake of kind
+  `compact`, input `/compact`), so that its next wake does not read a large
+  prompt at full price after the cache has lapsed. At most once between two
+  wakes for work; a compaction that brings no request before the lapse is
+  recorded as failed and not tried again in that window.
+- **Cold.** Once its account binding has lapsed (65 minutes after its last
+  request) and its task is finished, or nothing woke it for 24 hours, its
+  volume is copied to the installation's restic repository (the backup's
+  `backup.repository` and `backup.secret`), read back whole and compared
+  with the volume, recorded (`Session.Cold`: repository, snapshot, bytes) and
+  deleted. Without a backup store nothing goes cold.
+- **Wake of a cold session.** The runner asks the tiers for the volume
+  before every wake (`Ensure`): a cold or archived session is restored to a
+  new volume first (a Job, compared with the copy), then woken; its binding
+  has lapsed, so the meter places it on the preferred account as any new
+  session. A session woken while its copy is being made keeps its volume and
+  the copy is abandoned; one woken after its copy and before its volume was
+  deleted is woken on that volume.
+- **Archive.** 14 days after its task finished, a cold copy is reduced to
+  the transcripts (the volume's `projects`), the record (`record.json`) and,
+  for each working directory with commits on no remote, changes, untracked
+  files or a stash, a git bundle of all its refs, a patch and a tar of its
+  untracked files (`kept.tsv` says why). The cold snapshot is forgotten once
+  the archive reads back; the nightly backup's prune removes its data.
+
+Each step is a `lifecycle.session.KIND` event written with the record's
+change in one transaction (`compact.due`, `compacted`, `compact.failed`,
+`cold.copying`, `cold`, `cold.failed`, `cold.abandoned`, `volume.deleted`,
+`restoring`, `restored`, `restore.failed`, `archiving`, `archived`,
+`archive.failed`), and the step in flight is kept on the record
+(`Session.Tiering`), so a restart carries it on. The copies, restores and
+archives are Jobs from the suspended CronJob `session-tier` (the backup's
+account, secret and way out), running `session-tier copy|restore|archive`,
+which is idempotent by the copy's name: a Job made again after its result
+was lost finds what an earlier try kept. A failed step is tried again after
+15 minutes, doubling to six hours. The times and sizes are the chart's
+`sessions:` block.
+
 ## 5. Pacing (proposed)
 
 - The service draws from the same usage windows as the owner's interactive

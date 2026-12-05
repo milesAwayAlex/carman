@@ -264,6 +264,28 @@ spec:
               value: {{ .fiveHourCeiling | quote }}
             {{- end }}
             {{- end }}
+            {{- if $lifecycleAgents }}
+            # The session tiers (ADR new-session-lifecycle): compaction before
+            # the lapse, and, where the backup has a store, cold and archive.
+            {{- with .Values.sessions }}
+            - name: DISPATCHER_SESSION_COMPACT_AFTER
+              value: {{ .compactAfter | quote }}
+            - name: DISPATCHER_SESSION_COMPACT_AT
+              value: {{ .compactAt | int64 | quote }}
+            - name: DISPATCHER_SESSION_COMPACT_INPUT
+              value: {{ .compactInput | quote }}
+            - name: DISPATCHER_SESSION_BINDING_LAPSE
+              value: {{ .bindingLapse | quote }}
+            - name: DISPATCHER_SESSION_COLD_AFTER
+              value: {{ .coldAfter | quote }}
+            - name: DISPATCHER_SESSION_ARCHIVE_AFTER
+              value: {{ .archiveAfter | quote }}
+            {{- end }}
+            {{- if .Values.backup.enabled }}
+            - name: DISPATCHER_SESSION_REPOSITORY
+              value: {{ required "backup.repository is required" .Values.backup.repository | quote }}
+            {{- end }}
+            {{- end }}
             # The database, as libpq's variables: the service and pg_dump
             # both read them, and the password is in no address.
             - name: PGHOST
