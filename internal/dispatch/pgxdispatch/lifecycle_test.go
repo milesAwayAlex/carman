@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -206,4 +208,49 @@ func TestR2LifecycleLimitsOnPostgres(t *testing.T) {
 	if n, err := s.StartHeld(ctx); err != nil || n != 1 {
 		t.Fatalf("started %d: %v", n, err)
 	}
+}
+
+// roomStarter refuses every start while the agent has no room, as the
+// session runner's Amend does for a wake past sessions.maxLive.
+type roomStarter struct {
+	*fake
+	mu   sync.Mutex
+	full bool
+}
+
+func (r *roomStarter) Start(ctx context.Context, a dispatch.Attempt) error {
+	r.mu.Lock()
+	full := r.full
+	r.mu.Unlock()
+	if full {
+		return fmt.Errorf("session s1: %w: agent life has 5 sessions with a pod", records.ErrNoRoom)
+	}
+	return r.fake.Start(ctx, a)
+}
+
+// S4, as decided after the review: a wake past the agent's limit is kept
+// by the dispatcher, pending with the reason, and started once there is
+// room; it is not dropped.
+func TestR2AWakePastTheLimitIsKeptAndStartedLater(t *testing.T) {
+	d := factory(t).(db)
+	rs := &roomStarter{fake: newFake(), full: true}
+	cfg := rs.fake.config(5)
+	cfg.Starter = rs
+	inst, err := OpenWith(context.Background(), d.url, cfg, "b1", Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(inst.Kill)
+	submit(t, inst, "message-run/m1", 0)
+	eventually(t, "the wake refused for room", func() bool {
+		st, err := inst.Explain(context.Background(), "message-run/m1")
+		return err == nil && st.State == dispatch.Pending && st.Reason.Kind == dispatch.ReasonStartFailed && strings.Contains(st.Reason.Detail, "no room")
+	})
+	rs.mu.Lock()
+	rs.full = false
+	rs.mu.Unlock()
+	eventually(t, "the wake started once there was room", func() bool {
+		st, err := inst.Explain(context.Background(), "message-run/m1")
+		return err == nil && st.State == dispatch.Running
+	})
 }

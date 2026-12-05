@@ -632,6 +632,18 @@ func TestS4_AWakePastTheLimitWaits(t *testing.T) {
 	if err := h.starter.Start(ctx, at); err != nil {
 		t.Fatalf("the wake once a session left its pod: %v", err)
 	}
+	// It holds its place from its start, before its pod reports: another
+	// wake for work waits.
+	if s, _, _ := h.records.Session(ctx, b); s.Tier != records.TierPod {
+		t.Fatalf("a started wake left tier %s; want pod", s.Tier)
+	}
+	envA := map[string]string{EnvSession: a}
+	Payload(envA)
+	pa, _ := json.Marshal(map[string]any{"env": envA})
+	wa := dispatch.TaskSpec{ID: "message-run/m2", Class: "agent-builder", Payload: pa}
+	if err := h.starter.Start(ctx, dispatch.Attempt{Task: wa, Number: 1, Name: dispatch.AttemptName(wa.ID, 1)}); !errors.Is(err, records.ErrNoRoom) {
+		t.Fatalf("a second wake while the first's pod starts: %v; want no room", err)
+	}
 	// b holds the one place now; a compaction of a is not held.
 	compact := map[string]string{EnvSession: a, EnvLifecycle: Compact, EnvInput: "/compact"}
 	cp, _ := json.Marshal(map[string]any{"env": compact})
