@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -104,6 +105,17 @@ func render(t *testing.T, args ...string) [][]byte {
 	}
 	_, here, _, _ := runtime.Caller(0)
 	chart := filepath.Join(filepath.Dir(here), "..", "..", "charts", "carman")
+	// helm reads the chart in a process of its own: read every file here
+	// too, so that go test counts them as inputs and a chart-only change
+	// is not passed from its cache.
+	if err := filepath.WalkDir(chart, func(p string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			_, err = os.ReadFile(p)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
 	cmd := exec.Command("helm", append([]string{"template", "t", chart, "--set", "memory.image=m:0", "--set", "agent.image=a:0",
 		"--set", "dispatcher.image=d:0", "--set", "backup.enabled=true", "--set", "backup.repository=s3:https://store.example/b",
 		"--set-json", `agents=[{"name":"w","lifecycle":"sessions"}]`}, args...)...)
@@ -168,6 +180,9 @@ func TestR6_ReduceHasNothing(t *testing.T) {
 										} `yaml:"metadata"`
 										Spec struct {
 											ServiceAccountName string           `yaml:"serviceAccountName"`
+											HostNetwork        bool             `yaml:"hostNetwork"`
+											HostPID            bool             `yaml:"hostPID"`
+											HostIPC            bool             `yaml:"hostIPC"`
 											AutomountToken     *bool            `yaml:"automountServiceAccountToken"`
 											Volumes            []any            `yaml:"volumes"`
 											InitContainers     []any            `yaml:"initContainers"`
@@ -184,7 +199,8 @@ func TestR6_ReduceHasNothing(t *testing.T) {
 					tp := cj.Spec.JobTemplate.Spec.Template
 					podLabels = tp.Metadata.Labels
 					if tp.Spec.ServiceAccountName != "session-reduce" || tp.Spec.AutomountToken == nil || *tp.Spec.AutomountToken ||
-						len(tp.Spec.Volumes) > 0 || len(tp.Spec.InitContainers) > 0 || len(tp.Spec.Containers) != 1 {
+						len(tp.Spec.Volumes) > 0 || len(tp.Spec.InitContainers) > 0 || len(tp.Spec.Containers) != 1 ||
+						tp.Spec.HostNetwork || tp.Spec.HostPID || tp.Spec.HostIPC {
 						t.Errorf("the reduce's pod: %+v", tp.Spec)
 					}
 					for _, k := range []string{"env", "envFrom", "volumeMounts"} {
