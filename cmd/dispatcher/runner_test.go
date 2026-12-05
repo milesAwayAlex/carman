@@ -1,0 +1,98 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"carman/internal/dispatch/lifecycle/records"
+	"carman/internal/dispatch/lifecycle/runner"
+	"carman/internal/dispatch/message"
+)
+
+// M2: the sessions' pods are counted in a pool of their own, three unless
+// the chart says otherwise.
+func TestM2SessionPodsPool(t *testing.T) {
+	env := map[string]string{"DISPATCHER_LIFECYCLE_AGENTS": "builder"}
+	get := func(k string) string { return env[k] }
+	w, err := sessionRunningOf(get)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := w.pools(); p[runner.Pool] != 3 || len(p) != 1 {
+		t.Errorf("pools %v, want sessions: 3", p)
+	}
+	env["DISPATCHER_SESSION_MAX_RUNNING"] = "5"
+	if w, err = sessionRunningOf(get); err != nil || w.pools()[runner.Pool] != 5 {
+		t.Errorf("pools %v (%v), want sessions: 5", w.pools(), err)
+	}
+	env["DISPATCHER_SESSION_MAX_RUNNING"] = "0"
+	if _, err := sessionRunningOf(get); err == nil {
+		t.Error("a limit of none is taken")
+	}
+	if (*sessionRunning)(nil).pools() != nil {
+		t.Error("pools with no lifecycle agent")
+	}
+}
+
+// fakeBegin starts a task's session in the records, as the runner would.
+type fakeBegin struct {
+	rec   *records.Service
+	calls int
+}
+
+func (f *fakeBegin) Begin(ctx context.Context, task string) (records.Session, error) {
+	f.calls++
+	t, _, err := f.rec.Task(ctx, task)
+	if err != nil {
+		return records.Session{}, err
+	}
+	if len(t.Sessions) > 0 {
+		s, _, err := f.rec.Session(ctx, t.Sessions[len(t.Sessions)-1])
+		return s, err
+	}
+	return f.rec.StartSession(ctx, task, records.Profile{Model: "m"})
+}
+
+// S2: a message to a lifecycle agent is made a task once, however often it
+// is routed (a restart between making it and marking it delivered), with
+// one wake for the message; before the records are there, the error is
+// one the router tries again.
+func TestS2TaskOfAMessageIsMadeOnce(t *testing.T) {
+	ctx := context.Background()
+	w := &sessionRunning{cfg: runner.Config{Agents: map[string]bool{"builder": true}}}
+	m := message.Message{ID: "1205-0900-abcdef", From: message.Owner, To: "agent/builder", Body: "Fix the thing\nin detail"}
+	if _, _, err := w.FromMessage(ctx, m, "builder"); !errors.Is(err, message.ErrRetry) {
+		t.Fatalf("before the records are there: %v, want one to try again", err)
+	}
+	if err := w.Wakeable(ctx, "s1"); !errors.Is(err, message.ErrRetry) {
+		t.Fatalf("Wakeable before the records are there: %v, want one to try again", err)
+	}
+	rec := &records.Service{Store: records.NewMemory()}
+	begin := &fakeBegin{rec: rec}
+	rec.Starter = begin
+	w.records.Store(rec)
+	s1, t1, err := w.FromMessage(ctx, m, "builder")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s2, t2, err := w.FromMessage(ctx, m, "builder")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s1 != s2 || t1 != t2 || t1 != TaskOfMessage(m.ID) {
+		t.Errorf("routed twice: %s %s, then %s %s", s1, t1, s2, t2)
+	}
+	tasks, _ := rec.Tasks(ctx, records.TaskFilter{})
+	if len(tasks) != 1 {
+		t.Errorf("%d tasks made of one message", len(tasks))
+	}
+	s, _, _ := rec.Session(ctx, s1)
+	if len(s.Wakes) != 1 || s.Wakes[0].Ref != m.ID {
+		t.Errorf("wakes %+v, want the message once", s.Wakes)
+	}
+	// Another sender's task cannot be had by naming its id.
+	if _, _, err := w.FromMessage(ctx, message.Message{ID: m.ID, From: "agent/other", Body: "x"}, "builder"); err == nil {
+		t.Error("a task of another creator's message was given")
+	}
+}
