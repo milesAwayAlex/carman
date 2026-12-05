@@ -15,6 +15,7 @@ import (
 	"carman/internal/dispatch"
 	"carman/internal/dispatch/kube"
 	"carman/internal/dispatch/lifecycle/records"
+	"carman/internal/dispatch/message"
 )
 
 // fakeAPI is as much of the Kubernetes API as the runner uses, for one
@@ -555,5 +556,47 @@ func TestR6_OnlyTheCurrentPodReports(t *testing.T) {
 	}
 	if s, _, _ := h.records.Session(ctx, a); s.Tier != records.TierHot || s.Pod != "" {
 		t.Errorf("after its pod's hot: %s, pod %q", s.Tier, s.Pod)
+	}
+}
+
+// TestS5_ASessionsPodActsAsItsOwnSessionOnly is the review's scenario
+// (S5): two sessions of one agent; the first's pod has gone, and the
+// second's pod names the first's session to the tasks API. It is refused,
+// as is a pod made for no session naming one of these records'; the
+// session's own pod acts as it.
+func TestS5_ASessionsPodActsAsItsOwnSessionOnly(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	h.records.SessionOf = func(ctx context.Context, c message.Caller, session string) (bool, error) {
+		return true, h.runner.Claim(ctx, c.Pod, c.PodUID, session)
+	}
+	ta, tb := h.task("a"), h.task("b")
+	a, b := ta.Sessions[0], tb.Sessions[0]
+	h.pod("pa", a)
+	h.pod("pb", b)
+	h.api.mu.Lock()
+	h.api.pods["plain"] = map[string]any{"metadata": map[string]any{"name": "plain", "uid": "u-plain", "labels": map[string]any{"agent": "builder"}}}
+	h.api.mu.Unlock()
+	pb := message.Caller{Agent: "builder", Pod: "pb"}
+	if _, err := h.records.Finish(ctx, pb, a, ta.ID, records.Done, records.Result{First: "done, says its sibling"}); !errors.Is(err, records.ErrForbidden) {
+		t.Errorf("a sibling's pod finishing the session's task: %v; want forbidden", err)
+	}
+	if _, err := h.records.Progress(ctx, message.Caller{Agent: "builder", Pod: "plain", PodUID: "u-plain"}, a, ta.ID, "x"); !errors.Is(err, records.ErrForbidden) {
+		t.Errorf("a pod made for no session naming one: %v; want forbidden", err)
+	}
+	if err := h.runner.Claim(ctx, "pb", "", "not-of-these-records"); !errors.Is(err, ErrForbidden) {
+		t.Errorf("a session's pod naming a session of no record: %v; want forbidden", err)
+	}
+	if err := h.runner.Claim(ctx, "plain", "u-other", "not-of-these-records"); !errors.Is(err, ErrForbidden) {
+		t.Errorf("a pod's name with another pod's UID: %v; want forbidden", err)
+	}
+	if err := h.runner.Claim(ctx, "plain", "u-plain", "not-of-these-records"); err != nil {
+		t.Errorf("a pod made for no session naming a session of no record: %v", err)
+	}
+	if _, err := h.records.Progress(ctx, pb, b, tb.ID, "its own"); err != nil {
+		t.Errorf("a session's pod acting as it: %v", err)
+	}
+	if _, err := h.records.Finish(ctx, message.Caller{Agent: "builder", Pod: "pa"}, a, ta.ID, records.Done, records.Result{First: "done"}); err != nil {
+		t.Errorf("the session's own pod finishing its task: %v", err)
 	}
 }

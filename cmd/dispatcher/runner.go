@@ -138,6 +138,18 @@ func (w *sessionRunning) Wakeable(ctx context.Context, session string) error {
 	return nil
 }
 
+func (w *sessionRunning) Claim(ctx context.Context, c message.Caller, session string) error {
+	r := w.run.Load()
+	if r == nil {
+		return errNotReady
+	}
+	err := r.Claim(ctx, c.Pod, c.PodUID, session)
+	if errors.Is(err, runner.ErrForbidden) {
+		err = fmt.Errorf("%w: %v", message.ErrForbidden, err)
+	}
+	return err
+}
+
 func (w *sessionRunning) FromMessage(ctx context.Context, m message.Message, agent string) (string, string, error) {
 	rec := w.records.Load()
 	if rec == nil {

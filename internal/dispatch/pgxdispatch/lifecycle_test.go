@@ -169,3 +169,31 @@ func TestR10LifecycleTakesTheMetersRecords(t *testing.T) {
 		t.Fatalf("counted twice: %d", ss.Usage)
 	}
 }
+
+// S4 of the lifecycle's review, on Postgres: an agent's live sessions and
+// a session's children on the strongest model are counted in the
+// transaction that adds one.
+func TestR2LifecycleLimitsOnPostgres(t *testing.T) {
+	s, _ := lifecycle(t)
+	ctx := context.Background()
+	s.MaxLive, s.HardChildren = 3, map[string]int{"platform": 1}
+	s.Strong = func(m string) bool { return m == "fable" }
+	owner := message.Caller{Owner: true}
+	root, err := s.Create(ctx, owner, records.NewTask{Title: "root", Done: "d", Agent: "platform"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	me := message.Caller{Agent: "platform", Pod: "agent-platform-0"}
+	if _, err := s.Create(ctx, me, records.NewTask{Title: "hard", Done: "d", Session: root.Sessions[0], Model: "fable"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Create(ctx, me, records.NewTask{Title: "hard again", Done: "d", Session: root.Sessions[0], Model: "fable"}); !errors.Is(err, records.ErrForbidden) || !strings.Contains(err.Error(), "hardChildren: 1") {
+		t.Fatalf("a second child on the strongest model: %v", err)
+	}
+	if _, err := s.Create(ctx, me, records.NewTask{Title: "third", Done: "d", Session: root.Sessions[0]}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Create(ctx, owner, records.NewTask{Title: "fourth", Done: "d", Agent: "platform"}); !errors.Is(err, records.ErrForbidden) || !strings.Contains(err.Error(), "sessions.maxLive: 3") {
+		t.Fatalf("a fourth live session: %v", err)
+	}
+}
