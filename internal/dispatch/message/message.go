@@ -257,8 +257,12 @@ type Lifecycle interface {
 	// task), or nil.
 	Wakeable(ctx context.Context, session string) error
 	// FromMessage makes a task of a message to an agent by name and
-	// starts its session, and gives the session and the task.
+	// starts its session, and gives the session and the task; no session
+	// while the task waits for room to start.
 	FromMessage(ctx context.Context, m Message, agent string) (session, task string, err error)
+	// Claim says whether a pod of an agent it runs may act as a session:
+	// a session's pod as its own only, its sessions from their pods only.
+	Claim(ctx context.Context, c Caller, session string) error
 }
 
 // Overrun is how long an attempt of an agent's run may go on beyond its
@@ -444,7 +448,8 @@ func (s *Service) resolveSession(ctx context.Context, agent, ref string) (string
 // Act is the session a caller acts as, checked against what is known of
 // it: a session belongs to the agent whose pod first named it, and while
 // it runs in one pod, no other pod may act as it. Which session of its own
-// pod a caller is, is the caller's word.
+// pod a caller is, is the caller's word, except for an agent under the
+// session lifecycle, whose pods are each made for one session.
 func (s *Service) Act(ctx context.Context, c Caller, session string) (Session, bool, error) {
 	if c.Owner {
 		return Session{}, false, fmt.Errorf("%w: the owner is not a session", ErrForbidden)
@@ -454,6 +459,11 @@ func (s *Service) Act(ctx context.Context, c Caller, session string) (Session, b
 	}
 	if session == "" {
 		return Session{}, false, nil
+	}
+	if s.Lifecycle != nil && !c.Host && s.Lifecycle.Runs(c.Agent) {
+		if err := s.Lifecycle.Claim(ctx, c, session); err != nil {
+			return Session{ID: session, Agent: c.Agent}, false, err
+		}
 	}
 	known, ok, err := s.Store.GetSession(ctx, session)
 	if err != nil || !ok {
@@ -856,6 +866,9 @@ func (s *Service) startTask(ctx context.Context, m Message, agent string) (strin
 	}
 	if _, err := s.Store.Claim(ctx, s.mark(TypeDelivered, m.ID, Delivery{Session: session, How: "start", Agent: agent})); err != nil {
 		return "", err
+	}
+	if session == "" {
+		return fmt.Sprintf("for agent %s: task %s, which waits for room to start; its session takes it as its brief", agent, task), nil
 	}
 	return fmt.Sprintf("for agent %s: task %s, whose session %s takes it as its brief", agent, task, short(session)), nil
 }

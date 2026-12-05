@@ -283,6 +283,20 @@ spec:
             - name: DISPATCHER_LIFECYCLE_AGENTS
               value: {{ join "," $lifecycleAgents | quote }}
             {{- end }}
+            {{- /* Children on the strongest model a lifecycle agent's sessions may make in a day. */}}
+            {{- $hardChildren := dict }}
+            {{- range $a := .Values.agents }}
+            {{- if hasKey $a "hardChildren" }}
+            {{- $n := $a.hardChildren }}
+            {{- if not (hasKey $a "lifecycle") }}{{ fail (printf "agent %s: hardChildren is for an agent whose entry says lifecycle: sessions" $a.name) }}{{ end }}
+            {{- if not (and (or (kindIs "int" $n) (kindIs "int64" $n) (and (kindIs "float64" $n) (eq (float64 (int64 $n)) $n))) (ge (int64 $n) 1)) }}{{ fail (printf "agent %s: hardChildren is how many children on the strongest model its sessions may make in a day, a whole number from 1; leave it out to let them make none" $a.name) }}{{ end }}
+            {{- $_ := set $hardChildren $a.name (int64 $n) }}
+            {{- end }}
+            {{- end }}
+            {{- if $hardChildren }}
+            - name: DISPATCHER_SESSION_HARD_CHILDREN
+              value: {{ toJson $hardChildren | quote }}
+            {{- end }}
             {{- with .Values.dispatcher.readers }}
             - name: DISPATCHER_READERS
               value: {{ join "," . | quote }}
@@ -345,6 +359,14 @@ spec:
               value: {{ .coldAfter | quote }}
             - name: DISPATCHER_SESSION_ARCHIVE_AFTER
               value: {{ .archiveAfter | quote }}
+            # What sessions may make: children of a task, live sessions of
+            # an agent, and a message's task's budget.
+            - name: DISPATCHER_SESSION_MAX_CHILDREN
+              value: {{ .maxChildren | int64 | quote }}
+            - name: DISPATCHER_SESSION_MAX_LIVE
+              value: {{ .maxLive | int64 | quote }}
+            - name: DISPATCHER_SESSION_MESSAGE_BUDGET
+              value: {{ .messageBudget | int64 | quote }}
             {{- end }}
             {{- if .Values.backup.enabled }}
             - name: DISPATCHER_SESSION_REPOSITORY

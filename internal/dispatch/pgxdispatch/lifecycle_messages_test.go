@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -19,6 +20,8 @@ type fakeLifecycle struct {
 	made    []string // messages a task was made of
 	ended   map[string]bool
 	timeout time.Duration
+	pods    map[string]string // a session's pod, and the session it was made for
+	full    bool              // the agent has no room: a task waits to start
 }
 
 func (f *fakeLifecycle) Runs(agent string) bool        { return agent == "life" }
@@ -28,7 +31,16 @@ func (f *fakeLifecycle) FromMessage(_ context.Context, m message.Message, agent 
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.made = append(f.made, m.ID)
+	if f.full {
+		return "", "t1", nil
+	}
 	return "sess-new", "t1", nil
+}
+func (f *fakeLifecycle) Claim(_ context.Context, c message.Caller, session string) error {
+	if want, ok := f.pods[c.Pod]; ok && want != session {
+		return fmt.Errorf("%w: pod %s was made for session %s", message.ErrForbidden, c.Pod, want)
+	}
+	return nil
 }
 func (f *fakeLifecycle) Wakeable(_ context.Context, session string) error {
 	if f.ended[session] {
@@ -98,5 +110,49 @@ func TestR2LifecycleMessages(t *testing.T) {
 	}
 	if !strings.Contains(res.Detail, "ended with its task") {
 		t.Errorf("the sender was told %q", res.Detail)
+	}
+}
+
+// S5 of the lifecycle's review: a pod of an agent under the lifecycle
+// acts, in messaging, as the session it was made for and no other, even
+// one of its agent's whose pod has gone.
+func TestS5ALifecyclePodActsAsItsOwnSessionOnly(t *testing.T) {
+	s, cl, _ := messaging(t)
+	ctx := context.Background()
+	cl.agents["life"] = message.AgentInfo{Name: "life", Class: "agent-life"}
+	lc := &fakeLifecycle{ended: map[string]bool{}, timeout: time.Hour, pods: map[string]string{"life-a": "sess-a", "life-b": "sess-b"}}
+	s.Lifecycle = lc
+	pa, pb := pod("life", "life-a"), pod("life", "life-b")
+	cl.set(pa.Pod, true)
+	if err := s.Present(ctx, pa, message.Presence{Session: "sess-a", Kind: "headless", State: message.Idle}); err != nil {
+		t.Fatal(err)
+	}
+	cl.set(pa.Pod, false)
+	cl.set(pb.Pod, true)
+	if err := s.Present(ctx, pb, message.Presence{Session: "sess-a", Kind: "headless", State: message.Busy}); !errors.Is(err, message.ErrForbidden) {
+		t.Errorf("a sibling's pod saying it is the session: %v; want forbidden", err)
+	}
+	if _, err := s.Send(ctx, pb, "sess-a", "owner", "from your sibling", ""); !errors.Is(err, message.ErrForbidden) {
+		t.Errorf("a sibling's pod sending as the session: %v; want forbidden", err)
+	}
+	if _, err := s.Send(ctx, pb, "sess-b", "owner", "from its own pod", ""); err != nil {
+		t.Errorf("a session's pod sending as it: %v", err)
+	}
+}
+
+// S4, as decided after the review: a message to an agent at its limit of
+// sessions with a pod is made a task that waits for room, not refused;
+// its sender is told so.
+func TestR2ALifecycleMessageWaitsForRoom(t *testing.T) {
+	s, cl, _ := messaging(t)
+	ctx := context.Background()
+	cl.agents["life"] = message.AgentInfo{Name: "life", Class: "agent-life"}
+	s.Lifecycle = &fakeLifecycle{ended: map[string]bool{}, timeout: time.Hour, full: true}
+	res, err := s.Send(ctx, message.Caller{Owner: true}, "", "life", "Fix the thing", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(res.Detail, "waits for room") {
+		t.Fatalf("the sender was told %s: %q", res.State, res.Detail)
 	}
 }

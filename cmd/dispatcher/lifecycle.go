@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -46,6 +47,9 @@ func lifecycleOf(work context.Context, d *pgxdispatch.Dispatcher, messages *mess
 		return nil, err
 	}
 	s.Creators = creators
+	if err := lifecycleLimits(os.Getenv, s); err != nil {
+		return nil, err
+	}
 	// The strongest model, as the queue names it (ADR 0095's hard items).
 	s.Strong = func(model string) bool {
 		model = strings.TrimPrefix(model, "-")
@@ -58,7 +62,8 @@ func lifecycleOf(work context.Context, d *pgxdispatch.Dispatcher, messages *mess
 			return ok, err
 		}
 	}
-	logger.Info("the session lifecycle is on", "agents", agents, "creators", s.Creators)
+	logger.Info("the session lifecycle is on", "agents", agents, "creators", s.Creators, "hard_children", s.HardChildren,
+		"max_children", s.MaxChildren, "max_live", s.MaxLive, "message_budget", s.MessageBudget)
 	go runLifecycle(work, s, d, logger, time.Minute)
 	return s, nil
 }
@@ -70,6 +75,11 @@ func runLifecycle(ctx context.Context, s *records.Service, log records.UsageLog,
 	for {
 		if err := s.Project(ctx, log); err != nil && ctx.Err() == nil {
 			logger.Error("the meter's records were not taken into the lifecycle's", "error", err)
+		}
+		if n, err := s.StartHeld(ctx); err != nil && ctx.Err() == nil {
+			logger.Error("tasks waiting for room were not started", "error", err)
+		} else if n > 0 {
+			logger.Info("tasks that waited for room started", "tasks", n)
 		}
 		if n, err := s.Reconcile(ctx); err != nil && ctx.Err() == nil {
 			logger.Error("the lifecycle's children were not reconciled", "error", err)
@@ -95,4 +105,33 @@ func parseCreators(raw string) (map[string]budget.Grant, error) {
 		return nil, fmt.Errorf("DISPATCHER_ITEM_ADDERS: %w", err)
 	}
 	return out, nil
+}
+
+// lifecycleLimits reads what the chart says sessions may make: children
+// of a task, live sessions of an agent, a message's task's budget, and
+// children on the strongest model, each agent's in a day. Unset: the
+// records' own defaults, and no child on the strongest model.
+func lifecycleLimits(getenv func(string) string, s *records.Service) error {
+	for name, n := range map[string]*int{"DISPATCHER_SESSION_MAX_CHILDREN": &s.MaxChildren, "DISPATCHER_SESSION_MAX_LIVE": &s.MaxLive} {
+		if v := strings.TrimSpace(getenv(name)); v != "" {
+			x, err := strconv.Atoi(v)
+			if err != nil || x <= 0 {
+				return fmt.Errorf("%s: a whole number from 1; got %q", name, v)
+			}
+			*n = x
+		}
+	}
+	if v := strings.TrimSpace(getenv("DISPATCHER_SESSION_MESSAGE_BUDGET")); v != "" {
+		x, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || x <= 0 {
+			return fmt.Errorf("DISPATCHER_SESSION_MESSAGE_BUDGET: weighted tokens, a whole number from 1; got %q", v)
+		}
+		s.MessageBudget = x
+	}
+	if v := strings.TrimSpace(getenv("DISPATCHER_SESSION_HARD_CHILDREN")); v != "" {
+		if err := json.Unmarshal([]byte(v), &s.HardChildren); err != nil {
+			return fmt.Errorf("DISPATCHER_SESSION_HARD_CHILDREN: %w", err)
+		}
+	}
+	return nil
 }
