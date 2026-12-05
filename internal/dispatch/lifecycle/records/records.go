@@ -273,6 +273,10 @@ type Tx interface {
 	Children(id string) ([]Task, error)
 	// MadeBy are the top-level tasks a creator made since a time.
 	MadeBy(creator string, since time.Time) ([]Task, error)
+	// ChildrenMadeBy are the children a creator made since a time.
+	ChildrenMadeBy(creator string, since time.Time) ([]Task, error)
+	// LiveSessions are an agent's sessions that have not ended.
+	LiveSessions(agent string) ([]Session, error)
 	Session(id string) (Session, bool, error)
 	PutSession(s Session) error
 	// Append adds an event to the log unless its ID is there.

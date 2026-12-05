@@ -26,6 +26,20 @@ type Service struct {
 	// Strong says whether a model is the strongest, which a grant's hard
 	// count bounds; nil: none is.
 	Strong func(model string) bool
+	// HardChildren is how many children on the strongest model each
+	// agent's sessions may make in any 24 hours (hardChildren on its
+	// entry); none unless named. The owner's and his machine's are not
+	// counted.
+	HardChildren map[string]int
+	// MaxChildren is how many children one task may have, all it ever
+	// had counted (10 when zero).
+	MaxChildren int
+	// MaxLive is how many sessions of one agent may be live (not ended)
+	// at once (5 when zero).
+	MaxLive int
+	// MessageBudget is the budget, in weighted tokens, of a task the
+	// dispatcher makes of a message (20M when zero).
+	MessageBudget int64
 	// Agents says whether an agent runs its sessions under the lifecycle
 	// (lifecycle: sessions on its entry); nil takes any agent.
 	Agents func(name string) bool
@@ -64,6 +78,46 @@ func (s *Service) grace() time.Duration {
 		return s.Grace
 	}
 	return 10 * time.Minute
+}
+
+func (s *Service) maxChildren() int {
+	if s.MaxChildren > 0 {
+		return s.MaxChildren
+	}
+	return 10
+}
+
+func (s *Service) maxLive() int {
+	if s.MaxLive > 0 {
+		return s.MaxLive
+	}
+	return 5
+}
+
+func (s *Service) messageBudget() int64 {
+	if s.MessageBudget > 0 {
+		return s.MessageBudget
+	}
+	return 20_000_000
+}
+
+// liveFull says why an agent may have no more live sessions, or "":
+// those of other tasks than except are counted.
+func (s *Service) liveFull(tx Tx, agent, except string) (string, error) {
+	live, err := tx.LiveSessions(agent)
+	if err != nil {
+		return "", err
+	}
+	n := 0
+	for _, ss := range live {
+		if ss.Task != except {
+			n++
+		}
+	}
+	if n < s.maxLive() {
+		return "", nil
+	}
+	return fmt.Sprintf("agent %s has %d live sessions, as many as the installation lets it (sessions.maxLive: %d); one of its tasks finishes first", agent, n, s.maxLive()), nil
 }
 
 func (s *Service) stalledAfter() time.Duration {
@@ -184,10 +238,14 @@ func (s *Service) Create(ctx context.Context, c message.Caller, in NewTask) (Tas
 
 // CreateAs makes a task for the dispatcher itself (a message to an agent
 // under the lifecycle becomes a task): creator is the sender's address,
-// onBehalf whom it is for; no grant is asked.
+// onBehalf whom it is for; no grant is asked. One that gives no budget
+// gets MessageBudget.
 func (s *Service) CreateAs(ctx context.Context, creator, onBehalf string, in NewTask) (Task, error) {
 	if creator == "" {
 		return Task{}, fmt.Errorf("%w: a task has a creator", ErrInvalid)
+	}
+	if in.Budget == 0 {
+		in.Budget = s.messageBudget()
 	}
 	t, err := s.create(ctx, actor{who: creator, owns: true, dispatcher: true, onBehalf: onBehalf}, "", in)
 	return t, err
@@ -264,6 +322,7 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 	if t.Agent != "" && s.Agents != nil && !s.Agents(t.Agent) {
 		return Task{}, fmt.Errorf("%w: agent %s does not run its sessions under the lifecycle (lifecycle: sessions on its entry)", ErrInvalid, t.Agent)
 	}
+	var notInherited string
 	err := s.Store.Update(ctx, func(tx Tx) error {
 		t.Created, t.Changed = tx.Now(), tx.Now()
 		if _, taken, err := tx.Task(t.ID); err != nil || taken {
@@ -306,6 +365,13 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 			if p.Depth >= MaxDepth {
 				return fmt.Errorf("%w: task %s is %d deep, the most there is (%d); do the work in it, or ask its parent", ErrInvalid, p.ID, p.Depth, MaxDepth)
 			}
+			kids, err := tx.Children(p.ID)
+			if err != nil {
+				return err
+			}
+			if len(kids) >= s.maxChildren() {
+				return fmt.Errorf("%w: task %s has had %d children, as many as the installation lets a task have (sessions.maxChildren: %d); do the work in it, or ask the owner", ErrForbidden, p.ID, len(kids), s.maxChildren())
+			}
 			t.Parent, t.Depth = p.ID, p.Depth+1
 			if t.OnBehalf == "" {
 				if t.OnBehalf = p.OnBehalf; t.OnBehalf == "" {
@@ -315,8 +381,30 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 			if t.Agent == "" {
 				t.Agent = p.Agent
 			}
-			if t.Model == "" && t.Agent == p.Agent {
+			inherited := t.Model == "" && t.Agent == p.Agent
+			if inherited {
 				t.Model = p.Model
+			}
+			// An agent's session puts a child on the strongest model only
+			// within its grant; past it, one it did not name takes its
+			// agent's own model.
+			if !a.owns && strong(t.Model) {
+				made, err := tx.ChildrenMadeBy(a.who, t.Created.Add(-24*time.Hour))
+				if err != nil {
+					return err
+				}
+				hard := 0
+				for _, m := range made {
+					if strong(m.Model) {
+						hard++
+					}
+				}
+				if allowed := s.HardChildren[agent]; hard >= allowed {
+					if !inherited {
+						return fmt.Errorf("%w: %s has made %d children on the strongest model in the last 24 hours, as many as the installation lets it (hardChildren: %d). Name another model, or ask the owner", ErrForbidden, a.who, hard, allowed)
+					}
+					notInherited, t.Model = t.Model, ""
+				}
 			}
 			if p.Budget > 0 {
 				used, err := treeUsage(tx, p)
@@ -338,12 +426,22 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 		if !t.Deadline.IsZero() && !t.Deadline.After(t.Created) {
 			return fmt.Errorf("%w: the deadline %s has passed", ErrInvalid, t.Deadline.Format(time.RFC3339))
 		}
+		if why, err := s.liveFull(tx, t.Agent, ""); err != nil || why != "" {
+			if err == nil {
+				err = fmt.Errorf("%w: %s", ErrForbidden, why)
+			}
+			return err
+		}
 		if err := tx.PutTask(t); err != nil {
 			return err
 		}
-		return taskEvent(tx, TaskCreated, t, map[string]any{"title": t.Title, "creator": t.Creator,
+		data := map[string]any{"title": t.Title, "creator": t.Creator,
 			"creator_session": t.CreatorSession, "on_behalf": t.OnBehalf, "parent": t.Parent, "agent": t.Agent,
-			"budget": t.Budget, "deadline": t.Deadline})
+			"budget": t.Budget, "deadline": t.Deadline}
+		if notInherited != "" {
+			data["model_not_inherited"] = notInherited
+		}
+		return taskEvent(tx, TaskCreated, t, data)
 	})
 	return t, err
 }
@@ -710,6 +808,12 @@ func (s *Service) StartSession(ctx context.Context, task string, p Profile) (Ses
 		}
 		if Finished(t.State) {
 			return fmt.Errorf("%w: task %s is %s", ErrInvalid, t.ID, t.State)
+		}
+		if why, err := s.liveFull(tx, t.Agent, t.ID); err != nil || why != "" {
+			if err == nil {
+				err = fmt.Errorf("%w: %s", ErrForbidden, why)
+			}
+			return err
 		}
 		now := tx.Now()
 		out = Session{ID: NewSessionID(), Agent: t.Agent, Task: t.ID, Seq: len(t.Sessions) + 1, Tier: TierPod,
