@@ -80,9 +80,11 @@ has a done-criterion from its creation (R1); one the dispatcher makes of a
 message gets a stated default.
 
 **Who creates a task.** A top-level task: the owner, his machine, or an
-agent whose entry says `addsItems: N` (ADR new-agents-add-items): the same
+agent whose entry says `addsItems: N` (ADR 0095): the same
 grant, a count of its own, N top-level tasks in any 24 hours, recorded as
-the agent's (and its session's) on the owner's behalf. The dispatcher
+the agent's (and its session's) on the owner's behalf; of them, one that
+names the strongest model counts against `addsHardItems` as an item does
+(a task that names no model takes its agent's, which is not counted). The dispatcher
 itself makes one of a message to an agent under the lifecycle, its sender
 the creator. A child: a session of a task, under its own task only, with no
 grant.

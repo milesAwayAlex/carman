@@ -67,6 +67,15 @@ func (x lifecycleTx) Children(id string) ([]records.Task, error) {
 	return pgx.CollectRows(rows, scanTask)
 }
 
+func (x lifecycleTx) MadeBy(creator string, since time.Time) ([]records.Task, error) {
+	rows, err := x.w.tx.Query(x.w.ctx, `SELECT value FROM lifecycle_tasks
+		WHERE parent IS NULL AND value->>'creator' = $1 AND created > $2`, creator, since)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, scanTask)
+}
+
 func (x lifecycleTx) Session(id string) (records.Session, bool, error) {
 	return oneSession(x.w.tx.Query(x.w.ctx, `SELECT value FROM lifecycle_sessions WHERE id = $1 FOR UPDATE`, id))
 }

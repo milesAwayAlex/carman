@@ -179,8 +179,9 @@ func TestR10MeterStreamed(t *testing.T) {
 	}
 	// What the session lifecycle takes: the session's last request and
 	// its prompt (ADR new-session-lifecycle).
-	if sn := r.Seen["s-1"]; sn == nil || sn.Prompt != 12+100+5000 || sn.Weighted != Weighted(r.Tokens) || !sn.Last.Equal(r.To) {
-		t.Errorf("seen: %+v", sn)
+	// "s-1" is not a session id of the harness's shape: not said by session.
+	if len(r.Seen) != 0 {
+		t.Errorf("seen: %+v", r.Seen)
 	}
 	if r.ServerTools["web_search_requests"] != 2 {
 		t.Errorf("server tools: %v", r.ServerTools)

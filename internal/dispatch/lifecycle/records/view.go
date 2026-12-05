@@ -124,38 +124,8 @@ func (s *Service) Tree(ctx context.Context, c message.Caller, since time.Time) (
 		}
 	}
 	now := s.now()
-	var build func(t Task) (Node, error)
-	build = func(t Task) (Node, error) {
-		n := Node{Task: t, TreeUsage: t.Usage}
-		ks := kids[t.ID]
-		sortTasks(ks)
-		for _, k := range ks {
-			kn, err := build(k)
-			if err != nil {
-				return n, err
-			}
-			n.TreeUsage += kn.TreeUsage
-			n.ChildrenTotal++
-			if Finished(k.State) {
-				n.ChildrenDone++
-			}
-			n.Children = append(n.Children, kn)
-		}
-		last := t.Changed
-		if len(t.Sessions) > 0 {
-			ss, ok, err := s.Store.Session(ctx, t.Sessions[len(t.Sessions)-1])
-			if err != nil {
-				return n, err
-			}
-			if ok {
-				n.Latest = &ss
-				if ss.LastRequest.After(last) {
-					last = ss.LastRequest
-				}
-			}
-		}
-		n.Stalled = !Finished(t.State) && t.State != Escalated && now.Sub(last) >= s.stalledAfter()
-		return n, nil
+	build := func(t Task) (Node, error) {
+		return s.node(ctx, t, func(id string) ([]Task, error) { return kids[id], nil }, now)
 	}
 	var out []Node
 	for _, r := range roots {
@@ -175,6 +145,46 @@ func (s *Service) Tree(ctx context.Context, c message.Caller, since time.Time) (
 		return a.Created.Compare(b.Created)
 	})
 	return out, nil
+}
+
+// node is a task with what is below it, its children given by kids.
+// What it used and how many children finished are of the tasks given:
+// an agent's view leaves out what it may not read, and may show less
+// spent than the budget's rule counts, which takes them all.
+func (s *Service) node(ctx context.Context, t Task, kids func(id string) ([]Task, error), now time.Time) (Node, error) {
+	n := Node{Task: t, TreeUsage: t.Usage}
+	ks, err := kids(t.ID)
+	if err != nil {
+		return n, err
+	}
+	sortTasks(ks)
+	for _, k := range ks {
+		kn, err := s.node(ctx, k, kids, now)
+		if err != nil {
+			return n, err
+		}
+		n.TreeUsage += kn.TreeUsage
+		n.ChildrenTotal++
+		if Finished(k.State) {
+			n.ChildrenDone++
+		}
+		n.Children = append(n.Children, kn)
+	}
+	last := t.Changed
+	if len(t.Sessions) > 0 {
+		ss, ok, err := s.Store.Session(ctx, t.Sessions[len(t.Sessions)-1])
+		if err != nil {
+			return n, err
+		}
+		if ok {
+			n.Latest = &ss
+			if ss.LastRequest.After(last) {
+				last = ss.LastRequest
+			}
+		}
+	}
+	n.Stalled = !Finished(t.State) && t.State != Escalated && now.Sub(last) >= s.stalledAfter()
+	return n, nil
 }
 
 // attention of a tree is the most urgent of its nodes.
@@ -226,29 +236,22 @@ func (s *Service) Show(ctx context.Context, c message.Caller, id string) (Shown,
 	if !ok || !visible(c, t) {
 		return Shown{}, fmt.Errorf("%w: no task %s", ErrNotFound, id)
 	}
-	trees, err := s.Tree(ctx, c, t.Created.Add(-time.Second))
+	// Its subtree only, at most MaxDepth deep; a handed child stays
+	// below it here, as its record says.
+	n, err := s.node(ctx, t, func(id string) ([]Task, error) {
+		ks, err := s.Store.Tasks(ctx, TaskFilter{Parent: id})
+		var out []Task
+		for _, k := range ks {
+			if visible(c, k) {
+				out = append(out, k)
+			}
+		}
+		return out, err
+	}, s.now())
 	if err != nil {
 		return Shown{}, err
 	}
-	var found *Node
-	var walk func(ns []Node)
-	walk = func(ns []Node) {
-		for i := range ns {
-			if found != nil {
-				return
-			}
-			if ns[i].ID == id {
-				found = &ns[i]
-				return
-			}
-			walk(ns[i].Children)
-		}
-	}
-	walk(trees)
-	out := Shown{Node: Node{Task: t}}
-	if found != nil {
-		out.Node = *found
-	}
+	out := Shown{Node: n}
 	for _, sid := range t.Sessions {
 		ss, ok, err := s.Store.Session(ctx, sid)
 		if err != nil {

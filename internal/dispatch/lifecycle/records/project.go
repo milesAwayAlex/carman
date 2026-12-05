@@ -52,7 +52,7 @@ func (s *Service) Project(ctx context.Context, log UsageLog) error {
 				seen := map[string]Seen{}
 				for id, v := range m.Seen {
 					if v != nil {
-						seen[id] = Seen{Seq: r.Seq, Last: v.Last, Prompt: v.Prompt, Weighted: v.Weighted}
+						seen[id] = Seen{Seq: r.Seq, Agent: m.Agent, Last: v.Last, Prompt: v.Prompt, Weighted: v.Weighted}
 					}
 				}
 				if err := s.Observe(ctx, seen); err != nil {

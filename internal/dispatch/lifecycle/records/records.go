@@ -268,6 +268,8 @@ type Tx interface {
 	PutTask(t Task) error
 	// Children are a task's children, all of them, oldest first.
 	Children(id string) ([]Task, error)
+	// MadeBy are the top-level tasks a creator made since a time.
+	MadeBy(creator string, since time.Time) ([]Task, error)
 	Session(id string) (Session, bool, error)
 	PutSession(s Session) error
 	// Append adds an event to the log unless its ID is there.
@@ -277,7 +279,7 @@ type Tx interface {
 }
 
 func newTaskID(now time.Time) string {
-	b := make([]byte, 3)
+	b := make([]byte, 4)
 	rand.Read(b)
 	return "t" + now.UTC().Format("0102-1504") + "-" + hex.EncodeToString(b)
 }
