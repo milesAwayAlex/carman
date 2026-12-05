@@ -573,6 +573,16 @@ second compaction. In one run, on one agent with `lifecycle: sessions`:
   started with the brief and the hand-over, and finished the task, its
   children settled.
 
+A run takes about twenty minutes. The trial found two faults of the
+platform, both from the meter's records reaching the log a minute or two
+after the requests they count, stamped with the requests' time: a
+compaction that was made was judged failed at a short lapse, and a second
+compaction was asked at once after the first, so that a session handed
+over early. Both are fixed (a compaction its harness reports counts; once
+between wakes is judged by when it was asked), each with a unit test. In
+production the lapse is an hour and the margin wide, but anything that
+reads the meter's records at a deadline has to allow for that lag.
+
 The unit tests carry what the trial does not reach: a hand-over at a
 budget or a deadline, the escalation and `task extend`, the dispatcher's
 own hand-over when none is given, a hand-over from a session with no
@@ -593,9 +603,9 @@ pod that handed over.
 - A dispatcher restarted in the middle of a step, beyond the unit tests
   of a step carried on from the record.
 - The archive and a wake from it, at its real age (72 hours) or shortened.
-- The hand-over's volume taken over is on the record only: the old
-  session's transcript stays on the volume beside the new one's and goes
-  cold with it. A copy of the old conversation to the store at the
+- The old session apart from its volume: the next session takes the
+  volume whole (the trial's mark file came over), so the old session's
+  transcript stays on it beside the new one's and goes cold with it. A copy of the old conversation to the store at the
   hand-over, so that the old session is archived on its own, is the next
   step.
 - Budgets in money: a budget is the tree's weighted tokens from the
