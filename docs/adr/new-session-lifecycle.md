@@ -74,6 +74,8 @@ request's prompt (input, cache written and cache read tokens) and the
 weighted tokens of its answers (ADR 0064's weights); the dispatcher takes
 them in each minute, each record once. A budget is in weighted tokens; a
 task's usage is its own sessions', and a tree's is summed on reading. A task
+that finishes ends its sessions in the records, on record, their tiers
+left for the tiers to take on; a hand-over ends one and starts the next. A task
 has a done-criterion from its creation (R1); one the dispatcher makes of a
 message gets a stated default.
 
