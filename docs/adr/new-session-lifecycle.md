@@ -1,0 +1,137 @@
+# Sessions live apart from pods: a task's session runs, suspends hot, goes cold and is archived
+
+Status: Proposed (2026-12-05). Being built behind a switch; nothing changes
+for an agent whose entry does not turn it on.
+
+## Context
+
+Platform work has been done by standing sessions in a standing pod: five
+sessions alive for eight days, with 19-40 MB transcripts and four to eight
+compactions each. Scheduled agents already run one Job per run and can be
+resumed (ADR 0040), and ADR 0040 recorded the direction the owner agreed: a
+session is the lasting thing (a conversation, a working directory and a
+profile); pods are disposable places where it runs for a while. The owner,
+2026-12-05: a regular session "starts with a task/prompt, and ends in the
+archive", "should be no less efficient than running a host session",
+compacts before its prompt cache lapses, and is suspended so that a pod's
+memory is freed; "the main thing i want to achieve is a session as a unit,
+separate from the pod". He asked for it built behind a switch, reviewed,
+and discussed before it is deployed.
+
+Measured the same night:
+
+- A conversation resumed with the same id, model and account within the
+  hour reads its cache whole, in a new pod too (215k read, 0.8k written,
+  after 32 minutes and a pod restart). A changed host name, working
+  directory path, skill set, MCP set, hook context, time zone or harness
+  version (2.1.330 against 2.1.332) is sent as a small addition after the
+  conversation and does not break it. Another account or model, a
+  compaction at the first request, a new id, or more than an hour does.
+- A platform session is 2.5-6.5 MB of conversation and 14-49 MB of working
+  directory compressed. The large rebuildable things (Go build cache, module
+  caches, harness versions) are shared, not per session.
+- A job reaches its first main-model request 5-14 s after its message or
+  schedule.
+- An idle harness holds 290-640 MiB.
+- Replaying eight days of the platform sessions under this design: pod time
+  84 of 908 session-hours; input-priced cost 37% of what it was; but about
+  four times the compactions if every session is taken as having an open
+  task, which task records are to correct.
+
+## Decision
+
+### Three facts about a session, kept apart
+
+- **The task's state:** open, waiting, escalated, done, failed.
+- **Activity:** a turn running, idle, no harness.
+- **Storage tier:** pod, hot, cold, archive.
+
+The dispatcher's records are the source of truth for all three. What a
+session writes about itself is its own word and is not used for them.
+
+### Records
+
+A **task**: id, title, brief, done-criterion, creator (who, by the token, and
+on whose behalf), parent task, manager profile (agent), model and effort,
+budget and deadline, state and what it waits on, its sessions in order,
+children, result (first line, report, links), usage, interventions.
+
+A **session** (beside what the dispatcher keeps now): its task, tier, the
+frozen profile (image digest, harness version, model, effort, flags, MCP set,
+working directory, home), its volume, last request time and prompt size (from
+the meter), wake conditions, registered commands, cold copy reference.
+
+### States and transitions
+
+1. **Start.** A task is created; the dispatcher creates the session record
+   with an id it chooses (`--session-id`), freezes the profile, creates the
+   session's volume and starts one pod for it. The harness runs the brief.
+2. **Idle.** The turn ends. A `Stop` hook is the suspension gate: if the
+   harness owns background shells, native subagents are in flight, or
+   processes run that are not registered, it blocks the stop and says so:
+   wait for them, end them, or register them. At the second refusal they are
+   ended, on record.
+3. **Hot.** After a grace (90 s) with nothing for the session, its pod ends.
+   The volume stays; the transcript is on the volume. Held, instead of hot,
+   while registered commands run: the pod stays with no harness.
+4. **Wake.** A message, a timer, a child task ending, a registered command
+   exiting, a person attaching, or compaction falling due starts a pod on
+   the volume and resumes the session by its id, on its frozen profile, so
+   that its cache is read if the hour has not passed. Events within about
+   30 s are given together.
+5. **Compaction before the lapse.** At last request plus 50 minutes, a hot
+   session whose task is open and whose prompt is 200k tokens or more is
+   woken only to compact. The harness's own idle compaction cannot fire once
+   its pod is gone.
+6. **Cold.** When the account binding has lapsed (65 minutes) and either the
+   task is finished or nothing woke the session for 24 hours, its volume is
+   copied to the installation's restic repository (the one the backup uses),
+   tagged with the session, and deleted. A wake restores it to a new volume
+   first, and the session goes to the preferred account.
+7. **Archive.** 14 days after the task finished, the cold copy is reduced to
+   the transcript and the record; a working directory with anything not
+   pushed is kept.
+8. **End.** A session ends when its task is finished and its children are
+   settled. A session at its second compaction, its budget or its deadline
+   writes a hand-over and its task continues in a new session.
+
+### Running shells
+
+Nothing may run past a turn's end unless registered: `carman run --detach
+--timeout T -- CMD`. A small supervisor, the pod's first process, owns it,
+logs it to a file on the volume and reports its exit, which wakes the
+session. Waiting is done by the platform: a time is a timed message; another
+agent is a child task. External watches (CI, a pull request, a rollout) are
+left for later.
+
+### Children
+
+A session that needs other work done creates a child task through the
+dispatcher. The tree is kept by the dispatcher and shown to the manager at
+each wake. A task cannot finish with unsettled children: each is collected,
+cancelled or handed to the owner by name. Children draw on the parent's
+budget and deadline; depth at most three. A native subagent is for work
+that needs the parent's disk, or is short and needed in the same turn.
+
+### The profile inside the hour
+
+Inside the hour a session is resumed on its frozen profile. A new image or
+harness version is taken only after the cache has lapsed or at a
+compaction. (Measured: a harness version change on resume did not break the
+cache; the freeze is kept as the safe rule until a new session's prefix is
+measured too.)
+
+### The switch
+
+`lifecycle: sessions` on an agent's entry; parameters under `sessions:` in
+the chart (grace, the compaction point and size, the cold and archive ages,
+volume size and class). An agent without it runs as today.
+
+## Not in this round
+
+Interactive and desk sessions, external watches, continuation sessions for
+large cold transcripts, the owner's notifications beyond what exists.
+
+## Consequences
+
+To be written as the slices land.
