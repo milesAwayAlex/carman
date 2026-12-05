@@ -151,7 +151,7 @@ count() { events "$1" | grep -F -- "$2" | grep -cF -- "${3:-}" || true; }
 volume_of() { grep -o '"volume":"session-[0-9a-f-]*"' <<<"$1" | head -1 | cut -d'"' -f4; }
 
 # The volumes the dispatcher names, made here; those it leaves, deleted here.
-make_volumes() {
+make_volumes() {  # a pass that finds nothing is no failure (pipefail)
     local seen="$work/volumes.seen" line vol
     touch "$seen"
     while true; do
@@ -160,12 +160,12 @@ make_volumes() {
             [ -n "$vol" ] && ! grep -qxF "make $vol" "$seen" || continue
             printf 'apiVersion: v1\nkind: PersistentVolumeClaim\nmetadata: {name: %s, labels: {trial: "%s"}}\nspec: {accessModes: [ReadWriteOnce], resources: {requests: {storage: 1Gi}}}\n' "$vol" "$name" |
                 "${kube[@]}" apply -f - >/dev/null && echo "make $vol" >> "$seen" && echo "  (made the volume $vol)"
-        done
+        done || true
         events lifecycle.session.volume.deleted 2>/dev/null | grep -F '"left"' | while read -r line; do
             vol="$(volume_of "$line")"
             [ -n "$vol" ] && ! grep -qxF "delete $vol" "$seen" || continue
             "${kube[@]}" delete pvc "$vol" --wait=false >/dev/null 2>&1 && echo "delete $vol" >> "$seen" && echo "  (deleted the volume $vol, as the dispatcher left it)"
-        done
+        done || true
         sleep 3
     done
 }
