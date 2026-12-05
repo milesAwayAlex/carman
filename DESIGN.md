@@ -764,7 +764,9 @@ which are the weakest parts. Three things are meant to keep that manageable:
   0077, proposed): each account's room after
   a share kept for the owner, counted in full five-hour windows by what
   one has cost of the weekly windows, and the account with the most room
-  for the time to its weekly reset is the one to hold; recorded as
+  for the time to its weekly reset is the one to hold, leaving out one
+  answered on extra usage and, as one to switch to, one refused at a
+  limit until its reset (ADR 0088); recorded as
   `budget.plan` where switched on. It switches nothing yet. The owner's
   priorities, each a share of the usage and a list of what is to be done
   under it, are events too (`dispatcher priority`), and the plan divides

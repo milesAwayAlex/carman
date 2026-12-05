@@ -122,13 +122,23 @@ the mark of a refusal was such an answer. `dispatcher status` and
 `dispatcher plan` say of each account whether it has extra usage and,
 while it is past a limit and answered, that extra usage is in use and for
 what; `dispatcher account replay` says "answered past its limit, on extra
-usage" for those readings, not "refused".
+usage" for those readings, not "refused". One rest whose readings are of
+both kinds (answered, and then the API refused, as on that evening's
+last; or the other way about) is said as its two parts: how many times
+it was answered, and from when it was refused and how often. The day is
+said where it ended or turned on another.
 
 An answer given just before a window's reset arrives after it, still
 saying rejected for a window that is over: nothing rests for that. And
 `dispatcher plan` advises no account whose extra usage is in use: it does
 not say to switch to one, and says to leave the one held for another that
-has room.
+has room. Nor does it say to switch to an account that is at a limit and
+refused there (a 429 for a shared window, or for a model's own week),
+until that limit's reset, however much room its week has: it names it
+and why. The one held is judged as before. The plan reads a model's own
+week from its latest reading, of an account whose answers carry no
+five-hour window too; it had stood at that account's last reading that
+carried one.
 
 Read again by that, the two earlier cases in the log the first build took
 for refusals (2026-12-01 07:29:46, one model's own limit; 2026-12-02
