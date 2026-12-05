@@ -410,7 +410,7 @@ the credential in the `Authorization` header, replacing whatever the agent
 sent; and it calls the real host, over TLS 1.2 or 1.3 with the host's
 certificate checked, offering the post-quantum key exchange
 (X25519MLKEM768) first and X25519 and P-256 after it for a host that does
-not take it (ADR new-egress-pq-key-exchange). Each such request is logged
+not take it (ADR 0094). Each such request is logged
 with its path.
 The credential is one key of the secret `egress-credentials`, holding the whole
 header value, and gets there by a pipe:
