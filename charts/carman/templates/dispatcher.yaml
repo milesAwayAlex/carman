@@ -230,6 +230,29 @@ spec:
             - name: DISPATCHER_PACE_ROOM_MIN
               value: {{ .roomMin | quote }}
             {{- end }}
+            {{- /* Agents that may add items to the owner's list on his behalf, each with how many a day, and how many of them for the strongest model (ADR 0095). */}}
+            {{- $adders := dict }}
+            {{- range $a := .Values.agents }}
+            {{- $whole := dict }}
+            {{- range $k := list "addsItems" "addsHardItems" }}
+            {{- if hasKey $a $k }}
+            {{- $n := get $a $k }}
+            {{- if not (and (or (kindIs "int" $n) (kindIs "int64" $n) (and (kindIs "float64" $n) (eq (float64 (int64 $n)) $n))) (ge (int64 $n) 1)) }}{{ fail (printf "agent %s: %s is how many items a day it may add to the owner's list%s, a whole number from 1; leave it out to let it add none" $a.name $k (ternary " for the strongest model (marked hard, or naming it)" "" (eq $k "addsHardItems"))) }}{{ end }}
+            {{- $_ := set $whole $k (int64 $n) }}
+            {{- end }}
+            {{- end }}
+            {{- if and (hasKey $whole "addsHardItems") (not (hasKey $whole "addsItems")) }}{{ fail (printf "agent %s: addsHardItems is a part of addsItems, which it does not say" $a.name) }}{{ end }}
+            {{- if and (hasKey $whole "addsHardItems") (gt (get $whole "addsHardItems") (get $whole "addsItems")) }}{{ fail (printf "agent %s: addsHardItems is a part of addsItems (a hard item counts against both), and is more" $a.name) }}{{ end }}
+            {{- if hasKey $whole "addsItems" }}
+            {{- $g := dict "items" (get $whole "addsItems") }}
+            {{- with get $whole "addsHardItems" }}{{ $_ := set $g "hard" . }}{{ end }}
+            {{- $_ := set $adders $a.name $g }}
+            {{- end }}
+            {{- end }}
+            {{- if $adders }}
+            - name: DISPATCHER_ITEM_ADDERS
+              value: {{ toJson $adders | quote }}
+            {{- end }}
             {{- with .Values.dispatcher.readers }}
             - name: DISPATCHER_READERS
               value: {{ join "," . | quote }}

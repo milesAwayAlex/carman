@@ -119,9 +119,13 @@ dispatcher priority set NAME --share N [--default] [--note 'WORDS']
                                               the owner's or his machine's: make or change one; a part is a share of the sum
 dispatcher priority remove NAME               the same: remove one with nothing waiting under it
 dispatcher priority add NAME 'WHAT' [--hard] [--model M] [--effort LEVEL] [--kind LABEL] [--first]
-                                              the same: something to be done under it; --hard: for the strongest model
+                                              the same: something to be done under it; --hard: for the strongest model.
+                                              An agent whose entry says addsItems: N may too, N a day, on the owner's
+                                              behalf: recorded and sent as its, with its session (not --first);
+                                              for the strongest model, only within its addsHardItems
 dispatcher priority start|done ID ['NOTE']    an item is begun or finished (an agent may say this of its own work)
-dispatcher priority drop|first ID             the owner's: not to be done; or before the others of its priority
+dispatcher priority drop|first ID             the owner's: not to be done; or before the others of its priority (an
+                                              agent may drop an item it added, while it waits)
 dispatcher priority again ID                  the owner's: an item that failed waits again (the queue takes nothing twice by itself)
 
 dispatcher meter                          the egress proxy's meter of model use (ADR 0050)
@@ -915,19 +919,40 @@ func serve(ctx context.Context) error {
 	// installation says, the queue that works through it by itself (ADR
 	// 0079). Off unless DISPATCHER_QUEUE names an agent.
 	priorities := &budget.Service{Store: d}
+	// Agents the installation lets add items on the owner's behalf, each
+	// with how many a day (ADR 0095).
+	if raw := strings.TrimSpace(os.Getenv("DISPATCHER_ITEM_ADDERS")); raw != "" {
+		if err := json.Unmarshal([]byte(raw), &priorities.Adders); err != nil {
+			return fmt.Errorf("DISPATCHER_ITEM_ADDERS: %w", err)
+		}
+		logger.Info("agents may add to the owner's list on his behalf", "adders", priorities.Adders)
+	}
+	if messages != nil {
+		priorities.Session = func(ctx context.Context, c message.Caller, session string) error {
+			_, ok, err := messages.Act(ctx, c, session)
+			if err == nil && !ok {
+				err = fmt.Errorf("no session %s is known to the dispatcher", session)
+			}
+			return err
+		}
+	}
 	planCeiling := defaultPlan().Ceiling
 	if cfg, err := planSettings(); err == nil {
 		planCeiling = cfg.Ceiling
 	}
-	if qc, on, err := parseQueue(os.Getenv("DISPATCHER_QUEUE")); err != nil {
+	qc, on, err := parseQueue(os.Getenv("DISPATCHER_QUEUE"))
+	if err != nil {
 		return err
-	} else if on && messages == nil {
+	}
+	// An agent's item that names the strongest model is a hard one.
+	priorities.Strongest = qc.Strongest
+	if on && messages == nil {
 		logger.Warn("the queue is not run: this dispatcher is not in a cluster, so no message starts a run")
 	} else if on {
 		q := &queueRunner{cfg: qc, list: priorities, store: d, now: time.Now, log: logger,
 			hold: queueHoldOf(readingsOf, modelAccounts, pacing, planCeiling, time.Now),
-			send: func(ctx context.Context, id, to, body, model, effort, kind string) error {
-				res, err := messages.SendQueued(ctx, id, to, body, model, effort, kind)
+			send: func(ctx context.Context, id, to, body string, o message.SendOptions) error {
+				res, err := messages.SendQueued(ctx, id, to, body, o)
 				if err == nil && res.State == "refused" {
 					err = errors.New(res.Detail)
 				}
