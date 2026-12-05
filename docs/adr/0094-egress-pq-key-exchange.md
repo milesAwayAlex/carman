@@ -1,4 +1,4 @@
-# new-egress-pq-key-exchange: The proxy offers a post-quantum key exchange to the hosts it calls
+# 0094: The proxy offers a post-quantum key exchange to the hosts it calls
 
 Status: Proposed (2026-12-05). Adds to ADR 0031 (the proxy, which holds
 credentials and calls the real host) and ADR 0050 (the meter, which calls
