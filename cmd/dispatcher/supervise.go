@@ -63,7 +63,10 @@ func supervise(ctx context.Context) error {
 	}
 	// One pod at a time on a session's volume: a pod that is still ending
 	// is waited for, two minutes at most.
-	unlock, err := lockVolume(ctx, filepath.Join(cfg.Dir, ".lock"), 2*time.Minute)
+	// A pod started for a message the last pod took as it ended waits for
+	// that pod to let go, then finds nothing and ends after its grace: no
+	// failure. The Job's deadline bounds the wait.
+	unlock, err := lockVolume(ctx, filepath.Join(cfg.Dir, ".lock"), 24*time.Hour)
 	if err != nil {
 		return err
 	}
@@ -94,23 +97,25 @@ func reap(ctx context.Context) {
 		// What this process started itself (the harness, the commands) is
 		// waited for where it was started: give the waits a moment first.
 		time.Sleep(time.Second)
-		supervisor.Reap(func(pid int) bool { return started(pid) })
+		reapPass()
 	}
 }
 
-// started says whether a process is one this process's own code waits for:
-// its children that are not zombies yet are not touched; a zombie child is
-// one whose waiter has not run, if it has one, so it is left a second
-// look: only those still zombies at two looks are collected.
-var zombieSeen = map[int]int{}
+// zombies are the zombie children seen at the last pass. A zombie child may
+// be one whose waiter here has not run yet, so it is left a look: only one
+// that was a zombie at the pass before as well is collected.
+var zombies = map[int]bool{}
 
-func started(pid int) bool {
-	zombieSeen[pid]++
-	if zombieSeen[pid] >= 2 {
-		delete(zombieSeen, pid)
-		return false
-	}
-	return true
+func reapPass() {
+	now := map[int]bool{}
+	supervisor.Reap(func(pid int) bool {
+		if zombies[pid] {
+			return false // collected now
+		}
+		now[pid] = true
+		return true
+	})
+	zombies = now
 }
 
 func lockVolume(ctx context.Context, path string, within time.Duration) (func(), error) {
@@ -119,6 +124,7 @@ func lockVolume(ctx context.Context, path string, within time.Duration) (func(),
 		return nil, err
 	}
 	deadline := time.Now().Add(within)
+	said := false
 	for {
 		if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err == nil {
 			_ = f.Truncate(0)
@@ -129,6 +135,11 @@ func lockVolume(ctx context.Context, path string, within time.Duration) (func(),
 			holder, _ := os.ReadFile(path)
 			f.Close()
 			return nil, fmt.Errorf("the session's volume is held by another pod (%s)", strings.TrimSpace(string(holder)))
+		}
+		if !said {
+			said = true
+			holder, _ := os.ReadFile(path)
+			fmt.Fprintf(os.Stderr, "supervisor: the session's volume is held (%s); waiting for it\n", strings.TrimSpace(string(holder)))
 		}
 		select {
 		case <-ctx.Done():
@@ -268,12 +279,12 @@ command:
 }
 
 // gateAsk is the Stop hook's question to the supervisor: may the turn end.
-func gateAsk(transcript string) (block bool, reason string) {
+func gateAsk(session, transcript string) (block bool, reason string) {
 	sock := os.Getenv("SESSION_SUPERVISOR")
 	if sock == "" {
 		return false, ""
 	}
-	resp, err := supervisor.Ask(sock, supervisor.Request{Op: "gate", Transcript: transcript})
+	resp, err := supervisor.Ask(sock, supervisor.Request{Op: "gate", Session: session, Transcript: transcript})
 	if err != nil {
 		return false, ""
 	}

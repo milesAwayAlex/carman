@@ -198,7 +198,11 @@ left for later.
   shared conversations volume and the shared caches at `/var/cache/agent`,
   sets the pod's deadline (12 h, `podDeadline`) and no retries, and gives
   the model and effort. A session's pod takes `sessions.resources` where
-  the agent's entry gives none.
+  the agent's entry gives none: a request of 400 MB, the harness and a
+  little (280-400 MB idle, about 560 MB in a turn), and a limit of 3 GB
+  for the tools a turn runs in the same pod. The shared caches' claim is
+  ReadWriteOnce unless `sessions.cache.accessMode` says otherwise, which
+  holds the sessions' pods to one node.
 - **The volume** is a PVC `session-ID` (`-2`, `-3` for a later one), its
   layout: `projects/` (the harness's transcripts), `work/` (the working
   directory), `commands/N.log` and `N.exit` (registered commands),
@@ -217,6 +221,9 @@ left for later.
   one the supervisor sends the session itself. A message for a hot session
   starts a pod (`TASK_LIFECYCLE=wake`); one for a lifecycle agent with no
   session makes a task (`message.lifecycle`), whose session answers it.
+  `writtenBy` says who may write to the agent; nothing yet bounds how many
+  tasks its messages make (each a pod and a volume), as `addsItems` bounds
+  an agent's items.
   Messages that arrive within 3 s of each other, up to 30 s after the
   first, are given in one turn.
 - **`dispatcher run`** registers a command: the dispatcher's client, in the
@@ -236,7 +243,14 @@ left for later.
   agent says `lifecycle: sessions`, beside what it had (Jobs get, list,
   watch, create; pods get, list; CronJobs get, list). A trial's
   dispatcher has the same in the sandbox (`sandbox.yaml`). That is a new
-  right, which the owner grants with the deploy. Until a trial's has it,
+  right, which the owner grants with the deploy, and it is wide: RBAC
+  cannot name objects made later, so it reaches every PVC, pod and Job of
+  the namespace, the memory library's volume and the dispatcher's own
+  database volume among them. Only the dispatcher's code holds it to its
+  own (a volume named `session-...` that no live pod mounts; pods and Jobs
+  labelled `lifecycle=session` or `volume-job`). Narrowing it is for later:
+  the sessions in a namespace of their own, or an admission policy that
+  lets the dispatcher delete only objects with those labels. Until a trial's has it,
   `sessions.volume.madeElsewhere` (a trial's setting, off by default) takes
   a session's volume as made by the trial's check; off, a refused create is
   an error on the session's record.

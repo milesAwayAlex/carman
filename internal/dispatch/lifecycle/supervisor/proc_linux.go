@@ -28,7 +28,7 @@ func Reap(tracked func(pid int) bool) {
 	entries, _ := os.ReadDir(procRoot)
 	for _, e := range entries {
 		pid, err := strconv.Atoi(e.Name())
-		if err != nil || tracked(pid) {
+		if err != nil {
 			continue
 		}
 		stat, err := os.ReadFile(filepath.Join(procRoot, e.Name(), "stat"))
@@ -41,7 +41,7 @@ func Reap(tracked func(pid int) bool) {
 			continue
 		}
 		f := strings.Fields(s[i+1:])
-		if len(f) < 2 || f[0] != "Z" || f[1] != strconv.Itoa(self) {
+		if len(f) < 2 || f[0] != "Z" || f[1] != strconv.Itoa(self) || tracked(pid) {
 			continue
 		}
 		var ws syscall.WaitStatus

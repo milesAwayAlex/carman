@@ -27,6 +27,8 @@ type fakeD struct {
 	presence []string
 	answers  []string
 	reply    runner.PodReply
+	// slow is how long each report but the pod's, and each tell, takes.
+	slow time.Duration
 }
 
 func newD() *fakeD {
@@ -46,6 +48,9 @@ func (d *fakeD) send(m message.Message) {
 }
 
 func (d *fakeD) Report(_ context.Context, r runner.Report) (runner.PodReply, error) {
+	if r.Kind != runner.KindPod {
+		time.Sleep(d.slow)
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.reports = append(d.reports, r)
@@ -96,6 +101,7 @@ func (d *fakeD) Answer(_ context.Context, id, body string, failed bool) error {
 }
 
 func (d *fakeD) Tell(_ context.Context, body string) error {
+	time.Sleep(d.slow)
 	d.send(message.Message{ID: "self-" + fmt.Sprint(time.Now().UnixNano()), From: message.SessionAddress(sid), Body: body})
 	return nil
 }
@@ -173,7 +179,7 @@ func wait(t *testing.T, done chan error, within time.Duration) {
 
 // M-lifecycle: a session's first pod begins the conversation with its
 // task, answers what woke it, waits out the grace and ends, hot.
-func TestFirstPodBeginsAndEndsAfterTheGrace(t *testing.T) {
+func TestR6_FirstPodBeginsAndEndsAfterTheGrace(t *testing.T) {
 	s, d, h := newSupervisor(t, runner.Start)
 	d.reply.Answer = []string{"m0"}
 	start := time.Now()
@@ -205,7 +211,7 @@ func TestFirstPodBeginsAndEndsAfterTheGrace(t *testing.T) {
 // A wake resumes the conversation with the messages that woke it; one that
 // comes within the grace is a turn in the same pod; messages close
 // together go to one turn.
-func TestWakeResumesAndTakesWhatComesWithinTheGrace(t *testing.T) {
+func TestR2_WakeResumesAndTakesWhatComesWithinTheGrace(t *testing.T) {
 	s, d, h := newSupervisor(t, runner.Woken)
 	p := filepath.Join(s.Dir, "projects", "-session-work", sid+".jsonl")
 	os.MkdirAll(filepath.Dir(p), 0o750)
@@ -231,7 +237,7 @@ func TestWakeResumesAndTakesWhatComesWithinTheGrace(t *testing.T) {
 
 // A registered command holds the pod past the grace, and its exit wakes
 // the session with its code and output, which is not answered.
-func TestRegisteredCommandHoldsAndWakes(t *testing.T) {
+func TestR2_RegisteredCommandHoldsAndWakes(t *testing.T) {
 	s, d, h := newSupervisor(t, runner.Start)
 	h.during = func(tn Turn) {
 		if len(h.all()) == 1 {
@@ -269,8 +275,58 @@ func TestRegisteredCommandHoldsAndWakes(t *testing.T) {
 	}
 }
 
+// TestR6_ASlowDispatcherHoldsNothingUp: with every report and tell slower
+// than the grace, a command is registered at once and its exit still
+// wakes the session before the pod ends (found in review: the socket
+// timed out, and the pod went hot before the exit was told).
+func TestR6_ASlowDispatcherHoldsNothingUp(t *testing.T) {
+	s, d, h := newSupervisor(t, runner.Start)
+	d.slow = 700 * time.Millisecond
+	h.during = func(tn Turn) {
+		if len(h.all()) == 1 {
+			began := time.Now()
+			resp, err := Ask(s.Socket, Request{Op: "run", Argv: []string{"exit 0"}, Timeout: "1m", Cwd: s.Dir, Env: os.Environ()})
+			if err != nil || resp.Command == nil {
+				t.Errorf("run = %+v, %v", resp, err)
+			}
+			if took := time.Since(began); took > 300*time.Millisecond {
+				t.Errorf("the registration waited %s on the dispatcher", took)
+			}
+		}
+	}
+	wait(t, run(t, s), 30*time.Second)
+	if turns := h.all(); len(turns) != 2 || !strings.Contains(turns[1].Prompt, "Registered command 1") {
+		t.Fatalf("turns = %+v; want the command's exit to wake a second", turns)
+	}
+	if kinds := strings.Join(d.kinds(), ","); !strings.Contains(kinds, "command.exited") || !strings.HasSuffix(kinds, "hot") {
+		t.Errorf("reports %s; want all sent, hot last", kinds)
+	}
+}
+
+// TestR6_AnEndedPodRecordsItsCommands: a pod ended from outside while a
+// command runs ends the command, writes its exit and reports it.
+func TestR6_AnEndedPodRecordsItsCommands(t *testing.T) {
+	s, d, h := newSupervisor(t, runner.Start)
+	ctx, cancel := context.WithCancel(context.Background())
+	h.during = func(tn Turn) {
+		if _, err := Ask(s.Socket, Request{Op: "run", Argv: []string{"sleep", "30"}, Timeout: "1m", Cwd: s.Dir, Env: os.Environ()}); err != nil {
+			t.Error(err)
+		}
+		time.AfterFunc(500*time.Millisecond, cancel)
+	}
+	done := make(chan error, 1)
+	go func() { done <- s.Run(ctx) }()
+	wait(t, done, 30*time.Second)
+	if b, err := os.ReadFile(filepath.Join(s.Dir, "commands", "1.exit")); err != nil || !strings.Contains(string(b), `"code"`) {
+		t.Errorf("1.exit = %s, %v", b, err)
+	}
+	if kinds := strings.Join(d.kinds(), ","); !strings.Contains(kinds, "command.exited") || !strings.HasSuffix(kinds, "hot") {
+		t.Errorf("reports %s", kinds)
+	}
+}
+
 // A command ended at its timeout is recorded so.
-func TestRegisteredCommandTimeout(t *testing.T) {
+func TestR6_RegisteredCommandTimeout(t *testing.T) {
 	dir := t.TempDir()
 	got := make(chan runner.Command, 1)
 	c := newCommands(dir, func(cmd runner.Command, _ string) { got <- cmd })
@@ -291,7 +347,7 @@ func TestRegisteredCommandTimeout(t *testing.T) {
 }
 
 // A pod only to compact runs that one turn and ends at once.
-func TestCompactionPod(t *testing.T) {
+func TestR6_CompactionPod(t *testing.T) {
 	s, d, h := newSupervisor(t, runner.Compact)
 	s.Grace = time.Hour
 	s.Input = "/compact"
@@ -310,7 +366,7 @@ func TestCompactionPod(t *testing.T) {
 
 // The gate: what a turn left running, from the processes and the
 // conversation's record.
-func TestWhatRuns(t *testing.T) {
+func TestR6_WhatRuns(t *testing.T) {
 	procs := map[int]Proc{
 		1:  {PID: 1, PPID: 0, PGID: 1, Cmd: "dispatcher supervise"},
 		10: {PID: 10, PPID: 1, PGID: 10, Cmd: "claude -p --resume x"},
@@ -343,7 +399,7 @@ func TestWhatRuns(t *testing.T) {
 }
 
 // The gate refuses once, then ends what runs, on record.
-func TestGateRefusesThenEnds(t *testing.T) {
+func TestR6_GateRefusesThenEnds(t *testing.T) {
 	s, d, _ := newSupervisor(t, runner.Start)
 	s.cmds = newCommands(t.TempDir(), nil)
 	stray := startStray(t)
@@ -351,6 +407,9 @@ func TestGateRefusesThenEnds(t *testing.T) {
 		return map[int]Proc{stray.Process.Pid: {PID: stray.Process.Pid, PPID: os.Getpid(), PGID: stray.Process.Pid, Cmd: "sleep 600"}}
 	}
 	t.Cleanup(func() { listProcs = Procs })
+	if r := s.Handle(Request{Op: "gate", Session: "a-harness-inside"}); r.Block {
+		t.Errorf("another harness's stop was refused: %+v", r)
+	}
 	first := s.Handle(Request{Op: "gate"})
 	if !first.Block || !strings.Contains(first.Reason, "sleep 600") || !strings.Contains(first.Reason, "dispatcher run") {
 		t.Fatalf("first = %+v", first)
@@ -366,12 +425,49 @@ func TestGateRefusesThenEnds(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the stray was not ended")
 	}
+	s.settle(5 * time.Second)
 	if got := strings.Join(d.kinds(), ","); got != "gate.refused,gate.ended" {
 		t.Errorf("reports %s", got)
 	}
 	listProcs = func() map[int]Proc { return nil }
 	if r := s.Handle(Request{Op: "gate"}); r.Block {
 		t.Errorf("with nothing running: %+v", r)
+	}
+}
+
+// TestR6_GateEndsWhatIsBelow: a background shell is ended with what it
+// started, though that is in another group: left, it would be taken in by
+// the subreaper and refused again as a process nothing registered.
+func TestR6_GateEndsWhatIsBelow(t *testing.T) {
+	s, d, _ := newSupervisor(t, runner.Start)
+	s.cmds = newCommands(t.TempDir(), nil)
+	shell, child := startStray(t), startStray(t)
+	s.harness = 1
+	listProcs = func() map[int]Proc {
+		return map[int]Proc{
+			shell.Process.Pid: {PID: shell.Process.Pid, PPID: 1, PGID: shell.Process.Pid, Cmd: "/bin/bash -c source /home/agent/.claude/shell-snapshots/x.sh && eval 'sleep 600' < /dev/null"},
+			child.Process.Pid: {PID: child.Process.Pid, PPID: shell.Process.Pid, PGID: child.Process.Pid, Cmd: "sleep 600"},
+		}
+	}
+	t.Cleanup(func() { listProcs = Procs })
+	if r := s.Handle(Request{Op: "gate"}); !r.Block {
+		t.Fatalf("first = %+v", r)
+	}
+	if r := s.Handle(Request{Op: "gate"}); r.Block {
+		t.Fatalf("second = %+v", r)
+	}
+	for _, c := range []*exec.Cmd{shell, child} {
+		waited := make(chan struct{})
+		go func() { c.Wait(); close(waited) }()
+		select {
+		case <-waited:
+		case <-time.After(10 * time.Second):
+			t.Fatalf("pid %d was not ended", c.Process.Pid)
+		}
+	}
+	s.settle(5 * time.Second)
+	if got := strings.Join(d.kinds(), ","); got != "gate.refused,gate.ended" {
+		t.Errorf("reports %s", got)
 	}
 }
 

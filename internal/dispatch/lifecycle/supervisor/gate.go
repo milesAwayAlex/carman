@@ -216,7 +216,8 @@ func (s *Supervisor) check(transcript string) Response {
 	s.mu.Lock()
 	harness := s.harness
 	s.mu.Unlock()
-	run := whatRuns(listProcs(), os.Getpid(), harness, s.cmds.pids(), transcript)
+	procs := listProcs()
+	run := whatRuns(procs, os.Getpid(), harness, s.cmds.pids(), transcript)
 	s.gate.mu.Lock()
 	defer s.gate.mu.Unlock()
 	if run.empty() {
@@ -234,7 +235,7 @@ func (s *Supervisor) check(transcript string) Response {
 			"If the turn ends again with them running, they are ended, on record."}
 	}
 	s.gate.refusals = 0
-	end(run)
+	end(run, procs)
 	s.report(contextBackground(), runner.Report{Kind: runner.KindEnded, What: what})
 	s.logf("ended at the second refusal: %s", strings.Join(what, "; "))
 	reason := "Ended at the second refusal: " + strings.Join(what, "; ") + "."
@@ -244,17 +245,36 @@ func (s *Supervisor) check(transcript string) Response {
 	return Response{Reason: reason}
 }
 
-// end ends processes: each one's group, where it leads one of its own,
-// asked to end and then made to.
-func end(r Running) {
+// end ends processes and all below them: each asked to end, and then made
+// to. A group is signalled where one leads its own; every descendant is
+// signalled by its pid as well, so a child left in another group, which
+// the subreaper would take in, goes with its parent.
+func end(r Running, procs map[int]Proc) {
 	own := syscall.Getpgrp()
+	children := map[int][]int{}
+	for pid, p := range procs {
+		children[p.PPID] = append(children[p.PPID], pid)
+	}
+	seen := map[int]bool{}
 	var targets []int
-	for _, p := range append(append([]Proc(nil), r.Shells...), r.Strays...) {
-		t := p.PID
-		if p.PGID > 1 && p.PGID != own {
-			t = -p.PGID
+	var add func(pid int)
+	add = func(pid int) {
+		if seen[pid] {
+			return
 		}
-		targets = append(targets, t)
+		seen[pid] = true
+		targets = append(targets, pid)
+		for _, c := range children[pid] {
+			add(c)
+		}
+	}
+	for _, p := range append(append([]Proc(nil), r.Shells...), r.Strays...) {
+		if p.PGID == p.PID && p.PGID > 1 && p.PGID != own {
+			targets = append(targets, -p.PGID)
+		}
+		add(p.PID)
+	}
+	for _, t := range targets {
 		_ = syscall.Kill(t, syscall.SIGTERM)
 	}
 	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(200 * time.Millisecond) {

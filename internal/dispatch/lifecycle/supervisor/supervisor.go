@@ -115,6 +115,13 @@ type Supervisor struct {
 	flags   []string
 	// childrenShown: the task's children are shown at the pod's first turn.
 	childrenShown bool
+
+	// Reports go to the dispatcher in order, from a queue of their own,
+	// so that nothing waits on a slow dispatcher: not the socket's
+	// answers, not a command's exit.
+	reportsOnce sync.Once
+	reports     chan runner.Report
+	pending     sync.WaitGroup
 }
 
 func (s *Supervisor) now() time.Time {
@@ -171,6 +178,16 @@ func (s *Supervisor) Run(ctx context.Context) error {
 		}
 	}
 	s.cmds = newCommands(filepath.Join(s.Dir, "commands"), s.exited)
+	// What is reported is sent before the pod ends, a while at most: when
+	// the pod is being ended, within what its 60 s grace leaves after the
+	// harness and the commands.
+	defer func() {
+		within := 90 * time.Second
+		if ctx.Err() != nil {
+			within = 10 * time.Second
+		}
+		s.settle(within)
+	}()
 	if s.Socket != "" {
 		stop, err := s.serve(s.Socket)
 		if err != nil {
@@ -227,11 +244,13 @@ func (s *Supervisor) Run(ctx context.Context) error {
 			return nil
 		}
 		// Nothing came within the grace and nothing runs: the session goes
-		// hot. A message that came as it did is taken before the pod ends.
-		s.report(ctx, runner.Report{Kind: runner.KindHot, Reason: "nothing for it within the grace"})
-		_ = s.D.Present(ctx, message.Ended)
+		// hot. A message that came as the grace ended is taken first; once
+		// the session says it has ended, what comes starts another pod,
+		// which waits for this one's volume.
 		late, err := s.D.Take(ctx, "wake", nil, 0)
 		if err != nil || len(late.Messages) == 0 {
+			_ = s.D.Present(ctx, message.Ended)
+			s.report(ctx, runner.Report{Kind: runner.KindHot, Reason: "nothing for it within the grace"})
 			s.logf("the pod ends; the session is hot")
 			return nil
 		}
@@ -348,18 +367,23 @@ func (s *Supervisor) turn(ctx context.Context, prompt string, answer []string) (
 	s.mu.Lock()
 	s.harness = 0
 	s.mu.Unlock()
+	// The messages given to the turn are answered even when the pod is
+	// being ended: they are no longer waited on.
+	actx := context.WithoutCancel(ctx)
+	body, failed := strings.TrimSpace(res.Result), res.Failed
 	if err != nil {
 		s.logf("the turn did not run: %v", err)
-		return res, err
-	}
-	body := strings.TrimSpace(res.Result)
-	if body == "" {
+		body, failed = "The session's turn did not finish: "+err.Error(), true
+	} else if body == "" {
 		body = "(The session's turn ended without saying anything.)"
 	}
 	for _, id := range answer {
-		if err := s.D.Answer(ctx, id, body, res.Failed); err != nil {
+		if err := s.D.Answer(actx, id, body, failed); err != nil {
 			s.logf("message %s could not be answered: %v", id, err)
 		}
+	}
+	if err != nil {
+		return res, err
 	}
 	s.report(ctx, runner.Report{Kind: runner.KindIdle})
 	_ = s.D.Present(ctx, message.Idle)
@@ -369,7 +393,9 @@ func (s *Supervisor) turn(ctx context.Context, prompt string, answer []string) (
 // end ends the pod's part: whatever runs is ended, and the session is hot.
 func (s *Supervisor) end(ctx context.Context, why string) {
 	if s.cmds != nil {
+		// Each is ended, and its end recorded and told, before the pod goes.
 		s.cmds.stopAll()
+		s.cmds.waitAll(15 * time.Second)
 	}
 	ctx = context.WithoutCancel(ctx)
 	s.report(ctx, runner.Report{Kind: runner.KindHot, Reason: why})
@@ -377,10 +403,32 @@ func (s *Supervisor) end(ctx context.Context, why string) {
 	s.logf("the pod ends (%s)", why)
 }
 
-func (s *Supervisor) report(ctx context.Context, r runner.Report) {
+// report queues a report for the dispatcher; settle waits for the queue.
+func (s *Supervisor) report(_ context.Context, r runner.Report) {
 	r.Session = s.Session
-	if _, err := s.D.Report(ctx, r); err != nil {
-		s.logf("the dispatcher did not take %s: %v", r.Kind, err)
+	s.reportsOnce.Do(func() {
+		s.reports = make(chan runner.Report, 1024)
+		go func() {
+			for r := range s.reports {
+				if _, err := s.D.Report(context.Background(), r); err != nil {
+					s.logf("the dispatcher did not take %s: %v", r.Kind, err)
+				}
+				s.pending.Done()
+			}
+		}()
+	})
+	s.pending.Add(1)
+	s.reports <- r
+}
+
+// settle waits, as long as within at most, for the reports queued.
+func (s *Supervisor) settle(within time.Duration) {
+	done := make(chan struct{})
+	go func() { s.pending.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(within):
+		s.logf("reports still unsent after %s", within)
 	}
 }
 
@@ -388,7 +436,7 @@ func (s *Supervisor) report(ctx context.Context, r runner.Report) {
 // message to the session, which wakes it.
 func (s *Supervisor) exited(c runner.Command, tail string) {
 	ctx := context.Background()
-	s.report(ctx, runner.Report{Kind: runner.KindExited, Command: &c})
+	defer s.report(ctx, runner.Report{Kind: runner.KindExited, Command: &c})
 	how := "exited with code " + fmt.Sprint(deref(c.Code))
 	if c.Code == nil {
 		how = "ended"
