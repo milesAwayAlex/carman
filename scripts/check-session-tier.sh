@@ -66,9 +66,12 @@ diff -r --no-dereference "$v" "$t/new" >/dev/null || fail "what was restored dif
 echo partial > "$t/new/leftover"
 tier restore "$s" "$s-c1" "$t/new" >/dev/null && [ ! -e "$t/new/leftover" ] || fail "a restore over a cut-off try kept what that left"
 if quiet tier restore "$s" "$s-none" "$t/none"; then fail "a copy that is not there was restored"; fi
+# By its snapshot's ID, as the dispatcher's record keeps it; and not as another session's.
+tier restore "$s" "$snap" "$t/byid" >/dev/null && diff -r --no-dereference "$v" "$t/byid" >/dev/null || fail "the copy was not restored by its snapshot's ID"
+if quiet tier restore 99999999-2222-4333-8444-555555555555 "$snap" "$t/other"; then fail "a session's copy was restored as another session's"; fi
 
 # Archived: the transcripts, the record, and what was not pushed.
-out="$(SESSION_RECORD='{"id":"'"$s"'","task":"t1"}' tier archive "$s" "$s-c1" "$s-a1")" || fail "the copy was not archived"
+out="$(SESSION_RECORD='{"id":"'"$s"'","task":"t1"}' tier archive "$s" "$snap" "$s-a1")" || fail "the copy was not archived"
 echo "$out" | python3 -c 'import json,sys
 d = json.load(sys.stdin)
 assert d["copy"] == "'"$s-a1"'" and d["forgot"] == "'"$snap"'", d
@@ -89,7 +92,7 @@ git clone -q "$t/arch/work/dirty/repo.bundle" "$t/dirty" && git -C "$t/dirty" ap
 git -C "$t/arch/work/stashed/repo.bundle" bundle list-heads 2>/dev/null | grep -q refs/stash ||
     git bundle list-heads "$t/arch/work/stashed/repo.bundle" | grep -q refs/stash || fail "the stash is not in the bundle"
 # Tried again after it was kept: the same archive, nothing else forgotten.
-tier archive "$s" "$s-c1" "$s-a1" >/dev/null || fail "an archive tried again failed"
+tier archive "$s" "$snap" "$s-a1" >/dev/null || fail "an archive tried again failed"
 [ "$(restic -r "$t/repo" snapshots --json --tag "session=$s" | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))')" = 1 ] ||
     fail "an archive tried again left other than one copy"
 echo "check-session-tier: copies, restores and archives as the reconciler needs"

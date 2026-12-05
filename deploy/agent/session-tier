@@ -42,12 +42,14 @@ said() {  # the result, on standard output and in the termination log
     [ ! -w /dev/termination-log ] || printf '%s' "$1" > /dev/termination-log || true
 }
 
-# The one snapshot a copy's tags select, or nothing.
+# The one snapshot a copy's name (its tag) or its snapshot's ID selects, of
+# this session's, or nothing.
 snapshot_of() {  # COPY
-    restic snapshots --json --host "$host" --tag "session=$session,copy=$1" |
-        python3 -c 'import json,sys
-s = json.load(sys.stdin) or []
-if len(s) > 1: sys.exit("more than one snapshot is tagged copy=" + sys.argv[1])
+    restic snapshots --json --host "$host" --tag "session=$session" | python3 -c 'import json,sys
+want = sys.argv[1]
+s = [x for x in json.load(sys.stdin) or []
+     if "copy=" + want in (x.get("tags") or []) or (len(want) >= 8 and x["id"].startswith(want))]
+if len(s) > 1: sys.exit("more than one snapshot is selected by " + want)
 print(s[0]["id"] if s else "")' "$1"
 }
 
