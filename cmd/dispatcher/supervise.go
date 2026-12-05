@@ -62,24 +62,22 @@ func supervise(ctx context.Context) error {
 		defer logFile.Close()
 		log = io.MultiWriter(os.Stdout, logFile)
 	}
+	ctx, stop := signal.NotifyContext(ctx, syscall.SIGTERM, syscall.SIGINT)
+	defer stop()
 	// One pod at a time on a session's volume. A pod to compact that finds
-	// it held ends at once: another pod has the session, and the tiers ask
-	// again if the compaction is still due. Any other waits for the pod
-	// that holds it to end (its grace is a minute; a compaction's turn,
-	// seconds), fifteen minutes at most: a pod started for a message the
-	// last pod took as it ended then finds nothing and ends after its
-	// grace, no failure.
-	within := lockWait
-	if cfg.Lifecycle == runner.Compact {
-		within = 0
-	}
-	unlock, err := lockVolume(ctx, filepath.Join(cfg.Dir, ".lock"), within)
-	if err != nil {
+	// it held ends at once, and well (exit 0, not a failed Job): another pod
+	// has the session, and the tiers ask again while the compaction is due.
+	// Any other waits for the pod that holds it to end (an ending pod takes
+	// a minute, a compaction's turn seconds), fifteen minutes at most. A pod
+	// started for a message the last pod took as it ended gets the volume,
+	// finds nothing and ends after its grace, no failure. One that waited
+	// the whole fifteen minutes fails: what it was started for (a first
+	// turn, or a message no pod took) was not given.
+	unlock, err := takeVolume(ctx, cfg.Dir, cfg.Lifecycle, log)
+	if err != nil || unlock == nil {
 		return err
 	}
 	defer unlock()
-	ctx, stop := signal.NotifyContext(ctx, syscall.SIGTERM, syscall.SIGINT)
-	defer stop()
 	s := &supervisor.Supervisor{Config: cfg, D: &podDispatcher{c: c, session: cfg.Session, cwd: filepath.Join(cfg.Dir, "work")},
 		Harness: &supervisor.Exec{AgentEnv: or(os.Getenv("AGENT_ENV"), "/usr/local/lib/agent-env"), Dir: cfg.Dir, Out: log}, Log: log}
 	go reap(ctx)
@@ -126,7 +124,23 @@ func reapPass() {
 }
 
 // lockWait is how long a session's pod waits for its volume.
-const lockWait = 15 * time.Minute
+var lockWait = 15 * time.Minute
+
+// takeVolume takes the session's volume for the pod: a pod to compact
+// tries once, and finding it held gives no unlock and no error (the pod
+// ends well); any other waits lockWait.
+func takeVolume(ctx context.Context, dir, lifecycle string, log io.Writer) (func(), error) {
+	within := lockWait
+	if lifecycle == runner.Compact {
+		within = 0
+	}
+	unlock, err := lockVolume(ctx, filepath.Join(dir, ".lock"), within)
+	if err != nil && lifecycle == runner.Compact && ctx.Err() == nil {
+		fmt.Fprintf(log, "supervisor: nothing compacted: %v\n", err)
+		return nil, nil
+	}
+	return unlock, err
+}
 
 // lockVolume takes the volume's lock, waiting for it as long as within
 // (zero: one try).
