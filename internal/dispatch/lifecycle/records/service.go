@@ -81,7 +81,7 @@ type Starter interface {
 }
 
 // Stopper ends the pods of a session that has ended (the runner deletes
-// its Jobs). A Starter that is one is asked to, for the sessions of a task
+// its pods). A Starter that is one is asked to, for the sessions of a task
 // finished or cancelled by anyone other than its own session; a session
 // that finished its own task ends its pod when its turn is over.
 type Stopper interface {

@@ -18,8 +18,13 @@ import (
 const StopAfter = 10 * time.Minute
 
 // Stop ends the pods of a session that has ended (records.Stopper): its
-// Jobs, found by the session's labels, are deleted with their pods, which
-// the supervisor ends within their grace. One already gone is no error.
+// pods that are pending or running, found by the session's labels, are
+// deleted, and the supervisor ends each within its grace. The Job is left
+// to end of itself (backoffLimit 0), so that its end is recorded and the
+// dispatcher's attempt, with its place in the sessions' pool, ends with it:
+// a Job deleted while it runs is never told ended. A Job whose pod has not
+// come yet ends when the pod comes, told at its start that the session has
+// ended. One already gone is no error.
 func (r *Runner) Stop(ctx context.Context, sessionID string) error {
 	if r.Kube == nil {
 		return nil
@@ -27,24 +32,33 @@ func (r *Runner) Stop(ctx context.Context, sessionID string) error {
 	var list struct {
 		Items []struct {
 			Metadata struct {
-				Name string `json:"name"`
+				Name              string  `json:"name"`
+				DeletionTimestamp *string `json:"deletionTimestamp"`
 			} `json:"metadata"`
+			Status struct {
+				Phase string `json:"phase"`
+			} `json:"status"`
 		} `json:"items"`
 	}
 	sel := LabelSession + "=" + kube.LabelValue(sessionID) + "," + LabelLifecycle + "=session"
-	if err := r.Kube.Do(ctx, http.MethodGet, r.Kube.List("jobs", sel), nil, &list); err != nil {
+	if err := r.Kube.Do(ctx, http.MethodGet, r.Kube.List("pods", sel), nil, &list); err != nil {
 		return err
 	}
 	var errs []error
-	for _, j := range list.Items {
-		err := r.Kube.Do(ctx, http.MethodDelete, r.Kube.Path("jobs")+"/"+j.Metadata.Name,
-			map[string]any{"propagationPolicy": "Background"}, nil)
-		if err != nil && !kube.IsStatus(err, http.StatusNotFound) {
-			errs = append(errs, fmt.Errorf("job %s: %w", j.Metadata.Name, err))
+	var pods []string
+	for _, p := range list.Items {
+		if p.Metadata.DeletionTimestamp != nil || (p.Status.Phase != "Pending" && p.Status.Phase != "Running" && p.Status.Phase != "") {
+			continue
 		}
+		err := r.Kube.Do(ctx, http.MethodDelete, r.Kube.Path("pods")+"/"+p.Metadata.Name, nil, nil)
+		if err != nil && !kube.IsStatus(err, http.StatusNotFound) {
+			errs = append(errs, fmt.Errorf("pod %s: %w", p.Metadata.Name, err))
+			continue
+		}
+		pods = append(pods, p.Metadata.Name)
 	}
-	if len(list.Items) > 0 && len(errs) == 0 {
-		_, err := r.Records.SessionEvent(ctx, sessionID, "stopped", map[string]any{"jobs": len(list.Items)}, nil)
+	if len(pods) > 0 {
+		_, err := r.Records.SessionEvent(ctx, sessionID, "stopped", map[string]any{"pods": pods}, nil)
 		errs = append(errs, err)
 	}
 	return errors.Join(errs...)
@@ -121,6 +135,13 @@ func (r *Runner) revive(ctx context.Context, t Task) (bool, error) {
 	started := s.Profile.Harness != ""
 	if started && s.TurnFailed.IsZero() {
 		return false, nil
+	}
+	// A turn stopped at the plan's usage limit is woken once the limit has
+	// reset, if its words say when (ADR 0067), and not before.
+	if started {
+		if reset, limited := message.LimitReset(s.TurnError, s.TurnFailed); limited && !reset.IsZero() && now.Before(reset.Add(time.Minute)) {
+			return false, nil
+		}
 	}
 	// After the last try, the wait before escalating is the last one's.
 	wait := RetryWait(min(s.Retries, Retries-1))

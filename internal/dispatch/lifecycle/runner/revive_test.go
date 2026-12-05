@@ -189,20 +189,20 @@ func TestS1_AnInterruptedStartIsTriedAgain(t *testing.T) {
 	}
 }
 
-// S3: Stop deletes the session's Jobs and only its; a session that ended
-// and still has a pod after StopAfter (its own task finished in a turn
-// that went on) has it ended by Reconcile; a pod is told at its start,
-// and in reply to every report, that its session has ended.
+// S3: Stop deletes the session's pods and only its, and leaves its Jobs
+// to end of themselves (so the dispatcher's attempt ends and frees its
+// place); a session that ended and still has a pod after StopAfter (its
+// own task finished in a turn that went on) has it ended by Reconcile; a
+// pod is told at its start, and in reply to every report, that its
+// session has ended.
 func TestS3_AnEndedSessionsPodIsEnded(t *testing.T) {
 	h := newReviving(t)
 	ctx := context.Background()
 	task := h.task("a change")
 	sid := task.Sessions[0]
-	job := func(name, session string) map[string]any {
-		return map[string]any{"metadata": map[string]any{"name": name, "labels": map[string]any{"session": session, "lifecycle": "session"}}}
-	}
-	h.api.jobs["j1"], h.api.jobs["j2"] = job("j1", sid), job("j2", "another")
+	h.api.jobs["j1"] = map[string]any{"metadata": map[string]any{"name": "j1", "labels": map[string]any{"session": sid, "lifecycle": "session"}}}
 	h.pod("p1", sid)
+	h.pod("other", "another")
 	h.report(t, "p1", Report{Session: sid, Kind: KindPod, Lifecycle: Start, Harness: "2.1.332"})
 	h.report(t, "p1", Report{Session: sid, Kind: KindTurn})
 	// Its own session finishes it: the pod stays for the turn's end, and
@@ -210,8 +210,8 @@ func TestS3_AnEndedSessionsPodIsEnded(t *testing.T) {
 	if _, err := h.records.Finish(ctx, message.Caller{Agent: "builder", Pod: "p1"}, sid, task.ID, records.Done, records.Result{First: "done"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := h.api.jobs["j1"]; !ok {
-		t.Fatal("its Job was deleted mid-turn")
+	if _, ok := h.api.pods["p1"]; !ok {
+		t.Fatal("its pod was deleted mid-turn")
 	}
 	reply := h.report(t, "p1", Report{Session: sid, Kind: KindIdle}).(map[string]string)
 	if !strings.Contains(reply["ended"], "done") {
@@ -228,27 +228,30 @@ func TestS3_AnEndedSessionsPodIsEnded(t *testing.T) {
 	if _, err := h.runner.Reconcile(ctx, list()); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := h.api.jobs["j1"]; !ok {
+	if _, ok := h.api.pods["p1"]; !ok {
 		t.Fatal("ended before StopAfter")
 	}
 	h.now = h.now.Add(StopAfter)
 	if n, err := h.runner.Reconcile(ctx, list()); err != nil || n != 1 {
 		t.Fatalf("reconciled %d, %v", n, err)
 	}
-	if _, ok := h.api.jobs["j1"]; ok {
+	if _, ok := h.api.pods["p1"]; ok {
 		t.Fatal("the pod of an ended session was not ended")
 	}
-	if _, ok := h.api.jobs["j2"]; !ok {
-		t.Fatal("another session's Job was deleted")
+	if _, ok := h.api.jobs["j1"]; !ok {
+		t.Fatal("its Job was deleted: its end would never be told, and its attempt would hold its place")
+	}
+	if _, ok := h.api.pods["other"]; !ok {
+		t.Fatal("another session's pod was deleted")
 	}
 
-	// Cancelled by the owner: its Job goes at once.
-	other := h.task("another")
-	h.api.jobs["j3"] = job("j3", other.Sessions[0])
-	if _, err := h.records.Cancel(ctx, message.Caller{Owner: true}, "", other.ID, "no longer"); err != nil {
+	// Cancelled by the owner: its pod goes at once.
+	another := h.task("another")
+	h.pod("p3", another.Sessions[0])
+	if _, err := h.records.Cancel(ctx, message.Caller{Owner: true}, "", another.ID, "no longer"); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := h.api.jobs["j3"]; ok {
+	if _, ok := h.api.pods["p3"]; ok {
 		t.Fatal("a cancelled task's pod was not ended")
 	}
 }
@@ -305,4 +308,24 @@ func TestCommandLinesAreClippedOnRecord(t *testing.T) {
 		t.Errorf("ClipCmd(short) = %q", got)
 	}
 	_ = errors.New
+}
+
+// S1: a turn stopped at the plan's usage limit is woken again only once
+// the limit has reset, not 2, 8 and 32 minutes after.
+func TestS1_ATurnAtTheLimitWaitsForTheReset(t *testing.T) {
+	h := newReviving(t) // 08:00 UTC
+	sid := h.task("a change").Sessions[0]
+	h.pod("p1", sid)
+	h.report(t, "p1", Report{Session: sid, Kind: KindPod, Lifecycle: Start, Harness: "2.1.332"})
+	h.report(t, "p1", Report{Session: sid, Kind: KindTurn})
+	h.report(t, "p1", Report{Session: sid, Kind: KindIdle, Failed: true, Reason: "You've hit your limit · resets 11am (UTC)"})
+	h.report(t, "p1", Report{Session: sid, Kind: KindHot})
+	h.revive(t, 2*time.Hour)
+	if len(h.told) != 0 || len(h.escalated) != 0 {
+		t.Fatalf("woken before the reset: told %v, escalated %v", h.told, h.escalated)
+	}
+	h.revive(t, time.Hour+time.Minute)
+	if len(h.told) != 1 {
+		t.Fatalf("not woken after the reset: %v", h.told)
+	}
 }
