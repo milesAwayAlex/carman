@@ -26,6 +26,11 @@ const (
 	// TypeItem: something to be done under a priority is added or
 	// changed. Its subject is the item's id.
 	TypeItem = "budget.item"
+	// TypeAdds guards an agent's add (ADR new-agents-add-items): one per
+	// agent and reading of the log, so that two adds made of one reading
+	// are one, whatever priorities they are under, and the day's count
+	// holds. Its subject is the agent.
+	TypeAdds = "budget.adds"
 )
 
 // The states of an item.
@@ -77,22 +82,30 @@ type Change struct {
 	First bool   `json:"first,omitempty"` // before the others of its priority
 	Note  string `json:"note,omitempty"`
 	Who   string `json:"who,omitempty"`
+	// Session is the session that added an item, where an agent that may
+	// add (ADR new-agents-add-items) said one; checked to be its own.
+	Session string `json:"session,omitempty"`
 }
 
 // Item is something to be done under a priority.
 type Item struct {
-	ID       string    `json:"id"`
-	Priority string    `json:"priority"`
-	Title    string    `json:"title"`
-	Hard     bool      `json:"hard,omitempty"`
-	Model    string    `json:"model,omitempty"`
-	Effort   string    `json:"effort,omitempty"`
-	Kind     string    `json:"kind,omitempty"`
-	State    string    `json:"state"`
-	Note     string    `json:"note,omitempty"`
-	By       string    `json:"by,omitempty"` // who last changed its state
-	Added    time.Time `json:"added"`
-	Changed  time.Time `json:"changed"`
+	ID       string `json:"id"`
+	Priority string `json:"priority"`
+	Title    string `json:"title"`
+	Hard     bool   `json:"hard,omitempty"`
+	Model    string `json:"model,omitempty"`
+	Effort   string `json:"effort,omitempty"`
+	Kind     string `json:"kind,omitempty"`
+	State    string `json:"state"`
+	Note     string `json:"note,omitempty"`
+	By       string `json:"by,omitempty"` // who last changed its state
+	// AddedBy is who added it: the owner, place/NAME, or agent/NAME for
+	// an agent the installation lets add on the owner's behalf, with the
+	// session it said (AddedSession).
+	AddedBy      string    `json:"added_by,omitempty"`
+	AddedSession string    `json:"added_session,omitempty"`
+	Added        time.Time `json:"added"`
+	Changed      time.Time `json:"changed"`
 	// Held is why the queue does not start it now, where it runs items by
 	// itself and holds this one (cmd/dispatcher/queue.go); not kept.
 	Held  string `json:"held,omitempty"`
@@ -140,6 +153,16 @@ type Store interface {
 type Service struct {
 	Store Store
 	Now   func() time.Time
+	// Adders are the agents the installation lets add items on the
+	// owner's behalf, each with how many it may add in a day (ADR
+	// new-agents-add-items). Nobody unless named.
+	Adders map[string]Grant
+	// Strongest is the model the queue runs a hard item on: an agent's
+	// item that names it is hard.
+	Strongest string
+	// Session says whether a session is the calling agent's own, where
+	// an agent names the session that adds an item; nil: not checked.
+	Session func(ctx context.Context, c message.Caller, session string) error
 	// Held says why an item that waits is not started now, where
 	// something starts items by itself (the queue); empty when it would
 	// be, or when nothing does.
@@ -171,6 +194,38 @@ func who(c message.Caller) string {
 func owns(c message.Caller) bool { return c.Owner || c.Host }
 
 func known(c message.Caller) bool { return owns(c) || (c.Agent != "" && c.Pod != "") }
+
+// Grant is how many items an agent may add in any 24 hours, and how many
+// of those may be hard (for the strongest model).
+type Grant struct {
+	Items int `json:"items"`
+	Hard  int `json:"hard,omitempty"`
+}
+
+// strong says whether an item is for the strongest model: marked hard,
+// or naming the queue's strongest or a model of the strongest family.
+func (s *Service) strong(hard bool, model string) bool {
+	model = strings.TrimPrefix(model, "-")
+	return hard || (model != "" && model == s.Strongest) || strings.Contains(strings.ToLower(model), "fable")
+}
+
+// AddedOnBehalf says whether an item was added by an agent on the owner's
+// behalf, not by the owner or his machine.
+func (it Item) AddedOnBehalf() bool { return strings.HasPrefix(it.AddedBy, "agent/") }
+
+// AddedByWords is who added an item, said for a person: "agent platform
+// (session 1234abcd)".
+func (it Item) AddedByWords() string {
+	s := "agent " + strings.TrimPrefix(it.AddedBy, "agent/")
+	if it.AddedSession != "" {
+		id := it.AddedSession
+		if len(id) > 8 {
+			id = id[:8]
+		}
+		s += " (session " + id + ")"
+	}
+	return s
+}
 
 type state struct {
 	streams map[string]*Priority
@@ -212,7 +267,7 @@ func (s *Service) fold(ctx context.Context) (*state, error) {
 				}
 				it, ok := st.items[c.ID]
 				if !ok {
-					it = &Item{ID: c.ID, Priority: c.Priority, State: Waiting, Added: r.Time, order: r.Seq}
+					it = &Item{ID: c.ID, Priority: c.Priority, State: Waiting, Added: r.Time, AddedBy: c.Who, AddedSession: c.Session, order: r.Seq}
 					st.items[c.ID] = it
 					st.count[c.Priority]++
 				}
@@ -398,14 +453,50 @@ func (s *Service) change(ctx context.Context, c message.Caller, by string, ch Ch
 		}
 	}
 	if ch.ID == "" {
-		if !owns(c) {
-			return Item{}, fmt.Errorf("%w: what is to be done under a priority is said by the owner or a session on the owner's machine; %s is neither", ErrForbidden, ch.Who)
+		grant, adds := s.Adders[c.Agent]
+		adds = adds && !owns(c) && grant.Items > 0
+		if !owns(c) && !adds {
+			return Item{}, fmt.Errorf("%w: what is to be done under a priority is said by the owner, a session on the owner's machine, or an agent the installation lets add items (addsItems on its entry); %s is none of them", ErrForbidden, ch.Who)
 		}
 		if ch.Priority == "" || strings.TrimSpace(ch.Title) == "" {
 			return Item{}, fmt.Errorf("%w: a new item needs a priority and a title", ErrInvalid)
 		}
 		if len(ch.Title) > 2000 {
 			return Item{}, fmt.Errorf("%w: a title is at most 2000 bytes; put more where the work is described and name that", ErrInvalid)
+		}
+		if adds {
+			if ch.First {
+				return Item{}, fmt.Errorf("%w: an agent's item goes after the others of its priority; the order is the owner's (priority first ID)", ErrForbidden)
+			}
+			if ch.Session != "" && s.Session != nil {
+				if err := s.Session(ctx, c, ch.Session); err != nil {
+					return Item{}, fmt.Errorf("%w: %v", ErrForbidden, err)
+				}
+			}
+			hard := s.strong(ch.Hard != nil && *ch.Hard, ch.Model)
+			if hard && grant.Hard <= 0 {
+				return Item{}, fmt.Errorf("%w: %s may not add an item for the strongest model (--hard, or --model naming it): the installation gives it no hard items (addsHardItems on its entry). Add it without, or ask the owner", ErrForbidden, ch.Who)
+			}
+			since, n, nHard := s.now().Add(-24*time.Hour), 0, 0
+			for _, it := range st.items {
+				if it.AddedBy == ch.Who && it.Added.After(since) {
+					n++
+					if s.strong(it.Hard, it.Model) {
+						nHard++
+					}
+				}
+			}
+			if n >= grant.Items {
+				return Item{}, fmt.Errorf("%w: %s has added %d items in the last 24 hours, as many as the installation lets it (addsItems: %d)", ErrForbidden, ch.Who, n, grant.Items)
+			}
+			if hard && nHard >= grant.Hard {
+				return Item{}, fmt.Errorf("%w: %s has added %d items for the strongest model in the last 24 hours, as many as the installation lets it (addsHardItems: %d); add it without --hard, or ask the owner", ErrForbidden, ch.Who, nHard, grant.Hard)
+			}
+			if err := s.record(ctx, TypeAdds, ch.Who, st.seq, struct{}{}); err != nil {
+				return Item{}, err
+			}
+		} else {
+			ch.Session = ""
 		}
 		ch.ID = fmt.Sprintf("%s-%d", ch.Priority, st.count[ch.Priority]+1)
 		ch.State = ""
@@ -414,9 +505,13 @@ func (s *Service) change(ctx context.Context, c message.Caller, by string, ch Ch
 		if !ok {
 			return Item{}, fmt.Errorf("%w: no item %s", ErrNotFound, ch.ID)
 		}
-		onlyState := ch.Priority == "" && ch.Title == "" && ch.Hard == nil && ch.Model == "" && ch.Effort == "" && ch.Kind == "" && !ch.First && (ch.State == Started || ch.State == Done)
-		if !owns(c) && !onlyState {
-			return Item{}, fmt.Errorf("%w: an agent may say it started or finished an item; the rest is the owner's. %s is an agent", ErrForbidden, ch.Who)
+		ch.Session = ""
+		bare := ch.Priority == "" && ch.Title == "" && ch.Hard == nil && ch.Model == "" && ch.Effort == "" && ch.Kind == "" && !ch.First
+		onlyState := bare && (ch.State == Started || ch.State == Done)
+		// An agent may take back an item it added, while it waits.
+		takesBack := bare && ch.State == Dropped && it.State == Waiting && it.AddedBy == ch.Who && it.AddedOnBehalf()
+		if !owns(c) && !onlyState && !takesBack {
+			return Item{}, fmt.Errorf("%w: an agent may say it started or finished an item, and drop one it added that waits; the rest is the owner's. %s is an agent", ErrForbidden, ch.Who)
 		}
 		if ch.State == it.State {
 			ch.State = ""

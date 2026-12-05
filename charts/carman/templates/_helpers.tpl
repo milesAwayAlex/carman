@@ -114,7 +114,7 @@ routines, its schedule, what it may do) on an interactive agent, and an
 interactive agent's own (its home, how it works, the model its sessions
 start on) on a job. */ -}}
 {{- define "entries.known" -}}
-{{- $both := list "name" "interactive" "models" "proxyLimit" "writtenBy" "scope" "memoryRole" "mcp" "plugins" "env" "google" "resources" "hostPaths" "groups" "definition" "effort" "autoCompactWindow" }}
+{{- $both := list "name" "interactive" "models" "proxyLimit" "writtenBy" "scope" "memoryRole" "mcp" "plugins" "env" "google" "resources" "hostPaths" "groups" "definition" "effort" "autoCompactWindow" "addsItems" "addsHardItems" }}
 {{- $job := list "routines" "command" "schedule" "suspend" "dispatched" "takesMessages" "priority" "after" "afterWithin" "catchUpSeconds" "deadlineSeconds" "waitForLimitMinutes" "budgetUSD" "tools" }}
 {{- $standing := list "storage" "permissionMode" "model" }}
 {{- $words := concat $both $job $standing }}
