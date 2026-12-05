@@ -112,6 +112,14 @@ containers:
       # How the harness treats what it is about to do, when started here.
       - name: AGENT_PERMISSION_MODE
         value: {{ .permissionMode | default "auto" | quote }}
+      {{- with .model }}
+      {{- if not (regexMatch "^[A-Za-z0-9][][A-Za-z0-9._:-]*$" (toString .)) }}{{ fail (printf "agent %s: model %q is not a model's name (letters, digits and ._:[]-)" $.agent.name (toString .)) }}{{ end }}
+      # The model its sessions start on, where a session was not opened
+      # with one of its own: given to the harness at each start, above
+      # what the harness has saved as its default in the home.
+      - name: AGENT_SESSION_MODEL
+        value: {{ . | quote }}
+      {{- end }}
       {{- else }}
       - name: CMEM_ROUTINE_MODELS
         value: {{ join "," (.models | default (list "claude-sonnet-5-5")) | quote }}
@@ -416,6 +424,7 @@ data:
       {{- end }}
     }}
 {{- end -}}
+{{- include "entries.known" . }}
 {{- if .Values.agents }}
 # What agent pods are to the cluster: nothing. The account exists so that a
 # pod has an identity of its own to present elsewhere.

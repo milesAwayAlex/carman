@@ -107,6 +107,14 @@ Built so far:
   0092, proposed; nothing puts it back by itself;
   `scripts/check-model-switch.sh CONTEXT` tries it in a trial with a
   real harness and no model).
+  An interactive agent's `model:` is the model its sessions
+  start on unless a session was opened with one of its own, given to the
+  harness at every start, above what the harness saved as its default in
+  the home; and a word the chart does not know on an agent's entry or
+  the dreamer's fails the render, named with its entry (ADR
+  new-agent-entry-keys, proposed; `scripts/check-session-model.sh
+  CONTEXT`). `dispatcher peers`, `carman go --list` and `carman top`
+  say which model a session started on and which last answered it.
   An agent's `effort:` (low to max; `agent.effort`
   for all) is the effort its harness is started with, in every start the
   platform makes; the queue's hard items take `queue.strongestEffort`, and

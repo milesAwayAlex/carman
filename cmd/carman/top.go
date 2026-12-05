@@ -578,8 +578,11 @@ func (s session) row(now time.Time) string {
 	}
 	// The model its harness put it on, before who opened it: it is what
 	// there is to do something about.
-	if s.Switched != "" && s.Running {
+	switch {
+	case s.Switched != "" && s.Running:
 		heard = "its harness changed its model: " + s.Switched + prefixedBy(heard) + heard
+	case s.models() != "":
+		heard += prefixedBy(heard) + s.models()
 	}
 	return fmt.Sprintf("%-30s %-44s %s", cut(by, 30), cut(s.what(now), 44), heard)
 }

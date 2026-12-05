@@ -871,6 +871,15 @@ which are the weakest parts. Three things are meant to keep that manageable:
   like who opened and closed a session, is changed only under the
   record's lock: a writer of the whole record keeps them as they are.
   Putting a session back by itself is described and not built.
+- An agent's entry (ADR new-agent-entry-keys, proposed): a word the
+  chart does not know on an agent's entry or the dreamer's fails the
+  render, named with its entry, where it was left out without a sound;
+  and an interactive agent's entry may say `model`, the model its
+  sessions start on unless a session was opened with one of its own,
+  given to the harness at every start and so above what the harness has
+  saved as its default in the home. A session's line says which model
+  it started on and which last answered it, as its hook read them in
+  the conversation's record.
 - An installation's skills (ADR 0089, proposed): each
   folder of the definition's `skills/` is a skill in the harness's own
   format, a `SKILL.md` and any files beside it, and a deploy publishes

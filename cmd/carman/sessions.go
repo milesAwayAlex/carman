@@ -40,7 +40,14 @@ type session struct {
 	// 0092); SwitchedAt since when.
 	Switched   string
 	SwitchedAt time.Time
+	// Model is the model that last answered it and StartedOn the one it
+	// started on, where the dispatcher says.
+	Model, StartedOn string
 }
+
+// models says which model the session started on and which answered it
+// last, as far as the dispatcher says.
+func (s session) models() string { return message.ModelWords(s.StartedOn, s.Model) }
 
 // moved says the session's harness put it off its model and the dispatcher
 // marks it so: it runs, at a terminal, on a model nobody chose. (The mark
@@ -144,7 +151,7 @@ func sessions(peers []message.Peer) []session {
 		_, id := message.Split(p.Address)
 		s := session{ID: id, Agent: p.Agent, Name: p.Name, Pod: p.Pod, Mode: p.Mode, Running: p.Running, ForOwner: p.ForOwner,
 			Standing: p.Standing, Seen: p.Seen, Latest: p.Named != "", State: "not running", Finished: p.IdleSince, Visited: p.Visited, Told: told,
-			OpenedBy: p.OpenedBy, Closed: p.Closed, Switched: p.Switched, SwitchedAt: p.SwitchedAt}
+			OpenedBy: p.OpenedBy, Closed: p.Closed, Switched: p.Switched, SwitchedAt: p.SwitchedAt, Model: p.Model, StartedOn: p.StartedOn}
 		// A dispatcher from before these were told apart says them in words:
 		// "interactive in POD", "last in POD".
 		// Such a one does not say which agents are standing either: a
@@ -189,17 +196,26 @@ func (s session) line(now time.Time) string {
 // opener is who opened a session, and who closed it, as the end of its
 // line; nothing where the dispatcher does not say.
 func (s session) opener() string {
-	out := ""
+	var parts []string
 	if s.OpenedBy != "" {
-		out = "  opened by " + s.OpenedBy
+		parts = append(parts, "opened by "+s.OpenedBy)
 	}
 	if s.Closed != "" {
-		out += "; closed by " + s.Closed
+		parts = append(parts, "closed by "+s.Closed)
 	}
-	if s.Switched != "" {
-		out += "; its harness changed its model: " + s.Switched
+	// The model its harness put it on, while it is marked so; else the
+	// model it started on and the one that answered it last, where its
+	// hook has said.
+	switch {
+	case s.Switched != "":
+		parts = append(parts, "its harness changed its model: "+s.Switched)
+	case s.models() != "":
+		parts = append(parts, s.models())
 	}
-	return out
+	if len(parts) == 0 {
+		return ""
+	}
+	return "  " + strings.Join(parts, "; ")
 }
 
 // what is what a session is doing and whether it needs the owner.

@@ -255,6 +255,11 @@ type Peer struct {
 	// 0092); SwitchedAt is since when.
 	Switched   string    `json:"switched,omitempty"`
 	SwitchedAt time.Time `json:"switched_at,omitzero"`
+	// Model is the model that last answered the session's main
+	// conversation, and StartedOn the one it started on, as its hook said;
+	// empty where it has not said.
+	Model     string `json:"model,omitempty"`
+	StartedOn string `json:"started_on,omitempty"`
 }
 
 // Peers are who is worth writing to: the owner, the agents a message
@@ -341,6 +346,7 @@ func (s *Service) Peers(ctx context.Context, c Caller, since time.Duration, all 
 		if x.Switched != nil {
 			p.Switched, p.SwitchedAt = x.Switched.Says(), x.Switched.At
 		}
+		p.Model, p.StartedOn = x.Model, x.ModelAtStart
 		if on && x.State == Idle && (c.Owner || c.Host) && !s.isPlace(x.Agent) {
 			p.IdleSince = x.IdleAt
 			if vs, err := s.Store.OfTypeAbout(ctx, TypeVisited, x.ID); err == nil && len(vs) > 0 {

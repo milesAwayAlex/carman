@@ -1319,8 +1319,21 @@ after its transcript has been copied into the home. `agent-open --model
 MODEL NAME [DIR]` opens one on a model other than the pod's default (for a
 cheap trial); the model is remembered with the session, so a restart of the
 pod and a message that opens it again use it too, and `--model default`
-gives it the pod's again. `agent-open --close NAME` forgets a session and
-closes its window (its harness ends, its conversation stays).
+gives it the pod's again. The pod's default is the model the agent's entry
+says its sessions start on (`model:` on an interactive agent, ADR
+new-agent-entry-keys), given to the harness at every start of a session
+that was not opened with one of its own; so what the harness has saved as
+its default in the home (a `/model` in some session, or the harness's own
+doing when it changed a model) does not reach such a session at its
+start. Where the entry says none, the harness takes its own. A `/model`
+typed in a session holds until that harness ends. `agent-open --close
+NAME` forgets a session and closes its window (its harness ends, its
+conversation stays).
+
+An agent's entry says only the words the chart knows: a word it does not
+(a misspelling, a word of another kind of entry) fails the deploy before
+anything is changed, with the agent's name and the word, and so does one
+on the dreamer.
 
 Who opened a session is on its record (ADR 0091):
 whoever opens one says so to the dispatcher before it starts, and
