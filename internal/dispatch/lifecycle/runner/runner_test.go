@@ -196,7 +196,7 @@ func env(c map[string]any) map[string]string {
 // A task's first session: its profile frozen from the agent's job template
 // and the task, its volume made, its pod's start submitted (once, however
 // often it is begun).
-func TestBeginStartsTheFirstSession(t *testing.T) {
+func TestR6_BeginStartsTheFirstSession(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
 	task := h.task("a change")
@@ -232,7 +232,7 @@ func TestBeginStartsTheFirstSession(t *testing.T) {
 // The Job of a session's wake: the agent's own template, with the
 // session's volume in place of the shared conversations, the supervisor
 // first, the frozen image, the pod's deadline and labels to find it by.
-func TestAmendMakesTheSessionsJob(t *testing.T) {
+func TestR6_AmendMakesTheSessionsJob(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
 	task := h.task("a change")
@@ -296,7 +296,7 @@ func TestAmendMakesTheSessionsJob(t *testing.T) {
 
 // What a pod reports goes on the record: the profile at the first start
 // and not after, the tier and activity, commands, the wake for work.
-func TestReportsGoOnTheRecord(t *testing.T) {
+func TestR6_ReportsGoOnTheRecord(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
 	task := h.task("a change")
@@ -357,7 +357,7 @@ func TestReportsGoOnTheRecord(t *testing.T) {
 }
 
 // A session whose pod went without a word is put on record as hot.
-func TestReconcileFindsAPodGone(t *testing.T) {
+func TestR6_ReconcileFindsAPodGone(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
 	sid := h.task("a change").Sessions[0]
@@ -379,7 +379,7 @@ func TestReconcileFindsAPodGone(t *testing.T) {
 }
 
 // A compaction wakes a hot session in a pod of its own, and only a hot one.
-func TestWakeToCompact(t *testing.T) {
+func TestR6_WakeToCompact(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
 	sid := h.task("a change").Sessions[0]
@@ -404,7 +404,7 @@ func TestWakeToCompact(t *testing.T) {
 }
 
 // The volume calls the storage tiers use.
-func TestVolumes(t *testing.T) {
+func TestR6_Volumes(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
 	sid := "0123abcd-0000-4000-8000-000000000001"
@@ -493,7 +493,7 @@ func TestVolumes(t *testing.T) {
 
 // A dispatcher the cluster lets make no volumes: an error, unless the
 // installation (a trial) says its volumes are made elsewhere.
-func TestVolumeRefused(t *testing.T) {
+func TestR6_VolumeRefused(t *testing.T) {
 	for _, elsewhere := range []bool{false, true} {
 		h := newHarness(t)
 		h.runner.VolumesElsewhere = elsewhere

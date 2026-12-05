@@ -173,7 +173,7 @@ func wait(t *testing.T, done chan error, within time.Duration) {
 
 // M-lifecycle: a session's first pod begins the conversation with its
 // task, answers what woke it, waits out the grace and ends, hot.
-func TestFirstPodBeginsAndEndsAfterTheGrace(t *testing.T) {
+func TestR6_FirstPodBeginsAndEndsAfterTheGrace(t *testing.T) {
 	s, d, h := newSupervisor(t, runner.Start)
 	d.reply.Answer = []string{"m0"}
 	start := time.Now()
@@ -205,7 +205,7 @@ func TestFirstPodBeginsAndEndsAfterTheGrace(t *testing.T) {
 // A wake resumes the conversation with the messages that woke it; one that
 // comes within the grace is a turn in the same pod; messages close
 // together go to one turn.
-func TestWakeResumesAndTakesWhatComesWithinTheGrace(t *testing.T) {
+func TestR2_WakeResumesAndTakesWhatComesWithinTheGrace(t *testing.T) {
 	s, d, h := newSupervisor(t, runner.Woken)
 	p := filepath.Join(s.Dir, "projects", "-session-work", sid+".jsonl")
 	os.MkdirAll(filepath.Dir(p), 0o750)
@@ -231,7 +231,7 @@ func TestWakeResumesAndTakesWhatComesWithinTheGrace(t *testing.T) {
 
 // A registered command holds the pod past the grace, and its exit wakes
 // the session with its code and output, which is not answered.
-func TestRegisteredCommandHoldsAndWakes(t *testing.T) {
+func TestR2_RegisteredCommandHoldsAndWakes(t *testing.T) {
 	s, d, h := newSupervisor(t, runner.Start)
 	h.during = func(tn Turn) {
 		if len(h.all()) == 1 {
@@ -270,7 +270,7 @@ func TestRegisteredCommandHoldsAndWakes(t *testing.T) {
 }
 
 // A command ended at its timeout is recorded so.
-func TestRegisteredCommandTimeout(t *testing.T) {
+func TestR6_RegisteredCommandTimeout(t *testing.T) {
 	dir := t.TempDir()
 	got := make(chan runner.Command, 1)
 	c := newCommands(dir, func(cmd runner.Command, _ string) { got <- cmd })
@@ -291,7 +291,7 @@ func TestRegisteredCommandTimeout(t *testing.T) {
 }
 
 // A pod only to compact runs that one turn and ends at once.
-func TestCompactionPod(t *testing.T) {
+func TestR6_CompactionPod(t *testing.T) {
 	s, d, h := newSupervisor(t, runner.Compact)
 	s.Grace = time.Hour
 	s.Input = "/compact"
@@ -310,7 +310,7 @@ func TestCompactionPod(t *testing.T) {
 
 // The gate: what a turn left running, from the processes and the
 // conversation's record.
-func TestWhatRuns(t *testing.T) {
+func TestR6_WhatRuns(t *testing.T) {
 	procs := map[int]Proc{
 		1:  {PID: 1, PPID: 0, PGID: 1, Cmd: "dispatcher supervise"},
 		10: {PID: 10, PPID: 1, PGID: 10, Cmd: "claude -p --resume x"},
@@ -343,7 +343,7 @@ func TestWhatRuns(t *testing.T) {
 }
 
 // The gate refuses once, then ends what runs, on record.
-func TestGateRefusesThenEnds(t *testing.T) {
+func TestR6_GateRefusesThenEnds(t *testing.T) {
 	s, d, _ := newSupervisor(t, runner.Start)
 	s.cmds = newCommands(t.TempDir(), nil)
 	stray := startStray(t)
