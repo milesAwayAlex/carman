@@ -52,7 +52,9 @@ var (
 	place = message.Caller{Host: true, Agent: "mac"}
 )
 
-func agent(name string) message.Caller { return message.Caller{Agent: name, Pod: "agent-" + name + "-0"} }
+func agent(name string) message.Caller {
+	return message.Caller{Agent: name, Pod: "agent-" + name + "-0"}
+}
 
 func newService(t *testing.T) (*Service, *Memory, *clock, *told) {
 	t.Helper()
