@@ -40,8 +40,10 @@ type Config struct {
 	Lifecycle string
 	// Message is the message the wake was started for, if one was.
 	Message string
-	// Input is what a compaction's turn is given.
+	// Input is what a compaction's turn is given, Key the try of the
+	// compaction it was started for.
 	Input string
+	Key   string
 	// Profile is the frozen profile, as the Job carried it; the
 	// dispatcher's reply at the pod's start is what is used.
 	Profile runner.Profile
@@ -127,6 +129,36 @@ type Supervisor struct {
 	reportsOnce sync.Once
 	reports     chan runner.Report
 	pending     sync.WaitGroup
+
+	// stop ends the pod's work when the dispatcher says the session has
+	// ended (its task finished); ended says why.
+	stop  context.CancelFunc
+	ended string
+}
+
+// endedWhy is why the dispatcher said the session ended, or "".
+func (s *Supervisor) endedWhy() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.ended
+}
+
+// sessionEnded is told that the dispatcher says the session has ended:
+// the pod's work ends (a turn that runs is ended too), and the pod.
+func (s *Supervisor) sessionEnded(why string) {
+	s.mu.Lock()
+	first := s.ended == ""
+	if first {
+		s.ended = why
+	}
+	stop := s.stop
+	s.mu.Unlock()
+	if first {
+		s.logf("the dispatcher says the session has ended (%s): the pod ends", why)
+	}
+	if stop != nil {
+		stop()
+	}
 }
 
 func (s *Supervisor) now() time.Time {
@@ -177,6 +209,11 @@ func (s *Supervisor) Transcript() string {
 // within the grace, held while registered commands run, and the end. It
 // returns when the pod is to end.
 func (s *Supervisor) Run(ctx context.Context) error {
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
+	s.mu.Lock()
+	s.stop = stop
+	s.mu.Unlock()
 	for _, d := range []string{"projects", "work", "commands"} {
 		if err := os.MkdirAll(filepath.Join(s.Dir, d), 0o750); err != nil {
 			return err
@@ -206,13 +243,21 @@ func (s *Supervisor) Run(ctx context.Context) error {
 		return err
 	}
 	reply, err := s.D.Report(ctx, runner.Report{Session: s.Session, Kind: runner.KindPod, Lifecycle: s.Lifecycle,
-		Harness: version, Flags: flags, MCP: mcp, Message: s.Message})
+		Harness: version, Flags: flags, MCP: mcp, Message: s.Message, Key: s.Key})
 	if err != nil {
 		return fmt.Errorf("the dispatcher did not take the pod's start: %w", err)
 	}
 	s.reply = reply
 	s.flags = flags // the agent's current flags; the model and effort are the session's
 	s.logf("session %s (task %s), %s, harness %s, model %s", s.Session, reply.Task.ID, s.Lifecycle, reply.Profile.Harness, reply.Profile.Model)
+	if reply.Ended != "" {
+		s.end(ctx, "the session has ended: "+reply.Ended)
+		return nil
+	}
+	if s.Lifecycle == runner.Compact && reply.Skip != "" {
+		s.end(ctx, "nothing to compact: "+reply.Skip)
+		return nil
+	}
 
 	if s.Lifecycle == runner.Compact {
 		// A pod only to compact: that one turn, and the pod ends.
@@ -239,16 +284,24 @@ func (s *Supervisor) Run(ctx context.Context) error {
 		prompt := s.prompt(first, msgs)
 		answer := append([]string(nil), reply.Answer...)
 		if _, err := s.turn(ctx, prompt, append(answer, answerable(msgs, s.Session)...)); err != nil {
+			if why := s.endedWhy(); why != "" {
+				s.end(ctx, "the session has ended: "+why)
+				return nil
+			}
 			s.end(ctx, "the harness failed: "+err.Error())
 			return err
 		}
 	}
 	for {
 		if err := s.idle(ctx); err != nil {
-			s.end(ctx, "ended from outside")
+			why := "ended from outside"
+			if e := s.endedWhy(); e != "" {
+				why = "the session has ended: " + e
+			}
+			s.end(ctx, why)
 			return nil
 		}
-		if s.ended() {
+		if s.handedOverHere() {
 			s.end(ctx, "it handed its task over")
 			return nil
 		}
@@ -265,6 +318,10 @@ func (s *Supervisor) Run(ctx context.Context) error {
 		}
 		_ = s.D.Present(ctx, message.Idle)
 		if _, err := s.turn(ctx, s.prompt(false, late), answerable(late, s.Session)); err != nil {
+			if why := s.endedWhy(); why != "" {
+				s.end(ctx, "the session has ended: "+why)
+				return nil
+			}
 			s.end(ctx, "the harness failed: "+err.Error())
 			return err
 		}
@@ -281,7 +338,7 @@ func (s *Supervisor) idle(ctx context.Context) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if s.ended() {
+		if s.handedOverHere() {
 			return nil // what comes now is for the session that took over
 		}
 		wait := 30 * time.Second
@@ -327,8 +384,8 @@ func (s *Supervisor) idle(ctx context.Context) error {
 	}
 }
 
-// ended says the session handed its task over in a turn of this pod.
-func (s *Supervisor) ended() bool {
+// handedOverHere says the session handed its task over in a turn of this pod.
+func (s *Supervisor) handedOverHere() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.handedOver
@@ -401,10 +458,17 @@ func (s *Supervisor) turn(ctx context.Context, prompt string, answer []string) (
 			s.logf("message %s could not be answered: %v", id, err)
 		}
 	}
+	// A turn that failed is on record as such: the dispatcher wakes the
+	// session again a few times, then escalates its task. Not one ended
+	// because the session ended, nor a compaction's.
+	idle := runner.Report{Kind: runner.KindIdle}
+	if failed && s.endedWhy() == "" && ctx.Err() == nil && s.Lifecycle != runner.Compact {
+		idle.Failed, idle.Reason = true, body
+	}
+	s.report(actx, idle)
 	if err != nil {
 		return res, err
 	}
-	s.report(ctx, runner.Report{Kind: runner.KindIdle})
 	_ = s.D.Present(ctx, message.Idle)
 	return res, nil
 }
@@ -429,8 +493,11 @@ func (s *Supervisor) report(_ context.Context, r runner.Report) {
 		s.reports = make(chan runner.Report, 1024)
 		go func() {
 			for r := range s.reports {
-				if _, err := s.D.Report(context.Background(), r); err != nil {
+				reply, err := s.D.Report(context.Background(), r)
+				if err != nil {
 					s.logf("the dispatcher did not take %s: %v", r.Kind, err)
+				} else if reply.Ended != "" {
+					s.sessionEnded(reply.Ended)
 				}
 				s.pending.Done()
 			}
@@ -514,7 +581,7 @@ func (s *Supervisor) prompt(first bool, msgs message.Taken) string {
 		if handed {
 			fmt.Fprintf(&b, "\n%s", handoverWords(t, h))
 		}
-		fmt.Fprintf(&b, "\n%s\n", lifeNote(s.grace()))
+		fmt.Fprintf(&b, "\n%s\n", lifeNote(s.grace(), t.ID))
 	} else if len(s.reply.Children) > 0 && !s.childrenShown {
 		b.WriteString("Your task's children, as the dispatcher has them:\n")
 		for _, c := range s.reply.Children {
@@ -559,9 +626,19 @@ func prefixed(p, s string) string {
 	return p + s
 }
 
-// lifeNote is how a session lives here, as it is told at its first turn.
-func lifeNote(grace time.Duration) string {
-	return "How this session lives: it runs in a pod of its own, which ends " + grace.String() + " after a turn ends with nothing more for it. " +
+// lifeNote is how a session lives here, as it is told at its first turn:
+// how it works with its task, and how its pod lives.
+func lifeNote(grace time.Duration, task string) string {
+	return "How to work with your task: the dispatcher keeps it, and only what you tell it there counts. " +
+		"Say where you are as you go: `dispatcher task progress " + task + " 'LINE'` (one line, shown to the owner). " +
+		"When you wait on something outside, `dispatcher task state " + task + " waiting 'ON WHAT'`, and `open` again when you go on. " +
+		"Work that another session should do is a child task: `dispatcher task create 'TITLE' --done 'HOW IT IS KNOWN DONE' --brief 'WHAT'`; " +
+		"its end wakes you, and each child is settled before your task finishes: `dispatcher task settle ID collect|cancel|hand`. " +
+		"`dispatcher task show " + task + "` shows your task and its children. " +
+		"You must end your task one way or the other: when it is done, `dispatcher task finish " + task + " done 'FIRST LINE OF THE RESULT'` " +
+		"(`--report FILE` and `--link URL` for more), or `failed` with why; if you cannot go on without the owner, " +
+		"`dispatcher task state " + task + " escalated 'WHY'`. A task left open is shown to the owner as stalled.\n\n" +
+		"How this session lives: it runs in a pod of its own, which ends " + grace.String() + " after a turn ends with nothing more for it. " +
 		"It is then resumed, with this conversation, in a new pod when something wakes it: a message, a timed message " +
 		"(`dispatcher send --at TIME` to yourself), a child task ending, or a registered command exiting. " +
 		"Keep your work in /session/work, the working directory, which is kept between pods; the home and /tmp are not. " +

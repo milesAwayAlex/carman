@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -25,6 +26,9 @@ type sessionRunning struct {
 	cfg     runner.Config
 	run     atomic.Pointer[runner.Runner]
 	records atomic.Pointer[records.Service]
+	// none: wire found no records or no cluster, and the runner will not
+	// come in this process; what waits for it is refused, not kept.
+	none atomic.Bool
 }
 
 // sessionRunningOf is the runner's configuration from the environment the
@@ -41,6 +45,13 @@ func sessionRunningOf(getenv func(string) string) (*sessionRunning, error) {
 	for _, a := range agents {
 		cfg.Agents[a] = true
 	}
+	if v := strings.TrimSpace(getenv("DISPATCHER_SESSION_MAX_RUNNING")); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n <= 0 {
+			return nil, fmt.Errorf("DISPATCHER_SESSION_MAX_RUNNING: a positive number of sessions' pods; got %q", v)
+		}
+		cfg.MaxRunning = n
+	}
 	for name, d := range map[string]*time.Duration{"DISPATCHER_SESSION_GRACE": &cfg.Grace, "DISPATCHER_SESSION_POD_DEADLINE": &cfg.PodDeadline} {
 		if v := strings.TrimSpace(getenv(name)); v != "" {
 			x, err := time.ParseDuration(v)
@@ -53,13 +64,31 @@ func sessionRunningOf(getenv func(string) string) (*sessionRunning, error) {
 	return &sessionRunning{cfg: cfg}, nil
 }
 
+// pools are the dispatcher's pools for the sessions' pods: counted apart
+// from DISPATCHER_MAX_RUNNING, with a limit of their own.
+func (w *sessionRunning) pools() map[string]int {
+	if w == nil {
+		return nil
+	}
+	return map[string]int{runner.Pool: w.cfg.Running()}
+}
+
 // wire makes the runner, once the records are there, and starts its
 // minute's work.
 func (w *sessionRunning) wire(work context.Context, rec *records.Service, starter *kube.Starter, d *pgxdispatch.Dispatcher, agents *kube.Agents, logger *slog.Logger) *runner.Runner {
-	if w == nil || rec == nil || starter == nil {
+	if w == nil {
 		return nil
 	}
-	r := &runner.Runner{Config: w.cfg, Records: rec, Kube: starter.Client, Starter: starter, Submit: d.Submit, Explain: d.Explain}
+	if rec == nil || starter == nil {
+		w.none.Store(true)
+		return nil
+	}
+	r := &runner.Runner{Config: w.cfg, Records: rec, Kube: starter.Client, Starter: starter, Submit: d.Submit, Explain: d.Explain,
+		Tell: rec.Tell,
+		Escalate: func(ctx context.Context, task, why string) error {
+			_, err := rec.SetStateAs(ctx, "dispatcher", task, records.Escalated, why)
+			return err
+		}}
 	if agents != nil {
 		r.Class = func(ctx context.Context, agent string) (string, error) {
 			all, err := agents.Agents(ctx)
@@ -84,24 +113,52 @@ func (w *sessionRunning) wire(work context.Context, rec *records.Service, starte
 				return
 			case <-t.C:
 			}
-			live, err := rec.Sessions(work, records.SessionFilter{})
+			// Those with a pod on record, ended ones too: a pod gone without
+			// a word, or one a session that ended still has.
+			var live []records.Session
+			var err error
+			for _, tier := range []string{records.TierPod, records.TierHeld} {
+				ss, lerr := rec.Sessions(work, records.SessionFilter{Tier: tier, Ended: true})
+				live, err = append(live, ss...), errors.Join(err, lerr)
+			}
 			if err == nil {
 				var n int
 				n, err = r.Reconcile(work, live)
 				if n > 0 {
-					logger.Info("sessions whose pod went without a word are hot", "sessions", n)
+					logger.Info("sessions whose pod went without a word are hot, or whose ended session's pod was ended", "sessions", n)
 				}
 			}
 			if err != nil && work.Err() == nil {
 				logger.Error("the sessions' pods were not reconciled", "error", err)
 			}
+			if n, err := r.Revive(work); err != nil && work.Err() == nil {
+				logger.Error("open tasks were not kept going", "error", err, "acted", n)
+			} else if n > 0 {
+				logger.Info("open tasks kept going: begun, started or woken again, or escalated", "tasks", n)
+			}
 		}
 	}()
-	logger.Info("running lifecycle sessions", "agents", w.cfg.Agents, "grace", w.cfg.Grace, "volume", w.cfg.VolumeSize, "cache", w.cfg.CacheClaim)
+	logger.Info("running lifecycle sessions", "agents", w.cfg.Agents, "grace", w.cfg.Grace, "volume", w.cfg.VolumeSize, "cache", w.cfg.CacheClaim, "max_running", w.cfg.Running())
 	return r
 }
 
-var errNotReady = errors.New("the session runner is not ready yet")
+// errNotReady is not final: what asked is asked again.
+var errNotReady = fmt.Errorf("the session runner is not ready yet: %w", message.ErrRetry)
+
+// errNoRunner is final: this dispatcher runs no sessions (no cluster).
+var errNoRunner = errors.New("this dispatcher runs no sessions' pods (it has no cluster to make them in)")
+
+// notReady is why the runner is not there: for now, or for good.
+func (w *sessionRunning) notReady() error {
+	if w.none.Load() {
+		return errNoRunner
+	}
+	return errNotReady
+}
+
+// TaskOfMessage is the id of the task made of a message, so that it is
+// made once however often the message is routed.
+func TaskOfMessage(id string) string { return "tm" + id }
 
 // Amend is the starter's: a session's Job made the session's way, or not
 // started until the runner is there.
@@ -112,7 +169,7 @@ func (w *sessionRunning) Amend(ctx context.Context, a dispatch.Attempt, job map[
 	}
 	r := w.run.Load()
 	if r == nil {
-		return errNotReady
+		return w.notReady()
 	}
 	return r.Amend(ctx, a, job)
 }
@@ -122,15 +179,16 @@ func (w *sessionRunning) Amend(ctx context.Context, a dispatch.Attempt, job map[
 func (w *sessionRunning) Runs(agent string) bool        { return w.cfg.Runs(agent) }
 func (w *sessionRunning) Timeout() time.Duration        { return w.cfg.Timeout() }
 func (w *sessionRunning) Payload(env map[string]string) { runner.Payload(env) }
+func (w *sessionRunning) Pool() string                  { return runner.Pool }
 
 func (w *sessionRunning) Wakeable(ctx context.Context, session string) error {
 	rec := w.records.Load()
 	if rec == nil {
-		return errNotReady
+		return w.notReady()
 	}
 	s, ok, err := rec.Session(ctx, session)
 	if err != nil || !ok {
-		return err // a session the records do not have is woken as any other
+		return retryable(err) // a session the records do not have is woken as any other
 	}
 	if !s.Ended.IsZero() {
 		return fmt.Errorf("session %s ended with its task (%s)", session, s.EndReason)
@@ -161,7 +219,7 @@ func (w *sessionRunning) Claim(ctx context.Context, c message.Caller, session st
 func (w *sessionRunning) FromMessage(ctx context.Context, m message.Message, agent string) (string, string, error) {
 	rec := w.records.Load()
 	if rec == nil {
-		return "", "", errNotReady
+		return "", "", w.notReady()
 	}
 	title, _, _ := strings.Cut(strings.TrimSpace(m.Body), "\n")
 	if r := []rune(title); len(r) > 100 {
@@ -169,13 +227,13 @@ func (w *sessionRunning) FromMessage(ctx context.Context, m message.Message, age
 	}
 	// Its first session answers the message at its first turn (the
 	// records give it the message when it starts).
-	t, err := rec.CreateAs(ctx, m.From, "", records.NewTask{Title: title, Brief: m.Body, Agent: agent, Model: m.Model, Effort: m.Effort, Message: m.ID})
+	t, err := rec.CreateAs(ctx, m.From, "", records.NewTask{ID: TaskOfMessage(m.ID), Title: title, Brief: m.Body, Agent: agent, Model: m.Model, Effort: m.Effort, Message: m.ID})
 	if err != nil {
-		return "", "", err
+		return "", "", retryable(err)
 	}
 	t, _, err = rec.Task(ctx, t.ID)
 	if err != nil {
-		return "", t.ID, err
+		return "", t.ID, retryable(err)
 	}
 	if len(t.Sessions) == 0 {
 		if t.State == records.Waiting && strings.HasPrefix(t.Waits, records.WaitsRoom) {
@@ -184,4 +242,13 @@ func (w *sessionRunning) FromMessage(ctx context.Context, m message.Message, age
 		return "", t.ID, fmt.Errorf("task %s was made and its session did not start (%s)", t.ID, t.Waits)
 	}
 	return t.Sessions[len(t.Sessions)-1], t.ID, nil
+}
+
+// retryable is an error of the records that is not a refusal, as one the
+// message layer tries again (a database that did not answer).
+func retryable(err error) error {
+	if err == nil || errors.Is(err, dispatch.ErrInvalid) || errors.Is(err, dispatch.ErrNotFound) || errors.Is(err, records.ErrForbidden) {
+		return err
+	}
+	return fmt.Errorf("%w (%w)", err, message.ErrRetry)
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"sync"
 	"testing"
@@ -23,12 +24,27 @@ type fakeLifecycle struct {
 	timeout time.Duration
 	pods    map[string]string // a session's pod, and the session it was made for
 	full    bool              // the agent has no room: a task waits to start
+	notYet  int               // FromMessage and Wakeable say ErrRetry so many times
+}
+
+func (f *fakeLifecycle) retry() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.notYet > 0 {
+		f.notYet--
+		return fmt.Errorf("the session runner is not ready yet: %w", message.ErrRetry)
+	}
+	return nil
 }
 
 func (f *fakeLifecycle) Runs(agent string) bool        { return agent == "life" }
 func (f *fakeLifecycle) Timeout() time.Duration        { return f.timeout }
 func (f *fakeLifecycle) Payload(env map[string]string) { env["TASK_LIFECYCLE"] = "wake" }
+func (f *fakeLifecycle) Pool() string                  { return "sessions" }
 func (f *fakeLifecycle) FromMessage(_ context.Context, m message.Message, agent string) (string, string, error) {
+	if err := f.retry(); err != nil {
+		return "", "", err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.made = append(f.made, m.ID)
@@ -49,6 +65,9 @@ func (f *fakeLifecycle) Claim(_ context.Context, c message.Caller, session strin
 	return nil
 }
 func (f *fakeLifecycle) Wakeable(_ context.Context, session string) error {
+	if err := f.retry(); err != nil {
+		return err
+	}
 	if f.ended[session] {
 		return errors.New("it ended with its task")
 	}
@@ -98,7 +117,8 @@ func TestR2LifecycleMessages(t *testing.T) {
 	}
 	var payload struct{ Env map[string]string }
 	json.Unmarshal(st.Spec.Payload, &payload)
-	if payload.Env["TASK_LIFECYCLE"] != "wake" || payload.Env["TASK_SESSION"] != "sess-1" || st.Spec.AttemptTimeout != 12*time.Hour || st.Spec.Class != "agent-life" {
+	if payload.Env["TASK_LIFECYCLE"] != "wake" || payload.Env["TASK_SESSION"] != "sess-1" || st.Spec.AttemptTimeout != 12*time.Hour ||
+		st.Spec.Class != "agent-life" || st.Spec.Pool != "sessions" {
 		t.Errorf("the wake: %+v, env %v", st.Spec, payload.Env)
 	}
 
@@ -159,6 +179,101 @@ func TestR6LifecycleMessagesFollowAHandOver(t *testing.T) {
 	}
 	if len(quoted) != 1 || !strings.Contains(quoted[0], "the timer you asked for") || !strings.Contains(quoted[0], "dispatcher send owner") {
 		t.Errorf("messages to the next session: %q", quoted)
+	}
+}
+
+// S2: a lifecycle runner not ready yet (a dispatcher restarting) does not
+// swallow a message: the router stops its pass at it and routes it again,
+// the task is made of it once, and a wake is not refused as ended.
+func TestS2RestartDoesNotSwallowAWake(t *testing.T) {
+	s, cl, inst := messaging(t)
+	ctx := context.Background()
+	cl.agents["life"] = message.AgentInfo{Name: "life", Class: "agent-life", Deadline: time.Hour}
+	lc := &fakeLifecycle{ended: map[string]bool{}, timeout: 12 * time.Hour}
+	s.Lifecycle = lc
+	router := &message.Router{Service: s, Logger: slog.Default()}
+	if err := router.Pass(ctx); err != nil { // sets the router's mark
+		t.Fatal(err)
+	}
+
+	lc.notYet = 1
+	res, err := s.Send(ctx, message.Caller{Owner: true}, "", "life", "Fix the thing", "")
+	if err != nil || res.State != "waiting" {
+		t.Fatalf("sent while the runner is not ready: %+v %v", res, err)
+	}
+	if len(lc.made) != 0 {
+		t.Fatalf("made %v", lc.made)
+	}
+	if ws, _ := inst.OfTypeAbout(ctx, message.TypeWaiting, res.ID); len(ws) != 0 {
+		t.Fatalf("the message was given up on: %+v", ws)
+	}
+	// A message only the router routes (sent as the dispatcher stopped),
+	// behind the one to be routed again, is not held by it.
+	behind := message.Message{ID: "behind-1", From: message.Owner, To: "agent/trial", Body: "hello"}
+	data, _ := json.Marshal(behind)
+	if err := inst.Emit(ctx, dispatch.Event{ID: message.TypeSent + "/" + behind.ID, Type: message.TypeSent, Source: message.Source, Subject: behind.ID, Data: data}); err != nil {
+		t.Fatal(err)
+	}
+	lc.notYet = 1
+	if err := router.Pass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := inst.Explain(ctx, message.TaskPrefix+behind.ID); err != nil {
+		t.Fatalf("a message behind one routed again was held: %v", err)
+	}
+	if len(lc.made) != 0 {
+		t.Fatalf("made %v", lc.made)
+	}
+	if err := router.Pass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(lc.made) != 1 || lc.made[0] != res.ID {
+		t.Fatalf("made %v, want one task of %s", lc.made, res.ID)
+	}
+	if err := router.Pass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(lc.made) != 1 {
+		t.Fatalf("made again: %v", lc.made)
+	}
+
+	// One that is never routed is given up after RouteTries passes, on
+	// record, and holds nothing.
+	lc.notYet = 1 << 20
+	never, err := s.Send(ctx, message.Caller{Owner: true}, "", "life", "Never", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < message.RouteTries; i++ {
+		if err := router.Pass(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if ws, _ := inst.OfTypeAbout(ctx, message.TypeWaiting, never.ID); len(ws) != 1 || !strings.Contains(string(ws[0].Data), "could not be routed") {
+		t.Fatalf("not given up after %d passes: %+v", message.RouteTries, ws)
+	}
+	lc.notYet = 0
+
+	// A session with no pod: its wake is not refused as ended.
+	p := pod("life", "life-pod-1")
+	cl.set(p.Pod, true)
+	if err := s.Present(ctx, p, message.Presence{Session: "sess-1", Kind: "headless", State: message.Idle}); err != nil {
+		t.Fatal(err)
+	}
+	cl.set(p.Pod, false)
+	lc.notYet = 1
+	res, err = s.Send(ctx, message.Caller{Owner: true}, "", "session/sess-1", "and then this", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ws, _ := inst.OfTypeAbout(ctx, message.TypeWaiting, res.ID); len(ws) != 0 {
+		t.Fatalf("the wake was given up on: %+v", ws)
+	}
+	if err := router.Pass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := inst.Explain(ctx, message.TaskPrefix+res.ID); err != nil {
+		t.Fatalf("no wake after the retry: %v", err)
 	}
 }
 

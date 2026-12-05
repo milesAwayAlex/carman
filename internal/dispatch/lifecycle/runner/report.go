@@ -45,8 +45,14 @@ type Report struct {
 	Command *Command `json:"command,omitempty"`
 	// Of gate.refused and gate.ended: what ran, in words.
 	What []string `json:"what,omitempty"`
-	// Why, in words: of hot, failed, and the turn's messages.
+	// Why, in words: of hot, failed, and the turn's messages; of idle
+	// after a turn that failed, what it said.
 	Reason string `json:"reason,omitempty"`
+	// Of idle: the turn that ended failed (an error of the harness or the
+	// model's API).
+	Failed bool `json:"failed,omitempty"`
+	// Of pod, for a wake to compact: the try it was started for.
+	Key string `json:"key,omitempty"`
 	// Of turn: the messages it was given, and whether the conversation was
 	// there to resume (else it began).
 	Messages []string `json:"messages,omitempty"`
@@ -67,6 +73,26 @@ type PodReply struct {
 	// Answer are the messages the session was woken or started for that
 	// its first turn answers, if it does not answer them itself.
 	Answer []string `json:"answer,omitempty"`
+	// Ended says why the session has ended (its task finished), when it
+	// has: the pod ends, its turn over, and runs no other. Given in reply
+	// to every report.
+	Ended string `json:"ended,omitempty"`
+	// Skip says why a wake to compact has nothing to do (the compaction
+	// is no longer asked for): the pod ends with no turn.
+	Skip string `json:"skip,omitempty"`
+}
+
+// MaxCmd is how much of a command line goes on record, in its events and
+// the session's record (record.json in an archive): a line may carry what
+// should not be kept.
+const MaxCmd = 200
+
+// ClipCmd is a command line as it goes on record.
+func ClipCmd(s string) string {
+	if r := []rune(s); len(r) > MaxCmd {
+		return string(r[:MaxCmd-3]) + "..."
+	}
+	return s
 }
 
 // Child is a child task, as its parent's session is shown it.
@@ -103,6 +129,7 @@ func (r *Runner) Report(ctx context.Context, agent, pod string, rep Report) (any
 	}
 	detail := map[string]any{"pod": pod}
 	var change func(*Session) error
+	now := r.now()
 	switch rep.Kind {
 	case KindTurn:
 		detail["messages"], detail["resume"] = rep.Messages, rep.Resume
@@ -114,7 +141,19 @@ func (r *Runner) Report(ctx context.Context, agent, pod string, rep Report) (any
 			return nil
 		}
 	case KindIdle:
-		change = func(x *Session) error { x.Tier, x.Activity = records.TierPod, records.Idle; return nil }
+		if rep.Failed {
+			detail["failed"], detail["reason"] = true, clip(rep.Reason, 300)
+		}
+		change = func(x *Session) error {
+			x.Tier, x.Activity = records.TierPod, records.Idle
+			if rep.Failed {
+				// Woken again by Revive, a few times, then escalated.
+				x.TurnFailed, x.TurnError = now, clip(rep.Reason, 300)
+			} else {
+				x.TurnFailed, x.TurnError, x.Retries = time.Time{}, "", 0
+			}
+			return nil
+		}
 	case KindHeld:
 		change = func(x *Session) error { x.Tier, x.Activity = records.TierHeld, records.NoHarn; return nil }
 	case KindHot:
@@ -131,6 +170,7 @@ func (r *Runner) Report(ctx context.Context, agent, pod string, rep Report) (any
 			return nil, fmt.Errorf("%w: %s says which command", dispatch.ErrInvalid, rep.Kind)
 		}
 		cmd := *rep.Command
+		cmd.Cmd = ClipCmd(cmd.Cmd)
 		detail["command"] = cmd
 		change = func(x *Session) error {
 			i := slices.IndexFunc(x.Commands, func(c Command) bool { return c.ID == cmd.ID })
@@ -145,14 +185,37 @@ func (r *Runner) Report(ctx context.Context, agent, pod string, rep Report) (any
 			return nil
 		}
 	case KindRefused, KindEnded:
-		detail["what"] = rep.What
+		what := make([]string, len(rep.What))
+		for i, w := range rep.What {
+			what[i] = ClipCmd(w)
+		}
+		detail["what"] = what
 	case KindFailed:
 		detail["reason"] = rep.Reason
+		if s.Profile.Harness != "" {
+			// A session that had begun: its wake failed as a turn would.
+			change = func(x *Session) error {
+				x.TurnFailed, x.TurnError = now, clip("its pod failed: "+rep.Reason, 300)
+				return nil
+			}
+		}
 	default:
 		return nil, fmt.Errorf("%w: a supervisor says pod, turn, idle, held, hot, command.registered, command.exited, gate.refused, gate.ended or failed; got %q", dispatch.ErrInvalid, rep.Kind)
 	}
-	_, err = r.Records.SessionEvent(ctx, s.ID, rep.Kind, detail, change)
-	return map[string]string{"session": s.ID, "kind": rep.Kind}, err
+	ss, err := r.Records.SessionEvent(ctx, s.ID, rep.Kind, detail, change)
+	reply := map[string]string{"session": s.ID, "kind": rep.Kind}
+	if err == nil && !ss.Ended.IsZero() {
+		reply["ended"] = ss.EndReason
+	}
+	return reply, err
+}
+
+func clip(s string, n int) string {
+	s = strings.TrimSpace(s)
+	if r := []rune(s); len(r) > n {
+		return string(r[:n]) + "..."
+	}
+	return s
 }
 
 // offPod is a session's tier once its pod has gone: hot, or passed for
@@ -265,6 +328,12 @@ func (r *Runner) pod(ctx context.Context, pod string, s Session, rep Report) (an
 			reply.Answer = append(reply.Answer, w.Ref)
 		}
 	}
+	if !ss.Ended.IsZero() {
+		reply.Ended = ss.EndReason
+	}
+	if wake == Compact && (ss.Tiering == nil || ss.Tiering.Op != Compact || (rep.Key != "" && ss.Tiering.Ref != rep.Key)) {
+		reply.Skip = "the compaction it was started for is no longer asked for (done, failed, or another try)"
+	}
 	return reply, nil
 }
 
@@ -376,7 +445,10 @@ func (r *Runner) imageID(ctx context.Context, pod string) string {
 // Reconcile puts on record as hot a session the record says has a pod
 // whose pod is gone without saying so (ended from outside, the node lost):
 // none of its pods is pending or running, and it has been so for more than
-// a minute. It gives how many it changed.
+// a minute; one that was in a turn has that turn on record as failed, for
+// Revive. It ends the pods of a session that ended more than StopAfter
+// ago and still has one (its own task finished in a turn that went on, or
+// a Stop that did not go through). It gives how many it changed.
 func (r *Runner) Reconcile(ctx context.Context, sessions []Session) (int, error) {
 	if r.Kube == nil {
 		return 0, nil
@@ -401,12 +473,25 @@ func (r *Runner) Reconcile(ctx context.Context, sessions []Session) (int, error)
 		}
 	}
 	n := 0
+	now := r.now()
 	for _, s := range sessions {
-		if (s.Tier != records.TierPod && s.Tier != records.TierHeld) || alive[kube.LabelValue(s.ID)] || r.now().Sub(s.Changed) < time.Minute {
+		if (s.Tier != records.TierPod && s.Tier != records.TierHeld) || now.Sub(s.Changed) < time.Minute {
 			continue
 		}
-		if _, err := r.Records.SessionEvent(ctx, s.ID, KindHot, map[string]any{"reason": "its pod ended without saying so"}, func(x *Session) error {
+		if alive[kube.LabelValue(s.ID)] {
+			if !s.Ended.IsZero() && now.Sub(s.Ended) >= StopAfter {
+				if err := r.Stop(ctx, s.ID); err != nil {
+					return n, err
+				}
+				n++
+			}
+			continue
+		}
+		if _, err := r.Records.SessionEvent(ctx, s.ID, KindHot, map[string]any{"reason": "its pod ended without saying so", "activity": s.Activity}, func(x *Session) error {
 			if x.Tier == records.TierPod || x.Tier == records.TierHeld {
+				if x.Activity == records.Turn && x.Ended.IsZero() {
+					x.TurnFailed, x.TurnError = now, "its pod ended during the turn"
+				}
 				x.Tier, x.Activity, x.Pod = offPod(*x), records.NoHarn, ""
 			}
 			return nil

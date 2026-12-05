@@ -107,7 +107,8 @@ func (c *commands) start(argv []string, timeout time.Duration, cwd string, env [
 	if err != nil {
 		return runner.Command{}, err
 	}
-	words := strings.Join(argv, " ")
+	// The line as it goes on record and in messages: clipped.
+	words := runner.ClipCmd(strings.Join(argv, " "))
 	if len(argv) == 1 {
 		// One word with spaces is a shell's line: pipes and all.
 		argv = []string{"/bin/sh", "-c", argv[0]}

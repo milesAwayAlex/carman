@@ -1123,7 +1123,30 @@ at most, for the tools a turn runs) unless the agent's entry gives its
 own, and `sessions.cache.storage` gives every session's pod a shared
 volume of build caches (`ReadWriteOnce` as shipped, which holds the
 sessions' pods to one node; `sessions.cache.accessMode: ReadWriteMany`
-with a class that gives it, on more than one). **A new right**: with any
+with a class that gives it, on more than one). The sessions' pods are
+counted apart from `dispatcher.maxRunning`: `sessions.maxRunning` (3) of
+them run or start at once, so a pod that lives for hours (held by a
+registered command, or waiting for its volume) takes no place of the
+other work; a wake to compact goes ahead of the others among them, and
+the reserve of `dispatcher.reserve` leaves them alone.
+
+The dispatcher keeps a task going by itself: a task left with no session
+(it stopped between recording the task and starting it) is begun after
+five minutes; a first pod that never came is started again once its start
+has ended; a session whose turn failed (an error of the model's API, or
+its pod ended in the turn) is sent a message saying so, which wakes it,
+after 2, 8 and 32 minutes; 32 minutes after the third the task is
+escalated to you (`dispatch task state ID open` gives it three tries
+more); one stopped at the plan's usage limit is woken after the reset.
+Cancelling a task, or finishing one yourself, ends its sessions' pods at
+once (the pods are deleted; their Jobs then end of themselves); a session that finishes its own
+task ends its pod when that turn is over. A message to such an agent is
+made a task once, by its id, however often it is routed. What goes on
+record of a command line (a registered command's, a process the gate saw)
+is 200 characters at most; a registered command's exit tells the session
+the last 20 lines of its output.
+
+**A new right**: with any
 such agent the dispatcher's Role in its namespace gains
 `persistentvolumeclaims` get, list, create and delete, and delete on Jobs
 and pods (the ended ones on a volume it removes); the sandbox's

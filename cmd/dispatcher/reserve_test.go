@@ -31,6 +31,10 @@ func TestR2ReservePlaces(t *testing.T) {
 	if ok, _ := r.admit(context.Background(), build, []dispatch.TaskSpec{night, night}); !ok {
 		t.Error("two nightly jobs running hold a build that would take the last place")
 	}
+	// M2: a session's pod is counted in a pool of its own.
+	if ok, _ := r.admit(context.Background(), dispatch.TaskSpec{Class: "agent-build", Pool: "sessions"}, two); !ok {
+		t.Error("a session's pod is held for a place of MaxRunning")
+	}
 	if ok, _ := (reserveRule{From: 60, MaxRunning: 3}).admit(context.Background(), build, two); !ok {
 		t.Error("no places kept, and a build is held")
 	}

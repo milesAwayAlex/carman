@@ -78,7 +78,18 @@ weighted tokens of its answers (ADR 0064's weights); the dispatcher takes
 them in each minute, each record once. A budget is in weighted tokens; a
 task's usage is its own sessions', and a tree's is summed on reading. A task
 that finishes ends its sessions in the records, on record, their tiers
-left for the tiers to take on; a hand-over ends one and starts the next. A task
+left for the tiers to take on; a hand-over ends one and starts the next.
+A task finished or cancelled by anyone but its own session (the owner,
+a parent, the reconciler, the dispatcher at a deadline) has its sessions'
+pods ended at once: the runner deletes their pods (`Stop`, found by the
+session's labels). Not their Jobs: a Job deleted while it runs is never
+told ended, and the dispatcher's attempt would hold its place in the
+sessions' pool until its timeout (12 h); the Job ends of itself once its
+pod has gone (no retries), and its end is recorded as any other. A session that finishes its own task keeps its pod to
+the end of that turn: every reply to a supervisor's report says the
+session has ended, and the supervisor then ends the pod; one that still
+has a pod ten minutes after it ended has it ended by the runner's
+reconciler. A task
 has a done-criterion from its creation (R1); one the dispatcher makes of a
 message gets a stated default.
 
@@ -89,7 +100,15 @@ the agent's (and its session's) on the owner's behalf; of them, one that
 names the strongest model counts against `addsHardItems` as an item does
 (a task that names no model takes its agent's, which is not counted). The dispatcher
 itself makes one of a message to an agent under the lifecycle, its sender
-the creator. A child: a session of a task, under its own task only, with no
+the creator, once: its id is the message's (`tm` and the message id), and
+a message routed again (after a restart) finds the task made then. The
+message layer claims `message.lifecycle` only once the task is there; an
+error that is not final (the runner not wired yet, the database not
+answering) has the router pass that message by and route it again at its
+next passes, about five minutes in all, then give it up on record; the
+messages after it go on. The router starts only once the runner is wired,
+and a dispatcher that will run no sessions (no cluster) refuses such a
+message at once. A child: a session of a task, under its own task only, with no
 grant, except for the strongest model (below).
 
 **Limits on what sessions make** (from the review of the build, S4). A task
@@ -167,6 +186,25 @@ which must be the caller's).
    settled. A session at its second compaction, its budget or its deadline
    writes a hand-over and its task continues in a new session.
 
+### Keeping a task going
+
+The runner looks at open tasks each minute (`Revive`; waiting, escalated
+and finished ones are left alone). A task with no session five minutes
+after it was made (the dispatcher stopped between recording it and
+starting its session) is begun. A session whose first pod never came is
+started again (`lifecycle-start/ID/N`) once its last start has ended,
+not while it waits for a place. A session whose last turn failed (the
+harness or the model's API ended it in error, which the supervisor
+reports with the turn's idle; or its pod ended during the turn, which the
+reconciler finds) is sent a message from the dispatcher saying so, which
+wakes it. Each at most three times, 2, 8 and 32 minutes after the failure
+or the try before; 32 minutes after the third, the task is escalated to
+the owner, and setting it open again gives it three tries more. A turn
+stopped at the plan's usage limit is woken once the limit has reset, when
+its words say when (as ADR 0067 sends a message again), and not before. A
+turn that ends well clears the count. A compaction's turn that fails is not
+counted: the tiers try compaction again themselves.
+
 ### The tiers as built
 
 - A session that has ended (its task gone on in a new session) is not
@@ -178,12 +216,22 @@ which must be the caller's).
   next prompt was about 41k, written to the cache once by the request after.
 - Compaction is asked at most once between two wakes for work (a wake to
   compact does not move the last wake), and only while the cache lives. It
-  is done when the meter shows a request after it was asked or the
-  session's harness says it compacted (`PostCompact`), whichever comes
-  first: the meter's records reach the log a minute or two after the
+  is done when the meter shows a request after the one it was asked for,
+  or the session's harness says it compacted (`PostCompact`) since then,
+  whichever comes first: the meter's records reach the log a minute or two after the
   requests they count, which the trial's short lapse showed. One with
   neither before the binding lapses is recorded as failed, and the
-  session goes cold as any other.
+  session goes cold as any other. Within that window it
+  is tried again: each try is a wake named by the tiers
+  (`compact-SESSION-UNIX`, the dispatcher's task
+  `lifecycle-compact/SESSION/NAME`), so a wake refused is asked again at
+  the next look, one lost to a restart between its record and its
+  submission is asked for again under the same name, and a pod that came
+  and went with neither (it found the volume held by a wake for work,
+  or its harness failed) is followed by another, three in all. A pod for
+  a try that is no longer asked for (the compaction done, failed, or a
+  later try) is told so at its start and runs no turn. A compaction that
+  a wake for work overtook is recorded compacted, saying so.
 - A cold copy is read back whole from the store and compared, file by file,
   with the volume before the volume is deleted; the record keeps the
   repository, the snapshot and its size. The copies are snapshots under the
@@ -304,11 +352,25 @@ left for later.
   for the tools a turn runs in the same pod. The shared caches' claim is
   ReadWriteOnce unless `sessions.cache.accessMode` says otherwise, which
   holds the sessions' pods to one node.
+- **Their own places.** The sessions' pods are counted in a pool of the
+  dispatcher's own (`TaskSpec.Pool`, `dispatch.Config.Pools`): at most
+  `sessions.maxRunning` (3) run or start at once, apart from
+  `dispatcher.maxRunning`, so a pod that lives for hours (held by a
+  registered command, or waiting for its volume) holds no place of the
+  installation's other work; admission is given the pool's running tasks
+  only (so the usage rules count no session pods among what runs), and the
+  reserve of ADR 0059 leaves them alone. Within the pool a
+  wake to compact (priority 100) goes ahead of a message's wake (50) and a
+  first start (0), as its window is fifteen minutes.
 - **The volume** is a PVC `session-ID` (`-2`, `-3` for a later one), its
   layout: `projects/` (the harness's transcripts), `work/` (the working
   directory), `commands/N.log` and `N.exit` (registered commands),
   `supervisor.log`, `last-turn.jsonl`. It is locked (`/session/.lock`) so
-  that only one pod works on it. Deleting it first removes the runner's
+  that only one pod works on it. A pod to compact that finds it held ends
+  at once, and well (no failed Job; the tiers try again while it is due);
+  any other waits for the pod that holds it, fifteen minutes at most (an
+  ending pod takes a minute, a compaction's turn seconds), and fails once
+  that is over, what it was started for not given. Deleting it first removes the runner's
   ended pods on it, with their Jobs: an ended pod holds a claim.
 - **The supervisor** is the pod's first process and its reaper. It runs
   the harness a turn at a time (`claude -p --session-id ID`, then `--resume
@@ -328,6 +390,15 @@ left for later.
   message's task waits for room, and its sender is told so.
   Messages that arrive within 3 s of each other, up to 30 s after the
   first, are given in one turn.
+- **What goes on record of a command line** (a registered command's, in
+  its events and the session's record, which an archive's `record.json`
+  keeps; the processes the gate saw) is 200 characters at most: a line may
+  carry what should not be kept. A registered command's exit tells the
+  session the last 20 lines of its output (4 kB at most).
+- **The first turn** tells the session how to work with its task:
+  `dispatcher task progress`, `state` (waiting, open, escalated),
+  `create` for a child and `settle` for each, `show`, and that it must end
+  its task, `finish ... done` or `failed`, or escalate it.
 - **`dispatcher run`** registers a command: the dispatcher's client, in the
   image already, asks the supervisor at its socket. (The contract said
   `carman run`; nothing an installation runs on a cluster carries the

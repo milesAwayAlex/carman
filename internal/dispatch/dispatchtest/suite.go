@@ -23,6 +23,7 @@ var tests = []test{
 	{"R7_PriorityAndLimit", false, testPriorityAndLimit},
 	{"R7_AdmissionHoldsThenReleases", false, testAdmission},
 	{"R7_ReasonIsTheLastConsideration", false, testReasonAtLimit},
+	{"R7_PoolsCountedApart", false, testPools},
 	{"Overrun", false, testOverrun},
 	{"NotStartedInTime", false, testNotStarted},
 	{"After", false, testAfter},
@@ -490,6 +491,56 @@ func testReasonAtLimit(t *testing.T, f Factory) {
 	})
 	e.staysReason(d, "held", dispatch.ReasonAdmission, "over budget")
 	e.expectNoCall(attempt("held", 1), 0)
+	e.check(d)
+}
+
+func pooled(id string, priority int, pool string) dispatch.TaskSpec {
+	s := spec(id, priority)
+	s.Pool = pool
+	return s
+}
+
+// A pool the config gives a limit is counted apart from MaxRunning and
+// from the other pools, in priority order within it; admission is given
+// the running tasks of the task's own pool. A pool the config does not
+// name is the main one's.
+func testPools(t *testing.T, f Factory) {
+	e := newEnv(t, f, 1)
+	e.pools = map[string]int{"sessions": 2}
+	e.admitted = map[string][]string{}
+	d := e.open("b1")
+	e.submit(d, spec("main1", 0))
+	e.waitEvent(d, tid(dispatch.TypeStarted, "main1", attempt("main1", 1)), react)
+	e.submit(d, pooled("s1", 0, "sessions"))
+	e.waitEvent(d, tid(dispatch.TypeStarted, "s1", attempt("s1", 1)), react)
+	e.submit(d, pooled("s2", 0, "sessions"))
+	e.waitEvent(d, tid(dispatch.TypeStarted, "s2", attempt("s2", 1)), react)
+	e.submit(d, pooled("s3", 0, "sessions"))
+	e.submit(d, pooled("s4", 5, "sessions"))
+	e.submit(d, spec("main2", 9))
+	e.submit(d, pooled("other", 9, "unnamed"))
+	e.eventually(react, "s3, s4, main2 and other to be held by their limits", func() bool {
+		return e.explain(d, "s3").Reason.Kind == dispatch.ReasonLimit && e.explain(d, "s4").Reason.Kind == dispatch.ReasonLimit &&
+			e.explain(d, "main2").Reason.Kind == dispatch.ReasonLimit && e.explain(d, "other").Reason.Kind == dispatch.ReasonLimit
+	})
+	e.finish(d, attempt("s1", 1), dispatch.OutcomeDone, nil)
+	// The higher priority first within the pool; the main pool is still full.
+	e.waitEvent(d, tid(dispatch.TypeStarted, "s4", attempt("s4", 1)), react)
+	time.Sleep(300 * time.Millisecond)
+	e.expectNoCall(attempt("s3", 1), 0)
+	e.expectNoCall(attempt("main2", 1), 0)
+	e.mu.Lock()
+	given := strings.Join(e.admitted["s4"], " ")
+	e.mu.Unlock()
+	if given != "s2" {
+		t.Errorf("admission was given %q for s4, want the running tasks of its pool only (s2)", given)
+	}
+	e.finish(d, attempt("main1", 1), dispatch.OutcomeDone, nil)
+	e.waitEvent(d, tid(dispatch.TypeStarted, "main2", attempt("main2", 1)), react)
+	e.finish(d, attempt("main2", 1), dispatch.OutcomeDone, nil)
+	e.waitEvent(d, tid(dispatch.TypeStarted, "other", attempt("other", 1)), react)
+	e.finish(d, attempt("s2", 1), dispatch.OutcomeDone, nil)
+	e.waitEvent(d, tid(dispatch.TypeStarted, "s3", attempt("s3", 1)), react)
 	e.check(d)
 }
 

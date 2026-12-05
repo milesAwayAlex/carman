@@ -317,6 +317,19 @@ const (
 	lapsed = `EXISTS (SELECT 1 FROM events e WHERE e.id = 'task.after-lapsed/' || t.id || '/')`
 )
 
+// poolOf is, for the task t, the pool it is counted in ($8: the pools the
+// config gives a limit), as Config.PoolOf says.
+const poolOf = `(CASE WHEN COALESCE(t.spec->>'pool', '') = ANY($8::text[]) THEN t.spec->>'pool' ELSE '' END)`
+
+// poolNames are the pools the config gives a limit.
+func (d *Dispatcher) poolNames() []string {
+	names := []string{}
+	for name := range d.cfg.Pools {
+		names = append(names, name)
+	}
+	return names
+}
+
 // blocker is, for the task t, the latest task submitted before it of the
 // class it is after that has not ended, or NULL.
 const blocker = `(SELECT b.id FROM tasks b WHERE t.spec->>'after' IS NOT NULL
@@ -480,27 +493,26 @@ func (d *Dispatcher) startWhatCan(ctx context.Context) (time.Duration, error) {
 		}
 	}
 
-	for i, c := range cands {
-		if len(running) >= d.cfg.MaxRunning {
-			var ids []string
-			for _, c := range cands[i:] {
-				// Admission was not asked again; what it said last stands.
-				if c.reason != dispatch.ReasonAdmission && c.reason != dispatch.ReasonLimit {
-					ids = append(ids, c.spec.ID)
-				}
+	// Each pool is counted apart: one that is full holds its own tasks
+	// only, which admission is then not asked about.
+	runningIn := map[string][]dispatch.TaskSpec{}
+	for _, t := range running {
+		p := d.cfg.PoolOf(t)
+		runningIn[p] = append(runningIn[p], t)
+	}
+	var limited []string
+	for _, c := range cands {
+		pool := d.cfg.PoolOf(c.spec)
+		if len(runningIn[pool]) >= d.cfg.Limit(pool) {
+			// Admission was not asked again; what it said last stands.
+			if c.reason != dispatch.ReasonAdmission && c.reason != dispatch.ReasonLimit {
+				limited = append(limited, c.spec.ID)
 			}
-			if len(ids) == 0 {
-				return again, nil
-			}
-			return again, d.write(ctx, func(w *wtx) error {
-				_, err := w.exec(`UPDATE tasks SET reason = 'limit', reason_detail = ''
-					WHERE id = ANY($1) AND state = 'pending'`, ids)
-				return err
-			})
+			continue
 		}
 		if d.cfg.Admission != nil {
 			err := d.call(ctx, func(ctx context.Context) error {
-				if ok, why := d.cfg.Admission(ctx, c.spec, running); !ok {
+				if ok, why := d.cfg.Admission(ctx, c.spec, runningIn[pool]); !ok {
 					return refused(why)
 				}
 				return nil
@@ -536,12 +548,19 @@ func (d *Dispatcher) startWhatCan(ctx context.Context) (time.Duration, error) {
 			return again, err
 		}
 		if serr == nil {
-			running = append(running, c.spec)
+			runningIn[pool] = append(runningIn[pool], c.spec)
 		} else {
 			again = min(again, retry)
 		}
 	}
-	return again, nil
+	if len(limited) == 0 {
+		return again, nil
+	}
+	return again, d.write(ctx, func(w *wtx) error {
+		_, err := w.exec(`UPDATE tasks SET reason = 'limit', reason_detail = ''
+			WHERE id = ANY($1) AND state = 'pending'`, limited)
+		return err
+	})
 }
 
 func (d *Dispatcher) setReason(ctx context.Context, c candidate, kind dispatch.ReasonKind, detail string) error {
@@ -558,6 +577,7 @@ func (d *Dispatcher) setReason(ctx context.Context, c candidate, kind dispatch.R
 // task.finished for the attempt is in the log.
 func (d *Dispatcher) claim(ctx context.Context, c candidate) (dispatch.Attempt, bool, error) {
 	n := max(c.attempt, 1)
+	pool := d.cfg.PoolOf(c.spec)
 	a := dispatch.Attempt{Number: n, Name: dispatch.AttemptName(c.spec.ID, n)}
 	var spec, payload, wake []byte
 	found := false
@@ -565,12 +585,13 @@ func (d *Dispatcher) claim(ctx context.Context, c candidate) (dispatch.Attempt, 
 		err := w.tx.QueryRow(ctx, `UPDATE tasks t SET starting_by = $3, attempt = $4
 			WHERE id = $1 AND state = 'pending' AND attempt = $2
 			  AND (t.starting_by IS NULL OR t.starting_by = $3 OR NOT `+live(d.schema)+`)
-			  AND (SELECT count(*) FROM tasks t WHERE state = 'running'
-			         OR (state = 'pending' AND t.starting_by <> $3 AND `+live(d.schema)+`)) < $5
+			  AND (SELECT count(*) FROM tasks t WHERE (state = 'running'
+			         OR (state = 'pending' AND t.starting_by <> $3 AND `+live(d.schema)+`))
+			         AND `+poolOf+` = $7) < $5
 			  AND NOT EXISTS (SELECT 1 FROM events e WHERE e.type = 'task.finished' AND e.subject = $1
 			         AND CASE WHEN json_typeof(e.data) = 'object' THEN e.data->>'attempt' = $6 END)
 			RETURNING spec, payload, wake`,
-			c.spec.ID, c.attempt, d.id, n, d.cfg.MaxRunning, a.Name).Scan(&spec, &payload, &wake)
+			c.spec.ID, c.attempt, d.id, n, d.cfg.Limit(pool), a.Name, pool, d.poolNames()).Scan(&spec, &payload, &wake)
 		if err == pgx.ErrNoRows {
 			return nil
 		}

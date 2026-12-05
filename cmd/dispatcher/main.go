@@ -812,7 +812,7 @@ func serve(ctx context.Context) error {
 	// The database may be starting beside it: it is tried for two minutes.
 	var d *pgxdispatch.Dispatcher
 	for tries := 0; ; tries++ {
-		d, err = pgxdispatch.OpenWith(ctx, dbURL, dispatch.Config{Starter: starter, Admission: admission, MaxRunning: maxRunning}, build, opts)
+		d, err = pgxdispatch.OpenWith(ctx, dbURL, dispatch.Config{Starter: starter, Admission: admission, MaxRunning: maxRunning, Pools: sessions.pools()}, build, opts)
 		if err == nil {
 			break
 		}
@@ -910,7 +910,6 @@ func serve(ctx context.Context) error {
 		if sessions != nil {
 			messages.Lifecycle = sessions
 		}
-		go (&message.Router{Service: messages, Logger: logger}).Run(work)
 	}
 
 	// Triggers (ADR 0063): rules from the log to tasks, and the way in for
@@ -1049,6 +1048,11 @@ func serve(ctx context.Context) error {
 	}
 	// Its sessions, each in a pod of its own on a volume of its own.
 	lifeRunner := sessions.wire(work, lifecycle, kubeStarter, d, agentsOf, logger)
+	// Messages are routed once the session runner is there: a message for
+	// a lifecycle agent is not taken before it can be made a task.
+	if messages != nil {
+		go (&message.Router{Service: messages, Logger: logger}).Run(work)
+	}
 	// And their storage down the tiers when nothing needs it.
 	if _, err := tiersOf(work, lifecycle, lifeRunner, logger); err != nil {
 		return err

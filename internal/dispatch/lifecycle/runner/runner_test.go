@@ -384,22 +384,27 @@ func TestR6_WakeToCompact(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
 	sid := h.task("a change").Sessions[0]
-	if _, err := h.runner.Wake(ctx, sid, Compact, "/compact"); err == nil {
+	if _, err := h.runner.Wake(ctx, sid, Compact, "/compact", "k1"); err == nil {
 		t.Error("a session with a pod was woken to compact in another")
 	}
 	h.pod("p1", sid)
 	h.runner.Report(ctx, "builder", "p1", Report{Session: sid, Kind: KindHot})
-	id, err := h.runner.Wake(ctx, sid, Compact, "/compact")
+	id, err := h.runner.Wake(ctx, sid, Compact, "/compact", "k1")
 	if err != nil {
 		t.Fatal(err)
 	}
 	last := h.submitted[len(h.submitted)-1]
 	var p kube.Payload
 	json.Unmarshal(last.Payload, &p)
-	if last.ID != id || p.Env["TASK_LIFECYCLE"] != "compact" || p.Env["TASK_INPUT"] != "/compact" || p.Env["TASK_SESSION"] != sid {
+	if last.ID != id || id != CompactTask(sid, "k1") || p.Env["TASK_LIFECYCLE"] != "compact" || p.Env["TASK_INPUT"] != "/compact" ||
+		p.Env["TASK_SESSION"] != sid || p.Env[EnvKey] != "k1" {
 		t.Errorf("submitted %+v (%v)", last, p.Env)
 	}
-	if _, err := h.runner.Wake(ctx, sid, "message", ""); err == nil {
+	// M2: in the sessions' pool, ahead of the other wakes.
+	if last.Pool != Pool || last.Priority != PriorityCompact || h.submitted[0].Pool != Pool || h.submitted[0].Priority >= PriorityCompact {
+		t.Errorf("pools and priorities: start %+v, compact %+v", h.submitted[0], last)
+	}
+	if _, err := h.runner.Wake(ctx, sid, "message", "", "k2"); err == nil {
 		t.Error("a wake for work was taken here")
 	}
 }
