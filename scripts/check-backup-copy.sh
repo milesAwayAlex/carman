@@ -98,4 +98,22 @@ BACKUP_ALSO="$also" backup-state > "$t/log" 2>&1 || { cat "$t/log" >&2; fail "th
 grew="$(( $(du -sk "$t/repo" | cut -f1) - before ))"
 size="$(du -sk "$home/.claude/projects/$slug/$id.jsonl" | cut -f1)"
 [ "$grew" -lt "$((size / 2))" ] || fail "the second night stored ${grew} kB for a transcript of ${size} kB: the copy is not stored as a change"
-echo "check-backup-copy: sessions and kept conversations copied, restored and compared; the next night stored ${grew} kB for a ${size} kB transcript"
+
+# A session's tier Job (session-tier) holding a lock as the night forgets,
+# prunes and checks: waited for, not the night failed (review S7). Without
+# the wait the same night fails, which shows the lock is in the way.
+hold() {  # SECONDS: a copy that holds the repository's lock that long
+    restic -r "$BACKUP_REPOSITORY" backup --quiet --host sessions --stdin-filename hold --stdin-from-command -- sh -c "sleep $1; echo x" >/dev/null &
+    holder=$!
+    sleep 2
+}
+hold 6
+if BACKUP_KEEP="--keep-last 3" BACKUP_RETRY_LOCK=0s BACKUP_ALSO="$also" backup-state > "$t/log" 2>&1; then
+    fail "a night that did not wait for a lock passed: the check holds no lock"
+fi
+grep -q 'failed:.*check' "$t/log" || fail "a night that did not wait for a lock failed otherwise: $(tail -3 "$t/log")"
+wait "$holder"
+hold 6
+BACKUP_KEEP="--keep-last 3" BACKUP_ALSO="$also" backup-state > "$t/log" 2>&1 || { cat "$t/log" >&2; fail "the night did not wait for a session's lock"; }
+wait "$holder"
+echo "check-backup-copy: sessions and kept conversations copied, restored and compared; the next night stored ${grew} kB for a ${size} kB transcript; forget, prune and check wait for a lock"
