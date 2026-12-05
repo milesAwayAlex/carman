@@ -46,6 +46,16 @@ rules:
     # failed: read-only, the pods of its own namespace.
     resources: ["pods/log"]
     verbs: ["get"]
+  {{- $sessionAgents := list }}
+  {{- range $a := .Values.agents }}{{ if hasKey $a "lifecycle" }}{{ $sessionAgents = append $sessionAgents $a.name }}{{ end }}{{ end }}
+  {{- if $sessionAgents }}
+  - apiGroups: [""]
+    # Each lifecycle session's own volume (ADR new-session-lifecycle):
+    # made at its start, and removed only by the tiers, once copied to the
+    # store, and only one the runner made (named session-ID).
+    resources: ["persistentvolumeclaims"]
+    verbs: ["get", "list", "create", "delete"]
+  {{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -265,6 +275,24 @@ spec:
             {{- end }}
             {{- end }}
             {{- if $lifecycleAgents }}
+            {{- with .Values.sessions }}
+            # The sessions' pods (ADR new-session-lifecycle): the grace after a
+            # turn, the longest a pod runs, each session's volume, the caches.
+            - name: DISPATCHER_SESSION_GRACE
+              value: {{ .grace | quote }}
+            - name: DISPATCHER_SESSION_POD_DEADLINE
+              value: {{ .podDeadline | quote }}
+            - name: DISPATCHER_SESSION_VOLUME_SIZE
+              value: {{ .volume.size | quote }}
+            {{- with .volume.storageClass }}
+            - name: DISPATCHER_SESSION_VOLUME_CLASS
+              value: {{ . | quote }}
+            {{- end }}
+            {{- if .cache.storage }}
+            - name: DISPATCHER_SESSION_CACHE_CLAIM
+              value: agent-session-caches
+            {{- end }}
+            {{- end }}
             # The session tiers (ADR new-session-lifecycle): compaction before
             # the lapse, and, where the backup has a store, cold and archive.
             {{- with .Values.sessions }}

@@ -1024,6 +1024,10 @@ func serve(ctx context.Context) error {
 	}
 	// Its sessions, each in a pod of its own on a volume of its own.
 	lifeRunner := sessions.wire(work, lifecycle, kubeStarter, d, agentsOf, logger)
+	// And their storage down the tiers when nothing needs it.
+	if _, err := tiersOf(work, lifecycle, lifeRunner, logger); err != nil {
+		return err
+	}
 	srv := &api.Server{Lifecycle: lifecycle, Runner: lifeRunner, Readers: readers, AccountAgents: accountAgents, ProofAgents: proofAgents, ModelAccounts: modelAccounts, Store: d, Tokens: tokens, OwnerSHA256: ownerSHA256, Check: check, Log: logger, Messages: messages, Verify: verify, Improve: list, Budget: priorities, Outside: outside, ProxyLimits: proxyLimits,
 		Dump: func(ctx context.Context, f *os.File) error {
 			args := []string{"--no-owner", "--no-privileges", "--format=plain"}
