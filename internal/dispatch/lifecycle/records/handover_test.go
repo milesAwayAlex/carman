@@ -1,0 +1,209 @@
+package records
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"carman/internal/dispatch/message"
+)
+
+// running puts a task's latest session in a pod on a volume, as the runner
+// would, and gives it.
+func running(t *testing.T, s *Service, tk Task, volume string) Session {
+	t.Helper()
+	id := tk.Sessions[len(tk.Sessions)-1]
+	return must[Session](t)(s.SessionEvent(context.Background(), id, "pod", nil, func(x *Session) error {
+		x.Tier, x.Activity, x.Volume, x.Pod = TierPod, Idle, volume, "pod-1"
+		return nil
+	}))
+}
+
+func asked(t *testing.T, tl *told, session string) string {
+	t.Helper()
+	tl.mu.Lock()
+	defer tl.mu.Unlock()
+	var out string
+	for _, m := range tl.msgs {
+		if strings.HasPrefix(m, message.SessionAddress(session)+": ") {
+			out = m
+		}
+	}
+	return out
+}
+
+func TestR6ASessionHandsItsTaskOverAtItsSecondCompaction(t *testing.T) {
+	s, m, _, tl := newService(t)
+	ctx := context.Background()
+	st := s.Starter.(*starter)
+	tk := top(t, s, owner, "a long task")
+	first := running(t, s, tk, "session-vol-1")
+
+	must[Session](t)(s.Compacted(ctx, first.ID, "manual"))
+	if a, h, err := s.Handovers(ctx); err != nil || a+h != 0 {
+		t.Fatalf("after one compaction: asked %d, handed %d, %v", a, h, err)
+	}
+	must[Session](t)(s.Compacted(ctx, first.ID, "auto"))
+	if a, _, err := s.Handovers(ctx); err != nil || a != 1 {
+		t.Fatalf("after the second compaction: asked %d, %v", a, err)
+	}
+	words := asked(t, tl, first.ID)
+	if !strings.Contains(words, "dispatcher task handover "+tk.ID) || !strings.Contains(words, "compacted the conversation 2 times") {
+		t.Fatalf("the request: %q", words)
+	}
+	if a, _, _ := s.Handovers(ctx); a != 0 {
+		t.Fatal("a session was asked twice")
+	}
+
+	// Only the task's own session hands it over.
+	if _, err := s.Handover(ctx, owner, "", tk.ID, "x"); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("the owner handing over: %v", err)
+	}
+	pa := agent("platform")
+	if _, err := s.Handover(ctx, pa, first.ID, tk.ID, "  "); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("an empty hand-over: %v", err)
+	}
+	begun := st.begun
+	tk = must[Task](t)(s.Handover(ctx, pa, first.ID, tk.ID, "Done: the records. Left: the view. Where: /session/work/repo, branch views."))
+	if tk.State != Open || len(tk.Sessions) != 2 || len(tk.Handovers) != 1 || st.begun != begun+1 {
+		t.Fatalf("task after the hand-over: %+v (begun %d)", tk, st.begun-begun)
+	}
+	h := tk.Handovers[0]
+	if h.From != first.ID || h.To != tk.Sessions[1] || h.Why != ByCompactions || h.Volume != "session-vol-1" || h.By != "agent/platform" {
+		t.Fatalf("hand-over: %+v", h)
+	}
+	old, _, _ := s.Session(ctx, first.ID)
+	next, _, _ := s.Session(ctx, tk.Sessions[1])
+	if old.Ended.IsZero() || old.Volume != "" || old.PassedTo != next.ID || old.Tier != TierPod {
+		t.Fatalf("the old session: %+v", old)
+	}
+	if next.Seq != 2 || next.Volume != "session-vol-1" || next.Profile.Model != "opus" || next.Compactions != 0 || !next.Ended.IsZero() {
+		t.Fatalf("the next session: %+v", next)
+	}
+	// The old one acts on the task no more, and its messages go to the next.
+	if _, err := s.Progress(ctx, pa, first.ID, tk.ID, "x"); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("the old session acting: %v", err)
+	}
+	if to, ok, err := s.Successor(ctx, first.ID); err != nil || !ok || to != next.ID {
+		t.Fatalf("successor: %q %v %v", to, ok, err)
+	}
+	if _, ok, _ := s.Successor(ctx, next.ID); ok {
+		t.Fatal("a live session has a successor")
+	}
+	var types []string
+	for _, e := range m.Events() {
+		if strings.HasPrefix(e.Type, TaskHandover) || e.Type == SessionPrefix+"ended" || e.Type == SessionPrefix+KindHandoverAsked {
+			types = append(types, e.Type)
+		}
+	}
+	if strings.Join(types, " ") != SessionPrefix+KindHandoverAsked+" "+SessionPrefix+"ended "+TaskHandover {
+		t.Fatalf("events: %v", types)
+	}
+}
+
+func TestR7AtItsBudgetATaskHandsOverAndWaitsForTheOwner(t *testing.T) {
+	s, _, _, tl := newService(t)
+	ctx := context.Background()
+	tk := must[Task](t)(s.Create(ctx, owner, NewTask{Title: "bounded", Done: "d", Agent: "platform", Budget: 1000}))
+	first := running(t, s, tk, "session-vol-1")
+	must0(t, s.Observe(ctx, map[string]Seen{first.ID: {Seq: 1, Agent: "platform", Last: time.Now(), Prompt: 10, Weighted: 1200}}))
+	if a, _, err := s.Handovers(ctx); err != nil || a != 1 {
+		t.Fatalf("at the budget: asked %d, %v", a, err)
+	}
+	if w := asked(t, tl, first.ID); !strings.Contains(w, "budget is spent (1200 of 1000") || !strings.Contains(w, "waits for the owner") {
+		t.Fatalf("the request: %q", w)
+	}
+	tk = must[Task](t)(s.Handover(ctx, agent("platform"), first.ID, tk.ID, "Done: half. Left: half."))
+	if tk.State != Escalated || len(tk.Sessions) != 1 || tk.Handovers[0].To != "" || !strings.Contains(tk.Waits, "task extend") {
+		t.Fatalf("task: %+v", tk)
+	}
+	if _, ok, _ := s.Successor(ctx, first.ID); ok {
+		t.Fatal("a held task has a successor")
+	}
+	if _, err := s.Extend(ctx, agent("platform"), tk.ID, 5000, time.Time{}); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("an agent extending: %v", err)
+	}
+	if _, err := s.Extend(ctx, owner, tk.ID, 1100, time.Time{}); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "still held") {
+		t.Fatalf("too little: %v", err)
+	}
+	tk = must[Task](t)(s.Extend(ctx, owner, tk.ID, 5000, time.Time{}))
+	if tk.State != Open || tk.Budget != 5000 || len(tk.Sessions) != 2 || tk.Handovers[0].To != tk.Sessions[1] || tk.Handovers[0].Volume != "session-vol-1" {
+		t.Fatalf("after the owner gave more: %+v", tk)
+	}
+	old, _, _ := s.Session(ctx, first.ID)
+	if old.PassedTo != tk.Sessions[1] || old.Volume != "" {
+		t.Fatalf("the old session: %+v", old)
+	}
+	// Extended again with nothing held: only the limits change.
+	tk = must[Task](t)(s.Extend(ctx, owner, tk.ID, 0, time.Now().Add(time.Hour)))
+	if len(tk.Sessions) != 2 || tk.Deadline.IsZero() {
+		t.Fatalf("a second extend: %+v", tk)
+	}
+}
+
+func TestR7AtItsDeadlineAndWithNoHandOverTheDispatcherHandsOver(t *testing.T) {
+	s, _, c, _ := newService(t)
+	s.HandoverWait = 10 * time.Minute
+	ctx := context.Background()
+	tk := must[Task](t)(s.Create(ctx, owner, NewTask{Title: "timed", Done: "d", Agent: "platform", Deadline: c.now().Add(time.Hour)}))
+	first := running(t, s, tk, "session-vol-1")
+	must[Task](t)(s.Progress(ctx, owner, "", tk.ID, "half way"))
+	c.add(time.Hour)
+	if a, _, _ := s.Handovers(ctx); a != 1 {
+		t.Fatal("not asked at the deadline")
+	}
+	c.add(5 * time.Minute)
+	if _, h, _ := s.Handovers(ctx); h != 0 {
+		t.Fatal("handed over before the wait")
+	}
+	c.add(6 * time.Minute)
+	must[Session](t)(s.SessionEvent(ctx, first.ID, "turn", nil, func(x *Session) error { x.Activity = Turn; return nil }))
+	if _, h, _ := s.Handovers(ctx); h != 0 {
+		t.Fatal("handed over in a turn")
+	}
+	must[Session](t)(s.SessionEvent(ctx, first.ID, "idle", nil, func(x *Session) error { x.Activity = Idle; return nil }))
+	if _, h, err := s.Handovers(ctx); h != 1 || err != nil {
+		t.Fatalf("not handed over after the wait: %d %v", h, err)
+	}
+	tk, _, _ = s.Task(ctx, tk.ID)
+	h := tk.Handovers[0]
+	if tk.State != Escalated || h.By != "dispatcher" || h.Why != ByDeadline || !strings.Contains(h.Text, "half way") || !strings.Contains(h.Text, first.ID+".jsonl") {
+		t.Fatalf("the dispatcher's hand-over: %+v %+v", tk, h)
+	}
+	tk = must[Task](t)(s.Extend(ctx, owner, tk.ID, 0, c.now().Add(time.Hour)))
+	if tk.State != Open || len(tk.Sessions) != 2 {
+		t.Fatalf("after a later deadline: %+v", tk)
+	}
+}
+
+func TestR6AHandOverUnaskedAndOneOfASessionWithNoVolume(t *testing.T) {
+	s, _, _, _ := newService(t)
+	ctx := context.Background()
+	tk := top(t, s, owner, "x")
+	first := must[Session](t)(s.SessionEvent(ctx, tk.Sessions[0], "cold", nil, func(x *Session) error {
+		x.Tier, x.Volume = TierCold, ""
+		return nil
+	}))
+	tk = must[Task](t)(s.Handover(ctx, agent("platform"), first.ID, tk.ID, "all in the brief"))
+	h := tk.Handovers[0]
+	if h.Why != ByOwn || h.Volume != "" || h.To == "" {
+		t.Fatalf("hand-over: %+v", h)
+	}
+	old, _, _ := s.Session(ctx, first.ID)
+	if old.PassedTo != "" || old.Tier != TierCold {
+		t.Fatalf("the old session: %+v", old)
+	}
+	// The old session hands over no more; the new one is the latest.
+	if _, err := s.Handover(ctx, agent("platform"), first.ID, tk.ID, "again"); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("an ended session handing over: %v", err)
+	}
+}
+
+func must0(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}

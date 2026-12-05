@@ -46,6 +46,9 @@ const (
 	TierHot     = "hot"     // no pod; its volume stays
 	TierCold    = "cold"    // its volume copied to the restic repository and deleted
 	TierArchive = "archive" // the cold copy reduced to the transcript and the record
+	// TierPassed: an ended session whose volume went on to the session
+	// that took its task over, with its transcript on it.
+	TierPassed = "passed"
 )
 
 // Activity of a session.
@@ -68,6 +71,8 @@ const (
 	TaskFinished    = "lifecycle.task.finished"
 	TaskSettled     = "lifecycle.task.settled"
 	TaskSession     = "lifecycle.task.session" // a session was added to it
+	TaskHandover    = "lifecycle.task.handover"
+	TaskExtended    = "lifecycle.task.extended"
 	SessionStarted  = "lifecycle.session.started"
 	SessionPrefix   = "lifecycle.session."
 	SessionObserved = "lifecycle.session.observed" // what the meter saw, as projected
@@ -116,9 +121,12 @@ type Task struct {
 	// is not.
 	Settled       string         `json:"settled,omitempty"`
 	Interventions []Intervention `json:"interventions,omitempty"`
-	Created       time.Time      `json:"created"`
-	Changed       time.Time      `json:"changed"`
-	Finished      time.Time      `json:"finished,omitzero"`
+	// Handovers are what each of its sessions that ended before it was
+	// finished left the next, oldest first.
+	Handovers []Handover `json:"handovers,omitempty"`
+	Created   time.Time  `json:"created"`
+	Changed   time.Time  `json:"changed"`
+	Finished  time.Time  `json:"finished,omitzero"`
 }
 
 // Result is what a finished task gives back.
@@ -180,6 +188,36 @@ type Session struct {
 	// and archive.
 	Ended     time.Time `json:"ended,omitzero"`
 	EndReason string    `json:"end_reason,omitempty"`
+	// Compactions are how many times its harness compacted the
+	// conversation (its PostCompact hook), the platform's too.
+	Compactions int `json:"compactions,omitempty"`
+	// HandoverAsked is the dispatcher's request that it hand its task
+	// over, once one is made.
+	HandoverAsked *HandoverAsk `json:"handover_asked,omitempty"`
+	// PassedTo is the session its volume went to at a hand-over.
+	PassedTo string `json:"passed_to,omitempty"`
+}
+
+// HandoverAsk is the dispatcher's request for a hand-over.
+type HandoverAsk struct {
+	At time.Time `json:"at"`
+	// Why: compactions, budget or deadline; Words says it.
+	Why   string `json:"why"`
+	Words string `json:"words"`
+}
+
+// Handover is what a session left the next one of its task.
+type Handover struct {
+	From string `json:"from"`
+	// To is the session that took it, empty while the task waits for the
+	// owner (a hand-over at its budget or deadline).
+	To   string    `json:"to,omitempty"`
+	At   time.Time `json:"at"`
+	Why  string    `json:"why"`
+	By   string    `json:"by"`
+	Text string    `json:"text"`
+	// Volume is the volume the next session took over, if it took one.
+	Volume string `json:"volume,omitempty"`
 }
 
 // Profile is what a session runs on, frozen at its start.

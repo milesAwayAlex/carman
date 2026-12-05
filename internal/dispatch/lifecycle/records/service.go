@@ -48,6 +48,12 @@ type Service struct {
 	// Tell sends a message from the dispatcher itself: a child's end to
 	// its parent's session. Nil tells nobody.
 	Tell func(ctx context.Context, to, body string) error
+	// HandoverAt is the compaction at which a session is asked to hand
+	// its task over (2 when zero); HandoverWait how long it has to,
+	// after which the dispatcher hands over with what it has (30 minutes
+	// when zero).
+	HandoverAt   int
+	HandoverWait time.Duration
 	// Log says what went wrong where nobody is waiting on an answer.
 	Log func(msg string, args ...any)
 }
@@ -711,23 +717,34 @@ func (s *Service) StartSession(ctx context.Context, task string, p Profile) (Ses
 		if Finished(t.State) {
 			return fmt.Errorf("%w: task %s is %s", ErrInvalid, t.ID, t.State)
 		}
-		now := tx.Now()
-		out = Session{ID: NewSessionID(), Agent: t.Agent, Task: t.ID, Seq: len(t.Sessions) + 1, Tier: TierPod,
-			Activity: NoHarn, Profile: p, Created: now, Changed: now}
-		if err := tx.PutSession(out); err != nil {
+		out, err = startIn(tx, &t, p, nil)
+		if err != nil {
 			return err
 		}
-		t.Sessions = append(t.Sessions, out.ID)
-		t.Changed = now
-		if err := tx.PutTask(t); err != nil {
-			return err
-		}
-		if err := taskEvent(tx, TaskSession, t, map[string]any{"session": out.ID, "seq": out.Seq}); err != nil {
-			return err
-		}
-		return sessionEvent(tx, SessionStarted, out, map[string]any{"profile": p})
+		return tx.PutTask(t)
 	})
 	return out, err
+}
+
+// startIn records the next session of a task in a transaction, on the
+// tier pod, and adds it to the task, which the caller puts.
+func startIn(tx Tx, t *Task, p Profile, data map[string]any) (Session, error) {
+	now := tx.Now()
+	out := Session{ID: NewSessionID(), Agent: t.Agent, Task: t.ID, Seq: len(t.Sessions) + 1, Tier: TierPod,
+		Activity: NoHarn, Profile: p, Created: now, Changed: now}
+	if err := tx.PutSession(out); err != nil {
+		return out, err
+	}
+	t.Sessions = append(t.Sessions, out.ID)
+	t.Changed = now
+	if err := taskEvent(tx, TaskSession, *t, map[string]any{"session": out.ID, "seq": out.Seq}); err != nil {
+		return out, err
+	}
+	if data == nil {
+		data = map[string]any{}
+	}
+	data["profile"] = p
+	return out, sessionEvent(tx, SessionStarted, out, data)
 }
 
 // SessionEvent changes a session's record and appends

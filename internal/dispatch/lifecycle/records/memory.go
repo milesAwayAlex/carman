@@ -210,6 +210,7 @@ func compareStrings(a, b string) int {
 func clone(t Task) Task {
 	t.Sessions = slices.Clone(t.Sessions)
 	t.Interventions = slices.Clone(t.Interventions)
+	t.Handovers = slices.Clone(t.Handovers)
 	if t.Result != nil {
 		r := *t.Result
 		r.Links = slices.Clone(r.Links)
@@ -234,6 +235,10 @@ func cloneSession(s Session) Session {
 	if s.Tiering != nil {
 		c := *s.Tiering
 		s.Tiering = &c
+	}
+	if s.HandoverAsked != nil {
+		c := *s.HandoverAsked
+		s.HandoverAsked = &c
 	}
 	return s
 }

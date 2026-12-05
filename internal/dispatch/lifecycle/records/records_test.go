@@ -37,13 +37,21 @@ func (t *told) tell(_ context.Context, to, body string) error {
 }
 
 type starter struct {
-	s    *Service
-	fail error
+	s     *Service
+	fail  error
+	begun int
 }
 
 func (st *starter) Begin(ctx context.Context, task string) (Session, error) {
 	if st.fail != nil {
 		return Session{}, st.fail
+	}
+	st.begun++
+	// As the runner does: the task's latest session, if it has not ended.
+	if t, ok, err := st.s.Store.Task(ctx, task); err == nil && ok && len(t.Sessions) > 0 {
+		if ss, ok, err := st.s.Store.Session(ctx, t.Sessions[len(t.Sessions)-1]); err == nil && ok && ss.Ended.IsZero() {
+			return ss, nil
+		}
 	}
 	return st.s.StartSession(ctx, task, Profile{Model: "opus", Image: "agent@sha256:1"})
 }
