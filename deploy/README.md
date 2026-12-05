@@ -1252,6 +1252,29 @@ the attempt ends, and `dispatch status` lists such runs:
     runs whose model the harness changed by itself, or would have, last seven days:
       12-04 20:00 price-review review: asked for claude-opus-5-5, answered by claude-sonnet-5-5
 
+A session at a terminal prints no such record, so its harness's own
+word is read (ADR new-model-switch-is-told): when a harness changes a
+session's model by itself it writes an entry into the conversation's
+record, the session's hook finds it at the end of the turn, and the
+dispatcher records it (`session.model.switched`). You are told through
+the notices when a session is put off its model (not again for each
+switch that follows while it is off; three times a day for a session at
+most): which session, what it asked for, what answers it now, the line
+its harness showed, and what puts it back. For
+one that stays (the model needs usage credits the account has not), once
+the account has room: `/exit` in the session and `carman go NAME`, which
+opens it again on its conversation, on the model it is started with
+there, or `/model`
+there. One that is for a turn ends by itself. Until it is back on its
+model, another model is chosen for it, or you have been to it (going to
+it says you have seen it), `carman go --list` and `carman top` count it
+among the sessions that need you:
+
+    desk/upgrade   busy, its model was changed   ...; its harness changed its model: asked for claude-opus-5-5, on claude-sonnet-5-5 since 2026-12-04 04:12 UTC (the model needs usage credits on this account)
+
+A run answered by another model is told the same way, as a notice that
+asks nothing of you. Nothing puts a session back by itself.
+
 To have the harness not do it at all:
 
     agent:

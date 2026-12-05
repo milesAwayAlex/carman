@@ -67,14 +67,19 @@ func (s *Service) Visit(ctx context.Context, c Caller, id string) error {
 	if !c.Owner {
 		return fmt.Errorf("%w: a visit is the owner's to record", ErrForbidden)
 	}
-	if _, ok, err := s.Store.GetSession(ctx, id); err != nil {
+	x, ok, err := s.Store.GetSession(ctx, id)
+	if err != nil {
 		return err
 	} else if !ok {
 		return fmt.Errorf("%w: session %s", ErrUnknown, id)
 	}
 	at := s.now().UTC()
-	return s.Store.Emit(ctx, dispatch.Event{ID: TypeVisited + "/" + id + "/" + at.Format(time.RFC3339Nano),
-		Type: TypeVisited, Source: Source, Subject: id, Time: at})
+	if err := s.Store.Emit(ctx, dispatch.Event{ID: TypeVisited + "/" + id + "/" + at.Format(time.RFC3339Nano),
+		Type: TypeVisited, Source: Source, Subject: id, Time: at}); err != nil {
+		return err
+	}
+	// He has seen which model it is on (ADR new-model-switch-is-told).
+	return s.seenSwitched(ctx, x)
 }
 
 // Read marks messages read by the caller; only messages to it.
@@ -244,6 +249,12 @@ type Peer struct {
 	Opened   string `json:"opened,omitempty"`
 	Reopened string `json:"reopened,omitempty"`
 	Closed   string `json:"closed,omitempty"`
+	// Switched says, of a session whose harness put it off its model and
+	// that is marked so (not back on it, no other chosen, not seen by the
+	// owner), what it asked for, what it is on, since when and why (ADR
+	// new-model-switch-is-told); SwitchedAt is since when.
+	Switched   string    `json:"switched,omitempty"`
+	SwitchedAt time.Time `json:"switched_at,omitzero"`
 }
 
 // Peers are who is worth writing to: the owner, the agents a message
@@ -325,6 +336,11 @@ func (s *Service) Peers(ctx context.Context, c Caller, since time.Duration, all 
 		}
 		// Whether it needs the owner (ADR 0057): when it went idle, and
 		// when he last went to it. For him and his machine.
+		// So does one whose harness put it off its model, busy or idle,
+		// while the mark is on its record.
+		if x.Switched != nil {
+			p.Switched, p.SwitchedAt = x.Switched.Says(), x.Switched.At
+		}
 		if on && x.State == Idle && (c.Owner || c.Host) && !s.isPlace(x.Agent) {
 			p.IdleSince = x.IdleAt
 			if vs, err := s.Store.OfTypeAbout(ctx, TypeVisited, x.ID); err == nil && len(vs) > 0 {

@@ -169,6 +169,9 @@ func (d *Dispatcher) PutSession(ctx context.Context, s message.Session) (message
 			if prev.PodUID == s.PodUID && prev.State != message.Ended && !prev.Started.IsZero() {
 				s.Started = prev.Started
 			}
+			// What only AmendSession changes stays as the row has it: a
+			// writer with an older copy does not undo it.
+			s.Opened, s.Reopened, s.Closed, s.Switched = prev.Opened, prev.Reopened, prev.Closed, prev.Switched
 		}
 		if s.Started.IsZero() {
 			s.Started = now
@@ -181,9 +184,9 @@ func (d *Dispatcher) PutSession(ctx context.Context, s message.Session) (message
 	return prev, found, err
 }
 
-// CloseSession puts who closed a session on its record and changes
-// nothing else of it.
-func (d *Dispatcher) CloseSession(ctx context.Context, id string, by message.Opening) (message.Session, bool, error) {
+// AmendSession changes one thing of a session's record, under the
+// record's lock, and nothing else of it.
+func (d *Dispatcher) AmendSession(ctx context.Context, id string, change func(*message.Session)) (message.Session, bool, error) {
 	if d.schema < 4 {
 		return message.Session{}, false, errNoSessions
 	}
@@ -199,7 +202,7 @@ func (d *Dispatcher) CloseSession(ctx context.Context, id string, by message.Ope
 			return err
 		}
 		x, found = old[0], true
-		x.Closed = &by
+		change(&x)
 		b, _ := json.Marshal(x)
 		_, err = tx.Exec(ctx, `UPDATE marks SET value = $2 WHERE name = $1`, sessionMark+id, string(b))
 		return err

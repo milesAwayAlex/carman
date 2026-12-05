@@ -35,6 +35,19 @@ type session struct {
 	// (ADR 0091); empty where the dispatcher does not
 	// say. Closed is who closed or forgot it, in a line, if somebody did.
 	OpenedBy, Closed string
+	// Switched says, of a session the dispatcher marks as put off its
+	// model by its harness, what it asked for and what it is on (ADR
+	// new-model-switch-is-told); SwitchedAt since when.
+	Switched   string
+	SwitchedAt time.Time
+}
+
+// moved says the session's harness put it off its model and the dispatcher
+// marks it so: it runs, at a terminal, on a model nobody chose. (The mark
+// goes when it is back, when another model is chosen, and when the owner
+// goes to it.) A job's session is not judged: its run's record says it.
+func (s session) moved() bool {
+	return s.Switched != "" && s.Running && s.Mode == "interactive"
 }
 
 // By is what a session is gone to by, and what --print gives: AGENT/NAME
@@ -71,8 +84,9 @@ func (s session) finished() time.Time {
 }
 
 // needs says the session needs the owner: it sent him something he has
-// not read, or finished a turn he has not seen.
-func (s session) needs() bool { return s.ForOwner > 0 || s.unseen() }
+// not read, finished a turn he has not seen, or was put on another model
+// by its harness since he was last at it.
+func (s session) needs() bool { return s.ForOwner > 0 || s.unseen() || s.moved() }
 
 // needing is the line above the list: how many need the owner.
 func needing(all []session) string {
@@ -102,7 +116,7 @@ func (s session) rank() int {
 		return 0
 	case s.ForOwner > 0:
 		return 1
-	case s.unseen():
+	case s.unseen(), s.moved():
 		return 2
 	case !s.Running:
 		return 5
@@ -130,7 +144,7 @@ func sessions(peers []message.Peer) []session {
 		_, id := message.Split(p.Address)
 		s := session{ID: id, Agent: p.Agent, Name: p.Name, Pod: p.Pod, Mode: p.Mode, Running: p.Running, ForOwner: p.ForOwner,
 			Standing: p.Standing, Seen: p.Seen, Latest: p.Named != "", State: "not running", Finished: p.IdleSince, Visited: p.Visited, Told: told,
-			OpenedBy: p.OpenedBy, Closed: p.Closed}
+			OpenedBy: p.OpenedBy, Closed: p.Closed, Switched: p.Switched, SwitchedAt: p.SwitchedAt}
 		// A dispatcher from before these were told apart says them in words:
 		// "interactive in POD", "last in POD".
 		// Such a one does not say which agents are standing either: a
@@ -182,6 +196,9 @@ func (s session) opener() string {
 	if s.Closed != "" {
 		out += "; closed by " + s.Closed
 	}
+	if s.Switched != "" {
+		out += "; its harness changed its model: " + s.Switched
+	}
 	return out
 }
 
@@ -202,6 +219,10 @@ func (s session) what(now time.Time) string {
 	}
 	if s.ForOwner > 0 {
 		what += fmt.Sprintf(", %d unread for you", s.ForOwner)
+	}
+	// On another model than it asked for, by its harness's own doing.
+	if s.moved() {
+		what += ", its model was changed"
 	}
 	switch {
 	case !s.Running && !s.Standing:

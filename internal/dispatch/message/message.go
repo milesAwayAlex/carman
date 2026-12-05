@@ -62,7 +62,7 @@ const (
 // Types are the event types of messaging, for their retention.
 var Types = []string{TypeSent, TypeDelivered, TypeUndelivered, TypeRead, TypeWaiting, TypeRefused,
 	TypeSessionStarted, TypeSessionEnded, TypeWatch, TypeWatched, TypeClientRefused, TypeClientRefusedEnded, TypeWaited,
-	TypeSessionOpening, TypeSessionClosed}
+	TypeSessionOpening, TypeSessionClosed, TypeModelSwitched, TypeModelBack, TypeModelSettled}
 
 // Message is what a message.sent event carries.
 type Message struct {
@@ -148,6 +148,11 @@ type Session struct {
 	Opened   *Opening `json:"opened,omitempty"`
 	Reopened *Opening `json:"reopened,omitempty"`
 	Closed   *Opening `json:"closed,omitempty"`
+	// Switched is the change of model its harness made by itself that it
+	// has not come back from: asked for one model, answered by another
+	// (ADR new-model-switch-is-told). Nil: on the model it asked for, as
+	// far as its harness said.
+	Switched *ModelSwitch `json:"switched,omitempty"`
 }
 
 const (
@@ -186,11 +191,18 @@ type Store interface {
 	About(ctx context.Context, subject string) ([]dispatch.Record, error)
 	Answers(ctx context.Context, id string) ([]dispatch.Record, error)
 	OfTypeAbout(ctx context.Context, typ, subject string) ([]dispatch.Record, error)
+	// PutSession records where a session is and what it is doing. Who
+	// opened it, opened it again and closed it, and the model its harness
+	// moved it to, are not its to change: of a session there is a record
+	// of, they stay as the record has them, whatever s says, and only
+	// AmendSession changes them. So a writer that read the record a
+	// moment ago does not undo what was amended since.
 	PutSession(ctx context.Context, s Session) (Session, bool, error)
-	// CloseSession puts who closed a session on its record as it is then,
-	// and changes nothing else of it: not what it last said it was doing,
-	// nor when it was last heard from. It gives the record, if there is one.
-	CloseSession(ctx context.Context, id string, by Opening) (Session, bool, error)
+	// AmendSession changes one thing of a session's record as it is then,
+	// under the record's lock, and nothing else of it: not what it last
+	// said it was doing, nor when it was last heard from. It gives the
+	// record as changed, if there is one.
+	AmendSession(ctx context.Context, id string, change func(*Session)) (Session, bool, error)
 	GetSession(ctx context.Context, id string) (Session, bool, error)
 	Sessions(ctx context.Context, agent string, since time.Time) ([]Session, error)
 	// Correspondents are the session addresses that sent or were sent a

@@ -339,6 +339,8 @@ type hookInput struct {
 	// manual or auto.
 	Source  string `json:"source"`
 	Trigger string `json:"trigger"`
+	// The conversation's record, a file the harness adds to.
+	TranscriptPath string `json:"transcript_path"`
 	// What a StopFailure hook is told of the error, by whichever name.
 	Error        any `json:"error"`
 	ErrorMessage any `json:"error_message"`
@@ -452,6 +454,35 @@ func hook(ctx context.Context, flags map[string][]string) error {
 		out := map[string]any{"hookSpecificOutput": map[string]string{"hookEventName": event, "additionalContext": text}}
 		json.NewEncoder(os.Stdout).Encode(out)
 	}
+	// What the harness wrote into the conversation's record about changing
+	// the model by itself, since the last look (ADR
+	// new-model-switch-is-told). Told when there is something to tell.
+	lookedBy := func(c *api.Client) {
+		r, tell := lookForSwitches(in.SessionID, in.TranscriptPath)
+		if !tell {
+			return
+		}
+		err := c.Do(ctx, http.MethodPost, "/v1/sessions/model", nil, r, nil)
+		var refused *api.Refused
+		switch {
+		case err == nil:
+			toldSwitches(in.SessionID, r)
+		case !errors.As(err, &refused):
+			// The dispatcher was not reached: owed, and told with the next look.
+		case refused.Status == http.StatusNotFound:
+			// A dispatcher from before this: it is not asked again for a
+			// while, so that no session posts three times a turn to no end.
+			notBefore(in.SessionID, time.Now().Add(askAgainAfter))
+		case refused.Status == http.StatusBadRequest:
+			// What it will never take is not kept to be sent for ever.
+			fmt.Fprintf(os.Stderr, "dispatcher: what this session's record says of its model was refused and is dropped: %v\n", err)
+			toldSwitches(in.SessionID, r)
+		default:
+			// Not this pod's session to the dispatcher (yet, or any more).
+			notBefore(in.SessionID, time.Now().Add(askAgainSoon))
+		}
+	}
+	looked := func() { lookedBy(c) }
 	if w := one(flags, "wait", ""); w != "" {
 		if kind == "headless" {
 			// A headless run is not woken: it ends, and a message that comes
@@ -463,6 +494,21 @@ func hook(ctx context.Context, flags map[string][]string) error {
 		if err != nil {
 			return nil
 		}
+		// The harness writes a turn's last lines into the record after its
+		// Stop hooks have run (seen on 2.1.332: the turn's last answer was
+		// not there when the hook looked). The listener, which holds
+		// nothing up, looks again a moment later, beside its listening: a
+		// session that then stays idle is not left unread until its next
+		// turn. With the client as it is here: one that gives up soon.
+		quick, after, ended := *c, lateLook, make(chan struct{})
+		defer close(ended)
+		go func() {
+			select {
+			case <-ended:
+			case <-time.After(after):
+				lookedBy(&quick)
+			}
+		}()
 		c.HTTP = &http.Client{}
 		// A listener outlives a harness that is killed: it would take the
 		// next message for a session nobody runs (ADR 0053). It listens
@@ -516,6 +562,11 @@ func hook(ctx context.Context, flags map[string][]string) error {
 		if place != "" || os.Getenv("AGENT_INTERACTIVE") != "" {
 			recordHarness(in.SessionID)
 		}
+		// From here on its conversation's record is read as it grows: what
+		// it holds of before is not this start's to tell.
+		if in.Source != "compact" {
+			lookFrom(in.SessionID, in.TranscriptPath)
+		}
 		// An interactive session waits at its prompt once started, and its
 		// waiter (the same hook with --wait) is listening already.
 		state := message.Busy
@@ -563,6 +614,8 @@ func hook(ctx context.Context, flags map[string][]string) error {
 		_ = present(message.Busy)
 		t, _ := take("prompt", 0)
 		say("UserPromptSubmit", t.Text)
+		// What the turn before left unread at its end.
+		looked()
 	case "PostToolBatch", "PostToolUse":
 		t, _ := take("tool", 0)
 		say(in.Event, t.Text)
@@ -574,12 +627,14 @@ func hook(ctx context.Context, flags map[string][]string) error {
 			return nil
 		}
 		_ = present(message.Idle)
+		looked()
 	case "StopFailure":
 		// The turn ended on an error of the model's API, not by itself: no
 		// Stop hook runs then. The session is idle; the dispatcher is
 		// told why, and tells it to go on.
 		_ = c.Do(ctx, http.MethodPost, "/v1/sessions", nil, message.Presence{Session: in.SessionID, State: message.Idle,
 			Name: name, Kind: kind, Cwd: in.Cwd, Cut: in.failure()}, nil)
+		looked()
 	case "PostCompact":
 		// The harness has compacted the conversation: by its own rule, at
 		// a person's word, or at the platform's (ADR 0088).
@@ -653,6 +708,10 @@ func peerLine(p message.Peer, me string) string {
 		if p.Closed != "" {
 			what += "; closed by " + p.Closed
 		}
+	}
+	// A model its harness changed by itself, while it is not back on it.
+	if p.Kind == "session" && p.Switched != "" {
+		what += "; its harness changed its model: " + p.Switched
 	}
 	return fmt.Sprintf("%-28s %s: %s%s", addr, who, what, mine)
 }

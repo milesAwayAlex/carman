@@ -40,7 +40,16 @@ const (
 )
 
 // Watched are the event types that may give a notice.
-var Watched = []string{kube.TypeJobEnded, kube.TypeRunMissed, dispatch.TypeNotStarted, dispatch.TypeOverran, dispatch.TypeMissed, TypeMessage}
+var Watched = []string{kube.TypeJobEnded, kube.TypeRunMissed, dispatch.TypeNotStarted, dispatch.TypeOverran, dispatch.TypeMissed, TypeMessage,
+	TypeModelSwitched, TypeRunUsage}
+
+// A harness that changed a model by itself (ADR
+// new-model-switch-is-told): a session's, as its conversation's record
+// said it, and a run's, as the run's own record of use says it.
+const (
+	TypeModelSwitched = "session.model.switched"
+	TypeRunUsage      = "run.usage"
+)
 
 // TypeMessage is a message (ADR 0045): one for the owner is a notice.
 const TypeMessage = "message.sent"
@@ -380,10 +389,86 @@ func (n *Notifier) Compose(ctx context.Context, r dispatch.Record) (Notice, bool
 			no.Text += fmt.Sprintf(" To go to its session: carman go %s (a job's kept conversation: with CARMAN_CHECKOUT set to a checkout, or as it then says).", id)
 		}
 		no.Text += fmt.Sprintf(" (%s, message %s.)", m.From, m.ID)
+	case TypeModelSwitched:
+		var w struct {
+			Session, Name, Agent, Mode, Kind, Why, From, To, Words string
+			Default, Local, Tell                                   bool
+			At                                                     time.Time
+		}
+		// Only the one the dispatcher marked to be told: the first that
+		// put a session off its model, within the day's bound. Those
+		// that follow while it is off, a request run again elsewhere and
+		// a job's session (its run says the same in its own record of
+		// use, which is told below) are recorded and not told.
+		if json.Unmarshal(r.Data, &w) != nil || !w.Tell || w.Local || w.Mode == "headless" || w.From == "" || w.To == "" {
+			return no, false
+		}
+		who := "session " + line(w.Name, 80)
+		if w.Name == "" {
+			who = "a session"
+		}
+		if w.Agent != "" {
+			who += " of agent " + line(w.Agent, 80)
+		}
+		id := w.Session
+		if len(id) > 8 {
+			id = id[:8]
+		}
+		no.Title = fmt.Sprintf("The harness changed the model of %s", who)
+		no.Text = fmt.Sprintf("The harness of %s changed its model by itself at %s: it asked for %s and is now answered by %s.", who, at(w.At), line(w.From, 80), line(w.To, 80))
+		if w.Words != "" {
+			no.Text += fmt.Sprintf(" The harness said: %s.", strings.TrimRight(line(w.Words, 200), "."))
+		}
+		switch {
+		case w.Kind == "model_fallback":
+			no.Text += " That is for the turn: the harness asks for its model again at the next one, and the list says when it is back."
+		case n.Place != "" && w.Agent == n.Place:
+			// On the owner's own machine: in a terminal of his.
+			no.Text += fmt.Sprintf(" It stays there until somebody changes it: /model there puts it back once the account has room for %s.", line(w.From, 80))
+			no.Text += fmt.Sprintf(" (Session %s.)", id)
+			return no, true
+		case w.Default:
+			no.Text += fmt.Sprintf(" It made %s its default too. To put the session back once the account has room for %s: /exit there, then carman go %s, which opens it again on its conversation, on the model it is started with there; or /model there.", line(w.To, 80), line(w.From, 80), id)
+		default:
+			no.Text += fmt.Sprintf(" It stays there until somebody changes it. To put the session back once the account has room for %s: /exit there, then carman go %s, which opens it again on its conversation, on the model it is started with there; or /model there.", line(w.From, 80), id)
+		}
+		no.Text += fmt.Sprintf(" It is marked in carman go --list until it is back or you have been to it. (Session %s.)", id)
+	case TypeRunUsage:
+		var u struct {
+			Agent, Routine, Task, Message string
+			Switched                      []string
+		}
+		if json.Unmarshal(r.Data, &u) != nil || len(u.Switched) == 0 {
+			return no, false
+		}
+		what := "A run of " + line(u.Routine, 80)
+		if u.Routine == "" {
+			what = "A run"
+		}
+		if u.Agent != "" {
+			what += " (agent " + line(u.Agent, 80) + ")"
+		}
+		said := make([]string, 0, 3)
+		for _, s := range u.Switched[:min(len(u.Switched), 3)] {
+			said = append(said, line(s, 200))
+		}
+		no.Urgency, no.Importance = "whenever", "low"
+		no.Title = what + " was answered by another model than it asked for"
+		no.Text = fmt.Sprintf("%s was answered by another model than it asked for: %s. Its harness changed the model by itself; the run went on and its work stands as done by that model. Nothing is to be put back: its next run asks for its own model again. Which runs this happened in: %s.",
+			what, strings.Join(said, "; "), n.deploy("dispatch status"))
 	default:
 		return no, false
 	}
 	return no, true
+}
+
+// line is a word somebody else wrote, as one line of modest length.
+func line(s string, most int) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if r := []rune(s); len(r) > most {
+		s = string(r[:most]) + "…"
+	}
+	return s
 }
 
 func zoneOr(z string) string {

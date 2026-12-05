@@ -481,3 +481,46 @@ func TestR2TheListSaysWhoOpenedASession(t *testing.T) {
 		}
 	}
 }
+
+// TestR2TheListSaysWhoseModelItsHarnessChanged (ADR
+// new-model-switch-is-told): a session the dispatcher marks as put off
+// its model by its harness needs the owner, busy or idle, and its line
+// says what it asked for and what it is on; a job's session and one that
+// does not run do not.
+func TestR2TheListSaysWhoseModelItsHarnessChanged(t *testing.T) {
+	now := time.Now()
+	says := "asked for claude-strong-5, on claude-small-5 since 2026-12-04 04:12 UTC (the model needs usage credits on this account)"
+	peer := func(name, switched string) message.Peer {
+		p := message.Peer{Address: "session/" + name + "-0000-1111", Kind: "session", Agent: "desk", Name: name, Named: "desk/" + name, Running: true, State: message.Busy,
+			Pod: "agent-desk-0", Mode: "interactive", Standing: true, Seen: now, Switched: switched}
+		if switched != "" {
+			p.SwitchedAt = now.Add(-time.Hour)
+		}
+		return p
+	}
+	job := peer("job", says)
+	job.Mode, job.Standing = "headless", false
+	gone := peer("gone", says)
+	gone.Running, gone.State = false, "not running (kept)"
+	all := sessions([]message.Peer{peer("fine", ""), job, peer("moved", says), gone})
+	if len(all) != 4 || needing(all) != "1 needs you" || all[0].Name != "moved" {
+		t.Fatalf("%s, first %s: %+v", needing(all), all[0].Name, all)
+	}
+	for _, s := range all {
+		line, row := s.line(now), s.row(now)
+		switch s.Name {
+		case "moved":
+			if !s.needs() || !strings.Contains(line, "busy, its model was changed") || !strings.HasSuffix(line, "; its harness changed its model: "+says) || !strings.Contains(row, "its harness changed its model: asked for claude-strong-5, on claude-small-5") {
+				t.Errorf("%s:\n%s\n%s", s.Name, line, row)
+			}
+		case "job", "gone":
+			if s.needs() || strings.Contains(line, "its model was changed") {
+				t.Errorf("%s, which is not at a terminal he can go to:\n%s", s.Name, line)
+			}
+		case "fine":
+			if s.needs() || strings.Contains(line, "model") || strings.Contains(row, "model") {
+				t.Errorf("one on its model:\n%s\n%s", line, row)
+			}
+		}
+	}
+}

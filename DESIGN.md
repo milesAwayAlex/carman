@@ -854,6 +854,23 @@ which are the weakest parts. Three things are meant to keep that manageable:
   The value is off as shipped: the variable also stops the harness
   running a refused request again on another model, and compaction of a
   session answered on usage credits.
+- A change of model by a harness is told (ADR new-model-switch-is-told,
+  proposed): the harness writes an entry of its own into the
+  conversation's record when it changes a session's model by itself, and
+  the session's hook, at the end of each turn, a moment after it (the
+  harness writes a turn's last lines after its hooks) and at the start
+  of the next, reads what the record gained (bounded; never failing the
+  hook) and tells the dispatcher,
+  which records each switch once (`session.model.switched`), marks the
+  session as off its model until the model asked for answers again
+  (`session.model.back`), another is chosen for it or the owner goes to
+  it (`session.model.settled`), tells the owner through its notices when
+  the mark is set (not for the switches that follow, and a bounded
+  number a day; a run's `switched` too), and has the owner's list count
+  the session among those that need him while it is marked. The mark,
+  like who opened and closed a session, is changed only under the
+  record's lock: a writer of the whole record keeps them as they are.
+  Putting a session back by itself is described and not built.
 - An installation's skills (ADR 0089, proposed): each
   folder of the definition's `skills/` is a skill in the harness's own
   format, a `SKILL.md` and any files beside it, and a deploy publishes

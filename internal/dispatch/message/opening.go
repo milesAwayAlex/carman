@@ -446,7 +446,7 @@ func (s *Service) Closing(ctx context.Context, c Caller, r ClosingRequest) error
 	// On the record as it is now: a report of its harness written since
 	// it was read above stays, and it is not thereby heard from.
 	o := s.opener(ctx, c, r.BySession, r.How, r.From)
-	x, found, err := s.Store.CloseSession(ctx, x.ID, o)
+	x, found, err := s.Store.AmendSession(ctx, x.ID, func(y *Session) { y.Closed = &o })
 	if err != nil {
 		return err
 	}

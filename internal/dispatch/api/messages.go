@@ -216,6 +216,21 @@ func (s *Server) opening(_ http.ResponseWriter, r *http.Request, _ Role) (any, e
 	return map[string]string{"opening": req.Name + req.Session}, messageErr(m.Opening(r.Context(), c, req))
 }
 
+// modelReported: a session's hook says what its harness wrote into the
+// conversation's record about changing the model by itself (ADR
+// new-model-switch-is-told).
+func (s *Server) modelReported(_ http.ResponseWriter, r *http.Request, _ Role) (any, error) {
+	m, c, err := s.messaging(r)
+	if err != nil {
+		return nil, err
+	}
+	var req message.ModelReport
+	if err := decode(r, &req); err != nil {
+		return nil, err
+	}
+	return map[string]int{"switches": len(req.Switches)}, messageErr(m.ModelReported(r.Context(), c, req))
+}
+
 func (s *Server) closing(_ http.ResponseWriter, r *http.Request, _ Role) (any, error) {
 	m, c, err := s.messaging(r)
 	if err != nil {

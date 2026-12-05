@@ -88,7 +88,16 @@ func (c *Client) Raw(ctx context.Context, method, path string, query url.Values,
 		if json.Unmarshal(b, &e) != nil || e.Error == "" {
 			e.Error = strings.TrimSpace(string(b))
 		}
-		return nil, fmt.Errorf("%s %s: %s: %s", method, path, resp.Status, e.Error)
+		return nil, &Refused{Status: resp.StatusCode, words: fmt.Sprintf("%s %s: %s: %s", method, path, resp.Status, e.Error)}
 	}
 	return resp, nil
 }
+
+// Refused is an answer that was not a success: its status, for a caller
+// that does something else for one than for another, and the words.
+type Refused struct {
+	Status int
+	words  string
+}
+
+func (r *Refused) Error() string { return r.words }

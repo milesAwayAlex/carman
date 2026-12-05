@@ -167,6 +167,78 @@ func TestR10AMessageToTheOwnerSaysWhatItIsAbout(t *testing.T) {
 	}
 }
 
+// TestR10TheOwnerIsToldOfAHarnessSwitch (ADR new-model-switch-is-told):
+// a session whose harness changed its model by itself is a notice, once,
+// that says which session, what it asked for, what answers it now, why as
+// the harness said it, and what puts it back; a switch for the turn says
+// that it ends by itself; a request run again elsewhere and a job's
+// session are none (a job's run says it in its own record, which is one);
+// a run that was answered by another model is one that asks nothing.
+func TestR10TheOwnerIsToldOfAHarnessSwitch(t *testing.T) {
+	n := &Notifier{Context: "ctx", Namespace: "ns"}
+	sw := map[string]any{"session": "0123456789abcdef", "name": "upgrade", "agent": "desk", "mode": "interactive", "by": "harness", "tell": true,
+		"kind": "model_consent_fallback", "why": "cancelled", "from": "claude-strong-5", "to": "claude-small-5",
+		"words": "Switched to Small 5 for this session · Strong 5 requires usage credits · /model to change", "at": "2026-12-04T04:12:57Z"}
+	compose := func(typ string, d map[string]any) (Notice, bool) {
+		data, _ := json.Marshal(d)
+		return n.Compose(context.Background(), dispatch.Record{Event: dispatch.Event{ID: typ + "/x", Type: typ, Subject: "s", Data: data}})
+	}
+	no, ok := compose(TypeModelSwitched, sw)
+	if !ok {
+		t.Fatal("a session's switch is a notice")
+	}
+	for _, want := range []string{"session upgrade of agent desk", "asked for claude-strong-5", "answered by claude-small-5", "2026-12-04 04:12 UTC",
+		"Strong 5 requires usage credits", "/exit there, then carman go 01234567", "once the account has room for claude-strong-5", "carman go --list"} {
+		if !strings.Contains(no.Title+" "+no.Text, want) {
+			t.Errorf("the notice lacks %q: %q / %q", want, no.Title, no.Text)
+		}
+	}
+	if strings.Contains(no.Text, "0123456789abcdef") {
+		t.Errorf("the notice carries the whole id: %q", no.Text)
+	}
+	sw["default"] = true
+	if no, _ := compose(TypeModelSwitched, sw); !strings.Contains(no.Text, "It made claude-small-5 its default too") {
+		t.Errorf("a switch the harness made its default: %q", no.Text)
+	}
+	sw["default"], sw["kind"], sw["why"] = false, "model_fallback", "overloaded"
+	if no, _ := compose(TypeModelSwitched, sw); !strings.Contains(no.Text, "That is for the turn") || strings.Contains(no.Text, "/exit") {
+		t.Errorf("a switch for the turn: %q", no.Text)
+	}
+	// On the owner's own machine there is nowhere to be taken.
+	n.Place = "host"
+	sw["kind"], sw["agent"] = "model_consent_fallback", "host"
+	if no, _ := compose(TypeModelSwitched, sw); strings.Contains(no.Text, "carman go") || !strings.Contains(no.Text, "/model there puts it back") {
+		t.Errorf("a session of the owner's machine: %q", no.Text)
+	}
+	n.Place, sw["agent"], sw["kind"] = "", "desk", "model_fallback"
+	// One the dispatcher did not mark to be told (the session was off its
+	// model already, or the day's telling is used up) is none.
+	sw["tell"] = false
+	if _, ok := compose(TypeModelSwitched, sw); ok {
+		t.Error("a switch that is recorded and not to be told is a notice")
+	}
+	sw["tell"], sw["local"] = true, true
+	if _, ok := compose(TypeModelSwitched, sw); ok {
+		t.Error("a request run again elsewhere is a notice")
+	}
+	sw["local"], sw["mode"] = false, "headless"
+	if _, ok := compose(TypeModelSwitched, sw); ok {
+		t.Error("a job's session is a notice beside its run's")
+	}
+	// A run: told, low, and nothing asked of him. One on its model: nothing.
+	run := map[string]any{"agent": "review", "routine": "price-review", "models": []string{"claude-strong-5"},
+		"switched": []string{"asked for claude-strong-5, answered by claude-small-5\nand more"}}
+	no, ok = compose(TypeRunUsage, run)
+	if !ok || no.Importance != "low" || !strings.Contains(no.Title, "A run of price-review (agent review) was answered by another model") ||
+		!strings.Contains(no.Text, "asked for claude-strong-5, answered by claude-small-5") || !strings.Contains(no.Text, "its next run asks for its own model again") || strings.Contains(no.Text, "\n") {
+		t.Errorf("a run answered by another model: %v %q / %q", ok, no.Title, no.Text)
+	}
+	delete(run, "switched")
+	if _, ok := compose(TypeRunUsage, run); ok {
+		t.Error("a run on its own model is a notice")
+	}
+}
+
 // TestR10ANoticeIsCheckedBeforeItIsHandedOn: a notice whose words look like
 // a credential, or match a shape the installation names, is replaced by one
 // that says it was withheld and where to read it, and the replacement is

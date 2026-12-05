@@ -312,6 +312,9 @@ func (s *Service) Present(ctx context.Context, c Caller, p Presence) error {
 		}
 		// Who opened it, and who closed it, are not this word's to change.
 		x.Opened, x.Reopened, x.Closed = known.Opened, known.Reopened, known.Closed
+		// Nor the model its harness moved it to: that is taken off when
+		// the harness's own record says it is back.
+		x.Switched = known.Switched
 	}
 	// A session that starts: one never seen, one that had ended, or one
 	// whose pod is another. Who opened it is put on its record now.
@@ -342,6 +345,14 @@ func (s *Service) Present(ctx context.Context, c Caller, p Presence) error {
 	prev, had, err := s.Store.PutSession(ctx, x)
 	if err != nil {
 		return err
+	}
+	if starts && had {
+		// Who opened it again, on the record as it is now: a whole record
+		// does not change that of a session there is a record of.
+		opened, reopened := x.Opened, x.Reopened
+		if _, _, err := s.Store.AmendSession(ctx, x.ID, func(y *Session) { y.Opened, y.Reopened, y.Closed = opened, reopened, nil }); err != nil {
+			return err
+		}
 	}
 	if state != Ended && (!had || prev.State == Ended || prev.PodUID != c.PodUID) {
 		data, _ := json.Marshal(x)

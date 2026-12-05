@@ -95,7 +95,19 @@ Built so far:
   run's record says, with or without it, when its main conversation was
   answered by another model than the one asked for (`run.usage`:
   `switched`, `switch_refused`; ADR 0090,
-  proposed). An agent's `effort:` (low to max; `agent.effort`
+  proposed). A standing session's too: its hook reads, at the end of
+  each turn, what its harness wrote into the conversation's record about
+  changing the model by itself, the dispatcher records it
+  (`session.model.switched`, `session.model.back`), the owner is told
+  through the notices when a session is put off its model (not for each
+  switch that follows, and a bounded number a day; a run's `switched`
+  as well), and `carman go --list` and `carman top` mark the session as
+  needing him until it is back on its model, another is chosen for it,
+  or he has been to it (ADR
+  new-model-switch-is-told, proposed; nothing puts it back by itself;
+  `scripts/check-model-switch.sh CONTEXT` tries it in a trial with a
+  real harness and no model).
+  An agent's `effort:` (low to max; `agent.effort`
   for all) is the effort its harness is started with, in every start the
   platform makes; the queue's hard items take `queue.strongestEffort`, and
   an item may name its own; each run's record (`run.usage`) says its
