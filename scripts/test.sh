@@ -18,6 +18,10 @@ go mod download >/dev/null 2>&1 || true
 . scripts/clean-env.sh
 left="$(compgen -e | grep -E '^(DISPATCHER_|CMEM_|CARMAN_|AGENT_|TASK_|METER_|KUBERNETES_|KUBECONFIG$|HTTPS?_PROXY$|PG)' || true)"
 [ -z "$left" ] || { echo "scripts/clean-env.sh left these in the environment: $left" >&2; exit 1; }
+[ "$(command -v notify-owner)" = "$(dirname "$CHECK_NOTIFIED")/notify-owner" ] ||
+    { echo "notify-owner is not the checks' stand-in: $(command -v notify-owner)" >&2; exit 1; }
+stubs="$(dirname "$CHECK_NOTIFIED")"
+trap 'rm -rf "$stubs"' EXIT
 strict=""
 [ "${1:-}" != --strict ] || { strict=1; shift; }
 skipped=()
@@ -689,6 +693,10 @@ if command -v helm >/dev/null; then
         grep -A1 'name: DISPATCHER_SESSION_REPOSITORY' <<<"$tiered" | grep -q 's3:https://store.example/b' &&
         grep -A1 'name: DISPATCHER_SESSION_COMPACT_AT' <<<"$tiered" | grep -q '"200000"' ||
         { echo "an agent in the lifecycle with a store does not render the session tiers' template, its store policy and parameters" >&2; exit 1; }
+    # Its restic cache is not in /scratch, the one directory the archive's
+    # reduce step shares with the steps that hold the credentials (review M1).
+    grep -A1 'name: RESTIC_CACHE_DIR' <<<"$tiered" | grep -q 'value: /home/agent/' ||
+        { echo "the session tiers' restic cache is not in the home, which the archive's reduce step does not mount" >&2; exit 1; }
     untiered="$(tiers --set backup.enabled=true --set backup.repository=r)"
     ! grep -q 'session-tier\|DISPATCHER_SESSION_COMPACT' <<<"${untiered//\[backup, session-tier\]/}" ||
         { echo "the session tiers render with no agent in the lifecycle" >&2; exit 1; }
@@ -1309,7 +1317,7 @@ s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
 open(out + "/port", "w").write(str(s.server_address[1]))
 s.serve_forever()' "$reached" &
     recorder=$!
-    trap 'kill "$recorder" 2>/dev/null; rm -rf "$reached"' EXIT
+    trap 'kill "$recorder" 2>/dev/null; rm -rf "$reached" "$stubs"' EXIT
     for _ in $(seq 50); do [ -s "$reached/port" ] && break; sleep 0.1; done
     at="http://127.0.0.1:$(cat "$reached/port")"
     printf 'apiVersion: v1\nkind: Config\nclusters: [{name: c, cluster: {server: "%s"}}]\nusers: [{name: u, user: {token: t}}]\ncontexts: [{name: c, context: {cluster: c, user: u}}]\ncurrent-context: c\n' "$at" > "$reached/kubeconfig"

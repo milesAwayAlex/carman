@@ -25,6 +25,8 @@
 #                       What the command prints is the copy; if it fails, no copy is kept.
 #   BACKUP_KEEP         which copies to keep, as restic's forget takes it
 #                       (for example: --keep-daily 30 --keep-weekly 12); all, if not set
+#   BACKUP_RETRY_LOCK   how long forget, prune and check wait for a lock another
+#                       holds (a session's tier Job, ADR new-session-lifecycle): 10m if not set
 # A tree of files as a tar stream. Names in a stable order, so that restic,
 # which cuts a stream where its content says, finds last night's chunks
 # again and stores only what was added. A transcript is appended to line by
@@ -124,13 +126,17 @@ esac
 restic cat config >/dev/null 2>&1 || restic init || exit 1
 
 failed=""
+# forget, prune and check lock the repository whole: they wait for a
+# session's copy or archive (session-tier) rather than fail the night.
+lock_wait="${BACKUP_RETRY_LOCK:-10m}"
 keep() {  # NAME: what the command after it prints becomes a copy of NAME
     name="$1"; shift
     if restic backup --quiet --host "$from" --tag "$name" --stdin-filename "$name" --stdin-from-command -- "$@"; then
         echo "backup-state: kept a copy of $name"
         if [ -n "${BACKUP_KEEP:-}" ]; then
             # shellcheck disable=SC2086
-            restic forget --quiet --host "$from" --tag "$name" --group-by host,tags $BACKUP_KEEP || failed="$failed $name(old copies not removed)"
+            # Not quiet: a wait for a lock is said in the log.
+            restic forget --retry-lock "$lock_wait" --host "$from" --tag "$name" --group-by host,tags $BACKUP_KEEP || failed="$failed $name(old copies not removed)"
         fi
     else
         echo "backup-state: no copy of $name was kept" >&2
@@ -169,8 +175,8 @@ done
 
 # What forget let go of is removed from the store, and the store is read
 # back: a copy nobody can read is found tonight and not on the day it is needed.
-if [ -n "${BACKUP_KEEP:-}" ]; then restic prune --quiet || failed="$failed prune"; fi
-restic check --quiet || failed="$failed check"
+if [ -n "${BACKUP_KEEP:-}" ]; then restic prune --retry-lock "$lock_wait" --quiet || failed="$failed prune"; fi
+restic check --retry-lock "$lock_wait" --quiet || failed="$failed check"
 
 if [ -n "$failed" ]; then
     echo "backup-state: failed:$failed" >&2

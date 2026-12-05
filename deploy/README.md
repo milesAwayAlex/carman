@@ -268,7 +268,21 @@ setting in the values:
   `untracked.tar`, with `kept.tsv` saying why each was kept, files in no
   repository as they are, and `ignored.tsv` listing the ignored paths
   dropped, with their sizes. The Jobs come
-  from the suspended CronJob `session-tier`, run by the dispatcher.
+  from the suspended CronJob `session-tier`, run by the dispatcher. An
+  archive reads the session's own repositories in a Job of its own, from
+  the suspended CronJob `session-reduce`: its account `session-reduce` has
+  no cloud identity (give it no annotations) and no token, and the policy
+  `session-reduce-reaches-nothing` denies it all traffic, which holds where
+  the cluster enforces NetworkPolicy; git there runs nothing the
+  repositories' configuration names. Its work passes on a scratch volume
+  `session-ID-scratch-UNIX`, deleted after. Its commands and the nightly job's forget, prune
+  and check wait for each other's lock (`BACKUP_RETRY_LOCK` in
+  `backup.env`: 20m for the sessions', 10m for the night's; the night's
+  `backup.deadlineSeconds` has to leave room for it). A hot session's
+  volume is in no backup: it is copied only when it goes cold. Volumes and
+  Jobs labelled as a session's that no record names are deleted an hour
+  after they were made, as `lifecycle.session.swept` in the dispatcher's
+  log.
 - **The installation's own definition.** Which agents run, on what
   schedule and models, what each is told to do, and the installation's
   commands are not in this repository: they are the values, routines and
@@ -1154,7 +1168,9 @@ and pods (the ended ones on a volume it removes); the sandbox's
 grants it. It reaches every PVC, pod and Job of the namespace (the
 library's volume and the dispatcher's database volume too): Kubernetes'
 roles cannot name objects made later, and only the dispatcher's code keeps
-it to the sessions' own. `sessions.volume.madeElsewhere` is for a trial whose dispatcher
+it to the sessions' own: it reads each object before deleting it, refuses
+one not labelled as a session's (`lifecycle=session` or `volume-job`), on
+record, and deletes only the object it read (by its uid). `sessions.volume.madeElsewhere` is for a trial whose dispatcher
 has not been given it yet (the check makes the volume); leave it off in an
 installation.
 

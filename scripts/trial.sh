@@ -322,7 +322,7 @@ def refs(v):
                 if where.get("template") in classes:
                     where["template"] = pre + where["template"]
             v["value"] = json.dumps(s)
-        elif n in ("DISPATCHER_NOTICE_CLASS", "DISPATCHER_SESSION_TIER_TEMPLATE") and val in classes:
+        elif n in ("DISPATCHER_NOTICE_CLASS", "DISPATCHER_SESSION_TIER_TEMPLATE", "DISPATCHER_SESSION_REDUCE_TEMPLATE") and val in classes:
             v["value"] = pre + val
         elif n == "DISPATCHER_SESSION_CACHE_CLAIM" and val:
             v["value"] = pre + val

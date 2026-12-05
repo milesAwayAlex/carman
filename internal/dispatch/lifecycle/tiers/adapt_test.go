@@ -53,6 +53,27 @@ func TestR6_ThroughTheRecords(t *testing.T) {
 	p.Repository, p.Poll = "s3:https://store.example/b", time.Millisecond
 	r := &Reconciler{Store: Records{Service: svc}, Runner: rn, Params: p, Now: c.now}
 
+	// A leftover the sweep deletes is on the log, under its session, which
+	// need have no record.
+	rn.objects = []Object{{Kind: ObjectVolume, Name: "session-0000aaaa-2", Session: "0000aaaa", Created: base.Add(-2 * time.Hour)},
+		{Kind: ObjectVolume, Name: vol, Session: s.ID, Created: base.Add(-2 * time.Hour)}}
+	if err := r.Sweep(ctx); err != nil {
+		t.Fatal(err)
+	}
+	swept := 0
+	for _, e := range mem.Events() {
+		if e.Type == records.SessionPrefix+KindSwept {
+			swept++
+			if e.Subject != "0000aaaa" || !strings.Contains(string(e.Data), "session-0000aaaa-2") {
+				t.Errorf("the sweep's event: %s %s", e.Subject, e.Data)
+			}
+		}
+	}
+	if swept != 1 || !rn.volumes[vol] {
+		t.Fatalf("swept %d on record; the session's own volume kept: %v", swept, rn.volumes[vol])
+	}
+	rn.objects = nil
+
 	c.add(66 * time.Minute)
 	tick(t, r)
 	name := rn.last(t, "copy-")
@@ -87,6 +108,7 @@ func TestR6_ThroughTheRecords(t *testing.T) {
 	}
 
 	// The archive is given the record, the task's words with it.
+	rn.onResult = nil
 	c.add(15 * 24 * time.Hour)
 	if _, err := svc.SessionEvent(ctx, s.ID, "cold-again", nil, func(rs *records.Session) error {
 		rs.Tier, rs.Volume = records.TierCold, ""
@@ -95,7 +117,7 @@ func TestR6_ThroughTheRecords(t *testing.T) {
 		t.Fatal(err)
 	}
 	tick(t, r)
-	j := rn.job(t, rn.last(t, "archive-"))
+	j := rn.job(t, archiveSteps(t, r, rn))
 	var rec struct {
 		Session records.Session `json:"session"`
 		Task    struct {
@@ -118,6 +140,11 @@ func TestR6_VolumesMadeElsewhere(t *testing.T) {
 		if strings.Contains(r.URL.Path, "/persistentvolumeclaims") && r.Method != http.MethodGet {
 			w.WriteHeader(http.StatusForbidden)
 			io.WriteString(w, `{"reason":"Forbidden"}`)
+			return
+		}
+		if strings.Contains(r.URL.Path, "/persistentvolumeclaims/") {
+			// Made by the trial's check, labelled as the runner labels its own.
+			io.WriteString(w, `{"metadata":{"uid":"u1","labels":{"lifecycle":"session"}}}`)
 			return
 		}
 		io.WriteString(w, `{"items":[]}`)

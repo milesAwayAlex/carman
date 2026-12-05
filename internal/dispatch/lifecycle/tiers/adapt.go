@@ -62,6 +62,10 @@ func (a Records) Session(ctx context.Context, id string) (Session, error) {
 	return view(s, t), nil
 }
 
+func (a Records) Note(ctx context.Context, id, kind string, detail any) error {
+	return a.Service.SessionNote(ctx, id, kind, detail)
+}
+
 // Change reads the session's task first: what a change checks of the task
 // is as it was a moment before, which only delays a step by one look.
 func (a Records) Change(ctx context.Context, id, kind string, detail any, change func(*Session) error) (Session, error) {
@@ -134,11 +138,17 @@ func recordCopy(c *Copy) *records.Copy {
 	return &records.Copy{Repository: c.Repository, Snapshot: c.Snapshot, Bytes: c.Bytes, At: c.At, Kept: c.Kept}
 }
 
+// ErrRefused is a volume or Job the runner would not delete: it is not
+// labelled as a session's.
+var ErrRefused = runner.ErrNotOurs
+
 // Pods is the Runner over the lifecycle's runner. Template is the CronJob
-// the volume Jobs are made from ("session-tier" if empty).
+// the volume Jobs are made from ("session-tier" if empty), ReduceTemplate
+// the bare one the archive's reduce is ("session-reduce" if empty).
 type Pods struct {
-	Runner   *runner.Runner
-	Template string
+	Runner         *runner.Runner
+	Template       string
+	ReduceTemplate string
 }
 
 var _ Runner = Pods{}
@@ -157,8 +167,14 @@ func (p Pods) RunOnVolume(ctx context.Context, j Job) error {
 	if tmpl == "" {
 		tmpl = "session-tier"
 	}
+	if j.Bare {
+		tmpl = p.ReduceTemplate
+		if tmpl == "" {
+			tmpl = "session-reduce"
+		}
+	}
 	return p.Runner.RunOnVolume(ctx, runner.VolumeJob{Template: tmpl, Name: j.Name, Session: j.Session, Volume: j.Volume,
-		ReadOnly: j.ReadOnly, Env: j.Env, Command: j.Command})
+		ReadOnly: j.ReadOnly, Env: j.Env, Command: j.Command, Scratch: j.Scratch, Bare: j.Bare})
 }
 
 func (p Pods) VolumeJobResult(ctx context.Context, name string) (JobResult, error) {
@@ -184,6 +200,10 @@ func (p Pods) NewVolume(ctx context.Context, session string) (string, error) {
 	return name, err
 }
 
+func (p Pods) NewScratch(ctx context.Context, session, name string) error {
+	return p.Runner.NewScratch(ctx, session, name)
+}
+
 func (p Pods) DeleteVolume(ctx context.Context, name string) error {
 	err := p.Runner.DeleteVolume(ctx, name)
 	if p.Runner.VolumesElsewhere && kube.IsStatus(err, http.StatusForbidden) {
@@ -193,15 +213,23 @@ func (p Pods) DeleteVolume(ctx context.Context, name string) error {
 }
 
 func (p Pods) DeleteJob(ctx context.Context, name string) error {
-	if p.Runner.Kube == nil {
-		return errors.New("the runner has no cluster client")
+	return p.Runner.DeleteJob(ctx, name)
+}
+
+func (p Pods) Objects(ctx context.Context) ([]Object, error) {
+	vs, err := p.Runner.Objects(ctx)
+	if err != nil {
+		return nil, err
 	}
-	err := p.Runner.Kube.Do(ctx, http.MethodDelete, p.Runner.Kube.Path("jobs")+"/"+name,
-		map[string]any{"propagationPolicy": "Background"}, nil)
-	if kube.IsStatus(err, http.StatusNotFound) {
-		return nil
+	out := make([]Object, 0, len(vs))
+	for _, o := range vs {
+		kind := ObjectJob
+		if o.Volume {
+			kind = ObjectVolume
+		}
+		out = append(out, Object{Kind: kind, Name: o.Name, Session: o.Session, Created: o.Created})
 	}
-	return err
+	return out, nil
 }
 
 func (p Pods) PodOnVolume(ctx context.Context, volume string) (string, error) {

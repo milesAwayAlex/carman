@@ -7,12 +7,26 @@
 #                                           it back, compare it with DIR, and forget the
 #                                           cold copies it replaces
 #   session-tier restore SESSION COPY DIR   put the copy back into DIR (empty), and compare
-#   session-tier archive SESSION FROM TO    reduce the copy FROM to the transcripts, the
-#                                           record and the work not pushed (not the files
-#                                           a repository ignores: ignored.tsv lists them),
-#                                           keep that as the copy TO, read it back, and
-#                                           forget the session's other copies
+#   session-tier archive-fetch SESSION FROM TO
+#                                           the archive's first step: restore the copy FROM
+#                                           into the scratch directory, unless TO is kept
+#   session-tier archive-reduce             its second, in a pod with no credential or network:
+#                                           reduce what was fetched to the transcripts and
+#                                           the work not pushed (not the files a repository
+#                                           ignores: ignored.tsv lists them)
+#   session-tier archive SESSION FROM TO    its last: add the record, keep what was reduced
+#                                           as the copy TO, read it back, and forget the
+#                                           session's other copies
 #   session-tier list SESSION               the session's copies
+#
+# The archive is three steps, each a Job of its own, a scratch volume all
+# they share, because reducing reads the session's own repositories: git
+# is run there with their configuration cut to what names the repository
+# (no fsmonitor, hooks, filters, external diff or textconv, includes,
+# transports or work tree elsewhere), in a pod with no credential, account
+# token or network, so that what a session wrote into a .git/config runs
+# nowhere and could reach nothing. Copy and restore run nothing of the
+# volume's.
 #
 # A copy is a restic snapshot tagged session=SESSION, copy=COPY and
 # tier=cold or archive, under the host name "sessions" (the nightly backup's
@@ -20,28 +34,50 @@
 # it selects one snapshot, and is chosen by the dispatcher before the copy
 # is made, so a Job tried again finds what an earlier try kept.
 #
-# Each command ends with one line of JSON on standard output, written to the
-# pod's termination log too: {"copy":..., "snapshot":..., "files":N, "bytes":N}.
+# Each command but the archive's first two steps ends with one line of JSON
+# on standard output, written to the pod's termination log too: {"copy":..., "snapshot":..., "files":N, "bytes":N}.
 #
 # From the environment: BACKUP_REPOSITORY, RESTIC_PASSWORD and the store's
-# own credential, as backup-state takes them; SESSION_RECORD, for archive,
-# the session's record as JSON (kept as record.json); SESSION_SCRATCH, a
-# directory for archive's work (the system's temporary directory if not set).
+# own credential, as backup-state takes them (not for archive-reduce, which
+# refuses them); BACKUP_RETRY_LOCK, how long a command waits for a lock the
+# nightly backup holds (20m if not set); SESSION_RECORD, for archive, the
+# session's record as JSON (kept as record.json); SESSION_SCRATCH, for the
+# archive's steps, the directory they share.
 set -eu
+usage() { sed -n '5,20p' "$0" >&2; exit 2; }
 case "${1:-}" in
-copy | restore | archive) [ $# -eq 4 ] || { sed -n '5,12p' "$0" >&2; exit 2; } ;;
-list) [ $# -eq 2 ] || { sed -n '5,12p' "$0" >&2; exit 2; } ;;
-*) sed -n '5,12p' "$0" >&2; exit 2 ;;
+copy | restore | archive | archive-fetch) [ $# -eq 4 ] || usage ;;
+list) [ $# -eq 2 ] || usage ;;
+archive-reduce) [ $# -eq 1 ] || usage ;;
+*) usage ;;
 esac
-[ ! -r /usr/local/lib/agent-env ] || . /usr/local/lib/agent-env
-# A pod just made is not known to the cluster's network at once (ADR 0066).
-! command -v dispatcher >/dev/null 2>&1 || dispatcher ready >/dev/null 2>&1 || true
-[ -n "${BACKUP_REPOSITORY:-}" ] || { echo "session-tier: BACKUP_REPOSITORY must be set" >&2; exit 2; }
-[ -n "${RESTIC_PASSWORD:-}${RESTIC_PASSWORD_FILE:-}" ] || { echo "session-tier: RESTIC_PASSWORD must be set" >&2; exit 2; }
-export RESTIC_REPOSITORY="$BACKUP_REPOSITORY" RESTIC_CACHE_DIR="${RESTIC_CACHE_DIR:-${TMPDIR:-/tmp}/restic-cache}"
-host=sessions
-cmd="$1" session="$2"
 fail() { echo "session-tier: $*" >&2; exit 1; }
+cmd="$1" session="${2:-}"
+case "$cmd" in archive*)
+    scratch="${SESSION_SCRATCH:-}"
+    case "$scratch" in /*) [ -d "$scratch" ] && [ ! -L "$scratch" ] || fail "SESSION_SCRATCH is not a directory" ;;
+    *) fail "SESSION_SCRATCH must name the steps' shared directory, from /" ;; esac
+    ;;
+esac
+if [ "$cmd" = archive-reduce ]; then
+    # Nothing to steal where the session's repositories are read.
+    for v in BACKUP_REPOSITORY RESTIC_REPOSITORY RESTIC_PASSWORD RESTIC_PASSWORD_FILE RESTIC_PASSWORD_COMMAND \
+        AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN GOOGLE_APPLICATION_CREDENTIALS AZURE_ACCOUNT_KEY; do
+        eval "[ -z \"\${$v:-}\" ]" || fail "archive-reduce is run with no credential, and $v is set"
+    done
+else
+    [ ! -r /usr/local/lib/agent-env ] || . /usr/local/lib/agent-env
+    # A pod just made is not known to the cluster's network at once (ADR 0066).
+    ! command -v dispatcher >/dev/null 2>&1 || dispatcher ready >/dev/null 2>&1 || true
+    [ -n "${BACKUP_REPOSITORY:-}" ] || { echo "session-tier: BACKUP_REPOSITORY must be set" >&2; exit 2; }
+    [ -n "${RESTIC_PASSWORD:-}${RESTIC_PASSWORD_FILE:-}" ] || { echo "session-tier: RESTIC_PASSWORD must be set" >&2; exit 2; }
+    export RESTIC_REPOSITORY="$BACKUP_REPOSITORY" RESTIC_CACHE_DIR="${RESTIC_CACHE_DIR:-${TMPDIR:-/tmp}/restic-cache}"
+fi
+host=sessions
+lock_wait="${BACKUP_RETRY_LOCK:-20m}"
+# Every command waits for a lock the nightly backup's forget, prune or
+# check holds, and they for this one's (backup-state).
+restic() { command restic --retry-lock "$lock_wait" "$@"; }
 said() {  # the result, on standard output and in the termination log
     echo "$1"
     [ ! -w /dev/termination-log ] || printf '%s' "$1" > /dev/termination-log || true
@@ -50,7 +86,7 @@ said() {  # the result, on standard output and in the termination log
 # The one snapshot a copy's name (its tag) or its snapshot's ID selects, of
 # this session's, or nothing.
 snapshot_of() {  # COPY
-    restic snapshots --json --host "$host" --tag "session=$session" | python3 -c 'import json,sys
+    restic snapshots --json --host "$host" --tag "session=$session" | python3 -I -c 'import json,sys
 want = sys.argv[1]
 s = [x for x in json.load(sys.stdin) or []
      if "copy=" + want in (x.get("tags") or []) or (len(want) >= 8 and x["id"].startswith(want))]
@@ -62,7 +98,7 @@ print(s[0]["id"] if s else "")' "$1"
 # and where it points, a file with its mode, size and SHA-256. Read from a
 # directory, or from a tar on standard input (restic's dump of a snapshot).
 manifest() {  # DIR | -
-    python3 -c '
+    python3 -I -c '
 import hashlib, os, stat, sys, tarfile
 out = []
 def file_line(rel, mode, size, h):
@@ -133,11 +169,12 @@ keep() {  # COPY TIER DIR
 # Forgets the session's copies other than SNAPSHOT (of TIER only, if one is
 # named), and says their IDs, comma separated.
 forget_others() {  # SNAPSHOT [TIER]
-    others="$(restic snapshots --json --host "$host" --tag "session=$session" | python3 -c 'import json,sys
+    others="$(restic snapshots --json --host "$host" --tag "session=$session" | python3 -I -c 'import json,sys
 keep, tier = sys.argv[1], sys.argv[2]
 print(" ".join(x["id"] for x in json.load(sys.stdin) or []
                if x["id"] != keep and (not tier or "tier=" + tier in (x.get("tags") or []))))' "$1" "${2:-}")" || return 1
-    [ -z "$others" ] || restic forget --quiet $others >/dev/null || return 1
+    # Not quiet, and to standard error: a wait for a lock is said in the log.
+    [ -z "$others" ] || restic forget $others >&2 || return 1
     printf '%s' "$others" | tr ' ' ','
 }
 
@@ -151,15 +188,50 @@ print(" ".join(x["id"] for x in json.load(sys.stdin) or []
 # no repository are kept as they are. Files a repository ignores are not
 # kept (build output, caches, local credentials such as .env); they are
 # listed with their sizes in ignored.tsv. Says what it kept, in a line.
+#
+# The repositories are the session's, and their configuration could run
+# anything git reads it for: each git directory's config is first cut to
+# the keys that name the repository and its remotes (in the copy, which is
+# thrown away), and git is run with no system or user configuration, no
+# fsmonitor, hooks, transports, external diff or textconv, and submodules
+# left alone. Filters and diff drivers are configuration, and go with it.
 reduce() {  # WHOLE ARCHIVE
-    python3 - "$1" "$2" <<'PY'
-import os, shutil, subprocess, sys
+    python3 -I - "$1" "$2" <<'PY'
+import os, re, shutil, subprocess, sys
 whole, arch = sys.argv[1], sys.argv[2]
+ENV = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": "/nonexistent", "LC_ALL": "C",
+       "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_ATTR_NOSYSTEM": "1",
+       "GIT_NO_LAZY_FETCH": "1", "GIT_TERMINAL_PROMPT": "0", "GIT_OPTIONAL_LOCKS": "0"}
+SAFE = ["-c", "safe.directory=*", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null",
+        "-c", "protocol.allow=never", "-c", "core.attributesFile=/dev/null"]
 def git(repo, *args, check=True):
-    r = subprocess.run(["git", "-c", "safe.directory=*", "-C", repo, *args], capture_output=True)
+    r = subprocess.run(["git", *SAFE, "-C", repo, *args], capture_output=True, env=ENV, stdin=subprocess.DEVNULL)
     if check and r.returncode:
         raise RuntimeError("git %s in %s: %s" % (" ".join(args), repo, r.stderr.decode(errors="replace").strip()))
     return r
+# What of a repository's configuration is kept: what names it, its layout
+# and its remotes. Nothing that names a program, a file to include, a
+# filter or a driver.
+KEEP = re.compile(r"(core\.(repositoryformatversion|bare|filemode|symlinks|ignorecase|precomposeunicode"
+                  r"|logallrefupdates|autocrlf|eol|safecrlf|checkstat|trustctime|splitindex|untrackedcache"
+                  r"|sparsecheckout|sparsecheckoutcone|quotepath)|extensions\.[a-z]+|index\.[a-z]+"
+                  r"|remote\..+\.(url|fetch|promisor|partialclonefilter)|branch\..+\.(remote|merge))")
+def tame(cfg):
+    """Rewrites a git directory's config file with only the keys KEEP takes."""
+    r = subprocess.run(["git", "config", "--file", cfg, "--no-includes", "--list", "-z"], capture_output=True,
+                       env=ENV, stdin=subprocess.DEVNULL)
+    keep = []
+    if r.returncode == 0:
+        for entry in r.stdout.split(b"\0"):
+            key, _, value = entry.decode(errors="replace").partition("\n")
+            if key and KEEP.fullmatch(key):
+                keep.append((key, value))
+    new = cfg + ".tamed"
+    open(new, "w").close()
+    for key, value in keep:
+        subprocess.run(["git", "config", "--file", new, "--add", key, value], env=ENV, stdin=subprocess.DEVNULL,
+                       capture_output=True, check=True)
+    os.replace(new, cfg)
 def copy(rel):
     src, dst = os.path.join(whole, rel), os.path.join(arch, rel)
     os.makedirs(os.path.dirname(dst), exist_ok=True)
@@ -175,6 +247,28 @@ for d, dirs, files in os.walk(whole):
         if text.startswith("gitdir: /session/"):
             open(f, "w").write("gitdir: " + os.path.join(whole, text[len("gitdir: /session/"):].strip()) + "\n")
     dirs[:] = [x for x in dirs if x != ".git"]
+# Every git directory in the copy, a submodule's and a worktree's too, as
+# git knows one: a HEAD naming a ref or a commit, and its objects and refs,
+# or the common directory it shares.
+HEAD = re.compile(rb"(ref: refs/.*|[0-9a-f]{40}|[0-9a-f]{64})\s*")
+def git_dir(d, dirs, files):
+    if "HEAD" not in files or not ({"objects", "refs"} <= set(dirs) or "commondir" in files):
+        return False
+    head = os.path.join(d, "HEAD")
+    if os.path.islink(head):
+        return True  # an old symbolic ref: git takes it, so it is tamed unread
+    if not os.path.isfile(head):
+        return False
+    try:
+        with open(head, "rb") as f:
+            return HEAD.fullmatch(f.read(300)) is not None
+    except OSError:
+        return False
+for d, dirs, files in os.walk(whole):
+    if git_dir(d, dirs, files):
+        for name in ("config", "config.worktree"):
+            if os.path.lexists(os.path.join(d, name)):
+                tame(os.path.join(d, name))
 transcripts, repos, loose = [], [], []
 for d, dirs, files in os.walk(whole):
     rel = os.path.relpath(d, whole)
@@ -205,7 +299,7 @@ for rel in sorted(repos):
         why.append("no-commits")
     elif git(r, "rev-list", "-n", "1", "HEAD", "--branches", "--tags", "--not", "--remotes").stdout.strip():
         why.append("commits")
-    if git(r, "status", "--porcelain", "--untracked-files=no").stdout.strip():
+    if git(r, "status", "--porcelain", "--untracked-files=no", "--ignore-submodules=all").stdout.strip():
         why.append("changes")
     untracked = [p for p in git(r, "ls-files", "-z", "--others", "--exclude-standard").stdout.split(b"\0") if p]
     if untracked:
@@ -221,16 +315,17 @@ for rel in sorted(repos):
         continue
     dest = os.path.join(arch, rel)
     os.makedirs(dest, exist_ok=True)
+    diff = ["diff", "--binary", "--no-ext-diff", "--no-textconv", "--ignore-submodules=all"]
     if has_head:
         git(r, "bundle", "create", "-q", os.path.join(dest, "repo.bundle"), "--all", "HEAD")
-        patch = git(r, "diff", "--binary", "HEAD").stdout
+        patch = git(r, *diff, "HEAD").stdout
     else:
-        patch = git(r, "diff", "--binary", "--cached").stdout
+        patch = git(r, *diff, "--cached").stdout
     if patch:
         open(os.path.join(dest, "changes.patch"), "wb").write(patch)
     if untracked:
         subprocess.run(["tar", "-C", r, "--null", "-T", "-", "-cf", os.path.join(dest, "untracked.tar")],
-                       input=b"\0".join(untracked) + b"\0", check=True)
+                       input=b"\0".join(untracked) + b"\0", check=True, env=ENV)
     kept_tsv.append("%s\t%s" % (rel, " ".join(why)))
     said.append("%s(%s)" % (rel, " ".join(why)))
 for rel in sorted(loose):
@@ -276,24 +371,47 @@ restore)
     rm -rf "$work"
     said "{\"copy\":\"$copy\",\"snapshot\":\"$snap\",\"files\":$files,\"bytes\":$bytes}"
     ;;
-archive)
+archive-fetch)
     from="$3" to="$4"
-    scratch="$(mktemp -d "${SESSION_SCRATCH:-${TMPDIR:-/tmp}}/archive.XXXXXX")"
-    trap 'rm -rf "$scratch"' EXIT
+    # A try made again starts from nothing.
+    rm -rf "$scratch/whole" "$scratch/archive" "$scratch/kept"
     if [ -z "$(snapshot_of "$to")" ]; then
         src="$(snapshot_of "$from")" || fail "the repository cannot be read"
         [ -n "$src" ] || fail "no copy of $session is tagged copy=$from"
-        mkdir "$scratch/whole" "$scratch/archive"
+        mkdir "$scratch/whole"
         restic restore --quiet "$src" --target "$scratch/whole" >/dev/null || fail "restic did not restore $src"
+        echo "session-tier: fetched $src to be reduced"
+    else
+        echo "session-tier: $to is kept already; nothing to fetch"
+    fi
+    ;;
+archive-reduce)
+    if [ -d "$scratch/whole" ]; then
+        mkdir "$scratch/archive"
+        reduce "$scratch/whole" "$scratch/archive" > "$scratch/kept" || fail "the copy could not be reduced to an archive"
+        rm -rf "$scratch/whole"
+        cat "$scratch/kept"
+    fi
+    ;;
+archive)
+    from="$3" to="$4"
+    if [ -z "$(snapshot_of "$to")" ]; then
+        # What the step with no credential left: a directory and a line,
+        # not a link to something of this container's.
+        [ -d "$scratch/archive" ] && [ ! -L "$scratch/archive" ] && [ -f "$scratch/kept" ] && [ ! -L "$scratch/kept" ] ||
+            fail "nothing reduced in $scratch: archive-fetch and archive-reduce run first"
+        kept="$(head -c 4000 "$scratch/kept" | tr -d '\000-\037')"
+        rm -rf "$scratch/archive/record.json"
         [ -z "${SESSION_RECORD:-}" ] || printf '%s\n' "$SESSION_RECORD" > "$scratch/archive/record.json"
-        kept="$(reduce "$scratch/whole" "$scratch/archive")" || fail "the copy could not be reduced to an archive"
         keep "$to" archive "$scratch/archive"
     else
         # Kept by an earlier try, which may not have forgotten what it replaces.
         snap="$(snapshot_of "$to")"
-        restic dump --quiet "$snap" / --archive tar | manifest - > "$scratch/there" || fail "the archive $snap cannot be read back"
-        files="$(grep -c '^f ' "$scratch/there" || true)"
-        bytes="$(awk '$1 == "f" {n += $4} END {print n + 0}' "$scratch/there")"
+        there="$(mktemp)"
+        restic dump --quiet "$snap" / --archive tar | manifest - > "$there" || { rm -f "$there"; fail "the archive $snap cannot be read back"; }
+        files="$(grep -c '^f ' "$there" || true)"
+        bytes="$(awk '$1 == "f" {n += $4} END {print n + 0}' "$there")"
+        rm -f "$there"
         kept="(as an earlier try kept it)"
     fi
     # Every other copy of the session goes once its archive reads back (the

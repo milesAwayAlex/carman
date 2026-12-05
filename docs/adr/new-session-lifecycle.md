@@ -257,6 +257,39 @@ counted: the tiers try compaction again themselves.
   why each repository was kept. A directory whose `.git` git cannot read is
   kept whole, since nothing can say what it ignores. The cold copy stays a
   whole copy of the volume until then.
+- Reducing reads the session's own repositories, and a session could have
+  written anything into a `.git/config` (an fsmonitor, an external diff, a
+  filter, hooks, an include), so the archive is three Jobs on a scratch
+  volume of its own (`session-ID-scratch-UNIX`, labelled as a session's
+  volume), one after the other: `archive-fetch` restores the cold copy
+  there and `archive` keeps what was reduced, both from `session-tier` with
+  the store's credentials; between them `archive-reduce` runs in a pod of
+  its own from the bare template `session-reduce`: an account with no
+  annotations and no token, no variable, secret or volume but the scratch,
+  none of the labels the egress proxy (`app.kubernetes.io/component:
+  agent`) or the store's identity policy (`app: session-tier`) admits, and
+  a NetworkPolicy with no rule (`session-reduce-reaches-nothing`) that
+  denies it all traffic; no other policy of the chart selects it. The
+  dispatcher refuses to run the reduce from a template that is not bare
+  (`VolumeJob.Bare`), and the step refuses a credential in its
+  environment. Before git reads them, each git directory's config in the
+  copy is cut to the keys that name the repository, its layout and
+  remotes (not `core.worktree`), and git runs with no system or user
+  configuration, `core.fsmonitor=false`, no hooks, no transport, no
+  external diff or textconv, and submodules left alone. The keep refuses a
+  link in place of what was reduced. The scratch volume goes, with the
+  three Jobs, when the archive is kept or fails. Copy and restore run
+  nothing of the volume's. What is left: the deny-all policy holds only
+  where the cluster enforces NetworkPolicy; in a trial the sandbox's
+  policy that lets its pods reach each other selects the reduce's pod too.
+- Every restic command a tier Job runs waits for a lock another holds
+  (`--retry-lock`, `BACKUP_RETRY_LOCK`, 20 minutes), and the nightly
+  backup's forget, prune and check wait for a tier Job's (10 minutes). A
+  Job killed mid-copy leaves a lock restic takes as stale after 30 minutes;
+  a night that falls in that time fails, and says so.
+- A hot session's volume is in no backup for now (decided 2026-12-05): a
+  session lost with its volume before it went cold is lost. For the owner:
+  whether the nightly backup should copy hot volumes.
 - A cold copy forgets the cold copies it replaces (an earlier round's, one
   abandoned for a wake) once it reads back, and an archive forgets all the
   session's other copies; the nightly backup's prune removes their data. A
@@ -264,8 +297,20 @@ counted: the tiers try compaction again themselves.
   resumes, and its working directories are bundles to be put back.
 - A step's Job is named for the step and the time it started
   (`copy-SESSION-UNIX`), so no Job of an earlier step answers for a later
-  one; a copy abandoned for a wake has its Job deleted. A failed restore
-  refuses the wake, saying when it is tried again, for the same backoff.
+  one; a copy abandoned for a wake has its Job deleted, and the step that
+  watches a copy reads the record again under the session's lock, so it
+  does not make that Job again. A failed restore refuses the wake, saying
+  when it is tried again, for the same backoff.
+- Every ten minutes the reconciler sweeps: the volumes labelled
+  `lifecycle=session` and the Jobs labelled `lifecycle=volume-job` that no
+  session's record names (its volume, a step's volume or Job) and that are
+  older than an hour are deleted, each as `lifecycle.session.swept`. That
+  takes a volume a first start or a restore made before a crash kept its
+  name off the record. The objects are listed before the records are read
+  (all of them at once, so a session changing tier is still named), and a
+  volume a pod mounts is left. A finished copy's or archive's Job, which
+  `agent.keepFinishedSeconds` kept three days, goes an hour after its step
+  is recorded, its log with it.
 - The reconciler's guards against a step and a wake on one session at once
   are in the dispatcher's process: one replica of the dispatcher, as the
   chart runs it. A second replica needs the record's step taken in the
@@ -422,8 +467,13 @@ left for later.
   cannot name objects made later, so it reaches every PVC, pod and Job of
   the namespace, the memory library's volume and the dispatcher's own
   database volume among them. Only the dispatcher's code holds it to its
-  own (a volume named `session-...` that no live pod mounts; pods and Jobs
-  labelled `lifecycle=session` or `volume-job`). Narrowing it is for later:
+  own: before each delete it reads the object and refuses one not
+  labelled as the runner's (a volume named `session-...` and labelled
+  `lifecycle=session` that no live pod mounts; pods and Jobs labelled
+  `lifecycle=session` or `volume-job`), and the delete names the uid it
+  read, so an object made again under the name is not the one deleted. A
+  refusal is recorded (`lifecycle.session.delete.refused`) and the object
+  left; the cold step's delete is then dropped. Narrowing it is for later:
   the sessions in a namespace of their own, or an admission policy that
   lets the dispatcher delete only objects with those labels. Until a trial's has it,
   `sessions.volume.madeElsewhere` (a trial's setting, off by default) takes

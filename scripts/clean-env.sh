@@ -18,3 +18,18 @@ for cleared in $(compgen -e); do
     esac
 done
 unset cleared
+# Nothing a check runs writes to the owner: notify-owner is a stand-in,
+# first on PATH, that keeps its arguments in the file CHECK_NOTIFIED names
+# (a check that expects a notice reads it). Made once, for the checks a
+# run of scripts/test.sh starts too.
+if [ -z "${CHECK_NOTIFIED:-}" ] || [ ! -x "$(dirname "$CHECK_NOTIFIED")/notify-owner" ]; then
+    stubs="$(mktemp -d "${TMPDIR:-/tmp}/check-stubs.XXXXXX")"
+    export CHECK_NOTIFIED="$stubs/notified"
+    printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s"\n' "$CHECK_NOTIFIED" > "$stubs/notify-owner"
+    chmod +x "$stubs/notify-owner"
+    unset stubs
+fi
+case ":$PATH:" in
+":$(dirname "$CHECK_NOTIFIED"):"*) ;;
+*) export PATH="$(dirname "$CHECK_NOTIFIED"):$PATH" ;;
+esac

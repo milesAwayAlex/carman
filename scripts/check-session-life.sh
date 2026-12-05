@@ -148,7 +148,8 @@ $(owner log --last 60 | cut -c1-320)"
 count() { events "$1" | grep -F -- "$2" | grep -cF -- "${3:-}" || true; }
 volume_of() { grep -o '"volume":"session-[0-9a-f-]*"' <<<"$1" | head -1 | cut -d'"' -f4; }
 
-# The volumes the dispatcher names, made here; those it leaves, deleted here.
+# The volumes the dispatcher names, made here, labelled as it labels its own
+# (it deletes no volume that is not a session's); those it leaves, deleted here.
 make_volumes() {  # a pass that finds nothing is no failure (pipefail)
     local seen="$work/volumes.seen" line vol
     touch "$seen"
@@ -156,7 +157,7 @@ make_volumes() {  # a pass that finds nothing is no failure (pipefail)
         { events lifecycle.session.volume | grep -F 'elsewhere'; events lifecycle.session.restoring; } 2>/dev/null | while read -r line; do
             vol="$(volume_of "$line")"
             [ -n "$vol" ] && ! grep -qxF "make $vol" "$seen" || continue
-            printf 'apiVersion: v1\nkind: PersistentVolumeClaim\nmetadata: {name: %s, labels: {trial: "%s"}}\nspec: {accessModes: [ReadWriteOnce], resources: {requests: {storage: 1Gi}}}\n' "$vol" "$name" |
+            printf 'apiVersion: v1\nkind: PersistentVolumeClaim\nmetadata: {name: %s, labels: {trial: "%s", lifecycle: session}}\nspec: {accessModes: [ReadWriteOnce], resources: {requests: {storage: 1Gi}}}\n' "$vol" "$name" |
                 "${kube[@]}" apply -f - >/dev/null && echo "make $vol" >> "$seen" && echo "  (made the volume $vol)"
         done || true
         events lifecycle.session.volume.deleted 2>/dev/null | grep -F '"left"' | while read -r line; do

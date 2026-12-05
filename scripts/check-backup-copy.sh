@@ -59,8 +59,20 @@ echo "$also" | grep -q '"conversations"' || fail "the chart does not copy the ke
 # Nothing of the installation this is run beside: the script that makes
 # the copy waits for the dispatcher and the memory the environment names,
 # and would take the library from that memory.
+stubs_were="${CHECK_NOTIFIED:-}"
 . scripts/clean-env.sh
-export PATH="$PWD/deploy/agent:$PATH" BACKUP_REPOSITORY="$t/repo" RESTIC_PASSWORD=check RESTIC_CACHE_DIR="$t/cache"
+# The stand-in made here, when run alone, goes with the rest.
+[ -n "$stubs_were" ] || trap 'rm -rf "$t" "$(dirname "$CHECK_NOTIFIED")"' EXIT
+# backup-state as the checkout has it, less the image's agent-env, which
+# puts the installation's own commands (its notify-owner) first on PATH:
+# the checks' stand-in stays first (scripts/clean-env.sh).
+mkdir "$t/bin"
+grep -q '^\[ ! -r /usr/local/lib/agent-env \] || \. /usr/local/lib/agent-env$' deploy/agent/backup-state ||
+    fail "backup-state no longer sources agent-env as this check takes it out"
+sed 's#^\[ ! -r /usr/local/lib/agent-env \] || \. /usr/local/lib/agent-env$#: agent-env left out by the check#' deploy/agent/backup-state > "$t/bin/backup-state"
+chmod +x "$t/bin/backup-state"
+export PATH="$t/bin:$PWD/deploy/agent:$PATH" BACKUP_REPOSITORY="$t/repo" RESTIC_PASSWORD=check RESTIC_CACHE_DIR="$t/cache"
+[ "$(command -v notify-owner)" = "$(dirname "$CHECK_NOTIFIED")/notify-owner" ] || fail "notify-owner is not the checks' stand-in"
 unset CMEM_URL BACKUP_KEEP
 BACKUP_ALSO="$also" backup-state > "$t/log" 2>&1 || { cat "$t/log" >&2; fail "the backup failed"; }
 backup-state list | grep -q sessions-desk || fail "list does not show sessions-desk"
@@ -98,4 +110,33 @@ BACKUP_ALSO="$also" backup-state > "$t/log" 2>&1 || { cat "$t/log" >&2; fail "th
 grew="$(( $(du -sk "$t/repo" | cut -f1) - before ))"
 size="$(du -sk "$home/.claude/projects/$slug/$id.jsonl" | cut -f1)"
 [ "$grew" -lt "$((size / 2))" ] || fail "the second night stored ${grew} kB for a transcript of ${size} kB: the copy is not stored as a change"
-echo "check-backup-copy: sessions and kept conversations copied, restored and compared; the next night stored ${grew} kB for a ${size} kB transcript"
+
+# A session's tier Job (session-tier) holding a lock as the night forgets,
+# prunes and checks: waited for, not the night failed (review S7).
+hold() {  # a copy that holds the repository's lock until released
+    rm -f "$t/release"
+    restic -r "$BACKUP_REPOSITORY" backup --quiet --host sessions --stdin-filename hold --stdin-from-command -- \
+        sh -c "while [ ! -e '$t/release' ]; do sleep 0.2; done; echo x" >/dev/null &
+    holder=$!
+    sleep 2
+}
+release() { touch "$t/release" && wait "$holder"; }
+# The lock is in the way: a night that does not wait fails, and tells the
+# owner (the checks' stand-in for notify-owner keeps what it was told).
+hold
+: > "$CHECK_NOTIFIED"
+if BACKUP_KEEP="--keep-last 3" BACKUP_RETRY_LOCK=0s BACKUP_ALSO="$also" backup-state > "$t/log" 2>&1; then
+    release
+    fail "a night that did not wait for a lock passed: the check holds no lock"
+fi
+release
+grep -q 'failed:.*old copies not removed' "$t/log" || fail "a night that did not wait for a lock failed otherwise: $(tail -3 "$t/log")"
+grep -q 'The nightly backup failed' "$CHECK_NOTIFIED" || fail "the night that failed did not tell the owner: $(cat "$CHECK_NOTIFIED")"
+hold
+BACKUP_KEEP="--keep-last 3" BACKUP_ALSO="$also" backup-state > "$t/log" 2>&1 &
+night=$!
+for _ in $(seq 1 300); do grep -q 'already locked' "$t/log" && break; sleep 0.2; done
+grep -q 'already locked' "$t/log" || { release; fail "the night did not wait for the lock: $(tail -3 "$t/log")"; }
+release
+wait "$night" || { cat "$t/log" >&2; fail "the night failed after it waited for a session's lock"; }
+echo "check-backup-copy: sessions and kept conversations copied, restored and compared; the next night stored ${grew} kB for a ${size} kB transcript; forget, prune and check wait for a lock"

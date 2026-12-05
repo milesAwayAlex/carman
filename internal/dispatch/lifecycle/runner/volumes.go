@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"carman/internal/dispatch"
 	"carman/internal/dispatch/kube"
@@ -19,33 +21,12 @@ func (r *Runner) NewVolume(ctx context.Context, sessionID string) (string, error
 	if !validID.MatchString(sessionID) {
 		return "", fmt.Errorf("%w: a session's id is lowercase hex digits and dashes; got %q", dispatch.ErrInvalid, sessionID)
 	}
-	size := r.VolumeSize
-	if size == "" {
-		size = "5Gi"
-	}
 	for n := 1; n <= 20; n++ {
 		name := "session-" + sessionID
 		if n > 1 {
 			name += "-" + strconv.Itoa(n)
 		}
-		spec := map[string]any{
-			"accessModes": []any{"ReadWriteOnce"},
-			"resources":   map[string]any{"requests": map[string]any{"storage": size}},
-		}
-		if r.StorageClass != "" {
-			spec["storageClassName"] = r.StorageClass
-		}
-		labels := map[string]any{LabelSession: kube.LabelValue(sessionID), LabelLifecycle: "session"}
-		for k, v := range r.Labels {
-			labels[k] = v
-		}
-		pvc := map[string]any{
-			"apiVersion": "v1", "kind": "PersistentVolumeClaim",
-			"metadata": map[string]any{"name": name, "namespace": r.Kube.Namespace, "labels": labels,
-				"annotations": map[string]any{"dispatcher/session": sessionID}},
-			"spec": spec,
-		}
-		err := r.Kube.Do(ctx, http.MethodPost, r.Kube.Path("persistentvolumeclaims"), pvc, nil)
+		err := r.makeVolume(ctx, name, sessionID)
 		if err == nil {
 			return name, nil
 		}
@@ -56,15 +37,65 @@ func (r *Runner) NewVolume(ctx context.Context, sessionID string) (string, error
 	return "", fmt.Errorf("session %s has twenty volumes already", sessionID)
 }
 
+// NewScratch makes a session's volume of the name given (session-...), for
+// a job's steps to pass their work on: the archive's fetch, reduce and
+// keep. One there already of the runner's is taken.
+func (r *Runner) NewScratch(ctx context.Context, sessionID, name string) error {
+	if !validID.MatchString(sessionID) || !strings.HasPrefix(name, "session-"+sessionID+"-") || len(name) > 63 {
+		return fmt.Errorf("%w: a scratch volume is session-ID-..., 63 characters at most; got %q", dispatch.ErrInvalid, name)
+	}
+	err := r.makeVolume(ctx, name, sessionID)
+	if kube.IsStatus(err, http.StatusConflict) {
+		_, err = r.own(ctx, r.Kube.Path("persistentvolumeclaims")+"/"+name, "volume "+name, "session")
+	}
+	return err
+}
+
+// makeVolume makes a claim labelled as a session's volume.
+func (r *Runner) makeVolume(ctx context.Context, name, sessionID string) error {
+	size := r.VolumeSize
+	if size == "" {
+		size = "5Gi"
+	}
+	spec := map[string]any{
+		"accessModes": []any{"ReadWriteOnce"},
+		"resources":   map[string]any{"requests": map[string]any{"storage": size}},
+	}
+	if r.StorageClass != "" {
+		spec["storageClassName"] = r.StorageClass
+	}
+	labels := map[string]any{LabelSession: kube.LabelValue(sessionID), LabelLifecycle: "session"}
+	for k, v := range r.Labels {
+		labels[k] = v
+	}
+	pvc := map[string]any{
+		"apiVersion": "v1", "kind": "PersistentVolumeClaim",
+		"metadata": map[string]any{"name": name, "namespace": r.Kube.Namespace, "labels": labels,
+			"annotations": map[string]any{"dispatcher/session": sessionID}},
+		"spec": spec,
+	}
+	return r.Kube.Do(ctx, http.MethodPost, r.Kube.Path("persistentvolumeclaims"), pvc, nil)
+}
+
 var validID = regexp.MustCompile(`^[0-9a-f][0-9a-f-]{7,62}$`)
 
-// DeleteVolume removes a session's volume. One that is gone already is not
-// an error. A volume a pod mounts is refused. The runner's ended pods that
-// mount it go first, with their Jobs: an ended pod holds a claim from being
-// deleted until it is gone.
+// ErrNotOurs is an object the runner was asked to delete that is not
+// labelled as one it makes. It is left alone.
+var ErrNotOurs = errors.New("not labelled as a session's object")
+
+// DeleteVolume removes a session's volume: a claim named session-... and
+// labelled lifecycle=session, any other refused (ErrNotOurs). One that is
+// gone already is not an error. A volume a pod mounts is refused. The
+// runner's ended pods that mount it go first, with their Jobs: an ended
+// pod holds a claim from being deleted until it is gone.
 func (r *Runner) DeleteVolume(ctx context.Context, name string) error {
 	if !strings.HasPrefix(name, "session-") {
-		return fmt.Errorf("%w: %s is not a session's volume", dispatch.ErrInvalid, name)
+		return fmt.Errorf("%w: %s is not a session's volume", ErrNotOurs, name)
+	}
+	path := r.Kube.Path("persistentvolumeclaims") + "/" + name
+	uid, err := r.own(ctx, path, "volume "+name, "session")
+	if err != nil || uid == "" {
+		return err
 	}
 	pods, err := r.podsOnVolume(ctx, name)
 	if err != nil {
@@ -79,15 +110,107 @@ func (r *Runner) DeleteVolume(ctx context.Context, name string) error {
 		if l := p.Metadata.Labels[LabelLifecycle]; l != "session" && l != "volume-job" {
 			continue // not the runner's: left to whoever made it
 		}
-		what := r.Kube.Path("pods") + "/" + p.Metadata.Name
+		var err error
 		if job := p.Metadata.Labels["job-name"]; job != "" {
-			what = r.Kube.Path("jobs") + "/" + job + "?propagationPolicy=Background"
+			err = r.DeleteJob(ctx, job)
+		} else {
+			err = r.deleteOwn(ctx, r.Kube.Path("pods")+"/"+p.Metadata.Name, "pod "+p.Metadata.Name, "session", "volume-job")
 		}
-		if err := r.Kube.Do(ctx, http.MethodDelete, what, nil, nil); err != nil && !kube.IsStatus(err, http.StatusNotFound) {
+		if err != nil {
 			return fmt.Errorf("volume %s: the ended pod %s that mounts it: %w", name, p.Metadata.Name, err)
 		}
 	}
-	err = r.Kube.Do(ctx, http.MethodDelete, r.Kube.Path("persistentvolumeclaims")+"/"+name, nil, nil)
+	return r.deleteUID(ctx, path, uid)
+}
+
+// Object is a session's volume (labelled lifecycle=session) or a volume
+// job (lifecycle=volume-job), as the cluster lists it.
+type Object struct {
+	Volume  bool
+	Name    string
+	Session string
+	Created time.Time
+}
+
+// Objects lists the session volumes and volume jobs of the namespace.
+func (r *Runner) Objects(ctx context.Context) ([]Object, error) {
+	if r.Kube == nil {
+		return nil, errors.New("the runner has no cluster client")
+	}
+	var out []Object
+	for _, k := range []struct {
+		resource, lifecycle string
+	}{{"persistentvolumeclaims", "session"}, {"jobs", "volume-job"}} {
+		var list struct {
+			Items []struct {
+				Metadata struct {
+					Name    string            `json:"name"`
+					Created time.Time         `json:"creationTimestamp"`
+					Labels  map[string]string `json:"labels"`
+				} `json:"metadata"`
+			} `json:"items"`
+		}
+		if err := r.Kube.Do(ctx, http.MethodGet, r.Kube.List(k.resource, LabelLifecycle+"="+k.lifecycle), nil, &list); err != nil {
+			return nil, err
+		}
+		for _, it := range list.Items {
+			out = append(out, Object{Volume: k.resource == "persistentvolumeclaims", Name: it.Metadata.Name,
+				Session: it.Metadata.Labels[LabelSession], Created: it.Metadata.Created})
+		}
+	}
+	return out, nil
+}
+
+// DeleteJob ends a Job of the runner's (labelled lifecycle=session or
+// volume-job) and its pods, or removes one that ended; any other Job is
+// refused (ErrNotOurs), and one that is gone is not an error.
+func (r *Runner) DeleteJob(ctx context.Context, name string) error {
+	return r.deleteOwn(ctx, r.Kube.Path("jobs")+"/"+name, "job "+name, "session", "volume-job")
+}
+
+// deleteOwn deletes the object at path if its lifecycle label is one of
+// kinds, and refuses it otherwise.
+func (r *Runner) deleteOwn(ctx context.Context, path, what string, kinds ...string) error {
+	uid, err := r.own(ctx, path, what, kinds...)
+	if err != nil || uid == "" {
+		return err
+	}
+	return r.deleteUID(ctx, path, uid)
+}
+
+// own reads the object at path and gives its uid if its lifecycle label is
+// one of kinds; "" when it is gone; ErrNotOurs otherwise.
+func (r *Runner) own(ctx context.Context, path, what string, kinds ...string) (string, error) {
+	if r.Kube == nil {
+		return "", errors.New("the runner has no cluster client")
+	}
+	var o struct {
+		Metadata struct {
+			UID    string            `json:"uid"`
+			Labels map[string]string `json:"labels"`
+		} `json:"metadata"`
+	}
+	err := r.Kube.Do(ctx, http.MethodGet, path, nil, &o)
+	if kube.IsStatus(err, http.StatusNotFound) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if l := o.Metadata.Labels[LabelLifecycle]; !slices.Contains(kinds, l) {
+		return "", fmt.Errorf("%w: %s is labelled lifecycle=%q", ErrNotOurs, what, l)
+	}
+	if o.Metadata.UID == "" {
+		return "", fmt.Errorf("%s has no uid", what)
+	}
+	return o.Metadata.UID, nil
+}
+
+// deleteUID deletes the object at path only while it is the one read (its
+// uid), not one made again under its name since.
+func (r *Runner) deleteUID(ctx context.Context, path, uid string) error {
+	err := r.Kube.Do(ctx, http.MethodDelete, path, map[string]any{"apiVersion": "v1", "kind": "DeleteOptions",
+		"propagationPolicy": "Background", "preconditions": map[string]any{"uid": uid}}, nil)
 	if kube.IsStatus(err, http.StatusNotFound) {
 		return nil
 	}
@@ -168,9 +291,18 @@ type VolumeJob struct {
 	// Command replaces the first container's command; its arguments are
 	// emptied.
 	Command []string
+	// Scratch is a claim mounted at /scratch in place of the empty
+	// directory: how one job of a sequence passes its work to the next.
+	Scratch string
+	// Bare: the job reads what a session wrote, and its template must hand
+	// it nothing (refused otherwise): no account token, no variable, envFrom
+	// or volume of the template's, and none of the labels that admit a pod
+	// to the egress proxy or the store's identity.
+	Bare bool
 }
 
-// ScratchMount is the empty directory every volume job has.
+// ScratchMount is where every volume job has its scratch directory: an
+// empty one, or the claim VolumeJob.Scratch names.
 const ScratchMount = "/scratch"
 
 // RunOnVolume makes a VolumeJob's Job, unless one of that name is there.
@@ -203,6 +335,12 @@ func (r *Runner) RunOnVolume(ctx context.Context, j VolumeJob) error {
 	if spec == nil || podSpec == nil || len(containers) == 0 {
 		return fmt.Errorf("the CronJob %s's job template has no pod or container", tmplName)
 	}
+	if j.Bare {
+		// Looked at as the template has it, before the job's own are added.
+		if err := bare(tmplName, tmpl, podSpec); err != nil {
+			return err
+		}
+	}
 	c, _ := containers[0].(map[string]any)
 	set := map[string]bool{}
 	for _, e := range asList(c["env"]) {
@@ -232,7 +370,11 @@ func (r *Runner) RunOnVolume(ctx context.Context, j VolumeJob) error {
 	delete(c, "args")
 	c["terminationMessagePolicy"] = "FallbackToLogsOnError"
 	mounts := append(asList(c["volumeMounts"]), map[string]any{"name": "scratch", "mountPath": ScratchMount})
-	volumes := append(asList(podSpec["volumes"]), map[string]any{"name": "scratch", "emptyDir": map[string]any{}})
+	scratch := map[string]any{"name": "scratch", "emptyDir": map[string]any{}}
+	if j.Scratch != "" {
+		scratch = map[string]any{"name": "scratch", "persistentVolumeClaim": map[string]any{"claimName": j.Scratch}}
+	}
+	volumes := append(asList(podSpec["volumes"]), scratch)
 	if j.Volume != "" {
 		mounts = append(mounts, map[string]any{"name": "session", "mountPath": Mount, "readOnly": j.ReadOnly})
 		volumes = append(volumes, map[string]any{"name": "session",
@@ -261,6 +403,35 @@ func (r *Runner) RunOnVolume(ctx context.Context, j VolumeJob) error {
 	return err
 }
 
+// bare refuses a template that would hand a job anything: an account
+// token, a variable, envFrom or volume of its own, a label that admits its
+// pod to the egress proxy (component agent) or to the store's identity.
+func bare(name string, tmpl, podSpec map[string]any) error {
+	refuse := func(why string) error {
+		return fmt.Errorf("%w: the CronJob %s is not bare: %s", dispatch.ErrInvalid, name, why)
+	}
+	if podSpec["automountServiceAccountToken"] != false {
+		return refuse("it does not say automountServiceAccountToken: false")
+	}
+	if len(asList(podSpec["volumes"])) > 0 || len(asList(podSpec["initContainers"])) > 0 {
+		return refuse("it has volumes or init containers")
+	}
+	for _, c := range asList(podSpec["containers"]) {
+		m, _ := c.(map[string]any)
+		if len(asList(m["env"])) > 0 || len(asList(m["envFrom"])) > 0 || len(asList(m["volumeMounts"])) > 0 {
+			return refuse("a container has variables or mounts")
+		}
+	}
+	labels, _ := kube.Dig(tmpl, "spec", "template", "metadata", "labels").(map[string]any)
+	if _, ok := labels["app.kubernetes.io/component"]; ok {
+		return refuse("its pods carry app.kubernetes.io/component, which admits them to the egress proxy")
+	}
+	if app := fmt.Sprint(labels["app"]); app == "session-tier" || app == "backup" {
+		return refuse("its pods are labelled app: " + app + ", which may ask for the store's identity")
+	}
+	return nil
+}
+
 // ErrNoJob is a volume job that is not there: never made, or removed after
 // it ended.
 var ErrNoJob = errors.New("no such volume job")
@@ -269,17 +440,20 @@ var ErrNoJob = errors.New("no such volume job")
 // what it ended with (its termination message: what it wrote to
 // /dev/termination-log, or else the end of its output).
 func (r *Runner) VolumeJobResult(ctx context.Context, name string) (done bool, code int, last string, err error) {
+	type status struct {
+		Name  string `json:"name"`
+		State struct {
+			Terminated *struct {
+				ExitCode int    `json:"exitCode"`
+				Message  string `json:"message"`
+			} `json:"terminated"`
+		} `json:"state"`
+	}
 	var list struct {
 		Items []struct {
 			Status struct {
-				ContainerStatuses []struct {
-					State struct {
-						Terminated *struct {
-							ExitCode int    `json:"exitCode"`
-							Message  string `json:"message"`
-						} `json:"terminated"`
-					} `json:"state"`
-				} `json:"containerStatuses"`
+				InitContainerStatuses []status `json:"initContainerStatuses"`
+				ContainerStatuses     []status `json:"containerStatuses"`
 			} `json:"status"`
 		} `json:"items"`
 	}
@@ -287,6 +461,13 @@ func (r *Runner) VolumeJobResult(ctx context.Context, name string) (done bool, c
 		return false, 0, "", err
 	}
 	for _, p := range list.Items {
+		// A step that failed ends the job: its own container never runs.
+		for _, cs := range p.Status.InitContainerStatuses {
+			if t := cs.State.Terminated; t != nil && t.ExitCode != 0 {
+				lines := strings.Split(strings.TrimRight(t.Message, "\n"), "\n")
+				return true, t.ExitCode, "the step " + cs.Name + " failed: " + lines[len(lines)-1], nil
+			}
+		}
 		for _, cs := range p.Status.ContainerStatuses {
 			if t := cs.State.Terminated; t != nil {
 				lines := strings.Split(strings.TrimRight(t.Message, "\n"), "\n")
