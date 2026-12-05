@@ -36,6 +36,9 @@ const (
 	// EnvInput is what a compaction wake types: /compact, or what the
 	// storage tiers ask.
 	EnvInput = "TASK_INPUT"
+	// EnvKey names a wake to compact: the try of the compaction the tiers
+	// asked for, which the session's record says is still asked.
+	EnvKey = "TASK_WAKE_KEY"
 	// EnvMessage is the message a wake was started for, if one was.
 	EnvMessage = "TASK_MESSAGE"
 	// EnvProfile is the session's profile, JSON.
@@ -52,6 +55,19 @@ const (
 	Start   = "start"
 	Woken   = "wake"
 	Compact = "compact"
+)
+
+// Pool is the dispatcher's pool a session's pods are counted in
+// (dispatch.Config.Pools): apart from the installation's other work, so
+// that pods that live for hours hold no place of DISPATCHER_MAX_RUNNING.
+const Pool = "sessions"
+
+// Priorities within the pool: a wake to compact goes ahead of the others,
+// which have their cache's window to keep (a message's wake is the message
+// layer's, 50).
+const (
+	PriorityStart   = 0
+	PriorityCompact = 100
 )
 
 // Labels on a session's Job and pod, and on a job run on its volume.
@@ -76,6 +92,9 @@ type Config struct {
 	Grace time.Duration
 	// PodDeadline is the longest a session's pod may run (12 h when zero).
 	PodDeadline time.Duration
+	// MaxRunning is how many sessions' pods may run (or be starting) at
+	// once, counted apart from the dispatcher's other work (3 when zero).
+	MaxRunning int
 	// VolumeSize and StorageClass are a new session volume's.
 	VolumeSize   string
 	StorageClass string
@@ -107,6 +126,14 @@ func (c Config) podDeadline() time.Duration {
 	return 12 * time.Hour
 }
 
+// Running is how many sessions' pods may run at once: the pool's limit.
+func (c Config) Running() int {
+	if c.MaxRunning > 0 {
+		return c.MaxRunning
+	}
+	return 3
+}
+
 // Timeout is how long an attempt of a wake may run: the pod's deadline and
 // a margin, so that the Job's own failure is what is recorded.
 func (c Config) Timeout() time.Duration { return c.podDeadline() + 10*time.Minute }
@@ -128,6 +155,11 @@ type Runner struct {
 	Submit func(ctx context.Context, t dispatch.TaskSpec) error
 	// Explain says where a task is.
 	Explain func(ctx context.Context, id string) (dispatch.TaskStatus, error)
+	// Tell sends a message from the dispatcher itself (Revive's to a
+	// session whose turn failed); Escalate escalates a task to the owner
+	// (when Revive gives up on it).
+	Tell     func(ctx context.Context, to, body string) error
+	Escalate func(ctx context.Context, task, why string) error
 	// Class is the class (the CronJob) that runs an agent; "agent-NAME"
 	// when nil.
 	Class func(ctx context.Context, agent string) (string, error)
@@ -224,7 +256,7 @@ func (r *Runner) submitStart(ctx context.Context, s Session) error {
 	if err != nil {
 		return err
 	}
-	return r.submit(ctx, s, class, "lifecycle-start/"+s.ID, map[string]string{EnvLifecycle: Start})
+	return r.submit(ctx, s, class, startTask(s), PriorityStart, map[string]string{EnvLifecycle: Start})
 }
 
 // freeze is the profile a task's session starts on: the task's model and
@@ -268,10 +300,15 @@ func (r *Runner) freeze(ctx context.Context, class string, t Task) (Profile, err
 // Wake starts a pod for a session that has none, for a reason other than
 // a message (a message's wake is the message layer's: Lifecycle.Payload):
 // kind compact, with the input the pod types, which ends the pod after
-// that one turn and does not count as the session woken for work.
-func (r *Runner) Wake(ctx context.Context, sessionID, kind, input string) (string, error) {
+// that one turn and does not count as the session woken for work. The
+// wake is named by key (the tiers' name for this try): asked again with
+// the same key, it starts nothing more.
+func (r *Runner) Wake(ctx context.Context, sessionID, kind, input, key string) (string, error) {
 	if kind != Compact {
 		return "", fmt.Errorf("%w: a session is woken here only to compact; a message wakes it otherwise", dispatch.ErrInvalid)
+	}
+	if key == "" {
+		return "", fmt.Errorf("%w: a wake to compact is named", dispatch.ErrInvalid)
 	}
 	s, err := r.session(ctx, sessionID)
 	if err != nil {
@@ -287,8 +324,8 @@ func (r *Runner) Wake(ctx context.Context, sessionID, kind, input string) (strin
 	if err != nil {
 		return "", err
 	}
-	id := fmt.Sprintf("lifecycle-compact/%s/%d", sessionID, r.now().Unix()/60)
-	if err := r.submit(ctx, s, class, id, map[string]string{EnvLifecycle: Compact, EnvInput: input}); err != nil {
+	id := CompactTask(sessionID, key)
+	if err := r.submit(ctx, s, class, id, PriorityCompact, map[string]string{EnvLifecycle: Compact, EnvInput: input, EnvKey: key}); err != nil {
 		return "", err
 	}
 	if _, err := r.Records.SessionEvent(ctx, sessionID, "wake", Wake{Kind: Compact, Ref: id, At: r.now()}, nil); err != nil {
@@ -297,10 +334,29 @@ func (r *Runner) Wake(ctx context.Context, sessionID, kind, input string) (strin
 	return id, nil
 }
 
-func (r *Runner) submit(ctx context.Context, s Session, class, id string, env map[string]string) error {
+// CompactTask is the dispatcher's task of a wake to compact.
+func CompactTask(session, key string) string { return "lifecycle-compact/" + session + "/" + key }
+
+// WakeState is where the wake to compact of that key is: "" when the
+// dispatcher has no task of it, else its task's state.
+func (r *Runner) WakeState(ctx context.Context, sessionID, key string) (string, error) {
+	if r.Explain == nil {
+		return "", errors.New("the runner cannot ask the dispatcher where a task is")
+	}
+	st, err := r.Explain(ctx, CompactTask(sessionID, key))
+	if errors.Is(err, dispatch.ErrNotFound) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return string(st.State), nil
+}
+
+func (r *Runner) submit(ctx context.Context, s Session, class, id string, priority int, env map[string]string) error {
 	env[EnvSession] = s.ID
 	payload, _ := json.Marshal(map[string]any{"env": env})
-	return r.Submit(ctx, dispatch.TaskSpec{ID: id, Class: class, Priority: 0, Payload: payload, AttemptTimeout: r.Timeout()})
+	return r.Submit(ctx, dispatch.TaskSpec{ID: id, Class: class, Priority: priority, Pool: Pool, Payload: payload, AttemptTimeout: r.Timeout()})
 }
 
 // Payload is what a message's wake of a session adds to the task the
