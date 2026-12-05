@@ -419,7 +419,7 @@ keeps a record of each task and of each of its sessions
 (`internal/dispatch/lifecycle/records`, tables of migration 5), the source
 of truth for three facts kept apart: the task's state (open, waiting,
 escalated, done, failed, cancelled), the session's activity (a turn, idle,
-no harness) and its storage tier (pod, held, hot, cold, archive). Every
+no harness) and its storage tier (pod, held, hot, cold, archive, and passed for a session whose volume went to the session that took its task over). Every
 change is written with its `lifecycle.*` event in one transaction, a prefix
 only the dispatcher writes; the runner and the tiers change a session
 through one call that does both.
@@ -436,7 +436,7 @@ finished child tells its parent's session, which wakes it, and a reconciler
 each minute cancels, after ten minutes, the children of a task that
 finished without settling them. The meter's records say, by session, its
 last request, prompt size and usage, which the records take in each minute.
-`dispatcher task create|list|show|cancel|settle|finish|progress|state` is
+`dispatcher task create|list|show|cancel|settle|finish|progress|state|handover|extend` is
 the client; `carman queue` shows the tasks as trees, what needs the owner
 (escalated, failed, stalled) first, then his list.
 
@@ -524,6 +524,30 @@ which is idempotent by the copy's name: a Job made again after its result
 was lost finds what an earlier try kept. A failed step is tried again after
 15 minutes, doubling to six hours. The times and sizes are the chart's
 `sessions:` block.
+
+### A session's hand-over (ADR new-session-lifecycle, proposed)
+
+A task outlives its sessions too. Each minute the dispatcher looks at each
+task's live session: at its second compaction (counted from its harness's
+`PostCompact` hook, from its own pod; the platform's compaction counts),
+when its task's tree has used its budget, or when its deadline has passed,
+it is sent a message from the dispatcher asking for a hand-over, which
+wakes it. The session writes what is done, what is left and where things
+are, and gives it with `dispatcher task handover ID --file F`: in one
+transaction the session ends and the hand-over is kept on the task. After
+compactions the task goes on at once in a new session (a new id, the next
+of the task's sessions, the old one's model and effort), which takes over
+the old one's volume on the record (its pod waits for the old pod, which
+ends when the hand-over's turn does) and is started with the brief and the
+hand-over; the old session's tier is then `passed`, its transcript left on
+the volume beside the new one, to go cold and be archived with it. After a
+budget or a deadline the task waits, escalated, until the owner gives it
+more (`dispatcher task extend ID --budget N --deadline T`, the owner or his
+machine), and then goes on the same way. A session that gives no hand-over
+within the wait (30 minutes) and is not in a turn is handed over by the
+dispatcher with what its records say. A message for a session that handed
+its task over goes to the session that took it, quoted by the dispatcher
+(`message.forwarded`). `sessions.handover` (compactions, wait) in the chart.
 
 ## 5. Pacing (proposed)
 

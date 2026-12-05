@@ -44,7 +44,9 @@ Measured the same night:
 
 - **The task's state:** open, waiting, escalated, done, failed, cancelled.
 - **Activity:** a turn running, idle, no harness.
-- **Storage tier:** pod, hot, cold, archive.
+- **Storage tier:** pod, hot, cold, archive (and, as built, held: a pod
+  with no harness; passed: a session whose volume went on to the session
+  that took its task over).
 
 The dispatcher's records are the source of truth for all three. What a
 session writes about itself is its own word and is not used for them.
@@ -178,6 +180,60 @@ grant.
   on; the Jobs (`session-tier`) are idempotent by the copy's name. A failed
   step is tried again after 15 minutes, doubling to six hours.
 
+### The hand-over as built
+
+- **When.** Each minute the dispatcher looks at each task's latest live
+  session. It is due at its second compaction (`sessions.handover.
+  compactions`), when its task's tree has used the task's budget, or when
+  the task's deadline has passed; a limit is looked at before compactions.
+  Compactions are counted on the session's record from its harness's
+  `PostCompact` hook (`lifecycle.session.harness.compacted`), told from the
+  pod that runs it; the `SessionStart` that follows a compaction is not
+  counted again. The platform's compaction before the lapse is one of them
+  (measured: a headless `claude -p --resume ID /compact` runs the hook,
+  trigger `manual`, and its stream has a `compact_boundary`). The meter's
+  records were not used: a compaction shows there only as a smaller prompt.
+- **The request.** A due session is asked once
+  (`lifecycle.session.handover.asked`, its reason and words), by a message
+  from the dispatcher, which wakes it as any message does. It says what to
+  write (what is done, what is left, where things are: files, branches,
+  pull requests, children, timed messages asked for) and the command:
+  `dispatcher task handover ID --file FILE|-`.
+- **The hand-over.** Given by the task's latest session only, it is kept on
+  the task (`Task.Handovers`: from, to, why, by, the text, the volume
+  passed) and, in the same transaction, the session ends ("handed its task
+  over: WHY"), with `lifecycle.task.handover` and
+  `lifecycle.session.ended`. The client then tells the pod's supervisor,
+  which ends the pod when the turn ends rather than after the grace, taking
+  no more messages for the old session.
+- **What follows a compaction:** a new session at once: a new id, the next
+  of the task's sessions, the old one's model and effort, started with the
+  brief and the hand-over ("continuing task ... after the session before
+  you handed it over"). It takes over the old one's volume on the record,
+  when the old one still has it with nothing in flight on it (the pod's
+  lock holds the new pod until the old one has let go); the old session's
+  tier is then `passed`, with the name of the session that has its
+  volume, and its transcript stays on the volume beside the new one, to go
+  cold and be archived with it. A session that has no volume by then (cold)
+  passes none: the next starts on a new one, told so.
+- **What follows a budget or a deadline:** the task is set escalated
+  ("... the next starts with that when the owner gives more") and no
+  session runs. `dispatcher task extend ID --budget N --deadline T`, by the
+  owner or his machine, sets the new limits, and once neither holds the
+  task the next session starts with the hand-over, as above
+  (`lifecycle.task.extended`). So nothing spends past a budget or a
+  deadline unasked, beyond the turn in which the session writes its
+  hand-over.
+- **No hand-over.** A session asked that gives none within
+  `sessions.handover.wait` (30 minutes) and is not in a turn is handed over
+  by the dispatcher, with what the records say: the reason, the task's
+  progress line, where the old conversation and its last turn are.
+- **Messages.** A message for a session that handed its task over goes to
+  the task's latest session, quoted by the dispatcher with its sender and
+  id (`message.forwarded`, the original delivered there), whether or not
+  the old pod is still there: a timed message the old session asked for
+  reaches the session that took over.
+
 ### Running shells
 
 Nothing may run past a turn's end unless registered: `dispatcher run --detach
@@ -253,7 +309,9 @@ left for later.
   lets the dispatcher delete only objects with those labels. Until a trial's has it,
   `sessions.volume.madeElsewhere` (a trial's setting, off by default) takes
   a session's volume as made by the trial's check; off, a refused create is
-  an error on the session's record.
+  an error on the session's record. Under it a restore names its new volume
+  (`session-ID-UNIX`) for the check to make, and a cold copy's volume is
+  left to the check to delete, which `volume.deleted` says ("left").
 
 ### Children
 
@@ -312,7 +370,8 @@ resume.
 
 `lifecycle: sessions` on an agent's entry; parameters under `sessions:` in
 the chart (grace, the compaction point, size and input, the binding's lapse, the
-cold and archive ages, volume size and class). An agent without it runs as today.
+cold and archive ages, volume size and class, the hand-over's compactions and
+wait). An agent without it runs as today.
 
 ## Not in this round
 
