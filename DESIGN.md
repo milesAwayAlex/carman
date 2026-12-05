@@ -798,7 +798,7 @@ which are the weakest parts. Three things are meant to keep that manageable:
 - Agents leave the cluster only through the egress proxy, which holds every
   credential and puts it on the request for its own host (ADR 0031, 0035),
   calling that host with the post-quantum key exchange offered first and
-  the classical groups after it (ADR new-egress-pq-key-exchange).
+  the classical groups after it (ADR 0094).
   An installation may have several accounts for the model, their
   credentials on the owner's machine; one is at the proxy, changed with
   `scripts/deploy.sh CONTEXT model-account NAME`, and usage readings count
@@ -895,6 +895,17 @@ which are the weakest parts. Three things are meant to keep that manageable:
   ceiling;
   an item held does not hold the next. The item ends done with the first
   line of the answer, or failed, which nothing takes again by itself.
+  The list is the owner's and his machine's to add to, and an agent's
+  whose entry says `addsItems: N` (ADR 0095, proposed;
+  nobody unless said): N items in any 24 hours, under a priority there
+  is, after the owner's; of them, only `addsHardItems` (none unless
+  said) may be for the strongest model (marked hard, or naming it).
+  Such an item records the agent, by its pod's
+  token, and the session it names, checked to be its own; the queue
+  sends it saying who added it on the owner's behalf, and the session
+  that takes it is shown that agent's request, not the owner's word.
+  The agent may drop an item it added while it waits; the rest is the
+  owner's.
 - Beside the proxy and the memory, agents reach the namespaces the
   installation names for its own services, and have one namespace where
   they may run what a task needs, bounded by a quota and closed to the

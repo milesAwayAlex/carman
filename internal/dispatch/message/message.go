@@ -96,6 +96,11 @@ type Message struct {
 	Kind string `json:"kind,omitempty"`
 	// Resends is the message this one sends again, after a limit.
 	Resends string `json:"resends,omitempty"`
+	// AddedBy, on an item of the owner's queue, is the agent that added
+	// the item on the owner's behalf, with its session where it said one
+	// (ADR 0095): its words, not the owner's.
+	AddedBy      string `json:"added_by,omitempty"`
+	AddedSession string `json:"added_session,omitempty"`
 }
 
 // Delivery is how a message reached a session, or who read it.
@@ -512,15 +517,22 @@ type SendOptions struct {
 	Effort string
 	// Kind: a short lowercase label of what the run it starts is for.
 	Kind string
+	// AddedBy and AddedSession: the agent, and its session, that added the
+	// queue's item on the owner's behalf (SendQueued only).
+	AddedBy      string
+	AddedSession string
 }
 
 // SendQueued sends an item of the owner's queue to an agent, as the owner,
 // for the dispatcher itself (ADR 0079): the run it
 // starts uses the model given, and its answer goes to the owner like any
 // answer to him. The id is the message's, made by the caller, which has
-// recorded it before sending.
-func (s *Service) SendQueued(ctx context.Context, id, to, body, model, effort, kind string) (Result, error) {
-	return s.send(ctx, Caller{Owner: true}, "", to, body, "", true, SendOptions{Model: model, Effort: effort, Kind: kind, id: id})
+// recorded it before sending. An item an agent added on the owner's
+// behalf says so (o.AddedBy), and is shown as that agent's request, not
+// as the owner's word.
+func (s *Service) SendQueued(ctx context.Context, id, to, body string, o SendOptions) (Result, error) {
+	o.id = id
+	return s.send(ctx, Caller{Owner: true}, "", to, body, "", true, o)
 }
 
 // SendWith is Send with options.
@@ -549,7 +561,7 @@ func (s *Service) send(ctx context.Context, c Caller, session, given, body, answ
 	if len(body) > 64<<10 {
 		return Result{}, fmt.Errorf("%w: a message is at most 64 KiB; put more in a file or a repository and send where it is", ErrInvalid)
 	}
-	m := Message{ID: newID(), Given: given, Body: body, Answers: answers, Sent: s.now().UTC(), AgainAfterLimit: o.AgainAfterLimit, Model: o.Model, Effort: o.Effort, Kind: o.Kind}
+	m := Message{ID: newID(), Given: given, Body: body, Answers: answers, Sent: s.now().UTC(), AgainAfterLimit: o.AgainAfterLimit, Model: o.Model, Effort: o.Effort, Kind: o.Kind, AddedBy: o.AddedBy, AddedSession: o.AddedSession}
 	if m.Kind != "" && !KindRe.MatchString(m.Kind) {
 		return Result{}, fmt.Errorf("%w: a kind is a short lowercase word (letters, digits and dashes, at most 32)", ErrInvalid)
 	}
