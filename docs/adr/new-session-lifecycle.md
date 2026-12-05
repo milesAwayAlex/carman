@@ -161,7 +161,10 @@ task's state, what it waits on, its age, its latest session's tier, its
 children finished of all, the tokens of its tree and its progress line
 (`dispatcher task progress`). Stalled: not finished nor escalated, and
 nothing happened to it (its record, its latest session's request) for two
-hours. An agent reads only the tasks it does or made.
+hours. An agent reads only the tasks it does or made, and the sums in its
+view are of those, so it may show less spent than a budget counts. Nobody
+emits a `lifecycle.*` event by hand, the owner neither: the records change
+only with their events.
 
 ### The profile inside the hour
 

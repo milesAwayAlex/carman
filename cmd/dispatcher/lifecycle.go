@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"carman/internal/dispatch/budget"
 	"carman/internal/dispatch/lifecycle/records"
 	"carman/internal/dispatch/message"
 	"carman/internal/dispatch/pgxdispatch"
@@ -40,11 +41,11 @@ func lifecycleOf(work context.Context, d *pgxdispatch.Dispatcher, messages *mess
 	// The grant of addsItems (and addsHardItems) on an agent's entry lets
 	// it make top-level tasks too, as many a day, a count of their own
 	// (ADR 0095).
-	if raw := strings.TrimSpace(os.Getenv("DISPATCHER_ITEM_ADDERS")); raw != "" {
-		if err := json.Unmarshal([]byte(raw), &s.Creators); err != nil {
-			return nil, fmt.Errorf("DISPATCHER_ITEM_ADDERS: %w", err)
-		}
+	creators, err := parseCreators(os.Getenv("DISPATCHER_ITEM_ADDERS"))
+	if err != nil {
+		return nil, err
 	}
+	s.Creators = creators
 	// The strongest model, as the queue names it (ADR 0095's hard items).
 	s.Strong = func(model string) bool {
 		model = strings.TrimPrefix(model, "-")
@@ -81,4 +82,17 @@ func runLifecycle(ctx context.Context, s *records.Service, log records.UsageLog,
 		case <-t.C:
 		}
 	}
+}
+
+// parseCreators reads the grant the chart hands the dispatcher, as the
+// owner's list reads it (ADR 0095): {"AGENT": {"items": N, "hard": M}}.
+func parseCreators(raw string) (map[string]budget.Grant, error) {
+	var out map[string]budget.Grant
+	if raw = strings.TrimSpace(raw); raw == "" {
+		return out, nil
+	}
+	if err := json.Unmarshal([]byte(raw), &out); err != nil {
+		return nil, fmt.Errorf("DISPATCHER_ITEM_ADDERS: %w", err)
+	}
+	return out, nil
 }

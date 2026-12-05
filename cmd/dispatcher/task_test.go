@@ -86,3 +86,15 @@ func TestR10TheOwnersTreeOfTasks(t *testing.T) {
 		t.Fatal("a deadline in words")
 	}
 }
+
+// The lifecycle reads the item adders' grant as the chart writes it (ADR
+// 0095), so that a dispatcher with both starts.
+func TestTheLifecycleReadsTheGrantAsTheChartWritesIt(t *testing.T) {
+	g, err := parseCreators(`{"platform":{"items":10,"hard":2},"desk":{"items":3}}`)
+	if err != nil || g["platform"].Items != 10 || g["platform"].Hard != 2 || g["desk"].Items != 3 {
+		t.Fatalf("grant: %+v %v", g, err)
+	}
+	if _, err := parseCreators(`{"platform":10}`); err == nil {
+		t.Fatal("the old shape is taken")
+	}
+}
