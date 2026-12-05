@@ -25,6 +25,8 @@ type fakeAPI struct {
 	claims   map[string]map[string]any
 	jobs     map[string]map[string]any
 	pods     map[string]map[string]any
+	// deleted names what was deleted, in order.
+	deleted []string
 }
 
 func newFake(t *testing.T) (*fakeAPI, *kube.Client) {
@@ -81,14 +83,30 @@ func (f *fakeAPI) serve(w http.ResponseWriter, r *http.Request) {
 			io.WriteString(w, `{"reason":"AlreadyExists"}`)
 			return
 		}
+		if md, ok := o["metadata"].(map[string]any); ok && md["uid"] == nil {
+			md["uid"] = "uid-" + name
+		}
 		store[name] = o
 		json.NewEncoder(w).Encode(o)
 	case r.Method == http.MethodDelete:
-		if _, ok := store[rest]; !ok {
+		o, ok := store[rest]
+		if !ok {
 			w.WriteHeader(http.StatusNotFound)
 			io.WriteString(w, `{"reason":"NotFound"}`)
 			return
 		}
+		var opts struct {
+			Preconditions struct {
+				UID string `json:"uid"`
+			} `json:"preconditions"`
+		}
+		json.NewDecoder(r.Body).Decode(&opts)
+		if u := opts.Preconditions.UID; u != "" && kube.Dig(o, "metadata", "uid") != u {
+			w.WriteHeader(http.StatusConflict)
+			io.WriteString(w, `{"reason":"Conflict"}`)
+			return
+		}
+		f.deleted = append(f.deleted, rest)
 		delete(store, rest)
 		io.WriteString(w, `{}`)
 	}
@@ -430,8 +448,8 @@ func TestR6_Volumes(t *testing.T) {
 	h.api.pods["p"]["status"] = map[string]any{"phase": "Succeeded"}
 	// An ended pod of the runner's holds the claim: its Job goes first.
 	h.api.pods["p"]["metadata"] = map[string]any{"name": "p", "labels": map[string]any{"lifecycle": "volume-job", "job-name": "copy-0"}}
-	h.api.jobs["copy-0"] = map[string]any{"metadata": map[string]any{"name": "copy-0"}}
-	h.api.pods["q"] = map[string]any{"metadata": map[string]any{"name": "q", "labels": map[string]any{"lifecycle": "session"}}, "status": map[string]any{"phase": "Failed"},
+	h.api.jobs["copy-0"] = map[string]any{"metadata": map[string]any{"name": "copy-0", "uid": "u0", "labels": map[string]any{"lifecycle": "volume-job"}}}
+	h.api.pods["q"] = map[string]any{"metadata": map[string]any{"name": "q", "uid": "uq", "labels": map[string]any{"lifecycle": "session"}}, "status": map[string]any{"phase": "Failed"},
 		"spec": map[string]any{"volumes": []any{map[string]any{"name": "session", "persistentVolumeClaim": map[string]any{"claimName": first}}}}}
 	h.api.pods["theirs"] = map[string]any{"metadata": map[string]any{"name": "theirs"}, "status": map[string]any{"phase": "Succeeded"},
 		"spec": map[string]any{"volumes": []any{map[string]any{"name": "session", "persistentVolumeClaim": map[string]any{"claimName": first}}}}}
@@ -453,8 +471,8 @@ func TestR6_Volumes(t *testing.T) {
 	if err := h.runner.DeleteVolume(ctx, first); err != nil {
 		t.Errorf("deleting again: %v", err)
 	}
-	if err := h.runner.DeleteVolume(ctx, "agent-sessions"); err == nil {
-		t.Error("a volume that is not a session's was deleted")
+	if err := h.runner.DeleteVolume(ctx, "agent-sessions"); !errors.Is(err, ErrNotOurs) {
+		t.Errorf("a volume that is not a session's: %v; want ErrNotOurs", err)
 	}
 
 	h.api.cronjobs["session-tier"] = cronJob("session-tier")
@@ -488,6 +506,55 @@ func TestR6_Volumes(t *testing.T) {
 	done, code, last, err := h.runner.VolumeJobResult(ctx, "copy-1")
 	if err != nil || !done || code != 0 || last != `{"snapshot":"ab12"}` {
 		t.Errorf("result = %v %d %q %v", done, code, last, err)
+	}
+}
+
+// TestR6_DeletesOnlyItsOwn: a volume or a Job is deleted only when its
+// label says it is a session's (review S10): a claim named session-... or
+// a Job by a volume job's name that is not labelled so is refused and left,
+// and one made again under the name after it was read is not deleted.
+func TestR6_DeletesOnlyItsOwn(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	h.api.claims["session-0123abcd-9"] = map[string]any{"metadata": map[string]any{"name": "session-0123abcd-9", "uid": "c1",
+		"labels": map[string]any{"app": "someone-else"}}}
+	if err := h.runner.DeleteVolume(ctx, "session-0123abcd-9"); !errors.Is(err, ErrNotOurs) {
+		t.Errorf("an unlabelled claim named session-...: %v; want ErrNotOurs", err)
+	}
+	h.api.jobs["copy-x-1"] = map[string]any{"metadata": map[string]any{"name": "copy-x-1", "uid": "j1"}}
+	if err := h.runner.DeleteJob(ctx, "copy-x-1"); !errors.Is(err, ErrNotOurs) {
+		t.Errorf("an unlabelled Job: %v; want ErrNotOurs", err)
+	}
+	if len(h.api.deleted) != 0 {
+		t.Fatalf("deleted %v; want nothing", h.api.deleted)
+	}
+	h.api.jobs["copy-x-2"] = map[string]any{"metadata": map[string]any{"name": "copy-x-2", "uid": "j2", "labels": map[string]any{"lifecycle": "volume-job"}}}
+	if err := h.runner.DeleteJob(ctx, "copy-x-2"); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.runner.DeleteJob(ctx, "copy-x-2"); err != nil {
+		t.Errorf("a Job gone already: %v", err)
+	}
+	// Made again between the read and the delete: the delete names the uid read.
+	vol, err := h.runner.NewVolume(ctx, "0123abcd-0000-4000-8000-000000000002")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodDelete && strings.HasSuffix(r.URL.Path, "/"+vol) {
+			h.api.mu.Lock()
+			h.api.claims[vol]["metadata"].(map[string]any)["uid"] = "made-again"
+			h.api.mu.Unlock()
+		}
+		h.api.serve(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	h.runner.Kube.Base = srv.URL
+	if err := h.runner.DeleteVolume(ctx, vol); err == nil {
+		t.Error("a claim made again after it was read was deleted")
+	}
+	if _, ok := h.api.claims[vol]; !ok || len(h.api.deleted) != 1 {
+		t.Errorf("claim left %v, deleted %v", ok, h.api.deleted)
 	}
 }
 

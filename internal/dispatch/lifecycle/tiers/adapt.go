@@ -4,9 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/http"
 
-	"carman/internal/dispatch/kube"
 	"carman/internal/dispatch/lifecycle/records"
 	"carman/internal/dispatch/lifecycle/runner"
 )
@@ -134,6 +132,10 @@ func recordCopy(c *Copy) *records.Copy {
 	return &records.Copy{Repository: c.Repository, Snapshot: c.Snapshot, Bytes: c.Bytes, At: c.At, Kept: c.Kept}
 }
 
+// ErrRefused is a volume or Job the runner would not delete: it is not
+// labelled as a session's.
+var ErrRefused = runner.ErrNotOurs
+
 // Pods is the Runner over the lifecycle's runner. Template is the CronJob
 // the volume Jobs are made from ("session-tier" if empty).
 type Pods struct {
@@ -177,15 +179,7 @@ func (p Pods) DeleteVolume(ctx context.Context, name string) error {
 }
 
 func (p Pods) DeleteJob(ctx context.Context, name string) error {
-	if p.Runner.Kube == nil {
-		return errors.New("the runner has no cluster client")
-	}
-	err := p.Runner.Kube.Do(ctx, http.MethodDelete, p.Runner.Kube.Path("jobs")+"/"+name,
-		map[string]any{"propagationPolicy": "Background"}, nil)
-	if kube.IsStatus(err, http.StatusNotFound) {
-		return nil
-	}
-	return err
+	return p.Runner.DeleteJob(ctx, name)
 }
 
 func (p Pods) PodOnVolume(ctx context.Context, volume string) (string, error) {

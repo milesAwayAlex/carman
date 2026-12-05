@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -58,13 +59,23 @@ func (r *Runner) NewVolume(ctx context.Context, sessionID string) (string, error
 
 var validID = regexp.MustCompile(`^[0-9a-f][0-9a-f-]{7,62}$`)
 
-// DeleteVolume removes a session's volume. One that is gone already is not
-// an error. A volume a pod mounts is refused. The runner's ended pods that
-// mount it go first, with their Jobs: an ended pod holds a claim from being
-// deleted until it is gone.
+// ErrNotOurs is an object the runner was asked to delete that is not
+// labelled as one it makes. It is left alone.
+var ErrNotOurs = errors.New("not labelled as a session's object")
+
+// DeleteVolume removes a session's volume: a claim named session-... and
+// labelled lifecycle=session, any other refused (ErrNotOurs). One that is
+// gone already is not an error. A volume a pod mounts is refused. The
+// runner's ended pods that mount it go first, with their Jobs: an ended
+// pod holds a claim from being deleted until it is gone.
 func (r *Runner) DeleteVolume(ctx context.Context, name string) error {
 	if !strings.HasPrefix(name, "session-") {
-		return fmt.Errorf("%w: %s is not a session's volume", dispatch.ErrInvalid, name)
+		return fmt.Errorf("%w: %s is not a session's volume", ErrNotOurs, name)
+	}
+	path := r.Kube.Path("persistentvolumeclaims") + "/" + name
+	uid, err := r.own(ctx, path, "volume "+name, "session")
+	if err != nil || uid == "" {
+		return err
 	}
 	pods, err := r.podsOnVolume(ctx, name)
 	if err != nil {
@@ -79,15 +90,69 @@ func (r *Runner) DeleteVolume(ctx context.Context, name string) error {
 		if l := p.Metadata.Labels[LabelLifecycle]; l != "session" && l != "volume-job" {
 			continue // not the runner's: left to whoever made it
 		}
-		what := r.Kube.Path("pods") + "/" + p.Metadata.Name
+		var err error
 		if job := p.Metadata.Labels["job-name"]; job != "" {
-			what = r.Kube.Path("jobs") + "/" + job + "?propagationPolicy=Background"
+			err = r.DeleteJob(ctx, job)
+		} else {
+			err = r.deleteOwn(ctx, r.Kube.Path("pods")+"/"+p.Metadata.Name, "pod "+p.Metadata.Name, "session", "volume-job")
 		}
-		if err := r.Kube.Do(ctx, http.MethodDelete, what, nil, nil); err != nil && !kube.IsStatus(err, http.StatusNotFound) {
+		if err != nil {
 			return fmt.Errorf("volume %s: the ended pod %s that mounts it: %w", name, p.Metadata.Name, err)
 		}
 	}
-	err = r.Kube.Do(ctx, http.MethodDelete, r.Kube.Path("persistentvolumeclaims")+"/"+name, nil, nil)
+	return r.deleteUID(ctx, path, uid)
+}
+
+// DeleteJob ends a Job of the runner's (labelled lifecycle=session or
+// volume-job) and its pods, or removes one that ended; any other Job is
+// refused (ErrNotOurs), and one that is gone is not an error.
+func (r *Runner) DeleteJob(ctx context.Context, name string) error {
+	return r.deleteOwn(ctx, r.Kube.Path("jobs")+"/"+name, "job "+name, "session", "volume-job")
+}
+
+// deleteOwn deletes the object at path if its lifecycle label is one of
+// kinds, and refuses it otherwise.
+func (r *Runner) deleteOwn(ctx context.Context, path, what string, kinds ...string) error {
+	uid, err := r.own(ctx, path, what, kinds...)
+	if err != nil || uid == "" {
+		return err
+	}
+	return r.deleteUID(ctx, path, uid)
+}
+
+// own reads the object at path and gives its uid if its lifecycle label is
+// one of kinds; "" when it is gone; ErrNotOurs otherwise.
+func (r *Runner) own(ctx context.Context, path, what string, kinds ...string) (string, error) {
+	if r.Kube == nil {
+		return "", errors.New("the runner has no cluster client")
+	}
+	var o struct {
+		Metadata struct {
+			UID    string            `json:"uid"`
+			Labels map[string]string `json:"labels"`
+		} `json:"metadata"`
+	}
+	err := r.Kube.Do(ctx, http.MethodGet, path, nil, &o)
+	if kube.IsStatus(err, http.StatusNotFound) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if l := o.Metadata.Labels[LabelLifecycle]; !slices.Contains(kinds, l) {
+		return "", fmt.Errorf("%w: %s is labelled lifecycle=%q", ErrNotOurs, what, l)
+	}
+	if o.Metadata.UID == "" {
+		return "", fmt.Errorf("%s has no uid", what)
+	}
+	return o.Metadata.UID, nil
+}
+
+// deleteUID deletes the object at path only while it is the one read (its
+// uid), not one made again under its name since.
+func (r *Runner) deleteUID(ctx context.Context, path, uid string) error {
+	err := r.Kube.Do(ctx, http.MethodDelete, path, map[string]any{"apiVersion": "v1", "kind": "DeleteOptions",
+		"propagationPolicy": "Background", "preconditions": map[string]any{"uid": uid}}, nil)
 	if kube.IsStatus(err, http.StatusNotFound) {
 		return nil
 	}
