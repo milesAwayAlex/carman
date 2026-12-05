@@ -614,7 +614,7 @@ func handoverWords(t runner.Task, h records.Handover) string {
 	if h.Volume != "" {
 		b.WriteString("Its volume is yours: /session/work is as it left it, and its conversation is beside yours under /session/projects.\n")
 	} else {
-		b.WriteString("Its volume did not pass to you (it had none to give by then): what it left in its working directory is in its own storage; ask the owner if you need it.\n")
+		b.WriteString("Its volume did not pass to you (it was in the store, or being copied there, when you started): what it left in its working directory is in its own storage; ask the owner if you need it.\n")
 	}
 	return b.String()
 }

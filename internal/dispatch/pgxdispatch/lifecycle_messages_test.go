@@ -21,6 +21,7 @@ type fakeLifecycle struct {
 	made    []string // messages a task was made of
 	ended   map[string]bool
 	next    map[string]string // a session that handed its task over, and who took it
+	held    map[string]string // a session that handed over, and its task no session has taken yet
 	timeout time.Duration
 	pods    map[string]string // a session's pod, and the session it was made for
 	full    bool              // the agent has no room: a task waits to start
@@ -56,6 +57,11 @@ func (f *fakeLifecycle) FromMessage(_ context.Context, m message.Message, agent 
 func (f *fakeLifecycle) Successor(_ context.Context, session string) (string, bool, error) {
 	next, ok := f.next[session]
 	return next, ok, nil
+}
+
+func (f *fakeLifecycle) Held(_ context.Context, session string) (string, bool, error) {
+	task, ok := f.held[session]
+	return task, ok, nil
 }
 
 func (f *fakeLifecycle) Claim(_ context.Context, c message.Caller, session string) error {
@@ -212,6 +218,47 @@ func TestR6LifecycleMessagesFollowAHandOver(t *testing.T) {
 	}
 	if sends, _ := inst.OfTypeAbout(ctx, message.TypeSent, "fwd-"+lost.ID); len(sends) != 1 {
 		t.Errorf("a forward recorded before its send was sent %d times", len(sends))
+	}
+}
+
+// A message for a session that handed over at a limit, its task held for
+// the owner with no next session yet, waits, and resumes nothing; once a
+// session takes the task over it goes on to it (review #4).
+func TestR6AMessageForAHeldHandOverWaits(t *testing.T) {
+	s, cl, inst := messaging(t)
+	ctx := context.Background()
+	cl.agents["life"] = message.AgentInfo{Name: "life", Class: "agent-life", Deadline: time.Hour}
+	lc := &fakeLifecycle{ended: map[string]bool{"sess-held": true}, held: map[string]string{"sess-held": "t9"}, next: map[string]string{}, timeout: time.Hour}
+	s.Lifecycle = lc
+	p := pod("life", "life-pod-1")
+	cl.set(p.Pod, true)
+	if err := s.Present(ctx, p, message.Presence{Session: "sess-held", Kind: "headless", State: message.Idle}); err != nil {
+		t.Fatal(err)
+	}
+	cl.set(p.Pod, false)
+	res, err := s.Send(ctx, message.Caller{Owner: true}, "", "session/sess-held", "the child is done", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(res.Detail, "task extend t9") {
+		t.Errorf("the sender was told %q", res.Detail)
+	}
+	if _, err := inst.Explain(ctx, message.TaskPrefix+res.ID); !errors.Is(err, dispatch.ErrNotFound) {
+		t.Errorf("the ended session was resumed for it: %v", err)
+	}
+	// The owner extends the task; a session takes it over.
+	if err := s.Present(ctx, pod("life", "life-pod-2"), message.Presence{Session: "sess-next", Kind: "headless", State: message.Idle}); err != nil {
+		t.Fatal(err)
+	}
+	delete(lc.held, "sess-held")
+	lc.next["sess-held"] = "sess-next"
+	for range 2 {
+		if err := s.RouteWaiting(ctx, "sess-held"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if sends, _ := inst.OfTypeAbout(ctx, message.TypeSent, "fwd-"+res.ID); len(sends) != 1 {
+		t.Errorf("sent on %d times once the task was taken over", len(sends))
 	}
 }
 

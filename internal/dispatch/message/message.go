@@ -268,6 +268,9 @@ type Lifecycle interface {
 	// Successor is the session that took a task over from one that
 	// handed it over, whose messages go to it.
 	Successor(ctx context.Context, session string) (string, bool, error)
+	// Held is the task a session handed over that no session has taken
+	// yet: its messages wait, and go on once one has (RouteWaiting).
+	Held(ctx context.Context, session string) (string, bool, error)
 	// Claim says whether a pod of an agent it runs may act as a session:
 	// a session's pod as its own only, its sessions from their pods only.
 	Claim(ctx context.Context, c Caller, session string) error
@@ -736,6 +739,14 @@ func (s *Service) route(ctx context.Context, m Message, lifted bool) (string, er
 			return "", err
 		} else if ok {
 			return s.forward(ctx, m, x.ID, next)
+		}
+		if task, held, err := s.Lifecycle.Held(ctx, x.ID); err != nil {
+			return "", err
+		} else if held {
+			reason := fmt.Sprintf("for session %s, which handed task %s over; no session has taken it yet (the owner gives more with dispatcher task extend %s): it is sent on to the session that does",
+				short(x.ID), task, task)
+			_, err := s.Store.Claim(ctx, s.waiting(m.ID, "handed-over", Wait{Reason: reason}))
+			return reason, err
 		}
 	}
 	running, err := s.Running(ctx, x)

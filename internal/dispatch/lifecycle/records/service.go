@@ -64,6 +64,9 @@ type Service struct {
 	// Tell sends a message from the dispatcher itself: a child's end to
 	// its parent's session. Nil tells nobody.
 	Tell func(ctx context.Context, to, body string) error
+	// Continued is told when a session takes over a task from one that
+	// handed it over, so that messages that waited for the old one go on.
+	Continued func(ctx context.Context, from, to string) error
 	// HandoverAt is the compaction at which a session is asked to hand
 	// its task over (2 when zero); HandoverWait how long it has to,
 	// after which the dispatcher hands over with what it has (30 minutes

@@ -204,6 +204,14 @@ func (w *sessionRunning) Successor(ctx context.Context, session string) (string,
 	return rec.Successor(ctx, session)
 }
 
+func (w *sessionRunning) Held(ctx context.Context, session string) (string, bool, error) {
+	rec := w.records.Load()
+	if rec == nil {
+		return "", false, nil
+	}
+	return rec.Held(ctx, session)
+}
+
 func (w *sessionRunning) Claim(ctx context.Context, c message.Caller, session string) error {
 	r := w.run.Load()
 	if r == nil {

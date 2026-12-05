@@ -522,6 +522,12 @@ func (s *Service) ended(ctx context.Context, x Session, why string) error {
 	return s.routeWaiting(ctx, x.ID)
 }
 
+// RouteWaiting routes again what waits for a session: for one that handed
+// its task over, once the session that took it is there.
+func (s *Service) RouteWaiting(ctx context.Context, session string) error {
+	return s.routeWaiting(ctx, session)
+}
+
 func (s *Service) routeWaiting(ctx context.Context, session string) error {
 	recs, err := s.Store.Unmarked(ctx, []string{SessionAddress(session)}, "delivered", 50)
 	if err != nil {

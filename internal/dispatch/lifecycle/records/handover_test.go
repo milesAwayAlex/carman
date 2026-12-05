@@ -128,7 +128,18 @@ func TestR7AtItsBudgetATaskHandsOverAndWaitsForTheOwner(t *testing.T) {
 	if _, err := s.Extend(ctx, owner, tk.ID, 1100, time.Time{}); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "still held") {
 		t.Fatalf("too little: %v", err)
 	}
+	if task, held, err := s.Held(ctx, first.ID); err != nil || !held || task != tk.ID {
+		t.Fatalf("held: %q %v %v", task, held, err)
+	}
+	var continued [2]string
+	s.Continued = func(_ context.Context, from, to string) error { continued = [2]string{from, to}; return nil }
 	tk = must[Task](t)(s.Extend(ctx, owner, tk.ID, 5000, time.Time{}))
+	if continued != [2]string{first.ID, tk.Sessions[1]} {
+		t.Fatalf("continued %v", continued)
+	}
+	if _, held, _ := s.Held(ctx, first.ID); held {
+		t.Fatal("still held once taken over")
+	}
 	if tk.State != Open || tk.Budget != 5000 || len(tk.Sessions) != 2 || tk.Handovers[0].To != tk.Sessions[1] || tk.Handovers[0].Volume != "session-vol-1" {
 		t.Fatalf("after the owner gave more: %+v", tk)
 	}
@@ -239,5 +250,25 @@ func TestR7AnExtendedHandOverWaitsForRoom(t *testing.T) {
 	a, _, _ = s.Task(ctx, a.ID)
 	if a.State != Open || len(a.Sessions) != 2 || a.Handovers[0].To != a.Sessions[1] || a.Handovers[0].Volume != "session-vol-1" || st.begun != begun+1 {
 		t.Fatalf("continued: %+v", a)
+	}
+}
+
+// The platform's compaction not yet judged done (the meter's records come
+// late) does not keep the volume from the session that takes over; a cold
+// copy in flight does.
+func TestR6AHandOverPassesTheVolumeThroughACompaction(t *testing.T) {
+	for op, passes := range map[string]bool{"compact": true, "copy": false} {
+		s, _, _, _ := newService(t)
+		ctx := context.Background()
+		tk := top(t, s, owner, "x")
+		running(t, s, tk, "session-vol-1")
+		must[Session](t)(s.SessionEvent(ctx, tk.Sessions[0], "x", nil, func(x *Session) error {
+			x.Tiering = &Tiering{Op: op, Started: time.Now()}
+			return nil
+		}))
+		tk = must[Task](t)(s.Handover(ctx, agent("platform"), tk.Sessions[0], tk.ID, "Done: A."))
+		if got := tk.Handovers[0].Volume == "session-vol-1"; got != passes {
+			t.Errorf("with %s in flight the volume passed: %v; want %v", op, got, passes)
+		}
 	}
 }

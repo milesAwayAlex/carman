@@ -166,7 +166,8 @@ func (s *Service) askWords(t Task, a HandoverAsk) string {
 		"Write a hand-over for the session that continues it: what is done, what is left, and where things are "+
 		"(files, branches, pull requests, children, timed messages you asked for). Give it with:\n\n"+
 		"  dispatcher task handover %s --file FILE   (or - for standard input)\n\n"+
-		"This session ends when the hand-over is given; messages for it go to the next. %s "+
+		"This session ends when the hand-over is given: end your turn right after it, as the next session waits for this one's pod to go. "+
+		"Messages for it go to the next. %s "+
 		"If none is given within %s, the dispatcher hands over with what it has.",
 		t.ID, a.Words, t.ID, next, s.handoverWait())
 }
@@ -258,11 +259,13 @@ func (s *Service) handOver(ctx context.Context, a actor, id, from, text string) 
 
 // continueIn starts the session that takes a task over from ss, which has
 // ended or is ending: its model and effort, and its volume when it still
-// has one with nothing in flight on it.
+// has one that no step of the tiers is copying, restoring or deleting (the
+// platform's compaction, a turn of the session's own, touches no files).
 func (s *Service) continueIn(tx Tx, t *Task, ss *Session, h *Handover) (Session, error) {
 	p := Profile{Image: ss.Profile.Image, Model: ss.Profile.Model, Effort: ss.Profile.Effort, Cwd: ss.Profile.Cwd, Home: ss.Profile.Home}
 	data := map[string]any{"after": ss.ID}
-	movable := ss.Volume != "" && (ss.Tiering == nil || ss.Tiering.Op == "") && (ss.Tier == TierPod || ss.Tier == TierHeld || ss.Tier == TierHot)
+	movable := ss.Volume != "" && (ss.Tiering == nil || ss.Tiering.Op == "" || ss.Tiering.Op == "compact") &&
+		(ss.Tier == TierPod || ss.Tier == TierHeld || ss.Tier == TierHot)
 	if movable {
 		data["volume"] = ss.Volume
 	}
@@ -290,6 +293,15 @@ func (s *Service) continueIn(tx Tx, t *Task, ss *Session, h *Handover) (Session,
 func (s *Service) beginNext(ctx context.Context, t Task, next string) Task {
 	if next == "" || s.Starter == nil {
 		return t
+	}
+	if s.Continued != nil && len(t.Handovers) > 0 {
+		// What waited for the session that handed over goes on to this one.
+		h := t.Handovers[len(t.Handovers)-1]
+		defer func() {
+			if err := s.Continued(ctx, h.From, next); err != nil {
+				s.log("messages for a session that handed over were not sent on", "session", h.From, "error", err)
+			}
+		}()
 	}
 	if _, err := s.Starter.Begin(ctx, t.ID); err != nil {
 		s.log("a task's next session did not start", "task", t.ID, "session", next, "error", err)
@@ -451,6 +463,21 @@ func (s *Service) continueWaiting(ctx context.Context, id string) (bool, error) 
 
 // errStill: nothing to do yet (an act that writes nothing).
 var errStill = errors.New("still waiting")
+
+// Held is the task a session handed over that no session has taken yet
+// (held for the owner at a limit, or then for room): a message for the
+// session waits, and is sent on when one takes it (Continued).
+func (s *Service) Held(ctx context.Context, id string) (string, bool, error) {
+	ss, ok, err := s.Store.Session(ctx, id)
+	if err != nil || !ok || ss.Ended.IsZero() {
+		return "", false, err
+	}
+	t, ok, err := s.Store.Task(ctx, ss.Task)
+	if err != nil || !ok || Finished(t.State) || !heldOver(t) || latest(t) != id {
+		return "", false, err
+	}
+	return t.ID, true, nil
+}
 
 // Successor is the session that took a task over from a session that
 // handed it over, for a message to the old one: the task's latest, if it

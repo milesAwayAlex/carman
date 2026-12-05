@@ -72,6 +72,7 @@ func lifecycleOf(work context.Context, d *pgxdispatch.Dispatcher, messages *mess
 	}
 	if messages != nil {
 		s.Tell = messages.FromDispatcher
+		s.Continued = func(ctx context.Context, from, _ string) error { return messages.RouteWaiting(ctx, from) }
 		s.SessionOf = func(ctx context.Context, c message.Caller, session string) (bool, error) {
 			_, ok, err := messages.Act(ctx, c, session)
 			return ok, err

@@ -345,13 +345,19 @@ counted: the tiers try compaction again themselves.
   over: WHY"), with `lifecycle.task.handover` and
   `lifecycle.session.ended`. The client then tells the pod's supervisor,
   which ends the pod when the turn ends rather than after the grace, taking
-  no more messages for the old session.
+  no more messages for the old session; the request and the command both
+  tell the session to end its turn at once, as the next pod waits for the
+  volume's lock. A pod about to start for the old session (a wake already
+  on its way) is refused when its start is recorded, so the volume passed
+  on is not given back to it.
 - **What follows a compaction:** a new session at once: a new id, the next
   of the task's sessions, the old one's model and effort, started with the
   brief and the hand-over ("continuing task ... after the session before
   you handed it over"). It takes over the old one's volume on the record,
-  when the old one still has it with nothing in flight on it (the pod's
-  lock holds the new pod until the old one has let go); the old session's
+  when the old one still has it and no step of the tiers is copying,
+  restoring or deleting it (the platform's compaction, a turn of the
+  session's own, does not keep it; the pod's lock holds the new pod until
+  the old one has let go); the old session's
   tier is then `passed`, with the name of the session that has its
   volume, and its transcript stays on the volume beside the new one, to go
   cold and be archived with it. A session that has no volume by then (cold)
@@ -361,7 +367,9 @@ counted: the tiers try compaction again themselves.
   session runs. `dispatcher task extend ID --budget N --deadline T`, by the
   owner or his machine, sets the new limits, and once neither holds the
   task the next session starts with the hand-over, as above
-  (`lifecycle.task.extended`). So nothing spends past a budget or a
+  (`lifecycle.task.extended`); when the agent has no room
+  (`sessions.maxLive`) the task waits for room, its hand-over still open,
+  and the minute's look starts the next session once there is some. So nothing spends past a budget or a
   deadline unasked, beyond the turn in which the session writes its
   hand-over.
 - **No hand-over.** A session asked that gives none within
@@ -372,7 +380,11 @@ counted: the tiers try compaction again themselves.
   the task's latest session, quoted by the dispatcher with its sender and
   id (`message.forwarded`, the original delivered there), whether or not
   the old pod is still there: a timed message the old session asked for
-  reaches the session that took over.
+  reaches the session that took over. The quoted message is sent once, by
+  an id of the original's, before the original is marked delivered, so a
+  pass cut off anywhere sends it once. While no session has taken the task
+  (held for the owner, or for room) such a message waits, saying so, and
+  goes on when the next session starts.
 
 ### Running shells
 

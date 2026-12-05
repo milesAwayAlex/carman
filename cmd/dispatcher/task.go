@@ -193,6 +193,7 @@ func taskCmd(ctx context.Context, c *api.Client, pos []string, flags map[string]
 		// The pod's supervisor ends the pod after this turn, not after its
 		// grace: the session has ended, and the next waits for its volume.
 		supervisorEnded(session(flags))
+		fmt.Fprintln(out, "This session has ended: end your turn now; the next session starts on its volume once this pod has gone.")
 		return nil
 	case "extend":
 		if err := need(1); err != nil {
