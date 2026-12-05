@@ -578,6 +578,9 @@ func TestR6_BareJob(t *testing.T) {
 		"identity": func(cj map[string]any) {
 			kube.Dig(cj, "spec", "jobTemplate", "spec", "template", "metadata", "labels").(map[string]any)["app"] = "session-tier"
 		},
+		"hostNetwork": func(cj map[string]any) { podOf(cj)["hostNetwork"] = true },
+		"hostPID":     func(cj map[string]any) { podOf(cj)["hostPID"] = true },
+		"hostIPC":     func(cj map[string]any) { podOf(cj)["hostIPC"] = true },
 	} {
 		var cj map[string]any
 		bb, _ := json.Marshal(reduce)
