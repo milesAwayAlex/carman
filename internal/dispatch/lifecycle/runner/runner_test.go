@@ -523,3 +523,37 @@ func TestR6_VolumeRefused(t *testing.T) {
 		}
 	}
 }
+
+// TestR6_OnlyTheCurrentPodReports: a pod made for another session, or one
+// of the session's own that a later pod replaced, does not change its
+// record (found in review: a held session put hot, then woken twice).
+func TestR6_OnlyTheCurrentPodReports(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	a := h.task("a").Sessions[0]
+	b := h.task("b").Sessions[0]
+	h.pod("pa", a)
+	h.pod("pb", b)
+	if _, err := h.runner.Report(ctx, "builder", "pa", Report{Session: a, Kind: KindPod, Lifecycle: Start}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.runner.Report(ctx, "builder", "pb", Report{Session: a, Kind: KindHot, Reason: "forged"}); !errors.Is(err, ErrForbidden) {
+		t.Errorf("a report from a pod made for another session: %v; want forbidden", err)
+	}
+	h.pod("pa2", a)
+	if _, err := h.runner.Report(ctx, "builder", "pa2", Report{Session: a, Kind: KindPod, Lifecycle: Woken}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.runner.Report(ctx, "builder", "pa", Report{Session: a, Kind: KindHot, Reason: "the old pod's grace"}); !errors.Is(err, ErrForbidden) {
+		t.Errorf("a report from the pod a later one replaced: %v; want forbidden", err)
+	}
+	if s, _, _ := h.records.Session(ctx, a); s.Tier != records.TierPod || s.Pod != "pa2" {
+		t.Errorf("record %s, pod %q; want pod, pa2", s.Tier, s.Pod)
+	}
+	if _, err := h.runner.Report(ctx, "builder", "pa2", Report{Session: a, Kind: KindHot}); err != nil {
+		t.Fatal(err)
+	}
+	if s, _, _ := h.records.Session(ctx, a); s.Tier != records.TierHot || s.Pod != "" {
+		t.Errorf("after its pod's hot: %s, pod %q", s.Tier, s.Pod)
+	}
+}

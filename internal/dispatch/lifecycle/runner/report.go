@@ -90,11 +90,20 @@ func (r *Runner) Report(ctx context.Context, agent, pod string, rep Report) (any
 	if agent != s.Agent {
 		return nil, fmt.Errorf("%w: session %s is agent %s's, and this pod is agent %s's", ErrForbidden, s.ID, s.Agent, agent)
 	}
+	if rep.Kind == KindPod {
+		return r.pod(ctx, pod, s, rep)
+	}
+	// Every other report only from the pod that runs the session now: not
+	// another session's, nor one of its own that a later pod replaced.
+	if err := r.ours(ctx, pod, s.ID); err != nil {
+		return nil, err
+	}
+	if s.Pod != "" && s.Pod != pod {
+		return nil, fmt.Errorf("%w: pod %s no longer runs session %s (%s does)", ErrForbidden, pod, s.ID, s.Pod)
+	}
 	detail := map[string]any{"pod": pod}
 	var change func(*Session) error
 	switch rep.Kind {
-	case KindPod:
-		return r.pod(ctx, pod, s, rep)
 	case KindTurn:
 		detail["messages"], detail["resume"] = rep.Messages, rep.Resume
 		change = func(x *Session) error {
@@ -114,7 +123,7 @@ func (r *Runner) Report(ctx context.Context, agent, pod string, rep Report) (any
 			if x.Tier == records.TierPod || x.Tier == records.TierHeld {
 				x.Tier = records.TierHot
 			}
-			x.Activity = records.NoHarn
+			x.Activity, x.Pod = records.NoHarn, ""
 			return nil
 		}
 	case KindRegistered, KindExited:
@@ -181,7 +190,7 @@ func (r *Runner) pod(ctx context.Context, pod string, s Session, rep Report) (an
 	ss, err := r.Records.SessionEvent(ctx, s.ID, KindPod,
 		map[string]any{"pod": pod, "lifecycle": wake, "harness": rep.Harness, "flags": rep.Flags, "mcp": rep.MCP, "message": rep.Message, "image": digest},
 		func(x *Session) error {
-			x.Tier, x.Activity = records.TierPod, records.NoHarn
+			x.Tier, x.Activity, x.Pod = records.TierPod, records.NoHarn, pod
 			// What the session began on, for the record; each pod's is
 			// in its event.
 			if x.Profile.Harness == "" {
@@ -308,7 +317,7 @@ func (r *Runner) Reconcile(ctx context.Context, sessions []Session) (int, error)
 		}
 		if _, err := r.Records.SessionEvent(ctx, s.ID, KindHot, map[string]any{"reason": "its pod ended without saying so"}, func(x *Session) error {
 			if x.Tier == records.TierPod || x.Tier == records.TierHeld {
-				x.Tier, x.Activity = records.TierHot, records.NoHarn
+				x.Tier, x.Activity, x.Pod = records.TierHot, records.NoHarn, ""
 			}
 			return nil
 		}); err != nil {

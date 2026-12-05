@@ -148,6 +148,9 @@ type Session struct {
 	Activity string  `json:"activity"`
 	Profile  Profile `json:"profile"`
 	Volume   string  `json:"volume,omitempty"`
+	// Pod is the pod that runs it now, as its runner last heard; empty
+	// when none does. Only that pod reports on it.
+	Pod string `json:"pod,omitempty"`
 	// From the meter's records: when it last asked the model, how large
 	// that prompt was (input, cache read and cache written, in tokens),
 	// and what it used in all, weighted.
