@@ -133,6 +133,53 @@ func TestR10_TheStandInFollowsAScript(t *testing.T) {
 	}
 }
 
+// A when-line scripts a later turn: the newest message from the user that
+// holds its words (stand-in lines aside) has its tools asked for, in order,
+// and nothing else does; a compaction's answer is the when-lines, so that
+// they script the conversation after it.
+func TestR10_TheStandInScriptsLaterTurns(t *testing.T) {
+	model := httptest.NewServer(newStandIn(""))
+	t.Cleanup(model.Close)
+	ask := func(compaction bool, messages string) string {
+		body := fmt.Sprintf(`{"model":"m","messages":[%s]}`, messages)
+		req, _ := http.NewRequest(http.MethodPost, model.URL+"/v1/messages", strings.NewReader(body))
+		if compaction {
+			req.Header.Set("X-Claude-Code-Compaction", "true")
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		out, _ := io.ReadAll(resp.Body)
+		return string(out)
+	}
+	first := `{"role":"user","content":[{"type":"text","text":"Begin the task.\nstand-in: when \"WAKE-ONE\" use Bash {\"command\":\"echo a\"}\nstand-in: when \"WAKE-ONE\" use Bash {\"command\":\"echo b\"}\nstand-in: when \"HAND-OVER\" use Bash {\"command\":\"echo c\"}"}]}`
+	if got := ask(false, first); !strings.Contains(got, `"text":"ok"`) {
+		t.Errorf("the words of a when-line in the script itself started it: %s", got)
+	}
+	turn := first + `,{"role":"assistant","content":[{"type":"text","text":"ok"}]},{"role":"user","content":[{"type":"text","text":"<message>WAKE-ONE</message>"}]}`
+	if got := ask(false, turn); !strings.Contains(got, `"input":{"command":"echo a"}`) {
+		t.Errorf("the turn's first tool: %s", got)
+	}
+	turn += `,{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"a HAND-OVER"}]}`
+	if got := ask(false, turn); !strings.Contains(got, `"input":{"command":"echo b"}`) {
+		t.Errorf("the turn's second tool (a tool's result is no message): %s", got)
+	}
+	turn += `,{"role":"assistant","content":[{"type":"tool_use","id":"t2","name":"Bash","input":{}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"t2","content":"b"}]}`
+	if got := ask(false, turn); !strings.Contains(got, `"text":"ok"`) {
+		t.Errorf("the turn's tools used up: %s", got)
+	}
+	got := ask(true, turn+`,{"role":"user","content":[{"type":"text","text":"Summarize. HAND-OVER"}]}`)
+	if strings.Contains(got, "tool_use") || !strings.Contains(got, `stand-in: when \"HAND-OVER\" use Bash`) {
+		t.Errorf("a compaction's answer: %s", got)
+	}
+	after := `{"role":"user","content":[{"type":"text","text":"Summary: ok\nstand-in: when \"HAND-OVER\" use Bash {\"command\":\"echo c\"}"}]},{"role":"user","content":[{"type":"text","text":"Please HAND-OVER now"}]}`
+	if got := ask(false, after); !strings.Contains(got, `"input":{"command":"echo c"}`) {
+		t.Errorf("after a compaction, a when-line from its summary: %s", got)
+	}
+}
+
 // TestR10_TheStandInIsSetBesideTheAPI: the comparison finds what the
 // stand-in says that an API does not (an event, a field, a header, fields
 // in another order), lists what the API has more without failing, and

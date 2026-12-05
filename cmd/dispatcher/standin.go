@@ -37,6 +37,17 @@ import (
 //
 // its last answer is, in place of "ok", what each tool gave back, a line
 // for each, so that a check reads what the harness let the tools do.
+// A line
+//
+//	stand-in: when "TEXT" use TOOL {"an": "input"}
+//
+// scripts a later turn: once the newest message from the user that holds
+// TEXT (its stand-in lines aside) is in the conversation, the tools of the
+// lines whose TEXT it holds are asked for in order, one an answer. These
+// lines are read from every message from the user, and a compaction's
+// answer (the summary the conversation goes on from) is them, so that they
+// script the conversation after it too.
+//
 // And a line
 //
 //	stand-in: slow SECONDS
@@ -395,9 +406,25 @@ func (s *standIn) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if strings.Contains(first, "\nstand-in: tell results") && len(results) > 0 {
 		said = strings.Join(results, "\n")
 	}
+	compaction := r.Header.Get("X-Claude-Code-Compaction") != ""
+	whens, pending := standInWhens(req.Messages)
+	if compaction && len(whens) > 0 {
+		var lines []string
+		for _, w := range whens {
+			lines = append(lines, w.line)
+		}
+		said = "ok\n" + strings.Join(lines, "\n")
+	}
 	quoted, _ := json.Marshal(said)
 	block, blockStart, blockDelta, stop := `{"type":"text","text":`+string(quoted)+`}`, `{"type":"text","text":""}`, `{"type":"text_delta","text":`+string(quoted)+`}`, "end_turn"
-	if script := standInScript(first); asked < len(script) {
+	script := standInScript(first)
+	if pending != nil {
+		script, asked = []standInUse{*pending}, 0
+	}
+	if compaction {
+		script = nil // a compaction's answer is its summary
+	}
+	if asked < len(script) {
 		use := script[asked]
 		toolID := "toolu_standin_" + strconv.FormatInt(s.now().UnixNano(), 36)
 		block = fmt.Sprintf(`{"type":"tool_use","id":%q,"name":%q,"input":%s}`, toolID, use.tool, use.input)
@@ -493,6 +520,78 @@ func standInScript(text string) []standInUse {
 		script = append(script, standInUse{tool: tool, input: json.RawMessage(input)})
 	}
 	return script
+}
+
+// standInWhen is a line `stand-in: when "TEXT" use TOOL {...}`.
+type standInWhen struct {
+	line, text string
+	use        standInUse
+}
+
+var standInWhenLine = regexp.MustCompile(`^stand-in: when "([^"]+)" use (\S+)\s*(.*)$`)
+
+// standInWhens are the when-lines of a conversation's messages from the
+// user, each once, and the tool to ask for now, if one is due: of the
+// newest message from the user that holds the TEXT of one (its stand-in
+// lines aside), the lines whose TEXT it holds, less those asked for since.
+func standInWhens(msgs []struct {
+	Role    string          `json:"role"`
+	Content json.RawMessage `json:"content"`
+}) ([]standInWhen, *standInUse) {
+	var whens []standInWhen
+	seen := map[string]bool{}
+	texts := make([]string, len(msgs))
+	for i, m := range msgs {
+		text, _ := standInContent(m.Content)
+		if m.Role != "user" {
+			continue
+		}
+		var plain []string
+		for _, line := range strings.Split(text, "\n") {
+			line = strings.TrimSpace(line)
+			if !strings.HasPrefix(line, "stand-in:") {
+				plain = append(plain, line)
+				continue
+			}
+			w := standInWhenLine.FindStringSubmatch(line)
+			if w == nil || seen[line] {
+				continue
+			}
+			seen[line] = true
+			input := strings.TrimSpace(w[3])
+			if !json.Valid([]byte(input)) || !strings.HasPrefix(input, "{") {
+				input = "{}"
+			}
+			whens = append(whens, standInWhen{line: line, text: w[1], use: standInUse{tool: w[2], input: json.RawMessage(input)}})
+		}
+		texts[i] = strings.Join(plain, "\n")
+	}
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if msgs[i].Role != "user" {
+			continue
+		}
+		var due []standInUse
+		for _, w := range whens {
+			if strings.Contains(texts[i], w.text) {
+				due = append(due, w.use)
+			}
+		}
+		if len(due) == 0 {
+			continue
+		}
+		asked := 0
+		for _, m := range msgs[i+1:] {
+			if m.Role == "assistant" {
+				_, n := standInContent(m.Content)
+				asked += n
+			}
+		}
+		if asked < len(due) {
+			return whens, &due[asked]
+		}
+		return whens, nil
+	}
+	return whens, nil
 }
 
 // standInContent is a message's text and how many tools it asks for; its
