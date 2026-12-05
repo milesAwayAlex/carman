@@ -16,7 +16,10 @@ import (
 // comes back on a new volume when woken.
 func TestR6_ThroughTheRecords(t *testing.T) {
 	ctx := context.Background()
-	c := &clock{t: t0}
+	// The store in memory stamps the real clock's time (a task's end, a
+	// session's start): the test's clock starts from it.
+	base := time.Now().UTC().Truncate(time.Second)
+	c := &clock{t: base}
 	mem := records.NewMemory()
 	svc := &records.Service{Store: mem, Now: c.now}
 	task, err := svc.CreateAs(ctx, "owner", "", records.NewTask{Title: "a task", Done: "it is done", Agent: "worker"})
@@ -30,7 +33,7 @@ func TestR6_ThroughTheRecords(t *testing.T) {
 	vol := "session-" + s.ID
 	// The runner's part: its pod ended after a turn, its volume stays.
 	if _, err := svc.SessionEvent(ctx, s.ID, "hot", nil, func(rs *records.Session) error {
-		rs.Tier, rs.Volume, rs.LastRequest, rs.PromptTokens = records.TierHot, vol, t0, 120_000
+		rs.Tier, rs.Volume, rs.LastRequest, rs.PromptTokens = records.TierHot, vol, base, 120_000
 		return nil
 	}); err != nil {
 		t.Fatal(err)
