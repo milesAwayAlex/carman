@@ -451,7 +451,8 @@ seconds, from the records alone:
 - **Compaction before the lapse.** A hot session (a volume, no pod) whose
   task is open and whose last prompt was 200k tokens or more is woken, 50
   minutes after its last request, only to compact (the runner's wake of kind
-  `compact`, input `/compact`), so that its next wake does not read a large
+  `compact`: a headless `claude -p --resume ID /compact`, which compacted a
+  354k-token session in 11 s reading its whole cache), so that its next wake does not read a large
   prompt at full price after the cache has lapsed. At most once between two
   wakes for work; a compaction that brings no request before the lapse is
   recorded as failed and not tried again in that window.
