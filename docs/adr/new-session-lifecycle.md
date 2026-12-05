@@ -380,4 +380,69 @@ large cold transcripts, the owner's notifications beyond what exists.
 
 ## Consequences
 
-To be written as the slices land.
+**What was proven.** `scripts/check-session-life.sh` runs the whole on one
+trial installation in the sandbox (`scripts/trial.sh`, its own proxy and
+meter in front of the stand-in, no model; ended after), with the
+parameters shortened: the grace 20 seconds, compaction after 3 minutes,
+the binding's lapse 4 minutes, cold after 1 minute, a hand-over at the
+second compaction. In one run, on one agent with `lifecycle: sessions`:
+
+- the owner's message made a task, whose session ran its first turn in a
+  pod and suspended: the pod gone, the volume kept;
+- the timed message the session asked for woke it in a new pod, which
+  resumed the conversation;
+- it made a child task, run by a session of its own, whose end woke the
+  parent, which collected it; `carman queue` showed the task and its child
+  running and, at the end, done;
+- the platform compacted it before the lapse, in a pod woken only for
+  that, its `PostCompact` hook counted;
+- it went cold: its volume copied to the store, read back and compared,
+  and the volume deleted; a message restored it onto a new volume and
+  woke it there, its work on it;
+- at its second compaction it was asked for a hand-over, gave one, and
+  the next session (a new id, the task's second session) took the volume,
+  started with the brief and the hand-over, and finished the task, its
+  children settled.
+
+The unit tests carry what the trial does not reach: a hand-over at a
+budget or a deadline, the escalation and `task extend`, the dispatcher's
+own hand-over when none is given, a hand-over from a session with no
+volume, messages forwarded to the next session, the supervisor ending a
+pod that handed over.
+
+**What is not proven.**
+
+- A real model: the stand-in scripts each turn, so whether a model writes
+  a useful hand-over, and how a session continues from one, is not
+  measured. That is the first thing to watch when an agent is turned on.
+- The dispatcher's own rights over volumes. The trial used
+  `sessions.volume.madeElsewhere`: the check made and deleted the volumes
+  the dispatcher named, so the Role in `sandbox.yaml` and the chart, and
+  the deletion of a volume by the dispatcher, ran only in unit tests.
+- More than one node: a `ReadWriteOnce` volume on a cluster of several
+  nodes, a pod scheduled where its volume is not.
+- A dispatcher restarted in the middle of a step, beyond the unit tests
+  of a step carried on from the record.
+- The archive and a wake from it, at its real age (72 hours) or shortened.
+- The hand-over's volume taken over is on the record only: the old
+  session's transcript stays on the volume beside the new one's and goes
+  cold with it. A copy of the old conversation to the store at the
+  hand-over, so that the old session is archived on its own, is the next
+  step.
+- Budgets in money: a budget is the tree's weighted tokens from the
+  meter, read each minute, so a session can spend up to a minute past it
+  before it is asked, and its hand-over turn after that.
+
+**What the owner must grant to turn it on.**
+
+- The dispatcher's wider Role: PVCs, pods and Jobs of the namespace, get,
+  list, create and delete, which reaches every volume there (see "The
+  dispatcher's rights"); only the dispatcher's code holds it to its own.
+- The backup store's use for sessions' cold copies and archives, beside
+  the nightly backup, and the space for them.
+- `lifecycle: sessions` on each agent it is for, and the parameters under
+  `sessions:` (the grace, compaction, the lapse, the tiers' ages, the
+  hand-over's compactions and wait, the limits on running sessions).
+- The meter in front of the model (`agent.modelCredential: proxy`): the
+  lapse, compaction and budgets read its records, and without it a
+  session is not compacted and no budget holds.
