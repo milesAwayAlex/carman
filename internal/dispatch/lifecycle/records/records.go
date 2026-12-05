@@ -1,0 +1,293 @@
+// Package records keeps the task and session records of the session
+// lifecycle (ADR new-session-lifecycle): what a task is, who made it and
+// on whose behalf, its state and children, and of each of its sessions
+// the tier, the activity, the frozen profile, the volume and what the
+// meter last saw of it. The dispatcher's records are the source of truth;
+// what a session writes about itself is not used for them. Every change
+// is one transaction that also appends its event (types lifecycle.*,
+// which only the dispatcher writes).
+package records
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"time"
+
+	"carman/internal/dispatch"
+)
+
+// The states of a task. Done, failed and cancelled are finished.
+const (
+	Open      = "open"
+	Waiting   = "waiting"
+	Escalated = "escalated"
+	Done      = "done"
+	Failed    = "failed"
+	Cancelled = "cancelled"
+)
+
+// Finished says whether a task's state is final.
+func Finished(state string) bool { return state == Done || state == Failed || state == Cancelled }
+
+// How a child task is settled with its parent.
+const (
+	Collected = "collected" // finished, and its parent took the result
+	Dropped   = "cancelled" // cancelled by its parent, the owner or the reconciler
+	Handed    = "handed"    // handed to the owner by name: it goes on as his
+)
+
+// The tiers of a session's storage.
+const (
+	TierPod     = "pod"     // a pod runs it
+	TierHeld    = "held"    // a pod with no harness, for registered commands
+	TierHot     = "hot"     // no pod; its volume stays
+	TierCold    = "cold"    // its volume copied to the restic repository and deleted
+	TierArchive = "archive" // the cold copy reduced to the transcript and the record
+)
+
+// Activity of a session.
+const (
+	Turn   = "turn" // a turn runs
+	Idle   = "idle"
+	NoHarn = "none" // no harness
+)
+
+// MaxDepth is how deep the tree of tasks goes: a top-level task is at
+// depth 1, its children at 2, theirs at 3, and those make none.
+const MaxDepth = 3
+
+// Event types. The prefix is reserved for the dispatcher.
+const (
+	Prefix          = "lifecycle."
+	TaskCreated     = "lifecycle.task.created"
+	TaskState       = "lifecycle.task.state"
+	TaskProgress    = "lifecycle.task.progress"
+	TaskFinished    = "lifecycle.task.finished"
+	TaskSettled     = "lifecycle.task.settled"
+	TaskSession     = "lifecycle.task.session" // a session was added to it
+	SessionStarted  = "lifecycle.session.started"
+	SessionPrefix   = "lifecycle.session."
+	SessionObserved = "lifecycle.session.observed" // what the meter saw, as projected
+)
+
+var (
+	ErrForbidden = errors.New("not allowed")
+	ErrInvalid   = dispatch.ErrInvalid
+	ErrNotFound  = dispatch.ErrNotFound
+)
+
+// Task is a piece of work given to a session, and its record.
+type Task struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+	Brief string `json:"brief,omitempty"`
+	// Done is the criterion by which it is done.
+	Done string `json:"done,omitempty"`
+	// Creator is who created it, by the token: owner, place/NAME, or
+	// agent/NAME with the session it named (CreatorSession). OnBehalf is
+	// whom it was created for: the owner for a top-level task an agent
+	// made, the parent task's creator chain otherwise ("task/ID").
+	Creator        string `json:"creator"`
+	CreatorSession string `json:"creator_session,omitempty"`
+	OnBehalf       string `json:"on_behalf,omitempty"`
+	Parent         string `json:"parent,omitempty"`
+	Depth          int    `json:"depth"`
+	// Agent is the manager profile: the agent whose sessions do it.
+	Agent  string `json:"agent"`
+	Model  string `json:"model,omitempty"`
+	Effort string `json:"effort,omitempty"`
+	// Budget is in weighted tokens (ADR 0064), zero for none; a child's
+	// is drawn from its parent's. Deadline is zero for none.
+	Budget   int64     `json:"budget,omitempty"`
+	Deadline time.Time `json:"deadline,omitzero"`
+	State    string    `json:"state"`
+	// Waits is what it waits on, in words, while waiting or escalated.
+	Waits    string   `json:"waits,omitempty"`
+	Sessions []string `json:"sessions,omitempty"`
+	Result   *Result  `json:"result,omitempty"`
+	// Usage is what its own sessions used, weighted; a tree's is summed
+	// on reading (View.TreeUsage).
+	Usage    int64  `json:"usage,omitempty"`
+	Progress string `json:"progress,omitempty"`
+	// Settled is how a child was settled with its parent; empty while it
+	// is not.
+	Settled       string         `json:"settled,omitempty"`
+	Interventions []Intervention `json:"interventions,omitempty"`
+	Created       time.Time      `json:"created"`
+	Changed       time.Time      `json:"changed"`
+	Finished      time.Time      `json:"finished,omitzero"`
+}
+
+// Result is what a finished task gives back.
+type Result struct {
+	First  string   `json:"first"`
+	Report string   `json:"report,omitempty"`
+	Links  []string `json:"links,omitempty"`
+}
+
+// Intervention is an act on a task by someone other than its own
+// sessions: the owner cancelling it, a parent handing it on.
+type Intervention struct {
+	At   time.Time `json:"at"`
+	Who  string    `json:"who"`
+	What string    `json:"what"`
+}
+
+// Session is a session of a task: beside what messaging keeps of it
+// (message.Session), its place in the lifecycle.
+type Session struct {
+	ID    string `json:"id"`
+	Agent string `json:"agent"`
+	Task  string `json:"task"`
+	// Seq is its place among its task's sessions, from 1.
+	Seq      int     `json:"seq"`
+	Tier     string  `json:"tier"`
+	Activity string  `json:"activity"`
+	Profile  Profile `json:"profile"`
+	Volume   string  `json:"volume,omitempty"`
+	// From the meter's records: when it last asked the model, how large
+	// that prompt was (input, cache read and cache written, in tokens),
+	// and what it used in all, weighted.
+	LastRequest  time.Time `json:"last_request,omitzero"`
+	PromptTokens int64     `json:"prompt_tokens,omitempty"`
+	Usage        int64     `json:"usage,omitempty"`
+	// LastWake is the last wake for work, and what woke it; a wake only
+	// to compact does not move it.
+	LastWake     time.Time `json:"last_wake,omitzero"`
+	LastWakeKind string    `json:"last_wake_kind,omitempty"`
+	// Wakes are the conditions it waits on, as its runner set them.
+	Wakes    []Wake    `json:"wakes,omitempty"`
+	Commands []Command `json:"commands,omitempty"`
+	Cold     *Copy     `json:"cold,omitempty"`
+	Archive  *Copy     `json:"archive,omitempty"`
+	// Tiering is a change of tier in flight, kept so that a restart of
+	// the dispatcher carries it on; the tiers' own.
+	Tiering   *Tiering  `json:"tiering,omitempty"`
+	Created   time.Time `json:"created"`
+	Changed   time.Time `json:"changed"`
+	Ended     time.Time `json:"ended,omitzero"`
+	EndReason string    `json:"end_reason,omitempty"`
+}
+
+// Profile is what a session runs on, frozen at its start.
+type Profile struct {
+	Image       string   `json:"image,omitempty"`
+	ImageDigest string   `json:"image_digest,omitempty"`
+	Harness     string   `json:"harness,omitempty"`
+	Model       string   `json:"model,omitempty"`
+	Effort      string   `json:"effort,omitempty"`
+	Flags       []string `json:"flags,omitempty"`
+	MCP         []string `json:"mcp,omitempty"`
+	Cwd         string   `json:"cwd,omitempty"`
+	Home        string   `json:"home,omitempty"`
+}
+
+// Copy is a session's volume in the restic repository.
+type Copy struct {
+	Repository string    `json:"repository"`
+	Snapshot   string    `json:"snapshot"`
+	Bytes      int64     `json:"bytes,omitempty"`
+	At         time.Time `json:"at"`
+	// Kept says why an archive kept more than the transcript and the
+	// record (a working directory with something not pushed).
+	Kept string `json:"kept,omitempty"`
+}
+
+// Command is a command registered to run past a turn's end.
+type Command struct {
+	ID      string        `json:"id"`
+	Cmd     string        `json:"cmd"`
+	Log     string        `json:"log,omitempty"`
+	Timeout time.Duration `json:"timeout,omitempty"`
+	Started time.Time     `json:"started"`
+	Exited  *time.Time    `json:"exited,omitempty"`
+	Code    *int          `json:"code,omitempty"`
+}
+
+// Wake is a condition a session waits on.
+type Wake struct {
+	Kind string    `json:"kind"` // message, timer, child, command, attach, compact
+	Ref  string    `json:"ref,omitempty"`
+	At   time.Time `json:"at,omitzero"`
+}
+
+// Tiering is a change of tier in flight.
+type Tiering struct {
+	Op        string    `json:"op"` // compact, copy, restore, archive
+	Ref       string    `json:"ref,omitempty"`
+	Started   time.Time `json:"started"`
+	Tries     int       `json:"tries,omitempty"`
+	LastError string    `json:"last_error,omitempty"`
+	// CompactedFor is the LastRequest a compaction was asked for, so
+	// that it is asked once in a lapse window.
+	CompactedFor time.Time `json:"compacted_for,omitzero"`
+}
+
+// TaskFilter chooses tasks. Zero chooses those not finished.
+type TaskFilter struct {
+	// Since adds the tasks finished since then.
+	Since time.Time
+	Agent string
+	// Parent: only the children of this task.
+	Parent string
+}
+
+// SessionFilter chooses sessions. Zero chooses those not ended.
+type SessionFilter struct {
+	Tier  string
+	Agent string
+	Task  string
+	// Ended adds the sessions that have ended.
+	Ended bool
+}
+
+// Store keeps the records. Update runs fn in one transaction, in which
+// what fn reads of a record it holds until the end, and what it writes,
+// records and events, is kept together or not at all.
+type Store interface {
+	Update(ctx context.Context, fn func(Tx) error) error
+	Task(ctx context.Context, id string) (Task, bool, error)
+	Tasks(ctx context.Context, f TaskFilter) ([]Task, error)
+	Session(ctx context.Context, id string) (Session, bool, error)
+	Sessions(ctx context.Context, f SessionFilter) ([]Session, error)
+}
+
+// Tx is a transaction of the Store.
+type Tx interface {
+	Task(id string) (Task, bool, error)
+	PutTask(t Task) error
+	// Children are a task's children, all of them, oldest first.
+	Children(id string) ([]Task, error)
+	Session(id string) (Session, bool, error)
+	PutSession(s Session) error
+	// Append adds an event to the log unless its ID is there.
+	Append(e dispatch.Event) error
+	// Now is the transaction's clock.
+	Now() time.Time
+}
+
+func newTaskID(now time.Time) string {
+	b := make([]byte, 3)
+	rand.Read(b)
+	return "t" + now.UTC().Format("0102-1504") + "-" + hex.EncodeToString(b)
+}
+
+// NewSessionID is a UUID (version 4), as the harness takes for
+// --session-id.
+func NewSessionID() string {
+	b := make([]byte, 16)
+	rand.Read(b)
+	b[6] = b[6]&0x0f | 0x40
+	b[8] = b[8]&0x3f | 0x80
+	h := hex.EncodeToString(b)
+	return fmt.Sprintf("%s-%s-%s-%s-%s", h[0:8], h[8:12], h[12:16], h[16:20], h[20:32])
+}
+
+func eventID(typ, subject string) string {
+	b := make([]byte, 6)
+	rand.Read(b)
+	return typ + "/" + subject + "/" + hex.EncodeToString(b)
+}
