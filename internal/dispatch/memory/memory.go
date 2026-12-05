@@ -444,10 +444,11 @@ func (d *Dispatcher) startWhatCan() {
 			return
 		}
 		var pending []*task
-		var running []dispatch.TaskSpec
+		running := map[string][]dispatch.TaskSpec{}
 		for _, t := range d.tasks {
 			if t.state == dispatch.Running || t.inFlight() {
-				running = append(running, t.spec)
+				p := d.cfg.PoolOf(t.spec)
+				running[p] = append(running[p], t.spec)
 			} else if t.state == dispatch.Pending && !asked[t.spec.ID] {
 				if b := d.blocker(t, time.Now()); b != "" {
 					t.reason = dispatch.Reason{Kind: dispatch.ReasonAfter, Detail: b}
@@ -456,17 +457,19 @@ func (d *Dispatcher) startWhatCan() {
 				pending = append(pending, t)
 			}
 		}
-		if len(pending) == 0 {
-			d.mu.Unlock()
-			return
-		}
-		if len(running) >= d.cfg.MaxRunning {
-			for _, t := range pending {
+		// Each pool is counted apart: a full one holds its own tasks only.
+		var open []*task
+		for _, t := range pending {
+			p := d.cfg.PoolOf(t.spec)
+			if len(running[p]) < d.cfg.Limit(p) {
+				open = append(open, t)
+			} else if t.reason.Kind != dispatch.ReasonAdmission {
 				// What admission said the last time it was asked stands.
-				if t.reason.Kind != dispatch.ReasonAdmission {
-					t.reason = dispatch.Reason{Kind: dispatch.ReasonLimit}
-				}
+				t.reason = dispatch.Reason{Kind: dispatch.ReasonLimit}
 			}
+		}
+		pending = open
+		if len(pending) == 0 {
 			d.mu.Unlock()
 			return
 		}
@@ -483,7 +486,7 @@ func (d *Dispatcher) startWhatCan() {
 		d.mu.Unlock()
 
 		if d.cfg.Admission != nil {
-			ok, why := d.cfg.Admission(d.ctx, spec, running)
+			ok, why := d.cfg.Admission(d.ctx, spec, running[d.cfg.PoolOf(spec)])
 			if !ok {
 				d.mu.Lock()
 				t.reason = dispatch.Reason{Kind: dispatch.ReasonAdmission, Detail: why}

@@ -105,6 +105,11 @@ func OpenWith(ctx context.Context, url string, cfg dispatch.Config, build string
 	if cfg.Starter == nil || cfg.MaxRunning <= 0 {
 		return nil, fmt.Errorf("%w: config needs a starter and a positive MaxRunning", dispatch.ErrInvalid)
 	}
+	for name, n := range cfg.Pools {
+		if name == "" || n <= 0 {
+			return nil, fmt.Errorf("%w: a pool has a name and a positive limit", dispatch.ErrInvalid)
+		}
+	}
 	pool, err := connect(ctx, url)
 	if err != nil {
 		return nil, err
