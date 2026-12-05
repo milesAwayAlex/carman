@@ -42,7 +42,7 @@ Measured the same night:
 
 ### Three facts about a session, kept apart
 
-- **The task's state:** open, waiting, escalated, done, failed.
+- **The task's state:** open, waiting, escalated, done, failed, cancelled.
 - **Activity:** a turn running, idle, no harness.
 - **Storage tier:** pod, hot, cold, archive.
 
@@ -60,6 +60,30 @@ A **session** (beside what the dispatcher keeps now): its task, tier, the
 frozen profile (image digest, harness version, model, effort, flags, MCP set,
 working directory, home), its volume, last request time and prompt size (from
 the meter), wake conditions, registered commands, cold copy reference.
+
+As built (`internal/dispatch/lifecycle/records`, tables `lifecycle_tasks` and
+`lifecycle_sessions` of the dispatcher's migration 5): each change to a
+record is written with its event in one transaction, of types
+`lifecycle.task.*` and `lifecycle.session.*`, a prefix only the dispatcher
+writes. The runner and the tiers change a session only through
+`SessionEvent(id, kind, detail, change)`, which appends
+`lifecycle.session.KIND`. A session's id is a UUID the dispatcher chooses.
+Its last request, prompt and usage come from the meter: each `model.usage`
+record says, by session, the end of its last answered request, that
+request's prompt (input, cache written and cache read tokens) and the
+weighted tokens of its answers (ADR 0064's weights); the dispatcher takes
+them in each minute, each record once. A budget is in weighted tokens; a
+task's usage is its own sessions', and a tree's is summed on reading. A task
+has a done-criterion from its creation (R1); one the dispatcher makes of a
+message gets a stated default.
+
+**Who creates a task.** A top-level task: the owner, his machine, or an
+agent whose entry says `addsItems: N` (ADR new-agents-add-items): the same
+grant, a count of its own, N top-level tasks in any 24 hours, recorded as
+the agent's (and its session's) on the owner's behalf. The dispatcher
+itself makes one of a message to an agent under the lifecycle, its sender
+the creator. A child: a session of a task, under its own task only, with no
+grant.
 
 ### States and transitions
 
@@ -112,6 +136,28 @@ each wake. A task cannot finish with unsettled children: each is collected,
 cancelled or handed to the owner by name. Children draw on the parent's
 budget and deadline; depth at most three. A native subagent is for work
 that needs the parent's disk, or is short and needed in the same turn.
+
+As built: a top-level task is at depth 1, so a tree is the task, its
+children and theirs. A child's budget is at most what its parent has left
+(its budget less what its tree used), and its deadline no later than the
+parent's. `dispatcher task settle ID collect|cancel|hand` is the parent's
+session's or the owner's; collect takes only a finished child; a handed
+child goes on, a root of the owner's view. A child that finishes tells its
+parent's latest session in a message from the dispatcher, which is the
+wake. A finished task with children not settled (cancelled, or failed by
+the dispatcher) leaves them to a reconciler that runs each minute and
+cancels them, on record, 10 minutes after the parent finished, giving the
+owner that time to take one. Who cancels: the owner, his machine, the
+parent's session, or whoever created the task (not its own session, which
+fails it instead).
+
+**The owner's view** (`carman queue`, `dispatcher task list`): the tasks
+as trees, a tree with an escalated, failed or stalled task first; each
+task's state, what it waits on, its age, its latest session's tier, its
+children finished of all, the tokens of its tree and its progress line
+(`dispatcher task progress`). Stalled: not finished nor escalated, and
+nothing happened to it (its record, its latest session's request) for two
+hours. An agent reads only the tasks it does or made.
 
 ### The profile inside the hour
 

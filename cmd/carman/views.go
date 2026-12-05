@@ -33,8 +33,10 @@ var views = map[string]struct {
 }{
 	"status": {Ask: []string{"status"}, Owner: true, Takes: "[TASK-ID]"},
 	"plan":   {Ask: []string{"plan"}, Owner: true, Takes: "[--json]"},
-	// With nothing after it; what changes the queue is queueAsk's.
-	"queue": {Ask: []string{"priority", "list"}},
+	// With nothing after it: the lifecycle's tasks as trees, where the
+	// dispatcher keeps them (ADR new-session-lifecycle), then the owner's
+	// list. What changes the queue is queueAsk's.
+	"queue": {Ask: []string{"task", "list", "--items"}},
 }
 
 // ownerToken is the owner's token for the dispatcher, from the file the

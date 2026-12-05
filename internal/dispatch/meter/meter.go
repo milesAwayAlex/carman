@@ -553,6 +553,7 @@ func (p *Proxy) build() {
 					}
 					t.addTokens(u.tokens, u.tools)
 					t.addSession(rq.session)
+					t.see(rq.session, u.tokens)
 				})
 			}}
 			return nil

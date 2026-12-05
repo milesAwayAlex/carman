@@ -48,9 +48,14 @@ type Record struct {
 	ServerTools map[string]int64 `json:"server_tool_use,omitempty"`
 	// The sessions the requests named (the harness's own word, not the
 	// proxy's), at most a few.
-	Sessions []string  `json:"sessions,omitempty"`
-	From     time.Time `json:"from"`
-	To       time.Time `json:"to"`
+	Sessions []string `json:"sessions,omitempty"`
+	// Seen is, by session, its last answered request in the record: when
+	// it ended, its prompt (input, cache written and cache read tokens)
+	// and the weighted tokens of all its answers here; what the session
+	// lifecycle's records take (ADR new-session-lifecycle).
+	Seen map[string]*SessionSeen `json:"seen,omitempty"`
+	From time.Time               `json:"from"`
+	To   time.Time               `json:"to"`
 	// The proxy's pod that saw it.
 	Meter string `json:"meter,omitempty"`
 }
@@ -68,6 +73,31 @@ func (t *Record) addTokens(tokens, tools map[string]int64) {
 		}
 		t.ServerTools[k] += n
 	}
+}
+
+// SessionSeen is what one record saw of one session.
+type SessionSeen struct {
+	Last     time.Time `json:"last"`
+	Prompt   int64     `json:"prompt,omitempty"`
+	Weighted int64     `json:"weighted,omitempty"`
+}
+
+// see counts one answer of a session, at the record's latest time.
+func (t *Record) see(id string, tokens map[string]int64) {
+	if id == "" {
+		return
+	}
+	if t.Seen == nil {
+		t.Seen = map[string]*SessionSeen{}
+	}
+	s := t.Seen[id]
+	if s == nil {
+		s = &SessionSeen{}
+		t.Seen[id] = s
+	}
+	s.Last = t.To
+	s.Prompt = tokens["input_tokens"] + tokens["cache_creation_input_tokens"] + tokens["cache_read_input_tokens"]
+	s.Weighted += Weighted(tokens)
 }
 
 func (t *Record) addSession(id string) {

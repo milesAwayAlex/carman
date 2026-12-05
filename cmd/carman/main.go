@@ -13,7 +13,8 @@
 //	carman top                a live screen of all of it, read again every few seconds
 //	carman status [TASK-ID]   the model's usage, what runs and ran, usage by agent
 //	carman plan [--json]      which account to hold and why, and each one's standing
-//	carman queue              the owner's priorities and what waits, runs and is done under each
+//	carman queue              the lifecycle's tasks as trees, what needs the owner first (where
+//	                          an agent runs under it), then the owner's priorities and their items
 //	carman queue add 'WHAT'   add to the list (--in PRIORITY, --hard, --model MODEL, --first)
 //	carman queue drop|first|again ID
 //	carman inbox [--read]     what is unread for the owner; --read marks it all read
@@ -46,7 +47,9 @@ carman go --new NAME [--in AGENT] [--dir DIR] [--model MODEL] [--keep]
 carman top [--once] [--every SECONDS]                 a live screen: sessions, what runs, the queue, accounts, spend, the cluster
 carman status [TASK-ID]                               the model's usage, what runs and ran lately, usage by agent
 carman plan [--json]                                  which account to hold and why; each account's standing
-carman queue                                          the priorities, and what waits, runs and is done under each
+carman queue                                          the tasks as trees, escalated, failed and stalled first (where an
+                                                      agent runs under the session lifecycle); then the priorities, and
+                                                      what waits, runs and is done under each
 carman queue add 'WHAT' [--in PRIORITY] [--hard] [--model MODEL] [--first]
                                                       add to the list, under the default priority unless --in names one
 carman queue drop|first|again ID                      an item is not to be done; goes first; waits again after failing
@@ -78,7 +81,7 @@ messages for you, and one that finished a turn since you last went to it
 Unread: going to a session marks what it sent you as read, with the owner's
 token; carman inbox shows everything unread, also from sessions that are gone.
 status, plan and queue are the dispatcher's client's own words (dispatcher
-status, plan, priority list|add|drop|first|again); status, plan, the inbox and
+status, plan, task list --items, priority add|drop|first|again); status, plan, the inbox and
 marking read need the owner's token, queue takes the machine's when there is
 no owner's. Priorities themselves are set from a checkout (dispatch priority set).
 
