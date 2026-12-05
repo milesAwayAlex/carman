@@ -1235,7 +1235,7 @@ status=0
 # all, which is said in a line and is no skip (a pod whose image is older
 # than the tools that bring gcc; a Mac without its developer tools). A
 # compiler that is there and a detector that does not build is a skip.
-racing=(./internal/dispatch/meter ./cmd/dispatcher ./internal/dispatch/kube ./internal/dispatch/pgxdispatch
+racing=(./internal/dispatch/meter ./internal/dispatch/lifecycle/records ./cmd/dispatcher ./internal/dispatch/kube ./internal/dispatch/pgxdispatch
     ./internal/dispatch/memory ./internal/dispatch/message ./internal/dispatch/api ./cmd/carman)
 cc="$(go env CC)"
 if command -v "${cc%% *}" >/dev/null 2>&1; then
