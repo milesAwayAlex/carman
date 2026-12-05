@@ -122,8 +122,8 @@ func (st *store) detail(kind string) map[string]any {
 	return nil
 }
 
-// runner is life-runner's side, in memory.
-type runner struct {
+// fakeRunner is life-runner's side, in memory.
+type fakeRunner struct {
 	mu       sync.Mutex
 	jobs     map[string]Job
 	made     []string // job names, in the order made
@@ -138,22 +138,22 @@ type runner struct {
 	onResult func(name string) // called when a result is read
 }
 
-func newRunner(volumes ...string) *runner {
-	r := &runner{jobs: map[string]Job{}, results: map[string]JobResult{}, volumes: map[string]bool{}, pods: map[string]string{}}
+func newFakeRunner(volumes ...string) *fakeRunner {
+	r := &fakeRunner{jobs: map[string]Job{}, results: map[string]JobResult{}, volumes: map[string]bool{}, pods: map[string]string{}}
 	for _, v := range volumes {
 		r.volumes[v] = true
 	}
 	return r
 }
 
-func (r *runner) Wake(_ context.Context, session, kind, input string) error {
+func (r *fakeRunner) Wake(_ context.Context, session, kind, input string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.wakes = append(r.wakes, session+" "+kind+" "+input)
 	return r.wakeErr
 }
 
-func (r *runner) RunOnVolume(_ context.Context, j Job) error {
+func (r *fakeRunner) RunOnVolume(_ context.Context, j Job) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.runErr != nil {
@@ -167,7 +167,7 @@ func (r *runner) RunOnVolume(_ context.Context, j Job) error {
 	return nil
 }
 
-func (r *runner) VolumeJobResult(_ context.Context, name string) (JobResult, error) {
+func (r *fakeRunner) VolumeJobResult(_ context.Context, name string) (JobResult, error) {
 	r.mu.Lock()
 	res := r.results[name]
 	f := r.onResult
@@ -181,7 +181,7 @@ func (r *runner) VolumeJobResult(_ context.Context, name string) (JobResult, err
 	return res, nil
 }
 
-func (r *runner) NewVolume(_ context.Context, session string) (string, error) {
+func (r *fakeRunner) NewVolume(_ context.Context, session string) (string, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.nextVol++
@@ -190,7 +190,7 @@ func (r *runner) NewVolume(_ context.Context, session string) (string, error) {
 	return v, nil
 }
 
-func (r *runner) DeleteVolume(_ context.Context, name string) error {
+func (r *fakeRunner) DeleteVolume(_ context.Context, name string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	delete(r.volumes, name)
@@ -198,19 +198,19 @@ func (r *runner) DeleteVolume(_ context.Context, name string) error {
 	return nil
 }
 
-func (r *runner) PodOnVolume(_ context.Context, volume string) (string, error) {
+func (r *fakeRunner) PodOnVolume(_ context.Context, volume string) (string, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.pods[volume], nil
 }
 
-func (r *runner) finish(name string, code int, last string) {
+func (r *fakeRunner) finish(name string, code int, last string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.results[name] = JobResult{Exists: true, Done: true, Code: code, Last: last}
 }
 
-func (r *runner) job(t *testing.T, name string) Job {
+func (r *fakeRunner) job(t *testing.T, name string) Job {
 	t.Helper()
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -231,7 +231,7 @@ type clock struct {
 func (c *clock) now() time.Time      { c.mu.Lock(); defer c.mu.Unlock(); return c.t }
 func (c *clock) add(d time.Duration) { c.mu.Lock(); c.t = c.t.Add(d); c.mu.Unlock() }
 
-func setup(ss ...Session) (*Reconciler, *store, *runner, *clock) {
+func setup(ss ...Session) (*Reconciler, *store, *fakeRunner, *clock) {
 	st := newStore(ss...)
 	var vols []string
 	for _, s := range ss {
@@ -239,7 +239,7 @@ func setup(ss ...Session) (*Reconciler, *store, *runner, *clock) {
 			vols = append(vols, s.Volume)
 		}
 	}
-	rn := newRunner(vols...)
+	rn := newFakeRunner(vols...)
 	c := &clock{t: t0}
 	p := Defaults()
 	p.Repository = "s3:https://store.example/bucket"
@@ -481,7 +481,7 @@ func TestWakeAbandonsACopy(t *testing.T) {
 	if got := st.kinds(); !slices.Equal(got, []string{KindCopying, KindColdAbandoned}) {
 		t.Fatalf("events: %v", got)
 	}
-	// Ensure gave the volume lately: the next copy waits for the runner's pod.
+	// Ensure gave the volume lately: the next copy waits for the fakeRunner's pod.
 	if len(rn.made) != 1 {
 		t.Fatalf("copied again right after a wake: %v", rn.made)
 	}
