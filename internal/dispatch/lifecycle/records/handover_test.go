@@ -3,6 +3,7 @@ package records
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -205,5 +206,28 @@ func must0(t *testing.T, err error) {
 	t.Helper()
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A hand-over whose next session finds the agent full waits for room, as
+// a new task does, and starts when there is room (sessions.maxLive).
+func TestR6AHandOverPastTheLimitWaitsForRoom(t *testing.T) {
+	s, _, _, _ := newService(t)
+	ctx := context.Background()
+	tk := top(t, s, owner, "x")
+	st := s.Starter.(*starter)
+	st.fail = fmt.Errorf("%w: agent platform has 5 sessions with a pod", ErrNoRoom)
+	tk = must[Task](t)(s.Handover(ctx, agent("platform"), tk.Sessions[0], tk.ID, "Done: A. Left: B."))
+	if tk.State != Waiting || !strings.HasPrefix(tk.Waits, WaitsRoom) || len(tk.Sessions) != 2 {
+		t.Fatalf("after a hand-over with no room: %s %q, sessions %v", tk.State, tk.Waits, tk.Sessions)
+	}
+	st.fail = nil
+	begun := st.begun
+	if n, err := s.StartHeld(ctx); err != nil || n != 1 {
+		t.Fatalf("StartHeld: %d, %v", n, err)
+	}
+	tk, _, _ = s.Task(ctx, tk.ID)
+	if tk.State != Open || st.begun != begun+1 || len(tk.Sessions) != 2 {
+		t.Fatalf("once there is room: %s %q, begun %d, sessions %v", tk.State, tk.Waits, st.begun-begun, tk.Sessions)
 	}
 }
