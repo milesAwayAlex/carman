@@ -90,7 +90,7 @@ func (a Records) Change(ctx context.Context, id, kind string, detail any, change
 // view is what the tiers read of a session's record and its task's.
 func view(s records.Session, t *records.Task) Session {
 	v := Session{ID: s.ID, Agent: s.Agent, Task: s.Task, Tier: s.Tier, Activity: s.Activity, Volume: s.Volume,
-		LastRequest: s.LastRequest, PromptTokens: s.PromptTokens, LastWake: s.LastWake, Created: s.Created,
+		LastRequest: s.LastRequest, PromptTokens: s.PromptTokens, LastWake: s.LastWake, Created: s.Created, Ended: !s.Ended.IsZero(),
 		Cold: copyOf(s.Cold), Archive: copyOf(s.Archive)}
 	if s.Tiering != nil {
 		v.Tiering = &Tiering{Op: s.Tiering.Op, Ref: s.Tiering.Ref, Started: s.Tiering.Started, Tries: s.Tiering.Tries,

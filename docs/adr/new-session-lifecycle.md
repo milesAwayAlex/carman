@@ -126,6 +126,13 @@ grant.
 
 ### The tiers as built
 
+- A session that has ended (its task gone on in a new session) is not
+  compacted, and goes cold once its binding lapses, as a finished task's.
+- The compaction is a headless turn on the session (`claude -p --resume ID
+  /compact`, the runner's wake of kind `compact`). Measured the same night:
+  it compacted a suspended 354k-token session in 11 s, 41 minutes after its
+  last request, its request reading the whole prefix from the cache; the
+  next prompt was about 41k, written to the cache once by the request after.
 - Compaction is asked at most once between two wakes for work (a wake to
   compact does not move the last wake), and only while the cache lives: a
   compaction that brings no request before the binding lapses is recorded

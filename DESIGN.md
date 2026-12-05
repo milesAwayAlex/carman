@@ -482,12 +482,14 @@ seconds, from the records alone:
 - **Compaction before the lapse.** A hot session (a volume, no pod) whose
   task is open and whose last prompt was 200k tokens or more is woken, 50
   minutes after its last request, only to compact (the runner's wake of kind
-  `compact`, input `/compact`), so that its next wake does not read a large
+  `compact`: a headless `claude -p --resume ID /compact`, which compacted a
+  354k-token session in 11 s reading its whole cache), so that its next wake does not read a large
   prompt at full price after the cache has lapsed. At most once between two
   wakes for work; a compaction that brings no request before the lapse is
   recorded as failed and not tried again in that window.
 - **Cold.** Once its account binding has lapsed (65 minutes after its last
-  request) and its task is finished, or nothing woke it for 24 hours, its
+  request) and its task is finished (or the session has ended, its task
+  gone on in another), or nothing woke it for 24 hours, its
   volume is copied to the installation's restic repository (the backup's
   `backup.repository` and `backup.secret`), read back whole and compared
   with the volume, recorded (`Session.Cold`: repository, snapshot, bytes) and

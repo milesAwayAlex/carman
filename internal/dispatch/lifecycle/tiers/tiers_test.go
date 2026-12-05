@@ -301,6 +301,8 @@ func TestDue(t *testing.T) {
 			s.LastWake = t0.Add(-25 * time.Minute)
 		}), at(45 * time.Minute), OpCompact},
 		{"finished, binding lapsed: cold", hot(finished), at(55 * time.Minute), OpCopy},
+		{"ended, its task gone on in another session: cold once lapsed", hot(func(s *Session) { s.Ended = true }), at(55 * time.Minute), OpCopy},
+		{"ended: no compaction", hot(func(s *Session) { s.Ended, s.PromptTokens = true, 300_000 }), at(45 * time.Minute), OpNone},
 		{"finished, binding not yet lapsed", hot(finished), at(54 * time.Minute), OpNone},
 		{"open, nothing woke it for 24 h: cold", hot(), at(24*time.Hour - 10*time.Minute), OpCopy},
 		{"open, a little less than 24 h", hot(), at(24*time.Hour - 11*time.Minute), OpNone},

@@ -153,6 +153,9 @@ type Session struct {
 	Cold, Archive   *Copy
 	Tiering         *Tiering
 	Created         time.Time
+	// Ended: the session will not be woken again (its task finished, or
+	// went on in a new session).
+	Ended bool
 	// Of its task: its state, whether that is final, and when it finished.
 	TaskState    string
 	TaskFinished bool
@@ -387,7 +390,7 @@ func Due(s Session, now time.Time, p Params) string {
 		if !lapsed && compactDue(s, now, p) {
 			return OpCompact
 		}
-		if lapsed && p.Repository != "" && (s.TaskFinished || !now.Before(latest(s.LastWake, last).Add(p.ColdAfter))) {
+		if lapsed && p.Repository != "" && (s.TaskFinished || s.Ended || !now.Before(latest(s.LastWake, last).Add(p.ColdAfter))) {
 			return OpCopy
 		}
 	case TierCold:
@@ -398,11 +401,11 @@ func Due(s Session, now time.Time, p Params) string {
 	return OpNone
 }
 
-// compactDue: a hot session with an open task and a large prompt, past the
-// compaction point and inside its cache's life, compacted at most once
-// between two wakes for work.
+// compactDue: a hot session that has not ended, with an open task and a
+// large prompt, past the compaction point and inside its cache's life,
+// compacted at most once between two wakes for work.
 func compactDue(s Session, now time.Time, p Params) bool {
-	if s.TaskFinished || s.LastRequest.IsZero() || s.PromptTokens < p.CompactAt || now.Before(s.LastRequest.Add(p.CompactAfter)) {
+	if s.TaskFinished || s.Ended || s.LastRequest.IsZero() || s.PromptTokens < p.CompactAt || now.Before(s.LastRequest.Add(p.CompactAfter)) {
 		return false
 	}
 	if s.Tiering != nil && !s.Tiering.CompactedFor.IsZero() && !s.LastWake.After(s.Tiering.CompactedFor) {
