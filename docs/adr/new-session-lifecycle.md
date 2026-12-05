@@ -119,6 +119,34 @@ grant.
    settled. A session at its second compaction, its budget or its deadline
    writes a hand-over and its task continues in a new session.
 
+### The tiers as built
+
+- Compaction is asked at most once between two wakes for work (a wake to
+  compact does not move the last wake), and only while the cache lives: a
+  compaction that brings no request before the binding lapses is recorded
+  as failed, and the session goes cold as any other.
+- A cold copy is read back whole from the store and compared, file by file,
+  with the volume before the volume is deleted; the record keeps the
+  repository, the snapshot and its size. The copies are snapshots under the
+  host name `sessions`, tagged `session=ID`, `copy=NAME` and the tier, so
+  the nightly backup's forget never touches them. Without a backup store
+  nothing goes cold; compaction still runs.
+- A session woken while its copy is being made keeps its volume and the copy
+  is abandoned; one woken after the copy and before its volume went is woken
+  on that volume. The volume of a session a pod has is neither copied nor
+  deleted.
+- The archive keeps the transcripts, `record.json` (the session's record and
+  its task's) and, for each working directory with commits on no remote,
+  changes, untracked files or a stash, a git bundle of all its refs, a patch
+  and a tar of its untracked files. The cold snapshot is forgotten once the
+  archive reads back; the nightly backup's prune removes its data. A wake of
+  an archived session restores the archive: its conversation resumes, and
+  its working directories are bundles to be put back.
+- Each step is a `lifecycle.session.*` event written with the record's
+  change, the step in flight kept on the record, so a restart carries it
+  on; the Jobs (`session-tier`) are idempotent by the copy's name. A failed
+  step is tried again after 15 minutes, doubling to six hours.
+
 ### Running shells
 
 Nothing may run past a turn's end unless registered: `carman run --detach
@@ -170,8 +198,8 @@ measured too.)
 ### The switch
 
 `lifecycle: sessions` on an agent's entry; parameters under `sessions:` in
-the chart (grace, the compaction point and size, the cold and archive ages,
-volume size and class). An agent without it runs as today.
+the chart (grace, the compaction point, size and input, the binding's lapse, the
+cold and archive ages, volume size and class). An agent without it runs as today.
 
 ## Not in this round
 
