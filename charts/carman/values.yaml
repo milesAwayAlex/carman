@@ -696,6 +696,17 @@ sessions:
   # session's pod mounts it: ReadWriteOnce holds them to one node (a pod
   # on another waits); on more than one, a class that gives ReadWriteMany.
   cache: {storage: "", storageClass: "", accessMode: ReadWriteOnce}
+  # Limits on what sessions make (S4 of the lifecycle's review): how many
+  # children one task may have, all it ever had counted; how many
+  # sessions of one agent may hold a pod (running or held) at once, a
+  # task's children among them: past it a new task waits for room and a
+  # wake waits to start, never refused; and the budget, in weighted
+  # tokens (ADR 0064), of a task the dispatcher makes of a message to the
+  # agent. A child on the strongest model is within hardChildren on the
+  # agent's entry.
+  maxChildren: 10
+  maxLive: 5
+  messageBudget: 20000000
   # A session's pod's resources where the agent's entry gives none. The
   # request is the harness and a little: idle it holds 280-400 MB, a turn
   # about 560 MB. The limit is for the tools a turn runs beside it (builds,
@@ -976,6 +987,9 @@ egress:
 #       lifecycle: sessions           # its work is tasks, each run by sessions that live apart from
 #                                     # pods: suspended hot, cold, archived (ADR new-session-lifecycle,
 #                                     # proposed; the sessions: block). Unset: it runs as before
+#       hardChildren: 1               # with lifecycle: children on the strongest model its sessions
+#                                     # may make in any 24 hours (named, or taken from the parent);
+#                                     # unset: none, and a child that names no model takes the agent's
 #       tools: all                    # "memory" (the default): the memory command only; or only what
 #                                     # is named, refused otherwise, and told so (ADR 0061):
 #                                     #   tools:

@@ -623,3 +623,97 @@ func TestR6_HandOverPassesTheVolume(t *testing.T) {
 		t.Errorf("the next session's pod is not given the hand-over: %+v", pr.Task.Handovers)
 	}
 }
+
+// TestS5_ASessionsPodActsAsItsOwnSessionOnly is the review's scenario
+// (S5): two sessions of one agent; the first's pod has gone, and the
+// second's pod names the first's session to the tasks API. It is refused,
+// as is a pod made for no session naming one of these records'; the
+// session's own pod acts as it.
+func TestS5_ASessionsPodActsAsItsOwnSessionOnly(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	h.records.SessionOf = func(ctx context.Context, c message.Caller, session string) (bool, error) {
+		return true, h.runner.Claim(ctx, c.Pod, c.PodUID, session)
+	}
+	ta, tb := h.task("a"), h.task("b")
+	a, b := ta.Sessions[0], tb.Sessions[0]
+	h.pod("pa", a)
+	h.pod("pb", b)
+	h.api.mu.Lock()
+	h.api.pods["plain"] = map[string]any{"metadata": map[string]any{"name": "plain", "uid": "u-plain", "labels": map[string]any{"agent": "builder"}}}
+	h.api.mu.Unlock()
+	pb := message.Caller{Agent: "builder", Pod: "pb"}
+	if _, err := h.records.Finish(ctx, pb, a, ta.ID, records.Done, records.Result{First: "done, says its sibling"}); !errors.Is(err, records.ErrForbidden) {
+		t.Errorf("a sibling's pod finishing the session's task: %v; want forbidden", err)
+	}
+	if _, err := h.records.Progress(ctx, message.Caller{Agent: "builder", Pod: "plain", PodUID: "u-plain"}, a, ta.ID, "x"); !errors.Is(err, records.ErrForbidden) {
+		t.Errorf("a pod made for no session naming one: %v; want forbidden", err)
+	}
+	if err := h.runner.Claim(ctx, "pb", "", "not-of-these-records"); !errors.Is(err, ErrForbidden) {
+		t.Errorf("a session's pod naming a session of no record: %v; want forbidden", err)
+	}
+	if err := h.runner.Claim(ctx, "plain", "u-other", "not-of-these-records"); !errors.Is(err, ErrForbidden) {
+		t.Errorf("a pod's name with another pod's UID: %v; want forbidden", err)
+	}
+	if err := h.runner.Claim(ctx, "plain", "u-plain", "not-of-these-records"); err != nil {
+		t.Errorf("a pod made for no session naming a session of no record: %v", err)
+	}
+	if _, err := h.records.Progress(ctx, pb, b, tb.ID, "its own"); err != nil {
+		t.Errorf("a session's pod acting as it: %v", err)
+	}
+	if _, err := h.records.Finish(ctx, message.Caller{Agent: "builder", Pod: "pa"}, a, ta.ID, records.Done, records.Result{First: "done"}); err != nil {
+		t.Errorf("the session's own pod finishing its task: %v", err)
+	}
+}
+
+// TestS4_AWakePastTheLimitWaits: with the agent's sessions with a pod at
+// sessions.maxLive, a wake for work is not started: its attempt fails to
+// start, which the dispatcher keeps and tries again; it starts once a
+// session leaves its pod. A compaction is not held.
+func TestS4_AWakePastTheLimitWaits(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	a, b := h.task("a").Sessions[0], h.task("b").Sessions[0]
+	h.records.MaxLive = 1
+	h.pod("pa", a)
+	h.pod("pb", b)
+	if _, err := h.runner.Report(ctx, "builder", "pb", Report{Session: b, Kind: KindHot}); err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{EnvSession: b}
+	Payload(env)
+	payload, _ := json.Marshal(map[string]any{"env": env})
+	wake := dispatch.TaskSpec{ID: "message-run/m1", Class: "agent-builder", Payload: payload}
+	at := dispatch.Attempt{Task: wake, Number: 1, Name: dispatch.AttemptName(wake.ID, 1)}
+	if err := h.starter.Start(ctx, at); !errors.Is(err, records.ErrNoRoom) {
+		t.Fatalf("a wake past the limit: %v; want no room", err)
+	}
+	if s, _, _ := h.records.Session(ctx, b); s.Tier != records.TierHot || len(h.api.jobs) != 0 {
+		t.Fatalf("the waiting wake left tier %s, jobs %d", s.Tier, len(h.api.jobs))
+	}
+	if _, err := h.runner.Report(ctx, "builder", "pa", Report{Session: a, Kind: KindHot}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.starter.Start(ctx, at); err != nil {
+		t.Fatalf("the wake once a session left its pod: %v", err)
+	}
+	// It holds its place from its start, before its pod reports: another
+	// wake for work waits.
+	if s, _, _ := h.records.Session(ctx, b); s.Tier != records.TierPod {
+		t.Fatalf("a started wake left tier %s; want pod", s.Tier)
+	}
+	envA := map[string]string{EnvSession: a}
+	Payload(envA)
+	pa, _ := json.Marshal(map[string]any{"env": envA})
+	wa := dispatch.TaskSpec{ID: "message-run/m2", Class: "agent-builder", Payload: pa}
+	if err := h.starter.Start(ctx, dispatch.Attempt{Task: wa, Number: 1, Name: dispatch.AttemptName(wa.ID, 1)}); !errors.Is(err, records.ErrNoRoom) {
+		t.Fatalf("a second wake while the first's pod starts: %v; want no room", err)
+	}
+	// b holds the one place now; a compaction of a is not held.
+	compact := map[string]string{EnvSession: a, EnvLifecycle: Compact, EnvInput: "/compact"}
+	cp, _ := json.Marshal(map[string]any{"env": compact})
+	cs := dispatch.TaskSpec{ID: "lifecycle-compact/x", Class: "agent-builder", Payload: cp}
+	if err := h.starter.Start(ctx, dispatch.Attempt{Task: cs, Number: 1, Name: dispatch.AttemptName(cs.ID, 1)}); err != nil {
+		t.Fatalf("a compaction at the limit: %v", err)
+	}
+}

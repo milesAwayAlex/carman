@@ -66,9 +66,8 @@ sessions:
   coldAfter: 1m
   archiveAfter: 72h
   handover: {compactions: 2, wait: 10m}
-  maxRunning: 4
 dispatcher:
-  maxRunning: 4
+  maxRunning: 4  # until session pods count apart (sessions.maxRunning)
 EOF
 TRIAL_PROXY=1 TRIAL_MODEL="" TRIAL_VALUES="$work/values.yaml" scripts/trial.sh "$context" up | tail -1
 maker="" forward=""

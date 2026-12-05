@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -168,4 +170,87 @@ func TestR10LifecycleTakesTheMetersRecords(t *testing.T) {
 	if ss.Usage != 100 {
 		t.Fatalf("counted twice: %d", ss.Usage)
 	}
+}
+
+// S4 of the lifecycle's review, on Postgres: an agent's live sessions and
+// a session's children on the strongest model are counted in the
+// transaction that adds one.
+func TestR2LifecycleLimitsOnPostgres(t *testing.T) {
+	s, _ := lifecycle(t)
+	ctx := context.Background()
+	s.MaxLive, s.HardChildren = 3, map[string]int{"platform": 1}
+	s.Strong = func(m string) bool { return m == "fable" }
+	owner := message.Caller{Owner: true}
+	root, err := s.Create(ctx, owner, records.NewTask{Title: "root", Done: "d", Agent: "platform"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	me := message.Caller{Agent: "platform", Pod: "agent-platform-0"}
+	if _, err := s.Create(ctx, me, records.NewTask{Title: "hard", Done: "d", Session: root.Sessions[0], Model: "fable"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Create(ctx, me, records.NewTask{Title: "hard again", Done: "d", Session: root.Sessions[0], Model: "fable"}); !errors.Is(err, records.ErrForbidden) || !strings.Contains(err.Error(), "hardChildren: 1") {
+		t.Fatalf("a second child on the strongest model: %v", err)
+	}
+	if _, err := s.Create(ctx, me, records.NewTask{Title: "third", Done: "d", Session: root.Sessions[0]}); err != nil {
+		t.Fatal(err)
+	}
+	fourth, err := s.Create(ctx, owner, records.NewTask{Title: "fourth", Done: "d", Agent: "platform"})
+	if err != nil || fourth.State != records.Waiting || !strings.Contains(fourth.Waits, "sessions.maxLive: 3") || len(fourth.Sessions) != 0 {
+		t.Fatalf("a fourth session with a pod: %+v %v; want the task waiting for room", fourth, err)
+	}
+	if err := s.Room(ctx, "platform", "other"); !errors.Is(err, records.ErrNoRoom) {
+		t.Fatalf("room at the limit: %v", err)
+	}
+	if _, err := s.Cancel(ctx, owner, "", root.ID, "enough"); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := s.StartHeld(ctx); err != nil || n != 1 {
+		t.Fatalf("started %d: %v", n, err)
+	}
+}
+
+// roomStarter refuses every start while the agent has no room, as the
+// session runner's Amend does for a wake past sessions.maxLive.
+type roomStarter struct {
+	*fake
+	mu   sync.Mutex
+	full bool
+}
+
+func (r *roomStarter) Start(ctx context.Context, a dispatch.Attempt) error {
+	r.mu.Lock()
+	full := r.full
+	r.mu.Unlock()
+	if full {
+		return fmt.Errorf("session s1: %w: agent life has 5 sessions with a pod", records.ErrNoRoom)
+	}
+	return r.fake.Start(ctx, a)
+}
+
+// S4, as decided after the review: a wake past the agent's limit is kept
+// by the dispatcher, pending with the reason, and started once there is
+// room; it is not dropped.
+func TestR2AWakePastTheLimitIsKeptAndStartedLater(t *testing.T) {
+	d := factory(t).(db)
+	rs := &roomStarter{fake: newFake(), full: true}
+	cfg := rs.fake.config(5)
+	cfg.Starter = rs
+	inst, err := OpenWith(context.Background(), d.url, cfg, "b1", Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(inst.Kill)
+	submit(t, inst, "message-run/m1", 0)
+	eventually(t, "the wake refused for room", func() bool {
+		st, err := inst.Explain(context.Background(), "message-run/m1")
+		return err == nil && st.State == dispatch.Pending && st.Reason.Kind == dispatch.ReasonStartFailed && strings.Contains(st.Reason.Detail, "no room")
+	})
+	rs.mu.Lock()
+	rs.full = false
+	rs.mu.Unlock()
+	eventually(t, "the wake started once there was room", func() bool {
+		st, err := inst.Explain(context.Background(), "message-run/m1")
+		return err == nil && st.State == dispatch.Running
+	})
 }

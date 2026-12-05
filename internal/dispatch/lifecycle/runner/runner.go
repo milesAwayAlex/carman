@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"carman/internal/dispatch"
@@ -132,6 +133,10 @@ type Runner struct {
 	// when nil.
 	Class func(ctx context.Context, agent string) (string, error)
 	Now   func() time.Time
+
+	// claims are pods' labels as Claim read them, by the pod's UID.
+	claimsMu sync.Mutex
+	claims   map[string]map[string]string
 }
 
 func (r *Runner) now() time.Time {

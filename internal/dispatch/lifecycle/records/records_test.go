@@ -523,3 +523,149 @@ func TestTheGrantBoundsTasksOnTheStrongestModel(t *testing.T) {
 	// The owner's are not counted.
 	must[Task](t)(s.Create(ctx, owner, NewTask{Title: "e", Done: "d", Agent: "platform", Model: "fable"}))
 }
+
+// S4 of the review: a task has at most MaxChildren children, all it ever
+// had counted, so that a session cannot fan out without end.
+func TestR2ATaskHasAtMostMaxChildren(t *testing.T) {
+	s, _, _, _ := newService(t)
+	s.MaxLive = 100
+	ctx := context.Background()
+	root := top(t, s, owner, "root")
+	for i := range 10 {
+		k := must[Task](t)(child(t, s, root, "k", NewTask{}))
+		if i%2 == 0 {
+			must[Task](t)(s.Settle(ctx, agent("platform"), root.Sessions[0], k.ID, "cancel", "not needed"))
+		}
+	}
+	_, err := child(t, s, root, "eleventh", NewTask{})
+	if !errors.Is(err, ErrForbidden) || !strings.Contains(err.Error(), "sessions.maxChildren: 10") {
+		t.Fatalf("an eleventh child, five of the ten cancelled: %v", err)
+	}
+	s.MaxChildren = 11
+	must[Task](t)(child(t, s, root, "eleventh", NewTask{}))
+}
+
+// S4 of the review, as decided after it: an agent has at most MaxLive
+// sessions with a pod. A task past it is recorded and waits for room,
+// never refused, and starts, oldest first, when a session leaves its
+// pod; a task's own new session (a hand-over's) is not held by it.
+func TestR1AnAgentHasAtMostMaxLiveSessionsWithAPod(t *testing.T) {
+	s, _, c, _ := newService(t)
+	s.MaxLive = 2
+	ctx := context.Background()
+	a := top(t, s, owner, "a")
+	b := top(t, s, owner, "b")
+	var held []Task
+	for _, mk := range []func() (Task, error){
+		func() (Task, error) { return s.Create(ctx, owner, NewTask{Title: "c", Done: "d", Agent: "platform"}) },
+		func() (Task, error) { return child(t, s, a, "k", NewTask{}) },
+		func() (Task, error) {
+			return s.CreateAs(ctx, "agent/director", "", NewTask{Title: "m", Agent: "platform", Message: "msg-1"})
+		},
+	} {
+		c.add(time.Second)
+		held = append(held, must[Task](t)(mk()))
+	}
+	for _, h := range held {
+		if h.State != Waiting || !strings.HasPrefix(h.Waits, WaitsRoom) || !strings.Contains(h.Waits, "sessions.maxLive: 2") || len(h.Sessions) != 0 {
+			t.Fatalf("a task past the limit: %s %q, sessions %v; want waiting for room", h.State, h.Waits, h.Sessions)
+		}
+	}
+	if err := s.Room(ctx, "platform", "other"); !errors.Is(err, ErrNoRoom) {
+		t.Errorf("room for a wake at the limit: %v", err)
+	}
+	// Another agent's are its own; a task's new session still starts.
+	must[Task](t)(s.Create(ctx, owner, NewTask{Title: "elsewhere", Done: "d", Agent: "builder"}))
+	must[Session](t)(s.StartSession(ctx, a.ID, Profile{Model: "opus"}))
+	if n := must[int](t)(s.StartHeld(ctx)); n != 0 {
+		t.Fatalf("started %d with no room", n)
+	}
+	// Sessions that leave their pods make room: a suspended one holds none.
+	for _, id := range a.Sessions {
+		must[Session](t)(s.SessionEvent(ctx, id, "hot", nil, func(x *Session) error { x.Tier = TierHot; return nil }))
+	}
+	a, _, _ = s.Task(ctx, a.ID)
+	must[Session](t)(s.SessionEvent(ctx, a.Sessions[1], "hot", nil, func(x *Session) error { x.Tier = TierHot; return nil }))
+	if n := must[int](t)(s.StartHeld(ctx)); n != 1 {
+		t.Fatalf("started %d with room for one", n)
+	}
+	if first, _, _ := s.Task(ctx, held[0].ID); first.State != Open || first.Waits != "" || len(first.Sessions) != 1 {
+		t.Fatalf("the oldest waiting task: %s %q %v; want open with a session", first.State, first.Waits, first.Sessions)
+	}
+	must[Task](t)(s.Cancel(ctx, owner, "", b.ID, "not needed"))
+	must[Task](t)(s.Cancel(ctx, owner, "", held[0].ID, "not needed"))
+	if n := must[int](t)(s.StartHeld(ctx)); n != 2 {
+		t.Fatalf("started %d with room for two", n)
+	}
+	m, _, _ := s.Task(ctx, held[2].ID)
+	ss, _, _ := s.Session(ctx, m.Sessions[0])
+	if len(ss.Wakes) != 1 || ss.Wakes[0].Kind != "message" || ss.Wakes[0].Ref != "msg-1" {
+		t.Fatalf("the message's task's session was not given the message: %+v", ss.Wakes)
+	}
+	// Begun again (a message routed twice), it is not given it twice.
+	must[bool](t)(s.begin(ctx, m), nil)
+	ss, _, _ = s.Session(ctx, m.Sessions[0])
+	if len(ss.Wakes) != 1 {
+		t.Fatalf("begun again: wakes %+v", ss.Wakes)
+	}
+	// A message cannot be named through the API.
+	tk := must[Task](t)(s.Create(ctx, owner, NewTask{Title: "x", Done: "d", Agent: "builder", Message: "msg-2"}))
+	if tk.Message != "" {
+		t.Fatalf("a caller named a message: %q", tk.Message)
+	}
+}
+
+// S4 of the review: a child goes on the strongest model only within the
+// count its agent's grant gives (hardChildren), none unless named; one
+// that names no model does not inherit it past the count.
+func TestR2ChildrenOnTheStrongestModelOnlyWithinTheGrant(t *testing.T) {
+	s, m, c, _ := newService(t)
+	s.MaxLive = 100
+	ctx := context.Background()
+	s.Strong = func(m string) bool { return m == "fable" }
+	root := must[Task](t)(s.Create(ctx, owner, NewTask{Title: "root", Done: "d", Agent: "platform", Model: "fable"}))
+	if _, err := child(t, s, root, "named", NewTask{Model: "fable"}); !errors.Is(err, ErrForbidden) || !strings.Contains(err.Error(), "hardChildren: 0") {
+		t.Fatalf("a child naming the strongest model with no grant: %v", err)
+	}
+	k := must[Task](t)(child(t, s, root, "unnamed", NewTask{}))
+	if k.Model != "" {
+		t.Fatalf("a child inherited the strongest model with no grant: %q", k.Model)
+	}
+	var said bool
+	for _, e := range m.Events() {
+		if e.Type == TaskCreated && e.Subject == k.ID {
+			said = strings.Contains(string(e.Data), `"model_not_inherited":"fable"`)
+		}
+	}
+	if !said {
+		t.Error("the child's record does not say the model was not inherited")
+	}
+	s.HardChildren = map[string]int{"platform": 1}
+	if k := must[Task](t)(child(t, s, root, "inherits", NewTask{})); k.Model != "fable" {
+		t.Fatalf("within the grant, a child takes its parent's model: %q", k.Model)
+	}
+	if _, err := child(t, s, root, "named", NewTask{Model: "fable"}); !errors.Is(err, ErrForbidden) || !strings.Contains(err.Error(), "hardChildren: 1") {
+		t.Fatalf("past the grant: %v", err)
+	}
+	must[Task](t)(child(t, s, root, "another model", NewTask{Model: "opus"}))
+	// The owner's are not counted, and a day later there is room again.
+	must[Task](t)(s.Create(ctx, owner, NewTask{Title: "his", Done: "d", Parent: root.ID, Model: "fable"}))
+	c.add(25 * time.Hour)
+	must[Task](t)(child(t, s, root, "a day later", NewTask{Model: "fable"}))
+}
+
+// S4 of the review: a task the dispatcher makes of a message has a budget.
+func TestR1ATaskMadeOfAMessageHasABudget(t *testing.T) {
+	s, _, _, _ := newService(t)
+	ctx := context.Background()
+	if tk := must[Task](t)(s.CreateAs(ctx, "agent/director", "", NewTask{Title: "m", Agent: "platform"})); tk.Budget != 20_000_000 {
+		t.Errorf("default budget %d", tk.Budget)
+	}
+	s.MessageBudget = 5000
+	if tk := must[Task](t)(s.CreateAs(ctx, "agent/director", "", NewTask{Title: "m", Agent: "platform"})); tk.Budget != 5000 {
+		t.Errorf("the installation's budget %d", tk.Budget)
+	}
+	if tk := must[Task](t)(s.CreateAs(ctx, "agent/director", "", NewTask{Title: "m", Agent: "platform", Budget: 70})); tk.Budget != 70 {
+		t.Errorf("a budget given %d", tk.Budget)
+	}
+}

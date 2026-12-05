@@ -90,7 +90,48 @@ names the strongest model counts against `addsHardItems` as an item does
 (a task that names no model takes its agent's, which is not counted). The dispatcher
 itself makes one of a message to an agent under the lifecycle, its sender
 the creator. A child: a session of a task, under its own task only, with no
-grant.
+grant, except for the strongest model (below).
+
+**Limits on what sessions make** (from the review of the build, S4). A task
+has at most `sessions.maxChildren` children (10), counting every child it
+ever had, cancelled ones too, so that cancelling does not reopen room;
+past it a child is refused, for every creator, the owner too (he changes
+the setting). An agent has at most `sessions.maxLive` sessions that hold
+a pod (5: on the tier pod or held; a suspended session, hot or cold,
+holds nothing, so an open task waiting for days takes no place). A task
+is never refused for it: it is recorded, and when its first session would
+pass the limit (counted in the transaction that makes the session, other
+tasks' sessions only, so that a hand-over, which ends one session and
+starts the next of the same task, is not held) it waits, `waiting for
+room: ...`, with no session; each minute the dispatcher starts such tasks
+oldest first while their agent has room, and sets them open. A new
+session is on the tier pod from its record, so it holds its place while
+its pod starts. A wake for work of a suspended session past the limit is
+not started: its attempt fails to start with the reason, and the
+dispatcher keeps it pending and tries again. A wake only to compact is
+not held: it is one short turn, and its hour does not wait. A task made
+of a message keeps the message's id, and its first session is given it
+to answer when it starts, however late (only the dispatcher sets it, not
+a caller of the API). A child on the strongest model is
+within a grant as ADR 0095's hard items are: `hardChildren: N` on the
+agent's entry, N children on it in any 24 hours by the agent's sessions,
+none unless named; the owner's and his machine's children are not
+counted. Past it, a child that names the strongest model is refused, and
+one that names no model does not take its parent's (as a child of the same
+agent otherwise does) but the agent's own, its `lifecycle.task.created`
+saying `model_not_inherited`. A task the dispatcher makes of a message
+has a budget of `sessions.messageBudget` weighted tokens (20M) unless the
+message gives one. Enforcement of a budget and a deadline when they are
+reached (the hand-over, then escalation) is the hand-over's.
+
+**Who acts as a session** (S5). A lifecycle agent's pod is made for one
+session and carries its label, so the caller's claim is checked against
+it, as a report is: in messaging (`message.Act`, asked of the runner for
+an agent under the lifecycle) and so on the tasks API, a pod made for a
+session acts as that session only, and a session of the records only from
+a pod made for it. A sibling's session id is refused, whether or not that
+session has a pod. The pod's labels are read once per pod (by its UID,
+which must be the caller's).
 
 ### States and transitions
 
@@ -277,9 +318,10 @@ left for later.
   one the supervisor sends the session itself. A message for a hot session
   starts a pod (`TASK_LIFECYCLE=wake`); one for a lifecycle agent with no
   session makes a task (`message.lifecycle`), whose session answers it.
-  `writtenBy` says who may write to the agent; nothing yet bounds how many
-  tasks its messages make (each a pod and a volume), as `addsItems` bounds
-  an agent's items.
+  `writtenBy` says who may write to the agent; the pods the tasks of its
+  messages run in are bounded by the agent's sessions with a pod
+  (`sessions.maxLive`), each task with a default budget; past the limit a
+  message's task waits for room, and its sender is told so.
   Messages that arrive within 3 s of each other, up to 30 s after the
   first, are given in one turn.
 - **`dispatcher run`** registers a command: the dispatcher's client, in the

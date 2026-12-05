@@ -1094,6 +1094,24 @@ cancel`; a child left when its parent finished is cancelled ten minutes
 later. An agent whose entry says `addsItems: N` may give top-level tasks
 too, N a day, on your behalf, and each says so.
 
+What sessions may make is bounded, for you and them alike: a task has at
+most `sessions.maxChildren` children (10; every child it ever had counts,
+cancelled ones too; past it a child is refused with the setting's name),
+and an agent at most `sessions.maxLive` sessions with a pod at once (5,
+running or held; a suspended session holds none, and a child's counts for
+its agent). Past that a new task is recorded and waits (`waiting for room:
+...` in `carman queue`), and starts, oldest first, within a minute of a
+place freeing; a wake for one of its sessions waits to start in the
+dispatcher (`dispatch status` shows why). Neither is refused, a message
+to the agent neither. A task made of a message to the agent
+has a budget of `sessions.messageBudget` weighted tokens (20M) unless the
+message gives one. A session puts a child on the strongest model only
+where its agent's entry says `hardChildren: N` (N in any 24 hours; yours
+are not counted); without it, naming the strongest model is refused, and
+a child that names no model takes the agent's own rather than its
+parent's, its record saying so (`model_not_inherited`). A pod of such an
+agent acts, in messages and on tasks, only as the session it was made for.
+
 Each such task's session runs in pods of its own, one at a time, on a
 volume of its own (`session-ID`), from the agent's CronJob, which the chart
 then suspends: such an agent has no schedule and is not interactive. Its

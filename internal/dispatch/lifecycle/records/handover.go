@@ -2,6 +2,7 @@ package records
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -251,7 +252,7 @@ func (s *Service) handOver(ctx context.Context, a actor, id, from, text string) 
 	if err != nil {
 		return t, err
 	}
-	return s.begin(ctx, t, next), nil
+	return s.beginNext(ctx, t, next), nil
 }
 
 // continueIn starts the session that takes a task over from ss, which has
@@ -282,13 +283,19 @@ func (s *Service) continueIn(tx Tx, t *Task, ss *Session, h *Handover) (Session,
 	return n, nil
 }
 
-// begin starts the pod of a task's new session, if there is one; a start
-// that fails escalates the task, as a first session's does.
-func (s *Service) begin(ctx context.Context, t Task, next string) Task {
+// beginNext starts the pod of a task's new session, if there is one: past
+// the agent's limit the task waits for room (StartHeld starts it), and a
+// start that fails otherwise escalates it, as a first session's does.
+func (s *Service) beginNext(ctx context.Context, t Task, next string) Task {
 	if next == "" || s.Starter == nil {
 		return t
 	}
-	if _, err := s.Starter.Begin(ctx, t.ID); err != nil {
+	if _, err := s.Starter.Begin(ctx, t.ID); errors.Is(err, ErrNoRoom) {
+		why := strings.TrimPrefix(err.Error(), ErrNoRoom.Error()+": ")
+		if u, err2 := s.SetStateAs(ctx, "dispatcher", t.ID, Waiting, WaitsRoom+why); err2 == nil {
+			t = u
+		}
+	} else if err != nil {
 		s.log("a task's next session did not start", "task", t.ID, "session", next, "error", err)
 		if u, err2 := s.SetStateAs(ctx, "dispatcher", t.ID, Escalated, "its next session did not start: "+err.Error()); err2 == nil {
 			t = u
@@ -369,7 +376,7 @@ func (s *Service) Extend(ctx context.Context, c message.Caller, id string, budge
 	if err != nil {
 		return t, err
 	}
-	return s.begin(ctx, t, next), nil
+	return s.beginNext(ctx, t, next), nil
 }
 
 // Successor is the session that took a task over from a session that
