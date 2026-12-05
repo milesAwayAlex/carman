@@ -238,6 +238,24 @@ type AgentInfo struct {
 	Deadline time.Duration `json:"deadline,omitempty"`
 }
 
+// Lifecycle is what messaging needs of the session lifecycle: a message
+// to such an agent by name becomes a task whose session takes it, and a
+// message to one of its sessions that has no pod wakes it in a new one.
+type Lifecycle interface {
+	// Runs says whether an agent's sessions are run under it.
+	Runs(agent string) bool
+	// Timeout is how long a wake's attempt may run.
+	Timeout() time.Duration
+	// Payload marks the variables of a wake's Job as a session's.
+	Payload(env map[string]string)
+	// Wakeable says why a session cannot be woken (it ended with its
+	// task), or nil.
+	Wakeable(ctx context.Context, session string) error
+	// FromMessage makes a task of a message to an agent by name and
+	// starts its session, and gives the session and the task.
+	FromMessage(ctx context.Context, m Message, agent string) (session, task string, err error)
+}
+
 // Overrun is how long an attempt of an agent's run may go on beyond its
 // Job's deadline, so that the Job's failure, not an overrun, is what the
 // owner hears of (ADR 0043).
@@ -320,8 +338,11 @@ type Service struct {
 	// sender is told why, once (DefaultWaitNotice when zero; below zero,
 	// never).
 	WaitNotice time.Duration
-	Log        *slog.Logger
-	Now        func() time.Time
+	// Lifecycle runs the sessions of the agents whose entry says
+	// lifecycle: sessions (ADR new-session-lifecycle); nil: none does.
+	Lifecycle Lifecycle
+	Log       *slog.Logger
+	Now       func() time.Time
 
 	// refused are the pods whose client is being refused.
 	refused refusals
@@ -742,6 +763,17 @@ func (s *Service) start(ctx context.Context, m Message, agent, session string, l
 		_, err := s.Store.Claim(ctx, dispatch.Event{ID: TypeHeld + "/" + m.ID, Type: TypeHeld, Source: Source, Subject: m.From, Data: data})
 		return reason, err
 	}
+	lifecycle := s.Lifecycle != nil && s.Lifecycle.Runs(agent)
+	if lifecycle && session == "" {
+		return s.startTask(ctx, m, agent)
+	}
+	if lifecycle {
+		if err := s.Lifecycle.Wakeable(ctx, session); err != nil {
+			reason := fmt.Sprintf("for %s; it is not woken: %v", what, err)
+			_, err := s.Store.Claim(ctx, s.waiting(m.ID, "ended", Wait{Reason: reason}))
+			return reason, err
+		}
+	}
 	env := map[string]string{"TASK_MESSAGE": m.ID}
 	if m.Model != "" {
 		env["TASK_MODEL"] = m.Model
@@ -755,7 +787,6 @@ func (s *Service) start(ctx context.Context, m Message, agent, session string, l
 	if session != "" {
 		env["TASK_SESSION"] = session
 	}
-	payload, _ := json.Marshal(map[string]any{"env": env})
 	// The agent's own time limit: its Job's deadline, as for its scheduled runs.
 	timeout := s.Timeout
 	if info.Deadline > 0 {
@@ -763,6 +794,12 @@ func (s *Service) start(ctx context.Context, m Message, agent, session string, l
 	} else if timeout <= 0 {
 		timeout = 30 * time.Minute
 	}
+	if lifecycle {
+		// A session's pod, on its own volume, for as long as its pod may run.
+		s.Lifecycle.Payload(env)
+		timeout = s.Lifecycle.Timeout()
+	}
+	payload, _ := json.Marshal(map[string]any{"env": env})
 	if err := s.Store.Submit(ctx, dispatch.TaskSpec{ID: task, Class: info.Class, Priority: s.Priority, Payload: payload, AttemptTimeout: timeout}); err != nil {
 		return "", err
 	}
@@ -783,6 +820,32 @@ func (s *Service) start(ctx context.Context, m Message, agent, session string, l
 	}
 	_, err = s.Store.Claim(ctx, s.waiting(m.ID, task, Wait{Reason: reason, Task: task}))
 	return reason, err
+}
+
+// TypeLifecycle marks a message to an agent under the session lifecycle
+// that a task was made of, so that it is made once.
+const TypeLifecycle = "message.lifecycle"
+
+// startTask makes a task of a message to an agent under the session
+// lifecycle by name; the task's session takes the message as its brief.
+func (s *Service) startTask(ctx context.Context, m Message, agent string) (string, error) {
+	claimed, err := s.Store.Claim(ctx, dispatch.Event{ID: TypeLifecycle + "/" + m.ID, Type: TypeLifecycle, Source: Source, Subject: m.ID})
+	if err != nil {
+		return "", err
+	}
+	if !claimed {
+		return fmt.Sprintf("for agent %s: a task is made of it already", agent), nil
+	}
+	session, task, err := s.Lifecycle.FromMessage(ctx, m, agent)
+	if err != nil {
+		reason := fmt.Sprintf("for agent %s, whose sessions live apart from pods; no task could be made of it: %v", agent, err)
+		_, cerr := s.Store.Claim(ctx, s.waiting(m.ID, "lifecycle", Wait{Reason: reason}))
+		return reason, cerr
+	}
+	if _, err := s.Store.Claim(ctx, s.mark(TypeDelivered, m.ID, Delivery{Session: session, How: "start", Agent: agent})); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("for agent %s: task %s, whose session %s takes it as its brief", agent, task, short(session)), nil
 }
 
 func prefixed(s string) string {

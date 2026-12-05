@@ -42,6 +42,7 @@ import (
 	"carman/internal/dispatch/budget"
 	"carman/internal/dispatch/improve"
 	"carman/internal/dispatch/lifecycle/records"
+	"carman/internal/dispatch/lifecycle/runner"
 	"carman/internal/dispatch/message"
 	"carman/internal/dispatch/meter"
 	"carman/internal/dispatch/trigger"
@@ -145,6 +146,9 @@ type Server struct {
 	// Lifecycle is the session lifecycle's tasks and sessions (ADR
 	// new-session-lifecycle); nil keeps none.
 	Lifecycle *records.Service
+	// Runner runs the lifecycle's sessions, each in a pod of its own; nil
+	// where none is run.
+	Runner *runner.Runner
 	// Outside takes what watches saw and what hooks were told (ADR 0063).
 	Outside *trigger.Outside
 	Log     *slog.Logger
@@ -213,6 +217,7 @@ func (s *Server) routes() []route {
 		{http.MethodPost, "/v1/sessions/opening", messengers, s.opening},
 		{http.MethodPost, "/v1/sessions/closing", messengers, s.closing},
 		{http.MethodPost, "/v1/sessions/model", messengers, s.modelReported},
+		{http.MethodPost, "/v1/lifecycle/report", []Role{RoleAgent}, s.sessionReport},
 		{http.MethodPost, "/v1/watch", messengers, s.watch},
 		{http.MethodPost, "/v1/senders/lift", owner, s.lift},
 		{http.MethodGet, "/v1/attend", []Role{RoleAgent, RoleHost}, s.attending},

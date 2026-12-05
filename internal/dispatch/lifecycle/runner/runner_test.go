@@ -166,6 +166,14 @@ func newHarness(t *testing.T) *harness {
 
 func (h *harness) clock() time.Time { return h.now }
 
+// pod is a pod the runner made for a session.
+func (h *harness) pod(name, session string) {
+	h.api.mu.Lock()
+	defer h.api.mu.Unlock()
+	h.api.pods[name] = map[string]any{"metadata": map[string]any{"name": name, "labels": map[string]any{"session": session, "lifecycle": "session"}},
+		"status": map[string]any{"phase": "Running"}}
+}
+
 func (h *harness) task(title string) records.Task {
 	h.t.Helper()
 	t, err := h.records.CreateAs(context.Background(), "owner", "", records.NewTask{Title: title, Brief: "Do " + title, Agent: "builder"})
@@ -230,9 +238,9 @@ func TestAmendMakesTheSessionsJob(t *testing.T) {
 	task := h.task("a change")
 	sid := task.Sessions[0]
 	// The first pod said its harness and image.
-	h.api.pods["p1"] = map[string]any{"metadata": map[string]any{"name": "p1"},
+	h.api.pods["p1"] = map[string]any{"metadata": map[string]any{"name": "p1", "labels": map[string]any{"session": sid, "lifecycle": "session"}},
 		"status": map[string]any{"containerStatuses": []any{map[string]any{"imageID": "registry/agent@sha256:abc"}}}}
-	if _, err := h.runner.Report(ctx, "p1", Report{Session: sid, Kind: KindPod, Lifecycle: Start, Harness: "2.1.332", Flags: []string{"--permission-mode", "bypassPermissions"}}); err != nil {
+	if _, err := h.runner.Report(ctx, "builder", "p1", Report{Session: sid, Kind: KindPod, Lifecycle: Start, Harness: "2.1.332", Flags: []string{"--permission-mode", "bypassPermissions"}}); err != nil {
 		t.Fatal(err)
 	}
 	a := dispatch.Attempt{Task: h.submitted[0], Number: 1, Name: dispatch.AttemptName(h.submitted[0].ID, 1)}
@@ -292,14 +300,23 @@ func TestReportsGoOnTheRecord(t *testing.T) {
 	ctx := context.Background()
 	task := h.task("a change")
 	sid := task.Sessions[0]
+	h.pod("p1", sid)
+	h.pod("p2", sid)
+	h.api.pods["other"] = map[string]any{"metadata": map[string]any{"name": "other", "labels": map[string]any{"session": "x", "lifecycle": "session"}}}
+	if _, err := h.runner.Report(ctx, "builder", "other", Report{Session: sid, Kind: KindPod}); !errors.Is(err, ErrForbidden) {
+		t.Errorf("a pod made for another session: %v", err)
+	}
+	if _, err := h.runner.Report(ctx, "desk", "p1", Report{Session: sid, Kind: KindTurn}); !errors.Is(err, ErrForbidden) {
+		t.Errorf("another agent's pod: %v", err)
+	}
 	step := func(r Report) {
 		t.Helper()
 		r.Session = sid
-		if _, err := h.runner.Report(ctx, "p1", r); err != nil {
+		if _, err := h.runner.Report(ctx, "builder", "p1", r); err != nil {
 			t.Fatal(err)
 		}
 	}
-	reply, err := h.runner.Report(ctx, "p1", Report{Session: sid, Kind: KindPod, Lifecycle: Start, Harness: "2.1.332"})
+	reply, err := h.runner.Report(ctx, "builder", "p1", Report{Session: sid, Kind: KindPod, Lifecycle: Start, Harness: "2.1.332"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -328,12 +345,12 @@ func TestReportsGoOnTheRecord(t *testing.T) {
 	}
 	// A compaction's pod does not move the last wake, nor the profile.
 	h.now = h.now.Add(time.Hour)
-	reply, _ = h.runner.Report(ctx, "p2", Report{Session: sid, Kind: KindPod, Lifecycle: Compact, Harness: "2.1.340"})
+	reply, _ = h.runner.Report(ctx, "builder", "p2", Report{Session: sid, Kind: KindPod, Lifecycle: Compact, Harness: "2.1.340"})
 	s, _, _ = h.records.Session(ctx, sid)
 	if !s.LastWake.Equal(h.now.Add(-time.Hour)) || s.Profile.Harness != "2.1.332" || reply.(PodReply).First {
 		t.Errorf("after a compaction's pod: last wake %v, harness %s", s.LastWake, s.Profile.Harness)
 	}
-	if _, err := h.runner.Report(ctx, "p2", Report{Session: sid, Kind: "nonsense"}); err == nil {
+	if _, err := h.runner.Report(ctx, "builder", "p2", Report{Session: sid, Kind: "nonsense"}); err == nil {
 		t.Error("an unknown kind was taken")
 	}
 }
@@ -368,7 +385,8 @@ func TestWakeToCompact(t *testing.T) {
 	if _, err := h.runner.Wake(ctx, sid, Compact, "/compact"); err == nil {
 		t.Error("a session with a pod was woken to compact in another")
 	}
-	h.runner.Report(ctx, "p1", Report{Session: sid, Kind: KindHot})
+	h.pod("p1", sid)
+	h.runner.Report(ctx, "builder", "p1", Report{Session: sid, Kind: KindHot})
 	id, err := h.runner.Wake(ctx, sid, Compact, "/compact")
 	if err != nil {
 		t.Fatal(err)
