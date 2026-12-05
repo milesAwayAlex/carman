@@ -166,6 +166,14 @@ func newHarness(t *testing.T) *harness {
 
 func (h *harness) clock() time.Time { return h.now }
 
+// pod is a pod the runner made for a session.
+func (h *harness) pod(name, session string) {
+	h.api.mu.Lock()
+	defer h.api.mu.Unlock()
+	h.api.pods[name] = map[string]any{"metadata": map[string]any{"name": name, "labels": map[string]any{"session": session, "lifecycle": "session"}},
+		"status": map[string]any{"phase": "Running"}}
+}
+
 func (h *harness) task(title string) records.Task {
 	h.t.Helper()
 	t, err := h.records.CreateAs(context.Background(), "owner", "", records.NewTask{Title: title, Brief: "Do " + title, Agent: "builder"})
@@ -230,9 +238,9 @@ func TestAmendMakesTheSessionsJob(t *testing.T) {
 	task := h.task("a change")
 	sid := task.Sessions[0]
 	// The first pod said its harness and image.
-	h.api.pods["p1"] = map[string]any{"metadata": map[string]any{"name": "p1"},
+	h.api.pods["p1"] = map[string]any{"metadata": map[string]any{"name": "p1", "labels": map[string]any{"session": sid, "lifecycle": "session"}},
 		"status": map[string]any{"containerStatuses": []any{map[string]any{"imageID": "registry/agent@sha256:abc"}}}}
-	if _, err := h.runner.Report(ctx, "p1", Report{Session: sid, Kind: KindPod, Lifecycle: Start, Harness: "2.1.332", Flags: []string{"--permission-mode", "bypassPermissions"}}); err != nil {
+	if _, err := h.runner.Report(ctx, "builder", "p1", Report{Session: sid, Kind: KindPod, Lifecycle: Start, Harness: "2.1.332", Flags: []string{"--permission-mode", "bypassPermissions"}}); err != nil {
 		t.Fatal(err)
 	}
 	a := dispatch.Attempt{Task: h.submitted[0], Number: 1, Name: dispatch.AttemptName(h.submitted[0].ID, 1)}
@@ -292,14 +300,23 @@ func TestReportsGoOnTheRecord(t *testing.T) {
 	ctx := context.Background()
 	task := h.task("a change")
 	sid := task.Sessions[0]
+	h.pod("p1", sid)
+	h.pod("p2", sid)
+	h.api.pods["other"] = map[string]any{"metadata": map[string]any{"name": "other", "labels": map[string]any{"session": "x", "lifecycle": "session"}}}
+	if _, err := h.runner.Report(ctx, "builder", "other", Report{Session: sid, Kind: KindPod}); !errors.Is(err, ErrForbidden) {
+		t.Errorf("a pod made for another session: %v", err)
+	}
+	if _, err := h.runner.Report(ctx, "desk", "p1", Report{Session: sid, Kind: KindTurn}); !errors.Is(err, ErrForbidden) {
+		t.Errorf("another agent's pod: %v", err)
+	}
 	step := func(r Report) {
 		t.Helper()
 		r.Session = sid
-		if _, err := h.runner.Report(ctx, "p1", r); err != nil {
+		if _, err := h.runner.Report(ctx, "builder", "p1", r); err != nil {
 			t.Fatal(err)
 		}
 	}
-	reply, err := h.runner.Report(ctx, "p1", Report{Session: sid, Kind: KindPod, Lifecycle: Start, Harness: "2.1.332"})
+	reply, err := h.runner.Report(ctx, "builder", "p1", Report{Session: sid, Kind: KindPod, Lifecycle: Start, Harness: "2.1.332"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -328,12 +345,12 @@ func TestReportsGoOnTheRecord(t *testing.T) {
 	}
 	// A compaction's pod does not move the last wake, nor the profile.
 	h.now = h.now.Add(time.Hour)
-	reply, _ = h.runner.Report(ctx, "p2", Report{Session: sid, Kind: KindPod, Lifecycle: Compact, Harness: "2.1.340"})
+	reply, _ = h.runner.Report(ctx, "builder", "p2", Report{Session: sid, Kind: KindPod, Lifecycle: Compact, Harness: "2.1.340"})
 	s, _, _ = h.records.Session(ctx, sid)
 	if !s.LastWake.Equal(h.now.Add(-time.Hour)) || s.Profile.Harness != "2.1.332" || reply.(PodReply).First {
 		t.Errorf("after a compaction's pod: last wake %v, harness %s", s.LastWake, s.Profile.Harness)
 	}
-	if _, err := h.runner.Report(ctx, "p2", Report{Session: sid, Kind: "nonsense"}); err == nil {
+	if _, err := h.runner.Report(ctx, "builder", "p2", Report{Session: sid, Kind: "nonsense"}); err == nil {
 		t.Error("an unknown kind was taken")
 	}
 }
@@ -368,7 +385,8 @@ func TestWakeToCompact(t *testing.T) {
 	if _, err := h.runner.Wake(ctx, sid, Compact, "/compact"); err == nil {
 		t.Error("a session with a pod was woken to compact in another")
 	}
-	h.runner.Report(ctx, "p1", Report{Session: sid, Kind: KindHot})
+	h.pod("p1", sid)
+	h.runner.Report(ctx, "builder", "p1", Report{Session: sid, Kind: KindHot})
 	id, err := h.runner.Wake(ctx, sid, Compact, "/compact")
 	if err != nil {
 		t.Fatal(err)
@@ -409,8 +427,27 @@ func TestVolumes(t *testing.T) {
 		t.Error("a volume a pod mounts was deleted")
 	}
 	h.api.pods["p"]["status"] = map[string]any{"phase": "Succeeded"}
+	// An ended pod of the runner's holds the claim: its Job goes first.
+	h.api.pods["p"]["metadata"] = map[string]any{"name": "p", "labels": map[string]any{"lifecycle": "volume-job", "job-name": "copy-0"}}
+	h.api.jobs["copy-0"] = map[string]any{"metadata": map[string]any{"name": "copy-0"}}
+	h.api.pods["q"] = map[string]any{"metadata": map[string]any{"name": "q", "labels": map[string]any{"lifecycle": "session"}}, "status": map[string]any{"phase": "Failed"},
+		"spec": map[string]any{"volumes": []any{map[string]any{"name": "session", "persistentVolumeClaim": map[string]any{"claimName": first}}}}}
+	h.api.pods["theirs"] = map[string]any{"metadata": map[string]any{"name": "theirs"}, "status": map[string]any{"phase": "Succeeded"},
+		"spec": map[string]any{"volumes": []any{map[string]any{"name": "session", "persistentVolumeClaim": map[string]any{"claimName": first}}}}}
 	if err := h.runner.DeleteVolume(ctx, first); err != nil {
 		t.Fatal(err)
+	}
+	if _, ok := h.api.jobs["copy-0"]; ok {
+		t.Error("the Job of an ended pod on the volume was left")
+	}
+	if _, ok := h.api.pods["q"]; ok {
+		t.Error("an ended pod of the runner's with no Job was left")
+	}
+	if _, ok := h.api.pods["theirs"]; !ok {
+		t.Error("an ended pod that is not the runner's was deleted")
+	}
+	if _, ok := h.api.claims[first]; ok {
+		t.Error("the volume was left")
 	}
 	if err := h.runner.DeleteVolume(ctx, first); err != nil {
 		t.Errorf("deleting again: %v", err)
@@ -450,5 +487,38 @@ func TestVolumes(t *testing.T) {
 	done, code, last, err := h.runner.VolumeJobResult(ctx, "copy-1")
 	if err != nil || !done || code != 0 || last != `{"snapshot":"ab12"}` {
 		t.Errorf("result = %v %d %q %v", done, code, last, err)
+	}
+}
+
+// A dispatcher the cluster lets make no volumes: an error, unless the
+// installation (a trial) says its volumes are made elsewhere.
+func TestVolumeRefused(t *testing.T) {
+	for _, elsewhere := range []bool{false, true} {
+		h := newHarness(t)
+		h.runner.VolumesElsewhere = elsewhere
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.Contains(r.URL.Path, "persistentvolumeclaims") {
+				w.WriteHeader(http.StatusForbidden)
+				io.WriteString(w, `{"reason":"Forbidden"}`)
+				return
+			}
+			h.api.serve(w, r)
+		}))
+		t.Cleanup(srv.Close)
+		h.runner.Kube.Base = srv.URL
+		h.starter.Client.Base = srv.URL
+		task, err := h.records.CreateAs(context.Background(), "owner", "", records.NewTask{Title: "x", Agent: "builder"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		task, _, _ = h.records.Task(context.Background(), task.ID)
+		if elsewhere {
+			s, _, _ := h.records.Session(context.Background(), task.Sessions[0])
+			if s.Volume != "session-"+s.ID || len(h.submitted) != 1 {
+				t.Errorf("made elsewhere: volume %q, submitted %d", s.Volume, len(h.submitted))
+			}
+		} else if task.State != records.Escalated || len(h.submitted) != 0 {
+			t.Errorf("refused: task %s (%s), submitted %d; want escalated, nothing started", task.State, task.Waits, len(h.submitted))
+		}
 	}
 }

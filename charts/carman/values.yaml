@@ -687,7 +687,10 @@ sessions:
   # The longest one pod of a session runs; the session goes on in the next.
   podDeadline: 12h
   # Each session's own volume; an empty class is the cluster's default.
-  volume: {size: 5Gi, storageClass: ""}
+  # madeElsewhere is for a trial whose dispatcher may not make volumes: it
+  # takes a session's volume as made by the trial's check. Off, a refused
+  # create is an error on the session's record.
+  volume: {size: 5Gi, storageClass: "", madeElsewhere: false}
   # A volume of caches every session's pod shares (Go's build and module
   # caches, npm's), at /var/cache/agent; empty storage is none.
   cache: {storage: "", storageClass: ""}

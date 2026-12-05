@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -46,8 +47,10 @@ type Report struct {
 	What []string `json:"what,omitempty"`
 	// Why, in words: of hot, failed, and the turn's messages.
 	Reason string `json:"reason,omitempty"`
-	// Of turn: the messages it was given.
+	// Of turn: the messages it was given, and whether the conversation was
+	// there to resume (else it began).
 	Messages []string `json:"messages,omitempty"`
+	Resume   bool     `json:"resume,omitempty"`
 }
 
 // PodReply is what a pod is told at its start: the task, what to answer,
@@ -73,9 +76,10 @@ type Child struct {
 	Settled                 string `json:",omitempty"`
 }
 
-// Report takes what a session's supervisor says, from the pod named, and
-// records it. The caller has been checked to act as the session.
-func (r *Runner) Report(ctx context.Context, pod string, rep Report) (any, error) {
+// Report takes what a session's supervisor says, from a pod of the agent
+// named, and records it. A session is reported on only from its agent's
+// pods, and its pod's start only from a pod the runner made for it.
+func (r *Runner) Report(ctx context.Context, agent, pod string, rep Report) (any, error) {
 	s, err := r.session(ctx, rep.Session)
 	if err != nil {
 		return nil, err
@@ -83,14 +87,23 @@ func (r *Runner) Report(ctx context.Context, pod string, rep Report) (any, error
 	if !r.Runs(s.Agent) {
 		return nil, fmt.Errorf("%w: session %s", ErrNotRun, s.ID)
 	}
+	if agent != s.Agent {
+		return nil, fmt.Errorf("%w: session %s is agent %s's, and this pod is agent %s's", ErrForbidden, s.ID, s.Agent, agent)
+	}
 	detail := map[string]any{"pod": pod}
 	var change func(*Session) error
 	switch rep.Kind {
 	case KindPod:
 		return r.pod(ctx, pod, s, rep)
 	case KindTurn:
-		detail["messages"] = rep.Messages
-		change = func(x *Session) error { x.Tier, x.Activity = records.TierPod, records.Turn; return nil }
+		detail["messages"], detail["resume"] = rep.Messages, rep.Resume
+		change = func(x *Session) error {
+			x.Tier, x.Activity = records.TierPod, records.Turn
+			// The messages it was woken or started for are given to this
+			// turn, which answers them: they are no longer waited on.
+			x.Wakes = slices.DeleteFunc(x.Wakes, func(w Wake) bool { return w.Kind == "message" && slices.Contains(rep.Messages, w.Ref) })
+			return nil
+		}
 	case KindIdle:
 		change = func(x *Session) error { x.Tier, x.Activity = records.TierPod, records.Idle; return nil }
 	case KindHeld:
@@ -152,6 +165,9 @@ func trimCommands(cs []Command, keep int) []Command {
 // frozen profile: the harness's version, its flags, its MCP servers and
 // the image's digest. A later start does not change them.
 func (r *Runner) pod(ctx context.Context, pod string, s Session, rep Report) (any, error) {
+	if err := r.ours(ctx, pod, s.ID); err != nil {
+		return nil, err
+	}
 	digest := ""
 	if s.Profile.ImageDigest == "" && pod != "" {
 		digest = r.imageID(ctx, pod)
@@ -207,6 +223,29 @@ func (r *Runner) pod(ctx context.Context, pod string, s Session, rep Report) (an
 		}
 	}
 	return reply, nil
+}
+
+// ErrForbidden is a report from a pod that is not the session's.
+var ErrForbidden = errors.New("not this pod's session")
+
+// ours says whether a pod is one the runner made for the session: it bears
+// the session's label.
+func (r *Runner) ours(ctx context.Context, pod, session string) error {
+	if r.Kube == nil {
+		return nil
+	}
+	var p struct {
+		Metadata struct {
+			Labels map[string]string `json:"labels"`
+		} `json:"metadata"`
+	}
+	if err := r.Kube.Do(ctx, http.MethodGet, r.Kube.Path("pods")+"/"+pod, nil, &p); err != nil {
+		return fmt.Errorf("pod %s: %w", pod, err)
+	}
+	if p.Metadata.Labels[LabelSession] != kube.LabelValue(session) || p.Metadata.Labels[LabelLifecycle] != "session" {
+		return fmt.Errorf("%w: pod %s was not made for session %s", ErrForbidden, pod, session)
+	}
+	return nil
 }
 
 // imageID is the digest of the image a pod's first container runs, as the

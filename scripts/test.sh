@@ -216,6 +216,29 @@ if command -v helm >/dev/null; then
         echo "the chart takes a lifecycle that is not sessions" >&2
         exit 1
     fi
+    # A lifecycle agent's sessions run in pods the dispatcher makes from its
+    # CronJob (ADR new-session-lifecycle): suspended, its pods known by the
+    # agent's label, at least the sessions' resources; the dispatcher told
+    # the grace, the volume and the caches, and given the right to make a
+    # session's volume. None of it without such an agent; no interactive
+    # one, and no schedule of its own.
+    full=(helm template t charts/carman --set memory.image=m:0 --set agent.image=a:0 --set dispatcher.image=d:0 --set backup.repository=r)
+    out="$("${full[@]}" --set sessions.cache.storage=20Gi --set-json 'agents=[{"name":"w","tools":"all","lifecycle":"sessions"}]')"
+    for want in 'name: DISPATCHER_SESSION_GRACE' 'name: DISPATCHER_SESSION_POD_DEADLINE' 'value: agent-session-caches' 'resources: ["persistentvolumeclaims"]' 'name: agent-session-caches' 'agent: "w"' 'memory: 400Mi'; do
+        grep -F -- "$want" <<<"$out" >/dev/null || { echo "a lifecycle agent's chart has no $want" >&2; exit 1; }
+    done
+    awk '/^kind: CronJob/{c=1} c&&/name: agent-w$/{w=1} w&&/suspend:/{print; exit}' <<<"$out" | grep -F 'suspend: true' >/dev/null ||
+        { echo "a lifecycle agent's CronJob is not suspended" >&2; exit 1; }
+    if "${full[@]}" --set-json 'agents=[{"name":"w","routines":["x"]}]' | grep -F -e 'DISPATCHER_SESSION_GRACE' -e 'persistentvolumeclaims"]' >/dev/null; then
+        echo "the chart gives the dispatcher the sessions' settings or volumes with no lifecycle agent" >&2
+        exit 1
+    fi
+    for bad in '[{"name":"w","interactive":true,"lifecycle":"sessions"}]' '[{"name":"w","schedule":"0 * * * *","lifecycle":"sessions"}]'; do
+        if "${full[@]}" --set-json "agents=$bad" >/dev/null 2>&1; then
+            echo "the chart takes a lifecycle agent it cannot run: $bad" >&2
+            exit 1
+        fi
+    done
     # The dreamer is a party to messages where the dispatcher is on: known
     # by its label, its pod's identity mounted, the dispatcher's hooks on;
     # with messages off, or no dispatcher, none of it. Nobody's writtenBy

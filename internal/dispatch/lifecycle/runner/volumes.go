@@ -59,17 +59,33 @@ func (r *Runner) NewVolume(ctx context.Context, sessionID string) (string, error
 var validID = regexp.MustCompile(`^[0-9a-f][0-9a-f-]{7,62}$`)
 
 // DeleteVolume removes a session's volume. One that is gone already is not
-// an error. A volume a pod mounts is refused.
+// an error. A volume a pod mounts is refused. The runner's ended pods that
+// mount it go first, with their Jobs: an ended pod holds a claim from being
+// deleted until it is gone.
 func (r *Runner) DeleteVolume(ctx context.Context, name string) error {
 	if !strings.HasPrefix(name, "session-") {
 		return fmt.Errorf("%w: %s is not a session's volume", dispatch.ErrInvalid, name)
 	}
-	pod, err := r.PodOnVolume(ctx, name)
+	pods, err := r.podsOnVolume(ctx, name)
 	if err != nil {
 		return err
 	}
-	if pod != "" {
-		return fmt.Errorf("volume %s is mounted by pod %s", name, pod)
+	for _, p := range pods {
+		if !p.ended() {
+			return fmt.Errorf("volume %s is mounted by pod %s", name, p.Metadata.Name)
+		}
+	}
+	for _, p := range pods {
+		if l := p.Metadata.Labels[LabelLifecycle]; l != "session" && l != "volume-job" {
+			continue // not the runner's: left to whoever made it
+		}
+		what := r.Kube.Path("pods") + "/" + p.Metadata.Name
+		if job := p.Metadata.Labels["job-name"]; job != "" {
+			what = r.Kube.Path("jobs") + "/" + job + "?propagationPolicy=Background"
+		}
+		if err := r.Kube.Do(ctx, http.MethodDelete, what, nil, nil); err != nil && !kube.IsStatus(err, http.StatusNotFound) {
+			return fmt.Errorf("volume %s: the ended pod %s that mounts it: %w", name, p.Metadata.Name, err)
+		}
 	}
 	err = r.Kube.Do(ctx, http.MethodDelete, r.Kube.Path("persistentvolumeclaims")+"/"+name, nil, nil)
 	if kube.IsStatus(err, http.StatusNotFound) {
@@ -78,38 +94,56 @@ func (r *Runner) DeleteVolume(ctx context.Context, name string) error {
 	return err
 }
 
+type volumePod struct {
+	Metadata struct {
+		Name   string            `json:"name"`
+		Labels map[string]string `json:"labels"`
+	} `json:"metadata"`
+	Spec struct {
+		Volumes []struct {
+			PVC *struct {
+				ClaimName string `json:"claimName"`
+			} `json:"persistentVolumeClaim"`
+		} `json:"volumes"`
+	} `json:"spec"`
+	Status struct {
+		Phase string `json:"phase"`
+	} `json:"status"`
+}
+
+func (p volumePod) ended() bool { return p.Status.Phase == "Succeeded" || p.Status.Phase == "Failed" }
+
+// podsOnVolume is every pod of the namespace that mounts the volume, ended
+// or not: whatever mounts it holds it, not only the dispatcher's.
+func (r *Runner) podsOnVolume(ctx context.Context, volume string) ([]volumePod, error) {
+	var list struct {
+		Items []volumePod `json:"items"`
+	}
+	if err := r.Kube.Do(ctx, http.MethodGet, r.Kube.Path("pods"), nil, &list); err != nil {
+		return nil, err
+	}
+	var on []volumePod
+	for _, p := range list.Items {
+		for _, v := range p.Spec.Volumes {
+			if v.PVC != nil && v.PVC.ClaimName == volume {
+				on = append(on, p)
+				break
+			}
+		}
+	}
+	return on, nil
+}
+
 // PodOnVolume is a pod of the namespace that mounts the volume and has not
 // ended (pending or running); "" when there is none.
 func (r *Runner) PodOnVolume(ctx context.Context, volume string) (string, error) {
-	var list struct {
-		Items []struct {
-			Metadata struct {
-				Name string `json:"name"`
-			} `json:"metadata"`
-			Spec struct {
-				Volumes []struct {
-					PVC *struct {
-						ClaimName string `json:"claimName"`
-					} `json:"persistentVolumeClaim"`
-				} `json:"volumes"`
-			} `json:"spec"`
-			Status struct {
-				Phase string `json:"phase"`
-			} `json:"status"`
-		} `json:"items"`
-	}
-	// Every pod, not only the dispatcher's: whatever mounts it holds it.
-	if err := r.Kube.Do(ctx, http.MethodGet, r.Kube.Path("pods"), nil, &list); err != nil {
+	pods, err := r.podsOnVolume(ctx, volume)
+	if err != nil {
 		return "", err
 	}
-	for _, p := range list.Items {
-		if p.Status.Phase == "Succeeded" || p.Status.Phase == "Failed" {
-			continue
-		}
-		for _, v := range p.Spec.Volumes {
-			if v.PVC != nil && v.PVC.ClaimName == volume {
-				return p.Metadata.Name, nil
-			}
+	for _, p := range pods {
+		if !p.ended() {
+			return p.Metadata.Name, nil
 		}
 	}
 	return "", nil

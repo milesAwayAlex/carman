@@ -147,6 +147,11 @@ dispatcher priority drop|first ID             the owner's: not to be done; or be
                                               agent may drop an item it added, while it waits)
 dispatcher priority again ID                  the owner's: an item that failed waits again (the queue takes nothing twice by itself)
 
+dispatcher supervise                      the first process of a lifecycle session's pod (the runner's Job gives it
+                                          what it needs): runs the harness a turn at a time, ends the pod after the grace
+dispatcher run --detach --timeout D -- COMMAND [ARG...]   in such a pod (as carman run): a command registered
+                                          with the supervisor, run beside the session; its exit wakes the session
+dispatcher run --list                     the registered commands that run
 dispatcher meter                          the egress proxy's meter of model use (ADR 0050)
 dispatcher stand-in                       a stand-in for the model's API, for a trial's proxy and meter: the API's shapes,
                                           no model; "stand-in ask [--model M] [--stream] [--session ID] [--hour] [--max-tokens N] [--account NAME] [--standing]" sends it one message through the proxy
@@ -199,6 +204,12 @@ func run(ctx context.Context, args []string) error {
 	}
 	if args[0] == "serve" {
 		return serve(ctx)
+	}
+	if args[0] == "supervise" {
+		return supervise(ctx)
+	}
+	if args[0] == "run" {
+		return runCmd(args[1:])
 	}
 	if args[0] == "meter" {
 		return meterCmd(ctx)
@@ -708,6 +719,15 @@ func serve(ctx context.Context) error {
 	var cluster messageCluster
 	var verify func(context.Context, string) (message.Caller, error)
 	var expect *kube.Expect
+	var kubeStarter *kube.Starter
+	var agentsOf *kube.Agents
+	// The sessions of agents whose entry says lifecycle: sessions (ADR
+	// new-session-lifecycle): known now, so that no Job of one is started
+	// another way; the runner itself is made once the records are there.
+	sessions, err := sessionRunningOf(os.Getenv)
+	if err != nil {
+		return err
+	}
 	namespace := os.Getenv("DISPATCHER_NAMESPACE")
 	if client, err := kube.InCluster(namespace); err != nil {
 		logger.Warn("starting no jobs and watching none", "reason", err)
@@ -715,11 +735,16 @@ func serve(ctx context.Context) error {
 	} else {
 		client.Selector = os.Getenv("DISPATCHER_SELECTOR")
 		s := &kube.Starter{Client: client, Scheduled: scheduled}
+		if sessions != nil {
+			s.Amend = sessions.Amend
+		}
+		kubeStarter = s
 		starter, check, checkSuspended = s, s.Check, s.CheckSuspended
 		watcher = &kube.Watcher{Client: client, Log: logger}
 		expect = &kube.Expect{Client: client, Log: logger, Grace: grace}
 		namespace = client.Namespace
-		cluster = messageCluster{Client: client, agents: &kube.Agents{Client: client}}
+		agentsOf = &kube.Agents{Client: client}
+		cluster = messageCluster{Client: client, agents: agentsOf}
 		verify = (&kube.Verifier{Client: client}).Verify
 	}
 
@@ -882,6 +907,9 @@ func serve(ctx context.Context) error {
 			Priority: 50, Timeout: 30 * time.Minute, Retention: messagesKept, Writers: writers, Place: os.Getenv("DISPATCHER_PLACE"), Log: logger,
 			RunsPerSender: runsPerSender, RunsPeriod: runsPeriod, AgainAfterLimit: os.Getenv("DISPATCHER_MESSAGE_AGAIN_AFTER_LIMIT") == "true",
 			WaitNotice: waitNotice}
+		if sessions != nil {
+			messages.Lifecycle = sessions
+		}
 		go (&message.Router{Service: messages, Logger: logger}).Run(work)
 	}
 
@@ -1019,7 +1047,13 @@ func serve(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	srv := &api.Server{Lifecycle: lifecycle, Readers: readers, AccountAgents: accountAgents, ProofAgents: proofAgents, ModelAccounts: modelAccounts, Store: d, Tokens: tokens, OwnerSHA256: ownerSHA256, Check: check, Log: logger, Messages: messages, Verify: verify, Improve: list, Budget: priorities, Outside: outside, ProxyLimits: proxyLimits,
+	// Its sessions, each in a pod of its own on a volume of its own.
+	lifeRunner := sessions.wire(work, lifecycle, kubeStarter, d, agentsOf, logger)
+	// And their storage down the tiers when nothing needs it.
+	if _, err := tiersOf(work, lifecycle, lifeRunner, logger); err != nil {
+		return err
+	}
+	srv := &api.Server{Lifecycle: lifecycle, Runner: lifeRunner, Readers: readers, AccountAgents: accountAgents, ProofAgents: proofAgents, ModelAccounts: modelAccounts, Store: d, Tokens: tokens, OwnerSHA256: ownerSHA256, Check: check, Log: logger, Messages: messages, Verify: verify, Improve: list, Budget: priorities, Outside: outside, ProxyLimits: proxyLimits,
 		Dump: func(ctx context.Context, f *os.File) error {
 			args := []string{"--no-owner", "--no-privileges", "--format=plain"}
 			if dbURL != "" {

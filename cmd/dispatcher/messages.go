@@ -629,6 +629,15 @@ func hook(ctx context.Context, flags map[string][]string) error {
 			say("Stop", t.Text)
 			return nil
 		}
+		// A lifecycle session's pod ends after its turn (ADR
+		// new-session-lifecycle): its supervisor says whether anything
+		// still runs that would outlive the turn.
+		if block, reason := gateAsk(in.TranscriptPath); block {
+			json.NewEncoder(os.Stdout).Encode(map[string]string{"decision": "block", "reason": reason})
+			return nil
+		} else if reason != "" {
+			fmt.Fprintln(os.Stderr, reason)
+		}
 		_ = present(message.Idle)
 		looked()
 	case "StopFailure":
@@ -644,6 +653,12 @@ func hook(ctx context.Context, flags map[string][]string) error {
 		_ = c.Do(ctx, http.MethodPost, "/v1/sessions", nil, message.Presence{Session: in.SessionID,
 			Name: name, Kind: kind, Cwd: in.Cwd, Compacted: or(in.Trigger, "compact")}, nil)
 	case "SessionEnd":
+		// A supervised harness ends at every turn's end and its pod goes
+		// on: the supervisor says when the session has no pod.
+		if os.Getenv("DISPATCHER_SUPERVISED") != "" {
+			_ = present(message.Idle)
+			return nil
+		}
 		_ = present(message.Ended)
 	}
 	return nil

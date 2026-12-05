@@ -1,0 +1,169 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"carman/internal/dispatch"
+	"carman/internal/dispatch/kube"
+	"carman/internal/dispatch/lifecycle/records"
+	"carman/internal/dispatch/lifecycle/runner"
+	"carman/internal/dispatch/message"
+	"carman/internal/dispatch/pgxdispatch"
+)
+
+// sessionRunning is the session runner's place in the dispatcher (ADR
+// new-session-lifecycle): known from the start, so that the starter and
+// messaging treat a lifecycle agent's work as a session's from their first
+// moment, and filled once the records are there.
+type sessionRunning struct {
+	cfg     runner.Config
+	run     atomic.Pointer[runner.Runner]
+	records atomic.Pointer[records.Service]
+}
+
+// sessionRunningOf is the runner's configuration from the environment the
+// chart gives; nil when no agent's entry says lifecycle: sessions.
+func sessionRunningOf(getenv func(string) string) (*sessionRunning, error) {
+	agents := lifecycleAgents(getenv)
+	if len(agents) == 0 {
+		return nil, nil
+	}
+	cfg := runner.Config{Agents: map[string]bool{}, VolumeSize: getenv("DISPATCHER_SESSION_VOLUME_SIZE"),
+		StorageClass: getenv("DISPATCHER_SESSION_VOLUME_CLASS"), CacheClaim: getenv("DISPATCHER_SESSION_CACHE_CLAIM"),
+		// A trial's: volumes made by its check (sessions.volume.madeElsewhere).
+		VolumesElsewhere: getenv("DISPATCHER_SESSION_VOLUMES_ELSEWHERE") == "true"}
+	for _, a := range agents {
+		cfg.Agents[a] = true
+	}
+	for name, d := range map[string]*time.Duration{"DISPATCHER_SESSION_GRACE": &cfg.Grace, "DISPATCHER_SESSION_POD_DEADLINE": &cfg.PodDeadline} {
+		if v := strings.TrimSpace(getenv(name)); v != "" {
+			x, err := time.ParseDuration(v)
+			if err != nil || x <= 0 {
+				return nil, fmt.Errorf("%s: a positive duration, for example 90s; got %q", name, v)
+			}
+			*d = x
+		}
+	}
+	return &sessionRunning{cfg: cfg}, nil
+}
+
+// wire makes the runner, once the records are there, and starts its
+// minute's work.
+func (w *sessionRunning) wire(work context.Context, rec *records.Service, starter *kube.Starter, d *pgxdispatch.Dispatcher, agents *kube.Agents, logger *slog.Logger) *runner.Runner {
+	if w == nil || rec == nil || starter == nil {
+		return nil
+	}
+	r := &runner.Runner{Config: w.cfg, Records: rec, Kube: starter.Client, Starter: starter, Submit: d.Submit, Explain: d.Explain}
+	if agents != nil {
+		r.Class = func(ctx context.Context, agent string) (string, error) {
+			all, err := agents.Agents(ctx)
+			if err != nil {
+				return "", err
+			}
+			if a, ok := all[agent]; ok && a.Class != "" {
+				return a.Class, nil
+			}
+			return "", fmt.Errorf("agent %s has no CronJob here to make its sessions' Jobs from", agent)
+		}
+	}
+	rec.Starter = r
+	w.records.Store(rec)
+	w.run.Store(r)
+	go func() {
+		t := time.NewTicker(time.Minute)
+		defer t.Stop()
+		for {
+			select {
+			case <-work.Done():
+				return
+			case <-t.C:
+			}
+			live, err := rec.Sessions(work, records.SessionFilter{})
+			if err == nil {
+				var n int
+				n, err = r.Reconcile(work, live)
+				if n > 0 {
+					logger.Info("sessions whose pod went without a word are hot", "sessions", n)
+				}
+			}
+			if err != nil && work.Err() == nil {
+				logger.Error("the sessions' pods were not reconciled", "error", err)
+			}
+		}
+	}()
+	logger.Info("running lifecycle sessions", "agents", w.cfg.Agents, "grace", w.cfg.Grace, "volume", w.cfg.VolumeSize, "cache", w.cfg.CacheClaim)
+	return r
+}
+
+var errNotReady = errors.New("the session runner is not ready yet")
+
+// Amend is the starter's: a session's Job made the session's way, or not
+// started until the runner is there.
+func (w *sessionRunning) Amend(ctx context.Context, a dispatch.Attempt, job map[string]any) error {
+	p, err := kube.ParsePayload(a.Task.Payload)
+	if err != nil || p.Env[runner.EnvLifecycle] == "" {
+		return err
+	}
+	r := w.run.Load()
+	if r == nil {
+		return errNotReady
+	}
+	return r.Amend(ctx, a, job)
+}
+
+// The message layer's view (message.Lifecycle).
+
+func (w *sessionRunning) Runs(agent string) bool        { return w.cfg.Runs(agent) }
+func (w *sessionRunning) Timeout() time.Duration        { return w.cfg.Timeout() }
+func (w *sessionRunning) Payload(env map[string]string) { runner.Payload(env) }
+
+func (w *sessionRunning) Wakeable(ctx context.Context, session string) error {
+	rec := w.records.Load()
+	if rec == nil {
+		return errNotReady
+	}
+	s, ok, err := rec.Session(ctx, session)
+	if err != nil || !ok {
+		return err // a session the records do not have is woken as any other
+	}
+	if !s.Ended.IsZero() {
+		return fmt.Errorf("session %s ended with its task (%s)", session, s.EndReason)
+	}
+	return nil
+}
+
+func (w *sessionRunning) FromMessage(ctx context.Context, m message.Message, agent string) (string, string, error) {
+	rec := w.records.Load()
+	if rec == nil {
+		return "", "", errNotReady
+	}
+	title, _, _ := strings.Cut(strings.TrimSpace(m.Body), "\n")
+	if len(title) > 100 {
+		title = title[:100] + "..."
+	}
+	t, err := rec.CreateAs(ctx, m.From, "", records.NewTask{Title: title, Brief: m.Body, Agent: agent, Model: m.Model, Effort: m.Effort})
+	if err != nil {
+		return "", "", err
+	}
+	t, _, err = rec.Task(ctx, t.ID)
+	if err != nil {
+		return "", t.ID, err
+	}
+	if len(t.Sessions) == 0 {
+		return "", t.ID, fmt.Errorf("task %s was made and its session did not start (%s)", t.ID, t.Waits)
+	}
+	session := t.Sessions[len(t.Sessions)-1]
+	// The session answers the message at its first turn.
+	_, err = rec.SessionEvent(ctx, session, "wake", records.Wake{Kind: "message", Ref: m.ID, At: time.Now()},
+		func(x *records.Session) error {
+			x.Wakes = append(x.Wakes, records.Wake{Kind: "message", Ref: m.ID, At: time.Now()})
+			return nil
+		})
+	return session, t.ID, err
+}
