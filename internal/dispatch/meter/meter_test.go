@@ -247,6 +247,24 @@ func TestR10MeterRefusedUnderItsModel(t *testing.T) {
 	if o := byModel[""]; o.Requests != 2 || o.Side != 2 || o.SideErrors != 1 || o.Errors != 0 {
 		t.Errorf("the harness's other requests: %+v", o)
 	}
+
+	// A model's name the request makes up, long or no name, is not a
+	// record's key: refused, it is counted under none.
+	for _, made := range []string{strings.Repeat("x", 6000), "Claude Opus\n5", ""} {
+		req, _ := http.NewRequest(http.MethodPost, front.URL+"/v1/messages?limit=1", strings.NewReader(`{"model":"`+made+`","stream":true}`))
+		req.Header.Set("X-Egress-Caller", "10.0.0.1")
+		resp, err := http.DefaultTransport.RoundTrip(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		io.ReadAll(resp.Body)
+		resp.Body.Close()
+	}
+	time.Sleep(50 * time.Millisecond)
+	recs := ledger.Due(true)
+	if len(recs) != 1 || recs[0].Model != "" || recs[0].Errors != 3 || recs[0].Side != 0 {
+		t.Errorf("refused requests with made-up models: %+v", recs)
+	}
 }
 
 // TestR10MeterRefuses: a request from an address that is no agent's pod,
