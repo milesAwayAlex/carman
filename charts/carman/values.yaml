@@ -719,6 +719,14 @@ sessions:
   # deleted. A wake restores it to a new volume first. Needs backup.enabled;
   # without it sessions stay on their volumes.
   coldAfter: 24h
+  # The hand-over: a session at its compactions-th compaction, or whose
+  # task's budget is spent or deadline passed, is asked for a hand-over
+  # (what is done, what is left, where things are), and its task goes on
+  # in a new session started with it: at once, on the same volume, after
+  # compactions; after the owner gives the task more (dispatcher task
+  # extend), after a budget or deadline. One that gives none within wait
+  # is handed over by the dispatcher with what it has.
+  handover: {compactions: 2, wait: 30m}
   # Archive: this long after its task finished, a cold copy is reduced to
   # the transcript, the record and the work not pushed (bundles, patches,
   # untracked files, files in no repository; not what git ignores).

@@ -21,7 +21,8 @@ func tiersOf(work context.Context, svc *records.Service, run *runner.Runner, log
 	if err != nil {
 		return nil, err
 	}
-	r := &tiers.Reconciler{Store: tiers.Records{Service: svc}, Runner: tiers.Pods{Runner: run}, Params: p, Log: logger}
+	// The CronJob the volume Jobs are made from (a trial's has its prefix).
+	r := &tiers.Reconciler{Store: tiers.Records{Service: svc}, Runner: tiers.Pods{Runner: run, Template: os.Getenv("DISPATCHER_SESSION_TIER_TEMPLATE")}, Params: p, Log: logger}
 	run.Tiers = r
 	logger.Info("the session tiers are on", "compact_after", p.CompactAfter.String(), "compact_at", p.CompactAt,
 		"cold_after", p.ColdAfter.String(), "archive_after", p.ArchiveAfter.String(), "store", p.Repository != "")

@@ -135,6 +135,7 @@ type fakeRunner struct {
 	wakes       []string          // session kind input
 	wakeErr     error
 	runErr      error
+	deleteErr   error
 	nextVol     int
 	onResult    func(name string) // called when a result is read
 }
@@ -194,6 +195,9 @@ func (r *fakeRunner) NewVolume(_ context.Context, session string) (string, error
 func (r *fakeRunner) DeleteVolume(_ context.Context, name string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.deleteErr != nil {
+		return r.deleteErr
+	}
 	delete(r.volumes, name)
 	r.deleted = append(r.deleted, name)
 	return nil

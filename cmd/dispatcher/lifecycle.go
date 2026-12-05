@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -46,6 +47,21 @@ func lifecycleOf(work context.Context, d *pgxdispatch.Dispatcher, messages *mess
 		return nil, err
 	}
 	s.Creators = creators
+	// The hand-over (sessions.handover in the chart).
+	if v := strings.TrimSpace(os.Getenv("DISPATCHER_SESSION_HANDOVER_AT")); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 {
+			return nil, fmt.Errorf("DISPATCHER_SESSION_HANDOVER_AT: a number of compactions, 1 or more; got %q", v)
+		}
+		s.HandoverAt = n
+	}
+	if v := strings.TrimSpace(os.Getenv("DISPATCHER_SESSION_HANDOVER_WAIT")); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil || d <= 0 {
+			return nil, fmt.Errorf("DISPATCHER_SESSION_HANDOVER_WAIT: a positive duration, for example 30m; got %q", v)
+		}
+		s.HandoverWait = d
+	}
 	// The strongest model, as the queue names it (ADR 0095's hard items).
 	s.Strong = func(model string) bool {
 		model = strings.TrimPrefix(model, "-")
@@ -70,6 +86,11 @@ func runLifecycle(ctx context.Context, s *records.Service, log records.UsageLog,
 	for {
 		if err := s.Project(ctx, log); err != nil && ctx.Err() == nil {
 			logger.Error("the meter's records were not taken into the lifecycle's", "error", err)
+		}
+		if asked, handed, err := s.Handovers(ctx); err != nil && ctx.Err() == nil {
+			logger.Error("the lifecycle's hand-overs were not looked at", "error", err)
+		} else if asked+handed > 0 {
+			logger.Info("hand-overs", "asked", asked, "handed_by_the_dispatcher", handed)
 		}
 		if n, err := s.Reconcile(ctx); err != nil && ctx.Err() == nil {
 			logger.Error("the lifecycle's children were not reconciled", "error", err)

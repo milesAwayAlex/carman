@@ -168,12 +168,24 @@ func (p Pods) VolumeJobResult(ctx context.Context, name string) (JobResult, erro
 	return JobResult{Exists: true, Done: done, Code: code, Last: last}, nil
 }
 
+// NewVolume makes a volume to restore onto. Where the cluster lets the
+// dispatcher make none and the installation says volumes are made
+// elsewhere (a trial's), it names one for its maker, unique by the time,
+// and the restore's Job waits for it.
 func (p Pods) NewVolume(ctx context.Context, session string) (string, error) {
-	return p.Runner.NewVolume(ctx, session)
+	name, err := p.Runner.NewVolume(ctx, session)
+	if p.Runner.VolumesElsewhere && kube.IsStatus(err, http.StatusForbidden) {
+		return fmt.Sprintf("session-%s-%d", session, p.Runner.Clock().Unix()), nil
+	}
+	return name, err
 }
 
 func (p Pods) DeleteVolume(ctx context.Context, name string) error {
-	return p.Runner.DeleteVolume(ctx, name)
+	err := p.Runner.DeleteVolume(ctx, name)
+	if p.Runner.VolumesElsewhere && kube.IsStatus(err, http.StatusForbidden) {
+		return ErrLeftElsewhere
+	}
+	return err
 }
 
 func (p Pods) DeleteJob(ctx context.Context, name string) error {

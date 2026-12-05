@@ -671,16 +671,25 @@ func (r *Reconciler) deleteOldLocked(ctx context.Context, s Session) error {
 	if pod, err := r.Runner.PodOnVolume(ctx, vol); err != nil || pod != "" {
 		return err
 	}
-	if err := r.Runner.DeleteVolume(ctx, vol); err != nil {
+	detail := map[string]any{"volume": vol}
+	if err := r.Runner.DeleteVolume(ctx, vol); errors.Is(err, ErrLeftElsewhere) {
+		// A trial's: whoever makes its volumes deletes them.
+		detail["left"] = err.Error()
+	} else if err != nil {
 		return fmt.Errorf("deleting the volume %s: %w", vol, err)
 	}
-	_, err := r.Store.Change(ctx, s.ID, KindVolumeDeleted, map[string]any{"volume": vol},
+	_, err := r.Store.Change(ctx, s.ID, KindVolumeDeleted, detail,
 		expect(OpDelete, vol, func(c *Session) error {
 			c.Tiering = nil
 			return nil
 		}))
 	return ignoreStale(err)
 }
+
+// ErrLeftElsewhere: the cluster lets the dispatcher delete no volumes, and
+// the installation says its volumes are made, and deleted, elsewhere (a
+// trial's check: sessions.volume.madeElsewhere).
+var ErrLeftElsewhere = errors.New("left for whoever made it: the cluster lets this dispatcher delete no volumes")
 
 // --- wake of a cold or archived session ---
 

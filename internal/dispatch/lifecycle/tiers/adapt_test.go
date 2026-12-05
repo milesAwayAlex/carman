@@ -3,12 +3,19 @@ package tiers
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"carman/internal/dispatch/kube"
 	"carman/internal/dispatch/lifecycle/records"
+	"carman/internal/dispatch/lifecycle/runner"
 )
 
 // R6: through the lifecycle's own records, a finished task's session goes
@@ -98,5 +105,75 @@ func TestR6_ThroughTheRecords(t *testing.T) {
 	}
 	if err := json.Unmarshal([]byte(j.Env["SESSION_RECORD"]), &rec); err != nil || rec.Session.ID != s.ID || rec.Task.Title != "a task" || rec.Task.Done != "it is done" {
 		t.Fatalf("the archive's record: %v %s", err, j.Env["SESSION_RECORD"])
+	}
+}
+
+// A trial whose dispatcher the cluster lets make and delete no volumes
+// (sessions.volume.madeElsewhere): a restore names a volume for the
+// trial's check to make, and a cold copy's volume is left for it to
+// delete, which the record says.
+func TestR6_VolumesMadeElsewhere(t *testing.T) {
+	ctx := context.Background()
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "/persistentvolumeclaims") && r.Method != http.MethodGet {
+			w.WriteHeader(http.StatusForbidden)
+			io.WriteString(w, `{"reason":"Forbidden"}`)
+			return
+		}
+		io.WriteString(w, `{"items":[]}`)
+	}))
+	defer api.Close()
+	at := time.Date(2026, 12, 5, 9, 0, 0, 0, time.UTC)
+	run := &runner.Runner{Kube: &kube.Client{Base: api.URL, Namespace: "ns", HTTP: api.Client()}, Now: func() time.Time { return at }}
+	p := Pods{Runner: run}
+	if _, err := p.NewVolume(ctx, "0123abcd-1111"); !kube.IsStatus(err, http.StatusForbidden) {
+		t.Fatalf("not elsewhere, a refused volume is an error: %v", err)
+	}
+	if err := p.DeleteVolume(ctx, "session-0123abcd-1111"); !kube.IsStatus(err, http.StatusForbidden) {
+		t.Fatalf("not elsewhere, a refused delete is an error: %v", err)
+	}
+	run.VolumesElsewhere = true
+	if name, err := p.NewVolume(ctx, "0123abcd-1111"); err != nil || name != fmt.Sprintf("session-0123abcd-1111-%d", at.Unix()) {
+		t.Fatalf("elsewhere: %q %v", name, err)
+	}
+	if err := p.DeleteVolume(ctx, "session-0123abcd-1111"); !errors.Is(err, ErrLeftElsewhere) {
+		t.Fatalf("elsewhere, a delete: %v", err)
+	}
+
+	// The cold copy's step, with the volume left for its maker.
+	base := time.Now().UTC().Truncate(time.Second)
+	c := &clock{t: base}
+	mem := records.NewMemory()
+	svc := &records.Service{Store: mem, Now: c.now}
+	task, _ := svc.CreateAs(ctx, "owner", "", records.NewTask{Title: "a task", Done: "it is done", Agent: "worker"})
+	s, _ := svc.StartSession(ctx, task.ID, records.Profile{Model: "m"})
+	vol := "session-" + s.ID
+	svc.SessionEvent(ctx, s.ID, "hot", nil, func(rs *records.Session) error {
+		rs.Tier, rs.Volume, rs.LastRequest = records.TierHot, vol, base
+		return nil
+	})
+	svc.FinishAs(ctx, "dispatcher", task.ID, records.Done, records.Result{First: "done"})
+	rn := newFakeRunner(vol)
+	rn.deleteErr = ErrLeftElsewhere
+	pr := Defaults()
+	pr.Repository = "rest:http://store:8000/"
+	r := &Reconciler{Store: Records{Service: svc}, Runner: rn, Params: pr, Now: c.now}
+	c.add(66 * time.Minute)
+	tick(t, r)
+	name := rn.last(t, "copy-")
+	rn.finish(name, 0, saidJSON(name, "5e5e", ""))
+	tick(t, r)
+	got, _, _ := svc.Session(ctx, s.ID)
+	if got.Tier != records.TierCold || got.Tiering != nil {
+		t.Fatalf("cold: %+v tiering %+v", got, got.Tiering)
+	}
+	var left string
+	for _, e := range mem.Events() {
+		if e.Type == records.SessionPrefix+KindVolumeDeleted {
+			left = string(e.Data)
+		}
+	}
+	if !strings.Contains(left, "left for whoever made it") {
+		t.Fatalf("the record of the volume: %s", left)
 	}
 }
