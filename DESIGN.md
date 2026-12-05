@@ -779,7 +779,12 @@ which are the weakest parts. Three things are meant to keep that manageable:
   nobody to its own addresses, so no pod can say it is another; ADR
   0087), the meter refuses an address that is no agent's pod of
   the namespace, puts the credential on the rest, and adds up from the
-  answers what each agent's pod used, by model and kind of token. Those
+  answers what each agent's pod used, by model and kind of token. A
+  request for the model that is refused (a limit, the meter's own
+  refusal, the API out of reach) is an error of the model it asked for;
+  the harness's other requests (its settings, its limits) are counted
+  apart, as `side` and `side_errors`, since a harness's start is refused
+  some of them every time. Those
   records reach the dispatcher's log as `model.usage`, from the proxy's pod
   as the meter role, never through an agent; `dispatch status` shows them
   by agent beside what runs say of themselves, and where the two differ,

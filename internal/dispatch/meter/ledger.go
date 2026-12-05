@@ -14,17 +14,24 @@ import (
 )
 
 // Record is what one agent's pod used of one model over a stretch of time:
-// the data of a model.usage event. Model is empty for requests whose answer
-// says nothing of usage (counting tokens, the account's own questions) and
-// for refusals.
+// the data of a model.usage event. A request for the model is counted
+// under the model it asked for, refused or not; Model is empty for the
+// harness's other requests (its settings, its limits: Side), for a request
+// whose model could not be read, and for refusals of an address.
 type Record struct {
 	Agent    string `json:"agent"`
 	Pod      string `json:"pod,omitempty"`
 	PodUID   string `json:"pod_uid,omitempty"`
 	Model    string `json:"model,omitempty"`
 	Requests int64  `json:"requests"`
-	// Answers that were an error (4xx or 5xx), or a stream that ended in one.
+	// Requests for the model answered with an error (4xx or 5xx, the API's
+	// or the meter's), or a stream that ended in one.
 	Errors int64 `json:"errors,omitempty"`
+	// Requests that were not for the model, counted in Requests too, and
+	// those of them answered with an error: a harness's start is refused
+	// some of these every time, which is not a fault.
+	Side       int64 `json:"side,omitempty"`
+	SideErrors int64 `json:"side_errors,omitempty"`
 	// Requests refused because the address was no agent's pod; Agent is
 	// then empty and Address is where they came from.
 	Refused int64  `json:"refused,omitempty"`
@@ -80,8 +87,8 @@ func (t Record) String() string {
 	if who == "" {
 		who = "(refused " + t.Address + ")"
 	}
-	return fmt.Sprintf("%s pod=%s model=%s requests=%d errors=%d refused=%d over_budget=%d unread=%d %s from=%s to=%s",
-		who, t.Pod, t.Model, t.Requests, t.Errors, t.Refused, t.OverBudget, t.Unread, strings.Join(parts, " "),
+	return fmt.Sprintf("%s pod=%s model=%s requests=%d errors=%d side=%d side_errors=%d refused=%d over_budget=%d unread=%d %s from=%s to=%s",
+		who, t.Pod, t.Model, t.Requests, t.Errors, t.Side, t.SideErrors, t.Refused, t.OverBudget, t.Unread, strings.Join(parts, " "),
 		t.From.UTC().Format(time.RFC3339), t.To.UTC().Format(time.RFC3339))
 }
 
