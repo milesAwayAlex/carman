@@ -176,6 +176,22 @@ diff <(nomode "$work/written") <(nomode "$work/restored") >&2 || die "the restor
 claim "${pre}sv-scratch"
 SCRATCH="${pre}sv-scratch" tier_job "${pre}archive-1-fetch" "" true archive-fetch "$sid" "$snap" "archive-$sid-1" >/dev/null
 TEMPLATE=session-reduce SCRATCH="${pre}sv-scratch" tier_job "${pre}archive-1-reduce" "" true archive-reduce >/dev/null
+# The pod as the cluster made it: no token mounted, no variable but the
+# scratch's, no volume but the scratch, no label the proxy admits. A trial
+# makes no ServiceAccount or NetworkPolicy (a sandbox refuses them): its pods
+# run as the namespace's default, and the chart's check holds the rest.
+"${kube[@]}" get pods -l "job-name=${pre}archive-1-reduce" -o json | python3 -c 'import json,sys
+p = json.load(sys.stdin)["items"][0]
+s, c = p["spec"], p["spec"]["containers"][0]
+bad = []
+if s.get("automountServiceAccountToken") is not False: bad.append("token")
+if [v["name"] for v in s.get("volumes", [])] != ["scratch"]: bad.append("volumes %s" % s.get("volumes"))
+if [m["mountPath"] for m in c.get("volumeMounts", [])] != ["/scratch"]: bad.append("mounts %s" % c.get("volumeMounts"))
+if [e["name"] for e in c.get("env", [])] != ["SESSION_SCRATCH"] or c.get("envFrom"): bad.append("env %s" % c.get("env"))
+if "app.kubernetes.io/component" in p["metadata"].get("labels", {}): bad.append("labels")
+if s.get("hostNetwork") or s.get("hostPID") or s.get("hostIPC"): bad.append("host")
+assert not bad, bad' || die "the reduce's pod holds more than its scratch"
+echo "reduced: a pod with no token, no variable but SESSION_SCRATCH, no volume but the scratch"
 said="$(SCRATCH="${pre}sv-scratch" tier_job "${pre}archive-1" "" true archive "$sid" "$snap" "archive-$sid-1")"
 printf '%s' "$said" | python3 -c 'import json,sys
 d = json.load(sys.stdin)
