@@ -1,0 +1,39 @@
+package runner
+
+import (
+	"context"
+
+	"carman/internal/dispatch/lifecycle/records"
+)
+
+// The records' types, as the runner names them.
+type (
+	Session = records.Session
+	Profile = records.Profile
+	Command = records.Command
+	Wake    = records.Wake
+	Task    = records.Task
+)
+
+// Records is what the runner needs of the session and task records
+// (records.Service).
+type Records interface {
+	Session(ctx context.Context, id string) (Session, bool, error)
+	Task(ctx context.Context, id string) (Task, bool, error)
+	Children(ctx context.Context, taskID string) ([]Task, error)
+	// StartSession makes a task's next session, with an id it chooses,
+	// on the tier pod, with the profile given.
+	StartSession(ctx context.Context, taskID string, p Profile) (Session, error)
+	// SessionEvent appends lifecycle.session.KIND about a session and
+	// changes its record, in one transaction.
+	SessionEvent(ctx context.Context, id, kind string, detail any, change func(*Session) error) (Session, error)
+}
+
+var _ Records = (*records.Service)(nil)
+
+// Tiers is what the runner needs of the storage tiers (the life-tiers
+// slice): the volume a session's pod is to mount, restored first if the
+// session is cold.
+type Tiers interface {
+	Ensure(ctx context.Context, sessionID string) (volume string, err error)
+}
