@@ -18,6 +18,10 @@ go mod download >/dev/null 2>&1 || true
 . scripts/clean-env.sh
 left="$(compgen -e | grep -E '^(DISPATCHER_|CMEM_|CARMAN_|AGENT_|TASK_|METER_|KUBERNETES_|KUBECONFIG$|HTTPS?_PROXY$|PG)' || true)"
 [ -z "$left" ] || { echo "scripts/clean-env.sh left these in the environment: $left" >&2; exit 1; }
+[ "$(command -v notify-owner)" = "$(dirname "$CHECK_NOTIFIED")/notify-owner" ] ||
+    { echo "notify-owner is not the checks' stand-in: $(command -v notify-owner)" >&2; exit 1; }
+stubs="$(dirname "$CHECK_NOTIFIED")"
+trap 'rm -rf "$stubs"' EXIT
 strict=""
 [ "${1:-}" != --strict ] || { strict=1; shift; }
 skipped=()
@@ -1293,7 +1297,7 @@ s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
 open(out + "/port", "w").write(str(s.server_address[1]))
 s.serve_forever()' "$reached" &
     recorder=$!
-    trap 'kill "$recorder" 2>/dev/null; rm -rf "$reached"' EXIT
+    trap 'kill "$recorder" 2>/dev/null; rm -rf "$reached" "$stubs"' EXIT
     for _ in $(seq 50); do [ -s "$reached/port" ] && break; sleep 0.1; done
     at="http://127.0.0.1:$(cat "$reached/port")"
     printf 'apiVersion: v1\nkind: Config\nclusters: [{name: c, cluster: {server: "%s"}}]\nusers: [{name: u, user: {token: t}}]\ncontexts: [{name: c, context: {cluster: c, user: u}}]\ncurrent-context: c\n' "$at" > "$reached/kubeconfig"
