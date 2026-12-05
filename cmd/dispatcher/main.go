@@ -920,7 +920,7 @@ func serve(ctx context.Context) error {
 	// 0079). Off unless DISPATCHER_QUEUE names an agent.
 	priorities := &budget.Service{Store: d}
 	// Agents the installation lets add items on the owner's behalf, each
-	// with how many a day (ADR new-agents-add-items).
+	// with how many a day (ADR 0095).
 	if raw := strings.TrimSpace(os.Getenv("DISPATCHER_ITEM_ADDERS")); raw != "" {
 		if err := json.Unmarshal([]byte(raw), &priorities.Adders); err != nil {
 			return fmt.Errorf("DISPATCHER_ITEM_ADDERS: %w", err)

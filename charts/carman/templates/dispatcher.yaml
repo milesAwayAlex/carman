@@ -230,7 +230,7 @@ spec:
             - name: DISPATCHER_PACE_ROOM_MIN
               value: {{ .roomMin | quote }}
             {{- end }}
-            {{- /* Agents that may add items to the owner's list on his behalf, each with how many a day, and how many of them for the strongest model (ADR new-agents-add-items). */}}
+            {{- /* Agents that may add items to the owner's list on his behalf, each with how many a day, and how many of them for the strongest model (ADR 0095). */}}
             {{- $adders := dict }}
             {{- range $a := .Values.agents }}
             {{- $whole := dict }}

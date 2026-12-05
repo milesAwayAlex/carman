@@ -818,7 +818,7 @@ which are the weakest parts. Three things are meant to keep that manageable:
   an item held does not hold the next. The item ends done with the first
   line of the answer, or failed, which nothing takes again by itself.
   The list is the owner's and his machine's to add to, and an agent's
-  whose entry says `addsItems: N` (ADR new-agents-add-items, proposed;
+  whose entry says `addsItems: N` (ADR 0095, proposed;
   nobody unless said): N items in any 24 hours, under a priority there
   is, after the owner's; of them, only `addsHardItems` (none unless
   said) may be for the strongest model (marked hard, or naming it).

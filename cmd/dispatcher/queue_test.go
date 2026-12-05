@@ -280,7 +280,7 @@ func TestR7TheQueueJudgesTheAccountHeld(t *testing.T) {
 }
 
 // TestR2AnAgentsItemIsSentAsItsOwn: an item an agent added on the
-// owner's behalf (ADR new-agents-add-items) goes out with who added it,
+// owner's behalf (ADR 0095) goes out with who added it,
 // in its words and in the message's record, so that the session that
 // takes it is told it is that agent's request and not the owner's word;
 // the owner's own items are sent as before.

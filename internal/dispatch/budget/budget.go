@@ -26,7 +26,7 @@ const (
 	// TypeItem: something to be done under a priority is added or
 	// changed. Its subject is the item's id.
 	TypeItem = "budget.item"
-	// TypeAdds guards an agent's add (ADR new-agents-add-items): one per
+	// TypeAdds guards an agent's add (ADR 0095): one per
 	// agent and reading of the log, so that two adds made of one reading
 	// are one, whatever priorities they are under, and the day's count
 	// holds. Its subject is the agent.
@@ -83,7 +83,7 @@ type Change struct {
 	Note  string `json:"note,omitempty"`
 	Who   string `json:"who,omitempty"`
 	// Session is the session that added an item, where an agent that may
-	// add (ADR new-agents-add-items) said one; checked to be its own.
+	// add (ADR 0095) said one; checked to be its own.
 	Session string `json:"session,omitempty"`
 }
 
@@ -155,7 +155,7 @@ type Service struct {
 	Now   func() time.Time
 	// Adders are the agents the installation lets add items on the
 	// owner's behalf, each with how many it may add in a day (ADR
-	// new-agents-add-items). Nobody unless named.
+	// 0095). Nobody unless named.
 	Adders map[string]Grant
 	// Strongest is the model the queue runs a hard item on: an agent's
 	// item that names it is hard.

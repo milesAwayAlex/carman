@@ -7,7 +7,7 @@ import (
 )
 
 // R2: an item of the owner's queue that an agent added on the owner's
-// behalf (ADR new-agents-add-items) is shown to the session that takes it
+// behalf (ADR 0095) is shown to the session that takes it
 // as that agent's request, not as the owner's word; the owner's own
 // items, and his messages, are shown as before.
 func TestR2AnAgentsQueuedItemIsNotTheOwnersWord(t *testing.T) {

@@ -98,7 +98,7 @@ type Message struct {
 	Resends string `json:"resends,omitempty"`
 	// AddedBy, on an item of the owner's queue, is the agent that added
 	// the item on the owner's behalf, with its session where it said one
-	// (ADR new-agents-add-items): its words, not the owner's.
+	// (ADR 0095): its words, not the owner's.
 	AddedBy      string `json:"added_by,omitempty"`
 	AddedSession string `json:"added_session,omitempty"`
 }

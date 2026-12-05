@@ -1,4 +1,4 @@
-# new-agents-add-items: Named agents may add to the owner's list, on his behalf
+# 0095: Named agents may add to the owner's list, on his behalf
 
 Status: Proposed (2026-12-05). Amends ADR 0077 and ADR 0079 in one point:
 who may add an item. The rest of both stands.

@@ -235,7 +235,7 @@ if command -v helm >/dev/null; then
         echo "the chart renders a writtenBy that names the dreamer" >&2
         exit 1
     fi
-    # Agents that may add to the owner's list (ADR new-agents-add-items):
+    # Agents that may add to the owner's list (ADR 0095):
     # nobody unless an entry says addsItems, a whole number from 1, handed
     # to the dispatcher with each such agent's count and hard count.
     "${render[@]}" --set-json 'agents=[{"name":"a","interactive":true,"addsItems":10,"addsHardItems":2},{"name":"b","routines":["x"],"addsItems":2},{"name":"c","routines":["x"]}]' |
