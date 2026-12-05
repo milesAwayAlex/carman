@@ -177,6 +177,11 @@ func TestR10MeterStreamed(t *testing.T) {
 	if len(r.Sessions) != 1 || r.Sessions[0] != "s-1" {
 		t.Errorf("sessions: %v", r.Sessions)
 	}
+	// What the session lifecycle takes: the session's last request and
+	// its prompt (ADR new-session-lifecycle).
+	if sn := r.Seen["s-1"]; sn == nil || sn.Prompt != 12+100+5000 || sn.Weighted != Weighted(r.Tokens) || !sn.Last.Equal(r.To) {
+		t.Errorf("seen: %+v", sn)
+	}
 	if r.ServerTools["web_search_requests"] != 2 {
 		t.Errorf("server tools: %v", r.ServerTools)
 	}

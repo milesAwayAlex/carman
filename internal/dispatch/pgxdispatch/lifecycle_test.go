@@ -2,13 +2,16 @@ package pgxdispatch
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
 	"time"
 
+	"carman/internal/dispatch"
 	"carman/internal/dispatch/lifecycle/records"
 	"carman/internal/dispatch/message"
+	"carman/internal/dispatch/meter"
 )
 
 type lifeStarter struct{ s *records.Service }
@@ -108,5 +111,53 @@ func TestR2LifecycleRecordsOnPostgres(t *testing.T) {
 	open, err := s.Tree(ctx, owner, time.Time{})
 	if err != nil || len(open) != 0 {
 		t.Fatalf("open trees: %+v %v", open, err)
+	}
+}
+
+// The meter's records reach the sessions' records once each (ADR
+// new-session-lifecycle): last request, prompt and usage.
+func TestR10LifecycleTakesTheMetersRecords(t *testing.T) {
+	s, d := lifecycle(t)
+	ctx := context.Background()
+	usage := func(id string, seen map[string]*meter.SessionSeen) {
+		b, _ := json.Marshal(meter.Record{Agent: "platform", Seen: seen})
+		emit(t, d, dispatch.Event{ID: id, Type: meter.TypeModelUsage, Source: "meter", Data: b})
+	}
+	usage("before", map[string]*meter.SessionSeen{"x": {Last: time.Now()}})
+	if err := s.Project(ctx, d); err != nil {
+		t.Fatal(err)
+	}
+	root, err := s.Create(ctx, message.Caller{Owner: true}, records.NewTask{Title: "root", Done: "d", Agent: "platform"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := root.Sessions[0]
+	last := time.Now().UTC().Truncate(time.Millisecond)
+	usage("u1", map[string]*meter.SessionSeen{id: {Last: last.Add(-time.Minute), Prompt: 1000, Weighted: 70}, "not-ours": {Last: last}})
+	usage("u2", map[string]*meter.SessionSeen{id: {Last: last, Prompt: 205000, Weighted: 30}})
+	for range 2 {
+		if err := s.Project(ctx, d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ss, _, _ := s.Session(ctx, id)
+	if !ss.LastRequest.Equal(last) || ss.PromptTokens != 205000 || ss.Usage != 100 {
+		t.Fatalf("session: %+v", ss)
+	}
+	tk, _, _ := s.Task(ctx, root.ID)
+	if tk.Usage != 100 {
+		t.Fatalf("task usage: %d", tk.Usage)
+	}
+	// A record taken again, as by a second dispatcher, counts once.
+	recs, _ := d.EventsOfTypes(ctx, 0, []string{meter.TypeModelUsage}, 10)
+	b := recs[len(recs)-1]
+	var m meter.Record
+	json.Unmarshal(b.Data, &m)
+	if err := s.Observe(ctx, map[string]records.Seen{id: {Seq: b.Seq, Last: last, Weighted: 30}}); err != nil {
+		t.Fatal(err)
+	}
+	ss, _, _ = s.Session(ctx, id)
+	if ss.Usage != 100 {
+		t.Fatalf("counted twice: %d", ss.Usage)
 	}
 }

@@ -1,0 +1,118 @@
+package api
+
+import (
+	"errors"
+	"fmt"
+	"net/http"
+	"time"
+
+	"carman/internal/dispatch/lifecycle/records"
+)
+
+// The session lifecycle's tasks (ADR new-session-lifecycle). Who may do
+// what is the records package's to say.
+
+func (s *Server) lifecycle(r *http.Request) (*records.Service, error) {
+	if s.Lifecycle == nil {
+		return nil, fmt.Errorf("%w: this dispatcher keeps no lifecycle tasks (no agent's entry says lifecycle: sessions)", errForbidden)
+	}
+	return s.Lifecycle, nil
+}
+
+func lifecycleErr(err error) error {
+	if errors.Is(err, records.ErrForbidden) {
+		return fmt.Errorf("%w: %v", errForbidden, err)
+	}
+	return err
+}
+
+// TaskChange is an act on a lifecycle task.
+type TaskChange struct {
+	// Action: finish, cancel, settle, progress or state.
+	Action  string `json:"action"`
+	Session string `json:"session,omitempty"`
+	// State: of finish, done or failed; of state, open, waiting or
+	// escalated.
+	State string `json:"state,omitempty"`
+	// How a child is settled: collect, cancel or hand.
+	How string `json:"how,omitempty"`
+	// Words: why it is cancelled, what it waits on, its progress line, a
+	// note on settling.
+	Words  string          `json:"words,omitempty"`
+	Result *records.Result `json:"result,omitempty"`
+}
+
+func (s *Server) lifecycleTasks(_ http.ResponseWriter, r *http.Request, _ Role) (any, error) {
+	l, err := s.lifecycle(r)
+	if err != nil {
+		return nil, err
+	}
+	var since time.Time
+	if v := r.URL.Query().Get("since"); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil || d < 0 {
+			return nil, fmt.Errorf("%w: since is a duration, such as 72h", errBadRequest)
+		}
+		now := time.Now()
+		if s.Now != nil {
+			now = s.Now()
+		}
+		since = now.Add(-d)
+	}
+	out, err := l.Tree(r.Context(), callerOf(r), since)
+	return out, lifecycleErr(err)
+}
+
+func (s *Server) lifecycleCreate(_ http.ResponseWriter, r *http.Request, _ Role) (any, error) {
+	l, err := s.lifecycle(r)
+	if err != nil {
+		return nil, err
+	}
+	var in records.NewTask
+	if err := decode(r, &in); err != nil {
+		return nil, err
+	}
+	out, err := l.Create(r.Context(), callerOf(r), in)
+	return out, lifecycleErr(err)
+}
+
+func (s *Server) lifecycleTask(_ http.ResponseWriter, r *http.Request, _ Role) (any, error) {
+	l, err := s.lifecycle(r)
+	if err != nil {
+		return nil, err
+	}
+	out, err := l.Show(r.Context(), callerOf(r), r.PathValue("id"))
+	return out, lifecycleErr(err)
+}
+
+func (s *Server) lifecycleChange(_ http.ResponseWriter, r *http.Request, _ Role) (any, error) {
+	l, err := s.lifecycle(r)
+	if err != nil {
+		return nil, err
+	}
+	var ch TaskChange
+	if err := decode(r, &ch); err != nil {
+		return nil, err
+	}
+	ctx, c, id := r.Context(), callerOf(r), r.PathValue("id")
+	var out records.Task
+	switch ch.Action {
+	case "finish":
+		var res records.Result
+		if ch.Result != nil {
+			res = *ch.Result
+		}
+		out, err = l.Finish(ctx, c, ch.Session, id, ch.State, res)
+	case "cancel":
+		out, err = l.Cancel(ctx, c, ch.Session, id, ch.Words)
+	case "settle":
+		out, err = l.Settle(ctx, c, ch.Session, id, ch.How, ch.Words)
+	case "progress":
+		out, err = l.Progress(ctx, c, ch.Session, id, ch.Words)
+	case "state":
+		out, err = l.SetState(ctx, c, ch.Session, id, ch.State, ch.Words)
+	default:
+		return nil, fmt.Errorf("%w: an action on a task is finish, cancel, settle, progress or state", errBadRequest)
+	}
+	return out, lifecycleErr(err)
+}

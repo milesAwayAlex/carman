@@ -774,6 +774,8 @@ func (s *Service) Reconcile(ctx context.Context) (int, error) {
 // Seen is what the meter saw of one session: its last request, that
 // request's prompt, and what it used since the last record, weighted.
 type Seen struct {
+	// Seq is the meter record's place in the log; zero for none.
+	Seq      int64     `json:"seq,omitempty"`
 	Last     time.Time `json:"last"`
 	Prompt   int64     `json:"prompt,omitempty"`
 	Weighted int64     `json:"weighted,omitempty"`
@@ -800,6 +802,12 @@ func (s *Service) Observe(ctx context.Context, seen map[string]Seen) error {
 			ss, ok, err := tx.Session(id)
 			if err != nil || !ok {
 				return err
+			}
+			if v.Seq != 0 {
+				if v.Seq <= ss.ObservedSeq {
+					return nil
+				}
+				ss.ObservedSeq = v.Seq
 			}
 			if v.Last.After(ss.LastRequest) {
 				ss.LastRequest, ss.PromptTokens = v.Last.UTC(), v.Prompt
