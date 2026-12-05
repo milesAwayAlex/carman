@@ -98,8 +98,11 @@ since (a session marked as put off its model says that in their place:
 what it asked for and what it is on). Both are what the harness's own
 record says, not what anybody meant: a session whose agent's entry says
 a model says that model after its first turn, which is how to see that
-the entry was followed. At a new start the model it started on is not
-known until its first turn has ended.
+the entry was followed. At a new start the model that answered before
+is no longer said: the line says the model the session starts on, as an
+interactive harness gives it to its `SessionStart` hook ("started on
+MODEL"; a headless one gives none, and its line says nothing until its
+first turn has ended), until its hook says which answers it.
 
 ## Consequences
 

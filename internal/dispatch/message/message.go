@@ -157,10 +157,10 @@ type Session struct {
 	// hook read it in the conversation's record and said when it changed
 	// (ADR 0092); empty where its hook has not said.
 	Model string `json:"model,omitempty"`
-	// ModelAtStart is the model it started on, as far as its hook's words
-	// since its last start say: the first that answered it, or the one a
-	// switch said it was moved off before any did. Empty at a start, until
-	// its hook has said.
+	// ModelAtStart is the model it started on: what its harness said at
+	// its last start, or else the first that answered it since, or the
+	// one a switch said it was moved off before any did. Model is emptied
+	// at a start.
 	ModelAtStart string `json:"model_at_start,omitempty"`
 }
 

@@ -313,16 +313,17 @@ func TestR2TheMarkOfASwitchIsSettled(t *testing.T) {
 		t.Fatal("a turn took the mark off")
 	}
 
-	// The session starts again (its pod is another): which model it
-	// started on is not known until its hook says which answers it; the
-	// one that answered last is still said.
+	// The session starts again (its pod is another) and its harness says
+	// no model: which answered it before is not said, as though it still
+	// did, and which it started on is not known until its hook says which
+	// answers it.
 	again := message.Caller{Agent: "desk", Pod: "agent-desk-0", PodUID: "another-uid"}
 	m.cl.set(m.desk.Pod, false) // the pod that was is gone (the tests' cluster knows a pod by its name)
 	if err := s.Present(ctx, again, message.Presence{Session: "s-up", Name: "upgrade", Kind: "interactive", State: message.Idle}); err != nil {
 		t.Fatal(err)
 	}
 	m.cl.set(m.desk.Pod, true)
-	if x, _, _ := d.GetSession(ctx, "s-up"); x.ModelAtStart != "" || x.Model == "" {
+	if x, _, _ := d.GetSession(ctx, "s-up"); x.ModelAtStart != "" || x.Model != "" || m.peer().Model != "" {
 		t.Fatalf("after a new start: started on %q, answered by %q", x.ModelAtStart, x.Model)
 	}
 	if err := s.ModelReported(ctx, again, message.ModelReport{Session: "s-up", Model: "claude-middle-5"}); err != nil {
@@ -336,6 +337,34 @@ func TestR2TheMarkOfASwitchIsSettled(t *testing.T) {
 	}
 	if p := m.peer(); p.StartedOn != "claude-middle-5" || p.Model != "claude-strong-5" || message.ModelWords(p.StartedOn, p.Model) != "started on claude-middle-5, answered by claude-strong-5" {
 		t.Fatalf("after another model answered: started on %q, answered by %q", p.StartedOn, p.Model)
+	}
+
+	// It starts again, and its harness says the model it starts on (an
+	// interactive harness's SessionStart): the line says that one until
+	// its hook says which answers it, and none answers it yet.
+	third := message.Caller{Agent: "desk", Pod: "agent-desk-0", PodUID: "a-third-uid"}
+	m.cl.set(m.desk.Pod, false)
+	if err := s.Present(ctx, third, message.Presence{Session: "s-up", Name: "upgrade", Kind: "interactive", State: "started", Model: " claude-small-5 "}); err != nil {
+		t.Fatal(err)
+	}
+	m.cl.set(m.desk.Pod, true)
+	if p := m.peer(); p.StartedOn != "claude-small-5" || p.Model != "" || message.ModelWords(p.StartedOn, p.Model) != "started on claude-small-5" {
+		t.Fatalf("a start that says its model: started on %q, answered by %q", p.StartedOn, p.Model)
+	}
+	// A turn on it says nothing new of the start; another model that
+	// answers is said beside it.
+	if err := s.ModelReported(ctx, third, message.ModelReport{Session: "s-up", Model: "claude-strong-5"}); err != nil {
+		t.Fatal(err)
+	}
+	if p := m.peer(); message.ModelWords(p.StartedOn, p.Model) != "started on claude-small-5, answered by claude-strong-5" {
+		t.Fatalf("after its first answer: started on %q, answered by %q", p.StartedOn, p.Model)
+	}
+	// A word of busy, not a start, leaves the model it started on.
+	if err := s.Present(ctx, third, message.Presence{Session: "s-up", State: message.Busy, Model: "claude-middle-5"}); err != nil {
+		t.Fatal(err)
+	}
+	if p := m.peer(); p.StartedOn != "claude-small-5" || p.Model != "claude-strong-5" {
+		t.Fatalf("a word that is no start changed the models: started on %q, answered by %q", p.StartedOn, p.Model)
 	}
 
 	// A job's session: recorded, not marked, not told.
