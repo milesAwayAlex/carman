@@ -394,6 +394,11 @@ func (s *Server) emit(_ http.ResponseWriter, r *http.Request, role Role) (any, e
 	if role == RoleMeter && (!strings.HasPrefix(e.Type, MeterPrefix) || e.Type == meter.TypeModelLimit || e.Type == meter.TypeModelProof) && e.Type != meter.TypeUsageObserved {
 		return nil, fmt.Errorf("%w: the meter emits only events of type %s* and %s, and not %s or %s", errForbidden, MeterPrefix, meter.TypeUsageObserved, meter.TypeModelLimit, meter.TypeModelProof)
 	}
+	// The lifecycle's records change only with their events, written by
+	// the dispatcher in one transaction: nobody emits those by hand.
+	if strings.HasPrefix(e.Type, records.Prefix) {
+		return nil, fmt.Errorf("%w: events of type %s* are the dispatcher's own, written with the records they change (dispatcher task ...)", errForbidden, records.Prefix)
+	}
 	if role != RoleOwner && role != RoleMeter {
 		for _, p := range append(slices.Clone(Reserved), trigger.Reserved...) {
 			if strings.HasPrefix(e.Type, p) {

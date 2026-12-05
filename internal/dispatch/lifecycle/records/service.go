@@ -6,10 +6,10 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"carman/internal/dispatch"
+	"carman/internal/dispatch/budget"
 	"carman/internal/dispatch/message"
 )
 
@@ -18,17 +18,22 @@ type Service struct {
 	Store Store
 	Now   func() time.Time
 	// Creators are the agents that may create top-level tasks on the
-	// owner's behalf, each with how many in a day: the grant of
-	// addsItems on an agent's entry (ADR new-agents-add-items). Nobody
-	// unless named; the owner and his machine always may.
-	Creators map[string]int
+	// owner's behalf, each with how many in a day and how many of those
+	// for the strongest model: the grant of addsItems and addsHardItems
+	// on an agent's entry (ADR 0095). Nobody unless named; the owner and
+	// his machine always may.
+	Creators map[string]budget.Grant
+	// Strong says whether a model is the strongest, which a grant's hard
+	// count bounds; nil: none is.
+	Strong func(model string) bool
 	// Agents says whether an agent runs its sessions under the lifecycle
 	// (lifecycle: sessions on its entry); nil takes any agent.
 	Agents func(name string) bool
-	// SessionOf checks that a session an agent names is its own, where
-	// the session is not one of these records (an interactive session
-	// that creates a top-level task); nil does not check.
-	SessionOf func(ctx context.Context, c message.Caller, session string) error
+	// SessionOf checks a session an agent names against what messaging
+	// knows of it (messages.Act): its agent's, and not running in another
+	// pod. Known says messaging knows it; a session of these records it
+	// may not know yet, any other it must. Nil does not check.
+	SessionOf func(ctx context.Context, c message.Caller, session string) (known bool, err error)
 	// Grace is how long a child whose parent finished goes on before the
 	// reconciler cancels it, so that the owner may take it (10 minutes
 	// when zero).
@@ -45,8 +50,6 @@ type Service struct {
 	Tell func(ctx context.Context, to, body string) error
 	// Log says what went wrong where nobody is waiting on an answer.
 	Log func(msg string, args ...any)
-
-	creating sync.Mutex // the count of a grant is read and added under it
 }
 
 func (s *Service) now() time.Time {
@@ -121,11 +124,17 @@ func (s *Service) actor(ctx context.Context, c message.Caller, session string) (
 		if ss.Agent != c.Agent || c.Host {
 			return a, fmt.Errorf("%w: session %s is not %s's", ErrForbidden, short(session), a.who)
 		}
+		if !ss.Ended.IsZero() {
+			return a, fmt.Errorf("%w: session %s has ended (%s); it acts on its task no more", ErrForbidden, short(session), ss.EndReason)
+		}
 		a.task = ss.Task
-		return a, nil
 	}
 	if s.SessionOf != nil {
-		if err := s.SessionOf(ctx, c, session); err != nil {
+		known, err := s.SessionOf(ctx, c, session)
+		if err == nil && !known && !ok {
+			err = fmt.Errorf("no session %s is known to the dispatcher", short(session))
+		}
+		if err != nil {
 			return a, fmt.Errorf("%w: %v", ErrForbidden, err)
 		}
 	}
@@ -235,20 +244,16 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 	if a.dispatcher {
 		t.OnBehalf = a.onBehalf
 	}
+	granted := parent == "" && !a.owns
+	grant := s.Creators[agent]
+	strong := func(model string) bool { return s.Strong != nil && model != "" && s.Strong(model) }
 	if parent == "" {
-		if !a.owns {
-			s.creating.Lock()
-			defer s.creating.Unlock()
-			n, ok := s.Creators[agent]
-			if !ok || n <= 0 {
+		if granted {
+			if grant.Items <= 0 {
 				return Task{}, fmt.Errorf("%w: a top-level task is made by the owner, his machine, or an agent the installation lets add work on his behalf (addsItems on its entry); %s is none of them", ErrForbidden, a.who)
 			}
-			made, err := s.madeSince(ctx, a.who, now.Add(-24*time.Hour))
-			if err != nil {
-				return Task{}, err
-			}
-			if made >= n {
-				return Task{}, fmt.Errorf("%w: %s has made %d top-level tasks in the last 24 hours, as many as the installation lets it (addsItems: %d)", ErrForbidden, a.who, made, n)
+			if strong(t.Model) && grant.Hard <= 0 {
+				return Task{}, fmt.Errorf("%w: %s may not make a top-level task on the strongest model: the installation gives it no hard items (addsHardItems on its entry). Name another model, or ask the owner", ErrForbidden, a.who)
 			}
 			t.OnBehalf = message.Owner
 		}
@@ -261,6 +266,32 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 	}
 	err := s.Store.Update(ctx, func(tx Tx) error {
 		t.Created, t.Changed = tx.Now(), tx.Now()
+		if _, taken, err := tx.Task(t.ID); err != nil || taken {
+			if err == nil {
+				err = fmt.Errorf("%w: a task's id was drawn twice; say it again", ErrInvalid)
+			}
+			return err
+		}
+		// The grant's count, read in the transaction that adds to it: two
+		// dispatchers at once do not both pass it.
+		if granted {
+			made, err := tx.MadeBy(a.who, t.Created.Add(-24*time.Hour))
+			if err != nil {
+				return err
+			}
+			hard := 0
+			for _, m := range made {
+				if strong(m.Model) {
+					hard++
+				}
+			}
+			if len(made) >= grant.Items {
+				return fmt.Errorf("%w: %s has made %d top-level tasks in the last 24 hours, as many as the installation lets it (addsItems: %d)", ErrForbidden, a.who, len(made), grant.Items)
+			}
+			if strong(t.Model) && hard >= grant.Hard {
+				return fmt.Errorf("%w: %s has made %d top-level tasks on the strongest model in the last 24 hours, as many as the installation lets it (addsHardItems: %d)", ErrForbidden, a.who, hard, grant.Hard)
+			}
+		}
 		if parent != "" {
 			p, ok, err := tx.Task(parent)
 			if err != nil {
@@ -317,20 +348,6 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 	return t, err
 }
 
-func (s *Service) madeSince(ctx context.Context, creator string, since time.Time) (int, error) {
-	ts, err := s.Store.Tasks(ctx, TaskFilter{Since: since})
-	if err != nil {
-		return 0, err
-	}
-	n := 0
-	for _, t := range ts {
-		if t.Creator == creator && t.Parent == "" && t.Created.After(since) {
-			n++
-		}
-	}
-	return n, nil
-}
-
 // treeUsage is what a task and all below it used.
 func treeUsage(tx Tx, t Task) (int64, error) {
 	sum := t.Usage
@@ -365,6 +382,7 @@ func taskEvent(tx Tx, typ string, t Task, data map[string]any) error {
 func (s *Service) act(ctx context.Context, id string, change func(tx Tx, t *Task) (typ string, data map[string]any, err error)) (Task, error) {
 	var out Task
 	var told string
+	var finished, byParent bool
 	err := s.Store.Update(ctx, func(tx Tx) error {
 		t, ok, err := tx.Task(id)
 		if err != nil {
@@ -373,6 +391,7 @@ func (s *Service) act(ctx context.Context, id string, change func(tx Tx, t *Task
 		if !ok {
 			return fmt.Errorf("%w: no task %s", ErrNotFound, id)
 		}
+		was := t.State
 		typ, data, err := change(tx, &t)
 		if err != nil || typ == "" {
 			out = t
@@ -382,16 +401,25 @@ func (s *Service) act(ctx context.Context, id string, change func(tx Tx, t *Task
 		if err := tx.PutTask(t); err != nil {
 			return err
 		}
-		if typ == TaskFinished {
+		out, told = t, typ
+		byParent = data["by_parent"] == true
+		// A change that finished it (settle cancel too) ends its sessions
+		// and is recorded as its finish, whatever else it records.
+		finished = !Finished(was) && Finished(t.State)
+		if finished {
 			if err := endSessions(tx, t); err != nil {
 				return err
 			}
+			if typ != TaskFinished {
+				if err := taskEvent(tx, TaskFinished, t, map[string]any{"first": t.Result.First, "parent": t.Parent, "by": data["by"]}); err != nil {
+					return err
+				}
+			}
 		}
-		out, told = t, typ
 		return taskEvent(tx, typ, t, data)
 	})
-	// Not when its parent's own session cancelled it (settled with it).
-	if err == nil && out.Parent != "" && (told == TaskFinished && out.Settled == "" || told == TaskSettled && out.Settled == Handed) {
+	// Not when its parent's own session did it.
+	if err == nil && out.Parent != "" && !byParent && (finished || told == TaskSettled && out.Settled == Handed) {
 		s.tellParent(ctx, out)
 	}
 	return out, err
@@ -549,7 +577,7 @@ func (s *Service) Cancel(ctx context.Context, c message.Caller, session, id, why
 			return "", nil, fmt.Errorf("%w: task %s is already %s", ErrInvalid, t.ID, t.State)
 		}
 		cancel(t, tx.Now(), a, why)
-		return TaskFinished, map[string]any{"first": t.Result.First, "by": a.who, "parent": t.Parent}, nil
+		return TaskFinished, map[string]any{"first": t.Result.First, "by": a.who, "parent": t.Parent, "by_parent": t.Parent != "" && a.task == t.Parent}, nil
 	})
 }
 
@@ -601,7 +629,7 @@ func (s *Service) Settle(ctx context.Context, c message.Caller, session, id, how
 		default:
 			return "", nil, fmt.Errorf("%w: a child is settled by collect, cancel or hand", ErrInvalid)
 		}
-		return TaskSettled, map[string]any{"settled": t.Settled, "by": a.who, "parent": t.Parent, "note": note}, nil
+		return TaskSettled, map[string]any{"settled": t.Settled, "by": a.who, "parent": t.Parent, "note": note, "by_parent": a.task == t.Parent}, nil
 	})
 }
 
@@ -612,8 +640,8 @@ func (s *Service) Progress(ctx context.Context, c message.Caller, session, id, l
 		return Task{}, err
 	}
 	line = strings.TrimSpace(strings.ReplaceAll(line, "\n", " "))
-	if len(line) > 300 {
-		line = line[:300]
+	if r := []rune(line); len(r) > 300 {
+		line = string(r[:300])
 	}
 	return s.act(ctx, id, func(tx Tx, t *Task) (string, map[string]any, error) {
 		if !a.own(*t) {
@@ -808,7 +836,10 @@ func (s *Service) Reconcile(ctx context.Context) (int, error) {
 // request's prompt, and what it used since the last record, weighted.
 type Seen struct {
 	// Seq is the meter record's place in the log; zero for none.
-	Seq      int64     `json:"seq,omitempty"`
+	Seq int64 `json:"seq,omitempty"`
+	// Agent is the agent whose pod the meter saw: a session of another
+	// agent's is not charged with it.
+	Agent    string    `json:"agent"`
 	Last     time.Time `json:"last"`
 	Prompt   int64     `json:"prompt,omitempty"`
 	Weighted int64     `json:"weighted,omitempty"`
@@ -825,15 +856,18 @@ func (s *Service) Observe(ctx context.Context, seen map[string]Seen) error {
 	slices.Sort(ids)
 	for _, id := range ids {
 		v := seen[id]
-		if _, ok, err := s.Store.Session(ctx, id); err != nil || !ok {
+		if ss, ok, err := s.Store.Session(ctx, id); err != nil || !ok || ss.Agent != v.Agent {
 			if err != nil {
 				return err
+			}
+			if ok {
+				s.log("a meter record names another agent's session; not charged", "session", id, "session_agent", ss.Agent, "record_agent", v.Agent)
 			}
 			continue
 		}
 		err := s.Store.Update(ctx, func(tx Tx) error {
 			ss, ok, err := tx.Session(id)
-			if err != nil || !ok {
+			if err != nil || !ok || ss.Agent != v.Agent {
 				return err
 			}
 			if v.Seq != 0 {
