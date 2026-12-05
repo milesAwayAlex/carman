@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"strings"
 
 	"carman/internal/dispatch"
 	"carman/internal/dispatch/kube"
@@ -102,10 +101,10 @@ func (r *Runner) amend(job map[string]any, s Session, vol, kind string) error {
 	}
 	podSpec["volumes"] = volumes
 
+	// The image and the harness are the agent's current ones at each wake:
+	// a change of either keeps the conversation's prompt cache. The
+	// session's model and effort are its own.
 	c, _ := containers[0].(map[string]any)
-	if img := image(s.Profile); img != "" {
-		c["image"] = img
-	}
 	c["command"] = []any{"dispatcher", "supervise"}
 	delete(c, "args")
 	c["workingDir"] = Mount
@@ -133,10 +132,6 @@ func (r *Runner) amend(job map[string]any, s Session, vol, kind string) error {
 		"DISPATCHER_SUPERVISED":   "1",
 		"CARMAN_SUPERVISOR":       "/tmp/carman-supervisor.sock",
 	}
-	if s.Profile.Harness != "" {
-		// The installer, where it runs, installs this version and no other.
-		env["HARNESS_CHANNEL"] = s.Profile.Harness
-	}
 	if r.CacheClaim != "" {
 		env["GOCACHE"] = CacheMount + "/go-build"
 		env["GOMODCACHE"] = CacheMount + "/go-mod"
@@ -147,22 +142,6 @@ func (r *Runner) amend(job map[string]any, s Session, vol, kind string) error {
 	}
 	setEnv(c, env)
 	return nil
-}
-
-// image is the frozen profile's image: by its digest once the first pod
-// has said it.
-func image(p Profile) string {
-	switch {
-	case strings.Contains(p.ImageDigest, "@"):
-		return strings.TrimPrefix(p.ImageDigest, "docker-pullable://")
-	case strings.HasPrefix(p.ImageDigest, "sha256:") && p.Image != "":
-		name, _, _ := strings.Cut(p.Image, "@")
-		if i := strings.LastIndex(name, ":"); i > strings.LastIndex(name, "/") {
-			name = name[:i]
-		}
-		return name + "@" + p.ImageDigest
-	}
-	return p.Image
 }
 
 func addLabels(obj map[string]any, labels map[string]any) {

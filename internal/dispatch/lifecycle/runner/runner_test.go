@@ -258,14 +258,15 @@ func TestAmendMakesTheSessionsJob(t *testing.T) {
 		t.Errorf("pod labels = %v; want the session's and the agent's", kube.Dig(job, "spec", "template", "metadata", "labels"))
 	}
 	c := asList(kube.Dig(job, "spec", "template", "spec", "containers"))[0].(map[string]any)
-	if c["image"] != "registry/agent@sha256:abc" {
-		t.Errorf("image = %v; want the frozen digest", c["image"])
+	// The image and the harness are the agent's current ones at each wake.
+	if c["image"] != "registry/agent:warm" {
+		t.Errorf("image = %v; want the template's", c["image"])
 	}
 	if cmd, _ := json.Marshal(c["command"]); string(cmd) != `["dispatcher","supervise"]` || c["args"] != nil {
 		t.Errorf("command = %s, args %v; want the supervisor and no arguments", cmd, c["args"])
 	}
 	e := env(c)
-	if e["TASK_SESSION"] != sid || e["TASK_LIFECYCLE"] != "start" || e["SESSION_DIR"] != "/session" || e["HARNESS_CHANNEL"] != "2.1.332" ||
+	if e["TASK_SESSION"] != sid || e["TASK_LIFECYCLE"] != "start" || e["SESSION_DIR"] != "/session" || e["HARNESS_CHANNEL"] != "" ||
 		e["AGENT_CONVERSATIONS"] != "/session/projects" || e["SESSION_GRACE"] != "1m30s" || e["GOCACHE"] == "" || e["AGENT_EFFORT"] != "high" {
 		t.Errorf("env = %v", e)
 	}

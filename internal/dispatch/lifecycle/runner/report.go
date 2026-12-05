@@ -161,15 +161,15 @@ func trimCommands(cs []Command, keep int) []Command {
 	return append(ended, running...)
 }
 
-// pod records a wake's pod and fills what the first start says into the
-// frozen profile: the harness's version, its flags, its MCP servers and
-// the image's digest. A later start does not change them.
+// pod records a wake's pod: its harness's version, flags, MCP servers and
+// image digest, which are the agent's current ones at each wake. The
+// profile keeps what the first start said, for the record.
 func (r *Runner) pod(ctx context.Context, pod string, s Session, rep Report) (any, error) {
 	if err := r.ours(ctx, pod, s.ID); err != nil {
 		return nil, err
 	}
 	digest := ""
-	if s.Profile.ImageDigest == "" && pod != "" {
+	if pod != "" {
 		digest = r.imageID(ctx, pod)
 	}
 	first := s.Profile.Harness == ""
@@ -179,9 +179,11 @@ func (r *Runner) pod(ctx context.Context, pod string, s Session, rep Report) (an
 	}
 	now := r.now()
 	ss, err := r.Records.SessionEvent(ctx, s.ID, KindPod,
-		map[string]any{"pod": pod, "lifecycle": wake, "harness": rep.Harness, "message": rep.Message, "image": digest},
+		map[string]any{"pod": pod, "lifecycle": wake, "harness": rep.Harness, "flags": rep.Flags, "mcp": rep.MCP, "message": rep.Message, "image": digest},
 		func(x *Session) error {
 			x.Tier, x.Activity = records.TierPod, records.NoHarn
+			// What the session began on, for the record; each pod's is
+			// in its event.
 			if x.Profile.Harness == "" {
 				x.Profile.Harness = rep.Harness
 				x.Profile.Flags = rep.Flags

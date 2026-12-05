@@ -112,6 +112,7 @@ type Supervisor struct {
 	mu      sync.Mutex
 	harness int // the harness's pid while a turn runs
 	reply   runner.PodReply
+	flags   []string
 	// childrenShown: the task's children are shown at the pod's first turn.
 	childrenShown bool
 }
@@ -188,6 +189,7 @@ func (s *Supervisor) Run(ctx context.Context) error {
 		return fmt.Errorf("the dispatcher did not take the pod's start: %w", err)
 	}
 	s.reply = reply
+	s.flags = flags // the agent's current flags; the model and effort are the session's
 	s.logf("session %s (task %s), %s, harness %s, model %s", s.Session, reply.Task.ID, s.Lifecycle, reply.Profile.Harness, reply.Profile.Model)
 
 	if s.Lifecycle == runner.Compact {
@@ -340,7 +342,7 @@ func (s *Supervisor) turn(ctx context.Context, prompt string, answer []string) (
 	s.report(ctx, runner.Report{Kind: runner.KindTurn, Messages: answer, Resume: resume})
 	p := s.reply.Profile
 	t := Turn{Session: s.Session, Resume: resume, Prompt: prompt, Model: p.Model, Effort: p.Effort,
-		Budget: s.Budget, Flags: p.Flags, Cwd: filepath.Join(s.Dir, "work"), Name: s.reply.Task.ID,
+		Budget: s.Budget, Flags: s.flags, Cwd: filepath.Join(s.Dir, "work"), Name: s.reply.Task.ID,
 		Started: func(pid int) { s.mu.Lock(); s.harness = pid; s.mu.Unlock() }}
 	res, err := s.Harness.Turn(ctx, t)
 	s.mu.Lock()

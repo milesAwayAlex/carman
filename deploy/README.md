@@ -1092,6 +1092,23 @@ cancel`; a child left when its parent finished is cancelled ten minutes
 later. An agent whose entry says `addsItems: N` may give top-level tasks
 too, N a day, on your behalf, and each says so.
 
+Each such task's session runs in pods of its own, one at a time, on a
+volume of its own (`session-ID`), from the agent's CronJob, which the chart
+then suspends: such an agent has no schedule and is not interactive. Its
+pod ends `sessions.grace` (90 s) after a turn with nothing for it and
+comes back for a message, a timer, a child's end or a registered command's
+exit (`carman run --detach --timeout T -- CMD` in the session). A pod
+takes `sessions.resources` (400 MB asked, 600 MB at most) unless the
+agent's entry gives its own, and `sessions.cache.storage` gives every
+session's pod a shared volume of build caches. **A new right**: with any
+such agent the dispatcher's Role in its namespace gains
+`persistentvolumeclaims` get, list, create and delete, and delete on Jobs
+and pods (the ended ones on a volume it removes); the sandbox's
+`trial-dispatcher` Role gains the same. Deploying with such an agent
+grants it. `sessions.volume.madeElsewhere` is for a trial whose dispatcher
+has not been given it yet (the check makes the volume); leave it off in an
+installation.
+
 These are asked as the owner: set `CARMAN_OWNER_TOKEN_FILE` to the file
 that holds the owner's token (`.local/dispatcher-owner.token` of the
 checkout that deployed). Only `queue` works without it, with the machine's

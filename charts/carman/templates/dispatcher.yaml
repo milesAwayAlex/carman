@@ -55,6 +55,14 @@ rules:
     # store, and only one the runner made (named session-ID).
     resources: ["persistentvolumeclaims"]
     verbs: ["get", "list", "create", "delete"]
+  - apiGroups: ["batch"]
+    # The runner's ended Jobs on a volume it deletes: an ended pod holds
+    # its claim.
+    resources: ["jobs"]
+    verbs: ["delete"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["delete"]
   {{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
