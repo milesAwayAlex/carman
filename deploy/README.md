@@ -410,7 +410,7 @@ the credential in the `Authorization` header, replacing whatever the agent
 sent; and it calls the real host, over TLS 1.2 or 1.3 with the host's
 certificate checked, offering the post-quantum key exchange
 (X25519MLKEM768) first and X25519 and P-256 after it for a host that does
-not take it (ADR new-egress-pq-key-exchange). Each such request is logged
+not take it (ADR 0094). Each such request is logged
 with its path.
 The credential is one key of the secret `egress-credentials`, holding the whole
 header value, and gets there by a pipe:
@@ -1081,6 +1081,18 @@ package has its own built in; otherwise `dispatcher` has to be on PATH, or
 `CARMAN_DISPATCHER` name it. Going to a session with `carman go` marks what
 that session sent you as read, so the list's "unread for you" clears when
 you have looked; without the owner's token it says that it could not.
+
+An agent may add to the list too where its entry says so: `addsItems: 10`
+on an agent in `agents` lets it run `dispatcher priority add NAME 'WHAT'`
+in its pod ten times in any 24 hours, under a priority you set, after
+your own items (it cannot put one first). No agent may unless its entry
+says so. An item for the strongest model (`--hard`, or `--model` naming
+the queue's strongest) needs `addsHardItems: N` as well, a part of
+`addsItems`, and counts against both; unset, the agent adds none. The list shows such an item as `added by agent NAME (session
+ID), on the owner's behalf`, and the queue sends it saying who added it,
+so the session that takes it reads it as that agent's request, not as
+your word. The agent may drop an item it added while it waits; moving,
+putting back and dropping the rest stay yours.
 
 The list begins with how many sessions need you. One needs you when it
 has unread messages for you, or when it finished a turn since you last

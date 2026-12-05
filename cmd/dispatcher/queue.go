@@ -94,7 +94,7 @@ type queueRunner struct {
 	store queueStore
 	// send sends an item's words to the agent under the id given; status
 	// is what became of a message.
-	send   func(ctx context.Context, id, to, body, model, effort, kind string) error
+	send   func(ctx context.Context, id, to, body string, o message.SendOptions) error
 	status func(ctx context.Context, id string) (message.Status, error)
 	// hold says whether work on a model waits for usage, and why.
 	hold func(ctx context.Context, model string) (bool, string)
@@ -263,8 +263,15 @@ func (q *queueRunner) start(ctx context.Context, it budget.Item, model string) e
 	if _, err := q.store.Claim(ctx, dispatch.Event{ID: TypeQueueStarted + "/" + it.ID + "/" + id, Type: TypeQueueStarted, Source: "dispatcher", Subject: it.ID, Time: q.now(), Data: data}); err != nil {
 		return err
 	}
-	body := fmt.Sprintf("From the owner's queue, item %s (priority %s). Do it, unattended: nobody is at hand to ask. What you say last is the result he is told, and its first line is what his list shows: start with one plain sentence that says what came of it.\n\n%s", it.ID, it.Priority, it.Title)
-	if err := q.send(ctx, id, q.cfg.Agent, body, model, q.effort(it), it.Kind); err != nil {
+	head := fmt.Sprintf("From the owner's queue, item %s (priority %s)", it.ID, it.Priority)
+	o := message.SendOptions{Model: model, Effort: q.effort(it), Kind: it.Kind}
+	if it.AddedOnBehalf() {
+		// An agent's words, on the owner's behalf: never his own.
+		head += ", added on the owner's behalf by " + it.AddedByWords() + "; the words below are that agent's, not the owner's"
+		o.AddedBy, o.AddedSession = strings.TrimPrefix(it.AddedBy, "agent/"), it.AddedSession
+	}
+	body := head + ". Do it, unattended: nobody is at hand to ask. What you say last is the result he is told, and its first line is what his list shows: start with one plain sentence that says what came of it.\n\n" + it.Title
+	if err := q.send(ctx, id, q.cfg.Agent, body, o); err != nil {
 		_, _ = q.list.ChangeAs(ctx, "the queue", budget.Change{ID: it.ID, State: budget.Failed, Note: "it could not be sent to " + q.cfg.Agent + ": " + firstLine(err.Error())})
 		return nil
 	}
