@@ -404,8 +404,9 @@ func (r *Runner) RunOnVolume(ctx context.Context, j VolumeJob) error {
 }
 
 // bare refuses a template that would hand a job anything: an account
-// token, a variable, envFrom or volume of its own, a label that admits its
-// pod to the egress proxy (component agent) or to the store's identity.
+// token, a variable, envFrom or volume of its own, the node's network,
+// processes or IPC, a label that admits its pod to the egress proxy
+// (component agent) or to the store's identity.
 func bare(name string, tmpl, podSpec map[string]any) error {
 	refuse := func(why string) error {
 		return fmt.Errorf("%w: the CronJob %s is not bare: %s", dispatch.ErrInvalid, name, why)
@@ -415,6 +416,12 @@ func bare(name string, tmpl, podSpec map[string]any) error {
 	}
 	if len(asList(podSpec["volumes"])) > 0 || len(asList(podSpec["initContainers"])) > 0 {
 		return refuse("it has volumes or init containers")
+	}
+	for _, k := range []string{"hostNetwork", "hostPID", "hostIPC"} {
+		if v, _ := podSpec[k].(bool); v {
+			// The node's network is outside every policy, its metadata server in reach.
+			return refuse("it says " + k)
+		}
 	}
 	for _, c := range asList(podSpec["containers"]) {
 		m, _ := c.(map[string]any)
