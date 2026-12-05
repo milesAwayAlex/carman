@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"log/slog"
 	"strings"
 	"sync"
 	"testing"
@@ -19,18 +21,36 @@ type fakeLifecycle struct {
 	made    []string // messages a task was made of
 	ended   map[string]bool
 	timeout time.Duration
+	notYet  int // FromMessage and Wakeable say ErrRetry so many times
+}
+
+func (f *fakeLifecycle) retry() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.notYet > 0 {
+		f.notYet--
+		return fmt.Errorf("the session runner is not ready yet: %w", message.ErrRetry)
+	}
+	return nil
 }
 
 func (f *fakeLifecycle) Runs(agent string) bool        { return agent == "life" }
 func (f *fakeLifecycle) Timeout() time.Duration        { return f.timeout }
 func (f *fakeLifecycle) Payload(env map[string]string) { env["TASK_LIFECYCLE"] = "wake" }
+func (f *fakeLifecycle) Pool() string                  { return "sessions" }
 func (f *fakeLifecycle) FromMessage(_ context.Context, m message.Message, agent string) (string, string, error) {
+	if err := f.retry(); err != nil {
+		return "", "", err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.made = append(f.made, m.ID)
 	return "sess-new", "t1", nil
 }
 func (f *fakeLifecycle) Wakeable(_ context.Context, session string) error {
+	if err := f.retry(); err != nil {
+		return err
+	}
 	if f.ended[session] {
 		return errors.New("it ended with its task")
 	}
@@ -80,7 +100,8 @@ func TestR2LifecycleMessages(t *testing.T) {
 	}
 	var payload struct{ Env map[string]string }
 	json.Unmarshal(st.Spec.Payload, &payload)
-	if payload.Env["TASK_LIFECYCLE"] != "wake" || payload.Env["TASK_SESSION"] != "sess-1" || st.Spec.AttemptTimeout != 12*time.Hour || st.Spec.Class != "agent-life" {
+	if payload.Env["TASK_LIFECYCLE"] != "wake" || payload.Env["TASK_SESSION"] != "sess-1" || st.Spec.AttemptTimeout != 12*time.Hour ||
+		st.Spec.Class != "agent-life" || st.Spec.Pool != "sessions" {
 		t.Errorf("the wake: %+v, env %v", st.Spec, payload.Env)
 	}
 
@@ -98,5 +119,70 @@ func TestR2LifecycleMessages(t *testing.T) {
 	}
 	if !strings.Contains(res.Detail, "ended with its task") {
 		t.Errorf("the sender was told %q", res.Detail)
+	}
+}
+
+// S2: a lifecycle runner not ready yet (a dispatcher restarting) does not
+// swallow a message: the router stops its pass at it and routes it again,
+// the task is made of it once, and a wake is not refused as ended.
+func TestS2RestartDoesNotSwallowAWake(t *testing.T) {
+	s, cl, inst := messaging(t)
+	ctx := context.Background()
+	cl.agents["life"] = message.AgentInfo{Name: "life", Class: "agent-life", Deadline: time.Hour}
+	lc := &fakeLifecycle{ended: map[string]bool{}, timeout: 12 * time.Hour}
+	s.Lifecycle = lc
+	router := &message.Router{Service: s, Logger: slog.Default()}
+	if err := router.Pass(ctx); err != nil { // sets the router's mark
+		t.Fatal(err)
+	}
+
+	lc.notYet = 1
+	res, err := s.Send(ctx, message.Caller{Owner: true}, "", "life", "Fix the thing", "")
+	if err != nil || res.State != "waiting" {
+		t.Fatalf("sent while the runner is not ready: %+v %v", res, err)
+	}
+	if len(lc.made) != 0 {
+		t.Fatalf("made %v", lc.made)
+	}
+	if ws, _ := inst.OfTypeAbout(ctx, message.TypeWaiting, res.ID); len(ws) != 0 {
+		t.Fatalf("the message was given up on: %+v", ws)
+	}
+	lc.notYet = 1
+	if err := router.Pass(ctx); !errors.Is(err, message.ErrRetry) {
+		t.Fatalf("the router's pass: %v, want it to stop for a retry", err)
+	}
+	if err := router.Pass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(lc.made) != 1 || lc.made[0] != res.ID {
+		t.Fatalf("made %v, want one task of %s", lc.made, res.ID)
+	}
+	if err := router.Pass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(lc.made) != 1 {
+		t.Fatalf("made again: %v", lc.made)
+	}
+
+	// A session with no pod: its wake is not refused as ended.
+	p := pod("life", "life-pod-1")
+	cl.set(p.Pod, true)
+	if err := s.Present(ctx, p, message.Presence{Session: "sess-1", Kind: "headless", State: message.Idle}); err != nil {
+		t.Fatal(err)
+	}
+	cl.set(p.Pod, false)
+	lc.notYet = 1
+	res, err = s.Send(ctx, message.Caller{Owner: true}, "", "session/sess-1", "and then this", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ws, _ := inst.OfTypeAbout(ctx, message.TypeWaiting, res.ID); len(ws) != 0 {
+		t.Fatalf("the wake was given up on: %+v", ws)
+	}
+	if err := router.Pass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := inst.Explain(ctx, message.TaskPrefix+res.ID); err != nil {
+		t.Fatalf("no wake after the retry: %v", err)
 	}
 }

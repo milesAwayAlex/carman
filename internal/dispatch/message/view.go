@@ -3,6 +3,7 @@ package message
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -500,7 +501,14 @@ func (r *Router) Pass(ctx context.Context) error {
 			if ds, err := s.Store.OfTypeAbout(ctx, TypeDelivered, m.ID); err != nil {
 				return err
 			} else if len(ds) == 0 {
-				if _, err := s.Route(ctx, m); err != nil {
+				if _, err := s.Route(ctx, m); errors.Is(err, ErrRetry) {
+					// Not final: the pass stops here, and this message is
+					// routed again at the next.
+					if serr := s.Store.SetMark(ctx, routerMark, p); serr != nil {
+						return serr
+					}
+					return fmt.Errorf("message %s is routed again: %w", m.ID, err)
+				} else if err != nil {
 					r.Logger.Warn("routing a message", "message", m.ID, "error", err)
 				}
 			}

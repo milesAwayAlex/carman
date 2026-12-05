@@ -22,7 +22,9 @@ func (r reserveRule) check() error {
 }
 
 func (r reserveRule) admit(_ context.Context, task dispatch.TaskSpec, running []dispatch.TaskSpec) (bool, string) {
-	if r.Places == 0 || task.Priority >= r.From {
+	// A task of a pool of its own (sessions' pods) holds no place of
+	// MaxRunning, and is not held for them.
+	if r.Places == 0 || task.Priority >= r.From || task.Pool != "" {
 		return true, ""
 	}
 	below := 0
