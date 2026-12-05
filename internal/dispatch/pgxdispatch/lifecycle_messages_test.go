@@ -147,9 +147,22 @@ func TestS2RestartDoesNotSwallowAWake(t *testing.T) {
 	if ws, _ := inst.OfTypeAbout(ctx, message.TypeWaiting, res.ID); len(ws) != 0 {
 		t.Fatalf("the message was given up on: %+v", ws)
 	}
+	// A message only the router routes (sent as the dispatcher stopped),
+	// behind the one to be routed again, is not held by it.
+	behind := message.Message{ID: "behind-1", From: message.Owner, To: "agent/trial", Body: "hello"}
+	data, _ := json.Marshal(behind)
+	if err := inst.Emit(ctx, dispatch.Event{ID: message.TypeSent + "/" + behind.ID, Type: message.TypeSent, Source: message.Source, Subject: behind.ID, Data: data}); err != nil {
+		t.Fatal(err)
+	}
 	lc.notYet = 1
-	if err := router.Pass(ctx); !errors.Is(err, message.ErrRetry) {
-		t.Fatalf("the router's pass: %v, want it to stop for a retry", err)
+	if err := router.Pass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := inst.Explain(ctx, message.TaskPrefix+behind.ID); err != nil {
+		t.Fatalf("a message behind one routed again was held: %v", err)
+	}
+	if len(lc.made) != 0 {
+		t.Fatalf("made %v", lc.made)
 	}
 	if err := router.Pass(ctx); err != nil {
 		t.Fatal(err)
@@ -163,6 +176,23 @@ func TestS2RestartDoesNotSwallowAWake(t *testing.T) {
 	if len(lc.made) != 1 {
 		t.Fatalf("made again: %v", lc.made)
 	}
+
+	// One that is never routed is given up after RouteTries passes, on
+	// record, and holds nothing.
+	lc.notYet = 1 << 20
+	never, err := s.Send(ctx, message.Caller{Owner: true}, "", "life", "Never", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < message.RouteTries; i++ {
+		if err := router.Pass(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if ws, _ := inst.OfTypeAbout(ctx, message.TypeWaiting, never.ID); len(ws) != 1 || !strings.Contains(string(ws[0].Data), "could not be routed") {
+		t.Fatalf("not given up after %d passes: %+v", message.RouteTries, ws)
+	}
+	lc.notYet = 0
 
 	// A session with no pod: its wake is not refused as ended.
 	p := pod("life", "life-pod-1")

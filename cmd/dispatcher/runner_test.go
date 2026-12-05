@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"testing"
 
 	"carman/internal/dispatch/lifecycle/records"
@@ -68,6 +69,15 @@ func TestS2TaskOfAMessageIsMadeOnce(t *testing.T) {
 	if err := w.Wakeable(ctx, "s1"); !errors.Is(err, message.ErrRetry) {
 		t.Fatalf("Wakeable before the records are there: %v, want one to try again", err)
 	}
+	// A dispatcher that will run no sessions (no cluster) refuses for good.
+	none := &sessionRunning{cfg: w.cfg}
+	if r := none.wire(ctx, nil, nil, nil, nil, slog.Default()); r != nil {
+		t.Fatal("a runner with no records or cluster")
+	}
+	if _, _, err := none.FromMessage(ctx, m, "builder"); err == nil || errors.Is(err, message.ErrRetry) {
+		t.Fatalf("with no runner to come: %v, want a final refusal", err)
+	}
+
 	rec := &records.Service{Store: records.NewMemory()}
 	begin := &fakeBegin{rec: rec}
 	rec.Starter = begin

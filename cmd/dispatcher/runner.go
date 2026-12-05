@@ -27,6 +27,9 @@ type sessionRunning struct {
 	cfg     runner.Config
 	run     atomic.Pointer[runner.Runner]
 	records atomic.Pointer[records.Service]
+	// none: wire found no records or no cluster, and the runner will not
+	// come in this process; what waits for it is refused, not kept.
+	none atomic.Bool
 }
 
 // sessionRunningOf is the runner's configuration from the environment the
@@ -74,7 +77,11 @@ func (w *sessionRunning) pools() map[string]int {
 // wire makes the runner, once the records are there, and starts its
 // minute's work.
 func (w *sessionRunning) wire(work context.Context, rec *records.Service, starter *kube.Starter, d *pgxdispatch.Dispatcher, agents *kube.Agents, logger *slog.Logger) *runner.Runner {
-	if w == nil || rec == nil || starter == nil {
+	if w == nil {
+		return nil
+	}
+	if rec == nil || starter == nil {
+		w.none.Store(true)
 		return nil
 	}
 	r := &runner.Runner{Config: w.cfg, Records: rec, Kube: starter.Client, Starter: starter, Submit: d.Submit, Explain: d.Explain,
@@ -139,6 +146,17 @@ func (w *sessionRunning) wire(work context.Context, rec *records.Service, starte
 // errNotReady is not final: what asked is asked again.
 var errNotReady = fmt.Errorf("the session runner is not ready yet: %w", message.ErrRetry)
 
+// errNoRunner is final: this dispatcher runs no sessions (no cluster).
+var errNoRunner = errors.New("this dispatcher runs no sessions' pods (it has no cluster to make them in)")
+
+// notReady is why the runner is not there: for now, or for good.
+func (w *sessionRunning) notReady() error {
+	if w.none.Load() {
+		return errNoRunner
+	}
+	return errNotReady
+}
+
 // TaskOfMessage is the id of the task made of a message, so that it is
 // made once however often the message is routed.
 func TaskOfMessage(id string) string { return "tm" + id }
@@ -152,7 +170,7 @@ func (w *sessionRunning) Amend(ctx context.Context, a dispatch.Attempt, job map[
 	}
 	r := w.run.Load()
 	if r == nil {
-		return errNotReady
+		return w.notReady()
 	}
 	return r.Amend(ctx, a, job)
 }
@@ -167,11 +185,11 @@ func (w *sessionRunning) Pool() string                  { return runner.Pool }
 func (w *sessionRunning) Wakeable(ctx context.Context, session string) error {
 	rec := w.records.Load()
 	if rec == nil {
-		return errNotReady
+		return w.notReady()
 	}
 	s, ok, err := rec.Session(ctx, session)
 	if err != nil || !ok {
-		return err // a session the records do not have is woken as any other
+		return retryable(err) // a session the records do not have is woken as any other
 	}
 	if !s.Ended.IsZero() {
 		return fmt.Errorf("session %s ended with its task (%s)", session, s.EndReason)
@@ -182,7 +200,7 @@ func (w *sessionRunning) Wakeable(ctx context.Context, session string) error {
 func (w *sessionRunning) FromMessage(ctx context.Context, m message.Message, agent string) (string, string, error) {
 	rec := w.records.Load()
 	if rec == nil {
-		return "", "", errNotReady
+		return "", "", w.notReady()
 	}
 	title, _, _ := strings.Cut(strings.TrimSpace(m.Body), "\n")
 	if r := []rune(title); len(r) > 100 {
