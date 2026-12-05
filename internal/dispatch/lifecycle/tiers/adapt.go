@@ -155,8 +155,12 @@ func (p Pods) RunOnVolume(ctx context.Context, j Job) error {
 	if tmpl == "" {
 		tmpl = "session-tier"
 	}
+	var before []runner.Step
+	for _, st := range j.Before {
+		before = append(before, runner.Step{Name: st.Name, Command: st.Command, Bare: st.Bare})
+	}
 	return p.Runner.RunOnVolume(ctx, runner.VolumeJob{Template: tmpl, Name: j.Name, Session: j.Session, Volume: j.Volume,
-		ReadOnly: j.ReadOnly, Env: j.Env, Command: j.Command})
+		ReadOnly: j.ReadOnly, Env: j.Env, Command: j.Command, Before: before})
 }
 
 func (p Pods) VolumeJobResult(ctx context.Context, name string) (JobResult, error) {

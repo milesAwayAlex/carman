@@ -662,6 +662,11 @@ func TestArchive(t *testing.T) {
 	if j.Volume != "" || strings.Join(j.Command, " ") != "session-tier archive "+sid+" 5e5e "+name || !strings.Contains(j.Env["SESSION_RECORD"], `"task":"t1"`) {
 		t.Fatalf("the archive's job: %+v", j)
 	}
+	// Reduced in a bare step between the two that hold the credentials (review M1).
+	if len(j.Before) != 2 || j.Before[0].Bare || strings.Join(j.Before[0].Command, " ") != "session-tier archive-fetch "+sid+" 5e5e "+name ||
+		!j.Before[1].Bare || strings.Join(j.Before[1].Command, " ") != "session-tier archive-reduce" {
+		t.Fatalf("the archive's steps: %+v", j.Before)
+	}
 	rn.finish(name, 0, saidJSON(name, "a4a4", `,"forgot":"5e5e","kept":"work(commits)"`))
 	tick(t, r)
 	s := st.get(t, sid)

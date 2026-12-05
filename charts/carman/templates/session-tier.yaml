@@ -6,7 +6,11 @@
 # and an archive. The dispatcher's runner makes each Job from this template,
 # with the session's volume at /session, an empty directory at /scratch and
 # the command (session-tier copy|restore|archive) in place of this one. It
-# uses no model and reaches only the store, as the nightly backup does.
+# uses no model and reaches only the store, as the nightly backup does. An
+# archive's Job runs two steps first: the fetch, this container again, and
+# the reduce, which reads the session's repositories and is given only the
+# image, these limits and /scratch, none of the credentials below. So the
+# restic cache is in the home, which the reduce does not mount.
 apiVersion: batch/v1
 kind: CronJob
 metadata:
@@ -70,7 +74,7 @@ spec:
                       key: secret-access-key
                       optional: true
                 - name: RESTIC_CACHE_DIR
-                  value: /scratch/restic-cache
+                  value: /home/agent/.cache/restic
                 {{- range $name, $value := .Values.backup.env }}
                 - name: {{ $name }}
                   value: {{ $value | quote }}

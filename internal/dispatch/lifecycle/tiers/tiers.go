@@ -193,7 +193,7 @@ type Store interface {
 }
 
 // Job is one run of session-tier, with the session's volume at /session
-// ("" for none) and an empty directory at /scratch.
+// ("" for none) and an empty directory at /scratch, after its steps.
 type Job struct {
 	Name     string
 	Session  string
@@ -201,6 +201,15 @@ type Job struct {
 	ReadOnly bool
 	Env      map[string]string
 	Command  []string
+	Before   []Step
+}
+
+// Step is a container a Job runs before its own, to its end. A bare one has
+// none of the Job's credentials and shares only /scratch with the rest.
+type Step struct {
+	Name    string
+	Command []string
+	Bare    bool
 }
 
 // JobResult is what a Job came to. Exists is false when there is no Job by
@@ -906,7 +915,12 @@ func (r *Reconciler) archiveJob(s Session, name string) Job {
 	if s.Cold != nil {
 		snap = s.Cold.Snapshot
 	}
+	// Reducing reads the session's own repositories: it runs in a step of
+	// its own with no credential, between the fetch and the keep that have
+	// them, only the scratch directory shared (review M1).
 	return Job{Name: name, Session: s.ID, Env: env,
+		Before: []Step{{Name: "fetch", Command: []string{"session-tier", "archive-fetch", s.ID, snap, name}},
+			{Name: "reduce", Command: []string{"session-tier", "archive-reduce"}, Bare: true}},
 		Command: []string{"session-tier", "archive", s.ID, snap, name}}
 }
 

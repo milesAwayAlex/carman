@@ -101,6 +101,19 @@ pod.setdefault("volumes", []).append({"name": "scratch", "emptyDir": {}})
 if vol:
     c["volumeMounts"].append({"name": "session", "mountPath": "/session", "readOnly": ro})
     pod["volumes"].append({"name": "session", "persistentVolumeClaim": {"claimName": vol, "readOnly": ro}})
+if args[0] == "archive":
+    # As the runner makes an archive: the fetch, this container again, then
+    # the reduce with only the image, limits and /scratch (review M1).
+    fetch = json.loads(json.dumps(c))
+    fetch["name"], fetch["command"] = "fetch", ["session-tier", "archive-fetch"] + args[1:]
+    reduce = {"name": "reduce", "image": c["image"], "workingDir": "/scratch", "command": ["session-tier", "archive-reduce"],
+              "env": [{"name": "SESSION_SCRATCH", "value": "/scratch"}], "volumeMounts": [{"name": "scratch", "mountPath": "/scratch"}],
+              "terminationMessagePolicy": "FallbackToLogsOnError"}
+    for k in ("imagePullPolicy", "resources", "securityContext"):
+        if k in c:
+            reduce[k] = c[k]
+    pod["initContainers"] = [fetch, reduce]
+    pod["automountServiceAccountToken"], pod["enableServiceLinks"] = False, False
 spec["template"].setdefault("metadata", {}).setdefault("labels", {})["trial"] = name
 print(json.dumps({"apiVersion": "batch/v1", "kind": "Job", "metadata": {"name": job, "labels": {"trial": name}}, "spec": spec}))
 ' "$job" "$vol" "$ro" "$name" "$@" | "${kube[@]}" apply -f - >/dev/null

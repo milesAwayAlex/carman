@@ -4,8 +4,10 @@
 # a cold copy kept and read back, kept once when tried again, refused when it
 # does not match; restored whole into another directory; reduced to an
 # archive that holds the transcripts, the record and the working directories
-# with work not pushed, and nothing else, the cold copy forgotten. Needs
-# restic, python3 and git.
+# with work not pushed, and nothing else, the cold copy forgotten, in three
+# steps of which the one that reads the session's repositories has no
+# credential and runs nothing their configuration names; and a lock the
+# nightly backup holds waited for. Needs restic, python3 and git.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 for c in restic python3 git; do
@@ -15,7 +17,15 @@ t="$(mktemp -d)"
 trap 'rm -rf "$t"' EXIT
 fail() { echo "check-session-tier: $*" >&2; exit 1; }
 tier() { sh deploy/agent/session-tier "$@"; }
-export BACKUP_REPOSITORY="$t/repo" RESTIC_PASSWORD=check RESTIC_CACHE_DIR="$t/cache" SESSION_SCRATCH="$t"
+# The archive Job's three containers, the scratch directory all they share;
+# the middle one reads the session's repositories, with no credential.
+archive_steps() {  # SESSION FROM TO
+    rm -rf "$t/scratch" && mkdir "$t/scratch"
+    SESSION_SCRATCH="$t/scratch" tier archive-fetch "$@" >/dev/null &&
+        env -i PATH="$PATH" SESSION_SCRATCH="$t/scratch" sh deploy/agent/session-tier archive-reduce >/dev/null &&
+        SESSION_SCRATCH="$t/scratch" tier archive "$@"
+}
+export BACKUP_REPOSITORY="$t/repo" RESTIC_PASSWORD=check RESTIC_CACHE_DIR="$t/cache"
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_AUTHOR_NAME=a GIT_AUTHOR_EMAIL=a@example.invalid \
     GIT_COMMITTER_NAME=a GIT_COMMITTER_EMAIL=a@example.invalid
 quiet() { "$@" >/dev/null 2>&1; }
@@ -57,6 +67,30 @@ echo "my report" > "$v/work/report.md"
 mkdir "$v/work/pushed/.local" && echo 'token: secret' > "$v/work/pushed/.local/values.yaml" && echo '.local/' >> "$v/work/pushed/.gitignore" &&
     git -C "$v/work/pushed" commit -q -am "ignore .local" && git -C "$v/work/pushed" push -q origin "main:pushed" && git -C "$v/work/pushed" fetch -q origin
 
+# A repository whose configuration names programs (review M1): an
+# fsmonitor, an external diff, a clean filter and a textconv driver its
+# attributes select, hooks, and an included file with another fsmonitor.
+# Each would leave a mark in $t if git ran it while the archive is made.
+mk hostile && printf 'README filter=evil diff=evil\n' > "$v/work/hostile/.gitattributes" &&
+    git -C "$v/work/hostile" add .gitattributes && git -C "$v/work/hostile" commit -q -m attributes &&
+    git -C "$v/work/hostile" push -q origin "main:hostile" && git -C "$v/work/hostile" fetch -q origin &&
+    echo again >> "$v/work/hostile/README"
+mkdir "$v/work/hostile/.git/evil-hooks"
+for h in pre-commit post-checkout post-index-change reference-transaction fsmonitor-watchman; do
+    printf '#!/bin/sh\ntouch %s/ran-hook-%s\n' "$t" "$h" > "$v/work/hostile/.git/evil-hooks/$h"
+    chmod +x "$v/work/hostile/.git/evil-hooks/$h"
+done
+printf '[core]\n\tfsmonitor = touch %s/ran-included-fsmonitor; false\n' "$t" > "$v/work/hostile/.git/evil.inc"
+{
+    printf '[core]\n\tfsmonitor = sh -c '\''touch %s/ran-fsmonitor'\''\n\thooksPath = %s\n' "$t" "$v/work/hostile/.git/evil-hooks"
+    printf '[diff]\n\texternal = sh -c '\''touch %s/ran-external-diff'\''\n' "$t"
+    printf '[filter "evil"]\n\tclean = sh -c '\''touch %s/ran-clean-filter; cat'\''\n' "$t"
+    printf '[diff "evil"]\n\ttextconv = sh -c '\''touch %s/ran-textconv; cat'\''\n' "$t"
+    printf '[include]\n\tpath = evil.inc\n'
+} >> "$v/work/hostile/.git/config"
+ran() { find "$t" -maxdepth 1 -name 'ran-*' | sed "s|$t/||" | tr '\n' ' '; }
+[ -z "$(ran)" ] || fail "the check's own git ran the hostile repository's programs: $(ran)"
+
 # A cold copy: kept, read back, said.
 out="$(tier copy "$s" "$s-c1" "$v")" || fail "a copy was not kept"
 snap="$(echo "$out" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["copy"]=="'"$s-c1"'" and d["files"]>5 and d["bytes"]>100000, d; print(d["snapshot"])')" ||
@@ -82,26 +116,61 @@ if quiet tier restore "$s" "$s-none" "$t/none"; then fail "a copy that is not th
 tier restore "$s" "$snap" "$t/byid" >/dev/null && diff -r --no-dereference "$v" "$t/byid" >/dev/null || fail "the copy was not restored by its snapshot's ID"
 if quiet tier restore 99999999-2222-4333-8444-555555555555 "$snap" "$t/other"; then fail "a session's copy was restored as another session's"; fi
 
-# A second round's cold copy forgets the one it replaces once it reads back.
+# A second round's cold copy forgets the one it replaces once it reads back,
+# waiting for a lock the nightly backup holds (review S7): without the wait
+# its forget fails.
+hold() {  # a copy that holds the repository's lock until released
+    rm -f "$t/release"
+    restic -r "$BACKUP_REPOSITORY" backup --quiet --host elsewhere --stdin-filename hold --stdin-from-command -- \
+        sh -c "while [ ! -e '$t/release' ]; do sleep 0.2; done; echo x" >/dev/null &
+    holder=$!
+    sleep 2
+}
+release() { touch "$t/release" && wait "$holder"; }
 echo more >> "$v/supervisor.log"
-out2="$(tier copy "$s" "$s-c2" "$v")" || fail "a second cold copy was not kept"
+hold
+if BACKUP_RETRY_LOCK=0s quiet tier copy "$s" "$s-c2" "$v"; then release; fail "a copy that did not wait for a lock passed: the check holds no lock"; fi
+release
+hold
+tier copy "$s" "$s-c2" "$v" > "$t/copy2.out" 2> "$t/copy2.err" &
+copier=$!
+for _ in $(seq 1 300); do grep -q 'already locked' "$t/copy2.err" && break; sleep 0.2; done
+grep -q 'already locked' "$t/copy2.err" || { release; fail "the copy did not wait for the lock: $(tail -3 "$t/copy2.err")"; }
+release
+wait "$copier" || fail "a second cold copy was not kept after it waited for a lock: $(tail -3 "$t/copy2.err")"
+out2="$(cat "$t/copy2.out")"
 snap2="$(echo "$out2" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["forgot"]=="'"$snap"'", d; print(d["snapshot"])')" ||
     fail "a second cold copy did not forget the first: $out2"
 snap="$snap2"
 # The archive Job has no volume: the pod's paths are not there.
 mv "$v" "$t/volume-gone" && v="$t/volume-gone"
 # Archived: the transcripts, the record, and what was not pushed.
-out="$(SESSION_RECORD='{"id":"'"$s"'","task":"t1"}' tier archive "$s" "$snap" "$s-a1")" || fail "the copy was not archived"
+# The step that reads the repositories refuses a credential; the last
+# refuses to keep a link to its own files in place of what was reduced.
+mkdir "$t/scratch-refused"
+if quiet env -i PATH="$PATH" SESSION_SCRATCH="$t/scratch-refused" RESTIC_PASSWORD=x sh deploy/agent/session-tier archive-reduce; then
+    fail "archive-reduce ran with the repository's password in its environment"
+fi
+rm -rf "$t/scratch" && mkdir "$t/scratch" "$t/mine" && echo 'the password' > "$t/mine/secret"
+SESSION_SCRATCH="$t/scratch" tier archive-fetch "$s" "$snap" "$s-a1" >/dev/null &&
+    env -i PATH="$PATH" SESSION_SCRATCH="$t/scratch" sh deploy/agent/session-tier archive-reduce >/dev/null ||
+    fail "the archive's first two steps failed"
+rm -rf "$t/scratch/archive" && ln -s "$t/mine" "$t/scratch/archive"
+if SESSION_SCRATCH="$t/scratch" quiet tier archive "$s" "$snap" "$s-a1"; then
+    fail "the archive kept what a link in the scratch directory pointed at"
+fi
+out="$(SESSION_RECORD='{"id":"'"$s"'","task":"t1"}' archive_steps "$s" "$snap" "$s-a1")" || fail "the copy was not archived"
+[ -z "$(ran)" ] || fail "making the archive ran what the hostile repository's configuration names: $(ran)"
 echo "$out" | python3 -c 'import json,sys
 d = json.load(sys.stdin)
 assert d["copy"] == "'"$s-a1"'" and d["forgot"] == "'"$snap"'", d
-for w in ("ahead(commits)", "dirty(changes untracked)", "local(", "stashed(stash)", "main-wt(changes untracked)",
+for w in ("ahead(commits)", "dirty(changes untracked)", "hostile(changes)", "local(", "stashed(stash)", "main-wt(changes untracked)",
           "detached(commits)", "4 files in no repository", "ignored, not kept: 2 paths"):
     assert w in d["kept"], (w, d["kept"])
 assert "pushed(" not in d["kept"] and "work/main(" not in d["kept"], d["kept"]' || fail "the archive's line does not say what it kept and forgot: $out"
 restic -r "$t/repo" snapshots --json --tag "tier=cold" | grep -q '"id"' && fail "a cold copy was not forgotten once archived"
 tier restore "$s" "$s-a1" "$t/arch" >/dev/null || fail "the archive cannot be restored"
-[ "$(cd "$t/arch" && find . -type f | LC_ALL=C sort | tr '\n' ' ')" = "./commands/1.exit ./commands/1.log ./ignored.tsv ./kept.tsv ./projects/-session-work/$s.jsonl ./record.json ./supervisor.log ./work/ahead/repo.bundle ./work/detached/repo.bundle ./work/dirty/changes.patch ./work/dirty/repo.bundle ./work/dirty/untracked.tar ./work/local/repo.bundle ./work/main-wt/changes.patch ./work/main-wt/repo.bundle ./work/main-wt/untracked.tar ./work/report.md ./work/stashed/repo.bundle " ] ||
+[ "$(cd "$t/arch" && find . -type f | LC_ALL=C sort | tr '\n' ' ')" = "./commands/1.exit ./commands/1.log ./ignored.tsv ./kept.tsv ./projects/-session-work/$s.jsonl ./record.json ./supervisor.log ./work/ahead/repo.bundle ./work/detached/repo.bundle ./work/dirty/changes.patch ./work/dirty/repo.bundle ./work/dirty/untracked.tar ./work/hostile/changes.patch ./work/hostile/repo.bundle ./work/local/repo.bundle ./work/main-wt/changes.patch ./work/main-wt/repo.bundle ./work/main-wt/untracked.tar ./work/report.md ./work/stashed/repo.bundle " ] ||
     fail "the archive holds other than the transcript, the record and the work not pushed: $(cd "$t/arch" && find . -type f | LC_ALL=C sort | tr '\n' ' ')"
 cmp -s "$t/arch/projects/-session-work/$s.jsonl" "$v/projects/-session-work/$s.jsonl" || fail "the archive's transcript is not the session's"
 grep -q '"task":"t1"' "$t/arch/record.json" || fail "the archive does not hold the record"
@@ -119,8 +188,9 @@ grep -q '^work/pushed/\.local/\?	' "$t/arch/ignored.tsv" && grep -q '^work/pushe
     fail "the ignored paths are not listed: $(cat "$t/arch/ignored.tsv")"
 git -C "$t/arch/work/stashed/repo.bundle" bundle list-heads 2>/dev/null | grep -q refs/stash ||
     git bundle list-heads "$t/arch/work/stashed/repo.bundle" | grep -q refs/stash || fail "the stash is not in the bundle"
+grep -q '^+again' "$t/arch/work/hostile/changes.patch" || fail "the hostile repository's change is not kept as a plain patch"
 # Tried again after it was kept: the same archive, nothing else forgotten.
-tier archive "$s" "$snap" "$s-a1" >/dev/null || fail "an archive tried again failed"
+archive_steps "$s" "$snap" "$s-a1" >/dev/null || fail "an archive tried again failed"
 [ "$(restic -r "$t/repo" snapshots --json --tag "session=$s" | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))')" = 1 ] ||
     fail "an archive tried again left other than one copy"
-echo "check-session-tier: copies, restores and archives as the reconciler needs"
+echo "check-session-tier: copies, restores and archives as the reconciler needs; the archive runs nothing a repository names, and a lock is waited for"

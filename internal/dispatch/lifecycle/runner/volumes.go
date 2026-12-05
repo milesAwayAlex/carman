@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -233,9 +234,23 @@ type VolumeJob struct {
 	// Command replaces the first container's command; its arguments are
 	// emptied.
 	Command []string
+	// Before are run first, in order, each to its end, as init containers.
+	Before []Step
 }
 
-// ScratchMount is the empty directory every volume job has.
+// Step is a container a volume job runs before its own.
+type Step struct {
+	Name    string
+	Command []string
+	// Bare: the step is given nothing of the template's but its image,
+	// resources and security context: no environment but SESSION_SCRATCH,
+	// no mount but /scratch, and the pod no account token. For a step that
+	// reads what a session wrote, out of reach of the job's credentials.
+	Bare bool
+}
+
+// ScratchMount is the empty directory every volume job has, and all its
+// steps share.
 const ScratchMount = "/scratch"
 
 // RunOnVolume makes a VolumeJob's Job, unless one of that name is there.
@@ -305,6 +320,9 @@ func (r *Runner) RunOnVolume(ctx context.Context, j VolumeJob) error {
 	}
 	c["volumeMounts"] = mounts
 	podSpec["volumes"] = volumes
+	if err := addSteps(podSpec, c, j.Before); err != nil {
+		return err
+	}
 	podSpec["restartPolicy"] = "Never"
 	spec["backoffLimit"] = 0
 	labels := map[string]any{LabelVolume: kube.LabelValue(j.Name), LabelLifecycle: "volume-job"}
@@ -326,6 +344,62 @@ func (r *Runner) RunOnVolume(ctx context.Context, j VolumeJob) error {
 	return err
 }
 
+// addSteps puts a job's steps before its container c, as init containers.
+func addSteps(podSpec, c map[string]any, steps []Step) error {
+	if len(steps) == 0 {
+		return nil
+	}
+	inits := asList(podSpec["initContainers"])
+	bare := false
+	for _, st := range steps {
+		if st.Name == "" || st.Name == c["name"] || len(st.Command) == 0 {
+			return fmt.Errorf("%w: a volume job's step needs a name of its own and a command", dispatch.ErrInvalid)
+		}
+		var ic map[string]any
+		if st.Bare {
+			bare = true
+			ic = map[string]any{"name": st.Name, "image": c["image"], "workingDir": ScratchMount,
+				"env":          []any{map[string]any{"name": "SESSION_SCRATCH", "value": ScratchMount}},
+				"volumeMounts": []any{map[string]any{"name": "scratch", "mountPath": ScratchMount}}}
+			for _, k := range []string{"imagePullPolicy", "resources", "securityContext"} {
+				if v, ok := c[k]; ok {
+					ic[k] = v
+				}
+			}
+		} else {
+			b, err := json.Marshal(c)
+			if err != nil {
+				return err
+			}
+			if err := json.Unmarshal(b, &ic); err != nil {
+				return err
+			}
+			ic["name"] = st.Name
+			delete(ic, "args")
+			// What an init container may not have.
+			for _, k := range []string{"lifecycle", "livenessProbe", "readinessProbe", "startupProbe"} {
+				delete(ic, k)
+			}
+		}
+		cmd := make([]any, len(st.Command))
+		for i, a := range st.Command {
+			cmd[i] = a
+		}
+		ic["command"] = cmd
+		ic["terminationMessagePolicy"] = "FallbackToLogsOnError"
+		inits = append(inits, ic)
+	}
+	podSpec["initContainers"] = inits
+	if bare {
+		// Nothing of the cluster's for the bare step: no token, no
+		// variables naming the namespace's services.
+		podSpec["automountServiceAccountToken"] = false
+		podSpec["enableServiceLinks"] = false
+		delete(podSpec, "shareProcessNamespace")
+	}
+	return nil
+}
+
 // ErrNoJob is a volume job that is not there: never made, or removed after
 // it ended.
 var ErrNoJob = errors.New("no such volume job")
@@ -334,17 +408,20 @@ var ErrNoJob = errors.New("no such volume job")
 // what it ended with (its termination message: what it wrote to
 // /dev/termination-log, or else the end of its output).
 func (r *Runner) VolumeJobResult(ctx context.Context, name string) (done bool, code int, last string, err error) {
+	type status struct {
+		Name  string `json:"name"`
+		State struct {
+			Terminated *struct {
+				ExitCode int    `json:"exitCode"`
+				Message  string `json:"message"`
+			} `json:"terminated"`
+		} `json:"state"`
+	}
 	var list struct {
 		Items []struct {
 			Status struct {
-				ContainerStatuses []struct {
-					State struct {
-						Terminated *struct {
-							ExitCode int    `json:"exitCode"`
-							Message  string `json:"message"`
-						} `json:"terminated"`
-					} `json:"state"`
-				} `json:"containerStatuses"`
+				InitContainerStatuses []status `json:"initContainerStatuses"`
+				ContainerStatuses     []status `json:"containerStatuses"`
 			} `json:"status"`
 		} `json:"items"`
 	}
@@ -352,6 +429,13 @@ func (r *Runner) VolumeJobResult(ctx context.Context, name string) (done bool, c
 		return false, 0, "", err
 	}
 	for _, p := range list.Items {
+		// A step that failed ends the job: its own container never runs.
+		for _, cs := range p.Status.InitContainerStatuses {
+			if t := cs.State.Terminated; t != nil && t.ExitCode != 0 {
+				lines := strings.Split(strings.TrimRight(t.Message, "\n"), "\n")
+				return true, t.ExitCode, "the step " + cs.Name + " failed: " + lines[len(lines)-1], nil
+			}
+		}
 		for _, cs := range p.Status.ContainerStatuses {
 			if t := cs.State.Terminated; t != nil {
 				lines := strings.Split(strings.TrimRight(t.Message, "\n"), "\n")

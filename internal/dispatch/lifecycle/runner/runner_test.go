@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -507,6 +508,78 @@ func TestR6_Volumes(t *testing.T) {
 	if err != nil || !done || code != 0 || last != `{"snapshot":"ab12"}` {
 		t.Errorf("result = %v %d %q %v", done, code, last, err)
 	}
+}
+
+// TestR6_ArchiveStepsApart: a volume job's bare step (the archive's reduce,
+// which reads the session's repositories) is a container of its own with
+// nothing of the template's credentials: no variable but SESSION_SCRATCH,
+// no mount but the scratch directory, no account token; the step before it
+// is the template's container, credentials and all (review M1). A failed
+// step is the job's result.
+func TestR6_ArchiveStepsApart(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	cj := cronJob("session-tier")
+	c := asList(kube.Dig(cj, "spec", "jobTemplate", "spec", "template", "spec", "containers"))[0].(map[string]any)
+	c["env"] = append(asList(c["env"]), map[string]any{"name": "RESTIC_PASSWORD", "valueFrom": map[string]any{"secretKeyRef": map[string]any{"name": "backup", "key": "password"}}})
+	c["envFrom"] = []any{map[string]any{"secretRef": map[string]any{"name": "backup"}}}
+	c["securityContext"] = map[string]any{"allowPrivilegeEscalation": false}
+	h.api.cronjobs["session-tier"] = cj
+	j := VolumeJob{Name: "archive-1", Session: "0123abcd-0000-4000-8000-000000000001", Env: map[string]string{"SESSION_RECORD": "{}"},
+		Before: []Step{{Name: "fetch", Command: []string{"session-tier", "archive-fetch", "s", "f", "t"}},
+			{Name: "reduce", Command: []string{"session-tier", "archive-reduce"}, Bare: true}},
+		Command: []string{"session-tier", "archive", "s", "f", "t"}}
+	if err := h.runner.RunOnVolume(ctx, j); err != nil {
+		t.Fatal(err)
+	}
+	pod := kube.Dig(h.api.jobs["archive-1"], "spec", "template", "spec").(map[string]any)
+	inits := asList(pod["initContainers"])
+	if len(inits) != 2 || pod["automountServiceAccountToken"] != false || pod["enableServiceLinks"] != false {
+		t.Fatalf("pod: %d steps, automount %v, service links %v", len(inits), pod["automountServiceAccountToken"], pod["enableServiceLinks"])
+	}
+	fetch, reduce := inits[0].(map[string]any), inits[1].(map[string]any)
+	if fetch["name"] != "fetch" || fmt.Sprint(fetch["command"]) != "[session-tier archive-fetch s f t]" || fetch["envFrom"] == nil ||
+		!strings.Contains(fmt.Sprint(fetch["env"]), "RESTIC_PASSWORD") || env2(fetch)["SESSION_RECORD"] != "{}" {
+		t.Errorf("the fetch step is not the template's container with the credentials: %v", fetch)
+	}
+	b, _ := json.Marshal(reduce)
+	for _, k := range []string{"envFrom", "args", "lifecycle"} {
+		if _, ok := reduce[k]; ok {
+			t.Errorf("the bare step has %s: %s", k, b)
+		}
+	}
+	if strings.Contains(string(b), "RESTIC") || strings.Contains(string(b), "secret") || strings.Contains(string(b), "home") ||
+		len(asList(reduce["env"])) != 1 || env2(reduce)["SESSION_SCRATCH"] != "/scratch" ||
+		len(asList(reduce["volumeMounts"])) != 1 || reduce["image"] != c["image"] || reduce["securityContext"] == nil ||
+		fmt.Sprint(reduce["command"]) != "[session-tier archive-reduce]" {
+		t.Errorf("the bare step has more than its image, limits and the scratch directory: %s", b)
+	}
+	if main := asList(pod["containers"])[0].(map[string]any); fmt.Sprint(main["command"]) != "[session-tier archive s f t]" {
+		t.Errorf("the job's own container: %v", main["command"])
+	}
+	h.api.pods["archive-1-x"] = map[string]any{"metadata": map[string]any{"name": "archive-1-x", "labels": map[string]any{"job-name": "archive-1"}},
+		"status": map[string]any{"initContainerStatuses": []any{
+			map[string]any{"name": "fetch", "state": map[string]any{"terminated": map[string]any{"exitCode": 0, "message": "fetched"}}},
+			map[string]any{"name": "reduce", "state": map[string]any{"terminated": map[string]any{"exitCode": 1, "message": "session-tier: SESSION_SCRATCH is not a directory\n"}}}},
+			"containerStatuses": []any{map[string]any{"name": "session-tier", "state": map[string]any{"waiting": map[string]any{"reason": "PodInitializing"}}}}}}
+	done, code, last, err := h.runner.VolumeJobResult(ctx, "archive-1")
+	if err != nil || !done || code != 1 || last != "the step reduce failed: session-tier: SESSION_SCRATCH is not a directory" {
+		t.Errorf("a failed step: %v %d %q %v", done, code, last, err)
+	}
+	if err := h.runner.RunOnVolume(ctx, VolumeJob{Name: "archive-2", Command: []string{"x"}, Before: []Step{{Name: "agent", Command: []string{"y"}}}}); err == nil {
+		t.Error("a step named as the job's container was taken")
+	}
+}
+
+func env2(c map[string]any) map[string]string {
+	out := map[string]string{}
+	for _, e := range asList(c["env"]) {
+		m := e.(map[string]any)
+		if v, ok := m["value"].(string); ok {
+			out[m["name"].(string)] = v
+		}
+	}
+	return out
 }
 
 // TestR6_DeletesOnlyItsOwn: a volume or a Job is deleted only when its

@@ -669,6 +669,10 @@ if command -v helm >/dev/null; then
         grep -A1 'name: DISPATCHER_SESSION_REPOSITORY' <<<"$tiered" | grep -q 's3:https://store.example/b' &&
         grep -A1 'name: DISPATCHER_SESSION_COMPACT_AT' <<<"$tiered" | grep -q '"200000"' ||
         { echo "an agent in the lifecycle with a store does not render the session tiers' template, its store policy and parameters" >&2; exit 1; }
+    # Its restic cache is not in /scratch, the one directory the archive's
+    # reduce step shares with the steps that hold the credentials (review M1).
+    grep -A1 'name: RESTIC_CACHE_DIR' <<<"$tiered" | grep -q 'value: /home/agent/' ||
+        { echo "the session tiers' restic cache is not in the home, which the archive's reduce step does not mount" >&2; exit 1; }
     untiered="$(tiers --set backup.enabled=true --set backup.repository=r)"
     ! grep -q 'session-tier\|DISPATCHER_SESSION_COMPACT' <<<"${untiered//\[backup, session-tier\]/}" ||
         { echo "the session tiers render with no agent in the lifecycle" >&2; exit 1; }
