@@ -98,8 +98,12 @@ type accountPlan struct {
 	// Extra is the latest word on the account's extra usage (allowed:
 	// past a limit the API answers, paid for apart from the plan), and
 	// Past the limits it is past now and answered on all the same.
-	Extra    string      `json:"extra_usage,omitempty"`
-	Past     []pastLimit `json:"past_limits,omitempty"`
+	Extra string      `json:"extra_usage,omitempty"`
+	Past  []pastLimit `json:"past_limits,omitempty"`
+	// Refused are the limits it is at now and refused for: requests of
+	// the model named (of every model, for a shared window) get no answer
+	// there until the reset.
+	Refused  []pastLimit `json:"refused_limits,omitempty"`
 	Cost     float64     `json:"cost"`          // of the week, for one full five-hour window
 	CostOwn  float64     `json:"cost_own"`      // of a model's own week, the same
 	Measured float64     `json:"measured_over"` // five-hour windows the cost was measured over; 0: the default
@@ -229,6 +233,14 @@ func standingOf(name string, rs []dispatch.Record, now time.Time, c planConfig) 
 				a.Five = winAt{}
 			}
 		}
+		// A model's own week, as its latest reading has it: also of an
+		// account whose answers carry no five-hour window.
+		for n, o := range rd.Info.Windows {
+			if !sharedWindows[n] && windowLength(n) == week && o.ResetsAt != 0 && rd.Model != "" {
+				a.Own[rd.Model] = winAt{Used: o.Utilization, Reset: o.resets(), ReadAt: r.Time}
+			}
+		}
+		// What a five-hour window costs is measured where there is one.
 		if !(okF && okW && f.ResetsAt != 0 && w.ResetsAt != 0) {
 			continue
 		}
@@ -242,7 +254,6 @@ func standingOf(name string, rs []dispatch.Record, now time.Time, c planConfig) 
 			if sharedWindows[n] || windowLength(n) != week || o.ResetsAt == 0 || rd.Model == "" {
 				continue
 			}
-			a.Own[rd.Model] = winAt{Used: o.Utilization, Reset: o.resets(), ReadAt: r.Time}
 			cur.own, cur.ownR = o.Utilization, o.resets()
 			if p := prevOwn[rd.Model]; p.ok && sameReset(p.fiveR, cur.fiveR) && sameReset(p.ownR, cur.ownR) && cur.five > p.five {
 				own5 += cur.five - p.five
@@ -252,6 +263,7 @@ func standingOf(name string, rs []dispatch.Record, now time.Time, c planConfig) 
 		}
 	}
 	a.Extra, a.Past = extraUsage(rs, now)
+	a.Refused = refusedLimits(rs, now)
 	if sum5 >= c.MinCost5 && sum7 > 0 {
 		a.Cost, a.Measured = sum7/sum5, sum5
 	}
@@ -355,8 +367,22 @@ type advice struct {
 // the one with the most room for the time it has left. sinceSwitch is how
 // long the held one has been held. An account that is past a limit and
 // answered all the same, on extra usage, is none to hold: what goes out
-// on it is paid for apart from the plan (ADR 0088).
+// on it is paid for apart from the plan (ADR 0088). An account that is
+// at a limit and refused there is none to switch to until the reset,
+// whatever room its week has: the requests of that model (of every
+// model, for a shared window) would be refused on it. The one held is
+// judged as before: what is refused on it is seen where it is refused.
 func choose(as []accountPlan, held string, sinceSwitch time.Duration, c planConfig) advice {
+	adv, refused := chosen(as, held, sinceSwitch, c)
+	if len(refused) > 0 && !strings.Contains(adv.Why, refused[0]) {
+		adv.Why += "; " + strings.Join(refused, "; ") + ": none to switch to until then"
+	}
+	return adv
+}
+
+// chosen is the advice, and of each account left out for a refusal, why.
+func chosen(as []accountPlan, held string, sinceSwitch time.Duration, c planConfig) (advice, []string) {
+	adv, refused := advice{}, []string(nil)
 	var cur, best *accountPlan
 	var paid []string
 	admits := func(a *accountPlan) bool {
@@ -380,6 +406,10 @@ func choose(as []accountPlan, held string, sinceSwitch time.Duration, c planConf
 			paid = append(paid, label(a.Name)+" is past "+pastLimits(a.Past)+" and answered on extra usage")
 			continue
 		}
+		if a.Name != held && len(a.Refused) > 0 {
+			refused = append(refused, label(a.Name)+" is at "+pastLimits(a.Refused)+" and refused there")
+			continue
+		}
 		if !a.Known || a.Five.Used >= c.Ceiling {
 			continue
 		}
@@ -395,29 +425,31 @@ func choose(as []accountPlan, held string, sinceSwitch time.Duration, c planConf
 		return s
 	}
 	switch {
-	case best == nil && cur != nil && len(paid) > 0:
-		return advice{Account: held, Rule: 4, Why: fmt.Sprintf("%s, and no other account's five-hour window is under %s: only work that cannot wait runs until one resets", strings.Join(paid, "; "), pct(c.Ceiling))}
+	case best == nil && cur != nil && len(paid)+len(refused) > 0:
+		adv = advice{Account: held, Rule: 4, Why: fmt.Sprintf("%s, and no other account's five-hour window is under %s: only work that cannot wait runs until one resets", strings.Join(append(paid, refused...), "; "), pct(c.Ceiling))}
 	case best == nil && cur != nil:
-		return advice{Account: held, Rule: 4, Why: fmt.Sprintf("every account's five-hour window is at %s or more: only work that cannot wait runs until one resets", pct(c.Ceiling))}
+		adv = advice{Account: held, Rule: 4, Why: fmt.Sprintf("every account's five-hour window is at %s or more: only work that cannot wait runs until one resets", pct(c.Ceiling))}
 	case best == nil:
-		return advice{Account: held, Rule: 3, Why: "no account's standing has been read"}
+		adv = advice{Account: held, Rule: 3, Why: "no account's standing has been read"}
 	case cur == nil || !cur.Known:
-		return advice{Account: best.Name, Rule: 3, Switch: best.Name != held,
+		adv = advice{Account: best.Name, Rule: 3, Switch: best.Name != held,
 			Why: rate(best) + ", the most; the standing of the one held is not known"}
 	case len(cur.Past) > 0:
-		return advice{Account: best.Name, Rule: 4, Switch: true,
+		adv = advice{Account: best.Name, Rule: 4, Switch: true,
 			Why: fmt.Sprintf("%s is past %s and answered on extra usage, which is paid for apart from the plan; %s", label(cur.Name), pastLimits(cur.Past), rate(best))}
 	case cur.Five.Used >= c.Ceiling:
-		return advice{Account: best.Name, Rule: 4, Switch: true,
+		adv = advice{Account: best.Name, Rule: 4, Switch: true,
 			Why: fmt.Sprintf("the five-hour window of %s is at %s, of %s at %s", label(cur.Name), pct(cur.Five.Used), label(best.Name), pct(best.Five.Used))}
 	case best.Name == cur.Name:
-		return advice{Account: held, Rule: 3, Why: rate(cur) + ", the most"}
+		adv = advice{Account: held, Rule: 3, Why: rate(cur) + ", the most"}
 	case sinceSwitch < c.Hold:
-		return advice{Account: held, Rule: 3, Why: fmt.Sprintf("%s; %s; the last switch was under %s ago", rate(best), rate(cur), c.Hold)}
+		adv = advice{Account: held, Rule: 3, Why: fmt.Sprintf("%s; %s; the last switch was under %s ago", rate(best), rate(cur), c.Hold)}
 	case admits(best) == admits(cur) && best.Urgency < cur.Urgency*(1+c.Margin):
-		return advice{Account: held, Rule: 3, Why: fmt.Sprintf("%s; %s: not %s more", rate(best), rate(cur), pct(c.Margin))}
+		adv = advice{Account: held, Rule: 3, Why: fmt.Sprintf("%s; %s: not %s more", rate(best), rate(cur), pct(c.Margin))}
+	default:
+		adv = advice{Account: best.Name, Rule: 3, Switch: true, Why: rate(best) + "; " + rate(cur)}
 	}
-	return advice{Account: best.Name, Rule: 3, Switch: true, Why: rate(best) + "; " + rate(cur)}
+	return adv, refused
 }
 
 func label(name string) string {
@@ -553,6 +585,7 @@ func simulate(start []accountPlan, held string, now time.Time, c planConfig) ([]
 			a := &as[i]
 			// A limit it was past is new at its reset.
 			a.Past = slices.DeleteFunc(slices.Clone(a.Past), func(p pastLimit) bool { return p.Until.IsZero() || !p.Until.After(t) })
+			a.Refused = slices.DeleteFunc(slices.Clone(a.Refused), func(p pastLimit) bool { return p.Until.IsZero() || !p.Until.After(t) })
 			if !a.Five.Reset.IsZero() && !a.Five.Reset.After(t) {
 				a.Five = winAt{}
 			}
@@ -579,7 +612,7 @@ func simulate(start []accountPlan, held string, now time.Time, c planConfig) ([]
 			b.To = t
 			b = newBlock(t)
 		}
-		adv := choose(as, held, sinceSwitch, c)
+		adv, _ := chosen(as, held, sinceSwitch, c)
 		if adv.Switch {
 			b.Switches++
 			if len(b.Why) < 4 {
@@ -662,6 +695,9 @@ func planLines(p budgetPlan) []string {
 			l += "; EXTRA USAGE IN USE (paid for apart from the plan): past " + pastLimits(a.Past)
 		case a.Extra == "allowed" || a.Extra == "allowed_warning":
 			l += "; extra usage allowed (past a limit it is answered, and paid for)"
+		}
+		if len(a.Refused) > 0 {
+			l += "; REFUSED at " + pastLimits(a.Refused)
 		}
 		out = append(out, l)
 		cost := fmt.Sprintf("a full five-hour window costs %s of its week and %s of a model's own (measured over %.1f windows)", pct(a.Cost), pct(a.CostOwn), a.Measured)

@@ -236,6 +236,20 @@ func shortID(id string) string {
 // limit allowed again (meter.Shows). It says what each would have done to
 // sessions bound there: the check of those rules against what the real
 // API has answered.
+func times(n int) string {
+	if n == 1 {
+		return "once"
+	}
+	return fmt.Sprintf("%d times", n)
+}
+
+func countOf(n int, what string) string {
+	if n == 1 {
+		return "1 " + what
+	}
+	return fmt.Sprintf("%d %ss", n, what)
+}
+
 func replayLines(readings []api.Record) []string {
 	type key struct {
 		account, limit, model string
@@ -247,7 +261,11 @@ func replayLines(readings []api.Record) []string {
 		ended       time.Time
 		n           int
 		models      map[string]bool
-		over        bool // answered all the same, on extra usage
+		over        bool // its first reading: answered all the same, on extra usage
+		// The readings of the other kind (refused where it began answered,
+		// answered where it began refused), and when the first of them was.
+		turned   int
+		turnedAt time.Time
 	}
 	var rests []*rest
 	resting := map[key]*rest{}
@@ -307,6 +325,12 @@ func replayLines(readings []api.Record) []string {
 			}
 			h.last, h.n = r.Time, h.n+1
 			h.models[rd.Model] = true
+			if g.Over != h.over {
+				if h.turned == 0 {
+					h.turnedAt = r.Time
+				}
+				h.turned++
+			}
 		}
 	}
 	out := []string{fmt.Sprintf("the log's refused calls (%d readings) through the rule that tells a refusal:", refusals)}
@@ -317,7 +341,12 @@ func replayLines(readings []api.Record) []string {
 		}
 		when := h.first.UTC().Format("2006-01-02 15:04:05")
 		if h.n > 1 {
-			when += fmt.Sprintf(" to %s, %d refusals", h.last.UTC().Format("15:04:05"), h.n)
+			// The clock alone where it ended the day it began.
+			to := "15:04:05"
+			if h.last.UTC().Format("2006-01-02") != h.first.UTC().Format("2006-01-02") {
+				to = "01-02 15:04:05"
+			}
+			when += fmt.Sprintf(" to %s, %d refusals", h.last.UTC().Format(to), h.n)
 		}
 		until := "until " + time.Unix(h.until, 0).UTC().Format("01-02 15:04 UTC")
 		if !h.ended.IsZero() {
@@ -328,6 +357,19 @@ func replayLines(readings []api.Record) []string {
 		if h.over {
 			did = "answered past its limit, on extra usage,"
 			when = strings.Replace(when, " refusals", " such readings", 1)
+		}
+		// An episode of both: said as its two parts, with when it turned.
+		if h.turned > 0 {
+			at := h.turnedAt.UTC().Format("15:04:05")
+			if h.turnedAt.UTC().Format("2006-01-02") != h.first.UTC().Format("2006-01-02") {
+				at = h.turnedAt.UTC().Format("01-02 15:04:05")
+			}
+			when = strings.Replace(strings.Replace(when, " such readings", " readings", 1), " refusals", " readings", 1)
+			if h.over {
+				did = fmt.Sprintf("answered past its limit, on extra usage, %s, and refused from %s (%s),", times(h.n-h.turned), at, countOf(h.turned, "refusal"))
+			} else {
+				did = fmt.Sprintf("refused %s, and from %s answered past its limit, on extra usage (%s),", times(h.n-h.turned), at, countOf(h.turned, "such reading"))
+			}
 		}
 		if h.model != "" {
 			out = append(out, fmt.Sprintf("  %s: account %s %s %s for its own limit (%s): it rests for that model %s. Sessions whose own model that is move, once each; the others stay, and their side requests on it go elsewhere",

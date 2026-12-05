@@ -461,12 +461,25 @@ func extraUsage(rs []dispatch.Record, now time.Time) (status string, past []past
 			status = rd.Info.OverageStatus
 		}
 	}
+	return status, limitsAt(rs, now, true)
+}
+
+// refusedLimits are the limits an account is at now and refused for (not
+// answered on extra usage), until a time to come, by each model's latest
+// reading. A refusal that names no reset says nothing of now.
+func refusedLimits(rs []dispatch.Record, now time.Time) []pastLimit {
+	return limitsAt(rs, now, false)
+}
+
+// limitsAt are the limits each model's latest reading says the account is
+// at: those answered all the same (over), or those refused.
+func limitsAt(rs []dispatch.Record, now time.Time, over bool) (at []pastLimit) {
 	seen := map[string]bool{}
 	for _, r := range latestByModel(rs) {
 		var rd reading
 		_ = json.Unmarshal(r.Data, &rd)
 		until, refused := rd.refusedUntil()
-		if !refused || !rd.answeredOver(r.Source) || (!until.IsZero() && !until.After(now)) {
+		if !refused || rd.answeredOver(r.Source) != over || (!until.IsZero() && !until.After(now)) || (!over && until.IsZero()) {
 			continue
 		}
 		p := pastLimit{Limit: strings.ReplaceAll(rd.refusedLimit(), "_", "-"), Until: until}
@@ -475,15 +488,16 @@ func extraUsage(rs []dispatch.Record, now time.Time) (status string, past []past
 		}
 		if !seen[p.String()] {
 			seen[p.String()] = true
-			past = append(past, p)
+			at = append(at, p)
 		}
 	}
-	sort.Slice(past, func(i, j int) bool { return past[i].String() < past[j].String() })
-	return status, past
+	sort.Slice(at, func(i, j int) bool { return at[i].String() < at[j].String() })
+	return at
 }
 
 // pastLimit is a limit an account is past and answered on all the same,
-// on extra usage, and until when (its reset), if the answer said.
+// on extra usage, or is at and refused for, and until when (its reset),
+// if the answer said.
 type pastLimit struct {
 	Limit string    `json:"limit"`
 	Until time.Time `json:"until,omitzero"`

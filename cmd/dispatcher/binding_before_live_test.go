@@ -261,6 +261,41 @@ func TestR10ARejectedStandingThatWasAnswered(t *testing.T) {
 		t.Errorf("a reading that says it was an answer:\n%s", out)
 	}
 
+	// An episode that ends in a real refusal, as the log has that day's
+	// last: answered on extra usage from 20:01 and, at 21:58:13, refused
+	// (the proxy's mark of a 429). The replay says both parts and when it
+	// turned; it is one rest.
+	refused := `,"refused":{"limit":"seven_day_overage_included","resets_at":1796407200,"message":"refused by the model's API (429), as seen at the egress proxy"}`
+	rs = []api.Record{
+		logged(day(20, 1, 20), "claude-fable-5-2", own, ""),
+		logged(day(20, 34, 14), "claude-fable-5-2", own, ""),
+		logged(day(21, 58, 7), "claude-fable-5-2", own, ""),
+		logged(day(21, 58, 13), "claude-fable-5-2", own, refused),
+	}
+	lines := replayLines(rs)
+	out = strings.Join(lines, "\n")
+	if want := "2026-12-03 20:01:20 to 21:58:13, 4 readings: account a answered past its limit, on extra usage, 3 times, and refused from 21:58:13 (1 refusal), claude-fable-5-2 for its own limit (seven_day_overage_included): it rests for that model until 12-04 18:00 UTC"; len(lines) != 2 || !strings.Contains(out, want) {
+		t.Errorf("an episode that ends in a refusal: want %q in\n%s", want, out)
+	}
+	// One that goes on into the next day says the day where it ended and
+	// where it turned.
+	rs = []api.Record{
+		logged(day(20, 1, 20), "claude-fable-5-2", own, ""),
+		logged(day(24+15, 7, 5), "claude-fable-5-2", own, refused),
+	}
+	if out, want := strings.Join(replayLines(rs), "\n"), "2026-12-03 20:01:20 to 12-04 15:07:05, 2 readings: account a answered past its limit, on extra usage, once, and refused from 12-04 15:07:05 (1 refusal),"; !strings.Contains(out, want) {
+		t.Errorf("an episode that ends the day after: want %q in\n%s", want, out)
+	}
+	// And the other way about: refused, then answered (extra usage turned on).
+	rs = []api.Record{
+		logged(day(20, 1, 20), "claude-fable-5-2", own, refused),
+		logged(day(20, 34, 14), "claude-fable-5-2", own, `,"code":200,"over":true`),
+		logged(day(20, 40, 0), "claude-fable-5-2", own, `,"code":200,"over":true`),
+	}
+	if out, want := strings.Join(replayLines(rs), "\n"), "2026-12-03 20:01:20 to 20:40:00, 3 readings: account a refused once, and from 20:34:14 answered past its limit, on extra usage (2 such readings), claude-fable-5-2 for its own limit"; !strings.Contains(out, want) {
+		t.Errorf("an episode that begins with a refusal: want %q in\n%s", want, out)
+	}
+
 	// The standing, as dispatcher status says it.
 	now := day(18, 50, 0)
 	line := func(r api.Record) string {
@@ -354,5 +389,83 @@ func TestR10ThePlanAdvisesNoAccountOnExtraUsage(t *testing.T) {
 	a.Past = nil
 	if adv := choose([]accountPlan{a, b}, "b", 24*time.Hour, c); !adv.Switch || adv.Account != "a" {
 		t.Errorf("a not on extra usage: %+v", adv)
+	}
+}
+
+// TestR10ThePlanAdvisesNoSwitchToAnAccountThatRefuses: as the installation
+// stood on 2026-12-03 after 21:58 UTC. Account a had more room an hour
+// than b, which was held, and a refused the strongest model until its
+// week's reset (a real refusal, a 429, not an answer on extra usage). The
+// plan does not advise switching to it and says why; it counts a again
+// after the reset; the account held is judged as before, refused or not.
+func TestR10ThePlanAdvisesNoSwitchToAnAccountThatRefuses(t *testing.T) {
+	now := time.Date(2026, 12, 3, 22, 0, 0, 0, time.UTC)
+	c := defaultPlan()
+	const own = `{"status":"rejected","resetsAt":1796407200,"rateLimitType":"seven_day_overage_included","utilization":1,"unifiedWindows":{"five_hour":{"utilization":0.74,"resetsAt":1796342400,"status":"allowed"},"seven_day":{"utilization":0.6,"resetsAt":1796407200,"status":"allowed"},"seven_day_overage_included":{"utilization":1,"resetsAt":1796407200,"status":"rejected"}}}`
+	logged := func(at time.Time, more string) dispatch.Record {
+		data := fmt.Sprintf(`{"model":"claude-fable-5-2","rate_limit_info":%s,"agent":"platform","account":"a","seen":%q%s}`, own, at.Format(time.RFC3339Nano), more)
+		return dispatch.Record{Event: dispatch.Event{Type: TypeUsageObserved, Subject: "claude-fable-5-2", Source: "meter/proxy", Time: at, Data: json.RawMessage(data)}}
+	}
+	refusal := `,"refused":{"limit":"seven_day_overage_included","resets_at":1796407200,"message":"refused by the model's API (429), as seen at the egress proxy"}`
+	// The readings as the log has them: answered at 21:58:07, refused at 21:58:13.
+	read := standingOf("a", []dispatch.Record{logged(now.Add(-113*time.Second), ""), logged(now.Add(-107*time.Second), refusal)}, now, c)
+	if len(read.Past) != 0 || len(read.Refused) != 1 || read.Refused[0].String() != "claude-fable-5-2's own limit until 12-04 18:00 UTC" {
+		t.Fatalf("the plan's account after the refusal: past %v, refused %v", read.Past, read.Refused)
+	}
+	// Before the refusal it was answered: past, not refused.
+	if was := standingOf("a", []dispatch.Record{logged(now.Add(-113*time.Second), "")}, now, c); len(was.Past) != 1 || len(was.Refused) != 0 {
+		t.Errorf("the plan's account before the refusal: past %v, refused %v", was.Past, was.Refused)
+	}
+	// After the reset the refusal says nothing of now.
+	if later := standingOf("a", []dispatch.Record{logged(now.Add(-107*time.Second), refusal)}, time.Unix(1796407200, 0).Add(time.Minute), c); len(later.Refused) != 0 {
+		t.Errorf("after the reset: refused %v", later.Refused)
+	}
+
+	// An account whose answers carry no five-hour window, as the log has
+	// account b on 2026-12-05: the model's own week is its latest
+	// reading's all the same (it stood at an old reading's 24% while the
+	// account refused the model at 100%), and the plan's line says refused.
+	const noFive = `{"status":"rejected","resetsAt":1796580000,"rateLimitType":"seven_day_overage_included","utilization":1,"unifiedWindows":{"seven_day":{"utilization":0.54,"resetsAt":1796580000,"status":"allowed"},"seven_day_overage_included":{"utilization":1,"resetsAt":1796580000,"status":"rejected"}},"overageStatus":"rejected"}`
+	early := time.Date(2026, 12, 5, 2, 21, 40, 0, time.UTC)
+	withFive := strings.Replace(strings.Replace(own, `"utilization":1,"resetsAt":1796407200,"status":"rejected"}`, `"utilization":0.24,"resetsAt":1796580000,"status":"allowed"}`, 1), `"status":"rejected","resetsAt":1796407200,"rateLimitType":"seven_day_overage_included","utilization":1`, `"status":"allowed","resetsAt":1796580000,"rateLimitType":"seven_day","utilization":0.6`, 1)
+	rb := func(at time.Time, info, more string) dispatch.Record {
+		data := fmt.Sprintf(`{"model":"claude-fable-5-2","rate_limit_info":%s,"agent":"platform","account":"b","seen":%q%s}`, info, at.Format(time.RFC3339Nano), more)
+		return dispatch.Record{Event: dispatch.Event{Type: TypeUsageObserved, Subject: "claude-fable-5-2", Source: "meter/proxy", Time: at, Data: json.RawMessage(data)}}
+	}
+	sb := standingOf("b", []dispatch.Record{rb(early.Add(-30*time.Hour), withFive, `,"code":200`),
+		rb(early, noFive, `,"code":429,"refused":{"limit":"seven_day_overage_included","resets_at":1796580000}`)}, early.Add(time.Hour), c)
+	if got := sb.Own["claude-fable-5-2"]; got.Used != 1 || !sb.NoFive || len(sb.Refused) != 1 {
+		t.Errorf("an account with no five-hour window: the model's own week %+v, refused %v", got, sb.Refused)
+	}
+	sb.Held = true
+	if got := strings.Join(planLines(budgetPlan{At: early.Add(time.Hour), Config: c, Accounts: []accountPlan{sb}}), "\n"); !strings.Contains(got, "claude-fable-5-2's own week 100%; REFUSED at claude-fable-5-2's own limit until 12-06 18:00 UTC") {
+		t.Errorf("the plan's line of it:\n%s", got)
+	}
+
+	a := accountPlan{Name: "a", Known: true, Admits: true, Goes: true, Urgency: 0.116,
+		Five: winAt{Used: 0.74, Reset: now.Add(3 * time.Hour)}, Week: winAt{Used: 0.6, Reset: now.Add(20 * time.Hour)}, Refused: read.Refused}
+	b := accountPlan{Name: "b", Known: true, Admits: true, Goes: true, Urgency: 0.091, NoFive: true, Week: winAt{Used: 0.22, Reset: now.Add(68 * time.Hour)}}
+	// b held: no switch to a, and the advice says why.
+	adv := choose([]accountPlan{a, b}, "b", 24*time.Hour, c)
+	if adv.Switch || adv.Account != "b" || adv.Rule != 3 || !strings.Contains(adv.Why, "account a is at claude-fable-5-2's own limit until 12-04 18:00 UTC and refused there: none to switch to until then") {
+		t.Errorf("b held, a refusing: %+v", adv)
+	}
+	// Without the refusal it is as it was: a, by its room.
+	free := a
+	free.Refused = nil
+	if adv := choose([]accountPlan{free, b}, "b", 24*time.Hour, c); !adv.Switch || adv.Account != "a" || strings.Contains(adv.Why, "refused") {
+		t.Errorf("a not refusing: %+v", adv)
+	}
+	// a held and refusing: judged as before (it has the most room), and
+	// nothing is said of an account to switch to.
+	if adv := choose([]accountPlan{a, b}, "a", 24*time.Hour, c); adv.Switch || adv.Account != "a" || strings.Contains(adv.Why, "none to switch to") {
+		t.Errorf("a held, refusing: %+v", adv)
+	}
+	// b held at its ceiling and a refusing: nowhere to go, said once.
+	full := b
+	full.NoFive, full.Five = false, winAt{Used: 0.9, Reset: now.Add(time.Hour)}
+	adv = choose([]accountPlan{a, full}, "b", 24*time.Hour, c)
+	if adv.Switch || adv.Account != "b" || adv.Rule != 4 || strings.Count(adv.Why, "refused there") != 1 || !strings.Contains(adv.Why, "only work that cannot wait") {
+		t.Errorf("b at its ceiling, a refusing: %+v", adv)
 	}
 }
