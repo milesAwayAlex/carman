@@ -1,0 +1,279 @@
+package runner
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"slices"
+	"strings"
+	"time"
+
+	"carman/internal/dispatch"
+	"carman/internal/dispatch/kube"
+	"carman/internal/dispatch/lifecycle/records"
+)
+
+// What a session's supervisor reports (Report.Kind); each is appended as
+// lifecycle.session.KIND.
+const (
+	KindPod        = "pod"  // a pod for a wake has started; its reply is the wake's input
+	KindTurn       = "turn" // the harness runs a turn
+	KindIdle       = "idle" // the turn ended; the pod waits out its grace
+	KindHeld       = "held" // no harness; the pod stays for registered commands
+	KindHot        = "hot"  // the pod ends; the volume stays
+	KindRegistered = "command.registered"
+	KindExited     = "command.exited"
+	KindRefused    = "gate.refused" // the stop was blocked: something still ran
+	KindEnded      = "gate.ended"   // at the second refusal, what ran was ended
+	KindFailed     = "failed"       // the supervisor could not go on
+)
+
+// Report is what a session's supervisor says.
+type Report struct {
+	Session string `json:"session"`
+	Kind    string `json:"kind"`
+	// Of pod: the wake's lifecycle (start, wake, compact), what the
+	// harness and its set-up are (filled into the profile at the first
+	// start), and the message the wake was started for.
+	Lifecycle string   `json:"lifecycle,omitempty"`
+	Harness   string   `json:"harness,omitempty"`
+	Flags     []string `json:"flags,omitempty"`
+	MCP       []string `json:"mcp,omitempty"`
+	Message   string   `json:"message,omitempty"`
+	// Of command.registered and command.exited.
+	Command *Command `json:"command,omitempty"`
+	// Of gate.refused and gate.ended: what ran, in words.
+	What []string `json:"what,omitempty"`
+	// Why, in words: of hot, failed, and the turn's messages.
+	Reason string `json:"reason,omitempty"`
+	// Of turn: the messages it was given.
+	Messages []string `json:"messages,omitempty"`
+}
+
+// PodReply is what a pod is told at its start: the task, what to answer,
+// the profile as frozen.
+type PodReply struct {
+	Session string  `json:"session"`
+	Profile Profile `json:"profile"`
+	// First is that the session has not had a pod before.
+	First bool `json:"first"`
+	// Task is the session's task, Children its children, as the manager
+	// is shown them at each wake.
+	Task     Task    `json:"task"`
+	Children []Child `json:"children,omitempty"`
+	// Answer are the messages the session was woken or started for that
+	// its first turn answers, if it does not answer them itself.
+	Answer []string `json:"answer,omitempty"`
+}
+
+// Child is a child task, as its parent's session is shown it.
+type Child struct {
+	ID, Title, State, Agent string
+	First                   string `json:",omitempty"` // its result's first line
+	Settled                 string `json:",omitempty"`
+}
+
+// Report takes what a session's supervisor says, from the pod named, and
+// records it. The caller has been checked to act as the session.
+func (r *Runner) Report(ctx context.Context, pod string, rep Report) (any, error) {
+	s, err := r.session(ctx, rep.Session)
+	if err != nil {
+		return nil, err
+	}
+	if !r.Runs(s.Agent) {
+		return nil, fmt.Errorf("%w: session %s", ErrNotRun, s.ID)
+	}
+	detail := map[string]any{"pod": pod}
+	var change func(*Session) error
+	switch rep.Kind {
+	case KindPod:
+		return r.pod(ctx, pod, s, rep)
+	case KindTurn:
+		detail["messages"] = rep.Messages
+		change = func(x *Session) error { x.Tier, x.Activity = records.TierPod, records.Turn; return nil }
+	case KindIdle:
+		change = func(x *Session) error { x.Tier, x.Activity = records.TierPod, records.Idle; return nil }
+	case KindHeld:
+		change = func(x *Session) error { x.Tier, x.Activity = records.TierHeld, records.NoHarn; return nil }
+	case KindHot:
+		detail["reason"] = rep.Reason
+		change = func(x *Session) error {
+			if x.Tier == records.TierPod || x.Tier == records.TierHeld {
+				x.Tier = records.TierHot
+			}
+			x.Activity = records.NoHarn
+			return nil
+		}
+	case KindRegistered, KindExited:
+		if rep.Command == nil || rep.Command.ID == "" {
+			return nil, fmt.Errorf("%w: %s says which command", dispatch.ErrInvalid, rep.Kind)
+		}
+		cmd := *rep.Command
+		detail["command"] = cmd
+		change = func(x *Session) error {
+			i := slices.IndexFunc(x.Commands, func(c Command) bool { return c.ID == cmd.ID })
+			if i < 0 {
+				x.Commands = append(x.Commands, cmd)
+			} else {
+				x.Commands[i] = cmd
+			}
+			// What a session keeps on record of its commands: those that
+			// run, and the last twenty that ended.
+			x.Commands = trimCommands(x.Commands, 20)
+			return nil
+		}
+	case KindRefused, KindEnded:
+		detail["what"] = rep.What
+	case KindFailed:
+		detail["reason"] = rep.Reason
+	default:
+		return nil, fmt.Errorf("%w: a supervisor says pod, turn, idle, held, hot, command.registered, command.exited, gate.refused, gate.ended or failed; got %q", dispatch.ErrInvalid, rep.Kind)
+	}
+	_, err = r.Records.SessionEvent(ctx, s.ID, rep.Kind, detail, change)
+	return map[string]string{"session": s.ID, "kind": rep.Kind}, err
+}
+
+func trimCommands(cs []Command, keep int) []Command {
+	var running, ended []Command
+	for _, c := range cs {
+		if c.Exited == nil {
+			running = append(running, c)
+		} else {
+			ended = append(ended, c)
+		}
+	}
+	if len(ended) > keep {
+		ended = ended[len(ended)-keep:]
+	}
+	return append(ended, running...)
+}
+
+// pod records a wake's pod and fills what the first start says into the
+// frozen profile: the harness's version, its flags, its MCP servers and
+// the image's digest. A later start does not change them.
+func (r *Runner) pod(ctx context.Context, pod string, s Session, rep Report) (any, error) {
+	digest := ""
+	if s.Profile.ImageDigest == "" && pod != "" {
+		digest = r.imageID(ctx, pod)
+	}
+	first := s.Profile.Harness == ""
+	wake := rep.Lifecycle
+	if wake == "" {
+		wake = Woken
+	}
+	now := r.now()
+	ss, err := r.Records.SessionEvent(ctx, s.ID, KindPod,
+		map[string]any{"pod": pod, "lifecycle": wake, "harness": rep.Harness, "message": rep.Message, "image": digest},
+		func(x *Session) error {
+			x.Tier, x.Activity = records.TierPod, records.NoHarn
+			if x.Profile.Harness == "" {
+				x.Profile.Harness = rep.Harness
+				x.Profile.Flags = rep.Flags
+				x.Profile.MCP = rep.MCP
+			}
+			if x.Profile.ImageDigest == "" {
+				x.Profile.ImageDigest = digest
+			}
+			// A wake only to compact does not count as one for work: the
+			// session's going cold is reckoned from the last that did.
+			if wake != Compact {
+				x.LastWake = now
+				x.LastWakeKind = map[string]string{Start: "start"}[wake]
+				if x.LastWakeKind == "" {
+					x.LastWakeKind = "message"
+				}
+			}
+			return nil
+		})
+	if err != nil {
+		return nil, err
+	}
+	reply := PodReply{Session: ss.ID, Profile: ss.Profile, First: first}
+	if t, ok, err := r.Records.Task(ctx, ss.Task); err == nil && ok {
+		reply.Task = t
+		if kids, err := r.Records.Children(ctx, t.ID); err == nil {
+			for _, k := range kids {
+				c := Child{ID: k.ID, Title: k.Title, State: k.State, Agent: k.Agent, Settled: k.Settled}
+				if k.Result != nil {
+					c.First = k.Result.First
+				}
+				reply.Children = append(reply.Children, c)
+			}
+		}
+	}
+	for _, w := range ss.Wakes {
+		if w.Kind == "message" && w.Ref != "" {
+			reply.Answer = append(reply.Answer, w.Ref)
+		}
+	}
+	return reply, nil
+}
+
+// imageID is the digest of the image a pod's first container runs, as the
+// cluster says it; "" when it does not yet.
+func (r *Runner) imageID(ctx context.Context, pod string) string {
+	if r.Kube == nil {
+		return ""
+	}
+	var p struct {
+		Status struct {
+			ContainerStatuses []struct {
+				ImageID string `json:"imageID"`
+			} `json:"containerStatuses"`
+		} `json:"status"`
+	}
+	if err := r.Kube.Do(ctx, http.MethodGet, r.Kube.Path("pods")+"/"+pod, nil, &p); err != nil {
+		return ""
+	}
+	for _, c := range p.Status.ContainerStatuses {
+		if c.ImageID != "" {
+			return strings.TrimPrefix(c.ImageID, "docker-pullable://")
+		}
+	}
+	return ""
+}
+
+// Reconcile puts on record as hot a session the record says has a pod
+// whose pod is gone without saying so (ended from outside, the node lost):
+// none of its pods is pending or running, and it has been so for more than
+// a minute. It gives how many it changed.
+func (r *Runner) Reconcile(ctx context.Context, sessions []Session) (int, error) {
+	if r.Kube == nil {
+		return 0, nil
+	}
+	var list struct {
+		Items []struct {
+			Metadata struct {
+				Labels map[string]string `json:"labels"`
+			} `json:"metadata"`
+			Status struct {
+				Phase string `json:"phase"`
+			} `json:"status"`
+		} `json:"items"`
+	}
+	if err := r.Kube.Do(ctx, http.MethodGet, r.Kube.List("pods", LabelLifecycle+"=session"), nil, &list); err != nil {
+		return 0, err
+	}
+	alive := map[string]bool{}
+	for _, p := range list.Items {
+		if p.Status.Phase == "Pending" || p.Status.Phase == "Running" || p.Status.Phase == "" {
+			alive[p.Metadata.Labels[LabelSession]] = true
+		}
+	}
+	n := 0
+	for _, s := range sessions {
+		if (s.Tier != records.TierPod && s.Tier != records.TierHeld) || alive[kube.LabelValue(s.ID)] || r.now().Sub(s.Changed) < time.Minute {
+			continue
+		}
+		if _, err := r.Records.SessionEvent(ctx, s.ID, KindHot, map[string]any{"reason": "its pod ended without saying so"}, func(x *Session) error {
+			if x.Tier == records.TierPod || x.Tier == records.TierHeld {
+				x.Tier, x.Activity = records.TierHot, records.NoHarn
+			}
+			return nil
+		}); err != nil {
+			return n, err
+		}
+		n++
+	}
+	return n, nil
+}

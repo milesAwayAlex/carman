@@ -112,6 +112,11 @@ type Starter struct {
 	// CronJobs must be suspended, or the cluster would start them on its
 	// own as well: a start of one that is not is refused.
 	Scheduled map[string]bool
+	// Amend, when set, is given every Job before it is made, and may
+	// change it: the session runner puts a session's volume and frozen
+	// profile on the Job of a wake. An error means the attempt did not
+	// start.
+	Amend func(ctx context.Context, a dispatch.Attempt, job map[string]any) error
 }
 
 var _ dispatch.Starter = (*Starter)(nil)
@@ -319,8 +324,23 @@ func (s *Starter) job(ctx context.Context, a dispatch.Attempt, name string) (map
 		}
 		c["args"] = args
 	}
-	return map[string]any{"apiVersion": "batch/v1", "kind": "Job", "metadata": jobMeta, "spec": spec}, nil
+	job := map[string]any{"apiVersion": "batch/v1", "kind": "Job", "metadata": jobMeta, "spec": spec}
+	if s.Amend != nil {
+		if err := s.Amend(ctx, a, job); err != nil {
+			return nil, err
+		}
+	}
+	return job, nil
 }
+
+// Template is the job template of the CronJob a class names, as the
+// cluster has it, and whether that CronJob is suspended.
+func (s *Starter) Template(ctx context.Context, class string) (map[string]any, bool, error) {
+	return s.template(ctx, class)
+}
+
+// Dig is a value inside decoded JSON, by its keys; nil where there is none.
+func Dig(m map[string]any, keys ...string) any { return dig(m, keys...) }
 
 func dig(m map[string]any, keys ...string) any {
 	var v any = m
@@ -355,3 +375,6 @@ func stringMap(v any) map[string]string {
 	}
 	return out
 }
+
+// LabelValue is a form of s that a label may hold.
+func LabelValue(s string) string { return labelValue(s) }

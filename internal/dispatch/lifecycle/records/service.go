@@ -1,0 +1,832 @@
+package records
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"carman/internal/dispatch"
+	"carman/internal/dispatch/message"
+)
+
+// Service keeps the records and says who may change them.
+type Service struct {
+	Store Store
+	Now   func() time.Time
+	// Creators are the agents that may create top-level tasks on the
+	// owner's behalf, each with how many in a day: the grant of
+	// addsItems on an agent's entry (ADR new-agents-add-items). Nobody
+	// unless named; the owner and his machine always may.
+	Creators map[string]int
+	// Agents says whether an agent runs its sessions under the lifecycle
+	// (lifecycle: sessions on its entry); nil takes any agent.
+	Agents func(name string) bool
+	// SessionOf checks that a session an agent names is its own, where
+	// the session is not one of these records (an interactive session
+	// that creates a top-level task); nil does not check.
+	SessionOf func(ctx context.Context, c message.Caller, session string) error
+	// Grace is how long a child whose parent finished goes on before the
+	// reconciler cancels it, so that the owner may take it (10 minutes
+	// when zero).
+	Grace time.Duration
+	// StalledAfter is how long an unfinished task may go with nothing
+	// happening to it before the owner's view shows it stalled (2 hours
+	// when zero).
+	StalledAfter time.Duration
+	// Starter starts a task's first session, once the task is recorded
+	// (the runner); nil starts none.
+	Starter Starter
+	// Tell sends a message from the dispatcher itself: a child's end to
+	// its parent's session. Nil tells nobody.
+	Tell func(ctx context.Context, to, body string) error
+	// Log says what went wrong where nobody is waiting on an answer.
+	Log func(msg string, args ...any)
+
+	creating sync.Mutex // the count of a grant is read and added under it
+}
+
+func (s *Service) now() time.Time {
+	if s.Now != nil {
+		return s.Now().UTC()
+	}
+	return time.Now().UTC()
+}
+
+func (s *Service) grace() time.Duration {
+	if s.Grace > 0 {
+		return s.Grace
+	}
+	return 10 * time.Minute
+}
+
+func (s *Service) stalledAfter() time.Duration {
+	if s.StalledAfter > 0 {
+		return s.StalledAfter
+	}
+	return 2 * time.Hour
+}
+
+// Starter starts a task's session: freezes its profile, calls
+// StartSession, makes its volume and its pod.
+type Starter interface {
+	Begin(ctx context.Context, taskID string) (Session, error)
+}
+
+func (s *Service) log(msg string, args ...any) {
+	if s.Log != nil {
+		s.Log(msg, args...)
+	}
+}
+
+// actor is who acts: the caller, as the token says, and the task whose
+// session it acts in, if it names one of these records' sessions.
+type actor struct {
+	who     string
+	owns    bool // the owner or his machine
+	session string
+	task    string
+	// dispatcher: the dispatcher itself acts, for onBehalf.
+	dispatcher bool
+	onBehalf   string
+}
+
+func who(c message.Caller) string {
+	switch {
+	case c.Owner:
+		return message.Owner
+	case c.Host:
+		return "place/" + c.Agent
+	}
+	return "agent/" + c.Agent
+}
+
+func (s *Service) actor(ctx context.Context, c message.Caller, session string) (actor, error) {
+	a := actor{who: who(c), owns: c.Owner || c.Host, session: session}
+	if !a.owns && (c.Agent == "" || c.Pod == "") {
+		return a, fmt.Errorf("%w: tasks are for the owner, his machine and agents in their pods, by the pod's own token", ErrForbidden)
+	}
+	if session == "" || c.Owner {
+		a.session = ""
+		return a, nil
+	}
+	ss, ok, err := s.Store.Session(ctx, session)
+	if err != nil {
+		return a, err
+	}
+	if ok {
+		if ss.Agent != c.Agent || c.Host {
+			return a, fmt.Errorf("%w: session %s is not %s's", ErrForbidden, short(session), a.who)
+		}
+		a.task = ss.Task
+		return a, nil
+	}
+	if s.SessionOf != nil {
+		if err := s.SessionOf(ctx, c, session); err != nil {
+			return a, fmt.Errorf("%w: %v", ErrForbidden, err)
+		}
+	}
+	return a, nil
+}
+
+func short(id string) string {
+	if len(id) > 8 {
+		return id[:8]
+	}
+	return id
+}
+
+// NewTask is what Create is given.
+type NewTask struct {
+	Title    string    `json:"title"`
+	Brief    string    `json:"brief,omitempty"`
+	Done     string    `json:"done,omitempty"`
+	Agent    string    `json:"agent,omitempty"`
+	Model    string    `json:"model,omitempty"`
+	Effort   string    `json:"effort,omitempty"`
+	Budget   int64     `json:"budget,omitempty"`
+	Deadline time.Time `json:"deadline,omitzero"`
+	// Parent is given by the owner or his machine to make a child; a
+	// session of a task makes children of its own task without it.
+	Parent string `json:"parent,omitempty"`
+	// Top: a task's session with the grant makes a top-level task, not
+	// a child of its own.
+	Top bool `json:"top,omitempty"`
+	// Session is the caller's own session, its claim.
+	Session string `json:"session,omitempty"`
+}
+
+var efforts = map[string]bool{"": true, "low": true, "medium": true, "high": true, "xhigh": true, "max": true}
+
+// Create makes a task: top-level by the owner, his machine or an agent
+// with the grant (on the owner's behalf), or a child of the task whose
+// session asks, at most MaxDepth deep, drawing on its parent's budget and
+// deadline.
+func (s *Service) Create(ctx context.Context, c message.Caller, in NewTask) (Task, error) {
+	a, err := s.actor(ctx, c, in.Session)
+	if err != nil {
+		return Task{}, err
+	}
+	return s.create(ctx, a, c.Agent, in)
+}
+
+// CreateAs makes a task for the dispatcher itself (a message to an agent
+// under the lifecycle becomes a task): creator is the sender's address,
+// onBehalf whom it is for; no grant is asked.
+func (s *Service) CreateAs(ctx context.Context, creator, onBehalf string, in NewTask) (Task, error) {
+	if creator == "" {
+		return Task{}, fmt.Errorf("%w: a task has a creator", ErrInvalid)
+	}
+	t, err := s.create(ctx, actor{who: creator, owns: true, dispatcher: true, onBehalf: onBehalf}, "", in)
+	return t, err
+}
+
+func (s *Service) create(ctx context.Context, a actor, agent string, in NewTask) (Task, error) {
+	t, err := s.record(ctx, a, agent, in)
+	if err != nil || s.Starter == nil {
+		return t, err
+	}
+	if _, err := s.Starter.Begin(ctx, t.ID); err != nil {
+		s.log("a task's first session did not start", "task", t.ID, "error", err)
+		if u, err2 := s.SetStateAs(ctx, "dispatcher", t.ID, Escalated, "its first session did not start: "+err.Error()); err2 == nil {
+			t = u
+		}
+	}
+	if u, ok, err := s.Store.Task(ctx, t.ID); err == nil && ok {
+		t = u
+	}
+	return t, nil
+}
+
+func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask) (Task, error) {
+	in.Title = strings.TrimSpace(in.Title)
+	in.Done = strings.TrimSpace(in.Done)
+	if in.Done == "" && a.dispatcher {
+		in.Done = "What the brief asks is done, and its sender is answered."
+	}
+	switch {
+	case in.Done == "":
+		return Task{}, fmt.Errorf("%w: a task says before work starts how it is known to be done (its done-criterion)", ErrInvalid)
+	case in.Title == "" || strings.Contains(in.Title, "\n") || len(in.Title) > 200:
+		return Task{}, fmt.Errorf("%w: a task needs a title of one line, at most 200 bytes; the rest goes in its brief", ErrInvalid)
+	case len(in.Brief) > 32<<10 || len(in.Done) > 4<<10:
+		return Task{}, fmt.Errorf("%w: a brief is at most 32 KiB and a done-criterion 4 KiB; put more in a file or a repository and name it", ErrInvalid)
+	case !efforts[in.Effort]:
+		return Task{}, fmt.Errorf("%w: effort is low, medium, high, xhigh or max", ErrInvalid)
+	case in.Budget < 0:
+		return Task{}, fmt.Errorf("%w: a budget is a number of weighted tokens", ErrInvalid)
+	}
+	parent := in.Parent
+	if parent != "" && !a.owns {
+		if parent != a.task {
+			return Task{}, fmt.Errorf("%w: an agent's session makes children of its own task only", ErrForbidden)
+		}
+	}
+	if parent == "" && !in.Top {
+		parent = a.task
+	}
+	now := s.now()
+	t := Task{ID: newTaskID(now), Title: in.Title, Brief: in.Brief, Done: in.Done, Creator: a.who,
+		CreatorSession: a.session, Agent: in.Agent, Model: in.Model, Effort: in.Effort, Budget: in.Budget,
+		Deadline: in.Deadline.UTC(), State: Open, Depth: 1, Created: now, Changed: now}
+	if a.dispatcher {
+		t.OnBehalf = a.onBehalf
+	}
+	if parent == "" {
+		if !a.owns {
+			s.creating.Lock()
+			defer s.creating.Unlock()
+			n, ok := s.Creators[agent]
+			if !ok || n <= 0 {
+				return Task{}, fmt.Errorf("%w: a top-level task is made by the owner, his machine, or an agent the installation lets add work on his behalf (addsItems on its entry); %s is none of them", ErrForbidden, a.who)
+			}
+			made, err := s.madeSince(ctx, a.who, now.Add(-24*time.Hour))
+			if err != nil {
+				return Task{}, err
+			}
+			if made >= n {
+				return Task{}, fmt.Errorf("%w: %s has made %d top-level tasks in the last 24 hours, as many as the installation lets it (addsItems: %d)", ErrForbidden, a.who, made, n)
+			}
+			t.OnBehalf = message.Owner
+		}
+		if t.Agent == "" {
+			return Task{}, fmt.Errorf("%w: a top-level task names the agent whose sessions do it", ErrInvalid)
+		}
+	}
+	if t.Agent != "" && s.Agents != nil && !s.Agents(t.Agent) {
+		return Task{}, fmt.Errorf("%w: agent %s does not run its sessions under the lifecycle (lifecycle: sessions on its entry)", ErrInvalid, t.Agent)
+	}
+	err := s.Store.Update(ctx, func(tx Tx) error {
+		t.Created, t.Changed = tx.Now(), tx.Now()
+		if parent != "" {
+			p, ok, err := tx.Task(parent)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				return fmt.Errorf("%w: no task %s", ErrNotFound, parent)
+			}
+			if Finished(p.State) {
+				return fmt.Errorf("%w: task %s is %s; a finished task makes no children", ErrInvalid, p.ID, p.State)
+			}
+			if p.Depth >= MaxDepth {
+				return fmt.Errorf("%w: task %s is %d deep, the most there is (%d); do the work in it, or ask its parent", ErrInvalid, p.ID, p.Depth, MaxDepth)
+			}
+			t.Parent, t.Depth = p.ID, p.Depth+1
+			if t.OnBehalf == "" {
+				if t.OnBehalf = p.OnBehalf; t.OnBehalf == "" {
+					t.OnBehalf = p.Creator
+				}
+			}
+			if t.Agent == "" {
+				t.Agent = p.Agent
+			}
+			if t.Model == "" && t.Agent == p.Agent {
+				t.Model = p.Model
+			}
+			if p.Budget > 0 {
+				used, err := treeUsage(tx, p)
+				if err != nil {
+					return err
+				}
+				left := p.Budget - used
+				if left <= 0 {
+					return fmt.Errorf("%w: task %s has spent its budget (%d of %d weighted tokens)", ErrInvalid, p.ID, used, p.Budget)
+				}
+				if t.Budget == 0 || t.Budget > left {
+					t.Budget = left
+				}
+			}
+			if !p.Deadline.IsZero() && (t.Deadline.IsZero() || t.Deadline.After(p.Deadline)) {
+				t.Deadline = p.Deadline
+			}
+		}
+		if !t.Deadline.IsZero() && !t.Deadline.After(t.Created) {
+			return fmt.Errorf("%w: the deadline %s has passed", ErrInvalid, t.Deadline.Format(time.RFC3339))
+		}
+		if err := tx.PutTask(t); err != nil {
+			return err
+		}
+		return taskEvent(tx, TaskCreated, t, map[string]any{"title": t.Title, "creator": t.Creator,
+			"creator_session": t.CreatorSession, "on_behalf": t.OnBehalf, "parent": t.Parent, "agent": t.Agent,
+			"budget": t.Budget, "deadline": t.Deadline})
+	})
+	return t, err
+}
+
+func (s *Service) madeSince(ctx context.Context, creator string, since time.Time) (int, error) {
+	ts, err := s.Store.Tasks(ctx, TaskFilter{Since: since})
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, t := range ts {
+		if t.Creator == creator && t.Parent == "" && t.Created.After(since) {
+			n++
+		}
+	}
+	return n, nil
+}
+
+// treeUsage is what a task and all below it used.
+func treeUsage(tx Tx, t Task) (int64, error) {
+	sum := t.Usage
+	kids, err := tx.Children(t.ID)
+	if err != nil {
+		return 0, err
+	}
+	for _, k := range kids {
+		n, err := treeUsage(tx, k)
+		if err != nil {
+			return 0, err
+		}
+		sum += n
+	}
+	return sum, nil
+}
+
+func taskEvent(tx Tx, typ string, t Task, data map[string]any) error {
+	if data == nil {
+		data = map[string]any{}
+	}
+	data["state"] = t.State
+	b, err := json.Marshal(data)
+	if err != nil {
+		return err
+	}
+	return tx.Append(dispatch.Event{ID: eventID(typ, t.ID), Type: typ, Source: dispatch.Source, Subject: t.ID, Time: tx.Now(), Data: b})
+}
+
+// act changes one task under its lock: may says whether the actor may,
+// change makes the change and names the event.
+func (s *Service) act(ctx context.Context, id string, change func(tx Tx, t *Task) (typ string, data map[string]any, err error)) (Task, error) {
+	var out Task
+	var told string
+	err := s.Store.Update(ctx, func(tx Tx) error {
+		t, ok, err := tx.Task(id)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return fmt.Errorf("%w: no task %s", ErrNotFound, id)
+		}
+		typ, data, err := change(tx, &t)
+		if err != nil || typ == "" {
+			out = t
+			return err
+		}
+		t.Changed = tx.Now()
+		if err := tx.PutTask(t); err != nil {
+			return err
+		}
+		out, told = t, typ
+		return taskEvent(tx, typ, t, data)
+	})
+	if err == nil && out.Parent != "" && (told == TaskFinished || told == TaskSettled && out.Settled == Handed) {
+		s.tellParent(ctx, out)
+	}
+	return out, err
+}
+
+// tellParent tells the latest session of a child's parent that the child
+// finished, or was handed to the owner: a wake for it.
+func (s *Service) tellParent(ctx context.Context, t Task) {
+	if s.Tell == nil {
+		return
+	}
+	p, ok, err := s.Store.Task(ctx, t.Parent)
+	if err != nil || !ok || len(p.Sessions) == 0 || Finished(p.State) {
+		return
+	}
+	var body string
+	if t.Settled == Handed {
+		body = fmt.Sprintf("Your task %s's child %s (%s) was handed to the owner; it is settled and goes on as his.", p.ID, t.ID, t.Title)
+	} else {
+		first := ""
+		if t.Result != nil {
+			first = t.Result.First
+		}
+		body = fmt.Sprintf("Your task %s's child %s (%s) is %s: %s", p.ID, t.ID, t.Title, t.State, first)
+		if t.Settled == "" {
+			body += fmt.Sprintf("\nCollect it when you have taken its result: dispatcher task settle %s collect (dispatcher task show %s for its report).", t.ID, t.ID)
+		}
+	}
+	to := message.SessionAddress(p.Sessions[len(p.Sessions)-1])
+	if err := s.Tell(ctx, to, body); err != nil {
+		s.log("a child's end was not told to its parent's session", "task", t.ID, "parent", p.ID, "error", err)
+	}
+}
+
+func (a actor) intervene(t *Task, now time.Time, what string) {
+	if a.task == t.ID {
+		return
+	}
+	t.Interventions = append(t.Interventions, Intervention{At: now, Who: a.who, What: what})
+}
+
+// own says whether the actor may act on a task as its own: the owner,
+// his machine, or a session of the task.
+func (a actor) own(t Task) bool { return a.owns || (a.task != "" && a.task == t.ID) }
+
+// unsettled are a task's children that are not settled.
+func unsettled(tx Tx, id string) ([]Task, error) {
+	kids, err := tx.Children(id)
+	if err != nil {
+		return nil, err
+	}
+	var out []Task
+	for _, k := range kids {
+		if k.Settled == "" {
+			out = append(out, k)
+		}
+	}
+	return out, nil
+}
+
+func childrenWords(kids []Task) string {
+	var parts []string
+	for _, k := range kids {
+		parts = append(parts, fmt.Sprintf("%s (%s)", k.ID, k.State))
+	}
+	return strings.Join(parts, ", ")
+}
+
+// Finish ends a task done or failed, with its result. A task with
+// children not settled is refused: each is collected, cancelled or
+// handed to the owner first (Settle).
+func (s *Service) Finish(ctx context.Context, c message.Caller, session, id, state string, r Result) (Task, error) {
+	a, err := s.actor(ctx, c, session)
+	if err != nil {
+		return Task{}, err
+	}
+	return s.finish(ctx, a, id, state, r, false)
+}
+
+// FinishAs ends a task for the dispatcher itself (its runner: a deadline
+// passed), whatever its children are: the reconciler cancels them after
+// the grace.
+func (s *Service) FinishAs(ctx context.Context, by, id, state string, r Result) (Task, error) {
+	return s.finish(ctx, actor{who: by, owns: true}, id, state, r, true)
+}
+
+func (s *Service) finish(ctx context.Context, a actor, id, state string, r Result, force bool) (Task, error) {
+	if state != Done && state != Failed {
+		return Task{}, fmt.Errorf("%w: a task finishes done or failed (cancel is its own)", ErrInvalid)
+	}
+	r.First = strings.TrimSpace(r.First)
+	if r.First == "" || strings.Contains(r.First, "\n") {
+		return Task{}, fmt.Errorf("%w: a result has a first line that says it", ErrInvalid)
+	}
+	if len(r.Report) > 64<<10 {
+		return Task{}, fmt.Errorf("%w: a report is at most 64 KiB; put more in a file or a repository and link it", ErrInvalid)
+	}
+	return s.act(ctx, id, func(tx Tx, t *Task) (string, map[string]any, error) {
+		if !a.own(*t) {
+			return "", nil, fmt.Errorf("%w: task %s is finished by its own session or the owner", ErrForbidden, t.ID)
+		}
+		if Finished(t.State) {
+			return "", nil, fmt.Errorf("%w: task %s is already %s", ErrInvalid, t.ID, t.State)
+		}
+		kids, err := unsettled(tx, t.ID)
+		if err != nil {
+			return "", nil, err
+		}
+		if len(kids) > 0 && !force {
+			return "", nil, fmt.Errorf("%w: task %s has children not settled: %s; collect each that finished, cancel or hand to the owner the others (dispatcher task settle ID collect|cancel|hand)", ErrInvalid, t.ID, childrenWords(kids))
+		}
+		t.State, t.Waits, t.Result, t.Finished = state, "", &r, tx.Now()
+		a.intervene(t, tx.Now(), "finished it "+state)
+		return TaskFinished, map[string]any{"first": r.First, "by": a.who, "parent": t.Parent, "unsettled": len(kids)}, nil
+	})
+}
+
+// Cancel ends a task cancelled: by the owner, his machine, the session of
+// its parent, or the agent's session that created it. Its children are
+// cancelled by the reconciler after the grace.
+func (s *Service) Cancel(ctx context.Context, c message.Caller, session, id, why string) (Task, error) {
+	a, err := s.actor(ctx, c, session)
+	if err != nil {
+		return Task{}, err
+	}
+	return s.act(ctx, id, func(tx Tx, t *Task) (string, map[string]any, error) {
+		creator := t.Creator == a.who && !a.owns && a.task != t.ID && (t.CreatorSession == "" || t.CreatorSession == a.session)
+		if !a.owns && !(a.task != "" && a.task == t.Parent) && !creator {
+			return "", nil, fmt.Errorf("%w: task %s is cancelled by the owner, its parent's session or whoever created it", ErrForbidden, t.ID)
+		}
+		if Finished(t.State) {
+			return "", nil, fmt.Errorf("%w: task %s is already %s", ErrInvalid, t.ID, t.State)
+		}
+		cancel(t, tx.Now(), a, why)
+		return TaskFinished, map[string]any{"first": t.Result.First, "by": a.who, "parent": t.Parent}, nil
+	})
+}
+
+func cancel(t *Task, now time.Time, a actor, why string) {
+	first := "cancelled by " + a.who
+	if why = strings.TrimSpace(why); why != "" {
+		first += ": " + strings.ReplaceAll(why, "\n", " ")
+	}
+	t.State, t.Waits, t.Result, t.Finished = Cancelled, "", &Result{First: first}, now
+	if t.Parent != "" && a.task == t.Parent {
+		t.Settled = Dropped
+	}
+	a.intervene(t, now, first)
+}
+
+// Settle settles a child with its parent: collect one that finished,
+// cancel one, or hand one to the owner, which it goes on as his. By the
+// parent's session, the owner or his machine.
+func (s *Service) Settle(ctx context.Context, c message.Caller, session, id, how, note string) (Task, error) {
+	a, err := s.actor(ctx, c, session)
+	if err != nil {
+		return Task{}, err
+	}
+	return s.act(ctx, id, func(tx Tx, t *Task) (string, map[string]any, error) {
+		if t.Parent == "" {
+			return "", nil, fmt.Errorf("%w: task %s is top-level; only a child is settled with its parent", ErrInvalid, t.ID)
+		}
+		if !a.owns && a.task != t.Parent {
+			return "", nil, fmt.Errorf("%w: a child is settled by its parent's session or the owner", ErrForbidden)
+		}
+		if t.Settled != "" {
+			return "", nil, fmt.Errorf("%w: task %s is already settled (%s)", ErrInvalid, t.ID, t.Settled)
+		}
+		now := tx.Now()
+		switch how {
+		case "collect":
+			if !Finished(t.State) {
+				return "", nil, fmt.Errorf("%w: task %s is %s; only a finished child is collected (or cancel it, or hand it to the owner)", ErrInvalid, t.ID, t.State)
+			}
+			t.Settled = Collected
+		case "cancel":
+			if !Finished(t.State) {
+				cancel(t, now, a, note)
+			}
+			t.Settled = Dropped
+		case "hand":
+			t.Settled = Handed
+			t.Interventions = append(t.Interventions, Intervention{At: now, Who: a.who, What: "handed to the owner: " + note})
+		default:
+			return "", nil, fmt.Errorf("%w: a child is settled by collect, cancel or hand", ErrInvalid)
+		}
+		return TaskSettled, map[string]any{"settled": t.Settled, "by": a.who, "parent": t.Parent, "note": note}, nil
+	})
+}
+
+// Progress is the line a task's session says of where it is.
+func (s *Service) Progress(ctx context.Context, c message.Caller, session, id, line string) (Task, error) {
+	a, err := s.actor(ctx, c, session)
+	if err != nil {
+		return Task{}, err
+	}
+	line = strings.TrimSpace(strings.ReplaceAll(line, "\n", " "))
+	if len(line) > 300 {
+		line = line[:300]
+	}
+	return s.act(ctx, id, func(tx Tx, t *Task) (string, map[string]any, error) {
+		if !a.own(*t) {
+			return "", nil, fmt.Errorf("%w: a task's progress is said by its own session", ErrForbidden)
+		}
+		if Finished(t.State) {
+			return "", nil, fmt.Errorf("%w: task %s is %s", ErrInvalid, t.ID, t.State)
+		}
+		t.Progress = line
+		return TaskProgress, map[string]any{"progress": line}, nil
+	})
+}
+
+// SetState says a task is open, waiting (on what) or escalated (to the
+// owner, why): by its own session or the owner; the dispatcher itself
+// through SetStateAs.
+func (s *Service) SetState(ctx context.Context, c message.Caller, session, id, state, waits string) (Task, error) {
+	a, err := s.actor(ctx, c, session)
+	if err != nil {
+		return Task{}, err
+	}
+	return s.setState(ctx, a, id, state, waits)
+}
+
+// SetStateAs is SetState for the dispatcher itself (its runner).
+func (s *Service) SetStateAs(ctx context.Context, by, id, state, waits string) (Task, error) {
+	return s.setState(ctx, actor{who: by, owns: true}, id, state, waits)
+}
+
+func (s *Service) setState(ctx context.Context, a actor, id, state, waits string) (Task, error) {
+	if state != Open && state != Waiting && state != Escalated {
+		return Task{}, fmt.Errorf("%w: a task is set open, waiting or escalated (finish and cancel are their own)", ErrInvalid)
+	}
+	waits = strings.TrimSpace(strings.ReplaceAll(waits, "\n", " "))
+	return s.act(ctx, id, func(tx Tx, t *Task) (string, map[string]any, error) {
+		if !a.own(*t) {
+			return "", nil, fmt.Errorf("%w: a task's state is said by its own session or the owner", ErrForbidden)
+		}
+		if Finished(t.State) {
+			return "", nil, fmt.Errorf("%w: task %s is %s", ErrInvalid, t.ID, t.State)
+		}
+		if state == Open {
+			waits = ""
+		}
+		if t.State == state && t.Waits == waits {
+			return "", nil, nil
+		}
+		from := t.State
+		t.State, t.Waits = state, waits
+		a.intervene(t, tx.Now(), state+" "+waits)
+		return TaskState, map[string]any{"from": from, "waits": waits, "by": a.who}, nil
+	})
+}
+
+// StartSession records a new session of a task, with an id the
+// dispatcher chose, its profile frozen, in a pod.
+func (s *Service) StartSession(ctx context.Context, task string, p Profile) (Session, error) {
+	var out Session
+	err := s.Store.Update(ctx, func(tx Tx) error {
+		t, ok, err := tx.Task(task)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return fmt.Errorf("%w: no task %s", ErrNotFound, task)
+		}
+		if Finished(t.State) {
+			return fmt.Errorf("%w: task %s is %s", ErrInvalid, t.ID, t.State)
+		}
+		now := tx.Now()
+		out = Session{ID: NewSessionID(), Agent: t.Agent, Task: t.ID, Seq: len(t.Sessions) + 1, Tier: TierPod,
+			Activity: NoHarn, Profile: p, Created: now, Changed: now}
+		if err := tx.PutSession(out); err != nil {
+			return err
+		}
+		t.Sessions = append(t.Sessions, out.ID)
+		t.Changed = now
+		if err := tx.PutTask(t); err != nil {
+			return err
+		}
+		if err := taskEvent(tx, TaskSession, t, map[string]any{"session": out.ID, "seq": out.Seq}); err != nil {
+			return err
+		}
+		return sessionEvent(tx, SessionStarted, out, map[string]any{"profile": p})
+	})
+	return out, err
+}
+
+// SessionEvent changes a session's record and appends
+// lifecycle.session.KIND with detail, in one transaction: the way the
+// runner and the tiers say what they did.
+func (s *Service) SessionEvent(ctx context.Context, id, kind string, detail any, change func(*Session) error) (Session, error) {
+	if kind == "" || strings.ContainsAny(kind, " /") {
+		return Session{}, fmt.Errorf("%w: a session event's kind is a word, dots between parts", ErrInvalid)
+	}
+	var out Session
+	err := s.Store.Update(ctx, func(tx Tx) error {
+		ss, ok, err := tx.Session(id)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return fmt.Errorf("%w: no session %s", ErrNotFound, id)
+		}
+		if change != nil {
+			if err := change(&ss); err != nil {
+				return err
+			}
+		}
+		ss.ID = id
+		ss.Changed = tx.Now()
+		if err := tx.PutSession(ss); err != nil {
+			return err
+		}
+		out = ss
+		return sessionEvent(tx, SessionPrefix+kind, ss, map[string]any{"detail": detail})
+	})
+	return out, err
+}
+
+func sessionEvent(tx Tx, typ string, ss Session, data map[string]any) error {
+	data["task"], data["tier"], data["activity"] = ss.Task, ss.Tier, ss.Activity
+	b, err := json.Marshal(data)
+	if err != nil {
+		return err
+	}
+	return tx.Append(dispatch.Event{ID: eventID(typ, ss.ID), Type: typ, Source: dispatch.Source, Subject: ss.ID, Time: tx.Now(), Data: b})
+}
+
+// Session is one session's record.
+func (s *Service) Session(ctx context.Context, id string) (Session, bool, error) {
+	return s.Store.Session(ctx, id)
+}
+
+// Sessions are the sessions a filter chooses.
+func (s *Service) Sessions(ctx context.Context, f SessionFilter) ([]Session, error) {
+	return s.Store.Sessions(ctx, f)
+}
+
+// Task is one task's record, for the dispatcher itself.
+func (s *Service) Task(ctx context.Context, id string) (Task, bool, error) {
+	return s.Store.Task(ctx, id)
+}
+
+// Children are a task's children, for the dispatcher itself.
+func (s *Service) Children(ctx context.Context, id string) ([]Task, error) {
+	return s.Store.Tasks(ctx, TaskFilter{Parent: id})
+}
+
+// Reconcile cancels the children whose parent finished more than the
+// grace ago and that are not settled, on record, and gives how many.
+func (s *Service) Reconcile(ctx context.Context) (int, error) {
+	open, err := s.Store.Tasks(ctx, TaskFilter{})
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, t := range open {
+		if t.Parent == "" || t.Settled != "" {
+			continue
+		}
+		var did bool
+		_, err := s.act(ctx, t.ID, func(tx Tx, t *Task) (string, map[string]any, error) {
+			if t.Settled != "" || Finished(t.State) {
+				return "", nil, nil
+			}
+			p, ok, err := tx.Task(t.Parent)
+			if err != nil || !ok || !Finished(p.State) || tx.Now().Sub(p.Finished) < s.grace() {
+				return "", nil, err
+			}
+			a := actor{who: "dispatcher", owns: true}
+			cancel(t, tx.Now(), a, fmt.Sprintf("its parent %s was %s at %s and it was not settled within %s", p.ID, p.State, p.Finished.Format("15:04"), s.grace()))
+			t.Settled = Dropped
+			did = true
+			return TaskFinished, map[string]any{"first": t.Result.First, "by": a.who, "parent": t.Parent, "reconciled": true}, nil
+		})
+		if err != nil {
+			return n, err
+		}
+		if did {
+			n++
+		}
+	}
+	return n, nil
+}
+
+// Seen is what the meter saw of one session: its last request, that
+// request's prompt, and what it used since the last record, weighted.
+type Seen struct {
+	Last     time.Time `json:"last"`
+	Prompt   int64     `json:"prompt,omitempty"`
+	Weighted int64     `json:"weighted,omitempty"`
+}
+
+// Observe takes what the meter saw of sessions into their records and
+// their tasks' usage. A session that is not one of these records is
+// passed by.
+func (s *Service) Observe(ctx context.Context, seen map[string]Seen) error {
+	ids := make([]string, 0, len(seen))
+	for id := range seen {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	for _, id := range ids {
+		v := seen[id]
+		if _, ok, err := s.Store.Session(ctx, id); err != nil || !ok {
+			if err != nil {
+				return err
+			}
+			continue
+		}
+		err := s.Store.Update(ctx, func(tx Tx) error {
+			ss, ok, err := tx.Session(id)
+			if err != nil || !ok {
+				return err
+			}
+			if v.Last.After(ss.LastRequest) {
+				ss.LastRequest, ss.PromptTokens = v.Last.UTC(), v.Prompt
+			}
+			ss.Usage += v.Weighted
+			ss.Changed = tx.Now()
+			if err := tx.PutSession(ss); err != nil {
+				return err
+			}
+			if v.Weighted > 0 {
+				t, ok, err := tx.Task(ss.Task)
+				if err != nil {
+					return err
+				}
+				if ok {
+					t.Usage += v.Weighted
+					if err := tx.PutTask(t); err != nil {
+						return err
+					}
+				}
+			}
+			return sessionEvent(tx, SessionObserved, ss, map[string]any{"last_request": ss.LastRequest,
+				"prompt_tokens": ss.PromptTokens, "weighted": v.Weighted})
+		})
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}

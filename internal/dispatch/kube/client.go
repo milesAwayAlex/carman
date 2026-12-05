@@ -144,6 +144,20 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any) err
 	return json.NewDecoder(resp.Body).Decode(out)
 }
 
+// Do is do, for the dispatcher's other parts that speak to the cluster
+// (the session runner): path is the whole path, from Path or Named.
+func (c *Client) Do(ctx context.Context, method, path string, body, out any) error {
+	return c.do(ctx, method, path, body, out)
+}
+
+// Path is the path of a kind of object in the client's namespace: jobs,
+// cronjobs, pods or persistentvolumeclaims.
+func (c *Client) Path(resource string) string { return c.path(resource) }
+
+// List is the path that lists resource, narrowed to the selector and to
+// the labels given.
+func (c *Client) List(resource string, labels ...string) string { return c.list(resource, labels...) }
+
 // list is the path that lists resource, narrowed to the selector and to
 // the labels given.
 func (c *Client) list(resource string, labels ...string) string {
@@ -168,7 +182,7 @@ func (c *Client) Selects(labels map[string]string) bool {
 
 func (c *Client) path(resource string) string {
 	group := "/apis/batch/v1"
-	if resource == "pods" {
+	if resource == "pods" || resource == "persistentvolumeclaims" {
 		group = "/api/v1"
 	}
 	return group + "/namespaces/" + c.Namespace + "/" + resource
