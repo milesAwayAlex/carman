@@ -385,7 +385,8 @@ func (s *Service) act(ctx context.Context, id string, change func(tx Tx, t *Task
 		out, told = t, typ
 		return taskEvent(tx, typ, t, data)
 	})
-	if err == nil && out.Parent != "" && (told == TaskFinished || told == TaskSettled && out.Settled == Handed) {
+	// Not when its parent's own session cancelled it (settled with it).
+	if err == nil && out.Parent != "" && (told == TaskFinished && out.Settled == "" || told == TaskSettled && out.Settled == Handed) {
 		s.tellParent(ctx, out)
 	}
 	return out, err
@@ -741,9 +742,13 @@ func (s *Service) Reconcile(ctx context.Context) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	unfinished := map[string]bool{}
+	for _, t := range open {
+		unfinished[t.ID] = true
+	}
 	n := 0
 	for _, t := range open {
-		if t.Parent == "" || t.Settled != "" {
+		if t.Parent == "" || t.Settled != "" || unfinished[t.Parent] {
 			continue
 		}
 		var did bool
