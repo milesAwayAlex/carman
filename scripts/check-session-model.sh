@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The model an interactive agent's sessions start on (ADR
-# new-agent-entry-keys), end to end in a trial with a real harness and no
+# 0093), end to end in a trial with a real harness and no
 # model: two standing agents in front of the stand-in, which answers as
 # whichever model it is asked for, so that a session's record says which
 # model its harness asked. One agent's entry says a model; the other's

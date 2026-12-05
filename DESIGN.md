@@ -871,7 +871,7 @@ which are the weakest parts. Three things are meant to keep that manageable:
   like who opened and closed a session, is changed only under the
   record's lock: a writer of the whole record keeps them as they are.
   Putting a session back by itself is described and not built.
-- An agent's entry (ADR new-agent-entry-keys, proposed): a word the
+- An agent's entry (ADR 0093, proposed): a word the
   chart does not know on an agent's entry or the dreamer's fails the
   render, named with its entry, where it was left out without a sound;
   and an interactive agent's entry may say `model`, the model its

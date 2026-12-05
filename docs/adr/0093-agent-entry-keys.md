@@ -1,4 +1,4 @@
-# new-agent-entry-keys: An agent's entry says only words the chart knows, and an interactive agent may say the model its sessions start on
+# 0093: An agent's entry says only words the chart knows, and an interactive agent may say the model its sessions start on
 
 Status: Proposed (2026-12-05).
 

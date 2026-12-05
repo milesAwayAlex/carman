@@ -1321,7 +1321,7 @@ cheap trial); the model is remembered with the session, so a restart of the
 pod and a message that opens it again use it too, and `--model default`
 gives it the pod's again. The pod's default is the model the agent's entry
 says its sessions start on (`model:` on an interactive agent, ADR
-new-agent-entry-keys), given to the harness at every start of a session
+0093), given to the harness at every start of a session
 that was not opened with one of its own; so what the harness has saved as
 its default in the home (a `/model` in some session, or the harness's own
 doing when it changed a model) does not reach such a session at its

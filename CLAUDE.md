@@ -112,7 +112,7 @@ Built so far:
   harness at every start, above what the harness saved as its default in
   the home; and a word the chart does not know on an agent's entry or
   the dreamer's fails the render, named with its entry (ADR
-  new-agent-entry-keys, proposed; `scripts/check-session-model.sh
+  0093, proposed; `scripts/check-session-model.sh
   CONTEXT`). `dispatcher peers`, `carman go --list` and `carman top`
   say which model a session started on and which last answered it.
   An agent's `effort:` (low to max; `agent.effort`

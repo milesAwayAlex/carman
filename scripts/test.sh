@@ -389,7 +389,7 @@ if command -v helm >/dev/null; then
         if "${skilled[@]}" --set-json "skills=$bad" >/dev/null 2>&1; then echo "the chart takes a skill's entry it should refuse: $bad" >&2; exit 1; fi
     done
     # A word the chart does not know on an agent's entry or the dreamer's
-    # is refused, with the entry and the word (ADR new-agent-entry-keys):
+    # is refused, with the entry and the word (ADR 0093):
     # it would be left out without a sound. The repository's own values
     # have none. An interactive agent's model is the one its sessions
     # start on; on a job it is refused, with what a job has in its place.
@@ -914,7 +914,7 @@ run; grep -qx -- '--name trial --model cheap-model' "$fake/harness" || { rm -rf 
 open --model default trial "$fake" && : > "$fake/harness" && run && grep -qx -- '--name trial' "$fake/harness" ||
     { rm -rf "$fake"; echo "agent-open --model default does not give the session back the pod's model" >&2; exit 1; }
 # The model the definition gives the agent's sessions (AGENT_SESSION_MODEL;
-# ADR new-agent-entry-keys): given to the harness where the session was
+# ADR 0093): given to the harness where the session was
 # not opened with one of its own, which stays; with neither, nothing is
 # (the run just above).
 : > "$fake/harness"; session_model=def-model run; grep -qx -- '--name trial --model def-model' "$fake/harness" ||
