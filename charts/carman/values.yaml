@@ -949,6 +949,9 @@ egress:
 #       budgetUSD: 2
 #       proxyLimit: {day: 40000000}   # held at the egress proxy, in weighted tokens: day (from 00:00
 #                                     # UTC, all its pods), pod (one pod: a job's run); off unless set
+#       lifecycle: sessions           # its work is tasks, each run by sessions that live apart from
+#                                     # pods: suspended hot, cold, archived (ADR new-session-lifecycle,
+#                                     # proposed; the sessions: block). Unset: it runs as before
 #       tools: all                    # "memory" (the default): the memory command only; or only what
 #                                     # is named, refused otherwise, and told so (ADR 0061):
 #                                     #   tools:

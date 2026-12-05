@@ -385,7 +385,8 @@ func (s *Service) act(ctx context.Context, id string, change func(tx Tx, t *Task
 		out, told = t, typ
 		return taskEvent(tx, typ, t, data)
 	})
-	if err == nil && out.Parent != "" && (told == TaskFinished || told == TaskSettled && out.Settled == Handed) {
+	// Not when its parent's own session cancelled it (settled with it).
+	if err == nil && out.Parent != "" && (told == TaskFinished && out.Settled == "" || told == TaskSettled && out.Settled == Handed) {
 		s.tellParent(ctx, out)
 	}
 	return out, err
@@ -741,9 +742,13 @@ func (s *Service) Reconcile(ctx context.Context) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	unfinished := map[string]bool{}
+	for _, t := range open {
+		unfinished[t.ID] = true
+	}
 	n := 0
 	for _, t := range open {
-		if t.Parent == "" || t.Settled != "" {
+		if t.Parent == "" || t.Settled != "" || unfinished[t.Parent] {
 			continue
 		}
 		var did bool
@@ -774,6 +779,8 @@ func (s *Service) Reconcile(ctx context.Context) (int, error) {
 // Seen is what the meter saw of one session: its last request, that
 // request's prompt, and what it used since the last record, weighted.
 type Seen struct {
+	// Seq is the meter record's place in the log; zero for none.
+	Seq      int64     `json:"seq,omitempty"`
 	Last     time.Time `json:"last"`
 	Prompt   int64     `json:"prompt,omitempty"`
 	Weighted int64     `json:"weighted,omitempty"`
@@ -800,6 +807,12 @@ func (s *Service) Observe(ctx context.Context, seen map[string]Seen) error {
 			ss, ok, err := tx.Session(id)
 			if err != nil || !ok {
 				return err
+			}
+			if v.Seq != 0 {
+				if v.Seq <= ss.ObservedSeq {
+					return nil
+				}
+				ss.ObservedSeq = v.Seq
 			}
 			if v.Last.After(ss.LastRequest) {
 				ss.LastRequest, ss.PromptTokens = v.Last.UTC(), v.Prompt

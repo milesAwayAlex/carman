@@ -410,6 +410,36 @@ Add the SDK's `SessionStore` resume later for short waits. A cold resume
 re-reads the whole transcript at full price, because the prompt cache has
 expired by then.
 
+### Sessions apart from pods: tasks and their records (ADR new-session-lifecycle, proposed)
+
+Being built behind a switch: an agent whose entry says `lifecycle:
+sessions` (the chart gives the dispatcher `DISPATCHER_LIFECYCLE_AGENTS`)
+takes its work as tasks, and nothing changes for any other. The dispatcher
+keeps a record of each task and of each of its sessions
+(`internal/dispatch/lifecycle/records`, tables of migration 5), the source
+of truth for three facts kept apart: the task's state (open, waiting,
+escalated, done, failed, cancelled), the session's activity (a turn, idle,
+no harness) and its storage tier (pod, held, hot, cold, archive). Every
+change is written with its `lifecycle.*` event in one transaction, a prefix
+only the dispatcher writes; the runner and the tiers change a session
+through one call that does both.
+
+A task has a title, a brief, a done-criterion from the start, its creator
+by the token and on whose behalf, its agent, model, effort, budget (weighted
+tokens) and deadline, its sessions in order, its result and the acts of
+others on it. Top-level tasks are made by the owner, his machine, or an
+agent whose entry says `addsItems: N` (N a day, on the owner's behalf); a
+session of a task makes children of its own task, at most three levels
+in all, on the parent's budget and deadline. A task does not finish while a
+child is not settled (collected, cancelled, or handed to the owner); a
+finished child tells its parent's session, which wakes it, and a reconciler
+each minute cancels, after ten minutes, the children of a task that
+finished without settling them. The meter's records say, by session, its
+last request, prompt size and usage, which the records take in each minute.
+`dispatcher task create|list|show|cancel|settle|finish|progress|state` is
+the client; `carman queue` shows the tasks as trees, what needs the owner
+(escalated, failed, stalled) first, then his list.
+
 ### A session's storage tiers (ADR new-session-lifecycle, proposed)
 
 For an agent whose entry says `lifecycle: sessions`, a session outlives its

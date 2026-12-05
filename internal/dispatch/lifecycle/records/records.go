@@ -154,6 +154,9 @@ type Session struct {
 	LastRequest  time.Time `json:"last_request,omitzero"`
 	PromptTokens int64     `json:"prompt_tokens,omitempty"`
 	Usage        int64     `json:"usage,omitempty"`
+	// ObservedSeq is the log's place of the latest meter record taken in,
+	// so that none is counted twice.
+	ObservedSeq int64 `json:"observed_seq,omitempty"`
 	// LastWake is the last wake for work, and what woke it; a wake only
 	// to compact does not move it.
 	LastWake     time.Time `json:"last_wake,omitzero"`

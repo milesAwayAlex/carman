@@ -113,6 +113,25 @@ dispatcher account hold NAME 'WHY' [--now]   the owner's, his machine's and the 
 dispatcher plan [--json]                  the owner's: the plan of the model's budget: each account's windows, which
                                           account the proxy should hold now and over the days ahead, what a reset loses
 
+The session lifecycle's tasks (ADR new-session-lifecycle; only where an agent's entry says lifecycle: sessions):
+dispatcher task create 'TITLE' --done 'CRITERION' [--brief 'TEXT'|-] [--agent A] [--model M] [--effort LEVEL]
+        [--budget TOKENS] [--deadline 2h|TIME] [--parent ID] [--top]
+                                          the owner's, his machine's, an agent's whose entry says addsItems (on the
+                                          owner's behalf, so many a day); in a task's session: a child of its task, at
+                                          most three deep, on its parent's budget and deadline (--top: a top-level one)
+dispatcher task [list] [--since 72h] [--json] [--items]
+                                          the tasks as trees, escalated, failed and stalled first; --items: and the
+                                          owner's list (carman queue)
+dispatcher task show ID [--json]          one task: its brief, result, children, sessions and interventions
+dispatcher task cancel ID ['WHY']         the owner's, the parent's session's, its creator's; its children are cancelled
+                                          after a grace unless settled
+dispatcher task settle ID collect|cancel|hand ['NOTE']
+                                          a child, by its parent's session or the owner: take its result, cancel it, or
+                                          hand it to the owner. A task does not finish while a child is not settled
+dispatcher task finish ID done|failed 'FIRST LINE' [--report FILE|-] [--link URL]...
+dispatcher task progress ID 'LINE'        its own session's: where it is, for the owner's view
+dispatcher task state ID open|waiting|escalated ['WHAT']   its own session's or the owner's
+
 What the model's usage is for: the owner's priorities, each a share of the usage and what is to be done under it:
 dispatcher priority [list]                    the priorities, their parts of the usage, and what waits under each, in order
 dispatcher priority set NAME --share N [--default] [--note 'WORDS']
@@ -257,6 +276,17 @@ func run(ctx context.Context, args []string) error {
 		}
 		return accountCmd(ctx, mc, pos, flags)
 	}
+	if args[0] == "task" {
+		pos, flags, err := parse(args[1:])
+		if err != nil {
+			return err
+		}
+		mc, err := client()
+		if err != nil {
+			return err
+		}
+		return taskCmd(ctx, mc, pos, flags, os.Stdout)
+	}
 	if args[0] == "priority" {
 		pos, flags, err := parse(args[1:])
 		if err != nil {
@@ -340,7 +370,7 @@ func parse(args []string) ([]string, map[string][]string, error) {
 			flags[n] = append(flags[n], v)
 			continue
 		}
-		if name == "read" || name == "all" || name == "once" || name == "body" || name == "from" || name == "print" || name == "stream" || name == "hour" || name == "again-after-limit" || name == "failed" || name == "json" || name == "default" || name == "hard" || name == "first" || name == "now" || name == "standing" { // a switch, not a flag with a value
+		if name == "read" || name == "all" || name == "once" || name == "body" || name == "from" || name == "print" || name == "stream" || name == "hour" || name == "again-after-limit" || name == "failed" || name == "json" || name == "default" || name == "hard" || name == "first" || name == "now" || name == "standing" || name == "top" || name == "items" { // a switch, not a flag with a value
 			flags[name] = append(flags[name], "yes")
 			continue
 		}
@@ -958,7 +988,13 @@ func serve(ctx context.Context) error {
 			readers = append(readers, a)
 		}
 	}
-	srv := &api.Server{Readers: readers, AccountAgents: accountAgents, ProofAgents: proofAgents, ModelAccounts: modelAccounts, Store: d, Tokens: tokens, OwnerSHA256: ownerSHA256, Check: check, Log: logger, Messages: messages, Verify: verify, Improve: list, Budget: priorities, Outside: outside, ProxyLimits: proxyLimits,
+	// The session lifecycle's records (ADR new-session-lifecycle): off
+	// unless an agent's entry says lifecycle: sessions.
+	lifecycle, err := lifecycleOf(work, d, messages, logger)
+	if err != nil {
+		return err
+	}
+	srv := &api.Server{Lifecycle: lifecycle, Readers: readers, AccountAgents: accountAgents, ProofAgents: proofAgents, ModelAccounts: modelAccounts, Store: d, Tokens: tokens, OwnerSHA256: ownerSHA256, Check: check, Log: logger, Messages: messages, Verify: verify, Improve: list, Budget: priorities, Outside: outside, ProxyLimits: proxyLimits,
 		Dump: func(ctx context.Context, f *os.File) error {
 			args := []string{"--no-owner", "--no-privileges", "--format=plain"}
 			if dbURL != "" {

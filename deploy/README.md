@@ -1069,13 +1069,28 @@ and your inbox:
 ```sh
 carman status                # the model's usage, what runs and ran, usage by agent (dispatch status)
 carman plan                  # which account to hold and why (dispatch plan)
-carman queue                 # the priorities and what waits, runs and is done (dispatch priority list)
+carman queue                 # the lifecycle's tasks as trees, if any agent runs under it; then the priorities
+                             # and what waits, runs and is done (dispatch task list --items)
 carman queue add 'WHAT'      # add to it, under the default priority (--in NAME for another; --hard, --model M, --first)
 carman queue drop ID         # not to be done; `first ID` puts it first, `again ID` lets a failed one wait again
 carman inbox                 # what is unread for you, with each message's first lines
 carman inbox --read          # the same, and mark all of it read
 carman read MESSAGE-ID       # mark one read
 ```
+
+Where an agent's entry says `lifecycle: sessions` (ADR
+new-session-lifecycle, proposed; off as shipped), its work is tasks, and
+`carman queue` begins with them: each tree with its state, what it waits
+on, its age, its latest session's tier, children finished of all, tokens
+and progress, an escalated, failed or stalled one first. You give one from
+a checkout with `scripts/deploy.sh CONTEXT dispatch task create 'TITLE'
+--done 'HOW IT IS KNOWN DONE' --agent NAME [--brief -] [--budget 2M]
+[--deadline 6h]`, read one with `dispatch task show ID`, and cancel one
+with `dispatch task cancel ID 'WHY'`. A child a session made is yours to
+take with `dispatch task settle ID hand`, or to cancel with `settle ID
+cancel`; a child left when its parent finished is cancelled ten minutes
+later. An agent whose entry says `addsItems: N` may give top-level tasks
+too, N a day, on your behalf, and each says so.
 
 These are asked as the owner: set `CARMAN_OWNER_TOKEN_FILE` to the file
 that holds the owner's token (`.local/dispatcher-owner.token` of the

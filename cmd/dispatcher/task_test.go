@@ -1,0 +1,88 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"io"
+	"log/slog"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"carman/internal/dispatch/api"
+	"carman/internal/dispatch/lifecycle/records"
+	"carman/internal/dispatch/message"
+)
+
+type cliStarter struct{ s *records.Service }
+
+func (st cliStarter) Begin(ctx context.Context, task string) (records.Session, error) {
+	return st.s.StartSession(ctx, task, records.Profile{Model: "opus"})
+}
+
+// The owner's view of the lifecycle's tasks (carman queue): a tree, what
+// needs him first, with what each waits on, its age, tier, children done
+// of all, tokens and progress (ADR new-session-lifecycle).
+func TestR10TheOwnersTreeOfTasks(t *testing.T) {
+	l := &records.Service{Store: records.NewMemory()}
+	l.Starter = cliStarter{l}
+	srv := httptest.NewServer((&api.Server{Tokens: map[string]api.Role{"o": api.RoleOwner}, Lifecycle: l,
+		Log: slog.New(slog.NewTextHandler(io.Discard, nil))}).Handler())
+	defer srv.Close()
+	c := &api.Client{URL: srv.URL, Token: "o"}
+	ctx := context.Background()
+	run := func(args ...string) string {
+		t.Helper()
+		pos, flags, err := parse(args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out bytes.Buffer
+		if err := taskCmd(ctx, c, pos, flags, &out); err != nil {
+			t.Fatalf("%v: %v", args, err)
+		}
+		return out.String()
+	}
+	t.Setenv("DISPATCHER_SESSION", "")
+	t.Setenv("CLAUDE_CODE_SESSION_ID", "")
+	out := run("create", "build", "the", "records", "--done", "the checks pass", "--agent", "platform", "--budget", "2M", "--deadline", "6h")
+	if !strings.Contains(out, "open: build the records (agent platform)") {
+		t.Fatalf("create: %s", out)
+	}
+	id := strings.Fields(out)[0]
+	root, _, _ := l.Task(ctx, id)
+	pod := message.Caller{Agent: "platform", Pod: "agent-platform-0"}
+	kid, err := l.Create(ctx, pod, records.NewTask{Title: "the store", Done: "d", Session: root.Sessions[0]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.Progress(ctx, pod, root.Sessions[0], id, "store done, API next"); err != nil {
+		t.Fatal(err)
+	}
+	other := run("create", "which account", "--done", "d", "--agent", "platform")
+	oid := strings.Fields(other)[0]
+	run("state", oid, "escalated", "which account do I use?")
+	tree := run("list")
+	esc, open := strings.Index(tree, "ESCALATED "+oid), strings.Index(tree, "OPEN      "+id)
+	if esc < 0 || open < esc || !strings.Contains(tree, "waits: which account do I use?") ||
+		!strings.Contains(tree, "children 0/1") || !strings.Contains(tree, "progress: store done, API next") ||
+		!strings.Contains(tree, "  OPEN      "+kid.ID+" the store") {
+		t.Fatalf("tree:\n%s", tree)
+	}
+	shown := run("show", id)
+	for _, w := range []string{"done when: the checks pass", "budget of 2.0M", "session 1 " + root.Sessions[0] + ": pod, none, on opus", "child " + kid.ID} {
+		if !strings.Contains(shown, w) {
+			t.Fatalf("show lacks %q:\n%s", w, shown)
+		}
+	}
+	if out := run("settle", kid.ID, "hand", "mine now"); !strings.Contains(out, "handed") {
+		t.Fatalf("settle: %s", out)
+	}
+	if _, _, err := parse([]string{"create", "x", "--deadline"}); err == nil {
+		t.Fatal("a flag with no value")
+	}
+	if _, err := parseWhen("tomorrow", time.Now()); err == nil {
+		t.Fatal("a deadline in words")
+	}
+}

@@ -230,6 +230,18 @@ spec:
             - name: DISPATCHER_PACE_ROOM_MIN
               value: {{ .roomMin | quote }}
             {{- end }}
+            {{- /* The agents whose work is tasks with sessions apart from pods (ADR new-session-lifecycle). */}}
+            {{- $lifecycleAgents := list }}
+            {{- range $a := .Values.agents }}
+            {{- if hasKey $a "lifecycle" }}
+            {{- if ne (toString $a.lifecycle) "sessions" }}{{ fail (printf "agent %s: lifecycle is sessions (its work is tasks, each run by sessions apart from pods), or left out" $a.name) }}{{ end }}
+            {{- $lifecycleAgents = append $lifecycleAgents $a.name }}
+            {{- end }}
+            {{- end }}
+            {{- if $lifecycleAgents }}
+            - name: DISPATCHER_LIFECYCLE_AGENTS
+              value: {{ join "," $lifecycleAgents | quote }}
+            {{- end }}
             {{- with .Values.dispatcher.readers }}
             - name: DISPATCHER_READERS
               value: {{ join "," . | quote }}
@@ -252,9 +264,7 @@ spec:
               value: {{ .fiveHourCeiling | quote }}
             {{- end }}
             {{- end }}
-            {{- $lifecycle := list }}
-            {{- range .Values.agents }}{{ if eq (toString .lifecycle) "sessions" }}{{ $lifecycle = append $lifecycle .name }}{{ end }}{{ end }}
-            {{- if $lifecycle }}
+            {{- if $lifecycleAgents }}
             # The session tiers (ADR new-session-lifecycle): compaction before
             # the lapse, and, where the backup has a store, cold and archive.
             {{- with .Values.sessions }}
