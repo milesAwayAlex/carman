@@ -1,0 +1,109 @@
+{{- $lifecycle := list }}
+{{- range .Values.agents }}{{ if eq (toString .lifecycle) "sessions" }}{{ $lifecycle = append $lifecycle .name }}{{ end }}{{ end }}
+{{- if and .Values.dispatcher.enabled .Values.backup.enabled $lifecycle }}
+# What moves a session's volume between storage tiers (ADR
+# new-session-lifecycle): a copy to the backup's restic repository and back,
+# and an archive. The dispatcher's runner makes each Job from this template,
+# with the session's volume at /session, an empty directory at /scratch and
+# the command (session-tier copy|restore|archive) in place of this one. It
+# uses no model and reaches only the store, as the nightly backup does.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: session-tier
+  namespace: {{ .Release.Namespace }}
+spec:
+  schedule: "0 0 1 1 *"
+  timeZone: "Etc/UTC"
+  suspend: true
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 5
+  jobTemplate:
+    spec:
+      # Tried again by the reconciler, under the same name or the next.
+      backoffLimit: 0
+      activeDeadlineSeconds: {{ .Values.sessions.tierDeadlineSeconds }}
+      ttlSecondsAfterFinished: {{ .Values.agent.keepFinishedSeconds }}
+      template:
+        metadata:
+          labels:
+            app: session-tier
+            app.kubernetes.io/component: agent
+            {{- with (include "pod.labels" .) }}{{ . | trim | nindent 12 }}{{- end }}
+        spec:
+          restartPolicy: Never
+          # The backup's account: it may write to the store, where a cloud's
+          # bucket takes the pod's identity.
+          serviceAccountName: backup
+          automountServiceAccountToken: false
+          {{- with (include "pod.placement" .) }}{{ . | trim | nindent 10 }}{{- end }}
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            fsGroup: 10001
+            seccompProfile: {type: RuntimeDefault}
+          containers:
+            - name: session-tier
+              image: {{ required "agent.image is required" .Values.agent.image }}
+              imagePullPolicy: IfNotPresent
+              command: ["session-tier"]
+              env:
+                - name: BACKUP_REPOSITORY
+                  value: {{ required "backup.repository is required" .Values.backup.repository | quote }}
+                - name: RESTIC_PASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ .Values.backup.secret }}
+                      key: password
+                - name: AWS_ACCESS_KEY_ID
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ .Values.backup.secret }}
+                      key: access-key-id
+                      optional: true
+                - name: AWS_SECRET_ACCESS_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ .Values.backup.secret }}
+                      key: secret-access-key
+                      optional: true
+                - name: RESTIC_CACHE_DIR
+                  value: /scratch/restic-cache
+                {{- range $name, $value := .Values.backup.env }}
+                - name: {{ $name }}
+                  value: {{ $value | quote }}
+                {{- end }}
+                {{- if .Values.egress.enabled }}
+                - name: HTTPS_PROXY
+                  value: http://egress:3128
+                - name: NO_PROXY
+                  value: cmem,dispatcher,localhost,127.0.0.1,metadata.google.internal,169.254.169.254{{ range .Values.agent.namespaces }},.{{ . }}{{ end }}{{ with .Values.backup.store.host }},{{ . }}{{ end }}
+                - name: EGRESS_CA
+                  value: /etc/agent/egress/ca.crt
+                {{- end }}
+              volumeMounts:
+                - name: home
+                  mountPath: /home/agent
+                {{- if .Values.egress.enabled }}
+                - name: egress-ca
+                  mountPath: /etc/agent/egress
+                  readOnly: true
+                {{- end }}
+              resources:
+                {{- toYaml .Values.sessions.tierResources | nindent 16 }}
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop: ["ALL"]
+          volumes:
+            - name: home
+              emptyDir: {}
+            {{- if .Values.egress.enabled }}
+            - name: egress-ca
+              configMap:
+                name: egress-ca
+                optional: true
+            {{- end }}
+{{- end }}

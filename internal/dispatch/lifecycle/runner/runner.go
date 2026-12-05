@@ -1,0 +1,327 @@
+// Package runner runs the sessions of agents whose entry says lifecycle:
+// sessions (ADR new-session-lifecycle): each session in a pod of its own on
+// a volume of its own, a Job for each wake made from the agent's own job
+// template on the session's frozen profile, with a supervisor as the pod's
+// first process (cmd/dispatcher supervise).
+//
+// What it does for the dispatcher: Begin starts a task's first session,
+// Wake starts a pod for a session that has none, Amend turns the Job the
+// dispatcher's starter makes for a wake into the session's, Report takes
+// what a session's supervisor says, and the volume calls make, find and
+// remove a session's volume and run a job on it (for the storage tiers).
+package runner
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+	"time"
+
+	"carman/internal/dispatch"
+	"carman/internal/dispatch/kube"
+	"carman/internal/dispatch/lifecycle/records"
+)
+
+// The variables a wake's Job is given (beside the dispatcher's own TASK_ID,
+// TASK_ATTEMPT and TASK_CLASS), and what the supervisor reads.
+const (
+	// EnvSession is the session's id.
+	EnvSession = "TASK_SESSION"
+	// EnvLifecycle says the Job is a session's: start (its first pod),
+	// wake, or compact (a pod only to compact, which ends after it).
+	EnvLifecycle = "TASK_LIFECYCLE"
+	// EnvInput is what a compaction wake types: /compact, or what the
+	// storage tiers ask.
+	EnvInput = "TASK_INPUT"
+	// EnvMessage is the message a wake was started for, if one was.
+	EnvMessage = "TASK_MESSAGE"
+	// EnvProfile is the frozen profile, JSON.
+	EnvProfile = "SESSION_PROFILE"
+	// EnvDir is where the session's volume is mounted.
+	EnvDir = "SESSION_DIR"
+	// EnvGrace is how long a pod waits, idle with nothing for its session,
+	// before it ends.
+	EnvGrace = "SESSION_GRACE"
+)
+
+// Lifecycle kinds of a wake's Job.
+const (
+	Start   = "start"
+	Woken   = "wake"
+	Compact = "compact"
+)
+
+// Labels on a session's Job and pod, and on a job run on its volume.
+const (
+	LabelSession   = "session"
+	LabelLifecycle = "lifecycle"
+	LabelVolume    = "session-volume"
+)
+
+// Mount is where a session's volume is mounted in its pod. On it: projects
+// (the harness's transcripts, linked as ~/.claude/projects), work (the
+// working directory), commands (the registered commands' logs and exits)
+// and supervisor.log.
+const Mount = "/session"
+
+// Config is what an installation sets (the chart's sessions: block).
+type Config struct {
+	// Agents are the agents whose sessions this runs.
+	Agents map[string]bool
+	// Grace is how long a pod stays, idle with nothing for its session,
+	// before it ends (90 s when zero).
+	Grace time.Duration
+	// PodDeadline is the longest a session's pod may run (12 h when zero).
+	PodDeadline time.Duration
+	// VolumeSize and StorageClass are a new session volume's.
+	VolumeSize   string
+	StorageClass string
+	// CacheClaim is a volume of caches every session's pod shares (Go's
+	// build and module caches, npm's), mounted at /var/cache/agent; empty
+	// for none.
+	CacheClaim string
+	// Labels go on every object the runner makes (the installation's
+	// pod labels).
+	Labels map[string]string
+	// VolumesElsewhere is for a trial whose dispatcher the cluster lets
+	// make no volumes: refused, the runner takes the volume of the
+	// session's name as made by someone who may (the trial's check), and
+	// the pod waits for it. Off, a refusal is an error.
+	VolumesElsewhere bool
+}
+
+func (c Config) grace() time.Duration {
+	if c.Grace > 0 {
+		return c.Grace
+	}
+	return 90 * time.Second
+}
+
+func (c Config) podDeadline() time.Duration {
+	if c.PodDeadline > 0 {
+		return c.PodDeadline
+	}
+	return 12 * time.Hour
+}
+
+// Timeout is how long an attempt of a wake may run: the pod's deadline and
+// a margin, so that the Job's own failure is what is recorded.
+func (c Config) Timeout() time.Duration { return c.podDeadline() + 10*time.Minute }
+
+// Runs says whether an agent's sessions are run here.
+func (c Config) Runs(agent string) bool { return c.Agents[agent] }
+
+// Runner runs lifecycle sessions.
+type Runner struct {
+	Config
+	Records Records
+	// Tiers gives the volume a wake mounts; nil: the session's record's.
+	Tiers Tiers
+	// Kube is the dispatcher's client, Starter its starter (for an agent's
+	// job template).
+	Kube    *kube.Client
+	Starter *kube.Starter
+	// Submit submits a task to the dispatcher.
+	Submit func(ctx context.Context, t dispatch.TaskSpec) error
+	// Explain says where a task is.
+	Explain func(ctx context.Context, id string) (dispatch.TaskStatus, error)
+	// Class is the class (the CronJob) that runs an agent; "agent-NAME"
+	// when nil.
+	Class func(ctx context.Context, agent string) (string, error)
+	Now   func() time.Time
+}
+
+func (r *Runner) now() time.Time {
+	if r.Now != nil {
+		return r.Now()
+	}
+	return time.Now()
+}
+
+func (r *Runner) class(ctx context.Context, agent string) (string, error) {
+	if r.Class != nil {
+		return r.Class(ctx, agent)
+	}
+	return "agent-" + agent, nil
+}
+
+// ErrNotRun is a session or task this runner does not run.
+var ErrNotRun = errors.New("not run under the session lifecycle")
+
+// Begin starts a task's first session (records.Starter): it freezes the
+// profile from the agent's job template and the task, makes the session's
+// record and its volume, and submits the start of its pod. Begun again, it
+// gives the session it started and submits nothing more.
+func (r *Runner) Begin(ctx context.Context, taskID string) (Session, error) {
+	t, ok, err := r.Records.Task(ctx, taskID)
+	if err != nil {
+		return Session{}, err
+	}
+	if !ok {
+		return Session{}, fmt.Errorf("%w: task %s", dispatch.ErrNotFound, taskID)
+	}
+	if !r.Runs(t.Agent) {
+		return Session{}, fmt.Errorf("%w: task %s is for agent %s, whose entry does not say lifecycle: sessions", ErrNotRun, taskID, t.Agent)
+	}
+	if records.Finished(t.State) {
+		return Session{}, fmt.Errorf("task %s is %s: no session is started for it", taskID, t.State)
+	}
+	var s Session
+	if n := len(t.Sessions); n > 0 {
+		if last, ok, err := r.Records.Session(ctx, t.Sessions[n-1]); err != nil {
+			return Session{}, err
+		} else if ok && last.Ended.IsZero() {
+			s = last
+		}
+	}
+	if s.ID == "" {
+		class, err := r.class(ctx, t.Agent)
+		if err != nil {
+			return Session{}, err
+		}
+		p, err := r.freeze(ctx, class, t)
+		if err != nil {
+			return Session{}, err
+		}
+		if s, err = r.Records.StartSession(ctx, taskID, p); err != nil {
+			return Session{}, err
+		}
+	}
+	if s.Volume == "" {
+		// Its first volume may be there from a Begin that did not finish.
+		vol := "session-" + s.ID
+		detail := map[string]any{"volume": vol}
+		err := r.Kube.Do(ctx, http.MethodGet, r.Kube.Path("persistentvolumeclaims")+"/"+vol, nil, nil)
+		if kube.IsStatus(err, http.StatusNotFound) {
+			vol, err = r.NewVolume(ctx, s.ID)
+			detail["volume"] = vol
+		}
+		if r.VolumesElsewhere && kube.IsStatus(err, http.StatusForbidden) {
+			// A dispatcher the cluster lets make no volumes (a trial's, where
+			// the installation has not given it the right): the volume of
+			// the session's name is to be made by someone who may, and its
+			// pod waits for it.
+			vol, err = "session-"+s.ID, nil
+			detail["volume"], detail["made"] = vol, "elsewhere: the cluster lets this dispatcher make no volumes"
+		}
+		if err != nil {
+			return s, fmt.Errorf("session %s: its volume: %w", s.ID, err)
+		}
+		s, err = r.Records.SessionEvent(ctx, s.ID, "volume", detail,
+			func(x *Session) error { x.Volume = vol; return nil })
+		if err != nil {
+			return s, err
+		}
+	}
+	return s, r.submitStart(ctx, s)
+}
+
+func (r *Runner) submitStart(ctx context.Context, s Session) error {
+	class, err := r.class(ctx, s.Agent)
+	if err != nil {
+		return err
+	}
+	return r.submit(ctx, s, class, "lifecycle-start/"+s.ID, map[string]string{EnvLifecycle: Start})
+}
+
+// freeze is the profile a task's session runs on: the agent's image as its
+// job template names it (its digest is read from the first pod), the
+// task's model and effort or else the agent's, and the session's working
+// directory and home. The harness's version, its flags and MCP servers
+// are filled in by the supervisor at the first start.
+func (r *Runner) freeze(ctx context.Context, class string, t Task) (Profile, error) {
+	p := Profile{Model: t.Model, Effort: t.Effort, Cwd: Mount + "/work", Home: "/home/agent"}
+	if r.Starter == nil {
+		return p, nil
+	}
+	tmpl, _, err := r.Starter.Template(ctx, class)
+	if err != nil {
+		return p, err
+	}
+	containers, _ := kube.Dig(tmpl, "spec", "template", "spec", "containers").([]any)
+	if len(containers) == 0 {
+		return p, fmt.Errorf("the CronJob %s's job template has no container", class)
+	}
+	c, _ := containers[0].(map[string]any)
+	p.Image, _ = c["image"].(string)
+	env := map[string]string{}
+	for _, e := range asList(c["env"]) {
+		if m, ok := e.(map[string]any); ok {
+			if v, ok := m["value"].(string); ok {
+				env[fmt.Sprint(m["name"])] = v
+			}
+		}
+	}
+	if p.Model == "" {
+		p.Model, _, _ = strings.Cut(env["CMEM_ROUTINE_MODELS"], ",")
+		p.Model = strings.TrimSpace(p.Model)
+	}
+	if p.Effort == "" {
+		p.Effort = env["AGENT_EFFORT"]
+	}
+	return p, nil
+}
+
+// Wake starts a pod for a session that has none, for a reason other than
+// a message (a message's wake is the message layer's: Lifecycle.Payload):
+// kind compact, with the input the pod types, which ends the pod after
+// that one turn and does not count as the session woken for work.
+func (r *Runner) Wake(ctx context.Context, sessionID, kind, input string) (string, error) {
+	if kind != Compact {
+		return "", fmt.Errorf("%w: a session is woken here only to compact; a message wakes it otherwise", dispatch.ErrInvalid)
+	}
+	s, err := r.session(ctx, sessionID)
+	if err != nil {
+		return "", err
+	}
+	if !s.Ended.IsZero() {
+		return "", fmt.Errorf("session %s has ended: it is not woken", sessionID)
+	}
+	if s.Tier == records.TierPod || s.Tier == records.TierHeld {
+		return "", fmt.Errorf("session %s has a pod (%s): it compacts there, not in another", sessionID, s.Tier)
+	}
+	class, err := r.class(ctx, s.Agent)
+	if err != nil {
+		return "", err
+	}
+	id := fmt.Sprintf("lifecycle-compact/%s/%d", sessionID, r.now().Unix()/60)
+	if err := r.submit(ctx, s, class, id, map[string]string{EnvLifecycle: Compact, EnvInput: input}); err != nil {
+		return "", err
+	}
+	if _, err := r.Records.SessionEvent(ctx, sessionID, "wake", Wake{Kind: Compact, Ref: id, At: r.now()}, nil); err != nil {
+		return id, err
+	}
+	return id, nil
+}
+
+func (r *Runner) submit(ctx context.Context, s Session, class, id string, env map[string]string) error {
+	env[EnvSession] = s.ID
+	payload, _ := json.Marshal(map[string]any{"env": env})
+	return r.Submit(ctx, dispatch.TaskSpec{ID: id, Class: class, Priority: 0, Payload: payload, AttemptTimeout: r.Timeout()})
+}
+
+// Payload is what a message's wake of a session adds to the task the
+// message layer submits: that the Job is a session's, so that Amend makes
+// it one.
+func Payload(env map[string]string) {
+	if env[EnvSession] == "" {
+		return
+	}
+	env[EnvLifecycle] = Woken
+}
+
+func (r *Runner) session(ctx context.Context, id string) (Session, error) {
+	s, ok, err := r.Records.Session(ctx, id)
+	if err == nil && !ok {
+		err = fmt.Errorf("%w: session %s", dispatch.ErrNotFound, id)
+	}
+	return s, err
+}
+
+func asList(v any) []any {
+	l, _ := v.([]any)
+	return l
+}

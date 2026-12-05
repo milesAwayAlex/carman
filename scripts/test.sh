@@ -216,6 +216,29 @@ if command -v helm >/dev/null; then
         echo "the chart takes a lifecycle that is not sessions" >&2
         exit 1
     fi
+    # A lifecycle agent's sessions run in pods the dispatcher makes from its
+    # CronJob (ADR new-session-lifecycle): suspended, its pods known by the
+    # agent's label, at least the sessions' resources; the dispatcher told
+    # the grace, the volume and the caches, and given the right to make a
+    # session's volume. None of it without such an agent; no interactive
+    # one, and no schedule of its own.
+    full=(helm template t charts/carman --set memory.image=m:0 --set agent.image=a:0 --set dispatcher.image=d:0 --set backup.repository=r)
+    out="$("${full[@]}" --set sessions.cache.storage=20Gi --set-json 'agents=[{"name":"w","tools":"all","lifecycle":"sessions"}]')"
+    for want in 'name: DISPATCHER_SESSION_GRACE' 'name: DISPATCHER_SESSION_POD_DEADLINE' 'value: agent-session-caches' 'resources: ["persistentvolumeclaims"]' 'name: agent-session-caches' 'agent: "w"' 'memory: 400Mi'; do
+        grep -F -- "$want" <<<"$out" >/dev/null || { echo "a lifecycle agent's chart has no $want" >&2; exit 1; }
+    done
+    awk '/^kind: CronJob/{c=1} c&&/name: agent-w$/{w=1} w&&/suspend:/{print; exit}' <<<"$out" | grep -F 'suspend: true' >/dev/null ||
+        { echo "a lifecycle agent's CronJob is not suspended" >&2; exit 1; }
+    if "${full[@]}" --set-json 'agents=[{"name":"w","routines":["x"]}]' | grep -F -e 'DISPATCHER_SESSION_GRACE' -e 'persistentvolumeclaims"]' >/dev/null; then
+        echo "the chart gives the dispatcher the sessions' settings or volumes with no lifecycle agent" >&2
+        exit 1
+    fi
+    for bad in '[{"name":"w","interactive":true,"lifecycle":"sessions"}]' '[{"name":"w","schedule":"0 * * * *","lifecycle":"sessions"}]'; do
+        if "${full[@]}" --set-json "agents=$bad" >/dev/null 2>&1; then
+            echo "the chart takes a lifecycle agent it cannot run: $bad" >&2
+            exit 1
+        fi
+    done
     # The dreamer is a party to messages where the dispatcher is on: known
     # by its label, its pod's identity mounted, the dispatcher's hooks on;
     # with messages off, or no dispatcher, none of it. Nobody's writtenBy
@@ -635,6 +658,23 @@ if command -v helm >/dev/null; then
         grep -F '\"when\":{' >/dev/null || { echo "the triggers' trial values do not render their rules" >&2; exit 1; }
     helm template t charts/carman -f deploy/values/trial.yaml --set memory.image=m:0 --set agent.image=a:0 --set dispatcher.image=d:0 >/dev/null ||
         { echo "the trial's values do not render" >&2; exit 1; }
+    # The session tiers (ADR new-session-lifecycle): the Job template that
+    # copies a session's volume, only with an agent in the lifecycle and a
+    # store; it reaches the store as the backup does, and the dispatcher is
+    # given the tiers' parameters, the store only where there is one.
+    tiers() { helm template t charts/carman --set memory.image=m:0 --set agent.image=a:0 --set dispatcher.image=d:0 "$@"; }
+    life='agents=[{"name":"w","lifecycle":"sessions"}]'
+    tiered="$(tiers --set backup.enabled=true --set backup.repository=s3:https://store.example/b --set-json "$life")"
+    grep -q '^  name: session-tier$' <<<"$tiered" && grep -q 'values: \[backup, session-tier\]' <<<"$tiered" &&
+        grep -A1 'name: DISPATCHER_SESSION_REPOSITORY' <<<"$tiered" | grep -q 's3:https://store.example/b' &&
+        grep -A1 'name: DISPATCHER_SESSION_COMPACT_AT' <<<"$tiered" | grep -q '"200000"' ||
+        { echo "an agent in the lifecycle with a store does not render the session tiers' template, its store policy and parameters" >&2; exit 1; }
+    untiered="$(tiers --set backup.enabled=true --set backup.repository=r)"
+    ! grep -q 'session-tier\|DISPATCHER_SESSION_COMPACT' <<<"${untiered//\[backup, session-tier\]/}" ||
+        { echo "the session tiers render with no agent in the lifecycle" >&2; exit 1; }
+    nostore="$(tiers --set-json "$life")"
+    grep -q 'DISPATCHER_SESSION_COMPACT_AFTER' <<<"$nostore" && ! grep -q 'DISPATCHER_SESSION_REPOSITORY\|name: session-tier$' <<<"$nostore" ||
+        { echo "with no backup the session tiers are not compaction only" >&2; exit 1; }
     # ADR 0061: an agent's entry may name its tools, and the chart refuses
     # what cmem routine would leave out. The trial's surveyor renders to the
     # list's own command and nothing else, and its harness is allowed that.
@@ -666,6 +706,13 @@ if command -v restic >/dev/null && command -v python3 >/dev/null; then
     scripts/check-backup-copy.sh
 else
     skip "the nightly backup's copy (scripts/check-backup-copy.sh): no restic or python3"
+fi
+# A session's volume copied to the store, restored and archived (ADR
+# new-session-lifecycle), with no cluster. Checked where restic is.
+if command -v restic >/dev/null && command -v python3 >/dev/null; then
+    scripts/check-session-tier.sh
+else
+    skip "a session's cold copy and archive (scripts/check-session-tier.sh): no restic or python3"
 fi
 # Nothing here needs a C compiler, and not every place that runs this has one.
 export CGO_ENABLED="${CGO_ENABLED:-0}"

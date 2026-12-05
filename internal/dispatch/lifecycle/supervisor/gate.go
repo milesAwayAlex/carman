@@ -1,0 +1,277 @@
+package supervisor
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"carman/internal/dispatch/lifecycle/runner"
+)
+
+func contextBackground() context.Context { return context.Background() }
+
+// gate counts the refusals of a turn's end: at the first it is refused, at
+// the second what runs is ended.
+type gate struct {
+	mu       sync.Mutex
+	refusals int
+}
+
+func (g *gate) reset() { g.mu.Lock(); g.refusals = 0; g.mu.Unlock() }
+
+// Proc is a process as /proc says it.
+type Proc struct {
+	PID, PPID, PGID int
+	Cmd             string
+}
+
+// procRoot is where processes are read; a test points it elsewhere.
+var procRoot = "/proc"
+
+// Procs are the processes of the pod.
+func Procs() map[int]Proc {
+	out := map[int]Proc{}
+	entries, _ := os.ReadDir(procRoot)
+	for _, e := range entries {
+		pid, err := strconv.Atoi(e.Name())
+		if err != nil {
+			continue
+		}
+		stat, err := os.ReadFile(filepath.Join(procRoot, e.Name(), "stat"))
+		if err != nil {
+			continue
+		}
+		// pid (comm) state ppid pgrp ...: comm may hold spaces and parens.
+		s := string(stat)
+		i := strings.LastIndexByte(s, ')')
+		if i < 0 {
+			continue
+		}
+		f := strings.Fields(s[i+1:])
+		if len(f) < 3 || f[0] == "Z" {
+			continue
+		}
+		ppid, _ := strconv.Atoi(f[1])
+		pgid, _ := strconv.Atoi(f[2])
+		cmd, _ := os.ReadFile(filepath.Join(procRoot, e.Name(), "cmdline"))
+		out[pid] = Proc{PID: pid, PPID: ppid, PGID: pgid, Cmd: strings.TrimSpace(strings.ReplaceAll(string(cmd), "\x00", " "))}
+	}
+	return out
+}
+
+// shellMark is in the command line of every shell the harness runs for its
+// Bash tool (it sources a snapshot of the user's shell first).
+const shellMark = "/.claude/shell-snapshots/"
+
+// Running is what runs that is to keep the turn from ending: background
+// shells of the harness, processes outside the harness and the registered
+// commands (children the supervisor did not start, as orphans come to it),
+// and the subagents in flight.
+type Running struct {
+	Shells    []Proc
+	Strays    []Proc
+	Subagents []string
+}
+
+func (r Running) empty() bool { return len(r.Shells)+len(r.Strays)+len(r.Subagents) == 0 }
+
+// words says what runs, a line each.
+func (r Running) words() []string {
+	var out []string
+	for _, p := range r.Shells {
+		out = append(out, fmt.Sprintf("a background shell of yours (pid %d): %s", p.PID, short(p.Cmd)))
+	}
+	for _, p := range r.Strays {
+		out = append(out, fmt.Sprintf("a process nothing registered (pid %d): %s", p.PID, short(p.Cmd)))
+	}
+	for _, a := range r.Subagents {
+		out = append(out, "a subagent still working: "+a)
+	}
+	return out
+}
+
+func short(cmd string) string {
+	// The harness's wrapper around a shell's command says little: the
+	// command is inside its eval.
+	if i := strings.Index(cmd, "eval '"); i >= 0 {
+		cmd = cmd[i+6:]
+		if j := strings.Index(cmd, "' < /dev/null"); j >= 0 {
+			cmd = cmd[:j]
+		}
+	}
+	if len(cmd) > 160 {
+		cmd = cmd[:160] + "..."
+	}
+	return cmd
+}
+
+// whatRuns finds what runs, the harness being pid harness and the
+// supervisor self; registered are the registered commands' groups.
+func whatRuns(procs map[int]Proc, self, harness int, registered map[int]bool, transcript string) Running {
+	var r Running
+	children := map[int][]int{}
+	for pid, p := range procs {
+		children[p.PPID] = append(children[p.PPID], pid)
+	}
+	// Background shells: the harness's shells still there once its turn
+	// has ended; the top of each.
+	if harness > 0 {
+		var walk func(pid int)
+		walk = func(pid int) {
+			for _, c := range children[pid] {
+				if strings.Contains(procs[c].Cmd, shellMark) {
+					r.Shells = append(r.Shells, procs[c])
+					continue
+				}
+				walk(c)
+			}
+		}
+		walk(harness)
+	}
+	// Strays: the supervisor's children it did not start.
+	for _, c := range children[self] {
+		p := procs[c]
+		if c == harness || registered[p.PGID] || registered[c] {
+			continue
+		}
+		r.Strays = append(r.Strays, p)
+	}
+	sort.Slice(r.Shells, func(i, j int) bool { return r.Shells[i].PID < r.Shells[j].PID })
+	sort.Slice(r.Strays, func(i, j int) bool { return r.Strays[i].PID < r.Strays[j].PID })
+	r.Subagents = inFlight(transcript)
+	return r
+}
+
+var taskID = regexp.MustCompile(`<task-id>([^<]+)</task-id>`)
+
+// inFlight are the subagents the conversation launched in the background
+// that it has not been told have ended: the Agent tool's result says
+// async_launched with an agent's id, and a task-notification with that id
+// says it ended.
+func inFlight(transcript string) []string {
+	if transcript == "" {
+		return nil
+	}
+	f, err := os.Open(transcript)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	launched := map[string]string{}
+	var order []string
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 1<<20), 64<<20)
+	for sc.Scan() {
+		line := sc.Bytes()
+		if !strings.Contains(string(line), "async_launched") && !strings.Contains(string(line), "task-notification") {
+			continue
+		}
+		var e struct {
+			ToolUseResult json.RawMessage `json:"toolUseResult"`
+			Message       struct {
+				Content json.RawMessage `json:"content"`
+			} `json:"message"`
+		}
+		if json.Unmarshal(line, &e) != nil {
+			continue
+		}
+		var res struct {
+			Status      string `json:"status"`
+			AgentID     string `json:"agentId"`
+			Description string `json:"description"`
+		}
+		if json.Unmarshal(e.ToolUseResult, &res) == nil && res.Status == "async_launched" && res.AgentID != "" {
+			if _, ok := launched[res.AgentID]; !ok {
+				order = append(order, res.AgentID)
+			}
+			launched[res.AgentID] = res.Description
+			continue
+		}
+		for _, m := range taskID.FindAllStringSubmatch(string(e.Message.Content), -1) {
+			delete(launched, m[1])
+		}
+	}
+	var out []string
+	for _, id := range order {
+		if d, ok := launched[id]; ok {
+			out = append(out, fmt.Sprintf("%q (%s)", d, id))
+		}
+	}
+	return out
+}
+
+// check is the gate: what runs keeps the turn from ending the first time,
+// and is ended the second.
+func (s *Supervisor) check(transcript string) Response {
+	s.mu.Lock()
+	harness := s.harness
+	s.mu.Unlock()
+	run := whatRuns(listProcs(), os.Getpid(), harness, s.cmds.pids(), transcript)
+	s.gate.mu.Lock()
+	defer s.gate.mu.Unlock()
+	if run.empty() {
+		s.gate.refusals = 0
+		return Response{}
+	}
+	what := run.words()
+	if s.gate.refusals == 0 {
+		s.gate.refusals = 1
+		s.report(contextBackground(), runner.Report{Kind: runner.KindRefused, What: what})
+		s.logf("the turn's end refused: %s", strings.Join(what, "; "))
+		return Response{Block: true, Reason: "This turn cannot end yet: things still run that would outlive it, and the pod ends after the turn. " +
+			"Running now:\n- " + strings.Join(what, "\n- ") + "\n\nWait for them, end them, or register what is to go on with " +
+			"`dispatcher run --detach --timeout DURATION -- COMMAND` (it runs beside the session, holds the pod and its exit wakes you). " +
+			"If the turn ends again with them running, they are ended, on record."}
+	}
+	s.gate.refusals = 0
+	end(run)
+	s.report(contextBackground(), runner.Report{Kind: runner.KindEnded, What: what})
+	s.logf("ended at the second refusal: %s", strings.Join(what, "; "))
+	reason := "Ended at the second refusal: " + strings.Join(what, "; ") + "."
+	if len(run.Subagents) > 0 {
+		reason += " The subagents end with the harness, when the turn is over."
+	}
+	return Response{Reason: reason}
+}
+
+// end ends processes: each one's group, where it leads one of its own,
+// asked to end and then made to.
+func end(r Running) {
+	own := syscall.Getpgrp()
+	var targets []int
+	for _, p := range append(append([]Proc(nil), r.Shells...), r.Strays...) {
+		t := p.PID
+		if p.PGID > 1 && p.PGID != own {
+			t = -p.PGID
+		}
+		targets = append(targets, t)
+		_ = syscall.Kill(t, syscall.SIGTERM)
+	}
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(200 * time.Millisecond) {
+		alive := false
+		for _, t := range targets {
+			if syscall.Kill(t, 0) == nil {
+				alive = true
+			}
+		}
+		if !alive {
+			return
+		}
+	}
+	for _, t := range targets {
+		_ = syscall.Kill(t, syscall.SIGKILL)
+	}
+}
+
+// listProcs lists the pod's processes; a test lists others.
+var listProcs = Procs

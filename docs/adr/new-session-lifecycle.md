@@ -57,8 +57,9 @@ budget and deadline, state and what it waits on, its sessions in order,
 children, result (first line, report, links), usage, interventions.
 
 A **session** (beside what the dispatcher keeps now): its task, tier, the
-frozen profile (image digest, harness version, model, effort, flags, MCP set,
-working directory, home), its volume, last request time and prompt size (from
+profile (model and effort, kept; and, for the record, the image digest,
+harness version, flags and MCP set its first start had, working directory,
+home), its volume, last request time and prompt size (from
 the meter), wake conditions, registered commands, cold copy reference.
 
 As built (`internal/dispatch/lifecycle/records`, tables `lifecycle_tasks` and
@@ -92,7 +93,7 @@ grant.
 ### States and transitions
 
 1. **Start.** A task is created; the dispatcher creates the session record
-   with an id it chooses (`--session-id`), freezes the profile, creates the
+   with an id it chooses (`--session-id`), sets its model and effort, creates the
    session's volume and starts one pod for it. The harness runs the brief.
 2. **Idle.** The turn ends. A `Stop` hook is the suspension gate: if the
    harness owns background shells, native subagents are in flight, or
@@ -104,7 +105,7 @@ grant.
    while registered commands run: the pod stays with no harness.
 4. **Wake.** A message, a timer, a child task ending, a registered command
    exiting, a person attaching, or compaction falling due starts a pod on
-   the volume and resumes the session by its id, on its frozen profile, so
+   the volume and resumes the session by its id, on its model and effort, so
    that its cache is read if the hour has not passed. Events within about
    30 s are given together.
 5. **Compaction before the lapse.** At last request plus 50 minutes, a hot
@@ -123,14 +124,122 @@ grant.
    settled. A session at its second compaction, its budget or its deadline
    writes a hand-over and its task continues in a new session.
 
+### The tiers as built
+
+- A session that has ended (its task gone on in a new session) is not
+  compacted, and goes cold once its binding lapses, as a finished task's.
+- The compaction is a headless turn on the session (`claude -p --resume ID
+  /compact`, the runner's wake of kind `compact`). Measured the same night:
+  it compacted a suspended 354k-token session in 11 s, 41 minutes after its
+  last request, its request reading the whole prefix from the cache; the
+  next prompt was about 41k, written to the cache once by the request after.
+- Compaction is asked at most once between two wakes for work (a wake to
+  compact does not move the last wake), and only while the cache lives: a
+  compaction that brings no request before the binding lapses is recorded
+  as failed, and the session goes cold as any other.
+- A cold copy is read back whole from the store and compared, file by file,
+  with the volume before the volume is deleted; the record keeps the
+  repository, the snapshot and its size. The copies are snapshots under the
+  host name `sessions`, tagged `session=ID`, `copy=NAME` and the tier, so
+  the nightly backup's forget never touches them. Without a backup store
+  nothing goes cold; compaction still runs.
+- A session woken while its copy is being made keeps its volume and the copy
+  is abandoned; one woken after the copy and before its volume went is woken
+  on that volume. The volume of a session a pod has is neither copied nor
+  deleted.
+- The archive keeps the transcripts, `record.json` (the session's record and
+  its task's) and all that is not pushed: for each repository (a worktree
+  too, its `.git` naming the pod's path) with commits on no remote (on a
+  branch or a detached HEAD), changes, untracked files or a stash, a git
+  bundle of all its refs and HEAD, a patch and a tar of its untracked
+  files; and every file in no repository, as it is. It does not keep the
+  files a repository ignores: they are build output, caches and a machine's
+  settings, credentials among them (`.env`, `.local/`), which are not to be
+  kept for months. `ignored.tsv` lists the ignored paths it dropped, with
+  their sizes, and the result names their count and bytes; `kept.tsv` says
+  why each repository was kept. A directory whose `.git` git cannot read is
+  kept whole, since nothing can say what it ignores. The cold copy stays a
+  whole copy of the volume until then.
+- A cold copy forgets the cold copies it replaces (an earlier round's, one
+  abandoned for a wake) once it reads back, and an archive forgets all the
+  session's other copies; the nightly backup's prune removes their data. A
+  wake of an archived session restores the archive: its conversation
+  resumes, and its working directories are bundles to be put back.
+- A step's Job is named for the step and the time it started
+  (`copy-SESSION-UNIX`), so no Job of an earlier step answers for a later
+  one; a copy abandoned for a wake has its Job deleted. A failed restore
+  refuses the wake, saying when it is tried again, for the same backoff.
+- The reconciler's guards against a step and a wake on one session at once
+  are in the dispatcher's process: one replica of the dispatcher, as the
+  chart runs it. A second replica needs the record's step taken in the
+  database first.
+- Each step is a `lifecycle.session.*` event written with the record's
+  change, the step in flight kept on the record, so a restart carries it
+  on; the Jobs (`session-tier`) are idempotent by the copy's name. A failed
+  step is tried again after 15 minutes, doubling to six hours.
+
 ### Running shells
 
-Nothing may run past a turn's end unless registered: `carman run --detach
+Nothing may run past a turn's end unless registered: `dispatcher run --detach
 --timeout T -- CMD`. A small supervisor, the pod's first process, owns it,
 logs it to a file on the volume and reports its exit, which wakes the
 session. Waiting is done by the platform: a time is a timed message; another
 agent is a child task. External watches (CI, a pull request, a rollout) are
 left for later.
+
+### The pods as built
+
+- **One Job per pod**, made by the dispatcher's starter from the job
+  template of the agent's own CronJob (suspended: a lifecycle agent has no
+  schedule and is not interactive), as ADR 0040 makes a resumed job's. What
+  the template has stays current (image, credentials, proxy, mounts); the
+  runner replaces the command with the supervisor (`dispatcher
+  supervise`), mounts the session's volume at `/session` in place of the
+  shared conversations volume and the shared caches at `/var/cache/agent`,
+  sets the pod's deadline (12 h, `podDeadline`) and no retries, and gives
+  the model and effort. A session's pod takes `sessions.resources` where
+  the agent's entry gives none.
+- **The volume** is a PVC `session-ID` (`-2`, `-3` for a later one), its
+  layout: `projects/` (the harness's transcripts), `work/` (the working
+  directory), `commands/N.log` and `N.exit` (registered commands),
+  `supervisor.log`, `last-turn.jsonl`. It is locked (`/session/.lock`) so
+  that only one pod works on it. Deleting it first removes the runner's
+  ended pods on it, with their Jobs: an ended pod holds a claim.
+- **The supervisor** is the pod's first process and its reaper. It runs
+  the harness a turn at a time (`claude -p --session-id ID`, then `--resume
+  ID`), reports each step to the dispatcher (`POST /v1/lifecycle/report`,
+  the pod's agent only, for a session of that agent and a pod labelled for
+  it), and, between turns, is the session's listener: what arrives for the
+  session wakes a turn in the same pod. It ends the pod after the grace with
+  nothing for the session, and holds it while a registered command runs.
+- **Every wake is a message to the session**: a timer is a timed message,
+  a child's end a message from the dispatcher, a registered command's exit
+  one the supervisor sends the session itself. A message for a hot session
+  starts a pod (`TASK_LIFECYCLE=wake`); one for a lifecycle agent with no
+  session makes a task (`message.lifecycle`), whose session answers it.
+  Messages that arrive within 3 s of each other, up to 30 s after the
+  first, are given in one turn.
+- **`dispatcher run`** registers a command: the dispatcher's client, in the
+  image already, asks the supervisor at its socket. (The contract said
+  `carman run`; nothing an installation runs on a cluster carries the
+  project's name, so it is the client's own command.) The gate is the dispatcher's `Stop` hook,
+  which asks the supervisor what runs: the harness's background shells (by
+  their shell-snapshot command line), native subagents launched to run
+  async and not yet notified (from the transcript), and other processes
+  that are not registered.
+- A pod that ends without saying so (killed, evicted, at its deadline)
+  leaves its session at pod or held; a reconciler each minute finds no live
+  pod for it and sets it hot, on record.
+- **The dispatcher's rights.** It makes the volumes, so its Role in its own
+  namespace has `persistentvolumeclaims` get, list, create and delete, and
+  Jobs and pods delete (the ended ones on a volume it deletes), when an
+  agent says `lifecycle: sessions`, beside what it had (Jobs get, list,
+  watch, create; pods get, list; CronJobs get, list). A trial's
+  dispatcher has the same in the sandbox (`sandbox.yaml`). That is a new
+  right, which the owner grants with the deploy. Until a trial's has it,
+  `sessions.volume.madeElsewhere` (a trial's setting, off by default) takes
+  a session's volume as made by the trial's check; off, a refused create is
+  an error on the session's record.
 
 ### Children
 
@@ -168,17 +277,28 @@ only with their events.
 
 ### The profile inside the hour
 
-Inside the hour a session is resumed on its frozen profile. A new image or
-harness version is taken only after the cache has lapsed or at a
-compaction. (Measured: a harness version change on resume did not break the
-cache; the freeze is kept as the safe rule until a new session's prefix is
-measured too.)
+What a session keeps from start to end is what its prompt cache needs: its
+model, its effort, and the account it is bound to (the meter keeps that).
+The image and the harness's version, flags and MCP servers are the agent's
+current ones at each wake, from the agent's CronJob, and are not pinned. Each
+pod's are recorded in its `lifecycle.session.pod` event, and the session's
+profile keeps what its first start said.
+
+Measured (2026-12-05, haiku, one account): a resumed session moved from
+harness 2.1.332 to 2.1.330 read its whole conversation from the cache (a
+resume sends the request's recorded shape again). New sessions of one
+harness version share about 34k tokens of tools and static system prompt,
+whatever their directory or home; each new session writes about 4.5k of its
+own. The first new session on another version wrote about 39k (nothing
+read), and the next one on that version shared the 34k again. So a new
+harness costs about 34k tokens written once per account, and nothing on
+resume.
 
 ### The switch
 
 `lifecycle: sessions` on an agent's entry; parameters under `sessions:` in
-the chart (grace, the compaction point and size, the cold and archive ages,
-volume size and class). An agent without it runs as today.
+the chart (grace, the compaction point, size and input, the binding's lapse, the
+cold and archive ages, volume size and class). An agent without it runs as today.
 
 ## Not in this round
 

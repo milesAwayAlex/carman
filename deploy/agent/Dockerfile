@@ -70,6 +70,8 @@ COPY settings.json /usr/local/lib/agent-settings.json
 # which sets PATH anew: give it the agent's environment again.
 RUN ln -s /usr/local/lib/agent-env /etc/profile.d/agent-env.sh
 COPY routines /routines
+# What moves a session's volume to the store and back (ADR new-session-lifecycle).
+COPY session-tier /usr/local/bin/
 RUN chmod 0755 /usr/local/bin/cmem /usr/local/bin/dispatcher /usr/local/bin/run-routine /usr/local/bin/usage-reading /usr/local/bin/backup-state /usr/local/bin/warm-harness /usr/local/bin/agent-session /usr/local/bin/agent-attach /usr/local/bin/agent-resume /usr/local/bin/agent-open /usr/local/bin/agent-definition /usr/local/bin/agent-view /usr/local/bin/agent-wake /usr/local/bin/child-harness /usr/local/bin/renew-credential /usr/local/bin/oauth-credential && cmem help > /dev/null
 USER 10001
 ENV HOME=/home/agent LANG=C.UTF-8

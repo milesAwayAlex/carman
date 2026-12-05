@@ -1,0 +1,306 @@
+#!/bin/sh
+# Moves a session's volume between storage tiers (ADR new-session-lifecycle):
+# a cold copy in the installation's restic repository, back onto a volume,
+# and reduced to an archive. The dispatcher's reconciler runs it in a Job.
+#
+#   session-tier copy SESSION COPY DIR      copy DIR as the copy COPY of SESSION, then read
+#                                           it back, compare it with DIR, and forget the
+#                                           cold copies it replaces
+#   session-tier restore SESSION COPY DIR   put the copy back into DIR (empty), and compare
+#   session-tier archive SESSION FROM TO    reduce the copy FROM to the transcripts, the
+#                                           record and the work not pushed (not the files
+#                                           a repository ignores: ignored.tsv lists them),
+#                                           keep that as the copy TO, read it back, and
+#                                           forget the session's other copies
+#   session-tier list SESSION               the session's copies
+#
+# A copy is a restic snapshot tagged session=SESSION, copy=COPY and
+# tier=cold or archive, under the host name "sessions" (the nightly backup's
+# forget touches only its own host's). Its reference is the tag copy=COPY:
+# it selects one snapshot, and is chosen by the dispatcher before the copy
+# is made, so a Job tried again finds what an earlier try kept.
+#
+# Each command ends with one line of JSON on standard output, written to the
+# pod's termination log too: {"copy":..., "snapshot":..., "files":N, "bytes":N}.
+#
+# From the environment: BACKUP_REPOSITORY, RESTIC_PASSWORD and the store's
+# own credential, as backup-state takes them; SESSION_RECORD, for archive,
+# the session's record as JSON (kept as record.json); SESSION_SCRATCH, a
+# directory for archive's work (the system's temporary directory if not set).
+set -eu
+case "${1:-}" in
+copy | restore | archive) [ $# -eq 4 ] || { sed -n '5,12p' "$0" >&2; exit 2; } ;;
+list) [ $# -eq 2 ] || { sed -n '5,12p' "$0" >&2; exit 2; } ;;
+*) sed -n '5,12p' "$0" >&2; exit 2 ;;
+esac
+[ ! -r /usr/local/lib/agent-env ] || . /usr/local/lib/agent-env
+# A pod just made is not known to the cluster's network at once (ADR 0066).
+! command -v dispatcher >/dev/null 2>&1 || dispatcher ready >/dev/null 2>&1 || true
+[ -n "${BACKUP_REPOSITORY:-}" ] || { echo "session-tier: BACKUP_REPOSITORY must be set" >&2; exit 2; }
+[ -n "${RESTIC_PASSWORD:-}${RESTIC_PASSWORD_FILE:-}" ] || { echo "session-tier: RESTIC_PASSWORD must be set" >&2; exit 2; }
+export RESTIC_REPOSITORY="$BACKUP_REPOSITORY" RESTIC_CACHE_DIR="${RESTIC_CACHE_DIR:-${TMPDIR:-/tmp}/restic-cache}"
+host=sessions
+cmd="$1" session="$2"
+fail() { echo "session-tier: $*" >&2; exit 1; }
+said() {  # the result, on standard output and in the termination log
+    echo "$1"
+    [ ! -w /dev/termination-log ] || printf '%s' "$1" > /dev/termination-log || true
+}
+
+# The one snapshot a copy's name (its tag) or its snapshot's ID selects, of
+# this session's, or nothing.
+snapshot_of() {  # COPY
+    restic snapshots --json --host "$host" --tag "session=$session" | python3 -c 'import json,sys
+want = sys.argv[1]
+s = [x for x in json.load(sys.stdin) or []
+     if "copy=" + want in (x.get("tags") or []) or (len(want) >= 8 and x["id"].startswith(want))]
+if len(s) > 1: sys.exit("more than one snapshot is selected by " + want)
+print(s[0]["id"] if s else "")' "$1"
+}
+
+# What a tree holds, one line a thing in a stable order: a directory, a link
+# and where it points, a file with its mode, size and SHA-256. Read from a
+# directory, or from a tar on standard input (restic's dump of a snapshot).
+manifest() {  # DIR | -
+    python3 -c '
+import hashlib, os, stat, sys, tarfile
+out = []
+def file_line(rel, mode, size, h):
+    out.append("f %s %o %d %s" % (rel, mode, size, h))
+if sys.argv[1] == "-":
+    with tarfile.open(fileobj=sys.stdin.buffer, mode="r|") as t:
+        for m in t:
+            rel = os.path.normpath(m.name.lstrip("/"))
+            if rel == ".":
+                continue
+            if m.isdir():
+                out.append("d " + rel)
+            elif m.issym():
+                out.append("l %s %s" % (rel, m.linkname))
+            elif m.isfile():
+                h = hashlib.sha256()
+                f = t.extractfile(m)
+                for b in iter(lambda: f.read(1 << 20), b""):
+                    h.update(b)
+                file_line(rel, stat.S_IMODE(m.mode), m.size, h.hexdigest())
+else:
+    root = sys.argv[1]
+    for d, dirs, files in os.walk(root):
+        dirs.sort()
+        for name in sorted(dirs + files):
+            full = os.path.join(d, name)
+            rel = os.path.relpath(full, root)
+            st = os.lstat(full)
+            if stat.S_ISDIR(st.st_mode):
+                out.append("d " + rel)
+            elif stat.S_ISLNK(st.st_mode):
+                out.append("l %s %s" % (rel, os.readlink(full)))
+            elif stat.S_ISREG(st.st_mode):
+                h = hashlib.sha256()
+                with open(full, "rb") as f:
+                    for b in iter(lambda: f.read(1 << 20), b""):
+                        h.update(b)
+                file_line(rel, stat.S_IMODE(st.st_mode), st.st_size, h.hexdigest())
+for line in sorted(out):
+    print(line)
+' "$1"
+}
+
+# Copies DIR as COPY with TIER, unless COPY is kept already; then reads the
+# snapshot back whole from the store and compares it with DIR, byte for byte.
+keep() {  # COPY TIER DIR
+    [ -d "$3" ] || fail "$3 is not a directory"
+    restic cat config >/dev/null 2>&1 || restic init >/dev/null || fail "the repository can be neither read nor made"
+    snap="$(snapshot_of "$1")" || fail "the repository cannot be read"
+    if [ -z "$snap" ]; then
+        (cd "$3" && restic backup --quiet --host "$host" --tag "session=$session,copy=$1,tier=$2" .) || fail "restic did not keep the copy"
+        snap="$(snapshot_of "$1")"
+        [ -n "$snap" ] || fail "restic said it kept the copy, and there is none tagged copy=$1"
+    fi
+    work="$(mktemp -d)"
+    manifest "$3" > "$work/here" || fail "$3 cannot be read whole"
+    restic dump --quiet "$snap" / --archive tar | manifest - > "$work/there" || { rm -rf "$work"; fail "the copy $snap cannot be read back"; }
+    if ! cmp -s "$work/here" "$work/there"; then
+        diff "$work/here" "$work/there" | head -20 >&2
+        rm -rf "$work"
+        fail "the copy $snap does not hold what $3 holds"
+    fi
+    files="$(grep -c '^f ' "$work/here" || true)"
+    bytes="$(awk '$1 == "f" {n += $4} END {print n + 0}' "$work/here")"
+    rm -rf "$work"
+}
+
+# Forgets the session's copies other than SNAPSHOT (of TIER only, if one is
+# named), and says their IDs, comma separated.
+forget_others() {  # SNAPSHOT [TIER]
+    others="$(restic snapshots --json --host "$host" --tag "session=$session" | python3 -c 'import json,sys
+keep, tier = sys.argv[1], sys.argv[2]
+print(" ".join(x["id"] for x in json.load(sys.stdin) or []
+               if x["id"] != keep and (not tier or "tier=" + tier in (x.get("tags") or []))))' "$1" "${2:-}")" || return 1
+    [ -z "$others" ] || restic forget --quiet $others >/dev/null || return 1
+    printf '%s' "$others" | tr ' ' ','
+}
+
+# Reduces a whole copy (WHOLE, as the volume was) to its archive (ARCHIVE):
+# the transcripts, and all the session's own work that is on no remote. A
+# repository with commits on no remote (on any branch, tag or a detached
+# HEAD), changes, untracked files or a stash is kept as a bundle of all its
+# refs and HEAD, a patch of its changes and a tar of its untracked files; a
+# worktree is read through the gitdir its .git names, moved from /session
+# to WHOLE; a .git that cannot be read keeps its directory whole. Files in
+# no repository are kept as they are. Files a repository ignores are not
+# kept (build output, caches, local credentials such as .env); they are
+# listed with their sizes in ignored.tsv. Says what it kept, in a line.
+reduce() {  # WHOLE ARCHIVE
+    python3 - "$1" "$2" <<'PY'
+import os, shutil, subprocess, sys
+whole, arch = sys.argv[1], sys.argv[2]
+def git(repo, *args, check=True):
+    r = subprocess.run(["git", "-c", "safe.directory=*", "-C", repo, *args], capture_output=True)
+    if check and r.returncode:
+        raise RuntimeError("git %s in %s: %s" % (" ".join(args), repo, r.stderr.decode(errors="replace").strip()))
+    return r
+def copy(rel):
+    src, dst = os.path.join(whole, rel), os.path.join(arch, rel)
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    if os.path.isdir(src) and not os.path.islink(src):
+        shutil.copytree(src, dst, symlinks=True, dirs_exist_ok=True)
+    else:
+        shutil.copy2(src, dst, follow_symlinks=False)
+# A worktree's .git names its gitdir by the pod's path: move it here.
+for d, dirs, files in os.walk(whole):
+    if ".git" in files:
+        f = os.path.join(d, ".git")
+        text = open(f, errors="replace").read()
+        if text.startswith("gitdir: /session/"):
+            open(f, "w").write("gitdir: " + os.path.join(whole, text[len("gitdir: /session/"):].strip()) + "\n")
+    dirs[:] = [x for x in dirs if x != ".git"]
+transcripts, repos, loose = [], [], []
+for d, dirs, files in os.walk(whole):
+    rel = os.path.relpath(d, whole)
+    if rel == "projects" or rel.endswith("/.claude/projects"):
+        transcripts.append(rel)
+        dirs[:] = []
+        continue
+    if ".git" in dirs or ".git" in files:
+        repos.append(rel)
+        dirs[:] = []
+        continue
+    for n in files + [x for x in dirs if os.path.islink(os.path.join(d, x))]:
+        loose.append(os.path.normpath(os.path.join(rel, n)))
+    dirs[:] = [x for x in dirs if not os.path.islink(os.path.join(d, x))]
+for t in transcripts:
+    copy(t)
+said, kept_tsv, ignored_tsv = [], [], []
+for rel in sorted(repos):
+    r = os.path.join(whole, rel)
+    if git(r, "rev-parse", "--git-dir", check=False).returncode:
+        copy(rel)
+        kept_tsv.append("%s\twhole (its .git cannot be read)" % rel)
+        said.append("%s(whole)" % rel)
+        continue
+    why = []
+    has_head = git(r, "rev-parse", "--verify", "-q", "HEAD", check=False).returncode == 0
+    if not has_head:
+        why.append("no-commits")
+    elif git(r, "rev-list", "-n", "1", "HEAD", "--branches", "--tags", "--not", "--remotes").stdout.strip():
+        why.append("commits")
+    if git(r, "status", "--porcelain", "--untracked-files=no").stdout.strip():
+        why.append("changes")
+    untracked = [p for p in git(r, "ls-files", "-z", "--others", "--exclude-standard").stdout.split(b"\0") if p]
+    if untracked:
+        why.append("untracked")
+    if git(r, "rev-parse", "--verify", "-q", "refs/stash", check=False).returncode == 0:
+        why.append("stash")
+    for p in git(r, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory").stdout.split(b"\0"):
+        if p:
+            full = os.path.join(r, p.decode(errors="replace"))
+            size = sum(os.lstat(os.path.join(dd, f)).st_size for dd, _, fs in os.walk(full) for f in fs) if os.path.isdir(full) else os.lstat(full).st_size
+            ignored_tsv.append("%s\t%d" % (os.path.normpath(os.path.join(rel, p.decode(errors="replace"))), size))
+    if not why:
+        continue
+    dest = os.path.join(arch, rel)
+    os.makedirs(dest, exist_ok=True)
+    if has_head:
+        git(r, "bundle", "create", "-q", os.path.join(dest, "repo.bundle"), "--all", "HEAD")
+        patch = git(r, "diff", "--binary", "HEAD").stdout
+    else:
+        patch = git(r, "diff", "--binary", "--cached").stdout
+    if patch:
+        open(os.path.join(dest, "changes.patch"), "wb").write(patch)
+    if untracked:
+        subprocess.run(["tar", "-C", r, "--null", "-T", "-", "-cf", os.path.join(dest, "untracked.tar")],
+                       input=b"\0".join(untracked) + b"\0", check=True)
+    kept_tsv.append("%s\t%s" % (rel, " ".join(why)))
+    said.append("%s(%s)" % (rel, " ".join(why)))
+for rel in sorted(loose):
+    copy(rel)
+if loose:
+    kept_tsv.append("%d files in no repository\tas they are" % len(loose))
+    said.append("%d files in no repository" % len(loose))
+if kept_tsv:
+    open(os.path.join(arch, "kept.tsv"), "w").write("\n".join(kept_tsv) + "\n")
+if ignored_tsv:
+    open(os.path.join(arch, "ignored.tsv"), "w").write("\n".join(ignored_tsv) + "\n")
+    said.append("ignored, not kept: %d paths, %d bytes" % (len(ignored_tsv), sum(int(x.split("\t")[1]) for x in ignored_tsv)))
+print("; ".join(said))
+PY
+}
+
+case "$cmd" in
+list)
+    exec restic snapshots --host "$host" --tag "session=$session"
+    ;;
+copy)
+    copy="$3" dir="$4"
+    keep "$copy" cold "$dir"
+    # The cold copies this one replaces (an earlier round's, one abandoned
+    # for a wake) go once it reads back.
+    forgot="$(forget_others "$snap" cold)" || fail "the cold copies this one replaces were not forgotten"
+    said "{\"copy\":\"$copy\",\"snapshot\":\"$snap\",\"files\":$files,\"bytes\":$bytes,\"forgot\":\"$forgot\"}"
+    ;;
+restore)
+    copy="$3" dir="$4"
+    snap="$(snapshot_of "$copy")" || fail "the repository cannot be read"
+    [ -n "$snap" ] || fail "no copy of $session is tagged copy=$copy"
+    mkdir -p "$dir"
+    # A try that was cut off left part of it: start again from empty.
+    find "$dir" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+    restic restore --quiet "$snap" --target "$dir" >/dev/null || fail "restic did not restore $snap"
+    work="$(mktemp -d)"
+    manifest "$dir" > "$work/here"
+    restic dump --quiet "$snap" / --archive tar | manifest - > "$work/there" || { rm -rf "$work"; fail "the copy $snap cannot be read back"; }
+    cmp -s "$work/here" "$work/there" || { rm -rf "$work"; fail "what was restored into $dir is not the copy $snap"; }
+    files="$(grep -c '^f ' "$work/here" || true)"
+    bytes="$(awk '$1 == "f" {n += $4} END {print n + 0}' "$work/here")"
+    rm -rf "$work"
+    said "{\"copy\":\"$copy\",\"snapshot\":\"$snap\",\"files\":$files,\"bytes\":$bytes}"
+    ;;
+archive)
+    from="$3" to="$4"
+    scratch="$(mktemp -d "${SESSION_SCRATCH:-${TMPDIR:-/tmp}}/archive.XXXXXX")"
+    trap 'rm -rf "$scratch"' EXIT
+    if [ -z "$(snapshot_of "$to")" ]; then
+        src="$(snapshot_of "$from")" || fail "the repository cannot be read"
+        [ -n "$src" ] || fail "no copy of $session is tagged copy=$from"
+        mkdir "$scratch/whole" "$scratch/archive"
+        restic restore --quiet "$src" --target "$scratch/whole" >/dev/null || fail "restic did not restore $src"
+        [ -z "${SESSION_RECORD:-}" ] || printf '%s\n' "$SESSION_RECORD" > "$scratch/archive/record.json"
+        kept="$(reduce "$scratch/whole" "$scratch/archive")" || fail "the copy could not be reduced to an archive"
+        keep "$to" archive "$scratch/archive"
+    else
+        # Kept by an earlier try, which may not have forgotten what it replaces.
+        snap="$(snapshot_of "$to")"
+        restic dump --quiet "$snap" / --archive tar | manifest - > "$scratch/there" || fail "the archive $snap cannot be read back"
+        files="$(grep -c '^f ' "$scratch/there" || true)"
+        bytes="$(awk '$1 == "f" {n += $4} END {print n + 0}' "$scratch/there")"
+        kept="(as an earlier try kept it)"
+    fi
+    # Every other copy of the session goes once its archive reads back (the
+    # whole copy it was made from, and any earlier one); the nightly
+    # backup's prune removes what nothing else holds.
+    forgot="$(forget_others "$snap" "")" || fail "the copies the archive replaces were not forgotten"
+    kept="$(printf '%s' "$kept" | sed 's/\\/\\\\/g; s/"/\\"/g')"
+    said "{\"copy\":\"$to\",\"snapshot\":\"$snap\",\"files\":$files,\"bytes\":$bytes,\"forgot\":\"$forgot\",\"kept\":\"$kept\"}"
+    ;;
+esac

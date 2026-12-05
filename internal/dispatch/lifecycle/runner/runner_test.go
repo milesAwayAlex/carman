@@ -1,0 +1,525 @@
+package runner
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"carman/internal/dispatch"
+	"carman/internal/dispatch/kube"
+	"carman/internal/dispatch/lifecycle/records"
+)
+
+// fakeAPI is as much of the Kubernetes API as the runner uses, for one
+// namespace: CronJobs to read, claims, Jobs and pods.
+type fakeAPI struct {
+	mu       sync.Mutex
+	cronjobs map[string]map[string]any
+	claims   map[string]map[string]any
+	jobs     map[string]map[string]any
+	pods     map[string]map[string]any
+}
+
+func newFake(t *testing.T) (*fakeAPI, *kube.Client) {
+	f := &fakeAPI{cronjobs: map[string]map[string]any{}, claims: map[string]map[string]any{},
+		jobs: map[string]map[string]any{}, pods: map[string]map[string]any{}}
+	srv := httptest.NewServer(http.HandlerFunc(f.serve))
+	t.Cleanup(srv.Close)
+	return f, &kube.Client{Base: srv.URL, Namespace: "ns", HTTP: srv.Client()}
+}
+
+func (f *fakeAPI) serve(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var store map[string]map[string]any
+	rest := ""
+	for prefix, m := range map[string]map[string]map[string]any{
+		"/apis/batch/v1/namespaces/ns/cronjobs":        f.cronjobs,
+		"/apis/batch/v1/namespaces/ns/jobs":            f.jobs,
+		"/api/v1/namespaces/ns/persistentvolumeclaims": f.claims,
+		"/api/v1/namespaces/ns/pods":                   f.pods,
+	} {
+		if r.URL.Path == prefix || strings.HasPrefix(r.URL.Path, prefix+"/") {
+			store, rest = m, strings.TrimPrefix(strings.TrimPrefix(r.URL.Path, prefix), "/")
+		}
+	}
+	if store == nil {
+		http.Error(w, `{"reason":"NotFound"}`, http.StatusNotFound)
+		return
+	}
+	switch {
+	case r.Method == http.MethodGet && rest == "":
+		sel := r.URL.Query().Get("labelSelector")
+		var items []any
+		for _, o := range store {
+			if selects(o, sel) {
+				items = append(items, o)
+			}
+		}
+		json.NewEncoder(w).Encode(map[string]any{"items": items})
+	case r.Method == http.MethodGet:
+		o, ok := store[rest]
+		if !ok {
+			w.WriteHeader(http.StatusNotFound)
+			io.WriteString(w, `{"reason":"NotFound"}`)
+			return
+		}
+		json.NewEncoder(w).Encode(o)
+	case r.Method == http.MethodPost:
+		var o map[string]any
+		json.NewDecoder(r.Body).Decode(&o)
+		name, _ := kube.Dig(o, "metadata", "name").(string)
+		if _, ok := store[name]; ok {
+			w.WriteHeader(http.StatusConflict)
+			io.WriteString(w, `{"reason":"AlreadyExists"}`)
+			return
+		}
+		store[name] = o
+		json.NewEncoder(w).Encode(o)
+	case r.Method == http.MethodDelete:
+		if _, ok := store[rest]; !ok {
+			w.WriteHeader(http.StatusNotFound)
+			io.WriteString(w, `{"reason":"NotFound"}`)
+			return
+		}
+		delete(store, rest)
+		io.WriteString(w, `{}`)
+	}
+}
+
+func selects(o map[string]any, sel string) bool {
+	if sel == "" {
+		return true
+	}
+	labels, _ := kube.Dig(o, "metadata", "labels").(map[string]any)
+	for _, kv := range strings.Split(sel, ",") {
+		k, v, _ := strings.Cut(kv, "=")
+		if labels[k] != v {
+			return false
+		}
+	}
+	return true
+}
+
+// cronJob is an agent's CronJob as the chart makes one, much reduced.
+func cronJob(name string) map[string]any {
+	var cj map[string]any
+	json.Unmarshal([]byte(`{"metadata":{"name":"`+name+`","labels":{"app":"x"}},"spec":{"suspend":true,"jobTemplate":{"spec":{
+		"backoffLimit":0,"activeDeadlineSeconds":3600,"template":{"metadata":{"labels":{"agent":"builder"}},"spec":{
+		"restartPolicy":"Never",
+		"containers":[{"name":"agent","image":"registry/agent:warm","args":["build"],"workingDir":"/work",
+		  "env":[{"name":"CMEM_ROUTINE_MODELS","value":"claude-opus-5-5,claude-sonnet-5-5"},{"name":"AGENT_EFFORT","value":"high"},{"name":"AGENT_NAME","value":"builder"}],
+		  "volumeMounts":[{"name":"home","mountPath":"/home/agent"},{"name":"work","mountPath":"/work"},{"name":"sessions","mountPath":"/var/lib/agent/conversations","subPath":"builder"}]}],
+		"volumes":[{"name":"home","emptyDir":{}},{"name":"work","emptyDir":{}},{"name":"sessions","persistentVolumeClaim":{"claimName":"agent-sessions"}}]}}}}}}`), &cj)
+	return cj
+}
+
+type harness struct {
+	t       *testing.T
+	api     *fakeAPI
+	records *records.Service
+	mem     *records.Memory
+	runner  *Runner
+	starter *kube.Starter
+	now     time.Time
+
+	mu        sync.Mutex
+	submitted []dispatch.TaskSpec
+}
+
+func newHarness(t *testing.T) *harness {
+	t.Helper()
+	api, client := newFake(t)
+	api.cronjobs["agent-builder"] = cronJob("agent-builder")
+	h := &harness{t: t, api: api, now: time.Date(2026, 12, 5, 8, 0, 0, 0, time.UTC)}
+	h.mem = records.NewMemory()
+	h.mem.Now = h.clock
+	h.records = &records.Service{Store: h.mem, Now: h.clock, Agents: func(n string) bool { return n == "builder" },
+		Tell: func(context.Context, string, string) error { return nil }}
+	h.starter = &kube.Starter{Client: client}
+	h.runner = &Runner{
+		Config:  Config{Agents: map[string]bool{"builder": true}, VolumeSize: "2Gi", StorageClass: "local", CacheClaim: "agent-caches"},
+		Records: h.records, Kube: client, Starter: h.starter, Now: h.clock,
+		Submit: func(_ context.Context, ts dispatch.TaskSpec) error {
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			for _, x := range h.submitted {
+				if x.ID == ts.ID {
+					return nil
+				}
+			}
+			h.submitted = append(h.submitted, ts)
+			return nil
+		},
+	}
+	h.starter.Amend = h.runner.Amend
+	h.records.Starter = h.runner
+	return h
+}
+
+func (h *harness) clock() time.Time { return h.now }
+
+// pod is a pod the runner made for a session.
+func (h *harness) pod(name, session string) {
+	h.api.mu.Lock()
+	defer h.api.mu.Unlock()
+	h.api.pods[name] = map[string]any{"metadata": map[string]any{"name": name, "labels": map[string]any{"session": session, "lifecycle": "session"}},
+		"status": map[string]any{"phase": "Running"}}
+}
+
+func (h *harness) task(title string) records.Task {
+	h.t.Helper()
+	t, err := h.records.CreateAs(context.Background(), "owner", "", records.NewTask{Title: title, Brief: "Do " + title, Agent: "builder"})
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	t, _, _ = h.records.Task(context.Background(), t.ID)
+	return t
+}
+
+func env(c map[string]any) map[string]string {
+	out := map[string]string{}
+	for _, e := range asList(c["env"]) {
+		m := e.(map[string]any)
+		out[m["name"].(string)] = m["value"].(string)
+	}
+	return out
+}
+
+// A task's first session: its profile frozen from the agent's job template
+// and the task, its volume made, its pod's start submitted (once, however
+// often it is begun).
+func TestBeginStartsTheFirstSession(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	task := h.task("a change")
+	if len(task.Sessions) != 1 {
+		t.Fatalf("the task has %d sessions after its creation; want 1 (records call Begin)", len(task.Sessions))
+	}
+	s, _, _ := h.records.Session(ctx, task.Sessions[0])
+	if s.Profile.Image != "registry/agent:warm" || s.Profile.Model != "claude-opus-5-5" || s.Profile.Effort != "high" || s.Profile.Cwd != "/session/work" {
+		t.Errorf("profile = %+v; want the template's image, its first model and effort, cwd /session/work", s.Profile)
+	}
+	if s.Volume != "session-"+s.ID {
+		t.Errorf("volume = %q; want session-%s", s.Volume, s.ID)
+	}
+	claim := h.api.claims[s.Volume]
+	if kube.Dig(claim, "spec", "storageClassName") != "local" || kube.Dig(claim, "spec", "resources", "requests", "storage") != "2Gi" {
+		t.Errorf("claim = %v; want class local, 2Gi", claim["spec"])
+	}
+	again, err := h.runner.Begin(ctx, task.ID)
+	if err != nil || again.ID != s.ID {
+		t.Fatalf("Begin again = %v, %v; want the same session", again.ID, err)
+	}
+	if len(h.submitted) != 1 || h.submitted[0].ID != "lifecycle-start/"+s.ID || h.submitted[0].Class != "agent-builder" {
+		t.Fatalf("submitted = %+v; want one start of the session, of agent-builder", h.submitted)
+	}
+	if h.submitted[0].AttemptTimeout < 12*time.Hour {
+		t.Errorf("attempt timeout %v; want the pod's deadline and more", h.submitted[0].AttemptTimeout)
+	}
+	if len(h.api.claims) != 1 {
+		t.Errorf("%d claims; want one", len(h.api.claims))
+	}
+}
+
+// The Job of a session's wake: the agent's own template, with the
+// session's volume in place of the shared conversations, the supervisor
+// first, the frozen image, the pod's deadline and labels to find it by.
+func TestAmendMakesTheSessionsJob(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	task := h.task("a change")
+	sid := task.Sessions[0]
+	// The first pod said its harness and image.
+	h.api.pods["p1"] = map[string]any{"metadata": map[string]any{"name": "p1", "labels": map[string]any{"session": sid, "lifecycle": "session"}},
+		"status": map[string]any{"containerStatuses": []any{map[string]any{"imageID": "registry/agent@sha256:abc"}}}}
+	if _, err := h.runner.Report(ctx, "builder", "p1", Report{Session: sid, Kind: KindPod, Lifecycle: Start, Harness: "2.1.332", Flags: []string{"--permission-mode", "bypassPermissions"}}); err != nil {
+		t.Fatal(err)
+	}
+	a := dispatch.Attempt{Task: h.submitted[0], Number: 1, Name: dispatch.AttemptName(h.submitted[0].ID, 1)}
+	if err := h.starter.Start(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	job := h.api.jobs[kube.JobName(a.Task.ID, 1)]
+	if job == nil {
+		t.Fatalf("no job; jobs: %v", h.api.jobs)
+	}
+	if kube.Dig(job, "spec", "activeDeadlineSeconds") != float64(12*3600) {
+		t.Errorf("deadline = %v; want 12h", kube.Dig(job, "spec", "activeDeadlineSeconds"))
+	}
+	if kube.Dig(job, "spec", "template", "metadata", "labels", "session") != sid || kube.Dig(job, "spec", "template", "metadata", "labels", "agent") != "builder" {
+		t.Errorf("pod labels = %v; want the session's and the agent's", kube.Dig(job, "spec", "template", "metadata", "labels"))
+	}
+	c := asList(kube.Dig(job, "spec", "template", "spec", "containers"))[0].(map[string]any)
+	// The image and the harness are the agent's current ones at each wake.
+	if c["image"] != "registry/agent:warm" {
+		t.Errorf("image = %v; want the template's", c["image"])
+	}
+	if cmd, _ := json.Marshal(c["command"]); string(cmd) != `["dispatcher","supervise"]` || c["args"] != nil {
+		t.Errorf("command = %s, args %v; want the supervisor and no arguments", cmd, c["args"])
+	}
+	e := env(c)
+	if e["TASK_SESSION"] != sid || e["TASK_LIFECYCLE"] != "start" || e["SESSION_DIR"] != "/session" || e["HARNESS_CHANNEL"] != "" ||
+		e["AGENT_CONVERSATIONS"] != "/session/projects" || e["SESSION_GRACE"] != "1m30s" || e["GOCACHE"] == "" || e["AGENT_EFFORT"] != "high" {
+		t.Errorf("env = %v", e)
+	}
+	var p Profile
+	if err := json.Unmarshal([]byte(e["SESSION_PROFILE"]), &p); err != nil || p.Harness != "2.1.332" || len(p.Flags) != 2 {
+		t.Errorf("profile in env = %+v, %v", p, err)
+	}
+	mounts, _ := json.Marshal(c["volumeMounts"])
+	if strings.Contains(string(mounts), `"sessions"`) || !strings.Contains(string(mounts), `{"mountPath":"/session","name":"session"}`) ||
+		!strings.Contains(string(mounts), `"/var/cache/agent"`) {
+		t.Errorf("mounts = %s; want the session's volume at /session and the caches, not the shared conversations", mounts)
+	}
+	vols, _ := json.Marshal(kube.Dig(job, "spec", "template", "spec", "volumes"))
+	if strings.Contains(string(vols), "agent-sessions") || !strings.Contains(string(vols), `"claimName":"session-`+sid+`"`) {
+		t.Errorf("volumes = %s", vols)
+	}
+	// A Job that is not a session's is left as it is.
+	plain := dispatch.TaskSpec{ID: "plain", Class: "agent-builder", AttemptTimeout: time.Hour}
+	if err := h.starter.Start(ctx, dispatch.Attempt{Task: plain, Number: 1, Name: "plain#1"}); err != nil {
+		t.Fatal(err)
+	}
+	pc := asList(kube.Dig(h.api.jobs["plain-1"], "spec", "template", "spec", "containers"))[0].(map[string]any)
+	if pc["command"] != nil || pc["image"] != "registry/agent:warm" {
+		t.Errorf("a plain job was changed: %v", pc)
+	}
+}
+
+// What a pod reports goes on the record: the profile at the first start
+// and not after, the tier and activity, commands, the wake for work.
+func TestReportsGoOnTheRecord(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	task := h.task("a change")
+	sid := task.Sessions[0]
+	h.pod("p1", sid)
+	h.pod("p2", sid)
+	h.api.pods["other"] = map[string]any{"metadata": map[string]any{"name": "other", "labels": map[string]any{"session": "x", "lifecycle": "session"}}}
+	if _, err := h.runner.Report(ctx, "builder", "other", Report{Session: sid, Kind: KindPod}); !errors.Is(err, ErrForbidden) {
+		t.Errorf("a pod made for another session: %v", err)
+	}
+	if _, err := h.runner.Report(ctx, "desk", "p1", Report{Session: sid, Kind: KindTurn}); !errors.Is(err, ErrForbidden) {
+		t.Errorf("another agent's pod: %v", err)
+	}
+	step := func(r Report) {
+		t.Helper()
+		r.Session = sid
+		if _, err := h.runner.Report(ctx, "builder", "p1", r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reply, err := h.runner.Report(ctx, "builder", "p1", Report{Session: sid, Kind: KindPod, Lifecycle: Start, Harness: "2.1.332"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pr := reply.(PodReply)
+	if !pr.First || pr.Task.Brief != "Do a change" {
+		t.Errorf("reply = %+v; want the first, with the task's brief", pr)
+	}
+	step(Report{Kind: KindTurn})
+	s, _, _ := h.records.Session(ctx, sid)
+	if s.Tier != records.TierPod || s.Activity != records.Turn || s.LastWakeKind != "start" {
+		t.Errorf("after a turn: %s/%s, woken by %q", s.Tier, s.Activity, s.LastWakeKind)
+	}
+	code := 0
+	at := h.now
+	step(Report{Kind: KindRegistered, Command: &Command{ID: "1", Cmd: "go test ./...", Started: at}})
+	step(Report{Kind: KindHeld})
+	s, _, _ = h.records.Session(ctx, sid)
+	if s.Tier != records.TierHeld || len(s.Commands) != 1 {
+		t.Errorf("held: %s, commands %v", s.Tier, s.Commands)
+	}
+	step(Report{Kind: KindExited, Command: &Command{ID: "1", Cmd: "go test ./...", Started: at, Exited: &at, Code: &code}})
+	step(Report{Kind: KindHot, Reason: "idle for the grace"})
+	s, _, _ = h.records.Session(ctx, sid)
+	if s.Tier != records.TierHot || s.Activity != records.NoHarn || s.Commands[0].Code == nil {
+		t.Errorf("hot: %s/%s, commands %+v", s.Tier, s.Activity, s.Commands)
+	}
+	// A compaction's pod does not move the last wake, nor the profile.
+	h.now = h.now.Add(time.Hour)
+	reply, _ = h.runner.Report(ctx, "builder", "p2", Report{Session: sid, Kind: KindPod, Lifecycle: Compact, Harness: "2.1.340"})
+	s, _, _ = h.records.Session(ctx, sid)
+	if !s.LastWake.Equal(h.now.Add(-time.Hour)) || s.Profile.Harness != "2.1.332" || reply.(PodReply).First {
+		t.Errorf("after a compaction's pod: last wake %v, harness %s", s.LastWake, s.Profile.Harness)
+	}
+	if _, err := h.runner.Report(ctx, "builder", "p2", Report{Session: sid, Kind: "nonsense"}); err == nil {
+		t.Error("an unknown kind was taken")
+	}
+}
+
+// A session whose pod went without a word is put on record as hot.
+func TestReconcileFindsAPodGone(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	sid := h.task("a change").Sessions[0]
+	h.api.pods["p1"] = map[string]any{"metadata": map[string]any{"name": "p1", "labels": map[string]any{"lifecycle": "session", "session": sid}},
+		"status": map[string]any{"phase": "Running"}}
+	h.now = h.now.Add(5 * time.Minute)
+	list, _ := h.records.Sessions(ctx, records.SessionFilter{})
+	if n, err := h.runner.Reconcile(ctx, list); err != nil || n != 0 {
+		t.Fatalf("with its pod running: %d, %v", n, err)
+	}
+	h.api.pods["p1"]["status"] = map[string]any{"phase": "Failed"}
+	if n, err := h.runner.Reconcile(ctx, list); err != nil || n != 1 {
+		t.Fatalf("with its pod failed: %d, %v", n, err)
+	}
+	s, _, _ := h.records.Session(ctx, sid)
+	if s.Tier != records.TierHot {
+		t.Errorf("tier %s; want hot", s.Tier)
+	}
+}
+
+// A compaction wakes a hot session in a pod of its own, and only a hot one.
+func TestWakeToCompact(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	sid := h.task("a change").Sessions[0]
+	if _, err := h.runner.Wake(ctx, sid, Compact, "/compact"); err == nil {
+		t.Error("a session with a pod was woken to compact in another")
+	}
+	h.pod("p1", sid)
+	h.runner.Report(ctx, "builder", "p1", Report{Session: sid, Kind: KindHot})
+	id, err := h.runner.Wake(ctx, sid, Compact, "/compact")
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := h.submitted[len(h.submitted)-1]
+	var p kube.Payload
+	json.Unmarshal(last.Payload, &p)
+	if last.ID != id || p.Env["TASK_LIFECYCLE"] != "compact" || p.Env["TASK_INPUT"] != "/compact" || p.Env["TASK_SESSION"] != sid {
+		t.Errorf("submitted %+v (%v)", last, p.Env)
+	}
+	if _, err := h.runner.Wake(ctx, sid, "message", ""); err == nil {
+		t.Error("a wake for work was taken here")
+	}
+}
+
+// The volume calls the storage tiers use.
+func TestVolumes(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	sid := "0123abcd-0000-4000-8000-000000000001"
+	first, err := h.runner.NewVolume(ctx, sid)
+	if err != nil || first != "session-"+sid {
+		t.Fatalf("first volume %q, %v", first, err)
+	}
+	second, err := h.runner.NewVolume(ctx, sid)
+	if err != nil || second != "session-"+sid+"-2" {
+		t.Fatalf("second volume %q, %v", second, err)
+	}
+	if _, err := h.runner.NewVolume(ctx, "../x"); err == nil {
+		t.Error("a bad id was taken")
+	}
+	h.api.pods["p"] = map[string]any{"metadata": map[string]any{"name": "p"}, "status": map[string]any{"phase": "Running"},
+		"spec": map[string]any{"volumes": []any{map[string]any{"name": "session", "persistentVolumeClaim": map[string]any{"claimName": first}}}}}
+	if pod, err := h.runner.PodOnVolume(ctx, first); err != nil || pod != "p" {
+		t.Errorf("pod on volume = %q, %v", pod, err)
+	}
+	if err := h.runner.DeleteVolume(ctx, first); err == nil {
+		t.Error("a volume a pod mounts was deleted")
+	}
+	h.api.pods["p"]["status"] = map[string]any{"phase": "Succeeded"}
+	// An ended pod of the runner's holds the claim: its Job goes first.
+	h.api.pods["p"]["metadata"] = map[string]any{"name": "p", "labels": map[string]any{"lifecycle": "volume-job", "job-name": "copy-0"}}
+	h.api.jobs["copy-0"] = map[string]any{"metadata": map[string]any{"name": "copy-0"}}
+	h.api.pods["q"] = map[string]any{"metadata": map[string]any{"name": "q", "labels": map[string]any{"lifecycle": "session"}}, "status": map[string]any{"phase": "Failed"},
+		"spec": map[string]any{"volumes": []any{map[string]any{"name": "session", "persistentVolumeClaim": map[string]any{"claimName": first}}}}}
+	h.api.pods["theirs"] = map[string]any{"metadata": map[string]any{"name": "theirs"}, "status": map[string]any{"phase": "Succeeded"},
+		"spec": map[string]any{"volumes": []any{map[string]any{"name": "session", "persistentVolumeClaim": map[string]any{"claimName": first}}}}}
+	if err := h.runner.DeleteVolume(ctx, first); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := h.api.jobs["copy-0"]; ok {
+		t.Error("the Job of an ended pod on the volume was left")
+	}
+	if _, ok := h.api.pods["q"]; ok {
+		t.Error("an ended pod of the runner's with no Job was left")
+	}
+	if _, ok := h.api.pods["theirs"]; !ok {
+		t.Error("an ended pod that is not the runner's was deleted")
+	}
+	if _, ok := h.api.claims[first]; ok {
+		t.Error("the volume was left")
+	}
+	if err := h.runner.DeleteVolume(ctx, first); err != nil {
+		t.Errorf("deleting again: %v", err)
+	}
+	if err := h.runner.DeleteVolume(ctx, "agent-sessions"); err == nil {
+		t.Error("a volume that is not a session's was deleted")
+	}
+
+	h.api.cronjobs["session-tier"] = cronJob("session-tier")
+	j := VolumeJob{Name: "copy-1", Session: sid, Volume: second, ReadOnly: true, Env: map[string]string{"BACKUP_REPOSITORY": "s3:x"},
+		Command: []string{"session-tier", "copy"}}
+	if err := h.runner.RunOnVolume(ctx, j); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.runner.RunOnVolume(ctx, j); err != nil {
+		t.Fatalf("again: %v", err)
+	}
+	job := h.api.jobs["copy-1"]
+	c := asList(kube.Dig(job, "spec", "template", "spec", "containers"))[0].(map[string]any)
+	e := env(c)
+	mounts, _ := json.Marshal(c["volumeMounts"])
+	if e["BACKUP_REPOSITORY"] != "s3:x" || e["SESSION_SCRATCH"] != "/scratch" || e["SESSION_ID"] != sid || c["args"] != nil ||
+		!strings.Contains(string(mounts), `{"mountPath":"/session","name":"session","readOnly":true}`) || c["terminationMessagePolicy"] != "FallbackToLogsOnError" {
+		t.Errorf("volume job: env %v, mounts %s, container %v", e, mounts, c)
+	}
+	if err := h.runner.RunOnVolume(ctx, VolumeJob{Name: "copy-2", Command: []string{"x"}, Env: map[string]string{"AGENT_NAME": "y"}}); err == nil {
+		t.Error("a variable the template sets was taken")
+	}
+	if _, _, _, err := h.runner.VolumeJobResult(ctx, "never"); !errors.Is(err, ErrNoJob) {
+		t.Errorf("a job that is not there: %v; want ErrNoJob", err)
+	}
+	if done, _, _, err := h.runner.VolumeJobResult(ctx, "copy-1"); err != nil || done {
+		t.Errorf("before its pod ended: done %v, %v", done, err)
+	}
+	h.api.pods["copy-1-x"] = map[string]any{"metadata": map[string]any{"name": "copy-1-x", "labels": map[string]any{"job-name": "copy-1"}},
+		"status": map[string]any{"containerStatuses": []any{map[string]any{"state": map[string]any{"terminated": map[string]any{"exitCode": 0, "message": "copying\n{\"snapshot\":\"ab12\"}\n"}}}}}}
+	done, code, last, err := h.runner.VolumeJobResult(ctx, "copy-1")
+	if err != nil || !done || code != 0 || last != `{"snapshot":"ab12"}` {
+		t.Errorf("result = %v %d %q %v", done, code, last, err)
+	}
+}
+
+// A dispatcher the cluster lets make no volumes: an error, unless the
+// installation (a trial) says its volumes are made elsewhere.
+func TestVolumeRefused(t *testing.T) {
+	for _, elsewhere := range []bool{false, true} {
+		h := newHarness(t)
+		h.runner.VolumesElsewhere = elsewhere
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.Contains(r.URL.Path, "persistentvolumeclaims") {
+				w.WriteHeader(http.StatusForbidden)
+				io.WriteString(w, `{"reason":"Forbidden"}`)
+				return
+			}
+			h.api.serve(w, r)
+		}))
+		t.Cleanup(srv.Close)
+		h.runner.Kube.Base = srv.URL
+		h.starter.Client.Base = srv.URL
+		task, err := h.records.CreateAs(context.Background(), "owner", "", records.NewTask{Title: "x", Agent: "builder"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		task, _, _ = h.records.Task(context.Background(), task.ID)
+		if elsewhere {
+			s, _, _ := h.records.Session(context.Background(), task.Sessions[0])
+			if s.Volume != "session-"+s.ID || len(h.submitted) != 1 {
+				t.Errorf("made elsewhere: volume %q, submitted %d", s.Volume, len(h.submitted))
+			}
+		} else if task.State != records.Escalated || len(h.submitted) != 0 {
+			t.Errorf("refused: task %s (%s), submitted %d; want escalated, nothing started", task.State, task.Waits, len(h.submitted))
+		}
+	}
+}

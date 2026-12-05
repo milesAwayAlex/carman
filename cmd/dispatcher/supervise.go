@@ -1,0 +1,281 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+
+	"carman/internal/dispatch/api"
+	"carman/internal/dispatch/lifecycle/runner"
+	"carman/internal/dispatch/lifecycle/supervisor"
+	"carman/internal/dispatch/message"
+)
+
+// supervise is the first process of a lifecycle session's pod (ADR
+// new-session-lifecycle): what the runner's Job gives it is in its
+// environment.
+func supervise(ctx context.Context) error {
+	cfg := supervisor.Config{
+		Session:   os.Getenv(runner.EnvSession),
+		Dir:       or(os.Getenv(runner.EnvDir), runner.Mount),
+		Lifecycle: or(os.Getenv(runner.EnvLifecycle), runner.Woken),
+		Message:   os.Getenv(runner.EnvMessage),
+		Input:     os.Getenv(runner.EnvInput),
+		Socket:    or(os.Getenv("SESSION_SUPERVISOR"), "/tmp/session-supervisor.sock"),
+		Budget:    os.Getenv("CMEM_ROUTINE_BUDGET_USD"),
+		Pod:       os.Getenv("HOSTNAME"),
+	}
+	if cfg.Session == "" {
+		return fmt.Errorf("supervise: %s names no session; a session's pod is made by the dispatcher's runner", runner.EnvSession)
+	}
+	if v := os.Getenv(runner.EnvGrace); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil {
+			return fmt.Errorf("%s: %w", runner.EnvGrace, err)
+		}
+		cfg.Grace = d
+	}
+	if v := os.Getenv(runner.EnvProfile); v != "" {
+		_ = json.Unmarshal([]byte(v), &cfg.Profile)
+	}
+	c, err := client()
+	if err != nil {
+		return err
+	}
+	if err := supervisor.BecomeSubreaper(); err != nil {
+		fmt.Fprintf(os.Stderr, "supervise: not the reaper of orphans (%v); strays may go unseen at the gate\n", err)
+	}
+	logFile, err := os.OpenFile(filepath.Join(cfg.Dir, "supervisor.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o640)
+	var log io.Writer = os.Stdout
+	if err == nil {
+		defer logFile.Close()
+		log = io.MultiWriter(os.Stdout, logFile)
+	}
+	// One pod at a time on a session's volume: a pod that is still ending
+	// is waited for, two minutes at most.
+	unlock, err := lockVolume(ctx, filepath.Join(cfg.Dir, ".lock"), 2*time.Minute)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	ctx, stop := signal.NotifyContext(ctx, syscall.SIGTERM, syscall.SIGINT)
+	defer stop()
+	s := &supervisor.Supervisor{Config: cfg, D: &podDispatcher{c: c, session: cfg.Session, cwd: filepath.Join(cfg.Dir, "work")},
+		Harness: &supervisor.Exec{AgentEnv: or(os.Getenv("AGENT_ENV"), "/usr/local/lib/agent-env"), Dir: cfg.Dir, Out: log}, Log: log}
+	go reap(ctx)
+	return s.Run(ctx)
+}
+
+// reap collects orphans that come to the pod's first process, now and
+// then and whenever a child ends.
+func reap(ctx context.Context) {
+	ch := make(chan os.Signal, 8)
+	signal.Notify(ch, syscall.SIGCHLD)
+	defer signal.Stop(ch)
+	t := time.NewTicker(10 * time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ch:
+		case <-t.C:
+		}
+		// What this process started itself (the harness, the commands) is
+		// waited for where it was started: give the waits a moment first.
+		time.Sleep(time.Second)
+		supervisor.Reap(func(pid int) bool { return started(pid) })
+	}
+}
+
+// started says whether a process is one this process's own code waits for:
+// its children that are not zombies yet are not touched; a zombie child is
+// one whose waiter has not run, if it has one, so it is left a second
+// look: only those still zombies at two looks are collected.
+var zombieSeen = map[int]int{}
+
+func started(pid int) bool {
+	zombieSeen[pid]++
+	if zombieSeen[pid] >= 2 {
+		delete(zombieSeen, pid)
+		return false
+	}
+	return true
+}
+
+func lockVolume(ctx context.Context, path string, within time.Duration) (func(), error) {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o640)
+	if err != nil {
+		return nil, err
+	}
+	deadline := time.Now().Add(within)
+	for {
+		if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err == nil {
+			_ = f.Truncate(0)
+			fmt.Fprintf(f, "pod %s since %s\n", os.Getenv("HOSTNAME"), time.Now().UTC().Format(time.RFC3339))
+			return func() { _ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN); f.Close() }, nil
+		}
+		if time.Now().After(deadline) {
+			holder, _ := os.ReadFile(path)
+			f.Close()
+			return nil, fmt.Errorf("the session's volume is held by another pod (%s)", strings.TrimSpace(string(holder)))
+		}
+		select {
+		case <-ctx.Done():
+			f.Close()
+			return nil, ctx.Err()
+		case <-time.After(2 * time.Second):
+		}
+	}
+}
+
+// podDispatcher is the dispatcher as a session's pod speaks to it.
+type podDispatcher struct {
+	c       *api.Client
+	session string
+	cwd     string
+}
+
+func (p *podDispatcher) quick() *api.Client {
+	c := *p.c
+	c.HTTP = &http.Client{Timeout: 30 * time.Second}
+	return &c
+}
+
+func (p *podDispatcher) Report(ctx context.Context, r runner.Report) (runner.PodReply, error) {
+	var reply runner.PodReply
+	var out any = &reply
+	if r.Kind != runner.KindPod {
+		out = nil
+	}
+	err := retry(ctx, func() error { return p.quick().Do(ctx, http.MethodPost, "/v1/lifecycle/report", nil, r, out) })
+	return reply, err
+}
+
+func (p *podDispatcher) Present(ctx context.Context, state string) error {
+	return p.quick().Do(ctx, http.MethodPost, "/v1/sessions", nil, message.Presence{Session: p.session, State: state,
+		Kind: "headless", Name: os.Getenv("DISPATCHER_SESSION_NAME"), Cwd: p.cwd}, nil)
+}
+
+func (p *podDispatcher) Take(ctx context.Context, how string, ids []string, wait time.Duration) (message.Taken, error) {
+	var t message.Taken
+	req := api.TakeRequest{Session: p.session, How: how, IDs: ids}
+	c := p.quick()
+	if wait > 0 {
+		req.Wait = wait.String()
+		c.HTTP = &http.Client{Timeout: wait + 30*time.Second}
+	}
+	err := c.Do(ctx, http.MethodPost, "/v1/inbox/take", nil, req, &t)
+	return t, err
+}
+
+func (p *podDispatcher) Answer(ctx context.Context, id, body string, failed bool) error {
+	return retry(ctx, func() error {
+		return p.quick().Do(ctx, http.MethodPost, "/v1/messages/"+url.PathEscape(id)+"/answer", nil,
+			api.SendRequest{Body: body, Session: p.session, Failed: failed}, nil)
+	})
+}
+
+func (p *podDispatcher) Tell(ctx context.Context, body string) error {
+	return retry(ctx, func() error {
+		return p.quick().Do(ctx, http.MethodPost, "/v1/messages", nil,
+			api.SendRequest{To: message.SessionAddress(p.session), Body: body, Session: p.session}, nil)
+	})
+}
+
+// retry tries again, a minute at most, while the dispatcher does not
+// answer (it restarts); a refusal is not tried again.
+func retry(ctx context.Context, f func() error) error {
+	var err error
+	for i := 0; i < 12; i++ {
+		if err = f(); err == nil {
+			return nil
+		}
+		var refused *api.Refused
+		if errors.As(err, &refused) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(5 * time.Second):
+		}
+	}
+	return err
+}
+
+// runCmd is dispatcher run in a session's pod: a command registered with the
+// supervisor, which runs it beside the session.
+func runCmd(args []string) error {
+	sock := or(os.Getenv("SESSION_SUPERVISOR"), "/tmp/session-supervisor.sock")
+	usage := errors.New("usage: dispatcher run --detach --timeout DURATION -- COMMAND [ARG...]   (in a session's pod)\n       dispatcher run --list")
+	if len(args) == 1 && args[0] == "--list" {
+		resp, err := supervisor.Ask(sock, supervisor.Request{Op: "list"})
+		if err != nil {
+			return fmt.Errorf("dispatcher run: the session's supervisor did not answer: %w", err)
+		}
+		if len(resp.Commands) == 0 {
+			fmt.Println("No registered command runs.")
+		}
+		for _, c := range resp.Commands {
+			fmt.Printf("%s  since %s  timeout %s  %s  (output %s)\n", c.ID, c.Started.UTC().Format("15:04:05"), c.Timeout, c.Cmd, c.Log)
+		}
+		return nil
+	}
+	detach, timeout := false, ""
+	i := 0
+	for ; i < len(args); i++ {
+		switch a := args[i]; {
+		case a == "--detach":
+			detach = true
+		case a == "--timeout" && i+1 < len(args):
+			i++
+			timeout = args[i]
+		case strings.HasPrefix(a, "--timeout="):
+			timeout = strings.TrimPrefix(a, "--timeout=")
+		case a == "--":
+			i++
+			goto command
+		default:
+			return usage
+		}
+	}
+command:
+	if !detach || timeout == "" || i >= len(args) {
+		return usage
+	}
+	cwd, _ := os.Getwd()
+	resp, err := supervisor.Ask(sock, supervisor.Request{Op: "run", Argv: args[i:], Timeout: timeout, Cwd: cwd, Env: os.Environ()})
+	if err != nil {
+		if _, statErr := os.Stat(sock); statErr != nil {
+			return errors.New("dispatcher run: this is not a lifecycle session's pod (no supervisor here); run it in the foreground or in the background yourself")
+		}
+		return fmt.Errorf("dispatcher run: %w", err)
+	}
+	fmt.Printf("Registered as command %s: it runs beside the session, at most %s; its output is in %s. Its exit wakes this session with its code.\n",
+		resp.Command.ID, resp.Command.Timeout, resp.Command.Log)
+	return nil
+}
+
+// gateAsk is the Stop hook's question to the supervisor: may the turn end.
+func gateAsk(transcript string) (block bool, reason string) {
+	sock := os.Getenv("SESSION_SUPERVISOR")
+	if sock == "" {
+		return false, ""
+	}
+	resp, err := supervisor.Ask(sock, supervisor.Request{Op: "gate", Transcript: transcript})
+	if err != nil {
+		return false, ""
+	}
+	return resp.Block, resp.Reason
+}

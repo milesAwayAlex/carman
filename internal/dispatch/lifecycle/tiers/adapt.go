@@ -1,0 +1,193 @@
+package tiers
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+
+	"carman/internal/dispatch/kube"
+	"carman/internal/dispatch/lifecycle/records"
+	"carman/internal/dispatch/lifecycle/runner"
+)
+
+// Records is the Store over the lifecycle's records.
+type Records struct {
+	Service *records.Service
+}
+
+var _ Store = Records{}
+
+func (a Records) Sessions(ctx context.Context, tier string) ([]Session, error) {
+	ss, err := a.Service.Sessions(ctx, records.SessionFilter{Tier: tier, Ended: true})
+	if err != nil {
+		return nil, err
+	}
+	tasks := map[string]*records.Task{}
+	out := make([]Session, 0, len(ss))
+	for _, s := range ss {
+		t, ok := tasks[s.Task]
+		if !ok {
+			t, err = a.task(ctx, s.Task)
+			if err != nil {
+				return nil, err
+			}
+			tasks[s.Task] = t
+		}
+		out = append(out, view(s, t))
+	}
+	return out, nil
+}
+
+func (a Records) task(ctx context.Context, id string) (*records.Task, error) {
+	t, ok, err := a.Service.Task(ctx, id)
+	if err != nil || !ok {
+		return nil, err
+	}
+	return &t, nil
+}
+
+func (a Records) Session(ctx context.Context, id string) (Session, error) {
+	s, ok, err := a.Service.Session(ctx, id)
+	if err != nil {
+		return Session{}, err
+	}
+	if !ok {
+		return Session{}, fmt.Errorf("%w: no session %s", records.ErrNotFound, id)
+	}
+	t, err := a.task(ctx, s.Task)
+	if err != nil {
+		return Session{}, err
+	}
+	return view(s, t), nil
+}
+
+// Change reads the session's task first: what a change checks of the task
+// is as it was a moment before, which only delays a step by one look.
+func (a Records) Change(ctx context.Context, id, kind string, detail any, change func(*Session) error) (Session, error) {
+	cur, ok, err := a.Service.Session(ctx, id)
+	if err != nil {
+		return Session{}, err
+	}
+	if !ok {
+		return Session{}, fmt.Errorf("%w: no session %s", records.ErrNotFound, id)
+	}
+	t, err := a.task(ctx, cur.Task)
+	if err != nil {
+		return Session{}, err
+	}
+	var out Session
+	_, err = a.Service.SessionEvent(ctx, id, kind, detail, func(rs *records.Session) error {
+		v := view(*rs, t)
+		if err := change(&v); err != nil {
+			return err
+		}
+		apply(v, rs)
+		out = view(*rs, t)
+		return nil
+	})
+	return out, err
+}
+
+// view is what the tiers read of a session's record and its task's.
+func view(s records.Session, t *records.Task) Session {
+	v := Session{ID: s.ID, Agent: s.Agent, Task: s.Task, Tier: s.Tier, Activity: s.Activity, Volume: s.Volume,
+		LastRequest: s.LastRequest, PromptTokens: s.PromptTokens, LastWake: s.LastWake, Created: s.Created, Ended: !s.Ended.IsZero(),
+		Cold: copyOf(s.Cold), Archive: copyOf(s.Archive)}
+	if s.Tiering != nil {
+		v.Tiering = &Tiering{Op: s.Tiering.Op, Ref: s.Tiering.Ref, Started: s.Tiering.Started, Tries: s.Tiering.Tries,
+			LastError: s.Tiering.LastError, CompactedFor: s.Tiering.CompactedFor}
+	}
+	record := map[string]any{"session": s}
+	if t != nil {
+		v.TaskState, v.TaskFinished, v.TaskEnded = t.State, records.Finished(t.State), t.Finished
+		record["task"] = map[string]any{"id": t.ID, "title": t.Title, "done": t.Done, "creator": t.Creator,
+			"on_behalf": t.OnBehalf, "parent": t.Parent, "agent": t.Agent, "state": t.State, "result": t.Result,
+			"usage": t.Usage, "created": t.Created, "finished": t.Finished}
+	}
+	v.Record = record
+	return v
+}
+
+func copyOf(c *records.Copy) *Copy {
+	if c == nil {
+		return nil
+	}
+	return &Copy{Repository: c.Repository, Snapshot: c.Snapshot, Bytes: c.Bytes, At: c.At, Kept: c.Kept}
+}
+
+// apply writes back what the tiers own of a record.
+func apply(v Session, rs *records.Session) {
+	rs.Tier, rs.Volume = v.Tier, v.Volume
+	rs.Cold, rs.Archive = recordCopy(v.Cold), recordCopy(v.Archive)
+	rs.Tiering = nil
+	if v.Tiering != nil {
+		rs.Tiering = &records.Tiering{Op: v.Tiering.Op, Ref: v.Tiering.Ref, Started: v.Tiering.Started, Tries: v.Tiering.Tries,
+			LastError: v.Tiering.LastError, CompactedFor: v.Tiering.CompactedFor}
+	}
+}
+
+func recordCopy(c *Copy) *records.Copy {
+	if c == nil {
+		return nil
+	}
+	return &records.Copy{Repository: c.Repository, Snapshot: c.Snapshot, Bytes: c.Bytes, At: c.At, Kept: c.Kept}
+}
+
+// Pods is the Runner over the lifecycle's runner. Template is the CronJob
+// the volume Jobs are made from ("session-tier" if empty).
+type Pods struct {
+	Runner   *runner.Runner
+	Template string
+}
+
+var _ Runner = Pods{}
+
+func (p Pods) Wake(ctx context.Context, session, kind, input string) error {
+	_, err := p.Runner.Wake(ctx, session, kind, input)
+	return err
+}
+
+func (p Pods) RunOnVolume(ctx context.Context, j Job) error {
+	tmpl := p.Template
+	if tmpl == "" {
+		tmpl = "session-tier"
+	}
+	return p.Runner.RunOnVolume(ctx, runner.VolumeJob{Template: tmpl, Name: j.Name, Session: j.Session, Volume: j.Volume,
+		ReadOnly: j.ReadOnly, Env: j.Env, Command: j.Command})
+}
+
+func (p Pods) VolumeJobResult(ctx context.Context, name string) (JobResult, error) {
+	done, code, last, err := p.Runner.VolumeJobResult(ctx, name)
+	if errors.Is(err, runner.ErrNoJob) {
+		return JobResult{}, nil
+	}
+	if err != nil {
+		return JobResult{}, err
+	}
+	return JobResult{Exists: true, Done: done, Code: code, Last: last}, nil
+}
+
+func (p Pods) NewVolume(ctx context.Context, session string) (string, error) {
+	return p.Runner.NewVolume(ctx, session)
+}
+
+func (p Pods) DeleteVolume(ctx context.Context, name string) error {
+	return p.Runner.DeleteVolume(ctx, name)
+}
+
+func (p Pods) DeleteJob(ctx context.Context, name string) error {
+	if p.Runner.Kube == nil {
+		return errors.New("the runner has no cluster client")
+	}
+	err := p.Runner.Kube.Do(ctx, http.MethodDelete, p.Runner.Kube.Path("jobs")+"/"+name,
+		map[string]any{"propagationPolicy": "Background"}, nil)
+	if kube.IsStatus(err, http.StatusNotFound) {
+		return nil
+	}
+	return err
+}
+
+func (p Pods) PodOnVolume(ctx context.Context, volume string) (string, error) {
+	return p.Runner.PodOnVolume(ctx, volume)
+}
