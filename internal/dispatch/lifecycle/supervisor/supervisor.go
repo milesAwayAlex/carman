@@ -1,0 +1,471 @@
+// Package supervisor is the first process of a lifecycle session's pod
+// (ADR new-session-lifecycle): it runs the harness a turn at a time on the
+// session's volume, waits out the grace with nothing for the session and
+// then ends the pod, holds the pod while registered commands run, runs
+// those commands (carman run --detach), and is asked by the harness's Stop
+// hook whether the turn may end (the suspension gate).
+//
+// Every wake is a message to the session: a message, a timer (a timed
+// message), a child task ending (the dispatcher's message), a registered
+// command exiting (the supervisor's message to the session itself). The
+// supervisor takes them as the session's idle listener, and gives those
+// that come within about thirty seconds of each other to one turn.
+package supervisor
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"carman/internal/dispatch/lifecycle/runner"
+	"carman/internal/dispatch/message"
+)
+
+// Config is what a session's pod is given (the runner's Job).
+type Config struct {
+	Session string
+	// Dir is where the session's volume is mounted (/session).
+	Dir string
+	// Grace is how long the pod stays, idle with nothing for the session,
+	// before it ends.
+	Grace time.Duration
+	// Lifecycle is the wake's: start, wake or compact.
+	Lifecycle string
+	// Message is the message the wake was started for, if one was.
+	Message string
+	// Input is what a compaction's turn is given.
+	Input string
+	// Profile is the frozen profile, as the Job carried it; the
+	// dispatcher's reply at the pod's start is what is used.
+	Profile runner.Profile
+	// Socket is where registered commands and the gate are asked for.
+	Socket string
+	// Budget is what one turn may spend, in dollars (the harness's
+	// --max-budget-usd); empty for no limit.
+	Budget string
+	// Gather is how long after the first of them messages are given to
+	// one turn together (30 s when zero), Quiet how long a pause in them
+	// ends the gathering sooner (3 s when zero).
+	Gather, Quiet time.Duration
+	// Pod is the pod's name, for what it says.
+	Pod string
+}
+
+// Dispatcher is what the supervisor asks of the dispatcher, as the
+// session's pod.
+type Dispatcher interface {
+	Report(ctx context.Context, r runner.Report) (runner.PodReply, error)
+	Present(ctx context.Context, state string) error
+	Take(ctx context.Context, how string, ids []string, wait time.Duration) (message.Taken, error)
+	Answer(ctx context.Context, id, body string, failed bool) error
+	// Tell sends a message to the session itself, which wakes it.
+	Tell(ctx context.Context, body string) error
+}
+
+// Harness runs the harness.
+type Harness interface {
+	// Setup sets the pod up for it (agent_setup) and says its version, the
+	// flags its runs take, and its MCP servers' names.
+	Setup(ctx context.Context) (version string, flags, mcp []string, err error)
+	// Turn runs one turn to its end.
+	Turn(ctx context.Context, t Turn) (TurnResult, error)
+}
+
+// Turn is one run of the harness.
+type Turn struct {
+	Session string
+	// Resume: the conversation is there; else it begins under Session.
+	Resume bool
+	Prompt string
+	Model  string
+	Effort string
+	Budget string
+	Flags  []string
+	Cwd    string
+	// Name is the session's name for messages (its task).
+	Name string
+	// Started is told the harness's process id once it runs.
+	Started func(pid int)
+}
+
+// TurnResult is what a turn ended with.
+type TurnResult struct {
+	Result string
+	Failed bool
+}
+
+// Supervisor runs a session's pod.
+type Supervisor struct {
+	Config
+	D       Dispatcher
+	Harness Harness
+	Log     io.Writer
+	Now     func() time.Time
+
+	cmds    *commands
+	gate    gate
+	mu      sync.Mutex
+	harness int // the harness's pid while a turn runs
+	reply   runner.PodReply
+	// childrenShown: the task's children are shown at the pod's first turn.
+	childrenShown bool
+}
+
+func (s *Supervisor) now() time.Time {
+	if s.Now != nil {
+		return s.Now()
+	}
+	return time.Now()
+}
+
+func (s *Supervisor) logf(format string, args ...any) {
+	if s.Log != nil {
+		fmt.Fprintf(s.Log, "supervisor %s: "+format+"\n", append([]any{s.now().UTC().Format("15:04:05")}, args...)...)
+	}
+}
+
+func (s *Supervisor) gatherFor() time.Duration {
+	if s.Gather > 0 {
+		return s.Gather
+	}
+	return 30 * time.Second
+}
+
+func (s *Supervisor) quiet() time.Duration {
+	if s.Quiet > 0 {
+		return s.Quiet
+	}
+	return 3 * time.Second
+}
+
+func (s *Supervisor) grace() time.Duration {
+	if s.Grace > 0 {
+		return s.Grace
+	}
+	return 90 * time.Second
+}
+
+// Transcript is where the harness keeps the session's conversation, if it
+// has begun: DIR/projects/WORKDIR/ID.jsonl.
+func (s *Supervisor) Transcript() string {
+	found, _ := filepath.Glob(filepath.Join(s.Dir, "projects", "*", s.Session+".jsonl"))
+	if len(found) == 0 {
+		return ""
+	}
+	return found[0]
+}
+
+// Run runs the pod's life: set-up, the wake's turn, turns for what comes
+// within the grace, held while registered commands run, and the end. It
+// returns when the pod is to end.
+func (s *Supervisor) Run(ctx context.Context) error {
+	for _, d := range []string{"projects", "work", "commands"} {
+		if err := os.MkdirAll(filepath.Join(s.Dir, d), 0o750); err != nil {
+			return err
+		}
+	}
+	s.cmds = newCommands(filepath.Join(s.Dir, "commands"), s.exited)
+	if s.Socket != "" {
+		stop, err := s.serve(s.Socket)
+		if err != nil {
+			return err
+		}
+		defer stop()
+	}
+	version, flags, mcp, err := s.Harness.Setup(ctx)
+	if err != nil {
+		s.report(ctx, runner.Report{Kind: runner.KindFailed, Reason: "set-up: " + err.Error()})
+		return err
+	}
+	reply, err := s.D.Report(ctx, runner.Report{Session: s.Session, Kind: runner.KindPod, Lifecycle: s.Lifecycle,
+		Harness: version, Flags: flags, MCP: mcp, Message: s.Message})
+	if err != nil {
+		return fmt.Errorf("the dispatcher did not take the pod's start: %w", err)
+	}
+	s.reply = reply
+	s.logf("session %s (task %s), %s, harness %s, model %s", s.Session, reply.Task.ID, s.Lifecycle, reply.Profile.Harness, reply.Profile.Model)
+
+	if s.Lifecycle == runner.Compact {
+		// A pod only to compact: that one turn, and the pod ends.
+		input := s.Input
+		if input == "" {
+			input = "/compact"
+		}
+		_, err := s.turn(ctx, input, nil)
+		s.end(ctx, "compacted")
+		return err
+	}
+
+	_ = s.D.Present(ctx, message.Idle)
+	var ids []string
+	if s.Message != "" {
+		ids = []string{s.Message}
+	}
+	first := s.Transcript() == ""
+	msgs, err := s.collect(ctx, "start", ids, 0)
+	if err != nil {
+		s.logf("the messages waiting could not be taken: %v", err)
+	}
+	if first || len(msgs.Messages) > 0 {
+		prompt := s.prompt(first, msgs)
+		answer := append([]string(nil), reply.Answer...)
+		if _, err := s.turn(ctx, prompt, append(answer, answerable(msgs, s.Session)...)); err != nil {
+			s.end(ctx, "the harness failed: "+err.Error())
+			return err
+		}
+	}
+	for {
+		if err := s.idle(ctx); err != nil {
+			s.end(ctx, "ended from outside")
+			return nil
+		}
+		// Nothing came within the grace and nothing runs: the session goes
+		// hot. A message that came as it did is taken before the pod ends.
+		s.report(ctx, runner.Report{Kind: runner.KindHot, Reason: "nothing for it within the grace"})
+		_ = s.D.Present(ctx, message.Ended)
+		late, err := s.D.Take(ctx, "wake", nil, 0)
+		if err != nil || len(late.Messages) == 0 {
+			s.logf("the pod ends; the session is hot")
+			return nil
+		}
+		_ = s.D.Present(ctx, message.Idle)
+		if _, err := s.turn(ctx, s.prompt(false, late), answerable(late, s.Session)); err != nil {
+			s.end(ctx, "the harness failed: "+err.Error())
+			return err
+		}
+	}
+}
+
+// idle waits out the grace, taking turns for what comes, held while
+// registered commands run. It returns nil when the grace has passed with
+// nothing for the session, an error when the pod is to end otherwise.
+func (s *Supervisor) idle(ctx context.Context) error {
+	deadline := s.now().Add(s.grace())
+	held := false
+	for {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		wait := 30 * time.Second
+		if s.cmds.running() > 0 {
+			if !held {
+				held = true
+				s.report(ctx, runner.Report{Kind: runner.KindHeld})
+			}
+		} else {
+			if held {
+				// The last command ended: the grace starts again from here.
+				held = false
+				deadline = s.now().Add(s.grace())
+				s.report(ctx, runner.Report{Kind: runner.KindIdle})
+			}
+			left := deadline.Sub(s.now())
+			if left <= 0 {
+				return nil
+			}
+			wait = min(wait, left)
+		}
+		msgs, err := s.collect(ctx, "wake", nil, wait)
+		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			s.logf("waiting for messages: %v", err)
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(5 * time.Second):
+			}
+			continue
+		}
+		if len(msgs.Messages) == 0 {
+			continue
+		}
+		held = false
+		if _, err := s.turn(ctx, s.prompt(false, msgs), answerable(msgs, s.Session)); err != nil {
+			return err
+		}
+		deadline = s.now().Add(s.grace())
+	}
+}
+
+// collect takes the messages waiting, waiting for one as long as wait, and
+// once one is there, those that follow within the quiet, up to Gather
+// after the first was sent.
+func (s *Supervisor) collect(ctx context.Context, how string, ids []string, wait time.Duration) (message.Taken, error) {
+	got, err := s.D.Take(ctx, how, ids, wait)
+	if err != nil || len(got.Messages) == 0 {
+		return got, err
+	}
+	first := got.Messages[0].Sent
+	if first.IsZero() || first.After(s.now()) {
+		first = s.now()
+	}
+	for {
+		left := first.Add(s.gatherFor()).Sub(s.now())
+		if left <= 0 {
+			return got, nil
+		}
+		more, err := s.D.Take(ctx, how, nil, min(s.quiet(), left))
+		if err != nil || len(more.Messages) == 0 {
+			return got, nil
+		}
+		got.Messages = append(got.Messages, more.Messages...)
+		got.Text = strings.TrimSpace(got.Text + "\n\n" + more.Text)
+	}
+}
+
+// answerable are the messages a turn answers if the session does not:
+// not its own to itself, and not answers.
+func answerable(t message.Taken, session string) []string {
+	var out []string
+	for _, m := range t.Messages {
+		if m.From == message.SessionAddress(session) || m.Answers != "" {
+			continue
+		}
+		out = append(out, m.ID)
+	}
+	return out
+}
+
+// turn runs one turn of the harness and answers what it was given.
+func (s *Supervisor) turn(ctx context.Context, prompt string, answer []string) (TurnResult, error) {
+	s.gate.reset()
+	s.report(ctx, runner.Report{Kind: runner.KindTurn, Messages: answer})
+	p := s.reply.Profile
+	t := Turn{Session: s.Session, Resume: s.Transcript() != "", Prompt: prompt, Model: p.Model, Effort: p.Effort,
+		Budget: s.Budget, Flags: p.Flags, Cwd: filepath.Join(s.Dir, "work"), Name: s.reply.Task.ID,
+		Started: func(pid int) { s.mu.Lock(); s.harness = pid; s.mu.Unlock() }}
+	res, err := s.Harness.Turn(ctx, t)
+	s.mu.Lock()
+	s.harness = 0
+	s.mu.Unlock()
+	if err != nil {
+		s.logf("the turn did not run: %v", err)
+		return res, err
+	}
+	body := strings.TrimSpace(res.Result)
+	if body == "" {
+		body = "(The session's turn ended without saying anything.)"
+	}
+	for _, id := range answer {
+		if err := s.D.Answer(ctx, id, body, res.Failed); err != nil {
+			s.logf("message %s could not be answered: %v", id, err)
+		}
+	}
+	s.report(ctx, runner.Report{Kind: runner.KindIdle})
+	_ = s.D.Present(ctx, message.Idle)
+	return res, nil
+}
+
+// end ends the pod's part: whatever runs is ended, and the session is hot.
+func (s *Supervisor) end(ctx context.Context, why string) {
+	if s.cmds != nil {
+		s.cmds.stopAll()
+	}
+	ctx = context.WithoutCancel(ctx)
+	s.report(ctx, runner.Report{Kind: runner.KindHot, Reason: why})
+	_ = s.D.Present(ctx, message.Ended)
+	s.logf("the pod ends (%s)", why)
+}
+
+func (s *Supervisor) report(ctx context.Context, r runner.Report) {
+	r.Session = s.Session
+	if _, err := s.D.Report(ctx, r); err != nil {
+		s.logf("the dispatcher did not take %s: %v", r.Kind, err)
+	}
+}
+
+// exited is told of a registered command that ended: on record, and a
+// message to the session, which wakes it.
+func (s *Supervisor) exited(c runner.Command, tail string) {
+	ctx := context.Background()
+	s.report(ctx, runner.Report{Kind: runner.KindExited, Command: &c})
+	how := "exited with code " + fmt.Sprint(deref(c.Code))
+	if c.Code == nil {
+		how = "ended"
+	} else if *c.Code == codeTimedOut {
+		how = fmt.Sprintf("was ended at its timeout (%s)", c.Timeout)
+	}
+	took := ""
+	if c.Exited != nil {
+		took = " after " + c.Exited.Sub(c.Started).Round(time.Second).String()
+	}
+	body := fmt.Sprintf("Registered command %s (`%s`) %s%s. Its output is in %s", c.ID, c.Cmd, how, took, c.Log)
+	if tail != "" {
+		body += "; it ended with:\n\n" + tail
+	}
+	if err := s.D.Tell(ctx, body); err != nil {
+		s.logf("the end of command %s could not be told to the session: %v", c.ID, err)
+	}
+}
+
+func deref(p *int) int {
+	if p == nil {
+		return 0
+	}
+	return *p
+}
+
+// prompt is what a turn is given: at the session's first, its task and how
+// a session lives here; at a pod's first, the task's children; then the
+// messages.
+func (s *Supervisor) prompt(first bool, msgs message.Taken) string {
+	var b strings.Builder
+	t := s.reply.Task
+	if first {
+		fmt.Fprintf(&b, "You are a session of agent %s, given a task by the dispatcher (task %s).\n\n", os.Getenv("AGENT_NAME"), t.ID)
+		fmt.Fprintf(&b, "Task: %s\n", t.Title)
+		if t.Done != "" {
+			fmt.Fprintf(&b, "Done when: %s\n", t.Done)
+		}
+		if t.Creator != "" {
+			fmt.Fprintf(&b, "Given by: %s%s\n", t.Creator, prefixed(" on behalf of ", t.OnBehalf))
+		}
+		if !t.Deadline.IsZero() {
+			fmt.Fprintf(&b, "Deadline: %s\n", t.Deadline.UTC().Format(time.RFC3339))
+		}
+		if t.Budget > 0 {
+			fmt.Fprintf(&b, "Budget: %d weighted tokens\n", t.Budget)
+		}
+		if t.Brief != "" {
+			fmt.Fprintf(&b, "\n%s\n", t.Brief)
+		}
+		fmt.Fprintf(&b, "\n%s\n", lifeNote(s.grace()))
+	} else if len(s.reply.Children) > 0 && !s.childrenShown {
+		b.WriteString("Your task's children, as the dispatcher has them:\n")
+		for _, c := range s.reply.Children {
+			fmt.Fprintf(&b, "- %s (%s, agent %s): %s%s%s\n", c.ID, c.State, c.Agent, c.Title, prefixed(": ", c.First), prefixed(", settled ", c.Settled))
+		}
+		b.WriteString("\n")
+	}
+	s.childrenShown = true
+	if msgs.Text != "" {
+		b.WriteString(msgs.Text)
+	}
+	return strings.TrimSpace(b.String())
+}
+
+func prefixed(p, s string) string {
+	if s == "" {
+		return ""
+	}
+	return p + s
+}
+
+// lifeNote is how a session lives here, as it is told at its first turn.
+func lifeNote(grace time.Duration) string {
+	return "How this session lives: it runs in a pod of its own, which ends " + grace.String() + " after a turn ends with nothing more for it. " +
+		"It is then resumed, with this conversation, in a new pod when something wakes it: a message, a timed message " +
+		"(`dispatcher send --at TIME` to yourself), a child task ending, or a registered command exiting. " +
+		"Keep your work in /session/work, the working directory, which is kept between pods; the home and /tmp are not. " +
+		"Nothing may run past the end of a turn unless it is registered: `carman run --detach --timeout 30m -- COMMAND` runs it " +
+		"beside the session (its output in /session/commands/N.log), holds the pod while it runs, and its exit wakes you with its code. " +
+		"A turn that ends with background shells, subagents still working or other processes running is not let end: you are told what " +
+		"runs, and if you end the turn again with them running they are ended."
+}
