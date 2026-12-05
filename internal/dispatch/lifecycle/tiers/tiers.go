@@ -52,6 +52,8 @@ const (
 	KindCompactDue    = "compact.due"
 	KindCompacted     = "compacted"
 	KindCompactFailed = "compact.failed"
+	KindCompactWake   = "compact.wake-failed" // the wake was refused; asked again at the next look
+	KindCompactAgain  = "compact.again"       // its pod came and went with no request: another
 	KindCopying       = "cold.copying"
 	KindCold          = "cold"
 	KindColdFailed    = "cold.failed"
@@ -214,7 +216,14 @@ type JobResult struct {
 
 // Runner makes the session's pods, volumes and Jobs (life-runner's).
 type Runner interface {
-	Wake(ctx context.Context, session, kind, input string) error
+	// Wake starts a pod for the session only to compact (kind compact),
+	// as the wake named key: asked again with the same key, it starts
+	// nothing more.
+	Wake(ctx context.Context, session, kind, input, key string) error
+	// WakeState is where the wake of that key is: "" when there is none
+	// (refused, or lost to a restart), else the dispatcher's state of its
+	// task (pending, running, done, failed).
+	WakeState(ctx context.Context, session, key string) (string, error)
 	RunOnVolume(ctx context.Context, j Job) error
 	VolumeJobResult(ctx context.Context, name string) (JobResult, error)
 	NewVolume(ctx context.Context, session string) (string, error)
@@ -477,54 +486,99 @@ func expect(op, ref string, then func(*Session) error) func(*Session) error {
 
 // --- compaction before the lapse ---
 
+// CompactTries is how many pods are asked for, one after another, to
+// compact a session in one window: a pod that comes and goes with no
+// request (it found the volume held, its harness failed) is followed by
+// another while the cache lives.
+const CompactTries = 3
+
 func (r *Reconciler) compact(ctx context.Context, s Session, now time.Time) error {
 	for_ := s.LastRequest
+	ref := opName(OpCompact, s.ID, now)
 	_, err := r.Store.Change(ctx, s.ID, KindCompactDue,
-		map[string]any{"last_request": for_, "prompt_tokens": s.PromptTokens, "lapses": s.LastRequest.Add(r.Params.BindingLapse)},
+		map[string]any{"last_request": for_, "prompt_tokens": s.PromptTokens, "lapses": s.LastRequest.Add(r.Params.BindingLapse), "ref": ref},
 		func(c *Session) error {
 			if c.Tier != TierHot || Due(*c, now, r.Params) != OpCompact {
 				return errStale
 			}
-			c.Tiering = &Tiering{Op: OpCompact, Ref: "wake", Started: now, CompactedFor: for_}
-			if s.Tiering != nil {
-				c.Tiering.Tries = s.Tiering.Tries
-			}
+			c.Tiering = &Tiering{Op: OpCompact, Ref: ref, Started: now, Tries: 1, CompactedFor: for_}
 			return nil
 		})
 	if err != nil {
 		return err
 	}
-	if err := r.Runner.Wake(ctx, s.ID, OpCompact, r.Params.CompactInput); err != nil {
-		_, cerr := r.Store.Change(ctx, s.ID, KindCompactFailed, map[string]any{"error": clip(err.Error())},
-			expect(OpCompact, "wake", func(c *Session) error {
-				c.Tiering = keepCompacted(c.Tiering)
-				return nil
-			}))
-		return errors.Join(fmt.Errorf("waking to compact: %w", err), ignoreStale(cerr))
+	return r.compactWake(ctx, s.ID, ref)
+}
+
+// compactWake asks for the compaction's pod. A refusal is on record (once
+// for each error) and asked again at the next look, until the cache lapses.
+func (r *Reconciler) compactWake(ctx context.Context, id, ref string) error {
+	err := r.Runner.Wake(ctx, id, OpCompact, r.Params.CompactInput, ref)
+	if err == nil {
+		return nil
 	}
-	return nil
+	why := clip(err.Error())
+	_, cerr := r.Store.Change(ctx, id, KindCompactWake, map[string]any{"error": why, "ref": ref},
+		expect(OpCompact, ref, func(c *Session) error {
+			if c.Tiering.LastError == why {
+				return errStale // said already
+			}
+			c.Tiering.LastError = why
+			return nil
+		}))
+	return errors.Join(fmt.Errorf("waking to compact: %w", err), ignoreStale(cerr))
 }
 
 // compactWatch: the compaction is over once the session has asked the
 // model again (the compaction is a request), or failed if its cache lapsed
-// with no request.
+// with no request. Meanwhile a wake that is not there is asked for again
+// (refused, or lost to a restart), and a pod that came and went with no
+// request is followed by another, CompactTries in all.
 func (r *Reconciler) compactWatch(ctx context.Context, s Session, now time.Time) error {
-	asked := s.Tiering.CompactedFor
+	asked, ref := s.Tiering.CompactedFor, s.Tiering.Ref
+	done := func(kind string, detail map[string]any) error {
+		_, err := r.Store.Change(ctx, s.ID, kind, detail,
+			expect(OpCompact, ref, func(c *Session) error {
+				c.Tiering = keepCompacted(c.Tiering)
+				return nil
+			}))
+		return err
+	}
 	switch {
 	case s.LastRequest.After(asked):
-		_, err := r.Store.Change(ctx, s.ID, KindCompacted, map[string]any{"prompt_tokens": s.PromptTokens, "last_request": s.LastRequest},
-			expect(OpCompact, "wake", func(c *Session) error {
-				c.Tiering = keepCompacted(c.Tiering)
+		detail := map[string]any{"prompt_tokens": s.PromptTokens, "last_request": s.LastRequest}
+		if s.LastWake.After(s.Tiering.Started) {
+			// A wake for work came first, and its turn made the request.
+			detail["overtaken"] = "a wake for work came first"
+		}
+		return done(KindCompacted, detail)
+	case !now.Before(asked.Add(r.Params.BindingLapse)):
+		return done(KindCompactFailed, map[string]any{"error": "no request was seen before the cache lapsed", "tries": s.Tiering.Tries})
+	}
+	state, err := r.Runner.WakeState(ctx, s.ID, ref)
+	if err != nil {
+		return err
+	}
+	switch state {
+	case "":
+		return r.compactWake(ctx, s.ID, ref)
+	case "done", "failed":
+		if s.Tiering.Tries >= CompactTries {
+			return done(KindCompactFailed, map[string]any{"error": fmt.Sprintf("%d pods came and went with no request", s.Tiering.Tries), "tries": s.Tiering.Tries})
+		}
+		next, n := opName(OpCompact, s.ID, now), s.Tiering.Tries+1
+		if next == ref {
+			return nil // within the same second: at the next look
+		}
+		_, err := r.Store.Change(ctx, s.ID, KindCompactAgain, map[string]any{"after": ref, "state": state, "ref": next, "try": n},
+			expect(OpCompact, ref, func(c *Session) error {
+				c.Tiering.Ref, c.Tiering.Started, c.Tiering.Tries, c.Tiering.LastError = next, now, n, ""
 				return nil
 			}))
-		return err
-	case !now.Before(asked.Add(r.Params.BindingLapse)) && (s.Tier == TierHot):
-		_, err := r.Store.Change(ctx, s.ID, KindCompactFailed, map[string]any{"error": "no request was seen before the cache lapsed"},
-			expect(OpCompact, "wake", func(c *Session) error {
-				c.Tiering = keepCompacted(c.Tiering)
-				return nil
-			}))
-		return err
+		if err != nil {
+			return err
+		}
+		return r.compactWake(ctx, s.ID, next)
 	}
 	return nil
 }
