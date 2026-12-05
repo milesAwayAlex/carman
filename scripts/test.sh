@@ -640,6 +640,13 @@ if command -v restic >/dev/null && command -v python3 >/dev/null; then
 else
     skip "the nightly backup's copy (scripts/check-backup-copy.sh): no restic or python3"
 fi
+# A session's volume copied to the store, restored and archived (ADR
+# new-session-lifecycle), with no cluster. Checked where restic is.
+if command -v restic >/dev/null && command -v python3 >/dev/null; then
+    scripts/check-session-tier.sh
+else
+    skip "a session's cold copy and archive (scripts/check-session-tier.sh): no restic or python3"
+fi
 # Nothing here needs a C compiler, and not every place that runs this has one.
 export CGO_ENABLED="${CGO_ENABLED:-0}"
 # The installation's definition from within a pod (ADR 0056), with no
