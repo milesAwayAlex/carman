@@ -32,6 +32,15 @@ deploy renders before it changes anything, so a stray word stops it at
 the start. It is done in the chart's templates, as a credential's entry
 and a skill's already are, so that the message can name the agent.
 
+A word the chart knows is refused the same way on the kind of entry
+where it says nothing: a job's own words (`routines`, `command`,
+`schedule`, `suspend`, `dispatched`, `takesMessages`, `priority`,
+`after`, `afterWithin`, `catchUpSeconds`, `deadlineSeconds`,
+`waitForLimitMinutes`, `budgetUSD`, `tools`) on an interactive agent,
+and an interactive agent's (`storage`, `permissionMode`, `model`) on a
+job. `takesMessages: true` on a standing agent, written in good faith,
+changed nothing.
+
 Covered: `agents[]` and `dreamer`. Covered before: `egress.credentials[]`,
 `skills`, an agent's `tools`. Not covered: the dispatcher's lists
 (`schedules`, `rules`, `watches`, `hooks`), which are handed whole to the
@@ -51,13 +60,18 @@ Which model a session starts on is then, in this order:
 2. the definition's, for its agent;
 3. the harness's own (the home's saved default, else the account's).
 
+The pod has the definition's model from its own start: a standing pod
+is not started again by a deploy, so a changed `model` reaches it when
+it is (as a changed image does). An interactive agent's model is also
+among the models the usage reading asks, as it was before this.
+
 It is given as the harness's own flag at the start, which stands above
 what the harness has saved in the home. So a default that a `/model` in
 some session wrote there, or that the harness wrote by itself, does not
 reach a session of an agent whose entry says a model. It is not written
 into the pod's list of sessions: a session with no model of its own
-follows the definition as it is at each start, and `agent-open --model
-default` gives a session back to it.
+follows the definition as the pod has it at each of the session's
+starts, and `agent-open --model default` gives a session back to it.
 
 It does not touch a session that runs: a `/model` a person types there
 holds until that harness ends. At the session's next start (the pod's
@@ -94,9 +108,16 @@ known until its first turn has ended.
   put right. Checked before this was made to refuse: the installation's
   definition as deployed and each of the repository's values render
   with nothing refused.
-- A new word for an agent's entry has to be added to the chart's list,
+- A new word for an agent's entry has to be added to the chart's lists,
   or the chart refuses the word it itself reads; a check holds the words
-  the values document against the list.
+  the values document against them. A word the templates read and the
+  values do not document is held by nothing but this record: the lists
+  were set against the templates by putting each of the templates' words
+  on an agent's entry and the dreamer and comparing the render (the
+  reviewer's, about three minutes; not kept as a check).
+- The owner's machine lays its own values over the definition at a
+  deploy, which nothing here has seen: a stray word there stops the
+  first deploy, as it should.
 - With `model` set, a person's `/model` in a session lasts for that
   harness's life, not across its starts.
 - A harness started by hand in the pod (`claude`, a child harness) is

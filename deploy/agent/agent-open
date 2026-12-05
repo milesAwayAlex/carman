@@ -11,8 +11,9 @@
 #                                remembered with the session, and kept when it is opened
 #                                again without --model (--model default: the pod's again).
 #                                The pod's default is the model the definition gives this
-#                                agent's sessions (its entry's model), as it is at each
-#                                start; where it gives none, the harness's own
+#                                agent's sessions (its entry's model), as the pod has had
+#                                it since the pod's own start; where it gives none, the
+#                                harness's own
 #   agent-open --forget NAME     stop opening it at start; its window and conversation stay
 #                                (leaving a session's window with `exit` does the same)
 #   agent-open --close NAME      forget it and close its window: its harness ends, its

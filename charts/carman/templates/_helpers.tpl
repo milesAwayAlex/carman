@@ -108,25 +108,37 @@ addresses a node-local cache answers on. */ -}}
 {{- /* The words of an agent's entry, and of the dreamer's. A word the chart
 does not know would be left out without a sound, and whoever wrote it
 would go on thinking it said something: the render fails instead, and
-names every such word with the entry it is in. `model` is an interactive
-agent's: a job's models are its ladder. */ -}}
+names every such word with the entry it is in. So does a word the chart
+knows on the kind of entry where it says nothing: a job's own words (its
+routines, its schedule, what it may do) on an interactive agent, and an
+interactive agent's own (its home, how it works, the model its sessions
+start on) on a job. */ -}}
 {{- define "entries.known" -}}
-{{- $words := list "name" "interactive" "routines" "command" "schedule" "suspend" "dispatched" "takesMessages" "writtenBy" "priority" "after" "afterWithin" "catchUpSeconds" "deadlineSeconds" "waitForLimitMinutes" "models" "budgetUSD" "proxyLimit" "tools" "scope" "mcp" "plugins" "env" "google" "resources" "storage" "permissionMode" "memoryRole" "hostPaths" "groups" "definition" "effort" "autoCompactWindow" "model" }}
+{{- $both := list "name" "interactive" "models" "proxyLimit" "writtenBy" "scope" "memoryRole" "mcp" "plugins" "env" "google" "resources" "hostPaths" "groups" "definition" "effort" "autoCompactWindow" }}
+{{- $job := list "routines" "command" "schedule" "suspend" "dispatched" "takesMessages" "priority" "after" "afterWithin" "catchUpSeconds" "deadlineSeconds" "waitForLimitMinutes" "budgetUSD" "tools" }}
+{{- $standing := list "storage" "permissionMode" "model" }}
+{{- $words := concat $both $job $standing }}
 {{- $dreamer := list "routines" "schedule" "suspend" "dispatched" "priority" "after" "afterWithin" "catchUpSeconds" "deadlineSeconds" "models" "modelsFor" "budgetUSD" "proxyLimit" "resources" "mcp" "mcpTools" "commands" "definitions" "messages" "writtenBy" "effort" "autoCompactWindow" }}
 {{- $bad := list }}
 {{- range $i, $a := .Values.agents }}
 {{- if not (kindIs "map" $a) }}{{ fail (printf "agents: entry %d is not an agent's entry (a name and what it is to do)" (add $i 1)) }}{{ end }}
 {{- $who := printf "agent %s" ($a.name | default (printf "(entry %d, which has no name)" (add $i 1)) | toString) }}
-{{- $stray := list }}
-{{- range $word, $_ := $a }}{{- if not (has $word $words) }}{{ $stray = append $stray $word }}{{- end }}{{- end }}
+{{- $stray := list }}{{- $jobs := list }}{{- $standings := list }}
+{{- range $word, $_ := $a }}
+{{- if not (has $word $words) }}{{ $stray = append $stray $word }}
+{{- else if and $a.interactive (has $word $job) }}{{ $jobs = append $jobs $word }}
+{{- else if and (not $a.interactive) (has $word $standing) }}{{ $standings = append $standings $word }}
+{{- end }}
+{{- end }}
 {{- with $stray }}{{ $bad = append $bad (printf "%s: %s" $who (join ", " (sortAlpha .))) }}{{ end }}
-{{- if and (hasKey $a "model") (not $a.interactive) }}{{ $bad = append $bad (printf "%s: model (it is an interactive agent's, the model its sessions start on; a job's ladder is models: [...])" $who) }}{{ end }}
+{{- with $jobs }}{{ $bad = append $bad (printf "%s: %s (a job's words, which say nothing on an interactive agent)" $who (join ", " (sortAlpha .))) }}{{ end }}
+{{- with $standings }}{{ $bad = append $bad (printf "%s: %s (an interactive agent's words, which say nothing on a job%s)" $who (join ", " (sortAlpha .)) (ternary "; a job's ladder is models: [...]" "" (has "model" .))) }}{{ end }}
 {{- end }}
 {{- $stray := list }}
 {{- range $word, $_ := .Values.dreamer }}{{- if not (has $word $dreamer) }}{{ $stray = append $stray $word }}{{- end }}{{- end }}
 {{- with $stray }}{{ $bad = append $bad (printf "dreamer: %s" (join ", " (sortAlpha .))) }}{{ end }}
 {{- with $bad }}
-{{- fail (printf "the values say words the chart does not know, which would be left out without a sound: %s. An agent's entry has: %s. The dreamer has: %s." (join "; " .) (join ", " (sortAlpha $words)) (join ", " (sortAlpha $dreamer))) }}
+{{- fail (printf "the values say words the chart does not know, or knows only of another kind of entry, which would be left out without a sound: %s. An agent's entry has: %s; a job also: %s; an interactive agent also: %s. The dreamer has: %s." (join "; " .) (join ", " (sortAlpha $both)) (join ", " (sortAlpha $job)) (join ", " (sortAlpha $standing)) (join ", " (sortAlpha $dreamer))) }}
 {{- end }}
 {{- end -}}
 

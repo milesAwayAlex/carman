@@ -398,15 +398,20 @@ if command -v helm >/dev/null; then
         "${known[@]}" -f "$values" >/dev/null || { echo "the chart refuses the repository's own values: $values" >&2; exit 1; }
     done
     said="$("${known[@]}" --set-json 'agents=[{"name":"job","routines":["x"],"storge":"1Gi","modle":"m"},{"name":"desk","interactive":true,"permisionMode":"auto"}]' 2>&1 >/dev/null || true)"
-    grep -q 'agent job: modle, storge' <<<"$said" && grep -q 'agent desk: permisionMode' <<<"$said" && grep -q "An agent's entry has: after, " <<<"$said" ||
+    grep -q 'agent job: modle, storge' <<<"$said" && grep -q 'agent desk: permisionMode' <<<"$said" && grep -q "An agent's entry has: autoCompactWindow, " <<<"$said" && grep -q "a job also: after, " <<<"$said" ||
         { echo "the chart does not refuse the words it does not know on agents' entries, each with its agent: $said" >&2; exit 1; }
     said="$("${known[@]}" --set dreamer.modle=x 2>&1 >/dev/null || true)"
     grep -q 'dreamer: modle' <<<"$said" || { echo "the chart does not refuse a word it does not know of the dreamer: $said" >&2; exit 1; }
-    said="$("${known[@]}" --set-json 'agents=[{"name":"job","routines":["x"],"model":"claude-haiku-5-5"}]' 2>&1 >/dev/null || true)"
-    grep -q "agent job: model (it is an interactive agent's" <<<"$said" || { echo "the chart takes a model on a job's entry, where it says nothing: $said" >&2; exit 1; }
+    # A word the chart knows, on the kind of entry where it says nothing,
+    # is refused too: an interactive agent's on a job, a job's on an
+    # interactive agent.
+    said="$("${known[@]}" --set-json 'agents=[{"name":"job","routines":["x"],"model":"claude-haiku-5-5","storage":"1Gi"},{"name":"desk","interactive":true,"takesMessages":true,"schedule":"0 6 * * *"}]' 2>&1 >/dev/null || true)"
+    grep -q "agent job: model, storage (an interactive agent's words, which say nothing on a job; a job's ladder is models" <<<"$said" &&
+        grep -q "agent desk: schedule, takesMessages (a job's words, which say nothing on an interactive agent)" <<<"$said" ||
+        { echo "the chart takes a word on the kind of entry where it says nothing: $said" >&2; exit 1; }
     # Every word the chart itself documents for an agent's entry is one it takes.
     for word in $(sed -n '/^#   agents:$/,/^agents: \[\]$/p' charts/carman/values.yaml | sed -n 's/^#       \([a-zA-Z]*\):.*/\1/p' | sort -u); do
-        grep -q "\"$word\"" <<<"$(sed -n '/define "entries.known"/,/^{{- end -}}/p' charts/carman/templates/_helpers.tpl | sed -n '/\$words := list/p')" ||
+        grep -q "\"$word\"" <<<"$(sed -n '/define "entries.known"/,/^{{- end -}}/p' charts/carman/templates/_helpers.tpl | sed -n '/\$both := list/p; /\$job := list/p; /\$standing := list/p')" ||
             { echo "charts/carman/values.yaml documents $word for an agent's entry, and the chart would refuse it" >&2; exit 1; }
     done
     started="$("${known[@]}" --set-json 'agents=[{"name":"desk","interactive":true,"model":"claude-haiku-5-5"},{"name":"plain","interactive":true},{"name":"job","routines":["x"]}]' | grep -A1 'name: AGENT_SESSION_MODEL$' | sed -n 's/.*value: //p' | tr '\n' ' ')"
@@ -514,7 +519,7 @@ if command -v helm >/dev/null; then
         grep -F 'cidr: "10.0.0.0/8"' >/dev/null || { echo "the chart does not admit the owner's machine to the dispatcher" >&2; exit 1; }
     # R2: no pod is given the owner's token, and the dispatcher gets its hash (ADR 0051).
     whole="$(helm template t charts/carman --set memory.image=m:0 --set agent.image=a:0 --set dispatcher.image=d:0 --set backup.repository=r \
-        --set-json 'agents=[{"name":"a","routines":["x"],"interactive":true}]')"
+        --set-json 'agents=[{"name":"a","routines":["x"]},{"name":"b","interactive":true}]')"
     if grep -qE '^ *key: owner$' <<<"$whole"; then
         echo "the chart gives a pod the owner's token" >&2
         exit 1
