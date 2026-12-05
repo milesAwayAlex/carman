@@ -180,7 +180,7 @@ func TestFirstPodBeginsAndEndsAfterTheGrace(t *testing.T) {
 	wait(t, run(t, s), 5*time.Second)
 	turns := h.all()
 	if len(turns) != 1 || turns[0].Resume || !strings.Contains(turns[0].Prompt, "Change the thing.") ||
-		!strings.Contains(turns[0].Prompt, "carman run --detach") || turns[0].Model != "claude-opus-5-5" || turns[0].Name != "t1" {
+		!strings.Contains(turns[0].Prompt, "dispatcher run --detach") || turns[0].Model != "claude-opus-5-5" || turns[0].Name != "t1" {
 		t.Fatalf("turns = %+v", turns)
 	}
 	if time.Since(start) < 300*time.Millisecond {
@@ -352,7 +352,7 @@ func TestGateRefusesThenEnds(t *testing.T) {
 	}
 	t.Cleanup(func() { listProcs = Procs })
 	first := s.Handle(Request{Op: "gate"})
-	if !first.Block || !strings.Contains(first.Reason, "sleep 600") || !strings.Contains(first.Reason, "carman run") {
+	if !first.Block || !strings.Contains(first.Reason, "sleep 600") || !strings.Contains(first.Reason, "dispatcher run") {
 		t.Fatalf("first = %+v", first)
 	}
 	second := s.Handle(Request{Op: "gate"})
