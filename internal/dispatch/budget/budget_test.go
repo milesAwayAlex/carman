@@ -226,3 +226,64 @@ func TestR2AnAgentAddsItemsWhereLet(t *testing.T) {
 		t.Fatalf("the place's item: %+v %v", p, err)
 	}
 }
+
+// held is a log whose claims wait until two changes have read it, so
+// that both are made of one reading.
+type held struct {
+	*log
+	mu    sync.Mutex
+	reads int
+	both  chan struct{}
+}
+
+func (h *held) EventsOfTypes(ctx context.Context, after int64, types []string, limit int) ([]dispatch.Record, error) {
+	h.mu.Lock()
+	if h.reads++; h.reads == 2 {
+		close(h.both)
+	}
+	h.mu.Unlock()
+	return h.log.EventsOfTypes(ctx, after, types, limit)
+}
+
+func (h *held) Claim(ctx context.Context, e dispatch.Event) (bool, error) {
+	select {
+	case <-h.both:
+	case <-time.After(5 * time.Second):
+	}
+	return h.log.Claim(ctx, e)
+}
+
+// R2: an agent's count for the day is not raced past by two adds made of
+// one reading under two priorities: the second is told.
+func TestR2AnAgentsDayIsNotRacedPast(t *testing.T) {
+	ctx := context.Background()
+	base := service()
+	base.Adders = map[string]int{"desk": 1}
+	for _, n := range []string{"one", "two"} {
+		if _, err := base.Set(ctx, owner, Priority{Name: n, Share: 1}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h := &held{log: base.Store.(*log), both: make(chan struct{})}
+	s := &Service{Store: h, Now: base.Now, Adders: base.Adders}
+	errs := make(chan error, 2)
+	for _, n := range []string{"one", "two"} {
+		go func(n string) {
+			_, err := s.Change(ctx, agent, Change{Priority: n, Title: "x"})
+			errs <- err
+		}(n)
+	}
+	var failed int
+	for range 2 {
+		if err := <-errs; err != nil {
+			if !errors.Is(err, ErrInvalid) {
+				t.Fatalf("the second add: %v", err)
+			}
+			failed++
+		}
+	}
+	v, _ := base.View(ctx, owner)
+	if n := len(v.Streams[0].Items) + len(v.Streams[1].Items); failed != 1 || n != 1 {
+		t.Fatalf("%d refused, %d items: the day's count of one was raced past", failed, n)
+	}
+}

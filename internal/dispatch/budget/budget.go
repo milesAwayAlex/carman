@@ -26,6 +26,11 @@ const (
 	// TypeItem: something to be done under a priority is added or
 	// changed. Its subject is the item's id.
 	TypeItem = "budget.item"
+	// TypeAdds guards an agent's add (ADR new-agents-add-items): one per
+	// agent and reading of the log, so that two adds made of one reading
+	// are one, whatever priorities they are under, and the day's count
+	// holds. Its subject is the agent.
+	TypeAdds = "budget.adds"
 )
 
 // The states of an item.
@@ -459,6 +464,9 @@ func (s *Service) change(ctx context.Context, c message.Caller, by string, ch Ch
 			}
 			if n >= perDay {
 				return Item{}, fmt.Errorf("%w: %s has added %d items in the last 24 hours, as many as the installation lets it (addsItems: %d)", ErrForbidden, ch.Who, n, perDay)
+			}
+			if err := s.record(ctx, TypeAdds, ch.Who, st.seq, struct{}{}); err != nil {
+				return Item{}, err
 			}
 		} else {
 			ch.Session = ""

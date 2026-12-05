@@ -28,8 +28,10 @@ chart refuses anything but a whole number from 1, and hands the
 dispatcher the agents that have it with their counts
 (`DISPATCHER_ITEM_ADDERS`). No entry says it as shipped. The count is of
 items added, so one dropped still counts until it is a day old; two adds
-made of the same reading of the log are one, and the second is told, so
-the count cannot be raced past.
+made of the same reading of the log are one, and the second is told,
+whatever priorities they are under (an agent's add first claims an event
+of its own for that agent and that reading, `budget.adds`), so the count
+cannot be raced past.
 
 **Who, and from where.** The item records who added it (`agent/NAME`,
 from the pod's token) and the session the command runs in, where it says
@@ -69,6 +71,7 @@ rules, as the owner may).
 - The owner sees who added each item where he looks at the list, and can
   drop any of them.
 - Checked by Go tests (`TestR2AnAgentAddsItemsWhereLet`,
+  `TestR2AnAgentsDayIsNotRacedPast`,
   `TestR2AnAgentsItemIsSentAsItsOwn`,
   `TestR2AnAgentsQueuedItemIsNotTheOwnersWord`) and the chart's checks in
   `scripts/test.sh`. Not tried in a trial with a real harness.
