@@ -883,19 +883,26 @@ const TypeForwarded = "message.forwarded"
 // session that took it, as a message from the dispatcher that quotes it;
 // the original is delivered there.
 func (s *Service) forward(ctx context.Context, m Message, from, to string) (string, error) {
-	claimed, err := s.Store.Claim(ctx, dispatch.Event{ID: TypeForwarded + "/" + m.ID, Type: TypeForwarded, Source: Source, Subject: m.ID,
-		Data: json.RawMessage(fmt.Sprintf(`{"from":%q,"to":%q}`, from, to))})
-	if err != nil {
-		return "", err
-	}
 	reason := fmt.Sprintf("for session %s, which handed its task over: sent on to session %s, which took it", short(from), short(to))
-	if !claimed {
-		return reason, nil
-	}
 	body := fmt.Sprintf("A message for session %s, which handed this task over to you, from %s (message %s, sent %s):\n\n%s\n\n"+
 		"It is yours to act on; to answer, write to its sender: dispatcher send %s 'YOUR ANSWER'.",
 		from, m.From, m.ID, m.Sent.UTC().Format(time.RFC3339), m.Body, m.From)
-	if err := s.fromDispatcher(ctx, SessionAddress(to), body); err != nil {
+	// The forwarded message is sent once, by an id of the original's: a
+	// retry finds it sent (the router routes it if this pass did not),
+	// and the original is marked delivered only after.
+	fm := Message{ID: "fwd-" + m.ID, From: "dispatcher", Agent: "dispatcher", To: SessionAddress(to), Sent: s.now().UTC(), Body: body}
+	data, _ := json.Marshal(fm)
+	sent, err := s.Store.Claim(ctx, dispatch.Event{ID: TypeSent + "/" + fm.ID, Type: TypeSent, Source: Source, Subject: fm.ID, Data: data})
+	if err != nil {
+		return "", err
+	}
+	if sent {
+		if _, err := s.Route(ctx, fm); err != nil {
+			return "", err
+		}
+	}
+	if _, err := s.Store.Claim(ctx, dispatch.Event{ID: TypeForwarded + "/" + m.ID, Type: TypeForwarded, Source: Source, Subject: m.ID,
+		Data: json.RawMessage(fmt.Sprintf(`{"from":%q,"to":%q,"as":%q}`, from, to, fm.ID))}); err != nil {
 		return "", err
 	}
 	if _, err := s.Store.Claim(ctx, s.mark(TypeDelivered, m.ID, Delivery{Session: SessionAddress(to), How: "forward"})); err != nil {

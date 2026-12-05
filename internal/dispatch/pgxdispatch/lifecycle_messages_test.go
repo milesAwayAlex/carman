@@ -180,6 +180,39 @@ func TestR6LifecycleMessagesFollowAHandOver(t *testing.T) {
 	if len(quoted) != 1 || !strings.Contains(quoted[0], "the timer you asked for") || !strings.Contains(quoted[0], "dispatcher send owner") {
 		t.Errorf("messages to the next session: %q", quoted)
 	}
+
+	// An attempt cut off after the forwarded message was sent and before
+	// the original was marked delivered: routed again, it is not sent
+	// again, and the original is marked delivered.
+	cut := message.Message{ID: "1205-1100-0000cut", From: message.Owner, To: "session/sess-old", Body: "cut off", Sent: time.Now()}
+	fwd, _ := json.Marshal(message.Message{ID: "fwd-" + cut.ID, From: "dispatcher", To: "session/sess-next", Body: "cut off, quoted"})
+	if err := inst.Emit(ctx, dispatch.Event{ID: message.TypeSent + "/fwd-" + cut.ID, Type: message.TypeSent, Source: message.Source, Subject: "fwd-" + cut.ID, Data: fwd}); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if _, err := s.Route(ctx, cut); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sends, _ := inst.OfTypeAbout(ctx, message.TypeSent, "fwd-"+cut.ID)
+	if len(sends) != 1 {
+		t.Errorf("the cut-off forward was sent %d times", len(sends))
+	}
+	if ds, _ := inst.OfTypeAbout(ctx, message.TypeDelivered, cut.ID); len(ds) != 1 {
+		t.Errorf("the cut-off original's delivered marks: %d", len(ds))
+	}
+	// One cut off after its forward was recorded and before anything was
+	// sent: routed again, it is sent then.
+	lost := message.Message{ID: "1205-1100-000lost", From: message.Owner, To: "session/sess-old", Body: "not lost", Sent: time.Now()}
+	if err := inst.Emit(ctx, dispatch.Event{ID: message.TypeForwarded + "/" + lost.ID, Type: message.TypeForwarded, Source: message.Source, Subject: lost.ID, Data: json.RawMessage(`{}`)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Route(ctx, lost); err != nil {
+		t.Fatal(err)
+	}
+	if sends, _ := inst.OfTypeAbout(ctx, message.TypeSent, "fwd-"+lost.ID); len(sends) != 1 {
+		t.Errorf("a forward recorded before its send was sent %d times", len(sends))
+	}
 }
 
 // S2: a lifecycle runner not ready yet (a dispatcher restarting) does not
