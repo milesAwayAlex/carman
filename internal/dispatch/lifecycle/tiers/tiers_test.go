@@ -812,6 +812,27 @@ func TestR6_CompactionSaidByTheHarness(t *testing.T) {
 	}
 }
 
+// A wake for work whose requests the meter has not shown yet: the
+// compaction asked after it is the one between it and the next wake, and
+// not asked again once done (the trial's second compaction, two minutes on).
+func TestR6_CompactedOnceAfterAWakeTheMeterShowsLate(t *testing.T) {
+	r, st, rn, c := setup(hot(func(s *Session) { s.PromptTokens = 250_000; s.LastWake = t0.Add(-5 * time.Minute) }))
+	c.add(40 * time.Minute)
+	tick(t, r)
+	c.add(time.Minute)
+	st.set(sid, func(s *Session) { s.HarnessCompacted = c.now() })
+	tick(t, r)
+	c.add(2 * time.Minute)
+	tick(t, r)
+	tick(t, r)
+	if len(rn.wakes) != 1 {
+		t.Fatalf("compacted again with no wake for work between: %v", rn.wakes)
+	}
+	if got := st.kinds(); !slices.Equal(got, []string{KindCompactDue, KindCompacted}) {
+		t.Fatalf("events: %v", got)
+	}
+}
+
 // S8: a wake to compact that is refused is asked again at the next look,
 // on record once for each error, with the same name (idempotent); one
 // lost to a restart between its record and its wake is asked again; with

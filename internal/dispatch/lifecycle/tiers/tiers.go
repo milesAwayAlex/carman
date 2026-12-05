@@ -185,6 +185,7 @@ type Tiering struct {
 	Tries        int
 	LastError    string
 	CompactedFor time.Time
+	CompactAsked time.Time
 }
 
 // Store is the records: sessions of a tier (ended ones too), one session,
@@ -425,7 +426,9 @@ func compactDue(s Session, now time.Time, p Params) bool {
 	if s.TaskFinished || s.Ended || s.LastRequest.IsZero() || s.PromptTokens < p.CompactAt || now.Before(s.LastRequest.Add(p.CompactAfter)) {
 		return false
 	}
-	if s.Tiering != nil && !s.Tiering.CompactedFor.IsZero() && !s.LastWake.After(s.Tiering.CompactedFor) {
+	// Asked since the last wake for work: by when it was asked, as the
+	// request it was asked for may be one the meter showed late.
+	if s.Tiering != nil && !s.Tiering.CompactedFor.IsZero() && !s.LastWake.After(latest(s.Tiering.CompactedFor, s.Tiering.CompactAsked)) {
 		return false
 	}
 	return true
@@ -453,7 +456,7 @@ func keepCompacted(t *Tiering) *Tiering {
 	if t == nil || t.CompactedFor.IsZero() {
 		return nil
 	}
-	return &Tiering{CompactedFor: t.CompactedFor}
+	return &Tiering{CompactedFor: t.CompactedFor, CompactAsked: t.CompactAsked}
 }
 
 // failed is the Tiering after a failed step: nothing in flight, the tries
@@ -503,7 +506,7 @@ func (r *Reconciler) compact(ctx context.Context, s Session, now time.Time) erro
 			if c.Tier != TierHot || Due(*c, now, r.Params) != OpCompact {
 				return errStale
 			}
-			c.Tiering = &Tiering{Op: OpCompact, Ref: ref, Started: now, Tries: 1, CompactedFor: for_}
+			c.Tiering = &Tiering{Op: OpCompact, CompactAsked: now, Ref: ref, Started: now, Tries: 1, CompactedFor: for_}
 			return nil
 		})
 	if err != nil {

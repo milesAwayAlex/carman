@@ -291,6 +291,9 @@ type Tiering struct {
 	// CompactedFor is the LastRequest a compaction was asked for, so
 	// that it is asked once in a lapse window.
 	CompactedFor time.Time `json:"compacted_for,omitzero"`
+	// CompactAsked is when it was asked: a wake for work after it lets
+	// the next compaction be asked (the meter's LastRequest may be late).
+	CompactAsked time.Time `json:"compact_asked,omitzero"`
 }
 
 // TaskFilter chooses tasks. Zero chooses those not finished.

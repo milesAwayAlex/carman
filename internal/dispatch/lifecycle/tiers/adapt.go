@@ -96,7 +96,7 @@ func view(s records.Session, t *records.Task) Session {
 		Cold: copyOf(s.Cold), Archive: copyOf(s.Archive)}
 	if s.Tiering != nil {
 		v.Tiering = &Tiering{Op: s.Tiering.Op, Ref: s.Tiering.Ref, Started: s.Tiering.Started, Tries: s.Tiering.Tries,
-			LastError: s.Tiering.LastError, CompactedFor: s.Tiering.CompactedFor}
+			LastError: s.Tiering.LastError, CompactedFor: s.Tiering.CompactedFor, CompactAsked: s.Tiering.CompactAsked}
 	}
 	record := map[string]any{"session": s}
 	if t != nil {
@@ -123,7 +123,7 @@ func apply(v Session, rs *records.Session) {
 	rs.Tiering = nil
 	if v.Tiering != nil {
 		rs.Tiering = &records.Tiering{Op: v.Tiering.Op, Ref: v.Tiering.Ref, Started: v.Tiering.Started, Tries: v.Tiering.Tries,
-			LastError: v.Tiering.LastError, CompactedFor: v.Tiering.CompactedFor}
+			LastError: v.Tiering.LastError, CompactedFor: v.Tiering.CompactedFor, CompactAsked: v.Tiering.CompactAsked}
 	}
 }
 

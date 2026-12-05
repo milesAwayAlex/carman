@@ -215,7 +215,9 @@ counted: the tiers try compaction again themselves.
   last request, its request reading the whole prefix from the cache; the
   next prompt was about 41k, written to the cache once by the request after.
 - Compaction is asked at most once between two wakes for work (a wake to
-  compact does not move the last wake), and only while the cache lives. It
+  compact does not move the last wake; a wake is set against when the
+  compaction was asked, as the request it was asked for may be one the
+  meter showed late), and only while the cache lives. It
   is done when the meter shows a request after the one it was asked for,
   or the session's harness says it compacted (`PostCompact`) since then,
   whichever comes first: the meter's records reach the log a minute or two after the
