@@ -718,7 +718,9 @@ which are the weakest parts. Three things are meant to keep that manageable:
   it, and installs as before when the copy is missing or does not run. An
   interactive agent keeps its own copy.
 - Agents leave the cluster only through the egress proxy, which holds every
-  credential and puts it on the request for its own host (ADR 0031, 0035).
+  credential and puts it on the request for its own host (ADR 0031, 0035),
+  calling that host with the post-quantum key exchange offered first and
+  the classical groups after it (ADR new-egress-pq-key-exchange).
   An installation may have several accounts for the model, their
   credentials on the owner's machine; one is at the proxy, changed with
   `scripts/deploy.sh CONTEXT model-account NAME`, and usage readings count
