@@ -67,6 +67,11 @@ func (r *Runner) Amend(ctx context.Context, a dispatch.Attempt, job map[string]a
 	name, _ := kube.Dig(job, "metadata", "name").(string)
 	if _, err := r.Records.SessionEvent(ctx, id, "starting", map[string]any{"job": name, "lifecycle": kind, "volume": vol},
 		func(x *Session) error {
+			// As read above: a session that handed over meanwhile, its
+			// volume passed on, is not given it back.
+			if !x.Ended.IsZero() || x.PassedTo != "" || (x.Volume != "" && x.Volume != vol) {
+				return fmt.Errorf("session %s changed as its pod was to start (ended %q, volume %q): no pod is started for it", id, x.EndReason, x.Volume)
+			}
 			x.Tier, x.Activity, x.Volume = records.TierPod, records.NoHarn, vol
 			return nil
 		}); err != nil {

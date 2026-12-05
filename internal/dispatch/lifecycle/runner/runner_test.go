@@ -907,3 +907,51 @@ func TestS4_AWakePastTheLimitWaits(t *testing.T) {
 		t.Fatalf("a compaction at the limit: %v", err)
 	}
 }
+
+type tiersFunc func(ctx context.Context, id string) (string, error)
+
+func (f tiersFunc) Ensure(ctx context.Context, id string) (string, error) { return f(ctx, id) }
+
+// A wake whose session hands its task over between the wake's read and its
+// record of "starting" (review #3): no pod for the ended session, and its
+// volume, passed on, is not given back to it.
+func TestR6_AWakeRacingAHandOverStartsNoPod(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	task := h.task("a long change")
+	old := task.Sessions[0]
+	h.pod("p1", old)
+	if _, err := h.runner.Report(ctx, "builder", "p1", Report{Session: old, Kind: KindPod, Lifecycle: Start, Harness: "2.1.332"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.runner.Report(ctx, "builder", "p1", Report{Session: old, Kind: KindHot}); err != nil {
+		t.Fatal(err)
+	}
+	s, _, _ := h.records.Session(ctx, old)
+	vol := s.Volume
+	h.runner.Tiers = tiersFunc(func(ctx context.Context, id string) (string, error) {
+		x, _, _ := h.records.Session(ctx, id)
+		if id == old && x.Ended.IsZero() {
+			if _, err := h.records.Handover(ctx, message.Caller{Agent: "builder", Pod: "p1"}, old, task.ID, "Done: A. Left: B."); err != nil {
+				t.Errorf("the hand-over: %v", err)
+			}
+			return vol, nil
+		}
+		return x.Volume, nil
+	})
+	env := map[string]string{EnvSession: old}
+	Payload(env)
+	payload, _ := json.Marshal(map[string]any{"env": env})
+	wake := dispatch.TaskSpec{ID: "message-run/m1", Class: "agent-builder", Payload: payload}
+	if err := h.starter.Start(ctx, dispatch.Attempt{Task: wake, Number: 1, Name: dispatch.AttemptName(wake.ID, 1)}); err == nil {
+		t.Fatal("a pod was started for a session that handed over as it started")
+	}
+	s, _, _ = h.records.Session(ctx, old)
+	if s.Volume != "" || s.PassedTo == "" || s.Tier == records.TierPod {
+		t.Errorf("the old session after the race: tier %s, volume %q, passed to %q", s.Tier, s.Volume, s.PassedTo)
+	}
+	task, _, _ = h.records.Task(ctx, task.ID)
+	if n, _, _ := h.records.Session(ctx, task.Sessions[1]); n.Volume != vol {
+		t.Errorf("the next session's volume %q; want %q", n.Volume, vol)
+	}
+}
