@@ -1098,9 +1098,12 @@ then suspends: such an agent has no schedule and is not interactive. Its
 pod ends `sessions.grace` (90 s) after a turn with nothing for it and
 comes back for a message, a timer, a child's end or a registered command's
 exit (`dispatcher run --detach --timeout T -- CMD` in the session). A pod
-takes `sessions.resources` (400 MB asked, 600 MB at most) unless the
-agent's entry gives its own, and `sessions.cache.storage` gives every
-session's pod a shared volume of build caches. **A new right**: with any
+takes `sessions.resources` (400 MB asked, the harness and a little; 3 GB
+at most, for the tools a turn runs) unless the agent's entry gives its
+own, and `sessions.cache.storage` gives every session's pod a shared
+volume of build caches (`ReadWriteOnce` as shipped, which holds the
+sessions' pods to one node; `sessions.cache.accessMode: ReadWriteMany`
+with a class that gives it, on more than one). **A new right**: with any
 such agent the dispatcher's Role in its namespace gains
 `persistentvolumeclaims` get, list, create and delete, and delete on Jobs
 and pods (the ended ones on a volume it removes); the sandbox's

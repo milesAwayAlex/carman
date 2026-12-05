@@ -513,7 +513,7 @@ metadata:
     {{- toYaml . | nindent 4 }}
   {{- end }}
 spec:
-  accessModes: ["ReadWriteOnce"]
+  accessModes: [{{ .Values.sessions.cache.accessMode | default "ReadWriteOnce" | quote }}]
   {{- with .Values.sessions.cache.storageClass }}
   storageClassName: {{ . | quote }}
   {{- end }}

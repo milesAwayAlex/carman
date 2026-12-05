@@ -692,13 +692,17 @@ sessions:
   # create is an error on the session's record.
   volume: {size: 5Gi, storageClass: "", madeElsewhere: false}
   # A volume of caches every session's pod shares (Go's build and module
-  # caches, npm's), at /var/cache/agent; empty storage is none.
-  cache: {storage: "", storageClass: ""}
-  # A session's pod's resources where the agent's entry gives none: an idle
-  # harness holds 280-400 MB, and a turn takes it to about 560 MB.
+  # caches, npm's), at /var/cache/agent; empty storage is none. Every
+  # session's pod mounts it: ReadWriteOnce holds them to one node (a pod
+  # on another waits); on more than one, a class that gives ReadWriteMany.
+  cache: {storage: "", storageClass: "", accessMode: ReadWriteOnce}
+  # A session's pod's resources where the agent's entry gives none. The
+  # request is the harness and a little: idle it holds 280-400 MB, a turn
+  # about 560 MB. The limit is for the tools a turn runs beside it (builds,
+  # tests, git), in the same pod and counted with it.
   resources:
     requests: {memory: 400Mi, cpu: 100m}
-    limits: {memory: 600Mi}
+    limits: {memory: 3Gi}
   # Compaction before the lapse: this long after a session's last request,
   # one with no pod, an open task and a prompt of compactAt tokens or more
   # is woken only to compact (given compactInput), while its prompt cache

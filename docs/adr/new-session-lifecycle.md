@@ -179,7 +179,11 @@ left for later.
   shared conversations volume and the shared caches at `/var/cache/agent`,
   sets the pod's deadline (12 h, `podDeadline`) and no retries, and gives
   the model and effort. A session's pod takes `sessions.resources` where
-  the agent's entry gives none.
+  the agent's entry gives none: a request of 400 MB, the harness and a
+  little (280-400 MB idle, about 560 MB in a turn), and a limit of 3 GB
+  for the tools a turn runs in the same pod. The shared caches' claim is
+  ReadWriteOnce unless `sessions.cache.accessMode` says otherwise, which
+  holds the sessions' pods to one node.
 - **The volume** is a PVC `session-ID` (`-2`, `-3` for a later one), its
   layout: `projects/` (the harness's transcripts), `work/` (the working
   directory), `commands/N.log` and `N.exit` (registered commands),
