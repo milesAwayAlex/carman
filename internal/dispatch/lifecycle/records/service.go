@@ -3,6 +3,7 @@ package records
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -34,8 +35,9 @@ type Service struct {
 	// MaxChildren is how many children one task may have, all it ever
 	// had counted (10 when zero).
 	MaxChildren int
-	// MaxLive is how many sessions of one agent may be live (not ended)
-	// at once (5 when zero).
+	// MaxLive is how many sessions of one agent may hold a pod (on the
+	// tier pod or held) at once (5 when zero). Past it a new task waits
+	// for room, and a wake is not started yet.
 	MaxLive int
 	// MessageBudget is the budget, in weighted tokens, of a task the
 	// dispatcher makes of a message (20M when zero).
@@ -101,23 +103,32 @@ func (s *Service) messageBudget() int64 {
 	return 20_000_000
 }
 
-// liveFull says why an agent may have no more live sessions, or "":
-// those of other tasks than except are counted.
-func (s *Service) liveFull(tx Tx, agent, except string) (string, error) {
-	live, err := tx.LiveSessions(agent)
-	if err != nil {
-		return "", err
-	}
+// full says why an agent may start no more pods, or "": its sessions
+// that hold a pod, of other tasks than except, are counted.
+func (s *Service) full(live []Session, agent, except string) string {
 	n := 0
 	for _, ss := range live {
-		if ss.Task != except {
+		if ss.Task != except && ss.Ended.IsZero() && (ss.Tier == TierPod || ss.Tier == TierHeld) {
 			n++
 		}
 	}
 	if n < s.maxLive() {
-		return "", nil
+		return ""
 	}
-	return fmt.Sprintf("agent %s has %d live sessions, as many as the installation lets it (sessions.maxLive: %d); one of its tasks finishes first", agent, n, s.maxLive()), nil
+	return fmt.Sprintf("agent %s has %d sessions with a pod, as many as the installation lets it at once (sessions.maxLive: %d)", agent, n, s.maxLive())
+}
+
+// Room says whether a session of a task of the agent's may have a pod
+// now: ErrNoRoom, with why, when it may not.
+func (s *Service) Room(ctx context.Context, agent, task string) error {
+	live, err := s.Store.Sessions(ctx, SessionFilter{Agent: agent})
+	if err != nil {
+		return err
+	}
+	if why := s.full(live, agent, task); why != "" {
+		return fmt.Errorf("%w: %s", ErrNoRoom, why)
+	}
+	return nil
 }
 
 func (s *Service) stalledAfter() time.Duration {
@@ -220,6 +231,8 @@ type NewTask struct {
 	Top bool `json:"top,omitempty"`
 	// Session is the caller's own session, its claim.
 	Session string `json:"session,omitempty"`
+	// Message is the message the dispatcher makes it of (CreateAs only).
+	Message string `json:"-"`
 }
 
 var efforts = map[string]bool{"": true, "low": true, "medium": true, "high": true, "xhigh": true, "max": true}
@@ -233,6 +246,7 @@ func (s *Service) Create(ctx context.Context, c message.Caller, in NewTask) (Tas
 	if err != nil {
 		return Task{}, err
 	}
+	in.Message = ""
 	return s.create(ctx, a, c.Agent, in)
 }
 
@@ -256,16 +270,81 @@ func (s *Service) create(ctx context.Context, a actor, agent string, in NewTask)
 	if err != nil || s.Starter == nil {
 		return t, err
 	}
-	if _, err := s.Starter.Begin(ctx, t.ID); err != nil {
-		s.log("a task's first session did not start", "task", t.ID, "error", err)
-		if u, err2 := s.SetStateAs(ctx, "dispatcher", t.ID, Escalated, "its first session did not start: "+err.Error()); err2 == nil {
-			t = u
-		}
-	}
+	s.begin(ctx, t)
 	if u, ok, err := s.Store.Task(ctx, t.ID); err == nil && ok {
 		t = u
 	}
 	return t, nil
+}
+
+// begin starts a task's first session: past the agent's limit the task
+// waits for room, and a start that fails otherwise escalates it.
+func (s *Service) begin(ctx context.Context, t Task) bool {
+	ss, err := s.Starter.Begin(ctx, t.ID)
+	switch {
+	case errors.Is(err, ErrNoRoom):
+		why := strings.TrimPrefix(err.Error(), ErrNoRoom.Error()+": ")
+		if _, err := s.SetStateAs(ctx, "dispatcher", t.ID, Waiting, WaitsRoom+why); err != nil {
+			s.log("a task waiting for room was not set waiting", "task", t.ID, "error", err)
+		}
+		return false
+	case err != nil:
+		s.log("a task's first session did not start", "task", t.ID, "error", err)
+		if _, err := s.SetStateAs(ctx, "dispatcher", t.ID, Escalated, "its first session did not start: "+err.Error()); err != nil {
+			s.log("a task whose session did not start was not escalated", "task", t.ID, "error", err)
+		}
+		return false
+	}
+	if u, ok, err := s.Store.Task(ctx, t.ID); err == nil && ok && u.State == Waiting && strings.HasPrefix(u.Waits, WaitsRoom) {
+		if _, err := s.SetStateAs(ctx, "dispatcher", t.ID, Open, ""); err != nil {
+			s.log("a task that found room was not set open", "task", t.ID, "error", err)
+		}
+	}
+	if t.Message != "" {
+		// Its first session answers the message it was made of.
+		if _, err := s.SessionEvent(ctx, ss.ID, "wake", Wake{Kind: "message", Ref: t.Message, At: s.now()}, func(x *Session) error {
+			for _, w := range x.Wakes {
+				if w.Kind == "message" && w.Ref == t.Message {
+					return nil
+				}
+			}
+			x.Wakes = append(x.Wakes, Wake{Kind: "message", Ref: t.Message, At: s.now()})
+			return nil
+		}); err != nil {
+			s.log("a task's message was not given to its first session", "task", t.ID, "message", t.Message, "error", err)
+		}
+	}
+	return true
+}
+
+// StartHeld starts, oldest first, the tasks whose first session waits for
+// room, while their agents have room, and gives how many it started.
+func (s *Service) StartHeld(ctx context.Context) (int, error) {
+	if s.Starter == nil {
+		return 0, nil
+	}
+	open, err := s.Store.Tasks(ctx, TaskFilter{})
+	if err != nil {
+		return 0, err
+	}
+	full := map[string]bool{}
+	n := 0
+	for _, t := range open {
+		if t.State != Waiting || !strings.HasPrefix(t.Waits, WaitsRoom) || len(t.Sessions) > 0 || full[t.Agent] {
+			continue
+		}
+		if err := s.Room(ctx, t.Agent, t.ID); err != nil {
+			if !errors.Is(err, ErrNoRoom) {
+				return n, err
+			}
+			full[t.Agent] = true
+			continue
+		}
+		if s.begin(ctx, t) {
+			n++
+		}
+	}
+	return n, nil
 }
 
 func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask) (Task, error) {
@@ -300,7 +379,7 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 		CreatorSession: a.session, Agent: in.Agent, Model: in.Model, Effort: in.Effort, Budget: in.Budget,
 		Deadline: in.Deadline.UTC(), State: Open, Depth: 1, Created: now, Changed: now}
 	if a.dispatcher {
-		t.OnBehalf = a.onBehalf
+		t.OnBehalf, t.Message = a.onBehalf, in.Message
 	}
 	granted := parent == "" && !a.owns
 	grant := s.Creators[agent]
@@ -425,12 +504,6 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 		}
 		if !t.Deadline.IsZero() && !t.Deadline.After(t.Created) {
 			return fmt.Errorf("%w: the deadline %s has passed", ErrInvalid, t.Deadline.Format(time.RFC3339))
-		}
-		if why, err := s.liveFull(tx, t.Agent, ""); err != nil || why != "" {
-			if err == nil {
-				err = fmt.Errorf("%w: %s", ErrForbidden, why)
-			}
-			return err
 		}
 		if err := tx.PutTask(t); err != nil {
 			return err
@@ -809,11 +882,12 @@ func (s *Service) StartSession(ctx context.Context, task string, p Profile) (Ses
 		if Finished(t.State) {
 			return fmt.Errorf("%w: task %s is %s", ErrInvalid, t.ID, t.State)
 		}
-		if why, err := s.liveFull(tx, t.Agent, t.ID); err != nil || why != "" {
-			if err == nil {
-				err = fmt.Errorf("%w: %s", ErrForbidden, why)
-			}
+		live, err := tx.LiveSessions(t.Agent)
+		if err != nil {
 			return err
+		}
+		if why := s.full(live, t.Agent, t.ID); why != "" {
+			return fmt.Errorf("%w: %s", ErrNoRoom, why)
 		}
 		now := tx.Now()
 		out = Session{ID: NewSessionID(), Agent: t.Agent, Task: t.ID, Seq: len(t.Sessions) + 1, Tier: TierPod,

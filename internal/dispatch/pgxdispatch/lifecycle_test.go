@@ -193,7 +193,17 @@ func TestR2LifecycleLimitsOnPostgres(t *testing.T) {
 	if _, err := s.Create(ctx, me, records.NewTask{Title: "third", Done: "d", Session: root.Sessions[0]}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Create(ctx, owner, records.NewTask{Title: "fourth", Done: "d", Agent: "platform"}); !errors.Is(err, records.ErrForbidden) || !strings.Contains(err.Error(), "sessions.maxLive: 3") {
-		t.Fatalf("a fourth live session: %v", err)
+	fourth, err := s.Create(ctx, owner, records.NewTask{Title: "fourth", Done: "d", Agent: "platform"})
+	if err != nil || fourth.State != records.Waiting || !strings.Contains(fourth.Waits, "sessions.maxLive: 3") || len(fourth.Sessions) != 0 {
+		t.Fatalf("a fourth session with a pod: %+v %v; want the task waiting for room", fourth, err)
+	}
+	if err := s.Room(ctx, "platform", "other"); !errors.Is(err, records.ErrNoRoom) {
+		t.Fatalf("room at the limit: %v", err)
+	}
+	if _, err := s.Cancel(ctx, owner, "", root.ID, "enough"); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := s.StartHeld(ctx); err != nil || n != 1 {
+		t.Fatalf("started %d: %v", n, err)
 	}
 }

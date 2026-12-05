@@ -698,10 +698,12 @@ sessions:
   cache: {storage: "", storageClass: "", accessMode: ReadWriteOnce}
   # Limits on what sessions make (S4 of the lifecycle's review): how many
   # children one task may have, all it ever had counted; how many
-  # sessions of one agent may be live (not ended) at once, a task's
-  # children among them; and the budget, in weighted tokens (ADR 0064),
-  # of a task the dispatcher makes of a message to the agent. A child on
-  # the strongest model is within hardChildren on the agent's entry.
+  # sessions of one agent may hold a pod (running or held) at once, a
+  # task's children among them: past it a new task waits for room and a
+  # wake waits to start, never refused; and the budget, in weighted
+  # tokens (ADR 0064), of a task the dispatcher makes of a message to the
+  # agent. A child on the strongest model is within hardChildren on the
+  # agent's entry.
   maxChildren: 10
   maxLive: 5
   messageBudget: 20000000

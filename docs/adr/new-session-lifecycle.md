@@ -92,15 +92,25 @@ grant, except for the strongest model (below).
 
 **Limits on what sessions make** (from the review of the build, S4). A task
 has at most `sessions.maxChildren` children (10), counting every child it
-ever had, cancelled ones too, so that cancelling does not reopen room. An
-agent has at most `sessions.maxLive` live sessions (5): sessions not ended,
-which is one for each of its unfinished tasks that has started, children's
-included. Both are checked in the transaction that records a task, for
-every creator, the owner too (he changes the setting); the live count is
-checked again when a session starts, counting only other tasks' sessions,
-so that a hand-over, which ends one session and starts the next of the
-same task, is not held, and a task recorded with room that finds none at
-its start is escalated with the reason. A child on the strongest model is
+ever had, cancelled ones too, so that cancelling does not reopen room;
+past it a child is refused, for every creator, the owner too (he changes
+the setting). An agent has at most `sessions.maxLive` sessions that hold
+a pod (5: on the tier pod or held; a suspended session, hot or cold,
+holds nothing, so an open task waiting for days takes no place). A task
+is never refused for it: it is recorded, and when its first session would
+pass the limit (counted in the transaction that makes the session, other
+tasks' sessions only, so that a hand-over, which ends one session and
+starts the next of the same task, is not held) it waits, `waiting for
+room: ...`, with no session; each minute the dispatcher starts such tasks
+oldest first while their agent has room, and sets them open. A new
+session is on the tier pod from its record, so it holds its place while
+its pod starts. A wake for work of a suspended session past the limit is
+not started: its attempt fails to start with the reason, and the
+dispatcher keeps it pending and tries again. A wake only to compact is
+not held: it is one short turn, and its hour does not wait. A task made
+of a message keeps the message's id, and its first session is given it
+to answer when it starts, however late (only the dispatcher sets it, not
+a caller of the API). A child on the strongest model is
 within a grant as ADR 0095's hard items are: `hardChildren: N` on the
 agent's entry, N children on it in any 24 hours by the agent's sessions,
 none unless named; the owner's and his machine's children are not
@@ -252,10 +262,10 @@ left for later.
   one the supervisor sends the session itself. A message for a hot session
   starts a pod (`TASK_LIFECYCLE=wake`); one for a lifecycle agent with no
   session makes a task (`message.lifecycle`), whose session answers it.
-  `writtenBy` says who may write to the agent; the tasks its messages make
-  (each a pod and a volume) are bounded by the agent's live sessions
-  (`sessions.maxLive`), each with a default budget; a message past the
-  limit is not made a task, and `dispatcher message ID` says why.
+  `writtenBy` says who may write to the agent; the pods the tasks of its
+  messages run in are bounded by the agent's sessions with a pod
+  (`sessions.maxLive`), each task with a default budget; past the limit a
+  message's task waits for room, and its sender is told so.
   Messages that arrive within 3 s of each other, up to 30 s after the
   first, are given in one turn.
 - **`dispatcher run`** registers a command: the dispatcher's client, in the

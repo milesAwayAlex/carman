@@ -600,3 +600,43 @@ func TestS5_ASessionsPodActsAsItsOwnSessionOnly(t *testing.T) {
 		t.Errorf("the session's own pod finishing its task: %v", err)
 	}
 }
+
+// TestS4_AWakePastTheLimitWaits: with the agent's sessions with a pod at
+// sessions.maxLive, a wake for work is not started: its attempt fails to
+// start, which the dispatcher keeps and tries again; it starts once a
+// session leaves its pod. A compaction is not held.
+func TestS4_AWakePastTheLimitWaits(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	a, b := h.task("a").Sessions[0], h.task("b").Sessions[0]
+	h.records.MaxLive = 1
+	h.pod("pa", a)
+	h.pod("pb", b)
+	if _, err := h.runner.Report(ctx, "builder", "pb", Report{Session: b, Kind: KindHot}); err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{EnvSession: b}
+	Payload(env)
+	payload, _ := json.Marshal(map[string]any{"env": env})
+	wake := dispatch.TaskSpec{ID: "message-run/m1", Class: "agent-builder", Payload: payload}
+	at := dispatch.Attempt{Task: wake, Number: 1, Name: dispatch.AttemptName(wake.ID, 1)}
+	if err := h.starter.Start(ctx, at); !errors.Is(err, records.ErrNoRoom) {
+		t.Fatalf("a wake past the limit: %v; want no room", err)
+	}
+	if s, _, _ := h.records.Session(ctx, b); s.Tier != records.TierHot || len(h.api.jobs) != 0 {
+		t.Fatalf("the waiting wake left tier %s, jobs %d", s.Tier, len(h.api.jobs))
+	}
+	if _, err := h.runner.Report(ctx, "builder", "pa", Report{Session: a, Kind: KindHot}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.starter.Start(ctx, at); err != nil {
+		t.Fatalf("the wake once a session left its pod: %v", err)
+	}
+	// b holds the one place now; a compaction of a is not held.
+	compact := map[string]string{EnvSession: a, EnvLifecycle: Compact, EnvInput: "/compact"}
+	cp, _ := json.Marshal(map[string]any{"env": compact})
+	cs := dispatch.TaskSpec{ID: "lifecycle-compact/x", Class: "agent-builder", Payload: cp}
+	if err := h.starter.Start(ctx, dispatch.Attempt{Task: cs, Number: 1, Name: dispatch.AttemptName(cs.ID, 1)}); err != nil {
+		t.Fatalf("a compaction at the limit: %v", err)
+	}
+}

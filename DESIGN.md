@@ -431,7 +431,8 @@ others on it. Top-level tasks are made by the owner, his machine, or an
 agent whose entry says `addsItems: N` (N a day, on the owner's behalf); a
 session of a task makes children of its own task, at most three levels
 in all, on the parent's budget and deadline, at most ten children a task
-and five live sessions an agent (`sessions.maxChildren`, `maxLive`), the
+and five sessions with a pod an agent (`sessions.maxChildren`, `maxLive`;
+past the second a task or a wake waits for room, never refused), the
 strongest model only within `hardChildren` on the agent's entry; a task
 made of a message has a default budget (`sessions.messageBudget`). A
 lifecycle agent's pod acts, in messages and on tasks, only as the session

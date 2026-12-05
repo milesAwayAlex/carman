@@ -76,6 +76,11 @@ func runLifecycle(ctx context.Context, s *records.Service, log records.UsageLog,
 		if err := s.Project(ctx, log); err != nil && ctx.Err() == nil {
 			logger.Error("the meter's records were not taken into the lifecycle's", "error", err)
 		}
+		if n, err := s.StartHeld(ctx); err != nil && ctx.Err() == nil {
+			logger.Error("tasks waiting for room were not started", "error", err)
+		} else if n > 0 {
+			logger.Info("tasks that waited for room started", "tasks", n)
+		}
 		if n, err := s.Reconcile(ctx); err != nil && ctx.Err() == nil {
 			logger.Error("the lifecycle's children were not reconciled", "error", err)
 		} else if n > 0 {

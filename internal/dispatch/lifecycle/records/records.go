@@ -77,7 +77,13 @@ var (
 	ErrForbidden = errors.New("not allowed")
 	ErrInvalid   = dispatch.ErrInvalid
 	ErrNotFound  = dispatch.ErrNotFound
+	// ErrNoRoom: the agent has as many sessions with a pod as it may.
+	ErrNoRoom = errors.New("no room")
 )
+
+// WaitsRoom begins what a task waits on while its first session waits for
+// room (sessions.maxLive); StartHeld starts it when there is.
+const WaitsRoom = "waiting for room: "
 
 // Task is a piece of work given to a session, and its record.
 type Task struct {
@@ -93,8 +99,11 @@ type Task struct {
 	Creator        string `json:"creator"`
 	CreatorSession string `json:"creator_session,omitempty"`
 	OnBehalf       string `json:"on_behalf,omitempty"`
-	Parent         string `json:"parent,omitempty"`
-	Depth          int    `json:"depth"`
+	// Message is the message the dispatcher made it of, which its first
+	// session answers.
+	Message string `json:"message,omitempty"`
+	Parent  string `json:"parent,omitempty"`
+	Depth   int    `json:"depth"`
 	// Agent is the manager profile: the agent whose sessions do it.
 	Agent  string `json:"agent"`
 	Model  string `json:"model,omitempty"`

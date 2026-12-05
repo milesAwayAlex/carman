@@ -537,36 +537,73 @@ func TestR2ATaskHasAtMostMaxChildren(t *testing.T) {
 	must[Task](t)(child(t, s, root, "eleventh", NewTask{}))
 }
 
-// S4 of the review: an agent has at most MaxLive sessions that have not
-// ended; a task's own new session (a hand-over's) is not held by it.
-func TestR1AnAgentHasAtMostMaxLiveSessions(t *testing.T) {
-	s, _, _, _ := newService(t)
+// S4 of the review, as decided after it: an agent has at most MaxLive
+// sessions with a pod. A task past it is recorded and waits for room,
+// never refused, and starts, oldest first, when a session leaves its
+// pod; a task's own new session (a hand-over's) is not held by it.
+func TestR1AnAgentHasAtMostMaxLiveSessionsWithAPod(t *testing.T) {
+	s, _, c, _ := newService(t)
 	s.MaxLive = 2
 	ctx := context.Background()
 	a := top(t, s, owner, "a")
-	top(t, s, owner, "b")
-	for name, err := range map[string]error{
-		"the owner's": errOf(s.Create(ctx, owner, NewTask{Title: "c", Done: "d", Agent: "platform"})),
-		"a child":     errOf(child(t, s, a, "k", NewTask{})),
-		"a message's": errOf(s.CreateAs(ctx, "agent/director", "", NewTask{Title: "m", Agent: "platform"})),
+	b := top(t, s, owner, "b")
+	var held []Task
+	for _, mk := range []func() (Task, error){
+		func() (Task, error) { return s.Create(ctx, owner, NewTask{Title: "c", Done: "d", Agent: "platform"}) },
+		func() (Task, error) { return child(t, s, a, "k", NewTask{}) },
+		func() (Task, error) {
+			return s.CreateAs(ctx, "agent/director", "", NewTask{Title: "m", Agent: "platform", Message: "msg-1"})
+		},
 	} {
-		if !errors.Is(err, ErrForbidden) || !strings.Contains(err.Error(), "sessions.maxLive: 2") {
-			t.Errorf("%s third task: %v", name, err)
+		c.add(time.Second)
+		held = append(held, must[Task](t)(mk()))
+	}
+	for _, h := range held {
+		if h.State != Waiting || !strings.HasPrefix(h.Waits, WaitsRoom) || !strings.Contains(h.Waits, "sessions.maxLive: 2") || len(h.Sessions) != 0 {
+			t.Fatalf("a task past the limit: %s %q, sessions %v; want waiting for room", h.State, h.Waits, h.Sessions)
 		}
 	}
-	// Another agent's are its own.
+	if err := s.Room(ctx, "platform", "other"); !errors.Is(err, ErrNoRoom) {
+		t.Errorf("room for a wake at the limit: %v", err)
+	}
+	// Another agent's are its own; a task's new session still starts.
 	must[Task](t)(s.Create(ctx, owner, NewTask{Title: "elsewhere", Done: "d", Agent: "builder"}))
-	// A new session of a task that has one (a hand-over) still starts.
 	must[Session](t)(s.StartSession(ctx, a.ID, Profile{Model: "opus"}))
-	// A task recorded while there was room, begun when there is none,
-	// is escalated by its start.
-	must[Task](t)(s.Cancel(ctx, owner, "", a.ID, "done with it"))
-	s.Starter = nil
-	late := must[Task](t)(s.Create(ctx, owner, NewTask{Title: "late", Done: "d", Agent: "platform"}))
-	first := top(t, s, owner, "first")
-	must[Session](t)(s.StartSession(ctx, first.ID, Profile{}))
-	if _, err := s.StartSession(ctx, late.ID, Profile{}); !errors.Is(err, ErrForbidden) {
-		t.Errorf("a session past the cap: %v", err)
+	if n := must[int](t)(s.StartHeld(ctx)); n != 0 {
+		t.Fatalf("started %d with no room", n)
+	}
+	// Sessions that leave their pods make room: a suspended one holds none.
+	for _, id := range a.Sessions {
+		must[Session](t)(s.SessionEvent(ctx, id, "hot", nil, func(x *Session) error { x.Tier = TierHot; return nil }))
+	}
+	a, _, _ = s.Task(ctx, a.ID)
+	must[Session](t)(s.SessionEvent(ctx, a.Sessions[1], "hot", nil, func(x *Session) error { x.Tier = TierHot; return nil }))
+	if n := must[int](t)(s.StartHeld(ctx)); n != 1 {
+		t.Fatalf("started %d with room for one", n)
+	}
+	if first, _, _ := s.Task(ctx, held[0].ID); first.State != Open || first.Waits != "" || len(first.Sessions) != 1 {
+		t.Fatalf("the oldest waiting task: %s %q %v; want open with a session", first.State, first.Waits, first.Sessions)
+	}
+	must[Task](t)(s.Cancel(ctx, owner, "", b.ID, "not needed"))
+	must[Task](t)(s.Cancel(ctx, owner, "", held[0].ID, "not needed"))
+	if n := must[int](t)(s.StartHeld(ctx)); n != 2 {
+		t.Fatalf("started %d with room for two", n)
+	}
+	m, _, _ := s.Task(ctx, held[2].ID)
+	ss, _, _ := s.Session(ctx, m.Sessions[0])
+	if len(ss.Wakes) != 1 || ss.Wakes[0].Kind != "message" || ss.Wakes[0].Ref != "msg-1" {
+		t.Fatalf("the message's task's session was not given the message: %+v", ss.Wakes)
+	}
+	// Begun again (a message routed twice), it is not given it twice.
+	must[bool](t)(s.begin(ctx, m), nil)
+	ss, _, _ = s.Session(ctx, m.Sessions[0])
+	if len(ss.Wakes) != 1 {
+		t.Fatalf("begun again: wakes %+v", ss.Wakes)
+	}
+	// A message cannot be named through the API.
+	tk := must[Task](t)(s.Create(ctx, owner, NewTask{Title: "x", Done: "d", Agent: "builder", Message: "msg-2"}))
+	if tk.Message != "" {
+		t.Fatalf("a caller named a message: %q", tk.Message)
 	}
 }
 

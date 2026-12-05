@@ -44,6 +44,14 @@ func (r *Runner) Amend(ctx context.Context, a dispatch.Attempt, job map[string]a
 	if !s.Ended.IsZero() {
 		return fmt.Errorf("session %s has ended (%s): no pod is started for it", id, s.EndReason)
 	}
+	// A wake past the agent's sessions with a pod is not started yet: the
+	// dispatcher keeps it and tries again. A start was counted when its
+	// session was made; a compaction is short and has its hour.
+	if kind == Woken && s.Tier != records.TierPod && s.Tier != records.TierHeld {
+		if err := r.Records.Room(ctx, s.Agent, s.Task); err != nil {
+			return fmt.Errorf("session %s: %w", id, err)
+		}
+	}
 	vol := s.Volume
 	if r.Tiers != nil {
 		if vol, err = r.Tiers.Ensure(ctx, id); err != nil {

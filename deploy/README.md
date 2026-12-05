@@ -1096,11 +1096,14 @@ too, N a day, on your behalf, and each says so.
 
 What sessions may make is bounded, for you and them alike: a task has at
 most `sessions.maxChildren` children (10; every child it ever had counts,
-cancelled ones too), and an agent at most `sessions.maxLive` live sessions
-(5; a session is live until its task finishes, and a child's session counts
-for its agent). A task past either is refused with the setting's name; one
-that was recorded while there was room and finds none when its session
-starts is escalated and says why. A task made of a message to the agent
+cancelled ones too; past it a child is refused with the setting's name),
+and an agent at most `sessions.maxLive` sessions with a pod at once (5,
+running or held; a suspended session holds none, and a child's counts for
+its agent). Past that a new task is recorded and waits (`waiting for room:
+...` in `carman queue`), and starts, oldest first, within a minute of a
+place freeing; a wake for one of its sessions waits to start in the
+dispatcher (`dispatch status` shows why). Neither is refused, a message
+to the agent neither. A task made of a message to the agent
 has a budget of `sessions.messageBudget` weighted tokens (20M) unless the
 message gives one. A session puts a child on the strongest model only
 where its agent's entry says `hardChildren: N` (N in any 24 hours; yours
