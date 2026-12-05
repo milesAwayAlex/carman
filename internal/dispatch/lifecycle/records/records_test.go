@@ -241,6 +241,15 @@ func TestR2ATaskDoesNotFinishWithUnsettledChildren(t *testing.T) {
 		t.Fatalf("a child handed to the owner: %+v", ch)
 	}
 	done := must[Task](t)(s.Finish(ctx, agent("platform"), rs, root.ID, Done, Result{First: "all done"}))
+	if ss, _, _ := s.Session(ctx, rs); ss.Ended.IsZero() || ss.EndReason != "its task is done" || ss.Tier != TierPod {
+		t.Fatalf("a finished task's session: %+v", ss)
+	}
+	if live, _ := s.Sessions(ctx, SessionFilter{Task: root.ID}); len(live) != 0 {
+		t.Fatalf("ended sessions chosen as live: %d", len(live))
+	}
+	if all, _ := s.Sessions(ctx, SessionFilter{Task: root.ID, Ended: true}); len(all) != 1 {
+		t.Fatalf("ended sessions with Ended: %d", len(all))
+	}
 	if done.State != Done || done.Result.First != "all done" || done.Finished.IsZero() || len(done.Interventions) != 0 {
 		t.Fatalf("finished: %+v", done)
 	}

@@ -259,19 +259,20 @@ func printTrees(w io.Writer, trees []records.Node, now time.Time) {
 		if n.Stalled {
 			state = "STALLED"
 		}
-		tier := "-"
+		parts := []string{n.Agent, ageShort(now.Sub(n.Created)) + " old"}
 		if n.Latest != nil {
-			tier = n.Latest.Tier
+			tier := n.Latest.Tier
 			if n.Latest.Activity == records.Turn {
-				tier += "/turn"
+				tier += ", a turn"
 			}
+			parts = append(parts, tier)
 		}
-		kids := ""
 		if n.ChildrenTotal > 0 {
-			kids = fmt.Sprintf(" children %d/%d", n.ChildrenDone, n.ChildrenTotal)
+			parts = append(parts, fmt.Sprintf("children %d/%d", n.ChildrenDone, n.ChildrenTotal))
 		}
+		parts = append(parts, tokenCount(n.TreeUsage)+" tokens")
 		fmt.Fprintf(w, "%s%-9s %s %s\n", indent, state, n.ID, n.Title)
-		fmt.Fprintf(w, "%s          %s, %s old, %s,%s %s tokens; %s\n", indent, n.Agent, ageShort(now.Sub(n.Created)), tier, kids, tokenCount(n.TreeUsage), waitsOn(n, now))
+		fmt.Fprintf(w, "%s          %s; %s\n", indent, strings.Join(parts, ", "), waitsOn(n, now))
 		if n.Progress != "" && !records.Finished(n.State) {
 			fmt.Fprintf(w, "%s          progress: %s\n", indent, n.Progress)
 		}
@@ -298,7 +299,7 @@ func printShown(w io.Writer, sh records.Shown, now time.Time) {
 	if t.CreatorSession != "" {
 		fmt.Fprintf(w, " (session %s)", t.CreatorSession)
 	}
-	if t.OnBehalf != "" {
+	if t.OnBehalf != "" && t.OnBehalf != t.Creator {
 		fmt.Fprintf(w, " on behalf of %s", t.OnBehalf)
 	}
 	fmt.Fprintf(w, ", %s ago\n", ageShort(now.Sub(t.Created)))

@@ -66,7 +66,7 @@ func TestR10TheOwnersTreeOfTasks(t *testing.T) {
 	tree := run("list")
 	esc, open := strings.Index(tree, "ESCALATED "+oid), strings.Index(tree, "OPEN      "+id)
 	if esc < 0 || open < esc || !strings.Contains(tree, "waits: which account do I use?") ||
-		!strings.Contains(tree, "children 0/1") || !strings.Contains(tree, "progress: store done, API next") ||
+		!strings.Contains(tree, "platform, 0s old, pod, children 0/1, 0 tokens; children: 1 running") || !strings.Contains(tree, "progress: store done, API next") ||
 		!strings.Contains(tree, "  OPEN      "+kid.ID+" the store") {
 		t.Fatalf("tree:\n%s", tree)
 	}

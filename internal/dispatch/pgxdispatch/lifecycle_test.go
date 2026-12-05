@@ -89,7 +89,7 @@ func TestR2LifecycleRecordsOnPostgres(t *testing.T) {
 	if _, err := s.SessionEvent(ctx, id, "cold", nil, func(x *records.Session) error { x.Tier = records.TierCold; return errors.New("no") }); err == nil {
 		t.Fatal("a failing change")
 	}
-	hot, err := s.Sessions(ctx, records.SessionFilter{Tier: records.TierHot})
+	hot, err := s.Sessions(ctx, records.SessionFilter{Tier: records.TierHot, Ended: true})
 	if err != nil || len(hot) != 1 || hot[0].ID != id {
 		t.Fatalf("hot: %+v %v", hot, err)
 	}

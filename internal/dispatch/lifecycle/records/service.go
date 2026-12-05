@@ -382,6 +382,11 @@ func (s *Service) act(ctx context.Context, id string, change func(tx Tx, t *Task
 		if err := tx.PutTask(t); err != nil {
 			return err
 		}
+		if typ == TaskFinished {
+			if err := endSessions(tx, t); err != nil {
+				return err
+			}
+		}
 		out, told = t, typ
 		return taskEvent(tx, typ, t, data)
 	})
@@ -390,6 +395,29 @@ func (s *Service) act(ctx context.Context, id string, change func(tx Tx, t *Task
 		s.tellParent(ctx, out)
 	}
 	return out, err
+}
+
+// endSessions ends a finished task's sessions that have not ended: a
+// session ends with its task. Their tiers stay; the tiers take them on
+// to cold and archive.
+func endSessions(tx Tx, t Task) error {
+	for _, id := range t.Sessions {
+		ss, ok, err := tx.Session(id)
+		if err != nil {
+			return err
+		}
+		if !ok || !ss.Ended.IsZero() {
+			continue
+		}
+		ss.Ended, ss.EndReason, ss.Changed = tx.Now(), "its task is "+t.State, tx.Now()
+		if err := tx.PutSession(ss); err != nil {
+			return err
+		}
+		if err := sessionEvent(tx, SessionPrefix+"ended", ss, map[string]any{"reason": ss.EndReason}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // tellParent tells the latest session of a child's parent that the child

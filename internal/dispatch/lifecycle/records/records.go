@@ -168,9 +168,13 @@ type Session struct {
 	Archive  *Copy     `json:"archive,omitempty"`
 	// Tiering is a change of tier in flight, kept so that a restart of
 	// the dispatcher carries it on; the tiers' own.
-	Tiering   *Tiering  `json:"tiering,omitempty"`
-	Created   time.Time `json:"created"`
-	Changed   time.Time `json:"changed"`
+	Tiering *Tiering  `json:"tiering,omitempty"`
+	Created time.Time `json:"created"`
+	Changed time.Time `json:"changed"`
+	// Ended is when it ended: with its task (the records end every
+	// session of a task that finishes), or handed over to a new session
+	// of the same task (its runner). Its tier stays, and goes on to cold
+	// and archive.
 	Ended     time.Time `json:"ended,omitzero"`
 	EndReason string    `json:"end_reason,omitempty"`
 }

@@ -206,7 +206,7 @@ if command -v helm >/dev/null; then
     # The session lifecycle is on for the agents whose entry says
     # lifecycle: sessions, and for no other; any other word is refused (ADR
     # new-session-lifecycle).
-    out="$("${render[@]}" --set-json 'agents=[{"name":"a","interactive":true,"lifecycle":"sessions"},{"name":"b","routines":["x"],"lifecycle":"sessions"},{"name":"c","interactive":true}]')"
+    out="$("${render[@]}" --set-json 'agents=[{"name":"a","takesMessages":true,"lifecycle":"sessions"},{"name":"b","routines":["x"],"lifecycle":"sessions"},{"name":"c","interactive":true}]')"
     grep -A1 'name: DISPATCHER_LIFECYCLE_AGENTS' <<<"$out" | grep -F 'value: "a,b"' >/dev/null || { echo "the chart does not hand the dispatcher the agents under the session lifecycle" >&2; exit 1; }
     if "${render[@]}" --set-json 'agents=[{"name":"c","interactive":true}]' | grep -F DISPATCHER_LIFECYCLE_AGENTS >/dev/null; then
         echo "the chart turns the session lifecycle on with no agent's entry saying so" >&2
