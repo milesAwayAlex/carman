@@ -189,7 +189,11 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			err = p.Admit(who, model, metered(r))
 		}
 		if err != nil {
-			p.Ledger.add(who, "", func(t *Record) { t.Requests++; t.Errors++ })
+			if metered(r) {
+				p.Ledger.add(who, model, func(t *Record) { t.Requests++; t.Errors++ })
+			} else {
+				p.Ledger.add(who, "", func(t *Record) { t.Requests++; t.Side++; t.SideErrors++ })
+			}
 			p.log().Warn("refused: not admitted", "agent", who.Agent, "pod", who.Pod, "reason", err)
 			refuse(w, http.StatusPaymentRequired, "permission_error", NotAdmitted(err))
 			return
@@ -230,14 +234,14 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			named = ""
 		}
 	}
+	// The request's model: by it a model whose own limit is spent on the
+	// account held goes out on another, and a refusal is counted as its.
+	model, small = peekMessage(r)
 	if p.Accounts != nil {
-		// By the request's model: one whose own limit is spent on the
-		// account held goes out on another.
-		model, small = peekMessage(r)
 		if named != "" {
 			c, known := p.Accounts.CredentialOf(named)
 			if !known {
-				p.Ledger.add(who, "", func(t *Record) { t.Requests++; t.Errors++ })
+				p.Ledger.add(who, model, func(t *Record) { t.Requests++; t.Errors++ })
 				refuse(w, http.StatusBadRequest, "invalid_request_error", "the egress proxy has no account for the model named as this request names one")
 				return
 			}
@@ -441,7 +445,7 @@ func (t sendingAgain) RoundTrip(out *http.Request) (*http.Response, error) {
 	}
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
 	_ = resp.Body.Close()
-	p.Ledger.add(rq.who, "", func(t *Record) { t.Requests++; t.Errors++ })
+	p.Ledger.add(rq.who, or(rq.sniff.model(), rq.model), func(t *Record) { t.Requests++; t.Errors++ })
 	p.log().Info("a request refused for a limit is sent again on another account", "agent", rq.who.Agent, "session", rq.session, "from", rq.account, "to", to)
 	again := out.Clone(out.Context())
 	again.Body, again.ContentLength = io.NopCloser(bytes.NewReader(rq.body)), int64(len(rq.body))
@@ -508,11 +512,22 @@ func (p *Proxy) build() {
 			if rq.metered && !rq.reading {
 				p.Proofs.Forge(rq.session, rq.who.Agent, rq.class, rq.account, or(asked, rq.model), resp.StatusCode, resp.Header)
 			}
-			if !rq.metered || resp.StatusCode/100 != 2 {
+			if !rq.metered {
 				p.Ledger.add(rq.who, "", func(t *Record) {
 					t.Requests++
+					t.Side++
 					// A 304 (the harness asking whether what it has is
 					// still good) is an answer, not a failure.
+					if resp.StatusCode >= 400 {
+						t.SideErrors++
+					}
+				})
+				return nil
+			}
+			if resp.StatusCode/100 != 2 {
+				// Refused (a limit, an overload): the model's, as asked.
+				p.Ledger.add(rq.who, or(asked, rq.model), func(t *Record) {
+					t.Requests++
 					if resp.StatusCode >= 400 {
 						t.Errors++
 					}
@@ -544,7 +559,11 @@ func (p *Proxy) build() {
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			rq := r.Context().Value(ctxKey{}).(*request)
-			p.Ledger.add(rq.who, "", func(t *Record) { t.Requests++; t.Errors++ })
+			if rq.metered {
+				p.Ledger.add(rq.who, or(rq.sniff.model(), rq.model), func(t *Record) { t.Requests++; t.Errors++ })
+			} else {
+				p.Ledger.add(rq.who, "", func(t *Record) { t.Requests++; t.Side++; t.SideErrors++ })
+			}
 			if r.Context().Err() == nil {
 				p.log().Warn("the model's API could not be reached", "agent", rq.who.Agent, "error", err)
 			}

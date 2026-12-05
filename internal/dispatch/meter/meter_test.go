@@ -45,6 +45,10 @@ func model(t *testing.T, got chan<- seen, more <-chan struct{}) *httptest.Server
 		case r.URL.Path == "/v1/messages" && r.URL.Query().Get("garbled") == "1":
 			w.Header().Set("Content-Type", "text/event-stream")
 			io.WriteString(w, "data: {\"type\":\"message_start\",\"message\":{\"usage\":[1,2\n\ndata: {nonsense\n\n")
+		case r.URL.Path == "/v1/messages" && r.URL.Query().Get("limit") == "1":
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusTooManyRequests)
+			io.WriteString(w, `{"type":"error","error":{"type":"rate_limit_error","message":"limit"}}`)
 		case r.URL.Path == "/v1/messages":
 			w.Header().Set("Content-Type", "text/event-stream")
 			io.WriteString(w, stream)
@@ -53,6 +57,8 @@ func model(t *testing.T, got chan<- seen, more <-chan struct{}) *httptest.Server
 			io.WriteString(w, streamRest)
 		case r.URL.Path == "/api/claude_code/policy_limits":
 			w.WriteHeader(http.StatusNotModified)
+		case r.URL.Path == "/api/claude_cli/bootstrap":
+			w.WriteHeader(http.StatusForbidden)
 		default:
 			w.Header().Set("Content-Type", "application/json")
 			io.WriteString(w, `{}`)
@@ -203,8 +209,43 @@ func TestR10MeterWholeAndOther(t *testing.T) {
 	if w := byModel["claude-sonnet-5-5"]; w.Requests != 2 || w.Tokens["input_tokens"] != 14 || w.Tokens["output_tokens"] != 6 {
 		t.Errorf("whole answers: %+v", w)
 	}
-	if o := byModel[""]; o.Requests != 2 || o.Errors != 0 || o.Agent != "dreamer" || len(o.Tokens) != 0 {
+	if o := byModel[""]; o.Requests != 2 || o.Side != 2 || o.Errors != 0 || o.SideErrors != 0 || o.Agent != "dreamer" || len(o.Tokens) != 0 {
 		t.Errorf("another request: %+v", o)
+	}
+}
+
+// TestR10MeterRefusedUnderItsModel: a request for the model that is
+// refused, by the API or because the API cannot be reached, is counted
+// under the model it asked for; the harness's other requests, refused or
+// not, are counted apart from the model's errors.
+func TestR10MeterRefusedUnderItsModel(t *testing.T) {
+	got := make(chan seen, 8)
+	ledger := &Ledger{Idle: time.Minute, Longest: time.Hour}
+	front := meterFor(t, model(t, got, nil), ledger)
+	for _, path := range []string{"/v1/messages?limit=1", "/api/claude_cli/bootstrap", "/api/claude_code/settings"} {
+		resp := post(t, front, path, "10.0.0.1", "")
+		io.ReadAll(resp.Body)
+		resp.Body.Close()
+	}
+	gone := model(t, got, nil)
+	away := meterFor(t, gone, ledger)
+	gone.Close()
+	resp := post(t, away, "/v1/messages", "10.0.0.1", "")
+	io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusBadGateway {
+		t.Errorf("the API away: %d", resp.StatusCode)
+	}
+	time.Sleep(50 * time.Millisecond)
+	byModel := map[string]Record{}
+	for _, r := range ledger.Due(true) {
+		byModel[r.Model] = r
+	}
+	if m := byModel["claude-haiku-5-5"]; m.Requests != 2 || m.Errors != 2 || m.Side != 0 || m.SideErrors != 0 {
+		t.Errorf("refused requests for the model: %+v", m)
+	}
+	if o := byModel[""]; o.Requests != 2 || o.Side != 2 || o.SideErrors != 1 || o.Errors != 0 {
+		t.Errorf("the harness's other requests: %+v", o)
 	}
 }
 
@@ -373,7 +414,9 @@ func TestR10MeterTrials(t *testing.T) {
 			mine = &r
 		}
 	}
-	if mine == nil || mine.Requests != 2 || mine.Tokens["output_tokens"] != 84 || mine.Pod != "t1-agent-1" {
+	// Two answered, and the one past the day's count refused under the
+	// model it asked for; the model it may not use is its own record.
+	if mine == nil || mine.Requests != 3 || mine.Errors != 1 || mine.Tokens["output_tokens"] != 84 || mine.Pod != "t1-agent-1" {
 		t.Errorf("the trial's record: %+v", mine)
 	}
 }
