@@ -677,6 +677,51 @@ backup:
     requests: {cpu: 50m, memory: 128Mi}
     limits: {memory: 512Mi}
 
+# Sessions that live apart from pods (ADR new-session-lifecycle): an agent
+# whose entry says `lifecycle: sessions` runs each task as a session with a
+# volume of its own, a pod only while it works, and its storage moved down
+# the tiers when nothing needs it. No agent does unless its entry says so.
+sessions:
+  # A session's pod ends this long after a turn ends with nothing for it.
+  grace: 90s
+  # The longest one pod of a session runs; the session goes on in the next.
+  podDeadline: 12h
+  # Each session's own volume; an empty class is the cluster's default.
+  volume: {size: 5Gi, storageClass: ""}
+  # A volume of caches every session's pod shares (Go's build and module
+  # caches, npm's), at /var/cache/agent; empty storage is none.
+  cache: {storage: "", storageClass: ""}
+  # A session's pod's resources where the agent's entry gives none: an idle
+  # harness holds 280-400 MB, and a turn takes it to about 560 MB.
+  resources:
+    requests: {memory: 400Mi, cpu: 100m}
+    limits: {memory: 600Mi}
+  # Compaction before the lapse: this long after a session's last request,
+  # one with no pod, an open task and a prompt of compactAt tokens or more
+  # is woken only to compact (given compactInput), while its prompt cache
+  # still lives. Before bindingLapse, or the cache is gone when it compacts.
+  compactAfter: 50m
+  compactAt: 200000
+  compactInput: /compact
+  # How long after a session's last request its account binding and prompt
+  # cache live: the meter's binding lapse.
+  bindingLapse: 65m
+  # Cold: once its binding has lapsed and its task is finished, or nothing
+  # woke it for coldAfter, a session's volume is copied to the backup's
+  # restic repository (backup.repository, backup.secret), read back, and
+  # deleted. A wake restores it to a new volume first. Needs backup.enabled;
+  # without it sessions stay on their volumes.
+  coldAfter: 24h
+  # Archive: this long after its task finished, a cold copy is reduced to
+  # the transcript, the record and any working directory with work not
+  # pushed (a git bundle, a patch, its untracked files).
+  archiveAfter: 336h
+  # The Jobs that copy, restore and archive (session-tier).
+  tierDeadlineSeconds: 3600
+  tierResources:
+    requests: {cpu: 50m, memory: 128Mi}
+    limits: {memory: 512Mi}
+
 # Where the cluster runs External Secrets Operator, it can make the secrets
 # this chart reads. Without this they are made by scripts/deploy.sh or put in
 # the cluster by hand (scripts/deploy.sh CONTEXT secret).

@@ -277,6 +277,7 @@ func saidJSON(copy, snap string, extra string) string {
 
 func TestDue(t *testing.T) {
 	p := Defaults()
+	p.Repository = "r"
 	at := func(d time.Duration) time.Time { return t0.Add(d) }
 	cases := []struct {
 		name string
@@ -318,6 +319,38 @@ func TestDue(t *testing.T) {
 		if got := Due(c.s, c.now, p); got != c.want {
 			t.Errorf("%s: due %q, want %q", c.name, got, c.want)
 		}
+	}
+}
+
+// With no store, nothing goes cold or is archived; compaction still runs.
+func TestDueWithoutAStore(t *testing.T) {
+	p := Defaults()
+	if got := Due(hot(finished), t0.Add(30*time.Hour), p); got != OpNone {
+		t.Errorf("cold with no store: %q", got)
+	}
+	if got := Due(hot(finished, func(s *Session) { s.Tier, s.Cold = TierCold, &Copy{Snapshot: "a"} }), t0.Add(30*24*time.Hour), p); got != OpNone {
+		t.Errorf("archived with no store: %q", got)
+	}
+	if got := Due(hot(func(s *Session) { s.PromptTokens = 300_000 }), t0.Add(45*time.Minute), p); got != OpCompact {
+		t.Errorf("no compaction with no store: %q", got)
+	}
+}
+
+func TestFromEnv(t *testing.T) {
+	env := map[string]string{"DISPATCHER_SESSION_COMPACT_AFTER": "40m", "DISPATCHER_SESSION_COMPACT_AT": "150000",
+		"DISPATCHER_SESSION_COLD_AFTER": "12h", "DISPATCHER_SESSION_ARCHIVE_AFTER": "720h", "DISPATCHER_SESSION_REPOSITORY": "s3:x"}
+	p, err := FromEnv(func(k string) string { return env[k] })
+	if err != nil || p.CompactAfter != 40*time.Minute || p.CompactAt != 150_000 || p.ColdAfter != 12*time.Hour ||
+		p.ArchiveAfter != 720*time.Hour || p.BindingLapse != 65*time.Minute || p.Repository != "s3:x" || p.CompactInput != "/compact" {
+		t.Fatalf("%+v %v", p, err)
+	}
+	env["DISPATCHER_SESSION_COMPACT_AFTER"] = "70m"
+	if _, err := FromEnv(func(k string) string { return env[k] }); err == nil {
+		t.Error("a compaction point past the lapse is taken")
+	}
+	env["DISPATCHER_SESSION_COMPACT_AFTER"] = "soon"
+	if _, err := FromEnv(func(k string) string { return env[k] }); err == nil {
+		t.Error("a word for a duration is taken")
 	}
 }
 

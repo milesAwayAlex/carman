@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -82,7 +83,8 @@ type Params struct {
 	// ArchiveAfter: a cold copy is archived this long after its task finished.
 	ArchiveAfter time.Duration
 	// Repository is the restic repository's address, for the records
-	// (the Jobs have it from their template).
+	// (the Jobs have it from their template). Empty: no store, so nothing
+	// goes cold or is archived; compaction still runs.
 	Repository string
 	// Every is how often Run looks; Poll how often Ensure looks at a restore.
 	Every, Poll time.Duration
@@ -95,6 +97,36 @@ func Defaults() Params {
 		BindingLapse: 65 * time.Minute, ColdAfter: 24 * time.Hour, ArchiveAfter: 14 * 24 * time.Hour,
 		Every: 30 * time.Second, Poll: 2 * time.Second,
 	}
+}
+
+// FromEnv reads the parameters the chart gives the dispatcher
+// (DISPATCHER_SESSION_*), the defaults for what is not set.
+func FromEnv(getenv func(string) string) (Params, error) {
+	p := Defaults()
+	for name, d := range map[string]*time.Duration{
+		"DISPATCHER_SESSION_COMPACT_AFTER": &p.CompactAfter, "DISPATCHER_SESSION_BINDING_LAPSE": &p.BindingLapse,
+		"DISPATCHER_SESSION_COLD_AFTER": &p.ColdAfter, "DISPATCHER_SESSION_ARCHIVE_AFTER": &p.ArchiveAfter,
+	} {
+		if v := getenv(name); v != "" {
+			x, err := time.ParseDuration(v)
+			if err != nil {
+				return p, fmt.Errorf("%s: %w", name, err)
+			}
+			*d = x
+		}
+	}
+	if v := getenv("DISPATCHER_SESSION_COMPACT_AT"); v != "" {
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil {
+			return p, fmt.Errorf("DISPATCHER_SESSION_COMPACT_AT: %w", err)
+		}
+		p.CompactAt = n
+	}
+	if v := getenv("DISPATCHER_SESSION_COMPACT_INPUT"); v != "" {
+		p.CompactInput = v
+	}
+	p.Repository = getenv("DISPATCHER_SESSION_REPOSITORY")
+	return p, p.Check()
 }
 
 // Check says whether the parameters can be run.
@@ -355,11 +387,11 @@ func Due(s Session, now time.Time, p Params) string {
 		if !lapsed && compactDue(s, now, p) {
 			return OpCompact
 		}
-		if lapsed && (s.TaskFinished || !now.Before(latest(s.LastWake, last).Add(p.ColdAfter))) {
+		if lapsed && p.Repository != "" && (s.TaskFinished || !now.Before(latest(s.LastWake, last).Add(p.ColdAfter))) {
 			return OpCopy
 		}
 	case TierCold:
-		if s.TaskFinished && !s.TaskEnded.IsZero() && s.Cold != nil && !now.Before(s.TaskEnded.Add(p.ArchiveAfter)) {
+		if p.Repository != "" && s.TaskFinished && !s.TaskEnded.IsZero() && s.Cold != nil && !now.Before(s.TaskEnded.Add(p.ArchiveAfter)) {
 			return OpArchive
 		}
 	}
