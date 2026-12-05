@@ -178,8 +178,16 @@ func (s *Supervisor) Run(ctx context.Context) error {
 		}
 	}
 	s.cmds = newCommands(filepath.Join(s.Dir, "commands"), s.exited)
-	// What is reported is sent before the pod ends, a while at most.
-	defer s.settle(90 * time.Second)
+	// What is reported is sent before the pod ends, a while at most: when
+	// the pod is being ended, within what its 60 s grace leaves after the
+	// harness and the commands.
+	defer func() {
+		within := 90 * time.Second
+		if ctx.Err() != nil {
+			within = 10 * time.Second
+		}
+		s.settle(within)
+	}()
 	if s.Socket != "" {
 		stop, err := s.serve(s.Socket)
 		if err != nil {
@@ -387,7 +395,7 @@ func (s *Supervisor) end(ctx context.Context, why string) {
 	if s.cmds != nil {
 		// Each is ended, and its end recorded and told, before the pod goes.
 		s.cmds.stopAll()
-		s.cmds.waitAll(20 * time.Second)
+		s.cmds.waitAll(15 * time.Second)
 	}
 	ctx = context.WithoutCancel(ctx)
 	s.report(ctx, runner.Report{Kind: runner.KindHot, Reason: why})
