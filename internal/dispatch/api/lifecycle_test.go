@@ -83,6 +83,9 @@ func TestR2LifecycleTasksThroughTheAPI(t *testing.T) {
 	if code, body := call(pod, "POST", "/v1/events", `{"id":"x","type":"lifecycle.task.finished","source":"me","subject":"`+root.ID+`"}`, nil); code != 403 {
 		t.Fatalf("a lifecycle event emitted by an agent: %d %s", code, body)
 	}
+	if code, body := call("o", "POST", "/v1/events", `{"id":"y","type":"lifecycle.session.cold","source":"me","subject":"x"}`, nil); code != 403 {
+		t.Fatalf("a lifecycle event emitted by the owner: %d %s", code, body)
+	}
 	s.Lifecycle = nil
 	if code, _ := call("o", "GET", "/v1/lifecycle/tasks", "", nil); code != 403 {
 		t.Fatalf("a dispatcher with no lifecycle: %d", code)

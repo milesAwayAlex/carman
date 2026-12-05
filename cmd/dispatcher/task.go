@@ -58,7 +58,9 @@ func taskCmd(ctx context.Context, c *api.Client, pos []string, flags map[string]
 		if has(flags, "items") {
 			// The owner's view (carman queue): the tasks, where there are
 			// any, and the owner's list.
-			if err != nil && !strings.Contains(err.Error(), "no lifecycle tasks") {
+			// A dispatcher that keeps none, or one from before them (no
+			// such route), shows the list alone.
+			if err != nil && !strings.Contains(err.Error(), "no lifecycle tasks") && !strings.Contains(err.Error(), "404") {
 				return err
 			}
 			if err == nil {
@@ -299,7 +301,7 @@ func printShown(w io.Writer, sh records.Shown, now time.Time) {
 	if t.CreatorSession != "" {
 		fmt.Fprintf(w, " (session %s)", t.CreatorSession)
 	}
-	if t.OnBehalf != "" {
+	if t.OnBehalf != "" && t.OnBehalf != t.Creator {
 		fmt.Fprintf(w, " on behalf of %s", t.OnBehalf)
 	}
 	fmt.Fprintf(w, ", %s ago\n", ageShort(now.Sub(t.Created)))

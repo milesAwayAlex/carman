@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"carman/internal/dispatch/budget"
 	"carman/internal/dispatch/message"
 )
 
@@ -62,7 +63,7 @@ func newService(t *testing.T) (*Service, *Memory, *clock, *told) {
 	m := NewMemory()
 	m.Now = c.now
 	tl := &told{}
-	s := &Service{Store: m, Now: c.now, Tell: tl.tell, Creators: map[string]int{"platform": 2}}
+	s := &Service{Store: m, Now: c.now, Tell: tl.tell, Creators: map[string]budget.Grant{"platform": {Items: 2, Hard: 1}}}
 	s.Starter = &starter{s: s}
 	return s, m, c, tl
 }
@@ -186,12 +187,12 @@ func TestR2ChildrenDrawOnTheParentAndGoThreeDeep(t *testing.T) {
 		t.Fatalf("a fourth level: %v", err)
 	}
 	// What the tree used is spent from the root's budget.
-	must[error](t)(nil, s.Observe(ctx, map[string]Seen{k2.Sessions[0]: {Last: c.now(), Prompt: 9000, Weighted: 800}}))
+	must[error](t)(nil, s.Observe(ctx, map[string]Seen{k2.Sessions[0]: {Agent: "platform", Last: c.now(), Prompt: 9000, Weighted: 800}}))
 	k1b := must[Task](t)(child(t, s, root, "k1b", NewTask{}))
 	if k1b.Budget != 200 {
 		t.Fatalf("a child's budget after the tree used 800 of 1000: %d", k1b.Budget)
 	}
-	must[error](t)(nil, s.Observe(ctx, map[string]Seen{k1b.Sessions[0]: {Last: c.now(), Weighted: 200}}))
+	must[error](t)(nil, s.Observe(ctx, map[string]Seen{k1b.Sessions[0]: {Agent: "platform", Last: c.now(), Weighted: 200}}))
 	if _, err := child(t, s, root, "k1c", NewTask{}); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "spent its budget") {
 		t.Fatalf("a child when the budget is spent: %v", err)
 	}
@@ -253,7 +254,7 @@ func TestR2ATaskDoesNotFinishWithUnsettledChildren(t *testing.T) {
 	if done.State != Done || done.Result.First != "all done" || done.Finished.IsZero() || len(done.Interventions) != 0 {
 		t.Fatalf("finished: %+v", done)
 	}
-	if _, err := s.Finish(ctx, agent("platform"), rs, root.ID, Failed, Result{First: "again"}); !errors.Is(err, ErrInvalid) {
+	if _, err := s.Finish(ctx, agent("platform"), rs, root.ID, Failed, Result{First: "again"}); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("finishing twice: %v", err)
 	}
 	// The handed child is a root of the owner's view now.
@@ -335,7 +336,7 @@ func TestR10TheOwnersViewPutsWhatNeedsHimFirst(t *testing.T) {
 	esc := top(t, s, owner, "escalated")
 	must[Task](t)(s.SetState(ctx, agent("platform"), esc.Sessions[0], esc.ID, Escalated, "which account?"))
 	c.add(3 * time.Hour)
-	must[error](t)(nil, s.Observe(ctx, map[string]Seen{running.Sessions[0]: {Last: c.now(), Prompt: 120000, Weighted: 50}}))
+	must[error](t)(nil, s.Observe(ctx, map[string]Seen{running.Sessions[0]: {Agent: "platform", Last: c.now(), Prompt: 120000, Weighted: 50}}))
 	must[Task](t)(s.Progress(ctx, agent("platform"), running.Sessions[0], running.ID, "tests pass, docs next"))
 	k := must[Task](t)(child(t, s, running, "k", NewTask{}))
 	must[Task](t)(s.Finish(ctx, agent("platform"), k.Sessions[0], k.ID, Done, Result{First: "ok"}))
@@ -399,8 +400,8 @@ func TestR6SessionEventsChangeTheRecordWithTheirEvent(t *testing.T) {
 	}
 	// The meter's word: the latest request stays the latest.
 	t1 := c.now()
-	must[error](t)(nil, s.Observe(ctx, map[string]Seen{id: {Last: t1, Prompt: 210000, Weighted: 10}, "not-ours": {Last: t1}}))
-	must[error](t)(nil, s.Observe(ctx, map[string]Seen{id: {Last: t1.Add(-time.Minute), Prompt: 5, Weighted: 5}}))
+	must[error](t)(nil, s.Observe(ctx, map[string]Seen{id: {Agent: "platform", Last: t1, Prompt: 210000, Weighted: 10}, "not-ours": {Agent: "platform", Last: t1}}))
+	must[error](t)(nil, s.Observe(ctx, map[string]Seen{id: {Agent: "platform", Last: t1.Add(-time.Minute), Prompt: 5, Weighted: 5}}))
 	got, _, _ = s.Session(ctx, id)
 	if !got.LastRequest.Equal(t1) || got.PromptTokens != 210000 || got.Usage != 15 {
 		t.Fatalf("observed: %+v", got)
@@ -409,4 +410,108 @@ func TestR6SessionEventsChangeTheRecordWithTheirEvent(t *testing.T) {
 	if tk.Usage != 15 {
 		t.Fatalf("task usage: %d", tk.Usage)
 	}
+}
+
+func TestR2SettlingByCancelFinishesTheChildAndEndsItsSessions(t *testing.T) {
+	s, m, _, tl := newService(t)
+	ctx := context.Background()
+	root := top(t, s, owner, "root")
+	k := must[Task](t)(child(t, s, root, "k", NewTask{}))
+	must[Task](t)(s.Settle(ctx, owner, "", k.ID, "cancel", "not now"))
+	ss, _, _ := s.Session(ctx, k.Sessions[0])
+	if ss.Ended.IsZero() || ss.EndReason != "its task is cancelled" {
+		t.Fatalf("the child's session: %+v", ss)
+	}
+	finished := 0
+	for _, e := range m.Events() {
+		if e.Type == TaskFinished && e.Subject == k.ID {
+			finished++
+		}
+	}
+	if finished != 1 {
+		t.Fatalf("finish events of the child: %d", finished)
+	}
+	// The owner cancelled it, so its parent is told.
+	if len(tl.msgs) != 1 || !strings.Contains(tl.msgs[0], "cancelled") {
+		t.Fatalf("told: %v", tl.msgs)
+	}
+}
+
+func TestAnEndedSessionActsOnItsTaskNoMore(t *testing.T) {
+	s, _, _, _ := newService(t)
+	ctx := context.Background()
+	tk := top(t, s, owner, "x")
+	first := tk.Sessions[0]
+	must[Session](t)(s.SessionEvent(ctx, first, "ended", nil, func(x *Session) error {
+		x.Ended, x.EndReason = time.Now(), "handed over"
+		return nil
+	}))
+	must[Session](t)(s.StartSession(ctx, tk.ID, Profile{}))
+	for name, err := range map[string]error{
+		"progress": errOf(s.Progress(ctx, agent("platform"), first, tk.ID, "x")),
+		"finish":   errOf(s.Finish(ctx, agent("platform"), first, tk.ID, Done, Result{First: "x"})),
+		"child":    errOf(s.Create(ctx, agent("platform"), NewTask{Title: "k", Done: "d", Session: first})),
+	} {
+		if !errors.Is(err, ErrForbidden) || !strings.Contains(err.Error(), "handed over") {
+			t.Errorf("%s from an ended session: %v", name, err)
+		}
+	}
+}
+
+func errOf[T any](_ T, err error) error { return err }
+
+func TestASessionIsCheckedAgainstItsPod(t *testing.T) {
+	s, _, _, _ := newService(t)
+	ctx := context.Background()
+	tk := top(t, s, owner, "x")
+	asked := 0
+	s.SessionOf = func(_ context.Context, c message.Caller, session string) (bool, error) {
+		asked++
+		if c.Pod != "agent-platform-0" {
+			return true, errors.New("session runs in pod agent-platform-0, not in this one")
+		}
+		return false, nil // not known to messaging yet: a records session may be
+	}
+	other := message.Caller{Agent: "platform", Pod: "agent-platform-other"}
+	if _, err := s.Progress(ctx, other, tk.Sessions[0], tk.ID, "x"); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("another pod of the same agent: %v", err)
+	}
+	must[Task](t)(s.Progress(ctx, agent("platform"), tk.Sessions[0], tk.ID, "x"))
+	// A session that is not of these records must be known.
+	if _, err := s.Create(ctx, agent("platform"), NewTask{Title: "t", Done: "d", Agent: "platform", Session: "unknown"}); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("an unknown session: %v", err)
+	}
+	if asked != 3 {
+		t.Fatalf("asked %d", asked)
+	}
+}
+
+func TestR10AMeterRecordChargesOnlyItsAgentsSessions(t *testing.T) {
+	s, _, c, _ := newService(t)
+	ctx := context.Background()
+	tk := top(t, s, owner, "x")
+	must[error](t)(nil, s.Observe(ctx, map[string]Seen{tk.Sessions[0]: {Agent: "intruder", Last: c.now(), Prompt: 1, Weighted: 1000000}}))
+	got, _, _ := s.Task(ctx, tk.ID)
+	ss, _, _ := s.Session(ctx, tk.Sessions[0])
+	if got.Usage != 0 || !ss.LastRequest.IsZero() {
+		t.Fatalf("charged by another agent's pod: %+v %+v", got, ss)
+	}
+}
+
+func TestTheGrantBoundsTasksOnTheStrongestModel(t *testing.T) {
+	s, _, _, _ := newService(t)
+	ctx := context.Background()
+	s.Strong = func(m string) bool { return m == "fable" }
+	must[Task](t)(s.Create(ctx, agent("platform"), NewTask{Title: "a", Done: "d", Agent: "platform", Model: "fable"}))
+	_, err := s.Create(ctx, agent("platform"), NewTask{Title: "b", Done: "d", Agent: "platform", Model: "fable"})
+	if !errors.Is(err, ErrForbidden) || !strings.Contains(err.Error(), "addsHardItems: 1") {
+		t.Fatalf("a second on the strongest model: %v", err)
+	}
+	must[Task](t)(s.Create(ctx, agent("platform"), NewTask{Title: "c", Done: "d", Agent: "platform", Model: "opus"}))
+	s.Creators["platform"] = budget.Grant{Items: 5}
+	if _, err := s.Create(ctx, agent("platform"), NewTask{Title: "d", Done: "d", Agent: "platform", Model: "fable"}); !errors.Is(err, ErrForbidden) || !strings.Contains(err.Error(), "no hard items") {
+		t.Fatalf("no hard items granted: %v", err)
+	}
+	// The owner's are not counted.
+	must[Task](t)(s.Create(ctx, owner, NewTask{Title: "e", Done: "d", Agent: "platform", Model: "fable"}))
 }

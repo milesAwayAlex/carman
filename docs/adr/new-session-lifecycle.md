@@ -80,9 +80,11 @@ has a done-criterion from its creation (R1); one the dispatcher makes of a
 message gets a stated default.
 
 **Who creates a task.** A top-level task: the owner, his machine, or an
-agent whose entry says `addsItems: N` (ADR new-agents-add-items): the same
+agent whose entry says `addsItems: N` (ADR 0095): the same
 grant, a count of its own, N top-level tasks in any 24 hours, recorded as
-the agent's (and its session's) on the owner's behalf. The dispatcher
+the agent's (and its session's) on the owner's behalf; of them, one that
+names the strongest model counts against `addsHardItems` as an item does
+(a task that names no model takes its agent's, which is not counted). The dispatcher
 itself makes one of a message to an agent under the lifecycle, its sender
 the creator. A child: a session of a task, under its own task only, with no
 grant.
@@ -187,7 +189,10 @@ task's state, what it waits on, its age, its latest session's tier, its
 children finished of all, the tokens of its tree and its progress line
 (`dispatcher task progress`). Stalled: not finished nor escalated, and
 nothing happened to it (its record, its latest session's request) for two
-hours. An agent reads only the tasks it does or made.
+hours. An agent reads only the tasks it does or made, and the sums in its
+view are of those, so it may show less spent than a budget counts. Nobody
+emits a `lifecycle.*` event by hand, the owner neither: the records change
+only with their events.
 
 ### The profile inside the hour
 

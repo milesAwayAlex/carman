@@ -687,7 +687,10 @@ sessions:
   # The longest one pod of a session runs; the session goes on in the next.
   podDeadline: 12h
   # Each session's own volume; an empty class is the cluster's default.
-  volume: {size: 5Gi, storageClass: ""}
+  # madeElsewhere is for a trial whose dispatcher may not make volumes: it
+  # takes a session's volume as made by the trial's check. Off, a refused
+  # create is an error on the session's record.
+  volume: {size: 5Gi, storageClass: "", madeElsewhere: false}
   # A volume of caches every session's pod shares (Go's build and module
   # caches, npm's), at /var/cache/agent; empty storage is none.
   cache: {storage: "", storageClass: ""}
@@ -949,9 +952,6 @@ egress:
 #       budgetUSD: 2
 #       proxyLimit: {day: 40000000}   # held at the egress proxy, in weighted tokens: day (from 00:00
 #                                     # UTC, all its pods), pod (one pod: a job's run); off unless set
-#       lifecycle: sessions           # its work is tasks, each run by sessions that live apart from
-#                                     # pods: suspended hot, cold, archived (ADR new-session-lifecycle,
-#                                     # proposed; the sessions: block). Unset: it runs as before
 #       addsItems: 10                 # it may add this many items a day to the owner's list
 #                                     # (dispatcher priority add), on the owner's behalf: each is
 #                                     # recorded and sent to the queue's agent as this agent's
@@ -960,6 +960,9 @@ egress:
 #                                     # 0095). Interactive agents too
 #       addsHardItems: 1              # of those, how many may be for the strongest model
 #                                     # (--hard, or --model naming it); unset: none
+#       lifecycle: sessions           # its work is tasks, each run by sessions that live apart from
+#                                     # pods: suspended hot, cold, archived (ADR new-session-lifecycle,
+#                                     # proposed; the sessions: block). Unset: it runs as before
 #       tools: all                    # "memory" (the default): the memory command only; or only what
 #                                     # is named, refused otherwise, and told so (ADR 0061):
 #                                     #   tools:

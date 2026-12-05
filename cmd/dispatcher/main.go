@@ -1043,7 +1043,7 @@ func serve(ctx context.Context) error {
 	}
 	// The session lifecycle's records (ADR new-session-lifecycle): off
 	// unless an agent's entry says lifecycle: sessions.
-	lifecycle, err := lifecycleOf(work, d, messages, logger)
+	lifecycle, err := lifecycleOf(work, d, messages, priorities.Strongest, logger)
 	if err != nil {
 		return err
 	}

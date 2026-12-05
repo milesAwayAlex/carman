@@ -96,6 +96,23 @@ func (tx *memTx) Children(id string) ([]Task, error) {
 	return out, nil
 }
 
+func (tx *memTx) MadeBy(creator string, since time.Time) ([]Task, error) {
+	seen := map[string]Task{}
+	for _, t := range tx.m.tasks {
+		seen[t.ID] = t
+	}
+	for _, t := range tx.tasks {
+		seen[t.ID] = t
+	}
+	var out []Task
+	for _, t := range seen {
+		if t.Creator == creator && t.Parent == "" && t.Created.After(since) {
+			out = append(out, clone(t))
+		}
+	}
+	return out, nil
+}
+
 func (tx *memTx) Session(id string) (Session, bool, error) {
 	if s, ok := tx.sessions[id]; ok {
 		return cloneSession(s), true, nil

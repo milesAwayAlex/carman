@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"carman/internal/dispatch"
+	"carman/internal/dispatch/budget"
 	"carman/internal/dispatch/lifecycle/records"
 	"carman/internal/dispatch/message"
 	"carman/internal/dispatch/meter"
@@ -28,7 +29,7 @@ func lifecycle(t *testing.T) (*records.Service, *Dispatcher) {
 		t.Fatal(err)
 	}
 	t.Cleanup(inst.Kill)
-	s := &records.Service{Store: inst.Lifecycle(), Grace: time.Millisecond}
+	s := &records.Service{Store: inst.Lifecycle(), Grace: time.Millisecond, Creators: map[string]budget.Grant{"platform": {Items: 1}}}
 	s.Starter = lifeStarter{s}
 	return s, inst
 }
@@ -54,7 +55,7 @@ func TestR2LifecycleRecordsOnPostgres(t *testing.T) {
 	if kid.Parent != root.ID || kid.Budget != 1000 || kid.Depth != 2 {
 		t.Fatalf("kid: %+v", kid)
 	}
-	if err := s.Observe(ctx, map[string]records.Seen{kid.Sessions[0]: {Last: time.Now(), Prompt: 200000, Weighted: 400}}); err != nil {
+	if err := s.Observe(ctx, map[string]records.Seen{kid.Sessions[0]: {Agent: "platform", Last: time.Now(), Prompt: 200000, Weighted: 400}}); err != nil {
 		t.Fatal(err)
 	}
 	kid2, err := s.Create(ctx, me, records.NewTask{Title: "kid2", Done: "d", Session: root.Sessions[0]})
@@ -81,6 +82,13 @@ func TestR2LifecycleRecordsOnPostgres(t *testing.T) {
 	if err != nil || !ok || got.State != records.Cancelled || got.Settled != records.Dropped {
 		t.Fatalf("kid2: %+v %v", got, err)
 	}
+	// The grant's count, read in the transaction (MadeBy).
+	if _, err := s.Create(ctx, me, records.NewTask{Title: "top", Done: "d", Agent: "platform"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Create(ctx, me, records.NewTask{Title: "top2", Done: "d", Agent: "platform"}); !errors.Is(err, records.ErrForbidden) {
+		t.Fatalf("past the grant: %v", err)
+	}
 	// A session's change and its event, or neither.
 	id := root.Sessions[0]
 	if _, err := s.SessionEvent(ctx, id, "hot", nil, func(x *records.Session) error { x.Tier = records.TierHot; return nil }); err != nil {
@@ -105,11 +113,11 @@ func TestR2LifecycleRecordsOnPostgres(t *testing.T) {
 		t.Fatalf("events: %v", types)
 	}
 	trees, err := s.Tree(ctx, owner, time.Now().Add(-time.Hour))
-	if err != nil || len(trees) != 1 || trees[0].ChildrenTotal != 2 || trees[0].TreeUsage != 400 {
+	if err != nil || len(trees) != 2 || trees[0].ChildrenTotal != 2 || trees[0].TreeUsage != 400 {
 		t.Fatalf("tree: %+v %v", trees, err)
 	}
 	open, err := s.Tree(ctx, owner, time.Time{})
-	if err != nil || len(open) != 0 {
+	if err != nil || len(open) != 1 || open[0].Title != "top" {
 		t.Fatalf("open trees: %+v %v", open, err)
 	}
 }
@@ -153,7 +161,7 @@ func TestR10LifecycleTakesTheMetersRecords(t *testing.T) {
 	b := recs[len(recs)-1]
 	var m meter.Record
 	json.Unmarshal(b.Data, &m)
-	if err := s.Observe(ctx, map[string]records.Seen{id: {Seq: b.Seq, Last: last, Weighted: 30}}); err != nil {
+	if err := s.Observe(ctx, map[string]records.Seen{id: {Agent: "platform", Seq: b.Seq, Last: last, Weighted: 30}}); err != nil {
 		t.Fatal(err)
 	}
 	ss, _, _ = s.Session(ctx, id)
