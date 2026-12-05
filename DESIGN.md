@@ -577,11 +577,13 @@ hand-over; the old session's tier is then `passed`, its transcript left on
 the volume beside the new one, to go cold and be archived with it. After a
 budget or a deadline the task waits, escalated, until the owner gives it
 more (`dispatcher task extend ID --budget N --deadline T`, the owner or his
-machine), and then goes on the same way. A session that gives no hand-over
+machine), and then goes on the same way, or waits for room when the agent
+has as many sessions with a pod as it may. A session that gives no hand-over
 within the wait (30 minutes) and is not in a turn is handed over by the
 dispatcher with what its records say. A message for a session that handed
 its task over goes to the session that took it, quoted by the dispatcher
-(`message.forwarded`). `sessions.handover` (compactions, wait) in the chart.
+(`message.forwarded`), and waits while no session has taken the task yet.
+`sessions.handover` (compactions, wait) in the chart.
 
 ## 5. Pacing (proposed)
 
