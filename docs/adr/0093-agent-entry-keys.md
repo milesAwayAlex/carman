@@ -99,10 +99,14 @@ what it asked for and what it is on). Both are what the harness's own
 record says, not what anybody meant: a session whose agent's entry says
 a model says that model after its first turn, which is how to see that
 the entry was followed. At a new start the model that answered before
-is no longer said: the line says the model the session starts on, as an
-interactive harness gives it to its `SessionStart` hook ("started on
-MODEL"; a headless one gives none, and its line says nothing until its
-first turn has ended), until its hook says which answers it.
+is no longer said. Where the harness gives its `SessionStart` hook the
+model it starts on, which an interactive harness does at a fresh start,
+the line says "started on MODEL" until its hook says which answers it.
+A resumed start gives none (`--resume`, which is how a standing pod
+opens its remembered sessions), nor does a headless one: their lines
+say nothing of a model until the first turn has ended, and the hook
+then tells the model of that turn even where it is the one it told
+before the start.
 
 ## Consequences
 

@@ -341,7 +341,8 @@ type hookInput struct {
 	Trigger string `json:"trigger"`
 	// The conversation's record, a file the harness adds to.
 	TranscriptPath string `json:"transcript_path"`
-	// Of SessionStart, in an interactive harness: the model it starts on.
+	// Of SessionStart, in an interactive harness's fresh start (not a
+	// resumed one): the model it starts on.
 	Model string `json:"model"`
 	// What a StopFailure hook is told of the error, by whichever name.
 	Error        any `json:"error"`

@@ -123,6 +123,7 @@ func lookFrom(session, path string) {
 	if path == "" {
 		return
 	}
+	// The model told before is not kept: the first turn's is told again.
 	st := lookedState{Path: path}
 	if fi, err := os.Stat(path); err == nil {
 		st.Offset = fi.Size()

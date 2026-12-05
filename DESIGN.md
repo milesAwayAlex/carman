@@ -880,7 +880,8 @@ which are the weakest parts. Three things are meant to keep that manageable:
   saved as its default in the home. A session's line says which model
   it started on and which last answered it, as its hook read them in
   the conversation's record; at a start, the model its harness says it
-  starts on, and none answering it until its first turn has ended.
+  starts on (a fresh interactive start says it; a resumed or headless
+  one does not), and none answering it until its first turn has ended.
 - An installation's skills (ADR 0089, proposed): each
   folder of the definition's `skills/` is a skill in the harness's own
   format, a `SKILL.md` and any files beside it, and a deploy publishes
