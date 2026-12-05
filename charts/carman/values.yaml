@@ -716,14 +716,15 @@ sessions:
   # without it sessions stay on their volumes.
   coldAfter: 24h
   # Archive: this long after its task finished, a cold copy is reduced to
-  # the transcript, the record and any working directory with work not
-  # pushed (a git bundle, a patch, its untracked files).
+  # the transcript, the record and the work not pushed (bundles, patches,
+  # untracked files, files in no repository; not what git ignores).
   archiveAfter: 336h
-  # The Jobs that copy, restore and archive (session-tier).
+  # The Jobs that copy, restore and archive (session-tier). restic over a
+  # large volume and git bundle of a large repository take memory.
   tierDeadlineSeconds: 3600
   tierResources:
-    requests: {cpu: 50m, memory: 128Mi}
-    limits: {memory: 512Mi}
+    requests: {cpu: 50m, memory: 256Mi}
+    limits: {memory: 2Gi}
 
 # Where the cluster runs External Secrets Operator, it can make the secrets
 # this chart reads. Without this they are made by scripts/deploy.sh or put in
