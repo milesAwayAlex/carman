@@ -132,10 +132,14 @@ An answer given just before a window's reset arrives after it, still
 saying rejected for a window that is over: nothing rests for that. And
 `dispatcher plan` advises no account whose extra usage is in use: it does
 not say to switch to one, and says to leave the one held for another that
-has room. Nor does it say to switch to an account that is at a limit and
-refused there (a 429 for a shared window, or for a model's own week),
-until that limit's reset, however much room its week has: it names it
-and why. The one held is judged as before. The plan reads a model's own
+has room. Nor does it say to switch to an account refused for a shared
+window (a 429 for its five-hour or seven-day limit), until that limit's
+reset, however much room its week has: nothing would be answered there;
+it names it and why. An account that refuses only one model's own week
+stays one to switch to: that model's sessions are moved off it by the
+bindings (and by the rule of ADR 0078 where it runs), every other model
+is answered there, and the advice says which model it refuses and until
+when. The one held is judged as before. The plan reads a model's own
 week from its latest reading, of an account whose answers carry no
 five-hour window too; it had stood at that account's last reading that
 carried one.

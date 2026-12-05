@@ -286,13 +286,23 @@ func TestR10ARejectedStandingThatWasAnswered(t *testing.T) {
 	if out, want := strings.Join(replayLines(rs), "\n"), "2026-12-03 20:01:20 to 12-04 15:07:05, 2 readings: account a answered past its limit, on extra usage, once, and refused from 12-04 15:07:05 (1 refusal),"; !strings.Contains(out, want) {
 		t.Errorf("an episode that ends the day after: want %q in\n%s", want, out)
 	}
+	// Answered, refused, answered again (the spend cap raised mid-rest):
+	// not "refused from", which would say it stayed so.
+	rs = []api.Record{
+		logged(day(20, 1, 20), "claude-fable-5-2", own, ""),
+		logged(day(21, 58, 13), "claude-fable-5-2", own, refused),
+		logged(day(22, 10, 0), "claude-fable-5-2", own, ""),
+	}
+	if out, want := strings.Join(replayLines(rs), "\n"), "account a answered past its limit, on extra usage, 2 times, and refused first at 21:58:13 (1 refusal),"; !strings.Contains(out, want) {
+		t.Errorf("an episode answered again after a refusal: want %q in\n%s", want, out)
+	}
 	// And the other way about: refused, then answered (extra usage turned on).
 	rs = []api.Record{
 		logged(day(20, 1, 20), "claude-fable-5-2", own, refused),
 		logged(day(20, 34, 14), "claude-fable-5-2", own, `,"code":200,"over":true`),
 		logged(day(20, 40, 0), "claude-fable-5-2", own, `,"code":200,"over":true`),
 	}
-	if out, want := strings.Join(replayLines(rs), "\n"), "2026-12-03 20:01:20 to 20:40:00, 3 readings: account a refused once, and from 20:34:14 answered past its limit, on extra usage (2 such readings), claude-fable-5-2 for its own limit"; !strings.Contains(out, want) {
+	if out, want := strings.Join(replayLines(rs), "\n"), "2026-12-03 20:01:20 to 20:40:00, 3 readings: account a refused once, and answered past its limit, on extra usage, from 20:34:14 (2 such readings), claude-fable-5-2 for its own limit"; !strings.Contains(out, want) {
 		t.Errorf("an episode that begins with a refusal: want %q in\n%s", want, out)
 	}
 
@@ -395,9 +405,11 @@ func TestR10ThePlanAdvisesNoAccountOnExtraUsage(t *testing.T) {
 // TestR10ThePlanAdvisesNoSwitchToAnAccountThatRefuses: as the installation
 // stood on 2026-12-03 after 21:58 UTC. Account a had more room an hour
 // than b, which was held, and a refused the strongest model until its
-// week's reset (a real refusal, a 429, not an answer on extra usage). The
-// plan does not advise switching to it and says why; it counts a again
-// after the reset; the account held is judged as before, refused or not.
+// week's reset (a real refusal, a 429, not an answer on extra usage). A
+// refusal of one model's own week leaves a one to switch to (that model's
+// sessions go out elsewhere) and the advice says it; a refusal of a shared
+// window leaves it out until its reset, and says why. The account held is
+// judged as before, refused or not.
 func TestR10ThePlanAdvisesNoSwitchToAnAccountThatRefuses(t *testing.T) {
 	now := time.Date(2026, 12, 3, 22, 0, 0, 0, time.UTC)
 	c := defaultPlan()
@@ -445,27 +457,40 @@ func TestR10ThePlanAdvisesNoSwitchToAnAccountThatRefuses(t *testing.T) {
 	a := accountPlan{Name: "a", Known: true, Admits: true, Goes: true, Urgency: 0.116,
 		Five: winAt{Used: 0.74, Reset: now.Add(3 * time.Hour)}, Week: winAt{Used: 0.6, Reset: now.Add(20 * time.Hour)}, Refused: read.Refused}
 	b := accountPlan{Name: "b", Known: true, Admits: true, Goes: true, Urgency: 0.091, NoFive: true, Week: winAt{Used: 0.22, Reset: now.Add(68 * time.Hour)}}
-	// b held: no switch to a, and the advice says why.
+	// b held: a refuses only Fable's own week. Its other models are
+	// answered and Fable's sessions go out elsewhere, so a is still one to
+	// switch to by its room, and the advice says what it refuses.
 	adv := choose([]accountPlan{a, b}, "b", 24*time.Hour, c)
-	if adv.Switch || adv.Account != "b" || adv.Rule != 3 || !strings.Contains(adv.Why, "account a is at claude-fable-5-2's own limit until 12-04 18:00 UTC and refused there: none to switch to until then") {
-		t.Errorf("b held, a refusing: %+v", adv)
+	if !adv.Switch || adv.Account != "a" || !strings.Contains(adv.Why, "account a refuses claude-fable-5-2's own limit until 12-04 18:00 UTC (that model's sessions go out elsewhere)") {
+		t.Errorf("b held, a refusing one model's own week: %+v", adv)
 	}
-	// Without the refusal it is as it was: a, by its room.
+	// Without the refusal it is as it was, and nothing is said of one.
 	free := a
 	free.Refused = nil
-	if adv := choose([]accountPlan{free, b}, "b", 24*time.Hour, c); !adv.Switch || adv.Account != "a" || strings.Contains(adv.Why, "refused") {
+	if adv := choose([]accountPlan{free, b}, "b", 24*time.Hour, c); !adv.Switch || adv.Account != "a" || strings.Contains(adv.Why, "refuse") {
 		t.Errorf("a not refusing: %+v", adv)
 	}
-	// a held and refusing: judged as before (it has the most room), and
-	// nothing is said of an account to switch to.
-	if adv := choose([]accountPlan{a, b}, "a", 24*time.Hour, c); adv.Switch || adv.Account != "a" || strings.Contains(adv.Why, "none to switch to") {
+	// a held and refusing: judged as before, and nothing is said of it.
+	if adv := choose([]accountPlan{a, b}, "a", 24*time.Hour, c); adv.Switch || adv.Account != "a" || strings.Contains(adv.Why, "refuse") {
 		t.Errorf("a held, refusing: %+v", adv)
 	}
-	// b held at its ceiling and a refusing: nowhere to go, said once.
+	// A shared window refused: nothing is answered on a, so it is none to
+	// switch to until its reset, whatever its room, and the advice says so.
+	shared := a
+	shared.Refused = []pastLimit{{Limit: "five-hour", Until: now.Add(3 * time.Hour)}}
+	adv = choose([]accountPlan{shared, b}, "b", 24*time.Hour, c)
+	if adv.Switch || adv.Account != "b" || adv.Rule != 3 || !strings.Contains(adv.Why, "account a is at five-hour until 12-04 01:00 UTC and refused there: none to switch to until then") {
+		t.Errorf("b held, a refusing its five-hour window: %+v", adv)
+	}
+	// b held at its ceiling and a refusing a shared window: nowhere to go, said once.
 	full := b
 	full.NoFive, full.Five = false, winAt{Used: 0.9, Reset: now.Add(time.Hour)}
-	adv = choose([]accountPlan{a, full}, "b", 24*time.Hour, c)
+	adv = choose([]accountPlan{shared, full}, "b", 24*time.Hour, c)
 	if adv.Switch || adv.Account != "b" || adv.Rule != 4 || strings.Count(adv.Why, "refused there") != 1 || !strings.Contains(adv.Why, "only work that cannot wait") {
-		t.Errorf("b at its ceiling, a refusing: %+v", adv)
+		t.Errorf("b at its ceiling, a refusing its five-hour window: %+v", adv)
+	}
+	// b at its ceiling and a refusing only Fable's own week: a, by rule 4.
+	if adv := choose([]accountPlan{a, full}, "b", 24*time.Hour, c); !adv.Switch || adv.Account != "a" || adv.Rule != 4 || !strings.Contains(adv.Why, "refuses claude-fable-5-2's own limit") {
+		t.Errorf("b at its ceiling, a refusing one model's own week: %+v", adv)
 	}
 }

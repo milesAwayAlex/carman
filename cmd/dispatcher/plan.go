@@ -368,21 +368,25 @@ type advice struct {
 // long the held one has been held. An account that is past a limit and
 // answered all the same, on extra usage, is none to hold: what goes out
 // on it is paid for apart from the plan (ADR 0088). An account that is
-// at a limit and refused there is none to switch to until the reset,
-// whatever room its week has: the requests of that model (of every
-// model, for a shared window) would be refused on it. The one held is
-// judged as before: what is refused on it is seen where it is refused.
+// refused for a shared window is none to switch to until the reset,
+// whatever room its week has: nothing would be answered there. One that
+// refuses only a model's own week stays one to switch to (that model's
+// sessions go out elsewhere, ADR 0078 and 0088), and the advice says it.
+// The one held is judged as before: what is refused on it is seen where
+// it is refused.
 func choose(as []accountPlan, held string, sinceSwitch time.Duration, c planConfig) advice {
 	adv, refused := chosen(as, held, sinceSwitch, c)
 	if len(refused) > 0 && !strings.Contains(adv.Why, refused[0]) {
-		adv.Why += "; " + strings.Join(refused, "; ") + ": none to switch to until then"
+		adv.Why += "; " + strings.Join(refused, "; ")
 	}
 	return adv
 }
 
-// chosen is the advice, and of each account left out for a refusal, why.
+// chosen is the advice, and what is refused on the accounts not held: of
+// each one left out for a refusal of a shared window, why, and of each
+// that refuses only a model's own week, which.
 func chosen(as []accountPlan, held string, sinceSwitch time.Duration, c planConfig) (advice, []string) {
-	adv, refused := advice{}, []string(nil)
+	adv, refused, ownRefused := advice{}, []string(nil), []string(nil)
 	var cur, best *accountPlan
 	var paid []string
 	admits := func(a *accountPlan) bool {
@@ -406,9 +410,19 @@ func chosen(as []accountPlan, held string, sinceSwitch time.Duration, c planConf
 			paid = append(paid, label(a.Name)+" is past "+pastLimits(a.Past)+" and answered on extra usage")
 			continue
 		}
-		if a.Name != held && len(a.Refused) > 0 {
-			refused = append(refused, label(a.Name)+" is at "+pastLimits(a.Refused)+" and refused there")
-			continue
+		if a.Name != held {
+			// A shared window refused: nothing is answered there. A
+			// model's own week refused: that model's sessions go out on
+			// another account (ADR 0078, 0088) and the rest are answered,
+			// so the account stays one to switch to, and it is said.
+			shared, own := refusedKinds(a.Refused)
+			if len(shared) > 0 {
+				refused = append(refused, label(a.Name)+" is at "+pastLimits(shared)+" and refused there: none to switch to until then")
+				continue
+			}
+			if len(own) > 0 {
+				ownRefused = append(ownRefused, label(a.Name)+" refuses "+pastLimits(own)+" (that model's sessions go out elsewhere)")
+			}
 		}
 		if !a.Known || a.Five.Used >= c.Ceiling {
 			continue
@@ -449,7 +463,7 @@ func chosen(as []accountPlan, held string, sinceSwitch time.Duration, c planConf
 	default:
 		adv = advice{Account: best.Name, Rule: 3, Switch: true, Why: rate(best) + "; " + rate(cur)}
 	}
-	return adv, refused
+	return adv, append(refused, ownRefused...)
 }
 
 func label(name string) string {

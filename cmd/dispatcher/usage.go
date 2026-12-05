@@ -464,6 +464,19 @@ func extraUsage(rs []dispatch.Record, now time.Time) (status string, past []past
 	return status, limitsAt(rs, now, true)
 }
 
+// refusedKinds splits refused limits into those of a shared window and
+// those of a model's own week.
+func refusedKinds(all []pastLimit) (shared, own []pastLimit) {
+	for _, p := range all {
+		if strings.HasSuffix(p.Limit, "'s own limit") {
+			own = append(own, p)
+		} else {
+			shared = append(shared, p)
+		}
+	}
+	return shared, own
+}
+
 // refusedLimits are the limits an account is at now and refused for (not
 // answered on extra usage), until a time to come, by each model's latest
 // reading. A refusal that names no reset says nothing of now.

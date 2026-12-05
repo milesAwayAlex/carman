@@ -229,13 +229,6 @@ func shortID(id string) string {
 	return id
 }
 
-// replayLines puts the log's readings through the rules of sessions bound
-// to accounts as they came: each refused call through the rule that tells
-// the API's refusal of an account (meter.Classify), and each reading after
-// it through the rule that ends a rest when the account itself shows the
-// limit allowed again (meter.Shows). It says what each would have done to
-// sessions bound there: the check of those rules against what the real
-// API has answered.
 func times(n int) string {
 	if n == 1 {
 		return "once"
@@ -250,6 +243,13 @@ func countOf(n int, what string) string {
 	return fmt.Sprintf("%d %ss", n, what)
 }
 
+// replayLines puts the log's readings through the rules of sessions bound
+// to accounts as they came: each refused call through the rule that tells
+// the API's refusal of an account (meter.Classify), and each reading after
+// it through the rule that ends a rest when the account itself shows the
+// limit allowed again (meter.Shows). It says what each would have done to
+// sessions bound there: the check of those rules against what the real
+// API has answered.
 func replayLines(readings []api.Record) []string {
 	type key struct {
 		account, limit, model string
@@ -266,6 +266,7 @@ func replayLines(readings []api.Record) []string {
 		// answered where it began refused), and when the first of them was.
 		turned   int
 		turnedAt time.Time
+		back     bool // the last reading was of the first kind again
 	}
 	var rests []*rest
 	resting := map[key]*rest{}
@@ -331,6 +332,7 @@ func replayLines(readings []api.Record) []string {
 				}
 				h.turned++
 			}
+			h.back = h.turned > 0 && g.Over == h.over
 		}
 	}
 	out := []string{fmt.Sprintf("the log's refused calls (%d readings) through the rule that tells a refusal:", refusals)}
@@ -365,10 +367,15 @@ func replayLines(readings []api.Record) []string {
 				at = h.turnedAt.UTC().Format("01-02 15:04:05")
 			}
 			when = strings.Replace(strings.Replace(when, " such readings", " readings", 1), " refusals", " readings", 1)
+			// "from" only where it stayed so to the end.
+			from := "from " + at
+			if h.back {
+				from = "first at " + at
+			}
 			if h.over {
-				did = fmt.Sprintf("answered past its limit, on extra usage, %s, and refused from %s (%s),", times(h.n-h.turned), at, countOf(h.turned, "refusal"))
+				did = fmt.Sprintf("answered past its limit, on extra usage, %s, and refused %s (%s),", times(h.n-h.turned), from, countOf(h.turned, "refusal"))
 			} else {
-				did = fmt.Sprintf("refused %s, and from %s answered past its limit, on extra usage (%s),", times(h.n-h.turned), at, countOf(h.turned, "such reading"))
+				did = fmt.Sprintf("refused %s, and answered past its limit, on extra usage, %s (%s),", times(h.n-h.turned), from, countOf(h.turned, "such reading"))
 			}
 		}
 		if h.model != "" {
