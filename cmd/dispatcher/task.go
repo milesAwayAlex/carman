@@ -299,7 +299,7 @@ func printShown(w io.Writer, sh records.Shown, now time.Time) {
 	if t.CreatorSession != "" {
 		fmt.Fprintf(w, " (session %s)", t.CreatorSession)
 	}
-	if t.OnBehalf != "" {
+	if t.OnBehalf != "" && t.OnBehalf != t.Creator {
 		fmt.Fprintf(w, " on behalf of %s", t.OnBehalf)
 	}
 	fmt.Fprintf(w, ", %s ago\n", ageShort(now.Sub(t.Created)))
