@@ -113,6 +113,40 @@ func (tx *memTx) MadeBy(creator string, since time.Time) ([]Task, error) {
 	return out, nil
 }
 
+func (tx *memTx) ChildrenMadeBy(creator string, since time.Time) ([]Task, error) {
+	seen := map[string]Task{}
+	for _, t := range tx.m.tasks {
+		seen[t.ID] = t
+	}
+	for _, t := range tx.tasks {
+		seen[t.ID] = t
+	}
+	var out []Task
+	for _, t := range seen {
+		if t.Creator == creator && t.Parent != "" && t.Created.After(since) {
+			out = append(out, clone(t))
+		}
+	}
+	return out, nil
+}
+
+func (tx *memTx) LiveSessions(agent string) ([]Session, error) {
+	seen := map[string]Session{}
+	for _, s := range tx.m.sessions {
+		seen[s.ID] = s
+	}
+	for _, s := range tx.sessions {
+		seen[s.ID] = s
+	}
+	var out []Session
+	for _, s := range seen {
+		if s.Agent == agent && s.Ended.IsZero() {
+			out = append(out, cloneSession(s))
+		}
+	}
+	return out, nil
+}
+
 func (tx *memTx) Session(id string) (Session, bool, error) {
 	if s, ok := tx.sessions[id]; ok {
 		return cloneSession(s), true, nil

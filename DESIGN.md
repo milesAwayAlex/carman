@@ -430,7 +430,13 @@ tokens) and deadline, its sessions in order, its result and the acts of
 others on it. Top-level tasks are made by the owner, his machine, or an
 agent whose entry says `addsItems: N` (N a day, on the owner's behalf); a
 session of a task makes children of its own task, at most three levels
-in all, on the parent's budget and deadline. A task does not finish while a
+in all, on the parent's budget and deadline, at most ten children a task
+and five sessions with a pod an agent (`sessions.maxChildren`, `maxLive`;
+past the second a task or a wake waits for room, never refused), the
+strongest model only within `hardChildren` on the agent's entry; a task
+made of a message has a default budget (`sessions.messageBudget`). A
+lifecycle agent's pod acts, in messages and on tasks, only as the session
+it was made for. A task does not finish while a
 child is not settled (collected, cancelled, or handed to the owner); a
 finished child tells its parent's session, which wakes it, and a reconciler
 each minute cancels, after ten minutes, the children of a task that

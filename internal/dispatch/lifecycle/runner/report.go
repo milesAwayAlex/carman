@@ -328,6 +328,64 @@ func (r *Runner) ours(ctx context.Context, pod, session string) error {
 	return nil
 }
 
+// Claim says whether a pod may act as a session (the tasks API,
+// messaging): a pod made for a session acts as that session only, and a
+// session of these records only from a pod made for it. uid, when given,
+// must be the pod's, and keeps its labels, which do not change.
+func (r *Runner) Claim(ctx context.Context, pod, uid, session string) error {
+	if r.Kube == nil {
+		return nil
+	}
+	labels, err := r.labels(ctx, pod, uid)
+	if err != nil {
+		return err
+	}
+	if labels[LabelLifecycle] == "session" {
+		if labels[LabelSession] != session {
+			return fmt.Errorf("%w: pod %s was made for session %s, and acts as no other", ErrForbidden, pod, labels[LabelSession])
+		}
+		return nil
+	}
+	if _, ok, err := r.Records.Session(ctx, session); err != nil || ok {
+		if err == nil {
+			err = fmt.Errorf("%w: session %s is acted as only from a pod made for it, and pod %s was not", ErrForbidden, session, pod)
+		}
+		return err
+	}
+	return nil
+}
+
+func (r *Runner) labels(ctx context.Context, pod, uid string) (map[string]string, error) {
+	r.claimsMu.Lock()
+	l, ok := r.claims[uid]
+	r.claimsMu.Unlock()
+	if ok && uid != "" {
+		return l, nil
+	}
+	var p struct {
+		Metadata struct {
+			UID    string            `json:"uid"`
+			Labels map[string]string `json:"labels"`
+		} `json:"metadata"`
+	}
+	if err := r.Kube.Do(ctx, http.MethodGet, r.Kube.Path("pods")+"/"+pod, nil, &p); err != nil {
+		return nil, fmt.Errorf("pod %s: %w", pod, err)
+	}
+	if uid == "" {
+		return p.Metadata.Labels, nil
+	}
+	if p.Metadata.UID != uid {
+		return nil, fmt.Errorf("%w: pod %s is not the one the caller's token is of", ErrForbidden, pod)
+	}
+	r.claimsMu.Lock()
+	if r.claims == nil || len(r.claims) >= 1024 {
+		r.claims = map[string]map[string]string{}
+	}
+	r.claims[uid] = p.Metadata.Labels
+	r.claimsMu.Unlock()
+	return p.Metadata.Labels, nil
+}
+
 // imageID is the digest of the image a pod's first container runs, as the
 // cluster says it; "" when it does not yet.
 func (r *Runner) imageID(ctx context.Context, pod string) string {

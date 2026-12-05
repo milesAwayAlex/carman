@@ -115,7 +115,7 @@ interactive agent's own (its home, how it works, the model its sessions
 start on) on a job. */ -}}
 {{- define "entries.known" -}}
 {{- $both := list "name" "interactive" "models" "proxyLimit" "writtenBy" "scope" "memoryRole" "mcp" "plugins" "env" "google" "resources" "hostPaths" "groups" "definition" "effort" "autoCompactWindow" "addsItems" "addsHardItems" "lifecycle" }}
-{{- $job := list "routines" "command" "schedule" "suspend" "dispatched" "takesMessages" "priority" "after" "afterWithin" "catchUpSeconds" "deadlineSeconds" "waitForLimitMinutes" "budgetUSD" "tools" }}
+{{- $job := list "routines" "command" "schedule" "suspend" "dispatched" "takesMessages" "priority" "after" "afterWithin" "catchUpSeconds" "deadlineSeconds" "waitForLimitMinutes" "budgetUSD" "tools" "hardChildren" }}
 {{- $standing := list "storage" "permissionMode" "model" }}
 {{- $words := concat $both $job $standing }}
 {{- $dreamer := list "routines" "schedule" "suspend" "dispatched" "priority" "after" "afterWithin" "catchUpSeconds" "deadlineSeconds" "models" "modelsFor" "budgetUSD" "proxyLimit" "resources" "mcp" "mcpTools" "commands" "definitions" "messages" "writtenBy" "effort" "autoCompactWindow" }}

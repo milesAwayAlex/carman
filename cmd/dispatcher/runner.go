@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -197,6 +196,18 @@ func (w *sessionRunning) Wakeable(ctx context.Context, session string) error {
 	return nil
 }
 
+func (w *sessionRunning) Claim(ctx context.Context, c message.Caller, session string) error {
+	r := w.run.Load()
+	if r == nil {
+		return errNotReady
+	}
+	err := r.Claim(ctx, c.Pod, c.PodUID, session)
+	if errors.Is(err, runner.ErrForbidden) {
+		err = fmt.Errorf("%w: %v", message.ErrForbidden, err)
+	}
+	return err
+}
+
 func (w *sessionRunning) FromMessage(ctx context.Context, m message.Message, agent string) (string, string, error) {
 	rec := w.records.Load()
 	if rec == nil {
@@ -206,7 +217,9 @@ func (w *sessionRunning) FromMessage(ctx context.Context, m message.Message, age
 	if r := []rune(title); len(r) > 100 {
 		title = string(r[:100]) + "..."
 	}
-	t, err := rec.CreateAs(ctx, m.From, "", records.NewTask{ID: TaskOfMessage(m.ID), Title: title, Brief: m.Body, Agent: agent, Model: m.Model, Effort: m.Effort})
+	// Its first session answers the message at its first turn (the
+	// records give it the message when it starts).
+	t, err := rec.CreateAs(ctx, m.From, "", records.NewTask{ID: TaskOfMessage(m.ID), Title: title, Brief: m.Body, Agent: agent, Model: m.Model, Effort: m.Effort, Message: m.ID})
 	if err != nil {
 		return "", "", retryable(err)
 	}
@@ -215,22 +228,12 @@ func (w *sessionRunning) FromMessage(ctx context.Context, m message.Message, age
 		return "", t.ID, retryable(err)
 	}
 	if len(t.Sessions) == 0 {
+		if t.State == records.Waiting && strings.HasPrefix(t.Waits, records.WaitsRoom) {
+			return "", t.ID, nil
+		}
 		return "", t.ID, fmt.Errorf("task %s was made and its session did not start (%s)", t.ID, t.Waits)
 	}
-	session := t.Sessions[len(t.Sessions)-1]
-	// The session answers the message at its first turn.
-	now := time.Now()
-	if r := w.run.Load(); r != nil && r.Now != nil {
-		now = r.Now()
-	}
-	wake := records.Wake{Kind: "message", Ref: m.ID, At: now}
-	_, err = rec.SessionEvent(ctx, session, "wake", wake, func(x *records.Session) error {
-		if !slices.ContainsFunc(x.Wakes, func(w records.Wake) bool { return w.Kind == wake.Kind && w.Ref == wake.Ref }) {
-			x.Wakes = append(x.Wakes, wake)
-		}
-		return nil
-	})
-	return session, t.ID, retryable(err)
+	return t.Sessions[len(t.Sessions)-1], t.ID, nil
 }
 
 // retryable is an error of the records that is not a refusal, as one the
