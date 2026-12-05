@@ -121,7 +121,8 @@ dispatcher priority remove NAME               the same: remove one with nothing 
 dispatcher priority add NAME 'WHAT' [--hard] [--model M] [--effort LEVEL] [--kind LABEL] [--first]
                                               the same: something to be done under it; --hard: for the strongest model.
                                               An agent whose entry says addsItems: N may too, N a day, on the owner's
-                                              behalf: recorded and sent as its, with its session (not --first)
+                                              behalf: recorded and sent as its, with its session (not --first);
+                                              for the strongest model, only within its addsHardItems
 dispatcher priority start|done ID ['NOTE']    an item is begun or finished (an agent may say this of its own work)
 dispatcher priority drop|first ID             the owner's: not to be done; or before the others of its priority (an
                                               agent may drop an item it added, while it waits)
@@ -939,9 +940,13 @@ func serve(ctx context.Context) error {
 	if cfg, err := planSettings(); err == nil {
 		planCeiling = cfg.Ceiling
 	}
-	if qc, on, err := parseQueue(os.Getenv("DISPATCHER_QUEUE")); err != nil {
+	qc, on, err := parseQueue(os.Getenv("DISPATCHER_QUEUE"))
+	if err != nil {
 		return err
-	} else if on && messages == nil {
+	}
+	// An agent's item that names the strongest model is a hard one.
+	priorities.Strongest = qc.Strongest
+	if on && messages == nil {
 		logger.Warn("the queue is not run: this dispatcher is not in a cluster, so no message starts a run")
 	} else if on {
 		q := &queueRunner{cfg: qc, list: priorities, store: d, now: time.Now, log: logger,

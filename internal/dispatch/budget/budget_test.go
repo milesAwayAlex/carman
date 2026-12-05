@@ -3,6 +3,7 @@ package budget
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -150,7 +151,7 @@ func TestItemsInOrder(t *testing.T) {
 func TestR2AnAgentAddsItemsWhereLet(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2026, 3, 7, 12, 0, 0, 0, time.UTC)
-	s := &Service{Store: &log{}, Now: func() time.Time { return now }, Adders: map[string]int{"desk": 2, "idle": 0}}
+	s := &Service{Store: &log{}, Now: func() time.Time { return now }, Adders: map[string]Grant{"desk": {Items: 2, Hard: 1}, "idle": {}}}
 	s.Session = func(_ context.Context, c message.Caller, session string) error {
 		if session != "s-desk-1" {
 			return errors.New("session " + session + " is not agent " + c.Agent + "'s")
@@ -258,7 +259,7 @@ func (h *held) Claim(ctx context.Context, e dispatch.Event) (bool, error) {
 func TestR2AnAgentsDayIsNotRacedPast(t *testing.T) {
 	ctx := context.Background()
 	base := service()
-	base.Adders = map[string]int{"desk": 1}
+	base.Adders = map[string]Grant{"desk": {Items: 1}}
 	for _, n := range []string{"one", "two"} {
 		if _, err := base.Set(ctx, owner, Priority{Name: n, Share: 1}); err != nil {
 			t.Fatal(err)
@@ -285,5 +286,50 @@ func TestR2AnAgentsDayIsNotRacedPast(t *testing.T) {
 	v, _ := base.View(ctx, owner)
 	if n := len(v.Streams[0].Items) + len(v.Streams[1].Items); failed != 1 || n != 1 {
 		t.Fatalf("%d refused, %d items: the day's count of one was raced past", failed, n)
+	}
+}
+
+// R7: an agent's item for the strongest model (marked hard, or naming the
+// queue's strongest or a model of the strongest family) is let only
+// within the hard items its grant gives, and counts against both counts;
+// any other model it may name.
+func TestR7AnAgentsHardItemsAreCounted(t *testing.T) {
+	ctx := context.Background()
+	s := service()
+	s.Strongest = "strong-1"
+	s.Adders = map[string]Grant{"desk": {Items: 3, Hard: 1}, "plain": {Items: 5}}
+	if _, err := s.Set(ctx, owner, Priority{Name: "work", Share: 1}); err != nil {
+		t.Fatal(err)
+	}
+	hard := true
+	plain := message.Caller{Agent: "plain", Pod: "plain-0"}
+	for _, ch := range []Change{{Hard: &hard}, {Model: "strong-1"}, {Model: "claude-fable-5-2"}, {Model: "-strong-1"}} {
+		ch.Priority, ch.Title = "work", "x"
+		if _, err := s.Change(ctx, plain, ch); !errors.Is(err, ErrForbidden) || !strings.Contains(err.Error(), "addsHardItems") {
+			t.Fatalf("an agent with no hard items added %+v: %v", ch, err)
+		}
+	}
+	if it, err := s.Change(ctx, plain, Change{Priority: "work", Title: "x", Model: "cheap-1"}); err != nil || it.Model != "cheap-1" {
+		t.Fatalf("another model: %+v %v", it, err)
+	}
+	// One hard item; a second, by any of the ways, is refused, and a plain
+	// one still goes until the day's three.
+	if _, err := s.Change(ctx, agent, Change{Priority: "work", Title: "hard", Model: "claude-fable-5-2"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Change(ctx, agent, Change{Priority: "work", Title: "again", Hard: &hard}); !errors.Is(err, ErrForbidden) || !strings.Contains(err.Error(), "addsHardItems: 1") {
+		t.Fatalf("a second hard item: %v", err)
+	}
+	for range 2 {
+		if _, err := s.Change(ctx, agent, Change{Priority: "work", Title: "plain"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.Change(ctx, agent, Change{Priority: "work", Title: "a fourth"}); !errors.Is(err, ErrForbidden) || !strings.Contains(err.Error(), "addsItems: 3") {
+		t.Fatalf("the hard one did not count against the day: %v", err)
+	}
+	// The owner's items are as before.
+	if _, err := s.Change(ctx, owner, Change{Priority: "work", Title: "his", Hard: &hard}); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -820,7 +820,9 @@ which are the weakest parts. Three things are meant to keep that manageable:
   The list is the owner's and his machine's to add to, and an agent's
   whose entry says `addsItems: N` (ADR new-agents-add-items, proposed;
   nobody unless said): N items in any 24 hours, under a priority there
-  is, after the owner's. Such an item records the agent, by its pod's
+  is, after the owner's; of them, only `addsHardItems` (none unless
+  said) may be for the strongest model (marked hard, or naming it).
+  Such an item records the agent, by its pod's
   token, and the session it names, checked to be its own; the queue
   sends it saying who added it on the owner's behalf, and the session
   that takes it is shown that agent's request, not the owner's word.

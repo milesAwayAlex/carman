@@ -288,7 +288,7 @@ func TestR2AnAgentsItemIsSentAsItsOwn(t *testing.T) {
 	ctx := context.Background()
 	l := &queueLog{tasks: map[string]dispatch.TaskStatus{}, now: time.Date(2026, 11, 28, 6, 0, 0, 0, time.UTC)}
 	now := func() time.Time { return l.now }
-	list := &budget.Service{Store: l, Now: now, Adders: map[string]int{"platform": 5}}
+	list := &budget.Service{Store: l, Now: now, Adders: map[string]budget.Grant{"platform": {Items: 5}}}
 	owner := message.Caller{Owner: true}
 	if _, err := list.Set(ctx, owner, budget.Priority{Name: "work", Share: 1}); err != nil {
 		t.Fatal(err)

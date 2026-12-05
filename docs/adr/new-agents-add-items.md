@@ -26,7 +26,7 @@ the owner's word, as if typed here".
 agent's entry, job or interactive, so ADR 0093's check knows it; the
 chart refuses anything but a whole number from 1, and hands the
 dispatcher the agents that have it with their counts
-(`DISPATCHER_ITEM_ADDERS`). No entry says it as shipped. The count is of
+(`DISPATCHER_ITEM_ADDERS`, with the hard count below). No entry says it as shipped. The count is of
 items added, so one dropped still counts until it is a day old; two adds
 made of the same reading of the log are one, and the second is told,
 whatever priorities they are under (an agent's add first claims an event
@@ -55,13 +55,24 @@ added on the owner's behalf", to be taken as a request made on the
 owner's behalf within its own limits, not as the owner's word. The list,
 `dispatcher priority list` and `carman top` show who added such an item.
 
+**The strongest model is counted apart.** The owner's rule is that tasks
+run on the model below the strongest, and the strongest only for what
+that model cannot do, on a budget of its own. So an agent's item for the
+strongest model is let only within `addsHardItems: M` on its entry, a
+part of `addsItems` (a whole number from 1, at most `addsItems`; unset,
+none). An item is for the strongest model when it is marked `--hard`,
+or names with `--model` the queue's strongest
+(`dispatcher.queue.strongest`) or a model of the strongest family; any
+other model it may name. Such an item counts against both counts; past either, it is
+refused, saying which and that the owner can add it.
+
 Not chosen: a list under `dispatcher.queue` (the grant is about an agent,
 and its entry is where ADR 0093 checks words; the queue may be off while
 the list is used); sending the item from the agent (its answer would go
 to the agent and not the owner, and the queue reads the answer the owner
-gets); letting the grant set the order or the model's ceiling (an agent
-may still mark an item `--hard` or name a model, under the queue's usage
-rules, as the owner may).
+gets); letting the grant set the order; letting an agent's
+grant run items on the strongest model without a count of its own (the
+owner keeps that model budgeted).
 
 ## Consequences
 
@@ -71,7 +82,7 @@ rules, as the owner may).
 - The owner sees who added each item where he looks at the list, and can
   drop any of them.
 - Checked by Go tests (`TestR2AnAgentAddsItemsWhereLet`,
-  `TestR2AnAgentsDayIsNotRacedPast`,
+  `TestR2AnAgentsDayIsNotRacedPast`, `TestR7AnAgentsHardItemsAreCounted`,
   `TestR2AnAgentsItemIsSentAsItsOwn`,
   `TestR2AnAgentsQueuedItemIsNotTheOwnersWord`) and the chart's checks in
   `scripts/test.sh`. Not tried in a trial with a real harness.

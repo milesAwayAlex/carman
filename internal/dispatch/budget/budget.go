@@ -156,7 +156,10 @@ type Service struct {
 	// Adders are the agents the installation lets add items on the
 	// owner's behalf, each with how many it may add in a day (ADR
 	// new-agents-add-items). Nobody unless named.
-	Adders map[string]int
+	Adders map[string]Grant
+	// Strongest is the model the queue runs a hard item on: an agent's
+	// item that names it is hard.
+	Strongest string
 	// Session says whether a session is the calling agent's own, where
 	// an agent names the session that adds an item; nil: not checked.
 	Session func(ctx context.Context, c message.Caller, session string) error
@@ -191,6 +194,20 @@ func who(c message.Caller) string {
 func owns(c message.Caller) bool { return c.Owner || c.Host }
 
 func known(c message.Caller) bool { return owns(c) || (c.Agent != "" && c.Pod != "") }
+
+// Grant is how many items an agent may add in any 24 hours, and how many
+// of those may be hard (for the strongest model).
+type Grant struct {
+	Items int `json:"items"`
+	Hard  int `json:"hard,omitempty"`
+}
+
+// strong says whether an item is for the strongest model: marked hard,
+// or naming the queue's strongest or a model of the strongest family.
+func (s *Service) strong(hard bool, model string) bool {
+	model = strings.TrimPrefix(model, "-")
+	return hard || (model != "" && model == s.Strongest) || strings.Contains(strings.ToLower(model), "fable")
+}
 
 // AddedOnBehalf says whether an item was added by an agent on the owner's
 // behalf, not by the owner or his machine.
@@ -436,8 +453,8 @@ func (s *Service) change(ctx context.Context, c message.Caller, by string, ch Ch
 		}
 	}
 	if ch.ID == "" {
-		perDay, adds := s.Adders[c.Agent]
-		adds = adds && !owns(c) && perDay > 0
+		grant, adds := s.Adders[c.Agent]
+		adds = adds && !owns(c) && grant.Items > 0
 		if !owns(c) && !adds {
 			return Item{}, fmt.Errorf("%w: what is to be done under a priority is said by the owner, a session on the owner's machine, or an agent the installation lets add items (addsItems on its entry); %s is none of them", ErrForbidden, ch.Who)
 		}
@@ -456,14 +473,24 @@ func (s *Service) change(ctx context.Context, c message.Caller, by string, ch Ch
 					return Item{}, fmt.Errorf("%w: %v", ErrForbidden, err)
 				}
 			}
-			since, n := s.now().Add(-24*time.Hour), 0
+			hard := s.strong(ch.Hard != nil && *ch.Hard, ch.Model)
+			if hard && grant.Hard <= 0 {
+				return Item{}, fmt.Errorf("%w: %s may not add an item for the strongest model (--hard, or --model naming it): the installation gives it no hard items (addsHardItems on its entry). Add it without, or ask the owner", ErrForbidden, ch.Who)
+			}
+			since, n, nHard := s.now().Add(-24*time.Hour), 0, 0
 			for _, it := range st.items {
 				if it.AddedBy == ch.Who && it.Added.After(since) {
 					n++
+					if s.strong(it.Hard, it.Model) {
+						nHard++
+					}
 				}
 			}
-			if n >= perDay {
-				return Item{}, fmt.Errorf("%w: %s has added %d items in the last 24 hours, as many as the installation lets it (addsItems: %d)", ErrForbidden, ch.Who, n, perDay)
+			if n >= grant.Items {
+				return Item{}, fmt.Errorf("%w: %s has added %d items in the last 24 hours, as many as the installation lets it (addsItems: %d)", ErrForbidden, ch.Who, n, grant.Items)
+			}
+			if hard && nHard >= grant.Hard {
+				return Item{}, fmt.Errorf("%w: %s has added %d items for the strongest model in the last 24 hours, as many as the installation lets it (addsHardItems: %d); add it without --hard, or ask the owner", ErrForbidden, ch.Who, nHard, grant.Hard)
 			}
 			if err := s.record(ctx, TypeAdds, ch.Who, st.seq, struct{}{}); err != nil {
 				return Item{}, err

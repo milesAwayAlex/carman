@@ -1071,7 +1071,9 @@ An agent may add to the list too where its entry says so: `addsItems: 10`
 on an agent in `agents` lets it run `dispatcher priority add NAME 'WHAT'`
 in its pod ten times in any 24 hours, under a priority you set, after
 your own items (it cannot put one first). No agent may unless its entry
-says so. The list shows such an item as `added by agent NAME (session
+says so. An item for the strongest model (`--hard`, or `--model` naming
+the queue's strongest) needs `addsHardItems: N` as well, a part of
+`addsItems`, and counts against both; unset, the agent adds none. The list shows such an item as `added by agent NAME (session
 ID), on the owner's behalf`, and the queue sends it saying who added it,
 so the session that takes it reads it as that agent's request, not as
 your word. The agent may drop an item it added while it waits; moving,
