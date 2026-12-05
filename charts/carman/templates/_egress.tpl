@@ -487,9 +487,13 @@ static_resources:
             # Said, not left to the proxy: as a client it offers TLS 1.2
             # at most unless told, and a host that takes only 1.3 then
             # refuses the connection (an alert, protocol version).
+            # The key exchange: post-quantum first (a hybrid with X25519,
+            # TLS 1.3 only), then the classical groups for hosts that do
+            # not take it. The host chooses among those offered.
             tls_params:
               tls_minimum_protocol_version: TLSv1_2
               tls_maximum_protocol_version: TLSv1_3
+              ecdh_curves: [X25519MLKEM768, X25519, P-256]
             validation_context:
               trusted_ca: {filename: /etc/ssl/certs/ca-certificates.crt}
               match_typed_subject_alt_names:

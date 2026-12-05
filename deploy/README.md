@@ -408,7 +408,10 @@ the credential. It answers the agent in the host's name, with a certificate
 from an authority the deploy script makes once and agent pods trust; it puts
 the credential in the `Authorization` header, replacing whatever the agent
 sent; and it calls the real host, over TLS 1.2 or 1.3 with the host's
-certificate checked. Each such request is logged with its path.
+certificate checked, offering the post-quantum key exchange
+(X25519MLKEM768) first and X25519 and P-256 after it for a host that does
+not take it (ADR new-egress-pq-key-exchange). Each such request is logged
+with its path.
 The credential is one key of the secret `egress-credentials`, holding the whole
 header value, and gets there by a pipe:
 
