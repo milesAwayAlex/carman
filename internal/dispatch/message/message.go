@@ -259,6 +259,9 @@ type Lifecycle interface {
 	// FromMessage makes a task of a message to an agent by name and
 	// starts its session, and gives the session and the task.
 	FromMessage(ctx context.Context, m Message, agent string) (session, task string, err error)
+	// Successor is the session that took a task over from one that
+	// handed it over, whose messages go to it.
+	Successor(ctx context.Context, session string) (string, bool, error)
 }
 
 // Overrun is how long an attempt of an agent's run may go on beyond its
@@ -703,6 +706,15 @@ func (s *Service) route(ctx context.Context, m Message, lifted bool) (string, er
 	if !ok {
 		return "", fmt.Errorf("%w: session %s", ErrUnknown, rest)
 	}
+	if s.Lifecycle != nil && s.Lifecycle.Runs(x.Agent) {
+		// A session that handed its task over: its messages go to the
+		// session that took it, whether or not its pod is still there.
+		if next, ok, err := s.Lifecycle.Successor(ctx, x.ID); err != nil {
+			return "", err
+		} else if ok {
+			return s.forward(ctx, m, x.ID, next)
+		}
+	}
 	running, err := s.Running(ctx, x)
 	if err != nil {
 		return "", err
@@ -832,6 +844,35 @@ func (s *Service) start(ctx context.Context, m Message, agent, session string, l
 	}
 	_, err = s.Store.Claim(ctx, s.waiting(m.ID, task, Wait{Reason: reason, Task: task}))
 	return reason, err
+}
+
+// TypeForwarded marks a message for a session that handed its task over,
+// sent on to the session that took it.
+const TypeForwarded = "message.forwarded"
+
+// forward sends a message for a session that handed its task over to the
+// session that took it, as a message from the dispatcher that quotes it;
+// the original is delivered there.
+func (s *Service) forward(ctx context.Context, m Message, from, to string) (string, error) {
+	claimed, err := s.Store.Claim(ctx, dispatch.Event{ID: TypeForwarded + "/" + m.ID, Type: TypeForwarded, Source: Source, Subject: m.ID,
+		Data: json.RawMessage(fmt.Sprintf(`{"from":%q,"to":%q}`, from, to))})
+	if err != nil {
+		return "", err
+	}
+	reason := fmt.Sprintf("for session %s, which handed its task over: sent on to session %s, which took it", short(from), short(to))
+	if !claimed {
+		return reason, nil
+	}
+	body := fmt.Sprintf("A message for session %s, which handed this task over to you, from %s (message %s, sent %s):\n\n%s\n\n"+
+		"It is yours to act on; to answer, write to its sender: dispatcher send %s 'YOUR ANSWER'.",
+		from, m.From, m.ID, m.Sent.UTC().Format(time.RFC3339), m.Body, m.From)
+	if err := s.fromDispatcher(ctx, SessionAddress(to), body); err != nil {
+		return "", err
+	}
+	if _, err := s.Store.Claim(ctx, s.mark(TypeDelivered, m.ID, Delivery{Session: SessionAddress(to), How: "forward"})); err != nil {
+		return "", err
+	}
+	return reason, nil
 }
 
 // TypeLifecycle marks a message to an agent under the session lifecycle

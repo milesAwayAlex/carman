@@ -138,6 +138,14 @@ func (w *sessionRunning) Wakeable(ctx context.Context, session string) error {
 	return nil
 }
 
+func (w *sessionRunning) Successor(ctx context.Context, session string) (string, bool, error) {
+	rec := w.records.Load()
+	if rec == nil {
+		return "", false, nil
+	}
+	return rec.Successor(ctx, session)
+}
+
 func (w *sessionRunning) FromMessage(ctx context.Context, m message.Message, agent string) (string, string, error) {
 	rec := w.records.Load()
 	if rec == nil {

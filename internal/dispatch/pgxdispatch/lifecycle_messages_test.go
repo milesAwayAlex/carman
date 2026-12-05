@@ -18,6 +18,7 @@ type fakeLifecycle struct {
 	mu      sync.Mutex
 	made    []string // messages a task was made of
 	ended   map[string]bool
+	next    map[string]string // a session that handed its task over, and who took it
 	timeout time.Duration
 }
 
@@ -30,6 +31,11 @@ func (f *fakeLifecycle) FromMessage(_ context.Context, m message.Message, agent 
 	f.made = append(f.made, m.ID)
 	return "sess-new", "t1", nil
 }
+func (f *fakeLifecycle) Successor(_ context.Context, session string) (string, bool, error) {
+	next, ok := f.next[session]
+	return next, ok, nil
+}
+
 func (f *fakeLifecycle) Wakeable(_ context.Context, session string) error {
 	if f.ended[session] {
 		return errors.New("it ended with its task")
@@ -98,5 +104,48 @@ func TestR2LifecycleMessages(t *testing.T) {
 	}
 	if !strings.Contains(res.Detail, "ended with its task") {
 		t.Errorf("the sender was told %q", res.Detail)
+	}
+}
+
+// A message for a session that handed its task over goes to the session
+// that took it, once, quoted by the dispatcher, whether or not the old
+// session's pod is still there.
+func TestR6LifecycleMessagesFollowAHandOver(t *testing.T) {
+	s, cl, inst := messaging(t)
+	ctx := context.Background()
+	cl.agents["life"] = message.AgentInfo{Name: "life", Class: "agent-life", Deadline: time.Hour}
+	lc := &fakeLifecycle{ended: map[string]bool{"sess-old": true}, next: map[string]string{"sess-old": "sess-next"}, timeout: 12 * time.Hour}
+	s.Lifecycle = lc
+	p := pod("life", "life-pod-1")
+	cl.set(p.Pod, true)
+	for _, id := range []string{"sess-old", "sess-next"} {
+		if err := s.Present(ctx, p, message.Presence{Session: id, Kind: "headless", State: message.Idle}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	res, err := s.Send(ctx, message.Caller{Owner: true}, "", "session/sess-old", "the timer you asked for", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(res.Detail, "sent on to session sess-nex") {
+		t.Errorf("the sender was told %q", res.Detail)
+	}
+	if _, err := s.Route(ctx, message.Message{ID: res.ID, From: message.Owner, To: "session/sess-old", Body: "the timer you asked for"}); err != nil {
+		t.Fatal(err)
+	}
+	recs, err := inst.EventsOf(ctx, 0, message.TypeSent, 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var quoted []string
+	for _, r := range recs {
+		var m message.Message
+		json.Unmarshal(r.Data, &m)
+		if m.To == "session/sess-next" {
+			quoted = append(quoted, m.Body)
+		}
+	}
+	if len(quoted) != 1 || !strings.Contains(quoted[0], "the timer you asked for") || !strings.Contains(quoted[0], "dispatcher send owner") {
+		t.Errorf("messages to the next session: %q", quoted)
 	}
 }
