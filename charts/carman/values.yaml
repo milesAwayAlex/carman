@@ -904,6 +904,12 @@ egress:
 #       budgetUSD: 2
 #       proxyLimit: {day: 40000000}   # held at the egress proxy, in weighted tokens: day (from 00:00
 #                                     # UTC, all its pods), pod (one pod: a job's run); off unless set
+#       addsItems: 10                 # it may add this many items a day to the owner's list
+#                                     # (dispatcher priority add), on the owner's behalf: each is
+#                                     # recorded and sent to the queue's agent as this agent's
+#                                     # (and its session's), never as the owner's words; it may
+#                                     # drop one it added while it waits. Unset: none (ADR
+#                                     # new-agents-add-items). Interactive agents too
 #       tools: all                    # "memory" (the default): the memory command only; or only what
 #                                     # is named, refused otherwise, and told so (ADR 0061):
 #                                     #   tools:

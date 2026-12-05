@@ -93,8 +93,8 @@ func TestR2TheQueueRunsItself(t *testing.T) {
 	q := &queueRunner{cfg: queueConfig{Agent: "builder", Running: 2, Model: "plain", Strongest: "strong", StrongestEffort: "xhigh"}, list: list, store: l, now: now,
 		log:  slog.New(slog.NewTextHandler(io.Discard, nil)),
 		hold: queueHold(readings, func(context.Context) (meter.Logged, error) { return meter.Logged{}, nil }, paceConfig{target: 1, soon: 3 * time.Hour}, 0.85, now),
-		send: func(_ context.Context, id, to, body, model, effort, kind string) error {
-			sends = append(sends, sent{id, to, model, effort, kind, body})
+		send: func(_ context.Context, id, to, body string, o message.SendOptions) error {
+			sends = append(sends, sent{id, to, o.Model, o.Effort, o.Kind, body})
 			statuses[id] = message.Status{Message: message.Message{ID: id}}
 			return nil
 		},
@@ -276,5 +276,50 @@ func TestR7TheQueueJudgesTheAccountHeld(t *testing.T) {
 	logged.Held = "c"
 	if held, why := hold(ctx, "plain"); held {
 		t.Errorf("an account the log knows nothing of holds the queue: %s", why)
+	}
+}
+
+// TestR2AnAgentsItemIsSentAsItsOwn: an item an agent added on the
+// owner's behalf (ADR new-agents-add-items) goes out with who added it,
+// in its words and in the message's record, so that the session that
+// takes it is told it is that agent's request and not the owner's word;
+// the owner's own items are sent as before.
+func TestR2AnAgentsItemIsSentAsItsOwn(t *testing.T) {
+	ctx := context.Background()
+	l := &queueLog{tasks: map[string]dispatch.TaskStatus{}, now: time.Date(2026, 11, 28, 6, 0, 0, 0, time.UTC)}
+	now := func() time.Time { return l.now }
+	list := &budget.Service{Store: l, Now: now, Adders: map[string]int{"platform": 5}}
+	owner := message.Caller{Owner: true}
+	if _, err := list.Set(ctx, owner, budget.Priority{Name: "work", Share: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := list.Change(ctx, owner, budget.Change{Priority: "work", Title: "the owner's"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := list.Change(ctx, message.Caller{Agent: "platform", Pod: "agent-platform-0"}, budget.Change{Priority: "work", Title: "the director's", Session: "f9de5080-b83f-401f-9b58-a7a383abad1a"}); err != nil {
+		t.Fatal(err)
+	}
+	var sends []message.SendOptions
+	var bodies []string
+	q := &queueRunner{cfg: queueConfig{Agent: "builder", Running: 2}, list: list, store: l, now: now,
+		log:  slog.New(slog.NewTextHandler(io.Discard, nil)),
+		hold: func(context.Context, string) (bool, string) { return false, "" },
+		send: func(_ context.Context, id, _, body string, o message.SendOptions) error {
+			sends, bodies = append(sends, o), append(bodies, body)
+			return nil
+		},
+		status: func(context.Context, string) (message.Status, error) { return message.Status{}, nil }}
+	if err := q.Pass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(sends) != 2 {
+		t.Fatalf("sent %d", len(sends))
+	}
+	if sends[0].AddedBy != "" || strings.Contains(bodies[0], "behalf") || !strings.HasPrefix(bodies[0], "From the owner's queue, item work-1 (priority work). Do it") {
+		t.Errorf("the owner's item: %+v %q", sends[0], bodies[0])
+	}
+	if sends[1].AddedBy != "platform" || sends[1].AddedSession != "f9de5080-b83f-401f-9b58-a7a383abad1a" ||
+		!strings.Contains(bodies[1], "added on the owner's behalf by agent platform (session f9de5080); the words below are that agent's, not the owner's") {
+		t.Errorf("the agent's item: %+v %q", sends[1], bodies[1])
 	}
 }

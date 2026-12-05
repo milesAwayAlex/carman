@@ -235,6 +235,18 @@ if command -v helm >/dev/null; then
         echo "the chart renders a writtenBy that names the dreamer" >&2
         exit 1
     fi
+    # Agents that may add to the owner's list (ADR new-agents-add-items):
+    # nobody unless an entry says addsItems, a whole number from 1, handed
+    # to the dispatcher with each such agent's count.
+    "${render[@]}" --set-json 'agents=[{"name":"a","interactive":true,"addsItems":10},{"name":"b","routines":["x"],"addsItems":2},{"name":"c","routines":["x"]}]' |
+        grep -A1 'name: DISPATCHER_ITEM_ADDERS' | grep -F 'value: "{\"a\":10,\"b\":2}"' >/dev/null || { echo "the chart does not hand the dispatcher the agents that may add items, with their counts" >&2; exit 1; }
+    ! "${render[@]}" --set-json 'agents=[{"name":"a","interactive":true},{"name":"b","routines":["x"]}]' | grep -q DISPATCHER_ITEM_ADDERS ||
+        { echo "the chart lets an agent add items that no entry named" >&2; exit 1; }
+    for bad in 0 -1 1.5 '"10"' true; do
+        if "${render[@]}" --set-json "agents=[{\"name\":\"a\",\"interactive\":true,\"addsItems\":$bad}]" >/dev/null 2>&1; then
+            echo "the chart renders addsItems: $bad" >&2; exit 1
+        fi
+    done
     # A host may have two credentials, each on a header of its own (ADR
     # 0031): it is answered once, both are added there, and two for one
     # header are refused.

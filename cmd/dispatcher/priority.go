@@ -70,7 +70,9 @@ func priorityCmd(ctx context.Context, c *api.Client, pos []string, flags map[str
 		if err := need(2, "add NAME 'WHAT' [--hard] [--model M] [--first]"); err != nil {
 			return err
 		}
-		ch := budget.Change{Priority: pos[0], Title: strings.Join(pos[1:], " "), Model: one(flags, "model", ""), Effort: one(flags, "effort", ""), Kind: one(flags, "kind", ""), First: first}
+		// The session is said for an agent's item, which records it; the
+		// owner's machine's items are its own, and it is not kept there.
+		ch := budget.Change{Priority: pos[0], Title: strings.Join(pos[1:], " "), Model: one(flags, "model", ""), Effort: one(flags, "effort", ""), Kind: one(flags, "kind", ""), First: first, Session: session(flags)}
 		if hard {
 			ch.Hard = &hard
 		}
@@ -121,6 +123,9 @@ func priorityItemLine(it budget.Item) string {
 	}
 	if it.By != "" && it.State != budget.Waiting {
 		s += ", by " + it.By
+	}
+	if it.AddedOnBehalf() {
+		s += " (added by " + it.AddedByWords() + ", on the owner's behalf)"
 	}
 	if it.Note != "" && it.State != budget.Waiting {
 		s += ": " + it.Note
