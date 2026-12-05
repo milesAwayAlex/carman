@@ -427,8 +427,27 @@ func TestVolumes(t *testing.T) {
 		t.Error("a volume a pod mounts was deleted")
 	}
 	h.api.pods["p"]["status"] = map[string]any{"phase": "Succeeded"}
+	// An ended pod of the runner's holds the claim: its Job goes first.
+	h.api.pods["p"]["metadata"] = map[string]any{"name": "p", "labels": map[string]any{"lifecycle": "volume-job", "job-name": "copy-0"}}
+	h.api.jobs["copy-0"] = map[string]any{"metadata": map[string]any{"name": "copy-0"}}
+	h.api.pods["q"] = map[string]any{"metadata": map[string]any{"name": "q", "labels": map[string]any{"lifecycle": "session"}}, "status": map[string]any{"phase": "Failed"},
+		"spec": map[string]any{"volumes": []any{map[string]any{"name": "session", "persistentVolumeClaim": map[string]any{"claimName": first}}}}}
+	h.api.pods["theirs"] = map[string]any{"metadata": map[string]any{"name": "theirs"}, "status": map[string]any{"phase": "Succeeded"},
+		"spec": map[string]any{"volumes": []any{map[string]any{"name": "session", "persistentVolumeClaim": map[string]any{"claimName": first}}}}}
 	if err := h.runner.DeleteVolume(ctx, first); err != nil {
 		t.Fatal(err)
+	}
+	if _, ok := h.api.jobs["copy-0"]; ok {
+		t.Error("the Job of an ended pod on the volume was left")
+	}
+	if _, ok := h.api.pods["q"]; ok {
+		t.Error("an ended pod of the runner's with no Job was left")
+	}
+	if _, ok := h.api.pods["theirs"]; !ok {
+		t.Error("an ended pod that is not the runner's was deleted")
+	}
+	if _, ok := h.api.claims[first]; ok {
+		t.Error("the volume was left")
 	}
 	if err := h.runner.DeleteVolume(ctx, first); err != nil {
 		t.Errorf("deleting again: %v", err)
