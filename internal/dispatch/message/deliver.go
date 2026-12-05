@@ -277,6 +277,8 @@ type Presence struct {
 	// Resumed, with a start: its harness says it took up a conversation
 	// there was, and did not begin one.
 	Resumed bool `json:"resumed,omitempty"`
+	// Model, with a start: the model its harness says it starts on.
+	Model string `json:"model,omitempty"`
 }
 
 // Present records what a session says it is doing, and does what follows
@@ -319,6 +321,14 @@ func (s *Service) Present(ctx context.Context, c Caller, p Presence) error {
 	// A session that starts: one never seen, one that had ended, or one
 	// whose pod is another. Who opened it is put on its record now.
 	starts := state != Ended && (!found || known.State == Ended || known.PodUID != c.PodUID)
+	// At a start, which model answered it before is not told again: the
+	// line says the model it starts on, if its harness says, until its
+	// hook says which answers it.
+	var startsOn string
+	if starts {
+		startsOn = modelName(p.Model)
+		x.ModelAtStart = startsOn
+	}
 	if starts {
 		var before *Session
 		if found {
@@ -349,11 +359,10 @@ func (s *Service) Present(ctx context.Context, c Caller, p Presence) error {
 	if starts && had {
 		// Who opened it again, on the record as it is now: a whole record
 		// does not change that of a session there is a record of.
-		// And which model it started on is not known again until its hook
-		// says which answers it.
+		// And the model: the one it starts on, and none yet answers it.
 		opened, reopened := x.Opened, x.Reopened
 		if _, _, err := s.Store.AmendSession(ctx, x.ID, func(y *Session) {
-			y.Opened, y.Reopened, y.Closed, y.ModelAtStart = opened, reopened, nil, ""
+			y.Opened, y.Reopened, y.Closed, y.Model, y.ModelAtStart = opened, reopened, nil, "", startsOn
 		}); err != nil {
 			return err
 		}

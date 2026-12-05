@@ -293,4 +293,9 @@ func TestR10TheHookSaysTheHarnessCompacted(t *testing.T) {
 	if p := run(`{"session_id":"s1","hook_event_name":"SessionStart","source":"resume","cwd":"/work"}`); !p.Resumed || p.State == "" {
 		t.Errorf("a session taking up a conversation there was: %+v", p)
 	}
+	// An interactive harness says the model it starts on (2.1.332): told
+	// with the start (ADR 0093).
+	if p := run(`{"session_id":"s1","hook_event_name":"SessionStart","source":"startup","cwd":"/work","model":"claude-small-5"}`); p.Model != "claude-small-5" || p.State == "" {
+		t.Errorf("a session starting on a model it says: %+v", p)
+	}
 }

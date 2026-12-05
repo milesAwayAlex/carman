@@ -341,6 +341,9 @@ type hookInput struct {
 	Trigger string `json:"trigger"`
 	// The conversation's record, a file the harness adds to.
 	TranscriptPath string `json:"transcript_path"`
+	// Of SessionStart, in an interactive harness's fresh start (not a
+	// resumed one): the model it starts on.
+	Model string `json:"model"`
 	// What a StopFailure hook is told of the error, by whichever name.
 	Error        any `json:"error"`
 	ErrorMessage any `json:"error_message"`
@@ -583,7 +586,7 @@ func hook(ctx context.Context, flags map[string][]string) error {
 		// there only where the pod's own name bears it out.
 		if err := c.Do(ctx, http.MethodPost, "/v1/sessions", nil, message.Presence{Session: in.SessionID, State: state,
 			Name: name, Kind: kind, Cwd: in.Cwd, Compacted: map[bool]string{true: "compact"}[in.Source == "compact"],
-			Task: os.Getenv("TASK_ID"), Attempt: os.Getenv("TASK_ATTEMPT"), Resumed: in.Source == "resume"}, nil); err != nil {
+			Task: os.Getenv("TASK_ID"), Attempt: os.Getenv("TASK_ATTEMPT"), Resumed: in.Source == "resume", Model: in.Model}, nil); err != nil {
 			fmt.Fprintf(os.Stderr, "dispatcher: this session could not be registered for messages: %v\n", err)
 			return nil
 		}

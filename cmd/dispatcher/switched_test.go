@@ -277,9 +277,10 @@ func TestR2TheHookTellsTheHarnessSwitch(t *testing.T) {
 	t.Setenv("DISPATCHER_SESSION_KIND", "headless")
 	path := filepath.Join(t.TempDir(), "s9.jsonl")
 	os.WriteFile(path, []byte(answer("claude-strong-5", false)+"\n"), 0o600)
+	source := "startup"
 	run := func(event string) {
 		t.Helper()
-		in, _ := json.Marshal(map[string]string{"session_id": "s9", "hook_event_name": event, "cwd": "/work", "transcript_path": path, "source": "startup"})
+		in, _ := json.Marshal(map[string]string{"session_id": "s9", "hook_event_name": event, "cwd": "/work", "transcript_path": path, "source": source})
 		r, w, _ := os.Pipe()
 		w.Write(in)
 		w.Close()
@@ -387,5 +388,22 @@ func TestR2TheHookTellsTheHarnessSwitch(t *testing.T) {
 	run("Stop")
 	if n, _ := count(); n != base+1 || len(reports[base].Switches) != 1 || reports[base].Switches[0].Entry != "cccccccc-held" {
 		t.Fatalf("what was found while it was not asked: %+v", reports)
+	}
+	// Opened again in the same pod on its conversation (--resume): the
+	// hook's place is still there, with the model it told last. The
+	// dispatcher forgets that model at the start, and a resumed harness
+	// says none: the first turn's model is told again, the same or not.
+	add(answer("claude-strong-5", false))
+	run("Stop")
+	told, _ := count()
+	if reports[told-1].Model != "claude-strong-5" {
+		t.Fatalf("before it was opened again: %+v", reports)
+	}
+	source = "resume"
+	run("SessionStart")
+	add(answer("claude-strong-5", false))
+	run("Stop")
+	if n, _ := count(); n != told+1 || reports[told].Model != "claude-strong-5" || len(reports[told].Switches) != 0 {
+		t.Fatalf("its first turn on the same model after it was opened again: %d more reports: %+v", n-told, reports)
 	}
 }
