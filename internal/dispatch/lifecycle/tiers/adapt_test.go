@@ -61,7 +61,7 @@ func TestR6_ThroughTheRecords(t *testing.T) {
 			kinds = append(kinds, strings.TrimPrefix(e.Type, records.SessionPrefix))
 		}
 	}
-	if want := []string{"started", "hot", KindCopying, KindCold, KindVolumeDeleted}; !slices.Equal(kinds, want) {
+	if want := []string{"started", "hot", "ended", KindCopying, KindCold, KindVolumeDeleted}; !slices.Equal(kinds, want) {
 		t.Fatalf("events %v, want %v", kinds, want)
 	}
 
