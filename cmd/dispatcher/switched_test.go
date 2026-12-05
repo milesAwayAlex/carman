@@ -170,6 +170,46 @@ func TestR2TheRecordIsReadForTheHarnessSwitches(t *testing.T) {
 	if left, _ := filepath.Glob(filepath.Join(lookedDir(), ".*")); len(left) != 0 {
 		t.Errorf("temporary files left beside the hook's places: %v", left)
 	}
+	// A request run again on another model, for that request alone: its
+	// answer is not what the session is on, in the look that finds the
+	// entry or, where the record brings the answer after the turn's end,
+	// in the next; the session's own model answering ends it.
+	lone := filepath.Join(t.TempDir(), "lone.jsonl")
+	os.WriteFile(lone, []byte(answer("claude-strong-5", false)+"\n"), 0o600)
+	lookFrom("lone", lone)
+	write := func(lines ...string) {
+		f, _ := os.OpenFile(lone, os.O_APPEND|os.O_WRONLY, 0o600)
+		defer f.Close()
+		for _, l := range lines {
+			f.WriteString(l + "\n")
+		}
+	}
+	write(answer("claude-strong-5", false))
+	if r, tell := lookForSwitches("lone", lone); !tell || r.Model != "claude-strong-5" {
+		t.Fatalf("a first turn: %v %+v", tell, r)
+	} else {
+		toldSwitches("lone", r)
+	}
+	write(entryLocal, answer("claude-middle-5", false), answer("claude-middle-5", false))
+	if r, tell := lookForSwitches("lone", lone); !tell || len(r.Switches) != 1 || !r.Switches[0].Local || r.Model != "claude-strong-5" {
+		t.Fatalf("a request run again elsewhere, its answer in the same look: %v %+v", tell, r)
+	} else {
+		toldSwitches("lone", r)
+	}
+	write(strings.Replace(entryLocal, "22222222-bbbb", "22222222-cccc", 1))
+	if r, tell := lookForSwitches("lone", lone); !tell || len(r.Switches) != 1 || r.Model != "claude-strong-5" {
+		t.Fatalf("the entry at the turn's end: %v %+v", tell, r)
+	} else {
+		toldSwitches("lone", r)
+	}
+	write(answer("claude-middle-5", false))
+	if r, tell := lookForSwitches("lone", lone); tell {
+		t.Fatalf("the re-run's answer, which the record brought after the turn's end, is told as what answers the session: %+v", r)
+	}
+	write(answer("claude-strong-5", false), answer("claude-middle-5", false))
+	if r, tell := lookForSwitches("lone", lone); !tell || r.Model != "claude-middle-5" || len(r.Switches) != 0 {
+		t.Fatalf("after its own model answered, another that answers is what it is on: %v %+v", tell, r)
+	}
 	// More than a look reads: its end only, from a whole line.
 	big := filepath.Join(t.TempDir(), "big.jsonl")
 	lookFrom("big", big)

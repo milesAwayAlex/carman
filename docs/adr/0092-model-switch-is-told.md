@@ -102,7 +102,10 @@ model, not twelve. The mark is taken off when
 
 A request run again elsewhere (`scope: local`) is recorded and marks
 nothing; so is a switch in a job's own session, whose run's record says
-which model answered it.
+which model answered it. The answer to such a request comes from the
+other model while the session stays on its own: the hook does not count
+it as what answers the session, also where the record brings it only
+after the turn's end, so that it is not taken for somebody's choice.
 
 The mark, and who opened and closed a session (ADR 0091), are changed
 under the record's lock by one call (`AmendSession`) and by nothing
