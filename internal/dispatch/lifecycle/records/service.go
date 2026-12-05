@@ -360,7 +360,7 @@ func (s *Service) StartHeld(ctx context.Context) (int, error) {
 	full := map[string]bool{}
 	n := 0
 	for _, t := range open {
-		if t.State != Waiting || !strings.HasPrefix(t.Waits, WaitsRoom) || full[t.Agent] {
+		if t.State != Waiting || !strings.HasPrefix(t.Waits, WaitsRoom) || full[t.Agent] || (len(t.Sessions) > 0 && !heldOver(t)) {
 			continue
 		}
 		if err := s.Room(ctx, t.Agent, t.ID); err != nil {
@@ -368,6 +368,16 @@ func (s *Service) StartHeld(ctx context.Context) (int, error) {
 				return n, err
 			}
 			full[t.Agent] = true
+			continue
+		}
+		if heldOver(t) {
+			// Held after a hand-over: the next session takes it over.
+			ok, err := s.continueWaiting(ctx, t.ID)
+			if err != nil {
+				s.log("a task held after a hand-over was not continued", "task", t.ID, "error", err)
+			} else if ok {
+				n++
+			}
 			continue
 		}
 		if s.begin(ctx, t) {

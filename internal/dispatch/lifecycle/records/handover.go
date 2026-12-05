@@ -284,19 +284,14 @@ func (s *Service) continueIn(tx Tx, t *Task, ss *Session, h *Handover) (Session,
 	return n, nil
 }
 
-// beginNext starts the pod of a task's new session, if there is one: past
-// the agent's limit the task waits for room (StartHeld starts it), and a
-// start that fails otherwise escalates it, as a first session's does.
+// beginNext starts the pod of a task's new session, if there is one (its
+// room was looked at as it was recorded); a start that fails escalates the
+// task, as a first session's does.
 func (s *Service) beginNext(ctx context.Context, t Task, next string) Task {
 	if next == "" || s.Starter == nil {
 		return t
 	}
-	if _, err := s.Starter.Begin(ctx, t.ID); errors.Is(err, ErrNoRoom) {
-		why := strings.TrimPrefix(err.Error(), ErrNoRoom.Error()+": ")
-		if u, err2 := s.SetStateAs(ctx, "dispatcher", t.ID, Waiting, WaitsRoom+why); err2 == nil {
-			t = u
-		}
-	} else if err != nil {
+	if _, err := s.Starter.Begin(ctx, t.ID); err != nil {
 		s.log("a task's next session did not start", "task", t.ID, "session", next, "error", err)
 		if u, err2 := s.SetStateAs(ctx, "dispatcher", t.ID, Escalated, "its next session did not start: "+err.Error()); err2 == nil {
 			t = u
@@ -339,39 +334,25 @@ func (s *Service) Extend(ctx context.Context, c message.Caller, id string, budge
 			t.Deadline = deadline.UTC()
 		}
 		data := map[string]any{"budget": t.Budget, "deadline": t.Deadline, "by": a.who}
-		a.intervene(t, now, fmt.Sprintf("gave it a budget of %d and a deadline of %s", t.Budget, t.Deadline.Format(time.RFC3339)))
-		n := len(t.Handovers)
-		if n == 0 || t.Handovers[n-1].To != "" || t.Handovers[n-1].From != latest(*t) {
+		a.intervene(t, now, "gave it "+limitsWords(budget, deadline.UTC()))
+		if !heldOver(*t) {
 			return TaskExtended, data, nil
 		}
 		// Held after a hand-over at its limit: on, if the limit is lifted.
-		ss, ok, err := tx.Session(latest(*t))
-		if err != nil || !ok {
-			return "", nil, fmt.Errorf("task %s's latest session: %v", t.ID, err)
-		}
 		if why, words, err := s.dueWhy(tx, *t, Session{}, now); err != nil {
 			return "", nil, err
 		} else if why != "" {
 			return "", nil, fmt.Errorf("%w: task %s is still held: %s", ErrInvalid, t.ID, words)
 		}
-		h := t.Handovers[n-1]
-		ns, err := s.continueIn(tx, t, &ss, &h)
+		n, err := s.continueHeld(tx, t)
 		if err != nil {
 			return "", nil, err
 		}
-		t.Handovers[n-1] = h
-		if ss.PassedTo != "" {
-			ss.Changed = now
-			if err := tx.PutSession(ss); err != nil {
-				return "", nil, err
-			}
-			if err := sessionEvent(tx, SessionPrefix+"passed", ss, map[string]any{"to": ns.ID, "volume": h.Volume}); err != nil {
-				return "", nil, err
-			}
+		if next = n; next != "" {
+			data["next"] = next
+		} else {
+			data["waits"] = t.Waits
 		}
-		t.State, t.Waits = Open, ""
-		next = ns.ID
-		data["next"] = ns.ID
 		return TaskExtended, data, nil
 	})
 	if err != nil {
@@ -379,6 +360,97 @@ func (s *Service) Extend(ctx context.Context, c message.Caller, id string, budge
 	}
 	return s.beginNext(ctx, t, next), nil
 }
+
+// limitsWords says what an extension gave: the budget, the deadline or both.
+func limitsWords(budget int64, deadline time.Time) string {
+	var w []string
+	if budget > 0 {
+		w = append(w, fmt.Sprintf("a budget of %d", budget))
+	}
+	if !deadline.IsZero() {
+		w = append(w, "a deadline of "+deadline.Format(time.RFC3339))
+	}
+	return strings.Join(w, " and ")
+}
+
+// heldOver says the task's latest session handed it over and no session
+// has taken it yet (held at a limit, or then for room).
+func heldOver(t Task) bool {
+	n := len(t.Handovers)
+	return n > 0 && t.Handovers[n-1].To == "" && t.Handovers[n-1].From == latest(t)
+}
+
+// continueHeld starts the session that takes over a task held after a
+// hand-over, in the transaction, and gives its id; when the agent has no
+// room it starts none, and the task waits for room (StartHeld continues
+// it), the hand-over still open.
+func (s *Service) continueHeld(tx Tx, t *Task) (string, error) {
+	now := tx.Now()
+	live, err := tx.LiveSessions(t.Agent)
+	if err != nil {
+		return "", err
+	}
+	if why := s.full(live, t.Agent, t.ID); why != "" {
+		t.State, t.Waits = Waiting, WaitsRoom+why
+		return "", nil
+	}
+	ss, ok, err := tx.Session(latest(*t))
+	if err != nil {
+		return "", err
+	}
+	if !ok {
+		return "", fmt.Errorf("%w: task %s's latest session %s", ErrNotFound, t.ID, short(latest(*t)))
+	}
+	n := len(t.Handovers)
+	h := t.Handovers[n-1]
+	ns, err := s.continueIn(tx, t, &ss, &h)
+	if err != nil {
+		return "", err
+	}
+	t.Handovers[n-1] = h
+	if ss.PassedTo != "" {
+		ss.Changed = now
+		if err := tx.PutSession(ss); err != nil {
+			return "", err
+		}
+		if err := sessionEvent(tx, SessionPrefix+"passed", ss, map[string]any{"to": ns.ID, "volume": h.Volume}); err != nil {
+			return "", err
+		}
+	}
+	t.State, t.Waits = Open, ""
+	return ns.ID, nil
+}
+
+// continueWaiting continues a task held after a hand-over that waited for
+// room, now that there is some: StartHeld's, for such a task.
+func (s *Service) continueWaiting(ctx context.Context, id string) (bool, error) {
+	var next string
+	t, err := s.act(ctx, id, func(tx Tx, t *Task) (string, map[string]any, error) {
+		if t.State != Waiting || !strings.HasPrefix(t.Waits, WaitsRoom) || !heldOver(*t) {
+			return "", nil, errStill
+		}
+		n, err := s.continueHeld(tx, t)
+		if err != nil || n == "" {
+			if err == nil {
+				err = errStill
+			}
+			return "", nil, err
+		}
+		next = n
+		return TaskState, map[string]any{"from": Waiting, "next": n, "by": "dispatcher"}, nil
+	})
+	if errors.Is(err, errStill) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	s.beginNext(ctx, t, next)
+	return true, nil
+}
+
+// errStill: nothing to do yet (an act that writes nothing).
+var errStill = errors.New("still waiting")
 
 // Successor is the session that took a task over from a session that
 // handed it over, for a message to the old one: the task's latest, if it

@@ -3,7 +3,6 @@ package records
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -209,25 +208,36 @@ func must0(t *testing.T, err error) {
 	}
 }
 
-// A hand-over whose next session finds the agent full waits for room, as
-// a new task does, and starts when there is room (sessions.maxLive).
-func TestR6AHandOverPastTheLimitWaitsForRoom(t *testing.T) {
+// A task held after a hand-over at its budget, extended while another
+// task of the agent holds the only place: no session is started past
+// sessions.maxLive; the task waits for room with its hand-over open, and
+// StartHeld continues it, with the hand-over and the volume, once there
+// is room (the review's scenario).
+func TestR7AnExtendedHandOverWaitsForRoom(t *testing.T) {
 	s, _, _, _ := newService(t)
+	s.MaxLive = 1
 	ctx := context.Background()
-	tk := top(t, s, owner, "x")
 	st := s.Starter.(*starter)
-	st.fail = fmt.Errorf("%w: agent platform has 5 sessions with a pod", ErrNoRoom)
-	tk = must[Task](t)(s.Handover(ctx, agent("platform"), tk.Sessions[0], tk.ID, "Done: A. Left: B."))
-	if tk.State != Waiting || !strings.HasPrefix(tk.Waits, WaitsRoom) || len(tk.Sessions) != 2 {
-		t.Fatalf("after a hand-over with no room: %s %q, sessions %v", tk.State, tk.Waits, tk.Sessions)
-	}
-	st.fail = nil
+	a := must[Task](t)(s.Create(ctx, owner, NewTask{Title: "bounded", Done: "d", Agent: "platform", Budget: 1000}))
+	first := running(t, s, a, "session-vol-1")
+	must0(t, s.Observe(ctx, map[string]Seen{first.ID: {Seq: 1, Agent: "platform", Last: time.Now(), Prompt: 10, Weighted: 1200}}))
+	must[int](t)(func() (int, error) { n, _, err := s.Handovers(ctx); return n, err }())
+	a = must[Task](t)(s.Handover(ctx, agent("platform"), first.ID, a.ID, "Done: half. Left: half."))
+	b := must[Task](t)(s.Create(ctx, owner, NewTask{Title: "other", Done: "d", Agent: "platform"}))
 	begun := st.begun
-	if n, err := s.StartHeld(ctx); err != nil || n != 1 {
-		t.Fatalf("StartHeld: %d, %v", n, err)
+	a = must[Task](t)(s.Extend(ctx, owner, a.ID, 5000, time.Time{}))
+	if a.State != Waiting || !strings.HasPrefix(a.Waits, WaitsRoom) || len(a.Sessions) != 1 || a.Handovers[0].To != "" || st.begun != begun {
+		t.Fatalf("extended with no room: %s %q, sessions %v, hand-over to %q, begun %d", a.State, a.Waits, a.Sessions, a.Handovers[0].To, st.begun-begun)
 	}
-	tk, _, _ = s.Task(ctx, tk.ID)
-	if tk.State != Open || st.begun != begun+1 || len(tk.Sessions) != 2 {
-		t.Fatalf("once there is room: %s %q, begun %d, sessions %v", tk.State, tk.Waits, st.begun-begun, tk.Sessions)
+	if n, err := s.StartHeld(ctx); err != nil || n != 0 {
+		t.Fatalf("StartHeld with the place still taken: %d, %v", n, err)
+	}
+	must[Session](t)(s.SessionEvent(ctx, b.Sessions[0], "hot", nil, func(x *Session) error { x.Tier = TierHot; return nil }))
+	if n, err := s.StartHeld(ctx); err != nil || n != 1 {
+		t.Fatalf("StartHeld once there is room: %d, %v", n, err)
+	}
+	a, _, _ = s.Task(ctx, a.ID)
+	if a.State != Open || len(a.Sessions) != 2 || a.Handovers[0].To != a.Sessions[1] || a.Handovers[0].Volume != "session-vol-1" || st.begun != begun+1 {
+		t.Fatalf("continued: %+v", a)
 	}
 }
