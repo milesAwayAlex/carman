@@ -375,6 +375,41 @@ func TestR6_GateRefusesThenEnds(t *testing.T) {
 	}
 }
 
+// TestR6_GateEndsWhatIsBelow: a background shell is ended with what it
+// started, though that is in another group: left, it would be taken in by
+// the subreaper and refused again as a process nothing registered.
+func TestR6_GateEndsWhatIsBelow(t *testing.T) {
+	s, d, _ := newSupervisor(t, runner.Start)
+	s.cmds = newCommands(t.TempDir(), nil)
+	shell, child := startStray(t), startStray(t)
+	s.harness = 1
+	listProcs = func() map[int]Proc {
+		return map[int]Proc{
+			shell.Process.Pid: {PID: shell.Process.Pid, PPID: 1, PGID: shell.Process.Pid, Cmd: "/bin/bash -c source /home/agent/.claude/shell-snapshots/x.sh && eval 'sleep 600' < /dev/null"},
+			child.Process.Pid: {PID: child.Process.Pid, PPID: shell.Process.Pid, PGID: child.Process.Pid, Cmd: "sleep 600"},
+		}
+	}
+	t.Cleanup(func() { listProcs = Procs })
+	if r := s.Handle(Request{Op: "gate"}); !r.Block {
+		t.Fatalf("first = %+v", r)
+	}
+	if r := s.Handle(Request{Op: "gate"}); r.Block {
+		t.Fatalf("second = %+v", r)
+	}
+	for _, c := range []*exec.Cmd{shell, child} {
+		waited := make(chan struct{})
+		go func() { c.Wait(); close(waited) }()
+		select {
+		case <-waited:
+		case <-time.After(10 * time.Second):
+			t.Fatalf("pid %d was not ended", c.Process.Pid)
+		}
+	}
+	if got := strings.Join(d.kinds(), ","); got != "gate.refused,gate.ended" {
+		t.Errorf("reports %s", got)
+	}
+}
+
 func TestTurnArgs(t *testing.T) {
 	a := strings.Join(Turn{Session: sid, Resume: true, Model: "m", Effort: "high", Budget: "2", Flags: []string{"--x", "y z"}}.Args(), "|")
 	if a != "-p|--resume|"+sid+"|--model|m|--effort|high|--max-budget-usd|2|--output-format|stream-json|--verbose|--x|y z" {
