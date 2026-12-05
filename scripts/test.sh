@@ -227,6 +227,13 @@ if command -v helm >/dev/null; then
     for want in 'name: DISPATCHER_SESSION_GRACE' 'name: DISPATCHER_SESSION_POD_DEADLINE' 'value: agent-session-caches' 'resources: ["persistentvolumeclaims"]' 'name: agent-session-caches' 'agent: "w"' 'memory: 400Mi'; do
         grep -F -- "$want" <<<"$out" >/dev/null || { echo "a lifecycle agent's chart has no $want" >&2; exit 1; }
     done
+    # M2: the sessions' pods are counted apart from maxRunning, three at once
+    # unless sessions.maxRunning says otherwise.
+    grep -A1 'name: DISPATCHER_SESSION_MAX_RUNNING' <<<"$out" | grep -F 'value: "3"' >/dev/null ||
+        { echo "the chart does not give the sessions' pods their own limit (sessions.maxRunning, 3)" >&2; exit 1; }
+    "${full[@]}" --set sessions.maxRunning=5 --set-json 'agents=[{"name":"w","tools":"all","lifecycle":"sessions"}]' |
+        grep -A1 'name: DISPATCHER_SESSION_MAX_RUNNING' | grep -F 'value: "5"' >/dev/null ||
+        { echo "the chart does not hand the dispatcher sessions.maxRunning" >&2; exit 1; }
     awk '/^kind: CronJob/{c=1} c&&/name: agent-w$/{w=1} w&&/suspend:/{print; exit}' <<<"$out" | grep -F 'suspend: true' >/dev/null ||
         { echo "a lifecycle agent's CronJob is not suspended" >&2; exit 1; }
     if "${full[@]}" --set-json 'agents=[{"name":"w","routines":["x"]}]' | grep -F -e 'DISPATCHER_SESSION_GRACE' -e 'persistentvolumeclaims"]' >/dev/null; then
