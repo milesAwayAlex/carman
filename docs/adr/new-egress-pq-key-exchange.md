@@ -32,8 +32,11 @@ minimum version, so it already does; it is left to the default, which
 follows Go's own choice of groups, rather than pinned. A `tlsmlkem=0`
 GODEBUG, or an older `go` line, would take it away.
 
-Tunnels the proxy only passes on (hosts with no credential held) are the
-agent's own TLS end to end, and its client chooses.
+Outside this decision: tunnels the proxy only passes on (hosts with no
+credential held), which are the agent's own TLS end to end, its client
+choosing; and the renewals (`egress.renewals`), the installation's own
+commands in the proxy's pod that sign in to their hosts with their own
+TLS clients, whatever those offer.
 
 ## What was checked
 
@@ -50,4 +53,8 @@ it puts it first, X25519 where it puts X25519 first). The client as it was
 hybrid group. Go's client, configured as the meter's, negotiated
 X25519MLKEM768 with a server that takes only it. Not tried against the
 installation's real hosts: what each negotiates is shown by the proxy's
-`ssl.curves` stats once deployed.
+`ssl.curves` stats once deployed. Not measured either: whether a classical
+host now costs a second round trip (a HelloRetryRequest). The client is
+expected to send an X25519 key share beside the hybrid one, so that only a
+TLS 1.3 host taking P-256 alone would retry; the handshake time per
+cluster before and after the deploy would show it.
