@@ -258,7 +258,8 @@ step "the timed message woke it in a new pod, which resumed the conversation"
 made="$(await 180 lifecycle.task.created "\"parent\":\"$task\"")"
 child="$(awk '{print $4}' <<<"$made")"
 step "it made the child task $child"
-carman queue | tee "$work/queue-running.txt" | grep -qF "$child" || die "carman queue does not show the child: $(cat "$work/queue-running.txt")"
+carman queue > "$work/queue-running.txt"  # to a file first: grep -q ending a pipe early fails it (pipefail)
+grep -qF "$child" "$work/queue-running.txt" || die "carman queue does not show the child: $(cat "$work/queue-running.txt")"
 step "carman queue shows the task and its child"
 await 300 lifecycle.task.finished "$child" 'CHILD-FINISHED' >/dev/null
 await 240 lifecycle.task.settled "$child" '"collected"' >/dev/null
@@ -310,7 +311,8 @@ t = json.loads(sys.argv[1])
 assert t["state"] == "done" and t["children"][0]["settled"] == "collected", t
 assert [s["tier"] for s in t["sessions"]][0] == "passed", t["sessions"]' "$shown" || die "the finished task: $shown"
 step "the next session finished it: $(python3 -c 'import json, sys; print(json.loads(sys.argv[1])["result"]["first"])' "$shown")"
-carman queue | tee "$work/queue-done.txt" | grep -F "$task" | grep -qF DONE || die "carman queue does not show the task done: $(cat "$work/queue-done.txt")"
+carman queue > "$work/queue-done.txt"
+grep -F "$task" "$work/queue-done.txt" | grep -qF DONE || die "carman queue does not show the task done: $(cat "$work/queue-done.txt")"
 step "carman queue shows it done:"
 sed 's/^/    /' "$work/queue-done.txt"
 echo "check-session-life: the session lifecycle, whole, in the trial $name"
