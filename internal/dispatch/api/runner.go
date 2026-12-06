@@ -37,7 +37,7 @@ func (s *Server) sessionReport(_ http.ResponseWriter, r *http.Request, _ Role) (
 }
 
 // AttachRequest is a person's request to go into a lifecycle session (ADR
-// new-session-attach): which, and where from, as said.
+// 0104): which, and where from, as said.
 type AttachRequest struct {
 	Session string `json:"session"`
 	From    string `json:"from,omitempty"`

@@ -94,7 +94,7 @@ func attach(c config, s session) (argv []string, dir string, err error) {
 	case s.lifecycle():
 		// A session of a task, in the pod woken for it if it had none: its
 		// supervisor opens it at this terminal, and the view shows it
-		// (ADR new-session-attach).
+		// (ADR 0104).
 		return in(s.Pod, "AGENT_VIEW_BEAT=1", "agent-view", s.ID, s.ID), "", nil
 	case s.Running && s.Mode != "interactive":
 		return nil, "", fmt.Errorf("%s runs headless in %s: there is no terminal to go to. It can be gone to once it has ended, as a kept conversation", s.By(), s.Pod)

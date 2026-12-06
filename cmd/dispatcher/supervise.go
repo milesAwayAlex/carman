@@ -206,7 +206,7 @@ func (p *podDispatcher) Report(ctx context.Context, r runner.Report) (runner.Pod
 func (p *podDispatcher) Present(ctx context.Context, state string) error {
 	// The pod's task and attempt: a headless start here is the
 	// dispatcher's, for that task, whatever word waits (ADR 0097, ADR
-	// new-session-attach).
+	// 0104).
 	return p.quick().Do(ctx, http.MethodPost, "/v1/sessions", nil, message.Presence{Session: p.session, State: state,
 		Kind: "headless", Name: os.Getenv("DISPATCHER_SESSION_NAME"), Cwd: p.cwd,
 		Task: os.Getenv("TASK_ID"), Attempt: os.Getenv("TASK_ATTEMPT")}, nil)
@@ -326,7 +326,7 @@ func supervisorEnded(session string) {
 
 // supervisorTurn tells the pod's supervisor, if there is one, that the
 // harness at a person's terminal began or ended a turn (ADR
-// new-session-attach): it is not ended in a turn when he leaves. Only an
+// 0104): it is not ended in a turn when he leaves. Only an
 // interactive harness's hooks say it.
 func supervisorTurn(session, kind, state string) {
 	sock := os.Getenv("SESSION_SUPERVISOR")

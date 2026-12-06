@@ -56,7 +56,7 @@ func (r *Runner) Amend(ctx context.Context, a dispatch.Attempt, job map[string]a
 	// long it waited when it starts. A start was counted when its session
 	// was made; a compaction is short and has its hour, and so is a
 	// wrap-up turn at a limit, which is not held back either; nor is a
-	// person's, who waits at his terminal (ADR new-session-attach).
+	// person's, who waits at his terminal (ADR 0104).
 	if kind == Woken && s.Tier != records.TierPod && s.Tier != records.TierHeld && !records.WrappingUp(s) {
 		if err := r.Records.Room(ctx, s.Agent, s.Task); err != nil {
 			if errors.Is(err, records.ErrNoRoom) && s.RoomSince.IsZero() {

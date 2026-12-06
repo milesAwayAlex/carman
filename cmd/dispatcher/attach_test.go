@@ -47,7 +47,7 @@ func answering(t *testing.T, answers ...supervisor.Response) string {
 	return sock
 }
 
-// R6 (ADR new-session-attach): dispatcher attach, in a session's
+// R6 (ADR 0104): dispatcher attach, in a session's
 // pod, waits until the supervisor has opened the session at the terminal,
 // saying what it waits for once each time that changes, and what a
 // follow-up's first turn would be told; a refusal ends it with the status

@@ -2,7 +2,7 @@ package message
 
 import "testing"
 
-// R6 (ADR new-session-attach): a pod of a Job with a long name is known as
+// R6 (ADR 0104): a pod of a Job with a long name is known as
 // the Job's though Kubernetes cut the name for the pod, as it does for the
 // lifecycle's Jobs; a pod of another Job is not.
 func TestR6JobOfAPodWhoseNameWasCut(t *testing.T) {

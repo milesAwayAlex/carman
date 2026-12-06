@@ -98,7 +98,7 @@ func TestR2LifecycleTasksThroughTheAPI(t *testing.T) {
 	}
 }
 
-// R6 (ADR new-session-attach): only the owner, or his machine, goes into a
+// R6 (ADR 0104): only the owner, or his machine, goes into a
 // session; an agent's pod may not, and a dispatcher that runs no
 // lifecycle sessions says so.
 func TestR6AttachIsTheOwners(t *testing.T) {

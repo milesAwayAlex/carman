@@ -16,7 +16,7 @@ import (
 const attachRefused = 3
 
 // attachCmd is dispatcher attach in a lifecycle session's pod (ADR
-// new-session-attach): it asks the pod's supervisor to open
+// 0104): it asks the pod's supervisor to open
 // the session at this terminal and waits until it is open, saying what it
 // waits for. agent-view runs it before it shows the session's window.
 func attachCmd(args []string) error {

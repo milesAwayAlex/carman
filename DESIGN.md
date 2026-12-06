@@ -566,7 +566,7 @@ length longer and leaves a held task to the owner, and a session that
 takes the task over runs the routine given the hand-over. Later messages
 to the session are follow-ups (ADR 0101).
 
-### Going into a session of a task (ADR new-session-attach, proposed)
+### Going into a session of a task (ADR 0104, proposed)
 
 `dispatcher peers` gives each session of a task its task, state, tier and
 whether a terminal is at it (the title to the owner and his machine), and

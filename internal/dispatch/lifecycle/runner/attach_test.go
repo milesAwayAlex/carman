@@ -31,7 +31,7 @@ func (h *harness) lastSubmitted() dispatch.TaskSpec {
 	return h.submitted[len(h.submitted)-1]
 }
 
-// R6 (ADR new-session-attach): going into a suspended session wakes it for
+// R6 (ADR 0104): going into a suspended session wakes it for
 // the person, ahead of every other wake, once however often he asks while
 // it comes; its pod's start ends the wake; then it is gone to in that pod,
 // and while a terminal is at it the records say so.

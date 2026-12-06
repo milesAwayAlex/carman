@@ -14,7 +14,7 @@ import (
 	"carman/internal/dispatch/lifecycle/records"
 )
 
-// A person going into a session (ADR new-session-attach): its
+// A person going into a session (ADR 0104): its
 // wake, the dispatcher's task of it, and what its supervisor reports.
 const (
 	// Attach is the lifecycle kind of a wake for a person: no turn runs

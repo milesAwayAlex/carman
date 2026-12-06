@@ -205,7 +205,7 @@ func (r *Runner) Report(ctx context.Context, agent, pod string, rep Report) (any
 		change = func(x *Session) error { x.Tier, x.Activity = records.TierHeld, records.NoHarn; return nil }
 	case KindAttached:
 		// A person's terminal has the session open in its pod: not
-		// suspended while it does (ADR new-session-attach).
+		// suspended while it does (ADR 0104).
 		detail["by"] = rep.Reason
 		change = func(x *Session) error {
 			x.Tier, x.Activity = records.TierPod, records.Idle

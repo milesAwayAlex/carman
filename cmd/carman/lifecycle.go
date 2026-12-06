@@ -16,7 +16,7 @@ import (
 // only while it works. Going to one asks the dispatcher to wake it for
 // the owner where it has no pod (restored from the store first, if it is
 // there), waits for the pod, and goes to it there: the pod's supervisor
-// opens the session at this terminal (ADR new-session-attach).
+// opens the session at this terminal (ADR 0104).
 
 // lifecycle says the session is one of a task's.
 func (s session) lifecycle() bool { return s.Lifecycle != nil }

@@ -339,7 +339,7 @@ Built so far:
   a task (ADR 0099) is listed with its tier and task, and going to it
   wakes it for him (restored first if it is in the store), opens it at his
   terminal in its pod, recorded as his opening, and suspends it a grace
-  after he leaves (ADR new-session-attach, proposed;
+  after he leaves (ADR 0104, proposed;
   `scripts/check-session-attach.sh CONTEXT`). `carman go --new NAME [--in AGENT]
   [--dir DIR] [--model MODEL]` opens a session in a standing agent's pod
   (`agent-open` there, so the pod remembers it) and goes to it; a name

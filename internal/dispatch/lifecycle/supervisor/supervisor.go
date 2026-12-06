@@ -157,7 +157,7 @@ type Supervisor struct {
 	ended string
 
 	// attach is a person's terminal at the session (ADR
-	// new-session-attach), under mu.
+	// 0104), under mu.
 	attach attachState
 }
 

@@ -20,7 +20,7 @@ import (
 // pod's tmux (the program agent-view finds by /tmp/agent-tmux, on its
 // default socket), session main, one window named for the session, which
 // agent-view finds by the harness's process recorded under
-// /tmp/agent-harness (ADR new-session-attach).
+// /tmp/agent-harness (ADR 0104).
 
 // tmuxState is the harness Exec has open at a terminal.
 type tmuxState struct {

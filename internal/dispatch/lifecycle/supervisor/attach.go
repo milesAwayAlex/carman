@@ -11,7 +11,7 @@ import (
 	"carman/internal/dispatch/message"
 )
 
-// A person going into the session (ADR new-session-attach):
+// A person going into the session (ADR 0104):
 // the harness is opened at his terminal, in the pod's tmux, and the pod
 // is not suspended while he is there; once he has left and its turn is
 // over, the harness is ended and the session is headless again, the grace

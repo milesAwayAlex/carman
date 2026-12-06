@@ -245,7 +245,7 @@ type Request struct {
 	Transcript string `json:"transcript,omitempty"`
 	Session    string `json:"session,omitempty"`
 	// State, of turn: busy or idle, as the hooks of the harness at a
-	// person's terminal say (ADR new-session-attach).
+	// person's terminal say (ADR 0104).
 	State string `json:"state,omitempty"`
 }
 

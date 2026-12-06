@@ -107,7 +107,7 @@ func until(t *testing.T, what string, within time.Duration, ok func() bool) {
 	t.Fatalf("not within %s: %s", within, what)
 }
 
-// R6 (ADR new-session-attach): a person goes into a session whose pod
+// R6 (ADR 0104): a person goes into a session whose pod
 // waits out its grace. The harness is opened at his terminal on the
 // session's conversation, model and flags; while he is there the pod is
 // not suspended and the supervisor takes nothing for the session (the

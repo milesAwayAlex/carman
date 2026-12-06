@@ -291,7 +291,7 @@ func (s *Server) peers(_ http.ResponseWriter, r *http.Request, _ Role) (any, err
 		return peers, err
 	}
 	// A lifecycle session says its task and tier (ADR
-	// new-session-attach).
+	// 0104).
 	for i, p := range peers {
 		if p.Kind != "session" {
 			continue

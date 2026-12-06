@@ -2,7 +2,7 @@
 
 Status: Proposed (2026-12-04). The owner, of a session nobody could say
 the origin of: "seriously how is it of unknown origin? sounds like a
-massive gap in observability to me". Amended by ADR new-session-attach (a
+massive gap in observability to me". Amended by ADR 0104 (a
 change of kind in one pod is a start; an interactive start in a job's pod
 takes only words that name that pod).
 

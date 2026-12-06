@@ -1,4 +1,4 @@
-# new-session-attach: The owner goes into a lifecycle session, wherever it is
+# 0104: The owner goes into a lifecycle session, wherever it is
 
 Status: Proposed (2026-12-06). Amends ADR 0099 (a person attaching, one of
 its wakes, is built), ADR 0103 (going to a routine's session is no longer

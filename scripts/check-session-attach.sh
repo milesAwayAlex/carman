@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The owner goes into a session of a task (ADR new-session-attach), in one
+# The owner goes into a session of a task (ADR 0104), in one
 # sandbox trial: a live trial dispatcher with an agent under the lifecycle
 # and the dreamer under it on a schedule, a real harness, and the stand-in
 # for the model (no model is asked), scripted by the task's brief and the

@@ -407,7 +407,7 @@ func (s *Service) opened(ctx context.Context, c Caller, p Presence, x *Session, 
 	// takes up a conversation is not whoever said they open it. Unless it
 	// is the harness started at a person's terminal there (a lifecycle
 	// session he goes into): that start is his whose word names that pod,
-	// and nobody else's (ADR new-session-attach).
+	// and nobody else's (ADR 0104).
 	var o *Opening
 	switch job := p.Task != "" && s.jobOf(c.Pod, p.Task, p.Attempt); {
 	case !job:

@@ -338,7 +338,7 @@ func (s *Service) Present(ctx context.Context, c Caller, p Presence) error {
 	// whose pod is another. Who opened it is put on its record now. So is
 	// one whose kind changes in the same pod: a lifecycle session a person
 	// goes into, whose harness then runs at his terminal, and back once he
-	// has left (ADR new-session-attach).
+	// has left (ADR 0104).
 	rekinded := found && known.State != Ended && known.PodUID == c.PodUID && known.Kind != "" && p.Kind != "" && known.Kind != p.Kind
 	starts := state != Ended && (!found || known.State == Ended || known.PodUID != c.PodUID || rekinded)
 	// At a start, which model answered it before is not told again: the

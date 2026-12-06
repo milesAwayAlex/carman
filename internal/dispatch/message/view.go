@@ -263,7 +263,7 @@ type Peer struct {
 	StartedOn string `json:"started_on,omitempty"`
 	// Lifecycle is, of a session the session lifecycle's records have
 	// (ADR 0099), its task and where it is (ADR
-	// new-session-attach); nil for any other.
+	// 0104); nil for any other.
 	Lifecycle *LifecyclePeer `json:"lifecycle,omitempty"`
 }
 

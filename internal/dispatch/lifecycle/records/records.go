@@ -300,7 +300,7 @@ type Session struct {
 	// on its task's FollowUps.
 	FollowUp *FollowUp `json:"follow_up,omitempty"`
 	// Attached: a person's terminal has it open, its harness running
-	// interactively in its pod (ADR new-session-attach); nil when none
+	// interactively in its pod (ADR 0104); nil when none
 	// has. The pod is not suspended meanwhile.
 	Attached *Attachment `json:"attached,omitempty"`
 }

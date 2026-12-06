@@ -56,7 +56,7 @@ export TERM
 sock="${AGENT_TMUX_SOCKET:-/tmp/tmux-$(id -u)/default}"
 bin="${AGENT_TMUX:-$(cat /tmp/agent-tmux 2>/dev/null || echo tmux)}"
 t() { "$bin" -S "$sock" "$@"; }
-# A lifecycle session's pod (ADR new-session-attach): its
+# A lifecycle session's pod (ADR 0104): its
 # harness runs headless a turn at a time, and is opened at this terminal by
 # the pod's supervisor first, which says what it waits for (a turn that
 # runs). Refused, it ends 3, as when there is nothing to show.

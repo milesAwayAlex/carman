@@ -37,7 +37,7 @@ func lifecyclePeers(now time.Time) []message.Peer {
 
 // TestR10GoListsLifecycleSessions: carman go --list (and carman top, which
 // shows the same words) says of a session of a task where it is and its
-// task (ADR new-session-attach), not that it is a job's
+// task (ADR 0104), not that it is a job's
 // kept conversation; one that handed its task over is not listed.
 func TestR10GoListsLifecycleSessions(t *testing.T) {
 	now := time.Now()

@@ -508,7 +508,7 @@ func TestR2ARunForAMessageTakesNoOwnersWord(t *testing.T) {
 }
 
 // TestR6AttachedLifecycleSessionIsTheOwnersStart: the owner goes into a
-// lifecycle session (ADR new-session-attach). Its pod is a
+// lifecycle session (ADR 0104). Its pod is a
 // Job the dispatcher started for a task: the supervisor's headless start
 // there is the dispatcher's, for that task. The owner's word names the pod;
 // the harness opened at his terminal there (the session's kind changing in

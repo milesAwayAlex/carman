@@ -45,7 +45,7 @@ type session struct {
 	Model, StartedOn string
 	// Lifecycle is, of a session of a task (ADR 0099), its task and tier:
 	// gone to by waking it for the owner where it has no pod (ADR
-	// new-session-attach); nil for any other.
+	// 0104); nil for any other.
 	Lifecycle *message.LifecyclePeer
 }
 

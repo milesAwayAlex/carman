@@ -2,7 +2,7 @@
 
 Status: Proposed (2026-12-05). Being built behind a switch; nothing changes
 for an agent whose entry does not turn it on. Amended by ADR 0100, by
-ADR 0102 (what happens at each limit) and by ADR new-session-attach (a
+ADR 0102 (what happens at each limit) and by ADR 0104 (a
 person going into a session).
 
 ## Context
