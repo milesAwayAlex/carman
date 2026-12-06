@@ -10,7 +10,8 @@
 # routine, in the session's conversation), which finishes the task done
 # with the routine's report, and the tick done; the run's record
 # (run.usage) names the routine and the session; a message from the owner
-# afterwards is a turn of the same session, resumed; the dreamer's tick
+# afterwards is a follow-up (ADR 0101), a turn of the same session, resumed,
+# the task left done; the dreamer's tick
 # runs consolidate and then distill, each a task and session of its own,
 # and is done.
 #
@@ -177,9 +178,13 @@ followup="$(printf '%s\n' 'set -e' 'grep -q "^routine" /session/work/mark' \
     'dispatcher send owner "FOLLOW-UP-ANSWERED by $DISPATCHER_SESSION: the routine left its mark"' | b64)"
 owner send "session/$session" "FOLLOW-UP: did the routine leave its mark?
 stand-in: when \"FOLLOW-UP\" use Bash {\"command\":\"echo $followup | base64 -d | sh\"}" >/dev/null
+await 120 lifecycle.task.followup "$task" >/dev/null
 await 300 lifecycle.session.turn "$session" '"resume":true' >/dev/null
 await 300 message.sent "FOLLOW-UP-ANSWERED by $session" >/dev/null
-step "a message to the session afterwards resumed the routine's conversation, on its volume, and was answered"
+await 300 lifecycle.task.followup.ended "$task" >/dev/null
+shown="$(task_json "$task")"
+[ "$(field "$shown" state)" = done ] || die "the routine's task is not done after the follow-up: $shown"
+step "a message to the session afterwards was a follow-up (ADR 0101): its conversation resumed on its volume, answered, the task still done"
 
 # 5. The dreamer's tick: consolidate, then distill, each a task and session.
 dc="$(await 420 lifecycle.task.created '"routine":"consolidate"')"

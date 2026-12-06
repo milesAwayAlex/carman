@@ -305,10 +305,11 @@ func TestN6AWakeForAnEndedSessionEnds(t *testing.T) {
 	}
 }
 
-// R6 (ADR 0100): on Postgres, a finished task reopened by a
-// message is among the open tasks again and its session among those that
-// have not ended, so the runner and the tiers take it up as any other.
-func TestR6AReopenedTaskOnPostgres(t *testing.T) {
+// R6 (ADR 0101): on Postgres, a session of a finished task
+// resumed for a follow-up is among the sessions that have not ended, so
+// the runner and the tiers take it up as any other, while its task stays
+// finished; once the follow-up ends it is on the task's record.
+func TestR6AFollowUpOnPostgres(t *testing.T) {
 	s, _ := lifecycle(t)
 	ctx := context.Background()
 	owner := message.Caller{Owner: true}
@@ -324,15 +325,26 @@ func TestR6AReopenedTaskOnPostgres(t *testing.T) {
 	if len(live) != 0 {
 		t.Fatalf("live sessions after the finish: %d", len(live))
 	}
-	if _, ok, err := s.ReopenFor(ctx, sid, "agent/director", false, false, "m1"); err != nil || !ok {
-		t.Fatalf("reopened: %v %v", ok, err)
+	if _, ok, err := s.FollowUpFor(ctx, sid, "agent/director", false, false, "m1"); err != nil || !ok {
+		t.Fatalf("a follow-up: %v %v", ok, err)
 	}
 	open, err := s.Tasks(ctx, records.TaskFilter{})
-	if err != nil || len(open) != 1 || open[0].ID != tk.ID || open[0].State != records.Open || !open[0].Finished.IsZero() {
+	if err != nil || len(open) != 0 {
 		t.Fatalf("open tasks: %+v %v", open, err)
 	}
 	live, _ = s.Sessions(ctx, records.SessionFilter{Agent: "platform"})
-	if len(live) != 1 || live[0].ID != sid || live[0].Resumed == nil {
-		t.Fatalf("live sessions after the reopening: %+v", live)
+	if len(live) != 1 || live[0].ID != sid || live[0].Resumed == nil || live[0].FollowUp == nil {
+		t.Fatalf("live sessions after the follow-up: %+v", live)
+	}
+	if _, err := s.SessionEvent(ctx, sid, "hot", nil, func(x *records.Session) error { x.Tier, x.Pod = records.TierHot, ""; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := s.EndFollowUp(ctx, sid, ""); err != nil || !ok {
+		t.Fatalf("ended: %v %v", ok, err)
+	}
+	live, _ = s.Sessions(ctx, records.SessionFilter{Agent: "platform"})
+	got, _, _ := s.Task(ctx, tk.ID)
+	if len(live) != 0 || got.State != records.Done || len(got.FollowUps) != 1 || got.FollowUps[0].By != "agent/director" {
+		t.Fatalf("after the follow-up: live %+v, task %+v", live, got)
 	}
 }

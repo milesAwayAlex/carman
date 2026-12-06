@@ -2,8 +2,7 @@
 
 Status: Proposed (2026-12-06). Amends ADR 0099 in two points: a lifecycle
 agent may be scheduled, and the dreamer may be put under the lifecycle.
-The rest of that record, and ADR 0100 as amended by the follow-up
-change, stand.
+The rest of that record, and ADRs 0100 and 0101 (follow-ups), stand.
 
 ## Context
 
@@ -97,10 +96,11 @@ tick and the task. The tick failing is a notice of its own as before.
 - A routine's conversation is a session. It is in `carman queue` and
   `dispatcher task list` as a task under the tick's name, with its
   result, cost and sessions, and stays there after it finished.
-- He can write to it: a message to `session/ID` (or to the task) once the
-  routine has finished is a follow-up, turns of the same session on the
-  finished task under its own budget (the follow-up change to ADR 0100),
-  resumed from whichever tier the session is in. A question in the
+- He can write to it: a message to `session/ID` once the routine has
+  finished is a follow-up (ADR 0101): turns of the same session on the
+  finished task, which stays finished, each follow-up under its own
+  budget (`sessions.followUpBudget`), resumed from whichever tier the
+  session is in. The routine is not run again in it. A question in the
   routine's report can be answered in the same conversation that asked
   it, the next day if need be.
 - Not in this round: going to such a session interactively. `scripts/

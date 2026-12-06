@@ -337,7 +337,7 @@ if command -v helm >/dev/null; then
     # reopenings by others than the owner, and, on a lifecycle agent's
     # entry only, children on the strongest model.
     out="$("${full[@]}" --set-json 'agents=[{"name":"w","tools":"all","lifecycle":"sessions","hardChildren":2},{"name":"v","tools":"all","lifecycle":"sessions"}]')"
-    for want in 'DISPATCHER_SESSION_MAX_CHILDREN' 'value: "10"' 'DISPATCHER_SESSION_MAX_LIVE' 'value: "5"' 'DISPATCHER_SESSION_MESSAGE_BUDGET' 'value: "20000000"' 'DISPATCHER_SESSION_MAX_REOPENINGS' 'value: "3"' 'DISPATCHER_SESSION_HARD_CHILDREN' 'value: "{\"w\":2}"'; do
+    for want in 'DISPATCHER_SESSION_MAX_CHILDREN' 'value: "10"' 'DISPATCHER_SESSION_MAX_LIVE' 'value: "5"' 'DISPATCHER_SESSION_MESSAGE_BUDGET' 'value: "20000000"' 'DISPATCHER_SESSION_FOLLOW_UP_BUDGET' 'value: "5000000"' 'DISPATCHER_SESSION_HARD_CHILDREN' 'value: "{\"w\":2}"'; do
         grep -F -- "$want" <<<"$out" >/dev/null || { echo "the chart does not hand the dispatcher the sessions' limits: no $want" >&2; exit 1; }
     done
     for bad in '[{"name":"w","routines":["x"],"hardChildren":1}]' '[{"name":"w","lifecycle":"sessions","hardChildren":0}]' '[{"name":"w","lifecycle":"sessions","hardChildren":1.5}]'; do

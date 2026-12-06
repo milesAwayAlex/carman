@@ -23,10 +23,12 @@ import (
 // repository is put back from them.
 const ArchiveDir = ".archive"
 
-// resumedWords is what the first turn of a session whose task was reopened
-// is told: who reopened it and why, and where its storage came back from;
-// for one restored from its archive, what was put back and what the
-// archive had dropped, once the repositories it kept are put back.
+// resumedWords is what the first turn of a session resumed for a
+// follow-up is told (ADR 0101): that its task stays finished, who
+// asked and what the follow-up may spend, and where its storage came back
+// from; for one restored from its archive, what was put back and what the
+// archive had dropped, once the repositories it kept are put back; then
+// where the task's transcripts and hand-overs are on its volume.
 func (s *Supervisor) resumedWords(ctx context.Context, r *records.Resumed) string {
 	var b strings.Builder
 	t := s.reply.Task
@@ -34,11 +36,15 @@ func (s *Supervisor) resumedWords(ctx context.Context, r *records.Resumed) strin
 	if r.First != "" {
 		was += ": " + r.First
 	}
-	fmt.Fprintf(&b, "This session is resumed. Its task %s had finished (%s) and was reopened by %s at %s", t.ID, was, r.By, r.At.UTC().Format(time.RFC3339))
-	if r.Why != "" {
-		fmt.Fprintf(&b, " (%s)", r.Why)
+	fmt.Fprintf(&b, "This session is resumed for a follow-up, asked by %s at %s. Its task %s finished (%s) and stays finished: "+
+		"answer what is asked (a question, a report, an estimate) and end your turn; the session then suspends as before. "+
+		"Do not finish, reopen or hand over the task. If what is asked is new work, do not start it here: say so in your answer, "+
+		"and that it is a new task that follows this one (dispatcher task create 'TITLE' --agent %s --follows %s --done '...' --brief '...', by whoever may make one).",
+		r.By, r.At.UTC().Format(time.RFC3339), t.ID, was, t.Agent, t.ID)
+	if r.Budget > 0 {
+		fmt.Fprintf(&b, " The follow-up may spend %d weighted tokens; past them the dispatcher stops it.", r.Budget)
 	}
-	fmt.Fprintf(&b, ". It is open again: finish it again when it is done (dispatcher task finish %s done 'FIRST LINE'), or failed, or escalate it.\n", t.ID)
+	b.WriteString("\n")
 	switch r.From {
 	case records.TierArchive:
 		at := ""
@@ -59,6 +65,7 @@ func (s *Supervisor) resumedWords(ctx context.Context, r *records.Resumed) strin
 	default:
 		b.WriteString("Its volume was kept: /session/work is as it was left.\n")
 	}
+	b.WriteString(historyWords(s.Dir, t, s.Session))
 	return b.String()
 }
 

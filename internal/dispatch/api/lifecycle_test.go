@@ -86,14 +86,10 @@ func TestR2LifecycleTasksThroughTheAPI(t *testing.T) {
 	if code, body := call("o", "POST", "/v1/events", `{"id":"y","type":"lifecycle.session.cold","source":"me","subject":"x"}`, nil); code != 403 {
 		t.Fatalf("a lifecycle event emitted by the owner: %d %s", code, body)
 	}
-	// R6 (ADR 0100): the owner reopens a finished task; an
-	// agent's pod may not by this door (a message to its session does).
-	if code, body := call(pod, "POST", "/v1/lifecycle/tasks/"+kid.ID, `{"action":"reopen","words":"again"}`, nil); code != 403 {
-		t.Fatalf("an agent reopening by the API: %d %s", code, body)
-	}
-	var reopened records.Task
-	if code, body := call("o", "POST", "/v1/lifecycle/tasks/"+kid.ID, `{"action":"reopen","words":"look again","budget":5000}`, &reopened); code != 200 ||
-		reopened.State != records.Open || len(reopened.Reopened) != 1 || reopened.Reopened[0].Why != "look again" {
+	// R6 (ADR 0101): nobody reopens a finished task, the owner
+	// neither; he is told what to do instead.
+	if code, body := call("o", "POST", "/v1/lifecycle/tasks/"+kid.ID, `{"action":"reopen","words":"look again","budget":5000}`, nil); code != 400 ||
+		!strings.Contains(body, "follow-up") || !strings.Contains(body, "--follows "+kid.ID) {
 		t.Fatalf("the owner reopens: %d %s", code, body)
 	}
 	s.Lifecycle = nil

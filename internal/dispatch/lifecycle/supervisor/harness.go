@@ -105,7 +105,10 @@ func (t Turn) Args() []string {
 // Turn runs the harness for one turn, in a process group of its own, and
 // gives what it ended with.
 func (e *Exec) Turn(ctx context.Context, t Turn) (TurnResult, error) {
-	stream := filepath.Join(e.Dir, "last-turn.jsonl")
+	stream := turnStream(e.Dir, t.Session)
+	if err := os.MkdirAll(filepath.Dir(stream), 0o750); err != nil {
+		return TurnResult{}, err
+	}
 	out, err := os.Create(stream)
 	if err != nil {
 		return TurnResult{}, err

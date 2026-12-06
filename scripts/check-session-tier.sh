@@ -41,6 +41,12 @@ python3 -c 'import hashlib
 for i in range(1, 3001):
     print("{\"n\":%d,\"t\":\"%s\"}" % (i, hashlib.sha512(str(i).encode()).hexdigest() * 8))' > "$v/projects/-session-work/$s.jsonl"
 ln -s "$s.jsonl" "$v/projects/-session-work/latest"
+# The task's history on the volume (ADR 0101): the transcript of a
+# session before this one, which handed the task over to it, each
+# session's last turn and the hand-over.
+pred=11111111-2222-4333-8444-000000000000
+echo '{"said":"the session before"}' > "$v/projects/-session-work/$pred.jsonl"
+mkdir -p "$v/turns" "$v/handovers" && echo '{}' > "$v/turns/$pred.jsonl" && echo '{}' > "$v/turns/$s.jsonl" && echo 'Done: half.' > "$v/handovers/1-$pred.md"
 git init -q --bare "$t/remote.git"
 mk() {  # NAME: a working directory with one commit, pushed
     git init -q -b main "$v/work/$1" && echo "$1" > "$v/work/$1/README" && git -C "$v/work/$1" add README &&
@@ -144,6 +150,9 @@ echo started > "$v/supervisor.log"
 tier restore "$s" "$s-c1" "$t/new" >/dev/null || fail "the copy was not restored"
 diff -r --no-dereference "$v" "$t/new" >/dev/null || fail "what was restored differs from the volume: $(diff -r --no-dereference "$v" "$t/new" | head -5)"
 [ "$(readlink "$t/new/projects/-session-work/latest")" = "$s.jsonl" ] || fail "a link was not restored as a link"
+for f in "projects/-session-work/$pred.jsonl" "turns/$pred.jsonl" "turns/$s.jsonl" "handovers/1-$pred.md"; do
+    [ -f "$t/new/$f" ] || fail "the cold copy did not keep the task's history: $f"
+done
 # Restored again over a try that was cut off.
 echo partial > "$t/new/leftover"
 tier restore "$s" "$s-c1" "$t/new" >/dev/null && [ ! -e "$t/new/leftover" ] || fail "a restore over a cut-off try kept what that left"
@@ -214,14 +223,15 @@ echo "$out" | python3 -c 'import json,sys
 d = json.load(sys.stdin)
 assert d["copy"] == "'"$s-a1"'" and sorted(d["forgot"].split(",")) == sorted(["'"$snap"'", "'"$psnap2"'"]), d
 for w in ("ahead(commits)", "dirty(changes untracked)", "hostile(changes)", "local(", "stashed(stash)", "main-wt(changes untracked)",
-          "detached(commits)", "nospace(changes)", "headlink(changes)", "shared(whole)", "shared-wt(changes)", "4 files in no repository", "ignored, not kept: 2 paths"):
+          "detached(commits)", "nospace(changes)", "headlink(changes)", "shared(whole)", "shared-wt(changes)", "7 files in no repository", "ignored, not kept: 2 paths"):
     assert w in d["kept"], (w, d["kept"])
 assert "pushed(" not in d["kept"] and "work/main(" not in d["kept"], d["kept"]' || fail "the archive's line does not say what it kept and forgot: $out"
 restic -r "$t/repo" snapshots --json --tag "tier=cold" | grep -q '"id"' && fail "a cold copy was not forgotten once archived"
 tier restore "$s" "$s-a1" "$t/arch" >/dev/null || fail "the archive cannot be restored"
-[ "$(cd "$t/arch" && find . -type f -not -path './work/shared/*' | LC_ALL=C sort | tr '\n' ' ')" = "./commands/1.exit ./commands/1.log ./ignored.tsv ./kept.tsv ./projects/-session-work/$s.jsonl ./pushed.tsv ./record.json ./supervisor.log ./work/ahead/head ./work/ahead/remotes ./work/ahead/repo.bundle ./work/detached/head ./work/detached/remotes ./work/detached/repo.bundle ./work/dirty/changes.patch ./work/dirty/head ./work/dirty/remotes ./work/dirty/repo.bundle ./work/dirty/untracked.tar ./work/headlink/changes.patch ./work/headlink/head ./work/headlink/remotes ./work/headlink/repo.bundle ./work/hostile/changes.patch ./work/hostile/head ./work/hostile/remotes ./work/hostile/repo.bundle ./work/local/head ./work/local/repo.bundle ./work/main-wt/changes.patch ./work/main-wt/head ./work/main-wt/remotes ./work/main-wt/repo.bundle ./work/main-wt/untracked.tar ./work/nospace/changes.patch ./work/nospace/head ./work/nospace/remotes ./work/nospace/repo.bundle ./work/report.md ./work/shared-wt/changes.patch ./work/shared-wt/head ./work/shared-wt/remotes ./work/shared-wt/repo.bundle ./work/stashed/head ./work/stashed/remotes ./work/stashed/repo.bundle " ] ||
+[ "$(cd "$t/arch" && find . -type f -not -path './work/shared/*' | LC_ALL=C sort | tr '\n' ' ')" = "./commands/1.exit ./commands/1.log ./handovers/1-$pred.md ./ignored.tsv ./kept.tsv ./projects/-session-work/$pred.jsonl ./projects/-session-work/$s.jsonl ./pushed.tsv ./record.json ./supervisor.log ./turns/$pred.jsonl ./turns/$s.jsonl ./work/ahead/head ./work/ahead/remotes ./work/ahead/repo.bundle ./work/detached/head ./work/detached/remotes ./work/detached/repo.bundle ./work/dirty/changes.patch ./work/dirty/head ./work/dirty/remotes ./work/dirty/repo.bundle ./work/dirty/untracked.tar ./work/headlink/changes.patch ./work/headlink/head ./work/headlink/remotes ./work/headlink/repo.bundle ./work/hostile/changes.patch ./work/hostile/head ./work/hostile/remotes ./work/hostile/repo.bundle ./work/local/head ./work/local/repo.bundle ./work/main-wt/changes.patch ./work/main-wt/head ./work/main-wt/remotes ./work/main-wt/repo.bundle ./work/main-wt/untracked.tar ./work/nospace/changes.patch ./work/nospace/head ./work/nospace/remotes ./work/nospace/repo.bundle ./work/report.md ./work/shared-wt/changes.patch ./work/shared-wt/head ./work/shared-wt/remotes ./work/shared-wt/repo.bundle ./work/stashed/head ./work/stashed/remotes ./work/stashed/repo.bundle " ] ||
     fail "the archive holds other than the transcript, the record and the work not pushed: $(cd "$t/arch" && find . -type f | LC_ALL=C sort | tr '\n' ' ')"
 cmp -s "$t/arch/projects/-session-work/$s.jsonl" "$v/projects/-session-work/$s.jsonl" || fail "the archive's transcript is not the session's"
+cmp -s "$t/arch/projects/-session-work/$pred.jsonl" "$v/projects/-session-work/$pred.jsonl" || fail "the archive did not keep the transcript of the session before"
 grep -q '"task":"t1"' "$t/arch/record.json" || fail "the archive does not hold the record"
 git clone -q "$t/arch/work/ahead/repo.bundle" "$t/ahead" && [ "$(git -C "$t/ahead" log -1 --format=%s)" = "not pushed" ] ||
     fail "the bundle does not hold the commit that was not pushed"
