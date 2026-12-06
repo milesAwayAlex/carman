@@ -245,7 +245,7 @@ func TestR6_ResumedThroughTheRecords(t *testing.T) {
 	}
 
 	s := archivedTask("archived")
-	if _, ok, err := svc.ReopenFor(ctx, s.ID, "owner", true, "m1"); err != nil || !ok {
+	if _, ok, err := svc.ReopenFor(ctx, s.ID, "owner", true, false, "m1"); err != nil || !ok {
 		t.Fatalf("reopened: %v %v", ok, err)
 	}
 	rn.onResult = func(n string) { rn.finish(n, 0, saidJSON("x", "a4a4a4a4", "")) }
@@ -260,7 +260,7 @@ func TestR6_ResumedThroughTheRecords(t *testing.T) {
 	}
 
 	s = archivedTask("forgotten")
-	c.add(91 * 24 * time.Hour)
+	c.add(181 * 24 * time.Hour)
 	rn.onResult = nil
 	tick(t, r)
 	name := rn.last(t, "forget-")
@@ -270,7 +270,7 @@ func TestR6_ResumedThroughTheRecords(t *testing.T) {
 	if got.Tier != records.TierForgotten || got.Archive == nil || got.Archive.Forgotten.IsZero() {
 		t.Fatalf("forgotten: %+v", got)
 	}
-	if _, ok, err := svc.ReopenFor(ctx, s.ID, "owner", true, "m2"); err != nil || !ok {
+	if _, ok, err := svc.ReopenFor(ctx, s.ID, "owner", true, false, "m2"); err != nil || !ok {
 		t.Fatalf("a forgotten session's task reopened: %v %v", ok, err)
 	}
 	if vol, err = r.Ensure(ctx, s.ID); err != nil || vol == "" {

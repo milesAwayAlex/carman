@@ -217,7 +217,7 @@ func (w *sessionRunning) Reopen(ctx context.Context, session string, m message.M
 	if rec == nil {
 		return false, w.notReady()
 	}
-	_, ok, err := rec.ReopenFor(ctx, session, m.From, m.From == message.Owner && !m.Host, m.ID)
+	_, ok, err := rec.ReopenFor(ctx, session, m.From, m.From == message.Owner && !m.Host, m.Answers != "", m.ID)
 	return ok, retryable(err)
 }
 

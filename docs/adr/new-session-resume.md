@@ -1,9 +1,10 @@
 # Any session can be resumed: a finished task is reopened, from any tier
 
-Status: Proposed (2026-12-06). Amends ADR new-session-lifecycle in three
+Status: Proposed (2026-12-06). Amends ADR new-session-lifecycle in four
 points: an ended session of a finished task can be woken again, an
-archive is forgotten at an age, and a task held after its hand-over keeps
-its volume and what was sent to it. The rest of that record stands.
+archive is forgotten at an age, a task held after its hand-over keeps
+its volume and what was sent to it, and six sessions' pods run at once,
+not three. The rest of that record stands.
 
 ## Context
 
@@ -51,10 +52,11 @@ and result it had), and a parent that had collected it is told.
 **What a reopening does.**
 
 - The task is open again, its result and finish cleared (kept in
-  `Reopened`). A task with a budget may spend, from what its tree has
-  used, the budget the reopening gives, or `sessions.messageBudget` (as
-  a task made of a message) when none is given; a task with none stays
-  with none unless one is given. A deadline that had passed is dropped,
+  `Reopened`). It may spend, from what its tree has used, the budget the
+  owner's reopening gives, or `sessions.messageBudget` (as a task made
+  of a message) when none is given; a task with no budget reopened by
+  the owner stays with none unless he gives one, and one reopened by
+  anyone else gets `sessions.messageBudget`, whatever it had. A deadline that had passed is dropped,
   on record; the reopening may give a new one. The hand-over cap counts
   again from there, as after `task extend`.
 - Its latest session is resumed: its end cleared, and what its next pod
@@ -78,6 +80,23 @@ session of the same task (a timed message a session asked for itself
 before it finished): those wait, as before, saying why. A cancelled task
 only by the owner (a message from him, or `task reopen`): someone with
 the right cancelled it.
+
+Not by an answer, but the owner's. A session answers every message at
+the end of its turn, so a message from a session of task X to a finished
+session would reopen its task, and the answer would reopen X if X had
+finished meanwhile: two reopenings and two budgets for a thank-you, and
+more between models that write back. An answer to a finished session
+waits with it, as a message for an ended session did, and is read when
+the session is next resumed for another reason (a new message, or the
+owner).
+
+Not more than `sessions.maxReopenings` (3) times by others than the
+owner and his machine since he last reopened the task (or ever, if he
+has not): past that, a message waits for him, and he is told once, with
+the command that reopens it (`lifecycle.task.reopen-held`). His
+reopening clears it, and others may reopen as often again. This bounds
+what a loop between agents, or one sender, spends on one task to that
+many message budgets.
 
 **From each tier.**
 
@@ -109,7 +128,7 @@ the turn's report clears it from the record.
 
 ### Archives are forgotten at an age
 
-`sessions.archiveDays` (90; 0 keeps archives for ever): an archive this
+`sessions.archiveDays` (180; 0 keeps archives for ever): an archive this
 many days after it was made is forgotten from the store by the archive
 reconciler, a step of its own (`forget`, a Job of `session-tier` with no
 volume, named `forget-SESSION-UNIX` and swept as the others). It forgets
@@ -118,7 +137,24 @@ that session's archive: host `sessions`, tagged `session=ID` and
 `tier=archive`; anything else is refused. A failure is tried again with
 the tiers' backoff. The session's tier becomes `forgotten`, its record and
 the archive's (snapshot, size, when it was made and when forgotten)
-kept; the nightly backup's prune removes the data.
+kept; the nightly backup's prune removes the data. Why 180 days: the
+dispatcher's log keeps events that belong to no task 4320 hours (and a
+finished task's 720), so an archive kept longer has nothing left in the
+log to explain it; at 3 to 7 MB an archive and ten tasks a day, the store
+holds about 1.5 GB a month of them, some 9 GB at the age. A snapshot the store
+no longer has counts as forgotten (a try before, cut off), which the Job
+and the dispatcher's log say. A wake while a forget runs waits for it,
+as for an archive in flight: forgotten, the session is woken on a new
+volume; failed, it is restored from the archive.
+
+The reduce now reads a remote's address into what it keeps, so it keeps
+it without what could be a credential (a URL's user, password, query
+and fragment), in the copy's configuration it reads and in `remotes` and
+`pushed.tsv`; the session's pod scrubs them again, for an archive made
+before. And a repository inside a directory another repository ignores
+(a clone kept in an ignored path) is reduced as one of its own, after
+the outer, which used to drop it with its commits as an ignored path;
+the put-back puts the outer back beside it.
 
 ### A task held after its hand-over keeps its volume and its messages (N5)
 
@@ -136,12 +172,32 @@ kept; the nightly backup's prune removes the data.
   by that session's tag), and its first turn says so. It does not archive
   that copy as its own.
 
+### Sessions' pods: six at once
+
+`sessions.maxRunning` goes from 3 to 6. A session resumed from any tier
+is one more pod wanting a place, and the place is the installation's,
+not an agent's. Measured over nine days of one agent's sessions (a pod
+counted while in a turn and for the 90 s grace after): of the 119.6
+hours in which it held any, it held more than three 3.7% of the time and
+at most five 99.7% of it (nine at most, in one fan-out of children); at
+3 it waited about 4.4 hours in those days, all of it in fan-outs, and
+other agents' work queued behind it. The node sets the ceiling: six
+CPUs, and memory for six pods at typical use (about 0.6 GiB each) and
+even with all six running a test suite at once (about 8.8 GB, within
+19.5 GiB). CPU is shared then, which slows work and fails none. A second
+node raises it; an installation on a smaller node lowers it.
+
 ## Consequences
 
 - A finished task is not final: the owner's view shows it open again,
   its earlier finishes in `Reopened`.
 - Anyone who may write to an agent can spend one message budget per
-  reopening, as a message to the agent by name already could.
+  reopening, as a message to the agent by name already could, and no
+  more than `sessions.maxReopenings` of them on one task without the
+  owner.
+- An answer that arrives after its addressee finished is read only when
+  that session is next resumed; its sender knows from the message's
+  record that it waits.
 - A timed message a session set for itself and left behind when it
   finished does not bring it back; a sender who wants that writes again.
 - What the archive did not keep stays lost: a forgotten session starts

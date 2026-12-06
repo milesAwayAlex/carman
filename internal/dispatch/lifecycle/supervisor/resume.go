@@ -2,12 +2,15 @@ package supervisor
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -108,7 +111,7 @@ func putBack(ctx context.Context, dir string, logf func(string, ...any)) string 
 			for len(p) < 4 {
 				p = append(p, "")
 			}
-			ps = append(ps, fmt.Sprintf("%s (from %s, at %s %s)", p[0], or(p[1], "no remote named"), or(p[2], "a detached HEAD"), p[3]))
+			ps = append(ps, fmt.Sprintf("%s (from %s, at %s %s)", p[0], or(scrubURL(p[1]), "no remote named"), or(p[2], "a detached HEAD"), p[3]))
 		}
 		fmt.Fprintf(&b, " the repositories that had nothing unpushed, to be cloned again if you need them: %s;", strings.Join(ps, ", "))
 		dropped = true
@@ -227,16 +230,59 @@ func putBackRepo(ctx context.Context, dir, rel string) error {
 	}
 	for _, r := range readTSV(filepath.Join(kept, "remotes")) {
 		if len(r) >= 2 {
-			if err := git("remote", "add", r[0], r[1]); err != nil {
+			if err := git("remote", "add", r[0], scrubURL(r[1])); err != nil {
 				return err
 			}
 		}
 	}
-	// In place of what held the archive's files, now moved aside.
-	if err := os.Remove(target); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("%s holds more than the archive's files: %w", rel, err)
+	// Into the place that held the archive's files, now moved aside, beside
+	// what else it holds (a repository it ignores, put back after it); its
+	// .git last, which says it is put back.
+	if err := os.MkdirAll(target, 0o750); err != nil {
+		return err
 	}
-	return os.Rename(tmp, target)
+	entries, err := os.ReadDir(tmp)
+	if err != nil {
+		return err
+	}
+	slices.SortStableFunc(entries, func(a, b os.DirEntry) int {
+		return cmp.Compare(boolInt(a.Name() == ".git"), boolInt(b.Name() == ".git"))
+	})
+	for _, e := range entries {
+		dst := filepath.Join(target, e.Name())
+		if err := os.RemoveAll(dst); err != nil { // a try before, cut off
+			return err
+		}
+		if err := os.Rename(filepath.Join(tmp, e.Name()), dst); err != nil {
+			return err
+		}
+	}
+	return os.Remove(tmp)
+}
+
+func boolInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+// scrubURL is a remote's address without what could be a credential (a
+// URL's user, password, query and fragment), as the archive's reduce keeps
+// it; for an archive made before the reduce scrubbed them.
+func scrubURL(s string) string {
+	u, err := url.Parse(s)
+	if err != nil {
+		if i := strings.Index(s, "://"); i > 0 {
+			return s[:i+3] + "(an address that could not be read)"
+		}
+		return s
+	}
+	if u.Scheme == "" {
+		return s // a path, or host:path
+	}
+	u.User, u.RawQuery, u.ForceQuery, u.Fragment, u.RawFragment = nil, "", false, "", ""
+	return u.String()
 }
 
 // local says a path from an archive's list names a place under the

@@ -39,13 +39,13 @@ func TestR6AMessageReopensAFinishedTaskAndResumesItsSession(t *testing.T) {
 	must[Session](t)(s.SessionEvent(ctx, first.ID, "hot", nil, func(x *Session) error { x.Tier, x.Pod = TierHot, ""; return nil }))
 	c.add(2 * time.Hour)
 
-	if _, ok, err := s.ReopenFor(ctx, first.ID, "dispatcher", false, "m0"); ok || !errors.Is(err, ErrForbidden) {
+	if _, ok, err := s.ReopenFor(ctx, first.ID, "dispatcher", false, false, "m0"); ok || !errors.Is(err, ErrForbidden) {
 		t.Fatalf("the dispatcher's own message reopened it: %v %v", ok, err)
 	}
-	if _, ok, err := s.ReopenFor(ctx, first.ID, "session/"+first.ID, false, "m0"); ok || !errors.Is(err, ErrForbidden) {
+	if _, ok, err := s.ReopenFor(ctx, first.ID, "session/"+first.ID, false, false, "m0"); ok || !errors.Is(err, ErrForbidden) {
 		t.Fatalf("a timed message of its own reopened it: %v %v", ok, err)
 	}
-	got, ok, err := s.ReopenFor(ctx, first.ID, "agent/director", false, "m1")
+	got, ok, err := s.ReopenFor(ctx, first.ID, "agent/director", false, false, "m1")
 	if err != nil || !ok {
 		t.Fatalf("reopened: %v %v", ok, err)
 	}
@@ -72,7 +72,7 @@ func TestR6AMessageReopensAFinishedTaskAndResumesItsSession(t *testing.T) {
 		t.Fatalf("events: %v", types)
 	}
 	// Open now: another message does nothing more.
-	if _, ok, err := s.ReopenFor(ctx, first.ID, "agent/director", false, "m2"); ok || err != nil {
+	if _, ok, err := s.ReopenFor(ctx, first.ID, "agent/director", false, false, "m2"); ok || err != nil {
 		t.Fatalf("an open task reopened again: %v %v", ok, err)
 	}
 	// It finishes again, as any task.
@@ -90,7 +90,7 @@ func TestR6TheOwnerReopensACancelledTaskAndItsSessionIsTold(t *testing.T) {
 	tk := top(t, s, owner, "stopped")
 	first := running(t, s, tk, "session-vol-1")
 	must[Task](t)(s.Cancel(ctx, owner, "", tk.ID, "not now"))
-	if _, ok, err := s.ReopenFor(ctx, first.ID, "agent/director", false, "m1"); ok || !errors.Is(err, ErrForbidden) || !strings.Contains(err.Error(), "cancelled") {
+	if _, ok, err := s.ReopenFor(ctx, first.ID, "agent/director", false, false, "m1"); ok || !errors.Is(err, ErrForbidden) || !strings.Contains(err.Error(), "cancelled") {
 		t.Fatalf("an agent's message reopened a cancelled task: %v %v", ok, err)
 	}
 	if _, err := s.Reopen(ctx, agent("platform"), tk.ID, "", 0, time.Time{}); !errors.Is(err, ErrForbidden) {
@@ -123,7 +123,7 @@ func TestR6AMessageForAnEarlierSessionResumesTheLatest(t *testing.T) {
 	if _, ok, _ := s.Successor(ctx, first.ID); ok {
 		t.Fatal("a finished task has a successor")
 	}
-	if _, ok, err := s.ReopenFor(ctx, first.ID, message.Owner, true, "m1"); err != nil || !ok {
+	if _, ok, err := s.ReopenFor(ctx, first.ID, message.Owner, true, false, "m1"); err != nil || !ok {
 		t.Fatalf("reopened: %v %v", ok, err)
 	}
 	if next, ok, _ := s.Successor(ctx, first.ID); !ok || next != second {
@@ -265,5 +265,79 @@ func TestN5ASuccessorIsRestoredFromTheColdCopyOfTheSessionBefore(t *testing.T) {
 	if h.Volume != "" || h.FromCopy != "c01d" || next.Tier != TierCold || next.Volume != "" || next.Cold == nil ||
 		next.Cold.Snapshot != "c01d" || next.Cold.Session != first.ID {
 		t.Fatalf("the next session: %+v %+v, hand-over %+v", next, next.Cold, h)
+	}
+}
+
+// toldOwner counts what the owner was told that says words.
+func toldOwner(tl *told, words string) int {
+	tl.mu.Lock()
+	defer tl.mu.Unlock()
+	n := 0
+	for _, m := range tl.msgs {
+		if strings.HasPrefix(m, message.Owner+": ") && strings.Contains(m, words) {
+			n++
+		}
+	}
+	return n
+}
+
+// R6, the review of new-session-resume: a reopening by others than the
+// owner gives a message's budget even to a task that had none; an answer
+// does not reopen (it waits with the session) unless it is the owner's;
+// and others reopen a task as often as MaxReopenings since the owner last
+// did, past which a message waits for him, who is told once.
+func TestR6OthersReopenWithAMessagesBudgetAFewTimesAndNotByAnAnswer(t *testing.T) {
+	s, _, _, tl := newService(t)
+	s.MaxReopenings = 2
+	ctx := context.Background()
+	tk := top(t, s, owner, "no budget")
+	first := running(t, s, tk, "session-vol-1")
+	spend(t, s, first.ID, 300)
+	tk = finishOwn(t, s, tk, "done once")
+	if tk.Budget != 0 {
+		t.Fatalf("the owner's task had a budget: %d", tk.Budget)
+	}
+	if _, ok, err := s.ReopenFor(ctx, first.ID, "agent/builder", false, true, "a1"); ok || !errors.Is(err, ErrForbidden) || !strings.Contains(err.Error(), "an answer does not reopen") {
+		t.Fatalf("an agent's answer reopened it: %v %v", ok, err)
+	}
+	got, ok, err := s.ReopenFor(ctx, first.ID, "agent/builder", false, false, "m1")
+	if err != nil || !ok || got.Budget != 300+20_000_000 || got.Reopened[0].Owner {
+		t.Fatalf("an agent's reopening of a task with no budget: %v %v budget %d", ok, err, got.Budget)
+	}
+	tk = finishOwn(t, s, got, "done twice")
+	if _, ok, err := s.ReopenFor(ctx, first.ID, "agent/builder", false, false, "m2"); err != nil || !ok {
+		t.Fatalf("the second: %v %v", ok, err)
+	}
+	tk, _, _ = s.Task(ctx, tk.ID)
+	tk = finishOwn(t, s, tk, "done thrice")
+	for i, id := range []string{"m3", "m4"} {
+		_, ok, err := s.ReopenFor(ctx, first.ID, "agent/builder", false, false, id)
+		if ok || !errors.Is(err, ErrForbidden) || !strings.Contains(err.Error(), "waits for the owner") {
+			t.Fatalf("past the cap (%d): %v %v", i, ok, err)
+		}
+	}
+	tk, _, _ = s.Task(ctx, tk.ID)
+	if tk.State != Done || tk.ReopenHeld.IsZero() || len(tk.Reopened) != 2 {
+		t.Fatalf("held at its reopenings: %+v", tk)
+	}
+	if n := toldOwner(tl, "dispatcher task reopen "+tk.ID); n != 1 {
+		t.Fatalf("the owner was told %d times", n)
+	}
+	// The owner's answer reopens it; others may again from there.
+	if _, ok, err := s.ReopenFor(ctx, first.ID, message.Owner, true, true, "a2"); err != nil || !ok {
+		t.Fatalf("the owner's answer: %v %v", ok, err)
+	}
+	tk, _, _ = s.Task(ctx, tk.ID)
+	if !tk.ReopenHeld.IsZero() || !tk.Reopened[2].Owner {
+		t.Fatalf("after the owner's reopening: %+v", tk)
+	}
+	tk = finishOwn(t, s, tk, "done four times")
+	if _, ok, err := s.ReopenFor(ctx, first.ID, "agent/builder", false, false, "m5"); err != nil || !ok {
+		t.Fatalf("after the owner's: %v %v", ok, err)
+	}
+	// Opened meanwhile (the owner's reopening between the look and the
+	// transaction): not refused, the message routed as for an open task.
+	if _, _, err := s.reopen(ctx, actor{who: "agent/builder"}, tk.ID, "", "m6", 0, time.Time{}); !errors.Is(err, errNotFinished) {
+		t.Fatalf("an open task: %v", err)
 	}
 }

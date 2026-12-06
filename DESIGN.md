@@ -496,7 +496,7 @@ minute: it begins one left with no session, starts again a first pod that
 never came, and wakes with a message a session whose last turn failed, three
 times at 2, 8 and 32 minutes, then escalates the task to the owner. The
 sessions' pods are counted in a dispatcher pool of their own
-(`sessions.maxRunning`, 3), apart from `dispatcher.maxRunning`, a wake to
+(`sessions.maxRunning`, 6), apart from `dispatcher.maxRunning`, a wake to
 compact first among them. The dispatcher needs the right to make and delete PVCs, and to delete
 its ended Jobs and pods, in its namespace (a new right, granted with the
 deploy), and admission policies refuse its account every such delete,
@@ -552,20 +552,27 @@ seconds, from the records alone:
   between them the reduce from the bare template `session-reduce` (no
   credential, account identity, token or network, no label the proxy
   admits); git there runs nothing a repository's configuration names (its
-  config is cut to what names the repository and its remotes). It notes
-  where each kept repository's HEAD was and its remotes, and names the
-  repositories it dropped as all pushed (`pushed.tsv`). An archive is
-  forgotten from the store `sessions.archiveDays` (90; 0 for ever) after
+  config is cut to what names the repository and its remotes, a remote's
+  address without user, password or query). It notes where each kept
+  repository's HEAD was and its remotes, names the repositories it
+  dropped as all pushed (`pushed.tsv`), and reduces a repository in a
+  directory another ignores as one of its own. An archive is
+  forgotten from the store `sessions.archiveDays` (180; 0 for ever) after
   it was made (`session-tier forget`, only that session's archive
-  snapshot), the record kept, the tier `forgotten`.
+  snapshot), the record kept, the tier `forgotten`; a wake while it runs
+  waits for it.
 - **Resuming** (ADR new-session-resume, proposed). A message for a session
   whose task finished reopens the task, by the message's sender (not the
-  dispatcher's own messages, nor a session of the same task; a cancelled
-  task only by the owner), and resumes the session from whatever tier
+  dispatcher's own messages, nor a session of the same task, nor an
+  answer but the owner's, which waits with the session for its next
+  resumption; a cancelled task only by the owner; others than the owner
+  `sessions.maxReopenings` times (3) since he last reopened it, then a
+  message waits for him, told once), and resumes the session from whatever tier
   its storage is on; the owner reopens one with `dispatcher task reopen
   ID ['WHY'] [--budget N] [--deadline T]`. What the task was is kept
   (`Task.Reopened`); it may spend a message's budget more (or what the
-  reopening gives), a deadline that passed is dropped, a child is settled
+  owner's reopening gives; others' give a message's budget to a task
+  that had none), a deadline that passed is dropped, a child is settled
   again or, its parent finished, handed to the owner. A session restored
   from its archive has its pod put its repositories back from their
   bundles before its first turn; a forgotten one is woken on a new volume

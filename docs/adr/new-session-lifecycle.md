@@ -479,7 +479,7 @@ left for later.
   holds the sessions' pods to one node.
 - **Their own places.** The sessions' pods are counted in a pool of the
   dispatcher's own (`TaskSpec.Pool`, `dispatch.Config.Pools`): at most
-  `sessions.maxRunning` (3) run or start at once, apart from
+  `sessions.maxRunning` (6; ADR new-session-resume) run or start at once, apart from
   `dispatcher.maxRunning`, so a pod that lives for hours (held by a
   registered command, or waiting for its volume) holds no place of the
   installation's other work; admission is given the pool's running tasks

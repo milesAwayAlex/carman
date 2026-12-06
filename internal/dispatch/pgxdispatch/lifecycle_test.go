@@ -324,7 +324,7 @@ func TestR6AReopenedTaskOnPostgres(t *testing.T) {
 	if len(live) != 0 {
 		t.Fatalf("live sessions after the finish: %d", len(live))
 	}
-	if _, ok, err := s.ReopenFor(ctx, sid, "agent/director", false, "m1"); err != nil || !ok {
+	if _, ok, err := s.ReopenFor(ctx, sid, "agent/director", false, false, "m1"); err != nil || !ok {
 		t.Fatalf("reopened: %v %v", ok, err)
 	}
 	open, err := s.Tasks(ctx, records.TaskFilter{})

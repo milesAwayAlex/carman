@@ -328,7 +328,7 @@ spec:
             - name: DISPATCHER_SESSION_GRACE
               value: {{ .grace | quote }}
             - name: DISPATCHER_SESSION_MAX_RUNNING
-              value: {{ .maxRunning | default 3 | quote }}
+              value: {{ .maxRunning | default 6 | quote }}
             - name: DISPATCHER_SESSION_POD_DEADLINE
               value: {{ .podDeadline | quote }}
             - name: DISPATCHER_SESSION_VOLUME_SIZE
@@ -376,13 +376,16 @@ spec:
             - name: DISPATCHER_SESSION_TIER_TEMPLATE
               value: session-tier
             # What sessions may make: children of a task, live sessions of
-            # an agent, and a message's task's budget.
+            # an agent, a message's task's budget, and reopenings of a
+            # finished task by others than the owner.
             - name: DISPATCHER_SESSION_MAX_CHILDREN
               value: {{ .maxChildren | int64 | quote }}
             - name: DISPATCHER_SESSION_MAX_LIVE
               value: {{ .maxLive | int64 | quote }}
             - name: DISPATCHER_SESSION_MESSAGE_BUDGET
               value: {{ .messageBudget | int64 | quote }}
+            - name: DISPATCHER_SESSION_MAX_REOPENINGS
+              value: {{ .maxReopenings | int64 | quote }}
             {{- end }}
             {{- if .Values.backup.enabled }}
             - name: DISPATCHER_SESSION_REPOSITORY

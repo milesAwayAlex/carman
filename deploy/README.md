@@ -255,7 +255,7 @@ setting in the values:
   session is woken; 14 days after its task finished (`sessions.archiveAfter`)
   the copy is reduced to the transcript, the record and the work not
   pushed (files a repository ignores are not kept), and the archive is
-  forgotten 90 days after it was made (`sessions.archiveDays`, 0 to keep
+  forgotten 180 days after it was made (`sessions.archiveDays`, 0 to keep
   archives for ever; ADR new-session-resume). Without `backup.enabled` sessions stay on
   their volumes. The copies are snapshots under the host name `sessions`,
   tagged `session=ID`, `copy=NAME` and `tier=cold` or `tier=archive`, apart
@@ -1121,7 +1121,11 @@ place freeing; a wake for one of its sessions waits to start in the
 dispatcher (`dispatch status` shows why). Neither is refused, a message
 to the agent neither. A task made of a message to the agent
 has a budget of `sessions.messageBudget` weighted tokens (20M) unless the
-message gives one. A session puts a child on the strongest model only
+message gives one. A message for a session whose task finished reopens
+it, with that budget more (ADR new-session-resume); an answer does not,
+and others than you reopen a task at most `sessions.maxReopenings` times
+(3) since you last did (`dispatch task reopen ID 'WHY'`), past which the
+message waits for you and you are told once. A session puts a child on the strongest model only
 where its agent's entry says `hardChildren: N` (N in any 24 hours; yours
 are not counted); without it, naming the strongest model is refused, and
 a child that names no model takes the agent's own rather than its
@@ -1140,7 +1144,7 @@ own, and `sessions.cache.storage` gives every session's pod a shared
 volume of build caches (`ReadWriteOnce` as shipped, which holds the
 sessions' pods to one node; `sessions.cache.accessMode: ReadWriteMany`
 with a class that gives it, on more than one). The sessions' pods are
-counted apart from `dispatcher.maxRunning`: `sessions.maxRunning` (3) of
+counted apart from `dispatcher.maxRunning`: `sessions.maxRunning` (6) of
 them run or start at once, so a pod that lives for hours (held by a
 registered command, or waiting for its volume) takes no place of the
 other work; a wake to compact goes ahead of the others among them, and

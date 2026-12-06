@@ -114,7 +114,7 @@ type Params struct {
 func Defaults() Params {
 	return Params{
 		CompactAfter: 50 * time.Minute, CompactAt: 200_000, CompactInput: "/compact",
-		BindingLapse: 65 * time.Minute, ColdAfter: 24 * time.Hour, ArchiveAfter: 14 * 24 * time.Hour, ArchiveKeep: 90 * 24 * time.Hour,
+		BindingLapse: 65 * time.Minute, ColdAfter: 24 * time.Hour, ArchiveAfter: 14 * 24 * time.Hour, ArchiveKeep: 180 * 24 * time.Hour,
 		Every: 30 * time.Second, Poll: 2 * time.Second,
 	}
 }
@@ -873,6 +873,12 @@ const restoreFailed = "restore failed: "
 // ErrNoCopy: a cold or archived session whose record has no copy.
 var ErrNoCopy = errors.New("the session is cold or archived and its record has no copy")
 
+// inFlight says a step that takes away what a wake restores from is
+// running: an archive (the cold copy) or a forget (the archive).
+func inFlight(s Session) bool {
+	return s.Tiering != nil && (s.Tiering.Op == OpArchive && s.Tier == TierCold || s.Tiering.Op == OpForget && s.Tier == TierArchive)
+}
+
 // Ensure gives the volume a session is to be woken on: at once for one
 // that has its volume, after restoring its copy to a new volume for one
 // that is cold or archived. It waits for the restore until ctx ends; the
@@ -888,17 +894,22 @@ func (r *Reconciler) Ensure(ctx context.Context, id string) (string, error) {
 	}
 	now := r.now()
 	r.markWoken(id, now)
-	// An archive in flight forgets the cold copy once it is kept: wait for
-	// it, and restore from what it leaves.
-	for s.Tiering != nil && s.Tiering.Op == OpArchive && s.Tier == TierCold {
+	// An archive in flight forgets the cold copy once it is kept, and a
+	// forget in flight the archive: wait for it, and restore from what it
+	// leaves (or wake a forgotten session on a new volume).
+	for inFlight(s) {
 		l.Unlock()
-		if err := r.archiveWatch(ctx, s, now); err != nil {
+		watch := r.archiveWatch
+		if s.Tiering.Op == OpForget {
+			watch = r.forgetWatch
+		}
+		if err := watch(ctx, s, now); err != nil {
 			return "", err
 		}
 		if s, err = r.Store.Session(ctx, id); err != nil {
 			return "", err
 		}
-		if s.Tiering != nil && s.Tiering.Op == OpArchive {
+		if inFlight(s) {
 			select {
 			case <-ctx.Done():
 				return "", ctx.Err()
@@ -1381,6 +1392,10 @@ func (r *Reconciler) forgetWatch(ctx context.Context, s Session, now time.Time) 
 	if res.Code == 0 {
 		var got said
 		if got, err = parseSaid(res.Last); err == nil {
+			if got.Forgot == "" {
+				// Forgotten by a try before, or never in the store as named.
+				r.log().Warn("the archive to forget was not in the store", "session", s.ID, "snapshot", s.Archive.Snapshot, "job", name)
+			}
 			_, err = r.Store.Change(ctx, s.ID, KindForgotten, map[string]any{"snapshot": got.Snapshot, "forgot": got.Forgot, "job": name},
 				expect(OpForget, name, func(c *Session) error {
 					if c.Tier != TierArchive || c.Archive == nil {

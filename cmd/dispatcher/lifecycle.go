@@ -79,7 +79,7 @@ func lifecycleOf(work context.Context, d *pgxdispatch.Dispatcher, messages *mess
 		}
 	}
 	logger.Info("the session lifecycle is on", "agents", agents, "creators", s.Creators, "hard_children", s.HardChildren,
-		"max_children", s.MaxChildren, "max_live", s.MaxLive, "message_budget", s.MessageBudget)
+		"max_children", s.MaxChildren, "max_live", s.MaxLive, "message_budget", s.MessageBudget, "max_reopenings", s.MaxReopenings)
 	go runLifecycle(work, s, d, logger, time.Minute)
 	return s, nil
 }
@@ -131,11 +131,11 @@ func parseCreators(raw string) (map[string]budget.Grant, error) {
 // lifecycleLimits reads what the chart says sessions may make: children
 // of a task, live sessions of an agent, a message's task's budget,
 // children on the strongest model, each agent's in a day, hand-overs a
-// task goes on from by itself, and how long a turn goes on at a limit. Unset: the
+// task goes on from by itself, reopenings by others than the owner, and how long a turn goes on at a limit. Unset: the
 // records' own defaults, and no child on the strongest model.
 func lifecycleLimits(getenv func(string) string, s *records.Service) error {
 	for name, n := range map[string]*int{"DISPATCHER_SESSION_MAX_CHILDREN": &s.MaxChildren, "DISPATCHER_SESSION_MAX_LIVE": &s.MaxLive,
-		"DISPATCHER_SESSION_HANDOVER_MAX": &s.MaxHandovers} {
+		"DISPATCHER_SESSION_HANDOVER_MAX": &s.MaxHandovers, "DISPATCHER_SESSION_MAX_REOPENINGS": &s.MaxReopenings} {
 		if v := strings.TrimSpace(getenv(name)); v != "" {
 			x, err := strconv.Atoi(v)
 			if err != nil || x <= 0 {

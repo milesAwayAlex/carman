@@ -42,6 +42,10 @@ type Service struct {
 	// MessageBudget is the budget, in weighted tokens, of a task the
 	// dispatcher makes of a message (20M when zero).
 	MessageBudget int64
+	// MaxReopenings is how many times a task may be reopened by others
+	// than the owner and his machine; past it a message waits for the
+	// owner (3 when zero).
+	MaxReopenings int
 	// Agents says whether an agent runs its sessions under the lifecycle
 	// (lifecycle: sessions on its entry); nil takes any agent.
 	Agents func(name string) bool
@@ -111,6 +115,13 @@ func (s *Service) maxLive() int {
 		return s.MaxLive
 	}
 	return 5
+}
+
+func (s *Service) maxReopenings() int {
+	if s.MaxReopenings > 0 {
+		return s.MaxReopenings
+	}
+	return 3
 }
 
 func (s *Service) messageBudget() int64 {

@@ -23,10 +23,10 @@ func TestR6AnArchiveIsForgottenAtItsAge(t *testing.T) {
 	p := Defaults()
 	p.Repository = "r"
 	s := hot(archived)
-	if got := Due(s, t0.Add(89*24*time.Hour), p); got != OpNone {
+	if got := Due(s, t0.Add(179*24*time.Hour), p); got != OpNone {
 		t.Fatalf("forgotten before its age: %q", got)
 	}
-	if got := Due(s, t0.Add(90*24*time.Hour), p); got != OpForget {
+	if got := Due(s, t0.Add(180*24*time.Hour), p); got != OpForget {
 		t.Fatalf("at its age: %q", got)
 	}
 	p.ArchiveKeep = 0
@@ -35,7 +35,7 @@ func TestR6AnArchiveIsForgottenAtItsAge(t *testing.T) {
 	}
 
 	r, st, rn, c := setup(hot(archived))
-	c.add(90 * 24 * time.Hour)
+	c.add(180 * 24 * time.Hour)
 	tick(t, r)
 	name := rn.last(t, "forget-")
 	j := rn.job(t, name)
@@ -164,11 +164,48 @@ func TestArchiveDaysFromEnv(t *testing.T) {
 		t.Fatalf("30: %v %v", p.ArchiveKeep, err)
 	}
 	delete(env, "DISPATCHER_SESSION_ARCHIVE_DAYS")
-	if p, err = FromEnv(func(k string) string { return env[k] }); err != nil || p.ArchiveKeep != 90*24*time.Hour {
+	if p, err = FromEnv(func(k string) string { return env[k] }); err != nil || p.ArchiveKeep != 180*24*time.Hour {
 		t.Fatalf("the default: %v %v", p.ArchiveKeep, err)
 	}
 	env["DISPATCHER_SESSION_ARCHIVE_DAYS"] = "-1"
 	if _, err := FromEnv(func(k string) string { return env[k] }); err == nil {
 		t.Error("a negative age is taken")
+	}
+}
+
+// R6, the review of new-session-resume: a wake while the archive is being
+// forgotten waits for the forget, then wakes the session on a new volume
+// if it went through, or restores from the archive if it failed; it never
+// restores from a snapshot being forgotten.
+func TestR6AWakeWaitsForAForgetInFlight(t *testing.T) {
+	for _, forgot := range []bool{true, false} {
+		r, st, rn, c := setup(hot(archived))
+		c.add(180 * 24 * time.Hour)
+		tick(t, r)
+		forget := rn.last(t, "forget-")
+		var restored bool
+		rn.onResult = func(n string) {
+			switch {
+			case n == forget && forgot:
+				rn.finish(n, 0, saidJSON("", "a4a4a4a4", `,"forgot":"a4a4a4a4"`))
+			case n == forget:
+				rn.finish(n, 1, "session-tier: restic did not forget a4a4a4a4")
+			case strings.HasPrefix(n, "restore-"):
+				restored = true
+				rn.finish(n, 0, saidJSON("x", "a4a4a4a4", ""))
+			}
+		}
+		vol, err := r.Ensure(context.Background(), sid)
+		if err != nil {
+			t.Fatalf("forgot %v: %v", forgot, err)
+		}
+		got := st.get(t, sid)
+		want := TierArchive
+		if forgot {
+			want = TierForgotten
+		}
+		if got.Tier != TierHot || got.Volume != vol || got.RestoredFrom != want || restored == forgot {
+			t.Fatalf("forgot %v: %+v (restored %v)", forgot, got, restored)
+		}
 	}
 }

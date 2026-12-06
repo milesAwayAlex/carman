@@ -94,7 +94,7 @@ type Config struct {
 	// PodDeadline is the longest a session's pod may run (12 h when zero).
 	PodDeadline time.Duration
 	// MaxRunning is how many sessions' pods may run (or be starting) at
-	// once, counted apart from the dispatcher's other work (3 when zero).
+	// once, counted apart from the dispatcher's other work (6 when zero).
 	MaxRunning int
 	// VolumeSize and StorageClass are a new session volume's.
 	VolumeSize   string
@@ -132,7 +132,7 @@ func (c Config) Running() int {
 	if c.MaxRunning > 0 {
 		return c.MaxRunning
 	}
-	return 3
+	return 6
 }
 
 // Timeout is how long an attempt of a wake may run: the pod's deadline and

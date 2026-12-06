@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"strings"
 	"testing"
 
 	"carman/internal/dispatch/lifecycle/records"
@@ -11,7 +12,7 @@ import (
 	"carman/internal/dispatch/message"
 )
 
-// M2: the sessions' pods are counted in a pool of their own, three unless
+// M2: the sessions' pods are counted in a pool of their own, six unless
 // the chart says otherwise.
 func TestM2SessionPodsPool(t *testing.T) {
 	env := map[string]string{"DISPATCHER_LIFECYCLE_AGENTS": "builder"}
@@ -20,8 +21,8 @@ func TestM2SessionPodsPool(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p := w.pools(); p[runner.Pool] != 3 || len(p) != 1 {
-		t.Errorf("pools %v, want sessions: 3", p)
+	if p := w.pools(); p[runner.Pool] != 6 || len(p) != 1 {
+		t.Errorf("pools %v, want sessions: 6", p)
 	}
 	env["DISPATCHER_SESSION_MAX_RUNNING"] = "5"
 	if w, err = sessionRunningOf(get); err != nil || w.pools()[runner.Pool] != 5 {
@@ -104,5 +105,33 @@ func TestS2TaskOfAMessageIsMadeOnce(t *testing.T) {
 	// Another sender's task cannot be had by naming its id.
 	if _, _, err := w.FromMessage(ctx, message.Message{ID: m.ID, From: "agent/other", Body: "x"}, "builder"); err == nil {
 		t.Error("a task of another creator's message was given")
+	}
+}
+
+// R6 (ADR new-session-resume): the router's reopening is told whether the
+// message is an answer: another agent's answer to a session whose task
+// finished does not reopen it (it waits with the session), a new message
+// does.
+func TestR6AnAnswerDoesNotReopenThroughTheRouter(t *testing.T) {
+	ctx := context.Background()
+	w := &sessionRunning{cfg: runner.Config{Agents: map[string]bool{"builder": true}}}
+	rec := &records.Service{Store: records.NewMemory()}
+	rec.Starter = &fakeBegin{rec: rec}
+	w.records.Store(rec)
+	tk, err := rec.Create(ctx, message.Caller{Owner: true}, records.NewTask{Title: "t", Done: "d", Agent: "builder"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sid := tk.Sessions[0]
+	if _, err := rec.Finish(ctx, message.Caller{Agent: "builder", Pod: "p"}, sid, tk.ID, records.Done, records.Result{First: "done"}); err != nil {
+		t.Fatal(err)
+	}
+	answer := message.Message{ID: "a1", From: "agent/director", To: message.SessionAddress(sid), Answers: "q1", Body: "thanks"}
+	if ok, err := w.Reopen(ctx, sid, answer); ok || err == nil || errors.Is(err, message.ErrRetry) || !strings.Contains(err.Error(), "an answer does not reopen") {
+		t.Fatalf("an answer: %v %v", ok, err)
+	}
+	answer.ID, answer.Answers = "m1", ""
+	if ok, err := w.Reopen(ctx, sid, answer); !ok || err != nil {
+		t.Fatalf("a new message: %v %v", ok, err)
 	}
 }

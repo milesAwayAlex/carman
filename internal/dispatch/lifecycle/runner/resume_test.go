@@ -42,7 +42,7 @@ func TestR6_AResumedSessionIsWokenAndToldHow(t *testing.T) {
 	if err := h.wake(sid, "m0"); err == nil {
 		t.Fatal("a pod was started for a session whose task finished")
 	}
-	if _, ok, err := h.records.ReopenFor(ctx, sid, message.Owner, true, "m1"); err != nil || !ok {
+	if _, ok, err := h.records.ReopenFor(ctx, sid, message.Owner, true, false, "m1"); err != nil || !ok {
 		t.Fatalf("reopened: %v %v", ok, err)
 	}
 	if err := h.wake(sid, "m1"); err != nil {

@@ -694,8 +694,10 @@ sessions:
   # How many sessions' pods run (or start) at once. They are counted apart
   # from dispatcher.maxRunning, so that a pod that lives for hours holds no
   # place of the installation's other work; a wake to compact goes ahead of
-  # the others here, as its cache's window is short.
-  maxRunning: 3
+  # the others here, as its cache's window is short. Six: one agent's
+  # sessions held more than three pods 3.7% of their busy time and at most
+  # five 99.7% of it, and six fit a 6-CPU node (ADR new-session-resume).
+  maxRunning: 6
   # Each session's own volume; an empty class is the cluster's default.
   # madeElsewhere is for a trial whose dispatcher may not make volumes: it
   # takes a session's volume as made by the trial's check. Off, a refused
@@ -719,10 +721,14 @@ sessions:
   # wake waits to start, never refused; and the budget, in weighted
   # tokens (ADR 0064), of a task the dispatcher makes of a message to the
   # agent. A child on the strongest model is within hardChildren on the
-  # agent's entry.
+  # agent's entry. maxReopenings: how many times others than the owner may
+  # reopen a finished task with a message (each with messageBudget) since
+  # the owner last reopened it; past it the message waits for the owner,
+  # who is told (ADR new-session-resume).
   maxChildren: 10
   maxLive: 5
   messageBudget: 20000000
+  maxReopenings: 3
   # A session's pod's resources where the agent's entry gives none. The
   # request is the harness and a little: idle it holds 280-400 MB, a turn
   # about 560 MB. The limit is for the tools a turn runs beside it (builds,
@@ -765,8 +771,10 @@ sessions:
   # Archive retention: an archive is forgotten from the store this many
   # days after it was made (0 keeps archives for ever). Only the session's
   # record is left; the session can still be resumed, in a new
-  # conversation, told that nothing of it was kept.
-  archiveDays: 90
+  # conversation, told that nothing of it was kept. 180, as long as the
+  # dispatcher's log keeps events that belong to no task: an archive kept
+  # longer has nothing left in the log to explain it.
+  archiveDays: 180
   # The Jobs that copy, restore and archive (session-tier). restic over a
   # large volume and git bundle of a large repository take memory.
   tierDeadlineSeconds: 3600

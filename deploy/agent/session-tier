@@ -191,12 +191,13 @@ print(" ".join(x["id"] for x in json.load(sys.stdin) or []
 # to WHOLE; a .git that cannot be read keeps its directory whole. Files in
 # no repository are kept as they are. Files a repository ignores are not
 # kept (build output, caches, local credentials such as .env); they are
-# listed with their sizes in ignored.tsv. Says what it kept, in a line.
+# listed with their sizes in ignored.tsv. A repository in a directory
+# another ignores is reduced as one of its own, listed after the outer. Says what it kept, in a line.
 #
 # The repositories are the session's, and their configuration could run
 # anything git reads it for: each git directory's config is first cut to
 # the keys that name the repository and its remotes (in the copy, which is
-# thrown away), and git is run with no system or user configuration, no
+# thrown away), the remotes' addresses without user, password or query, and git is run with no system or user configuration, no
 # fsmonitor, hooks, transports, external diff or textconv, and submodules
 # left alone. Filters and diff drivers are configuration, and go with it.
 reduce() {  # WHOLE ARCHIVE
@@ -220,8 +221,17 @@ KEEP = re.compile(r"(core\.(repositoryformatversion|bare|filemode|symlinks|ignor
                   r"|logallrefupdates|autocrlf|eol|safecrlf|checkstat|trustctime|splitindex|untrackedcache"
                   r"|sparsecheckout|sparsecheckoutcone|quotepath)|extensions\.[a-z]+|index\.[a-z]+"
                   r"|remote\..+\.(url|fetch|promisor|partialclonefilter)|branch\..+\.(remote|merge))")
+# A remote's address without what could be a credential: the user and
+# password of a URL, its query and fragment; tabs and newlines go too.
+URL = re.compile(r"([a-zA-Z][a-zA-Z0-9+.-]*://)(?:[^/?#]*@)?([^?#]*).*", re.S)
+def scrub(url):
+    m = URL.fullmatch(url)
+    if m:
+        url = m.group(1) + m.group(2)
+    return re.sub(r"[\t\r\n]", " ", url)
 def tame(cfg):
-    """Rewrites a git directory's config file with only the keys KEEP takes."""
+    """Rewrites a git directory's config file with only the keys KEEP takes,
+    its remotes' addresses scrubbed."""
     r = subprocess.run(["git", "config", "--file", cfg, "--no-includes", "--list", "-z"], capture_output=True,
                        env=ENV, stdin=subprocess.DEVNULL)
     keep = []
@@ -229,7 +239,7 @@ def tame(cfg):
         for entry in r.stdout.split(b"\0"):
             key, _, value = entry.decode(errors="replace").partition("\n")
             if key and KEEP.fullmatch(key):
-                keep.append((key, value))
+                keep.append((key, scrub(value) if key.endswith(".url") else value))
     new = cfg + ".tamed"
     open(new, "w").close()
     for key, value in keep:
@@ -290,7 +300,30 @@ for d, dirs, files in os.walk(whole):
 for t in transcripts:
     copy(t)
 said, kept_tsv, ignored_tsv, pushed_tsv = [], [], [], []
-for rel in sorted(repos):
+def nested(top):
+    """The repositories under a directory, not looking inside one found."""
+    found = []
+    for d, dirs, files in os.walk(top):
+        if d != top and (".git" in dirs or ".git" in files):
+            found.append(d)
+            dirs[:] = []
+            continue
+        dirs[:] = [x for x in dirs if x != ".git" and not os.path.islink(os.path.join(d, x))]
+    return found
+def size_of(path, skip=()):
+    if path in skip:
+        return 0
+    if not os.path.isdir(path) or os.path.islink(path):
+        return os.lstat(path).st_size
+    n = 0
+    for dd, dirs, fs in os.walk(path):
+        dirs[:] = [x for x in dirs if os.path.join(dd, x) not in skip]
+        n += sum(os.lstat(os.path.join(dd, f)).st_size for f in fs)
+    return n
+# A repository found inside an ignored directory of another (a clone kept
+# in a path the outer ignores) is one of its own, after the outer.
+repos = sorted(repos)
+for rel in repos:
     r = os.path.join(whole, rel)
     if git(r, "rev-parse", "--git-dir", check=False).returncode:
         copy(rel)
@@ -312,11 +345,16 @@ for rel in sorted(repos):
         why.append("stash")
     for p in git(r, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory").stdout.split(b"\0"):
         if p:
-            full = os.path.join(r, p.decode(errors="replace"))
-            size = sum(os.lstat(os.path.join(dd, f)).st_size for dd, _, fs in os.walk(full) for f in fs) if os.path.isdir(full) else os.lstat(full).st_size
-            ignored_tsv.append("%s\t%d" % (os.path.normpath(os.path.join(rel, p.decode(errors="replace"))), size))
+            full = os.path.normpath(os.path.join(r, p.decode(errors="replace")))
+            inner = nested(full) if os.path.isdir(full) and not os.path.islink(full) else []
+            if os.path.lexists(os.path.join(full, ".git")):
+                inner = [full]
+            repos.extend(os.path.relpath(x, whole) for x in inner)
+            size = size_of(full, set(inner))
+            if not inner or size:
+                ignored_tsv.append("%s\t%d" % (os.path.normpath(os.path.join(rel, p.decode(errors="replace"))), size))
     remotes = [l.split(" ", 1) for l in git(r, "config", "--get-regexp", r"^remote\..*\.url$", check=False).stdout.decode(errors="replace").splitlines() if " " in l]
-    remotes = [(k[len("remote."):-len(".url")], v) for k, v in remotes]
+    remotes = [(k[len("remote."):-len(".url")], scrub(v)) for k, v in remotes]
     if not why:
         # All on a remote: dropped, and named so that it can be cloned again.
         branch = git(r, "symbolic-ref", "-q", "--short", "HEAD", check=False).stdout.decode(errors="replace").strip()
@@ -379,6 +417,8 @@ if s and "tier=archive" not in (s[0].get("tags") or []): sys.exit("snapshot %s i
 print(s[0]["id"] if s else "")' "$want")" || fail "the archive to forget is not this session's archive, or the repository cannot be read"
     if [ -n "$snap" ]; then
         restic forget "$snap" >&2 || fail "restic did not forget $snap"
+    else
+        echo "session-tier: no snapshot of $session is selected by $want: forgotten by a try before, or the record names one not in the store" >&2
     fi
     # Forgotten before, by a try that was cut off: nothing more to do.
     said "{\"copy\":\"\",\"snapshot\":\"$want\",\"files\":0,\"bytes\":0,\"forgot\":\"$snap\"}"

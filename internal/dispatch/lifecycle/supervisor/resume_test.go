@@ -128,8 +128,28 @@ func TestR6_AnArchiveIsPutBack(t *testing.T) {
 	git(ahead, "commit", "-q", "-am", "not pushed")
 	write(filepath.Join(ahead, "README"), "ahead\nmore\nand a change\n")
 	write(filepath.Join(ahead, "notes", "new.txt"), "untracked\n")
+	git(ahead, "remote", "add", "tok", "https://user:ghp_SECRET@example.invalid/x.git?token=abc")
 	git(ahead, "stash", "-q", "--keep-index")
 	write(filepath.Join(ahead, "README"), "ahead\nmore\nand a change\n")
+	// All pushed, to a remote whose address holds a credential.
+	tok := filepath.Join(whole, "work", "tok")
+	git(tmp, "init", "-q", "-b", "main", tok)
+	write(filepath.Join(tok, "README"), "tok\n")
+	git(tok, "add", "README")
+	git(tok, "commit", "-q", "-m", "tok")
+	git(tok, "remote", "add", "origin", "https://user:ghp_SECRET@example.invalid/tok.git")
+	git(tok, "update-ref", "refs/remotes/origin/main", "HEAD")
+	// A clone kept where another repository ignores it, with a commit on
+	// no remote.
+	outer := mk("outer")
+	write(filepath.Join(outer, ".gitignore"), "inner/\n")
+	git(outer, "add", ".gitignore")
+	git(outer, "commit", "-q", "-m", "ignore inner")
+	inner := filepath.Join(outer, "inner")
+	git(tmp, "init", "-q", "-b", "main", inner)
+	write(filepath.Join(inner, "x.txt"), "inner\n")
+	git(inner, "add", "x.txt")
+	git(inner, "commit", "-q", "-m", "inner's own")
 	fresh := filepath.Join(whole, "work", "fresh")
 	git(tmp, "init", "-q", "-b", "main", fresh)
 	write(filepath.Join(fresh, "a.txt"), "staged\n")
@@ -182,7 +202,31 @@ func TestR6_AnArchiveIsPutBack(t *testing.T) {
 	if b, _ := os.ReadFile(filepath.Join(dir, "work", "report.md")); string(b) != "my report\n" {
 		t.Errorf("a file in no repository: %q", b)
 	}
+	if got := git(filepath.Join(dir, "work", "outer"), "log", "-1", "--format=%s"); got != "ignore inner" {
+		t.Errorf("outer's last commit %q", got)
+	}
+	if got := git(filepath.Join(dir, "work", "outer", "inner"), "log", "-1", "--format=%s"); got != "inner's own" {
+		t.Errorf("a repository the outer ignores: its last commit %q", got)
+	}
+	if got := git(filepath.Join(dir, "work", "outer"), "status", "--porcelain"); got != "" {
+		t.Errorf("outer is not clean with inner back: %q", got)
+	}
+	if got := git(a, "remote", "get-url", "tok"); got != "https://example.invalid/x.git" {
+		t.Errorf("ahead's remote with a credential: %q", got)
+	}
+	if strings.Contains(words, "ghp_SECRET") {
+		t.Errorf("the session is told a credential:\n%s", words)
+	}
+	filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			if b, _ := os.ReadFile(p); strings.Contains(string(b), "ghp_SECRET") || strings.Contains(string(b), "token=abc") {
+				t.Errorf("the archive keeps a credential in %s", p)
+			}
+		}
+		return nil
+	})
 	for _, w := range []string{"Put back", "work/ahead", "work/fresh", "Dropped by the archive", "work/pushed (from " + remote + ", at main",
+		"work/tok (from https://example.invalid/tok.git, at main", "work/outer/inner (commits)",
 		"1 paths the repositories ignore", "outside /session"} {
 		if !strings.Contains(words, w) {
 			t.Errorf("the session is not told %q:\n%s", w, words)
@@ -192,5 +236,23 @@ func TestR6_AnArchiveIsPutBack(t *testing.T) {
 	again := putBack(context.Background(), dir, func(f string, a ...any) { logged = append(logged, f) })
 	if len(logged) > 0 || !strings.Contains(again, "work/ahead") || git(a, "log", "-1", "--format=%s") != "not pushed" {
 		t.Fatalf("put back again: %v\n%s", logged, again)
+	}
+}
+
+// R6, the review of new-session-resume: a remote's credentials are not put
+// back nor told, from an archive made before the reduce scrubbed them.
+func TestR6_ARemotesCredentialsAreScrubbed(t *testing.T) {
+	for in, want := range map[string]string{
+		"https://user:ghp_SECRET@example.invalid/x.git?token=abc#f": "https://example.invalid/x.git",
+		"https://example.invalid/x.git":                             "https://example.invalid/x.git",
+		"git@example.invalid:x/y.git":                               "git@example.invalid:x/y.git",
+		"ssh://git@example.invalid/x.git":                           "ssh://example.invalid/x.git",
+		"file:///srv/x.git":                                         "file:///srv/x.git",
+		"/srv/x.git":                                                "/srv/x.git",
+		"https://u:p@[bad/x":                                        "https://(an address that could not be read)",
+	} {
+		if got := scrubURL(in); got != want {
+			t.Errorf("scrubURL(%q) = %q, want %q", in, got, want)
+		}
 	}
 }

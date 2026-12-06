@@ -2,6 +2,7 @@ package records
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -13,12 +14,24 @@ import (
 // resumed (ADR new-session-resume).
 const TaskReopened = "lifecycle.task.reopened"
 
+// TaskReopenHeld: a message would have reopened a task that others than
+// the owner have reopened as often as they may; it waits for the owner,
+// who is told once.
+const TaskReopenHeld = "lifecycle.task.reopen-held"
+
+// errNotFinished: the task is open (again), and a message for it is
+// routed as for any open task.
+var errNotFinished = errors.New("not finished")
+
 // Reopening is a finished task opened again: what it was, and who opened
 // it and how.
 type Reopening struct {
-	At  time.Time `json:"at"`
-	By  string    `json:"by"`
-	Why string    `json:"why,omitempty"`
+	At time.Time `json:"at"`
+	By string    `json:"by"`
+	// Owner: by the owner or his machine, whose reopenings are not
+	// counted against MaxReopenings.
+	Owner bool   `json:"owner,omitempty"`
+	Why   string `json:"why,omitempty"`
 	// Message is the message whose arrival reopened it, if one did.
 	Message string `json:"message,omitempty"`
 	// Was, Result and Finished are what it was before.
@@ -91,9 +104,11 @@ func (s *Service) Reopen(ctx context.Context, c message.Caller, id, why string, 
 // it): from the owner if owner. It gives false, doing nothing, when the
 // session has not ended or its task is not finished. Not by the dispatcher
 // itself nor a session of the same task (a timed message a session asked
-// for itself before it finished): those wait, as for an ended session; nor
-// a cancelled task but by the owner.
-func (s *Service) ReopenFor(ctx context.Context, session, from string, owner bool, msg string) (Task, bool, error) {
+// for itself before it finished), not by an answer but the owner's (it
+// waits with the session, read when it is next resumed), not a cancelled
+// task but by the owner, and not past MaxReopenings by others than the
+// owner since he last reopened it: those wait, saying why.
+func (s *Service) ReopenFor(ctx context.Context, session, from string, owner, answer bool, msg string) (Task, bool, error) {
 	ss, ok, err := s.Store.Session(ctx, session)
 	if err != nil || !ok || ss.Ended.IsZero() {
 		return Task{}, false, err
@@ -112,7 +127,13 @@ func (s *Service) ReopenFor(ctx context.Context, session, from string, owner boo
 			return t, false, fmt.Errorf("%w: task %s is %s, and a message from its own session does not reopen it", ErrForbidden, t.ID, t.State)
 		}
 	}
+	if answer && !owner {
+		return t, false, fmt.Errorf("%w: task %s is %s, and an answer does not reopen it: the answer waits with the session, which reads it when it is next resumed (by a new message, or the owner)", ErrForbidden, t.ID, t.State)
+	}
 	t, _, err = s.reopen(ctx, actor{who: from, owns: owner}, t.ID, "a message for session "+short(session), msg, 0, time.Time{})
+	if errors.Is(err, errNotFinished) {
+		return t, false, nil // reopened meanwhile, by the owner or another message
+	}
 	return t, err == nil, err
 }
 
@@ -127,10 +148,10 @@ func (s *Service) ReopenFor(ctx context.Context, session, from string, owner boo
 func (s *Service) reopen(ctx context.Context, a actor, id, why, msg string, budget int64, deadline time.Time) (Task, string, error) {
 	why = strings.TrimSpace(strings.ReplaceAll(why, "\n", " "))
 	var resumed, next string
-	var tellParent, begin bool
+	var tellParent, begin, capped, tellOwner bool
 	t, err := s.act(ctx, id, func(tx Tx, t *Task) (string, map[string]any, error) {
 		if !Finished(t.State) {
-			return "", nil, fmt.Errorf("%w: task %s is %s; only a finished task is reopened", ErrInvalid, t.ID, t.State)
+			return "", nil, fmt.Errorf("%w: task %s is %s; only a finished task is reopened (%w)", ErrInvalid, t.ID, t.State, errNotFinished)
 		}
 		if t.State == Cancelled && !a.owns {
 			first := ""
@@ -140,16 +161,41 @@ func (s *Service) reopen(ctx context.Context, a actor, id, why, msg string, budg
 			return "", nil, fmt.Errorf("%w: task %s was cancelled%s; only the owner reopens a cancelled task", ErrForbidden, t.ID, first)
 		}
 		now := tx.Now()
+		if !a.owns {
+			// Others' reopenings since the owner's last are counted: past
+			// the cap a message waits for him, who is told once.
+			n := 0
+			for _, r := range t.Reopened {
+				if r.Owner {
+					n = 0
+				} else {
+					n++
+				}
+			}
+			if n >= s.maxReopenings() {
+				capped = true
+				if !t.ReopenHeld.IsZero() {
+					return "", nil, nil
+				}
+				t.ReopenHeld, tellOwner = now, true
+				return TaskReopenHeld, map[string]any{"by": a.who, "message": msg, "reopenings": n}, nil
+			}
+		}
 		used, err := treeUsage(tx, *t)
 		if err != nil {
 			return "", nil, err
 		}
-		r := Reopening{At: now, By: a.who, Why: why, Message: msg, Was: t.State, Result: t.Result, Finished: t.Finished}
+		r := Reopening{At: now, By: a.who, Owner: a.owns, Why: why, Message: msg, Was: t.State, Result: t.Result, Finished: t.Finished}
 		switch {
 		case budget > 0:
 			t.Budget = used + budget
-		case t.Budget > 0:
+		case t.Budget > 0 || !a.owns:
+			// Not the owner's: no more than a task made of a message,
+			// whatever the task had.
 			t.Budget = used + s.messageBudget()
+		}
+		if a.owns {
+			t.ReopenHeld = time.Time{}
 		}
 		switch {
 		case !deadline.IsZero():
@@ -227,6 +273,16 @@ func (s *Service) reopen(ctx context.Context, a actor, id, why, msg string, budg
 	})
 	if err != nil {
 		return t, "", err
+	}
+	if capped {
+		if tellOwner && s.Tell != nil {
+			body := fmt.Sprintf("Task %s (%s) has been reopened %d times by others than you, as often as they may (sessions.maxReopenings). A message from %s for its session waits: reopen it if it should go on (dispatcher task reopen %s 'WHY'), or leave it finished.",
+				t.ID, t.Title, s.maxReopenings(), a.who, t.ID)
+			if err := s.Tell(ctx, message.Owner, body); err != nil {
+				s.log("the owner was not told of a task held at its reopenings", "task", t.ID, "error", err)
+			}
+		}
+		return t, "", fmt.Errorf("%w: task %s has been reopened %d times by others than the owner since he last did, as often as they may (sessions.maxReopenings); the message waits for the owner to reopen it (dispatcher task reopen %s)", ErrForbidden, t.ID, s.maxReopenings(), t.ID)
 	}
 	if begin && s.Starter != nil {
 		s.begin(ctx, t)

@@ -144,9 +144,13 @@ type Task struct {
 	// Reopened are the times it was opened again after it finished, oldest
 	// first, with what it was then.
 	Reopened []Reopening `json:"reopened,omitempty"`
-	Created  time.Time   `json:"created"`
-	Changed  time.Time   `json:"changed"`
-	Finished time.Time   `json:"finished,omitzero"`
+	// ReopenHeld is when a message first found it reopened as often as
+	// others than the owner may (MaxReopenings), the owner told; cleared
+	// when the owner reopens it.
+	ReopenHeld time.Time `json:"reopen_held,omitzero"`
+	Created    time.Time `json:"created"`
+	Changed    time.Time `json:"changed"`
+	Finished   time.Time `json:"finished,omitzero"`
 }
 
 // Result is what a finished task gives back.
