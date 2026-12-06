@@ -63,6 +63,9 @@ type Server struct {
 	store  *memory.Store
 	tokens map[string]Role
 	log    *slog.Logger
+	// Starts says who opened a conversation, for the consolidation role to
+	// cite the owner in one he opened; nil: it cites nobody.
+	Starts Starts
 }
 
 func New(store *memory.Store, tokens map[string]Role, log *slog.Logger) *Server {
@@ -83,10 +86,11 @@ func (s *Server) Routes() []Route {
 	return []Route{
 		{http.MethodPost, "/v1/episodes", agents, true, s.recordEpisode},
 		{http.MethodGet, "/v1/episodes/{id}", everyone, false, s.getEpisode},
-		{http.MethodPost, "/v1/notes", agents, true, s.note},
+		// The consolidation role notes only the owner's words (ADR new-dreamer-records-owners-words).
+		{http.MethodPost, "/v1/notes", everyone, true, s.note},
 		{http.MethodGet, "/v1/recall", everyone, false, s.recall},
 		{http.MethodGet, "/v1/entries/{id}", everyone, false, s.getEntry},
-		{http.MethodPost, "/v1/entries/{id}/flag", agents, true, s.flag},
+		{http.MethodPost, "/v1/entries/{id}/flag", everyone, true, s.flag},
 		{http.MethodGet, "/v1/entries", everyone, false, s.listEntries},
 		{http.MethodPost, "/v1/entries", dreamer, true, s.addEntry},
 		{http.MethodPost, "/v1/entries/{id}/supersede", dreamer, true, s.supersede},
@@ -334,11 +338,19 @@ func (s *Server) note(r *http.Request, role Role) (any, error) {
 		return nil, err
 	}
 	entry := memory.NewEntry{CreatedBy: memory.AuthorAgent, Kind: req.Kind, Text: req.Text, Scope: req.Scope}
-	if req.Human != "" {
-		// Only on the laptop is there a human present to be cited.
-		if role != RoleLaptop {
-			return nil, fmt.Errorf("%w: only the laptop role may cite a human", errForbidden)
+	switch {
+	case role == RoleDreamer && req.Human == "":
+		return nil, fmt.Errorf("%w: the consolidation role changes entries in a run; its one note is the owner's word, "+
+			"in a conversation he opened (--human NAME --evidence 'his words')", errForbidden)
+	case role == RoleDreamer:
+		// The owner is at the keyboard only in a conversation he opened.
+		if err := s.ownersNote(r, &req, &entry); err != nil {
+			return nil, err
 		}
+	case req.Human != "" && role != RoleLaptop:
+		// Only on the laptop is there a human present to be cited.
+		return nil, fmt.Errorf("%w: only the laptop role may cite a human", errForbidden)
+	case req.Human != "":
 		entry.Sources = []memory.Source{{Human: req.Human}}
 	}
 	if req.Global && len(req.Scope) > 0 {
@@ -542,6 +554,16 @@ func (s *Server) flag(r *http.Request, role Role) (any, error) {
 		return nil, err
 	}
 	id := r.PathValue("id")
+	if role == RoleDreamer {
+		// Only the pointer a note of the owner's word leaves on the entry it
+		// corrects or adds to, from the conversation he opened.
+		if req.Relation == "" || req.Note == "" {
+			return nil, fmt.Errorf("%w: the consolidation role flags nothing; it retires or supersedes in a run", errForbidden)
+		}
+		if _, err := s.ownersConversation(r, ""); err != nil {
+			return nil, err
+		}
+	}
 	if err := s.store.Point(id, origin(role), req.Relation, req.Note, req.Reason); err != nil {
 		return nil, err
 	}

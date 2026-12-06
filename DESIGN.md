@@ -531,7 +531,7 @@ repository a session is in.
 | Find entries that apply to the session (`--everywhere`: any) | `cmem recall WORDS...` | all |
 | Show an entry or episode | `cmem get ID` | all |
 | Read a long entry: a page or a stretch, the parts that match, a map | `cmem get --from N [--to M] ID`, `cmem get --find WORDS ID`, `cmem get --outline ID` | all |
-| Remember one thing mid-task | `cmem note --kind K (--human NAME \| --evidence E) TEXT` | laptop, worker |
+| Remember one thing mid-task | `cmem note --kind K (--human NAME \| --evidence E) TEXT` | laptop, worker; dreamer: the owner's word only |
 | Correct or update an entry | `cmem note ... --replaces ID TEXT` | laptop, worker |
 | Correct one thing in a long entry, keeping the entry | `cmem note ... --amends ID TEXT` | laptop, worker |
 | Add detail to an entry, correcting nothing | `cmem note ... --adds-to ID TEXT` | laptop, worker |
@@ -557,7 +557,16 @@ Rules the service enforces:
 - A note must say where it came from: what the agent observed, or the person
   who said it. Evidence is stored as an unverified episode and the entry cites
   it (ADR 0014). What a person said is trusted.
-- Only the laptop role may cite a named human as a source.
+- Only the laptop role may cite a named human as a source, and the
+  dreamer the owner, in a conversation of its own that the dispatcher
+  records him as opening, running in the pod that asks: its `cmem note
+  --human NAME --evidence 'his words'` carries the pod's own token for
+  the dispatcher and the conversation's id, and memory asks the
+  dispatcher (`GET /v1/whoami?session=ID`, with that token) who opened
+  that conversation's present start. The note is the dreamer's, sourced
+  from him and from an episode that quotes him and names the
+  conversation; a scheduled run, or one for a message, is refused (ADR
+  new-dreamer-records-owners-words).
 - A working agent may replace an entry only with a note that is at least as
   well backed. Its own observation cannot replace what a person said or a
   verified task showed; it flags that entry instead (ADR 0017).
@@ -584,8 +593,9 @@ Rules the service enforces:
   retire and relabel, and nothing else. Every change names a run. A run is capped at 20
   changed entries, its changes can be read back, and one revert undoes all of
   them (M4, ADR 0018).
-- The consolidation role cannot cite a person. A rewritten or merged entry
-  inherits the sources of the entries it names, copied by the service.
+- The consolidation role cannot cite a person in a run. A rewritten or
+  merged entry inherits the sources of the entries it names, copied by the
+  service. Its one note is the owner's word, as above.
 - In the Claude Code adapter a new note must say who it is for, `--here` or
   `--global`; there is no default (ADR 0023).
 - A repository's scope tag comes from its origin remote

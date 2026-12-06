@@ -457,3 +457,51 @@ func (s *Service) Closing(ctx context.Context, c Caller, r ClosingRequest) error
 	return s.Store.Emit(ctx, dispatch.Event{ID: TypeSessionClosed + "/" + x.ID + "/" + o.At.Format(time.RFC3339Nano),
 		Type: TypeSessionClosed, Source: Source, Subject: x.ID, Data: data})
 }
+
+// ThisStart is who opened the present start of a session, for that
+// session's own pod to show another service (ADR
+// new-dreamer-records-owners-words): memory takes the owner's words from
+// the dreamer only in a conversation the owner opened or opened again.
+type ThisStart struct {
+	Session string `json:"session"`
+	Agent   string `json:"agent"`
+	Name    string `json:"name,omitempty"`
+	// Running says the session runs now, in the asking pod: not ended,
+	// not closed, and its record names that pod.
+	Running bool `json:"running"`
+	// By is who opened this start, as the dispatcher knows the caller by
+	// its token (Opening.By); empty where nobody said or it was not
+	// recorded. How and At are as recorded; Words is the whole line.
+	By    string    `json:"by,omitempty"`
+	How   string    `json:"how,omitempty"`
+	At    time.Time `json:"at,omitzero"`
+	Words string    `json:"words"`
+}
+
+// StartOf says who opened the present start of a session of the calling
+// pod: who opened it again last, else who first opened it. A pod asks of
+// its own sessions only, and the owner of any; another's is not known.
+func (s *Service) StartOf(ctx context.Context, c Caller, id string) (ThisStart, error) {
+	if c.Meter || c.Host || (!c.Owner && c.Pod == "") {
+		return ThisStart{}, fmt.Errorf("%w: only a session's own pod asks who opened it", ErrForbidden)
+	}
+	if id == "" || !sessionWord(id) {
+		return ThisStart{}, fmt.Errorf("%w: say which session, by its id", ErrInvalid)
+	}
+	x, ok, err := s.Store.GetSession(ctx, id)
+	if err != nil {
+		return ThisStart{}, err
+	}
+	if !ok || (!c.Owner && (x.Agent != c.Agent || x.PodUID != c.PodUID)) {
+		return ThisStart{}, fmt.Errorf("%w: no session %s is known in this pod", ErrUnknown, said(id))
+	}
+	o := x.Reopened
+	if o == nil {
+		o = x.Opened
+	}
+	out := ThisStart{Session: x.ID, Agent: x.Agent, Name: x.Name, Running: x.State != Ended && x.Closed == nil, Words: o.Words()}
+	if o != nil && !o.Lost {
+		out.By, out.How, out.At = o.By, o.How, o.At
+	}
+	return out, nil
+}

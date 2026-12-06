@@ -222,7 +222,11 @@ Built so far:
   answers with `dispatch reply`; the dreamer is written to by name and
   writes only to the owner and in answer (ADR 0070); agents named in
   `dreamer.writtenBy` may write to it too (ADR
-  0083, proposed).
+  0083, proposed). In a conversation of its that the owner resumed, the
+  dreamer records his answers as his word (`cmem note --human`), memory
+  asking the dispatcher, with the pod's own token, who opened that
+  conversation; refused in a scheduled run or a run for a message (ADR
+  new-dreamer-records-owners-words, proposed).
 
 - The warm image (ADR 0041): agents' jobs start from the agent
   image with the harness already in it, made in the cluster by a job

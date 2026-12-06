@@ -335,3 +335,84 @@ func TestR2AWordOfOpeningIsUsedOnce(t *testing.T) {
 		t.Errorf("after its record was forgotten: by %q (%s), again %q", p.OpenedBy, p.Opened, p.Reopened)
 	}
 }
+
+// TestR2ASessionsPodAsksWhoOpenedItsStart: a session's own pod asks who
+// opened the session's present start (ADR new-dreamer-records-owners-words),
+// which memory relies on to take the owner's words from the dreamer. A
+// job's conversation, run for a task, is the dispatcher's; resumed by the
+// owner in a pod of its own, it is the owner's, asked from that pod. The
+// job's old pod, another agent's pod, the meter and the owner's machine
+// are not told; an ended or closed session is not running; the owner may
+// ask of any.
+func TestR2ASessionsPodAsksWhoOpenedItsStart(t *testing.T) {
+	s, cl, _ := messaging(t)
+	s.JobName = kube.JobName
+	ctx := context.Background()
+	c := clocked(s)
+	task := "trial@2026-12-05T10:17:00Z"
+	job := pod("trial", kube.JobName(task, 1)+"-fmsbf")
+	cl.set(job.Pod, true)
+	if err := s.Present(ctx, job, message.Presence{Session: "conv-1", Kind: "headless", State: message.Busy, Task: task, Attempt: task + "#1"}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.StartOf(ctx, job, "conv-1")
+	if err != nil || got.By != "dispatcher" || !got.Running || got.Agent != "trial" || !strings.Contains(got.Words, "for task "+task) {
+		t.Errorf("a scheduled run's conversation, asked by its job's pod: %+v, %v", got, err)
+	}
+	if err := s.Present(ctx, job, message.Presence{Session: "conv-1", State: message.Ended}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.StartOf(ctx, job, "conv-1"); err != nil || got.Running {
+		t.Errorf("an ended conversation: %+v, %v", got, err)
+	}
+
+	// The owner resumes it in a pod of its own: he says so first.
+	c.add(12 * time.Hour)
+	if err := s.Opening(ctx, message.Caller{Owner: true}, message.OpeningRequest{Agent: "trial", Session: "conv-1", How: "scripts/deploy.sh agent resume, in a pod of its own", From: "host mac"}); err != nil {
+		t.Fatal(err)
+	}
+	resumed := pod("trial", "resume-trial-conv-1-224709-c5jfs")
+	start(t, s, cl, resumed, "conv-1", "resumed", message.Idle)
+	got, err = s.StartOf(ctx, resumed, "conv-1")
+	if err != nil || got.By != message.Owner || !got.Running || got.How != "scripts/deploy.sh agent resume, in a pod of its own" || !strings.HasPrefix(got.Words, "the owner") {
+		t.Errorf("the conversation the owner resumed, asked by its pod: %+v, %v", got, err)
+	}
+	if got, err := s.StartOf(ctx, message.Caller{Owner: true}, "conv-1"); err != nil || got.By != message.Owner {
+		t.Errorf("the owner asking: %+v, %v", got, err)
+	}
+	// Not told: the job's old pod, another agent's pod, the meter, the
+	// owner's machine; nor of a session nobody knows.
+	for what, who := range map[string]message.Caller{
+		"the job's old pod":   job,
+		"another agent's pod": pod("desk", "agent-desk-0"),
+		"the meter":           {Meter: true, Pod: "egress-0"},
+		"the owner's machine": {Host: true, Agent: "host"},
+	} {
+		if got, err := s.StartOf(ctx, who, "conv-1"); err == nil {
+			t.Errorf("%s was told: %+v", what, got)
+		}
+	}
+	if _, err := s.StartOf(ctx, resumed, "nobody"); !errors.Is(err, message.ErrUnknown) {
+		t.Errorf("a session nobody knows: %v", err)
+	}
+	if _, err := s.StartOf(ctx, resumed, "not a word!"); !errors.Is(err, message.ErrInvalid) {
+		t.Errorf("a session's id that is none: %v", err)
+	}
+
+	// Started again in its pod with nobody saying so: no longer the owner's start.
+	if err := s.Present(ctx, resumed, message.Presence{Session: "conv-1", State: message.Ended}); err != nil {
+		t.Fatal(err)
+	}
+	c.add(10 * time.Minute)
+	start(t, s, cl, resumed, "conv-1", "resumed", message.Idle)
+	if got, err := s.StartOf(ctx, resumed, "conv-1"); err != nil || got.By != "" || !got.Running {
+		t.Errorf("started again by nobody's word: %+v, %v", got, err)
+	}
+	// Closed: not running, whatever its harness last said.
+	if err := s.Closing(ctx, resumed, message.ClosingRequest{Session: "conv-1", How: "agent-open --close"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.StartOf(ctx, resumed, "conv-1"); err != nil || got.Running {
+		t.Errorf("a closed session: %+v, %v", got, err)
+	}
+}

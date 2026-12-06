@@ -61,6 +61,12 @@ spec:
                 secretKeyRef:
                   name: {{ .Values.memory.tokensSecret }}
                   key: CMEM_TOKENS
+            {{- if .Values.dispatcher.enabled }}
+            # Asked who opened a conversation in which the dreamer cites the
+            # owner (ADR new-dreamer-records-owners-words).
+            - name: CMEM_DISPATCHER_URL
+              value: http://dispatcher.{{ .Release.Namespace }}.svc:{{ .Values.dispatcher.service.port }}
+            {{- end }}
           ports:
             - name: http
               containerPort: 8377

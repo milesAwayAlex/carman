@@ -106,3 +106,10 @@ End with a short report:
   that reads exactly `Questions for the owner`. The owner is told of a
   report that has that heading, so leave it out when you have no question;
 - how to undo the run: `cmem consolidate revert RUN 'REASON'`.
+
+If the owner opens this conversation again and answers you at the keyboard,
+you may record what he says as his: `cmem note --kind KIND (--global |
+--scope SCOPE) --human NAME --evidence 'his words' [--replaces ID] TEXT`.
+Memory refuses it unless the dispatcher records that the owner opened this
+conversation, so in a scheduled run, or one started for a message, put it in
+your report instead.

@@ -218,6 +218,14 @@ if command -v helm >/dev/null; then
         ! "${dreamer[@]}" $off | grep -E 'agent: dreamer|DISPATCHER_HOOK|audience: dispatcher' >/dev/null ||
             { echo "the dreamer is a party to messages with $off" >&2; exit 1; }
     done
+    # Memory asks the dispatcher who opened a conversation in which the
+    # dreamer cites the owner, where there is one (ADR new-dreamer-records-owners-words).
+    memory=(helm template t charts/carman --set memory.image=m:0 --set agent.image=a:0 --set dispatcher.image=d:0
+        --set backup.repository=r --show-only templates/memory.yaml)
+    "${memory[@]}" --set dispatcher.enabled=true | grep -F 'name: CMEM_DISPATCHER_URL' >/dev/null ||
+        { echo "memory is not told where the dispatcher is" >&2; exit 1; }
+    ! "${memory[@]}" --set dispatcher.enabled=false | grep -F 'CMEM_DISPATCHER_URL' >/dev/null ||
+        { echo "memory is told of a dispatcher the installation does not run" >&2; exit 1; }
     # The dreamer's own writtenBy (ADR 0083):
     # none unless said; named agents reach the dispatcher as an agent's
     # list does; a name that is no agent, the dreamer itself, the surveyor,
