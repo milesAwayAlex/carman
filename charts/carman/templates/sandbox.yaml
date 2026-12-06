@@ -89,7 +89,7 @@ rules:
   - apiGroups: [""]
     resources: ["pods/log"]
     verbs: ["get"]
-  # A trial's lifecycle sessions' volumes (ADR new-session-lifecycle), as
+  # A trial's lifecycle sessions' volumes (ADR 0099), as
   # the installation's dispatcher makes its own.
   - apiGroups: [""]
     resources: ["persistentvolumeclaims"]

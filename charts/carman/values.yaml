@@ -703,7 +703,7 @@ backup:
     requests: {cpu: 50m, memory: 128Mi}
     limits: {memory: 512Mi}
 
-# Sessions that live apart from pods (ADR new-session-lifecycle): an agent
+# Sessions that live apart from pods (ADR 0099): an agent
 # whose entry says `lifecycle: sessions` runs each task as a session with a
 # volume of its own, a pod only while it works, and its storage moved down
 # the tiers when nothing needs it. No agent does unless its entry says so.
@@ -717,7 +717,7 @@ sessions:
   # place of the installation's other work; a wake to compact goes ahead of
   # the others here, as its cache's window is short. Six: one agent's
   # sessions held more than three pods 3.7% of their busy time and at most
-  # five 99.7% of it, and six fit a 6-CPU node (ADR new-session-resume).
+  # five 99.7% of it, and six fit a 6-CPU node (ADR 0100).
   maxRunning: 6
   # Each session's own volume; an empty class is the cluster's default.
   # madeElsewhere is for a trial whose dispatcher may not make volumes: it
@@ -745,7 +745,7 @@ sessions:
   # agent's entry. maxReopenings: how many times others than the owner may
   # reopen a finished task with a message (each with messageBudget) since
   # the owner last reopened it; past it the message waits for the owner,
-  # who is told (ADR new-session-resume).
+  # who is told (ADR 0100).
   maxChildren: 10
   maxLive: 5
   messageBudget: 20000000
@@ -1039,7 +1039,7 @@ egress:
 #       addsHardItems: 1              # of those, how many may be for the strongest model
 #                                     # (--hard, or --model naming it); unset: none
 #       lifecycle: sessions           # its work is tasks, each run by sessions that live apart from
-#                                     # pods: suspended hot, cold, archived (ADR new-session-lifecycle,
+#                                     # pods: suspended hot, cold, archived (ADR 0099,
 #                                     # proposed; the sessions: block). Unset: it runs as before
 #       hardChildren: 1               # with lifecycle: children on the strongest model its sessions
 #                                     # may make in any 24 hours (named, or taken from the parent);

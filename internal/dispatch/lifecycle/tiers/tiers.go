@@ -1,5 +1,5 @@
 // Package tiers moves a session's storage between the tiers of the session
-// lifecycle (ADR new-session-lifecycle) once its pod has gone: it wakes a
+// lifecycle (ADR 0099) once its pod has gone: it wakes a
 // hot session only to compact before its prompt cache lapses, copies the
 // volume of one nothing needs to the installation's restic repository and
 // deletes it (cold), puts a cold copy back on a new volume when the session

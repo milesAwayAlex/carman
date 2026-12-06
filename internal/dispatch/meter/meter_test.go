@@ -178,7 +178,7 @@ func TestR10MeterStreamed(t *testing.T) {
 		t.Errorf("sessions: %v", r.Sessions)
 	}
 	// What the session lifecycle takes: the session's last request and
-	// its prompt (ADR new-session-lifecycle).
+	// its prompt (ADR 0099).
 	// "s-1" is not a session id of the harness's shape: not said by session.
 	if len(r.Seen) != 0 {
 		t.Errorf("seen: %+v", r.Seen)

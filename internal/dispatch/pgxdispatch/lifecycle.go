@@ -12,7 +12,7 @@ import (
 	"carman/internal/dispatch/lifecycle/records"
 )
 
-// The session lifecycle's records (ADR new-session-lifecycle), on the
+// The session lifecycle's records (ADR 0099), on the
 // tables of migration 5. A change is a write transaction like any other:
 // the records and their events are kept together.
 

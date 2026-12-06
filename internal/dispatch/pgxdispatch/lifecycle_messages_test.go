@@ -421,7 +421,7 @@ func TestR2ALifecycleMessageWaitsForRoom(t *testing.T) {
 	}
 }
 
-// R6 (ADR new-session-resume): a message for a session whose task finished
+// R6 (ADR 0100): a message for a session whose task finished
 // reopens the task by its sender and wakes the session; one the records
 // will not reopen it for (a cancelled task, a message of the dispatcher's)
 // waits, and its sender is told why.

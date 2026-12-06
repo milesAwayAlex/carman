@@ -15,7 +15,7 @@ func archived(s *Session) {
 	s.Archive = &Copy{Repository: "r", Snapshot: "a4a4a4a4", At: t0.Add(-time.Hour), Kept: "work/x(commits)"}
 }
 
-// R6 (ADR new-session-resume): an archive is forgotten from the store at
+// R6 (ADR 0100): an archive is forgotten from the store at
 // its age (sessions.archiveDays), only that snapshot, by a Job that checks
 // it is the session's archive; the record is kept, the tier forgotten.
 // Kept for ever at 0; a failure is tried again later.
@@ -173,7 +173,7 @@ func TestArchiveDaysFromEnv(t *testing.T) {
 	}
 }
 
-// R6, the review of new-session-resume: a wake while the archive is being
+// R6, the review of 0100: a wake while the archive is being
 // forgotten waits for the forget, then wakes the session on a new volume
 // if it went through, or restores from the archive if it failed; it never
 // restores from a snapshot being forgotten.

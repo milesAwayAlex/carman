@@ -262,7 +262,7 @@ if command -v helm >/dev/null; then
     fi
     # The session lifecycle is on for the agents whose entry says
     # lifecycle: sessions, and for no other; any other word is refused (ADR
-    # new-session-lifecycle).
+    # 0099).
     out="$("${render[@]}" --set-json 'agents=[{"name":"a","takesMessages":true,"lifecycle":"sessions"},{"name":"b","routines":["x"],"lifecycle":"sessions"},{"name":"c","interactive":true}]')"
     grep -A1 'name: DISPATCHER_LIFECYCLE_AGENTS' <<<"$out" | grep -F 'value: "a,b"' >/dev/null || { echo "the chart does not hand the dispatcher the agents under the session lifecycle" >&2; exit 1; }
     if "${render[@]}" --set-json 'agents=[{"name":"c","interactive":true}]' | grep -F DISPATCHER_LIFECYCLE_AGENTS >/dev/null; then
@@ -274,7 +274,7 @@ if command -v helm >/dev/null; then
         exit 1
     fi
     # A lifecycle agent's sessions run in pods the dispatcher makes from its
-    # CronJob (ADR new-session-lifecycle): suspended, its pods known by the
+    # CronJob (ADR 0099): suspended, its pods known by the
     # agent's label, at least the sessions' resources; the dispatcher told
     # the grace, the volume and the caches, and given the right to make a
     # session's volume. None of it without such an agent; no interactive
@@ -744,7 +744,7 @@ if command -v helm >/dev/null; then
         grep -F '\"when\":{' >/dev/null || { echo "the triggers' trial values do not render their rules" >&2; exit 1; }
     helm template t charts/carman -f deploy/values/trial.yaml --set memory.image=m:0 --set agent.image=a:0 --set dispatcher.image=d:0 >/dev/null ||
         { echo "the trial's values do not render" >&2; exit 1; }
-    # The session tiers (ADR new-session-lifecycle): the Job template that
+    # The session tiers (ADR 0099): the Job template that
     # copies a session's volume, only with an agent in the lifecycle and a
     # store; it reaches the store as the backup does, and the dispatcher is
     # given the tiers' parameters, the store only where there is one.
@@ -798,7 +798,7 @@ else
     skip "the nightly backup's copy (scripts/check-backup-copy.sh): no restic or python3"
 fi
 # A session's volume copied to the store, restored and archived (ADR
-# new-session-lifecycle), with no cluster. Checked where restic is.
+# 0099), with no cluster. Checked where restic is.
 if command -v restic >/dev/null && command -v python3 >/dev/null; then
     scripts/check-session-tier.sh
 else

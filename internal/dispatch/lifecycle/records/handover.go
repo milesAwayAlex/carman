@@ -11,7 +11,7 @@ import (
 	"carman/internal/dispatch/message"
 )
 
-// The hand-over (ADR new-session-lifecycle): a session at its second
+// The hand-over (ADR 0099): a session at its second
 // compaction, its task's budget or its deadline is asked to write what is
 // done, what is left and where things are, and its task goes on in a new
 // session, started with that and the brief. At a compaction it goes on at

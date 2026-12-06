@@ -1,5 +1,5 @@
 // Package records keeps the task and session records of the session
-// lifecycle (ADR new-session-lifecycle): what a task is, who made it and
+// lifecycle (ADR 0099): what a task is, who made it and
 // on whose behalf, its state and children, and of each of its sessions
 // the tier, the activity, the frozen profile, the volume and what the
 // meter last saw of it. The dispatcher's records are the source of truth;

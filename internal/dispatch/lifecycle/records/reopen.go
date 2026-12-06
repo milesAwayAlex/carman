@@ -11,7 +11,7 @@ import (
 )
 
 // TaskReopened: a finished task opened again, so that its session is
-// resumed (ADR new-session-resume).
+// resumed (ADR 0100).
 const TaskReopened = "lifecycle.task.reopened"
 
 // TaskReopenHeld: a message would have reopened a task that others than

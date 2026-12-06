@@ -50,7 +50,7 @@ rules:
   {{- range $a := .Values.agents }}{{ if hasKey $a "lifecycle" }}{{ $sessionAgents = append $sessionAgents $a.name }}{{ end }}{{ end }}
   {{- if $sessionAgents }}
   - apiGroups: [""]
-    # Each lifecycle session's own volume (ADR new-session-lifecycle):
+    # Each lifecycle session's own volume (ADR 0099):
     # made at its start, and removed only by the tiers, once copied to the
     # store, and only one the runner made (named session-ID). These deletes
     # are held to the runner's objects by dispatcher-admission.yaml.
@@ -272,7 +272,7 @@ spec:
             - name: DISPATCHER_ITEM_ADDERS
               value: {{ toJson $adders | quote }}
             {{- end }}
-            {{- /* The agents whose work is tasks with sessions apart from pods (ADR new-session-lifecycle). */}}
+            {{- /* The agents whose work is tasks with sessions apart from pods (ADR 0099). */}}
             {{- $lifecycleAgents := list }}
             {{- range $a := .Values.agents }}
             {{- if hasKey $a "lifecycle" }}
@@ -322,7 +322,7 @@ spec:
             {{- end }}
             {{- if $lifecycleAgents }}
             {{- with .Values.sessions }}
-            # The sessions' pods (ADR new-session-lifecycle): the grace after a
+            # The sessions' pods (ADR 0099): the grace after a
             # turn, the longest a pod runs, how many run at once (apart from
             # DISPATCHER_MAX_RUNNING), each session's volume, the caches.
             - name: DISPATCHER_SESSION_GRACE
@@ -348,7 +348,7 @@ spec:
               value: agent-session-caches
             {{- end }}
             {{- end }}
-            # The session tiers (ADR new-session-lifecycle): compaction before
+            # The session tiers (ADR 0099): compaction before
             # the lapse, and, where the backup has a store, cold and archive.
             {{- with .Values.sessions }}
             - name: DISPATCHER_SESSION_COMPACT_AFTER

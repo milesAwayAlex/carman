@@ -7,7 +7,7 @@ import (
 )
 
 // What a record says by session, for the session lifecycle's records (ADR
-// new-session-lifecycle): the main conversation's last request and its
+// 0099): the main conversation's last request and its
 // prompt, every answer's weight, ids of the harness's shape only, at most
 // MaxSeen of them.
 func TestR10ARecordSaysWhatItSawOfEachSession(t *testing.T) {

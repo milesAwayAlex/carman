@@ -53,7 +53,7 @@ type Record struct {
 	// Seen is, by session, its last answered request in the record: when
 	// it ended, its prompt (input, cache written and cache read tokens)
 	// and the weighted tokens of all its answers here; what the session
-	// lifecycle's records take (ADR new-session-lifecycle).
+	// lifecycle's records take (ADR 0099).
 	Seen map[string]*SessionSeen `json:"seen,omitempty"`
 	// SeenOver: answers of sessions past MaxSeen, not said by session.
 	SeenOver int64     `json:"seen_over,omitempty"`

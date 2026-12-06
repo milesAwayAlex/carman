@@ -1,5 +1,5 @@
 // Package supervisor is the first process of a lifecycle session's pod
-// (ADR new-session-lifecycle): it runs the harness a turn at a time on the
+// (ADR 0099): it runs the harness a turn at a time on the
 // session's volume, waits out the grace with nothing for the session and
 // then ends the pod, holds the pod while registered commands run, runs
 // those commands (dispatcher run --detach), and is asked by the harness's Stop

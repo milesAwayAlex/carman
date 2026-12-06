@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Checks, without a cluster, the command that moves a session's volume
-# between storage tiers (deploy/agent/session-tier, ADR new-session-lifecycle):
+# between storage tiers (deploy/agent/session-tier, ADR 0099):
 # a cold copy kept and read back, kept once when tried again, refused when it
 # does not match; restored whole into another directory; reduced to an
 # archive that holds the transcripts, the record and the working directories
@@ -238,7 +238,7 @@ grep -q '^work/pushed/\.local/\?	' "$t/arch/ignored.tsv" && grep -q '^work/pushe
 git -C "$t/arch/work/stashed/repo.bundle" bundle list-heads 2>/dev/null | grep -q refs/stash ||
     git bundle list-heads "$t/arch/work/stashed/repo.bundle" | grep -q refs/stash || fail "the stash is not in the bundle"
 grep -q '^+again' "$t/arch/work/hostile/changes.patch" || fail "the hostile repository's change is not kept as a plain patch"
-# What puts a repository back needs (ADR new-session-resume): where HEAD
+# What puts a repository back needs (ADR 0100): where HEAD
 # was and the remotes; and the repositories dropped as all pushed, named.
 [ "$(cat "$t/arch/work/ahead/head")" = "ref: refs/heads/main" ] && grep -qx "$(git -C "$v/work/detached" rev-parse HEAD)" "$t/arch/work/detached/head" ||
     fail "the archive does not say where HEAD was: $(cat "$t/arch/work/ahead/head" "$t/arch/work/detached/head")"

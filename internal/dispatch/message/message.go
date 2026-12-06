@@ -386,7 +386,7 @@ type Service struct {
 	// never).
 	WaitNotice time.Duration
 	// Lifecycle runs the sessions of the agents whose entry says
-	// lifecycle: sessions (ADR new-session-lifecycle); nil: none does.
+	// lifecycle: sessions (ADR 0099); nil: none does.
 	Lifecycle Lifecycle
 	Log       *slog.Logger
 	Now       func() time.Time

@@ -120,7 +120,7 @@ dispatcher account hold NAME 'WHY' [--now]   the owner's, his machine's and the 
 dispatcher plan [--json]                  the owner's: the plan of the model's budget: each account's windows, which
                                           account the proxy should hold now and over the days ahead, what a reset loses
 
-The session lifecycle's tasks (ADR new-session-lifecycle; only where an agent's entry says lifecycle: sessions):
+The session lifecycle's tasks (ADR 0099; only where an agent's entry says lifecycle: sessions):
 dispatcher task create 'TITLE' --done 'CRITERION' [--brief 'TEXT'|-] [--agent A] [--model M] [--effort LEVEL]
         [--budget TOKENS] [--deadline 2h|TIME] [--parent ID] [--top]
                                           the owner's, his machine's, an agent's whose entry says addsItems (on the
@@ -743,7 +743,7 @@ func serve(ctx context.Context) error {
 	var kubeStarter *kube.Starter
 	var agentsOf *kube.Agents
 	// The sessions of agents whose entry says lifecycle: sessions (ADR
-	// new-session-lifecycle): known now, so that no Job of one is started
+	// 0099): known now, so that no Job of one is started
 	// another way; the runner itself is made once the records are there.
 	sessions, err := sessionRunningOf(os.Getenv)
 	if err != nil {
@@ -1061,7 +1061,7 @@ func serve(ctx context.Context) error {
 			readers = append(readers, a)
 		}
 	}
-	// The session lifecycle's records (ADR new-session-lifecycle): off
+	// The session lifecycle's records (ADR 0099): off
 	// unless an agent's entry says lifecycle: sessions.
 	lifecycle, err := lifecycleOf(work, d, messages, priorities.Strongest, logger)
 	if err != nil {

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # A lifecycle session in a pod of its own on a volume of its own (ADR
-# new-session-lifecycle), end to end with a real harness and no model: a
+# 0099), end to end with a real harness and no model: a
 # trial with a proxy of its own in front of the stand-in (ADR 0068), whose
 # answers the task's brief scripts.
 #

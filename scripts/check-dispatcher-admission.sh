@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The admission policies that hold the dispatcher's rights on volumes, pods
 # and Jobs to what the session runner and the CronJob templates do (ADR
-# new-session-lifecycle, "The dispatcher's rights"), tried on a cluster.
+# 0099, "The dispatcher's rights"), tried on a cluster.
 # Run from the owner's machine, which may make a namespace and
 # cluster-scoped objects; it touches no installation.
 #

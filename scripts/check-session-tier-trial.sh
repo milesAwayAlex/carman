@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The session tiers' Jobs in a sandbox trial (ADR new-session-lifecycle):
+# The session tiers' Jobs in a sandbox trial (ADR 0099):
 # a session's volume, as a session's pod lays it out, copied to a restic
 # store by a Job made from the trial's session-tier template, the volume
 # deleted, restored onto a new volume and compared file by file with what

@@ -441,7 +441,7 @@ Add the SDK's `SessionStore` resume later for short waits. A cold resume
 re-reads the whole transcript at full price, because the prompt cache has
 expired by then.
 
-### Sessions apart from pods: tasks and their records (ADR new-session-lifecycle, proposed)
+### Sessions apart from pods: tasks and their records (ADR 0099, proposed)
 
 Being built behind a switch: an agent whose entry says `lifecycle:
 sessions` (the chart gives the dispatcher `DISPATCHER_LIFECYCLE_AGENTS`)
@@ -488,7 +488,7 @@ sessions' pods ended (the pods deleted, their Jobs left to end and be
 recorded); a session that finishes its own
 task ends its pod when that turn is over.
 
-### A session's pods (ADR new-session-lifecycle, proposed)
+### A session's pods (ADR 0099, proposed)
 
 For an agent whose entry says `lifecycle: sessions`, each task's session has
 a volume of its own (a PVC `session-ID`, made by the dispatcher at the
@@ -537,7 +537,7 @@ agent's shared folder's among them) or secret that no CronJob template
 names (`sessions.deletePolicy`; the Job policy
 without the lifecycle: `dispatcher.jobPolicy`, off until tried on a cluster).
 
-### A session's storage tiers (ADR new-session-lifecycle, proposed)
+### A session's storage tiers (ADR 0099, proposed)
 
 For an agent whose entry says `lifecycle: sessions`, a session outlives its
 pods: its volume holds the conversation and the working directory, and a pod
@@ -596,7 +596,7 @@ seconds, from the records alone:
   it was made (`session-tier forget`, only that session's archive
   snapshot), the record kept, the tier `forgotten`; a wake while it runs
   waits for it.
-- **Resuming** (ADR new-session-resume, proposed). A message for a session
+- **Resuming** (ADR 0100, proposed). A message for a session
   whose task finished reopens the task, by the message's sender (not the
   dispatcher's own messages, nor a session of the same task, nor an
   answer but the owner's, which waits with the session for its next
@@ -637,7 +637,7 @@ was lost finds what an earlier try kept. A failed step is tried again after
 15 minutes, doubling to six hours. The times and sizes are the chart's
 `sessions:` block.
 
-### A session's hand-over (ADR new-session-lifecycle, proposed)
+### A session's hand-over (ADR 0099, proposed)
 
 A task outlives its sessions too. Each minute the dispatcher looks at each
 task's live session: at its second compaction (counted from its harness's

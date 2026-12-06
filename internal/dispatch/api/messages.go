@@ -205,7 +205,7 @@ func (s *Server) presence(_ http.ResponseWriter, r *http.Request, _ Role) (any, 
 		return nil, messageErr(err)
 	}
 	// A lifecycle session's compactions are counted, for its hand-over at
-	// the second (ADR new-session-lifecycle): from its PostCompact hook,
+	// the second (ADR 0099): from its PostCompact hook,
 	// not the SessionStart that follows a compaction (message.CompactStart).
 	if s.Runner != nil && p.Compacted != "" && p.Compacted != message.CompactStart && c.Pod != "" && !c.Owner && !c.Host {
 		if err := s.Runner.Compacted(r.Context(), c.Agent, c.Pod, p.Session, p.Compacted); err != nil && !errors.Is(err, runner.ErrNotRun) && !errors.Is(err, dispatch.ErrNotFound) && s.Log != nil {

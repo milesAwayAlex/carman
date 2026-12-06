@@ -749,7 +749,7 @@ func TestR6_OnlyTheCurrentPodReports(t *testing.T) {
 	}
 }
 
-// A hand-over (ADR new-session-lifecycle): the session's compactions are
+// A hand-over (ADR 0099): the session's compactions are
 // counted from its own pod only; once it has handed over, the next session
 // starts on its volume, no new one made, and the old pod's end leaves the
 // old session passed, not hot.

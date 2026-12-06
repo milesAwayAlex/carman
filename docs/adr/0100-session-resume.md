@@ -1,6 +1,6 @@
-# Any session can be resumed: a finished task is reopened, from any tier
+# 0100: Any session can be resumed: a finished task is reopened, from any tier
 
-Status: Proposed (2026-12-06). Amends ADR new-session-lifecycle in four
+Status: Proposed (2026-12-06). Amends ADR 0099 in four
 points: an ended session of a finished task can be woken again, an
 archive is forgotten at an age, a task held after its hand-over keeps
 its volume and what was sent to it, and six sessions' pods run at once,
@@ -8,7 +8,7 @@ not three. The rest of that record stands.
 
 ## Context
 
-Under ADR new-session-lifecycle a session ended with its task: a message
+Under ADR 0099 a session ended with its task: a message
 for it once the task had finished was recorded "not woken", and a pod's
 start for it was refused (`runner/job.go`). The owner, 2026-12-06: a
 finished session that cannot be resumed is "directly against my vision";

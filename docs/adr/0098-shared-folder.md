@@ -52,7 +52,7 @@ an agent's job template (the session runner's Jobs). An entry with
 with `subPath: NAME`; no container that runs the agent mounts the
 directory itself. The node path is one path for every agent, so a policy that admits
 node directories by path (the dispatcher's admission policy, ADR
-new-session-lifecycle) has one more path to admit, and no path per agent.
+0099) has one more path to admit, and no path per agent.
 
 **The folder is made as the agent.** An init container, `share-folder`,
 in the agent's image, as the agent's user with no added capability, makes

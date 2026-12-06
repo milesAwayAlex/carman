@@ -19,7 +19,7 @@ import (
 )
 
 // sessionRunning is the session runner's place in the dispatcher (ADR
-// new-session-lifecycle): known from the start, so that the starter and
+// 0099): known from the start, so that the starter and
 // messaging treat a lifecycle agent's work as a session's from their first
 // moment, and filled once the records are there.
 type sessionRunning struct {

@@ -206,7 +206,7 @@ func TestR6_VolumesMadeElsewhere(t *testing.T) {
 	}
 }
 
-// R6 (ADR new-session-resume): through the records, a message reopens a
+// R6 (ADR 0100): through the records, a message reopens a
 // finished task whose session was archived, and the restore says on the
 // record, for its next pod, that it came from the archive; an archive at
 // its age is forgotten, and a session reopened after is woken on a new

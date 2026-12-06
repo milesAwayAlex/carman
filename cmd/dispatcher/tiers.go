@@ -10,7 +10,7 @@ import (
 	"carman/internal/dispatch/lifecycle/tiers"
 )
 
-// tiersOf starts the session tiers' reconciler (ADR new-session-lifecycle)
+// tiersOf starts the session tiers' reconciler (ADR 0099)
 // beside the lifecycle's records and runner, and gives the runner the
 // volume a wake mounts. Nil when the lifecycle is off.
 func tiersOf(work context.Context, svc *records.Service, run *runner.Runner, logger *slog.Logger) (*tiers.Reconciler, error) {

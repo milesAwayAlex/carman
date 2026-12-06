@@ -248,7 +248,7 @@ setting in the values:
   encrypted with the repository's password before they leave the pod; the
   store's keys alone do not read them. Whoever has the password and the
   store reads all of it, as they read the library already.
-- **Sessions' copies** (ADR new-session-lifecycle, proposed). For an agent
+- **Sessions' copies** (ADR 0099, proposed). For an agent
   whose entry says `lifecycle: sessions`, a session's volume is copied to
   the same repository, with the same secret and account, once nothing needs
   it (`sessions.coldAfter`), deleted, and put back on a new volume when the
@@ -256,7 +256,7 @@ setting in the values:
   the copy is reduced to the transcript, the record and the work not
   pushed (files a repository ignores are not kept), and the archive is
   forgotten 180 days after it was made (`sessions.archiveDays`, 0 to keep
-  archives for ever; ADR new-session-resume). Without `backup.enabled` sessions stay on
+  archives for ever; ADR 0100). Without `backup.enabled` sessions stay on
   their volumes. The copies are snapshots under the host name `sessions`,
   tagged `session=ID`, `copy=NAME` and `tier=cold` or `tier=archive`, apart
   from the nightly copies (its forget touches only its own host's):
@@ -1112,7 +1112,7 @@ carman read MESSAGE-ID       # mark one read
 ```
 
 Where an agent's entry says `lifecycle: sessions` (ADR
-new-session-lifecycle, proposed; off as shipped), its work is tasks, and
+0099, proposed; off as shipped), its work is tasks, and
 `carman queue` begins with them: each tree with its state, what it waits
 on, its age, its latest session's tier, children finished of all, tokens
 and progress, an escalated, failed or stalled one first. You give one from
@@ -1137,7 +1137,7 @@ dispatcher (`dispatch status` shows why). Neither is refused, a message
 to the agent neither. A task made of a message to the agent
 has a budget of `sessions.messageBudget` weighted tokens (20M) unless the
 message gives one. A message for a session whose task finished reopens
-it, with that budget more (ADR new-session-resume); an answer does not,
+it, with that budget more (ADR 0100); an answer does not,
 and others than you reopen a task at most `sessions.maxReopenings` times
 (3) since you last did (`dispatch task reopen ID 'WHY'`), past which the
 message waits for you and you are told once. A session puts a child on the strongest model only

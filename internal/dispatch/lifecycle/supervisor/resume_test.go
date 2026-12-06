@@ -15,7 +15,7 @@ import (
 	"carman/internal/dispatch/message"
 )
 
-// R6 (ADR new-session-resume): a session whose task was reopened is told
+// R6 (ADR 0100): a session whose task was reopened is told
 // so at its pod's first turn, with where its storage came back from, and
 // the turn's report says it was told; a forgotten one starts a new
 // conversation with its task and is told nothing was kept.
@@ -239,7 +239,7 @@ func TestR6_AnArchiveIsPutBack(t *testing.T) {
 	}
 }
 
-// R6, the review of new-session-resume: a remote's credentials are not put
+// R6, the review of 0100: a remote's credentials are not put
 // back nor told, from an archive made before the reduce scrubbed them.
 func TestR6_ARemotesCredentialsAreScrubbed(t *testing.T) {
 	for in, want := range map[string]string{

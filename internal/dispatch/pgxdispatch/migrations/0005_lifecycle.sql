@@ -1,4 +1,4 @@
--- The session lifecycle's records (ADR new-session-lifecycle): a task and
+-- The session lifecycle's records (ADR 0099): a task and
 -- each of its sessions, one JSON value each, with the columns they are
 -- chosen by. Every change to them is written with its lifecycle.* event in
 -- the same transaction (internal/dispatch/lifecycle/records).

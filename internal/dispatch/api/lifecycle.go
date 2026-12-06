@@ -9,7 +9,7 @@ import (
 	"carman/internal/dispatch/lifecycle/records"
 )
 
-// The session lifecycle's tasks (ADR new-session-lifecycle). Who may do
+// The session lifecycle's tasks (ADR 0099). Who may do
 // what is the records package's to say.
 
 func (s *Server) lifecycle(r *http.Request) (*records.Service, error) {

@@ -554,7 +554,7 @@ spec:
 {{- range $a := .Values.agents }}{{ if hasKey $a "lifecycle" }}{{ $sessionAgents = append $sessionAgents $a.name }}{{ end }}{{ end }}
 {{- if and $sessionAgents .Values.sessions.cache.storage }}
 ---
-# Caches every lifecycle session's pod shares (ADR new-session-lifecycle):
+# Caches every lifecycle session's pod shares (ADR 0099):
 # Go's build and module caches and npm's, which can be made again and are
 # not a session's.
 apiVersion: v1
@@ -580,7 +580,7 @@ spec:
 ---
 {{ include "agent.mcpConfigMap" (dict "name" (printf "agent-%s-mcp" .name) "mcp" .mcp "agent" .name "root" $) }}
 {{- end }}
-{{- if and .interactive .lifecycle }}{{ fail (printf "agent %s: lifecycle: sessions is not for an interactive agent in this round (ADR new-session-lifecycle)" .name) }}{{ end }}
+{{- if and .interactive .lifecycle }}{{ fail (printf "agent %s: lifecycle: sessions is not for an interactive agent in this round (ADR 0099)" .name) }}{{ end }}
 {{- if .interactive }}
 ---
 # An interactive agent: one pod that stays, with a home that outlives it.
@@ -641,7 +641,7 @@ spec:
   # it too; the dispatcher refuses to start one whose CronJob is not.
   {{- if and .dispatched (not .schedule) }}{{ fail (printf "agent %s: dispatched needs a schedule" .name) }}{{ end }}
   {{- /* A lifecycle agent's CronJob is the template of its sessions' pods
-  (ADR new-session-lifecycle): only the dispatcher's runner starts one. */}}
+  (ADR 0099): only the dispatcher's runner starts one. */}}
   {{- if and .lifecycle .schedule }}{{ fail (printf "agent %s: lifecycle: sessions takes no schedule: its work is tasks, and a schedule is the dispatcher's (dispatcher.schedules)" .name) }}{{ end }}
   suspend: {{ if or .dispatched .lifecycle }}true{{ else if .schedule }}{{ .suspend | default false }}{{ else }}true{{ end }}
   # A cluster that was not running at the scheduled time (a laptop asleep)

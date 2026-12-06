@@ -1,5 +1,5 @@
 #!/bin/sh
-# Moves a session's volume between storage tiers (ADR new-session-lifecycle):
+# Moves a session's volume between storage tiers (ADR 0099):
 # a cold copy in the installation's restic repository, back onto a volume,
 # and reduced to an archive. The dispatcher's reconciler runs it in a Job.
 #

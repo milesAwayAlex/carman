@@ -1,4 +1,4 @@
-# Sessions live apart from pods: a task's session runs, suspends hot, goes cold and is archived
+# 0099: Sessions live apart from pods: a task's session runs, suspends hot, goes cold and is archived
 
 Status: Proposed (2026-12-05). Being built behind a switch; nothing changes
 for an agent whose entry does not turn it on.
@@ -199,7 +199,7 @@ which must be the caller's).
    settled. A session at its second compaction, its budget or its deadline
    writes a hand-over and its task continues in a new session. A message
    for a session whose task finished reopens the task and resumes the
-   session from whatever tier it is on (ADR new-session-resume).
+   session from whatever tier it is on (ADR 0100).
 
 ### Keeping a task going
 
@@ -326,7 +326,7 @@ counted: the tiers try compaction again themselves.
   resumes, and its pod puts its repositories back from their bundles
   before the first turn, which is told what the archive dropped; an
   archive is forgotten `sessions.archiveDays` (90) after it was made (ADR
-  new-session-resume).
+  0100).
 - A step's Job is named for the step and the time it started
   (`copy-SESSION-UNIX`), so no Job of an earlier step answers for a later
   one; a copy abandoned for a wake has its Job deleted, and the step that
@@ -462,7 +462,7 @@ counted: the tiers try compaction again themselves.
   any of the task's sessions, and goes on when the next session starts;
   the held session's volume is kept for it, and a next session whose
   predecessor's volume went cold is restored from that copy (ADR
-  new-session-resume).
+  0100).
 
 ### Running shells
 
@@ -491,7 +491,7 @@ left for later.
   holds the sessions' pods to one node.
 - **Their own places.** The sessions' pods are counted in a pool of the
   dispatcher's own (`TaskSpec.Pool`, `dispatch.Config.Pools`): at most
-  `sessions.maxRunning` (6; ADR new-session-resume) run or start at once, apart from
+  `sessions.maxRunning` (6; ADR 0100) run or start at once, apart from
   `dispatcher.maxRunning`, so a pod that lives for hours (held by a
   registered command, or waiting for its volume) holds no place of the
   installation's other work; admission is given the pool's running tasks

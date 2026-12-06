@@ -26,7 +26,7 @@
 #   BACKUP_KEEP         which copies to keep, as restic's forget takes it
 #                       (for example: --keep-daily 30 --keep-weekly 12); all, if not set
 #   BACKUP_RETRY_LOCK   how long forget, prune and check wait for a lock another
-#                       holds (a session's tier Job, ADR new-session-lifecycle): 10m if not set
+#                       holds (a session's tier Job, ADR 0099): 10m if not set
 # A tree of files as a tar stream. Names in a stable order, so that restic,
 # which cuts a stream where its content says, finds last night's chunks
 # again and stores only what was added. A transcript is appended to line by

@@ -108,7 +108,7 @@ func TestS2TaskOfAMessageIsMadeOnce(t *testing.T) {
 	}
 }
 
-// R6 (ADR new-session-resume): the router's reopening is told whether the
+// R6 (ADR 0100): the router's reopening is told whether the
 // message is an answer: another agent's answer to a session whose task
 // finished does not reopen it (it waits with the session), a new message
 // does.

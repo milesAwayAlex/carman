@@ -23,7 +23,7 @@ func (st cliStarter) Begin(ctx context.Context, task string) (records.Session, e
 
 // The owner's view of the lifecycle's tasks (carman queue): a tree, what
 // needs him first, with what each waits on, its age, tier, children done
-// of all, tokens and progress (ADR new-session-lifecycle).
+// of all, tokens and progress (ADR 0099).
 func TestR10TheOwnersTreeOfTasks(t *testing.T) {
 	l := &records.Service{Store: records.NewMemory()}
 	l.Starter = cliStarter{l}

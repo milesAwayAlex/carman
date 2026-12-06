@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The session lifecycle whole, in one sandbox trial (ADR new-session-lifecycle):
+# The session lifecycle whole, in one sandbox trial (ADR 0099):
 # a live trial dispatcher with `lifecycle: sessions` on one agent, a real
 # harness, and the stand-in for the model (no model is asked), its answers
 # scripted turn by turn by the task's brief (the stand-in's when-lines).

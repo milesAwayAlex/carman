@@ -1,5 +1,5 @@
 // Package runner runs the sessions of agents whose entry says lifecycle:
-// sessions (ADR new-session-lifecycle): each session in a pod of its own on
+// sessions (ADR 0099): each session in a pod of its own on
 // a volume of its own, a Job for each wake made from the agent's own job
 // template with the session's model and effort, with a supervisor as the pod's
 // first process (cmd/dispatcher supervise).

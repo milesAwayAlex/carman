@@ -44,7 +44,7 @@ are made from: kept in step with them by internal/chartcheck. */}}
 {{- $cache := ternary "agent-session-caches" "" (not (empty $v.sessions.cache.storage)) }}
 {{- $match := printf "request.userInfo.username == \"system:serviceaccount:%s:dispatcher\"" $ns }}
 # The dispatcher's rights on PVCs, pods and Jobs, held by the cluster
-# (ADR new-session-lifecycle, "The dispatcher's rights"). RBAC grants them
+# (ADR 0099, "The dispatcher's rights"). RBAC grants them
 # on every such object of the namespace; these policies look at the
 # dispatcher's account alone and refuse it what the session runner and the
 # CronJob templates do not do. Cluster-scoped, so named for the namespace.

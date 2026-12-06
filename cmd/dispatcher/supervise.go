@@ -22,7 +22,7 @@ import (
 )
 
 // supervise is the first process of a lifecycle session's pod (ADR
-// new-session-lifecycle): what the runner's Job gives it is in its
+// 0099): what the runner's Job gives it is in its
 // environment.
 func supervise(ctx context.Context) error {
 	cfg := supervisor.Config{

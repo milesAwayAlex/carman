@@ -31,7 +31,7 @@ dispatcher task extend ID [--budget TOKENS] [--deadline 2h|TIME]
 dispatcher task reopen ID ['WHY'] [--budget TOKENS] [--deadline 2h|TIME]   (the owner; a message to its session reopens it too)`
 
 // taskCmd is `dispatcher task ...`: the session lifecycle's tasks (ADR
-// new-session-lifecycle).
+// 0099).
 func taskCmd(ctx context.Context, c *api.Client, pos []string, flags map[string][]string, out io.Writer) error {
 	cmd := "list"
 	if len(pos) > 0 {

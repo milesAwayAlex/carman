@@ -37,7 +37,7 @@ func lifecycle(t *testing.T) (*records.Service, *Dispatcher) {
 }
 
 // The records on Postgres: a tree, its rules, a session's events, and a
-// change that fails leaving nothing (ADR new-session-lifecycle).
+// change that fails leaving nothing (ADR 0099).
 func TestR2LifecycleRecordsOnPostgres(t *testing.T) {
 	s, d := lifecycle(t)
 	ctx := context.Background()
@@ -126,7 +126,7 @@ func TestR2LifecycleRecordsOnPostgres(t *testing.T) {
 }
 
 // The meter's records reach the sessions' records once each (ADR
-// new-session-lifecycle): last request, prompt and usage.
+// 0099): last request, prompt and usage.
 func TestR10LifecycleTakesTheMetersRecords(t *testing.T) {
 	s, d := lifecycle(t)
 	ctx := context.Background()
@@ -305,7 +305,7 @@ func TestN6AWakeForAnEndedSessionEnds(t *testing.T) {
 	}
 }
 
-// R6 (ADR new-session-resume): on Postgres, a finished task reopened by a
+// R6 (ADR 0100): on Postgres, a finished task reopened by a
 // message is among the open tasks again and its session among those that
 // have not ended, so the runner and the tiers take it up as any other.
 func TestR6AReopenedTaskOnPostgres(t *testing.T) {

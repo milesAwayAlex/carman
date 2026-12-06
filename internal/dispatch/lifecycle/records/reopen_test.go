@@ -25,7 +25,7 @@ func askAll(t *testing.T, s *Service) {
 	}
 }
 
-// R6 (ADR new-session-resume): a message for a session whose task finished
+// R6 (ADR 0100): a message for a session whose task finished
 // reopens the task by its sender and resumes the session, with its
 // conversation; what the task was is kept, its budget gives what a
 // message's task would from now, and a deadline that passed is dropped.
@@ -281,7 +281,7 @@ func toldOwner(tl *told, words string) int {
 	return n
 }
 
-// R6, the review of new-session-resume: a reopening by others than the
+// R6, the review of 0100: a reopening by others than the
 // owner gives a message's budget even to a task that had none; an answer
 // does not reopen (it waits with the session) unless it is the owner's;
 // and others reopen a task as often as MaxReopenings since the owner last

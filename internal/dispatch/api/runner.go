@@ -9,7 +9,7 @@ import (
 )
 
 // sessionReport: a lifecycle session's supervisor says what its pod is
-// doing (ADR new-session-lifecycle); the reply to its start is the wake's
+// doing (ADR 0099); the reply to its start is the wake's
 // input.
 func (s *Server) sessionReport(_ http.ResponseWriter, r *http.Request, _ Role) (any, error) {
 	if s.Runner == nil {

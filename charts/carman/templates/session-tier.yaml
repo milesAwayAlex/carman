@@ -2,7 +2,7 @@
 {{- range .Values.agents }}{{ if eq (toString .lifecycle) "sessions" }}{{ $lifecycle = append $lifecycle .name }}{{ end }}{{ end }}
 {{- if and .Values.dispatcher.enabled .Values.backup.enabled $lifecycle }}
 # What moves a session's volume between storage tiers (ADR
-# new-session-lifecycle): a copy to the backup's restic repository and back,
+# 0099): a copy to the backup's restic repository and back,
 # and an archive. The dispatcher's runner makes each Job from this template,
 # with the session's volume at /session, an empty directory at /scratch and
 # the command (session-tier copy|restore|archive) in place of this one. It

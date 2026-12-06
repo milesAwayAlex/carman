@@ -145,7 +145,7 @@ type Server struct {
 	// Budget is the owner's priorities for the model's usage.
 	Budget *budget.Service
 	// Lifecycle is the session lifecycle's tasks and sessions (ADR
-	// new-session-lifecycle); nil keeps none.
+	// 0099); nil keeps none.
 	Lifecycle *records.Service
 	// Runner runs the lifecycle's sessions, each in a pod of its own; nil
 	// where none is run.
@@ -158,7 +158,7 @@ type Server struct {
 // Reserved are the prefixes of the types only the dispatcher, its job
 // watcher and the owner write (installation.*: what a deploy says it
 // deployed; lifecycle.*: the lifecycle's records, ADR
-// new-session-lifecycle; notice.*: the records of notices, which a caller
+// 0099; notice.*: the records of notices, which a caller
 // of notify-owner makes through /v1/notices); and, for model.*, the meter.
 var Reserved = []string{"task.", "job.", "schedule.", "installation.", records.Prefix, MeterPrefix, "notice."}
 

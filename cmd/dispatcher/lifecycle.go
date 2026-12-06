@@ -18,7 +18,7 @@ import (
 )
 
 // lifecycleAgents are the agents whose entry says lifecycle: sessions
-// (ADR new-session-lifecycle), as the chart gives them.
+// (ADR 0099), as the chart gives them.
 func lifecycleAgents(getenv func(string) string) []string {
 	var out []string
 	for _, a := range strings.Split(getenv("DISPATCHER_LIFECYCLE_AGENTS"), ",") {
