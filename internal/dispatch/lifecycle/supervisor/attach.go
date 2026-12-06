@@ -44,19 +44,21 @@ type AttachInfo struct {
 
 // How long a terminal may be away before the person counts as gone (a
 // dropped connection comes back sooner), how long a pod opened for a
-// person waits for him, and how often the harness's window is looked at.
+// person waits for him, how often the harness's window is looked at, and
+// how long an idle wait for messages is at most, so that a person who asks
+// to go in is seen.
 var (
 	attachLinger = 15 * time.Second
 	attachWait   = 5 * time.Minute
 	attachLook   = 2 * time.Second
+	attachPoll   = 3 * time.Second
 )
 
 // attachState is the supervisor's part of a person's terminal.
 type attachState struct {
-	wanted bool               // asked, not opened yet
-	open   bool               // the harness runs at a terminal
-	busy   bool               // a turn of it runs, as its hooks say
-	kick   context.CancelFunc // ends the idle wait for messages
+	wanted bool // asked, not opened yet
+	open   bool // the harness runs at a terminal
+	busy   bool // a turn of it runs, as its hooks say
 	// closing: the pod is ending; nothing more is opened.
 	closing bool
 	// leftAt is when the person left the last time.
@@ -90,19 +92,17 @@ func (s *Supervisor) attachAsked(session string) Response {
 	defer s.mu.Unlock()
 	a := &s.attach
 	switch {
+	case a.failed != "":
+		// Said before that the pod is ending: it is why.
+		why := a.failed
+		a.failed = ""
+		return Response{Error: "the harness could not be opened: " + why}
 	case a.closing:
 		return Response{Error: "this pod is ending (its grace passed with nothing for the session); go to the session again and it is woken for you"}
 	case a.open:
 		return Response{Attach: &AttachInfo{Ready: true, Note: s.noteForPerson()}}
-	case a.failed != "":
-		why := a.failed
-		a.failed = ""
-		return Response{Error: "the harness could not be opened: " + why}
 	}
 	a.wanted = true
-	if a.kick != nil {
-		a.kick()
-	}
 	waiting := "the session is being opened for you"
 	if s.harness != 0 {
 		waiting = "a turn of the session runs (it was given something to do); you are let in when it ends"
@@ -157,21 +157,6 @@ func (s *Supervisor) attachWanted() bool {
 	return s.attach.wanted && !s.attach.open
 }
 
-// waitKicked is ctx, ended also when a person asks to go in, so that the
-// idle wait for messages ends at once; done releases it.
-func (s *Supervisor) waitKicked(ctx context.Context) (context.Context, func()) {
-	kctx, cancel := context.WithCancel(ctx)
-	s.mu.Lock()
-	s.attach.kick = cancel
-	s.mu.Unlock()
-	return kctx, func() {
-		s.mu.Lock()
-		s.attach.kick = nil
-		s.mu.Unlock()
-		cancel()
-	}
-}
-
 // closingNow says the pod ends now, unless a person asked to go in, which
 // goes first: it gives false then.
 func (s *Supervisor) closingNow() bool {
@@ -206,8 +191,8 @@ func (s *Supervisor) isBusy() bool {
 // attend opens the harness at the person's terminal and keeps it until he
 // has left and its turn is over, or it was ended there, or the pod ends.
 // The session is then headless again; the grace counts from his leaving
-// (attach.leftAt).
-func (s *Supervisor) attend(ctx context.Context) error {
+// (attach.leftAt). It says whether the harness was opened at all.
+func (s *Supervisor) attend(ctx context.Context) (bool, error) {
 	ih := s.Harness.(Interactive)
 	p := s.reply.Profile
 	t := Turn{Session: s.Session, Resume: s.Transcript() != "", Model: p.Model, Effort: p.Effort, Flags: s.flags,
@@ -219,7 +204,7 @@ func (s *Supervisor) attend(ctx context.Context) error {
 		s.mu.Lock()
 		s.attach.wanted, s.attach.failed = false, err.Error()
 		s.mu.Unlock()
-		return nil
+		return false, nil
 	}
 	opened := s.now()
 	s.mu.Lock()
@@ -279,5 +264,5 @@ func (s *Supervisor) attend(ctx context.Context) error {
 	// dispatcher's, not the person's.
 	_ = s.D.Present(actx, message.Idle)
 	s.logf("the harness at the terminal was ended (%s); the session is headless again", why)
-	return ctx.Err()
+	return true, ctx.Err()
 }

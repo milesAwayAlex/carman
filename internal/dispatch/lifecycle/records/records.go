@@ -229,6 +229,9 @@ type Session struct {
 	// Pod is the pod that runs it now, as its runner last heard; empty
 	// when none does. Only that pod reports on it.
 	Pod string `json:"pod,omitempty"`
+	// PodKind is what that pod was started for (start, a wake, attach,
+	// compact), as it said.
+	PodKind string `json:"pod_kind,omitempty"`
 	// From the meter's records: when it last asked the model, how large
 	// that prompt was (input, cache read and cache written, in tokens),
 	// and what it used in all, weighted.
@@ -302,12 +305,12 @@ type Session struct {
 	Attached *Attachment `json:"attached,omitempty"`
 }
 
-// Attachment is a person's terminal at a session: the pod, since when,
-// and who asked to go to it.
+// Attachment is a person's terminal at a session: the pod, and since
+// when. Who asked to go to it is the opening's (session.opening) and the
+// attach event's; the pod does not know it.
 type Attachment struct {
 	Pod string    `json:"pod"`
 	At  time.Time `json:"at"`
-	By  string    `json:"by,omitempty"`
 }
 
 // HandoverAsk is the dispatcher's request for a hand-over.

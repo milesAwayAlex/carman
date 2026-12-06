@@ -3,6 +3,7 @@ package supervisor
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -58,9 +59,9 @@ func (h *termHarness) state() (opened, closed int) {
 // quickAttach shortens how long a terminal may be away, how long a pod
 // waits for a person, and how often the window is looked at.
 func quickAttach(t *testing.T, linger, within time.Duration) {
-	l, w, look := attachLinger, attachWait, attachLook
-	attachLinger, attachWait, attachLook = linger, within, 20*time.Millisecond
-	t.Cleanup(func() { attachLinger, attachWait, attachLook = l, w, look })
+	l, w, look, poll := attachLinger, attachWait, attachLook, attachPoll
+	attachLinger, attachWait, attachLook, attachPoll = linger, within, 20*time.Millisecond, 50*time.Millisecond
+	t.Cleanup(func() { attachLinger, attachWait, attachLook, attachPoll = l, w, look, poll })
 }
 
 func termSupervisor(t *testing.T, lifecycle string) (*Supervisor, *fakeD, *termHarness) {
@@ -272,4 +273,58 @@ func TestR6TheFirstStartAsksNothing(t *testing.T) {
 			t.Errorf("%s is not trusted: %s", dir, b)
 		}
 	}
+}
+
+// R6: a forgotten session woken for a person (nothing of its conversation
+// kept) runs no turn of its own, not its task's brief: he is let in, on a
+// conversation that starts again.
+func TestR6_AForgottenSessionWokenForAPersonRunsNoBrief(t *testing.T) {
+	quickAttach(t, 100*time.Millisecond, time.Second)
+	s, _, h := termSupervisor(t, runner.Attach)
+	os.RemoveAll(filepath.Join(s.Dir, "projects"))
+	done := run(t, s)
+	askUntilOpen(t, s)
+	h.set(1, true)
+	time.Sleep(100 * time.Millisecond)
+	h.set(0, false)
+	wait(t, done, 5*time.Second)
+	if len(h.all()) != 0 {
+		t.Errorf("turns ran for it: %+v", h.all())
+	}
+	h.tm.Lock()
+	defer h.tm.Unlock()
+	if len(h.opened) != 1 || h.opened[0].Resume {
+		t.Errorf("opened %+v; want one, not resumed", h.opened)
+	}
+}
+
+// failingTerm is a harness that cannot be opened at a terminal.
+type failingTerm struct{ *termHarness }
+
+func (failingTerm) Open(context.Context, Turn) (int, error) {
+	return 0, errors.New("this pod has no tmux")
+}
+
+// R6: a harness that cannot be opened says why to the person who asked,
+// and the pod is not ended under him first.
+func TestR6_AHarnessThatCannotBeOpenedSaysWhy(t *testing.T) {
+	quickAttach(t, 100*time.Millisecond, 300*time.Millisecond)
+	s, _, h := termSupervisor(t, runner.Attach)
+	s.Harness = failingTerm{h}
+	s.Grace = 500 * time.Millisecond
+	done := run(t, s)
+	var last Response
+	for end := time.Now().Add(3 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		resp, err := Ask(s.Socket, Request{Op: "attach", Session: sid})
+		if err != nil && resp.Error == "" {
+			continue
+		}
+		if last = resp; resp.Error != "" {
+			break
+		}
+	}
+	if !strings.Contains(last.Error, "could not be opened: this pod has no tmux") {
+		t.Errorf("told %+v", last)
+	}
+	wait(t, done, 5*time.Second)
 }

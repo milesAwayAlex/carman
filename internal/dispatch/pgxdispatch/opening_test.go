@@ -577,7 +577,13 @@ func TestR6AttachedLifecycleSessionIsTheOwnersStart(t *testing.T) {
 	if err := s.Opening(ctx, owner, message.OpeningRequest{Agent: "dreamer", Session: "life-1", InPod: apod.Pod, How: "carman go: attached to a lifecycle session", From: "host mac"}); err != nil {
 		t.Fatal(err)
 	}
-	c.add(2 * time.Second)
+	// He waits at his terminal while a headless turn runs, longer than an
+	// opening waits elsewhere: a word for one pod lasts as long as the pod.
+	if err := s.Present(ctx, apod, message.Presence{Session: "life-1", Kind: "headless", State: message.Busy, Task: wake, Attempt: wake + "#1"}); err != nil {
+		t.Fatal(err)
+	}
+	c.add(20 * time.Minute)
+	headless(apod, wake)
 	interactive(apod, wake)
 	if got := by(apod); got.By != message.Owner || !got.Running || got.How != "carman go: attached to a lifecycle session" {
 		t.Errorf("the harness at his terminal, in the pod his word names: %+v", got)

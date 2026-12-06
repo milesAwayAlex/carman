@@ -195,3 +195,43 @@ func TestR6_AttachToAPodAFinishedTaskAndAHandOver(t *testing.T) {
 		t.Fatal("a session nobody knows was attached")
 	}
 }
+
+// R6: a pod that went without saying so while a person was at it leaves
+// nobody at the session: it is not listed as open at a terminal.
+func TestR6_APodGoneWhileAttachedIsNotAttached(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	sid := h.task("a change").Sessions[0]
+	h.pod("p1", sid)
+	h.runner.Report(ctx, "builder", "p1", Report{Session: sid, Kind: KindPod, Lifecycle: Start, Harness: "2.1.332"})
+	if _, err := h.runner.Report(ctx, "builder", "p1", Report{Session: sid, Kind: KindAttached}); err != nil {
+		t.Fatal(err)
+	}
+	delete(h.api.pods, "p1")
+	h.now = h.now.Add(2 * time.Minute)
+	list, _ := h.records.Sessions(ctx, records.SessionFilter{})
+	if n, err := h.runner.Reconcile(ctx, list); err != nil || n != 1 {
+		t.Fatalf("reconciled %d, %v", n, err)
+	}
+	if s, _, _ := h.records.Session(ctx, sid); s.Tier != records.TierHot || s.Attached != nil {
+		t.Fatalf("tier %s, attached %+v", s.Tier, s.Attached)
+	}
+}
+
+// R6: a session in a pod only to compact it is not gone to there (it opens
+// nothing at a terminal): he is told it compacts, and waits for it to go.
+func TestR6_AttachWaitsForACompaction(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	sid := h.task("a change").Sessions[0]
+	h.suspend(sid, "p1")
+	h.pod("pc", sid)
+	if _, err := h.runner.Report(ctx, "builder", "pc", Report{Session: sid, Kind: KindPod, Lifecycle: Compact}); err != nil {
+		t.Fatal(err)
+	}
+	before := len(h.submitted)
+	st, err := h.runner.Attach(ctx, sid, "owner")
+	if err != nil || st.Ready || !strings.Contains(st.Doing, "compacting") || len(h.submitted) != before {
+		t.Fatalf("while it compacts: %+v, %v", st, err)
+	}
+}

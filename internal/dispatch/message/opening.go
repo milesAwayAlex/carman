@@ -47,6 +47,11 @@ const openersMark = "openers.since"
 // openingLasts is how long an opening waits for its session to start.
 const openingLasts = 5 * time.Minute
 
+// openingInPodLasts is how long an opening for one pod waits: as long as a
+// pod lives (sessions.podDeadline). It is taken there once; a person may
+// wait for a turn to end before his start comes.
+const openingInPodLasts = 12 * time.Hour
+
 // Opening is who opened (or opened again, or closed) a session.
 type Opening struct {
 	// By is who said so, as the dispatcher knows the caller by its token:
@@ -309,7 +314,14 @@ func (s *Service) openingOf(ctx context.Context, x Session, before *Session, inP
 	var found []Opening
 	for _, r := range recs {
 		var o OpeningRecord
-		if json.Unmarshal(r.Data, &o) != nil || o.Agent != x.Agent || s.now().Sub(o.At) > openingLasts {
+		if json.Unmarshal(r.Data, &o) != nil || o.Agent != x.Agent {
+			continue
+		}
+		lasts := openingLasts
+		if o.InPod != "" {
+			lasts = openingInPodLasts
+		}
+		if s.now().Sub(o.At) > lasts {
 			continue
 		}
 		switch {

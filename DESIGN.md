@@ -579,8 +579,10 @@ task's session is a follow-up by whoever goes in (ADR 0101), one with a
 pod is gone to there, and any other is woken by an attach wake
 (`lifecycle-attach/SESSION/UNIX`, `TASK_LIFECYCLE=attach`, first in the
 pool and not held for `sessions.maxLive`), restored from the store first
-where it is cold or archived, carman saying what it waits for, the copy's
-size and for how long. Once the pod is there, the dispatcher records the
+where it is cold or archived (a forgotten one on a new volume, its
+conversation starting again at his terminal), carman saying what it waits
+for, the copy's size and for how long; one in a pod only to compact waits
+for that pod to go. His opening word lasts as long as the pod. Once the pod is there, the dispatcher records the
 opening as the asker's (ADR 0091, `InPod` the pod's name), so that a
 dreamer's session the owner went into passes ADR 0097's check. carman then
 runs `agent-view ID ID` in the pod, which runs `dispatcher attach ID`

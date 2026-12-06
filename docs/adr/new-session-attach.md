@@ -51,7 +51,12 @@ hand, else as his machine; nobody else), and is told where the session is:
   the sessions' pool ahead of every other wake (priority 200), not held for
   room (`sessions.maxLive`): he is at his terminal, waiting, and the pod
   is his. Its Job is the session's as any wake's (ADR 0099). A cold or
-  archived session's volume is restored first, as for any wake.
+  archived session's volume is restored first, as for any wake; a
+  forgotten one gets a new volume, and its conversation starts again at
+  his terminal (no turn of its brief runs for it).
+- A session in a pod only to compact it is not gone to there (that pod
+  opens nothing at a terminal): he is told it compacts and waits for it to
+  go, then it is woken for him.
 
 While the pod comes, `carman go` asks again every two seconds and says what
 the session is waiting for: a place among the sessions' pods, its volume
@@ -65,7 +70,10 @@ Once the pod is there and its supervisor has reported it, the dispatcher
 records the opening itself (`session.opening`, ADR 0091), as the caller its
 token is (the owner, or his machine), how (`carman go`, attached to a
 lifecycle session), where from (as said), and the pod it is for (its name,
-as ADR 0097 requires: a word for a start in that pod only, once).
+as ADR 0097 requires: a word for a start in that pod only, once). Such a
+word waits as long as the pod may live (12 hours), not the five minutes
+another opening waits: he may wait for a turn that runs before his start
+comes, and it is taken in that pod once.
 
 Two rules of ADR 0091 change:
 
@@ -128,6 +136,14 @@ normal suspension resumes: the grace counts from his leaving, and what
 comes for the session meanwhile is a headless turn as before. Ending the
 harness himself (`/exit`) is leaving too. A pod opened for him that he
 never reaches is left after five minutes the same way.
+
+Between turns the supervisor waits for messages a few seconds at a time
+(`attachPoll`, 3 s), and looks between those waits for a person asking to
+go in: ending a wait under way would lose a message the dispatcher had
+just handed over. A harness at his terminal that is ended there takes its
+listener with it, as any interactive session's does; a message that
+listener had just taken is lost the same way, a gap this record does not
+close.
 
 ## Not chosen
 

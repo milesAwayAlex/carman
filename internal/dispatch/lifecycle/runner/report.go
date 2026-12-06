@@ -209,7 +209,7 @@ func (r *Runner) Report(ctx context.Context, agent, pod string, rep Report) (any
 		detail["by"] = rep.Reason
 		change = func(x *Session) error {
 			x.Tier, x.Activity = records.TierPod, records.Idle
-			x.Attached = &records.Attachment{Pod: pod, At: now, By: clip(rep.Reason, 200)}
+			x.Attached = &records.Attachment{Pod: pod, At: now}
 			return nil
 		}
 	case KindLeft:
@@ -361,7 +361,7 @@ func (r *Runner) pod(ctx context.Context, pod string, s Session, rep Report) (an
 	ss, err := r.Records.SessionEvent(ctx, s.ID, KindPod,
 		map[string]any{"pod": pod, "lifecycle": wake, "harness": rep.Harness, "flags": rep.Flags, "mcp": rep.MCP, "message": rep.Message, "image": digest},
 		func(x *Session) error {
-			x.Tier, x.Activity, x.Pod = records.TierPod, records.NoHarn, pod
+			x.Tier, x.Activity, x.Pod, x.PodKind = records.TierPod, records.NoHarn, pod, wake
 			x.Attached = nil
 			if wake == Attach {
 				// The wake a person asked for has come.
@@ -596,6 +596,7 @@ func (r *Runner) Reconcile(ctx context.Context, sessions []Session) (int, error)
 				}
 				x.Tier, x.Activity, x.Pod = offPod(*x), records.NoHarn, ""
 			}
+			x.Attached = nil // nobody is at a pod that is gone
 			return nil
 		}); err != nil {
 			return n, err

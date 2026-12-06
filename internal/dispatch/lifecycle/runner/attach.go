@@ -122,6 +122,9 @@ func (r *Runner) Attach(ctx context.Context, id, by string) (AttachState, error)
 	}
 	if s.Tier == records.TierPod || s.Tier == records.TierHeld {
 		switch {
+		case s.Pod != "" && s.PodKind == Compact && r.podRuns(ctx, s.Pod):
+			// It opens nothing at a terminal: he waits for it to go.
+			st.Doing = "its pod " + s.Pod + " is compacting it; it is woken for you once that is done"
 		case s.Pod != "" && r.podRuns(ctx, s.Pod):
 			st.Ready, st.Pod = true, s.Pod
 		case s.Pod != "":
@@ -199,8 +202,10 @@ func (r *Runner) waitingFor(s Session, reason dispatch.Reason) (string, int64) {
 		return "its volume is being restored from the store", bytes
 	case reason.Kind == dispatch.ReasonStartFailed:
 		return "its pod's start, tried again: " + clip(reason.Detail, 200), bytes
-	case s.Tier == records.TierCold || s.Tier == records.TierArchive || s.Tier == records.TierForgotten:
+	case s.Tier == records.TierCold || s.Tier == records.TierArchive:
 		return "its volume is to be restored from the store (it is " + s.Tier + ")", bytes
+	case s.Tier == records.TierForgotten:
+		return "a new volume for it (it is forgotten: nothing of it was kept)", 0
 	}
 	return "its pod is starting on its volume", bytes
 }

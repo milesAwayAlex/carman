@@ -312,10 +312,12 @@ func (s *Supervisor) Run(ctx context.Context) error {
 		ids = []string{s.Message}
 	}
 	first := s.Transcript() == ""
-	if s.Lifecycle == runner.Attach && !first {
+	if s.Lifecycle == runner.Attach {
 		// Woken for a person: no turn runs for it (what waits for the
-		// session is a turn as in any pod, which he is let in after). The
-		// pod waits for him a while, longer than its grace.
+		// session is a turn as in any pod, which he is let in after), not
+		// even a first one where nothing of its conversation was kept (a
+		// forgotten session's): he starts it again. The pod waits for him
+		// a while, longer than its grace.
 		s.firstWait = attachWait
 	} else if first && reply.Task.Routine != "" && !records.Finished(reply.Task.State) {
 		// A schedule's routine: its run is the session's first turn, and
@@ -409,12 +411,17 @@ func (s *Supervisor) idle(ctx context.Context) error {
 		if s.attachWanted() {
 			// A person goes in: not suspended while he is there; the
 			// grace counts again from his leaving.
-			if err := s.attend(ctx); err != nil {
+			opened, err := s.attend(ctx)
+			if err != nil {
 				return err
 			}
 			s.mu.Lock()
 			left := s.attach.leftAt
 			s.mu.Unlock()
+			if !opened {
+				// Not opened: the grace from now, for him to be told why.
+				left = s.now()
+			}
 			deadline, held = left.Add(s.grace()), false
 			if s.cmds.running() == 0 {
 				s.report(ctx, runner.Report{Kind: runner.KindIdle})
@@ -440,13 +447,13 @@ func (s *Supervisor) idle(ctx context.Context) error {
 			}
 			wait = min(wait, left)
 		}
-		// A person asking to go in ends the wait at once.
-		kctx, done := s.waitKicked(ctx)
-		msgs, err := s.collect(kctx, "wake", nil, wait)
-		done()
-		if err != nil && ctx.Err() == nil && s.attachWanted() {
-			continue
+		// A person asking to go in is looked for between short waits, not
+		// by ending a wait under way: a message the dispatcher has just
+		// handed over would be lost with it.
+		if _, ok := s.Harness.(Interactive); ok {
+			wait = min(wait, attachPoll)
 		}
+		msgs, err := s.collect(ctx, "wake", nil, wait)
 		if err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
