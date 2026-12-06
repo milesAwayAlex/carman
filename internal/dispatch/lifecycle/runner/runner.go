@@ -300,6 +300,12 @@ func (r *Runner) freeze(ctx context.Context, class string, t Task) (Profile, err
 			}
 		}
 	}
+	// A routine's session starts on the first model of its routine's own
+	// ladder, where the agent has one, as run-routine takes it.
+	if p.Model == "" && t.Routine != "" {
+		p.Model, _, _ = strings.Cut(env["CMEM_ROUTINE_MODELS_"+RoutineEnv(t.Routine)], ",")
+		p.Model = strings.TrimSpace(p.Model)
+	}
 	if p.Model == "" {
 		p.Model, _, _ = strings.Cut(env["CMEM_ROUTINE_MODELS"], ",")
 		p.Model = strings.TrimSpace(p.Model)

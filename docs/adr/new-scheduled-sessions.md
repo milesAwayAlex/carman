@@ -1,0 +1,136 @@
+# ADR new-scheduled-sessions: A scheduled routine runs as a session of a task
+
+Status: Proposed (2026-12-06). Amends ADR 0099 in two points: a lifecycle
+agent may be scheduled, and the dreamer may be put under the lifecycle.
+The rest of that record, and ADR 0100 as amended by the follow-up
+change, stand.
+
+## Context
+
+ADR 0099 put an agent's work into tasks with sessions apart from pods,
+but only for work that comes as messages or tasks: a lifecycle agent with
+a schedule failed the chart's render, and the dreamer could not be
+switched on at all. The first two kinds of work to move onto the
+lifecycle are scheduled ones: the dreamer's consolidate and distill, and
+an assistant agent's daily newsletter.
+
+What a scheduled run is today: the dispatcher's tick (ADR 0043, 0059)
+starts a Job from the agent's suspended CronJob, the Job runs
+`run-routine` for each routine (`cmem routine`, with the agent's model
+ladder, its tool limits and its run record, `run.usage`), and the Job's
+end is the tick's end. Missed, held and late ticks, `after`, admission
+and the notices of a failure all hang on that tick being a dispatcher
+task.
+
+## Decision
+
+### The tick stays a dispatcher task; its start makes lifecycle tasks
+
+A schedule for an agent under the lifecycle (or for the dreamer with
+`dreamer.lifecycle: sessions`) carries, in its tick's payload, the
+agent, its routines and a budget. The tick's start makes, for its first
+routine, a lifecycle task, owner-made (the owner's definition schedules
+it), its id derived from the tick's and the routine's (`tr-TICK-ROUTINE`,
+so it is made once however often the start is called), its brief the
+routine, its done-criterion "the routine has run to its end", its budget
+`taskBudget` on the agent's entry or the dreamer's section, otherwise
+`sessions.messageBudget`. The tick's attempt then ends waiting for that
+task's `lifecycle.task.finished`, by the tick's deadline: a waiting task
+holds no place of the installation's work, and the session's pod is in
+the sessions' pool as any task's. Woken by the end, the next routine's
+task is made; once all have ended, the tick is done, or failed if any
+did not end done. Routines run in turn, the next after one that failed,
+as `run-routine` runs them. Woken by the deadline, the routine's task is
+finished failed (its pods ended) and the tick fails, as a Job past its
+deadline does.
+
+So a missed or held tick, `after`, `catchUpSeconds`, admission and the
+tick's own notices are unchanged: they are the dispatcher's, for a
+task it starts. With no runner loaded (no `DISPATCHER_LIFECYCLE_AGENTS`)
+or an agent not under the lifecycle, the tick starts a Job as before.
+
+### The routine is the session's first turn, run as every routine is
+
+The session's pod is made from the agent's own CronJob, as any lifecycle
+session's: the routine runs with the same image, env, credentials,
+tools and model ladder as in a Job. Its supervisor sees the task's
+routine and, for the session's first turn, runs `run-routine ROUTINE` in
+the session's work directory, in place of a harness turn on the brief.
+`cmem routine` there runs the ladder in one conversation (the harness's
+`--session-id` for the first attempt and `--resume` for the next, the
+session's id as the conversation's), so the session's conversation is
+the routine's, and every later turn resumes it. The dreamer's
+restrictions are its harness flags (`tools`, allowed commands), which
+`cmem routine` gives as before; who it may write to (ADR 0070) is the
+dispatcher's rule by agent, which holds for any pod known as the
+dreamer's; and ADR 0097's opener check finds a lifecycle pod opened by
+the dispatcher for its task, never by the owner, so a scheduled run
+cannot record the owner's word.
+
+The run's report becomes the task's result (its first line, then the
+whole, cut at 60 KiB), and `run.usage` is emitted by `cmem routine` as
+before, its routine, kind, effort and model, with the session's id
+added: `dispatch status`, the plan and the meter's comparison keep their
+input. A routine's task is finished by the session's pod, through its
+report of the turn's end (`finish` in the idle report: done, or failed
+when the run did not finish), since a restricted routine's prompt knows
+no task commands; only a session of a task that has a routine may finish
+it so. A routine's turn that failed on the model's API is not revived
+(a Job's backoff limit is 0 too): its task is failed with the error.
+
+A failed routine's task is a notice to the owner (`notice`, on
+`lifecycle.task.finished` with a routine and state failed), naming the
+tick and the task. The tick failing is a notice of its own as before.
+
+### What changes for the owner
+
+- A routine's conversation is a session. It is in `carman queue` and
+  `dispatcher task list` as a task under the tick's name, with its
+  result, cost and sessions, and stays there after it finished.
+- He can write to it: a message to `session/ID` (or to the task) once the
+  routine has finished is a follow-up, turns of the same session on the
+  finished task under its own budget (the follow-up change to ADR 0100),
+  resumed from whichever tier the session is in. A question in the
+  routine's report can be answered in the same conversation that asked
+  it, the next day if need be.
+- Not in this round: going to such a session interactively. `scripts/
+  deploy.sh agent resume` and `carman go` look for a job's conversation
+  on the shared sessions volume; a lifecycle session keeps its own on its
+  volume. Until they look there (interactive sessions are not in ADR
+  0099's round either), the owner answers by message, and the dreamer's
+  record of the owner's words in a conversation he opened (ADR 0097) has
+  no path while the dreamer is under the lifecycle.
+- An agent with `tools: all` that tells the owner of its own failure
+  with `notify-owner` will be followed by the routine's failure notice
+  too, as a failed Job was followed by the tick's.
+
+### The definition
+
+On the agent's entry: `dispatched: true` (the dispatcher's schedule,
+the CronJob a template), `lifecycle: sessions`, `routines`, `schedule`;
+optionally `taskBudget: N` (weighted tokens). For the dreamer:
+`dreamer.lifecycle: sessions` with `dreamer.dispatched: true` and the
+dispatcher on, optionally `dreamer.taskBudget`. Everything ADR 0099
+needs for any lifecycle agent holds: the dispatcher's wider Role and the
+admission policies (the chart gives them), the meter
+(`agent.modelCredential: proxy`), the backup for the cold tier.
+`taskBudget` without a schedule under the lifecycle fails the render.
+
+## Consequences
+
+- The tick's attempt ends "waiting" at once, so `dispatch status` shows
+  it waiting on a task, not running, while its routines run; the
+  routine's own record is the lifecycle task's.
+- Each routine is its own task and session, so consolidate and distill
+  of one night are two conversations, not one Job's two.
+- The session's pod is a lifecycle Job, not the CronJob's: a `run.missed`
+  for that CronJob is not expected (it is suspended when dispatched).
+- A tick whose routines outlive its deadline fails at the deadline, the
+  routine's task with it, as a Job did.
+- The tick's start reads the records once per wake; a tick of three
+  routines is four wakes.
+
+Checked by `scripts/check-session-schedule.sh CONTEXT` in a trial with
+the stand-in: a scheduled routine runs as a session, finishes its task
+and its tick, records `run.usage` with its session, and a message
+afterwards is a turn of that session.

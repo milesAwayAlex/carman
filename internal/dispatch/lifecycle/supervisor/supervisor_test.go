@@ -56,6 +56,10 @@ func (d *fakeD) Report(_ context.Context, r runner.Report) (runner.PodReply, err
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.reports = append(d.reports, r)
+	if r.Finish != "" {
+		// As the runner does: the routine's task finished, its session ends.
+		d.reply.Ended = "its task finished " + r.Finish
+	}
 	return d.reply, nil
 }
 

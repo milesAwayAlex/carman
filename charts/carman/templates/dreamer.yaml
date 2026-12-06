@@ -14,6 +14,14 @@
 {{- end }}
 {{- /* A party to messages like any agent (ADR 0070). */ -}}
 {{- $messages := and .Values.dispatcher.enabled (ne .Values.dreamer.messages false) }}
+{{- /* Its routines as sessions' tasks (ADR new-scheduled-sessions): on
+the dispatcher's schedule, this CronJob their pods' template, and its pods
+known to the dispatcher as the dreamer's. */ -}}
+{{- if .Values.dreamer.lifecycle }}
+{{- if not .Values.dreamer.dispatched }}{{ fail "dreamer: lifecycle: sessions runs its routines on the dispatcher's schedule; set dreamer.dispatched: true" }}{{ end }}
+{{- if not $messages }}{{ fail "dreamer: lifecycle: sessions needs the dispatcher and the dreamer a party to messages (dreamer.messages): its sessions' pods speak to the dispatcher as the dreamer" }}{{ end }}
+{{- end }}
+{{- if and .Values.dreamer.taskBudget (not .Values.dreamer.lifecycle) }}{{ fail "dreamer: taskBudget is each routine's budget under lifecycle: sessions, which the dreamer's section does not say" }}{{ end }}
 {{- with .Values.dreamer.mcp }}
 ---
 {{ include "agent.mcpConfigMap" (dict "name" "dreamer-mcp" "mcp" . "agent" "dreamer" "root" $) }}

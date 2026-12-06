@@ -59,6 +59,13 @@ type Report struct {
 	Resume   bool     `json:"resume,omitempty"`
 	// Of turn: it was told how the session was resumed (PodReply.Resumed).
 	Resumed bool `json:"resumed,omitempty"`
+	// Of turn: the scheduled routine it runs, as its session's first turn.
+	Routine string `json:"routine,omitempty"`
+	// Of idle, after a scheduled routine's run (the first turn of its
+	// task's session): the task is finished so, done or failed, and
+	// Result is what the run said (its report, or why it failed).
+	Finish string `json:"finish,omitempty"`
+	Result string `json:"result,omitempty"`
 }
 
 // PodReply is what a pod is told at its start: the task, what to answer,
@@ -141,6 +148,9 @@ func (r *Runner) Report(ctx context.Context, agent, pod string, rep Report) (any
 		if rep.Resumed {
 			detail["resumed"] = true
 		}
+		if rep.Routine != "" {
+			detail["routine"] = rep.Routine
+		}
 		change = func(x *Session) error {
 			x.Tier, x.Activity = records.TierPod, records.Turn
 			if rep.Resumed {
@@ -152,6 +162,12 @@ func (r *Runner) Report(ctx context.Context, agent, pod string, rep Report) (any
 			return nil
 		}
 	case KindIdle:
+		if rep.Finish != "" && rep.Finish != records.Done && rep.Finish != records.Failed {
+			return nil, fmt.Errorf("%w: a routine's run finishes its task done or failed; got %q", dispatch.ErrInvalid, rep.Finish)
+		}
+		if rep.Finish != "" {
+			detail["finish"] = rep.Finish
+		}
 		if rep.Failed {
 			detail["failed"], detail["reason"] = true, clip(rep.Reason, 300)
 		}
@@ -221,6 +237,13 @@ func (r *Runner) Report(ctx context.Context, agent, pod string, rep Report) (any
 		return nil, fmt.Errorf("%w: a supervisor says pod, turn, idle, held, hot, command.registered, command.exited, gate.refused, gate.ended or failed; got %q", dispatch.ErrInvalid, rep.Kind)
 	}
 	ss, err := r.Records.SessionEvent(ctx, s.ID, rep.Kind, detail, change)
+	if err == nil && rep.Kind == KindIdle && rep.Finish != "" {
+		// The routine's run has ended: its task is finished as its own
+		// session would finish it, and the session ends with it.
+		if _, err = r.Records.FinishOwn(ctx, s.ID, rep.Finish, RoutineResult(rep.Result)); err == nil {
+			ss, _, err = r.Records.Session(ctx, s.ID)
+		}
+	}
 	reply := map[string]string{"session": s.ID, "kind": rep.Kind}
 	if err == nil && !ss.Ended.IsZero() {
 		reply["ended"] = ss.EndReason

@@ -6,9 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strconv"
+	"strings"
 	"time"
 
 	"carman/internal/dispatch"
+	"carman/internal/dispatch/kube"
+	"carman/internal/dispatch/lifecycle/runner"
 )
 
 // scheduleValue is one schedule as the installation's values give it
@@ -29,6 +33,13 @@ type scheduleValue struct {
 	// schedule's timeout, or an hour when there is none.
 	After       string `json:"after"`
 	AfterWithin string `json:"afterWithin"`
+	// Lifecycle names the agent, under the session lifecycle, whose
+	// routines a tick runs as lifecycle tasks, in order, each with Budget
+	// weighted tokens (none: sessions.messageBudget), in place of a Job
+	// (ADR new-scheduled-sessions).
+	Lifecycle string   `json:"lifecycle"`
+	Routines  []string `json:"routines"`
+	Budget    int64    `json:"budget"`
 }
 
 // parseSchedules reads the schedules the installation lists.
@@ -75,6 +86,16 @@ func parseSchedules(raw string) ([]dispatch.Schedule, error) {
 			}
 		} else if v.AfterWithin != "" {
 			return nil, fmt.Errorf("DISPATCHER_SCHEDULES: %s: afterWithin without after", v.Name)
+		}
+		if v.Lifecycle != "" {
+			if len(v.Routines) == 0 {
+				return nil, fmt.Errorf("DISPATCHER_SCHEDULES: %s runs agent %s's routines under the lifecycle and names none", v.Name, v.Lifecycle)
+			}
+			env := map[string]string{runner.EnvRoutineAgent: v.Lifecycle, runner.EnvRoutines: strings.Join(v.Routines, ",")}
+			if v.Budget > 0 {
+				env[runner.EnvRoutineBudget] = strconv.FormatInt(v.Budget, 10)
+			}
+			s.Template.Payload, _ = json.Marshal(map[string]any{"env": env})
 		}
 		if s.Cron == "" {
 			return nil, fmt.Errorf("DISPATCHER_SCHEDULES: %s has no cron expression", v.Name)
@@ -134,4 +155,33 @@ func declareSchedules(ctx context.Context, d scheduleStore, want []dispatch.Sche
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// routineStarter starts a schedule's tick for an agent under the session
+// lifecycle as lifecycle tasks, one routine after the other (the runner's
+// StartRoutines), and every other task as next does. A tick for an agent
+// no longer run under the lifecycle is started as next starts it: a Job
+// of its CronJob, which runs its routines as before.
+type routineStarter struct {
+	next     dispatch.Starter
+	sessions *sessionRunning
+}
+
+func (s routineStarter) Start(ctx context.Context, a dispatch.Attempt) error {
+	p, err := kube.ParsePayload(a.Task.Payload)
+	if err != nil {
+		return s.next.Start(ctx, a)
+	}
+	run, ok, err := runner.RoutineRunOf(p.Env)
+	if !ok || s.sessions == nil || !s.sessions.Runs(run.Agent) {
+		return s.next.Start(ctx, a)
+	}
+	if err != nil {
+		return err
+	}
+	r := s.sessions.run.Load()
+	if r == nil {
+		return s.sessions.notReady()
+	}
+	return r.StartRoutines(ctx, a, run)
 }

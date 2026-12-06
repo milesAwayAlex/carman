@@ -97,6 +97,14 @@ type Turn struct {
 	Started func(pid int)
 }
 
+// RoutineHarness runs a scheduled routine as the first turn of its task's
+// session (ADR new-scheduled-sessions): as every scheduled run of the
+// routine runs (run-routine, cmem routine: the agent's ladder of models,
+// its limits, its record of use), in the session's conversation.
+type RoutineHarness interface {
+	Routine(ctx context.Context, t Turn, routine string) (TurnResult, error)
+}
+
 // TurnResult is what a turn ended with.
 type TurnResult struct {
 	Result string
@@ -286,20 +294,32 @@ func (s *Supervisor) Run(ctx context.Context) error {
 		ids = []string{s.Message}
 	}
 	first := s.Transcript() == ""
-	msgs, err := s.collect(ctx, "start", ids, 0)
-	if err != nil {
-		s.logf("the messages waiting could not be taken: %v", err)
-	}
-	if first || len(msgs.Messages) > 0 || s.resumed != "" {
-		prompt := s.prompt(first, msgs)
-		answer := append([]string(nil), reply.Answer...)
-		if _, err := s.turn(ctx, prompt, append(answer, answerable(msgs, s.Session)...)); err != nil {
-			if why := s.endedWhy(); why != "" {
-				s.end(ctx, "the session has ended: "+why)
-				return nil
-			}
-			s.end(ctx, "the harness failed: "+err.Error())
+	if first && reply.Task.Routine != "" {
+		// A schedule's routine: its run is the session's first turn, and
+		// its end finishes the task, which ends the session (said in the
+		// reply to that report, waited for here). What comes for the
+		// session meanwhile waits for the turns after it.
+		if err := s.routine(ctx, reply.Task.Routine); err != nil {
+			s.end(ctx, "the routine did not run: "+err.Error())
 			return err
+		}
+		s.settle(time.Minute)
+	} else {
+		msgs, err := s.collect(ctx, "start", ids, 0)
+		if err != nil {
+			s.logf("the messages waiting could not be taken: %v", err)
+		}
+		if first || len(msgs.Messages) > 0 || s.resumed != "" {
+			prompt := s.prompt(first, msgs)
+			answer := append([]string(nil), reply.Answer...)
+			if _, err := s.turn(ctx, prompt, append(answer, answerable(msgs, s.Session)...)); err != nil {
+				if why := s.endedWhy(); why != "" {
+					s.end(ctx, "the session has ended: "+why)
+					return nil
+				}
+				s.end(ctx, "the harness failed: "+err.Error())
+				return err
+			}
 		}
 	}
 	for {
@@ -495,6 +515,47 @@ func (s *Supervisor) turn(ctx context.Context, prompt string, answer []string) (
 	}
 	_ = s.D.Present(ctx, message.Idle)
 	return res, nil
+}
+
+// routine runs a scheduled routine as the session's first turn and
+// reports its end with the task's finish: done when the run finished, failed
+// when it did not. A run cut by the pod's end is a turn that failed, which
+// the dispatcher finishes failed (Revive). An error is a run that could not
+// start.
+func (s *Supervisor) routine(ctx context.Context, name string) error {
+	rh, ok := s.Harness.(RoutineHarness)
+	if !ok {
+		return fmt.Errorf("this pod's harness runs no routine")
+	}
+	s.gate.reset()
+	s.report(ctx, runner.Report{Kind: runner.KindTurn, Routine: name})
+	p := s.reply.Profile
+	s.logf("the routine %s runs, as the session's first turn", name)
+	res, err := rh.Routine(ctx, Turn{Session: s.Session, Model: p.Model, Effort: p.Effort, Flags: s.flags,
+		Cwd: filepath.Join(s.Dir, "work"), Name: s.reply.Task.ID,
+		Started: func(pid int) { s.mu.Lock(); s.harness = pid; s.mu.Unlock() }}, name)
+	s.mu.Lock()
+	s.harness = 0
+	s.mu.Unlock()
+	actx := context.WithoutCancel(ctx)
+	idle := runner.Report{Kind: runner.KindIdle}
+	said := strings.TrimSpace(res.Result)
+	switch {
+	case err != nil:
+		idle.Finish, idle.Result = records.Failed, "The routine "+name+" did not run: "+err.Error()
+	case s.endedWhy() == "" && ctx.Err() != nil:
+		idle.Failed, idle.Reason = true, "its pod was ended during the routine's run"
+	case res.Failed:
+		idle.Finish, idle.Result = records.Failed, "The routine "+name+" was not finished. "+said
+	default:
+		idle.Finish, idle.Result = records.Done, said
+	}
+	s.report(actx, idle)
+	if err != nil {
+		return err
+	}
+	_ = s.D.Present(ctx, message.Idle)
+	return nil
 }
 
 // end ends the pod's part: whatever runs is ended, and the session is hot.

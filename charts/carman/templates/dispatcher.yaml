@@ -46,8 +46,7 @@ rules:
     # failed: read-only, the pods of its own namespace.
     resources: ["pods/log"]
     verbs: ["get"]
-  {{- $sessionAgents := list }}
-  {{- range $a := .Values.agents }}{{ if hasKey $a "lifecycle" }}{{ $sessionAgents = append $sessionAgents $a.name }}{{ end }}{{ end }}
+  {{- $sessionAgents := include "lifecycle.agents" . | fromJsonArray }}
   {{- if $sessionAgents }}
   - apiGroups: [""]
     # Each lifecycle session's own volume (ADR 0099):
@@ -273,13 +272,12 @@ spec:
               value: {{ toJson $adders | quote }}
             {{- end }}
             {{- /* The agents whose work is tasks with sessions apart from pods (ADR 0099). */}}
-            {{- $lifecycleAgents := list }}
             {{- range $a := .Values.agents }}
             {{- if hasKey $a "lifecycle" }}
             {{- if ne (toString $a.lifecycle) "sessions" }}{{ fail (printf "agent %s: lifecycle is sessions (its work is tasks, each run by sessions apart from pods), or left out" $a.name) }}{{ end }}
-            {{- $lifecycleAgents = append $lifecycleAgents $a.name }}
             {{- end }}
             {{- end }}
+            {{- $lifecycleAgents := include "lifecycle.agents" . | fromJsonArray }}
             {{- if $lifecycleAgents }}
             - name: DISPATCHER_LIFECYCLE_AGENTS
               value: {{ join "," $lifecycleAgents | quote }}

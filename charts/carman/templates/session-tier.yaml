@@ -1,5 +1,4 @@
-{{- $lifecycle := list }}
-{{- range .Values.agents }}{{ if eq (toString .lifecycle) "sessions" }}{{ $lifecycle = append $lifecycle .name }}{{ end }}{{ end }}
+{{- $lifecycle := include "lifecycle.agents" . | fromJsonArray }}
 {{- if and .Values.dispatcher.enabled .Values.backup.enabled $lifecycle }}
 # What moves a session's volume between storage tiers (ADR
 # 0099): a copy to the backup's restic repository and back,

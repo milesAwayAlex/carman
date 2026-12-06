@@ -34,6 +34,13 @@ type Records interface {
 	// Room says whether a session of the agent's task may have a pod now
 	// (records.ErrNoRoom when it may not).
 	Room(ctx context.Context, agent, task string) error
+	// CreateAs makes a task for the dispatcher itself (a schedule's
+	// routine), once by its id; FinishAs finishes one for it (a routine's
+	// run that failed or passed its time); FinishOwn finishes a routine's
+	// task as its session does, for the session's pod.
+	CreateAs(ctx context.Context, creator, onBehalf string, in records.NewTask) (Task, error)
+	FinishAs(ctx context.Context, by, id, state string, r records.Result) (Task, error)
+	FinishOwn(ctx context.Context, session, state string, r records.Result) (Task, error)
 }
 
 var _ Records = (*records.Service)(nil)

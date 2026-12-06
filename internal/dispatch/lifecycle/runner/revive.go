@@ -140,6 +140,14 @@ func (r *Runner) revive(ctx context.Context, t Task) (bool, error) {
 	if started && s.TurnFailed.IsZero() {
 		return false, nil
 	}
+	// A scheduled routine's run that did not finish is not taken up again
+	// in its conversation: it failed, as its Job did when it ended in error,
+	// and the next tick runs the routine again.
+	if started && t.Routine != "" {
+		_, err := r.Records.FinishAs(ctx, "dispatcher", t.ID, records.Failed,
+			records.Result{First: clip("the routine "+t.Routine+"'s run did not finish: "+s.TurnError, 300)})
+		return true, err
+	}
 	// A turn stopped at the plan's usage limit is woken once the limit has
 	// reset, if its words say when (ADR 0067), and not before.
 	if started {

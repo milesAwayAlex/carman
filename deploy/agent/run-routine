@@ -8,17 +8,21 @@
 # in), the harness's own model credential, CMEM_ROUTINE_MODELS (the ladder of
 # models, in order) and CMEM_ROUTINE_BUDGET_USD (what one run may spend).
 set -eu
+# In a lifecycle session's pod (ADR new-scheduled-sessions), its
+# supervisor runs one routine as the session's first turn, in that
+# session's conversation (CMEM_ROUTINE_SESSION), the pod set up already.
+session="${CMEM_ROUTINE_SESSION:-}"
 # A run the dispatcher started for a message (ADR 0045): the message is
 # the input, to the conversation it is for (resumed as this agent) or to a
 # new one; the routines are not run.
-if [ -n "${TASK_MESSAGE:-}" ]; then
+if [ -z "$session" ] && [ -n "${TASK_MESSAGE:-}" ]; then
     exec agent-resume --message "$TASK_MESSAGE" "${TASK_SESSION:-}"
 fi
 [ $# -gt 0 ] || { echo "run-routine: name a routine, for example: consolidate" >&2; exit 2; }
 [ -n "${CMEM_URL:-}" ] && [ -n "${CMEM_TOKEN:-}" ] || { echo "run-routine: CMEM_URL and CMEM_TOKEN must be set" >&2; exit 2; }
 
 . /usr/local/lib/agent-env
-agent_setup || exit 1
+[ -n "$session" ] || agent_setup || exit 1
 failed=0
 for routine in "$@"; do
     # A routine that belongs to one installation is in the cluster, not in
@@ -63,8 +67,11 @@ for routine in "$@"; do
     # name in capitals with _ for -): tidying may want a stronger model than
     # distilling does.
     own="$(printenv "CMEM_ROUTINE_MODELS_$(printf %s "$routine" | tr 'a-z-' 'A-Z_')" || true)"
-    # The session's name, for messages: AGENT/ROUTINE reaches it while it runs.
-    DISPATCHER_SESSION_NAME="$routine" DISPATCHER_SESSION_KIND=headless \
+    # The session's name, for messages: AGENT/ROUTINE reaches it while it
+    # runs. A lifecycle session keeps the name its supervisor gives it.
+    name="$routine"
+    [ -z "$session" ] || name="${DISPATCHER_SESSION_NAME:-$routine}"
+    DISPATCHER_SESSION_NAME="$name" DISPATCHER_SESSION_KIND=headless \
     CMEM_ROUTINE_MODELS="${own:-${CMEM_ROUTINE_MODELS:-}}" cmem routine "$file" > "$pipe" 2>&1 || failed=1
     wait
     rm -f "$pipe"
@@ -78,7 +85,7 @@ for routine in "$@"; do
     if [ "${CMEM_ROUTINE_TOOLS:-}" != all ] && [ "${DISPATCHER_HOOK:-}" = on ] && [ -r /var/run/secrets/dispatcher/token ] &&
         grep -qi 'questions for the owner' "$said"; then
         id="$(ls -t "$HOME"/.claude/projects/*/*.jsonl 2>/dev/null | head -1)"
-        id="$(basename "${id:-}" .jsonl)"
+        id="${session:-$(basename "${id:-}" .jsonl)}"
         {
             printf 'The %s routine has questions for you\n\n' "$routine"
             printf 'Its report ends with questions only you can answer. Answer them with dispatch reply; a run resumed as %s, with its role, acts on what you say.\n\n' "${AGENT_NAME:-this agent}"
@@ -87,7 +94,7 @@ for routine in "$@"; do
             echo "run-routine: the questions for the owner could not be sent; they are in the report above" >&2
     elif [ "${CMEM_ROUTINE_TOOLS:-}" != all ] && command -v notify-owner >/dev/null 2>&1 && grep -qi 'questions for the owner' "$said"; then
         id="$(ls -t "$HOME"/.claude/projects/*/*.jsonl 2>/dev/null | head -1)"
-        id="$(basename "${id:-}" .jsonl | cut -c1-8)"
+        id="$(printf %s "${session:-$(basename "${id:-}" .jsonl)}" | cut -c1-8)"
         notify-owner --urgency whenever --importance normal "The $routine routine has questions for you" \
             "Its report ends with questions only you can answer.${id:+ To read them and answer, resume its conversation as the agent that had it, from a machine that reaches the cluster: scripts/deploy.sh CONTEXT agent resume $id. Answered from an interactive agent with agent-resume, it could not act on the answer.}" || true
     fi

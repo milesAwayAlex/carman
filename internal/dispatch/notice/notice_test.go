@@ -345,3 +345,30 @@ func TestR10EveryNoticeIsRecordedWithWhoRaisedItAndWhy(t *testing.T) {
 		t.Errorf("withheld: %s %+v", r.Type, g)
 	}
 }
+
+// R10: a scheduled routine run as a session's task (ADR
+// new-scheduled-sessions) has no Job to fail: its task's end, failed, is
+// told as a failed Job is; done, or any other task's end, is not.
+func TestR10AFailedRoutineTaskIsANotice(t *testing.T) {
+	n := &Notifier{Context: "devvm"}
+	compose := func(data map[string]any) (Notice, bool) {
+		b, _ := json.Marshal(data)
+		return n.Compose(context.Background(), dispatch.Record{Event: dispatch.Event{ID: "lifecycle.task.finished/tr-x/1", Type: TypeTaskFinished, Subject: "tr-dreamer-x-consolidate", Data: b}})
+	}
+	no, ok := compose(map[string]any{"state": "failed", "first": "the routine consolidate was not finished: 2 writes refused", "routine": "consolidate",
+		"agent": "dreamer", "scheduled": "dreamer@2026-12-06T10:17:00Z", "by": "agent/dreamer"})
+	if !ok {
+		t.Fatal("a failed routine's task is no notice")
+	}
+	for _, want := range []string{"consolidate", "dreamer", "2 writes refused", "dispatch task show tr-dreamer-x-consolidate", "dreamer@2026-12-06T10:17:00Z"} {
+		if !strings.Contains(no.Title+" "+no.Text, want) {
+			t.Errorf("the notice lacks %q: %q / %q", want, no.Title, no.Text)
+		}
+	}
+	if _, ok := compose(map[string]any{"state": "done", "first": "ok", "routine": "consolidate", "agent": "dreamer"}); ok {
+		t.Error("a routine done is a notice")
+	}
+	if _, ok := compose(map[string]any{"state": "failed", "first": "broke"}); ok {
+		t.Error("a task that runs no routine is a notice")
+	}
+}

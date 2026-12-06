@@ -551,7 +551,7 @@ spec:
       storage: {{ .Values.agent.sessionStorage }}
 {{- end }}
 {{- $sessionAgents := list }}
-{{- range $a := .Values.agents }}{{ if hasKey $a "lifecycle" }}{{ $sessionAgents = append $sessionAgents $a.name }}{{ end }}{{ end }}
+{{- $sessionAgents = include "lifecycle.agents" . | fromJsonArray }}
 {{- if and $sessionAgents .Values.sessions.cache.storage }}
 ---
 # Caches every lifecycle session's pod shares (ADR 0099):
@@ -642,7 +642,11 @@ spec:
   {{- if and .dispatched (not .schedule) }}{{ fail (printf "agent %s: dispatched needs a schedule" .name) }}{{ end }}
   {{- /* A lifecycle agent's CronJob is the template of its sessions' pods
   (ADR 0099): only the dispatcher's runner starts one. */}}
-  {{- if and .lifecycle .schedule }}{{ fail (printf "agent %s: lifecycle: sessions takes no schedule: its work is tasks, and a schedule is the dispatcher's (dispatcher.schedules)" .name) }}{{ end }}
+  {{- /* Its schedule is the dispatcher's, whose tick runs its routines as
+  lifecycle tasks (ADR new-scheduled-sessions). */}}
+  {{- if and .lifecycle .schedule (not .dispatched) }}{{ fail (printf "agent %s: lifecycle: sessions runs a schedule only as the dispatcher's (dispatched: true), whose tick makes a task of each routine" .name) }}{{ end }}
+  {{- if and .lifecycle .schedule (not .routines) }}{{ fail (printf "agent %s: a schedule under lifecycle: sessions runs its routines, and it names none" .name) }}{{ end }}
+  {{- if and .taskBudget (not (and .lifecycle .schedule)) }}{{ fail (printf "agent %s: taskBudget is the budget of each routine a schedule runs under lifecycle: sessions; this entry has no such schedule" .name) }}{{ end }}
   suspend: {{ if or .dispatched .lifecycle }}true{{ else if .schedule }}{{ .suspend | default false }}{{ else }}true{{ end }}
   # A cluster that was not running at the scheduled time (a laptop asleep)
   # starts the run when it is back, if that is within this long.

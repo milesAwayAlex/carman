@@ -537,6 +537,25 @@ agent's shared folder's among them) or secret that no CronJob template
 names (`sessions.deletePolicy`; the Job policy
 without the lifecycle: `dispatcher.jobPolicy`, off until tried on a cluster).
 
+### A scheduled routine as a session (ADR new-scheduled-sessions, proposed)
+
+A schedule for an agent under the lifecycle (`dispatched: true`,
+`routines`) or for the dreamer with `dreamer.lifecycle: sessions` stays a
+tick of the dispatcher's (missed, held, `after`, admission and notices
+unchanged), and its payload names the agent, its routines and a budget
+(`taskBudget`, else `sessions.messageBudget`). Its start
+(`runner.StartRoutines`) makes, for each routine in turn, a task the
+owner made, `tr-TICK-ROUTINE`, its brief the routine, and the tick's
+attempt waits on that task's end, holding no place, by the tick's
+deadline (which fails the routine's task). The task's session's first turn
+is the routine, run by `run-routine` in the session's work directory as
+any scheduled run of it (the agent's image, limits and model ladder);
+`cmem routine` runs the ladder in the session's conversation and records
+`run.usage` with the session's id. Its report is the task's result, and
+the pod finishes the task (`finish` on the idle report), done or failed;
+a failed routine's task is a notice. Later messages to the session are
+its turns, as any finished task's session's.
+
 ### A session's storage tiers (ADR 0099, proposed)
 
 For an agent whose entry says `lifecycle: sessions`, a session outlives its

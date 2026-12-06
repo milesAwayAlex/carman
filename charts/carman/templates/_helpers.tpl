@@ -115,10 +115,10 @@ interactive agent's own (its home, how it works, the model its sessions
 start on) on a job. */ -}}
 {{- define "entries.known" -}}
 {{- $both := list "name" "interactive" "models" "proxyLimit" "writtenBy" "scope" "memoryRole" "mcp" "plugins" "env" "google" "resources" "hostPaths" "groups" "share" "definition" "effort" "autoCompactWindow" "addsItems" "addsHardItems" "lifecycle" }}
-{{- $job := list "routines" "command" "schedule" "suspend" "dispatched" "takesMessages" "priority" "after" "afterWithin" "catchUpSeconds" "deadlineSeconds" "waitForLimitMinutes" "budgetUSD" "tools" "hardChildren" }}
+{{- $job := list "routines" "command" "schedule" "suspend" "dispatched" "takesMessages" "priority" "after" "afterWithin" "catchUpSeconds" "deadlineSeconds" "waitForLimitMinutes" "budgetUSD" "tools" "hardChildren" "taskBudget" }}
 {{- $standing := list "storage" "permissionMode" "model" }}
 {{- $words := concat $both $job $standing }}
-{{- $dreamer := list "routines" "schedule" "suspend" "dispatched" "priority" "after" "afterWithin" "catchUpSeconds" "deadlineSeconds" "models" "modelsFor" "budgetUSD" "proxyLimit" "resources" "mcp" "mcpTools" "commands" "definitions" "messages" "writtenBy" "effort" "autoCompactWindow" }}
+{{- $dreamer := list "routines" "schedule" "suspend" "dispatched" "priority" "after" "afterWithin" "catchUpSeconds" "deadlineSeconds" "models" "modelsFor" "budgetUSD" "proxyLimit" "resources" "mcp" "mcpTools" "commands" "definitions" "messages" "writtenBy" "effort" "autoCompactWindow" "lifecycle" "taskBudget" }}
 {{- $bad := list }}
 {{- range $i, $a := .Values.agents }}
 {{- if not (kindIs "map" $a) }}{{ fail (printf "agents: entry %d is not an agent's entry (a name and what it is to do)" (add $i 1)) }}{{ end }}
@@ -156,13 +156,43 @@ set (ADR 0062). */ -}}
 {{- toJson $s }}
 {{- end -}}
 
+{{- /* A tick of an agent under the session lifecycle runs its routines as
+lifecycle tasks, each with taskBudget weighted tokens (none:
+sessions.messageBudget), in place of a Job (ADR new-scheduled-sessions). */ -}}
+{{- define "dispatcher.lifecycleTick" -}}
+{{- $s := index . 0 }}{{- $v := index . 1 }}{{- $name := index . 2 }}
+{{- if $v.lifecycle }}
+{{- $_ := set $s "lifecycle" $name }}
+{{- $_ := set $s "routines" $v.routines }}
+{{- with $v.taskBudget }}
+{{- if not (and (or (kindIs "int" .) (kindIs "int64" .) (and (kindIs "float64" .) (eq (float64 (int64 .)) .))) (ge (int64 .) 1)) }}{{ fail (printf "%s: taskBudget is each scheduled routine's budget in weighted tokens, a whole number from 1; leave it out for sessions.messageBudget" $name) }}{{ end }}
+{{- $_ := set $s "budget" (int64 .) }}
+{{- end }}
+{{- end }}
+{{- toJson $s }}
+{{- end -}}
+
+{{- /* The agents whose work is tasks with sessions apart from pods (ADR
+0099), as a JSON list of names: those whose entry says lifecycle:
+sessions, and the dreamer when its section does. */ -}}
+{{- define "lifecycle.agents" -}}
+{{- $out := list }}
+{{- range .Values.agents }}{{ if hasKey . "lifecycle" }}{{ $out = append $out .name }}{{ end }}{{ end }}
+{{- with .Values.dreamer.lifecycle }}
+{{- if ne (toString .) "sessions" }}{{ fail "dreamer: lifecycle is sessions (its routines run as sessions' tasks), or left out" }}{{ end }}
+{{- $out = append $out "dreamer" }}
+{{- end }}
+{{- toJson $out }}
+{{- end -}}
+
 {{- define "dispatcher.schedules" -}}
 {{- $out := list }}
 {{- range .Values.dispatcher.schedules }}{{ $out = append $out . }}{{ end }}
 {{- range .Values.agents }}
 {{- if and .dispatched (not .interactive) }}
 {{- $s := dict "name" (printf "agent-%s" .name) "class" (printf "agent-%s" .name) "cron" .schedule "timeZone" "UTC" "startWithin" (printf "%ds" (int (.catchUpSeconds | default 86400))) "timeout" (printf "%ds" (add (int (.deadlineSeconds | default 3600)) 600)) "priority" (int (.priority | default 0)) }}
-{{- $out = append $out (include "dispatcher.after" (list $s .) | fromJson) }}
+{{- $s = include "dispatcher.after" (list $s .) | fromJson }}
+{{- $out = append $out (include "dispatcher.lifecycleTick" (list $s . .name) | fromJson) }}
 {{- end }}
 {{- end }}
 {{- /* The installation's own nightly and twice-daily jobs, each when its
@@ -170,7 +200,8 @@ value says (ADR 0059); the dreamer only while it is switched on. */ -}}
 {{- with .Values.dreamer }}
 {{- if and .dispatched (not .suspend) }}
 {{- $s := dict "name" "dreamer" "class" "dreamer" "cron" .schedule "timeZone" "UTC" "startWithin" (printf "%ds" (int .catchUpSeconds)) "timeout" (printf "%ds" (add (int .deadlineSeconds) 600)) "priority" (int .priority) }}
-{{- $out = append $out (include "dispatcher.after" (list $s .) | fromJson) }}
+{{- $s = include "dispatcher.after" (list $s .) | fromJson }}
+{{- $out = append $out (include "dispatcher.lifecycleTick" (list $s . "dreamer") | fromJson) }}
 {{- end }}
 {{- end }}
 {{- with .Values.backup }}

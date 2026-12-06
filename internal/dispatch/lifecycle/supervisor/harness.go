@@ -122,26 +122,9 @@ func (e *Exec) Turn(ctx context.Context, t Turn) (TurnResult, error) {
 	c.Env = append(os.Environ(), "DISPATCHER_SESSION_NAME="+t.Name)
 	c.Stdin = strings.NewReader(t.Prompt)
 	c.Stdout, c.Stderr = out, errs
-	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	if err := c.Start(); err != nil {
+	err = runGroup(ctx, c, t.Started)
+	if err != nil && c.Process == nil {
 		return TurnResult{}, err
-	}
-	if t.Started != nil {
-		t.Started(c.Process.Pid)
-	}
-	done := make(chan error, 1)
-	go func() { done <- c.Wait() }()
-	select {
-	case err = <-done:
-	case <-ctx.Done():
-		pg := c.Process.Pid
-		_ = syscall.Kill(-pg, syscall.SIGTERM)
-		select {
-		case err = <-done:
-		case <-time.After(20 * time.Second):
-			_ = syscall.Kill(-pg, syscall.SIGKILL)
-			err = <-done
-		}
 	}
 	res := lastResult(stream)
 	if err != nil {
@@ -149,6 +132,82 @@ func (e *Exec) Turn(ctx context.Context, t Turn) (TurnResult, error) {
 		if res.Result == "" {
 			res.Result = "(The turn ended without an answer: " + strings.TrimSpace(tail(errs.Name(), 3)) + ")"
 		}
+	}
+	return res, nil
+}
+
+// runGroup runs a command in a process group of its own to its end; told
+// to end, it ends the group, at once and then for good after 20 s. It
+// gives the command's error, with c.Process nil when it did not start.
+func runGroup(ctx context.Context, c *exec.Cmd, started func(pid int)) error {
+	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := c.Start(); err != nil {
+		return err
+	}
+	if started != nil {
+		started(c.Process.Pid)
+	}
+	done := make(chan error, 1)
+	go func() { done <- c.Wait() }()
+	select {
+	case err := <-done:
+		return err
+	case <-ctx.Done():
+		pg := c.Process.Pid
+		_ = syscall.Kill(-pg, syscall.SIGTERM)
+		select {
+		case err := <-done:
+			return err
+		case <-time.After(20 * time.Second):
+			_ = syscall.Kill(-pg, syscall.SIGKILL)
+			return <-done
+		}
+	}
+}
+
+// Routine runs a scheduled routine in the session's conversation as every
+// scheduled run of it runs: run-routine, which runs cmem routine (the
+// agent's ladder of models, its limits, the record of what it used, its
+// questions for the owner), told the session (CMEM_ROUTINE_SESSION) so
+// that the conversation is this session's, and where to leave its report.
+// Its output is in /session/routine.log and the pod's log.
+func (e *Exec) Routine(ctx context.Context, t Turn, routine string) (TurnResult, error) {
+	report := filepath.Join(e.Dir, "routine-report.md")
+	_ = os.Remove(report)
+	logPath := filepath.Join(e.Dir, "routine.log")
+	log, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o640)
+	if err != nil {
+		return TurnResult{}, err
+	}
+	defer log.Close()
+	fmt.Fprintf(log, "--- %s, the routine %s\n", time.Now().UTC().Format(time.RFC3339), routine)
+	c := exec.Command("/bin/sh", "-c", ". "+e.AgentEnv+"\nexec run-routine \"$1\"", "run-routine", routine)
+	c.Dir = t.Cwd
+	var env []string
+	for _, kv := range os.Environ() {
+		// A wake's message is no routine's: run-routine would resume it.
+		if !strings.HasPrefix(kv, "TASK_MESSAGE=") {
+			env = append(env, kv)
+		}
+	}
+	c.Env = append(env, "DISPATCHER_SESSION_NAME="+t.Name, "DISPATCHER_SESSION="+t.Session,
+		"CMEM_ROUTINE_SESSION="+t.Session, "CMEM_ROUTINE_REPORT="+report)
+	var out io.Writer = log
+	if e.Out != nil {
+		out = io.MultiWriter(log, e.Out)
+	}
+	c.Stdout, c.Stderr = out, out
+	err = runGroup(ctx, c, t.Started)
+	if err != nil && c.Process == nil {
+		return TurnResult{}, err
+	}
+	b, _ := os.ReadFile(report)
+	res := TurnResult{Result: strings.TrimSpace(string(b)), Failed: err != nil}
+	if err != nil {
+		res.Result = strings.TrimSpace(res.Result + "\n\nIts run ended: " + strings.TrimSpace(tail(logPath, 3)))
+	}
+	if res.Result == "" {
+		res.Result = "(The routine's run left no report; its output: " + strings.TrimSpace(tail(logPath, 5)) + ")"
 	}
 	return res, nil
 }

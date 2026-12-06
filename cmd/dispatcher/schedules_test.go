@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"carman/internal/dispatch"
+	"carman/internal/dispatch/kube"
+	"carman/internal/dispatch/lifecycle/runner"
 	"carman/internal/dispatch/memory"
 )
 
@@ -76,5 +78,54 @@ func TestR2ScheduleAfterFromValues(t *testing.T) {
 	}
 	if _, err := parseSchedules(`[{"name":"a","class":"c","cron":"* * * * *","afterWithin":"5m"}]`); err == nil {
 		t.Error("afterWithin without after was accepted")
+	}
+}
+
+type countStarter struct{ n int }
+
+func (c *countStarter) Start(context.Context, dispatch.Attempt) error { c.n++; return nil }
+
+// R2: a schedule of an agent under the session lifecycle carries its
+// routines, agent and budget to its tick's task, whose start is the
+// runner's while the agent is run under the lifecycle, and a Job of its
+// CronJob otherwise.
+func TestR2ALifecycleScheduleCarriesItsRoutines(t *testing.T) {
+	ss, err := parseSchedules(`[{"name":"dreamer","class":"dreamer","cron":"17 10 * * *","lifecycle":"dreamer","routines":["consolidate","distill"],"budget":4000000},
+		{"name":"usage","class":"agent-usage","cron":"7 * * * *"}]`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := kube.ParsePayload(ss[0].Template.Payload)
+	if err != nil || p.Env[runner.EnvRoutines] != "consolidate,distill" || p.Env[runner.EnvRoutineAgent] != "dreamer" || p.Env[runner.EnvRoutineBudget] != "4000000" {
+		t.Errorf("the tick's payload: %s (%v)", ss[0].Template.Payload, err)
+	}
+	if len(ss[1].Template.Payload) != 0 {
+		t.Errorf("a schedule of no lifecycle agent carries %s", ss[1].Template.Payload)
+	}
+	if _, err := parseSchedules(`[{"name":"d","class":"dreamer","cron":"17 10 * * *","lifecycle":"dreamer"}]`); err == nil {
+		t.Error("a lifecycle schedule with no routines was taken")
+	}
+
+	next := &countStarter{}
+	tick := dispatch.Attempt{Task: ss[0].Template, Number: 1, Name: "dreamer@x#1"}
+	tick.Task.ID = "dreamer@x"
+	if err := (routineStarter{next: next}).Start(context.Background(), tick); err != nil || next.n != 1 {
+		t.Errorf("with no lifecycle here, the tick was not a Job's: %v, %d", err, next.n)
+	}
+	other, _ := sessionRunningOf(func(k string) string {
+		return map[string]string{"DISPATCHER_LIFECYCLE_AGENTS": "worker"}[k]
+	})
+	if err := (routineStarter{next: next, sessions: other}).Start(context.Background(), tick); err != nil || next.n != 2 {
+		t.Errorf("for an agent not under the lifecycle, the tick was not a Job's: %v, %d", err, next.n)
+	}
+	mine, _ := sessionRunningOf(func(k string) string {
+		return map[string]string{"DISPATCHER_LIFECYCLE_AGENTS": "worker,dreamer"}[k]
+	})
+	if err := (routineStarter{next: next, sessions: mine}).Start(context.Background(), tick); err == nil || next.n != 2 {
+		t.Errorf("before the runner is there, the tick was started (%v, %d); want it not started yet", err, next.n)
+	}
+	usage := dispatch.Attempt{Task: ss[1].Template, Number: 1, Name: "usage@x#1"}
+	if err := (routineStarter{next: next, sessions: mine}).Start(context.Background(), usage); err != nil || next.n != 3 {
+		t.Errorf("another task was not started as a Job: %v, %d", err, next.n)
 	}
 }

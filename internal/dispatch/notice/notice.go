@@ -42,7 +42,12 @@ const (
 
 // Watched are the event types that may give a notice.
 var Watched = []string{kube.TypeJobEnded, kube.TypeRunMissed, dispatch.TypeNotStarted, dispatch.TypeOverran, dispatch.TypeMissed, TypeMessage,
-	TypeModelSwitched, TypeRunUsage}
+	TypeModelSwitched, TypeRunUsage, TypeTaskFinished}
+
+// TypeTaskFinished is a lifecycle task's end (ADR 0099): one of a
+// scheduled routine that failed is told as a failed Job is (ADR
+// new-scheduled-sessions), since no Job of it fails.
+const TypeTaskFinished = "lifecycle.task.finished"
 
 // A harness that changed a model by itself (ADR
 // 0092): a session's, as its conversation's record
@@ -412,6 +417,16 @@ func (n *Notifier) Compose(ctx context.Context, r dispatch.Record) (Notice, bool
 		no.Title = fmt.Sprintf("%s failed", j.Template)
 		no.Text = fmt.Sprintf("The Job %s (%s, started by %s) failed at %s: %s.%s Its log, while the cluster keeps the Job: %s. What ran lately: %s.",
 			j.Job, j.Template, j.By, at(j.Ended), strings.TrimPrefix(how, ", "), more, n.kubectl("logs job/"+j.Job), n.deploy("dispatch status"))
+	case TypeTaskFinished:
+		var f struct{ State, First, Routine, Agent, Scheduled, By string }
+		if json.Unmarshal(r.Data, &f) != nil || f.Routine == "" || f.State != "failed" {
+			return no, false
+		}
+		no.Title = fmt.Sprintf("The routine %s of %s failed", line(f.Routine, 60), line(f.Agent, 60))
+		no.Text = fmt.Sprintf("The scheduled run %s ran the routine %s of agent %s as a session's task (%s), which ended failed: %s. "+
+			"Its task, with the session that holds the run's conversation: %s. What ran lately: %s.",
+			line(f.Scheduled, 80), line(f.Routine, 60), line(f.Agent, 60), r.Subject, line(f.First, 300),
+			n.deploy("dispatch task show "+r.Subject), n.deploy("dispatch status"))
 	case kube.TypeRunMissed:
 		var m kube.RunMissed
 		if json.Unmarshal(r.Data, &m) != nil {

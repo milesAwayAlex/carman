@@ -262,6 +262,11 @@ type command struct {
 	api            http.Handler  // set when running inside the service: requests are answered in-process
 	identity       string        // the pod's own token for the dispatcher, sent with a note that cites a person
 	session        string        // and the conversation that note is from
+	// conversation is the lifecycle session a routine runs in
+	// (CMEM_ROUTINE_SESSION); resume, that its conversation is there to go
+	// on in, else the harness begins it under that id.
+	conversation string
+	resume       bool
 }
 
 // timeZero asks for what is current now.

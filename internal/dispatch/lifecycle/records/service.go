@@ -274,6 +274,10 @@ type NewTask struct {
 	ID string `json:"-"`
 	// Message is the message the dispatcher makes it of (CreateAs only).
 	Message string `json:"-"`
+	// Routine and Scheduled: the routine a schedule's tick runs in it, and
+	// that tick's task of the dispatcher (CreateAs only).
+	Routine   string `json:"-"`
+	Scheduled string `json:"-"`
 }
 
 var efforts = map[string]bool{"": true, "low": true, "medium": true, "high": true, "xhigh": true, "max": true}
@@ -448,6 +452,7 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 		Deadline: in.Deadline.UTC(), State: Open, Depth: 1, Created: now, Changed: now}
 	if a.dispatcher {
 		t.OnBehalf, t.Message = a.onBehalf, in.Message
+		t.Routine, t.Scheduled = in.Routine, in.Scheduled
 	}
 	granted := parent == "" && !a.owns
 	grant := s.Creators[agent]
@@ -597,6 +602,9 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 			"budget": t.Budget, "deadline": t.Deadline}
 		if notInherited != "" {
 			data["model_not_inherited"] = notInherited
+		}
+		if t.Routine != "" {
+			data["routine"], data["scheduled"] = t.Routine, t.Scheduled
 		}
 		if asked != nil && *asked != t.Budget {
 			data["budget_asked"] = *asked
@@ -883,8 +891,40 @@ func (s *Service) finish(ctx context.Context, a actor, id, state string, r Resul
 		}
 		t.State, t.Waits, t.Result, t.Finished = state, "", &r, tx.Now()
 		a.intervene(t, tx.Now(), "finished it "+state)
-		return TaskFinished, map[string]any{"first": r.First, "by": a.who, "parent": t.Parent, "unsettled": len(kids), "own_session": a.task == t.ID}, nil
+		data := map[string]any{"first": r.First, "by": a.who, "parent": t.Parent, "unsettled": len(kids), "own_session": a.task == t.ID}
+		if t.Routine != "" {
+			// A scheduled routine's end, which the owner is told of when it
+			// failed, as of a failed Job.
+			data["routine"], data["agent"], data["scheduled"] = t.Routine, t.Agent, t.Scheduled
+		}
+		return TaskFinished, data, nil
 	})
+}
+
+// FinishOwn ends a scheduled routine's task as its own session does, for
+// the session's pod: its supervisor finishes it when the routine's run has
+// ended, done or failed, since a routine's prompt says nothing of tasks
+// and a restricted agent's session may not be able to. Only a task that
+// runs a routine (Task.Routine), by its latest session that has not ended.
+func (s *Service) FinishOwn(ctx context.Context, session, state string, r Result) (Task, error) {
+	ss, ok, err := s.Store.Session(ctx, session)
+	if err != nil {
+		return Task{}, err
+	}
+	if !ok {
+		return Task{}, fmt.Errorf("%w: no session %s", ErrNotFound, short(session))
+	}
+	if !ss.Ended.IsZero() {
+		return Task{}, fmt.Errorf("%w: session %s has ended (%s); it finishes its task no more", ErrForbidden, short(session), ss.EndReason)
+	}
+	t, ok, err := s.Store.Task(ctx, ss.Task)
+	if err != nil {
+		return Task{}, err
+	}
+	if !ok || t.Routine == "" {
+		return Task{}, fmt.Errorf("%w: only a scheduled routine's task is finished by its session's pod; task %s runs none", ErrInvalid, ss.Task)
+	}
+	return s.finish(ctx, actor{who: message.AgentAddress(ss.Agent), session: session, task: ss.Task}, ss.Task, state, r, false)
 }
 
 // Cancel ends a task cancelled: by the owner, his machine, the session of

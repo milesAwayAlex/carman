@@ -1172,3 +1172,58 @@ func TestTheBinaryRelaysItsCommandToTheService(t *testing.T) {
 		t.Errorf("with CMEM_LOCAL=1 the command still went to the service")
 	}
 }
+
+// R2, M4: in a lifecycle session (CMEM_ROUTINE_SESSION) the routine's
+// attempts are one conversation, the session's: the first begins it under
+// the session's id, the next goes on in it on the next model, told only
+// what is left; the record of use names the session, and the report is
+// left where the session's supervisor reads it.
+func TestR2_ARoutineInASessionIsOneConversation(t *testing.T) {
+	_, _, dreamer := newService(t)
+	dir := t.TempDir()
+	file := filepath.Join(dir, "tidy.md")
+	os.WriteFile(file, []byte("Tidy the memory."), 0o644)
+	const id = "0123abcd-0000-4000-8000-0000000000aa"
+	dreamer.env["HOME"] = dir
+	dreamer.env["CMEM_ROUTINE_SESSION"] = id
+	dreamer.env["CMEM_ROUTINE_REPORT"] = filepath.Join(dir, "report.md")
+	defer func(real func(*command, string, string) attempt) { runHarness = real }(runHarness)
+	type call struct {
+		model, prompt string
+		args          []string
+	}
+	var calls []call
+	runHarness = func(c *command, model, prompt string) attempt {
+		calls = append(calls, call{model, prompt, c.harnessArgs(model, prompt)})
+		// The harness keeps the conversation it began.
+		p := filepath.Join(dir, ".claude", "projects", "-session-work", id+".jsonl")
+		os.MkdirAll(filepath.Dir(p), 0o750)
+		os.WriteFile(p, []byte("{}\n"), 0o640)
+		if len(calls) == 1 {
+			return attempt{report: "it broke", failed: true}
+		}
+		return attempt{report: "## Tidied\n\nMerged two.", cost: 1}
+	}
+	dreamer.ok("", "routine", "--models", "small,large", file)
+	if len(calls) != 2 {
+		t.Fatalf("%d attempts; want 2", len(calls))
+	}
+	has := func(args []string, flag, value string) bool {
+		for i := range args[:len(args)-1] {
+			if args[i] == flag && args[i+1] == value {
+				return true
+			}
+		}
+		return false
+	}
+	if !has(calls[0].args, "--session-id", id) || has(calls[0].args, "--resume", id) || !strings.Contains(calls[0].prompt, "Tidy the memory.") {
+		t.Errorf("the first attempt: %v", calls[0].args[:8])
+	}
+	if !has(calls[1].args, "--resume", id) || calls[1].model != "large" || strings.Contains(calls[1].prompt, "Tidy the memory.") ||
+		!strings.Contains(calls[1].prompt, "From an earlier attempt tonight") {
+		t.Errorf("the second attempt: %v, prompt %q", calls[1].args[:8], calls[1].prompt)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "report.md")); !strings.Contains(string(b), "Merged two.") {
+		t.Errorf("the report left: %q", b)
+	}
+}

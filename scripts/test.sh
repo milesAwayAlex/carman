@@ -297,9 +297,32 @@ if command -v helm >/dev/null; then
         echo "the chart gives the dispatcher the sessions' settings or volumes with no lifecycle agent" >&2
         exit 1
     fi
-    for bad in '[{"name":"w","interactive":true,"lifecycle":"sessions"}]' '[{"name":"w","schedule":"0 * * * *","lifecycle":"sessions"}]'; do
+    for bad in '[{"name":"w","interactive":true,"lifecycle":"sessions"}]' '[{"name":"w","schedule":"0 * * * *","routines":["x"],"lifecycle":"sessions"}]' \
+        '[{"name":"w","schedule":"0 * * * *","dispatched":true,"lifecycle":"sessions"}]' '[{"name":"w","schedule":"0 * * * *","dispatched":true,"routines":["x"],"taskBudget":5}]' \
+        '[{"name":"w","schedule":"0 * * * *","dispatched":true,"routines":["x"],"lifecycle":"sessions","taskBudget":"lots"}]'; do
         if "${full[@]}" --set-json "agents=$bad" >/dev/null 2>&1; then
             echo "the chart takes a lifecycle agent it cannot run: $bad" >&2
+            exit 1
+        fi
+    done
+    # R2: a lifecycle agent's schedule is the dispatcher's, whose tick runs
+    # its routines as lifecycle tasks; so is the dreamer's, with lifecycle:
+    # sessions in its section (ADR new-scheduled-sessions).
+    out="$("${full[@]}" --set dreamer.lifecycle=sessions --set dreamer.dispatched=true --set dreamer.suspend=false --set dreamer.taskBudget=4000000 \
+        --set-json 'agents=[{"name":"news","routines":["newsletter"],"schedule":"0 14 * * *","dispatched":true,"lifecycle":"sessions","tools":"all","taskBudget":6000000}]')"
+    grep -A1 'name: DISPATCHER_LIFECYCLE_AGENTS' <<<"$out" | grep -F 'value: "news,dreamer"' >/dev/null ||
+        { echo "the chart does not run the dreamer's sessions under the lifecycle" >&2; exit 1; }
+    for want in '\"lifecycle\":\"news\"' '\"routines\":[\"newsletter\"]' '\"budget\":6000000' '\"lifecycle\":\"dreamer\"' '\"routines\":[\"consolidate\",\"distill\"]' '\"budget\":4000000'; do
+        grep -A1 'name: DISPATCHER_SCHEDULES' <<<"$out" | grep -F -- "$want" >/dev/null ||
+            { echo "a lifecycle agent's schedule does not carry $want" >&2; exit 1; }
+    done
+    awk '/^kind: CronJob/{c=1} c&&/name: agent-news$/{w=1} w&&/suspend:/{print; exit}' <<<"$out" | grep -F 'suspend: true' >/dev/null ||
+        { echo "a scheduled lifecycle agent's CronJob is not suspended" >&2; exit 1; }
+    for bad in "--set dreamer.lifecycle=sessions" "--set dreamer.lifecycle=sessions --set dreamer.dispatched=true --set dreamer.messages=false" \
+        "--set dreamer.lifecycle=on --set dreamer.dispatched=true" "--set dreamer.taskBudget=5"; do
+        # shellcheck disable=SC2086
+        if "${full[@]}" $bad >/dev/null 2>&1; then
+            echo "the chart takes a dreamer under the lifecycle it cannot run: $bad" >&2
             exit 1
         fi
     done

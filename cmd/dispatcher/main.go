@@ -761,6 +761,11 @@ func serve(ctx context.Context) error {
 		}
 		kubeStarter = s
 		starter, check, checkSuspended = s, s.Check, s.CheckSuspended
+		if sessions != nil {
+			// A schedule's tick for a lifecycle agent runs its routines as
+			// lifecycle tasks (ADR new-scheduled-sessions).
+			starter = routineStarter{next: s, sessions: sessions}
+		}
 		watcher = &kube.Watcher{Client: client, Log: logger}
 		expect = &kube.Expect{Client: client, Log: logger, Grace: grace}
 		namespace = client.Namespace
@@ -782,8 +787,8 @@ func serve(ctx context.Context) error {
 		rule := budgetRule{Below: 50, Above: 0.9, MaxAge: 2 * time.Hour,
 			Readings:   func(ctx context.Context) ([]dispatch.Record, error) { return readings(ctx) },
 			ReadingsOf: func(ctx context.Context, model string) ([]dispatch.Record, error) { return readingsOf(ctx, model) }}
-		if s, ok := starter.(*kube.Starter); ok {
-			rule.Models = s.Models
+		if kubeStarter != nil {
+			rule.Models = kubeStarter.Models
 		}
 		if v := os.Getenv("DISPATCHER_ADMISSION_BELOW"); v != "" {
 			if rule.Below, err = strconv.Atoi(v); err != nil {

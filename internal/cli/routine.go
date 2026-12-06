@@ -179,7 +179,18 @@ func harnessResult(out []byte) (result struct {
 
 // harnessArgs is what the harness is started with for a routine's run.
 func (c *command) harnessArgs(model, prompt string) []string {
-	args := append([]string{"-p", prompt, "--model", model, "--output-format", "stream-json", "--verbose"}, c.harnessFlags()...)
+	args := []string{"-p", prompt, "--model", model, "--output-format", "stream-json", "--verbose"}
+	// In a lifecycle session (ADR new-scheduled-sessions), the
+	// session's conversation: begun by the first attempt, gone on in by
+	// the next, whatever their model.
+	if c.conversation != "" {
+		if c.resume {
+			args = append(args, "--resume", c.conversation)
+		} else {
+			args = append(args, "--session-id", c.conversation)
+		}
+	}
+	args = append(args, c.harnessFlags()...)
 	// The effort the installation's definition gives this agent (ADR
 	// 0082); none, and none is said.
 	if effort := c.runEffort(); effort != Unknown {
@@ -230,8 +241,9 @@ var runHarness = func(c *command, model, prompt string) attempt {
 		cmd = exec.CommandContext(c.ctx, "claude", args...)
 		// A restricted harness reads files in its working directory without
 		// asking. Its own is empty, so that it reads what it was given and
-		// nothing else.
-		if c.getenv("CMEM_ROUTINE_TOOLS") != "all" {
+		// nothing else. A lifecycle session's is its own working directory,
+		// which its conversation is kept under, empty at its first turn.
+		if c.getenv("CMEM_ROUTINE_TOOLS") != "all" && c.conversation == "" {
 			if dir, err := os.MkdirTemp("", "routine-"); err == nil {
 				defer os.RemoveAll(dir)
 				cmd.Dir = dir
@@ -651,10 +663,12 @@ func (c *command) routine(args []string) (err error) {
 	// know what day it is.
 	today := "\n\nToday's date is " + started.Format("2006-01-02") + " (UTC).\n"
 	spent, carried, report := 0.0, "", ""
+	c.conversation = c.getenv("CMEM_ROUTINE_SESSION")
 	used := runUsage{Agent: c.getenv("AGENT_NAME"), Pod: c.podName(), Routine: strings.TrimSuffix(filepath.Base(c.flags.Arg(0)), ".md"),
-		Task: c.getenv("TASK_ID"), Started: started, Tokens: map[string]int64{}}
+		Task: c.getenv("TASK_ID"), Session: c.conversation, Started: started, Tokens: map[string]int64{}}
 	// A routine's run is of its routine's kind.
 	used.Effort, used.Kind = c.runEffort(), runKind(used.Routine)
+	last := "" // the last attempt's report, finished or not
 	defer func() {
 		used.Cost, used.Ended, used.Outcome = spent, time.Now().UTC(), "done"
 		if err != nil {
@@ -662,6 +676,20 @@ func (c *command) routine(args []string) (err error) {
 		}
 		c.emitUsage(used)
 		c.emitReport(used, report)
+		// Where whoever runs it asks (a lifecycle session's supervisor), the
+		// report, or the last attempt's and why the run did not finish.
+		if path := c.getenv("CMEM_ROUTINE_REPORT"); path != "" {
+			said := report
+			if said == "" {
+				said = last
+			}
+			if err != nil {
+				said = strings.TrimSpace(said + "\n\nThe run did not finish: " + err.Error())
+			}
+			if werr := os.WriteFile(path, []byte(said+"\n"), 0o640); werr != nil {
+				fmt.Fprintf(c.stderr, "cmem routine: the report is not left at %s: %v\n", path, werr)
+			}
+		}
 	}()
 	// refused is why the last rung ended, where the harness would have
 	// changed the model there and may not.
@@ -673,7 +701,20 @@ func (c *command) routine(args []string) (err error) {
 			break
 		}
 		fmt.Fprintf(c.stdout, "== attempt %d of at most %d, %s ==\n", rung+1, len(ladder), model)
-		a := runHarness(c, model, string(text)+carried+today)
+		prompt := string(text) + carried + today
+		if c.conversation != "" {
+			// The session's conversation holds the routine once it is
+			// begun: an attempt after it is told only what is left.
+			if c.resume = c.conversationBegun(); c.resume {
+				prompt = strings.TrimSpace(carried)
+				if prompt == "" {
+					prompt = "Go on with the routine above from where it stopped."
+				}
+				prompt += today
+			}
+		}
+		a := runHarness(c, model, prompt)
+		last = a.report
 		spent += a.cost
 		used.add(model, a)
 		fmt.Fprintf(c.stdout, "%s\n", strings.TrimSpace(a.report))
@@ -741,6 +782,18 @@ func (c *command) routine(args []string) (err error) {
 	return fmt.Errorf("the routine was not finished after %d attempt(s) and $%.2f%s; what is still undone is in `cmem consolidate log`", len(ladder), spent, refused)
 }
 
+// conversationBegun says whether the lifecycle session's conversation is
+// there to go on in: the harness keeps it as projects/DIR/ID.jsonl under
+// its configuration's directory.
+func (c *command) conversationBegun() bool {
+	dir := c.getenv("CLAUDE_CONFIG_DIR")
+	if dir == "" {
+		dir = filepath.Join(c.getenv("HOME"), ".claude")
+	}
+	found, _ := filepath.Glob(filepath.Join(dir, "projects", "*", c.conversation+".jsonl"))
+	return len(found) > 0
+}
+
 // carryOver is what the next attempt is told about the one before: exactly
 // what was refused and why, so that it starts from the failure and not from
 // the beginning.
@@ -772,9 +825,11 @@ type runUsage struct {
 	Agent string `json:"agent,omitempty"`
 	// The pod it ran in, where it ran in one: what the egress proxy's
 	// record of model use is kept by, to set the two side by side (ADR 0050).
-	Pod     string   `json:"pod,omitempty"`
-	Routine string   `json:"routine"`
-	Task    string   `json:"task,omitempty"`
+	Pod     string `json:"pod,omitempty"`
+	Routine string `json:"routine"`
+	Task    string `json:"task,omitempty"`
+	// Session is the lifecycle session it ran in, where it ran in one.
+	Session string   `json:"session,omitempty"`
 	Message string   `json:"message,omitempty"`
 	Models  []string `json:"models"`
 	// Effort is the effort the harness was started with (the queue's for

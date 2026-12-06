@@ -111,8 +111,15 @@ type Task struct {
 	// Message is the message the dispatcher made it of, which its first
 	// session answers.
 	Message string `json:"message,omitempty"`
-	Parent  string `json:"parent,omitempty"`
-	Depth   int    `json:"depth"`
+	// Routine is the routine a schedule's tick made it to run (its
+	// brief is the routine's name, its first turn the routine run as
+	// cmem routine runs it, and its session's pod finishes it when that
+	// ends); Scheduled the dispatcher's task of that tick. Empty for
+	// every other task.
+	Routine   string `json:"routine,omitempty"`
+	Scheduled string `json:"scheduled,omitempty"`
+	Parent    string `json:"parent,omitempty"`
+	Depth     int    `json:"depth"`
 	// Agent is the manager profile: the agent whose sessions do it.
 	Agent  string `json:"agent"`
 	Model  string `json:"model,omitempty"`

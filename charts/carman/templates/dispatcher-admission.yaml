@@ -1,5 +1,4 @@
-{{- $sessionAgents := list }}
-{{- range $a := .Values.agents }}{{ if hasKey $a "lifecycle" }}{{ $sessionAgents = append $sessionAgents $a }}{{ end }}{{ end }}
+{{- $sessionAgents := include "lifecycle.agents" . | fromJsonArray }}
 {{- $lifecycle := and $sessionAgents .Values.sessions.deletePolicy }}
 {{- $jobs := or $lifecycle .Values.dispatcher.jobPolicy }}
 {{- if and .Values.dispatcher.enabled $jobs }}
@@ -41,6 +40,8 @@ are made from: kept in step with them by internal/chartcheck. */}}
 {{- $sessionHostPaths = concat $sessionHostPaths $own }}
 {{- end }}
 {{- end }}
+{{- /* The dreamer's sessions, under the lifecycle (ADR new-scheduled-sessions). */}}
+{{- if has "dreamer" $sessionAgents }}{{ $sessionAccounts = append $sessionAccounts "dreamer" }}{{ end }}
 {{- $cache := ternary "agent-session-caches" "" (not (empty $v.sessions.cache.storage)) }}
 {{- $match := printf "request.userInfo.username == \"system:serviceaccount:%s:dispatcher\"" $ns }}
 # The dispatcher's rights on PVCs, pods and Jobs, held by the cluster

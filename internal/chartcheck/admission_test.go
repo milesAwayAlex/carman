@@ -314,6 +314,10 @@ func TestR6_JobPolicyFollowsTemplates(t *testing.T) {
 				`{"name":"i","interactive":true,"hostPaths":["/srv/i"]}]`},
 		"lean": {"--set", "backup.enabled=false", "--set", "agent.modelCredential=proxy", "--set", "egress.enabled=true",
 			"--set-json", `agent.sandbox.api.addresses=["10.0.0.1/32"]`},
+		// The dreamer's sessions under the lifecycle (ADR new-scheduled-sessions):
+		// its account is a session Job's too.
+		"dreamer too": {"--set", "dreamer.lifecycle=sessions", "--set", "dreamer.dispatched=true",
+			"--set-json", `agents=[{"name":"w","lifecycle":"sessions","routines":["x"],"schedule":"0 * * * *","dispatched":true}]`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := renderAdmission(t, args...)
@@ -343,6 +347,9 @@ func TestR6_JobPolicyFollowsTemplates(t *testing.T) {
 			lifecycle := map[string]bool{}
 			for _, a := range []string{"w", "v"} {
 				lifecycle["agent-"+a] = true
+			}
+			if name == "dreamer too" {
+				lifecycle["dreamer"] = true
 			}
 			for cron, s := range r.crons {
 				var claims, hosts, secrets []string
