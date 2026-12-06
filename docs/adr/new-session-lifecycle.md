@@ -134,8 +134,10 @@ starts the next of the same task, is not held) it waits, `waiting for
 room: ...`, with no session; each minute the dispatcher starts such tasks
 oldest first while their agent has room, and sets them open. A new
 session is on the tier pod from its record, so it holds its place while
-its pod starts. A wake for work of a suspended session past the limit is
-not started: its attempt fails to start with the reason, and the
+its pod starts, however long its start waits in the pool: a session that
+never started is not taken as a pod gone while its start is pending,
+running or waiting to be tried again (review N4). A wake for work of a
+suspended session past the limit is not started: its attempt fails to start with the reason, and the
 dispatcher keeps it pending and tries again. A wake only to compact is
 not held: it is one short turn, and its hour does not wait. A task made
 of a message keeps the message's id, and its first session is given it
@@ -291,7 +293,14 @@ counted: the tiers try compaction again themselves.
   (`VolumeJob.Bare`), and the step refuses a credential in its
   environment. Before git reads them, each git directory's config in the
   copy is cut to the keys that name the repository, its layout and
-  remotes (not `core.worktree`), and git runs with no system or user
+  remotes (not `core.worktree`): a git directory is any directory with a
+  `HEAD` (whatever it says or is, a link to a directory too) and `objects`
+  or `commondir`, and any directory a `commondir` names, which git reads
+  with no `HEAD` of its own (review N8); and before git does anything else
+  in a repository, the git and common directories `git rev-parse` names
+  for it are tamed too, a repository whose are outside the copy kept
+  whole, and no bare repository is found on the way up
+  (`safe.bareRepository=explicit`), and git runs with no system or user
   configuration, `core.fsmonitor=false`, no hooks, no transport, no
   external diff or textconv, and submodules left alone. The keep refuses a
   link in place of what was reduced. The scratch volume goes, with the
@@ -309,7 +318,10 @@ counted: the tiers try compaction again themselves.
   whether the nightly backup should copy hot volumes.
 - A cold copy forgets the cold copies it replaces (an earlier round's, one
   abandoned for a wake) once it reads back, and an archive forgets all the
-  session's other copies; the nightly backup's prune removes their data. A
+  session's other copies; the nightly backup's prune removes their data.
+  Both forget too the copies of the sessions whose volume went to this one
+  at hand-overs (`volume_from` on its record), which are never woken and
+  never go cold again (review N7); each is cleared on its record. A
   wake of an archived session restores the archive: its conversation
   resumes, and its pod puts its repositories back from their bundles
   before the first turn, which is told what the archive dropped; an

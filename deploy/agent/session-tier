@@ -45,7 +45,9 @@
 # refuses them); BACKUP_RETRY_LOCK, how long a command waits for a lock the
 # nightly backup holds (20m if not set); SESSION_RECORD, for archive, the
 # session's record as JSON (kept as record.json); SESSION_SCRATCH, for the
-# archive's steps, the directory they share.
+# archive's steps, the directory they share; SESSION_FROM, for copy and
+# archive, the sessions whose volume this one took over at hand-overs, whose
+# copies are forgotten with the ones it replaces.
 set -eu
 usage() { sed -n '5,23p' "$0" >&2; exit 2; }
 case "${1:-}" in
@@ -78,6 +80,11 @@ else
     export RESTIC_REPOSITORY="$BACKUP_REPOSITORY" RESTIC_CACHE_DIR="${RESTIC_CACHE_DIR:-${TMPDIR:-/tmp}/restic-cache}"
 fi
 host=sessions
+# The sessions whose volume this one holds: their copies go with its own.
+prior="${SESSION_FROM:-}"
+for p in $prior; do
+    case "$p" in *[!0-9a-f-]* | "") fail "SESSION_FROM names other than session IDs: $p" ;; esac
+done
 lock_wait="${BACKUP_RETRY_LOCK:-20m}"
 # Every command waits for a lock the nightly backup's forget, prune or
 # check holds, and they for this one's (backup-state).
@@ -171,9 +178,13 @@ keep() {  # COPY TIER DIR
 }
 
 # Forgets the session's copies other than SNAPSHOT (of TIER only, if one is
-# named), and says their IDs, comma separated.
+# named), and those of the sessions SESSION_FROM names, whose volume it took
+# over at hand-overs; says their IDs, comma separated.
 forget_others() {  # SNAPSHOT [TIER]
-    others="$(restic snapshots --json --host "$host" --tag "session=$session" | python3 -I -c 'import json,sys
+    tags="--tag session=$session"
+    for p in $prior; do tags="$tags --tag session=$p"; done
+    # shellcheck disable=SC2086 # words checked to be session IDs
+    others="$(restic snapshots --json --host "$host" $tags | python3 -I -c 'import json,sys
 keep, tier = sys.argv[1], sys.argv[2]
 print(" ".join(x["id"] for x in json.load(sys.stdin) or []
                if x["id"] != keep and (not tier or "tier=" + tier in (x.get("tags") or []))))' "$1" "${2:-}")" || return 1
@@ -208,7 +219,7 @@ ENV = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": "/nonexistent", 
        "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_ATTR_NOSYSTEM": "1",
        "GIT_NO_LAZY_FETCH": "1", "GIT_TERMINAL_PROMPT": "0", "GIT_OPTIONAL_LOCKS": "0"}
 SAFE = ["-c", "safe.directory=*", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null",
-        "-c", "protocol.allow=never", "-c", "core.attributesFile=/dev/null"]
+        "-c", "protocol.allow=never", "-c", "core.attributesFile=/dev/null", "-c", "safe.bareRepository=explicit"]
 def git(repo, *args, check=True):
     r = subprocess.run(["git", *SAFE, "-C", repo, *args], capture_output=True, env=ENV, stdin=subprocess.DEVNULL)
     if check and r.returncode:
@@ -261,28 +272,38 @@ for d, dirs, files in os.walk(whole):
         if text.startswith("gitdir: /session/"):
             open(f, "w").write("gitdir: " + os.path.join(whole, text[len("gitdir: /session/"):].strip()) + "\n")
     dirs[:] = [x for x in dirs if x != ".git"]
-# Every git directory in the copy, a submodule's and a worktree's too, as
-# git knows one: a HEAD naming a ref or a commit, and its objects and refs,
-# or the common directory it shares.
-HEAD = re.compile(rb"(ref: refs/.*|[0-9a-f]{40}|[0-9a-f]{64})\s*")
+# Every git directory in the copy, a submodule's and a worktree's too: a
+# HEAD (whatever it says or is: git reads more forms than one, a link to a
+# directory among them) and its objects or the common directory it shares;
+# and every common directory a commondir names, which git reads with no
+# HEAD of its own. Each repository's git directories, as git itself names
+# them, are tamed again before git does anything else there.
 def git_dir(d, dirs, files):
-    if "HEAD" not in files or not ({"objects", "refs"} <= set(dirs) or "commondir" in files):
-        return False
-    head = os.path.join(d, "HEAD")
-    if os.path.islink(head):
-        return True  # an old symbolic ref: git takes it, so it is tamed unread
-    if not os.path.isfile(head):
-        return False
+    return os.path.lexists(os.path.join(d, "HEAD")) and ("objects" in dirs or "objects" in files or "commondir" in files)
+def inside(path):
+    """The real path, if it is a directory in the copy; else None."""
+    target, root = os.path.realpath(path), os.path.realpath(whole)
+    return target if target.startswith(root + os.sep) and os.path.isdir(target) else None
+def common_dir(d):
     try:
-        with open(head, "rb") as f:
-            return HEAD.fullmatch(f.read(300)) is not None
+        with open(os.path.join(d, "commondir"), errors="replace") as f:
+            return inside(os.path.join(d, f.read(4096).strip()))
     except OSError:
-        return False
+        return None
+tamed = set()
+def tame_dir(d):
+    d = os.path.realpath(d)
+    if d in tamed:
+        return
+    tamed.add(d)
+    for name in ("config", "config.worktree"):
+        if os.path.lexists(os.path.join(d, name)):
+            tame(os.path.join(d, name))
 for d, dirs, files in os.walk(whole):
     if git_dir(d, dirs, files):
-        for name in ("config", "config.worktree"):
-            if os.path.lexists(os.path.join(d, name)):
-                tame(os.path.join(d, name))
+        tame_dir(d)
+        if "commondir" in files and common_dir(d):
+            tame_dir(common_dir(d))
 transcripts, repos, loose = [], [], []
 for d, dirs, files in os.walk(whole):
     rel = os.path.relpath(d, whole)
@@ -325,11 +346,18 @@ def size_of(path, skip=()):
 repos = sorted(repos)
 for rel in repos:
     r = os.path.join(whole, rel)
-    if git(r, "rev-parse", "--git-dir", check=False).returncode:
+    # What git reads here, as git names it (reading config, running
+    # nothing), tamed before any other command; none read outside the copy.
+    where = git(r, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir", check=False)
+    dirs = [inside(x) for x in where.stdout.decode(errors="replace").splitlines()]
+    if where.returncode or len(dirs) != 2 or None in dirs:
         copy(rel)
-        kept_tsv.append("%s\twhole (its .git cannot be read)" % rel)
+        why = "cannot be read" if where.returncode else "is outside the copy"
+        kept_tsv.append("%s\twhole (its .git %s)" % (rel, why))
         said.append("%s(whole)" % rel)
         continue
+    for x in dirs:
+        tame_dir(x)
     why = []
     has_head = git(r, "rev-parse", "--verify", "-q", "HEAD", check=False).returncode == 0
     if not has_head:

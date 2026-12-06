@@ -1264,3 +1264,57 @@ func TestR6_ArchiveReduceFails(t *testing.T) {
 		t.Fatalf("scratch left %v, made %v", rn.volumes[scratch], rn.made)
 	}
 }
+
+// R6: the cold copies of the sessions whose volume went to this one at
+// hand-overs (review N7) are forgotten with its own cold copy and its
+// archive, each cleared on record once session-tier says it forgot it.
+func TestR6_PredecessorsCopiesGoWithTheSuccessors(t *testing.T) {
+	const p1, p2 = "22222222-2222-4333-8444-555555555555", "33333333-2222-4333-8444-555555555555"
+	passed := func(id, snap string) Session {
+		return Session{ID: id, Agent: "platform", Task: "t1", Tier: "passed", Ended: true, Created: t0.Add(-2 * time.Hour),
+			Cold: &Copy{Repository: "r", Snapshot: snap}}
+	}
+	r, st, rn, c := setup(hot(finished, func(s *Session) { s.From = []string{p1, p2} }), passed(p1, "p1p1"), passed(p2, "p2p2"))
+	c.add(56 * time.Minute)
+	tick(t, r)
+	name := rn.last(t, "copy-")
+	if j := rn.job(t, name); j.Env["SESSION_FROM"] != p1+" "+p2 {
+		t.Fatalf("the copy's job does not name the predecessors: %+v", j)
+	}
+	rn.finish(name, 0, saidJSON(name, "5e5e", `,"forgot":"c0c0,p1p1"`))
+	tick(t, r)
+	if s := st.get(t, sid); s.Tier != TierCold || s.Cold == nil || s.Cold.Snapshot != "5e5e" {
+		t.Fatalf("not cold: %+v", s)
+	}
+	if p := st.get(t, p1); p.Cold != nil || p.Tier != "passed" {
+		t.Fatalf("the predecessor whose copy was forgotten: %+v", p)
+	}
+	if d := st.detail(KindColdForgotten); d["snapshot"] != "p1p1" || d["with"] != sid {
+		t.Fatalf("the forgotten event: %v", d)
+	}
+	if p := st.get(t, p2); p.Cold == nil {
+		t.Fatal("a copy session-tier did not say it forgot was cleared on record")
+	}
+	c.add(14 * 24 * time.Hour)
+	tick(t, r)
+	fetch := rn.last(t, "archive-")
+	archive := strings.TrimSuffix(fetch, "-fetch")
+	rn.finish(fetch, 0, "fetched")
+	tick(t, r)
+	rn.finish(archive+"-reduce", 0, "kept")
+	tick(t, r)
+	if j := rn.job(t, archive); j.Env["SESSION_FROM"] != p1+" "+p2 {
+		t.Fatalf("the archive's keep does not name the predecessors: %+v", j)
+	}
+	if j := rn.job(t, archive+"-reduce"); len(j.Env) != 0 {
+		t.Fatalf("the reduce was given an environment: %+v", j.Env)
+	}
+	rn.finish(archive, 0, saidJSON(archive, "a4a4", `,"forgot":"5e5e,p2p2"`))
+	tick(t, r)
+	if s := st.get(t, sid); s.Tier != TierArchive {
+		t.Fatalf("not archived: %+v", s)
+	}
+	if p := st.get(t, p2); p.Cold != nil {
+		t.Fatalf("the predecessor whose copy went with the archive: %+v", p)
+	}
+}

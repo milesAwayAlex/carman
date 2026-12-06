@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -438,6 +439,7 @@ func (s *Service) continueIn(tx Tx, t *Task, ss *Session, h *Handover) (Session,
 	switch {
 	case movable:
 		n.Volume, h.Volume = ss.Volume, ss.Volume
+		n.VolumeFrom = append(slices.Clone(ss.VolumeFrom), ss.ID)
 		ss.Volume, ss.PassedTo = "", n.ID
 		if ss.Tier == TierHot {
 			ss.Tier = TierPassed

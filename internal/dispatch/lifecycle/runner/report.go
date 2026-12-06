@@ -465,9 +465,10 @@ func (r *Runner) imageID(ctx context.Context, pod string) string {
 
 // Reconcile puts on record as hot a session the record says has a pod
 // whose pod is gone without saying so (ended from outside, the node lost):
-// none of its pods is pending or running, and its record has not changed
-// for a minute; one that was in a turn has that turn on record as failed,
-// for Revive. It ends the pods of a session that ended more than StopAfter
+// none of its pods is pending or running, its record has not changed for
+// a minute, and it is not one that never started whose start the
+// dispatcher still has (review N4); one that was in a turn has that turn
+// on record as failed, for Revive. It ends the pods of a session that ended more than StopAfter
 // ago and still has one (its own task finished in a turn that went on, or
 // a Stop that did not go through, as at a cut), HandoverStopAfter for one
 // that handed its task over, however recently its record changed (the
@@ -514,6 +515,15 @@ func (r *Runner) Reconcile(ctx context.Context, sessions []Session) (int, error)
 		// A pod not listed yet, or just gone with its last report on the way.
 		if now.Sub(s.Changed) < time.Minute {
 			continue
+		}
+		// A session that never started, its start waiting in the pool, has
+		// no pod yet and keeps its place under sessions.maxLive.
+		if s.Profile.Harness == "" {
+			if st, err := r.startState(ctx, s); err != nil {
+				return n, err
+			} else if st == string(dispatch.Pending) || st == string(dispatch.Running) || st == string(dispatch.Waiting) {
+				continue
+			}
 		}
 		if _, err := r.Records.SessionEvent(ctx, s.ID, KindHot, map[string]any{"reason": "its pod ended without saying so", "activity": s.Activity}, func(x *Session) error {
 			if x.Tier == records.TierPod || x.Tier == records.TierHeld {

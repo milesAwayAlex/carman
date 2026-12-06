@@ -621,3 +621,38 @@ func TestN6_AStartForAnEndedSessionEndsItsAttempt(t *testing.T) {
 		t.Errorf("a start that may come later: %v; ended %+v", err, emitted)
 	}
 }
+
+// R1: a new session whose start waits in the pool (review N4) keeps its
+// place under sessions.maxLive however long it waits; once its start has
+// ended with no pod, it is put on record as hot and its place is free.
+func TestR1_AStartWaitingInThePoolKeepsItsPlace(t *testing.T) {
+	h := newReviving(t)
+	ctx := context.Background()
+	h.records.MaxLive = 1
+	sid := h.task("a change").Sessions[0]
+	h.states["lifecycle-start/"+sid] = dispatch.Pending
+	list := func() []Session {
+		l, _ := h.records.Sessions(ctx, records.SessionFilter{})
+		return l
+	}
+	for _, st := range []dispatch.State{dispatch.Pending, dispatch.Running, dispatch.Waiting} {
+		h.states["lifecycle-start/"+sid] = st
+		h.now = h.now.Add(5 * time.Minute)
+		if n, err := h.runner.Reconcile(ctx, list()); err != nil || n != 0 {
+			t.Fatalf("its start %s: reconciled %d, %v", st, n, err)
+		}
+		if err := h.records.Room(ctx, "builder", ""); !errors.Is(err, records.ErrNoRoom) {
+			t.Fatalf("its start %s: another session was let in (%v)", st, err)
+		}
+	}
+	h.states["lifecycle-start/"+sid] = dispatch.Failed
+	if n, err := h.runner.Reconcile(ctx, list()); err != nil || n != 1 {
+		t.Fatalf("its start failed: reconciled %d, %v", n, err)
+	}
+	if s, _, _ := h.records.Session(ctx, sid); s.Tier != records.TierHot {
+		t.Fatalf("tier %s; want hot", s.Tier)
+	}
+	if err := h.records.Room(ctx, "builder", ""); err != nil {
+		t.Fatalf("its place was not freed: %v", err)
+	}
+}

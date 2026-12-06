@@ -209,3 +209,56 @@ func TestR6AWakeWaitsForAForgetInFlight(t *testing.T) {
 		}
 	}
 }
+
+// R6 with N7: an archived session that holds its predecessors' volume is
+// resumed from its own archive alone. Neither the restore nor the forget
+// at its age names the predecessors (their copies went with the archive);
+// once resumed, its next cold copy names them again, and leaves alone a
+// predecessor with no copy on record.
+func TestR6AnArchivedSuccessorIsResumedFromItsOwnArchive(t *testing.T) {
+	const p1 = "22222222-2222-4333-8444-555555555555"
+	from := func(s *Session) { s.From = []string{p1} }
+	passed := Session{ID: p1, Agent: "platform", Task: "t1", Tier: "passed", Ended: true, Created: t0.Add(-2 * time.Hour)}
+
+	r, st, rn, c := setup(hot(archived, from), passed)
+	c.add(180 * 24 * time.Hour)
+	tick(t, r)
+	if j := rn.job(t, rn.last(t, "forget-")); j.Env["SESSION_FROM"] != "" || strings.Join(j.Command, " ") != "session-tier forget "+sid+" a4a4a4a4" {
+		t.Fatalf("the forget at its age reaches past its own archive: %+v", j)
+	}
+
+	r, st, rn, c = setup(hot(archived, from), passed)
+	rn.onResult = func(n string) {
+		if strings.HasPrefix(n, "restore-") {
+			rn.finish(n, 0, saidJSON("x", "a4a4a4a4", ""))
+		}
+	}
+	if _, err := r.Ensure(context.Background(), sid); err != nil {
+		t.Fatal(err)
+	}
+	restore := rn.job(t, rn.last(t, "restore-"))
+	if restore.Env["SESSION_FROM"] != "" || strings.Join(restore.Command, " ") != "session-tier restore "+sid+" a4a4a4a4 /session" {
+		t.Fatalf("the restore from the archive: %+v", restore)
+	}
+	got := st.get(t, sid)
+	if got.Tier != TierHot || got.RestoredFrom != TierArchive {
+		t.Fatalf("not restored from its archive: %+v", got)
+	}
+	c.add(56 * time.Minute)
+	tick(t, r)
+	name := rn.last(t, "copy-")
+	if j := rn.job(t, name); j.Env["SESSION_FROM"] != p1 {
+		t.Fatalf("the copy after the resumption does not name the predecessor: %+v", j)
+	}
+	rn.finish(name, 0, saidJSON(name, "5e5e", ""))
+	tick(t, r)
+	if s := st.get(t, sid); s.Tier != TierCold || s.Cold == nil || s.Cold.Snapshot != "5e5e" {
+		t.Fatalf("not cold again: %+v", s)
+	}
+	if p := st.get(t, p1); p.Tier != "passed" || p.Cold != nil {
+		t.Fatalf("the predecessor: %+v", p)
+	}
+	if k := st.kinds(); slices.Contains(k, KindColdForgotten) {
+		t.Fatalf("a predecessor with no copy was forgotten: %v", k)
+	}
+}

@@ -546,14 +546,17 @@ seconds, from the records alone:
   repository ignores (build output, caches, `.env`) are not kept;
   `ignored.tsv` lists them with their sizes. The session's other copies
   are forgotten once the archive reads back, as a cold copy forgets those
-  it replaces; the nightly backup's prune removes their data. The reduce
+  it replaces, and with them the copies of the sessions whose volume went
+  to this one at hand-overs; the nightly backup's prune removes their
+  data. The reduce
   reads the session's own repositories, so the archive is three Jobs on a
   scratch volume: the fetch and the keep with the store's credentials, and
   between them the reduce from the bare template `session-reduce` (no
   credential, account identity, token or network, no label the proxy
   admits); git there runs nothing a repository's configuration names (its
   config is cut to what names the repository and its remotes, a remote's
-  address without user, password or query). It notes where each kept
+  address without user, password or query, in every directory git could
+  take as a git directory, whatever its `HEAD` says). It notes where each kept
   repository's HEAD was and its remotes, names the repositories it
   dropped as all pushed (`pushed.tsv`), and reduces a repository in a
   directory another ignores as one of its own. An archive is
@@ -575,7 +578,8 @@ seconds, from the records alone:
   that had none), a deadline that passed is dropped, a child is settled
   again or, its parent finished, handed to the owner. A session restored
   from its archive has its pod put its repositories back from their
-  bundles before its first turn; a forgotten one is woken on a new volume
+  bundles before its first turn (the archive holds the work of the
+  sessions whose volume it took over too, whose copies went with it); a forgotten one is woken on a new volume
   as a new conversation under its id. Its first turn is told who reopened
   its task, what it was, where its storage came back from and what the
   archive dropped.
@@ -586,9 +590,9 @@ seconds, from the records alone:
 
 Each step is a `lifecycle.session.KIND` event written with the record's
 change in one transaction (`compact.due`, `compacted`, `compact.failed`,
-`cold.copying`, `cold`, `cold.failed`, `cold.abandoned`, `volume.deleted`,
-`restoring`, `restored`, `restore.failed`, `archiving`, `archived`,
-`archive.failed`, `archive.forgetting`, `archive.forgotten`,
+`cold.copying`, `cold`, `cold.failed`, `cold.abandoned`, `cold.forgotten`,
+`volume.deleted`, `restoring`, `restored`, `restore.failed`, `archiving`,
+`archived`, `archive.failed`, `archive.forgetting`, `archive.forgotten`,
 `archive.forget-failed`, `fresh`, and with no change `delete.refused`,
 `swept`), and the step in flight is kept on the record
 (`Session.Tiering`), so a restart carries it on. The copies, restores and
