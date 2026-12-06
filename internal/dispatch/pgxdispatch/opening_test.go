@@ -416,3 +416,93 @@ func TestR2ASessionsPodAsksWhoOpenedItsStart(t *testing.T) {
 		t.Errorf("a closed session: %+v, %v", got, err)
 	}
 }
+
+// TestR2ARunForAMessageTakesNoOwnersWord: the owner says he resumes a
+// conversation, and within the word's five minutes a job the dispatcher
+// started for a message takes the conversation up first (ADR
+// new-dreamer-records-owners-words, found in review). That start is the
+// dispatcher's, for its task; the owner's word, naming the Job he opens it
+// in, is taken by the start in that Job's pod, once, and by no start
+// elsewhere.
+func TestR2ARunForAMessageTakesNoOwnersWord(t *testing.T) {
+	s, cl, _ := messaging(t)
+	s.JobName = kube.JobName
+	ctx := context.Background()
+	c := clocked(s)
+	owner := message.Caller{Owner: true}
+	task := "trial@2026-12-05T10:17:00Z"
+	job := pod("trial", kube.JobName(task, 1)+"-fmsbf")
+	cl.set(job.Pod, true)
+	if err := s.Present(ctx, job, message.Presence{Session: "conv-1", Kind: "headless", State: message.Busy, Task: task, Attempt: task + "#1"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Present(ctx, job, message.Presence{Session: "conv-1", State: message.Ended}); err != nil {
+		t.Fatal(err)
+	}
+	runFor := func(mtask, suffix string) message.Caller {
+		t.Helper()
+		mjob := pod("trial", kube.JobName(mtask, 1)+"-"+suffix)
+		cl.set(mjob.Pod, true)
+		if err := s.Present(ctx, mjob, message.Presence{Session: "conv-1", Kind: "headless", State: message.Busy, Task: mtask, Attempt: mtask + "#1", Resumed: true}); err != nil {
+			t.Fatal(err)
+		}
+		return mjob
+	}
+	end := func(who message.Caller) {
+		t.Helper()
+		if err := s.Present(ctx, who, message.Presence{Session: "conv-1", State: message.Ended}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// A word that names no pod (a resume from before), and a run for a
+	// message first: the run's start is the dispatcher's.
+	c.add(12 * time.Hour)
+	if err := s.Opening(ctx, owner, message.OpeningRequest{Agent: "trial", Session: "conv-1", How: "scripts/deploy.sh agent resume, in a pod of its own"}); err != nil {
+		t.Fatal(err)
+	}
+	c.add(30 * time.Second)
+	mjob := runFor("message/1206-0300-aaaa", "q8x2z")
+	if got, err := s.StartOf(ctx, mjob, "conv-1"); err != nil || got.By != "dispatcher" || !strings.Contains(got.Words, "for task message/1206-0300-aaaa") {
+		t.Errorf("a run for a message, after the owner's word: %+v, %v", got, err)
+	}
+	end(mjob)
+
+	// The word names the Job: the run for a message is the dispatcher's, and
+	// the owner's resume pod, starting after it, is his.
+	c.add(time.Hour)
+	resumeJob := "resume-trial-conv-1-224709"
+	if err := s.Opening(ctx, owner, message.OpeningRequest{Agent: "trial", Session: "conv-1", InPod: resumeJob, How: "scripts/deploy.sh agent resume, in a pod of its own"}); err != nil {
+		t.Fatal(err)
+	}
+	c.add(30 * time.Second)
+	mjob = runFor("message/1206-0400-bbbb", "z9y8x")
+	if got, err := s.StartOf(ctx, mjob, "conv-1"); err != nil || got.By != "dispatcher" {
+		t.Errorf("a run for a message, before the owner's resume pod: %+v, %v", got, err)
+	}
+	end(mjob)
+	c.add(30 * time.Second)
+	// A pod of another name takes no word that names a Job.
+	other := pod("trial", "resume-trial-conv-1-999999-abcde")
+	start(t, s, cl, other, "conv-1", "resumed", message.Idle)
+	if got, err := s.StartOf(ctx, other, "conv-1"); err != nil || got.By != "" {
+		t.Errorf("a start in a pod the word does not name: %+v, %v", got, err)
+	}
+	end(other)
+	resumed := pod("trial", resumeJob+"-c5jfs")
+	start(t, s, cl, resumed, "conv-1", "resumed", message.Idle)
+	if got, err := s.StartOf(ctx, resumed, "conv-1"); err != nil || got.By != message.Owner || !got.Running {
+		t.Errorf("the owner's resume pod, after a run for a message: %+v, %v", got, err)
+	}
+	// Once: started again in that pod, nobody saying so, it is not his.
+	end(resumed)
+	c.add(time.Minute)
+	start(t, s, cl, resumed, "conv-1", "resumed", message.Idle)
+	if got, err := s.StartOf(ctx, resumed, "conv-1"); err != nil || got.By != "" {
+		t.Errorf("started again in the pod the word named: %+v, %v", got, err)
+	}
+	// A name for the pod that is no pod's is refused.
+	if err := s.Opening(ctx, owner, message.OpeningRequest{Agent: "trial", Session: "conv-1", InPod: "no pod/name"}); !errors.Is(err, message.ErrInvalid) {
+		t.Errorf("a pod's name that is none: %v", err)
+	}
+}

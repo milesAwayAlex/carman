@@ -64,7 +64,7 @@ func TestM3_TheDreamersNoteCarriesItsPodsTokenAndConversation(t *testing.T) {
 	defer srv.Close()
 	identity := filepath.Join(t.TempDir(), "token")
 	os.WriteFile(identity, []byte("pod-token\n"), 0o600)
-	pod := map[string]string{"CMEM_URL": srv.URL, "CMEM_TOKEN": "d", "DISPATCHER_IDENTITY": identity, "CLAUDE_CODE_SESSION_ID": "c0004b7b"}
+	pod := map[string]string{"CMEM_URL": srv.URL, "CMEM_TOKEN": "d", "AGENT_NAME": "dreamer", "DISPATCHER_IDENTITY": identity, "CLAUDE_CODE_SESSION_ID": "c0004b7b"}
 	worker := shell{t, map[string]string{"CMEM_URL": srv.URL, "CMEM_TOKEN": "w"}}
 	long := worker.ok("", "note", "--json", "--kind", "procedure", "--global", "--evidence", "Did it.", strings.Repeat("A step of the recovery protocol. ", 40))
 	var longEntry memory.Entry
@@ -97,6 +97,17 @@ func TestM3_TheDreamersNoteCarriesItsPodsTokenAndConversation(t *testing.T) {
 		}
 		if len(carried) != 0 {
 			t.Errorf("local %v: the pod's token went with %q", local, carried)
+		}
+	}
+
+	// Another agent's pod, on the laptop's role, cites a person without
+	// sending its token: memory does not use it there.
+	for _, local := range []string{"", "1"} {
+		carried = nil
+		laptopPod := shell{t, map[string]string{"CMEM_URL": srv.URL, "CMEM_TOKEN": "l", "AGENT_NAME": "platform", "DISPATCHER_IDENTITY": identity, "CMEM_LOCAL": local}}
+		laptopPod.ok("", "note", "--kind", "fact", "--global", "--human", "alex", "--separate", "A thing he said in a platform session "+local+".")
+		if len(carried) != 0 {
+			t.Errorf("local %q: a laptop-role pod's note sent its token for the dispatcher with %q", local, carried)
 		}
 	}
 

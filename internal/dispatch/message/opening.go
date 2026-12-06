@@ -80,6 +80,10 @@ type OpeningRecord struct {
 	Agent   string `json:"agent"`
 	Name    string `json:"name,omitempty"`
 	Session string `json:"session,omitempty"`
+	// InPod, where the opener said it: the session opens in a pod whose
+	// name begins with this and a dash (a Job's pods), and the word is for
+	// a start there only (ADR new-dreamer-records-owners-words).
+	InPod string `json:"in_pod,omitempty"`
 	Opening
 }
 
@@ -94,6 +98,8 @@ type OpeningRequest struct {
 	BySession string `json:"by_session,omitempty"`
 	How       string `json:"how,omitempty"`
 	From      string `json:"from,omitempty"`
+	// InPod: the pod it opens in, or the Job whose pod it is.
+	InPod string `json:"in_pod,omitempty"`
 }
 
 // Who is the opener in a few words: for a list. Which session of a pod
@@ -224,13 +230,13 @@ func (s *Service) Opening(ctx context.Context, c Caller, r OpeningRequest) error
 	}
 	// They go into the event's id and subject: a name or an id as sessions
 	// have them, and nothing else.
-	for _, word := range []string{r.Name, r.Session} {
+	for _, word := range []string{r.Name, r.Session, r.InPod} {
 		if !sessionWord(word) {
 			return fmt.Errorf("%w: %q is no session's name or id (letters, digits, \".\", \"_\" and \"-\", 128 at most)", ErrInvalid, said(word))
 		}
 	}
 	s.openersSince(ctx)
-	rec := OpeningRecord{Agent: r.Agent, Name: r.Name, Session: r.Session, Opening: s.opener(ctx, c, r.BySession, r.How, r.From)}
+	rec := OpeningRecord{Agent: r.Agent, Name: r.Name, Session: r.Session, InPod: r.InPod, Opening: s.opener(ctx, c, r.BySession, r.How, r.From)}
 	data, _ := json.Marshal(rec)
 	// Two openers may speak of one session in one moment: each word is its own.
 	return s.Store.Emit(ctx, dispatch.Event{ID: TypeSessionOpening + "/" + r.Agent + "/" + or(r.Name, r.Session) + "/" + rec.By + "/" + rec.Pod + "/" + rec.At.Format(time.RFC3339Nano),
@@ -307,6 +313,13 @@ func (s *Service) openingOf(ctx context.Context, x Session, before *Session) *Op
 			continue
 		}
 		switch {
+		case o.InPod != "":
+			// A word for a start in one pod: taken there, once, whatever
+			// started elsewhere since it was said.
+			again := before != nil && before.PodUID == x.PodUID && (!before.Started.Before(o.At) || !used(before).Before(o.At))
+			if strings.HasPrefix(x.Pod, o.InPod+"-") && !again && ((o.Session != "" && o.Session == x.ID) || (o.Session == "" && o.Name != "" && o.Name == x.Name)) {
+				found = append(found, o.Opening)
+			}
 		case o.Session != "" && o.Session == x.ID && o.At.After(own):
 			found = append(found, o.Opening)
 		case o.Session == "" && o.Name != "" && o.Name == x.Name && o.At.After(named):
@@ -368,7 +381,13 @@ func (s *Service) jobOf(pod, task, attempt string) bool {
 // also where that was never recorded.
 func (s *Service) opened(ctx context.Context, c Caller, p Presence, x *Session, before *Session) {
 	s.openersSince(ctx)
-	o := s.openingOf(ctx, *x, before)
+	// A start in the pod of a Job the dispatcher started for a task is
+	// the dispatcher's, whatever word waits: a run for a message that
+	// takes up a conversation is not whoever said they open it.
+	var o *Opening
+	if p.Task == "" || !s.jobOf(c.Pod, p.Task, p.Attempt) {
+		o = s.openingOf(ctx, *x, before)
+	}
 	if o == nil {
 		o = s.told(c, p)
 	}

@@ -91,10 +91,14 @@ func (c *command) harnessSession() string {
 
 // dispatcherIdentity is this pod's own token for the dispatcher: in the
 // service, what the caller's binary sent; on the caller's machine, the file
-// the cluster keeps it in. Empty where there is none.
+// the cluster keeps it in, in the dreamer's pods only (AGENT_NAME), where
+// memory asks with it. Empty where there is none.
 func (c *command) dispatcherIdentity() string {
 	if c.api != nil {
 		return c.getenv(relayedIdentity)
+	}
+	if c.getenv("AGENT_NAME") != "dreamer" {
+		return ""
 	}
 	file := c.getenv("DISPATCHER_IDENTITY")
 	if file == "" {

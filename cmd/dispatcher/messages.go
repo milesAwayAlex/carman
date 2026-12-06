@@ -248,15 +248,16 @@ func messages(ctx context.Context, c *api.Client, cmd string, pos []string, flag
 		// dispatcher knows who speaks by the token; the session the
 		// speaker says it is, how, and where from, are as said.
 		if len(pos) > 1 {
-			return fmt.Errorf("say: %s [NAME] [--agent AGENT] [--of SESSION-ID] [--how WORDS] [--from WORDS]", cmd)
+			return fmt.Errorf("say: %s [NAME] [--agent AGENT] [--of SESSION-ID] [--in POD-OR-JOB] [--how WORDS] [--from WORDS]", cmd)
 		}
 		req := message.OpeningRequest{Agent: one(flags, "agent", ""), Session: one(flags, "of", ""), BySession: me,
-			How: one(flags, "how", ""), From: one(flags, "from", "")}
+			How: one(flags, "how", ""), From: one(flags, "from", ""), InPod: one(flags, "in", "")}
 		if len(pos) == 1 {
 			req.Name = pos[0]
 		}
 		if cmd == "closing" {
-			return c.Do(ctx, http.MethodPost, "/v1/sessions/closing", nil, message.ClosingRequest(req), nil)
+			closing := message.ClosingRequest{Agent: req.Agent, Name: req.Name, Session: req.Session, BySession: req.BySession, How: req.How, From: req.From}
+			return c.Do(ctx, http.MethodPost, "/v1/sessions/closing", nil, closing, nil)
 		}
 		return c.Do(ctx, http.MethodPost, "/v1/sessions/opening", nil, req, nil)
 	case "session":

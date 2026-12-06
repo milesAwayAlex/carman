@@ -153,8 +153,14 @@ func (s *Server) ownersNote(r *http.Request, req *NoteRequest, entry *memory.New
 		return err
 	}
 	req.SessionID = start.Session
+	// Who and when, and how as said; not where from (a machine's name),
+	// which the dispatcher's log keeps.
+	how := ""
+	if start.How != "" {
+		how = start.How + ", "
+	}
 	req.Evidence = strings.TrimSpace(req.Evidence) + "\n\n" + fmt.Sprintf("Recorded by the dreamer in conversation %s, "+
-		"which the owner opened (%s), as the dispatcher records it.", start.Session, start.Words)
+		"which the owner opened (%s%s), as the dispatcher records it.", start.Session, how, start.At.UTC().Format("2006-01-02 15:04 UTC"))
 	entry.CreatedBy = memory.AuthorDreamer
 	entry.Sources = []memory.Source{{Human: req.Human}}
 	return nil

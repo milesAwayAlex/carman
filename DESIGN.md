@@ -565,7 +565,10 @@ Rules the service enforces:
   dispatcher (`GET /v1/whoami?session=ID`, with that token) who opened
   that conversation's present start. The note is the dreamer's, sourced
   from him and from an episode that quotes him and names the
-  conversation; a scheduled run, or one for a message, is refused (ADR
+  conversation; a scheduled run, or one for a message, is refused. A
+  start in the pod of a Job the dispatcher started for a task is the
+  dispatcher's whatever word waits, and a resume's word names the Job it
+  opens in and is taken only there (ADR
   new-dreamer-records-owners-words).
 - A working agent may replace an entry only with a note that is at least as
   well backed. Its own observation cannot replace what a person said or a
@@ -870,7 +873,11 @@ which are the weakest parts. Three things are meant to keep that manageable:
   a pod, how, and where from, and the lists mark that as said. A word is
   of one start: it counts only if said after the session's last start
   and closing and not taken by another session of the name, and a
-  person's goes before a pod's only within a moment of it. The first
+  person's goes before a pod's only within a moment of it. A start in
+  the pod of a Job the dispatcher started for a task is the dispatcher's
+  whatever word waits, and a word that names a pod or Job (`--in`; the
+  resume names its Job) is for a start there only (ADR
+  new-dreamer-records-owners-words). The first
   opener stays through the session being opened again, which is recorded
   beside it, as is who closed or forgot it (`session.closed`), which
   changes nothing else of the record; a session whose record was

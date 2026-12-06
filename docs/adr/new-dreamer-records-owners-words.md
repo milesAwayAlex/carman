@@ -2,7 +2,8 @@
 
 Status: Proposed (2026-12-06). Widens ADR 0014's rule that only the laptop
 cites a person, for the dreamer, in one case; once accepted, ADR 0014's
-status line says so. The owner, after the dreamer told him it could not
+status line says so. Changes two rules of ADR 0091 (proposed) on whose
+word a start takes. The owner, after the dreamer told him it could not
 record his answer: "dreamer/consolidate complained of missing tools, please
 fix it".
 
@@ -41,12 +42,28 @@ in the pod that asks.** Nowhere else.
   with `--human NAME`, his words quoted in `--evidence`, and the
   conversation named. A note of the role's own observation is refused: it
   changes entries in a run.
+- **A start is the owner's only where it is his.** Two rules of ADR 0091
+  change, since a word said by session id was taken by the first start of
+  that id from any pod of the agent (found in review: a run the dispatcher
+  started for a message to `session/ID`, taking the conversation up within
+  five minutes of the owner's word, took his word, and his own resume pod
+  then had "nobody said"):
+  - a start in the pod of a Job the dispatcher started for a task (the
+    pod's name bears the task out, as ADR 0091 checks) is the
+    dispatcher's, for that task, whatever word waits;
+  - an opener may name the pod it opens in, or the Job whose pod it is
+    (`dispatcher opening --in POD-OR-JOB`); such a word is for a start in
+    that pod only, once, and is taken there whatever started elsewhere
+    since. `scripts/deploy.sh agent resume` names the Job it makes.
 - The role's `cmem note --human` sends, besides the memory token, the
   pod's own token for the dispatcher (`X-Dispatcher-Identity`, read from
   `/var/run/secrets/dispatcher/token` or `DISPATCHER_IDENTITY`) and the
   conversation it is typed in (`CMEM_SESSION_ID`, else the dispatcher's
   hook's `DISPATCHER_SESSION`, else the harness's
-  `CLAUDE_CODE_SESSION_ID`). Through the relay (ADR 0024) the binary sends
+  `CLAUDE_CODE_SESSION_ID`). Only the dreamer's pods (`AGENT_NAME=dreamer`)
+  send the token: an interactive agent on the laptop's role cites a person
+  without it, and its token, which acts as its pod at the dispatcher, does
+  not go where it is not used. Through the relay (ADR 0024) the binary sends
   the token as a header of `/v1/cli`, for that command only, and the
   service hands it to the command it runs; a setting cannot stand in for
   it.
@@ -60,7 +77,9 @@ in the pod that asks.** Nowhere else.
   says why, naming who the dispatcher records as the opener.
 - The note is an entry by the dreamer (`created_by: dreamer`), sourced
   from the person named and an episode: his words as quoted, and a line
-  naming the conversation and who opened it, as the dispatcher records it.
+  naming the conversation, how he opened it and when, as the dispatcher
+  records it. Not where from: the machine's name the resume says stays in
+  the dispatcher's log, not in an entry every session is shown.
   `--replaces`, `--amends` and `--adds-to` work as for any note; the
   pointer an `--amends` or `--adds-to` note leaves (`POST
   /v1/entries/ID/flag` with a relation and a note) is open to the role
@@ -110,6 +129,12 @@ Not chosen:
 - Anything in the dreamer's pod may run `cmem note --human` while the
   owner's conversation runs there; the pod runs only that conversation's
   harness and its commands.
+- The episode's origin is `worker`, as for every caller that is not the
+  laptop (memory knows two origins); the entry's `created_by: dreamer` and
+  the episode's line say whose it is.
+- A resume from a checkout before this one names no Job: its word is taken
+  by the next start of the conversation that is not a dispatcher's Job, as
+  before.
 - Memory now depends on the dispatcher for this one case; with no
   dispatcher, or when it cannot be reached, the dreamer cites nobody, as
   before.
@@ -127,6 +152,9 @@ Not chosen:
   setting); `internal/dispatch/pgxdispatch/opening_test.go`,
   `TestR2ASessionsPodAsksWhoOpenedItsStart` (a job's start, the owner's
   resume asked from its pod, who is not told, ended, started again by
-  nobody's word, closed); `scripts/test.sh` (the chart tells memory where
+  nobody's word, closed) and `TestR2ARunForAMessageTakesNoOwnersWord` (a
+  run for a message after the owner's word, with and without a Job named;
+  his resume pod after it; a pod the word does not name; once; a name that
+  is none); the CLI test also checks a laptop-role pod sends no token; `scripts/test.sh` (the chart tells memory where
   the dispatcher is only where there is one).
 - Not tried: on an installation, with a real resumed conversation.

@@ -845,12 +845,14 @@ IN_POD
         # no dispatcher runs, or it cannot be told, the resume goes on, and
         # says so: the dreamer cites the owner only in a conversation the
         # dispatcher records him as opening (ADR new-dreamer-records-owners-words).
+        # The word names the Job it opens in: it is for a start in that
+        # Job's pod only, and no other start of the conversation takes it.
+        job="resume-$(printf %s "$agent" | cut -c1-30)-$(printf %s "$id" | cut -c1-8)-$(date -u +%H%M%S)"
         local told
-        if ! told="$( (dispatch_client opening --agent "$agent" --of "$id" --how "scripts/deploy.sh agent resume, in a pod of its own" --from "host $(hostname 2>/dev/null || echo unnamed)") 2>&1 >/dev/null)"; then
+        if ! told="$( (dispatch_client opening --agent "$agent" --of "$id" --in "$job" --how "scripts/deploy.sh agent resume, in a pod of its own" --from "host $(hostname 2>/dev/null || echo unnamed)") 2>&1 >/dev/null)"; then
             echo "the dispatcher was not told that you open this conversation ($(printf '%s\n' "$told" | grep . | tail -1)); its record will say nobody did" >&2
             [ "$agent" != dreamer ] || echo "so the dreamer cannot record what you say there as your word" >&2
         fi
-        job="resume-$(printf %s "$agent" | cut -c1-30)-$(printf %s "$id" | cut -c1-8)-$(date -u +%H%M%S)"
         # The pod runs this checkout's agent-resume (--hold), handed to it
         # whole, so that a resume does not wait for an image to carry it.
         # Not the CronJob's own Job: an open session must not hold up the

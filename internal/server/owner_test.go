@@ -110,7 +110,7 @@ func TestM3_TheDreamerCitesTheOwnerOnlyInAConversationHeOpened(t *testing.T) {
 		opens: map[string]map[string]Start{
 			"resume-pod": {
 				"c0004b7b": {Session: "c0004b7b", Agent: "dreamer", Name: "resumed", Running: true, By: "owner", How: "scripts/deploy.sh agent resume, in a pod of its own", At: at,
-					Words: "the owner, scripts/deploy.sh agent resume, in a pod of its own, 2026-12-05 22:47 UTC"},
+					Words: "the owner, scripts/deploy.sh agent resume, in a pod of its own, from host owners-laptop (as said), 2026-12-05 22:47 UTC"},
 				"ended": {Session: "ended", Agent: "dreamer", Running: false, By: "owner", Words: "the owner"},
 			},
 			"nightly-pod": {
@@ -146,8 +146,9 @@ func TestM3_TheDreamerCitesTheOwnerOnlyInAConversationHeOpened(t *testing.T) {
 	var ep memory.Episode
 	call(t, srv, laptopToken, "GET", "/v1/episodes/"+episode, nil, &ep)
 	if ep.SessionID != "c0004b7b" || !strings.Contains(ep.Body, "back on") ||
-		!strings.Contains(ep.Body, "conversation c0004b7b, which the owner opened (the owner, scripts/deploy.sh agent resume") {
-		t.Errorf("the evidence does not quote him and name the conversation: session %q, %q", ep.SessionID, ep.Body)
+		!strings.Contains(ep.Body, "conversation c0004b7b, which the owner opened (scripts/deploy.sh agent resume, in a pod of its own, 2026-12-05 22:47 UTC)") ||
+		strings.Contains(ep.Body, "owners-laptop") {
+		t.Errorf("the evidence does not quote him and name the conversation and when, or names his machine: session %q, %q", ep.SessionID, ep.Body)
 	}
 	if got, _ := store.Entry(old.ID); got.ValidTo == nil {
 		t.Errorf("the entry his word corrects is still current: %+v", got)
