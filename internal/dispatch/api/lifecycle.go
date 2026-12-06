@@ -28,8 +28,8 @@ func lifecycleErr(err error) error {
 
 // TaskChange is an act on a lifecycle task.
 type TaskChange struct {
-	// Action: finish, cancel, settle, progress, state, handover, extend,
-	// ask or reopen.
+	// Action: finish, cancel, settle, progress, state, handover, extend
+	// or ask.
 	Action  string `json:"action"`
 	Session string `json:"session,omitempty"`
 	// State: of finish, done or failed; of state, open, waiting or
@@ -37,12 +37,11 @@ type TaskChange struct {
 	State string `json:"state,omitempty"`
 	// How a child is settled: collect, cancel or hand.
 	How string `json:"how,omitempty"`
-	// Words: why it is cancelled or reopened, what it waits on, its
+	// Words: why it is cancelled, what it waits on, its
 	// progress line, a note on settling, a hand-over.
 	Words  string          `json:"words,omitempty"`
 	Result *records.Result `json:"result,omitempty"`
-	// Of extend and ask: the new budget (weighted tokens) and deadline;
-	// of reopen, what it may spend from now and its new deadline.
+	// Of extend and ask: the new budget (weighted tokens) and deadline.
 	Budget   int64     `json:"budget,omitempty"`
 	Deadline time.Time `json:"deadline,omitzero"`
 	// Of extend and ask: how many children, and children on the strongest
@@ -133,9 +132,9 @@ func (s *Server) lifecycleChange(_ http.ResponseWriter, r *http.Request, _ Role)
 		to, err := l.Ask(ctx, c, ch.Session, id, records.More{Budget: ch.Budget, Deadline: ch.Deadline, Children: ch.Children, Hard: ch.Hard}, ch.Words)
 		return Asked{To: to}, lifecycleErr(err)
 	case "reopen":
-		out, err = l.Reopen(ctx, c, id, ch.Words, ch.Budget, ch.Deadline)
+		return nil, fmt.Errorf("%w: a finished task is not reopened (ADR 0101): a message to its session is a follow-up, answered with the task left finished; new work is a new task that follows it (task create --follows %s)", errBadRequest, id)
 	default:
-		return nil, fmt.Errorf("%w: an action on a task is finish, cancel, settle, progress, state, handover, extend, ask or reopen", errBadRequest)
+		return nil, fmt.Errorf("%w: an action on a task is finish, cancel, settle, progress, state, handover, extend or ask", errBadRequest)
 	}
 	return out, lifecycleErr(err)
 }

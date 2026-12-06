@@ -376,16 +376,16 @@ spec:
             - name: DISPATCHER_SESSION_TIER_TEMPLATE
               value: session-tier
             # What sessions may make: children of a task, live sessions of
-            # an agent, a message's task's budget, and reopenings of a
-            # finished task by others than the owner.
+            # an agent, a message's task's budget, and what a follow-up
+            # to a session of a finished task may spend.
             - name: DISPATCHER_SESSION_MAX_CHILDREN
               value: {{ .maxChildren | int64 | quote }}
             - name: DISPATCHER_SESSION_MAX_LIVE
               value: {{ .maxLive | int64 | quote }}
             - name: DISPATCHER_SESSION_MESSAGE_BUDGET
               value: {{ .messageBudget | int64 | quote }}
-            - name: DISPATCHER_SESSION_MAX_REOPENINGS
-              value: {{ .maxReopenings | int64 | quote }}
+            - name: DISPATCHER_SESSION_FOLLOW_UP_BUDGET
+              value: {{ .followUpBudget | int64 | quote }}
             # Children on the strongest model a task may make with no grant,
             # and when a session is warned of its task's limit.
             - name: DISPATCHER_SESSION_HARD_PER_TASK

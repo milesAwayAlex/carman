@@ -84,7 +84,7 @@ type PodReply struct {
 	// Skip says why a wake to compact has nothing to do (the compaction
 	// is no longer asked for): the pod ends with no turn.
 	Skip string `json:"skip,omitempty"`
-	// Resumed: the session's task was reopened; its first turn is told
+	// Resumed: the session was resumed for a follow-up; its first turn is told
 	// how, and what an archive kept is put back first.
 	Resumed *records.Resumed `json:"resumed,omitempty"`
 	// Waited is what its next turn is told of how long its start waited.
@@ -175,7 +175,9 @@ func (r *Runner) Report(ctx context.Context, agent, pod string, rep Report) (any
 				// turn the dispatcher cut at a limit, nor one of a session
 				// that has ended (its pod stopped after its task finished
 				// or it handed over).
-				if x.Cut == "" && x.Ended.IsZero() {
+				// Nor one of a follow-up: its task is finished, and the
+				// follow-up ends failed when its pod goes.
+				if x.Cut == "" && x.Ended.IsZero() && !records.NoteFollowUpFailure(x, clip(rep.Reason, 300)) {
 					x.TurnFailed, x.TurnError = now, clip(rep.Reason, 300)
 				}
 			} else {
@@ -224,7 +226,7 @@ func (r *Runner) Report(ctx context.Context, agent, pod string, rep Report) (any
 		if s.Profile.Harness != "" && s.Cut == "" && s.Ended.IsZero() {
 			// A session that had begun: its wake failed as a turn would.
 			change = func(x *Session) error {
-				if x.Cut == "" && x.Ended.IsZero() {
+				if x.Cut == "" && x.Ended.IsZero() && !records.NoteFollowUpFailure(x, clip("its pod failed: "+rep.Reason, 300)) {
 					x.TurnFailed, x.TurnError = now, clip("its pod failed: "+rep.Reason, 300)
 				}
 				return nil
@@ -234,6 +236,14 @@ func (r *Runner) Report(ctx context.Context, agent, pod string, rep Report) (any
 		return nil, fmt.Errorf("%w: a supervisor says pod, turn, idle, held, hot, command.registered, command.exited, gate.refused, gate.ended or failed; got %q", dispatch.ErrInvalid, rep.Kind)
 	}
 	ss, err := r.Records.SessionEvent(ctx, s.ID, rep.Kind, detail, change)
+	if err == nil && rep.Kind == KindHot && ss.FollowUp != nil && ss.Pod == "" {
+		// Its pod has gone: the follow-up it answered ends.
+		// Not ended: the report fails, and is made again.
+		if _, err := r.Records.EndFollowUp(ctx, s.ID, ""); err != nil {
+			return nil, err
+		}
+		ss, _, _ = r.Records.Session(ctx, s.ID)
+	}
 	reply := map[string]string{"session": s.ID, "kind": rep.Kind}
 	if err == nil && !ss.Ended.IsZero() {
 		reply["ended"] = ss.EndReason
@@ -541,13 +551,16 @@ func (r *Runner) Reconcile(ctx context.Context, sessions []Session) (int, error)
 		}
 		if _, err := r.Records.SessionEvent(ctx, s.ID, KindHot, map[string]any{"reason": "its pod ended without saying so", "activity": s.Activity}, func(x *Session) error {
 			if x.Tier == records.TierPod || x.Tier == records.TierHeld {
-				if x.Activity == records.Turn && x.Ended.IsZero() && x.Cut == "" {
+				if x.Activity == records.Turn && x.Ended.IsZero() && x.Cut == "" && !records.NoteFollowUpFailure(x, "its pod ended during the turn") {
 					x.TurnFailed, x.TurnError = now, "its pod ended during the turn"
 				}
 				x.Tier, x.Activity, x.Pod = offPod(*x), records.NoHarn, ""
 			}
 			return nil
 		}); err != nil {
+			return n, err
+		}
+		if _, err := r.Records.EndFollowUp(ctx, s.ID, ""); err != nil {
 			return n, err
 		}
 		n++

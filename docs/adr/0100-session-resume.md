@@ -1,6 +1,9 @@
 # 0100: Any session can be resumed: a finished task is reopened, from any tier
 
-Status: Proposed (2026-12-06). Amends ADR 0099 in four
+Status: Proposed (2026-12-06). Its reopening of a finished task (with
+`dispatcher task reopen` and `sessions.maxReopenings`) is superseded by
+ADR 0101: a message to such a session is a follow-up, and the
+task stays finished. Amends ADR 0099 in four
 points: an ended session of a finished task can be woken again, an
 archive is forgotten at an age, a task held after its hand-over keeps
 its volume and what was sent to it, and six sessions' pods run at once,

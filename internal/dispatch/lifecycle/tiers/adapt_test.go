@@ -206,17 +206,20 @@ func TestR6_VolumesMadeElsewhere(t *testing.T) {
 	}
 }
 
-// R6 (ADR 0100): through the records, a message reopens a
-// finished task whose session was archived, and the restore says on the
-// record, for its next pod, that it came from the archive; an archive at
-// its age is forgotten, and a session reopened after is woken on a new
-// volume, its record saying nothing was kept. N5: a session whose task is
+// R6 (ADR 0101): through the records, a follow-up resumes a
+// session of a finished task that was archived, and the restore says on
+// the record, for its next pod, that it came from the archive; once the
+// follow-up has ended, its tiers' clocks start again from it (cold at the
+// binding's lapse after its last request, archived ArchiveAfter after it
+// ended). An archive at its age is forgotten, and a session resumed after
+// is woken on a new volume, its record saying nothing was kept. N5: a session whose task is
 // held after its hand-over is read as held, and is not taken cold.
 func TestR6_ResumedThroughTheRecords(t *testing.T) {
 	ctx := context.Background()
 	base := time.Now().UTC().Truncate(time.Second)
 	c := &clock{t: base}
 	mem := records.NewMemory()
+	mem.Now = c.now
 	svc := &records.Service{Store: mem, Now: c.now}
 	p := Defaults()
 	p.Repository, p.Poll = "s3:https://store.example/b", time.Millisecond
@@ -245,8 +248,8 @@ func TestR6_ResumedThroughTheRecords(t *testing.T) {
 	}
 
 	s := archivedTask("archived")
-	if _, ok, err := svc.ReopenFor(ctx, s.ID, "owner", true, false, "m1"); err != nil || !ok {
-		t.Fatalf("reopened: %v %v", ok, err)
+	if _, ok, err := svc.FollowUpFor(ctx, s.ID, "owner", true, false, "m1"); err != nil || !ok {
+		t.Fatalf("a follow-up: %v %v", ok, err)
 	}
 	rn.onResult = func(n string) { rn.finish(n, 0, saidJSON("x", "a4a4a4a4", "")) }
 	vol, err := r.Ensure(ctx, s.ID)
@@ -257,6 +260,31 @@ func TestR6_ResumedThroughTheRecords(t *testing.T) {
 	if got.Tier != records.TierHot || got.Volume != vol || got.Resumed == nil || got.Resumed.From != records.TierArchive ||
 		got.Resumed.By != "owner" || got.Resumed.Archive == nil || got.Resumed.Archive.Snapshot != "a4a4a4a4" {
 		t.Fatalf("resumed from the archive: %+v %+v", got, got.Resumed)
+	}
+	// It answers (a request now), its pod goes, and the follow-up ends.
+	c.add(10 * 24 * time.Hour)
+	if err := svc.Observe(ctx, map[string]records.Seen{s.ID: {Agent: "worker", Last: c.now(), Prompt: 10, Weighted: 50}}); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := svc.EndFollowUp(ctx, s.ID, ""); err != nil || !ok {
+		t.Fatalf("the follow-up ended: %v %v", ok, err)
+	}
+	fv, err := r.Store.Session(ctx, s.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := Due(fv, c.now().Add(p.BindingLapse-time.Minute), p); got != OpNone {
+		t.Fatalf("due for %q before the binding's lapse after the follow-up", got)
+	}
+	if got := Due(fv, c.now().Add(p.BindingLapse), p); got != OpCopy {
+		t.Fatalf("due for %q at the binding's lapse after the follow-up, want a copy", got)
+	}
+	fv.Tier, fv.Cold = TierCold, &Copy{Repository: p.Repository, Snapshot: "c0c0c0c0", At: c.now()}
+	if got := Due(fv, c.now().Add(p.ArchiveAfter-time.Minute), p); got != OpNone {
+		t.Fatalf("due for %q before ArchiveAfter from the follow-up's end (the task finished ten days before)", got)
+	}
+	if got := Due(fv, c.now().Add(p.ArchiveAfter), p); got != OpArchive {
+		t.Fatalf("due for %q ArchiveAfter after the follow-up ended, want an archive", got)
 	}
 
 	s = archivedTask("forgotten")
@@ -270,8 +298,8 @@ func TestR6_ResumedThroughTheRecords(t *testing.T) {
 	if got.Tier != records.TierForgotten || got.Archive == nil || got.Archive.Forgotten.IsZero() {
 		t.Fatalf("forgotten: %+v", got)
 	}
-	if _, ok, err := svc.ReopenFor(ctx, s.ID, "owner", true, false, "m2"); err != nil || !ok {
-		t.Fatalf("a forgotten session's task reopened: %v %v", ok, err)
+	if _, ok, err := svc.FollowUpFor(ctx, s.ID, "owner", true, false, "m2"); err != nil || !ok {
+		t.Fatalf("a follow-up of a forgotten session: %v %v", ok, err)
 	}
 	if vol, err = r.Ensure(ctx, s.ID); err != nil || vol == "" {
 		t.Fatalf("a forgotten session woken: %q %v", vol, err)

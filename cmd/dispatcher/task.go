@@ -20,6 +20,7 @@ import (
 
 const taskUsage = `dispatcher task create 'TITLE' --done 'HOW IT IS KNOWN DONE' [--brief 'TEXT'|-] [--brief-file FILE] [--agent A] [--model M]
                      [--effort LEVEL] [--budget TOKENS] [--deadline 2h|TIME] [--parent ID] [--top]
+                     [--follows ID]   (new work on a finished task: a new task that follows it)
 dispatcher task create 'DECIDE: QUESTION' --decide --brief-file FILE   (a child on the strongest model, given what you gathered)
 dispatcher task list [--since 72h] [--json]
 dispatcher task show ID [--json]
@@ -33,7 +34,8 @@ dispatcher task extend ID [--budget TOKENS] [--deadline 2h|TIME] [--children N] 
                      (the owner; a parent's session for its child, from its own remainder)
 dispatcher task ask ID [--budget TOKENS] [--deadline 2h|TIME] [--children N] [--strongest N] 'WHAT IS DONE, WHAT IS LEFT, WHY'
                      (its own session: to its parent's session, or the owner)
-dispatcher task reopen ID ['WHY'] [--budget TOKENS] [--deadline 2h|TIME]   (the owner; a message to its session reopens it too)`
+A finished task is not reopened: a message to its session is a follow-up,
+answered with the task left finished (dispatch send session/ID 'QUESTION').`
 
 // taskCmd is `dispatcher task ...`: the session lifecycle's tasks (ADR
 // 0099).
@@ -109,7 +111,7 @@ func taskCmd(ctx context.Context, c *api.Client, pos []string, flags map[string]
 		}
 		in := records.NewTask{Title: strings.Join(pos, " "), Done: one(flags, "done", ""), Agent: one(flags, "agent", ""),
 			Model: one(flags, "model", ""), Effort: one(flags, "effort", ""), Parent: one(flags, "parent", ""),
-			Top: has(flags, "top"), Decide: has(flags, "decide"), Session: session(flags)}
+			Top: has(flags, "top"), Decide: has(flags, "decide"), Session: session(flags), Follows: one(flags, "follows", "")}
 		if b := one(flags, "brief", ""); b != "" {
 			var err error
 			if in.Brief, err = text([]string{b}); err != nil {
@@ -208,12 +210,14 @@ func taskCmd(ctx context.Context, c *api.Client, pos []string, flags map[string]
 		supervisorEnded(session(flags))
 		fmt.Fprintln(out, "This session has ended: end your turn now; the next session starts on its volume once this pod has gone.")
 		return nil
-	case "extend", "reopen", "ask":
+	case "reopen":
+		return errors.New("a finished task is not reopened: a message to its session is a follow-up, answered with the task left finished (dispatcher send session/ID 'QUESTION'); new work is a new task that follows it (dispatcher task create 'TITLE' --follows ID ...)")
+	case "extend", "ask":
 		if err := need(1); err != nil {
 			return err
 		}
 		ch := api.TaskChange{Action: cmd}
-		if cmd != "extend" {
+		if cmd == "ask" {
 			ch.Words = strings.Join(pos[1:], " ")
 		}
 		for name, n := range map[string]*int{"children": &ch.Children, "strongest": &ch.Hard} {
@@ -397,6 +401,9 @@ func printShown(w io.Writer, sh records.Shown, now time.Time) {
 		}
 		fmt.Fprintln(w)
 	}
+	if t.Follows != "" {
+		fmt.Fprintf(w, "  follows %s\n", t.Follows)
+	}
 	fmt.Fprintf(w, "  used %s tokens (%s with its children)", tokenCount(t.Usage), tokenCount(sh.TreeUsage))
 	if t.Budget > 0 {
 		fmt.Fprintf(w, " of a budget of %s", tokenCount(t.Budget))
@@ -448,6 +455,17 @@ func printShown(w io.Writer, sh records.Shown, now time.Time) {
 		if s.PassedTo != "" {
 			fmt.Fprintf(w, ", its volume passed to %s", s.PassedTo)
 		}
+		if f := s.FollowUp; f != nil {
+			fmt.Fprintf(w, ", answering a follow-up by %s since %s (%s of %s tokens%s)", f.By, f.At.Format("01-02 15:04"), tokenCount(f.Usage), tokenCount(f.Budget), prefixedWith(", charged to task ", f.Charged))
+		}
+		fmt.Fprintln(w)
+	}
+	for _, f := range t.FollowUps {
+		fmt.Fprintf(w, "  follow-up %s by %s, session %s from %s: %s, %s tokens%s", f.At.Format("01-02 15:04"), f.By, f.Session, f.From, f.Outcome, tokenCount(f.Usage),
+			prefixedWith(", charged to task ", f.Charged))
+		if f.Failed != "" || f.Cut != "" {
+			fmt.Fprintf(w, " (%s)", strings.TrimPrefix(f.Failed+"; "+f.Cut, "; "))
+		}
 		fmt.Fprintln(w)
 	}
 	for _, h := range t.Handovers {
@@ -461,4 +479,12 @@ func printShown(w io.Writer, sh records.Shown, now time.Time) {
 	for _, i := range t.Interventions {
 		fmt.Fprintf(w, "  %s %s: %s\n", i.At.Format("01-02 15:04"), i.Who, i.What)
 	}
+}
+
+// prefixedWith is p and s, or "" when s is.
+func prefixedWith(p, s string) string {
+	if s == "" {
+		return ""
+	}
+	return p + s
 }

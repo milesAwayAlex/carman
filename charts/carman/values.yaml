@@ -741,23 +741,23 @@ sessions:
   # task's children among them: past it a new task waits for room and a
   # wake waits to start, never refused; and the budget, in weighted
   # tokens (ADR 0064), of a task the dispatcher makes of a message to the
-  # agent. maxReopenings: how many times others than the owner may
-  # reopen a finished task with a message (each with messageBudget) since
-  # the owner last reopened it; past it the message waits for the owner,
-  # who is told (ADR 0100). hardChildren: how many children on the
-  # strongest model each task (not itself on it) may make with no grant,
-  # to decide what its session could not after gathering data (dispatcher
-  # task create --decide); 0 for none; more by hardChildren on the agent's
-  # entry (a day's count) or the owner's dispatcher task extend
-  # --strongest. warnAt: the percentage of a budget, or of the time to a
-  # deadline, at which a task's session is told how much is left and to
-  # plan to finish or ask (ADR new-limits-landing). Past maxChildren a
-  # child is refused with how to go on; the owner or the parent's session
-  # raises one task's (dispatcher task extend --children).
+  # agent. followUpBudget: what one follow-up may spend, in weighted
+  # tokens: a message to a session of a finished task resumes it to answer,
+  # the task left finished, and past this the dispatcher stops it (ADR
+  # 0101). hardChildren: how many children on the strongest model each
+  # task (not itself on it) may make with no grant, to decide what its
+  # session could not after gathering data (dispatcher task create
+  # --decide); 0 for none; more by hardChildren on the agent's entry (a
+  # day's count) or the owner's dispatcher task extend --strongest. warnAt:
+  # the percentage of a budget, or of the time to a deadline, at which a
+  # task's session is told how much is left and to plan to finish or ask
+  # (ADR new-limits-landing). Past maxChildren a child is refused with how
+  # to go on; the owner or the parent's session raises one task's
+  # (dispatcher task extend --children).
   maxChildren: 10
   maxLive: 5
   messageBudget: 20000000
-  maxReopenings: 3
+  followUpBudget: 5000000
   hardChildren: 1
   warnAt: 80
   # A session's pod's resources where the agent's entry gives none. The

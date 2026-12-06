@@ -602,25 +602,41 @@ seconds, from the records alone:
   it was made (`session-tier forget`, only that session's archive
   snapshot), the record kept, the tier `forgotten`; a wake while it runs
   waits for it.
-- **Resuming** (ADR 0100, proposed). A message for a session
-  whose task finished reopens the task, by the message's sender (not the
-  dispatcher's own messages, nor a session of the same task, nor an
-  answer but the owner's, which waits with the session for its next
-  resumption; a cancelled task only by the owner; others than the owner
-  `sessions.maxReopenings` times (3) since he last reopened it, then a
-  message waits for him, told once), and resumes the session from whatever tier
-  its storage is on; the owner reopens one with `dispatcher task reopen
-  ID ['WHY'] [--budget N] [--deadline T]`. What the task was is kept
-  (`Task.Reopened`); it may spend a message's budget more (or what the
-  owner's reopening gives; others' give a message's budget to a task
-  that had none), a deadline that passed is dropped, a child is settled
-  again or, its parent finished, handed to the owner. A session restored
-  from its archive has its pod put its repositories back from their
-  bundles before its first turn (the archive holds the work of the
-  sessions whose volume it took over too, whose copies went with it); a forgotten one is woken on a new volume
-  as a new conversation under its id. Its first turn is told who reopened
-  its task, what it was, where its storage came back from and what the
-  archive dropped.
+- **Resuming** (ADR 0100, proposed) **and follow-ups** (ADR
+  0101, proposed). A message for a session whose task finished
+  is a follow-up: the task's latest session (a message to an earlier one
+  goes on to it) is resumed from whatever tier its storage is on, answers,
+  and suspends as after any turn; the task stays finished, its result as
+  it was. Not by the dispatcher's own messages, a session of the same
+  task, or an answer but the owner's, which waits with the session for
+  its next resumption. While it is on, `Session.FollowUp` says who asked
+  and what it may spend: `sessions.followUpBudget` (5M weighted tokens)
+  from its start, past which the dispatcher ends it and stops the pod. It
+  is charged to whoever asked: a session of an open task as that task's
+  work (its tree's budget, within what that has left, and held by its
+  limits); anyone else to the finished task's record only, so that no
+  open tree spends for a question it did not ask. It
+  ends when the pod goes (or then), and is appended to `Task.FollowUps`
+  with what it used and how it ended (`answered`, `cut`, `failed`; a
+  failed turn is not woken again). The tiers' clocks start again from it:
+  cold at the binding's lapse, archived 14 days after it ended. Nothing
+  reopens a task; new work is a new task that follows it (`task create
+  --follows ID`). A session restored from its archive has its pod put its
+  repositories back from their bundles before its first turn (the archive
+  holds the work of the sessions whose volume it took over too, whose
+  copies went with it); a forgotten one is woken on a new volume as a new
+  conversation under its id. Its first turn is told that the task stays
+  finished, who asked, what it may spend, where its storage came back
+  from, what the archive dropped, and where the task's history is.
+- **History on the volume** (ADR 0101). Each session's last
+  turn's stream is its own (`/session/turns/SESSION.jsonl`) and each of
+  the task's hand-overs a file (`/session/handovers/N-FROM.md`, written
+  by each pod at its start when missing); with the transcripts under
+  `projects/` they go cold and are archived with the volume. A session
+  that took its task over, and a follow-up, is told at its first turn the
+  path of every earlier session's conversation, last turn and hand-over,
+  and how to search them (grep over the JSON lines; `dispatcher task
+  show`).
 - **Leftovers.** Every ten minutes, volumes and volume Jobs labelled as a
   session's that no record names and that are over an hour old are
   deleted (`swept`). Every delete reads the object first and refuses one
@@ -659,7 +675,9 @@ of the task's sessions, the old one's model and effort), which takes over
 the old one's volume on the record (its pod waits for the old pod, which
 ends when the hand-over's turn does) and is started with the brief and the
 hand-over; the old session's tier is then `passed`, its transcript left on
-the volume beside the new one, to go cold and be archived with it.
+the volume beside the new one, to go cold and be archived with it, and the
+new one's first turn names where it and the hand-over are (ADR
+0101).
 
 What happens at a budget or a deadline (ADR new-limits-landing,
 proposed): at 80% of either (`sessions.warnAt`) the session is told what

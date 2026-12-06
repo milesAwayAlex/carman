@@ -193,7 +193,8 @@ type Session struct {
 	// Ended: the session will not be woken again (its task finished, or
 	// went on in a new session).
 	Ended bool
-	// Of its task: its state, whether that is final, and when it finished.
+	// Of its task: its state, whether that is final, and when it finished
+	// (or, for a session that answered a follow-up since, when that ended).
 	TaskState    string
 	TaskFinished bool
 	TaskEnded    time.Time

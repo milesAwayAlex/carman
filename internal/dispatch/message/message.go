@@ -291,12 +291,12 @@ type Lifecycle interface {
 	// Claim says whether a pod of an agent it runs may act as a session:
 	// a session's pod as its own only, its sessions from their pods only.
 	Claim(ctx context.Context, c Caller, session string) error
-	// Reopen reopens the finished task of a session a message is for, by
-	// the message's sender, so that the message resumes the session; it
-	// says whether it did (false, nil: the task is not finished). An
-	// error says why it is not reopened (the message waits, saying so),
-	// or wraps ErrRetry.
-	Reopen(ctx context.Context, session string, m Message) (bool, error)
+	// FollowUp resumes, for a message to a session whose task finished,
+	// the session that answers it as a follow-up (the task's latest; the
+	// task stays finished), and gives it; false, nil: the session's task
+	// is not finished. An error says why no session is resumed (the
+	// message waits, saying so), or wraps ErrRetry.
+	FollowUp(ctx context.Context, session string, m Message) (string, bool, error)
 }
 
 // ErrRetry marks an error that is not final: what was asked is asked again
@@ -756,15 +756,18 @@ func (s *Service) route(ctx context.Context, m Message, lifted bool) (string, er
 		return "", fmt.Errorf("%w: session %s", ErrUnknown, rest)
 	}
 	if s.Lifecycle != nil && s.Lifecycle.Runs(x.Agent) {
-		// A session whose task finished: the message reopens the task and
+		// A session whose task finished: the message is a follow-up, which
 		// resumes the session (or, for one that handed it over, the
-		// task's latest), from whatever tier it is on.
-		if _, err := s.Lifecycle.Reopen(ctx, x.ID, m); errors.Is(err, ErrRetry) {
+		// task's latest, to which it goes on) from whatever tier it is
+		// on; the task stays finished.
+		if to, ok, err := s.Lifecycle.FollowUp(ctx, x.ID, m); errors.Is(err, ErrRetry) {
 			return "", err
 		} else if err != nil {
 			reason := fmt.Sprintf("for session %s, whose task has finished; it is not resumed: %v", short(x.ID), err)
 			_, err := s.Store.Claim(ctx, s.waiting(m.ID, "ended", Wait{Reason: reason}))
 			return reason, err
+		} else if ok && to != x.ID {
+			return s.forward(ctx, m, x.ID, to)
 		}
 		// A session that handed its task over: its messages go to the
 		// session that took it, whether or not its pod is still there.

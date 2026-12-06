@@ -5,13 +5,15 @@ a deadline, the cap of hand-overs and `sessions.maxChildren`, in the
 length of the turn before a cut and from when it is reckoned, and in
 children on the strongest model (one a task with no grant, not none);
 and ADRs 0099 and 0100 in what a session is told when it waits for room.
-The rest of those records stands.
+The rest of those records stands. ADR 0101 (follow-ups, no reopening)
+came first; its follow-up budget is as it decided.
 
 ## Context
 
 The session lifecycle (ADRs 0099, 0100) bounds what sessions spend and
 make: places for pods, sessions with a pod per agent, children per task,
-budgets, deadlines, hand-overs, reopenings. Each bound was written to stop
+budgets, deadlines, hand-overs, follow-ups (ADR 0101, which removed
+reopening and its cap). Each bound was written to stop
 a runaway. Not all of them said what happens to work that is going well
 when it reaches one. The owner, 2026-12-06: "limits are important to
 manage risks of running agents, but one question to always keep in mind
@@ -184,10 +186,12 @@ the session hands over and its task goes on at once in a new session on
 the same volume, as before. Legitimate work loses nothing but the
 conversation's detail, which the hand-over carries.
 
-**`sessions.maxReopenings`** (3 by others than the owner). Past it a
-message waits for the owner, who is told once with the command, as
-before; the sender's message record says it waits. The work it would
-have started has not begun, so nothing is half-done.
+**`sessions.followUpBudget`** (5M a follow-up, ADR 0101). Unchanged
+here: a follow-up past it is ended and its asker told that more is a new
+task that follows. It changes nothing of its finished task, so nothing of
+the task's work is left half-done; what it loses is its answer's rest.
+(`sessions.maxReopenings`, which an earlier draft of this record covered,
+went with reopening in ADR 0101.)
 
 **Compaction before the lapse and cold.** Neither stops work. A
 compaction that fails is tried again within its hour, then recorded, and
@@ -213,6 +217,10 @@ is told.
 - A child held for a parent that does not answer shows as stalled in the
   owner's view after two hours (`StalledAfter`), which is how it reaches
   him; nothing reminds the parent.
+- A follow-up gets no warning and no wrap-up turn before
+  `sessions.followUpBudget` ends it: it is one question or report, and
+  ADR 0101 bounds it as such. If cut follow-ups prove common, the warning
+  and the wrap-up turn apply to it as they do to a task.
 - A restore that keeps failing is retried for ever without telling the
   owner.
 - A task that is no decision child and is escalated by its own session

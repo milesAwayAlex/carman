@@ -116,19 +116,19 @@ func TestTheLifecycleReadsTheGrantAsTheChartWritesIt(t *testing.T) {
 func TestTheLifecycleReadsItsLimitsAsTheChartWritesThem(t *testing.T) {
 	env := map[string]string{"DISPATCHER_SESSION_MAX_CHILDREN": "10", "DISPATCHER_SESSION_MAX_LIVE": "5",
 		"DISPATCHER_SESSION_MESSAGE_BUDGET": "20000000", "DISPATCHER_SESSION_HARD_CHILDREN": `{"platform":1}`,
-		"DISPATCHER_SESSION_HANDOVER_MAX": "5", "DISPATCHER_SESSION_HANDOVER_CUT": "10m", "DISPATCHER_SESSION_MAX_REOPENINGS": "3",
+		"DISPATCHER_SESSION_HANDOVER_MAX": "5", "DISPATCHER_SESSION_HANDOVER_CUT": "10m", "DISPATCHER_SESSION_FOLLOW_UP_BUDGET": "5000000",
 		"DISPATCHER_SESSION_HARD_PER_TASK": "1", "DISPATCHER_SESSION_WARN_AT": "80"}
 	var s records.Service
 	if err := lifecycleLimits(func(k string) string { return env[k] }, &s); err != nil {
 		t.Fatal(err)
 	}
 	if s.MaxChildren != 10 || s.MaxLive != 5 || s.MessageBudget != 20000000 || s.HardChildren["platform"] != 1 ||
-		s.MaxHandovers != 5 || s.CutAfter != 10*time.Minute || s.MaxReopenings != 3 || s.HardPerTask != 1 || s.WarnAt != 80 {
+		s.MaxHandovers != 5 || s.CutAfter != 10*time.Minute || s.FollowUpBudget != 5_000_000 || s.HardPerTask != 1 || s.WarnAt != 80 {
 		t.Fatalf("limits: %+v", s)
 	}
 	for k, bad := range map[string]string{"DISPATCHER_SESSION_MAX_LIVE": "0", "DISPATCHER_SESSION_MAX_CHILDREN": "ten",
 		"DISPATCHER_SESSION_MESSAGE_BUDGET": "-1", "DISPATCHER_SESSION_HARD_CHILDREN": "1",
-		"DISPATCHER_SESSION_HANDOVER_MAX": "0", "DISPATCHER_SESSION_HANDOVER_CUT": "0s", "DISPATCHER_SESSION_MAX_REOPENINGS": "0",
+		"DISPATCHER_SESSION_HANDOVER_MAX": "0", "DISPATCHER_SESSION_HANDOVER_CUT": "0s", "DISPATCHER_SESSION_FOLLOW_UP_BUDGET": "0",
 		"DISPATCHER_SESSION_HARD_PER_TASK": "-1", "DISPATCHER_SESSION_WARN_AT": "100"} {
 		if err := lifecycleLimits(func(x string) string { return map[string]string{k: bad}[x] }, &records.Service{}); err == nil {
 			t.Errorf("%s=%s is taken", k, bad)

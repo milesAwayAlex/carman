@@ -174,16 +174,16 @@ type Task struct {
 	// HardGrant: a child on the strongest model made under its agent's
 	// grant (hardChildren on its entry), past what its parent task may.
 	HardGrant bool `json:"hard_grant,omitempty"`
-	// Reopened are the times it was opened again after it finished, oldest
-	// first, with what it was then.
-	Reopened []Reopening `json:"reopened,omitempty"`
-	// ReopenHeld is when a message first found it reopened as often as
-	// others than the owner may (MaxReopenings), the owner told; cleared
-	// when the owner reopens it.
-	ReopenHeld time.Time `json:"reopen_held,omitzero"`
-	Created    time.Time `json:"created"`
-	Changed    time.Time `json:"changed"`
-	Finished   time.Time `json:"finished,omitzero"`
+	// Follows is the finished task this one goes on from: new work asked
+	// of a finished task is a new task linked to it (ADR 0101).
+	Follows string `json:"follows,omitempty"`
+	// FollowUps are the follow-ups its sessions answered after it
+	// finished, oldest first: who asked, when, and what each used. The
+	// task stays finished.
+	FollowUps []FollowUp `json:"follow_ups,omitempty"`
+	Created   time.Time  `json:"created"`
+	Changed   time.Time  `json:"changed"`
+	Finished  time.Time  `json:"finished,omitzero"`
 }
 
 // Warned is what a task's session was warned near.
@@ -275,8 +275,9 @@ type Session struct {
 	// Cut is why the dispatcher stopped its pod in a turn (budget or
 	// deadline): that turn is not failed, and is not taken up again.
 	Cut string `json:"cut,omitempty"`
-	// Resumed: its task was reopened, and its next pod tells it how at its
-	// first turn (and puts back what an archive kept); nil once told.
+	// Resumed: it was resumed after its task finished, for a follow-up,
+	// and its next pod tells it how at its first turn (and puts back what
+	// an archive kept); nil once told.
 	Resumed *Resumed `json:"resumed,omitempty"`
 	// RoomSince is when a wake of it was first held for room
 	// (sessions.maxLive); zero once it started.
@@ -284,6 +285,10 @@ type Session struct {
 	// Waited is what its next turn is told of how long it waited to start
 	// (for room, or for a place among the sessions' pods); empty once told.
 	Waited string `json:"waited,omitempty"`
+	// FollowUp is the follow-up it answers now, after its task finished;
+	// nil when none. It ends when its pod goes, or at its budget, and goes
+	// on its task's FollowUps.
+	FollowUp *FollowUp `json:"follow_up,omitempty"`
 }
 
 // HandoverAsk is the dispatcher's request for a hand-over.

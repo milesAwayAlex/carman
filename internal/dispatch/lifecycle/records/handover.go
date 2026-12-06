@@ -296,7 +296,7 @@ func (s *Service) unwritten(t Task, ss Session) string {
 	if t.Progress != "" {
 		fmt.Fprintf(&b, "Its last progress line: %s\n", t.Progress)
 	}
-	fmt.Fprintf(&b, "Its conversation is %s.jsonl under /session/projects, on the volume you take over if it passed to you; its last turn's stream is /session/last-turn.jsonl.\n", ss.ID)
+	fmt.Fprintf(&b, "Its conversation is %s.jsonl under /session/projects, on the volume you take over if it passed to you; its last turn's stream is /session/turns/%s.jsonl.\n", ss.ID, ss.ID)
 	return b.String()
 }
 

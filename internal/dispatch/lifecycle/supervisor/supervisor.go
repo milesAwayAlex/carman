@@ -123,7 +123,7 @@ type Supervisor struct {
 	// ends when the turn does.
 	handedOver bool
 	// resumed is what the first turn is told of how the session was
-	// resumed (its task reopened); resumedTold that a turn was given it,
+	// resumed (for a follow-up); resumedTold that a turn was given it,
 	// and the turn's report says so.
 	resumed     string
 	resumedTold bool
@@ -280,10 +280,14 @@ func (s *Supervisor) Run(ctx context.Context) error {
 		return err
 	}
 
+	// The task's hand-overs, each a file on the volume, kept with it.
+	if err := writeHandovers(s.Dir, reply.Task); err != nil {
+		s.logf("the task's hand-overs were not written to the volume: %v", err)
+	}
 	if reply.Resumed != nil {
 		// Before the first turn: what an archive kept is put back.
 		s.resumed = s.resumedWords(ctx, reply.Resumed)
-		s.logf("the session was resumed (its task reopened by %s), its storage from %s", reply.Resumed.By, reply.Resumed.From)
+		s.logf("the session was resumed for a follow-up by %s, its storage from %s", reply.Resumed.By, reply.Resumed.From)
 	}
 	s.waited = reply.Waited
 	_ = s.D.Present(ctx, message.Idle)
@@ -608,6 +612,9 @@ func (s *Supervisor) prompt(first bool, msgs message.Taken) string {
 		if t.Creator != "" {
 			fmt.Fprintf(&b, "Given by: %s%s\n", t.Creator, prefixed(" on behalf of ", t.OnBehalf))
 		}
+		if t.Follows != "" {
+			fmt.Fprintf(&b, "Follows: task %s, finished (dispatcher task show %s; a question about its work is a follow-up, a message to its session)\n", t.Follows, t.Follows)
+		}
 		if !t.Deadline.IsZero() {
 			fmt.Fprintf(&b, "Deadline: %s\n", t.Deadline.UTC().Format(time.RFC3339))
 		}
@@ -619,6 +626,9 @@ func (s *Supervisor) prompt(first bool, msgs message.Taken) string {
 		}
 		if handed {
 			fmt.Fprintf(&b, "\n%s", handoverWords(t, h))
+			if w := historyWords(s.Dir, t, s.Session); w != "" {
+				fmt.Fprintf(&b, "\n%s", w)
+			}
 		}
 		if t.Decision {
 			fmt.Fprintf(&b, "\n%s\n", decisionNote(t))

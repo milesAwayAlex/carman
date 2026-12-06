@@ -84,7 +84,7 @@ func lifecycleOf(work context.Context, d *pgxdispatch.Dispatcher, messages *mess
 		}
 	}
 	logger.Info("the session lifecycle is on", "agents", agents, "creators", s.Creators, "hard_children", s.HardChildren,
-		"max_children", s.MaxChildren, "max_live", s.MaxLive, "message_budget", s.MessageBudget, "max_reopenings", s.MaxReopenings,
+		"max_children", s.MaxChildren, "max_live", s.MaxLive, "message_budget", s.MessageBudget, "follow_up_budget", s.FollowUpBudget,
 		"hard_per_task", s.HardPerTask, "warn_at", s.WarnAt, "cut_after", s.CutAfter)
 	go runLifecycle(work, s, d, logger, time.Minute)
 	return s, nil
@@ -107,6 +107,11 @@ func runLifecycle(ctx context.Context, s *records.Service, log records.UsageLog,
 			logger.Error("the lifecycle's hand-overs were not looked at", "error", err)
 		} else if asked+handed > 0 {
 			logger.Info("hand-overs", "asked", asked, "handed_by_the_dispatcher", handed)
+		}
+		if n, err := s.FollowUps(ctx); err != nil && ctx.Err() == nil {
+			logger.Error("the lifecycle's follow-ups were not looked at", "error", err)
+		} else if n > 0 {
+			logger.Info("follow-ups stopped at their budget", "sessions", n)
 		}
 		if n, err := s.StartHeld(ctx); err != nil && ctx.Err() == nil {
 			logger.Error("tasks waiting for room were not started", "error", err)
@@ -142,13 +147,13 @@ func parseCreators(raw string) (map[string]budget.Grant, error) {
 // lifecycleLimits reads what the chart says sessions may make: children
 // of a task, live sessions of an agent, a message's task's budget,
 // children on the strongest model (each task's, and each agent's grant in
-// a day), hand-overs a task goes on from by itself, reopenings by others
-// than the owner, how long a wrap-up turn at a limit goes on, and when a
-// session is warned of its limit. Unset: the records' own defaults (one
-// child on the strongest model a task, no grant beyond).
+// a day), hand-overs a task goes on from by itself, what a follow-up may
+// spend, how long a wrap-up turn at a limit goes on, and when a session is
+// warned of its limit. Unset: the records' own defaults (one child on the
+// strongest model a task, no grant beyond).
 func lifecycleLimits(getenv func(string) string, s *records.Service) error {
 	for name, n := range map[string]*int{"DISPATCHER_SESSION_MAX_CHILDREN": &s.MaxChildren, "DISPATCHER_SESSION_MAX_LIVE": &s.MaxLive,
-		"DISPATCHER_SESSION_HANDOVER_MAX": &s.MaxHandovers, "DISPATCHER_SESSION_MAX_REOPENINGS": &s.MaxReopenings} {
+		"DISPATCHER_SESSION_HANDOVER_MAX": &s.MaxHandovers} {
 		if v := strings.TrimSpace(getenv(name)); v != "" {
 			x, err := strconv.Atoi(v)
 			if err != nil || x <= 0 {
@@ -165,12 +170,14 @@ func lifecycleLimits(getenv func(string) string, s *records.Service) error {
 		}
 		s.CutAfter = d
 	}
-	if v := strings.TrimSpace(getenv("DISPATCHER_SESSION_MESSAGE_BUDGET")); v != "" {
-		x, err := strconv.ParseInt(v, 10, 64)
-		if err != nil || x <= 0 {
-			return fmt.Errorf("DISPATCHER_SESSION_MESSAGE_BUDGET: weighted tokens, a whole number from 1; got %q", v)
+	for name, n := range map[string]*int64{"DISPATCHER_SESSION_MESSAGE_BUDGET": &s.MessageBudget, "DISPATCHER_SESSION_FOLLOW_UP_BUDGET": &s.FollowUpBudget} {
+		if v := strings.TrimSpace(getenv(name)); v != "" {
+			x, err := strconv.ParseInt(v, 10, 64)
+			if err != nil || x <= 0 {
+				return fmt.Errorf("%s: weighted tokens, a whole number from 1; got %q", name, v)
+			}
+			*n = x
 		}
-		s.MessageBudget = x
 	}
 	// Children on the strongest model each task may make with no grant
 	// (0: none), and the share of a limit at which a session is warned.
