@@ -27,6 +27,7 @@ type fakeD struct {
 	reports  []runner.Report
 	presence []string
 	answers  []string
+	failed   []string // the answers given as failed, by message
 	reply    runner.PodReply
 	// slow is how long each report but the pod's, and each tell, takes.
 	slow time.Duration
@@ -97,6 +98,9 @@ func (d *fakeD) Take(ctx context.Context, how string, ids []string, wait time.Du
 func (d *fakeD) Answer(_ context.Context, id, body string, failed bool) error {
 	d.mu.Lock()
 	d.answers = append(d.answers, id+": "+body)
+	if failed {
+		d.failed = append(d.failed, id)
+	}
 	d.mu.Unlock()
 	return nil
 }
@@ -685,6 +689,7 @@ func TestACommandsExitTellsLittle(t *testing.T) {
 func TestN2_ATurnCutByThePodsEndIsReportedFailed(t *testing.T) {
 	for _, fail := range []bool{false, true} {
 		s, d, h := newSupervisor(t, runner.Start)
+		d.reply.Answer = []string{"m0"}
 		ctx, cancel := context.WithCancel(context.Background())
 		h.fail = fail
 		h.during = func(Turn) { cancel() }
@@ -703,6 +708,13 @@ func TestN2_ATurnCutByThePodsEndIsReportedFailed(t *testing.T) {
 		if last := d.lastReport(); last.Kind != runner.KindHot {
 			t.Errorf("the last report: %+v", last)
 		}
+		// The message the turn was given is answered failed: the turn
+		// did not finish, and is taken up again.
+		d.mu.Lock()
+		if len(d.failed) != 1 || d.failed[0] != "m0" || len(d.answers) != 1 || !strings.Contains(d.answers[0], "pod was ended during the turn") {
+			t.Errorf("harness failed %v: answers %v, failed %v", fail, d.answers, d.failed)
+		}
+		d.mu.Unlock()
 	}
 
 	// Ended because the dispatcher said the session ended: not failed.

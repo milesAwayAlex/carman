@@ -94,7 +94,9 @@ has a pod ten minutes after it ended has it ended by the runner's
 reconciler, three minutes for one that handed its task over (the next
 session's pod waits up to fifteen minutes for the volume's lock). A pod's
 start for a session that has ended (a wake that came as it ended, a
-retry) is refused, and its dispatcher attempt ended failed in the log
+retry), that the records do not have, or whose agent is no longer run
+under the lifecycle (its entry switched off with wakes pending) is
+refused, and its dispatcher attempt ended failed in the log
 (`lifecycle.refused/ATTEMPT`, a `task.finished`), so it is not tried
 again each second. A task
 has a done-criterion from its creation (R1); one the dispatcher makes of a
@@ -206,7 +208,8 @@ not while it waits for a place. A session whose last turn failed (the
 harness or the model's API ended it in error, which the supervisor
 reports with the turn's idle; its pod was told to end during the turn (a
 drain, the Job's deadline, the pod deleted) while the session had not,
-which the supervisor reports the same way; or its pod ended during the
+which the supervisor reports the same way, answering the turn's messages
+failed; or its pod ended during the
 turn without a word, which the reconciler finds) is sent a message from
 the dispatcher saying so, which wakes it. A turn cut at a budget or a
 deadline, or one of a session that has ended, is not. Each at most three times, 2, 8 and 32 minutes after the failure

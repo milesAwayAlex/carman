@@ -443,8 +443,6 @@ func (s *Supervisor) turn(ctx context.Context, prompt string, answer []string) (
 	s.mu.Lock()
 	s.harness = 0
 	s.mu.Unlock()
-	// The messages given to the turn are answered even when the pod is
-	// being ended: they are no longer waited on.
 	actx := context.WithoutCancel(ctx)
 	body, failed := strings.TrimSpace(res.Result), res.Failed
 	if err != nil {
@@ -453,24 +451,31 @@ func (s *Supervisor) turn(ctx context.Context, prompt string, answer []string) (
 	} else if body == "" {
 		body = "(The session's turn ended without saying anything.)"
 	}
+	// Cut by the pod's end (a drain, its deadline, deleted) while the
+	// session goes on: failed, whatever the killed harness said, and taken
+	// up again; the dispatcher keeps its own cut at a limit from Revive.
+	going := s.endedWhy() == "" && s.Lifecycle != runner.Compact
+	cut := going && ctx.Err() != nil
+	if cut {
+		failed = true
+		body = "The session's pod was ended during the turn; the session goes on, and the dispatcher wakes it to continue. What the turn said before it was cut: " + body
+	}
+	// The messages given to the turn are answered even when the pod is
+	// being ended: they are no longer waited on.
 	for _, id := range answer {
 		if err := s.D.Answer(actx, id, body, failed); err != nil {
 			s.logf("message %s could not be answered: %v", id, err)
 		}
 	}
 	// A turn that failed is on record as such: the dispatcher wakes the
-	// session again a few times, then escalates its task. So is one cut
-	// by the pod's end (a drain, its deadline, deleted) while the session
-	// goes on; the dispatcher keeps its own cut at a limit from Revive.
-	// Not one ended because the session ended, nor a compaction's.
+	// session again a few times, then escalates its task. Not one ended
+	// because the session ended, nor a compaction's.
 	idle := runner.Report{Kind: runner.KindIdle}
-	if s.endedWhy() == "" && s.Lifecycle != runner.Compact {
-		switch {
-		case ctx.Err() != nil:
-			idle.Failed, idle.Reason = true, "its pod was ended during the turn"
-		case failed:
-			idle.Failed, idle.Reason = true, body
-		}
+	switch {
+	case cut:
+		idle.Failed, idle.Reason = true, "its pod was ended during the turn"
+	case going && failed:
+		idle.Failed, idle.Reason = true, body
 	}
 	s.report(actx, idle)
 	if err != nil {

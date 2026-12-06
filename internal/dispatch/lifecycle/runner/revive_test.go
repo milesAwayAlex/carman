@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -563,8 +564,9 @@ func TestN3_AFinishByItsOwnSessionEndsItsPredecessorsPod(t *testing.T) {
 }
 
 // N6: a pod's start for a session that has ended (a wake that came as it
-// handed over, a retry) is refused, and the dispatcher's attempt of it is
-// ended failed, so that it is not tried again each second for ever.
+// handed over, a retry), is unknown, or is no longer run here is refused,
+// and the dispatcher's attempt of it is ended failed, so that it is not
+// tried again each second for ever.
 func TestN6_AStartForAnEndedSessionEndsItsAttempt(t *testing.T) {
 	h := newReviving(t)
 	ctx := context.Background()
@@ -594,9 +596,25 @@ func TestN6_AStartForAnEndedSessionEndsItsAttempt(t *testing.T) {
 		t.Fatalf("the attempt's end: %+v, %v", f, err)
 	}
 
-	// Another refusal, of a session that goes on, is tried again: no end.
+	// A session these records do not have, and one of an agent no longer
+	// run here (its entry switched off with wakes pending): ended too.
 	emitted = nil
 	b := h.task("b")
+	for i, sess := range []string{"no-such-session", b.Sessions[0]} {
+		if i == 1 {
+			h.runner.Agents = map[string]bool{}
+		}
+		payload, _ := json.Marshal(map[string]any{"env": map[string]string{EnvSession: sess, EnvLifecycle: Woken}})
+		name := fmt.Sprintf("wake-x%d", i)
+		a := dispatch.Attempt{Number: 1, Name: dispatch.AttemptName(name, 1), Task: dispatch.TaskSpec{ID: name, Payload: payload}}
+		if err := h.runner.Amend(ctx, a, job); err == nil || len(emitted) != i+1 || emitted[i].Subject != name {
+			t.Fatalf("a start for %s: %v; emitted %+v", sess, err, emitted)
+		}
+	}
+	h.runner.Agents = map[string]bool{"builder": true}
+
+	// Another refusal, of a session that goes on, is tried again: no end.
+	emitted = nil
 	payload, _ = json.Marshal(map[string]any{"env": map[string]string{EnvSession: b.Sessions[0], EnvLifecycle: Woken}})
 	a = dispatch.Attempt{Number: 1, Name: dispatch.AttemptName("wake-2", 1), Task: dispatch.TaskSpec{ID: "wake-2", Payload: payload}}
 	if err := h.runner.Amend(ctx, a, job); err == nil || len(emitted) != 0 {
