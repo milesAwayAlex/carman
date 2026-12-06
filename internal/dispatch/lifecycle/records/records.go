@@ -46,6 +46,10 @@ const (
 	TierHot     = "hot"     // no pod; its volume stays
 	TierCold    = "cold"    // its volume copied to the restic repository and deleted
 	TierArchive = "archive" // the cold copy reduced to the transcript and the record
+	// TierForgotten: its archive forgotten at its age (sessions.archiveDays);
+	// nothing of it is kept but its record. It can still be resumed, in a
+	// new conversation under its id.
+	TierForgotten = "forgotten"
 	// TierPassed: an ended session whose volume went on to the session
 	// that took its task over, with its transcript on it.
 	TierPassed = "passed"
@@ -136,10 +140,13 @@ type Task struct {
 	Handovers []Handover `json:"handovers,omitempty"`
 	// HandoverBase is how many hand-overs it had when the owner last let
 	// it go on; the cap (sessions.handover.max) counts those after.
-	HandoverBase int       `json:"handover_base,omitempty"`
-	Created      time.Time `json:"created"`
-	Changed      time.Time `json:"changed"`
-	Finished     time.Time `json:"finished,omitzero"`
+	HandoverBase int `json:"handover_base,omitempty"`
+	// Reopened are the times it was opened again after it finished, oldest
+	// first, with what it was then.
+	Reopened []Reopening `json:"reopened,omitempty"`
+	Created  time.Time   `json:"created"`
+	Changed  time.Time   `json:"changed"`
+	Finished time.Time   `json:"finished,omitzero"`
 }
 
 // Result is what a finished task gives back.
@@ -222,6 +229,9 @@ type Session struct {
 	// Cut is why the dispatcher stopped its pod in a turn (budget or
 	// deadline): that turn is not failed, and is not taken up again.
 	Cut string `json:"cut,omitempty"`
+	// Resumed: its task was reopened, and its next pod tells it how at its
+	// first turn (and puts back what an archive kept); nil once told.
+	Resumed *Resumed `json:"resumed,omitempty"`
 }
 
 // HandoverAsk is the dispatcher's request for a hand-over.
@@ -247,6 +257,9 @@ type Handover struct {
 	Text string    `json:"text"`
 	// Volume is the volume the next session took over, if it took one.
 	Volume string `json:"volume,omitempty"`
+	// FromCopy is the cold copy of the session before that the next one's
+	// volume is restored from, when that session's volume had gone cold.
+	FromCopy string `json:"from_copy,omitempty"`
 }
 
 // Profile is what a session runs on, frozen at its start.
@@ -271,6 +284,13 @@ type Copy struct {
 	// Kept says why an archive kept more than the transcript and the
 	// record (a working directory with something not pushed).
 	Kept string `json:"kept,omitempty"`
+	// Session is the session whose copy it is, when not the one it is
+	// on the record of: a session that took a task over is restored from
+	// the cold copy of the one before it.
+	Session string `json:"session,omitempty"`
+	// Forgotten is when it was forgotten from the store (an archive past
+	// sessions.archiveDays).
+	Forgotten time.Time `json:"forgotten,omitzero"`
 }
 
 // Command is a command registered to run past a turn's end.

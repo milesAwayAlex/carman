@@ -195,7 +195,9 @@ which must be the caller's).
    pushed is kept.
 8. **End.** A session ends when its task is finished and its children are
    settled. A session at its second compaction, its budget or its deadline
-   writes a hand-over and its task continues in a new session.
+   writes a hand-over and its task continues in a new session. A message
+   for a session whose task finished reopens the task and resumes the
+   session from whatever tier it is on (ADR new-session-resume).
 
 ### Keeping a task going
 
@@ -309,7 +311,10 @@ counted: the tiers try compaction again themselves.
   abandoned for a wake) once it reads back, and an archive forgets all the
   session's other copies; the nightly backup's prune removes their data. A
   wake of an archived session restores the archive: its conversation
-  resumes, and its working directories are bundles to be put back.
+  resumes, and its pod puts its repositories back from their bundles
+  before the first turn, which is told what the archive dropped; an
+  archive is forgotten `sessions.archiveDays` (90) after it was made (ADR
+  new-session-resume).
 - A step's Job is named for the step and the time it started
   (`copy-SESSION-UNIX`), so no Job of an earlier step answers for a later
   one; a copy abandoned for a wake has its Job deleted, and the step that
@@ -441,8 +446,11 @@ counted: the tiers try compaction again themselves.
   reaches the session that took over. The quoted message is sent once, by
   an id of the original's, before the original is marked delivered, so a
   pass cut off anywhere sends it once. While no session has taken the task
-  (held for the owner, or for room) such a message waits, saying so, and
-  goes on when the next session starts.
+  (held for the owner, or for room) such a message waits, saying so, for
+  any of the task's sessions, and goes on when the next session starts;
+  the held session's volume is kept for it, and a next session whose
+  predecessor's volume went cold is restored from that copy (ADR
+  new-session-resume).
 
 ### Running shells
 

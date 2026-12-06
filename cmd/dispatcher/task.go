@@ -27,7 +27,8 @@ dispatcher task finish ID done|failed 'FIRST LINE' [--report FILE|-] [--link URL
 dispatcher task progress ID 'LINE'
 dispatcher task state ID open|waiting|escalated ['WHAT']
 dispatcher task handover ID --file FILE|-     (or the hand-over as words)
-dispatcher task extend ID [--budget TOKENS] [--deadline 2h|TIME]`
+dispatcher task extend ID [--budget TOKENS] [--deadline 2h|TIME]
+dispatcher task reopen ID ['WHY'] [--budget TOKENS] [--deadline 2h|TIME]   (the owner; a message to its session reopens it too)`
 
 // taskCmd is `dispatcher task ...`: the session lifecycle's tasks (ADR
 // new-session-lifecycle).
@@ -195,11 +196,14 @@ func taskCmd(ctx context.Context, c *api.Client, pos []string, flags map[string]
 		supervisorEnded(session(flags))
 		fmt.Fprintln(out, "This session has ended: end your turn now; the next session starts on its volume once this pod has gone.")
 		return nil
-	case "extend":
+	case "extend", "reopen":
 		if err := need(1); err != nil {
 			return err
 		}
-		ch := api.TaskChange{Action: "extend"}
+		ch := api.TaskChange{Action: cmd}
+		if cmd == "reopen" {
+			ch.Words = strings.Join(pos[1:], " ")
+		}
 		if b := one(flags, "budget", ""); b != "" {
 			n, err := parseTokens(b)
 			if err != nil {

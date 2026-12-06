@@ -424,16 +424,34 @@ func (s *Service) continueIn(tx Tx, t *Task, ss *Session, h *Handover) (Session,
 	if movable {
 		data["volume"] = ss.Volume
 	}
+	// Gone cold (before the task was held, or while it waited before
+	// the rule that keeps it): the next is restored from that copy.
+	restored := !movable && ss.Tier == TierCold && ss.Cold != nil && ss.Cold.Snapshot != "" &&
+		(ss.Tiering == nil || ss.Tiering.Op == "" || ss.Tiering.Op == "compact")
+	if restored {
+		data["from_copy"] = ss.Cold.Snapshot
+	}
 	n, err := startIn(tx, t, p, data)
 	if err != nil {
 		return n, err
 	}
-	if movable {
+	switch {
+	case movable:
 		n.Volume, h.Volume = ss.Volume, ss.Volume
 		ss.Volume, ss.PassedTo = "", n.ID
 		if ss.Tier == TierHot {
 			ss.Tier = TierPassed
 		}
+		if err := tx.PutSession(n); err != nil {
+			return n, err
+		}
+	case restored:
+		// Its volume is the copy, restored when its pod is to start.
+		c := *ss.Cold
+		if c.Session == "" {
+			c.Session = ss.ID
+		}
+		n.Tier, n.Cold, h.FromCopy = TierCold, &c, c.Snapshot
 		if err := tx.PutSession(n); err != nil {
 			return n, err
 		}
@@ -450,11 +468,17 @@ func (s *Service) beginNext(ctx context.Context, t Task, next string) Task {
 		return t
 	}
 	if s.Continued != nil && len(t.Handovers) > 0 {
-		// What waited for the session that handed over goes on to this one.
-		h := t.Handovers[len(t.Handovers)-1]
+		// What waited for the sessions before it (the one that handed
+		// over, and any earlier, whose messages waited while the task was
+		// held) goes on to this one.
 		defer func() {
-			if err := s.Continued(ctx, h.From, next); err != nil {
-				s.log("messages for a session that handed over were not sent on", "session", h.From, "error", err)
+			for _, from := range t.Sessions {
+				if from == next {
+					continue
+				}
+				if err := s.Continued(ctx, from, next); err != nil {
+					s.log("messages for a session that handed over were not sent on", "session", from, "error", err)
+				}
 			}
 		}()
 	}
@@ -765,17 +789,25 @@ var errStill = errors.New("still waiting")
 
 // Held is the task a session handed over that no session has taken yet
 // (held for the owner at a limit, or then for room): a message for the
-// session waits, and is sent on when one takes it (Continued).
+// session, or for any of the task's sessions before it, waits, and is
+// sent on when one takes it (Continued).
 func (s *Service) Held(ctx context.Context, id string) (string, bool, error) {
 	ss, ok, err := s.Store.Session(ctx, id)
 	if err != nil || !ok || ss.Ended.IsZero() {
 		return "", false, err
 	}
 	t, ok, err := s.Store.Task(ctx, ss.Task)
-	if err != nil || !ok || Finished(t.State) || !heldOver(t) || latest(t) != id {
+	if err != nil || !ok || Finished(t.State) || !heldOver(t) {
 		return "", false, err
 	}
 	return t.ID, true, nil
+}
+
+// HeldFrom says a task is held after its latest session, id, handed it
+// over: that session's volume is kept for the next (the tiers do not take
+// it cold), however long the owner takes.
+func HeldFrom(t Task, id string) bool {
+	return !Finished(t.State) && heldOver(t) && latest(t) == id
 }
 
 // Successor is the session that took a task over from a session that

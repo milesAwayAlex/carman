@@ -28,8 +28,8 @@ func lifecycleErr(err error) error {
 
 // TaskChange is an act on a lifecycle task.
 type TaskChange struct {
-	// Action: finish, cancel, settle, progress, state, handover or
-	// extend.
+	// Action: finish, cancel, settle, progress, state, handover, extend
+	// or reopen.
 	Action  string `json:"action"`
 	Session string `json:"session,omitempty"`
 	// State: of finish, done or failed; of state, open, waiting or
@@ -37,11 +37,12 @@ type TaskChange struct {
 	State string `json:"state,omitempty"`
 	// How a child is settled: collect, cancel or hand.
 	How string `json:"how,omitempty"`
-	// Words: why it is cancelled, what it waits on, its progress line, a
-	// note on settling, a hand-over.
+	// Words: why it is cancelled or reopened, what it waits on, its
+	// progress line, a note on settling, a hand-over.
 	Words  string          `json:"words,omitempty"`
 	Result *records.Result `json:"result,omitempty"`
-	// Of extend: the new budget (weighted tokens) and deadline.
+	// Of extend: the new budget (weighted tokens) and deadline; of
+	// reopen, what it may spend from now and its new deadline.
 	Budget   int64     `json:"budget,omitempty"`
 	Deadline time.Time `json:"deadline,omitzero"`
 }
@@ -119,8 +120,10 @@ func (s *Server) lifecycleChange(_ http.ResponseWriter, r *http.Request, _ Role)
 		out, err = l.Handover(ctx, c, ch.Session, id, ch.Words)
 	case "extend":
 		out, err = l.Extend(ctx, c, id, ch.Budget, ch.Deadline)
+	case "reopen":
+		out, err = l.Reopen(ctx, c, id, ch.Words, ch.Budget, ch.Deadline)
 	default:
-		return nil, fmt.Errorf("%w: an action on a task is finish, cancel, settle, progress, state, handover or extend", errBadRequest)
+		return nil, fmt.Errorf("%w: an action on a task is finish, cancel, settle, progress, state, handover, extend or reopen", errBadRequest)
 	}
 	return out, lifecycleErr(err)
 }

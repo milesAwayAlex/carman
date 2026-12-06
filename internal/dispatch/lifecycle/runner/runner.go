@@ -233,7 +233,9 @@ func (r *Runner) Begin(ctx context.Context, taskID string) (Session, error) {
 			return Session{}, err
 		}
 	}
-	if s.Volume == "" {
+	// One that takes a task over from a session whose volume went cold is
+	// restored from that copy when its pod is to start (Amend's Ensure).
+	if s.Volume == "" && s.Tier != records.TierCold {
 		// Its first volume may be there from a Begin that did not finish.
 		vol := "session-" + s.ID
 		detail := map[string]any{"volume": vol}

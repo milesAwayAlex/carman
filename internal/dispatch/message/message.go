@@ -274,6 +274,12 @@ type Lifecycle interface {
 	// Claim says whether a pod of an agent it runs may act as a session:
 	// a session's pod as its own only, its sessions from their pods only.
 	Claim(ctx context.Context, c Caller, session string) error
+	// Reopen reopens the finished task of a session a message is for, by
+	// the message's sender, so that the message resumes the session; it
+	// says whether it did (false, nil: the task is not finished). An
+	// error says why it is not reopened (the message waits, saying so),
+	// or wraps ErrRetry.
+	Reopen(ctx context.Context, session string, m Message) (bool, error)
 }
 
 // ErrRetry marks an error that is not final: what was asked is asked again
@@ -733,6 +739,16 @@ func (s *Service) route(ctx context.Context, m Message, lifted bool) (string, er
 		return "", fmt.Errorf("%w: session %s", ErrUnknown, rest)
 	}
 	if s.Lifecycle != nil && s.Lifecycle.Runs(x.Agent) {
+		// A session whose task finished: the message reopens the task and
+		// resumes the session (or, for one that handed it over, the
+		// task's latest), from whatever tier it is on.
+		if _, err := s.Lifecycle.Reopen(ctx, x.ID, m); errors.Is(err, ErrRetry) {
+			return "", err
+		} else if err != nil {
+			reason := fmt.Sprintf("for session %s, whose task has finished; it is not resumed: %v", short(x.ID), err)
+			_, err := s.Store.Claim(ctx, s.waiting(m.ID, "ended", Wait{Reason: reason}))
+			return reason, err
+		}
 		// A session that handed its task over: its messages go to the
 		// session that took it, whether or not its pod is still there.
 		if next, ok, err := s.Lifecycle.Successor(ctx, x.ID); err != nil {

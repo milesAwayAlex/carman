@@ -33,6 +33,9 @@ const (
 	TierHot     = "hot"
 	TierCold    = "cold"
 	TierArchive = "archive"
+	// TierForgotten: the archive was forgotten at its age; only the record
+	// is left.
+	TierForgotten = "forgotten"
 
 	NoHarness = "none"
 )
@@ -45,6 +48,7 @@ const (
 	OpDelete  = "delete" // the copy is kept; the old volume is still to go
 	OpRestore = "restore"
 	OpArchive = "archive"
+	OpForget  = "forget" // an archive past its age is forgotten from the store
 )
 
 // Event kinds, appended as lifecycle.session.KIND.
@@ -65,6 +69,11 @@ const (
 	KindArchiving     = "archiving"
 	KindArchived      = "archived"
 	KindArchiveFailed = "archive.failed"
+	KindForgetting    = "archive.forgetting"
+	KindForgotten     = "archive.forgotten"
+	KindForgetFailed  = "archive.forget-failed"
+	// KindFresh: a forgotten session woken on a new, empty volume.
+	KindFresh = "fresh"
 	// KindDeleteRefused: a volume or Job the runner would not delete, as
 	// it is not labelled a session's; it is left as it is.
 	KindDeleteRefused = "delete.refused"
@@ -90,6 +99,9 @@ type Params struct {
 	ColdAfter time.Duration
 	// ArchiveAfter: a cold copy is archived this long after its task finished.
 	ArchiveAfter time.Duration
+	// ArchiveKeep: an archive is forgotten from the store this long after
+	// it was made (sessions.archiveDays); zero keeps it for ever.
+	ArchiveKeep time.Duration
 	// Repository is the restic repository's address, for the records
 	// (the Jobs have it from their template). Empty: no store, so nothing
 	// goes cold or is archived; compaction still runs.
@@ -102,7 +114,7 @@ type Params struct {
 func Defaults() Params {
 	return Params{
 		CompactAfter: 50 * time.Minute, CompactAt: 200_000, CompactInput: "/compact",
-		BindingLapse: 65 * time.Minute, ColdAfter: 24 * time.Hour, ArchiveAfter: 14 * 24 * time.Hour,
+		BindingLapse: 65 * time.Minute, ColdAfter: 24 * time.Hour, ArchiveAfter: 14 * 24 * time.Hour, ArchiveKeep: 90 * 24 * time.Hour,
 		Every: 30 * time.Second, Poll: 2 * time.Second,
 	}
 }
@@ -130,6 +142,13 @@ func FromEnv(getenv func(string) string) (Params, error) {
 		}
 		p.CompactAt = n
 	}
+	if v := getenv("DISPATCHER_SESSION_ARCHIVE_DAYS"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 {
+			return p, fmt.Errorf("DISPATCHER_SESSION_ARCHIVE_DAYS: a number of days, 0 to keep archives for ever; got %q", v)
+		}
+		p.ArchiveKeep = time.Duration(n) * 24 * time.Hour
+	}
 	if v := getenv("DISPATCHER_SESSION_COMPACT_INPUT"); v != "" {
 		p.CompactInput = v
 	}
@@ -142,6 +161,8 @@ func (p Params) Check() error {
 	switch {
 	case p.CompactAfter <= 0 || p.CompactAt <= 0 || p.BindingLapse <= 0 || p.ColdAfter <= 0 || p.ArchiveAfter <= 0:
 		return errors.New("sessions: compactAfter, compactAt, bindingLapse, coldAfter and archiveAfter are positive")
+	case p.ArchiveKeep < 0:
+		return errors.New("sessions: archiveDays is 0 (for ever) or more")
 	case p.CompactAfter >= p.BindingLapse:
 		return fmt.Errorf("sessions: compactAfter (%s) is before the binding lapses (%s), or the cache is gone when it compacts", p.CompactAfter, p.BindingLapse)
 	case strings.TrimSpace(p.CompactInput) == "":
@@ -170,6 +191,13 @@ type Session struct {
 	TaskState    string
 	TaskFinished bool
 	TaskEnded    time.Time
+	// HeldOver: its task is held after this session handed it over (at a
+	// limit, or then for room): its volume is kept for the next session.
+	HeldOver bool
+	// RestoredFrom is written by a restore, for the session's next pod:
+	// archive (RestoredCopy is the archive) or forgotten (a new volume).
+	RestoredFrom string
+	RestoredCopy *Copy
 	// Record is the session's record and its task's, as the archive keeps it.
 	Record any
 }
@@ -181,6 +209,19 @@ type Copy struct {
 	Bytes      int64
 	At         time.Time
 	Kept       string
+	// Session is the session whose copy it is, when not this one's (one
+	// that took a task over is restored from the one before's copy).
+	Session string
+	// Forgotten is when an archive was forgotten from the store.
+	Forgotten time.Time
+}
+
+// of is the session whose copy c is, for a record of session id.
+func (c *Copy) of(id string) string {
+	if c != nil && c.Session != "" {
+		return c.Session
+	}
+	return id
 }
 
 // Tiering is a change of tier in flight.
@@ -415,6 +456,8 @@ func (r *Reconciler) step(ctx context.Context, s Session) error {
 			return err
 		case OpArchive:
 			return r.archiveWatch(ctx, s, now)
+		case OpForget:
+			return r.forgetWatch(ctx, s, now)
 		}
 	}
 	switch Due(s, now, r.Params) {
@@ -424,6 +467,8 @@ func (r *Reconciler) step(ctx context.Context, s Session) error {
 		return r.copyStart(ctx, s, now)
 	case OpArchive:
 		return r.archiveStart(ctx, s, now)
+	case OpForget:
+		return r.forgetStart(ctx, s, now)
 	}
 	return nil
 }
@@ -446,12 +491,22 @@ func Due(s Session, now time.Time, p Params) string {
 		if !lapsed && compactDue(s, now, p) {
 			return OpCompact
 		}
-		if lapsed && p.Repository != "" && (s.TaskFinished || s.Ended || !now.Before(latest(s.LastWake, last).Add(p.ColdAfter))) {
+		// Not while its task is held after its hand-over: the next
+		// session takes this volume, however long the owner takes.
+		if lapsed && p.Repository != "" && !s.HeldOver && (s.TaskFinished || s.Ended || !now.Before(latest(s.LastWake, last).Add(p.ColdAfter))) {
 			return OpCopy
 		}
 	case TierCold:
-		if p.Repository != "" && s.TaskFinished && !s.TaskEnded.IsZero() && s.Cold != nil && !now.Before(s.TaskEnded.Add(p.ArchiveAfter)) {
+		// A copy of the session before's (restored from when its pod
+		// starts) is that session's to archive.
+		if p.Repository != "" && s.TaskFinished && !s.TaskEnded.IsZero() && s.Cold != nil && s.Cold.of(s.ID) == s.ID &&
+			!now.Before(s.TaskEnded.Add(p.ArchiveAfter)) {
 			return OpArchive
+		}
+	case TierArchive:
+		if p.Repository != "" && p.ArchiveKeep > 0 && s.TaskFinished && s.Archive != nil && s.Archive.Snapshot != "" &&
+			!now.Before(s.Archive.At.Add(p.ArchiveKeep)) {
+			return OpForget
 		}
 	}
 	return OpNone
@@ -875,6 +930,12 @@ func (r *Reconciler) Ensure(ctx context.Context, id string) (string, error) {
 			r.noteRefused(ctx, id, "job", s.Tiering.Ref, err)
 		}
 		return s.Volume, nil
+	case s.Tier == TierForgotten:
+		// Nothing of it is kept: woken on a new volume, a new conversation
+		// under its id, told so.
+		vol, err := r.fresh(ctx, s)
+		l.Unlock()
+		return vol, err
 	case s.Tier != TierCold && s.Tier != TierArchive:
 		l.Unlock()
 		return s.Volume, nil
@@ -977,8 +1038,10 @@ func (r *Reconciler) restoreJob(s Session, vol string, started time.Time) Job {
 	if from := restoreFrom(s); from != nil {
 		snap = from.Snapshot
 	}
+	// A copy of another session's (the session before, whose volume
+	// went cold) is selected by that session's tag.
 	return Job{Name: opName(OpRestore, s.ID, started), Session: s.ID, Volume: vol,
-		Command: []string{"session-tier", "restore", s.ID, snap, "/session"}}
+		Command: []string{"session-tier", "restore", restoreFrom(s).of(s.ID), snap, "/session"}}
 }
 
 // restoreWatch finishes a restore that has ended: the session hot on its
@@ -993,8 +1056,13 @@ func (r *Reconciler) restoreWatch(ctx context.Context, s Session) (string, bool,
 	if res.Code == 0 {
 		got, perr := parseSaid(res.Last)
 		if perr == nil {
-			_, err := r.Store.Change(ctx, s.ID, KindRestored, map[string]any{"volume": vol, "snapshot": got.Snapshot, "bytes": got.Bytes, "files": got.Files},
+			_, err := r.Store.Change(ctx, s.ID, KindRestored, map[string]any{"volume": vol, "snapshot": got.Snapshot, "bytes": got.Bytes, "files": got.Files, "tier": s.Tier},
 				expect(OpRestore, vol, func(c *Session) error {
+					if c.Tier == TierArchive {
+						// What the archive kept is put back by its next pod,
+						// which tells the session what it dropped.
+						c.RestoredFrom, c.RestoredCopy = TierArchive, c.Archive
+					}
 					c.Tier, c.Volume, c.Tiering = TierHot, vol, nil
 					return nil
 				}))
@@ -1237,6 +1305,8 @@ func (r *Reconciler) Sweep(ctx context.Context) error {
 				named[ObjectJob+"/"+t.Ref] = true
 			case OpRestore:
 				named[ObjectJob+"/"+opName(OpRestore, s.ID, t.Started)] = true
+			case OpForget:
+				named[ObjectJob+"/"+t.Ref] = true
 			}
 		}
 	}
@@ -1269,4 +1339,91 @@ func (r *Reconciler) Sweep(ctx context.Context) error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// --- forgetting ---
+
+// forgetStart forgets an archive past its age (sessions.archiveDays) from
+// the store: session-tier forget, which forgets only the snapshot the
+// record names when it is this session's archive (host sessions, tags
+// session, copy and tier=archive), refusing anything else.
+func (r *Reconciler) forgetStart(ctx context.Context, s Session, now time.Time) error {
+	name := opName(OpForget, s.ID, now)
+	s, err := r.Store.Change(ctx, s.ID, KindForgetting, map[string]any{"snapshot": s.Archive.Snapshot, "job": name, "made": s.Archive.At},
+		func(c *Session) error {
+			if c.Tier != TierArchive || Due(*c, now, r.Params) != OpForget {
+				return errStale
+			}
+			c.Tiering = &Tiering{Op: OpForget, Ref: name, Started: now, Tries: tries(*c) + 1}
+			return nil
+		})
+	if err != nil {
+		return err
+	}
+	return r.Runner.RunOnVolume(ctx, r.forgetJob(s))
+}
+
+func (r *Reconciler) forgetJob(s Session) Job {
+	return Job{Name: s.Tiering.Ref, Session: s.ID, Command: []string{"session-tier", "forget", s.ID, s.Archive.Snapshot}}
+}
+
+// forgetWatch records a forget that has ended: the session forgotten,
+// its record kept, or the failure kept and tried again later.
+func (r *Reconciler) forgetWatch(ctx context.Context, s Session, now time.Time) error {
+	if s.Tier != TierArchive || s.Tiering == nil || s.Tiering.Op != OpForget || s.Archive == nil {
+		return nil
+	}
+	name := s.Tiering.Ref
+	res, err := r.result(ctx, r.forgetJob(s))
+	if err != nil || !res.Done {
+		return err
+	}
+	if res.Code == 0 {
+		var got said
+		if got, err = parseSaid(res.Last); err == nil {
+			_, err = r.Store.Change(ctx, s.ID, KindForgotten, map[string]any{"snapshot": got.Snapshot, "forgot": got.Forgot, "job": name},
+				expect(OpForget, name, func(c *Session) error {
+					if c.Tier != TierArchive || c.Archive == nil {
+						return errStale
+					}
+					a := *c.Archive
+					a.Forgotten = now
+					c.Tier, c.Archive, c.Tiering = TierForgotten, &a, nil
+					return nil
+				}))
+			return ignoreStale(err)
+		}
+	} else {
+		err = fmt.Errorf("session-tier forget ended with code %d: %s", res.Code, clip(res.Last))
+	}
+	_, cerr := r.Store.Change(ctx, s.ID, KindForgetFailed, map[string]any{"job": name, "error": clip(err.Error())},
+		expect(OpForget, name, func(c *Session) error {
+			c.Tiering = failed(c.Tiering, now, err.Error())
+			return nil
+		}))
+	return ignoreStale(cerr)
+}
+
+// fresh gives a forgotten session a new, empty volume to be woken on.
+func (r *Reconciler) fresh(ctx context.Context, s Session) (string, error) {
+	vol, err := r.Runner.NewVolume(ctx, s.ID)
+	if err != nil {
+		return "", fmt.Errorf("a new volume: %w", err)
+	}
+	_, err = r.Store.Change(ctx, s.ID, KindFresh, map[string]any{"volume": vol, "why": "its archive was forgotten; nothing of it is kept"},
+		func(c *Session) error {
+			if c.Tier != TierForgotten {
+				return errStale
+			}
+			c.Tier, c.Volume, c.Tiering = TierHot, vol, nil
+			c.RestoredFrom, c.RestoredCopy = TierForgotten, c.Archive
+			return nil
+		})
+	if err != nil {
+		if derr := r.Runner.DeleteVolume(ctx, vol); derr != nil {
+			r.noteRefused(ctx, s.ID, "volume", vol, derr)
+		}
+		return "", err
+	}
+	return vol, nil
 }

@@ -254,7 +254,9 @@ setting in the values:
   it (`sessions.coldAfter`), deleted, and put back on a new volume when the
   session is woken; 14 days after its task finished (`sessions.archiveAfter`)
   the copy is reduced to the transcript, the record and the work not
-  pushed (files a repository ignores are not kept). Without `backup.enabled` sessions stay on
+  pushed (files a repository ignores are not kept), and the archive is
+  forgotten 90 days after it was made (`sessions.archiveDays`, 0 to keep
+  archives for ever; ADR new-session-resume). Without `backup.enabled` sessions stay on
   their volumes. The copies are snapshots under the host name `sessions`,
   tagged `session=ID`, `copy=NAME` and `tier=cold` or `tier=archive`, apart
   from the nightly copies (its forget touches only its own host's):

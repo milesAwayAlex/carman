@@ -304,3 +304,35 @@ func TestN6AWakeForAnEndedSessionEnds(t *testing.T) {
 		t.Errorf("the wake was tried %d times", es.tries)
 	}
 }
+
+// R6 (ADR new-session-resume): on Postgres, a finished task reopened by a
+// message is among the open tasks again and its session among those that
+// have not ended, so the runner and the tiers take it up as any other.
+func TestR6AReopenedTaskOnPostgres(t *testing.T) {
+	s, _ := lifecycle(t)
+	ctx := context.Background()
+	owner := message.Caller{Owner: true}
+	tk, err := s.Create(ctx, owner, records.NewTask{Title: "done once", Done: "d", Agent: "platform"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sid := tk.Sessions[0]
+	if _, err := s.Finish(ctx, owner, "", tk.ID, records.Done, records.Result{First: "done"}); err != nil {
+		t.Fatal(err)
+	}
+	live, _ := s.Sessions(ctx, records.SessionFilter{Agent: "platform"})
+	if len(live) != 0 {
+		t.Fatalf("live sessions after the finish: %d", len(live))
+	}
+	if _, ok, err := s.ReopenFor(ctx, sid, "agent/director", false, "m1"); err != nil || !ok {
+		t.Fatalf("reopened: %v %v", ok, err)
+	}
+	open, err := s.Tasks(ctx, records.TaskFilter{})
+	if err != nil || len(open) != 1 || open[0].ID != tk.ID || open[0].State != records.Open || !open[0].Finished.IsZero() {
+		t.Fatalf("open tasks: %+v %v", open, err)
+	}
+	live, _ = s.Sessions(ctx, records.SessionFilter{Agent: "platform"})
+	if len(live) != 1 || live[0].ID != sid || live[0].Resumed == nil {
+		t.Fatalf("live sessions after the reopening: %+v", live)
+	}
+}

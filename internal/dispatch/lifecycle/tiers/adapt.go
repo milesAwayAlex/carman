@@ -105,6 +105,7 @@ func view(s records.Session, t *records.Task) Session {
 	record := map[string]any{"session": s}
 	if t != nil {
 		v.TaskState, v.TaskFinished, v.TaskEnded = t.State, records.Finished(t.State), t.Finished
+		v.HeldOver = records.HeldFrom(*t, s.ID)
 		record["task"] = map[string]any{"id": t.ID, "title": t.Title, "done": t.Done, "creator": t.Creator,
 			"on_behalf": t.OnBehalf, "parent": t.Parent, "agent": t.Agent, "state": t.State, "result": t.Result,
 			"usage": t.Usage, "created": t.Created, "finished": t.Finished}
@@ -117,7 +118,7 @@ func copyOf(c *records.Copy) *Copy {
 	if c == nil {
 		return nil
 	}
-	return &Copy{Repository: c.Repository, Snapshot: c.Snapshot, Bytes: c.Bytes, At: c.At, Kept: c.Kept}
+	return &Copy{Repository: c.Repository, Snapshot: c.Snapshot, Bytes: c.Bytes, At: c.At, Kept: c.Kept, Session: c.Session, Forgotten: c.Forgotten}
 }
 
 // apply writes back what the tiers own of a record.
@@ -129,13 +130,20 @@ func apply(v Session, rs *records.Session) {
 		rs.Tiering = &records.Tiering{Op: v.Tiering.Op, Ref: v.Tiering.Ref, Started: v.Tiering.Started, Tries: v.Tiering.Tries,
 			LastError: v.Tiering.LastError, CompactedFor: v.Tiering.CompactedFor, CompactAsked: v.Tiering.CompactAsked}
 	}
+	if v.RestoredFrom != "" {
+		// Where its storage came back from, for its next pod to tell it.
+		if rs.Resumed == nil {
+			rs.Resumed = &records.Resumed{At: rs.Changed}
+		}
+		rs.Resumed.From, rs.Resumed.Archive = v.RestoredFrom, recordCopy(v.RestoredCopy)
+	}
 }
 
 func recordCopy(c *Copy) *records.Copy {
 	if c == nil {
 		return nil
 	}
-	return &records.Copy{Repository: c.Repository, Snapshot: c.Snapshot, Bytes: c.Bytes, At: c.At, Kept: c.Kept}
+	return &records.Copy{Repository: c.Repository, Snapshot: c.Snapshot, Bytes: c.Bytes, At: c.At, Kept: c.Kept, Session: c.Session, Forgotten: c.Forgotten}
 }
 
 // ErrRefused is a volume or Job the runner would not delete: it is not

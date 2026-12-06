@@ -16,6 +16,7 @@ import (
 	"carman/internal/dispatch/kube"
 	"carman/internal/dispatch/lifecycle/records"
 	"carman/internal/dispatch/lifecycle/runner"
+	"carman/internal/dispatch/message"
 )
 
 // R6: through the lifecycle's own records, a finished task's session goes
@@ -202,5 +203,115 @@ func TestR6_VolumesMadeElsewhere(t *testing.T) {
 	}
 	if !strings.Contains(left, "left for whoever made it") {
 		t.Fatalf("the record of the volume: %s", left)
+	}
+}
+
+// R6 (ADR new-session-resume): through the records, a message reopens a
+// finished task whose session was archived, and the restore says on the
+// record, for its next pod, that it came from the archive; an archive at
+// its age is forgotten, and a session reopened after is woken on a new
+// volume, its record saying nothing was kept. N5: a session whose task is
+// held after its hand-over is read as held, and is not taken cold.
+func TestR6_ResumedThroughTheRecords(t *testing.T) {
+	ctx := context.Background()
+	base := time.Now().UTC().Truncate(time.Second)
+	c := &clock{t: base}
+	mem := records.NewMemory()
+	svc := &records.Service{Store: mem, Now: c.now}
+	p := Defaults()
+	p.Repository, p.Poll = "s3:https://store.example/b", time.Millisecond
+	rn := newFakeRunner()
+	r := &Reconciler{Store: Records{Service: svc}, Runner: rn, Params: p, Now: c.now}
+	archivedTask := func(title string) records.Session {
+		task, err := svc.CreateAs(ctx, "owner", "", records.NewTask{Title: title, Done: "it is done", Agent: "worker"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		s, err := svc.StartSession(ctx, task.ID, records.Profile{Model: "m"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := svc.FinishAs(ctx, "dispatcher", task.ID, records.Done, records.Result{First: "done"}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := svc.SessionEvent(ctx, s.ID, "archived", nil, func(rs *records.Session) error {
+			rs.Tier, rs.Volume = records.TierArchive, ""
+			rs.Archive = &records.Copy{Repository: p.Repository, Snapshot: "a4a4a4a4", At: base, Kept: "work/x(commits)"}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+
+	s := archivedTask("archived")
+	if _, ok, err := svc.ReopenFor(ctx, s.ID, "owner", true, "m1"); err != nil || !ok {
+		t.Fatalf("reopened: %v %v", ok, err)
+	}
+	rn.onResult = func(n string) { rn.finish(n, 0, saidJSON("x", "a4a4a4a4", "")) }
+	vol, err := r.Ensure(ctx, s.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _, _ := svc.Session(ctx, s.ID)
+	if got.Tier != records.TierHot || got.Volume != vol || got.Resumed == nil || got.Resumed.From != records.TierArchive ||
+		got.Resumed.By != "owner" || got.Resumed.Archive == nil || got.Resumed.Archive.Snapshot != "a4a4a4a4" {
+		t.Fatalf("resumed from the archive: %+v %+v", got, got.Resumed)
+	}
+
+	s = archivedTask("forgotten")
+	c.add(91 * 24 * time.Hour)
+	rn.onResult = nil
+	tick(t, r)
+	name := rn.last(t, "forget-")
+	rn.finish(name, 0, saidJSON("", "a4a4a4a4", `,"forgot":"a4a4a4a4"`))
+	tick(t, r)
+	got, _, _ = svc.Session(ctx, s.ID)
+	if got.Tier != records.TierForgotten || got.Archive == nil || got.Archive.Forgotten.IsZero() {
+		t.Fatalf("forgotten: %+v", got)
+	}
+	if _, ok, err := svc.ReopenFor(ctx, s.ID, "owner", true, "m2"); err != nil || !ok {
+		t.Fatalf("a forgotten session's task reopened: %v %v", ok, err)
+	}
+	if vol, err = r.Ensure(ctx, s.ID); err != nil || vol == "" {
+		t.Fatalf("a forgotten session woken: %q %v", vol, err)
+	}
+	got, _, _ = svc.Session(ctx, s.ID)
+	if got.Tier != records.TierHot || got.Volume != vol || got.Resumed == nil || got.Resumed.From != records.TierForgotten ||
+		got.Resumed.Archive == nil || got.Resumed.Archive.Forgotten.IsZero() {
+		t.Fatalf("woken after it was forgotten: %+v %+v", got, got.Resumed)
+	}
+
+	// Held after its hand-over at its budget: its volume is kept.
+	task, err := svc.CreateAs(ctx, "owner", "", records.NewTask{Title: "held", Done: "it is done", Agent: "worker", Budget: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hs, err := svc.StartSession(ctx, task.ID, records.Profile{Model: "m"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.SessionEvent(ctx, hs.ID, "hot", nil, func(rs *records.Session) error {
+		rs.Tier, rs.Volume, rs.LastRequest = records.TierHot, "session-"+hs.ID, c.now()
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Observe(ctx, map[string]records.Seen{hs.ID: {Agent: "worker", Last: c.now(), Prompt: 10, Weighted: 200}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := svc.Handovers(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Handover(ctx, message.Caller{Agent: "worker", Pod: "p"}, hs.ID, task.ID, "Done: some."); err != nil {
+		t.Fatal(err)
+	}
+	view, err := r.Store.Session(ctx, hs.ID)
+	if err != nil || !view.HeldOver || !view.Ended {
+		t.Fatalf("the held session as the tiers read it: %+v %v", view, err)
+	}
+	c.add(48 * time.Hour)
+	if got := Due(view, c.now(), p); got != OpNone {
+		t.Fatalf("a held session's volume is due for %q", got)
 	}
 }

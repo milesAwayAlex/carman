@@ -17,6 +17,9 @@
 #   session-tier archive SESSION FROM TO    its last: add the record, keep what was reduced
 #                                           as the copy TO, read it back, and forget the
 #                                           session's other copies
+#   session-tier forget SESSION SNAPSHOT    forget the session's archive SNAPSHOT (past its
+#                                           age, sessions.archiveDays): only a snapshot of host
+#                                           sessions tagged session=SESSION and tier=archive
 #   session-tier list SESSION               the session's copies
 #
 # The archive is three steps, each a Job of its own, a scratch volume all
@@ -44,9 +47,10 @@
 # session's record as JSON (kept as record.json); SESSION_SCRATCH, for the
 # archive's steps, the directory they share.
 set -eu
-usage() { sed -n '5,20p' "$0" >&2; exit 2; }
+usage() { sed -n '5,23p' "$0" >&2; exit 2; }
 case "${1:-}" in
 copy | restore | archive | archive-fetch) [ $# -eq 4 ] || usage ;;
+forget) [ $# -eq 3 ] || usage ;;
 list) [ $# -eq 2 ] || usage ;;
 archive-reduce) [ $# -eq 1 ] || usage ;;
 *) usage ;;
@@ -285,7 +289,7 @@ for d, dirs, files in os.walk(whole):
     dirs[:] = [x for x in dirs if not os.path.islink(os.path.join(d, x))]
 for t in transcripts:
     copy(t)
-said, kept_tsv, ignored_tsv = [], [], []
+said, kept_tsv, ignored_tsv, pushed_tsv = [], [], [], []
 for rel in sorted(repos):
     r = os.path.join(whole, rel)
     if git(r, "rev-parse", "--git-dir", check=False).returncode:
@@ -311,10 +315,24 @@ for rel in sorted(repos):
             full = os.path.join(r, p.decode(errors="replace"))
             size = sum(os.lstat(os.path.join(dd, f)).st_size for dd, _, fs in os.walk(full) for f in fs) if os.path.isdir(full) else os.lstat(full).st_size
             ignored_tsv.append("%s\t%d" % (os.path.normpath(os.path.join(rel, p.decode(errors="replace"))), size))
+    remotes = [l.split(" ", 1) for l in git(r, "config", "--get-regexp", r"^remote\..*\.url$", check=False).stdout.decode(errors="replace").splitlines() if " " in l]
+    remotes = [(k[len("remote."):-len(".url")], v) for k, v in remotes]
     if not why:
+        # All on a remote: dropped, and named so that it can be cloned again.
+        branch = git(r, "symbolic-ref", "-q", "--short", "HEAD", check=False).stdout.decode(errors="replace").strip()
+        commit = git(r, "rev-parse", "-q", "--verify", "HEAD", check=False).stdout.decode(errors="replace").strip()
+        pushed_tsv.append("%s\t%s\t%s\t%s" % (rel, remotes[0][1] if remotes else "", branch, commit))
         continue
     dest = os.path.join(arch, rel)
     os.makedirs(dest, exist_ok=True)
+    # What puts it back needs: where HEAD was, and its remotes.
+    head = git(r, "symbolic-ref", "-q", "HEAD", check=False).stdout.decode(errors="replace").strip()
+    if head:
+        open(os.path.join(dest, "head"), "w").write("ref: %s\n" % head)
+    elif has_head:
+        open(os.path.join(dest, "head"), "w").write(git(r, "rev-parse", "HEAD").stdout.decode().strip() + "\n")
+    if remotes:
+        open(os.path.join(dest, "remotes"), "w").write("".join("%s\t%s\n" % (k, v) for k, v in remotes))
     diff = ["diff", "--binary", "--no-ext-diff", "--no-textconv", "--ignore-submodules=all"]
     if has_head:
         git(r, "bundle", "create", "-q", os.path.join(dest, "repo.bundle"), "--all", "HEAD")
@@ -335,6 +353,9 @@ if loose:
     said.append("%d files in no repository" % len(loose))
 if kept_tsv:
     open(os.path.join(arch, "kept.tsv"), "w").write("\n".join(kept_tsv) + "\n")
+if pushed_tsv:
+    open(os.path.join(arch, "pushed.tsv"), "w").write("\n".join(pushed_tsv) + "\n")
+    said.append("all pushed, not kept: %d repositories" % len(pushed_tsv))
 if ignored_tsv:
     open(os.path.join(arch, "ignored.tsv"), "w").write("\n".join(ignored_tsv) + "\n")
     said.append("ignored, not kept: %d paths, %d bytes" % (len(ignored_tsv), sum(int(x.split("\t")[1]) for x in ignored_tsv)))
@@ -345,6 +366,22 @@ PY
 case "$cmd" in
 list)
     exec restic snapshots --host "$host" --tag "session=$session"
+    ;;
+forget)
+    # Only this session's archive, as the record names it: a snapshot of
+    # host sessions with its session and tier=archive tags, nothing else.
+    want="$3"
+    snap="$(restic snapshots --json --host "$host" --tag "session=$session" | python3 -I -c 'import json,sys
+want = sys.argv[1]
+s = [x for x in json.load(sys.stdin) or [] if len(want) >= 8 and (x["id"].startswith(want) or x.get("short_id") == want)]
+if len(s) > 1: sys.exit("more than one snapshot is selected by " + want)
+if s and "tier=archive" not in (s[0].get("tags") or []): sys.exit("snapshot %s is not an archive" % s[0]["id"])
+print(s[0]["id"] if s else "")' "$want")" || fail "the archive to forget is not this session's archive, or the repository cannot be read"
+    if [ -n "$snap" ]; then
+        restic forget "$snap" >&2 || fail "restic did not forget $snap"
+    fi
+    # Forgotten before, by a try that was cut off: nothing more to do.
+    said "{\"copy\":\"\",\"snapshot\":\"$want\",\"files\":0,\"bytes\":0,\"forgot\":\"$snap\"}"
     ;;
 copy)
     copy="$3" dir="$4"

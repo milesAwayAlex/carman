@@ -762,6 +762,11 @@ sessions:
   # the transcript, the record and the work not pushed (bundles, patches,
   # untracked files, files in no repository; not what git ignores).
   archiveAfter: 336h
+  # Archive retention: an archive is forgotten from the store this many
+  # days after it was made (0 keeps archives for ever). Only the session's
+  # record is left; the session can still be resumed, in a new
+  # conversation, told that nothing of it was kept.
+  archiveDays: 90
   # The Jobs that copy, restore and archive (session-tier). restic over a
   # large volume and git bundle of a large repository take memory.
   tierDeadlineSeconds: 3600

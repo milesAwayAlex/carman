@@ -122,6 +122,11 @@ type Supervisor struct {
 	// handedOver: the session handed its task over in this turn; the pod
 	// ends when the turn does.
 	handedOver bool
+	// resumed is what the first turn is told of how the session was
+	// resumed (its task reopened); resumedTold that a turn was given it,
+	// and the turn's report says so.
+	resumed     string
+	resumedTold bool
 
 	// Reports go to the dispatcher in order, from a queue of their own,
 	// so that nothing waits on a slow dispatcher: not the socket's
@@ -270,6 +275,11 @@ func (s *Supervisor) Run(ctx context.Context) error {
 		return err
 	}
 
+	if reply.Resumed != nil {
+		// Before the first turn: what an archive kept is put back.
+		s.resumed = s.resumedWords(ctx, reply.Resumed)
+		s.logf("the session was resumed (its task reopened by %s), its storage from %s", reply.Resumed.By, reply.Resumed.From)
+	}
 	_ = s.D.Present(ctx, message.Idle)
 	var ids []string
 	if s.Message != "" {
@@ -280,7 +290,7 @@ func (s *Supervisor) Run(ctx context.Context) error {
 	if err != nil {
 		s.logf("the messages waiting could not be taken: %v", err)
 	}
-	if first || len(msgs.Messages) > 0 {
+	if first || len(msgs.Messages) > 0 || s.resumed != "" {
 		prompt := s.prompt(first, msgs)
 		answer := append([]string(nil), reply.Answer...)
 		if _, err := s.turn(ctx, prompt, append(answer, answerable(msgs, s.Session)...)); err != nil {
@@ -434,7 +444,9 @@ func answerable(t message.Taken, session string) []string {
 func (s *Supervisor) turn(ctx context.Context, prompt string, answer []string) (TurnResult, error) {
 	s.gate.reset()
 	resume := s.Transcript() != ""
-	s.report(ctx, runner.Report{Kind: runner.KindTurn, Messages: answer, Resume: resume})
+	told := s.resumedTold
+	s.resumedTold = false
+	s.report(ctx, runner.Report{Kind: runner.KindTurn, Messages: answer, Resume: resume, Resumed: told})
 	p := s.reply.Profile
 	t := Turn{Session: s.Session, Resume: resume, Prompt: prompt, Model: p.Model, Effort: p.Effort,
 		Budget: s.Budget, Flags: s.flags, Cwd: filepath.Join(s.Dir, "work"), Name: s.reply.Task.ID,
@@ -567,6 +579,10 @@ func deref(p *int) int {
 func (s *Supervisor) prompt(first bool, msgs message.Taken) string {
 	var b strings.Builder
 	t := s.reply.Task
+	if s.resumed != "" {
+		b.WriteString(s.resumed + "\n")
+		s.resumed, s.resumedTold = "", true
+	}
 	if first {
 		h, handed := handoverTo(t, s.Session)
 		if handed {
@@ -625,6 +641,8 @@ func handoverWords(t runner.Task, h records.Handover) string {
 		h.From, h.Why, slices.Index(t.Sessions, h.To)+1, h.By, h.At.UTC().Format(time.RFC3339), strings.TrimSpace(h.Text))
 	if h.Volume != "" {
 		b.WriteString("Its volume is yours: /session/work is as it left it, and its conversation is beside yours under /session/projects.\n")
+	} else if h.FromCopy != "" {
+		b.WriteString("Its volume had gone to the store; yours is restored from that copy: /session/work is as it left it, and its conversation is beside yours under /session/projects.\n")
 	} else {
 		b.WriteString("Its volume did not pass to you (it was in the store, or being copied there, when you started): what it left in its working directory is in its own storage; ask the owner if you need it.\n")
 	}

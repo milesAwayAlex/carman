@@ -170,7 +170,7 @@ for w in ("ahead(commits)", "dirty(changes untracked)", "hostile(changes)", "loc
 assert "pushed(" not in d["kept"] and "work/main(" not in d["kept"], d["kept"]' || fail "the archive's line does not say what it kept and forgot: $out"
 restic -r "$t/repo" snapshots --json --tag "tier=cold" | grep -q '"id"' && fail "a cold copy was not forgotten once archived"
 tier restore "$s" "$s-a1" "$t/arch" >/dev/null || fail "the archive cannot be restored"
-[ "$(cd "$t/arch" && find . -type f | LC_ALL=C sort | tr '\n' ' ')" = "./commands/1.exit ./commands/1.log ./ignored.tsv ./kept.tsv ./projects/-session-work/$s.jsonl ./record.json ./supervisor.log ./work/ahead/repo.bundle ./work/detached/repo.bundle ./work/dirty/changes.patch ./work/dirty/repo.bundle ./work/dirty/untracked.tar ./work/hostile/changes.patch ./work/hostile/repo.bundle ./work/local/repo.bundle ./work/main-wt/changes.patch ./work/main-wt/repo.bundle ./work/main-wt/untracked.tar ./work/report.md ./work/stashed/repo.bundle " ] ||
+[ "$(cd "$t/arch" && find . -type f | LC_ALL=C sort | tr '\n' ' ')" = "./commands/1.exit ./commands/1.log ./ignored.tsv ./kept.tsv ./projects/-session-work/$s.jsonl ./pushed.tsv ./record.json ./supervisor.log ./work/ahead/head ./work/ahead/remotes ./work/ahead/repo.bundle ./work/detached/head ./work/detached/remotes ./work/detached/repo.bundle ./work/dirty/changes.patch ./work/dirty/head ./work/dirty/remotes ./work/dirty/repo.bundle ./work/dirty/untracked.tar ./work/hostile/changes.patch ./work/hostile/head ./work/hostile/remotes ./work/hostile/repo.bundle ./work/local/head ./work/local/repo.bundle ./work/main-wt/changes.patch ./work/main-wt/head ./work/main-wt/remotes ./work/main-wt/repo.bundle ./work/main-wt/untracked.tar ./work/report.md ./work/stashed/head ./work/stashed/remotes ./work/stashed/repo.bundle " ] ||
     fail "the archive holds other than the transcript, the record and the work not pushed: $(cd "$t/arch" && find . -type f | LC_ALL=C sort | tr '\n' ' ')"
 cmp -s "$t/arch/projects/-session-work/$s.jsonl" "$v/projects/-session-work/$s.jsonl" || fail "the archive's transcript is not the session's"
 grep -q '"task":"t1"' "$t/arch/record.json" || fail "the archive does not hold the record"
@@ -189,8 +189,28 @@ grep -q '^work/pushed/\.local/\?	' "$t/arch/ignored.tsv" && grep -q '^work/pushe
 git -C "$t/arch/work/stashed/repo.bundle" bundle list-heads 2>/dev/null | grep -q refs/stash ||
     git bundle list-heads "$t/arch/work/stashed/repo.bundle" | grep -q refs/stash || fail "the stash is not in the bundle"
 grep -q '^+again' "$t/arch/work/hostile/changes.patch" || fail "the hostile repository's change is not kept as a plain patch"
+# What puts a repository back needs (ADR new-session-resume): where HEAD
+# was and the remotes; and the repositories dropped as all pushed, named.
+[ "$(cat "$t/arch/work/ahead/head")" = "ref: refs/heads/main" ] && grep -qx "$(git -C "$v/work/detached" rev-parse HEAD)" "$t/arch/work/detached/head" ||
+    fail "the archive does not say where HEAD was: $(cat "$t/arch/work/ahead/head" "$t/arch/work/detached/head")"
+grep -qx "origin	$t/remote.git" "$t/arch/work/ahead/remotes" && [ ! -e "$t/arch/work/local/remotes" ] ||
+    fail "the archive does not keep a repository's remotes"
+grep -qx "work/pushed	$t/remote.git	main	$(git -C "$v/work/pushed" rev-parse HEAD)" "$t/arch/pushed.tsv" && grep -q "^work/main	" "$t/arch/pushed.tsv" ||
+    fail "the repositories dropped as all pushed are not named: $(cat "$t/arch/pushed.tsv")"
 # Tried again after it was kept: the same archive, nothing else forgotten.
 archive_steps "$s" "$snap" "$s-a1" >/dev/null || fail "an archive tried again failed"
 [ "$(restic -r "$t/repo" snapshots --json --tag "session=$s" | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))')" = 1 ] ||
     fail "an archive tried again left other than one copy"
-echo "check-session-tier: copies, restores and archives as the reconciler needs; the archive runs nothing a repository names, and a lock is waited for"
+# Forgotten past its age (sessions.archiveDays): only this session's
+# archive, as the record names it; not a cold copy, not another session's.
+asnap="$(restic -r "$t/repo" snapshots --json --tag "session=$s,tier=archive" | python3 -c 'import json,sys; print(json.load(sys.stdin)[0]["id"])')"
+if quiet tier forget 99999999-2222-4333-8444-555555555555 "$asnap"; then :; fi
+restic -r "$t/repo" snapshots --json | grep -q "\"$asnap" || fail "another session's forget took this session's archive"
+tier copy "$s" "$s-c3" "$t/arch" > "$t/copy3.out" || fail "a cold copy for the forget's check was not kept"
+csnap="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["snapshot"])' "$t/copy3.out")"
+if quiet tier forget "$s" "$csnap"; then fail "forget took a cold copy, not an archive"; fi
+out="$(tier forget "$s" "$asnap")" && echo "$out" | grep -q "\"forgot\":\"$asnap" || fail "the archive was not forgotten: $out"
+restic -r "$t/repo" snapshots --json | grep -q "\"$asnap" && fail "the archive is still in the store after forget"
+restic -r "$t/repo" snapshots --json | grep -q "\"$csnap" || fail "forget took more than the archive"
+tier forget "$s" "$asnap" >/dev/null || fail "a forget tried again, the archive gone, failed"
+echo "check-session-tier: copies, restores, archives and forgets as the reconciler needs; the archive runs nothing a repository names, and a lock is waited for"

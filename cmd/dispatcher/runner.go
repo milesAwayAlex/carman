@@ -212,6 +212,15 @@ func (w *sessionRunning) Held(ctx context.Context, session string) (string, bool
 	return rec.Held(ctx, session)
 }
 
+func (w *sessionRunning) Reopen(ctx context.Context, session string, m message.Message) (bool, error) {
+	rec := w.records.Load()
+	if rec == nil {
+		return false, w.notReady()
+	}
+	_, ok, err := rec.ReopenFor(ctx, session, m.From, m.From == message.Owner && !m.Host, m.ID)
+	return ok, retryable(err)
+}
+
 func (w *sessionRunning) Claim(ctx context.Context, c message.Caller, session string) error {
 	r := w.run.Load()
 	if r == nil {

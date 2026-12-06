@@ -419,7 +419,7 @@ keeps a record of each task and of each of its sessions
 (`internal/dispatch/lifecycle/records`, tables of migration 5), the source
 of truth for three facts kept apart: the task's state (open, waiting,
 escalated, done, failed, cancelled), the session's activity (a turn, idle,
-no harness) and its storage tier (pod, held, hot, cold, archive, and passed for a session whose volume went to the session that took its task over). Every
+no harness) and its storage tier (pod, held, hot, cold, archive, forgotten for one whose archive passed its age, and passed for a session whose volume went to the session that took its task over). Every
 change is written with its `lifecycle.*` event in one transaction, a prefix
 only the dispatcher writes; the runner and the tiers change a session
 through one call that does both.
@@ -552,7 +552,26 @@ seconds, from the records alone:
   between them the reduce from the bare template `session-reduce` (no
   credential, account identity, token or network, no label the proxy
   admits); git there runs nothing a repository's configuration names (its
-  config is cut to what names the repository and its remotes).
+  config is cut to what names the repository and its remotes). It notes
+  where each kept repository's HEAD was and its remotes, and names the
+  repositories it dropped as all pushed (`pushed.tsv`). An archive is
+  forgotten from the store `sessions.archiveDays` (90; 0 for ever) after
+  it was made (`session-tier forget`, only that session's archive
+  snapshot), the record kept, the tier `forgotten`.
+- **Resuming** (ADR new-session-resume, proposed). A message for a session
+  whose task finished reopens the task, by the message's sender (not the
+  dispatcher's own messages, nor a session of the same task; a cancelled
+  task only by the owner), and resumes the session from whatever tier
+  its storage is on; the owner reopens one with `dispatcher task reopen
+  ID ['WHY'] [--budget N] [--deadline T]`. What the task was is kept
+  (`Task.Reopened`); it may spend a message's budget more (or what the
+  reopening gives), a deadline that passed is dropped, a child is settled
+  again or, its parent finished, handed to the owner. A session restored
+  from its archive has its pod put its repositories back from their
+  bundles before its first turn; a forgotten one is woken on a new volume
+  as a new conversation under its id. Its first turn is told who reopened
+  its task, what it was, where its storage came back from and what the
+  archive dropped.
 - **Leftovers.** Every ten minutes, volumes and volume Jobs labelled as a
   session's that no record names and that are over an hour old are
   deleted (`swept`). Every delete reads the object first and refuses one
@@ -562,7 +581,9 @@ Each step is a `lifecycle.session.KIND` event written with the record's
 change in one transaction (`compact.due`, `compacted`, `compact.failed`,
 `cold.copying`, `cold`, `cold.failed`, `cold.abandoned`, `volume.deleted`,
 `restoring`, `restored`, `restore.failed`, `archiving`, `archived`,
-`archive.failed`, and with no change `delete.refused`, `swept`), and the step in flight is kept on the record
+`archive.failed`, `archive.forgetting`, `archive.forgotten`,
+`archive.forget-failed`, `fresh`, and with no change `delete.refused`,
+`swept`), and the step in flight is kept on the record
 (`Session.Tiering`), so a restart carries it on. The copies, restores and
 archives are Jobs from the suspended CronJob `session-tier` (the backup's
 account, secret and way out), running `session-tier copy|restore|archive`
@@ -606,7 +627,10 @@ A session that gives no hand-over
 within the wait (30 minutes) and is not in a turn is handed over by the
 dispatcher with what its records say. A message for a session that handed
 its task over goes to the session that took it, quoted by the dispatcher
-(`message.forwarded`), and waits while no session has taken the task yet.
+(`message.forwarded`), and waits while no session has taken the task yet
+(a message for any of its sessions), going on when one does. While the
+task is held its latest session's volume is kept, and a next session
+whose predecessor's volume went cold anyway is restored from that copy.
 `sessions.handover` (compactions, wait) in the chart.
 
 ## 5. Pacing (proposed)

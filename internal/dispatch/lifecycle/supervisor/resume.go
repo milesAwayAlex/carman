@@ -1,0 +1,280 @@
+package supervisor
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"carman/internal/dispatch/lifecycle/records"
+)
+
+// ArchiveDir is where, under the session's directory, the files an archive
+// kept a repository as (its bundle, patch and tar) are moved once the
+// repository is put back from them.
+const ArchiveDir = ".archive"
+
+// resumedWords is what the first turn of a session whose task was reopened
+// is told: who reopened it and why, and where its storage came back from;
+// for one restored from its archive, what was put back and what the
+// archive had dropped, once the repositories it kept are put back.
+func (s *Supervisor) resumedWords(ctx context.Context, r *records.Resumed) string {
+	var b strings.Builder
+	t := s.reply.Task
+	was := r.Was
+	if r.First != "" {
+		was += ": " + r.First
+	}
+	fmt.Fprintf(&b, "This session is resumed. Its task %s had finished (%s) and was reopened by %s at %s", t.ID, was, r.By, r.At.UTC().Format(time.RFC3339))
+	if r.Why != "" {
+		fmt.Fprintf(&b, " (%s)", r.Why)
+	}
+	fmt.Fprintf(&b, ". It is open again: finish it again when it is done (dispatcher task finish %s done 'FIRST LINE'), or failed, or escalate it.\n", t.ID)
+	switch r.From {
+	case records.TierArchive:
+		at := ""
+		if r.Archive != nil {
+			at = " made " + r.Archive.At.UTC().Format("2006-01-02")
+		}
+		fmt.Fprintf(&b, "Its storage was restored from its archive%s, which kept the conversation and only the work that was on no remote.\n", at)
+		b.WriteString(putBack(ctx, s.Dir, s.logf))
+	case records.TierForgotten:
+		at := ""
+		if r.Archive != nil && !r.Archive.Forgotten.IsZero() {
+			at = " on " + r.Archive.Forgotten.UTC().Format("2006-01-02")
+		}
+		fmt.Fprintf(&b, "Nothing of it was kept: its archive was forgotten from the store%s, at the age the installation keeps archives (sessions.archiveDays). "+
+			"Its conversation and working directory are gone; this is a new conversation under the same session, with only the task's record (dispatcher task show %s).\n", at, t.ID)
+	case records.TierCold:
+		b.WriteString("Its volume was restored whole from its cold copy: /session/work is as it was left.\n")
+	default:
+		b.WriteString("Its volume was kept: /session/work is as it was left.\n")
+	}
+	return b.String()
+}
+
+// putBack puts back the repositories an archive kept under dir (kept.tsv):
+// each kept as a bundle of its refs and HEAD, a patch of its changes and a
+// tar of its untracked files is cloned again where it was, the patch
+// applied and the files untarred, its remotes set again; the archive's
+// files of it go to dir/.archive. It says, in words for the session, what
+// was put back and what the archive dropped: the files repositories
+// ignored (ignored.tsv) and the repositories that had nothing unpushed
+// (pushed.tsv), to be cloned again. Done again, a repository put back is
+// left as it is.
+func putBack(ctx context.Context, dir string, logf func(string, ...any)) string {
+	var back, failed, whole []string
+	for _, line := range readTSV(filepath.Join(dir, "kept.tsv")) {
+		if len(line) < 2 {
+			continue
+		}
+		rel, why := filepath.Clean(line[0]), line[1]
+		if !local(rel) {
+			continue // "N files in no repository", kept as they were
+		}
+		if strings.HasPrefix(why, "whole") {
+			whole = append(whole, rel)
+			continue
+		}
+		if err := putBackRepo(ctx, dir, rel); err != nil {
+			logf("repository %s was not put back: %v", rel, err)
+			failed = append(failed, fmt.Sprintf("%s (%v; its bundle, patch and untracked files are in /session/%s/%s)", rel, err, ArchiveDir, rel))
+			continue
+		}
+		back = append(back, fmt.Sprintf("%s (%s)", rel, why))
+	}
+	var b strings.Builder
+	if len(back) > 0 {
+		fmt.Fprintf(&b, "Put back, each cloned again from the bundle the archive kept, with its changes applied and its untracked files restored: %s. "+
+			"The archive's own files of them are in /session/%s.\n", strings.Join(back, ", "), ArchiveDir)
+	}
+	if len(whole) > 0 {
+		fmt.Fprintf(&b, "Kept whole, as git could not read them: %s.\n", strings.Join(whole, ", "))
+	}
+	if len(failed) > 0 {
+		fmt.Fprintf(&b, "Not put back: %s.\n", strings.Join(failed, "; "))
+	}
+	b.WriteString("Dropped by the archive, and not here:")
+	dropped := false
+	if pushed := readTSV(filepath.Join(dir, "pushed.tsv")); len(pushed) > 0 {
+		var ps []string
+		for _, p := range pushed {
+			for len(p) < 4 {
+				p = append(p, "")
+			}
+			ps = append(ps, fmt.Sprintf("%s (from %s, at %s %s)", p[0], or(p[1], "no remote named"), or(p[2], "a detached HEAD"), p[3]))
+		}
+		fmt.Fprintf(&b, " the repositories that had nothing unpushed, to be cloned again if you need them: %s;", strings.Join(ps, ", "))
+		dropped = true
+	}
+	if ignored := readTSV(filepath.Join(dir, "ignored.tsv")); len(ignored) > 0 {
+		var n int64
+		for _, l := range ignored {
+			if len(l) > 1 {
+				x, _ := strconv.ParseInt(l[1], 10, 64)
+				n += x
+			}
+		}
+		fmt.Fprintf(&b, " %d paths the repositories ignore (%d bytes: build output, caches, local settings and credentials such as .env; listed in /session/ignored.tsv), to be made again;", len(ignored), n)
+		dropped = true
+	}
+	if !dropped {
+		b.WriteString(" nothing else it names;")
+	}
+	b.WriteString(" and everything outside /session (the home and /tmp are never kept).\n")
+	return b.String()
+}
+
+// putBackRepo puts back one repository kept as a bundle under dir/rel.
+func putBackRepo(ctx context.Context, dir, rel string) error {
+	target := filepath.Join(dir, rel)
+	kept := filepath.Join(dir, ArchiveDir, rel)
+	if _, err := os.Lstat(filepath.Join(target, ".git")); err == nil {
+		return nil // put back already
+	}
+	// The archive's files move aside first, so that a try cut off finds
+	// them there.
+	if err := os.MkdirAll(kept, 0o750); err != nil {
+		return err
+	}
+	for _, f := range []string{"repo.bundle", "changes.patch", "untracked.tar", "head", "remotes"} {
+		if err := os.Rename(filepath.Join(target, f), filepath.Join(kept, f)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	tmp := target + ".putback"
+	if err := os.RemoveAll(tmp); err != nil {
+		return err
+	}
+	// A stash's log needs a name for its entry where the pod's git has none.
+	env := os.Environ()
+	for k, v := range map[string]string{"GIT_COMMITTER_NAME": "session", "GIT_COMMITTER_EMAIL": "session@localhost.invalid"} {
+		if os.Getenv(k) == "" {
+			env = append(env, k+"="+v)
+		}
+	}
+	git := func(args ...string) error {
+		cmd := exec.CommandContext(ctx, "git", append([]string{"-C", tmp}, args...)...)
+		cmd.Env = env
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			return fmt.Errorf("git %s: %v: %s", args[0], err, strings.TrimSpace(string(out)))
+		}
+		return nil
+	}
+	if out, err := exec.CommandContext(ctx, "git", "init", "-q", tmp).CombinedOutput(); err != nil {
+		return fmt.Errorf("git init: %v: %s", err, strings.TrimSpace(string(out)))
+	}
+	bundle := filepath.Join(kept, "repo.bundle")
+	if exists(bundle) {
+		if err := git("fetch", "-q", "--update-head-ok", bundle, "+refs/*:refs/*"); err != nil {
+			return err
+		}
+		head := strings.TrimSpace(readFile(filepath.Join(kept, "head")))
+		switch {
+		case strings.HasPrefix(head, "ref: refs/"):
+			if err := git("symbolic-ref", "HEAD", strings.TrimPrefix(head, "ref: ")); err != nil {
+				return err
+			}
+		default:
+			if head == "" {
+				// An archive made before it kept HEAD's name: the commit.
+				out, err := exec.CommandContext(ctx, "git", "bundle", "list-heads", bundle, "HEAD").Output()
+				if f := strings.Fields(string(out)); err == nil && len(f) > 0 {
+					head = f[0]
+				}
+			}
+			if head == "" {
+				return errors.New("the bundle names no HEAD")
+			}
+			if err := git("update-ref", "--no-deref", "HEAD", head); err != nil {
+				return err
+			}
+		}
+		if err := git("reset", "-q", "--hard"); err != nil {
+			return err
+		}
+		// A stash is a ref with a log; the bundle kept its latest entry.
+		if out, err := exec.CommandContext(ctx, "git", "-C", tmp, "rev-parse", "-q", "--verify", "refs/stash").Output(); err == nil {
+			stash := strings.TrimSpace(string(out))
+			if err := git("update-ref", "-d", "refs/stash"); err != nil {
+				return err
+			}
+			if err := git("stash", "store", "-m", "kept by the archive", stash); err != nil {
+				return err
+			}
+		}
+	}
+	if patch := filepath.Join(kept, "changes.patch"); exists(patch) {
+		args := []string{"apply", "--binary", "--whitespace=nowarn"}
+		if !exists(bundle) {
+			args = append(args, "--index") // a repository with no commits: its staged changes
+		}
+		if err := git(append(args, patch)...); err != nil {
+			return err
+		}
+	}
+	if tar := filepath.Join(kept, "untracked.tar"); exists(tar) {
+		if out, err := exec.CommandContext(ctx, "tar", "-C", tmp, "-xf", tar).CombinedOutput(); err != nil {
+			return fmt.Errorf("tar: %v: %s", err, strings.TrimSpace(string(out)))
+		}
+	}
+	for _, r := range readTSV(filepath.Join(kept, "remotes")) {
+		if len(r) >= 2 {
+			if err := git("remote", "add", r[0], r[1]); err != nil {
+				return err
+			}
+		}
+	}
+	// In place of what held the archive's files, now moved aside.
+	if err := os.Remove(target); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("%s holds more than the archive's files: %w", rel, err)
+	}
+	return os.Rename(tmp, target)
+}
+
+// local says a path from an archive's list names a place under the
+// session's directory.
+func local(rel string) bool {
+	return rel != "." && !filepath.IsAbs(rel) && rel != ".." && !strings.HasPrefix(rel, "../") && !strings.ContainsAny(rel, "\n\t") &&
+		!strings.Contains(rel, " files in no repository")
+}
+
+func readTSV(path string) [][]string {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	var out [][]string
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		if line := strings.TrimRight(sc.Text(), "\r"); line != "" {
+			out = append(out, strings.Split(line, "\t"))
+		}
+	}
+	return out
+}
+
+func readFile(path string) string {
+	b, _ := os.ReadFile(path)
+	return string(b)
+}
+
+func exists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
+}
+
+func or(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
+}

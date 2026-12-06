@@ -28,7 +28,7 @@ func tiersOf(work context.Context, svc *records.Service, run *runner.Runner, log
 	r := &tiers.Reconciler{Store: tiers.Records{Service: svc}, Runner: pods, Params: p, Log: logger}
 	run.Tiers = r
 	logger.Info("the session tiers are on", "compact_after", p.CompactAfter.String(), "compact_at", p.CompactAt,
-		"cold_after", p.ColdAfter.String(), "archive_after", p.ArchiveAfter.String(), "store", p.Repository != "")
+		"cold_after", p.ColdAfter.String(), "archive_after", p.ArchiveAfter.String(), "archive_kept", p.ArchiveKeep.String(), "store", p.Repository != "")
 	go r.Run(work)
 	return r, nil
 }
