@@ -423,14 +423,15 @@ func printShown(w io.Writer, sh records.Shown, now time.Time) {
 			fmt.Fprintf(w, ", its volume passed to %s", s.PassedTo)
 		}
 		if f := s.FollowUp; f != nil {
-			fmt.Fprintf(w, ", answering a follow-up by %s since %s (%s of %s tokens)", f.By, f.At.Format("01-02 15:04"), tokenCount(max(0, s.Usage-f.UsageAt)), tokenCount(f.Budget))
+			fmt.Fprintf(w, ", answering a follow-up by %s since %s (%s of %s tokens%s)", f.By, f.At.Format("01-02 15:04"), tokenCount(f.Usage), tokenCount(f.Budget), prefixedWith(", charged to task ", f.Charged))
 		}
 		fmt.Fprintln(w)
 	}
 	for _, f := range t.FollowUps {
-		fmt.Fprintf(w, "  follow-up %s by %s, session %s from %s: %s, %s tokens", f.At.Format("01-02 15:04"), f.By, f.Session, f.From, f.Outcome, tokenCount(f.Usage))
-		if f.Failed != "" {
-			fmt.Fprintf(w, " (%s)", f.Failed)
+		fmt.Fprintf(w, "  follow-up %s by %s, session %s from %s: %s, %s tokens%s", f.At.Format("01-02 15:04"), f.By, f.Session, f.From, f.Outcome, tokenCount(f.Usage),
+			prefixedWith(", charged to task ", f.Charged))
+		if f.Failed != "" || f.Cut != "" {
+			fmt.Fprintf(w, " (%s)", strings.TrimPrefix(f.Failed+"; "+f.Cut, "; "))
 		}
 		fmt.Fprintln(w)
 	}
@@ -445,4 +446,12 @@ func printShown(w io.Writer, sh records.Shown, now time.Time) {
 	for _, i := range t.Interventions {
 		fmt.Fprintf(w, "  %s %s: %s\n", i.At.Format("01-02 15:04"), i.Who, i.What)
 	}
+}
+
+// prefixedWith is p and s, or "" when s is.
+func prefixedWith(p, s string) string {
+	if s == "" {
+		return ""
+	}
+	return p + s
 }

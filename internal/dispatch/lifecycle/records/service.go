@@ -1264,20 +1264,28 @@ func (s *Service) Observe(ctx context.Context, seen map[string]Seen) error {
 			}
 			ss.Usage += v.Weighted
 			ss.Changed = tx.Now()
-			if err := tx.PutSession(ss); err != nil {
-				return err
-			}
 			if v.Weighted > 0 {
 				t, ok, err := tx.Task(ss.Task)
 				if err != nil {
 					return err
 				}
-				if ok {
+				// A finished task's session spends for a follow-up: to its
+				// asker's task, or to no open tree (ADR new-follow-up).
+				followUp := false
+				if ok && Finished(t.State) {
+					if followUp, err = chargeFollowUp(tx, &ss, &t, v.Last, v.Weighted); err != nil {
+						return err
+					}
+				}
+				if ok && !followUp {
 					t.Usage += v.Weighted
 					if err := tx.PutTask(t); err != nil {
 						return err
 					}
 				}
+			}
+			if err := tx.PutSession(ss); err != nil {
+				return err
 			}
 			return sessionEvent(tx, SessionObserved, ss, map[string]any{"last_request": ss.LastRequest,
 				"prompt_tokens": ss.PromptTokens, "weighted": v.Weighted})

@@ -64,9 +64,19 @@ stay, and a child stays settled as it was. What is recorded:
   `dispatcher task show` lists them.
 - Events `lifecycle.task.followup` and `lifecycle.task.followup.ended`.
 
-Its usage counts to the task's as any of its sessions' does, so a
-follow-up a parent's session asks of a finished child is spent from the
-parent's tree.
+**A follow-up is charged to whoever asked it**, not to the finished
+task's tree, whose budget was for its own work. Asked by a session of an
+open task (a parent's session asking a finished child, say), it is work
+done for that task: its usage counts to that task's, and so to its tree
+and its budget, and it is held by that task's limits as its own work is.
+Asked by anyone else (the owner, his machine, a standing session, an
+agent by name), its usage is on the finished task's `FollowUps` only and
+counts to no open tree; otherwise anyone who may write to a finished
+child's agent could spend its open parent's budget and put the parent on
+hold (the review's probe). The finished task's own usage stays what its
+work used. A meter record that arrives after the follow-up ended, stamped
+with a request from within it, is the follow-up's still (records reach
+the log a minute or two late).
 
 The session is told, at its first turn, that the task stays finished,
 who asked, what it may spend, where its storage came back from (and, from
@@ -77,7 +87,9 @@ what asks for new work is a new task, which it says in its answer.
 A failed turn in a follow-up is not woken again (ADR 0099's revival is
 for open tasks); the follow-up ends `failed` when the pod goes. A message
 while a follow-up is on goes to the session as to any running session,
-in the same follow-up.
+in the same follow-up. One routed to it as its pod was going, and so not
+delivered, is routed again when the follow-up ends, and asks a follow-up
+of its own (not after a cut, which it would only start again).
 
 **Who asks one.** As ADR 0100 had for reopening: anyone who may write to
 the task's agent (ADR 0047's `writtenBy`), by a message to a session of
@@ -102,8 +114,12 @@ instead.
 ### Each follow-up is bounded on its own: `sessions.followUpBudget`, 5M
 
 A follow-up may spend `sessions.followUpBudget` weighted tokens (ADR
-0064) from its start, 5,000,000 unless set. Each minute the dispatcher
-looks at the follow-ups that are on; one past its budget is ended `cut`,
+0064) from its start, 5,000,000 unless set; one charged to an asker's task
+no more than that task's tree (and every tree above it) had left when it
+was asked, and none when a limit holds the asker's task (its budget spent
+or deadline passed: refused, saying which task to give more). Each minute
+the dispatcher looks at the follow-ups that are on; one past its budget,
+or whose asker's task a limit has come to hold meanwhile, is ended `cut`,
 its pod stopped, and its asker told, if the owner or a session (an agent
 by name would be given a task by the message), that more is a new task
 that follows. With a bound on each, no cap on how many is needed: each
@@ -167,8 +183,15 @@ owner well below what a message to the agent by name already gives.
   written; nothing reads it.
 - Anyone who may write to an agent can spend up to 5M weighted tokens per
   follow-up on a finished task's session, without the owner, as often as
-  they write; a sender that loops is visible in `Task.FollowUps`, and the
-  owner can stop the agent from being written to (`writtenBy`).
+  they write, charged to no open tree unless they are a session of one; a
+  sender that loops is visible in `Task.FollowUps`, and the owner can stop
+  the agent from being written to (`writtenBy`).
+- A task's usage is what its own work used; what was spent answering
+  follow-ups is beside it, each with whom it was charged to.
+- A message whose wake the runner refused in the moment between a
+  follow-up's end and the routing again of what waited (a wake already
+  submitted) waits for the next message to the session, as one for an
+  open task's session that missed its pod does.
 - A follow-up's work lands in its session's working directory, not in a
   task: a session that does new work despite its note leaves it there,
   recorded only as the follow-up's usage. The note, and the budget, are

@@ -1140,7 +1140,9 @@ message gives one. A message for a session whose task finished is a
 follow-up (ADR new-follow-up): the session is resumed to answer and the
 task stays finished, each follow-up spending at most
 `sessions.followUpBudget` weighted tokens (5M) before the dispatcher
-stops it; another agent's answer does not start one. `dispatch task show
+stops it, charged to the asking session's task when a session of an open
+task asks, and to no open tree otherwise; another agent's answer does not
+start one. `dispatch task show
 ID` lists a task's follow-ups with who asked and what each used. Nothing
 reopens a task: new work on a finished one is a new task that follows it
 (`dispatch task create 'TITLE' --agent A --follows ID --done '...'`). A session puts a child on the strongest model only

@@ -606,6 +606,10 @@ seconds, from the records alone:
   its next resumption. While it is on, `Session.FollowUp` says who asked
   and what it may spend: `sessions.followUpBudget` (5M weighted tokens)
   from its start, past which the dispatcher ends it and stops the pod. It
+  is charged to whoever asked: a session of an open task as that task's
+  work (its tree's budget, within what that has left, and held by its
+  limits); anyone else to the finished task's record only, so that no
+  open tree spends for a question it did not ask. It
   ends when the pod goes (or then), and is appended to `Task.FollowUps`
   with what it used and how it ended (`answered`, `cut`, `failed`; a
   failed turn is not woken again). The tiers' clocks start again from it:

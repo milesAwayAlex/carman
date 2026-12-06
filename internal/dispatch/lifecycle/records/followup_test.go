@@ -69,7 +69,7 @@ func TestR6AMessageToAFinishedTasksSessionIsAFollowUp(t *testing.T) {
 	if !ss.Ended.IsZero() || ss.Tier != TierHot || ss.Volume != "session-vol-1" || ss.FollowUp == nil || ss.Resumed == nil {
 		t.Fatalf("the resumed session: %+v", ss)
 	}
-	if f := ss.FollowUp; f.By != "agent/director" || f.Message != "m1" || f.From != TierHot || f.Budget != 5_000_000 || f.UsageAt != 300 || f.Session != first.ID {
+	if f := ss.FollowUp; f.By != "agent/director" || f.Message != "m1" || f.From != TierHot || f.Budget != 5_000_000 || f.Usage != 0 || f.Charged != "" || f.Session != first.ID {
 		t.Fatalf("the follow-up: %+v", f)
 	}
 	if r := ss.Resumed; r.By != "agent/director" || r.Was != Done || r.First != "fixed in #12" || r.From != TierHot || r.Budget != 5_000_000 {
@@ -93,7 +93,7 @@ func TestR6AMessageToAFinishedTasksSessionIsAFollowUp(t *testing.T) {
 		t.Fatalf("ended: %v %v", ok, err)
 	}
 	got, _, _ = s.Task(ctx, tk.ID)
-	if got.State != Done || len(got.FollowUps) != 1 {
+	if got.State != Done || len(got.FollowUps) != 1 || got.Usage != 300 {
 		t.Fatalf("the task's follow-ups: %+v", got)
 	}
 	if f := got.FollowUps[0]; f.By != "agent/director" || f.Usage != 1200 || f.Outcome != FollowUpAnswered || f.Ended.IsZero() || !f.Ended.After(f.At) {
@@ -173,6 +173,8 @@ func TestR7AFollowUpPastItsBudgetIsStopped(t *testing.T) {
 	ss := running(t, s, tk, "session-vol-1")
 	spend(t, s, ss.ID, 10_000)
 	tk = finishOwn(t, s, tk, "done")
+	var continued []string
+	s.Continued = func(_ context.Context, from, to string) error { continued = append(continued, from+">"+to); return nil }
 	if _, ok, err := s.FollowUpFor(ctx, ss.ID, message.Owner, true, false, "m1"); err != nil || !ok {
 		t.Fatalf("a follow-up: %v %v", ok, err)
 	}
@@ -188,7 +190,7 @@ func TestR7AFollowUpPastItsBudgetIsStopped(t *testing.T) {
 		t.Fatalf("stopped %v", got)
 	}
 	tk, _, _ = s.Task(ctx, tk.ID)
-	if tk.State != Done || len(tk.FollowUps) != 1 || tk.FollowUps[0].Outcome != FollowUpCut || tk.FollowUps[0].Usage != 500 || tk.Usage != 10_500 {
+	if tk.State != Done || len(tk.FollowUps) != 1 || tk.FollowUps[0].Outcome != FollowUpCut || tk.FollowUps[0].Usage != 500 || tk.Usage != 10_000 || !strings.Contains(tk.FollowUps[0].Cut, "budget") {
 		t.Fatalf("the task: %+v", tk)
 	}
 	if n := toldOwner(tl, "--follows "+tk.ID); n != 1 {
@@ -219,6 +221,11 @@ func TestR7AFollowUpPastItsBudgetIsStopped(t *testing.T) {
 	tk, _, _ = s.Task(ctx, tk.ID)
 	if f := tk.FollowUps[1]; f.Outcome != FollowUpFailed || f.Failed != "the API failed" {
 		t.Fatalf("the failed follow-up: %+v", f)
+	}
+	// What waited for the session is routed again once a follow-up ends
+	// (not at a cut, which would only start it again).
+	if want := []string{ss.ID + ">" + ss.ID}; !slices.Equal(continued, want) {
+		t.Fatalf("routed again: %v, want %v", continued, want)
 	}
 }
 
@@ -318,4 +325,87 @@ func toldOwner(tl *told, words string) int {
 		}
 	}
 	return n
+}
+
+// R7 (ADR new-follow-up; the review's probe): a follow-up asked by anyone
+// but a session of an open task is charged to no open tree: a finished
+// child's follow-up, asked by another agent, does not spend its open
+// parent's budget nor hold the parent. Asked by a session of an open
+// task, it is that task's work: charged to it, bounded by what its tree
+// has left, refused when a limit holds it, and cut when one comes to.
+// Usage that arrives after a follow-up ended is still the follow-up's.
+func TestR7AFollowUpIsChargedToWhoAskedIt(t *testing.T) {
+	s, _, _, tl := newService(t)
+	ctx := context.Background()
+	st := &stopping{starter: starter{s: s}}
+	s.Starter = st
+	pa := agent("platform")
+	parent := must[Task](t)(s.Create(ctx, owner, NewTask{Title: "parent", Done: "d", Agent: "platform", Budget: 1_000_000}))
+	ps := running(t, s, parent, "session-vol-p")
+	kid := must[Task](t)(s.Create(ctx, pa, NewTask{Title: "kid", Done: "d", Session: ps.ID, Budget: 200_000}))
+	ks := running(t, s, kid, "session-vol-k")
+	spend(t, s, ks.ID, 100_000)
+	kid = finishOwn(t, s, kid, "kid done")
+	must[Task](t)(s.Settle(ctx, pa, ps.ID, kid.ID, "collect", ""))
+
+	// Another agent asks: nothing of it reaches the parent.
+	if _, ok, err := s.FollowUpFor(ctx, ks.ID, "agent/builder", false, false, "m1"); err != nil || !ok {
+		t.Fatalf("a follow-up: %v %v", ok, err)
+	}
+	spend(t, s, ks.ID, 1_100_000)
+	askAll(t, s)
+	if w := asked(t, tl, ps.ID); strings.Contains(w, "task handover") {
+		t.Fatalf("the parent was asked to hand over: %q", w)
+	}
+	pt, _, _ := s.Task(ctx, parent.ID)
+	kt, _, _ := s.Task(ctx, kid.ID)
+	if kt.Usage != 100_000 || pt.Usage != 0 {
+		t.Fatalf("usage: kid %d, parent %d", kt.Usage, pt.Usage)
+	}
+	if ss, _, _ := s.Session(ctx, ks.ID); ss.FollowUp == nil || ss.FollowUp.Usage != 1_100_000 || ss.FollowUp.Charged != "" {
+		t.Fatalf("the follow-up: %+v", ss.FollowUp)
+	}
+	must[Session](t)(s.SessionEvent(ctx, ks.ID, "hot", nil, func(x *Session) error { x.Tier, x.Pod = TierHot, ""; return nil }))
+	must[bool](t)(s.EndFollowUp(ctx, ks.ID, ""))
+	// A late record of it: the follow-up's still, not the task's.
+	spend(t, s, ks.ID, 7)
+	kt, _, _ = s.Task(ctx, kid.ID)
+	if kt.Usage != 100_000 || kt.FollowUps[0].Usage != 1_100_007 {
+		t.Fatalf("after a late record: kid %d, follow-up %+v", kt.Usage, kt.FollowUps[0])
+	}
+
+	// The parent's session asks: the parent's work, within its tree's room.
+	pt, _, _ = s.Task(ctx, parent.ID)
+	to, ok, err := s.FollowUpFor(ctx, ks.ID, "session/"+ps.ID, false, false, "m2")
+	if err != nil || !ok || to != ks.ID {
+		t.Fatalf("the parent's follow-up: %q %v %v", to, ok, err)
+	}
+	ss, _, _ := s.Session(ctx, ks.ID)
+	if f := ss.FollowUp; f.Charged != parent.ID || f.Budget != 900_000 {
+		t.Fatalf("charged %q, budget %d; want %s and 900000 (the tree's room)", f.Charged, f.Budget, parent.ID)
+	}
+	spend(t, s, ks.ID, 50_000)
+	pt, _, _ = s.Task(ctx, parent.ID)
+	if pt.Usage != 50_000 {
+		t.Fatalf("the parent's usage: %d", pt.Usage)
+	}
+	// Its tree's budget spent by its own work meanwhile: the follow-up is cut.
+	spend(t, s, ps.ID, 900_000)
+	if n, err := s.FollowUps(ctx); n != 1 || err != nil {
+		t.Fatalf("cut at the asker's limit: %d %v", n, err)
+	}
+	kt, _, _ = s.Task(ctx, kid.ID)
+	if f := kt.FollowUps[1]; f.Outcome != FollowUpCut || f.Usage != 50_000 || !strings.Contains(f.Cut, "charged to task "+parent.ID) {
+		t.Fatalf("the cut follow-up: %+v", f)
+	}
+	if !slices.Contains(st.got(), ks.ID) {
+		t.Fatalf("stopped %v", st.got())
+	}
+	if w := asked(t, tl, ps.ID); !strings.Contains(w, "was stopped: it is charged to task "+parent.ID) {
+		t.Fatalf("the asker was told: %q", w)
+	}
+	// And with no room, the parent's session asks none.
+	if _, ok, err := s.FollowUpFor(ctx, ks.ID, "session/"+ps.ID, false, false, "m3"); ok || !errors.Is(err, ErrForbidden) || !strings.Contains(err.Error(), "charged to its task "+parent.ID) {
+		t.Fatalf("a follow-up for a spent tree: %v %v", ok, err)
+	}
 }
