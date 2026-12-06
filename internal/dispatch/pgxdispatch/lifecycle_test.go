@@ -179,7 +179,7 @@ func TestR10LifecycleTakesTheMetersRecords(t *testing.T) {
 func TestR2LifecycleLimitsOnPostgres(t *testing.T) {
 	s, _ := lifecycle(t)
 	ctx := context.Background()
-	s.MaxLive, s.HardChildren = 3, map[string]int{"platform": 1}
+	s.MaxLive, s.HardChildren = 4, map[string]int{"platform": 1}
 	s.Strong = func(m string) bool { return m == "fable" }
 	owner := message.Caller{Owner: true}
 	root, err := s.Create(ctx, owner, records.NewTask{Title: "root", Done: "d", Agent: "platform"})
@@ -190,14 +190,21 @@ func TestR2LifecycleLimitsOnPostgres(t *testing.T) {
 	if _, err := s.Create(ctx, me, records.NewTask{Title: "hard", Done: "d", Session: root.Sessions[0], Model: "fable"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Create(ctx, me, records.NewTask{Title: "hard again", Done: "d", Session: root.Sessions[0], Model: "fable"}); !errors.Is(err, records.ErrForbidden) || !strings.Contains(err.Error(), "hardChildren: 1") {
-		t.Fatalf("a second child on the strongest model: %v", err)
+	// The task's own one (ADR 0102), then the agent's grant,
+	// kept on the record as the grant's.
+	if g, err := s.Create(ctx, me, records.NewTask{Title: "hard again", Done: "d", Session: root.Sessions[0], Model: "fable"}); err != nil {
+		t.Fatalf("a second child on the strongest model, the grant's: %v", err)
+	} else if g, _, _ = s.Task(ctx, g.ID); !g.HardGrant {
+		t.Fatal("the grant's child is not kept as the grant's")
+	}
+	if _, err := s.Create(ctx, me, records.NewTask{Title: "hard a third time", Done: "d", Session: root.Sessions[0], Model: "fable"}); !errors.Is(err, records.ErrForbidden) || !strings.Contains(err.Error(), "hardChildren: 1") {
+		t.Fatalf("a third child on the strongest model: %v", err)
 	}
 	if _, err := s.Create(ctx, me, records.NewTask{Title: "third", Done: "d", Session: root.Sessions[0]}); err != nil {
 		t.Fatal(err)
 	}
 	fourth, err := s.Create(ctx, owner, records.NewTask{Title: "fourth", Done: "d", Agent: "platform"})
-	if err != nil || fourth.State != records.Waiting || !strings.Contains(fourth.Waits, "sessions.maxLive: 3") || len(fourth.Sessions) != 0 {
+	if err != nil || fourth.State != records.Waiting || !strings.Contains(fourth.Waits, "sessions.maxLive: 4") || len(fourth.Sessions) != 0 {
 		t.Fatalf("a fourth session with a pod: %+v %v; want the task waiting for room", fourth, err)
 	}
 	if err := s.Room(ctx, "platform", "other"); !errors.Is(err, records.ErrNoRoom) {

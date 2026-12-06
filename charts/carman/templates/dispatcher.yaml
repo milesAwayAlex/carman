@@ -282,7 +282,7 @@ spec:
             - name: DISPATCHER_LIFECYCLE_AGENTS
               value: {{ join "," $lifecycleAgents | quote }}
             {{- end }}
-            {{- /* Children on the strongest model a lifecycle agent's sessions may make in a day. */}}
+            {{- /* Children on the strongest model a lifecycle agent's sessions may make in a day, beyond each task's own. */}}
             {{- $hardChildren := dict }}
             {{- range $a := .Values.agents }}
             {{- if hasKey $a "hardChildren" }}
@@ -390,6 +390,12 @@ spec:
               value: {{ .messageBudget | int64 | quote }}
             - name: DISPATCHER_SESSION_FOLLOW_UP_BUDGET
               value: {{ .followUpBudget | int64 | quote }}
+            # Children on the strongest model a task may make with no grant,
+            # and when a session is warned of its task's limit.
+            - name: DISPATCHER_SESSION_HARD_PER_TASK
+              value: {{ (ternary .hardChildren 1 (hasKey . "hardChildren")) | int64 | quote }}
+            - name: DISPATCHER_SESSION_WARN_AT
+              value: {{ .warnAt | default 80 | int64 | quote }}
             {{- end }}
             {{- if .Values.backup.enabled }}
             - name: DISPATCHER_SESSION_REPOSITORY

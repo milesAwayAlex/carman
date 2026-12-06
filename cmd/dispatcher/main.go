@@ -126,6 +126,10 @@ dispatcher task create 'TITLE' --done 'CRITERION' [--brief 'TEXT'|-] [--agent A]
                                           the owner's, his machine's, an agent's whose entry says addsItems (on the
                                           owner's behalf, so many a day); in a task's session: a child of its task, at
                                           most three deep, on its parent's budget and deadline (--top: a top-level one)
+dispatcher task create 'DECIDE: QUESTION' --decide --brief-file FILE
+                                          in a task's session: a child on the strongest model to make a decision the
+                                          session could not after gathering data (one per task unless given more); it
+                                          decides, or escalates to the owner, who is told
 dispatcher task [list] [--since 72h] [--json] [--items]
                                           the tasks as trees, escalated, failed and stalled first; --items: and the
                                           owner's list (carman queue)
@@ -138,6 +142,12 @@ dispatcher task settle ID collect|cancel|hand ['NOTE']
 dispatcher task finish ID done|failed 'FIRST LINE' [--report FILE|-] [--link URL]...
 dispatcher task progress ID 'LINE'        its own session's: where it is, for the owner's view
 dispatcher task state ID open|waiting|escalated ['WHAT']   its own session's or the owner's
+dispatcher task ask ID [--budget TOKENS] [--deadline 2h|TIME] [--children N] [--strongest N] 'WHY'
+                                          its own session's: ask for more, with what is done and left, of its parent's
+                                          session (or the owner, for a top-level task or --strongest)
+dispatcher task extend ID [--budget TOKENS] [--deadline 2h|TIME] [--children N] [--strongest N]
+                                          the owner's; a parent's session for its child, from its own remainder (not
+                                          --strongest). A task held after a hand-over goes on in a new session
 
 What the model's usage is for: the owner's priorities, each a share of the usage and what is to be done under it:
 dispatcher priority [list]                    the priorities, their parts of the usage, and what waits under each, in order
@@ -406,7 +416,7 @@ func parse(args []string) ([]string, map[string][]string, error) {
 			flags[n] = append(flags[n], v)
 			continue
 		}
-		if name == "read" || name == "all" || name == "once" || name == "body" || name == "from" || name == "print" || name == "stream" || name == "hour" || name == "again-after-limit" || name == "failed" || name == "json" || name == "default" || name == "hard" || name == "first" || name == "now" || name == "standing" || name == "top" || name == "items" { // a switch, not a flag with a value
+		if name == "read" || name == "all" || name == "once" || name == "body" || name == "from" || name == "print" || name == "stream" || name == "hour" || name == "again-after-limit" || name == "failed" || name == "json" || name == "default" || name == "hard" || name == "first" || name == "now" || name == "standing" || name == "top" || name == "items" || name == "decide" { // a switch, not a flag with a value
 			flags[name] = append(flags[name], "yes")
 			continue
 		}

@@ -65,7 +65,9 @@ func lifecycleOf(work context.Context, d *pgxdispatch.Dispatcher, messages *mess
 	if err := lifecycleLimits(os.Getenv, s); err != nil {
 		return nil, err
 	}
-	// The strongest model, as the queue names it (ADR 0095's hard items).
+	// The strongest model, as the queue names it (ADR 0095's hard items),
+	// which a decision child runs on.
+	s.Strongest = strongest
 	s.Strong = func(model string) bool {
 		model = strings.TrimPrefix(model, "-")
 		return message.SameModel(model, strongest) || strings.Contains(strings.ToLower(model), "fable")
@@ -82,7 +84,8 @@ func lifecycleOf(work context.Context, d *pgxdispatch.Dispatcher, messages *mess
 		}
 	}
 	logger.Info("the session lifecycle is on", "agents", agents, "creators", s.Creators, "hard_children", s.HardChildren,
-		"max_children", s.MaxChildren, "max_live", s.MaxLive, "message_budget", s.MessageBudget, "follow_up_budget", s.FollowUpBudget)
+		"max_children", s.MaxChildren, "max_live", s.MaxLive, "message_budget", s.MessageBudget, "follow_up_budget", s.FollowUpBudget,
+		"hard_per_task", s.HardPerTask, "warn_at", s.WarnAt, "cut_after", s.CutAfter)
 	go runLifecycle(work, s, d, logger, time.Minute)
 	return s, nil
 }
@@ -94,6 +97,11 @@ func runLifecycle(ctx context.Context, s *records.Service, log records.UsageLog,
 	for {
 		if err := s.Project(ctx, log); err != nil && ctx.Err() == nil {
 			logger.Error("the meter's records were not taken into the lifecycle's", "error", err)
+		}
+		if n, err := s.Warnings(ctx); err != nil && ctx.Err() == nil {
+			logger.Error("the lifecycle's limits were not looked at for warnings", "error", err)
+		} else if n > 0 {
+			logger.Info("sessions warned of their tasks' limits", "tasks", n)
 		}
 		if asked, handed, err := s.Handovers(ctx); err != nil && ctx.Err() == nil {
 			logger.Error("the lifecycle's hand-overs were not looked at", "error", err)
@@ -138,9 +146,11 @@ func parseCreators(raw string) (map[string]budget.Grant, error) {
 
 // lifecycleLimits reads what the chart says sessions may make: children
 // of a task, live sessions of an agent, a message's task's budget,
-// children on the strongest model, each agent's in a day, hand-overs a
-// task goes on from by itself, what a follow-up may spend, and how long a turn goes on at a limit. Unset: the
-// records' own defaults, and no child on the strongest model.
+// children on the strongest model (each task's, and each agent's grant in
+// a day), hand-overs a task goes on from by itself, what a follow-up may
+// spend, how long a wrap-up turn at a limit goes on, and when a session is
+// warned of its limit. Unset: the records' own defaults (one child on the
+// strongest model a task, no grant beyond).
 func lifecycleLimits(getenv func(string) string, s *records.Service) error {
 	for name, n := range map[string]*int{"DISPATCHER_SESSION_MAX_CHILDREN": &s.MaxChildren, "DISPATCHER_SESSION_MAX_LIVE": &s.MaxLive,
 		"DISPATCHER_SESSION_HANDOVER_MAX": &s.MaxHandovers} {
@@ -168,6 +178,24 @@ func lifecycleLimits(getenv func(string) string, s *records.Service) error {
 			}
 			*n = x
 		}
+	}
+	// Children on the strongest model each task may make with no grant
+	// (0: none), and the share of a limit at which a session is warned.
+	if v := strings.TrimSpace(getenv("DISPATCHER_SESSION_HARD_PER_TASK")); v != "" {
+		x, err := strconv.Atoi(v)
+		if err != nil || x < 0 {
+			return fmt.Errorf("DISPATCHER_SESSION_HARD_PER_TASK: a whole number from 0; got %q", v)
+		}
+		if s.HardPerTask = x; x == 0 {
+			s.HardPerTask = -1
+		}
+	}
+	if v := strings.TrimSpace(getenv("DISPATCHER_SESSION_WARN_AT")); v != "" {
+		x, err := strconv.Atoi(v)
+		if err != nil || x < 1 || x > 99 {
+			return fmt.Errorf("DISPATCHER_SESSION_WARN_AT: a percentage from 1 to 99; got %q", v)
+		}
+		s.WarnAt = x
 	}
 	if v := strings.TrimSpace(getenv("DISPATCHER_SESSION_HARD_CHILDREN")); v != "" {
 		if err := json.Unmarshal([]byte(v), &s.HardChildren); err != nil {

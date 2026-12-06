@@ -350,7 +350,7 @@ func TestR7_ATurnCutAtTheBudgetIsNotResumed(t *testing.T) {
 	if a, _, err := h.records.Handovers(ctx); err != nil || a != 1 {
 		t.Fatalf("asked %d, %v", a, err)
 	}
-	h.now = h.now.Add(5 * time.Minute)
+	h.now = h.now.Add(10 * time.Minute)
 	if _, n, err := h.records.Handovers(ctx); err != nil || n != 1 {
 		t.Fatalf("handed over %d, %v", n, err)
 	}

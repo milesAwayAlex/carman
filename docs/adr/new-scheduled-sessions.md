@@ -33,8 +33,10 @@ it), its id derived from the tick's and the routine's (`tr-TICK-ROUTINE`,
 so it is made once however often the start is called), its brief the
 routine, its done-criterion "the routine has run to its end", its budget
 `taskBudget` on the agent's entry or the dreamer's section, otherwise
-`sessions.messageBudget`. The tick's attempt then ends waiting for that
-task's `lifecycle.task.finished`, by the tick's deadline: a waiting task
+`sessions.messageBudget`, its deadline the tick's. The tick's attempt then
+ends waiting for that task's `lifecycle.task.finished`, by the tick's
+deadline and the wrap-up's length after it (`sessions.handover.cutAfter`
+and five minutes): a waiting task
 holds no place of the installation's work, and the session's pod is in
 the sessions' pool as any task's. Woken by the end, the next routine's
 task is made; once all have ended, the tick is done, or failed if any
@@ -43,6 +45,24 @@ as `run-routine` runs them. Woken by the deadline, the routine's task is
 finished failed (its pods ended) and the tick fails, as a Job past its
 deadline does; a routine not yet begun when the deadline has passed is
 not begun.
+
+### A routine's task lands at its limits as any task (ADR 0102)
+
+Its budget and its deadline are a task's: the session is warned at
+`sessions.warnAt` of either while it has a pod (a message, which the
+routine's harness reads between tool calls), and at the limit given the
+wrap-up turn and asked for a hand-over; a turn still running after
+`cutAfter` is cut and the dispatcher writes the hand-over. The task,
+top-level, is then held for the owner, who is told with the hand-over.
+The tick, woken past the wrap-up, leaves a held task as it is and fails,
+naming it and `dispatcher task extend ID`: the owner's extension, even
+after the tick, lets the routine go on. A session that takes a
+routine's task over (after the owner's extension, or at its second
+compaction) runs the routine again in its own conversation, given the
+hand-over before the routine's words (`CMEM_ROUTINE_CARRY_FILE`) and
+told not to do again what it says is done; its pod finishes the task as
+the first's would. A routine's start that waited for a place is told
+so the same way.
 
 So a missed or held tick, `after`, `catchUpSeconds`, admission and the
 tick's own notices are unchanged: they are the dispatcher's, for a

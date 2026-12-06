@@ -28,12 +28,24 @@ type Service struct {
 	// count bounds; nil: none is.
 	Strong func(model string) bool
 	// HardChildren is how many children on the strongest model each
-	// agent's sessions may make in any 24 hours (hardChildren on its
-	// entry); none unless named. The owner's and his machine's are not
-	// counted.
+	// agent's sessions may make in any 24 hours beyond what each task
+	// may (HardPerTask): the grant of hardChildren on its entry; none
+	// unless named. The owner's and his machine's are not counted.
 	HardChildren map[string]int
+	// HardPerTask is how many children on the strongest model each task
+	// not itself on it may make with no grant, to decide what its
+	// session could not after gathering data (sessions.hardChildren; 1
+	// when zero, none when negative). The owner raises a task's.
+	HardPerTask int
+	// Strongest is the strongest model's name, which a decision child
+	// (NewTask.Decide) runs on; empty: none is named.
+	Strongest string
+	// WarnAt is the share of a budget, or of the time to a deadline, at
+	// which a task's session is told how much is left (80 when zero).
+	WarnAt int
 	// MaxChildren is how many children one task may have, all it ever
-	// had counted (10 when zero).
+	// had counted (10 when zero); the owner or its parent's session
+	// raises a task's (Task.ChildLimit).
 	MaxChildren int
 	// MaxLive is how many sessions of one agent may hold a pod (on the
 	// tier pod or held) at once (5 when zero). Past it a new task waits
@@ -108,6 +120,42 @@ func (s *Service) maxChildren() int {
 		return s.MaxChildren
 	}
 	return 10
+}
+
+// childLimit is how many children a task may have.
+func (s *Service) childLimit(t Task) int {
+	if t.ChildLimit > 0 {
+		return t.ChildLimit
+	}
+	return s.maxChildren()
+}
+
+// hardLimit is how many children on the strongest model a task may make
+// with no grant: its own, raised by the owner, or the installation's,
+// and none for a task on the strongest model itself.
+func (s *Service) hardLimit(t Task) int {
+	switch {
+	case t.HardLimit > 0:
+		return t.HardLimit
+	case s.strong(t.Model):
+		return 0
+	case s.HardPerTask < 0:
+		return 0
+	case s.HardPerTask == 0:
+		return 1
+	}
+	return s.HardPerTask
+}
+
+func (s *Service) strong(model string) bool {
+	return s.Strong != nil && model != "" && s.Strong(model)
+}
+
+func (s *Service) warnAt() int {
+	if s.WarnAt > 0 && s.WarnAt < 100 {
+		return s.WarnAt
+	}
+	return 80
 }
 
 func (s *Service) maxLive() int {
@@ -278,10 +326,17 @@ type NewTask struct {
 	// that tick's task of the dispatcher (CreateAs only).
 	Routine   string `json:"-"`
 	Scheduled string `json:"-"`
+	// Decide makes a decision child: on the strongest model, given in its
+	// brief the data its parent's session gathered, to decide what that
+	// session could not; it decides, or escalates to the owner.
+	Decide bool `json:"decide,omitempty"`
 	// Follows is a finished task this one goes on from: new work asked of
 	// it after it finished (ADR 0101).
 	Follows string `json:"follows,omitempty"`
 }
+
+// DecisionDone is a decision child's done-criterion when none is given.
+const DecisionDone = "The decision is made and given as the result's first line, with its reasons in the report; or, if it is the owner's to make, it is escalated to him with the question, the options and a recommendation."
 
 var efforts = map[string]bool{"": true, "low": true, "medium": true, "high": true, "xhigh": true, "max": true}
 
@@ -421,6 +476,22 @@ func (s *Service) StartHeld(ctx context.Context) (int, error) {
 func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask) (Task, error) {
 	in.Title = strings.TrimSpace(in.Title)
 	in.Done = strings.TrimSpace(in.Done)
+	if in.Decide {
+		switch {
+		case s.Strongest == "":
+			return Task{}, fmt.Errorf("%w: the installation names no strongest model for a decision child", ErrInvalid)
+		case in.Model != "" && in.Model != s.Strongest:
+			return Task{}, fmt.Errorf("%w: a decision child runs on the strongest model (%s); name no other", ErrInvalid, s.Strongest)
+		case in.Top || (in.Parent == "" && a.task == ""):
+			return Task{}, fmt.Errorf("%w: a decision child is a child, made by the session whose decision it is (or by the owner under a task)", ErrInvalid)
+		case strings.TrimSpace(in.Brief) == "":
+			return Task{}, fmt.Errorf("%w: a decision child is given what was gathered: the question, the options, the data and what you weighed, in its brief", ErrInvalid)
+		}
+		in.Model = s.Strongest
+		if in.Done == "" {
+			in.Done = DecisionDone
+		}
+	}
 	if in.Done == "" && a.dispatcher {
 		in.Done = "What the brief asks is done, and its sender is answered."
 	}
@@ -465,14 +536,14 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 	}
 	t := Task{ID: id, Title: in.Title, Brief: in.Brief, Done: in.Done, Creator: a.who,
 		CreatorSession: a.session, Agent: in.Agent, Model: in.Model, Effort: in.Effort, Budget: in.Budget,
-		Deadline: in.Deadline.UTC(), Follows: in.Follows, State: Open, Depth: 1, Created: now, Changed: now}
+		Deadline: in.Deadline.UTC(), Follows: in.Follows, State: Open, Depth: 1, Created: now, Changed: now, Decision: in.Decide}
 	if a.dispatcher {
 		t.OnBehalf, t.Message = a.onBehalf, in.Message
 		t.Routine, t.Scheduled = in.Routine, in.Scheduled
 	}
 	granted := parent == "" && !a.owns
 	grant := s.Creators[agent]
-	strong := func(model string) bool { return s.Strong != nil && model != "" && s.Strong(model) }
+	strong := s.strong
 	if parent == "" {
 		if granted {
 			if grant.Items <= 0 {
@@ -494,6 +565,9 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 	var asked *int64 // what a child asked of a parent with a budget
 	err := s.Store.Update(ctx, func(tx Tx) error {
 		t.Created, t.Changed = tx.Now(), tx.Now()
+		if !t.Deadline.IsZero() {
+			t.DeadlineFrom = t.Created
+		}
 		if had, taken, err := tx.Task(t.ID); err != nil || taken {
 			if err == nil && in.ID != "" && had.Creator == t.Creator {
 				t = had
@@ -542,8 +616,8 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 			if err != nil {
 				return err
 			}
-			if len(kids) >= s.maxChildren() {
-				return fmt.Errorf("%w: task %s has had %d children, as many as the installation lets a task have (sessions.maxChildren: %d); do the work in it, or ask the owner", ErrForbidden, p.ID, len(kids), s.maxChildren())
+			if len(kids) >= s.childLimit(p) {
+				return fmt.Errorf("%w: %s", ErrForbidden, s.childLimitWords(tx, p, len(kids)))
 			}
 			t.Parent, t.Depth = p.ID, p.Depth+1
 			if t.OnBehalf == "" {
@@ -558,25 +632,31 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 			if inherited {
 				t.Model = p.Model
 			}
-			// An agent's session puts a child on the strongest model only
-			// within its grant; past it, one it did not name takes its
-			// agent's own model.
+			// An agent's session puts a child on the strongest model within
+			// what its task may (HardPerTask, or what the owner raised it
+			// to), then within its agent's grant; past both, one it did not
+			// name takes its agent's own model.
 			if !a.owns && strong(t.Model) {
-				made, err := tx.ChildrenMadeBy(a.who, t.Created.Add(-24*time.Hour))
-				if err != nil {
-					return err
-				}
-				hard := 0
-				for _, m := range made {
-					if strong(m.Model) {
-						hard++
+				own := hardMade(kids, strong)
+				if own >= s.hardLimit(p) {
+					made, err := tx.ChildrenMadeBy(a.who, t.Created.Add(-24*time.Hour))
+					if err != nil {
+						return err
 					}
-				}
-				if allowed := s.HardChildren[agent]; hard >= allowed {
-					if !inherited {
-						return fmt.Errorf("%w: %s has made %d children on the strongest model in the last 24 hours, as many as the installation lets it (hardChildren: %d). Name another model, or ask the owner", ErrForbidden, a.who, hard, allowed)
+					hard := 0
+					for _, m := range made {
+						if strong(m.Model) && m.HardGrant {
+							hard++
+						}
 					}
-					notInherited, t.Model = t.Model, ""
+					if allowed := s.HardChildren[agent]; hard >= allowed {
+						if !inherited {
+							return fmt.Errorf("%w: %s", ErrForbidden, s.hardWords(p, own, a.who, hard, allowed))
+						}
+						notInherited, t.Model, t.Decision = t.Model, "", false
+					} else {
+						t.HardGrant = true
+					}
 				}
 			}
 			// Nothing is made under a tree over its budget or deadline.
@@ -628,6 +708,19 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 		return taskEvent(tx, TaskCreated, t, data)
 	})
 	return t, err
+}
+
+// hardMade counts a task's children on the strongest model made within
+// what it may itself: not the owner's or his machine's, nor those its
+// agent's grant gave.
+func hardMade(kids []Task, strong func(string) bool) int {
+	n := 0
+	for _, k := range kids {
+		if strong(k.Model) && !k.HardGrant && strings.HasPrefix(k.Creator, "agent/") {
+			n++
+		}
+	}
+	return n
 }
 
 // errMadeAlready: a task of the ID chosen was made before; record gives it.
@@ -1061,7 +1154,8 @@ func (s *Service) setState(ctx context.Context, a actor, id, state, waits string
 		return Task{}, fmt.Errorf("%w: a task is set open, waiting or escalated (finish and cancel are their own)", ErrInvalid)
 	}
 	waits = strings.TrimSpace(strings.ReplaceAll(waits, "\n", " "))
-	return s.act(ctx, id, func(tx Tx, t *Task) (string, map[string]any, error) {
+	var decided bool
+	t, err := s.act(ctx, id, func(tx Tx, t *Task) (string, map[string]any, error) {
 		if !a.own(*t) {
 			return "", nil, fmt.Errorf("%w: a task's state is said by its own session or the owner", ErrForbidden)
 		}
@@ -1077,8 +1171,15 @@ func (s *Service) setState(ctx context.Context, a actor, id, state, waits string
 		from := t.State
 		t.State, t.Waits = state, waits
 		a.intervene(t, tx.Now(), state+" "+waits)
-		return TaskState, map[string]any{"from": from, "waits": waits, "by": a.who}, nil
+		// A decision child that its own session escalates goes to the
+		// owner: he is told, and its parent's session.
+		decided = t.Decision && state == Escalated && a.task == t.ID
+		return TaskState, map[string]any{"from": from, "waits": waits, "by": a.who, "decision": decided}, nil
 	})
+	if err == nil && decided {
+		s.tellDecision(ctx, t, waits)
+	}
+	return t, err
 }
 
 // StartSession records a new session of a task, with an id the

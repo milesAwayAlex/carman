@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"carman/internal/dispatch/lifecycle/records"
 	"carman/internal/dispatch/lifecycle/runner"
 	"carman/internal/dispatch/message"
 )
@@ -141,6 +142,20 @@ func TestR6_RoutineFailedBeforeItsConversationRunsNoRoutineForAMessage(t *testin
 	}
 }
 
+// A session that takes a routine's task over after a hand-over (ADR 0102)
+// runs the routine, given the hand-over to go on from.
+func TestR2_RoutineTakenOverGoesOnFromTheHandover(t *testing.T) {
+	s, d, h := routineSupervisor(t)
+	d.reply.Task.Sessions = []string{"s-before", sid}
+	d.reply.Task.Handovers = []records.Handover{{From: "s-before", To: sid, Why: "its budget was spent", By: "s-before",
+		At: time.Date(2026, 12, 6, 10, 40, 0, 0, time.UTC), Text: "Done: merged half the duplicates. Left: the rest."}}
+	wait(t, run(t, s), 5*time.Second)
+	if len(h.routines) != 1 || !strings.Contains(h.routines[0].Prompt, "merged half the duplicates") ||
+		!strings.Contains(h.routines[0].Prompt, "do not do again") {
+		t.Fatalf("routines = %+v; want the routine run with the hand-over", h.routines)
+	}
+}
+
 // The pod's harness runs a routine with run-routine, told the session and
 // where to leave the report, with no wake's message (which would have it
 // resume that instead); what the report says is the run's result.
@@ -149,6 +164,7 @@ func TestR2_ExecRunsTheRoutineInTheSession(t *testing.T) {
 	os.WriteFile(filepath.Join(bin, "run-routine"), []byte(`#!/bin/sh
 echo "run-routine: $1"
 env | grep -E '^(CMEM_ROUTINE_SESSION|DISPATCHER_SESSION|DISPATCHER_SESSION_NAME|TASK_MESSAGE)=' | sort > "$CMEM_ROUTINE_REPORT.env"
+[ -z "$CMEM_ROUTINE_CARRY_FILE" ] || cp "$CMEM_ROUTINE_CARRY_FILE" "$CMEM_ROUTINE_REPORT.carry"
 printf '%s\n' "Report of $1" > "$CMEM_ROUTINE_REPORT"
 [ "$1" != broken ] || exit 3
 `), 0o755)
@@ -168,6 +184,15 @@ printf '%s\n' "Report of $1" > "$CMEM_ROUTINE_REPORT"
 	}
 	if log, _ := os.ReadFile(filepath.Join(dir, "routine.log")); !strings.Contains(string(log), "run-routine: consolidate") || !strings.Contains(out.String(), "run-routine: consolidate") {
 		t.Errorf("the run's output is not in routine.log and the pod's log: %q / %q", log, out.String())
+	}
+	if _, err := os.Stat(filepath.Join(dir, "routine-report.md.carry")); err == nil {
+		t.Error("a first session's run was given something to go on from")
+	}
+	if _, err := e.Routine(context.Background(), Turn{Session: sid, Name: "tr-x-consolidate", Cwd: dir, Prompt: "Its hand-over: half done."}, "consolidate"); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "routine-report.md.carry")); string(b) != "Its hand-over: half done." {
+		t.Errorf("the run was given %q to go on from", b)
 	}
 	res, err = e.Routine(context.Background(), Turn{Session: sid, Name: "tr-x-broken", Cwd: dir}, "broken")
 	if err != nil || !res.Failed || !strings.HasPrefix(res.Result, "Report of broken") {

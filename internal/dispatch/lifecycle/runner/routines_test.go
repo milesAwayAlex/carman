@@ -74,8 +74,8 @@ func TestR2_ATickRunsItsRoutinesAsTasksInTurn(t *testing.T) {
 	}
 	task, ok, _ := h.records.Task(ctx, first)
 	if !ok || task.Routine != "tidy" || task.Scheduled != tick.ID || task.Creator != "owner" || task.Budget != 3_000_000 ||
-		task.Agent != "builder" || len(task.Sessions) != 1 || task.Done == "" {
-		t.Fatalf("the first routine's task = %+v", task)
+		task.Agent != "builder" || len(task.Sessions) != 1 || task.Done == "" || !task.Deadline.Equal(task.Created.Add(40*time.Minute)) {
+		t.Fatalf("the first routine's task = %+v; want its deadline the tick's", task)
 	}
 	s, _, _ := h.records.Session(ctx, task.Sessions[0])
 	if s.Profile.Model != "claude-opus-5-5" {
@@ -83,8 +83,8 @@ func TestR2_ATickRunsItsRoutinesAsTasksInTurn(t *testing.T) {
 	}
 	f := h.ended[RoutineEvent(attempt(1, nil).Name)]
 	if f.Outcome != dispatch.OutcomeWaiting || f.Wait == nil || f.Wait.Type != "lifecycle.task.finished" || f.Wait.Subject != first ||
-		!f.Wait.Deadline.Equal(task.Created.Add(40*time.Minute)) {
-		t.Fatalf("attempt 1 ended %+v; want waiting for its task's end, by the tick's deadline", f)
+		!f.Wait.Deadline.Equal(task.Created.Add(40*time.Minute+15*time.Minute)) {
+		t.Fatalf("attempt 1 ended %+v; want waiting for its task's end, by the tick's deadline and the wrap-up's length (ADR 0102)", f)
 	}
 	if _, ok, _ := h.records.Task(ctx, RoutineTask(tick.ID, "distil-notes")); ok {
 		t.Fatal("the second routine's task was made before the first finished")
@@ -179,6 +179,30 @@ func TestR2_ATickPastItsTimeFailsItsRoutine(t *testing.T) {
 	}
 	if _, ok, _ := h.records.Task(ctx, RoutineTask(tick.ID, "distil-notes")); ok {
 		t.Error("a routine was begun after the tick's time was over")
+	}
+}
+
+// A routine held at its limit after its wrap-up and hand-over (ADR 0102)
+// is left to the owner, who was told: the tick fails, the task stays held.
+func TestR2_ATickPastItsTimeLeavesAHeldRoutineToTheOwner(t *testing.T) {
+	h := newScheduling(t)
+	ctx := context.Background()
+	h.runner.StartRoutines(ctx, attempt(1, nil), run2)
+	first := RoutineTask(tick.ID, "tidy")
+	f := h.ended[RoutineEvent(attempt(1, nil).Name)]
+	if _, err := h.records.SetStateAs(ctx, "dispatcher", first, records.Escalated, "its budget is spent; the next starts with the hand-over when the owner lets it"); err != nil {
+		t.Fatal(err)
+	}
+	h.now = f.Wait.Deadline.Add(time.Second)
+	if err := h.runner.StartRoutines(ctx, attempt(2, &dispatch.Wake{Wait: *f.Wait}), run2); err != nil {
+		t.Fatal(err)
+	}
+	task, _, _ := h.records.Task(ctx, first)
+	if task.State != records.Escalated {
+		t.Errorf("the held routine's task = %s %+v; want left escalated for the owner", task.State, task.Result)
+	}
+	if f2 := h.ended[RoutineEvent(attempt(2, nil).Name)]; f2.Outcome != dispatch.OutcomeFailed || !strings.Contains(f2.Message, "held for the owner") {
+		t.Errorf("the tick ended %+v; want failed, the routine held for the owner", f2)
 	}
 }
 

@@ -1226,4 +1226,22 @@ func TestR2_ARoutineInASessionIsOneConversation(t *testing.T) {
 	if b, _ := os.ReadFile(filepath.Join(dir, "report.md")); !strings.Contains(string(b), "Merged two.") {
 		t.Errorf("the report left: %q", b)
 	}
+
+	// A session that takes the routine's task over begins its own
+	// conversation, given the routine and the hand-over to go on from.
+	const next = "0123abcd-0000-4000-8000-0000000000bb"
+	dreamer.env["CMEM_ROUTINE_SESSION"] = next
+	carry := filepath.Join(dir, "carry.md")
+	os.WriteFile(carry, []byte("You take this task over. Its hand-over: merged half the duplicates."), 0o640)
+	dreamer.env["CMEM_ROUTINE_CARRY_FILE"] = carry
+	calls = nil
+	runHarness = func(c *command, model, prompt string) attempt {
+		calls = append(calls, call{model, prompt, c.harnessArgs(model, prompt)})
+		return attempt{report: "## Tidied the rest", cost: 1}
+	}
+	dreamer.ok("", "routine", "--models", "small", file)
+	if len(calls) != 1 || !has(calls[0].args, "--session-id", next) || !strings.Contains(calls[0].prompt, "Tidy the memory.") ||
+		!strings.Contains(calls[0].prompt, "merged half the duplicates") {
+		t.Errorf("the successor's attempt: %v, prompt %q", calls, calls[0].prompt)
+	}
 }

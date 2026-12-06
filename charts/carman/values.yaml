@@ -741,15 +741,25 @@ sessions:
   # task's children among them: past it a new task waits for room and a
   # wake waits to start, never refused; and the budget, in weighted
   # tokens (ADR 0064), of a task the dispatcher makes of a message to the
-  # agent. A child on the strongest model is within hardChildren on the
-  # agent's entry. followUpBudget: what one follow-up may spend, in
-  # weighted tokens: a message to a session of a finished task resumes it to
-  # answer, the task left finished, and past this the dispatcher stops it
-  # (ADR 0101).
+  # agent. followUpBudget: what one follow-up may spend, in weighted
+  # tokens: a message to a session of a finished task resumes it to answer,
+  # the task left finished, and past this the dispatcher stops it (ADR
+  # 0101). hardChildren: how many children on the strongest model each
+  # task (not itself on it) may make with no grant, to decide what its
+  # session could not after gathering data (dispatcher task create
+  # --decide); 0 for none; more by hardChildren on the agent's entry (a
+  # day's count) or the owner's dispatcher task extend --strongest. warnAt:
+  # the percentage of a budget, or of the time to a deadline, at which a
+  # task's session is told how much is left and to plan to finish or ask
+  # (ADR 0102). Past maxChildren a child is refused with how
+  # to go on; the owner or the parent's session raises one task's
+  # (dispatcher task extend --children).
   maxChildren: 10
   maxLive: 5
   messageBudget: 20000000
   followUpBudget: 5000000
+  hardChildren: 1
+  warnAt: 80
   # A session's pod's resources where the agent's entry gives none. The
   # request is the harness and a little: idle it holds 280-400 MB, a turn
   # about 560 MB. The limit is for the tools a turn runs beside it (builds,
@@ -777,14 +787,17 @@ sessions:
   # task's budget is spent or deadline passed, is asked for a hand-over
   # (what is done, what is left, where things are), and its task goes on
   # in a new session started with it: at once, on the same volume, after
-  # compactions; after the owner gives the task more (dispatcher task
-  # extend), after a budget or deadline. One that gives none within wait
-  # is handed over by the dispatcher with what it has; one asked at a
-  # budget or deadline that is still in a turn cutAfter later is handed
-  # over too, and its pod stopped. A budget holds a task's whole tree: a
-  # child's is reserved out of its parent's. After max hand-overs since
-  # the owner last let it go on, a task waits for him, escalated.
-  handover: {compactions: 2, wait: 30m, cutAfter: 5m, max: 5}
+  # compactions; after a budget or deadline, once whoever gives the task
+  # more does (dispatcher task extend): its parent's session for a child,
+  # the owner for a top-level task, told with the hand-over as its status.
+  # At a budget or deadline the request is a wrap-up turn (commit, push,
+  # the hand-over with what more the task needs); one that gives none
+  # within wait is handed over by the dispatcher with what it has; one
+  # still in a turn cutAfter after its wrap-up turn began is handed over
+  # too, and its pod stopped. A budget holds a task's whole tree: a
+  # child's is reserved out of its parent's. After max hand-overs since it
+  # was last let go on, a task waits for the same giver.
+  handover: {compactions: 2, wait: 30m, cutAfter: 10m, max: 5}
   # Archive: this long after its task finished, a cold copy is reduced to
   # the transcript, the record and the work not pushed (bundles, patches,
   # untracked files, files in no repository; not what git ignores).
@@ -1042,8 +1055,9 @@ egress:
 #                                     # pods: suspended hot, cold, archived (ADR 0099,
 #                                     # proposed; the sessions: block). Unset: it runs as before
 #       hardChildren: 1               # with lifecycle: children on the strongest model its sessions
-#                                     # may make in any 24 hours (named, or taken from the parent);
-#                                     # unset: none, and a child that names no model takes the agent's
+#                                     # may make in any 24 hours beyond each task's own
+#                                     # (sessions.hardChildren); unset: none beyond, and past it a
+#                                     # child that names no model takes the agent's
 #       tools: all                    # "memory" (the default): the memory command only; or only what
 #                                     # is named, refused otherwise, and told so (ADR 0061):
 #                                     #   tools:

@@ -135,6 +135,11 @@ type Supervisor struct {
 	// and the turn's report says so.
 	resumed     string
 	resumedTold bool
+	// waited is what the next turn is told of how long the session's
+	// start waited (for room, or a place), with whatever that turn runs
+	// for; waitedTold that a turn was.
+	waited     string
+	waitedTold bool
 
 	// Reports go to the dispatcher in order, from a queue of their own,
 	// so that nothing waits on a slow dispatcher: not the socket's
@@ -292,6 +297,7 @@ func (s *Supervisor) Run(ctx context.Context) error {
 		s.resumed = s.resumedWords(ctx, reply.Resumed)
 		s.logf("the session was resumed for a follow-up by %s, its storage from %s", reply.Resumed.By, reply.Resumed.From)
 	}
+	s.waited = reply.Waited
 	_ = s.D.Present(ctx, message.Idle)
 	var ids []string
 	if s.Message != "" {
@@ -316,6 +322,7 @@ func (s *Supervisor) Run(ctx context.Context) error {
 		if err != nil {
 			s.logf("the messages waiting could not be taken: %v", err)
 		}
+		// Not for the waited note alone: it goes with the next turn that runs.
 		if first || len(msgs.Messages) > 0 || s.resumed != "" {
 			prompt := s.prompt(first, msgs)
 			answer := append([]string(nil), reply.Answer...)
@@ -471,9 +478,9 @@ func answerable(t message.Taken, session string) []string {
 func (s *Supervisor) turn(ctx context.Context, prompt string, answer []string) (TurnResult, error) {
 	s.gate.reset()
 	resume := s.Transcript() != ""
-	told := s.resumedTold
-	s.resumedTold = false
-	s.report(ctx, runner.Report{Kind: runner.KindTurn, Messages: answer, Resume: resume, Resumed: told})
+	told, waited := s.resumedTold, s.waitedTold
+	s.resumedTold, s.waitedTold = false, false
+	s.report(ctx, runner.Report{Kind: runner.KindTurn, Messages: answer, Resume: resume, Resumed: told, Waited: waited})
 	p := s.reply.Profile
 	t := Turn{Session: s.Session, Resume: resume, Prompt: prompt, Model: p.Model, Effort: p.Effort,
 		Budget: s.Budget, Flags: s.flags, Cwd: filepath.Join(s.Dir, "work"), Name: s.reply.Task.ID,
@@ -535,10 +542,22 @@ func (s *Supervisor) routine(ctx context.Context, name string) error {
 		return fmt.Errorf("this pod's harness runs no routine")
 	}
 	s.gate.reset()
-	s.report(ctx, runner.Report{Kind: runner.KindTurn, Routine: name})
+	// A session that takes the task over goes on from the hand-over
+	// (ADR 0102), and is told how long its start waited, if it did.
+	var carry strings.Builder
+	waited := s.waited != ""
+	if waited {
+		carry.WriteString(s.waited + "\n\n")
+		s.waited = ""
+	}
+	if h, ok := handoverTo(s.reply.Task, s.Session); ok {
+		carry.WriteString(handoverWords(s.reply.Task, h))
+		carry.WriteString("Go on with the routine from this hand-over: do not do again what it says is done.\n")
+	}
+	s.report(ctx, runner.Report{Kind: runner.KindTurn, Routine: name, Waited: waited})
 	p := s.reply.Profile
 	s.logf("the routine %s runs, as the session's first turn", name)
-	res, err := rh.Routine(ctx, Turn{Session: s.Session, Model: p.Model, Effort: p.Effort, Flags: s.flags,
+	res, err := rh.Routine(ctx, Turn{Session: s.Session, Model: p.Model, Effort: p.Effort, Flags: s.flags, Prompt: carry.String(),
 		Cwd: filepath.Join(s.Dir, "work"), Name: s.reply.Task.ID,
 		Started: func(pid int) { s.mu.Lock(); s.harness = pid; s.mu.Unlock() }}, name)
 	s.mu.Lock()
@@ -651,6 +670,10 @@ func (s *Supervisor) prompt(first bool, msgs message.Taken) string {
 		b.WriteString(s.resumed + "\n")
 		s.resumed, s.resumedTold = "", true
 	}
+	if s.waited != "" {
+		b.WriteString(s.waited + "\n\n")
+		s.waited, s.waitedTold = "", true
+	}
 	if first {
 		h, handed := handoverTo(t, s.Session)
 		if handed {
@@ -682,6 +705,9 @@ func (s *Supervisor) prompt(first bool, msgs message.Taken) string {
 			if w := historyWords(s.Dir, t, s.Session); w != "" {
 				fmt.Fprintf(&b, "\n%s", w)
 			}
+		}
+		if t.Decision {
+			fmt.Fprintf(&b, "\n%s\n", decisionNote(t))
 		}
 		fmt.Fprintf(&b, "\n%s\n", lifeNote(s.grace(), t.ID))
 	} else if len(s.reply.Children) > 0 && !s.childrenShown {
@@ -751,5 +777,26 @@ func lifeNote(grace time.Duration, task string) string {
 		"A turn that ends with background shells, subagents still working or other processes running is not let end: you are told what " +
 		"runs, and if you end the turn again with them running they are ended. " +
 		"At its second compaction, or when its task's budget is spent or its deadline passed, the platform asks the session for a hand-over " +
-		"(`dispatcher task handover`), and the task goes on in a new session that starts with it."
+		"(`dispatcher task handover`), and the task goes on in a new session that starts with it.\n\n" +
+		"Limits, and what happens at them, so that no work comes back half-done: a budget or a deadline is warned of before it is reached, with how much is left: " +
+		"plan to finish within it, or ask for more early: `dispatcher task ask " + task + " --budget N|--deadline T|--children N 'WHAT IS DONE, WHAT IS LEFT, WHY'` " +
+		"(it goes to your parent task's session, or the owner for a top-level task; a budget is the whole new budget). " +
+		"At the limit you are given one wrap-up turn: commit and push, then hand over with your status (what is done, what is left, what more it needs and why), which is what the giver reads; " +
+		"only a turn that goes on past that is stopped. A task has a limited number of children; past it, do the rest yourself or ask for more the same way. " +
+		"A child of yours that reaches its own limit is told to you, not the owner, and you may give it more from your own: `dispatcher task extend CHILD --budget N|--deadline T|--children N`. " +
+		"If you cannot make a decision even after gathering the data, you may start one child on the strongest model to make it, handing it what you gathered: " +
+		"`dispatcher task create 'DECIDE: THE QUESTION' --decide --brief-file FILE` (the question, the options, the data, what you weighed); " +
+		"it decides, or escalates to the owner if the decision is his. When the platform has no room to start a session or a wake, it waits (it does not fail), and you are told how long."
+}
+
+// decisionNote is a decision child's own note at its first turn: decide,
+// or escalate to the owner.
+func decisionNote(t runner.Task) string {
+	return "You run on the strongest model to make a decision that the session of task " + t.Parent + " could not make after gathering data; " +
+		"what it gathered is the brief above. Decide: weigh the options against the data, gather more only where the decision turns on it, " +
+		"and finish the task with the decision as the result's first line and your reasons in the report: " +
+		"`dispatcher task finish " + t.ID + " done 'THE DECISION' --report FILE`. Its end wakes the parent's session, which goes on with it. " +
+		"If the decision is the owner's to make (it turns on his preferences, money, or a risk he has not accepted, or the data cannot settle it), escalate it to him: " +
+		"`dispatcher task state " + t.ID + " escalated 'THE QUESTION, THE OPTIONS, WHAT YOU RECOMMEND AND WHY'`. He is told, and so is the parent's session; " +
+		"his answer comes to you as a message, and you finish the task with it."
 }

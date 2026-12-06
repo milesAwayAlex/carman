@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"carman/internal/dispatch"
 	"carman/internal/dispatch/lifecycle/records"
@@ -139,8 +140,14 @@ func (r *Runner) StartRoutines(ctx context.Context, a dispatch.Attempt, run Rout
 			}
 			continue
 		}
+		if ok && a.Wake != nil && a.Wake.Event == nil && t.State == records.Escalated {
+			// Held at a limit, its hand-over written (ADR 0102): the owner,
+			// told, extends it or cancels it; the run is over.
+			return r.endAttempt(ctx, a, dispatch.OutcomeFailed, nil, fmt.Sprintf("the routine %s reached a limit and its task %s is held for the owner, with its hand-over (%s): dispatcher task extend %s, or cancel it", name, id, t.Waits, id))
+		}
 		if ok && a.Wake != nil && a.Wake.Event == nil {
-			// Its time is over: as a Job at its deadline, it fails.
+			// Its time and the wrap-up's are over: as a Job at its
+			// deadline, it fails.
 			why := fmt.Sprintf("the scheduled run %s passed its time (%s) with the routine %s unfinished", a.Task.ID, a.Task.AttemptTimeout, name)
 			if _, err := r.Records.FinishAs(ctx, "dispatcher", id, records.Failed, records.Result{First: why}); err != nil && !errors.Is(err, dispatch.ErrInvalid) {
 				return err
@@ -154,20 +161,30 @@ func (r *Runner) StartRoutines(ctx context.Context, a dispatch.Attempt, run Rout
 		if !ok {
 			brief := fmt.Sprintf("Run the routine %s of agent %s, for the schedule's run %s (routine %d of %d). "+
 				"Its first turn is the routine itself, run as every scheduled run of it is (cmem routine, with the agent's models and limits); "+
-				"the session's pod finishes this task when that run ends.", name, run.Agent, a.Task.ID, i+1, len(run.Routines))
+				"the session's pod finishes this task when that run ends. A session that takes it over after a hand-over runs the routine again, "+
+				"given the hand-over to go on from.", name, run.Agent, a.Task.ID, i+1, len(run.Routines))
 			if _, err := r.Records.CreateAs(ctx, message.Owner, "", records.NewTask{ID: id, Title: "the routine " + name + " (" + a.Task.ID + ")",
-				Brief: brief, Done: "The routine " + name + " has run to its end.", Agent: run.Agent, Budget: run.Budget,
+				Brief: brief, Done: "The routine " + name + " has run to its end.", Agent: run.Agent, Budget: run.Budget, Deadline: deadline,
 				Routine: name, Scheduled: a.Task.ID}); err != nil {
 				return err // not started: the dispatcher starts it again
 			}
 		}
-		return r.endAttempt(ctx, a, dispatch.OutcomeWaiting, &dispatch.Wait{Type: TaskFinishedType, Subject: id, Deadline: deadline},
+		// Woken past the deadline by the wrap-up's length too: at its
+		// deadline the routine is warned, wraps up and hands over first.
+		return r.endAttempt(ctx, a, dispatch.OutcomeWaiting, &dispatch.Wait{Type: TaskFinishedType, Subject: id, Deadline: deadline.Add(r.landing())},
 			fmt.Sprintf("the routine %s runs in task %s", name, id))
 	}
 	if len(failed) > 0 {
 		return r.endAttempt(ctx, a, dispatch.OutcomeFailed, nil, "not every routine finished done: "+strings.Join(failed, "; "))
 	}
 	return r.endAttempt(ctx, a, dispatch.OutcomeDone, nil, fmt.Sprintf("%d routine(s) done", len(run.Routines)))
+}
+
+func (r *Runner) landing() time.Duration {
+	if r.Landing > 0 {
+		return r.Landing
+	}
+	return 15 * time.Minute
 }
 
 // RoutineEvent is the id of the event that ends a tick's attempt.

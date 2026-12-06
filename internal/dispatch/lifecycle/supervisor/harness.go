@@ -197,6 +197,15 @@ func (e *Exec) Routine(ctx context.Context, t Turn, routine string) (TurnResult,
 	}
 	c.Env = append(env, "DISPATCHER_SESSION_NAME="+t.Name, "DISPATCHER_SESSION="+t.Session,
 		"CMEM_ROUTINE_SESSION="+t.Session, "CMEM_ROUTINE_REPORT="+report)
+	carry := filepath.Join(e.Dir, "routine-carry.md")
+	_ = os.Remove(carry)
+	if strings.TrimSpace(t.Prompt) != "" {
+		// What the run goes on from: the hand-over of the session before.
+		if err := os.WriteFile(carry, []byte(t.Prompt), 0o640); err != nil {
+			return TurnResult{}, err
+		}
+		c.Env = append(c.Env, "CMEM_ROUTINE_CARRY_FILE="+carry)
+	}
 	var out io.Writer = log
 	if e.Out != nil {
 		out = io.MultiWriter(log, e.Out)

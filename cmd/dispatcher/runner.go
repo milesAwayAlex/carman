@@ -45,6 +45,15 @@ func sessionRunningOf(getenv func(string) string) (*sessionRunning, error) {
 	for _, a := range agents {
 		cfg.Agents[a] = true
 	}
+	// A scheduled run waits past its routine's deadline for the wrap-up
+	// turn (its length before a cut) and the hand-over (ADR 0102).
+	if v := strings.TrimSpace(getenv("DISPATCHER_SESSION_HANDOVER_CUT")); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil || d <= 0 {
+			return nil, fmt.Errorf("DISPATCHER_SESSION_HANDOVER_CUT: a positive duration, for example 10m; got %q", v)
+		}
+		cfg.Landing = d + 5*time.Minute
+	}
 	if cfg.CacheClaim != "" {
 		cfg.CacheAgents = map[string]bool{}
 		for _, a := range strings.Split(getenv("DISPATCHER_SESSION_CACHE_AGENTS"), ",") {

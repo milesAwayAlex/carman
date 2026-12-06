@@ -49,6 +49,9 @@ const (
 	// EnvGrace is how long a pod waits, idle with nothing for its session,
 	// before it ends.
 	EnvGrace = "SESSION_GRACE"
+	// EnvAsked is when a pod was asked for (RFC 3339): how long it waited
+	// for a place among the sessions' pods is told to its session.
+	EnvAsked = "TASK_ASKED"
 )
 
 // Lifecycle kinds of a wake's Job.
@@ -103,6 +106,10 @@ type Config struct {
 	// build and module caches, npm's), mounted at /var/cache/agent; empty
 	// for none.
 	CacheClaim string
+	// Landing is how long a scheduled run waits past its routine's
+	// deadline for the wrap-up turn and the hand-over at it (ADR 0102):
+	// the turn's length before a cut, and five minutes; 15m when zero.
+	Landing time.Duration
 	// CacheAgents are the agents whose pods mount it: those whose tools
 	// are all. A restricted agent's pod (the dreamer's) shares nothing
 	// writable with the others'.
@@ -378,6 +385,9 @@ func (r *Runner) WakeState(ctx context.Context, sessionID, key string) (string, 
 
 func (r *Runner) submit(ctx context.Context, s Session, class, id string, priority int, env map[string]string) error {
 	env[EnvSession] = s.ID
+	if env[EnvAsked] == "" {
+		env[EnvAsked] = r.now().UTC().Format(time.RFC3339)
+	}
 	payload, _ := json.Marshal(map[string]any{"env": env})
 	return r.Submit(ctx, dispatch.TaskSpec{ID: id, Class: class, Priority: priority, Pool: Pool, Payload: payload, AttemptTimeout: r.Timeout()})
 }
@@ -390,6 +400,9 @@ func Payload(env map[string]string) {
 		return
 	}
 	env[EnvLifecycle] = Woken
+	if env[EnvAsked] == "" {
+		env[EnvAsked] = time.Now().UTC().Format(time.RFC3339)
+	}
 }
 
 func (r *Runner) session(ctx context.Context, id string) (Session, error) {

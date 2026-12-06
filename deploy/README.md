@@ -1127,14 +1127,17 @@ too, N a day, on your behalf, and each says so.
 
 What sessions may make is bounded, for you and them alike: a task has at
 most `sessions.maxChildren` children (10; every child it ever had counts,
-cancelled ones too; past it a child is refused with the setting's name),
+cancelled ones too; past it a child is refused with how to go on, and you,
+or the parent's session up to its own, raise one task's with `dispatch
+task extend ID --children N`),
 and an agent at most `sessions.maxLive` sessions with a pod at once (5,
 running or held; a suspended session holds none, and a child's counts for
 its agent). Past that a new task is recorded and waits (`waiting for room:
 ...` in `carman queue`), and starts, oldest first, within a minute of a
 place freeing; a wake for one of its sessions waits to start in the
 dispatcher (`dispatch status` shows why). Neither is refused, a message
-to the agent neither. A task made of a message to the agent
+to the agent neither, and the session is told at its start how long it
+waited (for room, or for one of the `sessions.maxRunning` places). A task made of a message to the agent
 has a budget of `sessions.messageBudget` weighted tokens (20M) unless the
 message gives one. A message for a session whose task finished is a
 follow-up (ADR 0101): the session is resumed to answer and the
@@ -1145,12 +1148,30 @@ task asks, and to no open tree otherwise; another agent's answer does not
 start one. `dispatch task show
 ID` lists a task's follow-ups with who asked and what each used. Nothing
 reopens a task: new work on a finished one is a new task that follows it
-(`dispatch task create 'TITLE' --agent A --follows ID --done '...'`). A session puts a child on the strongest model only
-where its agent's entry says `hardChildren: N` (N in any 24 hours; yours
-are not counted); without it, naming the strongest model is refused, and
-a child that names no model takes the agent's own rather than its
-parent's, its record saying so (`model_not_inherited`). A pod of such an
-agent acts, in messages and on tasks, only as the session it was made for.
+(`dispatch task create 'TITLE' --agent A --follows ID --done '...'`). Each task may start
+`sessions.hardChildren` children on the strongest model (1; none for a
+task on it already) to make a decision its session could not after
+gathering data (`dispatcher task create 'DECIDE: ...' --decide
+--brief-file FILE`): that child decides, or escalates to you, and you are
+told, with how to answer it. More come from `hardChildren: N` on the
+agent's entry (N in any 24 hours beyond each task's own; yours are not
+counted) or from you (`dispatch task extend ID --strongest N`); past
+them, naming the strongest model is refused, and a child that names no
+model takes the agent's own rather than its parent's, its record saying
+so (`model_not_inherited`). A pod of such an agent acts, in messages and
+on tasks, only as the session it was made for.
+
+What happens when work reaches a budget or a deadline (ADR
+0102): at `sessions.warnAt` (80%) the session is told what
+is left and to plan to finish or ask; at the limit it gets one wrap-up
+turn (commit, push, and a hand-over with its status and what more it
+needs), cut only if still in a turn `sessions.handover.cutAfter` (10
+minutes) after it began. A child's limit goes to its parent's session,
+which gives more from its own remainder (`dispatcher task extend`); you
+are told only of a top-level task's, once, with that status, and give
+more with `dispatch task extend ID --budget N` (or `--deadline`). A
+session asks for more itself with `dispatcher task ask ID --budget N
+'WHY'`, which reaches its parent's session, or you for a top-level task.
 
 Each such task's session runs in pods of its own, one at a time, on a
 volume of its own (`session-ID`), from the agent's CronJob, which the chart

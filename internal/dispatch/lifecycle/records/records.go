@@ -77,6 +77,9 @@ const (
 	TaskSession     = "lifecycle.task.session" // a session was added to it
 	TaskHandover    = "lifecycle.task.handover"
 	TaskExtended    = "lifecycle.task.extended"
+	TaskWarned      = "lifecycle.task.warned" // its session told a limit is near
+	TaskAsked       = "lifecycle.task.asked"  // its session asked for more
+	TaskDecision    = "lifecycle.task.decision.escalated"
 	SessionStarted  = "lifecycle.session.started"
 	SessionPrefix   = "lifecycle.session."
 	SessionObserved = "lifecycle.session.observed" // what the meter saw, as projected
@@ -93,6 +96,11 @@ var (
 // WaitsRoom begins what a task waits on while its first session waits for
 // room (sessions.maxLive); StartHeld starts it when there is.
 const WaitsRoom = "waiting for room: "
+
+// WaitsMore begins what a child task waits on while it is held at a limit
+// that its parent's session may lift (its own budget or deadline, or the
+// cap of hand-overs): not the owner's to answer, so not escalated.
+const WaitsMore = "waiting for its parent: "
 
 // Task is a piece of work given to a session, and its record.
 type Task struct {
@@ -148,6 +156,31 @@ type Task struct {
 	// HandoverBase is how many hand-overs it had when the owner last let
 	// it go on; the cap (sessions.handover.max) counts those after.
 	HandoverBase int `json:"handover_base,omitempty"`
+	// DeadlineFrom is when its deadline was set (made, or extended): its
+	// warning comes at WarnAt of the time from then.
+	DeadlineFrom time.Time `json:"deadline_from,omitzero"`
+	// Warned is the budget and deadline its session was warned near, so
+	// that each is warned once; an extension warns again.
+	Warned *Warned `json:"warned,omitempty"`
+	// ChildLimit and HardLimit are what the owner or its parent's session
+	// raised its children and its children on the strongest model to;
+	// zero takes the installation's (sessions.maxChildren,
+	// sessions.hardChildren).
+	ChildLimit int `json:"child_limit,omitempty"`
+	HardLimit  int `json:"hard_limit,omitempty"`
+	// HeldBy is the task whose limit holds it after its hand-over (its
+	// own, or an ancestor's; its own at the cap), while it is held.
+	HeldBy string `json:"held_by,omitempty"`
+	// Asked is when its session last asked for more (Ask), cleared when
+	// it is given more: one ask an hour meanwhile.
+	Asked time.Time `json:"asked,omitzero"`
+	// Decision: a child on the strongest model made to decide what its
+	// parent's session could not after gathering data; it decides, or
+	// escalates to the owner, who is told.
+	Decision bool `json:"decision,omitempty"`
+	// HardGrant: a child on the strongest model made under its agent's
+	// grant (hardChildren on its entry), past what its parent task may.
+	HardGrant bool `json:"hard_grant,omitempty"`
 	// Follows is the finished task this one goes on from: new work asked
 	// of a finished task is a new task linked to it (ADR 0101).
 	Follows string `json:"follows,omitempty"`
@@ -158,6 +191,12 @@ type Task struct {
 	Created   time.Time  `json:"created"`
 	Changed   time.Time  `json:"changed"`
 	Finished  time.Time  `json:"finished,omitzero"`
+}
+
+// Warned is what a task's session was warned near.
+type Warned struct {
+	Budget   int64     `json:"budget,omitempty"`
+	Deadline time.Time `json:"deadline,omitzero"`
 }
 
 // Result is what a finished task gives back.
@@ -247,6 +286,12 @@ type Session struct {
 	// and its next pod tells it how at its first turn (and puts back what
 	// an archive kept); nil once told.
 	Resumed *Resumed `json:"resumed,omitempty"`
+	// RoomSince is when a wake of it was first held for room
+	// (sessions.maxLive); zero once it started.
+	RoomSince time.Time `json:"room_since,omitzero"`
+	// Waited is what its next turn is told of how long it waited to start
+	// (for room, or for a place among the sessions' pods); empty once told.
+	Waited string `json:"waited,omitempty"`
 	// FollowUp is the follow-up it answers now, after its task finished;
 	// nil when none. It ends when its pod goes, or at its budget, and goes
 	// on its task's FollowUps.
@@ -262,6 +307,10 @@ type HandoverAsk struct {
 	// Over is the task whose limit holds, at a budget or a deadline: the
 	// session's own or one above it.
 	Over string `json:"over,omitempty"`
+	// Turn is when its wrap-up turn began, at a limit: the first turn
+	// after the request. Its cut is reckoned from then, or from the
+	// request for a turn that was running.
+	Turn time.Time `json:"turn,omitzero"`
 }
 
 // Handover is what a session left the next one of its task.

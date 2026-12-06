@@ -702,6 +702,11 @@ func (c *command) routine(args []string) (err error) {
 		}
 		fmt.Fprintf(c.stdout, "== attempt %d of at most %d, %s ==\n", rung+1, len(ladder), model)
 		prompt := string(text) + carried + today
+		if before := c.routineCarry(); before != "" && c.conversation != "" {
+			// A session that takes the routine's task over from another
+			// (its hand-over, ADR 0102) goes on from where that one left it.
+			prompt = string(text) + "\n\n" + before + "\n" + carried + today
+		}
 		if c.conversation != "" {
 			// The session's conversation holds the routine once it is
 			// begun: an attempt after it is told only what is left.
@@ -817,6 +822,20 @@ func carryOver(a attempt, open []memory.Refusal, runs []string) string {
 			"or leave those entries as they are and say why in your report.\n", strings.Join(refusal.Entries, ", "), refusal.Reason)
 	}
 	return b.String()
+}
+
+// routineCarry is what a session's pod gives the routine's run to go on
+// from (CMEM_ROUTINE_CARRY_FILE): the hand-over of the session before.
+func (c *command) routineCarry() string {
+	p := c.getenv("CMEM_ROUTINE_CARRY_FILE")
+	if p == "" {
+		return ""
+	}
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(b))
 }
 
 // runUsage is the data of the run.usage event a routine's run emits: what

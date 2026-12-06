@@ -7,7 +7,8 @@
 #
 # Tried, in order: the agent's tick makes a lifecycle task for its routine
 # and waits on it; the task's session runs the routine in its pod (cmem
-# routine, in the session's conversation), which finishes the task done
+# routine, in the session's conversation), a message to the session in the
+# run reaching its harness between tool calls; the run finishes the task done
 # with the routine's report, and the tick done; the run's record
 # (run.usage) names the routine and the session; a message from the owner
 # afterwards is a follow-up (ADR 0101), a turn of the same session, resumed,
@@ -40,8 +41,12 @@ lbl="trial=$name"
 # run's last answer (its report).
 b64() { base64 -w0 2>/dev/null || base64 | tr -d '\n'; }
 mark="$(printf '%s\n' 'set -e' 'echo "routine $(date -u +%FT%TZ)" > mark' 'echo "ROUTINE-RAN in session ${DISPATCHER_SESSION:-none}, in $(pwd)"' | b64)"
+# A message to its own session in the run, as the dispatcher's warnings
+# and requests for a hand-over come (ADR 0102): read between tool calls.
+note="$(printf '%s\n' 'dispatcher send "session/$DISPATCHER_SESSION" "MIDRUN-NOTE: read between tool calls" >/dev/null' 'echo sent' | b64)"
 cat > "$work/definition/routines/trial-tick.md" <<EOF
 The trial's scheduled routine, scripted for the stand-in.
+stand-in: use Bash {"command":"echo $note | base64 -d | sh"}
 stand-in: use Bash {"command":"echo $mark | base64 -d | sh"}
 stand-in: tell results
 EOF
@@ -166,6 +171,9 @@ grep -qF "ROUTINE-RAN in session $session, in /session/work" <<<"$(field "$shown
     die "the task's report is not the routine's run in the session: $shown"
 grep -qF '"routine":"trial-tick"' <<<"$fin" || die "the task's end does not name its routine: $fin"
 step "the routine finished its task done: $(field "$shown" result.first | cut -c1-120)"
+midrun="$(await 30 message.sent 'MIDRUN-NOTE' | awk '{print $4}')"
+await 30 message.delivered "$midrun" '"how":"tool"' >/dev/null
+step "a message to the session in the routine's run reached its harness between tool calls ($midrun)"
 await 120 task.finished "$tick" '"done"' >/dev/null
 step "the tick $tick is done"
 
