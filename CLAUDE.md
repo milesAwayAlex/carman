@@ -226,7 +226,8 @@ Built so far:
   and why: the dispatcher's as `notice.sent` (or `notice.withheld`), with
   the event behind a message it sent of its own, and each call of
   `notify-owner` as `notice.called`, by the image's wrapper of that
-  command, failing open; readers list them with `dispatcher notices` (ADR
+  command, failing open, the caller's claim; readers list them with
+  `dispatcher notices`, without the words of others' notices (ADR
   new-every-notice-is-recorded, proposed).
 
 - The warm image (ADR 0041): agents' jobs start from the agent

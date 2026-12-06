@@ -43,6 +43,7 @@ import (
 	"carman/internal/dispatch/improve"
 	"carman/internal/dispatch/message"
 	"carman/internal/dispatch/meter"
+	"carman/internal/dispatch/notice"
 	"carman/internal/dispatch/trigger"
 )
 
@@ -795,6 +796,9 @@ const Withheld = "[withheld: a message between others; its sender, addressee and
 // words (message.sent, message.timed, message.refused) only where the
 // reader's agent sent it or it is for that agent or a session of its.
 func (s *Server) withoutWords(r *http.Request, agent string, e dispatch.Event, mine map[string]bool) json.RawMessage {
+	if strings.HasPrefix(e.Type, "notice.") {
+		return s.noticeWithoutWords(r, agent, e, mine)
+	}
 	if !strings.HasPrefix(e.Type, "message.") {
 		return e.Data
 	}
@@ -810,25 +814,84 @@ func (s *Server) withoutWords(r *http.Request, agent string, e dispatch.Event, m
 		_ = json.Unmarshal(m[k], &v)
 		return v
 	}
-	party := func(addr string) bool {
-		if addr == message.AgentAddress(agent) {
-			return true
-		}
-		id, ok := strings.CutPrefix(addr, "session/")
-		if !ok || s.Messages == nil {
-			return false
-		}
-		if known, seen := mine[id]; seen {
-			return known
-		}
-		x, found, err := s.Messages.Store.GetSession(r.Context(), id)
-		mine[id] = err == nil && found && x.Agent == agent
-		return mine[id]
-	}
-	if str("agent") == agent || party(str("to")) || party(str("from")) {
+	if str("agent") == agent || s.party(r, agent, str("to"), mine) || s.party(r, agent, str("from"), mine) {
 		return e.Data
 	}
 	m["body"], _ = json.Marshal(Withheld)
+	out, err := json.Marshal(m)
+	if err != nil {
+		return json.RawMessage(`{}`)
+	}
+	return out
+}
+
+// party says whether an address is the reader's agent or a session of it.
+func (s *Server) party(r *http.Request, agent, addr string, mine map[string]bool) bool {
+	if addr == message.AgentAddress(agent) {
+		return true
+	}
+	id, ok := strings.CutPrefix(addr, "session/")
+	if !ok || s.Messages == nil {
+		return false
+	}
+	if known, seen := mine[id]; seen {
+		return known
+	}
+	x, found, err := s.Messages.Store.GetSession(r.Context(), id)
+	mine[id] = err == nil && found && x.Agent == agent
+	return mine[id]
+}
+
+// WithheldNotice stands in a notice's record for its words, for a reader
+// whose agent did not raise it.
+const WithheldNotice = "[withheld: a notice raised by another; who raised it, why, and when are here, its words are theirs]"
+
+// noticeWithoutWords is a record of a notice as a named reader sees it:
+// its title and text only where the reader's agent raised it (its call of
+// notify-owner, its message to the owner), or where it is the dispatcher's
+// about its own log (a job's end, a miss), which the reader reads anyway.
+// A notice of a message the dispatcher sent is that message's words, which
+// a reader does not read either. Who raised it and why stay.
+func (s *Server) noticeWithoutWords(r *http.Request, agent string, e dispatch.Event, mine map[string]bool) json.RawMessage {
+	var m map[string]json.RawMessage
+	if json.Unmarshal(e.Data, &m) != nil {
+		return json.RawMessage(`{}`)
+	}
+	_, title := m["title"]
+	_, text := m["text"]
+	if !title && !text {
+		return e.Data // notice.replaced: which event, and why; no words
+	}
+	str := func(k string) string {
+		var v string
+		_ = json.Unmarshal(m[k], &v)
+		return v
+	}
+	keep := false
+	switch e.Type {
+	case notice.TypeCalled:
+		keep = str("agent") != "" && str("agent") == agent
+	default:
+		about := str("about")
+		if about == "" { // a record from before it said: by the event's ID
+			about, _, _ = strings.Cut(str("event"), "/")
+		}
+		switch {
+		case about == "":
+		case about != notice.TypeMessage:
+			keep = true
+		default:
+			keep = str("from") != "dispatcher" && (str("agent") != "" && str("agent") == agent || s.party(r, agent, str("from"), mine))
+		}
+	}
+	if keep {
+		return e.Data
+	}
+	for _, k := range []string{"title", "text", "link"} {
+		if _, has := m[k]; has {
+			m[k], _ = json.Marshal(WithheldNotice)
+		}
+	}
 	out, err := json.Marshal(m)
 	if err != nil {
 		return json.RawMessage(`{}`)

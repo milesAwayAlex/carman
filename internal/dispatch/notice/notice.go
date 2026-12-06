@@ -86,6 +86,10 @@ type Given struct {
 	// RaisedBy is who raised it: the sender of a message to the owner, or
 	// the dispatcher for what it saw in its log.
 	RaisedBy string `json:"raised_by"`
+	// From and Agent are the sender of the message it is about, and its
+	// agent: whose words it carries, for a reader of the log.
+	From  string `json:"from,omitempty"`
+	Agent string `json:"agent,omitempty"`
 	// Because is the event that made it: the one it is about, or, for a
 	// message the dispatcher sent of its own, what made it send that.
 	Because *message.Cause `json:"because,omitempty"`
@@ -120,6 +124,15 @@ type Called struct {
 	// Withheld says what of its words the log does not keep, if anything.
 	Withheld string    `json:"withheld,omitempty"`
 	At       time.Time `json:"at"`
+}
+
+// sender is the sender of the message an event is, and its agent.
+func sender(r dispatch.Record) (from, agent string) {
+	var m message.Message
+	if r.Type != TypeMessage || json.Unmarshal(r.Data, &m) != nil {
+		return "", ""
+	}
+	return m.From, m.Agent
 }
 
 // raised says who raised the notice an event gives, and why.
@@ -323,6 +336,7 @@ func (n *Notifier) handle(ctx context.Context, r dispatch.Record) error {
 	}
 	given := Given{Notice: sent, About: r.Type, Replaced: sent != no}
 	given.RaisedBy, given.Because = raised(r)
+	given.From, given.Agent = sender(r)
 	if !n.Enabled {
 		data, _ := json.Marshal(given)
 		return n.Log.Emit(ctx, dispatch.Event{ID: TypeWithheld + "/" + r.ID, Type: TypeWithheld, Source: Source, Subject: r.Subject, Data: data})

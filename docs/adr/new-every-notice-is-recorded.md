@@ -54,11 +54,32 @@ did not have the installation's commands on its PATH (it does not source
 
 **`notice.*` is the dispatcher's to write**, through these two ways; an
 agent cannot emit such an event through the log's door. Agents named as
-readers of the log (`dispatcher.readers`) read the records whole
-(`dispatcher notices`, or `dispatcher log --type notice.sent`); the words
-of messages between others, the owner's replies among them, stay withheld
-as before. A notice of a message carries its first line, which went to
-the notice channel already and is not more private than the log.
+readers of the log (`dispatcher.readers`) read every record of a notice
+(`dispatcher notices`, or `dispatcher log --type notice.sent`) with who
+raised it, why, its urgency and its time, which answers what sent it.
+Its words (title, text, link) they read only where their own agent
+raised it (its call of `notify-owner`, its message to the owner), or
+where the dispatcher raised it about its own log (a job that failed, a
+run missed), which the reader reads anyway. A notice of anybody else's
+message to the owner, the dispatcher's own messages among them, is that
+message's words, and ADR 0051 withholds those from readers: it is
+withheld in the record as in the message. The dispatcher's messages are
+traced by their `because`, an event a reader reads whole (for a rest, the
+meter's `model.binding` with what found it and how many were bound).
+
+**A record of a call is the caller's word.** `by`, `agent` and `pod` are
+what the caller's token says. The rest is what the caller said: that it
+ran `notify-owner` at all, with those words, the exit code, the task.
+The session is kept as the caller's only where the dispatcher knows it
+as a session of the caller's agent, not running in another pod; in a
+standing pod with several sessions one may name another, so it is the
+agent's word there too (`claimed_session` where not even that holds).
+Whoever reads `notice.called` as evidence (the surveyor's evidence among
+them) takes it as a claim. The record follows the documented form of the
+command (`--urgency`, `--importance`, `--link`, TITLE, TEXT); one in
+another form is said on the command's standard error as not recorded,
+and the notice still goes. Nothing yet bounds how many records a caller
+writes.
 
 **The account-rested notice names its trigger.** The meter's event of a
 rest says what found it (`asked_by`, the session whose request was

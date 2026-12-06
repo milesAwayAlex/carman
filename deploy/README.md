@@ -912,8 +912,10 @@ sender of a message to the owner or, for a message the dispatcher sent of
 its own (an account that rests, a session cut again and again), the event
 behind it; and every call of `notify-owner` an agent or a job made itself
 as `notice.called`, with the caller as its token says, the task and the
-command's exit code. The owner, and agents in `dispatcher.readers`, list
-them:
+command's exit code (the caller's word, past who it is). The owner lists
+them all; agents in `dispatcher.readers` list them with who raised each
+and why, and the words only of their own agent's notices and of the
+dispatcher's about its own log:
 
 ```sh
 scripts/deploy.sh devvm dispatch notices [--last 50]   # or, in a reader's pod: dispatcher notices

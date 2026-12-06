@@ -122,10 +122,12 @@ sender of a message to the owner, or, for a message the dispatcher sends
 of its own, the event that made it send it (`because` on the message);
 and a call of the installation's `notify-owner` that an agent or a job
 makes itself as `notice.called`, recorded by the image's wrapper of that
-command after it ran, by the caller's token, failing open. `notice.*` is
-the dispatcher's to write, and an agent named as a reader of the log
-reads these whole (`dispatcher notices`), not the words of messages
-between others.
+command after it ran, by the caller's token, failing open; what the
+caller says in it is its claim. `notice.*` is the dispatcher's to write.
+An agent named as a reader of the log reads who raised each notice, why
+and when (`dispatcher notices`); its words only where its own agent
+raised it or it is the dispatcher's about its own log, since a notice of
+a message is that message's words.
 (2026-11-25) Such a run has its agent's time limit (the Job's deadline,
 plus ten minutes; thirty minutes where there is none) and records its cost
 as `run.usage`, as a routine's run does.

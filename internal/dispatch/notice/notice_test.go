@@ -326,7 +326,8 @@ func TestR10EveryNoticeIsRecordedWithWhoRaisedItAndWhy(t *testing.T) {
 		g.About != TypeMessage || !strings.Contains(g.Text, "account b was refused") || g.Task != f.submitted[0].ID {
 		t.Errorf("the dispatcher's own message: %+v", g)
 	}
-	if g := sent[1]; g.RaisedBy != "session/s-1234567890 (agent builder, session review)" || g.Because == nil || g.Because.Type != TypeMessage {
+	if g := sent[1]; g.RaisedBy != "session/s-1234567890 (agent builder, session review)" || g.Because == nil || g.Because.Type != TypeMessage ||
+		g.From != "session/s-1234567890" || g.Agent != "builder" {
 		t.Errorf("a session's message: %+v (because %+v)", g, g.Because)
 	}
 	if g := sent[2]; g.RaisedBy != "dispatcher" || g.Because == nil || g.Because.Type != kube.TypeRunMissed || g.Title != "agent-y did not run" {

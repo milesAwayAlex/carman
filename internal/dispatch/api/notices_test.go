@@ -92,17 +92,30 @@ func TestR10ACallOfNotifyOwnerIsRecorded(t *testing.T) {
 			t.Errorf("an agent emits %s: %d, want 403", typ, code)
 		}
 	}
-	// A reader reads them whole, beside a notice the dispatcher sent.
+	// A reader reads who raised each and why; the words only of its own,
+	// and of the dispatcher's about its own log.
+	if code, body := call("platform.pod.token", "POST", "/v1/notices", `{"title":"Platform's own notice","text":"its words"}`); code != 200 {
+		t.Fatalf("a call from the reader's pod: %d %s", code, body)
+	}
 	sent, _ := json.Marshal(notice.Given{Notice: notice.Notice{Title: "A message from dispatcher", Text: "The model's account b was refused by the API."},
-		About: message.TypeSent, RaisedBy: "dispatcher", Because: &message.Cause{Event: "meter/model.binding/1", Type: "model.binding", Source: "meter"}})
+		About: message.TypeSent, RaisedBy: "dispatcher", From: "dispatcher", Agent: "dispatcher", Because: &message.Cause{Event: "meter/model.binding/1", Type: "model.binding", Source: "meter"}})
 	_ = store.Emit(context.Background(), dispatch.Event{ID: "notice.sent/1", Type: notice.TypeSent, Subject: "m1", Data: sent})
+	job, _ := json.Marshal(notice.Given{Notice: notice.Notice{Title: "agent-x failed", Text: "The Job agent-x-1 failed."}, About: "job.ended", RaisedBy: "dispatcher"})
+	_ = store.Emit(context.Background(), dispatch.Event{ID: "notice.sent/2", Type: notice.TypeSent, Subject: "agent-x", Data: job})
 	ev, _ := json.Marshal(message.Message{ID: "m9", From: "owner", To: "agent/builder", Body: "the owner's answer to builder"})
 	_ = store.Emit(context.Background(), dispatch.Event{ID: "message.sent/m9", Type: message.TypeSent, Subject: "m9", Data: ev})
-	if code, body := call("platform.pod.token", "GET", "/v1/events?type=notice.called&last=5", ""); code != 200 || !strings.Contains(body, "A pull request waits") || !strings.Contains(body, `"by":"backup"`) {
+	code, body := call("platform.pod.token", "GET", "/v1/events?type=notice.called&last=5", "")
+	if code != 200 || strings.Contains(body, "A pull request waits") || strings.Contains(body, "It needs a review") || !strings.Contains(body, `"by":"agent/builder"`) ||
+		!strings.Contains(body, `"by":"backup"`) || !strings.Contains(body, "Platform's own notice") || !strings.Contains(body, "withheld: a notice raised by another") {
 		t.Errorf("calls, as the named reader: %d %s", code, body)
 	}
-	if code, body := call("platform.pod.token", "GET", "/v1/events?type=notice.sent&last=5", ""); code != 200 || !strings.Contains(body, "account b was refused") || !strings.Contains(body, `"type":"model.binding"`) {
+	code, body = call("platform.pod.token", "GET", "/v1/events?type=notice.sent&last=5", "")
+	if code != 200 || strings.Contains(body, "account b was refused") || !strings.Contains(body, `"type":"model.binding"`) || !strings.Contains(body, `"raised_by":"dispatcher"`) ||
+		!strings.Contains(body, "The Job agent-x-1 failed.") {
 		t.Errorf("sent notices, as the named reader: %d %s", code, body)
+	}
+	if _, body := call("o", "GET", "/v1/events?type=notice.sent&last=5", ""); !strings.Contains(body, "account b was refused") {
+		t.Errorf("sent notices, as the owner: %s", body)
 	}
 	if code, body := call("platform.pod.token", "GET", "/v1/events?type=message.sent&last=5", ""); code != 200 || strings.Contains(body, "the owner's answer to builder") {
 		t.Errorf("the owner's answer to another, as the named reader: %d %s", code, body)
