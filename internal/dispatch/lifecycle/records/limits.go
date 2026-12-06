@@ -290,7 +290,14 @@ func (s *Service) Ask(ctx context.Context, c message.Caller, session, id string,
 	}
 	if s.Tell != nil {
 		if err := s.Tell(ctx, to, body); err != nil {
-			return to, fmt.Errorf("the ask is recorded and was not sent (%v); say it again", err)
+			// Not sent: not counted, so it may be said again at once.
+			if _, e := s.act(ctx, id, func(_ Tx, t *Task) (string, map[string]any, error) {
+				t.Asked = time.Time{}
+				return TaskAsked, map[string]any{"unsent": true}, nil
+			}); e != nil {
+				return to, fmt.Errorf("the ask was not sent (%v), and is still counted (%v); ask again in an hour", err, e)
+			}
+			return to, fmt.Errorf("the ask was not sent (%v); say it again", err)
 		}
 	}
 	return to, nil
@@ -495,6 +502,7 @@ func holdAt(tx Tx, t *Task, words, over string) error {
 			o = x
 		}
 	}
+	t.HeldBy = over
 	if o.Parent == "" {
 		t.State, t.Waits = Escalated, heldWaits(words, over)
 		return nil
@@ -506,6 +514,7 @@ func holdAt(tx Tx, t *Task, words, over string) error {
 // holdCapped holds a task at the cap of hand-overs: for the owner when it
 // is top-level, for its parent's session otherwise.
 func (s *Service) holdCapped(t *Task, n int) {
+	t.HeldBy = t.ID
 	cap := fmt.Sprintf("its sessions have handed it over %d times since it was last let go on, past what the installation lets a task go on from by itself (sessions.handover.max: %d)", n, s.maxHandovers())
 	if t.Parent == "" {
 		t.State, t.Waits = Escalated, fmt.Sprintf("%s; the next starts with the last hand-over when the owner lets it: dispatcher task extend %s", cap, t.ID)

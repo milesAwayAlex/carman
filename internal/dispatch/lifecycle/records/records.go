@@ -161,6 +161,9 @@ type Task struct {
 	// sessions.hardChildren).
 	ChildLimit int `json:"child_limit,omitempty"`
 	HardLimit  int `json:"hard_limit,omitempty"`
+	// HeldBy is the task whose limit holds it after its hand-over (its
+	// own, or an ancestor's; its own at the cap), while it is held.
+	HeldBy string `json:"held_by,omitempty"`
 	// Asked is when its session last asked for more (Ask), cleared when
 	// it is given more: one ask an hour meanwhile.
 	Asked time.Time `json:"asked,omitzero"`

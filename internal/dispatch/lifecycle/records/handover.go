@@ -650,7 +650,13 @@ func (s *Service) continueUnder(ctx context.Context, id string) []string {
 			}
 			if why != "" {
 				ws, ww := t.State, t.Waits
-				if over == t.ID && !strings.Contains(ww, "extend "+t.ID+" ") {
+				// HeldBy: the task that held it; the words, for a record from
+				// before the field.
+				before := t.HeldBy
+				if before == "" && strings.Contains(ww, "extend "+t.ID+" ") {
+					before = t.ID
+				}
+				if over == t.ID && before != t.ID {
 					// Held now by its own limit, where another's held it: told
 					// to its own giver with its hand-over, as a new hold is.
 					own = words
@@ -744,7 +750,7 @@ func (s *Service) continueHeld(tx Tx, t *Task) (string, error) {
 			return "", err
 		}
 	}
-	t.State, t.Waits = Open, ""
+	t.State, t.Waits, t.HeldBy = Open, "", ""
 	t.HandoverBase = len(t.Handovers)
 	return ns.ID, nil
 }

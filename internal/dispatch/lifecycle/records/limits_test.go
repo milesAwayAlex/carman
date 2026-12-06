@@ -244,6 +244,14 @@ func TestR7ASessionAsksForMore(t *testing.T) {
 	if to := must[string](t)(s.Ask(ctx, pa, rs.ID, root.ID, More{Deadline: time.Now().Add(time.Hour)}, "Done: most. Left: one review.")); to != message.Owner {
 		t.Fatalf("a top-level task's ask went to %s", to)
 	}
+	// An ask that was not sent is not counted: said again, it goes.
+	s.Tell = func(context.Context, string, string) error { return errors.New("the dispatcher is down") }
+	if _, err := s.Ask(ctx, pa, ks.ID, k.ID, More{Budget: 2600}, "Left: the tests."); err == nil || !strings.Contains(err.Error(), "say it again") {
+		t.Fatalf("an ask not sent: %v", err)
+	}
+	s.Tell = tl.tell
+	must[string](t)(s.Ask(ctx, pa, ks.ID, k.ID, More{Budget: 2600}, "Left: the tests."))
+	c.add(61 * time.Minute)
 	if _, err := s.Ask(ctx, pa, rs.ID, k.ID, More{Budget: 5}, "x"); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("asking for another task: %v", err)
 	}
