@@ -31,8 +31,9 @@ for routine in "$@"; do
     if [ "${CMEM_ROUTINE_TOOLS:-}" = all ] && command -v notify-owner >/dev/null; then
         prompt="/tmp/routine-$routine.md"
         cat "$file" /usr/local/lib/agent-attention.md > "$prompt"
-        # And of the folder it shares with the owner's machine, if any.
-        [ -z "${AGENT_SHARE:-}" ] || agent-share >> "$prompt" 2>/dev/null || true
+        # And of the folder it shares with the owner's machine, if any,
+        # what is wrong with it first.
+        [ -z "${AGENT_SHARE:-}" ] || agent-share >> "$prompt" 2>&1 || true
         file="$prompt"
     fi
     # A run a rule started (ADR 0063) is told what triggered it: the rule,

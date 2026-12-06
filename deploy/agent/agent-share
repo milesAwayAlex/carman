@@ -10,6 +10,7 @@
 share="${AGENT_SHARE:-}"
 owner="${AGENT_SHARE_OWNER_PATH:-$share}"
 warn="${AGENT_SHARE_WARN_MB:-1024}"
+fstype="${AGENT_SHARE_FSTYPE:-}"
 mode="${1:-guide}"
 
 if [ -z "$share" ]; then
@@ -18,9 +19,14 @@ if [ -z "$share" ]; then
     exit 1
 fi
 
-# The folder's mount options, as this pod has them.
+# The folder's mount options and file system, as this pod has them
+# (AGENT_SHARE_MOUNTINFO: for the checks).
+mountinfo="${AGENT_SHARE_MOUNTINFO:-/proc/self/mountinfo}"
 noexec() {
-    awk -v p="$share" '$5 == p { n = split($6, o, ","); for (i = 1; i <= n; i++) if (o[i] == "noexec") found = 1 } END { exit !found }' /proc/self/mountinfo 2>/dev/null
+    awk -v p="$share" '$5 == p { n = split($6, o, ","); for (i = 1; i <= n; i++) if (o[i] == "noexec") found = 1 } END { exit !found }' "$mountinfo" 2>/dev/null
+}
+mounted_on() {
+    awk -v p="$share" '$5 == p { for (i = 7; i < NF; i++) if ($i == "-") { t = $(i + 1); break } } END { print t }' "$mountinfo" 2>/dev/null
 }
 
 check() {
@@ -28,11 +34,24 @@ check() {
         echo "agent-share: $share is not here; nothing can be given to the owner there" >&2
         return
     fi
+    # A node path that was not the owner's folder when the pod started
+    # (the share not mounted yet, or gone) is a directory of the node's own
+    # disk: what is written there, the owner never sees.
+    on="$(mounted_on)"
+    if [ -n "$fstype" ] && [ -n "$on" ] && [ "$on" != "$fstype" ]; then
+        echo "agent-share: $share is on $on, not $fstype: it is not the owner's folder (the share was not mounted on the node when this pod started); the owner will not see what is put there" >&2
+    fi
     # Written, not asked: the folder's owner and mode as seen here are not
     # always what its file system does.
     probe="$(mktemp "$share/.agent-share.XXXXXX" 2>/dev/null)" && rm -f "$probe" ||
-        echo "agent-share: $share cannot be written; it was made by the node, not by this agent (agent.share.nodePath should be writable by uid 10001)" >&2
-    used="$(du -sm "$share" 2>/dev/null | cut -f1)"
+        echo "agent-share: $share (${on:-file system unknown}) cannot be written: the node made it, not this agent, either because agent.share.nodePath is not writable by uid 10001 or because the share was not mounted there" >&2
+    # Only plain files are for the owner: a link is followed on the owner's
+    # machine, to whatever it names there, and a FIFO hangs a reader.
+    odd="$(find "$share" -mindepth 1 ! -type f ! -type d 2>/dev/null | head -5 | tr '\n' ' ' | sed 's/ $//')"
+    [ -z "$odd" ] || echo "agent-share: $share holds what is not a plain file or folder (a link, a FIFO...): ${odd}; remove it, the owner's machine would follow or hang on it" >&2
+    bound=""
+    ! command -v timeout >/dev/null 2>&1 || bound="timeout 10"
+    used="$($bound du -sm "$share" 2>/dev/null | cut -f1)"
     if [ -n "$used" ] && [ "$used" -gt "$warn" ] 2>/dev/null; then
         echo "agent-share: $share holds ${used} MiB, more than the ${warn} MiB it is meant for; remove what is done with" >&2
     fi
@@ -49,7 +68,7 @@ $owner on the owner's machine: name it there in the notice
 says how.
 EOF
     exit 0 ;;
-guide) ;;
+guide) check ;;
 *) echo "usage: agent-share [check|help]" >&2; exit 2 ;;
 esac
 
@@ -67,7 +86,8 @@ too long for a notice):
 
 1. Keep it in your own repository and commit it there: its history is
    kept there, not in $share.
-2. Copy it into $share, as a plain file.
+2. Copy it into $share, as a plain file: never a link (the owner's
+   machine follows it to whatever it names there) or a FIFO.
 3. Tell the owner with \`notify-owner\`, naming it as the owner sees it,
    \`$owner/NAME\`, and saying whether they are to read it or edit it in
    place, and to tell you when they are done.
@@ -81,4 +101,3 @@ a tool's configuration: not a script, a binary, a hook. $ran Keep it
 small (you are warned above $warn MiB), and remove a file once the work
 on it is done.
 EOF
-check

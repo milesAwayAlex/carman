@@ -49,8 +49,8 @@ an agent's job template (the session runner's Jobs). An entry with
 
 **The pod sees its own folder alone.** The volume is the node directory
 (`hostPath`, `DirectoryOrCreate`), and the agent's container mounts it
-with `subPath: NAME`; no container of the agent's mounts the directory
-itself. The node path is one path for every agent, so a policy that admits
+with `subPath: NAME`; no container that runs the agent mounts the
+directory itself. The node path is one path for every agent, so a policy that admits
 node directories by path (the dispatcher's admission policy, ADR
 new-session-lifecycle) has one more path to admit, and no path per agent.
 
@@ -66,9 +66,12 @@ writable by the agents' user: made by the machine's owner once.
 **The pod is told where it is.** `AGENT_SHARE` (`/share`),
 `AGENT_SHARE_OWNER_PATH` (`OWNERPATH/NAME`) and `AGENT_SHARE_WARN_MB`.
 `agent-share`, a command of the image, prints how to give the owner a file
-and read the edits back, with the owner's path; `agent-share check` says
-only what is wrong (the folder cannot be written, or holds more than
-`agent.share.warnMB`, 1024 MiB unless set). The check runs at each pod's
+and read the edits back, with the owner's path, after what is wrong with
+the folder; `agent-share check` says only what is wrong: the folder cannot
+be written; it holds more than `agent.share.warnMB` (1024 MiB unless set);
+it holds something that is not a plain file or folder (a link, a FIFO);
+or it is on another file system than `agent.share.fsType` names (empty:
+not checked). The check runs at each pod's
 start (`agent_setup`) and before each `notify-owner`, and holds nothing
 back. A job with every tool has the guide after its routine, beside
 `attention.md`; `notify-owner --help` ends with where a document for the
@@ -90,6 +93,15 @@ with `noexec` that the node path points at, which a bind mount into the
 pod keeps. The reference machine's mount is not `noexec`, so there the
 rule rests with the agent's instructions; `agent-share` says which holds.
 
+**Tolerant, not refused.** The volume is `DirectoryOrCreate`, so a node
+path that is not the owner's folder when a pod starts (the node's
+kubelet up before the share is mounted, or the share gone) is made on the
+node's own disk, and that pod keeps it until it starts again. A pod that
+will not start for want of a shared folder is worse than one that starts
+and says so: with `agent.share.fsType` (`virtiofs` for a virtual
+machine's shared folder) the check says the folder is not the owner's,
+and the agent is not to tell the owner of a file there.
+
 **Size.** A node directory has no size the cluster can cap. The warning
 above is what there is; the owner's machine's disk is the limit.
 
@@ -101,7 +113,20 @@ owner's user. What an agent puts there, the owner's machine has: a file
 named to look like something else, a large file, or many. What runs on
 the owner's machine and reads that folder (an editor's plugins, a
 previewer, an indexer, a sync client if the folder is synced) reads what
-an agent wrote. In the other direction, anything on the owner's machine
+an agent wrote.
+
+**Links.** A symbolic link an agent makes in its folder is made on the
+owner's machine (virtiofs), and resolved there, to whatever it names on
+that machine: `draft.md` can name a file of the owner's own. A previewer
+or indexer follows it; an editor that saves by writing a new file and
+renaming it over the old replaces the link with a plain file holding the
+target's content as edited, which the agent then reads back as the
+owner's edit. In the pod a link resolves in the pod, so nothing escapes
+there; the risk is on the owner's machine. A FIFO there hangs whatever
+reads it. `agent-share check` names anything in the folder that is not a
+plain file or folder, which catches an accident and not a hostile agent;
+the owner opens only plain files there, and checks one that names a
+document of theirs before editing it. In the other direction, anything on the owner's machine
 that can write the folder can put words before an agent, which the agent
 may take for the owner's; the agent is told to read a file there as the
 owner's edit only when the owner said so.
@@ -121,11 +146,14 @@ agent's file there with a program that runs its content.
 
 - The installation that turns it on names the node path and the owner's
   path in its values; the machine's owner makes the node directory once,
-  writable by uid 10001, and may give the node a `noexec` bind mount of it.
+  writable by uid 10001, and may give the node a `noexec` bind mount of it;
+  the values name its file system (`agent.share.fsType`).
 - The dispatcher's admission policy (on its own branch, not yet merged)
   admits node directories by path: it has to admit `agent.share.nodePath`
   beside the `hostPaths`, for jobs and for session Jobs, where a share is
-  on.
+  on, trimmed of a trailing `/` as `agent.shareNodePath` trims it; its
+  check that the policy keeps step with the templates should render with
+  a share on.
 - Whether the guest sees the owner's edits at once, given the guest's
   attribute caching, is for the machine to show: an edit on the laptop,
   saved in place and saved by renaming a new file over the old, read in a

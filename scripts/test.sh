@@ -87,6 +87,16 @@ warned="$(AGENT_SHARE="$fake/share" AGENT_SHARE_WARN_MB=1 sh deploy/agent/agent-
     AGENT_SHARE="$fake/share" AGENT_SHARE_OWNER_PATH='~/shared/job' sh deploy/agent/agent-share 2>/dev/null | grep -q '`~/shared/job/NAME`' &&
     ! sh deploy/agent/agent-share >/dev/null 2>&1 ||
     { echo "deploy/agent/agent-share: a folder past its size is not said, a folder within it is, or the guide does not name the owner's path: $warned" >&2; rm -rf "$fake"; exit 1; }
+# A link or a FIFO in the folder is said (the owner's machine follows a
+# link to what it names there), and so is a folder on another file system
+# than the owner's, the node's own disk.
+rm -f "$fake/share/big"; ln -s /etc/hostname "$fake/share/draft.md"
+printf '36 35 0:40 / %s rw,relatime - ext4 /dev/vdb1 rw\n' "$fake/share" > "$fake/mountinfo"
+warned="$(AGENT_SHARE="$fake/share" AGENT_SHARE_FSTYPE=virtiofs AGENT_SHARE_MOUNTINFO="$fake/mountinfo" sh deploy/agent/agent-share check 2>&1)"
+grep -q 'draft.md; remove it' <<<"$warned" && grep -q 'is on ext4, not virtiofs' <<<"$warned" &&
+    ! AGENT_SHARE="$fake/share" AGENT_SHARE_FSTYPE=ext4 AGENT_SHARE_MOUNTINFO="$fake/mountinfo" sh deploy/agent/agent-share check 2>&1 | grep -q 'is on' ||
+    { echo "deploy/agent/agent-share: a link in the folder, or a folder off the owner's file system, is not said (or one on it is): $warned" >&2; rm -rf "$fake"; exit 1; }
+rm -f "$fake/share/draft.md"
 if [ "$(id -u)" != 0 ]; then
     chmod a-w "$fake/share"
     AGENT_SHARE="$fake/share" sh deploy/agent/agent-share check 2>&1 | grep -q 'cannot be written' ||

@@ -1541,7 +1541,11 @@ agents cannot write them; for `noexec`, point the node path at a bind
 mount of it with that option, which a `hostPath` cannot carry itself.
 `agent-share` in a pod says where the folder is on both sides and what is
 wrong with it. Pods can write into that folder of the owner's machine:
-keep it out of anything that syncs it elsewhere or runs what is in it.
+keep it out of anything that syncs it elsewhere or runs what is in it,
+and open only plain files there (an agent's link is followed on the
+owner's machine, to whatever it names). `agent.share.fsType` (for a
+virtual machine's shared folder, `virtiofs`) warns an agent whose folder
+is on the node's own disk, the share not mounted when its pod started.
 
 A schedule is kept by the cluster, so it is only as punctual as the cluster
 is awake. On a laptop that sleeps, a run whose time passed is started when

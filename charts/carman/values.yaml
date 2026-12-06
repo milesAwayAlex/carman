@@ -398,6 +398,12 @@ agent:
     ownerPath: ""
     # An agent is warned when its folder holds more than this (MiB).
     warnMB: 1024
+    # The file system the owner's folder is on as the node sees it (virtiofs
+    # for a virtual machine's shared folder, for example). An agent whose
+    # folder is on another, the node's own disk because the share was not
+    # mounted when its pod started, is warned that the owner will not see
+    # it. Empty: not checked.
+    fsType: ""
   # How long a finished run's pod is kept, for its log. Its image stays on
   # the node as long; the conversation is kept elsewhere (sessionStorage).
   keepFinishedSeconds: 259200

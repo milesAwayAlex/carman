@@ -120,7 +120,7 @@ func env(c map[string]any, name string) (string, bool) {
 // own templates, have none. ADR new-shared-folder: the owner reviews a
 // document an agent put there.
 func TestR9_EachAgentSharesItsOwnFolder(t *testing.T) {
-	docs, err := helmTemplate(t, "--set", "agent.share.nodePath=/srv/share/", "--set", "agent.share.ownerPath=~/share",
+	docs, err := helmTemplate(t, "--set", "agent.share.nodePath=/srv/share/", "--set", "agent.share.ownerPath=~/share", "--set", "agent.share.fsType=virtiofs",
 		"--set-json", `agents=[{"name":"desk","interactive":true},{"name":"job","routines":["x"]},`+
 			`{"name":"later","routines":["x"],"dispatched":true,"schedule":"0 * * * *"},{"name":"quiet","routines":["x"],"share":false}]`)
 	if err != nil {
@@ -178,6 +178,9 @@ func TestR9_EachAgentSharesItsOwnFolder(t *testing.T) {
 		}
 		if v, _ := env(agent, "AGENT_SHARE"); v != "/share" {
 			t.Errorf("%s: AGENT_SHARE is %q", p.where, v)
+		}
+		if v, _ := env(agent, "AGENT_SHARE_FSTYPE"); v != "virtiofs" {
+			t.Errorf("%s: the owner's folder's file system is %q, not virtiofs", p.where, v)
 		}
 		if v, _ := env(agent, "AGENT_SHARE_OWNER_PATH"); v != "~/share/"+name {
 			t.Errorf("%s: the owner's path is %q, not ~/share/%s", p.where, v, name)

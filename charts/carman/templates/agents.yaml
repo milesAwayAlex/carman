@@ -115,6 +115,10 @@ containers:
         value: {{ printf "%s/%s" ($root.Values.agent.share.ownerPath | default $share | trimSuffix "/") .name | quote }}
       - name: AGENT_SHARE_WARN_MB
         value: {{ $root.Values.agent.share.warnMB | default 1024 | int64 | quote }}
+      {{- with $root.Values.agent.share.fsType }}
+      - name: AGENT_SHARE_FSTYPE
+        value: {{ . | quote }}
+      {{- end }}
       {{- end }}
       {{- with (.effort | default $root.Values.agent.effort) }}
       {{- if not (has . (list "low" "medium" "high" "xhigh" "max")) }}{{ fail (printf "agents: effort %q is not one of low, medium, high, xhigh, max" .) }}{{ end }}
