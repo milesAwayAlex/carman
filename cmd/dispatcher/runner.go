@@ -83,7 +83,7 @@ func (w *sessionRunning) wire(work context.Context, rec *records.Service, starte
 		w.none.Store(true)
 		return nil
 	}
-	r := &runner.Runner{Config: w.cfg, Records: rec, Kube: starter.Client, Starter: starter, Submit: d.Submit, Explain: d.Explain,
+	r := &runner.Runner{Config: w.cfg, Records: rec, Kube: starter.Client, Starter: starter, Submit: d.Submit, Explain: d.Explain, Emit: d.Emit,
 		Tell: rec.Tell,
 		Escalate: func(ctx context.Context, task, why string) error {
 			_, err := rec.SetStateAs(ctx, "dispatcher", task, records.Escalated, why)

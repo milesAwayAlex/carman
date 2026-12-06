@@ -163,8 +163,9 @@ type Starter interface {
 
 // Stopper ends the pods of a session that has ended (the runner deletes
 // its pods). A Starter that is one is asked to, for the sessions of a task
-// finished or cancelled by anyone other than its own session; a session
-// that finished its own task ends its pod when its turn is over.
+// finished or cancelled, those that ended before with it (handed over)
+// too; a session that finished its own task ends its pod when its turn
+// is over.
 type Stopper interface {
 	Stop(ctx context.Context, sessionID string) error
 }
@@ -664,7 +665,7 @@ func (s *Service) act(ctx context.Context, id string, change func(tx Tx, t *Task
 	var out Task
 	var told string
 	var finished, byParent, own bool
-	var ended []string
+	var ended, before []string
 	err := s.Store.Update(ctx, func(tx Tx) error {
 		t, ok, err := tx.Task(id)
 		if err != nil {
@@ -690,7 +691,7 @@ func (s *Service) act(ctx context.Context, id string, change func(tx Tx, t *Task
 		// and is recorded as its finish, whatever else it records.
 		finished = !Finished(was) && Finished(t.State)
 		if finished {
-			if ended, err = endSessions(tx, t); err != nil {
+			if ended, before, err = endSessions(tx, t); err != nil {
 				return err
 			}
 			if typ != TaskFinished {
@@ -701,10 +702,15 @@ func (s *Service) act(ctx context.Context, id string, change func(tx Tx, t *Task
 		}
 		return taskEvent(tx, typ, t, data)
 	})
-	// Its pods are ended at once, unless its own session finished it,
-	// whose pod ends when the turn that did it is over.
-	if err == nil && !own {
-		s.stop(ctx, ended)
+	// Its pods are ended at once, those of sessions that ended before
+	// (handed over, still in a turn) too, but not the pod of its own
+	// session that finished it, which ends when the turn that did it is
+	// over.
+	if err == nil {
+		if !own {
+			before = append(before, ended...)
+		}
+		s.stop(ctx, before)
 	}
 	// Not when its parent's own session did it.
 	if err == nil && out.Parent != "" && !byParent && (finished || told == TaskSettled && out.Settled == Handed) {
@@ -729,27 +735,33 @@ func (s *Service) stop(ctx context.Context, sessions []string) {
 
 // endSessions ends a finished task's sessions that have not ended: a
 // session ends with its task. Their tiers stay; the tiers take them on
-// to cold and archive. It gives those it ended.
-func endSessions(tx Tx, t Task) ([]string, error) {
-	var ended []string
+// to cold and archive. It gives those it ended, and those that had ended
+// before and are on record with a pod.
+func endSessions(tx Tx, t Task) (ended, before []string, err error) {
 	for _, id := range t.Sessions {
 		ss, ok, err := tx.Session(id)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		if !ok || !ss.Ended.IsZero() {
+		if !ok {
+			continue
+		}
+		if !ss.Ended.IsZero() {
+			if ss.Tier == TierPod || ss.Tier == TierHeld {
+				before = append(before, id)
+			}
 			continue
 		}
 		ss.Ended, ss.EndReason, ss.Changed = tx.Now(), "its task is "+t.State, tx.Now()
 		if err := tx.PutSession(ss); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if err := sessionEvent(tx, SessionPrefix+"ended", ss, map[string]any{"reason": ss.EndReason}); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		ended = append(ended, id)
 	}
-	return ended, nil
+	return ended, before, nil
 }
 
 // tellParent tells the latest session of a child's parent that the child

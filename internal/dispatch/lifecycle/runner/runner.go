@@ -156,6 +156,9 @@ type Runner struct {
 	Submit func(ctx context.Context, t dispatch.TaskSpec) error
 	// Explain says where a task is.
 	Explain func(ctx context.Context, id string) (dispatch.TaskStatus, error)
+	// Emit appends to the dispatcher's log (the end of a wake's attempt
+	// for a session that has ended).
+	Emit func(ctx context.Context, e dispatch.Event) error
 	// Tell sends a message from the dispatcher itself (Revive's to a
 	// session whose turn failed); Escalate escalates a task to the owner
 	// (when Revive gives up on it).

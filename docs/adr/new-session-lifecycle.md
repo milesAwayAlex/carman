@@ -81,15 +81,24 @@ that finishes ends its sessions in the records, on record, their tiers
 left for the tiers to take on; a hand-over ends one and starts the next.
 A task finished or cancelled by anyone but its own session (the owner,
 a parent, the reconciler, the dispatcher at a deadline) has its sessions'
-pods ended at once: the runner deletes their pods (`Stop`, found by the
-session's labels). Not their Jobs: a Job deleted while it runs is never
+pods ended at once, those of sessions that handed it over earlier and
+still have one too: the runner deletes their pods (`Stop`, found by the
+session's labels). A task its own session finishes has the pods of the
+sessions before it ended at once, and its own as below. Not their Jobs: a Job deleted while it runs is never
 told ended, and the dispatcher's attempt would hold its place in the
 sessions' pool until its timeout (12 h); the Job ends of itself once its
 pod has gone (no retries), and its end is recorded as any other. A session that finishes its own task keeps its pod to
 the end of that turn: every reply to a supervisor's report says the
 session has ended, and the supervisor then ends the pod; one that still
 has a pod ten minutes after it ended has it ended by the runner's
-reconciler. A task
+reconciler, three minutes for one that handed its task over (the next
+session's pod waits up to fifteen minutes for the volume's lock). A pod's
+start for a session that has ended (a wake that came as it ended, a
+retry), that the records do not have, or whose agent is no longer run
+under the lifecycle (its entry switched off with wakes pending) is
+refused, and its dispatcher attempt ended failed in the log
+(`lifecycle.refused/ATTEMPT`, a `task.finished`), so it is not tried
+again each second. A task
 has a done-criterion from its creation (R1); one the dispatcher makes of a
 message gets a stated default.
 
@@ -199,9 +208,13 @@ starting its session) is begun. A session whose first pod never came is
 started again (`lifecycle-start/ID/N`) once its last start has ended,
 not while it waits for a place. A session whose last turn failed (the
 harness or the model's API ended it in error, which the supervisor
-reports with the turn's idle; or its pod ended during the turn, which the
-reconciler finds) is sent a message from the dispatcher saying so, which
-wakes it. Each at most three times, 2, 8 and 32 minutes after the failure
+reports with the turn's idle; its pod was told to end during the turn (a
+drain, the Job's deadline, the pod deleted) while the session had not,
+which the supervisor reports the same way, answering the turn's messages
+failed; or its pod ended during the
+turn without a word, which the reconciler finds) is sent a message from
+the dispatcher saying so, which wakes it. A turn cut at a budget or a
+deadline, or one of a session that has ended, is not. Each at most three times, 2, 8 and 32 minutes after the failure
 or the try before; 32 minutes after the third, the task is escalated to
 the owner, and setting it open again gives it three tries more. A turn
 stopped at the plan's usage limit is woken once the limit has reset, when

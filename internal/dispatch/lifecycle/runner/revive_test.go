@@ -2,7 +2,9 @@ package runner
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -394,6 +396,229 @@ func TestS3_AnEndedSessionsPodIsEndedThoughItsRecordChanges(t *testing.T) {
 	}
 	if _, ok := h.api.pods["p1"]; ok {
 		t.Fatal("the pod of an ended session that still spends was not ended")
+	}
+}
+
+// N2: a turn its pod's end cut (a drain, the Job's deadline, the pod
+// deleted), which the supervisor reports failed, is taken up again by
+// Revive; a session that had ended (it handed over, its pod stopped
+// after) is not, whatever its pod says.
+func TestN2_ATurnCutByThePodsEndIsResumed(t *testing.T) {
+	h := newReviving(t)
+	ctx := context.Background()
+	task := h.task("a change")
+	sid := task.Sessions[0]
+	h.pod("p1", sid)
+	h.report(t, "p1", Report{Session: sid, Kind: KindPod, Lifecycle: Start, Harness: "2.1.332"})
+	h.report(t, "p1", Report{Session: sid, Kind: KindTurn})
+	h.report(t, "p1", Report{Session: sid, Kind: KindIdle, Failed: true, Reason: "its pod was ended during the turn"})
+	h.report(t, "p1", Report{Session: sid, Kind: KindHot, Reason: "ended from outside"})
+	s, _, _ := h.records.Session(ctx, sid)
+	if s.TurnFailed.IsZero() || s.Tier != records.TierHot {
+		t.Fatalf("the cut turn: failed %v, tier %s", s.TurnFailed, s.Tier)
+	}
+	if n := h.revive(t, RetryWait(0)); n != 1 || len(h.told) != 1 || !strings.Contains(h.told[0], "ended during the turn") {
+		t.Fatalf("a turn cut by the pod's end was not taken up again: %d, %v", n, h.told)
+	}
+
+	// A session that handed over in its turn, its pod stopped later.
+	other := h.task("another")
+	old := other.Sessions[0]
+	h.pod("p2", old)
+	h.report(t, "p2", Report{Session: old, Kind: KindPod, Lifecycle: Start, Harness: "2.1.332"})
+	h.report(t, "p2", Report{Session: old, Kind: KindTurn})
+	if _, err := h.records.Handover(ctx, message.Caller{Agent: "builder", Pod: "p2"}, old, other.ID, "Done: A. Left: B."); err != nil {
+		t.Fatal(err)
+	}
+	h.report(t, "p2", Report{Session: old, Kind: KindIdle, Failed: true, Reason: "its pod was ended during the turn"})
+	h.report(t, "p2", Report{Session: old, Kind: KindFailed, Reason: "SIGTERM"})
+	if s, _, _ := h.records.Session(ctx, old); !s.TurnFailed.IsZero() {
+		t.Fatalf("an ended session's turn is on record as failed: %q", s.TurnError)
+	}
+}
+
+// N3, the reviewer's probe: a session that finished its own task and goes
+// on in its turn, the meter's records changing it each minute just before
+// the runner's look; its pod is ended StopAfter after it ended, not left
+// alive 30 minutes on.
+func TestN3_TheProbeAnEndedSessionsPodIsEndedThoughItSpends(t *testing.T) {
+	h := newReviving(t)
+	ctx := context.Background()
+	task := h.task("a change")
+	sid := task.Sessions[0]
+	h.pod("p1", sid)
+	h.report(t, "p1", Report{Session: sid, Kind: KindPod, Lifecycle: Start, Harness: "2.1.332"})
+	h.report(t, "p1", Report{Session: sid, Kind: KindTurn})
+	if _, err := h.records.Finish(ctx, message.Caller{Agent: "builder", Pod: "p1"}, sid, task.ID, records.Done, records.Result{First: "done"}); err != nil {
+		t.Fatal(err)
+	}
+	ended := h.now
+	list := func() []Session {
+		l, _ := h.records.Sessions(ctx, records.SessionFilter{Tier: records.TierPod, Ended: true})
+		return l
+	}
+	var stopped time.Time
+	for i := 1; i <= 30 && stopped.IsZero(); i++ {
+		h.now = h.now.Add(59 * time.Second)
+		if err := h.records.Observe(ctx, map[string]records.Seen{sid: {Seq: int64(i), Agent: "builder", Last: h.now, Prompt: 10, Weighted: 100}}); err != nil {
+			t.Fatal(err)
+		}
+		h.now = h.now.Add(time.Second)
+		if _, err := h.runner.Reconcile(ctx, list()); err != nil {
+			t.Fatal(err)
+		}
+		if _, alive := h.api.pods["p1"]; !alive {
+			stopped = h.now
+		}
+	}
+	if stopped.IsZero() {
+		t.Fatal("30 minutes after the session ended, its pod is alive")
+	}
+	if d := stopped.Sub(ended); d < StopAfter || d > StopAfter+time.Minute {
+		t.Errorf("its pod was ended %s after the session ended; want StopAfter (%s)", d, StopAfter)
+	}
+}
+
+// N3: the pod of a session that handed its task over and goes on in its
+// turn is ended HandoverStopAfter later, within the next pod's wait for
+// the volume; one whose task was cancelled meanwhile is ended at once,
+// with the next session's.
+func TestN3_AHandedOverSessionsPodIsEnded(t *testing.T) {
+	h := newReviving(t)
+	ctx := context.Background()
+	list := func() []Session {
+		l, _ := h.records.Sessions(ctx, records.SessionFilter{Tier: records.TierPod, Ended: true})
+		return l
+	}
+	handOver := func(title, pod string) (records.Task, string) {
+		t.Helper()
+		task := h.task(title)
+		old := task.Sessions[0]
+		h.pod(pod, old)
+		h.report(t, pod, Report{Session: old, Kind: KindPod, Lifecycle: Start, Harness: "2.1.332"})
+		h.report(t, pod, Report{Session: old, Kind: KindTurn})
+		task, err := h.records.Handover(ctx, message.Caller{Agent: "builder", Pod: pod}, old, task.ID, "Done: A. Left: B.")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(task.Sessions) != 2 {
+			t.Fatalf("no next session: %+v", task.Sessions)
+		}
+		return task, old
+	}
+	_, _ = handOver("a change", "p1")
+	h.now = h.now.Add(HandoverStopAfter - time.Second)
+	if _, err := h.runner.Reconcile(ctx, list()); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := h.api.pods["p1"]; !ok {
+		t.Fatal("ended before HandoverStopAfter")
+	}
+	h.now = h.now.Add(time.Second)
+	if n, err := h.runner.Reconcile(ctx, list()); err != nil || n != 1 {
+		t.Fatalf("reconciled %d, %v", n, err)
+	}
+	if _, ok := h.api.pods["p1"]; ok {
+		t.Fatal("the pod of a session that handed over was not ended")
+	}
+
+	task, _ := handOver("another", "p2")
+	h.pod("p3", task.Sessions[1])
+	if _, err := h.records.Cancel(ctx, message.Caller{Owner: true}, "", task.ID, "no longer"); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{"p2", "p3"} {
+		if _, ok := h.api.pods[p]; ok {
+			t.Errorf("pod %s of the cancelled task was not ended", p)
+		}
+	}
+}
+
+// N3: a session that finishes its own task keeps its pod for the turn's
+// end, but the pod of the session that handed the task to it is ended.
+func TestN3_AFinishByItsOwnSessionEndsItsPredecessorsPod(t *testing.T) {
+	h := newReviving(t)
+	ctx := context.Background()
+	task := h.task("a change")
+	old := task.Sessions[0]
+	h.pod("p1", old)
+	h.report(t, "p1", Report{Session: old, Kind: KindPod, Lifecycle: Start, Harness: "2.1.332"})
+	h.report(t, "p1", Report{Session: old, Kind: KindTurn})
+	task, err := h.records.Handover(ctx, message.Caller{Agent: "builder", Pod: "p1"}, old, task.ID, "Done: A. Left: B.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := task.Sessions[1]
+	h.pod("p2", next)
+	h.report(t, "p2", Report{Session: next, Kind: KindPod, Lifecycle: Start, Harness: "2.1.332"})
+	h.report(t, "p2", Report{Session: next, Kind: KindTurn})
+	if _, err := h.records.Finish(ctx, message.Caller{Agent: "builder", Pod: "p2"}, next, task.ID, records.Done, records.Result{First: "done"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := h.api.pods["p1"]; ok {
+		t.Error("the predecessor's pod was not ended")
+	}
+	if _, ok := h.api.pods["p2"]; !ok {
+		t.Error("the pod of the session that finished its task was ended in its turn")
+	}
+}
+
+// N6: a pod's start for a session that has ended (a wake that came as it
+// handed over, a retry), is unknown, or is no longer run here is refused,
+// and the dispatcher's attempt of it is ended failed, so that it is not
+// tried again each second for ever.
+func TestN6_AStartForAnEndedSessionEndsItsAttempt(t *testing.T) {
+	h := newReviving(t)
+	ctx := context.Background()
+	var emitted []dispatch.Event
+	h.runner.Emit = func(_ context.Context, e dispatch.Event) error {
+		emitted = append(emitted, e)
+		return nil
+	}
+	task := h.task("a change")
+	sid := task.Sessions[0]
+	if _, err := h.records.Cancel(ctx, message.Caller{Owner: true}, "", task.ID, "no longer"); err != nil {
+		t.Fatal(err)
+	}
+	payload, _ := json.Marshal(map[string]any{"env": map[string]string{EnvSession: sid, EnvLifecycle: Woken}})
+	a := dispatch.Attempt{Number: 1, Name: dispatch.AttemptName("wake-1", 1), Task: dispatch.TaskSpec{ID: "wake-1", Payload: payload}}
+	job := map[string]any{"metadata": map[string]any{"name": "j1"}}
+	for range 2 {
+		if err := h.runner.Amend(ctx, a, job); err == nil || !strings.Contains(err.Error(), "has ended") {
+			t.Fatalf("a start for an ended session: %v", err)
+		}
+	}
+	if len(emitted) != 2 || emitted[0].ID != emitted[1].ID || emitted[0].Type != dispatch.TypeFinished || emitted[0].Subject != "wake-1" {
+		t.Fatalf("emitted %+v", emitted)
+	}
+	var f dispatch.Finished
+	if err := json.Unmarshal(emitted[0].Data, &f); err != nil || f.Attempt != a.Name || f.Outcome != dispatch.OutcomeFailed {
+		t.Fatalf("the attempt's end: %+v, %v", f, err)
+	}
+
+	// A session these records do not have, and one of an agent no longer
+	// run here (its entry switched off with wakes pending): ended too.
+	emitted = nil
+	b := h.task("b")
+	for i, sess := range []string{"no-such-session", b.Sessions[0]} {
+		if i == 1 {
+			h.runner.Agents = map[string]bool{}
+		}
+		payload, _ := json.Marshal(map[string]any{"env": map[string]string{EnvSession: sess, EnvLifecycle: Woken}})
+		name := fmt.Sprintf("wake-x%d", i)
+		a := dispatch.Attempt{Number: 1, Name: dispatch.AttemptName(name, 1), Task: dispatch.TaskSpec{ID: name, Payload: payload}}
+		if err := h.runner.Amend(ctx, a, job); err == nil || len(emitted) != i+1 || emitted[i].Subject != name {
+			t.Fatalf("a start for %s: %v; emitted %+v", sess, err, emitted)
+		}
+	}
+	h.runner.Agents = map[string]bool{"builder": true}
+
+	// Another refusal, of a session that goes on, is tried again: no end.
+	emitted = nil
+	payload, _ = json.Marshal(map[string]any{"env": map[string]string{EnvSession: b.Sessions[0], EnvLifecycle: Woken}})
+	a = dispatch.Attempt{Number: 1, Name: dispatch.AttemptName("wake-2", 1), Task: dispatch.TaskSpec{ID: "wake-2", Payload: payload}}
+	if err := h.runner.Amend(ctx, a, job); err == nil || len(emitted) != 0 {
+		t.Errorf("a start that may come later: %v; ended %+v", err, emitted)
 	}
 }
 

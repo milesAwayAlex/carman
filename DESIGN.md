@@ -484,7 +484,14 @@ while it runs. The `Stop` hook asks the supervisor what else runs
 (background shells, async subagents, processes not registered) and blocks
 the stop once with the reason, then ends them, on record. A pod that went
 without saying so is found by a reconciler each minute and its session set
-hot (a turn it was in, failed). The runner keeps open tasks going each
+hot (a turn it was in, failed); a turn cut by its pod's end (a drain, the
+Job's deadline) while the session goes on is reported failed by the
+supervisor. The reconciler also ends the pod an ended session still has,
+ten minutes after it ended (three after a hand-over, so that the next
+session gets the volume); a task finished or cancelled from outside has
+every session's pod ended at once, and a pod's start that can never come
+(an ended or unknown session, an agent no longer run so) is refused for
+good. The runner keeps open tasks going each
 minute: it begins one left with no session, starts again a first pod that
 never came, and wakes with a message a session whose last turn failed, three
 times at 2, 8 and 32 minutes, then escalates the task to the owner. The

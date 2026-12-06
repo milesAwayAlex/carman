@@ -3,6 +3,7 @@ package runner
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -31,18 +32,22 @@ func (r *Runner) Amend(ctx context.Context, a dispatch.Attempt, job map[string]a
 		return nil
 	}
 	id := p.Env[EnvSession]
+	// What can never start (no session, one these records do not have,
+	// an agent no longer run here, an ended session) ends its attempt.
 	if id == "" {
-		return fmt.Errorf("%w: a session's Job names no session", dispatch.ErrInvalid)
+		return r.refuse(ctx, a, fmt.Errorf("%w: a session's Job names no session", dispatch.ErrInvalid))
 	}
 	s, err := r.session(ctx, id)
-	if err != nil {
+	if errors.Is(err, dispatch.ErrNotFound) {
+		return r.refuse(ctx, a, err)
+	} else if err != nil {
 		return err
 	}
 	if !r.Runs(s.Agent) {
-		return fmt.Errorf("%w: session %s is agent %s's", ErrNotRun, id, s.Agent)
+		return r.refuse(ctx, a, fmt.Errorf("%w: session %s is agent %s's", ErrNotRun, id, s.Agent))
 	}
 	if !s.Ended.IsZero() {
-		return fmt.Errorf("session %s has ended (%s): no pod is started for it", id, s.EndReason)
+		return r.refuse(ctx, a, fmt.Errorf("session %s has ended (%s): no pod is started for it", id, s.EndReason))
 	}
 	// A wake past the agent's sessions with a pod is not started yet: the
 	// dispatcher keeps it and tries again. A start was counted when its
@@ -69,15 +74,41 @@ func (r *Runner) Amend(ctx context.Context, a dispatch.Attempt, job map[string]a
 		func(x *Session) error {
 			// As read above: a session that handed over meanwhile, its
 			// volume passed on, is not given it back.
-			if !x.Ended.IsZero() || x.PassedTo != "" || (x.Volume != "" && x.Volume != vol) {
-				return fmt.Errorf("session %s changed as its pod was to start (ended %q, volume %q): no pod is started for it", id, x.EndReason, x.Volume)
+			if !x.Ended.IsZero() || x.PassedTo != "" {
+				return fmt.Errorf("%w: session %s ended as its pod was to start (%s): no pod is started for it", errEnded, id, x.EndReason)
+			}
+			if x.Volume != "" && x.Volume != vol {
+				return fmt.Errorf("session %s changed as its pod was to start (volume %q): no pod is started for it", id, x.Volume)
 			}
 			x.Tier, x.Activity, x.Volume = records.TierPod, records.NoHarn, vol
 			return nil
 		}); err != nil {
+		if errors.Is(err, errEnded) {
+			return r.refuse(ctx, a, err)
+		}
 		return err
 	}
 	return r.amend(job, s, vol, kind)
+}
+
+// errEnded is a session that ended as its pod was to start.
+var errEnded = errors.New("ended")
+
+// Source is the source of what the runner puts in the dispatcher's log.
+const Source = "lifecycle"
+
+// refuse ends the dispatcher's attempt of a pod that can never start (its
+// session has ended, is unknown, or is not run here), failed with why, so
+// that its start (a wake, a retry) is not tried again each second for
+// ever; it gives why.
+func (r *Runner) refuse(ctx context.Context, a dispatch.Attempt, why error) error {
+	if r.Emit == nil {
+		return why
+	}
+	data, _ := json.Marshal(dispatch.Finished{Attempt: a.Name, Outcome: dispatch.OutcomeFailed, Message: why.Error()})
+	err := r.Emit(ctx, dispatch.Event{ID: "lifecycle.refused/" + a.Name, Type: dispatch.TypeFinished, Source: Source,
+		Subject: a.Task.ID, Time: r.now(), Data: data})
+	return errors.Join(why, err)
 }
 
 func (r *Runner) amend(job map[string]any, s Session, vol, kind string) error {
