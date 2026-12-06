@@ -309,6 +309,9 @@ agent_setup() {
     # What the installation's own base image wants done at each start, such
     # as putting its shell's configuration and its tools in the home. Jobs
     # and standing pods alike: an agent has the same tools either way.
+    # A folder shared with the owner's machine that cannot be written, or
+    # holds too much, is said at the start (ADR new-shared-folder).
+    [ -z "${AGENT_SHARE:-}" ] || ! command -v agent-share >/dev/null || agent-share check
     for step in /usr/local/lib/agent-start.d/*; do
         [ -x "$step" ] || continue
         "$step" >/dev/null || echo "agent: $step did not finish" >&2

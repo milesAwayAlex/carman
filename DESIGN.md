@@ -402,6 +402,24 @@ is recorded only. Nothing is merged or deployed by the loop. The surveyor
 reads what others wrote, so it is held to the one command it uses,
 `dispatcher improve` (ADR 0061, proposed).
 
+### A folder shared with the owner's machine (ADR new-shared-folder, proposed)
+
+Where the cluster runs on the owner's machine, `agent.share.nodePath` names
+a node directory that is a folder of that machine, and
+`agent.share.ownerPath` the same as the owner sees it. Every agent's pods
+(standing, job, dispatched, and what is started from its job template) have
+their own folder of it, `NAME`, at `/share`, mounted with `subPath`, never
+another agent's; an init container makes it as the agent where it is
+missing, since the node would make it as root. `share: false` on an entry
+leaves it out. An agent gives the owner a document to read or edit by
+committing it in its own repository, copying it into `/share` and naming
+it in the notice as the owner sees it; it reads the owner's version back
+from there and commits it as their edit. `agent-share` says how and checks
+the folder (writable, under `agent.share.warnMB`) at each start and before
+each notice; `notify-owner --help` ends with it. A `hostPath` carries no
+mount options, so `noexec` comes from the node only. The risk is stated in
+the ADR: pods can write into one folder on the owner's machine.
+
 ### Worker details (proposed)
 
 - **Permissions.** `dontAsk` mode with an allowlist is the documented headless

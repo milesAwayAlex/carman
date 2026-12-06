@@ -1,0 +1,84 @@
+#!/bin/sh
+# agent-share: the folder this agent shares with the owner's machine (ADR
+# new-shared-folder), /share here, AGENT_SHARE_OWNER_PATH there.
+#
+#   agent-share          how to give the owner a file and read their edits back
+#   agent-share check    only what is wrong with the folder, on stderr
+#   agent-share help     the lines notify-owner --help adds
+#
+# Ends 1 where the agent has no shared folder; check ends 0 whatever it finds.
+share="${AGENT_SHARE:-}"
+owner="${AGENT_SHARE_OWNER_PATH:-$share}"
+warn="${AGENT_SHARE_WARN_MB:-1024}"
+mode="${1:-guide}"
+
+if [ -z "$share" ]; then
+    [ "$mode" = check ] && exit 0
+    echo "agent-share: this agent has no folder shared with the owner's machine" >&2
+    exit 1
+fi
+
+# The folder's mount options, as this pod has them.
+noexec() {
+    awk -v p="$share" '$5 == p { n = split($6, o, ","); for (i = 1; i <= n; i++) if (o[i] == "noexec") found = 1 } END { exit !found }' /proc/self/mountinfo 2>/dev/null
+}
+
+check() {
+    if [ ! -d "$share" ]; then
+        echo "agent-share: $share is not here; nothing can be given to the owner there" >&2
+        return
+    fi
+    # Written, not asked: the folder's owner and mode as seen here are not
+    # always what its file system does.
+    probe="$(mktemp "$share/.agent-share.XXXXXX" 2>/dev/null)" && rm -f "$probe" ||
+        echo "agent-share: $share cannot be written; it was made by the node, not by this agent (agent.share.nodePath should be writable by uid 10001)" >&2
+    used="$(du -sm "$share" 2>/dev/null | cut -f1)"
+    if [ -n "$used" ] && [ "$used" -gt "$warn" ] 2>/dev/null; then
+        echo "agent-share: $share holds ${used} MiB, more than the ${warn} MiB it is meant for; remove what is done with" >&2
+    fi
+}
+
+case "$mode" in
+check) check; exit 0 ;;
+help)
+    cat <<EOF
+
+A document for the owner to read or edit goes in $share, which is
+$owner on the owner's machine: name it there in the notice
+($owner/FILE), and read their edits back from $share. \`agent-share\`
+says how.
+EOF
+    exit 0 ;;
+guide) ;;
+*) echo "usage: agent-share [check|help]" >&2; exit 2 ;;
+esac
+
+if noexec; then ran="It is mounted noexec here."; else ran="It is not mounted noexec here, so that rests with you."; fi
+cat <<EOF
+
+## Files for the owner
+
+This pod has a folder shared with the owner's machine: \`$share\` here,
+\`$owner\` on the owner's machine. No other agent has it; the owner
+sees it, and so does whatever runs on the owner's machine.
+
+To give the owner a document to read or edit (a draft to review, a report
+too long for a notice):
+
+1. Keep it in your own repository and commit it there: its history is
+   kept there, not in $share.
+2. Copy it into $share, as a plain file.
+3. Tell the owner with \`notify-owner\`, naming it as the owner sees it,
+   \`$owner/NAME\`, and saying whether they are to read it or edit it in
+   place, and to tell you when they are done.
+4. When they say so, read their version from $share, see what they changed
+   against your committed copy (\`git diff --no-index FILE $share/NAME\`),
+   commit it in your repository as their edit, and go on from it.
+
+Do not write over a file the owner may be editing: a new version is a new
+name (NAME-2.md). Nothing in $share is run, sourced, installed or taken as
+a tool's configuration: not a script, a binary, a hook. $ran Keep it
+small (you are warned above $warn MiB), and remove a file once the work
+on it is done.
+EOF
+check

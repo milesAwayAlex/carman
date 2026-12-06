@@ -1528,6 +1528,21 @@ What an agent can be given, each by a line in its entry:
 What every agent should have goes under `agent.env`, `agent.hostPaths` and
 `agent.groups` once, in place of a line in each entry.
 
+A folder shared with the owner's machine (ADR new-shared-folder), for a
+cluster on that machine only: `agent.share.nodePath` is a directory of the
+node that is a folder of the owner's machine (on a virtual machine, a
+subfolder of a folder the machine shares into it), and
+`agent.share.ownerPath` the same directory as the owner sees it, for
+notices. Every agent then has its own folder in it, named for the agent,
+at `/share` in its pods, and sees no other agent's; `share: false` on an
+entry leaves it out. Make the node directory once, writable by the agents'
+user (uid 10001), or the folders are made by the node as root and the
+agents cannot write them; for `noexec`, point the node path at a bind
+mount of it with that option, which a `hostPath` cannot carry itself.
+`agent-share` in a pod says where the folder is on both sides and what is
+wrong with it. Pods can write into that folder of the owner's machine:
+keep it out of anything that syncs it elsewhere or runs what is in it.
+
 A schedule is kept by the cluster, so it is only as punctual as the cluster
 is awake. On a laptop that sleeps, a run whose time passed is started when
 the cluster is back, if that is within the agent's `catchUpSeconds` (a day

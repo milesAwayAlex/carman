@@ -14,8 +14,18 @@ if [ ! -x "$real" ]; then
     exit 127
 fi
 case " $* " in
-*" --help "* | *" -h "* | *" --dry-run "*) exec "$real" "$@" ;;
+*" --help "* | *" -h "*)
+    # Where the pod has a folder shared with the owner's machine, its help
+    # says where a document for the owner goes (ADR new-shared-folder).
+    rc=0
+    "$real" "$@" || rc=$?
+    [ -z "${AGENT_SHARE:-}" ] || ! command -v agent-share >/dev/null 2>&1 || agent-share help
+    exit $rc ;;
+*" --dry-run "*) exec "$real" "$@" ;;
 esac
+# A shared folder past its size, or that cannot be written, is said here,
+# where a document for the owner is likely to have just been put there.
+[ -z "${AGENT_SHARE:-}" ] || ! command -v agent-share >/dev/null 2>&1 || agent-share check
 rc=0
 "$real" "$@" || rc=$?
 case "${TASK_ID:-}" in notice/*) exit $rc ;; esac

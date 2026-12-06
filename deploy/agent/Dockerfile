@@ -57,7 +57,7 @@ ARG TARGETARCH
 COPY cmem-${TARGETARCH} /usr/local/bin/cmem
 # The dispatcher's client: how an agent records its usage (ADR 0043).
 COPY dispatcher-${TARGETARCH} /usr/local/bin/dispatcher
-COPY run-routine usage-reading backup-state warm-harness agent-session agent-attach agent-resume agent-open agent-definition agent-view agent-wake child-harness renew-credential oauth-credential /usr/local/bin/
+COPY run-routine usage-reading backup-state warm-harness agent-session agent-attach agent-resume agent-open agent-definition agent-view agent-wake agent-share child-harness renew-credential oauth-credential /usr/local/bin/
 COPY agent-env /usr/local/lib/agent-env
 # notify-owner as the platform hands it on: the installation's, and a
 # record of the call (agent-env puts it first where there is one).

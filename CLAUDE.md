@@ -232,7 +232,11 @@ Built so far:
   dreamer records his answers as his word (`cmem note --human`), memory
   asking the dispatcher, with the pod's own token, who opened that
   conversation; refused in a scheduled run or a run for a message (ADR
-  0097).
+  0097). A document for him to read or edit goes in a folder shared with
+  his machine, where the cluster runs there (`agent.share`; ADR
+  new-shared-folder, proposed): each agent's own, at `/share` in its
+  pods and no other agent's, named in the notice as he sees it, his
+  edits read back from there; `agent-share` says how.
 
 - The warm image (ADR 0041): agents' jobs start from the agent
   image with the harness already in it, made in the cluster by a job

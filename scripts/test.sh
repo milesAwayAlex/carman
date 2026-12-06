@@ -71,6 +71,28 @@ rm -f "$fake/recorded"; wrap TASK_ID=notice/message.sent/m1 || true
 [ ! -e "$fake/recorded" ] || { echo "deploy/agent/notify-owner: the dispatcher's own notice task is recorded twice" >&2; rm -rf "$fake"; exit 1; }
 env PATH="$fake:$PATH" NOTIFY_OWNER_COMMAND="$fake/real-notify" DISPATCHER_URL=http://dispatcher.invalid deploy/agent/notify-owner --dry-run t x >/dev/null 2>&1 || true
 [ ! -e "$fake/recorded" ] || { echo "deploy/agent/notify-owner: a dry run is recorded" >&2; rm -rf "$fake"; exit 1; }
+# Its help says, where the pod shares a folder with the owner's machine,
+# that a document for the owner goes there and is named as the owner sees
+# it (R9, ADR new-shared-folder); agent-share says what is wrong with the
+# folder and holds nothing back.
+mkdir "$fake/share" && cp deploy/agent/agent-share "$fake/" && chmod +x "$fake/agent-share"
+help() { env PATH="$fake:$PATH" NOTIFY_OWNER_COMMAND="$fake/real-notify" DISPATCHER_URL=http://dispatcher.invalid "$@" deploy/agent/notify-owner --help 2>/dev/null; }
+out="$(help AGENT_SHARE="$fake/share" AGENT_SHARE_OWNER_PATH='~/shared/job')" && rc=0 || rc=$?
+[ "$rc" = 3 ] && grep -q '^--help$' "$fake/real" && grep -q '~/shared/job/FILE' <<<"$out" && [ ! -e "$fake/recorded" ] &&
+    ! help | grep -q 'agent-share' ||
+    { echo "deploy/agent/notify-owner --help: exit $rc, or the shared folder not said where there is one (and only there), or recorded: $out" >&2; rm -rf "$fake"; exit 1; }
+head -c 2200000 /dev/zero > "$fake/share/big"
+warned="$(AGENT_SHARE="$fake/share" AGENT_SHARE_WARN_MB=1 sh deploy/agent/agent-share check 2>&1)" &&
+    grep -q 'more than the 1 MiB' <<<"$warned" && [ -z "$(AGENT_SHARE="$fake/share" sh deploy/agent/agent-share check 2>&1)" ] &&
+    AGENT_SHARE="$fake/share" AGENT_SHARE_OWNER_PATH='~/shared/job' sh deploy/agent/agent-share 2>/dev/null | grep -q '`~/shared/job/NAME`' &&
+    ! sh deploy/agent/agent-share >/dev/null 2>&1 ||
+    { echo "deploy/agent/agent-share: a folder past its size is not said, a folder within it is, or the guide does not name the owner's path: $warned" >&2; rm -rf "$fake"; exit 1; }
+if [ "$(id -u)" != 0 ]; then
+    chmod a-w "$fake/share"
+    AGENT_SHARE="$fake/share" sh deploy/agent/agent-share check 2>&1 | grep -q 'cannot be written' ||
+        { echo "deploy/agent/agent-share: a folder that cannot be written is not said" >&2; chmod u+w "$fake/share"; rm -rf "$fake"; exit 1; }
+    chmod u+w "$fake/share"
+fi
 rm -rf "$fake"
 # A new home starts the harness at its prompt: the first-start screens seen,
 # the directory agent-open opens trusted, and nothing the home had lost.

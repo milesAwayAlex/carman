@@ -114,7 +114,7 @@ routines, its schedule, what it may do) on an interactive agent, and an
 interactive agent's own (its home, how it works, the model its sessions
 start on) on a job. */ -}}
 {{- define "entries.known" -}}
-{{- $both := list "name" "interactive" "models" "proxyLimit" "writtenBy" "scope" "memoryRole" "mcp" "plugins" "env" "google" "resources" "hostPaths" "groups" "definition" "effort" "autoCompactWindow" "addsItems" "addsHardItems" }}
+{{- $both := list "name" "interactive" "models" "proxyLimit" "writtenBy" "scope" "memoryRole" "mcp" "plugins" "env" "google" "resources" "hostPaths" "groups" "share" "definition" "effort" "autoCompactWindow" "addsItems" "addsHardItems" }}
 {{- $job := list "routines" "command" "schedule" "suspend" "dispatched" "takesMessages" "priority" "after" "afterWithin" "catchUpSeconds" "deadlineSeconds" "waitForLimitMinutes" "budgetUSD" "tools" }}
 {{- $standing := list "storage" "permissionMode" "model" }}
 {{- $words := concat $both $job $standing }}
@@ -335,5 +335,18 @@ is what a cluster's own load balancer is where it runs as pods. */ -}}
     matchLabels:
       {{- toYaml (required "an admitFrom entry that names a namespace names the pods' labels" .podLabels) | nindent 6 }}
 {{- end }}
+{{- end }}
+{{- end -}}
+
+{{- /* The node directory that holds the shared folders (ADR new-shared-folder),
+where this agent has one: agent.share.nodePath, unless the installation
+names none or the agent's entry says share: false. Given the root and the
+agent. Its own folder is NAME under it. */ -}}
+{{- define "agent.shareNodePath" -}}
+{{- $path := .root.Values.agent.share.nodePath | default "" | trimSuffix "/" }}
+{{- if and $path (ne (toString .agent.share) "false") }}
+{{- if not (hasPrefix "/" $path) }}{{ fail (printf "agent.share.nodePath %q is not an absolute path" $path) }}{{ end }}
+{{- if not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" (toString .agent.name)) }}{{ fail (printf "agent %s: a shared folder is named for its agent, and this name is not a plain one" (toString .agent.name)) }}{{ end }}
+{{- $path }}
 {{- end }}
 {{- end -}}
