@@ -54,6 +54,11 @@ dispatcher:
   # scripts/deploy.sh makes it on the first deploy, and moves a secret made
   # before ADR 0051 onto a new owner token.
   tokensSecret: dispatcher-tokens
+  # The Jobs the dispatcher makes held by the cluster to what the CronJob
+  # templates name (a ValidatingAdmissionPolicy, Kubernetes 1.30 or later;
+  # cluster-scoped). With a lifecycle agent it comes with
+  # sessions.deletePolicy; true has it without one too.
+  jobPolicy: false
   # How many tasks it runs at once. One until pacing decides more.
   maxRunning: 1
   # Places of those kept for work of priority `from` or more (the scheduled

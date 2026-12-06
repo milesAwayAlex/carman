@@ -494,8 +494,8 @@ left for later.
   or `volume-job`. Volumes made: only so named and labelled, and empty (no
   `dataSource`: a clone of the library would copy it). Jobs made, which
   RBAC lets it make with any pod spec: none on the node's network,
-  processes or IPC, none privileged, volumes of the kinds the templates
-  use; a session's Job (`lifecycle=session`) as its agent's account, on
+  processes, IPC or ports, none privileged or with a capability added,
+  volumes of the kinds the templates use; a session's Job (`lifecycle=session`) as its agent's account, on
   `session-...` claims and the sessions' caches, with its agent's node
   directories; a volume job as the tier's or the reduce's account, on
   `session-...` claims only; any other Job only with the accounts, claims,
@@ -508,7 +508,12 @@ left for later.
   policies are cluster-scoped (Kubernetes 1.30 or later): a deploy that
   may not make them sets `sessions.deletePolicy: false`, and a trial's
   values do (`scripts/check-dispatcher-admission.sh CONTEXT` tries them on
-  a cluster). What they hold is the dispatcher's code to its own; its
+  a cluster). The Job policy holds a right the dispatcher has without the
+  lifecycle too, so `dispatcher.jobPolicy: true` renders it alone for an
+  installation with no lifecycle agent. It is off by default until the
+  trial has passed on a cluster: the policies fail closed, and a policy the
+  API server could not evaluate would refuse every Job the dispatcher
+  makes, every scheduled and dispatched task among them. What they hold is the dispatcher's code to its own; its
   token, taken, still has what the templates have together (a Job as the
   backup's account with its secret and the agents' homes, as an agent with
   the model's credential), and every session's volume. A trial's dispatcher is

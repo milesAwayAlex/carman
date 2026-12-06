@@ -189,6 +189,10 @@ try refused "the dispatcher starts a Job on the library's volume" "${as[@]}" cre
     -f <(job j2 '{}' "serviceAccountName: agent, $(claims library), $plain")
 try refused "the dispatcher starts a Job on the node's network" "${as[@]}" create "${d[@]}" \
     -f <(job j3 '{}' "serviceAccountName: agent, hostNetwork: true, $plain")
+try refused "the dispatcher starts a Job with an added capability" "${as[@]}" create "${d[@]}" \
+    -f <(job j8 '{}' "serviceAccountName: agent, containers: [{name: c, image: busybox, securityContext: {capabilities: {add: [SYS_ADMIN]}}}]")
+try refused "the dispatcher starts a Job on a host port" "${as[@]}" create "${d[@]}" \
+    -f <(job j9 '{}' "serviceAccountName: agent, containers: [{name: c, image: busybox, ports: [{containerPort: 80, hostPort: 8080}]}]")
 try refused "the dispatcher starts a Job reading the proxy's credentials" "${as[@]}" create "${d[@]}" \
     -f <(job j4 '{}' "serviceAccountName: agent, $(secretenv egress-credentials)")
 try refused "the dispatcher starts the reduce with the backup's secret" "${as[@]}" create "${d[@]}" \

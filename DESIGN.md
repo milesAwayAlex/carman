@@ -492,7 +492,8 @@ its ended Jobs and pods, in its namespace (a new right, granted with the
 deploy), and admission policies refuse its account every such delete,
 and every volume it makes, but the runner's own (labelled `lifecycle`),
 and every Job it makes with an account, claim, node directory or secret
-that no CronJob template names (`sessions.deletePolicy`).
+that no CronJob template names (`sessions.deletePolicy`; the Job policy
+without the lifecycle: `dispatcher.jobPolicy`, off until tried on a cluster).
 
 ### A session's storage tiers (ADR new-session-lifecycle, proposed)
 

@@ -1,6 +1,8 @@
 {{- $sessionAgents := list }}
 {{- range $a := .Values.agents }}{{ if hasKey $a "lifecycle" }}{{ $sessionAgents = append $sessionAgents $a }}{{ end }}{{ end }}
-{{- if and .Values.dispatcher.enabled $sessionAgents .Values.sessions.deletePolicy }}
+{{- $lifecycle := and $sessionAgents .Values.sessions.deletePolicy }}
+{{- $jobs := or $lifecycle .Values.dispatcher.jobPolicy }}
+{{- if and .Values.dispatcher.enabled $jobs }}
 {{- $ns := .Release.Namespace }}
 {{- $v := .Values }}
 {{- /* What the chart's CronJob templates name, which the dispatcher's Jobs
@@ -44,6 +46,7 @@ are made from: kept in step with them by internal/chartcheck. */}}
 # dispatcher's account alone and refuse it what the session runner and the
 # CronJob templates do not do. Cluster-scoped, so named for the namespace.
 #
+{{- if $lifecycle }}
 # Deletes: only the runner's volumes, pods and Jobs.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
@@ -107,6 +110,7 @@ spec:
     - expression: "!has(object.spec.dataSource) && !has(object.spec.dataSourceRef)"
       messageExpression: '"the dispatcher makes a session''s volume empty, not from another: " + object.metadata.name'
 ---
+{{- end }}
 # Jobs: a session's (lifecycle=session) as its agent's CronJob makes it,
 # with its own volume and the shared caches; a volume job
 # (lifecycle=volume-job) on session volumes only; any other as the CronJob
@@ -166,8 +170,11 @@ spec:
         !(has(variables.spec.hostNetwork) && variables.spec.hostNetwork) &&
         !(has(variables.spec.hostPID) && variables.spec.hostPID) &&
         !(has(variables.spec.hostIPC) && variables.spec.hostIPC) &&
-        variables.containers.all(c, !has(c.securityContext) || !has(c.securityContext.privileged) || !c.securityContext.privileged)
-      messageExpression: '"the dispatcher makes no Job on the node''s network, processes or IPC, or privileged: " + object.metadata.name'
+        variables.containers.all(c,
+          (!has(c.securityContext) || ((!has(c.securityContext.privileged) || !c.securityContext.privileged) &&
+            (!has(c.securityContext.capabilities) || !has(c.securityContext.capabilities.add)))) &&
+          (!has(c.ports) || c.ports.all(p, !has(p.hostPort))))
+      messageExpression: '"the dispatcher makes no Job on the node''s network, processes, IPC or ports, privileged or with added capabilities: " + object.metadata.name'
     - expression: >-
         variables.volumes.all(v, has(v.configMap) || has(v.secret) || has(v.emptyDir) || has(v.projected)
           || has(v.downwardAPI) || has(v.persistentVolumeClaim) || has(v.hostPath))
@@ -197,7 +204,7 @@ spec:
          variables.volumes.all(v, has(v.emptyDir) || (has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName.startsWith("session-"))) &&
          variables.containers.all(c, !has(c.envFrom) && (!has(c.env) || c.env.all(e, !has(e.valueFrom)))))
       messageExpression: '"the reduce''s Job " + object.metadata.name + " is given nothing: no token, secret, variable from elsewhere, or volume but its scratch and the session''s"'
-{{- range list "deletes" "volumes" "jobs" }}
+{{- range ternary (list "deletes" "volumes" "jobs") (list "jobs") (not (empty $lifecycle)) }}
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

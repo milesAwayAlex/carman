@@ -221,17 +221,43 @@ func TestR6_DispatcherHeldByAdmission(t *testing.T) {
 		t.Errorf("the Role gives %d delete and create rights, the policies were written for 5", rights)
 	}
 
-	// No lifecycle, no right and no policy; and switched off.
-	for name, args := range map[string][]string{
-		"no lifecycle": {"--set-json", `agents=[{"name":"w"}]`},
-		"switched off": {"--set", "sessions.deletePolicy=false"},
+	// No lifecycle, no right and no policy; switched off; and the Job
+	// policy alone where an installation asks for it without a lifecycle
+	// agent: the Role makes Jobs either way.
+	for name, c := range map[string]struct {
+		args  []string
+		parts []string
+	}{
+		"no lifecycle":              {[]string{"--set-json", `agents=[{"name":"w"}]`}, nil},
+		"switched off":              {[]string{"--set", "sessions.deletePolicy=false"}, nil},
+		"no lifecycle, Jobs held":   {[]string{"--set-json", `agents=[{"name":"w"}]`, "--set", "dispatcher.jobPolicy=true"}, []string{"jobs"}},
+		"switched off, Jobs held":   {[]string{"--set", "sessions.deletePolicy=false", "--set", "dispatcher.jobPolicy=true"}, []string{"jobs"}},
+		"no dispatcher, Jobs asked": {[]string{"--set", "dispatcher.enabled=false", "--set", "dispatcher.jobPolicy=true"}, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
-			r := renderAdmission(t, args...)
-			if len(r.policies)+len(r.bindings) > 0 {
-				t.Error("a policy is rendered")
+			if name == "no dispatcher, Jobs asked" {
+				for _, d := range render(t, c.args...) {
+					if strings.Contains(string(d), "ValidatingAdmissionPolicy") {
+						t.Error("a policy is rendered with no dispatcher")
+					}
+				}
+				return
 			}
-			if name == "no lifecycle" {
+			r := renderAdmission(t, append([]string{"--namespace", "inst"}, c.args...)...)
+			var got []string
+			for part := range r.policies {
+				if r.bindings[part] == nil {
+					t.Errorf("%s: no binding", part)
+				}
+				got = append(got, part)
+			}
+			if len(r.bindings) != len(r.policies) || !slices.Equal(set(got), set(c.parts)) {
+				t.Errorf("policies %v, bindings %d, want %v", got, len(r.bindings), c.parts)
+			}
+			if p := r.policies["jobs"]; p != nil && p.Spec.MatchConditions[0].Expression != `request.userInfo.username == "system:serviceaccount:inst:dispatcher"` {
+				t.Errorf("the Job policy matches %+v", p.Spec.MatchConditions)
+			}
+			if strings.HasPrefix(name, "no lifecycle") {
 				for _, ru := range r.role.Rules {
 					if slices.Contains(ru.Verbs, "delete") {
 						t.Errorf("the Role deletes %v", ru.Resources)
