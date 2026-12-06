@@ -344,6 +344,12 @@ spec:
             {{- if .cache.storage }}
             - name: DISPATCHER_SESSION_CACHE_CLAIM
               value: agent-session-caches
+            # Only the pods of agents whose tools are all mount the caches:
+            # a restricted agent's (the dreamer's) shares nothing writable.
+            {{- $cached := list }}
+            {{- range $.Values.agents }}{{ if and (hasKey . "lifecycle") (eq (toString .tools) "all") }}{{ $cached = append $cached .name }}{{ end }}{{ end }}
+            - name: DISPATCHER_SESSION_CACHE_AGENTS
+              value: {{ join "," $cached | quote }}
             {{- end }}
             {{- end }}
             # The session tiers (ADR 0099): compaction before

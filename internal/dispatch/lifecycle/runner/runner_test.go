@@ -165,7 +165,8 @@ func newHarness(t *testing.T) *harness {
 		Tell: func(context.Context, string, string) error { return nil }}
 	h.starter = &kube.Starter{Client: client}
 	h.runner = &Runner{
-		Config:  Config{Agents: map[string]bool{"builder": true}, VolumeSize: "2Gi", StorageClass: "local", CacheClaim: "agent-caches"},
+		Config: Config{Agents: map[string]bool{"builder": true}, VolumeSize: "2Gi", StorageClass: "local", CacheClaim: "agent-caches",
+			CacheAgents: map[string]bool{"builder": true}},
 		Records: h.records, Kube: client, Starter: h.starter, Now: h.clock,
 		Submit: func(_ context.Context, ts dispatch.TaskSpec) error {
 			h.mu.Lock()
@@ -316,6 +317,24 @@ func TestR6_AmendMakesTheSessionsJob(t *testing.T) {
 
 // What a pod reports goes on the record: the profile at the first start
 // and not after, the tier and activity, commands, the wake for work.
+// The shared caches go only into the pods of agents whose tools are all:
+// a restricted agent's pod (the dreamer's) shares nothing writable with
+// the others'.
+func TestR6_ARestrictedAgentsPodHasNoSharedCaches(t *testing.T) {
+	r := &Runner{Config: Config{Agents: map[string]bool{"builder": true, "dreamer": true}, CacheClaim: "agent-caches",
+		CacheAgents: map[string]bool{"builder": true}}}
+	for agent, want := range map[string]bool{"builder": true, "dreamer": false} {
+		job, _ := kube.Dig(cronJob("agent-"+agent), "spec", "jobTemplate").(map[string]any)
+		if err := r.amend(job, Session{ID: "s-" + agent, Agent: agent}, "session-s-"+agent, "start"); err != nil {
+			t.Fatal(err)
+		}
+		spec, _ := json.Marshal(job)
+		if got := strings.Contains(string(spec), "agent-caches") || strings.Contains(string(spec), "GOCACHE"); got != want {
+			t.Errorf("agent %s: the caches mounted = %v, want %v: %s", agent, got, want, spec)
+		}
+	}
+}
+
 func TestR6_ReportsGoOnTheRecord(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()

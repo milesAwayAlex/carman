@@ -284,6 +284,12 @@ if command -v helm >/dev/null; then
     for want in 'name: DISPATCHER_SESSION_GRACE' 'name: DISPATCHER_SESSION_POD_DEADLINE' 'value: agent-session-caches' 'resources: ["persistentvolumeclaims"]' 'name: agent-session-caches' 'agent: "w"' 'memory: 400Mi'; do
         grep -F -- "$want" <<<"$out" >/dev/null || { echo "a lifecycle agent's chart has no $want" >&2; exit 1; }
     done
+    # Only an agent whose tools are all mounts the shared caches: not a
+    # restricted one, not the dreamer.
+    out2="$("${full[@]}" --set sessions.cache.storage=20Gi --set dreamer.lifecycle=sessions --set dreamer.dispatched=true \
+        --set-json 'agents=[{"name":"w","tools":"all","lifecycle":"sessions"},{"name":"r","lifecycle":"sessions"}]')"
+    grep -A1 'name: DISPATCHER_SESSION_CACHE_AGENTS' <<<"$out2" | grep -F 'value: "w"' >/dev/null ||
+        { echo "the chart does not give the caches to the tools-all lifecycle agents only: $(grep -A1 'name: DISPATCHER_SESSION_CACHE_AGENTS' <<<"$out2")" >&2; exit 1; }
     # M2: the sessions' pods are counted apart from maxRunning, six at once
     # unless sessions.maxRunning says otherwise.
     grep -A1 'name: DISPATCHER_SESSION_MAX_RUNNING' <<<"$out" | grep -F 'value: "6"' >/dev/null ||

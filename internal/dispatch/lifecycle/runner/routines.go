@@ -147,6 +147,10 @@ func (r *Runner) StartRoutines(ctx context.Context, a dispatch.Attempt, run Rout
 			}
 			return r.endAttempt(ctx, a, dispatch.OutcomeFailed, nil, why)
 		}
+		if !ok && !r.now().Before(deadline) {
+			// No pod for a routine that could not run before the end.
+			return r.endAttempt(ctx, a, dispatch.OutcomeFailed, nil, fmt.Sprintf("the scheduled run %s passed its time (%s) before the routine %s began", a.Task.ID, a.Task.AttemptTimeout, name))
+		}
 		if !ok {
 			brief := fmt.Sprintf("Run the routine %s of agent %s, for the schedule's run %s (routine %d of %d). "+
 				"Its first turn is the routine itself, run as every scheduled run of it is (cmem routine, with the agent's models and limits); "+

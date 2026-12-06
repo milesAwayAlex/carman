@@ -42,7 +42,8 @@ task is made; once all have ended, the tick is done, or failed if any
 did not end done. Routines run in turn, the next after one that failed,
 as `run-routine` runs them. Woken by the deadline, the routine's task is
 finished failed (its pods ended) and the tick fails, as a Job past its
-deadline does.
+deadline does; a routine not yet begun when the deadline has passed is
+not begun.
 
 So a missed or held tick, `after`, `catchUpSeconds`, admission and the
 tick's own notices are unchanged: they are the dispatcher's, for a
@@ -61,7 +62,11 @@ the session's work directory, in place of a harness turn on the brief.
 session's id as the conversation's), so the session's conversation is
 the routine's, and every later turn resumes it. The dreamer's
 restrictions are its harness flags (`tools`, allowed commands), which
-`cmem routine` gives as before; who it may write to (ADR 0070) is the
+`cmem routine` gives as before, for the routine and for every later
+turn (a pod that cannot read them runs no turn, where it ran with the
+harness's defaults before); the sessions' shared caches (Go's and npm's,
+writable) are mounted only into the pods of agents whose tools are all,
+so the dreamer's pod shares nothing writable with other agents'; who it may write to (ADR 0070) is the
 dispatcher's rule by agent, which holds for any pod known as the
 dreamer's; and ADR 0097's opener check finds a lifecycle pod opened by
 the dispatcher for its task, never by the owner, so a scheduled run
@@ -75,7 +80,12 @@ input. A routine's task is finished by the session's pod, through its
 report of the turn's end (`finish` in the idle report: done, or failed
 when the run did not finish), since a restricted routine's prompt knows
 no task commands; only a session of a task that has a routine may finish
-it so. A routine's turn that failed on the model's API is not revived
+it so. The run is over by then, so the finish does not wait for children
+the run left unsettled (a `tools: all` agent may make some): the
+reconciler cancels them after the grace, as at a deadline. The routine
+is run only while its task is open: a run that failed before its
+conversation began leaves no transcript, and a message to its session
+afterwards is a turn of its own, not the routine again off its schedule. A routine's turn that failed on the model's API is not revived
 (a Job's backoff limit is 0 too): its task is failed with the error.
 
 A failed routine's task is a notice to the owner (`notice`, on

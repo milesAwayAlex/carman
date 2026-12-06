@@ -103,6 +103,10 @@ type Config struct {
 	// build and module caches, npm's), mounted at /var/cache/agent; empty
 	// for none.
 	CacheClaim string
+	// CacheAgents are the agents whose pods mount it: those whose tools
+	// are all. A restricted agent's pod (the dreamer's) shares nothing
+	// writable with the others'.
+	CacheAgents map[string]bool
 	// Labels go on every object the runner makes (the installation's
 	// pod labels).
 	Labels map[string]string

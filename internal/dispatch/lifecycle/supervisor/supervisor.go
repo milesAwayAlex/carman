@@ -294,11 +294,14 @@ func (s *Supervisor) Run(ctx context.Context) error {
 		ids = []string{s.Message}
 	}
 	first := s.Transcript() == ""
-	if first && reply.Task.Routine != "" {
+	if first && reply.Task.Routine != "" && !records.Finished(reply.Task.State) {
 		// A schedule's routine: its run is the session's first turn, and
 		// its end finishes the task, which ends the session (said in the
 		// reply to that report, waited for here). What comes for the
-		// session meanwhile waits for the turns after it.
+		// session meanwhile waits for the turns after it. Once the task
+		// has finished (a run that failed before its conversation began),
+		// a message is a turn of its own: the routine runs only on its
+		// schedule.
 		if err := s.routine(ctx, reply.Task.Routine); err != nil {
 			s.end(ctx, "the routine did not run: "+err.Error())
 			return err

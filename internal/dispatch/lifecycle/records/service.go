@@ -924,7 +924,9 @@ func (s *Service) FinishOwn(ctx context.Context, session, state string, r Result
 	if !ok || t.Routine == "" {
 		return Task{}, fmt.Errorf("%w: only a scheduled routine's task is finished by its session's pod; task %s runs none", ErrInvalid, ss.Task)
 	}
-	return s.finish(ctx, actor{who: message.AgentAddress(ss.Agent), session: session, task: ss.Task}, ss.Task, state, r, false)
+	// The run is over: nothing is left to settle its children, which the
+	// reconciler cancels after the grace, as at a deadline.
+	return s.finish(ctx, actor{who: message.AgentAddress(ss.Agent), session: session, task: ss.Task}, ss.Task, state, r, true)
 }
 
 // Cancel ends a task cancelled: by the owner, his machine, the session of

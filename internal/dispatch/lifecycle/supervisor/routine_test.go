@@ -120,6 +120,27 @@ func TestR6_RoutineSessionResumedRunsNoRoutineAgain(t *testing.T) {
 	}
 }
 
+// A routine that failed before its conversation began leaves no
+// transcript: a message to its session then is a turn of its own, and
+// the routine is not run again off its schedule.
+func TestR6_RoutineFailedBeforeItsConversationRunsNoRoutineForAMessage(t *testing.T) {
+	s, d, h := routineSupervisor(t)
+	s.Lifecycle = runner.Woken
+	d.reply.Task.State = "failed"
+	d.send(message.Message{ID: "m1", From: "owner", Body: "what went wrong last night?"})
+	wait(t, run(t, s), 5*time.Second)
+	if len(h.routines) != 0 {
+		t.Errorf("the routine ran again for a message: %v", h.names)
+	}
+	turns := h.all()
+	if len(turns) != 1 || turns[0].Resume || !strings.Contains(turns[0].Prompt, "what went wrong") {
+		t.Fatalf("turns = %+v; want one turn, begun, with the message", turns)
+	}
+	if len(d.answers) != 1 {
+		t.Errorf("answers %v", d.answers)
+	}
+}
+
 // The pod's harness runs a routine with run-routine, told the session and
 // where to leave the report, with no wake's message (which would have it
 // resume that instead); what the report says is the run's result.
@@ -151,5 +172,24 @@ printf '%s\n' "Report of $1" > "$CMEM_ROUTINE_REPORT"
 	res, err = e.Routine(context.Background(), Turn{Session: sid, Name: "tr-x-broken", Cwd: dir}, "broken")
 	if err != nil || !res.Failed || !strings.HasPrefix(res.Result, "Report of broken") {
 		t.Errorf("a run that exits 3 = %+v, %v; want failed, with its report", res, err)
+	}
+}
+
+// A pod whose agent's limits cannot be read runs no turn: the harness's
+// defaults are not a restricted agent's (the dreamer's) limits.
+func TestR6_ExecRunsNoHarnessWithoutTheAgentsFlags(t *testing.T) {
+	bin := t.TempDir()
+	os.WriteFile(filepath.Join(bin, "claude"), []byte("#!/bin/sh\necho '2.1.332 (Claude Code)'\n"), 0o755)
+	os.WriteFile(filepath.Join(bin, "cmem"), []byte("#!/bin/sh\necho 'no limits here' >&2\nexit 1\n"), 0o755)
+	agentEnv := filepath.Join(bin, "agent-env")
+	os.WriteFile(agentEnv, []byte("PATH="+bin+":$PATH\nagent_setup() { :; }\n"), 0o644)
+	var out strings.Builder
+	e := &Exec{AgentEnv: agentEnv, Dir: t.TempDir(), Out: &out}
+	if _, flags, _, err := e.Setup(context.Background()); err == nil || !strings.Contains(err.Error(), "limits") {
+		t.Errorf("Setup = flags %v, %v; want refused without the agent's flags", flags, err)
+	}
+	os.WriteFile(filepath.Join(bin, "cmem"), []byte("#!/bin/sh\necho \"--permission-mode dontAsk --tools 'Bash,Read'\"\n"), 0o755)
+	if v, flags, _, err := e.Setup(context.Background()); err != nil || v != "2.1.332" || strings.Join(flags, "|") != "--permission-mode|dontAsk|--tools|Bash,Read" {
+		t.Errorf("Setup = %q %v, %v", v, flags, err)
 	}
 }

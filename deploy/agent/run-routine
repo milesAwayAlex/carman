@@ -95,8 +95,15 @@ for routine in "$@"; do
     elif [ "${CMEM_ROUTINE_TOOLS:-}" != all ] && command -v notify-owner >/dev/null 2>&1 && grep -qi 'questions for the owner' "$said"; then
         id="$(ls -t "$HOME"/.claude/projects/*/*.jsonl 2>/dev/null | head -1)"
         id="$(printf %s "${session:-$(basename "${id:-}" .jsonl)}" | cut -c1-8)"
+        if [ -n "$session" ]; then
+            # A session of a task: answered by a message to it, which it
+            # takes as a turn of the same conversation.
+            how=" To answer, write to its session: dispatch send session/$session 'ANSWER'; its report is the result of task ${DISPATCHER_SESSION_NAME:-?} (dispatch task show)."
+        else
+            how="${id:+ To read them and answer, resume its conversation as the agent that had it, from a machine that reaches the cluster: scripts/deploy.sh CONTEXT agent resume $id. Answered from an interactive agent with agent-resume, it could not act on the answer.}"
+        fi
         notify-owner --urgency whenever --importance normal "The $routine routine has questions for you" \
-            "Its report ends with questions only you can answer.${id:+ To read them and answer, resume its conversation as the agent that had it, from a machine that reaches the cluster: scripts/deploy.sh CONTEXT agent resume $id. Answered from an interactive agent with agent-resume, it could not act on the answer.}" || true
+            "Its report ends with questions only you can answer.$how" || true
     fi
     rm -f "$said"
     echo

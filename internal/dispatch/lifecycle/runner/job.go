@@ -120,6 +120,7 @@ func (r *Runner) amend(job map[string]any, s Session, vol, kind string) error {
 	}
 	spec["activeDeadlineSeconds"] = int64(r.podDeadline().Seconds())
 	spec["backoffLimit"] = 0
+	caches := r.CacheClaim != "" && r.CacheAgents[s.Agent]
 	labels := map[string]any{LabelSession: kube.LabelValue(s.ID), LabelLifecycle: "session"}
 	for k, v := range r.Labels {
 		labels[k] = v
@@ -141,7 +142,7 @@ func (r *Runner) amend(job map[string]any, s Session, vol, kind string) error {
 		volumes = append(volumes, v)
 	}
 	volumes = append(volumes, map[string]any{"name": "session", "persistentVolumeClaim": map[string]any{"claimName": vol}})
-	if r.CacheClaim != "" {
+	if caches {
 		volumes = append(volumes, map[string]any{"name": "caches", "persistentVolumeClaim": map[string]any{"claimName": r.CacheClaim}})
 	}
 	podSpec["volumes"] = volumes
@@ -161,7 +162,7 @@ func (r *Runner) amend(job map[string]any, s Session, vol, kind string) error {
 		mounts = append(mounts, m)
 	}
 	mounts = append(mounts, map[string]any{"name": "session", "mountPath": Mount})
-	if r.CacheClaim != "" {
+	if caches {
 		mounts = append(mounts, map[string]any{"name": "caches", "mountPath": CacheMount})
 	}
 	c["volumeMounts"] = mounts
@@ -177,7 +178,7 @@ func (r *Runner) amend(job map[string]any, s Session, vol, kind string) error {
 		"DISPATCHER_SUPERVISED":   "1",
 		"SESSION_SUPERVISOR":      "/tmp/session-supervisor.sock",
 	}
-	if r.CacheClaim != "" {
+	if caches {
 		env["GOCACHE"] = CacheMount + "/go-build"
 		env["GOMODCACHE"] = CacheMount + "/go-mod"
 		env["npm_config_cache"] = CacheMount + "/npm"

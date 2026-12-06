@@ -10,6 +10,7 @@ import (
 
 	"carman/internal/dispatch"
 	"carman/internal/dispatch/lifecycle/records"
+	"carman/internal/dispatch/message"
 )
 
 // scheduling is the reviving harness with the dispatcher's log of what
@@ -181,6 +182,30 @@ func TestR2_ATickPastItsTimeFailsItsRoutine(t *testing.T) {
 	}
 }
 
+// A routine that finished at the very end of the tick's time leaves the
+// next one unbegun: no task, no pod, and the tick fails.
+func TestR2_ATickPastItsTimeBeginsNoNextRoutine(t *testing.T) {
+	h := newScheduling(t)
+	ctx := context.Background()
+	h.runner.StartRoutines(ctx, attempt(1, nil), run2)
+	first := RoutineTask(tick.ID, "tidy")
+	f := h.ended[RoutineEvent(attempt(1, nil).Name)]
+	if _, err := h.records.FinishAs(ctx, "dispatcher", first, records.Done, records.Result{First: "tidied"}); err != nil {
+		t.Fatal(err)
+	}
+	h.now = f.Wait.Deadline.Add(time.Second)
+	wake := &dispatch.Wake{Wait: *f.Wait, Event: &dispatch.Event{Type: "lifecycle.task.finished", Subject: first}}
+	if err := h.runner.StartRoutines(ctx, attempt(2, wake), run2); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, _ := h.records.Task(ctx, RoutineTask(tick.ID, "distil-notes")); ok {
+		t.Error("the next routine was begun after the tick's time was over")
+	}
+	if f2 := h.ended[RoutineEvent(attempt(2, nil).Name)]; f2.Outcome != dispatch.OutcomeFailed || !strings.Contains(f2.Message, "before the routine distil-notes began") {
+		t.Errorf("the tick ended %+v; want failed, the next routine unbegun", f2)
+	}
+}
+
 // Only a routine's task is finished by its pod, and a routine's run that
 // did not finish (its pod gone in the run) is finished failed, not woken
 // to go on: the next tick runs it again.
@@ -210,6 +235,28 @@ func TestR6_ARoutinesTaskIsFinishedByItsPodOnly(t *testing.T) {
 	task, _, _ = h.records.Task(ctx, task.ID)
 	if task.State != records.Failed || !strings.Contains(task.Result.First, "did not finish") || len(h.told) != 0 {
 		t.Errorf("task %s %+v, told %v; want failed and nobody woken", task.State, task.Result, h.told)
+	}
+}
+
+// A routine's run that made a child and left it unsettled still finishes
+// its task as it ended: the run is over, and the child is the
+// reconciler's to cancel after the grace.
+func TestR6_ARoutineThatLeftAChildStillFinishesItsTask(t *testing.T) {
+	h := newScheduling(t)
+	ctx := context.Background()
+	h.runner.StartRoutines(ctx, attempt(1, nil), run2)
+	task, _, _ := h.records.Task(ctx, RoutineTask(tick.ID, "tidy"))
+	sid := task.Sessions[0]
+	h.pod("p1", sid)
+	h.report(t, "p1", Report{Session: sid, Kind: KindPod, Lifecycle: Start, Harness: "2.1.332"})
+	h.report(t, "p1", Report{Session: sid, Kind: KindTurn, Routine: "tidy"})
+	if _, err := h.records.Create(ctx, message.Caller{Agent: "builder", Pod: "p1"}, records.NewTask{Title: "a side job", Done: "d", Parent: task.ID, Session: sid}); err != nil {
+		t.Fatalf("the routine's session made no child: %v", err)
+	}
+	h.report(t, "p1", Report{Session: sid, Kind: KindIdle, Finish: records.Done, Result: "Tidied."})
+	task, _, _ = h.records.Task(ctx, task.ID)
+	if task.State != records.Done {
+		t.Errorf("task %s %+v; want done though a child is unsettled", task.State, task.Result)
 	}
 }
 

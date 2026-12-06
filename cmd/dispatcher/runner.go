@@ -45,6 +45,14 @@ func sessionRunningOf(getenv func(string) string) (*sessionRunning, error) {
 	for _, a := range agents {
 		cfg.Agents[a] = true
 	}
+	if cfg.CacheClaim != "" {
+		cfg.CacheAgents = map[string]bool{}
+		for _, a := range strings.Split(getenv("DISPATCHER_SESSION_CACHE_AGENTS"), ",") {
+			if a = strings.TrimSpace(a); a != "" {
+				cfg.CacheAgents[a] = true
+			}
+		}
+	}
 	if v := strings.TrimSpace(getenv("DISPATCHER_SESSION_MAX_RUNNING")); v != "" {
 		n, err := strconv.Atoi(v)
 		if err != nil || n <= 0 {

@@ -55,7 +55,9 @@ func (e *Exec) Setup(ctx context.Context) (string, []string, []string, error) {
 			}
 		}
 	} else {
-		fmt.Fprintf(e.Out, "supervisor: cmem routine --flags failed (%v); the harness runs with its defaults\n", err)
+		// Its defaults are not the agent's limits (the dreamer's, a
+		// restricted agent's): no turn without them.
+		return "", nil, nil, fmt.Errorf("the agent's harness flags (cmem routine --flags) could not be read, and the harness does not run without its limits: %w", err)
 	}
 	return version, flags, mcpServers(os.Getenv("CMEM_ROUTINE_MCP_CONFIG")), nil
 }

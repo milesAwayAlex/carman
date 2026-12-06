@@ -496,8 +496,8 @@ session's start) and a pod only while it works
 (`internal/dispatch/lifecycle/runner`). Each pod is a Job the starter makes
 from the agent's own suspended CronJob, as ADR 0040 makes one: the image,
 credentials and mounts are the template's, current at each wake; the runner
-puts the session's volume at `/session` and the shared caches at
-`/var/cache/agent`, gives the session's model and effort (what its prompt
+puts the session's volume at `/session` and, for an agent whose tools
+are all, the shared caches at `/var/cache/agent`, gives the session's model and effort (what its prompt
 cache needs, kept from start to end), and makes the supervisor (`dispatcher
 supervise`, `internal/dispatch/lifecycle/supervisor`) the pod's first
 process. The supervisor runs the harness a turn at a time (`--session-id`
