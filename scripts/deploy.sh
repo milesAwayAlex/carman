@@ -845,7 +845,7 @@ IN_POD
         # (ADR 0091): the owner, from this machine. Where
         # no dispatcher runs, or it cannot be told, the resume goes on, and
         # says so: the dreamer cites the owner only in a conversation the
-        # dispatcher records him as opening (ADR new-dreamer-records-owners-words).
+        # dispatcher records him as opening (ADR 0097).
         # The word names the Job it opens in: it is for a start in that
         # Job's pod only, and no other start of the conversation takes it.
         job="resume-$(printf %s "$agent" | cut -c1-30)-$(printf %s "$id" | cut -c1-8)-$(date -u +%H%M%S)"

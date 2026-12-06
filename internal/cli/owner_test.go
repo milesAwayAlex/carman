@@ -41,7 +41,7 @@ func (f *fakeStarts) StartOf(_ context.Context, identity, session string) (serve
 // when run on the machine itself, and the pointer an --amends note leaves
 // is sent the same way; no other command carries the token, and a caller
 // cannot hand the service one as a setting (ADR
-// new-dreamer-records-owners-words).
+// 0097).
 func TestM3_TheDreamersNoteCarriesItsPodsTokenAndConversation(t *testing.T) {
 	store, err := memory.Open(t.TempDir())
 	if err != nil {

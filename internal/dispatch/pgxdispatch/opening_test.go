@@ -337,7 +337,7 @@ func TestR2AWordOfOpeningIsUsedOnce(t *testing.T) {
 }
 
 // TestR2ASessionsPodAsksWhoOpenedItsStart: a session's own pod asks who
-// opened the session's present start (ADR new-dreamer-records-owners-words),
+// opened the session's present start (ADR 0097),
 // which memory relies on to take the owner's words from the dreamer. A
 // job's conversation, run for a task, is the dispatcher's; resumed by the
 // owner in a pod of its own, it is the owner's, asked from that pod. The
@@ -420,7 +420,7 @@ func TestR2ASessionsPodAsksWhoOpenedItsStart(t *testing.T) {
 // TestR2ARunForAMessageTakesNoOwnersWord: the owner says he resumes a
 // conversation, and within the word's five minutes a job the dispatcher
 // started for a message takes the conversation up first (ADR
-// new-dreamer-records-owners-words, found in review). That start is the
+// 0097, found in review). That start is the
 // dispatcher's, for its task; the owner's word, naming the Job he opens it
 // in, is taken by the start in that Job's pod, once, and by no start
 // elsewhere.

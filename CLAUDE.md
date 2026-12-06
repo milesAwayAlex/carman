@@ -232,7 +232,7 @@ Built so far:
   dreamer records his answers as his word (`cmem note --human`), memory
   asking the dispatcher, with the pod's own token, who opened that
   conversation; refused in a scheduled run or a run for a message (ADR
-  new-dreamer-records-owners-words, proposed).
+  0097).
 
 - The warm image (ADR 0041): agents' jobs start from the agent
   image with the harness already in it, made in the cluster by a job

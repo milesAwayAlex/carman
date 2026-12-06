@@ -240,7 +240,7 @@ if command -v helm >/dev/null; then
             { echo "the dreamer is a party to messages with $off" >&2; exit 1; }
     done
     # Memory asks the dispatcher who opened a conversation in which the
-    # dreamer cites the owner, where there is one (ADR new-dreamer-records-owners-words).
+    # dreamer cites the owner, where there is one (ADR 0097).
     memory=(helm template t charts/carman --set memory.image=m:0 --set agent.image=a:0 --set dispatcher.image=d:0
         --set backup.repository=r --show-only templates/memory.yaml)
     "${memory[@]}" --set dispatcher.enabled=true | grep -F 'name: CMEM_DISPATCHER_URL' >/dev/null ||

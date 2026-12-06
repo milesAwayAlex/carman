@@ -86,7 +86,7 @@ func (s *Server) Routes() []Route {
 	return []Route{
 		{http.MethodPost, "/v1/episodes", agents, true, s.recordEpisode},
 		{http.MethodGet, "/v1/episodes/{id}", everyone, false, s.getEpisode},
-		// The consolidation role notes only the owner's words (ADR new-dreamer-records-owners-words).
+		// The consolidation role notes only the owner's words (ADR 0097).
 		{http.MethodPost, "/v1/notes", everyone, true, s.note},
 		{http.MethodGet, "/v1/recall", everyone, false, s.recall},
 		{http.MethodGet, "/v1/entries/{id}", everyone, false, s.getEntry},

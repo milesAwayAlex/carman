@@ -82,7 +82,7 @@ type OpeningRecord struct {
 	Session string `json:"session,omitempty"`
 	// InPod, where the opener said it: the session opens in a pod whose
 	// name begins with this and a dash (a Job's pods), and the word is for
-	// a start there only (ADR new-dreamer-records-owners-words).
+	// a start there only (ADR 0097).
 	InPod string `json:"in_pod,omitempty"`
 	Opening
 }
@@ -479,7 +479,7 @@ func (s *Service) Closing(ctx context.Context, c Caller, r ClosingRequest) error
 
 // ThisStart is who opened the present start of a session, for that
 // session's own pod to show another service (ADR
-// new-dreamer-records-owners-words): memory takes the owner's words from
+// 0097): memory takes the owner's words from
 // the dreamer only in a conversation the owner opened or opened again.
 type ThisStart struct {
 	Session string `json:"session"`

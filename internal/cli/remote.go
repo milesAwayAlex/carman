@@ -62,7 +62,7 @@ const relayedIdentity = "CMEM_RELAYED_IDENTITY"
 
 // citesPerson says a command is a note that cites a person (--human): the
 // one command that carries the pod's token for the dispatcher, and the
-// conversation it is typed in (ADR new-dreamer-records-owners-words).
+// conversation it is typed in (ADR 0097).
 func citesPerson(args []string) bool {
 	if len(args) == 0 || args[0] != "note" {
 		return false

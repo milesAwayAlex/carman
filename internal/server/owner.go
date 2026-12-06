@@ -15,7 +15,7 @@ import (
 )
 
 // The owner's words, recorded by the dreamer (ADR
-// new-dreamer-records-owners-words). The consolidation role has no person
+// 0097). The consolidation role has no person
 // beside it in a scheduled run, so it cites nobody. In a conversation the
 // owner opened or opened again (a resume of one of its conversations) he is
 // at the keyboard, and what he says there is his word. Memory cannot tell

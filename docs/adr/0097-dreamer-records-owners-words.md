@@ -1,6 +1,6 @@
-# new-dreamer-records-owners-words: The dreamer records the owner's words, in a conversation the dispatcher records him as opening
+# 0097: The dreamer records the owner's words, in a conversation the dispatcher records him as opening
 
-Status: Proposed (2026-12-06). Widens ADR 0014's rule that only the laptop
+Status: Accepted (2026-12-06, the owner: "take the ADR, i don't want to read it, we'll test it in practice"). Widens ADR 0014's rule that only the laptop
 cites a person, for the dreamer, in one case; once accepted, ADR 0014's
 status line says so. Changes two rules of ADR 0091 (proposed) on whose
 word a start takes. The owner, after the dreamer told him it could not

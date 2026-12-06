@@ -278,7 +278,7 @@ func (s *Server) peers(_ http.ResponseWriter, r *http.Request, _ Role) (any, err
 
 // who is the caller, for a client that wants to know what the dispatcher
 // makes of its token; with ?session=ID, also who opened the present start
-// of that session of the caller's pod (ADR new-dreamer-records-owners-words).
+// of that session of the caller's pod (ADR 0097).
 func (s *Server) whoami(_ http.ResponseWriter, r *http.Request, role Role) (any, error) {
 	c := callerOf(r)
 	out := map[string]any{"role": role, "owner": c.Owner, "host": c.Host, "agent": c.Agent, "pod": c.Pod}

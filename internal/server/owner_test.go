@@ -17,7 +17,7 @@ import (
 
 // standInDispatcher answers whoami?session=ID as the dispatcher does: for a
 // pod's token, the pod's agent, and who opened the present start of that
-// session of the pod's (ADR new-dreamer-records-owners-words).
+// session of the pod's (ADR 0097).
 type standInDispatcher struct {
 	pods  map[string]string           // token: agent
 	opens map[string]map[string]Start // token: session: start

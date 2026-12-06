@@ -63,7 +63,7 @@ spec:
                   key: CMEM_TOKENS
             {{- if .Values.dispatcher.enabled }}
             # Asked who opened a conversation in which the dreamer cites the
-            # owner (ADR new-dreamer-records-owners-words).
+            # owner (ADR 0097).
             - name: CMEM_DISPATCHER_URL
               value: http://dispatcher.{{ .Release.Namespace }}.svc:{{ .Values.dispatcher.service.port }}
             {{- end }}

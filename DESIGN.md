@@ -582,7 +582,7 @@ Rules the service enforces:
   start in the pod of a Job the dispatcher started for a task is the
   dispatcher's whatever word waits, and a resume's word names the Job it
   opens in and is taken only there (ADR
-  new-dreamer-records-owners-words).
+  0097).
 - A working agent may replace an entry only with a note that is at least as
   well backed. Its own observation cannot replace what a person said or a
   verified task showed; it flags that entry instead (ADR 0017).
@@ -894,7 +894,7 @@ which are the weakest parts. Three things are meant to keep that manageable:
   the pod of a Job the dispatcher started for a task is the dispatcher's
   whatever word waits, and a word that names a pod or Job (`--in`; the
   resume names its Job) is for a start there only (ADR
-  new-dreamer-records-owners-words). The first
+  0097). The first
   opener stays through the session being opened again, which is recorded
   beside it, as is who closed or forgot it (`session.closed`), which
   changes nothing else of the record; a session whose record was
