@@ -108,11 +108,11 @@ func TestS2TaskOfAMessageIsMadeOnce(t *testing.T) {
 	}
 }
 
-// R6 (ADR 0100): the router's reopening is told whether the
+// R6 (ADR new-follow-up): the router's follow-up is told whether the
 // message is an answer: another agent's answer to a session whose task
-// finished does not reopen it (it waits with the session), a new message
-// does.
-func TestR6AnAnswerDoesNotReopenThroughTheRouter(t *testing.T) {
+// finished does not resume it (it waits with the session), a new message
+// does, and the task stays finished.
+func TestR6AnAnswerIsNoFollowUpThroughTheRouter(t *testing.T) {
 	ctx := context.Background()
 	w := &sessionRunning{cfg: runner.Config{Agents: map[string]bool{"builder": true}}}
 	rec := &records.Service{Store: records.NewMemory()}
@@ -127,11 +127,14 @@ func TestR6AnAnswerDoesNotReopenThroughTheRouter(t *testing.T) {
 		t.Fatal(err)
 	}
 	answer := message.Message{ID: "a1", From: "agent/director", To: message.SessionAddress(sid), Answers: "q1", Body: "thanks"}
-	if ok, err := w.Reopen(ctx, sid, answer); ok || err == nil || errors.Is(err, message.ErrRetry) || !strings.Contains(err.Error(), "an answer does not reopen") {
+	if _, ok, err := w.FollowUp(ctx, sid, answer); ok || err == nil || errors.Is(err, message.ErrRetry) || !strings.Contains(err.Error(), "an answer does not resume") {
 		t.Fatalf("an answer: %v %v", ok, err)
 	}
 	answer.ID, answer.Answers = "m1", ""
-	if ok, err := w.Reopen(ctx, sid, answer); !ok || err != nil {
-		t.Fatalf("a new message: %v %v", ok, err)
+	if to, ok, err := w.FollowUp(ctx, sid, answer); !ok || err != nil || to != sid {
+		t.Fatalf("a new message: %q %v %v", to, ok, err)
+	}
+	if got, _, _ := rec.Task(ctx, tk.ID); got.State != records.Done {
+		t.Fatalf("the task after a follow-up: %+v", got)
 	}
 }

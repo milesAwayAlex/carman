@@ -19,6 +19,7 @@ import (
 
 const taskUsage = `dispatcher task create 'TITLE' --done 'HOW IT IS KNOWN DONE' [--brief 'TEXT'|-] [--agent A] [--model M]
                      [--effort LEVEL] [--budget TOKENS] [--deadline 2h|TIME] [--parent ID] [--top]
+                     [--follows ID]   (new work on a finished task: a new task that follows it)
 dispatcher task list [--since 72h] [--json]
 dispatcher task show ID [--json]
 dispatcher task cancel ID ['WHY']
@@ -28,7 +29,8 @@ dispatcher task progress ID 'LINE'
 dispatcher task state ID open|waiting|escalated ['WHAT']
 dispatcher task handover ID --file FILE|-     (or the hand-over as words)
 dispatcher task extend ID [--budget TOKENS] [--deadline 2h|TIME]
-dispatcher task reopen ID ['WHY'] [--budget TOKENS] [--deadline 2h|TIME]   (the owner; a message to its session reopens it too)`
+A finished task is not reopened: a message to its session is a follow-up,
+answered with the task left finished (dispatch send session/ID 'QUESTION').`
 
 // taskCmd is `dispatcher task ...`: the session lifecycle's tasks (ADR
 // 0099).
@@ -104,7 +106,7 @@ func taskCmd(ctx context.Context, c *api.Client, pos []string, flags map[string]
 		}
 		in := records.NewTask{Title: strings.Join(pos, " "), Done: one(flags, "done", ""), Agent: one(flags, "agent", ""),
 			Model: one(flags, "model", ""), Effort: one(flags, "effort", ""), Parent: one(flags, "parent", ""),
-			Top: has(flags, "top"), Session: session(flags)}
+			Top: has(flags, "top"), Session: session(flags), Follows: one(flags, "follows", "")}
 		if b := one(flags, "brief", ""); b != "" {
 			var err error
 			if in.Brief, err = text([]string{b}); err != nil {
@@ -196,14 +198,13 @@ func taskCmd(ctx context.Context, c *api.Client, pos []string, flags map[string]
 		supervisorEnded(session(flags))
 		fmt.Fprintln(out, "This session has ended: end your turn now; the next session starts on its volume once this pod has gone.")
 		return nil
-	case "extend", "reopen":
+	case "reopen":
+		return errors.New("a finished task is not reopened: a message to its session is a follow-up, answered with the task left finished (dispatcher send session/ID 'QUESTION'); new work is a new task that follows it (dispatcher task create 'TITLE' --follows ID ...)")
+	case "extend":
 		if err := need(1); err != nil {
 			return err
 		}
 		ch := api.TaskChange{Action: cmd}
-		if cmd == "reopen" {
-			ch.Words = strings.Join(pos[1:], " ")
-		}
 		if b := one(flags, "budget", ""); b != "" {
 			n, err := parseTokens(b)
 			if err != nil {
@@ -367,6 +368,9 @@ func printShown(w io.Writer, sh records.Shown, now time.Time) {
 		}
 		fmt.Fprintln(w)
 	}
+	if t.Follows != "" {
+		fmt.Fprintf(w, "  follows %s\n", t.Follows)
+	}
 	fmt.Fprintf(w, "  used %s tokens (%s with its children)", tokenCount(t.Usage), tokenCount(sh.TreeUsage))
 	if t.Budget > 0 {
 		fmt.Fprintf(w, " of a budget of %s", tokenCount(t.Budget))
@@ -417,6 +421,16 @@ func printShown(w io.Writer, sh records.Shown, now time.Time) {
 		}
 		if s.PassedTo != "" {
 			fmt.Fprintf(w, ", its volume passed to %s", s.PassedTo)
+		}
+		if f := s.FollowUp; f != nil {
+			fmt.Fprintf(w, ", answering a follow-up by %s since %s (%s of %s tokens)", f.By, f.At.Format("01-02 15:04"), tokenCount(max(0, s.Usage-f.UsageAt)), tokenCount(f.Budget))
+		}
+		fmt.Fprintln(w)
+	}
+	for _, f := range t.FollowUps {
+		fmt.Fprintf(w, "  follow-up %s by %s, session %s from %s: %s, %s tokens", f.At.Format("01-02 15:04"), f.By, f.Session, f.From, f.Outcome, tokenCount(f.Usage))
+		if f.Failed != "" {
+			fmt.Fprintf(w, " (%s)", f.Failed)
 		}
 		fmt.Fprintln(w)
 	}

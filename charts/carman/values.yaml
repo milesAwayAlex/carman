@@ -742,14 +742,14 @@ sessions:
   # wake waits to start, never refused; and the budget, in weighted
   # tokens (ADR 0064), of a task the dispatcher makes of a message to the
   # agent. A child on the strongest model is within hardChildren on the
-  # agent's entry. maxReopenings: how many times others than the owner may
-  # reopen a finished task with a message (each with messageBudget) since
-  # the owner last reopened it; past it the message waits for the owner,
-  # who is told (ADR 0100).
+  # agent's entry. followUpBudget: what one follow-up may spend, in
+  # weighted tokens: a message to a session of a finished task resumes it to
+  # answer, the task left finished, and past this the dispatcher stops it
+  # (ADR new-follow-up).
   maxChildren: 10
   maxLive: 5
   messageBudget: 20000000
-  maxReopenings: 3
+  followUpBudget: 5000000
   # A session's pod's resources where the agent's entry gives none. The
   # request is the harness and a little: idle it holds 280-400 MB, a turn
   # about 560 MB. The limit is for the tools a turn runs beside it (builds,

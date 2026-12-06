@@ -26,11 +26,13 @@ type fakeLifecycle struct {
 	pods    map[string]string // a session's pod, and the session it was made for
 	full    bool              // the agent has no room: a task waits to start
 	notYet  int               // FromMessage and Wakeable say ErrRetry so many times
-	// finished: a session whose task finished, which a message reopens;
-	// refuse: one whose task is not reopened, and why; reopened: what was.
+	// finished: a session whose task finished, which a message resumes
+	// for a follow-up (or latest, the task's latest session, for one that
+	// handed it over); refuse: one not resumed, and why; resumed: what was.
 	finished map[string]bool
+	latest   map[string]string
 	refuse   map[string]string
-	reopened []string
+	resumed  []string
 }
 
 func (f *fakeLifecycle) retry() error {
@@ -75,19 +77,23 @@ func (f *fakeLifecycle) Claim(_ context.Context, c message.Caller, session strin
 	}
 	return nil
 }
-func (f *fakeLifecycle) Reopen(_ context.Context, session string, m message.Message) (bool, error) {
+func (f *fakeLifecycle) FollowUp(_ context.Context, session string, m message.Message) (string, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if why, ok := f.refuse[session]; ok {
-		return false, errors.New(why)
+		return "", false, errors.New(why)
 	}
 	if !f.finished[session] {
-		return false, nil
+		return "", false, nil
 	}
-	delete(f.finished, session)
-	delete(f.ended, session)
-	f.reopened = append(f.reopened, session+" by "+m.From)
-	return true, nil
+	to := session
+	if l, ok := f.latest[session]; ok {
+		to = l
+	}
+	delete(f.finished, to)
+	delete(f.ended, to)
+	f.resumed = append(f.resumed, to+" by "+m.From)
+	return to, true, nil
 }
 
 func (f *fakeLifecycle) Wakeable(_ context.Context, session string) error {
@@ -421,20 +427,22 @@ func TestR2ALifecycleMessageWaitsForRoom(t *testing.T) {
 	}
 }
 
-// R6 (ADR 0100): a message for a session whose task finished
-// reopens the task by its sender and wakes the session; one the records
-// will not reopen it for (a cancelled task, a message of the dispatcher's)
-// waits, and its sender is told why.
+// R6 (ADR new-follow-up): a message for a session whose task finished is
+// a follow-up: it wakes the session; one for a session that handed the
+// task over goes on to the task's latest, which is woken; one the records
+// will not resume a session for (a message of the dispatcher's, another
+// agent's answer) waits, and its sender is told why.
 func TestR6AMessageResumesASessionWhoseTaskFinished(t *testing.T) {
 	s, cl, inst := messaging(t)
 	ctx := context.Background()
 	cl.agents["life"] = message.AgentInfo{Name: "life", Class: "agent-life", Deadline: time.Hour}
-	lc := &fakeLifecycle{ended: map[string]bool{"sess-done": true, "sess-cancelled": true}, finished: map[string]bool{"sess-done": true},
-		refuse: map[string]string{"sess-cancelled": "task t2 was cancelled; only the owner reopens a cancelled task"}, timeout: 12 * time.Hour}
+	lc := &fakeLifecycle{ended: map[string]bool{"sess-done": true, "sess-answer": true, "sess-early": true, "sess-later": true},
+		finished: map[string]bool{"sess-done": true, "sess-early": true}, latest: map[string]string{"sess-early": "sess-later"},
+		refuse: map[string]string{"sess-answer": "task t2 is done, and an answer does not resume its session"}, timeout: 12 * time.Hour}
 	s.Lifecycle = lc
 	p := pod("life", "life-pod-1")
 	cl.set(p.Pod, true)
-	for _, id := range []string{"sess-done", "sess-cancelled"} {
+	for _, id := range []string{"sess-done", "sess-answer", "sess-early", "sess-later"} {
 		if err := s.Present(ctx, p, message.Presence{Session: id, Kind: "headless", State: message.Ended}); err != nil {
 			t.Fatal(err)
 		}
@@ -444,8 +452,8 @@ func TestR6AMessageResumesASessionWhoseTaskFinished(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(lc.reopened) != 1 || lc.reopened[0] != "sess-done by owner" {
-		t.Fatalf("reopened %v", lc.reopened)
+	if len(lc.resumed) != 1 || lc.resumed[0] != "sess-done by owner" {
+		t.Fatalf("resumed %v", lc.resumed)
 	}
 	st, err := inst.Explain(ctx, message.TaskPrefix+res.ID)
 	if err != nil {
@@ -457,14 +465,30 @@ func TestR6AMessageResumesASessionWhoseTaskFinished(t *testing.T) {
 		t.Errorf("the wake: env %v", payload.Env)
 	}
 
-	res, err = s.Send(ctx, message.Caller{Owner: true}, "", "session/sess-cancelled", "and you?", "")
+	res, err = s.Send(ctx, message.Caller{Owner: true}, "", "session/sess-early", "what did the first round find?", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(lc.resumed) != 2 || lc.resumed[1] != "sess-later by owner" || !strings.Contains(res.Detail, "sent on to session") {
+		t.Fatalf("for an earlier session: resumed %v, told %q", lc.resumed, res.Detail)
+	}
+	st, err = inst.Explain(ctx, message.TaskPrefix+"fwd-"+res.ID)
+	if err != nil {
+		t.Fatalf("the latest session was not woken: %v (%+v)", err, res)
+	}
+	json.Unmarshal(st.Spec.Payload, &payload)
+	if payload.Env["TASK_SESSION"] != "sess-later" {
+		t.Errorf("the forwarded wake: env %v", payload.Env)
+	}
+
+	res, err = s.Send(ctx, message.Caller{Owner: true}, "", "session/sess-answer", "and you?", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := inst.Explain(ctx, message.TaskPrefix+res.ID); !errors.Is(err, dispatch.ErrNotFound) {
-		t.Errorf("a session whose task was not reopened was woken: %v", err)
+		t.Errorf("a session not resumed was woken: %v", err)
 	}
-	if !strings.Contains(res.Detail, "not resumed") || !strings.Contains(res.Detail, "only the owner reopens") {
+	if !strings.Contains(res.Detail, "not resumed") || !strings.Contains(res.Detail, "an answer does not resume") {
 		t.Errorf("the sender was told %q", res.Detail)
 	}
 }

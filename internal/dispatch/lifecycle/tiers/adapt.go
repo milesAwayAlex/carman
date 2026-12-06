@@ -105,10 +105,14 @@ func view(s records.Session, t *records.Task) Session {
 	record := map[string]any{"session": s}
 	if t != nil {
 		v.TaskState, v.TaskFinished, v.TaskEnded = t.State, records.Finished(t.State), t.Finished
+		if v.TaskFinished && s.Ended.After(t.Finished) {
+			// Its follow-up ended since: the archive's clock starts again.
+			v.TaskEnded = s.Ended
+		}
 		v.HeldOver = records.HeldFrom(*t, s.ID)
 		record["task"] = map[string]any{"id": t.ID, "title": t.Title, "done": t.Done, "creator": t.Creator,
 			"on_behalf": t.OnBehalf, "parent": t.Parent, "agent": t.Agent, "state": t.State, "result": t.Result,
-			"usage": t.Usage, "created": t.Created, "finished": t.Finished}
+			"usage": t.Usage, "created": t.Created, "finished": t.Finished, "follows": t.Follows, "follow_ups": t.FollowUps}
 	}
 	v.Record = record
 	return v

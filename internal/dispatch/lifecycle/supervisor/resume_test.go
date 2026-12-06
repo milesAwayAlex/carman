@@ -2,6 +2,7 @@ package supervisor
 
 import (
 	"context"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,28 +16,36 @@ import (
 	"carman/internal/dispatch/message"
 )
 
-// R6 (ADR 0100): a session whose task was reopened is told
-// so at its pod's first turn, with where its storage came back from, and
-// the turn's report says it was told; a forgotten one starts a new
-// conversation with its task and is told nothing was kept.
+// R6 (ADR new-follow-up): a session resumed for a follow-up is told so at
+// its pod's first turn: its task stays finished, who asked, what the
+// follow-up may spend, where its storage came back from, and where the
+// task's transcripts are and how to search them; the turn's report says it
+// was told. A forgotten one starts a new conversation with its task and is
+// told nothing was kept.
 func TestR6_TheFirstTurnIsToldHowTheSessionWasResumed(t *testing.T) {
 	s, d, h := newSupervisor(t, runner.Woken)
 	p := filepath.Join(s.Dir, "projects", "-session-work", sid+".jsonl")
 	os.MkdirAll(filepath.Dir(p), 0o750)
 	os.WriteFile(p, []byte("{}\n"), 0o640)
-	d.reply.Resumed = &records.Resumed{At: time.Date(2026, 12, 6, 4, 0, 0, 0, time.UTC), By: "agent/director", Why: "a message for session 0123abcd",
-		Was: records.Done, First: "merged #12", From: records.TierCold}
+	d.reply.Task.Agent, d.reply.Task.Sessions = "builder", []string{sid}
+	d.reply.Resumed = &records.Resumed{At: time.Date(2026, 12, 6, 4, 0, 0, 0, time.UTC), By: "agent/director",
+		Was: records.Done, First: "merged #12", Budget: 5_000_000, From: records.TierCold}
 	d.send(message.Message{ID: "m1", From: "agent/director", Body: "the fix broke the build"})
 	wait(t, run(t, s), 5*time.Second)
 	turns := h.all()
 	if len(turns) != 1 || !turns[0].Resume {
 		t.Fatalf("turns = %+v", turns)
 	}
-	for _, w := range []string{"This session is resumed", "had finished (done: merged #12)", "reopened by agent/director", "dispatcher task finish t1",
-		"restored whole from its cold copy", "the fix broke the build"} {
+	for _, w := range []string{"resumed for a follow-up, asked by agent/director at 2026-12-06T04:00:00Z", "finished (done: merged #12) and stays finished",
+		"Do not finish, reopen or hand over the task", "--agent builder --follows t1", "may spend 5000000 weighted tokens",
+		"restored whole from its cold copy", "session 1 (" + sid + ", this one): conversation /session/projects/-session-work/" + sid + ".jsonl",
+		"grep -l 'WORDS' /session/projects/*/*.jsonl", "the fix broke the build"} {
 		if !strings.Contains(turns[0].Prompt, w) {
 			t.Errorf("the first turn is not told %q: %s", w, turns[0].Prompt)
 		}
+	}
+	if strings.Contains(turns[0].Prompt, "dispatcher task finish t1") {
+		t.Errorf("a follow-up is told to finish its task: %s", turns[0].Prompt)
 	}
 	var told bool
 	for _, r := range d.reports {
@@ -104,6 +113,13 @@ func TestR6_AnArchiveIsPutBack(t *testing.T) {
 	remote := filepath.Join(tmp, "remote.git")
 	git(tmp, "init", "-q", "--bare", remote)
 	write(filepath.Join(whole, "projects", "-session-work", sid+".jsonl"), "{}\n")
+	// A predecessor's transcript, last turn and hand-over, on the volume
+	// this session took over (ADR new-follow-up).
+	const pred = "0123abcd-0000-4000-8000-0000000000a0"
+	write(filepath.Join(whole, "projects", "-session-work", pred+".jsonl"), "{\"said\":\"the predecessor\"}\n")
+	write(filepath.Join(whole, TurnsDir, pred+".jsonl"), "{}\n")
+	write(filepath.Join(whole, TurnsDir, sid+".jsonl"), "{}\n")
+	write(filepath.Join(whole, HandoversDir, "1-"+pred+".md"), "Done: half.\n")
 	mk := func(name string) string {
 		dir := filepath.Join(whole, "work", name)
 		git(tmp, "init", "-q", "-b", "main", dir)
@@ -232,6 +248,20 @@ func TestR6_AnArchiveIsPutBack(t *testing.T) {
 			t.Errorf("the session is not told %q:\n%s", w, words)
 		}
 	}
+	// The task's history is all there, and the session is told where.
+	for _, f := range []string{"projects/-session-work/" + pred + ".jsonl", "projects/-session-work/" + sid + ".jsonl",
+		TurnsDir + "/" + pred + ".jsonl", TurnsDir + "/" + sid + ".jsonl", HandoversDir + "/1-" + pred + ".md"} {
+		if _, err := os.Stat(filepath.Join(dir, f)); err != nil {
+			t.Errorf("the archive did not keep %s: %v", f, err)
+		}
+	}
+	hist := historyWords(dir, runner.Task{ID: "t1", Sessions: []string{pred, sid}, Handovers: []records.Handover{{From: pred, To: sid}}}, sid)
+	for _, w := range []string{"conversation /session/projects/-session-work/" + pred + ".jsonl; last turn's stream /session/turns/" + pred + ".jsonl",
+		"hand-over 1, from session " + pred + ": /session/handovers/1-" + pred + ".md"} {
+		if !strings.Contains(hist, w) {
+			t.Errorf("after the archive the session is not told %q:\n%s", w, hist)
+		}
+	}
 	// Again (a pod that started after one cut off): nothing changes.
 	again := putBack(context.Background(), dir, func(f string, a ...any) { logged = append(logged, f) })
 	if len(logged) > 0 || !strings.Contains(again, "work/ahead") || git(a, "log", "-1", "--format=%s") != "not pushed" {
@@ -254,5 +284,86 @@ func TestR6_ARemotesCredentialsAreScrubbed(t *testing.T) {
 		if got := scrubURL(in); got != want {
 			t.Errorf("scrubURL(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+// R6 (ADR new-follow-up): a session that takes a task over is told, at its
+// first turn, the path of every predecessor's transcript, last turn and
+// hand-over on the volume it took, and how to search them; the task's
+// hand-overs are written to the volume, once each.
+func TestR6_ASuccessorIsToldWhereItsPredecessorsHistoryIs(t *testing.T) {
+	s, d, h := newSupervisor(t, runner.Start)
+	const one, two = "0123abcd-0000-4000-8000-0000000000a1", "0123abcd-0000-4000-8000-0000000000a2"
+	for _, id := range []string{one, two} {
+		p := filepath.Join(s.Dir, "projects", "-session-work", id+".jsonl")
+		os.MkdirAll(filepath.Dir(p), 0o750)
+		os.WriteFile(p, []byte("{}\n"), 0o640)
+	}
+	os.MkdirAll(filepath.Join(s.Dir, TurnsDir), 0o750)
+	os.WriteFile(turnStream(s.Dir, one), []byte("{}\n"), 0o640)
+	at := time.Date(2026, 12, 6, 5, 0, 0, 0, time.UTC)
+	d.reply.First = true
+	d.reply.Task.Follows = "t0"
+	d.reply.Task.Sessions = []string{one, two, sid}
+	d.reply.Task.Handovers = []records.Handover{
+		{From: one, To: two, At: at, Why: "compactions", By: "session", Text: "Done: a third.", Volume: "session-x"},
+		{From: two, To: sid, At: at.Add(time.Hour), Why: "compactions", By: "session", Text: "Done: two thirds.", Volume: "session-x"},
+	}
+	wait(t, run(t, s), 5*time.Second)
+	turns := h.all()
+	if len(turns) != 1 {
+		t.Fatalf("turns = %+v", turns)
+	}
+	for _, w := range []string{"Done: two thirds.", "Follows: task t0, finished", "The history of task t1 on this volume:",
+		"session 1 (" + one + "): conversation /session/projects/-session-work/" + one + ".jsonl; last turn's stream /session/turns/" + one + ".jsonl",
+		"session 2 (" + two + "): conversation /session/projects/-session-work/" + two + ".jsonl",
+		"session 3 (" + sid + ", this one): nothing of it on this volume",
+		"hand-over 1, from session " + one + ": /session/handovers/1-" + one + ".md",
+		"hand-over 2, from session " + two + ": /session/handovers/2-" + two + ".md",
+		"grep -l 'WORDS' /session/projects/*/*.jsonl"} {
+		if !strings.Contains(turns[0].Prompt, w) {
+			t.Errorf("the successor is not told %q: %s", w, turns[0].Prompt)
+		}
+	}
+	b, err := os.ReadFile(handoverFile(s.Dir, 0, one))
+	if err != nil || !strings.Contains(string(b), "From session: "+one) || !strings.Contains(string(b), "To session: "+two) || !strings.Contains(string(b), "Done: a third.") {
+		t.Fatalf("the first hand-over on the volume: %q %v", b, err)
+	}
+	// Written once: a later pod leaves it as it is.
+	os.WriteFile(handoverFile(s.Dir, 0, one), []byte("kept\n"), 0o640)
+	if err := writeHandovers(s.Dir, d.reply.Task); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(handoverFile(s.Dir, 0, one)); string(b) != "kept\n" {
+		t.Fatalf("a hand-over written again: %q", b)
+	}
+}
+
+// R6 (ADR new-follow-up): each session's last turn's stream is its own
+// file on the volume, so that a successor on the same volume does not
+// overwrite its predecessor's.
+func TestR6_EachSessionsLastTurnIsItsOwn(t *testing.T) {
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "bin")
+	os.MkdirAll(bin, 0o750)
+	os.WriteFile(filepath.Join(bin, "claude"), []byte("#!/bin/sh\ncat >/dev/null\necho '{\"type\":\"result\",\"result\":\"answered '\"$DISPATCHER_SESSION_NAME\"'\"}'\n"), 0o750)
+	env := filepath.Join(dir, "agent-env")
+	os.WriteFile(env, []byte("PATH="+bin+":$PATH\n"), 0o640)
+	vol := filepath.Join(dir, "session")
+	os.MkdirAll(vol, 0o750)
+	e := &Exec{AgentEnv: env, Dir: vol, Out: io.Discard}
+	for _, id := range []string{"s-one", "s-two"} {
+		res, err := e.Turn(context.Background(), Turn{Session: id, Name: id, Prompt: "hi", Cwd: vol})
+		if err != nil || res.Result != "answered "+id {
+			t.Fatalf("turn of %s: %+v %v", id, res, err)
+		}
+	}
+	for _, id := range []string{"s-one", "s-two"} {
+		if b, err := os.ReadFile(filepath.Join(vol, TurnsDir, id+".jsonl")); err != nil || !strings.Contains(string(b), "answered "+id) {
+			t.Errorf("%s's last turn: %q %v", id, b, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(vol, "last-turn.jsonl")); err == nil {
+		t.Error("a last turn shared by every session on the volume")
 	}
 }

@@ -1136,11 +1136,14 @@ place freeing; a wake for one of its sessions waits to start in the
 dispatcher (`dispatch status` shows why). Neither is refused, a message
 to the agent neither. A task made of a message to the agent
 has a budget of `sessions.messageBudget` weighted tokens (20M) unless the
-message gives one. A message for a session whose task finished reopens
-it, with that budget more (ADR 0100); an answer does not,
-and others than you reopen a task at most `sessions.maxReopenings` times
-(3) since you last did (`dispatch task reopen ID 'WHY'`), past which the
-message waits for you and you are told once. A session puts a child on the strongest model only
+message gives one. A message for a session whose task finished is a
+follow-up (ADR new-follow-up): the session is resumed to answer and the
+task stays finished, each follow-up spending at most
+`sessions.followUpBudget` weighted tokens (5M) before the dispatcher
+stops it; another agent's answer does not start one. `dispatch task show
+ID` lists a task's follow-ups with who asked and what each used. Nothing
+reopens a task: new work on a finished one is a new task that follows it
+(`dispatch task create 'TITLE' --agent A --follows ID --done '...'`). A session puts a child on the strongest model only
 where its agent's entry says `hardChildren: N` (N in any 24 hours; yours
 are not counted); without it, naming the strongest model is refused, and
 a child that names no model takes the agent's own rather than its

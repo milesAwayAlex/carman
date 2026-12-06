@@ -42,10 +42,10 @@ type Service struct {
 	// MessageBudget is the budget, in weighted tokens, of a task the
 	// dispatcher makes of a message (20M when zero).
 	MessageBudget int64
-	// MaxReopenings is how many times a task may be reopened by others
-	// than the owner and his machine; past it a message waits for the
-	// owner (3 when zero).
-	MaxReopenings int
+	// FollowUpBudget is what one follow-up to a session of a finished
+	// task may spend, in weighted tokens, from its start (5M when zero);
+	// past it the dispatcher ends it and stops the session's pod.
+	FollowUpBudget int64
 	// Agents says whether an agent runs its sessions under the lifecycle
 	// (lifecycle: sessions on its entry); nil takes any agent.
 	Agents func(name string) bool
@@ -117,11 +117,11 @@ func (s *Service) maxLive() int {
 	return 5
 }
 
-func (s *Service) maxReopenings() int {
-	if s.MaxReopenings > 0 {
-		return s.MaxReopenings
+func (s *Service) followUpBudget() int64 {
+	if s.FollowUpBudget > 0 {
+		return s.FollowUpBudget
 	}
-	return 3
+	return 5_000_000
 }
 
 func (s *Service) messageBudget() int64 {
@@ -274,6 +274,9 @@ type NewTask struct {
 	ID string `json:"-"`
 	// Message is the message the dispatcher makes it of (CreateAs only).
 	Message string `json:"-"`
+	// Follows is a finished task this one goes on from: new work asked of
+	// it after it finished (ADR new-follow-up).
+	Follows string `json:"follows,omitempty"`
 }
 
 var efforts = map[string]bool{"": true, "low": true, "medium": true, "high": true, "xhigh": true, "max": true}
@@ -429,6 +432,19 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 	case in.Budget < 0:
 		return Task{}, fmt.Errorf("%w: a budget is a number of weighted tokens", ErrInvalid)
 	}
+	in.Follows = strings.TrimSpace(in.Follows)
+	if in.Follows != "" {
+		f, ok, err := s.Store.Task(ctx, in.Follows)
+		if err != nil {
+			return Task{}, err
+		}
+		if !ok {
+			return Task{}, fmt.Errorf("%w: task %s, which it follows", ErrNotFound, in.Follows)
+		}
+		if !Finished(f.State) {
+			return Task{}, fmt.Errorf("%w: task %s is %s; a task follows a finished one (work on an open task is its own, or its child)", ErrInvalid, f.ID, f.State)
+		}
+	}
 	parent := in.Parent
 	if parent != "" && !a.owns {
 		if parent != a.task {
@@ -445,7 +461,7 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 	}
 	t := Task{ID: id, Title: in.Title, Brief: in.Brief, Done: in.Done, Creator: a.who,
 		CreatorSession: a.session, Agent: in.Agent, Model: in.Model, Effort: in.Effort, Budget: in.Budget,
-		Deadline: in.Deadline.UTC(), State: Open, Depth: 1, Created: now, Changed: now}
+		Deadline: in.Deadline.UTC(), Follows: in.Follows, State: Open, Depth: 1, Created: now, Changed: now}
 	if a.dispatcher {
 		t.OnBehalf, t.Message = a.onBehalf, in.Message
 	}

@@ -21,9 +21,11 @@ func (h *harness) wake(session, msg string) error {
 	return h.starter.Start(context.Background(), dispatch.Attempt{Task: w, Number: 1, Name: dispatch.AttemptName(w.ID, 1)})
 }
 
-// R6 (ADR 0100): a session whose task finished gets no pod
-// until its task is reopened; then a message's wake starts one, which is
-// told how it was resumed, until a turn has been told.
+// R6 (ADR new-follow-up): a session whose task finished gets no pod
+// until a message asks it a follow-up; then the message's wake starts one,
+// which is told how it was resumed, until a turn has been told. A failed
+// turn of it is not one to try again; when its pod goes the follow-up
+// ends, on the task's record, and the session gets no pod again.
 func TestR6_AResumedSessionIsWokenAndToldHow(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
@@ -42,8 +44,8 @@ func TestR6_AResumedSessionIsWokenAndToldHow(t *testing.T) {
 	if err := h.wake(sid, "m0"); err == nil {
 		t.Fatal("a pod was started for a session whose task finished")
 	}
-	if _, ok, err := h.records.ReopenFor(ctx, sid, message.Owner, true, false, "m1"); err != nil || !ok {
-		t.Fatalf("reopened: %v %v", ok, err)
+	if _, ok, err := h.records.FollowUpFor(ctx, sid, message.Owner, true, false, "m1"); err != nil || !ok {
+		t.Fatalf("a follow-up: %v %v", ok, err)
 	}
 	if err := h.wake(sid, "m1"); err != nil {
 		t.Fatalf("the resumed session's wake: %v", err)
@@ -62,6 +64,27 @@ func TestR6_AResumedSessionIsWokenAndToldHow(t *testing.T) {
 	}
 	if s, _, _ := h.records.Session(ctx, sid); s.Resumed != nil {
 		t.Fatalf("still to be told after a turn was: %+v", s.Resumed)
+	}
+	if _, err := h.runner.Report(ctx, "builder", "p2", Report{Session: sid, Kind: KindIdle, Failed: true, Reason: "overloaded"}); err != nil {
+		t.Fatal(err)
+	}
+	if s, _, _ := h.records.Session(ctx, sid); !s.TurnFailed.IsZero() || s.FollowUp == nil || s.FollowUp.Failed != "overloaded" {
+		t.Fatalf("a follow-up's failed turn: %+v %+v", s, s.FollowUp)
+	}
+	reply, err = h.runner.Report(ctx, "builder", "p2", Report{Session: sid, Kind: KindHot, Reason: "nothing for it within the grace"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := reply.(map[string]string); r["ended"] == "" {
+		t.Fatalf("the reply to its pod's end: %+v", r)
+	}
+	s, _, _ := h.records.Session(ctx, sid)
+	tk, _, _ := h.records.Task(ctx, task.ID)
+	if s.Ended.IsZero() || s.FollowUp != nil || tk.State != records.Done || len(tk.FollowUps) != 1 || tk.FollowUps[0].Outcome != records.FollowUpFailed {
+		t.Fatalf("after the follow-up: %+v, task %+v", s, tk)
+	}
+	if err := h.wake(sid, "m2"); err == nil {
+		t.Fatal("a pod was started for a session whose follow-up ended")
 	}
 }
 
