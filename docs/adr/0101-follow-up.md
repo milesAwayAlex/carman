@@ -1,4 +1,4 @@
-# new-follow-up: A message to a finished task's session is a follow-up; the task is not reopened, and the session knows where its history is
+# 0101: A message to a finished task's session is a follow-up; the task is not reopened, and the session knows where its history is
 
 Status: Proposed (2026-12-06). Supersedes the part of ADR 0100 that
 reopens a finished task ("Resuming a session of a finished task reopens

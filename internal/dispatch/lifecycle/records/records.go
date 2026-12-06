@@ -142,7 +142,7 @@ type Task struct {
 	// it go on; the cap (sessions.handover.max) counts those after.
 	HandoverBase int `json:"handover_base,omitempty"`
 	// Follows is the finished task this one goes on from: new work asked
-	// of a finished task is a new task linked to it (ADR new-follow-up).
+	// of a finished task is a new task linked to it (ADR 0101).
 	Follows string `json:"follows,omitempty"`
 	// FollowUps are the follow-ups its sessions answered after it
 	// finished, oldest first: who asked, when, and what each used. The

@@ -9,7 +9,7 @@ import (
 	"carman/internal/dispatch/message"
 )
 
-// Events of a follow-up (ADR new-follow-up): a session of a finished task
+// Events of a follow-up (ADR 0101): a session of a finished task
 // resumed to answer a message, and its end. The task stays finished.
 const (
 	TaskFollowUp      = "lifecycle.task.followup"

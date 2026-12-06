@@ -1137,7 +1137,7 @@ dispatcher (`dispatch status` shows why). Neither is refused, a message
 to the agent neither. A task made of a message to the agent
 has a budget of `sessions.messageBudget` weighted tokens (20M) unless the
 message gives one. A message for a session whose task finished is a
-follow-up (ADR new-follow-up): the session is resumed to answer and the
+follow-up (ADR 0101): the session is resumed to answer and the
 task stays finished, each follow-up spending at most
 `sessions.followUpBudget` weighted tokens (5M) before the dispatcher
 stops it, charged to the asking session's task when a session of an open

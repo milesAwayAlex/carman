@@ -120,7 +120,7 @@ func (s *Server) lifecycleChange(_ http.ResponseWriter, r *http.Request, _ Role)
 	case "extend":
 		out, err = l.Extend(ctx, c, id, ch.Budget, ch.Deadline)
 	case "reopen":
-		return nil, fmt.Errorf("%w: a finished task is not reopened (ADR new-follow-up): a message to its session is a follow-up, answered with the task left finished; new work is a new task that follows it (task create --follows %s)", errBadRequest, id)
+		return nil, fmt.Errorf("%w: a finished task is not reopened (ADR 0101): a message to its session is a follow-up, answered with the task left finished; new work is a new task that follows it (task create --follows %s)", errBadRequest, id)
 	default:
 		return nil, fmt.Errorf("%w: an action on a task is finish, cancel, settle, progress, state, handover or extend", errBadRequest)
 	}

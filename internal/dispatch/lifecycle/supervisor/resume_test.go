@@ -16,7 +16,7 @@ import (
 	"carman/internal/dispatch/message"
 )
 
-// R6 (ADR new-follow-up): a session resumed for a follow-up is told so at
+// R6 (ADR 0101): a session resumed for a follow-up is told so at
 // its pod's first turn: its task stays finished, who asked, what the
 // follow-up may spend, where its storage came back from, and where the
 // task's transcripts are and how to search them; the turn's report says it
@@ -114,7 +114,7 @@ func TestR6_AnArchiveIsPutBack(t *testing.T) {
 	git(tmp, "init", "-q", "--bare", remote)
 	write(filepath.Join(whole, "projects", "-session-work", sid+".jsonl"), "{}\n")
 	// A predecessor's transcript, last turn and hand-over, on the volume
-	// this session took over (ADR new-follow-up).
+	// this session took over (ADR 0101).
 	const pred = "0123abcd-0000-4000-8000-0000000000a0"
 	write(filepath.Join(whole, "projects", "-session-work", pred+".jsonl"), "{\"said\":\"the predecessor\"}\n")
 	write(filepath.Join(whole, TurnsDir, pred+".jsonl"), "{}\n")
@@ -287,7 +287,7 @@ func TestR6_ARemotesCredentialsAreScrubbed(t *testing.T) {
 	}
 }
 
-// R6 (ADR new-follow-up): a session that takes a task over is told, at its
+// R6 (ADR 0101): a session that takes a task over is told, at its
 // first turn, the path of every predecessor's transcript, last turn and
 // hand-over on the volume it took, and how to search them; the task's
 // hand-overs are written to the volume, once each.
@@ -339,7 +339,7 @@ func TestR6_ASuccessorIsToldWhereItsPredecessorsHistoryIs(t *testing.T) {
 	}
 }
 
-// R6 (ADR new-follow-up): each session's last turn's stream is its own
+// R6 (ADR 0101): each session's last turn's stream is its own
 // file on the volume, so that a successor on the same volume does not
 // overwrite its predecessor's.
 func TestR6_EachSessionsLastTurnIsItsOwn(t *testing.T) {

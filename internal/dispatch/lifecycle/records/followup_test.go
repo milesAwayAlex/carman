@@ -33,7 +33,7 @@ func eventTypes(m *Memory) []string {
 	return types
 }
 
-// R6 (ADR new-follow-up): a message for a session whose task finished is
+// R6 (ADR 0101): a message for a session whose task finished is
 // a follow-up: it resumes the session, with its conversation, from its
 // tier, and the task stays finished, its result as it was. Not by the
 // dispatcher, the task's own session, or an answer but the owner's. When
@@ -159,7 +159,7 @@ func TestR6AFollowUpForAnEarlierSessionIsAnsweredByTheLatest(t *testing.T) {
 	}
 }
 
-// R7 (ADR new-follow-up): a follow-up spends at most FollowUpBudget from
+// R7 (ADR 0101): a follow-up spends at most FollowUpBudget from
 // its start: past it the dispatcher's minute's look ends it, stops the
 // pod, and tells the asker that more is a new task. A turn of one that
 // failed is not tried again; the follow-up ends failed.
@@ -229,7 +229,7 @@ func TestR7AFollowUpPastItsBudgetIsStopped(t *testing.T) {
 	}
 }
 
-// R6 (ADR new-follow-up): new work on a finished task is a new task that
+// R6 (ADR 0101): new work on a finished task is a new task that
 // follows it; it follows a finished task only.
 func TestR6NewWorkOnAFinishedTaskIsANewTaskThatFollowsIt(t *testing.T) {
 	s, _, _, _ := newService(t)
@@ -327,7 +327,7 @@ func toldOwner(tl *told, words string) int {
 	return n
 }
 
-// R7 (ADR new-follow-up; the review's probe): a follow-up asked by anyone
+// R7 (ADR 0101; the review's probe): a follow-up asked by anyone
 // but a session of an open task is charged to no open tree: a finished
 // child's follow-up, asked by another agent, does not spend its open
 // parent's budget nor hold the parent. Asked by a session of an open

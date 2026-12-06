@@ -745,7 +745,7 @@ sessions:
   # agent's entry. followUpBudget: what one follow-up may spend, in
   # weighted tokens: a message to a session of a finished task resumes it to
   # answer, the task left finished, and past this the dispatcher stops it
-  # (ADR new-follow-up).
+  # (ADR 0101).
   maxChildren: 10
   maxLive: 5
   messageBudget: 20000000

@@ -2,7 +2,7 @@
 
 Status: Proposed (2026-12-06). Its reopening of a finished task (with
 `dispatcher task reopen` and `sessions.maxReopenings`) is superseded by
-ADR new-follow-up: a message to such a session is a follow-up, and the
+ADR 0101: a message to such a session is a follow-up, and the
 task stays finished. Amends ADR 0099 in four
 points: an ended session of a finished task can be woken again, an
 archive is forgotten at an age, a task held after its hand-over keeps

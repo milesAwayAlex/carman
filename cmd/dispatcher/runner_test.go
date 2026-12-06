@@ -108,7 +108,7 @@ func TestS2TaskOfAMessageIsMadeOnce(t *testing.T) {
 	}
 }
 
-// R6 (ADR new-follow-up): the router's follow-up is told whether the
+// R6 (ADR 0101): the router's follow-up is told whether the
 // message is an answer: another agent's answer to a session whose task
 // finished does not resume it (it waits with the session), a new message
 // does, and the task stays finished.

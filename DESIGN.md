@@ -597,7 +597,7 @@ seconds, from the records alone:
   snapshot), the record kept, the tier `forgotten`; a wake while it runs
   waits for it.
 - **Resuming** (ADR 0100, proposed) **and follow-ups** (ADR
-  new-follow-up, proposed). A message for a session whose task finished
+  0101, proposed). A message for a session whose task finished
   is a follow-up: the task's latest session (a message to an earlier one
   goes on to it) is resumed from whatever tier its storage is on, answers,
   and suspends as after any turn; the task stays finished, its result as
@@ -622,7 +622,7 @@ seconds, from the records alone:
   conversation under its id. Its first turn is told that the task stays
   finished, who asked, what it may spend, where its storage came back
   from, what the archive dropped, and where the task's history is.
-- **History on the volume** (ADR new-follow-up). Each session's last
+- **History on the volume** (ADR 0101). Each session's last
   turn's stream is its own (`/session/turns/SESSION.jsonl`) and each of
   the task's hand-overs a file (`/session/handovers/N-FROM.md`, written
   by each pod at its start when missing); with the transcripts under
@@ -671,7 +671,7 @@ ends when the hand-over's turn does) and is started with the brief and the
 hand-over; the old session's tier is then `passed`, its transcript left on
 the volume beside the new one, to go cold and be archived with it, and the
 new one's first turn names where it and the hand-over are (ADR
-new-follow-up). After a
+0101). After a
 budget or a deadline the task waits, escalated, until the owner gives it
 more (`dispatcher task extend ID --budget N --deadline T`, the owner or his
 machine; extending an ancestor whose limit held it sets it going too,

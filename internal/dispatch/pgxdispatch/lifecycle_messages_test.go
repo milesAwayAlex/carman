@@ -427,7 +427,7 @@ func TestR2ALifecycleMessageWaitsForRoom(t *testing.T) {
 	}
 }
 
-// R6 (ADR new-follow-up): a message for a session whose task finished is
+// R6 (ADR 0101): a message for a session whose task finished is
 // a follow-up: it wakes the session; one for a session that handed the
 // task over goes on to the task's latest, which is woken; one the records
 // will not resume a session for (a message of the dispatcher's, another

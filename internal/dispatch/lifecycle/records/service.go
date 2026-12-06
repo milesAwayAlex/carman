@@ -275,7 +275,7 @@ type NewTask struct {
 	// Message is the message the dispatcher makes it of (CreateAs only).
 	Message string `json:"-"`
 	// Follows is a finished task this one goes on from: new work asked of
-	// it after it finished (ADR new-follow-up).
+	// it after it finished (ADR 0101).
 	Follows string `json:"follows,omitempty"`
 }
 
@@ -1270,7 +1270,7 @@ func (s *Service) Observe(ctx context.Context, seen map[string]Seen) error {
 					return err
 				}
 				// A finished task's session spends for a follow-up: to its
-				// asker's task, or to no open tree (ADR new-follow-up).
+				// asker's task, or to no open tree (ADR 0101).
 				followUp := false
 				if ok && Finished(t.State) {
 					if followUp, err = chargeFollowUp(tx, &ss, &t, v.Last, v.Weighted); err != nil {

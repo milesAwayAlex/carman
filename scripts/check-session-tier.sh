@@ -41,7 +41,7 @@ python3 -c 'import hashlib
 for i in range(1, 3001):
     print("{\"n\":%d,\"t\":\"%s\"}" % (i, hashlib.sha512(str(i).encode()).hexdigest() * 8))' > "$v/projects/-session-work/$s.jsonl"
 ln -s "$s.jsonl" "$v/projects/-session-work/latest"
-# The task's history on the volume (ADR new-follow-up): the transcript of a
+# The task's history on the volume (ADR 0101): the transcript of a
 # session before this one, which handed the task over to it, each
 # session's last turn and the hand-over.
 pred=11111111-2222-4333-8444-000000000000

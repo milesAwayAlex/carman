@@ -305,7 +305,7 @@ func TestN6AWakeForAnEndedSessionEnds(t *testing.T) {
 	}
 }
 
-// R6 (ADR new-follow-up): on Postgres, a session of a finished task
+// R6 (ADR 0101): on Postgres, a session of a finished task
 // resumed for a follow-up is among the sessions that have not ended, so
 // the runner and the tiers take it up as any other, while its task stays
 // finished; once the follow-up ends it is on the task's record.

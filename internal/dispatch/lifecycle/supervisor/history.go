@@ -11,7 +11,7 @@ import (
 )
 
 // Where a task's history is kept on its sessions' volume (ADR
-// new-follow-up), beside the harness's transcripts under projects/: each
+// 0101), beside the harness's transcripts under projects/: each
 // session's last turn's stream, and each hand-over of the task. Both are
 // files in no repository, which the cold copy and the archive keep.
 const (

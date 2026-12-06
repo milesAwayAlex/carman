@@ -24,7 +24,7 @@ import (
 const ArchiveDir = ".archive"
 
 // resumedWords is what the first turn of a session resumed for a
-// follow-up is told (ADR new-follow-up): that its task stays finished, who
+// follow-up is told (ADR 0101): that its task stays finished, who
 // asked and what the follow-up may spend, and where its storage came back
 // from; for one restored from its archive, what was put back and what the
 // archive had dropped, once the repositories it kept are put back; then

@@ -21,7 +21,7 @@ func (h *harness) wake(session, msg string) error {
 	return h.starter.Start(context.Background(), dispatch.Attempt{Task: w, Number: 1, Name: dispatch.AttemptName(w.ID, 1)})
 }
 
-// R6 (ADR new-follow-up): a session whose task finished gets no pod
+// R6 (ADR 0101): a session whose task finished gets no pod
 // until a message asks it a follow-up; then the message's wake starts one,
 // which is told how it was resumed, until a turn has been told. A failed
 // turn of it is not one to try again; when its pod goes the follow-up

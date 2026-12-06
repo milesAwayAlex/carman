@@ -32,7 +32,7 @@ type Records interface {
 	// Compacted counts a compaction of a session's conversation.
 	Compacted(ctx context.Context, id, trigger string) (Session, error)
 	// EndFollowUp ends the follow-up a session answers, if one is on,
-	// once its pod has gone (ADR new-follow-up).
+	// once its pod has gone (ADR 0101).
 	EndFollowUp(ctx context.Context, id, outcome string) (bool, error)
 	// Room says whether a session of the agent's task may have a pod now
 	// (records.ErrNoRoom when it may not).

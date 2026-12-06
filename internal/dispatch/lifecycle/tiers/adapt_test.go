@@ -206,7 +206,7 @@ func TestR6_VolumesMadeElsewhere(t *testing.T) {
 	}
 }
 
-// R6 (ADR new-follow-up): through the records, a follow-up resumes a
+// R6 (ADR 0101): through the records, a follow-up resumes a
 // session of a finished task that was archived, and the restore says on
 // the record, for its next pod, that it came from the archive; once the
 // follow-up has ended, its tiers' clocks start again from it (cold at the
