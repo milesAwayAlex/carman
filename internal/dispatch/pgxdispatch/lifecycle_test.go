@@ -255,3 +255,52 @@ func TestR2AWakePastTheLimitIsKeptAndStartedLater(t *testing.T) {
 		return err == nil && st.State == dispatch.Running
 	})
 }
+
+// endedStarter refuses every start as the session runner's Amend does for
+// a session that has ended: it ends the attempt failed in the log, then
+// refuses.
+type endedStarter struct {
+	*fake
+	mu    sync.Mutex
+	inst  *Dispatcher
+	tries int
+}
+
+func (e *endedStarter) Start(ctx context.Context, a dispatch.Attempt) error {
+	e.mu.Lock()
+	e.tries++
+	inst := e.inst
+	e.mu.Unlock()
+	data, _ := json.Marshal(dispatch.Finished{Attempt: a.Name, Outcome: dispatch.OutcomeFailed, Message: "session s1 has ended"})
+	err := inst.Emit(ctx, dispatch.Event{ID: "lifecycle.refused/" + a.Name, Type: dispatch.TypeFinished, Source: "lifecycle", Subject: a.Task.ID, Data: data})
+	return errors.Join(errors.New("session s1 has ended: no pod is started for it"), err)
+}
+
+// N6: a wake for a session that has ended, refused by Amend with its
+// attempt ended in the log, fails and is not tried again each second.
+func TestN6AWakeForAnEndedSessionEnds(t *testing.T) {
+	d := factory(t).(db)
+	es := &endedStarter{fake: newFake()}
+	cfg := es.fake.config(5)
+	cfg.Starter = es
+	es.mu.Lock()
+	inst, err := OpenWith(context.Background(), d.url, cfg, "b1", Options{})
+	if err != nil {
+		es.mu.Unlock()
+		t.Fatal(err)
+	}
+	es.inst = inst
+	es.mu.Unlock()
+	t.Cleanup(inst.Kill)
+	submit(t, inst, "message-run/m1", 0)
+	eventually(t, "the wake for an ended session failed", func() bool {
+		st, err := inst.Explain(context.Background(), "message-run/m1")
+		return err == nil && st.State == dispatch.Failed
+	})
+	time.Sleep(3 * time.Second)
+	es.mu.Lock()
+	defer es.mu.Unlock()
+	if es.tries > 2 {
+		t.Errorf("the wake was tried %d times", es.tries)
+	}
+}

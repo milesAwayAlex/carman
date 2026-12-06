@@ -17,6 +17,10 @@ import (
 // Reconcile ends it: its own task finished in a turn that goes on.
 const StopAfter = 10 * time.Minute
 
+// HandoverStopAfter is how long a session that handed its task over may
+// keep its pod: the next session's pod waits for the volume it holds.
+const HandoverStopAfter = 3 * time.Minute
+
 // Stop ends the pods of a session that has ended (records.Stopper): its
 // pods that are pending or running, found by the session's labels, are
 // deleted, and the supervisor ends each within its grace. The Job is left

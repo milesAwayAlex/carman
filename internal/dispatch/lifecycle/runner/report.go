@@ -148,8 +148,10 @@ func (r *Runner) Report(ctx context.Context, agent, pod string, rep Report) (any
 			x.Tier, x.Activity = records.TierPod, records.Idle
 			if rep.Failed {
 				// Woken again by Revive, a few times, then escalated; not a
-				// turn the dispatcher cut at a limit.
-				if x.Cut == "" {
+				// turn the dispatcher cut at a limit, nor one of a session
+				// that has ended (its pod stopped after its task finished
+				// or it handed over).
+				if x.Cut == "" && x.Ended.IsZero() {
 					x.TurnFailed, x.TurnError = now, clip(rep.Reason, 300)
 				}
 			} else {
@@ -195,10 +197,12 @@ func (r *Runner) Report(ctx context.Context, agent, pod string, rep Report) (any
 		detail["what"] = what
 	case KindFailed:
 		detail["reason"] = rep.Reason
-		if s.Profile.Harness != "" && s.Cut == "" {
+		if s.Profile.Harness != "" && s.Cut == "" && s.Ended.IsZero() {
 			// A session that had begun: its wake failed as a turn would.
 			change = func(x *Session) error {
-				x.TurnFailed, x.TurnError = now, clip("its pod failed: "+rep.Reason, 300)
+				if x.Cut == "" && x.Ended.IsZero() {
+					x.TurnFailed, x.TurnError = now, clip("its pod failed: "+rep.Reason, 300)
+				}
 				return nil
 			}
 		}
@@ -451,9 +455,10 @@ func (r *Runner) imageID(ctx context.Context, pod string) string {
 // for a minute; one that was in a turn has that turn on record as failed,
 // for Revive. It ends the pods of a session that ended more than StopAfter
 // ago and still has one (its own task finished in a turn that went on, or
-// a Stop that did not go through, as at a cut), however recently its
-// record changed (the meter's records change a spending one each minute).
-// It gives how many it changed.
+// a Stop that did not go through, as at a cut), HandoverStopAfter for one
+// that handed its task over, however recently its record changed (the
+// meter's records change a spending one each minute). It gives how many
+// it changed.
 func (r *Runner) Reconcile(ctx context.Context, sessions []Session) (int, error) {
 	if r.Kube == nil {
 		return 0, nil
@@ -484,7 +489,7 @@ func (r *Runner) Reconcile(ctx context.Context, sessions []Session) (int, error)
 			continue
 		}
 		if alive[kube.LabelValue(s.ID)] {
-			if !s.Ended.IsZero() && now.Sub(s.Ended) >= StopAfter {
+			if !s.Ended.IsZero() && now.Sub(s.Ended) >= r.stopAfter(ctx, s) {
 				if err := r.Stop(ctx, s.ID); err != nil {
 					return n, err
 				}
@@ -510,4 +515,14 @@ func (r *Runner) Reconcile(ctx context.Context, sessions []Session) (int, error)
 		n++
 	}
 	return n, nil
+}
+
+// stopAfter is how long an ended session may keep its pod: shorter for
+// one that handed its task over, whose successor waits for the volume.
+func (r *Runner) stopAfter(ctx context.Context, s Session) time.Duration {
+	t, ok, err := r.Records.Task(ctx, s.Task)
+	if err == nil && ok && len(t.Sessions) > 0 && t.Sessions[len(t.Sessions)-1] != s.ID {
+		return HandoverStopAfter
+	}
+	return StopAfter
 }

@@ -459,11 +459,18 @@ func (s *Supervisor) turn(ctx context.Context, prompt string, answer []string) (
 		}
 	}
 	// A turn that failed is on record as such: the dispatcher wakes the
-	// session again a few times, then escalates its task. Not one ended
-	// because the session ended, nor a compaction's.
+	// session again a few times, then escalates its task. So is one cut
+	// by the pod's end (a drain, its deadline, deleted) while the session
+	// goes on; the dispatcher keeps its own cut at a limit from Revive.
+	// Not one ended because the session ended, nor a compaction's.
 	idle := runner.Report{Kind: runner.KindIdle}
-	if failed && s.endedWhy() == "" && ctx.Err() == nil && s.Lifecycle != runner.Compact {
-		idle.Failed, idle.Reason = true, body
+	if s.endedWhy() == "" && s.Lifecycle != runner.Compact {
+		switch {
+		case ctx.Err() != nil:
+			idle.Failed, idle.Reason = true, "its pod was ended during the turn"
+		case failed:
+			idle.Failed, idle.Reason = true, body
+		}
 	}
 	s.report(actx, idle)
 	if err != nil {

@@ -557,6 +557,19 @@ func (d *fakeD) lastReport() runner.Report {
 	return d.reports[len(d.reports)-1]
 }
 
+// firstOf is the first report of a kind, nil for none.
+func (d *fakeD) firstOf(kind string) *runner.Report {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for i := range d.reports {
+		if d.reports[i].Kind == kind {
+			r := d.reports[i]
+			return &r
+		}
+	}
+	return nil
+}
+
 // S3: a session that finishes its own task in a turn has its pod end when
 // the turn is over (the dispatcher says so in reply to the report), not
 // after the grace; a pod that starts for an ended session runs no turn.
@@ -662,5 +675,52 @@ func TestACommandsExitTellsLittle(t *testing.T) {
 	}
 	if strings.Contains(p, strings.Repeat("x", 250)) {
 		t.Errorf("the exit told the whole command line")
+	}
+}
+
+// N2: a turn cut by the pod's end (SIGTERM: a drain, the Job's deadline,
+// the pod deleted) while the session goes on is reported failed, for the
+// dispatcher to take it up again, whatever the killed harness said; one
+// ended because the session ended, or a compaction's, is not.
+func TestN2_ATurnCutByThePodsEndIsReportedFailed(t *testing.T) {
+	for _, fail := range []bool{false, true} {
+		s, d, h := newSupervisor(t, runner.Start)
+		ctx, cancel := context.WithCancel(context.Background())
+		h.fail = fail
+		h.during = func(Turn) { cancel() }
+		done := make(chan error, 1)
+		go func() { done <- s.Run(ctx) }()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the pod did not end")
+		}
+		s.pending.Wait()
+		idle := d.firstOf(runner.KindIdle)
+		if idle == nil || !idle.Failed || !strings.Contains(idle.Reason, "ended during the turn") {
+			t.Fatalf("harness failed %v: the idle report after a turn cut by the pod's end: %+v", fail, idle)
+		}
+		if last := d.lastReport(); last.Kind != runner.KindHot {
+			t.Errorf("the last report: %+v", last)
+		}
+	}
+
+	// Ended because the dispatcher said the session ended: not failed.
+	s, d, h := newSupervisor(t, runner.Start)
+	h.fail = true
+	h.during = func(Turn) { s.sessionEnded("handed its task over") }
+	wait(t, run(t, s), 5*time.Second)
+	if idle := d.firstOf(runner.KindIdle); idle == nil || idle.Failed {
+		t.Errorf("a turn ended with its session is reported failed: %+v", idle)
+	}
+
+	// A compaction's turn cut by the pod's end: not failed.
+	s, d, h = newSupervisor(t, runner.Compact)
+	ctx, cancel := context.WithCancel(context.Background())
+	h.during = func(Turn) { cancel() }
+	_ = s.Run(ctx)
+	s.pending.Wait()
+	if idle := d.firstOf(runner.KindIdle); idle == nil || idle.Failed {
+		t.Errorf("a compaction cut by the pod's end is reported failed: %+v", idle)
 	}
 }
