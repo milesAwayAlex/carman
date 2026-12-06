@@ -315,8 +315,6 @@ func TestR6_AmendMakesTheSessionsJob(t *testing.T) {
 	}
 }
 
-// What a pod reports goes on the record: the profile at the first start
-// and not after, the tier and activity, commands, the wake for work.
 // The shared caches go only into the pods of agents whose tools are all:
 // a restricted agent's pod (the dreamer's) shares nothing writable with
 // the others'.
@@ -335,6 +333,8 @@ func TestR6_ARestrictedAgentsPodHasNoSharedCaches(t *testing.T) {
 	}
 }
 
+// What a pod reports goes on the record: the profile at the first start
+// and not after, the tier and activity, commands, the wake for work.
 func TestR6_ReportsGoOnTheRecord(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
