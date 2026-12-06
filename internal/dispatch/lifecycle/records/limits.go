@@ -546,6 +546,13 @@ func (s *Service) tellHeld(ctx context.Context, t Task, words string, h Handover
 	}
 }
 
+// warnable says a task's session is at work on it, so is warned: open,
+// or waiting on something of its own (its children spend its budget
+// too), not held for room, for its giver or for the owner.
+func warnable(t Task) bool {
+	return t.State == Open || t.State == Waiting && !strings.HasPrefix(t.Waits, WaitsRoom) && !strings.HasPrefix(t.Waits, WaitsMore)
+}
+
 // Warnings is the minute's look before the limits: each open task whose
 // tree has used WarnAt of its budget, or whose deadline is WarnAt of the
 // way from when it was set, has its live session told how much is left
@@ -558,13 +565,13 @@ func (s *Service) Warnings(ctx context.Context) (int, error) {
 	}
 	n := 0
 	for _, t := range open {
-		if t.State != Open || latest(t) == "" || (t.Budget == 0 && t.Deadline.IsZero()) || (s.Agents != nil && !s.Agents(t.Agent)) {
+		if !warnable(t) || latest(t) == "" || (t.Budget == 0 && t.Deadline.IsZero()) || (s.Agents != nil && !s.Agents(t.Agent)) {
 			continue
 		}
 		var words, to string
 		err := s.Store.Update(ctx, func(tx Tx) error {
 			cur, ok, err := tx.Task(t.ID)
-			if err != nil || !ok || cur.State != Open {
+			if err != nil || !ok || !warnable(cur) {
 				return err
 			}
 			ss, ok, err := tx.Session(latest(cur))

@@ -41,6 +41,8 @@ func TestR7ASessionIsWarnedBeforeItsBudgetAndItsDeadline(t *testing.T) {
 	ctx := context.Background()
 	tk := must[Task](t)(s.Create(ctx, owner, NewTask{Title: "bounded", Done: "d", Agent: "platform", Budget: 1000, Deadline: c.now().Add(10 * time.Hour)}))
 	ss := running(t, s, tk, "vol-1")
+	// Waiting on something of its own, it is still at work: warned.
+	must[Task](t)(s.SetState(ctx, agent("platform"), ss.ID, tk.ID, Waiting, "its children"))
 	spend(t, s, ss.ID, 790)
 	if n, err := s.Warnings(ctx); err != nil || n != 0 {
 		t.Fatalf("at 79%%: warned %d, %v", n, err)
