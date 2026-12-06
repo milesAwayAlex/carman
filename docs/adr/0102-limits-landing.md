@@ -1,4 +1,4 @@
-# new-limits-landing: What happens when legitimate work reaches a limit
+# 0102: What happens when legitimate work reaches a limit
 
 Status: Proposed (2026-12-06). Amends ADR 0099 in what follows a budget,
 a deadline, the cap of hand-overs and `sessions.maxChildren`, in the

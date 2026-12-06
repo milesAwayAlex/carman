@@ -1162,7 +1162,7 @@ so (`model_not_inherited`). A pod of such an agent acts, in messages and
 on tasks, only as the session it was made for.
 
 What happens when work reaches a budget or a deadline (ADR
-new-limits-landing): at `sessions.warnAt` (80%) the session is told what
+0102): at `sessions.warnAt` (80%) the session is told what
 is left and to plan to finish or ask; at the limit it gets one wrap-up
 turn (commit, push, and a hand-over with its status and what more it
 needs), cut only if still in a turn `sessions.handover.cutAfter` (10

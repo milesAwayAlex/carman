@@ -751,7 +751,7 @@ sessions:
   # day's count) or the owner's dispatcher task extend --strongest. warnAt:
   # the percentage of a budget, or of the time to a deadline, at which a
   # task's session is told how much is left and to plan to finish or ask
-  # (ADR new-limits-landing). Past maxChildren a child is refused with how
+  # (ADR 0102). Past maxChildren a child is refused with how
   # to go on; the owner or the parent's session raises one task's
   # (dispatcher task extend --children).
   maxChildren: 10

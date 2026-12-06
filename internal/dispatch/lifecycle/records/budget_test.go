@@ -372,7 +372,7 @@ func TestR7ExtendingADeadlineCarriesItToTheTasksThatTookIt(t *testing.T) {
 
 // Probe B: a child at its own budget and its root's at once. Extending the
 // root leaves the child held by its own, now named in what it waits on,
-// and its parent's session is told (ADR new-limits-landing).
+// and its parent's session is told (ADR 0102).
 func TestR7AChildStillHeldByItsOwnBudgetNamesItself(t *testing.T) {
 	s, _, _, tl := newService(t)
 	ctx := context.Background()

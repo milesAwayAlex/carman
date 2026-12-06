@@ -313,7 +313,7 @@ if command -v helm >/dev/null; then
     done
     # Each task's own child on the strongest model (1 as shipped, 0 kept as
     # none), the warning's share, and the wrap-up turn's length (ADR
-    # new-limits-landing).
+    # 0102).
     for want in 'DISPATCHER_SESSION_HARD_PER_TASK' 'DISPATCHER_SESSION_WARN_AT' 'value: "80"' 'DISPATCHER_SESSION_HANDOVER_CUT' 'value: "10m"'; do
         grep -F -- "$want" <<<"$out" >/dev/null || { echo "the chart does not hand the dispatcher the limits' landing: no $want" >&2; exit 1; }
     done

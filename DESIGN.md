@@ -679,7 +679,7 @@ the volume beside the new one, to go cold and be archived with it, and the
 new one's first turn names where it and the hand-over are (ADR
 0101).
 
-What happens at a budget or a deadline (ADR new-limits-landing,
+What happens at a budget or a deadline (ADR 0102,
 proposed): at 80% of either (`sessions.warnAt`) the session is told what
 is left and to plan to finish or ask (`dispatcher task ask ID --budget N
 'WHY'`, to its parent's session, or the owner for a top-level task). At

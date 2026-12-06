@@ -190,7 +190,7 @@ func TestR2LifecycleLimitsOnPostgres(t *testing.T) {
 	if _, err := s.Create(ctx, me, records.NewTask{Title: "hard", Done: "d", Session: root.Sessions[0], Model: "fable"}); err != nil {
 		t.Fatal(err)
 	}
-	// The task's own one (ADR new-limits-landing), then the agent's grant,
+	// The task's own one (ADR 0102), then the agent's grant,
 	// kept on the record as the grant's.
 	if g, err := s.Create(ctx, me, records.NewTask{Title: "hard again", Done: "d", Session: root.Sessions[0], Model: "fable"}); err != nil {
 		t.Fatalf("a second child on the strongest model, the grant's: %v", err)

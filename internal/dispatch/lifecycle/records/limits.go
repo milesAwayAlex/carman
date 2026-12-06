@@ -9,7 +9,7 @@ import (
 	"carman/internal/dispatch/message"
 )
 
-// What happens when legitimate work reaches a limit (ADR new-limits-landing):
+// What happens when legitimate work reaches a limit (ADR 0102):
 // a session is warned before a budget or a deadline, given a turn to
 // wrap up at it, and held for whoever may give more, which is its
 // parent's session for a child and the owner only for a top-level task,

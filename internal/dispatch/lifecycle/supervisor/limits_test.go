@@ -11,7 +11,7 @@ import (
 	"carman/internal/dispatch/message"
 )
 
-// R7 (ADR new-limits-landing): a session's first turn is told the limits
+// R7 (ADR 0102): a session's first turn is told the limits
 // and what happens at them (a warning, a wrap-up turn, asking for more,
 // a decision child); a decision child is told to decide or escalate to
 // the owner.

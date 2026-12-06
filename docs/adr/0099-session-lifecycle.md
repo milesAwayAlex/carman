@@ -2,7 +2,7 @@
 
 Status: Proposed (2026-12-05). Being built behind a switch; nothing changes
 for an agent whose entry does not turn it on. Amended by ADR 0100 and by
-ADR new-limits-landing (what happens at each limit).
+ADR 0102 (what happens at each limit).
 
 ## Context
 

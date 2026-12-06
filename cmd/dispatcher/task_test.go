@@ -80,7 +80,7 @@ func TestR10TheOwnersTreeOfTasks(t *testing.T) {
 		t.Fatalf("settle: %s", out)
 	}
 	// The owner raises a task's children and its children on the
-	// strongest model (ADR new-limits-landing).
+	// strongest model (ADR 0102).
 	if out := run("extend", id, "--children", "12", "--strongest", "2"); !strings.Contains(out, id) {
 		t.Fatalf("extend: %s", out)
 	}
