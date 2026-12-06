@@ -40,7 +40,7 @@ are made from: kept in step with them by internal/chartcheck. */}}
 {{- $sessionHostPaths = concat $sessionHostPaths $own }}
 {{- end }}
 {{- end }}
-{{- /* The dreamer's sessions, under the lifecycle (ADR new-scheduled-sessions). */}}
+{{- /* The dreamer's sessions, under the lifecycle (ADR 0103). */}}
 {{- if has "dreamer" $sessionAgents }}{{ $sessionAccounts = append $sessionAccounts "dreamer" }}{{ end }}
 {{- $cache := ternary "agent-session-caches" "" (not (empty $v.sessions.cache.storage)) }}
 {{- $match := printf "request.userInfo.username == \"system:serviceaccount:%s:dispatcher\"" $ns }}

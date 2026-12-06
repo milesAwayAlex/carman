@@ -98,7 +98,7 @@ type Turn struct {
 }
 
 // RoutineHarness runs a scheduled routine as the first turn of its task's
-// session (ADR new-scheduled-sessions): as every scheduled run of the
+// session (ADR 0103): as every scheduled run of the
 // routine runs (run-routine, cmem routine: the agent's ladder of models,
 // its limits, its record of use), in the session's conversation.
 type RoutineHarness interface {

@@ -347,7 +347,7 @@ func TestR10EveryNoticeIsRecordedWithWhoRaisedItAndWhy(t *testing.T) {
 }
 
 // R10: a scheduled routine run as a session's task (ADR
-// new-scheduled-sessions) has no Job to fail: its task's end, failed, is
+// 0103) has no Job to fail: its task's end, failed, is
 // told as a failed Job is; done, or any other task's end, is not.
 func TestR10AFailedRoutineTaskIsANotice(t *testing.T) {
 	n := &Notifier{Context: "devvm"}

@@ -46,7 +46,7 @@ var Watched = []string{kube.TypeJobEnded, kube.TypeRunMissed, dispatch.TypeNotSt
 
 // TypeTaskFinished is a lifecycle task's end (ADR 0099): one of a
 // scheduled routine that failed is told as a failed Job is (ADR
-// new-scheduled-sessions), since no Job of it fails.
+// 0103), since no Job of it fails.
 const TypeTaskFinished = "lifecycle.task.finished"
 
 // A harness that changed a model by itself (ADR

@@ -16,7 +16,7 @@ import (
 )
 
 // A schedule's tick for an agent under the lifecycle (ADR
-// new-scheduled-sessions): the dispatcher's task of the tick carries these
+// 0103): the dispatcher's task of the tick carries these
 // in its payload, and its start makes a lifecycle task for each routine in
 // turn, in place of a Job.
 const (

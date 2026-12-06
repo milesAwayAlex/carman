@@ -158,7 +158,7 @@ set (ADR 0062). */ -}}
 
 {{- /* A tick of an agent under the session lifecycle runs its routines as
 lifecycle tasks, each with taskBudget weighted tokens (none:
-sessions.messageBudget), in place of a Job (ADR new-scheduled-sessions). */ -}}
+sessions.messageBudget), in place of a Job (ADR 0103). */ -}}
 {{- define "dispatcher.lifecycleTick" -}}
 {{- $s := index . 0 }}{{- $v := index . 1 }}{{- $name := index . 2 }}
 {{- if $v.lifecycle }}

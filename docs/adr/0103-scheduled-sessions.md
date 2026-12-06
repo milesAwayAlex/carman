@@ -1,4 +1,4 @@
-# ADR new-scheduled-sessions: A scheduled routine runs as a session of a task
+# 0103: A scheduled routine runs as a session of a task
 
 Status: Proposed (2026-12-06). Amends ADR 0099 in two points: a lifecycle
 agent may be scheduled, and the dreamer may be put under the lifecycle.

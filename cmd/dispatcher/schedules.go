@@ -36,7 +36,7 @@ type scheduleValue struct {
 	// Lifecycle names the agent, under the session lifecycle, whose
 	// routines a tick runs as lifecycle tasks, in order, each with Budget
 	// weighted tokens (none: sessions.messageBudget), in place of a Job
-	// (ADR new-scheduled-sessions).
+	// (ADR 0103).
 	Lifecycle string   `json:"lifecycle"`
 	Routines  []string `json:"routines"`
 	Budget    int64    `json:"budget"`

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# A scheduled routine as a session of a task (ADR new-scheduled-sessions),
+# A scheduled routine as a session of a task (ADR 0103),
 # in one sandbox trial: a live trial dispatcher with an agent under the
 # lifecycle on a schedule, and the dreamer under it too, a real harness,
 # and the stand-in for the model (no model is asked), the routine scripted

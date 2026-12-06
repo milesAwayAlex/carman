@@ -180,7 +180,7 @@ func harnessResult(out []byte) (result struct {
 // harnessArgs is what the harness is started with for a routine's run.
 func (c *command) harnessArgs(model, prompt string) []string {
 	args := []string{"-p", prompt, "--model", model, "--output-format", "stream-json", "--verbose"}
-	// In a lifecycle session (ADR new-scheduled-sessions), the
+	// In a lifecycle session (ADR 0103), the
 	// session's conversation: begun by the first attempt, gone on in by
 	// the next, whatever their model.
 	if c.conversation != "" {

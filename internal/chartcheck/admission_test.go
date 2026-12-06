@@ -314,7 +314,7 @@ func TestR6_JobPolicyFollowsTemplates(t *testing.T) {
 				`{"name":"i","interactive":true,"hostPaths":["/srv/i"]}]`},
 		"lean": {"--set", "backup.enabled=false", "--set", "agent.modelCredential=proxy", "--set", "egress.enabled=true",
 			"--set-json", `agent.sandbox.api.addresses=["10.0.0.1/32"]`},
-		// The dreamer's sessions under the lifecycle (ADR new-scheduled-sessions):
+		// The dreamer's sessions under the lifecycle (ADR 0103):
 		// its account is a session Job's too.
 		"dreamer too": {"--set", "dreamer.lifecycle=sessions", "--set", "dreamer.dispatched=true",
 			"--set-json", `agents=[{"name":"w","lifecycle":"sessions","routines":["x"],"schedule":"0 * * * *","dispatched":true}]`},

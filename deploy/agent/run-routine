@@ -8,7 +8,7 @@
 # in), the harness's own model credential, CMEM_ROUTINE_MODELS (the ladder of
 # models, in order) and CMEM_ROUTINE_BUDGET_USD (what one run may spend).
 set -eu
-# In a lifecycle session's pod (ADR new-scheduled-sessions), its
+# In a lifecycle session's pod (ADR 0103), its
 # supervisor runs one routine as the session's first turn, in that
 # session's conversation (CMEM_ROUTINE_SESSION), the pod set up already.
 session="${CMEM_ROUTINE_SESSION:-}"

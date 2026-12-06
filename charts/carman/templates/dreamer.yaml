@@ -14,7 +14,7 @@
 {{- end }}
 {{- /* A party to messages like any agent (ADR 0070). */ -}}
 {{- $messages := and .Values.dispatcher.enabled (ne .Values.dreamer.messages false) }}
-{{- /* Its routines as sessions' tasks (ADR new-scheduled-sessions): on
+{{- /* Its routines as sessions' tasks (ADR 0103): on
 the dispatcher's schedule, this CronJob their pods' template, and its pods
 known to the dispatcher as the dreamer's. */ -}}
 {{- if .Values.dreamer.lifecycle }}

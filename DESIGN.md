@@ -543,7 +543,7 @@ agent's shared folder's among them) or secret that no CronJob template
 names (`sessions.deletePolicy`; the Job policy
 without the lifecycle: `dispatcher.jobPolicy`, off until tried on a cluster).
 
-### A scheduled routine as a session (ADR new-scheduled-sessions, proposed)
+### A scheduled routine as a session (ADR 0103, proposed)
 
 A schedule for an agent under the lifecycle (`dispatched: true`,
 `routines`) or for the dreamer with `dreamer.lifecycle: sessions` stays a

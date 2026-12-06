@@ -773,7 +773,7 @@ func serve(ctx context.Context) error {
 		starter, check, checkSuspended = s, s.Check, s.CheckSuspended
 		if sessions != nil {
 			// A schedule's tick for a lifecycle agent runs its routines as
-			// lifecycle tasks (ADR new-scheduled-sessions).
+			// lifecycle tasks (ADR 0103).
 			starter = routineStarter{next: s, sessions: sessions}
 		}
 		watcher = &kube.Watcher{Client: client, Log: logger}
