@@ -177,7 +177,9 @@ Service:
         Needs CMEM_TOKENS (role=token,role=token). The library is a directory
         of markdown notes in git; set it with --library or CMEM_LIBRARY.
         CMEM_RUN_CAP is how many entries one consolidation run may change
-        (20 unless set).
+        (20 unless set). CMEM_DISPATCHER_URL is the dispatcher, asked who
+        opened a conversation in which the dreamer cites the owner; unset,
+        it cites nobody.
   cmem check [--library DIR]
         Report notes that were changed or removed after they were written.
 
@@ -258,6 +260,8 @@ type command struct {
 	timeout        time.Duration // for calls to the service; zero means 30 seconds
 	indexPart      int           // hook only: which part of the session index to print
 	api            http.Handler  // set when running inside the service: requests are answered in-process
+	identity       string        // the pod's own token for the dispatcher, sent with a note that cites a person
+	session        string        // and the conversation that note is from
 }
 
 // timeZero asks for what is current now.
@@ -339,7 +343,11 @@ func (c *command) serve(args []string) error {
 	if recovered > 0 {
 		log.Warn("committed notes that an unclean stop had left uncommitted", "notes", recovered)
 	}
-	srv := &http.Server{Addr: *listen, Handler: ServiceHandler(server.New(store, tokens, log).Handler()), ReadHeaderTimeout: 10 * time.Second}
+	api := server.New(store, tokens, log)
+	if u := c.getenv("CMEM_DISPATCHER_URL"); u != "" {
+		api.Starts = server.Dispatcher{URL: u}
+	}
+	srv := &http.Server{Addr: *listen, Handler: ServiceHandler(api.Handler()), ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		<-c.ctx.Done()
 		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -700,7 +708,7 @@ func (c *command) note(args []string) error {
 	c.flags.StringVar((*string)(&req.Kind), "kind", "", "fact, procedure, pitfall or preference")
 	c.flags.Var(&scope, "scope", "what this is about, for example repo:carman (repeatable)")
 	c.flags.StringVar(&req.Evidence, "evidence", "", "what you observed that makes you believe this")
-	c.flags.StringVar(&req.Human, "human", "", "the person who told you (laptop only)")
+	c.flags.StringVar(&req.Human, "human", "", "the person who told you (laptop; the dreamer: the owner, in a conversation he opened)")
 	c.flags.StringVar(&req.Replaces, "replaces", "", "ID of the entry this note corrects or updates")
 	c.flags.BoolVar(&req.Separate, "separate", false, "store it even though memory holds something close")
 	c.flags.BoolVar(&req.Global, "global", false, "it applies everywhere; with --replaces, whatever scope the old entry had")
@@ -715,6 +723,14 @@ func (c *command) note(args []string) error {
 		return err
 	}
 	req.Text, req.Scope = text, scope
+	if req.Human != "" {
+		// Where memory has to ask who opened this conversation (the dreamer):
+		// which conversation, and the pod's own token to ask with.
+		if req.SessionID == "" {
+			req.SessionID = c.harnessSession()
+		}
+		c.identity, c.session = c.dispatcherIdentity(), req.SessionID
+	}
 	if strings.TrimSpace(text) == "" {
 		return errors.New("give the text to remember as the last words of the command. --evidence takes what you saw " +
 			"that makes you believe it; the text is the thing itself")
@@ -1310,6 +1326,12 @@ func (c *command) call(method, path string, in, out any) error {
 	req.Header.Set("Authorization", "Bearer "+token)
 	if in != nil {
 		req.Header.Set("Content-Type", "application/json")
+	}
+	if c.identity != "" && method == http.MethodPost {
+		req.Header.Set(server.IdentityHeader, c.identity)
+		if c.session != "" {
+			req.Header.Set(server.SessionHeader, c.session)
+		}
 	}
 	timeout := c.timeout
 	if timeout == 0 {

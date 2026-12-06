@@ -11,6 +11,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"carman/internal/server"
 )
 
 // Most of what `cmem` does is decided by the service, not by the binary that
@@ -51,7 +53,62 @@ var readsStdin = map[string]bool{"hook": true, "record": true, "flashback": true
 // or that must not travel as plain settings.
 var notForwarded = map[string]bool{
 	"CMEM_URL": true, "CMEM_TOKEN": true, "CMEM_TOKENS": true, "CMEM_LIBRARY": true,
-	"CMEM_LOCAL": true, "CMEM_DIR": true, "CMEM_BRIEF_CMD": true,
+	"CMEM_LOCAL": true, "CMEM_DIR": true, "CMEM_BRIEF_CMD": true, relayedIdentity: true,
+}
+
+// relayedIdentity is where the service hands a relayed command the pod's
+// token for the dispatcher that came as a header: never a forwarded setting.
+const relayedIdentity = "CMEM_RELAYED_IDENTITY"
+
+// citesPerson says a command is a note that cites a person (--human): the
+// one command that carries the pod's token for the dispatcher, and the
+// conversation it is typed in (ADR new-dreamer-records-owners-words).
+func citesPerson(args []string) bool {
+	if len(args) == 0 || args[0] != "note" {
+		return false
+	}
+	for _, a := range args[1:] {
+		if a == "--" {
+			return false
+		}
+		if name, _, _ := strings.Cut(strings.TrimLeft(a, "-"), "="); strings.HasPrefix(a, "-") && name == "human" {
+			return true
+		}
+	}
+	return false
+}
+
+// harnessSession is the conversation this command is typed in: memory's
+// own setting, else what the dispatcher's hook or the harness said.
+func (c *command) harnessSession() string {
+	for _, key := range []string{"CMEM_SESSION_ID", "DISPATCHER_SESSION", "CLAUDE_CODE_SESSION_ID"} {
+		if v := strings.TrimSpace(c.getenv(key)); v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+// dispatcherIdentity is this pod's own token for the dispatcher: in the
+// service, what the caller's binary sent; on the caller's machine, the file
+// the cluster keeps it in, in the dreamer's pods only (AGENT_NAME), where
+// memory asks with it. Empty where there is none.
+func (c *command) dispatcherIdentity() string {
+	if c.api != nil {
+		return c.getenv(relayedIdentity)
+	}
+	if c.getenv("AGENT_NAME") != "dreamer" {
+		return ""
+	}
+	file := c.getenv("DISPATCHER_IDENTITY")
+	if file == "" {
+		file = "/var/run/secrets/dispatcher/token"
+	}
+	b, err := os.ReadFile(file)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(b))
 }
 
 // runRemote sends the command to the service. handled is false when the
@@ -100,6 +157,15 @@ func runRemote(ctx context.Context, args []string, getenv func(string) string, e
 	if dir != "" {
 		req.Scope = local.sessionScope(dir)
 	}
+	identity := ""
+	if citesPerson(args) {
+		identity = local.dispatcherIdentity()
+		if req.Env["CMEM_SESSION_ID"] == "" {
+			if session := local.harnessSession(); session != "" {
+				req.Env["CMEM_SESSION_ID"] = session
+			}
+		}
+	}
 
 	timeout := 30 * time.Second
 	if name == "hook" {
@@ -112,6 +178,9 @@ func runRemote(ctx context.Context, args []string, getenv func(string) string, e
 	}
 	httpReq.Header.Set("Authorization", "Bearer "+token)
 	httpReq.Header.Set("Content-Type", "application/json")
+	if identity != "" {
+		httpReq.Header.Set(server.IdentityHeader, identity)
+	}
 	resp, err := (&http.Client{Timeout: timeout}).Do(httpReq)
 	if err != nil {
 		if name == "hook" {
@@ -239,6 +308,9 @@ func RemoteHandler(api http.Handler) http.Handler {
 				}
 			}
 			env["CMEM_URL"], env["CMEM_TOKEN"] = "http://cmem.in-process", token
+			if identity := r.Header.Get(server.IdentityHeader); identity != "" && citesPerson(req.Args) {
+				env[relayedIdentity] = identity
+			}
 			if len(req.Scope) > 0 {
 				env["CMEM_SCOPE"] = strings.Join(req.Scope, ",")
 			}
