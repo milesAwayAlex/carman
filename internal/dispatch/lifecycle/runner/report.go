@@ -203,13 +203,25 @@ func (r *Runner) Report(ctx context.Context, agent, pod string, rep Report) (any
 		}
 	case KindHeld:
 		change = func(x *Session) error { x.Tier, x.Activity = records.TierHeld, records.NoHarn; return nil }
+	case KindAttached:
+		// A person's terminal has the session open in its pod: not
+		// suspended while it does (ADR new-session-attach).
+		detail["by"] = rep.Reason
+		change = func(x *Session) error {
+			x.Tier, x.Activity = records.TierPod, records.Idle
+			x.Attached = &records.Attachment{Pod: pod, At: now, By: clip(rep.Reason, 200)}
+			return nil
+		}
+	case KindLeft:
+		detail["reason"] = clip(rep.Reason, 300)
+		change = func(x *Session) error { x.Attached, x.Activity = nil, records.Idle; return nil }
 	case KindHot:
 		detail["reason"] = rep.Reason
 		change = func(x *Session) error {
 			if x.Tier == records.TierPod || x.Tier == records.TierHeld {
 				x.Tier = offPod(*x)
 			}
-			x.Activity, x.Pod = records.NoHarn, ""
+			x.Activity, x.Pod, x.Attached = records.NoHarn, "", nil
 			return nil
 		}
 	case KindRegistered, KindExited:
@@ -249,7 +261,7 @@ func (r *Runner) Report(ctx context.Context, agent, pod string, rep Report) (any
 			}
 		}
 	default:
-		return nil, fmt.Errorf("%w: a supervisor says pod, turn, idle, held, hot, command.registered, command.exited, gate.refused, gate.ended or failed; got %q", dispatch.ErrInvalid, rep.Kind)
+		return nil, fmt.Errorf("%w: a supervisor says pod, turn, idle, held, attached, left, hot, command.registered, command.exited, gate.refused, gate.ended or failed; got %q", dispatch.ErrInvalid, rep.Kind)
 	}
 	ss, err := r.Records.SessionEvent(ctx, s.ID, rep.Kind, detail, change)
 	if err == nil && rep.Kind == KindIdle && rep.Finish != "" {
@@ -350,6 +362,11 @@ func (r *Runner) pod(ctx context.Context, pod string, s Session, rep Report) (an
 		map[string]any{"pod": pod, "lifecycle": wake, "harness": rep.Harness, "flags": rep.Flags, "mcp": rep.MCP, "message": rep.Message, "image": digest},
 		func(x *Session) error {
 			x.Tier, x.Activity, x.Pod = records.TierPod, records.NoHarn, pod
+			x.Attached = nil
+			if wake == Attach {
+				// The wake a person asked for has come.
+				x.Wakes = slices.DeleteFunc(x.Wakes, func(w Wake) bool { return w.Kind == Attach })
+			}
 			// What the session began on, for the record; each pod's is
 			// in its event.
 			if x.Profile.Harness == "" {
@@ -364,7 +381,7 @@ func (r *Runner) pod(ctx context.Context, pod string, s Session, rep Report) (an
 			// session's going cold is reckoned from the last that did.
 			if wake != Compact {
 				x.LastWake = now
-				x.LastWakeKind = map[string]string{Start: "start"}[wake]
+				x.LastWakeKind = map[string]string{Start: "start", Attach: "attach"}[wake]
 				if x.LastWakeKind == "" {
 					x.LastWakeKind = "message"
 				}

@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"net/http"
 
+	"carman/internal/dispatch/lifecycle/records"
 	"carman/internal/dispatch/lifecycle/runner"
+	"carman/internal/dispatch/message"
 )
 
 // sessionReport: a lifecycle session's supervisor says what its pod is
@@ -32,4 +34,65 @@ func (s *Server) sessionReport(_ http.ResponseWriter, r *http.Request, _ Role) (
 		return nil, fmt.Errorf("%w: %v", errForbidden, err)
 	}
 	return out, err
+}
+
+// AttachRequest is a person's request to go into a lifecycle session (ADR
+// new-session-attach): which, and where from, as said.
+type AttachRequest struct {
+	Session string `json:"session"`
+	From    string `json:"from,omitempty"`
+}
+
+// Attached is where the session is, and, once its pod is there, whether
+// the dispatcher recorded the opening as the caller's.
+type Attached struct {
+	runner.AttachState
+	// Opening says why the opening was not recorded, when it was not.
+	OpeningError string `json:"opening_error,omitempty"`
+}
+
+// HowAttached is how an opening by going into a lifecycle session is said.
+const HowAttached = "carman go: attached to a lifecycle session"
+
+// sessionAttach: the owner, or his machine, goes into a lifecycle session:
+// it is woken for him if it has no pod, and once its pod is there the
+// opening is recorded as his, for that pod (ADR 0091, 0097).
+func (s *Server) sessionAttach(_ http.ResponseWriter, r *http.Request, _ Role) (any, error) {
+	if s.Runner == nil {
+		return nil, fmt.Errorf("%w: this dispatcher runs no lifecycle sessions (no agent's entry says lifecycle: sessions)", errForbidden)
+	}
+	m, c, err := s.messaging(r)
+	if err != nil {
+		return nil, err
+	}
+	if !c.Owner && !c.Host {
+		return nil, fmt.Errorf("%w: only the owner, or his machine, goes into a session", errForbidden)
+	}
+	var req AttachRequest
+	if err := decode(r, &req); err != nil {
+		return nil, err
+	}
+	if req.Session == "" {
+		return nil, fmt.Errorf("%w: say which session", errBadRequest)
+	}
+	by := message.Owner
+	if c.Host {
+		by = "place/" + c.Agent
+	}
+	st, err := s.Runner.Attach(r.Context(), req.Session, by)
+	switch {
+	case errors.Is(err, runner.ErrForbidden), errors.Is(err, runner.ErrNotRun), errors.Is(err, records.ErrForbidden):
+		return nil, fmt.Errorf("%w: %v", errForbidden, err)
+	case err != nil:
+		return nil, err
+	}
+	out := Attached{AttachState: st}
+	if st.Ready {
+		// The start his terminal makes in that pod is his: by his token,
+		// for that pod only, once.
+		if err := m.Opening(r.Context(), c, message.OpeningRequest{Agent: st.Agent, Session: st.Session, InPod: st.Pod, How: HowAttached, From: req.From}); err != nil {
+			out.OpeningError = err.Error()
+		}
+	}
+	return out, nil
 }

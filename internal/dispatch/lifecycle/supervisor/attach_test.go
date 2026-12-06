@@ -1,0 +1,275 @@
+package supervisor
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"carman/internal/dispatch/lifecycle/runner"
+	"carman/internal/dispatch/message"
+)
+
+// termHarness is a harness that also opens at a person's terminal.
+type termHarness struct {
+	*fakeHarness
+	tm      sync.Mutex
+	opened  []Turn
+	clients int
+	alive   bool
+	closed  int
+}
+
+func (h *termHarness) Open(_ context.Context, t Turn) (int, error) {
+	h.tm.Lock()
+	defer h.tm.Unlock()
+	h.opened = append(h.opened, t)
+	h.alive = true
+	return 4242, nil
+}
+
+func (h *termHarness) Clients() int { h.tm.Lock(); defer h.tm.Unlock(); return h.clients }
+func (h *termHarness) Alive() bool  { h.tm.Lock(); defer h.tm.Unlock(); return h.alive }
+func (h *termHarness) Close(time.Duration) {
+	h.tm.Lock()
+	h.alive = false
+	h.closed++
+	h.tm.Unlock()
+}
+func (h *termHarness) Own() []int { return []int{99999} }
+
+func (h *termHarness) set(clients int, alive bool) {
+	h.tm.Lock()
+	h.clients, h.alive = clients, alive
+	h.tm.Unlock()
+}
+
+func (h *termHarness) state() (opened, closed int) {
+	h.tm.Lock()
+	defer h.tm.Unlock()
+	return len(h.opened), h.closed
+}
+
+// quickAttach shortens how long a terminal may be away, how long a pod
+// waits for a person, and how often the window is looked at.
+func quickAttach(t *testing.T, linger, within time.Duration) {
+	l, w, look := attachLinger, attachWait, attachLook
+	attachLinger, attachWait, attachLook = linger, within, 20*time.Millisecond
+	t.Cleanup(func() { attachLinger, attachWait, attachLook = l, w, look })
+}
+
+func termSupervisor(t *testing.T, lifecycle string) (*Supervisor, *fakeD, *termHarness) {
+	s, d, h := newSupervisor(t, lifecycle)
+	th := &termHarness{fakeHarness: h}
+	s.Harness = th
+	// The conversation is there: it is resumed.
+	p := filepath.Join(s.Dir, "projects", "-session-work", sid+".jsonl")
+	os.MkdirAll(filepath.Dir(p), 0o750)
+	os.WriteFile(p, []byte("{}\n"), 0o640)
+	return s, d, th
+}
+
+// askUntilOpen asks the pod's supervisor to open the session at a terminal
+// until it is, as dispatcher attach does.
+func askUntilOpen(t *testing.T, s *Supervisor) []string {
+	t.Helper()
+	var said []string
+	for end := time.Now().Add(3 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		resp, err := Ask(s.Socket, Request{Op: "attach", Session: sid})
+		if err != nil && resp.Error == "" {
+			continue // the pod is still setting up its socket
+		}
+		if err != nil {
+			t.Fatalf("attach: %v", err)
+		}
+		if resp.Attach.Ready {
+			return said
+		}
+		said = append(said, resp.Attach.Waiting)
+	}
+	t.Fatal("the session was not opened at the terminal")
+	return nil
+}
+
+func until(t *testing.T, what string, within time.Duration, ok func() bool) {
+	t.Helper()
+	for end := time.Now().Add(within); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+		if ok() {
+			return
+		}
+	}
+	t.Fatalf("not within %s: %s", within, what)
+}
+
+// R6 (ADR new-session-attach): a person goes into a session whose pod
+// waits out its grace. The harness is opened at his terminal on the
+// session's conversation, model and flags; while he is there the pod is
+// not suspended and the supervisor takes nothing for the session (the
+// harness's hooks do); a turn of it holds his leaving off; once he has
+// gone, it is ended, the session is headless again, what waits is a turn
+// as before, and the grace counts from his leaving.
+func TestR6_APersonGoesInAndLeaves(t *testing.T) {
+	quickAttach(t, 200*time.Millisecond, 5*time.Second)
+	s, d, h := termSupervisor(t, runner.Woken)
+	d.send(message.Message{ID: "m1", From: "owner", Body: "first"})
+	done := run(t, s)
+	until(t, "the first turn", 2*time.Second, func() bool { return len(h.all()) == 1 })
+	askUntilOpen(t, s)
+	h.set(1, true)
+	opened, _ := h.state()
+	if opened != 1 {
+		t.Fatalf("opened %d times", opened)
+	}
+	h.tm.Lock()
+	o := h.opened[0]
+	h.tm.Unlock()
+	if !o.Resume || o.Session != sid || o.Model != "claude-opus-5-5" || o.Name != "t1" || !slices.Contains(o.Flags, "bypassPermissions") || o.Cwd != filepath.Join(s.Dir, "work") {
+		t.Fatalf("opened with %+v", o)
+	}
+	// Held well past the grace (300ms); a message is left for his harness.
+	time.Sleep(700 * time.Millisecond)
+	d.send(message.Message{ID: "m2", From: "agent/x", Body: "while he is there"})
+	time.Sleep(200 * time.Millisecond)
+	if len(h.all()) != 1 {
+		t.Fatalf("a headless turn ran while he was there: %+v", h.all())
+	}
+	if got := d.kinds(); !slices.Contains(got, runner.KindAttached) || slices.Contains(got, runner.KindHot) {
+		t.Fatalf("reports while he is there: %v", got)
+	}
+	// Ask again: open already. The gate keeps the pod's tmux out of strays.
+	if resp, err := Ask(s.Socket, Request{Op: "attach", Session: sid}); err != nil || !resp.Attach.Ready {
+		t.Fatalf("asked again: %+v, %v", resp, err)
+	}
+	if !slices.Contains(s.ownProcs(), 99999) {
+		t.Errorf("the harness's tmux is not the pod's own: %v", s.ownProcs())
+	}
+	// A turn runs at his terminal as he leaves: not ended in it.
+	Ask(s.Socket, Request{Op: "turn", Session: sid, State: message.Busy})
+	h.set(0, true)
+	time.Sleep(500 * time.Millisecond)
+	if _, closed := h.state(); closed != 0 {
+		t.Fatal("ended in a turn")
+	}
+	left := time.Now()
+	Ask(s.Socket, Request{Op: "turn", Session: sid, State: message.Idle})
+	until(t, "ended once he had gone", 2*time.Second, func() bool { _, c := h.state(); return c == 1 })
+	// Headless again: the message that waited is a turn as before.
+	until(t, "the message that waited, as a turn", 2*time.Second, func() bool { return len(h.all()) == 2 })
+	if !strings.Contains(h.all()[1].Prompt, "while he is there") {
+		t.Errorf("the turn after he left: %q", h.all()[1].Prompt)
+	}
+	wait(t, done, 5*time.Second)
+	got := strings.Join(d.kinds(), ",")
+	for _, want := range []string{"attached,turn,idle,left", "left,idle,turn,idle,hot"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("reports %s; want %s in them", got, want)
+		}
+	}
+	if time.Since(left) < 300*time.Millisecond {
+		t.Errorf("the pod ended %s after he left; the grace is 300ms", time.Since(left))
+	}
+	// The session said it is headless again once he had left.
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if !slices.Contains(d.presence, message.Idle) {
+		t.Errorf("presence %v", d.presence)
+	}
+}
+
+// R6: a pod woken for a person runs no turn for it and waits for him longer
+// than its grace; one he never reaches ends after that. One whose harness
+// he ends himself is left at once.
+func TestR6_APodWokenForAPersonWaitsForHim(t *testing.T) {
+	quickAttach(t, 200*time.Millisecond, 800*time.Millisecond)
+	s, d, h := termSupervisor(t, runner.Attach)
+	start := time.Now()
+	wait(t, run(t, s), 5*time.Second)
+	if took := time.Since(start); took < 800*time.Millisecond {
+		t.Errorf("a pod woken for a person ended after %s, before waiting for him", took)
+	}
+	if len(h.all()) != 0 {
+		t.Errorf("turns ran for it: %+v", h.all())
+	}
+	if got := strings.Join(d.kinds(), ","); got != "pod,hot" {
+		t.Errorf("reports %s", got)
+	}
+
+	// He comes, and ends the harness himself.
+	s, d, h = termSupervisor(t, runner.Attach)
+	done := run(t, s)
+	askUntilOpen(t, s)
+	h.set(1, true)
+	time.Sleep(100 * time.Millisecond)
+	h.set(1, false)
+	until(t, "left when its harness ended", 2*time.Second, func() bool { return slices.Contains(d.kinds(), runner.KindLeft) })
+	wait(t, done, 5*time.Second)
+	for _, r := range d.reports {
+		if r.Kind == runner.KindLeft && !strings.Contains(r.Reason, "ended at the terminal") {
+			t.Errorf("left because %q", r.Reason)
+		}
+	}
+}
+
+// R6: what cannot be opened at a terminal says why: a pod only to compact,
+// another session's id, and a pod that is ending.
+func TestR6_AttachRefusals(t *testing.T) {
+	quickAttach(t, 200*time.Millisecond, time.Second)
+	s, _, _ := termSupervisor(t, runner.Compact)
+	if r := s.attachAsked(sid); !strings.Contains(r.Error, "only compacts") {
+		t.Errorf("a pod to compact: %+v", r)
+	}
+	s, _, _ = termSupervisor(t, runner.Woken)
+	if r := s.attachAsked("another"); r.Error == "" {
+		t.Errorf("another session's id: %+v", r)
+	}
+	if !s.closingNow() {
+		t.Fatal("not closing")
+	}
+	if r := s.attachAsked(sid); !strings.Contains(r.Error, "ending") {
+		t.Errorf("a pod that is ending: %+v", r)
+	}
+	// Asked before it was ending: the person goes first.
+	s.reopen()
+	if r := s.attachAsked(sid); r.Attach == nil || r.Attach.Ready {
+		t.Fatalf("asked: %+v", r)
+	}
+	if s.closingNow() {
+		t.Error("closing while a person waits to go in")
+	}
+}
+
+// R6: the harness opened at a person's terminal asks nothing first: the
+// directory it works in and each one its flags add are trusted in the home,
+// as the dreamer's --add-dir of the installation's definitions.
+func TestR6TheFirstStartAsksNothing(t *testing.T) {
+	home := t.TempDir()
+	flags := []string{"--permission-mode", "dontAsk", "--add-dir", "/etc/agent/definitions", "/etc/x", "--tools", "Bash"}
+	if got := addedDirs(flags); len(got) != 2 || got[0] != "/etc/agent/definitions" || got[1] != "/etc/x" {
+		t.Fatalf("added: %v", got)
+	}
+	if err := answerFirstStart(home, "/session/work", addedDirs(flags), false); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(filepath.Join(home, ".claude.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var d struct {
+		Projects map[string]struct {
+			Trusted bool `json:"hasTrustDialogAccepted"`
+		} `json:"projects"`
+	}
+	if err := json.Unmarshal(b, &d); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{"/session/work", "/etc/agent/definitions", "/etc/x"} {
+		if !d.Projects[dir].Trusted {
+			t.Errorf("%s is not trusted: %s", dir, b)
+		}
+	}
+}

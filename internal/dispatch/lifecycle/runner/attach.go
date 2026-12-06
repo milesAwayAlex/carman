@@ -1,0 +1,237 @@
+package runner
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"slices"
+	"strings"
+	"time"
+
+	"carman/internal/dispatch"
+	"carman/internal/dispatch/kube"
+	"carman/internal/dispatch/lifecycle/records"
+)
+
+// A person going into a session (ADR new-session-attach): its
+// wake, the dispatcher's task of it, and what its supervisor reports.
+const (
+	// Attach is the lifecycle kind of a wake for a person: no turn runs
+	// for it; the pod waits for him and opens the harness at his terminal.
+	Attach = "attach"
+	// PriorityAttach puts it ahead of every other wake in the pool: he is
+	// at a terminal, waiting.
+	PriorityAttach = 200
+	// KindAttached and KindLeft: the harness was opened at a person's
+	// terminal in the pod, and was ended once he had left.
+	KindAttached = "attached"
+	KindLeft     = "left"
+)
+
+// attachAgain is how long a wake for a person is the one a second request
+// gets: one asked within it is not asked again.
+const attachAgain = time.Minute
+
+// AttachTask is the dispatcher's task of a wake for a person.
+func AttachTask(session string, at time.Time) string {
+	return fmt.Sprintf("lifecycle-attach/%s/%d", session, at.Unix())
+}
+
+// AttachState is where a session is, for a person going to it.
+type AttachState struct {
+	Session   string `json:"session"`
+	Agent     string `json:"agent"`
+	Task      string `json:"task"`
+	Title     string `json:"title,omitempty"`
+	TaskState string `json:"task_state,omitempty"`
+	Tier      string `json:"tier"`
+	// Ready: its pod runs and its supervisor has said so: go to Pod.
+	Ready bool   `json:"ready"`
+	Pod   string `json:"pod,omitempty"`
+	// Wake is the dispatcher's task of the wake started for a person,
+	// while the pod comes; Since when it was asked.
+	Wake  string    `json:"wake,omitempty"`
+	Since time.Time `json:"since,omitzero"`
+	// Doing says what the session waits for before it can be gone to.
+	Doing string `json:"doing,omitempty"`
+	// Bytes is the size of the copy its volume is restored from, if it is.
+	Bytes int64 `json:"bytes,omitempty"`
+	// FollowUp: its task had finished, and going to it is a follow-up by
+	// whoever asked (ADR 0101), within Budget weighted tokens.
+	FollowUp bool  `json:"follow_up,omitempty"`
+	Budget   int64 `json:"budget,omitempty"`
+	// PassedTo: it handed its task over, and that session has it now: go
+	// there instead.
+	PassedTo string `json:"passed_to,omitempty"`
+}
+
+// Attach is a person's request to go into a session (by is who, by the
+// token: owner, or place/NAME): where it is, and, when it has no pod, a
+// wake for him. Asked again while the pod comes, it starts nothing more.
+func (r *Runner) Attach(ctx context.Context, id, by string) (AttachState, error) {
+	s, err := r.session(ctx, id)
+	if err != nil {
+		return AttachState{}, err
+	}
+	if !r.Runs(s.Agent) {
+		return AttachState{}, fmt.Errorf("%w: session %s is agent %s's", ErrNotRun, s.ID, s.Agent)
+	}
+	st := AttachState{Session: s.ID, Agent: s.Agent, Task: s.Task, Tier: s.Tier}
+	t, ok, err := r.Records.Task(ctx, s.Task)
+	if err != nil {
+		return st, err
+	}
+	if !ok {
+		return st, fmt.Errorf("%w: session %s's task %s", dispatch.ErrNotFound, s.ID, s.Task)
+	}
+	st.Title, st.TaskState = t.Title, t.State
+	latest := ""
+	if n := len(t.Sessions); n > 0 {
+		latest = t.Sessions[n-1]
+	}
+	switch {
+	case !records.Finished(t.State) && !s.Ended.IsZero():
+		// It handed its task over: the task's latest session has it.
+		if latest == "" || latest == s.ID {
+			return st, fmt.Errorf("session %s has ended (%s) and its task %s has no session after it yet", s.ID, s.EndReason, t.ID)
+		}
+		st.PassedTo = latest
+		return st, nil
+	case records.Finished(t.State):
+		// A follow-up by whoever goes to it, of the task's latest session,
+		// which holds the earlier ones' transcripts (ADR 0101).
+		to, resumed, err := r.Records.FollowUpFor(ctx, s.ID, by, by == "owner", false, "")
+		if err != nil {
+			return st, err
+		}
+		if !resumed {
+			return st, fmt.Errorf("session %s's task %s is %s and its session could not be resumed", s.ID, t.ID, t.State)
+		}
+		if to != s.ID {
+			st.PassedTo = to
+			return st, nil
+		}
+		if s, err = r.session(ctx, id); err != nil {
+			return st, err
+		}
+		st.Tier = s.Tier
+	}
+	if s.FollowUp != nil {
+		st.FollowUp, st.Budget = true, s.FollowUp.Budget
+	}
+	if s.Tier == records.TierPod || s.Tier == records.TierHeld {
+		switch {
+		case s.Pod != "" && r.podRuns(ctx, s.Pod):
+			st.Ready, st.Pod = true, s.Pod
+		case s.Pod != "":
+			st.Doing = "its pod " + s.Pod + " is ending; it is woken again once it has gone"
+		default:
+			st.Doing = "its pod is starting"
+		}
+		return st, nil
+	}
+	return r.attachWake(ctx, s, st, by)
+}
+
+// attachWake starts a wake for a person, or says where the one started
+// already is.
+func (r *Runner) attachWake(ctx context.Context, s Session, st AttachState, by string) (AttachState, error) {
+	now := r.now()
+	var last *Wake
+	for i := range s.Wakes {
+		if s.Wakes[i].Kind == Attach {
+			last = &s.Wakes[i]
+		}
+	}
+	if last != nil {
+		state := ""
+		var reason dispatch.Reason
+		if r.Explain != nil {
+			if ts, err := r.Explain(ctx, last.Ref); err == nil {
+				state, reason = string(ts.State), ts.Reason
+			} else if !errors.Is(err, dispatch.ErrNotFound) {
+				return st, err
+			}
+		}
+		live := state == string(dispatch.Pending) || state == string(dispatch.Running) || (state == "" && now.Sub(last.At) < attachAgain)
+		if live {
+			st.Wake, st.Since = last.Ref, last.At
+			st.Doing, st.Bytes = r.waitingFor(s, reason)
+			return st, nil
+		}
+	}
+	class, err := r.class(ctx, s.Agent)
+	if err != nil {
+		return st, err
+	}
+	id := AttachTask(s.ID, now)
+	if err := r.submit(ctx, s, class, id, PriorityAttach, map[string]string{EnvLifecycle: Attach}); err != nil {
+		return st, err
+	}
+	if _, err := r.Records.SessionEvent(ctx, s.ID, "attach", map[string]any{"by": by, "tier": s.Tier, "wake": id},
+		func(x *Session) error {
+			// One wake for a person on record at a time: the latest.
+			x.Wakes = slices.DeleteFunc(x.Wakes, func(w Wake) bool { return w.Kind == Attach })
+			x.Wakes = append(x.Wakes, Wake{Kind: Attach, Ref: id, At: now})
+			return nil
+		}); err != nil {
+		return st, err
+	}
+	st.Wake, st.Since = id, now
+	st.Doing, st.Bytes = r.waitingFor(s, dispatch.Reason{})
+	return st, nil
+}
+
+// waitingFor says what a session woken for a person waits for, and the size
+// of the copy it is restored from when it is.
+func (r *Runner) waitingFor(s Session, reason dispatch.Reason) (string, int64) {
+	var bytes int64
+	if c := restoredFrom(s); c != nil {
+		bytes = c.Bytes
+	}
+	switch {
+	case s.Tiering != nil && s.Tiering.Op == "restore":
+		return "its volume is being restored from the store, since " + s.Tiering.Started.UTC().Format("15:04:05") + " UTC", bytes
+	case reason.Kind == dispatch.ReasonLimit:
+		return fmt.Sprintf("a place among the sessions' pods (sessions.maxRunning: %d)", r.Running()), bytes
+	case reason.Kind == dispatch.ReasonStartFailed && strings.Contains(reason.Detail, "restor"):
+		return "its volume is being restored from the store", bytes
+	case reason.Kind == dispatch.ReasonStartFailed:
+		return "its pod's start, tried again: " + clip(reason.Detail, 200), bytes
+	case s.Tier == records.TierCold || s.Tier == records.TierArchive || s.Tier == records.TierForgotten:
+		return "its volume is to be restored from the store (it is " + s.Tier + ")", bytes
+	}
+	return "its pod is starting on its volume", bytes
+}
+
+// restoredFrom is the copy a session's volume comes back from, if it has none.
+func restoredFrom(s Session) *records.Copy {
+	switch {
+	case s.Tier == records.TierArchive && s.Archive != nil:
+		return s.Archive
+	case s.Cold != nil:
+		return s.Cold
+	}
+	return nil
+}
+
+// podRuns says the pod is there and running, not being deleted.
+func (r *Runner) podRuns(ctx context.Context, pod string) bool {
+	if r.Kube == nil {
+		return true
+	}
+	var p struct {
+		Metadata struct {
+			DeletionTimestamp string `json:"deletionTimestamp"`
+		} `json:"metadata"`
+		Status struct {
+			Phase string `json:"phase"`
+		} `json:"status"`
+	}
+	if err := r.Kube.Do(ctx, http.MethodGet, r.Kube.Path("pods")+"/"+pod, nil, &p); err != nil {
+		// Not known to be gone: going there says what is wrong.
+		return !kube.IsStatus(err, http.StatusNotFound)
+	}
+	return p.Status.Phase == "Running" && p.Metadata.DeletionTimestamp == ""
+}

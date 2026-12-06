@@ -1,0 +1,292 @@
+#!/usr/bin/env bash
+# The owner goes into a session of a task (ADR new-session-attach), in one
+# sandbox trial: a live trial dispatcher with an agent under the lifecycle
+# and the dreamer under it on a schedule, a real harness, and the stand-in
+# for the model (no model is asked), scripted by the task's brief and the
+# routine's text (the stand-in's when-lines).
+#
+# Tried, in order: the owner's message makes a task, whose first turn runs
+# and suspends (hot, its pod gone); carman go, from this checkout, in a tmux
+# of this machine's, lists it with its tier and task, wakes it for him (a
+# pod of its own on its volume) and attaches him to its harness there,
+# resumed on its conversation; the opening is recorded as his; a turn typed
+# through the attachment runs on the session's volume, and a message sent
+# during it reaches the harness between tool calls; while he is at it the
+# grace does not pass; he leaves (his terminal closed), the pod records it,
+# and the session suspends a grace after he left. Then the dreamer: its
+# scheduled consolidate cites the owner and memory refuses it, the
+# dispatcher having opened that conversation (ADR 0097); the owner goes into
+# that session (a follow-up of the finished task) and a note citing him,
+# typed there, is taken.
+#
+#   TRIAL_AGENT_BASE=IMAGE scripts/check-session-attach.sh CONTEXT [--keep]
+#
+# IMAGE is an agent image with the harness and tmux. The trial is taken down
+# at the end unless --keep. As check-session-life.sh does, it says the
+# trial's volumes are made elsewhere and makes each volume the dispatcher
+# names. Needs tmux here: carman go runs in a tmux server of its own, as the
+# owner's terminal.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+context="${1:-}" keep="${2:-}"
+die() { echo "check-session-attach: $*" >&2; exit 1; }
+step() { echo "ok $(date -u +%H:%M:%S): $*"; }
+[ -n "$context" ] || die "say: TRIAL_AGENT_BASE=IMAGE scripts/check-session-attach.sh CONTEXT [--keep]"
+[ -n "${TRIAL_AGENT_BASE:-}" ] || die "set TRIAL_AGENT_BASE, an agent image with the harness"
+for c in go python3 base64 tmux kubectl; do command -v "$c" >/dev/null || die "$c is not here"; done
+name="$(scripts/trial.sh "$context" name)"
+pre="$name-"
+namespace="${TRIAL_NAMESPACE:-$(kubectl config view --minify --context "$context" -o 'jsonpath={..namespace}')}"
+kube=(kubectl --context "$context" --namespace "$namespace")
+work=".local/trial/$name/attach"
+rm -rf "$work" && mkdir -p "$work/definition/routines"
+lbl="trial=$name"
+b64() { base64 -w0 2>/dev/null || base64 | tr -d '\n'; }
+use() { printf 'stand-in: when "%s" use Bash {"command":"echo %s | base64 -d | sh"}' "$1" "$(b64)"; }
+
+# The dreamer's consolidate, scripted: a note citing the owner in its
+# scheduled run, what memory said of it its report; and the same in a turn
+# the owner types into its session (OWNER-WORDS). The dreamer may run only
+# cmem and dispatcher, so each is a cmem command alone.
+cite() { printf 'cmem note --kind fact --global --human owner --evidence %s %s' "'the owner said $1 in the trial'" "'The trial word is $1.'"; }
+cat > "$work/definition/routines/consolidate.md" <<EOF
+The trial's consolidate, scripted for the stand-in.
+stand-in: use Bash {"command":"$(cite SCHEDULED-WORD)"}
+stand-in: tell results
+stand-in: when "OWNER-WORDS" use Bash {"command":"$(cite ATTACH-OWNER-WORD)"}
+EOF
+printf '%s\n' "The trial's distill, scripted for the stand-in: nothing to do." > "$work/definition/routines/distill.md"
+(cd "$work/definition" && git init -q && git add -A && git -c user.name=trial -c user.email=trial@localhost commit -qm definition)
+
+# A grace of 20 s; the dreamer every fourth minute, its first tick soon.
+cat > "$work/values.yaml" <<EOF
+backup: {enabled: false}
+agents:
+  - name: news
+    lifecycle: sessions
+    tools: all
+    models: [claude-haiku-5-5]
+dreamer:
+  lifecycle: sessions
+  dispatched: true
+  suspend: false
+  schedule: "*/4 * * * *"
+  models: [claude-haiku-5-5]
+  deadlineSeconds: 900
+sessions:
+  grace: 20s
+  volume: {size: 1Gi, madeElsewhere: true}
+  resources:
+    requests: {memory: 256Mi, cpu: 50m}
+    limits: {memory: 1Gi}
+  maxRunning: 4
+EOF
+TRIAL_PROXY=1 TRIAL_MODEL="" TRIAL_DEFINITION="$work/definition" TRIAL_VALUES="$work/values.yaml" scripts/trial.sh "$context" up | tail -1
+maker="" forward="" term="carman-attach-$$"
+finish() {
+    tmux -L "$term" kill-server 2>/dev/null || true
+    [ -z "$maker" ] || kill "$maker" 2>/dev/null || true
+    [ -z "$forward" ] || kill "$forward" 2>/dev/null || true
+    if [ "$keep" = --keep ]; then
+        echo "the trial is kept: scripts/trial.sh $context down"
+    else
+        scripts/trial.sh "$context" down >/dev/null 2>&1 || true
+    fi
+}
+trap finish EXIT
+# The dreamer reads a routine from /etc/agent/routines before the image's
+# /routines; its template mounts no such folder, so the trial mounts the
+# installation's routines there (its Jobs are made from the template at
+# each wake).
+"${kube[@]}" patch cronjob "${pre}dreamer" --type=json -p "[
+  {\"op\":\"add\",\"path\":\"/spec/jobTemplate/spec/template/spec/volumes/-\",\"value\":{\"name\":\"trial-routines\",\"configMap\":{\"name\":\"${pre}routines\"}}},
+  {\"op\":\"add\",\"path\":\"/spec/jobTemplate/spec/template/spec/containers/0/volumeMounts/-\",\"value\":{\"name\":\"trial-routines\",\"mountPath\":\"/etc/agent/routines\",\"readOnly\":true}}]" >/dev/null ||
+    die "could not mount the trial's routines in the dreamer's template"
+
+# The owner's client and carman, from this checkout, through one forwarded port.
+mkdir -p "$work/bin"
+bin="$(cd "$work/bin" && pwd)"
+CGO_ENABLED=0 go build -o "$bin/" ./cmd/dispatcher ./cmd/carman || die "the clients did not build"
+port="$("${kube[@]}" get service "${pre}dispatcher" -o 'jsonpath={.spec.ports[0].port}')"
+"${kube[@]}" port-forward "service/${pre}dispatcher" ":$port" > "$work/forward.log" 2>&1 &
+forward=$!
+for _ in $(seq 50); do
+    durl="$(sed -n 's|^Forwarding from 127\.0\.0\.1:\([0-9]*\) .*|http://127.0.0.1:\1|p' "$work/forward.log" | head -1)"
+    [ -z "$durl" ] || break
+    sleep 0.2
+done
+[ -n "$durl" ] || die "could not forward a port to the trial's dispatcher"
+token_file="$(cd "$(dirname ".local/trial/$name/dispatcher-owner.token")" && pwd)/dispatcher-owner.token"
+[ -s "$token_file" ] || die "no owner token at $token_file"
+owner() {
+    (unset DISPATCHER_SESSION CLAUDE_CODE_SESSION_ID DISPATCHER_PLACE
+     DISPATCHER_IDENTITY=/dev/null DISPATCHER_URL="$durl" DISPATCHER_TOKEN="$(tr -d '\n' < "$token_file")" "$bin/dispatcher" "$@")
+}
+carman_env=(env -u DISPATCHER_SESSION -u CLAUDE_CODE_SESSION_ID -u DISPATCHER_PLACE -u DISPATCHER_URL -u DISPATCHER_TOKEN
+    "PATH=$bin:$PATH" "CARMAN_DISPATCHER_URL=$durl" "CARMAN_OWNER_TOKEN_FILE=$token_file" "CARMAN_DISPATCHER_TOKEN=$(tr -d '\n' < "$token_file")" "CARMAN_NAMESPACE=$namespace" "CARMAN_CONTEXT=$context")
+carman() { "${carman_env[@]}" "$bin/carman" "$@"; }
+events() { owner log --type "$1" --last 300; }
+await() {  # SECONDS TYPE WORDS...: the latest event of the type with all the words
+    local within="$1" type="$2" out; shift 2
+    for _ in $(seq $((within / 3))); do
+        out="$(events "$type" 2>/dev/null || true)"
+        for w in "$@"; do out="$(grep -F -- "$w" <<<"$out" || true)"; done
+        [ -z "$out" ] || { tail -1 <<<"$out"; return 0; }
+        sleep 3
+    done
+    die "no $type with $* within ${within}s; the log has:
+$(owner log --last 60 | cut -c1-320)"
+}
+count() { events "$1" | grep -F -- "$2" | grep -cF -- "${3:-}" || true; }
+at() { awk '{print $2}' <<<"$1"; }  # an event's time
+apart() { python3 -c 'import sys, datetime as d
+t = lambda s: d.datetime.fromisoformat(s.replace("Z", "+00:00"))
+print(int((t(sys.argv[2]) - t(sys.argv[1])).total_seconds()))' "$1" "$2"; }
+volume_of() { grep -o '"volume":"session-[0-9a-f-]*"' <<<"$1" | head -1 | cut -d'"' -f4; }
+make_volumes() {  # as check-session-life.sh: the volumes the dispatcher names, made here
+    local seen="$work/volumes.seen" line vol
+    touch "$seen"
+    while true; do
+        events lifecycle.session.volume 2>/dev/null | grep -F 'elsewhere' | while read -r line; do
+            vol="$(volume_of "$line")"
+            [ -n "$vol" ] && ! grep -qxF "make $vol" "$seen" || continue
+            printf 'apiVersion: v1\nkind: PersistentVolumeClaim\nmetadata: {name: %s, labels: {trial: "%s", lifecycle: session}}\nspec: {accessModes: [ReadWriteOnce], resources: {requests: {storage: 1Gi}}}\n' "$vol" "$name" |
+                "${kube[@]}" apply -f - >/dev/null && echo "make $vol" >> "$seen" && echo "  (made the volume $vol)"
+        done || true
+        sleep 3
+    done
+}
+make_volumes &
+maker=$!
+gone() {  # SESSION: its pods have all ended
+    for _ in $(seq 40); do
+        "${kube[@]}" get pods -l "session=$1,$lbl" -o 'jsonpath={range .items[*]}{.status.phase}{"\n"}{end}' | grep -qE '^(Pending|Running)$' || return 0
+        sleep 3
+    done
+    return 1
+}
+in_pod() { "${kube[@]}" exec "$1" ${3:+-c "$3"} -- sh -c "$2"; }
+
+# The owner's terminal: a tmux server of this machine's, of its own.
+t() { tmux -L "$term" -f /dev/null "$@"; }
+screen() { t capture-pane -p -J -S -200 -t go 2>/dev/null | grep -v '^\s*$' | tail -n "${1:-30}"; }
+typed() {  # TEXT, typed as he types it, then Enter
+    t send-keys -t go -l "$1"; sleep 1; t send-keys -t go Enter
+}
+go_to() {  # SESSION: carman go, at the owner's terminal
+    t kill-server 2>/dev/null || true
+    t new-session -d -s go -x 200 -y 50 "$(printf '%q ' "${carman_env[@]}" "$bin/carman" go "session/$1"); echo CARMAN-GO-ENDED \$?; sleep 3600"
+}
+on_screen() {  # SECONDS WORD: waits for the word on his screen
+    for _ in $(seq $(($1 / 2))); do screen 60 | grep -qF -- "$2" && return 0; sleep 2; done
+    die "his screen did not show $2 within $1s; it shows:
+$(screen 30)"
+}
+
+# 1. A task, its first turn, suspended.
+brief="The trial of going into a session, scripted for the stand-in.
+$(printf '%s\n' 'set -e' 'echo "begun in $DISPATCHER_SESSION_KIND" > /session/work/mark' | use "given a task by the dispatcher")
+$(printf '%s\n' 'set -e' 'sleep 25' 'echo "ATTACHED-TURN-RAN as ${DISPATCHER_SESSION_KIND:-?}" >> /session/work/mark' 'cat /session/work/mark' | use "ATTACH-TURN")"
+owner send news "$brief" >/dev/null
+started="$(await 120 lifecycle.session.started)"
+session="$(awk '{print $4}' <<<"$started")"
+await 300 lifecycle.session.pod "$session" >/dev/null
+hot="$(await 180 lifecycle.session.hot "$session" 'within the grace')"
+gone "$session" || die "the session is hot and its pod still runs"
+step "the owner's message made a task; its session $session ran its first turn and suspended (hot, its pod gone)"
+
+# 2. Listed with its tier and task; gone to, it is woken for him.
+listed="$(carman go --list | grep -F "${session:0:8}" || true)"
+grep -qF "suspended (hot), task " <<<"$listed" || die "carman go --list does not show it suspended with its task: $listed
+$(carman go --list)"
+step "carman go --list: $(tr -s ' ' <<<"$listed" | cut -c1-160)"
+go_to "$session"
+await 60 lifecycle.session.attach "$session" '"by":"owner"' >/dev/null
+await 300 lifecycle.session.pod "$session" '"lifecycle":"attach"' >/dev/null
+attached="$(await 180 lifecycle.session.attached "$session")"
+pod="$("${kube[@]}" get pods -l "session=$session,$lbl" --field-selector=status.phase=Running -o 'jsonpath={.items[0].metadata.name}')"
+[[ "$pod" == *lifecycle-attach* ]] || die "the session's pod is not its attach wake's: $pod"
+on_screen 120 "given a task by the dispatcher"
+step "carman go woke it for him in the pod $pod, and attached him to its harness, resumed on its conversation:
+$(screen 8 | sed 's/^/    /')"
+# The start at his terminal is his: the session's record says the owner
+# opened it again, from his machine, in that pod (ADR 0091).
+start="$(await 60 session.started "$session" '"kind":"interactive"' '"reopened":{"by":"owner"')"
+grep -qF "\"pod\":\"$pod\"" <<<"$start" || die "the owner's start is not in the session's pod: $start"
+step "the dispatcher records the start at his terminal as the owner's: $(grep -o '"reopened":{[^}]*}' <<<"$start" | cut -c1-200)"
+
+# 3. A turn typed through the attachment; a message between its tool calls.
+typed "ATTACH-TURN: add a line to the mark."
+await 60 lifecycle.session.turn "$session" '"resume":true' >/dev/null
+sleep 5
+mid="$(owner send "session/$session" 'MID-ATTACH: written while the owner is at the session' | sed -n 's/^\([^ ]*\) .*/\1/p' | head -1)"
+await 90 message.delivered "$mid" '"how":"tool"' >/dev/null
+for _ in $(seq 30); do in_pod "$pod" 'grep -q ATTACHED-TURN-RAN /session/work/mark' 2>/dev/null && break; sleep 2; done
+mark="$(in_pod "$pod" 'cat /session/work/mark')"
+grep -qF "begun in" <<<"$mark" && grep -qF "ATTACHED-TURN-RAN as interactive" <<<"$mark" || die "the typed turn did not run on the session's volume: $mark"
+on_screen 60 "ATTACH-TURN: add a line"  # (the harness folds the command's output)
+step "a turn typed through the attachment ran on the session's volume, and the message $mid reached it between tool calls:
+$(sed 's/^/    /' <<<"$mark")"
+# The grace passes while he is there, and the session stays.
+sleep 30
+[ "$(count lifecycle.session.hot "$session")" = 1 ] || die "the session was suspended while the owner was at it"
+"${kube[@]}" get pod "$pod" -o 'jsonpath={.status.phase}' | grep -qx Running || die "the session's pod ended while the owner was at it"
+step "more than a grace after the turn, with him at it, it is not suspended"
+
+# 4. He leaves; the pod says so; a grace later it is suspended.
+closed="$(date -u +%FT%TZ)"
+t kill-server
+left="$(await 180 lifecycle.session.left "$session")"
+[ "$(apart "$closed" "$(at "$left")")" -ge 14 ] || die "the pod said he left before 15 s had passed: $left"
+for _ in $(seq 40); do [ "$(count lifecycle.session.hot "$session")" -ge 2 ] && break; sleep 3; done
+[ "$(count lifecycle.session.hot "$session")" -ge 2 ] || die "no suspension within 120s of his leaving; the log has:
+$(owner log --last 30 | cut -c1-320)"
+hot="$(events lifecycle.session.hot | grep -F "$session" | tail -1)"
+waited="$(apart "$closed" "$(at "$hot")")"
+[ "$waited" -ge 19 ] || die "suspended ${waited}s after he left, before the grace"
+last="$(events session.started | grep -F "$session" | tail -1)"
+grep -qF '"kind":"headless"' <<<"$last" && grep -qF '"reopened":{"by":"dispatcher"' <<<"$last" ||
+    die "headless again, the session's start is not the dispatcher's: $last"
+gone "$session" || die "the session is hot and its pod still runs"
+step "he left (his terminal closed at $closed); the pod recorded it at $(at "$left"), and the session was suspended ${waited}s after he left, its pod gone; its start then the dispatcher's again"
+
+# 5. The dreamer: its scheduled consolidate cites the owner and is refused.
+# (A consolidate from before the routine was mounted is passed over.)
+dtask="" report=""
+for _ in $(seq 200); do
+    for tk in $(events lifecycle.task.finished | grep -F '"routine":"consolidate"' | awk '{print $4}'); do
+        r="$(owner task show "$tk" --json | python3 -c 'import json, sys; print((json.load(sys.stdin).get("result") or {}).get("report", ""))')"
+        grep -qF "did not open conversation" <<<"$r" || continue
+        dtask="$tk" report="$r"
+    done
+    [ -z "$dtask" ] || break
+    sleep 3
+done
+[ -n "$dtask" ] || die "no scheduled consolidate ran the trial's script within 600s; the log has:
+$(owner log --last 30 | cut -c1-320)"
+grep -qF "records it as opened by the dispatcher, for task lifecycle-start/" <<<"$report" ||
+    die "the scheduled consolidate's note citing the owner was not refused as one he did not open: $report"
+step "the scheduled consolidate ($dtask) cited the owner and memory refused it: $(grep -o 'the owner did not open[^.]*' <<<"$report" | head -1)"
+dsession="$(owner task show "$dtask" --json | python3 -c 'import json, sys
+s = json.load(sys.stdin)["sessions"][-1]
+print(s["id"] if isinstance(s, dict) else s)')"
+gone "$dsession" || die "the dreamer's session is finished and its pod still runs"
+
+# 6. The owner goes into it and says it there: taken as his word.
+go_to "$dsession"
+await 300 lifecycle.session.attached "$dsession" >/dev/null
+on_screen 120 "trial's consolidate"
+typed "OWNER-WORDS: remember the trial word."
+cmem_pod="$("${kube[@]}" get pods -o name | grep -F "${pre}cmem" | head -1)"
+for _ in $(seq 40); do in_pod "${cmem_pod#pod/}" 'grep -rl ATTACH-OWNER-WORD /data/library' >/dev/null 2>&1 && break; sleep 3; done
+note="$(in_pod "${cmem_pod#pod/}" 'grep -rl ATTACH-OWNER-WORD /data/library | head -1 | xargs cat')" ||
+    die "memory's library has no note with the owner's word; his screen:
+$(screen 30)"
+grep -qF "which the owner opened" <<<"$note" || die "the note does not say the owner opened the conversation: $note"
+! in_pod "${cmem_pod#pod/}" 'grep -rl SCHEDULED-WORD /data/library' >/dev/null 2>&1 || die "memory's library has the scheduled run's note"
+step "in the dreamer's session he went into, the note citing him was taken (ADR 0097):
+$(grep -E 'owner said|which the owner opened' <<<"$note" | sed 's/^/    /')"
+t kill-server
+await 180 lifecycle.session.left "$dsession" >/dev/null
+step "he left the dreamer's session"
+echo "check-session-attach: the owner goes into a session of a task, wherever it is, in the trial $name"

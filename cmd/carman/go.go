@@ -89,6 +89,13 @@ func attach(c config, s session) (argv []string, dir string, err error) {
 			"env", "AGENT_TERM=" + c.Term, "AGENT_ATTACH_ID=" + c.Host + "/" + s.By()}, what...)
 	}
 	switch {
+	case s.lifecycle() && s.Pod == "":
+		return nil, "", fmt.Errorf("%s: %w (it is woken for you first)", s.By(), errNoPod)
+	case s.lifecycle():
+		// A session of a task, in the pod woken for it if it had none: its
+		// supervisor opens it at this terminal, and the view shows it
+		// (ADR new-session-attach).
+		return in(s.Pod, "AGENT_VIEW_BEAT=1", "agent-view", s.ID, s.ID), "", nil
 	case s.Running && s.Mode != "interactive":
 		return nil, "", fmt.Errorf("%s runs headless in %s: there is no terminal to go to. It can be gone to once it has ended, as a kept conversation", s.By(), s.Pod)
 	case (s.Running || s.Standing) && s.Pod == "":
@@ -318,6 +325,12 @@ func stay(ctx context.Context, c config, s session, keep bool) int {
 	left := make(chan os.Signal, 2)
 	signal.Notify(left, syscall.SIGHUP, syscall.SIGTERM, syscall.SIGINT)
 	defer signal.Stop(left)
+	// A session of a task is woken for him first, where it has no pod.
+	s, err := intoLifecycle(ctx, c, s)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "carman go:", err)
+		return exitError
+	}
 	by := s.By()
 	argv, dir, err := attach(c, s)
 	// Going to a session is looking at it: what it sent the owner is read,
@@ -335,6 +348,7 @@ func stay(ctx context.Context, c config, s session, keep bool) int {
 		}()
 	}
 	wait := firstWait
+	lifecycleTries := 0
 	var failing time.Time // since when the way has not held
 	for {
 		if err != nil {
@@ -363,6 +377,16 @@ func stay(ctx context.Context, c config, s session, keep bool) int {
 		status := exitError
 		if refused {
 			status = viewRefused
+		}
+		// A session of a task whose pod was ending as he came is woken
+		// again for him, a couple of times, --keep or not.
+		if refused && s.lifecycle() && !keep && lifecycleTries < 2 {
+			lifecycleTries++
+			fmt.Fprintf(os.Stderr, "carman go: %s's pod could not open it (it says why above); asking again\r\n", by)
+			if s, err = intoLifecycle(ctx, c, s); err == nil {
+				argv, dir, err = attach(c, s)
+			}
+			continue
 		}
 		if !keep {
 			if refused {
@@ -397,6 +421,11 @@ func stay(ctx context.Context, c config, s session, keep bool) int {
 			if again, err := resolve(all, by); err == nil {
 				s = again
 			}
+		}
+		// A session of a task whose pod went is woken for him again.
+		if s, err = intoLifecycle(ctx, c, s); err != nil {
+			fmt.Fprintln(os.Stderr, "carman go:", err)
+			return exitError
 		}
 		if argv, dir, err = attach(c, s); err == nil && dir != "" {
 			// Only what is open is gone to again. A kept conversation that

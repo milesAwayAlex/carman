@@ -221,6 +221,7 @@ func (s *Server) routes() []route {
 		{http.MethodPost, "/v1/sessions/closing", messengers, s.closing},
 		{http.MethodPost, "/v1/sessions/model", messengers, s.modelReported},
 		{http.MethodPost, "/v1/lifecycle/report", []Role{RoleAgent}, s.sessionReport},
+		{http.MethodPost, "/v1/lifecycle/attach", []Role{RoleOwner, RoleHost}, s.sessionAttach},
 		{http.MethodPost, "/v1/watch", messengers, s.watch},
 		{http.MethodPost, "/v1/senders/lift", owner, s.lift},
 		{http.MethodGet, "/v1/attend", []Role{RoleAgent, RoleHost}, s.attending},

@@ -506,3 +506,101 @@ func TestR2ARunForAMessageTakesNoOwnersWord(t *testing.T) {
 		t.Errorf("a pod's name that is none: %v", err)
 	}
 }
+
+// TestR6AttachedLifecycleSessionIsTheOwnersStart: the owner goes into a
+// lifecycle session (ADR new-session-attach). Its pod is a
+// Job the dispatcher started for a task: the supervisor's headless start
+// there is the dispatcher's, for that task. The owner's word names the pod;
+// the harness opened at his terminal there (the session's kind changing in
+// the same pod) is a start of its own, and his: memory's check of ADR 0097
+// passes. Once he has left, the headless start after it is the
+// dispatcher's again. A scheduled run's pod, with his word for another
+// pod, and an interactive start with no word, are not his.
+func TestR6AttachedLifecycleSessionIsTheOwnersStart(t *testing.T) {
+	s, cl, _ := messaging(t)
+	s.JobName = kube.JobName
+	ctx := context.Background()
+	c := clocked(s)
+	owner := message.Caller{Owner: true}
+	headless := func(who message.Caller, task string) {
+		t.Helper()
+		if err := s.Present(ctx, who, message.Presence{Session: "life-1", Kind: "headless", State: message.Idle, Task: task, Attempt: task + "#1"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	interactive := func(who message.Caller, task string) {
+		t.Helper()
+		if err := s.Present(ctx, who, message.Presence{Session: "life-1", Kind: "interactive", State: message.Idle, Task: task, Attempt: task + "#1", Resumed: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	by := func(who message.Caller) message.ThisStart {
+		t.Helper()
+		got, err := s.StartOf(ctx, who, "life-1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+
+	// A scheduled run's session: its pod's start is the dispatcher's.
+	sched := "lifecycle-start/life-1"
+	spod := pod("dreamer", kube.JobName(sched, 1)+"-a1b2c")
+	cl.set(spod.Pod, true)
+	headless(spod, sched)
+	if got := by(spod); got.By != "dispatcher" || !strings.Contains(got.Words, "for task "+sched) {
+		t.Errorf("a scheduled run's start: %+v", got)
+	}
+	// His word for another pod, and an interactive start with none, are not his.
+	if err := s.Opening(ctx, owner, message.OpeningRequest{Agent: "dreamer", Session: "life-1", InPod: "some-other-pod", How: "carman go"}); err != nil {
+		t.Fatal(err)
+	}
+	interactive(spod, sched)
+	if got := by(spod); got.By != "" || got.By == message.Owner {
+		t.Errorf("an interactive start his word does not name: %+v", got)
+	}
+	if err := s.Present(ctx, spod, message.Presence{Session: "life-1", State: message.Ended}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Woken for him: the supervisor's headless start is the dispatcher's.
+	c.add(time.Hour)
+	wake := "lifecycle-attach/life-1/1765000000"
+	apod := pod("dreamer", kube.JobName(wake, 1)+"-q8x2z")
+	cl.set(apod.Pod, true)
+	headless(apod, wake)
+	if got := by(apod); got.By != "dispatcher" {
+		t.Errorf("the pod woken for him, before he is in: %+v", got)
+	}
+	// His word names the pod itself; the harness at his terminal is his.
+	c.add(5 * time.Second)
+	if err := s.Opening(ctx, owner, message.OpeningRequest{Agent: "dreamer", Session: "life-1", InPod: apod.Pod, How: "carman go: attached to a lifecycle session", From: "host mac"}); err != nil {
+		t.Fatal(err)
+	}
+	c.add(2 * time.Second)
+	interactive(apod, wake)
+	if got := by(apod); got.By != message.Owner || !got.Running || got.How != "carman go: attached to a lifecycle session" {
+		t.Errorf("the harness at his terminal, in the pod his word names: %+v", got)
+	}
+	started := eventsOf(t, s, message.TypeSessionStarted)
+	if !strings.Contains(started[len(started)-1], `"opened":{"by":"owner"`) && !strings.Contains(started[len(started)-1], `"reopened":{"by":"owner"`) {
+		t.Errorf("the start at his terminal is not in session.started: %s", started[len(started)-1])
+	}
+	// A turn of it there is no new start.
+	if err := s.Present(ctx, apod, message.Presence{Session: "life-1", Kind: "interactive", State: message.Busy}); err != nil {
+		t.Fatal(err)
+	}
+	if got := by(apod); got.By != message.Owner {
+		t.Errorf("a turn at his terminal: %+v", got)
+	}
+	// He left: headless again, the dispatcher's; the same word is not taken again.
+	c.add(10 * time.Minute)
+	headless(apod, wake)
+	if got := by(apod); got.By != "dispatcher" {
+		t.Errorf("after he left: %+v", got)
+	}
+	interactive(apod, wake)
+	if got := by(apod); got.By == message.Owner {
+		t.Errorf("his word was taken twice: %+v", got)
+	}
+}

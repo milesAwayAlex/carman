@@ -26,6 +26,9 @@ type Exec struct {
 	Dir string
 	// Out is where set-up says what it did.
 	Out io.Writer
+
+	// term is the harness it has open at a person's terminal.
+	term tmuxState
 }
 
 func (e *Exec) shell(ctx context.Context, script string, args ...string) *exec.Cmd {

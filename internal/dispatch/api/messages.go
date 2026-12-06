@@ -286,7 +286,31 @@ func (s *Server) peers(_ http.ResponseWriter, r *http.Request, _ Role) (any, err
 		}
 	}
 	all := r.URL.Query().Get("all") != ""
-	return m.Peers(r.Context(), c, since, all)
+	peers, err := m.Peers(r.Context(), c, since, all)
+	if err != nil || s.Lifecycle == nil {
+		return peers, err
+	}
+	// A lifecycle session says its task and tier (ADR
+	// new-session-attach).
+	for i, p := range peers {
+		if p.Kind != "session" {
+			continue
+		}
+		_, id := message.Split(p.Address)
+		ss, ok, err := s.Lifecycle.Session(r.Context(), id)
+		if err != nil || !ok {
+			continue
+		}
+		lp := &message.LifecyclePeer{Task: ss.Task, Tier: ss.Tier, PassedTo: ss.PassedTo, Attached: ss.Attached != nil}
+		if t, ok, err := s.Lifecycle.Task(r.Context(), ss.Task); err == nil && ok {
+			lp.TaskState = t.State
+			if c.Owner || c.Host {
+				lp.Title = t.Title
+			}
+		}
+		peers[i].Lifecycle = lp
+	}
+	return peers, nil
 }
 
 // who is the caller, for a client that wants to know what the dispatcher

@@ -279,7 +279,7 @@ func used(x *Session) time.Time {
 // a word that names the session by its agent and name, after the last
 // word any session of that name took: a word is used once. Of those, the
 // latest; a person's said within a moment of it goes first.
-func (s *Service) openingOf(ctx context.Context, x Session, before *Session) *Opening {
+func (s *Service) openingOf(ctx context.Context, x Session, before *Session, inPodOnly bool) *Opening {
 	recs, err := s.Store.Last(ctx, TypeSessionOpening, 200)
 	if err != nil {
 		return nil
@@ -316,10 +316,14 @@ func (s *Service) openingOf(ctx context.Context, x Session, before *Session) *Op
 		case o.InPod != "":
 			// A word for a start in one pod: taken there, once, whatever
 			// started elsewhere since it was said.
+			// The pod is named by itself or by its Job's name.
 			again := before != nil && before.PodUID == x.PodUID && (!before.Started.Before(o.At) || !used(before).Before(o.At))
-			if strings.HasPrefix(x.Pod, o.InPod+"-") && !again && ((o.Session != "" && o.Session == x.ID) || (o.Session == "" && o.Name != "" && o.Name == x.Name)) {
+			in := x.Pod != "" && (x.Pod == o.InPod || strings.HasPrefix(x.Pod, o.InPod+"-"))
+			if in && !again && ((o.Session != "" && o.Session == x.ID) || (o.Session == "" && o.Name != "" && o.Name == x.Name)) {
 				found = append(found, o.Opening)
 			}
+		case inPodOnly:
+			// A word that names no pod is not for this start.
 		case o.Session != "" && o.Session == x.ID && o.At.After(own):
 			found = append(found, o.Opening)
 		case o.Session == "" && o.Name != "" && o.Name == x.Name && o.At.After(named):
@@ -346,7 +350,7 @@ func (s *Service) told(c Caller, p Presence) *Opening {
 	switch {
 	case c.Host:
 		o.By, o.How = "place/"+c.Agent, "started there"
-	case p.Task != "" && s.jobOf(c.Pod, p.Task, p.Attempt):
+	case p.Task != "" && p.Kind != "interactive" && s.jobOf(c.Pod, p.Task, p.Attempt):
 		o.By, o.Pod, o.For, o.How = "dispatcher", c.Pod, "task "+said(p.Task), "a job started for it"
 	default:
 		o.Pod, o.How = c.Pod, "its harness reported from pod "+c.Pod+" and nobody had told the dispatcher of opening it (started by hand there, or by something that does not say)"
@@ -368,7 +372,12 @@ func (s *Service) jobOf(pod, task, attempt string) bool {
 		}
 	}
 	for _, n := range numbers {
-		if strings.HasPrefix(pod, s.JobName(task, n)+"-") {
+		// A Job's pod is named JOB- and five letters, JOB- cut to 58.
+		prefix := s.JobName(task, n) + "-"
+		if len(prefix) > 58 {
+			prefix = prefix[:58]
+		}
+		if strings.HasPrefix(pod, prefix) {
 			return true
 		}
 	}
@@ -383,10 +392,16 @@ func (s *Service) opened(ctx context.Context, c Caller, p Presence, x *Session, 
 	s.openersSince(ctx)
 	// A start in the pod of a Job the dispatcher started for a task is
 	// the dispatcher's, whatever word waits: a run for a message that
-	// takes up a conversation is not whoever said they open it.
+	// takes up a conversation is not whoever said they open it. Unless it
+	// is the harness started at a person's terminal there (a lifecycle
+	// session he goes into): that start is his whose word names that pod,
+	// and nobody else's (ADR new-session-attach).
 	var o *Opening
-	if p.Task == "" || !s.jobOf(c.Pod, p.Task, p.Attempt) {
-		o = s.openingOf(ctx, *x, before)
+	switch job := p.Task != "" && s.jobOf(c.Pod, p.Task, p.Attempt); {
+	case !job:
+		o = s.openingOf(ctx, *x, before, false)
+	case p.Kind == "interactive":
+		o = s.openingOf(ctx, *x, before, true)
 	}
 	if o == nil {
 		o = s.told(c, p)

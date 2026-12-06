@@ -296,6 +296,18 @@ type Session struct {
 	// nil when none. It ends when its pod goes, or at its budget, and goes
 	// on its task's FollowUps.
 	FollowUp *FollowUp `json:"follow_up,omitempty"`
+	// Attached: a person's terminal has it open, its harness running
+	// interactively in its pod (ADR new-session-attach); nil when none
+	// has. The pod is not suspended meanwhile.
+	Attached *Attachment `json:"attached,omitempty"`
+}
+
+// Attachment is a person's terminal at a session: the pod, since when,
+// and who asked to go to it.
+type Attachment struct {
+	Pod string    `json:"pod"`
+	At  time.Time `json:"at"`
+	By  string    `json:"by,omitempty"`
 }
 
 // HandoverAsk is the dispatcher's request for a hand-over.

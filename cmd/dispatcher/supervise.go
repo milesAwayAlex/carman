@@ -204,8 +204,12 @@ func (p *podDispatcher) Report(ctx context.Context, r runner.Report) (runner.Pod
 }
 
 func (p *podDispatcher) Present(ctx context.Context, state string) error {
+	// The pod's task and attempt: a headless start here is the
+	// dispatcher's, for that task, whatever word waits (ADR 0097, ADR
+	// new-session-attach).
 	return p.quick().Do(ctx, http.MethodPost, "/v1/sessions", nil, message.Presence{Session: p.session, State: state,
-		Kind: "headless", Name: os.Getenv("DISPATCHER_SESSION_NAME"), Cwd: p.cwd}, nil)
+		Kind: "headless", Name: os.Getenv("DISPATCHER_SESSION_NAME"), Cwd: p.cwd,
+		Task: os.Getenv("TASK_ID"), Attempt: os.Getenv("TASK_ATTEMPT")}, nil)
 }
 
 func (p *podDispatcher) Take(ctx context.Context, how string, ids []string, wait time.Duration) (message.Taken, error) {
@@ -318,6 +322,18 @@ func supervisorEnded(session string) {
 	if _, err := supervisor.Ask(sock, supervisor.Request{Op: "ended", Session: session}); err != nil {
 		fmt.Fprintf(os.Stderr, "the pod's supervisor was not told (%v): the pod ends after its grace\n", err)
 	}
+}
+
+// supervisorTurn tells the pod's supervisor, if there is one, that the
+// harness at a person's terminal began or ended a turn (ADR
+// new-session-attach): it is not ended in a turn when he leaves. Only an
+// interactive harness's hooks say it.
+func supervisorTurn(session, kind, state string) {
+	sock := os.Getenv("SESSION_SUPERVISOR")
+	if sock == "" || kind != "interactive" {
+		return
+	}
+	_, _ = supervisor.Ask(sock, supervisor.Request{Op: "turn", Session: session, State: state})
 }
 
 // gateAsk is the Stop hook's question to the supervisor: may the turn end.

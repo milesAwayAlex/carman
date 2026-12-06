@@ -97,3 +97,34 @@ func TestR2LifecycleTasksThroughTheAPI(t *testing.T) {
 		t.Fatalf("a dispatcher with no lifecycle: %d", code)
 	}
 }
+
+// R6 (ADR new-session-attach): only the owner, or his machine, goes into a
+// session; an agent's pod may not, and a dispatcher that runs no
+// lifecycle sessions says so.
+func TestR6AttachIsTheOwners(t *testing.T) {
+	s := &Server{Store: &fakeStore{}, Tokens: map[string]Role{"o": RoleOwner, "a": RoleAgent},
+		Messages: &message.Service{Place: "laptop"},
+		Verify: func(_ context.Context, tok string) (message.Caller, error) {
+			return message.Caller{Agent: "platform", Pod: "agent-platform-0"}, nil
+		},
+		Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	srv := httptest.NewServer(s.Handler())
+	defer srv.Close()
+	call := func(token string) (int, string) {
+		req, _ := http.NewRequest("POST", srv.URL+"/v1/lifecycle/attach", strings.NewReader(`{"session":"s1"}`))
+		req.Header.Set("Authorization", "Bearer "+token)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(b)
+	}
+	if code, body := call("x.y.z"); code != 403 {
+		t.Errorf("an agent's pod: %d %s", code, body)
+	}
+	if code, body := call("o"); code != 403 || !strings.Contains(body, "runs no lifecycle sessions") {
+		t.Errorf("the owner, with no runner: %d %s", code, body)
+	}
+}

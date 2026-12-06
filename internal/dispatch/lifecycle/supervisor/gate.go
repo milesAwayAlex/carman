@@ -217,7 +217,11 @@ func (s *Supervisor) check(transcript string) Response {
 	harness := s.harness
 	s.mu.Unlock()
 	procs := listProcs()
-	run := whatRuns(procs, os.Getpid(), harness, s.cmds.pids(), transcript)
+	own := s.cmds.pids()
+	for _, pid := range s.ownProcs() {
+		own[pid] = true // the tmux of the harness at a person's terminal
+	}
+	run := whatRuns(procs, os.Getpid(), harness, own, transcript)
 	s.gate.mu.Lock()
 	defer s.gate.mu.Unlock()
 	if run.empty() {

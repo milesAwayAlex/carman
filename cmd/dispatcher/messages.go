@@ -553,6 +553,8 @@ func hook(ctx context.Context, flags map[string][]string) error {
 			case t.Busy:
 				return nil
 			case len(t.Messages) > 0:
+				// A turn begins with them.
+				supervisorTurn(in.SessionID, kind, message.Busy)
 				fmt.Fprintln(os.Stderr, t.Text)
 				os.Exit(2)
 			}
@@ -615,12 +617,14 @@ func hook(ctx context.Context, flags map[string][]string) error {
 		}
 		say("SessionStart", strings.TrimSpace(fmt.Sprintf(intro, me)+childNote()+"\n\n"+t.Text))
 	case "UserPromptSubmit":
+		supervisorTurn(in.SessionID, kind, message.Busy)
 		_ = present(message.Busy)
 		t, _ := take("prompt", 0)
 		say("UserPromptSubmit", t.Text)
 		// What the turn before left unread at its end.
 		looked()
 	case "PostToolBatch", "PostToolUse":
+		supervisorTurn(in.SessionID, kind, message.Busy)
 		t, _ := take("tool", 0)
 		say(in.Event, t.Text)
 	case "Stop":
@@ -639,9 +643,11 @@ func hook(ctx context.Context, flags map[string][]string) error {
 		} else if reason != "" {
 			fmt.Fprintln(os.Stderr, reason)
 		}
+		supervisorTurn(in.SessionID, kind, message.Idle)
 		_ = present(message.Idle)
 		looked()
 	case "StopFailure":
+		supervisorTurn(in.SessionID, kind, message.Idle)
 		// The turn ended on an error of the model's API, not by itself: no
 		// Stop hook runs then. The session is idle; the dispatcher is
 		// told why, and tells it to go on.
@@ -657,7 +663,11 @@ func hook(ctx context.Context, flags map[string][]string) error {
 		// A supervised harness ends at every turn's end and its pod goes
 		// on: the supervisor says when the session has no pod.
 		if os.Getenv("DISPATCHER_SUPERVISED") != "" {
-			_ = present(message.Idle)
+			// One at a person's terminal: the supervisor says, once it
+			// has ended it, that the session is headless again.
+			if kind != "interactive" {
+				_ = present(message.Idle)
+			}
 			return nil
 		}
 		_ = present(message.Ended)

@@ -1,0 +1,148 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"carman/internal/dispatch/api"
+	"carman/internal/dispatch/lifecycle/runner"
+	"carman/internal/dispatch/message"
+)
+
+// lifecyclePeers are sessions of tasks (ADR 0099) as the dispatcher lists
+// them: one at work in its pod, one suspended, one in the store, one at a
+// terminal, and one that handed its task over.
+func lifecyclePeers(now time.Time) []message.Peer {
+	at := func(m int) time.Time { return now.Add(-time.Duration(m) * time.Minute) }
+	life := func(task, state, tier string) *message.LifecyclePeer {
+		return &message.LifecyclePeer{Task: task, TaskState: state, Tier: tier, Title: "Write the newsletter"}
+	}
+	return []message.Peer{
+		{Address: "session/1111aaaa-0000", Kind: "session", Agent: "news", Name: "t1206-0700-aa", Running: true, State: "busy", Pod: "lifecycle-start-x-1-abcde", Mode: "headless", Seen: at(1),
+			Lifecycle: life("t1206-0700-aa", "open", "pod")},
+		{Address: "session/2222bbbb-0000", Kind: "session", Agent: "dreamer", Name: "tr-x-consolidate", State: "not running", Pod: "lifecycle-start-y-1-fghij", Mode: "headless", Seen: at(300),
+			Lifecycle: life("tr-x-consolidate", "done", "hot")},
+		{Address: "session/3333cccc-0000", Kind: "session", Agent: "news", Name: "t1205-0700-bb", State: "not running", Mode: "headless", Seen: at(3000),
+			Lifecycle: life("t1205-0700-bb", "done", "cold")},
+		{Address: "session/4444dddd-0000", Kind: "session", Agent: "news", Name: "t1206-0800-cc", Running: true, State: "idle", Pod: "lifecycle-attach-z-1-klmno", Mode: "interactive", Seen: at(2),
+			Lifecycle: &message.LifecyclePeer{Task: "t1206-0800-cc", TaskState: "open", Tier: "pod", Attached: true}},
+		{Address: "session/5555eeee-0000", Kind: "session", Agent: "news", Name: "t1206-0900-dd", State: "not running", Mode: "headless", Seen: at(60),
+			Lifecycle: &message.LifecyclePeer{Task: "t1206-0900-dd", TaskState: "open", Tier: "passed", PassedTo: "6666ffff-0000"}},
+	}
+}
+
+// TestR10GoListsLifecycleSessions: carman go --list (and carman top, which
+// shows the same words) says of a session of a task where it is and its
+// task (ADR new-session-attach), not that it is a job's
+// kept conversation; one that handed its task over is not listed.
+func TestR10GoListsLifecycleSessions(t *testing.T) {
+	now := time.Now()
+	all := sessions(lifecyclePeers(now))
+	words := map[string]string{}
+	for _, s := range all {
+		words[s.ID] = s.what(now)
+	}
+	for id, want := range map[string]string{
+		"1111aaaa-0000": "busy, task t1206-0700-aa open: Write the newsletter",
+		"2222bbbb-0000": "suspended (hot), task tr-x-consolidate done: Write the newsletter",
+		"3333cccc-0000": "in the store (cold), task t1205-0700-bb done: Write the newsletter",
+		"4444dddd-0000": "open at a terminal, task t1206-0800-cc open",
+	} {
+		if !strings.HasPrefix(words[id], want) {
+			t.Errorf("%s: %q; want it to begin %q", id, words[id], want)
+		}
+		if strings.Contains(words[id], "job's conversation") || strings.Contains(words[id], "headless") {
+			t.Errorf("%s: %q says it is a job's or headless", id, words[id])
+		}
+	}
+	if _, listed := words["5555eeee-0000"]; listed {
+		t.Errorf("a session that handed its task over is listed: %v", words)
+	}
+}
+
+// TestR6GoIntoALifecycleSession: going to a session of a task is going to
+// its pod, at a view of the session's own window with a beat, as for a
+// standing agent's (ADR 0071); with no pod yet, it is woken first.
+func TestR6GoIntoALifecycleSession(t *testing.T) {
+	c := config{Context: "devvm", Namespace: "carman", Kubectl: "kubectl", Term: "xterm-ghostty", Host: "mac"}
+	s, err := resolve(sessions(lifecyclePeers(time.Now())), "2222bbbb") // the dreamer's, suspended
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := attach(c, s); !errors.Is(err, errNoPod) {
+		t.Fatalf("with no pod: %v", err)
+	}
+	s.Pod = "lifecycle-attach-y-1-pqrst"
+	argv, dir, err := attach(c, s)
+	if err != nil || dir != "" {
+		t.Fatal(err)
+	}
+	got := strings.Join(argv, " ")
+	want := "kubectl --context devvm --namespace carman exec -it lifecycle-attach-y-1-pqrst -- env AGENT_TERM=xterm-ghostty AGENT_ATTACH_ID=mac/session/2222bbbb-0000 AGENT_VIEW_BEAT=1 agent-view 2222bbbb-0000 2222bbbb-0000"
+	if got != want {
+		t.Errorf("argv:\n got %s\nwant %s", got, want)
+	}
+	if b := beat(argv); b == nil || b[len(b)-1] != "--beat" {
+		t.Errorf("no beat beside it: %v", b)
+	}
+}
+
+// TestR6GoWakesTheSessionForTheOwner: the dispatcher is asked until the
+// session's pod is there, saying what it waits for (its volume restored,
+// with the copy's size, and for how long); a session that handed its task
+// over leads to the one that has it; a finished task's is a follow-up, and
+// an opening the dispatcher could not record is said.
+func TestR6GoWakesTheSessionForTheOwner(t *testing.T) {
+	old := wakeEvery
+	wakeEvery = time.Millisecond
+	defer func() { wakeEvery = old }()
+	since := time.Now().Add(-40 * time.Second)
+	var asked []string
+	answers := []api.Attached{
+		{AttachState: runner.AttachState{PassedTo: "7777aaaa-0000"}},
+		{AttachState: runner.AttachState{Tier: "cold", Wake: "w1", Since: since, Doing: "its volume is being restored from the store", Bytes: 34 << 20}},
+		{AttachState: runner.AttachState{Tier: "cold", Wake: "w1", Since: since, Doing: "its volume is being restored from the store", Bytes: 34 << 20}},
+		{AttachState: runner.AttachState{Tier: "cold", Wake: "w1", Since: since, Doing: "its pod is starting on its volume"}},
+		{AttachState: runner.AttachState{Ready: true, Pod: "lifecycle-attach-w1-1-abcde", FollowUp: true, Task: "t1", TaskState: "done", Budget: 5000000}, OpeningError: "the dispatcher was restarting"},
+	}
+	ask := func(_ context.Context, id string) (api.Attached, error) {
+		asked = append(asked, id)
+		a := answers[0]
+		answers = answers[1:]
+		return a, nil
+	}
+	find := func(id string) (session, bool) {
+		return session{ID: id, Agent: "news", Name: "next", Latest: true, Lifecycle: &message.LifecyclePeer{Task: "t1", Tier: "cold"}}, true
+	}
+	var out bytes.Buffer
+	s := session{ID: "5555eeee-0000", Agent: "news", Lifecycle: &message.LifecyclePeer{Task: "t1", Tier: "passed"}}
+	got, err := goInto(context.Background(), ask, s, find, &out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ID != "7777aaaa-0000" || got.Pod != "lifecycle-attach-w1-1-abcde" || !got.Running {
+		t.Errorf("gone to %+v", got)
+	}
+	if strings.Join(asked, " ") != "5555eeee-0000 7777aaaa-0000 7777aaaa-0000 7777aaaa-0000 7777aaaa-0000" {
+		t.Errorf("asked %v", asked)
+	}
+	said := out.String()
+	for _, want := range []string{
+		"session/5555eeee-0000 handed its task over; going to the session that has it, 7777aaaa",
+		"news/next (in the store (cold)): waiting for its volume is being restored from the store, a copy of 34.0 MB (40s so far)",
+		"waiting for its pod is starting on its volume",
+		"its task t1 is done: this is a follow-up by you (it stays done), within 5000000 weighted tokens",
+		"did not record you as opening it (the dispatcher was restarting)",
+	} {
+		if !strings.Contains(said, want) {
+			t.Errorf("not said: %q\nin:\n%s", want, said)
+		}
+	}
+	if strings.Count(said, "being restored") != 1 {
+		t.Errorf("the same wait said twice at once:\n%s", said)
+	}
+}

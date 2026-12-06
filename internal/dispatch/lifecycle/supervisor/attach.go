@@ -1,0 +1,283 @@
+package supervisor
+
+import (
+	"context"
+	"fmt"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"carman/internal/dispatch/lifecycle/runner"
+	"carman/internal/dispatch/message"
+)
+
+// A person going into the session (ADR new-session-attach):
+// the harness is opened at his terminal, in the pod's tmux, and the pod
+// is not suspended while he is there; once he has left and its turn is
+// over, the harness is ended and the session is headless again, the grace
+// counting from his leaving.
+
+// Interactive is a harness that runs at a person's terminal.
+type Interactive interface {
+	// Open starts the harness on the session's conversation in the pod's
+	// tmux, in a window named for the session, and gives its process id.
+	Open(ctx context.Context, t Turn) (pid int, err error)
+	// Clients says how many terminals are at its window now.
+	Clients() int
+	// Alive says the harness still runs.
+	Alive() bool
+	// Close ends it, waiting for it as long as within.
+	Close(within time.Duration)
+	// Own are the pod's processes kept for it that are not strays (its
+	// tmux server, which the pod's first process adopts).
+	Own() []int
+}
+
+// AttachInfo is the supervisor's answer to attach: Ready once the session
+// is open at a terminal; else Waiting says for what. Note is what a
+// follow-up's first turn would be told, for the person to read.
+type AttachInfo struct {
+	Ready   bool   `json:"ready"`
+	Waiting string `json:"waiting,omitempty"`
+	Note    string `json:"note,omitempty"`
+}
+
+// How long a terminal may be away before the person counts as gone (a
+// dropped connection comes back sooner), how long a pod opened for a
+// person waits for him, and how often the harness's window is looked at.
+var (
+	attachLinger = 15 * time.Second
+	attachWait   = 5 * time.Minute
+	attachLook   = 2 * time.Second
+)
+
+// attachState is the supervisor's part of a person's terminal.
+type attachState struct {
+	wanted bool               // asked, not opened yet
+	open   bool               // the harness runs at a terminal
+	busy   bool               // a turn of it runs, as its hooks say
+	kick   context.CancelFunc // ends the idle wait for messages
+	// closing: the pod is ending; nothing more is opened.
+	closing bool
+	// leftAt is when the person left the last time.
+	leftAt time.Time
+	// failed is why the harness could not be opened, told to the asker.
+	failed string
+	own    []int
+	// note is what the pod's first turn is to be told, for a person.
+	note string
+}
+
+// attachAsked answers a person's terminal that asks to go in: open, about
+// to open, or why not.
+func (s *Supervisor) attachAsked(session string) Response {
+	if session != "" && session != s.Session {
+		return Response{Error: "this pod runs session " + s.Session + ", not " + session}
+	}
+	if s.Lifecycle == runner.Compact {
+		return Response{Error: "this pod only compacts the session and ends; go to the session again and it is woken for you"}
+	}
+	if _, ok := s.Harness.(Interactive); !ok {
+		return Response{Error: "this pod's harness does not run at a terminal"}
+	}
+	if why := s.endedWhy(); why != "" {
+		return Response{Error: "the session has ended (" + why + ")"}
+	}
+	if s.handedOverHere() {
+		return Response{Error: "the session handed its task over; go to the session that took it"}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	a := &s.attach
+	switch {
+	case a.closing:
+		return Response{Error: "this pod is ending (its grace passed with nothing for the session); go to the session again and it is woken for you"}
+	case a.open:
+		return Response{Attach: &AttachInfo{Ready: true, Note: s.noteForPerson()}}
+	case a.failed != "":
+		why := a.failed
+		a.failed = ""
+		return Response{Error: "the harness could not be opened: " + why}
+	}
+	a.wanted = true
+	if a.kick != nil {
+		a.kick()
+	}
+	waiting := "the session is being opened for you"
+	if s.harness != 0 {
+		waiting = "a turn of the session runs (it was given something to do); you are let in when it ends"
+	} else if s.cmds != nil && s.cmds.running() > 0 {
+		waiting = "the session is being opened for you (its registered commands go on)"
+	}
+	return Response{Attach: &AttachInfo{Waiting: waiting}}
+}
+
+// noteForPerson is what the session's next turn is to be told of how it
+// was resumed or how long its start waited, for the person to read (with
+// s.mu held).
+func (s *Supervisor) noteForPerson() string { return s.attach.note }
+
+// keepNote keeps what the pod's first turn is to be told, for a person.
+func (s *Supervisor) keepNote(resumed, waited string) {
+	note := resumed
+	if waited != "" {
+		note = strings.TrimSpace(note + "\n" + waited)
+	}
+	s.mu.Lock()
+	s.attach.note = note
+	s.mu.Unlock()
+}
+
+// turnSaid takes what the hooks of the harness at a person's terminal say
+// of its turns, and tells the dispatcher when that changes, as for a
+// headless turn: its records know when a turn runs (a limit's cut is
+// reckoned from it).
+func (s *Supervisor) turnSaid(state string) {
+	s.mu.Lock()
+	busy := state == message.Busy
+	changed := s.attach.open && s.attach.busy != busy
+	if s.attach.open {
+		s.attach.busy = busy
+	}
+	s.mu.Unlock()
+	switch {
+	case !changed:
+	case busy:
+		s.gate.reset()
+		s.report(context.Background(), runner.Report{Kind: runner.KindTurn, Resume: true})
+	default:
+		s.report(context.Background(), runner.Report{Kind: runner.KindIdle})
+	}
+}
+
+// attachWanted says a person asked to go in and the harness is not open.
+func (s *Supervisor) attachWanted() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.attach.wanted && !s.attach.open
+}
+
+// waitKicked is ctx, ended also when a person asks to go in, so that the
+// idle wait for messages ends at once; done releases it.
+func (s *Supervisor) waitKicked(ctx context.Context) (context.Context, func()) {
+	kctx, cancel := context.WithCancel(ctx)
+	s.mu.Lock()
+	s.attach.kick = cancel
+	s.mu.Unlock()
+	return kctx, func() {
+		s.mu.Lock()
+		s.attach.kick = nil
+		s.mu.Unlock()
+		cancel()
+	}
+}
+
+// closingNow says the pod ends now, unless a person asked to go in, which
+// goes first: it gives false then.
+func (s *Supervisor) closingNow() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.attach.wanted {
+		return false
+	}
+	s.attach.closing = true
+	return true
+}
+
+// reopen undoes closingNow: something came for the session after all.
+func (s *Supervisor) reopen() {
+	s.mu.Lock()
+	s.attach.closing = false
+	s.mu.Unlock()
+}
+
+func (s *Supervisor) ownProcs() []int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]int(nil), s.attach.own...)
+}
+
+func (s *Supervisor) isBusy() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.attach.busy
+}
+
+// attend opens the harness at the person's terminal and keeps it until he
+// has left and its turn is over, or it was ended there, or the pod ends.
+// The session is then headless again; the grace counts from his leaving
+// (attach.leftAt).
+func (s *Supervisor) attend(ctx context.Context) error {
+	ih := s.Harness.(Interactive)
+	p := s.reply.Profile
+	t := Turn{Session: s.Session, Resume: s.Transcript() != "", Model: p.Model, Effort: p.Effort, Flags: s.flags,
+		Cwd: filepath.Join(s.Dir, "work"), Name: s.reply.Task.ID}
+	s.gate.reset()
+	pid, err := ih.Open(ctx, t)
+	if err != nil {
+		s.logf("the harness could not be opened for a person: %v", err)
+		s.mu.Lock()
+		s.attach.wanted, s.attach.failed = false, err.Error()
+		s.mu.Unlock()
+		return nil
+	}
+	opened := s.now()
+	s.mu.Lock()
+	s.harness = pid
+	s.attach.wanted, s.attach.open, s.attach.busy, s.attach.own = false, true, false, ih.Own()
+	s.mu.Unlock()
+	s.report(ctx, runner.Report{Kind: runner.KindAttached, Reason: "a person's terminal, by carman go"})
+	s.logf("the session is open at a person's terminal (harness %d): not suspended while he is there", pid)
+
+	var seen bool
+	var away time.Time // since when no terminal is at it
+	why := ""
+	look := time.NewTicker(attachLook)
+	defer look.Stop()
+	for why == "" {
+		select {
+		case <-ctx.Done():
+			why = "the pod is ending"
+			continue
+		case <-look.C:
+		}
+		now := s.now()
+		if !ih.Alive() {
+			why = "its harness was ended at the terminal"
+			if away.IsZero() {
+				away = now
+			}
+			continue
+		}
+		if ih.Clients() > 0 {
+			seen, away = true, time.Time{}
+		} else if away.IsZero() {
+			away = now
+		}
+		busy := s.isBusy()
+		switch {
+		case (s.handedOverHere() || s.endedWhy() != "") && !busy:
+			why = "the session has ended"
+		case seen && !away.IsZero() && now.Sub(away) >= attachLinger && !busy:
+			why = fmt.Sprintf("nobody has been at its window for %s", attachLinger)
+		case !seen && now.Sub(opened) >= attachWait && !busy:
+			why = fmt.Sprintf("nobody came to it within %s", attachWait)
+			away = opened
+		}
+	}
+	ih.Close(20 * time.Second)
+	if away.IsZero() {
+		away = s.now()
+	}
+	s.mu.Lock()
+	s.harness = 0
+	s.attach.open, s.attach.busy, s.attach.own, s.attach.leftAt = false, false, nil, away
+	s.mu.Unlock()
+	actx := context.WithoutCancel(ctx)
+	s.report(actx, runner.Report{Kind: runner.KindLeft, Reason: why})
+	// Headless again: the start of what runs here next is the
+	// dispatcher's, not the person's.
+	_ = s.D.Present(actx, message.Idle)
+	s.logf("the harness at the terminal was ended (%s); the session is headless again", why)
+	return ctx.Err()
+}

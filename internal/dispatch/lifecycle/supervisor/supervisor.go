@@ -140,6 +140,9 @@ type Supervisor struct {
 	// for; waitedTold that a turn was.
 	waited     string
 	waitedTold bool
+	// firstWait is how long the pod's first idle wait lasts at least: a
+	// pod woken for a person waits for him longer than its grace.
+	firstWait time.Duration
 
 	// Reports go to the dispatcher in order, from a queue of their own,
 	// so that nothing waits on a slow dispatcher: not the socket's
@@ -152,6 +155,10 @@ type Supervisor struct {
 	// ended (its task finished); ended says why.
 	stop  context.CancelFunc
 	ended string
+
+	// attach is a person's terminal at the session (ADR
+	// new-session-attach), under mu.
+	attach attachState
 }
 
 // endedWhy is why the dispatcher said the session ended, or "".
@@ -298,13 +305,19 @@ func (s *Supervisor) Run(ctx context.Context) error {
 		s.logf("the session was resumed for a follow-up by %s, its storage from %s", reply.Resumed.By, reply.Resumed.From)
 	}
 	s.waited = reply.Waited
+	s.keepNote(s.resumed, s.waited)
 	_ = s.D.Present(ctx, message.Idle)
 	var ids []string
 	if s.Message != "" {
 		ids = []string{s.Message}
 	}
 	first := s.Transcript() == ""
-	if first && reply.Task.Routine != "" && !records.Finished(reply.Task.State) {
+	if s.Lifecycle == runner.Attach && !first {
+		// Woken for a person: no turn runs for it (what waits for the
+		// session is a turn as in any pod, which he is let in after). The
+		// pod waits for him a while, longer than its grace.
+		s.firstWait = attachWait
+	} else if first && reply.Task.Routine != "" && !records.Finished(reply.Task.State) {
 		// A schedule's routine: its run is the session's first turn, and
 		// its end finishes the task, which ends the session (said in the
 		// reply to that report, waited for here). What comes for the
@@ -352,8 +365,15 @@ func (s *Supervisor) Run(ctx context.Context) error {
 		// Nothing came within the grace and nothing runs: the session goes
 		// hot. A message that came as the grace ended is taken first; once
 		// the session says it has ended, what comes starts another pod,
-		// which waits for this one's volume.
+		// which waits for this one's volume. A person who asked to go in
+		// just now goes first.
+		if !s.closingNow() {
+			continue
+		}
 		late, err := s.D.Take(ctx, "wake", nil, 0)
+		if err == nil && len(late.Messages) > 0 {
+			s.reopen()
+		}
 		if err != nil || len(late.Messages) == 0 {
 			_ = s.D.Present(ctx, message.Ended)
 			s.report(ctx, runner.Report{Kind: runner.KindHot, Reason: "nothing for it within the grace"})
@@ -376,7 +396,8 @@ func (s *Supervisor) Run(ctx context.Context) error {
 // registered commands run. It returns nil when the grace has passed with
 // nothing for the session, an error when the pod is to end otherwise.
 func (s *Supervisor) idle(ctx context.Context) error {
-	deadline := s.now().Add(s.grace())
+	deadline := s.now().Add(max(s.grace(), s.firstWait))
+	s.firstWait = 0
 	held := false
 	for {
 		if ctx.Err() != nil {
@@ -384,6 +405,21 @@ func (s *Supervisor) idle(ctx context.Context) error {
 		}
 		if s.handedOverHere() {
 			return nil // what comes now is for the session that took over
+		}
+		if s.attachWanted() {
+			// A person goes in: not suspended while he is there; the
+			// grace counts again from his leaving.
+			if err := s.attend(ctx); err != nil {
+				return err
+			}
+			s.mu.Lock()
+			left := s.attach.leftAt
+			s.mu.Unlock()
+			deadline, held = left.Add(s.grace()), false
+			if s.cmds.running() == 0 {
+				s.report(ctx, runner.Report{Kind: runner.KindIdle})
+			}
+			continue
 		}
 		wait := 30 * time.Second
 		if s.cmds.running() > 0 {
@@ -404,7 +440,13 @@ func (s *Supervisor) idle(ctx context.Context) error {
 			}
 			wait = min(wait, left)
 		}
-		msgs, err := s.collect(ctx, "wake", nil, wait)
+		// A person asking to go in ends the wait at once.
+		kctx, done := s.waitKicked(ctx)
+		msgs, err := s.collect(kctx, "wake", nil, wait)
+		done()
+		if err != nil && ctx.Err() == nil && s.attachWanted() {
+			continue
+		}
 		if err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()

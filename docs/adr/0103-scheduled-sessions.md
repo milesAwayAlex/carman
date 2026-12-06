@@ -3,6 +3,7 @@
 Status: Proposed (2026-12-06). Amends ADR 0099 in two points: a lifecycle
 agent may be scheduled, and the dreamer may be put under the lifecycle.
 The rest of that record, and ADRs 0100 and 0101 (follow-ups), stand.
+Amended by ADR new-session-attach (the owner going into a routine's session).
 
 ## Context
 

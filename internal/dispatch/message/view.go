@@ -261,6 +261,24 @@ type Peer struct {
 	// empty where it has not said.
 	Model     string `json:"model,omitempty"`
 	StartedOn string `json:"started_on,omitempty"`
+	// Lifecycle is, of a session the session lifecycle's records have
+	// (ADR 0099), its task and where it is (ADR
+	// new-session-attach); nil for any other.
+	Lifecycle *LifecyclePeer `json:"lifecycle,omitempty"`
+}
+
+// LifecyclePeer is a lifecycle session as the list of peers shows it: its
+// task (the title only to the owner and his machine: it may be a
+// message's words), the task's state, the session's tier, and the session
+// its task went on in when it handed it over.
+type LifecyclePeer struct {
+	Task      string `json:"task"`
+	Title     string `json:"title,omitempty"`
+	TaskState string `json:"task_state"`
+	Tier      string `json:"tier"`
+	PassedTo  string `json:"passed_to,omitempty"`
+	// Attached says a person's terminal has the session open now.
+	Attached bool `json:"attached,omitempty"`
 }
 
 // Peers are who is worth writing to: the owner, the agents a message

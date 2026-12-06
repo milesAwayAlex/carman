@@ -335,8 +335,12 @@ func (s *Service) Present(ctx context.Context, c Caller, p Presence) error {
 		x.Switched = known.Switched
 	}
 	// A session that starts: one never seen, one that had ended, or one
-	// whose pod is another. Who opened it is put on its record now.
-	starts := state != Ended && (!found || known.State == Ended || known.PodUID != c.PodUID)
+	// whose pod is another. Who opened it is put on its record now. So is
+	// one whose kind changes in the same pod: a lifecycle session a person
+	// goes into, whose harness then runs at his terminal, and back once he
+	// has left (ADR new-session-attach).
+	rekinded := found && known.State != Ended && known.PodUID == c.PodUID && known.Kind != "" && p.Kind != "" && known.Kind != p.Kind
+	starts := state != Ended && (!found || known.State == Ended || known.PodUID != c.PodUID || rekinded)
 	// At a start, which model answered it before is not told again: the
 	// line says the model it starts on, if its harness says, until its
 	// hook says which answers it.
@@ -383,7 +387,7 @@ func (s *Service) Present(ctx context.Context, c Caller, p Presence) error {
 			return err
 		}
 	}
-	if state != Ended && (!had || prev.State == Ended || prev.PodUID != c.PodUID) {
+	if state != Ended && (!had || prev.State == Ended || prev.PodUID != c.PodUID || rekinded) {
 		data, _ := json.Marshal(x)
 		if err := s.Store.Emit(ctx, dispatch.Event{ID: TypeSessionStarted + "/" + x.ID + "/" + c.PodUID + "/" + s.now().UTC().Format(time.RFC3339),
 			Type: TypeSessionStarted, Source: Source, Subject: x.ID, Data: data}); err != nil {

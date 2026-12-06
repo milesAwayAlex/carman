@@ -1,8 +1,9 @@
 # 0099: Sessions live apart from pods: a task's session runs, suspends hot, goes cold and is archived
 
 Status: Proposed (2026-12-05). Being built behind a switch; nothing changes
-for an agent whose entry does not turn it on. Amended by ADR 0100 and by
-ADR 0102 (what happens at each limit).
+for an agent whose entry does not turn it on. Amended by ADR 0100, by
+ADR 0102 (what happens at each limit) and by ADR new-session-attach (a
+person going into a session).
 
 ## Context
 

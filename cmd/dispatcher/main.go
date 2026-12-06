@@ -169,6 +169,8 @@ dispatcher supervise                      the first process of a lifecycle sessi
 dispatcher run --detach --timeout D -- COMMAND [ARG...]   in such a pod: a command registered
                                           with the supervisor, run beside the session; its exit wakes the session
 dispatcher run --list                     the registered commands that run
+dispatcher attach SESSION                 in such a pod: open the session at this terminal (what agent-view runs there
+                                          for carman go), waiting while a turn of it runs
 dispatcher meter                          the egress proxy's meter of model use (ADR 0050)
 dispatcher stand-in                       a stand-in for the model's API, for a trial's proxy and meter: the API's shapes,
                                           no model; "stand-in ask [--model M] [--stream] [--session ID] [--hour] [--max-tokens N] [--account NAME] [--standing]" sends it one message through the proxy
@@ -228,6 +230,9 @@ func run(ctx context.Context, args []string) error {
 	}
 	if args[0] == "run" {
 		return runCmd(args[1:])
+	}
+	if args[0] == "attach" {
+		return attachCmd(args[1:])
 	}
 	if args[0] == "meter" {
 		return meterCmd(ctx)

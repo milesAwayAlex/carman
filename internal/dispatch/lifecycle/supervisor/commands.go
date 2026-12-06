@@ -231,7 +231,9 @@ func tail(path string, n int) string {
 
 // Request is what is asked of the supervisor at its socket: run (a command
 // to register), list (those that run), gate (may the turn end), ended (the
-// session handed its task over: the pod ends after this turn).
+// session handed its task over: the pod ends after this turn), attach (open
+// the session at a person's terminal) and turn (the harness there began or
+// ended a turn).
 type Request struct {
 	Op      string   `json:"op"`
 	Argv    []string `json:"argv,omitempty"`
@@ -242,6 +244,9 @@ type Request struct {
 	// the gate: a harness run inside the session is not the session.
 	Transcript string `json:"transcript,omitempty"`
 	Session    string `json:"session,omitempty"`
+	// State, of turn: busy or idle, as the hooks of the harness at a
+	// person's terminal say (ADR new-session-attach).
+	State string `json:"state,omitempty"`
 }
 
 // Response is the supervisor's answer.
@@ -253,6 +258,8 @@ type Response struct {
 	// Reason, if any, is what was ended.
 	Block  bool   `json:"block,omitempty"`
 	Reason string `json:"reason,omitempty"`
+	// Of attach: whether the session is open for a person yet.
+	Attach *AttachInfo `json:"attach,omitempty"`
 }
 
 // serve answers at the socket until stopped.
@@ -308,6 +315,14 @@ func (s *Supervisor) Handle(req Request) Response {
 			return Response{} // another harness's stop, inside a command or a tool
 		}
 		return s.check(req.Transcript)
+	case "attach":
+		return s.attachAsked(req.Session)
+	case "turn":
+		if req.Session != "" && req.Session != s.Session {
+			return Response{} // another harness's, inside a command or a tool
+		}
+		s.turnSaid(req.State)
+		return Response{}
 	case "ended":
 		if req.Session != "" && req.Session != s.Session {
 			return Response{Error: "not this pod's session"}
@@ -318,7 +333,7 @@ func (s *Supervisor) Handle(req Request) Response {
 		s.logf("the session handed its task over: the pod ends after this turn")
 		return Response{}
 	}
-	return Response{Error: fmt.Sprintf("the supervisor does run, list, gate and ended; not %q", req.Op)}
+	return Response{Error: fmt.Sprintf("the supervisor does run, list, gate, attach, turn and ended; not %q", req.Op)}
 }
 
 // Ask sends a request to the supervisor at a socket.

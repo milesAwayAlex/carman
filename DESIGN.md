@@ -566,6 +566,36 @@ length longer and leaves a held task to the owner, and a session that
 takes the task over runs the routine given the hand-over. Later messages
 to the session are follow-ups (ADR 0101).
 
+### Going into a session of a task (ADR new-session-attach, proposed)
+
+`dispatcher peers` gives each session of a task its task, state, tier and
+whether a terminal is at it (the title to the owner and his machine), and
+`carman go --list` and `carman top` say it in words ("suspended (hot),
+task ID done: TITLE"); a session that handed its task over is not listed.
+Going to one (`carman go`) asks `POST /v1/lifecycle/attach`, the owner or
+his machine, every 2 s until the session is in a pod (`runner.Attach`): a
+session that handed over leads to the one that has the task, a finished
+task's session is a follow-up by whoever goes in (ADR 0101), one with a
+pod is gone to there, and any other is woken by an attach wake
+(`lifecycle-attach/SESSION/UNIX`, `TASK_LIFECYCLE=attach`, first in the
+pool and not held for `sessions.maxLive`), restored from the store first
+where it is cold or archived, carman saying what it waits for, the copy's
+size and for how long. Once the pod is there, the dispatcher records the
+opening as the asker's (ADR 0091, `InPod` the pod's name), so that a
+dreamer's session the owner went into passes ADR 0097's check. carman then
+runs `agent-view ID ID` in the pod, which runs `dispatcher attach ID`
+first: the supervisor, between turns, opens the harness interactively in
+the pod's tmux (window `main:ID`, `--resume` on the session's conversation,
+its model, effort and limits, `DISPATCHER_SESSION_KIND=interactive`),
+records `lifecycle.session.attached`, and from then takes no messages
+itself: they reach the harness through its hooks, between tool calls or
+waking it idle. The grace does not run while it is open. When no client
+has been at its window for 15 s and no turn runs (or the harness exits), it
+closes the harness, records `lifecycle.session.left`, and the grace counts
+from then; a pod woken for a person nobody reaches waits five minutes.
+`scripts/check-session-attach.sh CONTEXT` tries it in a sandbox trial with
+the stand-in.
+
 ### A session's storage tiers (ADR 0099, proposed)
 
 For an agent whose entry says `lifecycle: sessions`, a session outlives its

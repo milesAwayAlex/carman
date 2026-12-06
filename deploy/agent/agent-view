@@ -8,7 +8,9 @@
 #
 #   agent-view ID [NAME]    the window of the session with that id (by its harness's
 #                           process), or the window called NAME; a session that is
-#                           not running and is remembered is opened again first
+#                           not running and is remembered is opened again first; in a
+#                           lifecycle session's pod, the session is opened at this
+#                           terminal by its supervisor first (dispatcher attach)
 #   agent-view --beat       says, for as long as lines arrive on its input, that the
 #                           far end of the view with the same AGENT_ATTACH_ID is there
 #
@@ -54,6 +56,14 @@ export TERM
 sock="${AGENT_TMUX_SOCKET:-/tmp/tmux-$(id -u)/default}"
 bin="${AGENT_TMUX:-$(cat /tmp/agent-tmux 2>/dev/null || echo tmux)}"
 t() { "$bin" -S "$sock" "$@"; }
+# A lifecycle session's pod (ADR new-session-attach): its
+# harness runs headless a turn at a time, and is opened at this terminal by
+# the pod's supervisor first, which says what it waits for (a turn that
+# runs). Refused, it ends 3, as when there is nothing to show.
+if [ -n "${SESSION_SUPERVISOR:-}" ] && [ -S "$SESSION_SUPERVISOR" ] && [ -n "$id" ] && [ "$id" = "${TASK_SESSION:-}" ]; then
+    dispatcher attach "$id" || exit $?
+    bin="$(cat /tmp/agent-tmux 2>/dev/null || echo "$bin")"
+fi
 t has-session -t main 2>/dev/null || { echo "agent-view: this pod has no tmux session yet" >&2; exit 3; }
 
 # The window of a session's harness: the pane that is an ancestor of the

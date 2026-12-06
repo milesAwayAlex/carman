@@ -43,6 +43,20 @@ type session struct {
 	// Model is the model that last answered it and StartedOn the one it
 	// started on, where the dispatcher says.
 	Model, StartedOn string
+	// Lifecycle is, of a session of a task (ADR 0099), its task and tier:
+	// gone to by waking it for the owner where it has no pod (ADR
+	// new-session-attach); nil for any other.
+	Lifecycle *message.LifecyclePeer
+}
+
+// tierWords is where a lifecycle session is, in words.
+var tierWords = map[string]string{
+	"held":      "held for its commands",
+	"hot":       "suspended (hot)",
+	"cold":      "in the store (cold)",
+	"archive":   "archived",
+	"forgotten": "forgotten (only its record is kept)",
+	"passed":    "handed over",
 }
 
 // models says which model the session started on and which answered it
@@ -151,7 +165,16 @@ func sessions(peers []message.Peer) []session {
 		_, id := message.Split(p.Address)
 		s := session{ID: id, Agent: p.Agent, Name: p.Name, Pod: p.Pod, Mode: p.Mode, Running: p.Running, ForOwner: p.ForOwner,
 			Standing: p.Standing, Seen: p.Seen, Latest: p.Named != "", State: "not running", Finished: p.IdleSince, Visited: p.Visited, Told: told,
-			OpenedBy: p.OpenedBy, Closed: p.Closed, Switched: p.Switched, SwitchedAt: p.SwitchedAt, Model: p.Model, StartedOn: p.StartedOn}
+			OpenedBy: p.OpenedBy, Closed: p.Closed, Switched: p.Switched, SwitchedAt: p.SwitchedAt, Model: p.Model, StartedOn: p.StartedOn,
+			Lifecycle: p.Lifecycle}
+		if p.Lifecycle != nil && p.Lifecycle.PassedTo != "" && !p.Running {
+			// It handed its task over: the session that took it is listed.
+			continue
+		}
+		if p.Lifecycle != nil && !p.Running {
+			// The pod it was last in has gone: it is woken in another.
+			s.Pod = ""
+		}
 		// A dispatcher from before these were told apart says them in words:
 		// "interactive in POD", "last in POD".
 		// Such a one does not say which agents are standing either: a
@@ -241,12 +264,36 @@ func (s session) what(now time.Time) string {
 		what += ", its model was changed"
 	}
 	switch {
+	case s.Lifecycle != nil:
+		what = s.lifecycleWhat(what)
 	case !s.Running && !s.Standing:
 		what += ", a job's conversation"
 	case s.Running && s.Mode != "interactive":
 		what += ", headless"
 	}
 	return what
+}
+
+// lifecycleWhat is what a session of a task is doing: where it is (in a
+// pod, at somebody's terminal, suspended, in the store), and its task.
+func (s session) lifecycleWhat(what string) string {
+	l := s.Lifecycle
+	switch {
+	case l.Attached:
+		what = "open at a terminal"
+	case s.Running:
+		// busy or idle in its pod, as said
+	case tierWords[l.Tier] != "":
+		what = tierWords[l.Tier]
+	}
+	task := "task " + l.Task
+	if l.TaskState != "" {
+		task += " " + l.TaskState
+	}
+	if l.Title != "" {
+		task += ": " + l.Title
+	}
+	return what + ", " + task
 }
 
 // clock is a time as the owner's clock shows it: the hour and minute, with
