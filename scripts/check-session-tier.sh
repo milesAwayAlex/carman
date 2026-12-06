@@ -99,6 +99,14 @@ mk nospace && printf 'README filter=evil\n' > "$v/work/nospace/.gitattributes" &
     git -C "$v/work/nospace" push -q origin "main:nospace" && git -C "$v/work/nospace" fetch -q origin &&
     echo again >> "$v/work/nospace/README" && printf 'ref:refs/heads/main\n' > "$v/work/nospace/.git/HEAD" &&
     evil "$v/work/nospace/.git" nospace-filter
+# A HEAD that is a link to a directory (review of N8): git reads the link's
+# text, and a ref that is a directory from packed-refs.
+mk headlink && printf 'README filter=evil\n' > "$v/work/headlink/.gitattributes" &&
+    git -C "$v/work/headlink" add .gitattributes && git -C "$v/work/headlink" commit -q -m attributes &&
+    git -C "$v/work/headlink" push -q origin "main:headlink" && git -C "$v/work/headlink" fetch -q origin &&
+    git -C "$v/work/headlink" pack-refs --all && echo again >> "$v/work/headlink/README" &&
+    rm "$v/work/headlink/.git/HEAD" && mkdir "$v/work/headlink/.git/refs/heads/main" &&
+    ln -s refs/heads/main "$v/work/headlink/.git/HEAD" && evil "$v/work/headlink/.git" headlink-filter
 mk shared && printf 'README filter=evil\n' > "$v/work/shared/.gitattributes" &&
     git -C "$v/work/shared" add .gitattributes && git -C "$v/work/shared" commit -q -m attributes &&
     git -C "$v/work/shared" push -q origin "main:shared" && git -C "$v/work/shared" fetch -q origin &&
@@ -109,11 +117,11 @@ ran() { find "$t" -maxdepth 1 -name 'ran-*' | sed "s|$t/||" | tr '\n' ' '; }
 [ -z "$(ran)" ] || fail "the check's own git ran the hostile repository's programs: $(ran)"
 # The marks are real: in copies of these repositories, git left alone runs
 # the filters and the textconv (a ";" would cut a value short as a comment).
-for r in hostile nospace; do
+for r in hostile nospace headlink; do
     cp -a "$v/work/$r" "$t/probe-$r" && git -C "$t/probe-$r" diff --no-ext-diff --textconv HEAD </dev/null >/dev/null 2>&1
     rm -rf "$t/probe-$r"
 done
-for m in clean-filter textconv nospace-filter; do
+for m in clean-filter textconv nospace-filter headlink-filter; do
     [ -e "$t/ran-$m" ] || fail "the hostile configuration does not run where git reads it: ran-$m is missing ($(ran))"
 done
 rm -f "$t"/ran-*
@@ -205,12 +213,12 @@ echo "$out" | python3 -c 'import json,sys
 d = json.load(sys.stdin)
 assert d["copy"] == "'"$s-a1"'" and sorted(d["forgot"].split(",")) == sorted(["'"$snap"'", "'"$psnap2"'"]), d
 for w in ("ahead(commits)", "dirty(changes untracked)", "hostile(changes)", "local(", "stashed(stash)", "main-wt(changes untracked)",
-          "detached(commits)", "nospace(changes)", "shared(whole)", "shared-wt(changes)", "4 files in no repository", "ignored, not kept: 2 paths"):
+          "detached(commits)", "nospace(changes)", "headlink(changes)", "shared(whole)", "shared-wt(changes)", "4 files in no repository", "ignored, not kept: 2 paths"):
     assert w in d["kept"], (w, d["kept"])
 assert "pushed(" not in d["kept"] and "work/main(" not in d["kept"], d["kept"]' || fail "the archive's line does not say what it kept and forgot: $out"
 restic -r "$t/repo" snapshots --json --tag "tier=cold" | grep -q '"id"' && fail "a cold copy was not forgotten once archived"
 tier restore "$s" "$s-a1" "$t/arch" >/dev/null || fail "the archive cannot be restored"
-[ "$(cd "$t/arch" && find . -type f -not -path './work/shared/*' | LC_ALL=C sort | tr '\n' ' ')" = "./commands/1.exit ./commands/1.log ./ignored.tsv ./kept.tsv ./projects/-session-work/$s.jsonl ./record.json ./supervisor.log ./work/ahead/repo.bundle ./work/detached/repo.bundle ./work/dirty/changes.patch ./work/dirty/repo.bundle ./work/dirty/untracked.tar ./work/hostile/changes.patch ./work/hostile/repo.bundle ./work/local/repo.bundle ./work/main-wt/changes.patch ./work/main-wt/repo.bundle ./work/main-wt/untracked.tar ./work/nospace/changes.patch ./work/nospace/repo.bundle ./work/report.md ./work/shared-wt/changes.patch ./work/shared-wt/repo.bundle ./work/stashed/repo.bundle " ] ||
+[ "$(cd "$t/arch" && find . -type f -not -path './work/shared/*' | LC_ALL=C sort | tr '\n' ' ')" = "./commands/1.exit ./commands/1.log ./ignored.tsv ./kept.tsv ./projects/-session-work/$s.jsonl ./record.json ./supervisor.log ./work/ahead/repo.bundle ./work/detached/repo.bundle ./work/dirty/changes.patch ./work/dirty/repo.bundle ./work/dirty/untracked.tar ./work/headlink/changes.patch ./work/headlink/repo.bundle ./work/hostile/changes.patch ./work/hostile/repo.bundle ./work/local/repo.bundle ./work/main-wt/changes.patch ./work/main-wt/repo.bundle ./work/main-wt/untracked.tar ./work/nospace/changes.patch ./work/nospace/repo.bundle ./work/report.md ./work/shared-wt/changes.patch ./work/shared-wt/repo.bundle ./work/stashed/repo.bundle " ] ||
     fail "the archive holds other than the transcript, the record and the work not pushed: $(cd "$t/arch" && find . -type f | LC_ALL=C sort | tr '\n' ' ')"
 cmp -s "$t/arch/projects/-session-work/$s.jsonl" "$v/projects/-session-work/$s.jsonl" || fail "the archive's transcript is not the session's"
 grep -q '"task":"t1"' "$t/arch/record.json" || fail "the archive does not hold the record"
@@ -229,7 +237,7 @@ grep -q '^work/pushed/\.local/\?	' "$t/arch/ignored.tsv" && grep -q '^work/pushe
 git -C "$t/arch/work/stashed/repo.bundle" bundle list-heads 2>/dev/null | grep -q refs/stash ||
     git bundle list-heads "$t/arch/work/stashed/repo.bundle" | grep -q refs/stash || fail "the stash is not in the bundle"
 grep -q '^+again' "$t/arch/work/hostile/changes.patch" || fail "the hostile repository's change is not kept as a plain patch"
-grep -q '^+again' "$t/arch/work/nospace/changes.patch" && grep -q '^+again' "$t/arch/work/shared-wt/changes.patch" ||
+grep -q '^+again' "$t/arch/work/nospace/changes.patch" && grep -q '^+again' "$t/arch/work/headlink/changes.patch" && grep -q '^+again' "$t/arch/work/shared-wt/changes.patch" ||
     fail "the changes in the repositories with an odd HEAD and a headless common directory are not kept"
 ! grep -q evil "$t/arch/work/shared/.git/config" || fail "the headless common directory, kept whole, kept its filter"
 # Tried again after it was kept: the same archive, nothing else forgotten.

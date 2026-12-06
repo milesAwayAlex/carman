@@ -292,9 +292,13 @@ counted: the tiers try compaction again themselves.
   environment. Before git reads them, each git directory's config in the
   copy is cut to the keys that name the repository, its layout and
   remotes (not `core.worktree`): a git directory is any directory with a
-  `HEAD` and `objects` or `commondir`, whatever `HEAD` says, and any
-  directory a `commondir` names, which git reads with no `HEAD` of its own
-  (review N8), and git runs with no system or user
+  `HEAD` (whatever it says or is, a link to a directory too) and `objects`
+  or `commondir`, and any directory a `commondir` names, which git reads
+  with no `HEAD` of its own (review N8); and before git does anything else
+  in a repository, the git and common directories `git rev-parse` names
+  for it are tamed too, a repository whose are outside the copy kept
+  whole, and no bare repository is found on the way up
+  (`safe.bareRepository=explicit`), and git runs with no system or user
   configuration, `core.fsmonitor=false`, no hooks, no transport, no
   external diff or textconv, and submodules left alone. The keep refuses a
   link in place of what was reduced. The scratch volume goes, with the

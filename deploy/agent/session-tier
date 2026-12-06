@@ -214,7 +214,7 @@ ENV = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": "/nonexistent", 
        "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_ATTR_NOSYSTEM": "1",
        "GIT_NO_LAZY_FETCH": "1", "GIT_TERMINAL_PROMPT": "0", "GIT_OPTIONAL_LOCKS": "0"}
 SAFE = ["-c", "safe.directory=*", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null",
-        "-c", "protocol.allow=never", "-c", "core.attributesFile=/dev/null"]
+        "-c", "protocol.allow=never", "-c", "core.attributesFile=/dev/null", "-c", "safe.bareRepository=explicit"]
 def git(repo, *args, check=True):
     r = subprocess.run(["git", *SAFE, "-C", repo, *args], capture_output=True, env=ENV, stdin=subprocess.DEVNULL)
     if check and r.returncode:
@@ -259,19 +259,23 @@ for d, dirs, files in os.walk(whole):
             open(f, "w").write("gitdir: " + os.path.join(whole, text[len("gitdir: /session/"):].strip()) + "\n")
     dirs[:] = [x for x in dirs if x != ".git"]
 # Every git directory in the copy, a submodule's and a worktree's too: a
-# HEAD (whatever it says: git reads more forms than one) and its objects or
-# the common directory it shares; and every common directory a commondir
-# names, which git reads with no HEAD of its own.
+# HEAD (whatever it says or is: git reads more forms than one, a link to a
+# directory among them) and its objects or the common directory it shares;
+# and every common directory a commondir names, which git reads with no
+# HEAD of its own. Each repository's git directories, as git itself names
+# them, are tamed again before git does anything else there.
 def git_dir(d, dirs, files):
-    return "HEAD" in files and ("objects" in dirs or "objects" in files or "commondir" in files)
+    return os.path.lexists(os.path.join(d, "HEAD")) and ("objects" in dirs or "objects" in files or "commondir" in files)
+def inside(path):
+    """The real path, if it is a directory in the copy; else None."""
+    target, root = os.path.realpath(path), os.path.realpath(whole)
+    return target if target.startswith(root + os.sep) and os.path.isdir(target) else None
 def common_dir(d):
     try:
         with open(os.path.join(d, "commondir"), errors="replace") as f:
-            target = os.path.realpath(os.path.join(d, f.read(4096).strip()))
+            return inside(os.path.join(d, f.read(4096).strip()))
     except OSError:
         return None
-    inside = os.path.realpath(whole)
-    return target if target.startswith(inside + os.sep) and os.path.isdir(target) else None
 tamed = set()
 def tame_dir(d):
     d = os.path.realpath(d)
@@ -305,11 +309,18 @@ for t in transcripts:
 said, kept_tsv, ignored_tsv = [], [], []
 for rel in sorted(repos):
     r = os.path.join(whole, rel)
-    if git(r, "rev-parse", "--git-dir", check=False).returncode:
+    # What git reads here, as git names it (reading config, running
+    # nothing), tamed before any other command; none read outside the copy.
+    where = git(r, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir", check=False)
+    dirs = [inside(x) for x in where.stdout.decode(errors="replace").splitlines()]
+    if where.returncode or len(dirs) != 2 or None in dirs:
         copy(rel)
-        kept_tsv.append("%s\twhole (its .git cannot be read)" % rel)
+        why = "cannot be read" if where.returncode else "is outside the copy"
+        kept_tsv.append("%s\twhole (its .git %s)" % (rel, why))
         said.append("%s(whole)" % rel)
         continue
+    for x in dirs:
+        tame_dir(x)
     why = []
     has_head = git(r, "rev-parse", "--verify", "-q", "HEAD", check=False).returncode == 0
     if not has_head:
