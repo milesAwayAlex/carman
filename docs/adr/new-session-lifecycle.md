@@ -485,9 +485,20 @@ left for later.
   `lifecycle=session` or `volume-job`), and the delete names the uid it
   read, so an object made again under the name is not the one deleted. A
   refusal is recorded (`lifecycle.session.delete.refused`) and the object
-  left; the cold step's delete is then dropped. Narrowing it is for later:
-  the sessions in a namespace of their own, or an admission policy that
-  lets the dispatcher delete only objects with those labels. Until a trial's has it,
+  left; the cold step's delete is then dropped. The cluster holds it there
+  too: a ValidatingAdmissionPolicy and its binding
+  (`dispatcher-deletes-NAMESPACE`, rendered with the Role's new rights)
+  look at the dispatcher's account alone, in its namespace, and refuse its
+  delete of a PVC not named `session-...` and labelled `lifecycle=session`,
+  of a pod or Job not labelled `lifecycle=session` or `volume-job`, and its
+  making of a volume that is not so named and labelled. The Role gives no
+  update or patch on them, so the dispatcher cannot label an object to
+  make it deletable. The policy is cluster-scoped (Kubernetes 1.30 or
+  later), so a deploy that may not make one sets `sessions.deletePolicy:
+  false`, and then only the code holds it
+  (`scripts/check-dispatcher-deletes.sh CONTEXT` tries it on a cluster).
+  A trial's dispatcher is not looked at: in the sandbox, agents may delete
+  anything already, and run a pod as any account there. Until a trial's has it,
   `sessions.volume.madeElsewhere` (a trial's setting, off by default) takes
   a session's volume as made by the trial's check; off, a refused create is
   an error on the session's record. Under it a restore names its new volume
@@ -628,7 +639,8 @@ pod that handed over.
 
 - The dispatcher's wider Role: PVCs, pods and Jobs of the namespace, get,
   list, create and delete, which reaches every volume there (see "The
-  dispatcher's rights"); only the dispatcher's code holds it to its own.
+  dispatcher's rights"), held to the runner's own objects by the code and
+  by an admission policy, a cluster-scoped object the deploy makes.
 - The backup store's use for sessions' cold copies and archives, beside
   the nightly backup, and the space for them.
 - `lifecycle: sessions` on each agent it is for, and the parameters under
