@@ -59,6 +59,8 @@ type Report struct {
 	Resume   bool     `json:"resume,omitempty"`
 	// Of turn: it was told how the session was resumed (PodReply.Resumed).
 	Resumed bool `json:"resumed,omitempty"`
+	// Of turn: it was told how long its start waited (PodReply.Waited).
+	Waited bool `json:"waited,omitempty"`
 }
 
 // PodReply is what a pod is told at its start: the task, what to answer,
@@ -85,6 +87,8 @@ type PodReply struct {
 	// Resumed: the session's task was reopened; its first turn is told
 	// how, and what an archive kept is put back first.
 	Resumed *records.Resumed `json:"resumed,omitempty"`
+	// Waited is what its next turn is told of how long its start waited.
+	Waited string `json:"waited,omitempty"`
 }
 
 // MaxCmd is how much of a command line goes on record, in its events and
@@ -141,11 +145,20 @@ func (r *Runner) Report(ctx context.Context, agent, pod string, rep Report) (any
 		if rep.Resumed {
 			detail["resumed"] = true
 		}
+		if rep.Waited {
+			detail["waited"] = true
+		}
 		change = func(x *Session) error {
 			x.Tier, x.Activity = records.TierPod, records.Turn
 			if rep.Resumed {
 				x.Resumed = nil
 			}
+			if rep.Waited {
+				x.Waited = ""
+			}
+			// At a limit, its wrap-up turn's start: its cut is reckoned
+			// from here.
+			records.TurnStarted(x, now)
 			// The messages it was woken or started for are given to this
 			// turn, which answers them: they are no longer waited on.
 			x.Wakes = slices.DeleteFunc(x.Wakes, func(w Wake) bool { return w.Kind == "message" && slices.Contains(rep.Messages, w.Ref) })
@@ -351,6 +364,7 @@ func (r *Runner) pod(ctx context.Context, pod string, s Session, rep Report) (an
 	}
 	if wake != Compact {
 		reply.Resumed = ss.Resumed
+		reply.Waited = ss.Waited
 	}
 	if wake == Compact && (ss.Tiering == nil || ss.Tiering.Op != Compact || (rep.Key != "" && ss.Tiering.Ref != rep.Key)) {
 		reply.Skip = "the compaction it was started for is no longer asked for (done, failed, or another try)"

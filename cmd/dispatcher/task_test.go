@@ -79,6 +79,18 @@ func TestR10TheOwnersTreeOfTasks(t *testing.T) {
 	if out := run("settle", kid.ID, "hand", "mine now"); !strings.Contains(out, "handed") {
 		t.Fatalf("settle: %s", out)
 	}
+	// The owner raises a task's children and its children on the
+	// strongest model (ADR new-limits-landing).
+	if out := run("extend", id, "--children", "12", "--strongest", "2"); !strings.Contains(out, id) {
+		t.Fatalf("extend: %s", out)
+	}
+	if r, _, _ := l.Task(ctx, id); r.ChildLimit != 12 || r.HardLimit != 2 {
+		t.Fatalf("raised to %d children, %d on the strongest model", r.ChildLimit, r.HardLimit)
+	}
+	pos, flags, err := parse([]string{"create", "DECIDE: x", "--decide", "--brief-file", "f"})
+	if err != nil || !has(flags, "decide") || one(flags, "brief-file", "") != "f" || len(pos) != 2 {
+		t.Fatalf("a decision child's flags: %v %v %v", pos, flags, err)
+	}
 	if _, _, err := parse([]string{"create", "x", "--deadline"}); err == nil {
 		t.Fatal("a flag with no value")
 	}
@@ -104,20 +116,27 @@ func TestTheLifecycleReadsTheGrantAsTheChartWritesIt(t *testing.T) {
 func TestTheLifecycleReadsItsLimitsAsTheChartWritesThem(t *testing.T) {
 	env := map[string]string{"DISPATCHER_SESSION_MAX_CHILDREN": "10", "DISPATCHER_SESSION_MAX_LIVE": "5",
 		"DISPATCHER_SESSION_MESSAGE_BUDGET": "20000000", "DISPATCHER_SESSION_HARD_CHILDREN": `{"platform":1}`,
-		"DISPATCHER_SESSION_HANDOVER_MAX": "5", "DISPATCHER_SESSION_HANDOVER_CUT": "5m", "DISPATCHER_SESSION_MAX_REOPENINGS": "3"}
+		"DISPATCHER_SESSION_HANDOVER_MAX": "5", "DISPATCHER_SESSION_HANDOVER_CUT": "10m", "DISPATCHER_SESSION_MAX_REOPENINGS": "3",
+		"DISPATCHER_SESSION_HARD_PER_TASK": "1", "DISPATCHER_SESSION_WARN_AT": "80"}
 	var s records.Service
 	if err := lifecycleLimits(func(k string) string { return env[k] }, &s); err != nil {
 		t.Fatal(err)
 	}
 	if s.MaxChildren != 10 || s.MaxLive != 5 || s.MessageBudget != 20000000 || s.HardChildren["platform"] != 1 ||
-		s.MaxHandovers != 5 || s.CutAfter != 5*time.Minute || s.MaxReopenings != 3 {
+		s.MaxHandovers != 5 || s.CutAfter != 10*time.Minute || s.MaxReopenings != 3 || s.HardPerTask != 1 || s.WarnAt != 80 {
 		t.Fatalf("limits: %+v", s)
 	}
 	for k, bad := range map[string]string{"DISPATCHER_SESSION_MAX_LIVE": "0", "DISPATCHER_SESSION_MAX_CHILDREN": "ten",
 		"DISPATCHER_SESSION_MESSAGE_BUDGET": "-1", "DISPATCHER_SESSION_HARD_CHILDREN": "1",
-		"DISPATCHER_SESSION_HANDOVER_MAX": "0", "DISPATCHER_SESSION_HANDOVER_CUT": "0s", "DISPATCHER_SESSION_MAX_REOPENINGS": "0"} {
+		"DISPATCHER_SESSION_HANDOVER_MAX": "0", "DISPATCHER_SESSION_HANDOVER_CUT": "0s", "DISPATCHER_SESSION_MAX_REOPENINGS": "0",
+		"DISPATCHER_SESSION_HARD_PER_TASK": "-1", "DISPATCHER_SESSION_WARN_AT": "100"} {
 		if err := lifecycleLimits(func(x string) string { return map[string]string{k: bad}[x] }, &records.Service{}); err == nil {
 			t.Errorf("%s=%s is taken", k, bad)
 		}
+	}
+	// None a task: written 0, kept as below zero (zero is the default, one).
+	var none records.Service
+	if err := lifecycleLimits(func(k string) string { return map[string]string{"DISPATCHER_SESSION_HARD_PER_TASK": "0"}[k] }, &none); err != nil || none.HardPerTask >= 0 {
+		t.Fatalf("no child on the strongest model a task: %d, %v", none.HardPerTask, err)
 	}
 }

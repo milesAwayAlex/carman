@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -17,8 +18,9 @@ import (
 	"carman/internal/dispatch/lifecycle/records"
 )
 
-const taskUsage = `dispatcher task create 'TITLE' --done 'HOW IT IS KNOWN DONE' [--brief 'TEXT'|-] [--agent A] [--model M]
+const taskUsage = `dispatcher task create 'TITLE' --done 'HOW IT IS KNOWN DONE' [--brief 'TEXT'|-] [--brief-file FILE] [--agent A] [--model M]
                      [--effort LEVEL] [--budget TOKENS] [--deadline 2h|TIME] [--parent ID] [--top]
+dispatcher task create 'DECIDE: QUESTION' --decide --brief-file FILE   (a child on the strongest model, given what you gathered)
 dispatcher task list [--since 72h] [--json]
 dispatcher task show ID [--json]
 dispatcher task cancel ID ['WHY']
@@ -27,7 +29,10 @@ dispatcher task finish ID done|failed 'FIRST LINE' [--report FILE|-] [--link URL
 dispatcher task progress ID 'LINE'
 dispatcher task state ID open|waiting|escalated ['WHAT']
 dispatcher task handover ID --file FILE|-     (or the hand-over as words)
-dispatcher task extend ID [--budget TOKENS] [--deadline 2h|TIME]
+dispatcher task extend ID [--budget TOKENS] [--deadline 2h|TIME] [--children N] [--strongest N]
+                     (the owner; a parent's session for its child, from its own remainder)
+dispatcher task ask ID [--budget TOKENS] [--deadline 2h|TIME] [--children N] [--strongest N] 'WHAT IS DONE, WHAT IS LEFT, WHY'
+                     (its own session: to its parent's session, or the owner)
 dispatcher task reopen ID ['WHY'] [--budget TOKENS] [--deadline 2h|TIME]   (the owner; a message to its session reopens it too)`
 
 // taskCmd is `dispatcher task ...`: the session lifecycle's tasks (ADR
@@ -104,12 +109,19 @@ func taskCmd(ctx context.Context, c *api.Client, pos []string, flags map[string]
 		}
 		in := records.NewTask{Title: strings.Join(pos, " "), Done: one(flags, "done", ""), Agent: one(flags, "agent", ""),
 			Model: one(flags, "model", ""), Effort: one(flags, "effort", ""), Parent: one(flags, "parent", ""),
-			Top: has(flags, "top"), Session: session(flags)}
+			Top: has(flags, "top"), Decide: has(flags, "decide"), Session: session(flags)}
 		if b := one(flags, "brief", ""); b != "" {
 			var err error
 			if in.Brief, err = text([]string{b}); err != nil {
 				return err
 			}
+		}
+		if f := one(flags, "brief-file", ""); f != "" {
+			b, err := os.ReadFile(f)
+			if err != nil {
+				return err
+			}
+			in.Brief = string(b)
 		}
 		if b := one(flags, "budget", ""); b != "" {
 			n, err := parseTokens(b)
@@ -196,13 +208,22 @@ func taskCmd(ctx context.Context, c *api.Client, pos []string, flags map[string]
 		supervisorEnded(session(flags))
 		fmt.Fprintln(out, "This session has ended: end your turn now; the next session starts on its volume once this pod has gone.")
 		return nil
-	case "extend", "reopen":
+	case "extend", "reopen", "ask":
 		if err := need(1); err != nil {
 			return err
 		}
 		ch := api.TaskChange{Action: cmd}
-		if cmd == "reopen" {
+		if cmd != "extend" {
 			ch.Words = strings.Join(pos[1:], " ")
+		}
+		for name, n := range map[string]*int{"children": &ch.Children, "strongest": &ch.Hard} {
+			if v := one(flags, name, ""); v != "" {
+				x, err := strconv.Atoi(v)
+				if err != nil || x < 1 {
+					return fmt.Errorf("--%s is a whole number from 1", name)
+				}
+				*n = x
+			}
 		}
 		if b := one(flags, "budget", ""); b != "" {
 			n, err := parseTokens(b)
@@ -217,6 +238,15 @@ func taskCmd(ctx context.Context, c *api.Client, pos []string, flags map[string]
 				return err
 			}
 			ch.Deadline = t
+		}
+		if cmd == "ask" {
+			ch.Session = session(flags)
+			var a api.Asked
+			if err := c.Do(ctx, http.MethodPost, "/v1/lifecycle/tasks/"+url.PathEscape(pos[0]), nil, ch, &a); err != nil {
+				return err
+			}
+			fmt.Fprintf(out, "Asked %s. Go on with what you can meanwhile; the answer comes as a message (a grant also as the task's new limits).\n", a.To)
+			return nil
 		}
 		return change(pos[0], ch)
 	}

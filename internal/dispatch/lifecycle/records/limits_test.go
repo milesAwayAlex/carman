@@ -1,0 +1,367 @@
+package records
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"carman/internal/dispatch/message"
+)
+
+// toldTo are the messages told to an address, oldest first.
+func toldTo(tl *told, to string) []string {
+	tl.mu.Lock()
+	defer tl.mu.Unlock()
+	var out []string
+	for _, m := range tl.msgs {
+		if body, ok := strings.CutPrefix(m, to+": "); ok {
+			out = append(out, body)
+		}
+	}
+	return out
+}
+
+func events(m *Memory, typ, subject string) int {
+	n := 0
+	for _, e := range m.Events() {
+		if e.Type == typ && e.Subject == subject {
+			n++
+		}
+	}
+	return n
+}
+
+// A budget and a deadline warn first: at WarnAt the session is told how
+// much is left and to plan to finish or ask, once for each limit; a new
+// budget warns again near its own end.
+func TestR7ASessionIsWarnedBeforeItsBudgetAndItsDeadline(t *testing.T) {
+	s, m, c, tl := newService(t)
+	ctx := context.Background()
+	tk := must[Task](t)(s.Create(ctx, owner, NewTask{Title: "bounded", Done: "d", Agent: "platform", Budget: 1000, Deadline: c.now().Add(10 * time.Hour)}))
+	ss := running(t, s, tk, "vol-1")
+	spend(t, s, ss.ID, 790)
+	if n, err := s.Warnings(ctx); err != nil || n != 0 {
+		t.Fatalf("at 79%%: warned %d, %v", n, err)
+	}
+	spend(t, s, ss.ID, 20)
+	if n, err := s.Warnings(ctx); err != nil || n != 1 {
+		t.Fatalf("at 81%%: warned %d, %v", n, err)
+	}
+	w := asked(t, tl, ss.ID)
+	for _, want := range []string{"810 of its budget of 1000", "190 are left", "Plan to finish within it", "dispatcher task ask " + tk.ID + " --budget N", "goes to the owner", "one turn to wrap up"} {
+		if !strings.Contains(w, want) {
+			t.Fatalf("the warning has no %q: %q", want, w)
+		}
+	}
+	if n, _ := s.Warnings(ctx); n != 0 {
+		t.Fatal("warned twice of one budget")
+	}
+	if events(m, TaskWarned, tk.ID) != 1 {
+		t.Fatal("the warning is not on record")
+	}
+	// The deadline at 80% of its time.
+	c.add(7*time.Hour + 59*time.Minute)
+	if n, _ := s.Warnings(ctx); n != 0 {
+		t.Fatal("warned of the deadline early")
+	}
+	c.add(2 * time.Minute)
+	if n, _ := s.Warnings(ctx); n != 1 {
+		t.Fatal("not warned of the deadline")
+	}
+	if w := asked(t, tl, ss.ID); !strings.Contains(w, "its deadline") || !strings.Contains(w, "1h59m0s away") || strings.Contains(w, "budget of 1000") {
+		t.Fatalf("the deadline's warning: %q", w)
+	}
+	// Given more, it is warned again near the new budget's end.
+	must[Task](t)(s.Extend(ctx, owner, tk.ID, 2000, time.Time{}))
+	if n, _ := s.Warnings(ctx); n != 0 {
+		t.Fatal("warned at 40% of a new budget")
+	}
+	spend(t, s, ss.ID, 800)
+	if n, _ := s.Warnings(ctx); n != 1 || !strings.Contains(asked(t, tl, ss.ID), "1610 of its budget of 2000") {
+		t.Fatalf("near the new budget: %q", asked(t, tl, ss.ID))
+	}
+	// At the limit itself it is the hand-over's, not a warning.
+	spend(t, s, ss.ID, 500)
+	tk2 := must[Task](t)(s.Create(ctx, owner, NewTask{Title: "spent", Done: "d", Agent: "platform", Budget: 100}))
+	s2 := running(t, s, tk2, "vol-2")
+	spend(t, s, s2.ID, 150)
+	if n, _ := s.Warnings(ctx); n != 0 {
+		t.Fatal("a task at its limit was warned")
+	}
+}
+
+// At its limit a top-level task's session gets a wrap-up turn, and the
+// owner is told once, with the session's status (its hand-over), not a
+// bare "budget spent".
+func TestR7AtItsLimitATopLevelTaskReachesTheOwnerWithItsStatus(t *testing.T) {
+	s, _, _, tl := newService(t)
+	ctx := context.Background()
+	tk := must[Task](t)(s.Create(ctx, owner, NewTask{Title: "bounded", Done: "d", Agent: "platform", Budget: 1000}))
+	ss := running(t, s, tk, "vol-1")
+	spend(t, s, ss.ID, 1200)
+	s.Handovers(ctx)
+	w := asked(t, tl, ss.ID)
+	for _, want := range []string{"This is your wrap-up turn", "Start no new work", "commit and push", "what more the task needs to finish and why", "It goes to the owner"} {
+		if !strings.Contains(w, want) {
+			t.Fatalf("the request has no %q: %q", want, w)
+		}
+	}
+	if n := len(toldTo(tl, message.Owner)); n != 0 {
+		t.Fatalf("the owner told %d times before the hand-over", n)
+	}
+	status := "Done: the parser. Left: the tests. Needs 500 more: the tests are long. Pushed: branch x."
+	tk = must[Task](t)(s.Handover(ctx, agent("platform"), ss.ID, tk.ID, status))
+	if tk.State != Escalated {
+		t.Fatalf("a top-level task at its limit: %s", tk.State)
+	}
+	got := toldTo(tl, message.Owner)
+	if len(got) != 1 || !strings.Contains(got[0], status) || !strings.Contains(got[0], "reached its limit: budget is spent") ||
+		!strings.Contains(got[0], "dispatcher task extend "+tk.ID+" --budget N") || !strings.Contains(got[0], "wrapped up") {
+		t.Fatalf("the owner was told %q", got)
+	}
+}
+
+// A child at its own limit is its parent's session's to give more, not
+// the owner's: the parent is told with the status and what it has left,
+// and gives more from its own; past what it has, it is refused, and the
+// child's own session may not give itself more.
+func TestR7AChildAtItsLimitGoesToItsParentNotTheOwner(t *testing.T) {
+	s, _, c, tl := newService(t)
+	ctx := context.Background()
+	pa := agent("platform")
+	root := must[Task](t)(s.Create(ctx, owner, NewTask{Title: "root", Done: "d", Agent: "platform", Budget: 10_000, Deadline: c.now().Add(10 * time.Hour)}))
+	rs := running(t, s, root, "vol-r")
+	k := must[Task](t)(child(t, s, root, "k", NewTask{Budget: 1000}))
+	ks := running(t, s, k, "vol-k")
+	spend(t, s, ks.ID, 1000)
+	if a, _, _ := s.Handovers(ctx); a != 1 {
+		t.Fatalf("asked %d; want the child's session only", a)
+	}
+	if w := asked(t, tl, ks.ID); !strings.Contains(w, "It goes to the session of your parent task "+root.ID) {
+		t.Fatalf("the child's request: %q", w)
+	}
+	k = must[Task](t)(s.Handover(ctx, pa, ks.ID, k.ID, "Done: A. Left: B. Needs 2000 more."))
+	if k.State != Waiting || !strings.HasPrefix(k.Waits, WaitsMore) || !strings.Contains(k.Waits, "the session of task "+root.ID) {
+		t.Fatalf("the held child: %s %q", k.State, k.Waits)
+	}
+	if got := toldTo(tl, message.Owner); len(got) != 0 {
+		t.Fatalf("the owner was told of a child's limit: %q", got)
+	}
+	toParent := asked(t, tl, rs.ID)
+	for _, want := range []string{"child " + k.ID, "not the owner", "Needs 2000 more", "9000 weighted tokens left to give", "dispatcher task extend " + k.ID + " --budget N"} {
+		if !strings.Contains(toParent, want) {
+			t.Fatalf("the parent was told no %q: %q", want, toParent)
+		}
+	}
+	// Its own session gives itself nothing; nor does the parent past what it has.
+	if _, err := s.Grant(ctx, pa, ks.ID, k.ID, More{Budget: 3000}); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("a child giving itself more: %v", err)
+	}
+	if _, err := s.Grant(ctx, pa, rs.ID, k.ID, More{Budget: 20_000}); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "9000 weighted tokens left to give") || !strings.Contains(err.Error(), "dispatcher task ask "+root.ID) {
+		t.Fatalf("more than the parent has: %v", err)
+	}
+	if _, err := s.Grant(ctx, pa, rs.ID, k.ID, More{Deadline: c.now().Add(11 * time.Hour)}); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "no later than its parent's") {
+		t.Fatalf("a later deadline than the parent's: %v", err)
+	}
+	if _, err := s.Grant(ctx, pa, rs.ID, k.ID, More{Hard: 2}); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("a parent giving children on the strongest model: %v", err)
+	}
+	k = must[Task](t)(s.Grant(ctx, pa, rs.ID, k.ID, More{Budget: 3000}))
+	if k.State != Open || k.Budget != 3000 || len(k.Sessions) != 2 || k.Handovers[0].To != k.Sessions[1] {
+		t.Fatalf("the child given more by its parent: %s %q, sessions %v", k.State, k.Waits, k.Sessions)
+	}
+	// What the parent gave is reserved out of its own.
+	err := s.Store.Update(ctx, func(tx Tx) error {
+		r, _, _ := tx.Task(root.ID)
+		left, err := budgetLeft(tx, r)
+		if left != 7000 {
+			t.Errorf("the parent has %d left; want 7000", left)
+		}
+		return err
+	})
+	must0(t, err)
+	// A live child is told what it was given.
+	ns := k.Sessions[1]
+	running(t, s, k, "vol-k")
+	must[Task](t)(s.Grant(ctx, pa, rs.ID, k.ID, More{Deadline: c.now().Add(5 * time.Hour)}))
+	if w := asked(t, tl, ns); !strings.Contains(w, "was given a deadline of") || !strings.Contains(w, "Go on with it") {
+		t.Fatalf("the child's session was told %q", w)
+	}
+}
+
+// A task's own session asks for more: to its parent's session, with the
+// task's standing and how to give it; a top-level task's, and children on
+// the strongest model, to the owner.
+func TestR7ASessionAsksForMore(t *testing.T) {
+	s, m, _, tl := newService(t)
+	ctx := context.Background()
+	pa := agent("platform")
+	root := must[Task](t)(s.Create(ctx, owner, NewTask{Title: "root", Done: "d", Agent: "platform", Budget: 10_000}))
+	rs := running(t, s, root, "vol-r")
+	k := must[Task](t)(child(t, s, root, "k", NewTask{Budget: 1000}))
+	ks := running(t, s, k, "vol-k")
+	spend(t, s, ks.ID, 700)
+	must[Task](t)(s.Progress(ctx, pa, ks.ID, k.ID, "half of the tests pass"))
+	to := must[string](t)(s.Ask(ctx, pa, ks.ID, k.ID, More{Budget: 2500}, "Done: the parser. Left: the tests, about 1500."))
+	if to != message.SessionAddress(rs.ID) {
+		t.Fatalf("a child's ask went to %s", to)
+	}
+	w := asked(t, tl, rs.ID)
+	for _, want := range []string{"asks for more: a budget of 2500", "Left: the tests, about 1500", "used 700 of its budget of 1000", "half of the tests pass", "dispatcher task extend " + k.ID + " --budget 2500", "not the owner's"} {
+		if !strings.Contains(w, want) {
+			t.Fatalf("the parent was told no %q: %q", want, w)
+		}
+	}
+	if events(m, TaskAsked, k.ID) != 1 {
+		t.Fatal("the ask is not on record")
+	}
+	if to := must[string](t)(s.Ask(ctx, pa, ks.ID, k.ID, More{Hard: 1}, "a decision")); to != message.Owner {
+		t.Fatalf("an ask for children on the strongest model went to %s", to)
+	}
+	if to := must[string](t)(s.Ask(ctx, pa, rs.ID, root.ID, More{Deadline: time.Now().Add(time.Hour)}, "Done: most. Left: one review.")); to != message.Owner {
+		t.Fatalf("a top-level task's ask went to %s", to)
+	}
+	if _, err := s.Ask(ctx, pa, rs.ID, k.ID, More{Budget: 5}, "x"); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("asking for another task: %v", err)
+	}
+	if _, err := s.Ask(ctx, pa, ks.ID, k.ID, More{Budget: 5}, " "); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("an ask that says nothing: %v", err)
+	}
+	if _, err := s.Ask(ctx, pa, ks.ID, k.ID, More{}, "why"); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("an ask for nothing: %v", err)
+	}
+}
+
+// Past maxChildren a child is refused with how to go on; the owner, or
+// the parent's session up to its own, raises one task's.
+func TestR7MaxChildrenSaysHowToGoOnAndIsRaisedPerTask(t *testing.T) {
+	s, _, _, _ := newService(t)
+	s.MaxChildren, s.MaxLive = 2, 100
+	ctx := context.Background()
+	pa := agent("platform")
+	root := top(t, s, owner, "root")
+	rs := running(t, s, root, "vol-r")
+	k := must[Task](t)(child(t, s, root, "k1", NewTask{}))
+	must[Task](t)(child(t, s, root, "k2", NewTask{}))
+	_, err := child(t, s, root, "k3", NewTask{})
+	if !errors.Is(err, ErrForbidden) {
+		t.Fatalf("a third child: %v", err)
+	}
+	for _, want := range []string{"sessions.maxChildren: 2", "do the rest of the work in this session", "dispatcher task ask " + root.ID + " --children N", "the owner", "dispatcher task extend " + root.ID + " --children N"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("the refusal has no %q: %v", want, err)
+		}
+	}
+	must[Task](t)(s.Grant(ctx, owner, "", root.ID, More{Children: 3}))
+	must[Task](t)(child(t, s, root, "k3", NewTask{}))
+	if _, err := child(t, s, root, "k4", NewTask{}); err == nil || !strings.Contains(err.Error(), "raised to 3 for it") {
+		t.Fatalf("past the raised count: %v", err)
+	}
+	// The parent's session raises a child's, up to what it may have itself.
+	if _, err := s.Grant(ctx, pa, rs.ID, k.ID, More{Children: 4}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("a child given more children than its parent may have: %v", err)
+	}
+	if k = must[Task](t)(s.Grant(ctx, pa, rs.ID, k.ID, More{Children: 3})); k.ChildLimit != 3 {
+		t.Fatalf("the child's own: %d", k.ChildLimit)
+	}
+}
+
+// Each task may start one child on the strongest model to make a decision
+// its session could not after gathering data, handing it the data; past
+// it, the agent's grant, then the owner. The decision child decides or
+// escalates to the owner, who is told, and so is its parent.
+func TestR7EachTaskMayStartOneDecisionChild(t *testing.T) {
+	s, _, _, tl := newService(t)
+	s.MaxLive = 100
+	s.Strong = func(m string) bool { return m == "fable" }
+	s.Strongest = "fable"
+	ctx := context.Background()
+	pa := agent("platform")
+	root := must[Task](t)(s.Create(ctx, owner, NewTask{Title: "root", Done: "d", Agent: "platform", Model: "opus", Budget: 10_000}))
+	rs := running(t, s, root, "vol-r")
+	if _, err := child(t, s, root, "DECIDE: x", NewTask{Decide: true}); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "brief") {
+		t.Fatalf("a decision with no data: %v", err)
+	}
+	if _, err := s.Create(ctx, owner, NewTask{Title: "DECIDE", Agent: "platform", Decide: true, Brief: "data", Top: true}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("a top-level decision: %v", err)
+	}
+	d := must[Task](t)(child(t, s, root, "DECIDE: which store", NewTask{Decide: true, Brief: "Options: A, B. Data: ..."}))
+	if d.Model != "fable" || !d.Decision || d.HardGrant {
+		t.Fatalf("the decision child: model %q, decision %v, grant %v", d.Model, d.Decision, d.HardGrant)
+	}
+	if _, err := child(t, s, root, "DECIDE: on opus", NewTask{Decide: true, Brief: "data", Model: "opus"}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("a decision child on another model: %v", err)
+	}
+	// One that says no done-criterion is given the decision's; the
+	// owner's is not counted against the task's own.
+	if o := must[Task](t)(s.Create(ctx, owner, NewTask{Title: "DECIDE: his", Agent: "platform", Parent: root.ID, Decide: true, Brief: "data"})); o.Done != DecisionDone || o.Model != "fable" {
+		t.Fatalf("the owner's decision child: done %q, model %q", o.Done, o.Model)
+	}
+	_, err := child(t, s, root, "DECIDE: another", NewTask{Decide: true, Brief: "data"})
+	if !errors.Is(err, ErrForbidden) || !strings.Contains(err.Error(), "may make 1 children on the strongest model and has made 1") || !strings.Contains(err.Error(), "dispatcher task ask "+root.ID+" --strongest N") {
+		t.Fatalf("a second decision child: %v", err)
+	}
+	// The agent's grant gives more, counted apart.
+	s.HardChildren = map[string]int{"platform": 1}
+	if g := must[Task](t)(child(t, s, root, "DECIDE: another", NewTask{Decide: true, Brief: "data"})); !g.HardGrant {
+		t.Fatal("a child past the task's own is not marked as the grant's")
+	}
+	if _, err := child(t, s, root, "DECIDE: a third", NewTask{Decide: true, Brief: "data"}); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("past both: %v", err)
+	}
+	// The owner raises one task's own.
+	must[Task](t)(s.Grant(ctx, owner, "", root.ID, More{Hard: 2}))
+	must[Task](t)(child(t, s, root, "DECIDE: a third", NewTask{Decide: true, Brief: "data"}))
+	// A task on the strongest model makes none of its own.
+	ds := running(t, s, d, "vol-d")
+	if _, err := child(t, s, d, "DECIDE: deeper", NewTask{Decide: true, Brief: "data"}); !errors.Is(err, ErrForbidden) || !strings.Contains(err.Error(), "runs on the strongest model itself") {
+		t.Fatalf("a decision child's own decision child: %v", err)
+	}
+	// It escalates: the owner is told, with how to answer, and the parent.
+	must[Task](t)(s.SetState(ctx, pa, ds.ID, d.ID, Escalated, "A or B turns on what you will pay; I recommend A."))
+	got := toldTo(tl, message.Owner)
+	if len(got) != 1 || !strings.Contains(got[0], "Decision task "+d.ID) || !strings.Contains(got[0], "I recommend A") || !strings.Contains(got[0], "dispatcher send session/"+ds.ID) {
+		t.Fatalf("the owner was told %q", got)
+	}
+	if w := asked(t, tl, rs.ID); !strings.Contains(w, "Your decision child "+d.ID) || !strings.Contains(w, "waits for him") {
+		t.Fatalf("the parent was told %q", w)
+	}
+	// A task that is no decision escalates as before, telling nobody.
+	must[Task](t)(s.SetState(ctx, pa, rs.ID, root.ID, Escalated, "stuck"))
+	if n := len(toldTo(tl, message.Owner)); n != 1 {
+		t.Fatalf("the owner told %d times", n)
+	}
+}
+
+// At the cap of hand-overs a child waits for its parent's session, which
+// is told and lets it go on.
+func TestR7ACappedChildWaitsForItsParent(t *testing.T) {
+	s, _, _, tl := newService(t)
+	s.MaxHandovers = 1
+	ctx := context.Background()
+	pa := agent("platform")
+	root := top(t, s, owner, "root")
+	rs := running(t, s, root, "vol-r")
+	k := must[Task](t)(child(t, s, root, "k", NewTask{}))
+	ks := running(t, s, k, "vol-k")
+	k = must[Task](t)(s.Handover(ctx, pa, ks.ID, k.ID, "first"))
+	if k.State != Open || len(k.Sessions) != 2 {
+		t.Fatalf("the first hand-over: %s", k.State)
+	}
+	k2 := running(t, s, k, "vol-k")
+	k = must[Task](t)(s.Handover(ctx, pa, k2.ID, k.ID, "Done: most. Left: a little."))
+	if k.State != Waiting || !strings.HasPrefix(k.Waits, WaitsMore) || !strings.Contains(k.Waits, "sessions.handover.max: 1") {
+		t.Fatalf("the capped child: %s %q", k.State, k.Waits)
+	}
+	if w := asked(t, tl, rs.ID); !strings.Contains(w, "Done: most. Left: a little.") || !strings.Contains(w, "dispatcher task extend "+k.ID+";") {
+		t.Fatalf("the parent was told %q", w)
+	}
+	if got := toldTo(tl, message.Owner); len(got) != 0 {
+		t.Fatalf("the owner was told of a child's cap: %q", got)
+	}
+	if k = must[Task](t)(s.Grant(ctx, pa, rs.ID, k.ID, More{})); k.State != Open || len(k.Sessions) != 3 {
+		t.Fatalf("let go on by its parent: %s, %d sessions", k.State, len(k.Sessions))
+	}
+}

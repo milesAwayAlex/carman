@@ -311,6 +311,15 @@ if command -v helm >/dev/null; then
     for want in 'DISPATCHER_SESSION_MAX_CHILDREN' 'value: "10"' 'DISPATCHER_SESSION_MAX_LIVE' 'value: "5"' 'DISPATCHER_SESSION_MESSAGE_BUDGET' 'value: "20000000"' 'DISPATCHER_SESSION_MAX_REOPENINGS' 'value: "3"' 'DISPATCHER_SESSION_HARD_CHILDREN' 'value: "{\"w\":2}"'; do
         grep -F -- "$want" <<<"$out" >/dev/null || { echo "the chart does not hand the dispatcher the sessions' limits: no $want" >&2; exit 1; }
     done
+    # Each task's own child on the strongest model (1 as shipped, 0 kept as
+    # none), the warning's share, and the wrap-up turn's length (ADR
+    # new-limits-landing).
+    for want in 'DISPATCHER_SESSION_HARD_PER_TASK' 'DISPATCHER_SESSION_WARN_AT' 'value: "80"' 'DISPATCHER_SESSION_HANDOVER_CUT' 'value: "10m"'; do
+        grep -F -- "$want" <<<"$out" >/dev/null || { echo "the chart does not hand the dispatcher the limits' landing: no $want" >&2; exit 1; }
+    done
+    grep -A1 -F 'DISPATCHER_SESSION_HARD_PER_TASK' <<<"$out" | grep -F 'value: "1"' >/dev/null || { echo "a task's own child on the strongest model is not 1 as shipped" >&2; exit 1; }
+    "${full[@]}" --set sessions.hardChildren=0 --set-json 'agents=[{"name":"w","tools":"all","lifecycle":"sessions"}]' | grep -A1 -F 'DISPATCHER_SESSION_HARD_PER_TASK' | grep -F 'value: "0"' >/dev/null ||
+        { echo "sessions.hardChildren: 0 is not handed over as none" >&2; exit 1; }
     for bad in '[{"name":"w","routines":["x"],"hardChildren":1}]' '[{"name":"w","lifecycle":"sessions","hardChildren":0}]' '[{"name":"w","lifecycle":"sessions","hardChildren":1.5}]'; do
         if "${full[@]}" --set-json "agents=$bad" >/dev/null 2>&1; then
             echo "the chart takes a hardChildren it should refuse: $bad" >&2

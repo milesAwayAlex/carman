@@ -195,10 +195,11 @@ func TestR7ASessionInATurnPastItsBudgetIsCut(t *testing.T) {
 	if a, _, _ := s.Handovers(ctx); a != 2 {
 		t.Fatalf("asked %d", a)
 	}
-	if w := asked(t, tl, ss.ID); !strings.Contains(w, "still in a turn 5m0s from now, the dispatcher hands over for it and stops its pod") {
+	if w := asked(t, tl, ss.ID); !strings.Contains(w, "This is your wrap-up turn") || !strings.Contains(w, "commit and push") ||
+		!strings.Contains(w, "still in a turn 10m0s after its wrap-up turn began, the dispatcher hands over for it with what its records say and stops its pod") {
 		t.Fatalf("the request: %q", w)
 	}
-	c.add(4 * time.Minute)
+	c.add(9 * time.Minute)
 	if _, h, _ := s.Handovers(ctx); h != 0 || len(st.got()) != 0 {
 		t.Fatalf("cut before the grace: handed %d, stopped %v", h, st.got())
 	}
@@ -239,7 +240,7 @@ func TestR7ASessionInATurnPastItsBudgetIsCut(t *testing.T) {
 	inTurn(t, s2, ds.ID)
 	c2.add(time.Hour)
 	s2.Handovers(ctx)
-	c2.add(5 * time.Minute)
+	c2.add(10 * time.Minute)
 	if _, h, _ := s2.Handovers(ctx); h != 1 || len(st2.got()) != 1 {
 		t.Fatalf("at a deadline: handed %d, stopped %v", h, st2.got())
 	}
@@ -274,7 +275,7 @@ func TestR7AnAskForCompactionsIsRaisedAtTheBudget(t *testing.T) {
 	if w := asked(t, tl, ss.ID); !strings.Contains(w, "budget is spent") {
 		t.Fatalf("the second request: %q", w)
 	}
-	c.add(5 * time.Minute)
+	c.add(10 * time.Minute)
 	if _, h, _ := s.Handovers(ctx); h != 1 || len(st.got()) != 1 {
 		t.Fatalf("after the grace: handed %d, stopped %v", h, st.got())
 	}
@@ -362,8 +363,9 @@ func TestR7ExtendingADeadlineCarriesItToTheTasksThatTookIt(t *testing.T) {
 			t.Fatalf("task %s after the root's deadline moved: %s %q, deadline %v", id, tk.State, tk.Waits, tk.Deadline)
 		}
 	}
-	// One with an earlier deadline of its own keeps it, and is held by it.
-	if tk, _ := latestOf(t, s, own.ID); tk.State != Escalated || !tk.Deadline.Equal(dl.Add(-30*time.Minute)) || !strings.Contains(tk.Waits, "extend "+own.ID+" ") {
+	// One with an earlier deadline of its own keeps it, and is held by it,
+	// for its parent's session to give it more.
+	if tk, _ := latestOf(t, s, own.ID); tk.State != Waiting || !strings.HasPrefix(tk.Waits, WaitsMore) || !tk.Deadline.Equal(dl.Add(-30*time.Minute)) || !strings.Contains(tk.Waits, "extend "+own.ID+" ") {
 		t.Fatalf("a child with its own deadline: %s %q", tk.State, tk.Waits)
 	}
 }
@@ -389,7 +391,7 @@ func TestR7AChildStillHeldByItsOwnBudgetNamesItself(t *testing.T) {
 		t.Fatalf("the root: %s", tk.State)
 	}
 	tk, _ := latestOf(t, s, k.ID)
-	if tk.State != Escalated || !strings.Contains(tk.Waits, "its task's budget is spent (1000 of 1000") || !strings.Contains(tk.Waits, "extend "+k.ID+" ") {
+	if tk.State != Waiting || !strings.HasPrefix(tk.Waits, WaitsMore) || !strings.Contains(tk.Waits, "its task's budget is spent (1000 of 1000") || !strings.Contains(tk.Waits, "extend "+k.ID+" ") {
 		t.Fatalf("the child still held: %s %q", tk.State, tk.Waits)
 	}
 	toldOwner := false

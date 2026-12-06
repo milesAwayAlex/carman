@@ -49,6 +49,9 @@ const (
 	// EnvGrace is how long a pod waits, idle with nothing for its session,
 	// before it ends.
 	EnvGrace = "SESSION_GRACE"
+	// EnvAsked is when a pod was asked for (RFC 3339): how long it waited
+	// for a place among the sessions' pods is told to its session.
+	EnvAsked = "TASK_ASKED"
 )
 
 // Lifecycle kinds of a wake's Job.
@@ -368,6 +371,9 @@ func (r *Runner) WakeState(ctx context.Context, sessionID, key string) (string, 
 
 func (r *Runner) submit(ctx context.Context, s Session, class, id string, priority int, env map[string]string) error {
 	env[EnvSession] = s.ID
+	if env[EnvAsked] == "" {
+		env[EnvAsked] = r.now().UTC().Format(time.RFC3339)
+	}
 	payload, _ := json.Marshal(map[string]any{"env": env})
 	return r.Submit(ctx, dispatch.TaskSpec{ID: id, Class: class, Priority: priority, Pool: Pool, Payload: payload, AttemptTimeout: r.Timeout()})
 }
@@ -380,6 +386,9 @@ func Payload(env map[string]string) {
 		return
 	}
 	env[EnvLifecycle] = Woken
+	if env[EnvAsked] == "" {
+		env[EnvAsked] = time.Now().UTC().Format(time.RFC3339)
+	}
 }
 
 func (r *Runner) session(ctx context.Context, id string) (Session, error) {

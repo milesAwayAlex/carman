@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
+	"time"
 
 	"carman/internal/dispatch"
 	"carman/internal/dispatch/kube"
@@ -50,13 +52,27 @@ func (r *Runner) Amend(ctx context.Context, a dispatch.Attempt, job map[string]a
 		return r.refuse(ctx, a, fmt.Errorf("session %s has ended (%s): no pod is started for it", id, s.EndReason))
 	}
 	// A wake past the agent's sessions with a pod is not started yet: the
-	// dispatcher keeps it and tries again. A start was counted when its
-	// session was made; a compaction is short and has its hour.
-	if kind == Woken && s.Tier != records.TierPod && s.Tier != records.TierHeld {
+	// dispatcher keeps it and tries again, and the session is told how
+	// long it waited when it starts. A start was counted when its session
+	// was made; a compaction is short and has its hour, and so is a
+	// wrap-up turn at a limit, which is not held back either.
+	if kind == Woken && s.Tier != records.TierPod && s.Tier != records.TierHeld && !records.WrappingUp(s) {
 		if err := r.Records.Room(ctx, s.Agent, s.Task); err != nil {
+			if errors.Is(err, records.ErrNoRoom) && s.RoomSince.IsZero() {
+				now := r.now()
+				if _, e := r.Records.SessionEvent(ctx, id, "room.waiting", map[string]any{"why": err.Error()}, func(x *Session) error {
+					if x.RoomSince.IsZero() {
+						x.RoomSince = now
+					}
+					return nil
+				}); e != nil {
+					err = errors.Join(err, e)
+				}
+			}
 			return fmt.Errorf("session %s: %w", id, err)
 		}
 	}
+	waited := r.waited(ctx, s, kind, p.Env[EnvAsked])
 	vol := s.Volume
 	if r.Tiers != nil {
 		if vol, err = r.Tiers.Ensure(ctx, id); err != nil {
@@ -81,6 +97,10 @@ func (r *Runner) Amend(ctx context.Context, a dispatch.Attempt, job map[string]a
 				return fmt.Errorf("session %s changed as its pod was to start (volume %q): no pod is started for it", id, x.Volume)
 			}
 			x.Tier, x.Activity, x.Volume = records.TierPod, records.NoHarn, vol
+			x.RoomSince = time.Time{}
+			if waited != "" {
+				x.Waited = waited
+			}
 			return nil
 		}); err != nil {
 		if errors.Is(err, errEnded) {
@@ -89,6 +109,52 @@ func (r *Runner) Amend(ctx context.Context, a dispatch.Attempt, job map[string]a
 		return err
 	}
 	return r.amend(job, s, vol, kind)
+}
+
+// waited says what a session's pod is to tell it of how long its start
+// waited: for room among its agent's sessions with a pod
+// (sessions.maxLive), and for a place among the installation's sessions'
+// pods (sessions.maxRunning); "" when neither was a minute or more.
+func (r *Runner) waited(ctx context.Context, s Session, kind, asked string) string {
+	if kind == Compact {
+		return ""
+	}
+	now := r.now()
+	var room time.Duration
+	switch {
+	case !s.RoomSince.IsZero():
+		room = now.Sub(s.RoomSince)
+	case kind == Start && s.Seq == 1:
+		// A first session is made only when there is room: its task waited
+		// from its making until then.
+		if t, ok, err := r.Records.Task(ctx, s.Task); err == nil && ok {
+			room = s.Created.Sub(t.Created)
+		}
+	}
+	var place time.Duration
+	if at, err := time.Parse(time.RFC3339, asked); err == nil {
+		// Asked once the session had room (a first start), or held for
+		// room since (a wake): the rest is the pool's.
+		place = now.Sub(at)
+		if !s.RoomSince.IsZero() {
+			place = s.RoomSince.Sub(at)
+		}
+	}
+	var parts []string
+	if room >= time.Minute {
+		parts = append(parts, fmt.Sprintf("%s for room, as its agent had as many sessions with a pod as the installation lets it at once (sessions.maxLive)", room.Round(time.Minute)))
+	}
+	if place >= time.Minute {
+		parts = append(parts, fmt.Sprintf("%s for a place among the installation's session pods (sessions.maxRunning: %d)", place.Round(time.Minute), r.Running()))
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	what := "This wake of the session"
+	if kind == Start {
+		what = "This session's start"
+	}
+	return fmt.Sprintf("%s waited %s: nothing failed, it only waited. Mind any time it cost against a deadline.", what, strings.Join(parts, ", and "))
 }
 
 // errEnded is a session that ended as its pod was to start.

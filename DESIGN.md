@@ -466,8 +466,14 @@ asks, or half; refused when nothing is left; what it did not spend goes
 back when it finishes, so a budget holds the whole tree) and its
 deadline no later than the parent's, at most ten children a task
 and five sessions with a pod an agent (`sessions.maxChildren`, `maxLive`;
-past the second a task or a wake waits for room, never refused), the
-strongest model only within `hardChildren` on the agent's entry; a task
+past the second a task or a wake waits for room, never refused, and its
+session is told how long it waited, as for a wait for a place among the
+sessions' pods; past the first a child is refused with how to go on, and
+the owner or the parent's session raises one task's), one child on the
+strongest model a task to decide what its session could not after
+gathering data (`sessions.hardChildren`, `--decide`; it decides or
+escalates to the owner, who is told), more within `hardChildren` on the
+agent's entry or by the owner; a task
 made of a message has a default budget (`sessions.messageBudget`). A
 lifecycle agent's pod acts, in messages and on tasks, only as the session
 it was made for. A task does not finish while a
@@ -476,7 +482,7 @@ finished child tells its parent's session, which wakes it, and a reconciler
 each minute cancels, after ten minutes, the children of a task that
 finished without settling them. The meter's records say, by session, its
 last request, prompt size and usage, which the records take in each minute.
-`dispatcher task create|list|show|cancel|settle|finish|progress|state|handover|extend` is
+`dispatcher task create|list|show|cancel|settle|finish|progress|state|handover|extend|ask` is
 the client; `carman queue` shows the tasks as trees, what needs the owner
 (escalated, failed, stalled) first, then his list. A task the dispatcher
 makes of a message has the message's id, so it is made once however often
@@ -653,19 +659,29 @@ of the task's sessions, the old one's model and effort), which takes over
 the old one's volume on the record (its pod waits for the old pod, which
 ends when the hand-over's turn does) and is started with the brief and the
 hand-over; the old session's tier is then `passed`, its transcript left on
-the volume beside the new one, to go cold and be archived with it. After a
-budget or a deadline the task waits, escalated, until the owner gives it
-more (`dispatcher task extend ID --budget N --deadline T`, the owner or his
-machine; extending an ancestor whose limit held it sets it going too,
-carries a later deadline to the tasks that took the old one, and
-withdraws the requests it lifted),
+the volume beside the new one, to go cold and be archived with it.
+
+What happens at a budget or a deadline (ADR new-limits-landing,
+proposed): at 80% of either (`sessions.warnAt`) the session is told what
+is left and to plan to finish or ask (`dispatcher task ask ID --budget N
+'WHY'`, to its parent's session, or the owner for a top-level task). At
+the limit its request is a wrap-up turn: commit, push, and the hand-over
+as its status, with what more the task needs; a wrap-up wake is not held
+for room. The task then waits for whoever gives it more: escalated, the
+owner told once with the status, when the task whose limit it is is
+top-level; waiting for its parent's session, told the same with what it
+has left to give, otherwise (`dispatcher task extend ID --budget N
+--deadline T --children N`, the owner, or a parent's session for its child
+from its own remainder; extending an ancestor whose limit held it sets it
+going too, carries a later deadline to the tasks that took the old one,
+and withdraws the requests it lifted),
 and then goes on the same way, or waits for room when the agent has as
-many sessions with a pod as it may. A session asked at a limit that is
-still in a turn five minutes later (`sessions.handover.cutAfter`) is
+many sessions with a pod as it may. A session still in a turn
+`sessions.handover.cutAfter` (10 minutes) after its wrap-up turn began is
 handed over by the dispatcher and its pod stopped, the turn on record as
 cut, not failed, so it is not taken up again. After five hand-overs
-(`sessions.handover.max`) since the owner last let it go on, a task waits
-for him, escalated, and `task extend ID` with nothing lets it go on.
+(`sessions.handover.max`) since it was last let go on, a task waits for
+the same giver, and `task extend ID` with nothing lets it go on.
 A session that gives no hand-over
 within the wait (30 minutes) and is not in a turn is handed over by the
 dispatcher with what its records say. A message for a session that handed

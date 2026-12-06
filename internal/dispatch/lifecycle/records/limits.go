@@ -1,0 +1,636 @@
+package records
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+
+	"carman/internal/dispatch/message"
+)
+
+// What happens when legitimate work reaches a limit (ADR new-limits-landing):
+// a session is warned before a budget or a deadline, given a turn to
+// wrap up at it, and held for whoever may give more, which is its
+// parent's session for a child and the owner only for a top-level task,
+// told with the session's status. A session asks for more itself (Ask),
+// and a parent's session gives a child more from its own remainder
+// (Grant).
+
+// More is what a task is given, or asks for: a new budget (weighted
+// tokens, the whole budget, not an addition), a later deadline, and how
+// many children, and children on the strongest model, it may have.
+type More struct {
+	Budget   int64     `json:"budget,omitempty"`
+	Deadline time.Time `json:"deadline,omitzero"`
+	Children int       `json:"children,omitempty"`
+	Hard     int       `json:"hard,omitempty"`
+}
+
+func (m More) empty() bool {
+	return m.Budget == 0 && m.Deadline.IsZero() && m.Children == 0 && m.Hard == 0
+}
+
+// lifts says the grant can lift a limit that holds a task (a budget or a
+// deadline).
+func (m More) lifts() bool { return m.Budget > 0 || !m.Deadline.IsZero() }
+
+func (m More) words() string {
+	var w []string
+	if m.Budget > 0 {
+		w = append(w, fmt.Sprintf("a budget of %d weighted tokens", m.Budget))
+	}
+	if !m.Deadline.IsZero() {
+		w = append(w, "a deadline of "+m.Deadline.UTC().Format(time.RFC3339))
+	}
+	if m.Children > 0 {
+		w = append(w, fmt.Sprintf("%d children", m.Children))
+	}
+	if m.Hard > 0 {
+		w = append(w, fmt.Sprintf("%d children on the strongest model", m.Hard))
+	}
+	return strings.Join(w, ", ")
+}
+
+func (m More) flags() string {
+	var w []string
+	if m.Budget > 0 {
+		w = append(w, fmt.Sprintf("--budget %d", m.Budget))
+	}
+	if !m.Deadline.IsZero() {
+		w = append(w, "--deadline "+m.Deadline.UTC().Format(time.RFC3339))
+	}
+	if m.Children > 0 {
+		w = append(w, fmt.Sprintf("--children %d", m.Children))
+	}
+	if m.Hard > 0 {
+		w = append(w, fmt.Sprintf("--strongest %d", m.Hard))
+	}
+	return strings.Join(w, " ")
+}
+
+// WrappingUp says a session was asked to hand over at a limit and has
+// not yet: its wrap-up turn is one short turn, which the agent's room
+// (sessions.maxLive) does not hold back.
+func WrappingUp(s Session) bool {
+	return s.Ended.IsZero() && s.HandoverAsked != nil && limited(s.HandoverAsked.Why)
+}
+
+// TurnStarted marks, on a session asked to hand over at a limit, the
+// start of its wrap-up turn: the first turn after the request, from
+// which its cut is reckoned. The runner calls it as a turn starts.
+func TurnStarted(s *Session, now time.Time) {
+	if WrappingUp(*s) && s.HandoverAsked.Turn.IsZero() && now.After(s.HandoverAsked.At) {
+		s.HandoverAsked.Turn = now
+	}
+}
+
+// reader is what giver reads: a transaction, or the store.
+type reader interface {
+	Task(id string) (Task, bool, error)
+	Session(id string) (Session, bool, error)
+}
+
+type storeReader struct {
+	ctx context.Context
+	s   Store
+}
+
+func (r storeReader) Task(id string) (Task, bool, error)       { return r.s.Task(r.ctx, id) }
+func (r storeReader) Session(id string) (Session, bool, error) { return r.s.Session(r.ctx, id) }
+
+// giver is who gives a task more: its parent's latest session while the
+// parent is open and that session has not ended, else the owner. It gives
+// the address, and the parent when it is the parent's session.
+func giver(r reader, t Task) (string, *Task, error) {
+	if t.Parent == "" {
+		return message.Owner, nil, nil
+	}
+	p, ok, err := r.Task(t.Parent)
+	if err != nil || !ok || Finished(p.State) || latest(p) == "" {
+		return message.Owner, nil, err
+	}
+	ps, ok, err := r.Session(latest(p))
+	if err != nil || !ok || !ps.Ended.IsZero() {
+		return message.Owner, nil, err
+	}
+	return message.SessionAddress(ps.ID), &p, nil
+}
+
+// giverWords names who gives a task more, as its session is told.
+func giverWords(t Task) string {
+	if t.Parent == "" {
+		return "the owner"
+	}
+	return fmt.Sprintf("the session of its parent task %s (the owner if it has none)", t.Parent)
+}
+
+// childLimitWords is the refusal of a child past its parent's limit, with
+// how to go on.
+func (s *Service) childLimitWords(r reader, p Task, n int) string {
+	limit := fmt.Sprintf("sessions.maxChildren: %d", s.maxChildren())
+	if p.ChildLimit > 0 {
+		limit = fmt.Sprintf("raised to %d for it", p.ChildLimit)
+	}
+	return fmt.Sprintf("task %s has had %d children, as many as it may have (%s; every child it had counts, cancelled ones too). "+
+		"To go on: do the rest of the work in this session (collect the children that finished, whose results are yours), "+
+		"or ask for more, saying what is done, what is left and why more children: dispatcher task ask %s --children N 'WHY'. "+
+		"That goes to %s, who raises it with dispatcher task extend %s --children N",
+		p.ID, n, limit, p.ID, giverWords(p), p.ID)
+}
+
+// hardWords is the refusal of a child on the strongest model past both
+// its parent's own and its agent's grant.
+func (s *Service) hardWords(p Task, own int, who string, granted, allowed int) string {
+	mine := fmt.Sprintf("task %s may make %d children on the strongest model and has made %d", p.ID, s.hardLimit(p), own)
+	if s.hardLimit(p) == 0 && s.strong(p.Model) {
+		mine = fmt.Sprintf("task %s runs on the strongest model itself, so makes none of its own", p.ID)
+	}
+	return fmt.Sprintf("%s, and %s has made %d children on it under its agent's grant in the last 24 hours, all the grant gives (hardChildren: %d). "+
+		"Name another model; or, if a decision is still the owner's to make, escalate it (dispatcher task state %s escalated 'THE QUESTION, THE OPTIONS, WHAT YOU RECOMMEND'); "+
+		"or ask the owner for more: dispatcher task ask %s --strongest N 'WHY'",
+		mine, who, granted, allowed, p.ID, p.ID)
+}
+
+// tellDecision tells the owner, and the parent's session, that a decision
+// child's session escalated it.
+func (s *Service) tellDecision(ctx context.Context, t Task, why string) {
+	if s.Tell == nil {
+		return
+	}
+	sess := latest(t)
+	body := fmt.Sprintf("Decision task %s (%s), given to the strongest model because the session of task %s could not decide it after gathering data, is escalated to you by its session: %s\n\n"+
+		"What it was given is the task's brief (dispatcher task show %s). Answer it with a message to its session (dispatcher send session/%s 'YOUR ANSWER'): "+
+		"it takes your word, finishes the task with it, and its parent goes on. To end it instead: dispatcher task cancel %s 'WHY'.",
+		t.ID, t.Title, t.Parent, why, t.ID, sess, t.ID)
+	if err := s.Tell(ctx, message.Owner, body); err != nil {
+		s.log("the owner was not told of an escalated decision", "task", t.ID, "error", err)
+	}
+	to, _, err := giver(storeReader{ctx, s.Store}, t)
+	if err != nil || to == message.Owner {
+		return
+	}
+	body = fmt.Sprintf("Your decision child %s (%s) was escalated to the owner by its session: %s\nIt waits for him. Go on with what does not depend on it, or wait for it (dispatcher task state %s waiting 'the owner, on decision %s'); its end wakes you.",
+		t.ID, t.Title, why, t.Parent, t.ID)
+	if err := s.Tell(ctx, to, body); err != nil {
+		s.log("a parent was not told of its decision child's escalation", "task", t.ID, "error", err)
+	}
+}
+
+// standing says where a task stands against its limits, in a line.
+func (s *Service) standing(tx Tx, t Task, now time.Time) (string, error) {
+	var w []string
+	used, err := treeUsage(tx, t)
+	if err != nil {
+		return "", err
+	}
+	if t.Budget > 0 {
+		w = append(w, fmt.Sprintf("used %d of its budget of %d weighted tokens (its children's use counted)", used, t.Budget))
+	} else {
+		w = append(w, fmt.Sprintf("used %d weighted tokens, with no budget of its own", used))
+	}
+	if !t.Deadline.IsZero() {
+		if now.Before(t.Deadline) {
+			w = append(w, fmt.Sprintf("its deadline %s is %s away", t.Deadline.Format(time.RFC3339), t.Deadline.Sub(now).Round(time.Minute)))
+		} else {
+			w = append(w, fmt.Sprintf("its deadline %s has passed", t.Deadline.Format(time.RFC3339)))
+		}
+	}
+	kids, err := tx.Children(t.ID)
+	if err != nil {
+		return "", err
+	}
+	hard := hardMade(kids, s.strong)
+	w = append(w, fmt.Sprintf("%d of %d children, %d of %d on the strongest model", len(kids), s.childLimit(t), hard, s.hardLimit(t)))
+	if t.Progress != "" {
+		w = append(w, "its progress line: "+t.Progress)
+	}
+	return strings.Join(w, "; "), nil
+}
+
+// remainderWords says what a parent has left to give a child.
+func remainderWords(tx Tx, p Task) (string, error) {
+	if p.Budget == 0 {
+		return fmt.Sprintf("your task %s has no budget of its own, so you may give it what the work needs", p.ID), nil
+	}
+	left, err := budgetLeft(tx, p)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("your task %s has %d weighted tokens left to give (its budget less what it used and what its children hold)", p.ID, max(left, 0)), nil
+}
+
+// Ask is a task's own session asking for more: a message, with the task's
+// standing and the session's words, to whoever gives it more (giver): its
+// parent's session, or the owner for a top-level task or for children on
+// the strongest model. It gives where it went.
+func (s *Service) Ask(ctx context.Context, c message.Caller, session, id string, m More, why string) (string, error) {
+	a, err := s.actor(ctx, c, session)
+	if err != nil {
+		return "", err
+	}
+	switch why = strings.TrimSpace(why); {
+	case a.task == "" || a.task != id:
+		return "", fmt.Errorf("%w: a task's own session asks for more for it", ErrForbidden)
+	case m.empty():
+		return "", fmt.Errorf("%w: say what more it needs: --budget N (its whole new budget), --deadline T, --children N or --strongest N", ErrInvalid)
+	case m.Budget < 0 || m.Children < 0 || m.Hard < 0:
+		return "", fmt.Errorf("%w: what is asked is a number from 1", ErrInvalid)
+	case why == "":
+		return "", fmt.Errorf("%w: say what is done, what is left, and what more it needs and why", ErrInvalid)
+	case len(why) > 8<<10:
+		return "", fmt.Errorf("%w: what you say is at most 8 KiB; put more in a file in /session/work and name it", ErrInvalid)
+	}
+	var to, body string
+	_, err = s.act(ctx, id, func(tx Tx, t *Task) (string, map[string]any, error) {
+		if Finished(t.State) {
+			return "", nil, fmt.Errorf("%w: task %s is %s", ErrInvalid, t.ID, t.State)
+		}
+		var p *Task
+		var err error
+		if to, p, err = giver(tx, *t); err != nil {
+			return "", nil, err
+		}
+		if m.Hard > 0 {
+			to, p = message.Owner, nil
+		}
+		st, err := s.standing(tx, *t, tx.Now())
+		if err != nil {
+			return "", nil, err
+		}
+		var b strings.Builder
+		fmt.Fprintf(&b, "Session %s of task %s (%s) asks for more: %s.\n\nIn its words:\n%s\n\nWhere the task stands: %s.\n\n", session, t.ID, t.Title, m.words(), why, st)
+		if p != nil {
+			rem, err := remainderWords(tx, *p)
+			if err != nil {
+				return "", nil, err
+			}
+			fmt.Fprintf(&b, "It is your child, so it is yours to give, not the owner's: %s. To give it: dispatcher task extend %s %s "+
+				"(a budget is its whole new budget). If you cannot, say so to it (dispatcher send session/%s 'WHY'), or ask for more for your own task first (dispatcher task ask %s ...).",
+				rem, t.ID, m.flags(), session, p.ID)
+		} else {
+			fmt.Fprintf(&b, "To give it: dispatcher task extend %s %s (a budget is its whole new budget). To say no, or what instead: dispatcher send session/%s 'WHY'.", t.ID, m.flags(), session)
+		}
+		body = b.String()
+		return TaskAsked, map[string]any{"to": to, "budget": m.Budget, "deadline": m.Deadline, "children": m.Children, "hard": m.Hard, "session": session}, nil
+	})
+	if err != nil {
+		return "", err
+	}
+	if s.Tell != nil {
+		if err := s.Tell(ctx, to, body); err != nil {
+			return to, fmt.Errorf("the ask is recorded and was not sent (%v); say it again", err)
+		}
+	}
+	return to, nil
+}
+
+// Grant gives a task more: the owner or his machine anything, its parent's
+// session a later budget or deadline from what the parent has left, or
+// more children up to what the parent may have itself. A task held after
+// a hand-over at a limit, or at the cap of hand-overs, goes on in a new
+// session started with that hand-over once no limit holds it (its own nor
+// an ancestor's); held at the cap, it goes on when given nothing. Held
+// tasks under it that its limit held go on as well, and a task whose
+// session is live is told what it was given.
+func (s *Service) Grant(ctx context.Context, c message.Caller, session, id string, m More) (Task, error) {
+	a, err := s.actor(ctx, c, session)
+	if err != nil {
+		return Task{}, err
+	}
+	if m.Budget < 0 || m.Children < 0 || m.Hard < 0 {
+		return Task{}, fmt.Errorf("%w: a budget is a number of weighted tokens, and children a number", ErrInvalid)
+	}
+	var next string
+	var byParent bool
+	t, err := s.act(ctx, id, func(tx Tx, t *Task) (string, map[string]any, error) {
+		if Finished(t.State) {
+			return "", nil, fmt.Errorf("%w: task %s is %s", ErrInvalid, t.ID, t.State)
+		}
+		byParent = !a.owns && a.task != "" && a.task == t.Parent
+		if !a.owns && !byParent {
+			return "", nil, fmt.Errorf("%w: a task is given more by the owner, his machine, or its parent task's session", ErrForbidden)
+		}
+		held := heldForMore(*t)
+		if m.empty() && !held {
+			return "", nil, fmt.Errorf("%w: say a budget (weighted tokens), a deadline, children or children on the strongest model; only a task held after a hand-over goes on with none", ErrInvalid)
+		}
+		now := tx.Now()
+		if byParent {
+			if err := s.parentMay(tx, *t, m, now); err != nil {
+				return "", nil, err
+			}
+		}
+		if m.Budget > 0 {
+			t.Budget = m.Budget
+		}
+		if !m.Deadline.IsZero() {
+			if !m.Deadline.After(now) {
+				return "", nil, fmt.Errorf("%w: the deadline %s has passed", ErrInvalid, m.Deadline.Format(time.RFC3339))
+			}
+			if err := carryDeadline(tx, t.ID, t.Deadline, m.Deadline.UTC()); err != nil {
+				return "", nil, err
+			}
+			t.Deadline, t.DeadlineFrom = m.Deadline.UTC(), now
+		}
+		if m.Children > 0 {
+			t.ChildLimit = m.Children
+		}
+		if m.Hard > 0 {
+			t.HardLimit = m.Hard
+		}
+		data := map[string]any{"budget": t.Budget, "deadline": t.Deadline, "by": a.who}
+		if m.Children > 0 {
+			data["children"] = m.Children
+		}
+		if m.Hard > 0 {
+			data["hard"] = m.Hard
+		}
+		if byParent {
+			data["by_parent"] = true
+		}
+		what := "let it go on"
+		if !m.empty() {
+			what = "gave it " + m.words()
+		}
+		a.intervene(t, now, what)
+		if !held || !(m.lifts() || m.empty()) {
+			return TaskExtended, data, nil
+		}
+		// Held after a hand-over: on, if no limit holds it now.
+		if why, words, _, err := s.limitOf(tx, *t, now); err != nil {
+			return "", nil, err
+		} else if why != "" {
+			return "", nil, fmt.Errorf("%w: task %s is still held: %s", ErrInvalid, t.ID, words)
+		}
+		n, err := s.continueHeld(tx, t)
+		if err != nil {
+			return "", nil, err
+		}
+		if next = n; next != "" {
+			data["next"] = next
+		} else {
+			data["waits"] = t.Waits
+		}
+		return TaskExtended, data, nil
+	})
+	if err != nil {
+		return t, err
+	}
+	t = s.beginNext(ctx, t, next)
+	withdrawn := false
+	if m.lifts() {
+		withdrawn = s.withdrawUnder(ctx, t.ID)
+		notify := message.Owner
+		if byParent {
+			notify = message.SessionAddress(a.session)
+		}
+		if held := s.continueUnder(ctx, t.ID); len(held) > 0 && s.Tell != nil {
+			body := fmt.Sprintf("Task %s was given more, and these tasks under it are still held by limits of their own:\n%s", t.ID, strings.Join(held, "\n"))
+			if err := s.Tell(ctx, notify, body); err != nil {
+				s.log("tasks still held under an extended task were not told", "task", t.ID, "error", err)
+			}
+		}
+	}
+	if next == "" && !withdrawn && !m.empty() {
+		s.tellGiven(ctx, t, a.who, m)
+	}
+	return t, nil
+}
+
+// parentMay checks what a parent's session gives its child: from the
+// parent's own remainder, no later than its own deadline, no more
+// children than it may have itself, and none on the strongest model.
+func (s *Service) parentMay(tx Tx, t Task, m More, now time.Time) error {
+	p, ok, err := tx.Task(t.Parent)
+	if err != nil {
+		return err
+	}
+	if !ok || Finished(p.State) {
+		return fmt.Errorf("%w: task %s's parent is not open", ErrInvalid, t.ID)
+	}
+	if m.Hard > 0 {
+		return fmt.Errorf("%w: children on the strongest model past a task's own are the owner's to give; ask him: dispatcher task ask %s --strongest N 'WHY'", ErrForbidden, p.ID)
+	}
+	if why, words, _, err := s.limitOf(tx, p, now); err != nil {
+		return err
+	} else if why != "" {
+		return fmt.Errorf("%w: your own task is held: %s; ask for more for it first: dispatcher task ask %s --budget N|--deadline T 'WHY'", ErrInvalid, words, p.ID)
+	}
+	if m.Budget > 0 && p.Budget > 0 {
+		if m.Budget <= t.Budget {
+			return fmt.Errorf("%w: a parent gives a child more, not less: task %s's budget is %d", ErrInvalid, t.ID, t.Budget)
+		}
+		was, err := reserved(tx, t)
+		if err != nil {
+			return err
+		}
+		used, err := treeUsage(tx, t)
+		if err != nil {
+			return err
+		}
+		left, err := budgetLeft(tx, p)
+		if err != nil {
+			return err
+		}
+		if more := max(m.Budget, used) - was; more > left {
+			return fmt.Errorf("%w: task %s has %d weighted tokens left to give (its budget less what it used and what its children hold), and a budget of %d for task %s takes %d more; give at most %d, or ask for more for your own task: dispatcher task ask %s --budget N 'WHY'",
+				ErrInvalid, p.ID, max(left, 0), m.Budget, t.ID, more, t.Budget+max(left, 0), p.ID)
+		}
+	}
+	if !m.Deadline.IsZero() && !p.Deadline.IsZero() && m.Deadline.After(p.Deadline) {
+		return fmt.Errorf("%w: a child's deadline is no later than its parent's (%s); ask for more time for your own task first: dispatcher task ask %s --deadline T 'WHY'", ErrInvalid, p.Deadline.Format(time.RFC3339), p.ID)
+	}
+	if m.Children > s.childLimit(p) {
+		return fmt.Errorf("%w: a parent gives a child at most the children it may have itself (%d)", ErrInvalid, s.childLimit(p))
+	}
+	return nil
+}
+
+// tellGiven tells a task's live session what it was given.
+func (s *Service) tellGiven(ctx context.Context, t Task, by string, m More) {
+	if s.Tell == nil || latest(t) == "" || Finished(t.State) || heldOver(t) {
+		return
+	}
+	ss, ok, err := s.Store.Session(ctx, latest(t))
+	if err != nil || !ok || !ss.Ended.IsZero() {
+		return
+	}
+	body := fmt.Sprintf("Task %s was given %s by %s. Go on with it.", t.ID, m.words(), by)
+	if err := s.Tell(ctx, message.SessionAddress(ss.ID), body); err != nil {
+		s.log("a session was not told what its task was given", "task", t.ID, "error", err)
+	}
+}
+
+// heldForMore says a task is held after its latest session handed it over
+// for whoever gives it more: the owner (escalated) or its parent's session
+// (waiting), at a limit or at the cap of hand-overs.
+func heldForMore(t Task) bool {
+	return heldOver(t) && (t.State == Escalated || t.State == Waiting && strings.HasPrefix(t.Waits, WaitsMore))
+}
+
+// holdAt holds a task after its hand-over at a limit, for whoever gives
+// the task whose limit it is (over) more: escalated to the owner when over
+// is top-level, waiting for over's parent's session otherwise.
+func holdAt(tx Tx, t *Task, words, over string) error {
+	o := *t
+	if over != t.ID {
+		x, ok, err := tx.Task(over)
+		if err != nil {
+			return err
+		}
+		if ok {
+			o = x
+		}
+	}
+	if o.Parent == "" {
+		t.State, t.Waits = Escalated, heldWaits(words, over)
+		return nil
+	}
+	t.State, t.Waits = Waiting, WaitsMore+fmt.Sprintf("%s; its session handed over, and the next starts with that when the session of task %s (or the owner) gives task %s more: dispatcher task extend %s --budget N|--deadline T", words, o.Parent, over, over)
+	return nil
+}
+
+// holdCapped holds a task at the cap of hand-overs: for the owner when it
+// is top-level, for its parent's session otherwise.
+func (s *Service) holdCapped(t *Task, n int) {
+	cap := fmt.Sprintf("its sessions have handed it over %d times since it was last let go on, past what the installation lets a task go on from by itself (sessions.handover.max: %d)", n, s.maxHandovers())
+	if t.Parent == "" {
+		t.State, t.Waits = Escalated, fmt.Sprintf("%s; the next starts with the last hand-over when the owner lets it: dispatcher task extend %s", cap, t.ID)
+		return
+	}
+	t.State, t.Waits = Waiting, WaitsMore+fmt.Sprintf("%s; the next starts with the last hand-over when the session of task %s (or the owner) lets it: dispatcher task extend %s", cap, t.Parent, t.ID)
+}
+
+// tellHeld tells whoever gives a task held after its hand-over more that
+// it waits for them, with the session's status (its hand-over): the owner
+// for a top-level task, its parent's session for a child.
+func (s *Service) tellHeld(ctx context.Context, t Task, words string, h Handover, capped bool) {
+	if s.Tell == nil {
+		return
+	}
+	var to, rem string
+	err := s.Store.Update(ctx, func(tx Tx) error {
+		var p *Task
+		var err error
+		if to, p, err = giver(tx, t); err != nil || p == nil {
+			return err
+		}
+		rem, err = remainderWords(tx, *p)
+		return err
+	})
+	if err != nil {
+		s.log("whoever gives a held task more was not found", "task", t.ID, "error", err)
+		return
+	}
+	how := "Its session wrapped up and wrote this hand-over, its status:"
+	if h.By == "dispatcher" {
+		how = "Its session gave no hand-over; the dispatcher's, from its records:"
+	}
+	what := fmt.Sprintf("Task %s (%s) %s, and waits for you.", t.ID, t.Title, words)
+	give := fmt.Sprintf("To let it go on: dispatcher task extend %s --budget N (its whole new budget) or --deadline T; its next session starts with this hand-over.", t.ID)
+	if capped {
+		give = fmt.Sprintf("To let it go on as it is: dispatcher task extend %s; its next session starts with this hand-over.", t.ID)
+	}
+	end := fmt.Sprintf("To end it instead: dispatcher task cancel %s 'WHY'.", t.ID)
+	if to != message.Owner {
+		what = fmt.Sprintf("Your task %s's child %s (%s) %s, and waits for you, not the owner.", t.Parent, t.ID, t.Title, words)
+		if !capped {
+			give = fmt.Sprintf("You may give it more from your own: %s. %s If that is not enough, ask for more for your own task: dispatcher task ask %s --budget N 'WHY'.", rem, give, t.Parent)
+		}
+		end = fmt.Sprintf("To end it instead: dispatcher task settle %s cancel 'WHY'.", t.ID)
+	}
+	body := fmt.Sprintf("%s %s\n\n%s\n\n%s %s", what, how, strings.TrimSpace(h.Text), give, end)
+	if err := s.Tell(ctx, to, body); err != nil {
+		s.log("a held task was not told to whoever gives it more", "task", t.ID, "to", to, "error", err)
+	}
+}
+
+// Warnings is the minute's look before the limits: each open task whose
+// tree has used WarnAt of its budget, or whose deadline is WarnAt of the
+// way from when it was set, has its live session told how much is left
+// and to plan to finish or ask; once for each budget and each deadline,
+// so an extension warns again. It gives how many it told.
+func (s *Service) Warnings(ctx context.Context) (int, error) {
+	open, err := s.Store.Tasks(ctx, TaskFilter{})
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, t := range open {
+		if t.State != Open || latest(t) == "" || (t.Budget == 0 && t.Deadline.IsZero()) || (s.Agents != nil && !s.Agents(t.Agent)) {
+			continue
+		}
+		var words, to string
+		err := s.Store.Update(ctx, func(tx Tx) error {
+			cur, ok, err := tx.Task(t.ID)
+			if err != nil || !ok || cur.State != Open {
+				return err
+			}
+			ss, ok, err := tx.Session(latest(cur))
+			if err != nil || !ok || !ss.Ended.IsZero() || ss.HandoverAsked != nil {
+				return err
+			}
+			now := tx.Now()
+			w := cur.Warned
+			if w == nil {
+				w = &Warned{}
+			}
+			var parts []string
+			data := map[string]any{}
+			if cur.Budget > 0 && w.Budget != cur.Budget {
+				used, err := treeUsage(tx, cur)
+				if err != nil {
+					return err
+				}
+				if used < cur.Budget && used*100 >= cur.Budget*int64(s.warnAt()) {
+					parts = append(parts, fmt.Sprintf("it has used %d of its budget of %d weighted tokens (%d%%), its children's use counted: %d are left", used, cur.Budget, used*100/cur.Budget, cur.Budget-used))
+					w.Budget = cur.Budget
+					data["budget"], data["used"] = cur.Budget, used
+				}
+			}
+			if !cur.Deadline.IsZero() && !w.Deadline.Equal(cur.Deadline) && now.Before(cur.Deadline) {
+				from := cur.DeadlineFrom
+				if from.IsZero() {
+					from = cur.Created
+				}
+				if span := cur.Deadline.Sub(from); span > 0 && now.Sub(from)*100 >= span*time.Duration(s.warnAt()) {
+					parts = append(parts, fmt.Sprintf("its deadline %s is %s away (%d%% of its time is gone)", cur.Deadline.Format(time.RFC3339), cur.Deadline.Sub(now).Round(time.Minute), int(now.Sub(from)*100/span)))
+					w.Deadline = cur.Deadline
+					data["deadline"] = cur.Deadline
+				}
+			}
+			if len(parts) == 0 {
+				return nil
+			}
+			cur.Warned, cur.Changed = w, now
+			if err := tx.PutTask(cur); err != nil {
+				return err
+			}
+			if err := taskEvent(tx, TaskWarned, cur, data); err != nil {
+				return err
+			}
+			to = message.SessionAddress(ss.ID)
+			words = fmt.Sprintf("Task %s is near its limit: %s.\n\n"+
+				"Plan to finish within it: commit and push as you go, and keep dispatcher task progress current. "+
+				"If the work needs more, ask now rather than at the limit, saying what is done, what is left and what more it needs and why: "+
+				"dispatcher task ask %s --budget N|--deadline T 'WHY' (it goes to %s; a budget is the whole new budget). "+
+				"At the limit you are given one turn to wrap up (commit, push, and a hand-over with your status) before anything is stopped, and nothing is lost.",
+				cur.ID, strings.Join(parts, "; and "), cur.ID, giverWords(cur))
+			return nil
+		})
+		if err != nil {
+			return n, err
+		}
+		if words == "" {
+			continue
+		}
+		n++
+		if s.Tell != nil {
+			if err := s.Tell(ctx, to, words); err != nil {
+				s.log("a session was not warned of its task's limit", "task", t.ID, "error", err)
+			}
+		}
+	}
+	return n, nil
+}

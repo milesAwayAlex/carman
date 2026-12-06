@@ -117,7 +117,7 @@ func TestR7AtItsBudgetATaskHandsOverAndWaitsForTheOwner(t *testing.T) {
 	if a, _, err := s.Handovers(ctx); err != nil || a != 1 {
 		t.Fatalf("at the budget: asked %d, %v", a, err)
 	}
-	if w := asked(t, tl, first.ID); !strings.Contains(w, "budget is spent (1200 of 1000") || !strings.Contains(w, "waits for the owner") {
+	if w := asked(t, tl, first.ID); !strings.Contains(w, "budget is spent (1200 of 1000") || !strings.Contains(w, "It goes to the owner") {
 		t.Fatalf("the request: %q", w)
 	}
 	tk = must[Task](t)(s.Handover(ctx, agent("platform"), first.ID, tk.ID, "Done: half. Left: half."))
