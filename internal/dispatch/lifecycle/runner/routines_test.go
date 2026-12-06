@@ -290,7 +290,8 @@ func TestR6_ARoutineThatLeftAChildStillFinishesItsTask(t *testing.T) {
 // said is the dispatcher's hand-over, and the task is held for the owner
 // (ADR 0102). With no such request it finishes as it ended.
 func TestR6_ARoutineAskedAtItsLimitIsHeldNotFinished(t *testing.T) {
-	for _, over := range []bool{true, false} {
+	for _, c := range []struct{ over, lifted bool }{{true, false}, {false, false}, {true, true}} {
+		over := c.over && !c.lifted
 		h := newScheduling(t)
 		ctx := context.Background()
 		h.runner.StartRoutines(ctx, attempt(1, nil), RoutineRun{Agent: "builder", Routines: []string{"tidy"}, Budget: 1000})
@@ -299,12 +300,18 @@ func TestR6_ARoutineAskedAtItsLimitIsHeldNotFinished(t *testing.T) {
 		h.pod("p1", sid)
 		h.report(t, "p1", Report{Session: sid, Kind: KindPod, Lifecycle: Start, Harness: "2.1.332"})
 		h.report(t, "p1", Report{Session: sid, Kind: KindTurn, Routine: "tidy"})
-		if over {
+		if c.over {
 			if err := h.records.Observe(ctx, map[string]records.Seen{sid: {Agent: "builder", Last: h.now, Weighted: 1200}}); err != nil {
 				t.Fatal(err)
 			}
 			if asked, _, err := h.records.Handovers(ctx); err != nil || asked != 1 {
 				t.Fatalf("asked %d, %v; want the session asked to hand over at its budget", asked, err)
+			}
+		}
+		if c.lifted {
+			// The owner gives more before the run ends: it finishes its task.
+			if _, err := h.records.Grant(ctx, message.Caller{Owner: true}, "", task.ID, records.More{Budget: 5000}); err != nil {
+				t.Fatal(err)
 			}
 		}
 		h.report(t, "p1", Report{Session: sid, Kind: KindIdle, Finish: records.Done, Result: "Status: half of the entries merged; the rest is left."})
@@ -313,7 +320,7 @@ func TestR6_ARoutineAskedAtItsLimitIsHeldNotFinished(t *testing.T) {
 		case over && (task.State != records.Escalated || len(task.Handovers) != 1 || !strings.Contains(task.Handovers[0].Text, "half of the entries merged")):
 			t.Errorf("past its budget: task %s, hand-overs %+v; want held for the owner with the run's words as its hand-over", task.State, task.Handovers)
 		case !over && (task.State != records.Done || len(task.Handovers) != 0):
-			t.Errorf("within its budget: task %s, hand-overs %d; want done", task.State, len(task.Handovers))
+			t.Errorf("within its budget (lifted: %v): task %s, hand-overs %d; want done", c.lifted, task.State, len(task.Handovers))
 		}
 	}
 }
