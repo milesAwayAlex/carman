@@ -186,7 +186,9 @@ func (s *Service) Handovers(ctx context.Context) (asked, handed int, err error) 
 		if !cut && (waited < s.handoverWait() || ss.Activity == Turn) {
 			continue
 		}
-		if _, err := s.handOver(ctx, actor{who: "dispatcher", owns: true}, t.ID, ss.ID, s.unwritten(t, ss), cut); err != nil {
+		if _, err := s.handOver(ctx, actor{who: "dispatcher", owns: true}, t.ID, ss.ID, s.unwritten(t, ss), cut); errors.Is(err, errWithdrawn) {
+			continue
+		} else if err != nil {
 			s.log("a session that gave no hand-over was not handed over", "session", ss.ID, "task", t.ID, "error", err)
 			continue
 		}
@@ -292,6 +294,7 @@ func (s *Service) handOver(ctx context.Context, a actor, id, from, text string, 
 		return Task{}, fmt.Errorf("%w: a hand-over is at most 32 KiB; put more in a file in /session/work and name it", ErrInvalid)
 	}
 	var next string
+	var withdrawn bool
 	t, err := s.act(ctx, id, func(tx Tx, t *Task) (string, map[string]any, error) {
 		if Finished(t.State) {
 			return "", nil, fmt.Errorf("%w: task %s is %s", ErrInvalid, t.ID, t.State)
@@ -307,9 +310,26 @@ func (s *Service) handOver(ctx context.Context, a actor, id, from, text string, 
 			return "", nil, fmt.Errorf("%w: session %s has ended", ErrInvalid, short(from))
 		}
 		now := tx.Now()
-		why, words := ByOwn, "given by the session unasked"
+		why, words, over := ByOwn, "given by the session unasked", ""
 		if ss.HandoverAsked != nil {
-			why, words = ss.HandoverAsked.Why, ss.HandoverAsked.Words
+			why, words, over = ss.HandoverAsked.Why, ss.HandoverAsked.Words, ss.HandoverAsked.Over
+		}
+		// A limit is read again: the owner may have lifted it since.
+		if limited(why) {
+			lw, lwords, lover, err := s.limitOf(tx, *t, now)
+			switch {
+			case err != nil:
+				return "", nil, err
+			case lw != "":
+				why, words, over = lw, lwords, lover
+			case a.task == "":
+				// The dispatcher's own hand-over of a request no limit holds
+				// now: the request is withdrawn, and the session goes on.
+				withdrawn = true
+				return "", nil, withdraw(tx, &ss)
+			default:
+				why, words, over = ByOwn, "given by the session after the limit it was asked at was lifted", ""
+			}
 		}
 		h := Handover{From: ss.ID, At: now, Why: why, By: a.who, Text: text}
 		ss.Ended, ss.EndReason, ss.Changed = now, "handed its task over: "+words, now
@@ -323,12 +343,10 @@ func (s *Service) handOver(ctx context.Context, a actor, id, from, text string, 
 		}
 		switch {
 		case limited(why):
-			over := t.ID
-			if ss.HandoverAsked != nil && ss.HandoverAsked.Over != "" {
-				over = ss.HandoverAsked.Over
+			if over == "" {
+				over = t.ID
 			}
-			t.State = Escalated
-			t.Waits = fmt.Sprintf("%s; its session handed over, and the next starts with that when the owner gives more: dispatcher task extend %s --budget N|--deadline T", words, over)
+			t.State, t.Waits = Escalated, heldWaits(words, over)
 			a.intervene(t, now, "escalated: "+words)
 		case s.capped(*t):
 			n := len(t.Handovers) - t.HandoverBase + 1
@@ -356,7 +374,42 @@ func (s *Service) handOver(ctx context.Context, a actor, id, from, text string, 
 	if err != nil {
 		return t, err
 	}
+	if withdrawn {
+		s.tellWithdrawn(ctx, t, from)
+		return t, errWithdrawn
+	}
 	return s.beginNext(ctx, t, next), nil
+}
+
+// errWithdrawn: the dispatcher's hand-over found no limit holding the task
+// now, and withdrew its request instead.
+var errWithdrawn = errors.New("the request was withdrawn: no limit holds the task now")
+
+// heldWaits is what a task held at a limit waits on: the task to extend.
+func heldWaits(words, over string) string {
+	return fmt.Sprintf("%s; its session handed over, and the next starts with that when the owner gives more: dispatcher task extend %s --budget N|--deadline T", words, over)
+}
+
+// withdraw takes back the dispatcher's request that a session hand over, in
+// a transaction, on record.
+func withdraw(tx Tx, ss *Session) error {
+	why := ss.HandoverAsked.Why
+	ss.HandoverAsked, ss.Changed = nil, tx.Now()
+	if err := tx.PutSession(*ss); err != nil {
+		return err
+	}
+	return sessionEvent(tx, SessionPrefix+"handover.withdrawn", *ss, map[string]any{"why": why, "words": "no limit holds its task now"})
+}
+
+// tellWithdrawn tells a session its request to hand over is withdrawn.
+func (s *Service) tellWithdrawn(ctx context.Context, t Task, session string) {
+	if s.Tell == nil {
+		return
+	}
+	body := fmt.Sprintf("The platform withdraws its request that this session hand task %s over: the owner has lifted the limit it was asked at, and no limit holds the task now. Go on with it; do not hand it over.", t.ID)
+	if err := s.Tell(ctx, message.SessionAddress(session), body); err != nil {
+		s.log("a session was not told its hand-over request was withdrawn", "session", session, "task", t.ID, "error", err)
+	}
 }
 
 // continueIn starts the session that takes a task over from ss, which has
@@ -450,6 +503,9 @@ func (s *Service) Extend(ctx context.Context, c message.Caller, id string, budge
 			if !deadline.After(now) {
 				return "", nil, fmt.Errorf("%w: the deadline %s has passed", ErrInvalid, deadline.Format(time.RFC3339))
 			}
+			if err := carryDeadline(tx, t.ID, t.Deadline, deadline.UTC()); err != nil {
+				return "", nil, err
+			}
 			t.Deadline = deadline.UTC()
 		}
 		data := map[string]any{"budget": t.Budget, "deadline": t.Deadline, "by": a.who}
@@ -483,32 +539,117 @@ func (s *Service) Extend(ctx context.Context, c message.Caller, id string, budge
 	}
 	t = s.beginNext(ctx, t, next)
 	if budget > 0 || !deadline.IsZero() {
-		s.continueUnder(ctx, t.ID)
+		s.withdrawUnder(ctx, t.ID)
+		if held := s.continueUnder(ctx, t.ID); len(held) > 0 && s.Tell != nil {
+			body := fmt.Sprintf("Task %s was given more, and these tasks under it are still held by limits of their own:\n%s", t.ID, strings.Join(held, "\n"))
+			if err := s.Tell(ctx, message.Owner, body); err != nil {
+				s.log("the owner was not told of tasks still held under an extended task", "task", t.ID, "error", err)
+			}
+		}
 	}
 	return t, nil
 }
 
-// continueUnder continues the tasks under a task that an extension of it
-// may have freed: held after a hand-over at a limit, escalated, and held
-// by no limit now.
-func (s *Service) continueUnder(ctx context.Context, id string) {
+// carryDeadline moves to a task's new deadline the deadline of the tasks
+// under it that took its old one, or that would be past its new one, and
+// of theirs in turn.
+func carryDeadline(tx Tx, id string, was, to time.Time) error {
+	kids, err := tx.Children(id)
+	if err != nil {
+		return err
+	}
+	for _, k := range kids {
+		old := k.Deadline
+		if Finished(k.State) || old.Equal(to) || !(old.Equal(was) || old.IsZero() || old.After(to)) {
+			continue
+		}
+		k.Deadline, k.Changed = to, tx.Now()
+		if err := tx.PutTask(k); err != nil {
+			return err
+		}
+		if err := taskEvent(tx, TaskExtended, k, map[string]any{"deadline": to, "was": old, "by": "dispatcher", "with": id}); err != nil {
+			return err
+		}
+		if err := carryDeadline(tx, k.ID, old, to); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// withdrawUnder withdraws the requests to hand over at a limit made of the
+// sessions of a task and those under it that no limit holds now, and tells
+// each session.
+func (s *Service) withdrawUnder(ctx context.Context, id string) {
+	t, ok, err := s.Store.Task(ctx, id)
+	if err != nil || !ok || Finished(t.State) {
+		return
+	}
+	if l := latest(t); l != "" {
+		var done bool
+		err := s.Store.Update(ctx, func(tx Tx) error {
+			ss, ok, err := tx.Session(l)
+			if err != nil || !ok || !ss.Ended.IsZero() || ss.HandoverAsked == nil || !limited(ss.HandoverAsked.Why) {
+				return err
+			}
+			tt, ok, err := tx.Task(id)
+			if err != nil || !ok || latest(tt) != l {
+				return err
+			}
+			if why, _, _, err := s.limitOf(tx, tt, tx.Now()); err != nil || why != "" {
+				return err
+			}
+			done = true
+			return withdraw(tx, &ss)
+		})
+		if err != nil {
+			s.log("a hand-over request no limit holds was not withdrawn", "task", id, "session", l, "error", err)
+		} else if done {
+			s.tellWithdrawn(ctx, t, l)
+		}
+	}
 	kids, err := s.Children(ctx, id)
 	if err != nil {
 		s.log("the tasks under an extended task were not looked at", "task", id, "error", err)
 		return
 	}
 	for _, k := range kids {
+		s.withdrawUnder(ctx, k.ID)
+	}
+}
+
+// continueUnder continues the tasks under a task that an extension of it
+// may have freed: held after a hand-over at a limit, escalated, and held
+// by no limit now. One still held by a limit of its own is set to name
+// the task that holds it now; it gives those, in words for the owner.
+func (s *Service) continueUnder(ctx context.Context, id string) []string {
+	kids, err := s.Children(ctx, id)
+	if err != nil {
+		s.log("the tasks under an extended task were not looked at", "task", id, "error", err)
+		return nil
+	}
+	var held []string
+	for _, k := range kids {
 		if Finished(k.State) {
 			continue
 		}
-		var next string
+		var next, still string
 		k, err := s.act(ctx, k.ID, func(tx Tx, t *Task) (string, map[string]any, error) {
 			n := len(t.Handovers)
 			if t.State != Escalated || !heldOver(*t) || !limited(t.Handovers[n-1].Why) {
 				return "", nil, nil
 			}
-			if why, _, _, err := s.limitOf(tx, *t, tx.Now()); err != nil || why != "" {
+			why, words, over, err := s.limitOf(tx, *t, tx.Now())
+			if err != nil {
 				return "", nil, err
+			}
+			if why != "" {
+				still = fmt.Sprintf("- %s (%s): %s; dispatcher task extend %s --budget N|--deadline T", t.ID, t.Title, words, over)
+				if w := heldWaits(words, over); w != t.Waits {
+					t.Waits = w
+					return TaskState, map[string]any{"from": Escalated, "waits": w, "by": "dispatcher", "extended": id}, nil
+				}
+				return "", nil, nil
 			}
 			nx, err := s.continueHeld(tx, t)
 			if err != nil {
@@ -521,9 +662,13 @@ func (s *Service) continueUnder(ctx context.Context, id string) {
 			s.log("a task held under an extended task was not continued", "task", k.ID, "extended", id, "error", err)
 			continue
 		}
+		if still != "" {
+			held = append(held, still)
+		}
 		s.beginNext(ctx, k, next)
-		s.continueUnder(ctx, k.ID)
+		held = append(held, s.continueUnder(ctx, k.ID)...)
 	}
+	return held
 }
 
 // limitsWords says what an extension gave: the budget, the deadline or both.

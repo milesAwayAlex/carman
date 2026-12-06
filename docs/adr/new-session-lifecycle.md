@@ -376,9 +376,20 @@ counted: the tiers try compaction again themselves.
   runs. `dispatcher task extend ID --budget N --deadline T`, by the owner
   or his machine, sets the new limits, and once no limit holds the task
   (its own nor an ancestor's) the next session starts with the hand-over,
-  as above (`lifecycle.task.extended`); the tasks under it that its limit
-  held, and no limit of their own holds now, go on with it
-  (`lifecycle.task.state`, `extended`). When the agent has no room
+  as above (`lifecycle.task.extended`). A later deadline is carried to
+  the tasks under it that took its old one (a child takes its parent's,
+  so past it the whole tree is held, the root named), each with its own
+  `lifecycle.task.extended`; an earlier one of a child's own stays. The
+  tasks under it that its limit held, and no limit of their own holds
+  now, go on with it (`lifecycle.task.state`, `extended`); one still held
+  by a limit of its own is set to name the task that holds it now, and
+  the owner is told of those in one message. An extension also withdraws
+  the requests to hand over at a limit, in the tree under it, that no
+  limit holds now (`lifecycle.session.handover.withdrawn`), and tells
+  each session to go on; the hand-over itself reads the limit again, so a
+  dispatcher's hand-over or cut of a request no limit holds withdraws it
+  instead, and a session's own hand-over after the limit was lifted goes
+  on at once, as one given unasked. When the agent has no room
   (`sessions.maxLive`) a task waits for room, its hand-over still open,
   and the minute's look starts the next session once there is some.
 - **A turn that goes on at a limit is cut.** The request at a budget or a

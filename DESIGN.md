@@ -581,7 +581,9 @@ hand-over; the old session's tier is then `passed`, its transcript left on
 the volume beside the new one, to go cold and be archived with it. After a
 budget or a deadline the task waits, escalated, until the owner gives it
 more (`dispatcher task extend ID --budget N --deadline T`, the owner or his
-machine; extending an ancestor whose limit held it sets it going too),
+machine; extending an ancestor whose limit held it sets it going too,
+carries a later deadline to the tasks that took the old one, and
+withdraws the requests it lifted),
 and then goes on the same way, or waits for room when the agent has as
 many sessions with a pod as it may. A session asked at a limit that is
 still in a turn five minutes later (`sessions.handover.cutAfter`) is

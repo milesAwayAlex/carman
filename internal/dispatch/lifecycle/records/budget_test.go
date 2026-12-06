@@ -327,3 +327,153 @@ func TestR7HandOversOfATaskAreCapped(t *testing.T) {
 		t.Fatalf("extending with nothing a task not held: %v", err)
 	}
 }
+
+// handAll hands over each task's latest session, as itself.
+func handAll(t *testing.T, s *Service, ids ...string) {
+	t.Helper()
+	for _, id := range ids {
+		tk, ss := latestOf(t, s, id)
+		must[Task](t)(s.Handover(context.Background(), agent("platform"), ss.ID, tk.ID, "Done: some. Left: the rest."))
+	}
+}
+
+// The review of N1's fix, probe A: a child takes its parent's deadline, so
+// past it both are held, the root named. Extending the root's deadline
+// moves the child's with it, and both go on.
+func TestR7ExtendingADeadlineCarriesItToTheTasksThatTookIt(t *testing.T) {
+	s, _, c, _ := newService(t)
+	ctx := context.Background()
+	dl := s.now().Add(time.Hour)
+	root := must[Task](t)(s.Create(ctx, owner, NewTask{Title: "root", Done: "d", Agent: "platform", Deadline: dl}))
+	running(t, s, root, "vol-r")
+	k := must[Task](t)(child(t, s, root, "k", NewTask{}))
+	g := must[Task](t)(child(t, s, k, "g", NewTask{}))
+	own := must[Task](t)(child(t, s, root, "own", NewTask{Deadline: dl.Add(-30 * time.Minute)}))
+	c.add(2 * time.Hour)
+	if a, _, _ := s.Handovers(ctx); a != 4 {
+		t.Fatalf("asked %d", a)
+	}
+	handAll(t, s, root.ID, k.ID, g.ID, own.ID)
+	later := s.now().Add(24 * time.Hour)
+	must[Task](t)(s.Extend(ctx, owner, root.ID, 0, later))
+	for _, id := range []string{root.ID, k.ID, g.ID} {
+		tk, _ := latestOf(t, s, id)
+		if tk.State != Open || !tk.Deadline.Equal(later) || len(tk.Sessions) != 2 {
+			t.Fatalf("task %s after the root's deadline moved: %s %q, deadline %v", id, tk.State, tk.Waits, tk.Deadline)
+		}
+	}
+	// One with an earlier deadline of its own keeps it, and is held by it.
+	if tk, _ := latestOf(t, s, own.ID); tk.State != Escalated || !tk.Deadline.Equal(dl.Add(-30*time.Minute)) || !strings.Contains(tk.Waits, "extend "+own.ID+" ") {
+		t.Fatalf("a child with its own deadline: %s %q", tk.State, tk.Waits)
+	}
+}
+
+// Probe B: a child at its own budget and its root's at once. Extending the
+// root leaves the child held by its own, now named in what it waits on,
+// and the owner is told.
+func TestR7AChildStillHeldByItsOwnBudgetNamesItself(t *testing.T) {
+	s, _, _, tl := newService(t)
+	ctx := context.Background()
+	root := must[Task](t)(s.Create(ctx, owner, NewTask{Title: "root", Done: "d", Agent: "platform", Budget: 1000}))
+	running(t, s, root, "vol-r")
+	k := must[Task](t)(child(t, s, root, "k", NewTask{Budget: 1000}))
+	running(t, s, k, "vol-k")
+	spend(t, s, k.Sessions[0], 1000)
+	s.Handovers(ctx)
+	handAll(t, s, root.ID, k.ID)
+	if tk, _ := latestOf(t, s, k.ID); !strings.Contains(tk.Waits, "extend "+root.ID+" ") {
+		t.Fatalf("the child names %q", tk.Waits)
+	}
+	must[Task](t)(s.Extend(ctx, owner, root.ID, 5000, time.Time{}))
+	if tk, _ := latestOf(t, s, root.ID); tk.State != Open {
+		t.Fatalf("the root: %s", tk.State)
+	}
+	tk, _ := latestOf(t, s, k.ID)
+	if tk.State != Escalated || !strings.Contains(tk.Waits, "its task's budget is spent (1000 of 1000") || !strings.Contains(tk.Waits, "extend "+k.ID+" ") {
+		t.Fatalf("the child still held: %s %q", tk.State, tk.Waits)
+	}
+	toldOwner := false
+	tl.mu.Lock()
+	for _, m := range tl.msgs {
+		toldOwner = toldOwner || strings.HasPrefix(m, "owner: ") && strings.Contains(m, k.ID) && strings.Contains(m, "still held")
+	}
+	tl.mu.Unlock()
+	if !toldOwner {
+		t.Fatalf("the owner was not told: %v", tl.msgs)
+	}
+	must[Task](t)(s.Extend(ctx, owner, k.ID, 2000, time.Time{}))
+	if tk, _ := latestOf(t, s, k.ID); tk.State != Open {
+		t.Fatalf("the child extended: %s", tk.State)
+	}
+}
+
+// Probe C: extended a minute after its session was asked at its budget,
+// the request is withdrawn and the session told; it is not cut.
+func TestR7AnExtensionWithdrawsTheRequestItLifts(t *testing.T) {
+	s, m, c, tl := newService(t)
+	ctx := context.Background()
+	st := &stopping{starter: starter{s: s}}
+	s.Starter = st
+	tk := must[Task](t)(s.Create(ctx, owner, NewTask{Title: "bounded", Done: "d", Agent: "platform", Budget: 1000}))
+	ss := running(t, s, tk, "vol-1")
+	inTurn(t, s, ss.ID)
+	spend(t, s, ss.ID, 1200)
+	s.Handovers(ctx)
+	c.add(time.Minute)
+	must[Task](t)(s.Extend(ctx, owner, tk.ID, 100_000, time.Time{}))
+	if w := asked(t, tl, ss.ID); !strings.Contains(w, "withdraws its request") {
+		t.Fatalf("the session was not told: %q", w)
+	}
+	c.add(5 * time.Minute)
+	if a, h, _ := s.Handovers(ctx); a+h != 0 || len(st.got()) != 0 {
+		t.Fatalf("after the extension: asked %d, handed %d, stopped %v", a, h, st.got())
+	}
+	tk, _, _ = s.Task(ctx, tk.ID)
+	ss, _, _ = s.Session(ctx, ss.ID)
+	if tk.State != Open || ss.HandoverAsked != nil || !ss.Ended.IsZero() {
+		t.Fatalf("task %s, session asked %+v, ended %v", tk.State, ss.HandoverAsked, ss.Ended)
+	}
+	n := 0
+	for _, e := range m.Events() {
+		if e.Type == SessionPrefix+"handover.withdrawn" {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("%d withdrawals on record", n)
+	}
+}
+
+// The hand-over reads the limit again: the dispatcher's own, of a request
+// no limit holds now, withdraws it; a session's own goes on at once as one
+// given unasked.
+func TestR7AHandOverReadsTheLimitAgain(t *testing.T) {
+	s, _, c, _ := newService(t)
+	s.HandoverWait = 10 * time.Minute
+	ctx := context.Background()
+	a := must[Task](t)(s.Create(ctx, owner, NewTask{Title: "a", Done: "d", Agent: "platform", Budget: 1000}))
+	b := must[Task](t)(s.Create(ctx, owner, NewTask{Title: "b", Done: "d", Agent: "platform", Budget: 1000}))
+	as, bs := running(t, s, a, "vol-a"), running(t, s, b, "vol-b")
+	spend(t, s, as.ID, 1000)
+	spend(t, s, bs.ID, 1000)
+	s.Handovers(ctx)
+	// Raised behind the records' back, as a race with Extend would leave it.
+	for _, id := range []string{a.ID, b.ID} {
+		must0(t, s.Store.Update(ctx, func(tx Tx) error {
+			x, _, _ := tx.Task(id)
+			x.Budget = 5000
+			return tx.PutTask(x)
+		}))
+	}
+	c.add(10 * time.Minute)
+	if _, h, _ := s.Handovers(ctx); h != 0 {
+		t.Fatalf("handed %d on a lifted limit", h)
+	}
+	if x, _, _ := s.Session(ctx, as.ID); x.HandoverAsked != nil || !x.Ended.IsZero() {
+		t.Fatalf("a: asked %+v ended %v", x.HandoverAsked, x.Ended)
+	}
+	b = must[Task](t)(s.Handover(ctx, agent("platform"), bs.ID, b.ID, "Done: all I could."))
+	if b.State != Open || len(b.Sessions) != 2 || b.Handovers[0].Why != ByOwn {
+		t.Fatalf("b: %s, sessions %d, %+v", b.State, len(b.Sessions), b.Handovers)
+	}
+}
