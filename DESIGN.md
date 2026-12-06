@@ -116,7 +116,7 @@ like a credential or matches a shape the installation names
 (`dispatcher.notices.withhold`) is replaced by one saying where to read it,
 recorded as `notice.replaced`; words without a shape are not caught.
 Every notice to the owner is in the log, with who or what raised it and
-why (ADR new-every-notice-is-recorded, proposed): one the dispatcher
+why (ADR 0096, proposed): one the dispatcher
 hands on as `notice.sent` (withheld, as `notice.withheld`), naming the
 sender of a message to the owner, or, for a message the dispatcher sends
 of its own, the event that made it send it (`because` on the message);
@@ -777,7 +777,7 @@ which are the weakest parts. Three things are meant to keep that manageable:
   account begins to rest, with what found it (a session's request or
   the reading) and how many sessions were bound to it; a refusal the
   reading found with no session bound is recorded and not told (ADR
-  new-every-notice-is-recorded).
+  0096).
   Which account it should hold is computed by the dispatcher from the
   readings, with no model (`dispatcher plan`; ADR
   0077, proposed): each account's room after

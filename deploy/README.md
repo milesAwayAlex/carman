@@ -907,7 +907,7 @@ failure is then told only if it was killed before it could tell. A notice
 that fails is in the service's log, and is not itself told.
 
 Every notice is in the log with who or what raised it and why (ADR
-new-every-notice-is-recorded): one handed on as `notice.sent`, naming the
+0096): one handed on as `notice.sent`, naming the
 sender of a message to the owner or, for a message the dispatcher sent of
 its own (an account that rests, a session cut again and again), the event
 behind it; and every call of `notify-owner` an agent or a job made itself

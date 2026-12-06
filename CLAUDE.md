@@ -228,7 +228,7 @@ Built so far:
   `notify-owner` as `notice.called`, by the image's wrapper of that
   command, failing open, the caller's claim; readers list them with
   `dispatcher notices`, without the words of others' notices (ADR
-  new-every-notice-is-recorded, proposed).
+  0096, proposed).
 
 - The warm image (ADR 0041): agents' jobs start from the agent
   image with the harness already in it, made in the cluster by a job
