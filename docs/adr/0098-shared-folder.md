@@ -1,4 +1,4 @@
-# new-shared-folder: A folder each agent shares with the owner's machine
+# 0098: A folder each agent shares with the owner's machine
 
 Status: Proposed (2026-12-06). Adds to ADR 0036 (the owner's attention)
 and to the chart's `hostPaths`; changes no decision of theirs.
