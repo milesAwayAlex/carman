@@ -1528,7 +1528,7 @@ What an agent can be given, each by a line in its entry:
 What every agent should have goes under `agent.env`, `agent.hostPaths` and
 `agent.groups` once, in place of a line in each entry.
 
-A folder shared with the owner's machine (ADR new-shared-folder), for a
+A folder shared with the owner's machine (ADR 0098), for a
 cluster on that machine only: `agent.share.nodePath` is a directory of the
 node that is a folder of the owner's machine (on a virtual machine, a
 subfolder of a folder the machine shares into it), and

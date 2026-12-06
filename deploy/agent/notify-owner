@@ -16,7 +16,7 @@ fi
 case " $* " in
 *" --help "* | *" -h "*)
     # Where the pod has a folder shared with the owner's machine, its help
-    # says where a document for the owner goes (ADR new-shared-folder).
+    # says where a document for the owner goes (ADR 0098).
     rc=0
     "$real" "$@" || rc=$?
     [ -z "${AGENT_SHARE:-}" ] || ! command -v agent-share >/dev/null 2>&1 || agent-share help

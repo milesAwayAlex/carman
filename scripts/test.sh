@@ -73,7 +73,7 @@ env PATH="$fake:$PATH" NOTIFY_OWNER_COMMAND="$fake/real-notify" DISPATCHER_URL=h
 [ ! -e "$fake/recorded" ] || { echo "deploy/agent/notify-owner: a dry run is recorded" >&2; rm -rf "$fake"; exit 1; }
 # Its help says, where the pod shares a folder with the owner's machine,
 # that a document for the owner goes there and is named as the owner sees
-# it (R9, ADR new-shared-folder); agent-share says what is wrong with the
+# it (R9, ADR 0098); agent-share says what is wrong with the
 # folder and holds nothing back.
 mkdir "$fake/share" && cp deploy/agent/agent-share "$fake/" && chmod +x "$fake/agent-share"
 help() { env PATH="$fake:$PATH" NOTIFY_OWNER_COMMAND="$fake/real-notify" DISPATCHER_URL=http://dispatcher.invalid "$@" deploy/agent/notify-owner --help 2>/dev/null; }

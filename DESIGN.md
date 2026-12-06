@@ -402,7 +402,7 @@ is recorded only. Nothing is merged or deployed by the loop. The surveyor
 reads what others wrote, so it is held to the one command it uses,
 `dispatcher improve` (ADR 0061, proposed).
 
-### A folder shared with the owner's machine (ADR new-shared-folder, proposed)
+### A folder shared with the owner's machine (ADR 0098, proposed)
 
 Where the cluster runs on the owner's machine, `agent.share.nodePath` names
 a node directory that is a folder of that machine, and

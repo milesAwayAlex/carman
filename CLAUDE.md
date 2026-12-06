@@ -234,7 +234,7 @@ Built so far:
   conversation; refused in a scheduled run or a run for a message (ADR
   0097). A document for him to read or edit goes in a folder shared with
   his machine, where the cluster runs there (`agent.share`; ADR
-  new-shared-folder, proposed): each agent's own, at `/share` in its
+  0098, proposed): each agent's own, at `/share` in its
   pods and no other agent's, named in the notice as he sees it, his
   edits read back from there; `agent-share` says how.
 

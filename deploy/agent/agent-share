@@ -1,6 +1,6 @@
 #!/bin/sh
 # agent-share: the folder this agent shares with the owner's machine (ADR
-# new-shared-folder), /share here, AGENT_SHARE_OWNER_PATH there.
+# 0098), /share here, AGENT_SHARE_OWNER_PATH there.
 #
 #   agent-share          how to give the owner a file and read their edits back
 #   agent-share check    only what is wrong with the folder, on stderr

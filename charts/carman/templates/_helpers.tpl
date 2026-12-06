@@ -338,7 +338,7 @@ is what a cluster's own load balancer is where it runs as pods. */ -}}
 {{- end }}
 {{- end -}}
 
-{{- /* The node directory that holds the shared folders (ADR new-shared-folder),
+{{- /* The node directory that holds the shared folders (ADR 0098),
 where this agent has one: agent.share.nodePath, unless the installation
 names none or the agent's entry says share: false. Given the root and the
 agent. Its own folder is NAME under it. */ -}}

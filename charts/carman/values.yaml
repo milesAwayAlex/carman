@@ -383,7 +383,7 @@ agent:
   env: {}
   hostPaths: []
   groups: []
-  # A folder shared with the owner's machine (ADR new-shared-folder), for a
+  # A folder shared with the owner's machine (ADR 0098), for a
   # cluster on that machine only: files the owner is to read or edit, and
   # his edits read back. Each agent has its own folder in it, NAME, at
   # /share in its pods, made at its pod's start where missing; an entry

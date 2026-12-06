@@ -18,7 +18,7 @@ with the agent's own beside it; an agent's own variable wins. */ -}}
 {{- $env := merge (dict) (.agent.env | default dict) ($root.Values.agent.env | default dict) }}
 {{- $hostPaths := concat ($root.Values.agent.hostPaths | default list) (.agent.hostPaths | default list) | uniq }}
 {{- $groups := concat ($root.Values.agent.groups | default list) (.agent.groups | default list) | uniq }}
-{{- /* The folder shared with the owner's machine (ADR new-shared-folder):
+{{- /* The folder shared with the owner's machine (ADR 0098):
 the agent's own, NAME under the node directory, at /share. */ -}}
 {{- $share := include "agent.shareNodePath" (dict "root" $root "agent" .agent) }}
 {{- with .agent }}

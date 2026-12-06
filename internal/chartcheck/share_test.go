@@ -117,7 +117,7 @@ func env(c map[string]any, name string) (string, bool) {
 // folder of the node directory, NAME, at /share, and nothing else of it;
 // an init container makes that folder as the agent, and the pod is told
 // where the owner sees it. An entry with share: false, and the platform's
-// own templates, have none. ADR new-shared-folder: the owner reviews a
+// own templates, have none. ADR 0098: the owner reviews a
 // document an agent put there.
 func TestR9_EachAgentSharesItsOwnFolder(t *testing.T) {
 	docs, err := helmTemplate(t, "--set", "agent.share.nodePath=/srv/share/", "--set", "agent.share.ownerPath=~/share", "--set", "agent.share.fsType=virtiofs",
