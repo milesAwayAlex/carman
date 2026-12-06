@@ -741,8 +741,12 @@ sessions:
   # in a new session started with it: at once, on the same volume, after
   # compactions; after the owner gives the task more (dispatcher task
   # extend), after a budget or deadline. One that gives none within wait
-  # is handed over by the dispatcher with what it has.
-  handover: {compactions: 2, wait: 30m}
+  # is handed over by the dispatcher with what it has; one asked at a
+  # budget or deadline that is still in a turn cutAfter later is handed
+  # over too, and its pod stopped. A budget holds a task's whole tree: a
+  # child's is reserved out of its parent's. After max hand-overs since
+  # the owner last let it go on, a task waits for him, escalated.
+  handover: {compactions: 2, wait: 30m, cutAfter: 5m, max: 5}
   # Archive: this long after its task finished, a cold copy is reduced to
   # the transcript, the record and the work not pushed (bundles, patches,
   # untracked files, files in no repository; not what git ignores).

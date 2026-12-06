@@ -129,11 +129,13 @@ func parseCreators(raw string) (map[string]budget.Grant, error) {
 }
 
 // lifecycleLimits reads what the chart says sessions may make: children
-// of a task, live sessions of an agent, a message's task's budget, and
-// children on the strongest model, each agent's in a day. Unset: the
+// of a task, live sessions of an agent, a message's task's budget,
+// children on the strongest model, each agent's in a day, hand-overs a
+// task goes on from by itself, and how long a turn goes on at a limit. Unset: the
 // records' own defaults, and no child on the strongest model.
 func lifecycleLimits(getenv func(string) string, s *records.Service) error {
-	for name, n := range map[string]*int{"DISPATCHER_SESSION_MAX_CHILDREN": &s.MaxChildren, "DISPATCHER_SESSION_MAX_LIVE": &s.MaxLive} {
+	for name, n := range map[string]*int{"DISPATCHER_SESSION_MAX_CHILDREN": &s.MaxChildren, "DISPATCHER_SESSION_MAX_LIVE": &s.MaxLive,
+		"DISPATCHER_SESSION_HANDOVER_MAX": &s.MaxHandovers} {
 		if v := strings.TrimSpace(getenv(name)); v != "" {
 			x, err := strconv.Atoi(v)
 			if err != nil || x <= 0 {
@@ -141,6 +143,14 @@ func lifecycleLimits(getenv func(string) string, s *records.Service) error {
 			}
 			*n = x
 		}
+	}
+	// How long a session asked at a limit may go on in a turn.
+	if v := strings.TrimSpace(getenv("DISPATCHER_SESSION_HANDOVER_CUT")); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil || d <= 0 {
+			return fmt.Errorf("DISPATCHER_SESSION_HANDOVER_CUT: a positive duration, for example 5m; got %q", v)
+		}
+		s.CutAfter = d
 	}
 	if v := strings.TrimSpace(getenv("DISPATCHER_SESSION_MESSAGE_BUDGET")); v != "" {
 		x, err := strconv.ParseInt(v, 10, 64)

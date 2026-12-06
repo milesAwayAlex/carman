@@ -329,3 +329,70 @@ func TestS1_ATurnAtTheLimitWaitsForTheReset(t *testing.T) {
 		t.Fatalf("not woken after the reset: %v", h.told)
 	}
 }
+
+// N1: a session asked at its budget that goes on in its turn has its pod
+// stopped by the dispatcher after the grace; the turn is on record as cut,
+// not failed, whatever its pod says as it goes, so Revive does not take
+// it up again.
+func TestR7_ATurnCutAtTheBudgetIsNotResumed(t *testing.T) {
+	h := newReviving(t)
+	ctx := context.Background()
+	task := h.task("a change")
+	sid := task.Sessions[0]
+	h.pod("p1", sid)
+	h.report(t, "p1", Report{Session: sid, Kind: KindPod, Lifecycle: Start, Harness: "2.1.332"})
+	h.report(t, "p1", Report{Session: sid, Kind: KindTurn})
+	if err := h.records.Observe(ctx, map[string]records.Seen{sid: {Seq: 1, Agent: "builder", Last: h.now, Weighted: task.Budget}}); err != nil {
+		t.Fatal(err)
+	}
+	if a, _, err := h.records.Handovers(ctx); err != nil || a != 1 {
+		t.Fatalf("asked %d, %v", a, err)
+	}
+	h.now = h.now.Add(5 * time.Minute)
+	if _, n, err := h.records.Handovers(ctx); err != nil || n != 1 {
+		t.Fatalf("handed over %d, %v", n, err)
+	}
+	if _, ok := h.api.pods["p1"]; ok {
+		t.Fatal("the pod of a session cut at its budget was not stopped")
+	}
+	// Its supervisor, ended in the turn, says the turn failed.
+	h.pod("p1", sid)
+	h.report(t, "p1", Report{Session: sid, Kind: KindIdle, Failed: true, Reason: "terminated"})
+	h.report(t, "p1", Report{Session: sid, Kind: KindFailed, Reason: "SIGTERM"})
+	s, _, _ := h.records.Session(ctx, sid)
+	if s.Cut != records.ByBudget || !s.TurnFailed.IsZero() || s.Ended.IsZero() {
+		t.Fatalf("the cut session: cut %q, failed %v %q, ended %v", s.Cut, s.TurnFailed, s.TurnError, s.Ended)
+	}
+	if got, _, _ := h.records.Task(ctx, task.ID); got.State != records.Escalated {
+		t.Fatalf("the task: %s", got.State)
+	}
+	if n := h.revive(t, time.Hour); n != 0 || len(h.told) != 0 {
+		t.Fatalf("a cut turn was taken up again: %d, %v", n, h.told)
+	}
+}
+
+// N3: an ended session's pod is ended StopAfter after it ended, though the
+// meter's records change its record each minute it spends.
+func TestS3_AnEndedSessionsPodIsEndedThoughItsRecordChanges(t *testing.T) {
+	h := newReviving(t)
+	ctx := context.Background()
+	task := h.task("a change")
+	sid := task.Sessions[0]
+	h.pod("p1", sid)
+	h.report(t, "p1", Report{Session: sid, Kind: KindPod, Lifecycle: Start, Harness: "2.1.332"})
+	h.report(t, "p1", Report{Session: sid, Kind: KindTurn})
+	if _, err := h.records.Finish(ctx, message.Caller{Agent: "builder", Pod: "p1"}, sid, task.ID, records.Done, records.Result{First: "done"}); err != nil {
+		t.Fatal(err)
+	}
+	h.now = h.now.Add(StopAfter)
+	if err := h.records.Observe(ctx, map[string]records.Seen{sid: {Seq: 1, Agent: "builder", Last: h.now, Weighted: 10}}); err != nil {
+		t.Fatal(err)
+	}
+	list, _ := h.records.Sessions(ctx, records.SessionFilter{Tier: records.TierPod, Ended: true})
+	if n, err := h.runner.Reconcile(ctx, list); err != nil || n != 1 {
+		t.Fatalf("reconciled %d, %v", n, err)
+	}
+	if _, ok := h.api.pods["p1"]; ok {
+		t.Fatal("the pod of an ended session that still spends was not ended")
+	}
+}

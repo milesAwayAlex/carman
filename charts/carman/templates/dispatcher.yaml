@@ -366,6 +366,10 @@ spec:
               value: {{ .handover.compactions | int | quote }}
             - name: DISPATCHER_SESSION_HANDOVER_WAIT
               value: {{ .handover.wait | quote }}
+            - name: DISPATCHER_SESSION_HANDOVER_CUT
+              value: {{ .handover.cutAfter | quote }}
+            - name: DISPATCHER_SESSION_HANDOVER_MAX
+              value: {{ .handover.max | int | quote }}
             - name: DISPATCHER_SESSION_TIER_TEMPLATE
               value: session-tier
             # What sessions may make: children of a task, live sessions of

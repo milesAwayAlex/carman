@@ -114,7 +114,8 @@ type Task struct {
 	Model  string `json:"model,omitempty"`
 	Effort string `json:"effort,omitempty"`
 	// Budget is in weighted tokens (ADR 0064), zero for none; a child's
-	// is drawn from its parent's. Deadline is zero for none.
+	// is reserved out of its parent's at its creation and what it did not
+	// spend goes back when it finishes. Deadline is zero for none.
 	Budget   int64     `json:"budget,omitempty"`
 	Deadline time.Time `json:"deadline,omitzero"`
 	State    string    `json:"state"`
@@ -133,9 +134,12 @@ type Task struct {
 	// Handovers are what each of its sessions that ended before it was
 	// finished left the next, oldest first.
 	Handovers []Handover `json:"handovers,omitempty"`
-	Created   time.Time  `json:"created"`
-	Changed   time.Time  `json:"changed"`
-	Finished  time.Time  `json:"finished,omitzero"`
+	// HandoverBase is how many hand-overs it had when the owner last let
+	// it go on; the cap (sessions.handover.max) counts those after.
+	HandoverBase int       `json:"handover_base,omitempty"`
+	Created      time.Time `json:"created"`
+	Changed      time.Time `json:"changed"`
+	Finished     time.Time `json:"finished,omitzero"`
 }
 
 // Result is what a finished task gives back.
@@ -215,6 +219,9 @@ type Session struct {
 	HandoverAsked *HandoverAsk `json:"handover_asked,omitempty"`
 	// PassedTo is the session its volume went to at a hand-over.
 	PassedTo string `json:"passed_to,omitempty"`
+	// Cut is why the dispatcher stopped its pod in a turn (budget or
+	// deadline): that turn is not failed, and is not taken up again.
+	Cut string `json:"cut,omitempty"`
 }
 
 // HandoverAsk is the dispatcher's request for a hand-over.
@@ -223,6 +230,9 @@ type HandoverAsk struct {
 	// Why: compactions, budget or deadline; Words says it.
 	Why   string `json:"why"`
 	Words string `json:"words"`
+	// Over is the task whose limit holds, at a budget or a deadline: the
+	// session's own or one above it.
+	Over string `json:"over,omitempty"`
 }
 
 // Handover is what a session left the next one of its task.

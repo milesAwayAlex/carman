@@ -157,6 +157,7 @@ func TestR7AtItsBudgetATaskHandsOverAndWaitsForTheOwner(t *testing.T) {
 func TestR7AtItsDeadlineAndWithNoHandOverTheDispatcherHandsOver(t *testing.T) {
 	s, _, c, _ := newService(t)
 	s.HandoverWait = 10 * time.Minute
+	s.CutAfter = 20 * time.Minute // a turn at the limit is cut later than this test looks
 	ctx := context.Background()
 	tk := must[Task](t)(s.Create(ctx, owner, NewTask{Title: "timed", Done: "d", Agent: "platform", Deadline: c.now().Add(time.Hour)}))
 	first := running(t, s, tk, "session-vol-1")
