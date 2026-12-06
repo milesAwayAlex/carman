@@ -372,7 +372,7 @@ func TestR7ExtendingADeadlineCarriesItToTheTasksThatTookIt(t *testing.T) {
 
 // Probe B: a child at its own budget and its root's at once. Extending the
 // root leaves the child held by its own, now named in what it waits on,
-// and the owner is told.
+// and its parent's session is told (ADR new-limits-landing).
 func TestR7AChildStillHeldByItsOwnBudgetNamesItself(t *testing.T) {
 	s, _, _, tl := newService(t)
 	ctx := context.Background()
@@ -394,14 +394,17 @@ func TestR7AChildStillHeldByItsOwnBudgetNamesItself(t *testing.T) {
 	if tk.State != Waiting || !strings.HasPrefix(tk.Waits, WaitsMore) || !strings.Contains(tk.Waits, "its task's budget is spent (1000 of 1000") || !strings.Contains(tk.Waits, "extend "+k.ID+" ") {
 		t.Fatalf("the child still held: %s %q", tk.State, tk.Waits)
 	}
-	toldOwner := false
-	tl.mu.Lock()
-	for _, m := range tl.msgs {
-		toldOwner = toldOwner || strings.HasPrefix(m, "owner: ") && strings.Contains(m, k.ID) && strings.Contains(m, "still held")
+	// Held now by its own limit, it is its parent's to give more: the
+	// root's new session is told, with the child's hand-over; the owner,
+	// who extended the root, is not given it as still held.
+	rt, _ := latestOf(t, s, root.ID)
+	if w := asked(t, tl, latest(rt)); !strings.Contains(w, "child "+k.ID) || !strings.Contains(w, "reached its limit: budget is spent") || !strings.Contains(w, "Done: some.") {
+		t.Fatalf("the root's session was told %q", w)
 	}
-	tl.mu.Unlock()
-	if !toldOwner {
-		t.Fatalf("the owner was not told: %v", tl.msgs)
+	for _, m := range toldTo(tl, "owner") {
+		if strings.Contains(m, k.ID) && strings.Contains(m, "still held") {
+			t.Fatalf("the owner was told of a child its parent gives more: %q", m)
+		}
 	}
 	must[Task](t)(s.Extend(ctx, owner, k.ID, 2000, time.Time{}))
 	if tk, _ := latestOf(t, s, k.ID); tk.State != Open {

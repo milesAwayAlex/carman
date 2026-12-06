@@ -46,8 +46,9 @@ Five rules, then what each limit does under them.
 
 1. **Room only waits.** A limit on places (`sessions.maxRunning`,
    `sessions.maxLive`) never fails work: what is held starts when there is
-   room, and the session is told, at its first turn after it starts, how
-   long it waited and for what.
+   room, and the session is told, with the first turn it runs after it
+   starts, how long it waited and for what (no turn is run for that note
+   alone).
 2. **Budgets and deadlines warn first, then give a wrap-up turn.** At
    `sessions.warnAt` (80%) of a budget, or of the time from when a
    deadline was set, the session is told how much is left and to plan to
@@ -67,6 +68,8 @@ Five rules, then what each limit does under them.
    deadline, children, its progress line) to whoever gives it more, with
    the command that does: the parent's latest session, or the owner for a
    top-level task (and for `--strongest`, which only the owner gives).
+   One ask an hour while none is given (`Task.Asked`, cleared by a
+   grant), so a session in a loop does not fill its giver's inbox.
 5. **A decision may go to the strongest model.** Each task not itself on
    the strongest model may start one child on it with no grant
    (`sessions.hardChildren`, 1), to make a decision its session could not
@@ -131,7 +134,11 @@ message has 20M weighted tokens unless the message gives one, as before;
 any budget behaves as follows. At 80% of it (its tree's use, the meter's
 records each minute) the session is told what is used and left and to
 plan or ask (`lifecycle.task.warned`, once per budget value, so a budget
-raised warns again near its new end). At 100% the wrap-up turn. The
+raised warns again near its new end). The warning is told only while the
+session has a pod: a session with none is not woken for it (a turn on a
+cold cache could spend much of a small budget's rest), and is warned when
+its next wake brings a pod. A task held for room, for its giver or for
+the owner is not warned; one waiting on something of its own is. At 100% the wrap-up turn. The
 hand-over then holds the task for whoever gives more: escalated, for the
 owner, when the task whose limit it is is top-level, and the owner is
 told once with the hand-over as its status and the command to extend or
@@ -141,7 +148,11 @@ give. Tasks held only by an ancestor's limit are not told separately:
 the ancestor's own hand-over carries the status. A parent's grant is
 checked against its remainder (its budget less what it used and what its
 children hold): a child's new budget may take at most what is left, and
-the parent is told how much it may give when it asks too much. A parent
+the parent is told how much it may give when it asks too much. When a
+grant frees a task but leaves one under it held by its own limit, where
+the freed task's limit held it before, that one is told to its own giver
+with its hand-over, as a new hold is; only those still held by another
+task's limit are listed to whoever gave. A parent
 that has too little asks for its own task in turn; the chain ends at the
 owner.
 

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"carman/internal/dispatch/lifecycle/runner"
+	"carman/internal/dispatch/message"
 )
 
 // R7 (ADR new-limits-landing): a session's first turn is told the limits
@@ -41,8 +42,9 @@ func TestR7_TheFirstTurnIsToldTheLimitsAndADecisionChildToDecide(t *testing.T) {
 	}
 }
 
-// R7: a wake that waited for room or a place is told how long at its first
-// turn, even with nothing else for it, and the turn's report says so.
+// R7: a wake that waited for room or a place is told how long at the first
+// turn it runs, and the turn's report says so; with nothing else for it,
+// it runs no turn for the note alone.
 func TestR7_AWakeThatWaitedIsTold(t *testing.T) {
 	s, d, h := newSupervisor(t, runner.Woken)
 	p := filepath.Join(s.Dir, "projects", "-session-work", sid+".jsonl")
@@ -50,8 +52,18 @@ func TestR7_AWakeThatWaitedIsTold(t *testing.T) {
 	os.WriteFile(p, []byte("{}\n"), 0o640)
 	d.reply.Waited = "This wake of the session waited 12m0s for room: nothing failed, it only waited."
 	wait(t, run(t, s), 5*time.Second)
+	if turns := h.all(); len(turns) != 0 {
+		t.Fatalf("a turn for the note alone: %+v", turns)
+	}
+	s, d, h = newSupervisor(t, runner.Woken)
+	p = filepath.Join(s.Dir, "projects", "-session-work", sid+".jsonl")
+	os.MkdirAll(filepath.Dir(p), 0o750)
+	os.WriteFile(p, []byte("{}\n"), 0o640)
+	d.reply.Waited = "This wake of the session waited 12m0s for room: nothing failed, it only waited."
+	d.send(message.Message{ID: "m1", From: "owner", Body: "how is it going?"})
+	wait(t, run(t, s), 5*time.Second)
 	turns := h.all()
-	if len(turns) != 1 || !strings.Contains(turns[0].Prompt, "waited 12m0s for room") {
+	if len(turns) != 1 || !strings.Contains(turns[0].Prompt, "waited 12m0s for room") || !strings.Contains(turns[0].Prompt, "how is it going?") {
 		t.Fatalf("turns = %+v", turns)
 	}
 	var told bool

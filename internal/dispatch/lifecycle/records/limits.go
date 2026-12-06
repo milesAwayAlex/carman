@@ -17,6 +17,10 @@ import (
 // and a parent's session gives a child more from its own remainder
 // (Grant).
 
+// AskEvery is how often a task's session may ask for more while it has
+// not been given any.
+const AskEvery = time.Hour
+
 // More is what a task is given, or asks for: a new budget (weighted
 // tokens, the whole budget, not an addition), a later deadline, and how
 // many children, and children on the strongest model, it may have.
@@ -246,6 +250,13 @@ func (s *Service) Ask(ctx context.Context, c message.Caller, session, id string,
 		if Finished(t.State) {
 			return "", nil, fmt.Errorf("%w: task %s is %s", ErrInvalid, t.ID, t.State)
 		}
+		// One ask an hour while none is answered: a session in a loop
+		// does not fill its giver's inbox.
+		if now := tx.Now(); !t.Asked.IsZero() && now.Sub(t.Asked) < AskEvery {
+			return "", nil, fmt.Errorf("%w: task %s asked for more at %s and has not been given any since; ask again after %s, and go on with what you can meanwhile",
+				ErrInvalid, t.ID, t.Asked.Format("15:04 MST"), t.Asked.Add(AskEvery).Format("15:04 MST"))
+		}
+		t.Asked = tx.Now()
 		var p *Task
 		var err error
 		if to, p, err = giver(tx, *t); err != nil {
@@ -339,6 +350,7 @@ func (s *Service) Grant(ctx context.Context, c message.Caller, session, id strin
 		if m.Hard > 0 {
 			t.HardLimit = m.Hard
 		}
+		t.Asked = time.Time{} // answered: it may ask again
 		data := map[string]any{"budget": t.Budget, "deadline": t.Deadline, "by": a.who}
 		if m.Children > 0 {
 			data["children"] = m.Children
@@ -553,11 +565,22 @@ func warnable(t Task) bool {
 	return t.State == Open || t.State == Waiting && !strings.HasPrefix(t.Waits, WaitsRoom) && !strings.HasPrefix(t.Waits, WaitsMore)
 }
 
+// unwarned says a task has a budget or a deadline its session has not
+// been warned near yet: the look reads no further for one that has.
+func unwarned(t Task) bool {
+	w := t.Warned
+	if w == nil {
+		w = &Warned{}
+	}
+	return t.Budget > 0 && w.Budget != t.Budget || !t.Deadline.IsZero() && !w.Deadline.Equal(t.Deadline)
+}
+
 // Warnings is the minute's look before the limits: each open task whose
 // tree has used WarnAt of its budget, or whose deadline is WarnAt of the
 // way from when it was set, has its live session told how much is left
 // and to plan to finish or ask; once for each budget and each deadline,
-// so an extension warns again. It gives how many it told.
+// so an extension warns again, and only while the session has a pod. It
+// gives how many it told.
 func (s *Service) Warnings(ctx context.Context) (int, error) {
 	open, err := s.Store.Tasks(ctx, TaskFilter{})
 	if err != nil {
@@ -565,7 +588,7 @@ func (s *Service) Warnings(ctx context.Context) (int, error) {
 	}
 	n := 0
 	for _, t := range open {
-		if !warnable(t) || latest(t) == "" || (t.Budget == 0 && t.Deadline.IsZero()) || (s.Agents != nil && !s.Agents(t.Agent)) {
+		if !warnable(t) || latest(t) == "" || !unwarned(t) || (s.Agents != nil && !s.Agents(t.Agent)) {
 			continue
 		}
 		var words, to string
@@ -574,8 +597,11 @@ func (s *Service) Warnings(ctx context.Context) (int, error) {
 			if err != nil || !ok || !warnable(cur) {
 				return err
 			}
+			// Told while it has a pod, not woken for it: a warning's own
+			// turn on a cold cache could spend much of a small budget's
+			// rest. A hot session is warned when its next wake brings a pod.
 			ss, ok, err := tx.Session(latest(cur))
-			if err != nil || !ok || !ss.Ended.IsZero() || ss.HandoverAsked != nil {
+			if err != nil || !ok || !ss.Ended.IsZero() || ss.HandoverAsked != nil || (ss.Tier != TierPod && ss.Tier != TierHeld) {
 				return err
 			}
 			now := tx.Now()

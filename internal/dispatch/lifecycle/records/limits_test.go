@@ -84,6 +84,18 @@ func TestR7ASessionIsWarnedBeforeItsBudgetAndItsDeadline(t *testing.T) {
 	if n, _ := s.Warnings(ctx); n != 1 || !strings.Contains(asked(t, tl, ss.ID), "1610 of its budget of 2000") {
 		t.Fatalf("near the new budget: %q", asked(t, tl, ss.ID))
 	}
+	// A session with no pod is not woken for a warning: it is told when
+	// its next wake brings one.
+	must[Session](t)(s.SessionEvent(ctx, ss.ID, "hot", nil, func(x *Session) error { x.Tier, x.Activity = TierHot, NoHarn; return nil }))
+	must[Task](t)(s.Extend(ctx, owner, tk.ID, 3000, time.Time{}))
+	spend(t, s, ss.ID, 900)
+	if n, _ := s.Warnings(ctx); n != 0 {
+		t.Fatal("a hot session was woken for a warning")
+	}
+	running(t, s, tk, "vol-1")
+	if n, _ := s.Warnings(ctx); n != 1 || !strings.Contains(asked(t, tl, ss.ID), "2510 of its budget of 3000") {
+		t.Fatalf("not warned once it had a pod: %q", asked(t, tl, ss.ID))
+	}
 	// At the limit itself it is the hand-over's, not a warning.
 	spend(t, s, ss.ID, 500)
 	tk2 := must[Task](t)(s.Create(ctx, owner, NewTask{Title: "spent", Done: "d", Agent: "platform", Budget: 100}))
@@ -197,7 +209,7 @@ func TestR7AChildAtItsLimitGoesToItsParentNotTheOwner(t *testing.T) {
 // task's standing and how to give it; a top-level task's, and children on
 // the strongest model, to the owner.
 func TestR7ASessionAsksForMore(t *testing.T) {
-	s, m, _, tl := newService(t)
+	s, m, c, tl := newService(t)
 	ctx := context.Background()
 	pa := agent("platform")
 	root := must[Task](t)(s.Create(ctx, owner, NewTask{Title: "root", Done: "d", Agent: "platform", Budget: 10_000}))
@@ -219,9 +231,16 @@ func TestR7ASessionAsksForMore(t *testing.T) {
 	if events(m, TaskAsked, k.ID) != 1 {
 		t.Fatal("the ask is not on record")
 	}
+	// One ask an hour while none is given: a second is refused, saying when.
+	if _, err := s.Ask(ctx, pa, ks.ID, k.ID, More{Budget: 2500}, "again"); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "ask again after") {
+		t.Fatalf("a second ask within the hour: %v", err)
+	}
+	// Given more, it may ask again at once.
+	must[Task](t)(s.Grant(ctx, pa, rs.ID, k.ID, More{Budget: 1500}))
 	if to := must[string](t)(s.Ask(ctx, pa, ks.ID, k.ID, More{Hard: 1}, "a decision")); to != message.Owner {
 		t.Fatalf("an ask for children on the strongest model went to %s", to)
 	}
+	c.add(61 * time.Minute)
 	if to := must[string](t)(s.Ask(ctx, pa, rs.ID, root.ID, More{Deadline: time.Now().Add(time.Hour)}, "Done: most. Left: one review.")); to != message.Owner {
 		t.Fatalf("a top-level task's ask went to %s", to)
 	}
@@ -365,5 +384,44 @@ func TestR7ACappedChildWaitsForItsParent(t *testing.T) {
 	}
 	if k = must[Task](t)(s.Grant(ctx, pa, rs.ID, k.ID, More{})); k.State != Open || len(k.Sessions) != 3 {
 		t.Fatalf("let go on by its parent: %s, %d sessions", k.State, len(k.Sessions))
+	}
+}
+
+// The review's probe of a grant under a grant: root -> k -> g, g at its own
+// budget and k at its own, both held by k's. The root's session gives k
+// more: k goes on, and g, held now by its own, is told to k's new session,
+// the one that may give it more, with g's hand-over; not to the root's.
+func TestR7AGrandchildHeldByItsOwnIsToldToItsParent(t *testing.T) {
+	s, _, _, tl := newService(t)
+	s.MaxLive = 100
+	ctx := context.Background()
+	pa := agent("platform")
+	root := must[Task](t)(s.Create(ctx, owner, NewTask{Title: "root", Done: "d", Agent: "platform", Budget: 100_000}))
+	rs := running(t, s, root, "vol-r")
+	k := must[Task](t)(child(t, s, root, "k", NewTask{Budget: 3000}))
+	ks := running(t, s, k, "vol-k")
+	g := must[Task](t)(child(t, s, k, "g", NewTask{Budget: 2000}))
+	gs := running(t, s, g, "vol-g")
+	spend(t, s, gs.ID, 2000)
+	spend(t, s, ks.ID, 1000)
+	s.Handovers(ctx)
+	must[Task](t)(s.Handover(ctx, pa, ks.ID, k.ID, "k: done some."))
+	must[Task](t)(s.Handover(ctx, pa, gs.ID, g.ID, "g: Done: half. Left: half."))
+	before := len(toldTo(tl, message.SessionAddress(rs.ID)))
+	k = must[Task](t)(s.Grant(ctx, pa, rs.ID, k.ID, More{Budget: 6000}))
+	if k.State != Open || len(k.Sessions) != 2 {
+		t.Fatalf("k given more: %s", k.State)
+	}
+	g, _, _ = s.Task(ctx, g.ID)
+	if g.State != Waiting || !strings.Contains(g.Waits, "extend "+g.ID+" ") {
+		t.Fatalf("g: %s %q", g.State, g.Waits)
+	}
+	if w := asked(t, tl, k.Sessions[1]); !strings.Contains(w, "child "+g.ID) || !strings.Contains(w, "g: Done: half.") {
+		t.Fatalf("k's new session was told %q", w)
+	}
+	for _, m := range toldTo(tl, message.SessionAddress(rs.ID))[before:] {
+		if strings.Contains(m, g.ID) {
+			t.Fatalf("the root's session was told of g: %q", m)
+		}
 	}
 }

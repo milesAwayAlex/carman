@@ -128,7 +128,8 @@ type Supervisor struct {
 	resumed     string
 	resumedTold bool
 	// waited is what the next turn is told of how long the session's
-	// start waited (for room, or a place); waitedTold that a turn was.
+	// start waited (for room, or a place), with whatever that turn runs
+	// for; waitedTold that a turn was.
 	waited     string
 	waitedTold bool
 
@@ -295,7 +296,8 @@ func (s *Supervisor) Run(ctx context.Context) error {
 	if err != nil {
 		s.logf("the messages waiting could not be taken: %v", err)
 	}
-	if first || len(msgs.Messages) > 0 || s.resumed != "" || s.waited != "" {
+	// Not for the waited note alone: it goes with the next turn that runs.
+	if first || len(msgs.Messages) > 0 || s.resumed != "" {
 		prompt := s.prompt(first, msgs)
 		answer := append([]string(nil), reply.Answer...)
 		if _, err := s.turn(ctx, prompt, append(answer, answerable(msgs, s.Session)...)); err != nil {

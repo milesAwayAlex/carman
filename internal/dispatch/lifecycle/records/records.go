@@ -161,6 +161,9 @@ type Task struct {
 	// sessions.hardChildren).
 	ChildLimit int `json:"child_limit,omitempty"`
 	HardLimit  int `json:"hard_limit,omitempty"`
+	// Asked is when its session last asked for more (Ask), cleared when
+	// it is given more: one ask an hour meanwhile.
+	Asked time.Time `json:"asked,omitzero"`
 	// Decision: a child on the strongest model made to decide what its
 	// parent's session could not after gathering data; it decides, or
 	// escalates to the owner, who is told.

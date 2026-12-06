@@ -419,11 +419,16 @@ func (s *Service) handOver(ctx context.Context, a actor, id, from, text string, 
 	}
 	if held {
 		if !capped {
-			heldWords = "reached its limit: " + strings.TrimPrefix(heldWords, "its task's ")
+			heldWords = limitWords(heldWords)
 		}
 		s.tellHeld(ctx, t, heldWords, given, capped)
 	}
 	return s.beginNext(ctx, t, next), nil
+}
+
+// limitWords says a task's own limit as its giver is told it.
+func limitWords(words string) string {
+	return "reached its limit: " + strings.TrimPrefix(words, "its task's ")
 }
 
 // errWithdrawn: the dispatcher's hand-over found no limit holding the task
@@ -632,7 +637,7 @@ func (s *Service) continueUnder(ctx context.Context, id string) []string {
 		if Finished(k.State) {
 			continue
 		}
-		var next, still string
+		var next, still, own string
 		k, err := s.act(ctx, k.ID, func(tx Tx, t *Task) (string, map[string]any, error) {
 			n := len(t.Handovers)
 			if !heldForMore(*t) || !limited(t.Handovers[n-1].Why) {
@@ -644,8 +649,14 @@ func (s *Service) continueUnder(ctx context.Context, id string) []string {
 				return "", nil, err
 			}
 			if why != "" {
-				still = fmt.Sprintf("- %s (%s): %s; dispatcher task extend %s --budget N|--deadline T", t.ID, t.Title, words, over)
 				ws, ww := t.State, t.Waits
+				if over == t.ID && !strings.Contains(ww, "extend "+t.ID+" ") {
+					// Held now by its own limit, where another's held it: told
+					// to its own giver with its hand-over, as a new hold is.
+					own = words
+				} else {
+					still = fmt.Sprintf("- %s (%s): %s; dispatcher task extend %s --budget N|--deadline T", t.ID, t.Title, words, over)
+				}
 				if err := holdAt(tx, t, words, over); err != nil {
 					return "", nil, err
 				}
@@ -667,6 +678,9 @@ func (s *Service) continueUnder(ctx context.Context, id string) []string {
 		}
 		if still != "" {
 			held = append(held, still)
+		}
+		if own != "" {
+			s.tellHeld(ctx, k, limitWords(own), k.Handovers[len(k.Handovers)-1], false)
 		}
 		s.beginNext(ctx, k, next)
 		held = append(held, s.continueUnder(ctx, k.ID)...)
