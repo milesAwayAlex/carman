@@ -136,8 +136,8 @@ oldest first while their agent has room, and sets them open. A new
 session is on the tier pod from its record, so it holds its place while
 its pod starts, however long its start waits in the pool: a session that
 never started is not taken as a pod gone while its start is pending,
-running or waiting to be tried again (review N4). A wake for work of a suspended session past the limit is
-not started: its attempt fails to start with the reason, and the
+running or waiting to be tried again (review N4). A wake for work of a
+suspended session past the limit is not started: its attempt fails to start with the reason, and the
 dispatcher keeps it pending and tries again. A wake only to compact is
 not held: it is one short turn, and its hour does not wait. A task made
 of a message keeps the message's id, and its first session is given it
