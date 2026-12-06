@@ -65,6 +65,9 @@ const (
 	KindArchiving     = "archiving"
 	KindArchived      = "archived"
 	KindArchiveFailed = "archive.failed"
+	// KindForgotten: the cold copy of a session whose volume went on at a
+	// hand-over, forgotten with its successor's cold copy or archive.
+	KindForgotten = "cold.forgotten"
 	// KindDeleteRefused: a volume or Job the runner would not delete, as
 	// it is not labelled a session's; it is left as it is.
 	KindDeleteRefused = "delete.refused"
@@ -161,8 +164,11 @@ type Session struct {
 	HarnessCompacted time.Time
 	LastWake         time.Time
 	Cold, Archive    *Copy
-	Tiering          *Tiering
-	Created          time.Time
+	// From are the sessions whose volume it holds, passed on at hand-overs:
+	// their copies are forgotten with its own cold copy and its archive.
+	From    []string
+	Tiering *Tiering
+	Created time.Time
 	// Ended: the session will not be woken again (its task finished, or
 	// went on in a new session).
 	Ended bool
@@ -661,12 +667,54 @@ func (r *Reconciler) copyStart(ctx context.Context, s Session, now time.Time) er
 	if err != nil {
 		return err
 	}
-	return r.Runner.RunOnVolume(ctx, r.copyJob(s.ID, s.Volume, name))
+	return r.Runner.RunOnVolume(ctx, r.copyJob(s, name))
 }
 
-func (r *Reconciler) copyJob(session, volume, name string) Job {
-	return Job{Name: name, Session: session, Volume: volume, ReadOnly: true,
-		Command: []string{"session-tier", "copy", session, name, "/session"}}
+func (r *Reconciler) copyJob(s Session, name string) Job {
+	return Job{Name: name, Session: s.ID, Volume: s.Volume, ReadOnly: true, Env: fromEnv(s, nil),
+		Command: []string{"session-tier", "copy", s.ID, name, "/session"}}
+}
+
+// fromEnv adds to a Job's environment the sessions whose copies go with
+// the session's own (review N7).
+func fromEnv(s Session, env map[string]string) map[string]string {
+	if len(s.From) == 0 {
+		return env
+	}
+	if env == nil {
+		env = map[string]string{}
+	}
+	env["SESSION_FROM"] = strings.Join(s.From, " ")
+	return env
+}
+
+// forgetFrom clears the cold copy on record of each session s holds the
+// volume of, where session-tier said it forgot it. A failure is logged:
+// the copy is gone either way.
+func (r *Reconciler) forgetFrom(ctx context.Context, s Session, forgot string) {
+	gone := map[string]bool{}
+	for _, id := range strings.Split(forgot, ",") {
+		gone[id] = id != ""
+	}
+	for _, id := range s.From {
+		p, err := r.Store.Session(ctx, id)
+		if err == nil && (p.Cold == nil || !gone[p.Cold.Snapshot]) {
+			continue
+		}
+		if err == nil {
+			_, err = r.Store.Change(ctx, id, KindForgotten, map[string]any{"snapshot": p.Cold.Snapshot, "with": s.ID},
+				func(c *Session) error {
+					if c.Cold == nil || !gone[c.Cold.Snapshot] {
+						return errStale
+					}
+					c.Cold = nil
+					return nil
+				})
+		}
+		if err != nil && !errors.Is(err, errStale) {
+			r.log().Warn("clearing the cold copy of a session whose volume went on", "session", id, "with", s.ID, "error", err)
+		}
+	}
 }
 
 // said is session-tier's last line.
@@ -721,7 +769,7 @@ func (r *Reconciler) copyWatch(ctx context.Context, s Session, now time.Time) er
 		return nil
 	}
 	name := s.Tiering.Ref
-	res, err := r.result(ctx, r.copyJob(s.ID, s.Volume, name))
+	res, err := r.result(ctx, r.copyJob(s, name))
 	if err != nil || !res.Done {
 		return err
 	}
@@ -753,6 +801,7 @@ func (r *Reconciler) copyWatch(ctx context.Context, s Session, now time.Time) er
 	if err != nil {
 		return err
 	}
+	r.forgetFrom(ctx, s, got.Forgot)
 	s, err = r.Store.Session(ctx, s.ID)
 	if err != nil {
 		return err
@@ -1056,7 +1105,7 @@ func (r *Reconciler) archiveJobs(s Session) (fetch, reduce, keep Job) {
 	}
 	fetch = Job{Name: n.fetch, Session: s.ID, Scratch: n.scratch, Command: []string{"session-tier", "archive-fetch", s.ID, snap, n.keep}}
 	reduce = Job{Name: n.reduce, Session: s.ID, Scratch: n.scratch, Bare: true, Command: []string{"session-tier", "archive-reduce"}}
-	keep = Job{Name: n.keep, Session: s.ID, Scratch: n.scratch, Env: env, Command: []string{"session-tier", "archive", s.ID, snap, n.keep}}
+	keep = Job{Name: n.keep, Session: s.ID, Scratch: n.scratch, Env: fromEnv(s, env), Command: []string{"session-tier", "archive", s.ID, snap, n.keep}}
 	return fetch, reduce, keep
 }
 
@@ -1146,6 +1195,7 @@ func (r *Reconciler) archiveWatch(ctx context.Context, s Session, now time.Time)
 	if err != nil {
 		return err
 	}
+	r.forgetFrom(ctx, s, got.Forgot)
 	r.dropScratch(ctx, s.ID, keep.Scratch)
 	return nil
 }

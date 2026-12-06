@@ -539,13 +539,16 @@ seconds, from the records alone:
   repository ignores (build output, caches, `.env`) are not kept;
   `ignored.tsv` lists them with their sizes. The session's other copies
   are forgotten once the archive reads back, as a cold copy forgets those
-  it replaces; the nightly backup's prune removes their data. The reduce
+  it replaces, and with them the copies of the sessions whose volume went
+  to this one at hand-overs; the nightly backup's prune removes their
+  data. The reduce
   reads the session's own repositories, so the archive is three Jobs on a
   scratch volume: the fetch and the keep with the store's credentials, and
   between them the reduce from the bare template `session-reduce` (no
   credential, account identity, token or network, no label the proxy
   admits); git there runs nothing a repository's configuration names (its
-  config is cut to what names the repository and its remotes).
+  config is cut to what names the repository and its remotes, in every
+  directory git could take as a git directory, whatever its `HEAD` says).
 - **Leftovers.** Every ten minutes, volumes and volume Jobs labelled as a
   session's that no record names and that are over an hour old are
   deleted (`swept`). Every delete reads the object first and refuses one

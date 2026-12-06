@@ -3,6 +3,7 @@ package records
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -81,6 +82,10 @@ func TestR6ASessionHandsItsTaskOverAtItsSecondCompaction(t *testing.T) {
 	}
 	if next.Seq != 2 || next.Volume != "session-vol-1" || next.Profile.Model != "opus" || next.Compactions != 0 || !next.Ended.IsZero() {
 		t.Fatalf("the next session: %+v", next)
+	}
+	// It holds the old one's volume, whose copies go with its own (review N7).
+	if !slices.Equal(next.VolumeFrom, []string{first.ID}) {
+		t.Fatalf("the next session's volume is from %v", next.VolumeFrom)
 	}
 	// The old one acts on the task no more, and its messages go to the next.
 	if _, err := s.Progress(ctx, pa, first.ID, tk.ID, "x"); !errors.Is(err, ErrForbidden) {

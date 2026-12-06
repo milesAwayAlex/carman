@@ -80,16 +80,43 @@ for h in pre-commit post-checkout post-index-change reference-transaction fsmoni
     printf '#!/bin/sh\ntouch %s/ran-hook-%s\n' "$t" "$h" > "$v/work/hostile/.git/evil-hooks/$h"
     chmod +x "$v/work/hostile/.git/evil-hooks/$h"
 done
-printf '[core]\n\tfsmonitor = touch %s/ran-included-fsmonitor; false\n' "$t" > "$v/work/hostile/.git/evil.inc"
+printf '[core]\n\tfsmonitor = touch %s/ran-included-fsmonitor && false\n' "$t" > "$v/work/hostile/.git/evil.inc"
 {
     printf '[core]\n\tfsmonitor = sh -c '\''touch %s/ran-fsmonitor'\''\n\thooksPath = %s\n' "$t" "$v/work/hostile/.git/evil-hooks"
     printf '[diff]\n\texternal = sh -c '\''touch %s/ran-external-diff'\''\n' "$t"
-    printf '[filter "evil"]\n\tclean = sh -c '\''touch %s/ran-clean-filter; cat'\''\n' "$t"
-    printf '[diff "evil"]\n\ttextconv = sh -c '\''touch %s/ran-textconv; cat'\''\n' "$t"
+    printf '[filter "evil"]\n\tclean = sh -c '\''touch %s/ran-clean-filter && cat'\''\n' "$t"
+    printf '[diff "evil"]\n\ttextconv = sh -c '\''touch %s/ran-textconv && cat'\''\n' "$t"
     printf '[include]\n\tpath = evil.inc\n'
 } >> "$v/work/hostile/.git/config"
+# Git directories the archive must know as git does (review N8): a HEAD
+# with no space after "ref:", and a worktree whose common directory has no
+# HEAD of its own; each configuration names a clean filter.
+evil() {  # GITDIR NAME: a clean filter that leaves the mark ran-NAME
+    printf '[filter "evil"]\n\tclean = sh -c '\''touch %s/ran-%s && cat'\''\n' "$t" "$2" >> "$1/config"
+}
+mk nospace && printf 'README filter=evil\n' > "$v/work/nospace/.gitattributes" &&
+    git -C "$v/work/nospace" add .gitattributes && git -C "$v/work/nospace" commit -q -m attributes &&
+    git -C "$v/work/nospace" push -q origin "main:nospace" && git -C "$v/work/nospace" fetch -q origin &&
+    echo again >> "$v/work/nospace/README" && printf 'ref:refs/heads/main\n' > "$v/work/nospace/.git/HEAD" &&
+    evil "$v/work/nospace/.git" nospace-filter
+mk shared && printf 'README filter=evil\n' > "$v/work/shared/.gitattributes" &&
+    git -C "$v/work/shared" add .gitattributes && git -C "$v/work/shared" commit -q -m attributes &&
+    git -C "$v/work/shared" push -q origin "main:shared" && git -C "$v/work/shared" fetch -q origin &&
+    git -C "$v/work/shared" worktree add -q "$v/work/shared-wt" -b side 2>/dev/null &&
+    echo again >> "$v/work/shared-wt/README" && sed -i "s|gitdir: $v/|gitdir: /session/|" "$v/work/shared-wt/.git" &&
+    evil "$v/work/shared/.git" headless-common-filter && rm "$v/work/shared/.git/HEAD"
 ran() { find "$t" -maxdepth 1 -name 'ran-*' | sed "s|$t/||" | tr '\n' ' '; }
 [ -z "$(ran)" ] || fail "the check's own git ran the hostile repository's programs: $(ran)"
+# The marks are real: in copies of these repositories, git left alone runs
+# the filters and the textconv (a ";" would cut a value short as a comment).
+for r in hostile nospace; do
+    cp -a "$v/work/$r" "$t/probe-$r" && git -C "$t/probe-$r" diff --no-ext-diff --textconv HEAD </dev/null >/dev/null 2>&1
+    rm -rf "$t/probe-$r"
+done
+for m in clean-filter textconv nospace-filter; do
+    [ -e "$t/ran-$m" ] || fail "the hostile configuration does not run where git reads it: ran-$m is missing ($(ran))"
+done
+rm -f "$t"/ran-*
 
 # A cold copy: kept, read back, said.
 out="$(tier copy "$s" "$s-c1" "$v")" || fail "a copy was not kept"
@@ -142,6 +169,19 @@ out2="$(cat "$t/copy2.out")"
 snap2="$(echo "$out2" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["forgot"]=="'"$snap"'", d; print(d["snapshot"])')" ||
     fail "a second cold copy did not forget the first: $out2"
 snap="$snap2"
+# Sessions whose volume went to this one at hand-overs (review N7): the cold
+# copy of one goes with this one's next cold copy, the other's with its
+# archive. SESSION_FROM takes session IDs and nothing else.
+p1=22222222-2222-4333-8444-555555555555 p2=33333333-2222-4333-8444-555555555555
+idof() { python3 -c 'import json,sys; print(json.load(sys.stdin)["snapshot"])'; }
+psnap1="$(tier copy "$p1" "$p1-c1" "$v" | idof)" && psnap2="$(tier copy "$p2" "$p2-c1" "$v" | idof)" ||
+    fail "the predecessors' cold copies were not kept"
+if SESSION_FROM='x --tag y' quiet tier copy "$s" "$s-c3" "$v"; then fail "a SESSION_FROM that names no session was taken"; fi
+echo again >> "$v/supervisor.log"
+out3="$(SESSION_FROM="$p1" tier copy "$s" "$s-c3" "$v")" || fail "a cold copy with SESSION_FROM was not kept"
+snap="$(echo "$out3" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert sorted(d["forgot"].split(","))==sorted(["'"$snap2"'","'"$psnap1"'"]), d; print(d["snapshot"])')" ||
+    fail "the cold copy did not forget its earlier one and its predecessor's: $out3"
+restic -r "$t/repo" snapshots --json --tag "session=$p2" | grep -q "\"$psnap2" || fail "a copy of a session SESSION_FROM did not name was forgotten"
 # The archive Job has no volume: the pod's paths are not there.
 mv "$v" "$t/volume-gone" && v="$t/volume-gone"
 # Archived: the transcripts, the record, and what was not pushed.
@@ -159,18 +199,18 @@ rm -rf "$t/scratch/archive" && ln -s "$t/mine" "$t/scratch/archive"
 if SESSION_SCRATCH="$t/scratch" quiet tier archive "$s" "$snap" "$s-a1"; then
     fail "the archive kept what a link in the scratch directory pointed at"
 fi
-out="$(SESSION_RECORD='{"id":"'"$s"'","task":"t1"}' archive_steps "$s" "$snap" "$s-a1")" || fail "the copy was not archived"
+out="$(SESSION_FROM="$p1 $p2" SESSION_RECORD='{"id":"'"$s"'","task":"t1"}' archive_steps "$s" "$snap" "$s-a1")" || fail "the copy was not archived"
 [ -z "$(ran)" ] || fail "making the archive ran what the hostile repository's configuration names: $(ran)"
 echo "$out" | python3 -c 'import json,sys
 d = json.load(sys.stdin)
-assert d["copy"] == "'"$s-a1"'" and d["forgot"] == "'"$snap"'", d
+assert d["copy"] == "'"$s-a1"'" and sorted(d["forgot"].split(",")) == sorted(["'"$snap"'", "'"$psnap2"'"]), d
 for w in ("ahead(commits)", "dirty(changes untracked)", "hostile(changes)", "local(", "stashed(stash)", "main-wt(changes untracked)",
-          "detached(commits)", "4 files in no repository", "ignored, not kept: 2 paths"):
+          "detached(commits)", "nospace(changes)", "shared(whole)", "shared-wt(changes)", "4 files in no repository", "ignored, not kept: 2 paths"):
     assert w in d["kept"], (w, d["kept"])
 assert "pushed(" not in d["kept"] and "work/main(" not in d["kept"], d["kept"]' || fail "the archive's line does not say what it kept and forgot: $out"
 restic -r "$t/repo" snapshots --json --tag "tier=cold" | grep -q '"id"' && fail "a cold copy was not forgotten once archived"
 tier restore "$s" "$s-a1" "$t/arch" >/dev/null || fail "the archive cannot be restored"
-[ "$(cd "$t/arch" && find . -type f | LC_ALL=C sort | tr '\n' ' ')" = "./commands/1.exit ./commands/1.log ./ignored.tsv ./kept.tsv ./projects/-session-work/$s.jsonl ./record.json ./supervisor.log ./work/ahead/repo.bundle ./work/detached/repo.bundle ./work/dirty/changes.patch ./work/dirty/repo.bundle ./work/dirty/untracked.tar ./work/hostile/changes.patch ./work/hostile/repo.bundle ./work/local/repo.bundle ./work/main-wt/changes.patch ./work/main-wt/repo.bundle ./work/main-wt/untracked.tar ./work/report.md ./work/stashed/repo.bundle " ] ||
+[ "$(cd "$t/arch" && find . -type f -not -path './work/shared/*' | LC_ALL=C sort | tr '\n' ' ')" = "./commands/1.exit ./commands/1.log ./ignored.tsv ./kept.tsv ./projects/-session-work/$s.jsonl ./record.json ./supervisor.log ./work/ahead/repo.bundle ./work/detached/repo.bundle ./work/dirty/changes.patch ./work/dirty/repo.bundle ./work/dirty/untracked.tar ./work/hostile/changes.patch ./work/hostile/repo.bundle ./work/local/repo.bundle ./work/main-wt/changes.patch ./work/main-wt/repo.bundle ./work/main-wt/untracked.tar ./work/nospace/changes.patch ./work/nospace/repo.bundle ./work/report.md ./work/shared-wt/changes.patch ./work/shared-wt/repo.bundle ./work/stashed/repo.bundle " ] ||
     fail "the archive holds other than the transcript, the record and the work not pushed: $(cd "$t/arch" && find . -type f | LC_ALL=C sort | tr '\n' ' ')"
 cmp -s "$t/arch/projects/-session-work/$s.jsonl" "$v/projects/-session-work/$s.jsonl" || fail "the archive's transcript is not the session's"
 grep -q '"task":"t1"' "$t/arch/record.json" || fail "the archive does not hold the record"
@@ -189,6 +229,9 @@ grep -q '^work/pushed/\.local/\?	' "$t/arch/ignored.tsv" && grep -q '^work/pushe
 git -C "$t/arch/work/stashed/repo.bundle" bundle list-heads 2>/dev/null | grep -q refs/stash ||
     git bundle list-heads "$t/arch/work/stashed/repo.bundle" | grep -q refs/stash || fail "the stash is not in the bundle"
 grep -q '^+again' "$t/arch/work/hostile/changes.patch" || fail "the hostile repository's change is not kept as a plain patch"
+grep -q '^+again' "$t/arch/work/nospace/changes.patch" && grep -q '^+again' "$t/arch/work/shared-wt/changes.patch" ||
+    fail "the changes in the repositories with an odd HEAD and a headless common directory are not kept"
+! grep -q evil "$t/arch/work/shared/.git/config" || fail "the headless common directory, kept whole, kept its filter"
 # Tried again after it was kept: the same archive, nothing else forgotten.
 archive_steps "$s" "$snap" "$s-a1" >/dev/null || fail "an archive tried again failed"
 [ "$(restic -r "$t/repo" snapshots --json --tag "session=$s" | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))')" = 1 ] ||

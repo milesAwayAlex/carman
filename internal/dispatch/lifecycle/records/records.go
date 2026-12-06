@@ -219,6 +219,9 @@ type Session struct {
 	HandoverAsked *HandoverAsk `json:"handover_asked,omitempty"`
 	// PassedTo is the session its volume went to at a hand-over.
 	PassedTo string `json:"passed_to,omitempty"`
+	// VolumeFrom are the sessions whose volume it took over, earliest
+	// first: their copies are forgotten with its own.
+	VolumeFrom []string `json:"volume_from,omitempty"`
 	// Cut is why the dispatcher stopped its pod in a turn (budget or
 	// deadline): that turn is not failed, and is not taken up again.
 	Cut string `json:"cut,omitempty"`
