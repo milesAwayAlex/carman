@@ -27,15 +27,18 @@ are made from: kept in step with them by internal/chartcheck. */}}
 {{- if $v.agent.sessionStorage }}{{ $claims = append $claims "agent-sessions" }}{{ end }}
 {{- range $v.agents }}
 {{- $account := ternary (printf "agent-%s" .name) "agent" (and (kindIs "map" .google) .google.serviceAccount $v.cloud.google.audience | empty | not) }}
+{{- /* Its shared folder's node directory (ADR 0098), where it has one. */}}
+{{- $share := include "agent.shareNodePath" (dict "root" $ "agent" .) }}
+{{- $own := concat (.hostPaths | default list) (ternary (list $share) list (ne $share "")) }}
 {{- if .interactive }}
 {{- if $v.backup.enabled }}{{ $claims = append $claims (printf "home-agent-%s-0" .name) }}{{ end }}
 {{- else }}
 {{- $accounts = append $accounts $account }}
-{{- $hostPaths = concat $hostPaths (.hostPaths | default list) }}
+{{- $hostPaths = concat $hostPaths $own }}
 {{- end }}
 {{- if hasKey . "lifecycle" }}
 {{- $sessionAccounts = append $sessionAccounts $account }}
-{{- $sessionHostPaths = concat $sessionHostPaths (.hostPaths | default list) }}
+{{- $sessionHostPaths = concat $sessionHostPaths $own }}
 {{- end }}
 {{- end }}
 {{- $cache := ternary "agent-session-caches" "" (not (empty $v.sessions.cache.storage)) }}

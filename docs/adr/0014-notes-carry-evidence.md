@@ -1,6 +1,6 @@
 # 0014. A note carries its evidence; humans are cited only from the laptop
 
-Status: Accepted (2026-11-19, as proven in use; proposed 2026-11-18)
+Status: Accepted (2026-11-19, as proven in use; proposed 2026-11-18). Widened by ADR 0097 (the dreamer records the owner's words in a conversation he resumed).
 
 ## Context
 

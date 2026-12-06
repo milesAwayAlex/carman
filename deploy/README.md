@@ -943,6 +943,21 @@ annotation `dispatcher/notifies-owner: "true"` on its job template; its
 failure is then told only if it was killed before it could tell. A notice
 that fails is in the service's log, and is not itself told.
 
+Every notice is in the log with who or what raised it and why (ADR
+0096): one handed on as `notice.sent`, naming the
+sender of a message to the owner or, for a message the dispatcher sent of
+its own (an account that rests, a session cut again and again), the event
+behind it; and every call of `notify-owner` an agent or a job made itself
+as `notice.called`, with the caller as its token says, the task and the
+command's exit code (the caller's word, past who it is). The owner lists
+them all; agents in `dispatcher.readers` list them with who raised each
+and why, and the words only of their own agent's notices and of the
+dispatcher's about its own log:
+
+```sh
+scripts/deploy.sh devvm dispatch notices [--last 50]   # or, in a reader's pod: dispatcher notices
+```
+
 **Usage** (ADR 0043, 0052). `agent-usage`, every hour at :07, asks each
 model due for one word and records the plan's windows as the harness
 reports them (`usage.observed`, one for each model). The models are every
@@ -1537,7 +1552,13 @@ needs you. The dispatcher checks the notices it hands to it
 and nothing of the platform's stands between them: make the command run
 the same check before it sends (refuse words that look like a credential
 or match your shapes, and say so to the agent), since the channel carries
-no personal data, internal identifiers or keys (ADR 0048). With `agent.sessionStorage` set, a job's conversation is kept
+no personal data, internal identifiers or keys (ADR 0048). In the agent
+image your command is run through a wrapper of the platform's
+(`deploy/agent/notify-owner`, first on the PATH where yours is in
+`/etc/agent/bin`), which runs it and then records the call in the
+dispatcher's log as `notice.called`; a dispatcher it cannot reach
+holds back no notice, and your command's exit code is what the caller
+gets. The backup job records its call by the backup role's token. With `agent.sessionStorage` set, a job's conversation is kept
 after its pod is gone, and a notice can give you its id to carry on.
 The dispatcher's notice of a message to you ends with how to go to the
 session that sent it, `carman go ID` with the start of the session's id
@@ -1628,6 +1649,25 @@ What an agent can be given, each by a line in its entry:
 
 What every agent should have goes under `agent.env`, `agent.hostPaths` and
 `agent.groups` once, in place of a line in each entry.
+
+A folder shared with the owner's machine (ADR 0098), for a
+cluster on that machine only: `agent.share.nodePath` is a directory of the
+node that is a folder of the owner's machine (on a virtual machine, a
+subfolder of a folder the machine shares into it), and
+`agent.share.ownerPath` the same directory as the owner sees it, for
+notices. Every agent then has its own folder in it, named for the agent,
+at `/share` in its pods, and sees no other agent's; `share: false` on an
+entry leaves it out. Make the node directory once, writable by the agents'
+user (uid 10001), or the folders are made by the node as root and the
+agents cannot write them; for `noexec`, point the node path at a bind
+mount of it with that option, which a `hostPath` cannot carry itself.
+`agent-share` in a pod says where the folder is on both sides and what is
+wrong with it. Pods can write into that folder of the owner's machine:
+keep it out of anything that syncs it elsewhere or runs what is in it,
+and open only plain files there (an agent's link is followed on the
+owner's machine, to whatever it names). `agent.share.fsType` (for a
+virtual machine's shared folder, `virtiofs`) warns an agent whose folder
+is on the node's own disk, the share not mounted when its pod started.
 
 A schedule is kept by the cluster, so it is only as punctual as the cluster
 is awake. On a laptop that sleeps, a run whose time passed is started when

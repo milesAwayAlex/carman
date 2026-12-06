@@ -166,7 +166,7 @@ func (s *Service) recordRefused(ctx context.Context, r Refusal) error {
 		"What puts it right is the client showing a token the cluster has now: a command that has run since before the token was replaced is started again "+
 		"(a session's listener at its next turn, the watcher by its keeper), or the pod is. `dispatch status` and `peers` show it while it goes on, and the log records when it stops (%s).",
 		r.Pod, r.Why, r.Count, r.Since.UTC().Format("2006-01-02 15:04 UTC"), who, TypeClientRefusedEnded)
-	return s.fromDispatcher(ctx, Owner, body)
+	return s.fromDispatcher(ctx, Owner, body, Cause{Event: TypeClientRefused + "/" + r.key(), Type: TypeClientRefused, Source: Source, Subject: r.Pod})
 }
 
 func (s *Service) endRefused(ctx context.Context, r Refusal, how string) {
@@ -251,14 +251,17 @@ func (s *Service) refusedNow(uid string) (Refusal, bool) {
 }
 
 // FromDispatcher sends a message from the dispatcher itself, for a part
-// of it outside this package.
-func (s *Service) FromDispatcher(ctx context.Context, to, body string) error {
-	return s.fromDispatcher(ctx, to, body)
+// of it outside this package, saying what made it send it.
+func (s *Service) FromDispatcher(ctx context.Context, to, body string, because Cause) error {
+	return s.fromDispatcher(ctx, to, body, because)
 }
 
 // fromDispatcher sends a message from the dispatcher itself.
-func (s *Service) fromDispatcher(ctx context.Context, to, body string) error {
+func (s *Service) fromDispatcher(ctx context.Context, to, body string, because Cause) error {
 	m := Message{ID: newID(), From: "dispatcher", Agent: "dispatcher", To: to, Sent: s.now().UTC(), Body: body}
+	if because != (Cause{}) {
+		m.Because = &because
+	}
 	data, _ := json.Marshal(m)
 	if err := s.Store.Emit(ctx, dispatch.Event{ID: TypeSent + "/" + m.ID, Type: TypeSent, Source: Source, Subject: m.ID, Data: data}); err != nil {
 		return err
@@ -434,7 +437,7 @@ func (s *Service) tellWaited(ctx context.Context, m Message, after time.Duration
 	body := fmt.Sprintf("Your message %s to %s has not been delivered, %s after you sent it. It waits %s.\n\n"+
 		"It stays in the log and is delivered when that changes; `dispatcher message %s` shows what becomes of it. You are told this once for a message.",
 		m.ID, or(m.Given, m.To), s.now().Sub(m.Sent).Round(time.Minute), why, m.ID)
-	return s.fromDispatcher(ctx, m.From, body)
+	return s.fromDispatcher(ctx, m.From, body, Cause{Event: TypeWaited + "/" + m.ID, Type: TypeWaited, Source: Source, Subject: m.ID})
 }
 
 // whyWaiting says why a message is not delivered, as things are now: how

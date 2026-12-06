@@ -71,7 +71,10 @@ func lifecycleOf(work context.Context, d *pgxdispatch.Dispatcher, messages *mess
 		return message.SameModel(model, strongest) || strings.Contains(strings.ToLower(model), "fable")
 	}
 	if messages != nil {
-		s.Tell = messages.FromDispatcher
+		// The lifecycle's messages name no event behind them yet (ADR 0096).
+		s.Tell = func(ctx context.Context, to, body string) error {
+			return messages.FromDispatcher(ctx, to, body, message.Cause{})
+		}
 		s.Continued = func(ctx context.Context, from, _ string) error { return messages.RouteWaiting(ctx, from) }
 		s.SessionOf = func(ctx context.Context, c message.Caller, session string) (bool, error) {
 			_, ok, err := messages.Act(ctx, c, session)

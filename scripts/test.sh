@@ -55,6 +55,59 @@ for first in run-routine usage-reading agent-session agent-resume backup-state w
         { echo "deploy/agent/$first is a pod's first command and does not wait for the network to know the pod (agent_setup, or dispatcher ready)" >&2; exit 1; }
 done
 grep -q 'dispatcher ready' deploy/agent/agent-env || { echo "agent_setup does not wait for the network to know the pod" >&2; exit 1; }
+# notify-owner as the image hands it on (R10): the installation's command
+# runs, and its exit code is the one returned; the call is then recorded
+# through the dispatcher's client, with that exit code, the backup job by
+# its role's token. A record that fails holds back nothing; the
+# dispatcher's own notice task, a dry run and help record nothing.
+fake="$(mktemp -d)"
+printf '#!/bin/sh\necho "$@" > "%s/real"\nexit 3\n' "$fake" > "$fake/real-notify" && chmod +x "$fake/real-notify"
+printf '#!/bin/sh\necho "$DISPATCHER_TOKEN $*" >> "%s/recorded"\nexit ${FAKE_DISPATCHER_EXIT:-0}\n' "$fake" > "$fake/dispatcher" && chmod +x "$fake/dispatcher"
+wrap() { env -u DISPATCHER_TOKEN PATH="$fake:$PATH" NOTIFY_OWNER_COMMAND="$fake/real-notify" DISPATCHER_URL=http://dispatcher.invalid "$@" deploy/agent/notify-owner --urgency today --importance high "A title" "Some words" 2>"$fake/err"; }
+rc=0; wrap DISPATCHER_BACKUP_TOKEN=bt || rc=$?
+[ "$rc" = 3 ] && [ "$(cat "$fake/real")" = "--urgency today --importance high A title Some words" ] &&
+    [ "$(cat "$fake/recorded")" = "bt notice --exit 3 --urgency today --importance high A title Some words" ] ||
+    { echo "deploy/agent/notify-owner: exit $rc, ran '$(cat "$fake/real" 2>/dev/null)', recorded '$(cat "$fake/recorded" 2>/dev/null)'" >&2; rm -rf "$fake"; exit 1; }
+rm -f "$fake/recorded" "$fake/real"; rc=0; wrap FAKE_DISPATCHER_EXIT=1 || rc=$?
+[ "$rc" = 3 ] && [ -s "$fake/real" ] && grep -q "not recorded" "$fake/err" ||
+    { echo "deploy/agent/notify-owner: a record that fails changes the outcome (exit $rc) or is not said" >&2; rm -rf "$fake"; exit 1; }
+rm -f "$fake/recorded"; wrap TASK_ID=notice/message.sent/m1 || true
+[ ! -e "$fake/recorded" ] || { echo "deploy/agent/notify-owner: the dispatcher's own notice task is recorded twice" >&2; rm -rf "$fake"; exit 1; }
+env PATH="$fake:$PATH" NOTIFY_OWNER_COMMAND="$fake/real-notify" DISPATCHER_URL=http://dispatcher.invalid deploy/agent/notify-owner --dry-run t x >/dev/null 2>&1 || true
+[ ! -e "$fake/recorded" ] || { echo "deploy/agent/notify-owner: a dry run is recorded" >&2; rm -rf "$fake"; exit 1; }
+# Its help says, where the pod shares a folder with the owner's machine,
+# that a document for the owner goes there and is named as the owner sees
+# it (R9, ADR 0098); agent-share says what is wrong with the
+# folder and holds nothing back.
+mkdir "$fake/share" && cp deploy/agent/agent-share "$fake/" && chmod +x "$fake/agent-share"
+help() { env PATH="$fake:$PATH" NOTIFY_OWNER_COMMAND="$fake/real-notify" DISPATCHER_URL=http://dispatcher.invalid "$@" deploy/agent/notify-owner --help 2>/dev/null; }
+out="$(help AGENT_SHARE="$fake/share" AGENT_SHARE_OWNER_PATH='~/shared/job')" && rc=0 || rc=$?
+[ "$rc" = 3 ] && grep -q '^--help$' "$fake/real" && grep -q '~/shared/job/FILE' <<<"$out" && [ ! -e "$fake/recorded" ] &&
+    ! help | grep -q 'agent-share' ||
+    { echo "deploy/agent/notify-owner --help: exit $rc, or the shared folder not said where there is one (and only there), or recorded: $out" >&2; rm -rf "$fake"; exit 1; }
+head -c 2200000 /dev/zero > "$fake/share/big"
+warned="$(AGENT_SHARE="$fake/share" AGENT_SHARE_WARN_MB=1 sh deploy/agent/agent-share check 2>&1)" &&
+    grep -q 'more than the 1 MiB' <<<"$warned" && [ -z "$(AGENT_SHARE="$fake/share" sh deploy/agent/agent-share check 2>&1)" ] &&
+    AGENT_SHARE="$fake/share" AGENT_SHARE_OWNER_PATH='~/shared/job' sh deploy/agent/agent-share 2>/dev/null | grep -q '`~/shared/job/NAME`' &&
+    ! sh deploy/agent/agent-share >/dev/null 2>&1 ||
+    { echo "deploy/agent/agent-share: a folder past its size is not said, a folder within it is, or the guide does not name the owner's path: $warned" >&2; rm -rf "$fake"; exit 1; }
+# A link or a FIFO in the folder is said (the owner's machine follows a
+# link to what it names there), and so is a folder on another file system
+# than the owner's, the node's own disk.
+rm -f "$fake/share/big"; ln -s /etc/hostname "$fake/share/draft.md"
+printf '36 35 0:40 / %s rw,relatime - ext4 /dev/vdb1 rw\n' "$fake/share" > "$fake/mountinfo"
+warned="$(AGENT_SHARE="$fake/share" AGENT_SHARE_FSTYPE=virtiofs AGENT_SHARE_MOUNTINFO="$fake/mountinfo" sh deploy/agent/agent-share check 2>&1)"
+grep -q 'draft.md; remove it' <<<"$warned" && grep -q 'is on ext4, not virtiofs' <<<"$warned" &&
+    ! AGENT_SHARE="$fake/share" AGENT_SHARE_FSTYPE=ext4 AGENT_SHARE_MOUNTINFO="$fake/mountinfo" sh deploy/agent/agent-share check 2>&1 | grep -q 'is on' ||
+    { echo "deploy/agent/agent-share: a link in the folder, or a folder off the owner's file system, is not said (or one on it is): $warned" >&2; rm -rf "$fake"; exit 1; }
+rm -f "$fake/share/draft.md"
+if [ "$(id -u)" != 0 ]; then
+    chmod a-w "$fake/share"
+    AGENT_SHARE="$fake/share" sh deploy/agent/agent-share check 2>&1 | grep -q 'cannot be written' ||
+        { echo "deploy/agent/agent-share: a folder that cannot be written is not said" >&2; chmod u+w "$fake/share"; rm -rf "$fake"; exit 1; }
+    chmod u+w "$fake/share"
+fi
+rm -rf "$fake"
 # A new home starts the harness at its prompt: the first-start screens seen,
 # the directory agent-open opens trusted, and nothing the home had lost.
 if python3 -c "" 2>/dev/null; then  # one that runs: a stub that only names itself does not
@@ -279,6 +332,14 @@ if command -v helm >/dev/null; then
         ! "${dreamer[@]}" $off | grep -E 'agent: dreamer|DISPATCHER_HOOK|audience: dispatcher' >/dev/null ||
             { echo "the dreamer is a party to messages with $off" >&2; exit 1; }
     done
+    # Memory asks the dispatcher who opened a conversation in which the
+    # dreamer cites the owner, where there is one (ADR 0097).
+    memory=(helm template t charts/carman --set memory.image=m:0 --set agent.image=a:0 --set dispatcher.image=d:0
+        --set backup.repository=r --show-only templates/memory.yaml)
+    "${memory[@]}" --set dispatcher.enabled=true | grep -F 'name: CMEM_DISPATCHER_URL' >/dev/null ||
+        { echo "memory is not told where the dispatcher is" >&2; exit 1; }
+    ! "${memory[@]}" --set dispatcher.enabled=false | grep -F 'CMEM_DISPATCHER_URL' >/dev/null ||
+        { echo "memory is told of a dispatcher the installation does not run" >&2; exit 1; }
     # The dreamer's own writtenBy (ADR 0083):
     # none unless said; named agents reach the dispatcher as an agent's
     # list does; a name that is no agent, the dreamer itself, the surveyor,

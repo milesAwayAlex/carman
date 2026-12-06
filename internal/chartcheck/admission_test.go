@@ -296,19 +296,21 @@ func set(l []string) []string {
 // a template that names more is refused nothing it needs, and the policy
 // allows nothing no template names. A session's Job (lifecycle=session)
 // has its agent's account and node directories; a volume job, the tier's
-// and the reduce's accounts.
+// and the reduce's accounts. With a shared folder (ADR 0098) its node
+// directory is one of an agent's, unless the agent's entry says no.
 func TestR6_JobPolicyFollowsTemplates(t *testing.T) {
 	for name, args := range map[string][]string{
 		"as shipped": nil,
 		"everything": {"--set", "sessions.cache.storage=1Gi", "--set", "usage.enabled=true",
 			"--set", "agent.sessionStorage=1Gi", "--set-json", `agent.hostPaths=["/srv/a"]`,
+			"--set", "agent.share.nodePath=/srv/share/",
 			"--set", "agent.warm.enabled=true", "--set", "agent.warm.repository=reg.example:5000/x",
 			"--set", "agent.warm.credential=basic", "--set", "agent.warm.secret=registry",
 			"--set", "cloud.google.audience=aud", "--set", "cloud.google.serviceAccount=sa@x",
 			"--set-json", `dispatcher.watches=[{"name":"prices","cron":"*/30 * * * *","url":"https://example.com/p"}]`,
 			"--set-json", `agents=[{"name":"w","lifecycle":"sessions","hostPaths":["/srv/w"]},` +
 				`{"name":"v","lifecycle":"sessions","google":{"serviceAccount":"v@x"}},` +
-				`{"name":"g","google":{"serviceAccount":"x@y"},"schedule":"0 * * * *"},{"name":"h","hostPaths":["/srv/h"]},` +
+				`{"name":"g","google":{"serviceAccount":"x@y"},"schedule":"0 * * * *"},{"name":"h","hostPaths":["/srv/h"]},{"name":"n","share":false},` +
 				`{"name":"i","interactive":true,"hostPaths":["/srv/i"]}]`},
 		"lean": {"--set", "backup.enabled=false", "--set", "agent.modelCredential=proxy", "--set", "egress.enabled=true",
 			"--set-json", `agent.sandbox.api.addresses=["10.0.0.1/32"]`},

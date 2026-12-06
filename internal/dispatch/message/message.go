@@ -101,6 +101,23 @@ type Message struct {
 	// (ADR 0095): its words, not the owner's.
 	AddedBy      string `json:"added_by,omitempty"`
 	AddedSession string `json:"added_session,omitempty"`
+	// Because, on a message the dispatcher sends of its own, is the event
+	// that made it send it.
+	Because *Cause `json:"because,omitempty"`
+}
+
+// Cause is an event of the log that made the dispatcher do something: its
+// ID, its type, and who wrote it.
+type Cause struct {
+	Event   string `json:"event"`
+	Type    string `json:"type"`
+	Source  string `json:"source,omitempty"`
+	Subject string `json:"subject,omitempty"`
+}
+
+// CauseOf is the cause an event is.
+func CauseOf(e dispatch.Event) Cause {
+	return Cause{Event: e.ID, Type: e.Type, Source: e.Source, Subject: e.Subject}
 }
 
 // Delivery is how a message reached a session, or who read it.

@@ -115,6 +115,19 @@ A notice's words are checked before they are handed on: one that looks
 like a credential or matches a shape the installation names
 (`dispatcher.notices.withhold`) is replaced by one saying where to read it,
 recorded as `notice.replaced`; words without a shape are not caught.
+Every notice to the owner is in the log, with who or what raised it and
+why (ADR 0096, proposed): one the dispatcher
+hands on as `notice.sent` (withheld, as `notice.withheld`), naming the
+sender of a message to the owner, or, for a message the dispatcher sends
+of its own, the event that made it send it (`because` on the message);
+and a call of the installation's `notify-owner` that an agent or a job
+makes itself as `notice.called`, recorded by the image's wrapper of that
+command after it ran, by the caller's token, failing open; what the
+caller says in it is its claim. `notice.*` is the dispatcher's to write.
+An agent named as a reader of the log reads who raised each notice, why
+and when (`dispatcher notices`); its words only where its own agent
+raised it or it is the dispatcher's about its own log, since a notice of
+a message is that message's words.
 (2026-11-25) Such a run has its agent's time limit (the Job's deadline,
 plus ten minutes; thirty minutes where there is none) and records its cost
 as `run.usage`, as a routine's run does.
@@ -389,6 +402,24 @@ is recorded only. Nothing is merged or deployed by the loop. The surveyor
 reads what others wrote, so it is held to the one command it uses,
 `dispatcher improve` (ADR 0061, proposed).
 
+### A folder shared with the owner's machine (ADR 0098, proposed)
+
+Where the cluster runs on the owner's machine, `agent.share.nodePath` names
+a node directory that is a folder of that machine, and
+`agent.share.ownerPath` the same as the owner sees it. Every agent's pods
+(standing, job, dispatched, and what is started from its job template) have
+their own folder of it, `NAME`, at `/share`, mounted with `subPath`, never
+another agent's; an init container makes it as the agent where it is
+missing, since the node would make it as root. `share: false` on an entry
+leaves it out. An agent gives the owner a document to read or edit by
+committing it in its own repository, copying it into `/share` and naming
+it in the notice as the owner sees it; it reads the owner's version back
+from there and commits it as their edit. `agent-share` says how and checks
+the folder (writable, under `agent.share.warnMB`) at each start and before
+each notice; `notify-owner --help` ends with it. A `hostPath` carries no
+mount options, so `noexec` comes from the node only. The risk is stated in
+the ADR: pods can write into one folder on the owner's machine.
+
 ### Worker details (proposed)
 
 - **Permissions.** `dontAsk` mode with an allowlist is the documented headless
@@ -501,8 +532,9 @@ compact first among them. The dispatcher needs the right to make and delete PVCs
 its ended Jobs and pods, in its namespace (a new right, granted with the
 deploy), and admission policies refuse its account every such delete,
 and every volume it makes, but the runner's own (labelled `lifecycle`),
-and every Job it makes with an account, claim, node directory or secret
-that no CronJob template names (`sessions.deletePolicy`; the Job policy
+and every Job it makes with an account, claim, node directory (an
+agent's shared folder's among them) or secret that no CronJob template
+names (`sessions.deletePolicy`; the Job policy
 without the lifecycle: `dispatcher.jobPolicy`, off until tried on a cluster).
 
 ### A session's storage tiers (ADR new-session-lifecycle, proposed)
@@ -765,7 +797,7 @@ repository a session is in.
 | Find entries that apply to the session (`--everywhere`: any) | `cmem recall WORDS...` | all |
 | Show an entry or episode | `cmem get ID` | all |
 | Read a long entry: a page or a stretch, the parts that match, a map | `cmem get --from N [--to M] ID`, `cmem get --find WORDS ID`, `cmem get --outline ID` | all |
-| Remember one thing mid-task | `cmem note --kind K (--human NAME \| --evidence E) TEXT` | laptop, worker |
+| Remember one thing mid-task | `cmem note --kind K (--human NAME \| --evidence E) TEXT` | laptop, worker; dreamer: the owner's word only |
 | Correct or update an entry | `cmem note ... --replaces ID TEXT` | laptop, worker |
 | Correct one thing in a long entry, keeping the entry | `cmem note ... --amends ID TEXT` | laptop, worker |
 | Add detail to an entry, correcting nothing | `cmem note ... --adds-to ID TEXT` | laptop, worker |
@@ -791,7 +823,19 @@ Rules the service enforces:
 - A note must say where it came from: what the agent observed, or the person
   who said it. Evidence is stored as an unverified episode and the entry cites
   it (ADR 0014). What a person said is trusted.
-- Only the laptop role may cite a named human as a source.
+- Only the laptop role may cite a named human as a source, and the
+  dreamer the owner, in a conversation of its own that the dispatcher
+  records him as opening, running in the pod that asks: its `cmem note
+  --human NAME --evidence 'his words'` carries the pod's own token for
+  the dispatcher and the conversation's id, and memory asks the
+  dispatcher (`GET /v1/whoami?session=ID`, with that token) who opened
+  that conversation's present start. The note is the dreamer's, sourced
+  from him and from an episode that quotes him and names the
+  conversation; a scheduled run, or one for a message, is refused. A
+  start in the pod of a Job the dispatcher started for a task is the
+  dispatcher's whatever word waits, and a resume's word names the Job it
+  opens in and is taken only there (ADR
+  0097).
 - A working agent may replace an entry only with a note that is at least as
   well backed. Its own observation cannot replace what a person said or a
   verified task showed; it flags that entry instead (ADR 0017).
@@ -818,8 +862,9 @@ Rules the service enforces:
   retire and relabel, and nothing else. Every change names a run. A run is capped at 20
   changed entries, its changes can be read back, and one revert undoes all of
   them (M4, ADR 0018).
-- The consolidation role cannot cite a person. A rewritten or merged entry
-  inherits the sources of the entries it names, copied by the service.
+- The consolidation role cannot cite a person in a run. A rewritten or
+  merged entry inherits the sources of the entries it names, copied by the
+  service. Its one note is the owner's word, as above.
 - In the Claude Code adapter a new note must say who it is for, `--here` or
   `--global`; there is no default (ADR 0023).
 - A repository's scope tag comes from its origin remote
@@ -994,7 +1039,11 @@ which are the weakest parts. Three things are meant to keep that manageable:
   the account in a header that the meter follows for that job's pods
   alone (as it knows them, by address) and takes off every request; such
   a request binds no session, and its answer is recorded as that
-  account's standing, a resting account's too.
+  account's standing, a resting account's too. The owner is told when an
+  account begins to rest, with what found it (a session's request or
+  the reading) and how many sessions were bound to it; a refusal the
+  reading found with no session bound is recorded and not told (ADR
+  0096).
   Which account it should hold is computed by the dispatcher from the
   readings, with no model (`dispatcher plan`; ADR
   0077, proposed): each account's room after
@@ -1094,7 +1143,11 @@ which are the weakest parts. Three things are meant to keep that manageable:
   a pod, how, and where from, and the lists mark that as said. A word is
   of one start: it counts only if said after the session's last start
   and closing and not taken by another session of the name, and a
-  person's goes before a pod's only within a moment of it. The first
+  person's goes before a pod's only within a moment of it. A start in
+  the pod of a Job the dispatcher started for a task is the dispatcher's
+  whatever word waits, and a word that names a pod or Job (`--in`; the
+  resume names its Job) is for a start there only (ADR
+  0097). The first
   opener stays through the session being opened again, which is recorded
   beside it, as is who closed or forgot it (`session.closed`), which
   changes nothing else of the record; a session whose record was

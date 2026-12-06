@@ -216,6 +216,7 @@ build_agent_image() {
         case "$f" in *'$'*) ;; *) cp "$src/deploy/agent/$f" "$dir/bin/" && chmod 0755 "$dir/bin/$f" ;; esac
     done
     cp "$src/deploy/agent/agent-env" "$dir/lib/agent-env"
+    mkdir -p "$dir/lib/agent-notify" && cp "$src/deploy/agent/notify-owner" "$dir/lib/agent-notify/notify-owner" && chmod 0755 "$dir/lib/agent-notify/notify-owner"
     cp "$src/deploy/agent/attention.md" "$dir/lib/agent-attention.md"
     cp "$src/deploy/agent/settings.json" "$dir/lib/agent-settings.json"
     cp -R "$src/routines" "$dir/routines"

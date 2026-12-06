@@ -69,9 +69,18 @@ stubs_were="${CHECK_NOTIFIED:-}"
 mkdir "$t/bin"
 grep -q '^\[ ! -r /usr/local/lib/agent-env \] || \. /usr/local/lib/agent-env$' deploy/agent/backup-state ||
     fail "backup-state no longer sources agent-env as this check takes it out"
-sed 's#^\[ ! -r /usr/local/lib/agent-env \] || \. /usr/local/lib/agent-env$#: agent-env left out by the check#' deploy/agent/backup-state > "$t/bin/backup-state"
+# Nor the installation's notify-owner where it is mounted in a pod (and the
+# image's wrapper of it), which backup-state looks for before PATH: in an
+# agent's pod that is the real one.
+sed -e 's#^\[ ! -r /usr/local/lib/agent-env \] || \. /usr/local/lib/agent-env$#: agent-env left out by the check#' \
+    -e "s#/etc/agent/bin/notify-owner#$t/not-mounted/notify-owner#g" \
+    -e "s#/usr/local/lib/agent-notify/notify-owner#$t/not-mounted/wrapper#g" deploy/agent/backup-state > "$t/bin/backup-state"
 chmod +x "$t/bin/backup-state"
-export PATH="$t/bin:$PWD/deploy/agent:$PATH" BACKUP_REPOSITORY="$t/repo" RESTIC_PASSWORD=check RESTIC_CACHE_DIR="$t/cache"
+! grep -q '/etc/agent\|/usr/local/lib/agent-notify' "$t/bin/backup-state" ||
+    fail "backup-state names a notify-owner of the pod's that this check does not take out"
+# deploy/agent has its own notify-owner (ADR 0096's wrapper): the stand-in
+# goes before it.
+export PATH="$t/bin:$(dirname "$CHECK_NOTIFIED"):$PWD/deploy/agent:$PATH" BACKUP_REPOSITORY="$t/repo" RESTIC_PASSWORD=check RESTIC_CACHE_DIR="$t/cache"
 [ "$(command -v notify-owner)" = "$(dirname "$CHECK_NOTIFIED")/notify-owner" ] || fail "notify-owner is not the checks' stand-in"
 unset CMEM_URL BACKUP_KEEP
 BACKUP_ALSO="$also" backup-state > "$t/log" 2>&1 || { cat "$t/log" >&2; fail "the backup failed"; }

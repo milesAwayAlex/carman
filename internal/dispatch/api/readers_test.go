@@ -13,6 +13,7 @@ import (
 
 	"carman/internal/dispatch"
 	"carman/internal/dispatch/message"
+	"carman/internal/dispatch/notice"
 )
 
 // An agent the installation names as a reader reads the log, the tasks and
@@ -30,6 +31,15 @@ func TestNamedReadersReadTheLog(t *testing.T) {
 	ev(message.TypeSent, "m1", message.Message{ID: "m1", From: "owner", To: "agent/dreamer", Body: "a word for the dreamer alone"})
 	ev(message.TypeSent, "m2", message.Message{ID: "m2", From: "session/s9", Agent: "platform", To: "owner", Body: "what platform wrote"})
 	ev(message.TypeSent, "m3", message.Message{ID: "m3", From: "owner", To: "agent/platform", Body: "a word for platform"})
+	// Notices: of the dreamer's message to the owner, of platform's, and the
+	// dreamer's own call of notify-owner.
+	ev(message.TypeSent, "m4", message.Message{ID: "m4", From: "session/d1", Agent: "dreamer", To: "owner", Body: "PRIVATE-LINE to the owner"})
+	ev(notice.TypeSent, "m4", notice.Given{Notice: notice.Notice{Title: "A message from agent dreamer", Text: "PRIVATE-LINE to the owner"}, About: message.TypeSent,
+		RaisedBy: "session/d1 (agent dreamer)", From: "session/d1", Agent: "dreamer"})
+	ev(notice.TypeSent, "m2", notice.Given{Notice: notice.Notice{Title: "A message from agent platform", Text: "what platform wrote"}, About: message.TypeSent,
+		RaisedBy: "session/s9 (agent platform)", From: "session/s9", Agent: "platform"})
+	ev(notice.TypeWithheld, "m0", notice.Notice{Title: "A message from agent dreamer", Text: "OLD-LINE from before the records said who", Event: "message.sent/m0"})
+	ev(notice.TypeCalled, "dreamer", notice.Called{Title: "CALLED-TITLE", Text: "CALLED-WORDS", By: "agent/dreamer", Agent: "dreamer"})
 	s := &Server{
 		Store: store, Readers: []string{"platform"},
 		Tokens: map[string]Role{"o": RoleOwner, "a": RoleAgent},
@@ -67,6 +77,21 @@ func TestNamedReadersReadTheLog(t *testing.T) {
 	if code != 200 || strings.Contains(body, "a word for the dreamer alone") || !strings.Contains(body, "withheld") ||
 		!strings.Contains(body, `"to":"agent/dreamer"`) || !strings.Contains(body, "what platform wrote") || !strings.Contains(body, "a word for platform") {
 		t.Fatalf("messages, as the named reader: %d %s", code, body)
+	}
+	// Notices: who raised each, and the words of its own only.
+	code, body = call("platform.pod.token", "GET", "/v1/events?type=notice.sent&last=5")
+	if code != 200 || strings.Contains(body, "PRIVATE-LINE") || !strings.Contains(body, `"raised_by":"session/d1 (agent dreamer)"`) || !strings.Contains(body, "what platform wrote") {
+		t.Fatalf("notices, as the named reader: %d %s", code, body)
+	}
+	if _, body = call("platform.pod.token", "GET", "/v1/events?type=notice.withheld&last=5"); strings.Contains(body, "OLD-LINE") {
+		t.Fatalf("a notice recorded before records said who raised it, as the named reader: %s", body)
+	}
+	code, body = call("platform.pod.token", "GET", "/v1/events?type=notice.called&last=5")
+	if code != 200 || strings.Contains(body, "CALLED-WORDS") || strings.Contains(body, "CALLED-TITLE") || !strings.Contains(body, `"by":"agent/dreamer"`) {
+		t.Fatalf("a call of notify-owner, as the named reader: %d %s", code, body)
+	}
+	if _, body = call("o", "GET", "/v1/events?type=notice.called&last=5"); !strings.Contains(body, "CALLED-WORDS") {
+		t.Fatalf("a call of notify-owner, as the owner: %s", body)
 	}
 	// The owner sees every word.
 	if code, body = call("o", "GET", "/v1/events?type=message.sent&last=5"); code != 200 || !strings.Contains(body, "a word for the dreamer alone") {

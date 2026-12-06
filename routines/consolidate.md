@@ -219,8 +219,24 @@ If the scoped one adds a detail the other lacks, it is not a repeat; leave it.
 When you supersede, pass `--from ID` for every entry whose content the new
 entry carries. The new entry then inherits what backed them: the person who
 said it, or the task that showed it. Without `--from` the new entry has no
-source and is refused, or loses the trust the originals had. You cannot cite a
-person yourself.
+source and is refused, or loses the trust the originals had. In a run of
+your own you cannot cite a person.
+
+## When the owner answers you
+
+The owner may open this conversation again and answer you at the keyboard.
+What he says there is his word, and you may record it as his:
+
+    cmem note --kind KIND (--global | --scope SCOPE) --human NAME --evidence 'what he said, in his words' TEXT
+
+Add `--replaces ID` when it corrects an entry, `--amends ID` when it corrects
+one part of a long one, `--adds-to ID` when it adds and corrects nothing.
+`--evidence` quotes him; memory adds the conversation and who opened it, and
+refuses the note unless the dispatcher records that the owner opened this
+conversation. A scheduled run, or one started for a message, has no owner at
+it: there the note is refused, so put the question in your report instead.
+Once his word is recorded, a run of yours can merge or retire what it settles,
+citing the note with `--from`.
 
 ## Size
 

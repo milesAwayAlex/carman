@@ -9,6 +9,12 @@ past, a question only they can answer), tell them once, at the end, with
 is, and the link. Run `notify-owner --help` first. If nothing needs them,
 send nothing.
 
+A document for the owner to read or edit (a draft to review, a report too
+long for a notice) goes in the folder the pod shares with the owner's
+machine, where it has one (`/share`; `agent-share` says how): name the
+file in the notice as the owner sees it, keep its history in your own
+repository, and read the owner's edits back from that folder.
+
 The notice travels over a chat channel that is mostly trusted and not
 private. Say roughly what happened and how urgent it is, so that the owner
 knows what it is about without opening anything. Leave out personal data

@@ -6,6 +6,8 @@
 //	dispatcher emit TYPE [--subject S] [--id ID] [--source S] [--data JSON]
 //	dispatcher status [ID]                what runs, what waits and why, the last runs
 //	dispatcher log [--after N] [--type T] [--limit N] [--last N]
+//	dispatcher notices [--last N] [--json]   the notices to the owner: who raised each and why
+//	dispatcher notice [--urgency U] [--importance I] [--link URL] [--exit N] TITLE TEXT   record a call of notify-owner
 //	dispatcher dump > FILE                the database, as SQL that psql restores
 //	HARNESS | dispatcher reading [--model M] [--every HOURS]   record a model's standing from a harness's stream-json
 //	dispatcher reading --due              the models of USAGE_MODELS (MODEL=HOURS,...) to read this hour
@@ -90,6 +92,11 @@ dispatcher submit CLASS [ID] [--priority N] [--timeout 1h] [--start-within D] [-
 dispatcher emit TYPE [--subject S] [--id ID] [--source S] [--data JSON]
 dispatcher status [ID]
 dispatcher log [--after N] [--type T] [--limit N] [--last N]
+dispatcher notices [--last N] [--json]    the notices to the owner, the latest last: those the dispatcher sent or
+                                          withheld, with who or what raised each and why, and the calls of the
+                                          installation's notify-owner that agents and jobs made themselves
+dispatcher notice [--urgency U] [--importance I] [--link URL] [--exit N] TITLE TEXT
+                                          record a call of notify-owner (the image's wrapper of it does, after it ran)
 dispatcher dump > FILE
 dispatcher deployed   what commit of the platform is deployed, since when, and what it brought
 git log --oneline PREVIOUS..COMMIT | dispatcher deployed COMMIT [--previous PREVIOUS]   what a deploy deployed (the owner's)
@@ -179,11 +186,12 @@ dispatcher message ID [--body | --from]   what became of a message, and its answ
 dispatcher watch SESSION                  be told, by a message, when it next goes idle
 dispatcher lift SENDER                    the owner: lift the limit on runs a sender's messages start
 dispatcher whoami                         what the dispatcher makes of this caller
-dispatcher opening [NAME] [--agent AGENT] [--of SESSION-ID] [--how WORDS] [--from WORDS]
+dispatcher opening [NAME] [--agent AGENT] [--of SESSION-ID] [--in POD-OR-JOB] [--how WORDS] [--from WORDS]
                                           say that this caller opens, or opens again, a session, before it does: the
                                           dispatcher knows who speaks by the token, and puts the word on the session's
                                           record when it starts (peers ends its line with "opened by ..."); an agent's
-                                          pod speaks of its own agent's sessions. agent-open and carman go say it
+                                          pod speaks of its own agent's sessions. agent-open and carman go say it.
+                                          --in: for a start in that pod, or a pod of that Job, only (agent resume)
 dispatcher closing [NAME] [--agent AGENT] [--of SESSION-ID] [--how WORDS]
                                           the same of closing or forgetting one (agent-open --forget and --close say it)
 dispatcher attend [--every 10s] [--once]  in a standing agent's pod: say when a session's harness has gone, open again
@@ -280,6 +288,17 @@ func run(ctx context.Context, args []string) error {
 		}
 		return improveCmd(ctx, mc, pos, flags)
 	}
+	if args[0] == "notice" {
+		pos, flags, err := parse(args[1:])
+		if err != nil {
+			return err
+		}
+		mc, err := client()
+		if err != nil {
+			return err
+		}
+		return noticeCmd(ctx, mc, pos, flags)
+	}
 	if args[0] == "account" {
 		pos, flags, err := parse(args[1:])
 		if err != nil {
@@ -324,7 +343,7 @@ func run(ctx context.Context, args []string) error {
 		return deployed(ctx, mc, nil, nil, os.Stdin)
 	}
 	c := &api.Client{URL: os.Getenv("DISPATCHER_URL"), Token: os.Getenv("DISPATCHER_TOKEN")}
-	if c.Token == "" && (args[0] == "status" || args[0] == "log" || args[0] == "plan") {
+	if c.Token == "" && (args[0] == "status" || args[0] == "log" || args[0] == "plan" || args[0] == "notices") {
 		// What is read, an agent the installation names as a reader reads
 		// too, by its pod's own token (dispatcher.readers).
 		mc, err := client()
@@ -349,6 +368,8 @@ func run(ctx context.Context, args []string) error {
 		return status(ctx, c, pos)
 	case "log":
 		return logCmd(ctx, c, flags)
+	case "notices":
+		return noticesCmd(ctx, c, flags, os.Stdout)
 	case "reading":
 		return observe(ctx, c, flags)
 	case "limit":

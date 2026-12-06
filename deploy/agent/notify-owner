@@ -1,0 +1,40 @@
+#!/bin/sh
+# notify-owner as the platform hands it on: the installation's own command
+# (/etc/agent/bin/notify-owner), then a record of the call in the
+# dispatcher's log (notice.called), which the platform's agents read with
+# `dispatcher notices`. agent-env puts this first on the PATH where the
+# installation has one.
+#
+# The record fails open: a dispatcher that is not reached holds back no
+# notice, and the command's own exit code is the one returned. The
+# dispatcher's own notice task is not recorded again (its notice.sent is).
+real="${NOTIFY_OWNER_COMMAND:-/etc/agent/bin/notify-owner}"
+if [ ! -x "$real" ]; then
+    echo "notify-owner: the installation has none ($real)" >&2
+    exit 127
+fi
+case " $* " in
+*" --help "* | *" -h "*)
+    # Where the pod has a folder shared with the owner's machine, its help
+    # says where a document for the owner goes (ADR 0098).
+    rc=0
+    "$real" "$@" || rc=$?
+    [ -z "${AGENT_SHARE:-}" ] || ! command -v agent-share >/dev/null 2>&1 || agent-share help
+    exit $rc ;;
+*" --dry-run "*) exec "$real" "$@" ;;
+esac
+# A shared folder past its size, or that cannot be written, is said here,
+# where a document for the owner is likely to have just been put there.
+[ -z "${AGENT_SHARE:-}" ] || ! command -v agent-share >/dev/null 2>&1 || agent-share check
+rc=0
+"$real" "$@" || rc=$?
+case "${TASK_ID:-}" in notice/*) exit $rc ;; esac
+# The backup job knows the dispatcher by its backup role's token.
+[ -n "${DISPATCHER_TOKEN:-}" ] || [ -z "${DISPATCHER_BACKUP_TOKEN:-}" ] || DISPATCHER_TOKEN="$DISPATCHER_BACKUP_TOKEN"
+if [ -n "${DISPATCHER_URL:-}" ] && command -v dispatcher >/dev/null 2>&1; then
+    bound=""
+    ! command -v timeout >/dev/null 2>&1 || bound="timeout 15"
+    DISPATCHER_TOKEN="${DISPATCHER_TOKEN:-}" $bound dispatcher notice --exit "$rc" "$@" >/dev/null 2>&1 ||
+        echo "notify-owner: the call was not recorded in the dispatcher's log" >&2
+fi
+exit $rc

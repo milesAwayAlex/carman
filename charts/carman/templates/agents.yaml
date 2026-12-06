@@ -18,6 +18,9 @@ with the agent's own beside it; an agent's own variable wins. */ -}}
 {{- $env := merge (dict) (.agent.env | default dict) ($root.Values.agent.env | default dict) }}
 {{- $hostPaths := concat ($root.Values.agent.hostPaths | default list) (.agent.hostPaths | default list) | uniq }}
 {{- $groups := concat ($root.Values.agent.groups | default list) (.agent.groups | default list) | uniq }}
+{{- /* The folder shared with the owner's machine (ADR 0098):
+the agent's own, NAME under the node directory, at /share. */ -}}
+{{- $share := include "agent.shareNodePath" (dict "root" $root "agent" .agent) }}
 {{- with .agent }}
 {{- if and .interactive (kindIs "map" .tools) }}{{ fail (printf "agent %s: an interactive agent's tools are not named (ADR 0061): its permissionMode says how it works" .name) }}{{ end }}
 {{- if not .interactive }}
@@ -39,6 +42,30 @@ securityContext:
   supplementalGroups: {{ toJson . }}
   {{- end }}
   seccompProfile: {type: RuntimeDefault}
+{{- if $share }}
+# Makes the agent's shared folder, as the agent, where it is missing: the
+# node would make it as root, and the agent could write nothing there. It
+# goes on if it cannot (agent-share says so in the pod).
+initContainers:
+  - name: share-folder
+    {{- if .interactive }}
+    image: {{ required "agent.image is required" $root.Values.agent.image }}
+    imagePullPolicy: IfNotPresent
+    {{- else }}
+    {{- include "agent.jobImage" $root | nindent 4 }}
+    {{- end }}
+    command: ["sh", "-c", "mkdir -p \"/var/lib/agent/shares/$1\" || echo \"agent: the shared folder $1 could not be made\" >&2", "sh", {{ .name | quote }}]
+    resources:
+      requests: {cpu: 10m, memory: 16Mi}
+      limits: {memory: 64Mi}
+    securityContext:
+      allowPrivilegeEscalation: false
+      capabilities:
+        drop: ["ALL"]
+    volumeMounts:
+      - name: share
+        mountPath: /var/lib/agent/shares
+{{- end }}
 containers:
   - name: agent
     {{- if .interactive }}
@@ -79,6 +106,20 @@ containers:
       {{- end }}
       - name: AGENT_NAME
         value: {{ .name | quote }}
+      {{- if $share }}
+      # Its folder shared with the owner's machine, here and as the owner
+      # sees it (agent-share).
+      - name: AGENT_SHARE
+        value: /share
+      - name: AGENT_SHARE_OWNER_PATH
+        value: {{ printf "%s/%s" ($root.Values.agent.share.ownerPath | default $share | trimSuffix "/") .name | quote }}
+      - name: AGENT_SHARE_WARN_MB
+        value: {{ $root.Values.agent.share.warnMB | default 1024 | int64 | quote }}
+      {{- with $root.Values.agent.share.fsType }}
+      - name: AGENT_SHARE_FSTYPE
+        value: {{ . | quote }}
+      {{- end }}
+      {{- end }}
       {{- with (.effort | default $root.Values.agent.effort) }}
       {{- if not (has . (list "low" "medium" "high" "xhigh" "max")) }}{{ fail (printf "agents: effort %q is not one of low, medium, high, xhigh, max" .) }}{{ end }}
       # The effort its harness is started with (ADR 0082).
@@ -205,6 +246,13 @@ containers:
       - name: host-{{ . | sha256sum | trunc 8 }}
         mountPath: {{ . }}
       {{- end }}
+      {{- if $share }}
+      # The agent's own folder of those shared with the owner's machine,
+      # and no other agent's.
+      - name: share
+        mountPath: /share
+        subPath: {{ .name }}
+      {{- end }}
       {{- if $root.Values.agent.sessionStorage }}
       # Where conversations are kept after the pod is gone: a job writes its
       # transcripts here, and an interactive agent can read them all, which
@@ -290,6 +338,12 @@ volumes:
     hostPath:
       path: {{ . }}
       type: Directory
+  {{- end }}
+  {{- if $share }}
+  - name: share
+    hostPath:
+      path: {{ $share }}
+      type: DirectoryOrCreate
   {{- end }}
   {{- if $root.Values.agent.sessionStorage }}
   - name: sessions
