@@ -53,25 +53,77 @@ func latest(t Task) string {
 	return t.Sessions[len(t.Sessions)-1]
 }
 
-// dueWhy is why a task's live session is to hand over now, and in words;
-// "" when it is not. A limit comes before compactions: it holds the task.
-func (s *Service) dueWhy(tx Tx, t Task, ss Session, now time.Time) (string, string, error) {
-	if t.Budget > 0 {
-		used, err := treeUsage(tx, t)
+func (s *Service) cutAfter() time.Duration {
+	if s.CutAfter > 0 {
+		return s.CutAfter
+	}
+	return 5 * time.Minute
+}
+
+func (s *Service) maxHandovers() int {
+	if s.MaxHandovers > 0 {
+		return s.MaxHandovers
+	}
+	return 5
+}
+
+// capped says a task's next hand-over is past the cap: it escalates the
+// task rather than go on by itself.
+func (s *Service) capped(t Task) bool { return len(t.Handovers)-t.HandoverBase >= s.maxHandovers() }
+
+// limitOf is the highest task of t's chain, t and its ancestors, whose
+// tree has spent its budget or whose deadline has passed: why (budget or
+// deadline), in words as for t's session, and its id; "" when none is.
+// A budget holds the whole tree under it, so a task is held by any
+// ancestor's as well as its own.
+func (s *Service) limitOf(tx Tx, t Task, now time.Time) (why, words, over string, err error) {
+	chain := []Task{t}
+	for c := t; c.Parent != ""; {
+		p, ok, err := tx.Task(c.Parent)
 		if err != nil {
-			return "", "", err
+			return "", "", "", err
 		}
-		if used >= t.Budget {
-			return ByBudget, fmt.Sprintf("its task's budget is spent (%d of %d weighted tokens)", used, t.Budget), nil
+		if !ok {
+			break
+		}
+		chain, c = append(chain, p), p
+	}
+	for i := len(chain) - 1; i >= 0; i-- {
+		c, own := chain[i], i == 0
+		if c.Budget > 0 {
+			used, err := treeUsage(tx, c)
+			if err != nil {
+				return "", "", "", err
+			}
+			if used >= c.Budget {
+				if own {
+					return ByBudget, fmt.Sprintf("its task's budget is spent (%d of %d weighted tokens)", used, c.Budget), c.ID, nil
+				}
+				return ByBudget, fmt.Sprintf("the budget of task %s, which its task is under, is spent by that task's tree (%d of %d weighted tokens)", c.ID, used, c.Budget), c.ID, nil
+			}
+		}
+		if !c.Deadline.IsZero() && !now.Before(c.Deadline) {
+			if own {
+				return ByDeadline, fmt.Sprintf("its task's deadline (%s) has passed", c.Deadline.Format(time.RFC3339)), c.ID, nil
+			}
+			return ByDeadline, fmt.Sprintf("the deadline of task %s (%s), which its task is under, has passed", c.ID, c.Deadline.Format(time.RFC3339)), c.ID, nil
 		}
 	}
-	if !t.Deadline.IsZero() && !now.Before(t.Deadline) {
-		return ByDeadline, fmt.Sprintf("its task's deadline (%s) has passed", t.Deadline.Format(time.RFC3339)), nil
+	return "", "", "", nil
+}
+
+// dueWhy is why a task's live session is to hand over now, in words, and
+// the task whose limit holds it; "" when it is not. A limit comes before
+// compactions: it holds the task.
+func (s *Service) dueWhy(tx Tx, t Task, ss Session, now time.Time) (string, string, string, error) {
+	why, words, over, err := s.limitOf(tx, t, now)
+	if err != nil || why != "" {
+		return why, words, over, err
 	}
 	if ss.Compactions >= s.handoverAt() {
-		return ByCompactions, fmt.Sprintf("its harness has compacted the conversation %d times", ss.Compactions), nil
+		return ByCompactions, fmt.Sprintf("its harness has compacted the conversation %d times", ss.Compactions), "", nil
 	}
-	return "", "", nil
+	return "", "", "", nil
 }
 
 // Compacted counts a compaction of a session's conversation, as its
@@ -86,10 +138,13 @@ func (s *Service) Compacted(ctx context.Context, id, trigger string) (Session, e
 }
 
 // Handovers is the minute's look: each task's live session that is due
-// is asked for a hand-over, a message from the dispatcher that wakes it;
-// one asked that gave none within HandoverWait, and is not in a turn, is
-// handed over by the dispatcher with what it has. It gives how many it
-// asked and handed over.
+// is asked for a hand-over, a message from the dispatcher that wakes it
+// (asked again, at a limit, if it was asked for compactions before). One
+// asked that gave none within HandoverWait, and is not in a turn, is
+// handed over by the dispatcher with what it has; one asked at a budget
+// or a deadline that is in a turn CutAfter after it was asked is handed
+// over too, and its pod stopped: its turn is cut, not failed. It gives
+// how many it asked and handed over.
 func (s *Service) Handovers(ctx context.Context) (asked, handed int, err error) {
 	live, err := s.Store.Sessions(ctx, SessionFilter{})
 	if err != nil {
@@ -107,60 +162,88 @@ func (s *Service) Handovers(ctx context.Context) (asked, handed int, err error) 
 		if !ok || Finished(t.State) || latest(t) != ss.ID {
 			continue
 		}
-		if ss.HandoverAsked != nil {
-			if now.Sub(ss.HandoverAsked.At) < s.handoverWait() || ss.Activity == Turn {
-				continue
-			}
-			if _, err := s.handOver(ctx, actor{who: "dispatcher", owns: true}, t.ID, ss.ID, s.unwritten(t, ss)); err != nil {
-				s.log("a session that gave no hand-over was not handed over", "session", ss.ID, "task", t.ID, "error", err)
-				continue
-			}
-			handed++
-			continue
-		}
 		var ask *HandoverAsk
-		err = s.Store.Update(ctx, func(tx Tx) error {
-			cur, ok, err := tx.Session(ss.ID)
-			if err != nil || !ok || cur.HandoverAsked != nil || !cur.Ended.IsZero() {
-				return err
+		if ss.HandoverAsked == nil || !limited(ss.HandoverAsked.Why) {
+			if ask, err = s.ask(ctx, ss.ID, t.ID); err != nil {
+				return asked, handed, err
 			}
-			tt, ok, err := tx.Task(t.ID)
-			if err != nil || !ok || Finished(tt.State) || latest(tt) != cur.ID {
-				return err
-			}
-			why, words, err := s.dueWhy(tx, tt, cur, tx.Now())
-			if err != nil || why == "" {
-				return err
-			}
-			ask = &HandoverAsk{At: tx.Now(), Why: why, Words: words}
-			cur.HandoverAsked, cur.Changed = ask, tx.Now()
-			if err := tx.PutSession(cur); err != nil {
-				return err
-			}
-			return sessionEvent(tx, SessionPrefix+KindHandoverAsked, cur, map[string]any{"why": why, "words": words})
-		})
-		if err != nil {
-			return asked, handed, err
 		}
-		if ask == nil {
+		if ask != nil {
+			asked++
+			if s.Tell != nil {
+				if err := s.Tell(ctx, message.SessionAddress(ss.ID), s.askWords(t, *ask)); err != nil {
+					// Nothing wakes it then: the dispatcher hands over after the wait.
+					s.log("a session was not told to hand its task over", "session", ss.ID, "task", t.ID, "error", err)
+				}
+			}
 			continue
 		}
-		asked++
-		if s.Tell != nil {
-			if err := s.Tell(ctx, message.SessionAddress(ss.ID), s.askWords(t, *ask)); err != nil {
-				// Nothing wakes it then: the dispatcher hands over after the wait.
-				s.log("a session was not told to hand its task over", "session", ss.ID, "task", t.ID, "error", err)
-			}
+		if ss.HandoverAsked == nil {
+			continue
 		}
+		waited := now.Sub(ss.HandoverAsked.At)
+		cut := limited(ss.HandoverAsked.Why) && ss.Activity == Turn && waited >= s.cutAfter()
+		if !cut && (waited < s.handoverWait() || ss.Activity == Turn) {
+			continue
+		}
+		if _, err := s.handOver(ctx, actor{who: "dispatcher", owns: true}, t.ID, ss.ID, s.unwritten(t, ss), cut); errors.Is(err, errWithdrawn) {
+			continue
+		} else if err != nil {
+			s.log("a session that gave no hand-over was not handed over", "session", ss.ID, "task", t.ID, "error", err)
+			continue
+		}
+		if cut {
+			s.stop(ctx, []string{ss.ID})
+		}
+		handed++
 	}
 	return asked, handed, nil
+}
+
+// ask records the dispatcher's request that a task's latest session hand
+// it over, when it is due and not asked yet, or was asked for compactions
+// and is now at a limit; it gives the request it made, nil for none.
+func (s *Service) ask(ctx context.Context, session, task string) (*HandoverAsk, error) {
+	var ask *HandoverAsk
+	err := s.Store.Update(ctx, func(tx Tx) error {
+		cur, ok, err := tx.Session(session)
+		if err != nil || !ok || !cur.Ended.IsZero() || (cur.HandoverAsked != nil && limited(cur.HandoverAsked.Why)) {
+			return err
+		}
+		t, ok, err := tx.Task(task)
+		if err != nil || !ok || Finished(t.State) || latest(t) != cur.ID {
+			return err
+		}
+		why, words, over, err := s.dueWhy(tx, t, cur, tx.Now())
+		if err != nil || why == "" || (cur.HandoverAsked != nil && !limited(why)) {
+			return err
+		}
+		data := map[string]any{"why": why, "words": words}
+		if over != "" {
+			data["over"] = over
+		}
+		if cur.HandoverAsked != nil {
+			data["before"] = cur.HandoverAsked.Why
+		}
+		ask = &HandoverAsk{At: tx.Now(), Why: why, Words: words, Over: over}
+		cur.HandoverAsked, cur.Changed = ask, tx.Now()
+		if err := tx.PutSession(cur); err != nil {
+			return err
+		}
+		return sessionEvent(tx, SessionPrefix+KindHandoverAsked, cur, data)
+	})
+	return ask, err
 }
 
 // askWords is the dispatcher's request for a hand-over.
 func (s *Service) askWords(t Task, a HandoverAsk) string {
 	next := "Your task goes on at once in a new session, which takes over this session's volume: /session/work as you leave it."
-	if limited(a.Why) {
-		next = "Your task then waits for the owner, escalated, and goes on in a new session when he gives it more; push or commit what is not pushed, since the volume may be copied away meanwhile."
+	switch {
+	case limited(a.Why):
+		next = fmt.Sprintf("Your task then waits for the owner, escalated, and goes on in a new session when he gives it more; push or commit what is not pushed, since the volume may be copied away meanwhile. "+
+			"Spend nothing more on the task: if this session is still in a turn %s from now, the dispatcher hands over for it and stops its pod.", s.cutAfter())
+	case s.capped(t):
+		next = fmt.Sprintf("Your task has been handed over %d times since the owner last let it go on, as many as the installation lets it go on by itself (sessions.handover.max), so it then waits for the owner, escalated; push what is not pushed.", len(t.Handovers)-t.HandoverBase)
 	}
 	return fmt.Sprintf("The platform asks this session to hand task %s over: %s.\n\n"+
 		"Write a hand-over for the session that continues it: what is done, what is left, and where things are "+
@@ -196,10 +279,13 @@ func (s *Service) Handover(ctx context.Context, c message.Caller, session, id, t
 	if a.task == "" || a.task != id {
 		return Task{}, fmt.Errorf("%w: a task is handed over by its own session", ErrForbidden)
 	}
-	return s.handOver(ctx, a, id, a.session, text)
+	return s.handOver(ctx, a, id, a.session, text, false)
 }
 
-func (s *Service) handOver(ctx context.Context, a actor, id, from, text string) (Task, error) {
+// handOver ends a task's latest session with a hand-over, and starts the
+// next or holds the task. cut: the dispatcher stopped the session in its
+// turn at a limit, on record as such.
+func (s *Service) handOver(ctx context.Context, a actor, id, from, text string, cut bool) (Task, error) {
 	text = strings.TrimSpace(text)
 	switch {
 	case text == "":
@@ -208,6 +294,7 @@ func (s *Service) handOver(ctx context.Context, a actor, id, from, text string) 
 		return Task{}, fmt.Errorf("%w: a hand-over is at most 32 KiB; put more in a file in /session/work and name it", ErrInvalid)
 	}
 	var next string
+	var withdrawn bool
 	t, err := s.act(ctx, id, func(tx Tx, t *Task) (string, map[string]any, error) {
 		if Finished(t.State) {
 			return "", nil, fmt.Errorf("%w: task %s is %s", ErrInvalid, t.ID, t.State)
@@ -223,18 +310,51 @@ func (s *Service) handOver(ctx context.Context, a actor, id, from, text string) 
 			return "", nil, fmt.Errorf("%w: session %s has ended", ErrInvalid, short(from))
 		}
 		now := tx.Now()
-		why, words := ByOwn, "given by the session unasked"
+		why, words, over := ByOwn, "given by the session unasked", ""
 		if ss.HandoverAsked != nil {
-			why, words = ss.HandoverAsked.Why, ss.HandoverAsked.Words
+			why, words, over = ss.HandoverAsked.Why, ss.HandoverAsked.Words, ss.HandoverAsked.Over
+		}
+		// A limit is read again: the owner may have lifted it since.
+		if limited(why) {
+			lw, lwords, lover, err := s.limitOf(tx, *t, now)
+			switch {
+			case err != nil:
+				return "", nil, err
+			case lw != "":
+				why, words, over = lw, lwords, lover
+			case a.task == "":
+				// The dispatcher's own hand-over of a request no limit holds
+				// now: the request is withdrawn, and the session goes on.
+				withdrawn = true
+				return "", nil, withdraw(tx, &ss)
+			default:
+				why, words, over = ByOwn, "given by the session after the limit it was asked at was lifted", ""
+			}
 		}
 		h := Handover{From: ss.ID, At: now, Why: why, By: a.who, Text: text}
 		ss.Ended, ss.EndReason, ss.Changed = now, "handed its task over: "+words, now
 		data := map[string]any{"from": ss.ID, "why": why, "by": a.who, "bytes": len(text)}
-		if limited(why) {
-			t.State = Escalated
-			t.Waits = fmt.Sprintf("%s; its session handed over, and the next starts with that when the owner gives more: dispatcher task extend %s --budget N|--deadline T", words, t.ID)
+		if cut {
+			ss.Cut, ss.EndReason = why, fmt.Sprintf("its turn was cut at its task's limit, %s after it was asked to hand over: %s", s.cutAfter(), words)
+			data["cut"] = true
+			if err := sessionEvent(tx, SessionPrefix+"cut", ss, map[string]any{"why": why, "words": words, "asked": ss.HandoverAsked.At}); err != nil {
+				return "", nil, err
+			}
+		}
+		switch {
+		case limited(why):
+			if over == "" {
+				over = t.ID
+			}
+			t.State, t.Waits = Escalated, heldWaits(words, over)
 			a.intervene(t, now, "escalated: "+words)
-		} else {
+		case s.capped(*t):
+			n := len(t.Handovers) - t.HandoverBase + 1
+			t.State = Escalated
+			t.Waits = fmt.Sprintf("its sessions have handed it over %d times since the owner last let it go on, past what the installation lets a task go on from by itself (sessions.handover.max: %d); the next starts with the last hand-over when the owner lets it: dispatcher task extend %s", n, s.maxHandovers(), t.ID)
+			a.intervene(t, now, fmt.Sprintf("escalated: handed over %d times", n))
+			data["capped"] = true
+		default:
 			n, err := s.continueIn(tx, t, &ss, &h)
 			if err != nil {
 				return "", nil, err
@@ -254,7 +374,42 @@ func (s *Service) handOver(ctx context.Context, a actor, id, from, text string) 
 	if err != nil {
 		return t, err
 	}
+	if withdrawn {
+		s.tellWithdrawn(ctx, t, from)
+		return t, errWithdrawn
+	}
 	return s.beginNext(ctx, t, next), nil
+}
+
+// errWithdrawn: the dispatcher's hand-over found no limit holding the task
+// now, and withdrew its request instead.
+var errWithdrawn = errors.New("the request was withdrawn: no limit holds the task now")
+
+// heldWaits is what a task held at a limit waits on: the task to extend.
+func heldWaits(words, over string) string {
+	return fmt.Sprintf("%s; its session handed over, and the next starts with that when the owner gives more: dispatcher task extend %s --budget N|--deadline T", words, over)
+}
+
+// withdraw takes back the dispatcher's request that a session hand over, in
+// a transaction, on record.
+func withdraw(tx Tx, ss *Session) error {
+	why := ss.HandoverAsked.Why
+	ss.HandoverAsked, ss.Changed = nil, tx.Now()
+	if err := tx.PutSession(*ss); err != nil {
+		return err
+	}
+	return sessionEvent(tx, SessionPrefix+"handover.withdrawn", *ss, map[string]any{"why": why, "words": "no limit holds its task now"})
+}
+
+// tellWithdrawn tells a session its request to hand over is withdrawn.
+func (s *Service) tellWithdrawn(ctx context.Context, t Task, session string) {
+	if s.Tell == nil {
+		return
+	}
+	body := fmt.Sprintf("The platform withdraws its request that this session hand task %s over: the owner has lifted the limit it was asked at, and no limit holds the task now. Go on with it; do not hand it over.", t.ID)
+	if err := s.Tell(ctx, message.SessionAddress(session), body); err != nil {
+		s.log("a session was not told its hand-over request was withdrawn", "session", session, "task", t.ID, "error", err)
+	}
 }
 
 // continueIn starts the session that takes a task over from ss, which has
@@ -316,9 +471,11 @@ func (s *Service) beginNext(ctx context.Context, t Task, next string) Task {
 }
 
 // Extend gives a task more budget or a later deadline: the owner or his
-// machine. A task held for the owner after a hand-over at its limit goes
-// on in a new session, started with that hand-over, once neither limit
-// holds it.
+// machine. A task held for the owner after a hand-over goes on in a new
+// session, started with that hand-over, once no limit holds it (its own
+// nor an ancestor's); one held at the cap of hand-overs needs neither,
+// and goes on when extended with nothing. Held tasks under it that its
+// limit held go on as well.
 func (s *Service) Extend(ctx context.Context, c message.Caller, id string, budget int64, deadline time.Time) (Task, error) {
 	a, err := s.actor(ctx, c, "")
 	if err != nil {
@@ -327,13 +484,16 @@ func (s *Service) Extend(ctx context.Context, c message.Caller, id string, budge
 	if !a.owns {
 		return Task{}, fmt.Errorf("%w: a task is given more by the owner or his machine", ErrForbidden)
 	}
-	if budget < 0 || (budget == 0 && deadline.IsZero()) {
-		return Task{}, fmt.Errorf("%w: say a budget (weighted tokens) or a deadline, or both", ErrInvalid)
+	if budget < 0 {
+		return Task{}, fmt.Errorf("%w: a budget is a number of weighted tokens", ErrInvalid)
 	}
 	var next string
 	t, err := s.act(ctx, id, func(tx Tx, t *Task) (string, map[string]any, error) {
 		if Finished(t.State) {
 			return "", nil, fmt.Errorf("%w: task %s is %s", ErrInvalid, t.ID, t.State)
+		}
+		if budget == 0 && deadline.IsZero() && !(heldOver(*t) && t.State == Escalated) {
+			return "", nil, fmt.Errorf("%w: say a budget (weighted tokens) or a deadline, or both; only a task held after a hand-over goes on with neither", ErrInvalid)
 		}
 		now := tx.Now()
 		if budget > 0 {
@@ -343,15 +503,22 @@ func (s *Service) Extend(ctx context.Context, c message.Caller, id string, budge
 			if !deadline.After(now) {
 				return "", nil, fmt.Errorf("%w: the deadline %s has passed", ErrInvalid, deadline.Format(time.RFC3339))
 			}
+			if err := carryDeadline(tx, t.ID, t.Deadline, deadline.UTC()); err != nil {
+				return "", nil, err
+			}
 			t.Deadline = deadline.UTC()
 		}
 		data := map[string]any{"budget": t.Budget, "deadline": t.Deadline, "by": a.who}
-		a.intervene(t, now, "gave it "+limitsWords(budget, deadline.UTC()))
+		what := "let it go on"
+		if budget > 0 || !deadline.IsZero() {
+			what = "gave it " + limitsWords(budget, deadline.UTC())
+		}
+		a.intervene(t, now, what)
 		if !heldOver(*t) {
 			return TaskExtended, data, nil
 		}
-		// Held after a hand-over at its limit: on, if the limit is lifted.
-		if why, words, err := s.dueWhy(tx, *t, Session{}, now); err != nil {
+		// Held after a hand-over: on, if no limit holds it now.
+		if why, words, _, err := s.limitOf(tx, *t, now); err != nil {
 			return "", nil, err
 		} else if why != "" {
 			return "", nil, fmt.Errorf("%w: task %s is still held: %s", ErrInvalid, t.ID, words)
@@ -370,7 +537,138 @@ func (s *Service) Extend(ctx context.Context, c message.Caller, id string, budge
 	if err != nil {
 		return t, err
 	}
-	return s.beginNext(ctx, t, next), nil
+	t = s.beginNext(ctx, t, next)
+	if budget > 0 || !deadline.IsZero() {
+		s.withdrawUnder(ctx, t.ID)
+		if held := s.continueUnder(ctx, t.ID); len(held) > 0 && s.Tell != nil {
+			body := fmt.Sprintf("Task %s was given more, and these tasks under it are still held by limits of their own:\n%s", t.ID, strings.Join(held, "\n"))
+			if err := s.Tell(ctx, message.Owner, body); err != nil {
+				s.log("the owner was not told of tasks still held under an extended task", "task", t.ID, "error", err)
+			}
+		}
+	}
+	return t, nil
+}
+
+// carryDeadline moves to a task's new deadline the deadline of the tasks
+// under it that took its old one, or that would be past its new one, and
+// of theirs in turn.
+func carryDeadline(tx Tx, id string, was, to time.Time) error {
+	kids, err := tx.Children(id)
+	if err != nil {
+		return err
+	}
+	for _, k := range kids {
+		old := k.Deadline
+		if Finished(k.State) || old.Equal(to) || !(old.Equal(was) || old.IsZero() || old.After(to)) {
+			continue
+		}
+		k.Deadline, k.Changed = to, tx.Now()
+		if err := tx.PutTask(k); err != nil {
+			return err
+		}
+		if err := taskEvent(tx, TaskExtended, k, map[string]any{"deadline": to, "was": old, "by": "dispatcher", "with": id}); err != nil {
+			return err
+		}
+		if err := carryDeadline(tx, k.ID, old, to); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// withdrawUnder withdraws the requests to hand over at a limit made of the
+// sessions of a task and those under it that no limit holds now, and tells
+// each session.
+func (s *Service) withdrawUnder(ctx context.Context, id string) {
+	t, ok, err := s.Store.Task(ctx, id)
+	if err != nil || !ok || Finished(t.State) {
+		return
+	}
+	if l := latest(t); l != "" {
+		var done bool
+		err := s.Store.Update(ctx, func(tx Tx) error {
+			ss, ok, err := tx.Session(l)
+			if err != nil || !ok || !ss.Ended.IsZero() || ss.HandoverAsked == nil || !limited(ss.HandoverAsked.Why) {
+				return err
+			}
+			tt, ok, err := tx.Task(id)
+			if err != nil || !ok || latest(tt) != l {
+				return err
+			}
+			if why, _, _, err := s.limitOf(tx, tt, tx.Now()); err != nil || why != "" {
+				return err
+			}
+			done = true
+			return withdraw(tx, &ss)
+		})
+		if err != nil {
+			s.log("a hand-over request no limit holds was not withdrawn", "task", id, "session", l, "error", err)
+		} else if done {
+			s.tellWithdrawn(ctx, t, l)
+		}
+	}
+	kids, err := s.Children(ctx, id)
+	if err != nil {
+		s.log("the tasks under an extended task were not looked at", "task", id, "error", err)
+		return
+	}
+	for _, k := range kids {
+		s.withdrawUnder(ctx, k.ID)
+	}
+}
+
+// continueUnder continues the tasks under a task that an extension of it
+// may have freed: held after a hand-over at a limit, escalated, and held
+// by no limit now. One still held by a limit of its own is set to name
+// the task that holds it now; it gives those, in words for the owner.
+func (s *Service) continueUnder(ctx context.Context, id string) []string {
+	kids, err := s.Children(ctx, id)
+	if err != nil {
+		s.log("the tasks under an extended task were not looked at", "task", id, "error", err)
+		return nil
+	}
+	var held []string
+	for _, k := range kids {
+		if Finished(k.State) {
+			continue
+		}
+		var next, still string
+		k, err := s.act(ctx, k.ID, func(tx Tx, t *Task) (string, map[string]any, error) {
+			n := len(t.Handovers)
+			if t.State != Escalated || !heldOver(*t) || !limited(t.Handovers[n-1].Why) {
+				return "", nil, nil
+			}
+			why, words, over, err := s.limitOf(tx, *t, tx.Now())
+			if err != nil {
+				return "", nil, err
+			}
+			if why != "" {
+				still = fmt.Sprintf("- %s (%s): %s; dispatcher task extend %s --budget N|--deadline T", t.ID, t.Title, words, over)
+				if w := heldWaits(words, over); w != t.Waits {
+					t.Waits = w
+					return TaskState, map[string]any{"from": Escalated, "waits": w, "by": "dispatcher", "extended": id}, nil
+				}
+				return "", nil, nil
+			}
+			nx, err := s.continueHeld(tx, t)
+			if err != nil {
+				return "", nil, err
+			}
+			next = nx
+			return TaskState, map[string]any{"from": Escalated, "next": nx, "waits": t.Waits, "by": "dispatcher", "extended": id}, nil
+		})
+		if err != nil {
+			s.log("a task held under an extended task was not continued", "task", k.ID, "extended", id, "error", err)
+			continue
+		}
+		if still != "" {
+			held = append(held, still)
+		}
+		s.beginNext(ctx, k, next)
+		held = append(held, s.continueUnder(ctx, k.ID)...)
+	}
+	return held
 }
 
 // limitsWords says what an extension gave: the budget, the deadline or both.
@@ -430,6 +728,7 @@ func (s *Service) continueHeld(tx Tx, t *Task) (string, error) {
 		}
 	}
 	t.State, t.Waits = Open, ""
+	t.HandoverBase = len(t.Handovers)
 	return ns.ID, nil
 }
 

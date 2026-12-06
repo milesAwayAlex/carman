@@ -430,7 +430,10 @@ tokens) and deadline, its sessions in order, its result and the acts of
 others on it. Top-level tasks are made by the owner, his machine, or an
 agent whose entry says `addsItems: N` (N a day, on the owner's behalf); a
 session of a task makes children of its own task, at most three levels
-in all, on the parent's budget and deadline, at most ten children a task
+in all, its budget reserved out of what the parent has left (what it
+asks, or half; refused when nothing is left; what it did not spend goes
+back when it finishes, so a budget holds the whole tree) and its
+deadline no later than the parent's, at most ten children a task
 and five sessions with a pod an agent (`sessions.maxChildren`, `maxLive`;
 past the second a task or a wake waits for room, never refused), the
 strongest model only within `hardChildren` on the agent's entry; a task
@@ -569,8 +572,9 @@ A task outlives its sessions too. Each minute the dispatcher looks at each
 task's live session: at its second compaction (counted from its harness's
 `PostCompact` hook, from its own pod; the platform's compaction counts),
 when its task's tree has used its budget, or when its deadline has passed,
-it is sent a message from the dispatcher asking for a hand-over, which
-wakes it. The session writes what is done, what is left and where things
+or either of a task above it (the highest such task holds every open task
+under it), it is sent a message from the dispatcher asking for a
+hand-over, which wakes it. The session writes what is done, what is left and where things
 are, and gives it with `dispatcher task handover ID --file F`: in one
 transaction the session ends and the hand-over is kept on the task. After
 compactions the task goes on at once in a new session (a new id, the next
@@ -581,8 +585,17 @@ hand-over; the old session's tier is then `passed`, its transcript left on
 the volume beside the new one, to go cold and be archived with it. After a
 budget or a deadline the task waits, escalated, until the owner gives it
 more (`dispatcher task extend ID --budget N --deadline T`, the owner or his
-machine), and then goes on the same way, or waits for room when the agent
-has as many sessions with a pod as it may. A session that gives no hand-over
+machine; extending an ancestor whose limit held it sets it going too,
+carries a later deadline to the tasks that took the old one, and
+withdraws the requests it lifted),
+and then goes on the same way, or waits for room when the agent has as
+many sessions with a pod as it may. A session asked at a limit that is
+still in a turn five minutes later (`sessions.handover.cutAfter`) is
+handed over by the dispatcher and its pod stopped, the turn on record as
+cut, not failed, so it is not taken up again. After five hand-overs
+(`sessions.handover.max`) since the owner last let it go on, a task waits
+for him, escalated, and `task extend ID` with nothing lets it go on.
+A session that gives no hand-over
 within the wait (30 minutes) and is not in a turn is handed over by the
 dispatcher with what its records say. A message for a session that handed
 its task over goes to the session that took it, quoted by the dispatcher

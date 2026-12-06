@@ -50,18 +50,19 @@ func TestR2LifecycleRecordsOnPostgres(t *testing.T) {
 		t.Fatalf("root: %+v", root)
 	}
 	me := message.Caller{Agent: "platform", Pod: "agent-platform-0"}
-	kid, err := s.Create(ctx, me, records.NewTask{Title: "kid", Done: "d", Session: root.Sessions[0], Budget: 5000})
+	kid, err := s.Create(ctx, me, records.NewTask{Title: "kid", Done: "d", Session: root.Sessions[0], Budget: 600})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if kid.Parent != root.ID || kid.Budget != 1000 || kid.Depth != 2 {
+	if kid.Parent != root.ID || kid.Budget != 600 || kid.Depth != 2 {
 		t.Fatalf("kid: %+v", kid)
 	}
 	if err := s.Observe(ctx, map[string]records.Seen{kid.Sessions[0]: {Agent: "platform", Last: time.Now(), Prompt: 200000, Weighted: 400}}); err != nil {
 		t.Fatal(err)
 	}
 	kid2, err := s.Create(ctx, me, records.NewTask{Title: "kid2", Done: "d", Session: root.Sessions[0]})
-	if err != nil || kid2.Budget != 600 {
+	// The first child's 600 is reserved: the second is given half the rest.
+	if err != nil || kid2.Budget != 200 {
 		t.Fatalf("a second child of what is left: %+v %v", kid2, err)
 	}
 	if _, err := s.Finish(ctx, me, root.Sessions[0], root.ID, records.Done, records.Result{First: "x"}); !errors.Is(err, records.ErrInvalid) {

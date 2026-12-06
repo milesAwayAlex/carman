@@ -183,8 +183,9 @@ func TestR2ChildrenDrawOnTheParentAndGoThreeDeep(t *testing.T) {
 	ctx := context.Background()
 	deadline := c.now().Add(4 * time.Hour)
 	root := must[Task](t)(s.Create(ctx, owner, NewTask{Title: "root", Done: "d", Agent: "platform", Budget: 1000, Deadline: deadline}))
-	k1 := must[Task](t)(child(t, s, root, "k1", NewTask{Budget: 5000, Deadline: deadline.Add(time.Hour)}))
-	if k1.Parent != root.ID || k1.Depth != 2 || k1.Budget != 1000 || !k1.Deadline.Equal(deadline) || k1.Agent != "platform" || k1.OnBehalf != "owner" {
+	// A child asking nothing is given half of what its parent has left.
+	k1 := must[Task](t)(child(t, s, root, "k1", NewTask{Deadline: deadline.Add(time.Hour)}))
+	if k1.Parent != root.ID || k1.Depth != 2 || k1.Budget != 500 || !k1.Deadline.Equal(deadline) || k1.Agent != "platform" || k1.OnBehalf != "owner" {
 		t.Fatalf("child: %+v", k1)
 	}
 	k2 := must[Task](t)(child(t, s, k1, "k2", NewTask{Budget: 300}))
@@ -194,15 +195,26 @@ func TestR2ChildrenDrawOnTheParentAndGoThreeDeep(t *testing.T) {
 	if _, err := child(t, s, k2, "k3", NewTask{}); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "deep") {
 		t.Fatalf("a fourth level: %v", err)
 	}
-	// What the tree used is spent from the root's budget.
-	must[error](t)(nil, s.Observe(ctx, map[string]Seen{k2.Sessions[0]: {Agent: "platform", Last: c.now(), Prompt: 9000, Weighted: 800}}))
-	k1b := must[Task](t)(child(t, s, root, "k1b", NewTask{}))
-	if k1b.Budget != 200 {
-		t.Fatalf("a child's budget after the tree used 800 of 1000: %d", k1b.Budget)
+	// A child's budget is reserved out of its parent's: one asking more
+	// than is left gets what is left, and then there is none.
+	k1b := must[Task](t)(child(t, s, root, "k1b", NewTask{Budget: 5000}))
+	if k1b.Budget != 500 {
+		t.Fatalf("a child asking 5000 of the 500 left: %d", k1b.Budget)
 	}
-	must[error](t)(nil, s.Observe(ctx, map[string]Seen{k1b.Sessions[0]: {Agent: "platform", Last: c.now(), Weighted: 200}}))
-	if _, err := child(t, s, root, "k1c", NewTask{}); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "spent its budget") {
-		t.Fatalf("a child when the budget is spent: %v", err)
+	if _, err := child(t, s, root, "k1c", NewTask{}); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "none of its budget left") {
+		t.Fatalf("a child when all is reserved: %v", err)
+	}
+	// What a child's tree used past its budget is the parent's too, and
+	// what a finished child did not spend goes back.
+	must[error](t)(nil, s.Observe(ctx, map[string]Seen{k2.Sessions[0]: {Agent: "platform", Last: c.now(), Prompt: 9000, Weighted: 800}}))
+	must[Task](t)(s.Cancel(ctx, owner, "", k1b.ID, "not needed"))
+	k1c := must[Task](t)(child(t, s, root, "k1c", NewTask{}))
+	if k1c.Budget != 100 {
+		t.Fatalf("a child's budget after k1's tree used 800 and k1b gave its 500 back: %d", k1c.Budget)
+	}
+	must[error](t)(nil, s.Observe(ctx, map[string]Seen{k1c.Sessions[0]: {Agent: "platform", Last: c.now(), Weighted: 200}}))
+	if _, err := child(t, s, root, "k1d", NewTask{}); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "budget is spent") {
+		t.Fatalf("a child when the tree has spent the budget: %v", err)
 	}
 	// A session makes children of its own task only.
 	other := top(t, s, owner, "other")

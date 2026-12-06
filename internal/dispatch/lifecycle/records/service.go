@@ -73,6 +73,14 @@ type Service struct {
 	// when zero).
 	HandoverAt   int
 	HandoverWait time.Duration
+	// CutAfter is how long a session asked to hand over at a budget or a
+	// deadline may go on in a turn before the dispatcher hands over for
+	// it and stops its pod (5 minutes when zero).
+	CutAfter time.Duration
+	// MaxHandovers is how many hand-overs a task goes on from by itself
+	// since the owner last let it; past it the task is escalated (5 when
+	// zero).
+	MaxHandovers int
 	// Log says what went wrong where nobody is waiting on an answer.
 	Log func(msg string, args ...any)
 }
@@ -260,8 +268,9 @@ var efforts = map[string]bool{"": true, "low": true, "medium": true, "high": tru
 
 // Create makes a task: top-level by the owner, his machine or an agent
 // with the grant (on the owner's behalf), or a child of the task whose
-// session asks, at most MaxDepth deep, drawing on its parent's budget and
-// deadline.
+// session asks, at most MaxDepth deep, its budget reserved out of what its
+// parent has left (what it asks, at most all of it; half when it asks
+// none) and its deadline no later than its parent's.
 func (s *Service) Create(ctx context.Context, c message.Caller, in NewTask) (Task, error) {
 	a, err := s.actor(ctx, c, in.Session)
 	if err != nil {
@@ -449,6 +458,7 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 		return Task{}, fmt.Errorf("%w: agent %s does not run its sessions under the lifecycle (lifecycle: sessions on its entry)", ErrInvalid, t.Agent)
 	}
 	var notInherited string
+	var asked *int64 // what a child asked of a parent with a budget
 	err := s.Store.Update(ctx, func(tx Tx) error {
 		t.Created, t.Changed = tx.Now(), tx.Now()
 		if had, taken, err := tx.Task(t.ID); err != nil || taken {
@@ -536,16 +546,27 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 					notInherited, t.Model = t.Model, ""
 				}
 			}
+			// Nothing is made under a tree over its budget or deadline.
+			if _, words, over, err := s.limitOf(tx, p, tx.Now()); err != nil {
+				return err
+			} else if over != "" {
+				return fmt.Errorf("%w: task %s makes no children: %s", ErrInvalid, p.ID, words)
+			}
+			// A child's budget is reserved out of what its parent has left:
+			// what it asks, at most all of it, or half of it.
 			if p.Budget > 0 {
-				used, err := treeUsage(tx, p)
+				left, err := budgetLeft(tx, p)
 				if err != nil {
 					return err
 				}
-				left := p.Budget - used
 				if left <= 0 {
-					return fmt.Errorf("%w: task %s has spent its budget (%d of %d weighted tokens)", ErrInvalid, p.ID, used, p.Budget)
+					return fmt.Errorf("%w: task %s has none of its budget left to give a child (%d weighted tokens, all used or reserved by its children)", ErrInvalid, p.ID, p.Budget)
 				}
-				if t.Budget == 0 || t.Budget > left {
+				ask := t.Budget
+				asked = &ask
+				if ask == 0 {
+					t.Budget = (left + 1) / 2
+				} else if ask > left {
 					t.Budget = left
 				}
 			}
@@ -564,6 +585,9 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 			"budget": t.Budget, "deadline": t.Deadline}
 		if notInherited != "" {
 			data["model_not_inherited"] = notInherited
+		}
+		if asked != nil && *asked != t.Budget {
+			data["budget_asked"] = *asked
 		}
 		return taskEvent(tx, TaskCreated, t, data)
 	})
@@ -588,6 +612,38 @@ func treeUsage(tx Tx, t Task) (int64, error) {
 		sum += n
 	}
 	return sum, nil
+}
+
+// reserved is what a child holds of its parent's budget: its own budget
+// while it is not finished (or what its tree used, if more), and only what
+// its tree used once it is, the rest going back.
+func reserved(tx Tx, k Task) (int64, error) {
+	used, err := treeUsage(tx, k)
+	if err != nil {
+		return 0, err
+	}
+	if Finished(k.State) || used > k.Budget {
+		return used, nil
+	}
+	return k.Budget, nil
+}
+
+// budgetLeft is what of a task's budget is neither used by its own
+// sessions nor reserved by its children.
+func budgetLeft(tx Tx, t Task) (int64, error) {
+	left := t.Budget - t.Usage
+	kids, err := tx.Children(t.ID)
+	if err != nil {
+		return 0, err
+	}
+	for _, k := range kids {
+		n, err := reserved(tx, k)
+		if err != nil {
+			return 0, err
+		}
+		left -= n
+	}
+	return left, nil
 }
 
 func taskEvent(tx Tx, typ string, t Task, data map[string]any) error {

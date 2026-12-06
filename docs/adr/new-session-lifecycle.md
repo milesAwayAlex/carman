@@ -140,8 +140,10 @@ one that names no model does not take its parent's (as a child of the same
 agent otherwise does) but the agent's own, its `lifecycle.task.created`
 saying `model_not_inherited`. A task the dispatcher makes of a message
 has a budget of `sessions.messageBudget` weighted tokens (20M) unless the
-message gives one. Enforcement of a budget and a deadline when they are
-reached (the hand-over, then escalation) is the hand-over's.
+message gives one. A budget is a hard limit on the task's whole tree
+(below, under Children); its enforcement when it is reached (the
+hand-over, the cut of a turn that goes on, then escalation) is the
+hand-over's.
 
 **Who acts as a session** (S5). A lifecycle agent's pod is made for one
 session and carries its label, so the caller's claim is checked against
@@ -325,7 +327,13 @@ counted: the tiers try compaction again themselves.
 - **When.** Each minute the dispatcher looks at each task's latest live
   session. It is due at its second compaction (`sessions.handover.
   compactions`), when its task's tree has used the task's budget, or when
-  the task's deadline has passed; a limit is looked at before compactions.
+  the task's deadline has passed, and as well when any task above its
+  own has: a budget holds the whole tree under it, so spending is checked
+  against every ancestor, and the task whose tree is over is the highest
+  one over (its id on the request, `over`). That task and every open task
+  under it are asked. A limit is looked at before compactions, and a
+  session asked for compactions that then reaches a limit is asked again,
+  at the limit.
   Compactions are counted on the session's record from its harness's
   `PostCompact` hook (`lifecycle.session.harness.compacted`), told from the
   pod that runs it; the `SessionStart` that follows a compaction is not
@@ -363,15 +371,52 @@ counted: the tiers try compaction again themselves.
   cold and be archived with it. A session that has no volume by then (cold)
   passes none: the next starts on a new one, told so.
 - **What follows a budget or a deadline:** the task is set escalated
-  ("... the next starts with that when the owner gives more") and no
-  session runs. `dispatcher task extend ID --budget N --deadline T`, by the
-  owner or his machine, sets the new limits, and once neither holds the
-  task the next session starts with the hand-over, as above
-  (`lifecycle.task.extended`); when the agent has no room
-  (`sessions.maxLive`) the task waits for room, its hand-over still open,
-  and the minute's look starts the next session once there is some. So nothing spends past a budget or a
-  deadline unasked, beyond the turn in which the session writes its
-  hand-over.
+  ("... the next starts with that when the owner gives more", naming the
+  task whose limit holds it, its own or the ancestor's) and no session
+  runs. `dispatcher task extend ID --budget N --deadline T`, by the owner
+  or his machine, sets the new limits, and once no limit holds the task
+  (its own nor an ancestor's) the next session starts with the hand-over,
+  as above (`lifecycle.task.extended`). A later deadline is carried to
+  the tasks under it that took its old one (a child takes its parent's,
+  so past it the whole tree is held, the root named), each with its own
+  `lifecycle.task.extended`; an earlier one of a child's own stays. The
+  tasks under it that its limit held, and no limit of their own holds
+  now, go on with it (`lifecycle.task.state`, `extended`); one still held
+  by a limit of its own is set to name the task that holds it now, and
+  the owner is told of those in one message. An extension also withdraws
+  the requests to hand over at a limit, in the tree under it, that no
+  limit holds now (`lifecycle.session.handover.withdrawn`), and tells
+  each session to go on; the hand-over itself reads the limit again, so a
+  dispatcher's hand-over or cut of a request no limit holds withdraws it
+  instead, and a session's own hand-over after the limit was lifted goes
+  on at once, as one given unasked. When the agent has no room
+  (`sessions.maxLive`) a task waits for room, its hand-over still open,
+  and the minute's look starts the next session once there is some.
+- **A turn that goes on at a limit is cut.** The request at a budget or a
+  deadline tells the session to spend nothing more on the task and that
+  its pod is stopped if it is still in a turn `sessions.handover.cutAfter`
+  (5 minutes) later. One that is, at the minute's look after that, is
+  handed over by the dispatcher with what its records say (as below) and
+  its pod is stopped (`Stop`); the session is on record as cut
+  (`Session.Cut`, the limit; `lifecycle.session.cut`), not failed: what
+  its supervisor reports of the turn as the pod ends does not set
+  `TurnFailed`, and as the session has ended Revive does not take the
+  turn up again. A session idle at a limit spends nothing and is not cut;
+  a turn it is woken to later is cut at the next look. So nothing spends
+  past a budget or a deadline beyond the meter's lag and `cutAfter` of a
+  turn. The runner's reconciler, which ends the pod of a session that
+  ended ten minutes ago and still has one, does so however recently the
+  session's record changed (the meter's records change a spending
+  session's each minute), so a `Stop` that did not go through is made
+  good.
+- **At most `sessions.handover.max` hand-overs (5)** go on by themselves
+  after the owner last let the task go on: past it a hand-over (asked
+  for compactions or given unasked) escalates the task as a limit does,
+  its hand-over open, and the request says so. `dispatcher task extend
+  ID` with neither a budget nor a deadline lets a task held after a
+  hand-over go on as it is, and the count starts again
+  (`Task.HandoverBase`). So a task with no budget does not chain
+  sessions for ever.
 - **No hand-over.** A session asked that gives none within
   `sessions.handover.wait` (30 minutes) and is not in a turn is handed over
   by the dispatcher, with what the records say: the reason, the task's
@@ -535,9 +580,22 @@ budget and deadline; depth at most three. A native subagent is for work
 that needs the parent's disk, or is short and needed in the same turn.
 
 As built: a top-level task is at depth 1, so a tree is the task, its
-children and theirs. A child's budget is at most what its parent has left
-(its budget less what its tree used), and its deadline no later than the
-parent's. `dispatcher task settle ID collect|cancel|hand` is the parent's
+children and theirs. A budget is a hard limit on the whole tree under the
+task. A child's budget is reserved out of its parent's at its creation:
+what it asks, at most all its parent has left, or half of what is left
+when it asks none; a child is refused when nothing is left
+(`lifecycle.task.created` says `budget_asked` when it got less than it
+asked). What a parent has left is its budget less what its own sessions
+used and what its children hold: an unfinished child its budget (or what
+its tree used, if more), a finished one only what its tree used, so the
+unspent reserve goes back to the parent when the child ends. The
+children of a task thus never hold more than it has, and a tree whose
+every task spends all its budget spends its root's (the review's 111
+tasks under a 20M root could spend about 111 times it). Nothing is made
+under a task whose tree is past its budget or deadline, its own or an
+ancestor's. A child's deadline is no later than the
+parent's. An extension of a child by the owner may give it more than its
+parent had; the parent's budget still holds the tree. `dispatcher task settle ID collect|cancel|hand` is the parent's
 session's or the owner's; collect takes only a finished child; a handed
 child goes on, a root of the owner's view. A child that finishes tells its
 parent's latest session in a message from the dispatcher, which is the
@@ -582,8 +640,8 @@ resume.
 
 `lifecycle: sessions` on an agent's entry; parameters under `sessions:` in
 the chart (grace, the compaction point, size and input, the binding's lapse, the
-cold and archive ages, volume size and class, the hand-over's compactions and
-wait). An agent without it runs as today.
+cold and archive ages, volume size and class, the hand-over's compactions,
+wait, cut and cap). An agent without it runs as today.
 
 ## Not in this round
 
@@ -627,7 +685,11 @@ production the lapse is an hour and the margin wide, but anything that
 reads the meter's records at a deadline has to allow for that lag.
 
 The unit tests carry what the trial does not reach: a hand-over at a
-budget or a deadline, the escalation and `task extend`, the dispatcher's
+budget or a deadline, an ancestor's budget holding its tree, children's
+budgets reserved out of the parent's (the review's probe of a parent of
+1000 making three children of 1000, and a full tree of ten children a
+task three deep), a turn cut at a limit and not resumed, the cap of
+hand-overs, the escalation and `task extend`, the dispatcher's
 own hand-over when none is given, a hand-over from a session with no
 volume, messages forwarded to the next session, the supervisor ending a
 pod that handed over.
@@ -652,8 +714,10 @@ pod that handed over.
   hand-over, so that the old session is archived on its own, is the next
   step.
 - Budgets in money: a budget is the tree's weighted tokens from the
-  meter, read each minute, so a session can spend up to a minute past it
-  before it is asked, and its hand-over turn after that.
+  meter, read each minute (and the meter's records come a minute or two
+  late), so a session can spend that long past it before it is asked,
+  and up to `sessions.handover.cutAfter` of a turn after that before its
+  pod is stopped.
 
 **What the owner must grant to turn it on.**
 
@@ -666,7 +730,8 @@ pod that handed over.
   the nightly backup, and the space for them.
 - `lifecycle: sessions` on each agent it is for, and the parameters under
   `sessions:` (the grace, compaction, the lapse, the tiers' ages, the
-  hand-over's compactions and wait, the limits on running sessions).
+  hand-over's compactions, wait, cut and cap, the limits on running
+  sessions).
 - The meter in front of the model (`agent.modelCredential: proxy`): the
   lapse, compaction and budgets read its records, and without it a
   session is not compacted and no budget holds.
