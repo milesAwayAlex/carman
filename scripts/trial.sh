@@ -111,8 +111,9 @@ kube=(kubectl --context "$context" --namespace "$namespace")
 registry="${TRIAL_REGISTRY:-localhost:5050}"
 label="trial=$name"
 work=".local/trial/$name"
-# What the chart makes that a sandbox lets nobody but the installation make.
-refused='ServiceAccount Role RoleBinding NetworkPolicy'
+# What the chart makes that a sandbox lets nobody but the installation make
+# (the admission policy is cluster-scoped; trial.yaml turns it off too).
+refused='ServiceAccount Role RoleBinding NetworkPolicy ValidatingAdmissionPolicy ValidatingAdmissionPolicyBinding'
 # The kinds a trial leaves, for `down`.
 kinds=deployments,statefulsets,services,configmaps,secrets,cronjobs,jobs,pods,persistentvolumeclaims
 # The secrets the deploy script makes, and the trial labels after.

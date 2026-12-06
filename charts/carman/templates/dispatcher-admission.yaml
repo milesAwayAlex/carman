@@ -1,0 +1,214 @@
+{{- $sessionAgents := list }}
+{{- range $a := .Values.agents }}{{ if hasKey $a "lifecycle" }}{{ $sessionAgents = append $sessionAgents $a }}{{ end }}{{ end }}
+{{- if and .Values.dispatcher.enabled $sessionAgents .Values.sessions.deletePolicy }}
+{{- $ns := .Release.Namespace }}
+{{- $v := .Values }}
+{{- /* What the chart's CronJob templates name, which the dispatcher's Jobs
+are made from: kept in step with them by internal/chartcheck. */}}
+{{- $accounts := list "agent" "dreamer" }}
+{{- $claims := list }}
+{{- $hostPaths := $v.agent.hostPaths | default list }}
+{{- $sessionAccounts := list }}
+{{- $sessionHostPaths := $v.agent.hostPaths | default list }}
+{{- $volumeAccounts := list }}
+{{- $secrets := list $v.memory.tokensSecret $v.dispatcher.tokensSecret }}
+{{- if ne ($v.agent.modelCredential | default "pod") "proxy" }}{{ $secrets = append $secrets $v.agent.modelSecret }}{{ end }}
+{{- if $v.backup.enabled }}
+{{- $accounts = append $accounts "backup" }}
+{{- $volumeAccounts = list "backup" "session-reduce" }}
+{{- $secrets = append $secrets $v.backup.secret }}
+{{- end }}
+{{- if $v.agent.warm.enabled }}
+{{- $accounts = append $accounts "agent-warm" }}
+{{- if eq (toString $v.agent.warm.credential) "basic" }}{{ $secrets = append $secrets $v.agent.warm.secret }}{{ end }}
+{{- end }}
+{{- if $v.agent.sessionStorage }}{{ $claims = append $claims "agent-sessions" }}{{ end }}
+{{- range $v.agents }}
+{{- $account := ternary (printf "agent-%s" .name) "agent" (and (kindIs "map" .google) .google.serviceAccount $v.cloud.google.audience | empty | not) }}
+{{- if .interactive }}
+{{- if $v.backup.enabled }}{{ $claims = append $claims (printf "home-agent-%s-0" .name) }}{{ end }}
+{{- else }}
+{{- $accounts = append $accounts $account }}
+{{- $hostPaths = concat $hostPaths (.hostPaths | default list) }}
+{{- end }}
+{{- if hasKey . "lifecycle" }}
+{{- $sessionAccounts = append $sessionAccounts $account }}
+{{- $sessionHostPaths = concat $sessionHostPaths (.hostPaths | default list) }}
+{{- end }}
+{{- end }}
+{{- $cache := ternary "agent-session-caches" "" (not (empty $v.sessions.cache.storage)) }}
+{{- $match := printf "request.userInfo.username == \"system:serviceaccount:%s:dispatcher\"" $ns }}
+# The dispatcher's rights on PVCs, pods and Jobs, held by the cluster
+# (ADR new-session-lifecycle, "The dispatcher's rights"). RBAC grants them
+# on every such object of the namespace; these policies look at the
+# dispatcher's account alone and refuse it what the session runner and the
+# CronJob templates do not do. Cluster-scoped, so named for the namespace.
+#
+# Deletes: only the runner's volumes, pods and Jobs.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: dispatcher-deletes-{{ $ns }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ $ns }}
+    resourceRules:
+      - {apiGroups: [""], apiVersions: ["*"], resources: ["persistentvolumeclaims", "pods"], operations: ["DELETE"]}
+      - {apiGroups: ["batch"], apiVersions: ["*"], resources: ["jobs"], operations: ["DELETE"]}
+  matchConditions:
+    - name: dispatcher
+      expression: {{ $match | quote }}
+  variables:
+    - name: lifecycle
+      expression: >-
+        has(oldObject.metadata.labels) && "lifecycle" in oldObject.metadata.labels
+        ? oldObject.metadata.labels["lifecycle"] : ""
+  validations:
+    - expression: >-
+        request.resource.resource != "persistentvolumeclaims" ||
+        (variables.lifecycle == "session" && oldObject.metadata.name.startsWith("session-"))
+      messageExpression: >-
+        "the dispatcher deletes only a session's volume (session-..., labelled lifecycle=session), not "
+        + oldObject.metadata.name
+    - expression: >-
+        request.resource.resource == "persistentvolumeclaims" ||
+        variables.lifecycle in ["session", "volume-job"]
+      messageExpression: >-
+        "the dispatcher deletes only a session's " + request.resource.resource
+        + " (labelled lifecycle=session or volume-job), not " + oldObject.metadata.name
+---
+# Volumes: only a session's, made empty (a clone of another claim would
+# copy what is on it).
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: dispatcher-volumes-{{ $ns }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ $ns }}
+    resourceRules:
+      - {apiGroups: [""], apiVersions: ["*"], resources: ["persistentvolumeclaims"], operations: ["CREATE"]}
+  matchConditions:
+    - name: dispatcher
+      expression: {{ $match | quote }}
+  validations:
+    - expression: >-
+        object.metadata.name.startsWith("session-") && has(object.metadata.labels)
+        && "lifecycle" in object.metadata.labels && object.metadata.labels["lifecycle"] == "session"
+      messageExpression: >-
+        "the dispatcher makes only a session's volume (session-..., labelled lifecycle=session), not "
+        + object.metadata.name
+    - expression: "!has(object.spec.dataSource) && !has(object.spec.dataSourceRef)"
+      messageExpression: '"the dispatcher makes a session''s volume empty, not from another: " + object.metadata.name'
+---
+# Jobs: a session's (lifecycle=session) as its agent's CronJob makes it,
+# with its own volume and the shared caches; a volume job
+# (lifecycle=volume-job) on session volumes only; any other as the CronJob
+# templates make them. None reaches the node, and the reduce's account gets
+# nothing (no secret, no token, no volume but its scratch and the session's).
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: dispatcher-jobs-{{ $ns }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ $ns }}
+    resourceRules:
+      - {apiGroups: ["batch"], apiVersions: ["*"], resources: ["jobs"], operations: ["CREATE"]}
+  matchConditions:
+    - name: dispatcher
+      expression: {{ $match | quote }}
+  variables:
+    - name: kind
+      expression: >-
+        has(object.metadata.labels) && "lifecycle" in object.metadata.labels
+        ? object.metadata.labels["lifecycle"] : ""
+    - name: spec
+      expression: object.spec.template.spec
+    - name: account
+      expression: 'has(variables.spec.serviceAccountName) ? variables.spec.serviceAccountName : "default"'
+    - name: volumes
+      expression: "has(variables.spec.volumes) ? variables.spec.volumes : []"
+    - name: containers
+      expression: "variables.spec.containers + (has(variables.spec.initContainers) ? variables.spec.initContainers : [])"
+    - name: claims
+      expression: "variables.volumes.filter(v, has(v.persistentVolumeClaim)).map(v, v.persistentVolumeClaim.claimName)"
+    - name: hostPaths
+      expression: "variables.volumes.filter(v, has(v.hostPath)).map(v, v.hostPath.path)"
+    - name: accounts
+      expression: >-
+        variables.kind == "session" ? {{ $sessionAccounts | uniq | toJson }}
+        : variables.kind == "volume-job" ? {{ $volumeAccounts | toJson }} : {{ without ($accounts | uniq) "session-reduce" | toJson }}
+    - name: secrets
+      expression: {{ $secrets | uniq | toJson | quote }}
+    - name: secretsNamed
+      expression: >-
+        variables.volumes.all(v,
+          (!has(v.secret) || (has(v.secret.secretName) && v.secret.secretName in variables.secrets)) &&
+          (!has(v.projected) || !has(v.projected.sources) || v.projected.sources.all(s,
+            !has(s.secret) || (has(s.secret.name) && s.secret.name in variables.secrets)))) &&
+        variables.containers.all(c,
+          (!has(c.env) || c.env.all(e, !has(e.valueFrom) || !has(e.valueFrom.secretKeyRef) ||
+            (has(e.valueFrom.secretKeyRef.name) && e.valueFrom.secretKeyRef.name in variables.secrets))) &&
+          (!has(c.envFrom) || c.envFrom.all(f, !has(f.secretRef) ||
+            (has(f.secretRef.name) && f.secretRef.name in variables.secrets))))
+  validations:
+    - expression: >-
+        !(has(variables.spec.hostNetwork) && variables.spec.hostNetwork) &&
+        !(has(variables.spec.hostPID) && variables.spec.hostPID) &&
+        !(has(variables.spec.hostIPC) && variables.spec.hostIPC) &&
+        variables.containers.all(c, !has(c.securityContext) || !has(c.securityContext.privileged) || !c.securityContext.privileged)
+      messageExpression: '"the dispatcher makes no Job on the node''s network, processes or IPC, or privileged: " + object.metadata.name'
+    - expression: >-
+        variables.volumes.all(v, has(v.configMap) || has(v.secret) || has(v.emptyDir) || has(v.projected)
+          || has(v.downwardAPI) || has(v.persistentVolumeClaim) || has(v.hostPath))
+      messageExpression: '"the dispatcher''s Jobs mount configMap, secret, emptyDir, projected, downwardAPI, claim or hostPath volumes only: " + object.metadata.name'
+    - expression: >-
+        variables.account in variables.accounts &&
+        (!has(variables.spec.serviceAccount) || variables.spec.serviceAccount == variables.account)
+      messageExpression: >-
+        "the dispatcher's " + (variables.kind == "" ? "" : variables.kind + " ") + "Job "
+        + object.metadata.name + " may not run as " + variables.account
+    - expression: >-
+        variables.kind == "session" ? variables.claims.all(c, c.startsWith("session-") || c == {{ $cache | quote }})
+        : variables.kind == "volume-job" ? variables.claims.all(c, c.startsWith("session-"))
+        : variables.claims.all(c, c in {{ $claims | uniq | toJson }})
+      messageExpression: '"the dispatcher''s Job " + object.metadata.name + " mounts a claim its kind does not: " + variables.claims.join(", ")'
+    - expression: >-
+        variables.kind == "session" ? variables.hostPaths.all(p, p in {{ $sessionHostPaths | uniq | toJson }})
+        : variables.kind == "volume-job" ? variables.hostPaths.size() == 0
+        : variables.hostPaths.all(p, p in {{ $hostPaths | uniq | toJson }})
+      messageExpression: '"the dispatcher''s Job " + object.metadata.name + " mounts a node directory no template names: " + variables.hostPaths.join(", ")'
+    - expression: variables.secretsNamed
+      messageExpression: '"the dispatcher''s Job " + object.metadata.name + " reads a secret no template names"'
+    - expression: >-
+        variables.account != "session-reduce" ||
+        (variables.kind == "volume-job" &&
+         has(variables.spec.automountServiceAccountToken) && !variables.spec.automountServiceAccountToken &&
+         variables.volumes.all(v, has(v.emptyDir) || (has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName.startsWith("session-"))) &&
+         variables.containers.all(c, !has(c.envFrom) && (!has(c.env) || c.env.all(e, !has(e.valueFrom)))))
+      messageExpression: '"the reduce''s Job " + object.metadata.name + " is given nothing: no token, secret, variable from elsewhere, or volume but its scratch and the session''s"'
+{{- range list "deletes" "volumes" "jobs" }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: dispatcher-{{ . }}-{{ $ns }}
+spec:
+  policyName: dispatcher-{{ . }}-{{ $ns }}
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ $ns }}
+{{- end }}
+{{- end }}

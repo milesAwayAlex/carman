@@ -489,9 +489,10 @@ sessions' pods are counted in a dispatcher pool of their own
 (`sessions.maxRunning`, 3), apart from `dispatcher.maxRunning`, a wake to
 compact first among them. The dispatcher needs the right to make and delete PVCs, and to delete
 its ended Jobs and pods, in its namespace (a new right, granted with the
-deploy), and an admission policy refuses its account every such delete,
-and every volume it makes, but the runner's own (labelled `lifecycle`;
-`sessions.deletePolicy`).
+deploy), and admission policies refuse its account every such delete,
+and every volume it makes, but the runner's own (labelled `lifecycle`),
+and every Job it makes with an account, claim, node directory or secret
+that no CronJob template names (`sessions.deletePolicy`).
 
 ### A session's storage tiers (ADR new-session-lifecycle, proposed)
 

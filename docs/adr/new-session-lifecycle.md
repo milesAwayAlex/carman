@@ -486,19 +486,34 @@ left for later.
   read, so an object made again under the name is not the one deleted. A
   refusal is recorded (`lifecycle.session.delete.refused`) and the object
   left; the cold step's delete is then dropped. The cluster holds it there
-  too: a ValidatingAdmissionPolicy and its binding
-  (`dispatcher-deletes-NAMESPACE`, rendered with the Role's new rights)
-  look at the dispatcher's account alone, in its namespace, and refuse its
-  delete of a PVC not named `session-...` and labelled `lifecycle=session`,
-  of a pod or Job not labelled `lifecycle=session` or `volume-job`, and its
-  making of a volume that is not so named and labelled. The Role gives no
-  update or patch on them, so the dispatcher cannot label an object to
-  make it deletable. The policy is cluster-scoped (Kubernetes 1.30 or
-  later), so a deploy that may not make one sets `sessions.deletePolicy:
-  false`, and then only the code holds it
-  (`scripts/check-dispatcher-deletes.sh CONTEXT` tries it on a cluster).
-  A trial's dispatcher is not looked at: in the sandbox, agents may delete
-  anything already, and run a pod as any account there. Until a trial's has it,
+  too, with three ValidatingAdmissionPolicies and their bindings
+  (`dispatcher-deletes|volumes|jobs-NAMESPACE`, rendered with the Role's
+  new rights), which look at the dispatcher's account alone, in its
+  namespace. Deletes: a PVC only when named `session-...` and labelled
+  `lifecycle=session`, a pod or Job only when labelled `lifecycle=session`
+  or `volume-job`. Volumes made: only so named and labelled, and empty (no
+  `dataSource`: a clone of the library would copy it). Jobs made, which
+  RBAC lets it make with any pod spec: none on the node's network,
+  processes or IPC, none privileged, volumes of the kinds the templates
+  use; a session's Job (`lifecycle=session`) as its agent's account, on
+  `session-...` claims and the sessions' caches, with its agent's node
+  directories; a volume job as the tier's or the reduce's account, on
+  `session-...` claims only; any other Job only with the accounts, claims,
+  node directories and secrets the chart's CronJob templates name. A Job
+  as the reduce's account gets nothing: no token, no secret, no volume but
+  its scratch and the session's. Those lists are written into the policy
+  from the values, and `internal/chartcheck` renders several installations
+  and checks they are exactly what the CronJob templates name. The Role
+  gives no update or patch, so nothing can be relabelled into reach. The
+  policies are cluster-scoped (Kubernetes 1.30 or later): a deploy that
+  may not make them sets `sessions.deletePolicy: false`, and a trial's
+  values do (`scripts/check-dispatcher-admission.sh CONTEXT` tries them on
+  a cluster). What they hold is the dispatcher's code to its own; its
+  token, taken, still has what the templates have together (a Job as the
+  backup's account with its secret and the agents' homes, as an agent with
+  the model's credential), and every session's volume. A trial's dispatcher is
+  not looked at: in the sandbox, agents may delete anything already, and
+  run a pod as any account there. Until a trial's has it,
   `sessions.volume.madeElsewhere` (a trial's setting, off by default) takes
   a session's volume as made by the trial's check; off, a refused create is
   an error on the session's record. Under it a restore names its new volume
@@ -640,7 +655,8 @@ pod that handed over.
 - The dispatcher's wider Role: PVCs, pods and Jobs of the namespace, get,
   list, create and delete, which reaches every volume there (see "The
   dispatcher's rights"), held to the runner's own objects by the code and
-  by an admission policy, a cluster-scoped object the deploy makes.
+  by admission policies, cluster-scoped objects the deploy makes, which
+  also hold the Jobs it makes to what the CronJob templates name.
 - The backup store's use for sessions' cold copies and archives, beside
   the nightly backup, and the space for them.
 - `lifecycle: sessions` on each agent it is for, and the parameters under

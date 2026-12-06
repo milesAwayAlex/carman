@@ -46,3 +46,7 @@ dreamer:
     requests: {cpu: 50m, memory: 128Mi}
     limits: {memory: 768Mi}
 agents: []
+# The dispatcher's delete policy is cluster-scoped, which a sandbox may not
+# make; a trial's dispatcher is not held by it (ADR new-session-lifecycle).
+sessions:
+  deletePolicy: false

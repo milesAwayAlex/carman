@@ -53,7 +53,7 @@ rules:
     # Each lifecycle session's own volume (ADR new-session-lifecycle):
     # made at its start, and removed only by the tiers, once copied to the
     # store, and only one the runner made (named session-ID). These deletes
-    # are held to the runner's objects by dispatcher-deletes.yaml.
+    # are held to the runner's objects by dispatcher-admission.yaml.
     resources: ["persistentvolumeclaims"]
     verbs: ["get", "list", "create", "delete"]
   - apiGroups: ["batch"]
