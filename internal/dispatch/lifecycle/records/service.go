@@ -1033,6 +1033,24 @@ func (s *Service) FinishOwn(ctx context.Context, session, state string, r Result
 	if !ok || t.Routine == "" {
 		return Task{}, fmt.Errorf("%w: only a scheduled routine's task is finished by its session's pod; task %s runs none", ErrInvalid, ss.Task)
 	}
+	if ss.HandoverAsked != nil && limited(ss.HandoverAsked.Why) {
+		// Asked to hand over at a limit, the run ended without: what it
+		// said is its hand-over, by the dispatcher, and the task is held
+		// as any task at its limit (ADR 0102), not finished half-done.
+		// A limit lifted since withdraws the request, and it finishes.
+		text := strings.TrimSpace(r.Report)
+		if text == "" {
+			text = r.First
+		}
+		if len(text) > 30<<10 {
+			text = text[:30<<10] + "\n\n(cut here: the rest is in the session's /session/routine.log)"
+		}
+		text = "The routine's run ended after it was asked to hand over at its task's limit, without a hand-over of its own; what it said:\n\n" + text
+		held, err := s.handOver(ctx, actor{who: "dispatcher", owns: true}, ss.Task, session, text, false)
+		if !errors.Is(err, errWithdrawn) {
+			return held, err
+		}
+	}
 	// The run is over: nothing is left to settle its children, which the
 	// reconciler cancels after the grace, as at a deadline.
 	return s.finish(ctx, actor{who: message.AgentAddress(ss.Agent), session: session, task: ss.Task}, ss.Task, state, r, true)

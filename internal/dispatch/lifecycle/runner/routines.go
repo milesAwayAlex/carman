@@ -143,7 +143,11 @@ func (r *Runner) StartRoutines(ctx context.Context, a dispatch.Attempt, run Rout
 		if ok && a.Wake != nil && a.Wake.Event == nil && t.State == records.Escalated {
 			// Held at a limit, its hand-over written (ADR 0102): the owner,
 			// told, extends it or cancels it; the run is over.
-			return r.endAttempt(ctx, a, dispatch.OutcomeFailed, nil, fmt.Sprintf("the routine %s reached a limit and its task %s is held for the owner, with its hand-over (%s): dispatcher task extend %s, or cancel it", name, id, t.Waits, id))
+			rest := ""
+			if later := run.Routines[i+1:]; len(later) > 0 {
+				rest = "; " + strings.Join(later, ", ") + " does not run in this tick"
+			}
+			return r.endAttempt(ctx, a, dispatch.OutcomeFailed, nil, fmt.Sprintf("the routine %s reached a limit and its task %s is held for the owner, with its hand-over: dispatcher task extend %s, or cancel it%s (%s)", name, id, id, rest, t.Waits))
 		}
 		if ok && a.Wake != nil && a.Wake.Event == nil {
 			// Its time and the wrap-up's are over: as a Job at its

@@ -54,8 +54,14 @@ routine's harness reads between tool calls), and at the limit given the
 wrap-up turn and asked for a hand-over; a turn still running after
 `cutAfter` is cut and the dispatcher writes the hand-over. The task,
 top-level, is then held for the owner, who is told with the hand-over.
-The tick, woken past the wrap-up, leaves a held task as it is and fails,
-naming it and `dispatcher task extend ID`: the owner's extension, even
+A routine's run that ends after it was asked to hand over at the limit,
+without a hand-over of its own (its tools may not reach the command; a
+model may write its status as its answer and stop), is not finished
+half-done: what it said becomes the dispatcher's hand-over, and the task
+is held the same way; a limit lifted since withdraws the request, and
+the run finishes its task. The tick, woken past the wrap-up, leaves a
+held task as it is and fails, naming it, `dispatcher task extend ID`
+and the routines after it that do not run in that tick: the owner's extension, even
 after the tick, lets the routine go on. A session that takes a
 routine's task over (after the owner's extension, or at its second
 compaction) runs the routine again in its own conversation, given the

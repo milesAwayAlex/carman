@@ -201,7 +201,8 @@ func TestR2_ATickPastItsTimeLeavesAHeldRoutineToTheOwner(t *testing.T) {
 	if task.State != records.Escalated {
 		t.Errorf("the held routine's task = %s %+v; want left escalated for the owner", task.State, task.Result)
 	}
-	if f2 := h.ended[RoutineEvent(attempt(2, nil).Name)]; f2.Outcome != dispatch.OutcomeFailed || !strings.Contains(f2.Message, "held for the owner") {
+	if f2 := h.ended[RoutineEvent(attempt(2, nil).Name)]; f2.Outcome != dispatch.OutcomeFailed || !strings.Contains(f2.Message, "held for the owner") ||
+		!strings.Contains(f2.Message, "distil-notes does not run in this tick") {
 		t.Errorf("the tick ended %+v; want failed, the routine held for the owner", f2)
 	}
 }
@@ -281,6 +282,39 @@ func TestR6_ARoutineThatLeftAChildStillFinishesItsTask(t *testing.T) {
 	task, _, _ = h.records.Task(ctx, task.ID)
 	if task.State != records.Done {
 		t.Errorf("task %s %+v; want done though a child is unsettled", task.State, task.Result)
+	}
+}
+
+// A routine's run that ends after it was asked to hand over at its
+// task's limit, without handing over, is not finished half-done: what it
+// said is the dispatcher's hand-over, and the task is held for the owner
+// (ADR 0102). With no such request it finishes as it ended.
+func TestR6_ARoutineAskedAtItsLimitIsHeldNotFinished(t *testing.T) {
+	for _, over := range []bool{true, false} {
+		h := newScheduling(t)
+		ctx := context.Background()
+		h.runner.StartRoutines(ctx, attempt(1, nil), RoutineRun{Agent: "builder", Routines: []string{"tidy"}, Budget: 1000})
+		task, _, _ := h.records.Task(ctx, RoutineTask(tick.ID, "tidy"))
+		sid := task.Sessions[0]
+		h.pod("p1", sid)
+		h.report(t, "p1", Report{Session: sid, Kind: KindPod, Lifecycle: Start, Harness: "2.1.332"})
+		h.report(t, "p1", Report{Session: sid, Kind: KindTurn, Routine: "tidy"})
+		if over {
+			if err := h.records.Observe(ctx, map[string]records.Seen{sid: {Agent: "builder", Last: h.now, Weighted: 1200}}); err != nil {
+				t.Fatal(err)
+			}
+			if asked, _, err := h.records.Handovers(ctx); err != nil || asked != 1 {
+				t.Fatalf("asked %d, %v; want the session asked to hand over at its budget", asked, err)
+			}
+		}
+		h.report(t, "p1", Report{Session: sid, Kind: KindIdle, Finish: records.Done, Result: "Status: half of the entries merged; the rest is left."})
+		task, _, _ = h.records.Task(ctx, task.ID)
+		switch {
+		case over && (task.State != records.Escalated || len(task.Handovers) != 1 || !strings.Contains(task.Handovers[0].Text, "half of the entries merged")):
+			t.Errorf("past its budget: task %s, hand-overs %+v; want held for the owner with the run's words as its hand-over", task.State, task.Handovers)
+		case !over && (task.State != records.Done || len(task.Handovers) != 0):
+			t.Errorf("within its budget: task %s, hand-overs %d; want done", task.State, len(task.Handovers))
+		}
 	}
 }
 
