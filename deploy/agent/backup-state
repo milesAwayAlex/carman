@@ -174,9 +174,20 @@ restic check --quiet || failed="$failed check"
 
 if [ -n "$failed" ]; then
     echo "backup-state: failed:$failed" >&2
-    # The owner hears of it, where the installation has a way to tell them.
-    if command -v notify-owner >/dev/null 2>&1; then
-        notify-owner --urgency today --importance high "The nightly backup failed" \
+    # The owner hears of it, where the installation has a way to tell them:
+    # through the image's wrapper, which records the call, and from where
+    # the installation's commands are mounted, which this pod's PATH (no
+    # agent-env here) does not name.
+    notify=""
+    if [ -x /etc/agent/bin/notify-owner ] && [ -x /usr/local/lib/agent-notify/notify-owner ]; then
+        notify=/usr/local/lib/agent-notify/notify-owner
+    elif [ -x /etc/agent/bin/notify-owner ]; then
+        notify=/etc/agent/bin/notify-owner
+    elif command -v notify-owner >/dev/null 2>&1; then
+        notify=notify-owner
+    fi
+    if [ -n "$notify" ]; then
+        "$notify" --urgency today --importance high "The nightly backup failed" \
             "Not copied or not checked:$failed. The job's log says why; the copies made before tonight are untouched." || true
     fi
     exit 1

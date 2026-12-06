@@ -13,6 +13,7 @@ import (
 
 	"carman/internal/dispatch"
 	"carman/internal/dispatch/kube"
+	"carman/internal/dispatch/message"
 )
 
 type fakeLog struct {
@@ -284,5 +285,62 @@ func TestR10ANoticeIsCheckedBeforeItIsHandedOn(t *testing.T) {
 	}
 	if replaced != 3 {
 		t.Errorf("%d replacements recorded", replaced)
+	}
+}
+
+// TestR10EveryNoticeIsRecordedWithWhoRaisedItAndWhy: a notice handed on is
+// recorded as notice.sent, and one withheld as notice.withheld, each with
+// its words, who raised it and the event behind it: for a message the
+// dispatcher sent of its own, what made it send that; for a message of a
+// session's, that session; for what the dispatcher saw, the event itself.
+// A pass read again records nothing twice.
+func TestR10EveryNoticeIsRecordedWithWhoRaisedItAndWhy(t *testing.T) {
+	ctx := context.Background()
+	f := &fakeLog{}
+	n := &Notifier{Log: f, Class: "notify", Context: "CTX", Namespace: "ns", Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	n.Pass(ctx)
+	f.add(TypeMessage, "m1", message.Message{ID: "m1", From: "dispatcher", Agent: "dispatcher", To: "owner", Body: "The model's account b was refused by the API.",
+		Because: &message.Cause{Event: "meter/model.binding/x1", Type: "model.binding", Source: "meter", Subject: "b"}})
+	f.add(TypeMessage, "m2", message.Message{ID: "m2", From: "session/s-1234567890", Agent: "builder", Name: "review", To: "owner", Body: "A review waits."})
+	f.add(kube.TypeRunMissed, "agent-y", kube.RunMissed{CronJob: "agent-y", Tick: time.Date(2026, 11, 24, 6, 0, 0, 0, time.UTC)})
+	n.Enabled = true
+	for range 2 {
+		if err := n.Pass(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var sent []Given
+	for _, r := range f.recs {
+		if r.Type == TypeSent {
+			var g Given
+			if err := json.Unmarshal(r.Data, &g); err != nil {
+				t.Fatal(err)
+			}
+			sent = append(sent, g)
+		}
+	}
+	if len(sent) != 3 || len(f.submitted) != 3 {
+		t.Fatalf("recorded %d notices for %d submitted, want 3 and 3: %+v", len(sent), len(f.submitted), sent)
+	}
+	if g := sent[0]; g.RaisedBy != "dispatcher" || g.Because == nil || g.Because.Type != "model.binding" || g.Because.Event != "meter/model.binding/x1" ||
+		g.About != TypeMessage || !strings.Contains(g.Text, "account b was refused") || g.Task != f.submitted[0].ID {
+		t.Errorf("the dispatcher's own message: %+v", g)
+	}
+	if g := sent[1]; g.RaisedBy != "session/s-1234567890 (agent builder, session review)" || g.Because == nil || g.Because.Type != TypeMessage {
+		t.Errorf("a session's message: %+v (because %+v)", g, g.Because)
+	}
+	if g := sent[2]; g.RaisedBy != "dispatcher" || g.Because == nil || g.Because.Type != kube.TypeRunMissed || g.Title != "agent-y did not run" {
+		t.Errorf("what the dispatcher saw: %+v", g)
+	}
+	// Switched off, the record says the same.
+	n.Enabled = false
+	f.add(TypeMessage, "m3", message.Message{ID: "m3", From: "dispatcher", Agent: "dispatcher", To: "owner", Body: "Session x was cut.",
+		Because: &message.Cause{Event: "session.cut/x", Type: "session.cut", Source: "messages"}})
+	n.Pass(ctx)
+	r := f.recs[len(f.recs)-1]
+	var g Given
+	json.Unmarshal(r.Data, &g)
+	if r.Type != TypeWithheld || g.RaisedBy != "dispatcher" || g.Because == nil || g.Because.Type != "session.cut" || g.Title == "" {
+		t.Errorf("withheld: %s %+v", r.Type, g)
 	}
 }

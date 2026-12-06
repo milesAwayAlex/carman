@@ -29,6 +29,7 @@ import (
 
 	"carman/internal/dispatch"
 	"carman/internal/dispatch/kube"
+	"carman/internal/dispatch/message"
 	"carman/internal/secret"
 )
 
@@ -61,6 +62,91 @@ type Notice struct {
 	Urgency    string `json:"urgency"`    // now, today, whenever
 	Importance string `json:"importance"` // high, normal, low
 	Event      string `json:"event"`      // the event it is about
+}
+
+// TypeSent records a notice handed on to be sent, and TypeCalled a call of
+// the installation's notify-owner that an agent or a job made itself: with
+// TypeWithheld and TypeReplaced, every notice to the owner is in the log,
+// with who or what raised it and why, for whoever reads the log.
+const (
+	TypeSent   = "notice.sent"
+	TypeCalled = "notice.called"
+)
+
+// Types are the types of the records of notices.
+var Types = []string{TypeSent, TypeWithheld, TypeReplaced, TypeCalled}
+
+// Given is a notice of the dispatcher's as the log keeps it (notice.sent,
+// notice.withheld): its words as they went, and who or what raised it and
+// why.
+type Given struct {
+	Notice
+	// About is the type of the event it is about (Notice.Event).
+	About string `json:"about"`
+	// RaisedBy is who raised it: the sender of a message to the owner, or
+	// the dispatcher for what it saw in its log.
+	RaisedBy string `json:"raised_by"`
+	// Because is the event that made it: the one it is about, or, for a
+	// message the dispatcher sent of its own, what made it send that.
+	Because *message.Cause `json:"because,omitempty"`
+	// Replaced says its words were replaced before they went (notice.replaced).
+	Replaced bool `json:"replaced,omitempty"`
+	// Task is the notice task that sends it.
+	Task string `json:"task,omitempty"`
+}
+
+// Called is a call of the installation's notify-owner as the log keeps it
+// (notice.called): what was asked to be sent, who asked, and how the
+// command ended.
+type Called struct {
+	Title      string `json:"title"`
+	Text       string `json:"text"`
+	Urgency    string `json:"urgency,omitempty"`
+	Importance string `json:"importance,omitempty"`
+	Link       string `json:"link,omitempty"`
+	// By is the caller as the dispatcher knows it by its token: its role,
+	// and its agent where it is an agent's pod.
+	By    string `json:"by"`
+	Agent string `json:"agent,omitempty"`
+	Pod   string `json:"pod,omitempty"`
+	// Session is the session it ran in, where the dispatcher knows it as
+	// the caller's; Claimed one it was told and does not.
+	Session string `json:"session,omitempty"`
+	Claimed string `json:"claimed_session,omitempty"`
+	// Task is the dispatcher's task the caller ran for, as it said.
+	Task string `json:"task,omitempty"`
+	// Exit is the command's exit code; nil where it was not said.
+	Exit *int `json:"exit,omitempty"`
+	// Withheld says what of its words the log does not keep, if anything.
+	Withheld string    `json:"withheld,omitempty"`
+	At       time.Time `json:"at"`
+}
+
+// raised says who raised the notice an event gives, and why.
+func raised(r dispatch.Record) (string, *message.Cause) {
+	self := message.CauseOf(r.Event)
+	if r.Type != TypeMessage {
+		return "dispatcher", &self
+	}
+	var m message.Message
+	if json.Unmarshal(r.Data, &m) != nil {
+		return "dispatcher", &self
+	}
+	if m.From == "dispatcher" {
+		if m.Because != nil {
+			return "dispatcher", m.Because
+		}
+		return "dispatcher", &self
+	}
+	who := m.From
+	if m.Agent != "" && m.From != message.AgentAddress(m.Agent) {
+		who += " (agent " + m.Agent
+		if m.Name != "" {
+			who += ", session " + m.Name
+		}
+		who += ")"
+	}
+	return who, &self
 }
 
 // Log is what the reader needs of the dispatcher.
@@ -231,21 +317,31 @@ func (n *Notifier) handle(ctx context.Context, r dispatch.Record) error {
 	if !ok {
 		return nil
 	}
-	no, err := n.checked(ctx, r, no)
+	sent, err := n.checked(ctx, r, no)
 	if err != nil {
 		return err
 	}
+	given := Given{Notice: sent, About: r.Type, Replaced: sent != no}
+	given.RaisedBy, given.Because = raised(r)
 	if !n.Enabled {
-		data, _ := json.Marshal(no)
+		data, _ := json.Marshal(given)
 		return n.Log.Emit(ctx, dispatch.Event{ID: TypeWithheld + "/" + r.ID, Type: TypeWithheld, Source: Source, Subject: r.Subject, Data: data})
 	}
+	no = sent
 	payload, _ := json.Marshal(kube.Payload{Env: map[string]string{
 		"TASK_TITLE": no.Title, "TASK_TEXT": no.Text, "TASK_URGENCY": no.Urgency, "TASK_IMPORTANCE": no.Importance,
 	}})
-	return n.Log.Submit(ctx, dispatch.TaskSpec{
+	if err := n.Log.Submit(ctx, dispatch.TaskSpec{
 		ID: TaskID(r.ID), Class: n.Class, Priority: 1000, Payload: payload,
 		AttemptTimeout: 10 * time.Minute,
-	})
+	}); err != nil {
+		return err
+	}
+	// After the task: a pass that stops between the two submits again,
+	// which does nothing, and records it then.
+	given.Task = TaskID(r.ID)
+	data, _ := json.Marshal(given)
+	return n.Log.Emit(ctx, dispatch.Event{ID: TypeSent + "/" + r.ID, Type: TypeSent, Source: Source, Subject: r.Subject, Data: data})
 }
 
 func (n *Notifier) isNotice(taskID string) bool { return strings.HasPrefix(taskID, "notice/") }

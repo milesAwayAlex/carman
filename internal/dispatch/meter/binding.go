@@ -84,6 +84,13 @@ type Would struct {
 	// Of a move after such a stay: how many of the session's answers were
 	// passed on to it with the account's rejected standing made allowed.
 	Withheld int `json:"withheld,omitempty"`
+	// Of a rest: what found it (the session whose request was refused, or
+	// a reading of the account by name: Reading, by Agent's job), and how
+	// many sessions were bound to the account then, of those the limit
+	// binds. Nil where a meter did not count.
+	AskedBy string `json:"asked_by,omitempty"`
+	Reading bool   `json:"reading,omitempty"`
+	Bound   *int   `json:"bound,omitempty"`
 	// Of a hold: when the proxy was told, which is before it was followed.
 	Said *time.Time `json:"said,omitempty"`
 	At   time.Time  `json:"at"`
@@ -1490,7 +1497,14 @@ func (b *Bindings) Answered(a Answered) {
 					extra = fmt.Sprintf("compact, over %s tokens, within %d requests or %s", tokens(b.compactOver()), b.compactWithin(), b.compactWait())
 				}
 			}
-			b.tell(Would{Kind: "rested", From: a.Actual, Model: a.Model, Limit: k, Until: r.Until, Standing: &info, Agent: a.Agent, Over: r.Over, Extra: extra, Why: why, At: now})
+			bound := 0
+			for _, x := range b.byID {
+				if x.Account == a.Actual && (!r.Own || x.Model == a.Model) {
+					bound++
+				}
+			}
+			b.tell(Would{Kind: "rested", From: a.Actual, Model: a.Model, Limit: k, Until: r.Until, Standing: &info, Agent: a.Agent, Over: r.Over, Extra: extra, Why: why, At: now,
+				AskedBy: a.Session, Reading: a.Reading, Bound: &bound})
 		case r.Named && r.Until > st.Rests[k]:
 			// Refused again while it rests, naming a later reset: the rest
 			// is the longer; not a new one.

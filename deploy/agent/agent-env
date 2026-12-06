@@ -26,6 +26,11 @@ fi
 # Commands of this installation's own (scripts/deploy.sh CONTEXT tool FILE),
 # and the harness where its installer puts it.
 export PATH="/etc/agent/bin:$HOME/.local/bin:$PATH"
+# Where the installation has a notify-owner, the image's wrapper of it is
+# first: it runs that one, then records the call in the dispatcher's log.
+if [ -x /etc/agent/bin/notify-owner ] && [ -x /usr/local/lib/agent-notify/notify-owner ]; then
+    export PATH="/usr/local/lib/agent-notify:$PATH"
+fi
 # Where the installation's skills are laid out for the harness (agent_skills):
 # what runs a restricted routine reads it from here.
 export AGENT_SKILLS_TREE="${AGENT_SKILLS_TREE:-/tmp/agent-skills}"

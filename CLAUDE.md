@@ -222,7 +222,12 @@ Built so far:
   answers with `dispatch reply`; the dreamer is written to by name and
   writes only to the owner and in answer (ADR 0070); agents named in
   `dreamer.writtenBy` may write to it too (ADR
-  0083, proposed).
+  0083, proposed). Every notice is recorded with who or what raised it
+  and why: the dispatcher's as `notice.sent` (or `notice.withheld`), with
+  the event behind a message it sent of its own, and each call of
+  `notify-owner` as `notice.called`, by the image's wrapper of that
+  command, failing open; readers list them with `dispatcher notices` (ADR
+  new-every-notice-is-recorded, proposed).
 
 - The warm image (ADR 0041): agents' jobs start from the agent
   image with the harness already in it, made in the cluster by a job

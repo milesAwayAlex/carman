@@ -444,7 +444,8 @@ func (s *Service) Resume(ctx context.Context) error {
 				return err
 			}
 			data, _ := json.Marshal(map[string]any{"session": x.ID, "name": x.Name, "agent": x.Agent, "cuts": x.Cuts, "gave_up": true})
-			_ = s.Store.Emit(ctx, dispatch.Event{ID: TypeSessionCut + "/" + x.ID + "/gave-up/" + x.CutAt.Format(time.RFC3339Nano), Type: TypeSessionCut, Source: Source, Subject: x.ID, Data: data})
+			gaveUp := dispatch.Event{ID: TypeSessionCut + "/" + x.ID + "/gave-up/" + x.CutAt.Format(time.RFC3339Nano), Type: TypeSessionCut, Source: Source, Subject: x.ID, Data: data}
+			_ = s.Store.Emit(ctx, gaveUp)
 			// The owner is told, once for a row of cuts: an error that
 			// lasts (a limit, a harness that may not change the model)
 			// leaves the session idle until somebody starts a turn in it.
@@ -467,7 +468,7 @@ func (s *Service) Resume(ctx context.Context) error {
 			}
 			if err := s.fromDispatcher(ctx, Owner, fmt.Sprintf("Session %s of agent %s ended %d turns in a row on an error of the model's API, the last at %s, and the dispatcher no longer tells it to go on.%s\n\n"+
 				"It is idle and nothing of it is lost. A message to it, or a line typed in its window, starts a turn; if the error still holds, that turn ends the same way.",
-				or(x.Name, short(x.ID)), x.Agent, x.Cuts, x.CutAt.UTC().Format("2006-01-02 15:04 UTC"), last)); err != nil {
+				or(x.Name, short(x.ID)), x.Agent, x.Cuts, x.CutAt.UTC().Format("2006-01-02 15:04 UTC"), last), CauseOf(gaveUp)); err != nil {
 				return err
 			}
 			continue
@@ -483,7 +484,7 @@ func (s *Service) Resume(ctx context.Context) error {
 			"Go on with what you were doing; if you were in the middle of a step, look at what it left before doing it again. "+
 			"This message is from the dispatcher, which tells a session whose turn was cut to go on, at most %d times in a row.",
 			x.CutAt.Format("15:04 UTC"), x.Cuts, MaxCuts)
-		if err := s.fromDispatcher(ctx, SessionAddress(x.ID), body); err != nil {
+		if err := s.fromDispatcher(ctx, SessionAddress(x.ID), body, Cause{Type: TypeSessionCut, Source: Source, Subject: x.ID}); err != nil {
 			return err
 		}
 	}

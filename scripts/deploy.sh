@@ -56,6 +56,7 @@
 #                                       is attached to at its window
 #   scripts/deploy.sh CONTEXT dispatch status [ID]   what the dispatcher runs, what waits and why, the last runs
 #   scripts/deploy.sh CONTEXT dispatch log [--type T] [--after N] [--last N]   its log
+#   scripts/deploy.sh CONTEXT dispatch notices [--last N]   the notices to the owner: who or what raised each, and why
 #   scripts/deploy.sh CONTEXT dispatch submit CLASS [ID] [--priority N] ...   start a run of the CronJob CLASS
 #                                       through the dispatcher (ADR 0042)
 #   scripts/deploy.sh CONTEXT dispatch plan [--json]   the plan of the model's budget: which account the proxy should hold
@@ -707,7 +708,7 @@ build_agent() {
     local root="$build_root/agent"
     rm -rf "$root" && mkdir -p "$root"
     linux_cmem "$root" with-dispatcher
-    cp deploy/agent/Dockerfile deploy/agent/run-routine deploy/agent/usage-reading deploy/agent/backup-state deploy/agent/warm-harness deploy/agent/agent-env deploy/agent/agent-session deploy/agent/agent-attach deploy/agent/agent-resume deploy/agent/agent-open deploy/agent/agent-definition deploy/agent/agent-view deploy/agent/agent-wake deploy/agent/child-harness deploy/agent/oauth-credential deploy/agent/attention.md deploy/agent/renew-credential deploy/agent/settings.json "$root/"
+    cp deploy/agent/Dockerfile deploy/agent/run-routine deploy/agent/usage-reading deploy/agent/backup-state deploy/agent/warm-harness deploy/agent/agent-env deploy/agent/notify-owner deploy/agent/agent-session deploy/agent/agent-attach deploy/agent/agent-resume deploy/agent/agent-open deploy/agent/agent-definition deploy/agent/agent-view deploy/agent/agent-wake deploy/agent/child-harness deploy/agent/oauth-credential deploy/agent/attention.md deploy/agent/renew-credential deploy/agent/settings.json "$root/"
     cp -R routines "$root/routines"
     # A new tag whenever anything in it changes.
     # CARMAN_AGENT_BASE names an image to build on in place of the plain one:
@@ -1508,7 +1509,7 @@ dreamer)
     ;;
 dispatch)
     case "${3:-}" in
-    status | log | submit | emit | deployed | peers | send | reply | inbox | read | message | watch | improve | lift | limit | timed | plan | priority | account)
+    status | log | notices | submit | emit | deployed | peers | send | reply | inbox | read | message | watch | improve | lift | limit | timed | plan | priority | account)
         # Messages (ADR 0045) are sent and read as the owner; and the list
         # of improvements to the platform (ADR 0058).
         dispatch_client "${@:3}"
@@ -1573,7 +1574,7 @@ EOF
         *) die "say: dispatch owner-token new, or dispatch owner-token back" ;;
         esac
         ;;
-    *) die "say: dispatch status [ID], dispatch log, dispatch submit CLASS [ID], dispatch emit TYPE, dispatch dump > FILE, dispatch restore FILE, dispatch owner-token new|back, or for messages: dispatch peers, send TO 'TEXT', reply ID 'TEXT', inbox [--read], read ID, message ID, watch SESSION; for the list of improvements: dispatch improve [list|show ID|agree ID|decline ID 'WHY'|...]" ;;
+    *) die "say: dispatch status [ID], dispatch log, dispatch notices, dispatch submit CLASS [ID], dispatch emit TYPE, dispatch dump > FILE, dispatch restore FILE, dispatch owner-token new|back, or for messages: dispatch peers, send TO 'TEXT', reply ID 'TEXT', inbox [--read], read ID, message ID, watch SESSION; for the list of improvements: dispatch improve [list|show ID|agree ID|decline ID 'WHY'|...]" ;;
     esac
     ;;
 *)

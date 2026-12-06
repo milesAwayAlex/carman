@@ -1,0 +1,145 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"sort"
+	"strconv"
+	"strings"
+
+	"carman/internal/dispatch/api"
+	"carman/internal/dispatch/notice"
+)
+
+// noticeCmd records a call of the installation's notify-owner
+// (notice.called), as the image's wrapper of it does after it ran:
+//
+//	dispatcher notice [--urgency U] [--importance I] [--link URL] [--exit N] TITLE TEXT
+//
+// The session is DISPATCHER_SESSION's, the task TASK_ID's.
+func noticeCmd(ctx context.Context, c *api.Client, pos []string, flags map[string][]string) error {
+	if len(pos) == 0 || len(pos) > 2 {
+		return errors.New("say: notice [--urgency U] [--importance I] [--link URL] [--exit N] TITLE [TEXT]")
+	}
+	req := api.NoticeCall{Title: pos[0], Urgency: one(flags, "urgency", ""), Importance: one(flags, "importance", ""),
+		Link: one(flags, "link", ""), Session: session(flags), Task: os.Getenv("TASK_ID")}
+	if len(pos) == 2 {
+		req.Text = pos[1]
+	}
+	if v := one(flags, "exit", ""); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil {
+			return fmt.Errorf("--exit is a whole number: %w", err)
+		}
+		req.Exit = &n
+	}
+	var out map[string]string
+	if err := c.Do(ctx, http.MethodPost, "/v1/notices", nil, req, &out); err != nil {
+		return err
+	}
+	fmt.Println("recorded", out["id"])
+	return nil
+}
+
+// noticesCmd lists the records of notices to the owner, the latest last:
+// those the dispatcher sent or withheld, with who raised each and why, and
+// the calls of notify-owner agents and jobs made themselves.
+func noticesCmd(ctx context.Context, c *api.Client, flags map[string][]string, w io.Writer) error {
+	last := one(flags, "last", "20")
+	var all []api.Record
+	for _, typ := range notice.Types {
+		var recs []api.Record
+		if err := c.Do(ctx, http.MethodGet, "/v1/events", url.Values{"type": {typ}, "last": {last}}, nil, &recs); err != nil {
+			return err
+		}
+		all = append(all, recs...)
+	}
+	sort.Slice(all, func(i, j int) bool { return all[i].Seq < all[j].Seq })
+	if n, err := strconv.Atoi(last); err == nil && len(all) > n {
+		all = all[len(all)-n:]
+	}
+	if one(flags, "json", "") != "" {
+		return json.NewEncoder(w).Encode(all)
+	}
+	if len(all) == 0 {
+		fmt.Fprintln(w, "no notice is recorded")
+		return nil
+	}
+	for _, r := range all {
+		fmt.Fprintln(w, noticeLine(r))
+	}
+	return nil
+}
+
+// noticeLine is one record of a notice, in a line.
+func noticeLine(r api.Record) string {
+	when := r.Time.UTC().Format("2006-01-02 15:04")
+	switch r.Type {
+	case notice.TypeCalled:
+		var c notice.Called
+		_ = json.Unmarshal(r.Data, &c)
+		who := c.By
+		if c.Session != "" {
+			who += ", session " + short(c.Session)
+		} else if c.Claimed != "" {
+			who += ", says session " + short(c.Claimed)
+		}
+		if c.Task != "" {
+			who += ", task " + c.Task
+		}
+		how := "exit unknown"
+		if c.Exit != nil {
+			how = "exit " + strconv.Itoa(*c.Exit)
+		}
+		return fmt.Sprintf("%s  called    by %s (notify-owner, %s): %s", when, who, how, oneLine(c.Title, 120))
+	case notice.TypeReplaced:
+		var m map[string]string
+		_ = json.Unmarshal(r.Data, &m)
+		return fmt.Sprintf("%s  replaced  the notice of %s: its words held %s", when, m["event"], m["why"])
+	}
+	var g notice.Given
+	_ = json.Unmarshal(r.Data, &g)
+	word := "sent    "
+	if r.Type == notice.TypeWithheld {
+		word = "withheld"
+	}
+	why := g.About
+	if b := g.Because; b != nil {
+		why = b.Type
+		if b.Source != "" {
+			why += " from " + b.Source
+		}
+		if b.Event != "" {
+			why += " (" + b.Event + ")"
+		}
+	}
+	return fmt.Sprintf("%s  %s  raised by %s, on %s: %s", when, word, orNone(g.RaisedBy), orNone(why), oneLine(g.Title, 120))
+}
+
+func short(id string) string {
+	if len(id) > 8 {
+		return id[:8]
+	}
+	return id
+}
+
+func orNone(s string) string {
+	if s == "" {
+		return "(not said)"
+	}
+	return s
+}
+
+func oneLine(s string, most int) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if r := []rune(s); len(r) > most {
+		s = string(r[:most]) + "…"
+	}
+	return s
+}

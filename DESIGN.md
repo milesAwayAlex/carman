@@ -115,6 +115,17 @@ A notice's words are checked before they are handed on: one that looks
 like a credential or matches a shape the installation names
 (`dispatcher.notices.withhold`) is replaced by one saying where to read it,
 recorded as `notice.replaced`; words without a shape are not caught.
+Every notice to the owner is in the log, with who or what raised it and
+why (ADR new-every-notice-is-recorded, proposed): one the dispatcher
+hands on as `notice.sent` (withheld, as `notice.withheld`), naming the
+sender of a message to the owner, or, for a message the dispatcher sends
+of its own, the event that made it send it (`because` on the message);
+and a call of the installation's `notify-owner` that an agent or a job
+makes itself as `notice.called`, recorded by the image's wrapper of that
+command after it ran, by the caller's token, failing open. `notice.*` is
+the dispatcher's to write, and an agent named as a reader of the log
+reads these whole (`dispatcher notices`), not the words of messages
+between others.
 (2026-11-25) Such a run has its agent's time limit (the Job's deadline,
 plus ten minutes; thirty minutes where there is none) and records its cost
 as `run.usage`, as a routine's run does.
@@ -760,7 +771,11 @@ which are the weakest parts. Three things are meant to keep that manageable:
   the account in a header that the meter follows for that job's pods
   alone (as it knows them, by address) and takes off every request; such
   a request binds no session, and its answer is recorded as that
-  account's standing, a resting account's too.
+  account's standing, a resting account's too. The owner is told when an
+  account begins to rest, with what found it (a session's request or
+  the reading) and how many sessions were bound to it; a refusal the
+  reading found with no session bound is recorded and not told (ADR
+  new-every-notice-is-recorded).
   Which account it should hold is computed by the dispatcher from the
   readings, with no model (`dispatcher plan`; ADR
   0077, proposed): each account's room after

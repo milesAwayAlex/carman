@@ -100,6 +100,9 @@ spec:
                     secretKeyRef:
                       name: {{ .Values.dispatcher.tokensSecret }}
                       key: backup
+                # Where a notice of a failed night is recorded (notice.called).
+                - name: DISPATCHER_URL
+                  value: http://dispatcher:{{ .Values.dispatcher.service.port }}
                 {{- end }}
                 {{- if .Values.backup.installation }}
                 # The installation's own definition, as a git bundle the
