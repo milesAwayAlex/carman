@@ -22,8 +22,9 @@ spec:
 # What the dispatcher may do in its namespace, and nothing more: make Jobs
 # from the CronJobs' templates, follow every Job to its end, read every
 # CronJob's schedule to know what runs to expect, and read a Job's pods for
-# the exit code and why it failed, with the last lines of its log. It deletes nothing and changes nothing it
-# did not make.
+# the exit code and why it failed, with the last lines of its log. It changes
+# nothing it did not make. With the lifecycle on, it deletes only what that
+# made (session volumes, ended Jobs and their pods), as dispatcher-admission.yaml holds it.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
