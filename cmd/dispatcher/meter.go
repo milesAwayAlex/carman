@@ -297,6 +297,17 @@ func meterCmd(ctx context.Context) error {
 			default:
 				return fmt.Errorf("METER_EXTRA_USAGE is avoid, use or compact; got %q", extra)
 			}
+			// The rule that orders a new session's accounts (ADR
+			// new-placement-edf), and the other one recorded beside it.
+			switch rule := envOr("METER_PLACEMENT", meter.RuleFiveHourFirst); rule {
+			case meter.RuleFiveHourFirst:
+			case "shadow":
+				bindings.Rule, bindings.Shadow = meter.RuleFiveHourFirst, meter.RuleSoonestReset
+			case meter.RuleSoonestReset:
+				bindings.Rule, bindings.Shadow = meter.RuleSoonestReset, meter.RuleFiveHourFirst
+			default:
+				return fmt.Errorf("METER_PLACEMENT is %s, shadow or %s; got %q", meter.RuleFiveHourFirst, meter.RuleSoonestReset, rule)
+			}
 			for _, n := range strings.Split(os.Getenv("METER_BINDING_ORDER"), ",") {
 				if n = strings.TrimSpace(n); n != "" {
 					bindings.Order = append(bindings.Order, n)

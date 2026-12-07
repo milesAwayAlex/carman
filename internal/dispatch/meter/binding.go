@@ -59,6 +59,12 @@ type Would struct {
 	// placement; Actual the account the request went out on.
 	Turns  string `json:"taking_turns,omitempty"`
 	Actual string `json:"actual,omitempty"`
+	// Of a placement: the rule that placed it, and where the shadow rule
+	// (Bindings.Shadow) would have placed it, and why.
+	Rule      string `json:"rule,omitempty"`
+	OtherRule string `json:"other_rule,omitempty"`
+	OtherTo   string `json:"other_to,omitempty"`
+	OtherWhy  string `json:"other_why,omitempty"`
 	// Of a move: the limit refused, until when the account rests for it,
 	// the answer's own standing, and the cached prompt the session would
 	// have had to write again on the account it moves to.
@@ -228,6 +234,11 @@ type Bindings struct {
 	// Order, when set, comes before the learned order: the accounts named,
 	// in that order, then the rest.
 	Order []string
+	// Rule is the learned order a new session's accounts are tried in
+	// (ADR new-placement-edf): RuleFiveHourFirst when empty, or
+	// RuleSoonestReset. Shadow, when set, is the other rule, worked out at
+	// each placement and recorded beside it, deciding nothing.
+	Rule, Shadow string
 	// UseExtra says what a new session does when every account rests and
 	// one of them is past its limit and answered all the same, on extra
 	// usage, which is paid for apart from the plan. False (avoid): it goes
@@ -304,6 +315,22 @@ type Bindings struct {
 	pendingHold string
 	pendingAt   time.Time
 }
+
+// The learned orders of the accounts a new session is placed on.
+const (
+	// RuleFiveHourFirst: accounts whose answers carry a five-hour window
+	// before those whose do not, then the week that ends soonest (ADR 0088).
+	RuleFiveHourFirst = "five-hour-first"
+	// RuleSoonestReset: the account whose room for the session's model
+	// expires soonest, the more room first where two expire within an hour
+	// of each other (ADR new-placement-edf).
+	RuleSoonestReset = "soonest-reset"
+)
+
+// sameDeadline is how close two resets are to be taken for the same one:
+// a reading's reset moves a little between answers, and two accounts
+// whose room expires within an hour lose about as much either way.
+const sameDeadline = int64(time.Hour / time.Second)
 
 // most is how many models' own limits are kept for an account, and how
 // many models' requests sent elsewhere for a session: the names are the
@@ -628,12 +655,21 @@ func (b *Bindings) room(account, model string, now time.Time) (room, known bool)
 	return true, true
 }
 
-// candidates are the accounts a session may use, in the order of
-// preference: those the installation named first, in its order; then
-// accounts with a five-hour window before those without (a five-hour
-// window that is not used is lost within hours, a week's room is not);
-// then the one whose week ends soonest; then by name.
-func (b *Bindings) candidates(session, agent string, now time.Time) []string {
+// candidates are the accounts a session of a model may use, in the order
+// of preference: those the installation named first, in its order; then
+// by the rule (Bindings.Rule, or the rule given); then by name. Accounts
+// never read come after those read.
+//
+// RuleFiveHourFirst: accounts with a five-hour window before those
+// without, then the one whose week ends soonest.
+//
+// RuleSoonestReset: the one whose room for the model expires soonest:
+// the reset of its week, or of the model's own limit where that comes
+// first; where two expire within an hour of each other, the one with
+// more of that window left. The replay of the log behind ADR
+// new-placement-edf found it to lose the least room at resets, whatever
+// window an account has.
+func (b *Bindings) candidates(session, agent, model, rule string, now time.Time) []string {
 	var names []string
 	if b.Names != nil {
 		names = b.Names()
@@ -658,20 +694,45 @@ func (b *Bindings) candidates(session, agent string, now time.Time) []string {
 			named[n] = i + 1
 		}
 	}
+	if rule == "" {
+		rule = b.Rule
+	}
 	type of struct {
 		five bool
 		week int64
+		// The reset that ends the account's room for the model, and how
+		// much of that window is used.
+		ends int64
+		used float64
 	}
 	at := map[string]of{}
 	for _, n := range names {
 		if s := b.stand[n]; s != nil && !s.At.IsZero() {
-			at[n] = of{five: s.FiveHourWindow, week: brought(s.Stood, now).SevenDay.ResetsAt}
+			week := brought(s.Stood, now).SevenDay
+			o := of{five: s.FiveHourWindow, week: week.ResetsAt, ends: week.ResetsAt, used: week.Utilization}
+			if w, ok := s.Own[model]; ok && w.ResetsAt > now.Unix() && (o.ends == 0 || w.ResetsAt < o.ends) {
+				o.ends, o.used = w.ResetsAt, w.Utilization
+			}
+			at[n] = o
 		}
 	}
 	sort.SliceStable(names, func(i, j int) bool {
 		x, y := names[i], names[j]
 		if nx, ny := named[x], named[y]; nx != ny {
 			return nx != 0 && (ny == 0 || nx < ny)
+		}
+		if rule == RuleSoonestReset {
+			ex, ey := at[x].ends, at[y].ends
+			if (ex == 0) != (ey == 0) {
+				return ex != 0
+			}
+			if d := ex - ey; d >= sameDeadline || d <= -sameDeadline {
+				return ex < ey
+			}
+			if at[x].used != at[y].used {
+				return at[x].used < at[y].used
+			}
+			return x < y
 		}
 		if at[x].five != at[y].five {
 			return at[x].five
@@ -699,7 +760,12 @@ func (b *Bindings) candidates(session, agent string, now time.Time) []string {
 // more; refused, the message is sent again where the session is placed
 // then, and the rest stands.
 func (b *Bindings) place(session, agent, model string, now time.Time, try bool) (string, string) {
-	names := b.candidates(session, agent, now)
+	return b.placeBy(session, agent, model, "", now, try)
+}
+
+// placeBy is place by a rule: the bindings' own when empty.
+func (b *Bindings) placeBy(session, agent, model, rule string, now time.Time, try bool) (string, string) {
+	names := b.candidates(session, agent, model, rule, now)
 	if len(names) == 0 {
 		return "", "no account the session may use"
 	}
@@ -895,7 +961,7 @@ func (b *Bindings) Placement() Placement {
 // falls back to. The first is the one place chooses (not trying).
 func (b *Bindings) placeable(model string, now time.Time) []string {
 	var room, unknown []string
-	for _, n := range b.candidates("", "", now) {
+	for _, n := range b.candidates("", "", model, "", now) {
 		if _, until := b.resting(n, model, now); until != 0 {
 			continue
 		}
@@ -945,11 +1011,20 @@ func (b *Bindings) describe(account, model string, now time.Time) string {
 	return out + ")"
 }
 
+// rule is the rule that places: the bindings' own, five-hour first when
+// none is named.
+func (b *Bindings) rule() string {
+	if b.Rule == "" {
+		return RuleFiveHourFirst
+	}
+	return b.Rule
+}
+
 // takeTurns is the account plain taking turns would give the next
 // session: the one after the last it gave, by name, among those the
 // session may use that do not rest for the model.
 func (b *Bindings) takeTurns(session, agent, model string, now time.Time) string {
-	names := b.candidates(session, agent, now)
+	names := b.candidates(session, agent, model, "", now)
 	sort.Strings(names)
 	var awake []string
 	for _, n := range names {
@@ -1088,8 +1163,14 @@ func (b *Bindings) Ask(q Asked) string {
 		s.trying = until != 0 && b.Live && q.Kept
 		b.byID[q.Session] = s
 		b.bound()
-		b.tell(Would{Kind: "placed", Session: s.Session, Agent: s.Agent, Model: s.Model, To: to, Why: why, Turns: s.Turns,
-			Actual: q.Actual, Readings: b.readings(now), At: now})
+		w := Would{Kind: "placed", Session: s.Session, Agent: s.Agent, Model: s.Model, To: to, Why: why, Turns: s.Turns,
+			Actual: q.Actual, Readings: b.readings(now), Rule: b.rule(), At: now}
+		if b.Shadow != "" && b.Shadow != w.Rule {
+			// Not trying: the shadow rule only says where it would go.
+			w.OtherRule = b.Shadow
+			w.OtherTo, w.OtherWhy = b.placeBy(q.Session, q.Agent, q.Model, b.Shadow, now, false)
+		}
+		b.tell(w)
 	}
 	if !q.Again {
 		s.before = s.Last

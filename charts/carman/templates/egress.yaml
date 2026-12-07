@@ -347,6 +347,10 @@ spec:
               value: {{ . | quote }}
             {{- end }}
             {{- end }}
+            {{- $placement := .placement | default "shadow" | toString }}
+            {{- if not (has $placement (list "five-hour-first" "shadow" "soonest-reset")) }}{{ fail (printf "egress.model.accounts.placement is five-hour-first, shadow (five-hour-first places, soonest-reset is recorded beside it) or soonest-reset; got %q" $placement) }}{{ end }}
+            - name: METER_PLACEMENT
+              value: {{ $placement }}
             {{- with .bindingOrder }}
             - name: METER_BINDING_ORDER
               value: {{ join "," . | quote }}

@@ -979,10 +979,17 @@ egress:
       # account its session moves to, and `dispatcher account hold NAME`
       # still puts everybody on one account at once. Run shadow first and
       # read it. `bindingOrder` names accounts to prefer, in order, above
-      # the learned order (accounts with a five-hour window first, then the
-      # week that ends soonest).
+      # the learned order, which `placement` names (ADR
+      # new-placement-edf): `five-hour-first` (accounts with a five-hour
+      # window first, then the week that ends soonest), `soonest-reset`
+      # (the account whose room for the session's model expires soonest,
+      # the more room first within an hour), or `shadow`: five-hour-first
+      # places and where soonest-reset would have placed each session is
+      # recorded beside it (`dispatcher account` says it). Either rule
+      # records the other's choice.
       binding: "off"
       bindingOrder: []
+      placement: shadow
       # An account with extra usage is answered past a limit of its plan,
       # and that is paid for apart from the plan. Such an account rests as
       # one refused: its sessions move where another account has room, and

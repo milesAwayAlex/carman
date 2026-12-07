@@ -127,7 +127,8 @@ func TestR10WhatTheShadowWouldHaveDone(t *testing.T) {
 // last kept says), `dispatcher account` says what was done, from the
 // records of what was done and not from a shadow's: where things went,
 // the sessions kept where they were when it began, a hold that gathered
-// them, and the moves.
+// them, and the moves; and where the other placement rule would have put
+// the sessions placed (ADR new-placement-edf).
 func TestR10WhatLiveBindingsDid(t *testing.T) {
 	now := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
 	did := func(at time.Time, w meter.Would) api.Record {
@@ -137,7 +138,7 @@ func TestR10WhatLiveBindingsDid(t *testing.T) {
 	told := []api.Record{
 		recordOf(meter.TypeBindingWould, now.Add(-5*time.Hour), meter.Would{Kind: "placed", Session: "shadowed", To: "b", Turns: "b", At: now.Add(-5 * time.Hour)}),
 		did(now.Add(-4*time.Hour), meter.Would{Kind: "adopted", To: "b", Requests: 6}),
-		did(now.Add(-3*time.Hour), meter.Would{Kind: "placed", Session: "11111111-aaaa", To: "a", Turns: "b"}),
+		did(now.Add(-3*time.Hour), meter.Would{Kind: "placed", Session: "11111111-aaaa", To: "a", Turns: "b", Rule: meter.RuleFiveHourFirst, OtherRule: meter.RuleSoonestReset, OtherTo: "b"}),
 		did(now.Add(-2*time.Hour), meter.Would{Kind: "rested", From: "a", Limit: "five_hour", Until: now.Add(time.Hour).Unix()}),
 		did(now.Add(-2*time.Hour), meter.Would{Kind: "moved", Session: "11111111-aaaa", Agent: "desk", Model: "claude-fable-5-2", From: "a", To: "b", Limit: "five_hour", Until: now.Add(time.Hour).Unix(), CacheTokens: 41000}),
 		did(now.Add(-time.Hour), meter.Would{Kind: "held", To: "a", Requests: 4}),
@@ -159,6 +160,7 @@ func TestR10WhatLiveBindingsDid(t *testing.T) {
 		"12-03 08:00: bindings began to decide; the 6 sessions at work stayed on account b",
 		"12-03 11:00: the proxy was told to hold account a; 4 sessions bound elsewhere came to it",
 		"sessions placed: a 1; plain taking turns would have placed: b 1",
+		"by the rule soonest-reset they would have been placed: b 1 (0 of 1 on the same account)",
 		"went out on:            a 1.2M tokens in 10 requests, b 37 tokens in 2 requests",
 		"moves on the API's refusal: 1, which had 41k tokens of prompt cache written again",
 	} {

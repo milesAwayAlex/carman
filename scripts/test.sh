@@ -523,6 +523,13 @@ if command -v helm >/dev/null; then
         { echo "the chart does not tell the meter to bind sessions to accounts in shadow, in the order given" >&2; exit 1; }
     "${bound[@]}" --set egress.model.accounts.binding=live | grep -A1 'name: METER_BINDING$' | grep -q 'value: live' ||
         { echo "the chart does not tell the meter that sessions' bindings decide (live)" >&2; exit 1; }
+    # The placement rule (ADR new-placement-edf): shadow unless said, the
+    # other two by name, and no other word.
+    p="$("${bound[@]}" --set egress.model.accounts.binding=live --set egress.model.accounts.placement=soonest-reset)"
+    grep -A1 'name: METER_PLACEMENT$' <<<"$b" | grep -q 'value: shadow' &&
+        grep -A1 'name: METER_PLACEMENT$' <<<"$p" | grep -q 'value: soonest-reset' ||
+        { echo "the chart does not tell the meter which rule places a new session (shadow unless said)" >&2; exit 1; }
+    if "${bound[@]}" --set egress.model.accounts.binding=live --set egress.model.accounts.placement=edf >/dev/null 2>&1; then echo "the chart takes a placement rule it does not know" >&2; exit 1; fi
     # Extra usage (an account answered past a limit, paid for apart from the
     # plan): avoided by new sessions unless the installation says use.
     grep -A1 'name: METER_EXTRA_USAGE$' <<<"$b" | grep -q 'value: avoid' &&
