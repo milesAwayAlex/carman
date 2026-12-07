@@ -17,8 +17,7 @@ import (
 
 // TestR7RecordSaysTheAccount: a pod's answers are recorded per account
 // they went out on (ADR new-limits-per-account), so that what a point of
-// each account costs can be measured; with one credential the record names
-// none, as before.
+// each account costs can be measured.
 func TestR7RecordSaysTheAccount(t *testing.T) {
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, AccountPrefix+"a"), []byte("cred-a\n"), 0o600)
