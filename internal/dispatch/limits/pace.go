@@ -175,6 +175,9 @@ func PaceOf(rs []Reading, ss []Spend, rates []Rate, now time.Time, c PaceConfig)
 			p.Why = fmt.Sprintf("the shared weeks' $%.0f to the target are expected to go to the other models' $%.0f: only decisions", p.Shared, p.Others)
 		}
 	}
+	if len(p.Accounts) == 0 {
+		p.Why = "no reading of its own window on any account yet"
+	}
 	if p.Step < 0 {
 		p.Fallback = c.Fallback
 	} else {

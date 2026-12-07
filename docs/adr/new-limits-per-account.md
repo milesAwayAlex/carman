@@ -66,17 +66,24 @@ and the one with a 1-hour lifetime are priced apart. The prices are a table
 in the code, overridable by the installation (`dispatcher.limits.prices`,
 model id to the five prices a million tokens). A model the table does not
 know is priced as its family (fable, opus, sonnet, haiku), and a family it
-does not know as the next stronger model it does know. Weighted tokens stay
+does not know as the strongest family, so that nothing unknown is counted
+as cheap. (A Haiku 5.5 prompt over 100K tokens costs more than the table
+says; that error is small in dollars.) Weighted tokens stay
 what the agents' limits and task budgets are counted in until rule 4 moves
 them.
 
 ### 2. The meter says the account
 
 Each `model.usage` record carries `account`: the account its requests
-went out on. A pod's tally is kept per account as well as per model. Before
-this, the account was the one held, or under live bindings the session's.
-Rule 3 falls back to that for records without the field: to the account held
-at the time, or to the session's binding where bindings were live.
+went out on. A pod's tally is kept per account as well as per model.
+Records from before this have no account. Rule 3 attributes them in this
+order:
+
+- an account held for the record's agent by name (`model.account.agents`);
+- the session's live binding (`model.binding`);
+- the account its model was sent to apart from the others
+  (`model.account.for`), until it comes back or the account held changes;
+- the account held for everybody (`model.account`).
 
 ### 3. A running estimate per account, window and model
 
@@ -97,8 +104,8 @@ the log and nothing else (`internal/dispatch/limits`):
   worth, so that what the account does after it decides the price within a
   day.
 - The estimate's confidence is said with it: low under 20 points, medium
-  under 100, high from 100 points on with the pieces within 30% of each
-  other. A price is recorded as `limits.rate` when it moves by 10% or more,
+  under 100, high from 100 points on with each piece of 5 points or more
+  since the last mid-window reset within 30% of the pooled price. A price is recorded as `limits.rate` when it moves by 10% or more,
   or when its confidence changes.
 - The shared windows are priced from every model's spending. The data
   says that dollars are the same across models there. The estimate keeps
@@ -139,8 +146,9 @@ model before its reset:
 - Its own window's points to the target (99%), at its own price.
 - Capped by the shared seven-day window's points to the same target, at
   that window's price.
-- None while the model is refused on the account, or the account rests for
-  it.
+- None while the latest reading of the model's own window on the account
+  refuses it. A rest the meter keeps for a model is not read here, since
+  the refusal that made it is in that reading.
 
 The other models draw on the shared weeks too, and their work can go to
 any account. So what they are expected to spend by the resets is taken off
@@ -231,9 +239,13 @@ lets each step's uses take the model, and how.
   installation makes the prices low, and so makes the room look larger
   than it is. A refusal is still final (rule 5): it falls back at once and
   waits for nothing.
-- Until the meter's records say the account (rule 2), the estimate falls
-  back to the account held, and to the bindings' sessions where bindings
-  were live. In the reference data that fallback was about 10% off in the
+- Until the meter's records say the account (rule 2), the estimate
+  attributes them as rule 2 says. In the reference data that fallback was about 10% off in the
   two days when sessions were bound to two accounts at once.
+- The readings and prices are only as honest as what writes them.
+  `limits.*` is reserved to the dispatcher. `usage.observed` is not,
+  because the reading job posts it with an agent's token. So an agent could
+  forge readings, and through them prices, resets and the pace. Reserving it
+  for the reading job's own token is for a later record.
 - Budgets in points (rule 4) and the pace's live mode are not built here.
   Each needs its own slice and its own week in shadow.

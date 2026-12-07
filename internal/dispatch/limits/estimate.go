@@ -259,7 +259,8 @@ func rateOf(k wkey, ps []piece) Rate {
 	}
 	for _, p := range ps {
 		d := (p.to.Used - p.from.Used) * 100
-		if d >= 5 && r.PerPoint > 0 {
+		// The pieces before a mid-window reset were at another plan's price.
+		if d >= 5 && r.PerPoint > 0 && !p.beforeDrop {
 			r.Spread = math.Max(r.Spread, math.Abs(p.dollars/d/r.PerPoint-1))
 		}
 	}

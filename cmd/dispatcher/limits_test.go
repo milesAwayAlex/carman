@@ -38,10 +38,13 @@ func TestR7LimitsFromTheLog(t *testing.T) {
 			Requests: 1, Tokens: map[string]int64{"output_tokens": out}, From: at, To: at})
 	}
 	l := limitsLog{
-		changes:  []dispatch.Record{limitsRec(1, TypeModelAccount, "x", t0.Add(-time.Hour), nil)},
+		changes: []dispatch.Record{limitsRec(1, TypeModelAccount, "x", t0.Add(-time.Hour), nil)},
+		// Desk held on y from 2.4h: its record at 2.5h with no account is y's.
+		agents: []dispatch.Record{limitsRec(8, meter.TypeModelAccountAgents, "y", t0.Add(144*time.Minute),
+			meter.AgentsChange{Account: "y", Agents: []string{"desk"}})},
 		readings: []dispatch.Record{read(2, 1, "x", 0.10, 0.20), read(5, 3, "x", 0.20, 0.40), read(6, 1, "y", 0, 0), read(9, 3, "y", 0.05, 0.10)},
-		// $40 a million output tokens: 0.5M is $20 on x, said and not said;
-		// 0.25M ($10) on y.
+		// $40 a million output tokens: 0.25M ($10) on x, said; 0.25M not
+		// said, during desk's hold on y; 0.25M on y, said.
 		usage: []dispatch.Record{use(3, 1.5, "x", 250_000), use(4, 2.5, "", 250_000), use(7, 2, "y", 250_000)},
 	}
 	c := limitsConfig{cfg: limits.DefaultPace(), pace: true}
@@ -50,7 +53,8 @@ func TestR7LimitsFromTheLog(t *testing.T) {
 	x, _ := limits.Of(rates, "x", "seven_day", "")
 	xf, _ := limits.Of(rates, "x", "seven_day_overage_included", "claude-fable-5-2")
 	y, _ := limits.Of(rates, "y", "seven_day", "")
-	if math.Abs(x.PerPoint-2) > 1e-9 || math.Abs(xf.PerPoint-1) > 1e-9 || math.Abs(y.PerPoint-2) > 1e-9 || len(resets) != 0 {
+	// x: $10 for 10 points of its week and 20 of its fable week; y: $20 for 5.
+	if math.Abs(x.PerPoint-1) > 1e-9 || math.Abs(xf.PerPoint-0.5) > 1e-9 || math.Abs(y.PerPoint-4) > 1e-9 || len(resets) != 0 {
 		t.Fatalf("rates: x %+v, x's fable %+v, y %+v", x, xf, y)
 	}
 	if p == nil || len(p.Accounts) != 2 || p.Step != 0 { // spending fast enough: decisions only
@@ -74,15 +78,21 @@ func TestR7LimitsFromTheLog(t *testing.T) {
 		t.Fatalf("a move under a tenth: %+v", e)
 	}
 	moved[0].PerPoint *= 1.2
-	if e := w.events(moved, nil, p, now.Add(3*time.Minute)); len(e) != 1 || e[0].Type != TypeLimitsRate {
+	e := w.events(moved, nil, p, now.Add(3*time.Minute))
+	if len(e) != 1 || e[0].Type != TypeLimitsRate {
 		t.Fatalf("a move of a fifth: %+v", e)
 	}
-	if e := w.events(moved, nil, p, now.Add(61*time.Minute)); len(e) != 1 || e[0].Type != TypeLimitsPace {
+	// The first price coming back is recorded again, under another id.
+	back := w.events(rates, nil, p, now.Add(10*time.Minute))
+	if len(back) != 1 || back[0].Type != TypeLimitsRate || back[0].ID == first[0].ID {
+		t.Fatalf("a price that comes back: %+v (first %s)", back, first[0].ID)
+	}
+	if e := w.events(rates, nil, p, now.Add(61*time.Minute)); len(e) != 1 || e[0].Type != TypeLimitsPace {
 		t.Fatalf("an hour on: %+v", e)
 	}
 	q := *p
 	q.Step = 3
-	if e := w.events(moved, nil, &q, now.Add(62*time.Minute)); len(e) != 1 || e[0].Type != TypeLimitsPace {
+	if e := w.events(rates, nil, &q, now.Add(62*time.Minute)); len(e) != 1 || e[0].Type != TypeLimitsPace {
 		t.Fatalf("a step's change: %+v", e)
 	}
 }

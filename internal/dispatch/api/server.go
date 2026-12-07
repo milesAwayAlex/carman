@@ -159,8 +159,10 @@ type Server struct {
 // watcher and the owner write (installation.*: what a deploy says it
 // deployed; lifecycle.*: the lifecycle's records, ADR
 // 0099; notice.*: the records of notices, which a caller
-// of notify-owner makes through /v1/notices); and, for model.*, the meter.
-var Reserved = []string{"task.", "job.", "schedule.", "installation.", records.Prefix, MeterPrefix, "notice."}
+// of notify-owner makes through /v1/notices; limits.*: the prices of a
+// point and the strongest model's pace, ADR new-limits-per-account); and,
+// for model.*, the meter.
+var Reserved = []string{"task.", "job.", "schedule.", "installation.", records.Prefix, MeterPrefix, "notice.", "limits."}
 
 // MeterPrefix is the prefix of the types the meter writes, and the only
 // ones it may.

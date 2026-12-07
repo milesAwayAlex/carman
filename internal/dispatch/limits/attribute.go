@@ -2,6 +2,7 @@ package limits
 
 import (
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -20,19 +21,50 @@ type Binding struct {
 	To      string
 }
 
+// AgentHold is an account held for named agents from a time
+// (model.account.agents); Release ends it for them.
+type AgentHold struct {
+	At      time.Time
+	Account string
+	Agents  []string
+	Release bool
+}
+
+// Aside is one model's requests going out on another account than the one
+// held from a time (model.account.for); To equal to Held ends it.
+type Aside struct {
+	At    time.Time
+	Model string
+	To    string
+	Held  string
+}
+
 // Attributor says which account a record without one went out on, for
-// the meter's records from before they said it: the session's live
-// binding where there was one, else the account held.
+// the meter's records from before they said it: an account held for its
+// agent by name, else its session's live binding, else the account its
+// model was sent to aside, else the account held.
 type Attributor struct {
-	held  []Held
-	sess  map[string][]Held
-	holds []Held
+	held   []Held
+	sess   map[string][]Held
+	holds  []Held
+	agents []AgentHold
+	asides map[string][]Held
 }
 
 // NewAttributor orders the changes.
-func NewAttributor(held []Held, bindings []Binding) *Attributor {
-	a := &Attributor{held: append([]Held(nil), held...), sess: map[string][]Held{}}
+func NewAttributor(held []Held, bindings []Binding, agents []AgentHold, asides []Aside) *Attributor {
+	a := &Attributor{held: append([]Held(nil), held...), sess: map[string][]Held{}, asides: map[string][]Held{},
+		agents: append([]AgentHold(nil), agents...)}
 	sort.SliceStable(a.held, func(i, j int) bool { return a.held[i].At.Before(a.held[j].At) })
+	sort.SliceStable(a.agents, func(i, j int) bool { return a.agents[i].At.Before(a.agents[j].At) })
+	sort.SliceStable(asides, func(i, j int) bool { return asides[i].At.Before(asides[j].At) })
+	for _, s := range asides {
+		to := s.To
+		if to == s.Held {
+			to = ""
+		}
+		a.asides[s.Model] = append(a.asides[s.Model], Held{s.At, to})
+	}
 	sort.SliceStable(bindings, func(i, j int) bool { return bindings[i].At.Before(bindings[j].At) })
 	for _, b := range bindings {
 		switch b.Kind {
@@ -59,8 +91,41 @@ func at(l []Held, t time.Time) (Held, bool) {
 	return l[i-1], true
 }
 
-// Account is the account a record of these sessions at t went out on.
-func (a *Attributor) Account(t time.Time, sessions []string) string {
+// agentAt is the account held at t for the agent by its name or the first
+// part of it (a trial's agents are trial/TRIAL/NAME).
+func (a *Attributor) agentAt(t time.Time, agent string) string {
+	named := map[string]string{}
+	for _, h := range a.agents {
+		if h.At.After(t) {
+			break
+		}
+		for _, n := range h.Agents {
+			if h.Release {
+				delete(named, n)
+			} else {
+				named[n] = h.Account
+			}
+		}
+	}
+	for n := agent; n != ""; {
+		if acc, ok := named[n]; ok {
+			return acc
+		}
+		i := strings.LastIndexByte(n, '/')
+		if i < 0 {
+			break
+		}
+		n = n[:i]
+	}
+	return ""
+}
+
+// Account is the account a record of this agent's, of this model and these
+// sessions, at t went out on.
+func (a *Attributor) Account(t time.Time, agent, model string, sessions []string) string {
+	if acc := a.agentAt(t, agent); acc != "" {
+		return acc
+	}
 	for _, s := range sessions {
 		b, ok := at(a.sess[s], t)
 		if !ok || b.Account == "" {
@@ -72,5 +137,10 @@ func (a *Attributor) Account(t time.Time, sessions []string) string {
 		return b.Account
 	}
 	h, _ := at(a.held, t)
+	// A model sent aside stays aside until it comes back or the account
+	// held changes.
+	if m, ok := at(a.asides[model], t); ok && m.Account != "" && !h.At.After(m.At) {
+		return m.Account
+	}
 	return h.Account
 }

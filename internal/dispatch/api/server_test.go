@@ -240,6 +240,9 @@ func TestR10MeterRole(t *testing.T) {
 		{"meter.pod.token", "GET", "/v1/events", "", 403},
 		{"meter.pod.token", "GET", "/v1/inbox", "", 403},
 		{"agent.pod.token", "POST", "/v1/events", `{"type":"model.usage","subject":"dreamer"}`, 403},
+		// R7: the prices of a point and the pace are the dispatcher's own.
+		{"agent.pod.token", "POST", "/v1/events", `{"type":"limits.rate","subject":"a"}`, 403},
+		{"meter.pod.token", "POST", "/v1/events", `{"type":"limits.pace","subject":"fable"}`, 403},
 		{"a", "POST", "/v1/events", `{"type":"model.usage","subject":"dreamer"}`, 403},
 		{"o", "POST", "/v1/events", `{"type":"model.usage","subject":"dreamer"}`, 200},
 	} {

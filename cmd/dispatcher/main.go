@@ -121,7 +121,8 @@ dispatcher plan [--json]                  the owner's: the plan of the model's b
                                           account the proxy should hold now and over the days ahead, what a reset loses
 dispatcher limits [--pace] [--json]       each account's price of a point of each window, in list-price dollars, as
                                           measured from what was spent while its readings moved; resets made outside
-                                          the installation; --pace: what the strongest model's pace would allow (shadow)
+                                          the installation; --pace: what the strongest model's pace would allow (shadow);
+                                          prices and target as this client's DISPATCHER_LIMITS_PRICES and _TARGET say
 
 The session lifecycle's tasks (ADR 0099; only where an agent's entry says lifecycle: sessions):
 dispatcher task create 'TITLE' --done 'CRITERION' [--brief 'TEXT'|-] [--agent A] [--model M] [--effort LEVEL]

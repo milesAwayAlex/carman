@@ -33,7 +33,7 @@ var (
 		"fable":  {8, 40, 10, 16, 0.20},
 		"opus":   {4, 20, 5, 8, 0.20},
 		"sonnet": {2, 10, 2.5, 4, 0.10},
-		"haiku":  {1, 5, 1.25, 2, 0.10},
+		"haiku":  {0.10, 0.50, 0.125, 0.20, 0.01},
 	}
 	familyOrder = []string{"haiku", "sonnet", "opus", "fable"}
 )
@@ -51,7 +51,7 @@ func Family(model string) string {
 
 // PriceOf is a model's price: its own, its family's, or the strongest
 // family's where neither is known, so that an unknown model is never
-// counted as free.
+// counted as cheap.
 func PriceOf(model string, own map[string]Price) Price {
 	if p, ok := own[model]; ok {
 		return p

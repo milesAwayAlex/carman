@@ -311,6 +311,9 @@ spec:
             {{- end }}
             {{- with .Values.dispatcher.limits }}
             {{- if .enabled }}
+            {{- if not (has (toString (.pace | default "off")) (list "off" "shadow")) }}
+            {{- fail (printf "dispatcher.limits.pace: %q is not off or shadow (live is not built)" (toString .pace)) }}
+            {{- end }}
             - name: DISPATCHER_LIMITS
               value: "on"
             - name: DISPATCHER_LIMITS_PACE

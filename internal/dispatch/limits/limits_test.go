@@ -119,8 +119,9 @@ func TestR7EstimateCutsAtResetsAndCaps(t *testing.T) {
 	}
 	r, _ := Of(rates, "x", "seven_day", "")
 	// Before the reset: $1000 for 100 points, counted as 20 points ($200);
-	// after it: $2000 for 100 points.
-	if !near(r.Points, 120) || !near(r.Dollars, 2200) || r.Pieces != 2 {
+	// after it: $2000 for 100 points. The spread is of the new plan's
+	// pieces only, so a steady new price is high confidence at once.
+	if !near(r.Points, 120) || !near(r.Dollars, 2200) || r.Pieces != 2 || r.Spread > 0.1 || r.Confidence != "high" {
 		t.Fatalf("rate: %+v", r)
 	}
 	// A new reset time starts a new run, with no reset recorded.
@@ -148,15 +149,27 @@ func TestR7AttributorFallsBackToBindingOrHeld(t *testing.T) {
 	a := NewAttributor([]Held{{t0, "a"}, {t0.Add(10 * time.Hour), "b"}},
 		[]Binding{{At: t0.Add(2 * time.Hour), Kind: "placed", Session: "s1", To: "c"},
 			{At: t0.Add(4 * time.Hour), Kind: "held", To: "a"},
-			{At: t0.Add(6 * time.Hour), Kind: "lapsed", Session: "s1"}})
+			{At: t0.Add(6 * time.Hour), Kind: "lapsed", Session: "s1"}},
+		// Trial's agents on b from 1h to 3h; fable aside on c from 7h to 8h.
+		[]AgentHold{{At: t0.Add(time.Hour), Account: "b", Agents: []string{"trial"}},
+			{At: t0.Add(3 * time.Hour), Agents: []string{"trial"}, Release: true}},
+		[]Aside{{At: t0.Add(7 * time.Hour), Model: "claude-fable-5-2", To: "c", Held: "a"},
+			{At: t0.Add(8 * time.Hour), Model: "claude-fable-5-2", To: "a", Held: "a"},
+			{At: t0.Add(9 * time.Hour), Model: "claude-fable-5-2", To: "c", Held: "a"}})
 	for _, c := range []struct {
-		h    float64
-		s    []string
-		want string
-	}{{1, []string{"s1"}, "a"}, {3, []string{"s1"}, "c"}, {5, []string{"s1"}, "a"}, {7, []string{"s1"}, "a"},
-		{3, []string{"s2"}, "a"}, {11, nil, "b"}, {-1, nil, ""}} {
-		if got := a.Account(t0.Add(time.Duration(c.h*float64(time.Hour))), c.s); got != c.want {
-			t.Fatalf("at %vh, %v: %q, want %q", c.h, c.s, got, c.want)
+		h            float64
+		agent, model string
+		s            []string
+		want         string
+	}{{1, "desk", "", []string{"s1"}, "a"}, {3, "desk", "", []string{"s1"}, "c"}, {5, "desk", "", []string{"s1"}, "a"},
+		{7, "desk", "", []string{"s1"}, "a"}, {3, "desk", "", []string{"s2"}, "a"}, {11, "desk", "", nil, "b"}, {-1, "desk", "", nil, ""},
+		// An account held for named agents, by the first part of the name.
+		{2, "trial/t1/agent", "", []string{"s1"}, "b"}, {3.5, "trial/t1/agent", "", nil, "a"},
+		// A model sent aside, until it comes back or the account held changes.
+		{7.5, "desk", "claude-fable-5-2", nil, "c"}, {7.5, "desk", "claude-opus-5-5", nil, "a"},
+		{8.5, "desk", "claude-fable-5-2", nil, "a"}, {9.5, "desk", "claude-fable-5-2", nil, "c"}, {10.5, "desk", "claude-fable-5-2", nil, "b"}} {
+		if got := a.Account(t0.Add(time.Duration(c.h*float64(time.Hour))), c.agent, c.model, c.s); got != c.want {
+			t.Fatalf("at %vh, %s %s %v: %q, want %q", c.h, c.agent, c.model, c.s, got, c.want)
 		}
 	}
 }
@@ -209,8 +222,12 @@ func TestR7PaceFallsBackWhenRefused(t *testing.T) {
 	c := DefaultPace()
 	rs, rates := paced("x", 1.0, t0.Add(48*time.Hour), "rejected")
 	p := PaceOf(rs, nil, rates, t0, c)
-	if p.Step != -1 || p.Fallback != "claude-opus-5-5" || p.Room != 0 || !strings.Contains(p.Accounts[0].Why, "at once") {
+	if p.Step != -1 || p.Fallback != "claude-opus-5-5" || p.Room != 0 || !strings.Contains(p.Accounts[0].Why, "at once") || p.Why != "" {
 		t.Fatalf("refused: %+v", p)
+	}
+	// No reading at all is said apart from no room.
+	if q := PaceOf(nil, nil, nil, t0, c); q.Step != -1 || !strings.Contains(q.Why, "no reading") {
+		t.Fatalf("no reading: %+v", q)
 	}
 	if l := strings.Join(p.Lines(), "\n"); !strings.Contains(l, "its work goes to claude-opus-5-5") {
 		t.Fatalf("lines: %s", l)

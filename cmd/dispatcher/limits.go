@@ -78,7 +78,7 @@ func limitsSettings() (limitsConfig, error) {
 
 // limitsLog is what the estimate reads, each in the log's order.
 type limitsLog struct {
-	readings, changes, usage, bindings []dispatch.Record
+	readings, changes, usage, bindings, agents, asides []dispatch.Record
 }
 
 // limitsInputs makes the estimate's readings and spending of the log's
@@ -123,7 +123,21 @@ func limitsInputs(l limitsLog, prices map[string]limits.Price) ([]limits.Reading
 		}
 		binds = append(binds, limits.Binding{At: b.Time, Kind: w.Kind, Session: w.Session, To: w.To})
 	}
-	attr := limits.NewAttributor(held, binds)
+	var agents []limits.AgentHold
+	for _, r := range l.agents {
+		var c meter.AgentsChange
+		if json.Unmarshal(r.Data, &c) == nil {
+			agents = append(agents, limits.AgentHold{At: r.Time, Account: c.Account, Agents: c.Agents, Release: c.Release})
+		}
+	}
+	var asides []limits.Aside
+	for _, r := range l.asides {
+		var sw meter.Switch
+		if json.Unmarshal(r.Data, &sw) == nil && sw.Model != "" {
+			asides = append(asides, limits.Aside{At: r.Time, Model: sw.Model, To: sw.To, Held: sw.Held})
+		}
+	}
+	attr := limits.NewAttributor(held, binds, agents, asides)
 	var ss []limits.Spend
 	for _, u := range l.usage {
 		var m meter.Record
@@ -136,7 +150,7 @@ func limitsInputs(l limitsLog, prices map[string]limits.Price) ([]limits.Reading
 		}
 		account := m.Account
 		if account == "" {
-			account = attr.Account(at, m.Sessions)
+			account = attr.Account(at, m.Agent, m.Model, m.Sessions)
 		}
 		if account == "" {
 			continue
@@ -162,10 +176,10 @@ func limitsEvent(typ, id, subject string, at time.Time, v any) dispatch.Event {
 	return dispatch.Event{ID: typ + "/" + id, Type: typ, Source: "dispatcher", Subject: subject, Time: at, Data: b}
 }
 
-// rateID names a price by what it says: the same price again is the same
-// event, and records nothing.
-func rateID(r limits.Rate) string {
-	return fmt.Sprintf("%s/%s/%s/%.3g/%s", r.Account, r.Window, r.Model, r.PerPoint, r.Confidence)
+// rateID names a price by what it says and when: a price that comes back
+// after another is recorded again, and the same look after a restart is not.
+func rateID(r limits.Rate, at time.Time) string {
+	return fmt.Sprintf("%s/%s/%s/%.3g/%s/%d", r.Account, r.Window, r.Model, r.PerPoint, r.Confidence, at.Unix()/300)
 }
 
 // limitsWatch is what has been recorded, so that only a change is.
@@ -193,7 +207,7 @@ func (w *limitsWatch) events(rates []limits.Rate, resets []limits.Reset, p *limi
 			continue
 		}
 		w.rates[k] = r
-		out = append(out, limitsEvent(TypeLimitsRate, rateID(r), r.Account, now, r))
+		out = append(out, limitsEvent(TypeLimitsRate, rateID(r, now), r.Account, now, r))
 	}
 	if p != nil && (p.Step != w.paceStep || now.Sub(w.paceAt) >= time.Hour) {
 		w.paceStep, w.paceAt = p.Step, now
@@ -237,7 +251,8 @@ func loadLimits(last func(context.Context, string, int) ([]dispatch.Record, erro
 			n   int
 			to  *[]dispatch.Record
 		}{{TypeUsageObserved, limitsReadings, &l.readings}, {TypeModelAccount, limitsChanges, &l.changes},
-			{meter.TypeModelUsage, limitsUsage, &l.usage}, {meter.TypeBinding, limitsBindings, &l.bindings}} {
+			{meter.TypeModelUsage, limitsUsage, &l.usage}, {meter.TypeBinding, limitsBindings, &l.bindings},
+			{meter.TypeModelAccountAgents, limitsChanges, &l.agents}, {meter.TypeModelAccountFor, limitsChanges, &l.asides}} {
 			if *f.to, err = last(ctx, f.typ, f.n); err != nil {
 				return l, err
 			}
@@ -267,7 +282,7 @@ func limitsCmd(ctx context.Context, c *api.Client, flags map[string][]string) er
 				return nil, err
 			}
 			for _, r := range page {
-				if !r.Time.Before(since) || typ == TypeModelAccount {
+				if !r.Time.Before(since) || typ == TypeModelAccount || typ == meter.TypeModelAccountAgents || typ == meter.TypeModelAccountFor || typ == meter.TypeBinding {
 					out = append(out, dispatch.Record{Seq: r.Seq, Event: r.Event})
 				}
 			}
@@ -281,7 +296,8 @@ func limitsCmd(ctx context.Context, c *api.Client, flags map[string][]string) er
 	for _, f := range []struct {
 		typ string
 		to  *[]dispatch.Record
-	}{{TypeUsageObserved, &l.readings}, {TypeModelAccount, &l.changes}, {meter.TypeModelUsage, &l.usage}, {meter.TypeBinding, &l.bindings}} {
+	}{{TypeUsageObserved, &l.readings}, {TypeModelAccount, &l.changes}, {meter.TypeModelUsage, &l.usage}, {meter.TypeBinding, &l.bindings},
+		{meter.TypeModelAccountAgents, &l.agents}, {meter.TypeModelAccountFor, &l.asides}} {
 		if *f.to, err = all(f.typ); err != nil {
 			return err
 		}
