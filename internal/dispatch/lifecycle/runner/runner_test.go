@@ -974,3 +974,52 @@ func TestR6_AWakeRacingAHandOverStartsNoPod(t *testing.T) {
 		t.Errorf("the next session's volume %q; want %q", n.Volume, vol)
 	}
 }
+
+// TestR7ASessionRecordsTheTierAskedAndAnswered (ADR new-agent-tiers): a
+// session's profile says the tier its task asked for (the agent's entry's
+// where the task named no model, none where it named one) and the tier
+// whose model and effort it starts on; its pod's runs are told the tier
+// asked, in place of the entry's; a routine with a ladder of its own asks
+// for that ladder's tier, or none.
+func TestR7ASessionRecordsTheTierAskedAndAnswered(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	c := asList(kube.Dig(h.api.cronjobs["agent-builder"], "spec", "jobTemplate", "spec", "template", "spec", "containers"))[0].(map[string]any)
+	c["env"] = append(asList(c["env"]), map[string]any{"name": "AGENT_TIER", "value": "work"},
+		map[string]any{"name": "CMEM_ROUTINE_MODELS_TIDY", "value": "claude-sonnet-5-5"}, map[string]any{"name": "AGENT_TIER_TIDY", "value": "scoped"},
+		map[string]any{"name": "CMEM_ROUTINE_MODELS_LOOK", "value": "claude-haiku-5-5"},
+		map[string]any{"name": "AGENT_TIERS", "value": `{"work":{"model":"claude-opus-5-5","effort":"high"},"scoped":{"model":"claude-sonnet-5-5","effort":"high"}}`})
+	for _, x := range []struct {
+		task            Task
+		asked, answered string
+	}{
+		{Task{}, "work", "work"},
+		{Task{Model: "claude-sonnet-5-5", Effort: "high", TierAsked: "scoped"}, "scoped", "scoped"},
+		{Task{Model: "claude-sonnet-5-5"}, "none", "scoped"},
+		{Task{Model: "claude-sonnet-5-5", Effort: "low"}, "none", "none"},
+		{Task{Routine: "tidy"}, "scoped", "scoped"},
+		{Task{Routine: "look"}, "none", "none"},
+	} {
+		p, err := h.runner.freeze(ctx, "agent-builder", x.task)
+		if err != nil || p.TierAsked != x.asked || p.TierAnswered != x.answered {
+			t.Errorf("%+v: %+v %v", x.task, p, err)
+		}
+	}
+	// Its pod's runs are told the tier asked: the task's, or none in
+	// place of the entry's where the task named a model.
+	for asked, want := range map[string]string{"scoped": "scoped", "none": ""} {
+		job := map[string]any{"spec": kube.Dig(h.api.cronjobs["agent-builder"], "spec", "jobTemplate", "spec")}
+		if err := h.runner.amend(job, Session{ID: "s1", Agent: "builder", Profile: Profile{TierAsked: asked}}, "vol", "start"); err != nil {
+			t.Fatal(err)
+		}
+		c := asList(kube.Dig(job, "spec", "template", "spec", "containers"))[0].(map[string]any)
+		if e := env(c); e["AGENT_TIER"] != want {
+			t.Errorf("asked %s: the pod's AGENT_TIER is %q", asked, e["AGENT_TIER"])
+		}
+	}
+	// No tiers in the template: nothing said.
+	h2 := newHarness(t)
+	if p, _ := h2.runner.freeze(ctx, "agent-builder", Task{}); p.TierAsked != "" || p.TierAnswered != "" {
+		t.Errorf("no tiers: %+v", p)
+	}
+}

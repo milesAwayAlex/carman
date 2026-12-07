@@ -132,6 +132,11 @@ type Task struct {
 	Agent  string `json:"agent"`
 	Model  string `json:"model,omitempty"`
 	Effort string `json:"effort,omitempty"`
+	// TierAsked is the tier it was made for, where its maker named one
+	// (or it inherited its parent's, or is a decision child): Model and
+	// Effort are then that tier's as it was (ADR new-agent-tiers). Not the
+	// storage tier of its sessions.
+	TierAsked string `json:"tier_asked,omitempty"`
 	// Budget is in weighted tokens (ADR 0064), zero for none; a child's
 	// is reserved out of its parent's at its creation and what it did not
 	// spend goes back when it finishes. Deadline is zero for none.
@@ -347,15 +352,21 @@ type Handover struct {
 
 // Profile is what a session runs on, frozen at its start.
 type Profile struct {
-	Image       string   `json:"image,omitempty"`
-	ImageDigest string   `json:"image_digest,omitempty"`
-	Harness     string   `json:"harness,omitempty"`
-	Model       string   `json:"model,omitempty"`
-	Effort      string   `json:"effort,omitempty"`
-	Flags       []string `json:"flags,omitempty"`
-	MCP         []string `json:"mcp,omitempty"`
-	Cwd         string   `json:"cwd,omitempty"`
-	Home        string   `json:"home,omitempty"`
+	Image       string `json:"image,omitempty"`
+	ImageDigest string `json:"image_digest,omitempty"`
+	Harness     string `json:"harness,omitempty"`
+	Model       string `json:"model,omitempty"`
+	Effort      string `json:"effort,omitempty"`
+	// TierAsked is the tier its task asked for, else its agent's entry's
+	// where the task named no model; TierAnswered the tier whose model and
+	// effort these are, "none" where none's are. Both empty where the
+	// installation has no tiers (ADR new-agent-tiers).
+	TierAsked    string   `json:"tier_asked,omitempty"`
+	TierAnswered string   `json:"tier_answered,omitempty"`
+	Flags        []string `json:"flags,omitempty"`
+	MCP          []string `json:"mcp,omitempty"`
+	Cwd          string   `json:"cwd,omitempty"`
+	Home         string   `json:"home,omitempty"`
 }
 
 // Copy is a session's volume in the restic repository.

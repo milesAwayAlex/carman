@@ -804,6 +804,17 @@ whose predecessor's volume went cold anyway is restored from that copy.
   says what a window will leave unused at the present rate. The dreamer and benchmark runs are
   backlog jobs.
 - Per run: `maxBudgetUsd` and `maxTurns` are hard stops.
+- Tiers (ADR new-agent-tiers, proposed): work is assigned by its kind to
+  one of four named tiers, each a model and an effort (`tiers:` in the
+  values: `check`, `scoped`, `work`, the default for all work, and
+  `hard`), so that moving a kind of work to another model is one line. A
+  tier's name stands wherever a model is named (an agent's model or
+  ladder, the dreamer's, the queue's, `task create --tier`, `priority add
+  --tier`); the chart resolves it for pods, the dispatcher for what is
+  made at run time. Escalation is one tier up on a verified failure, for
+  that run only; a question for the owner goes to the hard tier first (ADR
+  0102). Runs (`run.usage`), tasks, sessions' profiles and items record
+  the tier asked and the tier whose model and effort answered.
 
 ## 6. Memory
 
@@ -1473,7 +1484,8 @@ Decisions are recorded one per file in `docs/adr/`. The index,
    proposed).
    The effort a harness is started with is said where its model is: in
    an agent's entry (or for all), and by the queue for an item (ADR
-   0082, proposed).
+   0082, proposed). Both may be said at once by a tier's name (ADR
+   new-agent-tiers, proposed).
    Not yet: distilling long documents, a comparison of models, a check on
    unattended runs.
 8. Walking skeleton of the task path: one trigger, one worker, one verifier,

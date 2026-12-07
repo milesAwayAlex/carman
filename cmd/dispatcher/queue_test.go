@@ -14,6 +14,7 @@ import (
 	"carman/internal/dispatch/budget"
 	"carman/internal/dispatch/message"
 	"carman/internal/dispatch/meter"
+	"carman/internal/modeltier"
 )
 
 // queueLog is a log in memory, enough for the list and the queue.
@@ -321,5 +322,44 @@ func TestR2AnAgentsItemIsSentAsItsOwn(t *testing.T) {
 	if sends[1].AddedBy != "platform" || sends[1].AddedSession != "f9de5080-b83f-401f-9b58-a7a383abad1a" ||
 		!strings.Contains(bodies[1], "added on the owner's behalf by agent platform (session f9de5080); the words below are that agent's, not the owner's") {
 		t.Errorf("the agent's item: %+v %q", sends[1], bodies[1])
+	}
+}
+
+// TestR7TheQueuesModelsMayBeTiers (ADR new-agent-tiers): the queue's
+// model and strongest may be tiers' names; an item then runs on the
+// tier's model and effort, unless the installation's strongestEffort or
+// the item says one, and its run is told the tier asked; an item's own
+// tier or model comes first, and a model named asks for no tier.
+func TestR7TheQueuesModelsMayBeTiers(t *testing.T) {
+	tiers := modeltier.Set{"work": {Model: "plain", Effort: "high"}, "hard": {Model: "strong", Effort: "max"}}
+	c, on, err := parseQueue(`{"agent":"builder","model":"work","strongest":"hard"}`, tiers)
+	if err != nil || !on || c.Model != "plain" || c.Strongest != "strong" {
+		t.Fatalf("parsed: %+v %v %v", c, on, err)
+	}
+	if _, _, err := parseQueue(`{"agent":"builder","model":"work","strongest":"plain"}`, tiers); err == nil {
+		t.Fatal("a queue whose model is its strongest, by a tier's name")
+	}
+	q := &queueRunner{cfg: c}
+	for _, x := range []struct {
+		it                  budget.Item
+		model, effort, tier string
+	}{
+		{budget.Item{}, "plain", "high", "work"},
+		{budget.Item{Hard: true}, "strong", "max", "hard"},
+		{budget.Item{Effort: "low"}, "plain", "low", "work"},
+		{budget.Item{Model: "other"}, "other", "", ""},
+		{budget.Item{Model: "strong", Effort: "max", Tier: "hard"}, "strong", "max", "hard"},
+	} {
+		if m, e, tr := q.model(x.it), q.effort(x.it), q.tier(x.it); m != x.model || e != x.effort || tr != x.tier {
+			t.Errorf("%+v: %s %s %s", x.it, m, e, tr)
+		}
+	}
+	q.cfg.StrongestEffort = "xhigh"
+	if e := q.effort(budget.Item{Hard: true}); e != "xhigh" {
+		t.Errorf("strongestEffort said: %s", e)
+	}
+	// With no tiers the names are models, as before.
+	if c, _, _ := parseQueue(`{"agent":"builder","model":"work"}`, nil); c.Model != "work" || (&queueRunner{cfg: c}).effort(budget.Item{}) != "" {
+		t.Errorf("no tiers: %+v", c)
 	}
 }

@@ -89,7 +89,13 @@ Built so far:
   held (ADR 0061, proposed). `agent.deniedTools` names tools of the
   harness no agent of the installation is given, as deny rules in every
   agent's harness settings (ADR 0084,
-  proposed). `agent.noModelFallback` (off unless set) tells every
+  proposed). Tiers (ADR new-agent-tiers, proposed): `tiers:` in the
+  values names `check`, `scoped`, `work` and `hard`, each a model and an
+  effort, and a tier's name stands wherever a model is named (an entry's
+  model or ladder, the dreamer's, the queue's, `dispatcher task create
+  --tier`, `priority add --tier`); runs, tasks, sessions and items record
+  the tier asked and the tier that answered (`tier_asked`,
+  `tier_answered`). `agent.noModelFallback` (off unless set) tells every
   agent's harness not to change a session's model by itself: a job's
   attempt then ends and its ladder takes the next model openly; and a
   run's record says, with or without it, when its main conversation was

@@ -12,6 +12,7 @@ import (
 	"carman/internal/dispatch"
 	"carman/internal/dispatch/budget"
 	"carman/internal/dispatch/message"
+	"carman/internal/modeltier"
 )
 
 // Service keeps the records and says who may change them.
@@ -40,6 +41,9 @@ type Service struct {
 	// Strongest is the strongest model's name, which a decision child
 	// (NewTask.Decide) runs on; empty: none is named.
 	Strongest string
+	// Tiers are the installation's tiers: a tier's name given for a task
+	// stands for its model and effort (ADR new-agent-tiers).
+	Tiers modeltier.Set
 	// WarnAt is the share of a budget, or of the time to a deadline, at
 	// which a task's session is told how much is left (80 when zero).
 	WarnAt int
@@ -300,12 +304,15 @@ func short(id string) string {
 
 // NewTask is what Create is given.
 type NewTask struct {
-	Title    string    `json:"title"`
-	Brief    string    `json:"brief,omitempty"`
-	Done     string    `json:"done,omitempty"`
-	Agent    string    `json:"agent,omitempty"`
-	Model    string    `json:"model,omitempty"`
-	Effort   string    `json:"effort,omitempty"`
+	Title  string `json:"title"`
+	Brief  string `json:"brief,omitempty"`
+	Done   string `json:"done,omitempty"`
+	Agent  string `json:"agent,omitempty"`
+	Model  string `json:"model,omitempty"`
+	Effort string `json:"effort,omitempty"`
+	// Tier is a tier's name, in place of Model: its model, and its effort
+	// unless Effort says one. A tier's name given as Model is the same.
+	Tier     string    `json:"tier,omitempty"`
 	Budget   int64     `json:"budget,omitempty"`
 	Deadline time.Time `json:"deadline,omitzero"`
 	// Parent is given by the owner or his machine to make a child; a
@@ -333,6 +340,38 @@ type NewTask struct {
 	// Follows is a finished task this one goes on from: new work asked of
 	// it after it finished (ADR 0101).
 	Follows string `json:"follows,omitempty"`
+}
+
+// tierOf reads a tier's name given for a task, as its Tier or its Model:
+// Model becomes the tier's model and Effort its effort, unless one was
+// said; the tier's name is what the task records it was asked for.
+func (s *Service) tierOf(in *NewTask) (string, error) {
+	if in.Tier != "" {
+		if err := s.Tiers.Known(in.Tier); err != nil {
+			return "", fmt.Errorf("%w: %v", ErrInvalid, err)
+		}
+		if in.Model != "" && in.Model != in.Tier {
+			return "", fmt.Errorf("%w: name a tier or a model, not both", ErrInvalid)
+		}
+		in.Model = in.Tier
+	}
+	model, effort, tier := s.Tiers.Resolve(in.Model)
+	in.Model = model
+	if tier != "" && in.Effort == "" {
+		in.Effort = effort
+	}
+	return tier, nil
+}
+
+// tierOfModel is the tier whose model a model is (the first by name), or
+// nothing.
+func (s *Service) tierOfModel(model string) string {
+	for _, n := range s.Tiers.Names() {
+		if modeltier.SameModel(s.Tiers[n].Model, model) {
+			return n
+		}
+	}
+	return ""
 }
 
 // DecisionDone is a decision child's done-criterion when none is given.
@@ -476,6 +515,10 @@ func (s *Service) StartHeld(ctx context.Context) (int, error) {
 func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask) (Task, error) {
 	in.Title = strings.TrimSpace(in.Title)
 	in.Done = strings.TrimSpace(in.Done)
+	tierAsked, terr := s.tierOf(&in)
+	if terr != nil {
+		return Task{}, terr
+	}
 	if in.Decide {
 		switch {
 		case s.Strongest == "":
@@ -488,6 +531,9 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 			return Task{}, fmt.Errorf("%w: a decision child is given what was gathered: the question, the options, the data and what you weighed, in its brief", ErrInvalid)
 		}
 		in.Model = s.Strongest
+		if tierAsked == "" {
+			tierAsked = s.tierOfModel(s.Strongest)
+		}
 		if in.Done == "" {
 			in.Done = DecisionDone
 		}
@@ -535,7 +581,7 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 		id = newTaskID(now)
 	}
 	t := Task{ID: id, Title: in.Title, Brief: in.Brief, Done: in.Done, Creator: a.who,
-		CreatorSession: a.session, Agent: in.Agent, Model: in.Model, Effort: in.Effort, Budget: in.Budget,
+		CreatorSession: a.session, Agent: in.Agent, Model: in.Model, Effort: in.Effort, TierAsked: tierAsked, Budget: in.Budget,
 		Deadline: in.Deadline.UTC(), Follows: in.Follows, State: Open, Depth: 1, Created: now, Changed: now, Decision: in.Decide}
 	if a.dispatcher {
 		t.OnBehalf, t.Message = a.onBehalf, in.Message
@@ -629,8 +675,13 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 				t.Agent = p.Agent
 			}
 			inherited := t.Model == "" && t.Agent == p.Agent
+			effortInherited := false
 			if inherited {
 				t.Model = p.Model
+				// A parent's tier is inherited whole: its effort too.
+				if t.TierAsked = p.TierAsked; t.TierAsked != "" && t.Effort == "" {
+					t.Effort, effortInherited = p.Effort, true
+				}
 			}
 			// An agent's session puts a child on the strongest model within
 			// what its task may (HardPerTask, or what the owner raised it
@@ -654,6 +705,10 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 							return fmt.Errorf("%w: %s", ErrForbidden, s.hardWords(p, own, a.who, hard, allowed))
 						}
 						notInherited, t.Model, t.Decision = t.Model, "", false
+						if effortInherited {
+							t.Effort = ""
+						}
+						t.TierAsked = ""
 					} else {
 						t.HardGrant = true
 					}

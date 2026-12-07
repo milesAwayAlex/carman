@@ -17,6 +17,7 @@ import (
 
 	"carman/internal/dispatch"
 	"carman/internal/dispatch/message"
+	"carman/internal/modeltier"
 )
 
 const (
@@ -70,10 +71,14 @@ type Change struct {
 	ID       string `json:"id,omitempty"`
 	Priority string `json:"priority,omitempty"`
 	Title    string `json:"title,omitempty"`
-	// Hard: it is for the strongest model. Otherwise the cheapest tier
-	// with a record of such work is tried first.
+	// Hard: it is for the strongest model. Otherwise it runs on the
+	// queue's model.
 	Hard  *bool  `json:"hard,omitempty"`
 	Model string `json:"model,omitempty"` // the model it must run on, when the owner says
+	// Tier is a tier's name in place of Model (ADR new-agent-tiers): its
+	// model, and its effort unless Effort says one. Recorded resolved:
+	// Model the tier's model, Tier its name.
+	Tier string `json:"tier,omitempty"`
 	// Effort is the effort its run is started with, when the owner says.
 	Effort string `json:"effort,omitempty"`
 	// Kind is a short label of what it is, for its run's record.
@@ -95,10 +100,13 @@ type Item struct {
 	Hard     bool   `json:"hard,omitempty"`
 	Model    string `json:"model,omitempty"`
 	Effort   string `json:"effort,omitempty"`
-	Kind     string `json:"kind,omitempty"`
-	State    string `json:"state"`
-	Note     string `json:"note,omitempty"`
-	By       string `json:"by,omitempty"` // who last changed its state
+	// Tier is the tier it was added for, where it named one: Model and
+	// Effort are then that tier's as it was.
+	Tier  string `json:"tier,omitempty"`
+	Kind  string `json:"kind,omitempty"`
+	State string `json:"state"`
+	Note  string `json:"note,omitempty"`
+	By    string `json:"by,omitempty"` // who last changed its state
 	// AddedBy is who added it: the owner, place/NAME, or agent/NAME for
 	// an agent the installation lets add on the owner's behalf, with the
 	// session it said (AddedSession).
@@ -160,6 +168,9 @@ type Service struct {
 	// Strongest is the model the queue runs a hard item on: an agent's
 	// item that names it is hard.
 	Strongest string
+	// Tiers are the installation's tiers, whose names an item may give
+	// for its model (ADR new-agent-tiers).
+	Tiers modeltier.Set
 	// Session says whether a session is the calling agent's own, where
 	// an agent names the session that adds an item; nil: not checked.
 	Session func(ctx context.Context, c message.Caller, session string) error
@@ -207,6 +218,31 @@ type Grant struct {
 func (s *Service) strong(hard bool, model string) bool {
 	model = strings.TrimPrefix(model, "-")
 	return hard || message.SameModel(model, s.Strongest) || strings.Contains(strings.ToLower(model), "fable")
+}
+
+// tierOf reads a tier's name given for an item, as its Tier or its Model:
+// Model becomes the tier's model and Effort its effort, unless one was
+// said, and Tier the name. A model named is no tier.
+func (s *Service) tierOf(ch *Change) error {
+	if ch.Tier != "" {
+		if err := s.Tiers.Known(ch.Tier); err != nil {
+			return fmt.Errorf("%w: %v", ErrInvalid, err)
+		}
+		if ch.Model != "" && ch.Model != ch.Tier {
+			return fmt.Errorf("%w: name a tier or a model, not both", ErrInvalid)
+		}
+		ch.Model = ch.Tier
+	}
+	if strings.HasPrefix(ch.Model, "-") {
+		ch.Tier = ""
+		return nil
+	}
+	model, effort, tier := s.Tiers.Resolve(ch.Model)
+	ch.Model, ch.Tier = model, tier
+	if tier != "" && ch.Effort == "" {
+		ch.Effort = effort
+	}
+	return nil
 }
 
 // AddedOnBehalf says whether an item was added by an agent on the owner's
@@ -282,7 +318,7 @@ func (s *Service) fold(ctx context.Context) (*state, error) {
 					it.Hard = *c.Hard
 				}
 				if c.Model != "" {
-					it.Model = strings.TrimPrefix(c.Model, "-")
+					it.Model, it.Tier = strings.TrimPrefix(c.Model, "-"), c.Tier
 				}
 				if c.Effort != "" {
 					it.Effort = c.Effort
@@ -446,6 +482,9 @@ func (s *Service) change(ctx context.Context, c message.Caller, by string, ch Ch
 	}
 	if !Efforts[ch.Effort] {
 		return Item{}, fmt.Errorf("%w: an effort is low, medium, high, xhigh or max", ErrInvalid)
+	}
+	if err := s.tierOf(&ch); err != nil {
+		return Item{}, err
 	}
 	if ch.Priority != "" {
 		if _, ok := st.streams[ch.Priority]; !ok {

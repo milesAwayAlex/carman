@@ -13,6 +13,7 @@ import (
 	"carman/internal/dispatch"
 	"carman/internal/dispatch/kube"
 	"carman/internal/dispatch/lifecycle/records"
+	"carman/internal/modeltier"
 )
 
 // CacheMount is where the shared caches are, in a session's pod.
@@ -252,6 +253,12 @@ func (r *Runner) amend(job map[string]any, s Session, vol, kind string) error {
 	}
 	if s.Profile.Effort != "" {
 		env["AGENT_EFFORT"] = s.Profile.Effort
+	}
+	// Its runs record the tier its session asked for, not the entry's.
+	if asked := s.Profile.TierAsked; asked == modeltier.None {
+		env["AGENT_TIER"] = ""
+	} else if asked != "" {
+		env["AGENT_TIER"] = asked
 	}
 	setEnv(c, env)
 	return nil

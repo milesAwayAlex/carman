@@ -77,6 +77,65 @@ on an error that says so. For every agent's harness. */ -}}
 {{- end }}
 {{- end -}}
 
+{{- /* The tiers (ADR new-agent-tiers), checked, as JSON for the pods
+(AGENT_TIERS) and the dispatcher (DISPATCHER_TIERS); nothing where there
+are none. */ -}}
+{{- define "tiers.json" -}}
+{{- $out := dict }}
+{{- range $name, $t := (.Values.tiers | default dict) }}
+{{- if or (not (regexMatch "^[a-z][a-z0-9-]{0,31}$" $name)) (hasPrefix "claude-" $name) }}{{ fail (printf "tiers: %q is not a tier's name (a short lowercase word, not a model's)" $name) }}{{ end }}
+{{- if not (kindIs "map" $t) }}{{ fail (printf "tiers.%s is {model: MODEL, effort: LEVEL}" $name) }}{{ end }}
+{{- range $k, $_ := $t }}{{ if not (has $k (list "model" "effort")) }}{{ fail (printf "tiers.%s: %s says nothing; a tier is a model and an effort" $name $k) }}{{ end }}{{ end }}
+{{- if not (regexMatch "^[A-Za-z0-9][][A-Za-z0-9._:-]*$" (toString ($t.model | default ""))) }}{{ fail (printf "tiers.%s: model %q is not a model's name" $name (toString ($t.model | default ""))) }}{{ end }}
+{{- if hasKey $.Values.tiers (toString $t.model) }}{{ fail (printf "tiers.%s: model %q is a tier's name; a tier names a model" $name (toString $t.model)) }}{{ end }}
+{{- with $t.effort }}{{ if not (has . (list "low" "medium" "high" "xhigh" "max")) }}{{ fail (printf "tiers.%s: effort %q is not one of low, medium, high, xhigh, max" $name .) }}{{ end }}{{ end }}
+{{- $_ := set $out $name (dict "model" (toString $t.model) "effort" ($t.effort | default "")) }}
+{{- end }}
+{{- if $out }}{{ toJson $out }}{{ end }}
+{{- end -}}
+
+{{- /* A name given where a model is named (dict "root" $ "name" NAME): the
+model of the tier of that name, or the name as it is. */ -}}
+{{- define "tier.model" -}}
+{{- $t := index (.root.Values.tiers | default dict) (toString .name) }}
+{{- if $t }}{{ $t.model }}{{ else }}{{ .name }}{{ end }}
+{{- end -}}
+
+{{- /* A ladder (dict "root" $ "names" LIST), each name resolved, joined
+with commas. */ -}}
+{{- define "tier.models" -}}
+{{- $out := list }}
+{{- range .names }}{{ $out = append $out (include "tier.model" (dict "root" $.root "name" .)) }}{{ end }}
+{{- join "," $out }}
+{{- end -}}
+
+{{- /* The tier a name is (dict "root" $ "name" NAME): the name where it is
+a tier's, else nothing. */ -}}
+{{- define "tier.name" -}}
+{{- if hasKey (.root.Values.tiers | default dict) (toString .name) }}{{ .name }}{{ end }}
+{{- end -}}
+
+{{- /* The effort of the tier a name is (dict "root" $ "name" NAME), or
+nothing. */ -}}
+{{- define "tier.effort" -}}
+{{- with index (.root.Values.tiers | default dict) (toString .name) }}{{ .effort | default "" }}{{ end }}
+{{- end -}}
+
+{{- /* The tier env of a pod (dict "root" $ "first" NAME): the tier its
+entry asked for (the first model it names, where that is a tier's
+name), and the installation's tiers, for a run's record of the tier that
+answered. */ -}}
+{{- define "tier.env" -}}
+{{- with (include "tier.name" (dict "root" .root "name" .first)) }}
+- name: AGENT_TIER
+  value: {{ . | quote }}
+{{- end }}
+{{- with (include "tiers.json" .root) }}
+- name: AGENT_TIERS
+  value: {{ . | quote }}
+{{- end }}
+{{- end -}}
+
 {{- /* A pod's own account, which is nothing to the cluster's API. */ -}}
 {{- define "pod.account" -}}
 apiVersion: v1
@@ -248,8 +307,10 @@ every usage.everyHours, unless usage.everyHoursFor says otherwise. */ -}}
 {{- range .Values.dreamer.models }}{{ $ms = append $ms . }}{{ end }}
 {{- range $routine, $ladder := .Values.dreamer.modelsFor }}{{ range $ladder }}{{ $ms = append $ms . }}{{ end }}{{ end }}
 {{- range $u.addModels }}{{ $ms = append $ms . }}{{ end }}
+{{- $resolved := list }}
+{{- range $ms }}{{ $resolved = append $resolved (include "tier.model" (dict "root" $ "name" .)) }}{{ end }}
 {{- $out := list }}
-{{- range uniq $ms }}
+{{- range uniq $resolved }}
 {{- if not (has . $u.skipModels) }}
 {{- $every := ternary 1 $u.everyHours (eq . $u.model) }}
 {{- with index ($u.everyHoursFor | default dict) . }}{{ $every = . }}{{ end }}

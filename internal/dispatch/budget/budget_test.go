@@ -10,6 +10,7 @@ import (
 
 	"carman/internal/dispatch"
 	"carman/internal/dispatch/message"
+	"carman/internal/modeltier"
 )
 
 type log struct {
@@ -332,5 +333,38 @@ func TestR7AnAgentsHardItemsAreCounted(t *testing.T) {
 	// The owner's items are as before.
 	if _, err := s.Change(ctx, owner, Change{Priority: "work", Title: "his", Hard: &hard}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestR7AnItemRecordsTheTierItWasAddedFor (ADR new-agent-tiers): a tier's
+// name, as the tier or the model, gives an item its model and effort and
+// is recorded; an effort said stands; a model named after it takes the
+// tier away; an agent's item for the hard tier is an item for the
+// strongest model; an unknown tier is refused.
+func TestR7AnItemRecordsTheTierItWasAddedFor(t *testing.T) {
+	ctx := context.Background()
+	s := service()
+	s.Strongest = "strong"
+	s.Tiers = modeltier.Set{"work": {Model: "plain", Effort: "high"}, "hard": {Model: "strong", Effort: "high"}}
+	s.Adders = map[string]Grant{"desk": {Items: 5}}
+	if _, err := s.Set(ctx, owner, Priority{Name: "platform", Share: 1}); err != nil {
+		t.Fatal(err)
+	}
+	a, err := s.Change(ctx, owner, Change{Priority: "platform", Title: "a", Tier: "work"})
+	if err != nil || a.Model != "plain" || a.Effort != "high" || a.Tier != "work" {
+		t.Fatalf("by --tier: %+v %v", a, err)
+	}
+	b, _ := s.Change(ctx, owner, Change{Priority: "platform", Title: "b", Model: "work", Effort: "low"})
+	if b.Model != "plain" || b.Effort != "low" || b.Tier != "work" {
+		t.Fatalf("a tier's name as the model: %+v", b)
+	}
+	if a, err = s.Change(ctx, owner, Change{ID: a.ID, Model: "other"}); err != nil || a.Model != "other" || a.Tier != "" {
+		t.Fatalf("a model named after: %+v %v", a, err)
+	}
+	if _, err := s.Change(ctx, owner, Change{Priority: "platform", Title: "c", Tier: "huge"}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("an unknown tier: %v", err)
+	}
+	if _, err := s.Change(ctx, agent, Change{Priority: "platform", Title: "d", Tier: "hard"}); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("an agent's hard-tier item with no hard grant: %v", err)
 	}
 }

@@ -67,12 +67,16 @@ for routine in "$@"; do
     # name in capitals with _ for -): tidying may want a stronger model than
     # distilling does.
     own="$(printenv "CMEM_ROUTINE_MODELS_$(printf %s "$routine" | tr 'a-z-' 'A-Z_')" || true)"
+    # With a ladder of its own, the tier it asks for is that ladder's
+    # (AGENT_TIER_NAME), or none (ADR new-agent-tiers).
+    tier="${AGENT_TIER:-}"
+    [ -z "$own" ] || tier="$(printenv "AGENT_TIER_$(printf %s "$routine" | tr 'a-z-' 'A-Z_')" || true)"
     # The session's name, for messages: AGENT/ROUTINE reaches it while it
     # runs. A lifecycle session keeps the name its supervisor gives it.
     name="$routine"
     [ -z "$session" ] || name="${DISPATCHER_SESSION_NAME:-$routine}"
     DISPATCHER_SESSION_NAME="$name" DISPATCHER_SESSION_KIND=headless \
-    CMEM_ROUTINE_MODELS="${own:-${CMEM_ROUTINE_MODELS:-}}" cmem routine "$file" > "$pipe" 2>&1 || failed=1
+    CMEM_ROUTINE_MODELS="${own:-${CMEM_ROUTINE_MODELS:-}}" AGENT_TIER="$tier" cmem routine "$file" > "$pipe" 2>&1 || failed=1
     wait
     rm -f "$pipe"
     # A routine that may run only the memory command cannot tell the owner

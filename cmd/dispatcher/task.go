@@ -18,7 +18,7 @@ import (
 	"carman/internal/dispatch/lifecycle/records"
 )
 
-const taskUsage = `dispatcher task create 'TITLE' --done 'HOW IT IS KNOWN DONE' [--brief 'TEXT'|-] [--brief-file FILE] [--agent A] [--model M]
+const taskUsage = `dispatcher task create 'TITLE' --done 'HOW IT IS KNOWN DONE' [--brief 'TEXT'|-] [--brief-file FILE] [--agent A] [--tier T|--model M]
                      [--effort LEVEL] [--budget TOKENS] [--deadline 2h|TIME] [--parent ID] [--top]
                      [--follows ID]   (new work on a finished task: a new task that follows it)
 dispatcher task create 'DECIDE: QUESTION' --decide --brief-file FILE   (a child on the strongest model, given what you gathered)
@@ -110,7 +110,7 @@ func taskCmd(ctx context.Context, c *api.Client, pos []string, flags map[string]
 			return err
 		}
 		in := records.NewTask{Title: strings.Join(pos, " "), Done: one(flags, "done", ""), Agent: one(flags, "agent", ""),
-			Model: one(flags, "model", ""), Effort: one(flags, "effort", ""), Parent: one(flags, "parent", ""),
+			Model: one(flags, "model", ""), Effort: one(flags, "effort", ""), Tier: one(flags, "tier", ""), Parent: one(flags, "parent", ""),
 			Top: has(flags, "top"), Decide: has(flags, "decide"), Session: session(flags), Follows: one(flags, "follows", "")}
 		if b := one(flags, "brief", ""); b != "" {
 			var err error
@@ -386,6 +386,9 @@ func printShown(w io.Writer, sh records.Shown, now time.Time) {
 	if t.Effort != "" {
 		fmt.Fprintf(w, ", effort %s", t.Effort)
 	}
+	if t.TierAsked != "" {
+		fmt.Fprintf(w, ", tier %s", t.TierAsked)
+	}
 	fmt.Fprintf(w, "; made by %s", t.Creator)
 	if t.CreatorSession != "" {
 		fmt.Fprintf(w, " (session %s)", t.CreatorSession)
@@ -445,6 +448,9 @@ func printShown(w io.Writer, sh records.Shown, now time.Time) {
 		}
 		if s.Profile.Model != "" {
 			fmt.Fprintf(w, ", on %s", s.Profile.Model)
+		}
+		if p := s.Profile; p.TierAnswered != "" {
+			fmt.Fprintf(w, " (tier %s, asked %s)", p.TierAnswered, p.TierAsked)
 		}
 		if s.Compactions > 0 {
 			fmt.Fprintf(w, ", compacted %d times", s.Compactions)

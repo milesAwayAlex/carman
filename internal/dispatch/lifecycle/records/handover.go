@@ -467,7 +467,7 @@ func (s *Service) tellWithdrawn(ctx context.Context, t Task, session string) {
 // has one that no step of the tiers is copying, restoring or deleting (the
 // platform's compaction, a turn of the session's own, touches no files).
 func (s *Service) continueIn(tx Tx, t *Task, ss *Session, h *Handover) (Session, error) {
-	p := Profile{Image: ss.Profile.Image, Model: ss.Profile.Model, Effort: ss.Profile.Effort, Cwd: ss.Profile.Cwd, Home: ss.Profile.Home}
+	p := Profile{Image: ss.Profile.Image, Model: ss.Profile.Model, Effort: ss.Profile.Effort, TierAsked: ss.Profile.TierAsked, TierAnswered: ss.Profile.TierAnswered, Cwd: ss.Profile.Cwd, Home: ss.Profile.Home}
 	data := map[string]any{"after": ss.ID}
 	movable := ss.Volume != "" && (ss.Tiering == nil || ss.Tiering.Op == "" || ss.Tiering.Op == "compact") &&
 		(ss.Tier == TierPod || ss.Tier == TierHeld || ss.Tier == TierHot)

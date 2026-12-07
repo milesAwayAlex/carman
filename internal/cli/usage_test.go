@@ -280,6 +280,44 @@ func TestR7ARunRecordsItsEffortAndKind(t *testing.T) {
 	}
 }
 
+// TestR7ARunRecordsTheTierAskedAndAnswered (ADR new-agent-tiers): a run's
+// record says the tier it was asked for (its message's or item's, else its
+// agent's; none for a model named directly) and the tier whose model and
+// effort answered its last attempt; nothing where there are no tiers.
+func TestR7ARunRecordsTheTierAskedAndAnswered(t *testing.T) {
+	tiers := `{"work":{"model":"claude-opus-5-5","effort":"high"},"hard":{"model":"claude-fable-5-2","effort":"high"}}`
+	for _, c := range []struct {
+		env             map[string]string
+		ran             []string
+		asked, answered string
+	}{
+		{map[string]string{"AGENT_TIER": "work", "AGENT_EFFORT": "high"}, []string{"claude-opus-5-5"}, "work", "work"},
+		{map[string]string{"AGENT_TIER": "work", "AGENT_EFFORT": "high"}, []string{"claude-opus-5-5", "claude-fable-5-2"}, "work", "hard"},
+		{map[string]string{"AGENT_TIER": "work", "TASK_TIER": "hard", "TASK_EFFORT": "high"}, []string{"claude-fable-5-2"}, "hard", "hard"},
+		{map[string]string{"AGENT_TIER": "work", "TASK_MODEL": "claude-opus-5-5", "TASK_EFFORT": "high"}, []string{"claude-opus-5-5"}, "none", "work"},
+		{map[string]string{"AGENT_EFFORT": "medium"}, []string{"claude-opus-5-5"}, "none", "none"},
+		{map[string]string{}, []string{"claude-opus-5-5"}, "none", "none"},
+	} {
+		c.env["AGENT_TIERS"] = tiers
+		cmd := &command{getenv: func(k string) string { return c.env[k] }}
+		u := runUsage{Effort: cmd.runEffort(), Tokens: map[string]int64{}}
+		for _, m := range c.ran {
+			u.add(m, attempt{ran: []string{m}})
+		}
+		cmd.runTiers(&u)
+		if u.TierAsked != c.asked || u.TierAnswered != c.answered {
+			t.Errorf("%v, ran %v: asked %q, answered %q; want %q, %q", c.env, c.ran, u.TierAsked, u.TierAnswered, c.asked, c.answered)
+		}
+	}
+	cmd := &command{getenv: func(k string) string { return map[string]string{"AGENT_TIER": "work"}[k] }}
+	u := runUsage{Effort: "high"}
+	u.add("claude-opus-5-5", attempt{})
+	cmd.runTiers(&u)
+	if b, _ := json.Marshal(u); strings.Contains(string(b), "tier") {
+		t.Errorf("no tiers, yet: %s", b)
+	}
+}
+
 // TestR7ARunSaysWhichModelAnswered (ADR 0090): a
 // run's record names the attempts whose main conversation was answered by
 // another model than the one asked for, read from the harness's stream; a

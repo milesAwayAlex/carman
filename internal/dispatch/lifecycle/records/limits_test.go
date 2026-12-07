@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"carman/internal/dispatch/message"
+	"carman/internal/modeltier"
 )
 
 // toldTo are the messages told to an address, oldest first.
@@ -431,5 +432,58 @@ func TestR7AGrandchildHeldByItsOwnIsToldToItsParent(t *testing.T) {
 		if strings.Contains(m, g.ID) {
 			t.Fatalf("the root's session was told of g: %q", m)
 		}
+	}
+}
+
+// TestR7ATaskRecordsTheTierItWasAskedFor (ADR new-agent-tiers): a tier's
+// name, given as the tier or where the model is, makes a task on its
+// model and effort and is recorded as the tier asked; an effort said
+// stands; a child that names no model inherits the tier whole; a decision
+// child is of the tier whose model the strongest is; an unknown tier, or
+// a tier and another model, is refused; a model named directly asks for
+// no tier.
+func TestR7ATaskRecordsTheTierItWasAskedFor(t *testing.T) {
+	s, _, _, _ := newService(t)
+	s.MaxLive = 100
+	s.Strong = func(m string) bool { return m == "fable" }
+	s.Strongest = "fable"
+	s.Tiers = modeltier.Set{"work": {Model: "opus", Effort: "high"}, "hard": {Model: "fable", Effort: "high"}, "scoped": {Model: "sonnet", Effort: "medium"}}
+	ctx := context.Background()
+	mk := func(in NewTask) (Task, error) {
+		in.Title, in.Done, in.Agent = "x", "d", "platform"
+		return s.Create(ctx, owner, in)
+	}
+	root := must[Task](t)(mk(NewTask{Tier: "work", Budget: 10_000}))
+	if root.Model != "opus" || root.Effort != "high" || root.TierAsked != "work" {
+		t.Fatalf("by --tier: %+v", root)
+	}
+	if k := must[Task](t)(mk(NewTask{Model: "scoped", Effort: "low"})); k.Model != "sonnet" || k.Effort != "low" || k.TierAsked != "scoped" {
+		t.Fatalf("a tier's name as the model, an effort said: %+v", k)
+	}
+	if k := must[Task](t)(mk(NewTask{Model: "opus"})); k.TierAsked != "" || k.Effort != "" {
+		t.Fatalf("a model named: %+v", k)
+	}
+	if _, err := mk(NewTask{Tier: "huge"}); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "hard, scoped, work") {
+		t.Fatalf("an unknown tier: %v", err)
+	}
+	if _, err := mk(NewTask{Tier: "work", Model: "sonnet"}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("a tier and another model: %v", err)
+	}
+	running(t, s, root, "vol-r")
+	if k := must[Task](t)(child(t, s, root, "inherits", NewTask{})); k.Model != "opus" || k.Effort != "high" || k.TierAsked != "work" {
+		t.Fatalf("a child naming nothing: %+v", k)
+	}
+	if k := must[Task](t)(child(t, s, root, "its own", NewTask{Tier: "scoped"})); k.Model != "sonnet" || k.TierAsked != "scoped" {
+		t.Fatalf("a child naming a tier: %+v", k)
+	}
+	if d := must[Task](t)(child(t, s, root, "DECIDE: x", NewTask{Decide: true, Brief: "data"})); d.Model != "fable" || d.TierAsked != "hard" || d.Effort != "" {
+		t.Fatalf("a decision child: %+v", d)
+	}
+	// A child of a hard task that may not have the strongest model takes
+	// the agent's own, and neither the tier nor its effort.
+	hard := must[Task](t)(mk(NewTask{Tier: "hard"}))
+	running(t, s, hard, "vol-h")
+	if k := must[Task](t)(child(t, s, hard, "past it", NewTask{})); k.Model != "" || k.TierAsked != "" || k.Effort != "" {
+		t.Fatalf("a child past the strongest's limit: %+v", k)
 	}
 }

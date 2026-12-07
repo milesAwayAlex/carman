@@ -24,6 +24,7 @@ import (
 	"carman/internal/dispatch"
 	"carman/internal/dispatch/kube"
 	"carman/internal/dispatch/lifecycle/records"
+	"carman/internal/modeltier"
 )
 
 // The variables a wake's Job is given (beside the dispatcher's own TASK_ID,
@@ -323,6 +324,20 @@ func (r *Runner) freeze(ctx context.Context, class string, t Task) (Profile, err
 	}
 	if p.Effort == "" {
 		p.Effort = env["AGENT_EFFORT"]
+	}
+	// The tier asked and the tier that answered (ADR new-agent-tiers).
+	if tiers, err := modeltier.Parse(env["AGENT_TIERS"]); err == nil && len(tiers) > 0 {
+		if p.TierAsked = t.TierAsked; p.TierAsked == "" && t.Model == "" {
+			p.TierAsked = env["AGENT_TIER"]
+			// A routine with a ladder of its own asks for that ladder's tier.
+			if t.Routine != "" && env["CMEM_ROUTINE_MODELS_"+RoutineEnv(t.Routine)] != "" {
+				p.TierAsked = env["AGENT_TIER_"+RoutineEnv(t.Routine)]
+			}
+		}
+		p.TierAnswered = tiers.Answered(p.Model, p.Effort, p.TierAsked)
+		if p.TierAsked == "" {
+			p.TierAsked = modeltier.None
+		}
 	}
 	return p, nil
 }

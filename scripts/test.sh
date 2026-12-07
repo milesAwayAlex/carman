@@ -625,6 +625,40 @@ if command -v helm >/dev/null; then
     ! "${all[@]}" --set-json 'agents=[{"name":"a","routines":["x"]}]' | grep -q CLAUDE_CODE_AUTO_COMPACT_WINDOW || { echo "the chart sets a window for compacting that nobody said" >&2; exit 1; }
     if "${all[@]}" --set agent.autoCompactWindow=50000 --set-json 'agents=[{"name":"a","routines":["x"]}]' >/dev/null 2>&1; then echo "the chart takes a window for compacting the harness refuses (under 100000)" >&2; exit 1; fi
     if "${all[@]}" --set agent.effort=highest >/dev/null 2>&1; then echo "the chart takes an effort the harness does not" >&2; exit 1; fi
+    # Tiers (ADR new-agent-tiers, R7): a tier's name where a model is named
+    # gives the tier's model and, unless the entry says one, its effort,
+    # and the pod the tier asked; a model named directly is as before;
+    # moving a tier is one line; the usage reading and the queue read the
+    # model, never the tier's name; a bad tier is refused.
+    tiered=(--set-json 'agents=[{"name":"a","routines":["x"],"models":["work","hard"]},{"name":"b","routines":["x"],"models":["scoped"],"effort":"low"},{"name":"c","interactive":true,"model":"work"},{"name":"d","routines":["x"],"models":["claude-opus-5-5"]}]'
+        --set-json 'dreamer.models=["work"]' --set-json 'dreamer.modelsFor={"distill":["work","hard"]}')
+    out="$("${all[@]}" "${tiered[@]}")"
+    pairs="$(grep -A1 -E 'name: (CMEM_ROUTINE_MODELS[A-Z_]*|AGENT_SESSION_MODEL|AGENT_EFFORT|AGENT_TIER)$' <<<"$out" | sed -n 's/.*name: //p; s/.*value: //p' | paste -d= - - | sort | uniq -c | tr -s ' \n' ' ')"
+    # a, c and the dreamer ask for work; b for scoped at its own effort; d
+    # names its model; the usage reading and the notices keep their default.
+    want=' 3 AGENT_EFFORT="high" 1 AGENT_EFFORT="low" 1 AGENT_SESSION_MODEL="claude-opus-5-5" 1 AGENT_TIER="scoped" 3 AGENT_TIER="work" 2 CMEM_ROUTINE_MODELS="claude-opus-5-5" 1 CMEM_ROUTINE_MODELS="claude-opus-5-5,claude-fable-5-2" 3 CMEM_ROUTINE_MODELS="claude-sonnet-5-5" 1 CMEM_ROUTINE_MODELS_DISTILL="claude-opus-5-5,claude-fable-5-2" '
+    [ "$pairs" = "$want" ] || { echo "the chart does not resolve tiers where models are named: $pairs" >&2; exit 1; }
+    # (Read from a variable, whole: grep -q ending a pipe early fails it.)
+    usage="$(grep -A1 'name: USAGE_MODELS$' <<<"$out")"
+    [[ "$usage" == *'value: "claude-haiku-5-5=1,claude-opus-5-5=6,claude-fable-5-2=6,claude-sonnet-5-5=6"'* ]] ||
+        { echo "the usage reading is not given the tiers' models: $usage" >&2; exit 1; }
+    [[ "$(grep -A1 'name: AGENT_TIER_DISTILL$' <<<"$out")" == *'value: "work"'* ]] || { echo "a routine's own ladder does not say its tier" >&2; exit 1; }
+    defs="$(grep -A400 'name: agent-definitions' <<<"$out")"
+    [ -n "$defs" ] && ! grep -qE '^ *- (work|hard|scoped)$' <<<"$defs" || { echo "the definitions the dreamer reads name tiers, not models" >&2; exit 1; }
+    [ "$(grep -c 'name: AGENT_TIERS$' <<<"$out")" -ge 5 ] && grep -q 'name: DISPATCHER_TIERS$' <<<"$out" ||
+        { echo "not every agent's pod and the dispatcher are given the tiers" >&2; exit 1; }
+    moved="$("${all[@]}" "${tiered[@]}" --set tiers.work.model=claude-opus-6 | grep -A1 -E 'name: (CMEM_ROUTINE_MODELS|AGENT_SESSION_MODEL)$' | sed -n 's/.*value: //p' | sort -u | tr '\n' ' ')"
+    [ "$moved" = '"claude-opus-5-5" "claude-opus-6" "claude-opus-6,claude-fable-5-2" "claude-sonnet-5-5" ' ] ||
+        { echo "moving the work tier is not one line (d names its model and stays): $moved" >&2; exit 1; }
+    named="$("${all[@]}" --set-json 'agents=[{"name":"d","routines":["x"],"models":["claude-opus-5-5"]}]')"
+    ! grep -q 'name: AGENT_TIER$' <<<"$named" || { echo "the chart says a tier was asked where a model was named" >&2; exit 1; }
+    "${all[@]}" --set dispatcher.queue.enabled=true --set dispatcher.queue.agent=a --set dispatcher.queue.model=work --set dispatcher.queue.strongest=hard \
+        --set-json 'agents=[{"name":"a","takesMessages":true,"routines":[]}]' >/dev/null || { echo "the queue does not take tiers' names" >&2; exit 1; }
+    if "${all[@]}" --set dispatcher.queue.enabled=true --set dispatcher.queue.agent=a --set dispatcher.queue.model=hard --set dispatcher.queue.strongest=claude-fable-5-2 \
+        --set-json 'agents=[{"name":"a","takesMessages":true,"routines":[]}]' >/dev/null 2>&1; then echo "the chart takes a queue whose model is its strongest, by a tier's name" >&2; exit 1; fi
+    for bad in 'tiers.Work.model=m' 'tiers.claude-x.model=m' 'tiers.work.effort=huge' 'tiers.work.model=hard' 'tiers.work.size=big'; do
+        if "${all[@]}" --set "$bad" >/dev/null 2>&1; then echo "the chart takes a tier that is not one: $bad" >&2; exit 1; fi
+    done
     # Tools withheld (ADR 0084): named once,
     # in every pod that starts a harness (a job with every tool, a restricted
     # one, a standing pod, the notice and usage jobs, the dreamer); none

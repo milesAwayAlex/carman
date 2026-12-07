@@ -91,6 +91,9 @@ type Message struct {
 	Model string `json:"model,omitempty"`
 	// Effort is the effort that run is started with, said the same way.
 	Effort string `json:"effort,omitempty"`
+	// Tier is the tier the queue's item asked for, where it named one
+	// (ADR new-agent-tiers): Model and Effort are already its.
+	Tier string `json:"tier,omitempty"`
 	// Kind is a short label of what the run it starts is for, as its
 	// sender said; it goes on that run's record (run.usage).
 	Kind string `json:"kind,omitempty"`
@@ -563,6 +566,8 @@ type SendOptions struct {
 	// Model: the model its run is to use (SendQueued only); Effort, its effort.
 	Model  string
 	Effort string
+	// Tier: the tier Model and Effort are of, where the item named one.
+	Tier string
 	// Kind: a short lowercase label of what the run it starts is for.
 	Kind string
 	// AddedBy and AddedSession: the agent, and its session, that added the
@@ -609,7 +614,7 @@ func (s *Service) send(ctx context.Context, c Caller, session, given, body, answ
 	if len(body) > 64<<10 {
 		return Result{}, fmt.Errorf("%w: a message is at most 64 KiB; put more in a file or a repository and send where it is", ErrInvalid)
 	}
-	m := Message{ID: newID(), Given: given, Body: body, Answers: answers, Sent: s.now().UTC(), AgainAfterLimit: o.AgainAfterLimit, Model: o.Model, Effort: o.Effort, Kind: o.Kind, AddedBy: o.AddedBy, AddedSession: o.AddedSession}
+	m := Message{ID: newID(), Given: given, Body: body, Answers: answers, Sent: s.now().UTC(), AgainAfterLimit: o.AgainAfterLimit, Model: o.Model, Effort: o.Effort, Tier: o.Tier, Kind: o.Kind, AddedBy: o.AddedBy, AddedSession: o.AddedSession}
 	if m.Kind != "" && !KindRe.MatchString(m.Kind) {
 		return Result{}, fmt.Errorf("%w: a kind is a short lowercase word (letters, digits and dashes, at most 32)", ErrInvalid)
 	}
@@ -876,6 +881,9 @@ func (s *Service) start(ctx context.Context, m Message, agent, session string, l
 	}
 	if m.Effort != "" {
 		env["TASK_EFFORT"] = m.Effort
+	}
+	if m.Tier != "" {
+		env["TASK_TIER"] = m.Tier
 	}
 	if m.Kind != "" {
 		env["TASK_KIND"] = m.Kind

@@ -9,7 +9,9 @@ ConfigMap) are put beside this file in the dreamer's pod.
 {{- if .Values.dreamer.definitions }}
 {{- $agents := list }}
 {{- range .Values.agents }}
-{{- $a := pick . "name" "routines" "command" "interactive" "schedule" "dispatched" "models" "budgetUSD" "deadlineSeconds" "waitForLimitMinutes" "scope" "plugins" "permissionMode" "memoryRole" }}
+{{- $a := pick . "name" "routines" "command" "interactive" "schedule" "dispatched" "budgetUSD" "deadlineSeconds" "waitForLimitMinutes" "scope" "plugins" "permissionMode" "memoryRole" }}
+{{- /* Models as they are, a tier's name resolved (ADR new-agent-tiers). */}}
+{{- with .models }}{{ $_ := set $a "models" (splitList "," (include "tier.models" (dict "root" $ "names" .))) }}{{ end }}
 {{- if and .schedule (not .interactive) }}
 {{- $_ := set $a "suspended" (or .dispatched (default false .suspend)) }}
 {{- else if not .interactive }}
@@ -28,7 +30,7 @@ ConfigMap) are put beside this file in the dreamer's pod.
 {{- end }}
 {{- $agents = append $agents $a }}
 {{- end }}
-{{- $dreamer := dict "name" "dreamer" "routines" .Values.dreamer.routines "schedule" .Values.dreamer.schedule "models" .Values.dreamer.models "budgetUSD" .Values.dreamer.budgetUSD "tools" "memory" }}
+{{- $dreamer := dict "name" "dreamer" "routines" .Values.dreamer.routines "schedule" .Values.dreamer.schedule "models" (splitList "," (include "tier.models" (dict "root" . "names" .Values.dreamer.models))) "budgetUSD" .Values.dreamer.budgetUSD "tools" "memory" }}
 {{- with .Values.dreamer.mcp }}
 {{- $_ := set $dreamer "mcp" . }}
 {{- $_ := set $dreamer "mcpTools" $.Values.dreamer.mcpTools }}

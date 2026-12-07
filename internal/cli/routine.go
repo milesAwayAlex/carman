@@ -18,6 +18,7 @@ import (
 
 	"carman/internal/dispatch/api"
 	"carman/internal/memory"
+	"carman/internal/modeltier"
 	"carman/internal/secret"
 )
 
@@ -212,6 +213,24 @@ func (c *command) runEffort() string {
 		}
 	}
 	return Unknown
+}
+
+// runTiers says in a run's record the tier it was asked for and the tier
+// that answered, by the installation's tiers (AGENT_TIERS). A run given a
+// model of its own (TASK_MODEL) and no tier asked for none.
+func (c *command) runTiers(u *runUsage) {
+	set, err := modeltier.Parse(c.getenv("AGENT_TIERS"))
+	if err != nil || len(set) == 0 {
+		return
+	}
+	u.TierAsked = c.getenv("TASK_TIER")
+	if u.TierAsked == "" && c.getenv("TASK_MODEL") == "" {
+		u.TierAsked = c.getenv("AGENT_TIER")
+	}
+	u.TierAnswered = set.Answered(u.answered, u.Effort, u.TierAsked)
+	if u.TierAsked == "" {
+		u.TierAsked = modeltier.None
+	}
 }
 
 var kindRe = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
@@ -856,9 +875,18 @@ type runUsage struct {
 	// run was for (a routine's name; what a queue item or a message said).
 	// Either is "unknown" where nothing said it: never a guess. A record
 	// from before these has neither, and is read as unknown.
-	Effort   string `json:"effort"`
-	Kind     string `json:"kind"`
-	Attempts int    `json:"attempts"`
+	Effort string `json:"effort"`
+	Kind   string `json:"kind"`
+	// TierAsked is the tier the run was asked for (its message's or queue
+	// item's, else its agent's entry's), TierAnswered the tier whose model
+	// and effort answered its last attempt; "none" where no tier was asked
+	// or none fits. Absent where the installation has no tiers (ADR
+	// new-agent-tiers).
+	TierAsked    string `json:"tier_asked,omitempty"`
+	TierAnswered string `json:"tier_answered,omitempty"`
+	// answered is the model that answered the last attempt.
+	answered string
+	Attempts int `json:"attempts"`
 	// Switched says, for each attempt whose main conversation was
 	// answered by another model than the one it asked for, which: the
 	// harness changed the model by itself (ADR 0090).
@@ -886,6 +914,9 @@ type runUsage struct {
 func (u *runUsage) add(model string, a attempt) {
 	u.Models = append(u.Models, model)
 	u.Attempts++
+	if u.answered = model; len(a.ran) > 0 {
+		u.answered = a.ran[len(a.ran)-1]
+	}
 	if w := switched(model, a.ran); w != "" {
 		u.Switched = append(u.Switched, w)
 	}
@@ -1096,6 +1127,7 @@ func (c *command) emitUsage(u runUsage) {
 	if len(u.Tokens) == 0 {
 		u.Tokens = nil
 	}
+	c.runTiers(&u)
 	data, _ := json.Marshal(u)
 	who := u.Agent
 	if who == "" {

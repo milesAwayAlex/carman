@@ -76,6 +76,7 @@ import (
 	"carman/internal/dispatch/notice"
 	"carman/internal/dispatch/pgxdispatch"
 	"carman/internal/dispatch/trigger"
+	"carman/internal/modeltier"
 )
 
 func main() {
@@ -125,11 +126,13 @@ dispatcher limits [--pace] [--json]       each account's price of a point of eac
                                           prices and target as this client's DISPATCHER_LIMITS_PRICES and _TARGET say
 
 The session lifecycle's tasks (ADR 0099; only where an agent's entry says lifecycle: sessions):
-dispatcher task create 'TITLE' --done 'CRITERION' [--brief 'TEXT'|-] [--agent A] [--model M] [--effort LEVEL]
+dispatcher task create 'TITLE' --done 'CRITERION' [--brief 'TEXT'|-] [--agent A] [--tier T|--model M] [--effort LEVEL]
         [--budget TOKENS] [--deadline 2h|TIME] [--parent ID] [--top]
                                           the owner's, his machine's, an agent's whose entry says addsItems (on the
                                           owner's behalf, so many a day); in a task's session: a child of its task, at
-                                          most three deep, on its parent's budget and deadline (--top: a top-level one)
+                                          most three deep, on its parent's budget and deadline (--top: a top-level one);
+                                          --tier: a tier of the installation's (check, scoped, work, hard), its model
+                                          and effort; a tier's name given as --model is the same
 dispatcher task create 'DECIDE: QUESTION' --decide --brief-file FILE
                                           in a task's session: a child on the strongest model to make a decision the
                                           session could not after gathering data (one per task unless given more); it
@@ -158,7 +161,7 @@ dispatcher priority [list]                    the priorities, their parts of the
 dispatcher priority set NAME --share N [--default] [--note 'WORDS']
                                               the owner's or his machine's: make or change one; a part is a share of the sum
 dispatcher priority remove NAME               the same: remove one with nothing waiting under it
-dispatcher priority add NAME 'WHAT' [--hard] [--model M] [--effort LEVEL] [--kind LABEL] [--first]
+dispatcher priority add NAME 'WHAT' [--hard] [--tier T|--model M] [--effort LEVEL] [--kind LABEL] [--first]
                                               the same: something to be done under it; --hard: for the strongest model.
                                               An agent whose entry says addsItems: N may too, N a day, on the owner's
                                               behalf: recorded and sent as its, with its session (not --first);
@@ -1052,7 +1055,14 @@ func serve(ctx context.Context) error {
 	if cfg, err := planSettings(); err == nil {
 		planCeiling = cfg.Ceiling
 	}
-	qc, on, err := parseQueue(os.Getenv("DISPATCHER_QUEUE"))
+	// The tiers (ADR new-agent-tiers): a tier's name given for an item, a
+	// task or the queue's model stands for its model and effort.
+	tiers, err := modeltier.Parse(os.Getenv("DISPATCHER_TIERS"))
+	if err != nil {
+		return err
+	}
+	priorities.Tiers = tiers
+	qc, on, err := parseQueue(os.Getenv("DISPATCHER_QUEUE"), tiers)
 	if err != nil {
 		return err
 	}
@@ -1100,6 +1110,9 @@ func serve(ctx context.Context) error {
 	lifecycle, err := lifecycleOf(work, d, messages, priorities.Strongest, logger)
 	if err != nil {
 		return err
+	}
+	if lifecycle != nil {
+		lifecycle.Tiers = tiers
 	}
 	// Its sessions, each in a pod of its own on a volume of its own.
 	lifeRunner := sessions.wire(work, lifecycle, kubeStarter, d, agentsOf, logger)

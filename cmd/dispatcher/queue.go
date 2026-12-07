@@ -13,6 +13,7 @@ import (
 	"carman/internal/dispatch/budget"
 	"carman/internal/dispatch/message"
 	"carman/internal/dispatch/meter"
+	"carman/internal/modeltier"
 )
 
 // The queue (ADR 0079): the owner's list of what is
@@ -57,9 +58,13 @@ type queueConfig struct {
 	// StrongestEffort is the effort a hard item's run is started with;
 	// an item's own comes first. Empty: the agent's own.
 	StrongestEffort string `json:"strongestEffort"`
+	// Model and Strongest may be tiers' names (ADR new-agent-tiers): each
+	// is then its tier's model, and its tier and effort are kept here.
+	modelTier, modelEffort         string
+	strongestTier, strongestEffort string
 }
 
-func parseQueue(raw string) (queueConfig, bool, error) {
+func parseQueue(raw string, tiers modeltier.Set) (queueConfig, bool, error) {
 	if strings.TrimSpace(raw) == "" {
 		return queueConfig{}, false, nil
 	}
@@ -76,6 +81,8 @@ func parseQueue(raw string) (queueConfig, bool, error) {
 	if !budget.Efforts[c.StrongestEffort] {
 		return c, false, errors.New("DISPATCHER_QUEUE: strongestEffort is low, medium, high, xhigh or max")
 	}
+	c.Model, c.modelEffort, c.modelTier = tiers.Resolve(c.Model)
+	c.Strongest, c.strongestEffort, c.strongestTier = tiers.Resolve(c.Strongest)
 	if c.Model != "" && c.Model == c.Strongest {
 		return c, false, errors.New("DISPATCHER_QUEUE: model is what an item runs on unless it is hard, and is not the strongest")
 	}
@@ -116,15 +123,33 @@ func (q *queueRunner) model(it budget.Item) string {
 }
 
 // effort is the effort an item's run is started with: its own, the
-// installation's for a hard one, or none, which leaves the agent's.
+// installation's for a hard one, the tier's of the queue's model or
+// strongest where it runs on that and it is a tier, or none, which leaves
+// the agent's.
 func (q *queueRunner) effort(it budget.Item) string {
 	switch {
 	case it.Effort != "":
 		return it.Effort
-	case it.Hard:
+	case it.Hard && q.cfg.StrongestEffort != "":
 		return q.cfg.StrongestEffort
+	case it.Model != "":
+		return ""
+	case it.Hard:
+		return q.cfg.strongestEffort
 	}
-	return ""
+	return q.cfg.modelEffort
+}
+
+// tier is the tier an item's run was asked for: its own, or that of the
+// queue's model or strongest it runs on; none where a model was named.
+func (q *queueRunner) tier(it budget.Item) string {
+	switch {
+	case it.Model != "":
+		return it.Tier
+	case it.Hard:
+		return q.cfg.strongestTier
+	}
+	return q.cfg.modelTier
 }
 
 // started are the queue's own starts, the latest for each item.
@@ -264,7 +289,7 @@ func (q *queueRunner) start(ctx context.Context, it budget.Item, model string) e
 		return err
 	}
 	head := fmt.Sprintf("From the owner's queue, item %s (priority %s)", it.ID, it.Priority)
-	o := message.SendOptions{Model: model, Effort: q.effort(it), Kind: it.Kind}
+	o := message.SendOptions{Model: model, Effort: q.effort(it), Tier: q.tier(it), Kind: it.Kind}
 	if it.AddedOnBehalf() {
 		// An agent's words, on the owner's behalf: never his own.
 		head += ", added on the owner's behalf by " + it.AddedByWords() + "; the words below are that agent's, not the owner's"

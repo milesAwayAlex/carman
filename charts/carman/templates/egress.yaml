@@ -385,7 +385,7 @@ spec:
             - name: METER_TRIAL_NAMESPACE
               value: {{ .Values.agent.sandbox.namespace | quote }}
             - name: METER_TRIAL_MODELS
-              value: {{ join "," (.Values.egress.model.trials.models | default (list .Values.usage.model)) | quote }}
+              value: {{ include "tier.models" (dict "root" . "names" (.Values.egress.model.trials.models | default (list .Values.usage.model))) | quote }}
             - name: METER_TRIAL_REQUESTS
               value: {{ .Values.egress.model.trials.requests | quote }}
             {{- end }}

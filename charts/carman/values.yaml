@@ -347,6 +347,24 @@ dispatcher:
       requests: {cpu: 20m, memory: 64Mi}
       limits: {memory: 512Mi}
 
+# The tiers (ADR new-agent-tiers): named pairs of a model and an effort,
+# so that moving a tier to another model is one line here. Wherever a
+# model is named (an agent's model or ladder, the dreamer's, the queue's,
+# `dispatcher task create --tier`, `priority add --tier`), a tier's name
+# may stand instead: it gives the tier's model and, where nothing else
+# says the effort, its effort. A model named directly works as before.
+# Runs and tasks record the tier asked and the tier that answered.
+#   check   probes, plumbing checks, yes-or-no lookups
+#   scoped  searches, reads, mechanical edits, a review of one surface
+#   work    all work, scheduled or not, unless its kind says otherwise
+#   hard    a decision the work tier did not settle, before the owner;
+#           a further review before a costly switch-on
+tiers:
+  check: {model: claude-haiku-5-5, effort: medium}
+  scoped: {model: claude-sonnet-5-5, effort: medium}
+  work: {model: claude-opus-5-5, effort: high}
+  hard: {model: claude-fable-5-2, effort: high}
+
 agent:
   # The agent image: the harness, the memory client and the routines. Required.
   image: ""

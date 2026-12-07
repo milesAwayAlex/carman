@@ -120,9 +120,16 @@ containers:
         value: {{ . | quote }}
       {{- end }}
       {{- end }}
-      {{- with (.effort | default $root.Values.agent.effort) }}
+      {{- /* The first model it names: a tier's name there is the tier it asks for. */}}
+      {{- $first := toString (ternary (.model | default "") (first (.models | default (list "claude-sonnet-5-5"))) (default false .interactive)) }}
+      {{- with (include "tier.env" (dict "root" $root "first" $first)) }}
+      # The tier it asks for, and the installation's tiers (ADR new-agent-tiers).
+      {{- . | trim | nindent 6 }}
+      {{- end }}
+      {{- with (.effort | default (include "tier.effort" (dict "root" $root "name" $first)) | default $root.Values.agent.effort) }}
       {{- if not (has . (list "low" "medium" "high" "xhigh" "max")) }}{{ fail (printf "agents: effort %q is not one of low, medium, high, xhigh, max" .) }}{{ end }}
-      # The effort its harness is started with (ADR 0082).
+      # The effort its harness is started with (ADR 0082): its own, else
+      # its tier's, else every agent's.
       - name: AGENT_EFFORT
         value: {{ . | quote }}
       {{- end }}
@@ -159,11 +166,11 @@ containers:
       # with one of its own: given to the harness at each start, above
       # what the harness has saved as its default in the home.
       - name: AGENT_SESSION_MODEL
-        value: {{ . | quote }}
+        value: {{ include "tier.model" (dict "root" $root "name" .) | quote }}
       {{- end }}
       {{- else }}
       - name: CMEM_ROUTINE_MODELS
-        value: {{ join "," (.models | default (list "claude-sonnet-5-5")) | quote }}
+        value: {{ include "tier.models" (dict "root" $root "names" (.models | default (list "claude-sonnet-5-5"))) | quote }}
       - name: CMEM_ROUTINE_BUDGET_USD
         value: {{ .budgetUSD | default 2 | quote }}
       {{- if kindIs "map" .tools }}

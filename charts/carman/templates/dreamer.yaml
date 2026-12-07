@@ -95,8 +95,13 @@ spec:
                 - name: CMEM_HOOK
                   value: "off"
                 - name: CMEM_ROUTINE_MODELS
-                  value: {{ join "," .Values.dreamer.models | quote }}
-                {{- with (.Values.dreamer.effort | default .Values.agent.effort) }}
+                  value: {{ include "tier.models" (dict "root" . "names" .Values.dreamer.models) | quote }}
+                {{- $first := toString (first (.Values.dreamer.models | default (list ""))) }}
+                {{- with (include "tier.env" (dict "root" . "first" $first)) }}
+                # The tier it asks for, and the installation's tiers (ADR new-agent-tiers).
+                {{- . | trim | nindent 16 }}
+                {{- end }}
+                {{- with (.Values.dreamer.effort | default (include "tier.effort" (dict "root" . "name" $first)) | default .Values.agent.effort) }}
                 {{- if not (has . (list "low" "medium" "high" "xhigh" "max")) }}{{ fail (printf "dreamer.effort %q is not one of low, medium, high, xhigh, max" .) }}{{ end }}
                 - name: AGENT_EFFORT
                   value: {{ . | quote }}
@@ -116,7 +121,11 @@ spec:
                 {{- end }}
                 {{- range $routine, $models := .Values.dreamer.modelsFor }}
                 - name: CMEM_ROUTINE_MODELS_{{ $routine | upper | replace "-" "_" }}
-                  value: {{ join "," $models | quote }}
+                  value: {{ include "tier.models" (dict "root" $ "names" $models) | quote }}
+                {{- with (include "tier.name" (dict "root" $ "name" (first ($models | default (list ""))))) }}
+                - name: AGENT_TIER_{{ $routine | upper | replace "-" "_" }}
+                  value: {{ . | quote }}
+                {{- end }}
                 {{- end }}
                 - name: CMEM_ROUTINE_BUDGET_USD
                   value: {{ .Values.dreamer.budgetUSD | quote }}

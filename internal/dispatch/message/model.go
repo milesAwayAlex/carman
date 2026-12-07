@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"carman/internal/dispatch"
+	"carman/internal/modeltier"
 )
 
 // A session's harness can change the session's model by itself: where the
@@ -121,27 +122,8 @@ func modelName(m string) string {
 
 var entryWord = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
 
-var dated = regexp.MustCompile(`^-[0-9]{8}$`)
-
-// SameModel says two names are of one model: the same, or one the other
-// with a date of eight digits after it; what stands in brackets after a
-// name (a context window) is left out.
-func SameModel(a, b string) bool {
-	plain := func(m string) string {
-		if i := strings.IndexByte(m, '['); i >= 0 {
-			m = m[:i]
-		}
-		return strings.TrimSpace(m)
-	}
-	a, b = plain(a), plain(b)
-	switch {
-	case a == "" || b == "":
-		return false
-	case a == b:
-		return true
-	}
-	return (strings.HasPrefix(a, b) && dated.MatchString(a[len(b):])) || (strings.HasPrefix(b, a) && dated.MatchString(b[len(a):]))
-}
+// SameModel says two names are of one model (modeltier.SameModel).
+func SameModel(a, b string) bool { return modeltier.SameModel(a, b) }
 
 // Says is the switch in a line: for a list.
 func (w *ModelSwitch) Says() string {
