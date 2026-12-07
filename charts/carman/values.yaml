@@ -177,7 +177,7 @@ dispatcher:
     enabled: false
     reserve: 0.25
     fiveHourCeiling: 0.85
-  # Each account's limits, measured (ADR new-limits-per-account): with
+  # Each account's limits, measured (ADR 0105): with
   # `enabled`, the dispatcher prices a point of every window of every
   # account in list-price dollars from what was spent as its readings moved,
   # and records `limits.rate` when a price moves and `limits.reset` when a

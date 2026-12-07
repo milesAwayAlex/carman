@@ -190,7 +190,7 @@ Built so far:
   What a point of each account's windows costs is measured in list-price
   dollars, from the meter's records (which say their account) set
   against the readings (`dispatcher limits`, `limits.rate`,
-  `limits.reset`; ADR new-limits-per-account, proposed), and with
+  `limits.reset`; ADR 0105, proposed), and with
   `dispatcher.limits.pace: shadow` the strongest model's pace to 99% of
   its own week is recorded (`limits.pace`), allowing nothing yet.
 

@@ -9,7 +9,7 @@ import (
 )
 
 // Uses are what the strongest model may be spent on, opened in this order
-// as its weekly room is expected to go unspent (ADR new-limits-per-account).
+// as its weekly room is expected to go unspent (ADR 0105).
 var Uses = []string{
 	"decisions",                 // a task's decision child (ADR 0102)
 	"reviews of costly changes", // a second review on the strongest model

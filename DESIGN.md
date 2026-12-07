@@ -1148,7 +1148,7 @@ which are the weakest parts. Three things are meant to keep that manageable:
   each account's room by them; nothing yet measures what a priority
   spent.
   What a point of each window costs is measured, not assumed (ADR
-  new-limits-per-account, proposed). A point is about a fixed amount of
+  0105, proposed). A point is about a fixed amount of
   list-price dollars for every model, differs between accounts, and changes
   when an account's plan does. The meter's records say the account their
   answers went out on. With `dispatcher.limits.enabled`, the dispatcher

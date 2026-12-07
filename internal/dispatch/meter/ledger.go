@@ -25,7 +25,7 @@ type Record struct {
 	PodUID string `json:"pod_uid,omitempty"`
 	Model  string `json:"model,omitempty"`
 	// Account is the account its answers went out on, where the proxy
-	// holds several (ADR new-limits-per-account): a pod's answers on two
+	// holds several (ADR 0105): a pod's answers on two
 	// accounts are two records.
 	Account  string `json:"account,omitempty"`
 	Requests int64  `json:"requests"`

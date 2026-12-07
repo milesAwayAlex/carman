@@ -16,7 +16,7 @@ import (
 )
 
 // TestR7RecordSaysTheAccount: a pod's answers are recorded per account
-// they went out on (ADR new-limits-per-account), so that what a point of
+// they went out on (ADR 0105), so that what a point of
 // each account costs can be measured.
 func TestR7RecordSaysTheAccount(t *testing.T) {
 	dir := t.TempDir()

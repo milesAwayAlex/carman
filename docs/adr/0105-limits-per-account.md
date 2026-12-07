@@ -1,4 +1,4 @@
-# new-limits-per-account: Each account's limits are measured, and the strongest model is paced to be used
+# 0105: Each account's limits are measured, and the strongest model is paced to be used
 
 Status: Proposed (2026-12-07). Adds to ADRs 0043, 0052, 0064, 0077 and
 0088, which weigh every model's tokens the same. It changes none of their

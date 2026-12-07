@@ -19,7 +19,7 @@ import (
 )
 
 // The measurement of each account's limits and the strongest model's pace
-// (ADR new-limits-per-account).
+// (ADR 0105).
 const (
 	// TypeLimitsRate is a window's price of a point, recorded when it
 	// moves by a tenth or its confidence changes; subject the account, data

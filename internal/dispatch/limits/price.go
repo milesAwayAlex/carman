@@ -1,6 +1,6 @@
 // Package limits measures what a point of each account's windows costs,
 // in list-price dollars, and paces the strongest model so that its weekly
-// room is spent by the reset (ADR new-limits-per-account). It reads the
+// room is spent by the reset (ADR 0105). It reads the
 // log's records and enforces nothing.
 package limits
 

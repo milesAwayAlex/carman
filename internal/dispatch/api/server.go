@@ -160,7 +160,7 @@ type Server struct {
 // deployed; lifecycle.*: the lifecycle's records, ADR
 // 0099; notice.*: the records of notices, which a caller
 // of notify-owner makes through /v1/notices; limits.*: the prices of a
-// point and the strongest model's pace, ADR new-limits-per-account); and,
+// point and the strongest model's pace, ADR 0105); and,
 // for model.*, the meter.
 var Reserved = []string{"task.", "job.", "schedule.", "installation.", records.Prefix, MeterPrefix, "notice.", "limits."}
 
