@@ -150,3 +150,23 @@ func TestR7TheOtherRuleIsRecordedBesideEachPlacement(t *testing.T) {
 		}
 	}
 }
+
+// TestR7AChainOfNearDeadlinesIsOrderedTheSameWhateverTheNames: deadlines
+// each within an hour of the next but not of the first are grouped from
+// the first: the first two tie (more room first), the third, 70 minutes
+// after the first, comes after both, whatever the accounts are called.
+func TestR7AChainOfNearDeadlinesIsOrderedTheSameWhateverTheNames(t *testing.T) {
+	for _, names := range [][3]string{{"x", "y", "z"}, {"z", "y", "x"}, {"z", "x", "y"}, {"y", "z", "x"}} {
+		s := newShadow(names[0], names[1], names[2])
+		s.Rule = RuleSoonestReset
+		s.read("x", standingOf(0, 0.9, s.now.Add(10*time.Hour), false, nil))
+		s.read("y", standingOf(0, 0.5, s.now.Add(10*time.Hour+30*time.Minute), false, nil))
+		s.read("z", standingOf(0, 0.1, s.now.Add(11*time.Hour+10*time.Minute), false, nil))
+		if got := s.candidates("", "", "", "", s.now); !slices.Equal(got, []string{"y", "x", "z"}) {
+			t.Errorf("names %v: %v, want [y x z]", names, got)
+		}
+		if to, _ := s.place("", "", "", s.now, false); to != "y" {
+			t.Errorf("names %v: placed on %s, want y", names, to)
+		}
+	}
+}

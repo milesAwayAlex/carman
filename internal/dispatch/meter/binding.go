@@ -322,8 +322,8 @@ const (
 	// before those whose do not, then the week that ends soonest (ADR 0088).
 	RuleFiveHourFirst = "five-hour-first"
 	// RuleSoonestReset: the account whose room for the session's model
-	// expires soonest, the more room first where two expire within an hour
-	// of each other (ADR new-placement-edf).
+	// expires soonest, the more room first among those expiring within an
+	// hour of the first of them (ADR new-placement-edf).
 	RuleSoonestReset = "soonest-reset"
 )
 
@@ -665,8 +665,9 @@ func (b *Bindings) room(account, model string, now time.Time) (room, known bool)
 //
 // RuleSoonestReset: the one whose room for the model expires soonest:
 // the reset of its week, or of the model's own limit where that comes
-// first; where two expire within an hour of each other, the one with
-// more of that window left. The replay of the log behind ADR
+// first. Deadlines are grouped in order, each within an hour of its
+// group's first; within a group, the one with more of that window left,
+// then by name. The replay of the log behind ADR
 // new-placement-edf found it to lose the least room at resets, whatever
 // window an account has.
 func (b *Bindings) candidates(session, agent, model, rule string, now time.Time) []string {
@@ -716,18 +717,42 @@ func (b *Bindings) candidates(session, agent, model, rule string, now time.Time)
 			at[n] = o
 		}
 	}
+	// The deadlines taken for one: in the order they come, each within an
+	// hour of its group's first. A tie by distance alone would not be
+	// transitive, and the order would then follow the accounts' names.
+	group := map[string]int64{}
+	if rule == RuleSoonestReset {
+		var ends []int64
+		for _, o := range at {
+			if o.ends != 0 {
+				ends = append(ends, o.ends)
+			}
+		}
+		slices.Sort(ends)
+		first := map[int64]int64{}
+		for i, e := range ends {
+			if i == 0 || e-first[ends[i-1]] >= sameDeadline {
+				first[e] = e
+			} else {
+				first[e] = first[ends[i-1]]
+			}
+		}
+		for n, o := range at {
+			group[n] = first[o.ends]
+		}
+	}
 	sort.SliceStable(names, func(i, j int) bool {
 		x, y := names[i], names[j]
 		if nx, ny := named[x], named[y]; nx != ny {
 			return nx != 0 && (ny == 0 || nx < ny)
 		}
 		if rule == RuleSoonestReset {
-			ex, ey := at[x].ends, at[y].ends
-			if (ex == 0) != (ey == 0) {
-				return ex != 0
+			gx, gy := group[x], group[y]
+			if (gx == 0) != (gy == 0) {
+				return gx != 0
 			}
-			if d := ex - ey; d >= sameDeadline || d <= -sameDeadline {
-				return ex < ey
+			if gx != gy {
+				return gx < gy
 			}
 			if at[x].used != at[y].used {
 				return at[x].used < at[y].used

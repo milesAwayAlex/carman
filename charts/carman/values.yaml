@@ -985,8 +985,9 @@ egress:
       # (the account whose room for the session's model expires soonest,
       # the more room first within an hour), or `shadow`: five-hour-first
       # places and where soonest-reset would have placed each session is
-      # recorded beside it (`dispatcher account` says it). Either rule
-      # records the other's choice.
+      # recorded beside it (`dispatcher account` says it). With `shadow`
+      # or `soonest-reset` the other rule's choice is recorded beside each
+      # placement; `five-hour-first` records nothing more.
       binding: "off"
       bindingOrder: []
       placement: shadow

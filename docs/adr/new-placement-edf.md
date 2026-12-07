@@ -70,9 +70,10 @@ perfect.
 `bindingOrder` names, the rule `soonest-reset` tries first the account
 whose room for the session's model expires soonest. That is the reset of
 its week, or of the model's own limit where an answer of that model gave
-one ending sooner. Two resets within an hour of each other count as the
-same deadline. Of those, the account with more of that window left comes
-first, then by name. An account never read comes after every account
+one ending sooner. Deadlines are taken in order and grouped: a
+deadline within an hour of its group's first joins the group, so that
+which accounts tie does not depend on their names. Within a group, the
+account with more of that window left comes first, then by name. An account never read comes after every account
 read, as before. A week whose reset has passed since its reading counts
 from its next reset.
 
