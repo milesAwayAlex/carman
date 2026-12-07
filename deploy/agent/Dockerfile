@@ -8,7 +8,10 @@
 # image of its own and names it here (scripts/deploy.sh has a setting for it).
 # What that image sets in ENV stays, and whatever it puts in
 # /usr/local/lib/agent-start.d is run when an interactive agent starts.
-ARG BASE=node:22-slim
+# Debian 13 (OpenSSL 3.5), whose TLS clients offer the post-quantum key
+# exchange X25519MLKEM768 first (ADR new-pq-agent-image); an installation's
+# own base wants the same.
+ARG BASE=node:22-trixie-slim
 FROM ${BASE}
 ARG CLAUDE_CODE_VERSION=2.1.323
 # An agent installs the harness when it starts, with its vendor's installer,
@@ -20,7 +23,8 @@ ARG CLAUDE_CODE_VERSION=2.1.323
 # published.
 ARG HARNESS=included
 # What an agent that works on code and clusters reaches for besides the harness.
-ARG GH_VERSION=2.63.2
+# 2.63 was built with Go 1.22, which has no X25519MLKEM768; this one offers it.
+ARG GH_VERSION=2.106.1
 ARG KUBECTL_VERSION=1.33.0
 ARG TOFU_VERSION=1.10.6
 # What writes the nightly copies to the store (backup-state).
@@ -77,5 +81,7 @@ COPY routines /routines
 COPY session-tier /usr/local/bin/
 RUN chmod 0755 /usr/local/lib/agent-notify/notify-owner /usr/local/bin/cmem /usr/local/bin/dispatcher /usr/local/bin/run-routine /usr/local/bin/usage-reading /usr/local/bin/backup-state /usr/local/bin/warm-harness /usr/local/bin/agent-session /usr/local/bin/agent-attach /usr/local/bin/agent-resume /usr/local/bin/agent-open /usr/local/bin/agent-definition /usr/local/bin/agent-view /usr/local/bin/agent-wake /usr/local/bin/child-harness /usr/local/bin/renew-credential /usr/local/bin/oauth-credential && cmem help > /dev/null
 USER 10001
-ENV HOME=/home/agent LANG=C.UTF-8
+# OpenTofu switches Go's post-quantum key exchange off in its go.mod; this
+# switches it on again, for it and every other Go program here.
+ENV HOME=/home/agent LANG=C.UTF-8 GODEBUG=tlsmlkem=1
 ENTRYPOINT ["run-routine"]

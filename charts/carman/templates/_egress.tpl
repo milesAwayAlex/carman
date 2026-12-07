@@ -225,6 +225,10 @@ static_resources:
               "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.DownstreamTlsContext
               common_tls_context:
                 alpn_protocols: ["http/1.1"]
+                # The agent's end of the tunnel: post-quantum first, as
+                # to the real host, where the agent's client offers it.
+                tls_params:
+                  ecdh_curves: [X25519MLKEM768, X25519, P-256]
                 tls_certificates:
                   - certificate_chain: {filename: /etc/envoy/tls/tls.crt}
                     private_key: {filename: /etc/envoy/tls/tls.key}
@@ -414,6 +418,10 @@ static_resources:
               "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.DownstreamTlsContext
               common_tls_context:
                 alpn_protocols: ["http/1.1"]
+                # The agent's end of the tunnel: post-quantum first, as
+                # to the real host, where the agent's client offers it.
+                tls_params:
+                  ecdh_curves: [X25519MLKEM768, X25519, P-256]
                 tls_certificates:
                   - certificate_chain: {filename: /etc/envoy/tls/tls.crt}
                     private_key: {filename: /etc/envoy/tls/tls.key}

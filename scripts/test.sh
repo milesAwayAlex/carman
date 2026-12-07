@@ -487,9 +487,14 @@ if command -v helm >/dev/null; then
         { echo "the chart's egress proxy opens a connection to a real host without saying it takes TLS 1.2 to 1.3 (tls_params)" >&2; exit 1; }
     # And offers the post-quantum key exchange first, with the classical
     # groups after it for hosts that do not take it.
-    [ "$(grep -c 'ecdh_curves: \[X25519MLKEM768, X25519, P-256\]' <<<"$two")" = "$opens" ] &&
-        [ "$(awk '/tls.v3.UpstreamTlsContext/ {n = NR} /ecdh_curves: \[X25519MLKEM768, X25519, P-256\]/ && n && NR - n < 14 {found++; n = 0} END {print found + 0}' <<<"$two")" = "$opens" ] ||
+    [ "$(awk '/tls.v3.UpstreamTlsContext/ {n = NR} /ecdh_curves: \[X25519MLKEM768, X25519, P-256\]/ && n && NR - n < 14 {found++; n = 0} END {print found + 0}' <<<"$two")" = "$opens" ] ||
         { echo "the chart's egress proxy opens a connection to a real host without offering X25519MLKEM768 first, then X25519 and P-256 (ecdh_curves)" >&2; exit 1; }
+    # So does the agent's end of every tunnel the proxy ends (ADR
+    # new-pq-agent-image), and nothing else says a group.
+    ends="$(grep -c 'tls.v3.DownstreamTlsContext' <<<"$two")"
+    [ "$ends" = 2 ] && [ "$(grep -c 'ecdh_curves: \[X25519MLKEM768, X25519, P-256\]' <<<"$two")" = "$((opens + ends))" ] &&
+        [ "$(awk '/tls.v3.DownstreamTlsContext/ {n = NR} /ecdh_curves: \[X25519MLKEM768, X25519, P-256\]/ && n && NR - n < 8 {found++; n = 0} END {print found + 0}' <<<"$two")" = "$ends" ] ||
+        { echo "the chart's egress proxy ends an agent's tunnel without offering X25519MLKEM768 first, then X25519 and P-256 (ecdh_curves)" >&2; exit 1; }
     # The proxy takes nobody to itself (ADR 0087):
     # the meter is asked at a socket the two containers share and listens on
     # no address; and a tunnel or a request is refused by the address it
