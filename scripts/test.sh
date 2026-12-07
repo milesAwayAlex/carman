@@ -903,6 +903,11 @@ else
 fi
 # The nightly backup keeps agents' sessions and kept conversations in a form
 # that comes back whole (ADR 0038, RECOVERY.md). Checked where restic is.
+if command -v restic >/dev/null && command -v python3 >/dev/null; then
+    scripts/check-backup-copy.sh
+else
+    skip "the nightly backup's copy (scripts/check-backup-copy.sh): no restic or python3"
+fi
 # The egress proxy's authority and certificate pass strict verification
 # (Python 3.13's default), and an authority made without key identifiers
 # is signed again so that they do.
@@ -910,11 +915,6 @@ if command -v openssl >/dev/null && command -v python3 >/dev/null; then
     scripts/check-egress-certs.sh
 else
     skip "the egress proxy's certificates (scripts/check-egress-certs.sh): no openssl or python3"
-fi
-if command -v restic >/dev/null && command -v python3 >/dev/null; then
-    scripts/check-backup-copy.sh
-else
-    skip "the nightly backup's copy (scripts/check-backup-copy.sh): no restic or python3"
 fi
 # A session's volume copied to the store, restored and archived (ADR
 # 0099), with no cluster. Checked where restic is.
