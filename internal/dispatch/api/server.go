@@ -603,7 +603,7 @@ func (s *Server) PlacingElsewhere() map[string]string {
 
 // PlaceableOf is every account a session of a model new now may be
 // placed on, where the meter's bindings decide and it has said so within
-// the last minutes (ADR new-queue-room): the queue and the admission rule
+// the last minutes (ADR 0108): the queue and the admission rule
 // admit work while one of them has room. A meter that names only where
 // a session goes gives that account alone.
 func (s *Server) PlaceableOf(model string) ([]string, bool) {

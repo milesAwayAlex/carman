@@ -268,7 +268,7 @@ type budgetRule struct {
 	Models func(ctx context.Context, task dispatch.TaskSpec) ([]string, error)
 	// Judged, when set and it names more than one account, is every
 	// account a session of the task's first model may be placed on, each
-	// with its readings (ADR new-queue-room): the task is admitted when
+	// with its readings (ADR 0108): the task is admitted when
 	// one of them would admit it. Otherwise ReadingsOf or Readings.
 	Judged func(ctx context.Context, model string) ([]accountReadings, error)
 	Now    func() time.Time

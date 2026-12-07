@@ -890,7 +890,7 @@ func serve(ctx context.Context) error {
 		return "", false
 	}
 	// Every account a session of a model may be placed on, where the meter
-	// binds sessions and that decides (ADR new-queue-room): the queue and
+	// binds sessions and that decides (ADR 0108): the queue and
 	// the admission rule admit work while one of them has room.
 	placeable := func(model string) ([]string, bool) {
 		if s := serving.Load(); s != nil {
@@ -1233,7 +1233,7 @@ func ownerHash(tokens map[string]api.Role, hexSum string) ([]byte, error) {
 // withPlacement adds to what the log holds of the accounts where a new
 // session goes and every account it may go to, as the meter last told the
 // server, where its bindings decide: what the queue judges, from the same
-// word the admission rule has (ADR new-queue-room).
+// word the admission rule has (ADR 0108).
 func withPlacement(s *api.Server, l *meter.Logged) {
 	if s == nil {
 		return

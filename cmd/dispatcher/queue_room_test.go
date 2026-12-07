@@ -39,7 +39,7 @@ func roomReading(seq int64, account, model, data string) dispatch.Record {
 
 // TestR7TheQueueHoldsOnlyWhenNoAccountHasRoom: where sessions are bound
 // to accounts (ADR 0088), the queue admits an item while one account a
-// new session of its model may be placed on has room (ADR new-queue-room):
+// new session of its model may be placed on has room (ADR 0108):
 // account a ahead of its line holds nothing while c has room. With none,
 // it is held, and the reason names each account and why. With bindings
 // off, the account held alone is judged, as before.

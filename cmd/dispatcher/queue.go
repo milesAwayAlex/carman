@@ -31,7 +31,7 @@ import (
 // (ADR 0060's rule, asked here whether or not admission is on) and while
 // its model is not refused, on the account held or, where sessions are
 // bound to accounts, on one account its session may be placed on (ADR
-// new-queue-room); an item held for its model does not hold the ones
+// 0108); an item held for its model does not hold the ones
 // behind it. The owner's own messages are not the queue's and are
 // never held by this.
 
@@ -336,7 +336,7 @@ func (q *queueRunner) Run(ctx context.Context) {
 // it, so that after a change of account the other's last reading holds
 // nothing: the one the proxy holds, or, where sessions are bound to
 // accounts (ADR 0088), each one a new session may be placed on, the item
-// admitted while one of them has room (ADR new-queue-room). On an account:
+// admitted while one of them has room (ADR 0108). On an account:
 //
 //   - a model that is refused holds the items that need it until its reset;
 //   - a weekly window (the seven-day one, and for an item that needs a

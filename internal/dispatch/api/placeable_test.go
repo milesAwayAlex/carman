@@ -11,7 +11,7 @@ import (
 
 // TestR7EveryAccountASessionMayGoToIsHeard: the dispatcher takes from the
 // meter every account a new session may be placed on, and by model where
-// it differs (ADR new-queue-room); a meter that says only where a session
+// it differs (ADR 0108); a meter that says only where a session
 // goes gives that account alone, and a shadow's word is not taken.
 func TestR7EveryAccountASessionMayGoToIsHeard(t *testing.T) {
 	s := &Server{Store: &bindingStore{}, Tokens: map[string]Role{"m": RoleMeter}, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}

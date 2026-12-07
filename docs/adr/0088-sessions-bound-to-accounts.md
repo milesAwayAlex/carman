@@ -7,7 +7,7 @@ the system in shadow"; and, the same day: "once the account-switching
 logic is ready, be sure to start using account A for new or reassigned
 agents ... we should be preferring it". Stands beside ADRs 0077, 0078 and
 0081, and changes none of them: see "How it stands to the others". Amended
-by ADR new-queue-room (the queue and the admission rule judge every
+by ADR 0108 (the queue and the admission rule judge every
 account a new session may be placed on, not only the first).
 
 ## Context

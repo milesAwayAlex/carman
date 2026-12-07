@@ -208,7 +208,7 @@ Built so far:
   (ADR 0060), its five-hour window under the plan's ceiling, and the
   item's model not refused (where sessions are bound to accounts: on at
   least one account a new session may be placed on, the held reason
-  naming each; ADR new-queue-room, proposed, which the admission rule
+  naming each; ADR 0108, proposed, which the admission rule
   follows too); it is done with the
   first line of the run's answer, or failed (`priority again ID` puts it
   back). `dispatch priority list` shows what runs, waits (and why), failed

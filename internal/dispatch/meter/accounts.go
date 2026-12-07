@@ -568,7 +568,7 @@ type Logged struct {
 	PlacingOf map[string]string `json:"placing_of,omitempty"`
 	// Placeable is every account a new session may be placed on, as the
 	// meter last said, and PlaceableOf the models whose list differs: the
-	// queue admits an item while one of them has room (ADR new-queue-room).
+	// queue admits an item while one of them has room (ADR 0108).
 	Placeable   []string            `json:"placeable,omitempty"`
 	PlaceableOf map[string][]string `json:"placeable_of,omitempty"`
 	// Compactable are the sessions whose harness can be asked to compact

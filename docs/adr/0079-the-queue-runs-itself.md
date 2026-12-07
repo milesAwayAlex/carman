@@ -1,6 +1,6 @@
 # 0079: The owner's list is worked through by itself
 
-Status: Proposed (2026-11-28). Amended by ADR new-queue-room (where
+Status: Proposed (2026-11-28). Amended by ADR 0108 (where
 sessions are bound to accounts, an item waits only when no account it may
 go to has room).
 

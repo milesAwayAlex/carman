@@ -8,7 +8,7 @@ import (
 
 // TestR7EveryAccountASessionMayGoToIsSaid: beside where a new session is
 // placed, the meter says every account it may be placed on (ADR
-// new-queue-room): those that do not rest and have room by place's own
+// 0108): those that do not rest and have room by place's own
 // rule, in its order, then those never read; the first is the one place
 // chooses, and a model whose own limit is spent on one account has a
 // list without it. The queue and the admission rule judge these.

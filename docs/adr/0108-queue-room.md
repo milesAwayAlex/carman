@@ -1,4 +1,4 @@
-# new-queue-room: Where sessions are bound to accounts, work waits only when no account it may go to has room
+# 0108: Where sessions are bound to accounts, work waits only when no account it may go to has room
 
 Status: Proposed (2026-12-07). The owner, on usage being use-or-lose:
 "we're not rewarded nor penalized for unspent inference"; asked whether

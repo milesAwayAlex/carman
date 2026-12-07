@@ -2,7 +2,7 @@
 
 Status: Proposed (2026-11-27). The owner, for one night: "use the most up
 to that point [the five-hour reset], then the most on the next window ...
-worst case use everything up to 95%". Adds to ADR 0043 and ADR 0052. Amended by ADR new-queue-room (where
+worst case use everything up to 95%". Adds to ADR 0043 and ADR 0052. Amended by ADR 0108 (where
 sessions are bound to accounts, a task is held only when no account it
 may go to has room).
 

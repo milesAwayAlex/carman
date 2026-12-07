@@ -823,7 +823,7 @@ func (b *Bindings) Placing() (string, map[string]string) {
 }
 
 // Placement is where a session new now goes, and every account it may
-// be placed on (ADR new-queue-room).
+// be placed on (ADR 0108).
 type Placement struct {
 	// To is the account a session of any model is placed on; Of the
 	// models whose session goes elsewhere, and where.
