@@ -447,7 +447,9 @@ the credential in the `Authorization` header, replacing whatever the agent
 sent; and it calls the real host, over TLS 1.2 or 1.3 with the host's
 certificate checked, offering the post-quantum key exchange
 (X25519MLKEM768) first and X25519 and P-256 after it for a host that does
-not take it (ADR 0094). Each such request is logged
+not take it (ADR 0094). Its answer to the agent offers the same, so
+that leg is post-quantum too where the agent's client offers it, as the
+agent image's do (ADR new-pq-agent-image). Each such request is logged
 with its path.
 The credential is one key of the secret `egress-credentials`, holding the whole
 header value, and gets there by a pipe:
@@ -1555,11 +1557,13 @@ the entry gives it of the list below. `storage` sets the size of its home and
 unless said).
 
 The shell in it is plain unless you bring your own: build an image on
-`node:22-slim` with your shell, tmux configuration and tools, name it in
+`node:22-trixie-slim` with your shell, tmux configuration and tools, name it in
 `CARMAN_AGENT_BASE`, and the agent image is built on it. A home that is a
 volume hides what an image puts there, so have the base leave an executable
 in `/usr/local/lib/agent-start.d` that links your configuration into the
-home; it runs at every start.
+home; it runs at every start. Debian 13 (trixie) is what makes its
+OpenSSL, curl and Python offer the post-quantum key exchange; a base on
+Debian 12 leaves them classical (ADR new-pq-agent-image).
 A node removes images nothing runs when its disk fills, and the
 base is one: name the command that builds it in `CARMAN_AGENT_BASE_BUILD`,
 and a deploy that finds it gone makes it again.
