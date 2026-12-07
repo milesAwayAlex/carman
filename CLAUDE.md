@@ -232,9 +232,10 @@ Built so far:
   its own (`scripts/deploy.sh CONTEXT agent resume ID`, ADR 0040). The dreamer's too: a report of its with questions for the
   owner sends one notice, or, where the dispatcher is on, a message he
   answers with `dispatch reply`; the dreamer is written to by name and
-  writes only to the owner and in answer (ADR 0070); agents named in
+  writes to the owner and in answer (ADR 0070); agents named in
   `dreamer.writtenBy` may write to it too (ADR
-  0083, proposed). Every notice is recorded with who or what raised it
+  0083, proposed), and it to agents whose `writtenBy` names it (ADR
+  new-dreamer-writes-to-named-agents, proposed). Every notice is recorded with who or what raised it
   and why: the dispatcher's as `notice.sent` (or `notice.withheld`), with
   the event behind a message it sent of its own, and each call of
   `notify-owner` as `notice.called`, by the image's wrapper of that

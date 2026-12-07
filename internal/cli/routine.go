@@ -559,6 +559,11 @@ func limitsText(l limits) string {
 		b.WriteString("- You may run the `dispatcher` command, through Bash, for messages: `dispatcher peers`, `dispatcher send`, `dispatcher reply`, `dispatcher inbox`, `dispatcher message`.\n")
 		b.WriteString("  A message to the owner reaches him as a notice of its first line, through a channel that is mostly trusted but not private: " +
 			"make that line a summary of what it is about and how urgent, with no personal data and no internal identifiers or keys; the rest stays in the dispatcher's log.\n")
+		if l.memory {
+			// ADR new-dreamer-writes-to-named-agents: memory of every scope must not travel to another agent.
+			b.WriteString("  A message to anyone else may reach a session working in another repository: " +
+				"point at a memory entry by its ID rather than quote it, and quote or retell nothing of an entry of another repository's scope.\n")
+		}
 	}
 	if len(l.run) > 0 {
 		fmt.Fprintf(&b, "- You may run these commands, through Bash, with any subcommands and arguments: `%s`.\n", strings.Join(l.run, "`, `"))

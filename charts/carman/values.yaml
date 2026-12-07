@@ -649,17 +649,18 @@ dreamer:
   # A party to messages, where the dispatcher is on (ADR
   # 0070): written to by name (`dreamer`) by the owner
   # and his machine's sessions, it answers in a run resumed as the dreamer,
-  # as restricted; it may write to the owner and answer, nothing else; and
-  # its questions for the owner go to him as a message. Off: the notice of
-  # ADR 0036 as before.
+  # as restricted; it may write to the owner, answer, and write to the
+  # agents whose writtenBy names `dreamer` (ADR
+  # new-dreamer-writes-to-named-agents), nothing else; and its questions for
+  # the owner go to him as a message. Off: the notice of ADR 0036 as
+  # before.
   messages: true
   # Agents that may write to the dreamer, beside the owner and his
   # machine's sessions (ADR 0083):
   # as an agent's own writtenBy, and none unless said. Whoever is named can
   # start a run of the dreamer with a message, which spends, and is
   # answered by it, so what memory holds can reach that agent in an
-  # answer: name only agents that may read memory themselves. The dreamer
-  # still writes only to the owner and in answer.
+  # answer: name only agents that may read memory themselves.
   writtenBy: []
 
 backup:
@@ -1069,7 +1070,9 @@ egress:
 #                                     # run whose work is what the message asks (ADR 0045)
 #       writtenBy: [desk]             # the other agents that may write to it and its sessions;
 #                                     # the owner always may, its own sessions may, and any session
-#                                     # may answer a message it was sent. None listed: nobody else (ADR 0047)
+#                                     # may answer a message it was sent. None listed: nobody else (ADR 0047).
+#                                     # `dreamer` may be named: it reads all of memory, so name it only
+#                                     # where the agent reads memory itself (ADR new-dreamer-writes-to-named-agents)
 #       priority: 10                  # its tasks' priority, when dispatched
 #       after: dreamer                # when dispatched, start after that schedule's latest task ends (ADR 0062)
 #       afterWithin: 1h               # waiting at most this (that schedule's timeout unless said)

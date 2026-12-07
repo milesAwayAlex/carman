@@ -330,13 +330,14 @@ A name there that is not an agent of the installation fails the render. */ -}}
 {{- range .Values.agents }}
 {{- $agent := .name }}
 {{- range (.writtenBy | default list) }}
+{{- /* The dreamer may be named where it sends messages (ADR new-dreamer-writes-to-named-agents). */}}
 {{- if eq . "dreamer" }}
-{{- fail (printf "agents: %s: writtenBy names the dreamer, which reads all of memory and so writes only to the owner and answers what it is sent (ADR 0070)" $agent) }}
+{{- if not $.Values.dreamer.messages }}
+{{- fail (printf "agents: %s: writtenBy names the dreamer, which sends no messages here (dreamer.messages is off)" $agent) }}
 {{- end }}
-{{- if and $.Values.dispatcher.improvement.surveyor (eq . $.Values.dispatcher.improvement.surveyor) }}
+{{- else if and $.Values.dispatcher.improvement.surveyor (eq . $.Values.dispatcher.improvement.surveyor) }}
 {{- fail (printf "agents: %s: writtenBy names %s, the surveyor of the improvement list, which reads what every session wrote and so reaches another agent only by a brief the dispatcher lets through (ADR 0058)" $agent .) }}
-{{- end }}
-{{- if not (has . $names) }}
+{{- else if not (has . $names) }}
 {{- fail (printf "agents: %s: writtenBy names %q, which is not an agent here (the agents are %s)" $agent . (join ", " $names)) }}
 {{- end }}
 {{- end }}

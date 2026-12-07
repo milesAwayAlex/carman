@@ -134,7 +134,8 @@ as `run.usage`, as a routine's run does.
 
 Who may write to an agent and its sessions (ADR 0047): the
 owner, the agent's own sessions, a session answering a message it was
-sent, and the agents its `writtenBy` lists; nobody else. With no list,
+sent, and the agents its `writtenBy` lists (the dreamer among them if
+named: ADR new-dreamer-writes-to-named-agents); nobody else. With no list,
 only the owner and those cases. A message that is not allowed is refused
 at sending, with who may, and recorded as `message.refused`; `peers` marks
 what the caller may not write to.
@@ -1085,7 +1086,10 @@ which are the weakest parts. Three things are meant to keep that manageable:
   owner's side and by the agents `dreamer.writtenBy` names, if any (ADR
   0083, proposed: each can
   start a run of it and is answered from what memory holds); it writes
-  only to the owner and in answer; its questions for the owner are a message from the
+  to the owner, in answer, and to the agents whose `writtenBy` names it
+  (ADR new-dreamer-writes-to-named-agents, proposed: it is told to point
+  at memory entries by ID and quote nothing of another repository's
+  scope; the surveyor stays refused); its questions for the owner are a message from the
   conversation that wrote them, and his reply resumes it.
 - A job's pod, and so a resumed conversation's, finds the harness already
   there (ADR 0041): it starts from a warm image, the agent image

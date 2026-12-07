@@ -357,8 +357,7 @@ if command -v helm >/dev/null; then
     done
     # The dreamer is a party to messages where the dispatcher is on: known
     # by its label, its pod's identity mounted, the dispatcher's hooks on;
-    # with messages off, or no dispatcher, none of it. Nobody's writtenBy
-    # may name it (ADR 0070).
+    # with messages off, or no dispatcher, none of it (ADR 0070).
     dreamer=(helm template t charts/carman --set memory.image=m:0 --set agent.image=a:0 --set dispatcher.image=d:0
         --set backup.repository=r --show-only templates/dreamer.yaml)
     out="$("${dreamer[@]}" --set dispatcher.enabled=true)"
@@ -391,8 +390,12 @@ if command -v helm >/dev/null; then
             echo "the chart renders a dreamer.writtenBy it should refuse: $bad" >&2; exit 1
         fi
     done
-    if "${render[@]}" --set-json 'agents=[{"name":"b","routines":["x"],"writtenBy":["dreamer"]}]' >/dev/null 2>&1; then
-        echo "the chart renders a writtenBy that names the dreamer" >&2
+    # An agent's writtenBy may name the dreamer, where it sends messages (ADR
+    # new-dreamer-writes-to-named-agents), not where it sends none.
+    "${render[@]}" --set-json 'agents=[{"name":"b","routines":["x"],"writtenBy":["dreamer"]}]' |
+        grep -F 'value: "{\"b\":[\"dreamer\"]}"' >/dev/null || { echo "the chart does not let an agent's writtenBy name the dreamer" >&2; exit 1; }
+    if "${render[@]}" --set-json 'agents=[{"name":"b","routines":["x"],"writtenBy":["dreamer"]}]' --set dreamer.messages=false >/dev/null 2>&1; then
+        echo "the chart renders a writtenBy that names the dreamer where it sends no messages" >&2
         exit 1
     fi
     # Agents that may add to the owner's list (ADR 0095):

@@ -301,6 +301,11 @@ func TestAnAgentCanBeHeldToNamedToolsAndCommands(t *testing.T) {
 	if got := between(flags, "--allowedTools", "--append-system-prompt"); !slices.Equal(got, []string{"Bash(cmem *)", "Bash(dispatcher *)"}) {
 		t.Errorf("memory: allowed %q", got)
 	}
+	// It may write to agents that name it, and is told to cite entries by ID
+	// (ADR new-dreamer-writes-to-named-agents).
+	if i := slices.Index(flags, "--append-system-prompt"); i < 0 || i+1 >= len(flags) || !strings.Contains(flags[i+1], "by its ID rather than quote it") {
+		t.Errorf("the dreamer is not told how to cite memory to another agent: %q", flags)
+	}
 }
 
 // ADR 0089, measured 2026-12-03 with the harness itself
