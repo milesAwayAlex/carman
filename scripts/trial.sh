@@ -82,6 +82,7 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
+. scripts/egress-certs.sh
 die() { echo "trial: $*" >&2; exit 1; }
 
 context="${1:-}" action="${2:-}"
@@ -167,17 +168,10 @@ proxy_secrets() {
     local dir host=api.anthropic.com
     "${kube[@]}" get secret "${pre}egress-tls" >/dev/null 2>&1 && return 0
     dir="$(mktemp -d)" && chmod 700 "$dir"
-    printf '[req]\ndistinguished_name=dn\nx509_extensions=v3\nprompt=no\n[dn]\nCN=trial egress proxy\n[v3]\nbasicConstraints=critical,CA:TRUE\nkeyUsage=critical,keyCertSign\n' > "$dir/ca.cnf"
-    openssl ecparam -name prime256v1 -genkey -noout -out "$dir/ca.key"
-    openssl req -new -x509 -key "$dir/ca.key" -out "$dir/ca.crt" -sha256 -days 30 -config "$dir/ca.cnf"
+    egress_ca_make "$dir" "trial egress proxy" 30
     # TRIAL_PROXY_HOSTS: other hosts the trial's proxy answers for (its
     # values' egress.credentials), named in the certificate too.
-    sans="DNS:$host"
-    for h in ${TRIAL_PROXY_HOSTS:-}; do sans="$sans,DNS:$h"; done
-    printf 'subjectAltName=%s\nextendedKeyUsage=serverAuth\nbasicConstraints=CA:FALSE\n' "$sans" > "$dir/tls.ext"
-    openssl ecparam -name prime256v1 -genkey -noout -out "$dir/tls.key"
-    openssl req -new -key "$dir/tls.key" -out "$dir/tls.csr" -subj "/CN=$host"
-    openssl x509 -req -in "$dir/tls.csr" -CA "$dir/ca.crt" -CAkey "$dir/ca.key" -CAcreateserial -out "$dir/tls.crt" -sha256 -days 30 -extfile "$dir/tls.ext" 2>/dev/null
+    egress_leaf_make "$dir" "$host ${TRIAL_PROXY_HOSTS:-}" 30
     "${kube[@]}" create configmap "${pre}egress-ca" "--from-file=ca.crt=$dir/ca.crt" --dry-run=client -o yaml | "${kube[@]}" apply -f - >/dev/null
     "${kube[@]}" create secret generic "${pre}egress-tls" "--from-file=tls.crt=$dir/tls.crt" "--from-file=tls.key=$dir/tls.key" >/dev/null
     # TRIAL_PROXY_KEYS: a made-up value for each key those credentials

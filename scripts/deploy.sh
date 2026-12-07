@@ -95,6 +95,7 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 die() { echo "deploy: $*" >&2; exit 1; }
+. scripts/egress-certs.sh
 
 # Local, git-ignored settings, such as where build files go on this machine.
 if [ -f .local/bench.env ]; then
@@ -669,31 +670,43 @@ dispatch_client() {
 
 # The egress proxy answers in the name of each host it holds a credential
 # for. Its certificate comes from an authority made here, once, whose public
-# half agent pods trust. The certificate is issued again only when the list
-# of hosts changes. Key files exist for the length of this function, in a
-# directory only this user can read.
+# half agent pods trust. The certificate is issued again when the list of
+# hosts changes, or when it or the authority lacks the key identifiers that
+# strict verification asks for (Python 3.13's default): an authority made
+# without one is signed again with its own key and name, which what trusts
+# the old one still accepts. Key files exist for the length of this
+# function, in a directory only this user can read (scripts/egress-certs.sh).
 egress_restart=0
 egress_certs() {
-    local hosts="$1" dir alt="" host
+    local hosts="$1" dir resigned=""
     dir="$(mktemp -d)" && chmod 700 "$dir"
     # shellcheck disable=SC2064
     trap "rm -rf '$dir'" RETURN
     if ! "${kube[@]}" get secret egress-ca >/dev/null 2>&1; then
-        printf '[req]\ndistinguished_name=dn\nx509_extensions=v3\nprompt=no\n[dn]\nCN=egress proxy\n[v3]\nbasicConstraints=critical,CA:TRUE\nkeyUsage=critical,keyCertSign\n' > "$dir/ca.cnf"
-        openssl ecparam -name prime256v1 -genkey -noout -out "$dir/ca.key"
-        openssl req -new -x509 -key "$dir/ca.key" -out "$dir/ca.crt" -sha256 -days 3650 -config "$dir/ca.cnf"
+        egress_ca_make "$dir" "egress proxy" 3650
         "${kube[@]}" create secret generic egress-ca "--from-file=ca.crt=$dir/ca.crt" "--from-file=ca.key=$dir/ca.key" >/dev/null
         "${kube[@]}" create configmap egress-ca "--from-file=ca.crt=$dir/ca.crt" --dry-run=client -o yaml | "${kube[@]}" apply -f - >/dev/null
         echo "made the egress proxy's certificate authority"
     fi
-    [ "$("${kube[@]}" get secret egress-tls -o 'jsonpath={.metadata.annotations.egress/hosts}' 2>/dev/null)" != "$hosts" ] || return 0
     "${kube[@]}" get secret egress-ca -o 'jsonpath={.data.ca\.crt}' | base64 -d > "$dir/ca.crt"
-    "${kube[@]}" get secret egress-ca -o 'jsonpath={.data.ca\.key}' | base64 -d > "$dir/ca.key"
-    for host in $hosts; do alt="$alt${alt:+,}DNS:$host"; done
-    printf 'subjectAltName=%s\nextendedKeyUsage=serverAuth\nbasicConstraints=CA:FALSE\n' "$alt" > "$dir/tls.ext"
-    openssl ecparam -name prime256v1 -genkey -noout -out "$dir/tls.key"
-    openssl req -new -key "$dir/tls.key" -out "$dir/tls.csr" -subj "/CN=${hosts%% *}"
-    openssl x509 -req -in "$dir/tls.csr" -CA "$dir/ca.crt" -CAkey "$dir/ca.key" -CAcreateserial -out "$dir/tls.crt" -sha256 -days 825 -extfile "$dir/tls.ext" 2>/dev/null
+    if ! egress_cert_has "$dir/ca.crt" "Subject Key Identifier"; then
+        "${kube[@]}" get secret egress-ca -o 'jsonpath={.data.ca\.key}' | base64 -d > "$dir/ca.key"
+        egress_ca_resign "$dir" "egress proxy" 3650 ||
+            { rm -rf "$dir"; die "the egress proxy's authority has a name other than 'egress proxy', and is not signed again"; }
+        # Only the public half changes; the key stays as it is.
+        "${kube[@]}" patch secret egress-ca --type merge -p "{\"data\":{\"ca.crt\":\"$(base64 < "$dir/ca.crt" | tr -d '\n')\"}}" >/dev/null
+        "${kube[@]}" create configmap egress-ca "--from-file=ca.crt=$dir/ca.crt" --dry-run=client -o yaml | "${kube[@]}" apply -f - >/dev/null
+        resigned=1
+        echo "signed the egress proxy's certificate authority again, with its key identifier"
+    fi
+    "${kube[@]}" get secret egress-tls -o 'jsonpath={.data.tls\.crt}' 2>/dev/null | base64 -d > "$dir/tls.old.crt" 2>/dev/null || true
+    if [ -z "$resigned" ] && [ "$("${kube[@]}" get secret egress-tls -o 'jsonpath={.metadata.annotations.egress/hosts}' 2>/dev/null)" = "$hosts" ] &&
+        egress_cert_has "$dir/tls.old.crt" "Subject Key Identifier" 2>/dev/null &&
+        egress_cert_has "$dir/tls.old.crt" "Authority Key Identifier" 2>/dev/null; then
+        return 0
+    fi
+    [ -s "$dir/ca.key" ] || "${kube[@]}" get secret egress-ca -o 'jsonpath={.data.ca\.key}' | base64 -d > "$dir/ca.key"
+    egress_leaf_make "$dir" "$hosts" 825
     # Made anew, not applied: an applied secret keeps a second copy of the key in its annotations.
     "${kube[@]}" delete secret egress-tls --ignore-not-found >/dev/null
     "${kube[@]}" create secret generic egress-tls "--from-file=tls.crt=$dir/tls.crt" "--from-file=tls.key=$dir/tls.key" >/dev/null

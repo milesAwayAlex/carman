@@ -76,3 +76,16 @@ set, and X25519 without it; a client on Debian 12 got X25519 either way.
 made-up group name. The node's image pulls and the build daemon's already
 offer the hybrid group first. Not tried: the vendor's native installer on
 Debian 13, which every agent runs at its start.
+
+## Follow-up
+
+Python 3.13 in Debian 13 verifies strictly by default
+(`VERIFY_X509_STRICT`), which Debian 12's 3.11 did not, and refused the
+proxy's certificate for every host it holds a credential for: "Missing
+Authority Key Identifier". The deploy had made the authority and the
+certificate with the owner's openssl, LibreSSL on macOS, which adds no key
+identifiers. curl, Node and Go do not ask for them. The deploy and the
+trial now name both identifiers, sign again with its own key an authority
+that lacks one, and issue the certificate again (deploy/README.md;
+`scripts/check-egress-certs.sh`, without a cluster).
+

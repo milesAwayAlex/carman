@@ -2,8 +2,8 @@
 # Runs the format check, vet and the tests. Extra arguments go to `go test`,
 # for example: scripts/test.sh -run M2 -v
 #
-# A check that needs what is not here (Postgres, helm, restic, tmux, python3)
-# is skipped and named at the end. With --strict first, a skip is a failure:
+# A check that needs what is not here (Postgres, helm, restic, tmux, python3,
+# openssl) is skipped and named at the end. With --strict first, a skip is a failure:
 # for whoever merges. Postgres is DISPATCH_TEST_DATABASE_URL.
 set -euo pipefail
 
@@ -903,6 +903,14 @@ else
 fi
 # The nightly backup keeps agents' sessions and kept conversations in a form
 # that comes back whole (ADR 0038, RECOVERY.md). Checked where restic is.
+# The egress proxy's authority and certificate pass strict verification
+# (Python 3.13's default), and an authority made without key identifiers
+# is signed again so that they do.
+if command -v openssl >/dev/null && command -v python3 >/dev/null; then
+    scripts/check-egress-certs.sh
+else
+    skip "the egress proxy's certificates (scripts/check-egress-certs.sh): no openssl or python3"
+fi
 if command -v restic >/dev/null && command -v python3 >/dev/null; then
     scripts/check-backup-copy.sh
 else
