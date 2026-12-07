@@ -2,7 +2,7 @@
 
 Status: Proposed (2026-11-30). Amends ADR 0070 in one point: who may
 write to the dreamer. The rest of ADR 0070 stands. Amended by ADR
-new-dreamer-writes-to-named-agents: an agent's `writtenBy` may name the
+0107: an agent's `writtenBy` may name the
 dreamer, which may then write to it.
 
 ## Context

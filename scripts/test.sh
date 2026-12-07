@@ -391,7 +391,7 @@ if command -v helm >/dev/null; then
         fi
     done
     # An agent's writtenBy may name the dreamer, where it sends messages (ADR
-    # new-dreamer-writes-to-named-agents), not where it sends none.
+    # 0107), not where it sends none.
     "${render[@]}" --set-json 'agents=[{"name":"b","routines":["x"],"writtenBy":["dreamer"]}]' |
         grep -F 'value: "{\"b\":[\"dreamer\"]}"' >/dev/null || { echo "the chart does not let an agent's writtenBy name the dreamer" >&2; exit 1; }
     if "${render[@]}" --set-json 'agents=[{"name":"b","routines":["x"],"writtenBy":["dreamer"]}]' --set dreamer.messages=false >/dev/null 2>&1; then

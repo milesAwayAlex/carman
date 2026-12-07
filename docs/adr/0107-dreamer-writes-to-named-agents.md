@@ -1,4 +1,4 @@
-# ADR new-dreamer-writes-to-named-agents: An agent's writtenBy may name the dreamer
+# 0107: An agent's writtenBy may name the dreamer
 
 Status: Proposed (2026-12-07). Amends ADR 0070 in one point: to whom the
 dreamer may write. Reverses what ADR 0083 did not choose ("letting the

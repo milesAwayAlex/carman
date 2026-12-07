@@ -331,7 +331,7 @@ A name there that is not an agent of the installation fails the render. */ -}}
 {{- range .Values.agents }}
 {{- $agent := .name }}
 {{- range (.writtenBy | default list) }}
-{{- /* The dreamer may be named where it sends messages (ADR new-dreamer-writes-to-named-agents). */}}
+{{- /* The dreamer may be named where it sends messages (ADR 0107). */}}
 {{- if eq . "dreamer" }}
 {{- if not $.Values.dreamer.messages }}
 {{- fail (printf "agents: %s: writtenBy names the dreamer, which sends no messages here (dreamer.messages is off)" $agent) }}

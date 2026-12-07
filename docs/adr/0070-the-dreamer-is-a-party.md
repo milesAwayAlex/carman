@@ -3,7 +3,7 @@
 Status: Proposed (2026-11-27). Narrows ADR 0036 and 0040 for the dreamer:
 where it is a party to messages, its questions for the owner go to him as a
 message, not as a notice telling him to resume its conversation. Amended
-by ADR new-dreamer-writes-to-named-agents: an agent's `writtenBy` may name
+by ADR 0107: an agent's `writtenBy` may name
 the dreamer.
 
 ## Context

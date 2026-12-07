@@ -651,7 +651,7 @@ dreamer:
   # and his machine's sessions, it answers in a run resumed as the dreamer,
   # as restricted; it may write to the owner, answer, and write to the
   # agents whose writtenBy names `dreamer` (ADR
-  # new-dreamer-writes-to-named-agents), nothing else; and its questions for
+  # 0107), nothing else; and its questions for
   # the owner go to him as a message. Off: the notice of ADR 0036 as
   # before.
   messages: true
@@ -1072,7 +1072,7 @@ egress:
 #                                     # the owner always may, its own sessions may, and any session
 #                                     # may answer a message it was sent. None listed: nobody else (ADR 0047).
 #                                     # `dreamer` may be named: it reads all of memory, so name it only
-#                                     # where the agent reads memory itself (ADR new-dreamer-writes-to-named-agents)
+#                                     # where the agent reads memory itself (ADR 0107)
 #       priority: 10                  # its tasks' priority, when dispatched
 #       after: dreamer                # when dispatched, start after that schedule's latest task ends (ADR 0062)
 #       afterWithin: 1h               # waiting at most this (that schedule's timeout unless said)
