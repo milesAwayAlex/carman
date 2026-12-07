@@ -451,6 +451,25 @@ not take it (ADR 0094). Its answer to the agent offers the same, so
 that leg is post-quantum too where the agent's client offers it, as the
 agent image's do (ADR 0110). Each such request is logged
 with its path.
+
+The authority and the certificate carry key identifiers (subject, and
+authority on the certificate), which strict verification asks for: Python
+3.13's default, which refuses a chain without them. The deploy script names
+them rather than leaving them to the machine's openssl (OpenSSL 3 adds them,
+LibreSSL on macOS does not). An authority made without one is signed again
+on the next deploy, with its own key and name, and the certificate issued
+again; what trusts the old authority accepts the new certificate, except a
+strict Python client. A certificate that another authority issued or that
+ends within 30 days is issued again too. The proxy's pods carry the
+fingerprint of the certificate in an annotation, so that a deploy restarts
+the proxy whenever the certificate differs, even if an earlier deploy
+stopped first. An agent pod needs no restart: the configmap's file changes
+in place, and the pod's bundle (`/tmp/ca-bundle.crt`) is made again from it each time `agent-env` is read,
+at a session's start or reopening, an attach, a login shell, and a job's
+start. `scripts/check-egress-certs.sh` checks it all without a cluster.
+On a Mac, run it before a deploy as `nix develop -c
+scripts/check-egress-certs.sh`: it then uses the Mac's own openssl, the one
+the deploy uses (`EGRESS_OPENSSL` names another).
 The credential is one key of the secret `egress-credentials`, holding the whole
 header value, and gets there by a pipe:
 
