@@ -975,7 +975,7 @@ func TestR6_AWakeRacingAHandOverStartsNoPod(t *testing.T) {
 	}
 }
 
-// TestR7ASessionRecordsTheTierAskedAndAnswered (ADR new-agent-tiers): a
+// TestR7ASessionRecordsTheTierAskedAndAnswered (ADR 0106): a
 // session's profile says the tier its task asked for (the agent's entry's
 // where the task named no model, none where it named one) and the tier
 // whose model and effort it starts on; its pod's runs are told the tier

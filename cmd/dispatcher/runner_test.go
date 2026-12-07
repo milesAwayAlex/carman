@@ -140,7 +140,7 @@ func TestR6AnAnswerIsNoFollowUpThroughTheRouter(t *testing.T) {
 	}
 }
 
-// TestR7AQueuedItemsTierBecomesItsTask (ADR new-agent-tiers): a message the
+// TestR7AQueuedItemsTierBecomesItsTask (ADR 0106): a message the
 // queue sends for an item of a tier carries the tier's model, resolved,
 // with the tier's name; the task made of it for a lifecycle agent is on
 // that model and effort and records the tier asked.

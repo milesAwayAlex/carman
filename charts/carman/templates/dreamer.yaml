@@ -98,7 +98,7 @@ spec:
                   value: {{ include "tier.models" (dict "root" . "names" .Values.dreamer.models) | quote }}
                 {{- $first := toString (first (.Values.dreamer.models | default (list ""))) }}
                 {{- with (include "tier.env" (dict "root" . "first" $first)) }}
-                # The tier it asks for, and the installation's tiers (ADR new-agent-tiers).
+                # The tier it asks for, and the installation's tiers (ADR 0106).
                 {{- . | trim | nindent 16 }}
                 {{- end }}
                 {{- with (.Values.dreamer.effort | default (include "tier.effort" (dict "root" . "name" $first)) | default .Values.agent.effort) }}

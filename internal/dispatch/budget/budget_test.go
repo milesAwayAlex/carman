@@ -336,7 +336,7 @@ func TestR7AnAgentsHardItemsAreCounted(t *testing.T) {
 	}
 }
 
-// TestR7AnItemRecordsTheTierItWasAddedFor (ADR new-agent-tiers): a tier's
+// TestR7AnItemRecordsTheTierItWasAddedFor (ADR 0106): a tier's
 // name, as the tier or the model, gives an item its model and effort and
 // is recorded; an effort said stands; a model named after it takes the
 // tier away; an agent's item for the hard tier is an item for the

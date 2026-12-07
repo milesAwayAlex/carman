@@ -134,7 +134,7 @@ type Task struct {
 	Effort string `json:"effort,omitempty"`
 	// TierAsked is the tier it was made for, where its maker named one
 	// (or it inherited its parent's, or is a decision child): Model and
-	// Effort are then that tier's as it was (ADR new-agent-tiers). Not the
+	// Effort are then that tier's as it was (ADR 0106). Not the
 	// storage tier of its sessions.
 	TierAsked string `json:"tier_asked,omitempty"`
 	// Budget is in weighted tokens (ADR 0064), zero for none; a child's
@@ -360,7 +360,7 @@ type Profile struct {
 	// TierAsked is the tier its task asked for, else its agent's entry's
 	// where the task named no model; TierAnswered the tier whose model and
 	// effort these are, "none" where none's are. Both empty where the
-	// installation has no tiers (ADR new-agent-tiers).
+	// installation has no tiers (ADR 0106).
 	TierAsked    string   `json:"tier_asked,omitempty"`
 	TierAnswered string   `json:"tier_answered,omitempty"`
 	Flags        []string `json:"flags,omitempty"`

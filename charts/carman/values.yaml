@@ -347,7 +347,7 @@ dispatcher:
       requests: {cpu: 20m, memory: 64Mi}
       limits: {memory: 512Mi}
 
-# The tiers (ADR new-agent-tiers): named pairs of a model and an effort,
+# The tiers (ADR 0106): named pairs of a model and an effort,
 # so that moving a tier to another model is one line here. A tier's name
 # may stand for a model in these places: an agent's model or ladder, the
 # dreamer's models and modelsFor, the queue's model and strongest,

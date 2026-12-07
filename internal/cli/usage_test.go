@@ -280,7 +280,7 @@ func TestR7ARunRecordsItsEffortAndKind(t *testing.T) {
 	}
 }
 
-// TestR7ARunRecordsTheTierAskedAndAnswered (ADR new-agent-tiers): a run's
+// TestR7ARunRecordsTheTierAskedAndAnswered (ADR 0106): a run's
 // record says the tier it was asked for (its message's or item's, else its
 // agent's; none for a model named directly) and the tier whose model and
 // effort answered its last attempt; nothing where there are no tiers.

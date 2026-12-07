@@ -881,7 +881,7 @@ type runUsage struct {
 	// item's, else its agent's entry's), TierAnswered the tier whose model
 	// and effort answered its last attempt; "none" where no tier was asked
 	// or none fits. Absent where the installation has no tiers (ADR
-	// new-agent-tiers).
+	// 0106).
 	TierAsked    string `json:"tier_asked,omitempty"`
 	TierAnswered string `json:"tier_answered,omitempty"`
 	// answered is the model that answered the last attempt.

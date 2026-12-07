@@ -68,7 +68,7 @@ for routine in "$@"; do
     # distilling does.
     own="$(printenv "CMEM_ROUTINE_MODELS_$(printf %s "$routine" | tr 'a-z-' 'A-Z_')" || true)"
     # With a ladder of its own, the tier it asks for is that ladder's
-    # (AGENT_TIER_NAME), or none (ADR new-agent-tiers).
+    # (AGENT_TIER_NAME), or none (ADR 0106).
     # and so is its effort where the entry says none (AGENT_EFFORT_NAME).
     tier="${AGENT_TIER:-}" effort="${AGENT_EFFORT:-}"
     if [ -n "$own" ]; then

@@ -435,7 +435,7 @@ func TestR7AGrandchildHeldByItsOwnIsToldToItsParent(t *testing.T) {
 	}
 }
 
-// TestR7ATaskRecordsTheTierItWasAskedFor (ADR new-agent-tiers): a tier's
+// TestR7ATaskRecordsTheTierItWasAskedFor (ADR 0106): a tier's
 // name, given as the tier or where the model is, makes a task on its
 // model and effort and is recorded as the tier asked; an effort said
 // stands; a child that names no model inherits the tier whole; a decision

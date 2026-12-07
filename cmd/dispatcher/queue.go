@@ -58,7 +58,7 @@ type queueConfig struct {
 	// StrongestEffort is the effort a hard item's run is started with;
 	// an item's own comes first. Empty: the agent's own.
 	StrongestEffort string `json:"strongestEffort"`
-	// Model and Strongest may be tiers' names (ADR new-agent-tiers): each
+	// Model and Strongest may be tiers' names (ADR 0106): each
 	// is then its tier's model, and its tier and effort are kept here.
 	modelTier, modelEffort         string
 	strongestTier, strongestEffort string

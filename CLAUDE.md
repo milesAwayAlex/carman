@@ -89,7 +89,7 @@ Built so far:
   held (ADR 0061, proposed). `agent.deniedTools` names tools of the
   harness no agent of the installation is given, as deny rules in every
   agent's harness settings (ADR 0084,
-  proposed). Tiers (ADR new-agent-tiers, proposed): `tiers:` in the
+  proposed). Tiers (ADR 0106, proposed): `tiers:` in the
   values names `check`, `scoped`, `work` and `hard`, each a model and an
   effort, and a tier's name stands wherever a model is named (an entry's
   model or ladder, the dreamer's, the queue's, `dispatcher task create

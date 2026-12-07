@@ -6,7 +6,7 @@ description: Which tier, and so which model and effort, does the work. Work is t
 # Choosing the model
 
 The installation names four tiers, each a model and an effort (ADR
-new-agent-tiers). A tier's model can change; its name and what it is for
+0106). A tier's model can change; its name and what it is for
 do not. In an agent's pod, `echo "$AGENT_TIERS"` shows what each is now.
 
 | Tier | Now | For |

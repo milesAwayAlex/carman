@@ -92,7 +92,7 @@ type Message struct {
 	// Effort is the effort that run is started with, said the same way.
 	Effort string `json:"effort,omitempty"`
 	// Tier is the tier the queue's item asked for, where it named one
-	// (ADR new-agent-tiers): Model and Effort are already its.
+	// (ADR 0106): Model and Effort are already its.
 	Tier string `json:"tier,omitempty"`
 	// Kind is a short label of what the run it starts is for, as its
 	// sender said; it goes on that run's record (run.usage).

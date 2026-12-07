@@ -1,4 +1,4 @@
-# new-agent-tiers: Work is assigned to named tiers of model and effort, by its kind, and every assignment is recorded
+# 0106: Work is assigned to named tiers of model and effort, by its kind, and every assignment is recorded
 
 Status: Proposed (2026-12-07). Adds to ADR 0082 (effort is said where the
 model is), ADR 0029 (the ladder), ADR 0079 (the queue), ADRs 0099 and 0102

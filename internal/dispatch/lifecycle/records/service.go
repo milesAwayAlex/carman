@@ -42,7 +42,7 @@ type Service struct {
 	// (NewTask.Decide) runs on; empty: none is named.
 	Strongest string
 	// Tiers are the installation's tiers: a tier's name given for a task
-	// stands for its model and effort (ADR new-agent-tiers).
+	// stands for its model and effort (ADR 0106).
 	Tiers modeltier.Set
 	// WarnAt is the share of a budget, or of the time to a deadline, at
 	// which a task's session is told how much is left (80 when zero).

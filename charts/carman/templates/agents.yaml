@@ -123,7 +123,7 @@ containers:
       {{- /* The first model it names: a tier's name there is the tier it asks for. */}}
       {{- $first := toString (ternary (.model | default "") (first (.models | default (list "claude-sonnet-5-5"))) (default false .interactive)) }}
       {{- with (include "tier.env" (dict "root" $root "first" $first)) }}
-      # The tier it asks for, and the installation's tiers (ADR new-agent-tiers).
+      # The tier it asks for, and the installation's tiers (ADR 0106).
       {{- . | trim | nindent 6 }}
       {{- end }}
       {{- with (.effort | default (include "tier.effort" (dict "root" $root "name" $first)) | default $root.Values.agent.effort) }}

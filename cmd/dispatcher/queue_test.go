@@ -325,7 +325,7 @@ func TestR2AnAgentsItemIsSentAsItsOwn(t *testing.T) {
 	}
 }
 
-// TestR7TheQueuesModelsMayBeTiers (ADR new-agent-tiers): the queue's
+// TestR7TheQueuesModelsMayBeTiers (ADR 0106): the queue's
 // model and strongest may be tiers' names; an item then runs on the
 // tier's model and effort, unless the installation's strongestEffort or
 // the item says one, and its run is told the tier asked; an item's own

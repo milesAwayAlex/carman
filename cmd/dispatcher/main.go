@@ -1055,7 +1055,7 @@ func serve(ctx context.Context) error {
 	if cfg, err := planSettings(); err == nil {
 		planCeiling = cfg.Ceiling
 	}
-	// The tiers (ADR new-agent-tiers): a tier's name given for an item, a
+	// The tiers (ADR 0106): a tier's name given for an item, a
 	// task or the queue's model stands for its model and effort.
 	tiers, err := modeltier.Parse(os.Getenv("DISPATCHER_TIERS"))
 	if err != nil {

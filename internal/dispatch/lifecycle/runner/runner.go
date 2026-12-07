@@ -330,7 +330,7 @@ func (r *Runner) freeze(ctx context.Context, class string, t Task) (Profile, err
 			p.Effort = e
 		}
 	}
-	// The tier asked and the tier that answered (ADR new-agent-tiers).
+	// The tier asked and the tier that answered (ADR 0106).
 	if tiers, err := modeltier.Parse(env["AGENT_TIERS"]); err == nil && len(tiers) > 0 {
 		if p.TierAsked = t.TierAsked; p.TierAsked == "" && t.Model == "" {
 			p.TierAsked = env["AGENT_TIER"]

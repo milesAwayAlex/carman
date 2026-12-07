@@ -75,7 +75,7 @@ type Change struct {
 	// queue's model.
 	Hard  *bool  `json:"hard,omitempty"`
 	Model string `json:"model,omitempty"` // the model it must run on, when the owner says
-	// Tier is a tier's name in place of Model (ADR new-agent-tiers): its
+	// Tier is a tier's name in place of Model (ADR 0106): its
 	// model, and its effort unless Effort says one. Recorded resolved:
 	// Model the tier's model, Tier its name.
 	Tier string `json:"tier,omitempty"`
@@ -169,7 +169,7 @@ type Service struct {
 	// item that names it is hard.
 	Strongest string
 	// Tiers are the installation's tiers, whose names an item may give
-	// for its model (ADR new-agent-tiers).
+	// for its model (ADR 0106).
 	Tiers modeltier.Set
 	// Session says whether a session is the calling agent's own, where
 	// an agent names the session that adds an item; nil: not checked.

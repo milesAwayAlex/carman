@@ -804,7 +804,7 @@ whose predecessor's volume went cold anyway is restored from that copy.
   says what a window will leave unused at the present rate. The dreamer and benchmark runs are
   backlog jobs.
 - Per run: `maxBudgetUsd` and `maxTurns` are hard stops.
-- Tiers (ADR new-agent-tiers, proposed): work is assigned by its kind to
+- Tiers (ADR 0106, proposed): work is assigned by its kind to
   one of four named tiers, each a model and an effort (`tiers:` in the
   values: `check`, `scoped`, `work`, the default for all work, and
   `hard`), so that moving a kind of work to another model is one line. A
@@ -1485,7 +1485,7 @@ Decisions are recorded one per file in `docs/adr/`. The index,
    The effort a harness is started with is said where its model is: in
    an agent's entry (or for all), and by the queue for an item (ADR
    0082, proposed). Both may be said at once by a tier's name (ADR
-   new-agent-tiers, proposed).
+   0106, proposed).
    Not yet: distilling long documents, a comparison of models, a check on
    unattended runs.
 8. Walking skeleton of the task path: one trigger, one worker, one verifier,

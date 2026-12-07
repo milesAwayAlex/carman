@@ -1,5 +1,5 @@
 // Package modeltier is the installation's named tiers of model and
-// effort (ADR new-agent-tiers): check, scoped, work and hard, each a
+// effort (ADR 0106): check, scoped, work and hard, each a
 // model and an effort, so that a model changes in one line of the values.
 // Wherever a model is named, a tier's name may stand instead.
 package modeltier

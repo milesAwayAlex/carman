@@ -10,7 +10,7 @@ ConfigMap) are put beside this file in the dreamer's pod.
 {{- $agents := list }}
 {{- range .Values.agents }}
 {{- $a := pick . "name" "routines" "command" "interactive" "schedule" "dispatched" "budgetUSD" "deadlineSeconds" "waitForLimitMinutes" "scope" "plugins" "permissionMode" "memoryRole" }}
-{{- /* Models as they are, a tier's name resolved (ADR new-agent-tiers). */}}
+{{- /* Models as they are, a tier's name resolved (ADR 0106). */}}
 {{- with .models }}{{ $_ := set $a "models" (splitList "," (include "tier.models" (dict "root" $ "names" .))) }}{{ end }}
 {{- if and .schedule (not .interactive) }}
 {{- $_ := set $a "suspended" (or .dispatched (default false .suspend)) }}

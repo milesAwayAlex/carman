@@ -197,7 +197,7 @@ spec:
             {{- end }}
             {{- end }}
             {{- with (include "tiers.json" .) }}
-            # The tiers (ADR new-agent-tiers): what a tier's name given for a
+            # The tiers (ADR 0106): what a tier's name given for a
             # task, a child or an item stands for.
             - name: DISPATCHER_TIERS
               value: {{ . | quote }}
@@ -210,7 +210,7 @@ spec:
             {{- if not (has .agent $takes) }}{{ fail (printf "dispatcher.queue.agent: %q is not an agent that takes messages (takesMessages: true); those are: %s" .agent (join ", " $takes)) }}{{ end }}
             {{- if and .model (eq (include "tier.model" (dict "root" $ "name" .model)) (include "tier.model" (dict "root" $ "name" (.strongest | default "")))) }}{{ fail "dispatcher.queue: model is what an item runs on unless it is hard, and is not the strongest" }}{{ end }}
             # The owner's queue, worked through by itself (ADR 0079). Its
-            # model and strongest may be tiers' names (ADR new-agent-tiers),
+            # model and strongest may be tiers' names (ADR 0106),
             # which the dispatcher reads with DISPATCHER_TIERS.
             - name: DISPATCHER_QUEUE
               value: {{ dict "agent" .agent "running" (.running | default 1 | int) "model" (.model | default "") "strongest" (.strongest | default "") "strongestEffort" (.strongestEffort | default "") | toJson | quote }}

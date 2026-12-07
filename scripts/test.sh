@@ -625,7 +625,7 @@ if command -v helm >/dev/null; then
     ! "${all[@]}" --set-json 'agents=[{"name":"a","routines":["x"]}]' | grep -q CLAUDE_CODE_AUTO_COMPACT_WINDOW || { echo "the chart sets a window for compacting that nobody said" >&2; exit 1; }
     if "${all[@]}" --set agent.autoCompactWindow=50000 --set-json 'agents=[{"name":"a","routines":["x"]}]' >/dev/null 2>&1; then echo "the chart takes a window for compacting the harness refuses (under 100000)" >&2; exit 1; fi
     if "${all[@]}" --set agent.effort=highest >/dev/null 2>&1; then echo "the chart takes an effort the harness does not" >&2; exit 1; fi
-    # Tiers (ADR new-agent-tiers, R7): a tier's name where a model is named
+    # Tiers (ADR 0106, R7): a tier's name where a model is named
     # gives the tier's model and, unless the entry says one, its effort,
     # and the pod the tier asked; a model named directly is as before;
     # moving a tier is one line; the usage reading and the queue read the

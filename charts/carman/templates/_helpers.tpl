@@ -77,7 +77,7 @@ on an error that says so. For every agent's harness. */ -}}
 {{- end }}
 {{- end -}}
 
-{{- /* The tiers (ADR new-agent-tiers), checked, as JSON for the pods
+{{- /* The tiers (ADR 0106), checked, as JSON for the pods
 (AGENT_TIERS) and the dispatcher (DISPATCHER_TIERS); nothing where there
 are none. */ -}}
 {{- define "tiers.json" -}}
