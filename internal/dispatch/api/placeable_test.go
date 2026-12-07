@@ -40,8 +40,14 @@ func TestR7EveryAccountASessionMayGoToIsHeard(t *testing.T) {
 	if got, _ := s.PlaceableOf("strong"); !slices.Equal(got, []string{"b"}) {
 		t.Errorf("strong: %v", got)
 	}
-	if of := s.PlaceableElsewhere(); len(of) != 1 || !slices.Equal(of["big"], []string{"a", "b"}) {
-		t.Errorf("the models whose list differs: %v", of)
+	// All of it in one look.
+	if p, ok := s.Placement(); !ok || p.To != "a" || p.Of["strong"] != "b" || !slices.Equal(p.May, []string{"a", "c", "b"}) || len(p.MayOf) != 1 || !slices.Equal(p.MayOf["big"], []string{"a", "b"}) || p.NoRoom != nil {
+		t.Errorf("in one look: %+v %v", p, ok)
+	}
+	// No account has room by the bindings' rule, for any model or for one.
+	say("binding=live&placing=a&placeable=a&placeable_none=*&placeable_none=big")
+	if p, _ := s.Placement(); !slices.Equal(p.NoRoom, []string{"", "big"}) {
+		t.Errorf("no room: %+v", p)
 	}
 	// A meter that names only where a session goes.
 	say("binding=live&placing=a")

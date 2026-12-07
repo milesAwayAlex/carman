@@ -75,11 +75,16 @@ func TestR7TheQueueHoldsOnlyWhenNoAccountHasRoom(t *testing.T) {
 			t.Errorf("no account with room: held=%v, %q lacks %q", held, why, want)
 		}
 	}
-	// An account of which nothing is known holds nothing, as the meter
-	// would try it.
+	// An account never read does not end the pacing while another's
+	// standing is known (its credential may never work); where none is
+	// known, nothing is held, as before.
 	l.Placeable = []string{"a", "c", "b", "d"}
+	if held, why := hold(ctx, "plain"); !held || !strings.Contains(why, "account d has never been read, and is not counted") {
+		t.Errorf("d, never read, among accounts known to have no room: held=%v %q", held, why)
+	}
+	l.Placeable = []string{"d", "e"}
 	if held, why := hold(ctx, "plain"); held {
-		t.Errorf("held with d, never read, among the accounts: %s", why)
+		t.Errorf("no account of the list known: %s", why)
 	}
 	l.Placeable = []string{"a", "c", "b"}
 
@@ -104,6 +109,27 @@ func TestR7TheQueueHoldsOnlyWhenNoAccountHasRoom(t *testing.T) {
 		t.Errorf("strong, which may go to b alone: held=%v %q", held, why)
 	}
 	l.PlaceableOf, all = nil, nil
+
+	// No account has room by the bindings' rule: the one they fall back
+	// to is judged and the item held, whatever the queue's own ceiling
+	// says (here higher than the bindings'), saying so.
+	l.Placeable, l.PlaceableNone = []string{"a"}, []string{""}
+	l.Accounts["a"] = roomStanding(0.87, 0.1)
+	hold90 := queueHoldOf(readingsOn, func(context.Context) (meter.Logged, error) { return l, nil }, pacing, 0.9, now)
+	if held, why := hold90(ctx, "plain"); !held || !strings.HasPrefix(why, "no account has room for a new session by the bindings' rule") || !strings.HasSuffix(why, "the one a session would go to is account a") {
+		t.Errorf("no room by the bindings, a under the queue's ceiling: held=%v %q", held, why)
+	}
+	l.Accounts["a"] = roomStanding(0.95, 0.1)
+	if held, why := hold90(ctx, "plain"); !held || !strings.Contains(why, "account a: the five-hour window of account a is at 95%") {
+		t.Errorf("no room by the bindings, a at the queue's ceiling too: held=%v %q", held, why)
+	}
+	// Said of a session of any model; a model with a list of its own is
+	// judged by its own.
+	l.PlaceableOf = map[string][]string{"big": {"b"}}
+	if held, why := hold90(ctx, "big"); held {
+		t.Errorf("big, which has room on b: %s", why)
+	}
+	l.PlaceableOf, l.PlaceableNone = nil, nil
 
 	// Bindings off: the account held alone, as before.
 	l = meter.Logged{Held: "a", Accounts: map[string]meter.LoggedAccount{"a": roomStanding(0.1, 0.39), "b": roomStanding(0, 0), "c": roomStanding(0, 0)}}
@@ -139,6 +165,12 @@ func TestR7TheAdmissionRuleAdmitsWhileAnAccountHasRoom(t *testing.T) {
 	if ok, why := rule.admit(ctx, low, nil); ok || !strings.Contains(why, "account a: the seven-day window is at 39%") || !strings.Contains(why, "account c: the seven-day window is at 60%") {
 		t.Errorf("both ahead: admitted=%v %q", ok, why)
 	}
+	// An account with no reading is not counted while another has one.
+	on = append(on, accountReadings{Account: "d"})
+	if ok, why := rule.admit(ctx, low, nil); ok || !strings.Contains(why, "account d: no reading of it, and it is not counted") {
+		t.Errorf("d, never read, beside a and c ahead: admitted=%v %q", ok, why)
+	}
+	on = on[:2]
 	// One account: as before, its reason as it was.
 	on = on[:1]
 	if ok, why := rule.admit(ctx, low, nil); ok || !strings.HasPrefix(why, "the seven-day window is at 39%") {
@@ -206,6 +238,21 @@ func TestR7TheGateAndTheBindingsAgree(t *testing.T) {
 	}
 	if gate, _ := judgedAccounts(l, "big"); slices.Contains(gate, "c") {
 		t.Errorf("big, whose own limit is spent on c: %v", gate)
+	}
+	if l.PlaceableNone != nil {
+		t.Errorf("no room said while a, b and c have it: %v", l.PlaceableNone)
+	}
+	// Every account full: said, and reaches the queue.
+	read("a", "plain", 0.9, 0.39, nil)
+	read("b", "plain", 0.9, 0, nil)
+	read("c", "plain", 0.9, 0, nil)
+	if err := seedAccounts(context.Background(), accounts, dispatcher, "live", b.Placement, nil); err != nil {
+		t.Fatal(err)
+	}
+	l = meter.Logged{}
+	withPlacement(s, &l)
+	if !meter.NoRoomFor("plain", l.PlaceableOf, l.PlaceableNone) || len(l.Placeable) != 1 || l.Placeable[0] != l.Placing {
+		t.Errorf("every account full: %+v", l)
 	}
 }
 

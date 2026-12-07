@@ -298,8 +298,14 @@ func (b budgetRule) admit(ctx context.Context, task dispatch.TaskSpec, _ []dispa
 		}
 		if on, err := b.Judged(ctx, first); err == nil && len(on) > 1 {
 			// Several accounts a session may go to: one with room admits it.
+			// An account with no readings admits only where none has any.
+			read := slices.ContainsFunc(on, func(a accountReadings) bool { return len(a.Readings) > 0 })
 			whys := make([]string, 0, len(on))
 			for _, a := range on {
+				if read && len(a.Readings) == 0 {
+					whys = append(whys, "account "+a.Account+": no reading of it, and it is not counted while another's is known")
+					continue
+				}
 				ok, why := b.admitOn(task, ladder, a.Readings, now)
 				if ok {
 					return true, ""

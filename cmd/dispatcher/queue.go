@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -356,6 +357,16 @@ func queueHoldOf(readingsOn func(context.Context, string) ([]dispatch.Record, er
 	return func(ctx context.Context, model string) (bool, string) {
 		l, err := accounts(ctx)
 		judged, bound := judgedAccounts(l, model)
+		if bound && meter.NoRoomFor(model, l.PlaceableOf, l.PlaceableNone) && len(judged) == 1 {
+			// The bindings have room nowhere: a session goes, all the
+			// same, to the one they fall back to. Held, by their rule
+			// whatever the queue's own says of that account.
+			why := fmt.Sprintf("no account has room for a new session by the bindings' rule (a five-hour window at their ceiling, a week or a model's own limit nearly spent, or a rest); the one a session would go to is account %s", judged[0])
+			if held, own := queueHoldOn(ctx, readingsOn, judged[0], judged[0], true, l, err, model, pacing, ceiling, now()); held {
+				why += ": " + own
+			}
+			return true, why
+		}
 		if len(judged) == 1 {
 			read := judged[0]
 			if !bound {
@@ -363,8 +374,16 @@ func queueHoldOf(readingsOn func(context.Context, string) ([]dispatch.Record, er
 			}
 			return queueHoldOn(ctx, readingsOn, read, judged[0], len(l.Accounts) > 1, l, err, model, pacing, ceiling, now())
 		}
+		// An account never read admits only where none is known: one
+		// whose credential never works must not end the pacing.
+		known := func(n string) bool { a, ok := l.Accounts[n]; return ok && !a.At.IsZero() }
+		anyKnown := err == nil && slices.ContainsFunc(judged, known)
 		whys := make([]string, 0, len(judged))
 		for _, n := range judged {
+			if anyKnown && !known(n) {
+				whys = append(whys, "account "+n+" has never been read, and is not counted while another's standing is known")
+				continue
+			}
 			held, why := queueHoldOn(ctx, readingsOn, n, n, true, l, err, model, pacing, ceiling, now())
 			if !held {
 				return false, ""

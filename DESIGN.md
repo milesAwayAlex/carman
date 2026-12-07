@@ -1225,8 +1225,8 @@ which are the weakest parts. Three things are meant to keep that manageable:
   ahead of its line (ADR 0060), or its five-hour window at the plan's
   ceiling; where sessions are bound to accounts (ADR 0088), it is held
   only when every account a new session of its model may be placed on
-  (as the meter says, `placeable`) is so, and says why of each (ADR
-  0108);
+  (as the meter says, `placeable`) is so, or the meter says none has
+  room by the bindings' rule, and says why of each (ADR 0108);
   an item held does not hold the next. The item ends done with the first
   line of the answer, or failed, which nothing takes again by itself.
   The list is the owner's and his machine's to add to, and an agent's

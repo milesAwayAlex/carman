@@ -835,6 +835,10 @@ type Placement struct {
 	// alone. MayOf is the same for the models whose list differs.
 	May   []string
 	MayOf map[string][]string
+	// NoRoom names the models whose list is that fallback, no account
+	// having room for a session of it by the bindings' rule: "" for a
+	// session of any model.
+	NoRoom []string
 }
 
 // Placement is Placing, with every account a session may be placed on:
@@ -854,7 +858,11 @@ func (b *Bindings) Placement() Placement {
 	if to == "" {
 		return Placement{}
 	}
-	p := Placement{To: to, May: b.placeable("", now)}
+	p := Placement{To: to}
+	var none bool
+	if p.May, none = b.placeable("", now); none {
+		p.NoRoom = append(p.NoRoom, "")
+	}
 	// The models an account knows a limit of their own for.
 	models := map[string]bool{}
 	for _, s := range b.stand {
@@ -879,11 +887,15 @@ func (b *Bindings) Placement() Placement {
 			}
 			p.Of[m] = other
 		}
-		if may := b.placeable(m, now); !slices.Equal(may, p.May) && len(p.MayOf) < mostModels {
+		may, none := b.placeable(m, now)
+		if !slices.Equal(may, p.May) && len(p.MayOf) < mostModels {
 			if p.MayOf == nil {
 				p.MayOf = map[string][]string{}
 			}
 			p.MayOf[m] = may
+		}
+		if none && len(p.NoRoom) <= mostModels {
+			p.NoRoom = append(p.NoRoom, m)
 		}
 	}
 	return p
@@ -892,8 +904,9 @@ func (b *Bindings) Placement() Placement {
 // placeable is each account a new session of a model may be placed on,
 // by place's rule: those that do not rest for it and have room, then
 // those never read, in the order of preference; with none, the one place
-// falls back to. The first is the one place chooses (not trying).
-func (b *Bindings) placeable(model string, now time.Time) []string {
+// falls back to, and that it is. The first is the one place chooses (not
+// trying).
+func (b *Bindings) placeable(model string, now time.Time) ([]string, bool) {
 	var room, unknown []string
 	for _, n := range b.candidates("", "", now) {
 		if _, until := b.resting(n, model, now); until != 0 {
@@ -907,12 +920,12 @@ func (b *Bindings) placeable(model string, now time.Time) []string {
 		}
 	}
 	if out := append(room, unknown...); len(out) > 0 {
-		return out
+		return out, false
 	}
 	if to, _ := b.place("", "", model, now, false); to != "" {
-		return []string{to}
+		return []string{to}, true
 	}
-	return nil
+	return nil, true
 }
 
 // Sent is the time to say an answer's request was sent at (Answered), by

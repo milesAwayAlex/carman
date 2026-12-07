@@ -140,6 +140,7 @@ type Server struct {
 	// the models whose list differs.
 	meterPlaceable   []string
 	meterPlaceableOf map[string][]string
+	meterPlaceableNo []string
 	// meterReads: the agent whose requests the meter sends out on the
 	// account they name (the job that reads each account), if it says so.
 	meterReads string
@@ -615,22 +616,23 @@ func (s *Server) PlaceableOf(model string) ([]string, bool) {
 	return meter.PlaceableFor(model, s.meterPlacing, s.meterPlacingOf, s.meterPlaceable, s.meterPlaceableOf), true
 }
 
-// PlaceableElsewhere is the models whose list of accounts differs from
-// PlaceableOf(""), and each one's.
-func (s *Server) PlaceableElsewhere() map[string][]string {
-	if _, live := s.Placing(); !live {
-		return nil
-	}
+// Placement is all the meter last said of where a new session goes and
+// may go, in one look, where its bindings decide (ADR 0108).
+func (s *Server) Placement() (meter.Placement, bool) {
 	s.metered.Lock()
 	defer s.metered.Unlock()
-	if len(s.meterPlaceableOf) == 0 {
-		return nil
+	if s.meterBinding != "live" || s.meterPlacing == "" || time.Since(s.meterSaid) > 5*time.Minute {
+		return meter.Placement{}, false
 	}
-	out := make(map[string][]string, len(s.meterPlaceableOf))
+	p := meter.Placement{To: s.meterPlacing, Of: maps.Clone(s.meterPlacingOf),
+		May: meter.PlaceableFor("", s.meterPlacing, s.meterPlacingOf, s.meterPlaceable, s.meterPlaceableOf), NoRoom: slices.Clone(s.meterPlaceableNo)}
 	for m, may := range s.meterPlaceableOf {
-		out[m] = slices.Clone(may)
+		if p.MayOf == nil {
+			p.MayOf = map[string][]string{}
+		}
+		p.MayOf[m] = slices.Clone(may)
 	}
-	return out
+	return p, true
 }
 
 // accountList is a list of accounts' names, comma-separated, of so many
@@ -742,7 +744,15 @@ func (s *Server) modelAccounts(_ http.ResponseWriter, r *http.Request, role Role
 		s.metered.Lock()
 		s.meterHas, s.meterHolds, s.meterSaid, s.meterBinding, s.meterPlacing = nil, q.Get("holding"), time.Now(), q.Get("binding"), q.Get("placing")
 		s.meterPlacingOf, s.meterReads = nil, q.Get("reading")
-		s.meterPlaceable, s.meterPlaceableOf = accountList(q.Get("placeable")), nil
+		s.meterPlaceable, s.meterPlaceableOf, s.meterPlaceableNo = accountList(q.Get("placeable")), nil, nil
+		for _, m := range q["placeable_none"] {
+			if m == "*" {
+				m = ""
+			}
+			if len(s.meterPlaceableNo) < 65 && !slices.Contains(s.meterPlaceableNo, m) {
+				s.meterPlaceableNo = append(s.meterPlaceableNo, m)
+			}
+		}
 		for _, of := range q["placeable_of"] {
 			// MODEL=ACCOUNT,ACCOUNT, of so many models and no more.
 			if m, to, ok := strings.Cut(of, "="); ok && m != "" && len(accountList(to)) > 0 && len(s.meterPlaceableOf) < 64 {

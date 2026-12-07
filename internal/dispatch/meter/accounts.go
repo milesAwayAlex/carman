@@ -571,6 +571,10 @@ type Logged struct {
 	// queue admits an item while one of them has room (ADR 0108).
 	Placeable   []string            `json:"placeable,omitempty"`
 	PlaceableOf map[string][]string `json:"placeable_of,omitempty"`
+	// PlaceableNone names the models no account has room for by the
+	// bindings' rule ("" for a session of any model): their list is the
+	// account the bindings fall back to, and the queue holds their items.
+	PlaceableNone []string `json:"placeable_none,omitempty"`
 	// Compactable are the sessions whose harness can be asked to compact
 	// (one with a window in a standing agent's pod), and Compact what
 	// became of the compaction of each session the meter said it keeps to
@@ -603,6 +607,19 @@ func PlaceableFor(model, to string, placingOf map[string]string, may []string, m
 		return []string{to}
 	}
 	return slices.Clone(may)
+}
+
+// NoRoomFor says the meter said no account has room for a new session of
+// a model by the bindings' rule: of the model, where it is named or has a
+// list of its own, and otherwise of a session of any model.
+func NoRoomFor(model string, mayOf map[string][]string, none []string) bool {
+	if model != "" && slices.Contains(none, model) {
+		return true
+	}
+	if _, own := mayOf[model]; own && model != "" {
+		return false
+	}
+	return slices.Contains(none, "")
 }
 
 // LoggedAccount is one account's standing by the log.

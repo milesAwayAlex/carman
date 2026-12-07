@@ -605,6 +605,11 @@ func seedAccounts(ctx context.Context, a *meter.Accounts, dispatcher func() (*ap
 		for m, may := range p.MayOf {
 			q.Add("placeable_of", m+"="+strings.Join(may, ","))
 		}
+		// The models no account has room for by the bindings' rule ("*":
+		// a session of any model): the queue holds its items then.
+		for _, m := range p.NoRoom {
+			q.Add("placeable_none", or(m, "*"))
+		}
 	}
 	if err := c.Do(cctx, http.MethodGet, "/v1/meter/accounts", q, nil, &l); err != nil {
 		return err

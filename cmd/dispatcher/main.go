@@ -1238,9 +1238,8 @@ func withPlacement(s *api.Server, l *meter.Logged) {
 	if s == nil {
 		return
 	}
-	if account, live := s.Placing(); live {
-		l.Placing, l.PlacingOf = account, s.PlacingElsewhere()
-		l.Placeable, _ = s.PlaceableOf("")
-		l.PlaceableOf = s.PlaceableElsewhere()
+	// One look: the account placed on and the lists from the same word.
+	if p, live := s.Placement(); live {
+		l.Placing, l.PlacingOf, l.Placeable, l.PlaceableOf, l.PlaceableNone = p.To, p.Of, p.May, p.MayOf, p.NoRoom
 	}
 }
