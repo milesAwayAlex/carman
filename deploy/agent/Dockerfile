@@ -82,6 +82,7 @@ COPY session-tier /usr/local/bin/
 RUN chmod 0755 /usr/local/lib/agent-notify/notify-owner /usr/local/bin/cmem /usr/local/bin/dispatcher /usr/local/bin/run-routine /usr/local/bin/usage-reading /usr/local/bin/backup-state /usr/local/bin/warm-harness /usr/local/bin/agent-session /usr/local/bin/agent-attach /usr/local/bin/agent-resume /usr/local/bin/agent-open /usr/local/bin/agent-definition /usr/local/bin/agent-view /usr/local/bin/agent-wake /usr/local/bin/child-harness /usr/local/bin/renew-credential /usr/local/bin/oauth-credential && cmem help > /dev/null
 USER 10001
 # OpenTofu switches Go's post-quantum key exchange off in its go.mod; this
-# switches it on again, for it and every other Go program here.
-ENV HOME=/home/agent LANG=C.UTF-8 GODEBUG=tlsmlkem=1
+# switches it on again, for it and every other Go program here, after what
+# a base set. A GODEBUG in a pod's environment replaces it whole.
+ENV HOME=/home/agent LANG=C.UTF-8 GODEBUG=${GODEBUG:+$GODEBUG,}tlsmlkem=1
 ENTRYPOINT ["run-routine"]

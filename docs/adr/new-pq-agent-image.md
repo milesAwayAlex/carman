@@ -29,21 +29,34 @@ whatever the agent offered.
   OpenSSL 3.5 offers X25519MLKEM768 first by default. An installation that
   builds its own base (`CARMAN_AGENT_BASE`) builds it on the same.
 - gh is a release built with a Go that offers it (2.106.1).
-- The image sets `GODEBUG=tlsmlkem=1`, which a binary's `go.mod` default
-  gives way to, so OpenTofu and its providers offer it as well. Every other
-  Go program in the image already has it on; this changes nothing for them.
+- The image adds `tlsmlkem=1` to `GODEBUG` (after what a base set), which
+  a binary's `go.mod` default gives way to, so OpenTofu and the providers
+  it starts offer it as well. Every other Go program in the image already
+  has it on; this changes nothing for them. A `GODEBUG` set in a pod's
+  environment (an agent's `env:`) replaces the image's whole value, and
+  tofu is classical again there unless it says `tlsmlkem=1` too.
 - The proxy's answer to the agent (each `DownstreamTlsContext`) offers
   `ecdh_curves: [X25519MLKEM768, X25519, P-256]`, as its call to the host
   does.
 
 Each is negotiated: a peer that does not take the hybrid group gets
-X25519 or P-256 as before.
+X25519 or P-256 as before. The exception is a network device between that
+mishandles a ClientHello split across two packets: the hybrid key share
+(1,216 bytes) makes it that large, and such a connection fails rather
+than falls back. That is why OpenTofu turned the group off (its
+`go.mod` names services that misbehaved; opentofu issue 2642, open, is to
+take the setting out once the group is widely taken); no such failure is
+known on the hosts an installation here reaches. Where one shows, the way
+back is `GODEBUG=tlsmlkem=0` in that run's environment, or in an agent's
+`env:` for all its runs; for a curl or Python client, its own option for
+groups (`curl --curves X25519`).
 
 Left as it is: Debian's git, whose GnuTLS (3.8.9 in Debian 13) does not
 know the hybrid group. An installation whose base puts another git first
 on the path (one linked with OpenSSL 3.5) has that one; for a host the
 proxy holds a credential for, the leg outside the cluster is the proxy's
-anyway.
+anyway. And the benchmark's image (`bench/clbench/docker/Dockerfile.claude`,
+on `node:22-slim`), which is not an agent's.
 
 ## What was checked
 
