@@ -449,7 +449,7 @@ certificate checked, offering the post-quantum key exchange
 (X25519MLKEM768) first and X25519 and P-256 after it for a host that does
 not take it (ADR 0094). Its answer to the agent offers the same, so
 that leg is post-quantum too where the agent's client offers it, as the
-agent image's do (ADR new-pq-agent-image). Each such request is logged
+agent image's do (ADR 0110). Each such request is logged
 with its path.
 The credential is one key of the secret `egress-credentials`, holding the whole
 header value, and gets there by a pipe:
@@ -1563,7 +1563,7 @@ volume hides what an image puts there, so have the base leave an executable
 in `/usr/local/lib/agent-start.d` that links your configuration into the
 home; it runs at every start. Debian 13 (trixie) is what makes its
 OpenSSL, curl and Python offer the post-quantum key exchange; a base on
-Debian 12 leaves them classical (ADR new-pq-agent-image).
+Debian 12 leaves them classical (ADR 0110).
 A node removes images nothing runs when its disk fills, and the
 base is one: name the command that builds it in `CARMAN_AGENT_BASE_BUILD`,
 and a deploy that finds it gone makes it again.

@@ -1109,7 +1109,7 @@ which are the weakest parts. Three things are meant to keep that manageable:
   the classical groups after it (ADR 0094), and answering the agent with
   the same. The agent image is on Debian 13, so that the TLS clients in it
   offer that exchange first where the connection is the agent's own, end
-  to end (ADR new-pq-agent-image).
+  to end (ADR 0110).
   An installation may have several accounts for the model, their
   credentials on the owner's machine; one is at the proxy, changed with
   `scripts/deploy.sh CONTEXT model-account NAME`, and usage readings count

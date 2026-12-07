@@ -1,4 +1,4 @@
-# new-pq-agent-image: The agent's own TLS offers a post-quantum key exchange
+# 0110: The agent's own TLS offers a post-quantum key exchange
 
 Status: Proposed (2026-12-07). Adds to ADR 0094 (the proxy offers it to
 the hosts it calls).

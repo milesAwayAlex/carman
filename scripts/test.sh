@@ -490,7 +490,7 @@ if command -v helm >/dev/null; then
     [ "$(awk '/tls.v3.UpstreamTlsContext/ {n = NR} /ecdh_curves: \[X25519MLKEM768, X25519, P-256\]/ && n && NR - n < 14 {found++; n = 0} END {print found + 0}' <<<"$two")" = "$opens" ] ||
         { echo "the chart's egress proxy opens a connection to a real host without offering X25519MLKEM768 first, then X25519 and P-256 (ecdh_curves)" >&2; exit 1; }
     # So does the agent's end of every tunnel the proxy ends (ADR
-    # new-pq-agent-image), a held host's and, with the meter, the model's;
+    # 0110), a held host's and, with the meter, the model's;
     # and nothing else says a group.
     ends_offer() {
         local r="$1" want="$2" ends ups
@@ -500,7 +500,7 @@ if command -v helm >/dev/null; then
     }
     ends_offer "$two" 2 && ends_offer "$k" 3 && grep -q 'name: answer-model$' <<<"$k" ||
         { echo "the chart's egress proxy ends an agent's tunnel without offering X25519MLKEM768 first, then X25519 and P-256 (ecdh_curves)" >&2; exit 1; }
-    # The agent image's own TLS clients offer it (ADR new-pq-agent-image):
+    # The agent image's own TLS clients offer it (ADR 0110):
     # Debian 13's OpenSSL, a gh built with a Go that has it, and OpenTofu's
     # opt-out undone with a base's own GODEBUG kept.
     grep -qx 'ARG BASE=node:22-trixie-slim' deploy/agent/Dockerfile && gh="$(sed -n 's/^ARG GH_VERSION=//p' deploy/agent/Dockerfile)" &&

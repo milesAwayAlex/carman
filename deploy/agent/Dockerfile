@@ -9,7 +9,7 @@
 # What that image sets in ENV stays, and whatever it puts in
 # /usr/local/lib/agent-start.d is run when an interactive agent starts.
 # Debian 13 (OpenSSL 3.5), whose TLS clients offer the post-quantum key
-# exchange X25519MLKEM768 first (ADR new-pq-agent-image); an installation's
+# exchange X25519MLKEM768 first (ADR 0110); an installation's
 # own base wants the same.
 ARG BASE=node:22-trixie-slim
 FROM ${BASE}
