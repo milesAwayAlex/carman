@@ -9,7 +9,7 @@ agents ... we should be preferring it". Stands beside ADRs 0077, 0078 and
 0081, and changes none of them: see "How it stands to the others". Amended
 by ADR 0108 (the queue and the admission rule judge every
 account a new session may be placed on, not only the first), and by ADR
-new-placement-edf (the order a new session's accounts are tried in:
+0109 (the order a new session's accounts are tried in:
 the room that expires soonest, in shadow until the installation says).
 
 ## Context

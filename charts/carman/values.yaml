@@ -980,7 +980,7 @@ egress:
       # still puts everybody on one account at once. Run shadow first and
       # read it. `bindingOrder` names accounts to prefer, in order, above
       # the learned order, which `placement` names (ADR
-      # new-placement-edf): `five-hour-first` (accounts with a five-hour
+      # 0109): `five-hour-first` (accounts with a five-hour
       # window first, then the week that ends soonest), `soonest-reset`
       # (the account whose room for the session's model expires soonest,
       # the more room first within an hour), or `shadow`: five-hour-first

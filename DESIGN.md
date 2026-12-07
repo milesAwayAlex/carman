@@ -1121,7 +1121,7 @@ which are the weakest parts. Three things are meant to keep that manageable:
   with a five-hour window first, or, where the installation says
   `placement: soonest-reset`, the account whose room for the session's
   model expires soonest (shadow, recording that rule's choice beside each
-  placement, as shipped; ADR new-placement-edf, proposed); moved only when the API refuses its
+  placement, as shipped; ADR 0109, proposed); moved only when the API refuses its
   account, which then rests for that limit until its reset; an account
   that is past a limit and answered all the same, on extra usage, rests
   as one refused, and its sessions move where another account has room.

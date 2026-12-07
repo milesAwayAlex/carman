@@ -235,7 +235,7 @@ type Bindings struct {
 	// in that order, then the rest.
 	Order []string
 	// Rule is the learned order a new session's accounts are tried in
-	// (ADR new-placement-edf): RuleFiveHourFirst when empty, or
+	// (ADR 0109): RuleFiveHourFirst when empty, or
 	// RuleSoonestReset. Shadow, when set, is the other rule, worked out at
 	// each placement and recorded beside it, deciding nothing.
 	Rule, Shadow string
@@ -323,7 +323,7 @@ const (
 	RuleFiveHourFirst = "five-hour-first"
 	// RuleSoonestReset: the account whose room for the session's model
 	// expires soonest, the more room first among those expiring within an
-	// hour of the first of them (ADR new-placement-edf).
+	// hour of the first of them (ADR 0109).
 	RuleSoonestReset = "soonest-reset"
 )
 
@@ -668,7 +668,7 @@ func (b *Bindings) room(account, model string, now time.Time) (room, known bool)
 // first. Deadlines are grouped in order, each within an hour of its
 // group's first; within a group, the one with more of that window left,
 // then by name. The replay of the log behind ADR
-// new-placement-edf found it to lose the least room at resets, whatever
+// 0109 found it to lose the least room at resets, whatever
 // window an account has.
 func (b *Bindings) candidates(session, agent, model, rule string, now time.Time) []string {
 	var names []string

@@ -298,7 +298,7 @@ func meterCmd(ctx context.Context) error {
 				return fmt.Errorf("METER_EXTRA_USAGE is avoid, use or compact; got %q", extra)
 			}
 			// The rule that orders a new session's accounts (ADR
-			// new-placement-edf), and the other one recorded beside it.
+			// 0109), and the other one recorded beside it.
 			switch rule := envOr("METER_PLACEMENT", meter.RuleFiveHourFirst); rule {
 			case meter.RuleFiveHourFirst:
 			case "shadow":

@@ -19,7 +19,7 @@ func withOwn(li LimitInfo, used float64, ends time.Time) LimitInfo {
 }
 
 // TestR7ASessionGoesWhereRoomExpiresSoonest: with the soonest-reset rule
-// (ADR new-placement-edf), a new session goes to the account whose room
+// (ADR 0109), a new session goes to the account whose room
 // for its model expires soonest, whatever window the account has: an
 // account whose answers carry no five-hour window (its plan changed) is
 // not put last. The model's own limit, where it ends before the week,

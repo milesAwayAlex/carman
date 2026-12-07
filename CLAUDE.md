@@ -159,7 +159,7 @@ Built so far:
   account for a session while its prompt cache lives, placed by readings
   (five-hour accounts first; or, with `placement: soonest-reset`, the
   room that expires soonest, recorded beside each placement in shadow as
-  shipped: ADR new-placement-edf, proposed), moved only by the API's refusal, or off an
+  shipped: ADR 0109, proposed), moved only by the API's refusal, or off an
   account the API answers past its limit on extra usage. Shadow
   records where each session would be and what that would have cost, and
   every request goes out as held; live sends a session's requests out on

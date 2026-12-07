@@ -128,7 +128,7 @@ func TestR10WhatTheShadowWouldHaveDone(t *testing.T) {
 // records of what was done and not from a shadow's: where things went,
 // the sessions kept where they were when it began, a hold that gathered
 // them, and the moves; and where the other placement rule would have put
-// the sessions placed (ADR new-placement-edf).
+// the sessions placed (ADR 0109).
 func TestR10WhatLiveBindingsDid(t *testing.T) {
 	now := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
 	did := func(at time.Time, w meter.Would) api.Record {

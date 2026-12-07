@@ -81,7 +81,7 @@ func bindingLines(told, tallies, tables []api.Record, now time.Time) []string {
 		}
 	}
 	placed, turns, lapsed, diverted := map[string]int{}, map[string]int{}, 0, 0
-	// What the other placement rule would have done (ADR new-placement-edf).
+	// What the other placement rule would have done (ADR 0109).
 	others, otherRule, same, judged := map[string]int{}, "", 0, 0
 	var moves, words []meter.Would
 	cache := int64(0)

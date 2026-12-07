@@ -1,4 +1,4 @@
-# new-placement-edf: A new session goes to the account whose room for its model expires soonest
+# 0109: A new session goes to the account whose room for its model expires soonest
 
 Status: Proposed (2026-12-07). Amends ADR 0088 (the order in which a new
 session's accounts are tried). Built in shadow: the rule of ADR 0088 still
