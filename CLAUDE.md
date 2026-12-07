@@ -187,6 +187,12 @@ Built so far:
   done under it, set by the owner or his machine, and the plan divides
   each account's room by them. Not built: work carrying its priority to
   the meter, and what a priority spent.
+  What a point of each account's windows costs is measured in list-price
+  dollars, from the meter's records (which say their account) set
+  against the readings (`dispatcher limits`, `limits.rate`,
+  `limits.reset`; ADR new-limits-per-account, proposed), and with
+  `dispatcher.limits.pace: shadow` the strongest model's pace to 99% of
+  its own week is recorded (`limits.pace`), allowing nothing yet.
 
 - The queue (ADR 0079, proposed): with
   `dispatcher.queue.enabled` the dispatcher works through the owner's list

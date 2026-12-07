@@ -119,6 +119,9 @@ dispatcher account hold NAME 'WHY' [--now]   the owner's, his machine's and the 
                                           cache; --now: though sessions are in the middle of a turn
 dispatcher plan [--json]                  the owner's: the plan of the model's budget: each account's windows, which
                                           account the proxy should hold now and over the days ahead, what a reset loses
+dispatcher limits [--pace] [--json]       each account's price of a point of each window, in list-price dollars, as
+                                          measured from what was spent while its readings moved; resets made outside
+                                          the installation; --pace: what the strongest model's pace would allow (shadow)
 
 The session lifecycle's tasks (ADR 0099; only where an agent's entry says lifecycle: sessions):
 dispatcher task create 'TITLE' --done 'CRITERION' [--brief 'TEXT'|-] [--agent A] [--model M] [--effort LEVEL]
@@ -358,7 +361,7 @@ func run(ctx context.Context, args []string) error {
 		return deployed(ctx, mc, nil, nil, os.Stdin)
 	}
 	c := &api.Client{URL: os.Getenv("DISPATCHER_URL"), Token: os.Getenv("DISPATCHER_TOKEN")}
-	if c.Token == "" && (args[0] == "status" || args[0] == "log" || args[0] == "plan" || args[0] == "notices") {
+	if c.Token == "" && (args[0] == "status" || args[0] == "log" || args[0] == "plan" || args[0] == "limits" || args[0] == "notices") {
 		// What is read, an agent the installation names as a reader reads
 		// too, by its pod's own token (dispatcher.readers).
 		mc, err := client()
@@ -391,6 +394,8 @@ func run(ctx context.Context, args []string) error {
 		return limitCmd(ctx, c, pos, flags)
 	case "plan":
 		return planCmd(ctx, c, flags)
+	case "limits":
+		return limitsCmd(ctx, c, flags)
 	case "deployed":
 		return deployed(ctx, c, pos, flags, os.Stdin)
 	case "dump":
@@ -421,7 +426,7 @@ func parse(args []string) ([]string, map[string][]string, error) {
 			flags[n] = append(flags[n], v)
 			continue
 		}
-		if name == "read" || name == "all" || name == "once" || name == "body" || name == "from" || name == "print" || name == "stream" || name == "hour" || name == "again-after-limit" || name == "failed" || name == "json" || name == "default" || name == "hard" || name == "first" || name == "now" || name == "standing" || name == "top" || name == "items" || name == "decide" { // a switch, not a flag with a value
+		if name == "read" || name == "all" || name == "once" || name == "body" || name == "from" || name == "print" || name == "stream" || name == "hour" || name == "again-after-limit" || name == "failed" || name == "json" || name == "default" || name == "hard" || name == "first" || name == "now" || name == "standing" || name == "top" || name == "items" || name == "decide" || name == "pace" { // a switch, not a flag with a value
 			flags[name] = append(flags[name], "yes")
 			continue
 		}
@@ -918,6 +923,14 @@ func serve(ctx context.Context) error {
 			func(ctx context.Context) ([]dispatch.Record, error) { return d.Last(ctx, TypeModelAccount, 200) },
 			d.Emit, cfg, time.Now, time.Minute, logger)
 		logger.Info("recording budget.plan when the account the plan would hold changes; nothing is switched", "reserve", cfg.Reserve, "ceiling", cfg.Ceiling)
+	}
+	if os.Getenv("DISPATCHER_LIMITS") == "on" {
+		lc, err := limitsSettings()
+		if err != nil {
+			return err
+		}
+		go watchLimits(work, loadLimits(d.Last), d.Emit, lc, time.Now, 5*time.Minute, logger)
+		logger.Info("recording each account's price of a point (limits.rate, limits.reset); the strongest model's pace in shadow only", "pace", lc.pace, "target", lc.cfg.Target)
 	}
 	if watcher != nil {
 		watcher.Emit = d.Emit

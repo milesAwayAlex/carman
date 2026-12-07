@@ -20,10 +20,14 @@ import (
 // harness's other requests (its settings, its limits: Side), for a request
 // whose model could not be read, and for refusals of an address.
 type Record struct {
-	Agent    string `json:"agent"`
-	Pod      string `json:"pod,omitempty"`
-	PodUID   string `json:"pod_uid,omitempty"`
-	Model    string `json:"model,omitempty"`
+	Agent  string `json:"agent"`
+	Pod    string `json:"pod,omitempty"`
+	PodUID string `json:"pod_uid,omitempty"`
+	Model  string `json:"model,omitempty"`
+	// Account is the account its answers went out on, where the proxy
+	// holds several (ADR new-limits-per-account): a pod's answers on two
+	// accounts are two records.
+	Account  string `json:"account,omitempty"`
 	Requests int64  `json:"requests"`
 	// Requests for the model answered with an error (4xx or 5xx, the API's
 	// or the meter's), or a stream that ended in one.
@@ -136,12 +140,16 @@ func (t Record) String() string {
 	if who == "" {
 		who = "(refused " + t.Address + ")"
 	}
+	model := t.Model
+	if t.Account != "" {
+		model += " account=" + t.Account
+	}
 	return fmt.Sprintf("%s pod=%s model=%s requests=%d errors=%d side=%d side_errors=%d refused=%d over_budget=%d unread=%d %s from=%s to=%s",
-		who, t.Pod, t.Model, t.Requests, t.Errors, t.Side, t.SideErrors, t.Refused, t.OverBudget, t.Unread, strings.Join(parts, " "),
+		who, t.Pod, model, t.Requests, t.Errors, t.Side, t.SideErrors, t.Refused, t.OverBudget, t.Unread, strings.Join(parts, " "),
 		t.From.UTC().Format(time.RFC3339), t.To.UTC().Format(time.RFC3339))
 }
 
-type key struct{ agent, pod, uid, model, address string }
+type key struct{ agent, pod, uid, model, account, address string }
 
 // Ledger adds up requests by agent, pod and model. A tally is closed, to be
 // sent as one record, when its pod has asked nothing for Idle, or when it
@@ -167,6 +175,11 @@ func (l *Ledger) add(who message.Caller, model string, f func(*Record)) {
 	l.tally(key{agent: who.Agent, pod: who.Pod, uid: who.PodUID, model: model}, f)
 }
 
+// addOn counts an answer of the model on an account.
+func (l *Ledger) addOn(who message.Caller, model, account string, f func(*Record)) {
+	l.tally(key{agent: who.Agent, pod: who.Pod, uid: who.PodUID, model: model, account: account}, f)
+}
+
 func (l *Ledger) refuse(address, pod string) {
 	l.tally(key{pod: pod, address: address}, func(t *Record) { t.Requests++; t.Refused++ })
 }
@@ -180,7 +193,7 @@ func (l *Ledger) tally(k key, f func(*Record)) {
 	}
 	t := l.open[k]
 	if t == nil {
-		t = &Record{Agent: k.agent, Pod: k.pod, PodUID: k.uid, Model: k.model, Address: k.address, From: now}
+		t = &Record{Agent: k.agent, Pod: k.pod, PodUID: k.uid, Model: k.model, Account: k.account, Address: k.address, From: now}
 		l.open[k] = t
 	}
 	t.To = now
@@ -302,6 +315,9 @@ func EventID(r Record) string {
 	model := r.Model
 	if model == "" {
 		model = "-"
+	}
+	if r.Account != "" {
+		model += "@" + r.Account
 	}
 	return fmt.Sprintf("%s/%s/%s/%s/%s", TypeModelUsage, r.Meter, who, r.Pod, model) + "/" + r.From.UTC().Format(time.RFC3339Nano)
 }

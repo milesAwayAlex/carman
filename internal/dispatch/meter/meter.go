@@ -543,7 +543,7 @@ func (p *Proxy) build() {
 				if !rq.reading {
 					p.Bindings.Counted(rq.session, or(asked, rq.model, u.model), rq.would, rq.account, u.tokens, rq.side)
 				}
-				p.Ledger.add(rq.who, u.model, func(t *Record) {
+				p.Ledger.addOn(rq.who, u.model, rq.account, func(t *Record) {
 					t.Requests++
 					if u.failed {
 						t.Errors++

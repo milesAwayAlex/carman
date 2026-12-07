@@ -308,6 +308,20 @@ spec:
             - name: DISPATCHER_PROOF_AGENTS
               value: {{ join "," . | quote }}
             {{- end }}
+            {{- with .Values.dispatcher.limits }}
+            {{- if .enabled }}
+            - name: DISPATCHER_LIMITS
+              value: "on"
+            - name: DISPATCHER_LIMITS_PACE
+              value: {{ .pace | default "off" | quote }}
+            - name: DISPATCHER_LIMITS_TARGET
+              value: {{ .target | default 0.99 | quote }}
+            {{- with .prices }}
+            - name: DISPATCHER_LIMITS_PRICES
+              value: {{ . | quote }}
+            {{- end }}
+            {{- end }}
+            {{- end }}
             {{- with .Values.dispatcher.plan }}
             {{- if .enabled }}
             - name: DISPATCHER_PLAN

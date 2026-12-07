@@ -177,6 +177,21 @@ dispatcher:
     enabled: false
     reserve: 0.25
     fiveHourCeiling: 0.85
+  # Each account's limits, measured (ADR new-limits-per-account): with
+  # `enabled`, the dispatcher prices a point of every window of every
+  # account in list-price dollars from what was spent as its readings moved,
+  # and records `limits.rate` when a price moves and `limits.reset` when a
+  # window is reset outside the installation. `pace: shadow` also records
+  # `limits.pace`: what the strongest model's pace to `target` of its own
+  # week by each reset would allow. It allows and refuses nothing (live is
+  # not built). `prices`: list prices over the code's, as
+  # MODEL=IN/OUT/W5M/W1H/READ in dollars a million tokens, comma-separated.
+  # `dispatcher limits [--pace]` shows it either way.
+  limits:
+    enabled: false
+    pace: "off"
+    target: 0.99
+    prices: ""
   # Triggers (ADR 0063): work started by what happens, beside the clock, a
   # command and a message. Nothing unless rules, watches or hooks are
   # written here.

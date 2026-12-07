@@ -1147,6 +1147,25 @@ which are the weakest parts. Three things are meant to keep that manageable:
   under it, are events too (`dispatcher priority`), and the plan divides
   each account's room by them; nothing yet measures what a priority
   spent.
+  What a point of each window costs is measured, not assumed (ADR
+  new-limits-per-account, proposed). A point is about a fixed amount of
+  list-price dollars for every model, differs between accounts, and changes
+  when an account's plan does. The meter's records say the account their
+  answers went out on. With `dispatcher.limits.enabled`, the dispatcher
+  prices a point of each account's windows from the log (dollars spent
+  between readings, over pieces cut at a window's reset, at a fall with its
+  reset unchanged, and at the cap), and records `limits.rate` and
+  `limits.reset`. With `pace: shadow` it also records `limits.pace`. That is
+  the strongest model's room on each account, from its own week capped by
+  the shared week less what the other models are expected to spend, set
+  against a line to 99% at the reset. It also gives the uses that room would
+  open, in order: decisions, reviews of costly changes, hard work, open.
+  These open as the week is expected to go unspent and as the reset nears,
+  but no further than reviews while the week is far over its line. Where no
+  account has room, the fallback is the default model at once. Nothing reads
+  the pace to decide yet. `dispatcher limits [--pace]` prints it. Budgets
+  and thresholds in points of the account's own limit are the record's
+  next slices.
   The model's credential is held by a meter beside the proxy (ADR 0050):
   the proxy hands it every request to the model's API with the
   caller's address, over a socket only the two share (the proxy takes
