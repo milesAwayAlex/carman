@@ -306,6 +306,12 @@ func TestAnAgentCanBeHeldToNamedToolsAndCommands(t *testing.T) {
 	if i := slices.Index(flags, "--append-system-prompt"); i < 0 || i+1 >= len(flags) || !strings.Contains(flags[i+1], "by its ID rather than quote it") {
 		t.Errorf("the dreamer is not told how to cite memory to another agent: %q", flags)
 	}
+	// Messages without memory: nothing to cite, and not told to.
+	flags, _ = flagsFor(map[string]string{"CMEM_ROUTINE_TOOLS": "named", "CMEM_ROUTINE_MEMORY": "off", "CMEM_ROUTINE_RUN": "dispatcher send",
+		"DISPATCHER_URL": "http://dispatcher:8379", "DISPATCHER_IDENTITY": identity})
+	if i := slices.Index(flags, "--append-system-prompt"); i < 0 || strings.Contains(flags[i+1], "by its ID") {
+		t.Errorf("an agent without memory is told how to cite it: %q", flags)
+	}
 }
 
 // ADR 0089, measured 2026-12-03 with the harness itself

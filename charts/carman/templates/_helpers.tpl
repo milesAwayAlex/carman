@@ -182,6 +182,7 @@ start on) on a job. */ -}}
 {{- range $i, $a := .Values.agents }}
 {{- if not (kindIs "map" $a) }}{{ fail (printf "agents: entry %d is not an agent's entry (a name and what it is to do)" (add $i 1)) }}{{ end }}
 {{- $who := printf "agent %s" ($a.name | default (printf "(entry %d, which has no name)" (add $i 1)) | toString) }}
+{{- if eq (toString $a.name) "dreamer" }}{{ fail "agents: an agent may not be named dreamer: that is the dreamer's own name at the dispatcher and in the cluster" }}{{ end }}
 {{- $stray := list }}{{- $jobs := list }}{{- $standings := list }}
 {{- range $word, $_ := $a }}
 {{- if not (has $word $words) }}{{ $stray = append $stray $word }}

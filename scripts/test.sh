@@ -398,6 +398,12 @@ if command -v helm >/dev/null; then
         echo "the chart renders a writtenBy that names the dreamer where it sends no messages" >&2
         exit 1
     fi
+    # An agent of its own named dreamer is refused, so it cannot stand in for the dreamer (as the surveyor, say).
+    if "${render[@]}" --set dispatcher.improvement.surveyor=dreamer --set-json 'agents=[{"name":"dreamer","routines":["x"]},{"name":"b","routines":["x"],"writtenBy":["dreamer"]}]' >/dev/null 2>&1 ||
+        "${render[@]}" --set-json 'agents=[{"name":"dreamer","routines":["x"]}]' >/dev/null 2>&1; then
+        echo "the chart renders an agent named dreamer" >&2
+        exit 1
+    fi
     # Agents that may add to the owner's list (ADR 0095):
     # nobody unless an entry says addsItems, a whole number from 1, handed
     # to the dispatcher with each such agent's count and hard count.
