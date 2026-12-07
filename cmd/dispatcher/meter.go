@@ -227,7 +227,7 @@ func meterCmd(ctx context.Context) error {
 	// hurry is told when a session begins to be kept to be compacted: what
 	// becomes of its compaction is asked for soon, not at the next round.
 	hurry := make(chan struct{}, 1)
-	var placing func() (string, map[string]string)
+	var placing func() meter.Placement
 	bindingsDone := make(chan struct{})
 	shadowed := false
 	if accounts != nil {
@@ -346,7 +346,7 @@ func meterCmd(ctx context.Context) error {
 				bindings.Gather(accounts.Held(), accounts.HeldAt())
 				// The account a new session would be placed on now: what
 				// the queue and the admission rule judge.
-				placing = bindings.Placing
+				placing = bindings.Placement
 			}
 			go func() {
 				defer close(bindingsDone)
@@ -566,7 +566,7 @@ func takeUpFrom(ctx context.Context, b *meter.Bindings, dispatcher func() (*api.
 
 // seedAccounts gives the meter what the dispatcher's log holds of the
 // accounts.
-func seedAccounts(ctx context.Context, a *meter.Accounts, dispatcher func() (*api.Client, error), binding string, placing func() (string, map[string]string), leaving func() []string, also ...func(meter.Logged)) error {
+func seedAccounts(ctx context.Context, a *meter.Accounts, dispatcher func() (*api.Client, error), binding string, placing func() meter.Placement, leaving func() []string, also ...func(meter.Logged)) error {
 	c, err := dispatcher()
 	if err != nil {
 		return err
@@ -594,10 +594,16 @@ func seedAccounts(ctx context.Context, a *meter.Accounts, dispatcher func() (*ap
 	}
 	if placing != nil {
 		// Where a new session goes, and the models whose session goes elsewhere.
-		account, of := placing()
-		q.Set("placing", account)
-		for m, to := range of {
+		p := placing()
+		q.Set("placing", p.To)
+		for m, to := range p.Of {
 			q.Add("placing_of", m+"="+to)
+		}
+		// Every account a new session may be placed on: the queue and the
+		// admission rule admit work while one of them has room.
+		q.Set("placeable", strings.Join(p.May, ","))
+		for m, may := range p.MayOf {
+			q.Add("placeable_of", m+"="+strings.Join(may, ","))
 		}
 	}
 	if err := c.Do(cctx, http.MethodGet, "/v1/meter/accounts", q, nil, &l); err != nil {

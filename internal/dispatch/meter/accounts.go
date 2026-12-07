@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -565,6 +566,11 @@ type Logged struct {
 	// than Placing, and where: an account's limit for the model alone is
 	// spent or resting there.
 	PlacingOf map[string]string `json:"placing_of,omitempty"`
+	// Placeable is every account a new session may be placed on, as the
+	// meter last said, and PlaceableOf the models whose list differs: the
+	// queue admits an item while one of them has room (ADR new-queue-room).
+	Placeable   []string            `json:"placeable,omitempty"`
+	PlaceableOf map[string][]string `json:"placeable_of,omitempty"`
 	// Compactable are the sessions whose harness can be asked to compact
 	// (one with a window in a standing agent's pod), and Compact what
 	// became of the compaction of each session the meter said it keeps to
@@ -577,6 +583,26 @@ type Logged struct {
 	// held for everybody (the manual mode).
 	For      map[string]string        `json:"for,omitempty"`
 	Accounts map[string]LoggedAccount `json:"accounts"`
+}
+
+// PlaceableFor is every account a new session of a model may be placed
+// on, from what the meter said: to and placingOf where it goes, may and
+// mayOf where it may. A meter that named only where it goes gives that
+// account alone. The dispatcher's server and the queue both judge by this.
+func PlaceableFor(model, to string, placingOf map[string]string, may []string, mayOf map[string][]string) []string {
+	if model != "" && placingOf[model] != "" {
+		to = placingOf[model]
+	}
+	if to == "" {
+		return nil
+	}
+	if l, ok := mayOf[model]; ok && model != "" && len(l) > 0 {
+		return slices.Clone(l)
+	}
+	if len(may) == 0 || (model != "" && placingOf[model] != "") {
+		return []string{to}
+	}
+	return slices.Clone(may)
 }
 
 // LoggedAccount is one account's standing by the log.

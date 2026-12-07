@@ -802,8 +802,11 @@ whose predecessor's volume went cold anyway is restored from that copy.
   target at its reset, the rate from recent readings; below the priority,
   a task waits while a window is ahead of its line, with when it expects
   to run, and a window resetting soon with room admits all; `usage.room`
-  says what a window will leave unused at the present rate. The dreamer and benchmark runs are
-  backlog jobs.
+  says what a window will leave unused at the present rate. Where
+  sessions are bound to accounts, a task is held only when the rule
+  holds it on every account a session of its first model may be placed
+  on (ADR new-queue-room): use that is not spent at a reset is lost. The
+  dreamer and benchmark runs are backlog jobs.
 - Per run: `maxBudgetUsd` and `maxTurns` are hard stops.
 - Tiers (ADR 0106, proposed): work is assigned by its kind to
   one of four named tiers, each a model and an effort (`tiers:` in the
@@ -1220,7 +1223,10 @@ which are the weakest parts. Three things are meant to keep that manageable:
   strongest unless the item is hard or names one), and is not started
   while its model is refused, a weekly window of the account held is
   ahead of its line (ADR 0060), or its five-hour window at the plan's
-  ceiling;
+  ceiling; where sessions are bound to accounts (ADR 0088), it is held
+  only when every account a new session of its model may be placed on
+  (as the meter says, `placeable`) is so, and says why of each (ADR
+  new-queue-room);
   an item held does not hold the next. The item ends done with the first
   line of the answer, or failed, which nothing takes again by itself.
   The list is the owner's and his machine's to add to, and an agent's

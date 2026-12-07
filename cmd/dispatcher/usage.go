@@ -266,7 +266,18 @@ type budgetRule struct {
 	// Models is the ladder a task starts with, first model first; nil, or an error,
 	// and no model is looked at.
 	Models func(ctx context.Context, task dispatch.TaskSpec) ([]string, error)
+	// Judged, when set and it names more than one account, is every
+	// account a session of the task's first model may be placed on, each
+	// with its readings (ADR new-queue-room): the task is admitted when
+	// one of them would admit it. Otherwise ReadingsOf or Readings.
+	Judged func(ctx context.Context, model string) ([]accountReadings, error)
 	Now    func() time.Time
+}
+
+// accountReadings is one account's readings, by its name.
+type accountReadings struct {
+	Account  string
+	Readings []dispatch.Record
 }
 
 func (b budgetRule) admit(ctx context.Context, task dispatch.TaskSpec, _ []dispatch.TaskSpec) (bool, string) {
@@ -276,6 +287,28 @@ func (b budgetRule) admit(ctx context.Context, task dispatch.TaskSpec, _ []dispa
 			ladder = l
 		}
 	}
+	now := time.Now()
+	if b.Now != nil {
+		now = b.Now()
+	}
+	if b.Judged != nil {
+		first := ""
+		if len(ladder) > 0 {
+			first = ladder[0]
+		}
+		if on, err := b.Judged(ctx, first); err == nil && len(on) > 1 {
+			// Several accounts a session may go to: one with room admits it.
+			whys := make([]string, 0, len(on))
+			for _, a := range on {
+				ok, why := b.admitOn(task, ladder, a.Readings, now)
+				if ok {
+					return true, ""
+				}
+				whys = append(whys, "account "+a.Account+": "+why)
+			}
+			return false, "no account a session may be placed on would admit it: " + strings.Join(whys, "; ")
+		}
+	}
 	var rs []dispatch.Record
 	var err error
 	if b.ReadingsOf != nil && len(ladder) > 0 {
@@ -283,12 +316,16 @@ func (b budgetRule) admit(ctx context.Context, task dispatch.TaskSpec, _ []dispa
 	} else {
 		rs, err = b.Readings(ctx)
 	}
-	if err != nil || len(rs) == 0 {
+	if err != nil {
 		return true, ""
 	}
-	now := time.Now()
-	if b.Now != nil {
-		now = b.Now()
+	return b.admitOn(task, ladder, rs, now)
+}
+
+// admitOn is the rule on one account's readings.
+func (b budgetRule) admitOn(task dispatch.TaskSpec, ladder []string, rs []dispatch.Record, now time.Time) (bool, string) {
+	if len(rs) == 0 {
+		return true, ""
 	}
 	if len(ladder) > 0 {
 		if r, ok := latestByModel(rs)[ladder[0]]; ok {

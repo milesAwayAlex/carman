@@ -29,8 +29,10 @@ import (
 // hard, and otherwise the queue's own, which is not the strongest. It is
 // started only while usage is at or under its line to each window's reset
 // (ADR 0060's rule, asked here whether or not admission is on) and while
-// its model is not refused; an item held for its model does not hold the
-// ones behind it. The owner's own messages are not the queue's and are
+// its model is not refused, on the account held or, where sessions are
+// bound to accounts, on one account its session may be placed on (ADR
+// new-queue-room); an item held for its model does not hold the ones
+// behind it. The owner's own messages are not the queue's and are
 // never held by this.
 
 // TypeQueueStarted records that the queue started an item, and with which
@@ -330,8 +332,11 @@ func (q *queueRunner) Run(ctx context.Context) {
 
 // queueHold is the queue's rule for usage (ADR 0079, as the owner agreed
 // it: paced against the line to the weekly reset). It judges by the
-// standing of the account the proxy holds now, as the log has it, so that
-// after a change of account the other's last reading holds nothing:
+// standing of the account a run started now goes out on, as the log has
+// it, so that after a change of account the other's last reading holds
+// nothing: the one the proxy holds, or, where sessions are bound to
+// accounts (ADR 0088), each one a new session may be placed on, the item
+// admitted while one of them has room (ADR new-queue-room). On an account:
 //
 //   - a model that is refused holds the items that need it until its reset;
 //   - a weekly window (the seven-day one, and for an item that needs a
@@ -345,72 +350,95 @@ func queueHold(readings func(context.Context) ([]dispatch.Record, error), accoun
 	return queueHoldOf(func(ctx context.Context, _ string) ([]dispatch.Record, error) { return readings(ctx) }, accounts, pacing, ceiling, now)
 }
 
-// queueHoldOf is queueHold with readings that depend on the item's model:
-// where sessions are bound to accounts (ADR 0088) a session of one model
-// may be placed on another account than a session of any other, and an
-// item is judged by the account its own session goes out on.
-func queueHoldOf(readings func(context.Context, string) ([]dispatch.Record, error), accounts func(context.Context) (meter.Logged, error), pacing paceConfig, ceiling float64, now func() time.Time) func(context.Context, string) (bool, string) {
-	const week = 7 * 24 * time.Hour
+// queueHoldOf is queueHold with each account's own readings: readingsOn
+// of an account's name, and of "" for the one held where nothing is bound.
+func queueHoldOf(readingsOn func(context.Context, string) ([]dispatch.Record, error), accounts func(context.Context) (meter.Logged, error), pacing paceConfig, ceiling float64, now func() time.Time) func(context.Context, string) (bool, string) {
 	return func(ctx context.Context, model string) (bool, string) {
-		at := now()
-		if model != "" {
-			// Only the refusal: no priority is below nothing.
-			of := func(ctx context.Context) ([]dispatch.Record, error) { return readings(ctx, model) }
-			rule := budgetRule{Readings: of, Now: now, Models: func(context.Context, dispatch.TaskSpec) ([]string, error) { return []string{model}, nil }}
-			if ok, why := rule.admit(ctx, dispatch.TaskSpec{}, nil); !ok {
-				return true, strings.NewReplacer(", the first model of this task's ladder,", "", "; this task waits for it", "").Replace(why)
-			}
-		}
 		l, err := accounts(ctx)
-		// The account a run started now goes out on: the one held, or,
-		// where sessions are bound to accounts, the one a new session of
-		// the item's model is placed on.
-		judged := l.Held
-		if l.Placing != "" {
-			judged = l.Placing
-			if to := l.PlacingOf[model]; to != "" && model != "" {
-				judged = to
+		judged, bound := judgedAccounts(l, model)
+		if len(judged) == 1 {
+			read := judged[0]
+			if !bound {
+				read = "" // the one held: its readings since it was
 			}
+			return queueHoldOn(ctx, readingsOn, read, judged[0], len(l.Accounts) > 1, l, err, model, pacing, ceiling, now())
 		}
-		a, known := l.Accounts[judged]
-		if err != nil || !known || a.At.IsZero() {
-			return false, "" // nothing is known of that account: nothing is held for it
+		whys := make([]string, 0, len(judged))
+		for _, n := range judged {
+			held, why := queueHoldOn(ctx, readingsOn, n, n, true, l, err, model, pacing, ceiling, now())
+			if !held {
+				return false, ""
+			}
+			whys = append(whys, why)
 		}
-		of := ""
-		if len(l.Accounts) > 1 {
-			of = " of account " + judged
+		return true, "no account a new session may be placed on has room: " + strings.Join(whys, "; ")
+	}
+}
+
+// judgedAccounts are the accounts a run of a model started now may go out
+// on, and whether the meter's bindings say so: every one a new session
+// may be placed on, where they decide; otherwise the one held.
+func judgedAccounts(l meter.Logged, model string) ([]string, bool) {
+	if l.Placing != "" {
+		return meter.PlaceableFor(model, l.Placing, l.PlacingOf, l.Placeable, l.PlaceableOf), true
+	}
+	return []string{l.Held}, false
+}
+
+// queueHoldOn is the rule on one account: read names the readings asked
+// for, account the standing judged, and named whether the reason names it.
+func queueHoldOn(ctx context.Context, readingsOn func(context.Context, string) ([]dispatch.Record, error), read, account string, named bool, l meter.Logged, err error, model string, pacing paceConfig, ceiling float64, at time.Time) (bool, string) {
+	const week = 7 * 24 * time.Hour
+	of := ""
+	if named {
+		of = " of account " + account
+	}
+	if model != "" {
+		// Only the refusal: no priority is below nothing.
+		rs := func(ctx context.Context) ([]dispatch.Record, error) { return readingsOn(ctx, read) }
+		rule := budgetRule{Readings: rs, Now: func() time.Time { return at }, Models: func(context.Context, dispatch.TaskSpec) ([]string, error) { return []string{model}, nil }}
+		if ok, why := rule.admit(ctx, dispatch.TaskSpec{}, nil); !ok {
+			why = strings.NewReplacer(", the first model of this task's ladder,", "", "; this task waits for it", "").Replace(why)
+			if named {
+				why = "on account " + account + ", " + why
+			}
+			return true, why
 		}
-		if w := a.FiveHour; ceiling > 0 && w.Utilization >= ceiling && time.Unix(w.ResetsAt, 0).After(at) {
-			return true, fmt.Sprintf("the five-hour window%s is at %s, at the ceiling of %s above which only the owner's own work runs; it resets at %s",
-				of, pct(w.Utilization), pct(ceiling), time.Unix(w.ResetsAt, 0).UTC().Format("15:04 UTC"))
-		}
-		weeks := []struct {
+	}
+	a, known := l.Accounts[account]
+	if err != nil || !known || a.At.IsZero() {
+		return false, "" // nothing is known of that account: nothing is held for it
+	}
+	if w := a.FiveHour; ceiling > 0 && w.Utilization >= ceiling && time.Unix(w.ResetsAt, 0).After(at) {
+		return true, fmt.Sprintf("the five-hour window%s is at %s, at the ceiling of %s above which only the owner's own work runs; it resets at %s",
+			of, pct(w.Utilization), pct(ceiling), time.Unix(w.ResetsAt, 0).UTC().Format("15:04 UTC"))
+	}
+	weeks := []struct {
+		name string
+		w    meter.Window
+	}{{"the seven-day window", a.SevenDay}}
+	if own, ok := a.Own[model]; ok && model != "" {
+		weeks = append(weeks, struct {
 			name string
 			w    meter.Window
-		}{{"the seven-day window", a.SevenDay}}
-		if own, ok := a.Own[model]; ok && model != "" {
-			weeks = append(weeks, struct {
-				name string
-				w    meter.Window
-			}{model + "'s own week", own})
-		}
-		for _, x := range weeks {
-			reset := time.Unix(x.w.ResetsAt, 0)
-			if x.w.ResetsAt == 0 || !reset.After(at) {
-				continue // a window whose reset has passed is new
-			}
-			start := reset.Add(-week)
-			line := pacing.target * float64(at.Sub(start)) / float64(week)
-			if x.w.Utilization <= line || (reset.Sub(at) <= pacing.soon && x.w.Utilization < pacing.target) {
-				continue
-			}
-			until := reset
-			if x.w.Utilization < pacing.target {
-				until = start.Add(time.Duration(x.w.Utilization / pacing.target * float64(week)))
-			}
-			return true, fmt.Sprintf("%s%s is at %s, ahead of its line to the weekly reset (%s now, %s at its reset at %s); it is expected to start about %s",
-				x.name, of, pct(x.w.Utilization), pct(line), pct(pacing.target), reset.UTC().Format("2006-01-02 15:04 UTC"), until.UTC().Format("2006-01-02 15:04 UTC"))
-		}
-		return false, ""
+		}{model + "'s own week", own})
 	}
+	for _, x := range weeks {
+		reset := time.Unix(x.w.ResetsAt, 0)
+		if x.w.ResetsAt == 0 || !reset.After(at) {
+			continue // a window whose reset has passed is new
+		}
+		start := reset.Add(-week)
+		line := pacing.target * float64(at.Sub(start)) / float64(week)
+		if x.w.Utilization <= line || (reset.Sub(at) <= pacing.soon && x.w.Utilization < pacing.target) {
+			continue
+		}
+		until := reset
+		if x.w.Utilization < pacing.target {
+			until = start.Add(time.Duration(x.w.Utilization / pacing.target * float64(week)))
+		}
+		return true, fmt.Sprintf("%s%s is at %s, ahead of its line to the weekly reset (%s now, %s at its reset at %s); it is expected to start about %s",
+			x.name, of, pct(x.w.Utilization), pct(line), pct(pacing.target), reset.UTC().Format("2006-01-02 15:04 UTC"), until.UTC().Format("2006-01-02 15:04 UTC"))
+	}
+	return false, ""
 }

@@ -136,6 +136,10 @@ type Server struct {
 	// meterPlacingOf: the models whose new session goes elsewhere than
 	// meterPlacing, and where.
 	meterPlacingOf map[string]string
+	// meterPlaceable: every account a new session may be placed on, and
+	// the models whose list differs.
+	meterPlaceable   []string
+	meterPlaceableOf map[string][]string
 	// meterReads: the agent whose requests the meter sends out on the
 	// account they name (the job that reads each account), if it says so.
 	meterReads string
@@ -597,6 +601,50 @@ func (s *Server) PlacingElsewhere() map[string]string {
 	return maps.Clone(s.meterPlacingOf)
 }
 
+// PlaceableOf is every account a session of a model new now may be
+// placed on, where the meter's bindings decide and it has said so within
+// the last minutes (ADR new-queue-room): the queue and the admission rule
+// admit work while one of them has room. A meter that names only where
+// a session goes gives that account alone.
+func (s *Server) PlaceableOf(model string) ([]string, bool) {
+	if _, live := s.Placing(); !live {
+		return nil, false
+	}
+	s.metered.Lock()
+	defer s.metered.Unlock()
+	return meter.PlaceableFor(model, s.meterPlacing, s.meterPlacingOf, s.meterPlaceable, s.meterPlaceableOf), true
+}
+
+// PlaceableElsewhere is the models whose list of accounts differs from
+// PlaceableOf(""), and each one's.
+func (s *Server) PlaceableElsewhere() map[string][]string {
+	if _, live := s.Placing(); !live {
+		return nil
+	}
+	s.metered.Lock()
+	defer s.metered.Unlock()
+	if len(s.meterPlaceableOf) == 0 {
+		return nil
+	}
+	out := make(map[string][]string, len(s.meterPlaceableOf))
+	for m, may := range s.meterPlaceableOf {
+		out[m] = slices.Clone(may)
+	}
+	return out
+}
+
+// accountList is a list of accounts' names, comma-separated, of so many
+// and no more.
+func accountList(s string) []string {
+	var out []string
+	for _, n := range strings.Split(s, ",") {
+		if n = strings.TrimSpace(n); n != "" && len(out) < 64 {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
 // KeptBindings is what the log holds of sessions bound to accounts (ADR
 // 0088): the table as a meter last kept it, and
 // what was told since. A meter that starts takes up from it.
@@ -694,6 +742,16 @@ func (s *Server) modelAccounts(_ http.ResponseWriter, r *http.Request, role Role
 		s.metered.Lock()
 		s.meterHas, s.meterHolds, s.meterSaid, s.meterBinding, s.meterPlacing = nil, q.Get("holding"), time.Now(), q.Get("binding"), q.Get("placing")
 		s.meterPlacingOf, s.meterReads = nil, q.Get("reading")
+		s.meterPlaceable, s.meterPlaceableOf = accountList(q.Get("placeable")), nil
+		for _, of := range q["placeable_of"] {
+			// MODEL=ACCOUNT,ACCOUNT, of so many models and no more.
+			if m, to, ok := strings.Cut(of, "="); ok && m != "" && len(accountList(to)) > 0 && len(s.meterPlaceableOf) < 64 {
+				if s.meterPlaceableOf == nil {
+					s.meterPlaceableOf = map[string][]string{}
+				}
+				s.meterPlaceableOf[m] = accountList(to)
+			}
+		}
 		for _, of := range q["placing_of"] {
 			// MODEL=ACCOUNT, of so many models and no more.
 			if m, to, ok := strings.Cut(of, "="); ok && m != "" && to != "" && len(s.meterPlacingOf) < 64 {

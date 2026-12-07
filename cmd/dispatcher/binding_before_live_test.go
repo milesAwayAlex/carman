@@ -175,7 +175,10 @@ func TestR10AnItemIsJudgedByTheAccountItsOwnSessionGoesTo(t *testing.T) {
 		asked = append(asked, model)
 		return ofAccount(all, placing(model)), nil
 	}
-	hold := queueHoldOf(readingsOf, func(context.Context) (meter.Logged, error) { return logged, nil }, paceConfig{target: 0.95, soon: time.Hour}, 0.85, func() time.Time { return now })
+	readingsOn := func(_ context.Context, account string) ([]dispatch.Record, error) {
+		return ofAccount(all, account), nil
+	}
+	hold := queueHoldOf(readingsOn, func(context.Context) (meter.Logged, error) { return logged, nil }, paceConfig{target: 0.95, soon: time.Hour}, 0.85, func() time.Time { return now })
 	if held, why := hold(ctx, "strong"); held {
 		t.Errorf("an item of strong, whose session goes to b (which answers it, with room): held, %s", why)
 	}

@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"maps"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -817,19 +818,43 @@ func (b *Bindings) setOver(account, limit string, over bool) {
 // or resting. Nothing is said before what a meter before this kept is
 // taken up: everything goes as held until then.
 func (b *Bindings) Placing() (string, map[string]string) {
+	p := b.Placement()
+	return p.To, p.Of
+}
+
+// Placement is where a session new now goes, and every account it may
+// be placed on (ADR new-queue-room).
+type Placement struct {
+	// To is the account a session of any model is placed on; Of the
+	// models whose session goes elsewhere, and where.
+	To string
+	Of map[string]string
+	// May is each account a session of any model may be placed on: the
+	// ones that do not rest and have room by their last reading, then the
+	// ones never read, in the order they are chosen; with none, To
+	// alone. MayOf is the same for the models whose list differs.
+	May   []string
+	MayOf map[string][]string
+}
+
+// Placement is Placing, with every account a session may be placed on:
+// what the queue and the admission rule judge, admitting work while one
+// of them has room.
+func (b *Bindings) Placement() Placement {
 	if b == nil {
-		return "", nil
+		return Placement{}
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.Wait && !b.taken {
-		return "", nil
+		return Placement{}
 	}
 	now := b.now()
 	to, _ := b.place("", "", "", now, false)
 	if to == "" {
-		return "", nil
+		return Placement{}
 	}
+	p := Placement{To: to, May: b.placeable("", now)}
 	// The models an account knows a limit of their own for.
 	models := map[string]bool{}
 	for _, s := range b.stand {
@@ -847,16 +872,47 @@ func (b *Bindings) Placing() (string, map[string]string) {
 		names = append(names, m)
 	}
 	sort.Strings(names)
-	var of map[string]string
 	for _, m := range names {
-		if other, _ := b.place("", "", m, now, false); other != "" && other != to && len(of) < mostModels {
-			if of == nil {
-				of = map[string]string{}
+		if other, _ := b.place("", "", m, now, false); other != "" && other != to && len(p.Of) < mostModels {
+			if p.Of == nil {
+				p.Of = map[string]string{}
 			}
-			of[m] = other
+			p.Of[m] = other
+		}
+		if may := b.placeable(m, now); !slices.Equal(may, p.May) && len(p.MayOf) < mostModels {
+			if p.MayOf == nil {
+				p.MayOf = map[string][]string{}
+			}
+			p.MayOf[m] = may
 		}
 	}
-	return to, of
+	return p
+}
+
+// placeable is each account a new session of a model may be placed on,
+// by place's rule: those that do not rest for it and have room, then
+// those never read, in the order of preference; with none, the one place
+// falls back to. The first is the one place chooses (not trying).
+func (b *Bindings) placeable(model string, now time.Time) []string {
+	var room, unknown []string
+	for _, n := range b.candidates("", "", now) {
+		if _, until := b.resting(n, model, now); until != 0 {
+			continue
+		}
+		switch has, known := b.room(n, model, now); {
+		case has:
+			room = append(room, n)
+		case !known:
+			unknown = append(unknown, n)
+		}
+	}
+	if out := append(room, unknown...); len(out) > 0 {
+		return out
+	}
+	if to, _ := b.place("", "", model, now, false); to != "" {
+		return []string{to}
+	}
+	return nil
 }
 
 // Sent is the time to say an answer's request was sent at (Answered), by

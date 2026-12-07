@@ -801,7 +801,8 @@ func serve(ctx context.Context) error {
 	// The admission rule reads the latest usage readings, from the database
 	// opened below, and a class's ladder from its CronJob.
 	var readings func(context.Context) ([]dispatch.Record, error)
-	var readingsOf func(context.Context, string) ([]dispatch.Record, error)
+	var readingsOf, readingsOn func(context.Context, string) ([]dispatch.Record, error)
+	var judgedOf func(context.Context, string) ([]accountReadings, error)
 	var admission dispatch.Admission
 	pacing, err := paceSettings()
 	if err != nil {
@@ -810,7 +811,8 @@ func serve(ctx context.Context) error {
 	if os.Getenv("DISPATCHER_ADMISSION") == "on" {
 		rule := budgetRule{Below: 50, Above: 0.9, MaxAge: 2 * time.Hour,
 			Readings:   func(ctx context.Context) ([]dispatch.Record, error) { return readings(ctx) },
-			ReadingsOf: func(ctx context.Context, model string) ([]dispatch.Record, error) { return readingsOf(ctx, model) }}
+			ReadingsOf: func(ctx context.Context, model string) ([]dispatch.Record, error) { return readingsOf(ctx, model) },
+			Judged:     func(ctx context.Context, model string) ([]accountReadings, error) { return judgedOf(ctx, model) }}
 		if kubeStarter != nil {
 			rule.Models = kubeStarter.Models
 		}
@@ -887,9 +889,19 @@ func serve(ctx context.Context) error {
 		}
 		return "", false
 	}
-	// The readings of the account a session of a model goes out on (of
-	// any model, where none is named).
-	readingsOf = func(ctx context.Context, model string) ([]dispatch.Record, error) {
+	// Every account a session of a model may be placed on, where the meter
+	// binds sessions and that decides (ADR new-queue-room): the queue and
+	// the admission rule admit work while one of them has room.
+	placeable := func(model string) ([]string, bool) {
+		if s := serving.Load(); s != nil {
+			return s.PlaceableOf(model)
+		}
+		return nil, false
+	}
+	// The readings of an account: the one held, since it was, where none
+	// is named or it is the one held; otherwise those that say they are
+	// of it.
+	readingsOn = func(ctx context.Context, account string) ([]dispatch.Record, error) {
 		rs, err := d.Last(ctx, TypeUsageObserved, readingsKept)
 		if err != nil {
 			return nil, err
@@ -898,12 +910,36 @@ func serve(ctx context.Context) error {
 		if err != nil {
 			return nil, err
 		}
-		if account, live := placing(model); live && (len(changed) == 0 || changed[len(changed)-1].Subject != account) {
+		if account != "" && (len(changed) == 0 || changed[len(changed)-1].Subject != account) {
 			return ofAccount(rs, account), nil
 		}
 		return sinceAccount(rs, changed), nil
 	}
+	// The readings of the account a session of a model goes out on (of
+	// any model, where none is named).
+	readingsOf = func(ctx context.Context, model string) ([]dispatch.Record, error) {
+		account, live := placing(model)
+		if !live {
+			account = ""
+		}
+		return readingsOn(ctx, account)
+	}
 	readings = func(ctx context.Context) ([]dispatch.Record, error) { return readingsOf(ctx, "") }
+	judgedOf = func(ctx context.Context, model string) ([]accountReadings, error) {
+		names, live := placeable(model)
+		if !live || len(names) < 2 {
+			return nil, nil // one account: the readings of the one a session goes to
+		}
+		out := make([]accountReadings, 0, len(names))
+		for _, n := range names {
+			rs, err := readingsOn(ctx, n)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, accountReadings{Account: n, Readings: rs})
+		}
+		return out, nil
+	}
 
 	// The schedules are the ones the installation lists, and no others.
 	if err := declareSchedules(ctx, d, schedules, checkSuspended, logger); err != nil {
@@ -1017,12 +1053,7 @@ func serve(ctx context.Context) error {
 			return meter.Logged{}, err
 		}
 		l := loggedAccounts(planOf(rs, changes, time.Now(), defaultPlan()))
-		if account, live := placing(""); live {
-			l.Placing = account
-			if s := serving.Load(); s != nil {
-				l.PlacingOf = s.PlacingElsewhere()
-			}
-		}
+		withPlacement(serving.Load(), &l)
 		// When the proxy was last told which account to hold: told again,
 		// the same one or another, the meter hears of it.
 		if len(changes) > 0 {
@@ -1072,7 +1103,7 @@ func serve(ctx context.Context) error {
 		logger.Warn("the queue is not run: this dispatcher is not in a cluster, so no message starts a run")
 	} else if on {
 		q := &queueRunner{cfg: qc, list: priorities, store: d, now: time.Now, log: logger,
-			hold: queueHoldOf(readingsOf, modelAccounts, pacing, planCeiling, time.Now),
+			hold: queueHoldOf(readingsOn, modelAccounts, pacing, planCeiling, time.Now),
 			send: func(ctx context.Context, id, to, body string, o message.SendOptions) error {
 				res, err := messages.SendQueued(ctx, id, to, body, o)
 				if err == nil && res.State == "refused" {
@@ -1197,4 +1228,19 @@ func ownerHash(tokens map[string]api.Role, hexSum string) ([]byte, error) {
 		return nil, errors.New("DISPATCHER_OWNER_SHA256 is a SHA-256 in hex, 64 characters")
 	}
 	return sum, nil
+}
+
+// withPlacement adds to what the log holds of the accounts where a new
+// session goes and every account it may go to, as the meter last told the
+// server, where its bindings decide: what the queue judges, from the same
+// word the admission rule has (ADR new-queue-room).
+func withPlacement(s *api.Server, l *meter.Logged) {
+	if s == nil {
+		return
+	}
+	if account, live := s.Placing(); live {
+		l.Placing, l.PlacingOf = account, s.PlacingElsewhere()
+		l.Placeable, _ = s.PlaceableOf("")
+		l.PlaceableOf = s.PlaceableElsewhere()
+	}
 }
