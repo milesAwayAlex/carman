@@ -980,23 +980,24 @@ func TestR6_AWakeRacingAHandOverStartsNoPod(t *testing.T) {
 // where the task named no model, none where it named one) and the tier
 // whose model and effort it starts on; its pod's runs are told the tier
 // asked, in place of the entry's; a routine with a ladder of its own asks
-// for that ladder's tier, or none.
+// for that ladder's tier, or none, at that tier's effort where the entry
+// says none.
 func TestR7ASessionRecordsTheTierAskedAndAnswered(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
 	c := asList(kube.Dig(h.api.cronjobs["agent-builder"], "spec", "jobTemplate", "spec", "template", "spec", "containers"))[0].(map[string]any)
 	c["env"] = append(asList(c["env"]), map[string]any{"name": "AGENT_TIER", "value": "work"},
-		map[string]any{"name": "CMEM_ROUTINE_MODELS_TIDY", "value": "claude-sonnet-5-5"}, map[string]any{"name": "AGENT_TIER_TIDY", "value": "scoped"},
+		map[string]any{"name": "CMEM_ROUTINE_MODELS_TIDY", "value": "claude-sonnet-5-5"}, map[string]any{"name": "AGENT_TIER_TIDY", "value": "scoped"}, map[string]any{"name": "AGENT_EFFORT_TIDY", "value": "medium"},
 		map[string]any{"name": "CMEM_ROUTINE_MODELS_LOOK", "value": "claude-haiku-5-5"},
-		map[string]any{"name": "AGENT_TIERS", "value": `{"work":{"model":"claude-opus-5-5","effort":"high"},"scoped":{"model":"claude-sonnet-5-5","effort":"high"}}`})
+		map[string]any{"name": "AGENT_TIERS", "value": `{"work":{"model":"claude-opus-5-5","effort":"high"},"scoped":{"model":"claude-sonnet-5-5","effort":"medium"}}`})
 	for _, x := range []struct {
 		task            Task
 		asked, answered string
 	}{
 		{Task{}, "work", "work"},
-		{Task{Model: "claude-sonnet-5-5", Effort: "high", TierAsked: "scoped"}, "scoped", "scoped"},
-		{Task{Model: "claude-sonnet-5-5"}, "none", "scoped"},
-		{Task{Model: "claude-sonnet-5-5", Effort: "low"}, "none", "none"},
+		{Task{Model: "claude-sonnet-5-5", Effort: "medium", TierAsked: "scoped"}, "scoped", "scoped"},
+		{Task{Model: "claude-sonnet-5-5", Effort: "medium"}, "none", "scoped"},
+		{Task{Model: "claude-sonnet-5-5"}, "none", "none"},
 		{Task{Routine: "tidy"}, "scoped", "scoped"},
 		{Task{Routine: "look"}, "none", "none"},
 	} {

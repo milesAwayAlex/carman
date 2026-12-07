@@ -115,15 +115,19 @@ is where a job does this by itself.
 
 A question that would go to the owner goes to the hard tier first: the
 decision child of ADR 0102, given what was gathered. It decides, or
-escalates to the owner with its reasoning. Where the hard tier is refused,
-the work does not wait for it (ADR 0105): a second, independent attempt on
-the work tier takes its place, or the question goes to the owner with
-both.
+escalates to the owner with its reasoning. Where the hard tier is refused
+(its window spent, or past the decision children a task may make), the
+work does not wait for it (ADR 0105). The platform does not provide a
+substitute: the asking session gives the question to a second,
+independent attempt on the work tier, or takes it to the owner with what
+it has. The skill `choosing-the-model` tells it so.
 
 ### 5. No step down, no sticky escalation
 
 An escalation is for the run that escalated. The next task of the same
-kind starts on its tier again. A task or an entry changes tier only when
+kind starts on its tier again. This sets aside ADR 0029's "an entry that
+needed a stronger model starts there next time", which was never built
+and is not to be. A task or an entry changes tier only when
 its kind is judged differently, or when the tiers themselves are
 rearranged. Either is a change to the definition or to how tasks are
 created, so it is a commit, recorded with the deploy
@@ -197,10 +201,24 @@ they are.
   be given as `hard`.
 - A tier report in `dispatch status` (runs, tokens and escalations by kind
   and tier), review verdict and escape events, a task's kind and predicted
-  size, the per-kind memory of escalations (ADR 0029's "starts there next
-  time", which this record does not take up: no sticky escalation), the
-  integrated review as a command, and a trial one tier down marked by the
+  size, the integrated review as a command, and a trial one tier down marked by the
   dispatcher.
+- A decision child made with `--decide` is recorded as asking for the
+  tier whose model is the strongest, but runs at its agent's effort, as
+  before; one made with `--decide --tier hard` takes the tier's effort.
+  Giving the first the tier's effort too would change the effort of every
+  decision child today (an agent with no effort runs at the harness's
+  default, medium), which is the owner's to decide. Until then such a
+  child whose agent's effort is not the hard tier's is recorded as
+  answered `none`.
+- An item added with `--tier` carries its tier's effort from when it is
+  added; the queue's `strongestEffort` is for an item marked `--hard`
+  that names no tier.
+- A routine with a ladder of its own (`modelsFor`) asks for that ladder's
+  tier and runs at its effort unless the dreamer says one
+  (`AGENT_TIER_ROUTINE`, `AGENT_EFFORT_ROUTINE`). A routine whose own
+  ladder names a model runs at the dreamer's effort, which may be that
+  of the tier its `models` start with.
 - The comment in `internal/dispatch/budget` that said a non-hard item
   tries "the cheapest tier with a record of such work" first described
   nothing that was built; it now says what is: the queue's model.
@@ -220,6 +238,7 @@ they are.
   was right needs the verdicts and escapes not yet recorded.
 - Tests (R7): `internal/modeltier` (a name resolves; the tier that
   answered; bad tiers refused); `internal/cli` (a run's record);
+  `cmd/dispatcher` (a queued item's tier becomes its lifecycle task);
   `internal/dispatch/budget` (an item's tier, a hard-tier item counted as
   hard); `internal/dispatch/lifecycle/records` (a task's tier, inherited,
   a decision child's, refusals); `internal/dispatch/lifecycle/runner` (a

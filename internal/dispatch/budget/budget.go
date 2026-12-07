@@ -228,7 +228,7 @@ func (s *Service) tierOf(ch *Change) error {
 		if err := s.Tiers.Known(ch.Tier); err != nil {
 			return fmt.Errorf("%w: %v", ErrInvalid, err)
 		}
-		if ch.Model != "" && ch.Model != ch.Tier {
+		if ch.Model != "" && ch.Model != ch.Tier && !modeltier.SameModel(ch.Model, s.Tiers[ch.Tier].Model) {
 			return fmt.Errorf("%w: name a tier or a model, not both", ErrInvalid)
 		}
 		ch.Model = ch.Tier

@@ -122,8 +122,14 @@ spec:
                 {{- range $routine, $models := .Values.dreamer.modelsFor }}
                 - name: CMEM_ROUTINE_MODELS_{{ $routine | upper | replace "-" "_" }}
                   value: {{ include "tier.models" (dict "root" $ "names" $models) | quote }}
-                {{- with (include "tier.name" (dict "root" $ "name" (first ($models | default (list ""))))) }}
+                {{- $own := toString (first ($models | default (list ""))) }}
+                {{- with (include "tier.name" (dict "root" $ "name" $own)) }}
                 - name: AGENT_TIER_{{ $routine | upper | replace "-" "_" }}
+                  value: {{ . | quote }}
+                {{- end }}
+                {{- /* Its effort: the dreamer's own, else its ladder's tier's. */}}
+                {{- with (and (not $.Values.dreamer.effort) (include "tier.effort" (dict "root" $ "name" $own))) }}
+                - name: AGENT_EFFORT_{{ $routine | upper | replace "-" "_" }}
                   value: {{ . | quote }}
                 {{- end }}
                 {{- end }}

@@ -643,6 +643,12 @@ if command -v helm >/dev/null; then
     [[ "$usage" == *'value: "claude-haiku-5-5=1,claude-opus-5-5=6,claude-fable-5-2=6,claude-sonnet-5-5=6"'* ]] ||
         { echo "the usage reading is not given the tiers' models: $usage" >&2; exit 1; }
     [[ "$(grep -A1 'name: AGENT_TIER_DISTILL$' <<<"$out")" == *'value: "work"'* ]] || { echo "a routine's own ladder does not say its tier" >&2; exit 1; }
+    # A routine's own ladder of a tier takes that tier's effort, unless the dreamer says one.
+    own="$("${all[@]}" --set-json 'dreamer.models=["work"]' --set-json 'dreamer.modelsFor={"distill":["scoped"],"consolidate":["claude-opus-5-5"]}' --show-only templates/dreamer.yaml)"
+    [[ "$(grep -A1 'name: AGENT_EFFORT_DISTILL$' <<<"$own")" == *'value: "medium"'* ]] && ! grep -q 'name: AGENT_EFFORT_CONSOLIDATE$' <<<"$own" ||
+        { echo "a routine's own ladder of a tier does not take the tier's effort" >&2; exit 1; }
+    own="$("${all[@]}" --set dreamer.effort=low --set-json 'dreamer.modelsFor={"distill":["scoped"]}' --show-only templates/dreamer.yaml)"
+    ! grep -q 'name: AGENT_EFFORT_DISTILL$' <<<"$own" || { echo "a routine's tier's effort is put above the dreamer's own" >&2; exit 1; }
     defs="$(grep -A400 'name: agent-definitions' <<<"$out")"
     [ -n "$defs" ] && ! grep -qE '^ *- (work|hard|scoped)$' <<<"$defs" || { echo "the definitions the dreamer reads name tiers, not models" >&2; exit 1; }
     [ "$(grep -c 'name: AGENT_TIERS$' <<<"$out")" -ge 5 ] && grep -q 'name: DISPATCHER_TIERS$' <<<"$out" ||

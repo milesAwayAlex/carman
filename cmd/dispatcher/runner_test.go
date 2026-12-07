@@ -10,6 +10,7 @@ import (
 	"carman/internal/dispatch/lifecycle/records"
 	"carman/internal/dispatch/lifecycle/runner"
 	"carman/internal/dispatch/message"
+	"carman/internal/modeltier"
 )
 
 // M2: the sessions' pods are counted in a pool of their own, six unless
@@ -136,5 +137,32 @@ func TestR6AnAnswerIsNoFollowUpThroughTheRouter(t *testing.T) {
 	}
 	if got, _, _ := rec.Task(ctx, tk.ID); got.State != records.Done {
 		t.Fatalf("the task after a follow-up: %+v", got)
+	}
+}
+
+// TestR7AQueuedItemsTierBecomesItsTask (ADR new-agent-tiers): a message the
+// queue sends for an item of a tier carries the tier's model, resolved,
+// with the tier's name; the task made of it for a lifecycle agent is on
+// that model and effort and records the tier asked.
+func TestR7AQueuedItemsTierBecomesItsTask(t *testing.T) {
+	ctx := context.Background()
+	w := &sessionRunning{cfg: runner.Config{Agents: map[string]bool{"assistant": true}}}
+	rec := &records.Service{Store: records.NewMemory(), Tiers: modeltier.Set{"work": {Model: "claude-opus-5-5", Effort: "high"}}}
+	rec.Starter = &fakeBegin{rec: rec}
+	w.records.Store(rec)
+	m := message.Message{ID: "1207-0300-abcdef", From: message.Owner, To: "agent/assistant", Body: "From the owner's queue, item work-1",
+		Model: "claude-opus-5-5", Effort: "high", Tier: "work"}
+	_, id, err := w.FromMessage(ctx, m, "assistant")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tk, _, _ := rec.Task(ctx, id)
+	if tk.Model != "claude-opus-5-5" || tk.Effort != "high" || tk.TierAsked != "work" {
+		t.Fatalf("the task: model %q, effort %q, tier %q", tk.Model, tk.Effort, tk.TierAsked)
+	}
+	// A tier and another model is still refused.
+	m.ID, m.Model = "1207-0301-abcdef", "claude-sonnet-5-5"
+	if _, _, err := w.FromMessage(ctx, m, "assistant"); err == nil {
+		t.Fatal("a tier and another model were taken")
 	}
 }

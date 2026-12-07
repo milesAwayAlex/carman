@@ -361,6 +361,12 @@ func TestR7AnItemRecordsTheTierItWasAddedFor(t *testing.T) {
 	if a, err = s.Change(ctx, owner, Change{ID: a.ID, Model: "other"}); err != nil || a.Model != "other" || a.Tier != "" {
 		t.Fatalf("a model named after: %+v %v", a, err)
 	}
+	if c, err := s.Change(ctx, owner, Change{Priority: "platform", Title: "c", Tier: "work", Model: "plain"}); err != nil || c.Tier != "work" {
+		t.Fatalf("a tier with its own model: %+v %v", c, err)
+	}
+	if _, err := s.Change(ctx, owner, Change{Priority: "platform", Title: "c", Tier: "work", Model: "strong"}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("a tier and another model: %v", err)
+	}
 	if _, err := s.Change(ctx, owner, Change{Priority: "platform", Title: "c", Tier: "huge"}); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("an unknown tier: %v", err)
 	}

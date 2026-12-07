@@ -324,6 +324,11 @@ func (r *Runner) freeze(ctx context.Context, class string, t Task) (Profile, err
 	}
 	if p.Effort == "" {
 		p.Effort = env["AGENT_EFFORT"]
+		// A routine with a ladder of its own, of a tier, takes that tier's
+		// effort where the entry says none (AGENT_EFFORT_ROUTINE).
+		if e := env["AGENT_EFFORT_"+RoutineEnv(t.Routine)]; t.Routine != "" && t.Model == "" && e != "" {
+			p.Effort = e
+		}
 	}
 	// The tier asked and the tier that answered (ADR new-agent-tiers).
 	if tiers, err := modeltier.Parse(env["AGENT_TIERS"]); err == nil && len(tiers) > 0 {

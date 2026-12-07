@@ -350,7 +350,9 @@ func (s *Service) tierOf(in *NewTask) (string, error) {
 		if err := s.Tiers.Known(in.Tier); err != nil {
 			return "", fmt.Errorf("%w: %v", ErrInvalid, err)
 		}
-		if in.Model != "" && in.Model != in.Tier {
+		// A message from the queue carries the tier with its model already
+		// resolved: that is no second model.
+		if in.Model != "" && in.Model != in.Tier && !modeltier.SameModel(in.Model, s.Tiers[in.Tier].Model) {
 			return "", fmt.Errorf("%w: name a tier or a model, not both", ErrInvalid)
 		}
 		in.Model = in.Tier
