@@ -1218,8 +1218,9 @@ which are the weakest parts. Three things are meant to keep that manageable:
   the harness's other requests (its settings, its limits) are counted
   apart, as `side` and `side_errors`, since a harness's start is refused
   some of them every time. It passes only what it counts or knows to
-  spend nothing: `POST /v1/messages` in its plain spelling, counting
-  tokens, the harness's own requests under `/api/` and reads; anything
+  spend nothing: `POST /v1/messages` and the harness's keepalive of a
+  prompt cache (`cache_touch`), counted as messages, counting tokens, the
+  harness's own requests under `/api/` and reads; anything
   else (batches, another endpoint, a path in another case or form) is
   refused with a 402 and counted as `unpassed`. An answer cut before it
   says its output is counted with what came of it, a token for every

@@ -899,7 +899,7 @@ func serveTrials(ctx context.Context, tl string, proxy *meter.Proxy, credential 
 	if _, err := fmt.Sscan(envOr("METER_TRIAL_REQUESTS", "0"), &limits.Requests); err != nil || limits.Requests < 0 {
 		return meter.Listener{}, errors.New("METER_TRIAL_REQUESTS is how many requests trials may make in a day, a whole number")
 	}
-	if _, err := fmt.Sscan(envOr("METER_TRIAL_TOKENS", "0"), &limits.Tokens); err != nil || limits.Tokens < 0 {
+	if _, err := fmt.Sscan(envOr("METER_TRIAL_TOKENS", "4000000"), &limits.Tokens); err != nil || limits.Tokens < 0 {
 		return meter.Listener{}, errors.New("METER_TRIAL_TOKENS is how many weighted tokens trials may use in a day, a whole number (0: no limit)")
 	}
 	// With several accounts a trial's request goes out on the account held

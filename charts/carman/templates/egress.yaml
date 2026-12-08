@@ -393,7 +393,9 @@ spec:
             - name: METER_TRIAL_REQUESTS
               value: {{ .Values.egress.model.trials.requests | quote }}
             - name: METER_TRIAL_TOKENS
-              value: {{ .Values.egress.model.trials.tokens | int64 | quote }}
+              {{- /* Absent or null: the default; 0 is no limit, said so. */}}
+              {{- $tokens := .Values.egress.model.trials.tokens }}
+              value: {{ if kindIs "invalid" $tokens }}"4000000"{{ else }}{{ $tokens | int64 | quote }}{{ end }}
             {{- end }}
             {{- if .Values.dispatcher.enabled }}
             - name: DISPATCHER_URL

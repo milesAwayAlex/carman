@@ -165,17 +165,28 @@ func (p *Proxy) log() *slog.Logger {
 }
 
 // metered says whether a request's answer says what it used: a message,
-// streamed or not. Counting tokens, batches and the rest do not.
+// streamed or not, and the harness's keepalive of a prompt cache, which
+// is counted as one. Counting tokens, batches and the rest do not.
 func metered(r *http.Request) bool {
-	return r.Method == http.MethodPost && plainPath(r) == "/v1/messages"
+	if r.Method != http.MethodPost {
+		return false
+	}
+	p := plainPath(r)
+	return p == "/v1/messages" || p == "/v1/messages/cache_touch"
 }
 
-// plainPath is a request's path with one trailing slash taken off, or ""
-// when the path is not in its plain form (escaped, with dots or doubled
-// slashes) and the API might read it as another.
+// touch says a request is the harness's keepalive of a prompt cache: it
+// binds no session and is not its main conversation.
+func touch(r *http.Request) bool {
+	return r.Method == http.MethodPost && plainPath(r) == "/v1/messages/cache_touch"
+}
+
+// plainPath is a request's path, decoded, with one trailing slash taken
+// off, or "" when it has dots or doubled slashes and the API might read
+// it as another. An escaped path is taken as it decodes.
 func plainPath(r *http.Request) string {
 	p := r.URL.Path
-	if r.URL.RawPath != "" || p == "" || path.Clean(p) != strings.TrimSuffix(p, "/") && p != "/" {
+	if p == "" || path.Clean(p) != strings.TrimSuffix(p, "/") && p != "/" {
 		return ""
 	}
 	if p != "/" {
@@ -194,7 +205,7 @@ func unknown(r *http.Request) string {
 	p := plainPath(r)
 	switch {
 	case p == "":
-		return "the path " + r.URL.EscapedPath() + " is not in its plain form"
+		return "the path " + r.URL.EscapedPath() + " has dots or doubled slashes"
 	case metered(r) || p == "/v1/messages/count_tokens" && r.Method == http.MethodPost:
 		return ""
 	case strings.EqualFold(p, "/v1/messages") || strings.HasPrefix(strings.ToLower(p), "/v1/messages/"):
@@ -312,13 +323,15 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// kept beside the proxy's, to find a conversation by.
 	rq := &request{who: who, credential: cred, account: account, metered: metered(r), session: r.Header.Get("X-Claude-Code-Session-Id"), model: model, reading: reading,
 		class: strings.ToLower(r.Header.Get("X-Claude-Code-Request-Class"))}
+	// A cache's keepalive is counted, as a side request of its session.
+	rq.side = touch(r)
 	if reading {
 		// A reading: no session is bound by it and none is placed. Its
 		// answer says how the account stands, a resting one too.
 		rq.sent = p.Bindings.Sent()
 	} else if p.Bindings != nil && p.Accounts != nil {
 		_, held := p.Accounts.HeldFor(who.Agent)
-		rq.asked = Asked{Session: rq.session, Agent: who.Agent, Model: model, Message: rq.metered && model != "" && !small,
+		rq.asked = Asked{Session: rq.session, Agent: who.Agent, Model: model, Message: rq.metered && model != "" && !small && !touch(r),
 			Hour: strings.Contains(strings.Join(r.Header.Values("Anthropic-Beta"), ","), "extended-cache-ttl"), Actual: account, Held: held,
 			// What the harness says of the request itself, where it does.
 			Compacting: strings.EqualFold(r.Header.Get("X-Claude-Code-Request-Class"), "compaction") || r.Header.Get("X-Claude-Code-Compaction") != "",

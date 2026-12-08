@@ -45,6 +45,26 @@ func limitsMeter(t *testing.T, api http.Handler, ledger *Ledger) *httptest.Serve
 	return front
 }
 
+// waitFor is the ledger's records once done says they are all there, or
+// after two seconds: an answer is counted when its body is closed, which
+// may come after the caller has it.
+func waitFor(t *testing.T, ledger *Ledger, done func([]Record) bool) []Record {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		time.Sleep(20 * time.Millisecond)
+		ledger.mu.Lock()
+		var rs []Record
+		for _, r := range ledger.open {
+			rs = append(rs, *r)
+		}
+		ledger.mu.Unlock()
+		if done(rs) || time.Now().After(deadline) {
+			return ledger.Due(true)
+		}
+	}
+}
+
 func call(t *testing.T, front *httptest.Server, method, path, from, session string) (*http.Response, string) {
 	t.Helper()
 	req, _ := http.NewRequest(method, front.URL, strings.NewReader(`{"model":"claude-haiku-5-5","stream":true}`))
@@ -82,9 +102,14 @@ func TestR10MeterChargesThePodsSession(t *testing.T) {
 	call(t, front, http.MethodPost, "/v1/messages", "10.0.0.1", childSession)
 	call(t, front, http.MethodPost, "/v1/messages", "10.0.0.1", "")
 	call(t, front, http.MethodPost, "/v1/messages", "10.0.0.2", podSession)
-	time.Sleep(50 * time.Millisecond)
 	byPod := map[string]Record{}
-	for _, r := range ledger.Due(true) {
+	for _, r := range waitFor(t, ledger, func(rs []Record) bool {
+		var n int64
+		for _, r := range rs {
+			n += r.Requests
+		}
+		return n == 4
+	}) {
 		byPod[r.Pod] = r
 	}
 	life := byPod["lifecycle-start-1"]
@@ -118,10 +143,13 @@ func TestR10MeterRefusesWhatItDoesNotCount(t *testing.T) {
 		{http.MethodPost, "//v1/messages"},
 		{http.MethodPost, "/v1/./messages"},
 		{http.MethodPost, "/api/../v1/messages"},
-		{http.MethodPost, "/v1/%6Dessages"},
+		{http.MethodPost, "/api/x%2F..%2F..%2Fv1%2Fmessages"},
 		{http.MethodPut, "/v1/messages"},
 		{http.MethodPost, "/v1/complete"},
 		{http.MethodPost, "/v1/files"},
+		{http.MethodPost, "/v1/code/sessions"},
+		{http.MethodPost, "/v1/design/x"},
+		{http.MethodPost, "/v1/privacy-consents"},
 	} {
 		resp, body := call(t, front, c.method, c.path, "10.0.0.2", "")
 		if resp.StatusCode != http.StatusPaymentRequired || !strings.Contains(body, refusalPrefix) {
@@ -137,21 +165,37 @@ func TestR10MeterRefusesWhatItDoesNotCount(t *testing.T) {
 		{http.MethodGet, "/api/claude_code/settings"},
 		{http.MethodHead, "/api/hello"},
 		{http.MethodGet, "/v1/models"},
+		{http.MethodGet, "/api/oauth/files/x%3Ay%40z%2Bw%2Fv"},
+		// Counted as messages: a path is taken as it decodes, and the
+		// harness's keepalive of a prompt cache is counted as one.
 		{http.MethodPost, "/v1/messages/?beta=true"},
+		{http.MethodPost, "/v1/%6Dessages"},
+		{http.MethodPost, "/v1%2Fmessages"},
+		{http.MethodPost, "/v1/messages/cache_touch"},
 	} {
 		if resp, body := call(t, front, c.method, c.path, "10.0.0.2", ""); resp.StatusCode != 200 {
 			t.Errorf("%s %s: %d %s", c.method, c.path, resp.StatusCode, body)
 		}
 	}
-	if n := reached.Load(); n != 6 {
-		t.Errorf("the API was reached %d times, want 6", n)
+	if n := reached.Load(); n != 10 {
+		t.Errorf("the API was reached %d times, want 10", n)
 	}
-	var unpassed int64
-	for _, r := range ledger.Due(true) {
+	var unpassed, counted int64
+	for _, r := range waitFor(t, ledger, func(rs []Record) bool {
+		var n int64
+		for _, r := range rs {
+			n += r.Requests
+		}
+		return n == 14+10
+	}) {
 		unpassed += r.Unpassed
+		if r.Model == "unknown" {
+			// Answered with no usage: counted as the model's, unread.
+			counted += r.Requests
+		}
 	}
-	if unpassed != 11 {
-		t.Errorf("unpassed: %d", unpassed)
+	if unpassed != 14 || counted != 4 {
+		t.Errorf("unpassed: %d, counted as messages: %d", unpassed, counted)
 	}
 }
 

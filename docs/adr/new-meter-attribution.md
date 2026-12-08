@@ -54,23 +54,34 @@ the pod only: a request naming the pod's own session (and not marked a
 side request) is its main conversation, whose last request and prompt
 size the record says; any other is counted in its weight alone. A pod
 made for no session says nothing by session, so no request names its way
-into a task's budget. In the sandbox (`Trials`), where pods label
-themselves, no pod has a session. A record is one pod's, so it now says
+into a task's budget. On the installation's port for trials (`Trials`),
+where sandbox pods label themselves, no pod has a session. A trial's own
+meter (`TRIAL_PROXY`, ADR 0068) reads its sandbox as its own namespace
+and takes the lifecycle labels there at their word: a pod in the sandbox
+can charge that trial's sessions, and nothing of the installation's. A record is one pod's, so it now says
 one session at most; the cap of 16 stays, as a guard on its size.
 
 **The meter passes only what it counts or knows to spend nothing.** A
-request whose path is not in its plain form (escaped, with `.` or `..`,
-or doubled slashes) is refused. Of the rest it passes `POST
-/v1/messages` (a trailing slash taken off), which it counts and limits;
-`POST /v1/messages/count_tokens`, which spends nothing; the harness's own
-requests under `/api/`; and reads (`GET`, `HEAD`, `OPTIONS`) elsewhere. A
-request under `/v1/messages/` other than those (batches), `/v1/messages`
-in another case or by another method, and any other write is refused
-with a 402, counted as `unpassed` in the pod's record. This applies to
-the trial's port as well. Harness 2.1.326 was measured to send only `GET`
-under `/api/`, `HEAD /api/hello` and `POST /v1/messages?beta=true` (ADR
-0050, 0065); a harness that starts using another endpoint is refused, and
-the refusal's words and the meter's log name it.
+path is taken as it decodes (the harness escapes values in some paths
+under `/api/`, and `/v1%2Fmessages` is a message); one that then has `.`
+or `..` segments or doubled slashes is refused. Of the rest it passes
+`POST /v1/messages` (a trailing slash taken off), which it counts and
+limits; `POST /v1/messages/cache_touch`, the harness's keepalive of a
+prompt cache, counted and limited as a message, as a side request of its
+session that binds none (an answer with no usage is counted as a request,
+`unread`); `POST /v1/messages/count_tokens`, which spends nothing; the
+harness's own requests under `/api/`; and reads (`GET`, `HEAD`,
+`OPTIONS`) elsewhere. A request under `/v1/messages/` other than those
+(batches), `/v1/messages` in another case or by another method, and any
+other write is refused with a 402 whose words name the method and path,
+counted as `unpassed` in the pod's record and logged with the path, so
+that an endpoint a new harness needs is found at its first use. This
+applies to the trial's port as well. Harness 2.1.326 was measured to send
+only `GET` under `/api/`, `HEAD /api/hello` and `POST
+/v1/messages?beta=true` (ADR 0050, 0065). Endpoints the harness has,
+behind its own switches, that stay refused: `/v1/code/*`, `/v1/design/*`,
+first-party MCP over `POST` on the API's host, `/v1/files` and
+`/v1/privacy-consents`.
 
 **A cut answer is counted with what came of it.** A stream that ends
 with no `message_delta` usage, and a whole answer that ends before it
@@ -83,7 +94,8 @@ a limit is the side to err on. An answer cut while the API still
 generates may have cost more than reached the caller; that is not seen.
 
 **Trials together are held to a count of weighted tokens a day**
-(`egress.model.trials.tokens`, 4,000,000 as shipped, 0 for none), beside
+(`egress.model.trials.tokens`, 4,000,000 as shipped and wherever it is
+not said, 0 for none), beside
 the list of models and the count of requests, and taken back from the
 log after a restart as the count of requests is. Tying a trial's
 identity to something its pod cannot set was considered and not done:
