@@ -1,4 +1,4 @@
-# new-meter-attribution: The meter charges a lifecycle session by its pod, passes only what it counts, counts a cut answer's output, and holds trials to tokens
+# 0113: The meter charges a lifecycle session by its pod, passes only what it counts, counts a cut answer's output, and holds trials to tokens
 
 Status: Proposed (2026-12-08). Adds to ADR 0050 (the meter), ADR 0064
 (limits at the proxy), ADR 0065 (trials reach the model) and ADR 0099
@@ -126,3 +126,9 @@ trial it was stays the pod's word, recorded as before.
   `TestR10MeterRefusesWhatItDoesNotCount`, `TestR10MeterCountsACutAnswer`,
   `TestR10TrialsHeldToTheirTokens`; `scripts/test.sh` checks the chart
   holds trials to tokens by default.
+- The harness's prompt-cache keepalive (`/v1/messages/cache_touch`) names no
+  model, so on the trial port, where every request must name an allowed
+  model, it is refused with a 402; trials lose only the keepalive.
+- A path escaped twice (`%252e%252e`) decodes once to a clean path and
+  passes; it would reach a counted endpoint uncounted only if the API
+  decoded twice. Accepted.

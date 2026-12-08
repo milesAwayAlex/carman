@@ -200,7 +200,7 @@ func plainPath(r *http.Request) string {
 // the harness's own requests (under /api/), and reads. Anything else may
 // spend without an answer the meter counts (batches, an older endpoint, a
 // path the API reads as a message's in another spelling), so it is
-// refused (ADR new-meter-attribution).
+// refused (ADR 0113).
 func unknown(r *http.Request) string {
 	p := plainPath(r)
 	switch {
@@ -628,7 +628,7 @@ func (p *Proxy) build() {
 					// A lifecycle session's use is its pod's, whatever a
 					// request names (a child harness has an id of its own);
 					// the id it names says only whether it is the session's
-					// main conversation (ADR new-meter-attribution).
+					// main conversation (ADR 0113).
 					if rq.who.Session != "" {
 						t.see(rq.who.Session, u.tokens, !rq.side && rq.session == rq.who.Session)
 					}
@@ -879,7 +879,7 @@ func (r *reading) end() {
 	}()
 	// An answer cut before it said its output (a stream before its
 	// message_delta, a whole answer before its end): what came of it is
-	// counted as output (ADR new-meter-attribution).
+	// counted as output (ADR 0113).
 	if r.sse && !r.delta || !r.sse && !r.u.read {
 		if est := (r.streamed + 2) / 3; est > 0 {
 			if r.u.tokens == nil {
@@ -990,7 +990,7 @@ func askedModel(r *http.Request) (string, error) {
 // used before it (SetLogged): a restarted meter does not give trials their
 // day again. A trial's pod names its trial and agent itself, so these
 // limits, and not the agent's own, are what holds whatever runs there
-// (ADR new-meter-attribution).
+// (ADR 0113).
 type TrialLimits struct {
 	// Models may be asked for; none listed, none may.
 	Models []string

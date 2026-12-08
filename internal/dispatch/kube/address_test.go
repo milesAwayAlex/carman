@@ -223,7 +223,7 @@ func TestR10AddressesAreSureOrSayNobody(t *testing.T) {
 
 // TestR10AddressesSayThePodsSession: a pod the session runner made for a
 // lifecycle session is found with that session, which the meter charges
-// its use to (ADR new-meter-attribution); a pod made for none, a volume's
+// its use to (ADR 0113); a pod made for none, a volume's
 // job, and any pod where trials stand, whose labels are its own word, are
 // found with none.
 func TestR10AddressesSayThePodsSession(t *testing.T) {

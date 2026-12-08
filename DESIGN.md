@@ -321,7 +321,7 @@ pass (the cheapest unless said), and so many requests and so many
 weighted tokens a day, all trials together (`requests`, `tokens`). A
 sandbox pod names its trial itself, and agents stand trials up, so these
 limits, not any agent's own, are what hold whatever runs there (ADR
-new-meter-attribution, proposed). Two network policies let pods
+0113, proposed). Two network policies let pods
 labelled for it out of the sandbox to that port and into the
 installation's namespace at it.
 
@@ -488,7 +488,7 @@ finished without settling them. The meter's records say, by session, its
 last request, prompt size and usage, which the records take in each minute.
 The session is the one the caller's pod was made for, by its labels, not
 the id a request names: a child harness in the pod is charged to the
-session, and no other pod's request is (ADR new-meter-attribution,
+session, and no other pod's request is (ADR 0113,
 proposed).
 `dispatcher task create|list|show|cancel|settle|finish|progress|state|handover|extend|ask` is
 the client; `carman queue` shows the tasks as trees, what needs the owner
@@ -1224,7 +1224,7 @@ which are the weakest parts. Three things are meant to keep that manageable:
   else (batches, another endpoint, a path in another case or form) is
   refused with a 402 and counted as `unpassed`. An answer cut before it
   says its output is counted with what came of it, a token for every
-  three bytes, as `cut` (ADR new-meter-attribution, proposed). Those
+  three bytes, as `cut` (ADR 0113, proposed). Those
   records reach the dispatcher's log as `model.usage`, from the proxy's pod
   as the meter role, never through an agent; `dispatch status` shows them
   by agent beside what runs say of themselves, and where the two differ,

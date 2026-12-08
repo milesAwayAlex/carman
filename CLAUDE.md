@@ -409,7 +409,7 @@ Built so far:
   caller by its pod in the sandbox (labels `trial` and `agent`), records
   its use as `trial/TRIAL/AGENT`, and passes only the models and the counts
   of requests and weighted tokens a day the installation allows (a pod
-  there names its trial itself; ADR new-meter-attribution, proposed). `scripts/trial.sh` with
+  there names its trial itself; ADR 0113, proposed). `scripts/trial.sh` with
   `TRIAL_MODEL` and `TRIAL_AGENT_BASE` gives a trial's agents that address,
   a placeholder, and an image with the harness and the checkout's code.
 

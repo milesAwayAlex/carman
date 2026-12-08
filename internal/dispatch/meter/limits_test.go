@@ -15,7 +15,7 @@ import (
 )
 
 // The meter's limits hold on every way a caller might spend (ADR
-// new-meter-attribution).
+// 0113).
 
 const (
 	podSession   = "0f8fad5b-d9cb-469f-a165-70867728950e"

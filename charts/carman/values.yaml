@@ -1040,7 +1040,7 @@ egress:
       # cache read 0.1) all trials together may use in 24 hours; 0 is no
       # limit. A trial's pod names its trial itself, so this, not any
       # agent's proxyLimit, is what holds a sandbox pod that says it is a
-      # trial's (ADR new-meter-attribution).
+      # trial's (ADR 0113).
       tokens: 4000000
   # Credentials that do not last: for a host listed above, a command that is
   # run beside the proxy every so often and prints the header value to use
