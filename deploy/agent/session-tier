@@ -197,8 +197,9 @@ print(" ".join(x["id"] for x in gone))' "$1" "${2:-}" "$session")" || return 1
 }
 
 # What forget_others said, cut at a whole ID to leave a termination message
-# room for the rest of the line, the session's own copies first, which no
-# record names; the whole list goes to the log. A cut list ends ",...".
+# room for the rest of the line; as the predecessors' come first, what is
+# cut is the session's own, which no record names, unless theirs alone do
+# not fit. The whole list goes to the log; a cut list ends ",...".
 cut_forgot() {  # LIST
     if [ "${#1}" -le 1900 ]; then printf '%s' "$1"; return; fi
     echo "session-tier: forgot $1" >&2

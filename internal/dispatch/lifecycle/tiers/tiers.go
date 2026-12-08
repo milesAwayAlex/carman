@@ -785,7 +785,8 @@ func fromEnv(s Session, env map[string]string) map[string]string {
 // forgetFrom clears the cold copy on record of each session s holds the
 // volume of, where session-tier said it forgot it. A list cut to fit its
 // line (",...") names only some: session-tier forgot every copy of those
-// sessions in the store before it said it, so any in this store is gone.
+// sessions in the store before it said it, so their own copies in this
+// store are gone (not one of another session's they were restored from).
 // A failure is logged: the copy is gone either way.
 func (r *Reconciler) forgetFrom(ctx context.Context, s Session, forgot string) {
 	gone := map[string]bool{}
@@ -793,18 +794,18 @@ func (r *Reconciler) forgetFrom(ctx context.Context, s Session, forgot string) {
 	for _, id := range strings.Split(strings.TrimSuffix(forgot, ",..."), ",") {
 		gone[id] = id != ""
 	}
-	forgotten := func(c *Copy) bool {
-		return c != nil && (gone[c.Snapshot] || cut && c.Repository == r.Params.Repository)
+	forgotten := func(id string, c *Copy) bool {
+		return c != nil && (gone[c.Snapshot] || cut && c.Repository == r.Params.Repository && c.of(id) == id)
 	}
 	for _, id := range s.From {
 		p, err := r.Store.Session(ctx, id)
-		if err == nil && !forgotten(p.Cold) {
+		if err == nil && !forgotten(id, p.Cold) {
 			continue
 		}
 		if err == nil {
 			_, err = r.Store.Change(ctx, id, KindColdForgotten, map[string]any{"snapshot": p.Cold.Snapshot, "with": s.ID},
 				func(c *Session) error {
-					if !forgotten(c.Cold) {
+					if !forgotten(id, c.Cold) {
 						return errStale
 					}
 					c.Cold = nil

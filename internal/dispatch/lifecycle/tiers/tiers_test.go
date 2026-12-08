@@ -1467,17 +1467,22 @@ func TestR6_AStepPastItsBoundIsFailed(t *testing.T) {
 
 // R6 (re-review of 3df422e): a forgot list cut to fit its line names only
 // some predecessors' copies; session-tier forgot all of theirs in the
-// store before it said it, so each in this store is cleared on record,
-// and only those: one in another store is not.
+// store before it said it, so each of their own in this store is cleared
+// on record; one in another store, or another session's copy, is not.
 func TestR6_ACutForgotListClearsEveryPredecessorInTheStore(t *testing.T) {
-	const p1, p2, p3 = "22222222-2222-4333-8444-555555555555", "33333333-2222-4333-8444-555555555555", "44444444-2222-4333-8444-555555555555"
+	const p1, p2, p3, p4 = "22222222-2222-4333-8444-555555555555", "33333333-2222-4333-8444-555555555555", "44444444-2222-4333-8444-555555555555", "66666666-2222-4333-8444-555555555555"
+	const p0 = "77777777-2222-4333-8444-555555555555"
 	const repo = "s3:https://store.example/bucket"
 	passed := func(id, store, snap string) Session {
 		return Session{ID: id, Agent: "platform", Task: "t1", Tier: "passed", Ended: true, Created: t0.Add(-2 * time.Hour),
 			Cold: &Copy{Repository: store, Snapshot: snap}}
 	}
-	r, st, rn, c := setup(hot(finished, func(s *Session) { s.From = []string{p1, p2, p3} }),
-		passed(p1, repo, "p1p1"), passed(p2, repo, "p2p2"), passed(p3, "s3:https://elsewhere.example/b", "p3p3"))
+	// p4's record names the copy of p0's it was restored from, which the
+	// store still has: session-tier forgot only p4's own.
+	restored := passed(p4, repo, "p0p0")
+	restored.Cold.Session = p0
+	r, st, rn, c := setup(hot(finished, func(s *Session) { s.From = []string{p1, p2, p3, p4} }),
+		passed(p1, repo, "p1p1"), passed(p2, repo, "p2p2"), passed(p3, "s3:https://elsewhere.example/b", "p3p3"), restored)
 	c.add(56 * time.Minute)
 	tick(t, r)
 	name := rn.last(t, "copy-")
@@ -1491,5 +1496,8 @@ func TestR6_ACutForgotListClearsEveryPredecessorInTheStore(t *testing.T) {
 	}
 	if p := st.get(t, p3); p.Cold == nil {
 		t.Fatal("a predecessor's copy in another store was cleared")
+	}
+	if p := st.get(t, p4); p.Cold == nil {
+		t.Fatal("a predecessor's record of another session's copy, not forgotten, was cleared")
 	}
 }
