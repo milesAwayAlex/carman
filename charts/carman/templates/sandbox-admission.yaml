@@ -6,7 +6,8 @@ volume types itself, as root, through drivers of its own (nfs, iscsi,
 flexVolume and others), so one of those can escape to the node.
 Cluster-scoped, so named for the namespace. A policy for each place a pod
 spec sits, so that the cluster's type check reads each path on kinds
-that have it.
+that have it, and one for claims: a claim that names a volume binds a
+volume an administrator made, of whatever type.
 */ -}}
 {{- with .Values.agent.sandbox }}
 {{- if and .namespace $.Values.agents .volumePolicy }}
@@ -36,15 +37,25 @@ spec:
       - {apiGroups: {{ .apiGroups | toJson }}, apiVersions: ["*"], resources: {{ .resources | toJson }}, operations: {{ .operations | toJson }}}
       {{- end }}
   variables:
+    - name: volumes
+      expression: "has({{ .spec }}.volumes) ? {{ .spec }}.volumes : []"
     - name: refused
+      expression: "variables.volumes.filter(v, !({{ join " || " $ok }})).map(v, v.name)"
+    # An ephemeral volume's claim is refused when its controller makes it
+    # (sandbox-volumes-claims); said here to whoever made the pod.
+    - name: bound
       expression: >-
-        (has({{ .spec }}.volumes) ? {{ .spec }}.volumes : [])
-        .filter(v, !({{ join " || " $ok }})).map(v, v.name)
+        variables.volumes.filter(v, has(v.ephemeral) && has(v.ephemeral.volumeClaimTemplate.spec.volumeName)
+        && v.ephemeral.volumeClaimTemplate.spec.volumeName != "").map(v, v.name)
   validations:
     - expression: variables.refused.size() == 0
       messageExpression: >-
         "the sandbox mounts {{ join ", " $allowed }} volumes only; "
         + request.kind.kind + " " + object.metadata.name + " has " + variables.refused.join(", ")
+    - expression: variables.bound.size() == 0
+      messageExpression: >-
+        "a claim in the sandbox names no volume; "
+        + request.kind.kind + " " + object.metadata.name + "'s ephemeral " + variables.bound.join(", ") + " does"
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
@@ -59,5 +70,47 @@ spec:
         kubernetes.io/metadata.name: {{ $ns }}
 ---
 {{- end }}
+# Claims: none names a volume. Made, whoever makes it (an agent, or the
+# controller of an ephemeral volume or a StatefulSet's claim template);
+# changed, only by the control plane, which binds a claim to the volume a
+# class provisioned for it.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: sandbox-volumes-claims-{{ $ns }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ $ns }}
+    resourceRules:
+      - {apiGroups: [""], apiVersions: ["*"], resources: ["persistentvolumeclaims"], operations: ["CREATE", "UPDATE"]}
+  variables:
+    - name: volume
+      expression: 'has(object.spec.volumeName) ? object.spec.volumeName : ""'
+    - name: controlPlane
+      expression: >-
+        request.userInfo.username == "system:kube-controller-manager"
+        || request.userInfo.username.startsWith("system:serviceaccount:kube-system:")
+  validations:
+    - expression: >-
+        request.operation == "CREATE" ? variables.volume == ""
+        : variables.controlPlane || variables.volume == (has(oldObject.spec.volumeName) ? oldObject.spec.volumeName : "")
+      messageExpression: >-
+        "a claim in the sandbox names no volume; a class provisions it: "
+        + object.metadata.name + " names " + variables.volume
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: sandbox-volumes-claims-{{ $ns }}
+spec:
+  policyName: sandbox-volumes-claims-{{ $ns }}
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ $ns }}
 {{- end }}
 {{- end }}

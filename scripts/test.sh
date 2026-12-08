@@ -782,6 +782,10 @@ if command -v helm >/dev/null; then
     sandbox=(helm template t charts/carman --set memory.image=m:0 --set agent.image=a:0 --set dispatcher.image=d:0
         --set agent.sandbox.namespace=sb --set-json 'agents=[{"name":"a","routines":["x"]}]' --show-only templates/sandbox.yaml)
     ! "${sandbox[@]}" | grep -F 'name: trial-dispatcher' >/dev/null || { echo "the sandbox has a trial account nobody asked for" >&2; exit 1; }
+    # The sandbox is never the installation's own namespace (ADR new-sandbox-volumes).
+    "${sandbox[@]}" --namespace inst >/dev/null || { echo "the sandbox does not render" >&2; exit 1; }
+    ! same="$("${sandbox[@]}" --namespace sb 2>&1)" && grep -qF "the installation's own namespace" <<<"$same" ||
+        { echo "a sandbox in the installation's own namespace renders: $same" >&2; exit 1; }
     "${sandbox[@]}" --set agent.sandbox.trial=true --set-json 'agent.sandbox.api.addresses=["192.0.2.1/32"]' |
         grep -F 'name: trial-reaches-the-api' >/dev/null || { echo "the sandbox's trial account cannot reach the API" >&2; exit 1; }
     # An agent has the installation's definition only where its entry says so (ADR 0056).

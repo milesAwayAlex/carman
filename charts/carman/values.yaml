@@ -485,8 +485,9 @@ agent:
     trial: false
     # Pods there mount only the volume types of the restricted pod security
     # level (configMap, secret, emptyDir, projected, downwardAPI, claims,
-    # ephemeral, csi), held by ValidatingAdmissionPolicies (Kubernetes 1.30
-    # or later; ADR new-sandbox-volumes). Cluster-scoped: false where whoever
+    # ephemeral, csi), and no claim names a volume, held by
+    # ValidatingAdmissionPolicies (Kubernetes 1.30 or later; ADR
+    # new-sandbox-volumes). Cluster-scoped: false where whoever
     # deploys may not make them, and then baseline alone holds the sandbox.
     volumePolicy: true
     quota:

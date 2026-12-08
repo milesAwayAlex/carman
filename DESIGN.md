@@ -1264,7 +1264,7 @@ which are the weakest parts. Three things are meant to keep that manageable:
   of the restricted pod security level, whoever makes them, held by
   admission policies bound to it (ADR new-sandbox-volumes, proposed;
   `agent.sandbox.volumePolicy`): none the node mounts with a driver of
-  its own. A trial installation of the platform
+  its own, and no claim there names a volume. A trial installation of the platform
   runs there, from a checkout, with its own tokens and no real credential
   (ADR 0054, proposed); `agent.sandbox.trial` lets its dispatcher start Jobs.
   Several sessions' trials stand side by side there, each one's objects

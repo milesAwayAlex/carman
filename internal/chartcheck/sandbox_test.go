@@ -46,6 +46,9 @@ func sandboxPolicies(t *testing.T, args ...string) (policies, bindings map[strin
 func allowedVolumes(p *admission) []string {
 	var out []string
 	for _, v := range p.Spec.Variables {
+		if v.Name != "refused" {
+			continue
+		}
 		for _, m := range hasVolume.FindAllStringSubmatch(v.Expression, -1) {
 			out = append(out, m[1])
 		}
@@ -90,7 +93,24 @@ func TestR6_SandboxHoldsVolumeTypes(t *testing.T) {
 			t.Errorf("%s: looks only at some callers: %+v", part, p.Spec.MatchConditions)
 		}
 	}
-	if len(policies) != 3 || len(bindings) != 3 {
+	// Claims: none names a volume when made, and only the control plane
+	// changes the volume a claim names (it binds a provisioned one).
+	c, cb := policies["claims"], bindings["claims"]
+	if c == nil || cb == nil {
+		t.Fatalf("claims: policy %v, binding %v", c != nil, cb != nil)
+	}
+	if !covers(map[string]*admission{"c": c}, "", "persistentvolumeclaims", "CREATE") ||
+		!covers(map[string]*admission{"c": c}, "", "persistentvolumeclaims", "UPDATE") ||
+		!slices.Equal(cb.Spec.ValidationActions, []string{"Deny"}) || c.Spec.FailurePolicy != "Fail" ||
+		cb.Spec.PolicyName != c.Metadata.Name || len(c.Spec.MatchConditions) != 0 ||
+		!cb.Spec.MatchResources.NamespaceSelector.selects(map[string]string{"kubernetes.io/metadata.name": "sb"}) ||
+		cb.Spec.MatchResources.NamespaceSelector.selects(nil) {
+		t.Errorf("the claims policy: %+v, binding %+v", c.Spec, cb.Spec)
+	}
+	if len(c.Spec.Validations) != 1 || !strings.Contains(c.Spec.Validations[0].Expression, `request.operation == "CREATE" ? variables.volume == ""`) {
+		t.Errorf("the claims policy's validations: %+v", c.Spec.Validations)
+	}
+	if len(policies) != 4 || len(bindings) != 4 {
 		t.Errorf("policies %d, bindings %d", len(policies), len(bindings))
 	}
 	podSpecs := map[string]bool{"pods": true, "deployments": true, "statefulsets": true, "daemonsets": true,
@@ -150,6 +170,20 @@ func TestR6_TrialFitsSandboxVolumes(t *testing.T) {
 				var o object
 				if yaml.Unmarshal(d, &o) != nil {
 					continue
+				}
+				claims := []any{o.Spec}
+				if o.Kind == "StatefulSet" {
+					claims, _ = o.Spec["volumeClaimTemplates"].([]any)
+					for i, c := range claims {
+						claims[i], _ = c.(map[string]any)["spec"]
+					}
+				} else if o.Kind != "PersistentVolumeClaim" {
+					claims = nil
+				}
+				for _, c := range claims {
+					if s, _ := c.(map[string]any); s["volumeName"] != nil {
+						t.Errorf("%s %s's claim names a volume", o.Kind, o.Metadata.Name)
+					}
 				}
 				for _, v := range podVolumes(o) {
 					n++

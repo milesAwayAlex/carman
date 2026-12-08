@@ -5,6 +5,9 @@ Everything there is disposable.
 */ -}}
 {{- with .Values.agent.sandbox }}
 {{- if and .namespace $.Values.agents }}
+{{- if eq .namespace $.Release.Namespace }}
+{{- fail (printf "agent.sandbox.namespace is %q, the installation's own namespace: the sandbox is a namespace of its own" .namespace) }}
+{{- end }}
 {{- if .create }}
 apiVersion: v1
 kind: Namespace
