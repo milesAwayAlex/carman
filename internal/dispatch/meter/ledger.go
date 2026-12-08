@@ -46,6 +46,12 @@ type Record struct {
 	OverBudget int64 `json:"over_budget,omitempty"`
 	// Answers whose usage could not be read.
 	Unread int64 `json:"unread,omitempty"`
+	// Requests the meter did not pass: to a path of the API it does not
+	// know to spend nothing, or to one in a form it does not count.
+	Unpassed int64 `json:"unpassed,omitempty"`
+	// Answers cut before the event that says their output, whose output
+	// is counted from what was streamed (a token for every three bytes).
+	Cut int64 `json:"cut,omitempty"`
 	// Tokens by kind, as the API names them (input_tokens, output_tokens,
 	// cache_creation_input_tokens, cache_read_input_tokens, and the cache's
 	// breakdown as cache_creation.NAME), summed over the answers.
@@ -57,7 +63,9 @@ type Record struct {
 	// Seen is, by session, its last answered request in the record: when
 	// it ended, its prompt (input, cache written and cache read tokens)
 	// and the weighted tokens of all its answers here; what the session
-	// lifecycle's records take (ADR 0099).
+	// lifecycle's records take (ADR 0099). The session is the one the
+	// pod was made for, never one a request names: a record of a pod made
+	// for no session has none.
 	Seen map[string]*SessionSeen `json:"seen,omitempty"`
 	// SeenOver: answers of sessions past MaxSeen, not said by session.
 	SeenOver int64     `json:"seen_over,omitempty"`
@@ -91,7 +99,8 @@ type SessionSeen struct {
 }
 
 // MaxSeen is how many sessions one record says what it saw of; the rest
-// are counted in SeenOver.
+// are counted in SeenOver. A record is one pod's, which is made for one
+// session, so this only guards the record's size.
 const MaxSeen = 16
 
 var sessionIDRe = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
@@ -144,8 +153,8 @@ func (t Record) String() string {
 	if t.Account != "" {
 		model += " account=" + t.Account
 	}
-	return fmt.Sprintf("%s pod=%s model=%s requests=%d errors=%d side=%d side_errors=%d refused=%d over_budget=%d unread=%d %s from=%s to=%s",
-		who, t.Pod, model, t.Requests, t.Errors, t.Side, t.SideErrors, t.Refused, t.OverBudget, t.Unread, strings.Join(parts, " "),
+	return fmt.Sprintf("%s pod=%s model=%s requests=%d errors=%d side=%d side_errors=%d refused=%d over_budget=%d unread=%d unpassed=%d cut=%d %s from=%s to=%s",
+		who, t.Pod, model, t.Requests, t.Errors, t.Side, t.SideErrors, t.Refused, t.OverBudget, t.Unread, t.Unpassed, t.Cut, strings.Join(parts, " "),
 		t.From.UTC().Format(time.RFC3339), t.To.UTC().Format(time.RFC3339))
 }
 

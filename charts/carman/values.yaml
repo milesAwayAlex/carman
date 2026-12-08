@@ -1036,6 +1036,12 @@ egress:
       # hours; the meter counts, and forgets when it restarts. A routine's
       # run is ten to thirty.
       requests: 300
+      # How many weighted tokens (input 1, output 5, cache written 1.25,
+      # cache read 0.1) all trials together may use in 24 hours; 0 is no
+      # limit. A trial's pod names its trial itself, so this, not any
+      # agent's proxyLimit, is what holds a sandbox pod that says it is a
+      # trial's (ADR new-meter-attribution).
+      tokens: 4000000
   # Credentials that do not last: for a host listed above, a command that is
   # run beside the proxy every so often and prints the header value to use
   # (for example a tool that keeps a sign-in and prints the hour's token).

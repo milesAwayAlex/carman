@@ -392,6 +392,8 @@ spec:
               value: {{ include "tier.models" (dict "root" . "names" (.Values.egress.model.trials.models | default (list .Values.usage.model))) | quote }}
             - name: METER_TRIAL_REQUESTS
               value: {{ .Values.egress.model.trials.requests | quote }}
+            - name: METER_TRIAL_TOKENS
+              value: {{ .Values.egress.model.trials.tokens | int64 | quote }}
             {{- end }}
             {{- if .Values.dispatcher.enabled }}
             - name: DISPATCHER_URL

@@ -317,8 +317,11 @@ there. The caller is the address its connection comes from, looked up
 among the sandbox's pods (a Role over pods there, to read): a pod that
 says which trial and which agent it is, recorded as `trial/TRIAL/AGENT` in
 the same `model.usage`. Only the models the installation lists for trials
-pass (the cheapest unless said), and so many requests a day, all trials
-together, until the proxy keeps budgets. Two network policies let pods
+pass (the cheapest unless said), and so many requests and so many
+weighted tokens a day, all trials together (`requests`, `tokens`). A
+sandbox pod names its trial itself, and agents stand trials up, so these
+limits, not any agent's own, are what hold whatever runs there (ADR
+new-meter-attribution, proposed). Two network policies let pods
 labelled for it out of the sandbox to that port and into the
 installation's namespace at it.
 
@@ -483,6 +486,10 @@ finished child tells its parent's session, which wakes it, and a reconciler
 each minute cancels, after ten minutes, the children of a task that
 finished without settling them. The meter's records say, by session, its
 last request, prompt size and usage, which the records take in each minute.
+The session is the one the caller's pod was made for, by its labels, not
+the id a request names: a child harness in the pod is charged to the
+session, and no other pod's request is (ADR new-meter-attribution,
+proposed).
 `dispatcher task create|list|show|cancel|settle|finish|progress|state|handover|extend|ask` is
 the client; `carman queue` shows the tasks as trees, what needs the owner
 (escalated, failed, stalled) first, then his list. A task the dispatcher
@@ -1210,7 +1217,13 @@ which are the weakest parts. Three things are meant to keep that manageable:
   refusal, the API out of reach) is an error of the model it asked for;
   the harness's other requests (its settings, its limits) are counted
   apart, as `side` and `side_errors`, since a harness's start is refused
-  some of them every time. Those
+  some of them every time. It passes only what it counts or knows to
+  spend nothing: `POST /v1/messages` in its plain spelling, counting
+  tokens, the harness's own requests under `/api/` and reads; anything
+  else (batches, another endpoint, a path in another case or form) is
+  refused with a 402 and counted as `unpassed`. An answer cut before it
+  says its output is counted with what came of it, a token for every
+  three bytes, as `cut` (ADR new-meter-attribution, proposed). Those
   records reach the dispatcher's log as `model.usage`, from the proxy's pod
   as the meter role, never through an agent; `dispatch status` shows them
   by agent beside what runs say of themselves, and where the two differ,

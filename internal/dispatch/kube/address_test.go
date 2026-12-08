@@ -220,3 +220,35 @@ func TestR10AddressesAreSureOrSayNobody(t *testing.T) {
 		t.Errorf("an older list was put over the watch's change: %+v, %v", c, ok)
 	}
 }
+
+// TestR10AddressesSayThePodsSession: a pod the session runner made for a
+// lifecycle session is found with that session, which the meter charges
+// its use to (ADR new-meter-attribution); a pod made for none, a volume's
+// job, and any pod where trials stand, whose labels are its own word, are
+// found with none.
+func TestR10AddressesSayThePodsSession(t *testing.T) {
+	const s = "0f8fad5b-d9cb-469f-a165-70867728950e"
+	pod := func(name, ip string, labels map[string]string) podObject {
+		var p podObject
+		p.Metadata.Name, p.Metadata.UID, p.Metadata.Labels = name, name+"-uid", labels
+		p.Status.Phase, p.Status.PodIP = "Running", ip
+		return p
+	}
+	pods := map[string]podObject{
+		"10.1.0.1": pod("lifecycle-start", "10.1.0.1", map[string]string{"agent": "news", LabelLifecycle: "session", LabelSession: s}),
+		"10.1.0.2": pod("agent-news-0", "10.1.0.2", map[string]string{"agent": "news", LabelSession: s}),
+		"10.1.0.3": pod("volume-job", "10.1.0.3", map[string]string{"agent": "news", LabelLifecycle: "volume-job", LabelSession: s}),
+	}
+	a := &Addresses{byIP: pods}
+	for ip, want := range map[string]string{"10.1.0.1": s, "10.1.0.2": "", "10.1.0.3": ""} {
+		if c, ok := a.find(ip); !ok || c.Session != want || c.Agent != "news" {
+			t.Errorf("%s: %+v (found %v), want session %q", ip, c, ok, want)
+		}
+	}
+	trials := &Addresses{Trials: true, byIP: map[string]podObject{
+		"10.1.0.1": pod("t1-agent", "10.1.0.1", map[string]string{"trial": "t1", "agent": "news", LabelLifecycle: "session", LabelSession: s}),
+	}}
+	if c, _ := trials.find("10.1.0.1"); c.Session != "" {
+		t.Errorf("a sandbox pod's own word on its session was taken: %+v", c)
+	}
+}

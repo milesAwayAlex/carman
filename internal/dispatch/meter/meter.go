@@ -24,6 +24,7 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"path"
 	"regexp"
 	"sort"
 	"strconv"
@@ -75,6 +76,8 @@ type Proxy struct {
 	Observer *Observer
 	// Budget holds agents to their limits at the proxy; nil holds none.
 	Budget *Budget
+	// Spent, when set, is told what each answer used: trials' limits.
+	Spent func(who message.Caller, tokens map[string]int64)
 	// Bindings, when set, binds sessions to accounts (ADR
 	// 0088). In shadow it works out which account
 	// each session would be on and records it, and changes nothing about
@@ -164,7 +167,45 @@ func (p *Proxy) log() *slog.Logger {
 // metered says whether a request's answer says what it used: a message,
 // streamed or not. Counting tokens, batches and the rest do not.
 func metered(r *http.Request) bool {
-	return r.Method == http.MethodPost && strings.TrimSuffix(r.URL.Path, "/") == "/v1/messages"
+	return r.Method == http.MethodPost && plainPath(r) == "/v1/messages"
+}
+
+// plainPath is a request's path with one trailing slash taken off, or ""
+// when the path is not in its plain form (escaped, with dots or doubled
+// slashes) and the API might read it as another.
+func plainPath(r *http.Request) string {
+	p := r.URL.Path
+	if r.URL.RawPath != "" || p == "" || path.Clean(p) != strings.TrimSuffix(p, "/") && p != "/" {
+		return ""
+	}
+	if p != "/" {
+		p = strings.TrimSuffix(p, "/")
+	}
+	return p
+}
+
+// unknown says why the meter does not pass a request, if it does not.
+// It passes a message (metered), counting tokens (which spends nothing),
+// the harness's own requests (under /api/), and reads. Anything else may
+// spend without an answer the meter counts (batches, an older endpoint, a
+// path the API reads as a message's in another spelling), so it is
+// refused (ADR new-meter-attribution).
+func unknown(r *http.Request) string {
+	p := plainPath(r)
+	switch {
+	case p == "":
+		return "the path " + r.URL.EscapedPath() + " is not in its plain form"
+	case metered(r) || p == "/v1/messages/count_tokens" && r.Method == http.MethodPost:
+		return ""
+	case strings.EqualFold(p, "/v1/messages") || strings.HasPrefix(strings.ToLower(p), "/v1/messages/"):
+		// Batches, or a message in another spelling or by another method.
+		return r.Method + " " + p + " is not a message it counts"
+	case r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodOptions:
+		return ""
+	case strings.HasPrefix(p, "/api/"):
+		return ""
+	}
+	return r.Method + " " + p + " is not a request it knows to spend nothing"
 }
 
 func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -181,6 +222,12 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		p.Ledger.refuse(ip, who.Pod)
 		p.log().Warn("refused: not an agent's pod", "from", ip, "pod", who.Pod, "path", r.URL.Path)
 		refuse(w, http.StatusPaymentRequired, "permission_error", NotAgents(ip))
+		return
+	}
+	if why := unknown(r); why != "" {
+		p.Ledger.add(who, "", func(t *Record) { t.Requests++; t.Unpassed++ })
+		p.log().Warn("refused: not a request the meter passes", "agent", who.Agent, "pod", who.Pod, "method", r.Method, "path", r.URL.EscapedPath())
+		refuse(w, http.StatusPaymentRequired, "permission_error", Unpassed(why))
 		return
 	}
 	if p.Admit != nil {
@@ -323,6 +370,12 @@ const refusalPrefix = "the egress proxy refuses this call to the model: "
 // NotAgents is the refusal of a caller that is no agent's pod.
 func NotAgents(ip string) string {
 	return refusalPrefix + "the pod at " + orUnknown(ip) + " is not an agent's pod (the model's credential is not the fault: the proxy holds it)"
+}
+
+// Unpassed is the refusal of a request the meter does not pass: one that
+// may spend and that it would not count.
+func Unpassed(why string) string {
+	return refusalPrefix + why + "; it passes messages (POST /v1/messages), counting tokens, the harness's own requests (/api/) and reads"
 }
 
 // NotAdmitted is the refusal of a request the installation does not allow.
@@ -540,6 +593,9 @@ func (p *Proxy) build() {
 					p.Observer.ObserveOn(rq.account, u.model, rq.who.Agent, resp.StatusCode, header)
 				}
 				p.Budget.Count(rq.who, u.tokens)
+				if p.Spent != nil {
+					p.Spent(rq.who, u.tokens)
+				}
 				if !rq.reading {
 					p.Bindings.Counted(rq.session, or(asked, rq.model, u.model), rq.would, rq.account, u.tokens, rq.side)
 				}
@@ -551,9 +607,18 @@ func (p *Proxy) build() {
 					if !u.read {
 						t.Unread++
 					}
+					if u.cut {
+						t.Cut++
+					}
 					t.addTokens(u.tokens, u.tools)
 					t.addSession(rq.session)
-					t.see(rq.session, u.tokens, !rq.side)
+					// A lifecycle session's use is its pod's, whatever a
+					// request names (a child harness has an id of its own);
+					// the id it names says only whether it is the session's
+					// main conversation (ADR new-meter-attribution).
+					if rq.who.Session != "" {
+						t.see(rq.who.Session, u.tokens, !rq.side && rq.session == rq.who.Session)
+					}
 				})
 			}}
 			return nil
@@ -589,6 +654,7 @@ type answer struct {
 	tools  map[string]int64
 	read   bool // its usage was found
 	failed bool // a stream that ended in an error event
+	cut    bool // ended before its output was said; counted from what came
 }
 
 // most is the most of an unstreamed answer that is kept to be read, and of
@@ -610,13 +676,18 @@ type reading struct {
 	log    *slog.Logger
 	done   func(answer)
 
-	buf     []byte
-	skip    bool // the rest of a line too long to keep
-	broken  bool
-	ended   bool
-	u       answer
-	events  map[string]bool
-	usageAt map[string]bool
+	buf    []byte
+	skip   bool // the rest of a line too long to keep
+	broken bool
+	ended  bool
+	eof    bool
+	// delta says a message_delta's usage was read: the output is said.
+	// streamed is the bytes of content the stream's deltas carried.
+	delta    bool
+	streamed int64
+	u        answer
+	events   map[string]bool
+	usageAt  map[string]bool
 }
 
 func (r *reading) Read(b []byte) (int, error) {
@@ -625,6 +696,7 @@ func (r *reading) Read(b []byte) (int, error) {
 		r.feed(b[:n])
 	}
 	if err == io.EOF {
+		r.eof = true
 		r.end()
 	}
 	return n, err
@@ -706,8 +778,21 @@ func (r *reading) line(l []byte) {
 		var ev struct {
 			Usage json.RawMessage `json:"usage"`
 		}
-		if json.Unmarshal(data, &ev) == nil {
+		if json.Unmarshal(data, &ev) == nil && len(ev.Usage) > 0 {
 			r.usage(ev.Usage)
+			r.delta = true
+		}
+	case bytes.Contains(head, []byte(`"content_block_delta"`)):
+		// What the model wrote, for an answer cut before its output is said.
+		var ev struct {
+			Delta struct {
+				Text        string `json:"text"`
+				PartialJSON string `json:"partial_json"`
+				Thinking    string `json:"thinking"`
+			} `json:"delta"`
+		}
+		if json.Unmarshal(data, &ev) == nil {
+			r.streamed += int64(len(ev.Delta.Text) + len(ev.Delta.PartialJSON) + len(ev.Delta.Thinking))
 		}
 	case bytes.Contains(head, []byte(`"type":"error"`)) || bytes.Contains(head, []byte(`"type": "error"`)):
 		r.u.failed = true
@@ -773,9 +858,24 @@ func (r *reading) end() {
 			if json.Unmarshal(r.buf, &whole) == nil {
 				r.u.model = whole.Model
 				r.usage(whole.Usage)
+			} else if !r.eof {
+				// Cut before its end: what came is counted as output.
+				r.streamed = int64(len(r.buf))
 			}
 		}
 	}()
+	// An answer cut before it said its output (a stream before its
+	// message_delta, a whole answer before its end): what came of it is
+	// counted as output (ADR new-meter-attribution).
+	if r.sse && !r.delta || !r.sse && !r.u.read {
+		if est := (r.streamed + 2) / 3; est > 0 {
+			if r.u.tokens == nil {
+				r.u.tokens, r.u.tools = map[string]int64{}, map[string]int64{}
+			}
+			r.u.tokens["output_tokens"] = max(r.u.tokens["output_tokens"], est)
+			r.u.cut = true
+		}
+	}
 	r.buf = nil
 	if r.shapes {
 		r.log.Info("shape: answer", "stream", r.sse, "model_found", r.u.model != "", "events", keys(r.events), "usage_fields", keys(r.usageAt))
@@ -871,28 +971,37 @@ func askedModel(r *http.Request) (string, error) {
 	return m.Model, nil
 }
 
-// TrialLimits is what trials may use of the model: which models, and how
-// many messages in a period, all trials together. The count is this
-// process's own, and what the log says trials used before it (SetLogged):
-// a restarted meter does not give trials their day again.
+// TrialLimits is what trials may use of the model: which models, how
+// many messages and how many weighted tokens in a period, all trials
+// together. The count is this process's own, and what the log says trials
+// used before it (SetLogged): a restarted meter does not give trials their
+// day again. A trial's pod names its trial and agent itself, so these
+// limits, and not the agent's own, are what holds whatever runs there
+// (ADR new-meter-attribution).
 type TrialLimits struct {
 	// Models may be asked for; none listed, none may.
 	Models []string
 	// Requests is how many messages pass in Per (24h when zero).
 	Requests int
-	Per      time.Duration
-	Now      func() time.Time
+	// Tokens is how many weighted tokens (Weighted) trials may use in Per;
+	// zero is no limit on tokens.
+	Tokens int64
+	Per    time.Duration
+	Now    func() time.Time
 
 	mu     sync.Mutex
 	passed []time.Time
+	spent  []TrialPass
 	logged []TrialPass
 }
 
 // TrialPass is what trials asked of the model in one record of the log:
-// the answers that said what they used, at the record's end.
+// the answers that said what they used, and their weighted tokens, at the
+// record's end.
 type TrialPass struct {
 	At       time.Time `json:"at"`
 	Requests int64     `json:"requests"`
+	Weighted int64     `json:"weighted,omitempty"`
 }
 
 // TrialsUsed is what the log says trials used in the last day, leaving out
@@ -909,7 +1018,7 @@ func TrialsTally(records []Record, now time.Time, per time.Duration, skip func(R
 		if !strings.HasPrefix(r.Agent, "trial/") || r.Model == "" || r.Requests <= 0 || now.Sub(r.To) >= per || skip(r) {
 			continue
 		}
-		out.Passed = append(out.Passed, TrialPass{At: r.To, Requests: r.Requests})
+		out.Passed = append(out.Passed, TrialPass{At: r.To, Requests: r.Requests, Weighted: Weighted(r.Tokens)})
 	}
 	return out
 }
@@ -943,6 +1052,9 @@ func (l *TrialLimits) Admit(who message.Caller, model string, metered bool) erro
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if err := l.overTokens(now, per); err != nil {
+		return err
+	}
 	keep := l.passed[:0]
 	for _, t := range l.passed {
 		if now.Sub(t) < per {
@@ -970,6 +1082,48 @@ func (l *TrialLimits) Admit(who message.Caller, model string, metered bool) erro
 	}
 	l.passed = append(l.passed, now)
 	return nil
+}
+
+// overTokens says why trials may not ask more, if they have had their
+// tokens of the period. Called with mu held.
+func (l *TrialLimits) overTokens(now time.Time, per time.Duration) error {
+	if l.Tokens <= 0 {
+		return nil
+	}
+	keep := l.spent[:0]
+	for _, p := range l.spent {
+		if now.Sub(p.At) < per {
+			keep = append(keep, p)
+		}
+	}
+	l.spent = keep
+	var used int64
+	for _, ps := range [][]TrialPass{l.spent, l.logged} {
+		for _, p := range ps {
+			if now.Sub(p.At) < per {
+				used += p.Weighted
+			}
+		}
+	}
+	if used >= l.Tokens {
+		return fmt.Errorf("trials have used %s of their %s weighted tokens in %s (egress.model.trials.tokens)", Count(used), Count(l.Tokens), per)
+	}
+	return nil
+}
+
+// Spent is a Proxy's Spent: what a trial's answer used.
+func (l *TrialLimits) Spent(_ message.Caller, tokens map[string]int64) {
+	n := Weighted(tokens)
+	if n == 0 {
+		return
+	}
+	now := time.Now()
+	if l.Now != nil {
+		now = l.Now()
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.spent = append(l.spent, TrialPass{At: now, Weighted: n})
 }
 
 func orNone(s string) string {

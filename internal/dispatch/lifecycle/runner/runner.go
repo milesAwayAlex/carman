@@ -77,8 +77,8 @@ const (
 
 // Labels on a session's Job and pod, and on a job run on its volume.
 const (
-	LabelSession   = "session"
-	LabelLifecycle = "lifecycle"
+	LabelSession   = kube.LabelSession
+	LabelLifecycle = kube.LabelLifecycle
 	LabelVolume    = "session-volume"
 )
 
