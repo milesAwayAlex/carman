@@ -173,6 +173,32 @@ func TestR10WhatLiveBindingsDid(t *testing.T) {
 	}
 }
 
+// TestR10TheOtherRuleIsSaidByRule: in the day after the placement setting
+// changes, the records carry both rules as the other one; each is said on
+// its own line with its own counts, not one line naming the last (ADR 0109).
+func TestR10TheOtherRuleIsSaidByRule(t *testing.T) {
+	now := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+	placed := func(at time.Time, to, rule, other, otherTo string) api.Record {
+		return recordOf(meter.TypeBindingWould, at, meter.Would{Kind: "placed", At: at, To: to, Turns: to, Rule: rule, OtherRule: other, OtherTo: otherTo})
+	}
+	told := []api.Record{
+		placed(now.Add(-5*time.Hour), "a", meter.RuleFiveHourFirst, meter.RuleSoonestReset, "b"),
+		placed(now.Add(-4*time.Hour), "a", meter.RuleFiveHourFirst, meter.RuleSoonestReset, "a"),
+		placed(now.Add(-3*time.Hour), "a", meter.RuleFiveHourFirst, meter.RuleSoonestReset, "b"),
+		// The owner set placement: soonest-reset.
+		placed(now.Add(-2*time.Hour), "b", meter.RuleSoonestReset, meter.RuleFiveHourFirst, "a"),
+	}
+	got := strings.Join(bindingLines(told, nil, nil, now), "\n")
+	for _, want := range []string{
+		"by the rule five-hour-first they would have been placed: a 1 (0 of 1 on the same account)",
+		"by the rule soonest-reset they would have been placed: a 1, b 2 (1 of 3 on the same account)",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("lacks %q:\n%s", want, got)
+		}
+	}
+}
+
 // TestR10AReadingIsOfTheAccountItNames: where sessions are bound to
 // accounts the reading job's own session is placed as any other, so its
 // reading may be of another account than the one held. Its record names

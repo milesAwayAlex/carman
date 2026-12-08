@@ -116,8 +116,8 @@ func TestR7ResetsWithinTheHourGoByRoom(t *testing.T) {
 
 // TestR7TheOtherRuleIsRecordedBesideEachPlacement: in shadow the
 // five-hour rule places and the soonest-reset rule's choice is recorded
-// beside it, deciding nothing; live, the other way about. Neither tries
-// a resting account for the rule that does not decide.
+// beside it, deciding nothing; live, the other way about. Whether a
+// resting account is tried is TestR7OnlyTheDecidingRuleTriesARestingAccount's.
 func TestR7TheOtherRuleIsRecordedBesideEachPlacement(t *testing.T) {
 	for _, c := range []struct {
 		rule, shadow, to, other string
@@ -147,6 +147,47 @@ func TestR7TheOtherRuleIsRecordedBesideEachPlacement(t *testing.T) {
 		}
 		if c.other != "" && !strings.Contains(w.OtherWhy, "account "+c.other) {
 			t.Errorf("%q: the other rule's reason: %q", c.rule, w.OtherWhy)
+		}
+	}
+}
+
+// TestR7OnlyTheDecidingRuleTriesARestingAccount: live, an account that
+// rests is asked once an hour whether it still does, by the rule that
+// places; the other rule, asked only where it would go, tries none. A
+// placement that is such a try is no rule's choice, and nothing of the
+// other rule is set beside it (ADR 0109).
+func TestR7OnlyTheDecidingRuleTriesARestingAccount(t *testing.T) {
+	for _, c := range []struct {
+		rule, shadow, to, other string
+	}{
+		// a comes first by the five-hour rule, b (resting) by the soonest reset.
+		{RuleFiveHourFirst, RuleSoonestReset, "a", "a"},
+		{RuleSoonestReset, RuleFiveHourFirst, "b", ""},
+	} {
+		s := newShadow("a", "b")
+		s.Live, s.Rule, s.Shadow = true, c.rule, c.shadow
+		s.read("a", standingOf(0.1, 0.3, s.now.Add(100*time.Hour), true, nil))
+		s.read("b", standingOf(0, 0.5, s.now.Add(30*time.Hour), false, nil))
+		refused := LimitInfo{Status: "rejected", RateLimitType: "seven_day", Windows: map[string]Window{"seven_day": {Status: "rejected", Utilization: 1, ResetsAt: s.now.Add(30 * time.Hour).Unix()}}}
+		s.Answered(Answered{Model: "small", Actual: "b", Status: 429, Info: refused, Said: true})
+		s.now = s.now.Add(61 * time.Minute)
+		s.told = nil
+		got := s.Ask(Asked{Session: "s1", Agent: "desk", Model: "small", Message: true, Hour: true, Actual: "a", Kept: true})
+		var w Would
+		for _, x := range s.told {
+			if x.Kind == "placed" {
+				w = x
+			}
+		}
+		if got != c.to || w.To != c.to {
+			t.Errorf("%s: placed on %s (%+v), want %s", c.rule, got, w, c.to)
+		}
+		if w.OtherTo != c.other || (c.other == "") != (w.OtherRule == "") {
+			t.Errorf("%s: the other rule recorded as %q to %q, want to %q", c.rule, w.OtherRule, w.OtherTo, c.other)
+		}
+		tried := len(s.tried["b"]) > 0
+		if tried != (c.to == "b") {
+			t.Errorf("%s: b tried %v: %v", c.rule, tried, s.tried)
 		}
 	}
 }

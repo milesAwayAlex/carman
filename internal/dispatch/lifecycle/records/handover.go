@@ -462,12 +462,25 @@ func (s *Service) tellWithdrawn(ctx context.Context, t Task, session string) {
 	}
 }
 
+// nextProfile is the profile of the session that takes a task over: the
+// last one's whole, less what a first start fills in (the image's digest,
+// the harness, its flags and MCP servers); the task's scope over the last
+// one's, which mends a hand-over made before the scope was copied.
+func nextProfile(t Task, last Profile) Profile {
+	p := last
+	p.ImageDigest, p.Harness, p.Flags, p.MCP = "", "", nil, nil
+	if t.Scope != "" {
+		p.Scope = t.Scope
+	}
+	return p
+}
+
 // continueIn starts the session that takes a task over from ss, which has
 // ended or is ending: its model and effort, and its volume when it still
 // has one that no step of the tiers is copying, restoring or deleting (the
 // platform's compaction, a turn of the session's own, touches no files).
 func (s *Service) continueIn(tx Tx, t *Task, ss *Session, h *Handover) (Session, error) {
-	p := Profile{Image: ss.Profile.Image, Model: ss.Profile.Model, Effort: ss.Profile.Effort, TierAsked: ss.Profile.TierAsked, TierAnswered: ss.Profile.TierAnswered, Cwd: ss.Profile.Cwd, Home: ss.Profile.Home}
+	p := nextProfile(*t, ss.Profile)
 	data := map[string]any{"after": ss.ID}
 	movable := ss.Volume != "" && (ss.Tiering == nil || ss.Tiering.Op == "" || ss.Tiering.Op == "compact") &&
 		(ss.Tier == TierPod || ss.Tier == TierHeld || ss.Tier == TierHot)

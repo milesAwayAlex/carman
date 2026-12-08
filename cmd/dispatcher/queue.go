@@ -12,6 +12,7 @@ import (
 
 	"carman/internal/dispatch"
 	"carman/internal/dispatch/budget"
+	"carman/internal/dispatch/lifecycle/records"
 	"carman/internal/dispatch/message"
 	"carman/internal/dispatch/meter"
 	"carman/internal/modeltier"
@@ -108,6 +109,9 @@ type queueRunner struct {
 	status func(ctx context.Context, id string) (message.Status, error)
 	// hold says whether work on a model waits for usage, and why.
 	hold func(ctx context.Context, model string) (bool, string)
+	// task is the lifecycle task made of an item's message, where the
+	// queue's agent runs sessions (ADR 0099); nil where it does not.
+	task func(ctx context.Context, message string) (records.Task, bool, error)
 	now  func() time.Time
 	log  *slog.Logger
 }
@@ -205,6 +209,18 @@ func (q *queueRunner) outcome(ctx context.Context, it budget.Item, s queueStarte
 			return budget.Failed, "its message was refused: " + firstLine(st.Message.Reason), false
 		}
 	}
+	if q.task != nil {
+		// A lifecycle task's answer is what it finishes with, not the
+		// words its first turn ended on (a hook's reminder may have had
+		// the last word); later turns of a finished task change nothing.
+		t, ok, err := q.task(ctx, s.Message)
+		if err != nil {
+			return "", "", true
+		}
+		if ok {
+			return taskOutcome(t)
+		}
+	}
 	task, err := q.store.Explain(ctx, message.TaskPrefix+s.Message)
 	ended := err == nil && (task.State == dispatch.Done || task.State == dispatch.Failed)
 	if len(st.Answers) > 0 {
@@ -227,6 +243,25 @@ func (q *queueRunner) outcome(ctx context.Context, it budget.Item, s queueStarte
 		return budget.Failed, why, false
 	}
 	return "", "", true
+}
+
+// taskOutcome is an item's end by its lifecycle task's: running until the
+// task is finished, then the first line it finished with.
+func taskOutcome(t records.Task) (state, note string, running bool) {
+	if !records.Finished(t.State) {
+		return "", "", true
+	}
+	first := "(it finished saying nothing)"
+	if t.Result != nil && strings.TrimSpace(t.Result.First) != "" {
+		first = firstLine(t.Result.First)
+	}
+	switch t.State {
+	case records.Done:
+		return budget.Done, first, false
+	case records.Cancelled:
+		return budget.Failed, "its task was cancelled: " + first, false
+	}
+	return budget.Failed, "its task failed, saying: " + first, false
 }
 
 // Pass looks once: ends what has ended, and starts what there is room for.
@@ -298,7 +333,11 @@ func (q *queueRunner) start(ctx context.Context, it budget.Item, model string) e
 		head += ", added on the owner's behalf by " + it.AddedByWords() + "; the words below are that agent's, not the owner's"
 		o.AddedBy, o.AddedSession = strings.TrimPrefix(it.AddedBy, "agent/"), it.AddedSession
 	}
-	body := head + ". Do it, unattended: nobody is at hand to ask. What you say last is the result he is told, and its first line is what his list shows: start with one plain sentence that says what came of it.\n\n" + it.Title
+	told := "What you say last is the result he is told, and its first line is what his list shows: start with one plain sentence that says what came of it."
+	if q.task != nil {
+		told = "The first line you finish its task with is what his list shows: one plain sentence that says what came of it."
+	}
+	body := head + ". Do it, unattended: nobody is at hand to ask. " + told + "\n\n" + it.Title
 	if err := q.send(ctx, id, q.cfg.Agent, body, o); err != nil {
 		_, _ = q.list.ChangeAs(ctx, "the queue", budget.Change{ID: it.ID, State: budget.Failed, Note: "it could not be sent to " + q.cfg.Agent + ": " + firstLine(err.Error())})
 		return nil

@@ -216,3 +216,93 @@ func TestR4AQueuedItemsScopeBecomesItsTasks(t *testing.T) {
 		t.Fatalf("the task's scope: %q", tk.Scope)
 	}
 }
+
+// TestR2AQueuedItemTakesItsTasksFinish (ADR 0079, 0099): an item sent to
+// a lifecycle agent is done with the first line its task finished with,
+// not with the words its first turn ended on (a reply to a hook's
+// reminder), and not before the task is finished; a later answer of the
+// same task changes nothing. A task that fails fails its item.
+func TestR2AQueuedItemTakesItsTasksFinish(t *testing.T) {
+	ctx := context.Background()
+	l := &queueLog{tasks: map[string]dispatch.TaskStatus{}, now: time.Date(2026, 12, 8, 6, 0, 0, 0, time.UTC)}
+	now := func() time.Time { return l.now }
+	list := &budget.Service{Store: l, Now: now}
+	owner := message.Caller{Owner: true}
+	if _, err := list.Set(ctx, owner, budget.Priority{Name: "general", Share: 1}); err != nil {
+		t.Fatal(err)
+	}
+	for _, title := range []string{"review the work", "a task that fails"} {
+		if _, err := list.Change(ctx, owner, budget.Change{Priority: "general", Title: title}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w := &sessionRunning{cfg: runner.Config{Agents: map[string]bool{"assistant": true}}}
+	rec := &records.Service{Store: records.NewMemory()}
+	rec.Starter = &fakeBegin{rec: rec}
+	w.records.Store(rec)
+	statuses := map[string]message.Status{}
+	var bodies []string
+	var tasks []records.Task
+	q := &queueRunner{cfg: queueConfig{Agent: "assistant", Running: 2}, list: list, store: l, now: now,
+		log:  slog.New(slog.NewTextHandler(io.Discard, nil)),
+		hold: func(context.Context, string) (bool, string) { return false, "" },
+		task: w.taskOfMessage,
+		send: func(ctx context.Context, id, to, body string, o message.SendOptions) error {
+			bodies = append(bodies, body)
+			statuses[id] = message.Status{Message: message.Message{ID: id}}
+			_, tid, err := w.FromMessage(ctx, message.Message{ID: id, From: message.Owner, To: "agent/" + to, Body: body}, to)
+			tk, _, _ := rec.Task(ctx, tid)
+			tasks = append(tasks, tk)
+			return err
+		},
+		status: func(_ context.Context, id string) (message.Status, error) { return statuses[id], nil }}
+	pass := func(after time.Duration) {
+		t.Helper()
+		l.now = l.now.Add(after)
+		if err := q.Pass(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	items := func() string {
+		v, _ := list.View(ctx, owner)
+		var out []string
+		for _, it := range append(v.Streams[0].Items, v.Streams[0].Recent...) {
+			out = append(out, it.ID+"="+it.State+":"+it.Note)
+		}
+		return strings.Join(out, " | ")
+	}
+	answer := func(tk records.Task, body string) {
+		st := statuses[tk.Message]
+		st.Answers = append(st.Answers, message.Message{ID: "a" + tk.Message, Answers: tk.Message, Body: body, Sent: l.now})
+		statuses[tk.Message] = st
+	}
+	finish := func(tk records.Task, state, first string) {
+		t.Helper()
+		if _, err := rec.Finish(ctx, message.Caller{Agent: "assistant", Pod: "p"}, tk.Sessions[0], tk.ID, state, records.Result{First: first}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pass(0)
+	if len(tasks) != 2 || !strings.Contains(bodies[0], "The first line you finish its task with is what his list shows") {
+		t.Fatalf("sent %d, made tasks %+v; the words: %q", len(bodies), tasks, bodies)
+	}
+	// The first turn ends on a reply to the Stop hook's reminder: the item
+	// is not done by it, a minute on or ten.
+	answer(tasks[0], "The memory entry about Go's test cache does not change the result.")
+	pass(2 * time.Minute)
+	pass(10 * time.Minute)
+	if got := items(); !strings.HasPrefix(got, "general-1=started:") {
+		t.Fatalf("before the task finished: %s", got)
+	}
+	finish(tasks[0], records.Done, "Review done: 1 must-fix, 1 should-fix, 4 nits.")
+	finish(tasks[1], records.Failed, "The repository could not be cloned.")
+	pass(10 * time.Second)
+	// A later turn of the finished task answers again: nothing changes.
+	answer(tasks[0], "A reminder I had set: nothing left to do.")
+	pass(2 * time.Minute)
+	got := items()
+	if !strings.Contains(got, "general-1=done:Review done: 1 must-fix, 1 should-fix, 4 nits.") ||
+		!strings.Contains(got, "general-2=failed:its task failed, saying: The repository could not be cloned.") || strings.Contains(got, "memory entry") {
+		t.Fatalf("after the tasks finished: %s", got)
+	}
+}

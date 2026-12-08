@@ -1245,7 +1245,9 @@ which are the weakest parts. Three things are meant to keep that manageable:
   an item held does not hold the next. An item may name the repository
   its run's memory is about (`--scope`), given to the run as its
   `CMEM_SCOPE` (ADR 0111). The item ends done with the first
-  line of the answer, or failed, which nothing takes again by itself.
+  line of the answer, or failed, which nothing takes again by itself;
+  where the agent runs sessions (ADR 0099), with the first line its task
+  finished with, once it has, and not the last words of a turn.
   The list is the owner's and his machine's to add to, and an agent's
   whose entry says `addsItems: N` (ADR 0095, proposed;
   nobody unless said): N items in any 24 hours, under a priority there

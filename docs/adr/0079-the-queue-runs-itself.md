@@ -30,6 +30,12 @@ taken again by itself: `dispatcher priority again ID` puts it back to
 wait. The queue goes on either way. An item somebody began by hand is not
 the queue's to end.
 
+Where the queue's agent runs sessions (ADR 0099), the message is made a
+task, and the item ends with the task: done with the first line the task
+finished with, failed where it failed or was cancelled, and running until
+then. The first turn's last words are not its answer: a hook's reminder
+or a wake in the same run may have had them (2026-12-08).
+
 **The model.** An item runs on the model it names (`--model`), on
 `queue.strongest` when it is marked `--hard`, and otherwise on
 `queue.model`, which the chart refuses to be the strongest. The run is

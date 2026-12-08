@@ -95,7 +95,10 @@ in the order of the rule that places.
   recorded beside it the same way.
 
 `dispatcher account` says, for the last 24 hours, where the other rule
-would have placed the sessions and how many of them on the same account.
+would have placed the sessions and how many of them on the same account,
+a line for each rule recorded as the other (both, in the day after the
+setting changes). A placement that is the hourly try of a resting account
+is no rule's choice, and carries no other rule.
 
 Edge cases, as built:
 

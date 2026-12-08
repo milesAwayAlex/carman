@@ -173,6 +173,19 @@ func (w *sessionRunning) notReady() error {
 	return errNotReady
 }
 
+// taskOfMessage is the task made of a message, if one was: none where no
+// runner comes in this process, an error until the records are there.
+func (w *sessionRunning) taskOfMessage(ctx context.Context, id string) (records.Task, bool, error) {
+	rec := w.records.Load()
+	if rec == nil {
+		if w.none.Load() {
+			return records.Task{}, false, nil
+		}
+		return records.Task{}, false, errNotReady
+	}
+	return rec.Task(ctx, TaskOfMessage(id))
+}
+
 // TaskOfMessage is the id of the task made of a message, so that it is
 // made once however often the message is routed.
 func TaskOfMessage(id string) string { return "tm" + id }

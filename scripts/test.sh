@@ -1278,14 +1278,59 @@ printf 'repo:github.com/acme/a,repo:x/y\n' > "$fake/f.scope"
 [ "$(kept_scope "$fake/c.jsonl")" = repo:github.com/acme/billing ] && [ -z "$(kept_scope "$fake/d.jsonl")" ] &&
     [ -z "$(kept_scope "$fake/e.jsonl" 2>/dev/null)" ] && [ -z "$(kept_scope "$fake/f.jsonl" 2>/dev/null)" ] &&
     kept_scope "$fake/e.jsonl" 2>&1 | grep -q 'holds no repository' &&
-    grep -q 'scope="${TASK_SCOPE:-}"' deploy/agent/agent-resume &&
-    grep -q '|| scope="$(kept_scope "$file")"' deploy/agent/agent-resume &&
-    grep -q '^        keep_scope "$file" "$scope"$' deploy/agent/agent-resume &&
-    grep -q 'if \[ -n "$f" \]; then keep_scope "$f" "$scope"; exit 0; fi' deploy/agent/agent-resume &&
+    # --hold starts the harness in tmux in a pod of its own: read.
     [ "$(grep -c '^    scope="$(kept_scope "$file")"$' deploy/agent/agent-resume)" -eq 2 ] &&
     [ "$(grep -c '\[ -z "$scope" \] || export CMEM_SCOPE="$scope"' deploy/agent/agent-resume)" -eq 3 ] ||
     { echo "agent-resume does not keep a queued item's scope with its conversation, or does not give it back" >&2; rm -rf "$fake"; exit 1; }
 rm -rf "$fake"
+# A run for a message and a resume here, run: agent-resume with its pod's
+# paths moved into a directory, and stand-ins for the harness, the
+# dispatcher, cmem and flock. The harness says the scope it was given; the
+# agent-env sourced first sets the agent's own, which the task's or the
+# conversation's is to win over.
+if command -v python3 >/dev/null; then
+    fake="$(mktemp -d)"
+    mkdir -p "$fake/bin" "$fake/conv/w" "$fake/work" "$fake/kept/builder/w"
+    sed -e "s|/var/lib/agent/conversations|$fake/conv|g" -e "s|/usr/local/lib/agent-env|$fake/agent-env|g" \
+        -e "s|/tmp/harness.err|$fake/harness.err|g" -e "s|^kept=/sessions$|kept=$fake/kept|" \
+        -e "s|cat /proc/sys/kernel/random/uuid|echo 33333333-0000-0000-0000-000000000000|" \
+        deploy/agent/agent-resume > "$fake/agent-resume"
+    printf 'export CMEM_SCOPE=repo:github.com/acme/agents-own\nagent_setup() { :; }\n' > "$fake/agent-env"
+    cat > "$fake/bin/claude" <<EOF
+#!/bin/sh
+echo "\${CMEM_SCOPE:-none}" >> "$fake/seen"
+while [ \$# -gt 0 ]; do
+    case "\$1" in --session-id) touch "$fake/conv/w/\$2.jsonl" ;; esac
+    shift
+done
+echo '{"result":"done"}'
+EOF
+    printf '#!/bin/sh\ncase "$1" in take) echo hello ;; answer) cat > /dev/null ;; esac\n' > "$fake/bin/dispatcher"
+    printf '#!/bin/sh\n[ "$2" != --flags ] || echo --permission-mode dontAsk\n' > "$fake/bin/cmem"
+    printf '#!/bin/sh\nexit 0\n' > "$fake/bin/flock"
+    chmod +x "$fake/bin/"*
+    one="$fake/conv/w/11111111-0000-0000-0000-000000000000" two="$fake/conv/w/22222222-0000-0000-0000-000000000000"
+    printf '{"cwd":"%s"}\n' "$fake/work" | tee "$one.jsonl" > "$two.jsonl"
+    keep_scope "$one.jsonl" repo:github.com/acme/billing
+    keep_scope "$two.jsonl" repo:github.com/acme/billing
+    printf '{"cwd":"%s"}\n' "$fake/work" > "$fake/kept/builder/w/44444444-0000-0000-0000-000000000000.jsonl"
+    keep_scope "$fake/kept/builder/w/44444444-0000-0000-0000-000000000000.jsonl" repo:github.com/acme/kept
+    resume() { (cd "$fake" && PATH="$fake/bin:$PATH" CMEM_SCOPE=repo:github.com/acme/agents-own sh "$fake/agent-resume" "$@" >/dev/null 2>&1); }
+    # On a conversation that began with a scope: that one; the queue's
+    # over it, and kept in its place; a new conversation's, kept beside it
+    # once the harness has made it; and one resumed here by hand.
+    resume --message m1 11111111-0000-0000-0000-000000000000 &&
+        TASK_SCOPE=repo:github.com/acme/web resume --message m2 22222222-0000-0000-0000-000000000000 &&
+        TASK_SCOPE=repo:github.com/acme/new resume --message m3 &&
+        AGENT_NAME=builder resume 44444444 &&
+        [ "$(tr '\n' ' ' < "$fake/seen")" = "repo:github.com/acme/billing repo:github.com/acme/web repo:github.com/acme/new repo:github.com/acme/kept " ] &&
+        [ "$(cat "$two.scope")" = repo:github.com/acme/web ] &&
+        [ "$(cat "$fake/conv/w/33333333-0000-0000-0000-000000000000.scope")" = repo:github.com/acme/new ] ||
+        { echo "agent-resume, run, does not give the harness its conversation's or its task's scope, or does not keep it: $(tr '\n' ' ' < "$fake/seen" 2>/dev/null)" >&2; rm -rf "$fake"; exit 1; }
+    rm -rf "$fake"
+else
+    skip "agent-resume's scope, run (no python3)"
+fi
 # A deploy publishes the definition's routines and commands (ADR
 # 0086) and its skills (ADR 0089): the deploy
 # script's own step, against a stand-in for kubectl that keeps a config map

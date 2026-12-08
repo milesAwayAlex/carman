@@ -105,4 +105,15 @@ cp "$t/old/ca.crt" "$t/moved/ca.crt"
 ! egress_ca_resign "$t/moved" "another name" 3650 || fail "an authority was signed again under another name"
 cmp -s "$t/old/ca.crt" "$t/moved/ca.crt" || fail "a refused signing changed the authority"
 
+# A signing that fails is not taken for one done (the callers test it with
+# ||, where set -e does not stop it): the authority is left as it was.
+cp "$t/old/ca.crt" "$t/moved/ca.crt"
+cp "$t/moved/ca.key" "$t/moved/ca.key.kept"
+echo "not a key" > "$t/moved/ca.key"
+status=0
+egress_ca_resign "$t/moved" "egress proxy" 3650 2>/dev/null || status=$?
+[ "$status" = 2 ] || fail "a signing that failed gave $status, not 2"
+cmp -s "$t/old/ca.crt" "$t/moved/ca.crt" || fail "a signing that failed changed the authority"
+mv "$t/moved/ca.key.kept" "$t/moved/ca.key"
+
 echo "check-egress-certs: ok"
