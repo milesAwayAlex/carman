@@ -242,7 +242,8 @@ queue's stalled rule reports it). Each once while the task does not
 change (its state, its progress); the task stays open, and the owner's
 view shows it stalled as before. Neither while a wake of the session is
 open or a message it asked for at a time (`dispatcher send --at`) is not
-yet due, which the view does not show as stalled either; the owner's
+yet due, which the view does not show as stalled either; a timer however
+far off holds both off until it is due, as the session asked. The owner's
 visit to the session counts as something happening.
 
 What a pod sends the dispatcher outlasts a short absence of it (a

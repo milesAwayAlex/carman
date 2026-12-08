@@ -289,17 +289,28 @@ for i in $(seq 1 120); do
     d="$lv/work/a-checkout-with-a-rather-long-name-$i" && git init -q "$d" && echo x > "$d/f"
 done
 lsnap="$(tier copy "$l" "$l-c1" "$lv" | idof)" || fail "the long session's cold copy was not kept"
-# And many copies of it to forget: what it forgot is cut at a whole ID.
+# And many copies to forget, more than a termination message holds the
+# IDs of (60): what it forgot is cut at a whole ID, its own copies first;
+# the sessions before it on the volume, whose copies the records name, whole.
 mkdir "$t/tiny" && echo x > "$t/tiny/f"
-for i in $(seq 1 40); do
+for i in $(seq 1 60); do
     (cd "$t/tiny" && restic -r "$t/repo" backup --quiet --host sessions --tag "session=$l,copy=$l-old$i,tier=cold" .) || fail "an old copy was not made"
 done
-lout="$(archive_steps "$l" "$lsnap" "$l-a1")" || fail "the long session was not archived"
+lfrom="" lprior=""
+for q in 55555555-2222-4333-8444-555555555555 66666666-2222-4333-8444-555555555555 77777777-2222-4333-8444-555555555555; do
+    lfrom="$lfrom $q" && lprior="$lprior $(tier copy "$q" "$q-c1" "$t/tiny" | idof)" || fail "a predecessor's copy was not kept"
+done
+lout="$(SESSION_FROM="$lfrom" archive_steps "$l" "$lsnap" "$l-a1")" || fail "the long session was not archived"
 [ "$(printf '%s' "$lout" | wc -c)" -le 4000 ] || fail "the archive's line is $(printf '%s' "$lout" | wc -c) bytes, past what a termination message holds"
 echo "$lout" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["kept"].endswith(" ..."), d
 f = d["forgot"].split(",")
-assert f[-1] == "..." and len(f) > 10 and all(len(x) == 64 for x in f[:-1]), d["forgot"]' ||
+assert f[-1] == "..." and len(f) > 10 and all(len(x) == 64 for x in f[:-1]), d["forgot"]
+assert sorted(f[:3]) == sorted(sys.argv[1].split()), (f[:3], sys.argv[1])' "$lprior" ||
     fail "the archive's long line is not its result: $lout"
 [ "$(restic -r "$t/repo" snapshots --json --tag "session=$l" | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))')" = 1 ] ||
     fail "the long session's old copies were not all forgotten"
+for q in $lfrom; do
+    [ "$(restic -r "$t/repo" snapshots --json --tag "session=$q" | python3 -c 'import json,sys; print(len(json.load(sys.stdin) or []))')" = 0 ] ||
+        fail "a predecessor's copy was not forgotten with the archive"
+done
 echo "check-session-tier: copies, restores, archives and forgets as the reconciler needs; the archive runs nothing a repository names, and a lock is waited for"

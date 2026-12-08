@@ -5,9 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -145,5 +148,35 @@ func TestR6_AReportOutlastsADispatcherAway(t *testing.T) {
 	start := time.Now()
 	if err := retry(ctx, func() error { return errors.New("connection refused") }); err == nil || time.Since(start) > time.Second {
 		t.Fatalf("the window did not end the tries: %v after %s", err, time.Since(start))
+	}
+}
+
+// R6 (review S3): the pod's client sends an answer and a message once
+// after a 500, which may come once it was recorded; a report again.
+func TestR6_APodsMessageIsNotSentTwice(t *testing.T) {
+	was, wasPause := retryFor, retryPause
+	t.Cleanup(func() { retryFor, retryPause = was, wasPause })
+	retryFor, retryPause = 2*time.Second, func(int) time.Duration { return 5 * time.Millisecond }
+	var mu sync.Mutex
+	calls := map[string]int{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		calls[r.URL.Path]++
+		mu.Unlock()
+		http.Error(w, "recorded, then a route failed", http.StatusInternalServerError)
+	}))
+	defer srv.Close()
+	p := &podDispatcher{c: &api.Client{URL: srv.URL, Token: "t"}, session: "s1"}
+	ctx := context.Background()
+	if p.Tell(ctx, "hello") == nil || p.Answer(ctx, "m1", "done", false) == nil {
+		t.Fatal("a 500 taken as sent")
+	}
+	if _, err := p.Report(ctx, runner.Report{Session: "s1", Kind: runner.KindIdle}); err == nil {
+		t.Fatal("a report refused for good taken")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if calls["/v1/messages"] != 1 || calls["/v1/messages/m1/answer"] != 1 || calls["/v1/lifecycle/report"] < 2 {
+		t.Fatalf("calls after a 500: %v", calls)
 	}
 }

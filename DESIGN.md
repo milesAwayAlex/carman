@@ -557,7 +557,9 @@ for it meanwhile; a step whose Job has not ended three hours after it
 began (a pod that never starts) has its Job ended and fails, to be tried
 again. An archive is kept under one name across its tries, so
 that a try whose result was lost finds it; its line names what it kept and
-forgot within a termination message's room, cut at a whole name. The
+forgot within a termination message's room, cut at a whole name, the
+sessions' before it on the volume first; a cut list has the dispatcher
+clear every one of theirs in the store, all of which session-tier forgot. The
 sessions' pods are counted in a dispatcher pool of their own
 (`sessions.maxRunning`, 6), apart from `dispatcher.maxRunning`, a wake to
 compact first among them. The dispatcher needs the right to make and delete PVCs, and to delete

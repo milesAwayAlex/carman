@@ -179,22 +179,26 @@ keep() {  # COPY TIER DIR
 
 # Forgets the session's copies other than SNAPSHOT (of TIER only, if one is
 # named), and those of the sessions SESSION_FROM names, whose volume it took
-# over at hand-overs; says their IDs, comma separated.
+# over at hand-overs; says their IDs, comma separated, those sessions'
+# first: the dispatcher clears their copies on record by them.
 forget_others() {  # SNAPSHOT [TIER]
     tags="--tag session=$session"
     for p in $prior; do tags="$tags --tag session=$p"; done
     # shellcheck disable=SC2086 # words checked to be session IDs
     others="$(restic snapshots --json --host "$host" $tags | python3 -I -c 'import json,sys
-keep, tier = sys.argv[1], sys.argv[2]
-print(" ".join(x["id"] for x in json.load(sys.stdin) or []
-               if x["id"] != keep and (not tier or "tier=" + tier in (x.get("tags") or []))))' "$1" "${2:-}")" || return 1
+keep, tier, own = sys.argv[1], sys.argv[2], "session=" + sys.argv[3]
+gone = [x for x in json.load(sys.stdin) or []
+        if x["id"] != keep and (not tier or "tier=" + tier in (x.get("tags") or []))]
+gone.sort(key=lambda x: own in (x.get("tags") or []))
+print(" ".join(x["id"] for x in gone))' "$1" "${2:-}" "$session")" || return 1
     # Not quiet, and to standard error: a wait for a lock is said in the log.
     [ -z "$others" ] || restic forget $others >&2 || return 1
     printf '%s' "$others" | tr ' ' ','
 }
 
 # What forget_others said, cut at a whole ID to leave a termination message
-# room for the rest of the line; the whole list goes to the log.
+# room for the rest of the line, the session's own copies first, which no
+# record names; the whole list goes to the log. A cut list ends ",...".
 cut_forgot() {  # LIST
     if [ "${#1}" -le 1900 ]; then printf '%s' "$1"; return; fi
     echo "session-tier: forgot $1" >&2
