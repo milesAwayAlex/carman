@@ -47,6 +47,13 @@ func lifecycleOf(work context.Context, d *pgxdispatch.Dispatcher, messages *mess
 		return nil, err
 	}
 	s.Creators = creators
+	// A session makes children for its own agent or one whose writtenBy
+	// names it (ADR new-task-limits).
+	writers, err := message.ParseWriters(os.Getenv("DISPATCHER_WRITERS"))
+	if err != nil {
+		return nil, err
+	}
+	s.Writers = writers
 	// The hand-over (sessions.handover in the chart).
 	if v := strings.TrimSpace(os.Getenv("DISPATCHER_SESSION_HANDOVER_AT")); v != "" {
 		n, err := strconv.Atoi(v)

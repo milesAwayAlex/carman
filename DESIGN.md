@@ -461,7 +461,9 @@ by the token and on whose behalf, its agent, model, effort, budget (weighted
 tokens) and deadline, its sessions in order, its result and the acts of
 others on it. Top-level tasks are made by the owner, his machine, or an
 agent whose entry says `addsItems: N` (N a day, on the owner's behalf); a
-session of a task makes children of its own task, at most three levels
+session of a task makes children of its own task, for its own agent or
+for an agent whose `writtenBy` names its agent (ADR new-task-limits,
+proposed; the owner and his machine for any), at most three levels
 in all, its budget reserved out of what the parent has left (what it
 asks, or half; refused when nothing is left; what it did not spend goes
 back when it finishes, so a budget holds the whole tree) and its
@@ -475,7 +477,11 @@ strongest model a task to decide what its session could not after
 gathering data (`sessions.hardChildren`, `--decide`; it decides or
 escalates to the owner, who is told), more within `hardChildren` on the
 agent's entry or by the owner; a task
-made of a message has a default budget (`sessions.messageBudget`). A
+made of a message, and any task made by anyone but the owner that names
+no budget and has no parent's to draw on (an agent's top-level task, his
+machine's, a child under a task with no budget), has a default budget
+(`sessions.messageBudget`; `lifecycle.task.created` says
+`budget_default`); only the owner's may have none. A
 lifecycle agent's pod acts, in messages and on tasks, only as the session
 it was made for. A task does not finish while a
 child is not settled (collected, cancelled, or handed to the owner); a
