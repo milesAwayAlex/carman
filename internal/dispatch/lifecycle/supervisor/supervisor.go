@@ -771,8 +771,8 @@ func (s *Supervisor) prompt(first bool, msgs message.Taken) string {
 		h, handed := handoverTo(t, s.Session)
 		switch {
 		case followUp:
-			// No conversation to resume: the task's record, not its brief
-			// to do again (the follow-up's words say what to do).
+			// No conversation to resume: the task's record (its brief too,
+			// as context), not the first turn's charge to do it and end it.
 			fmt.Fprintf(&b, "Task %s, as its record has it:\n\n", t.ID)
 		case handed:
 			fmt.Fprintf(&b, "You are a session of agent %s, continuing task %s after the session before you handed it over.\n\n", os.Getenv("AGENT_NAME"), t.ID)
@@ -789,11 +789,14 @@ func (s *Supervisor) prompt(first bool, msgs message.Taken) string {
 		if t.Follows != "" {
 			fmt.Fprintf(&b, "Follows: task %s, finished (dispatcher task show %s; a question about its work is a follow-up, a message to its session)\n", t.Follows, t.Follows)
 		}
-		if !t.Deadline.IsZero() {
+		if !t.Deadline.IsZero() && !(followUp && t.Deadline.Before(time.Now())) {
 			fmt.Fprintf(&b, "Deadline: %s\n", t.Deadline.UTC().Format(time.RFC3339))
 		}
-		if t.Budget > 0 {
+		if t.Budget > 0 && !followUp {
 			fmt.Fprintf(&b, "Budget: %d weighted tokens\n", t.Budget)
+		}
+		if followUp && t.Result != nil && t.Result.First != "" {
+			fmt.Fprintf(&b, "Result: %s: %s\n", t.State, t.Result.First)
 		}
 		if t.Brief != "" {
 			fmt.Fprintf(&b, "\n%s\n", t.Brief)
