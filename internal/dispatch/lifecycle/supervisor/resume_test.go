@@ -69,6 +69,12 @@ func TestR6_TheFirstTurnIsToldHowTheSessionWasResumed(t *testing.T) {
 			t.Errorf("a forgotten session's first turn is not told %q: %s", w, turns[0].Prompt)
 		}
 	}
+	// Review of the lifecycle, L1: its task's record, not its brief again.
+	for _, w := range []string{"given a task by the dispatcher", "You must end your task", "dispatcher task finish t1"} {
+		if strings.Contains(turns[0].Prompt, w) {
+			t.Errorf("a forgotten session's follow-up is told %q, as if given its task again: %s", w, turns[0].Prompt)
+		}
+	}
 }
 
 // R6: what the archive's reduce keeps (deploy/agent/session-tier) is put

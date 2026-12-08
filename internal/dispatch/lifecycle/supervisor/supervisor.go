@@ -758,6 +758,7 @@ func deref(p *int) int {
 func (s *Supervisor) prompt(first bool, msgs message.Taken) string {
 	var b strings.Builder
 	t := s.reply.Task
+	followUp := s.resumed != ""
 	if s.resumed != "" {
 		b.WriteString(s.resumed + "\n")
 		s.resumed, s.resumedTold = "", true
@@ -768,9 +769,14 @@ func (s *Supervisor) prompt(first bool, msgs message.Taken) string {
 	}
 	if first {
 		h, handed := handoverTo(t, s.Session)
-		if handed {
+		switch {
+		case followUp:
+			// No conversation to resume: the task's record, not its brief
+			// to do again (the follow-up's words say what to do).
+			fmt.Fprintf(&b, "Task %s, as its record has it:\n\n", t.ID)
+		case handed:
 			fmt.Fprintf(&b, "You are a session of agent %s, continuing task %s after the session before you handed it over.\n\n", os.Getenv("AGENT_NAME"), t.ID)
-		} else {
+		default:
 			fmt.Fprintf(&b, "You are a session of agent %s, given a task by the dispatcher (task %s).\n\n", os.Getenv("AGENT_NAME"), t.ID)
 		}
 		fmt.Fprintf(&b, "Task: %s\n", t.Title)
@@ -792,16 +798,18 @@ func (s *Supervisor) prompt(first bool, msgs message.Taken) string {
 		if t.Brief != "" {
 			fmt.Fprintf(&b, "\n%s\n", t.Brief)
 		}
-		if handed {
+		if handed && !followUp {
 			fmt.Fprintf(&b, "\n%s", handoverWords(t, h))
 			if w := historyWords(s.Dir, t, s.Session); w != "" {
 				fmt.Fprintf(&b, "\n%s", w)
 			}
 		}
-		if t.Decision {
+		if t.Decision && !followUp {
 			fmt.Fprintf(&b, "\n%s\n", decisionNote(t))
 		}
-		fmt.Fprintf(&b, "\n%s\n", lifeNote(s.grace(), t.ID))
+		if !followUp {
+			fmt.Fprintf(&b, "\n%s\n", lifeNote(s.grace(), t.ID))
+		}
 	} else if len(s.reply.Children) > 0 && !s.childrenShown {
 		b.WriteString("Your task's children, as the dispatcher has them:\n")
 		for _, c := range s.reply.Children {
