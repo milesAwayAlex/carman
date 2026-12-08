@@ -153,6 +153,10 @@ capped, and can be reverted as a unit:
         memory refused and that was never made is tried again with the
         refusal in hand, by the next model on the ladder, until the ladder or
         the budget ends. Runs on this machine.
+  cmem routine-result [TEXT]
+        In a routine's run: state its result (TEXT, or standard input): the
+        first line what came of it, the rest the report. It is the run's
+        result whatever is said after it; stated again, the new one stands.
   cmem consolidate revert RUN REASON...
         Undo everything a run did.
 
@@ -234,7 +238,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdin i
 		"flag": c.flag, "record": c.record, "add": c.add, "supersede": c.supersede,
 		"index": c.index, "flashback": c.flashback, "hook": c.hook, "check": c.check,
 		"retire": c.retire, "consolidate": c.consolidate, "import": c.importMemory, "scope": c.scope,
-		"routine": c.routine, "relabel": c.relabel, "backup": c.backup, "restore": c.restore,
+		"routine": c.routine, "routine-result": c.routineResult, "relabel": c.relabel, "backup": c.backup, "restore": c.restore,
 	}
 	run, ok := commands[args[0]]
 	if !ok {
@@ -269,6 +273,9 @@ type command struct {
 	// on in, else the harness begins it under that id.
 	conversation string
 	resume       bool
+	// resultFile is where a routine's run keeps the result its harness
+	// states (cmem routine-result), named to it as CMEM_ROUTINE_RESULT.
+	resultFile string
 }
 
 // timeZero asks for what is current now.

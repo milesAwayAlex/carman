@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -1314,5 +1315,134 @@ func TestR4EveryRemotesScopeCanBeNamedForATask(t *testing.T) {
 		if got, err := scopetag.Repo("repo:" + name); err != nil || got != "repo:"+name {
 			t.Errorf("%s: scope repo:%s is refused for a task: %q, %v", remote, name, got, err)
 		}
+	}
+}
+
+// R2 (ADR new-routine-result): a routine states its result with cmem
+// routine-result, and that is the run's result, not the words its harness
+// ended on (a reply to a reminder that woke it after); stated again, the
+// new one stands; stated not at all, the last words are, as before, and a
+// run before this one's statement is not taken. An agent without memory
+// may run that command and is told so; the harness is given where to keep
+// it (CMEM_ROUTINE_RESULT).
+func TestR2_ARoutinesStatedResultIsItsResult(t *testing.T) {
+	_, _, dreamer := newService(t)
+	dir := t.TempDir()
+	file := filepath.Join(dir, "newsletter.md")
+	os.WriteFile(file, []byte("Write and publish the newsletter."), 0o644)
+	report := filepath.Join(dir, "report.md")
+	dreamer.env["HOME"] = dir
+	dreamer.env["CMEM_ROUTINE_REPORT"] = report
+	realRunHarness := runHarness
+	defer func(real func(*command, string, string) attempt) { runHarness = real }(runHarness)
+	state := func(c *command, text string) {
+		t.Helper()
+		sh := shell{t, map[string]string{"CMEM_ROUTINE_RESULT": c.resultFile}}
+		expectContains(t, sh.ok(text, "routine-result"), "Kept as this routine's result: "+firstLineOf(text))
+	}
+	left := func() string { b, _ := os.ReadFile(report); return strings.TrimSpace(string(b)) }
+
+	var prompt string
+	runHarness = func(c *command, model, p string) attempt {
+		prompt = p
+		state(c, "Published issue 12, with three stories.\n\n## Stories\n- a; b | c\n\n## Questions for the owner\n- Which day?")
+		return attempt{report: "This was a leftover reminder I had set; nothing else to do.", cost: 1}
+	}
+	out := dreamer.ok("", "routine", "--models", "small", file)
+	if got := left(); !strings.HasPrefix(got, "Published issue 12, with three stories.") || !strings.Contains(got, "- a; b | c") || strings.Contains(got, "leftover") {
+		t.Errorf("the result left: %q", got)
+	}
+	// Printed whole: run-routine finds the questions for the owner there.
+	expectContains(t, out, "The routine stated its result:\n\nPublished issue 12, with three stories.", "## Questions for the owner\n- Which day?")
+	expectContains(t, prompt, "Write and publish the newsletter.", "state its result with `cmem routine-result`")
+
+	// Stated again: the new one stands.
+	runHarness = func(c *command, model, p string) attempt {
+		state(c, "Started the research; waiting for it.")
+		state(c, "Published issue 13.")
+		return attempt{report: "Nothing to do.", cost: 1}
+	}
+	dreamer.ok("", "routine", "--models", "small", file)
+	if got := left(); got != "Published issue 13." {
+		t.Errorf("restated: %q", got)
+	}
+
+	// Not stated: the last words, and not the run before's statement.
+	runHarness = func(c *command, model, p string) attempt { return attempt{report: "Issue 14 is out.", cost: 1} }
+	dreamer.ok("", "routine", "--models", "small", file)
+	if got := left(); got != "Issue 14 is out." {
+		t.Errorf("not stated: %q", got)
+	}
+
+	// A ladder's next attempt begins a conversation of its own, which
+	// knows nothing of what the one before stated.
+	runHarness = func(c *command, model, p string) attempt {
+		if model == "small" {
+			state(c, "Published issue 15.")
+			return attempt{report: "it broke", failed: true}
+		}
+		return attempt{report: "Issue 15 is out, on the second try.", cost: 1}
+	}
+	dreamer.ok("", "routine", "--models", "small,large", file)
+	if got := left(); got != "Issue 15 is out, on the second try." {
+		t.Errorf("the ladder's next attempt: %q", got)
+	}
+
+	// In a session, a run that goes on in its conversation (the pod was
+	// cut) keeps what an earlier run stated.
+	const conv = "0123abcd-0000-4000-8000-0000000000cc"
+	runHarness = func(c *command, model, p string) attempt {
+		p2 := filepath.Join(dir, ".claude", "projects", "-session-work", conv+".jsonl")
+		os.MkdirAll(filepath.Dir(p2), 0o750)
+		os.WriteFile(p2, []byte("{}\n"), 0o640)
+		state(c, "Published issue 15.")
+		return attempt{report: "cut", failed: true}
+	}
+	dreamer.env["CMEM_ROUTINE_SESSION"] = conv
+	dreamer.run("", "routine", "--models", "small", file)
+	runHarness = func(c *command, model, p string) attempt { return attempt{report: "Nothing left to do.", cost: 1} }
+	dreamer.ok("", "routine", "--models", "small", file)
+	if got := left(); got != "Published issue 15." {
+		t.Errorf("a session's run again: %q", got)
+	}
+	delete(dreamer.env, "CMEM_ROUTINE_SESSION")
+
+	// Held to named tools, without memory: the one command, and told so.
+	dreamer.env["CMEM_ROUTINE_TOOLS"], dreamer.env["CMEM_ROUTINE_MEMORY"] = "named", "off"
+	var args []string
+	runHarness = func(c *command, model, p string) attempt {
+		args = c.harnessArgs(model, p)
+		return attempt{report: "done", cost: 1}
+	}
+	dreamer.ok("", "routine", "--models", "small", file)
+	if !slices.Contains(args, "Bash(cmem routine-result *)") || slices.Contains(args, "Bash(cmem *)") ||
+		!strings.Contains(args[slices.Index(args, "--append-system-prompt")+1], "You may run `cmem routine-result`") {
+		t.Errorf("a routine without memory: %q", args)
+	}
+	delete(dreamer.env, "CMEM_ROUTINE_TOOLS")
+	delete(dreamer.env, "CMEM_ROUTINE_MEMORY")
+
+	// The harness itself is told where (a harness command of the
+	// installation's, run as Claude Code would be).
+	runHarness = realRunHarness
+	dreamer.env["CMEM_ROUTINE_HARNESS_CMD"] = `printf 'Stated by the harness.\n' > "$CMEM_ROUTINE_RESULT"; echo '{"type":"result","result":"later words"}'`
+	dreamer.ok("", "routine", "--models", "small", file)
+	if got := left(); got != "Stated by the harness." {
+		t.Errorf("by the harness: %q", got)
+	}
+
+	// Outside a routine's run, or with nothing to say: refused.
+	if _, stderr, code := (shell{t, map[string]string{}}).run("x", "routine-result"); code == 0 || !strings.Contains(stderr, "for a routine's run") {
+		t.Errorf("outside a run: %d %s", code, stderr)
+	}
+	if _, stderr, code := (shell{t, map[string]string{"CMEM_ROUTINE_RESULT": filepath.Join(dir, "r.md")}}).run("  \n", "routine-result"); code == 0 || !strings.Contains(stderr, "say the result") {
+		t.Errorf("nothing said: %d %s", code, stderr)
+	}
+	// Over the cap as given, though it ends in space: refused, not cut.
+	if _, stderr, code := (shell{t, map[string]string{"CMEM_ROUTINE_RESULT": filepath.Join(dir, "r.md")}}).run(strings.Repeat("a", maxResult)+" ", "routine-result"); code == 0 || !strings.Contains(stderr, "at most 60 KiB") {
+		t.Errorf("over the cap: %d %s", code, stderr)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "r.md")); err == nil {
+		t.Error("a refused result was kept")
 	}
 }
