@@ -1,4 +1,4 @@
-# new-sandbox-volumes: The sandbox's pods mount only the volume types of the restricted level
+# 0112: The sandbox's pods mount only the volume types of the restricted level
 
 Status: Proposed (2026-12-08). Adds to ADR 0037 (the sandbox) and ADR
 0054 (a trial runs there).

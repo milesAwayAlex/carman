@@ -1,5 +1,5 @@
 {{- /*
-The volume types a pod in the sandbox may mount (ADR new-sandbox-volumes):
+The volume types a pod in the sandbox may mount (ADR 0112):
 those of the restricted pod security level. Baseline, which the namespace
 enforces, leaves out only hostPath; the node mounts the rest of the
 volume types itself, as root, through drivers of its own (nfs, iscsi,

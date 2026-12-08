@@ -1262,7 +1262,7 @@ which are the weakest parts. Three things are meant to keep that manageable:
   they may run what a task needs, bounded by a quota and closed to the
   node and the internet (ADR 0037). Its pods mount only the volume types
   of the restricted pod security level, whoever makes them, held by
-  admission policies bound to it (ADR new-sandbox-volumes, proposed;
+  admission policies bound to it (ADR 0112, proposed;
   `agent.sandbox.volumePolicy`): none the node mounts with a driver of
   its own, and every claim there asks for a class, never a volume by
   name or selector (`agent.sandbox.storageClasses` may list the classes). A trial installation of the platform

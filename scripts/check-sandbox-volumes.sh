@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The sandbox's volume types (ADR new-sandbox-volumes), tried on a cluster
+# The sandbox's volume types (ADR 0112), tried on a cluster
 # where the installation is deployed: a pod, a Deployment, a Job and a
 # CronJob that mount a type the node's own drivers mount (nfs, iscsi,
 # flexVolume) are refused by the sandbox's policies, each by name, and

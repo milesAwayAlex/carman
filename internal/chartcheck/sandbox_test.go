@@ -59,7 +59,7 @@ func allowedVolumes(p *admission) []string {
 // TestR6_SandboxHoldsVolumeTypes: in the agents' sandbox, a pod and the
 // pod template of every workload kind mount only the volume types of the
 // restricted pod security level, held by policies bound to that namespace
-// alone (ADR new-sandbox-volumes): every kind the agents' Role lets them
+// alone (ADR 0112): every kind the agents' Role lets them
 // make that carries a pod spec is looked at. Off by a value, and with no
 // sandbox there is none. Tried on a cluster by
 // scripts/check-sandbox-volumes.sh.

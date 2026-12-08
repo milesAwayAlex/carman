@@ -1,7 +1,7 @@
 # 0037: Agents reach the installation's services on the cluster, and have a namespace to run their own
 
 Status: Accepted (2026-11-22). Built; running on the local cluster. Added
-to by ADR new-sandbox-volumes (the sandbox's volume types).
+to by ADR 0112 (the sandbox's volume types).
 
 ## Context
 

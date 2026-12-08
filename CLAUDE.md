@@ -272,7 +272,7 @@ Built so far:
   own to run what a task needs (`agent.sandbox`, kubectl context `sandbox`),
   whose pods mount only restricted's volume types, none the node mounts
   itself, and whose claims ask for a class, never a volume by name or
-  selector (ADR new-sandbox-volumes, proposed;
+  selector (ADR 0112, proposed;
   `scripts/check-sandbox-volumes.sh CONTEXT`: server dry runs, and one
   real claim and pod, removed after).
   A trial installation runs there (ADR 0054, proposed): `scripts/trial.sh
