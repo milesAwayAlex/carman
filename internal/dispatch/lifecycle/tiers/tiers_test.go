@@ -1373,3 +1373,94 @@ func TestR6_ArchiveTriedAgainUnderItsName(t *testing.T) {
 		t.Fatalf("the archived event: %v", d)
 	}
 }
+
+// R6 (review S5): a step whose Job never ends (its pod pending for ever)
+// is failed at the bound, its Job ended, and tried again by the backoff;
+// a step in flight would otherwise hold a successor's hand-over for ever.
+func TestR6_AStepPastItsBoundIsFailed(t *testing.T) {
+	stuck := func(s Session, what string) {
+		t.Helper()
+		if s.Tiering == nil || s.Tiering.Op != OpNone || !strings.Contains(s.Tiering.LastError, "had not ended") {
+			t.Fatalf("%s past its bound: %+v %+v", what, s, s.Tiering)
+		}
+	}
+	// A copy.
+	r, st, rn, c := setup(hot(finished))
+	c.add(56 * time.Minute)
+	tick(t, r)
+	name := rn.last(t, "copy-")
+	c.add(DefaultStepLimit - time.Minute)
+	tick(t, r)
+	if s := st.get(t, sid); s.Tiering == nil || s.Tiering.Op != OpCopy {
+		t.Fatalf("a copy failed within its bound: %+v", s.Tiering)
+	}
+	c.add(2 * time.Minute)
+	tick(t, r)
+	stuck(st.get(t, sid), "a copy")
+	if s := st.get(t, sid); s.Tier != TierHot || s.Volume != "session-"+sid || !slices.Contains(rn.jobsDeleted, name) {
+		t.Fatalf("a copy failed: %+v, jobs ended %v", s, rn.jobsDeleted)
+	}
+
+	// A restore: its new volume goes with it.
+	r, st, rn, c = setup(hot(finished, func(s *Session) {
+		s.Tier, s.Volume, s.Cold = TierCold, "", &Copy{Repository: "r", Snapshot: "5e5e"}
+	}))
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	if _, err := r.Ensure(ctx, sid); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("ensure with nothing finishing: %v", err)
+	}
+	restore := rn.last(t, "restore-")
+	c.add(DefaultStepLimit + time.Minute)
+	if err := r.Tick(context.Background()); err == nil || !strings.Contains(err.Error(), "had not ended") {
+		t.Fatalf("a restore past its bound: %v", err)
+	}
+	stuck(st.get(t, sid), "a restore")
+	if !slices.Contains(rn.jobsDeleted, restore) || !slices.Equal(rn.deleted, []string{"session-" + sid + "-1"}) {
+		t.Fatalf("a restore failed: jobs ended %v, volumes deleted %v", rn.jobsDeleted, rn.deleted)
+	}
+
+	// An archive whose reduce never runs: failed, its scratch dropped.
+	r, st, rn, c = setup(hot(finished, func(s *Session) {
+		s.Tier, s.Volume, s.Cold = TierCold, "", &Copy{Repository: "r", Snapshot: "5e5e"}
+	}))
+	c.add(14 * 24 * time.Hour)
+	tick(t, r)
+	fetch := rn.last(t, "archive-")
+	scratch := rn.job(t, fetch).Scratch
+	rn.finish(fetch, 0, "fetched")
+	tick(t, r)
+	reduce := rn.last(t, "archive-")
+	c.add(DefaultStepLimit + time.Minute)
+	tick(t, r)
+	stuck(st.get(t, sid), "an archive")
+	if !slices.Contains(rn.jobsDeleted, reduce) || rn.volumes[scratch] {
+		t.Fatalf("an archive failed: jobs ended %v, scratch left %v", rn.jobsDeleted, rn.volumes[scratch])
+	}
+
+	// A forget.
+	r, st, rn, c = setup(hot(archived))
+	c.add(180 * 24 * time.Hour)
+	tick(t, r)
+	forget := rn.last(t, "forget-")
+	c.add(DefaultStepLimit + time.Minute)
+	tick(t, r)
+	stuck(st.get(t, sid), "a forget")
+	if s := st.get(t, sid); s.Tier != TierArchive || !slices.Contains(rn.jobsDeleted, forget) {
+		t.Fatalf("a forget failed: %+v, jobs ended %v", s, rn.jobsDeleted)
+	}
+
+	// A Job the runner will not end: the step stays in flight, on record.
+	r, st, rn, c = setup(hot(finished))
+	c.add(56 * time.Minute)
+	tick(t, r)
+	name = rn.last(t, "copy-")
+	rn.refuse = map[string]bool{name: true}
+	c.add(DefaultStepLimit + time.Minute)
+	if err := r.Tick(context.Background()); err == nil {
+		t.Fatal("a refused end of a Job past its bound is not said")
+	}
+	if s := st.get(t, sid); s.Tiering == nil || s.Tiering.Op != OpCopy {
+		t.Fatalf("a copy whose Job was not ended: %+v", s.Tiering)
+	}
+}

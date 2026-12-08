@@ -289,8 +289,17 @@ for i in $(seq 1 120); do
     d="$lv/work/a-checkout-with-a-rather-long-name-$i" && git init -q "$d" && echo x > "$d/f"
 done
 lsnap="$(tier copy "$l" "$l-c1" "$lv" | idof)" || fail "the long session's cold copy was not kept"
+# And many copies of it to forget: what it forgot is cut at a whole ID.
+mkdir "$t/tiny" && echo x > "$t/tiny/f"
+for i in $(seq 1 40); do
+    (cd "$t/tiny" && restic -r "$t/repo" backup --quiet --host sessions --tag "session=$l,copy=$l-old$i,tier=cold" .) || fail "an old copy was not made"
+done
 lout="$(archive_steps "$l" "$lsnap" "$l-a1")" || fail "the long session was not archived"
 [ "$(printf '%s' "$lout" | wc -c)" -le 4000 ] || fail "the archive's line is $(printf '%s' "$lout" | wc -c) bytes, past what a termination message holds"
-echo "$lout" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["kept"].endswith(" ..."), d' ||
+echo "$lout" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["kept"].endswith(" ..."), d
+f = d["forgot"].split(",")
+assert f[-1] == "..." and len(f) > 10 and all(len(x) == 64 for x in f[:-1]), d["forgot"]' ||
     fail "the archive's long line is not its result: $lout"
+[ "$(restic -r "$t/repo" snapshots --json --tag "session=$l" | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))')" = 1 ] ||
+    fail "the long session's old copies were not all forgotten"
 echo "check-session-tier: copies, restores, archives and forgets as the reconciler needs; the archive runs nothing a repository names, and a lock is waited for"

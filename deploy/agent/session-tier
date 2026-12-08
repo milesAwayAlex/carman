@@ -193,6 +193,14 @@ print(" ".join(x["id"] for x in json.load(sys.stdin) or []
     printf '%s' "$others" | tr ' ' ','
 }
 
+# What forget_others said, cut at a whole ID to leave a termination message
+# room for the rest of the line; the whole list goes to the log.
+cut_forgot() {  # LIST
+    if [ "${#1}" -le 1900 ]; then printf '%s' "$1"; return; fi
+    echo "session-tier: forgot $1" >&2
+    printf '%s,...' "$(printf '%s' "$1" | head -c 1900 | sed 's/,[^,]*$//')"
+}
+
 # Reduces a whole copy (WHOLE, as the volume was) to its archive (ARCHIVE):
 # the transcripts, and all the session's own work that is on no remote. A
 # repository with commits on no remote (on any branch, tag or a detached
@@ -457,6 +465,7 @@ copy)
     # The cold copies this one replaces (an earlier round's, one abandoned
     # for a wake) go once it reads back.
     forgot="$(forget_others "$snap" cold)" || fail "the cold copies this one replaces were not forgotten"
+    forgot="$(cut_forgot "$forgot")"
     said "{\"copy\":\"$copy\",\"snapshot\":\"$snap\",\"files\":$files,\"bytes\":$bytes,\"forgot\":\"$forgot\"}"
     ;;
 restore)
@@ -523,6 +532,7 @@ archive)
     # whole copy it was made from, and any earlier one); the nightly
     # backup's prune removes what nothing else holds.
     forgot="$(forget_others "$snap" "")" || fail "the copies the archive replaces were not forgotten"
+    forgot="$(cut_forgot "$forgot")"
     kept="$(printf '%s' "$kept" | sed 's/\\/\\\\/g; s/"/\\"/g')"
     # A termination message is cut at 4096 bytes, and a line cut is no
     # result (review H2): what was kept is said in the room the rest

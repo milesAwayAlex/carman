@@ -537,16 +537,27 @@ session whose wake's pod ended before its turn, the message never handed
 over, is woken again the same way. A session whose turn ended well with its
 task still open, no child unfinished and nothing happening for 30 minutes
 is asked once to finish it or say what it waits on, and 30 minutes later
-the owner is told, each once while the task does not change. A pod's
-reports, answers and messages are tried again for fifteen minutes while
-the dispatcher does not answer (or answers with a failure of its own), and
-a pod that ends of itself waits that long for them; a report whose reply
-says the session has ended lets the turn that runs finish first. A task
+the owner is told (not of a task a queue item runs, which the queue's own
+rule reports), each once while the task does not change; not while a wake
+of the session is open or a message it asked for at a time (`send --at`)
+is not yet due, and the owner's visit counts as something happening. A
+pod's reports are tried again for fifteen minutes while the dispatcher
+does not answer or answers with a failure of its own; its answers and
+messages, which a failure may follow once they are recorded, only while
+it is not reached (or a proxy says so: 502, 503, 504). A pod that ends of
+itself, or whose session the dispatcher said has ended, waits that long
+for them; one being ended, ten seconds. A report whose reply says the
+session has ended lets the turn that runs finish first. The dispatcher's
+Deployment is replaced, not rolled (one replica, `Recreate`): a deploy is
+a short outage, which the pods ride through on those tries. A task
 held after its hand-over goes on when the owner sets it open and no limit
 holds it; a hand-over goes on only once a step of the tiers on the last
 session's storage (a copy, a delete, a restore) is done, the task waiting
-for it meanwhile. An archive is kept under one name across its tries, so
-that a try whose result was lost finds it. The
+for it meanwhile; a step whose Job has not ended three hours after it
+began (a pod that never starts) has its Job ended and fails, to be tried
+again. An archive is kept under one name across its tries, so
+that a try whose result was lost finds it; its line names what it kept and
+forgot within a termination message's room, cut at a whole name. The
 sessions' pods are counted in a dispatcher pool of their own
 (`sessions.maxRunning`, 6), apart from `dispatcher.maxRunning`, a wake to
 compact first among them. The dispatcher needs the right to make and delete PVCs, and to delete
@@ -726,7 +737,8 @@ account, secret and way out), running `session-tier copy|restore|archive`
 `archive-reduce`), waiting for a lock
 the nightly backup holds, which is idempotent by the copy's name: a Job made again after its result
 was lost finds what an earlier try kept. A failed step is tried again after
-15 minutes, doubling to six hours. The times and sizes are the chart's
+15 minutes, doubling to six hours; a step not ended three hours after it
+began is failed, its Job ended. The times and sizes are the chart's
 `sessions:` block.
 
 ### A session's hand-over (ADR 0099, proposed)

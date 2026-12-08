@@ -237,9 +237,25 @@ escalated, as for a failed turn. An open task whose session's last turn
 ended well, its pod gone, with no child unfinished and nothing happening
 to it for 30 minutes, has its session asked once to finish it, say what
 it waits on (`waiting`) or escalate it; quiet as long again after that,
-the owner is told in a message. Each once while the task does not change
-(its state, its progress); the task stays open, and the owner's view
-shows it stalled as before.
+the owner is told in a message (not of a task a queue item runs: the
+queue's stalled rule reports it). Each once while the task does not
+change (its state, its progress); the task stays open, and the owner's
+view shows it stalled as before. Neither while a wake of the session is
+open or a message it asked for at a time (`dispatcher send --at`) is not
+yet due, which the view does not show as stalled either; the owner's
+visit to the session counts as something happening.
+
+What a pod sends the dispatcher outlasts a short absence of it (a
+restart; one replica, replaced at a deploy, not rolled): reports are tried
+again for fifteen minutes on no answer or a failure of the dispatcher's
+own, answers and messages only on no answer or a proxy's 502, 503 or 504,
+since a failure may come after one was recorded and it is not sent twice.
+A pod that ends of itself, or whose session the dispatcher said has ended,
+waits that long for them; a pod being ended, ten seconds of its grace. A
+step of the tiers (a copy, restore, archive or forget) whose Job has not
+ended three hours after the step began has its Job ended and fails, to be
+tried again after the backoff: a hand-over waiting on that storage is not
+held for ever.
 
 ### The tiers as built
 
@@ -367,7 +383,8 @@ shows it stalled as before.
 - Each step is a `lifecycle.session.*` event written with the record's
   change, the step in flight kept on the record, so a restart carries it
   on; the Jobs (`session-tier`) are idempotent by the copy's name. A failed
-  step is tried again after 15 minutes, doubling to six hours.
+  step is tried again after 15 minutes, doubling to six hours; one not
+  ended three hours after it began is failed, its Job ended.
 
 ### The hand-over as built
 
