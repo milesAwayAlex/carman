@@ -149,6 +149,9 @@ model before its reset:
 - None while the latest reading of the model's own window on the account
   refuses it. A rest the meter keeps for a model is not read here, since
   the refusal that made it is in that reading.
+- Not counted where that window has not been read for a week: an account
+  out of use is no new week's room. Where neither window is priced yet,
+  the room is not known, and the account opens decisions only.
 
 The other models draw on the shared weeks too, and their work can go to
 any account. So what they are expected to spend by the resets is taken off
@@ -156,7 +159,9 @@ the shared weeks of all the accounts together, not off each account's. It
 is reckoned at their rate over the last seven days, or since their first
 spending if that is later, and over at least a day. The strongest model's
 room in all is the lesser of the accounts' rooms added up and what the
-shared weeks then have left. When the other models are expected to take all
+shared weeks then have left. An account whose shared week is not priced
+yet is left out of that: its room is added apart, and the other models'
+spending on it is not taken off the others' weeks. When the other models are expected to take all
 of the shared weeks, only decisions stay open.
 
 The **line** goes from 0 at the window's start to the target at its reset.

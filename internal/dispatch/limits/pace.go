@@ -3,6 +3,7 @@ package limits
 import (
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -86,8 +87,8 @@ type Pace struct {
 	Family   string        `json:"family"`
 	Target   float64       `json:"target"`
 	Accounts []AccountPace `json:"accounts"`
-	// Room and Shortfall in dollars, summed over the accounts priced; Room
-	// capped by SharedLeft where that is known.
+	// Room and Shortfall in dollars, summed over the accounts priced; the
+	// room of those whose shared week is priced capped by SharedLeft.
 	Room      float64 `json:"room"`
 	Shortfall float64 `json:"shortfall"`
 	// Shared is the shared weeks' dollars to the target over the accounts
@@ -98,8 +99,9 @@ type Pace struct {
 	Others     float64 `json:"others"`
 	SharedLeft float64 `json:"shared_left"`
 	Why        string  `json:"why,omitempty"`
-	// Step is the last use open on any account with room; -1 none, in
-	// which case its work goes to Fallback.
+	// Step is the last use open on any account with room (decisions on
+	// one not yet priced); -1 none, in which case its work goes to
+	// Fallback.
 	Step     int      `json:"step"`
 	Uses     []string `json:"uses,omitempty"`
 	Fallback string   `json:"fallback,omitempty"`
@@ -143,38 +145,48 @@ func PaceOf(rs []Reading, ss []Spend, rates []Rate, now time.Time, c PaceConfig)
 		p.Accounts = append(p.Accounts, ap)
 	}
 	sort.SliceStable(p.Accounts, func(i, j int) bool { return p.Accounts[i].Resets.Before(p.Accounts[j].Resets) })
-	var hours float64
+	// The accounts whose shared week is priced are capped together by
+	// what the other models leave of those weeks; the others, apart.
+	var hours, capped, apart float64
 	n := 0
+	stepCapped, stepApart := -1, -1
+	unshared := map[string]bool{}
 	for _, ap := range p.Accounts {
-		p.Room += ap.Room
 		if ap.PerPoint > 0 {
 			p.Shortfall += math.Min(ap.Shortfall*ap.PerPoint, ap.Room)
 		}
-		if ap.Step > p.Step {
-			p.Step = ap.Step
+		if ap.Shared < 0 {
+			apart += ap.Room
+			stepApart = max(stepApart, ap.Step)
+			unshared[ap.Account] = true
+			continue
 		}
-		if ap.Shared >= 0 {
-			p.Shared += ap.Shared
-			if s7 := latest[wk{ap.Account, "seven_day"}]; s7.Resets.After(now) {
-				hours += s7.Resets.Sub(now).Hours()
-				n++
-			}
+		capped += ap.Room
+		stepCapped = max(stepCapped, ap.Step)
+		p.Shared += ap.Shared
+		if s7 := latest[wk{ap.Account, "seven_day"}]; s7.Resets.After(now) {
+			hours += s7.Resets.Sub(now).Hours()
+			n++
 		}
 	}
 	// The other models' work can go to any account, so what they are
-	// expected to spend is taken off the shared weeks together.
+	// expected to spend is taken off the shared weeks together; not what
+	// they spend on an account whose shared week is not counted.
 	if n > 0 {
-		p.Others = othersRate(ss, c.Family, now, c.OthersSpan) * hours / float64(n)
+		others := slices.DeleteFunc(slices.Clone(ss), func(s Spend) bool { return unshared[s.Account] })
+		p.Others = othersRate(others, c.Family, now, c.OthersSpan) * hours / float64(n)
 		p.SharedLeft = math.Max(0, p.Shared-p.Others)
-		if p.Room > p.SharedLeft {
-			p.Room = p.SharedLeft
-			p.Shortfall = math.Min(p.Shortfall, p.Room)
-		}
-		if p.SharedLeft == 0 && p.Step > 0 {
-			p.Step = 0
-			p.Why = fmt.Sprintf("the shared weeks' $%.0f to the target are expected to go to the other models' $%.0f: only decisions", p.Shared, p.Others)
+		capped = math.Min(capped, p.SharedLeft)
+		if p.SharedLeft == 0 && stepCapped > 0 {
+			stepCapped = 0
+			if stepApart <= 0 {
+				p.Why = fmt.Sprintf("the shared weeks' $%.0f to the target are expected to go to the other models' $%.0f: only decisions", p.Shared, p.Others)
+			}
 		}
 	}
+	p.Room = capped + apart
+	p.Shortfall = math.Min(p.Shortfall, p.Room)
+	p.Step = max(stepCapped, stepApart)
 	if len(p.Accounts) == 0 {
 		p.Why = "no reading of its own window on any account yet"
 	}
@@ -189,6 +201,11 @@ func PaceOf(rs []Reading, ss []Spend, rates []Rate, now time.Time, c PaceConfig)
 func paceAccount(account string, l []Reading, seven, five Reading, sp Spends, rates []Rate, now time.Time, c PaceConfig) AccountPace {
 	last := l[len(l)-1]
 	ap := AccountPace{Account: account, Window: last.Window, Used: last.Used, Resets: last.Resets, ReadAt: last.At, Shared: -1, Step: -1}
+	if now.Sub(last.At) > week {
+		// Not read for a whole window: out of use, not a new week's room.
+		ap.Why = fmt.Sprintf("not read on %s since %s: not counted", account, last.At.UTC().Format("01-02 15:04"))
+		return ap
+	}
 	if !last.Resets.After(now) {
 		// Reset since the latest reading: a new window, not yet read.
 		ap.Used, ap.Rate = 0, 0
@@ -231,6 +248,10 @@ func paceAccount(account string, l []Reading, seven, five Reading, sp Spends, ra
 		ap.Why = fmt.Sprintf("at its target on %s", account)
 	case ap.Shared == 0:
 		ap.Why = fmt.Sprintf("the shared week on %s is at its target", account)
+	case ap.PerPoint == 0 && ap.Shared < 0:
+		// Its room is not known: no more than decisions.
+		ap.Step = 0
+		ap.Why = fmt.Sprintf("no price of its windows on %s yet: decisions only", account)
 	case ap.Near:
 		ap.Step = 3
 		ap.Why = fmt.Sprintf("%.0f points left and %.0fh to the reset: it takes about %.0fh to spend at the fastest rate, so use opens fully", ap.RoomPoints, left, ap.Room/ap.Fastest)

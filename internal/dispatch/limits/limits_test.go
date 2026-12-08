@@ -260,3 +260,45 @@ func TestR7PaceLeavesTheSharedWeekToOtherModels(t *testing.T) {
 		t.Fatalf("shared week spoken for: %+v", p)
 	}
 }
+
+// An account whose shared week is not priced is not capped by the others'
+// shared weeks, and the other models' spending on it is not taken off
+// theirs (ADR 0105).
+func TestR7PaceKeepsAnAccountWithoutASharedPriceApart(t *testing.T) {
+	c := DefaultPace()
+	rs, rates := paced("x", 0, t0.Add(6*24*time.Hour), "allowed")
+	ry, ratesY := paced("y", 0, t0.Add(6*24*time.Hour), "allowed")
+	// y's own window is priced, its shared week not.
+	ratesY = ratesY[:1]
+	var ss []Spend
+	for h := -24; h < 0; h++ {
+		ss = append(ss, spend("y", "claude-opus-5-5", float64(h)+0.5, 10))
+	}
+	p := PaceOf(append(rs, ry...), ss, append(rates, ratesY...), t0, c)
+	if !near(p.Others, 0) || !near(p.Room, 2*99*4) || p.Step != 3 {
+		t.Fatalf("y's spending taken off x, or y's room capped by x's week: room %v, others %v, step %d (%s)", p.Room, p.Others, p.Step, p.Why)
+	}
+}
+
+// An account not read for a whole window is not counted, and one with no
+// price opens no more than decisions: neither opens a use on room it does
+// not show (ADR 0105).
+func TestR7PaceCountsNoRoomItCannotSee(t *testing.T) {
+	c := DefaultPace()
+	rs, rates := paced("x", 1.0, t0.Add(48*time.Hour), "rejected")
+	stale := Reading{At: t0.Add(-20 * 24 * time.Hour), Account: "z", Window: "seven_day_overage_included", Model: "claude-fable-5-2",
+		Used: 0.5, Resets: t0.Add(-15 * 24 * time.Hour), Status: "allowed"}
+	p := PaceOf(append(rs, stale), nil, rates, t0, c)
+	if p.Step != -1 || p.Fallback != "claude-opus-5-5" || p.Room != 0 {
+		t.Fatalf("x refused, z long unread: step %d, fallback %q, room %v", p.Step, p.Fallback, p.Room)
+	}
+	if z := p.Accounts[0]; z.Account != "z" || z.Step != -1 || !strings.Contains(z.Why, "not read") {
+		t.Fatalf("z: %+v", z)
+	}
+	// Read lately, with no price: decisions, not every use.
+	fresh, _ := paced("z", 0, t0.Add(6*24*time.Hour), "allowed")
+	p = PaceOf(append(rs, fresh...), nil, rates, t0, c)
+	if p.Step != 0 || p.Room != 0 {
+		t.Fatalf("x refused, z with no price: step %d, room %v", p.Step, p.Room)
+	}
+}
