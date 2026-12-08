@@ -56,7 +56,7 @@ for part in $parts; do
 done
 
 # Objects with one volume each, as a flow mapping (VOLUME is "TYPE: {...}").
-spec() { echo "{restartPolicy: Never, containers: [{name: c, image: busybox, command: [true]}], volumes: [{name: v, $1}]}"; }
+spec() { echo "{restartPolicy: Never, containers: [{name: c, image: busybox, command: [\"true\"]}], volumes: [{name: v, $1}]}"; }
 pod() { printf 'apiVersion: v1\nkind: Pod\nmetadata: {name: vol-%s-%s}\nspec: %s\n' "$2" "$id" "$(spec "$1")"; }
 deployment() {
     printf 'apiVersion: apps/v1\nkind: Deployment\nmetadata: {name: vol-%s-%s}\nspec: {selector: {matchLabels: {a: b}}, template: {metadata: {labels: {a: b}}, spec: %s}}\n' \
@@ -133,7 +133,7 @@ for kind in pod deployment statefulset job cronjob; do
 done
 try allowed "a pod with a configMap" "$(pod 'configMap: {name: anything, optional: true}' cm)"
 try allowed "a pod with a projected token" "$(pod 'projected: {sources: [{serviceAccountToken: {path: t}}]}' projected)"
-try allowed "a pod with a downwardAPI volume" "$(pod 'downwardAPI: {items: [{path: n, fieldRef: {fieldPath: metadata.name}}]}' downward)"
+try allowed "a pod with a downwardAPI volume" "$(pod 'downwardAPI: {items: [{path: "n", fieldRef: {fieldPath: metadata.name}}]}' downward)"
 try allowed "a pod with a claim" "$(pod 'persistentVolumeClaim: {claimName: anything}' claim)"
 try allowed "a pod with an ephemeral claim" "$(pod "ephemeral: {$template}}}" ephemeral)"
 try refused "a pod with an emptyDir and an nfs volume" \
