@@ -8,7 +8,6 @@ import (
 	"io"
 	"maps"
 	"net/http"
-	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -47,8 +46,9 @@ func notFresh(ctx context.Context, due []string, now time.Time, warn io.Writer, 
 	if len(due) == 0 || (all && !accounts) {
 		return due
 	}
-	c := &api.Client{URL: os.Getenv("DISPATCHER_URL"), Token: os.Getenv("DISPATCHER_TOKEN")}
-	if c.URL == "" || c.Token == "" {
+	// As the reading itself: by the pod's own token where it has one.
+	c, err := client()
+	if err != nil {
 		return due
 	}
 	var latest api.UsageLatest

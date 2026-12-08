@@ -51,6 +51,20 @@ readings.
   to tell a meter's reading (`meter/`) from the job's.
 - The owner keeps every type, as before: the trials' checks write
   readings as the owner.
+- **The reading's pod holds nothing an agent writes beside that token.**
+  Its harness used to start as any job's does: the image's hooks, memory
+  (`CMEM_URL` with the worker token, whose `SessionStart` and `PreToolUse`
+  hooks put entries any agent may write into the conversation) and the
+  default tools, a way for words an agent wrote to reach the one token
+  that writes readings. Now the chart gives that template no `CMEM_*`
+  (`noMemory`), and `usage-reading` asks the harness with no settings
+  (`--setting-sources ""`, so no hooks), no tools (`--tools ""`), no MCP
+  servers, no skills, keeping no session, in an empty directory, with
+  `CMEM_*` taken out and both hooks off besides. Tried with a real
+  harness and the cheapest model: no hook ran (a `SessionStart` hook in
+  its home did, without the flags), its first line says no tools, no MCP
+  servers, no skills, and the stream's `rate_limit_event` is read as
+  before.
 
 ## Consequences
 
@@ -65,9 +79,14 @@ readings.
   (it posts with the shared token), and the meter's readings go on. The
   usual deploy builds and rolls out both, and points the warm image at the
   new agent image; no values change is needed.
-- A trial's dispatcher is rendered by the same chart: its usage job, where
-  a trial turns it on, is known the same way, by its pods in the trial's
-  selector.
+- A trial's readings are as forgeable as its other identities. A trial
+  runs in the sandbox (ADR 0054), where agents may make any pod: one
+  labelled for the trial with `AGENT_NAME=usage` is the trial's reading
+  job to its dispatcher, as one with any other name is that agent. That
+  is a trial's standing limit, not this record's; the installation's
+  dispatcher takes no pod of the sandbox.
 - Tests: `TestR7OnlyTheMeterAndTheReadingJobWriteReadings` in
   `internal/dispatch/api`, `TestR7TheReadingJobWritesReadingsByItsPod` in
-  `cmd/dispatcher`, and the chart's check in `scripts/test.sh`.
+  `cmd/dispatcher`, and the chart's checks in `scripts/test.sh` (the
+  dispatcher told the reading agent; the reading's pods with no memory
+  and a bare harness).

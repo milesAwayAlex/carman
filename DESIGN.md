@@ -834,7 +834,8 @@ whose predecessor's volume went cold anyway is restored from that copy.
   0064, proposed). Only those two write readings (ADR new-reading-role,
   proposed): the meter, and the reading job's pods (the agent `usage`,
   `DISPATCHER_READING_AGENT`) by their own token; the shared agent token,
-  another agent's pod and the owner's machine are refused.
+  another agent's pod and the owner's machine are refused. The reading's
+  pods have no memory, and ask the harness with no hooks and no tools.
 - Where the policy acts: the dispatcher's admission, asked before each start
   with what is running; a task it holds says why.
   A task may be set after a class (ADR 0062, proposed): it waits for the

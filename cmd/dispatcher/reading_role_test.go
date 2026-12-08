@@ -40,7 +40,9 @@ func TestR7TheReadingJobWritesReadingsByItsPod(t *testing.T) {
 	dir := t.TempDir()
 	pod := func(token string) {
 		f := filepath.Join(dir, token)
-		os.WriteFile(f, []byte(token+"\n"), 0o600)
+		if err := os.WriteFile(f, []byte(token+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
 		t.Setenv("DISPATCHER_IDENTITY", f)
 	}
 	read := func(stream string) error {

@@ -175,7 +175,8 @@ type Server struct {
 // sender says), the queue and the owner's list, sessions, the
 // improvement list's decisions, refused clients and missed runs, and
 // the room a window leaves. An agent writes run.usage and routine.report;
-// usage.observed is the meter's and the reading job's alone (readingJob).
+// usage.observed is the meter's, the reading job's (readingJob) and the
+// owner's.
 var Reserved = []string{"task.", "job.", "schedule.", "installation.", records.Prefix, MeterPrefix, "notice.", "limits.",
 	"message.", "queue.", "budget.", "session.", "improvement.", "client.", "run.missed", "usage.room"}
 
@@ -432,9 +433,10 @@ func (s *Server) emit(_ http.ResponseWriter, r *http.Request, role Role) (any, e
 		return nil, fmt.Errorf("%w: events of type %s* are the dispatcher's own, written with the records they change (dispatcher task ...)", errForbidden, records.Prefix)
 	}
 	// Admission, the queue, the plan and limits act on readings: only the
-	// meter and the reading job's pods write them (ADR new-reading-role).
+	// meter, the reading job's pods and the owner write them (ADR
+	// new-reading-role).
 	if e.Type == meter.TypeUsageObserved && role != RoleOwner && role != RoleMeter && !s.readingJob(role, callerOf(r)) {
-		return nil, fmt.Errorf("%w: events of type %s are the meter's and the usage reading's job's, by its pod's own token for the dispatcher", errForbidden, e.Type)
+		return nil, fmt.Errorf("%w: events of type %s are written by the meter, the owner, and the usage reading's job by its pod's own token for the dispatcher", errForbidden, e.Type)
 	}
 	if role != RoleOwner && role != RoleMeter {
 		for _, p := range append(slices.Clone(Reserved), trigger.Reserved...) {

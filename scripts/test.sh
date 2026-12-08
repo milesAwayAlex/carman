@@ -577,6 +577,14 @@ if command -v helm >/dev/null; then
     "${reach[@]}" | grep -A1 'name: DISPATCHER_READING_AGENT$' | grep -q 'value: usage' &&
         ! "${reach[@]}" --set usage.enabled=false | grep -q 'DISPATCHER_READING_AGENT' ||
         { echo "the chart does not tell the dispatcher which agent alone may write readings, or names one with no reading" >&2; exit 1; }
+    # Its pods, which hold that token, have no memory, and ask the harness
+    # with no settings (so no hooks), no tools and no MCP servers.
+    r="$("${reach[@]}")"
+    usage_job="$(awk '/^  name: agent-usage$/,/^---$/' <<<"$r")" notify_job="$(awk '/^  name: notify$/,/^---$/' <<<"$r")"
+    ! grep -q 'CMEM_URL\|CMEM_TOKEN' <<<"$usage_job" && grep -q 'name: AGENT_NAME' <<<"$usage_job" &&
+        grep -q 'name: CMEM_TOKEN' <<<"$notify_job" &&
+        grep -qF -- '--setting-sources "" --tools "" --strict-mcp-config' deploy/agent/usage-reading ||
+        { echo "the usage reading's pods have memory, or ask the harness with its hooks or tools, beside the one token that writes readings" >&2; exit 1; }
     # The proof switch: the dispatcher is told no agent it may be armed for
     # unless the installation names one.
     ! "${bound[@]}" | grep -q 'DISPATCHER_PROOF_AGENTS' &&
