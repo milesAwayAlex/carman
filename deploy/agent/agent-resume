@@ -69,7 +69,16 @@ agent_of() { echo "$1" | cut -d/ -f3; }   # /sessions/AGENT/DIR/ID.jsonl
 # every later run on it, and whoever resumes it, has it too (ADR
 # new-task-scope). Nothing where it was given none.
 kept_scope() {  # FILE
-    if [ -r "${1%.jsonl}.scope" ]; then head -1 "${1%.jsonl}.scope" | tr -d ' \t\r'; fi
+    [ -r "${1%.jsonl}.scope" ] || return 0
+    v="$(head -1 "${1%.jsonl}.scope" | tr -d ' \t\r')"
+    case "$v" in
+    *,*) ;;
+    repo:*/*) echo "$v"; return 0 ;;
+    esac
+    echo "agent-resume: ${1%.jsonl}.scope holds no repository's scope tag ($v); the agent's own scope is used" >&2
+}
+keep_scope() {  # FILE SCOPE
+    printf '%s\n' "$2" > "${1%.jsonl}.scope" || echo "agent-resume: the conversation's scope could not be kept beside it" >&2
 }
 
 # Where a conversation was held, and the model that last answered in it,
@@ -248,6 +257,24 @@ EOF
     scope="${TASK_SCOPE:-}"
     [ -n "$scope" ] || [ -z "${file:-}" ] || scope="$(kept_scope "$file")"
     [ -z "$scope" ] || export CMEM_SCOPE="$scope"
+    # Kept beside the conversation before the run can be cut (its deadline,
+    # its pod ended): at once on one there is, and for a new one as soon as
+    # the harness has made its file.
+    watcher=""
+    if [ -n "$scope" ] && [ -n "${file:-}" ]; then
+        keep_scope "$file" "$scope"
+    elif [ -n "$scope" ] && [ -d /var/lib/agent/conversations ]; then
+        (
+            i=0
+            while [ $i -lt 600 ]; do
+                f="$(ls /var/lib/agent/conversations/*/"$id".jsonl 2>/dev/null | head -1)"
+                if [ -n "$f" ]; then keep_scope "$f" "$scope"; exit 0; fi
+                i=$((i + 1))
+                sleep 1
+            done
+        ) &
+        watcher=$!
+    fi
     [ -n "$model" ] || model="$(echo "${CMEM_ROUTINE_MODELS:-}" | cut -d, -f1)"
     # The message, taken: from now it is this session's, delivered at its start.
     # A dispatcher that is restarting is waited for, a minute at most.
@@ -270,11 +297,11 @@ $text"
     # A stream, for the plan's limits as the harness last saw them.
     (cd "$cwd" && printf '%s\n' "$text" | claude -p $how ${model:+--model "$model"} ${effort:+--effort "$effort"} \
         ${CMEM_ROUTINE_BUDGET_USD:+--max-budget-usd "$CMEM_ROUTINE_BUDGET_USD"} --output-format stream-json --verbose "$@") > "$out" 2>/tmp/harness.err || rc=$?
-    # Its scope, beside the conversation, for the runs after this one.
+    # Its scope again, for a conversation whose file came late.
+    [ -z "$watcher" ] || kill "$watcher" 2>/dev/null || true
     if [ -n "$scope" ]; then
         kept_file="$(ls /var/lib/agent/conversations/*/"$id".jsonl 2>/dev/null | head -1)" || kept_file=""
-        [ -z "$kept_file" ] || printf '%s\n' "$scope" > "${kept_file%.jsonl}.scope" ||
-            echo "agent-resume: the conversation's scope could not be kept beside it" >&2
+        [ -z "$kept_file" ] || keep_scope "$kept_file" "$scope"
     fi
     # What it cost, as a routine's run records it (run.usage); never a failure.
     cmem routine --usage-of "$out" --message "$msg" --since "$since" ${model:+--models "$model"} \

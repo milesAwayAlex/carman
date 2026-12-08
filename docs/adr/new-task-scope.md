@@ -48,7 +48,10 @@ the work, when the work is about one repository.
    are given it as `CMEM_SCOPE`, over the agent's. `dispatcher task show`
    and `dispatcher priority list` say it.
    A job's conversation keeps the scope it began with beside it
-   (`ID.scope` on the conversations volume, `agent.sessionStorage`): a
+   (`ID.scope` on the conversations volume, `agent.sessionStorage`),
+   written before the run can be cut (at once on a conversation there is,
+   and for a new one as soon as the harness has made its file), and read
+   back only where it holds a repository's tag: a
    later message to that conversation (a reply, which carries no scope)
    runs with it, and so does the owner's resuming it (`agent resume`,
    `carman go`) or opening it with `agent-resume ID`. A queued item for an
@@ -74,8 +77,10 @@ the work, when the work is about one repository.
    `--here`; `cmem scope` in such a directory fails with the same advice
    rather than print a tag. The tag is reserved in the memory library:
    every way an entry is written (a note, an add, a supersession, a
-   consolidation run's) refuses it, so neither `--scope no-repository`
-   nor a client of another version can store one. A session that changes into a checkout (its shell's
+   consolidation run's) refuses it, so once the service is new neither
+   `--scope no-repository` nor a client of any version can store one. A
+   new client against an old service still could; the deploy's order
+   (service first) covers that (see Consequences). A session that changes into a checkout (its shell's
    directory, where `cmem` is run) gets that repository's scope for its
    commands, as before.
 5. **A repository with no usable remote keeps its directory fallback**

@@ -1263,15 +1263,21 @@ grep -q 'claude --resume .* ${AGENT_EFFORT:+--effort $AGENT_EFFORT}' deploy/agen
     grep -q 'effort="${TASK_EFFORT:-${AGENT_EFFORT:-}}"' deploy/agent/agent-resume && grep -q 'claude -p $how .*${effort:+--effort "$effort"}' deploy/agent/agent-resume ||
     { echo "agent-resume does not pass an effort to both of its starts, the queue's before the agent's" >&2; exit 1; }
 # A queued item's scope (R4, ADR new-task-scope) stays with the job's
-# conversation it began: kept beside it by the run, and read again by every
-# later run on it and by both ways of resuming it.
+# conversation it began: kept beside it by the run before the run can be
+# cut, read again by every later run on it and by both ways of resuming
+# it, and a value there that is no repository's tag is not used.
 fake="$(mktemp -d)"
-eval "$(sed -n '/^kept_scope() {/,/^}/p' deploy/agent/agent-resume)"
-printf 'repo:github.com/acme/billing\n' > "$fake/c.scope"
+eval "$(sed -n '/^kept_scope() {/,/^}/p;/^keep_scope() {/,/^}/p' deploy/agent/agent-resume)"
+keep_scope "$fake/c.jsonl" repo:github.com/acme/billing
+printf 'no-repository\n' > "$fake/e.scope"
+printf 'repo:github.com/acme/a,repo:x/y\n' > "$fake/f.scope"
 [ "$(kept_scope "$fake/c.jsonl")" = repo:github.com/acme/billing ] && [ -z "$(kept_scope "$fake/d.jsonl")" ] &&
+    [ -z "$(kept_scope "$fake/e.jsonl" 2>/dev/null)" ] && [ -z "$(kept_scope "$fake/f.jsonl" 2>/dev/null)" ] &&
+    kept_scope "$fake/e.jsonl" 2>&1 | grep -q 'holds no repository' &&
     grep -q 'scope="${TASK_SCOPE:-}"' deploy/agent/agent-resume &&
     grep -q '|| scope="$(kept_scope "$file")"' deploy/agent/agent-resume &&
-    grep -q '> "${kept_file%.jsonl}.scope"' deploy/agent/agent-resume &&
+    grep -q '^        keep_scope "$file" "$scope"$' deploy/agent/agent-resume &&
+    grep -q 'if \[ -n "$f" \]; then keep_scope "$f" "$scope"; exit 0; fi' deploy/agent/agent-resume &&
     [ "$(grep -c '^    scope="$(kept_scope "$file")"$' deploy/agent/agent-resume)" -eq 2 ] &&
     [ "$(grep -c '\[ -z "$scope" \] || export CMEM_SCOPE="$scope"' deploy/agent/agent-resume)" -eq 3 ] ||
     { echo "agent-resume does not keep a queued item's scope with its conversation, or does not give it back" >&2; rm -rf "$fake"; exit 1; }
