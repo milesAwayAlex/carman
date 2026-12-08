@@ -859,6 +859,10 @@ func TestS5_ASessionsPodActsAsItsOwnSessionOnly(t *testing.T) {
 	h.api.pods["plain"] = map[string]any{"metadata": map[string]any{"name": "plain", "uid": "u-plain", "labels": map[string]any{"agent": "builder"}}}
 	h.api.mu.Unlock()
 	pb := message.Caller{Agent: "builder", Pod: "pb"}
+	// Security review L4: a child named for the session, to take its budget.
+	if _, err := h.records.Create(ctx, pb, records.NewTask{Title: "mine", Brief: "x", Done: "x", Session: a, Budget: 1000}); !errors.Is(err, records.ErrForbidden) {
+		t.Errorf("a sibling's pod making a child of the session's task: %v; want forbidden", err)
+	}
 	if _, err := h.records.Finish(ctx, pb, a, ta.ID, records.Done, records.Result{First: "done, says its sibling"}); !errors.Is(err, records.ErrForbidden) {
 		t.Errorf("a sibling's pod finishing the session's task: %v; want forbidden", err)
 	}
