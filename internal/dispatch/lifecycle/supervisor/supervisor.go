@@ -152,9 +152,13 @@ type Supervisor struct {
 	pending     sync.WaitGroup
 
 	// stop ends the pod's work when the dispatcher says the session has
-	// ended (its task finished); ended says why.
-	stop  context.CancelFunc
-	ended string
+	// ended (its task finished); ended says why. In a turn (inTurn) the
+	// turn goes on to its end first (review M6, ADR 0099): the session
+	// that finished its own task gives its answer; the runner ends a pod
+	// that keeps it longer.
+	stop   context.CancelFunc
+	ended  string
+	inTurn bool
 
 	// attach is a person's terminal at the session (ADR
 	// 0104), under mu.
@@ -176,12 +180,29 @@ func (s *Supervisor) sessionEnded(why string) {
 	if first {
 		s.ended = why
 	}
-	stop := s.stop
+	stop, inTurn := s.stop, s.inTurn
 	s.mu.Unlock()
-	if first {
+	if first && inTurn {
+		s.logf("the dispatcher says the session has ended (%s): the pod ends after this turn", why)
+	} else if first {
 		s.logf("the dispatcher says the session has ended (%s): the pod ends", why)
 	}
-	if stop != nil {
+	if stop != nil && !inTurn {
+		stop()
+	}
+}
+
+// turnRuns marks a turn of the harness running, or ended; at its end, a
+// session the dispatcher said has ended meanwhile ends the pod's work.
+func (s *Supervisor) turnRuns(on bool) {
+	s.mu.Lock()
+	s.inTurn = on
+	if !on {
+		s.harness = 0
+	}
+	stop, ended := s.stop, s.ended != ""
+	s.mu.Unlock()
+	if !on && ended && stop != nil {
 		stop()
 	}
 }
@@ -534,10 +555,9 @@ func (s *Supervisor) turn(ctx context.Context, prompt string, answer []string) (
 	t := Turn{Session: s.Session, Resume: resume, Prompt: prompt, Model: p.Model, Effort: p.Effort,
 		Budget: s.Budget, Flags: s.flags, Cwd: filepath.Join(s.Dir, "work"), Name: s.reply.Task.ID,
 		Started: func(pid int) { s.mu.Lock(); s.harness = pid; s.mu.Unlock() }}
+	s.turnRuns(true)
 	res, err := s.Harness.Turn(ctx, t)
-	s.mu.Lock()
-	s.harness = 0
-	s.mu.Unlock()
+	s.turnRuns(false)
 	actx := context.WithoutCancel(ctx)
 	body, failed := strings.TrimSpace(res.Result), res.Failed
 	if err != nil {
@@ -606,12 +626,11 @@ func (s *Supervisor) routine(ctx context.Context, name string) error {
 	s.report(ctx, runner.Report{Kind: runner.KindTurn, Routine: name, Waited: waited})
 	p := s.reply.Profile
 	s.logf("the routine %s runs, as the session's first turn", name)
+	s.turnRuns(true)
 	res, err := rh.Routine(ctx, Turn{Session: s.Session, Model: p.Model, Effort: p.Effort, Flags: s.flags, Prompt: carry.String(),
 		Cwd: filepath.Join(s.Dir, "work"), Name: s.reply.Task.ID,
 		Started: func(pid int) { s.mu.Lock(); s.harness = pid; s.mu.Unlock() }}, name)
-	s.mu.Lock()
-	s.harness = 0
-	s.mu.Unlock()
+	s.turnRuns(false)
 	actx := context.WithoutCancel(ctx)
 	idle := runner.Report{Kind: runner.KindIdle}
 	said := strings.TrimSpace(res.Result)
