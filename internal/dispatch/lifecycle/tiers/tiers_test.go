@@ -1318,3 +1318,58 @@ func TestR6_PredecessorsCopiesGoWithTheSuccessors(t *testing.T) {
 		t.Fatalf("the predecessor whose copy went with the archive: %+v", p)
 	}
 }
+
+// TestR6_ArchiveTriedAgainUnderItsName: a keep whose result is lost (cut,
+// so not JSON) after the store kept the archive and forgot the cold copy
+// is tried again under the same copy name, which finds the archive kept;
+// the record names it (review H2: a new name fetched a forgotten copy).
+func TestR6_ArchiveTriedAgainUnderItsName(t *testing.T) {
+	r, st, rn, c := setup(hot(finished, func(s *Session) {
+		s.Tier, s.Volume, s.Cold = TierCold, "", &Copy{Repository: "r", Snapshot: "5e5e"}
+	}))
+	c.add(14 * 24 * time.Hour)
+	tick(t, r)
+	first := archiveSteps(t, r, rn)
+	rn.finish(first, 0, `{"copy":"`+first+`","snapshot":"a4a4","files":3,"bytes":9,"forgot":"5e5e","kept":"work(com`)
+	tick(t, r)
+	s := st.get(t, sid)
+	if s.Tier != TierCold || s.Tiering == nil || s.Tiering.Op != OpNone || s.Tiering.Archive != first {
+		t.Fatalf("after a keep whose result was cut: %+v %+v", s, s.Tiering)
+	}
+	// A wake meanwhile fails to restore from the forgotten copy, and keeps
+	// the archive's name.
+	rn.onResult = func(n string) {
+		if strings.HasPrefix(n, "restore-") {
+			rn.finish(n, 1, "no copy of the session is tagged copy=5e5e")
+		}
+	}
+	c.add(backoff(1) + time.Minute)
+	if _, err := r.Ensure(context.Background(), sid); err == nil {
+		t.Fatal("restored from a forgotten copy")
+	}
+	rn.onResult = nil
+	if s := st.get(t, sid); s.Tiering == nil || s.Tiering.Archive != first {
+		t.Fatalf("the failed restore lost the archive's name: %+v", s.Tiering)
+	}
+	c.add(6 * time.Hour)
+	tick(t, r)
+	fetch := rn.job(t, rn.last(t, "archive-"))
+	second := strings.TrimSuffix(fetch.Name, "-fetch")
+	if second == first || strings.Join(fetch.Command, " ") != "session-tier archive-fetch "+sid+" 5e5e "+first {
+		t.Fatalf("the archive tried again: %s %v", second, fetch.Command)
+	}
+	if got := archiveSteps(t, r, rn); got != second {
+		t.Fatalf("keep %s, want %s", got, second)
+	}
+	if j := rn.job(t, second); strings.Join(j.Command, " ") != "session-tier archive "+sid+" 5e5e "+first {
+		t.Fatalf("the keep tried again: %v", j.Command)
+	}
+	rn.finish(second, 0, saidJSON(first, "a4a4", `,"kept":"(as an earlier try kept it)"`))
+	tick(t, r)
+	if s := st.get(t, sid); s.Tier != TierArchive || s.Archive == nil || s.Archive.Snapshot != "a4a4" || s.Tiering != nil {
+		t.Fatalf("not archived: %+v %+v", s, s.Archive)
+	}
+	if d := st.detail(KindArchived); d["copy"] != first {
+		t.Fatalf("the archived event: %v", d)
+	}
+}

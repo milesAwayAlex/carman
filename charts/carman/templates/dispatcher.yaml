@@ -90,6 +90,8 @@ metadata:
   namespace: {{ .Release.Namespace }}
 spec:
   replicas: 1
+  # One dispatcher at a time: the tiers' guards are in its process (review L4).
+  strategy: {type: Recreate}
   selector:
     matchLabels:
       app: dispatcher

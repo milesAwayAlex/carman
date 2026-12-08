@@ -491,5 +491,10 @@ func (r *Runner) VolumeJobResult(ctx context.Context, name string) (done bool, c
 	if failed, _ := kube.Dig(job, "status", "failed").(float64); failed > 0 {
 		return true, -1, "the job failed and its pod is gone", nil
 	}
+	if ok, _ := kube.Dig(job, "status", "succeeded").(float64); ok > 0 {
+		// Its result went with its pod: a line that is no result, so the
+		// step reads it as failed and is tried again (review L5).
+		return true, 0, "the job succeeded and its pod is gone, with its result", nil
+	}
 	return false, 0, "", nil
 }

@@ -240,6 +240,18 @@ type Tiering struct {
 	LastError    string
 	CompactedFor time.Time
 	CompactAsked time.Time
+	// Archive: the name an archive is kept under, kept across its tries
+	// (and a restore's between them): a try whose result was lost after
+	// the store kept it and forgot the cold copy finds it (review H2).
+	Archive string
+}
+
+// archiveOf is the name an earlier try of an archive kept it under, or "".
+func archiveOf(t *Tiering) string {
+	if t == nil {
+		return ""
+	}
+	return t.Archive
 }
 
 // Store is the records: sessions of a tier, or all for "" (ended ones too), one session,
@@ -566,6 +578,7 @@ func failed(t *Tiering, now time.Time, why string) *Tiering {
 	if t != nil {
 		n.Tries = max(t.Tries, 1)
 		n.CompactedFor = t.CompactedFor
+		n.Archive = t.Archive
 	}
 	return n
 }
@@ -1082,7 +1095,7 @@ func (r *Reconciler) restoreStart(ctx context.Context, s Session, now time.Time)
 			if c.Tier != s.Tier || (c.Tiering != nil && c.Tiering.Op != OpNone) {
 				return errStale
 			}
-			c.Tiering = &Tiering{Op: OpRestore, Ref: vol, Started: now, Tries: tries(*c) + 1}
+			c.Tiering = &Tiering{Op: OpRestore, Ref: vol, Started: now, Tries: tries(*c) + 1, Archive: archiveOf(c.Tiering)}
 			return nil
 		})
 	if err != nil {
@@ -1157,11 +1170,19 @@ func (r *Reconciler) restoreWatch(ctx context.Context, s Session) (string, bool,
 // made from a bare template: no credential, no account token, no network
 // (a policy denies it all), no label the proxy or the store's identity
 // admits. The scratch volume goes when the archive is kept or fails.
-type archiveNames struct{ fetch, reduce, keep, scratch string }
+//
+// The Jobs are named for the try (Ref); the archive is kept under the name
+// of the first try (Tiering.Archive), so a try after one whose result was
+// lost finds the archive kept, the cold copy forgotten (review H2).
+type archiveNames struct{ fetch, reduce, keep, scratch, copy string }
 
 func namesOf(s Session) archiveNames {
 	keep := s.Tiering.Ref
-	return archiveNames{fetch: keep + "-fetch", reduce: keep + "-reduce", keep: keep,
+	cp := s.Tiering.Archive
+	if cp == "" {
+		cp = keep
+	}
+	return archiveNames{fetch: keep + "-fetch", reduce: keep + "-reduce", keep: keep, copy: cp,
 		scratch: fmt.Sprintf("session-%s-scratch-%d", s.ID, s.Tiering.Started.Unix())}
 }
 
@@ -1183,20 +1204,24 @@ func (r *Reconciler) archiveJobs(s Session) (fetch, reduce, keep Job) {
 	if s.Cold != nil {
 		snap = s.Cold.Snapshot
 	}
-	fetch = Job{Name: n.fetch, Session: s.ID, Scratch: n.scratch, Command: []string{"session-tier", "archive-fetch", s.ID, snap, n.keep}}
+	fetch = Job{Name: n.fetch, Session: s.ID, Scratch: n.scratch, Command: []string{"session-tier", "archive-fetch", s.ID, snap, n.copy}}
 	reduce = Job{Name: n.reduce, Session: s.ID, Scratch: n.scratch, Bare: true, Command: []string{"session-tier", "archive-reduce"}}
-	keep = Job{Name: n.keep, Session: s.ID, Scratch: n.scratch, Env: fromEnv(s, env), Command: []string{"session-tier", "archive", s.ID, snap, n.keep}}
+	keep = Job{Name: n.keep, Session: s.ID, Scratch: n.scratch, Env: fromEnv(s, env), Command: []string{"session-tier", "archive", s.ID, snap, n.copy}}
 	return fetch, reduce, keep
 }
 
 func (r *Reconciler) archiveStart(ctx context.Context, s Session, now time.Time) error {
 	name := opName(OpArchive, s.ID, now)
-	s, err := r.Store.Change(ctx, s.ID, KindArchiving, map[string]any{"from": s.Cold.Snapshot, "copy": name},
+	cp := archiveOf(s.Tiering)
+	if cp == "" {
+		cp = name
+	}
+	s, err := r.Store.Change(ctx, s.ID, KindArchiving, map[string]any{"from": s.Cold.Snapshot, "copy": cp, "job": name},
 		func(c *Session) error {
-			if c.Tier != TierCold || Due(*c, now, r.Params) != OpArchive {
+			if c.Tier != TierCold || Due(*c, now, r.Params) != OpArchive || archiveOf(c.Tiering) != archiveOf(s.Tiering) {
 				return errStale
 			}
-			c.Tiering = &Tiering{Op: OpArchive, Ref: name, Started: now, Tries: tries(*c) + 1}
+			c.Tiering = &Tiering{Op: OpArchive, Ref: name, Started: now, Tries: tries(*c) + 1, Archive: cp}
 			return nil
 		})
 	if err != nil {
@@ -1264,7 +1289,7 @@ func (r *Reconciler) archiveWatch(ctx context.Context, s Session, now time.Time)
 		return r.archiveFailed(ctx, s, now, err)
 	}
 	cp := &Copy{Repository: r.Params.Repository, Snapshot: got.Snapshot, Bytes: got.Bytes, At: now, Kept: got.Kept}
-	_, err = r.Store.Change(ctx, s.ID, KindArchived, map[string]any{"copy": name, "snapshot": got.Snapshot, "bytes": got.Bytes, "kept": got.Kept, "forgot": got.Forgot},
+	_, err = r.Store.Change(ctx, s.ID, KindArchived, map[string]any{"copy": namesOf(s).copy, "snapshot": got.Snapshot, "bytes": got.Bytes, "kept": got.Kept, "forgot": got.Forgot},
 		expect(OpArchive, name, func(c *Session) error {
 			if c.Tier != TierCold {
 				return errStale

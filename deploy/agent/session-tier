@@ -524,6 +524,15 @@ archive)
     # backup's prune removes what nothing else holds.
     forgot="$(forget_others "$snap" "")" || fail "the copies the archive replaces were not forgotten"
     kept="$(printf '%s' "$kept" | sed 's/\\/\\\\/g; s/"/\\"/g')"
+    # A termination message is cut at 4096 bytes, and a line cut is no
+    # result (review H2): what was kept is said in the room the rest
+    # leaves, cut where no escape is split; kept.tsv in the archive has it all.
+    line="{\"copy\":\"$to\",\"snapshot\":\"$snap\",\"files\":$files,\"bytes\":$bytes,\"forgot\":\"$forgot\",\"kept\":\"\"}"
+    room=$((3900 - $(printf '%s' "$line" | wc -c)))
+    if [ "$(printf '%s' "$kept" | wc -c)" -gt "$room" ]; then
+        [ "$room" -gt 10 ] || room=10
+        kept="$(printf '%s' "$kept" | head -c "$((room - 10))" | sed 's/\\*$//') ..."
+    fi
     said "{\"copy\":\"$to\",\"snapshot\":\"$snap\",\"files\":$files,\"bytes\":$bytes,\"forgot\":\"$forgot\",\"kept\":\"$kept\"}"
     ;;
 esac

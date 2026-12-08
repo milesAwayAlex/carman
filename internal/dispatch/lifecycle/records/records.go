@@ -427,6 +427,9 @@ type Tiering struct {
 	// CompactAsked is when it was asked: a wake for work after it lets
 	// the next compaction be asked (the meter's LastRequest may be late).
 	CompactAsked time.Time `json:"compact_asked,omitzero"`
+	// Archive is the name an archive is kept under, the same in every try
+	// of it: a try that kept it finds it there (review H2).
+	Archive string `json:"archive,omitempty"`
 }
 
 // TaskFilter chooses tasks. Zero chooses those not finished.

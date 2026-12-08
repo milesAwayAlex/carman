@@ -280,4 +280,17 @@ out="$(tier forget "$s" "$asnap")" && echo "$out" | grep -q "\"forgot\":\"$asnap
 restic -r "$t/repo" snapshots --json | grep -q "\"$asnap" && fail "the archive is still in the store after forget"
 restic -r "$t/repo" snapshots --json | grep -q "\"$csnap" || fail "forget took more than the archive"
 tier forget "$s" "$asnap" >/dev/null || fail "a forget tried again, the archive gone, failed"
+# A session with many checkouts of work not pushed: the archive's line
+# still fits a termination message (4096 bytes), or the dispatcher reads a
+# cut line as a failure after the cold copy was forgotten (review H2).
+l=44444444-2222-4333-8444-555555555555
+lv="$t/volume-long" && mkdir -p "$lv/projects/-session-work" "$lv/work" && echo '{}' > "$lv/projects/-session-work/$l.jsonl"
+for i in $(seq 1 120); do
+    d="$lv/work/a-checkout-with-a-rather-long-name-$i" && git init -q "$d" && echo x > "$d/f"
+done
+lsnap="$(tier copy "$l" "$l-c1" "$lv" | idof)" || fail "the long session's cold copy was not kept"
+lout="$(archive_steps "$l" "$lsnap" "$l-a1")" || fail "the long session was not archived"
+[ "$(printf '%s' "$lout" | wc -c)" -le 4000 ] || fail "the archive's line is $(printf '%s' "$lout" | wc -c) bytes, past what a termination message holds"
+echo "$lout" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["kept"].endswith(" ..."), d' ||
+    fail "the archive's long line is not its result: $lout"
 echo "check-session-tier: copies, restores, archives and forgets as the reconciler needs; the archive runs nothing a repository names, and a lock is waited for"

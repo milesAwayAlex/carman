@@ -250,6 +250,9 @@ done
 if command -v helm >/dev/null; then
     render=(helm template t charts/carman --set memory.image=m:0 --set agent.image=a:0
         --set dispatcher.image=d:0 --set backup.repository=r --show-only templates/dispatcher.yaml)
+    # One dispatcher at a time, even through a rollout (review L4).
+    "${render[@]}" | awk '/^kind: Deployment/,/^---/' | grep -q 'strategy: {type: Recreate}' ||
+        { echo "the dispatcher's Deployment is not Recreate: a rollout runs two" >&2; exit 1; }
     "${render[@]}" --set-json 'agents=[{"name":"a","routines":["x"]},{"name":"b","routines":["x"],"writtenBy":["a"]}]' |
         grep -F 'value: "{\"b\":[\"a\"]}"' >/dev/null || { echo "the chart does not hand the dispatcher agent b's writtenBy" >&2; exit 1; }
     if "${render[@]}" --set dispatcher.improvement.surveyor=a --set-json 'agents=[{"name":"a","routines":["x"]},{"name":"b","routines":["x"],"writtenBy":["a"]}]' >/dev/null 2>&1; then
