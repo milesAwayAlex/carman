@@ -117,7 +117,10 @@ func (c *command) claudeCodeHook(raw []byte) {
 			break
 		}
 		help := indexHelp
-		if c.getenv("CMEM_NOTE_SCOPE") == "ask" {
+		switch {
+		case slices.Contains(scope, noRepository):
+			help = strings.Replace(indexHelp, indexHelpWhere, indexHelpAskNoRepository, 1)
+		case c.getenv("CMEM_NOTE_SCOPE") == "ask":
 			help = strings.Replace(indexHelp, indexHelpWhere, indexHelpAsk, 1)
 		}
 		texts, shown := indexParts(resp, scope, parts, claudeCodeHookLimit, help)
@@ -195,10 +198,7 @@ const claudeCodeHookLimit = 9500
 // characters each, and reports which entries went into which. Entries that do
 // not fit are left out and the first text says how many there are in all.
 func indexParts(resp server.IndexResponse, scope []string, parts, limit int, help string) (texts []string, shown [][]memory.Entry) {
-	about := ""
-	if len(scope) > 0 {
-		about = " for " + strings.Join(scope, ", ")
-	}
+	about := scopeWords(scope)
 	const continued = "Long-term memory (cmem), continued:\n"
 	// The first part also carries a heading of unknown length (it names the
 	// counts) and how to use cmem; allow for both.
@@ -423,7 +423,7 @@ func shellLines(command string) string {
 }
 
 // sessionScope works out what a session is about: CMEM_SCOPE when set, or
-// else the repository it runs in (see scope.go).
+// else the repository it runs in (see scope.go), or else noRepository.
 func (c *command) sessionScope(cwd string) []string {
 	if set := c.getenv("CMEM_SCOPE"); set != "" {
 		return strings.FieldsFunc(set, func(r rune) bool { return r == ',' || r == ' ' })
@@ -431,5 +431,19 @@ func (c *command) sessionScope(cwd string) []string {
 	if cwd == "" {
 		return nil
 	}
-	return []string{repositoryScope(cwd)}
+	if tag, ok := repositoryScope(cwd); ok {
+		return []string{tag}
+	}
+	return []string{noRepository}
+}
+
+// scopeWords is how a session's scope is named in what it is shown.
+func scopeWords(scope []string) string {
+	if slices.Equal(scope, []string{noRepository}) {
+		return " that apply everywhere (this session is in no repository and was given no scope)"
+	}
+	if len(scope) == 0 {
+		return ""
+	}
+	return " for " + strings.Join(scope, ", ")
 }

@@ -3,9 +3,14 @@ package main
 import (
 	"context"
 	"errors"
+	"io"
 	"log/slog"
 	"strings"
 	"testing"
+	"time"
+
+	"carman/internal/dispatch"
+	"carman/internal/dispatch/budget"
 
 	"carman/internal/dispatch/lifecycle/records"
 	"carman/internal/dispatch/lifecycle/runner"
@@ -164,5 +169,50 @@ func TestR7AQueuedItemsTierBecomesItsTask(t *testing.T) {
 	m.ID, m.Model = "1207-0301-abcdef", "claude-sonnet-5-5"
 	if _, _, err := w.FromMessage(ctx, m, "assistant"); err == nil {
 		t.Fatal("a tier and another model were taken")
+	}
+}
+
+// TestR4AQueuedItemsScopeBecomesItsTasks (ADR new-task-scope): the
+// queue sends an item's scope with it, and the task made of it for a
+// lifecycle agent records it, for its sessions' CMEM_SCOPE.
+func TestR4AQueuedItemsScopeBecomesItsTasks(t *testing.T) {
+	ctx := context.Background()
+	l := &queueLog{tasks: map[string]dispatch.TaskStatus{}, now: time.Date(2026, 12, 8, 6, 0, 0, 0, time.UTC)}
+	now := func() time.Time { return l.now }
+	list := &budget.Service{Store: l, Now: now}
+	owner := message.Caller{Owner: true}
+	if _, err := list.Set(ctx, owner, budget.Priority{Name: "work", Share: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := list.Change(ctx, owner, budget.Change{Priority: "work", Title: "fix the rounding", Scope: "repo:github.com/acme/billing"}); err != nil {
+		t.Fatal(err)
+	}
+	var sends []message.SendOptions
+	q := &queueRunner{cfg: queueConfig{Agent: "assistant", Running: 1}, list: list, store: l, now: now,
+		log:  slog.New(slog.NewTextHandler(io.Discard, nil)),
+		hold: func(context.Context, string) (bool, string) { return false, "" },
+		send: func(_ context.Context, _, _, _ string, o message.SendOptions) error {
+			sends = append(sends, o)
+			return nil
+		},
+		status: func(context.Context, string) (message.Status, error) { return message.Status{}, nil }}
+	if err := q.Pass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(sends) != 1 || sends[0].Scope != "repo:github.com/acme/billing" {
+		t.Fatalf("sent %+v", sends)
+	}
+
+	w := &sessionRunning{cfg: runner.Config{Agents: map[string]bool{"assistant": true}}}
+	rec := &records.Service{Store: records.NewMemory()}
+	rec.Starter = &fakeBegin{rec: rec}
+	w.records.Store(rec)
+	m := message.Message{ID: "1208-0600-abcdef", From: message.Owner, To: "agent/assistant", Body: "From the owner's queue, item work-1", Scope: sends[0].Scope}
+	_, id, err := w.FromMessage(ctx, m, "assistant")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tk, _, _ := rec.Task(ctx, id); tk.Scope != "repo:github.com/acme/billing" {
+		t.Fatalf("the task's scope: %q", tk.Scope)
 	}
 }

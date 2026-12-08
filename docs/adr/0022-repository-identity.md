@@ -1,7 +1,9 @@
 # 0022. A repository is named by its origin remote, not by its directory
 
 Status: Accepted (2026-11-19). Built. The owner asked that scopes not depend
-on directory names, which differ between environments.
+on directory names, which differ between environments. Amended by ADR
+new-task-scope (outside any repository there is no scope made of the
+directory's name).
 
 ## Context
 

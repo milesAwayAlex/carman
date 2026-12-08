@@ -14,6 +14,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"carman/internal/scopetag"
 )
 
 // Test names start with the ID of the requirement in REQUIREMENTS.md that they
@@ -1687,5 +1689,35 @@ func TestM6_AWriteThatLooksLikeItHoldsACredentialIsRefused(t *testing.T) {
 		if _, err := s.AddEntry(newEntry(text, episode)); err != nil {
 			t.Errorf("harmless text %q was refused: %v", text, err)
 		}
+	}
+}
+
+// R4: the scope of a session in no repository is reserved. No entry is
+// stored under it, however it is written, so such a session is shown only
+// what applies everywhere (ADR new-task-scope).
+func TestR4NothingIsStoredUnderTheScopeOfNoRepository(t *testing.T) {
+	s := newStore(t)
+	ep := mustEpisode(t, s, OutcomePassed)
+	old := mustAdd(t, s, "The newsletter goes out on Mondays.", ep)
+	reserved := newEntry("The newsletter goes out on Tuesdays.", ep)
+	reserved.Scope = []string{"repo:github.com/acme/billing", scopetag.NoRepository}
+	if _, err := s.AddEntry(reserved); !errors.Is(err, ErrInvalid) {
+		t.Errorf("add: %v", err)
+	}
+	if _, err := s.Supersede(old.ID, reserved); !errors.Is(err, ErrInvalid) {
+		t.Errorf("supersede: %v", err)
+	}
+	if _, err := s.Remember(NewNote{Evidence: &NewEpisode{Origin: OriginWorker, Body: "seen"}, Entry: reserved}); !errors.Is(err, ErrInvalid) {
+		t.Errorf("remember: %v", err)
+	}
+	run, err := s.StartRun("tidy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Curate(Curation{Run: run.ID, Entry: reserved, Supersedes: old.ID}); !errors.Is(err, ErrInvalid) {
+		t.Errorf("curate: %v", err)
+	}
+	if n := len(s.CurrentEntries(time.Time{})); n != 1 {
+		t.Errorf("%d entries; want the one there was", n)
 	}
 }

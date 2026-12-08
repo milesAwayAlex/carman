@@ -20,6 +20,7 @@ import (
 
 const taskUsage = `dispatcher task create 'TITLE' --done 'HOW IT IS KNOWN DONE' [--brief 'TEXT'|-] [--brief-file FILE] [--agent A] [--tier T|--model M]
                      [--effort LEVEL] [--budget TOKENS] [--deadline 2h|TIME] [--parent ID] [--top]
+                     [--scope repo:HOST/OWNER/NAME]   (the repository its memory is about; a child takes its parent's)
                      [--follows ID]   (new work on a finished task: a new task that follows it)
 dispatcher task create 'DECIDE: QUESTION' --decide --brief-file FILE   (a child on the strongest model, given what you gathered)
 dispatcher task list [--since 72h] [--json]
@@ -111,7 +112,7 @@ func taskCmd(ctx context.Context, c *api.Client, pos []string, flags map[string]
 		}
 		in := records.NewTask{Title: strings.Join(pos, " "), Done: one(flags, "done", ""), Agent: one(flags, "agent", ""),
 			Model: one(flags, "model", ""), Effort: one(flags, "effort", ""), Tier: one(flags, "tier", ""), Parent: one(flags, "parent", ""),
-			Top: has(flags, "top"), Decide: has(flags, "decide"), Session: session(flags), Follows: one(flags, "follows", "")}
+			Top: has(flags, "top"), Decide: has(flags, "decide"), Session: session(flags), Follows: one(flags, "follows", ""), Scope: one(flags, "scope", "")}
 		if b := one(flags, "brief", ""); b != "" {
 			var err error
 			if in.Brief, err = text([]string{b}); err != nil {
@@ -388,6 +389,9 @@ func printShown(w io.Writer, sh records.Shown, now time.Time) {
 	}
 	if t.TierAsked != "" {
 		fmt.Fprintf(w, ", tier %s", t.TierAsked)
+	}
+	if t.Scope != "" {
+		fmt.Fprintf(w, ", scope %s", t.Scope)
 	}
 	fmt.Fprintf(w, "; made by %s", t.Creator)
 	if t.CreatorSession != "" {

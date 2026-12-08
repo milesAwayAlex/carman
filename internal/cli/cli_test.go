@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"carman/internal/memory"
+	"carman/internal/scopetag"
 	"carman/internal/server"
 )
 
@@ -634,7 +635,8 @@ func TestARepositoryHasOneScopeWhereverItIsCheckedOut(t *testing.T) {
 		local:      "repo:scratch",
 		localTree:  "repo:scratch",
 		pathRemote: "repo:mirror",
-		plain:      "repo:notes",
+		// Outside any repository there is none (ADR new-task-scope).
+		plain: noRepository,
 	} {
 		if got := c.sessionScope(dir); len(got) != 1 || got[0] != want {
 			t.Errorf("scope of %s = %q, want %q", strings.TrimPrefix(dir, root), got, want)
@@ -1243,5 +1245,74 @@ func TestR2_ARoutineInASessionIsOneConversation(t *testing.T) {
 	if len(calls) != 1 || !has(calls[0].args, "--session-id", next) || !strings.Contains(calls[0].prompt, "Tidy the memory.") ||
 		!strings.Contains(calls[0].prompt, "merged half the duplicates") {
 		t.Errorf("the successor's attempt: %v, prompt %q", calls, calls[0].prompt)
+	}
+}
+
+// R4: a session in no repository that was given no scope (a task's session
+// in /session/work) is not given one made of its directory's name, which no
+// other session would share. It is shown what applies everywhere and no
+// repository's entries, --here is refused with what to say instead, and a
+// scope given to it (CMEM_SCOPE, as a task's pod is) is its scope.
+func TestR4ASessionInNoRepositoryHasNoScopeMadeOfItsDirectory(t *testing.T) {
+	work := filepath.Join(t.TempDir(), "work")
+	if err := os.MkdirAll(work, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	svc, _, _ := newService(t)
+	svc.ok("", "note", "--kind", "fact", "--human", "alex", "--scope", "repo:github.com/acme/billing", "Invoices are rounded half-even.")
+	svc.ok("", "note", "--kind", "preference", "--human", "alex", "--global", "Answers start with the conclusion.")
+	svc.env["CMEM_DIR"] = work
+
+	if _, stderr, code := svc.run("", "scope"); code == 0 || !strings.Contains(stderr, "no git repository") {
+		t.Errorf("cmem scope in no repository: exit %d, stderr %q", code, stderr)
+	}
+	_, stderr, code := svc.run("", "note", "--kind", "fact", "--human", "alex", "--here", "The newsletter goes out on Mondays.")
+	if code == 0 {
+		t.Fatalf("a note --here in no repository was recorded")
+	}
+	expectContains(t, stderr, "--global", "--scope repo:HOST/OWNER/NAME")
+	if out := svc.ok("", "recall", "--everywhere", "--json", "newsletter"); strings.Contains(out, "Mondays") || strings.Contains(out, "repo:work") {
+		t.Errorf("a refused note was recorded:\n%s", out)
+	}
+	if _, stderr, code := svc.run("", "note", "--kind", "fact", "--human", "alex", "--scope", "", "x y z"); code == 0 {
+		t.Errorf("a note with an empty --scope was recorded: %s", stderr)
+	}
+	// The scope is reserved: nothing is stored under it, said outright either.
+	if _, stderr, code := svc.run("", "note", "--kind", "fact", "--human", "alex", "--scope", noRepository, "The newsletter goes out on Mondays."); code == 0 ||
+		!strings.Contains(stderr, "reserved") {
+		t.Errorf("a note --scope %s: exit %d, %q", noRepository, code, stderr)
+	}
+
+	raw, _ := json.Marshal(map[string]any{"hook_event_name": "SessionStart", "session_id": "s-work", "source": "startup", "cwd": work})
+	index, _, _ := svc.run(string(raw), "hook", "claude-code")
+	expectContains(t, index, "start with the conclusion", "apply everywhere (this session is in no repository",
+		"`--here` is refused: `--scope repo:HOST/OWNER/NAME`")
+	if strings.Contains(index, "rounded half-even") || strings.Contains(index, "repo:work") {
+		t.Errorf("a session in no repository is shown a repository's entries, or a scope of its directory:\n%s", index)
+	}
+	expectContains(t, svc.ok("", "recall", "how", "are", "invoices", "rounded"), "entries about other repositories", "repo:github.com/acme/billing")
+
+	// A task that names its repository gives its session that scope.
+	svc.env["CMEM_SCOPE"] = "repo:github.com/acme/billing"
+	expectContains(t, svc.ok("", "note", "--kind", "fact", "--human", "alex", "--here", "Credit notes are numbered apart from invoices."),
+		"[repo:github.com/acme/billing]")
+	index, _, _ = svc.run(string(raw), "hook", "claude-code")
+	expectContains(t, index, "for repo:github.com/acme/billing", "rounded half-even")
+}
+
+// R4: whatever a real remote's scope is, a task or a queue item can name
+// it: the dispatcher's check of a scope takes every tag cmem makes of one.
+func TestR4EveryRemotesScopeCanBeNamedForATask(t *testing.T) {
+	for _, remote := range []string{"git@github.com:Acme/Billing.git", "https://github.com/acme/billing/", "ssh://git@git.example.org:2222/platform/ledger.git",
+		"https://gitlab.com/Group/Sub/Tool.git", "git@github.com:acme/.github.git", "git@git_host.internal:acme/tools.git", "https://git.example.org/tools.git",
+		"git@github-work:acme/billing_tool.git", "git@git.example.org:acme/a%20b.git", "https://x-token:not-a-real-secret@github.com/acme/billing"} {
+		name, ok := canonicalRemote(remote)
+		if !ok {
+			t.Errorf("%s: no name", remote)
+			continue
+		}
+		if got, err := scopetag.Repo("repo:" + name); err != nil || got != "repo:"+name {
+			t.Errorf("%s: scope repo:%s is refused for a task: %q, %v", remote, name, got, err)
+		}
 	}
 }

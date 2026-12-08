@@ -1024,3 +1024,83 @@ func TestR7ASessionRecordsTheTierAskedAndAnswered(t *testing.T) {
 		t.Errorf("no tiers: %+v", p)
 	}
 }
+
+// R4: a task that names its repository gives its sessions that scope in
+// their pods (CMEM_SCOPE), over its agent's; its children and the task
+// that follows it inherit it; a task that names none keeps its agent's,
+// and with none of either its pod is given none (ADR new-task-scope).
+func TestR4ATasksScopeIsItsSessionsMemoryScope(t *testing.T) {
+	ctx := context.Background()
+	h := newHarness(t)
+	scopeOf := func(task records.Task) (Profile, string, bool) {
+		t.Helper()
+		if len(task.Sessions) == 0 {
+			t.Fatalf("task %s has no session", task.Title)
+		}
+		s, _, _ := h.records.Session(ctx, task.Sessions[0])
+		var spec dispatch.TaskSpec
+		for _, x := range h.submitted {
+			if x.ID == "lifecycle-start/"+s.ID {
+				spec = x
+			}
+		}
+		a := dispatch.Attempt{Task: spec, Number: 1, Name: dispatch.AttemptName(spec.ID, 1)}
+		if err := h.starter.Start(ctx, a); err != nil {
+			t.Fatal(err)
+		}
+		c := asList(kube.Dig(h.api.jobs[kube.JobName(spec.ID, 1)], "spec", "template", "spec", "containers"))[0].(map[string]any)
+		v, ok := env(c)["CMEM_SCOPE"]
+		return s.Profile, v, ok
+	}
+	if _, err := h.records.CreateAs(ctx, "owner", "", records.NewTask{Title: "x", Agent: "builder", Scope: "repo:work"}); err == nil {
+		t.Errorf("a task named a scope that is no repository's tag")
+	}
+	parent, err := h.records.CreateAs(ctx, "owner", "", records.NewTask{Title: "billing", Brief: "Do it", Agent: "builder", Scope: "repo:GitHub.com/Acme/Billing"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if parent.Scope != "repo:github.com/acme/billing" {
+		t.Errorf("task scope = %q; want the canonical tag", parent.Scope)
+	}
+	if p, v, ok := scopeOf(parent); p.Scope != parent.Scope || !ok || v != parent.Scope {
+		t.Errorf("profile scope %q, pod CMEM_SCOPE %q (%v); want the task's", p.Scope, v, ok)
+	}
+	child, err := h.records.CreateAs(ctx, "owner", "", records.NewTask{Title: "a part", Brief: "Do a part", Parent: parent.ID, Budget: 1000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	own, err := h.records.CreateAs(ctx, "owner", "", records.NewTask{Title: "a part elsewhere", Brief: "Do it", Parent: parent.ID, Budget: 1000, Scope: "repo:github.com/acme/ledger"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if child.Scope != parent.Scope || own.Scope != "repo:github.com/acme/ledger" {
+		t.Errorf("child scopes %q and %q; want the parent's, and its own where it names one", child.Scope, own.Scope)
+	}
+
+	// No scope named: the agent's, as its template has it; none, with none.
+	// (A harness of its own each: an agent's sessions at once are few.)
+	h = newHarness(t)
+	plain := h.task("a newsletter")
+	if p, _, ok := scopeOf(plain); p.Scope != "" || ok {
+		t.Errorf("an agent with no scope: profile scope %q, CMEM_SCOPE set %v; want none", p.Scope, ok)
+	}
+	cj := cronJob("agent-builder")
+	c := asList(kube.Dig(cj, "spec", "jobTemplate", "spec", "template", "spec", "containers"))[0].(map[string]any)
+	c["env"] = append(asList(c["env"]), map[string]any{"name": "CMEM_SCOPE", "value": "repo:github.com/acme/infra"})
+	h = newHarness(t)
+	h.api.cronjobs["agent-builder"] = cj
+	if p, v, _ := scopeOf(h.task("infra work")); p.Scope != "repo:github.com/acme/infra" || v != "repo:github.com/acme/infra" {
+		t.Errorf("an agent's scope: profile %q, CMEM_SCOPE %q", p.Scope, v)
+	}
+	h = newHarness(t)
+	h.api.cronjobs["agent-builder"] = cj
+	if p, v, _ := scopeOf(func() records.Task {
+		x, err := h.records.CreateAs(ctx, "owner", "", records.NewTask{Title: "billing too", Brief: "Do it", Agent: "builder", Scope: "repo:github.com/acme/billing"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return x
+	}()); p.Scope != "repo:github.com/acme/billing" || v != "repo:github.com/acme/billing" {
+		t.Errorf("a task's scope over its agent's: profile %q, CMEM_SCOPE %q", p.Scope, v)
+	}
+}

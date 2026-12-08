@@ -127,12 +127,14 @@ dispatcher limits [--pace] [--json]       each account's price of a point of eac
 
 The session lifecycle's tasks (ADR 0099; only where an agent's entry says lifecycle: sessions):
 dispatcher task create 'TITLE' --done 'CRITERION' [--brief 'TEXT'|-] [--agent A] [--tier T|--model M] [--effort LEVEL]
-        [--budget TOKENS] [--deadline 2h|TIME] [--parent ID] [--top]
+        [--budget TOKENS] [--deadline 2h|TIME] [--parent ID] [--top] [--scope repo:HOST/OWNER/NAME]
                                           the owner's, his machine's, an agent's whose entry says addsItems (on the
                                           owner's behalf, so many a day); in a task's session: a child of its task, at
                                           most three deep, on its parent's budget and deadline (--top: a top-level one);
                                           --tier: a tier of the installation's (check, scoped, work, hard), its model
-                                          and effort; a tier's name given as --model is the same
+                                          and effort; a tier's name given as --model is the same; --scope: the
+                                          repository its sessions' memory is about (CMEM_SCOPE), over the agent's;
+                                          a child or a task --follows takes its parent's, or that task's
 dispatcher task create 'DECIDE: QUESTION' --decide --brief-file FILE
                                           in a task's session: a child on the strongest model to make a decision the
                                           session could not after gathering data (one per task unless given more); it
@@ -161,8 +163,9 @@ dispatcher priority [list]                    the priorities, their parts of the
 dispatcher priority set NAME --share N [--default] [--note 'WORDS']
                                               the owner's or his machine's: make or change one; a part is a share of the sum
 dispatcher priority remove NAME               the same: remove one with nothing waiting under it
-dispatcher priority add NAME 'WHAT' [--hard] [--tier T|--model M] [--effort LEVEL] [--kind LABEL] [--first]
-                                              the same: something to be done under it; --hard: for the strongest model.
+dispatcher priority add NAME 'WHAT' [--hard] [--tier T|--model M] [--effort LEVEL] [--kind LABEL] [--scope repo:HOST/OWNER/NAME] [--first]
+                                              the same: something to be done under it; --hard: for the strongest model;
+                                              --scope: the repository its run's memory is about, over the agent's.
                                               An agent whose entry says addsItems: N may too, N a day, on the owner's
                                               behalf: recorded and sent as its, with its session (not --first);
                                               for the strongest model, only within its addsHardItems

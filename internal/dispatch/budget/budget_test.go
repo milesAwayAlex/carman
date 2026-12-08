@@ -374,3 +374,31 @@ func TestR7AnItemRecordsTheTierItWasAddedFor(t *testing.T) {
 		t.Fatalf("an agent's hard-tier item with no hard grant: %v", err)
 	}
 }
+
+// TestR4AnItemNamesTheRepositoryItIsAbout (ADR new-task-scope): an item
+// added with a scope records it in its canonical form; a scope that is no
+// repository's tag is refused, and so is one named after the item was added.
+func TestR4AnItemNamesTheRepositoryItIsAbout(t *testing.T) {
+	ctx := context.Background()
+	s := service()
+	if _, err := s.Set(ctx, owner, Priority{Name: "platform", Share: 1}); err != nil {
+		t.Fatal(err)
+	}
+	a, err := s.Change(ctx, owner, Change{Priority: "platform", Title: "a", Scope: " repo:GitHub.com/Acme/Billing"})
+	if err != nil || a.Scope != "repo:github.com/acme/billing" {
+		t.Fatalf("an item with a scope: %+v %v", a, err)
+	}
+	if _, err := s.Change(ctx, owner, Change{Priority: "platform", Title: "b", Scope: "repo:work"}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("a scope that is no repository's: %v", err)
+	}
+	if _, err := s.Change(ctx, owner, Change{ID: a.ID, Scope: "repo:github.com/acme/ledger"}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("a scope named after: %v", err)
+	}
+	b, err := s.Change(ctx, owner, Change{Priority: "platform", Title: "b"})
+	if err != nil || b.Scope != "" {
+		t.Fatalf("an item with none: %+v %v", b, err)
+	}
+	if a, err = s.Change(ctx, owner, Change{ID: a.ID, State: Started}); err != nil || a.Scope != "repo:github.com/acme/billing" {
+		t.Fatalf("the scope after a change: %+v %v", a, err)
+	}
+}

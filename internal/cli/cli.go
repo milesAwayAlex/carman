@@ -55,7 +55,8 @@ Remember:
             cmem note --kind pitfall --here --human Alex "Run tofu fmt -recursive before every commit."
         KIND        preference (how someone wants things done), pitfall (a
                     mistake to avoid), procedure (how to do something), or fact.
-        --here      it is true of this repository only.
+        --here      it is true of this repository only (CMEM_SCOPE's where set;
+                    refused in no repository: name one with --scope).
         --global    it would also hold in another repository.
         --human NAME    the user told you or corrected you. Use their name, or
                     "user". Only a session with a person in it can say this.
@@ -164,7 +165,8 @@ For harnesses (what puts memory in front of an agent without it asking):
   cmem scope [DIR]
         The scope tag of the repository DIR (or this directory) belongs to.
         It comes from the repository's origin remote, so it is the same in
-        every checkout: repo:github.com/owner/name.
+        every checkout: repo:github.com/owner/name. Outside any repository,
+        with no CMEM_SCOPE, there is none, and it says so.
   cmem hook [--part N] claude-code
         A Claude Code hook: reads the hook's JSON on standard input and answers
         with the index or a flashback, whichever fits the event. Claude Code
@@ -275,8 +277,14 @@ var timeZero time.Time
 // list is a flag that may be given several times.
 type list []string
 
-func (l *list) String() string     { return strings.Join(*l, ",") }
-func (l *list) Set(v string) error { *l = append(*l, v); return nil }
+func (l *list) String() string { return strings.Join(*l, ",") }
+func (l *list) Set(v string) error {
+	if strings.TrimSpace(v) == "" {
+		return errors.New("an empty value")
+	}
+	*l = append(*l, v)
+	return nil
+}
 
 // parse reads the flags and returns the remaining words joined as text.
 func (c *command) parse(args []string) (string, error) {
@@ -789,7 +797,16 @@ func (c *command) note(args []string) error {
 		if err != nil {
 			return err
 		}
-		if hereScope = c.sessionScope(dir); req.Replaces == "" {
+		hereScope = c.sessionScope(dir)
+		switch {
+		case slices.Contains(hereScope, noRepository) && req.Replaces != "":
+			hereScope = nil // a replacement keeps the old entry's scope, and there is no other to suggest
+		case slices.Contains(hereScope, noRepository):
+			return errors.New("--here names this repository, and this session is in none and was given no scope (CMEM_SCOPE). " +
+				"Say --global if the note holds everywhere, or --scope repo:HOST/OWNER/NAME for the repository it is about " +
+				"(`cmem scope` prints it in a checkout of it). A task or a queue item about one repository names it with --scope, " +
+				"and its session is given it")
+		case req.Replaces == "":
 			req.Scope = append(req.Scope, hereScope...)
 		}
 	}
@@ -1225,6 +1242,14 @@ const indexHelpAsk = "then who it is for: `--here` when it is true of this repos
 	"does things everywhere); then where it came from, then the text: `--human NAME` when the user told you or " +
 	"corrected you "
 
+// indexHelpAskNoRepository is indexHelpAsk for a session in no repository
+// that was given no scope, where --here is refused (ADR new-task-scope).
+const indexHelpAskNoRepository = "then who it is for: this session is in no repository and was given no scope, so " +
+	"`--here` is refused: `--scope repo:HOST/OWNER/NAME` when it is true of one repository only (`cmem scope DIR` " +
+	"prints its tag in a checkout of it), or `--global` when it would also hold in another repository (what the " +
+	"user prefers, how their machine is set up, how their team or organisation does things everywhere); then " +
+	"where it came from, then the text: `--human NAME` when the user told you or corrected you "
+
 // indexHelpCorrect says how to correct an entry. It does not offer --amends
 // for one fact in a long entry: a wording that did was tried on the transfer
 // benchmark and changed nothing. With either text every agent's first move
@@ -1253,10 +1278,7 @@ const indexHelp = "Search the rest with `cmem recall WORDS`. `cmem get ID` shows
 
 func indexText(resp server.IndexResponse, scope []string) string {
 	var b strings.Builder
-	about := ""
-	if len(scope) > 0 {
-		about = " for " + strings.Join(scope, ", ")
-	}
+	about := scopeWords(scope)
 	switch {
 	case resp.Total == 0:
 		fmt.Fprintf(&b, "Long-term memory (cmem) has no entries%s yet.\n", about)

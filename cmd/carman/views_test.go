@@ -271,23 +271,24 @@ func TestR2QueueIsAddedTo(t *testing.T) {
 	asked := 0
 	def := func() (string, error) { asked++; return "general", nil }
 	for in, want := range map[string]string{
-		"add|Write the report":                          "priority|add|general|Write the report",
-		"add|Write|the|report":                          "priority|add|general|Write the report",
-		"add|--hard|Fix it|--model|heavy-model|--first": "priority|add|general|--hard|--model|heavy-model|--first|Fix it",
-		"add|Fix it|--in|platform":                      "priority|add|platform|Fix it",
-		"drop|general-3":                                "priority|drop|general-3",
-		"first|general-3":                               "priority|first|general-3",
-		"again|general-3":                               "priority|again|general-3",
+		"add|Write the report":                            "priority|add|general|Write the report",
+		"add|Write|the|report":                            "priority|add|general|Write the report",
+		"add|--hard|Fix it|--model|heavy-model|--first":   "priority|add|general|--hard|--model|heavy-model|--first|Fix it",
+		"add|Fix it|--in|platform":                        "priority|add|platform|Fix it",
+		"add|Fix it|--scope|repo:github.com/acme/billing": "priority|add|general|--scope|repo:github.com/acme/billing|Fix it",
+		"drop|general-3":                                  "priority|drop|general-3",
+		"first|general-3":                                 "priority|first|general-3",
+		"again|general-3":                                 "priority|again|general-3",
 	} {
 		got, err := queueAsk(strings.Split(in, "|"), def)
 		if err != nil || strings.Join(got, "|") != want {
 			t.Errorf("%s: %q, %v; want %q", in, strings.Join(got, "|"), err, want)
 		}
 	}
-	if asked != 3 {
-		t.Errorf("the default priority was asked for %d times, want 3: only when none is named", asked)
+	if asked != 4 {
+		t.Errorf("the default priority was asked for %d times, want 4: only when none is named", asked)
 	}
-	for _, bad := range []string{"add", "add|--hard", "add|x|--share|2", "add|x|--model", "add|x|--in", "drop", "drop|a|b", "set|x", "remove|x", "list", "start|x", "done|x", "again|--all"} {
+	for _, bad := range []string{"add", "add|--hard", "add|x|--share|2", "add|x|--model", "add|x|--in", "add|x|--scope", "drop", "drop|a|b", "set|x", "remove|x", "list", "start|x", "done|x", "again|--all"} {
 		if got, err := queueAsk(strings.Split(bad, "|"), def); err == nil {
 			t.Errorf("%s is asked of the client: %v", bad, got)
 		}

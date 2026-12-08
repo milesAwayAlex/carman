@@ -103,7 +103,7 @@ func clientCommand(c config, word string, ask []string, owner bool, environ []st
 }
 
 // queueUsage is what may follow carman queue.
-const queueUsage = "carman queue | carman queue add 'WHAT' [--in PRIORITY] [--hard] [--model MODEL] [--first] | carman queue drop|first|again ID"
+const queueUsage = "carman queue | carman queue add 'WHAT' [--in PRIORITY] [--hard] [--model MODEL] [--scope repo:HOST/OWNER/NAME] [--first] | carman queue drop|first|again ID"
 
 // queueAsk is what the client is asked for a change to the queue (the
 // list of ADR 0077): dispatcher priority add|drop|first|again. An item is
@@ -124,7 +124,7 @@ func queueAsk(args []string, defaultPriority func() (string, error)) ([]string, 
 			switch a := args[i]; {
 			case a == "--hard" || a == "--first":
 				flags = append(flags, a)
-			case (a == "--model" || a == "--in") && i+1 < len(args) && args[i+1] != "" && !strings.HasPrefix(args[i+1], "-"):
+			case (a == "--model" || a == "--in" || a == "--scope") && i+1 < len(args) && args[i+1] != "" && !strings.HasPrefix(args[i+1], "-"):
 				i++
 				if a == "--in" {
 					in = args[i]

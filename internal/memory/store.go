@@ -20,6 +20,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"carman/internal/scopetag"
 )
 
 var (
@@ -648,6 +650,11 @@ func (s *Store) entryNote(e NewEntry, supersedes string, with ...note) (note, er
 		return note{}, fmt.Errorf("%w: unknown author %q", ErrInvalid, e.CreatedBy)
 	case len(e.Sources) == 0:
 		return note{}, ErrNoSource
+	case slices.Contains(e.Scope, scopetag.NoRepository):
+		// Reserved, so that a session in no repository is shown nothing
+		// but what applies everywhere (ADR new-task-scope).
+		return note{}, fmt.Errorf("%w: the scope %s is reserved for a session in no repository, and nothing is stored under it; "+
+			"say --global, or --scope repo:HOST/OWNER/NAME for the repository the entry is about", ErrInvalid, scopetag.NoRepository)
 	}
 	// A text that ends in the line Part adds was copied from a list or a
 	// search result, and is only the beginning of an entry.

@@ -13,6 +13,7 @@ import (
 	"carman/internal/dispatch/budget"
 	"carman/internal/dispatch/message"
 	"carman/internal/modeltier"
+	"carman/internal/scopetag"
 )
 
 // Service keeps the records and says who may change them.
@@ -340,6 +341,10 @@ type NewTask struct {
 	// Follows is a finished task this one goes on from: new work asked of
 	// it after it finished (ADR 0101).
 	Follows string `json:"follows,omitempty"`
+	// Scope is the repository its sessions' memory is about, as `cmem
+	// scope` names it; empty: its parent's, or the one it follows, or
+	// its agent's (ADR new-task-scope).
+	Scope string `json:"scope,omitempty"`
 }
 
 // tierOf reads a tier's name given for a task, as its Tier or its Model:
@@ -555,6 +560,15 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 	case in.Budget < 0:
 		return Task{}, fmt.Errorf("%w: a budget is a number of weighted tokens", ErrInvalid)
 	}
+	if strings.TrimSpace(in.Scope) != "" {
+		tag, err := scopetag.Repo(in.Scope)
+		if err != nil {
+			return Task{}, fmt.Errorf("%w: %v", ErrInvalid, err)
+		}
+		in.Scope = tag
+	} else {
+		in.Scope = ""
+	}
 	in.Follows = strings.TrimSpace(in.Follows)
 	if in.Follows != "" {
 		f, ok, err := s.Store.Task(ctx, in.Follows)
@@ -566,6 +580,10 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 		}
 		if !Finished(f.State) {
 			return Task{}, fmt.Errorf("%w: task %s is %s; a task follows a finished one (work on an open task is its own, or its child)", ErrInvalid, f.ID, f.State)
+		}
+		// New work on a finished task is about what it was about.
+		if in.Scope == "" {
+			in.Scope = f.Scope
 		}
 	}
 	parent := in.Parent
@@ -584,7 +602,7 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 	}
 	t := Task{ID: id, Title: in.Title, Brief: in.Brief, Done: in.Done, Creator: a.who,
 		CreatorSession: a.session, Agent: in.Agent, Model: in.Model, Effort: in.Effort, TierAsked: tierAsked, Budget: in.Budget,
-		Deadline: in.Deadline.UTC(), Follows: in.Follows, State: Open, Depth: 1, Created: now, Changed: now, Decision: in.Decide}
+		Deadline: in.Deadline.UTC(), Follows: in.Follows, Scope: in.Scope, State: Open, Depth: 1, Created: now, Changed: now, Decision: in.Decide}
 	if a.dispatcher {
 		t.OnBehalf, t.Message = a.onBehalf, in.Message
 		t.Routine, t.Scheduled = in.Routine, in.Scheduled
@@ -675,6 +693,11 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 			}
 			if t.Agent == "" {
 				t.Agent = p.Agent
+			}
+			// A child is about what its parent is about, unless it names
+			// a repository of its own.
+			if t.Scope == "" {
+				t.Scope = p.Scope
 			}
 			inherited := t.Model == "" && t.Agent == p.Agent
 			effortInherited := false
