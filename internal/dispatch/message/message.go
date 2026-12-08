@@ -335,6 +335,9 @@ type Caller struct {
 	Agent  string
 	Pod    string
 	PodUID string
+	// Session is the lifecycle session the pod was made for, by its labels
+	// (ADR 0099): what the meter charges all the pod's use to.
+	Session string
 }
 
 func (c Caller) String() string {

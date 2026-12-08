@@ -130,8 +130,21 @@ func (a *Addresses) find(ip string) (message.Caller, bool) {
 			agent = ""
 		}
 	}
-	return message.Caller{Agent: agent, Pod: p.Metadata.Name, PodUID: p.Metadata.UID}, true
+	c := message.Caller{Agent: agent, Pod: p.Metadata.Name, PodUID: p.Metadata.UID}
+	// A pod the session runner made for one session (labels it sets, in a
+	// namespace agents make no pods in): its use is that session's. Not in
+	// the sandbox, whose pods say what they like.
+	if !a.Trials && p.Metadata.Labels[LabelLifecycle] == "session" {
+		c.Session = p.Metadata.Labels[LabelSession]
+	}
+	return c, true
 }
+
+// The labels of a pod made for a lifecycle session (the session runner's).
+const (
+	LabelSession   = "session"
+	LabelLifecycle = "lifecycle"
+)
 
 // Sure is Lookup for a decision that must not rest on an old table (a
 // credential kept for named agents): it answers only from a table the

@@ -829,6 +829,14 @@ if command -v helm >/dev/null; then
     opened="$("${metered[@]}" --set egress.model.trials.enabled=true)"
     grep -A1 'name: METER_TRIAL_MODELS' <<<"$opened" | grep -qF "value: \"$(sed -n 's/^  model: \(claude-[a-z0-9-]*\)$/\1/p' charts/carman/values.yaml | head -1)\"" ||
         { echo "trials are not kept to the cheapest model by default" >&2; exit 1; }
+    # A sandbox pod names its own trial: trials together are held to a
+    # count of tokens (ADR new-meter-attribution), written as a whole number.
+    grep -A1 'name: METER_TRIAL_TOKENS' <<<"$opened" | grep -qF 'value: "4000000"' ||
+        { echo "trials are not held to a count of tokens by default" >&2; exit 1; }
+    "${metered[@]}" --set egress.model.trials.enabled=true --set egress.model.trials.tokens=null | grep -A1 'name: METER_TRIAL_TOKENS' | grep -qF 'value: "4000000"' ||
+        { echo "a values file without trials.tokens lifts the trials' count of tokens" >&2; exit 1; }
+    "${metered[@]}" --set egress.model.trials.enabled=true --set egress.model.trials.tokens=0 | grep -A1 'name: METER_TRIAL_TOKENS' | grep -qF 'value: "0"' ||
+        { echo "trials.tokens 0 is not rendered as no limit" >&2; exit 1; }
     [ "$(grep -c 'name: egress-meter-reads-trials' <<<"$opened")" = 3 ] && grep -q 'name: trial-agents-reach-the-model' <<<"$opened" && awk '/name: proxy-admits-only-agents/,/^---/' <<<"$opened" | grep -q 'reaches-the-model' ||
         { echo "the meter's right over the sandbox's pods, or the trials' way to it, is not rendered" >&2; exit 1; }
     awk '/name: trial-agents-reach-the-model/,/^---/' <<<"$opened" | grep -q 'port: 3131' && ! awk '/name: trial-agents-reach-the-model/,/^---/' <<<"$opened" | grep -q 3128 ||

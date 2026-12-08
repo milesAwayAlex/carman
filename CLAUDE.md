@@ -407,8 +407,9 @@ Built so far:
   proposed): with `egress.model.trials.enabled` the meter listens on a port
   of its own for trials, which serves the model and nothing else, knows a
   caller by its pod in the sandbox (labels `trial` and `agent`), records
-  its use as `trial/TRIAL/AGENT`, and passes only the models and the count
-  of requests a day the installation allows. `scripts/trial.sh` with
+  its use as `trial/TRIAL/AGENT`, and passes only the models and the counts
+  of requests and weighted tokens a day the installation allows (a pod
+  there names its trial itself; ADR new-meter-attribution, proposed). `scripts/trial.sh` with
   `TRIAL_MODEL` and `TRIAL_AGENT_BASE` gives a trial's agents that address,
   a placeholder, and an image with the harness and the checkout's code.
 
