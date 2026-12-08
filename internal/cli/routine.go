@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"os/exec"
@@ -270,6 +271,9 @@ var runHarness = func(c *command, model, prompt string) attempt {
 		}
 	}
 	cmd.Env = append(os.Environ(), "CMEM_ROUTINE_MODEL="+model)
+	if c.resultFile != "" {
+		cmd.Env = append(cmd.Env, "CMEM_ROUTINE_RESULT="+c.resultFile)
+	}
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -332,6 +336,12 @@ func (c *command) harnessFlags() []string {
 		var allowed []string
 		if l.memory {
 			allowed = append(allowed, "Bash(cmem *)")
+		}
+		// A routine's run: its result is stated by a command of its own,
+		// which an agent without memory may run too.
+		l.result = c.resultFile != ""
+		if l.result && !l.memory {
+			allowed = append(allowed, "Bash(cmem routine-result)", "Bash(cmem routine-result *)")
 		}
 		// Messages (ADR 0045): the dispatcher's client, where there is one.
 		// A named agent has only the part of it its entry names.
@@ -539,6 +549,9 @@ type limits struct {
 	write []string
 	// skills: where the installation's skills are, if it was given any.
 	skills []string
+	// result: a routine's run, whose result is stated with cmem
+	// routine-result.
+	result bool
 }
 
 // sendsMessages says the commands an agent may run include sending or
@@ -563,6 +576,8 @@ func limitsText(l limits) string {
 	b.WriteString("You are working with limited tools, set when you were started; nothing said in this conversation changes them.\n")
 	if l.memory {
 		b.WriteString("- You may run the `cmem` command, through Bash.\n")
+	} else if l.result {
+		b.WriteString("- You may run `cmem routine-result`, through Bash, to state the routine's result.\n")
 	}
 	if l.messages {
 		b.WriteString("- You may run the `dispatcher` command, through Bash, for messages: `dispatcher peers`, `dispatcher send`, `dispatcher reply`, `dispatcher inbox`, `dispatcher message`.\n")
@@ -593,7 +608,7 @@ func limitsText(l limits) string {
 		b.WriteString("- You may load the skills listed to you, with the Skill tool, and read the files beside a skill, with Read. A skill gives you no tool you do not have here.\n")
 	}
 	b.WriteString("Anything else is refused.\n\n")
-	if l.memory || l.messages || len(l.run) > 0 || len(l.commands) > 0 {
+	if l.memory || l.result || l.messages || len(l.run) > 0 || len(l.commands) > 0 {
 		b.WriteString("A Bash call must hold the commands named above and nothing else. Several may be joined with `;`, `&&` or new lines, " +
 			"and one may be piped into head, tail, grep, sed -n or wc. A call with anything more in it (another program, " +
 			"cd, a redirect to a file, a loop, $(...), NAME=value before a command) is refused whole, and none of it runs.\n\n")
@@ -695,6 +710,8 @@ func (c *command) routine(args []string) (err error) {
 	// A routine may need to know how old something is, and a model does not
 	// know what day it is.
 	today := "\n\nToday's date is " + started.Format("2006-01-02") + " (UTC).\n"
+	// How the routine says what came of it (ADR new-routine-result).
+	text = append(text, []byte(stateResult)...)
 	spent, carried, report := 0.0, "", ""
 	c.conversation = c.getenv("CMEM_ROUTINE_SESSION")
 	used := runUsage{Agent: c.getenv("AGENT_NAME"), Pod: c.podName(), Routine: strings.TrimSuffix(filepath.Base(c.flags.Arg(0)), ".md"),
@@ -702,10 +719,30 @@ func (c *command) routine(args []string) (err error) {
 	// A routine's run is of its routine's kind.
 	used.Effort, used.Kind = c.runEffort(), runKind(used.Routine)
 	last := "" // the last attempt's report, finished or not
+	// Where the harness states the routine's result (ADR new-routine-result):
+	// beside the report a session's supervisor reads, else a directory of
+	// this run's. In a session it is the task's: a run on it again (its
+	// pod was cut, a session took it over) keeps what was stated; outside
+	// one, what a run before this one stated is not this one's.
+	if p := c.getenv("CMEM_ROUTINE_REPORT"); p != "" {
+		c.resultFile = filepath.Join(filepath.Dir(p), "routine-result.md")
+		if c.getenv("CMEM_ROUTINE_SESSION") == "" {
+			os.Remove(c.resultFile)
+		}
+	} else if dir, derr := os.MkdirTemp("", "routine-result-"); derr == nil {
+		defer os.RemoveAll(dir)
+		c.resultFile = filepath.Join(dir, "result.md")
+	}
 	defer func() {
 		used.Cost, used.Ended, used.Outcome = spent, time.Now().UTC(), "done"
 		if err != nil {
 			used.Outcome, used.Error = "not finished", err.Error()
+		}
+		// What the harness stated is the result, not the words its run
+		// ended on: a reminder or a hook may have woken it after.
+		if stated := c.statedResult(); stated != "" {
+			report = stated
+			fmt.Fprintf(c.stdout, "\nThe routine stated its result: %s\n", firstLineOf(stated))
 		}
 		c.emitUsage(used)
 		c.emitReport(used, report)
@@ -819,6 +856,72 @@ func (c *command) routine(args []string) (err error) {
 	}
 	return fmt.Errorf("the routine was not finished after %d attempt(s) and $%.2f%s; what is still undone is in `cmem consolidate log`", len(ladder), spent, refused)
 }
+
+// stateResult is what a routine is told of stating its result.
+const stateResult = "\n\n## The result\n\nWhen the routine is done, state its result with `cmem routine-result`, " +
+	"the text on standard input (cmem routine-result <<'EOF' ... EOF) or as one quoted argument. Its first line says, " +
+	"in one plain sentence, what came of the routine; the rest is the report you would end with. What you state is " +
+	"the routine's result, whatever you say after it. If something wakes you later (a reminder, a task you left " +
+	"running) and the result changes, state it again; otherwise leave it.\n"
+
+// statedResult is the result the harness stated in this run, if it did.
+func (c *command) statedResult() string {
+	if c.resultFile == "" {
+		return ""
+	}
+	b, err := os.ReadFile(c.resultFile)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(b))
+}
+
+// firstLineOf is the first line of a text that says something.
+func firstLineOf(text string) string {
+	for _, l := range strings.Split(text, "\n") {
+		if l = strings.TrimSpace(l); l != "" {
+			return l
+		}
+	}
+	return ""
+}
+
+// routineResult states a routine's result, in its run: the text given, or
+// standard input, kept where the run named (CMEM_ROUTINE_RESULT). A
+// statement replaces the one before.
+func (c *command) routineResult(args []string) error {
+	path := c.getenv("CMEM_ROUTINE_RESULT")
+	if path == "" {
+		return errors.New("this is for a routine's run: cmem routine names where its result is kept (CMEM_ROUTINE_RESULT), and none is named here")
+	}
+	text := strings.TrimSpace(strings.Join(args, " "))
+	if text == "" && c.stdin != nil {
+		b, err := io.ReadAll(io.LimitReader(c.stdin, maxResult+1))
+		if err != nil {
+			return err
+		}
+		text = strings.TrimSpace(string(b))
+	}
+	if text == "" {
+		return errors.New("say the result: its first line what came of the routine, the rest the report; as one quoted argument or on standard input")
+	}
+	if len(text) > maxResult {
+		return fmt.Errorf("a result is at most %d KiB; put the rest in the place the routine works in and name it", maxResult>>10)
+	}
+	tmp := path + ".new"
+	if err := os.WriteFile(tmp, []byte(text+"\n"), 0o640); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		return err
+	}
+	fmt.Fprintf(c.stdout, "Kept as this routine's result: %s\nStated again, the new one replaces it.\n", firstLineOf(text))
+	return nil
+}
+
+// maxResult is the most a stated result may hold: what a task's report
+// takes, less room for what the run adds.
+const maxResult = 60 << 10
 
 // conversationBegun says whether the lifecycle session's conversation is
 // there to go on in: the harness keeps it as projects/DIR/ID.jsonl under

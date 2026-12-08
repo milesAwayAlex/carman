@@ -388,7 +388,8 @@ script: the commit and the subjects of the commits since the one before;
 any agent reads the latest with `dispatcher deployed`, and its pod's
 image is `AGENT_IMAGE`),
 and messages and the part of a routine's report that says what it had no
-tool for and asks the owner (`routine.report`, from `cmem routine`), with
+tool for and asks the owner (`routine.report`, from `cmem routine`: the
+result the routine stated, else its last words), with
 their words only from the senders the installation lists), brings the list up to date, and asks for at most one brief. The
 dispatcher decides, calling no model: the item is agreed by the owner or
 of a kind and size the installation lets start by itself (none, by
@@ -558,7 +559,10 @@ deadline (which fails the routine's task). The task's session's first turn
 is the routine, run by `run-routine` in the session's work directory as
 any scheduled run of it (the agent's image, limits and model ladder);
 `cmem routine` runs the ladder in the session's conversation and records
-`run.usage` with the session's id. Its report is the task's result, and
+`run.usage` with the session's id. Its report is the task's result: what
+the routine stated with `cmem routine-result` (kept beside the report for
+the task, across runs of it), else its run's last words (ADR
+new-routine-result, proposed), and
 the pod finishes the task (`finish` on the idle report), done or failed;
 a failed routine's task is a notice. Its deadline is the tick's, and it
 lands at its budget or deadline as any task (ADR 0102: warned, a wrap-up
