@@ -170,21 +170,42 @@ func (s *Service) node(ctx context.Context, t Task, kids func(id string) ([]Task
 		}
 		n.Children = append(n.Children, kn)
 	}
-	last := t.Changed
-	if len(t.Sessions) > 0 {
-		ss, ok, err := s.Store.Session(ctx, t.Sessions[len(t.Sessions)-1])
-		if err != nil {
-			return n, err
-		}
-		if ok {
-			n.Latest = &ss
-			if ss.LastRequest.After(last) {
-				last = ss.LastRequest
-			}
-		}
+	latest, last, err := s.lastHappened(ctx, t)
+	if err != nil {
+		return n, err
 	}
+	n.Latest = latest
 	n.Stalled = !Finished(t.State) && t.State != Escalated && now.Sub(last) >= s.stalledAfter()
 	return n, nil
+}
+
+// lastHappened is a task's latest session, if it has one, and when
+// something last happened to the task: a change of its record or a
+// request of that session.
+func (s *Service) lastHappened(ctx context.Context, t Task) (*Session, time.Time, error) {
+	last := t.Changed
+	if len(t.Sessions) == 0 {
+		return nil, last, nil
+	}
+	ss, ok, err := s.Store.Session(ctx, t.Sessions[len(t.Sessions)-1])
+	if err != nil || !ok {
+		return nil, last, err
+	}
+	if ss.LastRequest.After(last) {
+		last = ss.LastRequest
+	}
+	return &ss, last, nil
+}
+
+// Stalled says whether a task is stalled, as the owner's view shows it,
+// and for how long nothing has happened to it.
+func (s *Service) Stalled(ctx context.Context, t Task) (bool, time.Duration, error) {
+	_, last, err := s.lastHappened(ctx, t)
+	if err != nil {
+		return false, 0, err
+	}
+	quiet := s.now().Sub(last)
+	return !Finished(t.State) && t.State != Escalated && quiet >= s.stalledAfter(), quiet, nil
 }
 
 // attention of a tree is the most urgent of its nodes.

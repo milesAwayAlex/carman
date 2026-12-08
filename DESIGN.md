@@ -1247,7 +1247,9 @@ which are the weakest parts. Three things are meant to keep that manageable:
   `CMEM_SCOPE` (ADR 0111). The item ends done with the first
   line of the answer, or failed, which nothing takes again by itself;
   where the agent runs sessions (ADR 0099), with the first line its task
-  finished with, once it has, and not the last words of a turn.
+  finished with, once it has, and not the last words of a turn; failed
+  where the task stalls unfinished after an answer, and the task
+  cancelled where the item is put back or dropped while it is open.
   The list is the owner's and his machine's to add to, and an agent's
   whose entry says `addsItems: N` (ADR 0095, proposed;
   nobody unless said): N items in any 24 hours, under a priority there

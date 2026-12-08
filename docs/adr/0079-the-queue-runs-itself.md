@@ -33,8 +33,13 @@ the queue's to end.
 Where the queue's agent runs sessions (ADR 0099), the message is made a
 task, and the item ends with the task: done with the first line the task
 finished with, failed where it failed or was cancelled, and running until
-then. The first turn's last words are not its answer: a hook's reminder
-or a wake in the same run may have had them (2026-12-08).
+then (the list says which task it waits for). The first turn's last
+words are not its answer: a hook's reminder or a wake in the same run may
+have had them (2026-12-08). A task that stalls unfinished (ADR 0099's
+view: nothing for two hours) after an answer fails its item, naming the
+task and that answer's first line, so that its place is not held for
+ever. An item put back to wait or dropped while its task is open cancels
+the task first, so that it does not run twice at once.
 
 **The model.** An item runs on the model it names (`--model`), on
 `queue.strongest` when it is marked `--hard`, and otherwise on

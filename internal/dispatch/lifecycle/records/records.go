@@ -355,6 +355,8 @@ type Handover struct {
 }
 
 // Profile is what a session runs on, frozen at its start.
+// A field added here goes on to the next session at a hand-over
+// (nextProfile) unless a first start fills it in (startFilled, its test).
 type Profile struct {
 	Image       string `json:"image,omitempty"`
 	ImageDigest string `json:"image_digest,omitempty"`

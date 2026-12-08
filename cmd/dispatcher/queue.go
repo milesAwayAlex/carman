@@ -110,13 +110,23 @@ type queueRunner struct {
 	// hold says whether work on a model waits for usage, and why.
 	hold func(ctx context.Context, model string) (bool, string)
 	// task is the lifecycle task made of an item's message, where the
-	// queue's agent runs sessions (ADR 0099); nil where it does not.
-	task func(ctx context.Context, message string) (records.Task, bool, error)
-	now  func() time.Time
-	log  *slog.Logger
+	// queue's agent runs sessions (ADR 0099), and whether it is stalled;
+	// nil where the agent does not. cancel cancels such a task.
+	task   func(ctx context.Context, message string) (queueTask, bool, error)
+	cancel func(ctx context.Context, task, why string) error
+	now    func() time.Time
+	log    *slog.Logger
 }
 
 var queueOwner = message.Caller{Owner: true}
+
+// queueTask is an item's lifecycle task: whether nothing has happened to
+// it for long (ADR 0099's stalled), and for how long.
+type queueTask struct {
+	records.Task
+	Stalled bool
+	Quiet   time.Duration
+}
 
 // model is what an item runs on.
 func (q *queueRunner) model(it budget.Item) string {
@@ -218,7 +228,12 @@ func (q *queueRunner) outcome(ctx context.Context, it budget.Item, s queueStarte
 			return "", "", true
 		}
 		if ok {
-			return taskOutcome(t)
+			// Idle and never finished: the slot is not held for ever.
+			if n := len(st.Answers); t.Stalled && n > 0 {
+				return budget.Failed, fmt.Sprintf("its task %s stalled unfinished (nothing for %s); its last answer: %s",
+					t.ID, ageShort(t.Quiet), firstLine(st.Answers[n-1].Body)), false
+			}
+			return taskOutcome(t.Task)
 		}
 	}
 	task, err := q.store.Explain(ctx, message.TaskPrefix+s.Message)
@@ -262,6 +277,32 @@ func taskOutcome(t records.Task) (state, note string, running bool) {
 		return budget.Failed, "its task was cancelled: " + first, false
 	}
 	return budget.Failed, "its task failed, saying: " + first, false
+}
+
+// Stopping cancels the lifecycle task still open on an item that is put
+// back to wait or dropped, so that the item does not run twice at once.
+func (q *queueRunner) Stopping(ctx context.Context, it budget.Item, to, by string) error {
+	if q.task == nil || q.cancel == nil {
+		return nil
+	}
+	mine, err := q.started(ctx)
+	if err != nil {
+		return err
+	}
+	s, ok := mine[it.ID]
+	if !ok {
+		return nil
+	}
+	t, ok, err := q.task(ctx, s.Message)
+	if err != nil || !ok || records.Finished(t.State) {
+		return err
+	}
+	what := map[string]string{budget.Waiting: "put back to wait", budget.Dropped: "dropped"}[to]
+	if err := q.cancel(ctx, t.ID, fmt.Sprintf("item %s was %s by %s", it.ID, what, by)); err != nil {
+		return fmt.Errorf("item %s: its task %s, still open, could not be cancelled: %w", it.ID, t.ID, err)
+	}
+	q.log.Info("a queued item's task was cancelled", "item", it.ID, "task", t.ID, "to", to, "by", by)
+	return nil
 }
 
 // Pass looks once: ends what has ended, and starts what there is room for.
@@ -320,7 +361,11 @@ func (q *queueRunner) start(ctx context.Context, it budget.Item, model string) e
 	data, _ := json.Marshal(queueStarted{Item: it.ID, Message: id, Model: model, Effort: q.effort(it), Agent: q.cfg.Agent})
 	// The item first: two dispatchers at once (a rolling restart) make one
 	// change of the list's same reading, and the other is refused.
-	if _, err := q.list.ChangeAs(ctx, "the queue", budget.Change{ID: it.ID, State: budget.Started, Note: "on " + or(model, "the agent's own model") + map[bool]string{true: ", effort " + q.effort(it)}[q.effort(it) != ""]}); err != nil {
+	note := "on " + or(model, "the agent's own model") + map[bool]string{true: ", effort " + q.effort(it)}[q.effort(it) != ""]
+	if q.task != nil {
+		note += "; waits for task " + TaskOfMessage(id) + " to finish"
+	}
+	if _, err := q.list.ChangeAs(ctx, "the queue", budget.Change{ID: it.ID, State: budget.Started, Note: note}); err != nil {
 		return err
 	}
 	if _, err := q.store.Claim(ctx, dispatch.Event{ID: TypeQueueStarted + "/" + it.ID + "/" + id, Type: TypeQueueStarted, Source: "dispatcher", Subject: it.ID, Time: q.now(), Data: data}); err != nil {
