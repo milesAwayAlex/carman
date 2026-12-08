@@ -445,3 +445,59 @@ func TestR2AnItemPutBackIsToldFirst(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// R7: an agent says it started or finished its own work, not another's:
+// an item another agent started, or the queue sent to another agent, and
+// one already done, dropped or failed stay as they are; the queue's agent
+// says it of the item it was sent.
+func TestR7AnAgentMarksOnlyItsOwnWork(t *testing.T) {
+	ctx := context.Background()
+	s := service()
+	s.QueueAgent = "worker"
+	if _, err := s.Set(ctx, owner, Priority{Name: "platform", Share: 1}); err != nil {
+		t.Fatal(err)
+	}
+	add := func(title string) Item {
+		it, err := s.Change(ctx, owner, Change{Priority: "platform", Title: title})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return it
+	}
+	other := message.Caller{Agent: "other", Pod: "other-0"}
+	worker := message.Caller{Agent: "worker", Pod: "worker-0"}
+	sent, theirs, finished, failed := add("sent to the worker"), add("taken by another"), add("done"), add("failed")
+	if _, err := s.ChangeAs(ctx, "the queue", Change{ID: sent.ID, State: Started}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Change(ctx, other, Change{ID: theirs.ID, State: Started}); err != nil {
+		t.Fatalf("an agent taking a waiting item: %v", err)
+	}
+	if _, err := s.Change(ctx, owner, Change{ID: finished.ID, State: Done}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ChangeAs(ctx, "the queue", Change{ID: failed.ID, State: Failed}); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		what string
+		id   string
+		to   string
+	}{
+		{"finished an item the queue sent another agent", sent.ID, Done},
+		{"finished an item another agent started", theirs.ID, Done},
+		{"started again an item that is done", finished.ID, Started},
+		{"started an item that failed", failed.ID, Started},
+		{"finished an item that failed", failed.ID, Done},
+	} {
+		if _, err := s.Change(ctx, agent, Change{ID: c.id, State: c.to}); !errors.Is(err, ErrForbidden) {
+			t.Errorf("an agent %s: %v; want forbidden", c.what, err)
+		}
+	}
+	if it, err := s.Change(ctx, worker, Change{ID: sent.ID, State: Done, Note: "merged"}); err != nil || it.State != Done {
+		t.Errorf("the queue's agent finishing the item it was sent: %+v %v", it, err)
+	}
+	if it, err := s.Change(ctx, other, Change{ID: theirs.ID, State: Done}); err != nil || it.State != Done {
+		t.Errorf("an agent finishing the item it started: %+v %v", it, err)
+	}
+}

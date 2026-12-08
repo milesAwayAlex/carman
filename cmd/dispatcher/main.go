@@ -1127,7 +1127,7 @@ func serve(ctx context.Context) error {
 		if sessions != nil && sessions.cfg.Runs(qc.Agent) {
 			q.task, q.cancel = sessions.taskOfMessage, sessions.cancelTask
 		}
-		priorities.Held, priorities.Stopping = q.Held, q.Stopping
+		priorities.Held, priorities.Stopping, priorities.QueueAgent = q.Held, q.Stopping, qc.Agent
 		logger.Info("working through the owner's queue", "agent", qc.Agent, "running", qc.Running, "model", qc.Model, "strongest", qc.Strongest)
 		go q.Run(work)
 	}

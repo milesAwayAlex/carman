@@ -44,6 +44,10 @@ and after the owner's items: `--first` is refused, because the order is
 the owner's (ADR 0079). It may drop an item it added while that item
 waits, and otherwise only say it started or finished one, as before.
 Moving, putting back and dropping anything else stay the owner's.
+Started or finished is said of its own work only (after the security
+review of 2026-12-08): an item that waits, one it started, or one the
+queue started and sent to it; not one another agent started, or the
+queue sent another, and not one done, dropped or failed.
 
 **Delivered as the agent's.** The queue still sends the item from the
 owner's queue, so its answer still goes to the owner and ends the item as

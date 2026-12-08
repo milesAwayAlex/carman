@@ -189,6 +189,9 @@ type Service struct {
 	// put back to wait or dropped, before that is recorded: the queue
 	// cancels a task still open on it. An error refuses the change.
 	Stopping func(ctx context.Context, it Item, to, by string) error
+	// QueueAgent is the agent the queue sends items to: an item the
+	// queue started is that agent's work to finish. Empty: none.
+	QueueAgent string
 }
 
 func (s *Service) now() time.Time {
@@ -214,6 +217,29 @@ func who(c message.Caller) string {
 // session on the owner's own machine, which is where he says in plain
 // words what the usage is for.
 func owns(c message.Caller) bool { return c.Owner || c.Host }
+
+// ByQueue is the name the queue changes items under (ChangeAs).
+const ByQueue = "the queue"
+
+// ownWork says whether an agent, by its name as who, may say it started
+// or finished an item: one that waits, one it started, or one the queue
+// started and sent to it.
+func (s *Service) ownWork(it Item, who string) bool {
+	switch it.State {
+	case Waiting:
+		return true
+	case Started:
+		return it.By == who || (it.By == ByQueue && s.QueueAgent != "" && who == "agent/"+s.QueueAgent)
+	}
+	return false
+}
+
+func or(s, alt string) string {
+	if s == "" {
+		return alt
+	}
+	return s
+}
 
 func known(c message.Caller) bool { return owns(c) || (c.Agent != "" && c.Pod != "") }
 
@@ -575,6 +601,9 @@ func (s *Service) change(ctx context.Context, c message.Caller, by string, ch Ch
 		takesBack := bare && ch.State == Dropped && it.State == Waiting && it.AddedBy == ch.Who && it.AddedOnBehalf()
 		if !owns(c) && !onlyState && !takesBack {
 			return Item{}, fmt.Errorf("%w: an agent may say it started or finished an item, and drop one it added that waits; the rest is the owner's. %s is an agent", ErrForbidden, ch.Who)
+		}
+		if !owns(c) && onlyState && !s.ownWork(*it, ch.Who) {
+			return Item{}, fmt.Errorf("%w: item %s is %s (by %s); an agent says it started or finished its own work only: one that waits, or one it started or the queue sent it", ErrForbidden, it.ID, it.State, or(it.By, "nobody"))
 		}
 		if ch.State == it.State {
 			ch.State = ""
