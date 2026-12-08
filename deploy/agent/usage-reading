@@ -2,7 +2,8 @@
 # Readings of the account's standing against its plan's limits: for each
 # model due this hour, the smallest call there is and the harness's last
 # word on the limits, recorded in the dispatcher's log as usage.observed
-# through the agent role. A plan can limit a model on its own, which a call
+# by this pod's own token for the dispatcher, which takes readings from this
+# job and the meter alone (ADR new-reading-role). A plan can limit a model on its own, which a call
 # to another model does not show, so each model the installation uses is
 # read. A call refused for a limit is recorded as a reading of that model.
 # One model's reading failing does not stop the others; the job fails only
@@ -16,14 +17,25 @@
 # standing under the account it went out on; what is recorded here names
 # none.
 #
-# From the environment: the harness's model credential, DISPATCHER_URL and
-# DISPATCHER_TOKEN, and USAGE_MODELS (MODEL=HOURS,...: each model and how
-# many hours apart it is read).
+# This pod holds the one agent token that writes readings (ADR
+# new-reading-role), so the harness is asked bare: no settings and so no
+# hooks, no memory, no tools, no MCP servers, no skills, in an empty
+# directory, keeping no session. The chart gives the pod no memory either.
+#
+# From the environment: the harness's model credential, DISPATCHER_URL, the
+# pod's token for the dispatcher, and USAGE_MODELS (MODEL=HOURS,...: each
+# model and how many hours apart it is read).
 set -eu
 . /usr/local/lib/agent-env
 agent_setup || exit 1
 due="$(dispatcher reading --due --accounts)"
 [ -n "$due" ] || { echo "no model is due for a reading this hour"; exit 0; }
+bare="$(mktemp -d)"
+trap 'rm -rf "$bare"' EXIT
+harness() {
+    (cd "$bare" && env -u CMEM_URL -u CMEM_TOKEN CMEM_HOOK=off DISPATCHER_HOOK=off claude "$@" \
+        --setting-sources "" --tools "" --strict-mcp-config --disable-slash-commands --no-session-persistence </dev/null)
+}
 taken=0
 failed=""
 for entry in $due; do
@@ -32,9 +44,9 @@ for entry in $due; do
     account=""
     case "$every" in *@*) account="${every#*@}"; every="${every%%@*}" ;; esac
     if [ -n "$account" ]; then
-        ask() { ANTHROPIC_CUSTOM_HEADERS="X-Egress-Account: $account" claude "$@"; }
+        ask() { ANTHROPIC_CUSTOM_HEADERS="X-Egress-Account: $account" harness "$@"; }
     else
-        ask() { claude "$@"; }
+        ask() { harness "$@"; }
     fi
     if ask -p "Reply with the single word ok." --model "$model" --output-format stream-json --verbose |
         dispatcher reading --model "$model" --every "$every"; then

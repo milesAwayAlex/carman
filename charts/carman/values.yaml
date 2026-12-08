@@ -582,7 +582,9 @@ agent:
 # three above it. Where the egress proxy holds several accounts for the
 # model (egress.model.accounts), each account is read: a model that is due
 # is asked once for each account, unless the proxy read it on that account
-# within its period (ADR 0088).
+# within its period (ADR 0088). The dispatcher takes readings only from the
+# meter and from this job's pods, by their own token (ADR new-reading-role),
+# which have no memory and ask the harness with no hooks and no tools.
 usage:
   enabled: true
   schedule: "7 * * * *"

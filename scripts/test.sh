@@ -572,6 +572,19 @@ if command -v helm >/dev/null; then
         { echo "the chart does not tell the meter that the usage reading's job may name the account it reads" >&2; exit 1; }
     ! "${bound[@]}" --set usage.enabled=false | grep -q 'METER_READING_AGENT' && ! "${reach[@]}" --set agent.modelCredential=proxy --set-json 'agent.sandbox.api.addresses=["10.0.0.1"]' | grep -q 'METER_READING_AGENT' ||
         { echo "the chart names a reading agent to the meter with no reading, or with one account" >&2; exit 1; }
+    # Readings are the meter's and the reading job's (ADR new-reading-role):
+    # the dispatcher is told that job's agent while it is on, and none without.
+    "${reach[@]}" | grep -A1 'name: DISPATCHER_READING_AGENT$' | grep -q 'value: usage' &&
+        ! "${reach[@]}" --set usage.enabled=false | grep -q 'DISPATCHER_READING_AGENT' ||
+        { echo "the chart does not tell the dispatcher which agent alone may write readings, or names one with no reading" >&2; exit 1; }
+    # Its pods, which hold that token, have no memory, and ask the harness
+    # with no settings (so no hooks), no tools and no MCP servers.
+    r="$("${reach[@]}")"
+    usage_job="$(awk '/^  name: agent-usage$/,/^---$/' <<<"$r")" notify_job="$(awk '/^  name: notify$/,/^---$/' <<<"$r")"
+    ! grep -q 'CMEM_URL\|CMEM_TOKEN' <<<"$usage_job" && grep -q 'name: AGENT_NAME' <<<"$usage_job" &&
+        grep -q 'name: CMEM_TOKEN' <<<"$notify_job" &&
+        grep -qF -- '--setting-sources "" --tools "" --strict-mcp-config' deploy/agent/usage-reading ||
+        { echo "the usage reading's pods have memory, or ask the harness with its hooks or tools, beside the one token that writes readings" >&2; exit 1; }
     # The proof switch: the dispatcher is told no agent it may be armed for
     # unless the installation names one.
     ! "${bound[@]}" | grep -q 'DISPATCHER_PROOF_AGENTS' &&

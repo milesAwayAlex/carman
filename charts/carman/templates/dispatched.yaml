@@ -9,7 +9,9 @@ the dispatcher put in the task's payload. */ -}}
     "command" (list "sh" "-c" ". /usr/local/lib/agent-env && agent_setup >/dev/null 2>&1; exec notify-owner --urgency \"$TASK_URGENCY\" --importance \"$TASK_IMPORTANCE\" \"$TASK_TITLE\" \"$TASK_TEXT\"")
     "resources" (dict "requests" (dict "cpu" "20m" "memory" "64Mi") "limits" (dict "memory" "256Mi"))) }}
 {{- if .Values.usage.enabled }}
-{{- $templates = append $templates (dict "name" "usage" "cronjob" "agent-usage" "deadlineSeconds" .Values.usage.deadlineSeconds "share" false
+{{- /* The reading's pods hold the one agent token that writes readings
+(ADR new-reading-role): no memory, which any agent writes, beside it. */ -}}
+{{- $templates = append $templates (dict "name" "usage" "cronjob" "agent-usage" "deadlineSeconds" .Values.usage.deadlineSeconds "share" false "noMemory" true
     "command" (list "usage-reading") "env" (dict "USAGE_MODELS" (include "usage.models" .)) "resources" .Values.usage.resources) }}
 {{- end }}
 {{- range $templates }}

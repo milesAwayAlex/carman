@@ -88,6 +88,7 @@ containers:
     workingDir: /work
     {{- end }}
     env:
+      {{- if not .noMemory }}
       - name: CMEM_URL
         value: http://cmem:{{ $root.Values.memory.service.port }}
       # A working agent: it may note what it learns and may not
@@ -98,6 +99,7 @@ containers:
           secretKeyRef:
             name: {{ $root.Values.memory.tokensSecret }}
             key: {{ .memoryRole | default (ternary "laptop" "worker" (default false .interactive)) }}
+      {{- end }}
       {{- include "agent.modelCredential" $root | nindent 6 }}
       # Who this is, for whatever it says about itself.
       {{- with $root.Values.agent.sandbox.namespace }}
@@ -494,9 +496,10 @@ data:
 {{- range .Values.agents }}
 {{- /* The usage reading's job is the agent "usage" to the platform: where
 the proxy holds several accounts the meter follows that agent's word on the
-account its request goes out on (ADR 0088). No agent of the installation
-takes its name. */ -}}
-{{- if and (eq .name "usage") $.Values.usage.enabled }}{{ fail "agents: usage: the name is the usage reading's own job's (usage.enabled), which the proxy's meter knows by it; name the agent otherwise" }}{{ end }}
+account its request goes out on (ADR 0088), and the dispatcher takes
+readings from its pods alone (ADR new-reading-role). No agent of the
+installation takes its name. */ -}}
+{{- if and (eq .name "usage") $.Values.usage.enabled }}{{ fail "agents: usage: the name is the usage reading's own job's (usage.enabled): the proxy's meter follows that agent's account header, and the dispatcher takes usage readings from its pods alone; name the agent otherwise" }}{{ end }}
 {{- if and (kindIs "map" .google) .google.serviceAccount $.Values.cloud.google.audience }}
 ---
 # An agent with a cloud identity of its own has an account of its own, so
