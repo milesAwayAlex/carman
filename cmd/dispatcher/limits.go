@@ -124,7 +124,7 @@ func limitsInputs(l limitsLog, prices map[string]limits.Price) ([]limits.Reading
 		if json.Unmarshal(b.Data, &w) != nil || !w.Live {
 			continue
 		}
-		binds = append(binds, limits.Binding{At: b.Time, Kind: w.Kind, Session: w.Session, To: w.To})
+		binds = append(binds, limits.Binding{At: b.Time, Kind: w.Kind, Session: w.Session, To: w.To, Model: w.Model})
 	}
 	var agents []limits.AgentHold
 	for _, r := range l.agents {

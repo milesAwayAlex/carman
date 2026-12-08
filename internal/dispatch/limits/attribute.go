@@ -19,6 +19,8 @@ type Binding struct {
 	Kind    string
 	Session string
 	To      string
+	// Model: of a diversion, the model whose requests go to To.
+	Model string
 }
 
 // AgentHold is an account held for named agents from a time
@@ -41,19 +43,23 @@ type Aside struct {
 
 // Attributor says which account a record without one went out on, for
 // the meter's records from before they said it: an account held for its
-// agent by name, else its session's live binding, else the account its
-// model was sent to aside, else the account held.
+// agent by name, else its session's live binding (or where it diverted
+// that model), else the account its model was sent to aside, else the
+// account held.
 type Attributor struct {
-	held   []Held
-	sess   map[string][]Held
-	holds  []Held
-	agents []AgentHold
-	asides map[string][]Held
+	held []Held
+	sess map[string][]Held
+	// diverts: a session's requests of one model sent elsewhere, by
+	// session and model; To back on the session's own account ends it.
+	diverts map[string][]Held
+	holds   []Held
+	agents  []AgentHold
+	asides  map[string][]Held
 }
 
 // NewAttributor orders the changes.
 func NewAttributor(held []Held, bindings []Binding, agents []AgentHold, asides []Aside) *Attributor {
-	a := &Attributor{held: append([]Held(nil), held...), sess: map[string][]Held{}, asides: map[string][]Held{},
+	a := &Attributor{held: append([]Held(nil), held...), sess: map[string][]Held{}, diverts: map[string][]Held{}, asides: map[string][]Held{},
 		agents: append([]AgentHold(nil), agents...)}
 	sort.SliceStable(a.held, func(i, j int) bool { return a.held[i].At.Before(a.held[j].At) })
 	sort.SliceStable(a.agents, func(i, j int) bool { return a.agents[i].At.Before(a.agents[j].At) })
@@ -75,6 +81,11 @@ func NewAttributor(held []Held, bindings []Binding, agents []AgentHold, asides [
 		case "lapsed":
 			if b.Session != "" {
 				a.sess[b.Session] = append(a.sess[b.Session], Held{b.At, ""})
+			}
+		case "diverted":
+			if b.Session != "" && b.Model != "" {
+				k := b.Session + "\x00" + b.Model
+				a.diverts[k] = append(a.diverts[k], Held{b.At, b.To})
 			}
 		case "held":
 			a.holds = append(a.holds, Held{b.At, b.To})
@@ -130,6 +141,10 @@ func (a *Attributor) Account(t time.Time, agent, model string, sessions []string
 		b, ok := at(a.sess[s], t)
 		if !ok || b.Account == "" {
 			continue
+		}
+		// A diversion of the model since the binding was made or moved.
+		if d, ok := at(a.diverts[s+"\x00"+model], t); ok && d.At.After(b.At) && d.Account != "" {
+			b = d
 		}
 		if h, ok := at(a.holds, t); ok && h.At.After(b.At) {
 			return h.Account

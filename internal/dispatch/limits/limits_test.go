@@ -172,6 +172,24 @@ func TestR7AttributorFallsBackToBindingOrHeld(t *testing.T) {
 			t.Fatalf("at %vh, %s %s %v: %q, want %q", c.h, c.agent, c.model, c.s, got, c.want)
 		}
 	}
+	// A session's requests of one model diverted to another account, and
+	// back; a move of the session ends a diversion.
+	d := NewAttributor([]Held{{t0, "a"}},
+		[]Binding{{At: t0.Add(time.Hour), Kind: "placed", Session: "s1", To: "a"},
+			{At: t0.Add(2 * time.Hour), Kind: "diverted", Session: "s1", Model: "claude-fable-5-2", To: "c"},
+			{At: t0.Add(3 * time.Hour), Kind: "diverted", Session: "s1", Model: "claude-fable-5-2", To: "a"},
+			{At: t0.Add(4 * time.Hour), Kind: "diverted", Session: "s1", Model: "claude-fable-5-2", To: "c"},
+			{At: t0.Add(5 * time.Hour), Kind: "moved", Session: "s1", To: "b"}}, nil, nil)
+	for _, c := range []struct {
+		h     float64
+		model string
+		want  string
+	}{{1.5, "claude-fable-5-2", "a"}, {2.5, "claude-fable-5-2", "c"}, {2.5, "claude-opus-5-5", "a"}, {3.5, "claude-fable-5-2", "a"},
+		{4.5, "claude-fable-5-2", "c"}, {5.5, "claude-fable-5-2", "b"}} {
+		if got := d.Account(t0.Add(time.Duration(c.h*float64(time.Hour))), "desk", c.model, []string{"s1"}); got != c.want {
+			t.Fatalf("diverted, at %vh, %s: %q, want %q", c.h, c.model, got, c.want)
+		}
+	}
 }
 
 // paced is the readings and prices of one account's strongest-model week.
