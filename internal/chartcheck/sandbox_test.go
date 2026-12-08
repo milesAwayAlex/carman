@@ -107,11 +107,46 @@ func TestR6_SandboxHoldsVolumeTypes(t *testing.T) {
 		cb.Spec.MatchResources.NamespaceSelector.selects(nil) {
 		t.Errorf("the claims policy: %+v, binding %+v", c.Spec, cb.Spec)
 	}
-	if len(c.Spec.Validations) != 1 || !strings.Contains(c.Spec.Validations[0].Expression, `request.operation == "CREATE" ? variables.volume == ""`) {
+	created := `request.operation == "CREATE" ? ((!has(object.spec.volumeName) || object.spec.volumeName == "") && !has(object.spec.selector) && has(object.spec.storageClassName) && object.spec.storageClassName != "")`
+	if len(c.Spec.Validations) != 1 || !strings.Contains(c.Spec.Validations[0].Expression, created) {
 		t.Errorf("the claims policy's validations: %+v", c.Spec.Validations)
 	}
-	if len(policies) != 4 || len(bindings) != 4 {
+	vars := map[string]string{}
+	for _, v := range c.Spec.Variables {
+		vars[v.Name] = v.Expression
+	}
+	if vars["controlPlane"] != `request.userInfo.username in ["system:kube-controller-manager", "system:serviceaccount:kube-system:persistent-volume-binder"]` {
+		t.Errorf("the control plane is %q", vars["controlPlane"])
+	}
+	// A workload's claim templates are held as claims are, but may leave
+	// the class to the cluster's default.
+	for _, part := range []string{"pods", "templates", "statefulsets", "cronjobs"} {
+		var bound string
+		for _, v := range policies[part].Spec.Variables {
+			if v.Name == "bound" {
+				bound = v.Expression
+			}
+		}
+		if !strings.Contains(bound, `has(v.ephemeral) && !((!has(v.ephemeral.volumeClaimTemplate.spec.volumeName)`) ||
+			!strings.Contains(bound, `!has(v.ephemeral.volumeClaimTemplate.spec.selector) && (!has(v.ephemeral.volumeClaimTemplate.spec.storageClassName) || (v.ephemeral.volumeClaimTemplate.spec.storageClassName != ""))`) ||
+			strings.Contains(bound, "volumeClaimTemplates") != (part == "statefulsets") {
+			t.Errorf("%s: claim templates held by %q", part, bound)
+		}
+	}
+	if len(policies) != 5 || len(bindings) != 5 {
 		t.Errorf("policies %d, bindings %d", len(policies), len(bindings))
+	}
+	// The classes a claim may ask for, where the installation lists them.
+	listed, _, _ := sandboxPolicies(t, "--set-json", `agent.sandbox.storageClasses=["local-path","fast"]`)
+	in := `.storageClassName in ["local-path","fast"]`
+	if l := listed["claims"]; l == nil || !strings.Contains(l.Spec.Validations[0].Expression, "object.spec"+in) {
+		t.Errorf("the claims policy with classes listed: %+v", l)
+	}
+	if l := listed["statefulsets"]; l == nil || !strings.Contains(l.Spec.Variables[2].Expression, "c.spec"+in) {
+		t.Errorf("the StatefulSet policy with classes listed: %+v", l)
+	}
+	if strings.Contains(c.Spec.Validations[0].Expression, " in [") {
+		t.Errorf("a class list where none is given: %s", c.Spec.Validations[0].Expression)
 	}
 	podSpecs := map[string]bool{"pods": true, "deployments": true, "statefulsets": true, "daemonsets": true,
 		"replicasets": true, "replicationcontrollers": true, "jobs": true, "cronjobs": true, "podtemplates": true}
@@ -181,8 +216,9 @@ func TestR6_TrialFitsSandboxVolumes(t *testing.T) {
 					claims = nil
 				}
 				for _, c := range claims {
-					if s, _ := c.(map[string]any); s["volumeName"] != nil {
-						t.Errorf("%s %s's claim names a volume", o.Kind, o.Metadata.Name)
+					// Its class may be left to the cluster's default.
+					if s, _ := c.(map[string]any); s["volumeName"] != nil || s["selector"] != nil || s["storageClassName"] == "" {
+						t.Errorf("%s %s's claim names a volume, a selector or no class: %v", o.Kind, o.Metadata.Name, s)
 					}
 				}
 				for _, v := range podVolumes(o) {

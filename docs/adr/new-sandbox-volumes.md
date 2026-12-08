@@ -17,8 +17,10 @@ sanitise, a mount option it passes on) is then a way from a pod spec to
 the node, which the sandbox exists to keep agents and the code they run
 away from. An `nfs` volume is also a connection from the node, which the
 sandbox's network policy and the egress proxy never see. A claim reaches
-the same drivers another way: one that names a PersistentVolume
-(`spec.volumeName`) binds it, whatever its type, if it is free.
+the same drivers another way, binding a PersistentVolume an
+administrator made, whatever its type, if it is free: by naming it
+(`spec.volumeName`), by a selector on its labels, or by asking for no
+class (`storageClassName: ""`), which binds only volumes made by hand.
 
 The installation's own namespace is already held for the dispatcher's
 Jobs, by the volume allowlist of its Job policy (ADR 0099). Nobody's
@@ -41,20 +43,30 @@ the installation's namespace.
    (Kubernetes 1.30 or later) refuse anything else, with the name of
    each volume that is not allowed. There is one policy for each place a
    pod spec sits: pods (created), the template of Deployments,
-   StatefulSets, DaemonSets, ReplicaSets and Jobs (created or changed),
-   and a CronJob's job template. The policy on pods is what holds; the
+   DaemonSets, ReplicaSets and Jobs (created or changed), that of
+   StatefulSets, and a CronJob's job template. The policy on pods is what holds; the
    ones on templates refuse the workload itself, so whoever makes it is
    told, rather than its controller failing to make pods in silence.
-2. **A claim in the sandbox names no volume.** A fourth policy refuses a
-   PersistentVolumeClaim made with `spec.volumeName`, whoever makes it:
-   an agent, or the controller that makes an ephemeral volume's claim or
-   a StatefulSet's from its template, so those are held too (the pod
-   policies also refuse an ephemeral volume whose claim template names
-   one, so that whoever made the pod is told). A claim's volume is then
-   always one its storage class provisions. Changing the volume a claim
-   names is left to the control plane (`system:kube-controller-manager`,
-   or an account of `kube-system`), which binds a claim that way; agents
-   act as neither.
+2. **A claim in the sandbox names no volume, has no selector and asks
+   for a class.** A fifth policy refuses a PersistentVolumeClaim made
+   with `spec.volumeName`, with `spec.selector`, or with no
+   `storageClassName` or an empty one, whoever makes it: an agent, or the
+   controller that makes an ephemeral volume's claim or a StatefulSet's
+   from its template, so those are held too. A claim that names no class
+   is given the cluster's default before admission looks at it, so it
+   passes where the cluster has a default class and is refused where it
+   has none. With `agent.sandbox.storageClasses` listing classes, a
+   claim's must be one of them (empty, as shipped, is any). The pod
+   policies, and the StatefulSet policy for its claim templates, refuse
+   the same in a template, so that whoever made the workload is told; a
+   template may leave the class out, as the default is given only to the
+   claim. Changing the volume or the class a claim names is left to the
+   control plane, which binds a claim to the volume provisioned for it
+   and gives a class to a claim made before there was a default:
+   `system:kube-controller-manager`, or
+   `system:serviceaccount:kube-system:persistent-volume-binder` where the
+   controller manager uses an account per controller. Agents act as
+   neither.
 3. **They look at everyone's requests in that namespace and nowhere
    else**, bound by the namespace's name, which the cluster sets. A
    controller making pods there is held as an agent is. Cluster-scoped,
@@ -84,10 +96,15 @@ the installation's namespace.
   them. What they mount is decided by the CSI drivers and storage
   classes the cluster has, which stay the installation's to choose, not
   the agents'. Agents cannot make PersistentVolumes, and their claims
-  cannot name one an administrator made; a volume made for a class (a
-  class's provisioner that pre-creates volumes, say) can still bind a
-  claim of that class. A cluster that installs a driver or a class that
-  mounts the network the node's way has opened that way again.
+  cannot name one, select one, or ask for the hand-made ones.
+- What remains: a volume that is `Available` in a class the sandbox's
+  claims may ask for can still be bound by such a claim, as the binder
+  matches any free volume of the claim's class and size before it
+  provisions. A volume an administrator makes by hand is therefore
+  pre-bound to its claim (`claimRef`) or kept in a class of its own that
+  `agent.sandbox.storageClasses` leaves out. A cluster that installs a
+  driver or a class that mounts the network the node's way has opened
+  that way again.
 - A claim made by a controller and refused leaves its pod pending, the
   reason in the controller's events; for an ephemeral volume the pod
   itself is refused first.
@@ -96,7 +113,8 @@ the installation's namespace.
 - Creating a pod that is not `restricted` gives a warning. The scripts
   that create pods there read only whether the command succeeded.
 - `scripts/check-sandbox-volumes.sh CONTEXT [NAMESPACE]` tries it on a
-  cluster where the chart is deployed, as server dry runs, and then
-  makes one real claim and a pod using it, to see that the control
-  plane still binds a claim, removing both. A trial cannot try it before
+  cluster where the chart is deployed. The refusals and the allowed
+  workloads are server dry runs; then it makes one real claim and a pod
+  that uses it, to see that the control plane still binds a claim, and
+  removes both, failed or not. A trial cannot try it before
   a deploy: a trial may not make cluster-scoped objects.

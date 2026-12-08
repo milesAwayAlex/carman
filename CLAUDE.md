@@ -271,8 +271,10 @@ Built so far:
   installation names (`agent.namespaces`), and have a namespace of their
   own to run what a task needs (`agent.sandbox`, kubectl context `sandbox`),
   whose pods mount only restricted's volume types, none the node mounts
-  itself (ADR new-sandbox-volumes, proposed;
-  `scripts/check-sandbox-volumes.sh CONTEXT`).
+  itself, and whose claims ask for a class, never a volume by name or
+  selector (ADR new-sandbox-volumes, proposed;
+  `scripts/check-sandbox-volumes.sh CONTEXT`: server dry runs, and one
+  real claim and pod, removed after).
   A trial installation runs there (ADR 0054, proposed): `scripts/trial.sh
   CONTEXT up|check|deploy|list|down`, with `agent.sandbox.trial` for its
   dispatcher to start Jobs; each session's beside the others', its

@@ -4,8 +4,9 @@
 # CronJob that mount a type the node's own drivers mount (nfs, iscsi,
 # flexVolume) are refused by the sandbox's policies, each by name, and
 # hostPath by those or by the namespace's pod security; those that mount
-# restricted's types are allowed. A claim that names a volume is refused,
-# and so is a pod whose ephemeral volume's claim would. All of that is
+# restricted's types are allowed. A claim that names a volume, has a
+# selector or asks for no class is refused, and so is a workload whose
+# ephemeral volume or claim template would be. All of that is
 # made as server dry runs. Then one real claim and a pod that uses it, to
 # see the control plane still binds a claim to the volume its class
 # provisions; both are removed at the end, failed or not.
@@ -25,7 +26,7 @@ ns="${2:-$(kubectl config view --minify --context "$context" -o 'jsonpath={..nam
 [ -n "$ns" ] || die "the context $context names no namespace; name the sandbox"
 k=(kubectl --context "$context" --namespace "$ns")
 id="$(od -An -N3 -tx1 /dev/urandom | tr -d ' \n')"
-parts="pods templates cronjobs claims"
+parts="pods templates statefulsets cronjobs claims"
 
 cleanup() {
     "${k[@]}" delete pod "vol-binds-$id" --ignore-not-found --wait=false >/dev/null 2>&1 || true
@@ -61,6 +62,12 @@ deployment() {
     printf 'apiVersion: apps/v1\nkind: Deployment\nmetadata: {name: vol-%s-%s}\nspec: {selector: {matchLabels: {a: b}}, template: {metadata: {labels: {a: b}}, spec: %s}}\n' \
         "$2" "$id" "$(spec "$1" | sed 's/restartPolicy: Never/restartPolicy: Always/')"
 }
+statefulset() {  # VOLUME NAME [CLAIM-TEMPLATE-SPEC-EXTRA]
+    local claims=""
+    [ -z "${3:-}" ] || claims=", volumeClaimTemplates: [{metadata: {name: data}, spec: {accessModes: [ReadWriteOnce], resources: {requests: {storage: 1Mi}}, $3}}]"
+    printf 'apiVersion: apps/v1\nkind: StatefulSet\nmetadata: {name: vol-%s-%s}\nspec: {serviceName: s, replicas: 0, selector: {matchLabels: {a: b}}, template: {metadata: {labels: {a: b}}, spec: %s}%s}\n' \
+        "$2" "$id" "$(spec "$1" | sed 's/restartPolicy: Never/restartPolicy: Always/')" "$claims"
+}
 job() { printf 'apiVersion: batch/v1\nkind: Job\nmetadata: {name: vol-%s-%s}\nspec: {suspend: true, template: {spec: %s}}\n' "$2" "$id" "$(spec "$1")"; }
 cronjob() {
     printf 'apiVersion: batch/v1\nkind: CronJob\nmetadata: {name: vol-%s-%s}\nspec: {schedule: "0 0 1 1 *", suspend: true, jobTemplate: {spec: {template: {spec: %s}}}}\n' \
@@ -93,7 +100,8 @@ outcome() {  # MANIFEST: allowed, refused (by a policy), podsecurity or error
 
 # A deploy puts the policies in force a moment after it ends.
 for i in $(seq 60); do
-    case "$(outcome "$(pod "$nfs" probe)")" in refused*) break ;; esac
+    got="$(outcome "$(pod "$nfs" probe)")" || exit 1
+    case "$got" in refused*) break ;; esac
     [ "$i" = 60 ] && die "after 60 seconds a pod with an nfs volume is not refused in $ns: is the chart with agent.sandbox.volumePolicy deployed?"
     sleep 1
 done
@@ -102,7 +110,7 @@ fails=0 total=0
 try() {  # WANT(allowed|refused|refused-or-podsecurity) WHAT MANIFEST
     local want="$1" what="$2" got
     total=$((total + 1))
-    got="$(outcome "$3")"
+    got="$(outcome "$3")" || exit 1
     case "$want/${got%%:*}" in
         allowed/allowed | refused/refused | refused-or-podsecurity/refused | refused-or-podsecurity/podsecurity)
             echo "ok    $what: ${got%%:*}" ;;
@@ -113,12 +121,14 @@ try() {  # WANT(allowed|refused|refused-or-podsecurity) WHAT MANIFEST
     return 0
 }
 
-for kind in pod deployment job cronjob; do
+for kind in pod deployment statefulset job cronjob; do
     try refused "a $kind with an nfs volume" "$($kind "$nfs" nfs)"
     try refused "a $kind with an iscsi volume" "$($kind "$iscsi" iscsi)"
     try refused "a $kind with a flexVolume" "$($kind "$flex" flex)"
     try refused-or-podsecurity "a $kind with a hostPath volume" "$($kind "$host" host)"
     try refused "a $kind whose ephemeral volume's claim names a volume" "$($kind "ephemeral: {$template, volumeName: some-volume}}}" named)"
+    try refused "a $kind whose ephemeral volume's claim has a selector" "$($kind "ephemeral: {$template, selector: {matchLabels: {a: b}}}}}" selector)"
+    try refused "a $kind whose ephemeral volume's claim asks for no class" "$($kind "ephemeral: {$template, storageClassName: \"\"}}}" noclass)"
     try allowed "a $kind with an emptyDir" "$($kind 'emptyDir: {}' empty)"
 done
 try allowed "a pod with a configMap" "$(pod 'configMap: {name: anything, optional: true}' cm)"
@@ -128,8 +138,14 @@ try allowed "a pod with a claim" "$(pod 'persistentVolumeClaim: {claimName: anyt
 try allowed "a pod with an ephemeral claim" "$(pod "ephemeral: {$template}}}" ephemeral)"
 try refused "a pod with an emptyDir and an nfs volume" \
     "$(pod "$nfs" mixed | sed 's/volumes: \[/volumes: [{name: e, emptyDir: {}}, /')"
+try allowed "a StatefulSet with a claim template" "$(statefulset 'emptyDir: {}' vct 'volumeMode: Filesystem')"
+try refused "a StatefulSet whose claim template names a volume" "$(statefulset 'emptyDir: {}' vctnamed 'volumeName: some-volume')"
+try refused "a StatefulSet whose claim template has a selector" "$(statefulset 'emptyDir: {}' vctselector 'selector: {matchLabels: {a: b}}')"
+try refused "a StatefulSet whose claim template asks for no class" "$(statefulset 'emptyDir: {}' vctnoclass 'storageClassName: ""')"
 try allowed "a claim a class provisions" "$(claim "vol-claim-$id")"
 try refused "a claim that names a volume" "$(claim "vol-named-$id" 'volumeName: some-volume')"
+try refused "a claim with a selector" "$(claim "vol-selector-$id" 'selector: {matchLabels: {a: b}}')"
+try refused "a claim that asks for no class" "$(claim "vol-noclass-$id" 'storageClassName: ""')"
 
 # A real claim, and a pod that uses it so that a class that waits for its
 # first consumer provisions it: the control plane binds it, which the
