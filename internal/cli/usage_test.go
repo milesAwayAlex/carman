@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -318,6 +319,51 @@ func TestR7ARunRecordsTheTierAskedAndAnswered(t *testing.T) {
 	}
 }
 
+// TestR7AMessageRunRecordsTheTierThatAnswered (ADR 0106): a run for a
+// message records as the tier that answered that of the model that
+// answered its main conversation last, read from the stream, not the
+// model it was asked for or the one that first answered.
+func TestR7AMessageRunRecordsTheTierThatAnswered(t *testing.T) {
+	var got []runUsage
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var e api.EmitRequest
+		json.NewDecoder(r.Body).Decode(&e)
+		var u runUsage
+		json.Unmarshal(e.Data, &u)
+		got = append(got, u)
+		io.WriteString(w, `{"id":"x"}`)
+	}))
+	defer srv.Close()
+	env := map[string]string{"DISPATCHER_URL": srv.URL, "DISPATCHER_TOKEN": "agent-token", "AGENT_NAME": "review",
+		"TASK_TIER": "work", "TASK_EFFORT": "high", "CMEM_ROUTINE_MODELS": "claude-opus-5-5"}
+	env["AGENT_TIERS"] = `{"work":{"model":"claude-opus-5-5","effort":"high"},"scoped":{"model":"claude-sonnet-5-5","effort":"high"}}`
+	getenv := func(k string) string { return env[k] }
+	dir := t.TempDir()
+	for i, c := range []struct {
+		answers  []string
+		answered string
+	}{
+		{[]string{"claude-opus-5-5", "claude-sonnet-5-5"}, "scoped"},
+		{[]string{"claude-opus-5-5", "claude-sonnet-5-5", "claude-opus-5-5"}, "work"},
+	} {
+		stream := `{"type":"system","subtype":"init","model":"claude-opus-5-5"}` + "\n"
+		for _, m := range c.answers {
+			stream += `{"type":"assistant","message":{"model":"` + m + `","content":[]}}` + "\n"
+		}
+		stream += `{"type":"result","result":"done","total_cost_usd":0.1,"is_error":false}` + "\n"
+		file := filepath.Join(dir, fmt.Sprint(i))
+		os.WriteFile(file, []byte(stream), 0o600)
+		got = nil
+		var out, errs strings.Builder
+		if code := Run(context.Background(), []string{"routine", "--usage-of", file, "--message", "m-1"}, getenv, nil, &out, &errs); code != 0 || len(got) != 1 {
+			t.Fatalf("exit %d, %d records: %s", code, len(got), errs.String())
+		}
+		if u := got[0]; u.TierAsked != "work" || u.TierAnswered != c.answered || len(u.Switched) != 1 {
+			t.Errorf("answered by %v: asked %q, answered %q, switched %v; want work, %s", c.answers, u.TierAsked, u.TierAnswered, u.Switched, c.answered)
+		}
+	}
+}
+
 // TestR7ARunSaysWhichModelAnswered (ADR 0090): a
 // run's record names the attempts whose main conversation was answered by
 // another model than the one asked for, read from the harness's stream; a
@@ -336,6 +382,11 @@ func TestR7ARunSaysWhichModelAnswered(t *testing.T) {
 `
 	if got := mainModels([]byte(stream)); strings.Join(got, ",") != "claude-strong-5,claude-middle-5" {
 		t.Errorf("the models that answered the main conversation: %v", got)
+	}
+	// The last is the model that answered last, though it answered first too.
+	back := stream + `{"type":"assistant","message":{"model":"claude-strong-5","content":[]}}` + "\n"
+	if got := mainModels([]byte(back)); strings.Join(got, ",") != "claude-middle-5,claude-strong-5" {
+		t.Errorf("the models that answered, the first back last: %v", got)
 	}
 	for _, c := range []struct {
 		asked string

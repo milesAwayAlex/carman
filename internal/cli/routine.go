@@ -43,7 +43,7 @@ type attempt struct {
 	basis     string
 	rateLimit json.RawMessage
 	// ran is the models its main conversation was answered by, in the
-	// order they first answered, where the harness's stream says.
+	// order they last answered, where the harness's stream says.
 	ran []string
 	// held says the harness would have changed the model and was not
 	// allowed to (CLAUDE_CODE_NO_MODEL_FALLBACK): it ended on that.
@@ -969,13 +969,15 @@ func (c *command) recordRun(file, msg, model, since string, failed bool) {
 	} else if model = asked; model == "" {
 		model = "unknown"
 	}
-	used.add(model, attempt{cost: result.Cost, usage: result.Usage, basis: result.Basis, rateLimit: rateLimit})
+	ran := mainModels(out)
+	used.add(model, attempt{cost: result.Cost, usage: result.Usage, basis: result.Basis, rateLimit: rateLimit, ran: ran})
 	// Answered by another model than the one the run was started on, or
 	// than the one its message asked for: the harness changed it.
 	if asked == "" {
 		asked = model
 	}
-	if w := switched(asked, mainModels(out)); w != "" {
+	used.Switched = nil
+	if w := switched(asked, ran); w != "" {
 		used.Switched = []string{w}
 	}
 	used.Cost = result.Cost
@@ -989,7 +991,8 @@ func (c *command) recordRun(file, msg, model, since string, failed bool) {
 }
 
 // mainModels are the models a run's main conversation was answered by, in
-// the order they first answered: each answer of the harness's stream that
+// the order they last answered (the last is the one that answered last):
+// each answer of the harness's stream that
 // is not a subagent's and not the harness's own word (an error it wrote
 // itself names no model that answered).
 func mainModels(out []byte) []string {
@@ -1005,8 +1008,8 @@ func mainModels(out []byte) []string {
 		if json.Unmarshal(line, &l) != nil || l.Type != "assistant" || (l.Parent != nil && *l.Parent != "") {
 			continue
 		}
-		if m := l.Message.Model; m != "" && !strings.HasPrefix(m, "<") && !slices.Contains(ran, m) {
-			ran = append(ran, m)
+		if m := l.Message.Model; m != "" && !strings.HasPrefix(m, "<") {
+			ran = append(slices.DeleteFunc(ran, func(r string) bool { return r == m }), m)
 		}
 	}
 	return ran
