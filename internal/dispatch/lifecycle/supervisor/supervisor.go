@@ -56,6 +56,9 @@ type Config struct {
 	// one turn together (30 s when zero), Quiet how long a pause in them
 	// ends the gathering sooner (3 s when zero).
 	Gather, Quiet time.Duration
+	// SettleWithin is how long a pod that ends of itself waits for the
+	// reports it queued (ReportRetry and a minute when zero).
+	SettleWithin time.Duration
 	// Pod is the pod's name, for what it says.
 	Pod string
 }
@@ -241,6 +244,21 @@ func (s *Supervisor) grace() time.Duration {
 	return 90 * time.Second
 }
 
+// ReportRetry is how long a session's pod tries again to give the
+// dispatcher a report, an answer or a message while it does not answer (a
+// restart, a rollout); a pod that ends of itself waits that long, and a
+// minute, for what it queued (review M5). A refusal is not tried again.
+const ReportRetry = 15 * time.Minute
+
+// settleWithin is how long a pod that ends of itself waits for its
+// reports: past the client's tries.
+func (s *Supervisor) settleWithin() time.Duration {
+	if s.SettleWithin > 0 {
+		return s.SettleWithin
+	}
+	return ReportRetry + time.Minute
+}
+
 // Transcript is where the harness keeps the session's conversation, if it
 // has begun: DIR/projects/WORKDIR/ID.jsonl.
 func (s *Supervisor) Transcript() string {
@@ -266,11 +284,12 @@ func (s *Supervisor) Run(ctx context.Context) error {
 		}
 	}
 	s.cmds = newCommands(filepath.Join(s.Dir, "commands"), s.exited)
-	// What is reported is sent before the pod ends, a while at most: when
-	// the pod is being ended, within what its 60 s grace leaves after the
-	// harness and the commands.
+	// What is reported is sent before the pod ends: as long as the
+	// client tries when the pod ends of itself; when the pod is being
+	// ended, within what its 60 s grace leaves after the harness and the
+	// commands.
 	defer func() {
-		within := 90 * time.Second
+		within := s.settleWithin()
 		if ctx.Err() != nil {
 			within = 10 * time.Second
 		}

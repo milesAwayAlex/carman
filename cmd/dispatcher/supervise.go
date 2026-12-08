@@ -238,25 +238,40 @@ func (p *podDispatcher) Tell(ctx context.Context, body string) error {
 	})
 }
 
-// retry tries again, a minute at most, while the dispatcher does not
-// answer (it restarts); a refusal is not tried again.
+// retryFor is how long retry tries again (supervisor.ReportRetry), and
+// retryPause the pause after the nth failure: 5 s, doubling to a minute.
+var (
+	retryFor   = supervisor.ReportRetry
+	retryPause = func(n int) time.Duration { return min(5*time.Second<<min(n, 4), time.Minute) }
+)
+
+// retry tries again while the dispatcher does not answer (it restarts, a
+// rollout), retryFor at most, so that a report, an answer or a message
+// is not lost to a dispatcher away for minutes (review M5); a refusal is
+// not tried again, an answer of the dispatcher's own failure is.
 func retry(ctx context.Context, f func() error) error {
-	var err error
-	for i := 0; i < 12; i++ {
-		if err = f(); err == nil {
+	deadline := time.Now().Add(retryFor)
+	for n := 0; ; n++ {
+		err := f()
+		if err == nil {
 			return nil
 		}
+		// A refusal is final; the dispatcher's own failure (5xx: its
+		// database away, its runner not ready yet) is not.
 		var refused *api.Refused
-		if errors.As(err, &refused) {
+		if errors.As(err, &refused) && refused.Status < 500 {
+			return err
+		}
+		pause := retryPause(n)
+		if !time.Now().Add(pause).Before(deadline) {
 			return err
 		}
 		select {
 		case <-ctx.Done():
 			return err
-		case <-time.After(5 * time.Second):
+		case <-time.After(pause):
 		}
 	}
-	return err
 }
 
 // runCmd is dispatcher run in a session's pod: a command registered with the

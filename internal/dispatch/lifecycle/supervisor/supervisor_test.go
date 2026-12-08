@@ -775,3 +775,11 @@ func TestR6_ATurnGoesOnPastItsSessionsOwnFinish(t *testing.T) {
 		t.Fatalf("the pod did not end after the turn: %+v", last)
 	}
 }
+
+// R6 (review M5): a pod that ends of itself waits for its queued reports
+// past the time its client tries them again, not a minute and a half.
+func TestR6_APodWaitsForItsReports(t *testing.T) {
+	if got := (&Supervisor{}).settleWithin(); got <= ReportRetry || ReportRetry < 10*time.Minute {
+		t.Fatalf("a pod waits %s for reports its client tries for %s", got, ReportRetry)
+	}
+}
