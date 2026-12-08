@@ -532,7 +532,21 @@ every session's pod ended at once, and a pod's start that can never come
 good. The runner keeps open tasks going each
 minute: it begins one left with no session, starts again a first pod that
 never came, and wakes with a message a session whose last turn failed, three
-times at 2, 8 and 32 minutes, then escalates the task to the owner. The
+times at 2, 8 and 32 minutes, then escalates the task to the owner; a
+session whose wake's pod ended before its turn, the message never handed
+over, is woken again the same way. A session whose turn ended well with its
+task still open, no child unfinished and nothing happening for 30 minutes
+is asked once to finish it or say what it waits on, and 30 minutes later
+the owner is told, each once while the task does not change. A pod's
+reports, answers and messages are tried again for fifteen minutes while
+the dispatcher does not answer (or answers with a failure of its own), and
+a pod that ends of itself waits that long for them; a report whose reply
+says the session has ended lets the turn that runs finish first. A task
+held after its hand-over goes on when the owner sets it open and no limit
+holds it; a hand-over goes on only once a step of the tiers on the last
+session's storage (a copy, a delete, a restore) is done, the task waiting
+for it meanwhile. An archive is kept under one name across its tries, so
+that a try whose result was lost finds it. The
 sessions' pods are counted in a dispatcher pool of their own
 (`sessions.maxRunning`, 6), apart from `dispatcher.maxRunning`, a wake to
 compact first among them. The dispatcher needs the right to make and delete PVCs, and to delete

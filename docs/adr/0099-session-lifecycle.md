@@ -226,6 +226,20 @@ its words say when (as ADR 0067 sends a message again), and not before. A
 turn that ends well clears the count. A compaction's turn that fails is not
 counted: the tiers try compaction again themselves.
 
+Two more cases are taken up (review of the lifecycle, M1 and M2). A wake
+whose pod ended before the session's turn (evicted, its volume's lock not
+had in fifteen minutes, its start not taken), the message it was for
+never handed over and no wake of the session open, wakes the session
+again with a message from the dispatcher, which is handed the ones that
+waited with it: at once, then 8 and 32 minutes after, then the task is
+escalated, as for a failed turn. An open task whose session's last turn
+ended well, its pod gone, with no child unfinished and nothing happening
+to it for 30 minutes, has its session asked once to finish it, say what
+it waits on (`waiting`) or escalate it; quiet as long again after that,
+the owner is told in a message. Each once while the task does not change
+(its state, its progress); the task stays open, and the owner's view
+shows it stalled as before.
+
 ### The tiers as built
 
 - A session that has ended (its task gone on in a new session) is not

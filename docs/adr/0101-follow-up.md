@@ -190,8 +190,9 @@ owner well below what a message to the agent by name already gives.
   follow-ups is beside it, each with whom it was charged to.
 - A message whose wake the runner refused in the moment between a
   follow-up's end and the routing again of what waited (a wake already
-  submitted) waits for the next message to the session, as one for an
-  open task's session that missed its pod does.
+  submitted) waits for the next message to the session. One for an open
+  task's session that missed its pod is woken again by the runner (ADR
+  0099, Keeping a task going).
 - A follow-up's work lands in its session's working directory, not in a
   task: a session that does new work despite its note leaves it there,
   recorded only as the follow-up's usage. The note, and the budget, are
