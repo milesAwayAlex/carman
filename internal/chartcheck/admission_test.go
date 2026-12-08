@@ -128,9 +128,9 @@ func renderAdmission(t *testing.T, args ...string) rendered {
 		switch {
 		case o.Kind == "Role" && o.Metadata.Name == "dispatcher":
 			r.role = &o
-		case o.Kind == "ValidatingAdmissionPolicy":
+		case o.Kind == "ValidatingAdmissionPolicy" && part[0] == "dispatcher":
 			r.policies[part[1]] = &o
-		case o.Kind == "ValidatingAdmissionPolicyBinding":
+		case o.Kind == "ValidatingAdmissionPolicyBinding" && part[0] == "dispatcher":
 			r.bindings[part[1]] = &o
 		case o.Kind == "CronJob":
 			var cj cronJob

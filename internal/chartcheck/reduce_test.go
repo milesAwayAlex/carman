@@ -91,6 +91,13 @@ type policy struct {
 
 func render(t *testing.T, args ...string) [][]byte {
 	t.Helper()
+	return renderBare(t, append([]string{"--set", "backup.enabled=true", "--set", "backup.repository=s3:https://store.example/b",
+		"--set-json", `agents=[{"name":"w","lifecycle":"sessions"}]`}, args...)...)
+}
+
+// renderBare renders the chart with images named and nothing else said.
+func renderBare(t *testing.T, args ...string) [][]byte {
+	t.Helper()
 	if _, err := exec.LookPath("helm"); err != nil {
 		t.Skip("no helm")
 	}
@@ -108,8 +115,7 @@ func render(t *testing.T, args ...string) [][]byte {
 		t.Fatal(err)
 	}
 	cmd := exec.Command("helm", append([]string{"template", "t", chart, "--set", "memory.image=m:0", "--set", "agent.image=a:0",
-		"--set", "dispatcher.image=d:0", "--set", "backup.enabled=true", "--set", "backup.repository=s3:https://store.example/b",
-		"--set-json", `agents=[{"name":"w","lifecycle":"sessions"}]`}, args...)...)
+		"--set", "dispatcher.image=d:0"}, args...)...)
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	if err := cmd.Run(); err != nil {

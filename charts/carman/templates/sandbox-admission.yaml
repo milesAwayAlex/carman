@@ -1,0 +1,134 @@
+{{- /*
+The volume types a pod in the sandbox may mount (ADR new-sandbox-volumes):
+those of the restricted pod security level. Baseline, which the namespace
+enforces, leaves out only hostPath; the node mounts the rest of the
+volume types itself, as root, through drivers of its own (nfs, iscsi,
+flexVolume and others), so one of those can escape to the node.
+Cluster-scoped, so named for the namespace. A policy for each place a pod
+spec sits, so that the cluster's type check reads each path on kinds
+that have it, and one for claims: a claim reaches a volume an
+administrator made, of whatever type, by naming it, by a selector, or by
+asking for no class.
+*/ -}}
+{{- with .Values.agent.sandbox }}
+{{- if and .namespace $.Values.agents .volumePolicy }}
+{{- $ns := .namespace }}
+{{- $allowed := list "configMap" "secret" "emptyDir" "projected" "downwardAPI" "persistentVolumeClaim" "ephemeral" "csi" }}
+{{- $ok := list }}
+{{- range $allowed }}{{ $ok = append $ok (printf "has(v.%s)" .) }}{{ end }}
+{{- /* A claim's spec at @: named no volume, chosen by no selector, of a
+class (one of storageClasses where it lists any). A claim as made has
+its class by then, the cluster's default given before admission; a
+template's may be left to that default. */}}
+{{- $in := ternary "" (printf " && @.storageClassName in %s" (.storageClasses | default list | toJson)) (empty .storageClasses) }}
+{{- $unbound := `(!has(@.volumeName) || @.volumeName == "") && !has(@.selector)` }}
+{{- $claimOK := printf `%s && has(@.storageClassName) && @.storageClassName != ""%s` $unbound $in }}
+{{- $templateOK := printf `%s && (!has(@.storageClassName) || (@.storageClassName != ""%s))` $unbound $in }}
+{{- $claimSays := printf "names no volume, has no selector and asks for a class%s" (ternary "" (printf ", one of %s," (join ", " .storageClasses)) (empty .storageClasses)) }}
+{{- $template := "object.spec.template.spec" }}
+{{- range list
+  (dict "part" "pods" "spec" "object.spec" "rules" (list (dict "apiGroups" (list "") "resources" (list "pods") "operations" (list "CREATE"))))
+  (dict "part" "templates" "spec" $template "rules" (list
+    (dict "apiGroups" (list "apps") "resources" (list "deployments" "daemonsets" "replicasets") "operations" (list "CREATE" "UPDATE"))
+    (dict "apiGroups" (list "batch") "resources" (list "jobs") "operations" (list "CREATE" "UPDATE"))))
+  (dict "part" "statefulsets" "spec" $template "claims" true "rules" (list (dict "apiGroups" (list "apps") "resources" (list "statefulsets") "operations" (list "CREATE" "UPDATE"))))
+  (dict "part" "cronjobs" "spec" "object.spec.jobTemplate.spec.template.spec" "rules" (list (dict "apiGroups" (list "batch") "resources" (list "cronjobs") "operations" (list "CREATE" "UPDATE"))))
+}}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: sandbox-volumes-{{ .part }}-{{ $ns }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ $ns }}
+    resourceRules:
+      {{- range .rules }}
+      - {apiGroups: {{ .apiGroups | toJson }}, apiVersions: ["*"], resources: {{ .resources | toJson }}, operations: {{ .operations | toJson }}}
+      {{- end }}
+  variables:
+    - name: volumes
+      expression: "has({{ .spec }}.volumes) ? {{ .spec }}.volumes : []"
+    - name: refused
+      expression: "variables.volumes.filter(v, !({{ join " || " $ok }})).map(v, v.name)"
+    # Claims are held when made (sandbox-volumes-claims); said here too, to
+    # whoever made the workload.
+    - name: bound
+      expression: >-
+        variables.volumes.filter(v, has(v.ephemeral) && !({{ replace "@" "v.ephemeral.volumeClaimTemplate.spec" $templateOK }})).map(v, v.name)
+        {{- if .claims }}
+        + (has(object.spec.volumeClaimTemplates) ? object.spec.volumeClaimTemplates : [])
+        .filter(c, !({{ replace "@" "c.spec" $templateOK }})).map(c, c.metadata.name)
+        {{- end }}
+  validations:
+    - expression: variables.refused.size() == 0
+      messageExpression: >-
+        "the sandbox mounts {{ join ", " $allowed }} volumes only; "
+        + request.kind.kind + " " + object.metadata.name + " has " + variables.refused.join(", ")
+    - expression: variables.bound.size() == 0
+      messageExpression: >-
+        "a claim in the sandbox {{ $claimSays }}; "
+        + request.kind.kind + " " + object.metadata.name + "'s " + variables.bound.join(", ") + " does not"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: sandbox-volumes-{{ .part }}-{{ $ns }}
+spec:
+  policyName: sandbox-volumes-{{ .part }}-{{ $ns }}
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ $ns }}
+---
+{{- end }}
+# Claims: as made, whoever makes it (an agent, or the controller of an
+# ephemeral volume or a StatefulSet's claim template), one a class
+# provisions; changed in its volume or class only by the control plane,
+# which binds a claim to the volume provisioned for it.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: sandbox-volumes-claims-{{ $ns }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ $ns }}
+    resourceRules:
+      - {apiGroups: [""], apiVersions: ["*"], resources: ["persistentvolumeclaims"], operations: ["CREATE", "UPDATE"]}
+  variables:
+    - name: controlPlane
+      expression: >-
+        request.userInfo.username in ["system:kube-controller-manager", "system:serviceaccount:kube-system:persistent-volume-binder"]
+    - name: same
+      expression: >-
+        request.operation == "UPDATE"
+        && (has(object.spec.volumeName) ? object.spec.volumeName : "") == (has(oldObject.spec.volumeName) ? oldObject.spec.volumeName : "")
+        && (has(object.spec.storageClassName) ? object.spec.storageClassName : "") == (has(oldObject.spec.storageClassName) ? oldObject.spec.storageClassName : "")
+  validations:
+    - expression: >-
+        request.operation == "CREATE" ? ({{ replace "@" "object.spec" $claimOK }})
+        : variables.controlPlane || variables.same
+      messageExpression: >-
+        request.operation == "CREATE"
+        ? "a claim in the sandbox {{ $claimSays }} (the cluster's default class, where it has one, is given to a claim that names none): " + object.metadata.name + " does not"
+        : "only the control plane changes the volume or class a claim in the sandbox names: " + object.metadata.name
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: sandbox-volumes-claims-{{ $ns }}
+spec:
+  policyName: sandbox-volumes-claims-{{ $ns }}
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ $ns }}
+{{- end }}
+{{- end }}

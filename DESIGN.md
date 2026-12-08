@@ -1260,7 +1260,12 @@ which are the weakest parts. Three things are meant to keep that manageable:
 - Beside the proxy and the memory, agents reach the namespaces the
   installation names for its own services, and have one namespace where
   they may run what a task needs, bounded by a quota and closed to the
-  node and the internet (ADR 0037). A trial installation of the platform
+  node and the internet (ADR 0037). Its pods mount only the volume types
+  of the restricted pod security level, whoever makes them, held by
+  admission policies bound to it (ADR new-sandbox-volumes, proposed;
+  `agent.sandbox.volumePolicy`): none the node mounts with a driver of
+  its own, and every claim there asks for a class, never a volume by
+  name or selector (`agent.sandbox.storageClasses` may list the classes). A trial installation of the platform
   runs there, from a checkout, with its own tokens and no real credential
   (ADR 0054, proposed); `agent.sandbox.trial` lets its dispatcher start Jobs.
   Several sessions' trials stand side by side there, each one's objects
