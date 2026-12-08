@@ -117,7 +117,10 @@ func (c *command) claudeCodeHook(raw []byte) {
 			break
 		}
 		help := indexHelp
-		if c.getenv("CMEM_NOTE_SCOPE") == "ask" {
+		switch {
+		case slices.Contains(scope, noRepository):
+			help = strings.Replace(indexHelp, indexHelpWhere, indexHelpAskNoRepository, 1)
+		case c.getenv("CMEM_NOTE_SCOPE") == "ask":
 			help = strings.Replace(indexHelp, indexHelpWhere, indexHelpAsk, 1)
 		}
 		texts, shown := indexParts(resp, scope, parts, claudeCodeHookLimit, help)

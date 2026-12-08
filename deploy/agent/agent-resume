@@ -64,6 +64,14 @@ one() {  # PREFIX FILES...
 
 agent_of() { echo "$1" | cut -d/ -f3; }   # /sessions/AGENT/DIR/ID.jsonl
 
+# The scope a conversation's memory was given when it began, where the
+# queue's item named one (TASK_SCOPE): kept beside it (ID.scope), so that
+# every later run on it, and whoever resumes it, has it too (ADR
+# new-task-scope). Nothing where it was given none.
+kept_scope() {  # FILE
+    if [ -r "${1%.jsonl}.scope" ]; then head -1 "${1%.jsonl}.scope" | tr -d ' \t\r'; fi
+}
+
 # Where a conversation was held, and the model that last answered in it,
 # which is the one whose words are being answered. A job chooses a model for
 # each attempt, and each attempt is a conversation of its own.
@@ -111,6 +119,10 @@ case "${1:-}" in
     export DISPATCHER_SESSION_KIND=interactive DISPATCHER_SESSION_NAME=resumed
     . /usr/local/lib/agent-env
     agent_setup || echo "agent-resume: set-up did not finish; see above" >&2
+    # Its scope, where it began with one: the harness, in the tmux this
+    # process starts, has this environment.
+    scope="$(kept_scope "$file")"
+    [ -z "$scope" ] || export CMEM_SCOPE="$scope"
 
     # Where the conversation was held, which is also where the harness
     # looks for it; and the model that last answered in it, which is the
@@ -231,8 +243,11 @@ EOF
     # the agent's (AGENT_EFFORT), else none is said.
     effort="${TASK_EFFORT:-${AGENT_EFFORT:-}}"
     # The repository its memory is about, where the queue's item named one,
-    # over the agent's (ADR new-task-scope).
-    [ -z "${TASK_SCOPE:-}" ] || export CMEM_SCOPE="$TASK_SCOPE"
+    # over the agent's; on a conversation that began with one, that one
+    # (ADR new-task-scope).
+    scope="${TASK_SCOPE:-}"
+    [ -n "$scope" ] || [ -z "${file:-}" ] || scope="$(kept_scope "$file")"
+    [ -z "$scope" ] || export CMEM_SCOPE="$scope"
     [ -n "$model" ] || model="$(echo "${CMEM_ROUTINE_MODELS:-}" | cut -d, -f1)"
     # The message, taken: from now it is this session's, delivered at its start.
     # A dispatcher that is restarting is waited for, a minute at most.
@@ -255,6 +270,12 @@ $text"
     # A stream, for the plan's limits as the harness last saw them.
     (cd "$cwd" && printf '%s\n' "$text" | claude -p $how ${model:+--model "$model"} ${effort:+--effort "$effort"} \
         ${CMEM_ROUTINE_BUDGET_USD:+--max-budget-usd "$CMEM_ROUTINE_BUDGET_USD"} --output-format stream-json --verbose "$@") > "$out" 2>/tmp/harness.err || rc=$?
+    # Its scope, beside the conversation, for the runs after this one.
+    if [ -n "$scope" ]; then
+        kept_file="$(ls /var/lib/agent/conversations/*/"$id".jsonl 2>/dev/null | head -1)" || kept_file=""
+        [ -z "$kept_file" ] || printf '%s\n' "$scope" > "${kept_file%.jsonl}.scope" ||
+            echo "agent-resume: the conversation's scope could not be kept beside it" >&2
+    fi
     # What it cost, as a routine's run records it (run.usage); never a failure.
     cmem routine --usage-of "$out" --message "$msg" --since "$since" ${model:+--models "$model"} \
         $([ $rc -eq 0 ] || echo --failed) || true
@@ -327,6 +348,8 @@ EOF
     [ -z "${TMUX:-}" ] || window=", tmux window $(tmux display-message -p '#W' 2>/dev/null || echo '?')"
     take "$file" "pod $(hostname)$window, since $(date -u '+%Y-%m-%d %H:%M UTC')"
     echo "agent-resume: $agent, $id"
+    scope="$(kept_scope "$file")"
+    [ -z "$scope" ] || export CMEM_SCOPE="$scope"
     exec claude --resume "$file"
     ;;
 esac

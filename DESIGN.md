@@ -979,7 +979,9 @@ Rules the service enforces:
   `--here` is refused with what to say instead. A task or a queue item
   about one repository names it (`--scope repo:HOST/OWNER/NAME`), and its
   sessions are given it as `CMEM_SCOPE`, over the agent's `scope:`; a
-  child, or a task that follows another, takes that one's (ADR
+  child, or a task that follows another, takes that one's, and a job's
+  kept conversation keeps it beside it for its later runs. The tag
+  `no-repository` is reserved: nothing is stored under it (ADR
   new-task-scope, proposed).
 - A replacement or merge keeps the scope of what it replaces. Entries of
   different scopes are not merged until the caller names the result's scope,

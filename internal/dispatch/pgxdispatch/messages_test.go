@@ -272,6 +272,12 @@ func TestR2MessageSleepingSession(t *testing.T) {
 	if m, err := s.Status(ctx, message.Caller{Owner: true}, queued.ID); err != nil || m.Message.Scope != "repo:github.com/acme/billing" {
 		t.Errorf("the queued message's record: %+v, %v", m, err)
 	}
+	// An agent with no job to run it in: the scope cannot be given, and the
+	// message's state says so.
+	standing, err := s.SendQueued(ctx, message.NewID(), "desk", "from the queue", message.SendOptions{Scope: "repo:github.com/acme/billing"})
+	if err != nil || !strings.Contains(standing.Detail, "its scope (repo:github.com/acme/billing) is not given to that session") {
+		t.Errorf("a queued item with a scope for a standing agent: %+v, %v", standing, err)
+	}
 	// The agent's own time limit: its job's deadline, and the overrun a
 	// scheduled run of it is allowed.
 	s.Writers = map[string][]string{"slow": {"trial"}, "desk": {"trial"}}

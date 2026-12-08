@@ -31,10 +31,14 @@ the work, when the work is about one repository.
    --scope repo:HOST/OWNER/NAME` and `dispatcher priority add ... --scope
    repo:HOST/OWNER/NAME` (and `carman queue add --scope`). It is one
    repository's tag as `cmem scope` prints it in a checkout of it: `repo:`,
-   a host, and at least an owner and a name, lower-cased (it is
-   lower-cased when given). Anything else is refused with the form
-   (`internal/scopetag`). An item's scope is named when it is added, not
-   changed after.
+   a host (letters, digits, `.`, `-`, `_`; no port), and a path of one or
+   more parts, none empty, `.` or `..`, not ending in `.git`, with no space
+   or comma (which separate tags in `CMEM_SCOPE`); lower-cased when given.
+   That takes every tag `cmem scope` makes of a remote (`repo:host/tool`,
+   `repo:github.com/acme/.github`, an ssh alias's host with `_`, a path
+   with `%20`), except an https remote whose path decodes to a space.
+   Anything else is refused with the form (`internal/scopetag`). An item's
+   scope is named when it is added, not changed after.
 2. **It is recorded and given to the work.** The item records it (`scope`),
    the queue sends it with the item's message, and the message's run is
    given it: a job's run as `TASK_SCOPE`, which `agent-resume` makes the
@@ -43,10 +47,20 @@ the work, when the work is about one repository.
    its profile (the task's, else the agent's `CMEM_SCOPE`), and its pods
    are given it as `CMEM_SCOPE`, over the agent's. `dispatcher task show`
    and `dispatcher priority list` say it.
+   A job's conversation keeps the scope it began with beside it
+   (`ID.scope` on the conversations volume, `agent.sessionStorage`): a
+   later message to that conversation (a reply, which carries no scope)
+   runs with it, and so does the owner's resuming it (`agent resume`,
+   `carman go`) or opening it with `agent-resume ID`. A queued item for an
+   agent with no job (a standing agent, whose session takes the message)
+   cannot give its scope: the message's state says so ("its scope (...) is
+   not given to that session").
 3. **Children and follow-on tasks inherit it.** A child (a `--decide`
    child too) takes its parent's scope unless it names one; a task made
    with `--follows` takes the finished task's. The work is about what its
-   parent's was.
+   parent's was. What is inherited is the task's scope, never its agent's:
+   a child for another agent, of a parent that named none, has its own
+   agent's `scope:`.
 4. **Outside any repository, with no scope given, a session has none.**
    No `repo:<directory>` is made up. Its scope is the tag `no-repository`,
    which no entry is written under: it is shown what applies everywhere and
@@ -56,8 +70,12 @@ the work, when the work is about one repository.
    and was given no scope)"). `cmem note --here` is refused there, saying
    to use `--global`, or `--scope repo:HOST/OWNER/NAME` for the repository
    the note is about, and that a task or item about one repository names
-   it; `cmem scope` in such a directory fails with the same advice rather
-   than print a tag. A session that changes into a checkout (its shell's
+   it, and the help at the end of its index says the same in place of
+   `--here`; `cmem scope` in such a directory fails with the same advice
+   rather than print a tag. The tag is reserved in the memory library:
+   every way an entry is written (a note, an add, a supersession, a
+   consolidation run's) refuses it, so neither `--scope no-repository`
+   nor a client of another version can store one. A session that changes into a checkout (its shell's
    directory, where `cmem` is run) gets that repository's scope for its
    commands, as before.
 5. **A repository with no usable remote keeps its directory fallback**
@@ -76,6 +94,19 @@ the work, when the work is about one repository.
    (`--scope ""`), which a failed `$(cmem scope DIR)` would otherwise give.
 
 ## Consequences
+
+- Versions. A command is run by the service (`cmem` sends it there); the
+  client only works out the session's scope and sends it. One deploy
+  updates the service and the agents' image together. An older `cmem` on
+  the owner's machine still sends `repo:<directory>` outside a
+  repository, and the service then behaves as before for it (shows and
+  notes `--here` under that tag) until that binary is updated; it cannot
+  send the reserved tag. A newer client against an older service would
+  have its `--here` stored under the reserved tag; the deploy's order
+  (service first, in the same deploy) keeps that from happening.
+- With no `agent.sessionStorage`, a job's conversation is not kept, and a
+  later message to it is read in a new conversation with no scope but its
+  agent's (and the message's own, from the queue).
 
 - No values change is needed. An installation may name `--scope` on items
   and tasks about one repository; an agent's `scope:` still applies to

@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"carman/internal/memory"
+	"carman/internal/scopetag"
 	"carman/internal/server"
 )
 
@@ -1276,10 +1277,16 @@ func TestR4ASessionInNoRepositoryHasNoScopeMadeOfItsDirectory(t *testing.T) {
 	if _, stderr, code := svc.run("", "note", "--kind", "fact", "--human", "alex", "--scope", "", "x y z"); code == 0 {
 		t.Errorf("a note with an empty --scope was recorded: %s", stderr)
 	}
+	// The scope is reserved: nothing is stored under it, said outright either.
+	if _, stderr, code := svc.run("", "note", "--kind", "fact", "--human", "alex", "--scope", noRepository, "The newsletter goes out on Mondays."); code == 0 ||
+		!strings.Contains(stderr, "reserved") {
+		t.Errorf("a note --scope %s: exit %d, %q", noRepository, code, stderr)
+	}
 
 	raw, _ := json.Marshal(map[string]any{"hook_event_name": "SessionStart", "session_id": "s-work", "source": "startup", "cwd": work})
 	index, _, _ := svc.run(string(raw), "hook", "claude-code")
-	expectContains(t, index, "start with the conclusion", "apply everywhere (this session is in no repository")
+	expectContains(t, index, "start with the conclusion", "apply everywhere (this session is in no repository",
+		"`--here` is refused: `--scope repo:HOST/OWNER/NAME`")
 	if strings.Contains(index, "rounded half-even") || strings.Contains(index, "repo:work") {
 		t.Errorf("a session in no repository is shown a repository's entries, or a scope of its directory:\n%s", index)
 	}
@@ -1291,4 +1298,21 @@ func TestR4ASessionInNoRepositoryHasNoScopeMadeOfItsDirectory(t *testing.T) {
 		"[repo:github.com/acme/billing]")
 	index, _, _ = svc.run(string(raw), "hook", "claude-code")
 	expectContains(t, index, "for repo:github.com/acme/billing", "rounded half-even")
+}
+
+// R4: whatever a real remote's scope is, a task or a queue item can name
+// it: the dispatcher's check of a scope takes every tag cmem makes of one.
+func TestR4EveryRemotesScopeCanBeNamedForATask(t *testing.T) {
+	for _, remote := range []string{"git@github.com:Acme/Billing.git", "https://github.com/acme/billing/", "ssh://git@git.example.org:2222/platform/ledger.git",
+		"https://gitlab.com/Group/Sub/Tool.git", "git@github.com:acme/.github.git", "git@git_host.internal:acme/tools.git", "https://git.example.org/tools.git",
+		"git@github-work:acme/billing_tool.git", "git@git.example.org:acme/a%20b.git", "https://x-token:not-a-real-secret@github.com/acme/billing"} {
+		name, ok := canonicalRemote(remote)
+		if !ok {
+			t.Errorf("%s: no name", remote)
+			continue
+		}
+		if got, err := scopetag.Repo("repo:" + name); err != nil || got != "repo:"+name {
+			t.Errorf("%s: scope repo:%s is refused for a task: %q, %v", remote, name, got, err)
+		}
+	}
 }

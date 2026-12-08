@@ -1262,6 +1262,20 @@ rm -rf "$fake"
 grep -q 'claude --resume .* ${AGENT_EFFORT:+--effort $AGENT_EFFORT}' deploy/agent/agent-resume &&
     grep -q 'effort="${TASK_EFFORT:-${AGENT_EFFORT:-}}"' deploy/agent/agent-resume && grep -q 'claude -p $how .*${effort:+--effort "$effort"}' deploy/agent/agent-resume ||
     { echo "agent-resume does not pass an effort to both of its starts, the queue's before the agent's" >&2; exit 1; }
+# A queued item's scope (R4, ADR new-task-scope) stays with the job's
+# conversation it began: kept beside it by the run, and read again by every
+# later run on it and by both ways of resuming it.
+fake="$(mktemp -d)"
+eval "$(sed -n '/^kept_scope() {/,/^}/p' deploy/agent/agent-resume)"
+printf 'repo:github.com/acme/billing\n' > "$fake/c.scope"
+[ "$(kept_scope "$fake/c.jsonl")" = repo:github.com/acme/billing ] && [ -z "$(kept_scope "$fake/d.jsonl")" ] &&
+    grep -q 'scope="${TASK_SCOPE:-}"' deploy/agent/agent-resume &&
+    grep -q '|| scope="$(kept_scope "$file")"' deploy/agent/agent-resume &&
+    grep -q '> "${kept_file%.jsonl}.scope"' deploy/agent/agent-resume &&
+    [ "$(grep -c '^    scope="$(kept_scope "$file")"$' deploy/agent/agent-resume)" -eq 2 ] &&
+    [ "$(grep -c '\[ -z "$scope" \] || export CMEM_SCOPE="$scope"' deploy/agent/agent-resume)" -eq 3 ] ||
+    { echo "agent-resume does not keep a queued item's scope with its conversation, or does not give it back" >&2; rm -rf "$fake"; exit 1; }
+rm -rf "$fake"
 # A deploy publishes the definition's routines and commands (ADR
 # 0086) and its skills (ADR 0089): the deploy
 # script's own step, against a stand-in for kubectl that keeps a config map

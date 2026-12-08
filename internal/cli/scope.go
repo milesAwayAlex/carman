@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"carman/internal/scopetag"
 )
 
 // A repository's scope has to be the same wherever the repository is checked
@@ -30,9 +32,10 @@ import (
 // not own.
 
 // noRepository is the scope of a session in no repository that was given
-// none. No entry is written for it, so such a session is shown what applies
-// everywhere and nothing of any repository's; `note --here` is refused there.
-const noRepository = "no-repository"
+// none. Memory stores no entry under it, so such a session is shown what
+// applies everywhere and nothing of any repository's; `note --here` is
+// refused there.
+const noRepository = scopetag.NoRepository
 
 // repositoryScope returns the scope tag of the repository dir belongs to,
 // and false when dir is in none.

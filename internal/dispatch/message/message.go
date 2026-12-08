@@ -840,6 +840,10 @@ func (s *Service) start(ctx context.Context, m Message, agent, session string, l
 	}
 	if info.Class == "" {
 		reason := fmt.Sprintf("for %s; agent %s has no job to run it in, so it waits until one of its sessions takes it", what, agent)
+		if m.Scope != "" {
+			// A standing session keeps the scope it was opened with.
+			reason += fmt.Sprintf("; its scope (%s) is not given to that session, whose memory keeps its own", m.Scope)
+		}
 		_, err := s.Store.Claim(ctx, s.waiting(m.ID, "no-job", Wait{Reason: reason}))
 		return reason, err
 	}

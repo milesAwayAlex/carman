@@ -1242,6 +1242,14 @@ const indexHelpAsk = "then who it is for: `--here` when it is true of this repos
 	"does things everywhere); then where it came from, then the text: `--human NAME` when the user told you or " +
 	"corrected you "
 
+// indexHelpAskNoRepository is indexHelpAsk for a session in no repository
+// that was given no scope, where --here is refused (ADR new-task-scope).
+const indexHelpAskNoRepository = "then who it is for: this session is in no repository and was given no scope, so " +
+	"`--here` is refused: `--scope repo:HOST/OWNER/NAME` when it is true of one repository only (`cmem scope DIR` " +
+	"prints its tag in a checkout of it), or `--global` when it would also hold in another repository (what the " +
+	"user prefers, how their machine is set up, how their team or organisation does things everywhere); then " +
+	"where it came from, then the text: `--human NAME` when the user told you or corrected you "
+
 // indexHelpCorrect says how to correct an entry. It does not offer --amends
 // for one fact in a long entry: a wording that did was tried on the transfer
 // benchmark and changed nothing. With either text every agent's first move
