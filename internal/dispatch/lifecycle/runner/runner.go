@@ -289,8 +289,10 @@ func (r *Runner) submitStart(ctx context.Context, s Session) error {
 // agent's image as its job template names it (its digest is read from the
 // first pod), the session's working directory and home. The harness's
 // version, its flags and MCP servers are filled in at the first start.
+// Its memory's scope is its task's, else its agent's (CMEM_SCOPE in the
+// template).
 func (r *Runner) freeze(ctx context.Context, class string, t Task) (Profile, error) {
-	p := Profile{Model: t.Model, Effort: t.Effort, Cwd: Mount + "/work", Home: "/home/agent"}
+	p := Profile{Model: t.Model, Effort: t.Effort, Cwd: Mount + "/work", Home: "/home/agent", Scope: t.Scope}
 	if r.Starter == nil {
 		return p, nil
 	}
@@ -311,6 +313,9 @@ func (r *Runner) freeze(ctx context.Context, class string, t Task) (Profile, err
 				env[fmt.Sprint(m["name"])] = v
 			}
 		}
+	}
+	if p.Scope == "" {
+		p.Scope = env["CMEM_SCOPE"]
 	}
 	// A routine's session starts on the first model of its routine's own
 	// ladder, where the agent has one, as run-routine takes it.

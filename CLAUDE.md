@@ -215,6 +215,11 @@ Built so far:
   first line of the run's answer, or failed (`priority again ID` puts it
   back). `dispatch priority list` shows what runs, waits (and why), failed
   and was done. `scripts/check-queue.sh CONTEXT` tries it in a trial.
+  An item or a task may name the repository its memory is about
+  (`--scope repo:HOST/OWNER/NAME`), given to its session as `CMEM_SCOPE`
+  over the agent's, a child taking its parent's; a session in no
+  repository with none given has no scope made of its directory's name
+  (ADR new-task-scope, proposed).
 - The model's credential at the proxy (ADR 0050): with
   `agent.modelCredential: proxy` agent pods hold a placeholder, and a meter
   beside the proxy puts the credential on each request to the model. It

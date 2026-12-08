@@ -193,9 +193,13 @@ type Task struct {
 	// finished, oldest first: who asked, when, and what each used. The
 	// task stays finished.
 	FollowUps []FollowUp `json:"follow_ups,omitempty"`
-	Created   time.Time  `json:"created"`
-	Changed   time.Time  `json:"changed"`
-	Finished  time.Time  `json:"finished,omitzero"`
+	// Scope is the repository its sessions' memory is about (CMEM_SCOPE
+	// in their pods), where it, its parent or the task it follows named
+	// one; empty: its agent's, or none (ADR new-task-scope).
+	Scope    string    `json:"scope,omitempty"`
+	Created  time.Time `json:"created"`
+	Changed  time.Time `json:"changed"`
+	Finished time.Time `json:"finished,omitzero"`
 }
 
 // Warned is what a task's session was warned near.
@@ -367,6 +371,9 @@ type Profile struct {
 	MCP          []string `json:"mcp,omitempty"`
 	Cwd          string   `json:"cwd,omitempty"`
 	Home         string   `json:"home,omitempty"`
+	// Scope is its memory's scope: its task's, else its agent's entry's;
+	// empty for none (ADR new-task-scope).
+	Scope string `json:"scope,omitempty"`
 }
 
 // Copy is a session's volume in the restic repository.

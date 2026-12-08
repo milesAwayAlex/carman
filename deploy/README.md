@@ -1139,7 +1139,9 @@ on, its age, its latest session's tier, children finished of all, tokens
 and progress, an escalated, failed or stalled one first. You give one from
 a checkout with `scripts/deploy.sh CONTEXT dispatch task create 'TITLE'
 --done 'HOW IT IS KNOWN DONE' --agent NAME [--brief -] [--budget 2M]
-[--deadline 6h]`, read one with `dispatch task show ID`, and cancel one
+[--deadline 6h] [--scope repo:github.com/acme/billing]` (the repository
+its sessions' memory is about, over the agent's `scope:`; its children
+take it), read one with `dispatch task show ID`, and cancel one
 with `dispatch task cancel ID 'WHY'`. A child a session made is yours to
 take with `dispatch task settle ID hand`, or to cancel with `settle ID
 cancel`; a child left when its parent finished is cancelled ten minutes

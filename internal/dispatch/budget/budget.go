@@ -18,6 +18,7 @@ import (
 	"carman/internal/dispatch"
 	"carman/internal/dispatch/message"
 	"carman/internal/modeltier"
+	"carman/internal/scopetag"
 )
 
 const (
@@ -82,7 +83,10 @@ type Change struct {
 	// Effort is the effort its run is started with, when the owner says.
 	Effort string `json:"effort,omitempty"`
 	// Kind is a short label of what it is, for its run's record.
-	Kind  string `json:"kind,omitempty"`
+	Kind string `json:"kind,omitempty"`
+	// Scope is the repository its run's memory is about (ADR
+	// new-task-scope); set when it is added.
+	Scope string `json:"scope,omitempty"`
 	State string `json:"state,omitempty"`
 	First bool   `json:"first,omitempty"` // before the others of its priority
 	Note  string `json:"note,omitempty"`
@@ -102,8 +106,11 @@ type Item struct {
 	Effort   string `json:"effort,omitempty"`
 	// Tier is the tier it was added for, where it named one: Model and
 	// Effort are then that tier's as it was.
-	Tier  string `json:"tier,omitempty"`
-	Kind  string `json:"kind,omitempty"`
+	Tier string `json:"tier,omitempty"`
+	Kind string `json:"kind,omitempty"`
+	// Scope is the repository its run's memory is about, where it named
+	// one: its session's CMEM_SCOPE.
+	Scope string `json:"scope,omitempty"`
 	State string `json:"state"`
 	Note  string `json:"note,omitempty"`
 	By    string `json:"by,omitempty"` // who last changed its state
@@ -326,6 +333,9 @@ func (s *Service) fold(ctx context.Context) (*state, error) {
 				if c.Kind != "" {
 					it.Kind = c.Kind
 				}
+				if c.Scope != "" {
+					it.Scope = c.Scope
+				}
 				if c.Note != "" {
 					it.Note = c.Note
 				}
@@ -485,6 +495,16 @@ func (s *Service) change(ctx context.Context, c message.Caller, by string, ch Ch
 	}
 	if err := s.tierOf(&ch); err != nil {
 		return Item{}, err
+	}
+	if ch.Scope = strings.TrimSpace(ch.Scope); ch.Scope != "" {
+		if ch.ID != "" {
+			return Item{}, fmt.Errorf("%w: an item's scope is named when it is added", ErrInvalid)
+		}
+		tag, err := scopetag.Repo(ch.Scope)
+		if err != nil {
+			return Item{}, fmt.Errorf("%w: %v", ErrInvalid, err)
+		}
+		ch.Scope = tag
 	}
 	if ch.Priority != "" {
 		if _, ok := st.streams[ch.Priority]; !ok {

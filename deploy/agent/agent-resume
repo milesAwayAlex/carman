@@ -230,6 +230,9 @@ EOF
     # Its effort the same way: the queue's for this run (TASK_EFFORT), else
     # the agent's (AGENT_EFFORT), else none is said.
     effort="${TASK_EFFORT:-${AGENT_EFFORT:-}}"
+    # The repository its memory is about, where the queue's item named one,
+    # over the agent's (ADR new-task-scope).
+    [ -z "${TASK_SCOPE:-}" ] || export CMEM_SCOPE="$TASK_SCOPE"
     [ -n "$model" ] || model="$(echo "${CMEM_ROUTINE_MODELS:-}" | cut -d, -f1)"
     # The message, taken: from now it is this session's, delivered at its start.
     # A dispatcher that is restarting is waited for, a minute at most.

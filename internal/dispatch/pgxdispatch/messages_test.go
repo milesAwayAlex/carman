@@ -257,6 +257,21 @@ func TestR2MessageSleepingSession(t *testing.T) {
 	if err != nil || len(tk.Messages) != 1 {
 		t.Errorf("the new conversation takes it: %+v, %v", tk, err)
 	}
+	// An item of the queue that names its repository gives its run that
+	// scope for its memory (R4; ADR new-task-scope).
+	queued, err := s.SendQueued(ctx, message.NewID(), "trial", "from the queue", message.SendOptions{Kind: "queue", Scope: "repo:github.com/acme/billing"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err = inst.Explain(ctx, message.TaskPrefix+queued.ID)
+	p = kube.Payload{}
+	_ = json.Unmarshal(st.Spec.Payload, &p)
+	if err != nil || p.Env["TASK_SCOPE"] != "repo:github.com/acme/billing" || p.Env["TASK_KIND"] != "queue" {
+		t.Errorf("a queued item's run: %+v, %v", p, err)
+	}
+	if m, err := s.Status(ctx, message.Caller{Owner: true}, queued.ID); err != nil || m.Message.Scope != "repo:github.com/acme/billing" {
+		t.Errorf("the queued message's record: %+v, %v", m, err)
+	}
 	// The agent's own time limit: its job's deadline, and the overrun a
 	// scheduled run of it is allowed.
 	s.Writers = map[string][]string{"slow": {"trial"}, "desk": {"trial"}}

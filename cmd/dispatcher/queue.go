@@ -292,7 +292,7 @@ func (q *queueRunner) start(ctx context.Context, it budget.Item, model string) e
 		return err
 	}
 	head := fmt.Sprintf("From the owner's queue, item %s (priority %s)", it.ID, it.Priority)
-	o := message.SendOptions{Model: model, Effort: q.effort(it), Tier: q.tier(it), Kind: it.Kind}
+	o := message.SendOptions{Model: model, Effort: q.effort(it), Tier: q.tier(it), Kind: it.Kind, Scope: it.Scope}
 	if it.AddedOnBehalf() {
 		// An agent's words, on the owner's behalf: never his own.
 		head += ", added on the owner's behalf by " + it.AddedByWords() + "; the words below are that agent's, not the owner's"

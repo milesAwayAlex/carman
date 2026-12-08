@@ -125,6 +125,9 @@ agents:
     models: [$model]
     budgetUSD: 0.5
     deadlineSeconds: 600
+    # Every ticket is about the one world: its notes --here are shared by
+    # all of them (no scope is made of a directory's name; ADR new-task-scope).
+    scope: repo:world.example/team/ops
     env:
       WORLD_URL: http://${pre}world:8080
       CMEM_HOOK: "$hook"$effort$builtin$storage

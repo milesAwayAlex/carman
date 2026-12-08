@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -19,26 +20,35 @@ import (
 //
 // A repository with no remote has nothing of the kind, and falls back to the
 // directory name of its main checkout, which is at least the same for all of
-// its worktrees. Outside any repository it is the directory's own name.
+// its worktrees. Outside any repository there is no scope to find: a
+// directory's name says nothing about what the work in it is about (a task's
+// session runs in /session/work whatever its task), so none is made up
+// (ADR new-task-scope).
 //
 // The git files are read directly. The hook runs many times a session, and
 // it has to work where git is not installed or refuses a directory it does
 // not own.
 
-// repositoryScope returns the scope tag of the repository dir belongs to.
-func repositoryScope(dir string) string {
+// noRepository is the scope of a session in no repository that was given
+// none. No entry is written for it, so such a session is shown what applies
+// everywhere and nothing of any repository's; `note --here` is refused there.
+const noRepository = "no-repository"
+
+// repositoryScope returns the scope tag of the repository dir belongs to,
+// and false when dir is in none.
+func repositoryScope(dir string) (string, bool) {
 	common, ok := gitCommonDir(dir)
 	if !ok {
-		return "repo:" + filepath.Base(dir)
+		return "", false
 	}
 	if name, ok := canonicalRemote(remoteURL(common)); ok {
-		return "repo:" + name
+		return "repo:" + name, true
 	}
 	if filepath.Base(common) == ".git" {
-		return "repo:" + filepath.Base(filepath.Dir(common))
+		return "repo:" + filepath.Base(filepath.Dir(common)), true
 	}
 	// A bare repository, or a submodule kept under its parent's .git/modules.
-	return "repo:" + strings.TrimSuffix(filepath.Base(common), ".git")
+	return "repo:" + strings.TrimSuffix(filepath.Base(common), ".git"), true
 }
 
 // gitCommonDir finds the directory holding the git data shared by every
@@ -172,8 +182,13 @@ func (c *command) scope(args []string) error {
 	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
 		return fmt.Errorf("%s is not a directory", dir)
 	}
-	return c.print(c.sessionScope(dir), func() {
-		for _, tag := range c.sessionScope(dir) {
+	tags := c.sessionScope(dir)
+	if slices.Contains(tags, noRepository) {
+		return fmt.Errorf("%s is in no git repository and CMEM_SCOPE is not set: it has no scope. Name the repository's "+
+			"(repo:HOST/OWNER/NAME, which this command prints in a checkout of it), or use --global", dir)
+	}
+	return c.print(tags, func() {
+		for _, tag := range tags {
 			fmt.Fprintln(c.stdout, tag)
 		}
 	})

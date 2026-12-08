@@ -15,7 +15,7 @@
 //	carman plan [--json]      which account to hold and why, and each one's standing
 //	carman queue              the lifecycle's tasks as trees, what needs the owner first (where
 //	                          an agent runs under it), then the owner's priorities and their items
-//	carman queue add 'WHAT'   add to the list (--in PRIORITY, --hard, --model MODEL, --first)
+//	carman queue add 'WHAT'   add to the list (--in PRIORITY, --hard, --model MODEL, --scope TAG, --first)
 //	carman queue drop|first|again ID
 //	carman inbox [--read]     what is unread for the owner; --read marks it all read
 //	carman read ID...         mark messages read
@@ -50,7 +50,7 @@ carman plan [--json]                                  which account to hold and 
 carman queue                                          the tasks as trees, escalated, failed and stalled first (where an
                                                       agent runs under the session lifecycle); then the priorities, and
                                                       what waits, runs and is done under each
-carman queue add 'WHAT' [--in PRIORITY] [--hard] [--model MODEL] [--first]
+carman queue add 'WHAT' [--in PRIORITY] [--hard] [--model MODEL] [--scope repo:HOST/OWNER/NAME] [--first]
                                                       add to the list, under the default priority unless --in names one
 carman queue drop|first|again ID                      an item is not to be done; goes first; waits again after failing
 carman inbox [--read]                                 what is unread for you; --read marks all of it read

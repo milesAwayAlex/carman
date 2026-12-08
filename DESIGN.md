@@ -974,6 +974,13 @@ Rules the service enforces:
 - A repository's scope tag comes from its origin remote
   (`repo:github.com/owner/name`), so it is the same in every clone and
   worktree whatever the directory is called (ADR 0022).
+- Outside any repository, with no `CMEM_SCOPE`, a session has no scope
+  made of its directory's name: it is shown what applies everywhere, and
+  `--here` is refused with what to say instead. A task or a queue item
+  about one repository names it (`--scope repo:HOST/OWNER/NAME`), and its
+  sessions are given it as `CMEM_SCOPE`, over the agent's `scope:`; a
+  child, or a task that follows another, takes that one's (ADR
+  new-task-scope, proposed).
 - A replacement or merge keeps the scope of what it replaces. Entries of
   different scopes are not merged until the caller names the result's scope,
   and making an entry apply everywhere takes an explicit `--global`
@@ -1233,7 +1240,9 @@ which are the weakest parts. Three things are meant to keep that manageable:
   only when every account a new session of its model may be placed on
   (as the meter says, `placeable`) is so, or the meter says none has
   room by the bindings' rule, and says why of each (ADR 0108);
-  an item held does not hold the next. The item ends done with the first
+  an item held does not hold the next. An item may name the repository
+  its run's memory is about (`--scope`), given to the run as its
+  `CMEM_SCOPE` (ADR new-task-scope). The item ends done with the first
   line of the answer, or failed, which nothing takes again by itself.
   The list is the owner's and his machine's to add to, and an agent's
   whose entry says `addsItems: N` (ADR 0095, proposed;
