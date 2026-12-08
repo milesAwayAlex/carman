@@ -18,7 +18,8 @@ import (
 // TestR10ASessionsBindingIsItsAgentsOnly (security review L7): a binding
 // is acted on only by the agent whose session it is. Another agent's pod
 // that names the session's id goes out as if it named none: not on the
-// session's account, and its answers count for no binding.
+// session's account, and its answers count for no binding; after the
+// binding lapses too.
 func TestR10ASessionsBindingIsItsAgentsOnly(t *testing.T) {
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, AccountPrefix+"a"), []byte("cred-a\n"), 0o600)
@@ -41,7 +42,8 @@ func TestR10ASessionsBindingIsItsAgentsOnly(t *testing.T) {
 	}))
 	defer api.Close()
 	up, _ := url.Parse(api.URL)
-	bindings := &Bindings{Names: accounts.Names, Live: true}
+	now := time.Now()
+	bindings := &Bindings{Names: accounts.Names, Live: true, Now: func() time.Time { return now }}
 	accounts.Told = bindings.Gather
 	bindings.Seed(Logged{Accounts: map[string]LoggedAccount{
 		"a": {Stood: Stood{FiveHour: Window{Utilization: 0.2, ResetsAt: reset}, SevenDay: Window{Utilization: 0.3, ResetsAt: week}, At: time.Now()}},
@@ -77,5 +79,18 @@ func TestR10ASessionsBindingIsItsAgentsOnly(t *testing.T) {
 	after, _ := bindings.Bound("s1")
 	if after.Agent != "desk" || after.Account != "a" || after.requests != before.requests {
 		t.Errorf("another agent's request counted for the session's binding: %+v, before %+v", after, before)
+	}
+	// Its binding lapses: the id is still the session's agent's, and
+	// another agent naming it binds nothing.
+	now = now.Add(2 * time.Hour)
+	bindings.Sweep()
+	wentOut = nil
+	ask("10.0.0.3", "s1")
+	if got, ok := bindings.Bound("s1"); ok {
+		t.Errorf("another agent took a lapsed session's id: %+v", got)
+	}
+	ask("10.0.0.1", "s1")
+	if got, ok := bindings.Bound("s1"); !ok || got.Agent != "desk" {
+		t.Errorf("the session's own agent, after its lapse: %+v %v", got, ok)
 	}
 }
