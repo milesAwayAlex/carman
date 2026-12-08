@@ -1,0 +1,63 @@
+{{- /*
+The volume types a pod in the sandbox may mount (ADR new-sandbox-volumes):
+those of the restricted pod security level. Baseline, which the namespace
+enforces, leaves out only hostPath; the node mounts the rest of the
+volume types itself, as root, through drivers of its own (nfs, iscsi,
+flexVolume and others), so one of those can escape to the node.
+Cluster-scoped, so named for the namespace. A policy for each place a pod
+spec sits, so that the cluster's type check reads each path on kinds
+that have it.
+*/ -}}
+{{- with .Values.agent.sandbox }}
+{{- if and .namespace $.Values.agents .volumePolicy }}
+{{- $ns := .namespace }}
+{{- $allowed := list "configMap" "secret" "emptyDir" "projected" "downwardAPI" "persistentVolumeClaim" "ephemeral" "csi" }}
+{{- $ok := list }}
+{{- range $allowed }}{{ $ok = append $ok (printf "has(v.%s)" .) }}{{ end }}
+{{- range list
+  (dict "part" "pods" "spec" "object.spec" "rules" (list (dict "apiGroups" (list "") "resources" (list "pods") "operations" (list "CREATE"))))
+  (dict "part" "templates" "spec" "object.spec.template.spec" "rules" (list
+    (dict "apiGroups" (list "apps") "resources" (list "deployments" "statefulsets" "daemonsets" "replicasets") "operations" (list "CREATE" "UPDATE"))
+    (dict "apiGroups" (list "batch") "resources" (list "jobs") "operations" (list "CREATE" "UPDATE"))))
+  (dict "part" "cronjobs" "spec" "object.spec.jobTemplate.spec.template.spec" "rules" (list (dict "apiGroups" (list "batch") "resources" (list "cronjobs") "operations" (list "CREATE" "UPDATE"))))
+}}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: sandbox-volumes-{{ .part }}-{{ $ns }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ $ns }}
+    resourceRules:
+      {{- range .rules }}
+      - {apiGroups: {{ .apiGroups | toJson }}, apiVersions: ["*"], resources: {{ .resources | toJson }}, operations: {{ .operations | toJson }}}
+      {{- end }}
+  variables:
+    - name: refused
+      expression: >-
+        (has({{ .spec }}.volumes) ? {{ .spec }}.volumes : [])
+        .filter(v, !({{ join " || " $ok }})).map(v, v.name)
+  validations:
+    - expression: variables.refused.size() == 0
+      messageExpression: >-
+        "the sandbox mounts {{ join ", " $allowed }} volumes only; "
+        + request.kind.kind + " " + object.metadata.name + " has " + variables.refused.join(", ")
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: sandbox-volumes-{{ .part }}-{{ $ns }}
+spec:
+  policyName: sandbox-volumes-{{ .part }}-{{ $ns }}
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ $ns }}
+---
+{{- end }}
+{{- end }}
+{{- end }}

@@ -483,6 +483,12 @@ agent:
     # pods labelled reaches-the-api. Nothing an agent cannot do there
     # already: it may run a pod as any account of the namespace.
     trial: false
+    # Pods there mount only the volume types of the restricted pod security
+    # level (configMap, secret, emptyDir, projected, downwardAPI, claims,
+    # ephemeral, csi), held by ValidatingAdmissionPolicies (Kubernetes 1.30
+    # or later; ADR new-sandbox-volumes). Cluster-scoped: false where whoever
+    # deploys may not make them, and then baseline alone holds the sandbox.
+    volumePolicy: true
     quota:
       pods: "20"
       requests.cpu: "4"

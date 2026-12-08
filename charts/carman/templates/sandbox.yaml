@@ -12,8 +12,12 @@ metadata:
   name: {{ .namespace }}
   labels:
     # No host mounts, host network or privileged pods: what runs here stays
-    # in its containers.
+    # in its containers. Its volume types are held to restricted's by the
+    # policies of sandbox-admission.yaml; the rest of restricted is said,
+    # as a warning and in the audit log, and not enforced.
     pod-security.kubernetes.io/enforce: baseline
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/audit: restricted
 ---
 {{- end }}
 # What agents may do here: run workloads and reach into them. Not the
