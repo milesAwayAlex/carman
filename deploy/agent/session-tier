@@ -179,18 +179,31 @@ keep() {  # COPY TIER DIR
 
 # Forgets the session's copies other than SNAPSHOT (of TIER only, if one is
 # named), and those of the sessions SESSION_FROM names, whose volume it took
-# over at hand-overs; says their IDs, comma separated.
+# over at hand-overs; says their IDs, comma separated, those sessions'
+# first: the dispatcher clears their copies on record by them.
 forget_others() {  # SNAPSHOT [TIER]
     tags="--tag session=$session"
     for p in $prior; do tags="$tags --tag session=$p"; done
     # shellcheck disable=SC2086 # words checked to be session IDs
     others="$(restic snapshots --json --host "$host" $tags | python3 -I -c 'import json,sys
-keep, tier = sys.argv[1], sys.argv[2]
-print(" ".join(x["id"] for x in json.load(sys.stdin) or []
-               if x["id"] != keep and (not tier or "tier=" + tier in (x.get("tags") or []))))' "$1" "${2:-}")" || return 1
+keep, tier, own = sys.argv[1], sys.argv[2], "session=" + sys.argv[3]
+gone = [x for x in json.load(sys.stdin) or []
+        if x["id"] != keep and (not tier or "tier=" + tier in (x.get("tags") or []))]
+gone.sort(key=lambda x: own in (x.get("tags") or []))
+print(" ".join(x["id"] for x in gone))' "$1" "${2:-}" "$session")" || return 1
     # Not quiet, and to standard error: a wait for a lock is said in the log.
     [ -z "$others" ] || restic forget $others >&2 || return 1
     printf '%s' "$others" | tr ' ' ','
+}
+
+# What forget_others said, cut at a whole ID to leave a termination message
+# room for the rest of the line; as the predecessors' come first, what is
+# cut is the session's own, which no record names, unless theirs alone do
+# not fit. The whole list goes to the log; a cut list ends ",...".
+cut_forgot() {  # LIST
+    if [ "${#1}" -le 1900 ]; then printf '%s' "$1"; return; fi
+    echo "session-tier: forgot $1" >&2
+    printf '%s,...' "$(printf '%s' "$1" | head -c 1900 | sed 's/,[^,]*$//')"
 }
 
 # Reduces a whole copy (WHOLE, as the volume was) to its archive (ARCHIVE):
@@ -457,6 +470,7 @@ copy)
     # The cold copies this one replaces (an earlier round's, one abandoned
     # for a wake) go once it reads back.
     forgot="$(forget_others "$snap" cold)" || fail "the cold copies this one replaces were not forgotten"
+    forgot="$(cut_forgot "$forgot")"
     said "{\"copy\":\"$copy\",\"snapshot\":\"$snap\",\"files\":$files,\"bytes\":$bytes,\"forgot\":\"$forgot\"}"
     ;;
 restore)
@@ -523,7 +537,17 @@ archive)
     # whole copy it was made from, and any earlier one); the nightly
     # backup's prune removes what nothing else holds.
     forgot="$(forget_others "$snap" "")" || fail "the copies the archive replaces were not forgotten"
+    forgot="$(cut_forgot "$forgot")"
     kept="$(printf '%s' "$kept" | sed 's/\\/\\\\/g; s/"/\\"/g')"
+    # A termination message is cut at 4096 bytes, and a line cut is no
+    # result (review H2): what was kept is said in the room the rest
+    # leaves, cut where no escape is split; kept.tsv in the archive has it all.
+    line="{\"copy\":\"$to\",\"snapshot\":\"$snap\",\"files\":$files,\"bytes\":$bytes,\"forgot\":\"$forgot\",\"kept\":\"\"}"
+    room=$((3900 - $(printf '%s' "$line" | wc -c)))
+    if [ "$(printf '%s' "$kept" | wc -c)" -gt "$room" ]; then
+        [ "$room" -gt 10 ] || room=10
+        kept="$(printf '%s' "$kept" | head -c "$((room - 10))" | sed 's/\\*$//') ..."
+    fi
     said "{\"copy\":\"$to\",\"snapshot\":\"$snap\",\"files\":$files,\"bytes\":$bytes,\"forgot\":\"$forgot\",\"kept\":\"$kept\"}"
     ;;
 esac

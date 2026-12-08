@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"carman/internal/dispatch"
 	"carman/internal/dispatch/budget"
 	"carman/internal/dispatch/lifecycle/records"
 	"carman/internal/dispatch/message"
@@ -85,6 +86,8 @@ func lifecycleOf(work context.Context, d *pgxdispatch.Dispatcher, messages *mess
 			return messages.FromDispatcher(ctx, to, body, message.Cause{})
 		}
 		s.Continued = func(ctx context.Context, from, _ string) error { return messages.RouteWaiting(ctx, from) }
+		s.Waits = messages.Waits
+		s.Queued = func(ctx context.Context, msg string) (bool, error) { return queuedMessage(ctx, d, msg) }
 		s.SessionOf = func(ctx context.Context, c message.Caller, session string) (bool, error) {
 			_, ok, err := messages.Act(ctx, c, session)
 			return ok, err
@@ -210,4 +213,22 @@ func lifecycleLimits(getenv func(string) string, s *records.Service) error {
 		}
 	}
 	return nil
+}
+
+// queuedMessage says whether a message is one the owner's queue sent for
+// an item (its queue.started record names it).
+func queuedMessage(ctx context.Context, d interface {
+	Last(ctx context.Context, typ string, n int) ([]dispatch.Record, error)
+}, msg string) (bool, error) {
+	recs, err := d.Last(ctx, TypeQueueStarted, 500)
+	if err != nil {
+		return false, err
+	}
+	for _, r := range recs {
+		var st queueStarted
+		if json.Unmarshal(r.Data, &st) == nil && st.Message == msg {
+			return true, nil
+		}
+	}
+	return false, nil
 }

@@ -483,9 +483,10 @@ func (s *Service) tellGiven(ctx context.Context, t Task, by string, m More) {
 
 // heldForMore says a task is held after its latest session handed it over
 // for whoever gives it more: the owner (escalated) or its parent's session
-// (waiting), at a limit or at the cap of hand-overs.
+// (waiting), at a limit or at the cap of hand-overs; or set open so, with
+// no session after (review M3).
 func heldForMore(t Task) bool {
-	return heldOver(t) && (t.State == Escalated || t.State == Waiting && strings.HasPrefix(t.Waits, WaitsMore))
+	return heldOver(t) && (t.State == Escalated || t.State == Open || t.State == Waiting && strings.HasPrefix(t.Waits, WaitsMore))
 }
 
 // holdAt holds a task after its hand-over at a limit, for whoever gives

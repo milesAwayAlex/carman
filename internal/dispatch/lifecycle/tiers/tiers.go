@@ -111,7 +111,14 @@ type Params struct {
 	Repository string
 	// Every is how often Run looks; Poll how often Ensure looks at a restore.
 	Every, Poll time.Duration
+	// StepLimit bounds a copy, restore, archive or forget from its start:
+	// a Job not ended by then is ended and the step failed, to be tried
+	// again (review S5). Zero is DefaultStepLimit.
+	StepLimit time.Duration
 }
+
+// DefaultStepLimit is StepLimit when none is given.
+const DefaultStepLimit = 3 * time.Hour
 
 // Defaults are the contract's numbers.
 func Defaults() Params {
@@ -240,6 +247,18 @@ type Tiering struct {
 	LastError    string
 	CompactedFor time.Time
 	CompactAsked time.Time
+	// Archive: the name an archive is kept under, kept across its tries
+	// (and a restore's between them): a try whose result was lost after
+	// the store kept it and forgot the cold copy finds it (review H2).
+	Archive string
+}
+
+// archiveOf is the name an earlier try of an archive kept it under, or "".
+func archiveOf(t *Tiering) string {
+	if t == nil {
+		return ""
+	}
+	return t.Archive
 }
 
 // Store is the records: sessions of a tier, or all for "" (ended ones too), one session,
@@ -432,6 +451,24 @@ func (r *Reconciler) Tick(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
+// overdue ends the Job of a step begun more than StepLimit ago, and says
+// so; the step is then failed as if the Job had. err is the Job's end
+// refused, the step left in flight.
+func (r *Reconciler) overdue(ctx context.Context, s Session, now time.Time, job string) (late, err error) {
+	limit := r.Params.StepLimit
+	if limit <= 0 {
+		limit = DefaultStepLimit
+	}
+	if now.Sub(s.Tiering.Started) < limit {
+		return nil, nil
+	}
+	if err := r.Runner.DeleteJob(ctx, job); err != nil {
+		r.noteRefused(ctx, s.ID, "job", job, err)
+		return nil, err
+	}
+	return fmt.Errorf("its Job %s had not ended %s after the step began; ended", job, limit), nil
+}
+
 // opName is a step's Job's name, and a copy's: the op, the session and the
 // second the step began, kept on the record (Tiering.Started), so it is
 // unique for the session's whole life and the same when made again. A Job
@@ -566,6 +603,7 @@ func failed(t *Tiering, now time.Time, why string) *Tiering {
 	if t != nil {
 		n.Tries = max(t.Tries, 1)
 		n.CompactedFor = t.CompactedFor
+		n.Archive = t.Archive
 	}
 	return n
 }
@@ -745,22 +783,29 @@ func fromEnv(s Session, env map[string]string) map[string]string {
 }
 
 // forgetFrom clears the cold copy on record of each session s holds the
-// volume of, where session-tier said it forgot it. A failure is logged:
-// the copy is gone either way.
+// volume of, where session-tier said it forgot it. A list cut to fit its
+// line (",...") names only some: session-tier forgot every copy of those
+// sessions in the store before it said it, so their own copies in this
+// store are gone (not one of another session's they were restored from).
+// A failure is logged: the copy is gone either way.
 func (r *Reconciler) forgetFrom(ctx context.Context, s Session, forgot string) {
 	gone := map[string]bool{}
-	for _, id := range strings.Split(forgot, ",") {
+	cut := strings.HasSuffix(forgot, ",...")
+	for _, id := range strings.Split(strings.TrimSuffix(forgot, ",..."), ",") {
 		gone[id] = id != ""
+	}
+	forgotten := func(id string, c *Copy) bool {
+		return c != nil && (gone[c.Snapshot] || cut && c.Repository == r.Params.Repository && c.of(id) == id)
 	}
 	for _, id := range s.From {
 		p, err := r.Store.Session(ctx, id)
-		if err == nil && (p.Cold == nil || !gone[p.Cold.Snapshot]) {
+		if err == nil && !forgotten(id, p.Cold) {
 			continue
 		}
 		if err == nil {
 			_, err = r.Store.Change(ctx, id, KindColdForgotten, map[string]any{"snapshot": p.Cold.Snapshot, "with": s.ID},
 				func(c *Session) error {
-					if c.Cold == nil || !gone[c.Cold.Snapshot] {
+					if !forgotten(id, c.Cold) {
 						return errStale
 					}
 					c.Cold = nil
@@ -826,13 +871,20 @@ func (r *Reconciler) copyWatch(ctx context.Context, s Session, now time.Time) er
 	}
 	name := s.Tiering.Ref
 	res, err := r.result(ctx, r.copyJob(s, name))
-	if err != nil || !res.Done {
+	if err != nil {
 		return err
 	}
 	var got said
-	if res.Code == 0 {
+	switch {
+	case !res.Done:
+		late, oerr := r.overdue(ctx, s, now, name)
+		if late == nil {
+			return oerr
+		}
+		err = late
+	case res.Code == 0:
 		got, err = parseSaid(res.Last)
-	} else {
+	default:
 		err = fmt.Errorf("session-tier copy ended with code %d: %s", res.Code, clip(res.Last))
 	}
 	if err != nil {
@@ -1082,7 +1134,7 @@ func (r *Reconciler) restoreStart(ctx context.Context, s Session, now time.Time)
 			if c.Tier != s.Tier || (c.Tiering != nil && c.Tiering.Op != OpNone) {
 				return errStale
 			}
-			c.Tiering = &Tiering{Op: OpRestore, Ref: vol, Started: now, Tries: tries(*c) + 1}
+			c.Tiering = &Tiering{Op: OpRestore, Ref: vol, Started: now, Tries: tries(*c) + 1, Archive: archiveOf(c.Tiering)}
 			return nil
 		})
 	if err != nil {
@@ -1109,12 +1161,20 @@ func (r *Reconciler) restoreJob(s Session, vol string, started time.Time) Job {
 // new volume, or the volume deleted and the failure kept.
 func (r *Reconciler) restoreWatch(ctx context.Context, s Session) (string, bool, error) {
 	vol := s.Tiering.Ref
-	res, err := r.result(ctx, r.restoreJob(s, vol, s.Tiering.Started))
-	if err != nil || !res.Done {
+	job := r.restoreJob(s, vol, s.Tiering.Started)
+	res, err := r.result(ctx, job)
+	if err != nil {
 		return "", false, err
 	}
 	now := r.now()
-	if res.Code == 0 {
+	switch {
+	case !res.Done:
+		late, oerr := r.overdue(ctx, s, now, job.Name)
+		if late == nil {
+			return "", false, oerr
+		}
+		err = late
+	case res.Code == 0:
 		got, perr := parseSaid(res.Last)
 		if perr == nil {
 			_, err := r.Store.Change(ctx, s.ID, KindRestored, map[string]any{"volume": vol, "snapshot": got.Snapshot, "bytes": got.Bytes, "files": got.Files, "tier": s.Tier},
@@ -1133,7 +1193,7 @@ func (r *Reconciler) restoreWatch(ctx context.Context, s Session) (string, bool,
 			return vol, true, nil
 		}
 		err = perr
-	} else {
+	default:
 		err = fmt.Errorf("session-tier restore ended with code %d: %s", res.Code, clip(res.Last))
 	}
 	if derr := r.Runner.DeleteVolume(ctx, vol); derr != nil {
@@ -1157,11 +1217,19 @@ func (r *Reconciler) restoreWatch(ctx context.Context, s Session) (string, bool,
 // made from a bare template: no credential, no account token, no network
 // (a policy denies it all), no label the proxy or the store's identity
 // admits. The scratch volume goes when the archive is kept or fails.
-type archiveNames struct{ fetch, reduce, keep, scratch string }
+//
+// The Jobs are named for the try (Ref); the archive is kept under the name
+// of the first try (Tiering.Archive), so a try after one whose result was
+// lost finds the archive kept, the cold copy forgotten (review H2).
+type archiveNames struct{ fetch, reduce, keep, scratch, copy string }
 
 func namesOf(s Session) archiveNames {
 	keep := s.Tiering.Ref
-	return archiveNames{fetch: keep + "-fetch", reduce: keep + "-reduce", keep: keep,
+	cp := s.Tiering.Archive
+	if cp == "" {
+		cp = keep
+	}
+	return archiveNames{fetch: keep + "-fetch", reduce: keep + "-reduce", keep: keep, copy: cp,
 		scratch: fmt.Sprintf("session-%s-scratch-%d", s.ID, s.Tiering.Started.Unix())}
 }
 
@@ -1183,20 +1251,24 @@ func (r *Reconciler) archiveJobs(s Session) (fetch, reduce, keep Job) {
 	if s.Cold != nil {
 		snap = s.Cold.Snapshot
 	}
-	fetch = Job{Name: n.fetch, Session: s.ID, Scratch: n.scratch, Command: []string{"session-tier", "archive-fetch", s.ID, snap, n.keep}}
+	fetch = Job{Name: n.fetch, Session: s.ID, Scratch: n.scratch, Command: []string{"session-tier", "archive-fetch", s.ID, snap, n.copy}}
 	reduce = Job{Name: n.reduce, Session: s.ID, Scratch: n.scratch, Bare: true, Command: []string{"session-tier", "archive-reduce"}}
-	keep = Job{Name: n.keep, Session: s.ID, Scratch: n.scratch, Env: fromEnv(s, env), Command: []string{"session-tier", "archive", s.ID, snap, n.keep}}
+	keep = Job{Name: n.keep, Session: s.ID, Scratch: n.scratch, Env: fromEnv(s, env), Command: []string{"session-tier", "archive", s.ID, snap, n.copy}}
 	return fetch, reduce, keep
 }
 
 func (r *Reconciler) archiveStart(ctx context.Context, s Session, now time.Time) error {
 	name := opName(OpArchive, s.ID, now)
-	s, err := r.Store.Change(ctx, s.ID, KindArchiving, map[string]any{"from": s.Cold.Snapshot, "copy": name},
+	cp := archiveOf(s.Tiering)
+	if cp == "" {
+		cp = name
+	}
+	s, err := r.Store.Change(ctx, s.ID, KindArchiving, map[string]any{"from": s.Cold.Snapshot, "copy": cp, "job": name},
 		func(c *Session) error {
-			if c.Tier != TierCold || Due(*c, now, r.Params) != OpArchive {
+			if c.Tier != TierCold || Due(*c, now, r.Params) != OpArchive || archiveOf(c.Tiering) != archiveOf(s.Tiering) {
 				return errStale
 			}
-			c.Tiering = &Tiering{Op: OpArchive, Ref: name, Started: now, Tries: tries(*c) + 1}
+			c.Tiering = &Tiering{Op: OpArchive, Ref: name, Started: now, Tries: tries(*c) + 1, Archive: cp}
 			return nil
 		})
 	if err != nil {
@@ -1219,6 +1291,14 @@ func (r *Reconciler) archiveWatch(ctx context.Context, s Session, now time.Time)
 		}
 		return r.Runner.RunOnVolume(ctx, j)
 	}
+	// Whichever Job runs past the bound is ended, and the archive failed.
+	running := func(j Job) error {
+		late, err := r.overdue(ctx, s, now, j.Name)
+		if late == nil {
+			return err
+		}
+		return r.archiveFailed(ctx, s, now, late)
+	}
 	res, err := r.Runner.VolumeJobResult(ctx, keep.Name)
 	if err != nil {
 		return err
@@ -1237,7 +1317,7 @@ func (r *Reconciler) archiveWatch(ctx context.Context, s Session, now time.Time)
 			case !fr.Exists:
 				return next(fetch)
 			case !fr.Done:
-				return nil
+				return running(fetch)
 			case fr.Code != 0:
 				return r.archiveFailed(ctx, s, now, fmt.Errorf("session-tier archive-fetch ended with code %d: %s", fr.Code, clip(fr.Last)))
 			}
@@ -1245,14 +1325,14 @@ func (r *Reconciler) archiveWatch(ctx context.Context, s Session, now time.Time)
 		}
 		switch {
 		case !rr.Done:
-			return nil
+			return running(reduce)
 		case rr.Code != 0:
 			return r.archiveFailed(ctx, s, now, fmt.Errorf("session-tier archive-reduce ended with code %d: %s", rr.Code, clip(rr.Last)))
 		}
 		return next(keep)
 	}
 	if !res.Done {
-		return nil
+		return running(keep)
 	}
 	var got said
 	if res.Code == 0 {
@@ -1264,7 +1344,7 @@ func (r *Reconciler) archiveWatch(ctx context.Context, s Session, now time.Time)
 		return r.archiveFailed(ctx, s, now, err)
 	}
 	cp := &Copy{Repository: r.Params.Repository, Snapshot: got.Snapshot, Bytes: got.Bytes, At: now, Kept: got.Kept}
-	_, err = r.Store.Change(ctx, s.ID, KindArchived, map[string]any{"copy": name, "snapshot": got.Snapshot, "bytes": got.Bytes, "kept": got.Kept, "forgot": got.Forgot},
+	_, err = r.Store.Change(ctx, s.ID, KindArchived, map[string]any{"copy": namesOf(s).copy, "snapshot": got.Snapshot, "bytes": got.Bytes, "kept": got.Kept, "forgot": got.Forgot},
 		expect(OpArchive, name, func(c *Session) error {
 			if c.Tier != TierCold {
 				return errStale
@@ -1437,10 +1517,17 @@ func (r *Reconciler) forgetWatch(ctx context.Context, s Session, now time.Time) 
 	}
 	name := s.Tiering.Ref
 	res, err := r.result(ctx, r.forgetJob(s))
-	if err != nil || !res.Done {
+	if err != nil {
 		return err
 	}
-	if res.Code == 0 {
+	switch {
+	case !res.Done:
+		late, oerr := r.overdue(ctx, s, now, name)
+		if late == nil {
+			return oerr
+		}
+		err = late
+	case res.Code == 0:
 		var got said
 		if got, err = parseSaid(res.Last); err == nil {
 			if got.Forgot == "" {
@@ -1459,7 +1546,7 @@ func (r *Reconciler) forgetWatch(ctx context.Context, s Session, now time.Time) 
 				}))
 			return ignoreStale(err)
 		}
-	} else {
+	default:
 		err = fmt.Errorf("session-tier forget ended with code %d: %s", res.Code, clip(res.Last))
 	}
 	_, cerr := r.Store.Change(ctx, s.ID, KindForgetFailed, map[string]any{"job": name, "error": clip(err.Error())},

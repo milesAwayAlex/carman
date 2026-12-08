@@ -3,13 +3,18 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"carman/internal/dispatch/api"
 	"carman/internal/dispatch/lifecycle/runner"
 	"carman/internal/dispatch/lifecycle/supervisor"
 )
@@ -88,5 +93,90 @@ func TestS8_AHeldVolume(t *testing.T) {
 	lockWait = 0
 	if _, err := takeVolume(context.Background(), dir, runner.Woken, &log); err == nil {
 		t.Fatal("a wake's pod that never had the volume did not fail")
+	}
+}
+
+// R6 (review M5): a pod's report is tried again for as long as the
+// dispatcher may be away (a restart, a rollout), not a minute; a refusal
+// is not tried again, and the window ends the tries.
+func TestR6_AReportOutlastsADispatcherAway(t *testing.T) {
+	if retryFor < 10*time.Minute {
+		t.Fatalf("reports are tried again for %s; a dispatcher away for minutes loses them", retryFor)
+	}
+	was, wasPause := retryFor, retryPause
+	t.Cleanup(func() { retryFor, retryPause = was, wasPause })
+	retryFor, retryPause = 2*time.Second, func(int) time.Duration { return 5 * time.Millisecond }
+	ctx := context.Background()
+	tries := 0
+	if err := retry(ctx, func() error {
+		if tries++; tries < 100 {
+			return errors.New("connection refused")
+		}
+		return nil
+	}); err != nil || tries != 100 {
+		t.Fatalf("after %d tries: %v", tries, err)
+	}
+	tries = 0
+	if err := retry(ctx, func() error { tries++; return &api.Refused{Status: 403} }); err == nil || tries != 1 {
+		t.Fatalf("a refusal tried %d times: %v", tries, err)
+	}
+	tries = 0
+	if err := retry(ctx, func() error {
+		if tries++; tries < 3 {
+			return &api.Refused{Status: 500}
+		}
+		return nil
+	}); err != nil || tries != 3 {
+		t.Fatalf("the dispatcher's own failure is not tried again: %d tries, %v", tries, err)
+	}
+	// What sends a message is not tried again after a 500, which may come
+	// once it was recorded (review S3); a proxy's 503 is.
+	tries = 0
+	if err := retrySend(ctx, func() error { tries++; return &api.Refused{Status: 500} }); err == nil || tries != 1 {
+		t.Fatalf("a message sent again after a 500: %d tries, %v", tries, err)
+	}
+	tries = 0
+	if err := retrySend(ctx, func() error {
+		if tries++; tries < 3 {
+			return &api.Refused{Status: 503}
+		}
+		return nil
+	}); err != nil || tries != 3 {
+		t.Fatalf("a message not sent again after a 503: %d tries, %v", tries, err)
+	}
+	retryFor = 100 * time.Millisecond
+	start := time.Now()
+	if err := retry(ctx, func() error { return errors.New("connection refused") }); err == nil || time.Since(start) > time.Second {
+		t.Fatalf("the window did not end the tries: %v after %s", err, time.Since(start))
+	}
+}
+
+// R6 (review S3): the pod's client sends an answer and a message once
+// after a 500, which may come once it was recorded; a report again.
+func TestR6_APodsMessageIsNotSentTwice(t *testing.T) {
+	was, wasPause := retryFor, retryPause
+	t.Cleanup(func() { retryFor, retryPause = was, wasPause })
+	retryFor, retryPause = 2*time.Second, func(int) time.Duration { return 5 * time.Millisecond }
+	var mu sync.Mutex
+	calls := map[string]int{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		calls[r.URL.Path]++
+		mu.Unlock()
+		http.Error(w, "recorded, then a route failed", http.StatusInternalServerError)
+	}))
+	defer srv.Close()
+	p := &podDispatcher{c: &api.Client{URL: srv.URL, Token: "t"}, session: "s1"}
+	ctx := context.Background()
+	if p.Tell(ctx, "hello") == nil || p.Answer(ctx, "m1", "done", false) == nil {
+		t.Fatal("a 500 taken as sent")
+	}
+	if _, err := p.Report(ctx, runner.Report{Session: "s1", Kind: runner.KindIdle}); err == nil {
+		t.Fatal("a report refused for good taken")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if calls["/v1/messages"] != 1 || calls["/v1/messages/m1/answer"] != 1 || calls["/v1/lifecycle/report"] < 2 {
+		t.Fatalf("calls after a 500: %v", calls)
 	}
 }

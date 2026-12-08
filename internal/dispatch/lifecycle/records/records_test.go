@@ -750,10 +750,21 @@ func TestR10ATaskWaitingOnSomethingIsNotStalled(t *testing.T) {
 	for _, kind := range []string{"child", "timer", "command", "message"} {
 		tk := must[Task](t)(s.Create(ctx, owner, NewTask{Title: "waits on a " + kind, Done: "d", Agent: "w-" + kind}))
 		must[Session](t)(s.SessionEvent(ctx, tk.Sessions[0], "wake", nil, func(x *Session) error {
-			x.Wakes = append(x.Wakes, Wake{Kind: kind, Ref: "r", At: c.now().Add(time.Hour)})
+			if kind != "timer" {
+				x.Wakes = append(x.Wakes, Wake{Kind: kind, Ref: "r", At: c.now().Add(time.Hour)})
+			}
 			return nil
 		}))
 		waiting[kind] = tk
+	}
+	// A timer is a message its session asked for at a time, as messaging
+	// says it (review S2), not a wake on its record.
+	timed := map[string]bool{waiting["timer"].Sessions[0]: true}
+	s.Waits = func(_ context.Context, session string) (message.SessionWaits, error) {
+		if timed[session] {
+			return message.SessionWaits{Timer: c.now().Add(time.Hour)}, nil
+		}
+		return message.SessionWaits{}, nil
 	}
 	idle := must[Task](t)(s.Create(ctx, owner, NewTask{Title: "waits on nothing", Done: "d", Agent: "idle"}))
 	c.add(3 * time.Hour)

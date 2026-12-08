@@ -91,6 +91,13 @@ type Service struct {
 	// Tell sends a message from the dispatcher itself: a child's end to
 	// its parent's session. Nil tells nobody.
 	Tell func(ctx context.Context, to, body string) error
+	// Waits says what a session waits on in messaging (messages' Waits):
+	// a wake open, wakes lost, a message asked for it at a time. Nil says
+	// nothing.
+	Waits func(ctx context.Context, session string) (message.SessionWaits, error)
+	// Queued says whether a message is an item of the owner's queue,
+	// which reports a task of it that stalls itself. Nil says no.
+	Queued func(ctx context.Context, message string) (bool, error)
 	// Continued is told when a session takes over a task from one that
 	// handed it over, so that messages that waited for the old one go on.
 	Continued func(ctx context.Context, from, to string) error
@@ -110,6 +117,22 @@ type Service struct {
 	MaxHandovers int
 	// Log says what went wrong where nobody is waiting on an answer.
 	Log func(msg string, args ...any)
+}
+
+// MessageWaits is what a session waits on in messaging (review M1, S1, S2).
+func (s *Service) MessageWaits(ctx context.Context, session string) (message.SessionWaits, error) {
+	if s.Waits == nil {
+		return message.SessionWaits{}, nil
+	}
+	return s.Waits(ctx, session)
+}
+
+// QueuedTask says whether a task was made of an item of the owner's queue.
+func (s *Service) QueuedTask(ctx context.Context, t Task) (bool, error) {
+	if s.Queued == nil || t.Message == "" {
+		return false, nil
+	}
+	return s.Queued(ctx, t.Message)
 }
 
 func (s *Service) now() time.Time {
@@ -1283,6 +1306,7 @@ func (s *Service) setState(ctx context.Context, a actor, id, state, waits string
 	}
 	waits = strings.TrimSpace(strings.ReplaceAll(waits, "\n", " "))
 	var decided bool
+	var next string
 	t, err := s.act(ctx, id, func(tx Tx, t *Task) (string, map[string]any, error) {
 		if !a.own(*t) {
 			return "", nil, fmt.Errorf("%w: a task's state is said by its own session or the owner", ErrForbidden)
@@ -1297,6 +1321,23 @@ func (s *Service) setState(ctx context.Context, a actor, id, state, waits string
 			return "", nil, nil
 		}
 		from := t.State
+		if state == Open && heldOver(*t) {
+			// Held after its hand-over, no session after it: set open, it
+			// goes on in a new one, unless a limit holds it (review M3).
+			if why, words, over, err := s.limitOf(tx, *t, tx.Now()); err != nil {
+				return "", nil, err
+			} else if why != "" {
+				return "", nil, fmt.Errorf("%w: task %s is held after its hand-over: %s; it goes on when given more: dispatcher task extend %s --budget N|--deadline T",
+					ErrInvalid, t.ID, words, over)
+			}
+			n, err := s.continueHeld(tx, t)
+			if err != nil {
+				return "", nil, err
+			}
+			next = n
+			a.intervene(t, tx.Now(), "let it go on")
+			return TaskState, map[string]any{"from": from, "waits": t.Waits, "by": a.who, "next": n}, nil
+		}
 		t.State, t.Waits = state, waits
 		a.intervene(t, tx.Now(), state+" "+waits)
 		// A decision child that its own session escalates goes to the
@@ -1306,6 +1347,9 @@ func (s *Service) setState(ctx context.Context, a actor, id, state, waits string
 	})
 	if err == nil && decided {
 		s.tellDecision(ctx, t, waits)
+	}
+	if err == nil && next != "" {
+		t = s.beginNext(ctx, t, next)
 	}
 	return t, err
 }

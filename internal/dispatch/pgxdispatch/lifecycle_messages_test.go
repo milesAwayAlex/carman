@@ -492,3 +492,53 @@ func TestR6AMessageResumesASessionWhoseTaskFinished(t *testing.T) {
 		t.Errorf("the sender was told %q", res.Detail)
 	}
 }
+
+// R6 (review M1): a wake whose pod ended before the session was handed
+// its message is lost: once its task has ended, with no other wake open,
+// the message is named for the runner to wake the session again; not
+// while a wake runs, nor once the message is taken.
+func TestR6ALostWakeIsNamed(t *testing.T) {
+	s, cl, inst := messaging(t)
+	ctx := context.Background()
+	cl.agents["life"] = message.AgentInfo{Name: "life", Class: "agent-life", Deadline: time.Hour}
+	s.Lifecycle = &fakeLifecycle{ended: map[string]bool{}, timeout: time.Hour}
+	p := pod("life", "life-pod-1")
+	cl.set(p.Pod, true)
+	if err := s.Present(ctx, p, message.Presence{Session: "sess-1", Kind: "headless", State: message.Idle}); err != nil {
+		t.Fatal(err)
+	}
+	cl.set(p.Pod, false)
+	res, err := s.Send(ctx, message.Caller{Owner: true}, "", "session/sess-1", "your child has ended", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wake := message.TaskPrefix + res.ID
+	eventually(t, "the wake runs", func() bool {
+		st, err := inst.Explain(ctx, wake)
+		return err == nil && st.State == dispatch.Running
+	})
+	if w, err := s.Waits(ctx, "sess-1"); err != nil || len(w.Lost) != 0 || !w.Open {
+		t.Fatalf("a wake that runs: %+v %v", w, err)
+	}
+	finish(t, inst, wake+"#1", dispatch.OutcomeFailed, nil)
+	eventually(t, "the wake failed", func() bool {
+		st, err := inst.Explain(ctx, wake)
+		return err == nil && st.State == dispatch.Failed
+	})
+	if w, err := s.Waits(ctx, "sess-1"); err != nil || len(w.Lost) != 1 || w.Lost[0] != res.ID || w.Open {
+		t.Fatalf("the lost wake's message: %+v %v", w, err)
+	}
+	emit(t, inst, deliveredEvent(res.ID))
+	if w, err := s.Waits(ctx, "sess-1"); err != nil || len(w.Lost) != 0 || !w.Timer.IsZero() {
+		t.Fatalf("a message taken is lost: %+v %v", w, err)
+	}
+	// A message it asked for itself at a time waits until it is sent
+	// (review S2).
+	at := time.Now().Add(time.Hour).UTC().Truncate(time.Second)
+	if _, err := s.SendAt(ctx, p, "sess-1", "session/sess-1", "look again", at.Format(time.RFC3339), message.SendOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if w, err := s.Waits(ctx, "sess-1"); err != nil || !w.Timer.Equal(at) {
+		t.Fatalf("the timer it waits on: %+v %v", w, err)
+	}
+}

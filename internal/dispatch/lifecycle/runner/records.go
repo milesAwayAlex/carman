@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"carman/internal/dispatch/lifecycle/records"
+	"carman/internal/dispatch/message"
 )
 
 // The records' types, as the runner names them.
@@ -47,6 +48,11 @@ type Records interface {
 	CreateAs(ctx context.Context, creator, onBehalf string, in records.NewTask) (Task, error)
 	FinishAs(ctx context.Context, by, id, state string, r records.Result) (Task, error)
 	FinishOwn(ctx context.Context, session, state string, r records.Result) (Task, error)
+	// MessageWaits is what a session waits on in messaging: a wake open,
+	// wakes lost before its turn (review M1), a message asked for it at a
+	// time; QueuedTask whether a task is an item of the owner's queue.
+	MessageWaits(ctx context.Context, session string) (message.SessionWaits, error)
+	QueuedTask(ctx context.Context, t Task) (bool, error)
 }
 
 var _ Records = (*records.Service)(nil)

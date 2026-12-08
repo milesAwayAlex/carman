@@ -56,6 +56,9 @@ type Config struct {
 	// one turn together (30 s when zero), Quiet how long a pause in them
 	// ends the gathering sooner (3 s when zero).
 	Gather, Quiet time.Duration
+	// SettleWithin is how long a pod that ends of itself waits for the
+	// reports it queued (ReportRetry and a minute when zero).
+	SettleWithin time.Duration
 	// Pod is the pod's name, for what it says.
 	Pod string
 }
@@ -152,9 +155,13 @@ type Supervisor struct {
 	pending     sync.WaitGroup
 
 	// stop ends the pod's work when the dispatcher says the session has
-	// ended (its task finished); ended says why.
-	stop  context.CancelFunc
-	ended string
+	// ended (its task finished); ended says why. In a turn (inTurn) the
+	// turn goes on to its end first (review M6, ADR 0099): the session
+	// that finished its own task gives its answer; the runner ends a pod
+	// that keeps it longer.
+	stop   context.CancelFunc
+	ended  string
+	inTurn bool
 
 	// attach is a person's terminal at the session (ADR
 	// 0104), under mu.
@@ -176,12 +183,29 @@ func (s *Supervisor) sessionEnded(why string) {
 	if first {
 		s.ended = why
 	}
-	stop := s.stop
+	stop, inTurn := s.stop, s.inTurn
 	s.mu.Unlock()
-	if first {
+	if first && inTurn {
+		s.logf("the dispatcher says the session has ended (%s): the pod ends after this turn", why)
+	} else if first {
 		s.logf("the dispatcher says the session has ended (%s): the pod ends", why)
 	}
-	if stop != nil {
+	if stop != nil && !inTurn {
+		stop()
+	}
+}
+
+// turnRuns marks a turn of the harness running, or ended; at its end, a
+// session the dispatcher said has ended meanwhile ends the pod's work.
+func (s *Supervisor) turnRuns(on bool) {
+	s.mu.Lock()
+	s.inTurn = on
+	if !on {
+		s.harness = 0
+	}
+	stop, ended := s.stop, s.ended != ""
+	s.mu.Unlock()
+	if !on && ended && stop != nil {
 		stop()
 	}
 }
@@ -220,6 +244,25 @@ func (s *Supervisor) grace() time.Duration {
 	return 90 * time.Second
 }
 
+// ReportRetry is how long a session's pod tries again to give the
+// dispatcher a report, an answer or a message while it does not answer (a
+// restart, a rollout); a pod that ends of itself waits that long, and a
+// minute, for what it queued (review M5). A refusal is not tried again.
+const ReportRetry = 15 * time.Minute
+
+// cutWithin is how long a pod being ended (SIGTERM) waits for its
+// reports: what its 60 s grace leaves after the harness and the commands.
+var cutWithin = 10 * time.Second
+
+// settleWithin is how long a pod that ends of itself waits for its
+// reports: past the client's tries.
+func (s *Supervisor) settleWithin() time.Duration {
+	if s.SettleWithin > 0 {
+		return s.SettleWithin
+	}
+	return ReportRetry + time.Minute
+}
+
 // Transcript is where the harness keeps the session's conversation, if it
 // has begun: DIR/projects/WORKDIR/ID.jsonl.
 func (s *Supervisor) Transcript() string {
@@ -234,6 +277,7 @@ func (s *Supervisor) Transcript() string {
 // within the grace, held while registered commands run, and the end. It
 // returns when the pod is to end.
 func (s *Supervisor) Run(ctx context.Context) error {
+	outer := ctx
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
 	s.mu.Lock()
@@ -245,13 +289,14 @@ func (s *Supervisor) Run(ctx context.Context) error {
 		}
 	}
 	s.cmds = newCommands(filepath.Join(s.Dir, "commands"), s.exited)
-	// What is reported is sent before the pod ends, a while at most: when
-	// the pod is being ended, within what its 60 s grace leaves after the
-	// harness and the commands.
+	// What is reported is sent before the pod ends: as long as the
+	// client tries when the pod ends of itself (its grace, or the
+	// dispatcher saying the session ended); cutWithin when it is being
+	// ended from outside.
 	defer func() {
-		within := 90 * time.Second
-		if ctx.Err() != nil {
-			within = 10 * time.Second
+		within := s.settleWithin()
+		if outer.Err() != nil {
+			within = cutWithin
 		}
 		s.settle(within)
 	}()
@@ -534,10 +579,9 @@ func (s *Supervisor) turn(ctx context.Context, prompt string, answer []string) (
 	t := Turn{Session: s.Session, Resume: resume, Prompt: prompt, Model: p.Model, Effort: p.Effort,
 		Budget: s.Budget, Flags: s.flags, Cwd: filepath.Join(s.Dir, "work"), Name: s.reply.Task.ID,
 		Started: func(pid int) { s.mu.Lock(); s.harness = pid; s.mu.Unlock() }}
+	s.turnRuns(true)
 	res, err := s.Harness.Turn(ctx, t)
-	s.mu.Lock()
-	s.harness = 0
-	s.mu.Unlock()
+	s.turnRuns(false)
 	actx := context.WithoutCancel(ctx)
 	body, failed := strings.TrimSpace(res.Result), res.Failed
 	if err != nil {
@@ -606,12 +650,11 @@ func (s *Supervisor) routine(ctx context.Context, name string) error {
 	s.report(ctx, runner.Report{Kind: runner.KindTurn, Routine: name, Waited: waited})
 	p := s.reply.Profile
 	s.logf("the routine %s runs, as the session's first turn", name)
+	s.turnRuns(true)
 	res, err := rh.Routine(ctx, Turn{Session: s.Session, Model: p.Model, Effort: p.Effort, Flags: s.flags, Prompt: carry.String(),
 		Cwd: filepath.Join(s.Dir, "work"), Name: s.reply.Task.ID,
 		Started: func(pid int) { s.mu.Lock(); s.harness = pid; s.mu.Unlock() }}, name)
-	s.mu.Lock()
-	s.harness = 0
-	s.mu.Unlock()
+	s.turnRuns(false)
 	actx := context.WithoutCancel(ctx)
 	idle := runner.Report{Kind: runner.KindIdle}
 	said := strings.TrimSpace(res.Result)

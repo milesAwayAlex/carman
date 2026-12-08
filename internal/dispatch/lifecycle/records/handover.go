@@ -394,10 +394,16 @@ func (s *Service) handOver(ctx context.Context, a actor, id, from, text string, 
 			held, capped, heldWords = true, true, fmt.Sprintf("has been handed over %d times since it was last let go on (sessions.handover.max: %d)", n, s.maxHandovers())
 		default:
 			n, err := s.continueIn(tx, t, &ss, &h)
-			if err != nil {
+			switch {
+			case errors.Is(err, errStorageBusy):
+				// Held for its storage: StartHeld goes on once the step is done.
+				t.State, t.Waits = Waiting, storageWaits(ss)
+				data["waits"] = t.Waits
+			case err != nil:
 				return "", nil, err
+			default:
+				next = n.ID
 			}
-			next = n.ID
 		}
 		if err := tx.PutSession(ss); err != nil {
 			return "", nil, err
@@ -479,7 +485,15 @@ func nextProfile(t Task, last Profile) Profile {
 // ended or is ending: its model and effort, and its volume when it still
 // has one that no step of the tiers is copying, restoring or deleting (the
 // platform's compaction, a turn of the session's own, touches no files).
+//
+// While a step of the tiers is in flight on ss's storage (a copy, a
+// delete, a restore) it starts none: errStorageBusy, and the task waits
+// for that step (storageWaits), not a new session on an empty volume
+// (review M4).
 func (s *Service) continueIn(tx Tx, t *Task, ss *Session, h *Handover) (Session, error) {
+	if storageBusy(*ss) {
+		return Session{}, errStorageBusy
+	}
 	p := nextProfile(*t, ss.Profile)
 	data := map[string]any{"after": ss.ID}
 	movable := ss.Volume != "" && (ss.Tiering == nil || ss.Tiering.Op == "" || ss.Tiering.Op == "compact") &&
@@ -522,6 +536,24 @@ func (s *Service) continueIn(tx Tx, t *Task, ss *Session, h *Handover) (Session,
 	}
 	h.To = n.ID
 	return n, nil
+}
+
+// errStorageBusy: the session a task goes on from has a step of the tiers
+// in flight on its storage; the next session waits for it.
+var errStorageBusy = errors.New("its last session's storage is in a step of the tiers")
+
+// storageBusy says a step of the tiers that moves a session's storage is
+// in flight: its volume is neither to be passed on nor its cold copy
+// restored from until it ends. The platform's compaction touches no files.
+func storageBusy(ss Session) bool {
+	return ss.Tiering != nil && ss.Tiering.Op != "" && ss.Tiering.Op != "compact"
+}
+
+// storageWaits is what a task waits on while its last session's storage
+// is in a step: StartHeld continues it once the step is done.
+func storageWaits(ss Session) string {
+	return fmt.Sprintf("%sthe storage of its last session %s is in a step of the tiers (%s, since %s); the next session takes it over once that is done",
+		WaitsRoom, short(ss.ID), ss.Tiering.Op, ss.Tiering.Started.UTC().Format("15:04 UTC"))
 }
 
 // beginNext starts the pod of a task's new session, if there is one (its
@@ -750,6 +782,10 @@ func (s *Service) continueHeld(tx Tx, t *Task) (string, error) {
 	n := len(t.Handovers)
 	h := t.Handovers[n-1]
 	ns, err := s.continueIn(tx, t, &ss, &h)
+	if errors.Is(err, errStorageBusy) {
+		t.State, t.Waits = Waiting, storageWaits(ss)
+		return "", nil
+	}
 	if err != nil {
 		return "", err
 	}

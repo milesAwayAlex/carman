@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -130,8 +131,9 @@ type fakeHarness struct {
 	dir   string
 	mu    sync.Mutex
 	turns []Turn
-	// during runs inside a turn.
-	during func(Turn)
+	// during runs inside a turn; withCtx too, given the turn's context.
+	during  func(Turn)
+	withCtx func(context.Context, Turn)
 	// fail: the turns end failed, as an error of the model's API.
 	fail bool
 }
@@ -140,12 +142,15 @@ func (h *fakeHarness) Setup(context.Context) (string, []string, []string, error)
 	return "2.1.332", []string{"--permission-mode", "bypassPermissions"}, nil, nil
 }
 
-func (h *fakeHarness) Turn(_ context.Context, t Turn) (TurnResult, error) {
+func (h *fakeHarness) Turn(ctx context.Context, t Turn) (TurnResult, error) {
 	h.mu.Lock()
 	h.turns = append(h.turns, t)
 	h.mu.Unlock()
 	if h.during != nil {
 		h.during(t)
+	}
+	if h.withCtx != nil {
+		h.withCtx(ctx, t)
 	}
 	p := filepath.Join(h.dir, "projects", "-session-work", t.Session+".jsonl")
 	os.MkdirAll(filepath.Dir(p), 0o750)
@@ -738,5 +743,59 @@ func TestN2_ATurnCutByThePodsEndIsReportedFailed(t *testing.T) {
 	s.pending.Wait()
 	if idle := d.firstOf(runner.KindIdle); idle == nil || idle.Failed {
 		t.Errorf("a compaction cut by the pod's end is reported failed: %+v", idle)
+	}
+}
+
+// R6 (review M6): a report whose reply says the session has ended (its own
+// task finished in the turn that runs) does not end that turn: its answer
+// is the turn's own, not failed, and the pod ends after it.
+func TestR6_ATurnGoesOnPastItsSessionsOwnFinish(t *testing.T) {
+	s, d, h := newSupervisor(t, runner.Start)
+	d.reply.Answer = []string{"m0"}
+	var cut atomic.Bool
+	h.withCtx = func(ctx context.Context, _ Turn) {
+		d.setReply(func(r *runner.PodReply) { r.Ended = "its task is done" })
+		s.report(ctx, runner.Report{Kind: runner.KindRefused, What: []string{"a command"}})
+		select {
+		case <-ctx.Done():
+			cut.Store(true)
+		case <-time.After(500 * time.Millisecond):
+		}
+	}
+	wait(t, run(t, s), 5*time.Second)
+	if cut.Load() {
+		t.Fatal("the turn was ended by a report's reply after its session's own finish")
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if len(d.answers) != 1 || !strings.Contains(d.answers[0], "done (turn 1)") || len(d.failed) != 0 {
+		t.Fatalf("answers %v, failed %v", d.answers, d.failed)
+	}
+	if last := d.reports[len(d.reports)-1]; last.Kind != runner.KindHot || !strings.Contains(last.Reason, "has ended") {
+		t.Fatalf("the pod did not end after the turn: %+v", last)
+	}
+}
+
+// R6 (review M5): a pod that ends of itself waits for its queued reports
+// past the time its client tries them again, not a minute and a half.
+func TestR6_APodWaitsForItsReports(t *testing.T) {
+	if got := (&Supervisor{}).settleWithin(); got <= ReportRetry || ReportRetry < 10*time.Minute {
+		t.Fatalf("a pod waits %s for reports its client tries for %s", got, ReportRetry)
+	}
+}
+
+// R6 (review S4): a pod whose session the dispatcher said has ended waits
+// for its reports as a pod ending of itself does, not the few seconds
+// left to a pod being ended from outside.
+func TestR6_APodWhoseSessionEndedWaitsForItsReports(t *testing.T) {
+	defer func(w time.Duration) { cutWithin = w }(cutWithin)
+	cutWithin = 50 * time.Millisecond
+	s, d, h := newSupervisor(t, runner.Start)
+	s.Grace, s.SettleWithin = time.Hour, 10*time.Second
+	h.during = func(Turn) { d.setReply(func(r *runner.PodReply) { r.Ended = "its task is done" }) }
+	d.slow = 300 * time.Millisecond
+	wait(t, run(t, s), 10*time.Second)
+	if got := strings.Join(d.kinds(), ","); got != "pod,turn,idle,hot" {
+		t.Errorf("reports sent before the pod ended: %s", got)
 	}
 }

@@ -262,6 +262,15 @@ type Session struct {
 	TurnError  string    `json:"turn_error,omitempty"`
 	Retries    int       `json:"retries,omitempty"`
 	RetriedAt  time.Time `json:"retried_at,omitzero"`
+	// AskedToFinish is when the dispatcher asked it to finish its open
+	// task, or say what it waits on, after a turn that ended well left
+	// the task open and nothing came of it; IdleTold when the owner was
+	// told it went on so (review M2). Each once while the task does not
+	// change.
+	AskedToFinish time.Time `json:"asked_to_finish,omitzero"`
+	IdleTold      time.Time `json:"idle_told,omitzero"`
+	// Visited is when a person last went into it or left it (ADR 0104).
+	Visited time.Time `json:"visited,omitzero"`
 	// Wakes are the conditions it waits on, as its runner set them.
 	Wakes    []Wake    `json:"wakes,omitempty"`
 	Commands []Command `json:"commands,omitempty"`
@@ -427,6 +436,9 @@ type Tiering struct {
 	// CompactAsked is when it was asked: a wake for work after it lets
 	// the next compaction be asked (the meter's LastRequest may be late).
 	CompactAsked time.Time `json:"compact_asked,omitzero"`
+	// Archive is the name an archive is kept under, the same in every try
+	// of it: a try that kept it finds it there (review H2).
+	Archive string `json:"archive,omitempty"`
 }
 
 // TaskFilter chooses tasks. Zero chooses those not finished.

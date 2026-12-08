@@ -533,6 +533,13 @@ func TestR6_Volumes(t *testing.T) {
 	if err != nil || !done || code != 0 || last != `{"snapshot":"ab12"}` {
 		t.Errorf("result = %v %d %q %v", done, code, last, err)
 	}
+	// Succeeded, its pod gone: done, with no result to read, so that the
+	// step is tried again rather than waited on until the Job goes (review L5).
+	delete(h.api.pods, "copy-1-x")
+	h.api.jobs["copy-1"]["status"] = map[string]any{"succeeded": 1.0}
+	if done, code, last, err := h.runner.VolumeJobResult(ctx, "copy-1"); err != nil || !done || code != 0 || !strings.Contains(last, "pod is gone") {
+		t.Errorf("a job that succeeded, its pod gone: %v %d %q %v", done, code, last, err)
+	}
 }
 
 // TestR6_BareJob: the archive's reduce, which reads what a session wrote,

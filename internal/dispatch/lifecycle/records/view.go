@@ -177,14 +177,15 @@ func (s *Service) node(ctx context.Context, t Task, kids func(id string) ([]Task
 		return n, err
 	}
 	n.Latest = latest
-	n.Stalled = s.stalled(t, latest, last, n.ChildrenDone < n.ChildrenTotal, now)
+	n.Stalled = s.stalled(t, latest, last, n.ChildrenDone < n.ChildrenTotal, now) && !s.timerFor(ctx, latest)
 	return n, nil
 }
 
 // stalled is the rule: a task not finished nor with the owner, that waits
 // on nothing that will happen by itself (a child of its unfinished, a
-// child, timer or command its latest session waits on), and to which
-// nothing has happened for StalledAfter.
+// child or command its latest session waits on, or a message it asked
+// for at a time: timerFor, by the caller), and to which nothing has
+// happened for StalledAfter.
 func (s *Service) stalled(t Task, latest *Session, last time.Time, openChild bool, now time.Time) bool {
 	if Finished(t.State) || t.State == Escalated || openChild || now.Sub(last) < s.stalledAfter() {
 		return false
@@ -192,7 +193,7 @@ func (s *Service) stalled(t Task, latest *Session, last time.Time, openChild boo
 	if latest != nil {
 		for _, w := range latest.Wakes {
 			switch w.Kind {
-			case "child", "timer", "command":
+			case "child", "command":
 				return false
 			}
 		}
@@ -231,7 +232,18 @@ func (s *Service) Stalled(ctx context.Context, t Task) (bool, time.Duration, err
 	}
 	open := slices.ContainsFunc(kids, func(k Task) bool { return !Finished(k.State) })
 	now := s.now()
-	return s.stalled(t, latest, last, open, now), now.Sub(last), nil
+	return s.stalled(t, latest, last, open, now) && !s.timerFor(ctx, latest), now.Sub(last), nil
+}
+
+// timerFor says a session waits on a message it asked for at a time
+// (dispatcher send --at), not yet sent: that will happen by itself. A
+// failure to ask says no: the task shows as it would without it.
+func (s *Service) timerFor(ctx context.Context, latest *Session) bool {
+	if latest == nil || s.Waits == nil {
+		return false
+	}
+	w, err := s.Waits(ctx, latest.ID)
+	return err == nil && !w.Timer.IsZero()
 }
 
 // attention of a tree is the most urgent of its nodes.

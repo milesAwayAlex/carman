@@ -1318,3 +1318,186 @@ func TestR6_PredecessorsCopiesGoWithTheSuccessors(t *testing.T) {
 		t.Fatalf("the predecessor whose copy went with the archive: %+v", p)
 	}
 }
+
+// TestR6_ArchiveTriedAgainUnderItsName: a keep whose result is lost (cut,
+// so not JSON) after the store kept the archive and forgot the cold copy
+// is tried again under the same copy name, which finds the archive kept;
+// the record names it (review H2: a new name fetched a forgotten copy).
+func TestR6_ArchiveTriedAgainUnderItsName(t *testing.T) {
+	r, st, rn, c := setup(hot(finished, func(s *Session) {
+		s.Tier, s.Volume, s.Cold = TierCold, "", &Copy{Repository: "r", Snapshot: "5e5e"}
+	}))
+	c.add(14 * 24 * time.Hour)
+	tick(t, r)
+	first := archiveSteps(t, r, rn)
+	rn.finish(first, 0, `{"copy":"`+first+`","snapshot":"a4a4","files":3,"bytes":9,"forgot":"5e5e","kept":"work(com`)
+	tick(t, r)
+	s := st.get(t, sid)
+	if s.Tier != TierCold || s.Tiering == nil || s.Tiering.Op != OpNone || s.Tiering.Archive != first {
+		t.Fatalf("after a keep whose result was cut: %+v %+v", s, s.Tiering)
+	}
+	// A wake meanwhile fails to restore from the forgotten copy, and keeps
+	// the archive's name.
+	rn.onResult = func(n string) {
+		if strings.HasPrefix(n, "restore-") {
+			rn.finish(n, 1, "no copy of the session is tagged copy=5e5e")
+		}
+	}
+	c.add(backoff(1) + time.Minute)
+	if _, err := r.Ensure(context.Background(), sid); err == nil {
+		t.Fatal("restored from a forgotten copy")
+	}
+	rn.onResult = nil
+	if s := st.get(t, sid); s.Tiering == nil || s.Tiering.Archive != first {
+		t.Fatalf("the failed restore lost the archive's name: %+v", s.Tiering)
+	}
+	c.add(6 * time.Hour)
+	tick(t, r)
+	fetch := rn.job(t, rn.last(t, "archive-"))
+	second := strings.TrimSuffix(fetch.Name, "-fetch")
+	if second == first || strings.Join(fetch.Command, " ") != "session-tier archive-fetch "+sid+" 5e5e "+first {
+		t.Fatalf("the archive tried again: %s %v", second, fetch.Command)
+	}
+	if got := archiveSteps(t, r, rn); got != second {
+		t.Fatalf("keep %s, want %s", got, second)
+	}
+	if j := rn.job(t, second); strings.Join(j.Command, " ") != "session-tier archive "+sid+" 5e5e "+first {
+		t.Fatalf("the keep tried again: %v", j.Command)
+	}
+	rn.finish(second, 0, saidJSON(first, "a4a4", `,"kept":"(as an earlier try kept it)"`))
+	tick(t, r)
+	if s := st.get(t, sid); s.Tier != TierArchive || s.Archive == nil || s.Archive.Snapshot != "a4a4" || s.Tiering != nil {
+		t.Fatalf("not archived: %+v %+v", s, s.Archive)
+	}
+	if d := st.detail(KindArchived); d["copy"] != first {
+		t.Fatalf("the archived event: %v", d)
+	}
+}
+
+// R6 (review S5): a step whose Job never ends (its pod pending for ever)
+// is failed at the bound, its Job ended, and tried again by the backoff;
+// a step in flight would otherwise hold a successor's hand-over for ever.
+func TestR6_AStepPastItsBoundIsFailed(t *testing.T) {
+	stuck := func(s Session, what string) {
+		t.Helper()
+		if s.Tiering == nil || s.Tiering.Op != OpNone || !strings.Contains(s.Tiering.LastError, "had not ended") {
+			t.Fatalf("%s past its bound: %+v %+v", what, s, s.Tiering)
+		}
+	}
+	// A copy.
+	r, st, rn, c := setup(hot(finished))
+	c.add(56 * time.Minute)
+	tick(t, r)
+	name := rn.last(t, "copy-")
+	c.add(DefaultStepLimit - time.Minute)
+	tick(t, r)
+	if s := st.get(t, sid); s.Tiering == nil || s.Tiering.Op != OpCopy {
+		t.Fatalf("a copy failed within its bound: %+v", s.Tiering)
+	}
+	c.add(2 * time.Minute)
+	tick(t, r)
+	stuck(st.get(t, sid), "a copy")
+	if s := st.get(t, sid); s.Tier != TierHot || s.Volume != "session-"+sid || !slices.Contains(rn.jobsDeleted, name) {
+		t.Fatalf("a copy failed: %+v, jobs ended %v", s, rn.jobsDeleted)
+	}
+
+	// A restore: its new volume goes with it.
+	r, st, rn, c = setup(hot(finished, func(s *Session) {
+		s.Tier, s.Volume, s.Cold = TierCold, "", &Copy{Repository: "r", Snapshot: "5e5e"}
+	}))
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	if _, err := r.Ensure(ctx, sid); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("ensure with nothing finishing: %v", err)
+	}
+	restore := rn.last(t, "restore-")
+	c.add(DefaultStepLimit + time.Minute)
+	if err := r.Tick(context.Background()); err == nil || !strings.Contains(err.Error(), "had not ended") {
+		t.Fatalf("a restore past its bound: %v", err)
+	}
+	stuck(st.get(t, sid), "a restore")
+	if !slices.Contains(rn.jobsDeleted, restore) || !slices.Equal(rn.deleted, []string{"session-" + sid + "-1"}) {
+		t.Fatalf("a restore failed: jobs ended %v, volumes deleted %v", rn.jobsDeleted, rn.deleted)
+	}
+
+	// An archive whose reduce never runs: failed, its scratch dropped.
+	r, st, rn, c = setup(hot(finished, func(s *Session) {
+		s.Tier, s.Volume, s.Cold = TierCold, "", &Copy{Repository: "r", Snapshot: "5e5e"}
+	}))
+	c.add(14 * 24 * time.Hour)
+	tick(t, r)
+	fetch := rn.last(t, "archive-")
+	scratch := rn.job(t, fetch).Scratch
+	rn.finish(fetch, 0, "fetched")
+	tick(t, r)
+	reduce := rn.last(t, "archive-")
+	c.add(DefaultStepLimit + time.Minute)
+	tick(t, r)
+	stuck(st.get(t, sid), "an archive")
+	if !slices.Contains(rn.jobsDeleted, reduce) || rn.volumes[scratch] {
+		t.Fatalf("an archive failed: jobs ended %v, scratch left %v", rn.jobsDeleted, rn.volumes[scratch])
+	}
+
+	// A forget.
+	r, st, rn, c = setup(hot(archived))
+	c.add(180 * 24 * time.Hour)
+	tick(t, r)
+	forget := rn.last(t, "forget-")
+	c.add(DefaultStepLimit + time.Minute)
+	tick(t, r)
+	stuck(st.get(t, sid), "a forget")
+	if s := st.get(t, sid); s.Tier != TierArchive || !slices.Contains(rn.jobsDeleted, forget) {
+		t.Fatalf("a forget failed: %+v, jobs ended %v", s, rn.jobsDeleted)
+	}
+
+	// A Job the runner will not end: the step stays in flight, on record.
+	r, st, rn, c = setup(hot(finished))
+	c.add(56 * time.Minute)
+	tick(t, r)
+	name = rn.last(t, "copy-")
+	rn.refuse = map[string]bool{name: true}
+	c.add(DefaultStepLimit + time.Minute)
+	if err := r.Tick(context.Background()); err == nil {
+		t.Fatal("a refused end of a Job past its bound is not said")
+	}
+	if s := st.get(t, sid); s.Tiering == nil || s.Tiering.Op != OpCopy {
+		t.Fatalf("a copy whose Job was not ended: %+v", s.Tiering)
+	}
+}
+
+// R6 (re-review of 3df422e): a forgot list cut to fit its line names only
+// some predecessors' copies; session-tier forgot all of theirs in the
+// store before it said it, so each of their own in this store is cleared
+// on record; one in another store, or another session's copy, is not.
+func TestR6_ACutForgotListClearsEveryPredecessorInTheStore(t *testing.T) {
+	const p1, p2, p3, p4 = "22222222-2222-4333-8444-555555555555", "33333333-2222-4333-8444-555555555555", "44444444-2222-4333-8444-555555555555", "66666666-2222-4333-8444-555555555555"
+	const p0 = "77777777-2222-4333-8444-555555555555"
+	const repo = "s3:https://store.example/bucket"
+	passed := func(id, store, snap string) Session {
+		return Session{ID: id, Agent: "platform", Task: "t1", Tier: "passed", Ended: true, Created: t0.Add(-2 * time.Hour),
+			Cold: &Copy{Repository: store, Snapshot: snap}}
+	}
+	// p4's record names the copy of p0's it was restored from, which the
+	// store still has: session-tier forgot only p4's own.
+	restored := passed(p4, repo, "p0p0")
+	restored.Cold.Session = p0
+	r, st, rn, c := setup(hot(finished, func(s *Session) { s.From = []string{p1, p2, p3, p4} }),
+		passed(p1, repo, "p1p1"), passed(p2, repo, "p2p2"), passed(p3, "s3:https://elsewhere.example/b", "p3p3"), restored)
+	c.add(56 * time.Minute)
+	tick(t, r)
+	name := rn.last(t, "copy-")
+	rn.finish(name, 0, saidJSON(name, "5e5e", `,"forgot":"p1p1,..."`))
+	tick(t, r)
+	if p := st.get(t, p1); p.Cold != nil {
+		t.Fatalf("a predecessor named in a cut list: %+v", p.Cold)
+	}
+	if p := st.get(t, p2); p.Cold != nil {
+		t.Fatalf("a predecessor past the cut kept a forgotten copy on record: %+v", p.Cold)
+	}
+	if p := st.get(t, p3); p.Cold == nil {
+		t.Fatal("a predecessor's copy in another store was cleared")
+	}
+	if p := st.get(t, p4); p.Cold == nil {
+		t.Fatal("a predecessor's record of another session's copy, not forgotten, was cleared")
+	}
+}

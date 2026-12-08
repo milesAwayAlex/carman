@@ -1055,6 +1055,57 @@ func (s *Service) openTaskFor(ctx context.Context, session string) (string, bool
 	return "", false, nil
 }
 
+// SessionWaits is what a session waits on in messaging: a wake of it open
+// (pending, waiting for a place or a restore, running), the messages a
+// wake was started for and never handed it (Lost), and the earliest
+// message asked for it at a time (Timer), not yet sent.
+type SessionWaits struct {
+	Open  bool
+	Lost  []string
+	Timer time.Time
+}
+
+// Waits says what a session waits on in messaging. Lost: a message whose
+// own wake's task ended (its pod failed, was evicted, or gave up waiting
+// for the volume, before a turn) undelivered, while no wake of the
+// session is open (review M1); the runner wakes it again.
+func (s *Service) Waits(ctx context.Context, session string) (SessionWaits, error) {
+	var w SessionWaits
+	timed, err := s.pendingTimed(ctx)
+	if err != nil {
+		return w, err
+	}
+	for _, t := range timed {
+		if t.To == SessionAddress(session) && (w.Timer.IsZero() || t.At.Before(w.Timer)) {
+			w.Timer = t.At
+		}
+	}
+	if _, w.Open, err = s.openTaskFor(ctx, session); err != nil || w.Open {
+		return w, err
+	}
+	recs, err := s.Store.Unmarked(ctx, []string{SessionAddress(session)}, "delivered", 50)
+	if err != nil {
+		return w, err
+	}
+	for _, r := range recs {
+		var m Message
+		if json.Unmarshal(r.Data, &m) != nil || m.To != SessionAddress(session) {
+			continue
+		}
+		st, err := s.Store.Explain(ctx, TaskPrefix+m.ID)
+		if errors.Is(err, dispatch.ErrNotFound) {
+			continue // no wake of its own: it waits for another's, or is held
+		}
+		if err != nil {
+			return w, err
+		}
+		if st.State == dispatch.Done || st.State == dispatch.Failed {
+			w.Lost = append(w.Lost, m.ID)
+		}
+	}
+	return w, nil
+}
+
 // Answer sends what a run started for a message ended with, as the answer
 // to it, unless the session answered it by itself. A failed run whose last
 // words are the plan's usage limit is told as that (limited).
