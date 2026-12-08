@@ -269,6 +269,8 @@ type Session struct {
 	// change.
 	AskedToFinish time.Time `json:"asked_to_finish,omitzero"`
 	IdleTold      time.Time `json:"idle_told,omitzero"`
+	// Visited is when a person last went into it or left it (ADR 0104).
+	Visited time.Time `json:"visited,omitzero"`
 	// Wakes are the conditions it waits on, as its runner set them.
 	Wakes    []Wake    `json:"wakes,omitempty"`
 	Commands []Command `json:"commands,omitempty"`

@@ -517,19 +517,28 @@ func TestR6ALostWakeIsNamed(t *testing.T) {
 		st, err := inst.Explain(ctx, wake)
 		return err == nil && st.State == dispatch.Running
 	})
-	if lost, err := s.LostWakes(ctx, "sess-1"); err != nil || len(lost) != 0 {
-		t.Fatalf("a wake that runs is lost: %v %v", lost, err)
+	if w, err := s.Waits(ctx, "sess-1"); err != nil || len(w.Lost) != 0 || !w.Open {
+		t.Fatalf("a wake that runs: %+v %v", w, err)
 	}
 	finish(t, inst, wake+"#1", dispatch.OutcomeFailed, nil)
 	eventually(t, "the wake failed", func() bool {
 		st, err := inst.Explain(ctx, wake)
 		return err == nil && st.State == dispatch.Failed
 	})
-	if lost, err := s.LostWakes(ctx, "sess-1"); err != nil || len(lost) != 1 || lost[0] != res.ID {
-		t.Fatalf("the lost wake's message: %v %v", lost, err)
+	if w, err := s.Waits(ctx, "sess-1"); err != nil || len(w.Lost) != 1 || w.Lost[0] != res.ID || w.Open {
+		t.Fatalf("the lost wake's message: %+v %v", w, err)
 	}
 	emit(t, inst, deliveredEvent(res.ID))
-	if lost, err := s.LostWakes(ctx, "sess-1"); err != nil || len(lost) != 0 {
-		t.Fatalf("a message taken is lost: %v %v", lost, err)
+	if w, err := s.Waits(ctx, "sess-1"); err != nil || len(w.Lost) != 0 || !w.Timer.IsZero() {
+		t.Fatalf("a message taken is lost: %+v %v", w, err)
+	}
+	// A message it asked for itself at a time waits until it is sent
+	// (review S2).
+	at := time.Now().Add(time.Hour).UTC().Truncate(time.Second)
+	if _, err := s.SendAt(ctx, p, "sess-1", "session/sess-1", "look again", at.Format(time.RFC3339), message.SendOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if w, err := s.Waits(ctx, "sess-1"); err != nil || !w.Timer.Equal(at) {
+		t.Fatalf("the timer it waits on: %+v %v", w, err)
 	}
 }

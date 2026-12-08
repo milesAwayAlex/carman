@@ -85,10 +85,13 @@ type Service struct {
 	// Tell sends a message from the dispatcher itself: a child's end to
 	// its parent's session. Nil tells nobody.
 	Tell func(ctx context.Context, to, body string) error
-	// LostWakes names the messages for a session that a wake of it was
-	// started for and never handed it, no wake of it open (messages'
-	// LostWakes); nil names none.
-	LostWakes func(ctx context.Context, session string) ([]string, error)
+	// Waits says what a session waits on in messaging (messages' Waits):
+	// a wake open, wakes lost, a message asked for it at a time. Nil says
+	// nothing.
+	Waits func(ctx context.Context, session string) (message.SessionWaits, error)
+	// Queued says whether a message is an item of the owner's queue,
+	// which reports a task of it that stalls itself. Nil says no.
+	Queued func(ctx context.Context, message string) (bool, error)
 	// Continued is told when a session takes over a task from one that
 	// handed it over, so that messages that waited for the old one go on.
 	Continued func(ctx context.Context, from, to string) error
@@ -110,13 +113,20 @@ type Service struct {
 	Log func(msg string, args ...any)
 }
 
-// Lost are the messages for a session whose wake ended before it was
-// handed them (review M1).
-func (s *Service) Lost(ctx context.Context, session string) ([]string, error) {
-	if s.LostWakes == nil {
-		return nil, nil
+// MessageWaits is what a session waits on in messaging (review M1, S1, S2).
+func (s *Service) MessageWaits(ctx context.Context, session string) (message.SessionWaits, error) {
+	if s.Waits == nil {
+		return message.SessionWaits{}, nil
 	}
-	return s.LostWakes(ctx, session)
+	return s.Waits(ctx, session)
+}
+
+// QueuedTask says whether a task was made of an item of the owner's queue.
+func (s *Service) QueuedTask(ctx context.Context, t Task) (bool, error) {
+	if s.Queued == nil || t.Message == "" {
+		return false, nil
+	}
+	return s.Queued(ctx, t.Message)
 }
 
 func (s *Service) now() time.Time {

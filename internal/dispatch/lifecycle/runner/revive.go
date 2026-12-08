@@ -228,19 +228,22 @@ func (r *Runner) quiet(ctx context.Context, t Task, s Session, now time.Time) (b
 	if s.Tier == records.TierPod || s.Tier == records.TierHeld || s.Cut != "" || s.Attached != nil || s.FollowUp != nil {
 		return false, nil
 	}
-	lost, err := r.Records.Lost(ctx, s.ID)
+	w, err := r.Records.MessageWaits(ctx, s.ID)
 	if err != nil {
 		return false, err
 	}
-	if len(lost) > 0 {
-		return r.wakeAgain(ctx, t, s, lost, now)
+	if len(w.Lost) > 0 {
+		return r.wakeAgain(ctx, t, s, w.Lost, now)
 	}
 	// A routine's run ends with its turn; a hand-over asked for is the
-	// dispatcher's own to finish.
-	if t.Routine != "" || s.HandoverAsked != nil {
+	// dispatcher's own to finish. A wake of it on its way (waiting for a
+	// place or a restore), or a message it asked for at a time, is what
+	// it waits on (review S1, S2).
+	if t.Routine != "" || s.HandoverAsked != nil || w.Open || !w.Timer.IsZero() {
 		return false, nil
 	}
-	if now.Sub(latest(s.LastRequest, s.LastWake, t.Changed, s.AskedToFinish, s.IdleTold)) < NudgeAfter {
+	// The owner's visit counts as something happening.
+	if now.Sub(latest(s.LastRequest, s.LastWake, t.Changed, s.AskedToFinish, s.IdleTold, s.Visited)) < NudgeAfter {
 		return false, nil
 	}
 	kids, err := r.Records.Children(ctx, t.ID)
@@ -266,6 +269,10 @@ func (r *Runner) quiet(ctx context.Context, t Task, s Session, now time.Time) (b
 			"Otherwise go on with it. You are asked this once; after that the owner is told.", t.ID, idle.Round(time.Minute), t.ID, t.ID, t.ID)
 		return true, r.Tell(ctx, message.SessionAddress(s.ID), body)
 	case !s.IdleTold.After(s.AskedToFinish):
+		// An item of the owner's queue: the queue says it stalled itself.
+		if queued, err := r.Records.QueuedTask(ctx, t); err != nil || queued {
+			return false, err
+		}
 		if _, err := r.Records.SessionEvent(ctx, s.ID, "idle.told", map[string]any{"task": t.ID},
 			func(x *Session) error { x.IdleTold = now; return nil }); err != nil {
 			return false, err
@@ -315,11 +322,11 @@ func (r *Runner) reviveWaiting(ctx context.Context, t Task) (bool, error) {
 		s.Tier == records.TierPod || s.Tier == records.TierHeld || s.Cut != "" || s.Attached != nil || s.FollowUp != nil {
 		return false, err
 	}
-	lost, err := r.Records.Lost(ctx, s.ID)
-	if err != nil || len(lost) == 0 {
+	w, err := r.Records.MessageWaits(ctx, s.ID)
+	if err != nil || len(w.Lost) == 0 {
 		return false, err
 	}
-	return r.wakeAgain(ctx, t, s, lost, r.now())
+	return r.wakeAgain(ctx, t, s, w.Lost, r.now())
 }
 
 // begin starts a task's first session again; a refusal escalates it.

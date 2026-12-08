@@ -734,11 +734,11 @@ func TestR6_ALostWakeIsMadeAgain(t *testing.T) {
 	ctx := context.Background()
 	task, sid := h.settled(t)
 	lost := []string{"m1"}
-	h.records.LostWakes = func(_ context.Context, session string) ([]string, error) {
+	h.records.Waits = func(_ context.Context, session string) (message.SessionWaits, error) {
 		if session != sid {
-			return nil, nil
+			return message.SessionWaits{}, nil
 		}
-		return lost, nil
+		return message.SessionWaits{Lost: lost}, nil
 	}
 	h.revive(t, time.Minute)
 	if len(h.told) != 1 || !strings.HasPrefix(h.told[0], message.SessionAddress(sid)+": ") || !strings.Contains(h.told[0], "try 1 of 3") {
@@ -797,7 +797,9 @@ func TestR6_AWaitingTasksLostWakeIsMadeAgain(t *testing.T) {
 	h := newReviving(t)
 	ctx := context.Background()
 	task, sid := h.settled(t)
-	h.records.LostWakes = func(context.Context, string) ([]string, error) { return []string{"child-end"}, nil }
+	h.records.Waits = func(context.Context, string) (message.SessionWaits, error) {
+		return message.SessionWaits{Lost: []string{"child-end"}}, nil
+	}
 	for _, waits := range []string{records.WaitsRoom + "x", records.WaitsMore + "x"} {
 		if _, err := h.records.SetStateAs(ctx, "dispatcher", task.ID, records.Waiting, waits); err != nil {
 			t.Fatal(err)
@@ -812,5 +814,54 @@ func TestR6_AWaitingTasksLostWakeIsMadeAgain(t *testing.T) {
 	h.revive(t, time.Minute)
 	if len(h.told) != 1 || !strings.HasPrefix(h.told[0], message.SessionAddress(sid)+": ") || !strings.Contains(h.told[0], "try 1 of 3") {
 		t.Fatalf("a waiting task's lost wake: %v", h.told)
+	}
+}
+
+// R6 (review of 02f713b, S1, S2 and its nits): an open task left idle is
+// not asked while a wake of its session is on its way or a message it
+// asked for at a time waits; the owner's visit counts as something
+// happening; a task of the owner's queue is asked, and the queue, not
+// this, tells the owner.
+func TestR6_AnIdleTaskWaitingOnAWakeOrATimerIsNotAsked(t *testing.T) {
+	h := newReviving(t)
+	ctx := context.Background()
+	task, sid := h.settled(t)
+	var w message.SessionWaits
+	h.records.Waits = func(context.Context, string) (message.SessionWaits, error) { return w, nil }
+	queued := false
+	h.records.Queued = func(_ context.Context, msg string) (bool, error) { return queued, nil }
+	w.Open = true
+	h.revive(t, 2*NudgeAfter)
+	w = message.SessionWaits{Timer: h.now.Add(3 * time.Hour)}
+	h.revive(t, NudgeAfter)
+	if len(h.told) != 0 {
+		t.Fatalf("asked while a wake or a timer is on its way: %v", h.told)
+	}
+	w = message.SessionWaits{}
+	h.pod("p2", sid)
+	h.report(t, "p2", Report{Session: sid, Kind: KindPod, Lifecycle: Attach})
+	h.report(t, "p2", Report{Session: sid, Kind: KindAttached, Reason: "owner"})
+	h.now = h.now.Add(20 * time.Minute) // he stays a while
+	h.report(t, "p2", Report{Session: sid, Kind: KindLeft})
+	h.report(t, "p2", Report{Session: sid, Kind: KindHot})
+	h.revive(t, NudgeAfter-time.Minute)
+	if len(h.told) != 0 {
+		t.Fatalf("asked within %s of the owner's visit: %v", NudgeAfter, h.told)
+	}
+	h.revive(t, time.Minute)
+	if len(h.told) != 1 || !strings.Contains(h.told[0], "task finish "+task.ID) {
+		t.Fatalf("not asked: %v", h.told)
+	}
+	queued = true
+	if err := h.records.Store.Update(ctx, func(tx records.Tx) error {
+		x, _, err := tx.Task(task.ID)
+		x.Message = "m-queued"
+		return errors.Join(err, tx.PutTask(x))
+	}); err != nil {
+		t.Fatal(err)
+	}
+	h.revive(t, 2*NudgeAfter)
+	if len(h.told) != 1 {
+		t.Fatalf("the owner was told of a task of his queue: %v", h.told)
 	}
 }

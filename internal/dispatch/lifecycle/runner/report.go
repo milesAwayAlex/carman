@@ -210,11 +210,12 @@ func (r *Runner) Report(ctx context.Context, agent, pod string, rep Report) (any
 		change = func(x *Session) error {
 			x.Tier, x.Activity = records.TierPod, records.Idle
 			x.Attached = &records.Attachment{Pod: pod, At: now}
+			x.Visited = now
 			return nil
 		}
 	case KindLeft:
 		detail["reason"] = clip(rep.Reason, 300)
-		change = func(x *Session) error { x.Attached, x.Activity = nil, records.Idle; return nil }
+		change = func(x *Session) error { x.Attached, x.Activity, x.Visited = nil, records.Idle, now; return nil }
 	case KindHot:
 		detail["reason"] = rep.Reason
 		change = func(x *Session) error {
