@@ -781,7 +781,7 @@ func TestR10ATaskWaitingOnSomethingIsNotStalled(t *testing.T) {
 func TestR2ASessionMakesChildrenOnlyForAgentsItMayWriteTo(t *testing.T) {
 	s, _, _, _ := newService(t)
 	ctx := context.Background()
-	s.Writers = map[string][]string{"assistant": {"dreamer"}, "platform": {"desk"}}
+	s.Writers = map[string][]string{"assistant": {"dreamer"}, "platform": {"desk"}, "dreamer": {"platform"}}
 	s.Strongest = "fable"
 	root := must[Task](t)(s.Create(ctx, owner, NewTask{Title: "root", Done: "d", Agent: "dreamer", Budget: 1000}))
 	// Another agent's, whose writtenBy does not name the session's.
@@ -802,12 +802,20 @@ func TestR2ASessionMakesChildrenOnlyForAgentsItMayWriteTo(t *testing.T) {
 	}
 	// The owner hands work under a task to any agent.
 	must[Task](t)(s.Create(ctx, owner, NewTask{Title: "owner's", Done: "d", Agent: "platform", Parent: root.ID, Budget: 100}))
+	// So does a top-level task by an agent's grant: for itself, or one
+	// whose writtenBy names it.
+	if _, err := s.Create(ctx, agent("platform"), NewTask{Title: "top", Done: "d", Agent: "assistant", Top: true}); !errors.Is(err, ErrForbidden) || !strings.Contains(err.Error(), "writtenBy") {
+		t.Fatalf("a granted top-level task for an agent that does not let platform write to it: %v", err)
+	}
+	if tk := must[Task](t)(s.Create(ctx, agent("platform"), NewTask{Title: "top", Done: "d", Agent: "dreamer", Top: true})); tk.Agent != "dreamer" || tk.OnBehalf != message.Owner {
+		t.Fatalf("a granted top-level task for dreamer: %+v", tk)
+	}
 }
 
 func TestR7ATaskMadeByAnyoneButTheOwnerHasABudget(t *testing.T) {
 	s, m, _, _ := newService(t)
 	ctx := context.Background()
-	s.MessageBudget = 7000
+	s.MessageBudget, s.MaxLive = 7000, 20
 	if o := top(t, s, owner, "the owner's"); o.Budget != 0 {
 		t.Fatalf("the owner's task with no budget: %d", o.Budget)
 	}
@@ -816,13 +824,15 @@ func TestR7ATaskMadeByAnyoneButTheOwnerHasABudget(t *testing.T) {
 	if granted.Budget != 7000 || machine.Budget != 7000 {
 		t.Fatalf("budgets of an agent's and his machine's top-level tasks: %d, %d", granted.Budget, machine.Budget)
 	}
+	msg := must[Task](t)(s.CreateAs(ctx, "agent/desk", message.Owner, NewTask{Title: "of a message", Brief: "b", Agent: "platform"}))
+	given := must[Task](t)(s.CreateAs(ctx, "agent/desk", message.Owner, NewTask{Title: "with one", Brief: "b", Agent: "platform", Budget: 10}))
 	defaulted := map[string]bool{}
 	for _, e := range m.Events() {
 		if e.Type == TaskCreated && strings.Contains(string(e.Data), `"budget_default":true`) {
 			defaulted[e.Subject] = true
 		}
 	}
-	if !defaulted[granted.ID] || !defaulted[machine.ID] {
+	if !defaulted[granted.ID] || !defaulted[machine.ID] || !defaulted[msg.ID] || defaulted[given.ID] || msg.Budget != 7000 {
 		t.Fatalf("the default is not recorded: %v", defaulted)
 	}
 	// A child an agent's session makes under a task with no budget gets

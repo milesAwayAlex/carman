@@ -1092,8 +1092,8 @@ egress:
 #       writtenBy: [desk]             # the other agents that may write to it and its sessions;
 #                                     # the owner always may, its own sessions may, and any session
 #                                     # may answer a message it was sent. None listed: nobody else (ADR 0047).
-#                                     # A task session of an agent listed may also make children that
-#                                     # run as this agent (ADR new-task-limits)
+#                                     # An agent listed may also make tasks (children, or top-level by
+#                                     # its addsItems) that run as this agent (ADR new-task-limits)
 #                                     # `dreamer` may be named: it reads all of memory, so name it only
 #                                     # where the agent reads memory itself (ADR 0107)
 #       priority: 10                  # its tasks' priority, when dispatched

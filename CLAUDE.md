@@ -220,8 +220,8 @@ Built so far:
   (`--scope repo:HOST/OWNER/NAME`), given to its session as `CMEM_SCOPE`
   over the agent's, a child taking its parent's; a session in no
   repository with none given has no scope made of its directory's name
-  (ADR 0111, proposed). A task's session makes children only for its own
-  agent or one whose `writtenBy` names it, and only the owner's task may
+  (ADR 0111, proposed). An agent makes tasks (children, or top-level by
+  its grant) only for itself or one whose `writtenBy` names it, and only the owner's task may
   have no budget: anyone else's naming none gets
   `sessions.messageBudget`, or its share of its parent's (ADR
   new-task-limits, proposed).

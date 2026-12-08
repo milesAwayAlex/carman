@@ -256,6 +256,8 @@ type actor struct {
 	// dispatcher: the dispatcher itself acts, for onBehalf.
 	dispatcher bool
 	onBehalf   string
+	// budgetDefault: the dispatcher gave the task the default budget.
+	budgetDefault bool
 }
 
 func who(c message.Caller) string {
@@ -420,10 +422,11 @@ func (s *Service) CreateAs(ctx context.Context, creator, onBehalf string, in New
 	if creator == "" {
 		return Task{}, fmt.Errorf("%w: a task has a creator", ErrInvalid)
 	}
-	if in.Budget == 0 {
+	defaulted := in.Budget == 0
+	if defaulted {
 		in.Budget = s.messageBudget()
 	}
-	t, err := s.create(ctx, actor{who: creator, owns: true, dispatcher: true, onBehalf: onBehalf}, "", in)
+	t, err := s.create(ctx, actor{who: creator, owns: true, dispatcher: true, onBehalf: onBehalf, budgetDefault: defaulted}, "", in)
 	return t, err
 }
 
@@ -607,11 +610,6 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 	if parent == "" && !in.Top {
 		parent = a.task
 	}
-	// A child runs as its agent, with that agent's credentials and tools:
-	// a session hands work only to an agent it may write to.
-	if parent != "" && !a.owns && in.Agent != "" && in.Agent != agent && !slices.Contains(s.Writers[in.Agent], agent) {
-		return Task{}, fmt.Errorf("%w: a session makes children for its own agent (%s), or for an agent whose writtenBy names %s; %s's does not. Name no agent, or ask the owner", ErrForbidden, agent, agent, in.Agent)
-	}
 	now := s.now()
 	id := in.ID
 	if id == "" {
@@ -640,6 +638,12 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 		if t.Agent == "" {
 			return Task{}, fmt.Errorf("%w: a top-level task names the agent whose sessions do it", ErrInvalid)
 		}
+	}
+	// A task runs as its agent, with that agent's credentials and tools:
+	// an agent hands work, a child or a top-level task, only to an agent
+	// it may write to.
+	if !a.owns && in.Agent != "" && in.Agent != agent && !slices.Contains(s.Writers[in.Agent], agent) {
+		return Task{}, fmt.Errorf("%w: an agent makes tasks for itself (%s), or for an agent whose writtenBy names %s; %s's does not. A child may name no agent and be your own; or ask the owner, or an agent that may write to %s", ErrForbidden, agent, agent, in.Agent, in.Agent)
 	}
 	if t.Agent != "" && s.Agents != nil && !s.Agents(t.Agent) {
 		return Task{}, fmt.Errorf("%w: agent %s does not run its sessions under the lifecycle (lifecycle: sessions on its entry)", ErrInvalid, t.Agent)
@@ -802,7 +806,7 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 		if notInherited != "" {
 			data["model_not_inherited"] = notInherited
 		}
-		if defaulted {
+		if defaulted || a.budgetDefault {
 			data["budget_default"] = true
 		}
 		if t.Routine != "" {

@@ -22,7 +22,7 @@ const taskUsage = `dispatcher task create 'TITLE' --done 'HOW IT IS KNOWN DONE' 
                      [--effort LEVEL] [--budget TOKENS] [--deadline 2h|TIME] [--parent ID] [--top]
                      [--scope repo:HOST/OWNER/NAME]   (the repository its memory is about; a child takes its parent's)
                      [--follows ID]   (new work on a finished task: a new task that follows it)
-                     (--agent: a session's child is for its own agent, or one whose writtenBy names it;
+                     (--agent: an agent's task is for itself, or an agent whose writtenBy names it;
                       no --budget: anyone's but the owner's gets sessions.messageBudget, or within its parent's)
 dispatcher task create 'DECIDE: QUESTION' --decide --brief-file FILE   (a child on the strongest model, given what you gathered)
 dispatcher task list [--since 72h] [--json]

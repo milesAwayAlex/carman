@@ -461,9 +461,10 @@ by the token and on whose behalf, its agent, model, effort, budget (weighted
 tokens) and deadline, its sessions in order, its result and the acts of
 others on it. Top-level tasks are made by the owner, his machine, or an
 agent whose entry says `addsItems: N` (N a day, on the owner's behalf); a
-session of a task makes children of its own task, for its own agent or
-for an agent whose `writtenBy` names its agent (ADR new-task-limits,
-proposed; the owner and his machine for any), at most three levels
+session of a task makes children of its own task; an agent's tasks,
+children or by its grant, are for itself or an agent whose `writtenBy`
+names it (ADR new-task-limits, proposed; the owner and his machine
+for any); at most three levels
 in all, its budget reserved out of what the parent has left (what it
 asks, or half; refused when nothing is left; what it did not spend goes
 back when it finishes, so a budget holds the whole tree) and its
