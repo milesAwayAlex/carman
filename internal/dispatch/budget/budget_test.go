@@ -402,3 +402,46 @@ func TestR4AnItemNamesTheRepositoryItIsAbout(t *testing.T) {
 		t.Fatalf("the scope after a change: %+v %v", a, err)
 	}
 }
+
+// TestR2AnItemPutBackIsToldFirst: an item that ran, put back to wait or
+// dropped, is told to Stopping before the change is recorded; where it
+// fails, the change is refused and nothing is recorded.
+func TestR2AnItemPutBackIsToldFirst(t *testing.T) {
+	ctx := context.Background()
+	s := service()
+	if _, err := s.Set(ctx, owner, Priority{Name: "work", Share: 1}); err != nil {
+		t.Fatal(err)
+	}
+	it, err := s.Change(ctx, owner, Change{Priority: "work", Title: "a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var told []string
+	refuse := errors.New("its task could not be cancelled")
+	s.Stopping = func(_ context.Context, it Item, to, by string) error {
+		told = append(told, it.ID+" "+it.State+">"+to+" by "+by)
+		return refuse
+	}
+	// Waiting, it never ran: nothing is told.
+	if _, err := s.Change(ctx, owner, Change{ID: it.ID, State: Dropped}); err != nil || len(told) != 0 {
+		t.Fatalf("a waiting item dropped: %v, told %v", err, told)
+	}
+	if _, err := s.Change(ctx, owner, Change{ID: it.ID, State: Started}); err != nil {
+		t.Fatal(err)
+	}
+	n := len(s.Store.(*log).recs)
+	if _, err := s.Change(ctx, owner, Change{ID: it.ID, State: Waiting}); !errors.Is(err, refuse) {
+		t.Fatalf("put back, its task not cancelled: %v", err)
+	}
+	if got := len(s.Store.(*log).recs); got != n || len(told) != 1 || told[0] != it.ID+" started>waiting by owner" {
+		t.Fatalf("records %d, then %d; told %v", n, got, told)
+	}
+	v, _ := s.View(ctx, owner)
+	if st := v.Streams[0].Items[0].State; st != Started {
+		t.Fatalf("the item after a refused change: %s", st)
+	}
+	s.Stopping = func(context.Context, Item, string, string) error { return nil }
+	if _, err := s.Change(ctx, owner, Change{ID: it.ID, State: Dropped}); err != nil {
+		t.Fatal(err)
+	}
+}

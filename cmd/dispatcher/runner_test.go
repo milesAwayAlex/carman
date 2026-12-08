@@ -336,4 +336,8 @@ func TestR2AQueuedItemTakesItsTasksFinish(t *testing.T) {
 		!strings.Contains(got, "general-3=failed:its task "+tasks[2].ID+" stalled unfinished (nothing for 2h); its last answer: Waiting on the build.") {
 		t.Fatalf("after the tasks finished: %s", got)
 	}
+	// The stalled item's task is not left open behind it.
+	if tk, _, _ := rec.Task(ctx, tasks[2].ID); tk.State != records.Cancelled || !strings.Contains(tk.Result.First, "item general-3 failed") {
+		t.Errorf("the stalled item's task: %s %+v", tk.State, tk.Result)
+	}
 }

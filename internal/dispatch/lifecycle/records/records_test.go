@@ -736,3 +736,44 @@ func TestR1ATaskMadeOfAMessageHasABudget(t *testing.T) {
 		t.Errorf("a budget given %d", tk.Budget)
 	}
 }
+
+// TestR10ATaskWaitingOnSomethingIsNotStalled: a task with a child
+// unfinished, or whose latest session waits on a child, a timer or a
+// command, is not stalled however long it is quiet; the owner's view and
+// Stalled (the queue's) say the same. One that waits on nothing is.
+func TestR10ATaskWaitingOnSomethingIsNotStalled(t *testing.T) {
+	s, _, c, _ := newService(t)
+	ctx := context.Background()
+	parent := top(t, s, owner, "waits on its child")
+	kid := must[Task](t)(child(t, s, parent, "the child", NewTask{}))
+	waiting := map[string]Task{}
+	for _, kind := range []string{"child", "timer", "command", "message"} {
+		tk := must[Task](t)(s.Create(ctx, owner, NewTask{Title: "waits on a " + kind, Done: "d", Agent: "w-" + kind}))
+		must[Session](t)(s.SessionEvent(ctx, tk.Sessions[0], "wake", nil, func(x *Session) error {
+			x.Wakes = append(x.Wakes, Wake{Kind: kind, Ref: "r", At: c.now().Add(time.Hour)})
+			return nil
+		}))
+		waiting[kind] = tk
+	}
+	idle := must[Task](t)(s.Create(ctx, owner, NewTask{Title: "waits on nothing", Done: "d", Agent: "idle"}))
+	c.add(3 * time.Hour)
+	want := map[string]bool{parent.ID: false, kid.ID: true, idle.ID: true,
+		waiting["child"].ID: false, waiting["timer"].ID: false, waiting["command"].ID: false, waiting["message"].ID: true}
+	for id, stalled := range want {
+		tk, _, _ := s.Task(ctx, id)
+		got, quiet, err := s.Stalled(ctx, tk)
+		if err != nil || got != stalled || quiet < 3*time.Hour {
+			t.Errorf("%s: stalled %v after %s (%v), want %v", tk.Title, got, quiet, err, stalled)
+		}
+	}
+	var walk func(ns []Node)
+	walk = func(ns []Node) {
+		for _, n := range ns {
+			if n.Stalled != want[n.ID] {
+				t.Errorf("the owner's view: %s stalled %v, want %v", n.Title, n.Stalled, want[n.ID])
+			}
+			walk(n.Children)
+		}
+	}
+	walk(must[[]Node](t)(s.Tree(ctx, owner, time.Time{})))
+}

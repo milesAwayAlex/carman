@@ -230,8 +230,16 @@ func (q *queueRunner) outcome(ctx context.Context, it budget.Item, s queueStarte
 		if ok {
 			// Idle and never finished: the slot is not held for ever.
 			if n := len(st.Answers); t.Stalled && n > 0 {
-				return budget.Failed, fmt.Sprintf("its task %s stalled unfinished (nothing for %s); its last answer: %s",
-					t.ID, ageShort(t.Quiet), firstLine(st.Answers[n-1].Body)), false
+				note := fmt.Sprintf("its task %s stalled unfinished (nothing for %s); its last answer: %s",
+					t.ID, ageShort(t.Quiet), firstLine(st.Answers[n-1].Body))
+				// Nothing is left open behind the item.
+				if q.cancel != nil {
+					if err := q.cancel(ctx, t.ID, fmt.Sprintf("item %s failed: its task stalled unfinished", it.ID)); err != nil {
+						q.log.Warn("a stalled queued item's task was not cancelled", "item", it.ID, "task", t.ID, "error", err)
+						note += " (the task could not be cancelled: " + firstLine(err.Error()) + ")"
+					}
+				}
+				return budget.Failed, note, false
 			}
 			return taskOutcome(t.Task)
 		}
