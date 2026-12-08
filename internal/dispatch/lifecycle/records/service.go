@@ -313,7 +313,11 @@ type NewTask struct {
 	Effort string `json:"effort,omitempty"`
 	// Tier is a tier's name, in place of Model: its model, and its effort
 	// unless Effort says one. A tier's name given as Model is the same.
-	Tier     string    `json:"tier,omitempty"`
+	Tier string `json:"tier,omitempty"`
+	// Resolved: Model and Effort are Tier's as the dispatcher resolved
+	// them when the work was made (a queue's item); kept as they are,
+	// though the tier has changed since (CreateAs only).
+	Resolved bool      `json:"-"`
 	Budget   int64     `json:"budget,omitempty"`
 	Deadline time.Time `json:"deadline,omitzero"`
 	// Parent is given by the owner or his machine to make a child; a
@@ -351,12 +355,14 @@ type NewTask struct {
 // Model becomes the tier's model and Effort its effort, unless one was
 // said; the tier's name is what the task records it was asked for.
 func (s *Service) tierOf(in *NewTask) (string, error) {
+	if in.Resolved && in.Tier != "" && in.Model != "" {
+		// Work already made keeps the model and effort it was given.
+		return in.Tier, nil
+	}
 	if in.Tier != "" {
 		if err := s.Tiers.Known(in.Tier); err != nil {
 			return "", fmt.Errorf("%w: %v", ErrInvalid, err)
 		}
-		// A message from the queue carries the tier with its model already
-		// resolved: that is no second model.
 		if in.Model != "" && in.Model != in.Tier && !modeltier.SameModel(in.Model, s.Tiers[in.Tier].Model) {
 			return "", fmt.Errorf("%w: name a tier or a model, not both", ErrInvalid)
 		}
@@ -530,7 +536,7 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 		switch {
 		case s.Strongest == "":
 			return Task{}, fmt.Errorf("%w: the installation names no strongest model for a decision child", ErrInvalid)
-		case in.Model != "" && in.Model != s.Strongest:
+		case in.Model != "" && !modeltier.SameModel(in.Model, s.Strongest):
 			return Task{}, fmt.Errorf("%w: a decision child runs on the strongest model (%s); name no other", ErrInvalid, s.Strongest)
 		case in.Top || (in.Parent == "" && a.task == ""):
 			return Task{}, fmt.Errorf("%w: a decision child is a child, made by the session whose decision it is (or by the owner under a task)", ErrInvalid)
