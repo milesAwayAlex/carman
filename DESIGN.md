@@ -1179,7 +1179,9 @@ which are the weakest parts. Three things are meant to keep that manageable:
   reset), reading the account it does not hold once an hour (ADR
   0078, proposed). Sessions may be bound to accounts (ADR
   0088, proposed): one account for a session
-  while its prompt cache lives; placed by the last readings, accounts
+  while its prompt cache lives, acted on only by the agent whose session
+  it is (another agent's request naming its id goes as if it named
+  none); placed by the last readings, accounts
   with a five-hour window first, or, where the installation says
   `placement: soonest-reset`, the account whose room for the session's
   model expires soonest (shadow, recording that rule's choice beside each

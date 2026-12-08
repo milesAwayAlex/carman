@@ -2142,3 +2142,15 @@ func (b *Bindings) Bound(session string) (Bound, bool) {
 	}
 	return *s, true
 }
+
+// OfAnother says a session is bound for another agent than the one
+// named: its id, the harness's word, is not this agent's to act on.
+func (b *Bindings) OfAnother(session, agent string) bool {
+	if b == nil || session == "" {
+		return false
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	s := b.byID[session]
+	return s != nil && s.Agent != "" && s.Agent != agent
+}
