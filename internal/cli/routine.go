@@ -721,14 +721,11 @@ func (c *command) routine(args []string) (err error) {
 	last := "" // the last attempt's report, finished or not
 	// Where the harness states the routine's result (ADR new-routine-result):
 	// beside the report a session's supervisor reads, else a directory of
-	// this run's. In a session it is the task's: a run on it again (its
-	// pod was cut, a session took it over) keeps what was stated; outside
-	// one, what a run before this one stated is not this one's.
+	// this run's. It is cleared before each attempt that begins a
+	// conversation, which knows nothing of what was stated before; one
+	// that goes on in the session's conversation (its pod was cut) keeps it.
 	if p := c.getenv("CMEM_ROUTINE_REPORT"); p != "" {
 		c.resultFile = filepath.Join(filepath.Dir(p), "routine-result.md")
-		if c.getenv("CMEM_ROUTINE_SESSION") == "" {
-			os.Remove(c.resultFile)
-		}
 	} else if dir, derr := os.MkdirTemp("", "routine-result-"); derr == nil {
 		defer os.RemoveAll(dir)
 		c.resultFile = filepath.Join(dir, "result.md")
@@ -740,9 +737,11 @@ func (c *command) routine(args []string) (err error) {
 		}
 		// What the harness stated is the result, not the words its run
 		// ended on: a reminder or a hook may have woken it after.
+		// Printed whole: run-routine reads the questions for the owner
+		// from what this prints.
 		if stated := c.statedResult(); stated != "" {
 			report = stated
-			fmt.Fprintf(c.stdout, "\nThe routine stated its result: %s\n", firstLineOf(stated))
+			fmt.Fprintf(c.stdout, "\nThe routine stated its result:\n\n%s\n", stated)
 		}
 		c.emitUsage(used)
 		c.emitReport(used, report)
@@ -787,6 +786,9 @@ func (c *command) routine(args []string) (err error) {
 				}
 				prompt += today
 			}
+		}
+		if !c.resume && c.resultFile != "" {
+			os.Remove(c.resultFile)
 		}
 		a := runHarness(c, model, prompt)
 		last = a.report
@@ -894,19 +896,21 @@ func (c *command) routineResult(args []string) error {
 	if path == "" {
 		return errors.New("this is for a routine's run: cmem routine names where its result is kept (CMEM_ROUTINE_RESULT), and none is named here")
 	}
-	text := strings.TrimSpace(strings.Join(args, " "))
-	if text == "" && c.stdin != nil {
+	raw := strings.Join(args, " ")
+	if strings.TrimSpace(raw) == "" && c.stdin != nil {
 		b, err := io.ReadAll(io.LimitReader(c.stdin, maxResult+1))
 		if err != nil {
 			return err
 		}
-		text = strings.TrimSpace(string(b))
+		raw = string(b)
 	}
+	// Measured as given, so that nothing over is cut where it ends in space.
+	if len(raw) > maxResult {
+		return fmt.Errorf("a result is at most %d KiB; put the rest in the place the routine works in and name it", maxResult>>10)
+	}
+	text := strings.TrimSpace(raw)
 	if text == "" {
 		return errors.New("say the result: its first line what came of the routine, the rest the report; as one quoted argument or on standard input")
-	}
-	if len(text) > maxResult {
-		return fmt.Errorf("a result is at most %d KiB; put the rest in the place the routine works in and name it", maxResult>>10)
 	}
 	tmp := path + ".new"
 	if err := os.WriteFile(tmp, []byte(text+"\n"), 0o640); err != nil {
@@ -915,7 +919,11 @@ func (c *command) routineResult(args []string) error {
 	if err := os.Rename(tmp, path); err != nil {
 		return err
 	}
-	fmt.Fprintf(c.stdout, "Kept as this routine's result: %s\nStated again, the new one replaces it.\n", firstLineOf(text))
+	first := firstLineOf(text)
+	if len(first) > 200 {
+		first = first[:200] + "…"
+	}
+	fmt.Fprintf(c.stdout, "Kept as this routine's result: %s\nStated again, the new one replaces it.\n", first)
 	return nil
 }
 

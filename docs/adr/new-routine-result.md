@@ -40,15 +40,22 @@ Only the routine knows.
    routine's run, keeps TEXT (or standard input, for a heredoc) as the
    run's result: its first line what came of the routine, the rest the
    report it would end with. A statement replaces the one before; at
-   most 60 KiB. Outside a routine's run it is refused.
+   most 60 KiB as given (more is refused, not cut). Outside a routine's
+   run it is refused.
 2. **The stated result is the run's result.** `cmem routine` names a
    file for it to its harness (`CMEM_ROUTINE_RESULT`): in a session,
-   `routine-result.md` beside the report the supervisor reads, kept for
-   the session's task across runs of it (a cut pod, a hand-over); outside
-   one, a directory of the run's own. After the run, a stated result is
-   the report, the `routine.report` event and, in a session, the task's
-   result, whatever the harness said after it. Where none was stated, the
-   last words are the result, as before.
+   `routine-result.md` beside the report the supervisor reads; outside
+   one, a directory of the run's own. It is cleared before each attempt
+   that begins a conversation (a ladder's next attempt outside a session,
+   a session's first, one that took the task over), which knows nothing
+   of what was stated before; an attempt that goes on in the session's
+   conversation (its pod was cut) keeps it. After the run, a stated
+   result is the report, the `routine.report` event and, in a session,
+   the task's result, whatever the harness said after it, and the run's
+   log prints it whole (where `run-routine` finds the questions for the
+   owner). Where none was stated, the last words are the result, as
+   before. A run that did not finish reports what was stated with "The
+   run did not finish: ..." after it, as it does the last words.
 3. **Every routine is told.** The routine's prompt ends with how to state
    the result, and that it is the result whatever is said after it,
    stated again only if a later wake changes it. A restricted harness
