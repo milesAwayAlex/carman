@@ -789,7 +789,9 @@ sessions:
   # task's children among them: past it a new task waits for room and a
   # wake waits to start, never refused; and the budget, in weighted
   # tokens (ADR 0064), of a task the dispatcher makes of a message to the
-  # agent. followUpBudget: what one follow-up may spend, in weighted
+  # agent, and of any task made by anyone but the owner that names no
+  # budget and has no parent's to draw on (ADR new-task-limits).
+  # followUpBudget: what one follow-up may spend, in weighted
   # tokens: a message to a session of a finished task resumes it to answer,
   # the task left finished, and past this the dispatcher stops it (ADR
   # 0101). hardChildren: how many children on the strongest model each
@@ -1096,6 +1098,8 @@ egress:
 #       writtenBy: [desk]             # the other agents that may write to it and its sessions;
 #                                     # the owner always may, its own sessions may, and any session
 #                                     # may answer a message it was sent. None listed: nobody else (ADR 0047).
+#                                     # An agent listed may also make tasks (children, or top-level by
+#                                     # its addsItems) that run as this agent (ADR new-task-limits)
 #                                     # `dreamer` may be named: it reads all of memory, so name it only
 #                                     # where the agent reads memory itself (ADR 0107)
 #       priority: 10                  # its tasks' priority, when dispatched

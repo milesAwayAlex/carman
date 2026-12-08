@@ -57,8 +57,14 @@ type Service struct {
 	// for room, and a wake is not started yet.
 	MaxLive int
 	// MessageBudget is the budget, in weighted tokens, of a task the
-	// dispatcher makes of a message (20M when zero).
+	// dispatcher makes of a message, and of any task made by anyone but
+	// the owner that names none and has no parent's to draw on (20M when
+	// zero).
 	MessageBudget int64
+	// Writers are, for each agent, the agents that may write to it
+	// (writtenBy; ADR 0047). A session makes children for its own agent,
+	// or for one whose list names its agent (ADR new-task-limits).
+	Writers map[string][]string
 	// FollowUpBudget is what one follow-up to a session of a finished
 	// task may spend, in weighted tokens, from its start (5M when zero);
 	// past it the dispatcher ends it and stops the session's pod.
@@ -250,6 +256,8 @@ type actor struct {
 	// dispatcher: the dispatcher itself acts, for onBehalf.
 	dispatcher bool
 	onBehalf   string
+	// budgetDefault: the dispatcher gave the task the default budget.
+	budgetDefault bool
 }
 
 func who(c message.Caller) string {
@@ -414,10 +422,11 @@ func (s *Service) CreateAs(ctx context.Context, creator, onBehalf string, in New
 	if creator == "" {
 		return Task{}, fmt.Errorf("%w: a task has a creator", ErrInvalid)
 	}
-	if in.Budget == 0 {
+	defaulted := in.Budget == 0
+	if defaulted {
 		in.Budget = s.messageBudget()
 	}
-	t, err := s.create(ctx, actor{who: creator, owns: true, dispatcher: true, onBehalf: onBehalf}, "", in)
+	t, err := s.create(ctx, actor{who: creator, owns: true, dispatcher: true, onBehalf: onBehalf, budgetDefault: defaulted}, "", in)
 	return t, err
 }
 
@@ -630,6 +639,12 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 			return Task{}, fmt.Errorf("%w: a top-level task names the agent whose sessions do it", ErrInvalid)
 		}
 	}
+	// A task runs as its agent, with that agent's credentials and tools:
+	// an agent hands work, a child or a top-level task, only to an agent
+	// it may write to.
+	if !a.owns && in.Agent != "" && in.Agent != agent && !slices.Contains(s.Writers[in.Agent], agent) {
+		return Task{}, fmt.Errorf("%w: an agent makes tasks for itself (%s), or for an agent whose writtenBy names %s; %s's does not. A child may name no agent and be your own; or ask the owner, or an agent that may write to %s", ErrForbidden, agent, agent, in.Agent, in.Agent)
+	}
 	if t.Agent != "" && s.Agents != nil && !s.Agents(t.Agent) {
 		return Task{}, fmt.Errorf("%w: agent %s does not run its sessions under the lifecycle (lifecycle: sessions on its entry)", ErrInvalid, t.Agent)
 	}
@@ -773,6 +788,12 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 				t.Deadline = p.Deadline
 			}
 		}
+		// Only the owner makes a task with no budget; anyone else's that
+		// names none and draws on no parent's is given the default.
+		defaulted := t.Budget == 0 && a.who != message.Owner
+		if defaulted {
+			t.Budget = s.messageBudget()
+		}
 		if !t.Deadline.IsZero() && !t.Deadline.After(t.Created) {
 			return fmt.Errorf("%w: the deadline %s has passed", ErrInvalid, t.Deadline.Format(time.RFC3339))
 		}
@@ -784,6 +805,9 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 			"budget": t.Budget, "deadline": t.Deadline}
 		if notInherited != "" {
 			data["model_not_inherited"] = notInherited
+		}
+		if defaulted || a.budgetDefault {
+			data["budget_default"] = true
 		}
 		if t.Routine != "" {
 			data["routine"], data["scheduled"] = t.Routine, t.Scheduled
