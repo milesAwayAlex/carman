@@ -292,12 +292,18 @@ type Bindings struct {
 	// and only a message that can be sent again elsewhere).
 	TryAfter time.Duration
 
-	mu      sync.Mutex
-	byID    map[string]*Bound
-	stand   map[string]*BoundStanding
-	turn    string
-	tally   map[[3]string]*BoundTally
-	changed bool
+	mu   sync.Mutex
+	byID map[string]*Bound
+	// whose is the agent each session id was bound for, kept past its
+	// binding's lapse (oldest first in whoseOrder, to a bound): an id is
+	// that agent's alone. Not in the table: a meter that starts again
+	// knows it of the bindings it takes up and the placements since.
+	whose      map[string]string
+	whoseOrder []string
+	stand      map[string]*BoundStanding
+	turn       string
+	tally      map[[3]string]*BoundTally
+	changed    bool
 	// touched says a session asked since the table was last given; keptAt
 	// when it was. taken says what was kept has been taken up.
 	touched bool
@@ -1203,6 +1209,7 @@ func (b *Bindings) Ask(q Asked) string {
 		// order chose it, so the other rule's choice is not set beside it.
 		probe := s.trying && b.tried[to][limit].Equal(now)
 		b.byID[q.Session] = s
+		b.claim(q.Session, q.Agent)
 		b.bound()
 		w := Would{Kind: "placed", Session: s.Session, Agent: s.Agent, Model: s.Model, To: to, Why: why, Turns: s.Turns,
 			Actual: q.Actual, Readings: b.readings(now), Rule: b.rule(), At: now}
@@ -1914,6 +1921,7 @@ func (b *Bindings) restore(t *BindingTable, since []Would, last map[string]time.
 			b.heldSeen = t.Held
 		}
 		for _, s := range t.Bindings {
+			b.claim(s.Session, s.Agent)
 			s.Last = asked(s.Session, s.Last)
 			if s.Session == "" || s.Account == "" || now.Sub(s.Last) > b.lapse() {
 				continue
@@ -1931,6 +1939,7 @@ func (b *Bindings) restore(t *BindingTable, since []Would, last map[string]time.
 	for _, w := range since {
 		switch w.Kind {
 		case "placed":
+			b.claim(w.Session, w.Agent)
 			if at := asked(w.Session, w.At); now.Sub(at) <= b.lapse() && w.To != "" {
 				c := &Bound{Session: w.Session, Account: w.To, Agent: w.Agent, Model: w.Model, Turns: w.Turns, Placed: w.At, Last: at}
 				weigh(c)
@@ -2073,6 +2082,7 @@ func (b *Bindings) adopt(sessions map[string]Adopted) {
 			s.by[a.Model] = 1000
 		}
 		b.byID[id] = s
+		b.claim(id, a.Agent)
 		on[a.Account]++
 	}
 	b.bound()
@@ -2141,4 +2151,40 @@ func (b *Bindings) Bound(session string) (Bound, bool) {
 		return Bound{}, false
 	}
 	return *s, true
+}
+
+// OfAnother says a session was bound for another agent than the one
+// named: its id, the harness's word, is not this agent's to act on, its
+// binding live or lapsed.
+func (b *Bindings) OfAnother(session, agent string) bool {
+	if b == nil || session == "" {
+		return false
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if s := b.byID[session]; s != nil && s.Agent != "" {
+		return s.Agent != agent
+	}
+	whose := b.whose[session]
+	return whose != "" && whose != agent
+}
+
+// claim records the agent a session id is bound for, the first that is.
+func (b *Bindings) claim(session, agent string) {
+	if session == "" || agent == "" || b.whose[session] != "" {
+		return
+	}
+	if b.whose == nil {
+		b.whose = map[string]string{}
+	}
+	b.whose[session] = agent
+	b.whoseOrder = append(b.whoseOrder, session)
+	most := b.Most
+	if most <= 0 {
+		most = 2000
+	}
+	for len(b.whoseOrder) > 8*most {
+		delete(b.whose, b.whoseOrder[0])
+		b.whoseOrder = b.whoseOrder[1:]
+	}
 }

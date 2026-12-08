@@ -323,6 +323,11 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// kept beside the proxy's, to find a conversation by.
 	rq := &request{who: who, credential: cred, account: account, metered: metered(r), session: r.Header.Get("X-Claude-Code-Session-Id"), model: model, reading: reading,
 		class: strings.ToLower(r.Header.Get("X-Claude-Code-Request-Class"))}
+	if p.Bindings.OfAnother(rq.session, who.Agent) {
+		// Another agent's session: its binding is not this request's.
+		p.log().Warn("a request names a session bound for another agent: it goes as if it named none", "agent", who.Agent, "session", rq.session)
+		rq.session = ""
+	}
 	// A cache's keepalive is counted, as a side request of its session.
 	rq.side = touch(r)
 	if reading {

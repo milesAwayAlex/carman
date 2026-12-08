@@ -335,7 +335,7 @@ func (q *queueRunner) Pass(ctx context.Context) error {
 				running++
 				continue
 			}
-			if _, err := q.list.ChangeAs(ctx, "the queue", budget.Change{ID: it.ID, State: state, Note: note}); err != nil {
+			if _, err := q.list.ChangeAs(ctx, budget.ByQueue, budget.Change{ID: it.ID, State: state, Note: note}); err != nil {
 				return err
 			}
 			q.log.Info("a queued item ended", "item", it.ID, "state", state, "message", s.Message)
@@ -373,7 +373,7 @@ func (q *queueRunner) start(ctx context.Context, it budget.Item, model string) e
 	if q.task != nil {
 		note += "; waits for task " + TaskOfMessage(id) + " to finish"
 	}
-	if _, err := q.list.ChangeAs(ctx, "the queue", budget.Change{ID: it.ID, State: budget.Started, Note: note}); err != nil {
+	if _, err := q.list.ChangeAs(ctx, budget.ByQueue, budget.Change{ID: it.ID, State: budget.Started, Note: note}); err != nil {
 		return err
 	}
 	if _, err := q.store.Claim(ctx, dispatch.Event{ID: TypeQueueStarted + "/" + it.ID + "/" + id, Type: TypeQueueStarted, Source: "dispatcher", Subject: it.ID, Time: q.now(), Data: data}); err != nil {
@@ -392,7 +392,7 @@ func (q *queueRunner) start(ctx context.Context, it budget.Item, model string) e
 	}
 	body := head + ". Do it, unattended: nobody is at hand to ask. " + told + "\n\n" + it.Title
 	if err := q.send(ctx, id, q.cfg.Agent, body, o); err != nil {
-		_, _ = q.list.ChangeAs(ctx, "the queue", budget.Change{ID: it.ID, State: budget.Failed, Note: "it could not be sent to " + q.cfg.Agent + ": " + firstLine(err.Error())})
+		_, _ = q.list.ChangeAs(ctx, budget.ByQueue, budget.Change{ID: it.ID, State: budget.Failed, Note: "it could not be sent to " + q.cfg.Agent + ": " + firstLine(err.Error())})
 		return nil
 	}
 	q.log.Info("the queue started an item", "item", it.ID, "agent", q.cfg.Agent, "model", model, "message", id)

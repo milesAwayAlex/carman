@@ -445,3 +445,71 @@ func TestR2AnItemPutBackIsToldFirst(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// R7: an agent says it started or finished its own work, not another's:
+// where a queue runs, it starts only an item it added; it finishes one it
+// started, or the queue sent it; never one that waits, at once; and one
+// another agent started, the queue sent another, or that is done,
+// dropped or failed stays as it is.
+func TestR7AnAgentMarksOnlyItsOwnWork(t *testing.T) {
+	ctx := context.Background()
+	s := service()
+	s.QueueAgent = "worker"
+	s.Adders = map[string]Grant{"other": {Items: 5}}
+	if _, err := s.Set(ctx, owner, Priority{Name: "platform", Share: 1}); err != nil {
+		t.Fatal(err)
+	}
+	add := func(by message.Caller, title string) Item {
+		it, err := s.Change(ctx, by, Change{Priority: "platform", Title: title})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return it
+	}
+	other := message.Caller{Agent: "other", Pod: "other-0"}
+	worker := message.Caller{Agent: "worker", Pod: "worker-0"}
+	sent, waits, finished, failed := add(owner, "sent to the worker"), add(owner, "the owner's, waiting"), add(owner, "done"), add(owner, "failed")
+	theirs, theirsWaiting := add(other, "other's own"), add(other, "other's own, waiting")
+	if _, err := s.ChangeAs(ctx, ByQueue, Change{ID: sent.ID, State: Started}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Change(ctx, other, Change{ID: theirs.ID, State: Started}); err != nil {
+		t.Fatalf("an agent starting an item it added: %v", err)
+	}
+	if _, err := s.Change(ctx, owner, Change{ID: finished.ID, State: Done}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ChangeAs(ctx, ByQueue, Change{ID: failed.ID, State: Failed}); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		what string
+		by   message.Caller
+		id   string
+		to   string
+	}{
+		{"started the owner's item that waits, with a queue", agent, waits.ID, Started},
+		{"finished the owner's item that waits", agent, waits.ID, Done},
+		{"finished at once an item it added that waits", other, theirsWaiting.ID, Done},
+		{"finished an item the queue sent another agent", agent, sent.ID, Done},
+		{"finished an item another agent started", agent, theirs.ID, Done},
+		{"started again an item that is done", agent, finished.ID, Started},
+		{"started an item that failed", agent, failed.ID, Started},
+		{"finished an item that failed", agent, failed.ID, Done},
+	} {
+		if _, err := s.Change(ctx, c.by, Change{ID: c.id, State: c.to}); !errors.Is(err, ErrForbidden) {
+			t.Errorf("an agent %s: %v; want forbidden", c.what, err)
+		}
+	}
+	if it, err := s.Change(ctx, worker, Change{ID: sent.ID, State: Done, Note: "merged"}); err != nil || it.State != Done {
+		t.Errorf("the queue's agent finishing the item it was sent: %+v %v", it, err)
+	}
+	if it, err := s.Change(ctx, other, Change{ID: theirs.ID, State: Done}); err != nil || it.State != Done {
+		t.Errorf("an agent finishing the item it started: %+v %v", it, err)
+	}
+	// Where no queue runs, an agent takes the owner's item that waits.
+	s.QueueAgent = ""
+	if it, err := s.Change(ctx, agent, Change{ID: waits.ID, State: Started}); err != nil || it.State != Started {
+		t.Errorf("an agent taking an item where no queue runs: %+v %v", it, err)
+	}
+}

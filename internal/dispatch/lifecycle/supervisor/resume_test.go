@@ -56,6 +56,8 @@ func TestR6_TheFirstTurnIsToldHowTheSessionWasResumed(t *testing.T) {
 	}
 
 	s, d, h = newSupervisor(t, runner.Woken)
+	d.reply.Task.State, d.reply.Task.Result = records.Done, &records.Result{First: "merged #12"}
+	d.reply.Task.Budget, d.reply.Task.Deadline = 4_000_000, time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	d.reply.Resumed = &records.Resumed{By: "owner", Was: records.Done, From: records.TierForgotten,
 		Archive: &records.Copy{Forgotten: time.Date(2027, 3, 1, 0, 0, 0, 0, time.UTC)}}
 	d.send(message.Message{ID: "m2", From: "owner", Body: "what did you do here?"})
@@ -64,9 +66,15 @@ func TestR6_TheFirstTurnIsToldHowTheSessionWasResumed(t *testing.T) {
 	if len(turns) != 1 || turns[0].Resume {
 		t.Fatalf("a forgotten session's turns = %+v", turns)
 	}
-	for _, w := range []string{"Nothing of it was kept", "forgotten from the store on 2027-03-01", "Change the thing.", "what did you do here?"} {
+	for _, w := range []string{"Nothing of it was kept", "forgotten from the store on 2027-03-01", "Change the thing.", "Result: done: merged #12", "what did you do here?"} {
 		if !strings.Contains(turns[0].Prompt, w) {
 			t.Errorf("a forgotten session's first turn is not told %q: %s", w, turns[0].Prompt)
+		}
+	}
+	// Review of the lifecycle, L1: its task's record, not its brief again.
+	for _, w := range []string{"given a task by the dispatcher", "You must end your task", "dispatcher task finish t1", "Budget: 4000000", "Deadline: 2026-01-01"} {
+		if strings.Contains(turns[0].Prompt, w) {
+			t.Errorf("a forgotten session's follow-up is told %q, as if given its task again: %s", w, turns[0].Prompt)
 		}
 	}
 }
