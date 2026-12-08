@@ -569,7 +569,7 @@ any scheduled run of it (the agent's image, limits and model ladder);
 `run.usage` with the session's id. Its report is the task's result: what
 the routine stated with `cmem routine-result` (beside the report, kept
 while its conversation goes on), else its run's last words (ADR
-new-routine-result, proposed), and
+0114, proposed), and
 the pod finishes the task (`finish` on the idle report), done or failed;
 a failed routine's task is a notice. Its deadline is the tick's, and it
 lands at its budget or deadline as any task (ADR 0102: warned, a wrap-up

@@ -710,7 +710,7 @@ func (c *command) routine(args []string) (err error) {
 	// A routine may need to know how old something is, and a model does not
 	// know what day it is.
 	today := "\n\nToday's date is " + started.Format("2006-01-02") + " (UTC).\n"
-	// How the routine says what came of it (ADR new-routine-result).
+	// How the routine says what came of it (ADR 0114).
 	text = append(text, []byte(stateResult)...)
 	spent, carried, report := 0.0, "", ""
 	c.conversation = c.getenv("CMEM_ROUTINE_SESSION")
@@ -719,7 +719,7 @@ func (c *command) routine(args []string) (err error) {
 	// A routine's run is of its routine's kind.
 	used.Effort, used.Kind = c.runEffort(), runKind(used.Routine)
 	last := "" // the last attempt's report, finished or not
-	// Where the harness states the routine's result (ADR new-routine-result):
+	// Where the harness states the routine's result (ADR 0114):
 	// beside the report a session's supervisor reads, else a directory of
 	// this run's. It is cleared before each attempt that begins a
 	// conversation, which knows nothing of what was stated before; one

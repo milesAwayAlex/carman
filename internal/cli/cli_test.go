@@ -1318,7 +1318,7 @@ func TestR4EveryRemotesScopeCanBeNamedForATask(t *testing.T) {
 	}
 }
 
-// R2 (ADR new-routine-result): a routine states its result with cmem
+// R2 (ADR 0114): a routine states its result with cmem
 // routine-result, and that is the run's result, not the words its harness
 // ended on (a reply to a reminder that woke it after); stated again, the
 // new one stands; stated not at all, the last words are, as before, and a
