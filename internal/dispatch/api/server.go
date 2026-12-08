@@ -118,6 +118,10 @@ type Server struct {
 	// account's standing as the owner does, less the words of messages
 	// that are not theirs.
 	Readers []string
+	// ReadingAgent is the agent the usage reading's job is to the
+	// platform: with the meter, the only writer of usage.observed, known
+	// by its pod's own token (ADR new-reading-role). Empty: none.
+	ReadingAgent string
 	// ProofAgents are the agents whose sessions the proof switch may be
 	// armed for, and which may arm it beside the owner (ADR 0088). None:
 	// it cannot be armed.
@@ -170,8 +174,8 @@ type Server struct {
 // word: messages (a message.sent is routed, and makes a task, as its
 // sender says), the queue and the owner's list, sessions, the
 // improvement list's decisions, refused clients and missed runs, and
-// the room a window leaves. An agent writes run.usage, routine.report and
-// the reading job's usage.observed.
+// the room a window leaves. An agent writes run.usage and routine.report;
+// usage.observed is the meter's and the reading job's alone (readingJob).
 var Reserved = []string{"task.", "job.", "schedule.", "installation.", records.Prefix, MeterPrefix, "notice.", "limits.",
 	"message.", "queue.", "budget.", "session.", "improvement.", "client.", "run.missed", "usage.room"}
 
@@ -190,6 +194,12 @@ type route struct {
 // reads of the log, the tasks and the account's standing.
 func (rt route) readable() bool {
 	return rt.method == http.MethodGet && slices.Contains([]string{"/v1/events", "/v1/tasks", "/v1/tasks/{id}", "/v1/meter/standing"}, rt.pattern)
+}
+
+// readingJob says whether the caller is a pod of the usage reading's job,
+// as its own token proves; the shared agent token never is.
+func (s *Server) readingJob(role Role, c message.Caller) bool {
+	return role == RoleAgent && s.ReadingAgent != "" && c.Agent == s.ReadingAgent && c.Pod != ""
 }
 
 // reader says whether the caller is an agent named as a reader.
@@ -420,6 +430,11 @@ func (s *Server) emit(_ http.ResponseWriter, r *http.Request, role Role) (any, e
 	// the dispatcher in one transaction: nobody emits those by hand.
 	if strings.HasPrefix(e.Type, records.Prefix) {
 		return nil, fmt.Errorf("%w: events of type %s* are the dispatcher's own, written with the records they change (dispatcher task ...)", errForbidden, records.Prefix)
+	}
+	// Admission, the queue, the plan and limits act on readings: only the
+	// meter and the reading job's pods write them (ADR new-reading-role).
+	if e.Type == meter.TypeUsageObserved && role != RoleOwner && role != RoleMeter && !s.readingJob(role, callerOf(r)) {
+		return nil, fmt.Errorf("%w: events of type %s are the meter's and the usage reading's job's, by its pod's own token for the dispatcher", errForbidden, e.Type)
 	}
 	if role != RoleOwner && role != RoleMeter {
 		for _, p := range append(slices.Clone(Reserved), trigger.Reserved...) {

@@ -377,6 +377,13 @@ func run(ctx context.Context, args []string) error {
 		}
 		c = mc
 	}
+	if args[0] == "reading" {
+		// A reading is taken only from the reading job's pod, by its own
+		// token (ADR new-reading-role).
+		if mc, err := client(); err == nil {
+			c = mc
+		}
+	}
 	if c.URL == "" || c.Token == "" {
 		return errors.New("set DISPATCHER_URL and DISPATCHER_TOKEN")
 	}
@@ -1136,6 +1143,8 @@ func serve(ctx context.Context) error {
 			proofAgents = append(proofAgents, a)
 		}
 	}
+	// The usage reading's job, which alone beside the meter writes readings.
+	readingAgent := strings.TrimSpace(os.Getenv("DISPATCHER_READING_AGENT"))
 	var readers []string
 	for _, a := range strings.Split(os.Getenv("DISPATCHER_READERS"), ",") {
 		if a = strings.TrimSpace(a); a != "" {
@@ -1162,7 +1171,7 @@ func serve(ctx context.Context) error {
 	if _, err := tiersOf(work, lifecycle, lifeRunner, logger); err != nil {
 		return err
 	}
-	srv := &api.Server{Lifecycle: lifecycle, Runner: lifeRunner, Readers: readers, AccountAgents: accountAgents, ProofAgents: proofAgents, ModelAccounts: modelAccounts, Store: d, Tokens: tokens, OwnerSHA256: ownerSHA256, Check: check, Log: logger, Messages: messages, Verify: verify, Improve: list, Budget: priorities, Outside: outside, ProxyLimits: proxyLimits,
+	srv := &api.Server{Lifecycle: lifecycle, Runner: lifeRunner, Readers: readers, ReadingAgent: readingAgent, AccountAgents: accountAgents, ProofAgents: proofAgents, ModelAccounts: modelAccounts, Store: d, Tokens: tokens, OwnerSHA256: ownerSHA256, Check: check, Log: logger, Messages: messages, Verify: verify, Improve: list, Budget: priorities, Outside: outside, ProxyLimits: proxyLimits,
 		Dump: func(ctx context.Context, f *os.File) error {
 			args := []string{"--no-owner", "--no-privileges", "--format=plain"}
 			if dbURL != "" {

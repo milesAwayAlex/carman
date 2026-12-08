@@ -307,6 +307,13 @@ spec:
             - name: DISPATCHER_SESSION_HARD_CHILDREN
               value: {{ toJson $hardChildren | quote }}
             {{- end }}
+            {{- if .Values.usage.enabled }}
+            # The usage reading's job is the agent "usage" (dispatched.yaml):
+            # beside the meter, the only writer of usage.observed, known by
+            # its pod's own token (ADR new-reading-role).
+            - name: DISPATCHER_READING_AGENT
+              value: usage
+            {{- end }}
             {{- with .Values.dispatcher.readers }}
             - name: DISPATCHER_READERS
               value: {{ join "," . | quote }}

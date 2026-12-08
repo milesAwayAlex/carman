@@ -2,7 +2,8 @@
 # Readings of the account's standing against its plan's limits: for each
 # model due this hour, the smallest call there is and the harness's last
 # word on the limits, recorded in the dispatcher's log as usage.observed
-# through the agent role. A plan can limit a model on its own, which a call
+# by this pod's own token for the dispatcher, which takes readings from this
+# job and the meter alone (ADR new-reading-role). A plan can limit a model on its own, which a call
 # to another model does not show, so each model the installation uses is
 # read. A call refused for a limit is recorded as a reading of that model.
 # One model's reading failing does not stop the others; the job fails only
@@ -16,8 +17,8 @@
 # standing under the account it went out on; what is recorded here names
 # none.
 #
-# From the environment: the harness's model credential, DISPATCHER_URL and
-# DISPATCHER_TOKEN, and USAGE_MODELS (MODEL=HOURS,...: each model and how
+# From the environment: the harness's model credential, DISPATCHER_URL, the
+# pod's token for the dispatcher, and USAGE_MODELS (MODEL=HOURS,...: each model and how
 # many hours apart it is read).
 set -eu
 . /usr/local/lib/agent-env

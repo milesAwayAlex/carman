@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -255,13 +256,75 @@ func TestR10MeterRole(t *testing.T) {
 	}
 }
 
+// TestR7OnlyTheMeterAndTheReadingJobWriteReadings: admission, the queue,
+// the plan and limits act on usage.observed, so it is taken from the meter
+// and from a pod of the usage reading's job, by its own token (ADR
+// new-reading-role), and from the owner; not from the shared agent token,
+// another agent's pod, the owner's machine, or a pod claiming the name
+// where the dispatcher names no reading agent.
+func TestR7OnlyTheMeterAndTheReadingJobWriteReadings(t *testing.T) {
+	store := &fakeStore{}
+	s := &Server{
+		Store:        store,
+		Tokens:       map[string]Role{"o": RoleOwner, "a": RoleAgent, "h": RoleHost},
+		Messages:     &message.Service{Place: "laptop"},
+		ReadingAgent: "usage",
+		Verify: func(_ context.Context, tok string) (message.Caller, error) {
+			switch tok {
+			case "meter.pod.token":
+				return message.Caller{Meter: true, Pod: "egress-1"}, nil
+			case "usage.pod.token":
+				return message.Caller{Agent: "usage", Pod: "agent-usage-1-x"}, nil
+			case "agent.pod.token":
+				return message.Caller{Agent: "platform", Pod: "platform-0"}, nil
+			}
+			return message.Caller{}, errors.New("no")
+		},
+		Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}
+	srv := httptest.NewServer(s.Handler())
+	defer srv.Close()
+	call := func(token string) int {
+		body := `{"type":"usage.observed","subject":"claude-haiku-5-5","source":"usage-reading","data":{"model":"claude-haiku-5-5","rate_limit_info":{"status":"allowed"}}}`
+		req, _ := http.NewRequest("POST", srv.URL+"/v1/events", strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+token)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	for tok, want := range map[string]int{
+		"a": http.StatusForbidden, "agent.pod.token": http.StatusForbidden, "h": http.StatusForbidden,
+		"usage.pod.token": http.StatusOK, "meter.pod.token": http.StatusOK, "o": http.StatusOK,
+	} {
+		if got := call(tok); got != want {
+			t.Errorf("a reading written as %s: %d, want %d", tok, got, want)
+		}
+	}
+	var sources []string
+	for _, e := range store.emitted {
+		sources = append(sources, e.Source)
+	}
+	slices.Sort(sources)
+	if want := []string{"agent/usage/usage-reading", "meter/usage-reading", "usage-reading"}; !slices.Equal(sources, want) {
+		t.Errorf("readings taken from %v, want %v", sources, want)
+	}
+	// With no reading job named, a pod of that name is nobody's reading.
+	s.ReadingAgent = ""
+	if got := call("usage.pod.token"); got != http.StatusForbidden {
+		t.Errorf("a reading from a pod named usage where no reading agent is named: %d, want 403", got)
+	}
+}
+
 // TestR10AgentsCannotWriteWhatTheDispatcherTrusts: an agent's pod
 // cannot write through /v1/events an event the dispatcher acts on as its
 // own word (a message.sent in the owner's name, routed and made a task on
 // the model it names; the owner's queue; a session's record; a decision
 // on the improvement list), nor can the owner's machine; what agents do
-// write (run.usage, routine.report, usage.observed, a kind of their own)
-// is taken, and the owner may still write any of it.
+// write (run.usage, routine.report, a kind of their own) is taken, and the
+// owner may still write any of it.
 func TestR10AgentsCannotWriteWhatTheDispatcherTrusts(t *testing.T) {
 	store := &fakeStore{}
 	s := &Server{
@@ -304,7 +367,7 @@ func TestR10AgentsCannotWriteWhatTheDispatcherTrusts(t *testing.T) {
 	if len(store.emitted) != 0 {
 		t.Fatalf("written: %+v", store.emitted)
 	}
-	for _, typ := range []string{"run.usage", "routine.report", "usage.observed", "build.done"} {
+	for _, typ := range []string{"run.usage", "routine.report", "build.done"} {
 		if got := call("agent.pod.token", `{"type":"`+typ+`","subject":"x","data":{}}`); got != http.StatusOK {
 			t.Errorf("%s written by an agent: %d, want 200", typ, got)
 		}

@@ -831,7 +831,10 @@ whose predecessor's volume went cold anyway is restored from that copy.
   and writes them as readings of the model called, each few minutes and at
   once when a status changes or a call is refused; the job then reads
   only a model nobody called in its period (ADR
-  0064, proposed).
+  0064, proposed). Only those two write readings (ADR new-reading-role,
+  proposed): the meter, and the reading job's pods (the agent `usage`,
+  `DISPATCHER_READING_AGENT`) by their own token; the shared agent token,
+  another agent's pod and the owner's machine are refused.
 - Where the policy acts: the dispatcher's admission, asked before each start
   with what is running; a task it holds says why.
   A task may be set after a class (ADR 0062, proposed): it waits for the
