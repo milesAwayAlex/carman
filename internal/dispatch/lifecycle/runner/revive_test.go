@@ -770,3 +770,47 @@ func TestR6_ALostWakeIsMadeAgain(t *testing.T) {
 		t.Fatalf("acted on a session with nothing lost: %v", h.told)
 	}
 }
+
+// R6 (review M2): a session gone cold, its task left open, is asked as a
+// hot one is, not begun again as a start that did not finish.
+func TestR6_AColdSessionsOpenTaskIsAsked(t *testing.T) {
+	h := newReviving(t)
+	ctx := context.Background()
+	task, sid := h.settled(t)
+	if _, err := h.records.SessionEvent(ctx, sid, "cold", nil, func(x *Session) error {
+		x.Tier, x.Volume, x.Cold = records.TierCold, "", &records.Copy{Snapshot: "5e5e"}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	submitted := len(h.submitted)
+	h.revive(t, NudgeAfter)
+	if len(h.told) != 1 || !strings.Contains(h.told[0], "task finish "+task.ID) || len(h.submitted) != submitted {
+		t.Fatalf("a cold session's open task: told %v, submitted %d more", h.told, len(h.submitted)-submitted)
+	}
+}
+
+// R6 (review M1): a task its session set waiting (on its children, an
+// answer) whose wake for that was lost is woken again too; one held for
+// room or for its parent is not looked at.
+func TestR6_AWaitingTasksLostWakeIsMadeAgain(t *testing.T) {
+	h := newReviving(t)
+	ctx := context.Background()
+	task, sid := h.settled(t)
+	h.records.LostWakes = func(context.Context, string) ([]string, error) { return []string{"child-end"}, nil }
+	for _, waits := range []string{records.WaitsRoom + "x", records.WaitsMore + "x"} {
+		if _, err := h.records.SetStateAs(ctx, "dispatcher", task.ID, records.Waiting, waits); err != nil {
+			t.Fatal(err)
+		}
+		if n := h.revive(t, time.Minute); n != 0 || len(h.told) != 0 {
+			t.Fatalf("a task held (%s) was woken: %v", waits, h.told)
+		}
+	}
+	if _, err := h.records.SetStateAs(ctx, "owner", task.ID, records.Waiting, "its children"); err != nil {
+		t.Fatal(err)
+	}
+	h.revive(t, time.Minute)
+	if len(h.told) != 1 || !strings.HasPrefix(h.told[0], message.SessionAddress(sid)+": ") || !strings.Contains(h.told[0], "try 1 of 3") {
+		t.Fatalf("a waiting task's lost wake: %v", h.told)
+	}
+}

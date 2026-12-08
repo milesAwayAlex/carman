@@ -229,7 +229,8 @@ counted: the tiers try compaction again themselves.
 Two more cases are taken up (review of the lifecycle, M1 and M2). A wake
 whose pod ended before the session's turn (evicted, its volume's lock not
 had in fifteen minutes, its start not taken), the message it was for
-never handed over and no wake of the session open, wakes the session
+never handed over and no wake of the session open, of a task open or
+waiting on something of its own (a child's end, an answer), wakes the session
 again with a message from the dispatcher, which is handed the ones that
 waited with it: at once, then 8 and 32 minutes after, then the task is
 escalated, as for a failed turn. An open task whose session's last turn

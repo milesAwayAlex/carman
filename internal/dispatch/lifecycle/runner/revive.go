@@ -96,8 +96,9 @@ const startWait = 5 * time.Minute
 // session whose last turn failed is told so in a message from the
 // dispatcher, which wakes it. Each at most Retries times, waiting longer
 // each time; then the task is escalated to the owner. Only tasks open
-// (not waiting, escalated or finished) are looked at. It gives how many
-// it acted on.
+// are looked at, and of those waiting on something of their own only a
+// wake lost on the way (review M1); held, escalated and finished ones are
+// not. It gives how many it acted on.
 func (r *Runner) Revive(ctx context.Context) (int, error) {
 	tasks, err := r.Records.Tasks(ctx, records.TaskFilter{})
 	if err != nil {
@@ -106,10 +107,21 @@ func (r *Runner) Revive(ctx context.Context) (int, error) {
 	n := 0
 	var errs []error
 	for _, t := range tasks {
-		if t.State != records.Open || !r.Runs(t.Agent) {
+		if !r.Runs(t.Agent) {
 			continue
 		}
-		did, err := r.revive(ctx, t)
+		var did bool
+		var err error
+		switch {
+		case t.State == records.Open:
+			did, err = r.revive(ctx, t)
+		case t.State == records.Waiting && !strings.HasPrefix(t.Waits, records.WaitsRoom) && !strings.HasPrefix(t.Waits, records.WaitsMore):
+			// Waiting on something of its own (a child, an answer): only a
+			// wake lost on the way to it is taken up (review M1).
+			did, err = r.reviveWaiting(ctx, t)
+		default:
+			continue
+		}
 		if err != nil {
 			errs = append(errs, fmt.Errorf("task %s: %w", t.ID, err))
 		}
@@ -132,7 +144,8 @@ func (r *Runner) revive(ctx context.Context, t Task) (bool, error) {
 	if err != nil || !ok || !s.Ended.IsZero() {
 		return false, err // an ended latest session is a hand-over's
 	}
-	if s.Volume == "" {
+	// A start that did not record its volume; not one that went cold.
+	if s.Volume == "" && s.Profile.Harness == "" {
 		if now.Sub(s.Created) < startWait {
 			return false, nil
 		}
@@ -288,6 +301,25 @@ func (r *Runner) wakeAgain(ctx context.Context, t Task, s Session, lost []string
 	body := fmt.Sprintf("The dispatcher: a pod started to give you your messages ended before your turn began (try %d of %d to wake you again). "+
 		"The messages that waited are given to you with this one; go on with your task %s.", s.Retries, Retries, t.ID)
 	return true, r.Tell(ctx, message.SessionAddress(s.ID), body)
+}
+
+// reviveWaiting wakes again the session of a task waiting on something of
+// its own whose wake for it ended before its turn: the child's end, the
+// answer it waits on, never handed over.
+func (r *Runner) reviveWaiting(ctx context.Context, t Task) (bool, error) {
+	if len(t.Sessions) == 0 {
+		return false, nil
+	}
+	s, ok, err := r.Records.Session(ctx, t.Sessions[len(t.Sessions)-1])
+	if err != nil || !ok || !s.Ended.IsZero() || s.Profile.Harness == "" || !s.TurnFailed.IsZero() ||
+		s.Tier == records.TierPod || s.Tier == records.TierHeld || s.Cut != "" || s.Attached != nil || s.FollowUp != nil {
+		return false, err
+	}
+	lost, err := r.Records.Lost(ctx, s.ID)
+	if err != nil || len(lost) == 0 {
+		return false, err
+	}
+	return r.wakeAgain(ctx, t, s, lost, r.now())
 }
 
 // begin starts a task's first session again; a refusal escalates it.
