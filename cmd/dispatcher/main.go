@@ -379,7 +379,7 @@ func run(ctx context.Context, args []string) error {
 	}
 	if args[0] == "reading" {
 		// A reading is taken only from the reading job's pod, by its own
-		// token (ADR new-reading-role).
+		// token (ADR 0116).
 		if mc, err := client(); err == nil {
 			c = mc
 		}

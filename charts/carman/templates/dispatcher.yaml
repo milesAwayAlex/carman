@@ -310,7 +310,7 @@ spec:
             {{- if .Values.usage.enabled }}
             # The usage reading's job is the agent "usage" (dispatched.yaml):
             # beside the meter, the only writer of usage.observed, known by
-            # its pod's own token (ADR new-reading-role).
+            # its pod's own token (ADR 0116).
             - name: DISPATCHER_READING_AGENT
               value: usage
             {{- end }}

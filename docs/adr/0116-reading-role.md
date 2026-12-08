@@ -1,4 +1,4 @@
-# new-reading-role: Only the meter and the usage reading's job write readings
+# 0116: Only the meter and the usage reading's job write readings
 
 Status: Proposed (2026-12-08). Closes the limit ADR 0105 names under
 Consequences ("`usage.observed` is not [reserved], because the reading job

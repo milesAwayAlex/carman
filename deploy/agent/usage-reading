@@ -3,7 +3,7 @@
 # model due this hour, the smallest call there is and the harness's last
 # word on the limits, recorded in the dispatcher's log as usage.observed
 # by this pod's own token for the dispatcher, which takes readings from this
-# job and the meter alone (ADR new-reading-role). A plan can limit a model on its own, which a call
+# job and the meter alone (ADR 0116). A plan can limit a model on its own, which a call
 # to another model does not show, so each model the installation uses is
 # read. A call refused for a limit is recorded as a reading of that model.
 # One model's reading failing does not stop the others; the job fails only
@@ -18,7 +18,7 @@
 # none.
 #
 # This pod holds the one agent token that writes readings (ADR
-# new-reading-role), so the harness is asked bare: no settings and so no
+# 0116), so the harness is asked bare: no settings and so no
 # hooks, no memory, no tools, no MCP servers, no skills, in an empty
 # directory, keeping no session. The chart gives the pod no memory either.
 #

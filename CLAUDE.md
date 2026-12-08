@@ -303,7 +303,7 @@ Built so far:
   `usage.observed`) of every model the definitions name, the cheapest
   every hour and the others every six hours, a refusal for a limit
   recorded as a reading (ADR 0052, proposed), taken only from the meter
-  and the reading job's pods by their own token (ADR new-reading-role,
+  and the reading job's pods by their own token (ADR 0116,
   proposed), and each routine run's cost
   (`run.usage`), shown first by `dispatch status`, each model's standing
   most constrained first. The dreamer, the backup and the warm job are

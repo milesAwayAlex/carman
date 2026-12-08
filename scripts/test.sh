@@ -572,7 +572,7 @@ if command -v helm >/dev/null; then
         { echo "the chart does not tell the meter that the usage reading's job may name the account it reads" >&2; exit 1; }
     ! "${bound[@]}" --set usage.enabled=false | grep -q 'METER_READING_AGENT' && ! "${reach[@]}" --set agent.modelCredential=proxy --set-json 'agent.sandbox.api.addresses=["10.0.0.1"]' | grep -q 'METER_READING_AGENT' ||
         { echo "the chart names a reading agent to the meter with no reading, or with one account" >&2; exit 1; }
-    # Readings are the meter's and the reading job's (ADR new-reading-role):
+    # Readings are the meter's and the reading job's (ADR 0116):
     # the dispatcher is told that job's agent while it is on, and none without.
     "${reach[@]}" | grep -A1 'name: DISPATCHER_READING_AGENT$' | grep -q 'value: usage' &&
         ! "${reach[@]}" --set usage.enabled=false | grep -q 'DISPATCHER_READING_AGENT' ||

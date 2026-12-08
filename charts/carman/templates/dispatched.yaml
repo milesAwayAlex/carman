@@ -10,7 +10,7 @@ the dispatcher put in the task's payload. */ -}}
     "resources" (dict "requests" (dict "cpu" "20m" "memory" "64Mi") "limits" (dict "memory" "256Mi"))) }}
 {{- if .Values.usage.enabled }}
 {{- /* The reading's pods hold the one agent token that writes readings
-(ADR new-reading-role): no memory, which any agent writes, beside it. */ -}}
+(ADR 0116): no memory, which any agent writes, beside it. */ -}}
 {{- $templates = append $templates (dict "name" "usage" "cronjob" "agent-usage" "deadlineSeconds" .Values.usage.deadlineSeconds "share" false "noMemory" true
     "command" (list "usage-reading") "env" (dict "USAGE_MODELS" (include "usage.models" .)) "resources" .Values.usage.resources) }}
 {{- end }}

@@ -497,7 +497,7 @@ data:
 {{- /* The usage reading's job is the agent "usage" to the platform: where
 the proxy holds several accounts the meter follows that agent's word on the
 account its request goes out on (ADR 0088), and the dispatcher takes
-readings from its pods alone (ADR new-reading-role). No agent of the
+readings from its pods alone (ADR 0116). No agent of the
 installation takes its name. */ -}}
 {{- if and (eq .name "usage") $.Values.usage.enabled }}{{ fail "agents: usage: the name is the usage reading's own job's (usage.enabled): the proxy's meter follows that agent's account header, and the dispatcher takes usage readings from its pods alone; name the agent otherwise" }}{{ end }}
 {{- if and (kindIs "map" .google) .google.serviceAccount $.Values.cloud.google.audience }}

@@ -18,7 +18,7 @@ import (
 
 // TestR7TheReadingJobWritesReadingsByItsPod: `dispatcher reading` in the
 // usage reading's pod writes by the pod's own token, not the shared agent
-// token beside it (ADR new-reading-role): a reading and a call refused for
+// token beside it (ADR 0116): a reading and a call refused for
 // a limit (ADR 0052) are both taken; the same with the shared token alone,
 // or from another agent's pod, is refused and nothing is recorded.
 func TestR7TheReadingJobWritesReadingsByItsPod(t *testing.T) {

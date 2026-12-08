@@ -120,7 +120,7 @@ type Server struct {
 	Readers []string
 	// ReadingAgent is the agent the usage reading's job is to the
 	// platform: with the meter, the only writer of usage.observed, known
-	// by its pod's own token (ADR new-reading-role). Empty: none.
+	// by its pod's own token (ADR 0116). Empty: none.
 	ReadingAgent string
 	// ProofAgents are the agents whose sessions the proof switch may be
 	// armed for, and which may arm it beside the owner (ADR 0088). None:
@@ -434,7 +434,7 @@ func (s *Server) emit(_ http.ResponseWriter, r *http.Request, role Role) (any, e
 	}
 	// Admission, the queue, the plan and limits act on readings: only the
 	// meter, the reading job's pods and the owner write them (ADR
-	// new-reading-role).
+	// 0116).
 	if e.Type == meter.TypeUsageObserved && role != RoleOwner && role != RoleMeter && !s.readingJob(role, callerOf(r)) {
 		return nil, fmt.Errorf("%w: events of type %s are written by the meter, the owner, and the usage reading's job by its pod's own token for the dispatcher", errForbidden, e.Type)
 	}

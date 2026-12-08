@@ -259,7 +259,7 @@ func TestR10MeterRole(t *testing.T) {
 // TestR7OnlyTheMeterAndTheReadingJobWriteReadings: admission, the queue,
 // the plan and limits act on usage.observed, so it is taken from the meter
 // and from a pod of the usage reading's job, by its own token (ADR
-// new-reading-role), and from the owner; not from the shared agent token,
+// 0116), and from the owner; not from the shared agent token,
 // another agent's pod, the owner's machine, or a pod claiming the name
 // where the dispatcher names no reading agent.
 func TestR7OnlyTheMeterAndTheReadingJobWriteReadings(t *testing.T) {
