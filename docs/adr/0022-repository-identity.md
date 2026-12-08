@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-11-19). Built. The owner asked that scopes not depend
 on directory names, which differ between environments. Amended by ADR
-new-task-scope (outside any repository there is no scope made of the
+0111 (outside any repository there is no scope made of the
 directory's name).
 
 ## Context

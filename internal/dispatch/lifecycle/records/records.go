@@ -195,7 +195,7 @@ type Task struct {
 	FollowUps []FollowUp `json:"follow_ups,omitempty"`
 	// Scope is the repository its sessions' memory is about (CMEM_SCOPE
 	// in their pods), where it, its parent or the task it follows named
-	// one; empty: its agent's, or none (ADR new-task-scope).
+	// one; empty: its agent's, or none (ADR 0111).
 	Scope    string    `json:"scope,omitempty"`
 	Created  time.Time `json:"created"`
 	Changed  time.Time `json:"changed"`
@@ -372,7 +372,7 @@ type Profile struct {
 	Cwd          string   `json:"cwd,omitempty"`
 	Home         string   `json:"home,omitempty"`
 	// Scope is its memory's scope: its task's, else its agent's entry's;
-	// empty for none (ADR new-task-scope).
+	// empty for none (ADR 0111).
 	Scope string `json:"scope,omitempty"`
 }
 

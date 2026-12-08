@@ -1,6 +1,6 @@
 // Package scopetag reads the scope a task or an item of the owner's queue
 // names for its sessions' memory: one repository's tag, as `cmem scope`
-// prints it in a checkout of that repository (ADRs 0022 and new-task-scope).
+// prints it in a checkout of that repository (ADRs 0022 and 0111).
 package scopetag
 
 import (

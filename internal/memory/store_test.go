@@ -1694,7 +1694,7 @@ func TestM6_AWriteThatLooksLikeItHoldsACredentialIsRefused(t *testing.T) {
 
 // R4: the scope of a session in no repository is reserved. No entry is
 // stored under it, however it is written, so such a session is shown only
-// what applies everywhere (ADR new-task-scope).
+// what applies everywhere (ADR 0111).
 func TestR4NothingIsStoredUnderTheScopeOfNoRepository(t *testing.T) {
 	s := newStore(t)
 	ep := mustEpisode(t, s, OutcomePassed)

@@ -375,7 +375,7 @@ func TestR7AnItemRecordsTheTierItWasAddedFor(t *testing.T) {
 	}
 }
 
-// TestR4AnItemNamesTheRepositoryItIsAbout (ADR new-task-scope): an item
+// TestR4AnItemNamesTheRepositoryItIsAbout (ADR 0111): an item
 // added with a scope records it in its canonical form; a scope that is no
 // repository's tag is refused, and so is one named after the item was added.
 func TestR4AnItemNamesTheRepositoryItIsAbout(t *testing.T) {

@@ -652,7 +652,7 @@ func (s *Store) entryNote(e NewEntry, supersedes string, with ...note) (note, er
 		return note{}, ErrNoSource
 	case slices.Contains(e.Scope, scopetag.NoRepository):
 		// Reserved, so that a session in no repository is shown nothing
-		// but what applies everywhere (ADR new-task-scope).
+		// but what applies everywhere (ADR 0111).
 		return note{}, fmt.Errorf("%w: the scope %s is reserved for a session in no repository, and nothing is stored under it; "+
 			"say --global, or --scope repo:HOST/OWNER/NAME for the repository the entry is about", ErrInvalid, scopetag.NoRepository)
 	}

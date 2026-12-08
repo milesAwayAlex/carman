@@ -1028,7 +1028,7 @@ func TestR7ASessionRecordsTheTierAskedAndAnswered(t *testing.T) {
 // R4: a task that names its repository gives its sessions that scope in
 // their pods (CMEM_SCOPE), over its agent's; its children and the task
 // that follows it inherit it; a task that names none keeps its agent's,
-// and with none of either its pod is given none (ADR new-task-scope).
+// and with none of either its pod is given none (ADR 0111).
 func TestR4ATasksScopeIsItsSessionsMemoryScope(t *testing.T) {
 	ctx := context.Background()
 	h := newHarness(t)

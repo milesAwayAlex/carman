@@ -258,7 +258,7 @@ func TestR2MessageSleepingSession(t *testing.T) {
 		t.Errorf("the new conversation takes it: %+v, %v", tk, err)
 	}
 	// An item of the queue that names its repository gives its run that
-	// scope for its memory (R4; ADR new-task-scope).
+	// scope for its memory (R4; ADR 0111).
 	queued, err := s.SendQueued(ctx, message.NewID(), "trial", "from the queue", message.SendOptions{Kind: "queue", Scope: "repo:github.com/acme/billing"})
 	if err != nil {
 		t.Fatal(err)

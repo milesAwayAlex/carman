@@ -343,7 +343,7 @@ type NewTask struct {
 	Follows string `json:"follows,omitempty"`
 	// Scope is the repository its sessions' memory is about, as `cmem
 	// scope` names it; empty: its parent's, or the one it follows, or
-	// its agent's (ADR new-task-scope).
+	// its agent's (ADR 0111).
 	Scope string `json:"scope,omitempty"`
 }
 

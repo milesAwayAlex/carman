@@ -25,7 +25,7 @@ import (
 // its worktrees. Outside any repository there is no scope to find: a
 // directory's name says nothing about what the work in it is about (a task's
 // session runs in /session/work whatever its task), so none is made up
-// (ADR new-task-scope).
+// (ADR 0111).
 //
 // The git files are read directly. The hook runs many times a session, and
 // it has to work where git is not installed or refuses a directory it does

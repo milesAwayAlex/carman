@@ -1243,7 +1243,7 @@ const indexHelpAsk = "then who it is for: `--here` when it is true of this repos
 	"corrected you "
 
 // indexHelpAskNoRepository is indexHelpAsk for a session in no repository
-// that was given no scope, where --here is refused (ADR new-task-scope).
+// that was given no scope, where --here is refused (ADR 0111).
 const indexHelpAskNoRepository = "then who it is for: this session is in no repository and was given no scope, so " +
 	"`--here` is refused: `--scope repo:HOST/OWNER/NAME` when it is true of one repository only (`cmem scope DIR` " +
 	"prints its tag in a checkout of it), or `--global` when it would also hold in another repository (what the " +

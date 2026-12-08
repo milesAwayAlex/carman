@@ -85,7 +85,7 @@ type Change struct {
 	// Kind is a short label of what it is, for its run's record.
 	Kind string `json:"kind,omitempty"`
 	// Scope is the repository its run's memory is about (ADR
-	// new-task-scope); set when it is added.
+	// 0111); set when it is added.
 	Scope string `json:"scope,omitempty"`
 	State string `json:"state,omitempty"`
 	First bool   `json:"first,omitempty"` // before the others of its priority

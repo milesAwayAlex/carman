@@ -98,7 +98,7 @@ type Message struct {
 	// sender said; it goes on that run's record (run.usage).
 	Kind string `json:"kind,omitempty"`
 	// Scope is the repository the run it starts has its memory about
-	// (CMEM_SCOPE), where the queue's item named one (ADR new-task-scope).
+	// (CMEM_SCOPE), where the queue's item named one (ADR 0111).
 	Scope string `json:"scope,omitempty"`
 	// Resends is the message this one sends again, after a limit.
 	Resends string `json:"resends,omitempty"`

@@ -172,7 +172,7 @@ func TestR7AQueuedItemsTierBecomesItsTask(t *testing.T) {
 	}
 }
 
-// TestR4AQueuedItemsScopeBecomesItsTasks (ADR new-task-scope): the
+// TestR4AQueuedItemsScopeBecomesItsTasks (ADR 0111): the
 // queue sends an item's scope with it, and the task made of it for a
 // lifecycle agent records it, for its sessions' CMEM_SCOPE.
 func TestR4AQueuedItemsScopeBecomesItsTasks(t *testing.T) {

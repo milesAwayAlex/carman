@@ -1,4 +1,4 @@
-# new-task-scope: A task or a queue item names the repository its memory is about; no scope is made of a directory's name
+# 0111: A task or a queue item names the repository its memory is about; no scope is made of a directory's name
 
 Status: Proposed (2026-12-08). Amends ADR 0022 (a session outside any
 repository) and adds to ADRs 0079 (the queue), 0099 (tasks) and 0106

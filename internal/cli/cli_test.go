@@ -635,7 +635,7 @@ func TestARepositoryHasOneScopeWhereverItIsCheckedOut(t *testing.T) {
 		local:      "repo:scratch",
 		localTree:  "repo:scratch",
 		pathRemote: "repo:mirror",
-		// Outside any repository there is none (ADR new-task-scope).
+		// Outside any repository there is none (ADR 0111).
 		plain: noRepository,
 	} {
 		if got := c.sessionScope(dir); len(got) != 1 || got[0] != want {

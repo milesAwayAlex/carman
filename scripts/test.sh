@@ -1262,7 +1262,7 @@ rm -rf "$fake"
 grep -q 'claude --resume .* ${AGENT_EFFORT:+--effort $AGENT_EFFORT}' deploy/agent/agent-resume &&
     grep -q 'effort="${TASK_EFFORT:-${AGENT_EFFORT:-}}"' deploy/agent/agent-resume && grep -q 'claude -p $how .*${effort:+--effort "$effort"}' deploy/agent/agent-resume ||
     { echo "agent-resume does not pass an effort to both of its starts, the queue's before the agent's" >&2; exit 1; }
-# A queued item's scope (R4, ADR new-task-scope) stays with the job's
+# A queued item's scope (R4, ADR 0111) stays with the job's
 # conversation it began: kept beside it by the run before the run can be
 # cut, read again by every later run on it and by both ways of resuming
 # it, and a value there that is no repository's tag is not used.

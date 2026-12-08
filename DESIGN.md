@@ -982,7 +982,7 @@ Rules the service enforces:
   child, or a task that follows another, takes that one's, and a job's
   kept conversation keeps it beside it for its later runs. The tag
   `no-repository` is reserved: nothing is stored under it (ADR
-  new-task-scope, proposed).
+  0111, proposed).
 - A replacement or merge keeps the scope of what it replaces. Entries of
   different scopes are not merged until the caller names the result's scope,
   and making an entry apply everywhere takes an explicit `--global`
@@ -1244,7 +1244,7 @@ which are the weakest parts. Three things are meant to keep that manageable:
   room by the bindings' rule, and says why of each (ADR 0108);
   an item held does not hold the next. An item may name the repository
   its run's memory is about (`--scope`), given to the run as its
-  `CMEM_SCOPE` (ADR new-task-scope). The item ends done with the first
+  `CMEM_SCOPE` (ADR 0111). The item ends done with the first
   line of the answer, or failed, which nothing takes again by itself.
   The list is the owner's and his machine's to add to, and an agent's
   whose entry says `addsItems: N` (ADR 0095, proposed;

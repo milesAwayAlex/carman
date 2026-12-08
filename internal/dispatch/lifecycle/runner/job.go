@@ -254,7 +254,7 @@ func (r *Runner) amend(job map[string]any, s Session, vol, kind string) error {
 	if s.Profile.Effort != "" {
 		env["AGENT_EFFORT"] = s.Profile.Effort
 	}
-	// Its memory's scope: its task's, over its agent's (ADR new-task-scope).
+	// Its memory's scope: its task's, over its agent's (ADR 0111).
 	if s.Profile.Scope != "" {
 		env["CMEM_SCOPE"] = s.Profile.Scope
 	}
