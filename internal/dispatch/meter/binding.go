@@ -1197,13 +1197,16 @@ func (b *Bindings) Ask(q Asked) string {
 		}
 		s = &Bound{Session: q.Session, Account: to, Agent: q.Agent, Model: q.Model, Placed: now, Last: now,
 			Turns: b.takeTurns(q.Session, q.Agent, q.Model, now), by: map[string]int64{q.Model: 0}}
-		_, until := b.resting(to, q.Model, now)
+		limit, until := b.resting(to, q.Model, now)
 		s.trying = until != 0 && b.Live && q.Kept
+		// A resting account asked once whether it still rests: no rule's
+		// order chose it, so the other rule's choice is not set beside it.
+		probe := s.trying && b.tried[to][limit].Equal(now)
 		b.byID[q.Session] = s
 		b.bound()
 		w := Would{Kind: "placed", Session: s.Session, Agent: s.Agent, Model: s.Model, To: to, Why: why, Turns: s.Turns,
 			Actual: q.Actual, Readings: b.readings(now), Rule: b.rule(), At: now}
-		if b.Shadow != "" && b.Shadow != w.Rule {
+		if b.Shadow != "" && b.Shadow != w.Rule && !probe {
 			// Not trying: the shadow rule only says where it would go.
 			w.OtherRule = b.Shadow
 			w.OtherTo, w.OtherWhy = b.placeBy(q.Session, q.Agent, q.Model, b.Shadow, now, false)

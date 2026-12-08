@@ -30,6 +30,21 @@ taken again by itself: `dispatcher priority again ID` puts it back to
 wait. The queue goes on either way. An item somebody began by hand is not
 the queue's to end.
 
+Where the queue's agent runs sessions (ADR 0099), the message is made a
+task, and the item ends with the task: done with the first line the task
+finished with, failed where it failed or was cancelled, and running until
+then (the list says which task it waits for). The first turn's last
+words are not its answer: a hook's reminder or a wake in the same run may
+have had them (2026-12-08). A task that stalls unfinished (ADR 0099's
+view: nothing for two hours) after an answer fails its item, naming the
+task and that answer's first line, so that its place is not held for
+ever; the task is cancelled with it. "Stalled" is the owner's view's
+rule: not while the task has a child unfinished or its session waits on a
+child, a timer or a command. An item put back to wait or dropped while
+its task is open cancels the task first, so that it does not run twice at
+once. `priority done` on a started item marks it done and leaves its task
+open: the owner says what came of it, and the task is his to cancel.
+
 **The model.** An item runs on the model it names (`--model`), on
 `queue.strongest` when it is marked `--hard`, and otherwise on
 `queue.model`, which the chart refuses to be the strongest. The run is

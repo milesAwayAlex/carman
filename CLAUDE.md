@@ -212,7 +212,8 @@ Built so far:
   least one account a new session may be placed on, the held reason
   naming each; ADR 0108, proposed, which the admission rule
   follows too); it is done with the
-  first line of the run's answer, or failed (`priority again ID` puts it
+  first line of the run's answer (a lifecycle agent's: of its task's
+  finish), or failed (`priority again ID` puts it
   back). `dispatch priority list` shows what runs, waits (and why), failed
   and was done. `scripts/check-queue.sh CONTEXT` tries it in a trial.
   An item or a task may name the repository its memory is about

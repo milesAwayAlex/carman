@@ -185,6 +185,10 @@ type Service struct {
 	// something starts items by itself (the queue); empty when it would
 	// be, or when nothing does.
 	Held func(ctx context.Context, it Item) string
+	// Stopping is told of an item that ran (started, or failed) as it is
+	// put back to wait or dropped, before that is recorded: the queue
+	// cancels a task still open on it. An error refuses the change.
+	Stopping func(ctx context.Context, it Item, to, by string) error
 }
 
 func (s *Service) now() time.Time {
@@ -574,6 +578,11 @@ func (s *Service) change(ctx context.Context, c message.Caller, by string, ch Ch
 		}
 		if ch.State == it.State {
 			ch.State = ""
+		}
+		if s.Stopping != nil && (it.State == Started || it.State == Failed) && (ch.State == Waiting || ch.State == Dropped) {
+			if err := s.Stopping(ctx, *it, ch.State, ch.Who); err != nil {
+				return Item{}, err
+			}
 		}
 	}
 	if err := s.record(ctx, TypeItem, ch.ID, st.seq, ch); err != nil {

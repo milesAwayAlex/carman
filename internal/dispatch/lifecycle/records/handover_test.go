@@ -3,6 +3,7 @@ package records
 import (
 	"context"
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -276,5 +277,64 @@ func TestR6AHandOverPassesTheVolumeThroughACompaction(t *testing.T) {
 		if got := tk.Handovers[0].Volume == "session-vol-1"; got != passes {
 			t.Errorf("with %s in flight the volume passed: %v; want %v", op, got, passes)
 		}
+	}
+}
+
+// fill sets every field of a profile to a value of its own, so that a field
+// added later is in it without this test changing.
+func fill(t *testing.T, p *Profile) {
+	t.Helper()
+	v := reflect.ValueOf(p).Elem()
+	for i := 0; i < v.NumField(); i++ {
+		f, name := v.Field(i), v.Type().Field(i).Name
+		switch f.Kind() {
+		case reflect.String:
+			f.SetString("the " + name)
+		case reflect.Slice:
+			if f.Type().Elem().Kind() != reflect.String {
+				t.Fatalf("Profile.%s: a field of a kind this test does not fill", name)
+			}
+			f.Set(reflect.ValueOf([]string{"the " + name}))
+		default:
+			t.Fatalf("Profile.%s: a field of a kind this test does not fill", name)
+		}
+	}
+}
+
+func TestR4AHandedOverTaskKeepsItsSessionsProfile(t *testing.T) {
+	// What a first start fills in, and the next session's first start fills
+	// again; every other field goes on, ADR 0111's scope among them.
+	startFilled := map[string]bool{"ImageDigest": true, "Harness": true, "Flags": true, "MCP": true}
+	s, _, _, _ := newService(t)
+	ctx := context.Background()
+	pa := agent("platform")
+
+	tk := top(t, s, owner, "a long task")
+	first := running(t, s, tk, "session-vol-1")
+	var full Profile
+	fill(t, &full)
+	first = must[Session](t)(s.SessionEvent(ctx, first.ID, "profile", nil, func(x *Session) error { x.Profile = full; return nil }))
+	tk = must[Task](t)(s.Handover(ctx, pa, first.ID, tk.ID, "Done: half. Left: half."))
+	next, _, _ := s.Session(ctx, tk.Sessions[1])
+	was, now := reflect.ValueOf(first.Profile), reflect.ValueOf(next.Profile)
+	for i := 0; i < was.NumField(); i++ {
+		name := was.Type().Field(i).Name
+		want := was.Field(i).Interface()
+		if startFilled[name] {
+			want = reflect.Zero(was.Field(i).Type()).Interface()
+		}
+		if !reflect.DeepEqual(now.Field(i).Interface(), want) {
+			t.Errorf("the next session's Profile.%s is %v, not %v", name, now.Field(i).Interface(), want)
+		}
+	}
+
+	// A task's own scope wins over its last session's, which a hand-over
+	// before this was mended may have lost.
+	tk = must[Task](t)(s.Create(ctx, owner, NewTask{Title: "scoped", Done: "d", Agent: "platform", Scope: "repo:github.com/acme/billing"}))
+	first = running(t, s, tk, "session-vol-2")
+	first = must[Session](t)(s.SessionEvent(ctx, first.ID, "profile", nil, func(x *Session) error { x.Profile.Scope = ""; return nil }))
+	tk = must[Task](t)(s.Handover(ctx, pa, first.ID, tk.ID, "Done: half. Left: half."))
+	if next, _, _ := s.Session(ctx, tk.Sessions[1]); next.Profile.Scope != "repo:github.com/acme/billing" {
+		t.Fatalf("the next session's scope: %q", next.Profile.Scope)
 	}
 }

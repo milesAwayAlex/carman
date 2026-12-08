@@ -691,8 +691,13 @@ egress_certs() (
     "${kube[@]}" get secret egress-ca -o 'jsonpath={.data.ca\.crt}' | base64 -d > "$dir/ca.crt"
     if ! egress_cert_has "$dir/ca.crt" "Subject Key Identifier"; then
         "${kube[@]}" get secret egress-ca -o 'jsonpath={.data.ca\.key}' | base64 -d > "$dir/ca.key"
-        egress_ca_resign "$dir" "egress proxy" 3650 ||
-            die "the egress proxy's authority has a name other than 'egress proxy', and is not signed again"
+        status=0
+        egress_ca_resign "$dir" "egress proxy" 3650 || status=$?
+        case "$status" in
+        0) ;;
+        1) die "the egress proxy's authority has a name other than 'egress proxy', and is not signed again" ;;
+        *) die "the egress proxy's authority could not be signed again with its key (openssl failed); the secret egress-ca is unchanged" ;;
+        esac
         # Only the public half changes; the key stays as it is.
         "${kube[@]}" patch secret egress-ca --type merge -p "{\"data\":{\"ca.crt\":\"$(base64 < "$dir/ca.crt" | tr -d '\n')\"}}" >/dev/null
         resigned=1

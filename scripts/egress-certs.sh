@@ -20,18 +20,23 @@ egress_ca_make() {
 # egress_ca_sign DIR CN DAYS: DIR/ca.crt made anew with DIR/ca.key.
 egress_ca_sign() {
     local dir="$1" cn="$2" days="$3"
-    printf '[req]\ndistinguished_name=dn\nx509_extensions=v3\nprompt=no\n[dn]\nCN=%s\n[v3]\nbasicConstraints=critical,CA:TRUE\nkeyUsage=critical,keyCertSign\nsubjectKeyIdentifier=hash\n' "$cn" > "$dir/ca.cnf"
+    printf '[req]\ndistinguished_name=dn\nx509_extensions=v3\nprompt=no\n[dn]\nCN=%s\n[v3]\nbasicConstraints=critical,CA:TRUE\nkeyUsage=critical,keyCertSign\nsubjectKeyIdentifier=hash\n' "$cn" > "$dir/ca.cnf" || return
     egress_openssl req -new -x509 -key "$dir/ca.key" -out "$dir/ca.crt" -sha256 -days "$days" -config "$dir/ca.cnf"
 }
 
 # egress_ca_resign DIR CN DAYS: an authority made without a subject key
 # identifier, signed again with its own key and name, so that what trusts
 # the old one trusts what the new one issues. Fails, leaving DIR/ca.crt as
-# it was, where the name would change.
+# it was: 1 where the name would change, 2 where the signing failed or
+# gave no subject key identifier. Its callers test it with ||, where set -e
+# does not hold, so each step is checked here.
 egress_ca_resign() {
     local dir="$1"
-    cp "$dir/ca.crt" "$dir/ca.old.crt"
-    egress_ca_sign "$@"
+    cp "$dir/ca.crt" "$dir/ca.old.crt" || return 2
+    if ! egress_ca_sign "$@" || ! egress_cert_has "$dir/ca.crt" "Subject Key Identifier"; then
+        mv "$dir/ca.old.crt" "$dir/ca.crt"
+        return 2
+    fi
     if [ "$(egress_openssl x509 -in "$dir/ca.crt" -noout -subject)" != "$(egress_openssl x509 -in "$dir/ca.old.crt" -noout -subject)" ]; then
         mv "$dir/ca.old.crt" "$dir/ca.crt"
         return 1

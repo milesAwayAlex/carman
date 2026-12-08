@@ -173,6 +173,34 @@ func (w *sessionRunning) notReady() error {
 	return errNotReady
 }
 
+// taskOfMessage is the task made of a message, if one was: none where no
+// runner comes in this process, an error until the records are there.
+func (w *sessionRunning) taskOfMessage(ctx context.Context, id string) (queueTask, bool, error) {
+	rec := w.records.Load()
+	if rec == nil {
+		if w.none.Load() {
+			return queueTask{}, false, nil
+		}
+		return queueTask{}, false, errNotReady
+	}
+	t, ok, err := rec.Task(ctx, TaskOfMessage(id))
+	if err != nil || !ok {
+		return queueTask{}, ok, err
+	}
+	stalled, quiet, err := rec.Stalled(ctx, t)
+	return queueTask{Task: t, Stalled: stalled, Quiet: quiet}, true, err
+}
+
+// cancelTask cancels a task as the owner would, for the queue.
+func (w *sessionRunning) cancelTask(ctx context.Context, id, why string) error {
+	rec := w.records.Load()
+	if rec == nil {
+		return w.notReady()
+	}
+	_, err := rec.Cancel(ctx, message.Caller{Owner: true}, "", id, why)
+	return err
+}
+
 // TaskOfMessage is the id of the task made of a message, so that it is
 // made once however often the message is routed.
 func TaskOfMessage(id string) string { return "tm" + id }

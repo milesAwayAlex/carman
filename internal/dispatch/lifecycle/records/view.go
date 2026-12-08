@@ -19,8 +19,10 @@ type Node struct {
 	ChildrenTotal int `json:"children_total"`
 	// Latest is its latest session's record, if it has one.
 	Latest *Session `json:"latest,omitempty"`
-	// Stalled: not finished, and nothing has happened to it (a change of
-	// its record, a request of its latest session) for StalledAfter.
+	// Stalled: not finished, waiting on nothing (no child unfinished, no
+	// child, timer or command its latest session waits on), and nothing
+	// has happened to it (a change of its record, a request of its latest
+	// session) for StalledAfter.
 	Stalled  bool   `json:"stalled,omitempty"`
 	Children []Node `json:"children,omitempty"`
 }
@@ -170,21 +172,66 @@ func (s *Service) node(ctx context.Context, t Task, kids func(id string) ([]Task
 		}
 		n.Children = append(n.Children, kn)
 	}
-	last := t.Changed
-	if len(t.Sessions) > 0 {
-		ss, ok, err := s.Store.Session(ctx, t.Sessions[len(t.Sessions)-1])
-		if err != nil {
-			return n, err
-		}
-		if ok {
-			n.Latest = &ss
-			if ss.LastRequest.After(last) {
-				last = ss.LastRequest
+	latest, last, err := s.lastHappened(ctx, t)
+	if err != nil {
+		return n, err
+	}
+	n.Latest = latest
+	n.Stalled = s.stalled(t, latest, last, n.ChildrenDone < n.ChildrenTotal, now)
+	return n, nil
+}
+
+// stalled is the rule: a task not finished nor with the owner, that waits
+// on nothing that will happen by itself (a child of its unfinished, a
+// child, timer or command its latest session waits on), and to which
+// nothing has happened for StalledAfter.
+func (s *Service) stalled(t Task, latest *Session, last time.Time, openChild bool, now time.Time) bool {
+	if Finished(t.State) || t.State == Escalated || openChild || now.Sub(last) < s.stalledAfter() {
+		return false
+	}
+	if latest != nil {
+		for _, w := range latest.Wakes {
+			switch w.Kind {
+			case "child", "timer", "command":
+				return false
 			}
 		}
 	}
-	n.Stalled = !Finished(t.State) && t.State != Escalated && now.Sub(last) >= s.stalledAfter()
-	return n, nil
+	return true
+}
+
+// lastHappened is a task's latest session, if it has one, and when
+// something last happened to the task: a change of its record or a
+// request of that session.
+func (s *Service) lastHappened(ctx context.Context, t Task) (*Session, time.Time, error) {
+	last := t.Changed
+	if len(t.Sessions) == 0 {
+		return nil, last, nil
+	}
+	ss, ok, err := s.Store.Session(ctx, t.Sessions[len(t.Sessions)-1])
+	if err != nil || !ok {
+		return nil, last, err
+	}
+	if ss.LastRequest.After(last) {
+		last = ss.LastRequest
+	}
+	return &ss, last, nil
+}
+
+// Stalled says whether a task is stalled, as the owner's view shows it,
+// and for how long nothing has happened to it.
+func (s *Service) Stalled(ctx context.Context, t Task) (bool, time.Duration, error) {
+	latest, last, err := s.lastHappened(ctx, t)
+	if err != nil {
+		return false, 0, err
+	}
+	kids, err := s.Children(ctx, t.ID)
+	if err != nil {
+		return false, 0, err
+	}
+	open := slices.ContainsFunc(kids, func(k Task) bool { return !Finished(k.State) })
+	now := s.now()
+	return s.stalled(t, latest, last, open, now), now.Sub(last), nil
 }
 
 // attention of a tree is the most urgent of its nodes.

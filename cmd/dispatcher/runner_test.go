@@ -238,3 +238,128 @@ func TestR4AQueuedItemsScopeBecomesItsTasks(t *testing.T) {
 		t.Fatalf("the task's scope: %q", tk.Scope)
 	}
 }
+
+// TestR2AQueuedItemTakesItsTasksFinish (ADR 0079, 0099): an item sent to
+// a lifecycle agent is done with the first line its task finished with,
+// not with the words its first turn ended on (a reply to a hook's
+// reminder), and not before the task is finished; a later answer of the
+// same task changes nothing. A task that fails fails its item; one that
+// stalls unfinished after an answer fails it too, so that its slot is not
+// held for ever; and an item put back or dropped while its task is open
+// cancels the task, so that it does not run twice at once.
+func TestR2AQueuedItemTakesItsTasksFinish(t *testing.T) {
+	ctx := context.Background()
+	l := &queueLog{tasks: map[string]dispatch.TaskStatus{}, now: time.Date(2026, 12, 8, 6, 0, 0, 0, time.UTC)}
+	now := func() time.Time { return l.now }
+	list := &budget.Service{Store: l, Now: now}
+	owner := message.Caller{Owner: true}
+	if _, err := list.Set(ctx, owner, budget.Priority{Name: "general", Share: 1}); err != nil {
+		t.Fatal(err)
+	}
+	for _, title := range []string{"review the work", "a task that fails", "a task that stalls", "put back", "dropped"} {
+		if _, err := list.Change(ctx, owner, budget.Change{Priority: "general", Title: title}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w := &sessionRunning{cfg: runner.Config{Agents: map[string]bool{"assistant": true}}}
+	mem := records.NewMemory()
+	mem.Now = now
+	rec := &records.Service{Store: mem, Now: now}
+	rec.Starter = &fakeBegin{rec: rec}
+	w.records.Store(rec)
+	statuses := map[string]message.Status{}
+	var bodies []string
+	var tasks []records.Task
+	q := &queueRunner{cfg: queueConfig{Agent: "assistant", Running: 5}, list: list, store: l, now: now,
+		log:  slog.New(slog.NewTextHandler(io.Discard, nil)),
+		hold: func(context.Context, string) (bool, string) { return false, "" },
+		task: w.taskOfMessage, cancel: w.cancelTask,
+		send: func(ctx context.Context, id, to, body string, o message.SendOptions) error {
+			bodies = append(bodies, body)
+			statuses[id] = message.Status{Message: message.Message{ID: id}}
+			_, tid, err := w.FromMessage(ctx, message.Message{ID: id, From: message.Owner, To: "agent/" + to, Body: body}, to)
+			tk, _, _ := rec.Task(ctx, tid)
+			tasks = append(tasks, tk)
+			return err
+		},
+		status: func(_ context.Context, id string) (message.Status, error) { return statuses[id], nil }}
+	pass := func(after time.Duration) {
+		t.Helper()
+		l.now = l.now.Add(after)
+		if err := q.Pass(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	items := func() string {
+		v, _ := list.View(ctx, owner)
+		var out []string
+		for _, it := range append(v.Streams[0].Items, v.Streams[0].Recent...) {
+			out = append(out, it.ID+"="+it.State+":"+it.Note)
+		}
+		return strings.Join(out, " | ")
+	}
+	answer := func(tk records.Task, body string) {
+		st := statuses[tk.Message]
+		st.Answers = append(st.Answers, message.Message{ID: "a" + tk.Message, Answers: tk.Message, Body: body, Sent: l.now})
+		statuses[tk.Message] = st
+	}
+	finish := func(tk records.Task, state, first string) {
+		t.Helper()
+		if _, err := rec.Finish(ctx, message.Caller{Agent: "assistant", Pod: "p"}, tk.Sessions[0], tk.ID, state, records.Result{First: first}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	list.Stopping = q.Stopping
+	pass(0)
+	if len(tasks) != 5 || !strings.Contains(bodies[0], "The first line you finish its task with is what his list shows") {
+		t.Fatalf("sent %d, made tasks %+v; the words: %q", len(bodies), tasks, bodies)
+	}
+	if got := items(); !strings.Contains(got, "general-1=started:on the agent's own model; waits for task "+tasks[0].ID+" to finish") {
+		t.Fatalf("what the list says of a running item: %s", got)
+	}
+	// The first turn ends on a reply to the Stop hook's reminder: the item
+	// is not done by it, a minute on or ten.
+	answer(tasks[0], "The memory entry about Go's test cache does not change the result.")
+	answer(tasks[2], "Waiting on the build.\nmore")
+	pass(2 * time.Minute)
+	pass(10 * time.Minute)
+	if got := items(); !strings.Contains(got, "general-1=started:") || !strings.Contains(got, "general-3=started:") {
+		t.Fatalf("before the tasks finished: %s", got)
+	}
+	// Put back and dropped while their tasks are open: each task is
+	// cancelled, and the item put back runs again on a task of its own.
+	for _, c := range []budget.Change{{ID: "general-4", State: budget.Waiting}, {ID: "general-5", State: budget.Dropped}} {
+		if _, err := list.Change(ctx, owner, c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, i := range []int{3, 4} {
+		if tk, _, _ := rec.Task(ctx, tasks[i].ID); tk.State != records.Cancelled || !strings.Contains(tk.Result.First, "item general-") {
+			t.Errorf("the task of an item put back or dropped: %s %+v", tk.State, tk.Result)
+		}
+	}
+	pass(10 * time.Second)
+	if len(tasks) != 6 || tasks[5].ID == tasks[3].ID {
+		t.Errorf("the item put back was not started again on a new task: %d tasks", len(tasks))
+	}
+	// Two hours with nothing happening to it, after an answer: failed.
+	l.now = l.now.Add(2 * time.Hour)
+	answer(tasks[0], "Still at it.")
+	finish(tasks[0], records.Done, "Review done: 1 must-fix, 1 should-fix, 4 nits.")
+	answer(tasks[0], "The memory entry about Go's test cache does not change the result.")
+	finish(tasks[1], records.Failed, "The repository could not be cloned.")
+	pass(10 * time.Second)
+	// A later turn of the finished task answers again: nothing changes.
+	answer(tasks[0], "A reminder I had set: nothing left to do.")
+	pass(2 * time.Minute)
+	got := items()
+	if !strings.Contains(got, "general-1=done:Review done: 1 must-fix, 1 should-fix, 4 nits.") ||
+		!strings.Contains(got, "general-2=failed:its task failed, saying: The repository could not be cloned.") || strings.Contains(got, "memory entry") ||
+		!strings.Contains(got, "general-3=failed:its task "+tasks[2].ID+" stalled unfinished (nothing for 2h); its last answer: Waiting on the build.") {
+		t.Fatalf("after the tasks finished: %s", got)
+	}
+	// The stalled item's task is not left open behind it.
+	if tk, _, _ := rec.Task(ctx, tasks[2].ID); tk.State != records.Cancelled || !strings.Contains(tk.Result.First, "item general-3 failed") {
+		t.Errorf("the stalled item's task: %s %+v", tk.State, tk.Result)
+	}
+}

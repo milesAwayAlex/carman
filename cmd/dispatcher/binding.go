@@ -81,8 +81,13 @@ func bindingLines(told, tallies, tables []api.Record, now time.Time) []string {
 		}
 	}
 	placed, turns, lapsed, diverted := map[string]int{}, map[string]int{}, 0, 0
-	// What the other placement rule would have done (ADR 0109).
-	others, otherRule, same, judged := map[string]int{}, "", 0, 0
+	// What the other placement rule would have done (ADR 0109), by that
+	// rule: the 24 hours after the setting changes hold records of both.
+	type judgement struct {
+		to          map[string]int
+		same, count int
+	}
+	others := map[string]*judgement{}
 	var moves, words []meter.Would
 	cache := int64(0)
 	for _, r := range told {
@@ -99,10 +104,15 @@ func bindingLines(told, tallies, tables []api.Record, now time.Time) []string {
 				turns[w.Turns]++
 			}
 			if w.OtherTo != "" {
-				others[w.OtherTo]++
-				otherRule, judged = w.OtherRule, judged+1
+				j := others[w.OtherRule]
+				if j == nil {
+					j = &judgement{to: map[string]int{}}
+					others[w.OtherRule] = j
+				}
+				j.to[w.OtherTo]++
+				j.count++
 				if w.OtherTo == w.To {
-					same++
+					j.same++
 				}
 			}
 		case "moved":
@@ -172,8 +182,9 @@ func bindingLines(told, tallies, tables []api.Record, now time.Time) []string {
 		}
 	}
 	out = append(out, fmt.Sprintf("  sessions placed: %s; plain taking turns would have placed: %s", byAccount(placed, strconv.Itoa), byAccount(turns, strconv.Itoa)))
-	if judged > 0 {
-		out = append(out, fmt.Sprintf("  by the rule %s they would have been placed: %s (%d of %d on the same account)", otherRule, byAccount(others, strconv.Itoa), same, judged))
+	for _, rule := range sortedKeys(others) {
+		j := others[rule]
+		out = append(out, fmt.Sprintf("  by the rule %s they would have been placed: %s (%d of %d on the same account)", rule, byAccount(j.to, strconv.Itoa), j.same, j.count))
 	}
 	say := func(s sum) string { return fmt.Sprintf("%s tokens in %d requests", tokenCount(s.tokens), s.requests) }
 	sort.Slice(words, func(i, j int) bool { return words[i].At.Before(words[j].At) })
