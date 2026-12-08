@@ -783,3 +783,19 @@ func TestR6_APodWaitsForItsReports(t *testing.T) {
 		t.Fatalf("a pod waits %s for reports its client tries for %s", got, ReportRetry)
 	}
 }
+
+// R6 (review S4): a pod whose session the dispatcher said has ended waits
+// for its reports as a pod ending of itself does, not the few seconds
+// left to a pod being ended from outside.
+func TestR6_APodWhoseSessionEndedWaitsForItsReports(t *testing.T) {
+	defer func(w time.Duration) { cutWithin = w }(cutWithin)
+	cutWithin = 50 * time.Millisecond
+	s, d, h := newSupervisor(t, runner.Start)
+	s.Grace, s.SettleWithin = time.Hour, 10*time.Second
+	h.during = func(Turn) { d.setReply(func(r *runner.PodReply) { r.Ended = "its task is done" }) }
+	d.slow = 300 * time.Millisecond
+	wait(t, run(t, s), 10*time.Second)
+	if got := strings.Join(d.kinds(), ","); got != "pod,turn,idle,hot" {
+		t.Errorf("reports sent before the pod ended: %s", got)
+	}
+}

@@ -250,6 +250,10 @@ func (s *Supervisor) grace() time.Duration {
 // minute, for what it queued (review M5). A refusal is not tried again.
 const ReportRetry = 15 * time.Minute
 
+// cutWithin is how long a pod being ended (SIGTERM) waits for its
+// reports: what its 60 s grace leaves after the harness and the commands.
+var cutWithin = 10 * time.Second
+
 // settleWithin is how long a pod that ends of itself waits for its
 // reports: past the client's tries.
 func (s *Supervisor) settleWithin() time.Duration {
@@ -273,6 +277,7 @@ func (s *Supervisor) Transcript() string {
 // within the grace, held while registered commands run, and the end. It
 // returns when the pod is to end.
 func (s *Supervisor) Run(ctx context.Context) error {
+	outer := ctx
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
 	s.mu.Lock()
@@ -285,13 +290,13 @@ func (s *Supervisor) Run(ctx context.Context) error {
 	}
 	s.cmds = newCommands(filepath.Join(s.Dir, "commands"), s.exited)
 	// What is reported is sent before the pod ends: as long as the
-	// client tries when the pod ends of itself; when the pod is being
-	// ended, within what its 60 s grace leaves after the harness and the
-	// commands.
+	// client tries when the pod ends of itself (its grace, or the
+	// dispatcher saying the session ended); cutWithin when it is being
+	// ended from outside.
 	defer func() {
 		within := s.settleWithin()
-		if ctx.Err() != nil {
-			within = 10 * time.Second
+		if outer.Err() != nil {
+			within = cutWithin
 		}
 		s.settle(within)
 	}()

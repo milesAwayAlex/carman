@@ -126,6 +126,21 @@ func TestR6_AReportOutlastsADispatcherAway(t *testing.T) {
 	}); err != nil || tries != 3 {
 		t.Fatalf("the dispatcher's own failure is not tried again: %d tries, %v", tries, err)
 	}
+	// What sends a message is not tried again after a 500, which may come
+	// once it was recorded (review S3); a proxy's 503 is.
+	tries = 0
+	if err := retrySend(ctx, func() error { tries++; return &api.Refused{Status: 500} }); err == nil || tries != 1 {
+		t.Fatalf("a message sent again after a 500: %d tries, %v", tries, err)
+	}
+	tries = 0
+	if err := retrySend(ctx, func() error {
+		if tries++; tries < 3 {
+			return &api.Refused{Status: 503}
+		}
+		return nil
+	}); err != nil || tries != 3 {
+		t.Fatalf("a message not sent again after a 503: %d tries, %v", tries, err)
+	}
 	retryFor = 100 * time.Millisecond
 	start := time.Now()
 	if err := retry(ctx, func() error { return errors.New("connection refused") }); err == nil || time.Since(start) > time.Second {

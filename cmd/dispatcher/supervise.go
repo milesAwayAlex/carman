@@ -225,14 +225,14 @@ func (p *podDispatcher) Take(ctx context.Context, how string, ids []string, wait
 }
 
 func (p *podDispatcher) Answer(ctx context.Context, id, body string, failed bool) error {
-	return retry(ctx, func() error {
+	return retrySend(ctx, func() error {
 		return p.quick().Do(ctx, http.MethodPost, "/v1/messages/"+url.PathEscape(id)+"/answer", nil,
 			api.SendRequest{Body: body, Session: p.session, Failed: failed}, nil)
 	})
 }
 
 func (p *podDispatcher) Tell(ctx context.Context, body string) error {
-	return retry(ctx, func() error {
+	return retrySend(ctx, func() error {
 		return p.quick().Do(ctx, http.MethodPost, "/v1/messages", nil,
 			api.SendRequest{To: message.SessionAddress(p.session), Body: body, Session: p.session}, nil)
 	})
@@ -250,16 +250,33 @@ var (
 // is not lost to a dispatcher away for minutes (review M5); a refusal is
 // not tried again, an answer of the dispatcher's own failure is.
 func retry(ctx context.Context, f func() error) error {
+	// A refusal is final; the dispatcher's own failure (5xx: its database
+	// away, its runner not ready yet) is not: a report made again is
+	// taken as the same.
+	return retryWhen(ctx, f, func(status int) bool { return status >= 500 })
+}
+
+// retrySend is retry for what sends a message (an answer, a message to
+// the session): a 500 may come after the message was recorded, so only
+// a dispatcher not reached, or a proxy's word that it was not (502, 503,
+// 504), is tried again; once sent, a message is not sent twice (review S3).
+func retrySend(ctx context.Context, f func() error) error {
+	return retryWhen(ctx, f, func(status int) bool {
+		return status == http.StatusBadGateway || status == http.StatusServiceUnavailable || status == http.StatusGatewayTimeout
+	})
+}
+
+// retryWhen tries f again, retryFor at most, after an error that is no
+// answer, or an answer whose status again says is worth another try.
+func retryWhen(ctx context.Context, f func() error, again func(status int) bool) error {
 	deadline := time.Now().Add(retryFor)
 	for n := 0; ; n++ {
 		err := f()
 		if err == nil {
 			return nil
 		}
-		// A refusal is final; the dispatcher's own failure (5xx: its
-		// database away, its runner not ready yet) is not.
 		var refused *api.Refused
-		if errors.As(err, &refused) && refused.Status < 500 {
+		if errors.As(err, &refused) && !again(refused.Status) {
 			return err
 		}
 		pause := retryPause(n)
