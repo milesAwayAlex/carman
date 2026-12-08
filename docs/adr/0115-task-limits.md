@@ -1,4 +1,4 @@
-# new-task-limits: An agent hands a task only to an agent it may write to, and only the owner's task has no budget
+# 0115: An agent hands a task only to an agent it may write to, and only the owner's task has no budget
 
 Status: Proposed (2026-12-08). Adds to ADR 0099 (tasks and their
 children) and ADR 0095 (agents that add work on the owner's behalf); uses

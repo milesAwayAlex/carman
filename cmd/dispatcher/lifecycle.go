@@ -48,7 +48,7 @@ func lifecycleOf(work context.Context, d *pgxdispatch.Dispatcher, messages *mess
 	}
 	s.Creators = creators
 	// A session makes children for its own agent or one whose writtenBy
-	// names it (ADR new-task-limits).
+	// names it (ADR 0115).
 	writers, err := message.ParseWriters(os.Getenv("DISPATCHER_WRITERS"))
 	if err != nil {
 		return nil, err

@@ -63,7 +63,7 @@ type Service struct {
 	MessageBudget int64
 	// Writers are, for each agent, the agents that may write to it
 	// (writtenBy; ADR 0047). A session makes children for its own agent,
-	// or for one whose list names its agent (ADR new-task-limits).
+	// or for one whose list names its agent (ADR 0115).
 	Writers map[string][]string
 	// FollowUpBudget is what one follow-up to a session of a finished
 	// task may spend, in weighted tokens, from its start (5M when zero);

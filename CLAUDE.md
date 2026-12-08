@@ -226,7 +226,7 @@ Built so far:
   its grant) only for itself or one whose `writtenBy` names it, and only the owner's task may
   have no budget: anyone else's naming none gets
   `sessions.messageBudget`, or its share of its parent's (ADR
-  new-task-limits, proposed).
+  0115, proposed).
 - The model's credential at the proxy (ADR 0050): with
   `agent.modelCredential: proxy` agent pods hold a placeholder, and a meter
   beside the proxy puts the credential on each request to the model. It
