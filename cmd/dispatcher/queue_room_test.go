@@ -181,6 +181,16 @@ func TestR7TheAdmissionRuleAdmitsWhileAnAccountHasRoom(t *testing.T) {
 			t.Errorf("%s: c long unread beside a ahead: admitted=%v %q", mode, ok, why)
 		}
 	}
+	// Nor one read lately only of a window the rule does not read (another
+	// model's own), its shared week three hours old.
+	other := roomReading(3, "c", "other", fmt.Sprintf(`"rate_limit_info":{"status":"allowed","unifiedWindows":{"seven_day_overage_included":{"utilization":0.1,"resetsAt":%d}}}`, week))
+	on[1].Readings = []dispatch.Record{old, other}
+	for _, mode := range []string{"curve", "threshold"} {
+		rule.Mode = mode
+		if ok, why := rule.admit(ctx, low, nil); ok || !strings.Contains(why, "account c: no reading of it lately") {
+			t.Errorf("%s: c read lately only of another model's window: admitted=%v %q", mode, ok, why)
+		}
+	}
 	rule.Mode = "curve"
 	// One account: as before, its reason as it was.
 	on = on[:1]
