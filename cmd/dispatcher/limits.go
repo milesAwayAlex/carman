@@ -40,6 +40,7 @@ const (
 	limitsUsage    = 30000
 	limitsBindings = 5000
 	limitsChanges  = 500
+	limitsRates    = 2000
 )
 
 type limitsConfig struct {
@@ -79,6 +80,8 @@ func limitsSettings() (limitsConfig, error) {
 // limitsLog is what the estimate reads, each in the log's order.
 type limitsLog struct {
 	readings, changes, usage, bindings, agents, asides []dispatch.Record
+	// rates are the prices recorded, for the watcher's first look.
+	rates []dispatch.Record
 }
 
 // limitsInputs makes the estimate's readings and spending of the log's
@@ -121,7 +124,7 @@ func limitsInputs(l limitsLog, prices map[string]limits.Price) ([]limits.Reading
 		if json.Unmarshal(b.Data, &w) != nil || !w.Live {
 			continue
 		}
-		binds = append(binds, limits.Binding{At: b.Time, Kind: w.Kind, Session: w.Session, To: w.To})
+		binds = append(binds, limits.Binding{At: b.Time, Kind: w.Kind, Session: w.Session, To: w.To, Model: w.Model})
 	}
 	var agents []limits.AgentHold
 	for _, r := range l.agents {
@@ -189,6 +192,23 @@ type limitsWatch struct {
 	paceAt   time.Time
 }
 
+// seed takes the latest price recorded of each window as recorded, so that
+// a restart records again only what moved.
+func (w *limitsWatch) seed(recs []dispatch.Record) {
+	w.rates, w.paceStep = map[string]limits.Rate{}, -2
+	seq := map[string]int64{}
+	for _, rec := range recs {
+		var r limits.Rate
+		if json.Unmarshal(rec.Data, &r) != nil {
+			continue
+		}
+		k := r.Account + "/" + r.Window + "/" + r.Model
+		if s, ok := seq[k]; !ok || rec.Seq > s {
+			w.rates[k], seq[k] = r, rec.Seq
+		}
+	}
+}
+
 // events are the records of what changed since the last look.
 func (w *limitsWatch) events(rates []limits.Rate, resets []limits.Reset, p *limits.Pace, now time.Time) []dispatch.Event {
 	if w.rates == nil {
@@ -225,6 +245,9 @@ func watchLimits(ctx context.Context, load func(context.Context) (limitsLog, err
 		if l, err := load(ctx); err != nil {
 			log.Warn("reading the log for the limits' prices", "error", err)
 		} else {
+			if w.rates == nil {
+				w.seed(l.rates)
+			}
 			t := now()
 			rates, resets, p := limitsOf(l, t, c)
 			for _, e := range w.events(rates, resets, p, t) {
@@ -252,7 +275,8 @@ func loadLimits(last func(context.Context, string, int) ([]dispatch.Record, erro
 			to  *[]dispatch.Record
 		}{{TypeUsageObserved, limitsReadings, &l.readings}, {TypeModelAccount, limitsChanges, &l.changes},
 			{meter.TypeModelUsage, limitsUsage, &l.usage}, {meter.TypeBinding, limitsBindings, &l.bindings},
-			{meter.TypeModelAccountAgents, limitsChanges, &l.agents}, {meter.TypeModelAccountFor, limitsChanges, &l.asides}} {
+			{meter.TypeModelAccountAgents, limitsChanges, &l.agents}, {meter.TypeModelAccountFor, limitsChanges, &l.asides},
+			{TypeLimitsRate, limitsRates, &l.rates}} {
 			if *f.to, err = last(ctx, f.typ, f.n); err != nil {
 				return l, err
 			}

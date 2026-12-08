@@ -298,12 +298,18 @@ func (b budgetRule) admit(ctx context.Context, task dispatch.TaskSpec, _ []dispa
 		}
 		if on, err := b.Judged(ctx, first); err == nil && len(on) > 1 {
 			// Several accounts a session may go to: one with room admits it.
-			// An account with no readings admits only where none has any.
-			read := slices.ContainsFunc(on, func(a accountReadings) bool { return len(a.Readings) > 0 })
+			// An account the rule would judge on nothing read in MaxAge
+			// admits only where none has more: nothing known is no room.
+			fresh := func(a accountReadings) bool { return b.fresh(a.Readings, ladder, now) }
+			read := slices.ContainsFunc(on, fresh)
 			whys := make([]string, 0, len(on))
 			for _, a := range on {
 				if read && len(a.Readings) == 0 {
 					whys = append(whys, "account "+a.Account+": no reading of it, and it is not counted while another's is known")
+					continue
+				}
+				if read && !fresh(a) {
+					whys = append(whys, "account "+a.Account+": no reading of it lately, and it is not counted while another's is known")
 					continue
 				}
 				ok, why := b.admitOn(task, ladder, a.Readings, now)
@@ -326,6 +332,22 @@ func (b budgetRule) admit(ctx context.Context, task dispatch.TaskSpec, _ []dispa
 		return true, ""
 	}
 	return b.admitOn(task, ladder, rs, now)
+}
+
+// fresh says the rule judges one account's readings on a window read
+// within MaxAge: the shared windows' latest reading (threshold), or any
+// window the curve reads.
+func (b budgetRule) fresh(rs []dispatch.Record, ladder []string, now time.Time) bool {
+	if b.Mode == "curve" {
+		for _, p := range paces(rs, now, b.Target) {
+			if (p.Model == "" || len(ladder) > 0 && p.Model == ladder[0]) && now.Sub(p.ReadAt) <= b.MaxAge {
+				return true
+			}
+		}
+		return false
+	}
+	r, _, ok := latestShared(rs)
+	return ok && now.Sub(r.Time) <= b.MaxAge
 }
 
 // admitOn is the rule on one account's readings.

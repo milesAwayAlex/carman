@@ -486,4 +486,13 @@ func TestR7ATaskRecordsTheTierItWasAskedFor(t *testing.T) {
 	if k := must[Task](t)(child(t, s, hard, "past it", NewTask{})); k.Model != "" || k.TierAsked != "" || k.Effort != "" {
 		t.Fatalf("a child past the strongest's limit: %+v", k)
 	}
+	// The hard tier and the strongest spell one model differently: a
+	// decision child asked for by the tier is taken, on the strongest.
+	s.Strongest, s.Strong = "claude-fable-5-2", func(m string) bool { return strings.Contains(m, "fable") }
+	s.Tiers["hard"] = modeltier.Tier{Model: "claude-fable-5-2[1m]", Effort: "high"}
+	other := must[Task](t)(mk(NewTask{Tier: "work"}))
+	running(t, s, other, "vol-o")
+	if d := must[Task](t)(child(t, s, other, "DECIDE: y", NewTask{Decide: true, Tier: "hard", Brief: "data"})); d.Model != "claude-fable-5-2" || d.TierAsked != "hard" {
+		t.Fatalf("a decision child by the hard tier: %+v", d)
+	}
 }

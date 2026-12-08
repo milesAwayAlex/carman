@@ -165,10 +165,32 @@ func TestR7AQueuedItemsTierBecomesItsTask(t *testing.T) {
 	if tk.Model != "claude-opus-5-5" || tk.Effort != "high" || tk.TierAsked != "work" {
 		t.Fatalf("the task: model %q, effort %q, tier %q", tk.Model, tk.Effort, tk.TierAsked)
 	}
-	// A tier and another model is still refused.
-	m.ID, m.Model = "1207-0301-abcdef", "claude-sonnet-5-5"
-	if _, _, err := w.FromMessage(ctx, m, "assistant"); err == nil {
-		t.Fatal("a tier and another model were taken")
+	// The tier changed after the item was made: the item keeps the model
+	// and effort it was given (ADR 0106), and starts.
+	rec.Tiers = modeltier.Set{"work": {Model: "claude-sonnet-5-5", Effort: "medium"}}
+	m.ID = "1207-0301-abcdef"
+	if _, id, err = w.FromMessage(ctx, m, "assistant"); err != nil {
+		t.Fatalf("an item made before its tier changed: %v", err)
+	}
+	if tk, _, _ = rec.Task(ctx, id); tk.Model != "claude-opus-5-5" || tk.Effort != "high" || tk.TierAsked != "work" {
+		t.Fatalf("an item made before its tier changed: model %q, effort %q, tier %q", tk.Model, tk.Effort, tk.TierAsked)
+	}
+	// Its tier gone since: the same.
+	rec.Tiers = modeltier.Set{"hard": {Model: "claude-fable-5-2", Effort: "high"}}
+	m.ID = "1207-0302-abcdef"
+	if _, id, err = w.FromMessage(ctx, m, "assistant"); err != nil {
+		t.Fatalf("an item whose tier is gone: %v", err)
+	}
+	if tk, _, _ = rec.Task(ctx, id); tk.Model != "claude-opus-5-5" || tk.TierAsked != "work" {
+		t.Fatalf("an item whose tier is gone: model %q, tier %q", tk.Model, tk.TierAsked)
+	}
+	// Asked of the dispatcher's API, a tier and another model is still
+	// refused, and so is a tier it does not know.
+	if _, err := rec.CreateAs(ctx, message.Owner, "", records.NewTask{Title: "x", Agent: "assistant", Model: "claude-opus-5-5", Tier: "hard"}); !errors.Is(err, records.ErrInvalid) {
+		t.Fatalf("a tier and another model: %v", err)
+	}
+	if _, err := rec.CreateAs(ctx, message.Owner, "", records.NewTask{Title: "x", Agent: "assistant", Tier: "work"}); !errors.Is(err, records.ErrInvalid) {
+		t.Fatalf("a tier not known: %v", err)
 	}
 }
 

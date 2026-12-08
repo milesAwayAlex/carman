@@ -1,8 +1,10 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"math"
 	"testing"
 	"time"
@@ -71,6 +73,34 @@ func TestR7LimitsFromTheLog(t *testing.T) {
 	}
 	if again := w.events(rates, resets, p, now.Add(time.Minute)); len(again) != 0 {
 		t.Fatalf("the same prices again: %+v", again)
+	}
+	// After a restart, the prices the log holds are not recorded again.
+	var logged []dispatch.Record
+	for i, e := range first {
+		if e.Type == TypeLimitsRate {
+			logged = append(logged, dispatch.Record{Seq: int64(100 + i), Event: e})
+		}
+	}
+	var restarted limitsWatch
+	restarted.seed(logged)
+	for _, e := range restarted.events(rates, resets, p, now.Add(10*time.Minute)) {
+		if e.Type == TypeLimitsRate {
+			t.Fatalf("a price recorded again after a restart: %s", e.ID)
+		}
+	}
+	// The watcher itself, started again, reads them from the log.
+	withRates := l
+	withRates.rates = logged
+	stopped, cancel := context.WithCancel(context.Background())
+	cancel()
+	var emitted []dispatch.Event
+	watchLimits(stopped, func(context.Context) (limitsLog, error) { return withRates, nil },
+		func(_ context.Context, e dispatch.Event) error { emitted = append(emitted, e); return nil },
+		c, func() time.Time { return now.Add(10 * time.Minute) }, time.Hour, slog.New(slog.DiscardHandler))
+	for _, e := range emitted {
+		if e.Type == TypeLimitsRate {
+			t.Fatalf("the watcher, started again, recorded a price again: %s", e.ID)
+		}
 	}
 	moved := append([]limits.Rate(nil), rates...)
 	moved[0].PerPoint *= 1.05

@@ -306,9 +306,16 @@ func TestAnAgentCanBeHeldToNamedToolsAndCommands(t *testing.T) {
 	if i := slices.Index(flags, "--append-system-prompt"); i < 0 || i+1 >= len(flags) || !strings.Contains(flags[i+1], "by its ID rather than quote it") {
 		t.Errorf("the dreamer is not told how to cite memory to another agent: %q", flags)
 	}
-	// Messages without memory: nothing to cite, and not told to.
-	flags, _ = flagsFor(map[string]string{"CMEM_ROUTINE_TOOLS": "named", "CMEM_ROUTINE_MEMORY": "off", "CMEM_ROUTINE_RUN": "dispatcher send",
-		"DISPATCHER_URL": "http://dispatcher:8379", "DISPATCHER_IDENTITY": identity})
+	// An agent held to named tools with memory and `dispatcher send` is
+	// told too; without memory it has nothing to cite, and is not.
+	named := map[string]string{"CMEM_ROUTINE_TOOLS": "named", "CMEM_ROUTINE_MEMORY": "on", "CMEM_ROUTINE_RUN": "dispatcher send",
+		"DISPATCHER_URL": "http://dispatcher:8379", "DISPATCHER_IDENTITY": identity}
+	flags, _ = flagsFor(named)
+	if i := slices.Index(flags, "--append-system-prompt"); i < 0 || !strings.Contains(flags[i+1], "by its ID rather than quote it") {
+		t.Errorf("a named agent with memory and dispatcher send is not told how to cite memory: %q", flags)
+	}
+	named["CMEM_ROUTINE_MEMORY"] = "off"
+	flags, _ = flagsFor(named)
 	if i := slices.Index(flags, "--append-system-prompt"); i < 0 || strings.Contains(flags[i+1], "by its ID") {
 		t.Errorf("an agent without memory is told how to cite it: %q", flags)
 	}

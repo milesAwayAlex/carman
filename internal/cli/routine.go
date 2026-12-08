@@ -43,7 +43,7 @@ type attempt struct {
 	basis     string
 	rateLimit json.RawMessage
 	// ran is the models its main conversation was answered by, in the
-	// order they first answered, where the harness's stream says.
+	// order they last answered, where the harness's stream says.
 	ran []string
 	// held says the harness would have changed the model and was not
 	// allowed to (CLAUDE_CODE_NO_MODEL_FALLBACK): it ended on that.
@@ -541,6 +541,15 @@ type limits struct {
 	skills []string
 }
 
+// sendsMessages says the commands an agent may run include sending or
+// answering a message with the dispatcher's client.
+func sendsMessages(run []string) bool {
+	return slices.ContainsFunc(run, func(p string) bool {
+		f := strings.Fields(p)
+		return len(f) > 0 && f[0] == "dispatcher" && (len(f) == 1 || f[1] == "send" || f[1] == "reply")
+	})
+}
+
 // limitsText is what a restricted agent is told of its limits, appended to
 // its system prompt. A resumed dreamer, refused one call that joined its
 // memory commands to another program, concluded that its shell was taken
@@ -559,11 +568,11 @@ func limitsText(l limits) string {
 		b.WriteString("- You may run the `dispatcher` command, through Bash, for messages: `dispatcher peers`, `dispatcher send`, `dispatcher reply`, `dispatcher inbox`, `dispatcher message`.\n")
 		b.WriteString("  A message to the owner reaches him as a notice of its first line, through a channel that is mostly trusted but not private: " +
 			"make that line a summary of what it is about and how urgent, with no personal data and no internal identifiers or keys; the rest stays in the dispatcher's log.\n")
-		if l.memory {
-			// ADR 0107: memory of every scope must not travel to another agent.
-			b.WriteString("  A message to anyone else may reach a session working in another repository: " +
-				"point at a memory entry by its ID rather than quote it, and quote or retell nothing of an entry of another repository's scope.\n")
-		}
+	}
+	if l.memory && (l.messages || sendsMessages(l.run)) {
+		// ADR 0107: memory of every scope must not travel to another agent.
+		b.WriteString("- A message to anyone but the owner may reach a session working in another repository: " +
+			"point at a memory entry by its ID rather than quote it, and quote or retell nothing of an entry of another repository's scope.\n")
 	}
 	if len(l.run) > 0 {
 		fmt.Fprintf(&b, "- You may run these commands, through Bash, with any subcommands and arguments: `%s`.\n", strings.Join(l.run, "`, `"))
@@ -969,13 +978,15 @@ func (c *command) recordRun(file, msg, model, since string, failed bool) {
 	} else if model = asked; model == "" {
 		model = "unknown"
 	}
-	used.add(model, attempt{cost: result.Cost, usage: result.Usage, basis: result.Basis, rateLimit: rateLimit})
+	ran := mainModels(out)
+	used.add(model, attempt{cost: result.Cost, usage: result.Usage, basis: result.Basis, rateLimit: rateLimit, ran: ran})
 	// Answered by another model than the one the run was started on, or
 	// than the one its message asked for: the harness changed it.
 	if asked == "" {
 		asked = model
 	}
-	if w := switched(asked, mainModels(out)); w != "" {
+	used.Switched = nil
+	if w := switched(asked, ran); w != "" {
 		used.Switched = []string{w}
 	}
 	used.Cost = result.Cost
@@ -989,7 +1000,8 @@ func (c *command) recordRun(file, msg, model, since string, failed bool) {
 }
 
 // mainModels are the models a run's main conversation was answered by, in
-// the order they first answered: each answer of the harness's stream that
+// the order they last answered (the last is the one that answered last):
+// each answer of the harness's stream that
 // is not a subagent's and not the harness's own word (an error it wrote
 // itself names no model that answered).
 func mainModels(out []byte) []string {
@@ -1005,8 +1017,8 @@ func mainModels(out []byte) []string {
 		if json.Unmarshal(line, &l) != nil || l.Type != "assistant" || (l.Parent != nil && *l.Parent != "") {
 			continue
 		}
-		if m := l.Message.Model; m != "" && !strings.HasPrefix(m, "<") && !slices.Contains(ran, m) {
-			ran = append(ran, m)
+		if m := l.Message.Model; m != "" && !strings.HasPrefix(m, "<") {
+			ran = append(slices.DeleteFunc(ran, func(r string) bool { return r == m }), m)
 		}
 	}
 	return ran

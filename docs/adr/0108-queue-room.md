@@ -41,7 +41,8 @@ Where nothing is known of any account in the list, nothing is held, as
 before. An account never read is not counted while another account's
 standing is known: one whose credential never works stays in the list
 unread, and if it counted as room the queue would stop pacing for as long
-as it is configured. The reason names it as not counted.
+as it is configured. One whose readings stopped (none in the admission
+rule's two hours) is the same, there. The reason names it as not counted.
 
 **The accounts judged are the bindings' own.** The meter says, beside
 where a session new now is placed (`placing`, `placing_of`), every

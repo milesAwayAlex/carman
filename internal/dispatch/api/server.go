@@ -166,8 +166,14 @@ type Server struct {
 // 0099; notice.*: the records of notices, which a caller
 // of notify-owner makes through /v1/notices; limits.*: the prices of a
 // point and the strongest model's pace, ADR 0105); and,
-// for model.*, the meter.
-var Reserved = []string{"task.", "job.", "schedule.", "installation.", records.Prefix, MeterPrefix, "notice.", "limits."}
+// for model.*, the meter. Also what the dispatcher acts on as its own
+// word: messages (a message.sent is routed, and makes a task, as its
+// sender says), the queue and the owner's list, sessions, the
+// improvement list's decisions, refused clients and missed runs, and
+// the room a window leaves. An agent writes run.usage, routine.report and
+// the reading job's usage.observed.
+var Reserved = []string{"task.", "job.", "schedule.", "installation.", records.Prefix, MeterPrefix, "notice.", "limits.",
+	"message.", "queue.", "budget.", "session.", "improvement.", "client.", "run.missed", "usage.room"}
 
 // MeterPrefix is the prefix of the types the meter writes, and the only
 // ones it may.
