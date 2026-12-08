@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
+	"strings"
 	"time"
 
 	"carman/internal/dispatch"
@@ -138,7 +140,7 @@ func (r *Runner) revive(ctx context.Context, t Task) (bool, error) {
 	}
 	started := s.Profile.Harness != ""
 	if started && s.TurnFailed.IsZero() {
-		return false, nil
+		return r.quiet(ctx, t, s, now)
 	}
 	// A scheduled routine's run that did not finish is not taken up again
 	// in its conversation: it failed, as its Job did when it ended in error,
@@ -195,6 +197,96 @@ func (r *Runner) revive(ctx context.Context, t Task) (bool, error) {
 	}
 	body := fmt.Sprintf("The dispatcher: your last turn did not finish (%s). Go on with your task %s from where it stopped "+
 		"(try %d of %d). If it cannot go on, say so: dispatcher task state %s escalated 'WHY'.", s.TurnError, t.ID, s.Retries, Retries, t.ID)
+	return true, r.Tell(ctx, message.SessionAddress(s.ID), body)
+}
+
+// NudgeAfter is how long an open task may sit, its session's last turn
+// ended well and its pod gone, nothing happening to it, before the
+// session is asked to finish it or say what it waits on; as long again
+// after that, the owner is told (review M2).
+const NudgeAfter = 30 * time.Minute
+
+// quiet takes up an open task whose session's last turn ended well and
+// that has no pod: a wake of it whose pod ended before a turn is made
+// again (review M1); one left open, waiting on no child, is asked once
+// to finish or say what it waits on, and then the owner is told, once
+// while the task does not change (review M2).
+func (r *Runner) quiet(ctx context.Context, t Task, s Session, now time.Time) (bool, error) {
+	if s.Tier == records.TierPod || s.Tier == records.TierHeld || s.Cut != "" || s.Attached != nil || s.FollowUp != nil {
+		return false, nil
+	}
+	lost, err := r.Records.Lost(ctx, s.ID)
+	if err != nil {
+		return false, err
+	}
+	if len(lost) > 0 {
+		return r.wakeAgain(ctx, t, s, lost, now)
+	}
+	// A routine's run ends with its turn; a hand-over asked for is the
+	// dispatcher's own to finish.
+	if t.Routine != "" || s.HandoverAsked != nil {
+		return false, nil
+	}
+	if now.Sub(latest(s.LastRequest, s.LastWake, t.Changed, s.AskedToFinish, s.IdleTold)) < NudgeAfter {
+		return false, nil
+	}
+	kids, err := r.Records.Children(ctx, t.ID)
+	if err != nil {
+		return false, err
+	}
+	if slices.ContainsFunc(kids, func(k Task) bool { return !records.Finished(k.State) }) {
+		return false, nil // a child's end wakes it
+	}
+	if r.Tell == nil {
+		return false, errors.New("the runner has no way to tell a session")
+	}
+	idle := now.Sub(latest(s.LastRequest, s.LastWake))
+	switch {
+	case !s.AskedToFinish.After(t.Changed):
+		if _, err := r.Records.SessionEvent(ctx, s.ID, "asked-to-finish", map[string]any{"task": t.ID},
+			func(x *Session) error { x.AskedToFinish = now; return nil }); err != nil {
+			return false, err
+		}
+		body := fmt.Sprintf("The dispatcher: your task %s is open, and your last turn ended %s ago without finishing it or saying what it waits on. "+
+			"If it is done: dispatcher task finish %s done 'FIRST LINE OF THE RESULT'. If it waits on something outside (an answer, a person): "+
+			"dispatcher task state %s waiting 'ON WHAT'. If it cannot go on: dispatcher task state %s escalated 'WHY'. "+
+			"Otherwise go on with it. You are asked this once; after that the owner is told.", t.ID, idle.Round(time.Minute), t.ID, t.ID, t.ID)
+		return true, r.Tell(ctx, message.SessionAddress(s.ID), body)
+	case !s.IdleTold.After(s.AskedToFinish):
+		if _, err := r.Records.SessionEvent(ctx, s.ID, "idle.told", map[string]any{"task": t.ID},
+			func(x *Session) error { x.IdleTold = now; return nil }); err != nil {
+			return false, err
+		}
+		body := fmt.Sprintf("Task %s (%s) of agent %s is open and nothing is happening to it: its session %s was asked at %s to finish it or say what it waits on, "+
+			"and its turns since ended without doing either. It is not woken again until something changes. `dispatcher task show %s` shows it; "+
+			"a message to its session goes on with it, and `dispatcher task cancel %s` ends it.",
+			t.ID, t.Title, t.Agent, short(s.ID), s.AskedToFinish.UTC().Format("15:04 UTC"), t.ID, t.ID)
+		return true, r.Tell(ctx, message.Owner, body)
+	}
+	return false, nil
+}
+
+// wakeAgain wakes a session whose wake ended before its pod reached a
+// turn, the messages it was for given to it with the dispatcher's: at
+// once, then after the waits of a failed turn; then its task is escalated.
+func (r *Runner) wakeAgain(ctx context.Context, t Task, s Session, lost []string, now time.Time) (bool, error) {
+	if s.Retries > 0 && now.Sub(s.RetriedAt) < RetryWait(min(s.Retries, Retries-1)) {
+		return false, nil
+	}
+	why := "a pod woken for its messages (" + strings.Join(lost, ", ") + ") ended before its first turn"
+	if s.Retries >= Retries {
+		return true, r.escalate(ctx, t, s, fmt.Sprintf("session %s was woken %d times and %s", short(s.ID), s.Retries, why))
+	}
+	if r.Tell == nil {
+		return false, errors.New("the runner has no way to tell a session")
+	}
+	s, err := r.Records.SessionEvent(ctx, s.ID, "revived", map[string]any{"try": s.Retries + 1, "why": why, "messages": lost},
+		func(x *Session) error { x.Retries++; x.RetriedAt = now; return nil })
+	if err != nil {
+		return false, err
+	}
+	body := fmt.Sprintf("The dispatcher: a pod started to give you your messages ended before your turn began (try %d of %d to wake you again). "+
+		"The messages that waited are given to you with this one; go on with your task %s.", s.Retries, Retries, t.ID)
 	return true, r.Tell(ctx, message.SessionAddress(s.ID), body)
 }
 

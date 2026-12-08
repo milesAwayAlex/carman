@@ -47,6 +47,9 @@ type Records interface {
 	CreateAs(ctx context.Context, creator, onBehalf string, in records.NewTask) (Task, error)
 	FinishAs(ctx context.Context, by, id, state string, r records.Result) (Task, error)
 	FinishOwn(ctx context.Context, session, state string, r records.Result) (Task, error)
+	// Lost are the messages for a session whose wake ended before it was
+	// handed them, while no wake of it is open (review M1).
+	Lost(ctx context.Context, session string) ([]string, error)
 }
 
 var _ Records = (*records.Service)(nil)

@@ -656,3 +656,117 @@ func TestR1_AStartWaitingInThePoolKeepsItsPlace(t *testing.T) {
 		t.Fatalf("its place was not freed: %v", err)
 	}
 }
+
+// settled is a task whose session started, ran a turn that ended well
+// and whose pod went: its task left open.
+func (h *reviving) settled(t *testing.T) (records.Task, string) {
+	t.Helper()
+	task := h.task("a change")
+	sid := task.Sessions[0]
+	h.pod("p1", sid)
+	h.report(t, "p1", Report{Session: sid, Kind: KindPod, Lifecycle: Start, Harness: "2.1.332"})
+	h.report(t, "p1", Report{Session: sid, Kind: KindTurn})
+	h.report(t, "p1", Report{Session: sid, Kind: KindIdle})
+	h.report(t, "p1", Report{Session: sid, Kind: KindHot, Reason: "nothing for it within the grace"})
+	return task, sid
+}
+
+// R6 (review M2): an open task whose session's turn ended well, with
+// nothing waited on, is asked once to finish or say what it waits on,
+// and then the owner is told once; not again until the task changes, and
+// never while a child of it is open.
+func TestR6_AnOpenTaskLeftIdleIsAskedThenTold(t *testing.T) {
+	h := newReviving(t)
+	ctx := context.Background()
+	task, sid := h.settled(t)
+	h.revive(t, NudgeAfter-time.Minute)
+	if len(h.told) != 0 {
+		t.Fatalf("asked before %s: %v", NudgeAfter, h.told)
+	}
+	h.revive(t, time.Minute)
+	if len(h.told) != 1 || !strings.HasPrefix(h.told[0], message.SessionAddress(sid)+": ") || !strings.Contains(h.told[0], "task finish "+task.ID) {
+		t.Fatalf("not asked to finish: %v", h.told)
+	}
+	h.revive(t, NudgeAfter-time.Minute)
+	if len(h.told) != 1 {
+		t.Fatalf("told again before %s: %v", NudgeAfter, h.told)
+	}
+	h.revive(t, time.Minute)
+	if len(h.told) != 2 || !strings.HasPrefix(h.told[1], message.Owner+": ") || !strings.Contains(h.told[1], task.ID) {
+		t.Fatalf("the owner was not told: %v", h.told)
+	}
+	h.revive(t, 6*time.Hour)
+	if len(h.told) != 2 || len(h.escalated) != 0 {
+		t.Fatalf("told or escalated again with nothing changed: %v %v", h.told, h.escalated)
+	}
+	// The task changes (its session says it waits, then goes on): asked
+	// again once quiet that long.
+	for _, st := range []string{records.Waiting, records.Open} {
+		if _, err := h.records.SetStateAs(ctx, "owner", task.ID, st, "x"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.revive(t, NudgeAfter)
+	if len(h.told) != 3 || !strings.HasPrefix(h.told[2], message.SessionAddress(sid)+": ") {
+		t.Fatalf("not asked again after a change: %v", h.told)
+	}
+	// With a child open, its end wakes it: nothing is said.
+	if _, err := h.records.SetStateAs(ctx, "owner", task.ID, records.Waiting, "x"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.records.SetStateAs(ctx, "owner", task.ID, records.Open, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.records.CreateAs(ctx, "dispatcher", "", records.NewTask{Title: "a part", Brief: "b", Agent: "builder", Parent: task.ID}); err != nil {
+		t.Fatal(err)
+	}
+	h.revive(t, 3*NudgeAfter)
+	if len(h.told) != 3 {
+		t.Fatalf("asked while a child is open: %v", h.told)
+	}
+}
+
+// R6 (review M1): a wake whose pod ended before the session's turn (the
+// message it was for never handed over) wakes the session again at once,
+// then after the waits of a failed turn, and then the task is escalated.
+func TestR6_ALostWakeIsMadeAgain(t *testing.T) {
+	h := newReviving(t)
+	ctx := context.Background()
+	task, sid := h.settled(t)
+	lost := []string{"m1"}
+	h.records.LostWakes = func(_ context.Context, session string) ([]string, error) {
+		if session != sid {
+			return nil, nil
+		}
+		return lost, nil
+	}
+	h.revive(t, time.Minute)
+	if len(h.told) != 1 || !strings.HasPrefix(h.told[0], message.SessionAddress(sid)+": ") || !strings.Contains(h.told[0], "try 1 of 3") {
+		t.Fatalf("not woken again: %v", h.told)
+	}
+	for i, wait := range []time.Duration{8 * time.Minute, 32 * time.Minute} {
+		h.revive(t, wait-time.Second)
+		if len(h.told) != i+1 {
+			t.Fatalf("try %d before its wait: %v", i+2, h.told)
+		}
+		h.revive(t, time.Second)
+		if len(h.told) != i+2 {
+			t.Fatalf("try %d not made: %v", i+2, h.told)
+		}
+	}
+	h.revive(t, 32*time.Minute)
+	if len(h.escalated) != 1 || !strings.Contains(h.escalated[0], "ended before its first turn") {
+		t.Fatalf("not escalated after three tries: %v", h.escalated)
+	}
+	if got, _, _ := h.records.Task(ctx, task.ID); got.State != records.Escalated {
+		t.Fatalf("the task: %s", got.State)
+	}
+	// Once handed its messages, nothing is lost: nothing is done.
+	lost = nil
+	if _, err := h.records.SetStateAs(ctx, "owner", task.ID, records.Open, ""); err != nil {
+		t.Fatal(err)
+	}
+	if n := h.revive(t, time.Minute); n != 0 {
+		t.Fatalf("acted on a session with nothing lost: %v", h.told)
+	}
+}

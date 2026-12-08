@@ -262,6 +262,13 @@ type Session struct {
 	TurnError  string    `json:"turn_error,omitempty"`
 	Retries    int       `json:"retries,omitempty"`
 	RetriedAt  time.Time `json:"retried_at,omitzero"`
+	// AskedToFinish is when the dispatcher asked it to finish its open
+	// task, or say what it waits on, after a turn that ended well left
+	// the task open and nothing came of it; IdleTold when the owner was
+	// told it went on so (review M2). Each once while the task does not
+	// change.
+	AskedToFinish time.Time `json:"asked_to_finish,omitzero"`
+	IdleTold      time.Time `json:"idle_told,omitzero"`
 	// Wakes are the conditions it waits on, as its runner set them.
 	Wakes    []Wake    `json:"wakes,omitempty"`
 	Commands []Command `json:"commands,omitempty"`

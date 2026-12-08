@@ -492,3 +492,44 @@ func TestR6AMessageResumesASessionWhoseTaskFinished(t *testing.T) {
 		t.Errorf("the sender was told %q", res.Detail)
 	}
 }
+
+// R6 (review M1): a wake whose pod ended before the session was handed
+// its message is lost: once its task has ended, with no other wake open,
+// the message is named for the runner to wake the session again; not
+// while a wake runs, nor once the message is taken.
+func TestR6ALostWakeIsNamed(t *testing.T) {
+	s, cl, inst := messaging(t)
+	ctx := context.Background()
+	cl.agents["life"] = message.AgentInfo{Name: "life", Class: "agent-life", Deadline: time.Hour}
+	s.Lifecycle = &fakeLifecycle{ended: map[string]bool{}, timeout: time.Hour}
+	p := pod("life", "life-pod-1")
+	cl.set(p.Pod, true)
+	if err := s.Present(ctx, p, message.Presence{Session: "sess-1", Kind: "headless", State: message.Idle}); err != nil {
+		t.Fatal(err)
+	}
+	cl.set(p.Pod, false)
+	res, err := s.Send(ctx, message.Caller{Owner: true}, "", "session/sess-1", "your child has ended", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wake := message.TaskPrefix + res.ID
+	eventually(t, "the wake runs", func() bool {
+		st, err := inst.Explain(ctx, wake)
+		return err == nil && st.State == dispatch.Running
+	})
+	if lost, err := s.LostWakes(ctx, "sess-1"); err != nil || len(lost) != 0 {
+		t.Fatalf("a wake that runs is lost: %v %v", lost, err)
+	}
+	finish(t, inst, wake+"#1", dispatch.OutcomeFailed, nil)
+	eventually(t, "the wake failed", func() bool {
+		st, err := inst.Explain(ctx, wake)
+		return err == nil && st.State == dispatch.Failed
+	})
+	if lost, err := s.LostWakes(ctx, "sess-1"); err != nil || len(lost) != 1 || lost[0] != res.ID {
+		t.Fatalf("the lost wake's message: %v %v", lost, err)
+	}
+	emit(t, inst, deliveredEvent(res.ID))
+	if lost, err := s.LostWakes(ctx, "sess-1"); err != nil || len(lost) != 0 {
+		t.Fatalf("a message taken is lost: %v %v", lost, err)
+	}
+}

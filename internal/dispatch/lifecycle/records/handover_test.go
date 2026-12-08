@@ -338,3 +338,50 @@ func TestR4AHandedOverTaskKeepsItsSessionsProfile(t *testing.T) {
 		t.Fatalf("the next session's scope: %q", next.Profile.Scope)
 	}
 }
+
+// R7 (review M3): a task held after its hand-over that the owner sets open
+// goes on in a new session when no limit holds it, and is refused, saying
+// how to give it more, while one does; one set open before this was so is
+// continued by an extend with nothing.
+func TestR7AHeldTaskSetOpenGoesOn(t *testing.T) {
+	s, _, c, _ := newService(t)
+	s.HandoverWait = 10 * time.Minute
+	s.CutAfter = 20 * time.Minute
+	ctx := context.Background()
+	tk := must[Task](t)(s.Create(ctx, owner, NewTask{Title: "timed", Done: "d", Agent: "platform", Deadline: c.now().Add(time.Hour), Budget: 1000}))
+	first := running(t, s, tk, "session-vol-1")
+	c.add(time.Hour)
+	must[int](t)(func() (int, error) { n, _, err := s.Handovers(ctx); return n, err }())
+	tk = must[Task](t)(s.Handover(ctx, agent("platform"), first.ID, tk.ID, "Done: half."))
+	if tk.State != Escalated {
+		t.Fatalf("not held: %+v", tk)
+	}
+	if _, err := s.SetState(ctx, owner, "", tk.ID, Open, ""); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "task extend "+tk.ID) {
+		t.Fatalf("set open while its deadline holds it: %v", err)
+	}
+	// Its deadline lifted, as a record from before this rule (set open
+	// with no session after): an extend with nothing continues it.
+	held, _, _ := s.Task(ctx, tk.ID)
+	held.Deadline, held.State, held.Waits = time.Time{}, Open, ""
+	must0(t, s.Store.Update(ctx, func(tx Tx) error { return tx.PutTask(held) }))
+	tk = must[Task](t)(s.Extend(ctx, owner, tk.ID, 0, time.Time{}))
+	if tk.State != Open || len(tk.Sessions) != 2 || tk.Handovers[0].To != tk.Sessions[1] {
+		t.Fatalf("an open held task extended with nothing: %+v", tk)
+	}
+	// Held again, at its budget: set open once the budget is raised
+	// goes on at once.
+	second := running(t, s, tk, "session-vol-1")
+	must0(t, s.Observe(ctx, map[string]Seen{second.ID: {Seq: 1, Agent: "platform", Last: c.now(), Prompt: 10, Weighted: 1200}}))
+	must[int](t)(func() (int, error) { n, _, err := s.Handovers(ctx); return n, err }())
+	tk = must[Task](t)(s.Handover(ctx, agent("platform"), second.ID, tk.ID, "Done: more."))
+	if tk.State != Escalated || len(tk.Sessions) != 2 {
+		t.Fatalf("not held at the budget: %+v", tk)
+	}
+	raised, _, _ := s.Task(ctx, tk.ID)
+	raised.Budget = 5000
+	must0(t, s.Store.Update(ctx, func(tx Tx) error { return tx.PutTask(raised) }))
+	tk = must[Task](t)(s.SetState(ctx, owner, "", tk.ID, Open, ""))
+	if tk.State != Open || len(tk.Sessions) != 3 || tk.Handovers[1].To != tk.Sessions[2] {
+		t.Fatalf("set open, no limit holding it: %+v", tk)
+	}
+}

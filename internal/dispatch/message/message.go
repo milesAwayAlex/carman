@@ -1052,6 +1052,38 @@ func (s *Service) openTaskFor(ctx context.Context, session string) (string, bool
 	return "", false, nil
 }
 
+// LostWakes are the messages for a session that a wake of it was started
+// for and that it was never handed: the wake's task ended (its pod failed,
+// was evicted, or gave up waiting for the volume, before a turn) and no
+// wake of the session is open now (review M1). The runner wakes it again.
+func (s *Service) LostWakes(ctx context.Context, session string) ([]string, error) {
+	if _, open, err := s.openTaskFor(ctx, session); err != nil || open {
+		return nil, err
+	}
+	recs, err := s.Store.Unmarked(ctx, []string{SessionAddress(session)}, "delivered", 50)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, r := range recs {
+		var m Message
+		if json.Unmarshal(r.Data, &m) != nil || m.To != SessionAddress(session) {
+			continue
+		}
+		st, err := s.Store.Explain(ctx, TaskPrefix+m.ID)
+		if errors.Is(err, dispatch.ErrNotFound) {
+			continue // no wake of its own: it waits for another's, or is held
+		}
+		if err != nil {
+			return nil, err
+		}
+		if st.State == dispatch.Done || st.State == dispatch.Failed {
+			out = append(out, m.ID)
+		}
+	}
+	return out, nil
+}
+
 // Answer sends what a run started for a message ended with, as the answer
 // to it, unless the session answered it by itself. A failed run whose last
 // words are the plan's usage limit is told as that (limited).
