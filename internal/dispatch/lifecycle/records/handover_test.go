@@ -385,3 +385,43 @@ func TestR7AHeldTaskSetOpenGoesOn(t *testing.T) {
 		t.Fatalf("set open, no limit holding it: %+v", tk)
 	}
 }
+
+// R6 (review M4): a hand-over that would go on while a step of the tiers
+// is in flight on the session's storage does not start the next session
+// on an empty volume: the task waits for the step, and StartHeld goes on
+// once it is done, from the volume it left or the cold copy it made.
+func TestR6AHandOverWaitsForItsStoragesStep(t *testing.T) {
+	for _, after := range []string{"hot", "cold"} {
+		s, _, _, _ := newService(t)
+		ctx := context.Background()
+		tk := top(t, s, owner, "x")
+		first := running(t, s, tk, "session-vol-1")
+		must[Session](t)(s.SessionEvent(ctx, first.ID, "x", nil, func(x *Session) error {
+			x.Tier, x.Tiering = TierHot, &Tiering{Op: "copy", Ref: "copy-1", Started: time.Now()}
+			return nil
+		}))
+		tk = must[Task](t)(s.Handover(ctx, agent("platform"), first.ID, tk.ID, "Done: A."))
+		if tk.State != Waiting || !strings.HasPrefix(tk.Waits, WaitsRoom) || !strings.Contains(tk.Waits, "copy") || len(tk.Sessions) != 1 || tk.Handovers[0].To != "" {
+			t.Fatalf("handed over during a copy: %s %q, sessions %v, to %q", tk.State, tk.Waits, tk.Sessions, tk.Handovers[0].To)
+		}
+		if n, err := s.StartHeld(ctx); err != nil || n != 0 {
+			t.Fatalf("went on during the copy: %d %v", n, err)
+		}
+		must[Session](t)(s.SessionEvent(ctx, first.ID, "x", nil, func(x *Session) error {
+			x.Tiering = nil
+			if after == "cold" {
+				x.Tier, x.Volume, x.Cold = TierCold, "", &Copy{Snapshot: "5e5e"}
+			}
+			return nil
+		}))
+		if n, err := s.StartHeld(ctx); err != nil || n != 1 {
+			t.Fatalf("did not go on once the copy ended (%s): %d %v", after, n, err)
+		}
+		tk, _, _ = s.Task(ctx, tk.ID)
+		h := tk.Handovers[0]
+		if tk.State != Open || len(tk.Sessions) != 2 || h.To != tk.Sessions[1] ||
+			(after == "hot" && h.Volume != "session-vol-1") || (after == "cold" && h.FromCopy != "5e5e") {
+			t.Fatalf("went on (%s): %+v %+v", after, tk, h)
+		}
+	}
+}
