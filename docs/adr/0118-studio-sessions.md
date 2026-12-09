@@ -91,8 +91,10 @@ usable only for `sessions` (`dispatcher.yaml:224`), as does the dreamer's
 check (`_helpers.tpl:242`); and `DISPATCHER_LIFECYCLE_AGENTS` carries
 names with no kind (`cmd/dispatcher/lifecycle.go:22-30`). Each takes
 `attended` as `sessions`. The dispatcher is given which lifecycle agents
-are attended (`NAME:attended` in that variable), and `records` and
-`runner` ask it where the rules below differ.
+are attended in a variable of its own, `DISPATCHER_ATTENDED_AGENTS`,
+each with the node directories a conversation's `--dir` may be in (as
+built in slice 1; `DISPATCHER_LIFECYCLE_AGENTS` keeps its plain
+names), and `records` and `runner` ask it where the rules below differ.
 
 Not converting the desk in place keeps every rule that decides by an
 agent's single kind as it is. It costs a second entry while both exist,
@@ -224,8 +226,11 @@ and compaction. For a conversation they say:
 
 Every headless turn of a conversation is given the same words, with
 guard 2's (section 4), and not `lifeNote`'s "you must end your task".
-The dispatcher refuses `task finish`, and `task state` to an end, on a
-conversation's task from anyone but the owner and his machine. Without
+The dispatcher refuses `task finish` on a conversation's task from
+anyone but the owner and his machine (`task state` sets only open,
+waiting or escalated, so it ends no task; `task cancel` is the owner's,
+the parent's or the creator's, which a conversation's session is not).
+Without
 that, "wrap it up" could make the session finish its task, and the pod
 would end under him at its next report (`supervisor.go:325-327`).
 
@@ -310,9 +315,13 @@ he is the guard while he is attached. Two limits hold the rest:
   - routing does not wake a conversation whose away budget is spent. The
     check goes before the `Running` check (`message.go:880-930`), with a
     wait of its own kind (`away-spent`, as `handed-over` is one today);
-  - its sender is told at once that it waits for the owner;
-  - at his attach, the waiting messages are routed again (`RouteWaiting`,
-    `deliver.go:532`) and reach the session he is in.
+  - its sender is told at once that it waits for the owner, and not told
+    it again after ten minutes: `tellWaited` (`message/refused.go:372-420`,
+    `TellWaiting`) passes over a message waiting as `away-spent`;
+  - at his attach, the away count is reset first, and then the waiting
+    messages are routed again (`RouteWaiting`, `deliver.go:532`) and reach
+    the session he is in. In the other order the routing would meet the
+    spent count and leave them waiting again.
 
   `take` needs no change: the pod has ended. Children already running
   go on within what they reserved.
@@ -597,7 +606,7 @@ about 20M).
    - `lifecycle: attended` in the chart: accepted where `sessions` is
      (`dispatcher.yaml:224, 313`, `_helpers.tpl:242`), refused with
      `interactive` and `addsItems`; the kind given to the dispatcher
-     (`NAME:attended` in `DISPATCHER_LIFECYCLE_AGENTS`).
+     (`DISPATCHER_ATTENDED_AGENTS`, with each one's node directories).
    - `Task.Name` and `Task.Dir`, checked against the agent's node
      directories; the supervisor taking the profile's `Cwd` in its three
      places (`supervisor.go:582, 657`, `supervisor/attach.go:199`).
@@ -605,9 +614,8 @@ about 20M).
      with no start (`Begin` split).
    - The messaging name from the task's name; the peers query keeping an
      open conversation's latest session.
-   - The conversation's words at `SessionStart`; `task finish` and an
-     ending `task state` refused on a conversation's task but by the
-     owner and his machine.
+   - The conversation's words at `SessionStart`; `task finish` refused
+     on a conversation's task but by the owner and his machine.
    - `carman go --new` and `--close` for an attended agent.
 
    Files: `records`, `runner`, `supervisor`, `api/lifecycle.go`,
@@ -626,7 +634,8 @@ about 20M).
    - The away budget as a tree budget while he is away: children and
      extensions reserved out of it; the cut, ending the pod; routing's
      check before `Running`, its wait kind `away-spent` and the sender's
-     notice; `RouteWaiting` at his attach.
+     notice, told once (`tellWaited` passing over `away-spent`); at his
+     attach the count reset, then `RouteWaiting`.
 
    Files: `records/handover.go`, `limits.go`, `service.go`,
    `followup.go`, `runner/revive.go`, `runner.go`, `attach.go`, `tiers`,
