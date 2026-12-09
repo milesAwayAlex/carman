@@ -134,8 +134,9 @@ allowed and refused Jobs as server dry runs: the agent's own, another
 agent's, the whole home, `.claude`, read-write transcripts,
 `subPathExpr`, a second name, an init container, a device in a second
 container, a session volume as a device (allowed), another kind's Job,
-the agent's own template as a Job that is not a session's, and the
-backup's, read-only and read-write. (A subpath with `..`, and a volume
+read-write and read-only, the agent's own template as a Job that is not
+a session's, and the backup's, read-only and read-write. Each refusal
+must come from the rule expected, by its message. (A subpath with `..`, and a volume
 both mounted and taken as a device in one container, the API refuses
 before any policy.)
 
@@ -351,9 +352,10 @@ Each slice is on its own `slice/` branch and merged when `scripts/test.sh
      Job, a session volume as a device and the backup's read-only Job
      admitted; another agent's, no label, the whole home, `.claude`,
      `projects` read-write, `subPathExpr`, the claim under a second name,
-     an init container, a device, another kind's Job, the director's
-     template as a Job that is not a session's, and the backup's
-     read-write Job refused. It runs on the owner's machine and must pass
+     an init container, a device, another kind's Job (read-write, and
+     read-only as an agent's account), the director's template as a Job
+     that is not a session's, and the backup's read-write Job refused,
+     each by the rule expected. It runs on the owner's machine and must pass
      before any deploy with `workFrom`.
    - `scripts/test.sh` renders an attended agent with a grant usable
      through the queue's agent. It refuses one whose grant only another
