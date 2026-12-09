@@ -67,14 +67,21 @@ func priorityCmd(ctx context.Context, c *api.Client, pos []string, flags map[str
 		}
 		return set(budget.Priority{Name: pos[0], Removed: true})
 	case "add":
-		if err := need(2, "add NAME 'WHAT' [--hard] [--tier T|--model M] [--scope repo:HOST/OWNER/NAME] [--first]"); err != nil {
+		if err := need(2, "add NAME 'WHAT' [--hard] [--tier T|--model M] [--scope repo:HOST/OWNER/NAME] [--agent A] [--budget TOKENS] [--first]"); err != nil {
 			return err
 		}
 		// The session is said for an agent's item, which records it; the
 		// owner's machine's items are its own, and it is not kept there.
-		ch := budget.Change{Priority: pos[0], Title: strings.Join(pos[1:], " "), Model: one(flags, "model", ""), Tier: one(flags, "tier", ""), Effort: one(flags, "effort", ""), Kind: one(flags, "kind", ""), Scope: one(flags, "scope", ""), First: first, Session: session(flags)}
+		ch := budget.Change{Priority: pos[0], Title: strings.Join(pos[1:], " "), Model: one(flags, "model", ""), Tier: one(flags, "tier", ""), Effort: one(flags, "effort", ""), Kind: one(flags, "kind", ""), Scope: one(flags, "scope", ""), Agent: one(flags, "agent", ""), First: first, Session: session(flags)}
 		if hard {
 			ch.Hard = &hard
+		}
+		if b := one(flags, "budget", ""); b != "" {
+			n, err := parseTokens(b)
+			if err != nil || n <= 0 {
+				return errors.New("--budget is a number of weighted tokens above 0 (5000000, 5M or 800k)")
+			}
+			ch.Budget = n
 		}
 		return item(ch)
 	case "start", "done", "drop", "first", "again":
@@ -125,6 +132,12 @@ func priorityItemLine(it budget.Item) string {
 	}
 	if it.Scope != "" {
 		s += " (scope " + it.Scope + ")"
+	}
+	if it.Agent != "" {
+		s += " (for agent " + it.Agent + ")"
+	}
+	if it.Budget > 0 {
+		s += " (budget " + tokenCount(it.Budget) + ")"
 	}
 	if it.By != "" && it.State != budget.Waiting {
 		s += ", by " + it.By

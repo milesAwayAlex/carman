@@ -100,6 +100,10 @@ type Message struct {
 	// Scope is the repository the run it starts has its memory about
 	// (CMEM_SCOPE), where the queue's item named one (ADR 0111).
 	Scope string `json:"scope,omitempty"`
+	// Budget is the budget, in weighted tokens, of the task a message to
+	// a lifecycle agent becomes, where the queue's item named one (ADR
+	// 0117); a sender cannot say it.
+	Budget int64 `json:"budget,omitempty"`
 	// Resends is the message this one sends again, after a limit.
 	Resends string `json:"resends,omitempty"`
 	// AddedBy, on an item of the owner's queue, is the agent that added
@@ -578,6 +582,9 @@ type SendOptions struct {
 	Kind string
 	// Scope: the repository its run's memory is about (SendQueued only).
 	Scope string
+	// Budget: its task's budget in weighted tokens, where it becomes a
+	// lifecycle task (SendQueued only).
+	Budget int64
 	// AddedBy and AddedSession: the agent, and its session, that added the
 	// queue's item on the owner's behalf (SendQueued only).
 	AddedBy      string
@@ -622,7 +629,7 @@ func (s *Service) send(ctx context.Context, c Caller, session, given, body, answ
 	if len(body) > 64<<10 {
 		return Result{}, fmt.Errorf("%w: a message is at most 64 KiB; put more in a file or a repository and send where it is", ErrInvalid)
 	}
-	m := Message{ID: newID(), Given: given, Body: body, Answers: answers, Sent: s.now().UTC(), AgainAfterLimit: o.AgainAfterLimit, Model: o.Model, Effort: o.Effort, Tier: o.Tier, Kind: o.Kind, Scope: o.Scope, AddedBy: o.AddedBy, AddedSession: o.AddedSession}
+	m := Message{ID: newID(), Given: given, Body: body, Answers: answers, Sent: s.now().UTC(), AgainAfterLimit: o.AgainAfterLimit, Model: o.Model, Effort: o.Effort, Tier: o.Tier, Kind: o.Kind, Scope: o.Scope, Budget: o.Budget, AddedBy: o.AddedBy, AddedSession: o.AddedSession}
 	if m.Kind != "" && !KindRe.MatchString(m.Kind) {
 		return Result{}, fmt.Errorf("%w: a kind is a short lowercase word (letters, digits and dashes, at most 32)", ErrInvalid)
 	}

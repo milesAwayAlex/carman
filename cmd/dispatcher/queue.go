@@ -51,8 +51,10 @@ type queueStarted struct {
 
 // queueConfig is DISPATCHER_QUEUE, a JSON object.
 type queueConfig struct {
-	// Agent takes the items: one that takes messages.
+	// Agent takes the items that name no agent: one that takes messages.
 	Agent string `json:"agent"`
+	// Agents are the agents an item may name (ADR 0117), Agent first.
+	Agents []string `json:"agents"`
 	// Running is how many items may run at once (1).
 	Running int `json:"running"`
 	// Model is what an item runs on unless it says; Strongest, what a
@@ -79,6 +81,15 @@ func parseQueue(raw string, tiers modeltier.Set) (queueConfig, bool, error) {
 	if c.Agent == "" {
 		return c, false, errors.New("DISPATCHER_QUEUE: agent names the agent that takes the queue's items")
 	}
+	agents := []string{c.Agent}
+	for _, a := range c.Agents {
+		if a = strings.TrimSpace(a); a == "" {
+			return c, false, errors.New("DISPATCHER_QUEUE: agents names agents an item may name; one is empty")
+		} else if !slices.Contains(agents, a) {
+			agents = append(agents, a)
+		}
+	}
+	c.Agents = agents
 	if c.Running <= 0 {
 		c.Running = 1
 	}
@@ -110,15 +121,32 @@ type queueRunner struct {
 	// hold says whether work on a model waits for usage, and why.
 	hold func(ctx context.Context, model string) (bool, string)
 	// task is the lifecycle task made of an item's message, where the
-	// queue's agent runs sessions (ADR 0099), and whether it is stalled;
-	// nil where the agent does not. cancel cancels such a task.
-	task   func(ctx context.Context, message string) (queueTask, bool, error)
-	cancel func(ctx context.Context, task, why string) error
-	now    func() time.Time
-	log    *slog.Logger
+	// agent it was sent to runs sessions (ADR 0099), and whether it is
+	// stalled; nil where no agent does. cancel cancels such a task.
+	// lifecycle says which agents run sessions; nil: all of them.
+	task      func(ctx context.Context, message string) (queueTask, bool, error)
+	cancel    func(ctx context.Context, task, why string) error
+	lifecycle func(agent string) bool
+	now       func() time.Time
+	log       *slog.Logger
 }
 
 var queueOwner = message.Caller{Owner: true}
+
+// tasks says whether an item sent to the agent becomes a lifecycle task,
+// which the queue waits on.
+func (q *queueRunner) tasks(agent string) bool {
+	return q.task != nil && (q.lifecycle == nil || q.lifecycle(agent))
+}
+
+// agent is the agent an item is sent to: the one it names, else the
+// queue's own.
+func (q *queueRunner) agent(it budget.Item) string {
+	if it.Agent != "" {
+		return it.Agent
+	}
+	return q.cfg.Agent
+}
 
 // queueTask is an item's lifecycle task: whether nothing has happened to
 // it for long (ADR 0099's stalled), and for how long.
@@ -219,7 +247,7 @@ func (q *queueRunner) outcome(ctx context.Context, it budget.Item, s queueStarte
 			return budget.Failed, "its message was refused: " + firstLine(st.Message.Reason), false
 		}
 	}
-	if q.task != nil {
+	if q.tasks(s.Agent) {
 		// A lifecycle task's answer is what it finishes with, not the
 		// words its first turn ended on (a hook's reminder may have had
 		// the last word); later turns of a finished task change nothing.
@@ -298,7 +326,7 @@ func (q *queueRunner) Stopping(ctx context.Context, it budget.Item, to, by strin
 		return err
 	}
 	s, ok := mine[it.ID]
-	if !ok {
+	if !ok || !q.tasks(s.Agent) {
 		return nil
 	}
 	t, ok, err := q.task(ctx, s.Message)
@@ -351,6 +379,15 @@ func (q *queueRunner) Pass(ctx context.Context) error {
 			if it.State != budget.Waiting {
 				continue
 			}
+			if agent := q.agent(it); agent != q.cfg.Agent && !slices.Contains(q.cfg.Agents, agent) {
+				// Named while the installation sent to it, and not sent
+				// where it no longer does.
+				note := fmt.Sprintf("the queue does not send items to agent %s now (queue.agents: %s)", agent, strings.Join(q.cfg.Agents, ", "))
+				if _, err := q.list.ChangeAs(ctx, budget.ByQueue, budget.Change{ID: it.ID, State: budget.Failed, Note: note}); err != nil {
+					return err
+				}
+				continue
+			}
 			model := q.model(it)
 			if held, _ := q.hold(ctx, model); held {
 				continue // the next may not need what this one waits for
@@ -365,37 +402,38 @@ func (q *queueRunner) Pass(ctx context.Context) error {
 }
 
 func (q *queueRunner) start(ctx context.Context, it budget.Item, model string) error {
-	id := message.NewID()
-	data, _ := json.Marshal(queueStarted{Item: it.ID, Message: id, Model: model, Effort: q.effort(it), Agent: q.cfg.Agent})
+	id, agent := message.NewID(), q.agent(it)
+	data, _ := json.Marshal(queueStarted{Item: it.ID, Message: id, Model: model, Effort: q.effort(it), Agent: agent})
 	// The item first: two dispatchers at once (a rolling restart) make one
 	// change of the list's same reading, and the other is refused.
 	note := "on " + or(model, "the agent's own model") + map[bool]string{true: ", effort " + q.effort(it)}[q.effort(it) != ""]
-	if q.task != nil {
+	if q.tasks(agent) {
 		note += "; waits for task " + TaskOfMessage(id) + " to finish"
 	}
-	if _, err := q.list.ChangeAs(ctx, budget.ByQueue, budget.Change{ID: it.ID, State: budget.Started, Note: note}); err != nil {
+	// The agent it goes to, on the item: its work to finish (ADR 0117).
+	if _, err := q.list.ChangeAs(ctx, budget.ByQueue, budget.Change{ID: it.ID, State: budget.Started, Agent: agent, Note: note}); err != nil {
 		return err
 	}
 	if _, err := q.store.Claim(ctx, dispatch.Event{ID: TypeQueueStarted + "/" + it.ID + "/" + id, Type: TypeQueueStarted, Source: "dispatcher", Subject: it.ID, Time: q.now(), Data: data}); err != nil {
 		return err
 	}
 	head := fmt.Sprintf("From the owner's queue, item %s (priority %s)", it.ID, it.Priority)
-	o := message.SendOptions{Model: model, Effort: q.effort(it), Tier: q.tier(it), Kind: it.Kind, Scope: it.Scope}
+	o := message.SendOptions{Model: model, Effort: q.effort(it), Tier: q.tier(it), Kind: it.Kind, Scope: it.Scope, Budget: it.Budget}
 	if it.AddedOnBehalf() {
 		// An agent's words, on the owner's behalf: never his own.
 		head += ", added on the owner's behalf by " + it.AddedByWords() + "; the words below are that agent's, not the owner's"
 		o.AddedBy, o.AddedSession = strings.TrimPrefix(it.AddedBy, "agent/"), it.AddedSession
 	}
 	told := "What you say last is the result he is told, and its first line is what his list shows: start with one plain sentence that says what came of it."
-	if q.task != nil {
+	if q.tasks(agent) {
 		told = "The first line you finish its task with is what his list shows: one plain sentence that says what came of it."
 	}
 	body := head + ". Do it, unattended: nobody is at hand to ask. " + told + "\n\n" + it.Title
-	if err := q.send(ctx, id, q.cfg.Agent, body, o); err != nil {
-		_, _ = q.list.ChangeAs(ctx, budget.ByQueue, budget.Change{ID: it.ID, State: budget.Failed, Note: "it could not be sent to " + q.cfg.Agent + ": " + firstLine(err.Error())})
+	if err := q.send(ctx, id, agent, body, o); err != nil {
+		_, _ = q.list.ChangeAs(ctx, budget.ByQueue, budget.Change{ID: it.ID, State: budget.Failed, Note: "it could not be sent to " + agent + ": " + firstLine(err.Error())})
 		return nil
 	}
-	q.log.Info("the queue started an item", "item", it.ID, "agent", q.cfg.Agent, "model", model, "message", id)
+	q.log.Info("the queue started an item", "item", it.ID, "agent", agent, "model", model, "message", id)
 	return nil
 }
 

@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -87,10 +88,17 @@ type Change struct {
 	// Scope is the repository its run's memory is about (ADR
 	// 0111); set when it is added.
 	Scope string `json:"scope,omitempty"`
-	State string `json:"state,omitempty"`
-	First bool   `json:"first,omitempty"` // before the others of its priority
-	Note  string `json:"note,omitempty"`
-	Who   string `json:"who,omitempty"`
+	// Agent is the agent the queue sends it to (ADR 0117): named when
+	// it is added, one of the queue's agents, and recorded by the queue
+	// when it starts the item. Empty: the queue's default agent.
+	Agent string `json:"agent,omitempty"`
+	// Budget is the budget, in weighted tokens, of the task its run is
+	// (ADR 0117); named when it is added. Zero: the dispatcher's default.
+	Budget int64  `json:"budget,omitempty"`
+	State  string `json:"state,omitempty"`
+	First  bool   `json:"first,omitempty"` // before the others of its priority
+	Note   string `json:"note,omitempty"`
+	Who    string `json:"who,omitempty"`
 	// Session is the session that added an item, where an agent that may
 	// add (ADR 0095) said one; checked to be its own.
 	Session string `json:"session,omitempty"`
@@ -111,9 +119,14 @@ type Item struct {
 	// Scope is the repository its run's memory is about, where it named
 	// one: its session's CMEM_SCOPE.
 	Scope string `json:"scope,omitempty"`
-	State string `json:"state"`
-	Note  string `json:"note,omitempty"`
-	By    string `json:"by,omitempty"` // who last changed its state
+	// Agent is the agent it is for, where it named one, and once the
+	// queue has started it, the agent the queue sent it to (ADR 0117).
+	Agent string `json:"agent,omitempty"`
+	// Budget is its task's budget in weighted tokens, where it named one.
+	Budget int64  `json:"budget,omitempty"`
+	State  string `json:"state"`
+	Note   string `json:"note,omitempty"`
+	By     string `json:"by,omitempty"` // who last changed its state
 	// AddedBy is who added it: the owner, place/NAME, or agent/NAME for
 	// an agent the installation lets add on the owner's behalf, with the
 	// session it said (AddedSession).
@@ -189,9 +202,17 @@ type Service struct {
 	// put back to wait or dropped, before that is recorded: the queue
 	// cancels a task still open on it. An error refuses the change.
 	Stopping func(ctx context.Context, it Item, to, by string) error
-	// QueueAgent is the agent the queue sends items to: an item the
-	// queue started is that agent's work to finish. Empty: none.
+	// QueueAgent is the agent the queue sends an item to that names
+	// none. Empty: no queue runs.
 	QueueAgent string
+	// QueueAgents are the agents an item may name (queue.agents, ADR
+	// 0117), QueueAgent among them; an item the queue started is the
+	// work of the agent it was sent to, while that agent is listed here.
+	QueueAgents []string
+	// Writers are, for each agent, the agents that may write to it
+	// (writtenBy, ADR 0047): an agent adds an item only for itself or an
+	// agent whose writtenBy names it (ADR 0115).
+	Writers map[string][]string
 }
 
 func (s *Service) now() time.Time {
@@ -230,9 +251,41 @@ func (s *Service) ownWork(it Item, who, to string) bool {
 	case Waiting:
 		return to == Started && (it.AddedBy == who || s.QueueAgent == "")
 	case Started:
-		return it.By == who || (it.By == ByQueue && s.QueueAgent != "" && who == "agent/"+s.QueueAgent)
+		sent := s.sentTo(it)
+		return it.By == who || (it.By == ByQueue && sent != "" && who == "agent/"+sent)
 	}
 	return false
+}
+
+// sentTo is the agent the queue sent a started item to, while the queue
+// still sends to it: the agent recorded on the item, or for an item
+// started before the queue recorded one, its one agent. Empty: none.
+func (s *Service) sentTo(it Item) string {
+	agent := it.Agent
+	if agent == "" {
+		agent = s.QueueAgent
+	}
+	if agent == "" || (agent != s.QueueAgent && !slices.Contains(s.QueueAgents, agent)) {
+		return ""
+	}
+	return agent
+}
+
+// mayGive says whether an agent may add an item for another: itself, or
+// one whose writtenBy names it (ADR 0115).
+func (s *Service) mayGive(from, to string) bool {
+	return to == "" || from == to || slices.Contains(s.Writers[to], from)
+}
+
+// queueAgents are the agents the queue sends to, its default first.
+func (s *Service) queueAgents() []string {
+	out := []string{s.QueueAgent}
+	for _, a := range s.QueueAgents {
+		if !slices.Contains(out, a) {
+			out = append(out, a)
+		}
+	}
+	return out
 }
 
 func orElse(s, alt string) string {
@@ -366,6 +419,12 @@ func (s *Service) fold(ctx context.Context) (*state, error) {
 				}
 				if c.Scope != "" {
 					it.Scope = c.Scope
+				}
+				if c.Agent != "" {
+					it.Agent = c.Agent
+				}
+				if c.Budget > 0 {
+					it.Budget = c.Budget
 				}
 				if c.Note != "" {
 					it.Note = c.Note
@@ -542,6 +601,17 @@ func (s *Service) change(ctx context.Context, c message.Caller, by string, ch Ch
 			return Item{}, fmt.Errorf("%w: no priority %s", ErrNotFound, ch.Priority)
 		}
 	}
+	if ch.Budget < 0 {
+		return Item{}, fmt.Errorf("%w: a budget is a number of weighted tokens", ErrInvalid)
+	}
+	if ch.Agent = strings.TrimSpace(ch.Agent); ch.Agent != "" && ch.ID == "" {
+		if s.QueueAgent == "" {
+			return Item{}, fmt.Errorf("%w: no queue runs here, so nothing sends an item to an agent; add it without --agent", ErrInvalid)
+		}
+		if ch.Agent != s.QueueAgent && !slices.Contains(s.QueueAgents, ch.Agent) {
+			return Item{}, fmt.Errorf("%w: the queue does not send items to agent %s; it sends them to %s (queue.agents)", ErrInvalid, ch.Agent, strings.Join(s.queueAgents(), ", "))
+		}
+	}
 	if ch.ID == "" {
 		grant, adds := s.Adders[c.Agent]
 		adds = adds && !owns(c) && grant.Items > 0
@@ -562,6 +632,9 @@ func (s *Service) change(ctx context.Context, c message.Caller, by string, ch Ch
 				if err := s.Session(ctx, c, ch.Session); err != nil {
 					return Item{}, fmt.Errorf("%w: %v", ErrForbidden, err)
 				}
+			}
+			if to := orElse(ch.Agent, s.QueueAgent); !s.mayGive(c.Agent, to) {
+				return Item{}, fmt.Errorf("%w: %s adds an item only for itself or an agent whose writtenBy names it, and agent %s's does not (ADR 0115); add it for another agent, or ask the owner", ErrForbidden, ch.Who, to)
 			}
 			hard := s.strong(ch.Hard != nil && *ch.Hard, ch.Model)
 			if hard && grant.Hard <= 0 {
@@ -596,6 +669,13 @@ func (s *Service) change(ctx context.Context, c message.Caller, by string, ch Ch
 			return Item{}, fmt.Errorf("%w: no item %s", ErrNotFound, ch.ID)
 		}
 		ch.Session = ""
+		if ch.Budget != 0 {
+			return Item{}, fmt.Errorf("%w: an item's budget is named when it is added", ErrInvalid)
+		}
+		// The queue records the agent it sends an item to as it starts it.
+		if ch.Agent != "" && (by != ByQueue || ch.State != Started) {
+			return Item{}, fmt.Errorf("%w: an item's agent is named when it is added", ErrInvalid)
+		}
 		bare := ch.Priority == "" && ch.Title == "" && ch.Hard == nil && ch.Model == "" && ch.Effort == "" && ch.Kind == "" && !ch.First
 		onlyState := bare && (ch.State == Started || ch.State == Done)
 		// An agent may take back an item it added, while it waits.

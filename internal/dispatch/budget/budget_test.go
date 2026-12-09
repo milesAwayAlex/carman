@@ -456,6 +456,8 @@ func TestR7AnAgentMarksOnlyItsOwnWork(t *testing.T) {
 	s := service()
 	s.QueueAgent = "worker"
 	s.Adders = map[string]Grant{"other": {Items: 5}}
+	// Its items go to the queue's agent, which it may write to (ADR 0115).
+	s.Writers = map[string][]string{"worker": {"other"}}
 	if _, err := s.Set(ctx, owner, Priority{Name: "platform", Share: 1}); err != nil {
 		t.Fatal(err)
 	}
@@ -511,5 +513,94 @@ func TestR7AnAgentMarksOnlyItsOwnWork(t *testing.T) {
 	s.QueueAgent = ""
 	if it, err := s.Change(ctx, agent, Change{ID: waits.ID, State: Started}); err != nil || it.State != Started {
 		t.Errorf("an agent taking an item where no queue runs: %+v %v", it, err)
+	}
+}
+
+// TestR2AnItemNamesItsAgentAndBudget (ADR 0117): an item may name one of
+// the queue's agents and a budget, both when it is added. An agent adds
+// one only for itself or an agent whose writtenBy names it (ADR 0115),
+// whether it names the agent or the queue's default takes it. The queue
+// records the agent it sends an item to, and that agent finishes it while
+// the queue still sends to it.
+func TestR2AnItemNamesItsAgentAndBudget(t *testing.T) {
+	ctx := context.Background()
+	s := service()
+	s.QueueAgent, s.QueueAgents = "assistant", []string{"assistant", "lead"}
+	s.Writers = map[string][]string{"assistant": {"platform"}, "lead": {"desk"}}
+	s.Adders = map[string]Grant{"desk": {Items: 5}, "platform": {Items: 5}}
+	if _, err := s.Set(ctx, owner, Priority{Name: "work", Share: 1}); err != nil {
+		t.Fatal(err)
+	}
+	led, err := s.Change(ctx, owner, Change{Priority: "work", Title: "lead it", Agent: "lead", Budget: 5_000_000})
+	if err != nil || led.Agent != "lead" || led.Budget != 5_000_000 {
+		t.Fatalf("the owner's item for the lead: %+v %v", led, err)
+	}
+	plain, err := s.Change(ctx, owner, Change{Priority: "work", Title: "the default's"})
+	if err != nil || plain.Agent != "" || plain.Budget != 0 {
+		t.Fatalf("the owner's item for the default: %+v %v", plain, err)
+	}
+	if _, err := s.Change(ctx, owner, Change{Priority: "work", Title: "x", Agent: "builder"}); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "assistant, lead") {
+		t.Fatalf("an item for an agent the queue does not send to: %v", err)
+	}
+	if _, err := s.Change(ctx, owner, Change{Priority: "work", Title: "x", Budget: -1}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("a budget below zero: %v", err)
+	}
+	desk := message.Caller{Agent: "desk", Pod: "agent-desk-0"}
+	platform := message.Caller{Agent: "platform", Pod: "agent-platform-0"}
+	desks, err := s.Change(ctx, desk, Change{Priority: "work", Title: "for the lead", Agent: "lead", Budget: 8_000_000})
+	if err != nil || desks.Agent != "lead" || desks.Budget != 8_000_000 || desks.AddedBy != "agent/desk" {
+		t.Fatalf("the desk's item for the lead, which it may write to: %+v %v", desks, err)
+	}
+	for _, c := range []struct {
+		what string
+		by   message.Caller
+		ch   Change
+	}{
+		{"the desk, for the default it may not write to", desk, Change{Priority: "work", Title: "x"}},
+		{"the platform, for the lead it may not write to", platform, Change{Priority: "work", Title: "x", Agent: "lead"}},
+	} {
+		if _, err := s.Change(ctx, c.by, c.ch); !errors.Is(err, ErrForbidden) || !strings.Contains(err.Error(), "writtenBy") {
+			t.Errorf("%s: %v; want forbidden", c.what, err)
+		}
+	}
+	if _, err := s.Change(ctx, platform, Change{Priority: "work", Title: "for the default"}); err != nil {
+		t.Fatalf("the platform's item for the default it may write to: %v", err)
+	}
+	// Named when added, and not after: by the owner neither.
+	for _, ch := range []Change{{ID: plain.ID, Agent: "lead"}, {ID: plain.ID, Budget: 1}, {ID: plain.ID, State: Started, Agent: "lead"}} {
+		if _, err := s.Change(ctx, owner, ch); !errors.Is(err, ErrInvalid) {
+			t.Errorf("changed after it was added: %+v: %v", ch, err)
+		}
+	}
+	// The queue records where it sends each; that agent finishes it, the
+	// other does not.
+	for id, to := range map[string]string{led.ID: "lead", desks.ID: "lead", plain.ID: "assistant"} {
+		if it, err := s.ChangeAs(ctx, ByQueue, Change{ID: id, State: Started, Agent: to}); err != nil || it.Agent != to || it.State != Started {
+			t.Fatalf("the queue starting %s for %s: %+v %v", id, to, it, err)
+		}
+	}
+	lead := message.Caller{Agent: "lead", Pod: "lead-0"}
+	assistant := message.Caller{Agent: "assistant", Pod: "assistant-0"}
+	if _, err := s.Change(ctx, assistant, Change{ID: led.ID, State: Done}); !errors.Is(err, ErrForbidden) {
+		t.Errorf("the default finished the lead's item: %v", err)
+	}
+	if it, err := s.Change(ctx, lead, Change{ID: led.ID, State: Done}); err != nil || it.State != Done {
+		t.Errorf("the lead finishing the item it was sent: %+v %v", it, err)
+	}
+	// Taken off the list: the agent no longer finishes what it was sent.
+	s.QueueAgents = []string{"assistant"}
+	if _, err := s.Change(ctx, owner, Change{Priority: "work", Title: "x", Agent: "lead"}); !errors.Is(err, ErrInvalid) {
+		t.Errorf("an item for an agent taken off the list: %v", err)
+	}
+	if _, err := s.Change(ctx, lead, Change{ID: desks.ID, State: Done}); !errors.Is(err, ErrForbidden) {
+		t.Errorf("an agent taken off the list finished what it was sent: %v", err)
+	}
+	if it, err := s.Change(ctx, assistant, Change{ID: plain.ID, State: Done}); err != nil || it.State != Done {
+		t.Errorf("the default finishing the item it was sent: %+v %v", it, err)
+	}
+	// Where no queue runs, nothing sends an item to an agent.
+	s.QueueAgent, s.QueueAgents = "", nil
+	if _, err := s.Change(ctx, owner, Change{Priority: "work", Title: "x", Agent: "lead"}); !errors.Is(err, ErrInvalid) {
+		t.Errorf("an item for an agent where no queue runs: %v", err)
 	}
 }
