@@ -108,6 +108,9 @@ func lifecycleOf(work context.Context, d *pgxdispatch.Dispatcher, messages *mess
 		s.Tell = func(ctx context.Context, to, body string) error {
 			return messages.FromDispatcher(ctx, to, body, message.Cause{})
 		}
+		// An ask, or a parent's extend: counted against the session whose
+		// command caused it (ADR new-unattended-limits).
+		s.TellFor = messages.FromDispatcherFor
 		// A top-level task's end, to the session that made it or added its
 		// item: never waits, nor opens a session (ADR 0117).
 		s.TellIfRunning = messages.FromDispatcherIfRunning

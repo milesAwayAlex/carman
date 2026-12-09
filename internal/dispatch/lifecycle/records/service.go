@@ -95,6 +95,10 @@ type Service struct {
 	// Tell sends a message from the dispatcher itself: a child's end to
 	// its parent's session. Nil tells nobody.
 	Tell func(ctx context.Context, to, body string) error
+	// TellFor sends as Tell does, a notice an agent's own command caused
+	// (an ask, a parent's extend): a run it starts counts against countsAs
+	// (ADR new-unattended-limits). Nil: Tell, counted against nobody.
+	TellFor func(ctx context.Context, to, body, countsAs string) error
 	// TellIfRunning sends a message from the dispatcher that never waits:
 	// a top-level task's end to the session that made it, or added its
 	// item (ADR 0117). One not running is not told. Nil tells nobody.

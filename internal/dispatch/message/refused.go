@@ -256,6 +256,13 @@ func (s *Service) FromDispatcher(ctx context.Context, to, body string, because C
 	return s.fromDispatcher(ctx, to, body, because)
 }
 
+// FromDispatcherFor sends a message from the dispatcher that an agent's
+// own command caused: a run it starts counts against countsAs, that
+// command's session (ADR new-unattended-limits).
+func (s *Service) FromDispatcherFor(ctx context.Context, to, body, countsAs string) error {
+	return s.fromDispatcherOf(ctx, Message{To: to, Body: body, CountsAs: countsAs}, Cause{})
+}
+
 // FromDispatcherIfRunning sends a message from the dispatcher that never
 // waits (ADR 0117): to a session running, delivered as any message is; to
 // one that is not, recorded as not told, and nothing opens, wakes or

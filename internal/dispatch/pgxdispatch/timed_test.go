@@ -258,7 +258,7 @@ func TestR2MessageAtATimeKeepsTheRulesAtItsTime(t *testing.T) {
 	recs, _ := inst.Last(ctx, message.TypeSent, 50)
 	for _, r := range recs {
 		var m message.Message
-		if json.Unmarshal(r.Data, &m) == nil && m.From == "dispatcher" && m.To == "session/sess-d" &&
+		if json.Unmarshal(r.Data, &m) == nil && m.From == "dispatcher" && m.To == "session/sess-d" && m.CountsAs == "session/sess-d" &&
 			strings.Contains(m.Body, "was not sent") && strings.Contains(m.Body, res.ID) && strings.Contains(m.Body, "run it") {
 			told++
 		}

@@ -419,7 +419,8 @@ func (s *Service) tellNotSent(ctx context.Context, t Timed, why string, now time
 	if t.Owner || t.From == "" {
 		return nil // the owner sees it in the log (dispatcher message ID)
 	}
-	m := Message{ID: newID(), From: "dispatcher", Agent: "dispatcher", To: t.From, Sent: now,
+	// Counted against the asker, as the timed message itself would be.
+	m := Message{ID: newID(), From: Dispatcher, Agent: Dispatcher, To: t.From, CountsAs: t.From, Sent: now,
 		Body: fmt.Sprintf("The message you asked at %s to have sent to %s at %s (%s) was not sent: %s\n\nIt began: %s",
 			t.Asked.UTC().Format("15:04 UTC"), t.Given, t.At.UTC().Format("15:04 UTC"), t.ID, why, firstWords(t.Body, 200))}
 	data, _ := json.Marshal(m)

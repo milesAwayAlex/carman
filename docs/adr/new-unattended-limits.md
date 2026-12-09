@@ -37,16 +37,59 @@ work waiting for him.
 
 ## Decision
 
-1. **The dispatcher's own messages are not counted against the run
-   limit, and are not held by it.** The limit is there to stop a
-   session in a loop, or one told to by text it read, starting runs
-   until the plan's limit. The dispatcher's messages are bounded by its
-   own rules (one tell per child's end, revive's backoff and its three
-   tries, the nudge's schedule). An agent's message is still counted
-   against its sender, as before. A message the dispatcher sends on for
-   another sender (a forward to the session that took a task over)
-   counts against that sender (`counts_as` on the message), so the
-   forward is no way around the limit.
+1. **A wake the dispatcher sends because of an agent's act counts
+   against the session whose act caused it. A wake the dispatcher sends
+   of its own accord is not counted, and is never held by the limit.**
+
+   The limit is there to stop a session in a loop, or one told to by
+   text it read, starting runs until the plan's limit. An agent's own
+   message is counted against its sender, as before. The dispatcher's
+   message carries the causing session (`counts_as`), and a run it
+   starts counts against that session. Each session keeps its own count:
+   the shared `dispatcher` counter does not come back. The wakes an
+   agent's act causes:
+   - a forward to the session that took a task over: the original's
+     sender, through any number of forwards;
+   - `task ask`, told to the giver: the asking session;
+   - `task extend` by a parent, told to the child: the parent's session.
+     An equal `--deadline` or `--children` is not refused, so this can
+     repeat. The owner's extend counts against nobody;
+   - a `dispatcher watch` notice when the watched session goes idle: the
+     watcher;
+   - what `/v1/limited` tells watchers and unanswered senders: the
+     session the pod said stopped. A pod may call it again with a fresh
+     key;
+   - the notice that a timed message was not sent: whoever asked for it.
+
+   A timed message at its time, and a message sent again after the
+   plan's limit, are sent as their original sender and count against it,
+   as before. A loop of asks and extends between a parent and a child is
+   therefore held at the limit, on each side's own count.
+
+   What the dispatcher sends of its own accord stays uncounted. Each has
+   a bound of its own:
+   - a child's end: once per child. Children are at most `maxChildren`
+     each, counting finished ones, and the tree is three deep: with the
+     default 10, at most 110 parent wakes per top-level task;
+   - revive: three tries, after 2, 8 and 32 minutes. A turn that ends
+     well resets them, so a session that breaks its own harness gets at
+     most one revive per two turns;
+   - the nudge: asked once, then the owner is told. It is armed again
+     only when the task changes, after 30 minutes of nothing: at most
+     about 48 a day per task;
+   - a decision's escalation: once per decision task;
+   - a hold at a limit, and hand-over asks: once per hold, with
+     hand-overs at most `sessions.handover.max`;
+   - limit warnings: once per threshold;
+   - a session cut by an error of the API: five tries at most, the wait
+     doubling (ADR 0080).
+
+   Messages that never start a run are not counted, as before: those to
+   a running session, and notices that never wait.
+
+   A forward held on its sender's count is now told to that sender,
+   once, where telling costs no run, with how to have it lifted. Before,
+   it was held silently on the `dispatcher` count.
 
 2. **An agent with `addsBudget` that names no budget gets that
    ceiling.** This covers a top-level task, a queue item or a message's
@@ -57,7 +100,8 @@ work waiting for him.
    owner's behalf, so the default spends nothing he had not allowed.
    `lifecycle.task.created` still says `budget_default`.
 
-Neither changes the chart or its defaults.
+Neither changes the chart's defaults. The chart now refuses an agent
+named `dispatcher`, the name of the dispatcher's own messages.
 
 ## Consequences
 
@@ -71,13 +115,31 @@ Neither changes the chart or its defaults.
   budget 0 where its agent has no ceiling, and the task made of it takes
   the message budget.
 
+## Later work
+
+- **Watching needs no right.** `dispatcher watch` needs no right over the
+  session it watches, and nothing caps how many watches there are. The
+  count now bounds the wakes a watch causes. Whether watching should
+  need `writtenBy` is open.
+- **Answers are uncounted.** One received message can be answered any
+  number of times, each at depth 1, and each answer can wake its
+  addressee. This was so before this ADR; only the addressee's budget
+  bounds it.
+- **The count is per session, not per agent.** Every child and every
+  follow-up session starts with a fresh count. This was so before.
+- **No test lists every sender.** Nothing tests each place that sends as
+  the dispatcher together with whether it counts, so a new place could
+  be added without deciding.
+
 ## Considered
 
 - **Raising `runsPerSender` to about 200**, the audit's stop-gap. This
   keeps one shared counter for unrelated agents' wakes and still ends at
   the owner. Not chosen.
-- **Counting the dispatcher's wakes per addressee task.** This bounds
-  something the dispatcher's own rules already bound. Not chosen.
+- **A limit on dispatcher wakes per addressee.** This would bound
+  every row above without a shared counter. It also holds a session's
+  wakes that it did not cause itself, such as its children's ends.
+  Counting against the cause holds the session that loops. Not chosen.
 - **Making the desk always name `--budget`.** This depends on every
   maker remembering it, and the ceiling is already the owner's word on
   what it may give. Not chosen.

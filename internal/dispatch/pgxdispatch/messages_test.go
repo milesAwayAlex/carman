@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"sync"
@@ -559,11 +560,12 @@ func TestR2DispatcherWakesAreNotCountedAgainstTheRunLimit(t *testing.T) {
 		t.Errorf("the third message's hold: %+v", last)
 	}
 
-	// Sent on by the dispatcher to the session that took a task over: held
-	// on the agent's count, not started under the dispatcher's.
+	// Sent on by the dispatcher, twice over, to the session that took a
+	// task over: held on the agent's count, not started under the
+	// dispatcher's, and the agent told once.
 	cl.agents["life"] = message.AgentInfo{Name: "life", Class: "agent-life", Deadline: time.Hour}
-	s.Lifecycle = &fakeLifecycle{ended: map[string]bool{"sess-old": true}, next: map[string]string{"sess-old": "sess-next"}, timeout: time.Hour}
-	for _, x := range []struct{ session, pod string }{{"sess-old", "life-pod-1"}, {"sess-next", "life-pod-2"}} {
+	s.Lifecycle = &fakeLifecycle{ended: map[string]bool{"sess-old": true}, next: map[string]string{"sess-old": "sess-mid", "sess-mid": "sess-next"}, timeout: time.Hour}
+	for _, x := range []struct{ session, pod string }{{"sess-old", "life-pod-1"}, {"sess-mid", "life-pod-1"}, {"sess-next", "life-pod-2"}} {
 		p := pod("life", x.pod)
 		cl.set(p.Pod, true)
 		if err := s.Present(ctx, p, message.Presence{Session: x.session, Kind: "headless", State: message.Idle}); err != nil {
@@ -572,15 +574,138 @@ func TestR2DispatcherWakesAreNotCountedAgainstTheRunLimit(t *testing.T) {
 	}
 	cl.set("life-pod-2", false)
 	orig := message.Message{ID: "1209-0700-0000fwd", From: "session/sess-a", Agent: "trial", To: "session/sess-old", Body: "one more", Sent: time.Now()}
-	if _, err := s.Route(ctx, orig); err != nil {
+	detail, err := s.Route(ctx, orig)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := inst.Explain(ctx, message.TaskPrefix+"fwd-"+orig.ID); !errors.Is(err, dispatch.ErrNotFound) {
+	if !strings.Contains(detail, "held there") {
+		t.Errorf("the forward's hold is not said: %q", detail)
+	}
+	if n := toldCount(t, inst, "session/sess-a", "Your message "+orig.ID+" was sent on", "is held there", "dispatch lift session/sess-a"); n != 1 {
+		t.Errorf("the sender is told its forward is held %d times", n)
+	}
+	if _, err := inst.Explain(ctx, message.TaskPrefix+"fwd-fwd-"+orig.ID); !errors.Is(err, dispatch.ErrNotFound) {
 		t.Errorf("the forward past the agent's limit started a run: %v", err)
 	}
 	held, _ := inst.OfTypeAbout(ctx, message.TypeHeld, "session/sess-a")
-	if len(held) != 2 || !strings.Contains(string(held[1].Data), "fwd-"+orig.ID) {
+	if len(held) != 2 || !strings.Contains(string(held[1].Data), "fwd-fwd-"+orig.ID) {
 		t.Errorf("held on the agent's count: %d", len(held))
+	}
+}
+
+// toldCount is how often the dispatcher told an address something
+// holding all of the words.
+func toldCount(t *testing.T, inst *Dispatcher, to string, words ...string) int {
+	t.Helper()
+	recs, err := inst.EventsOf(context.Background(), 0, message.TypeSent, 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, r := range recs {
+		var m message.Message
+		json.Unmarshal(r.Data, &m)
+		if m.From != message.Dispatcher || m.To != to {
+			continue
+		}
+		all := true
+		for _, w := range words {
+			all = all && strings.Contains(m.Body, w)
+		}
+		if all {
+			n++
+		}
+	}
+	return n
+}
+
+// TestR2NoticesAnAgentsCommandCausesAreCounted (ADR new-unattended-limits):
+// a notice an agent's own command causes (an ask, a parent's extend, a
+// watch) counts against that command's session, each on its own count:
+// a parent and child that ask and extend in a loop are held at the
+// limit, and the dispatcher's own wakes stay uncounted.
+func TestR2NoticesAnAgentsCommandCausesAreCounted(t *testing.T) {
+	s, cl, inst := messaging(t)
+	s.RunsPerSender, s.RunsPeriod = 2, time.Hour
+	ctx := context.Background()
+	// A child asks its parent and the parent extends it, each a wake of a
+	// session not running: a run each, until each side's count is spent.
+	for i := range 3 {
+		if err := s.FromDispatcherFor(ctx, "agent/trial", "Session sess-kid of task k asks for more", "session/sess-kid"); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.FromDispatcherFor(ctx, "agent/trial", "Task k was given more. Go on with it.", "session/sess-parent"); err != nil {
+			t.Fatal(err)
+		}
+		for _, who := range []string{"session/sess-kid", "session/sess-parent"} {
+			if held, _ := inst.OfTypeAbout(ctx, message.TypeHeld, who); len(held) != max(0, i-1) {
+				t.Errorf("round %d: %s held %d", i+1, who, len(held))
+			}
+		}
+	}
+	// A child's end told to its parent: uncounted still.
+	if err := s.FromDispatcher(ctx, "agent/trial", "Your task's child k is done", message.Cause{}); err != nil {
+		t.Fatal(err)
+	}
+	if held, _ := inst.OfTypeAbout(ctx, message.TypeHeld, message.Dispatcher); len(held) != 0 {
+		t.Errorf("the child's end was held")
+	}
+
+	// A watch's notice wakes the watcher on the watcher's count: held for
+	// a watcher that has spent it, started for one that has not.
+	s.Now = func() time.Time { return time.Date(2026, 11, 27, 9, 0, 0, 0, time.UTC) }
+	a, w, v := pod("trial", "pod-a"), pod("trial", "pod-w"), pod("trial", "pod-v")
+	start(t, s, cl, a, "sess-a", "alpha", message.Busy)
+	start(t, s, cl, w, "sess-w", "spent", message.Idle)
+	start(t, s, cl, v, "sess-v", "fresh", message.Idle)
+	for range 2 {
+		if _, err := s.Send(ctx, w, "sess-w", "agent/trial", "go", ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, x := range []struct {
+		c       message.Caller
+		session string
+	}{{w, "sess-w"}, {v, "sess-v"}} {
+		if _, err := s.Watch(ctx, x.c, x.session, "trial/alpha"); err != nil {
+			t.Fatal(err)
+		}
+		cl.set(x.c.Pod, false)
+	}
+	if err := s.Present(ctx, a, message.Presence{Session: "sess-a", Name: "alpha", Kind: "interactive", State: message.Idle}); err != nil {
+		t.Fatal(err)
+	}
+	if held, _ := inst.OfTypeAbout(ctx, message.TypeHeld, "session/sess-w"); len(held) != 1 {
+		t.Errorf("the spent watcher's wake: held %d", len(held))
+	}
+	if held, _ := inst.OfTypeAbout(ctx, message.TypeHeld, "session/sess-v"); len(held) != 0 {
+		t.Errorf("the fresh watcher's wake was held")
+	}
+	if runs, _ := inst.OfTypeAbout(ctx, message.TypeRun, "session/sess-v"); len(runs) != 1 {
+		t.Errorf("the fresh watcher's wake: counted %d", len(runs))
+	}
+
+	// A pod's word that its session stopped at the limit: what it tells
+	// a watcher counts against that session.
+	u := pod("trial", "pod-u")
+	start(t, s, cl, u, "sess-u", "watcher", message.Idle)
+	if _, err := s.Watch(ctx, u, "sess-u", "trial/alpha"); err != nil {
+		t.Fatal(err)
+	}
+	cl.set(u.Pod, false)
+	for range 2 {
+		if _, err := s.Send(ctx, a, "sess-a", "agent/trial", "go", ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.HarnessLimited(ctx, a, "sess-a", "stop-1", "You've hit your 5-hour limit · resets 10:40am (UTC)"); err != nil {
+		t.Fatal(err)
+	}
+	if held, _ := inst.OfTypeAbout(ctx, message.TypeHeld, "session/sess-a"); len(held) != 1 {
+		t.Errorf("the stop's tell past the stopped session's count: held %d", len(held))
+	}
+	if held, _ := inst.OfTypeAbout(ctx, message.TypeHeld, "session/sess-u"); len(held) != 0 {
+		t.Errorf("held on the watcher's count")
 	}
 }
 
@@ -650,6 +775,10 @@ func TestR2MessageRunAtLimit(t *testing.T) {
 	_ = json.Unmarshal(recs[0].Data, &resent)
 	if _, err := inst.Explain(ctx, message.TaskPrefix+resent.Again); err != nil {
 		t.Errorf("no run started for the message sent again: %v", err)
+	}
+	// Its run counts against its sender, as the original's did.
+	if runs, _ := inst.OfTypeAbout(ctx, message.TypeRun, "session/sess-a"); !strings.Contains(fmt.Sprint(runs), message.TypeRun+"/"+resent.Again) {
+		t.Errorf("the run of the message sent again is not counted against its sender")
 	}
 	if recs, _ := inst.OfTypeAbout(ctx, message.TypeResent, plain.ID); len(recs) != 0 {
 		t.Error("a message whose sender did not ask was sent again")

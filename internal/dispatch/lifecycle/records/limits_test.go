@@ -264,6 +264,41 @@ func TestR7ASessionAsksForMore(t *testing.T) {
 	}
 }
 
+// An ask, and a parent's extend, are told counted against the session
+// whose command caused them; the owner's extend and a child's end against
+// nobody (ADR new-unattended-limits).
+func TestR2AnAskAndAnExtendAreCountedAgainstTheirSession(t *testing.T) {
+	s, _, _, tl := newService(t)
+	var counted []string
+	s.TellFor = func(ctx context.Context, to, body, as string) error {
+		counted = append(counted, to+" as "+as)
+		return tl.tell(ctx, to, body)
+	}
+	ctx := context.Background()
+	pa := agent("platform")
+	root := must[Task](t)(s.Create(ctx, owner, NewTask{Title: "root", Done: "d", Agent: "platform", Budget: 10_000}))
+	rs := running(t, s, root, "vol-r")
+	k := must[Task](t)(child(t, s, root, "k", NewTask{Budget: 1000}))
+	ks := running(t, s, k, "vol-k")
+	must[string](t)(s.Ask(ctx, pa, ks.ID, k.ID, More{Budget: 2000}, "Left: the tests."))
+	must[Task](t)(s.Grant(ctx, pa, rs.ID, k.ID, More{Budget: 2000}))
+	must[Task](t)(s.Grant(ctx, owner, "", k.ID, More{Budget: 2500}))
+	want := []string{
+		message.SessionAddress(rs.ID) + " as " + message.SessionAddress(ks.ID),
+		message.SessionAddress(ks.ID) + " as " + message.SessionAddress(rs.ID),
+	}
+	if strings.Join(counted, "; ") != strings.Join(want, "; ") {
+		t.Fatalf("counted: %q; want %q", counted, want)
+	}
+	if w := asked(t, tl, ks.ID); !strings.Contains(w, "a budget of 2500 weighted tokens by owner") {
+		t.Errorf("the owner's extend was not told uncounted: %q", w)
+	}
+	must[Task](t)(s.Finish(ctx, pa, ks.ID, k.ID, Done, Result{First: "done"}))
+	if len(counted) != 2 || !strings.Contains(asked(t, tl, rs.ID), "is done: done") {
+		t.Errorf("a child's end: counted %q, told %q", counted, asked(t, tl, rs.ID))
+	}
+}
+
 // Past maxChildren a child is refused with how to go on; the owner, or
 // the parent's session up to its own, raises one task's.
 func TestR7MaxChildrenSaysHowToGoOnAndIsRaisedPerTask(t *testing.T) {

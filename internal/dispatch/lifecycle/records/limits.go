@@ -289,7 +289,7 @@ func (s *Service) Ask(ctx context.Context, c message.Caller, session, id string,
 		return "", err
 	}
 	if s.Tell != nil {
-		if err := s.Tell(ctx, to, body); err != nil {
+		if err := s.tellFor(ctx, to, body, message.SessionAddress(a.session)); err != nil {
 			// Not sent: not counted, so it may be said again at once.
 			if _, e := s.act(ctx, id, func(_ Tx, t *Task) (string, map[string]any, error) {
 				t.Asked = time.Time{}
@@ -412,7 +412,11 @@ func (s *Service) Grant(ctx context.Context, c message.Caller, session, id strin
 		}
 	}
 	if next == "" && !withdrawn && !m.empty() {
-		s.tellGiven(ctx, t, a.who, m)
+		as := "" // the owner's grant counts against nobody
+		if byParent {
+			as = message.SessionAddress(a.session)
+		}
+		s.tellGiven(ctx, t, a.who, as, m)
 	}
 	return t, nil
 }
@@ -466,8 +470,9 @@ func (s *Service) parentMay(tx Tx, t Task, m More, now time.Time) error {
 	return nil
 }
 
-// tellGiven tells a task's live session what it was given.
-func (s *Service) tellGiven(ctx context.Context, t Task, by string, m More) {
+// tellGiven tells a task's live session what it was given, a run it
+// starts counted against as (the parent's session that gave it).
+func (s *Service) tellGiven(ctx context.Context, t Task, by, as string, m More) {
 	if s.Tell == nil || latest(t) == "" || Finished(t.State) || heldOver(t) {
 		return
 	}
@@ -476,9 +481,18 @@ func (s *Service) tellGiven(ctx context.Context, t Task, by string, m More) {
 		return
 	}
 	body := fmt.Sprintf("Task %s was given %s by %s. Go on with it.", t.ID, m.words(), by)
-	if err := s.Tell(ctx, message.SessionAddress(ss.ID), body); err != nil {
+	if err := s.tellFor(ctx, message.SessionAddress(ss.ID), body, as); err != nil {
 		s.log("a session was not told what its task was given", "task", t.ID, "error", err)
 	}
+}
+
+// tellFor tells as Tell does, a run it starts counted against as where
+// TellFor is set and as is said.
+func (s *Service) tellFor(ctx context.Context, to, body, as string) error {
+	if s.TellFor != nil && as != "" {
+		return s.TellFor(ctx, to, body, as)
+	}
+	return s.Tell(ctx, to, body)
 }
 
 // heldForMore says a task is held after its latest session handed it over

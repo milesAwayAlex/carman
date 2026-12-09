@@ -211,7 +211,8 @@ func (s *Service) HarnessLimited(ctx context.Context, c Caller, session, key, wo
 			return nil
 		}
 		told[to] = true
-		m := Message{ID: newID(), From: "dispatcher", Agent: "dispatcher", To: to, Sent: s.now().UTC(), Body: body}
+		// Counted against the session its pod said stopped: the pod's act.
+		m := Message{ID: newID(), From: Dispatcher, Agent: Dispatcher, To: to, CountsAs: SessionAddress(x.ID), Sent: s.now().UTC(), Body: body}
 		data, _ := json.Marshal(m)
 		if err := s.Store.Emit(ctx, dispatch.Event{ID: TypeSent + "/" + m.ID, Type: TypeSent, Source: Source, Subject: m.ID, Data: data}); err != nil {
 			return err

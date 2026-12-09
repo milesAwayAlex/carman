@@ -116,9 +116,9 @@ type Message struct {
 	// Because, on a message the dispatcher sends of its own, is the event
 	// that made it send it.
 	Because *Cause `json:"because,omitempty"`
-	// CountsAs, on a message the dispatcher sends on for another sender
-	// (a forward), is that sender: a run it starts counts against its
-	// limit, as the original's would have.
+	// CountsAs, on a message the dispatcher sends because of a sender's
+	// own command (a forward, an ask, an extend, a watch), is that sender:
+	// a run it starts counts against its limit.
 	CountsAs string `json:"counts_as,omitempty"`
 	// Vouched: an agent's message the dispatcher vouched for (SendVouched,
 	// ADR 0058), which starts a task under no agent's grant.
@@ -999,7 +999,7 @@ func (s *Service) start(ctx context.Context, m Message, agent, session string, l
 	if limited, why, err := s.overLimit(ctx, m, task, lifted); err != nil {
 		return "", err
 	} else if limited {
-		reason := fmt.Sprintf("for %s; held: %s", what, why)
+		reason := fmt.Sprintf("for %s%s%s", what, heldMark, why)
 		if _, err := s.Store.Claim(ctx, s.waiting(m.ID, "limit", Wait{Reason: reason})); err != nil {
 			return "", err
 		}
@@ -1103,8 +1103,26 @@ func (s *Service) forward(ctx context.Context, m Message, from, to string) (stri
 		return "", err
 	}
 	if sent {
-		if _, err := s.Route(ctx, fm); err != nil {
+		detail, err := s.Route(ctx, fm)
+		if err != nil {
 			return "", err
+		}
+		if _, why, further := strings.Cut(detail, heldThere); further {
+			// Sent on again and held there, its sender told there.
+			reason += heldThere + why
+		} else if _, why, held := strings.Cut(detail, heldMark); held {
+			// Held on the original sender's count: told, so it can ask for a
+			// lift. A forward of a forward is told once, where it is held.
+			reason += heldThere + why
+			orig := m.ID
+			for strings.HasPrefix(orig, "fwd-") {
+				orig = strings.TrimPrefix(orig, "fwd-")
+			}
+			body := fmt.Sprintf("Your message %s was sent on to session %s, which took its task over, and is held there: %s\n\nIt began: %s",
+				orig, short(to), why, firstWords(m.Body, 200))
+			if err := s.tellSender(ctx, Message{ID: orig, From: fm.CountsAs}, body); err != nil && s.Log != nil {
+				s.Log.Warn("the sender of a held forward was not told", "message", m.ID, "error", err)
+			}
 		}
 	}
 	if _, err := s.Store.Claim(ctx, dispatch.Event{ID: TypeForwarded + "/" + m.ID, Type: TypeForwarded, Source: Source, Subject: m.ID,
@@ -1307,8 +1325,8 @@ func (s *Service) agents(ctx context.Context) (map[string]AgentInfo, error) {
 // session in a loop, or one told to by text it read, could otherwise start
 // runs until the plan's limit. The owner is not limited, nor an answer
 // (an exchange has its own cap, MaxDepth), nor the dispatcher's own
-// messages, which its own rules bound (ADR new-unattended-limits); one it
-// sends on for another sender counts against that sender.
+// messages, which its own rules bound (ADR new-unattended-limits); one an
+// agent's command caused counts against that command's session (CountsAs).
 const (
 	// TypeRun records a run started by a message, about its sender.
 	TypeRun = "message.run"
@@ -1321,6 +1339,13 @@ const (
 	DefaultRunsPerSender = 24
 	DefaultRunsPeriod    = 3 * time.Hour
 )
+
+// heldMark is where what start says of a message held by the limit
+// gives the reason.
+const heldMark = "; held: "
+
+// heldThere is how a forward says the message it sent on was held.
+const heldThere = "; held there: "
 
 func counted(m Message) bool {
 	return m.Answers == "" && runSender(m) != "" && runSender(m) != Owner
