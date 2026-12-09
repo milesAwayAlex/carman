@@ -119,6 +119,11 @@ type Task struct {
 	// Message is the message the dispatcher made it of, which its first
 	// session answers.
 	Message string `json:"message,omitempty"`
+	// AddedBy is the agent (agent/NAME) that added the queue's item it was
+	// made of, on the owner's behalf, and AddedSession its session: the
+	// giver, apart from its creator, the owner (ADR 0117).
+	AddedBy      string `json:"added_by,omitempty"`
+	AddedSession string `json:"added_session,omitempty"`
 	// Routine is the routine a schedule's tick made it to run (its
 	// brief is the routine's name, its first turn the routine run as
 	// cmem routine runs it, and its session's pod finishes it when that

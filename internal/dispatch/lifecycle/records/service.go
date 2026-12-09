@@ -91,6 +91,14 @@ type Service struct {
 	// Tell sends a message from the dispatcher itself: a child's end to
 	// its parent's session. Nil tells nobody.
 	Tell func(ctx context.Context, to, body string) error
+	// TellIfRunning sends a message from the dispatcher that never waits:
+	// a top-level task's end to the session that made it, or added its
+	// item (ADR 0117). One not running is not told. Nil tells nobody.
+	TellIfRunning func(ctx context.Context, to, body string) error
+	// Standing says whether an agent is a standing one (interactive, in a
+	// pod of a StatefulSet): its pod names its session to make a task
+	// (ADR 0117). Nil asks none to.
+	Standing func(ctx context.Context, agent string) (bool, error)
 	// Waits says what a session waits on in messaging (messages' Waits):
 	// a wake open, wakes lost, a message asked for it at a time. Nil says
 	// nothing.
@@ -210,7 +218,7 @@ func (s *Service) messageBudget() int64 {
 	if s.MessageBudget > 0 {
 		return s.MessageBudget
 	}
-	return 20_000_000
+	return budget.DefaultMessageBudget
 }
 
 // full says why an agent may start no more pods, or "": its sessions
@@ -365,6 +373,11 @@ type NewTask struct {
 	ID string `json:"-"`
 	// Message is the message the dispatcher makes it of (CreateAs only).
 	Message string `json:"-"`
+	// AddedBy and AddedSession: the agent (agent/NAME), and its session,
+	// that added the queue's item it is made of on the owner's behalf
+	// (CreateAs only; ADR 0117).
+	AddedBy      string `json:"-"`
+	AddedSession string `json:"-"`
 	// Routine and Scheduled: the routine a schedule's tick runs in it, and
 	// that tick's task of the dispatcher (CreateAs only).
 	Routine   string `json:"-"`
@@ -433,8 +446,63 @@ func (s *Service) Create(ctx context.Context, c message.Caller, in NewTask) (Tas
 	if err != nil {
 		return Task{}, err
 	}
-	in.Message = ""
+	if !a.owns && a.session == "" && s.Standing != nil {
+		// Its creator session is told of its end, and may cancel it: a
+		// standing pod's sessions are many, and the pod is none of them.
+		standing, err := s.Standing(ctx, c.Agent)
+		if err != nil {
+			return Task{}, err
+		}
+		if standing {
+			return Task{}, fmt.Errorf("%w: agent %s is a standing agent, and its pod makes a task as one of its sessions: name it (--session ID, or DISPATCHER_SESSION or CLAUDE_CODE_SESSION_ID in its environment)", ErrForbidden, c.Agent)
+		}
+	}
+	in.Message, in.AddedBy, in.AddedSession = "", "", ""
 	return s.create(ctx, a, c.Agent, in)
+}
+
+// CreateFor makes a task of a message an agent sent to another agent by
+// name (ADR 0117): top-level, on the owner's behalf, made by the sender
+// agent (agent/SENDER, its session as the creator's session) and counted
+// in its grant's day of tasks, its budget within the grant's ceiling. An
+// agent with no grant starts none; one starts no task of its own agent.
+func (s *Service) CreateFor(ctx context.Context, sender, session string, in NewTask) (Task, error) {
+	if sender == "" {
+		return Task{}, fmt.Errorf("%w: a task has a creator", ErrInvalid)
+	}
+	if in.Agent == sender {
+		return Task{}, fmt.Errorf("%w: %s", ErrForbidden, OwnAgentWords(sender))
+	}
+	in.Top, in.Parent, in.AddedBy, in.AddedSession = false, "", "", ""
+	return s.create(ctx, actor{who: "agent/" + sender, session: session, dispatcher: true}, sender, in)
+}
+
+// OwnAgentWords is why a session does not start a task of its own agent
+// by a message to it (ADR 0117).
+func OwnAgentWords(agent string) string {
+	return fmt.Sprintf("a message from agent %s to agent/%s would start a new top-level task of its own agent, outside the task tree its work is in. "+
+		"For more work make a child of your task (dispatcher task create); for a reminder, write to your own session (session/ID, `dispatcher send --at TIME session/ID`)", agent, agent)
+}
+
+// MayStart says why an agent may not start a top-level task by a message
+// to another agent now (ADR 0117): it has no grant (addsItems), or has
+// made as many as its grant lets it in the last 24 hours. Nil: it may.
+func (s *Service) MayStart(ctx context.Context, agent string) error {
+	who := "agent/" + agent
+	grant := s.Creators[agent]
+	if grant.Items <= 0 {
+		return fmt.Errorf("%w: a message to an agent whose work is tasks starts a top-level task on the owner's behalf, which only the owner, his machine or an agent the installation lets add work (addsItems on its entry) may; %s is none of them. Write to one of its sessions (session/ID) about its task, or ask the owner", ErrForbidden, who)
+	}
+	return s.Store.Update(ctx, func(tx Tx) error {
+		made, err := tx.MadeBy(who, tx.Now().Add(-24*time.Hour))
+		if err != nil {
+			return err
+		}
+		if len(made) >= grant.Items {
+			return fmt.Errorf("%w: %s has made %d top-level tasks in the last 24 hours, as many as the installation lets it (addsItems: %d); a message to an agent whose work is tasks would make one more", ErrForbidden, who, len(made), grant.Items)
+		}
+		return nil
+	})
 }
 
 // CreateAs makes a task for the dispatcher itself (a message to an agent
@@ -644,6 +712,7 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 	if a.dispatcher {
 		t.OnBehalf, t.Message = a.onBehalf, in.Message
 		t.Routine, t.Scheduled = in.Routine, in.Scheduled
+		t.AddedBy, t.AddedSession = in.AddedBy, in.AddedSession
 	}
 	granted := parent == "" && !a.owns
 	grant := s.Creators[agent]
@@ -656,6 +725,13 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 			if strong(t.Model) && grant.Hard <= 0 {
 				return Task{}, fmt.Errorf("%w: %s may not make a top-level task on the strongest model: the installation gives it no hard items (addsHardItems on its entry). Name another model, or ask the owner", ErrForbidden, a.who)
 			}
+			// Its budget is within the agent's ceiling (addsBudget, ADR 0117).
+			a.budgetDefault = a.budgetDefault || t.Budget == 0
+			b, err := grant.Capped(t.Budget, s.messageBudget())
+			if err != nil {
+				return Task{}, fmt.Errorf("%w: %v", ErrForbidden, err)
+			}
+			t.Budget = b
 			t.OnBehalf = message.Owner
 		}
 		if t.Agent == "" {
@@ -977,6 +1053,9 @@ func (s *Service) act(ctx context.Context, id string, change func(tx Tx, t *Task
 	if err == nil && out.Parent != "" && !byParent && (finished || told == TaskSettled && out.Settled == Handed) {
 		s.tellParent(ctx, out)
 	}
+	if err == nil && out.Parent == "" && finished {
+		s.tellCreator(ctx, out)
+	}
 	return out, err
 }
 
@@ -1023,6 +1102,40 @@ func endSessions(tx Tx, t Task) (ended, before []string, err error) {
 		ended = append(ended, id)
 	}
 	return ended, before, nil
+}
+
+// tellCreator tells the session that made a top-level task, and the one
+// that added the queue's item it is made of, that it ended (ADR 0117), by
+// a message that never waits: a session not running is not told. A task
+// made of a message tells its sender by its answer only.
+func (s *Service) tellCreator(ctx context.Context, t Task) {
+	if s.TellIfRunning == nil {
+		return
+	}
+	var to []string
+	if t.Message == "" && t.CreatorSession != "" {
+		to = append(to, t.CreatorSession)
+	}
+	if t.AddedSession != "" && !slices.Contains(to, t.AddedSession) {
+		to = append(to, t.AddedSession)
+	}
+	first := ""
+	if t.Result != nil {
+		first = t.Result.First
+	}
+	for _, session := range to {
+		if slices.Contains(t.Sessions, session) {
+			continue
+		}
+		how := "made"
+		if session == t.AddedSession {
+			how = "added to the owner's queue"
+		}
+		body := fmt.Sprintf("Task %s (%s), which you %s, is %s: %s\nIts report: dispatcher task show %s.", t.ID, t.Title, how, t.State, first, t.ID)
+		if err := s.TellIfRunning(ctx, message.SessionAddress(session), body); err != nil {
+			s.log("a task's end was not told to the session that made it", "task", t.ID, "session", session, "error", err)
+		}
+	}
 }
 
 // tellParent tells the latest session of a child's parent that the child
