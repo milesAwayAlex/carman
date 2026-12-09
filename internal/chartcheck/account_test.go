@@ -1,6 +1,8 @@
 package chartcheck
 
 import (
+	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -59,6 +61,7 @@ func TestR3_AnAccountIsSharedByWord(t *testing.T) {
 			if !slices.Equal(accounts, want) {
 				t.Errorf("accounts made: %v, want each of %v once", accounts, want)
 			}
+			madeAll(t, docs)
 			if len(identities) != len(c.accounts) {
 				t.Errorf("identities made: %v, for accounts %v", identities, c.accounts)
 			}
@@ -114,6 +117,10 @@ func TestR3_AnAccountIsNotSharedAmiss(t *testing.T) {
 			"itself runs as agent-desk"},
 		"no identity": {`[{"name":"desk","interactive":true,"google":{"serviceAccount":"desk@x"}},{"name":"studio","lifecycle":"sessions","account":"desk"}]`,
 			"give the entry google: {serviceAccount: ...}"},
+		"the chart's own account": {`[{"name":"studio","lifecycle":"sessions","account":"warm","google":{"serviceAccount":"desk@x"}}]`,
+			"agent-warm, an account the chart makes for its own job"},
+		"the chart's own account by name": {`[{"name":"warm","schedule":"0 * * * *","google":{"serviceAccount":"w@x"}}]`,
+			"agent-warm, an account the chart makes for its own job"},
 		"not a name": {`[{"name":"studio","lifecycle":"sessions","account":"Desk Pods","google":{"serviceAccount":"desk@x"}}]`,
 			"is not an agent's name"},
 	} {
@@ -122,6 +129,56 @@ func TestR3_AnAccountIsNotSharedAmiss(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), c.says) {
 				t.Errorf("the render: %v, want a failure saying %q", err, c.says)
 			}
+		})
+	}
+}
+
+// madeAll fails where a pod names an agent's account or a cloud identity
+// that the same render does not make: the pod would never start.
+func madeAll(t *testing.T, docs []map[string]any) {
+	t.Helper()
+	made := map[string]bool{}
+	for _, d := range docs {
+		made[str(d["kind"])+"/"+str(dig(d, "metadata", "name"))] = true
+	}
+	for _, p := range pods(docs) {
+		if a := str(p.spec["serviceAccountName"]); strings.HasPrefix(a, "agent") && !made["ServiceAccount/"+a] {
+			t.Errorf("%s runs as %s, which is not made", p.where, a)
+		}
+		for _, v := range items(p.spec["volumes"]) {
+			if c := str(dig(v, "configMap", "name")); strings.HasPrefix(c, "google-identity") && !made["ConfigMap/"+c] {
+				t.Errorf("%s mounts %s, which is not made", p.where, c)
+			}
+		}
+	}
+}
+
+// TestR3_EveryIdentityMountedIsMade: with entries of their own identities
+// and one sharing another's, and in each installation's values the chart
+// ships, every agent's account and cloud identity a pod names is made by
+// the same render (ADR 0118).
+func TestR3_EveryIdentityMountedIsMade(t *testing.T) {
+	_, here, _, _ := runtime.Caller(0)
+	files, err := filepath.Glob(filepath.Join(filepath.Dir(here), "..", "..", "deploy", "values", "*.yaml"))
+	if err != nil || len(files) == 0 {
+		t.Fatalf("no values files: %v", err)
+	}
+	agents := `[{"name":"desk","interactive":true,"google":{"serviceAccount":"desk@x"}},` +
+		`{"name":"studio","lifecycle":"sessions","account":"desk","google":{"serviceAccount":"desk@x"}},` +
+		`{"name":"g","schedule":"0 * * * *","google":true},{"name":"h","schedule":"0 * * * *"}]`
+	for _, f := range append([]string{""}, files...) {
+		t.Run(filepath.Base(f), func(t *testing.T) {
+			args := append(append([]string{}, accountArgs...), "--set", "backup.enabled=false", "--set", "cloud.google.serviceAccount=sa@x")
+			if f == "" {
+				args = append(args, "--set-json", "agents="+agents)
+			} else {
+				args = append(args, "-f", f)
+			}
+			docs, err := helmTemplate(t, args...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			madeAll(t, docs)
 		})
 	}
 }

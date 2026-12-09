@@ -649,7 +649,9 @@ about 20M).
    entry, when present, must have an account of its own and take no
    other's. The sandbox's binding lists only accounts the chart makes, so
    an entry with `google.serviceAccount` and no audience is no longer
-   listed under an account that does not exist.
+   listed under an account that does not exist. An entry's account may
+   not be one the chart makes for itself (`agent-warm`), by `account:` or
+   by its name.
 5. **A trial.** `scripts/check-attended.sh CONTEXT` in a sandbox trial
    with a real harness and the stand-in (no model), plus one
    cheapest-model run under auto. It checks:

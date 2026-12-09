@@ -1159,7 +1159,9 @@ egress:
 #       account: desk                 # with google: {serviceAccount: ...} the same as that agent's:
 #                                     # its pods run as agent-desk, so the cloud side's trust holds
 #                                     # unchanged. Made once, and while any entry claims it; who the
-#                                     # agent is to the platform stays its own (ADR 0118)
+#                                     # agent is to the platform stays its own (ADR 0118).
+#                                     # On an interactive entry too: its standing pod runs as
+#                                     # that account. Not warm: agent-warm is the chart's own
 #     - name: desk
 #       interactive: true             # a standing pod a person attaches to, in place of a job:
 #                                     # scripts/deploy.sh CONTEXT agent attach desk

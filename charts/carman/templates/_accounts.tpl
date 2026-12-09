@@ -20,7 +20,8 @@ by its name with the service account it is for, whichever entries claim
 it, its own agent's or another's with account: (ADR 0118). The render fails
 where entries that share an account name different service accounts, where
 account: names an entry with no account of its own or one that takes
-another's, and where an entry with account: has no identity to share. */ -}}
+another's, where an entry with account: has no identity to share, and where
+the account would be one the chart makes for itself. */ -}}
 {{- define "agent.accounts" -}}
 {{- $root := . }}
 {{- $byName := dict }}
@@ -39,6 +40,8 @@ another's, and where an entry with account: has no identity to share. */ -}}
 {{- end }}
 {{- if and (kindIs "map" .google) .google.serviceAccount $root.Values.cloud.google.audience }}
 {{- $name := include "agent.account" (dict "agent" . "root" $root) }}
+{{- /* The chart's own accounts of that form (warm.yaml), on or off. */}}
+{{- if has $name (list "agent-warm") }}{{ fail (printf "agent %s: its pods would run as %s, an account the chart makes for its own job (warm.yaml), which would then share its cloud identity; name the agent%s otherwise (ADR 0118)" $who $name (ternary "'s account:" "" (hasKey . "account"))) }}{{ end }}
 {{- $sa := toString .google.serviceAccount }}
 {{- with get $accounts $name }}
 {{- if ne (get . "serviceAccount") $sa }}{{ fail (printf "agents %s and %s: both run as %s, but name different cloud identities (google.serviceAccount %s and %s); an account is trusted for one" (get . "by") $who $name (get . "serviceAccount") $sa) }}{{ end }}
