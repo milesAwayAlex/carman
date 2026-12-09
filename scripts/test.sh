@@ -263,6 +263,18 @@ done
 # The chart hands the dispatcher who may write to each agent (ADR 0047), and
 # refuses a list that names an agent there is not. Checked where helm is.
 if command -v helm >/dev/null; then
+    # Every render here has each object in a document of its own: of two
+    # in one, the later's keys win and the first is never made.
+    helm() {
+        local out code=0 joined
+        out="$(command helm "$@")" || code=$?
+        if [ "$code" = 0 ] && [ "${1:-}" = template ]; then
+            joined="$(awk '/^---/ { n = 0 } /^# Source: / { src = $3 } /^kind: / && ++n == 2 { print src ": " $2 }' <<<"$out")"
+            [ -z "$joined" ] || { echo "the chart renders two objects in one document, and the first is lost: $joined" >&2; return 1; }
+        fi
+        [ -z "$out" ] || printf '%s\n' "$out"
+        return "$code"
+    }
     render=(helm template t charts/carman --set memory.image=m:0 --set agent.image=a:0
         --set dispatcher.image=d:0 --set backup.repository=r --show-only templates/dispatcher.yaml)
     # One dispatcher at a time, even through a rollout (review L4).
@@ -698,10 +710,6 @@ if command -v helm >/dev/null; then
     [ "$(awk '/^---/ { name = "" } /^  name: / { name = $2 } /mountPath: \/etc\/claude-code$/ { print name }' <<<"$moded")" = agent-lead ] &&
         grep -A6 'name: agent-managed-settings$' <<<"$moded" | grep -qF '{"permissions": {"disableBypassPermissionsMode": "disable"}}' ||
         { echo "the chart does not give a job in a mode of its own the managed settings that refuse bypass, or gives them to another pod" >&2; exit 1; }
-    # Each object its own document: of two in one, the later's keys win
-    # and the first is never made.
-    joined="$(awk '/^---/ { n = 0 } /^# Source: / { src = $3 } /^kind: / && ++n == 2 { print src ": " $2 }' <<<"$moded")"
-    [ -z "$joined" ] || { echo "the chart renders two objects in one document, and the first is lost: $joined" >&2; exit 1; }
     ! "${known[@]}" --set-json 'agents=[{"name":"plain","routines":["x"],"tools":"all","permissionMode":"bypassPermissions"},{"name":"desk","interactive":true}]' | grep -q 'claude-code\|agent-managed-settings' ||
         { echo "the chart mounts managed settings where no job's mode is other than bypass" >&2; exit 1; }
     # The harness changes no session's model by itself (ADR
