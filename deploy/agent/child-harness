@@ -16,11 +16,13 @@
 #
 # In the pod of a job whose mode is not bypass (ADR 0117), bypass is closed:
 # the home's and the pod's managed settings refuse it, and so does this. The
-# child reads only the home's settings (--setting-sources user), not those of
-# the directory it starts in, and is refused the flags that give it another
-# mode, allow rules, settings, an MCP tool or plugin that answers its
-# prompts. Any other way to run a harness without the classifier (claude -p
-# itself) is for the classifier of the call that starts it to stop.
+# child reads only the settings of the pod's own home (--setting-sources
+# user, its HOME, no CLAUDE_CONFIG_DIR), not those of the directory it
+# starts in or a home its caller names, and is refused the flags that give
+# it another mode, allow rules, settings, an MCP tool or plugin that answers
+# its prompts. Any other way to run a harness without the classifier
+# (claude -p itself, or subagents of its own given by --agents) is for the
+# classifier of the call that starts it to stop.
 set -eu
 [ $# -ge 2 ] || { echo "usage: child-harness MODEL 'PROMPT'|- [ARGS...]" >&2; exit 1; }
 model="$1" prompt="$2"
@@ -48,6 +50,11 @@ if [ "$pod" != bypassPermissions ]; then
     # Measured (harness 2.1.332): a project's or local settings in the
     # directory give a headless child their mode; with this, they do not.
     set -- --setting-sources user "$@"
+    # Nor does a home of the caller's choosing (its settings would give
+    # the mode and allow rules just the same).
+    unset CLAUDE_CONFIG_DIR
+    HOME="$(getent passwd "$(id -u)" 2>/dev/null | cut -d: -f6)"
+    export HOME="${HOME:-/home/agent}"
 fi
 [ "$model" != default ] || model=""
 if [ -n "${AGENT_MODEL_PLACEHOLDER:-}" ]; then

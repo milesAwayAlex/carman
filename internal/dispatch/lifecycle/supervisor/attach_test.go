@@ -356,3 +356,19 @@ func TestR6_AHarnessThatCannotBeOpenedSaysWhy(t *testing.T) {
 	}
 	wait(t, done, 5*time.Second)
 }
+
+// ADR 0117: a turn's result names the tools its permission mode refused,
+// and a refusal alone does not fail the turn.
+func TestTheTurnSaysWhatItsModeRefused(t *testing.T) {
+	stream := filepath.Join(t.TempDir(), "turn.jsonl")
+	lines := `{"type":"system","subtype":"init","permissionMode":"auto"}
+{"type":"result","subtype":"success","is_error":false,"result":"Wrote the file; the other was refused.","permission_denials":[{"tool_name":"Bash","tool_use_id":"t1","tool_input":{"command":"x"}},{"tool_name":"Write","tool_use_id":"t2","tool_input":{}}]}
+`
+	if err := os.WriteFile(stream, []byte(lines), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	res := lastResult(stream)
+	if res.Failed || res.Result == "" || strings.Join(res.Denials, ",") != "Bash,Write" {
+		t.Errorf("the turn's result: %+v", res)
+	}
+}

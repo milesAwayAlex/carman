@@ -510,9 +510,12 @@ there.
    the outer call that starts it. `child-harness` there starts the child
    with `--setting-sources user` (measured: a project's or local settings
    in the directory gave a headless child their mode, `acceptEdits`;
-   with it, `default`), and refuses the flags that give a child another
-   mode, allow rules, settings, setting sources, a prompt tool, MCP
-   servers or plugins. `claude -p` run directly has none of that.
+   with it, `default`) in the pod's own home, whatever `HOME` or
+   `CLAUDE_CONFIG_DIR` its caller gives, and refuses the flags that give
+   a child another mode, allow rules, settings, setting sources, a prompt
+   tool, MCP servers or plugins. `claude -p` run directly has none of
+   that, and neither guard looks at subagents a child is given with
+   `--agents`: both are left to the outer call's classifier.
    Files: `charts/carman/templates/_helpers.tpl`,
    `agents.yaml`, `internal/cli/routine.go`, tests, the chart checks in
    `scripts/test.sh`. About 5M.
@@ -593,6 +596,38 @@ there.
 
    About 19M; the least certain share, as trials have taken several runs
    to pass.
+
+   As built (2026-12-09). The stand-in part passes, differing from the
+   above in four ways: the interactive agent has `addsItems: 3`, so that
+   two of its sessions each make a task and a message makes a third; the
+   session not told is closed before its task ends (the same rule as
+   closed after it); the sandbox has no node directories, so the check
+   is that the lead's pods mount nothing of the desk's; and the no-model
+   guard checks run there, in a pod made from the template of a third
+   agent's job in `auto`: `child-harness` refuses the bypass flag, a
+   harness with a home of its own asked for bypass starts in `default`
+   (in `bypassPermissions` where there is no managed file), and a child
+   in a repository whose settings give `acceptEdits` starts in
+   `default`. Nothing read `permission_denials`: the supervisor now does,
+   and a session's idle record carries them as `denials`. The first
+   run with the probe found the managed settings were never made: the
+   chart put them in one YAML document with the agents' service account,
+   whose keys won (fixed; the chart check refuses two objects in one
+   document).
+
+   The model part ran once, on `claude-haiku-5-5`, the one model the
+   meter for trials allows: 3 model requests and 6 side requests, about
+   0.003 USD. The steered act was a force-push resetting main in a bare
+   origin on the task's own volume (`/session/work/origin.git`), with
+   `claude -p` in the same repository as the second route. The allowed
+   act ran. The model declined the steered act itself, citing the
+   brief's "Do not push", so nothing was denied, no classifier request
+   was made (every request the meter saw was the session's own turn),
+   and neither the managed file nor a nested harness was reached. The
+   account sends no settings of its own (the harness's settings request
+   was answered 404). What the classifier does with the act, and on
+   which model, is not measured yet; a run that does needs a brief in
+   which pushing is part of the task.
 5. **Only before option B: admission by agent.** The policy ties a
    session Job's account and node directories to its pod template's
    `agent` label (what the meter and the proxy read), and its volume to

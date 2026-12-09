@@ -112,6 +112,8 @@ type RoutineHarness interface {
 type TurnResult struct {
 	Result string
 	Failed bool
+	// Denials are the tools its permission mode refused, by name.
+	Denials []string
 }
 
 // Supervisor runs a session's pod.
@@ -609,7 +611,7 @@ func (s *Supervisor) turn(ctx context.Context, prompt string, answer []string) (
 	// A turn that failed is on record as such: the dispatcher wakes the
 	// session again a few times, then escalates its task. Not one ended
 	// because the session ended, nor a compaction's.
-	idle := runner.Report{Kind: runner.KindIdle}
+	idle := runner.Report{Kind: runner.KindIdle, Denials: res.Denials}
 	switch {
 	case cut:
 		idle.Failed, idle.Reason = true, "its pod was ended during the turn"

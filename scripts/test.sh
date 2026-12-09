@@ -698,6 +698,10 @@ if command -v helm >/dev/null; then
     [ "$(awk '/^---/ { name = "" } /^  name: / { name = $2 } /mountPath: \/etc\/claude-code$/ { print name }' <<<"$moded")" = agent-lead ] &&
         grep -A6 'name: agent-managed-settings$' <<<"$moded" | grep -qF '{"permissions": {"disableBypassPermissionsMode": "disable"}}' ||
         { echo "the chart does not give a job in a mode of its own the managed settings that refuse bypass, or gives them to another pod" >&2; exit 1; }
+    # Each object its own document: of two in one, the later's keys win
+    # and the first is never made.
+    joined="$(awk '/^---/ { n = 0 } /^# Source: / { src = $3 } /^kind: / && ++n == 2 { print src ": " $2 }' <<<"$moded")"
+    [ -z "$joined" ] || { echo "the chart renders two objects in one document, and the first is lost: $joined" >&2; exit 1; }
     ! "${known[@]}" --set-json 'agents=[{"name":"plain","routines":["x"],"tools":"all","permissionMode":"bypassPermissions"},{"name":"desk","interactive":true}]' | grep -q 'claude-code\|agent-managed-settings' ||
         { echo "the chart mounts managed settings where no job's mode is other than bypass" >&2; exit 1; }
     # The harness changes no session's model by itself (ADR
@@ -1634,6 +1638,15 @@ for case in "auto:-p x --model cheap --setting-sources user --max-turns 1" "bypa
     seen="$(PATH="$child:$PATH" AGENT_MODEL_PLACEHOLDER=p CMEM_ROUTINE_PERMISSION_MODE="${case%%:*}" sh deploy/agent/child-harness cheap x --max-turns 1)"
     [ "$seen" = "${case#*:}" ] || { echo "child-harness in a pod in ${case%%:*}: started '$seen', not '${case#*:}'" >&2; rm -rf "$child"; exit 1; }
 done
+# Nor a home its caller names (review B1): the pod's own home, and no
+# CLAUDE_CONFIG_DIR; where the pod is in bypass, as the caller has them.
+printf '#!/bin/sh\necho "$HOME|${CLAUDE_CONFIG_DIR:-}"\n' > "$child/claude" && chmod +x "$child/claude"
+own="$(getent passwd "$(id -u)" 2>/dev/null | cut -d: -f6)"
+for case in "auto:${own:-/home/agent}|" "bypassPermissions:/tmp/elsewhere|/tmp/config"; do
+    seen="$(PATH="$child:$PATH" AGENT_MODEL_PLACEHOLDER=p HOME=/tmp/elsewhere CLAUDE_CONFIG_DIR=/tmp/config CMEM_ROUTINE_PERMISSION_MODE="${case%%:*}" sh deploy/agent/child-harness cheap x)"
+    [ "$seen" = "${case#*:}" ] || { echo "child-harness in a pod in ${case%%:*}, its caller naming a home: the child has '$seen', not '${case#*:}'" >&2; rm -rf "$child"; exit 1; }
+done
+printf '#!/bin/sh\necho "$*"\n' > "$child/claude" && chmod +x "$child/claude"
 for case in "auto:--dangerously-skip-permissions:2" "auto:--allow-dangerously-skip-permissions:2" "auto:--permission-mode bypassPermissions:2" \
     "auto:--permission-mode=acceptEdits:2" "auto:--allowedTools Bash:2" "auto:--allowed-tools=Bash:2" "auto:--settings {}:2" \
     "auto:--setting-sources user,project:2" "auto:--permission-prompt-tool mcp__a__ok:2" "auto:--mcp-config=a.json:2" "auto:--plugin-dir p:2" \
