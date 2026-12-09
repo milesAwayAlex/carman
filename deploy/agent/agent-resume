@@ -153,7 +153,7 @@ case "${1:-}" in
     # (ADR 0044). A person at the keyboard does not widen that: what the job
     # could not do is refused, not asked about.
     if [ "${CMEM_ROUTINE_TOOLS:-}" = all ]; then
-        mode=bypassPermissions tools="every tool"
+        mode="${CMEM_ROUTINE_PERMISSION_MODE:-bypassPermissions}" tools="every tool"
     else
         mode=dontAsk tools="the memory command only"
         [ -z "${CMEM_ROUTINE_READ:-}${CMEM_ROUTINE_MCP_TOOLS:-}${CMEM_ROUTINE_COMMANDS:-}" ] || tools="the memory command, with what it may read, run and call"
@@ -162,7 +162,7 @@ case "${1:-}" in
     if ! flags="$(cmem routine --flags 2>/dev/null)"; then
         # An image whose cmem is older than --flags: the rule it had then.
         flags="--permission-mode bypassPermissions"
-        [ "$mode" = bypassPermissions ] || flags="--permission-mode dontAsk --allowedTools 'Bash(cmem *)'"
+        [ "${CMEM_ROUTINE_TOOLS:-}" = all ] || flags="--permission-mode dontAsk --allowedTools 'Bash(cmem *)'"
         [ -z "${CMEM_ROUTINE_MCP_CONFIG:-}" ] || flags="$flags --mcp-config $CMEM_ROUTINE_MCP_CONFIG"
     fi
 

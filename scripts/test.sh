@@ -645,6 +645,21 @@ if command -v helm >/dev/null; then
     started="$("${known[@]}" --set-json 'agents=[{"name":"desk","interactive":true,"model":"claude-haiku-5-5"},{"name":"plain","interactive":true},{"name":"job","routines":["x"]}]' | grep -A1 'name: AGENT_SESSION_MODEL$' | sed -n 's/.*value: //p' | tr '\n' ' ')"
     [ "$started" = '"claude-haiku-5-5" ' ] || { echo "the chart does not give an interactive agent's pod the model its sessions start on, and only where one is said: $started" >&2; exit 1; }
     if "${known[@]}" --set-json 'agents=[{"name":"desk","interactive":true,"model":"not a model"}]' >/dev/null 2>&1; then echo "the chart takes a model that is no model's name" >&2; exit 1; fi
+    # A job with every tool may name its harness's mode (ADR 0117), given
+    # to its runs and its sessions; a job whose tools are memory or named
+    # may not, the entry named; a standing pod's mode is as it was.
+    moded="$("${known[@]}" --set-json 'agents=[{"name":"lead","lifecycle":"sessions","takesMessages":true,"tools":"all","permissionMode":"auto"},{"name":"plain","routines":["x"],"tools":"all"},{"name":"desk","interactive":true,"permissionMode":"acceptEdits"}]')" ||
+        { echo "the chart refuses permissionMode on a job with tools: all" >&2; exit 1; }
+    [ "$(grep -A1 'name: CMEM_ROUTINE_PERMISSION_MODE$' <<<"$moded" | sed -n 's/.*value: //p' | sort -u)" = '"auto"' ] &&
+        [ "$(awk '/^---/ { name = "" } /^  name: / { name = $2 } /name: CMEM_ROUTINE_PERMISSION_MODE$/ { print name }' <<<"$moded" | sort -u)" = agent-lead ] &&
+        [ "$(grep -A1 'name: AGENT_PERMISSION_MODE$' <<<"$moded" | sed -n 's/.*value: //p')" = '"acceptEdits"' ] ||
+        { echo "the chart does not give a job with tools: all its permissionMode, only it, and a standing pod its own" >&2; exit 1; }
+    for tools in '' '"tools":"memory",' '"tools":{"memory":true},'; do
+        said="$("${known[@]}" --set-json "agents=[{\"name\":\"held\",\"routines\":[\"x\"],${tools}\"permissionMode\":\"auto\"}]" 2>&1 >/dev/null)" &&
+            { echo "the chart takes permissionMode on a job whose tools are not all: ${tools:-unset}" >&2; exit 1; }
+        grep -q 'agent held: permissionMode is for a job with tools: all' <<<"$said" ||
+            { echo "the chart does not say which job's permissionMode it refuses, and why: $said" >&2; exit 1; }
+    done
     # The harness changes no session's model by itself (ADR
     # 0090): nothing is said unless the installation
     # says so; said, every agent's harness, a job's, a standing one's and

@@ -23,6 +23,9 @@ the agent's own, NAME under the node directory, at /share. */ -}}
 {{- $share := include "agent.shareNodePath" (dict "root" $root "agent" .agent) }}
 {{- with .agent }}
 {{- if and .interactive (kindIs "map" .tools) }}{{ fail (printf "agent %s: an interactive agent's tools are not named (ADR 0061): its permissionMode says how it works" .name) }}{{ end }}
+{{- /* A job's mode stands in for bypassPermissions (ADR 0117): a restricted
+job runs in dontAsk, which its mode would widen. */ -}}
+{{- if and (not .interactive) .permissionMode (ne (toString .tools) "all") }}{{ fail (printf "agent %s: permissionMode is for a job with tools: all (ADR 0117); a job whose tools are memory or named runs in dontAsk, held to them (ADR 0061)" .name) }}{{ end }}
 {{- if not .interactive }}
 restartPolicy: Never
 {{- end }}
@@ -183,6 +186,11 @@ containers:
       {{- else }}
       - name: CMEM_ROUTINE_TOOLS
         value: {{ .tools | default "memory" | quote }}
+      {{- with .permissionMode }}
+      # The harness's mode in place of bypassPermissions (ADR 0117).
+      - name: CMEM_ROUTINE_PERMISSION_MODE
+        value: {{ . | quote }}
+      {{- end }}
       {{- end }}
       {{- if $root.Values.dispatcher.enabled }}
       # Where a run records what it used (ADR 0043), as the agent role,
