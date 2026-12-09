@@ -3,9 +3,12 @@ package chartcheck
 import (
 	"bytes"
 	"encoding/json"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
+
+	"carman/internal/toolcache"
 )
 
 // tools lists two tools for the tool cache (ADR new-tool-cache).
@@ -188,8 +191,9 @@ func TestR3_ToolCacheIsScheduled(t *testing.T) {
 // TestR3_ToolCacheValuesAreChecked: what the job would refuse at each run
 // fails the render instead: a word the chart does not know, a name that is
 // no command's, a pin YAML reads as a number, a tool with no checksum file
-// or smoke test, a tag without {version} once, and a keep or minAge that
-// is not one.
+// or smoke test, a tag without {version} once, a keep, minAge, pin or
+// skip that is not one, a repository with a . or .. part, a name of the
+// platform's own commands, and too small a staging room.
 func TestR3_ToolCacheValuesAreChecked(t *testing.T) {
 	for name, entry := range map[string]string{
 		"unknown word": `{"name":"t","repository":"a/b","tag":"v{version}","assets":{"arm64":"t"},"checksums":"S","smoke":["-v"],"checksum":"S"}`,
@@ -203,52 +207,158 @@ func TestR3_ToolCacheValuesAreChecked(t *testing.T) {
 		"keep 0":       `{"name":"t","repository":"a/b","tag":"v{version}","assets":{"arm64":"t"},"checksums":"S","smoke":["-v"],"keep":0}`,
 		"string keep":  `{"name":"t","repository":"a/b","tag":"v{version}","assets":{"arm64":"t"},"checksums":"S","smoke":["-v"],"keep":"3"}`,
 		"bad age":      `{"name":"t","repository":"a/b","tag":"v{version}","assets":{"arm64":"t"},"checksums":"S","smoke":["-v"],"minAge":"soon"}`,
+		"dot repo":     `{"name":"t","repository":"a/..","tag":"v{version}","assets":{"arm64":"t"},"checksums":"S","smoke":["-v"]}`,
+		"bad pin":      `{"name":"t","repository":"a/b","tag":"v{version}","assets":{"arm64":"t"},"checksums":"S","smoke":["-v"],"pin":"../1"}`,
+		"bad skip":     `{"name":"t","repository":"a/b","tag":"v{version}","assets":{"arm64":"t"},"checksums":"S","smoke":["-v"],"skip":["x"]}`,
+		"number skip":  `{"name":"t","repository":"a/b","tag":"v{version}","assets":{"arm64":"t"},"checksums":"S","smoke":["-v"],"skip":[2]}`,
+		"pin skipped":  `{"name":"t","repository":"a/b","tag":"v{version}","assets":{"arm64":"t"},"checksums":"S","smoke":["-v"],"pin":"1.0","skip":["1.0"]}`,
 	} {
 		if _, err := helmTemplate(t, "--set-json", "toolCache.tools=["+entry+"]"); err == nil {
 			t.Errorf("%s: rendered", name)
 		}
 	}
+	// The platform's own commands, as the job refuses them (review: a
+	// tool's wrapper would take their place on PATH).
+	for _, name := range toolcache.Reserved {
+		if _, err := helmTemplate(t, "--set-json", `toolCache.tools=[{"name":"`+name+`","repository":"a/b","tag":"v{version}","assets":{"arm64":"t"},"checksums":"S","smoke":["-v"]}]`); err == nil {
+			t.Errorf("%s: rendered", name)
+		}
+	}
+	if _, err := helmTemplate(t, "--set-json", tools, "--set", "toolCache.stageMiB=10"); err == nil {
+		t.Error("a staging room of 10 MiB: rendered")
+	}
+	if _, err := helmTemplate(t, "--set-json", `toolCache.tools=[{"name":"t","repository":"a/b","tag":"v{version}","assets":{"arm64":"t"},"checksums":"S","smoke":["-v"],"pin":"1.1","skip":["1.0","2.0"]}]`); err != nil {
+		t.Errorf("a pin and skip: %v", err)
+	}
 }
 
-// TestR6_JobPolicyHoldsTheToolCache: with tools listed, the Job policy
-// admits the tool cache's account for a template's Job only, its claim in
-// a session's Job, and has the rules that hold every Job but the tool
-// cache's own to mounting it read-only and that Job to nothing else, and to
-// its own three steps from the job's image (review of the slice, 1); with
-// none, none of it is rendered. The rules are tried with server dry runs
-// by scripts/check-dispatcher-admission.sh.
+// TestR6_JobPolicyHoldsTheToolCache: with tools listed, the Job policy is
+// on whatever dispatcher.jobPolicy says (review M3), admits the tool
+// cache's account for a template's Job only and its claim in a session's
+// Job, holds every Job but the tool cache's own to mounting it read-only,
+// and holds that one to exactly what its template makes (review M1): the
+// containers, commands, variables (TOOL_CACHE: the repositories and the
+// host), mounts and volumes the policy names are those of the rendered
+// CronJob, derived from the same toolCache.pod, with and without the
+// egress proxy; with none listed, none of it is rendered. The rules
+// themselves are tried with server dry runs by
+// scripts/check-dispatcher-admission.sh.
 func TestR6_JobPolicyHoldsTheToolCache(t *testing.T) {
-	for name, on := range map[string]bool{"listed": true, "none": false} {
+	for name, c := range map[string]struct {
+		args []string
+		on   bool
+	}{
+		"listed":           {[]string{"--set-json", tools}, true},
+		"listed, no proxy": {[]string{"--set-json", tools, "--set", "egress.enabled=false"}, true},
+		"none":             {[]string{"--set", "dispatcher.jobPolicy=true"}, false},
+	} {
 		t.Run(name, func(t *testing.T) {
-			args := []string{"--namespace", "inst"}
-			if on {
-				args = append(args, "--set-json", tools)
+			docs, err := helmTemplate(t, append([]string{"--namespace", "inst"}, c.args...)...)
+			if err != nil {
+				t.Fatal(err)
 			}
-			p := renderAdmission(t, args...).policies["jobs"]
-			if p == nil {
-				t.Fatal("no Job policy")
+			var policy map[string]any
+			var job map[string]any
+			for _, d := range docs {
+				switch {
+				case str(d["kind"]) == "ValidatingAdmissionPolicy" && str(dig(d, "metadata", "name")) == "dispatcher-jobs-inst":
+					policy = d
+				case str(d["kind"]) == "CronJob" && str(dig(d, "metadata", "name")) == "tool-cache":
+					job, _ = dig(d, "spec", "jobTemplate", "spec", "template", "spec").(map[string]any)
+				}
+			}
+			if policy == nil {
+				t.Fatal("no Job policy, with jobPolicy false and no lifecycle agent")
 			}
 			vars := map[string]string{}
-			for _, v := range p.Spec.Variables {
-				vars[v.Name] = v.Expression
+			for _, v := range items(dig(policy, "spec", "variables")) {
+				vars[str(v["name"])] = str(v["expression"])
 			}
 			accounts := lists(t, vars["accounts"])
-			if len(accounts) != 3 || slices.Contains(accounts[0], "tool-cache") || slices.Contains(accounts[1], "tool-cache") || slices.Contains(accounts[2], "tool-cache") != on {
+			if len(accounts) != 3 || slices.Contains(accounts[0], "tool-cache") || slices.Contains(accounts[1], "tool-cache") || slices.Contains(accounts[2], "tool-cache") != c.on {
 				t.Errorf("accounts %v", accounts)
 			}
-			_, hasVar := vars["toolVolumes"]
-			readOnly, nothing, sessionClaim := false, false, false
-			for _, v := range p.Spec.Validations {
-				e := v.Expression
-				readOnly = readOnly || (strings.Contains(e, `variables.account == "tool-cache" || variables.toolVolumes.size() == 0`) &&
-					strings.Contains(e, "v.persistentVolumeClaim.readOnly") && strings.Contains(e, "m.readOnly") && strings.Contains(e, "volumeDevices"))
-				nothing = nothing || (strings.Contains(e, `variables.account != "tool-cache"`) && strings.Contains(e, "automountServiceAccountToken") &&
-					strings.Contains(e, "!has(e.valueFrom)") && strings.Contains(e, `c.command in [["dispatcher","ready","--","dispatcher","tool-cache","fetch",`) &&
-					strings.Contains(e, "!has(c.args)") && strings.Contains(e, `c.image == "a:0"`))
-				sessionClaim = sessionClaim || (strings.Contains(e, `variables.kind == "session" ? variables.claims.all(`) && strings.Contains(e, `|| c == "tool-cache"`))
+			var readOnly, sessionClaim string
+			var held []string
+			for _, v := range items(dig(policy, "spec", "validations")) {
+				e := str(v["expression"])
+				if strings.Contains(e, `variables.account == "tool-cache" || variables.toolVolumes.size() == 0`) {
+					readOnly = e
+				}
+				if strings.HasPrefix(e, `variables.account != "tool-cache"`) {
+					held = append(held, e)
+				}
+				if strings.Contains(e, `variables.kind == "session" ? variables.claims.all(`) && strings.Contains(e, `|| c == "tool-cache"`) {
+					sessionClaim = e
+				}
 			}
-			if hasVar != on || readOnly != on || nothing != on || sessionClaim != on {
-				t.Errorf("variable %v, read-only rule %v, nothing rule %v, a session's claim %v", hasVar, readOnly, nothing, sessionClaim)
+			if !c.on {
+				if vars["toolVolumes"]+vars["toolJob"]+readOnly+sessionClaim+strings.Join(held, "") != "" || job != nil {
+					t.Error("with no tool, the policy or the chart has the tool cache")
+				}
+				return
+			}
+			if job == nil || len(held) != 1 || readOnly == "" || sessionClaim == "" || vars["toolVolumes"] == "" {
+				t.Fatalf("job %v, its rule %d, the read-only rule %q, a session's claim %q", job != nil, len(held), readOnly, sessionClaim)
+			}
+			for _, want := range []string{"v.persistentVolumeClaim.readOnly", "m.readOnly", "volumeDevices"} {
+				if !strings.Contains(readOnly, want) {
+					t.Errorf("the read-only rule has no %s", want)
+				}
+			}
+			for _, want := range []string{"automountServiceAccountToken", "shareProcessNamespace", "!has(c.args)", `c.image == "a:0"`,
+				"!has(c.lifecycle)", "!has(c.livenessProbe)", "!has(c.restartPolicy)", "!has(e.valueFrom)", `!e.name.startsWith("TASK_")`,
+				"has(m.subPath)", `variables.kind == ""`} {
+				if !strings.Contains(held[0], want) {
+					t.Errorf("the tool cache's rule has no %s", want)
+				}
+			}
+			// What the policy holds the job to, against what its template makes.
+			type step struct{ Command, Env, Mounts []string }
+			var policyJob map[string]step
+			if err := json.Unmarshal([]byte(vars["toolJob"]), &policyJob); err != nil {
+				t.Fatalf("toolJob %q: %v", vars["toolJob"], err)
+			}
+			made := map[string]step{}
+			var names [2][]string
+			for i, kind := range []string{"initContainers", "containers"} {
+				for _, ct := range items(job[kind]) {
+					var s step
+					for _, a := range ct["command"].([]any) {
+						s.Command = append(s.Command, str(a))
+					}
+					for _, e := range items(ct["env"]) {
+						s.Env = append(s.Env, str(e["name"])+"="+str(e["value"]))
+					}
+					for _, m := range items(ct["volumeMounts"]) {
+						ro, _ := m["readOnly"].(bool)
+						s.Mounts = append(s.Mounts, str(m["name"])+":"+str(m["mountPath"])+":"+map[bool]string{true: "ro", false: "rw"}[ro])
+					}
+					made[str(ct["name"])] = s
+					names[i] = append(names[i], str(ct["name"]))
+				}
+			}
+			if !reflect.DeepEqual(policyJob, made) {
+				t.Errorf("the policy holds the job to\n%v\nand its template makes\n%v", policyJob, made)
+			}
+			var volumes []string
+			for _, v := range items(job["volumes"]) {
+				kind := "emptyDir"
+				if n := str(dig(v, "persistentVolumeClaim", "claimName")); n != "" {
+					kind = "claim:" + n
+				} else if n := str(dig(v, "configMap", "name")); n != "" {
+					kind = "configMap:" + n
+				}
+				volumes = append(volumes, str(v["name"])+"="+kind)
+			}
+			ls := lists(t, held[0])
+			if !slices.ContainsFunc(ls, func(l []string) bool { return slices.Equal(l, volumes) }) ||
+				!slices.ContainsFunc(ls, func(l []string) bool { return slices.Equal(l, names[0]) }) ||
+				!slices.ContainsFunc(ls, func(l []string) bool { return slices.Equal(l, names[1]) }) {
+				t.Errorf("the policy's lists %v; the template's volumes %v, containers %v", ls, volumes, names)
+			}
+			if tc := made["place"].Env[0]; !strings.Contains(tc, `"repository":"acme/tool"`) || !strings.Contains(tc, `"api":"https://api.github.com"`) {
+				t.Errorf("TOOL_CACHE as held: %s", tc)
 			}
 		})
 	}

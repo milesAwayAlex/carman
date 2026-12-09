@@ -18,7 +18,7 @@ Nothing is rendered unless toolCache.tools lists a tool.
 {{- if .tools }}
 {{- $_ := include "toolCache.names" $ }}
 {{- $dispatched := and $.Values.dispatcher.enabled .dispatched }}
-{{- $config := dict "api" .api "keep" (int .keep) "tools" .tools }}
+{{- $pod := include "toolCache.pod" $ | fromJson }}
 {{ include "pod.account" (dict "name" "tool-cache" "root" $) }}
 ---
 apiVersion: v1
@@ -78,105 +78,31 @@ spec:
             runAsGroup: 10001
             fsGroup: 10001
             seccompProfile: {type: RuntimeDefault}
-          initContainers:
-            - name: fetch
+          {{- /* Its containers and volumes are toolCache.pod's, which the Job
+          policy holds the dispatcher's Job of it to. The first two run
+          one after the other before the third: what was downloaded runs
+          in smoke first, where it can write only its scratch and the
+          results, which are written anew after. */}}
+          {{- range $kind, $list := pick $pod "initContainers" "containers" }}
+          {{ $kind }}:
+            {{- range $list }}
+            - name: {{ .name }}
               {{- include "agent.jobImage" $ | nindent 14 }}
-              command: ["dispatcher", "ready", "--", "dispatcher", "tool-cache", "fetch", "--cache", "/cache", "--stage", "/stage"]
+              command: {{ toJson .command }}
               env:
-                - name: TOOL_CACHE
-                  value: {{ toJson $config | quote }}
-                {{- if $.Values.egress.enabled }}
-                - name: HTTPS_PROXY
-                  value: http://egress:3128
-                - name: NO_PROXY
-                  value: localhost,127.0.0.1,.svc,.svc.cluster.local
-                - name: EGRESS_CA
-                  value: /etc/agent/egress/ca.crt
-                {{- end }}
+                {{- toYaml .env | nindent 16 }}
               volumeMounts:
-                - name: cache
-                  mountPath: /cache
-                  readOnly: true
-                - name: stage
-                  mountPath: /stage
-                {{- if $.Values.egress.enabled }}
-                - name: egress-ca
-                  mountPath: /etc/agent/egress
-                  readOnly: true
-                {{- end }}
+                {{- toYaml .volumeMounts | nindent 16 }}
               resources:
-                {{- toYaml .resources | nindent 16 }}
+                {{- toYaml $.Values.toolCache.resources | nindent 16 }}
               securityContext:
                 allowPrivilegeEscalation: false
                 readOnlyRootFilesystem: true
                 capabilities:
                   drop: ["ALL"]
-            # What was downloaded runs here first, where it can write only
-            # its scratch and the results, which are written anew after.
-            - name: smoke
-              {{- include "agent.jobImage" $ | nindent 14 }}
-              command: ["dispatcher", "tool-cache", "smoke", "--stage", "/stage", "--results", "/results"]
-              env:
-                - name: TOOL_CACHE
-                  value: {{ toJson $config | quote }}
-                - name: HOME
-                  value: /tmp
-              volumeMounts:
-                - name: stage
-                  mountPath: /stage
-                  readOnly: true
-                - name: results
-                  mountPath: /results
-                - name: scratch
-                  mountPath: /tmp
-              resources:
-                {{- toYaml .resources | nindent 16 }}
-              securityContext:
-                allowPrivilegeEscalation: false
-                readOnlyRootFilesystem: true
-                capabilities:
-                  drop: ["ALL"]
-          containers:
-            - name: place
-              {{- include "agent.jobImage" $ | nindent 14 }}
-              command: ["dispatcher", "tool-cache", "place", "--cache", "/cache", "--stage", "/stage", "--results", "/results"]
-              env:
-                - name: TOOL_CACHE
-                  value: {{ toJson $config | quote }}
-              volumeMounts:
-                - name: cache
-                  mountPath: /cache
-                - name: stage
-                  mountPath: /stage
-                  readOnly: true
-                - name: results
-                  mountPath: /results
-                  readOnly: true
-              resources:
-                {{- toYaml .resources | nindent 16 }}
-              securityContext:
-                allowPrivilegeEscalation: false
-                readOnlyRootFilesystem: true
-                capabilities:
-                  drop: ["ALL"]
-          volumes:
-            - name: cache
-              persistentVolumeClaim:
-                claimName: tool-cache
-            - name: stage
-              emptyDir:
-                sizeLimit: 2Gi
-            - name: results
-              emptyDir:
-                sizeLimit: 1Mi
-            - name: scratch
-              emptyDir:
-                sizeLimit: 256Mi
-            {{- if $.Values.egress.enabled }}
-            - name: egress-ca
-              configMap:
-                name: egress-ca
-                optional: true
             {{- end }}
+          {{- end }}
+          volumes:
+            {{- toYaml $pod.volumes | nindent 12 }}
 {{- end }}
 {{- end }}

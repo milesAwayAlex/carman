@@ -182,6 +182,9 @@ tcfail() { echo "the tool cache's wrapper: $1" >&2; rm -rf "$tc"; exit 1; }
 tcpath="$(tcenv 'echo "$PATH"')"
 [ "$(printf %s "$tcpath" | tr : '\n' | grep -nx -e "$tc/bin" -e "$tc/image" | cut -d: -f2 | tr '\n' ' ')" = "$tc/bin $tc/image " ] ||
     tcfail "the links are not once, before the image's binaries: PATH is $tcpath"
+# First of all, ahead of what each sourcing puts first again (~/.local/bin,
+# where a standing agent may have a copy of the tool of its own).
+[ "${tcpath%%:*}" = "$tc/bin" ] || tcfail "the links are not first on PATH after a second sourcing: $tcpath"
 [ "$(ls -A "$tc/bin")" = sl ] || tcfail "it linked $(ls -A "$tc/bin" | tr '\n' ' ')"
 [ "$(tcenv 'sl --version')" = "image --version" ] || tcfail "with no current it runs $(tcenv 'sl --version')"
 ln -s 1.0.0 "$tc/cache/sl/current"

@@ -55,10 +55,12 @@ trap cleanup EXIT
 # (account:, ADR 0118), beside a job with a node directory of its own, and
 # a tool of the tool cache (ADR new-tool-cache), so that the cluster
 # type-checks those rules too.
+# The tool cache's tool, here and for its Jobs below.
+tc_tools='toolCache.tools=[{"name":"t","repository":"a/t","tag":"v{version}","assets":{"amd64":"t"},"checksums":"S","smoke":["-v"]}]'
 helm template t charts/carman --namespace "$ns" --set memory.image=m:0 --set agent.image=a:0 \
     --set dispatcher.image=d:0 --set backup.enabled=true --set backup.repository=r --set sessions.cache.storage=1Gi \
     --set cloud.google.audience=aud \
-    --set-json 'toolCache.tools=[{"name":"t","repository":"a/t","tag":"v{version}","assets":{"amd64":"t"},"checksums":"S","smoke":["-v"]}]' \
+    --set-json "$tc_tools" \
     --set-json 'agents=[{"name":"w","lifecycle":"sessions","hostPaths":["/srv/w"]},{"name":"platform","interactive":true},{"name":"director","lifecycle":"attended","tools":"all","workFrom":"platform"},{"name":"desk","interactive":true,"google":{"serviceAccount":"desk@x"},"hostPaths":["/srv/shared"]},{"name":"studio","lifecycle":"attended","tools":"all","account":"desk","google":{"serviceAccount":"desk@x"},"hostPaths":["/srv/shared"]},{"name":"h","schedule":"0 * * * *","hostPaths":["/srv/h"]}]' \
     --show-only templates/dispatcher-admission.yaml | "${k[@]}" apply -f - >/dev/null
 # Held for sessions only (an attended agent's node directory), and for
@@ -322,22 +324,58 @@ try refused="the tool cache other than read-only" "an init container mounts it r
     -f <(job t4 '{}' "serviceAccountName: agent, volumes: [$tc], initContainers: [{name: i, image: busybox, volumeMounts: [{name: tc, mountPath: /x}]}], $(mnt "$ro")" '{app: agent-h}')
 try allowed "a template's Job mounts it read-only" "${as[@]}" create "${d[@]}" \
     -f <(job t5 '{}' "serviceAccountName: agent, volumes: [$tc], $(mnt "$ro")" '{app: agent-h}')
-# Its own steps, from the job's image (agent.image here), as tool-cache.yaml has them.
-place='{name: c, image: a:0, command: [dispatcher, tool-cache, place, --cache, /cache, --stage, /stage, --results, /results], volumeMounts: [{name: tc, mountPath: /cache}]}'
-try allowed "the tool cache's own Job writes it, holding nothing" "${as[@]}" create "${d[@]}" \
-    -f <(job t6 '{}' "serviceAccountName: tool-cache, automountServiceAccountToken: false, volumes: [$tcrw, {name: st, emptyDir: {}}, {name: ca, configMap: {name: egress-ca}}], containers: [$place]" '{app: tool-cache}')
-try refused="runs only its own steps" "the tool cache's Job runs a command of its own" "${as[@]}" create "${d[@]}" \
-    -f <(job t11 '{}' "serviceAccountName: tool-cache, automountServiceAccountToken: false, volumes: [$tcrw], containers: [{name: c, image: a:0, command: [sh, -c, 'cp /x /cache/t/current'], volumeMounts: [{name: tc, mountPath: /cache}]}]" '{app: tool-cache}')
-try refused="runs only its own steps" "the tool cache's Job from another image" "${as[@]}" create "${d[@]}" \
-    -f <(job t12 '{}' "serviceAccountName: tool-cache, automountServiceAccountToken: false, volumes: [$tcrw], containers: [${place/image: a:0/image: busybox}]" '{app: tool-cache}')
-try refused="runs only its own steps" "the tool cache's Job with arguments added" "${as[@]}" create "${d[@]}" \
-    -f <(job t13 '{}' "serviceAccountName: tool-cache, automountServiceAccountToken: false, volumes: [$tcrw], containers: [{name: c, image: a:0, command: [dispatcher, tool-cache, place, --cache, /cache, --stage, /stage, --results, /results], args: [--cache, /elsewhere], volumeMounts: [{name: tc, mountPath: /cache}]}]" '{app: tool-cache}')
-try refused="is given nothing" "the tool cache's Job with a secret" "${as[@]}" create "${d[@]}" \
-    -f <(job t7 '{}' "serviceAccountName: tool-cache, automountServiceAccountToken: false, volumes: [$tcrw], containers: [{name: c, image: a:0, command: [dispatcher, tool-cache, place, --cache, /cache, --stage, /stage, --results, /results], env: [{name: X, valueFrom: {secretKeyRef: {name: cmem-tokens, key: worker}}}], volumeMounts: [{name: tc, mountPath: /cache}]}]" '{app: tool-cache}')
-try refused="is given nothing" "the tool cache's Job with its account's token" "${as[@]}" create "${d[@]}" \
-    -f <(job t8 '{}' "serviceAccountName: tool-cache, volumes: [$tcrw], containers: [$place]" '{app: tool-cache}')
-try refused="is given nothing" "the tool cache's Job with a token for the dispatcher" "${as[@]}" create "${d[@]}" \
-    -f <(job t9 '{}' "serviceAccountName: tool-cache, automountServiceAccountToken: false, volumes: [$tcrw, {name: p, projected: {sources: [{serviceAccountToken: {audience: dispatcher, path: token}}]}}], containers: [$place]" '{app: tool-cache}')
+# Its own Job: as the dispatcher makes it from the CronJob tool-cache.yaml
+# renders here (TASK_ variables added to its first container), and that
+# Job changed in one thing each, which the policy refuses (reviews of the
+# slice: what it fetches from, where the download runs with the volume
+# writable, and what could run beside its steps).
+command -v python3 >/dev/null || die "python3 makes the tool cache's Jobs from its template"
+tc_cron="$(helm template t charts/carman --namespace "$ns" --set memory.image=m:0 --set agent.image=a:0 --set dispatcher.image=d:0 \
+    --set-json "$tc_tools" --show-only templates/tool-cache.yaml | "${k[@]}" create --dry-run=client -o json -f -)"
+tc_job() {  # NAME VARIANT: the tool cache's Job, as made or changed so
+    python3 -I -c '
+import copy, json, sys
+name, variant = sys.argv[1], sys.argv[2]
+doc = json.load(sys.stdin)
+cron = [o for o in doc.get("items", [doc]) if o["kind"] == "CronJob"][0]
+spec = cron["spec"]["jobTemplate"]["spec"]
+pod = spec["template"]["spec"]
+def ctr(n): return [c for c in pod.get("initContainers", []) + pod["containers"] if c["name"] == n][0]
+def tool_cache(c): return [e for e in c["env"] if e["name"] == "TOOL_CACHE"][0]
+pod["containers"][0]["env"] += [{"name": k, "value": "x"} for k in ("TASK_ATTEMPT", "TASK_CLASS", "TASK_ID")]
+def other(old, new):
+    for n in ("fetch", "smoke", "place"):
+        e = tool_cache(ctr(n)); e["value"] = e["value"].replace(old, new)
+change = {
+    "as made": lambda: None,
+    "another repository": lambda: other("\"a/t\"", "\"someone/else\""),
+    "another host": lambda: other("https://api.github.com", "https://elsewhere.example"),
+    "smoke mounts the cache": lambda: ctr("smoke")["volumeMounts"].append({"name": "cache", "mountPath": "/cache"}),
+    "fetch mounts it writable": lambda: ctr("fetch")["volumeMounts"][0].pop("readOnly"),
+    "another configMap": lambda: [v["configMap"].update(name="other") for v in pod["volumes"] if "configMap" in v],
+    "a variable more": lambda: ctr("smoke")["env"].append({"name": "HTTPS_PROXY", "value": "http://egress:3128"}),
+    "a secret": lambda: ctr("place")["env"].append({"name": "X", "valueFrom": {"secretKeyRef": {"name": "cmem-tokens", "key": "worker"}}}),
+    "a hook": lambda: ctr("place").update(lifecycle={"postStart": {"exec": {"command": ["sh", "-c", "true"]}}}),
+    "a sidecar": lambda: ctr("fetch").update(restartPolicy="Always"),
+    "processes shared": lambda: pod.update(shareProcessNamespace=True),
+    "a container more": lambda: pod["containers"].append(dict(copy.deepcopy(ctr("place")), name="place2")),
+    "a command of its own": lambda: ctr("place").update(command=["sh", "-c", "cp /x /cache/t/current"]),
+    "another image": lambda: ctr("place").update(image="busybox"),
+    "arguments": lambda: ctr("place").update(args=["--cache", "/elsewhere"]),
+    "its account token": lambda: pod.pop("automountServiceAccountToken"),
+    "a token for the dispatcher": lambda: pod["volumes"].append({"name": "p", "projected": {"sources": [{"serviceAccountToken": {"audience": "dispatcher", "path": "token"}}]}}),
+}[variant]()
+print(json.dumps({"apiVersion": "batch/v1", "kind": "Job", "metadata": {"name": name}, "spec": dict(spec, suspend=True)}))
+' "$1" "$2" <<<"$tc_cron"
+}
+try allowed "the tool cache's own Job, as its template makes it, writes it" "${as[@]}" create "${d[@]}" -f <(tc_job t6 "as made")
+n=11
+for variant in "another repository" "another host" "smoke mounts the cache" "fetch mounts it writable" "another configMap" \
+    "a variable more" "a secret" "a hook" "a sidecar" "processes shared" "a container more" "a command of its own" \
+    "another image" "arguments" "its account token" "a token for the dispatcher"; do
+    try refused="is not as its template makes it" "the tool cache's Job with $variant" "${as[@]}" create "${d[@]}" -f <(tc_job "t$n" "$variant")
+    n=$((n + 1))
+done
 try refused="may not run as tool-cache" "the tool cache's account in a session's Job" "${as[@]}" create "${d[@]}" \
     -f <(job t10 '{lifecycle: session}' "serviceAccountName: tool-cache, automountServiceAccountToken: false, $plain" '{agent: w}')
 

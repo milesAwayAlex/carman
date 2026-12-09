@@ -57,7 +57,8 @@ dispatcher:
   # The Jobs the dispatcher makes held by the cluster to what the CronJob
   # templates name (a ValidatingAdmissionPolicy, Kubernetes 1.30 or later;
   # cluster-scoped). With a lifecycle agent it comes with
-  # sessions.deletePolicy; true has it without one too.
+  # sessions.deletePolicy, and with a tool of the tool cache listed
+  # (toolCache.tools); true has it without either.
   jobPolicy: false
   # How many tasks it runs at once. One until pacing decides more.
   maxRunning: 1
@@ -701,12 +702,22 @@ dreamer:
 #       smoke: [--version]             # the new binary is run with these; it must end well
 #       minAge: 2h                     # a release younger than this is not taken yet
 #       pin: ""                        # a version to hold, in place of the newest
+#       skip: []                       # versions never taken: ["2.0.0"]
 #       keep: 5                        # versions kept for going back; toolCache.keep unless said
+# The name may not be one of the platform's own commands (cmem,
+# dispatcher, sh, claude, agent-..., as internal/toolcache's Reserved).
 # To go back: set pin, deploy (nothing restarts), and run the job now
 # (scripts/deploy.sh CONTEXT tools run); a version still on the volume
 # needs nothing of the code host. Releases a version lower than current
-# are never followed without a pin. An agent's entry with toolCache: false
-# mounts nothing of it.
+# are never followed without a pin: a release with a wrong, high version
+# (99.0.0) stays current until it is in skip, and then current goes down
+# to the newest that is not. A version on the volume placed from another
+# repository, tag or asset than the values now name is fetched again. An
+# agent's entry with toolCache: false mounts nothing of it.
+# With a tool listed and the dispatcher on, the dispatcher's Job policy
+# (dispatcher.jobPolicy) is on whatever that says: it holds every Job but
+# the tool cache's own to mounting the volume read-only, and that one to
+# its template's steps, variables, mounts and volumes.
 toolCache:
   tools: []
   # The code host's releases API: GitHub's, or one that answers as it does.
@@ -728,7 +739,13 @@ toolCache:
   # sessions.cache does: on a cluster of more nodes, a class that gives
   # ReadWriteMany, or every agent's pod waits for that node.
   mountPath: /opt/agent-tools
+  # The volume holds keep versions of each tool (and current and the pin,
+  # where older), a version made room for before the next is placed: at
+  # least keep times the largest binary, for each tool.
   volume: {size: 2Gi, storageClass: "", accessMode: ReadWriteOnce}
+  # The room a run's downloads have together, the job's scratch (an
+  # emptyDir of this size); a tool that would pass it is not taken that run.
+  stageMiB: 2048
   resources:
     requests: {cpu: 50m, memory: 64Mi}
     limits: {memory: 512Mi}
