@@ -266,7 +266,8 @@ func TestR2GoingToASessionReadsItsMessages(t *testing.T) {
 // (dispatcher priority add), under the priority --in names or, with none,
 // the default one, which the dispatcher is asked for; drop, first and again
 // change an item by its id. The words are one argument, after the flags.
-// Setting or removing a priority is not this command's.
+// An item may name its agent and budget (ADR 0117). Setting or removing
+// a priority is not this command's.
 func TestR2QueueIsAddedTo(t *testing.T) {
 	asked := 0
 	def := func() (string, error) { asked++; return "general", nil }
@@ -276,6 +277,7 @@ func TestR2QueueIsAddedTo(t *testing.T) {
 		"add|--hard|Fix it|--model|heavy-model|--first":   "priority|add|general|--hard|--model|heavy-model|--first|Fix it",
 		"add|Fix it|--in|platform":                        "priority|add|platform|Fix it",
 		"add|Fix it|--scope|repo:github.com/acme/billing": "priority|add|general|--scope|repo:github.com/acme/billing|Fix it",
+		"add|Lead it|--agent|lead|--budget|5M":            "priority|add|general|--agent|lead|--budget|5M|Lead it",
 		"drop|general-3":                                  "priority|drop|general-3",
 		"first|general-3":                                 "priority|first|general-3",
 		"again|general-3":                                 "priority|again|general-3",
@@ -285,10 +287,10 @@ func TestR2QueueIsAddedTo(t *testing.T) {
 			t.Errorf("%s: %q, %v; want %q", in, strings.Join(got, "|"), err, want)
 		}
 	}
-	if asked != 4 {
-		t.Errorf("the default priority was asked for %d times, want 4: only when none is named", asked)
+	if asked != 5 {
+		t.Errorf("the default priority was asked for %d times, want 5: only when none is named", asked)
 	}
-	for _, bad := range []string{"add", "add|--hard", "add|x|--share|2", "add|x|--model", "add|x|--in", "add|x|--scope", "drop", "drop|a|b", "set|x", "remove|x", "list", "start|x", "done|x", "again|--all"} {
+	for _, bad := range []string{"add", "add|--hard", "add|x|--share|2", "add|x|--model", "add|x|--in", "add|x|--scope", "add|x|--agent", "add|x|--budget", "drop", "drop|a|b", "set|x", "remove|x", "list", "start|x", "done|x", "again|--all"} {
 		if got, err := queueAsk(strings.Split(bad, "|"), def); err == nil {
 			t.Errorf("%s is asked of the client: %v", bad, got)
 		}

@@ -73,7 +73,7 @@ func topInstallation(t *testing.T, broken string) (config, func(context.Context,
 			say(events[r.URL.Query().Get("type")])
 		case "budget/priorities":
 			w.Write([]byte(`{"priorities":[{"name":"general","share":1,"default":true,"part":1,"done":4,"items":[
-				{"id":"general-5","priority":"general","title":"Write the weekly report","state":"running","effort":"high"},
+				{"id":"general-5","priority":"general","title":"Write the weekly report","state":"running","effort":"high","agent":"lead"},
 				{"id":"general-6","priority":"general","title":"Look at the bill","state":"waiting","hard":true,"model":"big","held":"the five-hour window is at the ceiling"}]}]}`))
 		case "model/account":
 			w.Write([]byte(`{"held":"a","since":"2026-11-29T06:06:00Z","by":"agent/platform","why":"sessions stay on a","for":{"trial":"b","assistant":"b"}}`))
@@ -140,7 +140,7 @@ func TestR2TopOneFrame(t *testing.T) {
 		"calling the model in the last 5m, at the proxy: 2 ",
 		"  builder                            message   high     big-1                  30m      5    2000",
 		"  trial/t1/worker                    unknown   unknown  small-1                 1m      7     12k",
-		"== 3 queue ==\ngeneral: 100% of the usage; 2 not done, 4 done (the default)\n  general-5    running  Write the weekly report [effort high]\n  general-6    waiting  Look at the bill [hard, big, held: the five-hour window is at the ceiling]\n",
+		"== 3 queue ==\ngeneral: 100% of the usage; 2 not done, 4 done (the default)\n  general-5    running  Write the weekly report [effort high, for lead]\n  general-6    waiting  Look at the bill [hard, big, held: the five-hour window is at the ceiling]\n",
 		"== 4 accounts ==\nheld for everybody: a, since 06:06, by agent/platform: sessions stay on a\nheld for named agents: assistant on b, trial on b\naccount a (held)\n  five-hour window    54%, resets in 28m\n  seven-day window    31%, resets in 5d9h\n  claude-big-1, its own limit    53%, resets in 5d9h\n  read 1m ago\naccount b: no reading yet\nthe plan's advice: account b: its week ends sooner\n",
 		"OUT is of the proxy's latest records, which go back 1d16h: less than seven days",
 		"builder                                $1.25     1    $11.25     2      2000     2000",
