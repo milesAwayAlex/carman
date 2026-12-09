@@ -76,39 +76,14 @@ spec:
             runAsUser: 10001
             runAsGroup: 10001
             seccompProfile: {type: RuntimeDefault}
+          {{- $_ := include "dreamer.answerer" . }}
           {{- if .Values.dreamer.definitions }}
           # The installation's definition is a git bundle (ADR 0056), which
           # a routine that may only read files cannot open: its files are
           # laid out here, read-only to the dreamer, with the commit they
           # are at in .deployed. Nothing where none was deployed.
           initContainers:
-            - name: definition
-              {{- include "agent.jobImage" . | nindent 14 }}
-              command:
-                - sh
-                - -c
-                - |
-                  b=/etc/installation/definition.bundle
-                  [ -s "$b" ] || { echo "dreamer: no installation definition was deployed; the routines read agents.yaml alone"; exit 0; }
-                  git clone -q "$b" /definition/tree && git -C /definition/tree log -1 --format='%h %cI %s' > /definition/tree/.deployed &&
-                      rm -rf /definition/tree/.git && cp -a /definition/tree/. /definition/ && rm -rf /definition/tree ||
-                      { echo "dreamer: the installation definition could not be laid out" >&2; rm -rf /definition/tree; }
-              env:
-                - name: HOME
-                  value: /tmp
-              resources:
-                requests: {cpu: 10m, memory: 32Mi}
-                limits: {memory: 256Mi}
-              securityContext:
-                allowPrivilegeEscalation: false
-                capabilities:
-                  drop: ["ALL"]
-              volumeMounts:
-                - name: installation
-                  mountPath: /etc/installation
-                  readOnly: true
-                - name: installation-tree
-                  mountPath: /definition
+            {{- include "definition.layout" (dict "root" . "bundle" "installation" "tree" "installation-tree") | nindent 12 }}
           {{- end }}
           containers:
             - name: dreamer

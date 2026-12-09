@@ -141,7 +141,10 @@ func (s *Service) SendAgain(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		if !ok {
+		if !ok || orig.Answerer != "" {
+			// The dreamer's questions sent to the answering agent are not
+			// sent again: the answer its stop gave resumed the dreamer,
+			// which sends the owner what is left (ADR new-dreamer-answers).
 			continue
 		}
 		m := orig

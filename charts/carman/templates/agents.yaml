@@ -62,11 +62,20 @@ securityContext:
   supplementalGroups: {{ toJson . }}
   {{- end }}
   seccompProfile: {type: RuntimeDefault}
+{{- /* A restricted agent with the definition (ADR 0061, 0056) cannot
+open its bundle: it is laid out, read-only to the agent, at
+/etc/agent/installation, which it may read (ADR new-dreamer-answers). */ -}}
+{{- $layout := and .definition (kindIs "map" .tools) }}
+{{- if or $share $layout }}
+initContainers:
+{{- end }}
+{{- if $layout }}
+  {{- include "definition.layout" (dict "root" $root "bundle" "definition" "tree" "definition-tree") | nindent 2 }}
+{{- end }}
 {{- if $share }}
 # Makes the agent's shared folder, as the agent, where it is missing: the
 # node would make it as root, and the agent could write nothing there. It
 # goes on if it cannot (agent-share says so in the pod).
-initContainers:
   - name: share-folder
     {{- if .interactive }}
     image: {{ required "agent.image is required" $root.Values.agent.image }}
@@ -358,6 +367,12 @@ containers:
       - name: definition
         mountPath: /etc/installation
         readOnly: true
+      {{- if $layout }}
+      # The definition laid out, to read (ADR new-dreamer-answers).
+      - name: definition-tree
+        mountPath: /etc/agent/installation
+        readOnly: true
+      {{- end }}
       {{- end }}
       {{- if $google }}
       - name: google
@@ -442,6 +457,11 @@ volumes:
     configMap:
       name: installation
       optional: true
+  {{- if $layout }}
+  - name: definition-tree
+    emptyDir:
+      sizeLimit: 64Mi
+  {{- end }}
   {{- end }}
   {{- if $root.Values.egress.enabled }}
   - name: egress-ca
@@ -495,6 +515,9 @@ routine would leave out, so that a slip is seen at the deploy. */ -}}
 {{- range $t.read }}
 {{- if not (hasPrefix "/" .) }}{{ fail (printf "agent %s: tools.read: %q is not a directory from the root" $.name .) }}{{ end }}
 {{- end }}
+{{- /* With the definition, it reads it laid out (ADR new-dreamer-answers). */ -}}
+{{- $read := $t.read | default list }}
+{{- if .definition }}{{ $read = append $read "/etc/agent/installation" | uniq }}{{ end }}
 - name: CMEM_ROUTINE_MEMORY
   value: {{ ternary "on" "off" (default false $t.memory) | quote }}
 {{- with $t.commands }}
@@ -509,7 +532,7 @@ routine would leave out, so that a slip is seen at the deploy. */ -}}
 - name: CMEM_ROUTINE_MCP_TOOLS
   value: {{ join "," . | quote }}
 {{- end }}
-{{- with $t.read }}
+{{- with $read }}
 - name: CMEM_ROUTINE_READ
   value: {{ join ":" . | quote }}
 {{- end }}

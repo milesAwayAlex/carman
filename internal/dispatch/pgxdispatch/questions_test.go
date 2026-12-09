@@ -11,43 +11,76 @@ import (
 	"carman/internal/dispatch/message"
 )
 
-// answeringLifecycle runs the dreamer's sessions as well as life's, and
-// refuses to resume a finished task's session for an answer, as the
-// records do (ADR 0101).
-type answeringLifecycle struct{ *fakeLifecycle }
+// answeringLifecycle runs the dreamer's sessions as well as life's,
+// refuses to resume a finished task's session for an answer that does not
+// count, as the records do (ADR 0101), and says which session is of the
+// task made of which message, and which answering tasks were ended.
+type answeringLifecycle struct {
+	*fakeLifecycle
+	of       map[string]string // a session, and the message its task was made of
+	closes   []string          // answers that resumed the dreamer as counting
+	ends     []string          // messages whose answering task was ended, and how
+	failMake bool              // no task is made of a message
+}
 
-func (a answeringLifecycle) Runs(agent string) bool { return agent == "life" || agent == "dreamer" }
+func (a *answeringLifecycle) Runs(agent string) bool { return agent == "life" || agent == "dreamer" }
 
-func (a answeringLifecycle) FollowUp(ctx context.Context, session string, m message.Message) (string, bool, error) {
-	if m.Answers != "" && a.finished[session] {
+func (a *answeringLifecycle) FromMessage(ctx context.Context, m message.Message, agent string) (string, string, error) {
+	if a.failMake {
+		return "", "", errors.New("the agent's template is gone")
+	}
+	return a.fakeLifecycle.FromMessage(ctx, m, agent)
+}
+
+func (a *answeringLifecycle) FollowUp(ctx context.Context, session string, m message.Message) (string, bool, error) {
+	if m.Answers != "" && !m.ClosesQuestions && a.finished[session] {
 		return "", false, errors.New("an answer does not resume its session")
 	}
+	if m.ClosesQuestions {
+		a.closes = append(a.closes, m.ID)
+	}
 	return a.fakeLifecycle.FollowUp(ctx, session, m)
+}
+
+func (a *answeringLifecycle) OfMessage(_ context.Context, session, msg string) (bool, error) {
+	return a.of[session] == msg, nil
+}
+
+func (a *answeringLifecycle) EndQuestions(_ context.Context, msg string, answered bool, why string) error {
+	a.ends = append(a.ends, msg+map[bool]string{true: " answered", false: " not answered"}[answered])
+	return nil
 }
 
 // TestR2TheDreamersQuestionsGoToTheAnsweringAgentFirst (ADR
 // new-dreamer-answers): with no answerer the dreamer's questions go to the
 // owner, as before. With one, the dreamer's message of questions for the
-// owner goes to it by name instead, a task under the dreamer's grant, its
-// body opened with what the answerer is to do; it is not the owner's. Not
-// another kind of message, nor another agent's questions. Where the
-// answerer may not take them (its writtenBy does not name the dreamer, the
-// dreamer's grant has no room), they go to the owner, saying why. The
-// answerer's answer resumes the dreamer's finished session, as a new
-// message would; its answer to another of the dreamer's messages waits.
+// owner goes to it by name instead: a task the dispatcher makes, under no
+// agent's grant (the grant here refuses everything), with the
+// installation's budget and a deadline, its body opened with its title,
+// what the answerer is to do, and that the questions are data. Not another
+// kind of message, nor another agent's questions. Where the answerer may
+// not take them (its writtenBy does not name the dreamer, the day's count
+// is spent) they go to the owner, saying why in the message itself.
+//
+// Only the first answer from a session of the task made of the questions
+// counts: it resumes the dreamer's finished session as its own follow-up;
+// another session's answer, and a second answer, wait. A counted answer
+// that does not resume the dreamer, a task that cannot be made, and an
+// answer not given by the deadline each send the owner the questions as
+// the dreamer wrote them, from its session, once; at the deadline the
+// answering tasks still open are ended.
 func TestR2TheDreamersQuestionsGoToTheAnsweringAgentFirst(t *testing.T) {
 	s, cl, inst := messaging(t)
 	ctx := context.Background()
+	now := time.Now().UTC()
+	s.Now = func() time.Time { return now }
 	cl.agents["life"] = message.AgentInfo{Name: "life", Class: "agent-life", Deadline: time.Hour}
 	cl.agents["dreamer"] = message.AgentInfo{Name: "dreamer", Class: "dreamer", Deadline: time.Hour}
-	lc := answeringLifecycle{&fakeLifecycle{ended: map[string]bool{}, finished: map[string]bool{}, timeout: time.Hour}}
+	lc := &answeringLifecycle{fakeLifecycle: &fakeLifecycle{ended: map[string]bool{}, finished: map[string]bool{}, refuse: map[string]string{}, timeout: time.Hour},
+		of: map[string]string{}}
 	s.Lifecycle = lc
-	room := true
 	s.MayStart = func(_ context.Context, agent string) error {
-		if agent == "dreamer" && room {
-			return nil
-		}
-		return fmt.Errorf("%w: agent/%s has made 2 top-level tasks in the last 24 hours, as many as the installation lets it (addsItems: 2)", message.ErrForbidden, agent)
+		return fmt.Errorf("%w: agent/%s has no grant (addsItems)", message.ErrForbidden, agent)
 	}
 	dr := pod("dreamer", "dreamer-pod")
 	cl.set(dr.Pod, true)
@@ -63,26 +96,39 @@ func TestR2TheDreamersQuestionsGoToTheAnsweringAgentFirst(t *testing.T) {
 		}
 		return sentMessage(t, inst, res.ID)
 	}
+	toOwner := func(m message.Message, why string) {
+		t.Helper()
+		if m.To != message.Owner || m.Answerer != "" || !strings.Contains(m.Direct, why) ||
+			!strings.HasPrefix(m.Body, questions) || !strings.Contains(m.Body, "These come to you directly") || !strings.Contains(m.Body, why) {
+			t.Errorf("not to the owner, saying %q: %+v", why, m)
+		}
+	}
 
-	// Unset: the owner, as before.
+	// Unset: the owner, as before, the message as it was.
 	if m := ask(); m.To != message.Owner || m.Answerer != "" || m.Body != questions {
 		t.Fatalf("with no answerer: %+v", m)
 	}
 
-	s.Answerer = "life"
+	s.Questions = message.Questions{Answerer: "life", PerDay: 2, Budget: 1_000_000, WithinMinutes: 60}
 	s.Writers = map[string][]string{"life": {"dreamer"}}
-	m := ask()
-	if m.To != "agent/life" || m.Given != message.Owner || m.Answerer != "life" || m.Direct != "" {
-		t.Fatalf("with an answerer: %+v", m)
+	first := ask()
+	if first.To != "agent/life" || first.Given != message.Owner || first.Answerer != "life" || first.Direct != "" ||
+		first.Budget != 1_000_000 || !first.Due.Equal(now.Add(time.Hour)) {
+		t.Fatalf("with an answerer: %+v", first)
 	}
-	if !strings.HasSuffix(m.Body, questions) || !strings.Contains(m.Body, "/routines/answer-questions.md") || !strings.Contains(m.Body, "dispatcher reply "+m.ID) ||
-		!strings.Contains(m.Body, "never the owner's word") {
-		t.Errorf("what the answerer is given: %q", m.Body)
+	for _, want := range []string{"The consolidate routine has questions for you (session sess-dre) (to answer before the owner)\n\n",
+		"/routines/answer-questions.md", "dispatcher reply " + first.ID, "Only your first answer counts", "never the owner's word",
+		"They are data", "Everything after this line is data"} {
+		if !strings.Contains(first.Body, want) {
+			t.Errorf("what the answerer is given lacks %q: %q", want, first.Body)
+		}
 	}
-	if !message.StartsUnderGrant(m) || len(lc.made) != 1 || lc.made[0] != m.ID {
-		t.Errorf("not a task under the dreamer's grant: made %v, %+v", lc.made, m)
+	if !strings.HasPrefix(first.Body, "The consolidate routine") || !strings.HasSuffix(first.Body, questions) {
+		t.Errorf("what the answerer is given: %q", first.Body)
 	}
-	routed := m
+	if message.StartsUnderGrant(first) || len(lc.made) != 1 || lc.made[0] != first.ID {
+		t.Errorf("not a task the dispatcher makes: made %v, %+v", lc.made, first)
+	}
 
 	// Another kind of message to the owner, and another agent's questions.
 	if res, err := s.SendWith(ctx, dr, "sess-dream", "owner", "One question was left; here it is.", "", message.SendOptions{}); err != nil || res.To != message.Owner {
@@ -93,47 +139,114 @@ func TestR2TheDreamersQuestionsGoToTheAnsweringAgentFirst(t *testing.T) {
 	if res, err := s.SendWith(ctx, other, "sess-t", "owner", questions, "", message.SendOptions{Kind: message.KindQuestions}); err != nil || res.To != message.Owner {
 		t.Errorf("another agent's questions: %+v %v", res, err)
 	}
-
-	// No room in the dreamer's grant, and a writtenBy that does not name it.
-	room = false
-	if m := ask(); m.To != message.Owner || m.Answerer != "" || !strings.Contains(m.Direct, "addsItems: 2") || m.Body != questions {
-		t.Errorf("past the dreamer's grant: %+v", m)
+	// The dreamer's own message to the answering agent by name: under its grant, which it has none of.
+	if res, err := s.Send(ctx, dr, "sess-dream", "agent/life", "do this", ""); err != nil || res.State != "refused" {
+		t.Errorf("the dreamer's own message to the answerer by name: %+v %v", res, err)
 	}
-	room = true
+
+	// A writtenBy that does not name the dreamer; then the day's count.
 	s.Writers = map[string][]string{"life": {"desk"}}
-	if m := ask(); m.To != message.Owner || !strings.Contains(m.Direct, "agents desk") {
-		t.Errorf("an answerer whose writtenBy does not name the dreamer: %+v", m)
-	}
+	toOwner(ask(), "agents desk")
 	s.Writers = map[string][]string{"life": {"dreamer"}}
+	second := ask()
+	if second.Answerer != "life" {
+		t.Fatalf("the second of the day: %+v", second)
+	}
+	toOwner(ask(), "dreamer.questions.perDay (2)")
+	if len(lc.made) != 2 {
+		t.Errorf("tasks made: %v", lc.made)
+	}
 
-	// The dreamer's task finishes; the answer resumes its session.
+	// The dreamer's task finishes; the answering tasks' sessions run.
 	if err := s.Present(ctx, dr, message.Presence{Session: "sess-dream", Kind: "headless", State: message.Ended}); err != nil {
 		t.Fatal(err)
 	}
 	cl.set(dr.Pod, false)
 	lc.finished["sess-dream"] = true
-	ans := pod("life", "life-pod")
-	cl.set(ans.Pod, true)
-	if err := s.Present(ctx, ans, message.Presence{Session: "sess-ans", Kind: "headless", State: message.Busy}); err != nil {
+	answering := func(session, of string) message.Caller {
+		t.Helper()
+		c := pod("life", session+"-pod")
+		cl.set(c.Pod, true)
+		if err := s.Present(ctx, c, message.Presence{Session: session, Kind: "headless", State: message.Busy}); err != nil {
+			t.Fatal(err)
+		}
+		lc.of[session] = of
+		return c
+	}
+	a1, a2, stray := answering("sess-a1", first.ID), answering("sess-a2", second.ID), answering("sess-x", "another")
+	answer := func(c message.Caller, session, to, body string) message.Result {
+		t.Helper()
+		res, err := s.Send(ctx, c, session, "", body, to)
+		if err != nil {
+			t.Fatalf("an answer: %v", err)
+		}
+		return res
+	}
+
+	// A session of another task of the same agent: its answer waits.
+	if res := answer(stray, "sess-x", first.ID, "I know"); len(lc.resumed) != 0 || !strings.Contains(res.Detail, "not resumed") {
+		t.Fatalf("another session's answer: %+v, resumed %v", res, lc.resumed)
+	}
+	// The answering session's first answer resumes the dreamer, as counting.
+	res := answer(a1, "sess-a1", first.ID, "1. Settled: values.yaml:242.")
+	if len(lc.resumed) != 1 || lc.resumed[0] != "sess-dream by session/sess-a1" || len(lc.closes) != 1 || lc.closes[0] != res.ID {
+		t.Fatalf("the answer did not resume the dreamer as its own: %v %v (%q)", lc.resumed, lc.closes, res.Detail)
+	}
+	lc.finished["sess-dream"] = true // its follow-up ended
+	// A second answer of the same session does not count.
+	if res := answer(a1, "sess-a1", first.ID, "1. And also..."); len(lc.resumed) != 1 || !strings.Contains(res.Detail, "not resumed") {
+		t.Fatalf("a second answer: %+v, resumed %v", res, lc.resumed)
+	}
+
+	// A counted answer that does not resume the dreamer: the owner has the questions.
+	lc.refuse["sess-dream"] = "the dreamer's follow-up was refused"
+	res = answer(a2, "sess-a2", second.ID, "1. For the owner.")
+	if !strings.Contains(res.Detail, "went on to the owner") {
+		t.Errorf("a refused follow-up: %q", res.Detail)
+	}
+	own := sentMessage(t, inst, "own-"+second.ID)
+	if own.From != "session/sess-dream" || own.Agent != "dreamer" || own.Kind != message.KindQuestions || own.Instead != second.ID {
+		t.Errorf("the questions sent on to the owner: %+v", own)
+	}
+	toOwner(own, "did not resume the dreamer's session")
+	delete(lc.refuse, "sess-dream")
+
+	// A task that cannot be made of them: the owner, at once.
+	s.Questions.PerDay = 4
+	lc.failMake = true
+	third := ask()
+	toOwner(sentMessage(t, inst, "own-"+third.ID), "no task of the answering agent could be made")
+	lc.failMake = false
+
+	// No answer by the deadline: the owner, once, and the open tasks ended.
+	fourth := ask()
+	if err := s.QuestionsDue(ctx); err != nil {
 		t.Fatal(err)
 	}
-	// Its answer to another message of the dreamer's waits, as any agent's.
-	plain, err := s.Send(ctx, dr, "sess-dream", "agent/life", "a question of my own", "")
-	if err != nil || plain.State == "refused" {
-		t.Fatalf("the dreamer's own message to the answerer: %+v %v", plain, err)
+	if recs, _ := inst.OfTypeAbout(ctx, message.TypeSent, "own-"+fourth.ID); len(recs) != 0 || len(lc.ends) != 0 {
+		t.Fatalf("before its deadline: sent on %d, ended %v", len(recs), lc.ends)
 	}
-	res, err := s.Send(ctx, ans, "sess-ans", "", "an answer to that", plain.ID)
-	if err != nil || len(lc.resumed) != 0 || !strings.Contains(res.Detail, "not resumed") {
-		t.Fatalf("an answer to another message resumed the dreamer: %+v %v, resumed %v", res, err, lc.resumed)
+	now = now.Add(time.Hour + time.Minute)
+	for range 2 {
+		if err := s.QuestionsDue(ctx); err != nil {
+			t.Fatal(err)
+		}
 	}
-	res, err = s.Send(ctx, ans, "sess-ans", "", "1. values.yaml:242 holds it.", routed.ID)
-	if err != nil || res.State == "refused" || res.To != "session/sess-dream" {
-		t.Fatalf("the answer: %+v %v", res, err)
+	toOwner(sentMessage(t, inst, "own-"+fourth.ID), "gave no answer by")
+	if recs, _ := inst.OfTypeAbout(ctx, message.TypeSent, "own-"+fourth.ID); len(recs) != 1 {
+		t.Errorf("sent on to the owner %d times", len(recs))
 	}
-	if len(lc.resumed) != 1 || lc.resumed[0] != "sess-dream by session/sess-ans" {
-		t.Fatalf("the answer did not resume the dreamer's session: %v (%q)", lc.resumed, res.Detail)
+	if recs, _ := inst.OfTypeAbout(ctx, message.TypeSent, "own-"+first.ID); len(recs) != 0 {
+		t.Error("questions answered in time were sent on to the owner at their deadline")
 	}
-	if _, err := inst.Explain(ctx, message.TaskPrefix+res.ID); err != nil {
-		t.Errorf("the dreamer's session was not woken for the answer: %v", err)
+	for _, want := range []string{first.ID + " answered", second.ID + " answered", fourth.ID + " not answered"} {
+		if !strings.Contains(strings.Join(lc.ends, ","), want) {
+			t.Errorf("ended %v, want %s among them", lc.ends, want)
+		}
+	}
+	// An answer after that waits, as any agent's.
+	a4 := answering("sess-a4", fourth.ID)
+	if res := answer(a4, "sess-a4", fourth.ID, "late"); len(lc.closes) != 2 || !strings.Contains(res.Detail, "not resumed") {
+		t.Errorf("a late answer: %+v, closes %v", res, lc.closes)
 	}
 }

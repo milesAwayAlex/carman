@@ -295,8 +295,53 @@ func (w *sessionRunning) FollowUp(ctx context.Context, session string, m message
 	if rec == nil {
 		return "", false, w.notReady()
 	}
+	if m.ClosesQuestions {
+		// The answering agent's answer to the dreamer's questions: the
+		// dreamer's own follow-up, charged to no open task (ADR
+		// new-dreamer-answers).
+		to, ok, err := rec.AnswerFor(ctx, session, m.From, m.ID)
+		return to, ok, retryable(err)
+	}
 	to, ok, err := rec.FollowUpFor(ctx, session, m.From, m.From == message.Owner && !m.Host, m.Answers != "", m.ID)
 	return to, ok, retryable(err)
+}
+
+// OfMessage says whether a session is of the task made of a message (ADR
+// new-dreamer-answers: only its answer to the dreamer's questions counts).
+func (w *sessionRunning) OfMessage(ctx context.Context, session, msg string) (bool, error) {
+	rec := w.records.Load()
+	if rec == nil {
+		return false, w.notReady()
+	}
+	ss, ok, err := rec.Session(ctx, session)
+	if err != nil || !ok {
+		return false, retryable(err)
+	}
+	return ss.Task == TaskOfMessage(msg), nil
+}
+
+// EndQuestions ends the answering agent's task made of the dreamer's
+// questions, where it is still open once its time to answer has passed
+// (ADR new-dreamer-answers): done where its answer was taken, failed
+// where the questions went on to the owner.
+func (w *sessionRunning) EndQuestions(ctx context.Context, msg string, answered bool, why string) error {
+	rec := w.records.Load()
+	if rec == nil {
+		return w.notReady()
+	}
+	t, ok, err := rec.Task(ctx, TaskOfMessage(msg))
+	if err != nil || !ok || records.Finished(t.State) {
+		return err
+	}
+	state := records.Failed
+	if answered {
+		state = records.Done
+	}
+	_, err = rec.FinishAs(ctx, "dispatcher", t.ID, state, records.Result{First: why})
+	if errors.Is(err, records.ErrInvalid) {
+		return nil // finished meanwhile
+	}
+	return err
 }
 
 func (w *sessionRunning) Claim(ctx context.Context, c message.Caller, session string) error {
@@ -325,7 +370,15 @@ func (w *sessionRunning) FromMessage(ctx context.Context, m message.Message, age
 	in := records.NewTask{ID: TaskOfMessage(m.ID), Title: title, Brief: m.Body, Agent: agent, Model: m.Model, Effort: m.Effort, Tier: m.Tier, Resolved: m.Tier != "" && m.Model != "", Scope: m.Scope, Budget: m.Budget, Message: m.ID}
 	var t records.Task
 	var err error
-	if message.StartsUnderGrant(m) {
+	if m.Answerer != "" {
+		// The dreamer's questions sent to the answering agent first (ADR
+		// new-dreamer-answers): the dispatcher's own task, under no
+		// agent's grant (its count is the questions' own, perDay), with
+		// the budget the installation gives and a deadline, past which
+		// the questions go on to the owner.
+		in.Deadline = m.Due
+		t, err = rec.CreateAs(ctx, m.From, "", in)
+	} else if message.StartsUnderGrant(m) {
 		// Another agent's message: a task under the sender's grant, made by
 		// it on the owner's behalf (ADR 0117).
 		session := ""

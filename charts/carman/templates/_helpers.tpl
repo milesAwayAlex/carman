@@ -449,24 +449,68 @@ agent. Its own folder is NAME under it. */ -}}
 {{- /*
 The agent the dreamer's questions go to before the owner (ADR
 new-dreamer-answers), checked: an agent of the installation whose work is
-tasks (lifecycle: sessions), whose writtenBy names the dreamer, with the
-dreamer's routines run as sessions; perDay and budget whole numbers from 1.
-Empty where none is named.
+tasks (lifecycle: sessions), held to named tools (ADR 0061: its brief
+quotes memory any agent wrote), whose writtenBy names the dreamer, with the
+dreamer's routines run as sessions and the dispatcher on; perDay, budget
+and withinMinutes whole numbers from 1. Empty where none is named.
 */ -}}
 {{- define "dreamer.answerer" -}}
 {{- $q := .Values.dreamer.questions | default dict }}
+{{- range $k, $_ := $q }}
+{{- if not (has $k (list "answerer" "perDay" "budget" "withinMinutes")) }}{{ fail (printf "dreamer.questions.%s is not one of answerer, perDay, budget, withinMinutes" $k) }}{{ end }}
+{{- end }}
 {{- with $q.answerer }}
 {{- $name := toString . }}
 {{- $entry := dict }}
 {{- range $.Values.agents }}{{ if eq .name $name }}{{ $entry = . }}{{ end }}{{ end }}
 {{- if not $entry }}{{ fail (printf "dreamer.questions.answerer: %q is not an agent here" $name) }}{{ end }}
 {{- if ne (toString ($entry.lifecycle | default "")) "sessions" }}{{ fail (printf "dreamer.questions.answerer: agent %s's work is not tasks (lifecycle: sessions): the questions become a task of the agent it names, which an attended agent takes from nobody but the owner and a standing one keeps until a session of its takes it" $name) }}{{ end }}
+{{- if not (kindIs "map" $entry.tools) }}{{ fail (printf "dreamer.questions.answerer: agent %s's tools are not named (ADR 0061): its task quotes memory entries any agent wrote, some from text read outside, so it is held to what answering needs (for example run: [dispatcher reply, dispatcher task finish, cmem recall, cmem get], with definition: true to read the definition)" $name) }}{{ end }}
 {{- if not (has "dreamer" ($entry.writtenBy | default list)) }}{{ fail (printf "dreamer.questions.answerer: agent %s's writtenBy does not name dreamer, so the dreamer's questions could not be sent to it (ADR 0107)" $name) }}{{ end }}
 {{- if not (and $.Values.dispatcher.enabled $.Values.dreamer.messages (eq (toString ($.Values.dreamer.lifecycle | default "")) "sessions")) }}{{ fail "dreamer.questions.answerer: the answer resumes the dreamer's run as a session of its task, which needs the dispatcher, dreamer.messages and dreamer.lifecycle: sessions" }}{{ end }}
-{{- range $k := list "perDay" "budget" }}
+{{- range $k := list "perDay" "budget" "withinMinutes" }}
 {{- $n := get $q $k }}
-{{- if not (and (or (kindIs "int" $n) (kindIs "int64" $n) (and (kindIs "float64" $n) (eq (float64 (int64 $n)) $n))) (ge (int64 $n) 1)) }}{{ fail (printf "dreamer.questions.%s is %s, a whole number from 1" $k (ternary "how many times a day the questions may go to the answering agent" "the largest budget, in weighted tokens, of the answering agent's task" (eq $k "perDay"))) }}{{ end }}
+{{- if not (and (or (kindIs "int" $n) (kindIs "int64" $n) (and (kindIs "float64" $n) (eq (float64 (int64 $n)) $n))) (ge (int64 $n) 1)) }}{{ fail (printf "dreamer.questions.%s is %s, a whole number from 1" $k (get (dict "perDay" "how many times a day the questions may go to the answering agent" "budget" "the budget, in weighted tokens, of the answering agent's task" "withinMinutes" "how long the answering agent has to answer, after which the questions go on to the owner") $k)) }}{{ end }}
 {{- end }}
 {{- $name -}}
 {{- end }}
 {{- end }}
+
+{{- /*
+The installation's definition laid out (ADR new-dreamer-answers): an init
+container that clones the deployed bundle (ADR 0056, the ConfigMap
+installation, mounted as volume bundle) into the volume tree, without its
+history, the commit it is at in .deployed. A routine that may only read
+files cannot open a bundle. It goes on, laying out nothing, where none was
+deployed or it fails.
+*/ -}}
+{{- define "definition.layout" -}}
+- name: definition
+  {{- include "agent.jobImage" .root | nindent 2 }}
+  command:
+    - sh
+    - -c
+    - |
+      b=/etc/installation/definition.bundle
+      [ -s "$b" ] || { echo "no installation definition was deployed; nothing laid out"; exit 0; }
+      git clone -q "$b" /definition/tree && git -C /definition/tree log -1 --format='%h %cI %s' > /definition/tree/.deployed &&
+          rm -rf /definition/tree/.git && cp -a /definition/tree/. /definition/ && rm -rf /definition/tree ||
+          { echo "the installation definition could not be laid out" >&2; rm -rf /definition/tree; }
+  env:
+    - name: HOME
+      value: /tmp
+  resources:
+    requests: {cpu: 10m, memory: 32Mi}
+    limits: {memory: 256Mi}
+  securityContext:
+    allowPrivilegeEscalation: false
+    runAsNonRoot: true
+    capabilities:
+      drop: ["ALL"]
+  volumeMounts:
+    - name: {{ .bundle }}
+      mountPath: /etc/installation
+      readOnly: true
+    - name: {{ .tree }}
+      mountPath: /definition
+{{- end -}}
