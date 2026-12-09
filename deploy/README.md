@@ -1668,7 +1668,13 @@ What an agent can be given, each by a line in its entry:
 - `tools: all`. Every tool of the harness, where the default is the memory
   command alone. The limits are then around the agent and not inside it: its
   pod reaches only the egress proxy and the memory service, and holds no
-  credential but the model's.
+  credential but the model's. Its harness runs in `bypassPermissions`
+  unless `permissionMode` names another mode (`auto`: the harness's
+  classifier refuses what text from outside steers it to; ADR 0117). A
+  job whose tools are `memory` or named may not say one: it runs in
+  `dontAsk`, held to them. A change of mode reaches a run or a session
+  in its next pod: a session's record keeps the flags it began with, and
+  its turns take the agent's current ones.
 - `mcp`. MCP servers by name. One given an address is a remote server, and
   the credential for it is the proxy's to add. One given as a map
   (`{command: NAME}`) is run as a command, from the image or from the
