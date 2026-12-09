@@ -58,12 +58,12 @@ subjects:
   - kind: ServiceAccount
     name: agent
     namespace: {{ $.Release.Namespace }}
-  {{- range $.Values.agents }}
-  {{- if and (kindIs "map" .google) .google.serviceAccount }}
+  {{- /* Each account of an agent's own cloud identity, once, however many
+  entries run as it (ADR 0118). */}}
+  {{- range (include "agent.accounts" $ | fromJsonArray) }}
   - kind: ServiceAccount
-    name: agent-{{ .name }}
+    name: {{ .name }}
     namespace: {{ $.Release.Namespace }}
-  {{- end }}
   {{- end }}
 ---
 {{- if .trial }}
