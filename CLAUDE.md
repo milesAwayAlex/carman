@@ -91,7 +91,9 @@ Built so far:
   held (ADR 0061, proposed); with `all`, a job's `permissionMode` (as
   `auto`) is its harness's mode in place of `bypassPermissions` (ADR
   0117, proposed; `scripts/check-lead-tasks.sh CONTEXT [model]` tries a
-  lead agent's tasks in a trial, on the stand-in or the cheapest model). `agent.deniedTools` names tools of the
+  lead agent's tasks in a trial on the stand-in, and in `model` a
+  scripted session whose local auto-mode classifier, the harness's
+  fallback for a server's verdict, alone is a model). `agent.deniedTools` names tools of the
   harness no agent of the installation is given, as deny rules in every
   agent's harness settings (ADR 0084,
   proposed). Tiers (ADR 0106, proposed): `tiers:` in the
@@ -447,8 +449,10 @@ Built so far:
   proposed): `TRIAL_PROXY=1 scripts/trial.sh CONTEXT up` gives a trial the
   chart's egress proxy and meter from the checkout, in front of
   `dispatcher stand-in` (the model API's shapes and ADR 0064's headers, no
-  model; a conversation may script the tools it asks for) or, with `TRIAL_MODEL`, chained to the installation's meter for
-  trials. `scripts/check-trial-proxy.sh CONTEXT` tries metering, the
+  model; a conversation may script the tools it asks for, or the check
+  give it a script) or, with `TRIAL_MODEL`, chained to the installation's meter for
+  trials; with `TRIAL_FORWARD` as well, the stand-in answers the sessions
+  and sends on only the harness's auto-mode classifier (ADR 0117). `scripts/check-trial-proxy.sh CONTEXT` tries metering, the
   standing read from headers, a limit at the proxy and a credential's
   reload there. `scripts/check-stand-in.sh CONTEXT` sets the stand-in's
   answers beside the API's, a real harness asking both, and fails where
