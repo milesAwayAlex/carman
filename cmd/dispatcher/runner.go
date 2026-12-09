@@ -117,12 +117,6 @@ func (w *sessionRunning) wire(work context.Context, rec *records.Service, starte
 	}
 	r := &runner.Runner{Config: w.cfg, Records: rec, Kube: starter.Client, Starter: starter, Submit: d.Submit, Explain: d.Explain, Emit: d.Emit,
 		Tell: rec.Tell,
-		Back: func(ctx context.Context, session string) error {
-			if rec.Continued == nil {
-				return nil
-			}
-			return rec.Continued(ctx, session, session)
-		},
 		Escalate: func(ctx context.Context, task, why string) error {
 			_, err := rec.SetStateAs(ctx, "dispatcher", task, records.Escalated, why)
 			return err
@@ -286,14 +280,6 @@ func (w *sessionRunning) Held(ctx context.Context, session string) (string, bool
 		return "", false, nil
 	}
 	return rec.Held(ctx, session)
-}
-
-func (w *sessionRunning) AwaySpent(ctx context.Context, session string) (string, bool, error) {
-	rec := w.records.Load()
-	if rec == nil {
-		return "", false, nil
-	}
-	return rec.AwaySpent(ctx, session)
 }
 
 func (w *sessionRunning) Yielding(ctx context.Context, session string) (string, error) {

@@ -36,9 +36,6 @@ type fakeLifecycle struct {
 	// forbid: a message that starts under its sender's grant is refused,
 	// saying this (ADR 0117).
 	forbid string
-	// away: an owner's conversation past its away budget, and why (ADR
-	// 0118).
-	away map[string]string
 	// yield: a session's idle pod asked to end, and why.
 	yield map[string]string
 }
@@ -81,13 +78,6 @@ func (f *fakeLifecycle) Successor(_ context.Context, session string) (string, bo
 func (f *fakeLifecycle) Held(_ context.Context, session string) (string, bool, error) {
 	task, ok := f.held[session]
 	return task, ok, nil
-}
-
-func (f *fakeLifecycle) AwaySpent(_ context.Context, session string) (string, bool, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	why, ok := f.away[session]
-	return why, ok, nil
 }
 
 func (f *fakeLifecycle) Yielding(_ context.Context, session string) (string, error) {
@@ -313,95 +303,35 @@ func TestR6AMessageForAHeldHandOverWaits(t *testing.T) {
 	}
 }
 
-// R2 (ADR 0118): a message to the owner's conversation whose away budget
-// is spent wakes nothing: it waits for him, as away-spent. Its sender is
-// told at once and once: in the send's answer, or in a message where it
-// was routed later; not again after ten minutes. At his return it goes on.
-func TestR2AMessageToASpentConversationWaitsForHim(t *testing.T) {
-	s, cl, inst := messaging(t)
-	now := clocked(s)
-	s.WaitNotice = 10 * time.Minute
+// R7 (ADR 0118): an idle pod waiting for a wake is told it is asked to end
+// for the owner's attach to a full pool, in place of messages; a start's
+// take, or one with messages, is not.
+func TestR7AnIdlePodIsToldItIsAskedToEnd(t *testing.T) {
+	s, cl, _ := messaging(t)
 	ctx := context.Background()
-	if err := s.TellWaiting(ctx); err != nil { // the first look only takes its place in the log
-		t.Fatal(err)
-	}
 	cl.agents["life"] = message.AgentInfo{Name: "life", Class: "agent-life", Deadline: time.Hour}
-	s.Writers = map[string][]string{"life": {"desk"}}
-	lc := &fakeLifecycle{ended: map[string]bool{}, next: map[string]string{}, held: map[string]string{}, timeout: time.Hour,
-		away: map[string]string{"sess-conv": "the owner's conversation plan has spent what it may while he is away"}}
+	lc := &fakeLifecycle{ended: map[string]bool{}, timeout: time.Hour,
+		yield: map[string]string{"sess-conv": "suspended for the owner's attach"}}
 	s.Lifecycle = lc
 	p := pod("life", "life-pod-1")
 	cl.set(p.Pod, true)
 	if err := s.Present(ctx, p, message.Presence{Session: "sess-conv", Kind: "headless", State: message.Idle}); err != nil {
 		t.Fatal(err)
 	}
-	// An idle pod waiting for a wake is told it is asked to end for his
-	// attach elsewhere; one taking messages, or starting, is not (S1).
-	lc.yield = map[string]string{"sess-conv": "suspended for the owner's attach"}
 	if got, err := s.Take(ctx, p, "sess-conv", "wake", nil, 0); err != nil || got.Yield != "suspended for the owner's attach" || len(got.Messages) != 0 {
 		t.Errorf("an idle pod's wait: %+v, %v", got, err)
+	}
+	if got, err := s.Take(ctx, p, "sess-conv", "wake", nil, time.Second); err != nil || got.Yield == "" {
+		t.Errorf("an idle pod's long wait: %+v, %v", got, err)
 	}
 	if got, err := s.Take(ctx, p, "sess-conv", "start", nil, 0); err != nil || got.Yield != "" {
 		t.Errorf("a start's take: %+v, %v", got, err)
 	}
-	lc.yield = nil
-	cl.set(p.Pod, false)
-	d := pod("desk", "pod-d")
-	start(t, s, cl, d, "ws-a", "alpha", message.Idle)
-
-	res, err := s.Send(ctx, d, "ws-a", "session/sess-conv", "the child is done", "")
-	if err != nil {
+	if _, err := s.Send(ctx, message.Caller{Owner: true}, "", "session/sess-conv", "one more thing", ""); err != nil {
 		t.Fatal(err)
 	}
-	if res.State != "waiting" || !strings.Contains(res.Detail, "waits for him") || !strings.Contains(res.Detail, "conversation plan") {
-		t.Errorf("the sender was told %s: %q", res.State, res.Detail)
-	}
-	if _, err := inst.Explain(ctx, message.TaskPrefix+res.ID); !errors.Is(err, dispatch.ErrNotFound) {
-		t.Errorf("it was woken: %v", err)
-	}
-	told := func() int {
-		n := 0
-		for _, e := range eventsOf(t, s, message.TypeSent) {
-			if strings.Contains(e, `"session/ws-a"`) && strings.Contains(e, "waits for him") {
-				n++
-			}
-		}
-		return n
-	}
-	if n := told(); n != 0 {
-		t.Errorf("told in a message too, %d times", n)
-	}
-	// Routed later (a timed message, a child's end): told once, in a message.
-	later := message.Message{ID: "later-1", From: "session/ws-a", To: "session/sess-conv", Body: "and this", Sent: now.now()}
-	for range 2 {
-		if _, err := s.Route(ctx, later); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if n := told(); n != 1 {
-		t.Errorf("told %d times of a message routed later", n)
-	}
-	now.add(11 * time.Minute)
-	for range 2 {
-		if err := s.TellWaiting(ctx); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if n := told(); n != 1 {
-		t.Errorf("told again after ten minutes: %d", n)
-	}
-	for _, e := range eventsOf(t, s, message.TypeSent) {
-		if strings.Contains(e, "has not been delivered") && strings.Contains(e, `"session/ws-a"`) {
-			t.Errorf("TellWaiting told it: %s", e)
-		}
-	}
-	// He is back: what waited is routed again and wakes it.
-	delete(lc.away, "sess-conv")
-	if err := s.RouteWaiting(ctx, "sess-conv"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := inst.Explain(ctx, message.TaskPrefix+res.ID); err != nil {
-		t.Errorf("not woken once he is back: %v", err)
+	if got, err := s.Take(ctx, p, "sess-conv", "wake", nil, 0); err != nil || got.Yield != "" || len(got.Messages) != 1 {
+		t.Errorf("a wait with a message: %+v, %v", got, err)
 	}
 }
 

@@ -2,7 +2,6 @@ package runner
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -98,55 +97,6 @@ func TestR7_AConversationsPodsAreInTheAttendedPool(t *testing.T) {
 	}
 }
 
-// R7 (ADR 0118): his leaving starts the away count, his attach ends it,
-// and the messages that waited for him are routed again then, after the
-// count is reset.
-func TestR7_HisAttachResetsTheAwayCountThenRoutesWhatWaited(t *testing.T) {
-	h := newReviving(t)
-	_, sid := h.conversation(t, "plan")
-	pod := "p-plan"
-	var back []string
-	h.runner.Back = func(_ context.Context, id string) error {
-		if ss := h.session(t, id); ss.Away != nil {
-			t.Errorf("routed again before the count was reset: %+v", ss.Away)
-		}
-		back = append(back, id)
-		return nil
-	}
-	h.report(t, pod, Report{Session: sid, Kind: KindAttached, Reason: "carman go"})
-	if len(back) != 1 || back[0] != sid {
-		t.Fatalf("routed again at his attach: %v", back)
-	}
-	h.now = h.now.Add(time.Minute)
-	h.report(t, pod, Report{Session: sid, Kind: KindLeft})
-	if ss := h.session(t, sid); ss.Away == nil || !ss.Away.Since.Equal(h.now) || ss.Attached != nil {
-		t.Fatalf("his leaving: away %+v, attached %+v", ss.Away, ss.Attached)
-	}
-	// A spent conversation is not woken again for a failed turn.
-	if _, err := h.records.SessionEvent(context.Background(), sid, "x", nil, func(x *records.Session) error {
-		x.Away.Spent, x.TurnFailed, x.TurnError = h.now, h.now, "overloaded"
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-	h.report(t, pod, Report{Session: sid, Kind: KindHot, Reason: "nothing for it within the grace"})
-	h.revive(t, time.Hour)
-	if len(h.told) != 0 {
-		t.Errorf("a spent conversation was woken: %v", h.told)
-	}
-	h.report(t, pod, Report{Session: sid, Kind: KindAttached, Reason: "carman go"})
-	if ss := h.session(t, sid); ss.Away != nil || ss.Spent() || len(back) != 2 {
-		t.Errorf("back: away %+v, routed %v", ss.Away, back)
-	}
-	// Routing again failed: the report fails, to be made again (review C3).
-	h.runner.Back = func(context.Context, string) error { return errors.New("the log is away") }
-	if _, err := h.runner.Report(context.Background(), "builder", pod, Report{Session: sid, Kind: KindAttached, Reason: "carman go"}); err == nil {
-		t.Error("a report whose messages were not routed again passed")
-	}
-}
-
-// full is a pool of two conversations' pods, older and newer, idle, and
-// his wake of a third, which waits for a place.
 func (h *reviving) full(t *testing.T) (older, newer string, third records.Session) {
 	t.Helper()
 	ctx := context.Background()
@@ -246,36 +196,6 @@ func TestR7_AnAskToEndOutlivesNotHisWait(t *testing.T) {
 	}
 }
 
-// R7 (ADR 0118, review N1): a pod that came for him is spared at the
-// away budget only until he has been at it; once he has left it, a
-// headless turn there past the budget is cut and the pod ended.
-func TestR7_APodHeLeftIsCutAtTheAwayBudget(t *testing.T) {
-	h := newReviving(t)
-	ctx := context.Background()
-	h.records.AwayBudget = 1000
-	h.records.Starter = h.runner // ends pods
-	_, sid := h.conversation(t, "plan")
-	pod := "p-plan"
-	h.report(t, pod, Report{Session: sid, Kind: KindAttached, Reason: "carman go"})
-	h.report(t, pod, Report{Session: sid, Kind: KindIdle})
-	h.now = h.now.Add(time.Minute)
-	h.report(t, pod, Report{Session: sid, Kind: KindLeft})
-	h.now = h.now.Add(time.Minute)
-	h.report(t, pod, Report{Session: sid, Kind: KindTurn})
-	if err := h.records.Observe(ctx, map[string]records.Seen{sid: {Seq: 1, Agent: "builder", Last: h.now, Weighted: 5000}}); err != nil {
-		t.Fatal(err)
-	}
-	if n, err := h.records.AwayCuts(ctx); err != nil || n != 1 {
-		t.Fatalf("AwayCuts: %d, %v", n, err)
-	}
-	if _, ok := h.api.pods[pod]; ok {
-		t.Error("the pod he left was not ended")
-	}
-	if ss := h.session(t, sid); !strings.HasPrefix(ss.Cut, records.AwayCut) {
-		t.Errorf("its cut: %q", ss.Cut)
-	}
-}
-
 // R7 (ADR 0118, review S1): a pod asked to end that is given a turn first
 // is not ended; the next is asked.
 func TestR7_APodGivenATurnWhenAskedIsPassedOver(t *testing.T) {
@@ -303,28 +223,5 @@ func TestR7_AFullPoolOfBusyPodsWaits(t *testing.T) {
 	}
 	if h.session(t, older).Yield != nil || h.session(t, newer).Yield != nil {
 		t.Error("a busy pod was asked")
-	}
-}
-
-// R7 (ADR 0118, review C6): a turn ended by the away cut is not a failed
-// turn, and Revive does not wake it again.
-func TestR7_ATurnCutAtTheAwayBudgetIsNotFailed(t *testing.T) {
-	h := newReviving(t)
-	_, sid := h.conversation(t, "plan")
-	h.report(t, "p-plan", Report{Session: sid, Kind: KindTurn})
-	if _, err := h.records.SessionEvent(context.Background(), sid, "away.spent", nil, func(x *records.Session) error {
-		x.Cut = records.AwayCut + "spent"
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-	h.report(t, "p-plan", Report{Session: sid, Kind: KindIdle, Failed: true, Reason: "its pod was ended during the turn"})
-	h.report(t, "p-plan", Report{Session: sid, Kind: KindHot, Reason: "ended"})
-	if ss := h.session(t, sid); !ss.TurnFailed.IsZero() {
-		t.Errorf("counted failed: %v %q", ss.TurnFailed, ss.TurnError)
-	}
-	h.revive(t, time.Hour)
-	if len(h.told) != 0 {
-		t.Errorf("woken again: %v", h.told)
 	}
 }

@@ -215,16 +215,7 @@ func (s *Service) standing(tx Tx, t Task, now time.Time) (string, error) {
 // remainderWords says what a parent has left to give a child.
 func (s *Service) remainderWords(tx Tx, p Task) (string, error) {
 	if p.Budget == 0 {
-		ceiling := s.childCeiling(p.Agent)
-		conv, since, away, err := conversationAway(tx, p)
-		if err != nil || !away {
-			return fmt.Sprintf("your task %s has no budget of its own; you may give a child at most %d weighted tokens (the owner gives more)", p.ID, ceiling), err
-		}
-		left, err := s.awayLeft(tx, p, conv, since)
-		if err != nil {
-			return "", err
-		}
-		return fmt.Sprintf("your task %s is the owner's conversation and he is away: %d weighted tokens are left of its away budget to give (less what it and its children used and what they hold), and a child gets at most %d", p.ID, max(left, 0), ceiling), nil
+		return fmt.Sprintf("your task %s has no budget of its own; you may give a child at most %d weighted tokens (the owner gives more)", p.ID, s.childCeiling(p.Agent)), nil
 	}
 	left, err := budgetLeft(tx, p)
 	if err != nil {
@@ -344,7 +335,7 @@ func (s *Service) Grant(ctx context.Context, c message.Caller, session, id strin
 		}
 		now := tx.Now()
 		if byParent {
-			if err := s.parentMay(tx, t, m, now); err != nil {
+			if err := s.parentMay(tx, *t, m, now); err != nil {
 				return "", nil, err
 			}
 		}
@@ -429,9 +420,8 @@ func (s *Service) Grant(ctx context.Context, c message.Caller, session, id strin
 // parentMay checks what a parent's session gives its child: from the
 // parent's own remainder, no later than its own deadline, no more
 // children than it may have itself, and none on the strongest model.
-// Under a parent with no budget: from the away budget while the owner is
-// away from his conversation, else at most the agent's ceiling (ADR 0118).
-func (s *Service) parentMay(tx Tx, t *Task, m More, now time.Time) error {
+// Under a parent with no budget, at most the agent's ceiling (ADR 0118).
+func (s *Service) parentMay(tx Tx, t Task, m More, now time.Time) error {
 	p, ok, err := tx.Task(t.Parent)
 	if err != nil {
 		return err
@@ -447,20 +437,18 @@ func (s *Service) parentMay(tx Tx, t *Task, m More, now time.Time) error {
 	} else if why != "" {
 		return fmt.Errorf("%w: your own task is held: %s; ask for more for it first: dispatcher task ask %s --budget N|--deadline T 'WHY'", ErrInvalid, words, p.ID)
 	}
-	if m.Budget > 0 && p.Budget == 0 {
-		if err := s.noBudgetMay(tx, p, t, m); err != nil {
-			return err
-		}
+	if ceiling := s.childCeiling(p.Agent); m.Budget > ceiling && p.Budget == 0 {
+		return fmt.Errorf("%w: under task %s, which has no budget, a child is given at most %d weighted tokens by its session; only the owner gives more", ErrInvalid, p.ID, ceiling)
 	}
 	if m.Budget > 0 && p.Budget > 0 {
 		if m.Budget <= t.Budget {
 			return fmt.Errorf("%w: a parent gives a child more, not less: task %s's budget is %d", ErrInvalid, t.ID, t.Budget)
 		}
-		was, err := reserved(tx, *t)
+		was, err := reserved(tx, t)
 		if err != nil {
 			return err
 		}
-		used, err := treeUsage(tx, *t)
+		used, err := treeUsage(tx, t)
 		if err != nil {
 			return err
 		}
@@ -478,45 +466,6 @@ func (s *Service) parentMay(tx Tx, t *Task, m More, now time.Time) error {
 	}
 	if m.Children > s.childLimit(p) {
 		return fmt.Errorf("%w: a parent gives a child at most the children it may have itself (%d)", ErrInvalid, s.childLimit(p))
-	}
-	return nil
-}
-
-// noBudgetMay checks a budget a parent's session gives its child under a
-// parent with no budget: while the owner is away from that conversation,
-// what it adds is reserved out of the away budget, the child counted
-// there from then; otherwise at most the agent's ceiling (ADR 0118).
-func (s *Service) noBudgetMay(tx Tx, p Task, t *Task, m More) error {
-	conv, since, away, err := conversationAway(tx, p)
-	if err != nil {
-		return err
-	}
-	if !away {
-		if ceiling := s.childCeiling(p.Agent); m.Budget > ceiling {
-			return fmt.Errorf("%w: under task %s, which has no budget, a child is given at most %d weighted tokens by its session; only the owner gives more", ErrInvalid, p.ID, ceiling)
-		}
-		return nil
-	}
-	was, err := reserved(tx, *t)
-	if err != nil {
-		return err
-	}
-	used, err := treeUsage(tx, *t)
-	if err != nil {
-		return err
-	}
-	left, err := s.awayLeft(tx, p, conv, since)
-	if err != nil {
-		return err
-	}
-	if ceiling := s.childCeiling(p.Agent); m.Budget > ceiling {
-		return fmt.Errorf("%w: under task %s, which has no budget, a child is given at most %d weighted tokens by its session; only the owner gives more", ErrInvalid, p.ID, ceiling)
-	}
-	if more := max(m.Budget, used) - was; more > left {
-		return fmt.Errorf("%w: %s; %d weighted tokens are left of it to give, and a budget of %d for task %s takes %d more; give at most %d", ErrInvalid, s.awayWords(p), max(left, 0), m.Budget, t.ID, more, t.Budget+max(left, 0))
-	}
-	if !t.AwayOf.Equal(since) {
-		t.AwayOf, t.AwayBase, t.AwayUsed = since, was, used
 	}
 	return nil
 }

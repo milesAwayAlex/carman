@@ -437,9 +437,17 @@ func (s *Service) tellWaited(ctx context.Context, m Message, after time.Duration
 	// that runs, or an interactive one (which is opened for it, or takes it
 	// when a person next opens it). A run that sent it and ended is not
 	// started again to hear this: it is on the message, for whoever asks.
-	tell, err := s.tellsFree(ctx, m)
-	if err != nil {
-		return err
+	tell := m.From == Owner
+	if kind, id := Split(m.From); kind == "session" {
+		if x, ok, err := s.Store.GetSession(ctx, id); err != nil {
+			return err
+		} else if ok {
+			on, err := s.Running(ctx, x)
+			if err != nil {
+				return err
+			}
+			tell = on || x.Kind == "interactive"
+		}
 	}
 	data, _ := json.Marshal(map[string]any{"after": after.String(), "why": why, "told": tell})
 	claimed, err := s.Store.Claim(ctx, dispatch.Event{ID: TypeWaited + "/" + m.ID, Type: TypeWaited, Source: Source, Subject: m.ID, Data: data})
@@ -449,62 +457,6 @@ func (s *Service) tellWaited(ctx context.Context, m Message, after time.Duration
 	body := fmt.Sprintf("Your message %s to %s has not been delivered, %s after you sent it. It waits %s.\n\n"+
 		"It stays in the log and is delivered when that changes; `dispatcher message %s` shows what becomes of it. You are told this once for a message.",
 		m.ID, or(m.Given, m.To), s.now().Sub(m.Sent).Round(time.Minute), why, m.ID)
-	return s.fromDispatcher(ctx, m.From, body, Cause{Event: TypeWaited + "/" + m.ID, Type: TypeWaited, Source: Source, Subject: m.ID})
-}
-
-// tellsFree says whether telling a message's sender something costs no
-// run: the owner, a session that runs, or an interactive one.
-func (s *Service) tellsFree(ctx context.Context, m Message) (bool, error) {
-	if m.From == Owner {
-		return true, nil
-	}
-	kind, id := Split(m.From)
-	if kind != "session" {
-		return false, nil
-	}
-	x, ok, err := s.Store.GetSession(ctx, id)
-	if err != nil || !ok {
-		return false, err
-	}
-	on, err := s.Running(ctx, x)
-	if err != nil {
-		return false, err
-	}
-	return on || x.Kind == "interactive", nil
-}
-
-// WaitAwaySpent is the wait of a message to the owner's conversation past
-// its away budget (ADR 0118).
-const WaitAwaySpent = "away-spent"
-
-// atSend marks a route done as a message is sent, whose sender reads
-// what became of it in the send's answer.
-type atSend struct{}
-
-// tellAwaySpent tells a message's sender at once, and once, that it waits
-// for the owner: its waited record is claimed now, so TellWaiting passes
-// over it later. A sender that sees it in the send's answer is not sent
-// it again.
-func (s *Service) tellAwaySpent(ctx context.Context, m Message, why string) error {
-	if m.To == Owner || m.From == "dispatcher" || m.To == "" {
-		return nil
-	}
-	sent, _ := ctx.Value(atSend{}).(bool)
-	tell := false
-	if !sent {
-		var err error
-		if tell, err = s.tellsFree(ctx, m); err != nil {
-			return err
-		}
-	}
-	data, _ := json.Marshal(map[string]any{"after": "0s", "why": why, "told": tell, "at_send": sent, "wait": WaitAwaySpent})
-	claimed, err := s.Store.Claim(ctx, dispatch.Event{ID: TypeWaited + "/" + m.ID, Type: TypeWaited, Source: Source, Subject: m.ID, Data: data})
-	if err != nil || !claimed || !tell {
-		return err
-	}
-	body := fmt.Sprintf("Your message %s to %s waits %s.\n\n"+
-		"It stays in the log and is delivered when he does; `dispatcher message %s` shows what becomes of it. You are told this once for a message.",
-		m.ID, or(m.Given, m.To), why, m.ID)
 	return s.fromDispatcher(ctx, m.From, body, Cause{Event: TypeWaited + "/" + m.ID, Type: TypeWaited, Source: Source, Subject: m.ID})
 }
 

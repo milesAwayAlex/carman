@@ -331,9 +331,8 @@ spec:
               value: {{ toJson $attended | quote }}
             {{- with .Values.sessions.attended }}
             # Their conversations' pods (ADR 0118): a pool of their own, the
-            # grace after he leaves, the longest a pod runs, when a session
-            # he has not woken goes cold, and what it and all it makes may
-            # spend while he is away.
+            # grace after he leaves, the longest a pod runs, and when a
+            # session he has not woken goes cold.
             - name: DISPATCHER_ATTENDED_MAX_RUNNING
               value: {{ .maxRunning | default 6 | int64 | quote }}
             - name: DISPATCHER_ATTENDED_GRACE
@@ -342,8 +341,6 @@ spec:
               value: {{ .podDeadline | default "24h" | quote }}
             - name: DISPATCHER_ATTENDED_COLD_AFTER
               value: {{ .coldAfter | default "168h" | quote }}
-            - name: DISPATCHER_ATTENDED_AWAY_BUDGET
-              value: {{ .awayBudget | default 20000000 | int64 | quote }}
             {{- end }}
             {{- end }}
             {{- /* Children on the strongest model a lifecycle agent's sessions may make in a day, beyond each task's own. */}}

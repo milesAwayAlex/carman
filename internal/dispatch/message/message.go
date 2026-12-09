@@ -314,10 +314,6 @@ type Lifecycle interface {
 	// Held is the task a session handed over that no session has taken
 	// yet: its messages wait, and go on once one has (RouteWaiting).
 	Held(ctx context.Context, session string) (string, bool, error)
-	// AwaySpent says why a session takes no headless turn until the
-	// owner next goes to it: his conversation, past its away budget (ADR
-	// 0118). Its messages wait, and go on at his attach (RouteWaiting).
-	AwaySpent(ctx context.Context, session string) (string, bool, error)
 	// Yielding is what a session's idle pod is asked: to end for the
 	// owner's attach to a full pool, and why; "" for nothing (ADR 0118).
 	Yielding(ctx context.Context, session string) (string, error)
@@ -755,7 +751,7 @@ func (s *Service) send(ctx context.Context, c Caller, session, given, body, answ
 		// Answering a message is having read it.
 		_, _ = s.Store.Claim(ctx, s.mark(TypeRead, answers, Delivery{Session: m.From, How: "reply", Pod: c.Pod, Agent: c.Agent}))
 	}
-	detail, err := s.Route(context.WithValue(ctx, atSend{}, true), m)
+	detail, err := s.Route(ctx, m)
 	if errors.Is(err, ErrRetry) {
 		// Sent: the router takes it again in a moment.
 		return Result{ID: m.ID, To: to, State: "waiting", Detail: "sent; it is routed again in a moment (" + err.Error() + ")"}, nil
@@ -921,15 +917,6 @@ func (s *Service) route(ctx context.Context, m Message, lifted bool) (string, er
 				short(x.ID), task, task)
 			_, err := s.Store.Claim(ctx, s.waiting(m.ID, "handed-over", Wait{Reason: reason}))
 			return reason, err
-		}
-		if why, spent, err := s.Lifecycle.AwaySpent(ctx, x.ID); err != nil {
-			return "", err
-		} else if spent {
-			reason := fmt.Sprintf("for session %s: %s; it waits for him, and reaches the session when he next goes to it", short(x.ID), why)
-			if _, err := s.Store.Claim(ctx, s.waiting(m.ID, WaitAwaySpent, Wait{Reason: reason})); err != nil {
-				return "", err
-			}
-			return reason, s.tellAwaySpent(ctx, m, reason)
 		}
 	}
 	running, err := s.Running(ctx, x)

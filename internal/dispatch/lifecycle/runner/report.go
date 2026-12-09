@@ -235,15 +235,14 @@ func (r *Runner) Report(ctx context.Context, agent, pod string, rep Report) (any
 		}
 	case KindLeft:
 		detail["reason"] = clip(rep.Reason, 300)
-		change = func(x *Session) error { records.Leave(x, now); x.Activity, x.Visited = records.Idle, now; return nil }
+		change = func(x *Session) error { x.Attached, x.Activity, x.Visited = nil, records.Idle, now; return nil }
 	case KindHot:
 		detail["reason"] = rep.Reason
 		change = func(x *Session) error {
 			if x.Tier == records.TierPod || x.Tier == records.TierHeld {
 				x.Tier = offPod(*x)
 			}
-			records.Leave(x, now)
-			x.Activity, x.Pod, x.Yield = records.NoHarn, "", nil
+			x.Activity, x.Pod, x.Attached, x.Yield = records.NoHarn, "", nil, nil
 			return nil
 		}
 	case KindRegistered, KindExited:
@@ -291,14 +290,6 @@ func (r *Runner) Report(ctx context.Context, agent, pod string, rep Report) (any
 		// session would finish it, and the session ends with it.
 		if _, err = r.Records.FinishOwn(ctx, s.ID, rep.Finish, RoutineResult(rep.Result)); err == nil {
 			ss, _, err = r.Records.Session(ctx, s.ID)
-		}
-	}
-	if err == nil && rep.Kind == KindAttached && ss.Profile.Attended && r.Back != nil {
-		// He is back at his conversation: its away count was reset first,
-		// and what waited for him now reaches it (ADR 0118).
-		// Failed, the report is made again, and they with it.
-		if err := r.Back(ctx, s.ID); err != nil {
-			return nil, fmt.Errorf("the messages that waited for him were not routed again: %w", err)
 		}
 	}
 	if err == nil && rep.Kind == KindHot && ss.FollowUp != nil && ss.Pod == "" {
@@ -399,8 +390,7 @@ func (r *Runner) pod(ctx context.Context, pod string, s Session, rep Report) (an
 	ss, err := r.Records.SessionEvent(ctx, s.ID, KindPod, detail,
 		func(x *Session) error {
 			x.Tier, x.Activity, x.Pod, x.PodKind = records.TierPod, records.NoHarn, pod, wake
-			records.Leave(x, now)
-			x.Yield = nil
+			x.Attached, x.Yield = nil, nil
 			// What this pod's set-up could not install; the pod before's
 			// no longer holds.
 			x.Missing = nil
@@ -660,8 +650,7 @@ func (r *Runner) Reconcile(ctx context.Context, sessions []Session) (int, error)
 				}
 				x.Tier, x.Activity, x.Pod = offPod(*x), records.NoHarn, ""
 			}
-			records.Leave(x, now) // nobody is at a pod that is gone
-			x.Yield = nil
+			x.Attached, x.Yield = nil, nil // nobody is at a pod that is gone
 			return nil
 		}); err != nil {
 			return n, err

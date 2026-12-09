@@ -250,9 +250,6 @@ type Runner struct {
 	// (when Revive gives up on it).
 	Tell     func(ctx context.Context, to, body string) error
 	Escalate func(ctx context.Context, task, why string) error
-	// Back routes again the messages that waited for the owner's return
-	// to his conversation (ADR 0118); nil: none are.
-	Back func(ctx context.Context, session string) error
 	// Class is the class (the CronJob) that runs an agent; "agent-NAME"
 	// when nil.
 	Class func(ctx context.Context, agent string) (string, error)
