@@ -257,7 +257,11 @@ func (s *Service) HarnessLimited(ctx context.Context, c Caller, session, key, wo
 	}
 	countsAs, err := s.stopCounted(ctx, x, id)
 	if err != nil {
-		return 0, err
+		// The stop is claimed, so a retry tells nobody: told now, counted.
+		if s.Log != nil {
+			s.Log.Warn("whether a stop is told uncounted could not be read; told counted", "session", x.ID, "error", err)
+		}
+		countsAs = SessionAddress(x.ID)
 	}
 	when := "at a time the dispatcher could not read from its words"
 	if !reset.IsZero() {
