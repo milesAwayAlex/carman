@@ -442,6 +442,29 @@ each notice; `notify-owner --help` ends with it. A `hostPath` carries no
 mount options, so `noexec` comes from the node only. The risk is stated in
 the ADR: pods can write into one folder on the owner's machine.
 
+### Tools kept current without an image (ADR new-tool-cache, proposed)
+
+A command-line tool released as binaries on a code host can be kept
+current in every agent's pod without a new image. `toolCache.tools` names
+each: the repository, the tag with `{version}`, the asset per
+architecture, the release's checksum file, a smoke test, and optionally a
+minimum age and a pin. A job with no model, `tool-cache`, hourly and
+started by the dispatcher where it is on, runs three containers in turn:
+`fetch` (the volume read-only) asks the releases API through the egress
+proxy, with the credential the proxy holds, and downloads the binary and
+the same release's checksum file and checks them; `smoke` runs the new
+binary where it can write nothing that matters; `place`, the only writer,
+puts it as `TOOL/VERSION/TOOL`, renames `TOOL/current` onto it and keeps
+the newest five. A failure leaves current as it was. Agents' pods (jobs,
+sessions, standing pods) mount the volume read-only at `/opt/agent-tools`;
+`agent-env` links each tool's name to the image's wrapper, on PATH before
+the image's binaries, which runs current, else the image's own copy. The
+Job policy admits the claim read-only for every Job but the tool cache's,
+which holds no token or secret. `pin` and `scripts/deploy.sh CONTEXT tools
+run` take a tool back. The volume is `ReadWriteOnce` unless said, which
+holds the pods that mount it to one node. With no tool listed nothing is
+rendered.
+
 ### Worker details (proposed)
 
 - **Permissions.** `dontAsk` mode with an allowlist is the documented headless

@@ -1,0 +1,163 @@
+# new-tool-cache: A job keeps release-downloaded tools current on a volume agents mount read-only
+
+Status: Proposed (2026-12-09). The owner decided it is built. Adds to ADR
+0059 (scheduled jobs the dispatcher starts), ADR 0099 (the dispatcher's
+Job policy) and ADR 0041 (a job of the installation's own that keeps
+something current).
+
+## Context
+
+An installation can bake a command-line tool into its agent image: a
+binary released on a code host, downloaded on the owner's machine, checked
+against the release's checksum file and copied into the base image. Some
+such tools release several times a day, their server refuses clients below
+a minimum version, and they cannot update themselves. A baked binary falls
+behind within days. In one installation the binary baked on 2026-11-21 was
+0.37.0, the tool's release on 2026-12-09 was 0.71.6, and a command agents
+were asked to use arrived in 0.38.0. Rebuilding the image for each release
+means a build on the owner's machine and a restart of every standing
+agent.
+
+What the image's copy gave, and a replacement must not weaken:
+
+- the binary comes from the tool's own release on the code host, fetched
+  with the owner's token;
+- it is checked against the checksum file of the same release;
+- nothing in an agent's pod can change what other agents run.
+
+## Decision
+
+1. **Values.** `toolCache.tools` lists tools. Each names the command
+   (`name`), the code host's repository (`repository`, OWNER/NAME), the
+   release tag with `{version}` in it (`tag`), the binary's asset for each
+   architecture (`assets`), the release's checksum file (`checksums`,
+   sha256sum's format), the smoke test (`smoke`, the arguments the new
+   binary is run with), and optionally `minAge` (a release younger than
+   this is not taken yet), `pin` (a version to hold) and `keep` (versions
+   kept, 5 unless said). The chart refuses a word it does not know, a
+   name that is no command's, and a pin that YAML reads as a number. With
+   no tool listed nothing is rendered: the render is byte for byte what it
+   was.
+
+2. **The job.** A CronJob `tool-cache`, hourly by default, started by the
+   dispatcher where it is on (its CronJob a suspended template, ADR 0059)
+   and by its own schedule otherwise. It uses no model. A run is three
+   containers in one pod, one after another:
+   - `fetch` mounts the volume read-only, asks the code host's releases
+     API through the egress proxy which version each tool should be at,
+     downloads the binary and the checksum file of that release to an
+     emptyDir, and checks the one against the other. It writes a plan.
+   - `smoke` runs each downloaded binary with its smoke test. It mounts
+     the staging directory read-only, has no volume and no proxy, and can
+     write only its scratch directory and the file that says it passed.
+   - `place` is the only container that mounts the volume to write, and
+     runs only this project's code. It copies what passed to
+     `TOOL/.incoming-*`, checks its sha256 against what `fetch` checked,
+     renames the directory to `TOOL/VERSION` (the binary `TOOL/VERSION/TOOL`,
+     mode 0555, with `release.json` saying where it came from), then
+     points `TOOL/current` at it by renaming a new link over the old one.
+     It keeps the newest `keep` versions, and current and the pin
+     whatever their age.
+
+   The version is the pin when there is one; otherwise the highest
+   version among the releases that match the tag, are not drafts or
+   pre-releases, are older than `minAge` and already have the asset (a
+   release's assets are uploaded after it is published). It is never
+   lower than current without a pin. A pin that is on the volume needs
+   nothing of the code host. A tool that fails at any step is said in the
+   log and keeps its current; the other tools go on; the run fails. Each
+   run says, a line per tool, what it did (`scripts/deploy.sh CONTEXT
+   tools log`).
+
+3. **Trust.** The binary and the checksum file come from the same release,
+   through the API's asset addresses on the API's own host (the host's
+   redirect to its storage is followed), with the credential the egress
+   proxy already holds for that host (`egress.credentials`). The job holds
+   no credential, no token of its account, and no token for the dispatcher
+   or memory. That is the same trust as the owner's download with the same
+   token. As today, the checksum file protects against a damaged or
+   partial download and an asset that does not match its release. It does
+   not protect against someone who can publish releases of the tool, who
+   could replace both.
+
+4. **Agents.** Every agent's pod (a job, a lifecycle agent's template and
+   so every session Job made from it, a standing pod) mounts the claim
+   read-only, the claim (`persistentVolumeClaim.readOnly`) and the mount,
+   at `toolCache.mountPath` (`/opt/agent-tools`), and is told the tools'
+   names (`AGENT_TOOLS`). An entry with `toolCache: false`, the platform's
+   own templates (notify, the usage reading) and the dreamer have none of
+   it. The agent image carries one wrapper, `/usr/local/lib/agent-tool`;
+   `agent-env` links each listed name to it in `/tmp/agent-tools`, on
+   PATH before the image's binaries. The wrapper runs
+   `TOOL/current/TOOL` when it is executable, else the next command of
+   that name on PATH: the binary baked in the image. No tool's name is in
+   the image.
+
+5. **The Job policy.** Where tools are listed the dispatcher's Job policy
+   (ADR 0099) admits the claim in a session's Job and in a template's,
+   and the account `tool-cache` for a template's Job only. Two rules are
+   added: every Job but one as `tool-cache` mounts the claim read-only,
+   the claim and every mount, and takes it as no device; and a Job as
+   `tool-cache` has no token of its account, no secret, no variable from
+   elsewhere, and no volume but the claim, emptyDirs and ConfigMaps. A
+   session may mount nothing more than before but this volume, read-only.
+
+6. **The volume.** One claim, `tool-cache`, `ReadWriteOnce` unless
+   `toolCache.volume.accessMode` says otherwise, 2Gi. As with the
+   sessions' caches (ADR 0099) and a shared work tree (ADR 0119),
+   `ReadWriteOnce` lets every pod on one node mount it: on a cluster of
+   several nodes every agent's pod is held to the volume's node, and an
+   installation there names a class that gives `ReadWriteMany`. The
+   binaries are of one architecture, the job's node's.
+
+7. **Going back.** `pin` holds a version. A deploy that changes only the
+   pin restarts nothing; the deploy then runs the job once
+   (`scripts/deploy.sh CONTEXT tools run`, which can be run alone), and
+   current moves back within a minute without the code host when the
+   version is among those kept. Removing the pin follows the newest again.
+
+## Consequences
+
+- A release is in every agent's pod within the hour (plus `minAge`),
+  without an image build or a restart. A standing pod's processes see the
+  new current at their next run of the tool; a running process keeps the
+  binary it started with, even if a later run prunes it.
+- A release that passes its smoke test and is broken anyway reaches every
+  agent. `minAge` gives others time to find it first; `pin` takes it
+  back.
+- The image's baked copy stays as the fallback: a pod that starts before
+  the first run, or where the volume is empty, runs it. Where current
+  names a binary that does not run on the node (another architecture),
+  there is no fallback; the smoke test, run on the job's node, catches
+  that on a cluster of one architecture.
+- The job's pod carries `app.kubernetes.io/component: agent` so that it
+  reaches the proxy as agents do; the egress proxy puts its credential for
+  the code host on its requests as it does on any agent's.
+- The pods that mount the claim wait for it where it cannot be attached
+  (a claim of another node). On the local cluster of one node nothing
+  waits.
+- Not covered: the egress proxy's renewal containers, which may run the
+  same tool to keep a sign-in (they run in the proxy's pod, beside the
+  credentials, and should not run what a job fetches by itself), and the
+  dreamer's pods. Both keep the image's copy.
+- The policy's rules are checked by `internal/chartcheck` (they are
+  rendered only with a tool listed), with server dry runs by
+  `scripts/check-dispatcher-admission.sh`, and the job end to end by
+  `scripts/check-tool-cache.sh` (`--local` on the machine, in
+  `scripts/test.sh`; `CONTEXT` in the sandbox).
+
+## Considered
+
+- **Rebuild the image when the tool releases** (on the owner's machine, or
+  as a layer like the warm image, ADR 0041). Every release would restart
+  standing agents to take it, and the owner's machine or a registry would
+  be in the path several times a day.
+- **Download at each pod's start** (an init container or `agent-env`).
+  Every pod would fetch and check a binary of tens of megabytes, a pod
+  would fail or wait when the code host is slow, and the binary would sit
+  in a directory the agent itself can write.
+- **Let the tool update itself.** It cannot, and it would then write into
+  what agents run from inside an agent's pod.
+- **One container that fetches, tests and places.** Simpler, but the
+  downloaded binary would run with the volume writable, and could change
+  the versions kept for going back.

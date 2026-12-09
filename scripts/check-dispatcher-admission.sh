@@ -52,11 +52,13 @@ trap cleanup EXIT
 # (so the tiers' accounts) and the sessions' caches, and an attended agent
 # that shares a standing agent's work tree (workFrom, ADR
 # 0119), and one that takes a standing agent's account and node directory
-# (account:, ADR 0118), beside a job with a node directory of its own, so
-# that the cluster type-checks those rules too.
+# (account:, ADR 0118), beside a job with a node directory of its own, and
+# a tool of the tool cache (ADR new-tool-cache), so that the cluster
+# type-checks those rules too.
 helm template t charts/carman --namespace "$ns" --set memory.image=m:0 --set agent.image=a:0 \
     --set dispatcher.image=d:0 --set backup.enabled=true --set backup.repository=r --set sessions.cache.storage=1Gi \
     --set cloud.google.audience=aud \
+    --set-json 'toolCache.tools=[{"name":"t","repository":"a/t","tag":"v{version}","assets":{"amd64":"t"},"checksums":"S","smoke":["-v"]}]' \
     --set-json 'agents=[{"name":"w","lifecycle":"sessions","hostPaths":["/srv/w"]},{"name":"platform","interactive":true},{"name":"director","lifecycle":"attended","tools":"all","workFrom":"platform"},{"name":"desk","interactive":true,"google":{"serviceAccount":"desk@x"},"hostPaths":["/srv/shared"]},{"name":"studio","lifecycle":"attended","tools":"all","account":"desk","google":{"serviceAccount":"desk@x"},"hostPaths":["/srv/shared"]},{"name":"h","schedule":"0 * * * *","hostPaths":["/srv/h"]}]' \
     --show-only templates/dispatcher-admission.yaml | "${k[@]}" apply -f - >/dev/null
 # Held for sessions only (an attended agent's node directory), and for
@@ -304,6 +306,32 @@ try refused="mounts a node directory" "a template's Job of w with h's app label 
     -f <(job a13 '{}' "serviceAccountName: agent, volumes: [{name: h, hostPath: {path: /srv/h}}], $plain" '{agent: w, app: agent-h}')
 try refused="may not run as agent-desk" "a volume job runs as the desk's account" "${as[@]}" create "${d[@]}" \
     -f <(job a9 '{lifecycle: volume-job}' "serviceAccountName: agent-desk, $plain" '{agent: studio}')
+
+# The tool cache (ADR new-tool-cache): every Job mounts it read-only, the
+# claim and each mount, but its own job's, which holds nothing else.
+tc='{name: tc, persistentVolumeClaim: {claimName: tool-cache, readOnly: true}}'
+tcrw='{name: tc, persistentVolumeClaim: {claimName: tool-cache}}'
+ro='{name: tc, mountPath: /opt/agent-tools, readOnly: true}'
+try allowed "a session's Job mounts the tool cache read-only" "${as[@]}" create "${d[@]}" \
+    -f <(job t1 '{lifecycle: session}' "serviceAccountName: agent, volumes: [$tc, {name: s, persistentVolumeClaim: {claimName: session-trial}}], $(mnt "$ro")" '{agent: w}')
+try refused="the tool cache other than read-only" "a session's Job mounts it read-write" "${as[@]}" create "${d[@]}" \
+    -f <(job t2 '{lifecycle: session}' "serviceAccountName: agent, volumes: [$tc], $(mnt '{name: tc, mountPath: /opt/agent-tools}')" '{agent: w}')
+try refused="the tool cache other than read-only" "a session's Job mounts it read-only from a claim that is not" "${as[@]}" create "${d[@]}" \
+    -f <(job t3 '{lifecycle: session}' "serviceAccountName: agent, volumes: [$tcrw], $(mnt "$ro")" '{agent: w}')
+try refused="the tool cache other than read-only" "an init container mounts it read-write" "${as[@]}" create "${d[@]}" \
+    -f <(job t4 '{}' "serviceAccountName: agent, volumes: [$tc], initContainers: [{name: i, image: busybox, volumeMounts: [{name: tc, mountPath: /x}]}], $(mnt "$ro")" '{app: agent-h}')
+try allowed "a template's Job mounts it read-only" "${as[@]}" create "${d[@]}" \
+    -f <(job t5 '{}' "serviceAccountName: agent, volumes: [$tc], $(mnt "$ro")" '{app: agent-h}')
+try allowed "the tool cache's own Job writes it, holding nothing" "${as[@]}" create "${d[@]}" \
+    -f <(job t6 '{}' "serviceAccountName: tool-cache, automountServiceAccountToken: false, volumes: [$tcrw, {name: st, emptyDir: {}}, {name: ca, configMap: {name: egress-ca}}], $(mnt '{name: tc, mountPath: /cache}')" '{app: tool-cache}')
+try refused="is given nothing" "the tool cache's Job with a secret" "${as[@]}" create "${d[@]}" \
+    -f <(job t7 '{}' "serviceAccountName: tool-cache, automountServiceAccountToken: false, volumes: [$tcrw], containers: [{name: c, image: busybox, env: [{name: X, valueFrom: {secretKeyRef: {name: cmem-tokens, key: worker}}}], volumeMounts: [{name: tc, mountPath: /cache}]}]" '{app: tool-cache}')
+try refused="is given nothing" "the tool cache's Job with its account's token" "${as[@]}" create "${d[@]}" \
+    -f <(job t8 '{}' "serviceAccountName: tool-cache, volumes: [$tcrw], $(mnt '{name: tc, mountPath: /cache}')" '{app: tool-cache}')
+try refused="is given nothing" "the tool cache's Job with a token for the dispatcher" "${as[@]}" create "${d[@]}" \
+    -f <(job t9 '{}' "serviceAccountName: tool-cache, automountServiceAccountToken: false, volumes: [$tcrw, {name: p, projected: {sources: [{serviceAccountToken: {audience: dispatcher, path: token}}]}}], $(mnt '{name: tc, mountPath: /cache}')" '{app: tool-cache}')
+try refused="may not run as tool-cache" "the tool cache's account in a session's Job" "${as[@]}" create "${d[@]}" \
+    -f <(job t10 '{lifecycle: session}' "serviceAccountName: tool-cache, automountServiceAccountToken: false, $plain" '{agent: w}')
 
 try allowed "the owner deletes the library's volume" delete pvc library --wait=false
 

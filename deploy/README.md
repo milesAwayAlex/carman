@@ -812,6 +812,45 @@ trial dispatcher answers and starts nothing.
 
 `egress.enabled: false` in the values takes the proxy and the policy out.
 
+## Tools kept current on a volume
+
+A command-line tool released as binaries on a code host, which an
+installation would otherwise bake into its agent image, can be kept current
+without a new image (ADR new-tool-cache). List it in the values:
+
+    toolCache:
+      tools:
+        - name: TOOL
+          repository: OWNER/NAME
+          tag: "TOOL-v{version}"
+          assets: {amd64: TOOL-linux-amd64, arm64: TOOL-linux-arm64}
+          checksums: SHA256SUMS
+          smoke: [--version]
+          minAge: 1h
+
+Where the repository is private, the egress proxy holds the code host's
+API credential (`egress.credentials`, the API's host); the job holds none.
+A job with no model takes each release within the hour, checks it against
+the same release's checksum file and runs the smoke test before any agent
+sees it; agents' pods mount the volume read-only and run the tool by its
+name, the image's own copy until the first run.
+
+    scripts/deploy.sh CONTEXT tools run    # run the job now (a deploy also runs it once)
+    scripts/deploy.sh CONTEXT tools log    # what each kept run did, a line per tool
+
+To go back to a version: set `pin: "VERSION"` on the tool and deploy. That
+restarts nothing, and the run at the end of the deploy moves current back
+(from the volume, without the code host, when it is one of the five kept).
+Delete the pin to follow the newest again.
+
+The first deploy that lists a tool restarts the dispatcher, whose
+schedules gain the job, and nothing else. Agents' templates gain the
+volume: the next Jobs and sessions mount it, and a standing agent mounts it
+when it is next restarted (`scripts/deploy.sh CONTEXT agent restart NAME`);
+until then it runs the image's copy. A deploy that changes only a tool's
+pin, minAge or keep changes the job alone; one that adds a tool changes
+agents' templates too (the names they are told), and restarts nothing.
+
 ## The warm image
 
 An agent's job used to spend half a minute or more installing the harness,

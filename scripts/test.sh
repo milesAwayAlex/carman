@@ -1141,6 +1141,14 @@ if command -v helm >/dev/null; then
 else
     skip "the chart's checks: no helm"
 fi
+# The tool cache's job, its three steps as the dispatcher binary, against a
+# stand-in for the code host's releases, and the wrapper agents run it by
+# (ADR new-tool-cache, R3).
+if command -v python3 >/dev/null; then
+    scripts/check-tool-cache.sh --local
+else
+    skip "the tool cache's job against a stand-in (scripts/check-tool-cache.sh --local): no python3"
+fi
 # The nightly backup keeps agents' sessions and kept conversations in a form
 # that comes back whole (ADR 0038, RECOVERY.md). Checked where restic is.
 if command -v restic >/dev/null && command -v python3 >/dev/null; then
