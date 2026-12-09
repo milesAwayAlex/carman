@@ -130,6 +130,10 @@ type Config struct {
 	AttendedGrace       time.Duration
 	AttendedPodDeadline time.Duration
 	AttendedRunning     int
+	// AttendedPool: the dispatcher has the attended pool (an attended
+	// agent is in the installation); without it a conversation's pod
+	// is counted in the sessions' pool, not in no pool.
+	AttendedPool bool
 	// VolumesElsewhere is for a trial whose dispatcher the cluster lets
 	// make no volumes: refused, the runner takes the volume of the
 	// session's name as made by someone who may (the trial's check), and
@@ -196,7 +200,7 @@ func (c Config) podDeadlineOf(p Profile) time.Duration {
 
 // PoolOf is the pool a session's pods are counted in.
 func (c Config) PoolOf(p Profile) string {
-	if p.Attended {
+	if p.Attended && c.AttendedPool {
 		return PoolAttended
 	}
 	return Pool
@@ -207,7 +211,7 @@ func (c Config) TimeoutOf(p Profile) time.Duration { return c.podDeadlineOf(p) +
 
 // placeWords names a session's pool and its limit.
 func (c Config) placeWords(p Profile) string {
-	if p.Attended {
+	if c.PoolOf(p) == PoolAttended {
 		return fmt.Sprintf("the pods of the owner's conversations (sessions.attended.maxRunning: %d)", c.Attended())
 	}
 	return fmt.Sprintf("the installation's session pods (sessions.maxRunning: %d)", c.Running())
@@ -215,7 +219,7 @@ func (c Config) placeWords(p Profile) string {
 
 // limitOf is the limit of a session's pool.
 func (c Config) limitOf(p Profile) int {
-	if p.Attended {
+	if c.PoolOf(p) == PoolAttended {
 		return c.Attended()
 	}
 	return c.Running()

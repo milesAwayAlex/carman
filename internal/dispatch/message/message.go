@@ -318,6 +318,9 @@ type Lifecycle interface {
 	// owner next goes to it: his conversation, past its away budget (ADR
 	// 0118). Its messages wait, and go on at his attach (RouteWaiting).
 	AwaySpent(ctx context.Context, session string) (string, bool, error)
+	// Yielding is what a session's idle pod is asked: to end for the
+	// owner's attach to a full pool, and why; "" for nothing (ADR 0118).
+	Yielding(ctx context.Context, session string) (string, error)
 	// Claim says whether a pod of an agent it runs may act as a session:
 	// a session's pod as its own only, its sessions from their pods only.
 	Claim(ctx context.Context, c Caller, session string) error

@@ -32,6 +32,8 @@ type fakeD struct {
 	reply    runner.PodReply
 	// slow is how long each report but the pod's, and each tell, takes.
 	slow time.Duration
+	// yield: what an idle pod waiting for a wake is asked (ADR 0118).
+	yield string
 }
 
 func newD() *fakeD {
@@ -86,7 +88,11 @@ func (d *fakeD) Take(ctx context.Context, how string, ids []string, wait time.Du
 			d.mu.Unlock()
 			return t, nil
 		}
+		yield := d.yield
 		d.mu.Unlock()
+		if how == "wake" && yield != "" {
+			return message.Taken{Yield: yield}, nil
+		}
 		if wait <= 0 {
 			return message.Taken{}, nil
 		}

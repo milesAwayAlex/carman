@@ -243,7 +243,7 @@ func (r *Runner) Report(ctx context.Context, agent, pod string, rep Report) (any
 				x.Tier = offPod(*x)
 			}
 			records.Leave(x, now)
-			x.Activity, x.Pod = records.NoHarn, ""
+			x.Activity, x.Pod, x.Yield = records.NoHarn, "", nil
 			return nil
 		}
 	case KindRegistered, KindExited:
@@ -293,11 +293,13 @@ func (r *Runner) Report(ctx context.Context, agent, pod string, rep Report) (any
 			ss, _, err = r.Records.Session(ctx, s.ID)
 		}
 	}
-	var back error
 	if err == nil && rep.Kind == KindAttached && ss.Profile.Attended && r.Back != nil {
 		// He is back at his conversation: its away count was reset first,
 		// and what waited for him now reaches it (ADR 0118).
-		back = r.Back(ctx, s.ID)
+		// Failed, the report is made again, and they with it.
+		if err := r.Back(ctx, s.ID); err != nil {
+			return nil, fmt.Errorf("the messages that waited for him were not routed again: %w", err)
+		}
 	}
 	if err == nil && rep.Kind == KindHot && ss.FollowUp != nil && ss.Pod == "" {
 		// Its pod has gone: the follow-up it answered ends.
@@ -308,9 +310,6 @@ func (r *Runner) Report(ctx context.Context, agent, pod string, rep Report) (any
 		ss, _, _ = r.Records.Session(ctx, s.ID)
 	}
 	reply := map[string]string{"session": s.ID, "kind": rep.Kind}
-	if back != nil {
-		reply["waiting"] = "the messages that waited for him were not routed again yet: " + back.Error()
-	}
 	if err == nil && !ss.Ended.IsZero() {
 		reply["ended"] = ss.EndReason
 	}
@@ -401,6 +400,7 @@ func (r *Runner) pod(ctx context.Context, pod string, s Session, rep Report) (an
 		func(x *Session) error {
 			x.Tier, x.Activity, x.Pod, x.PodKind = records.TierPod, records.NoHarn, pod, wake
 			records.Leave(x, now)
+			x.Yield = nil
 			// What this pod's set-up could not install; the pod before's
 			// no longer holds.
 			x.Missing = nil
@@ -661,6 +661,7 @@ func (r *Runner) Reconcile(ctx context.Context, sessions []Session) (int, error)
 				x.Tier, x.Activity, x.Pod = offPod(*x), records.NoHarn, ""
 			}
 			records.Leave(x, now) // nobody is at a pod that is gone
+			x.Yield = nil
 			return nil
 		}); err != nil {
 			return n, err

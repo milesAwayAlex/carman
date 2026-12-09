@@ -39,6 +39,8 @@ type fakeLifecycle struct {
 	// away: an owner's conversation past its away budget, and why (ADR
 	// 0118).
 	away map[string]string
+	// yield: a session's idle pod asked to end, and why.
+	yield map[string]string
 }
 
 func (f *fakeLifecycle) retry() error {
@@ -86,6 +88,12 @@ func (f *fakeLifecycle) AwaySpent(_ context.Context, session string) (string, bo
 	defer f.mu.Unlock()
 	why, ok := f.away[session]
 	return why, ok, nil
+}
+
+func (f *fakeLifecycle) Yielding(_ context.Context, session string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.yield[session], nil
 }
 
 func (f *fakeLifecycle) Claim(_ context.Context, c message.Caller, session string) error {
@@ -327,6 +335,16 @@ func TestR2AMessageToASpentConversationWaitsForHim(t *testing.T) {
 	if err := s.Present(ctx, p, message.Presence{Session: "sess-conv", Kind: "headless", State: message.Idle}); err != nil {
 		t.Fatal(err)
 	}
+	// An idle pod waiting for a wake is told it is asked to end for his
+	// attach elsewhere; one taking messages, or starting, is not (S1).
+	lc.yield = map[string]string{"sess-conv": "suspended for the owner's attach"}
+	if got, err := s.Take(ctx, p, "sess-conv", "wake", nil, 0); err != nil || got.Yield != "suspended for the owner's attach" || len(got.Messages) != 0 {
+		t.Errorf("an idle pod's wait: %+v, %v", got, err)
+	}
+	if got, err := s.Take(ctx, p, "sess-conv", "start", nil, 0); err != nil || got.Yield != "" {
+		t.Errorf("a start's take: %+v, %v", got, err)
+	}
+	lc.yield = nil
 	cl.set(p.Pod, false)
 	d := pod("desk", "pod-d")
 	start(t, s, cl, d, "ws-a", "alpha", message.Idle)

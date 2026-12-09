@@ -19,7 +19,7 @@ import (
 const (
 	// Attach is the lifecycle kind of a wake for a person: no turn runs
 	// for it; the pod waits for him and opens the harness at his terminal.
-	Attach = "attach"
+	Attach = records.WakeAttach
 	// PriorityAttach puts it ahead of every other wake in the pool: he is
 	// at a terminal, waiting.
 	PriorityAttach = 200
@@ -166,8 +166,8 @@ func (r *Runner) attachWake(ctx context.Context, s Session, st AttachState, by s
 		if live {
 			st.Wake, st.Since = last.Ref, last.At
 			st.Doing, st.Bytes = r.waitingFor(s, reason)
-			if s.Profile.Attended && reason.Kind == dispatch.ReasonLimit {
-				words, err := r.makeRoom(ctx, s)
+			if r.PoolOf(s.Profile) == PoolAttended && reason.Kind == dispatch.ReasonLimit {
+				words, err := r.makeRoom(ctx, s, *last)
 				if err != nil {
 					return st, err
 				}
@@ -199,11 +199,37 @@ func (r *Runner) attachWake(ctx context.Context, s Session, st AttachState, by s
 }
 
 // makeRoom is an owner's wake waiting for a place in the full attended
-// pool: the pod of that pool woken longest ago that nobody is attached
-// to, in no turn and holding no registered command, is suspended, as its
-// grace's end would (ADR 0118); one only while another is being ended.
+// pool (ADR 0118): the pod of that pool woken longest ago that nobody is
+// attached to, in no turn and holding no registered command, is asked to
+// end, as its grace's end would; its supervisor ends it only if it is
+// still idle. One per wake, recorded on it: another is asked only when
+// the one asked did not end (it was given a turn, a command, a person).
 // It says what the wake waits for.
-func (r *Runner) makeRoom(ctx context.Context, s Session) (string, error) {
+func (r *Runner) makeRoom(ctx context.Context, s Session, wake Wake) (string, error) {
+	place := "a place among " + r.placeWords(s.Profile)
+	refused := ""
+	if wake.Room != "" {
+		x, ok, err := r.Records.Session(ctx, wake.Room)
+		if err != nil {
+			return "", err
+		}
+		switch {
+		case !ok || x.Tier != records.TierPod || x.Pod == "":
+			// It ended for this wake: its place comes when its Job has.
+			return place + ": the pod of " + r.sessionWords(ctx, x) + " ended for it, and its place is freed once its Job has ended", nil
+		case x.Yield != nil && x.Yield.For == s.ID && idleForRoom(x):
+			return place + ": the pod of " + r.sessionWords(ctx, x) + ", idle, is asked to end for it", nil
+		}
+		// Not idle now, or a person went to it: it is not ended, and
+		// another is asked.
+		refused = x.ID
+		if x.Yield != nil {
+			if _, err := r.Records.SessionEvent(ctx, x.ID, "yield.void", map[string]any{"for": s.ID, "why": "not idle when asked"},
+				func(y *Session) error { y.Yield = nil; return nil }); err != nil {
+				return "", err
+			}
+		}
+	}
 	pods, err := r.Records.Sessions(ctx, records.SessionFilter{Tier: records.TierPod})
 	if err != nil {
 		return "", err
@@ -211,13 +237,10 @@ func (r *Runner) makeRoom(ctx context.Context, s Session) (string, error) {
 	var held []string
 	var oldest *Session
 	for i, x := range pods {
-		if !x.Profile.Attended || x.ID == s.ID || x.Pod == "" {
+		if !x.Profile.Attended || x.ID == s.ID || x.ID == refused || x.Pod == "" || !x.Ended.IsZero() {
 			continue
 		}
-		if !r.podRuns(ctx, x.Pod) {
-			return "a place among " + r.placeWords(s.Profile) + ": the pod of " + r.sessionWords(ctx, x) + " is being ended for it", nil
-		}
-		if x.Attached != nil || x.Activity != records.Idle || runningCommands(x) {
+		if !idleForRoom(x) {
 			held = append(held, r.sessionWords(ctx, x))
 			continue
 		}
@@ -227,15 +250,30 @@ func (r *Runner) makeRoom(ctx context.Context, s Session) (string, error) {
 	}
 	if oldest == nil {
 		slices.Sort(held)
-		return "a place among " + r.placeWords(s.Profile) + "; every pod there is attached, in a turn or running a command: " + strings.Join(held, ", "), nil
+		return place + "; every pod there is attached, in a turn or running a command: " + strings.Join(held, ", "), nil
 	}
-	if _, err := r.Records.SessionEvent(ctx, oldest.ID, "suspended", map[string]any{"for": s.ID, "why": "the attended pool was full"}, nil); err != nil {
+	now := r.now()
+	if _, err := r.Records.SessionEvent(ctx, oldest.ID, "yield.asked", map[string]any{"for": s.ID, "why": "the attended pool was full"},
+		func(y *Session) error { y.Yield = &records.Yield{For: s.ID, At: now}; return nil }); err != nil {
 		return "", err
 	}
-	if err := r.Stop(ctx, oldest.ID); err != nil {
+	if _, err := r.Records.SessionEvent(ctx, s.ID, "room", map[string]any{"wake": wake.Ref, "asked": oldest.ID}, func(y *Session) error {
+		for i := range y.Wakes {
+			if y.Wakes[i].Ref == wake.Ref {
+				y.Wakes[i].Room = oldest.ID
+			}
+		}
+		return nil
+	}); err != nil {
 		return "", err
 	}
-	return "a place among " + r.placeWords(s.Profile) + ": the pod of " + r.sessionWords(ctx, *oldest) + ", idle, is being ended for it", nil
+	return place + ": the pod of " + r.sessionWords(ctx, *oldest) + ", idle, is asked to end for it", nil
+}
+
+// idleForRoom says a pod may be ended for another's attach: nobody at it,
+// its harness idle, no registered command running.
+func idleForRoom(x Session) bool {
+	return x.Attached == nil && x.Activity == records.Idle && !runningCommands(x)
 }
 
 // sessionWords names a session for the owner: its conversation, else its id.

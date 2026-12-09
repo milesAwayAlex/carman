@@ -29,9 +29,6 @@ type sessionRunning struct {
 	// none: wire found no records or no cluster, and the runner will not
 	// come in this process; what waits for it is refused, not kept.
 	none atomic.Bool
-	// attended: some agent's top-level tasks are the owner's conversations,
-	// whose pods have a pool of their own (ADR 0118).
-	attended bool
 }
 
 // sessionRunningOf is the runner's configuration from the environment the
@@ -89,7 +86,10 @@ func sessionRunningOf(getenv func(string) string) (*sessionRunning, error) {
 			*d = x
 		}
 	}
-	return &sessionRunning{cfg: cfg, attended: strings.TrimSpace(getenv("DISPATCHER_ATTENDED_AGENTS")) != ""}, nil
+	// Some agent's top-level tasks are the owner's conversations, whose
+	// pods have a pool of their own (ADR 0118).
+	cfg.AttendedPool = strings.TrimSpace(getenv("DISPATCHER_ATTENDED_AGENTS")) != ""
+	return &sessionRunning{cfg: cfg}, nil
 }
 
 // pools are the dispatcher's pools for the sessions' pods: counted apart
@@ -99,7 +99,7 @@ func (w *sessionRunning) pools() map[string]int {
 		return nil
 	}
 	pools := map[string]int{runner.Pool: w.cfg.Running()}
-	if w.attended {
+	if w.cfg.AttendedPool {
 		pools[runner.PoolAttended] = w.cfg.Attended()
 	}
 	return pools
@@ -294,6 +294,14 @@ func (w *sessionRunning) AwaySpent(ctx context.Context, session string) (string,
 		return "", false, nil
 	}
 	return rec.AwaySpent(ctx, session)
+}
+
+func (w *sessionRunning) Yielding(ctx context.Context, session string) (string, error) {
+	rec := w.records.Load()
+	if rec == nil {
+		return "", nil
+	}
+	return rec.Yielding(ctx, session)
 }
 
 func (w *sessionRunning) FollowUp(ctx context.Context, session string, m message.Message) (string, bool, error) {

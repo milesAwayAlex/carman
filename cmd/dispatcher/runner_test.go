@@ -60,6 +60,20 @@ func TestR7AttendedPool(t *testing.T) {
 	if w, err = sessionRunningOf(get); err != nil || w.pools()[runner.PoolAttended] != 3 || w.cfg.AttendedGrace != 10*time.Minute || w.cfg.AttendedPodDeadline != 24*time.Hour {
 		t.Errorf("from the chart: %+v (%v)", w.cfg, err)
 	}
+	// A message's wake of a conversation is placed in its pool (review C6).
+	rec := &records.Service{Store: records.NewMemory()}
+	if err := rec.Store.Update(context.Background(), func(tx records.Tx) error {
+		return tx.PutSession(records.Session{ID: "s-conv", Task: "t1", Agent: "aide", Profile: records.Profile{Attended: true}})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	w.records.Store(rec)
+	if pool, timeout := w.Place(context.Background(), "s-conv"); pool != runner.PoolAttended || timeout < 24*time.Hour {
+		t.Errorf("a conversation's wake: %q, %v", pool, timeout)
+	}
+	if pool, _ := w.Place(context.Background(), "s-other"); pool != runner.Pool {
+		t.Errorf("another session's wake: %q", pool)
+	}
 	for k, bad := range map[string]string{"DISPATCHER_ATTENDED_MAX_RUNNING": "0", "DISPATCHER_ATTENDED_GRACE": "ten", "DISPATCHER_ATTENDED_POD_DEADLINE": "0s"} {
 		was := env[k]
 		env[k] = bad

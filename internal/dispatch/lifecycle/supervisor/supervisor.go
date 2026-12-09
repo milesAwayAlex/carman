@@ -144,6 +144,9 @@ type Supervisor struct {
 	// handedOver: the session handed its task over in this turn; the pod
 	// ends when the turn does.
 	handedOver bool
+	// yielded: the pod ended idle when asked, for the owner's attach to
+	// a full pool (ADR 0118), and why.
+	yielded string
 	// resumed is what the first turn is told of how the session was
 	// resumed (for a follow-up); resumedTold that a turn was given it,
 	// and the turn's report says so.
@@ -445,7 +448,13 @@ func (s *Supervisor) Run(ctx context.Context) error {
 		}
 		if err != nil || len(late.Messages) == 0 {
 			_ = s.D.Present(ctx, message.Ended)
-			s.report(ctx, runner.Report{Kind: runner.KindHot, Reason: "nothing for it within the grace"})
+			why := "nothing for it within the grace"
+			s.mu.Lock()
+			if s.yielded != "" {
+				why = s.yielded
+			}
+			s.mu.Unlock()
+			s.report(ctx, runner.Report{Kind: runner.KindHot, Reason: why})
 			s.logf("the pod ends; the session is hot")
 			return nil
 		}
@@ -534,6 +543,14 @@ func (s *Supervisor) idle(ctx context.Context) error {
 			continue
 		}
 		if len(msgs.Messages) == 0 {
+			// Asked to end for the owner's attach elsewhere: only as idle
+			// as at the grace's end, nobody coming in and nothing held.
+			if msgs.Yield != "" && !held && s.cmds.running() == 0 && !s.attachWanted() {
+				s.mu.Lock()
+				s.yielded = msgs.Yield
+				s.mu.Unlock()
+				return nil
+			}
 			continue
 		}
 		held = false
