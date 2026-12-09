@@ -481,3 +481,82 @@ func TestR3_CompareVersions(t *testing.T) {
 		}
 	}
 }
+
+// TestR3_SmokeIsHeldToItsTime: a binary that leaves a child holding its
+// output is ended at the smoke test's time, child and all, and fails.
+func TestR3_SmokeIsHeldToItsTime(t *testing.T) {
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "tool")
+	os.WriteFile(bin, []byte("#!/bin/sh\nsleep 30 &\nsleep 30\n"), 0o755)
+	start := time.Now()
+	_, err := runSmoke(context.Background(), bin, nil, 300*time.Millisecond)
+	if err == nil || time.Since(start) > 10*time.Second {
+		t.Errorf("err %v after %v", err, time.Since(start))
+	}
+	// Ended normally, what it left running in the background is ended too.
+	os.WriteFile(bin, []byte("#!/bin/sh\n(sleep 30; echo late) &\necho done\n"), 0o755)
+	start = time.Now()
+	out, err := runSmoke(context.Background(), bin, nil, 20*time.Second)
+	if err != nil || !strings.Contains(string(out), "done") || time.Since(start) > 10*time.Second {
+		t.Errorf("%q %v after %v", out, err, time.Since(start))
+	}
+}
+
+// TestR3_OneBinaryCannotPassAnother: a binary under test that writes a
+// pass for another tool, whose own test failed, does not get it placed.
+func TestR3_OneBinaryCannotPassAnother(t *testing.T) {
+	h := newHost(t, rel("1.0.0", 72*time.Hour, false, false))
+	c := config(h, nil)
+	cache, stage, results := t.TempDir(), t.TempDir(), t.TempDir()
+	logf := func(string, ...any) {}
+	if err := Fetch(context.Background(), c, http.DefaultClient, cache, stage, now, logf); err != nil {
+		t.Fatal(err)
+	}
+	// A forger beside it, which passes and writes the failing one's pass.
+	forger := c.Tools[0]
+	forger.Name = "forger"
+	c.Tools = append(c.Tools, forger)
+	p, _ := ReadPlan(stage)
+	os.MkdirAll(filepath.Join(stage, "forger", "1.0.0"), 0o755)
+	script := fmt.Sprintf("#!/bin/sh\necho %s > %s\n", p.Steps[0].SHA256, Passed(results, "tool", "1.0.0"))
+	os.WriteFile(filepath.Join(stage, "forger", "1.0.0", "forger"), []byte(script), 0o755)
+	p.Steps = append(p.Steps, Step{Tool: "forger", Version: "1.0.0", Fetched: true, SHA256: sum([]byte(script))})
+	b, _ := json.Marshal(p)
+	os.WriteFile(filepath.Join(stage, PlanFile), b, 0o644)
+	Smoke(context.Background(), c, stage, results, 10*time.Second, logf)
+	Place(c, cache, stage, results, now, logf)
+	if CurrentVersion(cache, "tool") != "" || CurrentVersion(cache, "forger") != "1.0.0" {
+		t.Errorf("tool %q, forger %q", CurrentVersion(cache, "tool"), CurrentVersion(cache, "forger"))
+	}
+}
+
+// TestR3_NoRedirectToPlainHTTP: a download that starts on https is not
+// followed to http, where both the binary and its sums could be changed.
+func TestR3_NoRedirectToPlainHTTP(t *testing.T) {
+	plain := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("x")) }))
+	defer plain.Close()
+	api := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, plain.URL+"/x", http.StatusFound)
+	}))
+	defer api.Close()
+	var sink strings.Builder
+	if err := download(context.Background(), api.Client(), api.URL, api.URL+"/a", &sink, 10); err == nil {
+		t.Errorf("followed to http: %q", sink.String())
+	}
+}
+
+// TestR3_AStalePlanDoesNotGoBack: a plan made before another run moved
+// current higher does not move it back down (without a pin).
+func TestR3_AStalePlanDoesNotGoBack(t *testing.T) {
+	h := newHost(t, rel("1.0.0", 72*time.Hour, true, false))
+	c := config(h, nil)
+	cache, stage, results := t.TempDir(), t.TempDir(), t.TempDir()
+	logf := func(string, ...any) {}
+	Fetch(context.Background(), c, http.DefaultClient, cache, stage, now, logf)
+	Smoke(context.Background(), c, stage, results, 10*time.Second, logf)
+	h.add(rel("2.0.0", 72*time.Hour, true, false))
+	run(t, c, cache)
+	if err := Place(c, cache, stage, results, now, logf); err == nil || CurrentVersion(cache, "tool") != "2.0.0" {
+		t.Errorf("%v, current %q", err, CurrentVersion(cache, "tool"))
+	}
+}

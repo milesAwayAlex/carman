@@ -253,8 +253,9 @@ containers:
         value: {{ $value | quote }}
       {{- end }}
       {{- if $tools }}
-      # The tool cache's tools: a wrapper of each first on PATH runs its
-      # current version there, else the image's (agent-env).
+      # The tool cache's tools: agent-env puts a wrapper of each on PATH,
+      # before the image's binaries, which runs its current version there,
+      # else the image's.
       - name: AGENT_TOOLS
         value: {{ $tools | quote }}
       - name: AGENT_TOOLS_DIR

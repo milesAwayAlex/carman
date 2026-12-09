@@ -322,14 +322,22 @@ try refused="the tool cache other than read-only" "an init container mounts it r
     -f <(job t4 '{}' "serviceAccountName: agent, volumes: [$tc], initContainers: [{name: i, image: busybox, volumeMounts: [{name: tc, mountPath: /x}]}], $(mnt "$ro")" '{app: agent-h}')
 try allowed "a template's Job mounts it read-only" "${as[@]}" create "${d[@]}" \
     -f <(job t5 '{}' "serviceAccountName: agent, volumes: [$tc], $(mnt "$ro")" '{app: agent-h}')
+# Its own steps, from the job's image (agent.image here), as tool-cache.yaml has them.
+place='{name: c, image: a:0, command: [dispatcher, tool-cache, place, --cache, /cache, --stage, /stage, --results, /results], volumeMounts: [{name: tc, mountPath: /cache}]}'
 try allowed "the tool cache's own Job writes it, holding nothing" "${as[@]}" create "${d[@]}" \
-    -f <(job t6 '{}' "serviceAccountName: tool-cache, automountServiceAccountToken: false, volumes: [$tcrw, {name: st, emptyDir: {}}, {name: ca, configMap: {name: egress-ca}}], $(mnt '{name: tc, mountPath: /cache}')" '{app: tool-cache}')
+    -f <(job t6 '{}' "serviceAccountName: tool-cache, automountServiceAccountToken: false, volumes: [$tcrw, {name: st, emptyDir: {}}, {name: ca, configMap: {name: egress-ca}}], containers: [$place]" '{app: tool-cache}')
+try refused="runs only its own steps" "the tool cache's Job runs a command of its own" "${as[@]}" create "${d[@]}" \
+    -f <(job t11 '{}' "serviceAccountName: tool-cache, automountServiceAccountToken: false, volumes: [$tcrw], containers: [{name: c, image: a:0, command: [sh, -c, 'cp /x /cache/t/current'], volumeMounts: [{name: tc, mountPath: /cache}]}]" '{app: tool-cache}')
+try refused="runs only its own steps" "the tool cache's Job from another image" "${as[@]}" create "${d[@]}" \
+    -f <(job t12 '{}' "serviceAccountName: tool-cache, automountServiceAccountToken: false, volumes: [$tcrw], containers: [${place/image: a:0/image: busybox}]" '{app: tool-cache}')
+try refused="runs only its own steps" "the tool cache's Job with arguments added" "${as[@]}" create "${d[@]}" \
+    -f <(job t13 '{}' "serviceAccountName: tool-cache, automountServiceAccountToken: false, volumes: [$tcrw], containers: [{name: c, image: a:0, command: [dispatcher, tool-cache, place, --cache, /cache, --stage, /stage, --results, /results], args: [--cache, /elsewhere], volumeMounts: [{name: tc, mountPath: /cache}]}]" '{app: tool-cache}')
 try refused="is given nothing" "the tool cache's Job with a secret" "${as[@]}" create "${d[@]}" \
-    -f <(job t7 '{}' "serviceAccountName: tool-cache, automountServiceAccountToken: false, volumes: [$tcrw], containers: [{name: c, image: busybox, env: [{name: X, valueFrom: {secretKeyRef: {name: cmem-tokens, key: worker}}}], volumeMounts: [{name: tc, mountPath: /cache}]}]" '{app: tool-cache}')
+    -f <(job t7 '{}' "serviceAccountName: tool-cache, automountServiceAccountToken: false, volumes: [$tcrw], containers: [{name: c, image: a:0, command: [dispatcher, tool-cache, place, --cache, /cache, --stage, /stage, --results, /results], env: [{name: X, valueFrom: {secretKeyRef: {name: cmem-tokens, key: worker}}}], volumeMounts: [{name: tc, mountPath: /cache}]}]" '{app: tool-cache}')
 try refused="is given nothing" "the tool cache's Job with its account's token" "${as[@]}" create "${d[@]}" \
-    -f <(job t8 '{}' "serviceAccountName: tool-cache, volumes: [$tcrw], $(mnt '{name: tc, mountPath: /cache}')" '{app: tool-cache}')
+    -f <(job t8 '{}' "serviceAccountName: tool-cache, volumes: [$tcrw], containers: [$place]" '{app: tool-cache}')
 try refused="is given nothing" "the tool cache's Job with a token for the dispatcher" "${as[@]}" create "${d[@]}" \
-    -f <(job t9 '{}' "serviceAccountName: tool-cache, automountServiceAccountToken: false, volumes: [$tcrw, {name: p, projected: {sources: [{serviceAccountToken: {audience: dispatcher, path: token}}]}}], $(mnt '{name: tc, mountPath: /cache}')" '{app: tool-cache}')
+    -f <(job t9 '{}' "serviceAccountName: tool-cache, automountServiceAccountToken: false, volumes: [$tcrw, {name: p, projected: {sources: [{serviceAccountToken: {audience: dispatcher, path: token}}]}}], containers: [$place]" '{app: tool-cache}')
 try refused="may not run as tool-cache" "the tool cache's account in a session's Job" "${as[@]}" create "${d[@]}" \
     -f <(job t10 '{lifecycle: session}' "serviceAccountName: tool-cache, automountServiceAccountToken: false, $plain" '{agent: w}')
 

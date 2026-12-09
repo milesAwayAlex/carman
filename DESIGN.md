@@ -460,7 +460,7 @@ sessions, standing pods) mount the volume read-only at `/opt/agent-tools`;
 `agent-env` links each tool's name to the image's wrapper, on PATH before
 the image's binaries, which runs current, else the image's own copy. The
 Job policy admits the claim read-only for every Job but the tool cache's,
-which holds no token or secret. `pin` and `scripts/deploy.sh CONTEXT tools
+which holds no token or secret and runs only its three steps. `pin` and `scripts/deploy.sh CONTEXT tools
 run` take a tool back. The volume is `ReadWriteOnce` unless said, which
 holds the pods that mount it to one node. With no tool listed nothing is
 rendered.

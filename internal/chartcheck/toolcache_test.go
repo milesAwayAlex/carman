@@ -185,9 +185,11 @@ func TestR3_ToolCacheIsScheduled(t *testing.T) {
 	}
 }
 
-// TestR3_ToolCacheValuesAreChecked: a word the chart does not know, a name
-// that is no command's, a pin YAML reads as a number, and a tool with no
-// checksum file or smoke test fail the render.
+// TestR3_ToolCacheValuesAreChecked: what the job would refuse at each run
+// fails the render instead: a word the chart does not know, a name that is
+// no command's, a pin YAML reads as a number, a tool with no checksum file
+// or smoke test, a tag without {version} once, and a keep or minAge that
+// is not one.
 func TestR3_ToolCacheValuesAreChecked(t *testing.T) {
 	for name, entry := range map[string]string{
 		"unknown word": `{"name":"t","repository":"a/b","tag":"v{version}","assets":{"arm64":"t"},"checksums":"S","smoke":["-v"],"checksum":"S"}`,
@@ -196,6 +198,11 @@ func TestR3_ToolCacheValuesAreChecked(t *testing.T) {
 		"no checksums": `{"name":"t","repository":"a/b","tag":"v{version}","assets":{"arm64":"t"},"smoke":["-v"]}`,
 		"no smoke":     `{"name":"t","repository":"a/b","tag":"v{version}","assets":{"arm64":"t"},"checksums":"S"}`,
 		"no version":   `{"name":"t","repository":"a/b","tag":"v1","assets":{"arm64":"t"},"checksums":"S","smoke":["-v"]}`,
+		"two versions": `{"name":"t","repository":"a/b","tag":"{version}-{version}","assets":{"arm64":"t"},"checksums":"S","smoke":["-v"]}`,
+		"number smoke": `{"name":"t","repository":"a/b","tag":"v{version}","assets":{"arm64":"t"},"checksums":"S","smoke":[1]}`,
+		"keep 0":       `{"name":"t","repository":"a/b","tag":"v{version}","assets":{"arm64":"t"},"checksums":"S","smoke":["-v"],"keep":0}`,
+		"string keep":  `{"name":"t","repository":"a/b","tag":"v{version}","assets":{"arm64":"t"},"checksums":"S","smoke":["-v"],"keep":"3"}`,
+		"bad age":      `{"name":"t","repository":"a/b","tag":"v{version}","assets":{"arm64":"t"},"checksums":"S","smoke":["-v"],"minAge":"soon"}`,
 	} {
 		if _, err := helmTemplate(t, "--set-json", "toolCache.tools=["+entry+"]"); err == nil {
 			t.Errorf("%s: rendered", name)
@@ -206,7 +213,8 @@ func TestR3_ToolCacheValuesAreChecked(t *testing.T) {
 // TestR6_JobPolicyHoldsTheToolCache: with tools listed, the Job policy
 // admits the tool cache's account for a template's Job only, its claim in
 // a session's Job, and has the rules that hold every Job but the tool
-// cache's own to mounting it read-only and that Job to nothing else; with
+// cache's own to mounting it read-only and that Job to nothing else, and to
+// its own three steps from the job's image (review of the slice, 1); with
 // none, none of it is rendered. The rules are tried with server dry runs
 // by scripts/check-dispatcher-admission.sh.
 func TestR6_JobPolicyHoldsTheToolCache(t *testing.T) {
@@ -235,7 +243,8 @@ func TestR6_JobPolicyHoldsTheToolCache(t *testing.T) {
 				readOnly = readOnly || (strings.Contains(e, `variables.account == "tool-cache" || variables.toolVolumes.size() == 0`) &&
 					strings.Contains(e, "v.persistentVolumeClaim.readOnly") && strings.Contains(e, "m.readOnly") && strings.Contains(e, "volumeDevices"))
 				nothing = nothing || (strings.Contains(e, `variables.account != "tool-cache"`) && strings.Contains(e, "automountServiceAccountToken") &&
-					strings.Contains(e, "!has(e.valueFrom)"))
+					strings.Contains(e, "!has(e.valueFrom)") && strings.Contains(e, `c.command in [["dispatcher","ready","--","dispatcher","tool-cache","fetch",`) &&
+					strings.Contains(e, "!has(c.args)") && strings.Contains(e, `c.image == "a:0"`))
 				sessionClaim = sessionClaim || (strings.Contains(e, `variables.kind == "session" ? variables.claims.all(`) && strings.Contains(e, `|| c == "tool-cache"`))
 			}
 			if hasVar != on || readOnly != on || nothing != on || sessionClaim != on {

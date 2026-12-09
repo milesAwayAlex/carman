@@ -512,7 +512,18 @@ func download(ctx context.Context, client *http.Client, api, u string, w io.Writ
 	}
 	req.Header.Set("Accept", "application/octet-stream")
 	req.Header.Set("User-Agent", "agent-tool-cache")
-	resp, err := client.Do(req)
+	// The host's redirect to its storage is followed, never from https to http.
+	guarded := *client
+	guarded.CheckRedirect = func(r *http.Request, via []*http.Request) error {
+		if len(via) >= 10 {
+			return errors.New("too many redirects")
+		}
+		if via[0].URL.Scheme == "https" && r.URL.Scheme != "https" {
+			return fmt.Errorf("redirected from https to %s", r.URL.Redacted())
+		}
+		return nil
+	}
+	resp, err := guarded.Do(req)
 	if err != nil {
 		return err
 	}
@@ -550,29 +561,72 @@ func Smoke(ctx context.Context, c Config, stage, results string, timeout time.Du
 		return err
 	}
 	var failed []string
+	passed := map[string]string{}
 	for _, s := range p.Steps {
 		t, ok := c.tool(s.Tool)
 		if !s.Fetched || !ok || !versionRe.MatchString(s.Version) {
 			continue
 		}
 		bin := filepath.Join(stage, t.Name, s.Version, t.Name)
-		cctx, cancel := context.WithTimeout(ctx, timeout)
-		out, err := exec.CommandContext(cctx, bin, t.Smoke...).CombinedOutput()
-		cancel()
+		out, err := runSmoke(ctx, bin, t.Smoke, timeout)
 		if err != nil {
 			logf("%s: %s %s failed (%v): %s; it is not placed", t.Name, s.Version, strings.Join(t.Smoke, " "), err, tail(out))
 			failed = append(failed, t.Name)
 			continue
 		}
-		if err := os.WriteFile(Passed(results, t.Name, s.Version), []byte(s.SHA256+"\n"), 0o644); err != nil {
+		passed[Passed(results, t.Name, s.Version)] = s.SHA256
+		logf("%s: %s %s passed: %s", t.Name, s.Version, strings.Join(t.Smoke, " "), tail(out))
+	}
+	// What a binary under test left in results is not taken: only what
+	// passed is written, after every test has ended.
+	es, err := os.ReadDir(results)
+	if err != nil {
+		return err
+	}
+	for _, e := range es {
+		if err := os.RemoveAll(filepath.Join(results, e.Name())); err != nil {
 			return err
 		}
-		logf("%s: %s %s passed: %s", t.Name, s.Version, strings.Join(t.Smoke, " "), tail(out))
+	}
+	for f, sum := range passed {
+		if err := os.WriteFile(f, []byte(sum+"\n"), 0o644); err != nil {
+			return err
+		}
 	}
 	if failed != nil {
 		return fmt.Errorf("%w: smoke test failed for %s", ErrTool, strings.Join(failed, ", "))
 	}
 	return nil
+}
+
+// runSmoke runs a binary under test in a process group of its own, which
+// is ended when it returns or its time is up. Its output goes to a file, so
+// that a child it leaves holding it keeps nothing waiting; the first 64 KiB
+// are kept.
+func runSmoke(ctx context.Context, bin string, args []string, timeout time.Duration) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	f, err := os.CreateTemp("", "smoke-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.Remove(f.Name())
+	defer f.Close()
+	cmd := exec.CommandContext(ctx, bin, args...)
+	cmd.Stdout, cmd.Stderr = f, f
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	err = cmd.Wait()
+	syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) // what it left running
+	if ctx.Err() != nil {
+		err = fmt.Errorf("not done in %s", timeout)
+	}
+	out := make([]byte, 64<<10)
+	n, _ := f.ReadAt(out, 0)
+	return out[:n], err
 }
 
 func tail(b []byte) string {
@@ -623,6 +677,10 @@ func placeOne(c Config, s Step, cache, stage, results string, now time.Time, log
 	}
 	if !versionRe.MatchString(s.Version) {
 		return fmt.Errorf("the plan's version %q is not a version", s.Version)
+	}
+	// Another run may have moved current since this run's plan was made.
+	if cur := CurrentVersion(cache, t.Name); t.Pin == "" && cur != "" && compare(s.Version, cur) < 0 {
+		return fmt.Errorf("current is %s by now, and %s is older", cur, s.Version)
 	}
 	dir := filepath.Join(cache, t.Name)
 	if err := os.MkdirAll(dir, 0o755); err != nil {

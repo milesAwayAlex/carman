@@ -7,7 +7,9 @@ what writes the volume is only this project's code:
          downloads and checks each binary against its release's checksum
          file, into staging;
   smoke  runs each staged binary with its smoke test, with staging
-         read-only, no volume and no proxy;
+         read-only and no volume, in a process group ended after it;
+         it is not given the proxy, though it shares the pod's network,
+         as agents' pods that run it do;
   place  writes the volume: what passed, as TOOL/VERSION/TOOL, current
          moved by a rename, the newest versions kept.
 Nothing is rendered unless toolCache.tools lists a tool.
@@ -56,7 +58,8 @@ spec:
     spec:
       backoffLimit: 0
       activeDeadlineSeconds: {{ .deadlineSeconds }}
-      ttlSecondsAfterFinished: 604800
+      # A day of hourly runs, for their lines (scripts/deploy.sh CONTEXT tools log).
+      ttlSecondsAfterFinished: 86400
       template:
         metadata:
           labels:
@@ -109,7 +112,7 @@ spec:
                 capabilities:
                   drop: ["ALL"]
             # What was downloaded runs here first, where it can write only
-            # its scratch and what it says.
+            # its scratch and the results, which are written anew after.
             - name: smoke
               {{- include "agent.jobImage" $ | nindent 14 }}
               command: ["dispatcher", "tool-cache", "smoke", "--stage", "/stage", "--results", "/results"]

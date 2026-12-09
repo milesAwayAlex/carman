@@ -47,9 +47,14 @@ What the image's copy gave, and a replacement must not weaken:
      API through the egress proxy which version each tool should be at,
      downloads the binary and the checksum file of that release to an
      emptyDir, and checks the one against the other. It writes a plan.
-   - `smoke` runs each downloaded binary with its smoke test. It mounts
-     the staging directory read-only, has no volume and no proxy, and can
-     write only its scratch directory and the file that says it passed.
+   - `smoke` runs each downloaded binary with its smoke test, in a
+     process group of its own that is ended when the test ends or its
+     minute is up. It mounts the staging directory read-only and no
+     volume, and can write only its scratch directory and the results;
+     these are emptied and written anew after the last test, so that one
+     binary cannot mark another as passed. It is not given the proxy's
+     address, but shares the pod's network, so a binary that looks for
+     the proxy finds it, as it would in any agent's pod.
    - `place` is the only container that mounts the volume to write, and
      runs only this project's code. It copies what passed to
      `TOOL/.incoming-*`, checks its sha256 against what `fetch` checked,
@@ -57,7 +62,9 @@ What the image's copy gave, and a replacement must not weaken:
      mode 0555, with `release.json` saying where it came from), then
      points `TOOL/current` at it by renaming a new link over the old one.
      It keeps the newest `keep` versions, and current and the pin
-     whatever their age.
+     whatever their age. It moves current to a lower version only for a
+     pin, checked again under its lock, so that a plan made before
+     another run moved current does not take it back.
 
    The version is the pin when there is one; otherwise the highest
    version among the releases that match the tag, are not drafts or
@@ -99,7 +106,11 @@ What the image's copy gave, and a replacement must not weaken:
    added: every Job but one as `tool-cache` mounts the claim read-only,
    the claim and every mount, and takes it as no device; and a Job as
    `tool-cache` has no token of its account, no secret, no variable from
-   elsewhere, and no volume but the claim, emptyDirs and ConfigMaps. A
+   elsewhere, and no volume but the claim, emptyDirs and ConfigMaps, and
+   its containers run exactly the three steps of the template, with no
+   arguments added, from the job's image. A dispatcher that went wrong
+   could otherwise run a command of its choice with the claim writable,
+   and so put code in every agent's pod. A
    session may mount nothing more than before but this volume, read-only.
 
 6. **The volume.** One claim, `tool-cache`, `ReadWriteOnce` unless
@@ -133,6 +144,17 @@ What the image's copy gave, and a replacement must not weaken:
 - The job's pod carries `app.kubernetes.io/component: agent` so that it
   reaches the proxy as agents do; the egress proxy puts its credential for
   the code host on its requests as it does on any agent's.
+- That agents cannot write the volume rests on the read-only claim and
+  mounts, which the chart renders and the policy holds: the job's
+  `fsGroup` leaves the files writable by the agents' group, who are the
+  same user.
+- On a volume shared between nodes (ReadWriteMany over NFS) a process on
+  another node that runs a version just pruned may fail; a local volume
+  keeps a file that is open. `keep` is how long a version stays.
+- A volume too small for `keep` versions and one more stops taking new
+  ones (the run fails and says so; current stays). Two gibibytes hold
+  five versions of a binary of a few hundred megabytes. A tool taken out
+  of the values is left on the volume, unused.
 - The pods that mount the claim wait for it where it cannot be attached
   (a claim of another node). On the local cluster of one node nothing
   waits.

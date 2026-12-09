@@ -465,10 +465,13 @@ Empty where none is listed. */ -}}
 {{- if not (regexMatch "^[A-Za-z0-9][A-Za-z0-9._-]*$" (toString $t.name)) }}{{ fail (printf "%s: the name is a command's name (letters, digits and ._-)" $who) }}{{ end }}
 {{- if has (toString $t.name) $names }}{{ fail (printf "%s is listed twice" $who) }}{{ end }}
 {{- if not (regexMatch "^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$" (toString $t.repository)) }}{{ fail (printf "%s: repository is OWNER/NAME on the code host" $who) }}{{ end }}
-{{- if not (contains "{version}" (toString $t.tag)) }}{{ fail (printf "%s: tag is the releases' tag with {version} where the version is" $who) }}{{ end }}
+{{- if ne (len (splitList "{version}" (toString $t.tag))) 2 }}{{ fail (printf "%s: tag is the releases' tag with {version} where the version is" $who) }}{{ end }}
 {{- if not (and (kindIs "map" $t.assets) $t.assets) }}{{ fail (printf "%s: assets names the binary for each architecture: {amd64: NAME, arm64: NAME}" $who) }}{{ end }}
 {{- if not $t.checksums }}{{ fail (printf "%s: checksums names the release's checksum file" $who) }}{{ end }}
 {{- if not (and (kindIs "slice" $t.smoke) $t.smoke) }}{{ fail (printf "%s: smoke is what the new binary is run with, a list: [--version]" $who) }}{{ end }}
+{{- range $t.smoke }}{{ if not (kindIs "string" .) }}{{ fail (printf "%s: smoke's arguments are strings: quote %v" $who .) }}{{ end }}{{ end }}
+{{- if and (hasKey $t "keep") (not (and (or (kindIs "int" $t.keep) (kindIs "int64" $t.keep) (and (kindIs "float64" $t.keep) (eq (float64 (int64 $t.keep)) $t.keep))) (ge (int64 $t.keep) 1))) }}{{ fail (printf "%s: keep is a whole number from 1" $who) }}{{ end }}
+{{- if and (hasKey $t "minAge") (not (regexMatch "^([0-9]+(\\.[0-9]+)?(ns|us|ms|s|m|h))+$" (toString $t.minAge))) }}{{ fail (printf "%s: minAge is a duration: 30m, 2h" $who) }}{{ end }}
 {{- if and (hasKey $t "pin") (not (kindIs "string" $t.pin)) }}{{ fail (printf "%s: pin is a version in quotes (\"1.20\"), which YAML would otherwise read as a number" $who) }}{{ end }}
 {{- $names = append $names (toString $t.name) }}
 {{- end }}
