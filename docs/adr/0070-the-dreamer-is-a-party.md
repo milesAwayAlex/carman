@@ -42,8 +42,13 @@ memory holds.
   message: a message to the owner reaches him as a notice of its first line;
   that line is a summary, with no personal data, identifiers or keys.
 - **Its questions for the owner** are sent by `run-routine`, not the model:
-  the first line "The ROUTINE routine has questions for you", then the
-  report from its questions on, from the conversation that wrote them. His
+  the first line "The ROUTINE routine has questions for you (session ID)",
+  then the questions, from the conversation that wrote them. A report has
+  questions only where a line is the heading `Questions for the owner`
+  alone and at least one item under it is not "none" (`cmem
+  routine-questions`); a report that says it has none, or names the
+  phrase in a sentence, sends nothing (2026-12-09: a run that had none
+  was told as having some). His
   `dispatch reply` goes to that session, which is not running, so the
   dispatcher resumes it as the dreamer, which acts on the answer with the
   dreamer's role.

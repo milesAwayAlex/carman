@@ -264,7 +264,7 @@ Built so far:
   installation's `notify-owner` command, and a job's conversation is kept
   so that the owner can resume it as the agent that had it, in a pod of
   its own (`scripts/deploy.sh CONTEXT agent resume ID`, ADR 0040). The dreamer's too: a report of its with questions for the
-  owner sends one notice, or, where the dispatcher is on, a message he
+  owner (items under the heading alone, `cmem routine-questions`) sends one notice, or, where the dispatcher is on, a message he
   answers with `dispatch reply`; the dreamer is written to by name and
   writes to the owner and in answer (ADR 0070); agents named in
   `dreamer.writtenBy` may write to it too (ADR
