@@ -166,6 +166,13 @@ func (r *Runner) attachWake(ctx context.Context, s Session, st AttachState, by s
 		if live {
 			st.Wake, st.Since = last.Ref, last.At
 			st.Doing, st.Bytes = r.waitingFor(s, reason)
+			if s.Profile.Attended && reason.Kind == dispatch.ReasonLimit {
+				words, err := r.makeRoom(ctx, s)
+				if err != nil {
+					return st, err
+				}
+				st.Doing = words
+			}
 			return st, nil
 		}
 	}
@@ -191,6 +198,60 @@ func (r *Runner) attachWake(ctx context.Context, s Session, st AttachState, by s
 	return st, nil
 }
 
+// makeRoom is an owner's wake waiting for a place in the full attended
+// pool: the pod of that pool woken longest ago that nobody is attached
+// to, in no turn and holding no registered command, is suspended, as its
+// grace's end would (ADR 0118); one only while another is being ended.
+// It says what the wake waits for.
+func (r *Runner) makeRoom(ctx context.Context, s Session) (string, error) {
+	pods, err := r.Records.Sessions(ctx, records.SessionFilter{Tier: records.TierPod})
+	if err != nil {
+		return "", err
+	}
+	var held []string
+	var oldest *Session
+	for i, x := range pods {
+		if !x.Profile.Attended || x.ID == s.ID || x.Pod == "" {
+			continue
+		}
+		if !r.podRuns(ctx, x.Pod) {
+			return "a place among " + r.placeWords(s.Profile) + ": the pod of " + r.sessionWords(ctx, x) + " is being ended for it", nil
+		}
+		if x.Attached != nil || x.Activity != records.Idle || runningCommands(x) {
+			held = append(held, r.sessionWords(ctx, x))
+			continue
+		}
+		if oldest == nil || x.LastWake.Before(oldest.LastWake) {
+			oldest = &pods[i]
+		}
+	}
+	if oldest == nil {
+		slices.Sort(held)
+		return "a place among " + r.placeWords(s.Profile) + "; every pod there is attached, in a turn or running a command: " + strings.Join(held, ", "), nil
+	}
+	if _, err := r.Records.SessionEvent(ctx, oldest.ID, "suspended", map[string]any{"for": s.ID, "why": "the attended pool was full"}, nil); err != nil {
+		return "", err
+	}
+	if err := r.Stop(ctx, oldest.ID); err != nil {
+		return "", err
+	}
+	return "a place among " + r.placeWords(s.Profile) + ": the pod of " + r.sessionWords(ctx, *oldest) + ", idle, is being ended for it", nil
+}
+
+// sessionWords names a session for the owner: its conversation, else its id.
+func (r *Runner) sessionWords(ctx context.Context, x Session) string {
+	if t, ok, err := r.Records.Task(ctx, x.Task); err == nil && ok && t.Conversation() {
+		return x.Agent + "/" + t.Name
+	}
+	return "session " + short(x.ID)
+}
+
+// runningCommands says whether a session holds a registered command that
+// has not exited.
+func runningCommands(x Session) bool {
+	return slices.ContainsFunc(x.Commands, func(c Command) bool { return c.Exited == nil })
+}
+
 // waitingFor says what a session woken for a person waits for, and the size
 // of the copy it is restored from when it is.
 func (r *Runner) waitingFor(s Session, reason dispatch.Reason) (string, int64) {
@@ -202,7 +263,7 @@ func (r *Runner) waitingFor(s Session, reason dispatch.Reason) (string, int64) {
 	case s.Tiering != nil && s.Tiering.Op == "restore":
 		return "its volume is being restored from the store, since " + s.Tiering.Started.UTC().Format("15:04:05") + " UTC", bytes
 	case reason.Kind == dispatch.ReasonLimit:
-		return fmt.Sprintf("a place among the sessions' pods (sessions.maxRunning: %d)", r.Running()), bytes
+		return "a place among " + r.placeWords(s.Profile), bytes
 	case reason.Kind == dispatch.ReasonStartFailed && strings.Contains(reason.Detail, "restor"):
 		return "its volume is being restored from the store", bytes
 	case reason.Kind == dispatch.ReasonStartFailed:

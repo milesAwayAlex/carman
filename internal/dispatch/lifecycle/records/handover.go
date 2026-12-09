@@ -121,7 +121,9 @@ func (s *Service) dueWhy(tx Tx, t Task, ss Session, now time.Time) (string, stri
 	if err != nil || why != "" {
 		return why, words, over, err
 	}
-	if ss.Compactions >= s.handoverAt() {
+	// An owner's conversation keeps its session however often it compacts
+	// (ADR 0118): he comes back to the one he left.
+	if ss.Compactions >= s.handoverAt() && !t.Conversation() {
 		return ByCompactions, fmt.Sprintf("its harness has compacted the conversation %d times", ss.Compactions), "", nil
 	}
 	return "", "", "", nil
@@ -310,6 +312,12 @@ func (s *Service) Handover(ctx context.Context, c message.Caller, session, id, t
 	}
 	if a.task == "" || a.task != id {
 		return Task{}, fmt.Errorf("%w: a task is handed over by its own session", ErrForbidden)
+	}
+	if t, ok, err := s.Store.Task(ctx, id); err != nil {
+		return Task{}, err
+	} else if ok && t.Conversation() {
+		// He comes back to the session he left (ADR 0118).
+		return Task{}, fmt.Errorf("%w: task %s is the owner's conversation %s, whose session he comes back to: it is not handed over; what is long is compacted (/compact), and work for the background is a child (dispatcher task create)", ErrForbidden, t.ID, t.Name)
 	}
 	return s.handOver(ctx, a, id, a.session, text, false)
 }

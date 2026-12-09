@@ -36,6 +36,9 @@ type fakeLifecycle struct {
 	// forbid: a message that starts under its sender's grant is refused,
 	// saying this (ADR 0117).
 	forbid string
+	// away: an owner's conversation past its away budget, and why (ADR
+	// 0118).
+	away map[string]string
 }
 
 func (f *fakeLifecycle) retry() error {
@@ -49,9 +52,10 @@ func (f *fakeLifecycle) retry() error {
 }
 
 func (f *fakeLifecycle) Runs(agent string) bool        { return agent == "life" }
-func (f *fakeLifecycle) Timeout() time.Duration        { return f.timeout }
 func (f *fakeLifecycle) Payload(env map[string]string) { env["TASK_LIFECYCLE"] = "wake" }
-func (f *fakeLifecycle) Pool() string                  { return "sessions" }
+func (f *fakeLifecycle) Place(context.Context, string) (string, time.Duration) {
+	return "sessions", f.timeout
+}
 func (f *fakeLifecycle) FromMessage(_ context.Context, m message.Message, agent string) (string, string, error) {
 	if err := f.retry(); err != nil {
 		return "", "", err
@@ -75,6 +79,13 @@ func (f *fakeLifecycle) Successor(_ context.Context, session string) (string, bo
 func (f *fakeLifecycle) Held(_ context.Context, session string) (string, bool, error) {
 	task, ok := f.held[session]
 	return task, ok, nil
+}
+
+func (f *fakeLifecycle) AwaySpent(_ context.Context, session string) (string, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	why, ok := f.away[session]
+	return why, ok, nil
 }
 
 func (f *fakeLifecycle) Claim(_ context.Context, c message.Caller, session string) error {
@@ -291,6 +302,88 @@ func TestR6AMessageForAHeldHandOverWaits(t *testing.T) {
 	}
 	if sends, _ := inst.OfTypeAbout(ctx, message.TypeSent, "fwd-"+res.ID); len(sends) != 1 {
 		t.Errorf("sent on %d times once the task was taken over", len(sends))
+	}
+}
+
+// R2 (ADR 0118): a message to the owner's conversation whose away budget
+// is spent wakes nothing: it waits for him, as away-spent. Its sender is
+// told at once and once: in the send's answer, or in a message where it
+// was routed later; not again after ten minutes. At his return it goes on.
+func TestR2AMessageToASpentConversationWaitsForHim(t *testing.T) {
+	s, cl, inst := messaging(t)
+	now := clocked(s)
+	s.WaitNotice = 10 * time.Minute
+	ctx := context.Background()
+	if err := s.TellWaiting(ctx); err != nil { // the first look only takes its place in the log
+		t.Fatal(err)
+	}
+	cl.agents["life"] = message.AgentInfo{Name: "life", Class: "agent-life", Deadline: time.Hour}
+	s.Writers = map[string][]string{"life": {"desk"}}
+	lc := &fakeLifecycle{ended: map[string]bool{}, next: map[string]string{}, held: map[string]string{}, timeout: time.Hour,
+		away: map[string]string{"sess-conv": "the owner's conversation plan has spent what it may while he is away"}}
+	s.Lifecycle = lc
+	p := pod("life", "life-pod-1")
+	cl.set(p.Pod, true)
+	if err := s.Present(ctx, p, message.Presence{Session: "sess-conv", Kind: "headless", State: message.Idle}); err != nil {
+		t.Fatal(err)
+	}
+	cl.set(p.Pod, false)
+	d := pod("desk", "pod-d")
+	start(t, s, cl, d, "ws-a", "alpha", message.Idle)
+
+	res, err := s.Send(ctx, d, "ws-a", "session/sess-conv", "the child is done", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.State != "waiting" || !strings.Contains(res.Detail, "waits for him") || !strings.Contains(res.Detail, "conversation plan") {
+		t.Errorf("the sender was told %s: %q", res.State, res.Detail)
+	}
+	if _, err := inst.Explain(ctx, message.TaskPrefix+res.ID); !errors.Is(err, dispatch.ErrNotFound) {
+		t.Errorf("it was woken: %v", err)
+	}
+	told := func() int {
+		n := 0
+		for _, e := range eventsOf(t, s, message.TypeSent) {
+			if strings.Contains(e, `"session/ws-a"`) && strings.Contains(e, "waits for him") {
+				n++
+			}
+		}
+		return n
+	}
+	if n := told(); n != 0 {
+		t.Errorf("told in a message too, %d times", n)
+	}
+	// Routed later (a timed message, a child's end): told once, in a message.
+	later := message.Message{ID: "later-1", From: "session/ws-a", To: "session/sess-conv", Body: "and this", Sent: now.now()}
+	for range 2 {
+		if _, err := s.Route(ctx, later); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := told(); n != 1 {
+		t.Errorf("told %d times of a message routed later", n)
+	}
+	now.add(11 * time.Minute)
+	for range 2 {
+		if err := s.TellWaiting(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := told(); n != 1 {
+		t.Errorf("told again after ten minutes: %d", n)
+	}
+	for _, e := range eventsOf(t, s, message.TypeSent) {
+		if strings.Contains(e, "has not been delivered") && strings.Contains(e, `"session/ws-a"`) {
+			t.Errorf("TellWaiting told it: %s", e)
+		}
+	}
+	// He is back: what waited is routed again and wakes it.
+	delete(lc.away, "sess-conv")
+	if err := s.RouteWaiting(ctx, "sess-conv"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := inst.Explain(ctx, message.TaskPrefix+res.ID); err != nil {
+		t.Errorf("not woken once he is back: %v", err)
 	}
 }
 

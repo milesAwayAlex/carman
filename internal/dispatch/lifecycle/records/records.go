@@ -191,6 +191,11 @@ type Task struct {
 	// HardGrant: a child on the strongest model made under its agent's
 	// grant (hardChildren on its entry), past what its parent task may.
 	HardGrant bool `json:"hard_grant,omitempty"`
+	// AwayOf: a child counted in its parent conversation's away budget,
+	// that count's start (ADR 0118), made or extended while the owner was
+	// away; AwayBase what it held before it was counted there.
+	AwayOf   time.Time `json:"away_of,omitzero"`
+	AwayBase int64     `json:"away_base,omitempty"`
 	// Follows is the finished task this one goes on from: new work asked
 	// of a finished task is a new task linked to it (ADR 0101).
 	Follows string `json:"follows,omitempty"`
@@ -349,6 +354,9 @@ type Session struct {
 	// interactively in its pod (ADR 0104); nil when none
 	// has. The pod is not suspended meanwhile.
 	Attached *Attachment `json:"attached,omitempty"`
+	// Away is an owner's conversation's count since he last left it (ADR
+	// 0118); nil while he is at it, and before he first left.
+	Away *Away `json:"away,omitempty"`
 }
 
 // Attachment is a person's terminal at a session: the pod, and since
@@ -413,8 +421,8 @@ type Profile struct {
 	// Scope is its memory's scope: its task's, else its agent's entry's;
 	// empty for none (ADR 0111).
 	Scope string `json:"scope,omitempty"`
-	// Attended: a session of an owner's conversation (ADR 0118), not
-	// counted in its agent's sessions.maxLive.
+	// Attended: a session of an owner's conversation (ADR 0118), whose
+	// pods are counted in the attended pool, with its grace and deadline.
 	Attended bool `json:"attended,omitempty"`
 }
 

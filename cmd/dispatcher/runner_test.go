@@ -43,6 +43,33 @@ func TestM2SessionPodsPool(t *testing.T) {
 	}
 }
 
+// R7 (ADR 0118): with an attended agent, its conversations' pods have a
+// pool of their own, six unless the chart says otherwise, with their own
+// grace and deadline; a value that is no number or duration fails.
+func TestR7AttendedPool(t *testing.T) {
+	env := map[string]string{"DISPATCHER_LIFECYCLE_AGENTS": "builder,aide", "DISPATCHER_ATTENDED_AGENTS": `{"aide":[]}`}
+	get := func(k string) string { return env[k] }
+	w, err := sessionRunningOf(get)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := w.pools(); p[runner.Pool] != 6 || p[runner.PoolAttended] != 6 || len(p) != 2 {
+		t.Errorf("pools %v, want sessions and attended: 6", p)
+	}
+	env["DISPATCHER_ATTENDED_MAX_RUNNING"], env["DISPATCHER_ATTENDED_GRACE"], env["DISPATCHER_ATTENDED_POD_DEADLINE"] = "3", "10m", "24h"
+	if w, err = sessionRunningOf(get); err != nil || w.pools()[runner.PoolAttended] != 3 || w.cfg.AttendedGrace != 10*time.Minute || w.cfg.AttendedPodDeadline != 24*time.Hour {
+		t.Errorf("from the chart: %+v (%v)", w.cfg, err)
+	}
+	for k, bad := range map[string]string{"DISPATCHER_ATTENDED_MAX_RUNNING": "0", "DISPATCHER_ATTENDED_GRACE": "ten", "DISPATCHER_ATTENDED_POD_DEADLINE": "0s"} {
+		was := env[k]
+		env[k] = bad
+		if _, err := sessionRunningOf(get); err == nil {
+			t.Errorf("%s=%s is taken", k, bad)
+		}
+		env[k] = was
+	}
+}
+
 // fakeBegin starts a task's session in the records, as the runner would.
 type fakeBegin struct {
 	rec   *records.Service

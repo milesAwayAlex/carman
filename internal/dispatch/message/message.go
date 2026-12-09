@@ -292,13 +292,13 @@ type AgentInfo struct {
 type Lifecycle interface {
 	// Runs says whether an agent's sessions are run under it.
 	Runs(agent string) bool
-	// Timeout is how long a wake's attempt may run.
-	Timeout() time.Duration
 	// Payload marks the variables of a wake's Job as a session's.
 	Payload(env map[string]string)
-	// Pool is the dispatcher's pool a wake is counted in (dispatch.Config.Pools),
-	// apart from the work that is not a session's.
-	Pool() string
+	// Place is the dispatcher's pool a wake of the session is counted in
+	// (dispatch.Config.Pools), apart from the work that is not a session's,
+	// and how long its attempt may run: an owner's conversation's are
+	// its own (ADR 0118).
+	Place(ctx context.Context, session string) (pool string, timeout time.Duration)
 	// Wakeable says why a session cannot be woken (it ended with its
 	// task), or nil.
 	Wakeable(ctx context.Context, session string) error
@@ -314,6 +314,10 @@ type Lifecycle interface {
 	// Held is the task a session handed over that no session has taken
 	// yet: its messages wait, and go on once one has (RouteWaiting).
 	Held(ctx context.Context, session string) (string, bool, error)
+	// AwaySpent says why a session takes no headless turn until the
+	// owner next goes to it: his conversation, past its away budget (ADR
+	// 0118). Its messages wait, and go on at his attach (RouteWaiting).
+	AwaySpent(ctx context.Context, session string) (string, bool, error)
 	// Claim says whether a pod of an agent it runs may act as a session:
 	// a session's pod as its own only, its sessions from their pods only.
 	Claim(ctx context.Context, c Caller, session string) error
@@ -748,7 +752,7 @@ func (s *Service) send(ctx context.Context, c Caller, session, given, body, answ
 		// Answering a message is having read it.
 		_, _ = s.Store.Claim(ctx, s.mark(TypeRead, answers, Delivery{Session: m.From, How: "reply", Pod: c.Pod, Agent: c.Agent}))
 	}
-	detail, err := s.Route(ctx, m)
+	detail, err := s.Route(context.WithValue(ctx, atSend{}, true), m)
 	if errors.Is(err, ErrRetry) {
 		// Sent: the router takes it again in a moment.
 		return Result{ID: m.ID, To: to, State: "waiting", Detail: "sent; it is routed again in a moment (" + err.Error() + ")"}, nil
@@ -915,6 +919,15 @@ func (s *Service) route(ctx context.Context, m Message, lifted bool) (string, er
 			_, err := s.Store.Claim(ctx, s.waiting(m.ID, "handed-over", Wait{Reason: reason}))
 			return reason, err
 		}
+		if why, spent, err := s.Lifecycle.AwaySpent(ctx, x.ID); err != nil {
+			return "", err
+		} else if spent {
+			reason := fmt.Sprintf("for session %s: %s; it waits for him, and reaches the session when he next goes to it", short(x.ID), why)
+			if _, err := s.Store.Claim(ctx, s.waiting(m.ID, WaitAwaySpent, Wait{Reason: reason})); err != nil {
+				return "", err
+			}
+			return reason, s.tellAwaySpent(ctx, m, reason)
+		}
 	}
 	running, err := s.Running(ctx, x)
 	if err != nil {
@@ -1031,7 +1044,7 @@ func (s *Service) start(ctx context.Context, m Message, agent, session string, l
 		env["TASK_SESSION"] = session
 	}
 	// The agent's own time limit: its Job's deadline, as for its scheduled runs.
-	timeout := s.Timeout
+	timeout, pool := s.Timeout, ""
 	if info.Deadline > 0 {
 		timeout = info.Deadline + Overrun
 	} else if timeout <= 0 {
@@ -1040,12 +1053,12 @@ func (s *Service) start(ctx context.Context, m Message, agent, session string, l
 	if lifecycle {
 		// A session's pod, on its own volume, for as long as its pod may run.
 		s.Lifecycle.Payload(env)
-		timeout = s.Lifecycle.Timeout()
+		pool, timeout = s.Lifecycle.Place(ctx, session)
 	}
 	payload, _ := json.Marshal(map[string]any{"env": env})
 	spec := dispatch.TaskSpec{ID: task, Class: info.Class, Priority: s.Priority, Payload: payload, AttemptTimeout: timeout}
 	if lifecycle {
-		spec.Pool = s.Lifecycle.Pool()
+		spec.Pool = pool
 	}
 	if err := s.Store.Submit(ctx, spec); err != nil {
 		return "", err

@@ -127,7 +127,7 @@ func lifecycleOf(work context.Context, d *pgxdispatch.Dispatcher, messages *mess
 		}
 	}
 	logger.Info("the session lifecycle is on", "agents", agents, "creators", s.Creators, "hard_children", s.HardChildren,
-		"max_children", s.MaxChildren, "max_live", s.MaxLive, "message_budget", s.MessageBudget, "follow_up_budget", s.FollowUpBudget,
+		"max_children", s.MaxChildren, "max_live", s.MaxLive, "message_budget", s.MessageBudget, "follow_up_budget", s.FollowUpBudget, "away_budget", s.AwayBudget,
 		"hard_per_task", s.HardPerTask, "warn_at", s.WarnAt, "cut_after", s.CutAfter)
 	go runLifecycle(work, s, d, logger, time.Minute)
 	return s, nil
@@ -180,6 +180,11 @@ func runLifecycle(ctx context.Context, s *records.Service, log records.UsageLog,
 			logger.Error("the lifecycle's follow-ups were not looked at", "error", err)
 		} else if n > 0 {
 			logger.Info("follow-ups stopped at their budget", "sessions", n)
+		}
+		if n, err := s.AwayCuts(ctx); err != nil && ctx.Err() == nil {
+			logger.Error("the owner's conversations were not looked at for their away budget", "error", err)
+		} else if n > 0 {
+			logger.Info("the owner's conversations stopped at their away budget", "sessions", n)
 		}
 		if n, err := s.StartHeld(ctx); err != nil && ctx.Err() == nil {
 			logger.Error("tasks waiting for room were not started", "error", err)
@@ -238,7 +243,8 @@ func lifecycleLimits(getenv func(string) string, s *records.Service) error {
 		}
 		s.CutAfter = d
 	}
-	for name, n := range map[string]*int64{"DISPATCHER_SESSION_MESSAGE_BUDGET": &s.MessageBudget, "DISPATCHER_SESSION_FOLLOW_UP_BUDGET": &s.FollowUpBudget} {
+	for name, n := range map[string]*int64{"DISPATCHER_SESSION_MESSAGE_BUDGET": &s.MessageBudget, "DISPATCHER_SESSION_FOLLOW_UP_BUDGET": &s.FollowUpBudget,
+		"DISPATCHER_ATTENDED_AWAY_BUDGET": &s.AwayBudget} {
 		if v := strings.TrimSpace(getenv(name)); v != "" {
 			x, err := strconv.ParseInt(v, 10, 64)
 			if err != nil || x <= 0 {

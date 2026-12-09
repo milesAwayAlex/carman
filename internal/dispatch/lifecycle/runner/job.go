@@ -148,7 +148,7 @@ func (r *Runner) waited(ctx context.Context, s Session, kind, asked string) stri
 		parts = append(parts, fmt.Sprintf("%s for room, as its agent had as many sessions with a pod as the installation lets it at once (sessions.maxLive)", room.Round(time.Minute)))
 	}
 	if place >= time.Minute {
-		parts = append(parts, fmt.Sprintf("%s for a place among the installation's session pods (sessions.maxRunning: %d)", place.Round(time.Minute), r.Running()))
+		parts = append(parts, fmt.Sprintf("%s for a place among %s", place.Round(time.Minute), r.placeWords(s.Profile)))
 	}
 	if len(parts) == 0 {
 		return ""
@@ -187,7 +187,7 @@ func (r *Runner) amend(job map[string]any, s Session, vol, kind string) error {
 	if spec == nil || podSpec == nil || len(containers) == 0 {
 		return fmt.Errorf("the Job for session %s has no pod or container", s.ID)
 	}
-	spec["activeDeadlineSeconds"] = int64(r.podDeadline().Seconds())
+	spec["activeDeadlineSeconds"] = int64(r.podDeadlineOf(s.Profile).Seconds())
 	spec["backoffLimit"] = 0
 	caches := r.CacheClaim != "" && r.CacheAgents[s.Agent]
 	labels := map[string]any{LabelSession: kube.LabelValue(s.ID), LabelLifecycle: "session"}
@@ -239,7 +239,7 @@ func (r *Runner) amend(job map[string]any, s Session, vol, kind string) error {
 	profile, _ := json.Marshal(s.Profile)
 	env := map[string]string{
 		EnvDir:     Mount,
-		EnvGrace:   r.grace().String(),
+		EnvGrace:   r.graceOf(s.Profile).String(),
 		EnvProfile: string(profile),
 		// The harness keeps its transcripts on the session's volume.
 		"AGENT_CONVERSATIONS":     Mount + "/projects",

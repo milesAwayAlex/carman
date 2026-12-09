@@ -29,6 +29,9 @@ type sessionRunning struct {
 	// none: wire found no records or no cluster, and the runner will not
 	// come in this process; what waits for it is refused, not kept.
 	none atomic.Bool
+	// attended: some agent's top-level tasks are the owner's conversations,
+	// whose pods have a pool of their own (ADR 0118).
+	attended bool
 }
 
 // sessionRunningOf is the runner's configuration from the environment the
@@ -69,7 +72,15 @@ func sessionRunningOf(getenv func(string) string) (*sessionRunning, error) {
 		}
 		cfg.MaxRunning = n
 	}
-	for name, d := range map[string]*time.Duration{"DISPATCHER_SESSION_GRACE": &cfg.Grace, "DISPATCHER_SESSION_POD_DEADLINE": &cfg.PodDeadline} {
+	if v := strings.TrimSpace(getenv("DISPATCHER_ATTENDED_MAX_RUNNING")); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n <= 0 {
+			return nil, fmt.Errorf("DISPATCHER_ATTENDED_MAX_RUNNING: a positive number of conversations' pods; got %q", v)
+		}
+		cfg.AttendedRunning = n
+	}
+	for name, d := range map[string]*time.Duration{"DISPATCHER_SESSION_GRACE": &cfg.Grace, "DISPATCHER_SESSION_POD_DEADLINE": &cfg.PodDeadline,
+		"DISPATCHER_ATTENDED_GRACE": &cfg.AttendedGrace, "DISPATCHER_ATTENDED_POD_DEADLINE": &cfg.AttendedPodDeadline} {
 		if v := strings.TrimSpace(getenv(name)); v != "" {
 			x, err := time.ParseDuration(v)
 			if err != nil || x <= 0 {
@@ -78,7 +89,7 @@ func sessionRunningOf(getenv func(string) string) (*sessionRunning, error) {
 			*d = x
 		}
 	}
-	return &sessionRunning{cfg: cfg}, nil
+	return &sessionRunning{cfg: cfg, attended: strings.TrimSpace(getenv("DISPATCHER_ATTENDED_AGENTS")) != ""}, nil
 }
 
 // pools are the dispatcher's pools for the sessions' pods: counted apart
@@ -87,7 +98,11 @@ func (w *sessionRunning) pools() map[string]int {
 	if w == nil {
 		return nil
 	}
-	return map[string]int{runner.Pool: w.cfg.Running()}
+	pools := map[string]int{runner.Pool: w.cfg.Running()}
+	if w.attended {
+		pools[runner.PoolAttended] = w.cfg.Attended()
+	}
+	return pools
 }
 
 // wire makes the runner, once the records are there, and starts its
@@ -102,6 +117,12 @@ func (w *sessionRunning) wire(work context.Context, rec *records.Service, starte
 	}
 	r := &runner.Runner{Config: w.cfg, Records: rec, Kube: starter.Client, Starter: starter, Submit: d.Submit, Explain: d.Explain, Emit: d.Emit,
 		Tell: rec.Tell,
+		Back: func(ctx context.Context, session string) error {
+			if rec.Continued == nil {
+				return nil
+			}
+			return rec.Continued(ctx, session, session)
+		},
 		Escalate: func(ctx context.Context, task, why string) error {
 			_, err := rec.SetStateAs(ctx, "dispatcher", task, records.Escalated, why)
 			return err
@@ -222,9 +243,19 @@ func (w *sessionRunning) Amend(ctx context.Context, a dispatch.Attempt, job map[
 // The message layer's view (message.Lifecycle).
 
 func (w *sessionRunning) Runs(agent string) bool        { return w.cfg.Runs(agent) }
-func (w *sessionRunning) Timeout() time.Duration        { return w.cfg.Timeout() }
 func (w *sessionRunning) Payload(env map[string]string) { runner.Payload(env) }
-func (w *sessionRunning) Pool() string                  { return runner.Pool }
+
+// Place is a wake's pool and time: an owner's conversation's are the
+// attended pool's (ADR 0118), as its profile says.
+func (w *sessionRunning) Place(ctx context.Context, session string) (string, time.Duration) {
+	var p records.Profile
+	if rec := w.records.Load(); rec != nil {
+		if s, ok, err := rec.Session(ctx, session); err == nil && ok {
+			p = s.Profile
+		}
+	}
+	return w.cfg.PoolOf(p), w.cfg.TimeoutOf(p)
+}
 
 func (w *sessionRunning) Wakeable(ctx context.Context, session string) error {
 	rec := w.records.Load()
@@ -255,6 +286,14 @@ func (w *sessionRunning) Held(ctx context.Context, session string) (string, bool
 		return "", false, nil
 	}
 	return rec.Held(ctx, session)
+}
+
+func (w *sessionRunning) AwaySpent(ctx context.Context, session string) (string, bool, error) {
+	rec := w.records.Load()
+	if rec == nil {
+		return "", false, nil
+	}
+	return rec.AwaySpent(ctx, session)
 }
 
 func (w *sessionRunning) FollowUp(ctx context.Context, session string, m message.Message) (string, bool, error) {

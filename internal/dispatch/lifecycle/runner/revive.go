@@ -149,6 +149,11 @@ func (r *Runner) revive(ctx context.Context, t Task) (bool, error) {
 	if err != nil || !ok || !s.Ended.IsZero() {
 		return false, err // an ended latest session is a hand-over's
 	}
+	if s.Spent() {
+		// Past its away budget: nothing wakes it until he is back (ADR
+		// 0118).
+		return false, nil
+	}
 	if t.Conversation() && s.Seq <= 1 && s.Profile.Harness == "" {
 		// Its first start is a wake for the owner (Open, Attach), never a
 		// start with a brief (ADR 0118).
@@ -252,6 +257,11 @@ func (r *Runner) quiet(ctx context.Context, t Task, s Session, now time.Time) (b
 	if t.Routine != "" || s.HandoverAsked != nil || w.Open || !w.Timer.IsZero() {
 		return false, nil
 	}
+	// An owner's conversation is not woken to be asked about its task: he
+	// comes and goes, and closes it himself (ADR 0118).
+	if t.Conversation() {
+		return false, nil
+	}
 	// The owner's visit counts as something happening.
 	if now.Sub(latest(s.LastRequest, s.LastWake, t.Changed, s.AskedToFinish, s.IdleTold, s.Visited)) < NudgeAfter {
 		return false, nil
@@ -329,7 +339,7 @@ func (r *Runner) reviveWaiting(ctx context.Context, t Task) (bool, error) {
 	}
 	s, ok, err := r.Records.Session(ctx, t.Sessions[len(t.Sessions)-1])
 	if err != nil || !ok || !s.Ended.IsZero() || s.Profile.Harness == "" || !s.TurnFailed.IsZero() ||
-		s.Tier == records.TierPod || s.Tier == records.TierHeld || s.Cut != "" || s.Attached != nil || s.FollowUp != nil {
+		s.Tier == records.TierPod || s.Tier == records.TierHeld || s.Cut != "" || s.Attached != nil || s.FollowUp != nil || s.Spent() {
 		return false, err
 	}
 	w, err := r.Records.MessageWaits(ctx, s.ID)

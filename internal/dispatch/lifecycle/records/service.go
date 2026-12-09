@@ -76,6 +76,9 @@ type Service struct {
 	// each with the node directories a conversation's directory may be
 	// in: their top-level tasks are the owner's conversations.
 	Attended map[string][]string
+	// AwayBudget is what an owner's conversation and all it makes may
+	// spend while he is away, weighted (20M when zero; ADR 0118).
+	AwayBudget int64
 	// SessionOf checks a session an agent names against what messaging
 	// knows of it (messages.Act): its agent's, and not running in another
 	// pod. Known says messaging knows it; a session of these records it
@@ -898,7 +901,41 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 				return fmt.Errorf("%w: task %s makes no children: %s", ErrInvalid, p.ID, words)
 			}
 			// A child's budget is reserved out of what its parent has left:
-			// what it asks, at most all of it, or half of it.
+			// what it asks, at most all of it, or half of it. Under a
+			// parent with none, an agent's session gives at most its
+			// agent's ceiling; under the owner's conversation while he is
+			// away, it is reserved out of the away budget (ADR 0118).
+			conv, since, away, err := conversationAway(tx, p)
+			if err != nil {
+				return err
+			}
+			switch {
+			case p.Budget == 0 && !a.owns && away:
+				left, err := s.awayLeft(tx, p, conv, since)
+				if err != nil {
+					return err
+				}
+				if left <= 0 {
+					return fmt.Errorf("%w: %s; nothing more is made under it until he is back", ErrInvalid, s.awayWords(p))
+				}
+				ask := t.Budget
+				asked = &ask
+				if ask == 0 {
+					t.Budget = (left + 1) / 2
+				} else if ask > left {
+					t.Budget = left
+				}
+				t.AwayOf = since
+			case p.Budget == 0 && !a.owns:
+				ceiling := s.childCeiling(p.Agent)
+				ask := t.Budget
+				asked = &ask
+				if ask == 0 {
+					t.Budget = min(ceiling, s.messageBudget())
+				} else if ask > ceiling {
+					t.Budget = ceiling
+				}
+			}
 			if p.Budget > 0 {
 				left, err := budgetLeft(tx, p)
 				if err != nil {
@@ -1743,6 +1780,9 @@ func (s *Service) Observe(ctx context.Context, seen map[string]Seen) error {
 				t, ok, err := tx.Task(ss.Task)
 				if err != nil {
 					return err
+				}
+				if ok {
+					chargeAway(&ss, t, v.Last, v.Weighted)
 				}
 				// A finished task's session spends for a follow-up: to its
 				// asker's task, or to no open tree (ADR 0101).

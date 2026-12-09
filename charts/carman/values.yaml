@@ -870,6 +870,22 @@ sessions:
   tierResources:
     requests: {cpu: 50m, memory: 256Mi}
     limits: {memory: 2Gi}
+  # The owner's conversations with an agent whose entry says lifecycle:
+  # attended (ADR 0118). Every pod of one is counted in a pool of its own,
+  # maxRunning, apart from maxRunning above and from maxLive; an attach to
+  # a full pool suspends the oldest pod nobody is at, not in a turn and
+  # holding no registered command. A pod waits grace after he leaves and
+  # runs at most podDeadline; a session nothing woke for coldAfter goes
+  # cold. awayBudget, in weighted tokens: what a conversation and all it
+  # makes (children, budgets it extends) may spend from his leaving to his
+  # next attach; past it its turn is cut, its pod ends, and what is
+  # written to it waits for him.
+  attended:
+    maxRunning: 6
+    grace: 10m
+    podDeadline: 24h
+    coldAfter: 168h
+    awayBudget: 20000000
 
 # Where the cluster runs External Secrets Operator, it can make the secrets
 # this chart reads. Without this they are made by scripts/deploy.sh or put in
