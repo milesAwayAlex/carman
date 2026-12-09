@@ -411,7 +411,13 @@ Built so far:
   own (`sessions.attended`: maxRunning, grace, podDeadline, coldAfter),
   are never handed over or nudged, and have no budget, while he is there
   or away; their children's budgets are as ADR 0115 gives them (an away
-  budget and a child cap are later work).
+  budget and a child cap are later work). There may be several attended
+  agents, `sessions.attended.default` the one `--new` takes without
+  `--in`; one may hold `addsItems` for agents that are not attended, and
+  with `workFrom: AGENT` its pods and its children's share that standing
+  agent's `~/work` at the same path, the Job policy admitting the claim
+  to that agent's sessions alone: how the platform's directing session
+  becomes a conversation (ADR 0119, proposed).
   A session's record says who opened it, by the opener's word given
   before it starts and not by the session's own (ADR
   0091, proposed): the owner from his machine, a

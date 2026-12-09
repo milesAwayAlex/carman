@@ -76,6 +76,9 @@ type Service struct {
 	// each with the node directories a conversation's directory may be
 	// in: their top-level tasks are the owner's conversations.
 	Attended map[string][]string
+	// AttendedDefault is the attended agent `carman go --new` takes
+	// without --in (sessions.attended.default), or "".
+	AttendedDefault string
 	// SessionOf checks a session an agent names against what messaging
 	// knows of it (messages.Act): its agent's, and not running in another
 	// pod. Known says messaging knows it; a session of these records it
@@ -166,6 +169,23 @@ func (s *Service) maxChildren() int {
 		return s.MaxChildren
 	}
 	return 10
+}
+
+// childrenCounted are the children counted against a task's limit: every
+// child it ever had, so that cancelling frees no room; an owner's
+// conversation, which never finishes, counts only those not yet ended,
+// a child handed to the owner too (ADR 0119).
+func childrenCounted(t Task, kids []Task) int {
+	if !t.Conversation() {
+		return len(kids)
+	}
+	n := 0
+	for _, k := range kids {
+		if !Finished(k.State) {
+			n++
+		}
+	}
+	return n
 }
 
 // childLimit is how many children a task may have.
@@ -834,8 +854,8 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 			if err != nil {
 				return err
 			}
-			if len(kids) >= s.childLimit(p) {
-				return fmt.Errorf("%w: %s", ErrForbidden, s.childLimitWords(tx, p, len(kids)))
+			if n := childrenCounted(p, kids); n >= s.childLimit(p) {
+				return fmt.Errorf("%w: %s", ErrForbidden, s.childLimitWords(tx, p, n))
 			}
 			t.Parent, t.Depth = p.ID, p.Depth+1
 			if t.OnBehalf == "" {

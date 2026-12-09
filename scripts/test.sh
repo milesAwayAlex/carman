@@ -386,9 +386,16 @@ if command -v helm >/dev/null; then
         echo "the chart counts an attended agent as one an addsItems grant adds work for" >&2
         exit 1
     fi
-    for bad in '[{"name":"s","interactive":true,"lifecycle":"attended"}]' '[{"name":"s","tools":"all","lifecycle":"attended","addsItems":3}]' \
-        '[{"name":"s","tools":"all","lifecycle":"attended","addsHardItems":1}]'; do
-        if "${render[@]}" --set-json "agents=$bad" >/dev/null 2>&1; then
+    # An attended agent may hold the grant itself, for agents that are not
+    # attended (ADR 0119): the directing session's.
+    "${render[@]}" --set dispatcher.queue.enabled=true --set dispatcher.queue.agent=q \
+        --set-json 'agents=[{"name":"d","tools":"all","lifecycle":"attended","addsItems":3,"addsHardItems":1,"addsBudget":5000000},{"name":"q","takesMessages":true,"writtenBy":["d"]}]' >/dev/null ||
+        { echo "the chart refuses addsItems on an attended agent that adds work for the queue's agent" >&2; exit 1; }
+    # Refused: interactive and attended at once; and an attended agent's
+    # grant usable only through another attended agent, which takes none.
+    for bad in '[{"name":"s","interactive":true,"lifecycle":"attended"},{"name":"q","takesMessages":true}]' \
+        '[{"name":"s","tools":"all","lifecycle":"attended","addsItems":2},{"name":"t","tools":"all","lifecycle":"attended","writtenBy":["s"]},{"name":"q","takesMessages":true}]'; do
+        if "${render[@]}" --set dispatcher.queue.enabled=true --set dispatcher.queue.agent=q --set-json "agents=$bad" >/dev/null 2>&1; then
             echo "the chart takes an attended agent it should refuse: $bad" >&2
             exit 1
         fi

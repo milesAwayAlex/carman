@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"carman/internal/dispatch/budget"
+	"carman/internal/dispatch/message"
 )
 
 // opener starts a conversation's first session as the runner does: the
@@ -230,5 +231,89 @@ func TestR7AnAttendedAgentsTopLevelTasksAreTheOwnersOnly(t *testing.T) {
 	kid := must[Task](t)(s.Create(ctx, agent("aide"), NewTask{Title: "dig", Done: "d", Session: ss.ID}))
 	if kid.State != Open || len(kid.Sessions) != 1 {
 		t.Errorf("a child beside two conversations and an item, under maxLive 2: %s (%s), %d sessions", kid.State, kid.Waits, len(kid.Sessions))
+	}
+}
+
+// TestR7AnAttendedAgentsGrantMakesWorkForOthers (ADR 0119):
+// an attended agent may hold the grant itself, and its sessions make
+// top-level tasks with it for an agent whose writtenBy names it, on the
+// owner's behalf; never for itself or another attended agent, whose
+// top-level tasks stay the owner's conversations.
+func TestR7AnAttendedAgentsGrantMakesWorkForOthers(t *testing.T) {
+	s, _ := attendedService(t)
+	ctx := context.Background()
+	s.Attended["atelier"] = nil
+	s.Creators["aide"] = budget.Grant{Items: 2}
+	s.Writers = map[string][]string{"lead": {"aide"}, "atelier": {"aide"}, "aide": {"aide"}}
+	tk, err := s.Create(ctx, agent("aide"), NewTask{Title: "build it", Done: "merged", Agent: "lead"})
+	if err != nil || tk.Parent != "" || tk.OnBehalf != message.Owner || tk.Budget == 0 {
+		t.Fatalf("its grant's task for the lead: %+v, %v", tk, err)
+	}
+	for _, other := range []string{"aide", "atelier"} {
+		if _, err := s.Create(ctx, agent("aide"), NewTask{Title: "x", Done: "d", Agent: other}); !errors.Is(err, ErrForbidden) || !strings.Contains(err.Error(), "attended") {
+			t.Errorf("its grant's task for %s, attended: %v", other, err)
+		}
+	}
+}
+
+// TestR7AConversationCountsTheChildrenItHasNow (ADR 0119):
+// an owner's conversation never finishes, so its children are counted
+// against maxChildren while they have not ended: at the limit a child is
+// refused, saying so; once one ends the next is made, with no word from
+// the owner. Any other task still counts every child it ever had, so
+// that cancelling frees no room.
+func TestR7AConversationCountsTheChildrenItHasNow(t *testing.T) {
+	s, _ := attendedService(t)
+	ctx := context.Background()
+	s.MaxChildren = 2
+	_, ss, err := s.Open(ctx, owner, NewConversation{Agent: "aide", Name: "lead"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ss = must[Session](t)(s.SessionEvent(ctx, ss.ID, "pod", nil, func(x *Session) error { x.Pod = "agent-aide-0"; return nil }))
+	child := func(title string) (Task, error) {
+		return s.Create(ctx, agent("aide"), NewTask{Title: title, Done: "d", Session: ss.ID})
+	}
+	one := must[Task](t)(child("one"))
+	must[Task](t)(child("two"))
+	if _, err := child("three"); !errors.Is(err, ErrForbidden) || !strings.Contains(err.Error(), "not yet ended") {
+		t.Fatalf("a third child with two running, the limit 2: %v", err)
+	}
+	if _, err := s.Cancel(ctx, owner, "", one.ID, "not needed"); err != nil {
+		t.Fatal(err)
+	}
+	three, err := child("three")
+	if err != nil {
+		t.Fatalf("a child once one ended: %v", err)
+	}
+	// A child handed to the owner and still running is counted: handing
+	// frees no place (review round 2, R2-S1).
+	if _, err := s.Settle(ctx, agent("aide"), ss.ID, three.ID, "hand", "for the owner"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := child("four"); !errors.Is(err, ErrForbidden) || !strings.Contains(err.Error(), "not yet ended") {
+		t.Errorf("a child with one running and one handed but running, the limit 2: %v", err)
+	}
+	var line string
+	if err := s.Store.Update(ctx, func(tx Tx) error {
+		p, _, err := tx.Task(one.Parent)
+		if err == nil {
+			line, err = s.standing(tx, p, tx.Now())
+		}
+		return err
+	}); err != nil || !strings.Contains(line, "2 of 2 children not yet finished") {
+		t.Errorf("the conversation's standing line: %q, %v", line, err)
+	}
+
+	// An ordinary task of the same agent keeps the count of every child.
+	tk := must[Task](t)(s.Create(ctx, owner, NewTask{Title: "plain", Done: "d", Agent: "aide"}))
+	ts := must[Session](t)(s.SessionEvent(ctx, tk.Sessions[len(tk.Sessions)-1], "pod", nil, func(x *Session) error { x.Pod = "agent-aide-1"; return nil }))
+	a := must[Task](t)(s.Create(ctx, agent("aide"), NewTask{Title: "a", Done: "d", Session: ts.ID}))
+	must[Task](t)(s.Create(ctx, agent("aide"), NewTask{Title: "b", Done: "d", Session: ts.ID}))
+	if _, err := s.Cancel(ctx, owner, "", a.ID, "not needed"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Create(ctx, agent("aide"), NewTask{Title: "c", Done: "d", Session: ts.ID}); !errors.Is(err, ErrForbidden) || !strings.Contains(err.Error(), "every child it had counts") {
+		t.Errorf("a task that is not a conversation, after cancelling one of two: %v", err)
 	}
 }

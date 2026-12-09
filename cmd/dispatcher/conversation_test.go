@@ -58,20 +58,34 @@ func TestR2ASessionIsToldWhatTheDispatcherSaysAtItsStart(t *testing.T) {
 
 // TestR2TheAttendedAgentsAsTheChartGivesThem (ADR 0118): each attended
 // agent with its node directories; none where the chart says none; a
-// value that is no map, refused.
+// value that is no map, refused. The default for carman go --new without
+// --in is one of them (ADR 0119), or refused.
 func TestR2TheAttendedAgentsAsTheChartGivesThem(t *testing.T) {
-	get := func(v string) func(string) string {
-		return func(k string) string { return map[string]string{"DISPATCHER_ATTENDED_AGENTS": v}[k] }
+	get := func(v string, def ...string) func(string) string {
+		env := map[string]string{"DISPATCHER_ATTENDED_AGENTS": v}
+		if len(def) > 0 {
+			env["DISPATCHER_ATTENDED_DEFAULT"] = def[0]
+		}
+		return func(k string) string { return env[k] }
 	}
-	got, err := attendedAgents(get(`{"aide":["/srv/all","/srv/s"],"bare":[]}`))
-	if err != nil || !reflect.DeepEqual(got, map[string][]string{"aide": {"/srv/all", "/srv/s"}, "bare": {}}) {
-		t.Errorf("attended: %v, %v", got, err)
+	got, def, err := attendedAgents(get(`{"aide":["/srv/all","/srv/s"],"bare":[]}`))
+	if err != nil || def != "" || !reflect.DeepEqual(got, map[string][]string{"aide": {"/srv/all", "/srv/s"}, "bare": {}}) {
+		t.Errorf("attended: %v %q, %v", got, def, err)
 	}
-	if got, err := attendedAgents(get("")); err != nil || got != nil {
-		t.Errorf("none: %v, %v", got, err)
+	if got, def, err := attendedAgents(get("")); err != nil || got != nil || def != "" {
+		t.Errorf("none: %v %q, %v", got, def, err)
 	}
-	if _, err := attendedAgents(get("aide")); err == nil {
+	if _, _, err := attendedAgents(get("aide")); err == nil {
 		t.Errorf("a value that is no map is taken")
+	}
+	if _, def, err := attendedAgents(get(`{"aide":[],"bare":[]}`, "bare")); err != nil || def != "bare" {
+		t.Errorf("the default: %q, %v", def, err)
+	}
+	if _, _, err := attendedAgents(get(`{"aide":[]}`, "other")); err == nil || !strings.Contains(err.Error(), "not one of the attended agents") {
+		t.Errorf("a default that is not attended: %v", err)
+	}
+	if _, _, err := attendedAgents(get("", "aide")); err == nil {
+		t.Errorf("a default with no attended agents is taken")
 	}
 }
 

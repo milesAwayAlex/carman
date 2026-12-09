@@ -136,6 +136,11 @@ func (s *Service) childLimitWords(r reader, p Task, n int) string {
 	if p.ChildLimit > 0 {
 		limit = fmt.Sprintf("raised to %d for it", p.ChildLimit)
 	}
+	if p.Conversation() {
+		return fmt.Sprintf("task %s has %d children not yet ended, as many as it may have at once (%s; a child that ended frees its place). "+
+			"To go on: wait for one to end, or cancel one (dispatcher task cancel ID), or ask the owner for more: dispatcher task ask %s --children N 'WHY'",
+			p.ID, n, limit, p.ID)
+	}
 	return fmt.Sprintf("task %s has had %d children, as many as it may have (%s; every child it had counts, cancelled ones too). "+
 		"To go on: do the rest of the work in this session (collect the children that finished, whose results are yours), "+
 		"or ask for more, saying what is done, what is left and why more children: dispatcher task ask %s --children N 'WHY'. "+
@@ -205,7 +210,11 @@ func (s *Service) standing(tx Tx, t Task, now time.Time) (string, error) {
 		return "", err
 	}
 	hard := hardMade(kids, s.strong)
-	w = append(w, fmt.Sprintf("%d of %d children, %d of %d on the strongest model", len(kids), s.childLimit(t), hard, s.hardLimit(t)))
+	of := "children ever made"
+	if t.Conversation() {
+		of = "children not yet finished"
+	}
+	w = append(w, fmt.Sprintf("%d of %d %s, %d of %d on the strongest model", childrenCounted(t, kids), s.childLimit(t), of, hard, s.hardLimit(t)))
 	if t.Progress != "" {
 		w = append(w, "its progress line: "+t.Progress)
 	}

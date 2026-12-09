@@ -878,7 +878,11 @@ sessions:
   # leaves and runs at most podDeadline; a session nothing woke for
   # coldAfter goes cold. A conversation has no budget, while he is there
   # or away.
+  # default: the attended agent a new conversation is opened with where
+  # there are several and none is named (go --new without --in; ADR
+  # 0119); empty, and the agent must be named.
   attended:
+    default: ""
     maxRunning: 6
     grace: 10m
     podDeadline: 24h
@@ -1143,7 +1147,13 @@ egress:
 #                                     # but the default (ADR 0117)
 #       lifecycle: sessions           # its work is tasks, each run by sessions that live apart from
 #                                     # pods: suspended hot, cold, archived (ADR 0099,
-#                                     # proposed; the sessions: block). Unset: it runs as before
+#                                     # proposed; the sessions: block). Unset: it runs as before.
+#                                     # attended: its top-level tasks are the owner's conversations
+#                                     # (ADR 0118); it may hold addsItems for agents that are not
+#       workFrom: platform            # attended only: its pods, its children's too, share that
+#                                     # interactive agent's ~/work at /home/agent/work, and read its
+#                                     # transcripts at /var/lib/agent/standing/projects (ADR
+#                                     # 0119); --dir may name the tree
 #       hardChildren: 1               # with lifecycle: children on the strongest model its sessions
 #                                     # may make in any 24 hours beyond each task's own
 #                                     # (sessions.hardChildren); unset: none beyond, and past it a

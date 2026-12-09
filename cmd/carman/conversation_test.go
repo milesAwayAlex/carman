@@ -30,8 +30,48 @@ func TestR2GoNewWithWhichAttendedAgent(t *testing.T) {
 		t.Errorf("none attended: %q, %v", got, err)
 	}
 	two := append(peers, message.Peer{Kind: "agent", Agent: "atelier", Attended: true})
-	if _, err := conversationAgent(two, ""); err == nil || !strings.Contains(err.Error(), "aide, atelier") {
+	if _, err := conversationAgent(two, ""); err == nil || !strings.Contains(err.Error(), "aide, atelier") || !strings.Contains(err.Error(), "sessions.attended.default") {
 		t.Errorf("two attended, none named: %v", err)
+	}
+	if w := opensWith(two); !strings.Contains(w, "none is the default") {
+		t.Errorf("the list, with no default: %q", w)
+	}
+	if w := opensWith(peers); w != "" {
+		t.Errorf("the list, with one attended agent: %q", w)
+	}
+}
+
+// TestR2GoNewTakesTheDefaultAttendedAgent (ADR 0119):
+// with several attended agents, --new without --in takes the one the
+// dispatcher marks as the default; --in still names another; the list
+// says which is the default and which need --in.
+func TestR2GoNewTakesTheDefaultAttendedAgent(t *testing.T) {
+	peers := []message.Peer{{Kind: "agent", Agent: "desk", Standing: true},
+		{Kind: "agent", Agent: "aide", Attended: true, AttendedDefault: true},
+		{Kind: "agent", Agent: "atelier", Attended: true}}
+	for in, want := range map[string]string{"": "aide", "atelier": "atelier", "aide": "aide", "desk": ""} {
+		if got, err := conversationAgent(peers, in); err != nil || got != want {
+			t.Errorf("--in %q: %q, %v; want %q", in, got, err, want)
+		}
+	}
+	if w := opensWith(peers); !strings.Contains(w, "with aide, the default") || !strings.Contains(w, "--in AGENT, with atelier") {
+		t.Errorf("the list: %q", w)
+	}
+	// --in naming no agent is refused, naming both kinds; a standing
+	// agent is gone to as before, said.
+	if _, err := conversationAgent(peers, "atelir"); err == nil || !strings.Contains(err.Error(), "no attended agent") || !strings.Contains(err.Error(), "aide, atelier") {
+		t.Errorf("--in a mistyped name: %v", err)
+	}
+	if n := standingNote(peers, "desk"); !strings.Contains(n, "desk is a standing agent, not an attended one") {
+		t.Errorf("--in a standing agent, said: %q", n)
+	}
+	if n := standingNote(peers, "aide"); n != "" {
+		t.Errorf("--in an attended agent, a note: %q", n)
+	}
+	// A default flag on an agent that is not attended is no default.
+	odd := []message.Peer{{Kind: "agent", Agent: "aide", Attended: true}, {Kind: "agent", Agent: "atelier", Attended: true}, {Kind: "agent", Agent: "desk", AttendedDefault: true}}
+	if _, err := conversationAgent(odd, ""); err == nil {
+		t.Errorf("a default that is not attended is taken")
 	}
 }
 
