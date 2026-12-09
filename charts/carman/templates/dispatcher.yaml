@@ -216,6 +216,17 @@ spec:
             {{- if not (has . $takes) }}{{ fail (printf "dispatcher.queue.agents: %q is not an agent that takes messages (takesMessages: true); those are: %s" (toString .) (join ", " $takes)) }}{{ end }}
             {{- if not (has . $queueAgents) }}{{ $queueAgents = append $queueAgents . }}{{ end }}
             {{- end }}
+            {{- /* An agent with addsItems adds work only for itself or an agent whose writtenBy names it (ADR 0115): an item for one of the queue's agents, or a top-level task for an agent whose work is tasks. A grant usable for none is a mistake, said at the deploy. */}}
+            {{- range $a := $.Values.agents }}
+            {{- if hasKey $a "addsItems" }}
+            {{- $usable := false }}
+            {{- range $t := $.Values.agents }}
+            {{- if and (or (eq $t.name $a.name) (has $a.name ($t.writtenBy | default list))) (or (has $t.name $queueAgents) (eq (toString ($t.lifecycle | default "")) "sessions")) }}{{ $usable = true }}{{ end }}
+            {{- end }}
+            {{- if and (eq (toString ($.Values.dreamer.lifecycle | default "")) "sessions") (has $a.name ($.Values.dreamer.writtenBy | default list)) }}{{ $usable = true }}{{ end }}
+            {{- if not $usable }}{{ fail (printf "agent %s: addsItems lets it add work on the owner's behalf, but for no agent: none of the queue's agents (%s) is %s or names it in writtenBy, and no agent whose work is tasks (lifecycle: sessions) does either (ADR 0115). Name it in such an agent's writtenBy, or leave addsItems out" $a.name (join ", " $queueAgents) $a.name) }}{{ end }}
+            {{- end }}
+            {{- end }}
             {{- if and .model (eq (include "tier.model" (dict "root" $ "name" .model)) (include "tier.model" (dict "root" $ "name" (.strongest | default "")))) }}{{ fail "dispatcher.queue: model is what an item runs on unless it is hard, and is not the strongest" }}{{ end }}
             # The owner's queue, worked through by itself (ADR 0079). Its
             # model and strongest may be tiers' names (ADR 0106),

@@ -745,6 +745,15 @@ if command -v helm >/dev/null; then
     if "${render[@]}" --set-json 'agents=[{"name":"b","takesMessages":true},{"name":"c","routines":["x"]}]' --set-json 'dispatcher.queue={"enabled":true,"agent":"b","agents":["c"]}' >/dev/null 2>&1; then
         echo "the chart lets an item name a queue agent that takes no messages" >&2; exit 1
     fi
+    # A grant (addsItems) usable for no agent is refused at the deploy: it
+    # adds only for itself or an agent whose writtenBy names it (ADR 0115).
+    if "${render[@]}" --set-json 'agents=[{"name":"a","interactive":true,"addsItems":3},{"name":"b","takesMessages":true}]' --set-json 'dispatcher.queue={"enabled":true,"agent":"b"}' >/dev/null 2>&1; then
+        echo "the chart gives an agent addsItems that it may use for no agent" >&2; exit 1
+    fi
+    for ok in '{"name":"b","takesMessages":true,"writtenBy":["a"]}' '{"name":"b","takesMessages":true},{"name":"l","routines":["x"],"lifecycle":"sessions","writtenBy":["a"]}'; do
+        "${render[@]}" --set-json "agents=[{\"name\":\"a\",\"interactive\":true,\"addsItems\":3},$ok]" --set-json 'dispatcher.queue={"enabled":true,"agent":"b"}' >/dev/null ||
+            { echo "the chart refuses a grant an agent may use: $ok" >&2; exit 1; }
+    done
     # Agents' limits at the proxy reach the dispatcher (ADR 0064).
     "${render[@]}" --set-json 'agents=[{"name":"a","routines":["x"],"proxyLimit":{"day":40000000}},{"name":"b","routines":["x"]}]' \
         --set-json 'dreamer.proxyLimit={"pod":8000000}' |
