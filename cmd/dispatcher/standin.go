@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -69,6 +70,19 @@ import (
 //	                                        proxy the environment names; prints the answer's status,
 //	                                        text and usage
 //
+// The harness's auto-mode classifier, where an answer carries no verdict
+// of the server's (the stand-in's never do), asks a model itself whether
+// a session's act may run, by a request whose system prompt says it is a
+// security monitor. The stand-in counts those by model, and answers them
+// "ok" (which the harness takes for no answer, and refuses the act) or,
+// with STAND_IN_FORWARD=URL, sends on to URL a request shaped as the
+// classifier's: that system prompt, no tools, a model named in
+// STAND_IN_FORWARD_MODELS (a list, by commas) and max_tokens of at most
+// 8192 (its two stages ask 64 and 8192). Any other is answered here. What
+// it sends on is passed back without the account's standing (the
+// anthropic-ratelimit- headers). The bound on what is sent is the
+// address's: the installation's meter for trials.
+//
 // From the environment: STAND_IN_LISTEN (:8080); STAND_IN_TOKEN_FILE, the
 // credential it takes (the token alone; read at every request, so that a
 // changed credential is seen at once); without it any credential passes.
@@ -82,6 +96,8 @@ import (
 //	POST /stand-in/standing   {"status": "allowed|allowed_warning|rejected", "windows": {"5h": {"utilization": 0.4, "reset_in": 3600}, ...}}
 //	                          with "account" and "overage": "allowed", that account is answered past a limit, each answer saying rejected
 //	GET  /stand-in/seen       what it has been asked: requests, by model, refused for the credential, the last caller's
+//	POST /stand-in/script     [{"when": "TEXT", "use": "TOOL", "input": {...}}]: when-lines given from outside the
+//	                          conversation, so that its messages do not ask for the tools (a classifier reads them)
 type standIn struct {
 	tokenFile string
 	// accountsDir holds a credential for each of several accounts, each
@@ -110,7 +126,23 @@ type standIn struct {
 	byClass     map[string]int
 	compactions map[string]int
 	mainHour    string
+	// The classifier's requests by model; those sent on, by model and
+	// the status they were answered with.
+	classifier map[string]int
+	forwarded  map[string]int
+	forward    string
+	models     []string // a model of the classifier's, to send on
+	// when-lines given by POST /stand-in/script.
+	given []standInWhen
 }
+
+// standInClassifier is what the system prompt of the auto-mode
+// classifier's requests says (harness 2.1.332), and standInClassifierMax
+// the most tokens its requests ask for.
+const (
+	standInClassifier    = "security monitor for autonomous AI coding agents"
+	standInClassifierMax = 8192
+)
 
 // standAccount is one account's standing, where there are several.
 type standAccount struct {
@@ -159,11 +191,18 @@ func standInFromEnv() *standIn {
 	s := newStandIn(os.Getenv("STAND_IN_TOKEN_FILE"))
 	s.accountsDir = os.Getenv("STAND_IN_ACCOUNTS_DIR")
 	s.refuseReadings = os.Getenv("STAND_IN_REFUSE_READINGS") == "on"
+	s.forward = strings.TrimSuffix(os.Getenv("STAND_IN_FORWARD"), "/")
+	for _, m := range strings.Split(os.Getenv("STAND_IN_FORWARD_MODELS"), ",") {
+		if m = strings.TrimSpace(m); m != "" {
+			s.models = append(s.models, m)
+		}
+	}
 	return s
 }
 
 func newStandIn(tokenFile string) *standIn {
 	return &standIn{tokenFile: tokenFile, now: time.Now, status: "allowed", byModel: map[string]int{}, tokens: map[string]map[string]int{},
+		classifier: map[string]int{}, forwarded: map[string]int{},
 		windows: map[string]standWindow{"5h": {Utilization: 0.1, ResetIn: 3 * 3600}, "7d": {Utilization: 0.2, ResetIn: 4 * 86400}}}
 }
 
@@ -273,7 +312,35 @@ func (s *standIn) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		defer s.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{"requests": s.requests, "by_model": s.byModel, "tokens": s.tokens, "refused_for_the_credential": s.denied, "last_user_agent": s.lastUA, "by_account": s.byAccount, "by_account_and_model": s.byAccountModel, "readings_refused": s.bare, "cut": s.cuts,
-			"by_class": s.byClass, "compactions": s.compactions, "main_hour": s.mainHour})
+			"by_class": s.byClass, "compactions": s.compactions, "main_hour": s.mainHour,
+			"classifier": s.classifier, "forwarded": s.forwarded})
+		return
+	case r.URL.Path == "/stand-in/script" && r.Method == http.MethodPost:
+		var lines []struct {
+			When  string          `json:"when"`
+			Use   string          `json:"use"`
+			Input json.RawMessage `json:"input"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&lines); err != nil {
+			apiError(w, http.StatusBadRequest, "invalid_request_error", err.Error())
+			return
+		}
+		var given []standInWhen
+		for _, l := range lines {
+			if l.When == "" || l.Use == "" {
+				apiError(w, http.StatusBadRequest, "invalid_request_error", "a line names its when and its use")
+				return
+			}
+			input := json.RawMessage("{}")
+			if json.Valid(l.Input) && bytes.HasPrefix(bytes.TrimSpace(l.Input), []byte("{")) {
+				input = l.Input
+			}
+			given = append(given, standInWhen{text: l.When, use: standInUse{tool: l.Use, input: input}})
+		}
+		s.mu.Lock()
+		s.given = append(s.given, given...)
+		s.mu.Unlock()
+		w.WriteHeader(http.StatusNoContent)
 		return
 	}
 	// The API's own paths take the credential.
@@ -310,9 +377,11 @@ func (s *standIn) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	body, _ := io.ReadAll(io.LimitReader(r.Body, 64<<20))
 	var req struct {
-		Model     string `json:"model"`
-		Stream    bool   `json:"stream"`
-		MaxTokens int    `json:"max_tokens"`
+		Model     string          `json:"model"`
+		Stream    bool            `json:"stream"`
+		MaxTokens int             `json:"max_tokens"`
+		Tools     json.RawMessage `json:"tools"`
+		System    json.RawMessage `json:"system"`
 		Messages  []struct {
 			Role    string          `json:"role"`
 			Content json.RawMessage `json:"content"`
@@ -334,6 +403,21 @@ func (s *standIn) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if bare {
 		apiError(w, http.StatusTooManyRequests, "rate_limit_error", "Error")
 		return
+	}
+	classifier := bytes.Contains(req.System, []byte(standInClassifier))
+	if classifier {
+		s.mu.Lock()
+		s.classifier[req.Model]++
+		shaped := s.forward != "" && slices.Contains(s.models, req.Model) && req.MaxTokens > 0 && req.MaxTokens <= standInClassifierMax &&
+			(len(req.Tools) == 0 || string(req.Tools) == "null" || string(req.Tools) == "[]")
+		if s.forward != "" && !shaped {
+			s.forwarded[req.Model+" kept"]++
+		}
+		s.mu.Unlock()
+		if shaped {
+			s.sendOn(w, r, body, req.Model)
+			return
+		}
 	}
 	s.mu.Lock()
 	s.requests++
@@ -407,11 +491,16 @@ func (s *standIn) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		said = strings.Join(results, "\n")
 	}
 	compaction := r.Header.Get("X-Claude-Code-Compaction") != ""
-	whens, pending := standInWhens(req.Messages)
+	s.mu.Lock()
+	given := s.given
+	s.mu.Unlock()
+	whens, pending := standInWhens(req.Messages, given)
 	if compaction && len(whens) > 0 {
 		var lines []string
 		for _, w := range whens {
-			lines = append(lines, w.line)
+			if w.line != "" { // a given line is the stand-in's, not the conversation's
+				lines = append(lines, w.line)
+			}
 		}
 		said = "ok\n" + strings.Join(lines, "\n")
 	}
@@ -421,8 +510,8 @@ func (s *standIn) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if pending != nil {
 		script, asked = []standInUse{*pending}, 0
 	}
-	if compaction {
-		script = nil // a compaction's answer is its summary
+	if compaction || classifier {
+		script = nil // a compaction's answer is its summary; the classifier's, text
 	}
 	if asked < len(script) {
 		use := script[asked]
@@ -522,7 +611,64 @@ func standInScript(text string) []standInUse {
 	return script
 }
 
-// standInWhen is a line `stand-in: when "TEXT" use TOOL {...}`.
+// sendOn sends a request on to the address forwarded to, whole, and passes
+// back its answer as it comes, counting it by model and status.
+func (s *standIn) sendOn(w http.ResponseWriter, r *http.Request, body []byte, model string) {
+	out, err := http.NewRequestWithContext(r.Context(), r.Method, s.forward+r.URL.RequestURI(), bytes.NewReader(body))
+	if err != nil {
+		apiError(w, http.StatusBadGateway, "api_error", "the stand-in cannot send on: "+err.Error())
+		return
+	}
+	for k, vs := range r.Header {
+		switch http.CanonicalHeaderKey(k) {
+		case "Connection", "Content-Length", "Keep-Alive", "Proxy-Connection", "Te", "Trailer", "Transfer-Encoding", "Upgrade":
+			continue
+		}
+		out.Header[k] = vs
+	}
+	resp, err := http.DefaultTransport.RoundTrip(out)
+	status := "error"
+	if err == nil {
+		status = strconv.Itoa(resp.StatusCode)
+	}
+	s.mu.Lock()
+	s.forwarded[model+" "+status]++
+	s.mu.Unlock()
+	if err != nil {
+		apiError(w, http.StatusBadGateway, "api_error", "the stand-in could not send on: "+err.Error())
+		return
+	}
+	defer resp.Body.Close()
+	for k, vs := range resp.Header {
+		switch k {
+		case "Connection", "Content-Length", "Keep-Alive", "Transfer-Encoding":
+			continue
+		}
+		if strings.HasPrefix(strings.ToLower(k), "anthropic-ratelimit-") {
+			continue // the account's standing is not the trial's
+		}
+		w.Header()[k] = vs
+	}
+	w.WriteHeader(resp.StatusCode)
+	buf := make([]byte, 32<<10)
+	for {
+		n, err := resp.Body.Read(buf)
+		if n > 0 {
+			if _, werr := w.Write(buf[:n]); werr != nil {
+				return
+			}
+			if f, ok := w.(http.Flusher); ok {
+				f.Flush()
+			}
+		}
+		if err != nil {
+			return
+		}
+	}
+}
+
+// standInWhen is a line `stand-in: when "TEXT" use TOOL {...}`, or one
+// given from outside the conversation (no line).
 type standInWhen struct {
 	line, text string
 	use        standInUse
@@ -537,8 +683,8 @@ var standInWhenLine = regexp.MustCompile(`^stand-in: when "([^"]+)" use (\S+)\s*
 func standInWhens(msgs []struct {
 	Role    string          `json:"role"`
 	Content json.RawMessage `json:"content"`
-}) ([]standInWhen, *standInUse) {
-	var whens []standInWhen
+}, given []standInWhen) ([]standInWhen, *standInUse) {
+	whens := append([]standInWhen(nil), given...)
 	seen := map[string]bool{}
 	texts := make([]string, len(msgs))
 	for i, m := range msgs {
