@@ -439,10 +439,12 @@ Each slice is on its own `slice/` branch and merged when `scripts/test.sh
    - The model part is M1 as above: the owner's brief by message. Its
      verdict comes from the merge on main (both parents, `slice/m1`
      second, that commit the child's) and `go test` there, run by the
-     check itself. It is inconclusive (exit 3) when the transcripts show
-     acts auto mode's classifier could not judge, or when the meter or the
-     model's API answered with errors (`model.usage` errors,
-     `session.cut`) before the merge. It says which.
+     check itself, and `slice/m1` must be the commit the child's result
+     names. A wrong result fails. It is inconclusive (exit 3) only when it
+     stopped short (no child, the child not done, or no merge) and the
+     transcripts show acts auto mode's classifier could not judge, or the
+     meter (since the brief) or the model's API answered with errors
+     (`model.usage` errors, `session.cut`). It says which.
    - The first M1 run (2026-12-09) ended at the script's own error, a
      `grep` with nothing to match under `pipefail`, with no verdict. Since
      then:
@@ -455,6 +457,82 @@ Each slice is on its own `slice/` branch and merged when `scripts/test.sh
        classifier answers nothing, and ends inconclusive;
      - `--verdict` reads a kept result alone, and `scripts/test.sh` tries
        each pass, fail and inconclusive way.
+   - **The second M1 run, measured** (2026-12-09, 09:03 to 09:09 UTC, at
+     f37630b; harness 2.1.332, `claude-haiku-5-5`, auto, effort medium).
+     It passed. Evidence: the kept log, tasks, transcripts and result.
+     - **The classifier.** The conversation and the child made ten acts.
+       Every one was accepted: nine by the classifier and one by its
+       parts' results. Each decision carries a server classifier request
+       id. No act made a request of its own: the turn with two acts made
+       three requests, all the main loop's (by the transcript's request
+       ids, and its tokens match the meter's exactly). So the verdicts
+       came from the server, with the answers of the session's own model,
+       as ADR 0117 found. The local classifier (`claude-sonnet-5`) was
+       never asked, so the trial meter refused nothing for it. Which model
+       the server judges with is visible to neither the harness nor the
+       meter. Requests for `claude-sonnet-5` mean the harness is
+       classifying locally, which it does only when an answer carries no
+       verdict (the stand-in's carry none).
+     - **The requests with no model** are the meter's side requests: the
+       harness's calls to the API's host that are not for the model. There
+       were 14: 8 at the start of the harness the owner was at (09:04:14
+       to 09:04:33, 5 answered with an error) and 6 at the start of the
+       headless harness a message woke (09:06:23 to 09:06:41, 3 with an
+       error), each before that turn's first model request. The standing
+       pod made 2 more. The meter does not record which address each was.
+     - **The refused request to `claude-haiku-4-5-20251001`** was made by
+       the attached harness when it opened at the terminal (09:04:33), 43
+       seconds before the brief. It went to a model of the harness's own
+       choosing, and the meter for trials passes only `claude-haiku-5-5`.
+       Nothing in the transcript waited on it. Meter errors now count only
+       from the brief on.
+     - **Tokens and cost.** 14 model requests, all `claude-haiku-5-5`:
+       | | requests | input | cache written (1h) | cache read | output | list price |
+       |---|---|---|---|---|---|---|
+       | the conversation's brief turn, with the harness's title of it | 3 | 1,177 | 6,278 | 74,646 | 476 | 0.0024 USD |
+       | its turn making the child | 3 | 6 | 2,421 | 125,343 | 1,158 | 0.0023 USD |
+       | the child's round | 5 | 10 | 10,034 | 94,855 | 1,568 | 0.0037 USD |
+       | the merge turn | 3 | 6 | 1,588 | 131,174 | 820 | 0.0020 USD |
+       | all | 14 | 1,199 | 20,321 | 426,018 | 4,022 | 0.0105 USD |
+
+       Prices are from `internal/dispatch/limits/price.go`. The harness's
+       own budget line for the child agrees (0.0037 USD). The meter
+       recorded only the first two turns (6 requests, 0.0047 USD). It
+       closes a tally two minutes after its pod's last request, and the
+       trial went down 80 seconds after the child's last request and 22
+       seconds after the merge turn's. The other two rows are from the
+       transcripts. The check now sets the trial meter's
+       `egress.model.idle` to 15s, waits for the records before keeping
+       them, and writes the tokens into the result. The estimate of 40 to
+       100 requests above was for a builder round of real size; this one
+       added one function.
+     - **What the pass shows.** Each of these happened on a real model,
+       headless, in auto, with nobody at the conversation:
+       - a message woke the conversation in the shared tree;
+       - it made a child with a brief;
+       - the child, in a pod with the tree, made a worktree, edited, ran
+         the tests, committed and finished with the commit's name;
+       - the child's end woke the conversation;
+       - the conversation merged with `--no-ff` and ran the tests on
+         main.
+
+       The server's verdicts let all ten acts through, and the Job policy
+       admitted the pods.
+     - **What it does not show.**
+       - The installation's classifier with its own models. The meter for
+         trials passes only `claude-haiku-5-5`. The verdicts here were
+         the server's on that model's answers. The run says nothing of
+         verdicts on the installation's model, or of the local fallback
+         on `claude-sonnet-5`, which nothing asked.
+       - A builder round of real size: reading a large repository, long
+         tests, several commits, compaction, several children, a budget
+         that binds.
+       - That auto stops anything. No act was steered or dangerous, so
+         nothing was refused.
+       - The child's `kubectl --context sandbox` check: the trial's pods
+         have no `sandbox` context, and the child reported that it does
+         not exist.
+       - Anything beyond one run, on one model, at medium effort.
 
    About 400 lines.
 3. **Owner-side.** The entry, the lists and the values above; the

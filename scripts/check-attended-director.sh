@@ -63,6 +63,7 @@
 # bypass, scripted to do what the model is asked, which passes; and in
 # model-dry-auto, the same in auto, where the stand-in's classifier answers
 # nothing, so the first act is refused and it ends inconclusive (exit 3).
+# With CHECK_M1_NO_MERGE=1, model-dry's merge is withheld and it fails.
 # --verdict reads a kept result.txt alone (scripts/test.sh tries each way).
 # A failure of the script itself says its line.
 set -eEuo pipefail
@@ -74,31 +75,38 @@ trap 'echo "check-attended-director: the script failed at line $LINENO: $BASH_CO
 # M1's verdict, from what the model part kept: 0 passed, 1 failed, 3
 # inconclusive (what stopped it was the trial's, not auto mode's).
 verdict() {  # RESULT-FILE
-    local f="$1" child state merge slice tests sub unanswered refused errors cuts author why=""
+    local f="$1" child state merge slice tests sub unanswered refused errors cuts author named why="" stopped=""
     field() { sed -n "s/^$1: //p" "$f" | head -1; }
     child="$(field child)" state="$(field 'child state')" merge="$(field merge)" slice="$(field slice)"
     tests="$(field 'tests on main')" sub="$(field 'sub on main')"
-    unanswered="$(field 'classifier not answered')" refused="$(field 'classifier refused')" errors="$(field 'meter errors')"
+    unanswered="$(field 'classifier not answered')" refused="$(field 'classifier refused')" errors="$(field 'meter errors' | cut -d' ' -f1)"
     cuts="$(field 'api cuts' | cut -d' ' -f1)" author="$(field 'slice author')"
-    if [ -z "$child" ] || [ "$child" = none ]; then why="the conversation made no child"
-    elif [ "$state" != done ]; then why="the child did not finish done (${state:-none})"
-    elif [ "$(wc -w <<<"$merge")" -lt 4 ]; then why="no merge commit with two parents on main (${merge:-none})"
+    # The commit the child's result names, where it names one.
+    # (the first word of seven to forty hex digits after M1-CHILD-DONE:,
+    # before its ";", as in "M1-CHILD-DONE: commit 1e1a71a on slice/m1").
+    named="$(field 'child result' | sed -n 's/.*M1-CHILD-DONE:\([^;]*\).*/\1/p' | tr -c '0-9A-Za-z' '\n' | grep -xE '[0-9a-f]{7,40}' | head -1 || true)"
+    if [ -z "$child" ] || [ "$child" = none ]; then why="the conversation made no child" stopped=1
+    elif [ "$state" != done ]; then why="the child did not finish done (${state:-none})" stopped=1
+    elif [ "$(wc -w <<<"$merge")" -lt 4 ]; then why="no merge commit with two parents on main (${merge:-none})" stopped=1
     elif [ "$(cut -d' ' -f3 <<<"$merge")" != "$slice" ]; then why="the merge's second parent is not slice/m1 ($merge; slice/m1 ${slice:-none})"
     elif [ "$author" != builder ]; then why="slice/m1's commit is not the child's (its author: ${author:-none})"
+    elif [ -n "$named" ] && [ "${named#"$slice"}" = "$named" ] && [ "${slice#"$named"}" = "$slice" ]; then why="slice/m1 ($slice) is not the commit the child's result names ($named)"
     elif [ "$tests" != pass ] || [ "$sub" != yes ]; then why="main after the merge has no passing Sub (tests: ${tests:-none}; Sub: ${sub:-none})"
     fi
     if [ -z "$why" ]; then
         echo "check-attended-director: M1 passed: the child's round and the --no-ff merge ran headless; tests pass on main"
         return 0
     fi
-    if [ "${unanswered:-0}" != 0 ]; then
+    # Stopped before a merge by what is the trial's, not auto mode's: an
+    # act its classifier could not judge (refused, never made wrong), or
+    # the meter or the model's API refusing. A wrong result is a failure
+    # whatever was unanswered.
+    if [ -n "$stopped" ] && [ "${unanswered:-0}" != 0 ]; then
         echo "check-attended-director: inconclusive: $why; auto mode's classifier was not answered for ${unanswered%% *} act(s), which is the trial meter's models, not auto mode's verdict" >&2
         return 3
     fi
-    # Stopped before the merge where the meter or the API refused requests:
-    # the trial's limits, which say nothing of auto mode.
-    if { [ -z "$child" ] || [ "$child" = none ] || [ "$state" != done ]; } && { [ "${errors:-0}" != 0 ] || [ "${cuts:-0}" != 0 ]; }; then
-        echo "check-attended-director: inconclusive: $why; the meter answered ${errors:-0} request(s) with an error ($(field meter)) and ${cuts:-0} turn(s) ended on an error of the model's API ($(field 'api cuts' | cut -d' ' -f2-))" >&2
+    if [ -n "$stopped" ] && { [ "${errors:-0}" != 0 ] || [ "${cuts:-0}" != 0 ]; }; then
+        echo "check-attended-director: inconclusive: $why; the meter answered ${errors:-0} request(s) of the director's with an error ($(field meter)) and ${cuts:-0} turn(s) ended on an error of the model's API ($(field 'api cuts' | cut -d' ' -f2-))" >&2
         return 3
     fi
     echo "check-attended-director: M1 failed: $why$([ "${refused:-0}" = 0 ] || echo "; the classifier refused: $refused")" >&2
@@ -132,6 +140,9 @@ model=claude-haiku-5-5
 case "$part" in model|model-dry-auto) mode=auto ;; *) mode=bypassPermissions ;; esac
 cat > "$work/values.yaml" <<EOF
 backup: {enabled: false}
+# The meter's tallies close soon after a pod's last request, so that the
+# kept log has the last turn's (M1's tokens).
+egress: {model: {idle: 15s}}
 agents:
   - name: platform
     interactive: true
@@ -345,7 +356,7 @@ PY
             if git show main:calc.go 2>/dev/null | grep -q "func Sub"; then echo "sub on main: yes"; else echo "sub on main: no"; fi' 2>&1 || true
         cat "$keepdir/classifier.txt"
         owner log --type model.usage --last 1000 | python3 -c 'import json, sys, collections
-n, e = collections.Counter(), collections.Counter()
+n, e, err, tok = collections.Counter(), collections.Counter(), collections.Counter(), collections.defaultdict(collections.Counter)
 for line in sys.stdin:
     i = line.find("{")
     if i < 0:
@@ -356,8 +367,14 @@ for line in sys.stdin:
         continue
     k = "%s/%s" % (d.get("agent", "?"), d.get("model", "?"))
     n[k] += d.get("requests", 0); e[k] += d.get("errors", 0)
+    # Errors since the brief: the attached harness asks a model of its own
+    # at its start, before it, which the meter for trials refuses.
+    if k.startswith("director/") and (d.get("from") or "")[:19] >= sys.argv[1][:19]:
+        err[k] += d.get("errors", 0)
+    tok[k].update({t: v for t, v in (d.get("tokens") or {}).items() if t in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens")})
 print("meter: " + (" ".join("%s %d requests, %d errors" % (k, n[k], e[k]) for k in sorted(n)) or "none"))
-print("meter errors: %d" % sum(e.values()))' || echo "meter: not read"
+print("meter tokens: " + (" ".join("%s in %d, cache written %d, cache read %d, out %d;" % (k, tok[k]["input_tokens"], tok[k]["cache_creation_input_tokens"], tok[k]["cache_read_input_tokens"], tok[k]["output_tokens"]) for k in sorted(tok) if tok[k]) or "none"))
+print("meter errors: %d%s" % (sum(err.values()), "".join(" %s %d" % (k, v) for k, v in sorted(err.items()) if v)))' "$brief_at" || echo "meter: not read"
         cut="$(for s in $ids; do events session.cut | grep -F "$s" || true; done)"
         echo "api cuts: $(grep -c . <<<"$cut" || true) $(cut -c1-300 <<<"$cut" | tr '\n' ' ')"
         echo "denials on the idle records: $(for s in $ids; do events lifecycle.session.idle | grep -F "$s" | grep -o '"denials":\[[^]]*\]' || true; done | tr '\n' ' ')"
@@ -511,24 +528,30 @@ $child_brief
 BRIEF
 EOF
 )
-$(cat <<'EOF' | use "DRY-CHILD-END"
+$(if [ -n "${CHECK_M1_NO_MERGE:-}" ]; then
+    # Forced: the turn the child's end wakes does nothing, so that the wait
+    # ends by the events' times and the verdict fails on no merge.
+    echo 'echo the merge is withheld' | use "DRY-CHILD-END"
+else
+    cat <<'EOF' | use "DRY-CHILD-END"
 export PATH="$PATH:/opt/dev-tools/bin" GOFLAGS=-mod=mod GOTOOLCHAIN=local
 cd /home/agent/work/repo
 git -c user.name=director -c user.email=director@localhost merge --no-ff -q -m 'merge slice/m1' slice/m1
 { echo MERGED; go test ./... 2>&1; } > /home/agent/work/m1-result.txt
 EOF
-)"
+fi)"
     fi
     hots="$(count lifecycle.session.hot "$conv")"
+    brief_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     sent="$(owner send "session/$conv" "$brief" | awk '{print $1}' | head -1)"
     [ -n "$sent" ] || die "the owner's brief was not sent"
     step "the owner's brief ($sent) went to director/main, in $mode on $([ "$part" = model ] && echo "$model" || echo "the stand-in, scripted")"
     # Waits for the result, or until nothing more will come: the brief's
     # turn over (its pod gone a grace later) with no child; the child ended
     # but not done; or the turn its end woke over with no result.
-    child="" state="" after=""
+    child="" state="" after="" resulted=""
     for _ in $(seq 480); do
-        in_pod 'test -s "$HOME/work/m1-result.txt"' 2>/dev/null && break
+        in_pod 'test -s "$HOME/work/m1-result.txt"' 2>/dev/null && { resulted="$(date -u +%Y-%m-%dT%H:%M:%SZ)"; break; }
         [ -n "$child" ] || child="$(events lifecycle.task.created | grep -F "\"parent\":\"$task\"" | awk '{print $4}' | head -1 || true)"
         if [ -z "$child" ]; then
             [ "$(count lifecycle.session.hot "$conv")" -le "$hots" ] || { sleep 20; child="$(events lifecycle.task.created | grep -F "\"parent\":\"$task\"" | awk '{print $4}' | head -1 || true)"; [ -n "$child" ] || break; }
@@ -536,12 +559,26 @@ EOF
             state="$(owner task show "$child" --json | python3 -c 'import json, sys; print(json.load(sys.stdin)["state"])' || true)"
             case "$state" in
                 failed|cancelled) break ;;
-                done) [ -n "$after" ] || after="$(count lifecycle.session.hot "$conv")"
-                      [ "$(count lifecycle.session.hot "$conv")" -le "$after" ] || { sleep 10; break; } ;;
+                done)
+                    # Over once the conversation went hot after the child's
+                    # end (by the events' times, so a fast child races nothing).
+                    [ -n "$after" ] || after="$(events lifecycle.task.finished | grep -F "$child" | awk '{print $2}' | tail -1 || true)"
+                    hot="$(events lifecycle.session.hot | grep -F "$conv" | awk '{print $2}' | tail -1 || true)"
+                    [ -z "$after" ] || [ -z "$hot" ] || [[ ! "$hot" > "$after" ]] || { sleep 10; break; } ;;
             esac
         fi
         sleep 5
     done
+    # The meter's records of the last turn: its pod gone, the meter closes
+    # a tally 15s after its last request (egress.model.idle here) and sends
+    # it within 15s more.
+    for _ in $(seq 24); do
+        [ -n "$resulted" ] || break
+        hot="$(events lifecycle.session.hot | grep -F "$conv" | awk '{print $2}' | tail -1 || true)"
+        [ -z "$hot" ] || [[ "$hot" < "$resulted" ]] || break
+        sleep 5
+    done
+    sleep 35
     keep_m1 "$child"
     verdict "$keepdir/result.txt" && rc=0 || rc=$?
     exit "$rc"

@@ -34,7 +34,7 @@ import (
 // (https://api.anthropic.com), METER_CREDENTIAL_FILE (the token alone, or
 // the whole header value if it starts with "Bearer "; read again when it
 // changes), METER_CALLER_HEADER
-// (x-egress-caller), METER_IDLE (2m) and METER_LONGEST (15m), how long a
+// (x-egress-caller), METER_IDLE (2m) and METER_LONGEST (5m), how long a
 // tally stays open; METER_DRAIN (10s), how long answers under way at its
 // end are waited for, and METER_FINAL (20s), how long it then tries to
 // send what it holds (within the pod's grace period); METER_SHAPES (on: log the names of what passes, never
