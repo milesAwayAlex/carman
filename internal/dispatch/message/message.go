@@ -114,6 +114,21 @@ type Message struct {
 	// Because, on a message the dispatcher sends of its own, is the event
 	// that made it send it.
 	Because *Cause `json:"because,omitempty"`
+	// Vouched: an agent's message the dispatcher vouched for (SendVouched,
+	// ADR 0058), which starts a task under no agent's grant.
+	Vouched bool `json:"vouched,omitempty"`
+	// IfRunning: the dispatcher's message that never waits (ADR 0117): a
+	// session not running when it is routed is not told, and nothing
+	// opens or starts one for it.
+	IfRunning bool `json:"if_running,omitempty"`
+}
+
+// StartsUnderGrant says whether a message, to a lifecycle agent by name,
+// makes a task under its sender agent's grant (ADR 0117): an agent's own
+// message, not the owner's or his machine's, not an answer, and not one
+// the dispatcher vouched for or sent itself.
+func StartsUnderGrant(m Message) bool {
+	return m.From != Owner && !m.Host && !m.Vouched && m.Answers == "" && m.Agent != "" && m.Agent != "dispatcher"
 }
 
 // Cause is an event of the log that made the dispatcher do something: its
@@ -401,8 +416,15 @@ type Service struct {
 	// Lifecycle runs the sessions of the agents whose entry says
 	// lifecycle: sessions (ADR 0099); nil: none does.
 	Lifecycle Lifecycle
-	Log       *slog.Logger
-	Now       func() time.Time
+	// MayStart says why an agent may not start a top-level task by a
+	// message to another agent whose work is tasks (its grant, and its
+	// day of tasks; ADR 0117), or nil. Nil: any agent may.
+	MayStart func(ctx context.Context, agent string) error
+	// OwnAgent is why a session of an agent whose work is tasks does not
+	// write to its own agent by name (ADR 0117).
+	OwnAgent func(agent string) string
+	Log      *slog.Logger
+	Now      func() time.Time
 
 	// refused are the pods whose client is being refused.
 	refused refusals
@@ -696,7 +718,14 @@ func (s *Service) send(ctx context.Context, c Caller, session, given, body, answ
 				return s.refuse(ctx, m, s.refusal(c.Agent, target))
 			}
 		}
+		if why, err := s.startRule(ctx, c, to, answers); err != nil {
+			return Result{}, err
+		} else if why != "" {
+			m.To = to
+			return s.refuse(ctx, m, why)
+		}
 	}
+	m.Vouched = vouched && !c.Owner
 	m.To = to
 	data, _ := json.Marshal(m)
 	if err := s.Store.Emit(ctx, dispatch.Event{ID: TypeSent + "/" + m.ID, Type: TypeSent, Source: Source, Subject: m.ID, Data: data}); err != nil {
@@ -714,7 +743,41 @@ func (s *Service) send(ctx context.Context, c Caller, session, given, body, answ
 	if err != nil {
 		return Result{}, err
 	}
+	if strings.HasPrefix(detail, refusedRouted) {
+		return Result{ID: m.ID, To: to, State: "refused", Detail: strings.TrimPrefix(detail, refusedRouted)}, nil
+	}
 	return Result{ID: m.ID, To: to, State: "waiting", Detail: detail}, nil
+}
+
+// refusedRouted begins what a message refused as it was routed says.
+const refusedRouted = "refused as it was routed: "
+
+// startRule is why an agent's message to an agent whose work is tasks,
+// by name, may not start one (ADR 0117), or "": a session of that agent
+// writes to it by name never, and another agent within its grant only.
+// The owner, his machine and an answer are not asked.
+func (s *Service) startRule(ctx context.Context, c Caller, to, answers string) (string, error) {
+	kind, agent := Split(to)
+	if c.Owner || c.Host || answers != "" || kind != "agent" || s.Lifecycle == nil || !s.Lifecycle.Runs(agent) {
+		return "", nil
+	}
+	if c.Agent == agent {
+		if s.OwnAgent != nil {
+			return s.OwnAgent(agent), nil
+		}
+		return fmt.Sprintf("agent %s's sessions do not start a task of their own agent by message; make a child of your task, or write to your own session", agent), nil
+	}
+	if s.MayStart == nil {
+		return "", nil
+	}
+	err := s.MayStart(ctx, c.Agent)
+	if err == nil {
+		return "", nil
+	}
+	if !errors.Is(err, ErrForbidden) {
+		return "", err
+	}
+	return strings.TrimPrefix(err.Error(), ErrForbidden.Error()+": "), nil
 }
 
 // refuse records a message that is not sent, and why.
@@ -775,6 +838,20 @@ func (s *Service) route(ctx context.Context, m Message, lifted bool) (string, er
 	if !ok {
 		return "", fmt.Errorf("%w: session %s", ErrUnknown, rest)
 	}
+	if m.IfRunning {
+		// It never waits (ADR 0117): told to a session running, and to one
+		// that is not, not told.
+		running, err := s.Running(ctx, x)
+		if err != nil {
+			return "", err
+		}
+		if running {
+			return s.toRunning(ctx, m, x)
+		}
+		reason := fmt.Sprintf("session %s was not running, and this message is not kept for it", short(x.ID))
+		_, err = s.Store.Claim(ctx, s.mark(TypeDelivered, m.ID, Delivery{Session: m.To, How: NotTold}))
+		return reason, err
+	}
 	if s.Lifecycle != nil && s.Lifecycle.Runs(x.Agent) {
 		// A session whose task finished: the message is a follow-up, which
 		// resumes the session (or, for one that handed it over, the
@@ -810,15 +887,7 @@ func (s *Service) route(ctx context.Context, m Message, lifted bool) (string, er
 		return "", err
 	}
 	if running {
-		listening.tell(x.ID, "message")
-		words, key := s.hearing(ctx, x)
-		if key != "" {
-			// It does not reach the session by itself: the message says why.
-			if _, err := s.Store.Claim(ctx, s.waiting(m.ID, key, Wait{Reason: words})); err != nil {
-				return "", err
-			}
-		}
-		return words, nil
+		return s.toRunning(ctx, m, x)
 	}
 	if s.isPlace(x.Agent) {
 		return s.waitForHost(ctx, m, x)
@@ -834,6 +903,20 @@ func (s *Service) route(ctx context.Context, m Message, lifted bool) (string, er
 		}
 	}
 	return s.start(ctx, m, x.Agent, x.ID, lifted)
+}
+
+// toRunning is a message for a session that runs: it takes it, and the
+// sender is told how.
+func (s *Service) toRunning(ctx context.Context, m Message, x Session) (string, error) {
+	listening.tell(x.ID, "message")
+	words, key := s.hearing(ctx, x)
+	if key != "" {
+		// It does not reach the session by itself: the message says why.
+		if _, err := s.Store.Claim(ctx, s.waiting(m.ID, key, Wait{Reason: words})); err != nil {
+			return "", err
+		}
+	}
+	return words, nil
 }
 
 // start submits the task that has the message taken: the session resumed
@@ -1009,6 +1092,19 @@ func (s *Service) startTask(ctx context.Context, m Message, agent string) (strin
 	if _, cerr := s.Store.Claim(ctx, dispatch.Event{ID: TypeLifecycle + "/" + m.ID, Type: TypeLifecycle, Source: Source, Subject: m.ID,
 		Data: json.RawMessage(fmt.Sprintf(`{"task":%q}`, task))}); cerr != nil {
 		return "", cerr
+	}
+	if err != nil && errors.Is(err, ErrForbidden) && StartsUnderGrant(m) {
+		// Past its sender's grant now (ADR 0117): refused, and the sender
+		// told, as at the send.
+		why := strings.TrimPrefix(err.Error(), ErrForbidden.Error()+": ")
+		if _, rerr := s.refuse(ctx, m, why); rerr != nil {
+			return "", rerr
+		}
+		body := fmt.Sprintf("Your message %s to %s was refused as it was routed, and started no task: %s\n\nIt began: %s", m.ID, m.To, why, firstWords(m.Body, 200))
+		if terr := s.fromDispatcher(ctx, m.From, body, Cause{}); terr != nil {
+			return "", terr
+		}
+		return refusedRouted + why, nil
 	}
 	if err != nil {
 		reason := fmt.Sprintf("for agent %s, whose sessions live apart from pods; no task could be made of it: %v", agent, err)

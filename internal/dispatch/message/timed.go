@@ -168,6 +168,13 @@ func (s *Service) SendAt(ctx context.Context, c Caller, session, given, body, at
 		if !s.mayWrite(c.Agent, target) {
 			return Result{}, fmt.Errorf("%w: %s", ErrForbidden, s.refusal(c.Agent, target))
 		}
+		// What it would start is looked at now too (ADR 0117), and again
+		// when it is sent.
+		if why, err := s.startRule(ctx, c, t.To, ""); err != nil {
+			return Result{}, err
+		} else if why != "" {
+			return Result{}, fmt.Errorf("%w: %s", ErrForbidden, why)
+		}
 	}
 	pending, err := s.pendingTimed(ctx)
 	if err != nil {
