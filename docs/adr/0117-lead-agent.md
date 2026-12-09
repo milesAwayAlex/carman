@@ -1,4 +1,4 @@
-# new-desk-tasks: A lead agent runs the owner's work headless, and the desk hands it tasks
+# 0117: A lead agent runs the owner's work headless, and the desk hands it tasks
 
 Status: Proposed (2026-12-08). Amends ADR 0079 and ADR 0095 (the queue's
 one agent; what an agent's message to a lifecycle agent may start; a
