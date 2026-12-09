@@ -486,7 +486,27 @@ made of a message, and any task made by anyone but the owner that names
 no budget and has no parent's to draw on (an agent's top-level task, his
 machine's, a child under a task with no budget), has a default budget
 (`sessions.messageBudget`; `lifecycle.task.created` says
-`budget_default`); only the owner's may have none. A
+`budget_default`); only the owner's may have none. An agent's
+top-level task, item or message's task is within `addsBudget` on its
+entry, where it says one, and one naming none takes the lesser of that
+and the default (ADR 0117, proposed). A message to a lifecycle agent by
+name is a task as follows: the owner's and his machine's as they were;
+another agent's is made by that agent (`agent/SENDER`, its session the
+creator's) on the owner's behalf, counted in its `addsItems` with `task
+create`'s, refused when it is sent where the sender has no grant or has
+used it, and again when it is routed, its sender then told; a session
+of the same agent writing to it by name is refused (a child is the way
+to more work, its own session the way to a reminder), a timed message
+too when it is asked for; a brief the improvement loop vouches for is
+made under no grant; an answer as before. The task of a queue item an
+agent added is the owner's, and records the agent and its session
+(`added_by`), its first turn saying it was given by that agent on the
+owner's behalf. A top-level task tells the session that made it, and
+the one that added its item, when it ends, by a message that never
+waits: to a session not running it is recorded as not told, and
+nothing opens, wakes or attends a session for it; a task made of a
+message tells its sender by its answer only. A standing agent's pod
+names its session to make a task. A
 lifecycle agent's pod acts, in messages and on tasks, only as the session
 it was made for. A task does not finish while a
 child is not settled (collected, cancelled, or handed to the owner); a
