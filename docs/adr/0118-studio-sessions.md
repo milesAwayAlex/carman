@@ -316,7 +316,18 @@ he is the guard while he is attached. Two limits hold the rest:
   A child made while he was attached keeps its own budget under the cap
   below, and is not counted here. So the bound a writer can start in one
   conversation is the away budget, not the conversation's turns plus ten
-  children. Across conversations it is the away budget times the number
+  children.
+
+  As built (slice 2's review, M1): what is reserved bounds only new
+  grants; whether the budget is spent is decided by use, the session's
+  own and its counted children's (each child tree's use beyond what it
+  had used when it was first counted). A turn that gives a child all
+  that is left goes on, and the child's end report reaches it. The
+  conversation's own turns may then use what its children hold, so the
+  bound is at most twice the away budget (its own turns up to it, and
+  its children within what they were given), plus what a turn spends in
+  the minute before the cut. A child made or raised while he is away is
+  held to the child cap below as well. Across conversations it is the away budget times the number
   he has left open. A daily count of the wakes writers start, like
   `addsItems`, would bound that too; it is not built here.
 
@@ -472,8 +483,15 @@ pod of the pool is attached or in a turn does the attach wait, and
 `carman go` says so, naming them. As built: the dispatcher learns the
 pool is full when the wake waits for a place (`ReasonLimit`), which
 `carman go` asks every two seconds; "oldest" is the pod woken longest
-ago (`LastWake`); one pod is ended at a time, while another is being
-ended for it none more.
+ago (`LastWake`). The dispatcher does not end the pod itself: it asks
+it (`Session.Yield`), and the pod's supervisor ends only if it is still
+idle, nobody coming in and no command running, as at its grace's end,
+where idleness is known (its wait for a wake is answered with the ask).
+One pod is asked per attach wake, recorded on the wake (`Wake.Room`);
+another is asked only when that one did not end (it was given a turn, a
+command, a person). Where the `attended` pool is not made (an agent
+attended no longer), a conversation's pods are counted in the sessions'
+pool.
 
 **Sizes.** Per session, not per agent: a session pod holds one harness
 and the tools of one session's turn. An idle harness holds 290-640 MiB
@@ -664,7 +682,10 @@ about 20M).
    is. A spent conversation is also passed over by `Revive` (a failed
    turn is not retried while he is away). The cut sets the session's
    `Cut` (`away budget: ...`), so its ended turn is not counted as
-   failed; his attach lifts it.
+   failed; his attach lifts it. A pod woken for him (an attach wake) is
+   not ended at the away budget: his attach lifts it all. His own message
+   to a spent conversation waits for his attach too: only his attach
+   starts the count again, and `carman go` to it is how he goes on.
 
    Files: `records/handover.go`, `limits.go`, `service.go`,
    `followup.go`, `runner/revive.go`, `runner.go`, `attach.go`, `tiers`,

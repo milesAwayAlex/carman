@@ -886,13 +886,19 @@ one is in the dispatcher's pool `attended` (`sessions.attended.maxRunning`,
 made only where an attended agent is), with its own grace, pod deadline
 and `coldAfter`; an attach wake that finds that pool full suspends the
 pod of it woken longest ago that nobody is attached to, in no turn and
-running no registered command, one at a time, or says which pods hold
-it. From his leaving (`Session.Away`) to his next attach, the
-conversation's own use and what it gives children (made, or raised by
-its session) are counted against `sessions.attended.awayBudget`, each
-child reserved out of what is left (`Task.AwayOf`, `AwayBase`); past it
-the minute's look marks it spent and ends its pod, its turn cut, not
-failed, and routing does not wake it: a message waits as `away-spent`,
+running no registered command: the dispatcher asks it (`Session.Yield`,
+one per attach wake, `Wake.Room`) and its supervisor ends it only if it
+is still idle; or the wake says which pods hold the pool. Without that
+pool a conversation's pods are in the sessions' pool. From his leaving
+(`Session.Away`) to his next attach, what a conversation gives children
+(made, or raised by its session) is reserved out of what is left of
+`sessions.attended.awayBudget` (less its use and what its children
+hold; `Task.AwayOf`, `AwayBase`, `AwayUsed`), each at most the child
+cap; it is spent when its own use and its counted children's reach the
+budget, so delegating what is left does not stop it (the bound is at
+most twice the budget). Then the minute's look marks it spent and ends
+its pod (not one woken for him), its turn cut, not failed, and routing
+does not wake it: a message waits as `away-spent`,
 its sender told at once and once (the send's answer, or a message from
 the dispatcher where it was routed later; its `message.waited` claimed so
 the ten-minute notice passes over it), and is routed again at his attach,
