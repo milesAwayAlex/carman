@@ -1318,7 +1318,9 @@ const noneMax = 120
 // it. Once it has content, it ends too at any markdown heading under a
 // heading that is not markdown, and at a bold line, or after a blank line
 // a labelled paragraph, where what begins there has no "?" up to its
-// paragraph's end.
+// paragraph's end. Where its first paragraph says there are none (saysNone),
+// it ends at the next paragraph that a list marker, a label or a bold line
+// begins, "?" or not: the rest of the report; plain prose goes on in it.
 // A section asks if it has a "?" anywhere; else unless it is empty, or its
 // text, list markers and emphasis taken off and its lines put together,
 // is short (noneMax) and begins with "none", "n/a", "nothing" or "no
@@ -1338,21 +1340,32 @@ func Questions(report string) string {
 		}
 		rest := strings.Split(report[m[1]:], "\n")
 		blank := false
+		first := append([]string{}, lines...) // the section's first paragraph
+		firstDone := false
 	section:
 		for i, l := range rest {
 			h := mdHeading.FindStringSubmatch(l)
 			if questionsHeading.MatchString(l) || h != nil && level > 0 && len(h[1]) <= level {
 				break
 			}
+			item, bold := marker.MatchString(l), boldLine.MatchString(l)
+			if !firstDone && len(first) > 0 && (strings.TrimSpace(l) == "" || item || bold) {
+				firstDone = true
+			}
 			if strings.TrimSpace(strings.Join(lines, "")) != "" {
 				switch {
 				case h != nil && level == 0:
 					break section
-				case boldLine.MatchString(l) && !asksAhead(rest[i:], true):
+				case bold && !asksAhead(rest[i:], true):
 					break section
 				case blank && labelled.MatchString(l) && !asksAhead(rest[i:], false):
 					break section
+				case firstDone && (blank || item || bold) && (item || bold || labelled.MatchString(l)) && saysNone(first):
+					break section
 				}
+			}
+			if !firstDone && strings.TrimSpace(l) != "" {
+				first = append(first, l)
 			}
 			blank = strings.TrimSpace(l) == ""
 			lines = append(lines, strings.TrimRight(l, " \t\r"))
@@ -1396,18 +1409,28 @@ func asks(sec string) bool {
 	if strings.Contains(sec, "?") {
 		return true
 	}
+	text := plain(strings.Split(sec, "\n"))
+	return text != "" && !saysNone([]string{text})
+}
+
+// saysNone says whether lines say there are no questions: no "?", and
+// short (noneMax), beginning with "none", "n/a", "nothing" or "no
+// question(s)".
+func saysNone(lines []string) bool {
+	text := plain(lines)
+	return !strings.Contains(text, "?") && len([]rune(text)) <= noneMax && noneWords.MatchString(text)
+}
+
+// plain is lines' text, list markers and emphasis taken off, put together.
+func plain(lines []string) string {
 	var words []string
-	for _, l := range strings.Split(sec, "\n") {
+	for _, l := range lines {
 		l = strings.Trim(marker.ReplaceAllString(l, ""), " \t*_`")
 		if l != "" {
 			words = append(words, l)
 		}
 	}
-	text := strings.Join(words, " ")
-	if text == "" {
-		return false
-	}
-	return !(len([]rune(text)) <= noneMax && noneWords.MatchString(text))
+	return strings.Join(words, " ")
 }
 
 // routineQuestions prints the questions for the owner in a routine's

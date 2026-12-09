@@ -82,7 +82,9 @@ for c in 'real questions|Merged two entries.\n\n## Questions for the owner\n\n1.
     'a wrapped label|## Questions for the owner\n\nRelease cadence: one entry says weekly, the other\ndaily. Which is right?\n|Which is right?' \
     'none, then a question|## Questions for the owner\nNone.\n\nBut should we keep X?\n|should we keep X?' \
     'none, except|## Questions for the owner\nNone, except: keep X?\n|keep X?' \
-    'none, then undo|## Questions for the owner\nNone.\n\nTo undo: cmem consolidate revert R why\n|'; do
+    'none, then undo|## Questions for the owner\nNone.\n\nTo undo: cmem consolidate revert R why\n|' \
+    'none, then the rest as items|## Questions for the owner\nNone.\n\n- Left alone: three scoped entries that look as if they might apply everywhere, each kept as it was.\n- To undo: cmem consolidate revert R why\n|' \
+    'none, then a label that asks|**Questions for the owner**\nNone.\n\n**Left alone**\nWas the old entry stale? No: it still holds, so it was kept as it was.\n|'; do
     what="${c%%|*}"; rest="${c#*|}"; report="${rest%%|*}"; want="${rest#*|}"
     got="$(asks "$report")" || { echo "cmem routine-questions failed on the report with $what" >&2; rm -rf "$qdir"; exit 1; }
     if [ -z "$want" ]; then
