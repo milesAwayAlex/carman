@@ -20,11 +20,11 @@ import (
 // TestR2AnAttendedAgentIsNotWrittenToByName (ADR 0118): an attended
 // agent's top-level tasks are the owner's conversations, so a message to it
 // by name, which would start one headless acting as him, is refused at the
-// send from anyone but the owner: an agent its writtenBy names and that has
-// a grant, his machine, a vouched brief, and a timed message when it is
-// asked for. The refusal says to write to one of its sessions. The owner's
-// own message by name makes a task as before; another lifecycle agent is
-// written to by name as before.
+// send from anyone but the owner and his machine: an agent its writtenBy
+// names and that has a grant, a vouched brief, and a timed message when it
+// is asked for. The refusal says to write to one of its sessions. The
+// owner's own message by name, and his machine's, are sent as before;
+// another lifecycle agent is written to by name as before.
 func TestR2AnAttendedAgentIsNotWrittenToByName(t *testing.T) {
 	s, cl, inst := messaging(t)
 	ctx := context.Background()
@@ -48,7 +48,6 @@ func TestR2AnAttendedAgentIsNotWrittenToByName(t *testing.T) {
 			return s.Send(ctx, p, "sess-p", "agent/studio", "post the summary", "")
 		}},
 		{"by its bare name", func() (message.Result, error) { return s.Send(ctx, p, "sess-p", "studio", "post the summary", "") }},
-		{"his machine", func() (message.Result, error) { return s.Send(ctx, host, "h-1", "agent/studio", "look at this", "") }},
 		{"a vouched brief", func() (message.Result, error) { return s.SendVouched(ctx, p, "sess-p", "agent/studio", "a brief") }},
 	} {
 		res, err := c.send()
@@ -77,6 +76,13 @@ func TestR2AnAttendedAgentIsNotWrittenToByName(t *testing.T) {
 	}
 	if res, err := s.SendAt(ctx, message.Caller{Owner: true}, "", "agent/studio", "later", "90m", message.SendOptions{}); err != nil || res.State != "timed" {
 		t.Errorf("the owner's timed message, by name: %+v %v", res, err)
+	}
+	// His machine's, as the owner's (ADR 0049's place).
+	if res, err := s.Send(ctx, host, "h-1", "agent/studio", "look at this", ""); err != nil || res.State == "refused" {
+		t.Errorf("his machine, by name: %+v %v", res, err)
+	}
+	if res, err := s.SendAt(ctx, host, "h-1", "agent/studio", "later", "90m", message.SendOptions{}); err != nil || res.State != "timed" {
+		t.Errorf("his machine's timed message, by name: %+v %v", res, err)
 	}
 }
 

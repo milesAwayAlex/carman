@@ -882,9 +882,9 @@ account are later slices of the ADR.
 
 What he sees, and the words (its slice 3). A message to an attended agent
 by name is refused at the send, and a timed one when it is asked for,
-from anyone but the owner (his machine, a vouched brief and an agent with
-a grant among them): "write to one of them (AGENT/NAME)". The owner's own
-makes an ordinary task. Every headless turn of a conversation is told
+from anyone but the owner and his machine (a vouched brief and an agent
+with a grant among them): "write to one of them (AGENT/NAME)". The
+owner's own, or his machine's, makes an ordinary task. Every headless turn of a conversation is told
 that he is not there and that it speaks for him only where he asked for
 that act in this conversation; a child under one, at any depth, is told
 at its first turn that it does so only where its brief carries his

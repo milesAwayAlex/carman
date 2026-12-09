@@ -430,7 +430,7 @@ type Service struct {
 	OwnAgent func(agent string) string
 	// Attended says whether an agent's top-level tasks are the owner's
 	// conversations: a message to it by name is refused but from the
-	// owner (ADR 0118). Nil: none is.
+	// owner and his machine (ADR 0118). Nil: none is.
 	Attended func(agent string) bool
 	Log      *slog.Logger
 	Now      func() time.Time

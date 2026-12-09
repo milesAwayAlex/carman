@@ -666,9 +666,9 @@ about 20M).
    `cmd/dispatcher/messages.go`. About 10M.
    As built: the refusal is `message/attended.go`, asked at the send
    (before the writers' lists, so a vouched brief is refused too) and
-   when a timed message is asked for. "Anyone but the owner" is read as
-   written: his machine is refused as well, as it is not the owner
-   (ADR 0049). The words are `records.AwayWords` and
+   when a timed message is asked for. "Anyone but the owner" means the
+   owner and his machine, as elsewhere here: his machine's message by
+   name is sent as the owner's. The words are `records.AwayWords` and
    `ChildAwayWords`; the pod learns the conversation from the runner
    (`PodReply.Conversation`, its task or an ancestor's name). A failed
    install is read from `agent-env`'s own lines on set-up's stderr,

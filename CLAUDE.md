@@ -404,7 +404,7 @@ Built so far:
   for him at his terminal (`POST /v1/lifecycle/open`), in `--dir` on a
   node directory of the agent's or on its volume, closed only by him
   (`carman go --close NAME`). A message to it by name is refused but
-  from the owner; each headless turn of a conversation, and a child's
+  from the owner and his machine; each headless turn of a conversation, and a child's
   first turn under one, is told he is not there; a plugin its pod could
   not install is on the session's record and said at attach; the list
   says when he last went to each. What it spends while he is away, and
