@@ -120,8 +120,9 @@ The render fails when:
 
 Any other session Job that mounts the claim is refused, as is any other
 subpath or a `subPathExpr`. A Job of another kind may mount a standing
-home only as the backup's account (review of the policy, S1; before, any
-of the dispatcher's Jobs could with backup on).
+home only as the backup's account, and only read-only, as the backup's
+template mounts it (review of the policy, S1 and round 2; before, any of
+the dispatcher's Jobs could, whole and read-write, with backup on).
 
 All of this is rendered only where an entry names `workFrom`. An
 installation with none renders its policy as before, byte for byte, so
@@ -130,9 +131,13 @@ nothing of it reaches a cluster unchecked. Before any entry with
 must pass on the cluster. That script renders with a `workFrom` entry, so
 the server type-checks the rule and estimates its cost. It also tries the
 allowed and refused Jobs as server dry runs: the agent's own, another
-agent's, the whole home, `work/../.claude`, read-write transcripts,
-`subPathExpr`, a second name, an init container, a device, another
-kind's Job, and the backup's.
+agent's, the whole home, `.claude`, read-write transcripts,
+`subPathExpr`, a second name, an init container, a device in a second
+container, a session volume as a device (allowed), another kind's Job,
+the agent's own template as a Job that is not a session's, and the
+backup's, read-only and read-write. (A subpath with `..`, and a volume
+both mounted and taken as a device in one container, the API refuses
+before any policy.)
 
 What the policy holds is the dispatcher's own Jobs, against its own
 mistakes. The `agent` label it reads is set by the dispatcher, from the
@@ -324,7 +329,8 @@ Each slice is on its own `slice/` branch and merged when `scripts/test.sh
      claim unless the mount has subpath `work`, or `.claude/projects`
      with `readOnly`. A `subPathExpr` is refused, and so is the claim as
      a device (`volumeDevices`). A Job of another kind may mount a
-     `home-agent-*` claim only as the backup's account.
+     `home-agent-*` claim only as the backup's account, every mount of it
+     read-only.
    - These parts of the policy are rendered only where an entry names
      `workFrom`; otherwise the policy is as before, byte for byte (the
      repository's values and an installation's, compared with main).
@@ -336,10 +342,12 @@ Each slice is on its own `slice/` branch and merged when `scripts/test.sh
    - The checks in `scripts/test.sh` are textual (`internal/chartcheck`).
      `scripts/check-dispatcher-admission.sh CONTEXT` renders an entry with
      `workFrom` and tries the policy as server dry runs: the director's
-     Job and the backup's admitted; another agent's, no label, the whole
-     home, `work/../.claude`, `projects` read-write, `subPathExpr`, the
-     claim under a second name, an init container, a device, and another
-     kind's Job refused. It runs on the owner's machine and must pass
+     Job, a session volume as a device and the backup's read-only Job
+     admitted; another agent's, no label, the whole home, `.claude`,
+     `projects` read-write, `subPathExpr`, the claim under a second name,
+     an init container, a device, another kind's Job, the director's
+     template as a Job that is not a session's, and the backup's
+     read-write Job refused. It runs on the owner's machine and must pass
      before any deploy with `workFrom`.
    - `scripts/test.sh` renders an attended agent with a grant usable
      through the queue's agent. It refuses one whose grant only another

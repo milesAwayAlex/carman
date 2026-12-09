@@ -119,7 +119,7 @@ func TestR2_WorkFromAndTheDefaultAreRefusedAmiss(t *testing.T) {
 // admits a standing agent's home claim to a session's Job only where the
 // Job's agent is one whose workFrom names it, and only as the work tree or
 // the transcripts read-only, never as a device; to a Job of another kind,
-// a home only for the backup's account (reviews of ADR
+// a home only for the backup's account, and read-only (reviews of ADR
 // new-attended-director's slice 1). The map it holds is exactly what the
 // templates mount.
 func TestR6_AStandingHomeIsMountedOnlyByItsWorkFromAgent(t *testing.T) {
@@ -158,7 +158,7 @@ func TestR6_AStandingHomeIsMountedOnlyByItsWorkFromAgent(t *testing.T) {
 	if !strings.Contains(vars["agent"], `object.spec.template.metadata.labels["agent"]`) {
 		t.Errorf("the Job's agent is not read from its pod's label: %s", vars["agent"])
 	}
-	var claimRule, backupOnly, mountRule bool
+	var claimRule, backupOnly, mountRule, readOnly bool
 	for _, v := range p.Spec.Validations {
 		e := strings.Join(strings.Fields(v.Expression), " ")
 		if strings.Contains(e, `variables.kind == "session" ? variables.claims.all(c, c.startsWith("session-")`) &&
@@ -174,9 +174,17 @@ func TestR6_AStandingHomeIsMountedOnlyByItsWorkFromAgent(t *testing.T) {
 			strings.Contains(e, `m.subPath == "work" || (m.subPath == ".claude/projects" && has(m.readOnly) && m.readOnly)`) {
 			mountRule = true
 		}
+		if strings.Contains(e, `variables.kind == "session" || variables.homeVolumes.size() == 0`) &&
+			strings.Contains(e, `c.volumeDevices.all(d, !(d.name in variables.homeVolumes))`) &&
+			strings.Contains(e, `!(m.name in variables.homeVolumes) || (has(m.readOnly) && m.readOnly)`) {
+			readOnly = true
+		}
 	}
-	if !claimRule || !backupOnly || !mountRule {
-		t.Errorf("the policy's rules: a session's claims by agent %v, homes for the backup's account only %v, the mounts' shape %v", claimRule, backupOnly, mountRule)
+	if !strings.Contains(vars["homeVolumes"], `claimName.startsWith('home-agent-')`) {
+		t.Errorf("the Job's volumes of a standing home: %s", vars["homeVolumes"])
+	}
+	if !claimRule || !backupOnly || !mountRule || !readOnly {
+		t.Errorf("the policy's rules: a session's claims by agent %v, homes for the backup's account only %v, the mounts' shape %v, homes read-only in other Jobs %v", claimRule, backupOnly, mountRule, readOnly)
 	}
 }
 
@@ -206,7 +214,7 @@ func TestR6_WithoutWorkFromThePolicyIsAsBefore(t *testing.T) {
 				continue
 			}
 			seen++
-			for _, part := range []string{"workFrom", "workVolumes", `startsWith("home-agent-")`, "volumeDevices", "variables.agent"} {
+			for _, part := range []string{"workFrom", "workVolumes", "homeVolumes", `startsWith("home-agent-")`, "volumeDevices", "variables.agent"} {
 				if strings.Contains(string(d), part) {
 					t.Errorf("%v: policy %s has %s, though no entry names workFrom", args, o.Metadata.Name, part)
 				}

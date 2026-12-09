@@ -897,7 +897,7 @@ record absolute paths) and `.claude/projects` read-only at
 tree. The Job policy admits that claim to a session's Job only where the
 Job's pod label names an agent whose `workFrom` names it, and each mount
 of it only as those two, never as a device; a Job of another kind mounts
-a standing home only as the backup's. These rules are rendered only where
+a standing home only as the backup's, read-only. These rules are rendered only where
 an entry names `workFrom`, which needs the Job policy. Its
 workers are the conversation's children, which mount the same tree.
 

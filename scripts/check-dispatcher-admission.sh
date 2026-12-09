@@ -208,7 +208,7 @@ try refused "the dispatcher starts a session's Job on an agent's home" "${as[@]}
 # A standing agent's home in a session's Job (workFrom, ADR
 # new-attended-director): only the agent whose workFrom names it, only as
 # its work tree read-write and its transcripts read-only; in another
-# Job, only the backup's.
+# Job, only the backup's, and read-only, as its template mounts them.
 home='volumes: [{name: h, persistentVolumeClaim: {claimName: home-agent-platform-0}}]'
 mnt() { echo "containers: [{name: c, image: busybox, volumeMounts: [$1]}]"; }
 good='{name: h, mountPath: /home/agent/work, subPath: work}, {name: h, mountPath: /p, subPath: .claude/projects, readOnly: true}'
@@ -221,8 +221,9 @@ try refused "a session's Job with no agent label mounts them" "${as[@]}" create 
     -f <(job w3 '{lifecycle: session}' "serviceAccountName: agent, $home, $(mnt "$good")")
 try refused "the workFrom agent's session Job mounts the whole home" "${as[@]}" create "${d[@]}" \
     -f <(job w4 '{lifecycle: session}' "serviceAccountName: agent, $home, $(mnt '{name: h, mountPath: /home/agent}')" "$director")
-try refused "it mounts work/../.claude" "${as[@]}" create "${d[@]}" \
-    -f <(job w5 '{lifecycle: session}' "serviceAccountName: agent, $home, $(mnt '{name: h, mountPath: /x, subPath: work/../.claude}')" "$director")
+# (A subpath with .. is refused by the API itself, before any policy.)
+try refused "it mounts .claude" "${as[@]}" create "${d[@]}" \
+    -f <(job w5 '{lifecycle: session}' "serviceAccountName: agent, $home, $(mnt '{name: h, mountPath: /x, subPath: .claude}')" "$director")
 try refused "it mounts the transcripts read-write" "${as[@]}" create "${d[@]}" \
     -f <(job w6 '{lifecycle: session}' "serviceAccountName: agent, $home, $(mnt '{name: h, mountPath: /p, subPath: .claude/projects}')" "$director")
 try refused "it mounts by subPathExpr" "${as[@]}" create "${d[@]}" \
@@ -231,12 +232,20 @@ try refused "it mounts the home whole under a second name" "${as[@]}" create "${
     -f <(job w8 '{lifecycle: session}' "serviceAccountName: agent, volumes: [{name: h, persistentVolumeClaim: {claimName: home-agent-platform-0}}, {name: x, persistentVolumeClaim: {claimName: home-agent-platform-0}}], containers: [{name: c, image: busybox, volumeMounts: [$good, {name: x, mountPath: /x}]}]" "$director")
 try refused "an init container mounts the whole home" "${as[@]}" create "${d[@]}" \
     -f <(job w9 '{lifecycle: session}' "serviceAccountName: agent, $home, initContainers: [{name: i, image: busybox, volumeMounts: [{name: h, mountPath: /home/agent}]}], $(mnt "$good")" "$director")
+# (The API refuses one container that mounts a volume and takes it as a
+# device; here a second container takes it.)
 try refused "it takes the home as a device" "${as[@]}" create "${d[@]}" \
-    -f <(job w10 '{lifecycle: session}' "serviceAccountName: agent, $home, containers: [{name: c, image: busybox, volumeMounts: [$good], volumeDevices: [{name: h, devicePath: /dev/x}]}]" "$director")
+    -f <(job w10 '{lifecycle: session}' "serviceAccountName: agent, $home, containers: [{name: c, image: busybox, volumeMounts: [$good]}, {name: d, image: busybox, volumeDevices: [{name: h, devicePath: /dev/x}]}]" "$director")
+try allowed "it takes a session's volume as a device" "${as[@]}" create "${d[@]}" \
+    -f <(job w13 '{lifecycle: session}' "serviceAccountName: agent, volumes: [{name: h, persistentVolumeClaim: {claimName: home-agent-platform-0}}, {name: s, persistentVolumeClaim: {claimName: session-trial}}], containers: [{name: c, image: busybox, volumeMounts: [$good]}, {name: d, image: busybox, volumeDevices: [{name: s, devicePath: /dev/s}]}]" "$director")
 try refused "a Job of another kind mounts the home as an agent" "${as[@]}" create "${d[@]}" \
     -f <(job w11 '{}' "serviceAccountName: agent, $home, $(mnt '{name: h, mountPath: /h}')" '{agent: studio}')
-try allowed "the backup's Job mounts the home" "${as[@]}" create "${d[@]}" \
+try refused "the workFrom agent's template as a Job that is not a session's" "${as[@]}" create "${d[@]}" \
+    -f <(job w14 '{}' "serviceAccountName: agent, $home, $(mnt "$good")" "$director")
+try allowed "the backup's Job mounts the home read-only" "${as[@]}" create "${d[@]}" \
     -f <(job w12 '{app: backup}' "serviceAccountName: backup, $home, $(mnt '{name: h, mountPath: /h, readOnly: true}')")
+try refused "the backup's Job mounts the home read-write" "${as[@]}" create "${d[@]}" \
+    -f <(job w15 '{app: backup}' "serviceAccountName: backup, $home, $(mnt '{name: h, mountPath: /h}')")
 
 try allowed "the owner deletes the library's volume" delete pvc library --wait=false
 

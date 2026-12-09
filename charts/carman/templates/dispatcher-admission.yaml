@@ -173,6 +173,8 @@ spec:
         ? object.spec.template.metadata.labels["agent"] : ""
     - name: workVolumes
       expression: "variables.volumes.filter(v, has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName in variables.workFrom).map(v, v.name)"
+    - name: homeVolumes
+      expression: "variables.volumes.filter(v, has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName.startsWith('home-agent-')).map(v, v.name)"
     {{- end }}
     - name: accounts
       expression: >-
@@ -228,6 +230,11 @@ spec:
           !(m.name in variables.workVolumes) || (!has(m.subPathExpr) && has(m.subPath) &&
             (m.subPath == "work" || (m.subPath == ".claude/projects" && has(m.readOnly) && m.readOnly))))))
       messageExpression: '"the dispatcher''s session Job " + object.metadata.name + " mounts a standing agent''s home other than as its work tree, or its transcripts read-only"'
+    - expression: >-
+        variables.kind == "session" || variables.homeVolumes.size() == 0 ||
+        variables.containers.all(c, (!has(c.volumeDevices) || c.volumeDevices.all(d, !(d.name in variables.homeVolumes))) &&
+          (!has(c.volumeMounts) || c.volumeMounts.all(m, !(m.name in variables.homeVolumes) || (has(m.readOnly) && m.readOnly))))
+      messageExpression: '"the dispatcher''s Job " + object.metadata.name + " mounts a standing agent''s home other than read-only"'
     {{- end }}
     - expression: >-
         variables.kind == "session" ? variables.hostPaths.all(p, p in {{ $sessionHostPaths | uniq | toJson }})
