@@ -1,4 +1,4 @@
-# new-desk-sessions: The owner's sessions run on pods of their own, in an attended lifecycle agent; the standing desk retires
+# 0118: The owner's sessions run on pods of their own, in an attended lifecycle agent; the standing desk retires
 
 Status: Proposed (2026-12-09). Amends ADR 0099 (an agent whose tasks
 are the owner's conversations: no hand-over at compactions, no nudge
