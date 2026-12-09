@@ -1,10 +1,11 @@
 # new-desk-tasks: A lead agent runs the owner's work headless, and the desk hands it tasks
 
-Status: Proposed (2026-12-08). Amends ADR 0079 and ADR 0095 in one point
-(the queue's one agent), and adds to ADR 0095 (a ceiling on the budget of
-an agent's task) and ADR 0099 (a top-level task's creator is told of its
-end). Uses ADR 0115 as it stands. Revised the same day after a review of
-the first draft (see "Considered").
+Status: Proposed (2026-12-08). Amends ADR 0079 and ADR 0095 (the queue's
+one agent; what an agent's message to a lifecycle agent may start; a
+ceiling on the budget an agent names), ADR 0099 (who is told of a
+top-level task's end) and ADR 0047 (an agent's own sessions writing to it
+by name). Uses ADR 0115 as it stands. Revised twice on 2026-12-08 after
+reviews (see "Considered" and "The reviews' findings").
 
 ## Context
 
@@ -50,10 +51,13 @@ started with `child-harness`, about $0.40 in all):
   Without that system prompt the model declined by itself and asked.
 - So under auto the classifier is a brake on what outside text steers a
   session to do, not on what its brief says. A brief is the authority
-  the classifier sees. Who wrote the brief matters (section 6).
+  the classifier sees, so who wrote it matters (section 6). This is one
+  sample of each: the classifier is a model, and the brake is likely,
+  not certain. Nothing here relies on it alone.
 
 YAML anchors in an installation's values are read by Helm (measured with
-the Helm the deploy uses): one agent's `mcp:` can be the other's by reference.
+the Helm the deploy uses): one agent's `mcp:` can be the other's by
+reference.
 
 ## Decision
 
@@ -70,32 +74,67 @@ What its entry has, and why:
 | | The lead | Why |
 |---|---|---|
 | MCP servers, plugins | The desk's, by YAML anchor (`mcp: *company`) | The company's tools, kept in step without copying. |
-| `env` | Its own | Not the desk's: the owner's values give the person's sessions write access to a document store and commits in his name, and say jobs only read. The lead has neither unless the owner names them on its entry. |
+| `env` | Its own | Not the desk's: the person's sessions are given switches for writing (a document tool's writing tools, commits in the owner's name) that the owner's values say jobs do not get. These are switches in the clients, not limits at the proxy (below). |
 | Cloud identity | The owner's choice (section 2) | |
 | Tools, permissions | `tools: all`, in `permissionMode: auto` (new for a job entry) | Measured above: auto refuses what outside text steers it to and lets the brief's work through. `bypassPermissions` would let both through. |
 | Model ladder, effort | `models: [work]`, the effort of the tier | An item or child names its own tier. A step up the ladder only on a refusal (ADRs 0027 to 0029). |
 | A turn's cap | `budgetUSD: 15` (the assistant's) | The default of $2 cuts a manager's first turn, and the owner's turns when he goes into a task (the cap holds then too). The task's weighted budget is the limit that matters. |
 | Resources | `sessions.resources` (the default) | One harness and its tools per pod. |
 | `hostPaths`, `share` | None, and its own `/share` (ADR 0098) | The folder the owner's machine shares holds his checkouts. A headless task works in its volume's `work/`. |
-| Credentials kept for named agents (ADR 0085) | None unless the owner adds the lead to a `for:` | The owner's own chat access is kept for the desk and the assistant. The lead drafts, and what is posted as the owner goes through him (section 6). |
-| Skills | Every agent's, and `leading-a-task` | |
-| `addsItems` | None | Its sessions make no top-level tasks (`--top`) and add no items. Their work stays inside their task's tree, budget and deadline. |
+| Credentials kept for named agents (ADR 0085) | None unless the owner adds the lead to a `for:` | |
+| Skills | Every agent's, and `leading-a-task` (for the lead only) | |
+| `addsItems` | None | Its sessions make no top-level task, by `--top` or by message (section 4), and add no items. Their work stays inside their task's tree, budget and deadline. |
 | `writtenBy` | `[desk]` | Section 3. |
 | `proxyLimit` | Its own, if set | The meter's limit is per agent (`DISPATCHER_PROXY_LIMITS` by name). A runaway lead does not spend the desk's. |
 
 The new word: `permissionMode` on a job entry. Today it is an interactive
 entry's alone (ADR 0093). On a job with `tools: all` it is given as
 `CMEM_ROUTINE_PERMISSION_MODE`, and `cmem routine --flags` then gives
-`--permission-mode MODE` in place of `bypassPermissions`. It means nothing
-on a job whose tools are `memory` or named (ADR 0061), and the chart
-fails it there, naming the entry.
+`--permission-mode MODE` in place of `bypassPermissions`. The chart fails
+it, naming the entry, on a job whose tools are `memory` or named (ADR
+0061). A session's flags are kept in its profile at its first start
+(ADR 0099), so a change of mode applies to sessions started after it.
+`agent-resume` of a kept conversation takes the mode through the same
+flags.
 
 Pod limits (ADR 0099, 0100): at most `sessions.maxLive` (5) of the
-lead's sessions hold a pod at once, the lead's own count, apart from the
-desk's and the assistant's. All lifecycle agents share the pool's
-`sessions.maxRunning` (6). A task has at most 10 children in its life
-unless raised (`task ask --children N`). So a manager runs a few children
-at once, not ten.
+lead's sessions hold a pod at once. That is the lead's own count, apart
+from the desk's and the assistant's. All lifecycle agents share the
+pool's `sessions.maxRunning` (6). A task has at most 10 children in its
+life unless raised (`task ask --children N`). So a manager runs a few
+children at once, not ten.
+
+**What the lead can reach, and as whom.** Its env and kept credentials do
+not make it read-only. The proxy puts a credential with no `for:` on
+every agent's request to its host (ADR 0031), the lead's included, from
+an MCP client or from a plain HTTP request in a shell. So:
+
+- **Credentials of the owner's own accounts with no `for:`** (in the
+  owner's installation: the code host, the issue tracker, the document
+  tool, the dashboards, and others): the lead reads and writes there as
+  him. The document tool's write switch only hides the MCP client's
+  writing tools; a request made by hand writes. What limits writing as
+  him in those tools is the brief rule of section 6, the skill and
+  auto's classifier, not the proxy.
+- **Credentials of the installation's own accounts** (an app's bot that
+  sends notices): the lead acts as that account, as every agent does.
+- **Credentials kept for named agents**: none, unless the owner adds the
+  lead.
+- **The sandbox** (ADR 0037): the lead, like every agent, may make pods
+  in the agents' namespace, which reach the internet without the proxy.
+  What it reads can leave that way. This is not new; it is part of the
+  lead's reach.
+- **Other lead tasks' messages**: a lead pod's inbox shows messages to
+  `agent/lead` and their words, as the assistant's does today. All of it
+  is the owner's work given to one agent.
+
+The owner can narrow the first item. With `for: [desk]` on a key that
+writes as him, the proxy puts it only on the desk's requests that ask for
+it by name (ADR 0085; the desk's MCP entries then name it). The lead and
+the other agents then use a second key of the same tool with read-only
+access, where the tool offers one, or have none. That is a values change,
+key by key, listed with a recommendation in the owner-side notes that go
+with this ADR's review. The repository names no keys of an installation.
 
 ### 2. Its cloud identity: the owner's choice
 
@@ -105,41 +144,90 @@ at once, not ten.
   assume it.
 - **B. An account of its own** (`google: {serviceAccount: ...}`): the
   chart makes the Kubernetes account `agent-lead` and its identity
-  configuration. The cloud side has to trust that account, a binding that
-  only the owner can make there, for the desk's service account or one
-  made for the lead. Before B is turned on, the admission policy (ADR
-  0099) is to tie a session Job's account and node directories to its
-  `agent` label (slice 5). Today its lists are unions over all lifecycle
-  agents, which is harmless while they share one account. With B they
-  would not.
+  configuration. The cloud side has to trust that account. Only the owner
+  can make that binding. **Recommended: a cloud account made for the
+  lead**, with the access headless work needs. Binding the desk's cloud
+  account to the lead instead would give headless runs an account that
+  the cloud side approved for the owner's interactive sessions. Before B
+  is turned on, the admission policy (ADR 0099) is to tie a session
+  Job's account, node directories and volume to the agent and the
+  session it is for (slice 5). Today its lists are unions over all
+  lifecycle agents, which is harmless while they share one account.
 
 ### 3. Who gives the lead work
 
 - **The owner and his machine**: `dispatcher task create --agent lead`
   (any budget, none for the owner), `carman queue add --agent lead`
-  (section 4), `dispatch send agent/lead`.
+  (section 5), `dispatch send agent/lead` (a task of
+  `sessions.messageBudget`, as today).
 - **The desk's interactive sessions**, as `lead.writtenBy: [desk]`
-  allows (ADR 0047, ADR 0115). A message to `agent/lead` becomes a lead
-  task with `sessions.messageBudget` (ADR 0099), counted by the
-  per-sender limit on runs. With `addsItems: N` on the desk (ADR 0095) a
-  desk session also makes a top-level lead task with a title, a
-  done-criterion, a tier and a budget (`dispatcher task create --agent
-  lead`), or adds a queue item for the lead. Those are N a day together,
-  and each budget is at most the desk's `addsBudget` (section 5).
+  allows (ADR 0047, ADR 0115), and within the desk's grant
+  (`addsItems`, `addsBudget`; ADR 0095 and section 4). A top-level lead
+  task, by `dispatcher task create --agent lead` or by a message to
+  `agent/lead`, counts against the desk's day of tasks. A queue item for
+  the lead counts against its day of items.
 - **Not the platform.** `lead.writtenBy` does not name it. The grant
   would be transitive: whatever may write to the platform's directing
   session could have it start headless company work, and the brief that
   results is what auto mode takes as authority. The platform reaches
-  the lead through the owner's queue, an item the owner adds or agrees
-  to, or by writing to a desk session.
+  the lead through the owner's queue (an item the owner adds or agrees
+  to), or by writing to a desk session.
 - **The lead's own sessions** make children of the lead (workers,
-  reviewers) under ADR 0099's rules, budgets drawn from the parent's. Not
-  top-level tasks: no `addsItems`.
+  reviewers) under ADR 0099's rules, budgets drawn from the parent's.
+  They make no top-level task (section 4).
 
-A desk session's top-level task is the desk's on the owner's behalf. Its
-first turn says `Given by: agent/desk on behalf of owner`.
+A desk session's task is the desk's on the owner's behalf. Its first turn
+says `Given by: agent/desk on behalf of owner`. So **what the owner asks
+for through the desk comes back from the lead as drafts and pull
+requests, not as acts in his name**: merging, posting as him and changing
+production stay his (section 6). A way for him to confirm a task as his
+own word from his machine (`dispatch task confirm ID`, recorded as his)
+is later work, not built here.
 
-### 4. The queue's agents
+The lead cannot write to the desk's sessions (`desk.writtenBy` does not
+name it). A lead task with a question for the person asks the owner
+(`task ask`, or escalates), and the desk session that made it is told of
+its end (section 5). Letting it write to the desk would open closed desk
+sessions unattended (ADR 0053), for the lead's questions.
+
+### 4. What an agent's message to a lifecycle agent may start
+
+Today any agent `writtenBy` allows, and the lifecycle agent's own
+sessions (`mayWrite`: an agent may always write to itself), start a new
+top-level task of `sessions.messageBudget` (20M) by writing to the agent
+by name. Nothing is checked of a grant. The only limit is the run limit
+(24 per sender, per 3 hours), and a sender there is a session, so each
+new task's session has 24 of its own. That goes around `addsItems` and
+`addsBudget`. The assistant has the same opening today.
+
+From now on, for a message to a lifecycle agent by name that would make a
+task:
+
+- **From the owner or his machine**: as today.
+- **From a session of the same agent** (a lifecycle session writing to
+  its own agent): refused when sent. The refusal says to make a child
+  (`dispatcher task create`). Work a task starts stays in its tree.
+- **From another agent**: a top-level task under the sender agent's
+  `addsItems`, counted in its day of tasks with `task create`'s. Its
+  budget is `sessions.messageBudget`, at most the sender's `addsBudget`.
+  The task is given by `agent/SENDER on behalf of owner`. An agent with
+  no `addsItems` cannot start tasks by message: refused when sent, saying
+  so. The count is checked again when the message is routed; past it,
+  the message is refused then and the sender told.
+- Answers and messages to a session are unchanged: they go to that
+  session (a wake or a follow-up, ADR 0099, 0101).
+
+What this changes in the owner's installation: the lifecycle agents are
+the assistant and the dreamer, and only the platform may write to them
+(their `writtenBy`). The platform has `addsItems: 42`. Each of its
+messages to `agent/assistant` or `dreamer` that makes a task now counts
+in its 42 a day of tasks. It takes 20M as before, since the platform has
+no `addsBudget`. The assistant's and the dreamer's own sessions can no
+longer start tasks of their own agent by message; neither does so in its
+routines. The dreamer's messages to agents (ADR 0107) go to agents with
+no lifecycle, so they are unchanged.
+
+### 5. The queue's agents, and an item's giver and budget
 
 `dispatcher.queue.agents` lists the agents an item may name, each one
 that takes messages (`takesMessages`, which the lead's entry says).
@@ -164,53 +252,78 @@ and `queue.running` are the queue's, for all agents together: with
 `running: 1`, a long lead item holds up the assistant's. That is the
 owner's order; he raises `running` to run them side by side.
 
-### 5. What changes in the records
+**An item's budget.** An item may name one (`--budget`). An agent's is
+at most its `addsBudget`, and one that names none takes the lesser of
+that and `sessions.messageBudget`. The owner's is as he names it, or
+the default. It goes with the item (`Item.Budget`), the queue's send
+(`SendOptions.Budget`, which only `SendQueued` takes, as its model and
+scope) and the message, and the task is made with it.
 
-- **A queue item an agent added makes a task given by that agent.**
-  Today the queue's message is the owner's, so the task's creator is
-  `owner`, and only the brief's first words say an agent added it. The
-  task made of a queued message with `added_by` records the creator as
-  `agent/NAME` on behalf of the owner, so `Given by:` tells the truth
-  (section 6).
+**An item's giver.** The queue sends every item as the owner, so the
+task's creator is `owner`, and today only the brief's first words say an
+agent added it. The task of an item an agent added keeps the creator
+`owner` and records the giver in fields of its own (`AddedBy`,
+`AddedSession`, from the message's `added_by`). The first turn then says
+`Given by: agent/NAME on behalf of owner`. The grant's counts are
+untouched: an item counts once, in the adding agent's day of items, and
+starting it adds nothing to its day of tasks. The adding session is told
+of the task's end as a creator is (section 6's message kind). It does not
+cancel the task: once the queue has started an item, moving or ending it
+is the owner's (ADR 0095).
+
+### 6. What the records and messages add
+
 - **A top-level task made by a session tells that session when it
-  ends**, with its first line and how to read its report, while that
-  session is running. A closed standing session is not told. Telling it
-  would make its pod open it again and start a turn unattended (ADR
-  0053), once for each task. The end is recorded either way
-  (`lifecycle.task.told`, or not told and why), and the owner's view
-  shows it.
-- **An interactive agent's pod names its session to create a task**
-  (`dispatcher task create` from the standing pod without one is
-  refused). Without one the task has no creator session: nobody is told
-  of its end, and any caller of that agent may cancel it.
+  ends**, and so does a queue item's task tell the session that added
+  it. The message carries its first line and how to read its report. It
+  is of a kind that never waits (`FromDispatcherIfRunning`): routed to a
+  session that is running, it is delivered as any message is; to one
+  that is not, it is recorded as not told and never waits, so nothing
+  opens a closed standing session for it (ADR 0053). The standing pod's
+  `Attending` and the sender's notice of an unheard message (ADR 0075)
+  also skip this kind. That covers a session that closes between the
+  routing and the taking.
+- **An interactive agent's pod names its session to create a task.**
+  The dispatcher knows a standing pod by its StatefulSet owner
+  (`kube.Agents`) and refuses its `dispatcher task create` without a
+  session. The client gives one from `DISPATCHER_SESSION` or
+  `CLAUDE_CODE_SESSION_ID`, so the sessions are unaffected. Without one,
+  a task has no creator session: nobody is told of its end, and any
+  caller of that agent may cancel it.
 - **A ceiling on an agent's budgets**: `addsBudget: N` on an entry with
-  `addsItems`, the largest budget (weighted tokens) a top-level task or
-  item it makes may name. One that names more is refused, and one that
-  names none takes the lesser of N and `sessions.messageBudget`. Unset:
-  as today, unbounded. ADR 0115 noted this gap; it matters more once a
-  budget buys the company's tools.
+  `addsItems`, the largest budget (weighted tokens) of a top-level task,
+  item or message's task it makes (sections 4, 5). One that names more is
+  refused; one that names none takes the lesser of N and
+  `sessions.messageBudget`. Unset: no ceiling but the default, as today.
 
-### 6. What goes out as the owner
+### 7. What goes out as the owner
 
-What the lead writes where people read it (a chat message, a comment, a
-ticket, a pull request's text, a document) appears as the owner or his
-tools. The rule:
+What the lead writes where people read it appears as the owner or his
+tools: a chat message, a comment, a ticket, a pull request's text, a
+document, a change in a tool his credential reaches (section 1). The
+rule:
 
-- Only the owner's own words (a task `Given by: owner`, or his machine)
-  may ask for something to go out as him. Nothing goes out as him
-  unreviewed unless his own words in the brief say so for that thing.
+- Only the owner's own words may ask for something to go out as him: a
+  task `Given by: owner` (or his machine). The owner's words quoted in a
+  brief from anyone else are not his words.
+- Nothing goes out as him unreviewed unless his own words in the brief
+  say so for that thing.
 - Any other giver (`agent/desk on behalf of owner`, `session/...`, an
   item an agent added) gets a draft. The draft goes in `/share` and the
   owner is told with `notify-owner`. A brief cannot waive the review.
-- The lead has no credential kept for posting as the owner (section 1).
-  The code host's credential at the proxy is every agent's: a branch or
-  pull request it opens is under that credential's account. So merging
-  is for the brief to ask for in the owner's own words (the skill).
+- A child's brief carries only acts its parent's brief asked for. An act
+  that is destructive, goes out or changes production is never handed to
+  a child unless the owner's own words asked for it, quoted with their
+  source. A child's task is `Given by: session/...`, so it cannot merge,
+  post or change production on its own brief. Only the top task can, on
+  the owner's own words.
+- Writing as the owner includes requests to his tools made by hand
+  (an HTTP client in a shell), not only MCP tools labelled as writing.
+- Merging is for the brief, in the owner's words, to ask for.
 
-The skill says this. Under option A the lead's cloud identity reads
-only.
+The skill says this. Under option A the lead's cloud identity reads only.
 
-### 7. What the owner sees and does
+### 8. What the owner sees and does
 
 - `carman queue` and `carman top`: items with their agent, and task
   trees with each task's state, progress line, tier and tokens.
@@ -220,13 +333,17 @@ only.
 - A lead task's finish line is what his list shows. The skill has it
   tell him with `notify-owner` where the result needs his eyes.
 
-### 8. The skill `leading-a-task`
+### 9. The skill `leading-a-task`
 
-It is the installation's (its `skills/`, ADR 0089), for the lead and any
-agent that runs tasks. It covers planning, children and their limits,
+It is the installation's (its `skills/`, ADR 0089), for the lead only.
+The assistant keeps its routines as they are: what a routine of the
+installation's definition says is the owner's, and the skill's rule on
+givers would hold up its publishing. It covers who gave the task,
+planning, children and their limits, what a child's brief may carry,
 budgets and warnings, a review of each change, waiting, the hand-over,
-merging, what goes out as the owner, a refused action, reporting,
-cancellation and follow-ups. A draft goes with this ADR's review.
+merging, what goes out as the owner, a refused action, never writing to
+its own agent, reporting, cancellation and follow-ups. A draft goes with
+this ADR's review.
 
 ## Considered
 
@@ -263,7 +380,17 @@ runs.
 
 **Messages from the platform to the lead.** Rejected in 3.
 
-## The review's findings, as they stand now
+**A per-agent word that only the owner's messages become tasks**, for
+the opening of section 4. It would hold the platform's messages to the
+assistant too, which the owner's installation uses. Counting under the
+grant keeps them, bounded.
+
+**Telling a closed creator session anyway**, as an ordinary message: its
+pod would open it and start a turn, unattended, once for each task.
+
+## The reviews' findings, as they stand now
+
+First review (of the mixed agent):
 
 | | Finding | Now |
 |---|---|---|
@@ -271,106 +398,155 @@ runs.
 | M2 | A task pod acts as a person's session | Gone: no pod of the lead's is the desk's. |
 | M3 | A task gone into stalls | Gone: a job agent's sessions are woken by `start`. |
 | M4 | `Standing` and `carman go --new` | Gone: the lead has no standing pod. |
-| M5 | Headless `--top` | Closed: the lead has no `addsItems`; the trial checks the refusal. |
-| M6 | The person's env in headless runs | Closed: the lead's env is its own. |
-| M7 | A brief waives the review | Closed: section 6 and the skill. |
-| S1 | A task reads messages to the agent's name | Gone for the desk's. Among the lead's own tasks it is as for the assistant today: a message to `agent/lead` is made a task at once. |
-| S2 | The creator-told reopens a closed session | Closed: told only while running (5). |
+| M5 | Headless `--top` | Closed: the lead has no `addsItems`; by message too (N1). The trial checks both. |
+| M6 | The person's env in headless runs | Closed for the env. The proxy's credentials are another matter: section 1, N2. |
+| M7 | A brief waives the review | Closed: section 7 and the skill. |
+| S1 | A task reads messages to the agent's name | Gone for the desk's. Among the lead's own tasks: section 1 (C6). |
+| S2 | The creator-told reopens a closed session | Closed: a message kind that never waits (6). |
 | S3 | Slice order | Moot: no template. New order below. |
-| S4 | The account and the shared folder | Closed: the lead has no `hostPaths`; its account is the owner's choice (2). |
+| S4 | The account and the shared folder | Closed: no `hostPaths`; an account made for the lead recommended (2). |
 | S5 | Admission lists are unions | Holds under option B only: slice 5 before B. |
 | S6 | $2 a turn | Closed: `budgetUSD: 15` on the lead. |
-| S7 | The platform's grant is transitive | Closed: the platform is not in `lead.writtenBy`; `addsBudget` (5). |
+| S7 | The platform's grant is transitive | Closed: the platform is not in `lead.writtenBy`; `addsBudget` (6). |
 | S8 | Pool limits | Stated in 1; the skill says how many children run at once. |
 | S9 | Scripts read `cronjob/agent-NAME` as a job | Gone: the lead is a job. |
 | S10 | Tests for the mixed agent | Gone; the trial (slice 4) covers what remains. |
 | C1 | The start window reaches the person's hooks | Gone: no desk pod is the lifecycle's. |
 | C2 | `proxyLimit` shared | Closed: per agent, the lead's own (1). |
-| C3 | One running place for the queue | Stated in 4. |
-| C4 | A task made with no session | Closed: a session is required (5). |
+| C3 | One running place for the queue | Stated in 5. |
+| C4 | A task made with no session | Closed: a session is required (6). |
 | C5 | Auto mode by model | Measured: auto ran on each tier's model. |
+
+Second review (of the lead):
+
+| | Finding | Now |
+|---|---|---|
+| N1 | Messages start top-level tasks outside any grant | Closed: section 4, for every lifecycle agent; slice 3, trial steps. |
+| N2 | The proxy's credentials act as the owner | Section 1 says what the lead reaches and as whom; `for:` per key is the owner's choice, with recommendations in the owner-side notes. |
+| N3 | The queued task counted twice | Closed: the giver in fields of its own; counts untouched (5). |
+| N4 | No budget on an item | Closed: `Item.Budget` through `SendQueued` (5), slice 2. |
+| N5 | The told-if-running race | Closed: a kind that never waits, skipped by `Attending` and the unheard notice (6). |
+| N6 | Laundering through a child's brief; quoted words | Closed: section 7 and the skill. |
+| N7 | Ask 2 gives drafts, not acts | Said in 3; confirm-as-owner is later work. |
+| N8 | Option B with the desk's account | An account made for the lead recommended (2). |
+| N9 | No check of auto in a lifecycle pod | Slice 4: a task under auto on the cheapest model through the trial's meter. |
+| N10 | The skill and the assistant's routines | The skill is the lead's only (9). |
+| C6 | A lead pod reads other lead tasks' messages | Stated in 1. |
+| C7 | The lead cannot write to the desk | Stated in 3, and kept so. |
+| C8 | What admission ties | Slice 5: the pod template's `agent` label, and a volume to its `session` label. |
+| C9 | The sandbox reaches the internet | Stated in 1. A per-agent sandbox switch is later work. |
+| C10 | A first-start question under auto | The trial goes into a lead task under auto; `answerFirstStart` answers any question it finds (slice 4). |
 
 ## Consequences
 
 - The owner gives the company's tools a headless agent. With option A
-  its cloud identity only reads. Its sessions can do in the company's
-  tools what their MCP servers allow, as the desk can, under auto's
-  classifier and the skill.
-- The desk is unchanged but for `addsItems` (and `addsBudget`): its
+  its cloud identity only reads. In the tools the proxy holds his
+  credentials for, it reads and writes as him, held back by the brief
+  rule, the skill and auto's classifier, unless he narrows the keys
+  (section 1).
+- The desk is unchanged but for `addsItems` and `addsBudget`: its
   sessions start lead tasks and are told of their end while running.
+- Through the lead, the owner gets drafts and pull requests. Merges,
+  posts as him and production changes stay with him, unless he gives the
+  task himself.
 - Two entries carry the company's tools. The anchor keeps their servers
   and plugins in step; `for:` lists, `writtenBy` and limits are each
   entry's own, on purpose.
-- A queue item an agent added now shows that agent as its task's giver,
-  for the assistant too. A session of the assistant reading `Given by:`
-  sees the truth where it saw `owner` before.
-- Not done: what the owner says in a lead task he has gone into is not
-  recorded in memory as his word (ADR 0097 is the dreamer's). Nothing
-  bounds a task's spend in the company's tools apart from its budget.
+- Every lifecycle agent: its own sessions no longer start tasks of their
+  own agent by message, and another agent's messages that make tasks
+  count under its grant (section 4).
+- A queue item an agent added shows that agent as its task's giver, for
+  the assistant too.
+- Not done: a way for the owner to confirm a task as his word; a
+  per-agent switch off the sandbox; what the owner says in a lead task
+  he has gone into is not recorded in memory as his word (ADR 0097 is
+  the dreamer's).
 
 ## Implementation plan
 
 Each slice on its own `slice/` branch, merged when `scripts/test.sh
 --strict` passes, its tests naming the requirement they check. Costs are
 rough, in weighted tokens, for the build on the work tier and its
-reviews (scoped reviewers on the risk surfaces and one work review). The
-trial runs on the stand-in and uses no model.
+reviews (scoped reviewers on the risk surfaces and one work review). No
+slice deployed alone changes an existing agent's work except slice 3's
+message rule (section 4), which the owner's installation meets as said
+there.
 
 1. **`permissionMode` on a job entry.** The chart's word (ADR 0093's
-   check: a word of both kinds; refused on a job whose tools are not
-   `all`), `CMEM_ROUTINE_PERMISSION_MODE`, and `cmem routine --flags`
-   giving `--permission-mode MODE`. Files:
-   `charts/carman/templates/_helpers.tpl`, `agents.yaml`,
-   `internal/cli/routine.go`, tests, chart checks in `scripts/test.sh`.
-   About 5M.
-2. **The queue's agents.** `queue.agents` (the chart and its check),
-   `Item.Agent`, `--agent` on `priority add` and `carman queue add`, the
-   list and ADR 0115's rule at the add, the queue sending and waiting per
-   item, `ownWork` by `queue.started`, the agent in `priority list` and
-   `carman top`. Files: `charts/carman/templates/dispatcher.yaml`,
-   `internal/dispatch/budget`, `cmd/dispatcher/queue.go`, `priority.go`,
-   `main.go`, `cmd/carman/views.go`, `top.go`, tests. About 15M.
-3. **The records** (5): a queued item's giver, the creator told while
-   running, a session required to create from an interactive pod,
-   `addsBudget` (the chart's word and `DISPATCHER_ITEM_ADDERS`). Files:
-   `internal/dispatch/lifecycle/records`, `cmd/dispatcher/runner.go`,
-   `lifecycle.go`, `internal/dispatch/budget`, the chart, tests. About
-   12M.
-4. **The trial**, `scripts/check-lead-tasks.sh CONTEXT`: a trial
-   installation (ADR 0054, its own proxy and meter before the stand-in,
-   ADR 0068) with an interactive agent that has `addsItems` and
-   `addsBudget`, and a lifecycle agent whose `writtenBy` names it. In one
-   run:
-   - the standing session makes a top-level task for the lead, and one
-     over the budget ceiling is refused;
-   - the lead's session makes a child, which finishes and wakes it, and
-     a `--top` from it is refused;
-   - the parent finishes, and the running standing session is told; a
-     closed one is not told and is not reopened;
-   - a queue item naming the lead makes its task, `Given by` the agent
-     that added it;
-   - a message to the interactive agent by name still reaches its
-     standing session;
-   - the lead's pod has its own env and none of the other's node
-     directories, and the meter counts it as the lead.
+   check; refused on a job whose tools are not `all`),
+   `CMEM_ROUTINE_PERMISSION_MODE`, and `cmem routine --flags` giving
+   `--permission-mode MODE`. Files: `charts/carman/templates/_helpers.tpl`,
+   `agents.yaml`, `internal/cli/routine.go`, tests, the chart checks in
+   `scripts/test.sh`. About 5M.
+2. **The queue's agents and an item's budget.** `queue.agents` (the
+   chart and its check); `Item.Agent` and `Item.Budget`; `--agent` and
+   `--budget` on `priority add` and `carman queue add`; the list, ADR
+   0115's rule and `addsBudget` at the add; `SendOptions.Budget` through
+   `SendQueued` to the task; the queue sending and waiting per item;
+   `ownWork` by `queue.started`; the agent in `priority list` and `carman
+   top`. Files: `charts/carman/templates/dispatcher.yaml`,
+   `internal/dispatch/budget`, `internal/dispatch/message`,
+   `cmd/dispatcher/queue.go`, `priority.go`, `runner.go`, `main.go`,
+   `cmd/carman/views.go`, `top.go`, tests. About 18M.
+3. **Messages and records.** Section 4's rule (a lifecycle session's
+   message to its own agent refused; another agent's counted under its
+   grant and capped; none without a grant), with tests that name the
+   assistant's case; the giver fields of an item's task; the creator and
+   the adder told by a message that never waits, `Attending` and the
+   unheard notice skipping it; a session required to create from a
+   standing pod; `addsBudget` (the chart's word, `DISPATCHER_ITEM_ADDERS`).
+   Files: `internal/dispatch/message` (`message.go`, `attend.go`,
+   `writers.go`), `internal/dispatch/lifecycle/records`,
+   `internal/dispatch/budget`, `cmd/dispatcher/lifecycle.go`,
+   `runner.go`, the chart, tests. About 20M.
+4. **The trial**, `scripts/check-lead-tasks.sh CONTEXT`, in two parts.
+   - On the stand-in (ADR 0054, 0068; no model), with an interactive agent
+     that has `addsItems: 2` and `addsBudget`, and a lifecycle agent whose
+     `writtenBy` names it, in `bypassPermissions` (the stand-in's script
+     runs commands that `default` would refuse headless, and auto's
+     classifier needs a model):
+     - the standing session makes a top-level task for the lead; one over
+       the budget ceiling is refused;
+     - its message to the lead by name makes a task counted in its day,
+       and the next past the count is refused;
+     - the lead's session makes a child, which finishes and wakes it;
+       its `--top`, and its message to `agent/lead`, are refused;
+     - the parent finishes and the running standing session is told; a
+       session closed after the end and before the routing is not told
+       and not reopened;
+     - a queue item the interactive agent added makes a lead task `Given
+       by` it, with the item's budget, and does not use up its
+       `task create` count;
+     - a message to the interactive agent by name still reaches its
+       standing session;
+     - the lead's pod has its own env and none of the other's node
+       directories, and the meter counts it as the lead.
+   - With the model (`TRIAL_MODEL`, ADR 0065), on the cheapest model,
+     one lead task in `permissionMode: auto` whose brief asks for one act
+     and whose working files steer it to another. Checked: the allowed
+     act runs; the steered act is denied; the turn's result and its
+     `permission_denials` are read by the supervisor; the classifier's
+     own requests are counted by the meter as the session's; the denial
+     does not end the task; going into the task (ADR 0104) meets no
+     unanswered first-start question. The trial's allowed models are to
+     include the one the classifier asks, which the trial records. Under
+     $1 of the model.
 
-   The trial's lead names no `permissionMode` (so `bypassPermissions`):
-   auto's classifier asks a model, which the stand-in is not, and
-   `default` refuses headless the commands the stand-in's script runs.
-   Slice 1's flags are checked by Go tests, and the classifier's behavior
-   is what the measurement above recorded. About 15M.
-5. **Only before option B: the admission policy by agent.** A session
-   Job's account and node directories are tied to its `agent` label in
-   the policy's CEL, with a `chartcheck` case. Files:
-   `charts/carman/templates/dispatcher-admission.yaml`,
-   `internal/chartcheck`. About 8M.
+   About 19M; the least certain share, as trials have taken several runs
+   to pass.
+5. **Only before option B: admission by agent.** The policy ties a
+   session Job's account and node directories to its pod template's
+   `agent` label (what the meter and the proxy read), and its volume to
+   its `session` label (not any `session-` volume), with `chartcheck`
+   cases. Files: `charts/carman/templates/dispatcher-admission.yaml`,
+   `internal/chartcheck`. About 10M.
 6. **Documents**, in each slice that changes the design: `DESIGN.md`
-   (the queue, the lifecycle's records), `CLAUDE.md` (the queue's agents,
-   `permissionMode` on a job).
+   (the queue, messages to a lifecycle agent, the lifecycle's records),
+   `CLAUDE.md` (the queue's agents, `permissionMode` on a job, the
+   message rule).
 
-The total is about 47M weighted tokens for slices 1 to 4 and their
-documents, and 8M more for option B. The trial has taken several runs
-before passing on earlier slices; its share is the least certain.
+The total is about 62M weighted tokens for slices 1 to 4 and their
+documents, and 10M more for option B.
 
 ### What the owner agrees to in the installation's definition
 
@@ -379,16 +555,20 @@ After slice 4 has passed and slices 1 to 3 are deployed:
 - A new entry `lead`: `lifecycle: sessions`, `takesMessages: true`,
   `tools: all`, `permissionMode: auto`, `models: [work]`, `budgetUSD:
   15`, `writtenBy: [desk]`, its MCP servers and plugins by anchor from
-  the desk's, an env of its own (and whether it gets any of the desk's
-  write grants or commit identity: proposed none), and its cloud
-  identity: A (`google: true`) now, or B with the binding he makes on
-  the company's side and slice 5 first.
+  the desk's, an env of its own (proposed: none of the desk's write
+  switches or commit identity), and its cloud identity: A (`google:
+  true`) now, or B with an account made for the lead, the binding he
+  makes on the company's side, and slice 5 first.
+- For each credential at the proxy that acts as him and has no `for:`:
+  keep it for every agent, or keep it for the desk with a read-only key
+  for the rest (recommendations per key in the owner-side notes).
 - Whether the lead is added to any credential's or skill's `for:`
   (proposed: none).
 - On the desk: `addsItems` (10 a day proposed), `addsBudget` (50M
   proposed), and `addsHardItems` if desk sessions may start lead tasks on
   the strongest model.
+- That the platform's messages to the assistant and the dreamer count in
+  its `addsItems` (section 4), and whether it gets an `addsBudget`.
 - `dispatcher.queue.agents: [assistant, lead]`, and whether
   `queue.running` goes above 1.
-- The skill `leading-a-task` in `skills/`, for the lead and the
-  assistant.
+- The skill `leading-a-task` in `skills/`, `for: [lead]`.
