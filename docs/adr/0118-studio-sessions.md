@@ -485,8 +485,9 @@ with no setting.
 
 - **Node directories** reach the pod as they reach the desk's
   (`agents.yaml:19, 271-276, 369-374`). The Job policy admits them for a
-  lifecycle agent (`dispatcher-admission.yaml:38-41`); as built, only for
-  that agent's Jobs (slice 4). With one node, a
+  lifecycle agent; as built, only for that agent's Jobs (slice 4;
+  `dispatcher-admission.yaml`, the held maps and the node directories'
+  rule). With one node, a
   node directory is the same wherever the pod runs. On several nodes it
   would not be (ADR 0099 already lists one node as unproven).
 - **Plugins** are installed at each pod start: the home is new each time
@@ -693,7 +694,11 @@ about 20M).
    Job, by its agent label; a template's, by that label, or by its `app`
    label (`agent-NAME`) where it has no agent label; a volume job, never.
    An attended entry's are never for a template's Job, because it is not
-   run as one. A render with no such entry is the same as before.
+   run as one. So a Job that is not a session's, made from an attended
+   entry's CronJob, is refused on purpose: the dispatcher makes none (an
+   attended agent's top-level tasks are the owner's conversations), and
+   the owner's own `kubectl create job --from` is not the dispatcher's
+   account. A render with no such entry is the same as before.
    `scripts/check-dispatcher-admission.sh` tries both on a cluster. The
    label is the dispatcher's to set, as for `workFrom`: the rule stops a
    Job made from the wrong template, not a dispatcher that forges labels.

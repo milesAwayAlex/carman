@@ -26,6 +26,9 @@ k=(kubectl --context "$context")
 ns="admission-trial-$(od -An -N3 -tx1 /dev/urandom | tr -d ' \n')"
 as=(--as "system:serviceaccount:$ns:dispatcher")
 parts="deletes volumes jobs"
+# The Job policy again with one of its held maps empty (review C2 of the
+# held accounts), for the cluster's type check only: no binding.
+held_only="sessions templates"
 
 echo "server: $("${k[@]}" version -o json | sed -n 's/.*"gitVersion": "\(.*\)".*/\1/p' | tail -1)"
 "${k[@]}" api-resources --api-group=admissionregistration.k8s.io -o name | grep -qx validatingadmissionpolicies.admissionregistration.k8s.io ||
@@ -36,8 +39,11 @@ cleanup() {
         "${k[@]}" delete validatingadmissionpolicybinding "dispatcher-$p-$ns" --ignore-not-found >/dev/null || true
         "${k[@]}" delete validatingadmissionpolicy "dispatcher-$p-$ns" --ignore-not-found >/dev/null || true
     done
+    for v in $held_only; do
+        "${k[@]}" delete validatingadmissionpolicy "dispatcher-jobs-$ns-$v" --ignore-not-found >/dev/null || true
+    done
     "${k[@]}" delete namespace "$ns" --ignore-not-found --wait=false >/dev/null || true
-    echo "removed: namespace $ns, the policies and bindings dispatcher-{${parts// /,}}-$ns"
+    echo "removed: namespace $ns, the policies and bindings dispatcher-{${parts// /,}}-$ns, the policies dispatcher-jobs-$ns-{${held_only// /,}}"
 }
 trap cleanup EXIT
 
@@ -51,8 +57,20 @@ trap cleanup EXIT
 helm template t charts/carman --namespace "$ns" --set memory.image=m:0 --set agent.image=a:0 \
     --set dispatcher.image=d:0 --set backup.enabled=true --set backup.repository=r --set sessions.cache.storage=1Gi \
     --set cloud.google.audience=aud \
-    --set-json 'agents=[{"name":"w","lifecycle":"sessions"},{"name":"platform","interactive":true},{"name":"director","lifecycle":"attended","tools":"all","workFrom":"platform"},{"name":"desk","interactive":true,"google":{"serviceAccount":"desk@x"},"hostPaths":["/srv/shared"]},{"name":"studio","lifecycle":"attended","tools":"all","account":"desk","google":{"serviceAccount":"desk@x"},"hostPaths":["/srv/shared"]},{"name":"h","schedule":"0 * * * *","hostPaths":["/srv/h"]}]' \
+    --set-json 'agents=[{"name":"w","lifecycle":"sessions","hostPaths":["/srv/w"]},{"name":"platform","interactive":true},{"name":"director","lifecycle":"attended","tools":"all","workFrom":"platform"},{"name":"desk","interactive":true,"google":{"serviceAccount":"desk@x"},"hostPaths":["/srv/shared"]},{"name":"studio","lifecycle":"attended","tools":"all","account":"desk","google":{"serviceAccount":"desk@x"},"hostPaths":["/srv/shared"]},{"name":"h","schedule":"0 * * * *","hostPaths":["/srv/h"]}]' \
     --show-only templates/dispatcher-admission.yaml | "${k[@]}" apply -f - >/dev/null
+# Held for sessions only (an attended agent's node directory), and for
+# templates only (a job's): the other map is empty.
+for v in $held_only; do
+    case "$v" in
+        sessions) agents='[{"name":"w","lifecycle":"sessions"},{"name":"studio","lifecycle":"attended","tools":"all","hostPaths":["/srv/shared"]}]' ;;
+        templates) agents='[{"name":"w","lifecycle":"sessions"},{"name":"h","schedule":"0 * * * *","hostPaths":["/srv/h"]}]' ;;
+    esac
+    helm template t charts/carman --namespace "$ns-$v" --set memory.image=m:0 --set agent.image=a:0 \
+        --set dispatcher.image=d:0 --set-json "agents=$agents" --show-only templates/dispatcher-admission.yaml |
+        awk -v want="dispatcher-jobs-$ns-$v" 'BEGIN { RS = "\n---\n" } /\nkind: ValidatingAdmissionPolicy\n/ && index($0, "name: " want "\n") { print; found = 1 } END { exit !found }' |
+        "${k[@]}" apply -f - >/dev/null || die "no Job policy rendered held for $v only"
+done
 
 # The dispatcher's account and the Role's rights on what is tried here.
 # Pods have a scheduler nobody runs, so they never start and go at once.
@@ -121,15 +139,15 @@ YAML
 objects | "${k[@]}" -n "$ns" apply -f - >/dev/null
 
 # The cluster's type check of each policy against the kinds it matches.
-for p in $parts; do
+for name in $(for p in $parts; do echo "dispatcher-$p-$ns"; done) $(for v in $held_only; do echo "dispatcher-jobs-$ns-$v"; done); do
     for i in $(seq 30); do
-        [ -n "$("${k[@]}" get validatingadmissionpolicy "dispatcher-$p-$ns" -o 'jsonpath={.status.observedGeneration}')" ] && break
-        [ "$i" = 30 ] && die "the policy dispatcher-$p-$ns was not type-checked in 30 seconds"
+        [ -n "$("${k[@]}" get validatingadmissionpolicy "$name" -o 'jsonpath={.status.observedGeneration}')" ] && break
+        [ "$i" = 30 ] && die "the policy $name was not type-checked in 30 seconds"
         sleep 1
     done
-    warnings="$("${k[@]}" get validatingadmissionpolicy "dispatcher-$p-$ns" -o 'jsonpath={.status.typeChecking.expressionWarnings}')"
-    [ -z "$warnings" ] || die "the policy dispatcher-$p-$ns has type warnings: $warnings"
-    echo "ok    dispatcher-$p-$ns type-checked with no warning"
+    warnings="$("${k[@]}" get validatingadmissionpolicy "$name" -o 'jsonpath={.status.typeChecking.expressionWarnings}')"
+    [ -z "$warnings" ] || die "the policy $name has type warnings: $warnings"
+    echo "ok    $name type-checked with no warning"
 done
 
 # A refusal counts only when a policy of these says it.
@@ -276,6 +294,14 @@ try allowed "a job's template mounts its own node directory" "${as[@]}" create "
     -f <(job a7 '{}' "serviceAccountName: agent, volumes: [{name: h, hostPath: {path: /srv/h}}], $plain" '{app: agent-h}')
 try refused="mounts a node directory" "another job's template mounts it" "${as[@]}" create "${d[@]}" \
     -f <(job a8 '{}' "serviceAccountName: agent, volumes: [{name: h, hostPath: {path: /srv/h}}], $plain" '{app: agent-w}')
+try refused="may not run as agent-desk" "studio's session Job with only its app label runs as the desk's account" "${as[@]}" create "${d[@]}" \
+    -f <(job a10 '{lifecycle: session}' "serviceAccountName: agent-desk, $plain" '{app: agent-studio}')
+try refused="mounts a node directory" "studio's session Job mounts its node directory with a trailing slash" "${as[@]}" create "${d[@]}" \
+    -f <(job a11 '{lifecycle: session}' "serviceAccountName: agent, volumes: [{name: s, hostPath: {path: /srv/shared/}}], $plain" '{agent: studio}')
+try allowed "a lifecycle agent's session Job mounts its own node directory, held for its sessions and its template" "${as[@]}" create "${d[@]}" \
+    -f <(job a12 '{lifecycle: session}' "serviceAccountName: agent, volumes: [{name: s, hostPath: {path: /srv/w}}], $plain" '{agent: w}')
+try refused="mounts a node directory" "a template's Job of w with h's app label mounts h's node directory" "${as[@]}" create "${d[@]}" \
+    -f <(job a13 '{}' "serviceAccountName: agent, volumes: [{name: h, hostPath: {path: /srv/h}}], $plain" '{agent: w, app: agent-h}')
 try refused="may not run as agent-desk" "a volume job runs as the desk's account" "${as[@]}" create "${d[@]}" \
     -f <(job a9 '{lifecycle: volume-job}' "serviceAccountName: agent-desk, $plain" '{agent: studio}')
 

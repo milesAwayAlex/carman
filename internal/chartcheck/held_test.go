@@ -16,6 +16,29 @@ const holding = `agents=[{"name":"desk","interactive":true,"google":{"serviceAcc
 	`{"name":"h","schedule":"0 * * * *","hostPaths":["/srv/h"]},` +
 	`{"name":"v","lifecycle":"sessions","google":{"serviceAccount":"v@x"}}]`
 
+// TestR6_NoEntryTakesAChartJobsName: an entry may not be named for the
+// warm job while it is on, nor for the usage reading's, whose CronJobs and
+// app labels would be the agent's to the Job policy (review C1 of the held
+// accounts).
+func TestR6_NoEntryTakesAChartJobsName(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		on, off []string
+		says    string
+	}{
+		{"warm", []string{"--set", "agent.warm.enabled=true", "--set", "agent.warm.repository=reg.example:5000/x"}, nil, "agents: warm: the name is the warm image's own job's"},
+		{"usage", []string{"--set", "usage.enabled=true"}, []string{"--set", "usage.enabled=false"}, "agents: usage: the name is the usage reading's own job's"},
+	} {
+		entry := `agents=[{"name":"` + c.name + `","schedule":"0 * * * *","hostPaths":["/srv/x"]}]`
+		if _, err := helmTemplate(t, append(slices.Clone(c.on), "--set-json", entry)...); err == nil || !strings.Contains(err.Error(), c.says) {
+			t.Errorf("an entry named %s with its job on: %v, want a failure saying %q", c.name, err, c.says)
+		}
+		if _, err := helmTemplate(t, append(slices.Clone(c.off), "--set-json", entry)...); err != nil {
+			t.Errorf("an entry named %s with its job off: %v", c.name, err)
+		}
+	}
+}
+
 // TestR6_AnEntrysAccountAndNodeDirectoriesAreHeldToItsAgent: the account
 // an entry's account: names, and an entry's own node directories, are
 // allowed only to a Job of the agents whose entries name them, a session's

@@ -453,8 +453,8 @@ the ADR: pods can write into one folder on the owner's machine.
   rights, while the dispatcher, proxy and meter still know it by its pod
   (ADR 0118). The chart makes each account once and fails the render
   where sharers name different identities. The Job policy admits an
-  account that `account:` names only to a Job whose agent label names
-  an entry that takes it.
+  account that `account:` names only to a Job of an entry that takes it:
+  by its `agent` label, or a template's Job with none by its `app` label.
 - **Worker language.** The Agent SDK ships for TypeScript and Python only.
   Either the worker entrypoint is a thin TS or Python program, or Go drives the
   `claude` CLI headless. Open.
