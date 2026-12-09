@@ -1,228 +1,294 @@
-# ADR new-attended-director: The platform's directing session is an attended conversation; its workers stay in the standing pod
+# ADR new-attended-director: The platform's directing session is an attended conversation; its workers are its children
 
-Status: Proposed (2026-12-09). Amends ADR 0118 (more than one attended
-agent; an attended agent may hold `addsItems`) and ADR 0053 (a standing
-pod opens a session that a message asks it to open, not only a remembered
-one). Supersedes nothing.
+Status: Proposed (2026-12-09). Amends ADR 0118 in two ways: there may be
+more than one attended agent, and an attended agent may hold `addsItems`.
+Supersedes nothing. Checked against main 108fcb5 and slice/studio-s2 at
+e5e8a2d.
 
 ## Context
 
 The owner, 2026-12-09: "proceed to move the director session onto the
-studio model". The platform's directing session runs today in the
-standing pod of the platform's interactive agent (ADR 0034), beside the
-worker sessions it opens there with `agent-open`. Once ADR 0118 is live,
-it is to run as the owner's conversations do: on a pod of its own,
-opened with `carman go --new NAME --in AGENT` and brought back with
-`carman go NAME`.
+studio model". Today the platform's directing session runs in the
+platform's standing pod (ADR 0034). Its workers (builders and reviewers)
+run beside it there: sessions it opens with `agent-open`, in bypass mode
+and with no budget. Once ADR 0118 is live, the directing session is to
+run as the owner's conversations do:
+- on a pod of its own;
+- opened with `carman go --new NAME --in AGENT`;
+- brought back with `carman go NAME`.
 
-It must keep the platform agent's reach and nothing more: this repository,
-the installation's definition, the platform's Kubernetes account and the
-proxy's keys. It gets no company tools and no cloud identity. It writes to
-the platform's worker sessions, the owner's sessions, the assistant and the
-dreamer. It adds queue items, hard ones included (`addsItems`,
-`addsHardItems`), and the owner's machine answers it. Its workers stay in
-the standing pod for now.
+Its work is handed out as an owner's conversation hands out its own:
+as child tasks of the conversation, run as the same agent (ADR 0118
+section 4, "as itself").
 
-What it uses today, and what a pod of an attended agent has instead,
-checked against main 108fcb5 and slice/studio-s2 at dbee13a:
+It keeps the platform agent's reach and nothing more:
+- this repository and the installation's definition;
+- the platform's Kubernetes account and the proxy's keys;
+- no company tools and no cloud identity.
+
+It writes to:
+- the platform's sessions;
+- the owner's sessions;
+- the assistant and the dreamer.
+
+It adds queue items, hard ones included (`addsItems`, `addsHardItems`).
+The owner's machine answers it.
+
+What a pod of an attended agent has in place of what the directing session
+uses today:
 
 | Used today | In the standing pod | On an attended agent's pod |
 |---|---|---|
-| The work tree: checkouts, worktrees of each slice, briefs and reviews the workers read and write | `~/work`, on the home claim | Not there. The home is an `emptyDir`, and a session Job may mount only `session-*` claims and the cache (`dispatcher-admission.yaml:197-200`). |
-| Opening a worker | `agent-open NAME DIR` in its own pod | Opens only in its own pod. `dispatcher attend` in the standing pod reopens only a remembered name (`attend.go:624`, exit 3). |
-| The definition | `agent-definition`, from the `installation` ConfigMap | The same, with `definition: true`; the mount is in the job template too (`agents.yaml:411`). Its clone is kept in `~/work/installation`. |
-| `child-harness` | Run as bypass, the pod's default | In the image. Under `permissionMode: auto` it refuses bypass and wider flags (ADR 0117). Its children are no wider than the pod. |
-| `/share` | The platform's folder | Its own agent's folder (ADR 0098). The Job policy admits it. The owner sees it under the new agent's name. |
-| Transcripts of earlier sessions, its own and its workers' | `~/.claude/projects` | Only its own conversation's (`/session/projects`). |
-| Memory, and the owner's word cited as his (`cmem note --human`) | The `laptop` role, as an interactive entry | `worker` by default (`agents.yaml:109`). That role may not cite a person (`internal/server/server.go:350`). `memoryRole: laptop` on the entry keeps today's role. |
-| Its Kubernetes account and the proxy's keys | `agent`. No key is held `for:` the platform alone. | The same: an entry with no `google` runs as `agent`. The Job policy admits `agent` for sessions. |
-| Being reached | `platform/NAME`; workers write to it as one of the platform's sessions | `AGENT/NAME` only. By name it is refused but from the owner and his machine (ADR 0118 section 4). Writers need it in their `writtenBy`, and it needs to be in theirs. |
+| The work tree: checkouts, slice worktrees, briefs and reviews | `~/work`, on the home claim | Not there: the home is an `emptyDir` (`agents.yaml:360`). A session Job may mount only `session-*` claims and the cache (`dispatcher-admission.yaml:194`). |
+| Its workers | `agent-open NAME DIR` in its own pod | Children of its conversation, each in a pod of its own, from the same template. |
+| The definition | `agent-definition`, from the `installation` ConfigMap | The same, with `definition: true` (the mount is in the job template too, `agents.yaml:412`). |
+| `child-harness` | The pod's mode, bypass | Under `permissionMode: auto` it refuses bypass and wider flags (ADR 0117). |
+| `/share` | The platform's folder | Its own agent's folder (ADR 0098), which the Job policy admits. |
+| Transcripts of earlier sessions | `~/.claude/projects` | Only its own conversation's and its children's (`/session/projects`). |
+| Memory, citing the owner's word (`cmem note --human`) | The `laptop` role | `worker` by default (`agents.yaml:109`), which may not cite a person (`internal/server/server.go:352`). `memoryRole: laptop` keeps today's role. |
+| Kubernetes account and the proxy's keys | `agent`; no key is held `for:` the platform alone | The same: an entry with no `google` runs as `agent`. |
+| Being reached | `platform/NAME` | `AGENT/NAME`. A message by name is refused except from the owner and his machine (ADR 0118 section 4). |
 
-What assumes one attended agent, or a name:
+What assumes one attended agent:
 
-- Nothing in code names a particular agent. `records.Service.Attended`,
+- Nothing in code names an agent. `records.Service.Attended`,
   `DISPATCHER_ATTENDED_AGENTS` and `message.Service.Attended` hold any
-  number of agents.
-- `carman go --new NAME` without `--in` takes the one attended agent
-  (`cmd/carman/conversation.go:52`). Once there are two, it fails and
-  asks for `--in`, so every new conversation of the owner's would need
+  number of attended agents.
+- `carman go --new` without `--in` takes the one attended agent
+  (`cmd/carman/conversation.go:53`). With two, it fails and asks for
   `--in`.
-- The chart refuses `addsItems`, `addsHardItems` and so `addsBudget` on
-  an attended entry (`dispatcher.yaml:314`). The reason it gives ("work it
-  hands on is a child of one") is about the owner's conversations. It
-  does not fit a directing session, whose work is to add the owner's
-  items. The rule that protects his conversations is a separate one: no
-  grant makes a top-level task *of* an attended agent, and no agent's
-  queue item names one (`records/service.go:744-752`, and the usability
-  check at `dispatcher.yaml:224`). That rule stays.
-- The pool `attended` (`sessions.attended.maxRunning`, slice 2) is one
-  pool for every attended agent. A conversation that is idle and
-  unattended can be asked to end to make room for his attach. A headless
-  wake waits while the pool is full.
+- The chart refuses `addsItems`, and so `addsHardItems` and `addsBudget`,
+  on an attended entry (`dispatcher.yaml:314`). What protects the owner's
+  conversations is a different rule: no grant makes a top-level task *of*
+  an attended agent, and no agent's queue item names one
+  (`records/service.go:744-752`, `dispatcher.yaml:224`). That rule stays.
+- There is one `attended` pool for every attended agent (slice 2). An
+  owner's attach to a full pool asks the oldest idle, unattended pod to
+  end. A headless wake waits for a place.
 
 ## Decision
 
 ### 1. A second attended agent, for directing
 
-The installation adds an attended agent for the directing session
-(`lifecycle: attended`, `tools: all`, `permissionMode: auto`,
-`definition: true`, `memoryRole: laptop`, no `google`, no `mcp`, no
-`plugins`). Its grant to add items moves to it from the platform's
-entry: only the directing session has ever used it. The owner-side notes
-give the entry. The directing conversation is opened by the owner once
-(`carman go --new NAME --in AGENT --dir /home/agent/work/...`). It is
-then brought back with `carman go NAME` and woken by messages while he
-is away, under ADR 0118 unchanged: no hand-over at compactions, no
-nudge, the owner alone closes it, and `AwayWords` on each headless turn.
+The installation adds an attended agent with the following entry:
+- `lifecycle: attended`, `tools: all`, `permissionMode: auto`;
+- `definition: true`, `memoryRole: laptop`;
+- no `google`, `mcp` or `plugins`.
+
+The grant to add items moves to it from the platform's entry. Only the
+directing session has used it.
+
+The owner opens the conversation once and comes back to it after that. It
+runs under ADR 0118 as it stands:
+- no hand-over at compactions;
+- no nudge;
+- only the owner closes it;
+- `AwayWords` on each headless turn.
+
+The owner-side notes give the entry.
 
 ### 2. The work tree is shared, at the same path
 
 A new word on an attended entry, `workFrom: AGENT`, names an interactive
-agent. The entry's pods then mount that agent's home claim
+agent. The entry's pods mount that agent's home claim
 (`home-agent-AGENT-0`) twice:
 
 - subpath `work`, read-write, at `/home/agent/work`;
 - subpath `.claude/projects`, read-only, at
   `/var/lib/agent/standing/projects`.
 
-The work tree is mounted at the same path, not linked: a worktree
-records absolute paths, and git resolves links when it writes them. So
-the director and its workers share checkouts, worktrees, briefs and
-reviews exactly as they do today, and messages stay messages.
+The tree is mounted at the same path, not linked: a worktree records
+absolute paths, and git resolves links when it writes them. The agent's
+directories for `--dir` (`DISPATCHER_ATTENDED_AGENTS`) gain
+`/home/agent/work`.
 
 The render fails when:
 - `workFrom` names an agent that is not interactive;
-- it is set on an entry that is not attended.
+- `workFrom` is on an entry that is not attended.
 
-The session Job policy admits the named claim for sessions. The
-dispatcher's list of directories for that agent (`--dir`,
-`DISPATCHER_ATTENDED_AGENTS`) gains `/home/agent/work`.
+**The Job policy** admits the claim only under all of these conditions
+(review S1):
+- the Job is a session's (`lifecycle: session`);
+- its pod's `agent` label is an entry whose `workFrom` names the claim's
+  agent;
+- every mount of the claim has subpath `work`, or has subpath
+  `.claude/projects` with `readOnly: true`.
 
-This works because the claim is `ReadWriteOnce` on a cluster of one
-node: every pod on a node may mount it. On several nodes, the volume's
-node pins the director's pods to the standing pod's node, which ADR 0099
-already lists as unproven.
+Any other session Job that mounts the claim is refused, as is any other
+subpath. The dispatcher's other Jobs keep today's rule: with backup on,
+they may mount every interactive home.
 
-### 3. A worker is opened in the standing pod by message
+`ReadWriteOnce` lets every pod on one node mount the claim. On several
+nodes, the volume's node pins these pods to the standing pod's node, as
+ADR 0099 already lists for node directories.
 
-`dispatcher send --open DIR [--model MODEL] AGENT/NAME 'BRIEF'` sends to a
-session of a standing agent that does not exist yet, and asks its pod to
-open it. The message waits as for a remembered session (`open`, ADR
-0053). `dispatcher attend` in that pod runs `agent-open [--model MODEL]
-NAME DIR` in place of `--reopen`, for a name that is not remembered, and
-the new session takes the brief as it starts. The opener's word
-(`AGENT_OPEN_HOW`, ADR 0091) names the sender's session.
+**Children inherit it.** The conversation's children are tasks of the same
+agent and run from the same template. Each child's pod mounts the tree
+read-write, takes the `laptop` role and the agent's grant, and runs in
+`auto`. That is what lets a child build and review in the worktrees as
+today's workers do.
 
-Allowed:
-- only to agents named in the standing entry's new `openedBy` list
-  (none by default);
-- with DIR within the pod's home;
-- a name already open or remembered is not opened again (the message
-  goes to it as now).
+**Auto mode is no boundary here.** While workers in the standing pod
+still run in bypass, they run what the director and its children write in
+the tree: hooks, scripts, test files. That is no worse than today, where
+the director runs in that pod. The ADR counts the review and the owner's
+merge, not auto mode, as the guard over the tree.
 
-Without this, the conversation could not start a worker. The owner
-could, from his machine (`carman go --new NAME --in platform`), or the
-director could ask a running worker to run `agent-open`. Both are
-stop-gaps.
-
-### 4. Several attended agents
+### 3. Several attended agents
 
 `sessions.attended.default` names the agent `carman go --new` takes
-without `--in`. The dispatcher marks it in the peers' `attended` flag. The
-pool stays one pool: the installation raises `maxRunning` by one for the
-directing conversation.
+without `--in`. The dispatcher gives it in the peers, as `attended:
+"default"`. `carman go --new` names it in its error when there are
+several attended agents and none is the default, and `carman go --list`
+marks it. There is still one pool, and the installation raises its size.
 
-### What changes for whom
+### 4. If children cannot work headless: the fallback
 
-The standing platform pod stays, for the workers. Its entry loses
-`addsItems` and `addsHardItems` and gains `openedBy` and the new agent
-in `writtenBy`. The new agent is added where the platform is named
-today:
-- the `writtenBy` of the owner's agents, the assistant and the dreamer;
-- the host's `writtenBy`;
-- `dispatcher.readers`;
-- `improvement.agents` and `messagesOf`;
-- the account holders' `agents`.
+The trial measures, on the cheapest model, whether auto mode lets a
+headless child do a builder's round and the director do a merge turn
+(slice 2). If it does not, workers stay in the standing pod, opened by
+message:
+- `dispatcher send --open DIR platform/NAME 'BRIEF'`;
+- `dispatcher attend` there runs `agent-open NAME DIR` for a name it does
+  not remember;
+- only agents in the standing entry's `openedBy` may ask;
+- there is a daily count, as for `addsItems`;
+- DIR must be within `~/work`.
 
-`proofAgents` stays as it is. No credential, key or cloud binding is
-added.
+That costs about 500 lines and is built only on that result.
+
+## What children need to work without the owner
+
+These are values for this installation (owner-side), sized for a
+director with two builders, two reviewers and one helper at a time.
+
+| Value | Default | Recommended | Why |
+|---|---|---|---|
+| `sessions.maxLive` | 5 | 6 | It counts one agent's sessions that hold a pod, children included. The conversation is in the attended pool and not counted. Five children and one decide child is six. The value applies to every agent. |
+| `sessions.maxRunning` | 6 | 7, then 8 once the desk retires | The pool of every lifecycle agent's session pods. The dreamer's and the assistant's runs share it with the director's children, and must not wait behind them at night. |
+| `sessions.attended.maxRunning` | 6 | 7 | Studio's six, plus the director. |
+| The entry's `resources` | | requests `{cpu: 250m, memory: 768Mi}`, limit `{memory: 6Gi}` | The children use it too. Eight pods at 768Mi, seven conversations at 1Gi, and the standing pods and services must fit the node's 19.5 GiB of requests. A strict run with the race detector fits in 6Gi. |
+| `sessions.cache.storage` | none | `20Gi` | Each child's pod starts with an empty Go cache, so every wake rebuilds everything. The cache is shared, `ReadWriteOnce` on one node. The trial times a cold and a warm `scripts/test.sh -run`. |
+| The conversation's `maxChildren` | 10, counting every child it has had | `100`, raised by the owner at the hand-over (`dispatcher task extend TASK --children 100`) | A conversation that lives for weeks reaches ten in days. No setting changes: it is one task's limit, and the owner gives it. |
+| Child budgets | `sessions.messageBudget`, 20M, when none is named | The director names one: about 25M for a builder of a slice the size of ADR 0117's slice 3 (about 1,100 lines cost about 20M), and 8M for a review round. | Slice 2 removed the cap under a task with no budget, so the director extends with `task extend`. |
+| The nudge | 30 minutes, fixed (`revive.go:230`) | No value. A child finishes its task at the end of each round, and the next round is a follow-up message (ADR 0101). | An open task with no turn is asked to finish after 30 minutes, and the owner is told after 60. `task state waiting` does not stop that. A finished task's follow-up is never nudged. |
+| `sessions.followUpBudget` | 5M | 10M | One review or fix round as a follow-up. |
+
+`/share/limits-audit.md` was not there when this was written. Its numbers
+replace these where they differ.
 
 ## The hand-over
 
-1. Slices 1 to 3 merged; ADR 0118 deployed; the entry deployed.
-2. The standing director writes a hand-over note to
-   `~/work/` and stops starting work:
-   - the open slices, each worker's session and what it waits on;
-   - pending owner decisions;
-   - the queue items it added.
-3. The owner opens the conversation, `carman go --new NAME --in AGENT
-   --dir /home/agent/work/carman`, and tells it to read the note.
-4. The new director tells each running worker its address. The old one
-   is closed in the standing pod (`agent-open --close`). Its window ends
-   and it is not remembered, so a late message to it waits, its sender
-   told after ten minutes (ADR 0075), and does not reopen it beside the
-   new one. Its transcript stays readable at
-   `/var/lib/agent/standing/projects`.
-5. The workers finish in the standing pod.
+1. Slice 1 is merged, ADR 0118 is deployed, and the entry and values are
+   deployed.
+2. The standing director stops starting work. It writes a hand-over note
+   to `~/work/` with:
+   - the open slices, and each worker's session and what it waits on;
+   - pending owner decisions.
 
-Later, the director's own children (ADR 0118 section 4), which mount the
-same work tree, could replace standing workers. That is not decided here.
+   It also carries over, or settles, what does not carry over by itself
+   (review S4):
+   - **Queue items and top-level tasks it added.** Their end is told to
+     its session by a message that never waits, so after the close
+     nobody hears it. The note lists each item's ID, and the new director
+     watches them in `dispatcher priority list`.
+   - **Timed messages** (`dispatcher timed`). The old director cancels
+     each one, and the note lists them for the new director to ask for
+     again.
+   - **The day's `addsItems` count.** The count is per agent, so moving
+     the grant starts it again at zero. The note says how many items the
+     old director added in the last 24 hours (and how many hard ones). The
+     new director adds no more than the rest of the day's grant.
+   - **Questions waiting for an answer.** The old director tells each
+     addressee to answer `director/NAME`.
+3. The owner opens the conversation, `carman go --new NAME --in AGENT --dir
+   /home/agent/work/carman`, raises its `maxChildren`, and tells it to
+   read the note.
+4. The new director tells each running worker its address. The old one
+   is closed with `agent-open --close`, so a late message to it waits and
+   its sender is told after ten minutes (ADR 0075). It is not reopened
+   beside the new one. Its transcript stays readable under
+   `/var/lib/agent/standing/projects`.
+5. The workers that are running finish in the standing pod. New work goes
+   to children. Once no standing worker is left, the standing pod holds
+   only the tree. Moving the tree off it, and retiring the pod, are a
+   later step.
+
+## Smaller points
+
+- `~/work/installation` is one clone for both pods. Only the director
+  proposes changes to the definition; the standing pod's sessions do not.
+- The `laptop` role lets a headless turn, or a child woken by an agent's
+  message, record a note as the owner's word. Today's standing director
+  can do that too. The dreamer's rule (ADR 0097) checks who opened the
+  conversation; the `laptop` role checks nothing.
 
 ## Slices
 
 Each slice is on its own `slice/` branch and merged when `scripts/test.sh
 --strict` passes.
 
-1. **Chart.**
-   - `workFrom`: the mounts, the Job policy, and `/home/agent/work` among
-     the agent's directories;
+1. **Chart and default.**
+   - `workFrom`, with its mounts, its directories and the narrowed Job
+     policy;
    - `addsItems`, `addsHardItems` and `addsBudget` allowed on an attended
      entry;
-   - `sessions.attended.default`.
+   - a second attended entry;
+   - `sessions.attended.default` through to the peers and `carman go`.
 
-   Check: `internal/chartcheck` tests. They render the two mounts, the
-   policy's claim and the directories; they refuse a bad `workFrom`; and
-   they show an attended agent's grant usable only through an agent that
-   is not attended, while the records still refuse a top-level task of an
-   attended agent. About 200 lines.
-2. **Opening by message.**
-   - `send --open`, its wait, and `openedBy`;
-   - `attend` running `agent-open NAME DIR`, the opener recorded;
-   - `carman go --new` taking the default.
+   Check: `internal/chartcheck` tests. They render the mounts, the
+   directories and the policy; refuse a bad `workFrom`; and show the
+   grant usable only through an agent that is not attended, while the
+   records still refuse a top-level task of an attended agent. Dispatcher
+   and `cmd/carman` tests cover the default. About 300 lines.
+2. **A trial.** `scripts/check-attended-director.sh CONTEXT`: a sandbox
+   trial with a standing agent and an attended agent with `workFrom`.
+   - **On the stand-in, no model:**
+     - the conversation opened in `/home/agent/work`;
+     - a file and a worktree made in either pod are usable in the other;
+     - a child's pod mounts the tree;
+     - a queue item added from the conversation;
+     - a message each way with a standing session;
+     - the pod ended after its grace and woken by a message;
+     - as a server dry run (as `check-sandbox-volumes.sh` does), the
+       policy refuses another agent's session Job with the claim, a
+       mount with another subpath, and `projects` mounted read-write.
+   - **With `--model` (M1), run by the directing session, not the
+     builder:** on the cheapest model the trial's meter allows, under
+     `permissionMode: auto`, headless:
+     - a child's builder round: a worktree on a slice branch, an edit,
+       `go test` of one package, a commit, and a `kubectl --context
+       sandbox` check;
+     - then the conversation, woken by the child's end, merges the branch
+       with `--no-ff` and runs the same test.
 
-   Check: the `message` and `cmd/dispatcher` attend tests with a fake
-   `agent-open`, refused, opened and already-open, and `cmd/carman`
-   tests. About 500 lines.
-3. **A trial.** `scripts/check-attended-director.sh CONTEXT`: a sandbox
-   trial with a standing agent and an attended one with `workFrom`, on
-   the stand-in (no model). It checks:
-   - the conversation opened in `/home/agent/work`;
-   - a file and a worktree made in either pod, usable in the other;
-   - a queue item added from the conversation;
-   - a message each way with a standing session;
-   - a worker opened with `--open`, taking its brief;
-   - the pod ended after its grace and woken by a worker's message.
+     It records any denial (`denials` on the session's record) and the
+     meter's counts. ADR 0117's run made 9 requests for about 0.003 USD.
+     A builder round reads a repository and runs tests, so expect about
+     40 to 100 requests and under 1 USD at list price.
 
-   About 300 lines.
-4. **Owner-side.** The entry, the lists, `openedBy`, the pool's size;
-   the hand-over. Outside this repository.
+   About 400 lines.
+3. **Owner-side.** The entry, the lists and the values above; the
+   hand-over. Outside this repository.
 
-About 1,000 lines, roughly 30M weighted tokens with reviews (scaled
-from ADR 0118's slices).
+About 700 lines, roughly 20M weighted tokens with reviews. The fallback
+(section 4) adds about 500 lines, only if M1 fails.
 
 ## Considered
 
-- **A clone in `/session/work` and messages only.** Briefs fit a message
-  (64 kB), but the workers' commits are not pushed. The director could
-  then neither review nor merge their branches.
-- **A node directory for the work tree.** It means moving `~/work` and
-  every worktree's recorded path. The claim is already where the tree is.
-- **`kubectl exec` into the standing pod to run `agent-open`.** It needs
-  `pods/exec` on the installation's namespace for the agents' account:
-  new access, and to every pod.
+- **Standing workers, opened by message.** This is section 4, kept as the
+  fallback. It needs a new path from a headless wake to an unbudgeted
+  bypass session, which then needs its own count (review S2).
+- **A clone in `/session/work` and messages only.** Workers' commits are
+  not pushed, so the director could neither review nor merge them.
+- **A node directory for the tree.** It means moving `~/work` and every
+  worktree's recorded path.
+- **`kubectl exec` into the standing pod.** It needs `pods/exec` for the
+  agents' account: new access, to every pod.
 - **Keeping the grant on both entries.** It doubles the daily count the
   owner set.
 
 ## Open points for the owner
 
-None need new access or a credential.
+None need new access or a credential. The values in "What children need"
+are his to set at the deploy.
