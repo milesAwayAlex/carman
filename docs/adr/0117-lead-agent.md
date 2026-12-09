@@ -92,8 +92,10 @@ entry's alone (ADR 0093). On a job with `tools: all` it is given as
 `CMEM_ROUTINE_PERMISSION_MODE`, and `cmem routine --flags` then gives
 `--permission-mode MODE` in place of `bypassPermissions`. The chart fails
 it, naming the entry, on a job whose tools are `memory` or named (ADR
-0061). A session's flags are kept in its profile at its first start
-(ADR 0099), so a change of mode applies to sessions started after it.
+0061). A session's profile keeps the flags of its first start for the
+record (ADR 0099), but its turns take the agent's current flags, read
+in each new pod, so a change of mode reaches every session of the agent
+at its next pod.
 `agent-resume` of a kept conversation takes the mode through the same
 flags.
 
