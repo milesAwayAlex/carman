@@ -510,9 +510,12 @@ there.
    the outer call that starts it. `child-harness` there starts the child
    with `--setting-sources user` (measured: a project's or local settings
    in the directory gave a headless child their mode, `acceptEdits`;
-   with it, `default`), and refuses the flags that give a child another
-   mode, allow rules, settings, setting sources, a prompt tool, MCP
-   servers or plugins. `claude -p` run directly has none of that.
+   with it, `default`) in the pod's own home, whatever `HOME` or
+   `CLAUDE_CONFIG_DIR` its caller gives, and refuses the flags that give
+   a child another mode, allow rules, settings, setting sources, a prompt
+   tool, MCP servers or plugins. `claude -p` run directly has none of
+   that, and neither guard looks at subagents a child is given with
+   `--agents`: both are left to the outer call's classifier.
    Files: `charts/carman/templates/_helpers.tpl`,
    `agents.yaml`, `internal/cli/routine.go`, tests, the chart checks in
    `scripts/test.sh`. About 5M.

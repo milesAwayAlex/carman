@@ -1683,10 +1683,12 @@ What an agent can be given, each by a line in its entry:
   are. That closes bypass only: what stops a session from starting a
   harness without the classifier any other way (`claude -p` in a cloned
   repository whose settings allow everything) is the classifier of the
-  call that starts it. `child-harness` there starts the child with the
-  home's settings only (`--setting-sources user`) and refuses the flags
-  that would answer its prompts for it (another mode, allow rules,
-  settings, setting sources, a prompt tool, MCP servers, plugins). A change of mode reaches a run or a session
+  call that starts it, and so are subagents a child is given with
+  `--agents`. `child-harness` there starts the child with the settings of
+  the pod's own home only (`--setting-sources user`, whatever `HOME` or
+  `CLAUDE_CONFIG_DIR` its caller gives) and refuses the flags that would
+  answer its prompts for it (another mode, allow rules, settings, setting
+  sources, a prompt tool, MCP servers, plugins). A change of mode reaches a run or a session
   in its next pod: a session's record keeps the flags it began with, and
   its turns take the agent's current ones.
 - `mcp`. MCP servers by name. One given an address is a remote server, and
