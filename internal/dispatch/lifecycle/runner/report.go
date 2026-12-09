@@ -187,8 +187,16 @@ func (r *Runner) Report(ctx context.Context, agent, pod string, rep Report) (any
 		if rep.Failed {
 			detail["failed"], detail["reason"] = true, clip(rep.Reason, 300)
 		}
-		if len(rep.Denials) > 0 {
-			detail["denials"] = rep.Denials
+		if n := len(rep.Denials); n > 0 {
+			// At most twenty, each name clipped, and how many there were.
+			names := make([]string, 0, min(n, 20))
+			for _, d := range rep.Denials[:min(n, 20)] {
+				names = append(names, clip(d, 80))
+			}
+			detail["denials"] = names
+			if n > 20 {
+				detail["denials_all"] = n
+			}
 		}
 		change = func(x *Session) error {
 			x.Tier, x.Activity = records.TierPod, records.Idle

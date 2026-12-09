@@ -889,4 +889,20 @@ func TestADenialIsRecordedAndFailsNothing(t *testing.T) {
 	if !found {
 		t.Errorf("the idle event does not name the denied tools")
 	}
+	// A turn that was refused again and again: the first twenty, and the count.
+	many := make([]string, 25)
+	for i := range many {
+		many[i] = fmt.Sprintf("T%d", i)
+	}
+	h.report(t, "p1", Report{Session: sid, Kind: KindTurn})
+	h.report(t, "p1", Report{Session: sid, Kind: KindIdle, Denials: many})
+	found = false
+	for _, e := range h.mem.Events() {
+		if strings.HasSuffix(e.Type, ".idle") && strings.Contains(string(e.Data), `"T19"],"denials_all":25`) && !strings.Contains(string(e.Data), `"T20"`) {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("the idle event does not clip a long list of denials to twenty and their count")
+	}
 }
