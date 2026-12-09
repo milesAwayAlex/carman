@@ -910,8 +910,12 @@ tree. The Job policy admits that claim to a session's Job only where the
 Job's pod label names an agent whose `workFrom` names it, and each mount
 of it only as those two, never as a device; a Job of another kind mounts
 a standing home only as the backup's, read-only. These rules are rendered only where
-an entry names `workFrom`, which needs the Job policy. Its
-workers are the conversation's children, which mount the same tree.
+an entry names `workFrom`, which needs the Job policy
+(`scripts/check-dispatcher-admission.sh CONTEXT` tries them on the
+cluster). Its workers are the conversation's children, which mount the
+same tree (`scripts/check-attended-director.sh CONTEXT` tries it all in a
+trial, and with `model` the cheapest model's builder round and merge in
+auto).
 
 While he is away (slice 2): a conversation is never handed over (not at
 compactions, nor by its session's `task handover`), not compacted by the

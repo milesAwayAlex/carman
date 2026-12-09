@@ -140,6 +140,14 @@ must come from the rule expected, by its message. (A subpath with `..`, and a vo
 both mounted and taken as a device in one container, the API refuses
 before any policy.)
 
+The gate passed for the rules at 038652f (2026-12-09, on the owner's
+machine against the local cluster, Kubernetes v1.36.6+k3s1): exit 0,
+all 42 tries as wanted. The three policies type-checked with no warning.
+w1, w12 and w13 were allowed; w2 to w11, w14 and w15 were refused, each
+by the policy expected. w16 and the matching of each refusal to its
+rule's words came later and have not yet run on a cluster. The script
+must run again whenever these rules change.
+
 What the policy holds is the dispatcher's own Jobs, against its own
 mistakes. The `agent` label it reads is set by the dispatcher, from the
 CronJob template. A dispatcher that set the label itself could pass the
@@ -183,10 +191,15 @@ the volume. Only the standing pod can make that link, and it holds the
 whole home already. The mount is the standing pod's own tree, as that pod
 keeps it.
 
-**A missing directory.** The kubelet makes a missing subpath directory as
-root, which the standing agent could then not write. Both `work` and
-`.claude/projects` exist in a home that has run a session. The trial
-checks that neither is made root-owned.
+**A missing directory.** The kubelet makes a missing subpath directory.
+This ADR first guessed it would be root's and closed to the standing
+agent. The trial found otherwise (2026-12-09, k3s, the pod's `fsGroup`
+10001): both were made `root:10001`, mode `2777`. That is setgid and
+writable by all, so the standing agent writes them. The standing pod's
+start now makes both itself (`agent-session`), so the kubelet makes
+neither unless the director's pod starts first. The trial removes both
+before the conversation's first pod and checks that the standing agent
+can write them after.
 
 ### 3. Several attended agents
 
@@ -356,7 +369,8 @@ Each slice is on its own `slice/` branch and merged when `scripts/test.sh
      read-only as an agent's account), the director's template as a Job
      that is not a session's, and the backup's read-write Job refused,
      each by the rule expected. It runs on the owner's machine and must pass
-     before any deploy with `workFrom`.
+     before any deploy with `workFrom`. It passed at 038652f (w1 to w15;
+     section 2).
    - `scripts/test.sh` renders an attended agent with a grant usable
      through the queue's agent. It refuses one whose grant only another
      attended agent's `writtenBy` names.
@@ -378,9 +392,9 @@ Each slice is on its own `slice/` branch and merged when `scripts/test.sh
      - a queue item added from the conversation;
      - a message each way with a standing session;
      - the pod ended after its grace and woken by a message;
-     - as a server dry run (as `check-sandbox-volumes.sh` does), the
-       policy refuses another agent's session Job with the claim, a
-       mount with another subpath, and `projects` mounted read-write.
+     - the server dry runs of the policy are
+       `check-dispatcher-admission.sh`'s (section 2), not the trial's: a
+       sandbox cannot make a cluster-scoped policy, and `trial.sh` drops it.
    - **With `--model` (M1), run by the directing session, not the
      builder:** on the cheapest model the trial's meter allows, under
      `permissionMode: auto`, headless:
@@ -394,6 +408,33 @@ Each slice is on its own `slice/` branch and merged when `scripts/test.sh
      meter's counts. ADR 0117's run made 9 requests for about 0.003 USD.
      A builder round reads a repository and runs tests, so expect about
      40 to 100 requests and under 1 USD at list price.
+
+   As built (`scripts/check-attended-director.sh`, about 470 lines):
+   - The stand-in part first removes the standing home's `work` and
+     `.claude/projects`, so the conversation's first pod has the kubelet
+     make them. It checks that the standing agent can write both (they
+     came `root:10001`, mode `2777`), then restarts the standing pod,
+     whose processes ran in the removed `~/work`.
+   - The owner opens the conversation with `carman go --new main --in
+     director --dir /home/agent/work`, types a turn, and leaves. The pod
+     mounts the claim only as the two subpaths, and is gone a grace later.
+   - A message from a standing session wakes it headless. In that turn it
+     reads the standing pod's files and worktree, makes a worktree of its
+     own, finds the transcripts read-only, adds a queue item for `w`,
+     makes a child, and writes to that standing session.
+   - The child's pod mounts the tree, and the child commits in the
+     director's worktree. Its end wakes the conversation, which merges
+     with `--no-ff`.
+   - The standing pod uses the director's worktree and owns every file in
+     the tree. The item runs as `w`'s task, added by the conversation's
+     session, and the pod is gone again after the last turn.
+   - `trial.sh` now names a claim a StatefulSet makes as
+     `TEMPLATE-PREFIXSET-N`, so `workFrom` mounts the standing home in a
+     trial.
+   - The model part is M1 as above: the owner's brief by message, its
+     verdict from the merge on main (both parents, `slice/m1` second) and
+     `go test` there run by the check itself. It is inconclusive where a
+     denial says the classifier was not answered.
 
    About 400 lines.
 3. **Owner-side.** The entry, the lists and the values above; the
