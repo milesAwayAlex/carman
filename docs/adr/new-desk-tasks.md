@@ -206,7 +206,11 @@ task:
 - **From the owner or his machine**: as today.
 - **From a session of the same agent** (a lifecycle session writing to
   its own agent): refused when sent. The refusal says to make a child
-  (`dispatcher task create`). Work a task starts stays in its tree.
+  (`dispatcher task create`) for more work, and to write to its own
+  session (`session/ID`) for a reminder. Work a task starts stays in its
+  tree. A timed message (`dispatcher send --at`, ADR 0074) to its own
+  agent is refused when it is asked for, and checked again when it is
+  sent.
 - **From another agent**: a top-level task under the sender agent's
   `addsItems`, counted in its day of tasks with `task create`'s. Its
   budget is `sessions.messageBudget`, at most the sender's `addsBudget`.
@@ -214,6 +218,12 @@ task:
   no `addsItems` cannot start tasks by message: refused when sent, saying
   so. The count is checked again when the message is routed; past it,
   the message is refused then and the sender told.
+- **A brief the improvement loop vouches for** (`SendVouched`, ADR
+  0058): as today, not counted. It has passed the owner's gate (his
+  agreement, the loop's budget for the day, room in usage), and its
+  sender, the surveyor, has no grant. Counting it would refuse every
+  brief the owner agreed to once the loop's addressee is a lifecycle
+  agent.
 - Answers and messages to a session are unchanged: they go to that
   session (a wake or a follow-up, ADR 0099, 0101).
 
@@ -275,7 +285,8 @@ is the owner's (ADR 0095).
 
 - **A top-level task made by a session tells that session when it
   ends**, and so does a queue item's task tell the session that added
-  it. The message carries its first line and how to read its report. It
+  it. A task made of a message tells its sender by its answer only (ADR
+  0099), not a second time as its creator. The message carries its first line and how to read its report. It
   is of a kind that never waits (`FromDispatcherIfRunning`): routed to a
   session that is running, it is delivered as any message is; to one
   that is not, it is recorded as not told and never waits, so nothing
@@ -313,10 +324,9 @@ rule:
   owner is told with `notify-owner`. A brief cannot waive the review.
 - A child's brief carries only acts its parent's brief asked for. An act
   that is destructive, goes out or changes production is never handed to
-  a child unless the owner's own words asked for it, quoted with their
-  source. A child's task is `Given by: session/...`, so it cannot merge,
-  post or change production on its own brief. Only the top task can, on
-  the owner's own words.
+  a child: a child's task is `Given by: session/...`, which is not the
+  owner's word. The top task does such an act itself, and only on the
+  owner's own words.
 - Writing as the owner includes requests to his tools made by hand
   (an HTTP client in a shell), not only MCP tools labelled as writing.
 - Merging is for the brief, in the owner's words, to ask for.
@@ -437,6 +447,17 @@ Second review (of the lead):
 | C9 | The sandbox reaches the internet | Stated in 1. A per-agent sandbox switch is later work. |
 | C10 | A first-start question under auto | The trial goes into a lead task under auto; `answerFirstStart` answers any question it finds (slice 4). |
 
+Third review (ready to build):
+
+| | Finding | Now |
+|---|---|---|
+| S1 | The improvement loop's vouched briefs | Exempt, as today (4); a test in slice 3 names it. |
+| S2 | `for:` breaks clients that do not ask by key | The owner-side notes list, per key, what would break and what is needed first. In the repository: slice 6. |
+| S3 | A message's task tells its sender twice | Its answer only (6). |
+| C1 | The skill's quoting rule | Such acts never go to a child (7, the skill). |
+| C2 | Timed reminders to the agent's own name | Refused when asked for; the refusal points to `session/ID` (4). |
+| C3 | A kept key that is renewed | Slice 6, with its `chartcheck` case. |
+
 ## Consequences
 
 - The owner gives the company's tools a headless agent. With option A
@@ -481,20 +502,24 @@ there.
 2. **The queue's agents and an item's budget.** `queue.agents` (the
    chart and its check); `Item.Agent` and `Item.Budget`; `--agent` and
    `--budget` on `priority add` and `carman queue add`; the list, ADR
-   0115's rule and `addsBudget` at the add; `SendOptions.Budget` through
+   0115's rule at the add; `SendOptions.Budget` through
    `SendQueued` to the task; the queue sending and waiting per item;
    `ownWork` by `queue.started`; the agent in `priority list` and `carman
-   top`. Files: `charts/carman/templates/dispatcher.yaml`,
+   top`. The cap of an item's budget by `addsBudget` is slice 3's, with
+   the word. Files: `charts/carman/templates/dispatcher.yaml`,
    `internal/dispatch/budget`, `internal/dispatch/message`,
    `cmd/dispatcher/queue.go`, `priority.go`, `runner.go`, `main.go`,
    `cmd/carman/views.go`, `top.go`, tests. About 18M.
 3. **Messages and records.** Section 4's rule (a lifecycle session's
    message to its own agent refused; another agent's counted under its
-   grant and capped; none without a grant), with tests that name the
-   assistant's case; the giver fields of an item's task; the creator and
+   grant and capped; none without a grant; a vouched brief exempt; a
+   timed message to its own agent refused when asked for), with tests
+   that name the assistant's case and the vouched brief; the giver fields of an item's task; the creator and
    the adder told by a message that never waits, `Attending` and the
    unheard notice skipping it; a session required to create from a
-   standing pod; `addsBudget` (the chart's word, `DISPATCHER_ITEM_ADDERS`).
+   standing pod; a message's task telling its sender by its answer only;
+   `addsBudget` (the chart's word, `DISPATCHER_ITEM_ADDERS`, the cap on
+   tasks, messages' tasks and items).
    Files: `internal/dispatch/message` (`message.go`, `attend.go`,
    `writers.go`), `internal/dispatch/lifecycle/records`,
    `internal/dispatch/budget`, `cmd/dispatcher/lifecycle.go`,
@@ -540,13 +565,34 @@ there.
    its `session` label (not any `session-` volume), with `chartcheck`
    cases. Files: `charts/carman/templates/dispatcher-admission.yaml`,
    `internal/chartcheck`. About 10M.
-6. **Documents**, in each slice that changes the design: `DESIGN.md`
+6. **Only before the owner keeps a renewed key for named agents:
+   kept and renewed keys.** Today the chart refuses `for:` on a key a
+   renewal writes, and an HTTP MCP entry asks for a kept key only on the
+   `Authorization` header. The slice lets a renewed key be kept (the
+   renewal writes it, the proxy puts it on only for the named agents that
+   ask), and has an MCP entry ask for a kept key on any header its host's
+   credentials name (a second header, as an identity-aware proxy's).
+   `chartcheck` cases: a renewed and kept key renders, is reloaded when
+   renewed, and is not put on another agent's request. Files:
+   `charts/carman/templates/_egress.tpl`, `egress.yaml`, the MCP block of
+   `agents.yaml`, `internal/chartcheck`. About 8M.
+7. **Documents**, in each slice that changes the design: `DESIGN.md`
    (the queue, messages to a lifecycle agent, the lifecycle's records),
    `CLAUDE.md` (the queue's agents, `permissionMode` on a job, the
    message rule).
 
 The total is about 62M weighted tokens for slices 1 to 4 and their
-documents, and 10M more for option B.
+documents, 10M more for option B, and 8M for slice 6 when the owner
+wants a renewed key kept.
+
+Order: slices 1 and 2 share no files and may be built at once. Slice 3
+comes after slice 2 (both change `internal/dispatch/message`,
+`cmd/dispatcher/runner.go` and `internal/dispatch/budget`). It may be
+built beside slice 1, which shares only the chart's list of words in
+`_helpers.tpl`, a one-line merge. Slice 4 tests the three, so it is
+finished after they merge. Slice 5 waits for nothing but is needed only
+before option B. Slice 6 comes after slice 1 (both change
+`agents.yaml`).
 
 ### What the owner agrees to in the installation's definition
 
@@ -560,8 +606,10 @@ After slice 4 has passed and slices 1 to 3 are deployed:
   true`) now, or B with an account made for the lead, the binding he
   makes on the company's side, and slice 5 first.
 - For each credential at the proxy that acts as him and has no `for:`:
-  keep it for every agent, or keep it for the desk with a read-only key
-  for the rest (recommendations per key in the owner-side notes).
+  keep it for every agent, or keep it for the agents that need to write
+  with a read-only key for the rest. A key kept for named agents reaches
+  only clients that ask for it by key, so some tools and entries change
+  first (per key, with what would break, in the owner-side notes).
 - Whether the lead is added to any credential's or skill's `for:`
   (proposed: none).
 - On the desk: `addsItems` (10 a day proposed), `addsBudget` (50M
