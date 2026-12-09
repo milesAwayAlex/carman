@@ -54,8 +54,8 @@ const (
 	// The pages of releases read when the first has none that may be
 	// taken (a repository that also releases other series).
 	maxPages = 10
-	// What one tool's fetch may take, so that a stalled answer holds up
-	// only that tool and the others are still placed in the job's time.
+	// What one tool's fetch may take at most; the run's FetchSeconds,
+	// shared among its tools, may give less.
 	toolTimeout = 5 * time.Minute
 	// The staging directory's default room: the job's emptyDir's size.
 	defaultStage = 2 << 30
@@ -67,7 +67,7 @@ const (
 // chart refuses them too (toolCache.names).
 var Reserved = []string{"agent-attach", "agent-definition", "agent-env", "agent-open", "agent-resume", "agent-session",
 	"agent-share", "agent-tool", "agent-view", "agent-wake", "backup-state", "bash", "child-harness", "claude", "cmem",
-	"dispatcher", "env", "notify-owner", "oauth-credential", "renew-credential", "run-routine", "session-tier", "sh",
+	"dispatcher", "env", "node", "notify-owner", "oauth-credential", "renew-credential", "run-routine", "session-tier", "sh",
 	"usage-reading", "warm-harness"}
 
 // Tool is one tool as the values name it.
@@ -107,6 +107,10 @@ type Config struct {
 	// StageBytes is the staging directory's room, which a run's downloads
 	// together do not pass (the job's emptyDir is evicted past it).
 	StageBytes int64 `json:"stageBytes,omitempty"`
+	// FetchSeconds is what the fetch of all tools may take together (half
+	// the job's deadline), shared among them, so that stalled answers
+	// leave the smoke tests and the placing their time.
+	FetchSeconds int `json:"fetchSeconds,omitempty"`
 }
 
 var (
@@ -135,6 +139,9 @@ func Parse(s string) (Config, error) {
 	}
 	if c.StageBytes <= 0 {
 		c.StageBytes = defaultStage
+	}
+	if c.FetchSeconds <= 0 {
+		c.FetchSeconds = 450
 	}
 	seen := map[string]bool{}
 	for i, t := range c.Tools {
@@ -172,6 +179,11 @@ func Parse(s string) (Config, error) {
 		}
 	}
 	return c, nil
+}
+
+// toolTimeout is one tool's share of the fetch's time.
+func (c Config) toolTimeout() time.Duration {
+	return min(toolTimeout, time.Duration(c.FetchSeconds)*time.Second/time.Duration(max(len(c.Tools), 1)))
 }
 
 func (t Tool) minAge() (time.Duration, error) {
@@ -292,7 +304,7 @@ func Fetch(ctx context.Context, c Config, client *http.Client, cache, stage stri
 	var plan Plan
 	staged := int64(0)
 	for _, t := range c.Tools {
-		tctx, cancel := context.WithTimeout(ctx, toolTimeout)
+		tctx, cancel := context.WithTimeout(ctx, c.toolTimeout())
 		s, err := fetchOne(tctx, c, t, client, cache, stage, c.StageBytes-staged, now, logf)
 		cancel()
 		if err != nil {
@@ -333,7 +345,13 @@ func fetchOne(ctx context.Context, c Config, t Tool, client *http.Client, cache,
 		logf("%s: pinned to %s, which is on the volume; current moves to it from %s", t.Name, t.Pin, orNone(cur))
 		return &Step{Tool: t.Name, Version: t.Pin, From: cur}, nil
 	}
-	rel, err := choose(ctx, c, t, client, cur, now, logf)
+	// A current that is skipped, or was placed from another source than
+	// the values now name, does not hold the tool at or above it.
+	free := cur != "" && (slices.Contains(t.Skip, cur) || !sameSource(c, cache, t, cur))
+	if free && !slices.Contains(t.Skip, cur) {
+		logf("%s: current %s came from another repository, tag or asset than the values now name; it is not kept", t.Name, cur)
+	}
+	rel, err := choose(ctx, c, t, client, cur, free, now, logf)
 	if err != nil {
 		return nil, err
 	}
@@ -441,9 +459,9 @@ func versionOf(t Tool, tag string) string {
 // choose finds the release a tool should be at: the pinned one, or the
 // newest that is published, not a pre-release, not skipped, old enough
 // and has the asset and the checksum file, never older than current
-// (unless current is skipped). Nil: stay where it is. Releases are read
+// unless current is free (skipped, or from another source). Nil: stay where it is. Releases are read
 // a page at a time, until a page has one that may be taken.
-func choose(ctx context.Context, c Config, t Tool, client *http.Client, cur string, now time.Time, logf Logf) (*release, error) {
+func choose(ctx context.Context, c Config, t Tool, client *http.Client, cur string, free bool, now time.Time, logf Logf) (*release, error) {
 	if _, ok := t.Assets[c.Arch]; !ok {
 		return nil, fmt.Errorf("no asset is named for %s", c.Arch)
 	}
@@ -481,14 +499,14 @@ func choose(ctx context.Context, c Config, t Tool, client *http.Client, cur stri
 		logf("%s: %s was published less than %s ago; not taken yet", t.Name, young, t.MinAge)
 	}
 	if best == nil {
-		if cur == "" || slices.Contains(t.Skip, cur) {
+		if cur == "" || free {
 			return nil, fmt.Errorf("no release of %s matches %s with the asset %s and the checksum file", t.Repository, t.Tag, pattern)
 		}
 		return nil, nil
 	}
 	if cur != "" && compare(bestV, cur) < 0 {
-		if slices.Contains(t.Skip, cur) {
-			logf("%s: current %s is skipped; it goes down to %s", t.Name, cur, bestV)
+		if free {
+			logf("%s: current %s is skipped or from elsewhere; it goes down to %s", t.Name, cur, bestV)
 			return best, nil
 		}
 		logf("%s: the newest that may be taken, %s, is older than current %s; current stays", t.Name, bestV, cur)
@@ -799,11 +817,6 @@ func Place(c Config, cache, stage, results string, now time.Time, logf Logf) err
 	}
 	failed := slices.Clone(p.Failed)
 	for _, s := range p.Steps {
-		// Room for what comes: the volume holds keep versions of each tool
-		// (and current and the pin), never keep and one more.
-		if t, ok := c.tool(s.Tool); ok && s.Fetched && !present(cache, t.Name, s.Version) {
-			prune(cache, t, t.Keep-1, logf)
-		}
 		if err := placeOne(c, s, cache, stage, results, now, logf); err != nil {
 			logf("%s: %v; current stays at %s", s.Tool, err, orNone(CurrentVersion(cache, s.Tool)))
 			failed = append(failed, s.Tool)
@@ -829,7 +842,7 @@ func placeOne(c Config, s Step, cache, stage, results string, now time.Time, log
 		return fmt.Errorf("the plan's version %q is not a version", s.Version)
 	}
 	// Another run may have moved current since this run's plan was made.
-	if cur := CurrentVersion(cache, t.Name); t.Pin == "" && cur != "" && !slices.Contains(t.Skip, cur) && compare(s.Version, cur) < 0 {
+	if cur := CurrentVersion(cache, t.Name); t.Pin == "" && cur != "" && !slices.Contains(t.Skip, cur) && sameSource(c, cache, t, cur) && compare(s.Version, cur) < 0 {
 		return fmt.Errorf("current is %s by now, and %s is older", cur, s.Version)
 	}
 	dir := filepath.Join(cache, t.Name)
@@ -837,7 +850,7 @@ func placeOne(c Config, s Step, cache, stage, results string, now time.Time, log
 		return err
 	}
 	if s.Fetched {
-		if err := put(t, s, cache, stage, results, now); err != nil {
+		if err := put(t, s, cache, stage, results, now, logf); err != nil {
 			return err
 		}
 	} else if !present(cache, t.Name, s.Version) {
@@ -851,7 +864,7 @@ func placeOne(c Config, s Step, cache, stage, results string, now time.Time, log
 }
 
 // put copies a staged binary that passed into TOOL/VERSION, whole or not at all.
-func put(t Tool, s Step, cache, stage, results string, now time.Time) error {
+func put(t Tool, s Step, cache, stage, results string, now time.Time, logf Logf) error {
 	passed, err := os.ReadFile(Passed(results, t.Name, s.Version))
 	if err != nil {
 		return fmt.Errorf("%s did not pass its smoke test", s.Version)
@@ -864,6 +877,12 @@ func put(t Tool, s Step, cache, stage, results string, now time.Time) error {
 		return err
 	}
 	defer src.Close()
+	// Room for it, now that it is to be placed: the volume holds keep
+	// versions of each tool (and current and the pin), never keep and
+	// one more.
+	if !present(cache, t.Name, s.Version) {
+		prune(cache, t, t.Keep-1, logf)
+	}
 	dir := filepath.Join(cache, t.Name)
 	tmp, err := os.MkdirTemp(dir, ".incoming-")
 	if err != nil {

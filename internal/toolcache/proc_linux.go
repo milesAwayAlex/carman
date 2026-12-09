@@ -12,10 +12,14 @@ import (
 
 // becomeSubreaper makes this process the one a binary under test's
 // orphans are handed to, however they left its process group.
+// It is also made not dumpable, so that a binary under test, the same
+// user, cannot attach to it (ptrace) and add to what passed.
 func becomeSubreaper() error {
-	const prSetChildSubreaper = 36
-	if _, _, e := syscall.RawSyscall(syscall.SYS_PRCTL, prSetChildSubreaper, 1, 0); e != 0 {
-		return e
+	const prSetChildSubreaper, prSetDumpable = 36, 4
+	for _, op := range [][2]uintptr{{prSetChildSubreaper, 1}, {prSetDumpable, 0}} {
+		if _, _, e := syscall.RawSyscall(syscall.SYS_PRCTL, op[0], op[1], 0); e != 0 {
+			return e
+		}
 	}
 	return nil
 }

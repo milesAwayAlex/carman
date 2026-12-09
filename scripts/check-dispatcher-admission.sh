@@ -364,6 +364,11 @@ change = {
     "arguments": lambda: ctr("place").update(args=["--cache", "/elsewhere"]),
     "its account token": lambda: pod.pop("automountServiceAccountToken"),
     "a token for the dispatcher": lambda: pod["volumes"].append({"name": "p", "projected": {"sources": [{"serviceAccountToken": {"audience": "dispatcher", "path": "token"}}]}}),
+    "a working directory on the volume": lambda: ctr("place").update(workingDir="/cache/x"),
+    "a termination message on the volume": lambda: ctr("place").update(terminationMessagePath="/cache/t/99.0.0/t"),
+    "another user": lambda: pod["securityContext"].update(runAsUser=0, runAsNonRoot=False),
+    "a writable root": lambda: ctr("smoke")["securityContext"].update(readOnlyRootFilesystem=False),
+    "two pods at once": lambda: spec.update(parallelism=2),
 }[variant]()
 print(json.dumps({"apiVersion": "batch/v1", "kind": "Job", "metadata": {"name": name}, "spec": dict(spec, suspend=True)}))
 ' "$1" "$2" <<<"$tc_cron"
@@ -372,7 +377,8 @@ try allowed "the tool cache's own Job, as its template makes it, writes it" "${a
 n=11
 for variant in "another repository" "another host" "smoke mounts the cache" "fetch mounts it writable" "another configMap" \
     "a variable more" "a secret" "a hook" "a sidecar" "processes shared" "a container more" "a command of its own" \
-    "another image" "arguments" "its account token" "a token for the dispatcher"; do
+    "another image" "arguments" "its account token" "a token for the dispatcher" "a working directory on the volume" \
+    "a termination message on the volume" "another user" "a writable root" "two pods at once"; do
     try refused="is not as its template makes it" "the tool cache's Job with $variant" "${as[@]}" create "${d[@]}" -f <(tc_job "t$n" "$variant")
     n=$((n + 1))
 done

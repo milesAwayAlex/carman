@@ -724,3 +724,45 @@ func TestR3_ReleasesArePaged(t *testing.T) {
 		t.Errorf("%v, current %q", r.fetch, CurrentVersion(cache, "tool"))
 	}
 }
+
+// TestR3_ACurrentFromAnotherSourceIsNotKept: when the values name a
+// source whose newest release is older than current, or that has none,
+// current from the old source is not kept as if it were the newest: it
+// goes down to the new source's newest, or the tool fails and says so
+// (review of the fixes, 1).
+func TestR3_ACurrentFromAnotherSourceIsNotKept(t *testing.T) {
+	r1 := rel("1.0.0", 72*time.Hour, true, false)
+	musl := []byte("#!/bin/sh\necho musl 1.0.0\n")
+	r1.assets["tool-musl-amd64"] = musl
+	r1.assets["SHA256SUMS"] = append(r1.assets["SHA256SUMS"], []byte(sum(musl)+"  tool-musl-amd64\n")...)
+	h := newHost(t, r1, rel("2.0.0", 48*time.Hour, true, false))
+	cache := t.TempDir()
+	run(t, config(h, nil), cache)
+	if CurrentVersion(cache, "tool") != "2.0.0" {
+		t.Fatalf("current %q", CurrentVersion(cache, "tool"))
+	}
+	none := run(t, config(h, func(t *Tool) { t.Assets["amd64"] = "tool-none-amd64" }), cache)
+	if none.fetch == nil || none.place == nil || !none.said("not kept") {
+		t.Errorf("a source with no release: %v %v %q", none.fetch, none.place, none.log)
+	}
+	r := run(t, config(h, func(t *Tool) { t.Assets["amd64"] = "tool-musl-amd64" }), cache)
+	if r.fetch != nil || r.place != nil || CurrentVersion(cache, "tool") != "1.0.0" || runs(t, cache) != "musl 1.0.0" {
+		t.Errorf("%v %v, current %q, %q", r.fetch, r.place, CurrentVersion(cache, "tool"), r.log)
+	}
+}
+
+// TestR3_NoRoomIsMadeForWhatIsNotPlaced: a version that fails its smoke
+// test takes no version kept for going back off the volume (review of the
+// fixes, 2).
+func TestR3_NoRoomIsMadeForWhatIsNotPlaced(t *testing.T) {
+	h := newHost(t, rel("1.0.0", 72*time.Hour, true, false))
+	c := config(h, func(t *Tool) { t.Keep = 2 })
+	cache := t.TempDir()
+	run(t, c, cache)
+	h.add(rel("2.0.0", 60*time.Hour, true, false))
+	run(t, c, cache)
+	h.add(rel("3.0.0", 48*time.Hour, false, false))
+	if r := run(t, c, cache); r.place == nil || !slices.Equal(Versions(cache, "tool"), []string{"2.0.0", "1.0.0"}) {
+		t.Errorf("%v, versions %v, %q", r.place, Versions(cache, "tool"), r.log)
+	}
+}

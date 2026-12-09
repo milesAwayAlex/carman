@@ -52,14 +52,18 @@ What the image's copy gave, and a replacement must not weaken:
      API through the egress proxy which version each tool should be at,
      downloads the binary and the checksum file of that release to an
      emptyDir, and checks the one against the other. It writes a plan.
-     Each tool has five minutes, so that a stalled answer holds up only
-     that tool; the downloads of a run together stay within `stageMiB`
+     The fetch of all tools has half the job's deadline, shared among
+     them (at most five minutes each), so that a stalled answer holds up
+     only that tool and leaves the smoke tests and the placing their
+     time; the downloads of a run together stay within `stageMiB`
      (the emptyDir's size, past which the pod would be evicted), and a
      tool that would pass it is not taken that run.
    - `smoke` runs each downloaded binary with its smoke test, in a
      process group of its own that is ended when the test ends or its
      minute is up. It is the subreaper of what it runs, so that a process
-     that leaves the group (`setsid`) is still handed to it, and after
+     that leaves the group (`setsid`) is still handed to it, and is not
+     dumpable, so that a binary under test (the same user) cannot attach
+     to it and add to what passed; after
      each test it ends every process left under it (and, as the
      container's first process, every other one in the container). It
      mounts the staging directory read-only and no volume, and can write
@@ -78,10 +82,12 @@ What the image's copy gave, and a replacement must not weaken:
      renames the directory to `TOOL/VERSION` (the binary `TOOL/VERSION/TOOL`,
      mode 0555, with `release.json` saying where it came from), then
      points `TOOL/current` at it by renaming a new link over the old one.
-     It makes room before it places (the newest `keep` less one stay),
+     It makes room for a version that passed, just before it places it
+     (the newest `keep` less one stay),
      and keeps the newest `keep` versions, and current and the pin
      whatever their age. It moves current to a lower version only for a
-     pin or away from a skipped version, checked again under its lock,
+     pin or away from a skipped version or one from another source,
+     checked again under its lock,
      so that a plan made before another run moved current does not take
      it back. A version on the volume whose `release.json` names another
      repository, tag or asset than the values now do (a fork changed for
@@ -95,7 +101,10 @@ What the image's copy gave, and a replacement must not weaken:
    the asset and the checksum file (a release's assets are uploaded after
    it is published). Releases are read a hundred at a time, up to ten
    pages, until a page has one that may be taken. It is never lower than
-   current without a pin, unless current is skipped. A pin that is on the
+   current without a pin, unless current is skipped or came from another
+   repository, tag or asset than the values now name: then it goes to the
+   new source's newest, and where that source has none the tool fails and
+   says so. A pin that is on the
    volume, from where the values say, needs nothing of the code host. A tool that fails at any step is said in the
    log and keeps its current; the other tools go on; the run fails. Each
    run says, a line per tool, what it did (`scripts/deploy.sh CONTEXT
@@ -148,7 +157,10 @@ What the image's copy gave, and a replacement must not weaken:
    elsewhere, no lifecycle hook, probe or sidecar (which would run beside
    `place` with the volume writable), no token of its account, and no
    process namespace shared between the steps (through which a binary
-   under test could reach `place`'s mounts). The dispatcher's own plain
+   under test could reach `place`'s mounts); the template's user, group
+   and file group and its containers' locked-down security context; no
+   working directory or termination message file of its own (the runtime
+   would make them on the volume, as root); one pod at a time. The dispatcher's own plain
    `TASK_` variables are let through; nothing of the job reads them. A
    dispatcher that went wrong could otherwise run a command of its
    choice with the claim writable, or the job's own commands steered to
@@ -216,7 +228,7 @@ What the image's copy gave, and a replacement must not weaken:
   with a tool listed; what they hold the job to is compared with the
   rendered CronJob), with server dry runs by
   `scripts/check-dispatcher-admission.sh` (the job as its template makes
-  it, and sixteen changes of it), and the job end to end by
+  it, and twenty-one changes of it), and the job end to end by
   `scripts/check-tool-cache.sh` (`--local` on the machine, in
   `scripts/test.sh`; `CONTEXT` in the sandbox).
 

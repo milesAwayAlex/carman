@@ -308,7 +308,8 @@ func TestR6_JobPolicyHoldsTheToolCache(t *testing.T) {
 			}
 			for _, want := range []string{"automountServiceAccountToken", "shareProcessNamespace", "!has(c.args)", `c.image == "a:0"`,
 				"!has(c.lifecycle)", "!has(c.livenessProbe)", "!has(c.restartPolicy)", "!has(e.valueFrom)", `!e.name.startsWith("TASK_")`,
-				"has(m.subPath)", `variables.kind == ""`} {
+				"has(m.subPath)", `variables.kind == ""`, "!has(c.workingDir)", "c.terminationMessagePath", "runAsUser == 10001",
+				"fsGroup == 10001", "readOnlyRootFilesystem", "allowPrivilegeEscalation", "parallelism"} {
 				if !strings.Contains(held[0], want) {
 					t.Errorf("the tool cache's rule has no %s", want)
 				}
@@ -357,7 +358,8 @@ func TestR6_JobPolicyHoldsTheToolCache(t *testing.T) {
 				!slices.ContainsFunc(ls, func(l []string) bool { return slices.Equal(l, names[1]) }) {
 				t.Errorf("the policy's lists %v; the template's volumes %v, containers %v", ls, volumes, names)
 			}
-			if tc := made["place"].Env[0]; !strings.Contains(tc, `"repository":"acme/tool"`) || !strings.Contains(tc, `"api":"https://api.github.com"`) {
+			if tc := made["place"].Env[0]; !strings.Contains(tc, `"repository":"acme/tool"`) || !strings.Contains(tc, `"api":"https://api.github.com"`) ||
+				!strings.Contains(tc, `"fetchSeconds":450`) || !strings.Contains(tc, `"stageBytes":2147483648`) {
 				t.Errorf("TOOL_CACHE as held: %s", tc)
 			}
 		})
