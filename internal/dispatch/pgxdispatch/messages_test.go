@@ -258,8 +258,9 @@ func TestR2MessageSleepingSession(t *testing.T) {
 		t.Errorf("the new conversation takes it: %+v, %v", tk, err)
 	}
 	// An item of the queue that names its repository gives its run that
-	// scope for its memory (R4; ADR 0111).
-	queued, err := s.SendQueued(ctx, message.NewID(), "trial", "from the queue", message.SendOptions{Kind: "queue", Scope: "repo:github.com/acme/billing"})
+	// scope for its memory (R4; ADR 0111), and one that names a budget
+	// carries it for the task it becomes (R2; ADR 0117).
+	queued, err := s.SendQueued(ctx, message.NewID(), "trial", "from the queue", message.SendOptions{Kind: "queue", Scope: "repo:github.com/acme/billing", Budget: 5_000_000})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -269,7 +270,7 @@ func TestR2MessageSleepingSession(t *testing.T) {
 	if err != nil || p.Env["TASK_SCOPE"] != "repo:github.com/acme/billing" || p.Env["TASK_KIND"] != "queue" {
 		t.Errorf("a queued item's run: %+v, %v", p, err)
 	}
-	if m, err := s.Status(ctx, message.Caller{Owner: true}, queued.ID); err != nil || m.Message.Scope != "repo:github.com/acme/billing" {
+	if m, err := s.Status(ctx, message.Caller{Owner: true}, queued.ID); err != nil || m.Message.Scope != "repo:github.com/acme/billing" || m.Message.Budget != 5_000_000 {
 		t.Errorf("the queued message's record: %+v, %v", m, err)
 	}
 	// An agent with no job to run it in: the scope cannot be given, and the

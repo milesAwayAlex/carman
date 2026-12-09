@@ -163,9 +163,11 @@ dispatcher priority [list]                    the priorities, their parts of the
 dispatcher priority set NAME --share N [--default] [--note 'WORDS']
                                               the owner's or his machine's: make or change one; a part is a share of the sum
 dispatcher priority remove NAME               the same: remove one with nothing waiting under it
-dispatcher priority add NAME 'WHAT' [--hard] [--tier T|--model M] [--effort LEVEL] [--kind LABEL] [--scope repo:HOST/OWNER/NAME] [--first]
+dispatcher priority add NAME 'WHAT' [--hard] [--tier T|--model M] [--effort LEVEL] [--kind LABEL] [--scope repo:HOST/OWNER/NAME] [--agent A] [--budget TOKENS] [--first]
                                               the same: something to be done under it; --hard: for the strongest model;
-                                              --scope: the repository its run's memory is about, over the agent's.
+                                              --scope: the repository its run's memory is about, over the agent's;
+                                              --agent: one of the queue's agents (queue.agents), else its default;
+                                              --budget: its task's budget, in weighted tokens (5M, 800k).
                                               An agent whose entry says addsItems: N may too, N a day, on the owner's
                                               behalf: recorded and sent as its, with its session (not --first);
                                               for the strongest model, only within its addsHardItems
@@ -1074,7 +1076,8 @@ func serve(ctx context.Context) error {
 	// The owner's list of what is to be done (ADR 0077), and, where the
 	// installation says, the queue that works through it by itself (ADR
 	// 0079). Off unless DISPATCHER_QUEUE names an agent.
-	priorities := &budget.Service{Store: d}
+	// An agent adds an item for an agent that it may write to (ADR 0115).
+	priorities := &budget.Service{Store: d, Writers: writers}
 	// Agents the installation lets add items on the owner's behalf, each
 	// with how many a day (ADR 0095).
 	if raw := strings.TrimSpace(os.Getenv("DISPATCHER_ITEM_ADDERS")); raw != "" {
@@ -1124,11 +1127,15 @@ func serve(ctx context.Context) error {
 			status: func(ctx context.Context, id string) (message.Status, error) {
 				return messages.Status(ctx, queueOwner, id)
 			}}
-		if sessions != nil && sessions.cfg.Runs(qc.Agent) {
-			q.task, q.cancel = sessions.taskOfMessage, sessions.cancelTask
+		// An item sent to an agent under the session lifecycle is its task,
+		// which its budget bounds; nothing else has one.
+		priorities.Tasks = func(string) bool { return false }
+		if sessions != nil {
+			q.task, q.cancel, q.lifecycle = sessions.taskOfMessage, sessions.cancelTask, sessions.cfg.Runs
+			priorities.Tasks = sessions.cfg.Runs
 		}
-		priorities.Held, priorities.Stopping, priorities.QueueAgent = q.Held, q.Stopping, qc.Agent
-		logger.Info("working through the owner's queue", "agent", qc.Agent, "running", qc.Running, "model", qc.Model, "strongest", qc.Strongest)
+		priorities.Held, priorities.Stopping, priorities.QueueAgent, priorities.QueueAgents = q.Held, q.Stopping, qc.Agent, qc.Agents
+		logger.Info("working through the owner's queue", "agent", qc.Agent, "agents", qc.Agents, "running", qc.Running, "model", qc.Model, "strongest", qc.Strongest)
 		go q.Run(work)
 	}
 	var accountAgents []string

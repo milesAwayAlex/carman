@@ -663,6 +663,9 @@ func (d topData) queueLines() []string {
 			if it.Effort != "" {
 				more = append(more, "effort "+it.Effort)
 			}
+			if it.Agent != "" {
+				more = append(more, "for "+it.Agent)
+			}
 			if it.AddedOnBehalf() {
 				more = append(more, "added by "+it.AddedByWords())
 			}

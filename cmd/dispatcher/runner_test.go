@@ -363,3 +363,135 @@ func TestR2AQueuedItemTakesItsTasksFinish(t *testing.T) {
 		t.Errorf("the stalled item's task: %s %+v", tk.State, tk.Result)
 	}
 }
+
+// TestR2AQueuedItemGoesToTheAgentItNames (ADR 0117): an item that names
+// one of the queue's agents is sent there, and one that names none to the
+// queue's own. Each is recorded with the agent it went to; one sent to a
+// lifecycle agent is its task, made with the item's budget, which the
+// queue waits on, and one sent to a job agent is not. An item for an agent
+// the queue no longer sends to waits, saying why, and is not sent. Put
+// back, the lead's item's task is cancelled; the job agent's has none.
+func TestR2AQueuedItemGoesToTheAgentItNames(t *testing.T) {
+	ctx := context.Background()
+	l := &queueLog{tasks: map[string]dispatch.TaskStatus{}, now: time.Date(2026, 12, 9, 6, 0, 0, 0, time.UTC)}
+	now := func() time.Time { return l.now }
+	list := &budget.Service{Store: l, Now: now, QueueAgent: "builder", QueueAgents: []string{"builder", "lead", "spare"}}
+	owner := message.Caller{Owner: true}
+	if _, err := list.Set(ctx, owner, budget.Priority{Name: "general", Share: 1}); err != nil {
+		t.Fatal(err)
+	}
+	for _, ch := range []budget.Change{
+		{Priority: "general", Title: "for the default"},
+		{Priority: "general", Title: "for the lead", Agent: "lead", Budget: 5_000_000},
+		{Priority: "general", Title: "for one taken off", Agent: "spare"},
+	} {
+		if _, err := list.Change(ctx, owner, ch); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w := &sessionRunning{cfg: runner.Config{Agents: map[string]bool{"lead": true}}}
+	mem := records.NewMemory()
+	mem.Now = now
+	rec := &records.Service{Store: mem, Now: now}
+	rec.Starter = &fakeBegin{rec: rec}
+	w.records.Store(rec)
+	statuses := map[string]message.Status{}
+	sentTo := map[string]string{}
+	var tasks []records.Task
+	cfg, _, err := parseQueue(`{"agent":"builder","agents":["lead"],"running":5}`, nil)
+	if err != nil || strings.Join(cfg.Agents, ",") != "builder,lead" {
+		t.Fatalf("the queue's agents: %+v %v", cfg.Agents, err)
+	}
+	list.QueueAgents = cfg.Agents // spare is taken off after it was named
+	var cancelled []string
+	q := &queueRunner{cfg: cfg, list: list, store: l, now: now,
+		log:  slog.New(slog.NewTextHandler(io.Discard, nil)),
+		hold: func(context.Context, string) (bool, string) { return false, "" },
+		task: w.taskOfMessage, lifecycle: w.cfg.Runs,
+		cancel: func(ctx context.Context, id, why string) error {
+			cancelled = append(cancelled, id)
+			return w.cancelTask(ctx, id, why)
+		},
+		send: func(ctx context.Context, id, to, body string, o message.SendOptions) error {
+			sentTo[id] = to
+			statuses[id] = message.Status{Message: message.Message{ID: id}}
+			if to != "lead" {
+				return nil
+			}
+			_, tid, err := w.FromMessage(ctx, message.Message{ID: id, From: message.Owner, To: "agent/" + to, Body: body, Budget: o.Budget}, to)
+			tk, _, _ := rec.Task(ctx, tid)
+			tasks = append(tasks, tk)
+			return err
+		},
+		status: func(_ context.Context, id string) (message.Status, error) { return statuses[id], nil }}
+	if err := q.Pass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(sentTo) != 2 || len(tasks) != 1 || tasks[0].Agent != "lead" || tasks[0].Budget != 5_000_000 {
+		t.Fatalf("sent %v; tasks %+v", sentTo, tasks)
+	}
+	v, _ := list.View(ctx, owner)
+	got := map[string]budget.Item{}
+	for _, it := range append(v.Streams[0].Items, v.Streams[0].Recent...) {
+		got[it.Title] = it
+	}
+	if it := got["for the default"]; it.State != budget.Started || it.Agent != "" || it.SentTo != "builder" || strings.Contains(it.Note, "waits for task") {
+		t.Errorf("the default's item: %+v", it)
+	}
+	if it := got["for the lead"]; it.State != budget.Started || it.Agent != "lead" || it.SentTo != "lead" || !strings.Contains(it.Note, "waits for task "+tasks[0].ID) {
+		t.Errorf("the lead's item: %+v", it)
+	}
+	if it := got["for one taken off"]; it.State != budget.Waiting || !strings.Contains(q.Held(ctx, it), "does not send items to agent spare now (queue.agents: builder, lead)") {
+		t.Errorf("the item for an agent taken off: %+v, held: %s", it, q.Held(ctx, it))
+	}
+	started, _ := q.started(ctx)
+	for _, s := range started {
+		if s.Agent != sentTo[s.Message] {
+			t.Errorf("queue.started says %s for a message sent to %s", s.Agent, sentTo[s.Message])
+		}
+	}
+	// The lead's item waits on its task, and ends with it.
+	if _, err := rec.Finish(ctx, message.Caller{Agent: "lead", Pod: "p"}, tasks[0].Sessions[0], tasks[0].ID, records.Done, records.Result{First: "Led."}); err != nil {
+		t.Fatal(err)
+	}
+	l.now = l.now.Add(time.Minute)
+	if err := q.Pass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	v, _ = list.View(ctx, owner)
+	for _, it := range append(v.Streams[0].Items, v.Streams[0].Recent...) {
+		if it.Title == "for the lead" && (it.State != budget.Done || it.Note != "Led.") {
+			t.Errorf("the lead's item after its task finished: %+v", it)
+		}
+		if it.Title == "for the default" && it.State != budget.Started {
+			t.Errorf("the default's item, whose run has not answered: %+v", it)
+		}
+	}
+	// Put back to wait: the lead's item's open task is cancelled, and the
+	// job agent's item has no task to cancel.
+	list.Stopping = q.Stopping
+	if _, err := list.Change(ctx, owner, budget.Change{Priority: "general", Title: "lead again", Agent: "lead"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.Pass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(tasks) != 2 || len(cancelled) != 0 {
+		t.Fatalf("the second lead item: tasks %d, cancelled %v", len(tasks), cancelled)
+	}
+	v, _ = list.View(ctx, owner)
+	for _, it := range v.Streams[0].Items {
+		if it.State != budget.Started {
+			continue
+		}
+		if _, err := list.Change(ctx, owner, budget.Change{ID: it.ID, State: budget.Waiting}); err != nil {
+			t.Fatalf("putting %s back: %v", it.ID, err)
+		}
+	}
+	if len(cancelled) != 1 || cancelled[0] != tasks[1].ID {
+		t.Errorf("put back, the tasks cancelled: %v; want only the lead's %s", cancelled, tasks[1].ID)
+	}
+	if tk, _, _ := rec.Task(ctx, tasks[1].ID); tk.State != records.Cancelled {
+		t.Errorf("the lead's item's task, put back: %s", tk.State)
+	}
+}

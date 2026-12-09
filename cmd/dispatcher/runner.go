@@ -289,7 +289,7 @@ func (w *sessionRunning) FromMessage(ctx context.Context, m message.Message, age
 	}
 	// Its first session answers the message at its first turn (the
 	// records give it the message when it starts).
-	t, err := rec.CreateAs(ctx, m.From, "", records.NewTask{ID: TaskOfMessage(m.ID), Title: title, Brief: m.Body, Agent: agent, Model: m.Model, Effort: m.Effort, Tier: m.Tier, Resolved: m.Tier != "" && m.Model != "", Scope: m.Scope, Message: m.ID})
+	t, err := rec.CreateAs(ctx, m.From, "", records.NewTask{ID: TaskOfMessage(m.ID), Title: title, Brief: m.Body, Agent: agent, Model: m.Model, Effort: m.Effort, Tier: m.Tier, Resolved: m.Tier != "" && m.Model != "", Scope: m.Scope, Budget: m.Budget, Message: m.ID})
 	if err != nil {
 		return "", "", retryable(err)
 	}
