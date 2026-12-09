@@ -1091,7 +1091,7 @@ egress:
 # know is refused, with the agent's name, and so is one of the dreamer's;
 # and so is a job's word on an interactive agent (routines, schedule,
 # takesMessages, tools and the like) or an interactive agent's on a job
-# (storage, permissionMode, model), where it would say nothing.
+# (storage, model), where it would say nothing.
 #   agents:
 #     - name: example
 #       routines: [example]           # in the image, or put in the cluster with
@@ -1139,6 +1139,10 @@ egress:
 #                                     #     commands: [gh pr view]      # prefixes that only read (ADR 0046)
 #                                     #     mcp: {tracker: [get_issue]} # tools of its own mcp servers
 #                                     #     read: [/etc/agent/routines] # directories in its pod
+#       permissionMode: auto          # with tools: all only, its harness's mode in place of
+#                                     # bypassPermissions (ADR 0117): auto, acceptEdits,
+#                                     # dontAsk or bypassPermissions; no harness in its pod
+#                                     # then runs in bypass. A session takes a change in its next pod
 #       scope: repo:example.com/org/name   # which repository's memory it works with
 #       mcp:
 #         tracker: https://mcp.example.com/mcp     # a remote server; the proxy adds its credential

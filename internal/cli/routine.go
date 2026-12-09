@@ -302,6 +302,10 @@ var runHarness = func(c *command, model, prompt string) attempt {
 // (ADR 0044). `cmem routine --flags` prints them, for agent-resume, which
 // starts the same harness on a kept conversation.
 //
+// An agent with every tool runs in bypassPermissions, or in the mode
+// CMEM_ROUTINE_PERMISSION_MODE names (ADR 0117). A restricted agent's is
+// dontAsk whatever that says.
+//
 // CMEM_ROUTINE_TOOLS=named (ADR 0061) is the same with nothing given by
 // default: the memory command only with CMEM_ROUTINE_MEMORY=on, the
 // dispatcher's client only as CMEM_ROUTINE_RUN names it, where each entry
@@ -313,7 +317,11 @@ var runHarness = func(c *command, model, prompt string) attempt {
 func (c *command) harnessFlags() []string {
 	var flags []string
 	if c.getenv("CMEM_ROUTINE_TOOLS") == "all" {
-		flags = []string{"--permission-mode", "bypassPermissions"}
+		mode := c.getenv("CMEM_ROUTINE_PERMISSION_MODE")
+		if mode == "" {
+			mode = "bypassPermissions"
+		}
+		flags = []string{"--permission-mode", mode}
 	} else {
 		named := c.getenv("CMEM_ROUTINE_TOOLS") == "named"
 		l := limits{memory: !named || c.getenv("CMEM_ROUTINE_MEMORY") == "on",

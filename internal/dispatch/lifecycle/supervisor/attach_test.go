@@ -253,7 +253,7 @@ func TestR6TheFirstStartAsksNothing(t *testing.T) {
 	if got := addedDirs(flags); len(got) != 2 || got[0] != "/etc/agent/definitions" || got[1] != "/etc/x" {
 		t.Fatalf("added: %v", got)
 	}
-	if err := answerFirstStart(home, "/session/work", addedDirs(flags), false); err != nil {
+	if err := answerFirstStart(home, "/session/work", addedDirs(flags), permissionMode(flags)); err != nil {
 		t.Fatal(err)
 	}
 	b, err := os.ReadFile(filepath.Join(home, ".claude.json"))
@@ -271,6 +271,33 @@ func TestR6TheFirstStartAsksNothing(t *testing.T) {
 	for _, dir := range []string{"/session/work", "/etc/agent/definitions", "/etc/x"} {
 		if !d.Projects[dir].Trusted {
 			t.Errorf("%s is not trusted: %s", dir, b)
+		}
+	}
+}
+
+// R6, ADR 0117: the warning of the session's own mode is answered, and only
+// that mode's: auto's first-use warning for a job in auto, bypass's for one
+// in bypass.
+func TestR6TheFirstStartAnswersItsModesWarning(t *testing.T) {
+	for _, mode := range []string{"auto", "bypassPermissions", "dontAsk"} {
+		home := t.TempDir()
+		flags := []string{"--permission-mode", mode}
+		if err := answerFirstStart(home, "/session/work", addedDirs(flags), permissionMode(flags)); err != nil {
+			t.Fatal(err)
+		}
+		b, err := os.ReadFile(filepath.Join(home, ".claude.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var d struct {
+			Auto   bool `json:"hasSeenAutoModeEntryWarning"`
+			Bypass bool `json:"bypassPermissionsModeAccepted"`
+		}
+		if err := json.Unmarshal(b, &d); err != nil {
+			t.Fatal(err)
+		}
+		if d.Auto != (mode == "auto") || d.Bypass != (mode == "bypassPermissions") {
+			t.Errorf("%s: %s", mode, b)
 		}
 	}
 }

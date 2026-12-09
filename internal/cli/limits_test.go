@@ -143,6 +143,20 @@ func TestARestrictedRoutineGetsExactlyWhatItIsAllowedAndIsToldSo(t *testing.T) {
 		!slices.Equal(after(flags, "--mcp-config"), []string{"/etc/agent/mcp/mcp.json"}) || slices.Contains(flags, "--strict-mcp-config") {
 		t.Errorf("every tool: %q", flags)
 	}
+
+	// ADR 0117: a job with every tool may name its mode, given in place of
+	// bypassPermissions and nothing else changed; a restricted one stays in
+	// dontAsk whatever the mode says.
+	flags = flagsFor(map[string]string{"CMEM_ROUTINE_TOOLS": "all", "CMEM_ROUTINE_PERMISSION_MODE": "auto"})
+	if !slices.Equal(flags, []string{"--permission-mode", "auto"}) {
+		t.Errorf("every tool, in auto: %q", flags)
+	}
+	for _, tools := range []string{"", "memory", "named"} {
+		flags = flagsFor(map[string]string{"CMEM_ROUTINE_TOOLS": tools, "CMEM_ROUTINE_MEMORY": "on", "CMEM_ROUTINE_PERMISSION_MODE": "bypassPermissions"})
+		if !slices.Equal(after(flags, "--permission-mode"), []string{"dontAsk"}) || slices.Contains(flags, "bypassPermissions") {
+			t.Errorf("tools %q took the mode of an agent with every tool: %q", tools, flags)
+		}
+	}
 }
 
 // ADR 0044: every session is told what memory is not for, and so is the help.

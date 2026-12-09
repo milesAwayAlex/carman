@@ -157,6 +157,21 @@ if python3 -c "" 2>/dev/null; then  # one that runs: a stub that only names itse
         [ "$got" = "${rest#*:} m" ] || { echo "agent_harness_settings: with AGENT_DENIED_TOOLS=${rest%%:*} the deny rules are '$got', not '${rest#*:}' and the user's settings" >&2; rm -rf "$home"; exit 1; }
     done
     rm -rf "$home"
+    # A job with every tool in a mode of its own (ADR 0117): no harness of
+    # its home runs in bypass; the setting goes when its mode is bypass
+    # again, and a standing pod's home is left as its user has it.
+    home="$(mktemp -d)" && mkdir "$home/.claude"
+    for case in "all:auto::disable" "all:auto:1:" "all:bypassPermissions::" "memory:auto::" "all:::"; do
+        IFS=: read -r tools mode standing want <<<"$case"
+        HOME="$home" CMEM_ROUTINE_TOOLS="$tools" CMEM_ROUTINE_PERMISSION_MODE="$mode" AGENT_INTERACTIVE="$standing" AGENT_SETTINGS=deploy/agent/settings.json \
+            sh -c '[ -n "$CMEM_ROUTINE_PERMISSION_MODE" ] || unset CMEM_ROUTINE_PERMISSION_MODE; . deploy/agent/agent-env && agent_harness_settings'
+        got="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["permissions"].get("disableBypassPermissionsMode", ""))' "$home/.claude/settings.json")"
+        # A standing pod's home keeps what the case before left.
+        [ -n "$standing" ] && want="$prev"
+        [ "$got" = "$want" ] || { echo "agent_harness_settings: tools $tools, mode ${mode:-unset}${standing:+, standing}: disableBypassPermissionsMode '$got', not '$want'" >&2; rm -rf "$home"; exit 1; }
+        prev="$got"
+    done
+    rm -rf "$home"
     # The installation's skills in a pod (ADR 0089):
     # what is mounted for every agent and for this one, a file for each
     # file of a skill, is laid out as the harness reads a skill and linked
@@ -645,6 +660,39 @@ if command -v helm >/dev/null; then
     started="$("${known[@]}" --set-json 'agents=[{"name":"desk","interactive":true,"model":"claude-haiku-5-5"},{"name":"plain","interactive":true},{"name":"job","routines":["x"]}]' | grep -A1 'name: AGENT_SESSION_MODEL$' | sed -n 's/.*value: //p' | tr '\n' ' ')"
     [ "$started" = '"claude-haiku-5-5" ' ] || { echo "the chart does not give an interactive agent's pod the model its sessions start on, and only where one is said: $started" >&2; exit 1; }
     if "${known[@]}" --set-json 'agents=[{"name":"desk","interactive":true,"model":"not a model"}]' >/dev/null 2>&1; then echo "the chart takes a model that is no model's name" >&2; exit 1; fi
+    # A job with every tool may name its harness's mode (ADR 0117), given
+    # to its runs and its sessions; a job whose tools are memory or named
+    # may not, the entry named; a standing pod's mode is as it was.
+    moded="$("${known[@]}" --set-json 'agents=[{"name":"lead","lifecycle":"sessions","takesMessages":true,"tools":"all","permissionMode":"auto"},{"name":"plain","routines":["x"],"tools":"all"},{"name":"desk","interactive":true,"permissionMode":"acceptEdits"}]')" ||
+        { echo "the chart refuses permissionMode on a job with tools: all" >&2; exit 1; }
+    [ "$(grep -A1 'name: CMEM_ROUTINE_PERMISSION_MODE$' <<<"$moded" | sed -n 's/.*value: //p' | sort -u)" = '"auto"' ] &&
+        [ "$(awk '/^---/ { name = "" } /^  name: / { name = $2 } /name: CMEM_ROUTINE_PERMISSION_MODE$/ { print name }' <<<"$moded" | sort -u)" = agent-lead ] &&
+        [ "$(grep -A1 'name: AGENT_PERMISSION_MODE$' <<<"$moded" | sed -n 's/.*value: //p')" = '"acceptEdits"' ] ||
+        { echo "the chart does not give a job with tools: all its permissionMode, only it, and a standing pod its own" >&2; exit 1; }
+    for tools in '' '"tools":"memory",' '"tools":{"memory":true},'; do
+        said="$("${known[@]}" --set-json "agents=[{\"name\":\"held\",\"routines\":[\"x\"],${tools}\"permissionMode\":\"auto\"}]" 2>&1 >/dev/null)" &&
+            { echo "the chart takes permissionMode on a job whose tools are not all: ${tools:-unset}" >&2; exit 1; }
+        grep -q 'agent held: permissionMode is for a job with tools: all' <<<"$said" ||
+            { echo "the chart does not say which job's permissionMode it refuses, and why: $said" >&2; exit 1; }
+    done
+    # Only a mode the harness has, and of those, on a job, only one that
+    # works with nobody to answer.
+    for bad in '{"name":"odd","routines":["x"],"tools":"all","permissionMode":"plan"}' '{"name":"odd","routines":["x"],"tools":"all","permissionMode":"Auto"}' \
+        '{"name":"odd","interactive":true,"permissionMode":"autoMode"}'; do
+        said="$("${known[@]}" --set-json "agents=[$bad]" 2>&1 >/dev/null)" && { echo "the chart takes a mode it should refuse: $bad" >&2; exit 1; }
+        grep -q 'agent odd: permissionMode ".*" is not one .* takes: acceptEdits, auto, bypassPermissions' <<<"$said" ||
+            { echo "the chart does not say which mode it refuses, and which it takes: $said" >&2; exit 1; }
+    done
+    "${known[@]}" --set-json 'agents=[{"name":"odd","interactive":true,"permissionMode":"plan"}]' >/dev/null ||
+        { echo "the chart refuses plan on an interactive agent" >&2; exit 1; }
+    # A job not in bypass has the harness's managed settings refuse bypass,
+    # whatever its home (ADR 0117); no other pod mounts them, and with no
+    # such job there are none.
+    [ "$(awk '/^---/ { name = "" } /^  name: / { name = $2 } /mountPath: \/etc\/claude-code$/ { print name }' <<<"$moded")" = agent-lead ] &&
+        grep -A6 'name: agent-managed-settings$' <<<"$moded" | grep -qF '{"permissions": {"disableBypassPermissionsMode": "disable"}}' ||
+        { echo "the chart does not give a job in a mode of its own the managed settings that refuse bypass, or gives them to another pod" >&2; exit 1; }
+    ! "${known[@]}" --set-json 'agents=[{"name":"plain","routines":["x"],"tools":"all","permissionMode":"bypassPermissions"},{"name":"desk","interactive":true}]' | grep -q 'claude-code\|agent-managed-settings' ||
+        { echo "the chart mounts managed settings where no job's mode is other than bypass" >&2; exit 1; }
     # The harness changes no session's model by itself (ADR
     # 0090): nothing is said unless the installation
     # says so; said, every agent's harness, a job's, a standing one's and
@@ -1569,8 +1617,34 @@ rm -rf "$adr"
 child="$(mktemp -d)"
 printf '#!/bin/sh\necho "$*|$CLAUDE_CODE_OAUTH_TOKEN|$CMEM_HOOK|${CLAUDECODE:-}${DISPATCHER_SESSION_NAME:-}"\n' > "$child/claude" && chmod +x "$child/claude"
 seen="$(PATH="$child:$PATH" AGENT_MODEL_PLACEHOLDER=placeholder CLAUDECODE=1 DISPATCHER_SESSION_NAME=parent sh deploy/agent/child-harness cheap 'say ok' --max-turns 1)"
-rm -rf "$child"
 [ "$seen" = "-p say ok --model cheap --max-turns 1|placeholder|off|" ] || { echo "child-harness does not start the child as it should: $seen" >&2; exit 1; }
+# In the pod of a job whose mode is not bypass (ADR 0117), a child may not
+# widen it; a narrower mode, or the pod's own, goes through, and so does
+# anything where the pod's mode is bypass or unset.
+printf '#!/bin/sh\necho ran\n' > "$child/claude" && chmod +x "$child/claude"
+for case in "auto:--dangerously-skip-permissions:2" "auto:--allow-dangerously-skip-permissions:2" "auto:--permission-mode bypassPermissions:2" \
+    "auto:--permission-mode=acceptEdits:2" "auto:--allowedTools Bash:2" "auto:--allowed-tools=Bash:2" "auto:--settings {}:2" \
+    "auto:--permission-mode auto:0" "auto:--permission-mode dontAsk:0" "auto:--max-turns 1:0" "acceptEdits:--permission-mode acceptEdits:0" \
+    "bypassPermissions:--dangerously-skip-permissions:0" ":--dangerously-skip-permissions:0"; do
+    IFS=: read -r mode args want <<<"$case"
+    # shellcheck disable=SC2086
+    PATH="$child:$PATH" AGENT_MODEL_PLACEHOLDER=p CMEM_ROUTINE_PERMISSION_MODE="$mode" sh deploy/agent/child-harness cheap 'x' $args >/dev/null 2>&1 && got=0 || got=$?
+    [ "$got" = "$want" ] || { echo "child-harness in a pod in ${mode:-no mode}, given $args: exit $got, not $want" >&2; rm -rf "$child"; exit 1; }
+done
+rm -rf "$child"
+# agent-resume's flags (ADR 0117): from cmem routine --flags, or, where
+# that fails (an older cmem), the old rule in the job's own mode.
+fake="$(mktemp -d)"
+eval "$(sed -n '/^resume_flags() {/,/^}/p' deploy/agent/agent-resume)"
+for case in "fails:all:auto:--permission-mode auto" "fails:all::--permission-mode bypassPermissions" "fails:memory:auto:--permission-mode dontAsk --allowedTools 'Bash(cmem *)'" \
+    "works:all:auto:--from-cmem"; do
+    IFS=: read -r how tools mode want <<<"$case"
+    if [ "$how" = works ]; then printf '#!/bin/sh\necho --from-cmem\n' > "$fake/cmem"; else printf '#!/bin/sh\nexit 2\n' > "$fake/cmem"; fi
+    chmod +x "$fake/cmem"
+    got="$(PATH="$fake:$PATH" CMEM_ROUTINE_TOOLS="$tools" CMEM_ROUTINE_PERMISSION_MODE="$mode" CMEM_ROUTINE_MCP_CONFIG='' bash -c "$(declare -f resume_flags)"'; [ -n "$CMEM_ROUTINE_PERMISSION_MODE" ] || unset CMEM_ROUTINE_PERMISSION_MODE; resume_flags; echo "$flags"')"
+    [ "$got" = "$want" ] || { echo "agent-resume: cmem $how, tools $tools, mode ${mode:-unset}: flags '$got', not '$want'" >&2; rm -rf "$fake"; exit 1; }
+done
+rm -rf "$fake"
 # The plain run is of what is deployed: on Linux the binaries that go into
 # the images are built with cgo off, and so is this, whether or not a C
 # compiler is on the path (with one, go would build with cgo). Unless said.
