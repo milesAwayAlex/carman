@@ -80,52 +80,78 @@ func openConversation(ctx context.Context, cl *api.Client, agent string, o openi
 }
 
 // closing finds the owner's open conversation a word names, among the
-// sessions the dispatcher lists: by its name, AGENT/NAME, or a session's
-// id as for going to it.
-func closing(all []session, word string) (session, error) {
-	var open []session
-	for _, s := range all {
-		if s.Lifecycle != nil && s.Lifecycle.Conversation != "" && s.Latest {
-			open = append(open, s)
+// dispatcher's open tasks (one whose session never started is not among
+// the sessions): by its name, AGENT/NAME, or its task's id.
+func closing(open []records.Node, word string) (records.Task, error) {
+	var found []records.Task
+	var names []string
+	for _, n := range open {
+		t := n.Task
+		if !t.Conversation() || records.Finished(t.State) {
+			continue
+		}
+		names = append(names, t.Agent+"/"+t.Name)
+		if word == t.Name || word == t.Agent+"/"+t.Name || word == t.ID {
+			found = append(found, t)
 		}
 	}
-	s, err := resolve(open, word)
-	if err != nil {
-		return session{}, fmt.Errorf("%s is none of your open conversations (carman go --list shows them as AGENT/NAME): %w", word, err)
+	sort.Strings(names)
+	switch len(found) {
+	case 1:
+		return found[0], nil
+	case 0:
+		if len(names) == 0 {
+			return records.Task{}, fmt.Errorf("%s is none of your open conversations: you have none", word)
+		}
+		return records.Task{}, fmt.Errorf("%s is none of your open conversations: %s", word, strings.Join(names, ", "))
 	}
-	return s, nil
+	var which []string
+	for _, t := range found {
+		which = append(which, t.Agent+"/"+t.Name)
+	}
+	sort.Strings(which)
+	return records.Task{}, fmt.Errorf("%s is a conversation with more than one agent; say which: %s", word, strings.Join(which, ", "))
+}
+
+// openTasks are the dispatcher's tasks that have not finished.
+func openTasks(ctx context.Context, cl *api.Client) ([]records.Node, error) {
+	var trees []records.Node
+	if err := cl.Do(ctx, http.MethodGet, "/v1/lifecycle/tasks", nil, nil, &trees); err != nil {
+		return nil, fmt.Errorf("the dispatcher's tasks: %w", err)
+	}
+	return trees, nil
 }
 
 // closeConversation finishes the conversation's task, as the owner (ADR
 // 0118): its session goes cold and is archived on the lifecycle's ages,
-// and a message to it after that is a follow-up.
-func closeConversation(ctx context.Context, cl *api.Client, s session) error {
+// a message to it after that is a follow-up, and children not settled are
+// cancelled after the grace.
+func closeConversation(ctx context.Context, cl *api.Client, t records.Task) error {
 	ch := api.TaskChange{Action: "finish", State: records.Done, Result: &records.Result{First: "closed by the owner"}}
-	var t records.Task
-	if err := cl.Do(ctx, http.MethodPost, "/v1/lifecycle/tasks/"+s.Lifecycle.Task, nil, ch, &t); err != nil {
-		return fmt.Errorf("closing %s: %w", s.By(), err)
+	if err := cl.Do(ctx, http.MethodPost, "/v1/lifecycle/tasks/"+t.ID, nil, ch, nil); err != nil {
+		return fmt.Errorf("closing %s/%s: %w", t.Agent, t.Name, err)
 	}
 	return nil
 }
 
 // goClose is `carman go --close NAME`.
 func goClose(ctx context.Context, c config, word string) int {
-	all, err := fetch(ctx, c)
-	if err != nil {
-		return failed(err)
-	}
-	s, err := closing(all, word)
-	if err != nil {
-		return failedWith(exitNoMatch, err)
-	}
 	cl, err := ownerOrMachine(c)
 	if err != nil {
 		return failed(err)
 	}
-	if err := closeConversation(ctx, cl, s); err != nil {
+	open, err := openTasks(ctx, cl)
+	if err != nil {
 		return failed(err)
 	}
-	fmt.Printf("closed %s (task %s)\n", s.By(), s.Lifecycle.Task)
+	t, err := closing(open, word)
+	if err != nil {
+		return failedWith(exitNoMatch, err)
+	}
+	if err := closeConversation(ctx, cl, t); err != nil {
+		return failed(err)
+	}
+	fmt.Printf("closed %s/%s (task %s)\n", t.Agent, t.Name, t.ID)
 	return exitLeft
 }
 

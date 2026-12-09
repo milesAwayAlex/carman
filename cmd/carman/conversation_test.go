@@ -79,17 +79,26 @@ func TestR2GoNewOpensAConversationAndCloseClosesIt(t *testing.T) {
 		t.Errorf("--model and --tier: %v", err)
 	}
 
-	all := []session{
-		{ID: "s9", Agent: "aide", Name: "plan", Latest: true, Lifecycle: &message.LifecyclePeer{Task: "t9", Conversation: "plan"}},
-		{ID: "s5", Agent: "builder", Name: "t5", Latest: true, Lifecycle: &message.LifecyclePeer{Task: "t5"}},
+	// --close finds the conversation among the open tasks, so one whose
+	// session never started (none listed) is closed too (review S6).
+	open := []records.Node{
+		{Task: records.Task{ID: "t9", Agent: "aide", Name: "plan", State: records.Open}},
+		{Task: records.Task{ID: "t5", Agent: "builder", State: records.Open}},
+		{Task: records.Task{ID: "t7", Agent: "aide", Name: "old", State: records.Done}},
+		{Task: records.Task{ID: "t8", Agent: "atelier", Name: "notes", State: records.Open}},
+		{Task: records.Task{ID: "t6", Agent: "aide", Name: "notes", State: records.Open}},
 	}
-	if _, err := closing(all, "t5"); err == nil || !strings.Contains(err.Error(), "none of your open conversations") {
-		t.Errorf("closing a task that is no conversation: %v", err)
+	for word, want := range map[string]string{"t5": "none of your open conversations", "old": "none of your open conversations", "notes": "aide/notes, atelier/notes"} {
+		if _, err := closing(open, word); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("closing %s: %v", word, err)
+		}
 	}
-	got, err := closing(all, "plan")
-	if err != nil || got.ID != "s9" {
-		t.Fatalf("closing plan: %+v, %v", got, err)
+	for _, word := range []string{"plan", "aide/plan", "t9"} {
+		if got, err := closing(open, word); err != nil || got.ID != "t9" {
+			t.Errorf("closing %s: %+v, %v", word, got, err)
+		}
 	}
+	got, _ := closing(open, "plan")
 	if err := closeConversation(ctx, mustClient(t, c), got); err != nil {
 		t.Fatal(err)
 	}
