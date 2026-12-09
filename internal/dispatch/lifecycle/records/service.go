@@ -759,7 +759,7 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 			}
 			// Its budget is within the agent's ceiling (addsBudget, ADR 0117).
 			a.budgetDefault = a.budgetDefault || t.Budget == 0
-			b, err := grant.Capped(t.Budget, s.messageBudget())
+			b, err := grant.Capped(t.Budget)
 			if err != nil {
 				return Task{}, fmt.Errorf("%w: %v", ErrForbidden, err)
 			}

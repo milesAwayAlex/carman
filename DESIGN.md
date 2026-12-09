@@ -104,10 +104,15 @@ id, told that what went before is not there); one
 for an agent by name starts a new conversation; one for the owner is a
 notice, which carries its first line, how to read and answer it, and how
 to go to the session it came from: `carman go` and the start of the
-session's id. A sender's new messages (not answers; not the owner's) start at
+session's id. A sender's new messages (not answers; not the owner's, nor
+the dispatcher's own, such as a child's end told to its parent, revive
+and nudges) start at
 most `dispatcher.messages.runsPerSender` runs in `runsPeriod` (24 in three
 hours by default); past it a message is held, the sender told why, until
 the owner lifts it (`dispatch lift SENDER`), which starts what was held.
+One the dispatcher sends on for a sender (to the session that took a
+task over) counts against that sender (ADR new-unattended-limits,
+proposed).
 The owner writes with `scripts/deploy.sh CONTEXT dispatch send`,
 which runs the client on the owner's machine with the owner's token; the
 token is kept only there, and the dispatcher knows its SHA-256 (ADR 0051).
@@ -499,8 +504,8 @@ machine's, a child under a task with no budget), has a default budget
 (`sessions.messageBudget`; `lifecycle.task.created` says
 `budget_default`); only the owner's may have none. An agent's
 top-level task, item or message's task is within `addsBudget` on its
-entry, where it says one, and one naming none takes the lesser of that
-and the default (ADR 0117, proposed). A message to a lifecycle agent by
+entry, where it says one, and one naming none is given that ceiling
+(ADR 0117 and ADR new-unattended-limits, proposed). A message to a lifecycle agent by
 name is a task as follows: the owner's and his machine's as they were;
 another agent's is made by that agent (`agent/SENDER`, its session the
 creator's) on the owner's behalf, counted in its `addsItems` with `task

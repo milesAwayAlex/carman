@@ -710,30 +710,31 @@ func TestR7AnAgentsItemKeepsTheAgentItWasLetGiveTo(t *testing.T) {
 	}
 }
 
-// TestR7AnAgentsItemIsWithinItsCeiling (ADR 0117): an agent's item names a
-// budget at most its addsBudget, and one that names none takes the lesser
-// of it and the message budget; for a job agent, none. The owner's items
-// are not capped.
+// TestR7AnAgentsItemIsWithinItsCeiling (ADR 0117, ADR
+// new-unattended-limits): an agent's item names a budget at most its
+// addsBudget, and one that names none is given that ceiling; for a job
+// agent, none. An agent with no ceiling gives what it names, or none, the
+// task then taking the message budget. The owner's items are not capped.
 func TestR7AnAgentsItemIsWithinItsCeiling(t *testing.T) {
 	ctx := context.Background()
 	s := service()
 	s.QueueAgent, s.QueueAgents = "lead", []string{"lead", "builder"}
 	s.Tasks = func(a string) bool { return a == "lead" }
-	s.Writers = map[string][]string{"lead": {"desk"}, "builder": {"desk"}}
-	s.Adders = map[string]Grant{"desk": {Items: 10, Budget: 50_000_000}}
+	s.Writers = map[string][]string{"lead": {"desk", "platform"}, "builder": {"desk"}}
+	s.Adders = map[string]Grant{"desk": {Items: 10, Budget: 100_000_000}, "platform": {Items: 10}}
 	if _, err := s.Set(ctx, owner, Priority{Name: "work", Share: 1}); err != nil {
 		t.Fatal(err)
 	}
 	desk := message.Caller{Agent: "desk", Pod: "agent-desk-0"}
-	if _, err := s.Change(ctx, desk, Change{Priority: "work", Title: "x", Budget: 60_000_000}); !errors.Is(err, ErrForbidden) || !strings.Contains(err.Error(), "addsBudget: 50000000") {
+	if _, err := s.Change(ctx, desk, Change{Priority: "work", Title: "x", Budget: 120_000_000}); !errors.Is(err, ErrForbidden) || !strings.Contains(err.Error(), "addsBudget: 100000000") {
 		t.Errorf("past the ceiling: %v", err)
 	}
-	if it, err := s.Change(ctx, desk, Change{Priority: "work", Title: "x"}); err != nil || it.Budget != DefaultMessageBudget {
-		t.Errorf("none named, the message budget lower: %+v %v", it, err)
+	if it, err := s.Change(ctx, desk, Change{Priority: "work", Title: "x"}); err != nil || it.Budget != 100_000_000 {
+		t.Errorf("none named, the ceiling: %+v %v", it, err)
 	}
-	s.MessageBudget = 80_000_000
-	if it, err := s.Change(ctx, desk, Change{Priority: "work", Title: "x"}); err != nil || it.Budget != 50_000_000 {
-		t.Errorf("none named, the ceiling lower: %+v %v", it, err)
+	platform := message.Caller{Agent: "platform", Pod: "agent-platform-0"}
+	if it, err := s.Change(ctx, platform, Change{Priority: "work", Title: "x"}); err != nil || it.Budget != 0 {
+		t.Errorf("no ceiling, none named: %+v %v", it, err)
 	}
 	if it, err := s.Change(ctx, desk, Change{Priority: "work", Title: "x", Budget: 30_000_000}); err != nil || it.Budget != 30_000_000 {
 		t.Errorf("one named within: %+v %v", it, err)

@@ -236,7 +236,8 @@ Built so far:
   have no budget: anyone else's naming none gets
   `sessions.messageBudget`, or its share of its parent's (ADR
   0115, proposed). Its top-level tasks, items and messages' tasks are
-  within `addsBudget` on its entry; another agent's message to a
+  within `addsBudget` on its entry, and given it where they name none
+  (ADR new-unattended-limits, proposed); another agent's message to a
   lifecycle agent by name is a task under the sender's `addsItems`,
   refused without one, and a lifecycle session's to its own agent is
   refused (a child, or its own session for a reminder); a vouched brief

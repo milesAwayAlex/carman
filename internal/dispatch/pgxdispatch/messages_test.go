@@ -501,6 +501,89 @@ func TestR2MessageRunsPerSender(t *testing.T) {
 	}
 }
 
+// TestR2DispatcherWakesAreNotCountedAgainstTheRunLimit (ADR
+// new-unattended-limits): the dispatcher's own messages (a child's end told
+// to its parent, revive, nudges) start runs past the per-sender limit and
+// take none of an agent's count; an agent's messages are still held at it,
+// and one the dispatcher sends on for an agent counts against that agent.
+func TestR2DispatcherWakesAreNotCountedAgainstTheRunLimit(t *testing.T) {
+	s, cl, inst := messaging(t)
+	s.RunsPerSender, s.RunsPeriod = 2, time.Hour
+	ctx := context.Background()
+	for range 3 {
+		if err := s.FromDispatcher(ctx, "agent/trial", "your task's child finished", message.Cause{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	recs, err := inst.EventsOf(ctx, 0, message.TypeSent, 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	started := 0
+	for _, r := range recs {
+		var m message.Message
+		json.Unmarshal(r.Data, &m)
+		if m.From != message.Dispatcher {
+			continue
+		}
+		if _, err := inst.Explain(ctx, message.TaskPrefix+m.ID); err != nil {
+			t.Errorf("the dispatcher's message %s started no run: %v", m.ID, err)
+		}
+		started++
+	}
+	if started != 3 {
+		t.Errorf("the dispatcher sent %d messages; want 3", started)
+	}
+	if held, _ := inst.OfTypeAbout(ctx, message.TypeHeld, message.Dispatcher); len(held) != 0 {
+		t.Errorf("the dispatcher's messages were held: %d", len(held))
+	}
+	if runs, _ := inst.OfTypeAbout(ctx, message.TypeRun, message.Dispatcher); len(runs) != 0 {
+		t.Errorf("the dispatcher's runs were counted: %d", len(runs))
+	}
+
+	// An agent's session: its own two, then held.
+	a := pod("trial", "pod-a")
+	start(t, s, cl, a, "sess-a", "alpha", message.Busy)
+	var last message.Result
+	for i := range 3 {
+		res, err := s.Send(ctx, a, "sess-a", "agent/trial", "go", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if held := strings.Contains(res.Detail, "held"); held != (i == 2) {
+			t.Errorf("the agent's message %d: %+v", i+1, res)
+		}
+		last = res
+	}
+	if !strings.Contains(last.Detail, "dispatch lift session/sess-a") {
+		t.Errorf("the third message's hold: %+v", last)
+	}
+
+	// Sent on by the dispatcher to the session that took a task over: held
+	// on the agent's count, not started under the dispatcher's.
+	cl.agents["life"] = message.AgentInfo{Name: "life", Class: "agent-life", Deadline: time.Hour}
+	s.Lifecycle = &fakeLifecycle{ended: map[string]bool{"sess-old": true}, next: map[string]string{"sess-old": "sess-next"}, timeout: time.Hour}
+	for _, x := range []struct{ session, pod string }{{"sess-old", "life-pod-1"}, {"sess-next", "life-pod-2"}} {
+		p := pod("life", x.pod)
+		cl.set(p.Pod, true)
+		if err := s.Present(ctx, p, message.Presence{Session: x.session, Kind: "headless", State: message.Idle}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cl.set("life-pod-2", false)
+	orig := message.Message{ID: "1209-0700-0000fwd", From: "session/sess-a", Agent: "trial", To: "session/sess-old", Body: "one more", Sent: time.Now()}
+	if _, err := s.Route(ctx, orig); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := inst.Explain(ctx, message.TaskPrefix+"fwd-"+orig.ID); !errors.Is(err, dispatch.ErrNotFound) {
+		t.Errorf("the forward past the agent's limit started a run: %v", err)
+	}
+	held, _ := inst.OfTypeAbout(ctx, message.TypeHeld, "session/sess-a")
+	if len(held) != 2 || !strings.Contains(string(held[1].Data), "fwd-"+orig.ID) {
+		t.Errorf("held on the agent's count: %d", len(held))
+	}
+}
+
 // TestR2MessageRunAtLimit: a run started for a message that stops at the
 // plan's usage limit is recorded as that; the sender is told the work was
 // not done and when the limit resets; asked for, the dispatcher sends the
