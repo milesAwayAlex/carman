@@ -61,8 +61,9 @@ Neither changes the chart or its defaults.
 
 ## Consequences
 
-- A dispatcher wake held under the old rule stays held until the owner
-  lifts `dispatcher` once. No new ones are held after the change.
+- A dispatcher wake held under the old rule is released by `dispatch
+  lift dispatcher`. The audit found none: all 18 counted runs in the log
+  were from sessions. After the change, no new ones are held.
 - A desk hand-over without `--budget` can now spend up to 100M before it
   asks the owner. The budget's 80% warning and the per-turn
   `budgetUSD` still apply.
