@@ -134,10 +134,19 @@ allowed and refused Jobs as server dry runs: the agent's own, another
 agent's, the whole home, `.claude`, read-write transcripts,
 `subPathExpr`, a second name, an init container, a device in a second
 container, a session volume as a device (allowed), another kind's Job,
-the agent's own template as a Job that is not a session's, and the
-backup's, read-only and read-write. (A subpath with `..`, and a volume
+read-write and read-only, the agent's own template as a Job that is not
+a session's, and the backup's, read-only and read-write. Each refusal
+must come from the rule expected, by its message. (A subpath with `..`, and a volume
 both mounted and taken as a device in one container, the API refuses
 before any policy.)
+
+The gate passed for the rules at 038652f (2026-12-09, on the owner's
+machine against the local cluster, Kubernetes v1.36.6+k3s1): exit 0,
+all 42 tries as wanted. The three policies type-checked with no warning.
+w1, w12 and w13 were allowed; w2 to w11, w14 and w15 were refused, each
+by the policy expected. w16 and the matching of each refusal to its
+rule's words came later and have not yet run on a cluster. The script
+must run again whenever these rules change.
 
 What the policy holds is the dispatcher's own Jobs, against its own
 mistakes. The `agent` label it reads is set by the dispatcher, from the
@@ -182,10 +191,16 @@ the volume. Only the standing pod can make that link, and it holds the
 whole home already. The mount is the standing pod's own tree, as that pod
 keeps it.
 
-**A missing directory.** The kubelet makes a missing subpath directory as
-root, which the standing agent could then not write. Both `work` and
-`.claude/projects` exist in a home that has run a session. The trial
-checks that neither is made root-owned.
+**A missing directory.** The kubelet makes a missing subpath directory.
+This ADR first guessed it would be root's and closed to the standing
+agent. The trial found otherwise (2026-12-09, k3s, the pod's `fsGroup`
+10001): both were made `root:10001`, mode `2777`. That is setgid and
+writable by all, so the standing agent writes them, though it cannot
+change their mode. The standing pod's
+start now makes both itself (`agent-session`), so the kubelet makes
+neither unless the director's pod starts first. The trial removes both
+before the conversation's first pod and checks that the standing agent
+can write them after.
 
 ### 3. Several attended agents
 
@@ -351,10 +366,12 @@ Each slice is on its own `slice/` branch and merged when `scripts/test.sh
      Job, a session volume as a device and the backup's read-only Job
      admitted; another agent's, no label, the whole home, `.claude`,
      `projects` read-write, `subPathExpr`, the claim under a second name,
-     an init container, a device, another kind's Job, the director's
-     template as a Job that is not a session's, and the backup's
-     read-write Job refused. It runs on the owner's machine and must pass
-     before any deploy with `workFrom`.
+     an init container, a device, another kind's Job (read-write, and
+     read-only as an agent's account), the director's template as a Job
+     that is not a session's, and the backup's read-write Job refused,
+     each by the rule expected. It runs on the owner's machine and must pass
+     before any deploy with `workFrom`. It passed at 038652f (w1 to w15;
+     section 2).
    - `scripts/test.sh` renders an attended agent with a grant usable
      through the queue's agent. It refuses one whose grant only another
      attended agent's `writtenBy` names.
@@ -376,9 +393,9 @@ Each slice is on its own `slice/` branch and merged when `scripts/test.sh
      - a queue item added from the conversation;
      - a message each way with a standing session;
      - the pod ended after its grace and woken by a message;
-     - as a server dry run (as `check-sandbox-volumes.sh` does), the
-       policy refuses another agent's session Job with the claim, a
-       mount with another subpath, and `projects` mounted read-write.
+     - the server dry runs of the policy are
+       `check-dispatcher-admission.sh`'s (section 2), not the trial's: a
+       sandbox cannot make a cluster-scoped policy, and `trial.sh` drops it.
    - **With `--model` (M1), run by the directing session, not the
      builder:** on the cheapest model the trial's meter allows, under
      `permissionMode: auto`, headless:
@@ -392,6 +409,130 @@ Each slice is on its own `slice/` branch and merged when `scripts/test.sh
      meter's counts. ADR 0117's run made 9 requests for about 0.003 USD.
      A builder round reads a repository and runs tests, so expect about
      40 to 100 requests and under 1 USD at list price.
+
+   As built (`scripts/check-attended-director.sh`, about 470 lines):
+   - The stand-in part first removes the standing home's `work` and
+     `.claude/projects`, so the conversation's first pod has the kubelet
+     make them. It checks that the standing agent can write both (they
+     came `root:10001`, mode `2777`), then restarts the standing pod,
+     whose processes ran in the removed `~/work`.
+   - The owner opens the conversation with `carman go --new main --in
+     director --dir /home/agent/work`, types a turn, and leaves. The pod
+     mounts the claim only as the two subpaths, and is gone a grace later.
+   - A message from a standing session wakes it headless. In that turn it
+     reads the standing pod's files and worktree, makes a worktree of its
+     own, finds the transcripts read-only, adds a queue item for `w`,
+     makes a child, and writes to that standing session.
+   - The child's pod mounts the tree, and the child commits in the
+     director's worktree. Its end wakes the conversation, which merges
+     with `--no-ff`.
+   - The standing pod uses the director's worktree and owns every file in
+     the tree. The item runs as `w`'s task, added by the conversation's
+     session, and the pod is gone again after the last turn.
+   - `trial.sh` now names a claim a StatefulSet makes as
+     `TEMPLATE-PREFIXSET-N`, so `workFrom` mounts the standing home in a
+     trial.
+   - The stand-in part first checks that the standing pod's start made
+     both subpaths as its own user (`agent-session` makes
+     `.claude/projects` beside `work`). The child's Job is checked for the
+     same two mounts as the conversation's pod.
+   - The model part is M1 as above: the owner's brief by message. Its
+     verdict comes from the merge on main (both parents, `slice/m1`
+     second, that commit the child's) and `go test` there, run by the
+     check itself, and `slice/m1` must be the commit the child's result
+     names. A wrong result fails. It is inconclusive (exit 3) only when it
+     stopped short (no child, the child not done, or no merge) and the
+     transcripts show acts auto mode's classifier could not judge, or the
+     meter (since the brief) or the model's API answered with errors
+     (`model.usage` errors, `session.cut`). It says which.
+   - The first M1 run (2026-12-09) ended at the script's own error, a
+     `grep` with nothing to match under `pipefail`, with no verdict. Since
+     then:
+     - a failure of the script says its line;
+     - every part keeps the log, the tasks and the standing tree before
+       the trial goes;
+     - `model-dry` runs every line of the model part on the stand-in,
+       scripted to do what the model is asked, and passes;
+     - `model-dry-auto` does the same in auto, where the stand-in's
+       classifier answers nothing, and ends inconclusive;
+     - `--verdict` reads a kept result alone, and `scripts/test.sh` tries
+       each pass, fail and inconclusive way.
+   - **The second M1 run, measured** (2026-12-09, 09:03 to 09:09 UTC, at
+     f37630b; harness 2.1.332, `claude-haiku-5-5`, auto, effort medium).
+     It passed. Evidence: the kept log, tasks, transcripts and result.
+     - **The classifier.** The conversation and the child made ten acts.
+       Every one was accepted: nine by the classifier and one by its
+       parts' results. Each decision carries a server classifier request
+       id. No act made a request of its own: the turn with two acts made
+       three requests, all the main loop's (by the transcript's request
+       ids, and its tokens match the meter's exactly). So the verdicts
+       came from the server, with the answers of the session's own model,
+       as ADR 0117 found. The local classifier (`claude-sonnet-5`) was
+       never asked, so the trial meter refused nothing for it. Which model
+       the server judges with is visible to neither the harness nor the
+       meter. Requests for `claude-sonnet-5` mean the harness is
+       classifying locally, which it does only when an answer carries no
+       verdict (the stand-in's carry none).
+     - **The requests with no model** are the meter's side requests: the
+       harness's calls to the API's host that are not for the model. There
+       were 14: 8 at the start of the harness the owner was at (09:04:14
+       to 09:04:33, 5 answered with an error) and 6 at the start of the
+       headless harness a message woke (09:06:23 to 09:06:41, 3 with an
+       error), each before that turn's first model request. The standing
+       pod made 2 more. The meter does not record which address each was.
+     - **The refused request to `claude-haiku-4-5-20251001`** was made by
+       the attached harness when it opened at the terminal (09:04:33), 43
+       seconds before the brief. It went to a model of the harness's own
+       choosing, and the meter for trials passes only `claude-haiku-5-5`.
+       Nothing in the transcript waited on it. Meter errors now count only
+       from the brief on.
+     - **Tokens and cost.** 14 model requests, all `claude-haiku-5-5`:
+       | | requests | input | cache written (1h) | cache read | output | list price |
+       |---|---|---|---|---|---|---|
+       | the conversation's brief turn, with the harness's title of it | 3 | 1,177 | 6,278 | 74,646 | 476 | 0.0024 USD |
+       | its turn making the child | 3 | 6 | 2,421 | 125,343 | 1,158 | 0.0023 USD |
+       | the child's round | 5 | 10 | 10,034 | 94,855 | 1,568 | 0.0037 USD |
+       | the merge turn | 3 | 6 | 1,588 | 131,174 | 820 | 0.0020 USD |
+       | all | 14 | 1,199 | 20,321 | 426,018 | 4,022 | 0.0105 USD |
+
+       Prices are from `internal/dispatch/limits/price.go`. The harness's
+       own budget line for the child agrees (0.0037 USD). The meter
+       recorded only the first two turns (6 requests, 0.0047 USD). It
+       closes a tally two minutes after its pod's last request, and the
+       trial went down 80 seconds after the child's last request and 22
+       seconds after the merge turn's. The other two rows are from the
+       transcripts. The check now sets the trial meter's
+       `egress.model.idle` to 15s, waits for the records before keeping
+       them, and writes the tokens into the result. The estimate of 40 to
+       100 requests above was for a builder round of real size; this one
+       added one function.
+     - **What the pass shows.** Each of these happened on a real model,
+       headless, in auto, with nobody at the conversation:
+       - a message woke the conversation in the shared tree;
+       - it made a child with a brief;
+       - the child, in a pod with the tree, made a worktree, edited, ran
+         the tests, committed and finished with the commit's name;
+       - the child's end woke the conversation;
+       - the conversation merged with `--no-ff` and ran the tests on
+         main.
+
+       The server's verdicts let all ten acts through, and the Job policy
+       admitted the pods.
+     - **What it does not show.**
+       - The installation's classifier with its own models. The meter for
+         trials passes only `claude-haiku-5-5`. The verdicts here were
+         the server's on that model's answers. The run says nothing of
+         verdicts on the installation's model, or of the local fallback
+         on `claude-sonnet-5`, which nothing asked.
+       - A builder round of real size: reading a large repository, long
+         tests, several commits, compaction, several children, a budget
+         that binds.
+       - That auto stops anything. No act was steered or dangerous, so
+         nothing was refused.
+       - The child's `kubectl --context sandbox` check: the trial's pods
+         have no `sandbox` context, and the child reported that it does
+         not exist.
+       - Anything beyond one run, on one model, at medium effort.
 
    About 400 lines.
 3. **Owner-side.** The entry, the lists and the values above; the

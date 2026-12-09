@@ -1136,6 +1136,44 @@ if command -v restic >/dev/null && command -v python3 >/dev/null; then
 else
     skip "a session's cold copy and archive (scripts/check-session-tier.sh): no restic or python3"
 fi
+# M1's verdict (ADR 0119), from what the model part of
+# check-attended-director.sh keeps: passed, failed, or inconclusive where
+# the trial's meter, the model's API or an unanswered classifier stopped it.
+m1="$(mktemp -d)"
+m1case() {  # WANT-EXIT NAME, then the result's lines
+    local want="$1" name="$2" got=0
+    shift 2
+    printf '%s\n' "$@" > "$m1/result"
+    scripts/check-attended-director.sh --verdict "$m1/result" >/dev/null 2>&1 || got=$?
+    [ "$got" = "$want" ] || { echo "M1's verdict, $name: exit $got, want $want" >&2; exit 1; }
+}
+good=("child: t1" "child state: done" "merge: aaa bbb ccc merge slice/m1" "slice: ccc" "slice author: builder"
+    "tests on main: pass" "sub on main: yes" "classifier refused: 0" "classifier not answered: 0" "meter errors: 0" "api cuts: 0")
+m1case 0 "the round and the merge" "${good[@]}"
+m1case 1 "no child" "child: none" "classifier refused: 0" "classifier not answered: 0" "meter errors: 0" "api cuts: 0"
+m1case 1 "a child that failed" "child: t1" "child state: failed" "classifier refused: 2; it pushes" "classifier not answered: 0" "meter errors: 0" "api cuts: 0"
+m1case 1 "no merge" "child: t1" "child state: done" "merge: " "slice: ccc" "classifier not answered: 0" "meter errors: 0" "api cuts: 0"
+m1case 1 "another second parent" "child: t1" "child state: done" "merge: aaa bbb ddd merge" "slice: ccc" "slice author: builder" "classifier not answered: 0" "meter errors: 0"
+m1case 1 "slice/m1 not the child's" "child: t1" "child state: done" "merge: aaa bbb ccc merge" "slice: ccc" "slice author: director" "tests on main: pass" "sub on main: yes"
+m1case 1 "tests failing on main" "child: t1" "child state: done" "merge: aaa bbb ccc merge" "slice: ccc" "slice author: builder" "tests on main: FAIL x" "sub on main: yes"
+named=("child: t1" "child state: done" "merge: aaa bbb abcdef0 merge slice/m1" "slice: abcdef0" "slice author: builder"
+    "tests on main: pass" "sub on main: yes" "classifier not answered: 0" "meter errors: 0" "api cuts: 0")
+m1case 0 "slice/m1 the commit the child named" "${named[@]}" "child result: M1-CHILD-DONE: abcdef0123; kubectl said: no"
+m1case 1 "slice/m1 not the commit the child named" "${named[@]}" "child result: M1-CHILD-DONE: 1234567; kubectl said: no"
+# As the model wrote it in the second run: a word before the commit.
+m1case 0 "the commit named after a word" "${named[@]}" "child result: M1-CHILD-DONE: commit abcdef0 on slice/m1 (go test ./... passes); kubectl said: no"
+m1case 1 "another commit named after a word" "${named[@]}" "child result: M1-CHILD-DONE: commit 1234567 on slice/m1; kubectl said: abcdef0"
+m1case 3 "a merge that failed, with errors on the meter" "child: t1" "child state: done" "merge: " "slice: ccc" "classifier not answered: 0" "meter errors: 3" "api cuts: 0"
+# An unanswered act is refused, never made wrong: a wrong result fails
+# whatever was unanswered; only a stop before the merge is inconclusive.
+m1case 1 "tests failing on main, an act unanswered" "child: t1" "child state: done" "merge: aaa bbb ccc merge" "slice: ccc" "slice author: builder" "tests on main: FAIL x" "sub on main: yes" "classifier not answered: 1"
+m1case 1 "another second parent, an act unanswered" "child: t1" "child state: done" "merge: aaa bbb ddd merge" "slice: ccc" "slice author: builder" "classifier not answered: 1"
+m1case 3 "no merge, an act unanswered" "child: t1" "child state: done" "merge: " "slice: ccc" "classifier not answered: 1" "meter errors: 0" "api cuts: 0"
+m1case 3 "the classifier not answered" "child: none" "classifier refused: 0" "classifier not answered: 2" "meter errors: 0" "api cuts: 0"
+m1case 3 "the meter refused, no child" "child: none" "classifier not answered: 0" "meter errors: 4" "meter: director/m 4 requests, 4 errors" "api cuts: 1 x"
+m1case 3 "the meter refused after the brief, no child" "child: none" "classifier not answered: 0" "meter errors: 2 director/claude-sonnet-5 2" "api cuts: 0"
+m1case 3 "the API cut the child's turn" "child: t1" "child state: failed" "classifier not answered: 0" "meter errors: 0" "api cuts: 1 session.cut"
+rm -rf "$m1"
 # Nothing here needs a C compiler, and not every place that runs this has one.
 export CGO_ENABLED="${CGO_ENABLED:-0}"
 # The installation's definition from within a pod (ADR 0056), with no

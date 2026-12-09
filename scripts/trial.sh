@@ -296,6 +296,19 @@ if os.environ.get("TRIAL_PROXY") and (not os.environ.get("TRIAL_MODEL") or forwa
 out = [o for o in out if o["kind"] not in refused]
 services = {o["metadata"]["name"] for o in out if o["kind"] == "Service"}
 classes = {o["metadata"]["name"] for o in out if o["kind"] == "CronJob"}
+# A claim a StatefulSet makes from its template is named for the set, so
+# with the prefix it is TEMPLATE-PREFIXSET-N, not PREFIX on the whole name
+# (a standing home another agent mounts: workFrom).
+set_claims = {}
+for o in out:
+    if o["kind"] == "StatefulSet":
+        for c in o["spec"].get("volumeClaimTemplates", []):
+            set_claims["%s-%s-" % (c["metadata"]["name"], o["metadata"]["name"])] = "%s-%s%s-" % (c["metadata"]["name"], pre, o["metadata"]["name"])
+def claim_name(n):
+    for was, now in set_claims.items():
+        if n.startswith(was) and n[len(was):].isdigit():
+            return now + n[len(was):]
+    return pre + n
 host = re.compile(r"(^|//)(" + "|".join(map(re.escape, sorted(services, key=len, reverse=True))) + r")(?=$|[.:/])")
 def refs(v):
     # Every secret, config map and claim a pod names, and every service it
@@ -312,7 +325,7 @@ def refs(v):
                 if isinstance(ref.get(f), str) and ref[f] != "kube-root-ca.crt":
                     ref[f] = pre + ref[f]
     if isinstance(v.get("persistentVolumeClaim"), dict):
-        v["persistentVolumeClaim"]["claimName"] = pre + v["persistentVolumeClaim"]["claimName"]
+        v["persistentVolumeClaim"]["claimName"] = claim_name(v["persistentVolumeClaim"]["claimName"])
     if isinstance(v.get("value"), str) and "name" in v:
         n, val = v["name"], v["value"]
         if n == "DISPATCHER_SCHEDULES":
