@@ -52,6 +52,10 @@
 # installation's meter for trials, so that a harness in the trial gets real
 # answers, counted there as trial/NAME/proxy (the installation's meter knows
 # a trial's proxy by its pod's labels trial and dispatcher-role: meter).
+# TRIAL_FORWARD=1 with both: the meter sends to the stand-in, which scripts
+# every session, and the stand-in sends on to TRIAL_MODEL only the requests
+# of the harness's auto-mode classifier, counted there as
+# trial/NAME/classifier (ADR 0117): the classifier is a model, nothing else.
 #
 # TRIAL_PROXY_CLOSED, with TRIAL_PROXY: the address ranges the trial's proxy
 # takes nobody to (egress.closedTo, a JSON list; none unless said), as the
@@ -230,7 +234,7 @@ render() {
         tick=(--set-json 'dispatcher.schedules=[{"name":"first","class":"first","cron":"0-59/4 * * * *","startWithin":"5m","timeout":"10m","priority":100},{"name":"second","class":"second","cron":"1-59/4 * * * *","startWithin":"10m","timeout":"5m","priority":100,"after":"first"}]')
     local proxy=()
     [ -z "${TRIAL_PROXY:-}" ] ||
-        proxy=(--set egress.enabled=true --set agent.modelCredential=proxy --set-json "egress.closedTo=${TRIAL_PROXY_CLOSED:-[]}" --set "egress.model.upstream=${TRIAL_MODEL:-http://model:8080}")
+        proxy=(--set egress.enabled=true --set agent.modelCredential=proxy --set-json "egress.closedTo=${TRIAL_PROXY_CLOSED:-[]}" --set "egress.model.upstream=$([ -n "${TRIAL_FORWARD:-}" ] && echo http://model:8080 || echo "${TRIAL_MODEL:-http://model:8080}")")
     # Ranges closed to the trial's proxy are refused by the proxy itself; the
     # chart then wants the cluster's API named for the policy that would
     # close them, which a trial does not make.
@@ -238,7 +242,7 @@ render() {
     helm template "$name" "$src/charts/carman" --namespace "$namespace" -f deploy/values/trial.yaml ${TRIAL_VALUES:+-f "$TRIAL_VALUES"} \
         --set "memory.image=$memory_image" --set "dispatcher.image=$dispatcher_image" --set "agent.image=${agent_image:-$dispatcher_image}" "${tick[@]}" "${proxy[@]}" |
         kubectl --context "$context" create --dry-run=client -o json -f - |
-        TRIAL_PROXY="${TRIAL_PROXY:-}" TRIAL_MODEL="${TRIAL_MODEL:-}" TRIAL_REFUSED="$refused" TRIAL_LABEL="$name" TRIAL_PREFIX="$pre" TRIAL_OWNER="$holder" TRIAL_ACCOUNT="$account" TRIAL_ACCOUNTS="${TRIAL_ACCOUNTS:-}" TRIAL_REFUSE_READINGS="${TRIAL_REFUSE_READINGS:-}" TRIAL_IMAGE="$dispatcher_image" python3 -c '
+        TRIAL_PROXY="${TRIAL_PROXY:-}" TRIAL_MODEL="${TRIAL_MODEL:-}" TRIAL_FORWARD="${TRIAL_FORWARD:-}" TRIAL_REFUSED="$refused" TRIAL_LABEL="$name" TRIAL_PREFIX="$pre" TRIAL_OWNER="$holder" TRIAL_ACCOUNT="$account" TRIAL_ACCOUNTS="${TRIAL_ACCOUNTS:-}" TRIAL_REFUSE_READINGS="${TRIAL_REFUSE_READINGS:-}" TRIAL_IMAGE="$dispatcher_image" python3 -c '
 import json, os, re, sys
 refused = os.environ["TRIAL_REFUSED"].split()
 name, account, pre = os.environ["TRIAL_LABEL"], os.environ["TRIAL_ACCOUNT"], os.environ["TRIAL_PREFIX"]
@@ -267,15 +271,21 @@ if os.environ.get("TRIAL_AFTER"):
         out.append({"apiVersion": "batch/v1", "kind": "CronJob", "metadata": {"name": cls},
             "spec": {"schedule": "0 0 1 1 *", "suspend": True, "jobTemplate": {"spec": {"backoffLimit": 0, "ttlSecondsAfterFinished": 1800,
                 "template": {"spec": {"restartPolicy": "Never", "containers": [{"name": cls, "image": os.environ["TRIAL_IMAGE"], "command": cmd}]}}}}}})
-if os.environ.get("TRIAL_PROXY") and not os.environ.get("TRIAL_MODEL"):
-    # A stand-in for the model, which takes the credential the meter holds.
+forward = os.environ.get("TRIAL_FORWARD") and os.environ.get("TRIAL_MODEL")
+if os.environ.get("TRIAL_PROXY") and (not os.environ.get("TRIAL_MODEL") or forward):
+    # A stand-in for the model, which takes the credential the meter holds;
+    # with TRIAL_FORWARD it sends the classifier on, as a caller of its own.
+    labels = {"app": "model"}
+    if forward:
+        labels.update({"agent": "classifier", "reaches-the-model": "true"})
     out.append({"apiVersion": "apps/v1", "kind": "Deployment", "metadata": {"name": "model"},
-        "spec": {"replicas": 1, "selector": {"matchLabels": {"app": "model"}}, "template": {"metadata": {"labels": {"app": "model"}}, "spec": {
+        "spec": {"replicas": 1, "selector": {"matchLabels": {"app": "model"}}, "template": {"metadata": {"labels": labels}, "spec": {
             "containers": [{"name": "model", "image": os.environ["TRIAL_IMAGE"], "command": ["dispatcher", "stand-in"],
                 "resources": {"requests": {"cpu": "10m", "memory": "16Mi"}, "limits": {"memory": "64Mi"}},
                 "env": [{"name": "STAND_IN_TOKEN_FILE", "value": "/etc/stand-in/token"}] +
                     ([{"name": "STAND_IN_ACCOUNTS_DIR", "value": "/etc/stand-in"}] if os.environ.get("TRIAL_ACCOUNTS") else []) +
-                    ([{"name": "STAND_IN_REFUSE_READINGS", "value": "on"}] if os.environ.get("TRIAL_REFUSE_READINGS") else []),
+                    ([{"name": "STAND_IN_REFUSE_READINGS", "value": "on"}] if os.environ.get("TRIAL_REFUSE_READINGS") else []) +
+                    ([{"name": "STAND_IN_FORWARD", "value": os.environ["TRIAL_MODEL"]}] if forward else []),
                 "volumeMounts": [{"name": "credential", "mountPath": "/etc/stand-in", "readOnly": True}]}],
             "volumes": [{"name": "credential", "secret": {"secretName": "model-credential"}}]}}}})
     out.append({"apiVersion": "v1", "kind": "Service", "metadata": {"name": "model"},
@@ -322,7 +332,7 @@ def refs(v):
             v["value"] = pre + val
         elif n == "DISPATCHER_SESSION_CACHE_CLAIM" and val:
             v["value"] = pre + val
-        elif n == "METER_UPSTREAM" and val == os.environ.get("TRIAL_MODEL"):
+        elif n in ("METER_UPSTREAM", "STAND_IN_FORWARD") and val == os.environ.get("TRIAL_MODEL"):
             pass  # the installation meter, not a service of the trial
         elif services and ("//" in val or n.endswith("HOST")):
             v["value"] = host.sub(lambda m: m.group(1) + pre + m.group(2), val)
@@ -367,7 +377,7 @@ for o in out:
         if account != "default":
             pod["spec"]["serviceAccountName"] = account
             pod["metadata"]["labels"]["reaches-the-api"] = "true"
-        if os.environ.get("TRIAL_MODEL"):
+        if os.environ.get("TRIAL_MODEL") and not forward:
             pod["metadata"]["labels"]["reaches-the-model"] = "true"
     if pod is not None:
         refs(pod["spec"])
