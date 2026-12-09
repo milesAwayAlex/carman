@@ -213,9 +213,18 @@ func (s *Service) standing(tx Tx, t Task, now time.Time) (string, error) {
 }
 
 // remainderWords says what a parent has left to give a child.
-func remainderWords(tx Tx, p Task) (string, error) {
+func (s *Service) remainderWords(tx Tx, p Task) (string, error) {
 	if p.Budget == 0 {
-		return fmt.Sprintf("your task %s has no budget of its own, so you may give it what the work needs", p.ID), nil
+		ceiling := s.childCeiling(p.Agent)
+		conv, since, away, err := conversationAway(tx, p)
+		if err != nil || !away {
+			return fmt.Sprintf("your task %s has no budget of its own; you may give a child at most %d weighted tokens (the owner gives more)", p.ID, ceiling), err
+		}
+		left, err := s.awayLeft(tx, p, conv, since)
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("your task %s is the owner's conversation and he is away: %d weighted tokens are left of its away budget to give (less what it and its children used and what they hold), and a child gets at most %d", p.ID, max(left, 0), ceiling), nil
 	}
 	left, err := budgetLeft(tx, p)
 	if err != nil {
@@ -272,7 +281,7 @@ func (s *Service) Ask(ctx context.Context, c message.Caller, session, id string,
 		var b strings.Builder
 		fmt.Fprintf(&b, "Session %s of task %s (%s) asks for more: %s.\n\nIn its words:\n%s\n\nWhere the task stands: %s.\n\n", session, t.ID, t.Title, m.words(), why, st)
 		if p != nil {
-			rem, err := remainderWords(tx, *p)
+			rem, err := s.remainderWords(tx, *p)
 			if err != nil {
 				return "", nil, err
 			}
@@ -500,11 +509,14 @@ func (s *Service) noBudgetMay(tx Tx, p Task, t *Task, m More) error {
 	if err != nil {
 		return err
 	}
+	if ceiling := s.childCeiling(p.Agent); m.Budget > ceiling {
+		return fmt.Errorf("%w: under task %s, which has no budget, a child is given at most %d weighted tokens by its session; only the owner gives more", ErrInvalid, p.ID, ceiling)
+	}
 	if more := max(m.Budget, used) - was; more > left {
-		return fmt.Errorf("%w: %s; %d weighted tokens are left of it, and a budget of %d for task %s takes %d more; give at most %d", ErrInvalid, s.awayWords(p), max(left, 0), m.Budget, t.ID, more, t.Budget+max(left, 0))
+		return fmt.Errorf("%w: %s; %d weighted tokens are left of it to give, and a budget of %d for task %s takes %d more; give at most %d", ErrInvalid, s.awayWords(p), max(left, 0), m.Budget, t.ID, more, t.Budget+max(left, 0))
 	}
 	if !t.AwayOf.Equal(since) {
-		t.AwayOf, t.AwayBase = since, was
+		t.AwayOf, t.AwayBase, t.AwayUsed = since, was, used
 	}
 	return nil
 }
@@ -581,7 +593,7 @@ func (s *Service) tellHeld(ctx context.Context, t Task, words string, h Handover
 		if to, p, err = giver(tx, t); err != nil || p == nil {
 			return err
 		}
-		rem, err = remainderWords(tx, *p)
+		rem, err = s.remainderWords(tx, *p)
 		return err
 	})
 	if err != nil {

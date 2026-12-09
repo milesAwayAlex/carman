@@ -193,9 +193,11 @@ type Task struct {
 	HardGrant bool `json:"hard_grant,omitempty"`
 	// AwayOf: a child counted in its parent conversation's away budget,
 	// that count's start (ADR 0118), made or extended while the owner was
-	// away; AwayBase what it held before it was counted there.
+	// away; AwayBase what it held, and AwayUsed what its tree had used,
+	// before it was counted there.
 	AwayOf   time.Time `json:"away_of,omitzero"`
 	AwayBase int64     `json:"away_base,omitempty"`
+	AwayUsed int64     `json:"away_used,omitempty"`
 	// Follows is the finished task this one goes on from: new work asked
 	// of a finished task is a new task linked to it (ADR 0101).
 	Follows string `json:"follows,omitempty"`
@@ -357,6 +359,8 @@ type Session struct {
 	// Away is an owner's conversation's count since he last left it (ADR
 	// 0118); nil while he is at it, and before he first left.
 	Away *Away `json:"away,omitempty"`
+	// Yield: its pod is asked to end if idle, for another's attach.
+	Yield *Yield `json:"yield,omitempty"`
 }
 
 // Attachment is a person's terminal at a session: the pod, and since
@@ -460,6 +464,21 @@ type Wake struct {
 	Kind string    `json:"kind"` // message, timer, child, command, attach, compact
 	Ref  string    `json:"ref,omitempty"`
 	At   time.Time `json:"at,omitzero"`
+	// Room: an attach wake's place in the full attended pool, the session
+	// asked to end its idle pod for it; one at a time (ADR 0118).
+	Room string `json:"room,omitempty"`
+}
+
+// WakeAttach is the kind of a wake for a person at his terminal (the
+// runner's Attach).
+const WakeAttach = "attach"
+
+// Yield is a session asked to end its pod if it is idle, for the owner's
+// attach to a full pool (ADR 0118): its supervisor decides, as at the end
+// of its grace.
+type Yield struct {
+	For string    `json:"for"`
+	At  time.Time `json:"at"`
 }
 
 // Tiering is a change of tier in flight.

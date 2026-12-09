@@ -925,6 +925,7 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 				} else if ask > left {
 					t.Budget = left
 				}
+				t.Budget = min(t.Budget, s.childCeiling(p.Agent))
 				t.AwayOf = since
 			case p.Budget == 0 && !a.owns:
 				ceiling := s.childCeiling(p.Agent)

@@ -85,9 +85,11 @@ func TestR6AConversationIsNotHandedOver(t *testing.T) {
 // TestR7AConversationsAwayBudgetHoldsAllItMakesWhileHeIsAway (ADR 0118):
 // a child made while he is attached gets at most the ceiling and is not
 // counted; from his leaving, children and extensions are reserved out of
-// the away budget with the session's own use; past it the session is
-// marked spent and its pod ended, its turn cut, not failed; his next
-// attach starts the count again.
+// what is left of the away budget, each at most the ceiling. Spent is
+// decided by use (its own and its counted children's), not by what they
+// hold: a turn that gives a child all that is left goes on (review M1).
+// Past it the session is marked spent and its pod ended, its turn cut,
+// not failed; his next attach starts the count again.
 func TestR7AConversationsAwayBudgetHoldsAllItMakesWhileHeIsAway(t *testing.T) {
 	s, c, st := awayService(t)
 	ctx := context.Background()
@@ -98,6 +100,7 @@ func TestR7AConversationsAwayBudgetHoldsAllItMakesWhileHeIsAway(t *testing.T) {
 	if big.Budget != 20_000_000 || !big.AwayOf.IsZero() {
 		t.Errorf("a child made while he is there: budget %d, away of %v", big.Budget, big.AwayOf)
 	}
+	small := must[Task](t)(s.Create(ctx, aide, NewTask{Title: "small", Done: "d", Session: ss.ID, Budget: 1000}))
 	if _, spent, _ := s.AwaySpent(ctx, ss.ID); spent {
 		t.Error("spent while he is there")
 	}
@@ -110,29 +113,58 @@ func TestR7AConversationsAwayBudgetHoldsAllItMakesWhileHeIsAway(t *testing.T) {
 	since := ss.Away.Since
 	c.add(time.Minute)
 	must0(t, s.Observe(ctx, map[string]Seen{ss.ID: {Seq: 1, Agent: "aide", Last: c.now(), Weighted: 100}}))
-	ss = session(t, s, ss.ID)
-	if ss.Away.Used != 100 {
+	if ss = session(t, s, ss.ID); ss.Away.Used != 100 {
 		t.Errorf("its own turn's use while he is away: %d", ss.Away.Used)
 	}
 	half := must[Task](t)(s.Create(ctx, aide, NewTask{Title: "half", Done: "d", Session: ss.ID}))
 	if half.Budget != 450 || !half.AwayOf.Equal(since) {
 		t.Errorf("a child asking nothing while he is away: budget %d, away of %v", half.Budget, half.AwayOf)
 	}
-	// Raising the child made while he was there: what it adds is reserved.
-	big = must[Task](t)(s.Grant(ctx, aide, ss.ID, big.ID, More{Budget: 20_000_300}))
-	if !big.AwayOf.Equal(since) || big.AwayBase != 20_000_000 {
-		t.Errorf("extended while he is away: away of %v, base %d", big.AwayOf, big.AwayBase)
+	// Raising a child made while he was there: what it adds is reserved.
+	small = must[Task](t)(s.Grant(ctx, aide, ss.ID, small.ID, More{Budget: 1300}))
+	if !small.AwayOf.Equal(since) || small.AwayBase != 1000 {
+		t.Errorf("extended while he is away: away of %v, base %d", small.AwayOf, small.AwayBase)
 	}
-	if _, err := s.Grant(ctx, aide, ss.ID, big.ID, More{Budget: 20_000_500}); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "give at most 20000450") {
+	if _, err := s.Grant(ctx, aide, ss.ID, small.ID, More{Budget: 1500}); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "give at most 1450") {
 		t.Errorf("extended past what is left: %v", err)
 	}
+	if _, err := s.Grant(ctx, aide, ss.ID, big.ID, More{Budget: 20_000_100}); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "at most 20000000") {
+		t.Errorf("extended past the ceiling while he is away (review S3): %v", err)
+	}
+	words := must[string](t)(func() (string, error) {
+		var w string
+		err := s.Store.Update(ctx, func(tx Tx) error {
+			var err error
+			w, err = s.remainderWords(tx, tk)
+			return err
+		})
+		return w, err
+	}())
+	if !strings.Contains(words, "150 weighted tokens are left of its away budget") || !strings.Contains(words, "at most 20000000") {
+		t.Errorf("what its session is told it may give (review S2): %q", words)
+	}
+	// All that is left, to one child: the turn that gave it goes on.
 	last := must[Task](t)(s.Create(ctx, aide, NewTask{Title: "last", Done: "d", Session: ss.ID, Budget: 2000}))
 	if last.Budget != 150 {
 		t.Errorf("a child asking more than is left: %d", last.Budget)
 	}
 	if _, err := s.Create(ctx, aide, NewTask{Title: "none", Done: "d", Session: ss.ID}); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "while he is away") {
-		t.Errorf("a child past the away budget: %v", err)
+		t.Errorf("a child past what is left: %v", err)
 	}
+	if _, spent, _ := s.AwaySpent(ctx, ss.ID); spent {
+		t.Error("spent by what its children hold (review M1)")
+	}
+	if n, err := s.AwayCuts(ctx); err != nil || n != 0 || len(st.stopped) != 0 {
+		t.Fatalf("cut by what its children hold: %d, %v, %v", n, err, st.stopped)
+	}
+
+	// Use, its own and its counted children's, reaches the budget.
+	half, _, _ = s.Task(ctx, half.ID)
+	must0(t, s.Observe(ctx, map[string]Seen{half.Sessions[0]: {Seq: 2, Agent: "aide", Last: c.now(), Weighted: 400}}))
+	if _, spent, _ := s.AwaySpent(ctx, ss.ID); spent {
+		t.Error("spent at 500 of 1000")
+	}
+	must0(t, s.Observe(ctx, map[string]Seen{ss.ID: {Seq: 3, Agent: "aide", Last: c.now(), Weighted: 500}}))
 	why, spent, err := s.AwaySpent(ctx, ss.ID)
 	if err != nil || !spent || !strings.Contains(why, "conversation plan") || !strings.Contains(why, "awayBudget: 1000") {
 		t.Errorf("AwaySpent: %q %v %v", why, spent, err)
@@ -163,6 +195,25 @@ func TestR7AConversationsAwayBudgetHoldsAllItMakesWhileHeIsAway(t *testing.T) {
 	}
 }
 
+// TestR7AConversationsPodWokenForHimIsNotEndedAtItsAwayBudget (ADR 0118,
+// review C1): spent while its pod comes for him, it is marked spent, and
+// the pod is left for his attach.
+func TestR7AConversationsPodWokenForHimIsNotEndedAtItsAwayBudget(t *testing.T) {
+	s, c, st := awayService(t)
+	ctx := context.Background()
+	_, ss := conversationIn(t, s, "plan")
+	leave(t, s, ss.ID)
+	c.add(time.Minute)
+	must0(t, s.Observe(ctx, map[string]Seen{ss.ID: {Seq: 1, Agent: "aide", Last: c.now(), Weighted: 1000}}))
+	must[Session](t)(s.SessionEvent(ctx, ss.ID, "pod", nil, func(x *Session) error { x.PodKind = WakeAttach; return nil }))
+	if n, err := s.AwayCuts(ctx); err != nil || n != 0 || len(st.stopped) != 0 {
+		t.Fatalf("AwayCuts: %d, %v, stopped %v", n, err, st.stopped)
+	}
+	if ss = session(t, s, ss.ID); !ss.Spent() || ss.Cut != "" {
+		t.Errorf("marked: %+v, cut %q", ss.Away, ss.Cut)
+	}
+}
+
 // TestR7AChildUnderATaskWithNoBudgetIsCapped (ADR 0118): for every
 // lifecycle agent, a child an agent's session makes under a task with no
 // budget gets at most the agent's addsBudget, else sessions.messageBudget,
@@ -183,6 +234,15 @@ func TestR7AChildUnderATaskWithNoBudgetIsCapped(t *testing.T) {
 	}
 	if _, err := s.Grant(ctx, agent("platform"), root.Sessions[0], k.ID, More{Budget: 4_000_000}); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "at most 3000000") {
 		t.Errorf("raised past the ceiling by its parent's session: %v", err)
+	}
+	var words string
+	must0(t, s.Store.Update(ctx, func(tx Tx) error {
+		var err error
+		words, err = s.remainderWords(tx, root)
+		return err
+	}))
+	if !strings.Contains(words, "has no budget of its own; you may give a child at most 3000000") {
+		t.Errorf("what its session is told it may give (review S2): %q", words)
 	}
 	if k = must[Task](t)(s.Grant(ctx, owner, "", k.ID, More{Budget: 40_000_000})); k.Budget != 40_000_000 {
 		t.Errorf("raised by the owner: %d", k.Budget)

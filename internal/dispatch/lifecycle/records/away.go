@@ -8,11 +8,14 @@ import (
 )
 
 // While the owner is away from his conversation (ADR 0118), it and all it
-// makes spend at most the away budget: its own headless turns, and the
+// makes spend within the away budget: its own headless turns, and the
 // children its session makes and the budgets it extends while nobody is
-// attached, each reserved out of what is left. Past it the conversation's
-// turn is cut and its pod ended, and what is written to it waits for him.
-// His next attach starts the count again.
+// attached. A grant is reserved out of what is left (the budget less what
+// was used and what the children hold); spent is decided by use alone
+// (its own and its counted children's), so a turn that delegates what is
+// left goes on. Past it the conversation's turn is cut and its pod ended,
+// and what is written to it waits for him. His next attach starts the
+// count again.
 
 // Away is a conversation's session's count since he left: since when, what
 // its own turns used since, and when the budget was found spent.
@@ -57,7 +60,7 @@ func (ss Session) Spent() bool {
 // Attach is a person's terminal at the session: an owner's conversation's
 // away count is over, and a cut for it lifted (ADR 0118).
 func Attach(x *Session, at *Attachment) {
-	x.Attached, x.Away = at, nil
+	x.Attached, x.Away, x.Yield = at, nil, nil
 	if strings.HasPrefix(x.Cut, AwayCut) {
 		x.Cut = ""
 	}
@@ -118,6 +121,31 @@ func (s *Service) awayLeft(tx Tx, t Task, ss Session, since time.Time) (int64, e
 	return left, nil
 }
 
+// awayUse is what a conversation and the children counted in its away
+// budget used since then: its session's own use, and each child tree's
+// use beyond what it had used when it was first counted.
+func (s *Service) awayUse(tx Tx, t Task, ss Session, since time.Time) (int64, error) {
+	var used int64
+	if ss.Away != nil && ss.Away.Since.Equal(since) {
+		used = ss.Away.Used
+	}
+	kids, err := tx.Children(t.ID)
+	if err != nil {
+		return 0, err
+	}
+	for _, k := range kids {
+		if !k.AwayOf.Equal(since) {
+			continue
+		}
+		n, err := treeUsage(tx, k)
+		if err != nil {
+			return 0, err
+		}
+		used += max(0, n-k.AwayUsed)
+	}
+	return used, nil
+}
+
 func (s *Service) awayWords(t Task) string {
 	return fmt.Sprintf("the owner's conversation %s has spent what it may while he is away (sessions.attended.awayBudget: %d weighted tokens, with all it made since he left)", t.Name, s.awayBudget())
 }
@@ -173,8 +201,8 @@ func (s *Service) AwaySpent(ctx context.Context, id string) (string, bool, error
 			return err
 		}
 		if ss.Away == nil || ss.Away.Spent.IsZero() {
-			left, err := s.awayLeft(tx, t, ss, since)
-			if err != nil || left > 0 {
+			used, err := s.awayUse(tx, t, ss, since)
+			if err != nil || used < s.awayBudget() {
 				return err
 			}
 		}
@@ -211,8 +239,8 @@ func (s *Service) AwayCuts(ctx context.Context) (int, error) {
 			if err != nil || !ok || Finished(t.State) {
 				return err
 			}
-			left, err := s.awayLeft(tx, t, ss, since)
-			if err != nil || left > 0 {
+			used, err := s.awayUse(tx, t, ss, since)
+			if err != nil || used < s.awayBudget() {
 				return err
 			}
 			now := tx.Now()
@@ -223,13 +251,15 @@ func (s *Service) AwayCuts(ctx context.Context) (int, error) {
 			a.Spent = now
 			ss.Away, ss.Changed = &a, now
 			words := s.awayWords(t)
-			if stop = ss.Tier == TierPod || ss.Tier == TierHeld; stop {
+			// A pod woken for him is his in a moment: his attach lifts
+			// it all, and it is not ended under him.
+			if stop = (ss.Tier == TierPod || ss.Tier == TierHeld) && ss.PodKind != WakeAttach; stop {
 				ss.Cut = AwayCut + words
 			}
 			if err := tx.PutSession(ss); err != nil {
 				return err
 			}
-			return sessionEvent(tx, SessionAway, ss, map[string]any{"since": since, "used": a.Used, "left": left, "budget": s.awayBudget(), "stopped": stop})
+			return sessionEvent(tx, SessionAway, ss, map[string]any{"since": since, "used": used, "own": a.Used, "budget": s.awayBudget(), "stopped": stop})
 		})
 		if err != nil {
 			return n, err
@@ -240,4 +270,15 @@ func (s *Service) AwayCuts(ctx context.Context) (int, error) {
 		}
 	}
 	return n, nil
+}
+
+// Yielding says what a session's idle pod is asked: to end for another's
+// attach to the full pool (ADR 0118); "" for nothing. Its supervisor
+// ends it only if it is idle, nobody is at it and no command runs.
+func (s *Service) Yielding(ctx context.Context, id string) (string, error) {
+	ss, ok, err := s.Store.Session(ctx, id)
+	if err != nil || !ok || ss.Yield == nil || ss.Attached != nil || ss.Tier != TierPod {
+		return "", err
+	}
+	return "suspended for the owner's attach to session " + ss.Yield.For + ": the pool of his conversations' pods is full", nil
 }
