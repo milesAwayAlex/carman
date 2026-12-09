@@ -499,7 +499,20 @@ func (n *Notifier) Compose(ctx context.Context, r dispatch.Record) (Notice, bool
 		if r := []rune(about); len(r) > 240 {
 			about = string(r[:240]) + "…"
 		}
+		// The title names the session by the start of its id and says what
+		// the message is about, so that two notices from one night (two
+		// runs of one agent) are told apart in a list of titles.
 		no.Title = "A message from " + who
+		if id, ok := strings.CutPrefix(m.From, "session/"); ok && id != "" {
+			no.Title += " (" + id[:min(len(id), 8)] + ")"
+		}
+		if about != "" {
+			short := about
+			if r := []rune(short); len(r) > 100 {
+				short = string(r[:100]) + "…"
+			}
+			no.Title += ": " + short
+		}
 		no.Text = fmt.Sprintf("%s\n\nAll of it: %s. To answer: %s.", about,
 			n.deploy("dispatch message "+m.ID), n.deploy("dispatch reply "+m.ID+" 'YOUR ANSWER'"))
 		// The session it came from, by the owner's one command that goes to
