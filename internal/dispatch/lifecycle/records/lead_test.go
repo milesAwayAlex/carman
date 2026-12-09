@@ -132,8 +132,8 @@ func TestR10TheSessionThatMadeATaskIsToldOfItsEnd(t *testing.T) {
 		must[Task](t)(s.Finish(ctx, owner, "", tk.ID, Done, Result{First: tk.Title + " done."}))
 	}
 	got := strings.Join(tl.msgs, "\n")
-	if !strings.Contains(got, "session/sess-d: Task "+made.ID+" (made), which you made, is done: made done.") ||
-		!strings.Contains(got, "session/sess-q: Task "+item.ID+" (an item), which you added to the owner's queue, is done: an item done.") ||
+	if !strings.Contains(got, "session/sess-d: Task "+made.ID+" (made), which you made (session sess-d), is done: made done.") ||
+		!strings.Contains(got, "session/sess-q: Task "+item.ID+" (an item), which you added to the owner's queue (session sess-q), is done: an item done.") ||
 		strings.Contains(got, byMsg.ID) || len(tl.msgs) != 2 {
 		t.Errorf("told:\n%s", got)
 	}
@@ -156,5 +156,33 @@ func TestR2AStandingPodNamesItsSessionToMakeATask(t *testing.T) {
 	}
 	if _, err := s.Create(ctx, owner, NewTask{Title: "x", Done: "d", Agent: "lead"}); err != nil {
 		t.Errorf("the owner: %v", err)
+	}
+	// Not known whether it is one (the cluster did not answer): refused,
+	// with the same way through.
+	s.Standing = func(context.Context, string) (bool, error) { return false, errors.New("the API server timed out") }
+	if _, err := s.Create(ctx, agent("desk"), NewTask{Title: "x", Done: "d", Agent: "lead"}); !errors.Is(err, ErrForbidden) || !strings.Contains(err.Error(), "the API server timed out") || !strings.Contains(err.Error(), "DISPATCHER_SESSION") {
+		t.Errorf("the cluster not answering: %v", err)
+	}
+	if _, err := s.Create(ctx, agent("desk"), NewTask{Title: "x", Done: "d", Agent: "lead", Session: "sess-d"}); err != nil {
+		t.Errorf("the cluster not answering, a session named: %v", err)
+	}
+}
+
+// TestR2AMessagesTaskMadeIsNotRefusedWhenRoutedAgain (ADR 0117): a
+// message's task routed again after its sender's grant was lowered is the
+// task made, not a refusal.
+func TestR2AMessagesTaskMadeIsNotRefusedWhenRoutedAgain(t *testing.T) {
+	s, _, _ := leadService(t)
+	ctx := context.Background()
+	msg := NewTask{ID: "message/m1", Title: "lead this", Agent: "lead", Message: "m1"}
+	tk := must[Task](t)(s.CreateFor(ctx, "desk", "sess-d", msg))
+	s.Creators["desk"] = budget.Grant{Items: 1, Budget: 1_000_000}
+	again, err := s.CreateFor(ctx, "desk", "sess-d", msg)
+	if err != nil || again.ID != tk.ID || again.Budget != tk.Budget {
+		t.Fatalf("routed again under a lowered grant: %+v %v", again, err)
+	}
+	// Another sender cannot have it by its id.
+	if _, err := s.CreateFor(ctx, "platform", "sess-p", NewTask{ID: "message/m1", Title: "x", Agent: "lead", Message: "m1"}); err == nil {
+		t.Error("another sender's task was given by its id")
 	}
 }

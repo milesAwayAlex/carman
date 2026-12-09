@@ -451,7 +451,8 @@ func (s *Service) Create(ctx context.Context, c message.Caller, in NewTask) (Tas
 		// standing pod's sessions are many, and the pod is none of them.
 		standing, err := s.Standing(ctx, c.Agent)
 		if err != nil {
-			return Task{}, err
+			// Not known: refused, as a standing pod's would be.
+			return Task{}, fmt.Errorf("%w: whether agent %s is a standing agent could not be read (%v); a pod makes a task as one of its sessions: name it (--session ID, or DISPATCHER_SESSION or CLAUDE_CODE_SESSION_ID in its environment)", ErrForbidden, c.Agent, err)
 		}
 		if standing {
 			return Task{}, fmt.Errorf("%w: agent %s is a standing agent, and its pod makes a task as one of its sessions: name it (--session ID, or DISPATCHER_SESSION or CLAUDE_CODE_SESSION_ID in its environment)", ErrForbidden, c.Agent)
@@ -474,7 +475,19 @@ func (s *Service) CreateFor(ctx context.Context, sender, session string, in NewT
 		return Task{}, fmt.Errorf("%w: %s", ErrForbidden, OwnAgentWords(sender))
 	}
 	in.Top, in.Parent, in.AddedBy, in.AddedSession = false, "", "", ""
-	return s.create(ctx, actor{who: "agent/" + sender, session: session, dispatcher: true}, sender, in)
+	a := actor{who: "agent/" + sender, session: session, dispatcher: true}
+	if in.ID != "" {
+		// Made already (a message routed again): counted when it was made,
+		// and not refused now by a grant changed since.
+		had, ok, err := s.Store.Task(ctx, in.ID)
+		if err != nil {
+			return Task{}, err
+		}
+		if ok && had.Creator == a.who {
+			a.owns = true
+		}
+	}
+	return s.create(ctx, a, sender, in)
 }
 
 // OwnAgentWords is why a session does not start a task of its own agent
@@ -1127,9 +1140,9 @@ func (s *Service) tellCreator(ctx context.Context, t Task) {
 		if slices.Contains(t.Sessions, session) {
 			continue
 		}
-		how := "made"
+		how := "made (session " + short(session) + ")"
 		if session == t.AddedSession {
-			how = "added to the owner's queue"
+			how = "added to the owner's queue (session " + short(session) + ")"
 		}
 		body := fmt.Sprintf("Task %s (%s), which you %s, is %s: %s\nIts report: dispatcher task show %s.", t.ID, t.Title, how, t.State, first, t.ID)
 		if err := s.TellIfRunning(ctx, message.SessionAddress(session), body); err != nil {
