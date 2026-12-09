@@ -3,6 +3,7 @@ package records
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -251,9 +252,11 @@ func (s *Service) AwayCuts(ctx context.Context) (int, error) {
 			a.Spent = now
 			ss.Away, ss.Changed = &a, now
 			words := s.awayWords(t)
-			// A pod woken for him is his in a moment: his attach lifts
-			// it all, and it is not ended under him.
-			if stop = (ss.Tier == TierPod || ss.Tier == TierHeld) && ss.PodKind != WakeAttach; stop {
+			// A pod woken for him that he has not been at yet is his in
+			// a moment: his attach lifts it all, and it is not ended
+			// under him. Once he has left it, it is cut as any other.
+			forHim := ss.PodKind == WakeAttach && !since.After(ss.LastWake)
+			if stop = (ss.Tier == TierPod || ss.Tier == TierHeld) && !forHim; stop {
 				ss.Cut = AwayCut + words
 			}
 			if err := tx.PutSession(ss); err != nil {
@@ -272,12 +275,21 @@ func (s *Service) AwayCuts(ctx context.Context) (int, error) {
 	return n, nil
 }
 
+// YieldFor is how long an ask to end for his attach holds unless it is
+// asked again: past it he has given up waiting (ADR 0118).
+const YieldFor = 5 * time.Minute
+
 // Yielding says what a session's idle pod is asked: to end for another's
 // attach to the full pool (ADR 0118); "" for nothing. Its supervisor
 // ends it only if it is idle, nobody is at it and no command runs.
 func (s *Service) Yielding(ctx context.Context, id string) (string, error) {
 	ss, ok, err := s.Store.Session(ctx, id)
-	if err != nil || !ok || ss.Yield == nil || ss.Attached != nil || ss.Tier != TierPod {
+	if err != nil || !ok || ss.Yield == nil || ss.Attached != nil || ss.Tier != TierPod || s.now().Sub(ss.Yield.At) > YieldFor {
+		return "", err
+	}
+	// Only while his wake that asked still waits for its place.
+	w, ok, err := s.Store.Session(ctx, ss.Yield.For)
+	if err != nil || !ok || !slices.ContainsFunc(w.Wakes, func(k Wake) bool { return k.Kind == WakeAttach && k.Room == id }) {
 		return "", err
 	}
 	return "suspended for the owner's attach to session " + ss.Yield.For + ": the pool of his conversations' pods is full", nil

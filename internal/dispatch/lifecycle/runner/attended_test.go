@@ -219,6 +219,63 @@ func TestR7_AnAttachToAFullPoolAsksTheOldestIdlePodToEnd(t *testing.T) {
 	}
 }
 
+// R7 (ADR 0118, review N2): an ask to end holds only while his wake
+// waits: not once it has its pod another way, nor once he has stopped
+// asking for longer than records.YieldFor.
+func TestR7_AnAskToEndOutlivesNotHisWait(t *testing.T) {
+	h := newReviving(t)
+	ctx := context.Background()
+	older, _, third := h.full(t)
+	h.attachDoing(t, third.ID)
+	if why, _ := h.records.Yielding(ctx, older); why == "" {
+		t.Fatal("not asked while he waits")
+	}
+	h.now = h.now.Add(records.YieldFor + time.Minute)
+	if why, _ := h.records.Yielding(ctx, older); why != "" {
+		t.Errorf("asked after he stopped waiting: %q", why)
+	}
+	h.attachDoing(t, third.ID) // he asks again: the ask is kept fresh
+	if why, _ := h.records.Yielding(ctx, older); why == "" {
+		t.Error("not asked again while he waits again")
+	}
+	// His pod came another way: the ask is void.
+	h.pod("p-third", third.ID)
+	h.report(t, "p-third", Report{Session: third.ID, Kind: KindPod, Lifecycle: Attach, Harness: "2.1.332"})
+	if why, _ := h.records.Yielding(ctx, older); why != "" {
+		t.Errorf("asked once his pod came: %q", why)
+	}
+}
+
+// R7 (ADR 0118, review N1): a pod that came for him is spared at the
+// away budget only until he has been at it; once he has left it, a
+// headless turn there past the budget is cut and the pod ended.
+func TestR7_APodHeLeftIsCutAtTheAwayBudget(t *testing.T) {
+	h := newReviving(t)
+	ctx := context.Background()
+	h.records.AwayBudget = 1000
+	h.records.Starter = h.runner // ends pods
+	_, sid := h.conversation(t, "plan")
+	pod := "p-plan"
+	h.report(t, pod, Report{Session: sid, Kind: KindAttached, Reason: "carman go"})
+	h.report(t, pod, Report{Session: sid, Kind: KindIdle})
+	h.now = h.now.Add(time.Minute)
+	h.report(t, pod, Report{Session: sid, Kind: KindLeft})
+	h.now = h.now.Add(time.Minute)
+	h.report(t, pod, Report{Session: sid, Kind: KindTurn})
+	if err := h.records.Observe(ctx, map[string]records.Seen{sid: {Seq: 1, Agent: "builder", Last: h.now, Weighted: 5000}}); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := h.records.AwayCuts(ctx); err != nil || n != 1 {
+		t.Fatalf("AwayCuts: %d, %v", n, err)
+	}
+	if _, ok := h.api.pods[pod]; ok {
+		t.Error("the pod he left was not ended")
+	}
+	if ss := h.session(t, sid); !strings.HasPrefix(ss.Cut, records.AwayCut) {
+		t.Errorf("its cut: %q", ss.Cut)
+	}
+}
+
 // R7 (ADR 0118, review S1): a pod asked to end that is given a turn first
 // is not ended; the next is asked.
 func TestR7_APodGivenATurnWhenAskedIsPassedOver(t *testing.T) {

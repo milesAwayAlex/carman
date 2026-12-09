@@ -196,8 +196,8 @@ func TestR7AConversationsAwayBudgetHoldsAllItMakesWhileHeIsAway(t *testing.T) {
 }
 
 // TestR7AConversationsPodWokenForHimIsNotEndedAtItsAwayBudget (ADR 0118,
-// review C1): spent while its pod comes for him, it is marked spent, and
-// the pod is left for his attach.
+// review C1): spent while a pod that came for him after he left waits for
+// him, it is marked spent, and the pod is left for his attach.
 func TestR7AConversationsPodWokenForHimIsNotEndedAtItsAwayBudget(t *testing.T) {
 	s, c, st := awayService(t)
 	ctx := context.Background()
@@ -205,7 +205,7 @@ func TestR7AConversationsPodWokenForHimIsNotEndedAtItsAwayBudget(t *testing.T) {
 	leave(t, s, ss.ID)
 	c.add(time.Minute)
 	must0(t, s.Observe(ctx, map[string]Seen{ss.ID: {Seq: 1, Agent: "aide", Last: c.now(), Weighted: 1000}}))
-	must[Session](t)(s.SessionEvent(ctx, ss.ID, "pod", nil, func(x *Session) error { x.PodKind = WakeAttach; return nil }))
+	must[Session](t)(s.SessionEvent(ctx, ss.ID, "pod", nil, func(x *Session) error { x.PodKind, x.LastWake = WakeAttach, c.now(); return nil }))
 	if n, err := s.AwayCuts(ctx); err != nil || n != 0 || len(st.stopped) != 0 {
 		t.Fatalf("AwayCuts: %d, %v, stopped %v", n, err, st.stopped)
 	}

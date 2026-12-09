@@ -897,7 +897,7 @@ hold; `Task.AwayOf`, `AwayBase`, `AwayUsed`), each at most the child
 cap; it is spent when its own use and its counted children's reach the
 budget, so delegating what is left does not stop it (the bound is at
 most twice the budget). Then the minute's look marks it spent and ends
-its pod (not one woken for him), its turn cut, not failed, and routing
+its pod (not one woken for him that he has not been at yet), its turn cut, not failed, and routing
 does not wake it: a message waits as `away-spent`,
 its sender told at once and once (the send's answer, or a message from
 the dispatcher where it was routed later; its `message.waited` claimed so

@@ -489,7 +489,9 @@ idle, nobody coming in and no command running, as at its grace's end,
 where idleness is known (its wait for a wake is answered with the ask).
 One pod is asked per attach wake, recorded on the wake (`Wake.Room`);
 another is asked only when that one did not end (it was given a turn, a
-command, a person). Where the `attended` pool is not made (an agent
+command, a person). The ask holds only while his wake still waits for
+its place, and for five minutes after he last asked
+(`records.YieldFor`). Where the `attended` pool is not made (an agent
 attended no longer), a conversation's pods are counted in the sessions'
 pool.
 
@@ -682,8 +684,10 @@ about 20M).
    is. A spent conversation is also passed over by `Revive` (a failed
    turn is not retried while he is away). The cut sets the session's
    `Cut` (`away budget: ...`), so its ended turn is not counted as
-   failed; his attach lifts it. A pod woken for him (an attach wake) is
-   not ended at the away budget: his attach lifts it all. His own message
+   failed; his attach lifts it. A pod woken for him (an attach wake)
+   that he has not been at since it came is not ended at the away
+   budget: his attach lifts it all. Once he has left it, it is cut as
+   any other. His own message
    to a spent conversation waits for his attach too: only his attach
    starts the count again, and `carman go` to it is how he goes on.
 

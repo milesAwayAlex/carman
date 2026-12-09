@@ -218,6 +218,18 @@ func (r *Runner) makeRoom(ctx context.Context, s Session, wake Wake) (string, er
 			// It ended for this wake: its place comes when its Job has.
 			return place + ": the pod of " + r.sessionWords(ctx, x) + " ended for it, and its place is freed once its Job has ended", nil
 		case x.Yield != nil && x.Yield.For == s.ID && idleForRoom(x):
+			// He still waits: the ask is kept fresh (records.YieldFor).
+			if now := r.now(); now.Sub(x.Yield.At) > time.Minute {
+				if _, err := r.Records.SessionEvent(ctx, x.ID, "yield.asked", map[string]any{"for": s.ID, "again": true},
+					func(y *Session) error {
+						if y.Yield != nil {
+							y.Yield.At = now
+						}
+						return nil
+					}); err != nil {
+					return "", err
+				}
+			}
 			return place + ": the pod of " + r.sessionWords(ctx, x) + ", idle, is asked to end for it", nil
 		}
 		// Not idle now, or a person went to it: it is not ended, and
