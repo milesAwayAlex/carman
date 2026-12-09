@@ -103,8 +103,11 @@ End with a short report:
   checked and had no tool for (name the system: a tracker, a code host, a
   document store), so that the owner knows what access would have helped;
 - a question only a person can answer, if you have one, under a heading
-  that reads exactly `Questions for the owner`. The owner is told of a
-  report that has that heading, so leave it out when you have no question;
+  that reads exactly `Questions for the owner` on a line of its own, each
+  question a numbered item (`1.`, `2.`). The owner is told of a report
+  whose heading has at least one such item. With no question, leave the
+  heading out (or put `None.` under it); do not name the heading in a
+  sentence;
 - how to undo the run: `cmem consolidate revert RUN 'REASON'`.
 
 If the owner opens this conversation again and answers you at the keyboard,

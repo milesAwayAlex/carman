@@ -253,10 +253,12 @@ End with a short report:
 - what you checked with a tool, and what it showed; and what you would have
   checked and had no tool for (name the system: a tracker, a code host, a
   document store), so that the owner knows what access would have helped;
-- questions only a person can answer, each in a line (see "Two entries that
-  disagree"), under a heading that reads exactly `Questions for the owner`.
-  The owner is told of a report that has that heading, so leave the heading
-  out when you have no question;
+- questions only a person can answer (see "Two entries that disagree"),
+  under a heading that reads exactly `Questions for the owner` on a line of
+  its own, each question a numbered item (`1.`, `2.`). The owner is told of
+  a report whose heading has at least one such item. With no question,
+  leave the heading out (or put `None.` under it); do not name the heading
+  in a sentence;
 - what else you left alone, and why, including scoped entries that look as
   if they might apply everywhere;
 - how to undo the run: `cmem consolidate revert RUN 'REASON'`.

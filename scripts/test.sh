@@ -55,6 +55,30 @@ for first in run-routine usage-reading agent-session agent-resume backup-state w
         { echo "deploy/agent/$first is a pod's first command and does not wait for the network to know the pod (agent_setup, or dispatcher ready)" >&2; exit 1; }
 done
 grep -q 'dispatcher ready' deploy/agent/agent-env || { echo "agent_setup does not wait for the network to know the pod" >&2; exit 1; }
+# A routine's questions for the owner (R10): run-routine tells the owner
+# only of a report with questions under the heading alone, each an item, as
+# cmem routine-questions reads them; a report with none, or that names the
+# phrase in a sentence, tells nobody.
+qdir="$(mktemp -d)"
+CGO_ENABLED=0 go build -o "$qdir/cmem" ./cmd/cmem
+asks() { printf '%b' "$1" > "$qdir/report" && "$qdir/cmem" routine-questions "$qdir/report"; }
+for c in 'real questions|Merged two entries.\n\n## Questions for the owner\n\n1. Which release cadence is right?\n2. Keep the old note?\n|1. Which release cadence is right?' \
+    'lettered|Questions for the owner:\na. Is the train daily?\n|a. Is the train daily?' \
+    'none|Merged two entries.\n\n## Questions for the owner\n\nNone.\n|' \
+    'none inline|Merged two entries.\n\nQuestions for the owner: none.\n|' \
+    'no questions|Distilled two notes. No questions for the owner.\n|' \
+    'in prose|The heading Questions for the owner is left out, as the routine says, since there is nothing to ask.\n- Kept the entry.\n|'; do
+    what="${c%%|*}"; rest="${c#*|}"; report="${rest%%|*}"; want="${rest#*|}"
+    got="$(asks "$report")" || { echo "cmem routine-questions failed on the report with $what" >&2; rm -rf "$qdir"; exit 1; }
+    if [ -z "$want" ]; then
+        [ -z "$got" ] || { echo "a report with $what asks the owner: $got" >&2; rm -rf "$qdir"; exit 1; }
+    else
+        printf '%s' "$got" | grep -qF "$want" || { echo "a report with $what does not ask '$want': $got" >&2; rm -rf "$qdir"; exit 1; }
+    fi
+done
+rm -rf "$qdir"
+! grep -qi "grep.*questions for the owner" deploy/agent/run-routine && grep -q 'cmem routine-questions "$said"' deploy/agent/run-routine ||
+    { echo "deploy/agent/run-routine does not decide by cmem routine-questions" >&2; exit 1; }
 # notify-owner as the image hands it on (R10): the installation's command
 # runs, and its exit code is the one returned; the call is then recorded
 # through the dispatcher's client, with that exit code, the backup job by

@@ -1289,20 +1289,76 @@ const TypeRoutineReport = "routine.report"
 const reportMax = 2000
 
 var (
-	questionsHeading = regexp.MustCompile(`(?im)^[#*\s]*Questions for the owner[*:\s]*$`)
-	listItem         = regexp.MustCompile(`^\s*([-*]|\d+[.)])\s`)
+	questionsHeading = regexp.MustCompile(`(?im)^[#*_\s]*Questions for the owner[*_:\s]*$`)
+	listItem         = regexp.MustCompile(`^\s*([-*]|\d+[.)]|[A-Za-z][.)])\s`)
+	itemText         = regexp.MustCompile(`^\s*(?:[-*]|\d+[.)]|[A-Za-z][.)])\s+(.*)$`)
+	noneWord         = regexp.MustCompile(`(?i)^[(\[*_\s]*(none|n/?a|nothing|no questions?)\b[^A-Za-z0-9]*$`)
 	noTool           = regexp.MustCompile(`(?i)\bno (tool|access)\b|had no\b|without (a |the )?tool|would have (checked|liked|needed)`)
 )
 
+// Questions are a report's questions for the owner, as the routines are
+// told to write them: under a line that is only the heading "Questions for
+// the owner" (in markdown or not, with a colon or not), each a list item:
+// numbered (1.), lettered (a.) or bulleted. The heading's items, the
+// heading's text first; empty where there is no such heading, or no item
+// under it that is a question ("none", "n/a" and "no questions" are not),
+// so that a report that says it has none, or names the phrase in a
+// sentence, asks the owner nothing.
+func Questions(report string) string {
+	for _, loc := range questionsHeading.FindAllStringIndex(report, -1) {
+		sec := section(report[loc[1]:])
+		asked := false
+		for _, l := range strings.Split(sec, "\n") {
+			if m := itemText.FindStringSubmatch(l); m != nil && !noneWord.MatchString(m[1]) && strings.TrimSpace(m[1]) != "" {
+				asked = true
+				break
+			}
+		}
+		if asked {
+			return "Questions for the owner:\n" + sec
+		}
+	}
+	return ""
+}
+
+// routineQuestions prints the questions for the owner in a routine's
+// report (FILE, or standard input), and nothing where it has none
+// (Questions): run-routine tells the owner only of a report that has some.
+func (c *command) routineQuestions(args []string) error {
+	var r io.Reader = c.stdin
+	if len(args) > 1 {
+		return errors.New("say at most one file: the report, or none to read it from standard input")
+	}
+	if len(args) == 1 && args[0] != "-" {
+		f, err := os.Open(args[0])
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		r = f
+	}
+	if r == nil {
+		return errors.New("no report to read")
+	}
+	b, err := io.ReadAll(io.LimitReader(r, 4<<20))
+	if err != nil {
+		return err
+	}
+	if q := Questions(string(b)); q != "" {
+		fmt.Fprintln(c.stdout, q)
+	}
+	return nil
+}
+
 // reportPart is the part of a report the loop reads: each paragraph or
-// item that says what the routine had no tool for, and the section headed
-// "Questions for the owner"; empty when it has neither.
+// item that says what the routine had no tool for, and its questions for
+// the owner (Questions); empty when it has neither.
 func reportPart(report string) string {
 	var parts []string
 	body := report
 	if loc := questionsHeading.FindStringIndex(report); loc != nil {
-		if q := section(report[loc[1]:]); q != "" {
-			parts = append(parts, "Questions for the owner:\n"+q)
+		if q := Questions(report); q != "" {
+			parts = append(parts, q)
 		}
 		body = report[:loc[0]]
 	}
