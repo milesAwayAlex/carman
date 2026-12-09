@@ -4,9 +4,9 @@ Status: Proposed (2026-12-09). Amends ADR 0099 (an agent whose tasks
 are the owner's conversations: no hand-over at compactions, no nudge
 when quiet, its own ages, its own pool), ADR 0104 (a session opened at
 his terminal with no first turn), ADR 0057 (`carman go --new` for such
-an agent), ADR 0047 (who wakes one of his sessions while he is away)
-and ADR 0075 (a held message's sender is told at once). Revised the same
-day after a design review. Uses ADR 0115 and ADR 0117 as they stand; ADR 0117's desk is replaced by
+an agent) and ADR 0117 section 4 (a message by name to such an agent
+starts nothing). Revised the same day after a design review and the
+owner's answers. Uses ADR 0115 and ADR 0117 as they stand; ADR 0117's desk is replaced by
 this agent where it hands the lead work. Supersedes nothing: the
 interactive agent of ADR 0034 stays for the platform's own sessions.
 
@@ -34,8 +34,9 @@ standing pod, and new sessions go on the new pods, so for a while both
 exist. The desk agent is not converted in place: an agent that is both
 interactive and a lifecycle agent is what ADR 0117's review rejected
 (its "Considered" section). His live sessions must not be capped at two.
-And the rule for waking one of his sessions while he is away should be
-simple.
+His sessions are woken while he is away as the desk's are today, by
+whoever may write to them, and their background turns have the same
+reach as his attached ones.
 
 What exists (checked against the code at a0632f4):
 
@@ -240,53 +241,25 @@ then cancelled, as for any task (ADR 0099).
 
 ### 4. While he is away: what may wake a session, and what it may do
 
-**The wake rule.** While no person is attached to it, a session of an
-owner's conversation is given only:
+**The wake rule: as for the desk today.** Whoever may write to the
+agent's sessions (the owner, the agent's own sessions, answers, and the
+agents its `writtenBy` lists; ADR 0047) may wake a conversation while
+he is away, as a message wakes any lifecycle session (ADR 0099, 0100).
+With `writtenBy: [platform]`, the platform's message to one of his
+sessions starts a headless turn of it, as it reaches a desk session in
+the standing pod today. The owner decided so on 2026-12-09, after a
+design that held such messages for his return. That design is under
+"Considered".
 
-- the owner's messages;
-- its own (a timed message it asked for, a registered command's exit);
-- the dispatcher's about its own task: a child's end, a failed turn
-  tried again, a plan's limit reset;
-- the first answer to each message it sent, within a day of sending it.
-
-An answer after the first, or later than a day, waits like anything
-else. Otherwise whoever it once wrote to could start a headless turn, as
-him, each time they reply.
-
-Anything else waits on record, `waiting for the owner` (a new wait
-kind), and is handed to the session when he is next attached. Its sender
-is told at once, in words of its own ("held until the owner is at the
-session"), and not again. The ten-minute "not heard" notice of ADR 0075
-is not sent for a held message. The hold applies in three places:
-
-- routing (`message.go:899-930`), which would otherwise wake the session.
-  The rule goes before the `Running` check, so a pod in its grace is
-  covered too;
-- `take` (`deliver.go:113-139`), which skips the held kind while the
-  session is not attached. Both the supervisor's listener and the
-  harness's hooks take through it (`api/messages.go:155`), so one change
-  covers both;
-- the session's own reading. `dispatcher inbox` lists every unread
-  message for the session, delivered or not, without `take`
-  (`message/view.go:28-62`), and so does `dispatcher message ID`. While
-  no person is attached, both show a held message's sender and "held for
-  the owner", and not its words. Without that, a headless turn woken by
-  a child's end could read the platform's held words in its inbox and
-  act on them.
-
-His machine's sessions are not him (ADR 0049): their messages wait too.
-
-A message by name to the agent (`agent/AGENT`) from anyone but the owner
-is refused at the send: "its sessions are the owner's; write to one of
-them, and it is read when he is there". So `writtenBy` on this agent
-lets the platform write to his sessions, held as above, and start
-nothing. The owner's own message by name still makes a task (ADR 0099),
-an ordinary one with a budget, not a conversation. ADR 0117's rule on
-an agent's own sessions writing to it by name stands.
-
-What it costs: the platform's word to one of his sessions waits until he
-is there, which may be days. The platform is told it waits. What
-needs doing sooner goes to the owner (a notice) or to the lead.
+**By name.** A message by name to the agent (`agent/AGENT`) from anyone
+but the owner is refused at the send: "its sessions are the owner's;
+write to one of them". Under the lifecycle, such a message from an agent
+with a grant would start a new top-level task (ADR 0117 section 4),
+headless and acting as him, which a message by name to the desk never
+does today: it waits for one of the desk's sessions (`message.go:956-963`).
+The owner's own message by name makes a task (ADR 0099), an ordinary one
+with a budget, not a conversation. ADR 0117's rule on an agent's own
+sessions writing to it by name stands.
 
 **Not woken to be asked.** The runner's nudge of a quiet open task
 (`revive.go:220-290`: asked to finish after 30 minutes, then the owner
@@ -316,8 +289,11 @@ he is the guard while he is attached. Two limits hold the rest:
 - **Headless turns.** A conversation's headless turns since he last left
   spend at most `sessions.attended.awayBudget` (5M weighted tokens, the
   size of a follow-up's). Past it, a turn is cut as at a follow-up's
-  budget (ADR 0101), and the wakes of the rule above wait for him. His
-  next attach starts the count again.
+  budget (ADR 0101), and the session takes no headless turn until his
+  next attach: what comes for it waits on record ("its away budget is
+  spent"), its sender told, and is given to it when he attaches. His
+  attach starts the count again. With the platform able to wake his
+  sessions, this is what bounds the spending it can start.
 - **Children.** A child of a task with no budget may today ask any
   budget (`records/service.go:883-899` reserves only under a parent with
   one; `limits.go:217` says "you may give it what the work needs"). Under
@@ -366,19 +342,9 @@ guards, in order:
    for that act in this conversation, in words the brief carries. Today
    the skill on posting as the owner already says to send only on his
    ask in that session.
-3. **Write switches held to his presence.** `attachedEnv:` on the entry:
-   variables the supervisor exports only for the interactive harness
-   (`supervisor/interactive.go:94` exports the session's own there today).
-   They are not in the container's env, which a headless harness
-   inherits. The chart renders them under a prefix of their own, and the
-   supervisor sets them under their names for `Open` only. A tool that
-   writes as him only when told to (the document tool's write switch is
-   one) is told only when he is there. This is a hint, not a guard: the
-   egress proxy puts the tool's key on any request to its host, so a
-   steered headless turn could write through the API itself. Guard 1 is
-   the brake there. Keys at the proxy cannot be held to his presence:
-   the proxy does not know who is at a terminal.
-4. **The budgets above.**
+3. **The budgets above.** Background turns have the same reach as
+   attached ones, his document tool's writing among them: its key is at
+   the proxy for every request either way (the owner, 2026-12-09).
 
 ### 5. Permission mode, attached and headless
 
@@ -519,8 +485,7 @@ with no setting.
   `AGENT/NAME`, with its state as for any lifecycle session
   (`sessions.go:279-297`): "open at a terminal", busy or idle, or
   "suspended (hot)", "in the store (cold)". They add when he last went
-  to it, and how many messages wait for him ("2 wait for you"), which
-  marks it as needing him (`!` in `carman top`). The desk's sessions are
+  to it. The desk's sessions are
   listed beside them as today.
 - `dispatcher peers` prints, for a lifecycle session, its tier and task
   (today it prints none of `Peer.Lifecycle`, `cmd/dispatcher/messages.go:712-747`).
@@ -553,9 +518,15 @@ The account `agent-desk` stays, rendered by the new entry (section 2).
 - **No wake at all while he is away.** Background work would then never
   report back until he came. Its own timers, its children and answers to
   what it asked are what he left it doing.
-- **Waking a session for anything its `writtenBy` allows**, as today's
-  lifecycle agents do. The platform's message would start a headless
-  turn acting as him.
+- **Holding messages while he is away** (this record's first design). A
+  session would be woken only by him, its own timers, its children's ends
+  and the first answer to what it asked; anything else would wait, its
+  words withheld even from the session's inbox, until he attached. The
+  owner chose the desk's behaviour instead: whoever may write to his
+  sessions wakes them.
+- **Write switches held to his presence** (`attachedEnv`, exported only
+  for the attached harness). A hint at most, since the proxy holds the
+  key for every request; the owner chose the same reach for both.
 - **Top-level tasks for background work** (`addsItems`, ADR 0117 slice
   3). They are not settled with the conversation, and they report to it
   only by an if-running word.
@@ -570,8 +541,8 @@ The account `agent-desk` stays, rendered by the new entry (section 2).
 
 - He starts, leaves and comes back to sessions with the desk's reach,
   and no pod stands between them.
-- A message from the platform to one of his sessions waits until he is
-  there.
+- A message from the platform wakes one of his sessions headless, as it
+  reaches a desk session today, within the away budget.
 - Work he hands to the background is a child: bounded, settled with the
   conversation, and its end wakes it.
 - Two agents with the desk's reach exist until the desk retires.
@@ -621,44 +592,37 @@ about 20M).
    Files: `records/handover.go`, `limits.go`, `service.go`,
    `runner/revive.go`, `runner.go`, `attach.go`, `tiers`,
    `cmd/dispatcher/runner.go`, the chart. About 21M.
-3. **The wake rule and what he sees.**
-   - The held kind in routing (before `Running`), in `take`, and in
-     `inbox` and `message` (sender only, while unattended), given at
-     attach.
-   - The first answer only, within a day. A by-name message refused. The
-     sender told at once.
-   - `attachedEnv`, rendered apart from the container's env. The words
-     of an unattended turn. A failed plugin install on the record.
-   - The list's "last visited" and "wait for you", and `dispatcher
-     peers`' tier and task.
+3. **What he sees, and the words.**
+   - A by-name message refused.
+   - The words of an unattended turn.
+   - A failed plugin install on the record.
+   - The list's "last visited", and `dispatcher peers`' tier and task.
 
-   Files: `message/message.go`, `deliver.go`, `view.go`, `supervisor`,
-   `cmd/carman`, `cmd/dispatcher/messages.go`, the chart. About 20M.
+   Files: `message/message.go`, `supervisor`, `cmd/carman`,
+   `cmd/dispatcher/messages.go`. About 10M.
 4. **The account.** `account: AGENT` in the chart, the Job policy, the
    sandbox's binding, and the render's checks, `internal/chartcheck`.
-   About 6M. Not needed if the owner takes the cloud-side binding.
+   About 6M. The owner chose this (2026-12-09).
 5. **A trial.** `scripts/check-attended.sh CONTEXT` in a sandbox trial
    with a real harness and the stand-in (no model), plus one
    cheapest-model run under auto. It checks:
    - `--new`, talk, leave, and the pod gone after the grace;
-   - a timed message waking it headless, and a platform message held and
-     given at the next attach;
+   - a timed message and a platform message, each waking it headless;
    - a child as itself and a child for the lead, each end waking it;
-   - a headless turn that runs `dispatcher inbox` while a platform
-     message is held, and sees only its sender;
    - an attach while the pool is full of conversations in their grace;
    - a cold conversation restored at attach, timed;
    - the plugins' install time, and each of the installation's plugins
      started.
 
-   About 22M; the least certain share, as trials have taken several
+   About 20M; the least certain share, as trials have taken several
    runs.
 6. **Owner-side.** The new entry, `for:` lists, skills' `for:`, the
    lead's and the platform's `writtenBy`, `sessions.attended`; deploy; the desk retired
    later, on his word. Outside this repository.
 
-About 92M in all for slices 1 to 5, or 86M with the cloud-side binding
-(82M before the design review; its findings add about 10M).
+About 80M in all for slices 1 to 5. The design review's findings added
+about 10M (92M); the owner's answers took the hold and `attachedEnv`
+out (about 12M less).
 Slices 1 to 3 change nothing for an agent that is not attended, except
 the child cap of slice 2: a child that an agent's session makes under
 the owner's task with no budget is held to the ceiling, where today it
