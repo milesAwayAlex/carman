@@ -1156,6 +1156,10 @@ egress:
 #       google: true                  # give it the cloud identity below; or one of its own,
 #                                     # google: {serviceAccount: EMAIL}, which that account
 #                                     # must trust for this agent's pods (account agent-NAME)
+#       account: desk                 # with google: {serviceAccount: ...} the same as that agent's:
+#                                     # its pods run as agent-desk, so the cloud side's trust holds
+#                                     # unchanged. Made once, and while any entry claims it; who the
+#                                     # agent is to the platform stays its own (ADR 0118)
 #     - name: desk
 #       interactive: true             # a standing pod a person attaches to, in place of a job:
 #                                     # scripts/deploy.sh CONTEXT agent attach desk

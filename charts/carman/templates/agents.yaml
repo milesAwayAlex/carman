@@ -34,7 +34,7 @@ through every task of a job, where nobody answers. */ -}}
 {{- if not .interactive }}
 restartPolicy: Never
 {{- end }}
-serviceAccountName: {{ if $own }}agent-{{ .name }}{{ else }}agent{{ end }}
+serviceAccountName: {{ include "agent.account" (dict "agent" . "root" $root) }}
 {{- /* With a namespace of their own to run things in, agents present their
 account to the cluster's API, where it is somebody only in that namespace. */}}
 automountServiceAccountToken: {{ if $root.Values.agent.sandbox.namespace }}true{{ else }}false{{ end }}
@@ -428,7 +428,7 @@ volumes:
   {{- if $google }}
   - name: google
     configMap:
-      name: google-identity{{ if $own }}-{{ .name }}{{ end }}
+      name: google-identity{{ if $own }}-{{ .account | default .name }}{{ end }}
   - name: identity
     projected:
       sources:
@@ -541,16 +541,19 @@ account its request goes out on (ADR 0088), and the dispatcher takes
 readings from its pods alone (ADR 0116). No agent of the
 installation takes its name. */ -}}
 {{- if and (eq .name "usage") $.Values.usage.enabled }}{{ fail "agents: usage: the name is the usage reading's own job's (usage.enabled): the proxy's meter follows that agent's account header, and the dispatcher takes usage readings from its pods alone; name the agent otherwise" }}{{ end }}
-{{- if and (kindIs "map" .google) .google.serviceAccount $.Values.cloud.google.audience }}
+{{- end }}
+{{- /* An agent with a cloud identity of its own has an account of its own,
+so that its service account can trust that agent's pods and no others; an
+entry with account: shares another's (ADR 0118). Each is made once,
+whichever entries claim it, and stays while any does. */ -}}
+{{- range (include "agent.accounts" . | fromJsonArray) }}
 ---
-# An agent with a cloud identity of its own has an account of its own, so
-# that its service account can trust this agent's pods and no others.
-{{ include "pod.account" (dict "name" (printf "agent-%s" .name) "root" $) }}
+{{ include "pod.account" (dict "name" .name "root" $) }}
 ---
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: google-identity-{{ .name }}
+  name: google-identity-{{ trimPrefix "agent-" .name }}
   namespace: {{ $.Release.Namespace }}
 data:
   credentials.json: |
@@ -559,10 +562,9 @@ data:
       "audience": {{ $.Values.cloud.google.audience | quote }},
       "subject_token_type": "urn:ietf:params:oauth:token-type:jwt",
       "token_url": "https://sts.googleapis.com/v1/token",
-      "service_account_impersonation_url": "https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/{{ .google.serviceAccount }}:generateAccessToken",
+      "service_account_impersonation_url": "https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/{{ .serviceAccount }}:generateAccessToken",
       "credential_source": {"file": "/var/run/secrets/agent/identity/token"}
     }
-{{- end }}
 {{- end }}
 {{- with .Values.cloud.google }}
 {{- if and .audience .serviceAccount }}

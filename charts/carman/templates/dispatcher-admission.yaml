@@ -25,7 +25,8 @@ are made from: kept in step with them by internal/chartcheck. */}}
 {{- end }}
 {{- if $v.agent.sessionStorage }}{{ $claims = append $claims "agent-sessions" }}{{ end }}
 {{- range $v.agents }}
-{{- $account := ternary (printf "agent-%s" .name) "agent" (and (kindIs "map" .google) .google.serviceAccount $v.cloud.google.audience | empty | not) }}
+{{- /* Its pods' account, its own or the one its account: names (ADR 0118). */}}
+{{- $account := include "agent.account" (dict "agent" . "root" $) }}
 {{- /* Its shared folder's node directory (ADR 0098), where it has one. */}}
 {{- $share := include "agent.shareNodePath" (dict "root" $ "agent" .) }}
 {{- $own := concat (.hostPaths | default list) (ternary (list $share) list (ne $share "")) }}

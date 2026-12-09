@@ -318,6 +318,11 @@ func TestR6_JobPolicyFollowsTemplates(t *testing.T) {
 		// its account is a session Job's too.
 		"dreamer too": {"--set", "dreamer.lifecycle=sessions", "--set", "dreamer.dispatched=true",
 			"--set-json", `agents=[{"name":"w","lifecycle":"sessions","routines":["x"],"schedule":"0 * * * *","dispatched":true}]`},
+		// A lifecycle agent that runs as another's account (ADR 0118):
+		// its sessions' Jobs have that account.
+		"a shared account": {"--set", "cloud.google.audience=aud",
+			"--set-json", `agents=[{"name":"w","lifecycle":"sessions","account":"desk","google":{"serviceAccount":"desk@x"}},` +
+				`{"name":"desk","interactive":true,"google":{"serviceAccount":"desk@x"}}]`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := renderAdmission(t, args...)
@@ -399,6 +404,9 @@ func TestR6_JobPolicyFollowsTemplates(t *testing.T) {
 				tClaims = append(tClaims, claims...)
 				tHosts = append(tHosts, hosts...)
 				tSecrets = append(tSecrets, secrets...)
+			}
+			if name == "a shared account" && !slices.Equal(set(sAccounts), []string{"agent-desk"}) {
+				t.Errorf("w's sessions run as %v, want agent-desk", set(sAccounts))
 			}
 			for _, c := range []struct {
 				what       string
