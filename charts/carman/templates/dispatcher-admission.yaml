@@ -25,21 +25,37 @@ are made from: kept in step with them by internal/chartcheck. */}}
 {{- if eq (toString $v.agent.warm.credential) "basic" }}{{ $secrets = append $secrets $v.agent.warm.secret }}{{ end }}
 {{- end }}
 {{- if $v.agent.sessionStorage }}{{ $claims = append $claims "agent-sessions" }}{{ end }}
+{{- /* The accounts an entry's account: names (ADR 0118), and each entry's
+own node directories: held to the agents whose entries name them, by the
+Job's agent, for a session's Job and for a template's apart; an attended
+entry's never for a template's Job, which it is not run as. */}}
+{{- $boundAccounts := list }}
+{{- range $v.agents }}{{ if hasKey . "account" }}{{ $boundAccounts = append $boundAccounts (include "agent.account" (dict "agent" . "root" $)) }}{{ end }}{{ end }}
+{{- $boundAccounts = without $boundAccounts "agent" }}
+{{- $sessionBound := dict }}
+{{- $templateBound := dict }}
 {{- range $v.agents }}
 {{- /* Its pods' account, its own or the one its account: names (ADR 0118). */}}
 {{- $account := include "agent.account" (dict "agent" . "root" $) }}
 {{- /* Its shared folder's node directory (ADR 0098), where it has one. */}}
 {{- $share := include "agent.shareNodePath" (dict "root" $ "agent" .) }}
-{{- $own := concat (.hostPaths | default list) (ternary (list $share) list (ne $share "")) }}
+{{- $own := ternary (list $share) list (ne $share "") }}
+{{- $name := toString .name }}
+{{- $bound := has $account $boundAccounts }}
+{{- $mine := concat (ternary (list $account) list $bound) (.hostPaths | default list) }}
 {{- if .interactive }}
 {{- if $v.backup.enabled }}{{ $claims = append $claims (printf "home-agent-%s-0" .name) }}{{ end }}
 {{- else }}
-{{- $accounts = append $accounts $account }}
+{{- if not $bound }}{{ $accounts = append $accounts $account }}{{ end }}
 {{- $hostPaths = concat $hostPaths $own }}
+{{- if ne (toString .lifecycle) "attended" }}
+{{- range $mine }}{{ $_ := set $templateBound . (append (get $templateBound . | default list) $name | uniq) }}{{ end }}
+{{- end }}
 {{- end }}
 {{- if hasKey . "lifecycle" }}
-{{- $sessionAccounts = append $sessionAccounts $account }}
+{{- if not $bound }}{{ $sessionAccounts = append $sessionAccounts $account }}{{ end }}
 {{- $sessionHostPaths = concat $sessionHostPaths $own }}
+{{- range $mine }}{{ $_ := set $sessionBound . (append (get $sessionBound . | default list) $name | uniq) }}{{ end }}
 {{- end }}
 {{- /* A standing agent's home an attended agent's sessions share (workFrom,
 ADR 0119): the claim, and the agents whose Jobs may mount it. */}}
@@ -176,6 +192,33 @@ spec:
     - name: homeVolumes
       expression: "variables.volumes.filter(v, has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName.startsWith('home-agent-')).map(v, v.name)"
     {{- end }}
+    {{- $held := or $sessionBound $templateBound }}
+    {{- if $held }}
+    {{- if not $workClaims }}
+    # The Job's agent, by its pod's label.
+    - name: agent
+      expression: >-
+        has(object.spec.template.metadata) && has(object.spec.template.metadata.labels) && "agent" in object.spec.template.metadata.labels
+        ? object.spec.template.metadata.labels["agent"] : ""
+    {{- end }}
+    # The accounts an entry's account: names and the entries' own node
+    # directories, each with the agents whose Jobs may use it: a session's
+    # Job by its agent label; a template's by that or, a template with
+    # none, by its app label (agent-NAME). Rendered only where an entry
+    # names either.
+    - name: sessionHeld
+      expression: {{ toJson $sessionBound | quote }}
+    - name: templateHeld
+      expression: {{ toJson $templateBound | quote }}
+    - name: heldFor
+      expression: >-
+        variables.kind == "session" || variables.agent != "" ? variables.agent
+        : has(object.spec.template.metadata) && has(object.spec.template.metadata.labels) && "app" in object.spec.template.metadata.labels
+          && object.spec.template.metadata.labels["app"].startsWith("agent-")
+        ? object.spec.template.metadata.labels["app"].substring(6) : ""
+    - name: held
+      expression: 'variables.kind == "session" ? variables.sessionHeld : variables.templateHeld'
+    {{- end }}
     - name: accounts
       expression: >-
         variables.kind == "session" ? {{ $sessionAccounts | uniq | toJson }}
@@ -208,7 +251,12 @@ spec:
           || has(v.downwardAPI) || has(v.persistentVolumeClaim) || has(v.hostPath))
       messageExpression: '"the dispatcher''s Jobs mount configMap, secret, emptyDir, projected, downwardAPI, claim or hostPath volumes only: " + object.metadata.name'
     - expression: >-
+        {{- if $held }}
+        (variables.account in variables.accounts
+          || (variables.kind != "volume-job" && variables.account in variables.held && variables.heldFor in variables.held[variables.account])) &&
+        {{- else }}
         variables.account in variables.accounts &&
+        {{- end }}
         (!has(variables.spec.serviceAccount) || variables.spec.serviceAccount == variables.account)
       messageExpression: >-
         "the dispatcher's " + (variables.kind == "" ? "" : variables.kind + " ") + "Job "
@@ -237,9 +285,11 @@ spec:
       messageExpression: '"the dispatcher''s Job " + object.metadata.name + " mounts a standing agent''s home other than read-only"'
     {{- end }}
     - expression: >-
-        variables.kind == "session" ? variables.hostPaths.all(p, p in {{ $sessionHostPaths | uniq | toJson }})
+        variables.kind == "session" ? variables.hostPaths.all(p, p in {{ $sessionHostPaths | uniq | toJson }}
+          {{- if $held }} || (p in variables.held && variables.heldFor in variables.held[p]){{ end }})
         : variables.kind == "volume-job" ? variables.hostPaths.size() == 0
-        : variables.hostPaths.all(p, p in {{ $hostPaths | uniq | toJson }})
+        : variables.hostPaths.all(p, p in {{ $hostPaths | uniq | toJson }}
+          {{- if $held }} || (p in variables.held && variables.heldFor in variables.held[p]){{ end }})
       messageExpression: '"the dispatcher''s Job " + object.metadata.name + " mounts a node directory no template names: " + variables.hostPaths.join(", ")'
     - expression: variables.secretsNamed
       messageExpression: '"the dispatcher''s Job " + object.metadata.name + " reads a secret no template names"'

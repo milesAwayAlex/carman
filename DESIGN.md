@@ -452,7 +452,9 @@ the ADR: pods can write into one folder on the owner's machine.
   it runs as `agent-OTHER`, sharing that trust and the account's sandbox
   rights, while the dispatcher, proxy and meter still know it by its pod
   (ADR 0118). The chart makes each account once and fails the render
-  where sharers name different identities.
+  where sharers name different identities. The Job policy admits an
+  account that `account:` names only to a Job of an entry that takes it:
+  by its `agent` label, or a template's Job with none by its `app` label.
 - **Worker language.** The Agent SDK ships for TypeScript and Python only.
   Either the worker entrypoint is a thin TS or Python program, or Go drives the
   `claude` CLI headless. Open.
@@ -633,6 +635,10 @@ and every Job it makes with an account, claim, node directory (an
 agent's shared folder's among them) or secret that no CronJob template
 names (`sessions.deletePolicy`; the Job policy
 without the lifecycle: `dispatcher.jobPolicy`, off until tried on a cluster).
+The account an entry's `account:` names, and an entry's own node
+directories, are admitted only to that agent's Jobs: a session's Job by
+its pod's `agent` label, and a template's Job by that label or by its
+`app` label. An attended agent's are never admitted to a template's Job.
 
 ### A scheduled routine as a session (ADR 0103, proposed)
 

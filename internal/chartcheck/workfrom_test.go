@@ -214,9 +214,11 @@ func TestR6_WithoutWorkFromThePolicyIsAsBefore(t *testing.T) {
 				continue
 			}
 			seen++
-			for _, part := range []string{"workFrom", "workVolumes", "homeVolumes", `startsWith("home-agent-")`, "volumeDevices", "variables.agent"} {
+			// Nor, with no entry naming account: or node directories of its
+			// own, the parts that hold them to an agent.
+			for _, part := range []string{"workFrom", "workVolumes", "homeVolumes", `startsWith("home-agent-")`, "volumeDevices", "variables.agent", "Held", "heldFor"} {
 				if strings.Contains(string(d), part) {
-					t.Errorf("%v: policy %s has %s, though no entry names workFrom", args, o.Metadata.Name, part)
+					t.Errorf("%v: policy %s has %s, though no entry names workFrom, account: or hostPaths", args, o.Metadata.Name, part)
 				}
 			}
 		}
