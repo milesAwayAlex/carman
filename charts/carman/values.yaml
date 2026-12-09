@@ -1124,6 +1124,10 @@ egress:
 #                                     # 0095). Interactive agents too
 #       addsHardItems: 1              # of those, how many may be for the strongest model
 #                                     # (--hard, or --model naming it); unset: none
+#       addsBudget: 50000000          # the largest budget (weighted tokens) of a top-level task,
+#                                     # item or message's task it makes; one naming none takes the
+#                                     # lesser of this and sessions.messageBudget. Unset: no ceiling
+#                                     # but the default (ADR 0117)
 #       lifecycle: sessions           # its work is tasks, each run by sessions that live apart from
 #                                     # pods: suspended hot, cold, archived (ADR 0099,
 #                                     # proposed; the sessions: block). Unset: it runs as before

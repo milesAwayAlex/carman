@@ -709,3 +709,39 @@ func TestR7AnAgentsItemKeepsTheAgentItWasLetGiveTo(t *testing.T) {
 		t.Fatalf("the platform's item, the default now the lead: for %q; want assistant, which it was let give to", got.Agent)
 	}
 }
+
+// TestR7AnAgentsItemIsWithinItsCeiling (ADR 0117): an agent's item names a
+// budget at most its addsBudget, and one that names none takes the lesser
+// of it and the message budget; for a job agent, none. The owner's items
+// are not capped.
+func TestR7AnAgentsItemIsWithinItsCeiling(t *testing.T) {
+	ctx := context.Background()
+	s := service()
+	s.QueueAgent, s.QueueAgents = "lead", []string{"lead", "builder"}
+	s.Tasks = func(a string) bool { return a == "lead" }
+	s.Writers = map[string][]string{"lead": {"desk"}, "builder": {"desk"}}
+	s.Adders = map[string]Grant{"desk": {Items: 10, Budget: 50_000_000}}
+	if _, err := s.Set(ctx, owner, Priority{Name: "work", Share: 1}); err != nil {
+		t.Fatal(err)
+	}
+	desk := message.Caller{Agent: "desk", Pod: "agent-desk-0"}
+	if _, err := s.Change(ctx, desk, Change{Priority: "work", Title: "x", Budget: 60_000_000}); !errors.Is(err, ErrForbidden) || !strings.Contains(err.Error(), "addsBudget: 50000000") {
+		t.Errorf("past the ceiling: %v", err)
+	}
+	if it, err := s.Change(ctx, desk, Change{Priority: "work", Title: "x"}); err != nil || it.Budget != DefaultMessageBudget {
+		t.Errorf("none named, the message budget lower: %+v %v", it, err)
+	}
+	s.MessageBudget = 80_000_000
+	if it, err := s.Change(ctx, desk, Change{Priority: "work", Title: "x"}); err != nil || it.Budget != 50_000_000 {
+		t.Errorf("none named, the ceiling lower: %+v %v", it, err)
+	}
+	if it, err := s.Change(ctx, desk, Change{Priority: "work", Title: "x", Budget: 30_000_000}); err != nil || it.Budget != 30_000_000 {
+		t.Errorf("one named within: %+v %v", it, err)
+	}
+	if it, err := s.Change(ctx, desk, Change{Priority: "work", Title: "x", Agent: "builder"}); err != nil || it.Budget != 0 {
+		t.Errorf("for a job agent: %+v %v", it, err)
+	}
+	if it, err := s.Change(ctx, owner, Change{Priority: "work", Title: "x", Budget: 200_000_000}); err != nil || it.Budget != 200_000_000 {
+		t.Errorf("the owner's: %+v %v", it, err)
+	}
+}

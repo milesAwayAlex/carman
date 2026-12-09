@@ -173,7 +173,7 @@ routines, its schedule, what it may do) on an interactive agent, and an
 interactive agent's own (its home, the model its sessions start on) on a
 job. */ -}}
 {{- define "entries.known" -}}
-{{- $both := list "name" "interactive" "models" "proxyLimit" "writtenBy" "scope" "memoryRole" "mcp" "plugins" "env" "google" "resources" "hostPaths" "groups" "share" "definition" "effort" "autoCompactWindow" "addsItems" "addsHardItems" "lifecycle" "permissionMode" }}
+{{- $both := list "name" "interactive" "models" "proxyLimit" "writtenBy" "scope" "memoryRole" "mcp" "plugins" "env" "google" "resources" "hostPaths" "groups" "share" "definition" "effort" "autoCompactWindow" "addsItems" "addsHardItems" "addsBudget" "lifecycle" "permissionMode" }}
 {{- $job := list "routines" "command" "schedule" "suspend" "dispatched" "takesMessages" "priority" "after" "afterWithin" "catchUpSeconds" "deadlineSeconds" "waitForLimitMinutes" "budgetUSD" "tools" "hardChildren" "taskBudget" }}
 {{- $standing := list "storage" "model" }}
 {{- $words := concat $both $job $standing }}
