@@ -160,9 +160,11 @@ spec:
       expression: "variables.volumes.filter(v, has(v.persistentVolumeClaim)).map(v, v.persistentVolumeClaim.claimName)"
     - name: hostPaths
       expression: "variables.volumes.filter(v, has(v.hostPath)).map(v, v.hostPath.path)"
+    {{- if $workClaims }}
     # The standing homes an attended agent's sessions share (workFrom), each
     # with the agents whose session Jobs may mount it; the Job's agent, by
     # its pod's label; and the volumes of the Job that are such a home.
+    # Rendered only where an entry names workFrom.
     - name: workFrom
       expression: {{ toJson $workClaims | quote }}
     - name: agent
@@ -171,6 +173,7 @@ spec:
         ? object.spec.template.metadata.labels["agent"] : ""
     - name: workVolumes
       expression: "variables.volumes.filter(v, has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName in variables.workFrom).map(v, v.name)"
+    {{- end }}
     - name: accounts
       expression: >-
         variables.kind == "session" ? {{ $sessionAccounts | uniq | toJson }}
@@ -210,16 +213,22 @@ spec:
         + object.metadata.name + " may not run as " + variables.account
     - expression: >-
         variables.kind == "session" ? variables.claims.all(c, c.startsWith("session-") || c == {{ $cache | quote }}
-          || (c in variables.workFrom && variables.agent in variables.workFrom[c]))
+          {{- if $workClaims }}
+          || (c in variables.workFrom && variables.agent in variables.workFrom[c])
+          {{- end }})
         : variables.kind == "volume-job" ? variables.claims.all(c, c.startsWith("session-"))
-        : variables.claims.all(c, c in {{ $claims | uniq | toJson }})
+        : variables.claims.all(c, c in {{ $claims | uniq | toJson }}
+          {{- if $workClaims }} && (!c.startsWith("home-agent-") || variables.account == "backup"){{ end }})
       messageExpression: '"the dispatcher''s Job " + object.metadata.name + " mounts a claim its kind does not: " + variables.claims.join(", ")'
+    {{- if $workClaims }}
     - expression: >-
         variables.kind != "session" || variables.workVolumes.size() == 0 ||
-        variables.containers.all(c, !has(c.volumeMounts) || c.volumeMounts.all(m,
+        variables.containers.all(c, (!has(c.volumeDevices) || c.volumeDevices.all(d, !(d.name in variables.workVolumes))) &&
+          (!has(c.volumeMounts) || c.volumeMounts.all(m,
           !(m.name in variables.workVolumes) || (!has(m.subPathExpr) && has(m.subPath) &&
-            (m.subPath == "work" || (m.subPath == ".claude/projects" && has(m.readOnly) && m.readOnly)))))
+            (m.subPath == "work" || (m.subPath == ".claude/projects" && has(m.readOnly) && m.readOnly))))))
       messageExpression: '"the dispatcher''s session Job " + object.metadata.name + " mounts a standing agent''s home other than as its work tree, or its transcripts read-only"'
+    {{- end }}
     - expression: >-
         variables.kind == "session" ? variables.hostPaths.all(p, p in {{ $sessionHostPaths | uniq | toJson }})
         : variables.kind == "volume-job" ? variables.hostPaths.size() == 0

@@ -104,7 +104,10 @@ directories for `--dir` (`DISPATCHER_ATTENDED_AGENTS`) gain
 
 The render fails when:
 - `workFrom` names an agent that is not interactive;
-- `workFrom` is on an entry that is not attended.
+- `workFrom` is on an entry that is not attended;
+- no Job policy is rendered (neither `sessions.deletePolicy` nor
+  `dispatcher.jobPolicy`): nothing else holds the sessions to the two
+  mounts.
 
 **The Job policy** admits the claim only under all of these conditions
 (review S1):
@@ -112,11 +115,33 @@ The render fails when:
 - its pod's `agent` label is an entry whose `workFrom` names the claim's
   agent;
 - every mount of the claim has subpath `work`, or has subpath
-  `.claude/projects` with `readOnly: true`.
+  `.claude/projects` with `readOnly: true`;
+- no container takes the claim as a device (`volumeDevices`).
 
 Any other session Job that mounts the claim is refused, as is any other
-subpath. The dispatcher's other Jobs keep today's rule: with backup on,
-they may mount every interactive home.
+subpath or a `subPathExpr`. A Job of another kind may mount a standing
+home only as the backup's account (review of the policy, S1; before, any
+of the dispatcher's Jobs could with backup on).
+
+All of this is rendered only where an entry names `workFrom`. An
+installation with none renders its policy as before, byte for byte, so
+nothing of it reaches a cluster unchecked. Before any entry with
+`workFrom` is deployed, `scripts/check-dispatcher-admission.sh CONTEXT`
+must pass on the cluster. That script renders with a `workFrom` entry, so
+the server type-checks the rule and estimates its cost. It also tries the
+allowed and refused Jobs as server dry runs: the agent's own, another
+agent's, the whole home, `work/../.claude`, read-write transcripts,
+`subPathExpr`, a second name, an init container, a device, another
+kind's Job, and the backup's.
+
+What the policy holds is the dispatcher's own Jobs, against its own
+mistakes. The `agent` label it reads is set by the dispatcher, from the
+CronJob template. A dispatcher that set the label itself could pass the
+rule, as it could pass the others (`kind`, `lifecycle`), and no agent can
+make a Job. A claim named `session-*` that is bound in advance to the
+home's volume would pass as well. It binds only to a volume that is free,
+and a live home's volume is not free. That gap was there before, and it
+is not closed here.
 
 `ReadWriteOnce` lets every pod on one node mount the claim. On several
 nodes, the volume's node pins these pods to the standing pod's node, as
@@ -130,9 +155,32 @@ today's workers do.
 
 **Auto mode is no boundary here.** While workers in the standing pod
 still run in bypass, they run what the director and its children write in
-the tree: hooks, scripts, test files. That is no worse than today, where
-the director runs in that pod. The ADR counts the review and the owner's
-merge, not auto mode, as the guard over the tree.
+the tree. That includes:
+- hooks and scripts, and test files;
+- a checkout's `.git/hooks` and `.git/config` (`core.hooksPath`,
+  `core.fsmonitor`, aliases);
+- a project's `.claude/settings.json`, `.mcp.json` and `CLAUDE.md`;
+- a flake's shell hook;
+- symlinks. A relative link such as `repo/x -> ../../.claude/settings.json`
+  dangles in the director's pod and resolves in the standing pod, so a
+  write there through it lands in the standing home.
+
+That is no worse than today, where the director runs in that pod. The ADR
+counts the review and the owner's merge, not auto mode, as the guard over
+the tree.
+
+**A symlink at `~/work` itself.** The kubelet resolves the subpath as it
+finds it. If something in the standing pod replaced `~/work` with a link
+(`work -> .`), the director's pods would mount what the link names inside
+the volume, up to the whole home. The kubelet refuses a link that leaves
+the volume. Only the standing pod can make that link, and it holds the
+whole home already. The mount is the standing pod's own tree, as that pod
+keeps it.
+
+**A missing directory.** The kubelet makes a missing subpath directory as
+root, which the standing agent could then not write. Both `work` and
+`.claude/projects` exist in a home that has run a session. The trial
+checks that neither is made root-owned.
 
 ### 3. Several attended agents
 
@@ -236,6 +284,10 @@ replace these where they differ.
 
 ## Smaller points
 
+- `carman go --new --in X`: X an attended agent opens a conversation. X a
+  standing agent opens a session in its pod and says it is no
+  conversation. Any other X is refused, naming the attended agents.
+
 - `~/work/installation` is one clone for both pods. Only the director
   proposes changes to the definition; the standing pod's sessions do not.
 - The `laptop` role lets a headless turn, or a child woken by an agent's
@@ -270,10 +322,25 @@ Each slice is on its own `slice/` branch and merged when `scripts/test.sh
      agents that may mount it) and reads the Job's agent from its pod
      template's `agent` label. It refuses a session Job's mount of such a
      claim unless the mount has subpath `work`, or `.claude/projects`
-     with `readOnly`. A `subPathExpr` is refused.
-   - The checks are textual (`internal/chartcheck`). The policy's
-     refusals are tried against a real API server only in slice 2's dry
-     run.
+     with `readOnly`. A `subPathExpr` is refused, and so is the claim as
+     a device (`volumeDevices`). A Job of another kind may mount a
+     `home-agent-*` claim only as the backup's account.
+   - These parts of the policy are rendered only where an entry names
+     `workFrom`; otherwise the policy is as before, byte for byte (the
+     repository's values and an installation's, compared with main).
+     `workFrom` with no Job policy (`sessions.deletePolicy: false` and no
+     `dispatcher.jobPolicy`) fails the render.
+   - `carman go --new NAME --in AGENT` refuses an AGENT that is neither
+     attended nor standing, and says, where attended agents exist, that a
+     standing one opens in its pod as before.
+   - The checks in `scripts/test.sh` are textual (`internal/chartcheck`).
+     `scripts/check-dispatcher-admission.sh CONTEXT` renders an entry with
+     `workFrom` and tries the policy as server dry runs: the director's
+     Job and the backup's admitted; another agent's, no label, the whole
+     home, `work/../.claude`, `projects` read-write, `subPathExpr`, the
+     claim under a second name, an init container, a device, and another
+     kind's Job refused. It runs on the owner's machine and must pass
+     before any deploy with `workFrom`.
    - `scripts/test.sh` renders an attended agent with a grant usable
      through the queue's agent. It refuses one whose grant only another
      attended agent's `writtenBy` names.

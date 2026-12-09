@@ -76,6 +76,17 @@ func opensWith(peers []message.Peer) string {
 	return fmt.Sprintf("carman go --new NAME opens a conversation with %s, the default; with --in AGENT, with %s", def, strings.Join(others, ", "))
 }
 
+// standingNote says, where --in names a standing agent while there are
+// attended ones, that the session opens in its pod and is no conversation;
+// "" otherwise.
+func standingNote(peers []message.Peer, in string) string {
+	agents := attended(peers)
+	if in == "" || len(agents) == 0 || slices.Contains(agents, in) {
+		return ""
+	}
+	return fmt.Sprintf("%s is a standing agent, not an attended one: the session opens in its pod, not as a conversation (those are with %s)", in, strings.Join(agents, ", "))
+}
+
 // conversationAgent is the attended agent a new session is a conversation
 // with, or "" when it is opened in a standing agent's pod as before: the
 // agent --in names, if it is attended; without --in, the one attended
@@ -86,6 +97,9 @@ func conversationAgent(peers []message.Peer, in string) (string, error) {
 	if in != "" {
 		if slices.Contains(agents, in) {
 			return in, nil
+		}
+		if len(agents) > 0 && !slices.ContainsFunc(standing(peers), func(a standingAgent) bool { return a.Name == in }) {
+			return "", fmt.Errorf("%s is no attended agent (conversations are with %s), nor a standing one", in, strings.Join(agents, ", "))
 		}
 		return "", nil
 	}

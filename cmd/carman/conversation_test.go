@@ -57,6 +57,17 @@ func TestR2GoNewTakesTheDefaultAttendedAgent(t *testing.T) {
 	if w := opensWith(peers); !strings.Contains(w, "with aide, the default") || !strings.Contains(w, "--in AGENT, with atelier") {
 		t.Errorf("the list: %q", w)
 	}
+	// --in naming no agent is refused, naming both kinds; a standing
+	// agent is gone to as before, said.
+	if _, err := conversationAgent(peers, "atelir"); err == nil || !strings.Contains(err.Error(), "no attended agent") || !strings.Contains(err.Error(), "aide, atelier") {
+		t.Errorf("--in a mistyped name: %v", err)
+	}
+	if n := standingNote(peers, "desk"); !strings.Contains(n, "desk is a standing agent, not an attended one") {
+		t.Errorf("--in a standing agent, said: %q", n)
+	}
+	if n := standingNote(peers, "aide"); n != "" {
+		t.Errorf("--in an attended agent, a note: %q", n)
+	}
 	// A default flag on an agent that is not attended is no default.
 	odd := []message.Peer{{Kind: "agent", Agent: "aide", Attended: true}, {Kind: "agent", Agent: "atelier", Attended: true}, {Kind: "agent", Agent: "desk", AttendedDefault: true}}
 	if _, err := conversationAgent(odd, ""); err == nil {

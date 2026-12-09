@@ -256,6 +256,9 @@ func openFor(ctx context.Context, c config, peers []message.Peer, o opening) (se
 		return session{}, err
 	}
 	if agent == "" {
+		if note := standingNote(peers, o.In); note != "" {
+			fmt.Fprintln(os.Stderr, "carman go:", note)
+		}
 		if o.Tier != "" || o.Scope != "" {
 			return session{}, errors.New("--tier and --scope are for a conversation with an attended agent (lifecycle: attended); a session in a standing agent's pod takes --model")
 		}

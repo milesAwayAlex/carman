@@ -40,6 +40,8 @@ agent's pods share (ADR new-attended-director). */ -}}
 {{- $standing := false }}
 {{- range $root.Values.agents }}{{ if and (eq (toString .name) $workFrom) .interactive }}{{ $standing = true }}{{ end }}{{ end }}
 {{- if not $standing }}{{ fail (printf "agent %s: workFrom names the interactive agent whose ~/work its pods share; %q is not one" .name $workFrom) }}{{ end }}
+{{- /* Only the dispatcher's Job policy holds its sessions to the two mounts. */ -}}
+{{- if not (and $root.Values.dispatcher.enabled (or $root.Values.sessions.deletePolicy $root.Values.dispatcher.jobPolicy)) }}{{ fail (printf "agent %s: workFrom needs the dispatcher's Job policy (sessions.deletePolicy or dispatcher.jobPolicy), which alone holds its sessions to the standing home's work tree and transcripts" .name) }}{{ end }}
 {{- end }}
 {{- if not .interactive }}
 restartPolicy: Never
