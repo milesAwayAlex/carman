@@ -290,6 +290,10 @@ func TestR2AnAgentsItemIsSentAsItsOwn(t *testing.T) {
 	l := &queueLog{tasks: map[string]dispatch.TaskStatus{}, now: time.Date(2026, 11, 28, 6, 0, 0, 0, time.UTC)}
 	now := func() time.Time { return l.now }
 	list := &budget.Service{Store: l, Now: now, Adders: map[string]budget.Grant{"platform": {Items: 5}}}
+	// The turn of the session that adds it (ADR new-root-giver).
+	list.RootOf = func(_ context.Context, c message.Caller, session string) message.Request {
+		return message.Request{Root: "message:agent/assistant", In: c.Agent + "/" + session}
+	}
 	owner := message.Caller{Owner: true}
 	if _, err := list.Set(ctx, owner, budget.Priority{Name: "work", Share: 1}); err != nil {
 		t.Fatal(err)
@@ -322,6 +326,14 @@ func TestR2AnAgentsItemIsSentAsItsOwn(t *testing.T) {
 	if sends[1].AddedBy != "platform" || sends[1].AddedSession != "f9de5080-b83f-401f-9b58-a7a383abad1a" ||
 		!strings.Contains(bodies[1], "added on the owner's behalf by agent platform (session f9de5080); the words below are that agent's, not the owner's") {
 		t.Errorf("the agent's item: %+v %q", sends[1], bodies[1])
+	}
+	// R9: each carries its item's own request (ADR new-root-giver): the
+	// owner's for his, the adding session's turn's for the agent's.
+	if r := sends[0].Root; r == nil || r.Root != message.RootOwner || r.Via != "queue item work-1" {
+		t.Errorf("the owner's item's request: %+v", r)
+	}
+	if r := sends[1].Root; r == nil || r.Root != "message:agent/assistant" || r.Via != "queue item work-2" {
+		t.Errorf("the agent's item's request: %+v", r)
 	}
 }
 

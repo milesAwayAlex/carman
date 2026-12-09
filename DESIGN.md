@@ -967,6 +967,37 @@ and prints where each wait for a pod went; `model` has its acts in auto
 judged by the classifier on the model, at his terminal and headless. A
 pod's set-up says how long its plugins took.
 
+### Whose words a task traces to (ADR new-root-giver, proposed)
+
+Each task records, as it is made, its request (`Task.Request`): a root
+(`owner`, `owner-machine`, `place/NAME`, `message:FROM`, `timed:FROM`,
+`routine:NAME`, `unknown`), the cause it is known by, the session and the
+time, and the last step it came through. It comes from the caller's
+token and from what began the current turn of the session that made it,
+never from a brief. Messaging keeps on each session's record what began
+its latest turn and what came into it (`Session.Turn`, `Pending`),
+amended only by its own reading of the session's takes: a take at a
+prompt, a tool's end or a stop while no turn runs begins one, typed at an
+interactive harness's prompt, by whom the dispatcher knows is at that
+terminal (his machine's token; the owner or his machine where a lifecycle
+session's terminal is one he or it asked to go to, `AttachAsked` taken
+into `Attachment.By`; else nobody known); saying idle or ended ends it; a
+turn only the dispatcher's own words began goes on from the one before.
+Each message is taken with the request it carries: the owner's is his,
+another's `message:FROM`, the dispatcher's what it was sent with (a
+child's end, a top-level task's end, a queue item's), a session's to
+itself what its turn had when it sent it; every message a session sends,
+and every one asked for at a time, is stamped with its turn's request
+(`Message.Root`, `Timed.Root`). The turn's request is the latest cause
+that is not the owner's; every headless turn of a session of a task
+counts its task's (and, after a hand-over, what the session before
+carried), so a child made on its parent's brief has its parent's. A task
+made of a message has the message's maker request; an item of the
+owner's queue records the adding turn's (`Item.Root`) and its task carries
+it; a routine's is `routine:NAME`. The first turn says `Request from:`
+under `Given by:`, `dispatcher task show` says it, and `carman go --list`
+and `carman top` give a session's task its root.
+
 ## 5. Pacing (proposed)
 
 - The service draws from the same usage windows as the owner's interactive

@@ -291,6 +291,11 @@ func (s session) lifecycleWhat(what string, now time.Time) string {
 	if l.TaskState != "" {
 		task += " " + l.TaskState
 	}
+	if l.Request != "" && l.Conversation == "" {
+		// Whose words it traces to (ADR new-root-giver); a conversation
+		// is his.
+		task += ", request " + l.Request
+	}
 	if l.Title != "" {
 		task += ": " + l.Title
 	}

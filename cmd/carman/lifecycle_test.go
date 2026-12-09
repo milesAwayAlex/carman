@@ -174,3 +174,28 @@ func TestR10GoListsWhenAConversationWasVisited(t *testing.T) {
 		}
 	}
 }
+
+// TestR9GoAndTopSayWhoseWordsATaskTracesTo (ADR new-root-giver): the line
+// of a session of a task says its task's request root, as the dispatcher
+// recorded it; a conversation's, which is his, and a task from before it
+// was recorded say none.
+func TestR9GoAndTopSayWhoseWordsATaskTracesTo(t *testing.T) {
+	now := time.Now()
+	for _, c := range []struct {
+		lp   message.LifecyclePeer
+		want string
+		not  string
+	}{
+		{message.LifecyclePeer{Task: "t1", TaskState: "open", Tier: "hot", Title: "Merge it", Request: "message:agent/assistant"}, "task t1 open, request message:agent/assistant: Merge it", ""},
+		{message.LifecyclePeer{Task: "t2", TaskState: "open", Tier: "hot", Request: "owner"}, "task t2 open, request owner", ""},
+		{message.LifecyclePeer{Task: "t3", TaskState: "open", Tier: "hot", Request: "owner", Conversation: "main"}, "task t3 open", "request"},
+		{message.LifecyclePeer{Task: "t4", TaskState: "open", Tier: "hot"}, "task t4 open", "request"},
+	} {
+		lp := c.lp
+		s := session{ID: "x", Agent: "director", Lifecycle: &lp}
+		got := s.what(now)
+		if !strings.Contains(got, c.want) || c.not != "" && strings.Contains(got, c.not) {
+			t.Errorf("%+v: %q", c.lp, got)
+		}
+	}
+}

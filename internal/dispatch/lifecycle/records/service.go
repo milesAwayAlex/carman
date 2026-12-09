@@ -107,6 +107,17 @@ type Service struct {
 	// a top-level task's end to the session that made it, or added its
 	// item (ADR 0117). One not running is not told. Nil tells nobody.
 	TellIfRunning func(ctx context.Context, to, body string) error
+	// TellCarrying sends a message from the dispatcher that carries a
+	// request (ADR new-root-giver): a child's end to its parent's session,
+	// the child's own; with ifRunning, a top-level task's end to the
+	// session that made it, never waiting. Nil: Tell and TellIfRunning,
+	// which carry none.
+	TellCarrying func(ctx context.Context, to, body string, r message.Request, ifRunning bool) error
+	// OwnRequest is whose words a session's current turn traces to, as
+	// messaging has the turn, given what these records know a session of
+	// a task works on (base; nil for a session of no task) (messages'
+	// OwnRequestOf). Nil: what these records know alone.
+	OwnRequest func(ctx context.Context, c message.Caller, session string, base *message.Base) message.Request
 	// Standing says whether an agent is a standing one (interactive, in a
 	// pod of a StatefulSet): its pod names its session to make a task
 	// (ADR 0117). Nil asks none to.
@@ -408,6 +419,11 @@ type NewTask struct {
 	// (CreateAs only; ADR 0117).
 	AddedBy      string `json:"-"`
 	AddedSession string `json:"-"`
+	// Request is whose words it traces to, where the dispatcher made it
+	// of something that says (a message, an item of the queue; CreateAs
+	// and CreateFor only); else the records work it out (ADR
+	// new-root-giver).
+	Request *message.Request `json:"-"`
 	// Routine and Scheduled: the routine a schedule's tick runs in it, and
 	// that tick's task of the dispatcher (CreateAs only).
 	Routine   string `json:"-"`
@@ -493,6 +509,10 @@ func (s *Service) Create(ctx context.Context, c message.Caller, in NewTask) (Tas
 		}
 	}
 	in.Message, in.AddedBy, in.AddedSession, in.Name, in.Dir = "", "", "", "", ""
+	// Whose words it traces to: the caller's token, and what began its
+	// session's turn (ADR new-root-giver).
+	r := s.RequestOf(ctx, c, a.session)
+	in.Request = &r
 	return s.create(ctx, a, c.Agent, in)
 }
 
@@ -762,6 +782,7 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 		t.Routine, t.Scheduled = in.Routine, in.Scheduled
 		t.AddedBy, t.AddedSession = in.AddedBy, in.AddedSession
 	}
+	t.Request = requestMade(a, in, now)
 	granted := parent == "" && !a.owns
 	grant := s.Creators[agent]
 	strong := s.strong
@@ -1168,7 +1189,7 @@ func endSessions(tx Tx, t Task) (ended, before []string, err error) {
 // a message that never waits: a session not running is not told. A task
 // made of a message tells its sender by its answer only.
 func (s *Service) tellCreator(ctx context.Context, t Task) {
-	if s.TellIfRunning == nil {
+	if s.TellIfRunning == nil && s.TellCarrying == nil {
 		return
 	}
 	var to []string
@@ -1191,7 +1212,9 @@ func (s *Service) tellCreator(ctx context.Context, t Task) {
 			how = "added to the owner's queue (session " + short(session) + ")"
 		}
 		body := fmt.Sprintf("Task %s (%s), which you %s, is %s: %s\nIts report: dispatcher task show %s.", t.ID, t.Title, how, t.State, first, t.ID)
-		if err := s.TellIfRunning(ctx, message.SessionAddress(session), body); err != nil {
+		// It carries the task's own request (ADR new-root-giver).
+		r := requestOfTask(t).Through("the end of task " + t.ID)
+		if err := s.tellCarrying(ctx, message.SessionAddress(session), body, r, true); err != nil {
 			s.log("a task's end was not told to the session that made it", "task", t.ID, "session", session, "error", err)
 		}
 	}
@@ -1200,7 +1223,7 @@ func (s *Service) tellCreator(ctx context.Context, t Task) {
 // tellParent tells the latest session of a child's parent that the child
 // finished, or was handed to the owner: a wake for it.
 func (s *Service) tellParent(ctx context.Context, t Task) {
-	if s.Tell == nil {
+	if s.Tell == nil && s.TellCarrying == nil {
 		return
 	}
 	p, ok, err := s.Store.Task(ctx, t.Parent)
@@ -1221,7 +1244,10 @@ func (s *Service) tellParent(ctx context.Context, t Task) {
 		}
 	}
 	to := message.SessionAddress(p.Sessions[len(p.Sessions)-1])
-	if err := s.Tell(ctx, to, body); err != nil {
+	// The turn it wakes works on what the child did, whose request it
+	// carries (ADR new-root-giver).
+	r := requestOfTask(t).Through("the end of child " + t.ID)
+	if err := s.tellCarrying(ctx, to, body, r, false); err != nil {
 		s.log("a child's end was not told to its parent's session", "task", t.ID, "parent", p.ID, "error", err)
 	}
 }

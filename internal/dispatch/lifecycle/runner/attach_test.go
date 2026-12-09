@@ -235,3 +235,60 @@ func TestR6_AttachWaitsForACompaction(t *testing.T) {
 		t.Fatalf("while it compacts: %+v, %v", st, err)
 	}
 }
+
+// R9 (ADR new-root-giver): a terminal a session's pod opens is the
+// owner's, or his machine's, only where he or it asked the dispatcher to
+// go to the session shortly before: the pod's word says only that one
+// opened. The ask is taken once; a terminal opened after no ask, or after
+// one too old, is nobody's known.
+func TestR9_AnAttachIsWhoAskedForIt(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	sid := h.task("a change").Sessions[0]
+	h.pod("p1", sid)
+	h.runner.Report(ctx, "builder", "p1", Report{Session: sid, Kind: KindPod, Lifecycle: Start, Harness: "2.1.332"})
+	if _, err := h.runner.Attach(ctx, sid, "place/mac"); err != nil {
+		t.Fatal(err)
+	}
+	if s, _, _ := h.records.Session(ctx, sid); s.AttachAsked == nil || s.AttachAsked.By != "place/mac" {
+		t.Fatalf("the ask: %+v", s.AttachAsked)
+	}
+	if _, err := h.runner.Report(ctx, "builder", "p1", Report{Session: sid, Kind: KindAttached}); err != nil {
+		t.Fatal(err)
+	}
+	s, _, _ := h.records.Session(ctx, sid)
+	if s.Attached == nil || s.Attached.By != "place/mac" || s.AttachAsked != nil {
+		t.Fatalf("attached: %+v, ask left %+v", s.Attached, s.AttachAsked)
+	}
+	if who := h.records.Typist(ctx, sid); who != message.RootMachine {
+		t.Errorf("who types there: %q", who)
+	}
+	h.runner.Report(ctx, "builder", "p1", Report{Session: sid, Kind: KindLeft})
+	if who := h.records.Typist(ctx, sid); who != "" {
+		t.Errorf("after he left: %q", who)
+	}
+	// Opened again with no ask: nobody known.
+	h.runner.Report(ctx, "builder", "p1", Report{Session: sid, Kind: KindAttached})
+	if s, _, _ := h.records.Session(ctx, sid); s.Attached == nil || s.Attached.By != "" || h.records.Typist(ctx, sid) != "" {
+		t.Errorf("a terminal nobody asked for: %+v", s.Attached)
+	}
+	h.runner.Report(ctx, "builder", "p1", Report{Session: sid, Kind: KindLeft})
+	// The owner's ask, too old by the time a terminal opens.
+	if _, err := h.runner.Attach(ctx, sid, "owner"); err != nil {
+		t.Fatal(err)
+	}
+	h.now = h.now.Add(records.AttachAskedFor + time.Minute)
+	h.runner.Report(ctx, "builder", "p1", Report{Session: sid, Kind: KindAttached})
+	if s, _, _ := h.records.Session(ctx, sid); s.Attached == nil || s.Attached.By != "" {
+		t.Errorf("an old ask: %+v", s.Attached)
+	}
+	h.runner.Report(ctx, "builder", "p1", Report{Session: sid, Kind: KindLeft})
+	// His, in time.
+	if _, err := h.runner.Attach(ctx, sid, "owner"); err != nil {
+		t.Fatal(err)
+	}
+	h.runner.Report(ctx, "builder", "p1", Report{Session: sid, Kind: KindAttached})
+	if who := h.records.Typist(ctx, sid); who != message.RootOwner {
+		t.Errorf("his attach: %q", who)
+	}
+}

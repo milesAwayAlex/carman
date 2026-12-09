@@ -187,6 +187,8 @@ func (s *Service) take(ctx context.Context, c Caller, session, how string, ids [
 		// wake handed it reached somebody.
 		s.heard(ctx, session)
 	}
+	// What began its turn, and what came into it (ADR new-root-giver).
+	s.fold(ctx, c, session, how, t.Messages)
 	t.Text = Format(t.Messages)
 	return t, nil
 }
@@ -394,6 +396,10 @@ func (s *Service) Present(ctx context.Context, c Caller, p Presence) error {
 	prev, had, err := s.Store.PutSession(ctx, x)
 	if err != nil {
 		return err
+	}
+	if had && (state == Idle || state == Ended) {
+		// Its turn is over (ADR new-root-giver).
+		s.turnEnded(ctx, prev)
 	}
 	if starts && had {
 		// Who opened it again, on the record as it is now: a whole record

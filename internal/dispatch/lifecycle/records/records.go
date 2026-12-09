@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"carman/internal/dispatch"
+	"carman/internal/dispatch/message"
 )
 
 // The states of a task. Done, failed and cancelled are finished.
@@ -124,6 +125,11 @@ type Task struct {
 	// giver, apart from its creator, the owner (ADR 0117).
 	AddedBy      string `json:"added_by,omitempty"`
 	AddedSession string `json:"added_session,omitempty"`
+	// Request is whose words it traces to, and how the dispatcher knows
+	// it, as it was made (ADR new-root-giver): from the caller's token
+	// and what began the turn of the session that made it, never from
+	// its brief. Nil for a task made before it was recorded.
+	Request *message.Request `json:"request,omitempty"`
 	// Routine is the routine a schedule's tick made it to run (its
 	// brief is the routine's name, its first turn the routine run as
 	// cmem routine runs it, and its session's pod finishes it when that
@@ -349,6 +355,9 @@ type Session struct {
 	// interactively in its pod (ADR 0104); nil when none
 	// has. The pod is not suspended meanwhile.
 	Attached *Attachment `json:"attached,omitempty"`
+	// AttachAsked is the latest ask to go to it, by the owner or his
+	// machine, not yet taken by a terminal its pod opened.
+	AttachAsked *Asked `json:"attach_asked,omitempty"`
 	// Yield: its pod is asked to end if idle, for another's attach.
 	Yield *Yield `json:"yield,omitempty"`
 }
@@ -359,7 +368,22 @@ type Session struct {
 type Attachment struct {
 	Pod string    `json:"pod"`
 	At  time.Time `json:"at"`
+	// By is who asked to go to it, as the dispatcher recorded the ask
+	// (AttachAsked) shortly before the pod said its terminal opened:
+	// owner or place/NAME; empty when nobody asked through the dispatcher
+	// (ADR new-root-giver).
+	By string `json:"by,omitempty"`
 }
+
+// Asked is who asked the dispatcher to go to a session, and when.
+type Asked struct {
+	By string    `json:"by"`
+	At time.Time `json:"at"`
+}
+
+// AttachAskedFor is how long an ask to go to a session is taken for the
+// terminal its pod opens next: as long as a cold session takes to come.
+const AttachAskedFor = 30 * time.Minute
 
 // HandoverAsk is the dispatcher's request for a hand-over.
 type HandoverAsk struct {

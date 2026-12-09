@@ -71,10 +71,16 @@ func TestR10TheOwnersTreeOfTasks(t *testing.T) {
 		t.Fatalf("tree:\n%s", tree)
 	}
 	shown := run("show", id)
-	for _, w := range []string{"done when: the checks pass", "budget of 2.0M", "session 1 " + root.Sessions[0] + ": pod, none, on opus", "child " + kid.ID} {
+	for _, w := range []string{"done when: the checks pass", "budget of 2.0M", "session 1 " + root.Sessions[0] + ": pod, none, on opus", "child " + kid.ID,
+		"  request from owner (made with his token, "} {
 		if !strings.Contains(shown, w) {
 			t.Fatalf("show lacks %q:\n%s", w, shown)
 		}
+	}
+	// R9: a child made in its parent's turn on its brief has the parent's
+	// request (ADR new-root-giver).
+	if shown := run("show", kid.ID); !strings.Contains(shown, "  request from owner (made with his token, ") || !strings.Contains(shown, "through task "+id+")") {
+		t.Fatalf("the child's request:\n%s", shown)
 	}
 	if out := run("settle", kid.ID, "hand", "mine now"); !strings.Contains(out, "handed") {
 		t.Fatalf("settle: %s", out)

@@ -431,6 +431,13 @@ Built so far:
   start; who opened it again, and who closed or forgot it (`agent-open
   --close NAME`); shown by `dispatcher peers`, `carman go --list` and
   `carman top`.
+  A task records whose words it traces to (ADR new-root-giver,
+  proposed): from the caller's token and what began the turn of the
+  session that made it (typed at a terminal he asked to go to, a
+  message and from whom, a child's end, a queue item, a routine), the
+  latest cause that is not the owner's winning, `unknown` where not
+  known; said in its first turn (`Request from:`), `dispatcher task
+  show`, `carman go --list` and `carman top`.
   `carman top` is a live screen of it all (sessions, what runs, the
   queue, accounts, spend, the cluster's pods), read-only, `--once` as text.
   `carman status|plan|queue` print the dispatcher's client's `status`,

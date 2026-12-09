@@ -77,6 +77,9 @@ func (r *Runner) Attach(ctx context.Context, id, by string) (AttachState, error)
 	if !r.Runs(s.Agent) {
 		return AttachState{}, fmt.Errorf("%w: session %s is agent %s's", ErrNotRun, s.ID, s.Agent)
 	}
+	if err := r.askedToAttach(ctx, s, by); err != nil {
+		return AttachState{}, err
+	}
 	st := AttachState{Session: s.ID, Agent: s.Agent, Task: s.Task, Tier: s.Tier}
 	t, ok, err := r.Records.Task(ctx, s.Task)
 	if err != nil {
@@ -140,6 +143,22 @@ func (r *Runner) Attach(ctx context.Context, id, by string) (AttachState, error)
 		return st, nil
 	}
 	return r.attachWake(ctx, s, st, by)
+}
+
+// askedToAttach records who asked to go to a session (ADR
+// new-root-giver): the terminal its pod opens next is taken to be theirs,
+// and what is typed there theirs. Asked again by the same within a
+// minute, nothing more is recorded.
+func (r *Runner) askedToAttach(ctx context.Context, s Session, by string) error {
+	now := r.now()
+	if a := s.AttachAsked; a != nil && a.By == by && now.Sub(a.At) < attachAgain && !a.At.After(now) {
+		return nil
+	}
+	_, err := r.Records.SessionEvent(ctx, s.ID, "attach.asked", map[string]any{"by": by}, func(x *Session) error {
+		x.AttachAsked = &records.Asked{By: by, At: now}
+		return nil
+	})
+	return err
 }
 
 // attachWake starts a wake for a person, or says where the one started

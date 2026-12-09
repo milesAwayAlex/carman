@@ -54,6 +54,9 @@ type Timed struct {
 	Session         string `json:"session,omitempty"`
 	AgainAfterLimit bool   `json:"again_after_limit,omitempty"`
 	Kind            string `json:"kind,omitempty"`
+	// Root is the request of its sender's turn when it asked for it (ADR
+	// new-root-giver), which the message carries when it is sent.
+	Root *Request `json:"root,omitempty"`
 }
 
 // asker is who proved themselves when it was asked for: the owner, or an
@@ -157,6 +160,12 @@ func (s *Service) SendAt(ctx context.Context, c Caller, session, given, body, at
 	}
 	t := Timed{ID: newID(), From: from(c, session), Given: given, Body: body, Asked: now, At: when,
 		Owner: c.Owner, Host: c.Host, Agent: c.Agent, Pod: c.Pod, PodUID: c.PodUID, Session: session, AgainAfterLimit: o.AgainAfterLimit, Kind: o.Kind}
+	if !c.Owner {
+		// The request it carries is its sender's turn's now, when it is
+		// asked for, not when it is sent (ADR new-root-giver).
+		r := s.RequestOf(ctx, c, session)
+		t.Root = &r
+	}
 	if t.To, err = s.Resolve(ctx, given); err != nil {
 		return Result{}, err
 	}
@@ -401,7 +410,7 @@ func (s *Service) sendTimedNow(ctx context.Context, t Timed, now time.Time) (Tim
 	if late := now.Sub(t.At); late > 2*time.Minute {
 		note += fmt.Sprintf(" It is %s late: the dispatcher was not running at its time.", late.Round(time.Minute))
 	}
-	res, err := s.send(ctx, c, t.Session, t.Given, note+"\n\n"+t.Body, "", false, SendOptions{AgainAfterLimit: t.AgainAfterLimit, Kind: t.Kind, id: t.ID})
+	res, err := s.send(ctx, c, t.Session, t.Given, note+"\n\n"+t.Body, "", false, SendOptions{AgainAfterLimit: t.AgainAfterLimit, Kind: t.Kind, id: t.ID, Root: t.Root, timed: true})
 	switch {
 	case err != nil && (errors.Is(err, ErrInvalid) || errors.Is(err, ErrForbidden) || errors.Is(err, ErrUnknown)):
 		return TimedDone{How: "refused", Why: err.Error()}, nil

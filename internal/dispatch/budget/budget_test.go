@@ -746,3 +746,61 @@ func TestR7AnAgentsItemIsWithinItsCeiling(t *testing.T) {
 		t.Errorf("the owner's: %+v %v", it, err)
 	}
 }
+
+// TestR9AnItemRecordsWhoseWordsItTracesTo (ADR new-root-giver): the
+// owner's item is his; one an agent or his machine adds has the current
+// turn of the session it names, where that session is its own, and its
+// caller's word else; whatever a change says of it is not taken, nor is
+// it changed after.
+func TestR9AnItemRecordsWhoseWordsItTracesTo(t *testing.T) {
+	ctx := context.Background()
+	s := &Service{Store: &log{}, Now: func() time.Time { return time.Date(2026, 3, 7, 12, 0, 0, 0, time.UTC) }, Adders: map[string]Grant{"desk": {Items: 3}}}
+	s.Session = func(_ context.Context, c message.Caller, session string) error {
+		if session != "s-"+c.Agent {
+			return errors.New("not its own")
+		}
+		return nil
+	}
+	s.RootOf = func(_ context.Context, c message.Caller, session string) message.Request {
+		if session == "" {
+			return message.Unknown("no session")
+		}
+		return message.Request{Root: "message:agent/assistant", In: c.Agent + "/" + session}
+	}
+	owner := message.Caller{Owner: true}
+	if _, err := s.Set(ctx, owner, Priority{Name: "work", Share: 1}); err != nil {
+		t.Fatal(err)
+	}
+	claim := &message.Request{Root: message.RootOwner}
+	his, _ := s.Change(ctx, owner, Change{Priority: "work", Title: "his"})
+	desk := message.Caller{Agent: "desk", Pod: "agent-desk-0"}
+	own, _ := s.Change(ctx, desk, Change{Priority: "work", Title: "the desk's", Session: "s-desk", Root: claim})
+	if _, err := s.Change(ctx, desk, Change{Priority: "work", Title: "another's session", Session: "s-other"}); !errors.Is(err, ErrForbidden) {
+		t.Errorf("an agent naming a session not its own: %v", err)
+	}
+	place := message.Caller{Host: true, Agent: "laptop"}
+	other, _ := s.Change(ctx, place, Change{Priority: "work", Title: "his machine's, another's session", Session: "s-other", Root: claim})
+	if his.Root == nil || his.Root.Root != message.RootOwner {
+		t.Errorf("his: %+v", his.Root)
+	}
+	if own.Root == nil || own.Root.Root != "message:agent/assistant" || own.Root.In != "desk/s-desk" {
+		t.Errorf("an agent's, from its session: %+v", own.Root)
+	}
+	if other.Root == nil || other.Root.Root != message.RootUnknown {
+		t.Errorf("his machine's, naming a session not its own: %+v", other.Root)
+	}
+	if _, err := s.Change(ctx, owner, Change{ID: own.ID, Title: "renamed", Root: claim}); err != nil {
+		t.Fatal(err)
+	}
+	v, err := s.View(ctx, owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, st := range v.Streams {
+		for _, it := range st.Items {
+			if it.ID == own.ID && (it.Root == nil || it.Root.Root != "message:agent/assistant") {
+				t.Errorf("changed after it was added: %+v", it.Root)
+			}
+		}
+	}
+}

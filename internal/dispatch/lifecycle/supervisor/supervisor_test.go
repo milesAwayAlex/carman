@@ -820,3 +820,31 @@ func TestR2TheFirstTurnSaysAnItemsGiver(t *testing.T) {
 		t.Errorf("the first turn of an item an agent added:\n%s", p)
 	}
 }
+
+// TestR9TheFirstTurnSaysWhoseWordsItsTaskTracesTo (ADR new-root-giver):
+// beside who gave it, the first turn says whose words its task traces to,
+// as the dispatcher recorded it: the owner's typed turn, or a peer's
+// message; a task with none recorded says nothing of it.
+func TestR9TheFirstTurnSaysWhoseWordsItsTaskTracesTo(t *testing.T) {
+	at := time.Date(2026, 1, 2, 22, 31, 0, 0, time.UTC)
+	for _, c := range []struct {
+		r    *message.Request
+		want string
+	}{
+		{&message.Request{Root: message.RootOwner, Cause: message.CauseTyped, In: "director/main", At: at}, "\nRequest from: owner (typed in director/main, 2026-01-02 22:31 UTC)\n"},
+		{&message.Request{Root: "message:agent/assistant", Cause: message.CauseMessage, From: "session/0123456789", In: "director/main", At: at},
+			"\nRequest from: a message from agent/assistant (sent by session/01234567 to director/main, 2026-01-02 22:31 UTC)\n"},
+		{nil, ""},
+	} {
+		s, d, h := newSupervisor(t, runner.Start)
+		d.reply.Task.Creator, d.reply.Task.OnBehalf, d.reply.Task.Request = "agent/director", "owner", c.r
+		wait(t, run(t, s), 5*time.Second)
+		p := h.all()[0].Prompt
+		if !strings.Contains(p, "Given by: agent/director on behalf of owner\n") {
+			t.Errorf("who gave it:\n%s", p)
+		}
+		if c.want == "" && strings.Contains(p, "Request from:") || c.want != "" && !strings.Contains(p, c.want) {
+			t.Errorf("want %q in:\n%s", c.want, p)
+		}
+	}
+}

@@ -309,6 +309,9 @@ func (r *Runner) Open(ctx context.Context, taskID, by string) (Session, error) {
 	if !t.Conversation() {
 		return s, fmt.Errorf("task %s is no conversation: its first session starts with its brief", t.ID)
 	}
+	if err := r.askedToAttach(ctx, s, by); err != nil {
+		return s, err
+	}
 	if _, err := r.attachWake(ctx, s, AttachState{Session: s.ID, Agent: s.Agent, Task: t.ID, Tier: s.Tier}, by); err != nil {
 		return s, err
 	}

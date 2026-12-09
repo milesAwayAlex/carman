@@ -127,6 +127,13 @@ type Message struct {
 	// session not running when it is routed is not told, and nothing
 	// opens or starts one for it.
 	IfRunning bool `json:"if_running,omitempty"`
+	// Root is the request it carries (ADR new-root-giver): a session's
+	// message, the request of its sender's turn as it was sent; the
+	// dispatcher's own, the request it was sent with (a child's end, an
+	// item of the queue). Only the dispatcher sets it.
+	Root *Request `json:"root,omitempty"`
+	// Timed: sent at the time its sender asked for (ADR 0074).
+	Timed bool `json:"timed,omitempty"`
 }
 
 // StartsUnderGrant says whether a message, to a lifecycle agent by name,
@@ -216,6 +223,12 @@ type Session struct {
 	// one a switch said it was moved off before any did. Model is emptied
 	// at a start.
 	ModelAtStart string `json:"model_at_start,omitempty"`
+	// Turn is what began its latest turn and what came into it, and
+	// Pending what it was handed while no turn ran (ADR
+	// new-root-giver): only its takes and words change them, through
+	// AmendSession.
+	Turn    *Turn  `json:"turn,omitempty"`
+	Pending []Came `json:"pending,omitempty"`
 }
 
 const (
@@ -256,7 +269,8 @@ type Store interface {
 	OfTypeAbout(ctx context.Context, typ, subject string) ([]dispatch.Record, error)
 	// PutSession records where a session is and what it is doing. Who
 	// opened it, opened it again and closed it, the model its harness
-	// moved it to, and the models it started on and is answered by, are
+	// moved it to, the models it started on and is answered by, and what
+	// began its turn (Turn, Pending), are
 	// not its to change: of a session there is a record
 	// of, they stay as the record has them, whatever s says, and only
 	// AmendSession changes them. So a writer that read the record a
@@ -441,8 +455,17 @@ type Service struct {
 	// conversations: a message to it by name is refused but from the
 	// owner and his machine (ADR 0118). Nil: none is.
 	Attended func(agent string) bool
-	Log      *slog.Logger
-	Now      func() time.Time
+	// RootOf is whose words a caller's session's current turn traces to
+	// (ADR new-root-giver), from what the lifecycle knows of the session
+	// besides (its task, who is at its terminal). Nil: messaging's own
+	// reading, which knows no task.
+	RootOf func(ctx context.Context, c Caller, session string) Request
+	// Typist says who the dispatcher knows is at a session's terminal
+	// now: owner or owner-machine (an attach he, or his machine, asked
+	// for), or "" for not known. Nil: nobody is known.
+	Typist func(ctx context.Context, session string) string
+	Log    *slog.Logger
+	Now    func() time.Time
 
 	// refused are the pods whose client is being refused.
 	refused refusals
@@ -629,6 +652,12 @@ type SendOptions struct {
 	// queue's item on the owner's behalf (SendQueued only).
 	AddedBy      string
 	AddedSession string
+	// Root: the request it carries, where the dispatcher sends it for
+	// another (an item of the queue: the item's; a timed message: its
+	// sender's turn's when it was asked for).
+	Root *Request
+	// timed: a message asked for at a time, sent now.
+	timed bool
 }
 
 // SendQueued sends an item of the owner's queue to an agent, as the owner,
@@ -669,7 +698,7 @@ func (s *Service) send(ctx context.Context, c Caller, session, given, body, answ
 	if len(body) > 64<<10 {
 		return Result{}, fmt.Errorf("%w: a message is at most 64 KiB; put more in a file or a repository and send where it is", ErrInvalid)
 	}
-	m := Message{ID: newID(), Given: given, Body: body, Answers: answers, Sent: s.now().UTC(), AgainAfterLimit: o.AgainAfterLimit, Model: o.Model, Effort: o.Effort, Tier: o.Tier, Kind: o.Kind, Scope: o.Scope, Budget: o.Budget, AddedBy: o.AddedBy, AddedSession: o.AddedSession}
+	m := Message{ID: newID(), Given: given, Body: body, Answers: answers, Sent: s.now().UTC(), AgainAfterLimit: o.AgainAfterLimit, Model: o.Model, Effort: o.Effort, Tier: o.Tier, Kind: o.Kind, Scope: o.Scope, Budget: o.Budget, AddedBy: o.AddedBy, AddedSession: o.AddedSession, Root: o.Root, Timed: o.timed}
 	if m.Kind != "" && !KindRe.MatchString(m.Kind) {
 		return Result{}, fmt.Errorf("%w: a kind is a short lowercase word (letters, digits and dashes, at most 32)", ErrInvalid)
 	}
@@ -687,6 +716,11 @@ func (s *Service) send(ctx context.Context, c Caller, session, given, body, answ
 			return Result{}, err
 		}
 		m.Agent, m.Name, m.Pod, m.Host = c.Agent, me.Name, c.Pod, c.Host
+		if m.Root == nil {
+			// The request its sender's turn has as it sends it.
+			r := s.RequestOf(ctx, c, session)
+			m.Root = &r
+		}
 	}
 	m.From = from(c, session)
 	if answers != "" && given == "" {
