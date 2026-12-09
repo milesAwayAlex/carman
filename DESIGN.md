@@ -859,9 +859,10 @@ the owner closes it, with no budget and no deadline, and its first
 session's record and volume, woken for him at his terminal (an attach
 wake), with no turn of a brief; then `carman go` goes to it as to any
 session of a task. Without `--in` it takes the one attended agent when
-there is one. A name is taken while its conversation is open, except
-that one whose session never started is opened again for whoever made
-it. `--dir` is within one of the agent's node directories, or relative
+there is one. A name is taken while its conversation is open and its
+session has started; an opening whose session never started is replaced
+(cancelled, and opened anew with what is asked now). A name shaped as a
+task's id is refused. `--dir` is within one of the agent's node directories, or relative
 to `/session/work`; it is the task's `Dir` and the profile's `Cwd`,
 which the supervisor runs its harness in. The session's messaging name
 is the task's name, so it is `AGENT/NAME` in the peers, and the peers
@@ -869,10 +870,12 @@ keep an open conversation's latest session however long ago it ran (and
 do not forget it at the sessions' retention). Its harness is told how a
 conversation lives at each start (the dispatcher's answer to the
 `SessionStart` hook) and in a turn without him: only the owner closes
-it (`carman go --close NAME`; `task finish` from anyone else is
-refused), and background work is a child of its task. No grant makes a
-top-level task of an attended agent, and a conversation's sessions are
-not held for `sessions.maxLive`. Begin and Revive never start a
+it (`carman go --close NAME`, found among the open tasks; `task finish`
+from anyone else is refused; children not settled are cancelled after
+the grace), and background work is a child of its task. No grant makes a
+top-level task of an attended agent, nor a queue item an agent added,
+and the chart counts no grant usable through one. A conversation's
+sessions are not counted in, nor held for, `sessions.maxLive`. Begin and Revive never start a
 conversation's first session; going to it again before its pod came
 wakes it again. What it may spend while he is away, its pool and its
 account are later slices of the ADR.

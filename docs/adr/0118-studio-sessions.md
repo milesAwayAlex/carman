@@ -89,8 +89,11 @@ The chart and the dispatcher know only `sessions` today. The render
 fails any other value (`dispatcher.yaml:313`); a `writtenBy` counts as
 usable only for `sessions` (`dispatcher.yaml:224`), as does the dreamer's
 check (`_helpers.tpl:242`); and `DISPATCHER_LIFECYCLE_AGENTS` carries
-names with no kind (`cmd/dispatcher/lifecycle.go:22-30`). Each takes
-`attended` as `sessions`. The dispatcher is given which lifecycle agents
+names with no kind (`cmd/dispatcher/lifecycle.go:22-30`). The render
+and `DISPATCHER_LIFECYCLE_AGENTS` take `attended` as `sessions`. The
+`writtenBy` check and the dreamer's do not: an attended agent takes no
+top-level task by a grant (nor a queue item an agent added), so it makes
+no `addsItems` usable, as a queue's agent or otherwise. The dispatcher is given which lifecycle agents
 are attended in a variable of its own, `DISPATCHER_ATTENDED_AGENTS`,
 each with the node directories a conversation's `--dir` may be in (as
 built in slice 1; `DISPATCHER_LIFECYCLE_AGENTS` keeps its plain
@@ -167,8 +170,12 @@ owner (or his machine, as attach is today). The dispatcher:
    attach's report fills the session's profile on its first pod
    (`runner/report.go:385-389`).
 
-NAME is refused while an unfinished task of that agent has it. A
-finished one's name may be used again, and the newest wins, as for a
+NAME is refused while an unfinished task of that agent has it and its
+session has started. One whose session never started (an opening cut
+off, or left before its pod came) is replaced: cancelled, and opened
+anew with the directory, model and scope asked now, whether by the owner
+or his machine. A name shaped as a task's id is refused: other tasks'
+sessions are named by their ids. A finished one's name may be used again, and the newest wins, as for a
 standing agent's sessions. Without `--in`, `--new` takes the one
 attended agent when there is exactly one. Otherwise it is as today:
 `carman go --new` in a standing agent's pod is unchanged.
@@ -367,8 +374,11 @@ task:
   names this agent (`records/service.go:754-758`). It has the lead's
   reach, not his.
 
-There are no top-level tasks: the chart refuses `addsItems` on an
-attended agent. A child is settled with its parent, its end wakes the
+There are no top-level tasks by a grant: the chart refuses `addsItems`
+on an attended agent, the records refuse an agent's top-level task for
+one and a queue item an agent added for one, and the chart counts no
+grant usable through an attended agent's `writtenBy`. The owner's own
+queue item for it is an ordinary task. A child is settled with its parent, its end wakes the
 session that made it, and its budget is bounded. A top-level task has
 none of these here. The queue (ADR 0079) remains how the owner hands
 over work no conversation waits for.
@@ -607,7 +617,8 @@ about 20M).
 
 1. **Conversations.**
    - `lifecycle: attended` in the chart: accepted where `sessions` is
-     (`dispatcher.yaml:224, 313`, `_helpers.tpl:242`), refused with
+     (`dispatcher.yaml:313`), not counted where a grant is checked for
+     use (`:224`, `_helpers.tpl:242`), refused with
      `interactive` and `addsItems`; the kind given to the dispatcher
      (`DISPATCHER_ATTENDED_AGENTS`, with each one's node directories).
    - `Task.Name` and `Task.Dir`, checked against the agent's node
