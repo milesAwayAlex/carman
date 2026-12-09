@@ -787,6 +787,9 @@ func (s *Supervisor) prompt(first bool, msgs message.Taken) string {
 			// The owner's conversation, woken before he has been in it: it
 			// is told how it lives, and not charged to end its task (ADR
 			// 0118).
+			if handed {
+				fmt.Fprintf(&b, "You are a session of agent %s, continuing task %s after the session before you handed it over.\n\n", os.Getenv("AGENT_NAME"), t.ID)
+			}
 			fmt.Fprintf(&b, "%s\n\n", records.ConversationWords(t))
 		case handed:
 			fmt.Fprintf(&b, "You are a session of agent %s, continuing task %s after the session before you handed it over.\n\n", os.Getenv("AGENT_NAME"), t.ID)

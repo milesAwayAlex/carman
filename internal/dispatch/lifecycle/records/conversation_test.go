@@ -75,36 +75,71 @@ func TestR1TheOwnerOpensAConversationWithAnAttendedAgent(t *testing.T) {
 }
 
 // TestR1AConversationsNameIsTakenWhileItIsOpen (ADR 0118): opened again
-// before its session has started, the same task is opened for whoever
-// made it; once started, or by anyone else, refused; once closed, the
-// name is free.
+// before its session has started, by the owner or his machine, the
+// opening is replaced: the old task cancelled, and a new one made with
+// what is asked now (review S5, S6); once started, the name is refused;
+// once closed, it is free. A name shaped as a task's id is refused.
 func TestR1AConversationsNameIsTakenWhileItIsOpen(t *testing.T) {
 	s, o := attendedService(t)
 	ctx := context.Background()
-	first, ss, err := s.Open(ctx, owner, NewConversation{Agent: "aide", Name: "plan"})
+	first, ss, err := s.Open(ctx, owner, NewConversation{Agent: "aide", Name: "plan", Dir: "/srv/code/a"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	again, ss2, err := s.Open(ctx, owner, NewConversation{Agent: "aide", Name: "plan"})
-	if err != nil || again.ID != first.ID || ss2.ID != ss.ID || len(o.opened) != 2 {
-		t.Fatalf("opened again before it started: %v, %s (first %s), opened %v", err, again.ID, first.ID, o.opened)
+	again, ss2, err := s.Open(ctx, place, NewConversation{Agent: "aide", Name: "plan", Dir: "/srv/code/b", Model: "sonnet"})
+	if err != nil || again.ID == first.ID || ss2.ID == ss.ID || again.Dir != "/srv/code/b" || again.Model != "sonnet" || len(o.opened) != 2 {
+		t.Fatalf("opened again before it started: %v, %+v (first %s), opened %v", err, again, first.ID, o.opened)
 	}
-	if _, _, err := s.Open(ctx, place, NewConversation{Agent: "aide", Name: "plan"}); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "open already") {
-		t.Errorf("by another opener: %v", err)
+	if old, _, _ := s.Store.Task(ctx, first.ID); old.State != Cancelled {
+		t.Errorf("the opening replaced is %s", old.State)
 	}
-	if _, err := s.SessionEvent(ctx, ss.ID, "report", nil, func(x *Session) error { x.Profile.Harness = "2.1"; return nil }); err != nil {
+	if old, _, _ := s.Store.Session(ctx, ss.ID); old.Ended.IsZero() {
+		t.Errorf("the replaced opening's session has not ended")
+	}
+	if _, err := s.SessionEvent(ctx, ss2.ID, "report", nil, func(x *Session) error { x.Profile.Harness = "2.1"; return nil }); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := s.Open(ctx, owner, NewConversation{Agent: "aide", Name: "plan"}); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "carman go plan") {
 		t.Errorf("once started: %v", err)
 	}
-	if _, err := s.Finish(ctx, owner, "", first.ID, Done, Result{First: "closed by the owner"}); err != nil {
+	if _, err := s.Finish(ctx, owner, "", again.ID, Done, Result{First: "closed by the owner"}); err != nil {
 		t.Fatal(err)
 	}
 	next, _, err := s.Open(ctx, owner, NewConversation{Agent: "aide", Name: "plan"})
-	if err != nil || next.ID == first.ID {
+	if err != nil || next.ID == again.ID {
 		t.Errorf("once closed: %v, %s", err, next.ID)
 	}
+	if _, _, err := s.Open(ctx, owner, NewConversation{Agent: "aide", Name: "t1205-0800-c6dd4999"}); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "task id") {
+		t.Errorf("a name shaped as a task id: %v", err)
+	}
+}
+
+// TestR1TheOwnersCloseLeavesChildrenToTheGrace (ADR 0118, review S4): he
+// closes his conversation with a child not settled; the child is left to
+// the reconciler, as any finished task's.
+func TestR1TheOwnersCloseLeavesChildrenToTheGrace(t *testing.T) {
+	s, _ := attendedService(t)
+	ctx := context.Background()
+	tk, ss := openAt(t, s, "plan")
+	kid := must[Task](t)(s.Create(ctx, agent("aide"), NewTask{Title: "dig", Done: "d", Session: ss.ID}))
+	if kid.Parent != tk.ID {
+		t.Fatalf("the child: %+v", kid)
+	}
+	if got, err := s.Finish(ctx, owner, "", tk.ID, Done, Result{First: "closed by the owner"}); err != nil || got.State != Done {
+		t.Errorf("closed with a child not settled: %v, %s", err, got.State)
+	}
+}
+
+// openAt opens a conversation whose session is in its pod.
+func openAt(t *testing.T, s *Service, name string) (Task, Session) {
+	t.Helper()
+	ctx := context.Background()
+	tk, ss, err := s.Open(ctx, owner, NewConversation{Agent: "aide", Name: name})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ss = must[Session](t)(s.SessionEvent(ctx, ss.ID, "pod", nil, func(x *Session) error { x.Pod = "agent-aide-0"; return nil }))
+	return tk, ss
 }
 
 // TestR6AConversationsDirectoryIsOnItsVolumeOrANodeDirectory (ADR
@@ -169,7 +204,16 @@ func TestR7AnAttendedAgentsTopLevelTasksAreTheOwnersOnly(t *testing.T) {
 	if _, err := s.Create(ctx, agent("platform"), NewTask{Title: "x", Done: "d", Agent: "aide"}); !errors.Is(err, ErrForbidden) || !strings.Contains(err.Error(), "attended") {
 		t.Errorf("a grant's top-level task for an attended agent: %v", err)
 	}
-	s.MaxLive = 1
+	// A queue item an agent added is a grant's task too (review S7); the
+	// owner's own is not refused.
+	item := NewTask{ID: "message/q1", Title: "an item", Agent: "aide", Message: "q1", AddedBy: "agent/platform", AddedSession: "sess-q"}
+	if _, err := s.CreateAs(ctx, "owner", "", item); !errors.Is(err, ErrForbidden) || !strings.Contains(err.Error(), "queue item") {
+		t.Errorf("a queue item an agent added for an attended agent: %v", err)
+	}
+	if _, err := s.CreateAs(ctx, "owner", "", NewTask{ID: "message/q2", Title: "his item", Agent: "aide", Message: "q2"}); err != nil {
+		t.Errorf("the owner's own item: %v", err)
+	}
+	s.MaxLive = 2 // the owner's item holds one place
 	if _, _, err := s.Open(ctx, owner, NewConversation{Agent: "aide", Name: "one"}); err != nil {
 		t.Fatal(err)
 	}
@@ -179,5 +223,12 @@ func TestR7AnAttendedAgentsTopLevelTasksAreTheOwnersOnly(t *testing.T) {
 	}
 	if tk.Budget != 0 || ss.ID == "" {
 		t.Errorf("his machine's conversation: budget %d, session %q", tk.Budget, ss.ID)
+	}
+	// Conversations are not counted in maxLive: a child of one starts
+	// (review S1).
+	ss = must[Session](t)(s.SessionEvent(ctx, ss.ID, "pod", nil, func(x *Session) error { x.Pod = "agent-aide-0"; return nil }))
+	kid := must[Task](t)(s.Create(ctx, agent("aide"), NewTask{Title: "dig", Done: "d", Session: ss.ID}))
+	if kid.State != Open || len(kid.Sessions) != 1 {
+		t.Errorf("a child beside two conversations and an item, under maxLive 2: %s (%s), %d sessions", kid.State, kid.Waits, len(kid.Sessions))
 	}
 }

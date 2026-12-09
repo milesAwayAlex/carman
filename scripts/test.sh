@@ -314,6 +314,13 @@ if command -v helm >/dev/null; then
         echo "the chart names attended agents where no entry is attended" >&2
         exit 1
     fi
+    # An attended agent takes no top-level task by a grant, so naming a
+    # grant in its writtenBy makes the grant usable for nothing.
+    if "${render[@]}" --set dispatcher.queue.enabled=true --set dispatcher.queue.agent=q --set-json 'dispatcher.queue.agents=["s"]' \
+        --set-json 'agents=[{"name":"s","tools":"all","takesMessages":true,"lifecycle":"attended","writtenBy":["p"]},{"name":"p","addsItems":2},{"name":"q","takesMessages":true}]' >/dev/null 2>&1; then
+        echo "the chart counts an attended agent as one an addsItems grant adds work for" >&2
+        exit 1
+    fi
     for bad in '[{"name":"s","interactive":true,"lifecycle":"attended"}]' '[{"name":"s","tools":"all","lifecycle":"attended","addsItems":3}]' \
         '[{"name":"s","tools":"all","lifecycle":"attended","addsHardItems":1}]'; do
         if "${render[@]}" --set-json "agents=$bad" >/dev/null 2>&1; then

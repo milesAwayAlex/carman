@@ -42,6 +42,10 @@ type NewConversation struct {
 
 var conversationName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 
+// taskIDShape is a task's id (newTaskID): a session of a task is named by
+// it, so a conversation may not be.
+var taskIDShape = regexp.MustCompile(`^t[0-9]{4}-[0-9]{4}-[0-9a-f]+$`)
+
 // opening holds one Open at a time in this process, so that two asked at
 // once do not both take a name (one dispatcher runs, as the chart has it).
 var opening sync.Mutex
@@ -50,8 +54,9 @@ var opening sync.Mutex
 // task of the agent, named, with no budget and no deadline, and its first
 // session, woken for him at his terminal. By the owner or his machine
 // only. A name is taken while a conversation of that agent and name is
-// unfinished; one whose session has never started (an opening cut off, or
-// left before its pod came) is opened again for whoever made it.
+// open and its session has started; one whose session never started (an
+// opening cut off, or left before its pod came) is replaced: cancelled,
+// and opened anew with what this opening asks.
 func (s *Service) Open(ctx context.Context, c message.Caller, in NewConversation) (Task, Session, error) {
 	if !c.Owner && !c.Host {
 		return Task{}, Session{}, fmt.Errorf("%w: a conversation is opened by the owner or his machine", ErrForbidden)
@@ -59,6 +64,9 @@ func (s *Service) Open(ctx context.Context, c message.Caller, in NewConversation
 	dirs, ok := s.Attended[in.Agent]
 	if !ok {
 		return Task{}, Session{}, fmt.Errorf("%w: agent %q is not attended (lifecycle: attended on its entry): a conversation is opened with an attended agent only", ErrInvalid, in.Agent)
+	}
+	if taskIDShape.MatchString(in.Name) {
+		return Task{}, Session{}, fmt.Errorf("%w: %q has a task id's shape, by which other tasks' sessions are named; choose another name", ErrInvalid, in.Name)
 	}
 	if !conversationName.MatchString(in.Name) {
 		return Task{}, Session{}, fmt.Errorf("%w: %q is no name for a conversation: letters, digits, dots, dashes and underscores, at most 64, the first a letter or digit", ErrInvalid, in.Name)
@@ -77,23 +85,24 @@ func (s *Service) Open(ctx context.Context, c message.Caller, in NewConversation
 	if err != nil {
 		return Task{}, Session{}, err
 	}
-	var t Task
 	for _, x := range open {
 		if x.Name != in.Name || Finished(x.State) {
 			continue
 		}
-		if x.Creator != who(c) || s.conversationStarted(ctx, x) {
+		if s.conversationStarted(ctx, x) {
 			return Task{}, Session{}, fmt.Errorf("%w: %s/%s is open already (task %s): carman go %s goes to it", ErrInvalid, in.Agent, in.Name, x.ID, in.Name)
 		}
-		t = x
-	}
-	if t.ID == "" {
-		a := actor{who: who(c), owns: true}
-		t, err = s.record(ctx, a, c.Agent, NewTask{Title: in.Name, Done: ConversationDone, Agent: in.Agent, Model: in.Model,
-			Tier: in.Tier, Effort: in.Effort, Scope: in.Scope, Name: in.Name, Dir: dir})
-		if err != nil {
+		// Its session never started: this opening replaces it, with what
+		// it asks (a directory, a model, a scope).
+		if _, err := s.Cancel(ctx, c, "", x.ID, "opened again before its session started"); err != nil {
 			return Task{}, Session{}, err
 		}
+	}
+	a := actor{who: who(c), owns: true}
+	t, err := s.record(ctx, a, c.Agent, NewTask{Title: in.Name, Done: ConversationDone, Agent: in.Agent, Model: in.Model,
+		Tier: in.Tier, Effort: in.Effort, Scope: in.Scope, Name: in.Name, Dir: dir})
+	if err != nil {
+		return Task{}, Session{}, err
 	}
 	ss, err := opener.Open(ctx, t.ID, who(c))
 	if err != nil {

@@ -410,6 +410,9 @@ type Profile struct {
 	// Scope is its memory's scope: its task's, else its agent's entry's;
 	// empty for none (ADR 0111).
 	Scope string `json:"scope,omitempty"`
+	// Attended: a session of an owner's conversation (ADR 0118), not
+	// counted in its agent's sessions.maxLive.
+	Attended bool `json:"attended,omitempty"`
 }
 
 // Copy is a session's volume in the restic repository.

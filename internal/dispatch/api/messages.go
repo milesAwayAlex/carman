@@ -228,6 +228,9 @@ func (s *Server) conversationWords(ctx context.Context, c message.Caller, p mess
 	if s.Lifecycle == nil || c.Pod == "" || c.Owner || c.Host || p.Session == "" {
 		return ""
 	}
+	if _, ok := s.Lifecycle.Attended[c.Agent]; !ok {
+		return ""
+	}
 	ss, ok, err := s.Lifecycle.Session(ctx, p.Session)
 	if err != nil || !ok || ss.Agent != c.Agent {
 		return ""

@@ -73,3 +73,14 @@ func TestR6_AConversationsDirectoryIsItsSessionsCwd(t *testing.T) {
 		t.Errorf("cwd: %q and %q", plain.Profile.Cwd, there.Profile.Cwd)
 	}
 }
+
+// R6 (ADR 0118, review): with an attended agent, a task of an agent that
+// is no conversation still starts with its brief once Begin is split.
+func TestR6_ATaskThatIsNoConversationStillStarts(t *testing.T) {
+	h := newHarness(t)
+	h.records.Attended = map[string][]string{"builder": nil}
+	sid := h.task("plain").Sessions[0]
+	if len(h.submitted) != 1 || h.submitted[0].ID != "lifecycle-start/"+sid {
+		t.Fatalf("submitted %+v; want the start of %s", h.submitted, sid)
+	}
+}

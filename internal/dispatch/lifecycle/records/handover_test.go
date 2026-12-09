@@ -290,6 +290,8 @@ func fill(t *testing.T, p *Profile) {
 		switch f.Kind() {
 		case reflect.String:
 			f.SetString("the " + name)
+		case reflect.Bool:
+			f.SetBool(true)
 		case reflect.Slice:
 			if f.Type().Elem().Kind() != reflect.String {
 				t.Fatalf("Profile.%s: a field of a kind this test does not fill", name)
@@ -304,7 +306,9 @@ func fill(t *testing.T, p *Profile) {
 func TestR4AHandedOverTaskKeepsItsSessionsProfile(t *testing.T) {
 	// What a first start fills in, and the next session's first start fills
 	// again; every other field goes on, ADR 0111's scope among them.
-	startFilled := map[string]bool{"ImageDigest": true, "Harness": true, "Flags": true, "MCP": true}
+	// Attended is its task's, said again at each session's start: this
+	// task is no conversation.
+	startFilled := map[string]bool{"ImageDigest": true, "Harness": true, "Flags": true, "MCP": true, "Attended": true}
 	s, _, _, _ := newService(t)
 	ctx := context.Background()
 	pa := agent("platform")

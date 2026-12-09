@@ -230,7 +230,8 @@ func (s *Service) messageBudget() int64 {
 func (s *Service) full(live []Session, agent, except string) string {
 	n := 0
 	for _, ss := range live {
-		if ss.Task != except && ss.Ended.IsZero() && (ss.Tier == TierPod || ss.Tier == TierHeld) {
+		// An owner's conversation's sessions are not counted (ADR 0118).
+		if ss.Task != except && ss.Ended.IsZero() && !ss.Profile.Attended && (ss.Tier == TierPod || ss.Tier == TierHeld) {
 			n++
 		}
 	}
@@ -740,10 +741,16 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 	grant := s.Creators[agent]
 	strong := s.strong
 	if parent == "" {
-		if granted {
-			if _, ok := s.Attended[in.Agent]; ok {
-				return Task{}, fmt.Errorf("%w: agent %s is attended (ADR 0118): its top-level tasks are the owner's conversations, which he opens (carman go --new NAME --in %s); %s makes none. Write to one of its sessions, or ask the owner", ErrForbidden, in.Agent, in.Agent, a.who)
+		// No grant makes a top-level task of an attended agent: not an
+		// agent's own, nor a queue item an agent added (ADR 0118).
+		if _, ok := s.Attended[in.Agent]; ok && (granted || strings.HasPrefix(t.AddedBy, "agent/")) {
+			by := a.who
+			if !granted {
+				by = t.AddedBy + " (a queue item it added)"
 			}
+			return Task{}, fmt.Errorf("%w: agent %s is attended (ADR 0118): its top-level tasks are the owner's conversations, which he opens (carman go --new NAME --in %s); %s makes none. Write to one of its sessions, or ask the owner", ErrForbidden, in.Agent, in.Agent, by)
+		}
+		if granted {
 			if grant.Items <= 0 {
 				return Task{}, fmt.Errorf("%w: a top-level task is made by the owner, his machine, or an agent the installation lets add work on his behalf (addsItems on its entry); %s is none of them", ErrForbidden, a.who)
 			}
@@ -1273,7 +1280,9 @@ func (s *Service) finish(ctx context.Context, a actor, id, state string, r Resul
 		if err != nil {
 			return "", nil, err
 		}
-		if len(kids) > 0 && !force {
+		// The owner's close of his conversation leaves its children to the
+		// reconciler, which cancels them after the grace (ADR 0118).
+		if len(kids) > 0 && !force && !(t.Conversation() && a.owns) {
 			return "", nil, fmt.Errorf("%w: task %s has children not settled: %s; collect each that finished, cancel or hand to the owner the others (dispatcher task settle ID collect|cancel|hand)", ErrInvalid, t.ID, childrenWords(kids))
 		}
 		t.State, t.Waits, t.Result, t.Finished = state, "", &r, tx.Now()
@@ -1539,6 +1548,7 @@ func (s *Service) StartSession(ctx context.Context, task string, p Profile) (Ses
 // tier pod, and adds it to the task, which the caller puts.
 func startIn(tx Tx, t *Task, p Profile, data map[string]any) (Session, error) {
 	now := tx.Now()
+	p.Attended = t.Conversation()
 	out := Session{ID: NewSessionID(), Agent: t.Agent, Task: t.ID, Seq: len(t.Sessions) + 1, Tier: TierPod,
 		Activity: NoHarn, Profile: p, Created: now, Changed: now}
 	if err := tx.PutSession(out); err != nil {
