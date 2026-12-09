@@ -6,16 +6,6 @@ import (
 	"time"
 )
 
-// childCeiling is the most a child of a task with no budget may be given
-// by an agent's session: its agent's addsBudget, else the message budget
-// (ADR 0118).
-func (s *Service) childCeiling(agent string) int64 {
-	if g, ok := s.Creators[agent]; ok && g.Budget > 0 {
-		return g.Budget
-	}
-	return s.messageBudget()
-}
-
 // Attach is a person's terminal at the session: an ask to end its pod for
 // another's attach no longer holds (ADR 0118).
 func Attach(x *Session, at *Attachment) {

@@ -890,10 +890,9 @@ running no registered command: the dispatcher asks it (`Session.Yield`,
 one per attach wake, `Wake.Room`) and its supervisor ends it only if it
 is still idle; or the wake says which pods hold the pool. Without that
 pool a conversation's pods are in the sessions' pool. A conversation
-has no budget, while he is there or away (an away budget was built and
-removed on his word, ADR 0118 "Later"). Under any task with no budget, a child an
-agent's session makes or raises gets at most its agent's `addsBudget`,
-else `sessions.messageBudget`; the owner's are not capped. Its account
+has no budget, while he is there or away, and its children have their
+budgets as ADR 0115 gives them (an away budget and a child cap were
+built and removed on his word, ADR 0118 "Later"). Its account
 is a later slice of the ADR.
 
 What he sees, and the words (its slice 3). A message to an attended agent

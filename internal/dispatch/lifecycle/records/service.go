@@ -898,19 +898,7 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 				return fmt.Errorf("%w: task %s makes no children: %s", ErrInvalid, p.ID, words)
 			}
 			// A child's budget is reserved out of what its parent has left:
-			// what it asks, at most all of it, or half of it. Under a
-			// parent with none, an agent's session gives at most its
-			// agent's ceiling (ADR 0118).
-			if p.Budget == 0 && !a.owns {
-				ceiling := s.childCeiling(p.Agent)
-				ask := t.Budget
-				asked = &ask
-				if ask == 0 {
-					t.Budget = min(ceiling, s.messageBudget())
-				} else if ask > ceiling {
-					t.Budget = ceiling
-				}
-			}
+			// what it asks, at most all of it, or half of it.
 			if p.Budget > 0 {
 				left, err := budgetLeft(tx, p)
 				if err != nil {

@@ -410,8 +410,8 @@ Built so far:
   says when he last went to each. Its conversations have a pool of their
   own (`sessions.attended`: maxRunning, grace, podDeadline, coldAfter),
   are never handed over or nudged, and have no budget, while he is there
-  or away; a child under a task with no budget gets at most its agent's
-  `addsBudget` or the message budget.
+  or away; their children's budgets are as ADR 0115 gives them (an away
+  budget and a child cap are later work).
   A session's record says who opened it, by the opener's word given
   before it starts and not by the session's own (ADR
   0091, proposed): the owner from his machine, a

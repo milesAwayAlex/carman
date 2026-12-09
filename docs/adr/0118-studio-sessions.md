@@ -301,8 +301,8 @@ breaks the cache).
 
 **What it may spend while he is away.** A conversation has no budget,
 while he is attached or away, as any task of his has none: he is the
-guard while he is attached, and the child cap below holds what its
-session hands to the background.
+guard while he is attached, and what its session hands to the
+background has a child's budget as ADR 0115 gives it.
 
 - **The away budget: removed on his word.** A budget for a conversation
   and all it makes from his leaving to his next attach was designed and
@@ -316,28 +316,23 @@ session hands to the background.
   design is in this record's history at the commits of slice 2 and its
   two reviews. Without it, a writer's message wakes a headless turn of
   his conversation as it reaches a desk session today, and what that
-  turn spends is bounded only by the child cap and the account's
-  windows.
-- **Children.** A child of a task with no budget may today ask any
-  budget (`records/service.go:883-899` reserves only under a parent with
-  one; `limits.go:217` says "you may give it what the work needs"). Under
-  a task with no budget, a child made by an agent's session gets at most
-  the agent's `addsBudget` ceiling (ADR 0117), or
-  `sessions.messageBudget` (20M) where the entry gives none. The cap
-  holds at creation and at extension. A parent's session raising its
-  child's budget (`dispatcher task extend CHILD --budget N`) goes through
-  `parentMay` (`records/limits.go:423-458`), which today looks at what
-  the parent has left only when the parent has a budget (`:439`). Under a
-  parent with none, it applies the same ceiling unless the granter is
-  the owner or his machine. That holds for every lifecycle agent, not
-  only this one. The owner's own children are not capped.
+  turn spends is bounded only by the account's windows.
+- **Children: no cap, on his word.** A cap on what an agent's session
+  gives a child under a task with no budget (the agent's `addsBudget`,
+  else `sessions.messageBudget`, at creation and at extension through
+  `parentMay`) was built in slice 2 and removed with the away budget
+  (2026-12-09), before it was deployed: slice 2 adds no spending limit
+  that main does not have. A child is given its budget as ADR 0115
+  built it: one that names none gets `sessions.messageBudget`, a named
+  one is kept, and a parent with no budget may raise it to any amount.
+  It is later work (see "Later").
 
 **Work in the background.** Both ways are children of the conversation's
 task:
 
 - **As itself**: `dispatcher task create ... --done ...` with no
   `--agent`. A child runs as the same agent with the same reach, in its
-  own pod, headless, within the child cap. There are at most
+  own pod, headless, with its own budget (ADR 0115). There are at most
   `sessions.maxChildren` (10) per conversation, `hardChildren` on the
   strongest model, and a depth of three (ADR 0099). Its end wakes the
   conversation (the wake rule lets it).
@@ -603,6 +598,10 @@ The account `agent-desk` stays, rendered by the new entry (section 2).
   and that he has not been at), messages waiting as `away-spent` with
   the sender told once, and at his attach the count reset before what
   waited is routed again.
+- **The child cap** (removed with the away budget, 2026-12-09): under
+  a task with no budget, a child an agent's session makes or raises
+  gets at most its agent's `addsBudget`, else `sessions.messageBudget`;
+  the owner's are not capped.
 - A daily count of the wakes writers start in his conversations, like
   `addsItems`.
 
@@ -641,10 +640,9 @@ about 20M).
    - The pool `attended` for every pod of a conversation, not counted in
      `maxLive`; an attach to a full pool suspending the oldest pod nobody
      is attached to and not in a turn.
-   - The child cap under a task with no budget, at creation and at
-     extension (`parentMay`), for every lifecycle agent.
-   - The away budget was built here and removed on the owner's word
-     (2026-12-09), before it was deployed: later work.
+   - The away budget and the child cap under a task with no budget were
+     built here and removed on the owner's word (2026-12-09), before
+     they were deployed: later work.
 
    As built: the pool `attended` is made only where an attended agent
    is.
@@ -692,7 +690,7 @@ about 20M).
    cheapest-model run under auto. It checks:
    - `--new`, talk, leave, and the pod gone after the grace;
    - a timed message and a platform message, each waking it headless;
-   - a child made while he is away, held to the child cap;
+   - a child made while he is away, with ADR 0115's budget;
    - a child as itself and a child for the lead, each end waking it;
    - an attach while the pool is full of conversations in their grace;
    - a cold conversation restored at attach, timed;
@@ -709,7 +707,4 @@ About 84M in all for slices 1 to 5. The design review's findings added
 about 10M (92M); the owner's answers took the hold and `attachedEnv`
 out (about 12M less, 80M); the second review's, the away budget as a
 tree budget and its wait, about 4M, since removed on his word.
-Slices 1 to 3 change nothing for an agent that is not attended, except
-the child cap of slice 2: a child that an agent's session makes under
-the owner's task with no budget is held to the ceiling, where today it
-may ask any budget.
+Slices 1 to 3 change nothing for an agent that is not attended.

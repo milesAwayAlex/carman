@@ -213,9 +213,9 @@ func (s *Service) standing(tx Tx, t Task, now time.Time) (string, error) {
 }
 
 // remainderWords says what a parent has left to give a child.
-func (s *Service) remainderWords(tx Tx, p Task) (string, error) {
+func remainderWords(tx Tx, p Task) (string, error) {
 	if p.Budget == 0 {
-		return fmt.Sprintf("your task %s has no budget of its own; you may give a child at most %d weighted tokens (the owner gives more)", p.ID, s.childCeiling(p.Agent)), nil
+		return fmt.Sprintf("your task %s has no budget of its own, so you may give it what the work needs", p.ID), nil
 	}
 	left, err := budgetLeft(tx, p)
 	if err != nil {
@@ -272,7 +272,7 @@ func (s *Service) Ask(ctx context.Context, c message.Caller, session, id string,
 		var b strings.Builder
 		fmt.Fprintf(&b, "Session %s of task %s (%s) asks for more: %s.\n\nIn its words:\n%s\n\nWhere the task stands: %s.\n\n", session, t.ID, t.Title, m.words(), why, st)
 		if p != nil {
-			rem, err := s.remainderWords(tx, *p)
+			rem, err := remainderWords(tx, *p)
 			if err != nil {
 				return "", nil, err
 			}
@@ -420,7 +420,6 @@ func (s *Service) Grant(ctx context.Context, c message.Caller, session, id strin
 // parentMay checks what a parent's session gives its child: from the
 // parent's own remainder, no later than its own deadline, no more
 // children than it may have itself, and none on the strongest model.
-// Under a parent with no budget, at most the agent's ceiling (ADR 0118).
 func (s *Service) parentMay(tx Tx, t Task, m More, now time.Time) error {
 	p, ok, err := tx.Task(t.Parent)
 	if err != nil {
@@ -436,9 +435,6 @@ func (s *Service) parentMay(tx Tx, t Task, m More, now time.Time) error {
 		return err
 	} else if why != "" {
 		return fmt.Errorf("%w: your own task is held: %s; ask for more for it first: dispatcher task ask %s --budget N|--deadline T 'WHY'", ErrInvalid, words, p.ID)
-	}
-	if ceiling := s.childCeiling(p.Agent); m.Budget > ceiling && p.Budget == 0 {
-		return fmt.Errorf("%w: under task %s, which has no budget, a child is given at most %d weighted tokens by its session; only the owner gives more", ErrInvalid, p.ID, ceiling)
 	}
 	if m.Budget > 0 && p.Budget > 0 {
 		if m.Budget <= t.Budget {
@@ -542,7 +538,7 @@ func (s *Service) tellHeld(ctx context.Context, t Task, words string, h Handover
 		if to, p, err = giver(tx, t); err != nil || p == nil {
 			return err
 		}
-		rem, err = s.remainderWords(tx, *p)
+		rem, err = remainderWords(tx, *p)
 		return err
 	})
 	if err != nil {
