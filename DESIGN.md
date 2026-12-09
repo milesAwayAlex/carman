@@ -880,6 +880,25 @@ conversation's first session; going to it again before its pod came
 wakes it again. What it may spend while he is away, its pool and its
 account are later slices of the ADR.
 
+What he sees, and the words (its slice 3). A message to an attended agent
+by name is refused at the send, and a timed one when it is asked for,
+from anyone but the owner (his machine, a vouched brief and an agent with
+a grant among them): "write to one of them (AGENT/NAME)". The owner's own
+makes an ordinary task. Every headless turn of a conversation is told
+that he is not there and that it speaks for him only where he asked for
+that act in this conversation; a child under one, at any depth, is told
+at its first turn that it does so only where its brief carries his
+asking (the runner gives the pod the conversation's name). A pod's
+set-up says which plugins, or marketplaces, it could not install (the
+words `agent-env` writes); the supervisor reports them with the pod's
+start, the session's record keeps the latest pod's (`Session.Missing`,
+and the pod event's `missing`), and `dispatcher attach` says them when
+he goes in. The peers list gives the owner and his machine, of a
+conversation's session, when he last went to any session of it, running
+or not; `carman go --list` and `carman top` say "visited TIME" or "not
+visited" of a conversation he is not at, and `dispatcher peers` prints a
+lifecycle session's tier and task, or the conversation it is.
+
 ## 5. Pacing (proposed)
 
 - The service draws from the same usage windows as the owner's interactive
