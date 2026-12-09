@@ -1136,6 +1136,14 @@ if command -v restic >/dev/null && command -v python3 >/dev/null; then
 else
     skip "a session's cold copy and archive (scripts/check-session-tier.sh): no restic or python3"
 fi
+# A trial leaves no session volumes behind (ADR 0054, 0099): trial.sh's
+# list names the claims of no trial that is up and down takes all of its
+# trial's, against a stand-in for kubectl.
+if command -v python3 >/dev/null; then
+    scripts/check-trial-cleanup.sh
+else
+    skip "a trial's clean-up (scripts/check-trial-cleanup.sh): no python3"
+fi
 # M1's verdict (ADR 0119), from what the model part of
 # check-attended-director.sh keeps: passed, failed, or inconclusive where
 # the trial's meter, the model's API or an unanswered classifier stopped it.

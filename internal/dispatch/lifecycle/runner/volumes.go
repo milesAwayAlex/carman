@@ -65,9 +65,7 @@ func (r *Runner) makeVolume(ctx context.Context, name, sessionID string) error {
 		spec["storageClassName"] = r.StorageClass
 	}
 	labels := map[string]any{LabelSession: kube.LabelValue(sessionID), LabelLifecycle: "session"}
-	for k, v := range r.Labels {
-		labels[k] = v
-	}
+	r.addOwnLabels(labels)
 	pvc := map[string]any{
 		"apiVersion": "v1", "kind": "PersistentVolumeClaim",
 		"metadata": map[string]any{"name": name, "namespace": r.Kube.Namespace, "labels": labels,
@@ -388,9 +386,7 @@ func (r *Runner) RunOnVolume(ctx context.Context, j VolumeJob) error {
 	if j.Session != "" {
 		labels[LabelSession] = kube.LabelValue(j.Session)
 	}
-	for k, v := range r.Labels {
-		labels[k] = v
-	}
+	r.addOwnLabels(labels)
 	job := map[string]any{"apiVersion": "batch/v1", "kind": "Job",
 		"metadata": map[string]any{"name": j.Name, "namespace": r.Kube.Namespace, "labels": labels}, "spec": spec}
 	if pm, ok := spec["template"].(map[string]any); ok {
@@ -497,4 +493,19 @@ func (r *Runner) VolumeJobResult(ctx context.Context, name string) (done bool, c
 		return true, 0, "the job succeeded and its pod is gone, with its result", nil
 	}
 	return false, 0, "", nil
+}
+
+// addOwnLabels puts on what the runner makes the installation's labels and
+// its client's selector's: a trial's dispatcher lists only what carries
+// trial=NAME, and the trial's `down` deletes only that (ADR 0054), so a
+// session's volume without it is one neither sees again.
+func (r *Runner) addOwnLabels(labels map[string]any) {
+	for k, v := range r.Labels {
+		labels[k] = v
+	}
+	if r.Kube != nil {
+		for k, v := range r.Kube.SelectorLabels() {
+			labels[k] = v
+		}
+	}
 }

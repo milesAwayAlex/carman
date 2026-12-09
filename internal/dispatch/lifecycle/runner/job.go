@@ -191,9 +191,7 @@ func (r *Runner) amend(job map[string]any, s Session, vol, kind string) error {
 	spec["backoffLimit"] = 0
 	caches := r.CacheClaim != "" && r.CacheAgents[s.Agent]
 	labels := map[string]any{LabelSession: kube.LabelValue(s.ID), LabelLifecycle: "session"}
-	for k, v := range r.Labels {
-		labels[k] = v
-	}
+	r.addOwnLabels(labels)
 	addLabels(job, labels)
 	if pm, ok := kube.Dig(spec, "template").(map[string]any); ok {
 		addLabels(pm, labels)

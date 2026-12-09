@@ -180,6 +180,19 @@ func (c *Client) Selects(labels map[string]string) bool {
 	return true
 }
 
+// SelectorLabels are the selector's k=v pairs: what an object the
+// dispatcher makes must carry for it to list the object again, and for a
+// trial's `down`, which deletes by the label, to take it (ADR 0054).
+func (c *Client) SelectorLabels() map[string]string {
+	out := map[string]string{}
+	for _, kv := range strings.Split(c.Selector, ",") {
+		if k, v, ok := strings.Cut(kv, "="); ok && k != "" {
+			out[k] = v
+		}
+	}
+	return out
+}
+
 func (c *Client) path(resource string) string {
 	group := "/apis/batch/v1"
 	if resource == "pods" || resource == "persistentvolumeclaims" {

@@ -15,7 +15,10 @@
 #   scripts/trial.sh CONTEXT down [NAME] delete everything the trial made, and only that;
 #                                        another's only when NAME is said
 #   scripts/trial.sh CONTEXT list        which trials are up in the namespace, whose, since
-#                                        when, and what of its quota each holds
+#                                        when, and what of its quota each holds; and the claims
+#                                        that belong to no trial that is up (a session's volume
+#                                        with no trial's label, or one a trial left)
+#   scripts/trial.sh CONTEXT list --claims   only those claims' names, one a line
 #   scripts/trial.sh CONTEXT name        this session's trial name
 #
 # TRIAL_DEFINITION=DIR, a git repository standing for an installation's
@@ -476,17 +479,58 @@ name)
     echo "$name"
     ;;
 list)
-    TRIAL_QUOTA="$("${kube[@]}" get resourcequota -o json)" python3 -c "$quota_py"'
+    # Every object of the kinds a trial leaves, not only those labelled: a
+    # claim of a session's (lifecycle=session) that carries no trial's label,
+    # or the label of a trial that is no longer up, belongs to no trial that
+    # is up, and `down` will not take it. A dispatcher built before ADR
+    # 0054's label went on its session volumes made such claims.
+    all="$(mktemp)"
+    "${kube[@]}" get "$kinds" -o json > "$all"
+    TRIAL_QUOTA="$("${kube[@]}" get resourcequota -o json)" TRIAL_CLAIMS_ONLY="$([ "${3:-}" = --claims ] && echo 1)" TRIAL_SEE="kubectl --context $context --namespace $namespace" TRIAL_SCRIPT="scripts/trial.sh $context" python3 -c "$quota_py"'
 import os
 objs = json.load(sys.stdin)["items"]
 trials = {}
 for o in objs:
     m = o["metadata"]
-    t = trials.setdefault(m["labels"]["trial"], {"since": m["creationTimestamp"], "owner": "", "use": {}})
+    t = m.get("labels", {}).get("trial")
+    # A trial is up while it has more than claims: a claim stays only when
+    # something did not take it down.
+    if not t or o["kind"] == "PersistentVolumeClaim":
+        continue
+    t = trials.setdefault(t, {"since": m["creationTimestamp"], "owner": "", "use": {}})
     t["since"] = min(t["since"], m["creationTimestamp"])
     t["owner"] = t["owner"] or m.get("annotations", {}).get("trial/owner", "")
     if o["kind"] == "Pod" and o.get("status", {}).get("phase") in ("Pending", "Running"):
         add(t["use"], pod_use(o["spec"], {}))
+# Which pods mount each claim, and of which trial.
+mounts = {}
+for o in objs:
+    if o["kind"] != "Pod":
+        continue
+    for v in o.get("spec", {}).get("volumes", []) or []:
+        c = (v.get("persistentVolumeClaim") or {}).get("claimName")
+        if c:
+            mounts.setdefault(c, []).append((o["metadata"]["name"], o["metadata"].get("labels", {}).get("trial", ""), o.get("status", {}).get("phase", "")))
+left = []
+for o in objs:
+    if o["kind"] != "PersistentVolumeClaim":
+        continue
+    m = o["metadata"]
+    labels = m.get("labels", {})
+    t = labels.get("trial", "")
+    if t in trials:
+        continue
+    if not t and labels.get("lifecycle") != "session":
+        continue  # not a trial'"'"'s: what else runs in the namespace
+    pods = mounts.get(m["name"], [])
+    if any(pt in trials for _, pt, _ in pods):
+        continue  # a session of a trial that is up, made before the label
+    size = o.get("spec", {}).get("resources", {}).get("requests", {}).get("storage", "0")
+    left.append((t, m["creationTimestamp"], m["name"], qty(size), [p for p, _, ph in pods if ph in ("Pending", "Running")]))
+if os.environ.get("TRIAL_CLAIMS_ONLY"):
+    for t, since, n, size, used in sorted(left, key=lambda x: x[1]):
+        print(n)
+    sys.exit(0)
 q = quotas(os.environ["TRIAL_QUOTA"])
 cols = [k for k in ("pods", "requests.cpu", "requests.memory", "limits.memory") if k in q]
 print("%-26s %-28s %-21s %s" % ("TRIAL", "WHOSE", "SINCE", "  ".join(cols)))
@@ -496,7 +540,23 @@ if q:
     print("the quota, used of all:  " + ", ".join("%s %s of %s" % (k, show(k, q[k][1]), show(k, q[k][0])) for k in sorted(q)))
 if not trials:
     print("no trial is up in this namespace")
-' < <("${kube[@]}" get "$kinds" -l trial -o json)
+if left:
+    gi = lambda v: "%gGi" % round(v / 2**30, 1)
+    print("%d claim(s) belong to no trial that is up, %s asked in all:" % (len(left), gi(sum(x[3] for x in left))))
+    groups = {}
+    for t, since, n, size, used in left:
+        g = groups.setdefault((t, since[:10]), [0, 0, []])
+        g[0] += 1
+        g[1] += size
+        g[2] += used
+    for (t, day), (count, size, used) in sorted(groups.items(), key=lambda x: (x[0][1], x[0][0])):
+        print("  %-26s %s  %4d  %s%s" % (t or "(no trial label)", day, count, gi(size),
+            "  mounted by running pods: " + " ".join(sorted(set(used))) if used else ""))
+    for t in sorted({t for t, *_ in left if t}):
+        print("  %s down %s takes those of %s" % (os.environ["TRIAL_SCRIPT"], t, t))
+    print("  their names: %s list --claims" % os.environ["TRIAL_SCRIPT"])
+' < "$all"
+    rm -f "$all"
     ;;
 up)
     mkdir -p "$work"
@@ -654,6 +714,12 @@ down)
         echo "taking down the trial $name, which is not this session's"
     fi
     started=$(date +%s)
+    # A session's volume made by a dispatcher built before it labelled them
+    # (ADR 0099) is known by the trial's pods that mount it: it is the trial's.
+    for claim in $("${kube[@]}" get pods -l "$label" -o 'jsonpath={range .items[*]}{range .spec.volumes[*]}{.persistentVolumeClaim.claimName}{"\n"}{end}{end}' 2>/dev/null | grep '^session-' | sort -u); do
+        [ "$("${kube[@]}" get persistentvolumeclaim "$claim" -o 'jsonpath={.metadata.labels.lifecycle}/{.metadata.labels.trial}' 2>/dev/null)" = session/ ] || continue
+        "${kube[@]}" label persistentvolumeclaim "$claim" "$label" >/dev/null || true
+    done
     "${kube[@]}" delete "$kinds" -l "$label" --wait=true --timeout=120s >/dev/null
     left="$("${kube[@]}" get "$kinds" -l "$label" -o name 2>/dev/null)"
     [ -z "$left" ] || die "still there: $(echo $left)"

@@ -37,7 +37,7 @@ agents:
 EOF
 TRIAL_VALUES="$work/values.yaml" scripts/trial.sh "$context" up
 finish() {
-    [ "$keep" = --keep ] || scripts/trial.sh "$context" down >/dev/null 2>&1 || true
+    [ "$keep" = --keep ] || { scripts/trial.sh "$context" down >/dev/null || echo "the trial was not taken down; scripts/trial.sh $context list says what is left" >&2; }
 }
 trap finish EXIT
 
