@@ -171,6 +171,23 @@ func (s *Service) maxChildren() int {
 	return 10
 }
 
+// childrenCounted are the children counted against a task's limit: every
+// child it ever had, so that cancelling frees no room; an owner's
+// conversation, which never finishes, counts only those not yet ended or
+// settled (ADR new-attended-director).
+func childrenCounted(t Task, kids []Task) int {
+	if !t.Conversation() {
+		return len(kids)
+	}
+	n := 0
+	for _, k := range kids {
+		if !Finished(k.State) && k.Settled == "" {
+			n++
+		}
+	}
+	return n
+}
+
 // childLimit is how many children a task may have.
 func (s *Service) childLimit(t Task) int {
 	if t.ChildLimit > 0 {
@@ -837,8 +854,8 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 			if err != nil {
 				return err
 			}
-			if len(kids) >= s.childLimit(p) {
-				return fmt.Errorf("%w: %s", ErrForbidden, s.childLimitWords(tx, p, len(kids)))
+			if n := childrenCounted(p, kids); n >= s.childLimit(p) {
+				return fmt.Errorf("%w: %s", ErrForbidden, s.childLimitWords(tx, p, n))
 			}
 			t.Parent, t.Depth = p.ID, p.Depth+1
 			if t.OnBehalf == "" {

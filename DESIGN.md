@@ -485,6 +485,8 @@ asks, or half; refused when nothing is left; what it did not spend goes
 back when it finishes, so a budget holds the whole tree) and its
 deadline no later than the parent's, at most ten children a task
 and five sessions with a pod an agent (`sessions.maxChildren`, `maxLive`;
+an owner's conversation, which never finishes, counts only its children
+not yet ended or settled, ADR new-attended-director;
 past the second a task or a wake waits for room, never refused, and its
 session is told how long it waited, as for a wait for a place among the
 sessions' pods; past the first a child is refused with how to go on, and

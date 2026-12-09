@@ -255,3 +255,46 @@ func TestR7AnAttendedAgentsGrantMakesWorkForOthers(t *testing.T) {
 		}
 	}
 }
+
+// TestR7AConversationCountsTheChildrenItHasNow (ADR new-attended-director):
+// an owner's conversation never finishes, so its children are counted
+// against maxChildren while they have not ended: at the limit a child is
+// refused, saying so; once one ends the next is made, with no word from
+// the owner. Any other task still counts every child it ever had, so
+// that cancelling frees no room.
+func TestR7AConversationCountsTheChildrenItHasNow(t *testing.T) {
+	s, _ := attendedService(t)
+	ctx := context.Background()
+	s.MaxChildren = 2
+	_, ss, err := s.Open(ctx, owner, NewConversation{Agent: "aide", Name: "lead"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ss = must[Session](t)(s.SessionEvent(ctx, ss.ID, "pod", nil, func(x *Session) error { x.Pod = "agent-aide-0"; return nil }))
+	child := func(title string) (Task, error) {
+		return s.Create(ctx, agent("aide"), NewTask{Title: title, Done: "d", Session: ss.ID})
+	}
+	one := must[Task](t)(child("one"))
+	must[Task](t)(child("two"))
+	if _, err := child("three"); !errors.Is(err, ErrForbidden) || !strings.Contains(err.Error(), "not yet ended") {
+		t.Fatalf("a third child with two running, the limit 2: %v", err)
+	}
+	if _, err := s.Cancel(ctx, owner, "", one.ID, "not needed"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := child("three"); err != nil {
+		t.Errorf("a child once one ended: %v", err)
+	}
+
+	// An ordinary task of the same agent keeps the count of every child.
+	tk := must[Task](t)(s.Create(ctx, owner, NewTask{Title: "plain", Done: "d", Agent: "aide"}))
+	ts := must[Session](t)(s.SessionEvent(ctx, tk.Sessions[len(tk.Sessions)-1], "pod", nil, func(x *Session) error { x.Pod = "agent-aide-1"; return nil }))
+	a := must[Task](t)(s.Create(ctx, agent("aide"), NewTask{Title: "a", Done: "d", Session: ts.ID}))
+	must[Task](t)(s.Create(ctx, agent("aide"), NewTask{Title: "b", Done: "d", Session: ts.ID}))
+	if _, err := s.Cancel(ctx, owner, "", a.ID, "not needed"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Create(ctx, agent("aide"), NewTask{Title: "c", Done: "d", Session: ts.ID}); !errors.Is(err, ErrForbidden) || !strings.Contains(err.Error(), "every child it had counts") {
+		t.Errorf("a task that is not a conversation, after cancelling one of two: %v", err)
+	}
+}

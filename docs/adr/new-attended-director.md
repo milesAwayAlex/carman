@@ -157,6 +157,27 @@ message:
 
 That costs about 500 lines and is built only on that result.
 
+### 5. A conversation counts the children it has now
+
+`sessions.maxChildren` counts every child a task ever had, cancelled ones
+too (ADR 0099's review S4, ADR 0102), so that a loop that makes and
+cancels children stays bounded. A conversation never finishes. Under that
+count it would stop after its tenth child until the owner raised it, and
+the owner wants agents to work without him (2026-12-09: "make sure the
+caps are high enough").
+
+So an owner's conversation counts only its children that have not ended
+or been settled. Any other task keeps the count of every child, which
+bounds a tree that ends. This holds for every attended agent, studio's
+conversations as well.
+
+What it gives up: for a conversation, a make-and-cancel loop is bounded
+only at any one time (its open children, the agent's `maxLive`, the
+sessions' pool), not over the conversation's life. Each child still has
+its own budget, and every child is on record with who made it. A daily
+count of a conversation's children would bound the loop over time. It
+is not built here.
+
 ## What children need to work without the owner
 
 These are values for this installation (owner-side), sized for a
@@ -169,7 +190,7 @@ director with two builders, two reviewers and one helper at a time.
 | `sessions.attended.maxRunning` | 6 | 7 | Studio's six, plus the director. |
 | The entry's `resources` | | requests `{cpu: 250m, memory: 768Mi}`, limit `{memory: 6Gi}` | The children use it too. Eight pods at 768Mi, seven conversations at 1Gi, and the standing pods and services must fit the node's 19.5 GiB of requests. A strict run with the race detector fits in 6Gi. |
 | `sessions.cache.storage` | none | `20Gi` | Each child's pod starts with an empty Go cache, so every wake rebuilds everything. The cache is shared, `ReadWriteOnce` on one node. The trial times a cold and a warm `scripts/test.sh -run`. |
-| The conversation's `maxChildren` | 10, counting every child it has had | `100`, raised by the owner at the hand-over (`dispatcher task extend TASK --children 100`) | A conversation that lives for weeks reaches ten in days. No setting changes: it is one task's limit, and the owner gives it. |
+| `sessions.maxChildren`, for a conversation | 10 | 10, counted as the children it has now (section 5) | Five live children plus the ones waiting for room. No owner step. |
 | Child budgets | `sessions.messageBudget`, 20M, when none is named | The director names one: about 25M for a builder of a slice the size of ADR 0117's slice 3 (about 1,100 lines cost about 20M), and 8M for a review round. | Slice 2 removed the cap under a task with no budget, so the director extends with `task extend`. |
 | The nudge | 30 minutes, fixed (`revive.go:230`) | No value. A child finishes its task at the end of each round, and the next round is a follow-up message (ADR 0101). | An open task with no turn is asked to finish after 30 minutes, and the owner is told after 60. `task state waiting` does not stop that. A finished task's follow-up is never nudged. |
 | `sessions.followUpBudget` | 5M | 10M | One review or fix round as a follow-up. |
@@ -202,8 +223,7 @@ replace these where they differ.
    - **Questions waiting for an answer.** The old director tells each
      addressee to answer `director/NAME`.
 3. The owner opens the conversation, `carman go --new NAME --in AGENT --dir
-   /home/agent/work/carman`, raises its `maxChildren`, and tells it to
-   read the note.
+   /home/agent/work/carman`, and tells it to read the note.
 4. The new director tells each running worker its address. The old one
    is closed with `agent-open --close`, so a late message to it waits and
    its sender is told after ten minutes (ADR 0075). It is not reopened
@@ -259,6 +279,11 @@ Each slice is on its own `slice/` branch and merged when `scripts/test.sh
      attended agent's `writtenBy` names.
    - The records test makes a grant's task for the lead from an attended
      agent, and refuses one for itself or another attended agent.
+1b. **A conversation's children** (section 5): counted while not
+   ended. Check: the records test
+   `TestR7AConversationCountsTheChildrenItHasNow`. At the limit a child
+   is refused; once one ends, the next is made; an ordinary task still
+   counts every child.
 2. **A trial.** `scripts/check-attended-director.sh CONTEXT`: a sandbox
    trial with a standing agent and an attended agent with `workFrom`.
    - **On the stand-in, no model:**
