@@ -23,8 +23,11 @@ for name, spec in servers.items():
 PY
 
 # Work happens in a directory of its own: the harness remembers that a
-# directory is trusted, except for the home directory itself.
-mkdir -p "$HOME/work" && cd "$HOME/work"
+# directory is trusted, except for the home directory itself. It and the
+# transcripts' directory are made here, as this agent's, so that the
+# kubelet does not make them as root for an attended agent's pod that
+# shares them (workFrom, ADR 0119).
+mkdir -p "$HOME/work" "$HOME/.claude/projects" && cd "$HOME/work"
 # From here on a session may be attached to: everything above is in place.
 touch /tmp/agent-session-ready
 echo "agent-session: ready; attach with agent-attach"

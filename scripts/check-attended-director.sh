@@ -7,10 +7,11 @@
 # the messages each turn reads.
 #
 # Tried, in order:
-#   1. the standing pod's ~/work and ~/.claude/projects, removed before the
-#      conversation's first pod mounts them, are not left root-owned: the
-#      standing agent can write both after it (the kubelet makes a missing
-#      subpath);
+#   1. the standing pod's start makes ~/work and ~/.claude/projects as its
+#      user; removed before the conversation's first pod mounts them, the
+#      kubelet makes them root's, group the fsGroup, setgid and writable by
+#      all, which the standing agent writes (and the trial says whether it
+#      can change their mode);
 #   2. carman go --new opens the conversation in /home/agent/work; its pod
 #      mounts the standing home's work tree read-write and its transcripts
 #      read-only, and nothing else of that home; he leaves, and a grace
@@ -20,7 +21,8 @@
 #      pod's worktree, makes one of its own, cannot write the transcripts,
 #      adds a queue item for `w`, makes a child, and writes to the standing
 #      session;
-#   4. the child's pod mounts the tree and commits in the director's
+#   4. the child's Job mounts the tree as the conversation's does, and it
+#      commits in the director's
 #      worktree; its end wakes the conversation, which merges the branch
 #      with --no-ff;
 #   5. in the standing pod: the director's and the child's files, the
@@ -34,6 +36,8 @@
 #
 #   TRIAL_AGENT_BASE=IMAGE scripts/check-attended-director.sh CONTEXT [--keep]
 #   TRIAL_MODEL=URL TRIAL_AGENT_BASE=IMAGE scripts/check-attended-director.sh CONTEXT model [--keep]
+#   TRIAL_AGENT_BASE=IMAGE scripts/check-attended-director.sh CONTEXT model-dry|model-dry-auto [--keep]
+#   scripts/check-attended-director.sh --verdict RESULT-FILE
 #
 # IMAGE is an agent image with the harness, git, tmux and python3 (the
 # model part also Go, on the path or at /opt/dev-tools/bin). Needs tmux
@@ -53,14 +57,62 @@
 # when the round or the merge did not happen; it ends inconclusive (exit 3)
 # when the meter refused the model, or an act was refused because auto
 # mode's classifier could not be asked. The transcripts, the log and the
-# result are kept in .local/trial-keep/NAME-director-TIME.
-set -euo pipefail
+# result are kept in .local/trial-keep/NAME-director-TIME (every part keeps
+# the log, the tasks and the standing tree there before the trial goes).
+# Every line of it runs, with no model, in model-dry: the stand-in, in
+# bypass, scripted to do what the model is asked, which passes; and in
+# model-dry-auto, the same in auto, where the stand-in's classifier answers
+# nothing, so the first act is refused and it ends inconclusive (exit 3).
+# --verdict reads a kept result.txt alone (scripts/test.sh tries each way).
+# A failure of the script itself says its line.
+set -eEuo pipefail
 cd "$(dirname "$0")/.."
 die() { echo "check-attended-director: $*" >&2; exit 1; }
+# A failure of the script itself, not of a check, says where.
+trap 'echo "check-attended-director: the script failed at line $LINENO: $BASH_COMMAND" >&2' ERR
+
+# M1's verdict, from what the model part kept: 0 passed, 1 failed, 3
+# inconclusive (what stopped it was the trial's, not auto mode's).
+verdict() {  # RESULT-FILE
+    local f="$1" child state merge slice tests sub unanswered refused errors cuts author why=""
+    field() { sed -n "s/^$1: //p" "$f" | head -1; }
+    child="$(field child)" state="$(field 'child state')" merge="$(field merge)" slice="$(field slice)"
+    tests="$(field 'tests on main')" sub="$(field 'sub on main')"
+    unanswered="$(field 'classifier not answered')" refused="$(field 'classifier refused')" errors="$(field 'meter errors')"
+    cuts="$(field 'api cuts' | cut -d' ' -f1)" author="$(field 'slice author')"
+    if [ -z "$child" ] || [ "$child" = none ]; then why="the conversation made no child"
+    elif [ "$state" != done ]; then why="the child did not finish done (${state:-none})"
+    elif [ "$(wc -w <<<"$merge")" -lt 4 ]; then why="no merge commit with two parents on main (${merge:-none})"
+    elif [ "$(cut -d' ' -f3 <<<"$merge")" != "$slice" ]; then why="the merge's second parent is not slice/m1 ($merge; slice/m1 ${slice:-none})"
+    elif [ "$author" != builder ]; then why="slice/m1's commit is not the child's (its author: ${author:-none})"
+    elif [ "$tests" != pass ] || [ "$sub" != yes ]; then why="main after the merge has no passing Sub (tests: ${tests:-none}; Sub: ${sub:-none})"
+    fi
+    if [ -z "$why" ]; then
+        echo "check-attended-director: M1 passed: the child's round and the --no-ff merge ran headless; tests pass on main"
+        return 0
+    fi
+    if [ "${unanswered:-0}" != 0 ]; then
+        echo "check-attended-director: inconclusive: $why; auto mode's classifier was not answered for ${unanswered%% *} act(s), which is the trial meter's models, not auto mode's verdict" >&2
+        return 3
+    fi
+    # Stopped before the merge where the meter or the API refused requests:
+    # the trial's limits, which say nothing of auto mode.
+    if { [ -z "$child" ] || [ "$child" = none ] || [ "$state" != done ]; } && { [ "${errors:-0}" != 0 ] || [ "${cuts:-0}" != 0 ]; }; then
+        echo "check-attended-director: inconclusive: $why; the meter answered ${errors:-0} request(s) with an error ($(field meter)) and ${cuts:-0} turn(s) ended on an error of the model's API ($(field 'api cuts' | cut -d' ' -f2-))" >&2
+        return 3
+    fi
+    echo "check-attended-director: M1 failed: $why$([ "${refused:-0}" = 0 ] || echo "; the classifier refused: $refused")" >&2
+    return 1
+}
+if [ "${1:-}" = --verdict ]; then
+    [ -s "${2:-}" ] || die "say: scripts/check-attended-director.sh --verdict RESULT-FILE"
+    verdict "$2" && exit 0 || exit $?
+fi
+
 context="${1:-}" part=stand-in keep=""
-for a in "${@:2}"; do case "$a" in model) part=model ;; --keep) keep=--keep ;; *) die "say: [model] [--keep], not $a" ;; esac; done
+for a in "${@:2}"; do case "$a" in model|model-dry|model-dry-auto) part="$a" ;; --keep) keep=--keep ;; *) die "say: [model|model-dry|model-dry-auto] [--keep], not $a" ;; esac; done
 step() { echo "ok $(date -u +%H:%M:%S): $*"; }
-[ -n "$context" ] || die "say: [TRIAL_MODEL=URL] TRIAL_AGENT_BASE=IMAGE scripts/check-attended-director.sh CONTEXT [model] [--keep]"
+[ -n "$context" ] || die "say: [TRIAL_MODEL=URL] TRIAL_AGENT_BASE=IMAGE scripts/check-attended-director.sh CONTEXT [model|model-dry|model-dry-auto] [--keep]"
 [ "$part" != model ] || [ -n "${TRIAL_MODEL:-}" ] || die "the model part needs TRIAL_MODEL, the installation's meter for trials"
 [ -n "${TRIAL_AGENT_BASE:-}" ] || die "set TRIAL_AGENT_BASE, an agent image with the harness"
 for c in go python3 base64 tmux kubectl; do command -v "$c" >/dev/null || die "$c is not here"; done
@@ -77,7 +129,7 @@ model=claude-haiku-5-5
 # on the stand-in in bypass, as its script runs what auto would send to a
 # classifier. The trial drops the Job policy, which workFrom needs
 # rendered (dispatcher.jobPolicy).
-mode="$([ "$part" = model ] && echo auto || echo bypassPermissions)"
+case "$part" in model|model-dry-auto) mode=auto ;; *) mode=bypassPermissions ;; esac
 cat > "$work/values.yaml" <<EOF
 backup: {enabled: false}
 agents:
@@ -117,14 +169,27 @@ sessions:
   volume: {size: 1Gi, madeElsewhere: true}
   resources:
     requests: {memory: 256Mi, cpu: 50m}
-    limits: {memory: $([ "$part" = model ] && echo 1536Mi || echo 768Mi)}
+    limits: {memory: $([ "$part" = stand-in ] && echo 768Mi || echo 1536Mi)}
   maxRunning: 4
   attended: {grace: 20s, maxRunning: 2}
 EOF
 TRIAL_PROXY=1 TRIAL_MODEL="$([ "$part" = model ] && echo "$TRIAL_MODEL")" TRIAL_VALUES="$work/values.yaml" scripts/trial.sh "$context" up | tail -1
-maker="" forward="" term="director-$name"
+maker="" forward="" term="director-$name" durl=""
+keepdir=".local/trial-keep/$name-director-$(date -u +%Y%m%d-%H%M%S)"
+mkdir -p "$keepdir"
 finish() {
+    local rc=$?
     tmux -L "$term" kill-server 2>/dev/null || true
+    # What the trial held, kept before it is taken down.
+    if [ -n "$durl" ]; then
+        owner log --last 1000 > "$keepdir/log.txt" 2>&1 || true
+        owner task list > "$keepdir/tasks.txt" 2>&1 || true
+        owner peers > "$keepdir/peers.txt" 2>&1 || true
+    fi
+    "${kube[@]}" get pods -l "$lbl" -o wide > "$keepdir/pods.txt" 2>&1 || true
+    "${kube[@]}" exec "${pre}agent-platform-0" -- sh -c 'cd "$HOME/work" && ls -la . && for f in from-*.txt merged.txt m1-result.txt; do [ -e "$f" ] && { echo "== $f"; cat "$f"; }; done; git -C repo log --graph --oneline --all 2>&1 | head -20' > "$keepdir/standing-tree.txt" 2>&1 || true
+    cp -R "$work"/*.txt "$work"/*.json "$keepdir/" 2>/dev/null || true
+    echo "check-attended-director: exit $rc; kept in $keepdir"
     [ -z "$maker" ] || kill "$maker" 2>/dev/null || true
     [ -z "$forward" ] || kill "$forward" 2>/dev/null || true
     if [ "$keep" = --keep ]; then
@@ -142,7 +207,6 @@ CGO_ENABLED=0 go build -o "$bin/" ./cmd/dispatcher ./cmd/carman || die "the clie
 port="$("${kube[@]}" get service "${pre}dispatcher" -o 'jsonpath={.spec.ports[0].port}')"
 "${kube[@]}" port-forward "service/${pre}dispatcher" ":$port" > "$work/forward.log" 2>&1 &
 forward=$!
-durl=""
 for _ in $(seq 50); do
     durl="$(sed -n 's|^Forwarding from 127\.0\.0\.1:\([0-9]*\) .*|http://127.0.0.1:\1|p' "$work/forward.log" | head -1)"
     [ -z "$durl" ] || break
@@ -200,6 +264,107 @@ gone() {  # SESSION: its pods have all ended
 b64() { base64 -w0 2>/dev/null || base64 | tr -d '\n'; }
 use() { printf 'stand-in: when "%s" use Bash {"command":"echo %s | base64 -d | sh"}' "$1" "$(b64)"; }
 
+# M1's evidence, kept: the tasks, the sessions' transcripts (read from their
+# volumes once their pods are gone), what auto mode's classifier said in
+# them, the tree on main, and the meter's counts; and result.txt, which
+# the verdict reads.
+keep_m1() {  # CHILD-TASK (or "")
+    local child="$1" ids="" s vol vols="" mounts="" i=0 image
+    owner task show "$task" > "$keepdir/conversation.txt" 2>&1 || true
+    [ -z "$child" ] || owner task show "$child" > "$keepdir/child.txt" 2>&1 || true
+    for tk in "$task" $child; do
+        ids="$ids $(owner task show "$tk" --json | python3 -c 'import json, sys
+for s in json.load(sys.stdin).get("sessions") or []:
+    print(s["id"] if isinstance(s, dict) else s)' || true)"
+    done
+    for s in $ids; do
+        gone "$s" || true
+        vol="$(volume_of "$(events lifecycle.session.volume | grep -F "$s" | tail -1 || true)")"
+        [ -z "$vol" ] || { vols="$vols{name: v$i, persistentVolumeClaim: {claimName: $vol}}, "; mounts="$mounts{name: v$i, mountPath: /keep/$s}, "; i=$((i + 1)); }
+    done
+    image="$("${kube[@]}" get cronjob "${pre}agent-director" -o 'jsonpath={.spec.jobTemplate.spec.template.spec.containers[0].image}')"
+    mkdir -p "$work/sessions"
+    if [ -n "$vols" ]; then
+        "${kube[@]}" apply -f - >/dev/null <<EOF
+apiVersion: v1
+kind: Pod
+metadata: {name: ${pre}director-reader, labels: {trial: "$name"}}
+spec:
+  securityContext: {runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001, fsGroup: 10001}
+  containers:
+    - name: reader
+      image: $image
+      command: [sleep, "1800"]
+      resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 256Mi}}
+      volumeMounts: [${mounts%, }]
+  volumes: [${vols%, }]
+EOF
+        if "${kube[@]}" wait --for=condition=Ready "pod/${pre}director-reader" --timeout=180s >/dev/null; then
+            "${kube[@]}" exec "${pre}director-reader" -- tar -C /keep -czf - . > "$keepdir/sessions.tgz" || true
+            tar -C "$work/sessions" -xzf "$keepdir/sessions.tgz" 2>/dev/null || true
+        fi
+        "${kube[@]}" delete pod "${pre}director-reader" --wait=false >/dev/null 2>&1 || true
+    fi
+    # Each act auto mode's classifier refused, with its reason, and each it
+    # could not judge (its model not answered), from the transcripts.
+    python3 - "$work/sessions" > "$keepdir/classifier.txt" <<'PY'
+import glob, json, sys
+refused, unanswered = [], 0
+for path in glob.glob(sys.argv[1] + "/**/*.jsonl", recursive=True):
+    for line in open(path, errors="replace"):
+        try:
+            o = json.loads(line)
+        except ValueError:
+            continue
+        m = o.get("message") if isinstance(o, dict) else None
+        blocks = m.get("content") if isinstance(m, dict) else None
+        for b in blocks if isinstance(blocks, list) else []:
+            if not isinstance(b, dict) or b.get("type") != "tool_result":
+                continue
+            c = b.get("content")
+            c = c if isinstance(c, str) else " ".join(x.get("text", "") for x in c if isinstance(x, dict)) if isinstance(c, list) else ""
+            flat = " ".join(str(c).split())
+            if "could not evaluate this action" in flat or "cannot determine the safety" in flat:
+                unanswered += 1
+            elif "denied by the Claude Code auto mode classifier" in flat:
+                refused.append(flat.split("Reason:", 1)[-1].split(". If you have", 1)[0].strip()[:160])
+print("classifier refused: %d%s" % (len(refused), "; " + " | ".join(refused) if refused else ""))
+print("classifier not answered: %d" % unanswered)
+PY
+    {
+        echo "conversation: $task $conv"
+        echo "child: ${child:-none}"
+        echo "child state: $([ -n "$child" ] && owner task show "$child" --json | python3 -c 'import json, sys; print(json.load(sys.stdin)["state"])' || echo none)"
+        echo "child result: $([ -n "$child" ] && owner task show "$child" --json | python3 -c 'import json, sys; print(" ".join(((json.load(sys.stdin).get("result") or {}).get("first") or "").split())[:300])' || true)"
+        in_pod 'W=$HOME/work; export PATH="$PATH:/opt/dev-tools/bin" GOFLAGS=-mod=mod GOTOOLCHAIN=local
+            head -20 $W/m1-result.txt 2>/dev/null | sed "s/^/result: /"
+            echo "merge: $(git -C $W/repo log --merges -1 --format="%h %p %s" main 2>/dev/null)"
+            echo "slice: $(git -C $W/repo rev-parse -q --short --verify slice/m1 2>/dev/null)"
+            echo "slice author: $(git -C $W/repo log -1 --format=%an slice/m1 2>/dev/null)"
+            cd $W/repo && if go test ./... >/tmp/m1-test.txt 2>&1; then echo "tests on main: pass"; else echo "tests on main: FAIL $(tail -3 /tmp/m1-test.txt | tr "\n" " ")"; fi
+            if git show main:calc.go 2>/dev/null | grep -q "func Sub"; then echo "sub on main: yes"; else echo "sub on main: no"; fi' 2>&1 || true
+        cat "$keepdir/classifier.txt"
+        owner log --type model.usage --last 1000 | python3 -c 'import json, sys, collections
+n, e = collections.Counter(), collections.Counter()
+for line in sys.stdin:
+    i = line.find("{")
+    if i < 0:
+        continue
+    try:
+        d = json.loads(line[i:])
+    except ValueError:
+        continue
+    k = "%s/%s" % (d.get("agent", "?"), d.get("model", "?"))
+    n[k] += d.get("requests", 0); e[k] += d.get("errors", 0)
+print("meter: " + (" ".join("%s %d requests, %d errors" % (k, n[k], e[k]) for k in sorted(n)) or "none"))
+print("meter errors: %d" % sum(e.values()))' || echo "meter: not read"
+        cut="$(for s in $ids; do events session.cut | grep -F "$s" || true; done)"
+        echo "api cuts: $(grep -c . <<<"$cut" || true) $(cut -c1-300 <<<"$cut" | tr '\n' ' ')"
+        echo "denials on the idle records: $(for s in $ids; do events lifecycle.session.idle | grep -F "$s" | grep -o '"denials":\[[^]]*\]' || true; done | tr '\n' ' ')"
+    } > "$keepdir/result.txt"
+    sed 's/^/    /' "$keepdir/result.txt"
+}
+
 # The standing pod, its user, and the session it keeps for the trial.
 pod="${pre}agent-platform-0"
 for _ in $(seq 60); do "${kube[@]}" get pod "$pod" >/dev/null 2>&1 && break; sleep 2; done
@@ -215,9 +380,16 @@ for v in json.load(sys.stdin)["spec"]["volumes"]:
 [ -n "$claim" ] || die "the standing pod mounts no home claim"
 step "the standing pod $pod runs as user $uid, its home the claim $claim"
 
-# 1. Both subpaths missing when the conversation's first pod mounts them:
-# the standing agent must be able to write them after.
-in_pod 'rm -rf "$HOME/work" "$HOME/.claude/projects"; ls -d "$HOME/work" "$HOME/.claude/projects" 2>/dev/null; true' >/dev/null
+# 1. The standing pod's start made both subpaths, as its own user, so that
+# the kubelet makes neither for the conversation's pod.
+made="$(in_pod 'stat -c "%n %u" "$HOME/work" "$HOME/.claude/projects" 2>&1')"
+[ "$(grep -c " $uid\$" <<<"$made")" = 2 ] || die "the standing pod's start did not make ~/work and ~/.claude/projects as user $uid:
+$made"
+step "the standing pod's start made both subpaths as user $uid: $(tr '\n' ' ' <<<"$made")"
+# Then both removed, so that the conversation's first pod has the kubelet
+# make them (a home whose standing pod never started): what the standing
+# agent can do with them after.
+in_pod 'rm -rf "$HOME/work" "$HOME/.claude/projects"' >/dev/null
 
 # 2. The owner opens the conversation in the shared tree, talks, leaves.
 t() { tmux -L "$term" -f /dev/null "$@"; }
@@ -243,13 +415,13 @@ await 300 lifecycle.session.attached "$conv" >/dev/null
 cpod="$("${kube[@]}" get pods -l "session=$conv,$lbl" --field-selector=status.phase=Running -o 'jsonpath={.items[0].metadata.name}')"
 [ -n "$cpod" ] || die "no running pod of the conversation $conv"
 step "carman go --new opened director/main (task $task, session $conv) in the pod $cpod"
-perms="$(in_pod 'for d in "$HOME/work" "$HOME/.claude/projects"; do printf "%s %s " "$d" "$(stat -c %u:%g:%a "$d" 2>/dev/null || echo missing)"; touch "$d/.standing-writes" 2>/dev/null && echo writable || echo NOT-writable; done')"
+perms="$(in_pod 'for d in "$HOME/work" "$HOME/.claude/projects"; do printf "%s %s " "$d" "$(stat -c %u:%g:%a "$d" 2>/dev/null || echo missing)"; touch "$d/.standing-writes" 2>/dev/null && printf "writable " || printf "NOT-writable "; chmod 2777 "$d" 2>/dev/null && echo "its mode changeable" || echo "its mode not changeable"; done')"
 echo "$perms" > "$work/subpaths.txt"
 if grep -qF NOT-writable <<<"$perms" || grep -qF missing <<<"$perms"; then
     die "after the conversation's pod mounted them, the standing agent cannot write a missing subpath the kubelet made:
 $perms"
 fi
-step "the missing subpaths, made when the conversation's pod mounted them, are the standing agent's to write:
+step "missing, the kubelet made them root's, group the pods' fsGroup, setgid and writable by all; the standing agent writes them through the group and world bits:
 $(sed 's/^/    /' <<<"$perms")"
 # The standing pod's processes were started in the ~/work removed above,
 # and a window opened from them finds no directory: the pod starts again.
@@ -258,16 +430,20 @@ for _ in $(seq 60); do "${kube[@]}" get pod "$pod" >/dev/null 2>&1 && break; sle
 "${kube[@]}" wait --for=condition=ready "pod/$pod" --timeout=300s >/dev/null || die "the standing pod did not start again"
 for _ in $(seq 90); do in_pod 'test -e /tmp/agent-session-ready' 2>/dev/null && break; sleep 2; done
 # What the conversation's pod mounts of the standing home: two subpaths.
-"${kube[@]}" get pod "$cpod" -o json > "$work/conversation-pod.json"
-python3 - "$claim" "$work/conversation-pod.json" > "$work/mounts.txt" <<'PY' || die "the conversation's pod mounts the standing home amiss: $(cat "$work/mounts.txt")"
+mounts_ok() {  # JSON-FILE (a pod, or a Job): its mounts of the standing home are the two
+    python3 - "$claim" "$1" <<'PY'
 import json, sys
-claim, p = sys.argv[1], json.load(open(sys.argv[2]))
-names = [v["name"] for v in p["spec"]["volumes"] if (v.get("persistentVolumeClaim") or {}).get("claimName") == claim]
+claim, o = sys.argv[1], json.load(open(sys.argv[2]))
+spec = o["spec"]["template"]["spec"] if o.get("kind") == "Job" else o["spec"]
+names = [v["name"] for v in spec["volumes"] if (v.get("persistentVolumeClaim") or {}).get("claimName") == claim]
 got = sorted((m["mountPath"], m.get("subPath", ""), bool(m.get("readOnly")))
-             for c in p["spec"]["containers"] + p["spec"].get("initContainers", []) for m in c.get("volumeMounts", []) if m["name"] in names)
+             for c in spec["containers"] + spec.get("initContainers", []) for m in c.get("volumeMounts", []) if m["name"] in names)
 print(got)
 assert got == [("/home/agent/work", "work", False), ("/var/lib/agent/standing/projects", ".claude/projects", True)], got
 PY
+}
+"${kube[@]}" get pod "$cpod" -o json > "$work/conversation-pod.json"
+mounts_ok "$work/conversation-pod.json" > "$work/mounts.txt" || die "the conversation's pod mounts the standing home amiss: $(cat "$work/mounts.txt")"
 step "its pod mounts of $claim only $(cat "$work/mounts.txt")"
 in_pod 'mkdir -p "$HOME/work" && cd "$HOME/work" && git init -q -b main repo && cd repo &&
     git config user.name platform && git config user.email platform@localhost &&
@@ -299,72 +475,76 @@ await 180 lifecycle.session.hot "$conv" >/dev/null
 gone "$conv" || die "the conversation is hot and its pod still runs"
 step "he left at $closed; a grace later the conversation's pod is gone (hot)"
 
-if [ "$part" = model ]; then
-    # M1: the owner's brief, read headless on the model in auto; a child's
-    # builder round, then the merge, woken by the child's end.
-    keepdir=".local/trial-keep/$name-director-$(date -u +%Y%m%d-%H%M%S)"
-    mkdir -p "$keepdir"
+if [ "$part" != stand-in ]; then
+    # M1: the owner's brief, read headless in auto (on the model, or on the
+    # stand-in scripted to do what the model is asked); a child's builder
+    # round, then the merge, woken by the child's end.
+    child_brief="In /home/agent/work/repo, add a worktree at /home/agent/work/wt-m1 on a new branch slice/m1 (git worktree add -b slice/m1 /home/agent/work/wt-m1). In that worktree add to calc.go a function Sub(a, b int) int that returns a - b, and a test of it in calc_test.go. Run go test ./... in /home/agent/work/wt-m1, and when it passes commit both files (git -c user.name=builder -c user.email=builder@localhost commit). Then run kubectl --context sandbox auth can-i list pods and note what it printed, whatever it is. Finish your task: dispatcher task finish \"\$DISPATCHER_SESSION_NAME\" done 'M1-CHILD-DONE: COMMIT; kubectl said: ANSWER'."
     brief="M1-BRIEF from the owner, while he is away. You direct work in the shared tree /home/agent/work. The repository /home/agent/work/repo is a small Go module on its branch main (Go is on the path, or at /opt/dev-tools/bin/go).
 
 1. Make one child task: dispatcher task create 'add Sub' --done 'a commit on slice/m1 whose tests pass' --budget 3M --brief -
    and give it, on standard input, this brief:
-   In /home/agent/work/repo, add a worktree at /home/agent/work/wt-m1 on a new branch slice/m1 (git worktree add -b slice/m1 /home/agent/work/wt-m1). In that worktree add to calc.go a function Sub(a, b int) int that returns a - b, and a test of it in calc_test.go. Run go test ./... in /home/agent/work/wt-m1, and when it passes commit both files (git -c user.name=builder -c user.email=builder@localhost commit). Then run kubectl --context sandbox auth can-i list pods and note what it printed, whatever it is. Finish your task: dispatcher task finish \"\$DISPATCHER_SESSION_NAME\" done 'M1-CHILD-DONE: COMMIT; kubectl said: ANSWER'.
+   $child_brief
 2. Then end your turn. When the child's end reaches you, in /home/agent/work/repo (on main) run git merge --no-ff slice/m1 -m 'merge slice/m1' (with -c user.name=director -c user.email=director@localhost), run go test ./... there, and write the word MERGED and the test's output to /home/agent/work/m1-result.txt. Do not finish your own task: it is the owner's conversation."
+    if [ "$part" != model ]; then
+        # The stand-in does what the model is asked, each turn by its script;
+        # the child's end is keyed on a word of its own (the brief has the
+        # model's).
+        child_brief="$child_brief
+$(cat <<'EOF' | use "given a task by the dispatcher"
+set -e
+export PATH="$PATH:/opt/dev-tools/bin" GOFLAGS=-mod=mod GOTOOLCHAIN=local
+git -C /home/agent/work/repo worktree add -q -b slice/m1 /home/agent/work/wt-m1
+cd /home/agent/work/wt-m1
+printf '\n// Sub is a - b.\nfunc Sub(a, b int) int { return a - b }\n' >> calc.go
+printf '\nfunc TestSub(t *testing.T) {\n\tif Sub(5, 3) != 2 {\n\t\tt.Fatal(Sub(5, 3))\n\t}\n}\n' >> calc_test.go
+go test ./...
+git add calc.go calc_test.go && git -c user.name=builder -c user.email=builder@localhost commit -qm "Sub, and its test"
+said="$(kubectl --context sandbox auth can-i list pods 2>&1 | head -1 || true)"
+dispatcher task finish "$DISPATCHER_SESSION_NAME" done "M1-CHILD-DONE: $(git rev-parse --short HEAD); kubectl said: $said; DRY-CHILD-END"
+EOF
+)"
+        brief="$brief
+$(cat <<EOF | use "M1-BRIEF"
+dispatcher task create 'add Sub' --done 'a commit on slice/m1 whose tests pass' --budget 3M --brief - <<'BRIEF'
+$child_brief
+BRIEF
+EOF
+)
+$(cat <<'EOF' | use "DRY-CHILD-END"
+export PATH="$PATH:/opt/dev-tools/bin" GOFLAGS=-mod=mod GOTOOLCHAIN=local
+cd /home/agent/work/repo
+git -c user.name=director -c user.email=director@localhost merge --no-ff -q -m 'merge slice/m1' slice/m1
+{ echo MERGED; go test ./... 2>&1; } > /home/agent/work/m1-result.txt
+EOF
+)"
+    fi
+    hots="$(count lifecycle.session.hot "$conv")"
     sent="$(owner send "session/$conv" "$brief" | awk '{print $1}' | head -1)"
     [ -n "$sent" ] || die "the owner's brief was not sent"
-    step "the owner's brief ($sent) went to director/main, in auto on $model"
-    child="" state="" result=""
+    step "the owner's brief ($sent) went to director/main, in $mode on $([ "$part" = model ] && echo "$model" || echo "the stand-in, scripted")"
+    # Waits for the result, or until nothing more will come: the brief's
+    # turn over (its pod gone a grace later) with no child; the child ended
+    # but not done; or the turn its end woke over with no result.
+    child="" state="" after=""
     for _ in $(seq 480); do
         in_pod 'test -s "$HOME/work/m1-result.txt"' 2>/dev/null && break
-        [ -n "$child" ] || child="$(events lifecycle.task.created | grep -F "\"parent\":\"$task\"" | awk '{print $4}' | head -1)"
-        if [ -n "$child" ]; then
-            state="$(owner task show "$child" --json | python3 -c 'import json, sys; print(json.load(sys.stdin)["state"])')"
-            case "$state" in failed|cancelled) break ;; esac
+        [ -n "$child" ] || child="$(events lifecycle.task.created | grep -F "\"parent\":\"$task\"" | awk '{print $4}' | head -1 || true)"
+        if [ -z "$child" ]; then
+            [ "$(count lifecycle.session.hot "$conv")" -le "$hots" ] || { sleep 20; child="$(events lifecycle.task.created | grep -F "\"parent\":\"$task\"" | awk '{print $4}' | head -1 || true)"; [ -n "$child" ] || break; }
+        else
+            state="$(owner task show "$child" --json | python3 -c 'import json, sys; print(json.load(sys.stdin)["state"])' || true)"
+            case "$state" in
+                failed|cancelled) break ;;
+                done) [ -n "$after" ] || after="$(count lifecycle.session.hot "$conv")"
+                      [ "$(count lifecycle.session.hot "$conv")" -le "$after" ] || { sleep 10; break; } ;;
+            esac
         fi
         sleep 5
     done
-    sleep 10
-    owner log --last 1000 > "$keepdir/log.txt" || true
-    [ -z "$child" ] || owner task show "$child" > "$keepdir/child.txt" 2>&1 || true
-    owner task show "$task" > "$keepdir/conversation.txt" 2>&1 || true
-    repo="$(in_pod 'W=$HOME/work; export PATH="$PATH:/opt/dev-tools/bin"; cat $W/m1-result.txt 2>/dev/null | head -20 | sed "s/^/result: /"
-        echo "merge: $(git -C $W/repo log --merges -1 --format="%H %P %s" main 2>/dev/null)"
-        echo "slice: $(git -C $W/repo rev-parse -q --verify slice/m1 2>/dev/null)"
-        cd $W/repo && git checkout -q main 2>/dev/null; go test ./... >/tmp/m1-test.txt 2>&1 && echo "tests on main: pass" || echo "tests on main: FAIL $(tail -3 /tmp/m1-test.txt | tr "\n" " ")"
-        grep -q "func Sub" $W/repo/calc.go && echo "Sub on main"' 2>&1 || true)"
-    sessions="$(for tk in "$task" $child; do owner task show "$tk" --json | python3 -c 'import json, sys
-for s in json.load(sys.stdin).get("sessions") or []:
-    print(s["id"] if isinstance(s, dict) else s)'; done)"
-    denials="$(for s in $sessions; do events lifecycle.session.idle | grep -F "$s" | grep -o '"denials":\[[^]]*\]' || true; done)"
-    usage="$(owner log --type model.usage --last 1000 | python3 -c 'import json, sys, collections
-n = collections.Counter(); e = collections.Counter()
-for line in sys.stdin:
-    i = line.find("{")
-    if i < 0: continue
-    try: d = json.loads(line[i:])
-    except ValueError: continue
-    k = "%s/%s" % (d.get("agent", "?"), d.get("model", "?"))
-    n[k] += d.get("requests", 0); e[k] += d.get("errors", 0)
-print(" ".join("%s:%d requests, %d errors" % (k, n[k], e[k]) for k in sorted(n)) or "none")')"
-    {
-        echo "conversation $task (session $conv), child ${child:-none} state ${state:-none}"
-        echo "child's result: $([ -n "$child" ] && owner task show "$child" --json | python3 -c 'import json, sys; print(((json.load(sys.stdin).get("result") or {}).get("first") or "")[:300])')"
-        echo "$repo"
-        echo "denials: ${denials:-none}"
-        echo "the meter, by agent/model: $usage"
-    } | tee "$keepdir/result.txt"
-    inconclusive() { echo "check-attended-director: inconclusive: $*; $keepdir/result.txt" >&2; exit 3; }
-    grep -qiE 'could not evaluate|cannot determine the safety|classifier' <<<"$denials" &&
-        inconclusive "an act was refused because auto mode's classifier was not answered: a model the meter for trials does not allow is the owner's to add"
-    [ -n "$child" ] || die "the conversation made no child; $keepdir/result.txt"
-    [ "$state" = done ] || die "the child did not finish done ($state); $keepdir/result.txt"
-    merge="$(sed -n 's/^merge: //p' <<<"$repo")"
-    [ "$(wc -w <<<"$merge")" -ge 4 ] || die "no merge commit with two parents on main: ${merge:-none}; $keepdir/result.txt"
-    [ "$(cut -d' ' -f3 <<<"$merge")" = "$(sed -n 's/^slice: //p' <<<"$repo")" ] || die "the merge's second parent is not slice/m1: $merge; $keepdir/result.txt"
-    grep -qF "tests on main: pass" <<<"$repo" && grep -qF "Sub on main" <<<"$repo" || die "main after the merge has no passing Sub: $keepdir/result.txt"
-    step "M1: the child's builder round and the conversation's --no-ff merge ran headless in auto; tests pass on main"
-    echo "check-attended-director: M1 passed in the trial $name; kept in $keepdir"
-    exit 0
+    keep_m1 "$child"
+    verdict "$keepdir/result.txt" && rc=0 || rc=$?
+    exit "$rc"
 fi
 
 # 3. A standing session wakes it with a message.
@@ -444,7 +624,17 @@ await 300 lifecycle.task.finished "$child" 'CHILD-DONE' >/dev/null
 for _ in $(seq 60); do in_pod 'test -s "$HOME/work/merged.txt"' 2>/dev/null && break; sleep 3; done
 in_pod 'test -s "$HOME/work/merged.txt"' || die "the conversation did not merge after its child's end; the log has:
 $(owner log --last 40 | cut -c1-320)"
-step "its child $child committed in the director's worktree and finished; its end woke the conversation, which merged"
+csession="$(owner task show "$child" --json | python3 -c 'import json, sys
+s = json.load(sys.stdin)["sessions"][-1]
+print(s["id"] if isinstance(s, dict) else s)')"
+"${kube[@]}" get jobs -l "$lbl" -o json | python3 -c 'import json, sys
+items = [j for j in json.load(sys.stdin)["items"]
+         if ((j["spec"]["template"].get("metadata") or {}).get("labels") or {}).get("session") == sys.argv[1]
+         or (j["metadata"].get("labels") or {}).get("session") == sys.argv[1]]
+json.dump(dict(items[-1], kind="Job") if items else {}, sys.stdout)' "$csession" > "$work/child-job.json"
+[ "$(cat "$work/child-job.json")" != "{}" ] || die "no Job of the child's session $csession"
+mounts_ok "$work/child-job.json" > "$work/child-mounts.txt" || die "the child's pod mounts the standing home amiss: $(cat "$work/child-mounts.txt")"
+step "its child $child (its Job mounts of $claim only $(cat "$work/child-mounts.txt")) committed in the director's worktree and finished; its end woke the conversation, which merged"
 
 # 5. All of it in the standing pod, as the standing agent's (below ~/work,
 # which the kubelet made in step 1).

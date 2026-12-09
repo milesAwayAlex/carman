@@ -195,7 +195,8 @@ keeps it.
 This ADR first guessed it would be root's and closed to the standing
 agent. The trial found otherwise (2026-12-09, k3s, the pod's `fsGroup`
 10001): both were made `root:10001`, mode `2777`. That is setgid and
-writable by all, so the standing agent writes them. The standing pod's
+writable by all, so the standing agent writes them, though it cannot
+change their mode. The standing pod's
 start now makes both itself (`agent-session`), so the kubelet makes
 neither unless the director's pod starts first. The trial removes both
 before the conversation's first pod and checks that the standing agent
@@ -431,10 +432,29 @@ Each slice is on its own `slice/` branch and merged when `scripts/test.sh
    - `trial.sh` now names a claim a StatefulSet makes as
      `TEMPLATE-PREFIXSET-N`, so `workFrom` mounts the standing home in a
      trial.
-   - The model part is M1 as above: the owner's brief by message, its
-     verdict from the merge on main (both parents, `slice/m1` second) and
-     `go test` there run by the check itself. It is inconclusive where a
-     denial says the classifier was not answered.
+   - The stand-in part first checks that the standing pod's start made
+     both subpaths as its own user (`agent-session` makes
+     `.claude/projects` beside `work`). The child's Job is checked for the
+     same two mounts as the conversation's pod.
+   - The model part is M1 as above: the owner's brief by message. Its
+     verdict comes from the merge on main (both parents, `slice/m1`
+     second, that commit the child's) and `go test` there, run by the
+     check itself. It is inconclusive (exit 3) when the transcripts show
+     acts auto mode's classifier could not judge, or when the meter or the
+     model's API answered with errors (`model.usage` errors,
+     `session.cut`) before the merge. It says which.
+   - The first M1 run (2026-12-09) ended at the script's own error, a
+     `grep` with nothing to match under `pipefail`, with no verdict. Since
+     then:
+     - a failure of the script says its line;
+     - every part keeps the log, the tasks and the standing tree before
+       the trial goes;
+     - `model-dry` runs every line of the model part on the stand-in,
+       scripted to do what the model is asked, and passes;
+     - `model-dry-auto` does the same in auto, where the stand-in's
+       classifier answers nothing, and ends inconclusive;
+     - `--verdict` reads a kept result alone, and `scripts/test.sh` tries
+       each pass, fail and inconclusive way.
 
    About 400 lines.
 3. **Owner-side.** The entry, the lists and the values above; the
