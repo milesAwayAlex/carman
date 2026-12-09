@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"carman/internal/dispatch/budget"
 	"carman/internal/dispatch/lifecycle/records"
 	"carman/internal/dispatch/message"
 )
@@ -194,5 +195,153 @@ func TestR10AMessageThatNeverWaits(t *testing.T) {
 	recs, _ := s.Store.Unmarked(ctx, []string{"session/sess-e"}, "delivered", 10)
 	if len(recs) != 0 {
 		t.Errorf("the message for the session not running waits: %d", len(recs))
+	}
+}
+
+// TestR7AMessagesTaskCountsWithTaskCreateOnPostgres (ADR 0117): on
+// Postgres, a message's task made for agent/desk and the desk's own top-
+// level task count in one day of its grant, a task made of a message
+// routed again is not counted twice, and past the count both are refused.
+func TestR7AMessagesTaskCountsWithTaskCreateOnPostgres(t *testing.T) {
+	s, _ := lifecycle(t)
+	ctx := context.Background()
+	s.Creators = map[string]budget.Grant{"desk": {Items: 2, Budget: 8_000_000}}
+	s.Writers = map[string][]string{"lead": {"desk"}}
+	desk := message.Caller{Agent: "desk", Pod: "agent-desk-0"}
+	own, err := s.Create(ctx, desk, records.NewTask{Title: "by task create", Done: "d", Agent: "lead", Session: "sess-d"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg := records.NewTask{ID: "message/m1", Title: "lead this", Agent: "lead", Message: "m1"}
+	tk, err := s.CreateFor(ctx, "desk", "sess-d", msg)
+	if err != nil || tk.Creator != "agent/desk" || tk.Budget != 8_000_000 {
+		t.Fatalf("the message's task: %+v %v", tk, err)
+	}
+	if again, err := s.CreateFor(ctx, "desk", "sess-d", msg); err != nil || again.ID != tk.ID {
+		t.Fatalf("routed again: %+v %v", again, err)
+	}
+	if err := s.MayStart(ctx, "desk"); !errors.Is(err, records.ErrForbidden) || !strings.Contains(err.Error(), "made 2 top-level tasks") {
+		t.Errorf("at its count (%s and %s): %v", own.ID, tk.ID, err)
+	}
+	if _, err := s.CreateFor(ctx, "desk", "sess-d", records.NewTask{ID: "message/m2", Title: "more", Agent: "lead", Message: "m2"}); !errors.Is(err, records.ErrForbidden) {
+		t.Errorf("a message past the count: %v", err)
+	}
+	if _, err := s.Create(ctx, desk, records.NewTask{Title: "more", Done: "d", Agent: "lead", Session: "sess-d"}); !errors.Is(err, records.ErrForbidden) {
+		t.Errorf("task create past the count: %v", err)
+	}
+}
+
+// TestR2ARefusalAtTheRoutingIsToldWhereItCostsNoRun (ADR 0117): a
+// message refused as it is routed is told to an interactive sender, and to
+// a headless one only if it runs: a run that ended is not started again to
+// hear it, nor anything for a sender with no session. A timed message is
+// checked again when it is sent; an answer to an agent by name starts a
+// task as any message to it does.
+func TestR2ARefusalAtTheRoutingIsToldWhereItCostsNoRun(t *testing.T) {
+	s, cl, inst := messaging(t)
+	ctx := context.Background()
+	cl.agents["life"] = message.AgentInfo{Name: "life", Class: "agent-life", Deadline: time.Hour}
+	lc := &fakeLifecycle{ended: map[string]bool{}, timeout: time.Hour}
+	s.Lifecycle = lc
+	s.Writers = map[string][]string{"life": {"desk", "trial"}, "trial": {"life"}}
+	grant := map[string]bool{"desk": true, "trial": true}
+	s.MayStart = func(_ context.Context, agent string) error {
+		if grant[agent] {
+			return nil
+		}
+		return fmt.Errorf("%w: agent/%s has no grant (addsItems)", message.ErrForbidden, agent)
+	}
+	d := pod("desk", "pod-d")
+	start(t, s, cl, d, "sess-d", "front", message.Idle)
+	h := pod("trial", "pod-h")
+	cl.set(h.Pod, true)
+	if err := s.Present(ctx, h, message.Presence{Session: "sess-h", Kind: "headless", State: message.Busy}); err != nil {
+		t.Fatal(err)
+	}
+	// Sent within the grant as read at the send, routed after its run has
+	// ended, past the grant then.
+	lc.notYet = 1
+	res, err := s.Send(ctx, h, "sess-h", "life", "two in one run", "")
+	if err != nil || res.State != "waiting" {
+		t.Fatalf("the headless sender's message: %+v %v", res, err)
+	}
+	cl.set(h.Pod, false)
+	lc.forbid = "agent/trial has made 2 top-level tasks in the last 24 hours (addsItems: 2)"
+	if detail, err := s.Route(ctx, sentMessage(t, inst, res.ID)); err != nil || !strings.Contains(detail, "refused") {
+		t.Fatalf("routed past the grant: %q %v", detail, err)
+	}
+	if st, _ := s.Status(ctx, message.Caller{Owner: true}, res.ID); st.State != "refused" {
+		t.Errorf("its status: %s", st.State)
+	}
+	if len(lc.made) != 0 {
+		t.Errorf("a task, or a run for the sender, was made: %v", lc.made)
+	}
+	// The notice was not kept for the run that ended.
+	if recs, _ := inst.Unmarked(ctx, []string{"session/sess-h"}, "delivered", 10); len(recs) != 0 {
+		t.Errorf("the notice for a headless sender waits for it: %d", len(recs))
+	}
+	sentTo := func(to string) []message.Message {
+		var out []message.Message
+		recs, _ := inst.EventsOf(ctx, 0, message.TypeSent, 1000)
+		for _, r := range recs {
+			var m message.Message
+			if json.Unmarshal(r.Data, &m) == nil && m.From == "dispatcher" && m.To == to {
+				out = append(out, m)
+			}
+		}
+		return out
+	}
+	if ms := sentTo("session/sess-h"); len(ms) != 1 || !ms[0].IfRunning {
+		t.Errorf("the headless sender's notice: %+v; want one that never waits", ms)
+	}
+	// An interactive sender is told by an ordinary message.
+	res, err = s.Send(ctx, d, "sess-d", "life", "and this", "")
+	if err != nil || res.State != "refused" {
+		t.Fatalf("the desk's message: %+v %v", res, err)
+	}
+	if ms := sentTo("session/sess-d"); len(ms) != 1 || ms[0].IfRunning {
+		t.Errorf("the interactive sender's notice: %+v", ms)
+	}
+	// A sender with no session is not told by a message.
+	lp := pod("life", "life-pod-1")
+	cl.set(lp.Pod, true)
+	ask, err := s.Send(ctx, lp, "", "trial/sess-h", "what is 2+2?", "")
+	if err != nil || ask.State == "refused" {
+		t.Fatalf("the lifecycle pod's question: %+v %v", ask, err)
+	}
+	lc.forbid = ""
+	// An answer to agent/life starts a task under the answerer's grant:
+	// refused at the send without one.
+	grant["trial"] = false
+	cl.set(h.Pod, true)
+	res, err = s.Send(ctx, h, "sess-h", "", "4", ask.ID)
+	if err != nil || res.State != "refused" || !strings.Contains(res.Detail, "addsItems") {
+		t.Errorf("an answer to agent/life from an agent with no grant: %+v %v", res, err)
+	}
+	if m := (message.Message{From: "session/sess-h", Agent: "trial", Answers: ask.ID, To: "agent/life"}); !message.StartsUnderGrant(m) {
+		t.Errorf("an answer to an agent by name does not start under its grant")
+	}
+	lc.forbid = "past it"
+	grant["trial"] = true
+	if res, err := s.Send(ctx, h, "sess-h", "", "4", ask.ID); err != nil || res.State != "refused" || len(sentTo("agent/life")) != 0 {
+		t.Errorf("an answer refused at the routing: %+v %v; told agent/life %d", res, err, len(sentTo("agent/life")))
+	}
+	lc.forbid = ""
+
+	// A timed message passes when asked for, and is refused when it is
+	// sent past the grant.
+	now := time.Now()
+	s.Now = func() time.Time { return now }
+	timed, err := s.SendAt(ctx, d, "sess-d", "agent/life", "remind the lead", "1m", message.SendOptions{})
+	if err != nil {
+		t.Fatalf("a timed message within the grant: %v", err)
+	}
+	grant["desk"] = false
+	now = now.Add(2 * time.Minute)
+	if err := s.SendDue(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, done, ok, err := s.TimedStatus(ctx, timed.ID); err != nil || !ok || done == nil || done.How != "refused" || !strings.Contains(done.Why, "addsItems") {
+		t.Errorf("the timed message, sent past the grant: %+v %v %v", done, ok, err)
 	}
 }

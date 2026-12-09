@@ -125,10 +125,11 @@ type Message struct {
 
 // StartsUnderGrant says whether a message, to a lifecycle agent by name,
 // makes a task under its sender agent's grant (ADR 0117): an agent's own
-// message, not the owner's or his machine's, not an answer, and not one
-// the dispatcher vouched for or sent itself.
+// message, not the owner's or his machine's, nor one the dispatcher
+// vouched for or sent itself. An answer to an agent by name is one too: it
+// would start a task as any message to it does.
 func StartsUnderGrant(m Message) bool {
-	return m.From != Owner && !m.Host && !m.Vouched && m.Answers == "" && m.Agent != "" && m.Agent != "dispatcher"
+	return m.From != Owner && !m.Host && !m.Vouched && m.Agent != "" && m.Agent != "dispatcher"
 }
 
 // Cause is an event of the log that made the dispatcher do something: its
@@ -749,16 +750,37 @@ func (s *Service) send(ctx context.Context, c Caller, session, given, body, answ
 	return Result{ID: m.ID, To: to, State: "waiting", Detail: detail}, nil
 }
 
+// tellSender tells a message's sender something of it where telling costs
+// no run, as tellWaited does: a session that runs, or an interactive one
+// (opened for it, or taking it when next opened); a run that sent it and
+// ended is not started again, nor anything for a sender with no session.
+// It is on the message's record either way.
+func (s *Service) tellSender(ctx context.Context, m Message, body string) error {
+	kind, id := Split(m.From)
+	if kind != "session" {
+		return nil
+	}
+	x, ok, err := s.Store.GetSession(ctx, id)
+	if err != nil || !ok {
+		return err
+	}
+	if x.Kind == "interactive" {
+		return s.fromDispatcher(ctx, m.From, body, Cause{})
+	}
+	return s.fromDispatcherOf(ctx, Message{To: m.From, Body: body, IfRunning: true}, Cause{})
+}
+
 // refusedRouted begins what a message refused as it was routed says.
 const refusedRouted = "refused as it was routed: "
 
 // startRule is why an agent's message to an agent whose work is tasks,
 // by name, may not start one (ADR 0117), or "": a session of that agent
-// writes to it by name never, and another agent within its grant only.
-// The owner, his machine and an answer are not asked.
+// writes to it by name never, and another agent within its grant only,
+// an answer to it by name as well. The owner and his machine are not
+// asked.
 func (s *Service) startRule(ctx context.Context, c Caller, to, answers string) (string, error) {
 	kind, agent := Split(to)
-	if c.Owner || c.Host || answers != "" || kind != "agent" || s.Lifecycle == nil || !s.Lifecycle.Runs(agent) {
+	if c.Owner || c.Host || kind != "agent" || s.Lifecycle == nil || !s.Lifecycle.Runs(agent) {
 		return "", nil
 	}
 	if c.Agent == agent {
@@ -1101,7 +1123,7 @@ func (s *Service) startTask(ctx context.Context, m Message, agent string) (strin
 			return "", rerr
 		}
 		body := fmt.Sprintf("Your message %s to %s was refused as it was routed, and started no task: %s\n\nIt began: %s", m.ID, m.To, why, firstWords(m.Body, 200))
-		if terr := s.fromDispatcher(ctx, m.From, body, Cause{}); terr != nil {
+		if terr := s.tellSender(ctx, m, body); terr != nil {
 			return "", terr
 		}
 		return refusedRouted + why, nil
