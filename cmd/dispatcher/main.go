@@ -1127,9 +1127,12 @@ func serve(ctx context.Context) error {
 			status: func(ctx context.Context, id string) (message.Status, error) {
 				return messages.Status(ctx, queueOwner, id)
 			}}
-		// An item sent to an agent under the session lifecycle is its task.
+		// An item sent to an agent under the session lifecycle is its task,
+		// which its budget bounds; nothing else has one.
+		priorities.Tasks = func(string) bool { return false }
 		if sessions != nil {
 			q.task, q.cancel, q.lifecycle = sessions.taskOfMessage, sessions.cancelTask, sessions.cfg.Runs
+			priorities.Tasks = sessions.cfg.Runs
 		}
 		priorities.Held, priorities.Stopping, priorities.QueueAgent, priorities.QueueAgents = q.Held, q.Stopping, qc.Agent, qc.Agents
 		logger.Info("working through the owner's queue", "agent", qc.Agent, "agents", qc.Agents, "running", qc.Running, "model", qc.Model, "strongest", qc.Strongest)

@@ -369,7 +369,8 @@ func TestR2AQueuedItemTakesItsTasksFinish(t *testing.T) {
 // queue's own. Each is recorded with the agent it went to; one sent to a
 // lifecycle agent is its task, made with the item's budget, which the
 // queue waits on, and one sent to a job agent is not. An item for an agent
-// the queue no longer sends to fails, saying so, and is not sent.
+// the queue no longer sends to waits, saying why, and is not sent. Put
+// back, the lead's item's task is cancelled; the job agent's has none.
 func TestR2AQueuedItemGoesToTheAgentItNames(t *testing.T) {
 	ctx := context.Background()
 	l := &queueLog{tasks: map[string]dispatch.TaskStatus{}, now: time.Date(2026, 12, 9, 6, 0, 0, 0, time.UTC)}
@@ -402,10 +403,15 @@ func TestR2AQueuedItemGoesToTheAgentItNames(t *testing.T) {
 		t.Fatalf("the queue's agents: %+v %v", cfg.Agents, err)
 	}
 	list.QueueAgents = cfg.Agents // spare is taken off after it was named
+	var cancelled []string
 	q := &queueRunner{cfg: cfg, list: list, store: l, now: now,
 		log:  slog.New(slog.NewTextHandler(io.Discard, nil)),
 		hold: func(context.Context, string) (bool, string) { return false, "" },
-		task: w.taskOfMessage, cancel: w.cancelTask, lifecycle: w.cfg.Runs,
+		task: w.taskOfMessage, lifecycle: w.cfg.Runs,
+		cancel: func(ctx context.Context, id, why string) error {
+			cancelled = append(cancelled, id)
+			return w.cancelTask(ctx, id, why)
+		},
 		send: func(ctx context.Context, id, to, body string, o message.SendOptions) error {
 			sentTo[id] = to
 			statuses[id] = message.Status{Message: message.Message{ID: id}}
@@ -429,14 +435,14 @@ func TestR2AQueuedItemGoesToTheAgentItNames(t *testing.T) {
 	for _, it := range append(v.Streams[0].Items, v.Streams[0].Recent...) {
 		got[it.Title] = it
 	}
-	if it := got["for the default"]; it.State != budget.Started || it.Agent != "builder" || strings.Contains(it.Note, "waits for task") {
+	if it := got["for the default"]; it.State != budget.Started || it.Agent != "" || it.SentTo != "builder" || strings.Contains(it.Note, "waits for task") {
 		t.Errorf("the default's item: %+v", it)
 	}
-	if it := got["for the lead"]; it.State != budget.Started || it.Agent != "lead" || !strings.Contains(it.Note, "waits for task "+tasks[0].ID) {
+	if it := got["for the lead"]; it.State != budget.Started || it.Agent != "lead" || it.SentTo != "lead" || !strings.Contains(it.Note, "waits for task "+tasks[0].ID) {
 		t.Errorf("the lead's item: %+v", it)
 	}
-	if it := got["for one taken off"]; it.State != budget.Failed || !strings.Contains(it.Note, "does not send items to agent spare now (queue.agents: builder, lead)") {
-		t.Errorf("the item for an agent taken off: %+v", it)
+	if it := got["for one taken off"]; it.State != budget.Waiting || !strings.Contains(q.Held(ctx, it), "does not send items to agent spare now (queue.agents: builder, lead)") {
+		t.Errorf("the item for an agent taken off: %+v, held: %s", it, q.Held(ctx, it))
 	}
 	started, _ := q.started(ctx)
 	for _, s := range started {
@@ -460,5 +466,32 @@ func TestR2AQueuedItemGoesToTheAgentItNames(t *testing.T) {
 		if it.Title == "for the default" && it.State != budget.Started {
 			t.Errorf("the default's item, whose run has not answered: %+v", it)
 		}
+	}
+	// Put back to wait: the lead's item's open task is cancelled, and the
+	// job agent's item has no task to cancel.
+	list.Stopping = q.Stopping
+	if _, err := list.Change(ctx, owner, budget.Change{Priority: "general", Title: "lead again", Agent: "lead"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.Pass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(tasks) != 2 || len(cancelled) != 0 {
+		t.Fatalf("the second lead item: tasks %d, cancelled %v", len(tasks), cancelled)
+	}
+	v, _ = list.View(ctx, owner)
+	for _, it := range v.Streams[0].Items {
+		if it.State != budget.Started {
+			continue
+		}
+		if _, err := list.Change(ctx, owner, budget.Change{ID: it.ID, State: budget.Waiting}); err != nil {
+			t.Fatalf("putting %s back: %v", it.ID, err)
+		}
+	}
+	if len(cancelled) != 1 || cancelled[0] != tasks[1].ID {
+		t.Errorf("put back, the tasks cancelled: %v; want only the lead's %s", cancelled, tasks[1].ID)
+	}
+	if tk, _, _ := rec.Task(ctx, tasks[1].ID); tk.State != records.Cancelled {
+		t.Errorf("the lead's item's task, put back: %s", tk.State)
 	}
 }

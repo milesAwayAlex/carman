@@ -379,13 +379,9 @@ func (q *queueRunner) Pass(ctx context.Context) error {
 			if it.State != budget.Waiting {
 				continue
 			}
-			if agent := q.agent(it); agent != q.cfg.Agent && !slices.Contains(q.cfg.Agents, agent) {
-				// Named while the installation sent to it, and not sent
-				// where it no longer does.
-				note := fmt.Sprintf("the queue does not send items to agent %s now (queue.agents: %s)", agent, strings.Join(q.cfg.Agents, ", "))
-				if _, err := q.list.ChangeAs(ctx, budget.ByQueue, budget.Change{ID: it.ID, State: budget.Failed, Note: note}); err != nil {
-					return err
-				}
+			if q.unsent(it) != "" {
+				// Named while the installation sent to it: it waits until
+				// the queue sends there again, or the owner drops it.
 				continue
 			}
 			model := q.model(it)
@@ -409,9 +405,11 @@ func (q *queueRunner) start(ctx context.Context, it budget.Item, model string) e
 	note := "on " + or(model, "the agent's own model") + map[bool]string{true: ", effort " + q.effort(it)}[q.effort(it) != ""]
 	if q.tasks(agent) {
 		note += "; waits for task " + TaskOfMessage(id) + " to finish"
+	} else if it.Budget > 0 {
+		note += "; its budget bounds nothing: agent " + agent + "'s runs are not tasks"
 	}
 	// The agent it goes to, on the item: its work to finish (ADR 0117).
-	if _, err := q.list.ChangeAs(ctx, budget.ByQueue, budget.Change{ID: it.ID, State: budget.Started, Agent: agent, Note: note}); err != nil {
+	if _, err := q.list.ChangeAs(ctx, budget.ByQueue, budget.Change{ID: it.ID, State: budget.Started, SentTo: agent, Note: note}); err != nil {
 		return err
 	}
 	if _, err := q.store.Claim(ctx, dispatch.Event{ID: TypeQueueStarted + "/" + it.ID + "/" + id, Type: TypeQueueStarted, Source: "dispatcher", Subject: it.ID, Time: q.now(), Data: data}); err != nil {
@@ -437,8 +435,21 @@ func (q *queueRunner) start(ctx context.Context, it budget.Item, model string) e
 	return nil
 }
 
+// unsent is why the queue does not send an item to the agent it names
+// now, or "": that agent is not in queue.agents any more.
+func (q *queueRunner) unsent(it budget.Item) string {
+	agent := q.agent(it)
+	if agent == q.cfg.Agent || slices.Contains(q.cfg.Agents, agent) {
+		return ""
+	}
+	return fmt.Sprintf("the queue does not send items to agent %s now (queue.agents: %s); it waits until it does, or the owner drops it", agent, strings.Join(q.cfg.Agents, ", "))
+}
+
 // Held is why an item that waits is not started now; empty when it is next.
 func (q *queueRunner) Held(ctx context.Context, it budget.Item) string {
+	if why := q.unsent(it); why != "" {
+		return why
+	}
 	if held, why := q.hold(ctx, q.model(it)); held {
 		return why
 	}
