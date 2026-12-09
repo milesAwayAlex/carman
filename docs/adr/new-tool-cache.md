@@ -33,11 +33,16 @@ What the image's copy gave, and a replacement must not weaken:
    architecture (`assets`), the release's checksum file (`checksums`,
    sha256sum's format), the smoke test (`smoke`, the arguments the new
    binary is run with), and optionally `minAge` (a release younger than
-   this is not taken yet), `pin` (a version to hold) and `keep` (versions
-   kept, 5 unless said). The chart refuses a word it does not know, a
-   name that is no command's, and a pin that YAML reads as a number. With
-   no tool listed nothing is rendered: the render is byte for byte what it
-   was.
+   this is not taken yet), `pin` (a version to hold), `skip` (versions
+   never taken) and `keep` (versions kept, 5 unless said). The chart
+   refuses what the job would: a word it does not know, a name that is no
+   command's or is one of the platform's own commands (`cmem`,
+   `dispatcher`, `sh`, `claude`, `agent-...`: a wrapper first on PATH
+   would put a downloaded binary in their place), a repository with a `.`
+   or `..` part, and a pin or skip that is not a version (or that YAML
+   reads as a number). `toolCache.stageMiB` (2048) is the room a run's
+   downloads have together. With no tool listed nothing is rendered: the
+   render is byte for byte what it was.
 
 2. **The job.** A CronJob `tool-cache`, hourly by default, started by the
    dispatcher where it is on (its CronJob a suspended template, ADR 0059)
@@ -47,38 +52,62 @@ What the image's copy gave, and a replacement must not weaken:
      API through the egress proxy which version each tool should be at,
      downloads the binary and the checksum file of that release to an
      emptyDir, and checks the one against the other. It writes a plan.
+     Each tool has five minutes, so that a stalled answer holds up only
+     that tool; the downloads of a run together stay within `stageMiB`
+     (the emptyDir's size, past which the pod would be evicted), and a
+     tool that would pass it is not taken that run.
    - `smoke` runs each downloaded binary with its smoke test, in a
      process group of its own that is ended when the test ends or its
-     minute is up. It mounts the staging directory read-only and no
-     volume, and can write only its scratch directory and the results;
-     these are emptied and written anew after the last test, so that one
-     binary cannot mark another as passed. It is not given the proxy's
-     address, but shares the pod's network, so a binary that looks for
-     the proxy finds it, as it would in any agent's pod.
+     minute is up. It is the subreaper of what it runs, so that a process
+     that leaves the group (`setsid`) is still handed to it, and after
+     each test it ends every process left under it (and, as the
+     container's first process, every other one in the container). It
+     mounts the staging directory read-only and no volume, and can write
+     only its scratch directory and the results; these are emptied and
+     written anew after the last test and everything it started has
+     ended, so that one binary cannot mark another as passed. It is not
+     given the proxy's address, but shares the pod's network (containers
+     of a pod cannot be parted), so a binary that looks for the proxy
+     finds it and is given what the proxy gives any agent's pod for the
+     code host. That is no more than the same binary has in every agent's
+     pod once placed; the meter refuses the job's pod the model, as it
+     is no agent's.
    - `place` is the only container that mounts the volume to write, and
      runs only this project's code. It copies what passed to
      `TOOL/.incoming-*`, checks its sha256 against what `fetch` checked,
      renames the directory to `TOOL/VERSION` (the binary `TOOL/VERSION/TOOL`,
      mode 0555, with `release.json` saying where it came from), then
      points `TOOL/current` at it by renaming a new link over the old one.
-     It keeps the newest `keep` versions, and current and the pin
+     It makes room before it places (the newest `keep` less one stay),
+     and keeps the newest `keep` versions, and current and the pin
      whatever their age. It moves current to a lower version only for a
-     pin, checked again under its lock, so that a plan made before
-     another run moved current does not take it back.
+     pin or away from a skipped version, checked again under its lock,
+     so that a plan made before another run moved current does not take
+     it back. A version on the volume whose `release.json` names another
+     repository, tag or asset than the values now do (a fork changed for
+     the upstream, a `-musl` asset for the plain one) is fetched again,
+     and the new directory takes the old one's place by an exchange
+     (`renameat2`), so that a current naming it never dangles.
 
    The version is the pin when there is one; otherwise the highest
    version among the releases that match the tag, are not drafts or
-   pre-releases, are older than `minAge` and already have the asset (a
-   release's assets are uploaded after it is published). It is never
-   lower than current without a pin. A pin that is on the volume needs
-   nothing of the code host. A tool that fails at any step is said in the
+   pre-releases or skipped, are older than `minAge` and already have both
+   the asset and the checksum file (a release's assets are uploaded after
+   it is published). Releases are read a hundred at a time, up to ten
+   pages, until a page has one that may be taken. It is never lower than
+   current without a pin, unless current is skipped. A pin that is on the
+   volume, from where the values say, needs nothing of the code host. A tool that fails at any step is said in the
    log and keeps its current; the other tools go on; the run fails. Each
    run says, a line per tool, what it did (`scripts/deploy.sh CONTEXT
    tools log`).
 
 3. **Trust.** The binary and the checksum file come from the same release,
-   through the API's asset addresses on the API's own host (the host's
-   redirect to its storage is followed), with the credential the egress
+   through the API's asset addresses on the API's own host and under the
+   tool's own repository's assets (`API/repos/OWNER/NAME/releases/assets/`,
+   the repository without case, nothing that climbs out of it), so that a
+   listing cannot point both at another repository's; the host's
+   redirect to its storage is followed, never from https to http. They
+   are fetched with the credential the egress
    proxy already holds for that host (`egress.credentials`). The job holds
    no credential, no token of its account, and no token for the dispatcher
    or memory. That is the same trust as the owner's download with the same
@@ -100,21 +129,37 @@ What the image's copy gave, and a replacement must not weaken:
    that name on PATH: the binary baked in the image. No tool's name is in
    the image.
 
-5. **The Job policy.** Where tools are listed the dispatcher's Job policy
-   (ADR 0099) admits the claim in a session's Job and in a template's,
-   and the account `tool-cache` for a template's Job only. Two rules are
-   added: every Job but one as `tool-cache` mounts the claim read-only,
-   the claim and every mount, and takes it as no device; and a Job as
-   `tool-cache` has no token of its account, no secret, no variable from
-   elsewhere, and no volume but the claim, emptyDirs and ConfigMaps, and
-   its containers run exactly the three steps of the template, with no
-   arguments added, from the job's image. A dispatcher that went wrong
-   could otherwise run a command of its choice with the claim writable,
-   and so put code in every agent's pod. A
-   session may mount nothing more than before but this volume, read-only.
+5. **The Job policy.** Where tools are listed (and the dispatcher is on)
+   the dispatcher's Job policy (ADR 0099) is rendered whatever
+   `dispatcher.jobPolicy` says, as it is with a lifecycle agent and
+   `sessions.deletePolicy`: what agents run rests on it. It admits the
+   claim in a session's Job and in a template's, and the account
+   `tool-cache` for a template's Job only. Two rules are added: every Job
+   but one as `tool-cache` mounts the claim read-only, the claim and
+   every mount, and takes it as no device; and a Job as `tool-cache` is
+   exactly what its template makes. The template's pod is one value
+   (`toolCache.pod`), which `tool-cache.yaml` renders and the policy
+   compares with: the containers by name and order (`fetch`, `smoke`,
+   then `place`), each with its command, from the job's image, its
+   variables (`TOOL_CACHE`, which names the repositories, the host, the
+   architecture and the room, and the proxy's) and its mounts with their
+   read-only; the volumes by name and kind, the configuration by its
+   ConfigMap's name. Nothing more: no argument, no variable from
+   elsewhere, no lifecycle hook, probe or sidecar (which would run beside
+   `place` with the volume writable), no token of its account, and no
+   process namespace shared between the steps (through which a binary
+   under test could reach `place`'s mounts). The dispatcher's own plain
+   `TASK_` variables are let through; nothing of the job reads them. A
+   dispatcher that went wrong could otherwise run a command of its
+   choice with the claim writable, or the job's own commands steered to
+   another repository or host, or the download's smoke test with the
+   volume writable, and so put code in every agent's pod. A session may
+   mount nothing more than before but this volume, read-only.
 
 6. **The volume.** One claim, `tool-cache`, `ReadWriteOnce` unless
-   `toolCache.volume.accessMode` says otherwise, 2Gi. As with the
+   `toolCache.volume.accessMode` says otherwise, 2Gi: it holds `keep`
+   versions of each tool (and current and the pin where they are older),
+   so at least `keep` times the largest binary, for each tool. As with the
    sessions' caches (ADR 0099) and a shared work tree (ADR 0119),
    `ReadWriteOnce` lets every pod on one node mount it: on a cluster of
    several nodes every agent's pod is held to the volume's node, and an
@@ -126,6 +171,10 @@ What the image's copy gave, and a replacement must not weaken:
    (`scripts/deploy.sh CONTEXT tools run`, which can be run alone), and
    current moves back within a minute without the code host when the
    version is among those kept. Removing the pin follows the newest again.
+   Because current never goes down by itself, a release with a mistaken
+   or hostile high version (99.0.0) would stay current after the pin is
+   removed; `skip` names it, and current then goes down to the newest
+   version that is not skipped, with or without a pin.
 
 ## Consequences
 
@@ -151,10 +200,11 @@ What the image's copy gave, and a replacement must not weaken:
 - On a volume shared between nodes (ReadWriteMany over NFS) a process on
   another node that runs a version just pruned may fail; a local volume
   keeps a file that is open. `keep` is how long a version stays.
-- A volume too small for `keep` versions and one more stops taking new
-  ones (the run fails and says so; current stays). Two gibibytes hold
-  five versions of a binary of a few hundred megabytes. A tool taken out
-  of the values is left on the volume, unused.
+- A volume too small for `keep` versions stops taking new ones (the run
+  fails and says so; current stays). Two gibibytes hold five versions of
+  a binary of a few hundred megabytes. Room is made before a version is
+  placed: if placing it then fails, one version fewer is kept until the
+  next run. A tool taken out of the values is left on the volume, unused.
 - The pods that mount the claim wait for it where it cannot be attached
   (a claim of another node). On the local cluster of one node nothing
   waits.
@@ -162,9 +212,11 @@ What the image's copy gave, and a replacement must not weaken:
   same tool to keep a sign-in (they run in the proxy's pod, beside the
   credentials, and should not run what a job fetches by itself), and the
   dreamer's pods. Both keep the image's copy.
-- The policy's rules are checked by `internal/chartcheck` (they are
-  rendered only with a tool listed), with server dry runs by
-  `scripts/check-dispatcher-admission.sh`, and the job end to end by
+- The policy's rules are checked by `internal/chartcheck` (rendered only
+  with a tool listed; what they hold the job to is compared with the
+  rendered CronJob), with server dry runs by
+  `scripts/check-dispatcher-admission.sh` (the job as its template makes
+  it, and sixteen changes of it), and the job end to end by
   `scripts/check-tool-cache.sh` (`--local` on the machine, in
   `scripts/test.sh`; `CONTEXT` in the sandbox).
 

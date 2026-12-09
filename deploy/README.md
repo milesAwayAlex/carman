@@ -841,14 +841,25 @@ name, the image's own copy until the first run.
 To go back to a version: set `pin: "VERSION"` on the tool and deploy. That
 restarts nothing, and the run at the end of the deploy moves current back
 (from the volume, without the code host, when it is one of the five kept).
-Delete the pin to follow the newest again.
+Delete the pin to follow the newest again. A release with a wrong high
+version stays current (current never goes down by itself): name it in
+`skip: ["VERSION"]` and current goes down to the newest that is not
+skipped. Changing a tool's repository or asset fetches a version already on
+the volume again from the new source.
+
+With a tool listed the dispatcher's Job policy (`dispatcher.jobPolicy`) is
+on whatever that says: it holds every Job to mounting the volume
+read-only, and the tool cache's own Job to exactly what its template makes.
+Size the volume for `keep` versions of each tool, and `toolCache.stageMiB`
+(2048) for one run's downloads together.
 
 The first deploy that lists a tool restarts the dispatcher, whose
-schedules gain the job, and nothing else. Agents' templates gain the
+schedules gain the job, and nothing else; it changes the Job policy (or
+makes it, where it was not on). Agents' templates gain the
 volume: the next Jobs and sessions mount it, and a standing agent mounts it
 when it is next restarted (`scripts/deploy.sh CONTEXT agent restart NAME`);
 until then it runs the image's copy. A deploy that changes only a tool's
-pin, minAge or keep changes the job alone; one that adds a tool changes
+pin, skip, minAge or keep changes the job and the Job policy alone; one that adds a tool changes
 agents' templates too (the names they are told), and restarts nothing.
 
 ## The warm image
