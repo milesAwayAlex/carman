@@ -75,7 +75,14 @@ for c in 'real questions|Merged two entries.\n\n## Questions for the owner\n\n1.
     'none this run|## Questions for the owner\n- None this run.\n|' \
     'no questions as an item|## Questions for the owner\n- No questions for the owner.\n|' \
     'none this time|## Questions for the owner\nNone this time.\n|' \
-    'an empty heading|## Questions for the owner\n\n## Undo\ncmem consolidate revert R\n|'; do
+    'an empty heading|## Questions for the owner\n\n## Undo\ncmem consolidate revert R\n|' \
+    'a bold label first|## Questions for the owner\n\n**Release cadence**\n1. Weekly or daily?\n|Weekly or daily?' \
+    'sub-headings|## Questions for the owner\n\n### 1. Release cadence\nWeekly or daily?\n|Weekly or daily?' \
+    'a deeper heading|# Questions for the owner\n\n## Release cadence\nWeekly or daily?\n|Weekly or daily?' \
+    'a wrapped label|## Questions for the owner\n\nRelease cadence: one entry says weekly, the other\ndaily. Which is right?\n|Which is right?' \
+    'none, then a question|## Questions for the owner\nNone.\n\nBut should we keep X?\n|should we keep X?' \
+    'none, except|## Questions for the owner\nNone, except: keep X?\n|keep X?' \
+    'none, then undo|## Questions for the owner\nNone.\n\nTo undo: cmem consolidate revert R why\n|'; do
     what="${c%%|*}"; rest="${c#*|}"; report="${rest%%|*}"; want="${rest#*|}"
     got="$(asks "$report")" || { echo "cmem routine-questions failed on the report with $what" >&2; rm -rf "$qdir"; exit 1; }
     if [ -z "$want" ]; then
@@ -97,7 +104,8 @@ got="$(block "$qdir" 'Done.\n\n## Questions for the owner\n1. Keep it?\n')" && p
     got="$(block "$qdir" 'Done. No questions for the owner.\n')" && [ -z "$got" ] ||
     { echo "run-routine's questions block does not decide by cmem routine-questions: '$got'" >&2; rm -rf "$qdir"; exit 1; }
 got="$(block "$qdir/old" 'Done.\n\n## Questions for the owner\n1. Keep it?\n')" && printf %s "$got" | grep -q "1. Keep it?" &&
-    printf %s "$got" | grep -q "could not be run" && grep -q "routine-questions failed" "$qdir/err" ||
+    printf %s "$got" | grep -q "could not be run" && grep -q "routine-questions failed" "$qdir/err" &&
+    got="$(block "$qdir/old" 'Done.\n\n## QUESTIONS FOR THE OWNER\n1. Keep it?\n')" && printf %s "$got" | grep -q "1. Keep it?" ||
     { echo "run-routine drops the questions, or says nothing, when cmem routine-questions fails: '$got'" >&2; rm -rf "$qdir"; exit 1; }
 rm -rf "$qdir"
 ! grep -qi "grep -qi 'questions for the owner'" deploy/agent/run-routine ||

@@ -104,7 +104,7 @@ for routine in "$@"; do
             echo "run-routine: cmem routine-questions failed; the report's questions are taken from the heading on" >&2
             if grep -qiE '^[#*_ ]*questions? for the owner' "$said"; then
                 questions="$(printf '(The rule for reading questions could not be run, so this is the report from its heading on.)\n\n'
-                    sed -n '/^[#*_ ]*[Qq]uestions\{0,1\} for the owner/,$p' "$said" | head -c 60000)"
+                    awk 'f || tolower($0) ~ /^[#*_ ]*questions? for the owner/ { f = 1 } f' "$said" | head -c 60000)"
             fi
         fi
     fi

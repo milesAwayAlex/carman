@@ -46,9 +46,10 @@ memory holds.
   then the questions, from the conversation that wrote them. The
   questions are the section under a line that is the heading
   `Question(s) for the owner` alone (or goes on inline after a colon), up
-  to the next heading, sent whole (`cmem routine-questions`). It fails
-  toward sending: a section asks unless it is empty, or short and begins
-  with none, n/a, nothing or no question(s); a report that names the
+  to the next heading of its level or higher, sent whole (`cmem
+  routine-questions`). It fails toward sending: a section with a "?"
+  asks, and any other unless it is empty, or short and begins with none,
+  n/a, nothing or no question(s); a report that names the
   phrase in a sentence has no heading and sends nothing (2026-12-09: a
   run that had none was told as having some). Where the command cannot
   run, `run-routine` sends the report from the heading on, saying so. His

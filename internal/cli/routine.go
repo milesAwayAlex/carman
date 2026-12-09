@@ -1294,12 +1294,13 @@ var (
 	// inline, which is then the section's first line. A sentence that only
 	// names the phrase ("No questions for the owner") is no heading.
 	questionsHeading = regexp.MustCompile(`(?im)^[#*_ \t]*Questions? for the owner(?:[ \t]*\([^)\n]*\))?[*_ \t]*(?::[*_ \t]*([^\n]*?))?[ \t]*$`)
-	// Another heading ends the section: a markdown heading, or a line that
-	// is only bold or underlined words.
-	nextHeading = regexp.MustCompile(`^\s*(#|(\*\*|__)[^*_]+(\*\*|__):?\s*$)`)
-	// So does, after a blank line, a paragraph that a short label begins
-	// ("Left alone: ...", "To undo: ...") and that asks nothing: the rest
-	// of a report the routines lay out so.
+	// A markdown heading, by its level (Questions).
+	mdHeading = regexp.MustCompile(`^\s*(#{1,6})\s`)
+	// A line that is only bold or underlined words, and, after a blank
+	// line, a paragraph that a short label begins ("Left alone: ...", "To
+	// undo: ..."): the rest of a report as the routines lay it out, where
+	// it asks nothing.
+	boldLine  = regexp.MustCompile(`^\s*(\*\*|__)[^*_]+(\*\*|__):?\s*$`)
 	labelled  = regexp.MustCompile(`^\s*(\*\*|__)?[A-Z][A-Za-z ,'-]{0,40}(\*\*|__)?:\s`)
 	marker    = regexp.MustCompile(`^\s*(?:[-*+]|\d+[.)]|[A-Za-z][.)])\s+`)
 	noneWords = regexp.MustCompile(`(?i)^(none|n/?a|nothing|no questions?)\b`)
@@ -1311,12 +1312,18 @@ var (
 const noneMax = 120
 
 // Questions are a report's questions for the owner: the section under a
-// heading "Questions for the owner" (questionsHeading), up to the next
-// heading or a labelled paragraph that asks nothing, sent whole. It fails toward sending: a section asks unless it
-// is empty, or its text, list markers and emphasis taken off and its lines
-// put together, is short (noneMax) and begins with "none", "n/a",
-// "nothing" or "no question(s)". A report that only names the phrase in a
-// sentence has no heading, and asks nothing. Empty where nothing is asked.
+// heading "Questions for the owner" (questionsHeading), sent whole. It
+// fails toward sending. It ends at another such heading, and at a markdown
+// heading of the questions heading's level or higher; deeper ones are in
+// it. Once it has content, it ends too at any markdown heading under a
+// heading that is not markdown, and at a bold line, or after a blank line
+// a labelled paragraph, where what begins there has no "?" up to its
+// paragraph's end.
+// A section asks if it has a "?" anywhere; else unless it is empty, or its
+// text, list markers and emphasis taken off and its lines put together,
+// is short (noneMax) and begins with "none", "n/a", "nothing" or "no
+// question(s)". A report that only names the phrase in a sentence has no
+// heading, and asks nothing. Empty where nothing is asked.
 func Questions(report string) string {
 	for _, m := range questionsHeading.FindAllStringSubmatchIndex(report, -1) {
 		var lines []string
@@ -1325,11 +1332,27 @@ func Questions(report string) string {
 				lines = append(lines, inline)
 			}
 		}
+		level := 0
+		if h := mdHeading.FindStringSubmatch(report[m[0]:m[1]]); h != nil {
+			level = len(h[1])
+		}
+		rest := strings.Split(report[m[1]:], "\n")
 		blank := false
-		for _, l := range strings.Split(report[m[1]:], "\n") {
-			if nextHeading.MatchString(l) || questionsHeading.MatchString(l) ||
-				blank && labelled.MatchString(l) && !strings.Contains(l, "?") {
+	section:
+		for i, l := range rest {
+			h := mdHeading.FindStringSubmatch(l)
+			if questionsHeading.MatchString(l) || h != nil && level > 0 && len(h[1]) <= level {
 				break
+			}
+			if strings.TrimSpace(strings.Join(lines, "")) != "" {
+				switch {
+				case h != nil && level == 0:
+					break section
+				case boldLine.MatchString(l) && !asksAhead(rest[i:], true):
+					break section
+				case blank && labelled.MatchString(l) && !asksAhead(rest[i:], false):
+					break section
+				}
 			}
 			blank = strings.TrimSpace(l) == ""
 			lines = append(lines, strings.TrimRight(l, " \t\r"))
@@ -1342,8 +1365,37 @@ func Questions(report string) string {
 	return ""
 }
 
+// asksAhead says whether the paragraph that begins the lines has a "?"
+// before its end (a blank line); with next, the paragraph after it too
+// (what a bold line is the label of).
+func asksAhead(lines []string, next bool) bool {
+	left, in := 1, false
+	if next {
+		left = 2
+	}
+	for _, l := range lines {
+		if strings.TrimSpace(l) == "" {
+			if in {
+				if left--; left == 0 {
+					return false
+				}
+				in = false
+			}
+			continue
+		}
+		in = true
+		if strings.Contains(l, "?") {
+			return true
+		}
+	}
+	return false
+}
+
 // asks says whether a section's text asks anything (Questions).
 func asks(sec string) bool {
+	if strings.Contains(sec, "?") {
+		return true
+	}
 	var words []string
 	for _, l := range strings.Split(sec, "\n") {
 		l = strings.Trim(marker.ReplaceAllString(l, ""), " \t*_`")

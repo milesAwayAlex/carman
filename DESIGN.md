@@ -1222,8 +1222,8 @@ which are the weakest parts. Three things are meant to keep that manageable:
   scope; the surveyor stays refused); its questions for the owner are a message from the
   conversation that wrote them, and his reply resumes it. The questions
   are the section under a line that is the heading `Question(s) for the
-  owner` alone (or inline after a colon), sent unless empty or a short
-  "none" (`cmem routine-questions`, which `run-routine` and the report's
+  owner` alone (or inline after a colon), sent if it has a "?", else
+  unless empty or a short "none" (`cmem routine-questions`, which `run-routine` and the report's
   record both use; `run-routine` falls back to the heading line where it
   cannot run); the message's first line, and so the notice's title,
   names the routine and the session.
