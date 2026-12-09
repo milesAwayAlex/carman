@@ -278,7 +278,10 @@ not apply to a conversation. A hand-over gives the task a new session
 id, and the session he comes back to would not be the one he left; a
 long conversation compacts several times in its life. The
 harness's own compaction (`agent.autoCompactWindow`) stays. A budget or
-deadline hand-over cannot arise: a conversation has neither.
+deadline hand-over cannot arise: a conversation has neither. Nor does
+its session hand its task over by itself: `task handover` on a
+conversation's task is refused but from the owner and his machine
+(`records/handover.go`), as `task finish` is.
 
 **Compaction before the cache lapses: off.** The platform's compaction
 50 minutes after the last request (ADR 0099, step 5) does not run on a
@@ -622,8 +625,9 @@ about 20M).
    `message/view.go`, `cmd/dispatcher/lifecycle.go`, `messages.go`,
    `cmd/carman/new.go`, `sessions.go`, the chart. About 23M.
 2. **Away.**
-   - For conversations: no hand-over at compactions, no compaction before
-     the lapse, no nudge.
+   - For conversations: no hand-over at compactions, `task handover`
+     refused but by the owner and his machine, no compaction before the
+     lapse, no nudge.
    - `sessions.attended.*` (grace, coldAfter, podDeadline, maxRunning,
      awayBudget).
    - The pool `attended` for every pod of a conversation, not counted in
