@@ -157,6 +157,11 @@ capped, and can be reverted as a unit:
         In a routine's run: state its result (TEXT, or standard input): the
         first line what came of it, the rest the report. It is the run's
         result whatever is said after it; stated again, the new one stands.
+  cmem routine-questions [FILE]
+        Print a routine report's questions for the owner (FILE, or standard
+        input): the section under a line that is only the heading
+        "Question(s) for the owner", or goes on after its colon. Prints
+        nothing where there is none, or it is empty or a short "none".
   cmem consolidate revert RUN REASON...
         Undo everything a run did.
 
@@ -238,7 +243,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdin i
 		"flag": c.flag, "record": c.record, "add": c.add, "supersede": c.supersede,
 		"index": c.index, "flashback": c.flashback, "hook": c.hook, "check": c.check,
 		"retire": c.retire, "consolidate": c.consolidate, "import": c.importMemory, "scope": c.scope,
-		"routine": c.routine, "routine-result": c.routineResult, "relabel": c.relabel, "backup": c.backup, "restore": c.restore,
+		"routine": c.routine, "routine-result": c.routineResult, "routine-questions": c.routineQuestions, "relabel": c.relabel, "backup": c.backup, "restore": c.restore,
 	}
 	run, ok := commands[args[0]]
 	if !ok {

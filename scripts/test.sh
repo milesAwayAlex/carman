@@ -55,6 +55,61 @@ for first in run-routine usage-reading agent-session agent-resume backup-state w
         { echo "deploy/agent/$first is a pod's first command and does not wait for the network to know the pod (agent_setup, or dispatcher ready)" >&2; exit 1; }
 done
 grep -q 'dispatcher ready' deploy/agent/agent-env || { echo "agent_setup does not wait for the network to know the pod" >&2; exit 1; }
+# A routine's questions for the owner (R10): run-routine tells the owner of
+# what is under the heading "Question(s) for the owner", as cmem
+# routine-questions reads it, failing toward sending; a report that says it
+# has none, or names the phrase in a sentence, tells nobody.
+qdir="$(mktemp -d)"
+CGO_ENABLED=0 go build -o "$qdir/cmem" ./cmd/cmem
+asks() { printf '%b' "$1" > "$qdir/report" && "$qdir/cmem" routine-questions "$qdir/report"; }
+for c in 'real questions|Merged two entries.\n\n## Questions for the owner\n\n1. Which release cadence is right?\n2. Keep the old note?\n|1. Which release cadence is right?' \
+    'lettered|Questions for the owner:\na. Is the train daily?\n|a. Is the train daily?' \
+    'none|Merged two entries.\n\n## Questions for the owner\n\nNone.\n|' \
+    'none inline|Merged two entries.\n\nQuestions for the owner: none.\n|' \
+    'no questions|Distilled two notes. No questions for the owner.\n|' \
+    'in prose|The heading Questions for the owner is left out, as the routine says, since there is nothing to ask.\n- Kept the entry.\n|' \
+    'a plain sentence|## Questions for the owner\nShould the cadence be weekly?\n|Should the cadence be weekly?' \
+    'inline|Questions for the owner: should X be Y?\n|should X be Y?' \
+    'singular|## Question for the owner\n1. Keep it?\n|1. Keep it?' \
+    'a parenthetical|## Questions for the owner (2)\n1. Keep it?\n|1. Keep it?' \
+    'none this run|## Questions for the owner\n- None this run.\n|' \
+    'no questions as an item|## Questions for the owner\n- No questions for the owner.\n|' \
+    'none this time|## Questions for the owner\nNone this time.\n|' \
+    'an empty heading|## Questions for the owner\n\n## Undo\ncmem consolidate revert R\n|' \
+    'a bold label first|## Questions for the owner\n\n**Release cadence**\n1. Weekly or daily?\n|Weekly or daily?' \
+    'sub-headings|## Questions for the owner\n\n### 1. Release cadence\nWeekly or daily?\n|Weekly or daily?' \
+    'a deeper heading|# Questions for the owner\n\n## Release cadence\nWeekly or daily?\n|Weekly or daily?' \
+    'a wrapped label|## Questions for the owner\n\nRelease cadence: one entry says weekly, the other\ndaily. Which is right?\n|Which is right?' \
+    'none, then a question|## Questions for the owner\nNone.\n\nBut should we keep X?\n|should we keep X?' \
+    'none, except|## Questions for the owner\nNone, except: keep X?\n|keep X?' \
+    'none, then undo|## Questions for the owner\nNone.\n\nTo undo: cmem consolidate revert R why\n|'; do
+    what="${c%%|*}"; rest="${c#*|}"; report="${rest%%|*}"; want="${rest#*|}"
+    got="$(asks "$report")" || { echo "cmem routine-questions failed on the report with $what" >&2; rm -rf "$qdir"; exit 1; }
+    if [ -z "$want" ]; then
+        [ -z "$got" ] || { echo "a report with $what asks the owner: $got" >&2; rm -rf "$qdir"; exit 1; }
+    else
+        printf '%s' "$got" | grep -qF "$want" || { echo "a report with $what does not ask '$want': $got" >&2; rm -rf "$qdir"; exit 1; }
+    fi
+done
+# run-routine's own block: by cmem routine-questions where it runs; where
+# it fails (an older cmem), toward sending, from the heading on, saying so.
+sed -n '/# questions: begin/,/# questions: end/p' deploy/agent/run-routine > "$qdir/block"
+[ "$(wc -l < "$qdir/block")" -gt 5 ] || { echo "deploy/agent/run-routine has no questions block to try" >&2; rm -rf "$qdir"; exit 1; }
+mkdir "$qdir/old" && printf '#!/bin/sh
+echo "cmem: unknown command" >&2
+exit 2
+' > "$qdir/old/cmem" && chmod +x "$qdir/old/cmem"
+block() { printf '%b' "$2" > "$qdir/report"; env -u CMEM_ROUTINE_TOOLS said="$qdir/report" PATH="$1:$PATH" sh -eu -c '. "$1"; printf %s "$questions"' sh "$qdir/block" 2>"$qdir/err"; }
+got="$(block "$qdir" 'Done.\n\n## Questions for the owner\n1. Keep it?\n')" && printf %s "$got" | grep -q "1. Keep it?" &&
+    got="$(block "$qdir" 'Done. No questions for the owner.\n')" && [ -z "$got" ] ||
+    { echo "run-routine's questions block does not decide by cmem routine-questions: '$got'" >&2; rm -rf "$qdir"; exit 1; }
+got="$(block "$qdir/old" 'Done.\n\n## Questions for the owner\n1. Keep it?\n')" && printf %s "$got" | grep -q "1. Keep it?" &&
+    printf %s "$got" | grep -q "could not be run" && grep -q "routine-questions failed" "$qdir/err" &&
+    got="$(block "$qdir/old" 'Done.\n\n## QUESTIONS FOR THE OWNER\n1. Keep it?\n')" && printf %s "$got" | grep -q "1. Keep it?" ||
+    { echo "run-routine drops the questions, or says nothing, when cmem routine-questions fails: '$got'" >&2; rm -rf "$qdir"; exit 1; }
+rm -rf "$qdir"
+! grep -qi "grep -qi 'questions for the owner'" deploy/agent/run-routine ||
+    { echo "deploy/agent/run-routine still decides by the phrase anywhere in the report" >&2; exit 1; }
 # notify-owner as the image hands it on (R10): the installation's command
 # runs, and its exit code is the one returned; the call is then recorded
 # through the dispatcher's client, with that exit code, the backup job by

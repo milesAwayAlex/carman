@@ -1289,20 +1289,165 @@ const TypeRoutineReport = "routine.report"
 const reportMax = 2000
 
 var (
-	questionsHeading = regexp.MustCompile(`(?im)^[#*\s]*Questions for the owner[*:\s]*$`)
-	listItem         = regexp.MustCompile(`^\s*([-*]|\d+[.)])\s`)
-	noTool           = regexp.MustCompile(`(?i)\bno (tool|access)\b|had no\b|without (a |the )?tool|would have (checked|liked|needed)`)
+	// The heading alone on its line, singular or plural, in markdown or
+	// not, with a parenthetical or a colon; after a colon it may go on
+	// inline, which is then the section's first line. A sentence that only
+	// names the phrase ("No questions for the owner") is no heading.
+	questionsHeading = regexp.MustCompile(`(?im)^[#*_ \t]*Questions? for the owner(?:[ \t]*\([^)\n]*\))?[*_ \t]*(?::[*_ \t]*([^\n]*?))?[ \t]*$`)
+	// A markdown heading, by its level (Questions).
+	mdHeading = regexp.MustCompile(`^\s*(#{1,6})\s`)
+	// A line that is only bold or underlined words, and, after a blank
+	// line, a paragraph that a short label begins ("Left alone: ...", "To
+	// undo: ..."): the rest of a report as the routines lay it out, where
+	// it asks nothing.
+	boldLine  = regexp.MustCompile(`^\s*(\*\*|__)[^*_]+(\*\*|__):?\s*$`)
+	labelled  = regexp.MustCompile(`^\s*(\*\*|__)?[A-Z][A-Za-z ,'-]{0,40}(\*\*|__)?:\s`)
+	marker    = regexp.MustCompile(`^\s*(?:[-*+]|\d+[.)]|[A-Za-z][.)])\s+`)
+	noneWords = regexp.MustCompile(`(?i)^(none|n/?a|nothing|no questions?)\b`)
+	noTool    = regexp.MustCompile(`(?i)\bno (tool|access)\b|had no\b|without (a |the )?tool|would have (checked|liked|needed)`)
 )
 
+// noneMax is how long a section that begins with "none" may be and still
+// say that there are none: past it, it says more, and is sent.
+const noneMax = 120
+
+// Questions are a report's questions for the owner: the section under a
+// heading "Questions for the owner" (questionsHeading), sent whole. It
+// fails toward sending. It ends at another such heading, and at a markdown
+// heading of the questions heading's level or higher; deeper ones are in
+// it. Once it has content, it ends too at any markdown heading under a
+// heading that is not markdown, and at a bold line, or after a blank line
+// a labelled paragraph, where what begins there has no "?" up to its
+// paragraph's end.
+// A section asks if it has a "?" anywhere; else unless it is empty, or its
+// text, list markers and emphasis taken off and its lines put together,
+// is short (noneMax) and begins with "none", "n/a", "nothing" or "no
+// question(s)". A report that only names the phrase in a sentence has no
+// heading, and asks nothing. Empty where nothing is asked.
+func Questions(report string) string {
+	for _, m := range questionsHeading.FindAllStringSubmatchIndex(report, -1) {
+		var lines []string
+		if m[2] >= 0 {
+			if inline := strings.TrimSpace(report[m[2]:m[3]]); inline != "" {
+				lines = append(lines, inline)
+			}
+		}
+		level := 0
+		if h := mdHeading.FindStringSubmatch(report[m[0]:m[1]]); h != nil {
+			level = len(h[1])
+		}
+		rest := strings.Split(report[m[1]:], "\n")
+		blank := false
+	section:
+		for i, l := range rest {
+			h := mdHeading.FindStringSubmatch(l)
+			if questionsHeading.MatchString(l) || h != nil && level > 0 && len(h[1]) <= level {
+				break
+			}
+			if strings.TrimSpace(strings.Join(lines, "")) != "" {
+				switch {
+				case h != nil && level == 0:
+					break section
+				case boldLine.MatchString(l) && !asksAhead(rest[i:], true):
+					break section
+				case blank && labelled.MatchString(l) && !asksAhead(rest[i:], false):
+					break section
+				}
+			}
+			blank = strings.TrimSpace(l) == ""
+			lines = append(lines, strings.TrimRight(l, " \t\r"))
+		}
+		sec := strings.TrimSpace(strings.Join(lines, "\n"))
+		if asks(sec) {
+			return "Questions for the owner:\n" + sec
+		}
+	}
+	return ""
+}
+
+// asksAhead says whether the paragraph that begins the lines has a "?"
+// before its end (a blank line); with next, the paragraph after it too
+// (what a bold line is the label of).
+func asksAhead(lines []string, next bool) bool {
+	left, in := 1, false
+	if next {
+		left = 2
+	}
+	for _, l := range lines {
+		if strings.TrimSpace(l) == "" {
+			if in {
+				if left--; left == 0 {
+					return false
+				}
+				in = false
+			}
+			continue
+		}
+		in = true
+		if strings.Contains(l, "?") {
+			return true
+		}
+	}
+	return false
+}
+
+// asks says whether a section's text asks anything (Questions).
+func asks(sec string) bool {
+	if strings.Contains(sec, "?") {
+		return true
+	}
+	var words []string
+	for _, l := range strings.Split(sec, "\n") {
+		l = strings.Trim(marker.ReplaceAllString(l, ""), " \t*_`")
+		if l != "" {
+			words = append(words, l)
+		}
+	}
+	text := strings.Join(words, " ")
+	if text == "" {
+		return false
+	}
+	return !(len([]rune(text)) <= noneMax && noneWords.MatchString(text))
+}
+
+// routineQuestions prints the questions for the owner in a routine's
+// report (FILE, or standard input), and nothing where it has none
+// (Questions): run-routine tells the owner only of a report that has some.
+func (c *command) routineQuestions(args []string) error {
+	var r io.Reader = c.stdin
+	if len(args) > 1 {
+		return errors.New("say at most one file: the report, or none to read it from standard input")
+	}
+	if len(args) == 1 && args[0] != "-" {
+		f, err := os.Open(args[0])
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		r = f
+	}
+	if r == nil {
+		return errors.New("no report to read")
+	}
+	b, err := io.ReadAll(io.LimitReader(r, 4<<20))
+	if err != nil {
+		return err
+	}
+	if q := Questions(string(b)); q != "" {
+		fmt.Fprintln(c.stdout, q)
+	}
+	return nil
+}
+
 // reportPart is the part of a report the loop reads: each paragraph or
-// item that says what the routine had no tool for, and the section headed
-// "Questions for the owner"; empty when it has neither.
+// item that says what the routine had no tool for, and its questions for
+// the owner (Questions); empty when it has neither.
 func reportPart(report string) string {
 	var parts []string
 	body := report
 	if loc := questionsHeading.FindStringIndex(report); loc != nil {
-		if q := section(report[loc[1]:]); q != "" {
-			parts = append(parts, "Questions for the owner:\n"+q)
+		if q := Questions(report); q != "" {
+			parts = append(parts, q)
 		}
 		body = report[:loc[0]]
 	}
@@ -1320,36 +1465,6 @@ func reportPart(report string) string {
 		out = string(r[:reportMax]) + "…"
 	}
 	return out
-}
-
-// section is the text under a heading: its items, up to a heading or a
-// blank line that is not followed by another item.
-func section(rest string) string {
-	var out []string
-	lines := strings.Split(rest, "\n")
-	for i, l := range lines {
-		if strings.HasPrefix(strings.TrimSpace(l), "#") {
-			break
-		}
-		if strings.TrimSpace(l) == "" {
-			if len(out) == 0 {
-				continue
-			}
-			next := ""
-			for _, m := range lines[i+1:] {
-				if strings.TrimSpace(m) != "" {
-					next = m
-					break
-				}
-			}
-			if !listItem.MatchString(next) {
-				break
-			}
-			continue
-		}
-		out = append(out, strings.TrimRight(l, " "))
-	}
-	return strings.TrimSpace(strings.Join(out, "\n"))
 }
 
 // emitReport records the part of the run's last report the loop reads,

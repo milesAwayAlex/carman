@@ -372,3 +372,30 @@ func TestR10AFailedRoutineTaskIsANotice(t *testing.T) {
 		t.Error("a task that runs no routine is a notice")
 	}
 }
+
+// TestR10TwoNoticesOfOneNightAreToldApart: a message notice's title names
+// the session by the start of its id and says what the message is about,
+// its first line cut to a hundred characters, so that two runs' questions
+// on one night have two titles; one from the dispatcher names no session.
+func TestR10TwoNoticesOfOneNightAreToldApart(t *testing.T) {
+	n := &Notifier{}
+	title := func(id, from, body string) string {
+		data, _ := json.Marshal(map[string]string{"id": id, "from": from, "agent": "dreamer", "name": "tr-dreamer-2026-12-08t10-17-00z", "to": "owner", "body": body})
+		no, ok := n.Compose(context.Background(), dispatch.Record{Event: dispatch.Event{Type: TypeMessage, Subject: id, Data: data}})
+		if !ok {
+			t.Fatalf("%s is no notice", id)
+		}
+		return no.Title
+	}
+	c := title("m1", "session/7f7236ea-2519", "The consolidate routine has questions for you (session 7f7236ea)\n\nDetails.")
+	d := title("m2", "session/a589f198-9dd5", "The distill routine has questions for you (session a589f198)\n\nDetails.")
+	if c == d || !strings.Contains(c, "(7f7236ea): The consolidate routine has questions") || !strings.Contains(d, "(a589f198): The distill routine has questions") {
+		t.Errorf("titles: %q, %q", c, d)
+	}
+	if long := title("m3", "session/a589f198-9dd5", strings.Repeat("x", 300)); len([]rune(long)) > 200 || !strings.HasSuffix(long, "…") {
+		t.Errorf("a long first line in the title: %q", long)
+	}
+	if strings.Contains(d, "Details") {
+		t.Errorf("the title carries more than the first line: %q", d)
+	}
+}

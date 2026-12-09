@@ -90,17 +90,37 @@ for routine in "$@"; do
     # Where it is a party to messages (ADR 0070), they
     # go to the owner as a message from its conversation instead: his
     # answer (dispatch reply) resumes that conversation as this agent.
-    if [ "${CMEM_ROUTINE_TOOLS:-}" != all ] && [ "${DISPATCHER_HOOK:-}" = on ] && [ -r /var/run/secrets/dispatcher/token ] &&
-        grep -qi 'questions for the owner' "$said"; then
+    # The questions are the section under the heading "Questions for the
+    # owner" (cmem routine-questions): a report that says it has none, or
+    # names the phrase in a sentence, asks nothing. Where that rule cannot
+    # be run, it fails toward sending: a line that begins with the heading
+    # sends the report from there.
+    # questions: begin (scripts/test.sh runs this block alone)
+    questions=""
+    if [ "${CMEM_ROUTINE_TOOLS:-}" != all ]; then
+        if q="$(cmem routine-questions "$said")"; then
+            questions="$(printf '%s' "$q" | head -c 60000)"
+        else
+            echo "run-routine: cmem routine-questions failed; the report's questions are taken from the heading on" >&2
+            if grep -qiE '^[#*_ ]*questions? for the owner' "$said"; then
+                questions="$(printf '(The rule for reading questions could not be run, so this is the report from its heading on.)\n\n'
+                    awk 'f || tolower($0) ~ /^[#*_ ]*questions? for the owner/ { f = 1 } f' "$said" | head -c 60000)"
+            fi
+        fi
+    fi
+    # questions: end
+    if [ -n "$questions" ] && [ "${DISPATCHER_HOOK:-}" = on ] && [ -r /var/run/secrets/dispatcher/token ]; then
         id="$(ls -t "$HOME"/.claude/projects/*/*.jsonl 2>/dev/null | head -1)"
         id="${session:-$(basename "${id:-}" .jsonl)}"
+        short="$(printf %s "$id" | cut -c1-8)"
         {
-            printf 'The %s routine has questions for you\n\n' "$routine"
+            # The first line is what the owner's notice says it is about.
+            printf 'The %s routine has questions for you%s\n\n' "$routine" "${short:+ (session $short)}"
             printf 'Its report ends with questions only you can answer. Answer them with dispatch reply; a run resumed as %s, with its role, acts on what you say.\n\n' "${AGENT_NAME:-this agent}"
-            sed -n '/[Qq]uestions for the owner/,$p' "$said" | head -c 60000
+            printf '%s\n' "$questions"
         } | DISPATCHER_SESSION="$id" dispatcher send owner - ||
             echo "run-routine: the questions for the owner could not be sent; they are in the report above" >&2
-    elif [ "${CMEM_ROUTINE_TOOLS:-}" != all ] && command -v notify-owner >/dev/null 2>&1 && grep -qi 'questions for the owner' "$said"; then
+    elif [ -n "$questions" ] && command -v notify-owner >/dev/null 2>&1; then
         id="$(ls -t "$HOME"/.claude/projects/*/*.jsonl 2>/dev/null | head -1)"
         id="$(printf %s "${session:-$(basename "${id:-}" .jsonl)}" | cut -c1-8)"
         if [ -n "$session" ]; then
@@ -110,7 +130,7 @@ for routine in "$@"; do
         else
             how="${id:+ To read them and answer, resume its conversation as the agent that had it, from a machine that reaches the cluster: scripts/deploy.sh CONTEXT agent resume $id. Answered from an interactive agent with agent-resume, it could not act on the answer.}"
         fi
-        notify-owner --urgency whenever --importance normal "The $routine routine has questions for you" \
+        notify-owner --urgency whenever --importance normal "The $routine routine has questions for you${id:+ (session $id)}" \
             "Its report ends with questions only you can answer.$how" || true
     fi
     rm -f "$said"
