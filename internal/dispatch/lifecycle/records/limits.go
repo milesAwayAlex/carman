@@ -210,9 +210,9 @@ func (s *Service) standing(tx Tx, t Task, now time.Time) (string, error) {
 		return "", err
 	}
 	hard := hardMade(kids, s.strong)
-	of := "children"
+	of := "children ever made"
 	if t.Conversation() {
-		of = "children not yet ended"
+		of = "children not yet finished"
 	}
 	w = append(w, fmt.Sprintf("%d of %d %s, %d of %d on the strongest model", childrenCounted(t, kids), s.childLimit(t), of, hard, s.hardLimit(t)))
 	if t.Progress != "" {

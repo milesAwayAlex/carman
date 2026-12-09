@@ -219,17 +219,23 @@ count it would stop after its tenth child until the owner raised it, and
 the owner wants agents to work without him (2026-12-09: "make sure the
 caps are high enough").
 
-So an owner's conversation counts only its children that have not ended
-or been settled. Any other task keeps the count of every child, which
+So an owner's conversation counts only its children that have not
+ended. A child handed to the owner and still running counts: handing it
+frees no place (review round 2, R2-S1). Any other task keeps the count of every child, which
 bounds a tree that ends. This holds for every attended agent, studio's
 conversations as well.
 
 What it gives up: for a conversation, a make-and-cancel loop is bounded
 only at any one time (its open children, the agent's `maxLive`, the
 sessions' pool), not over the conversation's life. Each child still has
-its own budget, and every child is on record with who made it. A daily
-count of a conversation's children would bound the loop over time. It
-is not built here.
+its own budget, and every child is on record with who made it.
+
+Nor is a count over time added in its place (review round 2, R2-S2). A
+session that makes a child, lets it fail and makes it again, all day, is
+bounded only per child and by the account's windows. The owner removed
+the away budget on the same question (ADR 0118, "remove the limits for
+now"), so his conversations have no bound over time while he is away. A
+count over time is listed under "Later".
 
 ## What children need to work without the owner
 
@@ -357,8 +363,10 @@ Each slice is on its own `slice/` branch and merged when `scripts/test.sh
 1b. **A conversation's children** (section 5): counted while not
    ended. Check: the records test
    `TestR7AConversationCountsTheChildrenItHasNow`. At the limit a child
-   is refused; once one ends, the next is made; an ordinary task still
-   counts every child.
+   is refused; once one ends, the next is made; a child handed to the
+   owner that still runs is counted; the standing line says "children not
+   yet finished" (an ordinary task's, "children ever made"); an ordinary
+   task still counts every child.
 2. **A trial.** `scripts/check-attended-director.sh CONTEXT`: a sandbox
    trial with a standing agent and an attended agent with `workFrom`.
    - **On the stand-in, no model:**
@@ -391,6 +399,14 @@ Each slice is on its own `slice/` branch and merged when `scripts/test.sh
 
 About 700 lines, roughly 20M weighted tokens with reviews. The fallback
 (section 4) adds about 500 lines, only if M1 fails.
+
+## Later
+
+- **A count over time of a conversation's children** (review round 2,
+  R2-S2), beside ADR 0118's away budget, which the owner removed on the
+  same question: how many children a conversation may make in a day,
+  like `addsItems`, so that a make-and-fail loop is bounded over the
+  conversation's life and not only at any one time.
 
 ## Considered
 

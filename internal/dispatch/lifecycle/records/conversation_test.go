@@ -282,8 +282,27 @@ func TestR7AConversationCountsTheChildrenItHasNow(t *testing.T) {
 	if _, err := s.Cancel(ctx, owner, "", one.ID, "not needed"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := child("three"); err != nil {
-		t.Errorf("a child once one ended: %v", err)
+	three, err := child("three")
+	if err != nil {
+		t.Fatalf("a child once one ended: %v", err)
+	}
+	// A child handed to the owner and still running is counted: handing
+	// frees no place (review round 2, R2-S1).
+	if _, err := s.Settle(ctx, agent("aide"), ss.ID, three.ID, "hand", "for the owner"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := child("four"); !errors.Is(err, ErrForbidden) || !strings.Contains(err.Error(), "not yet ended") {
+		t.Errorf("a child with one running and one handed but running, the limit 2: %v", err)
+	}
+	var line string
+	if err := s.Store.Update(ctx, func(tx Tx) error {
+		p, _, err := tx.Task(one.Parent)
+		if err == nil {
+			line, err = s.standing(tx, p, tx.Now())
+		}
+		return err
+	}); err != nil || !strings.Contains(line, "2 of 2 children not yet finished") {
+		t.Errorf("the conversation's standing line: %q, %v", line, err)
 	}
 
 	// An ordinary task of the same agent keeps the count of every child.

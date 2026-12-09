@@ -173,15 +173,15 @@ func (s *Service) maxChildren() int {
 
 // childrenCounted are the children counted against a task's limit: every
 // child it ever had, so that cancelling frees no room; an owner's
-// conversation, which never finishes, counts only those not yet ended or
-// settled (ADR new-attended-director).
+// conversation, which never finishes, counts only those not yet ended,
+// a child handed to the owner too (ADR new-attended-director).
 func childrenCounted(t Task, kids []Task) int {
 	if !t.Conversation() {
 		return len(kids)
 	}
 	n := 0
 	for _, k := range kids {
-		if !Finished(k.State) && k.Settled == "" {
+		if !Finished(k.State) {
 			n++
 		}
 	}
