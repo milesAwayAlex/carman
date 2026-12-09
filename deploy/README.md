@@ -1672,7 +1672,16 @@ What an agent can be given, each by a line in its entry:
   unless `permissionMode` names another mode (`auto`: the harness's
   classifier refuses what text from outside steers it to; ADR 0117). A
   job whose tools are `memory` or named may not say one: it runs in
-  `dontAsk`, held to them. A change of mode reaches a run or a session
+  `dontAsk`, held to them. A job may say `auto`, `acceptEdits`, `dontAsk` or
+  `bypassPermissions` (`plan` and `default` do nothing useful with nobody
+  to answer); an interactive agent any of the harness's modes. In a job
+  whose mode is not bypass, no harness runs in bypass, a nested one
+  included: the home's settings and the harness's managed settings
+  (`/etc/claude-code`, mounted read-only) say
+  `disableBypassPermissionsMode`, and `child-harness` refuses the flags
+  that would widen a child. The managed file is not read where the
+  account's organisation sends settings of its own; the home's still
+  are. A change of mode reaches a run or a session
   in its next pod: a session's record keeps the flags it began with, and
   its turns take the agent's current ones.
 - `mcp`. MCP servers by name. One given an address is a remote server, and

@@ -1576,8 +1576,9 @@ Decisions are recorded one per file in `docs/adr/`. The index,
    way, by naming its tools in its entry (ADR 0061, proposed). A job
    with every tool runs its harness in `bypassPermissions`, or in the
    mode its entry's `permissionMode` names, as `auto` for a lead agent
-   that reads text from outside (ADR 0117, proposed); a restricted job
-   runs in `dontAsk` and may name none. An
+   that reads text from outside (ADR 0117, proposed), and then no
+   harness in its pod, a nested one included, runs in bypass; a
+   restricted job runs in `dontAsk` and may name none. An
    installation may withhold a tool of the harness from all its agents by
    name (`agent.deniedTools`): a deny rule in every agent's harness
    settings, written at each start (ADR 0084,

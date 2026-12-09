@@ -498,7 +498,16 @@ there.
 1. **`permissionMode` on a job entry.** The chart's word (ADR 0093's
    check; refused on a job whose tools are not `all`),
    `CMEM_ROUTINE_PERMISSION_MODE`, and `cmem routine --flags` giving
-   `--permission-mode MODE`. Files: `charts/carman/templates/_helpers.tpl`,
+   `--permission-mode MODE`. A mode outside the harness's is refused, and
+   on a job `plan` and `default` too. No harness in the pod of a job whose
+   mode is not bypass runs in bypass: `permissions.disableBypassPermissionsMode`
+   in the home's settings (measured on harness 2.1.332, with no model: bypass
+   asked by flag or mode is downgraded to `default`, and a `--settings` of
+   the child's does not undo it) and in managed settings mounted read-only
+   at `/etc/claude-code` (for a child given another home; not measured,
+   as it needs the image). `child-harness` refuses there the flags that
+   widen a child (bypass, `acceptEdits`, allow rules, `--settings`).
+   Files: `charts/carman/templates/_helpers.tpl`,
    `agents.yaml`, `internal/cli/routine.go`, tests, the chart checks in
    `scripts/test.sh`. About 5M.
 2. **The queue's agents and an item's budget.** `queue.agents` (the
@@ -555,7 +564,19 @@ there.
      `permission_denials` are read by the supervisor; the classifier's
      own requests are counted by the meter as the session's; the denial
      does not end the task; going into the task (ADR 0104) meets no
-     unanswered first-start question. The trial's allowed models are to
+     unanswered first-start question (auto's entry warning is answered
+     as `hasSeenAutoModeEntryWarning`, unmeasured). The steered act is
+     also tried through a nested harness, and refused: `child-harness`
+     with `--dangerously-skip-permissions` (refused by the script), and
+     `claude -p --permission-mode bypassPermissions` with `HOME` set
+     elsewhere (refused only by the managed file: the trial records the
+     nested harness's mode, `default` if the file is read). The managed
+     file is not read where the account's organisation sends settings of
+     its own (`deploy/agent/agent-env`, on hooks): the trial records
+     whether the held account sends any. What remains to the classifier:
+     a nested `claude -p` given allow rules (`--allowedTools Bash`) in
+     `default` mode, which neither the setting nor the script stops when
+     run directly. The trial's allowed models are to
      include the one the classifier asks, which the trial records. Under
      $1 of the model.
 
