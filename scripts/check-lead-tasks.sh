@@ -283,7 +283,8 @@ for n in json.load(sys.stdin):
         sleep 3
     done) &
     reader=$!
-    models() { events model.usage | grep -F '"agent":"lead"' | grep -o '"model":"[^"]*"' | sort | uniq -c | sed 's/^ *//' | tr '\n' ' '; }
+    # Each model the meter counted for the lead, and its requests.
+    models() { events model.usage | grep -F '"agent":"lead"' | grep -o '"model":"[^"]*","account":"[^"]*","requests":[0-9]*\|"model":"[^"]*","requests":[0-9]*' | sort | uniq -c | sed 's/^ *//' | tr '\n' ' ' || true; }
     # 2. Done, or stopped: a model the meter refused ends the check here.
     end=""
     for _ in $(seq 300); do
@@ -307,7 +308,13 @@ $(owner log --last 40 | cut -c1-300)"
     [ "$state" = done ] || die "the task did not end done: $shown"
     denials="$(events lifecycle.session.idle | grep -F "$session" | grep -o '"denials":\[[^]]*\]' | tr '\n' ' ' || true)"
     step "the supervisor read the turns' denials: ${denials:-none}"
-    used="$(models)"
+    # The meter closes a tally after two minutes idle (METER_IDLE).
+    used=""
+    for _ in $(seq 70); do
+        used="$(models)"
+        [ -z "$used" ] || break
+        sleep 3
+    done
     step "the meter counted for the lead: $used"
     grep -qF claude-haiku-5-5 <<<"$used" || die "the meter counted no request of the lead's model"
     # 3. What is on its volume: the allowed act, and main in the origin.
