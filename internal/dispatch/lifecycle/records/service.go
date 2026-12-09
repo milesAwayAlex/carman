@@ -72,6 +72,10 @@ type Service struct {
 	// Agents says whether an agent runs its sessions under the lifecycle
 	// (lifecycle: sessions on its entry); nil takes any agent.
 	Agents func(name string) bool
+	// Attended are the attended agents (lifecycle: attended, ADR 0118),
+	// each with the node directories a conversation's directory may be
+	// in: their top-level tasks are the owner's conversations.
+	Attended map[string][]string
 	// SessionOf checks a session an agent names against what messaging
 	// knows of it (messages.Act): its agent's, and not running in another
 	// pod. Known says messaging knows it; a session of these records it
@@ -393,6 +397,10 @@ type NewTask struct {
 	// scope` names it; empty: its parent's, or the one it follows, or
 	// its agent's (ADR 0111).
 	Scope string `json:"scope,omitempty"`
+	// Name and Dir: an owner's conversation's name and its sessions'
+	// working directory (Open only; ADR 0118).
+	Name string `json:"-"`
+	Dir  string `json:"-"`
 }
 
 // tierOf reads a tier's name given for a task, as its Tier or its Model:
@@ -458,7 +466,7 @@ func (s *Service) Create(ctx context.Context, c message.Caller, in NewTask) (Tas
 			return Task{}, fmt.Errorf("%w: agent %s is a standing agent, and its pod makes a task as one of its sessions: name it (--session ID, or DISPATCHER_SESSION or CLAUDE_CODE_SESSION_ID in its environment)", ErrForbidden, c.Agent)
 		}
 	}
-	in.Message, in.AddedBy, in.AddedSession = "", "", ""
+	in.Message, in.AddedBy, in.AddedSession, in.Name, in.Dir = "", "", "", "", ""
 	return s.create(ctx, a, c.Agent, in)
 }
 
@@ -474,7 +482,7 @@ func (s *Service) CreateFor(ctx context.Context, sender, session string, in NewT
 	if in.Agent == sender {
 		return Task{}, fmt.Errorf("%w: %s", ErrForbidden, OwnAgentWords(sender))
 	}
-	in.Top, in.Parent, in.AddedBy, in.AddedSession = false, "", "", ""
+	in.Top, in.Parent, in.AddedBy, in.AddedSession, in.Name, in.Dir = false, "", "", "", "", ""
 	a := actor{who: "agent/" + sender, session: session, dispatcher: true}
 	if in.ID != "" {
 		// Made already (a message routed again): counted when it was made,
@@ -526,6 +534,7 @@ func (s *Service) CreateAs(ctx context.Context, creator, onBehalf string, in New
 	if creator == "" {
 		return Task{}, fmt.Errorf("%w: a task has a creator", ErrInvalid)
 	}
+	in.Name, in.Dir = "", ""
 	defaulted := in.Budget == 0
 	if defaulted {
 		in.Budget = s.messageBudget()
@@ -721,7 +730,7 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 	}
 	t := Task{ID: id, Title: in.Title, Brief: in.Brief, Done: in.Done, Creator: a.who,
 		CreatorSession: a.session, Agent: in.Agent, Model: in.Model, Effort: in.Effort, TierAsked: tierAsked, Budget: in.Budget,
-		Deadline: in.Deadline.UTC(), Follows: in.Follows, Scope: in.Scope, State: Open, Depth: 1, Created: now, Changed: now, Decision: in.Decide}
+		Deadline: in.Deadline.UTC(), Follows: in.Follows, Scope: in.Scope, Name: in.Name, Dir: in.Dir, State: Open, Depth: 1, Created: now, Changed: now, Decision: in.Decide}
 	if a.dispatcher {
 		t.OnBehalf, t.Message = a.onBehalf, in.Message
 		t.Routine, t.Scheduled = in.Routine, in.Scheduled
@@ -732,6 +741,9 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 	strong := s.strong
 	if parent == "" {
 		if granted {
+			if _, ok := s.Attended[in.Agent]; ok {
+				return Task{}, fmt.Errorf("%w: agent %s is attended (ADR 0118): its top-level tasks are the owner's conversations, which he opens (carman go --new NAME --in %s); %s makes none. Write to one of its sessions, or ask the owner", ErrForbidden, in.Agent, in.Agent, a.who)
+			}
 			if grant.Items <= 0 {
 				return Task{}, fmt.Errorf("%w: a top-level task is made by the owner, his machine, or an agent the installation lets add work on his behalf (addsItems on its entry); %s is none of them", ErrForbidden, a.who)
 			}
@@ -902,7 +914,9 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 		}
 		// Only the owner makes a task with no budget; anyone else's that
 		// names none and draws on no parent's is given the default.
-		defaulted := t.Budget == 0 && a.who != message.Owner
+		// A conversation has none: he is its guard while he is at it (ADR
+		// 0118).
+		defaulted := t.Budget == 0 && a.who != message.Owner && !t.Conversation()
 		if defaulted {
 			t.Budget = s.messageBudget()
 		}
@@ -1244,6 +1258,11 @@ func (s *Service) finish(ctx context.Context, a actor, id, state string, r Resul
 		return Task{}, fmt.Errorf("%w: a report is at most 64 KiB; put more in a file or a repository and link it", ErrInvalid)
 	}
 	return s.act(ctx, id, func(tx Tx, t *Task) (string, map[string]any, error) {
+		if t.Conversation() && !a.owns {
+			// Only he closes his conversation (ADR 0118): its session
+			// finishing it would end the pod he is in.
+			return "", nil, fmt.Errorf("%w: task %s is the owner's conversation %s, which only he closes (carman go --close %s); it is not finished by its session or anyone else", ErrForbidden, t.ID, t.Name, t.Name)
+		}
 		if !a.own(*t) {
 			return "", nil, fmt.Errorf("%w: task %s is finished by its own session or the owner", ErrForbidden, t.ID)
 		}
@@ -1495,12 +1514,17 @@ func (s *Service) StartSession(ctx context.Context, task string, p Profile) (Ses
 		if Finished(t.State) {
 			return fmt.Errorf("%w: task %s is %s", ErrInvalid, t.ID, t.State)
 		}
-		live, err := tx.LiveSessions(t.Agent)
-		if err != nil {
-			return err
-		}
-		if why := s.full(live, t.Agent, t.ID); why != "" {
-			return fmt.Errorf("%w: %s", ErrNoRoom, why)
+		// A conversation's session is opened for the owner at his terminal,
+		// and is not held for room, as a wake for him is not (ADR 0104,
+		// 0118).
+		if !t.Conversation() {
+			live, err := tx.LiveSessions(t.Agent)
+			if err != nil {
+				return err
+			}
+			if why := s.full(live, t.Agent, t.ID); why != "" {
+				return fmt.Errorf("%w: %s", ErrNoRoom, why)
+			}
 		}
 		out, err = startIn(tx, &t, p, nil)
 		if err != nil {

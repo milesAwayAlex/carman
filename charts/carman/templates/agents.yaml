@@ -632,7 +632,7 @@ spec:
 ---
 {{ include "agent.mcpConfigMap" (dict "name" (printf "agent-%s-mcp" .name) "mcp" .mcp "agent" .name "root" $) }}
 {{- end }}
-{{- if and .interactive .lifecycle }}{{ fail (printf "agent %s: lifecycle: sessions is not for an interactive agent in this round (ADR 0099)" .name) }}{{ end }}
+{{- if and .interactive .lifecycle }}{{ fail (printf "agent %s: lifecycle: %s is not for an interactive agent (ADR 0099, 0118): an agent is one or the other" .name (toString .lifecycle)) }}{{ end }}
 {{- if .interactive }}
 ---
 # An interactive agent: one pod that stays, with a home that outlives it.

@@ -2,6 +2,7 @@ package pgxdispatch
 
 import (
 	"context"
+	"log/slog"
 	"testing"
 	"time"
 
@@ -340,5 +341,56 @@ func TestR2PeersCountEveryUnread(t *testing.T) {
 	}
 	if n := peers(t, s, owner, false)["session/today-1"].ForOwner; n != 0 {
 		t.Errorf("after it is read: %d", n)
+	}
+}
+
+// TestR10PeersKeepAnOpenConversation (ADR 0118): the latest session of
+// an owner's open conversation is listed however long ago it was seen,
+// and not forgotten with the sessions past their retention; another
+// session as old is neither.
+func TestR10PeersKeepAnOpenConversation(t *testing.T) {
+	s, cl, _ := messaging(t)
+	ctx := context.Background()
+	owner := message.Caller{Owner: true}
+	router := &message.Router{Service: s, Logger: slog.Default()}
+	for _, r := range [][2]string{{"plan-1", "plan"}, {"plan-2", "plan"}, {"other-1", "other"}} {
+		run(t, s, cl, "trial", r[0], r[1])
+		// Its end is recorded before the next runs, as it is when they
+		// are apart.
+		if err := router.Sweep(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.Kept = func(context.Context) (map[[2]string]bool, error) {
+		return map[[2]string]bool{{"trial", "plan"}: true}, nil
+	}
+	later := time.Now().Add(3 * time.Hour)
+	s.Now = func() time.Time { return later }
+	got := peers(t, s, owner, false)
+	if p, ok := got["session/plan-2"]; !ok || p.Named != "trial/plan" {
+		t.Errorf("the open conversation's latest session: %+v (listed %v)", p, ok)
+	}
+	for _, hidden := range []string{"session/plan-1", "session/other-1"} {
+		if _, ok := got[hidden]; ok {
+			t.Errorf("%s, older than the list's hour, is listed", hidden)
+		}
+	}
+	s.Retention = time.Hour
+	if err := router.Sweep(ctx); err != nil {
+		t.Fatal(err)
+	}
+	s.Kept = nil
+	every, err := s.Peers(ctx, owner, 24*time.Hour, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var left []string
+	for _, p := range every {
+		if p.Kind == "session" {
+			left = append(left, p.Address)
+		}
+	}
+	if len(left) != 1 || left[0] != "session/plan-2" {
+		t.Errorf("after the sessions past their retention were forgotten: %v", left)
 	}
 }

@@ -1,0 +1,73 @@
+package main
+
+import (
+	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+// TestR2ASessionIsToldWhatTheDispatcherSaysAtItsStart (ADR 0118): the
+// words the dispatcher's answer to a start carries (a conversation's) are
+// in what the session is told.
+func TestR2ASessionIsToldWhatTheDispatcherSaysAtItsStart(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/sessions" {
+			w.Write([]byte(`{"session":"s1","context":"This session is the owner's conversation plan."}`))
+			return
+		}
+		w.Write([]byte(`{}`))
+	}))
+	defer srv.Close()
+	dir := t.TempDir()
+	t.Setenv("DISPATCHER_URL", srv.URL)
+	t.Setenv("DISPATCHER_TOKEN", "host-token")
+	t.Setenv("DISPATCHER_IDENTITY", filepath.Join(dir, "no-such-token"))
+	t.Setenv("CLAUDE_ENV_FILE", filepath.Join(dir, "env"))
+	t.Setenv("AGENT_NAME", "")
+	t.Setenv("DISPATCHER_SESSION_NAME", "")
+	t.Setenv("DISPATCHER_SESSION_KIND", "")
+	t.Setenv("CLAUDE_CODE_ENTRYPOINT", "cli")
+	t.Setenv("CLAUDE_CODE_SESSION_ATTENDED", "1")
+	t.Setenv("DISPATCHER_PLACE", "host")
+	r, w, _ := os.Pipe()
+	w.WriteString(`{"session_id":"s1","hook_event_name":"SessionStart","cwd":"/work/plan"}`)
+	w.Close()
+	out, ow, _ := os.Pipe()
+	oldIn, oldOut := os.Stdin, os.Stdout
+	os.Stdin, os.Stdout = r, ow
+	err := hook(context.Background(), map[string][]string{})
+	os.Stdin, os.Stdout = oldIn, oldOut
+	ow.Close()
+	b, _ := io.ReadAll(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), "the owner's conversation plan") {
+		t.Errorf("what the session is told: %s", b)
+	}
+}
+
+// TestR2TheAttendedAgentsAsTheChartGivesThem (ADR 0118): each attended
+// agent with its node directories; none where the chart says none; a
+// value that is no map, refused.
+func TestR2TheAttendedAgentsAsTheChartGivesThem(t *testing.T) {
+	get := func(v string) func(string) string {
+		return func(k string) string { return map[string]string{"DISPATCHER_ATTENDED_AGENTS": v}[k] }
+	}
+	got, err := attendedAgents(get(`{"aide":["/srv/all","/srv/s"],"bare":[]}`))
+	if err != nil || !reflect.DeepEqual(got, map[string][]string{"aide": {"/srv/all", "/srv/s"}, "bare": {}}) {
+		t.Errorf("attended: %v, %v", got, err)
+	}
+	if got, err := attendedAgents(get("")); err != nil || got != nil {
+		t.Errorf("none: %v, %v", got, err)
+	}
+	if _, err := attendedAgents(get("aide")); err == nil {
+		t.Errorf("a value that is no map is taken")
+	}
+}

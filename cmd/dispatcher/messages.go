@@ -585,11 +585,16 @@ func hook(ctx context.Context, flags map[string][]string) error {
 			// and the dispatcher is told that it compacted (ADR 0088).
 			state = ""
 		}
+		// The dispatcher's answer carries what a session of the owner's
+		// conversation is told of how it lives (ADR 0118).
+		var registered struct {
+			Context string `json:"context"`
+		}
 		// A job says which task of the dispatcher's it is of: believed
 		// there only where the pod's own name bears it out.
 		if err := c.Do(ctx, http.MethodPost, "/v1/sessions", nil, message.Presence{Session: in.SessionID, State: state,
 			Name: name, Kind: kind, Cwd: in.Cwd, Compacted: map[bool]string{true: message.CompactStart}[in.Source == "compact"],
-			Task: os.Getenv("TASK_ID"), Attempt: os.Getenv("TASK_ATTEMPT"), Resumed: in.Source == "resume", Model: in.Model}, nil); err != nil {
+			Task: os.Getenv("TASK_ID"), Attempt: os.Getenv("TASK_ATTEMPT"), Resumed: in.Source == "resume", Model: in.Model}, &registered); err != nil {
 			fmt.Fprintf(os.Stderr, "dispatcher: this session could not be registered for messages: %v\n", err)
 			return nil
 		}
@@ -615,7 +620,11 @@ func hook(ctx context.Context, flags map[string][]string) error {
 		if kind != "interactive" {
 			t, _ = take("start", 0)
 		}
-		say("SessionStart", strings.TrimSpace(fmt.Sprintf(intro, me)+childNote()+"\n\n"+t.Text))
+		conversation := ""
+		if registered.Context != "" {
+			conversation = "\n\n" + registered.Context
+		}
+		say("SessionStart", strings.TrimSpace(fmt.Sprintf(intro, me)+childNote()+conversation+"\n\n"+t.Text))
 	case "UserPromptSubmit":
 		supervisorTurn(in.SessionID, kind, message.Busy)
 		_ = present(message.Busy)

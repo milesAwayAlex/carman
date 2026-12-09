@@ -254,11 +254,17 @@ func (d *Dispatcher) Correspondents(ctx context.Context, since time.Time) ([]str
 	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
-// ForgetSessions removes sessions last seen before a time.
-func (d *Dispatcher) ForgetSessions(ctx context.Context, before time.Time) error {
+// ForgetSessions removes sessions last seen before a time, but those
+// named in keep.
+func (d *Dispatcher) ForgetSessions(ctx context.Context, before time.Time, keep ...string) error {
 	if d.schema < 4 {
 		return nil
 	}
-	_, err := d.pool.Exec(ctx, `DELETE FROM marks WHERE name LIKE 'session/%' AND (value->>'seen')::timestamptz < $1`, before)
+	names := make([]string, 0, len(keep))
+	for _, id := range keep {
+		names = append(names, sessionMark+id)
+	}
+	_, err := d.pool.Exec(ctx, `DELETE FROM marks WHERE name LIKE 'session/%' AND (value->>'seen')::timestamptz < $1
+		AND NOT (name = ANY($2))`, before, names)
 	return err
 }

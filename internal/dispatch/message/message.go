@@ -266,7 +266,7 @@ type Store interface {
 	// Correspondents are the session addresses that sent or were sent a
 	// message since a time.
 	Correspondents(ctx context.Context, since time.Time) ([]string, error)
-	ForgetSessions(ctx context.Context, before time.Time) error
+	ForgetSessions(ctx context.Context, before time.Time, keep ...string) error
 	Submit(ctx context.Context, t dispatch.TaskSpec) error
 	Explain(ctx context.Context, taskID string) (dispatch.TaskStatus, error)
 	EventsOfTypes(ctx context.Context, after int64, types []string, limit int) ([]dispatch.Record, error)
@@ -414,6 +414,10 @@ type Service struct {
 	// sender is told why, once (DefaultWaitNotice when zero; below zero,
 	// never).
 	WaitNotice time.Duration
+	// Kept are the agents and names whose latest session the peers list
+	// keeps however long ago it was seen: the owner's open conversations
+	// (ADR 0118). Nil: none.
+	Kept func(ctx context.Context) (map[[2]string]bool, error)
 	// Lifecycle runs the sessions of the agents whose entry says
 	// lifecycle: sessions (ADR 0099); nil: none does.
 	Lifecycle Lifecycle

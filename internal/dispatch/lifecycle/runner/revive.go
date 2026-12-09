@@ -134,6 +134,11 @@ func (r *Runner) Revive(ctx context.Context) (int, error) {
 
 func (r *Runner) revive(ctx context.Context, t Task) (bool, error) {
 	now := r.now()
+	if t.Conversation() && len(t.Sessions) == 0 {
+		// Its opening was cut off: the owner opens it again, and nothing
+		// starts it without him (ADR 0118).
+		return false, nil
+	}
 	if len(t.Sessions) == 0 {
 		if now.Sub(t.Created) < startWait {
 			return false, nil
@@ -143,6 +148,11 @@ func (r *Runner) revive(ctx context.Context, t Task) (bool, error) {
 	s, ok, err := r.Records.Session(ctx, t.Sessions[len(t.Sessions)-1])
 	if err != nil || !ok || !s.Ended.IsZero() {
 		return false, err // an ended latest session is a hand-over's
+	}
+	if t.Conversation() && s.Seq <= 1 && s.Profile.Harness == "" {
+		// Its first start is a wake for the owner (Open, Attach), never a
+		// start with a brief (ADR 0118).
+		return false, nil
 	}
 	// A start that did not record its volume; not one that went cold.
 	if s.Volume == "" && s.Profile.Harness == "" {

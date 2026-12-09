@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"carman/internal/dispatch"
+	"carman/internal/dispatch/lifecycle/records"
 	"carman/internal/dispatch/lifecycle/runner"
 	"carman/internal/dispatch/message"
 )
@@ -212,7 +213,30 @@ func (s *Server) presence(_ http.ResponseWriter, r *http.Request, _ Role) (any, 
 			s.Log.Warn("a session's compaction was not counted", "session", p.Session, "error", err)
 		}
 	}
-	return map[string]string{"session": p.Session}, nil
+	out := map[string]string{"session": p.Session}
+	// A session of the owner's conversation is told how it lives at each
+	// start of its harness (ADR 0118): it may have had no first turn.
+	if w := s.conversationWords(r.Context(), c, p); w != "" {
+		out["context"] = w
+	}
+	return out, nil
+}
+
+// conversationWords are what a session of an owner's conversation is told
+// as its harness starts, from its own pod; nothing for any other.
+func (s *Server) conversationWords(ctx context.Context, c message.Caller, p message.Presence) string {
+	if s.Lifecycle == nil || c.Pod == "" || c.Owner || c.Host || p.Session == "" {
+		return ""
+	}
+	ss, ok, err := s.Lifecycle.Session(ctx, p.Session)
+	if err != nil || !ok || ss.Agent != c.Agent {
+		return ""
+	}
+	t, ok, err := s.Lifecycle.Task(ctx, ss.Task)
+	if err != nil || !ok || !t.Conversation() {
+		return ""
+	}
+	return records.ConversationWords(t)
 }
 
 // opening and closing: whoever opens (or opens again) a session, or closes
@@ -293,6 +317,9 @@ func (s *Server) peers(_ http.ResponseWriter, r *http.Request, _ Role) (any, err
 	// A lifecycle session says its task and tier (ADR
 	// 0104).
 	for i, p := range peers {
+		if p.Kind == "agent" {
+			_, peers[i].Attended = s.Lifecycle.Attended[p.Agent]
+		}
 		if p.Kind != "session" {
 			continue
 		}
@@ -304,6 +331,7 @@ func (s *Server) peers(_ http.ResponseWriter, r *http.Request, _ Role) (any, err
 		lp := &message.LifecyclePeer{Task: ss.Task, Tier: ss.Tier, PassedTo: ss.PassedTo, Attached: ss.Attached != nil}
 		if t, ok, err := s.Lifecycle.Task(r.Context(), ss.Task); err == nil && ok {
 			lp.TaskState = t.State
+			lp.Conversation = t.Name
 			if c.Owner || c.Host {
 				lp.Title = t.Title
 			}

@@ -3,7 +3,6 @@ package supervisor
 import (
 	"context"
 	"fmt"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -196,7 +195,7 @@ func (s *Supervisor) attend(ctx context.Context) (bool, error) {
 	ih := s.Harness.(Interactive)
 	p := s.reply.Profile
 	t := Turn{Session: s.Session, Resume: s.Transcript() != "", Model: p.Model, Effort: p.Effort, Flags: s.flags,
-		Cwd: filepath.Join(s.Dir, "work"), Name: s.reply.Task.ID}
+		Cwd: s.cwd(), Name: s.reply.Task.SessionName()}
 	s.gate.reset()
 	pid, err := ih.Open(ctx, t)
 	if err != nil {

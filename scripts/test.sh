@@ -303,6 +303,24 @@ if command -v helm >/dev/null; then
         echo "the chart takes a lifecycle that is not sessions" >&2
         exit 1
     fi
+    # R2: an attended agent (ADR 0118) is a lifecycle agent, and the
+    # dispatcher is told which, with the node directories a conversation's
+    # --dir may name; it is not interactive, and adds no items.
+    out="$("${render[@]}" --set-json 'agent.hostPaths=["/srv/all"]' --set-json 'agents=[{"name":"a","takesMessages":true,"lifecycle":"sessions"},{"name":"s","tools":"all","lifecycle":"attended","hostPaths":["/srv/s"]}]')"
+    grep -A1 'name: DISPATCHER_LIFECYCLE_AGENTS' <<<"$out" | grep -F 'value: "a,s"' >/dev/null || { echo "the chart does not run an attended agent under the session lifecycle" >&2; exit 1; }
+    grep -A1 'name: DISPATCHER_ATTENDED_AGENTS' <<<"$out" | grep -F 'value: "{\"s\":[\"/srv/all\",\"/srv/s\"]}"' >/dev/null ||
+        { echo "the chart does not give the dispatcher the attended agents and their node directories: $(grep -A1 'name: DISPATCHER_ATTENDED_AGENTS' <<<"$out")" >&2; exit 1; }
+    if grep -F DISPATCHER_ATTENDED_AGENTS <<<"$("${render[@]}" --set-json 'agents=[{"name":"a","takesMessages":true,"lifecycle":"sessions"}]')" >/dev/null; then
+        echo "the chart names attended agents where no entry is attended" >&2
+        exit 1
+    fi
+    for bad in '[{"name":"s","interactive":true,"lifecycle":"attended"}]' '[{"name":"s","tools":"all","lifecycle":"attended","addsItems":3}]' \
+        '[{"name":"s","tools":"all","lifecycle":"attended","addsHardItems":1}]'; do
+        if "${render[@]}" --set-json "agents=$bad" >/dev/null 2>&1; then
+            echo "the chart takes an attended agent it should refuse: $bad" >&2
+            exit 1
+        fi
+    done
     # A lifecycle agent's sessions run in pods the dispatcher makes from its
     # CronJob (ADR 0099): suspended, its pods known by the
     # agent's label, at least the sessions' resources; the dispatcher told
