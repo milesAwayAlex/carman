@@ -51,6 +51,8 @@ const (
 
 	Source = "messages"
 	Owner  = "owner"
+	// Dispatcher is the sender of the dispatcher's own messages.
+	Dispatcher = "dispatcher"
 
 	// MaxDepth is how many answers one exchange between sessions may have.
 	MaxDepth = 6
@@ -114,6 +116,10 @@ type Message struct {
 	// Because, on a message the dispatcher sends of its own, is the event
 	// that made it send it.
 	Because *Cause `json:"because,omitempty"`
+	// CountsAs, on a message the dispatcher sends because of a sender's
+	// own command (a forward, an ask, an extend, a watch), is that sender:
+	// a run it starts counts against its limit.
+	CountsAs string `json:"counts_as,omitempty"`
 	// Vouched: an agent's message the dispatcher vouched for (SendVouched,
 	// ADR 0058), which starts a task under no agent's grant.
 	Vouched bool `json:"vouched,omitempty"`
@@ -993,12 +999,12 @@ func (s *Service) start(ctx context.Context, m Message, agent, session string, l
 	if limited, why, err := s.overLimit(ctx, m, task, lifted); err != nil {
 		return "", err
 	} else if limited {
-		reason := fmt.Sprintf("for %s; held: %s", what, why)
+		reason := fmt.Sprintf("for %s%s%s", what, heldMark, why)
 		if _, err := s.Store.Claim(ctx, s.waiting(m.ID, "limit", Wait{Reason: reason})); err != nil {
 			return "", err
 		}
 		data, _ := json.Marshal(map[string]string{"message": m.ID})
-		_, err := s.Store.Claim(ctx, dispatch.Event{ID: TypeHeld + "/" + m.ID, Type: TypeHeld, Source: Source, Subject: m.From, Data: data})
+		_, err := s.Store.Claim(ctx, dispatch.Event{ID: TypeHeld + "/" + m.ID, Type: TypeHeld, Source: Source, Subject: runSender(m), Data: data})
 		return reason, err
 	}
 	lifecycle := s.Lifecycle != nil && s.Lifecycle.Runs(agent)
@@ -1054,7 +1060,7 @@ func (s *Service) start(ctx context.Context, m Message, agent, session string, l
 		return "", err
 	}
 	if counted(m) {
-		if _, err := s.Store.Claim(ctx, dispatch.Event{ID: TypeRun + "/" + m.ID, Type: TypeRun, Source: Source, Subject: m.From,
+		if _, err := s.Store.Claim(ctx, dispatch.Event{ID: TypeRun + "/" + m.ID, Type: TypeRun, Source: Source, Subject: runSender(m),
 			Data: json.RawMessage(fmt.Sprintf(`{"task":%q}`, task))}); err != nil {
 			return "", err
 		}
@@ -1087,15 +1093,36 @@ func (s *Service) forward(ctx context.Context, m Message, from, to string) (stri
 	// The forwarded message is sent once, by an id of the original's: a
 	// retry finds it sent (the router routes it if this pass did not),
 	// and the original is marked delivered only after.
-	fm := Message{ID: "fwd-" + m.ID, From: "dispatcher", Agent: "dispatcher", To: SessionAddress(to), Sent: s.now().UTC(), Body: body}
+	fm := Message{ID: "fwd-" + m.ID, From: Dispatcher, Agent: Dispatcher, To: SessionAddress(to), Sent: s.now().UTC(), Body: body}
+	if counted(m) {
+		fm.CountsAs = runSender(m)
+	}
 	data, _ := json.Marshal(fm)
 	sent, err := s.Store.Claim(ctx, dispatch.Event{ID: TypeSent + "/" + fm.ID, Type: TypeSent, Source: Source, Subject: fm.ID, Data: data})
 	if err != nil {
 		return "", err
 	}
 	if sent {
-		if _, err := s.Route(ctx, fm); err != nil {
+		detail, err := s.Route(ctx, fm)
+		if err != nil {
 			return "", err
+		}
+		if _, why, further := strings.Cut(detail, heldThere); further {
+			// Sent on again and held there, its sender told there.
+			reason += heldThere + why
+		} else if _, why, held := strings.Cut(detail, heldMark); held {
+			// Held on the original sender's count: told, so it can ask for a
+			// lift. A forward of a forward is told once, where it is held.
+			reason += heldThere + why
+			orig := m.ID
+			for strings.HasPrefix(orig, "fwd-") {
+				orig = strings.TrimPrefix(orig, "fwd-")
+			}
+			body := fmt.Sprintf("Your message %s was sent on to session %s, which took its task over, and is held there: %s\n\nIt began: %s",
+				orig, short(to), why, firstWords(m.Body, 200))
+			if err := s.tellSender(ctx, Message{ID: orig, From: fm.CountsAs}, body); err != nil && s.Log != nil {
+				s.Log.Warn("the sender of a held forward was not told", "message", m.ID, "error", err)
+			}
 		}
 	}
 	if _, err := s.Store.Claim(ctx, dispatch.Event{ID: TypeForwarded + "/" + m.ID, Type: TypeForwarded, Source: Source, Subject: m.ID,
@@ -1297,7 +1324,9 @@ func (s *Service) agents(ctx context.Context) (map[string]AgentInfo, error) {
 // The limit on runs started by messages (RunsPerSender in RunsPeriod): a
 // session in a loop, or one told to by text it read, could otherwise start
 // runs until the plan's limit. The owner is not limited, nor an answer
-// (an exchange has its own cap, MaxDepth).
+// (an exchange has its own cap, MaxDepth), nor the dispatcher's own
+// messages, which its own rules bound (ADR 0120); one an
+// agent's command caused counts against that command's session (CountsAs).
 const (
 	// TypeRun records a run started by a message, about its sender.
 	TypeRun = "message.run"
@@ -1311,7 +1340,25 @@ const (
 	DefaultRunsPeriod    = 3 * time.Hour
 )
 
-func counted(m Message) bool { return m.From != Owner && m.Answers == "" }
+// heldMark is where what start says of a message held by the limit
+// gives the reason.
+const heldMark = "; held: "
+
+// heldThere is how a forward says the message it sent on was held.
+const heldThere = "; held there: "
+
+func counted(m Message) bool {
+	return m.Answers == "" && runSender(m) != "" && runSender(m) != Owner
+}
+
+// runSender is the sender whose limit a run a message starts counts
+// against: its own, or, for the dispatcher's, the one it was sent on for.
+func runSender(m Message) string {
+	if m.From == Dispatcher {
+		return m.CountsAs
+	}
+	return m.From
+}
 
 // overLimit says whether starting this message's run would pass its
 // sender's limit, and why, as the sender is told.
@@ -1331,12 +1378,13 @@ func (s *Service) overLimit(ctx context.Context, m Message, task string, lifted 
 	if period <= 0 {
 		period = DefaultRunsPeriod
 	}
-	n, err := s.runsSince(ctx, m.From, s.now().Add(-period))
+	sender := runSender(m)
+	n, err := s.runsSince(ctx, sender, s.now().Add(-period))
 	if err != nil || n < max {
 		return false, "", err
 	}
 	return true, fmt.Sprintf("%s has started %d runs by messages in the last %s, the most this installation allows (dispatcher.messages.runsPerSender); "+
-		"it starts when the owner lifts the limit (dispatch lift %s), and the sender's next message after the period is not held", m.From, n, period, m.From), nil
+		"it starts when the owner lifts the limit (dispatch lift %s), and the sender's next message after the period is not held", sender, n, period, sender), nil
 }
 
 // runsSince counts the runs a sender's messages started since a time, and

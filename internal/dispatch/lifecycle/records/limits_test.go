@@ -264,6 +264,76 @@ func TestR7ASessionAsksForMore(t *testing.T) {
 	}
 }
 
+// An ask, and a parent's extend, are told counted against the session
+// whose command caused them; the owner's extend and a child's end against
+// nobody (ADR 0120).
+func TestR2AnAskAndAnExtendAreCountedAgainstTheirSession(t *testing.T) {
+	s, _, _, tl := newService(t)
+	var counted []string
+	s.TellFor = func(ctx context.Context, to, body, as string) (string, error) {
+		counted = append(counted, to+" as "+as)
+		return "", tl.tell(ctx, to, body)
+	}
+	ctx := context.Background()
+	pa := agent("platform")
+	root := must[Task](t)(s.Create(ctx, owner, NewTask{Title: "root", Done: "d", Agent: "platform", Budget: 10_000}))
+	rs := running(t, s, root, "vol-r")
+	k := must[Task](t)(child(t, s, root, "k", NewTask{Budget: 1000}))
+	ks := running(t, s, k, "vol-k")
+	must[string](t)(s.Ask(ctx, pa, ks.ID, k.ID, More{Budget: 2000}, "Left: the tests."))
+	must[Task](t)(s.Grant(ctx, pa, rs.ID, k.ID, More{Budget: 2000}))
+	must[Task](t)(s.Grant(ctx, owner, "", k.ID, More{Budget: 2500}))
+	want := []string{
+		message.SessionAddress(rs.ID) + " as " + message.SessionAddress(ks.ID),
+		message.SessionAddress(ks.ID) + " as " + message.SessionAddress(rs.ID),
+	}
+	if strings.Join(counted, "; ") != strings.Join(want, "; ") {
+		t.Fatalf("counted: %q; want %q", counted, want)
+	}
+	if w := asked(t, tl, ks.ID); !strings.Contains(w, "a budget of 2500 weighted tokens by owner") {
+		t.Errorf("the owner's extend was not told uncounted: %q", w)
+	}
+	must[Task](t)(s.Finish(ctx, pa, ks.ID, k.ID, Done, Result{First: "done"}))
+	if len(counted) != 2 || !strings.Contains(asked(t, tl, rs.ID), "is done: done") {
+		t.Errorf("a child's end: counted %q, told %q", counted, asked(t, tl, rs.ID))
+	}
+}
+
+// A held ask, and a held extend, are said in the command's answer; a held
+// ask is not counted as asked, so it may be said again at once (ADR
+// 0120).
+func TestR2AHeldAskOrExtendIsSaid(t *testing.T) {
+	s, m, _, tl := newService(t)
+	const why = "session/x has started 24 runs by messages; it starts when the owner lifts the limit (dispatch lift session/x)"
+	s.TellFor = func(ctx context.Context, to, body, as string) (string, error) {
+		return why, tl.tell(ctx, to, body)
+	}
+	ctx := context.Background()
+	pa := agent("platform")
+	root := must[Task](t)(s.Create(ctx, owner, NewTask{Title: "root", Done: "d", Agent: "platform", Budget: 10_000}))
+	rs := running(t, s, root, "vol-r")
+	k := must[Task](t)(child(t, s, root, "k", NewTask{Budget: 1000}))
+	ks := running(t, s, k, "vol-k")
+	var held *Held
+	to, err := s.Ask(ctx, pa, ks.ID, k.ID, More{Budget: 2000}, "Left: the tests.")
+	if !errors.As(err, &held) || held.Why != why || to != message.SessionAddress(rs.ID) {
+		t.Fatalf("a held ask: %q, %v", to, err)
+	}
+	if got, _, _ := m.Task(ctx, k.ID); !got.Asked.IsZero() {
+		t.Errorf("a held ask is counted as asked")
+	}
+	if _, err := s.Ask(ctx, pa, ks.ID, k.ID, More{Budget: 2000}, "Left: the tests."); !errors.As(err, &held) {
+		t.Errorf("asked again at once: %v", err)
+	}
+	got, err := s.Grant(ctx, pa, rs.ID, k.ID, More{Budget: 2000})
+	if !errors.As(err, &held) || held.Why != why || held.To != message.SessionAddress(ks.ID) || got.Budget != 2000 {
+		t.Fatalf("a held extend: %+v, %v", got, err)
+	}
+	if got, _, _ := m.Task(ctx, k.ID); got.Budget != 2000 {
+		t.Errorf("a held extend was not given: %d", got.Budget)
+	}
+}
+
 // Past maxChildren a child is refused with how to go on; the owner, or
 // the parent's session up to its own, raises one task's.
 func TestR7MaxChildrenSaysHowToGoOnAndIsRaisedPerTask(t *testing.T) {

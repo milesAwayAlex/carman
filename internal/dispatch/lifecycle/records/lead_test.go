@@ -22,10 +22,11 @@ func leadService(t *testing.T) (*Service, *Memory, *told) {
 	return s, m, tl
 }
 
-// TestR7AnAgentsBudgetsAreWithinItsGrant (ADR 0117): an agent's top-level
-// task names at most its addsBudget; one that names none takes the lesser
-// of it and the message budget, as the default. The owner's are not
-// capped, nor an agent's with no ceiling.
+// TestR7AnAgentsBudgetsAreWithinItsGrant (ADR 0117, ADR
+// 0120): an agent's top-level task names at most its
+// addsBudget; one that names none is given that ceiling, whatever the
+// message budget. An agent with no ceiling: as named, or the message
+// budget. The owner's are not capped.
 func TestR7AnAgentsBudgetsAreWithinItsGrant(t *testing.T) {
 	s, m, _ := leadService(t)
 	ctx := context.Background()
@@ -35,7 +36,7 @@ func TestR7AnAgentsBudgetsAreWithinItsGrant(t *testing.T) {
 	}
 	named := must[Task](t)(s.Create(ctx, desk, NewTask{Title: "named", Done: "d", Agent: "lead", Budget: 30_000_000}))
 	unnamed := must[Task](t)(s.Create(ctx, desk, NewTask{Title: "unnamed", Done: "d", Agent: "lead"}))
-	if named.Budget != 30_000_000 || unnamed.Budget != 20_000_000 || unnamed.OnBehalf != message.Owner {
+	if named.Budget != 30_000_000 || unnamed.Budget != 50_000_000 || unnamed.OnBehalf != message.Owner {
 		t.Fatalf("budgets: named %d, unnamed %d (%s)", named.Budget, unnamed.Budget, unnamed.OnBehalf)
 	}
 	defaulted := false
@@ -47,15 +48,21 @@ func TestR7AnAgentsBudgetsAreWithinItsGrant(t *testing.T) {
 	if !defaulted {
 		t.Errorf("the budget the ceiling gave is not recorded as the default")
 	}
-	// A message budget above the ceiling: the ceiling.
+	// A message budget above the ceiling: still the ceiling.
 	s.MessageBudget = 80_000_000
-	s.Creators["desk"] = budget.Grant{Items: 5, Budget: 50_000_000}
+	s.Creators["desk"] = budget.Grant{Items: 9, Budget: 50_000_000}
 	if tk := must[Task](t)(s.Create(ctx, desk, NewTask{Title: "big default", Done: "d", Agent: "lead"})); tk.Budget != 50_000_000 {
 		t.Errorf("with a larger message budget: %d", tk.Budget)
 	}
-	// No ceiling: the default; the owner: as he names it.
+	// No ceiling: as named, or the message budget; the owner: as he names it.
 	if tk := must[Task](t)(s.Create(ctx, agent("platform"), NewTask{Title: "p", Done: "d", Agent: "assistant", Budget: 90_000_000})); tk.Budget != 90_000_000 {
-		t.Errorf("an agent with no ceiling: %d", tk.Budget)
+		t.Errorf("an agent with no ceiling, naming one: %d", tk.Budget)
+	}
+	if tk := must[Task](t)(s.Create(ctx, agent("platform"), NewTask{Title: "p2", Done: "d", Agent: "assistant"})); tk.Budget != 80_000_000 {
+		t.Errorf("an agent with no ceiling, naming none: %d; want the message budget", tk.Budget)
+	}
+	if tk := must[Task](t)(s.CreateFor(ctx, "platform", "sess-p", NewTask{ID: "message/mp", Title: "m", Brief: "m", Agent: "assistant", Message: "mp"})); tk.Budget != 80_000_000 {
+		t.Errorf("a message's task from an agent with no ceiling: %d; want the message budget", tk.Budget)
 	}
 	if tk := must[Task](t)(s.Create(ctx, owner, NewTask{Title: "o", Done: "d", Agent: "lead", Budget: 200_000_000})); tk.Budget != 200_000_000 {
 		t.Errorf("the owner's: %d", tk.Budget)
@@ -79,7 +86,7 @@ func TestR2AMessageToAnotherAgentIsATaskUnderTheSendersGrant(t *testing.T) {
 	first := must[Task](t)(s.Create(ctx, agent("desk"), NewTask{Title: "by task create", Done: "d", Agent: "lead"}))
 	msg := NewTask{ID: "message/m1", Title: "lead this", Brief: "lead this", Agent: "lead", Message: "m1"}
 	tk := must[Task](t)(s.CreateFor(ctx, "desk", "sess-d", msg))
-	if tk.Creator != "agent/desk" || tk.CreatorSession != "sess-d" || tk.OnBehalf != message.Owner || tk.Budget != 20_000_000 || tk.Message != "m1" {
+	if tk.Creator != "agent/desk" || tk.CreatorSession != "sess-d" || tk.OnBehalf != message.Owner || tk.Budget != 50_000_000 || tk.Message != "m1" {
 		t.Fatalf("the message's task: %+v", tk)
 	}
 	if again := must[Task](t)(s.CreateFor(ctx, "desk", "sess-d", msg)); again.ID != tk.ID {

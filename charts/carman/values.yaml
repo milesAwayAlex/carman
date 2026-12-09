@@ -82,7 +82,8 @@ dispatcher:
     retention: 720h
     # How many runs one sender's new messages (not answers) may start in
     # runsPeriod; past it a message is held, the sender told why, until
-    # the owner lifts it (dispatch lift SENDER). The owner is not limited.
+    # the owner lifts it (dispatch lift SENDER). The owner is not limited,
+    # nor the dispatcher's own messages (ADR 0120).
     # -1: no limit.
     runsPerSender: 24
     runsPeriod: 3h
@@ -1142,9 +1143,9 @@ egress:
 #       addsHardItems: 1              # of those, how many may be for the strongest model
 #                                     # (--hard, or --model naming it); unset: none
 #       addsBudget: 50000000          # the largest budget (weighted tokens) of a top-level task,
-#                                     # item or message's task it makes; one naming none takes the
-#                                     # lesser of this and sessions.messageBudget. Unset: no ceiling
-#                                     # but the default (ADR 0117)
+#                                     # item or message's task it makes, and what one naming none
+#                                     # is given. Unset: no ceiling, and sessions.messageBudget
+#                                     # (ADR 0117, ADR 0120)
 #       lifecycle: sessions           # its work is tasks, each run by sessions that live apart from
 #                                     # pods: suspended hot, cold, archived (ADR 0099,
 #                                     # proposed; the sessions: block). Unset: it runs as before.

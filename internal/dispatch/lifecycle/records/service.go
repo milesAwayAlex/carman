@@ -98,6 +98,11 @@ type Service struct {
 	// Tell sends a message from the dispatcher itself: a child's end to
 	// its parent's session. Nil tells nobody.
 	Tell func(ctx context.Context, to, body string) error
+	// TellFor sends as Tell does, a notice an agent's own command caused
+	// (an ask, a parent's extend): a run it starts counts against countsAs
+	// (ADR 0120). It says why the limit held it, or "".
+	// Nil: Tell, counted against nobody.
+	TellFor func(ctx context.Context, to, body, countsAs string) (string, error)
 	// TellIfRunning sends a message from the dispatcher that never waits:
 	// a top-level task's end to the session that made it, or added its
 	// item (ADR 0117). One not running is not told. Nil tells nobody.
@@ -779,7 +784,7 @@ func (s *Service) record(ctx context.Context, a actor, agent string, in NewTask)
 			}
 			// Its budget is within the agent's ceiling (addsBudget, ADR 0117).
 			a.budgetDefault = a.budgetDefault || t.Budget == 0
-			b, err := grant.Capped(t.Budget, s.messageBudget())
+			b, err := grant.Capped(t.Budget)
 			if err != nil {
 				return Task{}, fmt.Errorf("%w: %v", ErrForbidden, err)
 			}

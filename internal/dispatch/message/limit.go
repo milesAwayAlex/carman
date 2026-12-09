@@ -169,6 +169,10 @@ func (s *Service) SendAgain(ctx context.Context) error {
 // session.limited/SESSION/KEY, once for each stop.
 const TypeSessionLimited = "session.limited"
 
+// stopWindow is the plan's shortest usage window: a session stops at its
+// limit at most once in it.
+const stopWindow = 5 * time.Hour
+
 // HarnessLimited is the pod's watcher saying that a session of its stopped
 // at the plan's limit: the harness waits by itself and says nothing, so
 // whoever waits on the session is told, once: those watching it, and the
@@ -195,7 +199,21 @@ func (s *Service) HarnessLimited(ctx context.Context, c Caller, session, key, wo
 	if !ok || key == "" {
 		return 0, fmt.Errorf("%w: say the stop (its key) and the harness's words at the plan's usage limit", ErrInvalid)
 	}
-	data, _ := json.Marshal(map[string]any{"words": words, "resets": reset})
+	// A session's first stop in a window's length is the plan's, told
+	// uncounted; another within it, under a fresh key, is the pod's act,
+	// counted against the session (ADR 0120).
+	countsAs := ""
+	before, err := s.Store.OfTypeAbout(ctx, TypeSessionLimited, session)
+	if err != nil {
+		return 0, err
+	}
+	for _, b := range before {
+		var was struct{ At time.Time }
+		if json.Unmarshal(b.Data, &was) == nil && (was.At.IsZero() || s.now().Sub(was.At) < stopWindow) {
+			countsAs = SessionAddress(x.ID)
+		}
+	}
+	data, _ := json.Marshal(map[string]any{"words": words, "resets": reset, "at": s.now().UTC()})
 	if claimed, err := s.Store.Claim(ctx, dispatch.Event{ID: TypeSessionLimited + "/" + session + "/" + key, Type: TypeSessionLimited, Source: Source, Subject: session, Data: data}); err != nil || !claimed {
 		return 0, err
 	}
@@ -211,7 +229,7 @@ func (s *Service) HarnessLimited(ctx context.Context, c Caller, session, key, wo
 			return nil
 		}
 		told[to] = true
-		m := Message{ID: newID(), From: "dispatcher", Agent: "dispatcher", To: to, Sent: s.now().UTC(), Body: body}
+		m := Message{ID: newID(), From: Dispatcher, Agent: Dispatcher, To: to, CountsAs: countsAs, Sent: s.now().UTC(), Body: body}
 		data, _ := json.Marshal(m)
 		if err := s.Store.Emit(ctx, dispatch.Event{ID: TypeSent + "/" + m.ID, Type: TypeSent, Source: Source, Subject: m.ID, Data: data}); err != nil {
 			return err

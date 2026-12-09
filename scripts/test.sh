@@ -531,6 +531,11 @@ if command -v helm >/dev/null; then
         echo "the chart renders an agent named dreamer" >&2
         exit 1
     fi
+    # Nor one named dispatcher, the sender of the dispatcher's own messages (ADR 0120).
+    if "${render[@]}" --set-json 'agents=[{"name":"dispatcher","routines":["x"]}]' >/dev/null 2>&1; then
+        echo "the chart renders an agent named dispatcher" >&2
+        exit 1
+    fi
     # Agents that may add to the owner's list (ADR 0095):
     # nobody unless an entry says addsItems, a whole number from 1, handed
     # to the dispatcher with each such agent's count and hard count.

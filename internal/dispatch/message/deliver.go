@@ -607,7 +607,8 @@ func (s *Service) watched(ctx context.Context, x Session) error {
 			}
 			continue
 		}
-		m := Message{ID: newID(), From: "dispatcher", Agent: "dispatcher", To: w.By, Sent: s.now().UTC(),
+		// Counted against the watcher, whose command asked for it.
+		m := Message{ID: newID(), From: Dispatcher, Agent: Dispatcher, To: w.By, CountsAs: w.By, Sent: s.now().UTC(),
 			Body: fmt.Sprintf("Session %s of agent %s (%s) is idle now: its turn ended at %s.", short(x.ID), x.Agent, or(x.Name, "no name"), s.now().UTC().Format(time.RFC3339))}
 		data, _ := json.Marshal(m)
 		if err := s.Store.Emit(ctx, dispatch.Event{ID: TypeSent + "/" + m.ID, Type: TypeSent, Source: Source, Subject: m.ID, Data: data}); err != nil {

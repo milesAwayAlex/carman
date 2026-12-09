@@ -191,10 +191,6 @@ type Service struct {
 	// owner's behalf, each with how many it may add in a day (ADR
 	// 0095). Nobody unless named.
 	Adders map[string]Grant
-	// MessageBudget is the budget of a lifecycle task that names none
-	// (sessions.messageBudget; DefaultMessageBudget when zero): an
-	// agent's item under addsBudget that names none takes the lesser.
-	MessageBudget int64
 	// Strongest is the model the queue runs a hard item on: an agent's
 	// item that names it is hard.
 	Strongest string
@@ -327,9 +323,10 @@ const DefaultMessageBudget = 20_000_000
 
 // Capped is the budget an agent with this grant gives what it makes,
 // having asked for asked (zero: none): refused past the ceiling, and the
-// lesser of the ceiling and the default where it asked none. The error
-// is the refusal's words, for the caller to wrap.
-func (g Grant) Capped(asked, byDefault int64) (int64, error) {
+// ceiling where it asked none (ADR 0120). With no
+// ceiling it is what was asked, and the caller gives the message budget.
+// The error is the refusal's words, for the caller to wrap.
+func (g Grant) Capped(asked int64) (int64, error) {
 	if g.Budget <= 0 {
 		return asked, nil
 	}
@@ -337,10 +334,7 @@ func (g Grant) Capped(asked, byDefault int64) (int64, error) {
 		return 0, fmt.Errorf("a budget of %d weighted tokens is more than the installation lets this agent give what it makes on the owner's behalf (addsBudget: %d); name less, or ask the owner", asked, g.Budget)
 	}
 	if asked == 0 {
-		if byDefault <= 0 {
-			byDefault = DefaultMessageBudget
-		}
-		return min(g.Budget, byDefault), nil
+		return g.Budget, nil
 	}
 	return asked, nil
 }
@@ -715,7 +709,7 @@ func (s *Service) change(ctx context.Context, c message.Caller, by string, ch Ch
 			// Within its ceiling (addsBudget, ADR 0117), for an agent whose
 			// runs are tasks: a job agent's run has no budget to give.
 			if to == "" || s.Tasks == nil || s.Tasks(to) {
-				if ch.Budget, err = grant.Capped(ch.Budget, s.MessageBudget); err != nil {
+				if ch.Budget, err = grant.Capped(ch.Budget); err != nil {
 					return Item{}, fmt.Errorf("%w: %v", ErrForbidden, err)
 				}
 			}
