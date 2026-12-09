@@ -303,6 +303,14 @@ spec:
             {{- $_ := set $adders $a.name $g }}
             {{- end }}
             {{- end }}
+            {{- /* The dreamer's questions go to an answering agent first (ADR new-dreamer-answers): a message to it by name, a task under the dreamer's grant. */}}
+            {{- with (include "dreamer.answerer" .) }}
+            {{- $q := $.Values.dreamer.questions }}
+            {{- $_ := set $adders "dreamer" (dict "items" (int64 $q.perDay) "budget" (int64 $q.budget)) }}
+            # The dreamer's questions go to this agent before the owner (ADR new-dreamer-answers).
+            - name: DISPATCHER_QUESTIONS_ANSWERER
+              value: {{ . | quote }}
+            {{- end }}
             {{- if $adders }}
             - name: DISPATCHER_ITEM_ADDERS
               value: {{ toJson $adders | quote }}

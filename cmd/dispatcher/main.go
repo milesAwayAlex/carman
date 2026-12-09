@@ -1012,7 +1012,9 @@ func serve(ctx context.Context) error {
 		messages = &message.Service{Store: d, Cluster: cluster, Context: contextName, Namespace: namespace, JobName: kube.JobName,
 			Priority: 50, Timeout: 30 * time.Minute, Retention: messagesKept, Writers: writers, Place: os.Getenv("DISPATCHER_PLACE"), Log: logger,
 			RunsPerSender: runsPerSender, RunsPeriod: runsPeriod, AgainAfterLimit: os.Getenv("DISPATCHER_MESSAGE_AGAIN_AFTER_LIMIT") == "true",
-			WaitNotice: waitNotice}
+			WaitNotice: waitNotice,
+			// The dreamer's questions go to this agent before the owner (ADR new-dreamer-answers).
+			Answerer: os.Getenv("DISPATCHER_QUESTIONS_ANSWERER")}
 		if sessions != nil {
 			messages.Lifecycle = sessions
 		}

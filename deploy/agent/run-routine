@@ -90,6 +90,9 @@ for routine in "$@"; do
     # Where it is a party to messages (ADR 0070), they
     # go to the owner as a message from its conversation instead: his
     # answer (dispatch reply) resumes that conversation as this agent.
+    # Its kind tells the dispatcher they are a routine's questions, which
+    # go to the installation's answering agent first, if it names one
+    # (dreamer.questions.answerer; ADR new-dreamer-answers).
     # The questions are the section under the heading "Questions for the
     # owner" (cmem routine-questions): a report that says it has none, or
     # names the phrase in a sentence, asks nothing. Where that rule cannot
@@ -118,7 +121,7 @@ for routine in "$@"; do
             printf 'The %s routine has questions for you%s\n\n' "$routine" "${short:+ (session $short)}"
             printf 'Its report ends with questions only you can answer. Answer them with dispatch reply; a run resumed as %s, with its role, acts on what you say.\n\n' "${AGENT_NAME:-this agent}"
             printf '%s\n' "$questions"
-        } | DISPATCHER_SESSION="$id" dispatcher send owner - ||
+        } | DISPATCHER_SESSION="$id" dispatcher send --kind routine-questions owner - ||
             echo "run-routine: the questions for the owner could not be sent; they are in the report above" >&2
     elif [ -n "$questions" ] && command -v notify-owner >/dev/null 2>&1; then
         id="$(ls -t "$HOME"/.claude/projects/*/*.jsonl 2>/dev/null | head -1)"

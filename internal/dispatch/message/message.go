@@ -127,6 +127,12 @@ type Message struct {
 	// session not running when it is routed is not told, and nothing
 	// opens or starts one for it.
 	IfRunning bool `json:"if_running,omitempty"`
+	// Answerer, on the dreamer's questions for the owner, is the agent
+	// they were sent to first (ADR new-dreamer-answers); its answer
+	// resumes the dreamer's session. Direct, on such questions that went
+	// to the owner after all, says why.
+	Answerer string `json:"answerer,omitempty"`
+	Direct   string `json:"direct,omitempty"`
 }
 
 // StartsUnderGrant says whether a message, to a lifecycle agent by name,
@@ -441,6 +447,10 @@ type Service struct {
 	// conversations: a message to it by name is refused but from the
 	// owner and his machine (ADR 0118). Nil: none is.
 	Attended func(agent string) bool
+	// Answerer is the agent the dreamer's questions for the owner go to
+	// first (dreamer.questions.answerer; ADR new-dreamer-answers). Empty:
+	// to the owner.
+	Answerer string
 	Log      *slog.Logger
 	Now      func() time.Time
 
@@ -721,6 +731,16 @@ func (s *Service) send(ctx context.Context, c Caller, session, given, body, answ
 		}
 		return s.refuse(ctx, m, err.Error())
 	}
+	if to == Owner && answers == "" && !c.Owner && !c.Host && c.Agent == Dreamer && m.Kind == KindQuestions && s.Answerer != "" {
+		why, err := s.toAnswerer(ctx, c, &m)
+		if err != nil {
+			return Result{}, err
+		}
+		if why == "" {
+			to = "agent/" + s.Answerer
+		}
+		m.Direct = why
+	}
 	if why := s.attendedRule(c, to); why != "" {
 		m.To = to
 		return s.refuse(ctx, m, why)
@@ -900,7 +920,15 @@ func (s *Service) route(ctx context.Context, m Message, lifted bool) (string, er
 		// resumes the session (or, for one that handed it over, the
 		// task's latest, to which it goes on) from whatever tier it is
 		// on; the task stays finished.
-		if to, ok, err := s.Lifecycle.FollowUp(ctx, x.ID, m); errors.Is(err, ErrRetry) {
+		asked := m
+		if resumes, err := s.answersQuestions(ctx, m); err != nil {
+			return "", err
+		} else if resumes {
+			// The answering agent's answer to the dreamer's questions
+			// resumes its session, as a new message would.
+			asked.Answers = ""
+		}
+		if to, ok, err := s.Lifecycle.FollowUp(ctx, x.ID, asked); errors.Is(err, ErrRetry) {
 			return "", err
 		} else if err != nil {
 			reason := fmt.Sprintf("for session %s, whose task has finished; it is not resumed: %v", short(x.ID), err)

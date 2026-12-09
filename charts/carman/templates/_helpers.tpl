@@ -177,7 +177,7 @@ job. */ -}}
 {{- $job := list "routines" "command" "schedule" "suspend" "dispatched" "takesMessages" "priority" "after" "afterWithin" "catchUpSeconds" "deadlineSeconds" "waitForLimitMinutes" "budgetUSD" "tools" "hardChildren" "taskBudget" "workFrom" }}
 {{- $standing := list "storage" "model" }}
 {{- $words := concat $both $job $standing }}
-{{- $dreamer := list "routines" "schedule" "suspend" "dispatched" "priority" "after" "afterWithin" "catchUpSeconds" "deadlineSeconds" "models" "modelsFor" "budgetUSD" "proxyLimit" "resources" "mcp" "mcpTools" "commands" "definitions" "messages" "writtenBy" "effort" "autoCompactWindow" "lifecycle" "taskBudget" }}
+{{- $dreamer := list "routines" "schedule" "suspend" "dispatched" "priority" "after" "afterWithin" "catchUpSeconds" "deadlineSeconds" "models" "modelsFor" "budgetUSD" "proxyLimit" "resources" "mcp" "mcpTools" "commands" "definitions" "messages" "writtenBy" "effort" "autoCompactWindow" "lifecycle" "taskBudget" "questions" }}
 {{- $bad := list }}
 {{- range $i, $a := .Values.agents }}
 {{- if not (kindIs "map" $a) }}{{ fail (printf "agents: entry %d is not an agent's entry (a name and what it is to do)" (add $i 1)) }}{{ end }}
@@ -445,3 +445,28 @@ agent. Its own folder is NAME under it. */ -}}
 {{- $path }}
 {{- end }}
 {{- end -}}
+
+{{- /*
+The agent the dreamer's questions go to before the owner (ADR
+new-dreamer-answers), checked: an agent of the installation whose work is
+tasks (lifecycle: sessions), whose writtenBy names the dreamer, with the
+dreamer's routines run as sessions; perDay and budget whole numbers from 1.
+Empty where none is named.
+*/ -}}
+{{- define "dreamer.answerer" -}}
+{{- $q := .Values.dreamer.questions | default dict }}
+{{- with $q.answerer }}
+{{- $name := toString . }}
+{{- $entry := dict }}
+{{- range $.Values.agents }}{{ if eq .name $name }}{{ $entry = . }}{{ end }}{{ end }}
+{{- if not $entry }}{{ fail (printf "dreamer.questions.answerer: %q is not an agent here" $name) }}{{ end }}
+{{- if ne (toString ($entry.lifecycle | default "")) "sessions" }}{{ fail (printf "dreamer.questions.answerer: agent %s's work is not tasks (lifecycle: sessions): the questions become a task of the agent it names, which an attended agent takes from nobody but the owner and a standing one keeps until a session of its takes it" $name) }}{{ end }}
+{{- if not (has "dreamer" ($entry.writtenBy | default list)) }}{{ fail (printf "dreamer.questions.answerer: agent %s's writtenBy does not name dreamer, so the dreamer's questions could not be sent to it (ADR 0107)" $name) }}{{ end }}
+{{- if not (and $.Values.dispatcher.enabled $.Values.dreamer.messages (eq (toString ($.Values.dreamer.lifecycle | default "")) "sessions")) }}{{ fail "dreamer.questions.answerer: the answer resumes the dreamer's run as a session of its task, which needs the dispatcher, dreamer.messages and dreamer.lifecycle: sessions" }}{{ end }}
+{{- range $k := list "perDay" "budget" }}
+{{- $n := get $q $k }}
+{{- if not (and (or (kindIs "int" $n) (kindIs "int64" $n) (and (kindIs "float64" $n) (eq (float64 (int64 $n)) $n))) (ge (int64 $n) 1)) }}{{ fail (printf "dreamer.questions.%s is %s, a whole number from 1" $k (ternary "how many times a day the questions may go to the answering agent" "the largest budget, in weighted tokens, of the answering agent's task" (eq $k "perDay"))) }}{{ end }}
+{{- end }}
+{{- $name -}}
+{{- end }}
+{{- end }}

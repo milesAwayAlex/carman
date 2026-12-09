@@ -679,6 +679,21 @@ dreamer:
   # answered by it, so what memory holds can reach that agent in an
   # answer: name only agents that may read memory themselves.
   writtenBy: []
+  # Its questions go to an answering agent before the owner (ADR
+  # new-dreamer-answers). The questions of a routine's report are sent to
+  # the agent named here, by name: a task of its (its entry says
+  # lifecycle: sessions, and its writtenBy names dreamer) under the
+  # dreamer's grant of perDay tasks a day, each of at most budget weighted
+  # tokens. It answers each with evidence the dreamer checks itself; its
+  # answer resumes the dreamer's run, which acts on what it checked and
+  # sends the owner what is left, in one message. Unset: the questions go
+  # to the owner, as before. Past perDay, or where the agent may not take
+  # them, they go to the owner. Needs lifecycle: sessions.
+  #   questions: {answerer: answerer, perDay: 2, budget: 5000000}
+  questions:
+    answerer: ""
+    perDay: 2
+    budget: 5000000
 
 backup:
   # Off until there is somewhere outside the cluster to keep the copies.
