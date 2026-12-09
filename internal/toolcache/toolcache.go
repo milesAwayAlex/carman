@@ -1,0 +1,781 @@
+// Package toolcache keeps command-line tools that are released as binaries
+// on a code host current on a volume agents' pods mount read-only (ADR
+// new-tool-cache). A run has three steps, each in a container of its own:
+//
+//   - Fetch reads the volume, asks the code host's releases API which
+//     version each tool should be at, and downloads what is missing to a
+//     staging directory, checked against the checksum file of the same
+//     release. It writes the plan there.
+//   - Smoke runs each staged binary with the tool's smoke test, where the
+//     staging directory and the volume are not writable.
+//   - Place, the only step that writes the volume, puts each staged binary
+//     that passed as TOOL/VERSION/TOOL, points TOOL/current at the version
+//     the plan names (an atomic rename) and keeps the newest Keep versions.
+//
+// A tool's step that fails leaves its current as it was; the others go on.
+package toolcache
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"slices"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+)
+
+// Current is the name of the link to a tool's version in use.
+const Current = "current"
+
+// PlanFile is the plan's name in the staging directory.
+const PlanFile = "plan.json"
+
+// Most a download may be, so that a wrong answer cannot fill the volume.
+const (
+	maxAsset     = 1 << 30
+	maxChecksums = 1 << 20
+	maxListing   = 32 << 20
+)
+
+// Tool is one tool as the values name it.
+type Tool struct {
+	// Name is the command's name on agents' PATH and the binary's on the volume.
+	Name string `json:"name"`
+	// Repository is OWNER/NAME on the code host.
+	Repository string `json:"repository"`
+	// Tag is a release's tag, with {version} where its version is.
+	Tag string `json:"tag"`
+	// Assets names the binary's asset for each architecture (Go's names:
+	// amd64, arm64), with {version} where the version is.
+	Assets map[string]string `json:"assets"`
+	// Checksums is the release's checksum file (sha256sum's format).
+	Checksums string `json:"checksums"`
+	// Smoke is what the new binary is run with; it must end with status 0.
+	Smoke []string `json:"smoke"`
+	// MinAge: a release published less than this long ago is not taken yet.
+	MinAge string `json:"minAge,omitempty"`
+	// Pin holds the tool at this version instead of following the newest.
+	Pin string `json:"pin,omitempty"`
+	// Keep is how many versions stay on the volume; 0 is the config's.
+	Keep int `json:"keep,omitempty"`
+}
+
+// Config is the job's TOOL_CACHE variable.
+type Config struct {
+	// API is the code host's releases API (GitHub's, or one that answers as it does).
+	API   string `json:"api"`
+	Keep  int    `json:"keep"`
+	Tools []Tool `json:"tools"`
+	// Arch is the architecture whose assets are taken; the machine's when empty.
+	Arch string `json:"arch,omitempty"`
+}
+
+var (
+	nameRe    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+	repoRe    = regexp.MustCompile(`^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$`)
+	versionRe = regexp.MustCompile(`^[0-9]+(\.[0-9]+)*([-+][0-9A-Za-z.-]+)?$`)
+	sha256Re  = regexp.MustCompile(`^[0-9a-f]{64}$`)
+)
+
+// Parse reads and checks the configuration.
+func Parse(s string) (Config, error) {
+	var c Config
+	dec := json.NewDecoder(strings.NewReader(s))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&c); err != nil {
+		return c, fmt.Errorf("TOOL_CACHE: %w", err)
+	}
+	if c.API == "" {
+		c.API = "https://api.github.com"
+	}
+	if c.Keep <= 0 {
+		c.Keep = 5
+	}
+	if c.Arch == "" {
+		c.Arch = runtime.GOARCH
+	}
+	seen := map[string]bool{}
+	for i, t := range c.Tools {
+		switch {
+		case !nameRe.MatchString(t.Name):
+			return c, fmt.Errorf("tool %d: name %q is not a command's name", i, t.Name)
+		case seen[t.Name]:
+			return c, fmt.Errorf("tool %s is named twice", t.Name)
+		case !repoRe.MatchString(t.Repository):
+			return c, fmt.Errorf("tool %s: repository %q is not OWNER/NAME", t.Name, t.Repository)
+		case strings.Count(t.Tag, "{version}") != 1:
+			return c, fmt.Errorf("tool %s: tag %q has {version} once", t.Name, t.Tag)
+		case t.Checksums == "":
+			return c, fmt.Errorf("tool %s: no checksums file is named", t.Name)
+		case len(t.Smoke) == 0:
+			return c, fmt.Errorf("tool %s: no smoke test", t.Name)
+		case t.Pin != "" && !versionRe.MatchString(t.Pin):
+			return c, fmt.Errorf("tool %s: pin %q is not a version", t.Name, t.Pin)
+		}
+		if _, err := t.minAge(); err != nil {
+			return c, fmt.Errorf("tool %s: minAge: %w", t.Name, err)
+		}
+		seen[t.Name] = true
+		if t.Keep <= 0 {
+			c.Tools[i].Keep = c.Keep
+		}
+	}
+	return c, nil
+}
+
+func (t Tool) minAge() (time.Duration, error) {
+	if t.MinAge == "" {
+		return 0, nil
+	}
+	return time.ParseDuration(t.MinAge)
+}
+
+func (c Config) tool(name string) (Tool, bool) {
+	i := slices.IndexFunc(c.Tools, func(t Tool) bool { return t.Name == name })
+	if i < 0 {
+		return Tool{}, false
+	}
+	return c.Tools[i], true
+}
+
+// Step is what the plan says of one tool.
+type Step struct {
+	Tool    string `json:"tool"`
+	Version string `json:"version"`
+	// Fetched: the binary is staged, to be smoke-tested and placed.
+	// Otherwise the version is on the volume already and current moves to it.
+	Fetched bool   `json:"fetched"`
+	SHA256  string `json:"sha256,omitempty"`
+	Tag     string `json:"tag,omitempty"`
+	Asset   string `json:"asset,omitempty"`
+	From    string `json:"from,omitempty"`
+}
+
+// Plan is what Fetch leaves for Place.
+type Plan struct {
+	Steps []Step `json:"steps"`
+	// Failed names the tools Fetch could not do, so that Place fails too.
+	Failed []string `json:"failed,omitempty"`
+}
+
+// ErrTool is in the error of a step that failed for some tools and did
+// the others: the run goes on to the next step, which places those.
+var ErrTool = errors.New("a tool failed")
+
+// Logf is where a step says what it did, a line at a time.
+type Logf func(format string, args ...any)
+
+type release struct {
+	Tag        string    `json:"tag_name"`
+	Draft      bool      `json:"draft"`
+	Prerelease bool      `json:"prerelease"`
+	Published  time.Time `json:"published_at"`
+	Assets     []asset   `json:"assets"`
+}
+
+type asset struct {
+	Name string `json:"name"`
+	URL  string `json:"url"`
+}
+
+// CurrentVersion is the version a tool's current names, or "".
+func CurrentVersion(cache, tool string) string {
+	v, err := os.Readlink(filepath.Join(cache, tool, Current))
+	if err != nil || !versionRe.MatchString(v) {
+		return ""
+	}
+	return v
+}
+
+func present(cache, tool, version string) bool {
+	fi, err := os.Stat(filepath.Join(cache, tool, version, tool))
+	return err == nil && fi.Mode().IsRegular() && fi.Mode()&0o111 != 0
+}
+
+// Fetch decides each tool's version and stages what is missing, then
+// writes the plan. It fails when any tool failed; the plan has the others.
+func Fetch(ctx context.Context, c Config, client *http.Client, cache, stage string, now time.Time, logf Logf) error {
+	var plan Plan
+	for _, t := range c.Tools {
+		s, err := fetchOne(ctx, c, t, client, cache, stage, now, logf)
+		if err != nil {
+			logf("%s: %v; current stays at %s", t.Name, err, orNone(CurrentVersion(cache, t.Name)))
+			plan.Failed = append(plan.Failed, t.Name)
+			continue
+		}
+		if s != nil {
+			plan.Steps = append(plan.Steps, *s)
+		}
+	}
+	b, _ := json.MarshalIndent(plan, "", "  ")
+	if err := os.WriteFile(filepath.Join(stage, PlanFile), b, 0o644); err != nil {
+		return err
+	}
+	if plan.Failed != nil {
+		return fmt.Errorf("%w: fetch failed for %s", ErrTool, strings.Join(plan.Failed, ", "))
+	}
+	return nil
+}
+
+func orNone(v string) string {
+	if v == "" {
+		return "none (the image's binary)"
+	}
+	return v
+}
+
+func fetchOne(ctx context.Context, c Config, t Tool, client *http.Client, cache, stage string, now time.Time, logf Logf) (*Step, error) {
+	cur := CurrentVersion(cache, t.Name)
+	// A pin that is on the volume needs nothing of the code host.
+	if t.Pin != "" && present(cache, t.Name, t.Pin) {
+		if t.Pin == cur {
+			logf("%s: at %s, as pinned", t.Name, cur)
+			return nil, nil
+		}
+		logf("%s: pinned to %s, which is on the volume; current moves to it from %s", t.Name, t.Pin, orNone(cur))
+		return &Step{Tool: t.Name, Version: t.Pin, From: cur}, nil
+	}
+	rel, err := choose(ctx, c, t, client, cur, now, logf)
+	if err != nil {
+		return nil, err
+	}
+	if rel == nil {
+		logf("%s: at %s, the newest that may be taken", t.Name, orNone(cur))
+		return nil, nil
+	}
+	version := versionOf(t, rel.Tag)
+	if version == cur && present(cache, t.Name, cur) {
+		logf("%s: at %s, %s", t.Name, cur, ternary(t.Pin != "", "as pinned", "the newest that may be taken"))
+		return nil, nil
+	}
+	if present(cache, t.Name, version) {
+		logf("%s: %s is on the volume; current moves to it from %s", t.Name, version, orNone(cur))
+		return &Step{Tool: t.Name, Version: version, From: cur}, nil
+	}
+	asset := strings.ReplaceAll(t.Assets[c.Arch], "{version}", version)
+	sums := strings.ReplaceAll(t.Checksums, "{version}", version)
+	assetURL, sumsURL := "", ""
+	for _, a := range rel.Assets {
+		switch a.Name {
+		case asset:
+			assetURL = a.URL
+		case sums:
+			sumsURL = a.URL
+		}
+	}
+	if assetURL == "" || sumsURL == "" {
+		return nil, fmt.Errorf("release %s has no asset %s or no %s", rel.Tag, asset, sums)
+	}
+	var list bytes.Buffer
+	if err := download(ctx, client, c.API, sumsURL, &list, maxChecksums); err != nil {
+		return nil, fmt.Errorf("%s of %s: %w", sums, rel.Tag, err)
+	}
+	want, err := checksumFor(list.Bytes(), asset)
+	if err != nil {
+		return nil, fmt.Errorf("%s of %s: %w", sums, rel.Tag, err)
+	}
+	dir := filepath.Join(stage, t.Name, version)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, err
+	}
+	bin := filepath.Join(dir, t.Name)
+	f, err := os.OpenFile(bin, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o755)
+	if err != nil {
+		return nil, err
+	}
+	h := sha256.New()
+	err = download(ctx, client, c.API, assetURL, io.MultiWriter(f, h), maxAsset)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	got := hex.EncodeToString(h.Sum(nil))
+	if err == nil && got != want {
+		err = fmt.Errorf("its sha256 is %s and %s says %s: refused", got, sums, want)
+	}
+	if err != nil {
+		os.RemoveAll(dir)
+		return nil, fmt.Errorf("%s of %s: %w", asset, rel.Tag, err)
+	}
+	logf("%s: fetched %s (%s of %s, sha256 %s, matches %s)", t.Name, version, asset, rel.Tag, got, sums)
+	return &Step{Tool: t.Name, Version: version, Fetched: true, SHA256: got, Tag: rel.Tag, Asset: asset, From: cur}, nil
+}
+
+func ternary(c bool, a, b string) string {
+	if c {
+		return a
+	}
+	return b
+}
+
+// tagRe is a pattern that matches the tool's tags and takes their version.
+func tagRe(t Tool) *regexp.Regexp {
+	before, after, _ := strings.Cut(t.Tag, "{version}")
+	return regexp.MustCompile("^" + regexp.QuoteMeta(before) + `([0-9][0-9A-Za-z.+-]*)` + regexp.QuoteMeta(after) + "$")
+}
+
+func versionOf(t Tool, tag string) string {
+	m := tagRe(t).FindStringSubmatch(tag)
+	if m == nil || !versionRe.MatchString(m[1]) {
+		return ""
+	}
+	return m[1]
+}
+
+// choose finds the release a tool should be at: the pinned one, or the
+// newest that is published, not a pre-release, old enough and has the
+// asset, never older than current. Nil: stay where it is.
+func choose(ctx context.Context, c Config, t Tool, client *http.Client, cur string, now time.Time, logf Logf) (*release, error) {
+	if _, ok := t.Assets[c.Arch]; !ok {
+		return nil, fmt.Errorf("no asset is named for %s", c.Arch)
+	}
+	base := strings.TrimRight(c.API, "/") + "/repos/" + t.Repository + "/releases"
+	if t.Pin != "" {
+		tag := strings.ReplaceAll(t.Tag, "{version}", t.Pin)
+		var r release
+		if err := getJSON(ctx, client, base+"/tags/"+url.PathEscape(tag), &r); err != nil {
+			return nil, fmt.Errorf("pinned to %s: release %s: %w", t.Pin, tag, err)
+		}
+		if r.Tag != tag || r.Draft {
+			return nil, fmt.Errorf("pinned to %s: no published release %s", t.Pin, tag)
+		}
+		return &r, nil
+	}
+	var rs []release
+	if err := getJSON(ctx, client, base+"?per_page=100", &rs); err != nil {
+		return nil, fmt.Errorf("releases of %s: %w", t.Repository, err)
+	}
+	minAge, _ := t.minAge()
+	pattern := t.Assets[c.Arch]
+	var best *release
+	bestV, young := "", ""
+	for i := range rs {
+		r := &rs[i]
+		v := versionOf(t, r.Tag)
+		if v == "" || r.Draft || r.Prerelease {
+			continue
+		}
+		if now.Sub(r.Published) < minAge {
+			if young == "" || compare(v, young) > 0 {
+				young = v
+			}
+			continue
+		}
+		name := strings.ReplaceAll(pattern, "{version}", v)
+		if !slices.ContainsFunc(r.Assets, func(a asset) bool { return a.Name == name }) {
+			continue // its assets may still be on their way up
+		}
+		if best == nil || compare(v, bestV) > 0 {
+			best, bestV = r, v
+		}
+	}
+	if young != "" && (best == nil || compare(young, bestV) > 0) {
+		logf("%s: %s was published less than %s ago; not taken yet", t.Name, young, t.MinAge)
+	}
+	if best == nil {
+		if cur == "" {
+			return nil, fmt.Errorf("no release of %s matches %s with the asset %s", t.Repository, t.Tag, pattern)
+		}
+		return nil, nil
+	}
+	if cur != "" && compare(bestV, cur) < 0 {
+		logf("%s: the newest that may be taken, %s, is older than current %s; current stays", t.Name, bestV, cur)
+		return nil, nil
+	}
+	return best, nil
+}
+
+// compare orders versions: dotted numbers by number, and a version with a
+// suffix (1.2.0-rc1) before the same without one.
+func compare(a, b string) int {
+	na, sa := splitVersion(a)
+	nb, sb := splitVersion(b)
+	for i := 0; i < max(len(na), len(nb)); i++ {
+		var x, y int
+		if i < len(na) {
+			x = na[i]
+		}
+		if i < len(nb) {
+			y = nb[i]
+		}
+		if x != y {
+			return ternaryInt(x < y, -1, 1)
+		}
+	}
+	switch {
+	case sa == sb:
+		return 0
+	case sa == "":
+		return 1
+	case sb == "":
+		return -1
+	}
+	return strings.Compare(sa, sb)
+}
+
+func ternaryInt(c bool, a, b int) int {
+	if c {
+		return a
+	}
+	return b
+}
+
+func splitVersion(v string) ([]int, string) {
+	i := strings.IndexAny(v, "-+")
+	suffix := ""
+	if i >= 0 {
+		v, suffix = v[:i], v[i:]
+	}
+	var out []int
+	for _, p := range strings.Split(v, ".") {
+		n, _ := strconv.Atoi(p)
+		out = append(out, n)
+	}
+	return out, suffix
+}
+
+// checksumFor finds the asset's line in a sha256sum list.
+func checksumFor(list []byte, asset string) (string, error) {
+	sc := bufio.NewScanner(bytes.NewReader(list))
+	found := ""
+	for sc.Scan() {
+		f := strings.Fields(sc.Text())
+		if len(f) != 2 || strings.TrimPrefix(f[1], "*") != asset {
+			continue
+		}
+		sum := strings.ToLower(f[0])
+		if !sha256Re.MatchString(sum) {
+			return "", fmt.Errorf("the line for %s has no sha256", asset)
+		}
+		if found != "" && found != sum {
+			return "", fmt.Errorf("two sums for %s", asset)
+		}
+		found = sum
+	}
+	if found == "" {
+		return "", fmt.Errorf("no sum for %s", asset)
+	}
+	return found, nil
+}
+
+// sameHost: an address the API gave is on the API's host. Downloads start
+// there (the host's redirect to its storage is followed by the client).
+func sameHost(api, u string) bool {
+	a, err1 := url.Parse(api)
+	b, err2 := url.Parse(u)
+	return err1 == nil && err2 == nil && a.Scheme == b.Scheme && a.Host == b.Host
+}
+
+func getJSON(ctx context.Context, client *http.Client, u string, into any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("User-Agent", "agent-tool-cache")
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("%s", resp.Status)
+	}
+	b, err := io.ReadAll(io.LimitReader(resp.Body, maxListing))
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(b, into)
+}
+
+func download(ctx context.Context, client *http.Client, api, u string, w io.Writer, most int64) error {
+	if !sameHost(api, u) {
+		return fmt.Errorf("the asset's address %s is not on %s", u, api)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Accept", "application/octet-stream")
+	req.Header.Set("User-Agent", "agent-tool-cache")
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("%s", resp.Status)
+	}
+	n, err := io.Copy(w, io.LimitReader(resp.Body, most+1))
+	if err == nil && n > most {
+		err = fmt.Errorf("larger than %d bytes", most)
+	}
+	return err
+}
+
+// ReadPlan reads the plan Fetch left.
+func ReadPlan(stage string) (Plan, error) {
+	var p Plan
+	b, err := os.ReadFile(filepath.Join(stage, PlanFile))
+	if err != nil {
+		return p, err
+	}
+	return p, json.Unmarshal(b, &p)
+}
+
+// Passed is the file Smoke leaves for a binary that passed.
+func Passed(results, tool, version string) string {
+	return filepath.Join(results, tool+"@"+version)
+}
+
+// Smoke runs each staged binary with its tool's smoke test and leaves a
+// file in results for each that passed. It fails when any failed.
+func Smoke(ctx context.Context, c Config, stage, results string, timeout time.Duration, logf Logf) error {
+	p, err := ReadPlan(stage)
+	if err != nil {
+		return err
+	}
+	var failed []string
+	for _, s := range p.Steps {
+		t, ok := c.tool(s.Tool)
+		if !s.Fetched || !ok || !versionRe.MatchString(s.Version) {
+			continue
+		}
+		bin := filepath.Join(stage, t.Name, s.Version, t.Name)
+		cctx, cancel := context.WithTimeout(ctx, timeout)
+		out, err := exec.CommandContext(cctx, bin, t.Smoke...).CombinedOutput()
+		cancel()
+		if err != nil {
+			logf("%s: %s %s failed (%v): %s; it is not placed", t.Name, s.Version, strings.Join(t.Smoke, " "), err, tail(out))
+			failed = append(failed, t.Name)
+			continue
+		}
+		if err := os.WriteFile(Passed(results, t.Name, s.Version), []byte(s.SHA256+"\n"), 0o644); err != nil {
+			return err
+		}
+		logf("%s: %s %s passed: %s", t.Name, s.Version, strings.Join(t.Smoke, " "), tail(out))
+	}
+	if failed != nil {
+		return fmt.Errorf("%w: smoke test failed for %s", ErrTool, strings.Join(failed, ", "))
+	}
+	return nil
+}
+
+func tail(b []byte) string {
+	s := strings.Join(strings.Fields(string(b)), " ")
+	if len(s) > 200 {
+		s = s[len(s)-200:]
+	}
+	return s
+}
+
+// Place carries out the plan: puts what passed on the volume, moves
+// current, and prunes. It fails when any tool's step failed.
+func Place(c Config, cache, stage, results string, now time.Time, logf Logf) error {
+	lock, err := os.OpenFile(filepath.Join(cache, ".lock"), os.O_CREATE|os.O_RDWR, 0o644)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		return err
+	}
+	p, err := ReadPlan(stage)
+	if err != nil {
+		return err
+	}
+	failed := slices.Clone(p.Failed)
+	for _, s := range p.Steps {
+		if err := placeOne(c, s, cache, stage, results, now, logf); err != nil {
+			logf("%s: %v; current stays at %s", s.Tool, err, orNone(CurrentVersion(cache, s.Tool)))
+			failed = append(failed, s.Tool)
+		}
+	}
+	// Every tool is pruned, whether it moved or not: a lower keep takes
+	// effect at the next run.
+	for _, t := range c.Tools {
+		prune(cache, t, logf)
+	}
+	if failed != nil {
+		return fmt.Errorf("%w: not moved: %s", ErrTool, strings.Join(failed, ", "))
+	}
+	return nil
+}
+
+func placeOne(c Config, s Step, cache, stage, results string, now time.Time, logf Logf) error {
+	t, ok := c.tool(s.Tool)
+	if !ok {
+		return fmt.Errorf("the plan names a tool the values do not")
+	}
+	if !versionRe.MatchString(s.Version) {
+		return fmt.Errorf("the plan's version %q is not a version", s.Version)
+	}
+	dir := filepath.Join(cache, t.Name)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	if s.Fetched {
+		if err := put(t, s, cache, stage, results, now); err != nil {
+			return err
+		}
+	} else if !present(cache, t.Name, s.Version) {
+		return fmt.Errorf("%s is not on the volume", s.Version)
+	}
+	if err := point(dir, s.Version); err != nil {
+		return err
+	}
+	logf("%s: current is %s (was %s)", t.Name, s.Version, orNone(s.From))
+	return nil
+}
+
+// put copies a staged binary that passed into TOOL/VERSION, whole or not at all.
+func put(t Tool, s Step, cache, stage, results string, now time.Time) error {
+	passed, err := os.ReadFile(Passed(results, t.Name, s.Version))
+	if err != nil {
+		return fmt.Errorf("%s did not pass its smoke test", s.Version)
+	}
+	if strings.TrimSpace(string(passed)) != s.SHA256 || !sha256Re.MatchString(s.SHA256) {
+		return fmt.Errorf("%s: what passed is not what was fetched", s.Version)
+	}
+	src, err := os.Open(filepath.Join(stage, t.Name, s.Version, t.Name))
+	if err != nil {
+		return err
+	}
+	defer src.Close()
+	dir := filepath.Join(cache, t.Name)
+	tmp, err := os.MkdirTemp(dir, ".incoming-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(tmp)
+	dst, err := os.OpenFile(filepath.Join(tmp, t.Name), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o755)
+	if err != nil {
+		return err
+	}
+	h := sha256.New()
+	_, err = io.Copy(io.MultiWriter(dst, h), io.LimitReader(src, maxAsset+1))
+	if err == nil {
+		err = dst.Sync()
+	}
+	if cerr := dst.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return err
+	}
+	if got := hex.EncodeToString(h.Sum(nil)); got != s.SHA256 {
+		return fmt.Errorf("%s: the staged binary's sha256 is %s, fetched as %s: refused", s.Version, got, s.SHA256)
+	}
+	if err := os.Chmod(filepath.Join(tmp, t.Name), 0o555); err != nil {
+		return err
+	}
+	// What it is and where it came from, for whoever reads the volume.
+	about, _ := json.MarshalIndent(map[string]string{"repository": t.Repository, "tag": s.Tag, "asset": s.Asset,
+		"sha256": s.SHA256, "checksums": strings.ReplaceAll(t.Checksums, "{version}", s.Version), "placed": now.UTC().Format(time.RFC3339)}, "", "  ")
+	if err := os.WriteFile(filepath.Join(tmp, "release.json"), append(about, '\n'), 0o444); err != nil {
+		return err
+	}
+	if err := os.Chmod(tmp, 0o755); err != nil {
+		return err
+	}
+	final := filepath.Join(dir, s.Version)
+	if err := os.Rename(tmp, final); err != nil {
+		// Placed meanwhile by another run: the same binary, or refused.
+		if present(cache, t.Name, s.Version) && fileSHA(filepath.Join(final, t.Name)) == s.SHA256 {
+			return nil
+		}
+		return fmt.Errorf("%s: %w", s.Version, err)
+	}
+	return syncDir(dir)
+}
+
+func fileSHA(p string) string {
+	f, err := os.Open(p)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return ""
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// point makes DIR/current name VERSION, by renaming a new link over it.
+func point(dir, version string) error {
+	tmp := filepath.Join(dir, fmt.Sprintf(".current-%d", os.Getpid()))
+	os.Remove(tmp)
+	if err := os.Symlink(version, tmp); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, filepath.Join(dir, Current)); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	return syncDir(dir)
+}
+
+func syncDir(dir string) error {
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	if err := d.Sync(); err != nil && !errors.Is(err, syscall.EINVAL) {
+		return err
+	}
+	return nil
+}
+
+// Versions lists the versions on the volume for a tool, newest first.
+func Versions(cache, tool string) []string {
+	es, _ := os.ReadDir(filepath.Join(cache, tool))
+	var out []string
+	for _, e := range es {
+		if e.IsDir() && versionRe.MatchString(e.Name()) {
+			out = append(out, e.Name())
+		}
+	}
+	slices.SortFunc(out, func(a, b string) int { return compare(b, a) })
+	return out
+}
+
+// prune keeps the newest Keep versions, and current and the pin whatever
+// their age, and removes what a run that stopped half-way left.
+func prune(cache string, t Tool, logf Logf) {
+	dir := filepath.Join(cache, t.Name)
+	cur := CurrentVersion(cache, t.Name)
+	kept := 0
+	for _, v := range Versions(cache, t.Name) {
+		if kept < t.Keep || v == cur || v == t.Pin {
+			kept++
+			continue
+		}
+		if err := os.RemoveAll(filepath.Join(dir, v)); err != nil {
+			logf("%s: could not remove %s: %v", t.Name, v, err)
+			continue
+		}
+		logf("%s: removed %s (kept %d)", t.Name, v, t.Keep)
+	}
+	es, _ := os.ReadDir(dir)
+	for _, e := range es {
+		if strings.HasPrefix(e.Name(), ".incoming-") || strings.HasPrefix(e.Name(), ".current-") {
+			os.RemoveAll(filepath.Join(dir, e.Name()))
+		}
+	}
+}

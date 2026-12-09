@@ -325,6 +325,7 @@ func TestR6_JobPolicyFollowsTemplates(t *testing.T) {
 			"--set", "agent.warm.credential=basic", "--set", "agent.warm.secret=registry",
 			"--set", "cloud.google.audience=aud", "--set", "cloud.google.serviceAccount=sa@x",
 			"--set-json", `dispatcher.watches=[{"name":"prices","cron":"*/30 * * * *","url":"https://example.com/p"}]`,
+			"--set-json", tools,
 			"--set-json", `agents=[{"name":"w","lifecycle":"sessions","hostPaths":["/srv/w"]},` +
 				`{"name":"v","lifecycle":"sessions","google":{"serviceAccount":"v@x"}},` +
 				`{"name":"g","google":{"serviceAccount":"x@y"},"schedule":"0 * * * *"},{"name":"h","hostPaths":["/srv/h"]},{"name":"n","share":false},` +

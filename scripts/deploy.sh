@@ -32,6 +32,8 @@
 #   scripts/deploy.sh CONTEXT agent-image       build the agent image and print its name
 #   scripts/deploy.sh CONTEXT warm run|log      make the warm image now, if it needs making;
 #                                       or each kept run's line (ADR 0041)
+#   scripts/deploy.sh CONTEXT tools run|log     run the tool cache's job now (after a deploy that pins a
+#                                       version, current moves back at once); or what each kept run did
 #   scripts/deploy.sh CONTEXT routine FILE      put one routine of this installation's own in the cluster
 #   scripts/deploy.sh CONTEXT tool FILE         put one command of this installation's own on agents' PATH
 #                                       (a deploy publishes all of the definition's by itself, and takes away
@@ -727,7 +729,7 @@ build_agent() {
     local root="$build_root/agent"
     rm -rf "$root" && mkdir -p "$root"
     linux_cmem "$root" with-dispatcher
-    cp deploy/agent/Dockerfile deploy/agent/run-routine deploy/agent/usage-reading deploy/agent/backup-state deploy/agent/session-tier deploy/agent/warm-harness deploy/agent/agent-env deploy/agent/notify-owner deploy/agent/agent-session deploy/agent/agent-attach deploy/agent/agent-resume deploy/agent/agent-open deploy/agent/agent-definition deploy/agent/agent-view deploy/agent/agent-wake deploy/agent/agent-share deploy/agent/child-harness deploy/agent/oauth-credential deploy/agent/attention.md deploy/agent/renew-credential deploy/agent/settings.json "$root/"
+    cp deploy/agent/Dockerfile deploy/agent/run-routine deploy/agent/usage-reading deploy/agent/backup-state deploy/agent/session-tier deploy/agent/warm-harness deploy/agent/agent-env deploy/agent/agent-tool deploy/agent/notify-owner deploy/agent/agent-session deploy/agent/agent-attach deploy/agent/agent-resume deploy/agent/agent-open deploy/agent/agent-definition deploy/agent/agent-view deploy/agent/agent-wake deploy/agent/agent-share deploy/agent/child-harness deploy/agent/oauth-credential deploy/agent/attention.md deploy/agent/renew-credential deploy/agent/settings.json "$root/"
     cp -R routines "$root/routines"
     # A new tag whenever anything in it changes.
     # CARMAN_AGENT_BASE names an image to build on in place of the plain one:
@@ -926,6 +928,20 @@ warm_run() {
         echo "the warm image was not made; agents start from the image they had, and install the harness if it has none" >&2
         return 1
     fi
+}
+
+# The tool cache (ADR new-tool-cache): runs its job once now and shows what
+# it did. A failure leaves every tool's current as it was.
+tools_run() {
+    "${kube[@]}" get cronjob tool-cache >/dev/null 2>&1 || die "this installation lists no tool for the tool cache (toolCache.tools)"
+    local job="tool-cache-now-$(date -u +%Y%m%d%H%M%S)"
+    "${kube[@]}" create job "$job" --from=cronjob/tool-cache >/dev/null || die "could not start the tool cache's job"
+    echo "the tool cache's job is running ($job)"
+    local ok=0
+    finished "$job" 900 || ok=1
+    "${kube[@]}" logs "job/$job" --all-containers --prefix=false 2>/dev/null | grep '^tool-cache: ' || true
+    [ "$ok" = 0 ] || echo "the tool cache's job failed; each tool's current is where it was, or where the lines above say" >&2
+    return "$ok"
 }
 
 # Wraps an object's data, as kubectl prints it, into a patch that changes
@@ -1209,6 +1225,8 @@ EOF
         docker rmi "$old" >/dev/null 2>&1 || true
     done
     [ -z "$warm_ref" ] || warm_run || true
+    # A pin or a new tool takes effect now, not at the next hour.
+    ! "${kube[@]}" get cronjob tool-cache >/dev/null 2>&1 || tools_run || true
     ;;
 warm)
     case "${3:-}" in
@@ -1221,6 +1239,18 @@ warm)
         done
         ;;
     *) die "say: warm run, or warm log" ;;
+    esac
+    ;;
+tools)
+    case "${3:-}" in
+    run) tools_run ;;
+    log)
+        for pod in $("${kube[@]}" get pods -l app=tool-cache --sort-by=.metadata.creationTimestamp -o 'jsonpath={.items[*].metadata.name}'); do
+            echo "$pod:"
+            "${kube[@]}" logs "$pod" --all-containers --prefix=false 2>/dev/null | grep '^tool-cache: ' | sed 's/^/  /'
+        done
+        ;;
+    *) die "say: tools run, or tools log" ;;
     esac
     ;;
 status)

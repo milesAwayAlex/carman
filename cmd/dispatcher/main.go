@@ -190,6 +190,8 @@ dispatcher ready [--for 20s] [-- COMMAND ARG...]   first in a pod: wait until th
                                           answer (a pod just made is not known to the network at once), then run COMMAND
 dispatcher source [--print]               a watch's job (ADR 0063): ask the source WATCH describes and tell the dispatcher
                                           a digest of what was kept; --print only prints it
+dispatcher tool-cache fetch|smoke|place --cache DIR --stage DIR --results DIR
+                                          a step of the tool cache's job (ADR new-tool-cache), for the tools TOOL_CACHE lists
 
 Messages (ADR 0045), as this session (DISPATCHER_SESSION) or as the owner;
 on the owner's machine (ADR 0049) with DISPATCHER_URL, DISPATCHER_TOKEN (the
@@ -292,6 +294,13 @@ func run(ctx context.Context, args []string) error {
 	}
 	if args[0] == "ready" {
 		return readyCmd(ctx, args[1:])
+	}
+	if args[0] == "tool-cache" {
+		pos, flags, err := parse(args[1:])
+		if err != nil {
+			return err
+		}
+		return toolCacheCmd(ctx, pos, flags)
 	}
 	if args[0] == "source" {
 		_, flags, err := parse(args[1:])

@@ -168,6 +168,33 @@ if [ "$(id -u)" != 0 ]; then
     chmod u+w "$fake/share"
 fi
 rm -rf "$fake"
+# The tool cache's wrapper (ADR new-tool-cache, R3): agent-env links each
+# name AGENT_TOOLS lists (no other) to it, on PATH before the image's
+# binaries, once however often it is sourced; the wrapper runs the cache's current version where it is
+# executable, else the image's binary further on PATH, else says neither is.
+tc="$(mktemp -d)"
+mkdir -p "$tc/image" "$tc/cache/sl/1.0.0" "$tc/bin"
+printf '#!/bin/sh\necho image "$@"\n' > "$tc/image/sl" && chmod 0755 "$tc/image/sl"
+printf '#!/bin/sh\necho cache "$@"\n' > "$tc/cache/sl/1.0.0/sl"
+tcenv() { HOME="$tc" PATH="$tc/image:/usr/bin:/bin" AGENT_TOOLS="sl ../x .hidden" AGENT_TOOLS_DIR="$tc/cache" AGENT_TOOLS_BIN="$tc/bin" \
+    AGENT_TOOL_WRAPPER="$PWD/deploy/agent/agent-tool" sh -c '. deploy/agent/agent-env && . deploy/agent/agent-env && '"$1"; }
+tcfail() { echo "the tool cache's wrapper: $1" >&2; rm -rf "$tc"; exit 1; }
+tcpath="$(tcenv 'echo "$PATH"')"
+[ "$(printf %s "$tcpath" | tr : '\n' | grep -nx -e "$tc/bin" -e "$tc/image" | cut -d: -f2 | tr '\n' ' ')" = "$tc/bin $tc/image " ] ||
+    tcfail "the links are not once, before the image's binaries: PATH is $tcpath"
+[ "$(ls -A "$tc/bin")" = sl ] || tcfail "it linked $(ls -A "$tc/bin" | tr '\n' ' ')"
+[ "$(tcenv 'sl --version')" = "image --version" ] || tcfail "with no current it runs $(tcenv 'sl --version')"
+ln -s 1.0.0 "$tc/cache/sl/current"
+[ "$(tcenv 'sl --version')" = "image --version" ] || tcfail "a current that is not executable is run"
+chmod 0555 "$tc/cache/sl/1.0.0/sl"
+[ "$(tcenv 'sl a "b c"')" = "cache a b c" ] || tcfail "with a current it runs $(tcenv 'sl a "b c"')"
+rm "$tc/image/sl" "$tc/cache/sl/current"
+got=0; tcenv 'sl' 2>/dev/null || got=$?
+[ "$got" = 127 ] || tcfail "with neither it ends with $got"
+[ "$(HOME="$tc" PATH="/usr/bin:/bin" AGENT_TOOLS_BIN="$tc/none" AGENT_TOOL_WRAPPER="$PWD/deploy/agent/agent-tool" sh -c '. deploy/agent/agent-env && echo "$PATH"')" = \
+    "$(HOME="$tc" PATH="/usr/bin:/bin" sh -c '. deploy/agent/agent-env && echo "$PATH"')" ] && [ ! -e "$tc/none" ] ||
+    tcfail "with no AGENT_TOOLS, PATH or the links change"
+rm -rf "$tc"
 # A new home starts the harness at its prompt: the first-start screens seen,
 # the directory agent-open opens trusted, and nothing the home had lost.
 if python3 -c "" 2>/dev/null; then  # one that runs: a stub that only names itself does not

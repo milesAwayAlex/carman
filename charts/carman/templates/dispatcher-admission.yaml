@@ -25,6 +25,13 @@ are made from: kept in step with them by internal/chartcheck. */}}
 {{- if eq (toString $v.agent.warm.credential) "basic" }}{{ $secrets = append $secrets $v.agent.warm.secret }}{{ end }}
 {{- end }}
 {{- if $v.agent.sessionStorage }}{{ $claims = append $claims "agent-sessions" }}{{ end }}
+{{- /* The tool cache (ADR new-tool-cache): its job's account, and its
+volume, which agents' templates mount read-only. */}}
+{{- $toolCache := not (empty $v.toolCache.tools) }}
+{{- if $toolCache }}
+{{- $accounts = append $accounts "tool-cache" }}
+{{- $claims = append $claims "tool-cache" }}
+{{- end }}
 {{- /* The accounts an entry's account: names (ADR 0118), and each entry's
 own node directories: held to the agents whose entries name them, by the
 Job's agent, for a session's Job and for a template's apart; an attended
@@ -176,6 +183,12 @@ spec:
       expression: "variables.volumes.filter(v, has(v.persistentVolumeClaim)).map(v, v.persistentVolumeClaim.claimName)"
     - name: hostPaths
       expression: "variables.volumes.filter(v, has(v.hostPath)).map(v, v.hostPath.path)"
+    {{- if $toolCache }}
+    # The volumes of the Job that are the tool cache's. Rendered only where
+    # a tool is listed.
+    - name: toolVolumes
+      expression: "variables.volumes.filter(v, has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName == 'tool-cache').map(v, v.name)"
+    {{- end }}
     {{- if $workClaims }}
     # The standing homes an attended agent's sessions share (workFrom), each
     # with the agents whose session Jobs may mount it; the Job's agent, by
@@ -263,6 +276,9 @@ spec:
         + object.metadata.name + " may not run as " + variables.account
     - expression: >-
         variables.kind == "session" ? variables.claims.all(c, c.startsWith("session-") || c == {{ $cache | quote }}
+          {{- if $toolCache }}
+          || c == "tool-cache"
+          {{- end }}
           {{- if $workClaims }}
           || (c in variables.workFrom && variables.agent in variables.workFrom[c])
           {{- end }})
@@ -293,6 +309,27 @@ spec:
       messageExpression: '"the dispatcher''s Job " + object.metadata.name + " mounts a node directory no template names: " + variables.hostPaths.join(", ")'
     - expression: variables.secretsNamed
       messageExpression: '"the dispatcher''s Job " + object.metadata.name + " reads a secret no template names"'
+    {{- if $toolCache }}
+    # Agents run what is on the tool cache: only its own job writes it.
+    - expression: >-
+        variables.account == "tool-cache" || variables.toolVolumes.size() == 0 ||
+        (variables.volumes.all(v, !has(v.persistentVolumeClaim) || v.persistentVolumeClaim.claimName != "tool-cache"
+            || (has(v.persistentVolumeClaim.readOnly) && v.persistentVolumeClaim.readOnly)) &&
+          variables.containers.all(c, (!has(c.volumeDevices) || c.volumeDevices.all(d, !(d.name in variables.toolVolumes))) &&
+            (!has(c.volumeMounts) || c.volumeMounts.all(m, !(m.name in variables.toolVolumes) || (has(m.readOnly) && m.readOnly)))))
+      messageExpression: '"the dispatcher''s Job " + object.metadata.name + " mounts the tool cache other than read-only"'
+    # The job that writes it holds nothing: no token, no secret, no
+    # variable from elsewhere, no volume but the cache, its scratch and
+    # configuration.
+    - expression: >-
+        variables.account != "tool-cache" ||
+        (variables.kind == "" &&
+         has(variables.spec.automountServiceAccountToken) && !variables.spec.automountServiceAccountToken &&
+         variables.volumes.all(v, has(v.emptyDir) || has(v.configMap)
+           || (has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName == "tool-cache")) &&
+         variables.containers.all(c, !has(c.envFrom) && (!has(c.env) || c.env.all(e, !has(e.valueFrom)))))
+      messageExpression: '"the tool cache''s Job " + object.metadata.name + " is given nothing: no token, secret, variable from elsewhere, or volume but the cache, its scratch and configuration"'
+    {{- end }}
     - expression: >-
         variables.account != "session-reduce" ||
         (variables.kind == "volume-job" &&

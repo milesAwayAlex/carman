@@ -173,7 +173,7 @@ routines, its schedule, what it may do) on an interactive agent, and an
 interactive agent's own (its home, the model its sessions start on) on a
 job. */ -}}
 {{- define "entries.known" -}}
-{{- $both := list "name" "interactive" "models" "proxyLimit" "writtenBy" "scope" "memoryRole" "mcp" "plugins" "env" "google" "resources" "hostPaths" "groups" "share" "definition" "effort" "autoCompactWindow" "addsItems" "addsHardItems" "addsBudget" "lifecycle" "permissionMode" "account" }}
+{{- $both := list "name" "interactive" "models" "proxyLimit" "writtenBy" "scope" "memoryRole" "mcp" "plugins" "env" "google" "resources" "hostPaths" "groups" "share" "definition" "effort" "autoCompactWindow" "addsItems" "addsHardItems" "addsBudget" "lifecycle" "permissionMode" "account" "toolCache" }}
 {{- $job := list "routines" "command" "schedule" "suspend" "dispatched" "takesMessages" "priority" "after" "afterWithin" "catchUpSeconds" "deadlineSeconds" "waitForLimitMinutes" "budgetUSD" "tools" "hardChildren" "taskBudget" "workFrom" }}
 {{- $standing := list "storage" "model" }}
 {{- $words := concat $both $job $standing }}
@@ -275,6 +275,12 @@ value says (ADR 0059); the dreamer only while it is switched on. */ -}}
 {{- if and .enabled .dispatched }}
 {{- $s := dict "name" "agent-warm" "class" "agent-warm" "cron" .schedule "timeZone" "UTC" "startWithin" (printf "%ds" (int .catchUpSeconds)) "timeout" (printf "%ds" (add (int .deadlineSeconds) 600)) "priority" (int .priority) }}
 {{- $out = append $out (include "dispatcher.after" (list $s .) | fromJson) }}
+{{- end }}
+{{- end }}
+{{- /* The tool cache's job (ADR new-tool-cache), hourly unless said. */ -}}
+{{- with .Values.toolCache }}
+{{- if and .tools .dispatched }}
+{{- $out = append $out (dict "name" "tool-cache" "class" "tool-cache" "cron" .schedule "timeZone" "UTC" "startWithin" (printf "%ds" (int .catchUpSeconds)) "timeout" (printf "%ds" (add (int .deadlineSeconds) 600)) "priority" (int .priority)) }}
 {{- end }}
 {{- end }}
 {{- /* A watch asks its source on its own schedule (ADR 0063). */ -}}
@@ -444,4 +450,27 @@ agent. Its own folder is NAME under it. */ -}}
 {{- if not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" (toString .agent.name)) }}{{ fail (printf "agent %s: a shared folder is named for its agent, and this name is not a plain one" (toString .agent.name)) }}{{ end }}
 {{- $path }}
 {{- end }}
+{{- end -}}
+
+{{- /* The tool cache's tools (ADR new-tool-cache), checked, as their names
+apart by spaces: AGENT_TOOLS, the wrappers agent-env puts first on PATH.
+Empty where none is listed. */ -}}
+{{- define "toolCache.names" -}}
+{{- $known := list "name" "repository" "tag" "assets" "checksums" "smoke" "minAge" "pin" "keep" }}
+{{- $names := list }}
+{{- range $i, $t := .Values.toolCache.tools }}
+{{- if not (kindIs "map" $t) }}{{ fail (printf "toolCache.tools: entry %d is not a tool's entry" (add $i 1)) }}{{ end }}
+{{- $who := printf "toolCache.tools: %s" ($t.name | default (printf "entry %d" (add $i 1)) | toString) }}
+{{- range $word, $_ := $t }}{{ if not (has $word $known) }}{{ fail (printf "%s: %s is not a word the tool cache knows (%s)" $who $word (join ", " $known)) }}{{ end }}{{ end }}
+{{- if not (regexMatch "^[A-Za-z0-9][A-Za-z0-9._-]*$" (toString $t.name)) }}{{ fail (printf "%s: the name is a command's name (letters, digits and ._-)" $who) }}{{ end }}
+{{- if has (toString $t.name) $names }}{{ fail (printf "%s is listed twice" $who) }}{{ end }}
+{{- if not (regexMatch "^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$" (toString $t.repository)) }}{{ fail (printf "%s: repository is OWNER/NAME on the code host" $who) }}{{ end }}
+{{- if not (contains "{version}" (toString $t.tag)) }}{{ fail (printf "%s: tag is the releases' tag with {version} where the version is" $who) }}{{ end }}
+{{- if not (and (kindIs "map" $t.assets) $t.assets) }}{{ fail (printf "%s: assets names the binary for each architecture: {amd64: NAME, arm64: NAME}" $who) }}{{ end }}
+{{- if not $t.checksums }}{{ fail (printf "%s: checksums names the release's checksum file" $who) }}{{ end }}
+{{- if not (and (kindIs "slice" $t.smoke) $t.smoke) }}{{ fail (printf "%s: smoke is what the new binary is run with, a list: [--version]" $who) }}{{ end }}
+{{- if and (hasKey $t "pin") (not (kindIs "string" $t.pin)) }}{{ fail (printf "%s: pin is a version in quotes (\"1.20\"), which YAML would otherwise read as a number" $who) }}{{ end }}
+{{- $names = append $names (toString $t.name) }}
+{{- end }}
+{{- join " " $names }}
 {{- end -}}

@@ -680,6 +680,59 @@ dreamer:
   # answer: name only agents that may read memory themselves.
   writtenBy: []
 
+# The tool cache (ADR new-tool-cache): command-line tools released as
+# binaries on a code host, kept current on a volume every agent's pod
+# (job, session, standing) mounts read-only, without a new image. A job
+# with no model asks the code host's releases API, through the egress
+# proxy and with the credential it holds there, for each tool's newest
+# release; downloads the binary and the release's checksum file; checks
+# the one against the other; runs the smoke test where it can write
+# nothing; and only then puts it on the volume as TOOL/VERSION/TOOL and
+# points TOOL/current at it (a rename). A failure leaves current as it
+# was. In an agent's pod a wrapper first on PATH, named for the tool, runs
+# current where there is one, else the binary of that name in the image.
+# Off until a tool is listed: nothing is rendered.
+#   tools:
+#     - name: TOOL                     # the command's name on PATH
+#       repository: OWNER/NAME         # on the code host
+#       tag: "TOOL-v{version}"         # a release's tag, {version} where its version is
+#       assets: {amd64: TOOL-linux-amd64, arm64: TOOL-linux-arm64}   # the binary, per architecture
+#       checksums: SHA256SUMS          # in the same release, sha256sum's format
+#       smoke: [--version]             # the new binary is run with these; it must end well
+#       minAge: 2h                     # a release younger than this is not taken yet
+#       pin: ""                        # a version to hold, in place of the newest
+#       keep: 5                        # versions kept for going back; toolCache.keep unless said
+# To go back: set pin, deploy (nothing restarts), and run the job now
+# (scripts/deploy.sh CONTEXT tools run); a version still on the volume
+# needs nothing of the code host. Releases a version lower than current
+# are never followed without a pin. An agent's entry with toolCache: false
+# mounts nothing of it.
+toolCache:
+  tools: []
+  # The code host's releases API: GitHub's, or one that answers as it does.
+  # Its host is one the egress proxy holds a credential for when the
+  # repositories are private (egress.credentials); the job holds none.
+  api: https://api.github.com
+  keep: 5
+  # Hourly; each run prints a line for each tool saying what it did.
+  schedule: "23 * * * *"
+  catchUpSeconds: 3600
+  deadlineSeconds: 900
+  # Started by the dispatcher on that schedule where the dispatcher is on,
+  # its CronJob a suspended template (ADR 0059); a CronJob of its own
+  # otherwise. It uses no model.
+  dispatched: true
+  priority: 100
+  # Where agents find it. The binaries of one architecture, the job's
+  # node's. ReadWriteOnce holds every pod that mounts it to one node, as
+  # sessions.cache does: on a cluster of more nodes, a class that gives
+  # ReadWriteMany, or every agent's pod waits for that node.
+  mountPath: /opt/agent-tools
+  volume: {size: 2Gi, storageClass: "", accessMode: ReadWriteOnce}
+  resources:
+    requests: {cpu: 50m, memory: 64Mi}
+    limits: {memory: 512Mi}
+
 backup:
   # Off until there is somewhere outside the cluster to keep the copies.
   enabled: false
