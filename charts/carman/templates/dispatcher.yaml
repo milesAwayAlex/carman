@@ -65,6 +65,44 @@ rules:
     resources: ["pods"]
     verbs: ["delete"]
   {{- end }}
+{{- if .Values.dispatcher.disk.enabled }}
+---
+# The nodes' free disk space (ADR new-disk-guard): the nodes' names and
+# addresses, and each kubelet's stats summary, which the kubelet authorises
+# as nodes/stats. Read only; not nodes/proxy.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: dispatcher-node-disk-{{ .Release.Namespace }}
+  {{- with .Values.podLabels }}
+  labels:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+rules:
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["get", "list"]
+  - apiGroups: [""]
+    resources: ["nodes/stats"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: dispatcher-node-disk-{{ .Release.Namespace }}
+  {{- with .Values.podLabels }}
+  labels:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: dispatcher-node-disk-{{ .Release.Namespace }}
+subjects:
+  - kind: ServiceAccount
+    name: dispatcher
+    namespace: {{ .Release.Namespace }}
+{{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -178,6 +216,19 @@ spec:
               value: {{ .Values.dispatcher.notices.class | quote }}
             - name: DISPATCHER_CONTEXT_NAME
               value: {{ .Values.dispatcher.notices.context | quote }}
+            {{- with .Values.dispatcher.disk }}
+            {{- if .enabled }}
+            # The nodes' free disk space (ADR new-disk-guard): the lines
+            # under which the owner is told, and how often it is read.
+            {{- range .below }}{{ if not (regexMatch "^[0-9]+(\\.[0-9]+)?(Ki|Mi|Gi|Ti|K|M|G|T)?$" (toString .)) }}{{ fail (printf "dispatcher.disk.below: %q is not a size (25Gi)" (toString .)) }}{{ end }}{{ end }}
+            {{- if not .below }}{{ fail "dispatcher.disk.below names no line" }}{{ end }}
+            {{- if and .every (not (regexMatch "^([0-9]+(\\.[0-9]+)?(ns|us|ms|s|m|h))+$" (toString .every))) }}{{ fail (printf "dispatcher.disk.every: %q is not a duration (5m)" (toString .every)) }}{{ end }}
+            - name: DISPATCHER_DISK_BELOW
+              value: {{ join "," .below | quote }}
+            - name: DISPATCHER_DISK_EVERY
+              value: {{ .every | default "5m" | quote }}
+            {{- end }}
+            {{- end }}
             # Triggers (ADR 0063): rules, the watches' names, hooks and their secrets.
             {{- with .Values.dispatcher.rules }}
             - name: DISPATCHER_RULES

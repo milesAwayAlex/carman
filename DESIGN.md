@@ -442,6 +442,39 @@ each notice; `notify-owner --help` ends with it. A `hostPath` carries no
 mount options, so `noexec` comes from the node only. The risk is stated in
 the ADR: pods can write into one folder on the owner's machine.
 
+### The node's disk (ADR new-disk-guard, proposed)
+
+Two parts, each off until its value is set. `agent.caches.bound` (a size)
+holds each regenerable cache of an agent's pod to it: Go's build cache,
+npm's, pnpm's store and pip's, where each tool's own setting or default puts
+it. `dispatcher caches trim` (in the agent image with the dispatcher's
+client) brings a cache over the bound down to three quarters of it, oldest
+first, never what a build used or a tool wrote within `agent.caches.keep`
+(an hour): Go's entries by the time Go sets on use (plus Go's own hour of
+imprecision), npm's content only once no index names it and a pass later
+than the index that did, pnpm's and pip's files by age and not one a
+project links to, pip's metadata and body together; npm's, pnpm's and
+pip's not while their tool runs in the pod; one pass at a time on a cache
+(a lock in its directory). Go's module cache is left. A standing agent's pod runs it at its start
+and every `agent.caches.every` beside its sessions (`agent-session`); a
+lifecycle session's supervisor does the same on the caches its sessions
+share (`sessions.cache`) and its own.
+
+`dispatcher.disk.enabled` has the dispatcher read each node's stats summary
+from its kubelet every `dispatcher.disk.every`, as its own account (a
+ClusterRole the chart then makes: `nodes` get and list, `nodes/stats` get;
+not `nodes/proxy`), take the lowest of the node's, image and container
+filesystems, and record `node.disk.low` when it falls under a line of
+`dispatcher.disk.below` (25Gi, 15Gi), which the notices tell at once (not
+naming the node, often a host's), once per crossing: a line is told again only after free space came back above
+it by a tenth of it (`node.disk.recovered`, recorded). A watch that cannot
+read for fifteen minutes is `node.disk.unread`, told once until it reads
+again; its first reading after a start is `node.disk.watched`. What was
+told is a mark of the log, so a restart tells nothing twice. The ADR lists
+what else fills a node (homes past their claims, sessions' volumes, kept
+Jobs' pods, images, the registry, trials): the watch sees all that is on
+the kubelet's or the runtime's filesystem; the trim bounds only the caches.
+
 ### Worker details (proposed)
 
 - **Permissions.** `dontAsk` mode with an allowlist is the documented headless

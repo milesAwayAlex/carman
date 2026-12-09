@@ -171,6 +171,10 @@ containers:
       # The harness changes no session's model by itself: it says so and stops.
       {{- . | trim | nindent 6 }}
       {{- end }}
+      {{- with (include "agent.caches" $root) }}
+      # Its regenerable caches held to a size (ADR new-disk-guard).
+      {{- . | trim | nindent 6 }}
+      {{- end }}
       {{- if .interactive }}
       - name: AGENT_INTERACTIVE
         value: "1"

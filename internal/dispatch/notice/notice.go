@@ -28,6 +28,7 @@ import (
 	"time"
 
 	"carman/internal/dispatch"
+	"carman/internal/dispatch/disk"
 	"carman/internal/dispatch/kube"
 	"carman/internal/dispatch/message"
 	"carman/internal/secret"
@@ -42,7 +43,7 @@ const (
 
 // Watched are the event types that may give a notice.
 var Watched = []string{kube.TypeJobEnded, kube.TypeRunMissed, dispatch.TypeNotStarted, dispatch.TypeOverran, dispatch.TypeMissed, TypeMessage,
-	TypeModelSwitched, TypeRunUsage, TypeTaskFinished}
+	TypeModelSwitched, TypeRunUsage, TypeTaskFinished, disk.TypeLow, disk.TypeUnread}
 
 // TypeTaskFinished is a lifecycle task's end (ADR 0099): one of a
 // scheduled routine that failed is told as a failed Job is (ADR
@@ -594,10 +595,58 @@ func (n *Notifier) Compose(ctx context.Context, r dispatch.Record) (Notice, bool
 		no.Title = what + " was answered by another model than it asked for"
 		no.Text = fmt.Sprintf("%s was answered by another model than it asked for: %s. Its harness changed the model by itself; the run went on and its work stands as done by that model. Nothing is to be put back: its next run asks for its own model again. Which runs this happened in: %s.",
 			what, strings.Join(said, "; "), n.deploy("dispatch status"))
+	case disk.TypeLow:
+		var d disk.Low
+		if json.Unmarshal(r.Data, &d) != nil || d.Node == "" {
+			return no, false
+		}
+		// Told at once: a disk can fill within hours, and at the kubelet's
+		// own threshold it evicts what runs on the node (ADR new-disk-guard).
+		no.Urgency, no.Importance = "now", "normal"
+		if d.Last {
+			no.Importance = "high"
+		}
+		fsName := map[string]string{"node": "the kubelet's", "image": "the container images'", "container": "the containers'"}[d.Filesystem]
+		if fsName == "" {
+			fsName = "a"
+		}
+		// Not the node's name, which is often its host's (ADR 0048): the
+		// log has it.
+		no.Title = fmt.Sprintf("A node of the cluster has %s of disk free", gib(d.Free))
+		no.Text = fmt.Sprintf("At %s a node of the cluster had %s free of %s on %s filesystem, under the line of %s (dispatcher.disk.below). "+
+			"The kubelet evicts the node's pods when free space reaches its own threshold, well under this.",
+			at(d.At), gib(d.Free), gib(d.Capacity), fsName, gib(d.Below))
+		if len(d.Holders) > 0 {
+			var hs []string
+			for _, h := range d.Holders {
+				hs = append(hs, fmt.Sprintf("%s/%s %s", line(h.Namespace, 60), line(h.Name, 80), gib(h.Bytes)))
+			}
+			no.Text += " The pods holding most of their own storage (writable layer, logs, emptyDir; not their volumes): " + strings.Join(hs, ", ") + "."
+		}
+		no.Text += fmt.Sprintf(" What else fills a node: the volumes of standing agents' homes and of sessions, the container store's images, kept trials. The readings, with the node's name: %s.",
+			n.deploy("dispatch log --type "+disk.TypeLow))
+	case disk.TypeUnread:
+		var d disk.Unread
+		if json.Unmarshal(r.Data, &d) != nil {
+			return no, false
+		}
+		no.Urgency, no.Importance = "today", "normal"
+		no.Title = "The node disk watch cannot read the nodes' free space"
+		no.Text = fmt.Sprintf("Since %s the dispatcher has not read the nodes' free disk space: %s. Until it can, a disk that fills is not told. "+
+			"It needs nodes: list and nodes/stats: get for its account (dispatcher.disk) and the kubelets' port reachable from its pod. What it was told: %s.",
+			at(d.Since), line(d.Why, 200), n.deploy("dispatch log --type "+disk.TypeUnread))
+		if len(d.Read) > 0 {
+			no.Text += fmt.Sprintf(" It still reads %d node(s).", len(d.Read))
+		}
 	default:
 		return no, false
 	}
 	return no, true
+}
+
+// gib is a size of a disk for a person.
+func gib(n uint64) string {
+	return fmt.Sprintf("%.1f GiB", float64(n)/(1<<30))
 }
 
 // line is a word somebody else wrote, as one line of modest length.

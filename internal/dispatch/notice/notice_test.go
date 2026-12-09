@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"carman/internal/dispatch"
+	"carman/internal/dispatch/disk"
 	"carman/internal/dispatch/kube"
 	"carman/internal/dispatch/message"
 )
@@ -397,5 +398,54 @@ func TestR10TwoNoticesOfOneNightAreToldApart(t *testing.T) {
 	}
 	if strings.Contains(d, "Details") {
 		t.Errorf("the title carries more than the first line: %q", d)
+	}
+}
+
+// TestR10_ALowNodeDiskIsTold: a node's disk under a line of the watch
+// (node.disk.low) is told at once, the lowest line as high importance,
+// with what it had free, the line and the pods holding most, and not the
+// node's name, which is often a host's; a watch that
+// cannot read (node.disk.unread) is told in words of the failure's kind,
+// not the error's (which may name addresses); a recovery and the watch's
+// first reading are recorded and not told.
+func TestR10_ALowNodeDiskIsTold(t *testing.T) {
+	ctx := context.Background()
+	f := &fakeLog{}
+	n := &Notifier{Log: f, Enabled: true, Class: "notify", Context: "CTX", Namespace: "ns", Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	n.Pass(ctx)
+	at := time.Date(2026, 12, 9, 22, 37, 0, 0, time.UTC)
+	f.add(disk.TypeWatched, "", map[string]any{"readings": []disk.Reading{{Node: "node-a"}}})
+	f.add(disk.TypeLow, "node-a", disk.Low{Node: "node-a", Filesystem: "image", Free: 24 << 30, Capacity: 189 << 30, Below: 25 << 30, Line: 1, Lines: []uint64{25 << 30, 15 << 30}, At: at,
+		Holders: []disk.Holder{{Namespace: "agents", Name: "agent-desk-0", Bytes: 12 << 30}}})
+	f.add(disk.TypeLow, "node-a", disk.Low{Node: "node-a", Filesystem: "node", Free: 14 << 30, Capacity: 189 << 30, Below: 15 << 30, Line: 2, Last: true, At: at})
+	f.add(disk.TypeRecovered, "node-a", disk.Recovered{Node: "node-a", Free: 30 << 30, Above: 25 << 30, At: at})
+	f.add(disk.TypeUnread, "", disk.Unread{Why: "a kubelet refused the dispatcher's account", Error: "Get https://10.1.2.3:10250/stats/summary: 403", Since: at})
+	for range 2 {
+		if err := n.Pass(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(f.submitted) != 3 {
+		t.Fatalf("%d notices, want the two lows and the unread", len(f.submitted))
+	}
+	var got []map[string]string
+	for _, s := range f.submitted {
+		p, err := kube.ParsePayload(s.Payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, p.Env)
+	}
+	first, second, unread := got[0], got[1], got[2]
+	if first["TASK_TITLE"] != "A node of the cluster has 24.0 GiB of disk free" || strings.Contains(first["TASK_TITLE"]+first["TASK_TEXT"], "node-a") || first["TASK_URGENCY"] != "now" || first["TASK_IMPORTANCE"] != "normal" ||
+		!strings.Contains(first["TASK_TEXT"], "2026-12-09 22:37 UTC") || !strings.Contains(first["TASK_TEXT"], "of 189.0 GiB on the container images' filesystem, under the line of 25.0 GiB") ||
+		!strings.Contains(first["TASK_TEXT"], "agents/agent-desk-0 12.0 GiB") || !strings.Contains(first["TASK_TEXT"], "scripts/deploy.sh CTX dispatch log --type node.disk.low") {
+		t.Errorf("the first line's notice: %q", first)
+	}
+	if second["TASK_IMPORTANCE"] != "high" || !strings.Contains(second["TASK_TEXT"], "the kubelet's filesystem, under the line of 15.0 GiB") {
+		t.Errorf("the last line's notice: %q", second)
+	}
+	if !strings.Contains(unread["TASK_TEXT"], "a kubelet refused the dispatcher's account") || strings.Contains(unread["TASK_TEXT"], "10.1.2.3") {
+		t.Errorf("the unread notice: %q", unread)
 	}
 }

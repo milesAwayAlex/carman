@@ -381,6 +381,15 @@ Built so far:
   wait that doubles, five times at most (ADR
   0080, proposed;
   `scripts/check-cut.sh CONTEXT`).
+- The node's disk (ADR new-disk-guard, proposed): with
+  `agent.caches.bound`, agents' pods hold Go's build cache, npm's, pnpm's
+  and pip's to it (`dispatcher caches trim`: oldest first, never what a
+  build used within `agent.caches.keep`; npm's content only after its
+  index; at a standing pod's start and hourly, and in session pods on the
+  shared caches), and with `dispatcher.disk.enabled` the dispatcher reads
+  each node's free space from its kubelet (`nodes/stats`) and tells the
+  owner once per line crossed (`node.disk.low`, 25Gi and 15Gi), and when it
+  cannot read (`node.disk.unread`).
 - `carman go` (ADR 0057, proposed): `cmd/carman`, the owner's way to a
   session from any directory. It lists the dispatcher's sessions, those
   waiting on him first, and goes to one: `kubectl exec` into a standing
