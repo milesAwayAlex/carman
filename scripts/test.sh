@@ -683,8 +683,10 @@ if command -v helm >/dev/null; then
         grep -q 'agent odd: permissionMode ".*" is not one .* takes: acceptEdits, auto, bypassPermissions' <<<"$said" ||
             { echo "the chart does not say which mode it refuses, and which it takes: $said" >&2; exit 1; }
     done
-    "${known[@]}" --set-json 'agents=[{"name":"odd","interactive":true,"permissionMode":"plan"}]' >/dev/null ||
-        { echo "the chart refuses plan on an interactive agent" >&2; exit 1; }
+    for mode in plan manual default; do
+        "${known[@]}" --set-json "agents=[{\"name\":\"odd\",\"interactive\":true,\"permissionMode\":\"$mode\"}]" >/dev/null ||
+            { echo "the chart refuses $mode on an interactive agent" >&2; exit 1; }
+    done
     # A job not in bypass has the harness's managed settings refuse bypass,
     # whatever its home (ADR 0117); no other pod mounts them, and with no
     # such job there are none.
@@ -1618,12 +1620,19 @@ child="$(mktemp -d)"
 printf '#!/bin/sh\necho "$*|$CLAUDE_CODE_OAUTH_TOKEN|$CMEM_HOOK|${CLAUDECODE:-}${DISPATCHER_SESSION_NAME:-}"\n' > "$child/claude" && chmod +x "$child/claude"
 seen="$(PATH="$child:$PATH" AGENT_MODEL_PLACEHOLDER=placeholder CLAUDECODE=1 DISPATCHER_SESSION_NAME=parent sh deploy/agent/child-harness cheap 'say ok' --max-turns 1)"
 [ "$seen" = "-p say ok --model cheap --max-turns 1|placeholder|off|" ] || { echo "child-harness does not start the child as it should: $seen" >&2; exit 1; }
-# In the pod of a job whose mode is not bypass (ADR 0117), a child may not
-# widen it; a narrower mode, or the pod's own, goes through, and so does
-# anything where the pod's mode is bypass or unset.
-printf '#!/bin/sh\necho ran\n' > "$child/claude" && chmod +x "$child/claude"
+# In the pod of a job whose mode is not bypass (ADR 0117), a child is
+# refused bypass and the flags that would answer its prompts for it, and
+# reads only the home's settings; a narrower mode, or the pod's own, goes
+# through, and anything does where the pod's mode is bypass or unset.
+printf '#!/bin/sh\necho "$*"\n' > "$child/claude" && chmod +x "$child/claude"
+for case in "auto:-p x --model cheap --setting-sources user --max-turns 1" "bypassPermissions:-p x --model cheap --max-turns 1" ":-p x --model cheap --max-turns 1"; do
+    seen="$(PATH="$child:$PATH" AGENT_MODEL_PLACEHOLDER=p CMEM_ROUTINE_PERMISSION_MODE="${case%%:*}" sh deploy/agent/child-harness cheap x --max-turns 1)"
+    [ "$seen" = "${case#*:}" ] || { echo "child-harness in a pod in ${case%%:*}: started '$seen', not '${case#*:}'" >&2; rm -rf "$child"; exit 1; }
+done
 for case in "auto:--dangerously-skip-permissions:2" "auto:--allow-dangerously-skip-permissions:2" "auto:--permission-mode bypassPermissions:2" \
     "auto:--permission-mode=acceptEdits:2" "auto:--allowedTools Bash:2" "auto:--allowed-tools=Bash:2" "auto:--settings {}:2" \
+    "auto:--setting-sources user,project:2" "auto:--permission-prompt-tool mcp__a__ok:2" "auto:--mcp-config=a.json:2" "auto:--plugin-dir p:2" \
+    "auto:--plugin-url=p.zip:2" "auto:--permission-mode manual:0" \
     "auto:--permission-mode auto:0" "auto:--permission-mode dontAsk:0" "auto:--max-turns 1:0" "acceptEdits:--permission-mode acceptEdits:0" \
     "bypassPermissions:--dangerously-skip-permissions:0" ":--dangerously-skip-permissions:0"; do
     IFS=: read -r mode args want <<<"$case"

@@ -28,7 +28,7 @@ job runs in dontAsk, which its mode would widen. */ -}}
 {{- if and (not .interactive) .permissionMode (ne (toString .tools) "all") }}{{ fail (printf "agent %s: permissionMode is for a job with tools: all (ADR 0117); a job whose tools are memory or named runs in dontAsk, held to them (ADR 0061)" .name) }}{{ end }}
 {{- /* The harness's modes; plan and default refuse or plan their way
 through every task of a job, where nobody answers. */ -}}
-{{- $modes := ternary (list "acceptEdits" "auto" "bypassPermissions" "default" "dontAsk" "plan") (list "acceptEdits" "auto" "bypassPermissions" "dontAsk") (default false .interactive) }}
+{{- $modes := ternary (list "acceptEdits" "auto" "bypassPermissions" "default" "dontAsk" "manual" "plan") (list "acceptEdits" "auto" "bypassPermissions" "dontAsk") (default false .interactive) }}
 {{- if and (hasKey . "permissionMode") (not (has (toString .permissionMode) $modes)) }}{{ fail (printf "agent %s: permissionMode %q is not one %s takes: %s" .name (toString .permissionMode) (ternary "an interactive agent" "a job" (default false .interactive)) (join ", " $modes)) }}{{ end }}
 {{- $noBypass := and (not .interactive) .permissionMode (ne (toString .permissionMode) "bypassPermissions") }}
 {{- if not .interactive }}

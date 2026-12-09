@@ -291,12 +291,13 @@ func TestR6TheFirstStartAnswersItsModesWarning(t *testing.T) {
 		}
 		var d struct {
 			Auto   bool `json:"hasSeenAutoModeEntryWarning"`
+			Reads  bool `json:"hasSeenAutoModeOutsideReadPrompt"`
 			Bypass bool `json:"bypassPermissionsModeAccepted"`
 		}
 		if err := json.Unmarshal(b, &d); err != nil {
 			t.Fatal(err)
 		}
-		if d.Auto != (mode == "auto") || d.Bypass != (mode == "bypassPermissions") {
+		if d.Auto != (mode == "auto") || d.Reads != (mode == "auto") || d.Bypass != (mode == "bypassPermissions") {
 			t.Errorf("%s: %s", mode, b)
 		}
 	}
