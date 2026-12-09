@@ -494,11 +494,14 @@ name is a task as follows: the owner's and his machine's as they were;
 another agent's is made by that agent (`agent/SENDER`, its session the
 creator's) on the owner's behalf, counted in its `addsItems` with `task
 create`'s, refused when it is sent where the sender has no grant or has
-used it, and again when it is routed, its sender then told; a session
+used it, and again when it is routed, its sender then told where that
+costs no run (a running or interactive session); a message sent again
+after a usage limit is new work, counted again; a session
 of the same agent writing to it by name is refused (a child is the way
 to more work, its own session the way to a reminder), a timed message
 too when it is asked for; a brief the improvement loop vouches for is
-made under no grant; an answer as before. The task of a queue item an
+made under no grant; an answer to the agent by name is a message to it
+like any other. The task of a queue item an
 agent added is the owner's, and records the agent and its session
 (`added_by`), its first turn saying it was given by that agent on the
 owner's behalf. A top-level task tells the session that made it, and
