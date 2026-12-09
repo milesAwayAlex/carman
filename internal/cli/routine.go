@@ -1320,7 +1320,8 @@ const noneMax = 120
 // a labelled paragraph, where what begins there has no "?" up to its
 // paragraph's end. Where its first paragraph says there are none (saysNone),
 // it ends at the next paragraph that a list marker, a label or a bold line
-// begins, "?" or not: the rest of the report; plain prose goes on in it.
+// begins, the rest of the report, unless that asks ahead as above; plain
+// prose goes on in it.
 // A section asks if it has a "?" anywhere; else unless it is empty, or its
 // text, list markers and emphasis taken off and its lines put together,
 // is short (noneMax) and begins with "none", "n/a", "nothing" or "no
@@ -1360,7 +1361,7 @@ func Questions(report string) string {
 					break section
 				case blank && labelled.MatchString(l) && !asksAhead(rest[i:], false):
 					break section
-				case firstDone && (blank || item || bold) && (item || bold || labelled.MatchString(l)) && saysNone(first):
+				case firstDone && (blank || item || bold) && (item || bold || labelled.MatchString(l)) && saysNone(first) && !asksAhead(rest[i:], bold):
 					break section
 				}
 			}
