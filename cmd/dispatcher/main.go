@@ -1166,6 +1166,12 @@ func serve(ctx context.Context) error {
 	}
 	if lifecycle != nil {
 		lifecycle.Tiers = tiers
+		// An agent's item under addsBudget that names none takes the
+		// lesser of it and a message's task's budget (ADR 0117).
+		priorities.MessageBudget = lifecycle.MessageBudget
+		if messages != nil {
+			startRule(messages, lifecycle)
+		}
 	}
 	// Its sessions, each in a pod of its own on a volume of its own.
 	lifeRunner := sessions.wire(work, lifecycle, kubeStarter, d, agentsOf, logger)

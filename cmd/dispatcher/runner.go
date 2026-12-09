@@ -289,7 +289,28 @@ func (w *sessionRunning) FromMessage(ctx context.Context, m message.Message, age
 	}
 	// Its first session answers the message at its first turn (the
 	// records give it the message when it starts).
-	t, err := rec.CreateAs(ctx, m.From, "", records.NewTask{ID: TaskOfMessage(m.ID), Title: title, Brief: m.Body, Agent: agent, Model: m.Model, Effort: m.Effort, Tier: m.Tier, Resolved: m.Tier != "" && m.Model != "", Scope: m.Scope, Budget: m.Budget, Message: m.ID})
+	in := records.NewTask{ID: TaskOfMessage(m.ID), Title: title, Brief: m.Body, Agent: agent, Model: m.Model, Effort: m.Effort, Tier: m.Tier, Resolved: m.Tier != "" && m.Model != "", Scope: m.Scope, Budget: m.Budget, Message: m.ID}
+	var t records.Task
+	var err error
+	if message.StartsUnderGrant(m) {
+		// Another agent's message: a task under the sender's grant, made by
+		// it on the owner's behalf (ADR 0117).
+		session := ""
+		if kind, rest := message.Split(m.From); kind == "session" {
+			session = rest
+		}
+		t, err = rec.CreateFor(ctx, m.Agent, session, in)
+		if errors.Is(err, records.ErrForbidden) {
+			// Past the sender's grant: the message is refused, its sender told.
+			return "", "", fmt.Errorf("%w: %s", message.ErrForbidden, strings.TrimPrefix(err.Error(), records.ErrForbidden.Error()+": "))
+		}
+	} else {
+		if m.From == message.Owner && m.AddedBy != "" {
+			// An item an agent added: the owner's queue gave it, the agent asked.
+			in.AddedBy, in.AddedSession = message.AgentAddress(m.AddedBy), m.AddedSession
+		}
+		t, err = rec.CreateAs(ctx, m.From, "", in)
+	}
 	if err != nil {
 		return "", "", retryable(err)
 	}

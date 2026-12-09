@@ -378,7 +378,7 @@ const intro = "You can be written to, and can write to other sessions, to agents
 	"`dispatcher peers` (who, and whether each is busy, idle or not running), `dispatcher send TO 'TEXT'`, `dispatcher reply MESSAGE-ID 'TEXT'`, " +
 	"`dispatcher inbox`, `dispatcher message ID` (what became of one you sent), `dispatcher watch SESSION` (be told when it next goes idle). " +
 	"When you say you will do something at a time, ask for the message that wakes you in the same turn: `dispatcher send --at TIME TO 'TEXT'` " +
-	"sends at that time (15:40, a UTC clock time, or 90m from now; TO may be your own address), and `dispatcher timed` lists and cancels them; nothing else wakes an idle session at a time. " +
+	"sends at that time (15:40, a UTC clock time, or 90m from now; TO may be your own session's address), and `dispatcher timed` lists and cancels them; nothing else wakes an idle session at a time. " +
 	"A message reaches its addressee whether it is running or not. Messages for you arrive in this conversation as <message> blocks, " +
 	"between your tool calls or when you are idle; each says who it is from. You are %s."
 

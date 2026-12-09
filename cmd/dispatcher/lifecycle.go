@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -85,6 +86,16 @@ func lifecycleOf(work context.Context, d *pgxdispatch.Dispatcher, messages *mess
 		s.Tell = func(ctx context.Context, to, body string) error {
 			return messages.FromDispatcher(ctx, to, body, message.Cause{})
 		}
+		// A top-level task's end, to the session that made it or added its
+		// item: never waits, nor opens a session (ADR 0117).
+		s.TellIfRunning = messages.FromDispatcherIfRunning
+		// A standing agent's pod names its session to make a task.
+		if messages.Cluster != nil {
+			s.Standing = func(ctx context.Context, agent string) (bool, error) {
+				all, err := messages.Cluster.Agents(ctx)
+				return all[agent].Interactive, err
+			}
+		}
 		s.Continued = func(ctx context.Context, from, _ string) error { return messages.RouteWaiting(ctx, from) }
 		s.Waits = messages.Waits
 		s.Queued = func(ctx context.Context, msg string) (bool, error) { return queuedMessage(ctx, d, msg) }
@@ -98,6 +109,20 @@ func lifecycleOf(work context.Context, d *pgxdispatch.Dispatcher, messages *mess
 		"hard_per_task", s.HardPerTask, "warn_at", s.WarnAt, "cut_after", s.CutAfter)
 	go runLifecycle(work, s, d, logger, time.Minute)
 	return s, nil
+}
+
+// startRule gives messaging what an agent's message to a lifecycle agent
+// by name may start (ADR 0117): its own agent never, another within the
+// sender's grant.
+func startRule(messages *message.Service, l *records.Service) {
+	messages.OwnAgent = records.OwnAgentWords
+	messages.MayStart = func(ctx context.Context, agent string) error {
+		err := l.MayStart(ctx, agent)
+		if errors.Is(err, records.ErrForbidden) {
+			return fmt.Errorf("%w: %s", message.ErrForbidden, strings.TrimPrefix(err.Error(), records.ErrForbidden.Error()+": "))
+		}
+		return err
+	}
 }
 
 // runLifecycle does the lifecycle records' work every so often.
