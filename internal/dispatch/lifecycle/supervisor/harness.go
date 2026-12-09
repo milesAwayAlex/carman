@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -42,9 +43,14 @@ func (e *Exec) shell(ctx context.Context, script string, args ...string) *exec.C
 // and the plugins set-up said it could not install.
 func (e *Exec) Setup(ctx context.Context) (SetUp, error) {
 	setup := e.shell(ctx, "agent_setup")
-	setup.Stdout = e.Out
+	// Its stdout and stderr are copied at once: one write at a time.
+	log := &oneAtATime{w: e.Out}
+	if e.Out == nil {
+		log.w = io.Discard
+	}
+	setup.Stdout = log
 	var said bytes.Buffer
-	setup.Stderr = io.MultiWriter(e.Out, &said)
+	setup.Stderr = io.MultiWriter(log, &said)
 	if err := setup.Run(); err != nil {
 		fmt.Fprintf(e.Out, "supervisor: set-up did not finish (%v); going on\n", err)
 	}
@@ -280,4 +286,16 @@ func lastResult(stream string) TurnResult {
 		}
 	}
 	return res
+}
+
+// oneAtATime passes writes on to w one at a time.
+type oneAtATime struct {
+	mu sync.Mutex
+	w  io.Writer
+}
+
+func (o *oneAtATime) Write(p []byte) (int, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.w.Write(p)
 }

@@ -395,6 +395,7 @@ agent_setup() {
     # as one package. Fetched now, so the agent has each as it is today; where
     # the home outlives the pod, what is there already is brought up to date.
     # One that cannot be installed is said so and the agent goes on without it.
+    plugins_from="$(date +%s)"
     for marketplace in ${AGENT_MARKETPLACES:-}; do
         claude plugin marketplace add "$marketplace" >/dev/null 2>&1 || claude plugin marketplace update >/dev/null 2>&1 ||
             echo "agent: the plugin marketplace $marketplace could not be added" >&2
@@ -407,4 +408,6 @@ agent_setup() {
             echo "agent: the plugin $plugin could not be installed; the agent goes on without it" >&2
         fi
     done
+    # How long that took, which every start of a pod with a new home pays.
+    [ -z "${AGENT_PLUGINS:-}" ] || echo "agent: plugins set up in $(($(date +%s) - plugins_from))s"
 }

@@ -419,6 +419,11 @@ Built so far:
   agent's `~/work` at the same path, the Job policy admitting the claim
   to that agent's sessions alone: how the platform's directing session
   becomes a conversation (ADR 0119, proposed).
+  `scripts/check-attended.sh CONTEXT [model]` tries the conversations in
+  a trial with a real harness: the stand-in, a plugin from a marketplace
+  served there, the full pool and a cold restore, timed; and, with
+  `model`, auto mode's classifier on the model, at his terminal and in a
+  headless turn.
   A session's record says who opened it, by the opener's word given
   before it starts and not by the session's own (ADR
   0091, proposed): the owner from his machine, a

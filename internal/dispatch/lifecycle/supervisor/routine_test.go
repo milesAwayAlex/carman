@@ -266,3 +266,17 @@ func TestR6_ExecSaysWhatSetUpCouldNotInstall(t *testing.T) {
 		t.Errorf("the log has:\n%s", out.String())
 	}
 }
+
+// R6 (ADR 0118, review C6): with no log, set-up's output is discarded.
+func TestR6_ExecSetupWithNoLog(t *testing.T) {
+	bin := t.TempDir()
+	os.WriteFile(filepath.Join(bin, "claude"), []byte("#!/bin/sh\necho '2.1.332 (Claude Code)'\n"), 0o755)
+	os.WriteFile(filepath.Join(bin, "cmem"), []byte("#!/bin/sh\necho \"--permission-mode dontAsk\"\n"), 0o755)
+	agentEnv := filepath.Join(bin, "agent-env")
+	os.WriteFile(agentEnv, []byte("PATH="+bin+":$PATH\nagent_setup() {\n  echo 'agent: plugin good@example'\n  echo 'agent: the plugin tracker@example could not be installed; the agent goes on without it' >&2\n}\n"), 0o644)
+	e := &Exec{AgentEnv: agentEnv, Dir: t.TempDir()}
+	set, err := e.Setup(context.Background())
+	if err != nil || !slices.Equal(set.Missing, []string{"tracker@example"}) {
+		t.Errorf("set-up with no log: %+v, %v", set, err)
+	}
+}

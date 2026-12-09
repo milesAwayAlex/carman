@@ -948,6 +948,15 @@ or not; `carman go --list` and `carman top` say "visited TIME" or "not
 visited" of a conversation he is not at, and `dispatcher peers` prints a
 lifecycle session's tier and task, or the conversation it is.
 
+The trial (its slice 5): `scripts/check-attended.sh CONTEXT` opens,
+talks, leaves, wakes a conversation by a timed and a writer's message,
+has it make a child as itself and one for the lead, fills the attended
+pool, and restores a cold conversation, on the stand-in, with a plugin
+from a marketplace served in the trial (`scripts/git-http-stand-in.py`),
+and prints where each wait for a pod went; `model` has its acts in auto
+judged by the classifier on the model, at his terminal and headless. A
+pod's set-up says how long its plugins took.
+
 ## 5. Pacing (proposed)
 
 - The service draws from the same usage windows as the owner's interactive
