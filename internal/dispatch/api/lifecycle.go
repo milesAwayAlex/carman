@@ -53,6 +53,16 @@ type TaskChange struct {
 // Asked is what an ask for more says: where it went.
 type Asked struct {
 	To string `json:"to"`
+	// Held: why the run limit held the ask's message, which waits for
+	// the owner's lift (ADR new-unattended-limits).
+	Held string `json:"held,omitempty"`
+}
+
+// Extended is a task given more, and why the run limit held what tells
+// its session so, where it did.
+type Extended struct {
+	records.Task
+	Held string `json:"held,omitempty"`
 }
 
 func (s *Server) lifecycleTasks(_ http.ResponseWriter, r *http.Request, _ Role) (any, error) {
@@ -155,8 +165,14 @@ func (s *Server) lifecycleChange(_ http.ResponseWriter, r *http.Request, _ Role)
 		out, err = l.Handover(ctx, c, ch.Session, id, ch.Words)
 	case "extend":
 		out, err = l.Grant(ctx, c, ch.Session, id, records.More{Budget: ch.Budget, Deadline: ch.Deadline, Children: ch.Children, Hard: ch.Hard})
+		if h := (*records.Held)(nil); errors.As(err, &h) {
+			return Extended{Task: out, Held: h.Why}, nil
+		}
 	case "ask":
 		to, err := l.Ask(ctx, c, ch.Session, id, records.More{Budget: ch.Budget, Deadline: ch.Deadline, Children: ch.Children, Hard: ch.Hard}, ch.Words)
+		if h := (*records.Held)(nil); errors.As(err, &h) {
+			return Asked{To: to, Held: h.Why}, nil
+		}
 		return Asked{To: to}, lifecycleErr(err)
 	case "reopen":
 		return nil, fmt.Errorf("%w: a finished task is not reopened (ADR 0101): a message to its session is a follow-up, answered with the task left finished; new work is a new task that follows it (task create --follows %s)", errBadRequest, id)

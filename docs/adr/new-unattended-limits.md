@@ -56,15 +56,26 @@ work waiting for him.
      repeat. The owner's extend counts against nobody;
    - a `dispatcher watch` notice when the watched session goes idle: the
      watcher;
-   - what `/v1/limited` tells watchers and unanswered senders: the
-     session the pod said stopped. A pod may call it again with a fresh
-     key;
+   - what `/v1/limited` tells watchers and unanswered senders, past a
+     session's first stop in five hours: the session the pod said
+     stopped. A pod may call it again with a fresh key, and that repeat
+     is its own act. A session's first stop in five hours is the plan's
+     and is told uncounted, so a genuine stop spends nothing of the
+     stopped session's count, however many parties wait on it;
    - the notice that a timed message was not sent: whoever asked for it.
 
    A timed message at its time, and a message sent again after the
    plan's limit, are sent as their original sender and count against it,
    as before. A loop of asks and extends between a parent and a child is
    therefore held at the limit, on each side's own count.
+
+   A held ask or extend is said in the command's answer, as a held
+   message is in `dispatcher send`'s: the acting session is running, so
+   telling it costs no run. A held ask is not counted as asked, so the
+   session may ask again at once, rather than being refused for an hour
+   with no word of the hold. Other held notices (a watch's, a stop's
+   tells, a timed message not sent) are recorded as `message.held` and
+   wait for `dispatch lift`; nobody is told.
 
    What the dispatcher sends of its own accord stays uncounted. Each has
    a bound of its own:
@@ -81,6 +92,11 @@ work waiting for him.
    - a hold at a limit, and hand-over asks: once per hold, with
      hand-overs at most `sessions.handover.max`;
    - limit warnings: once per threshold;
+   - a follow-up stopped at its budget: once per follow-up;
+   - a hand-over request withdrawn: once per request, and only after the
+     owner lifted the limit that made it;
+   - tasks still held under a task given more: once per extend, to the
+     extender itself, which is running;
    - a session cut by an error of the API: five tries at most, the wait
      doubling (ADR 0080).
 
@@ -117,6 +133,9 @@ named `dispatcher`, the name of the dispatcher's own messages.
 
 ## Later work
 
+- **Nobody is told of a held notice.** A held watch notice, a stop's
+  tells or a timed message not sent waits for `dispatch lift`, and
+  nothing tells the owner that a lift waits.
 - **Watching needs no right.** `dispatcher watch` needs no right over the
   session it watches, and nothing caps how many watches there are. The
   count now bounds the wakes a watch causes. Whether watching should

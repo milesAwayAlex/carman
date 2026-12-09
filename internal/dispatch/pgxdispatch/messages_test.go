@@ -631,11 +631,15 @@ func TestR2NoticesAnAgentsCommandCausesAreCounted(t *testing.T) {
 	// A child asks its parent and the parent extends it, each a wake of a
 	// session not running: a run each, until each side's count is spent.
 	for i := range 3 {
-		if err := s.FromDispatcherFor(ctx, "agent/trial", "Session sess-kid of task k asks for more", "session/sess-kid"); err != nil {
-			t.Fatal(err)
-		}
-		if err := s.FromDispatcherFor(ctx, "agent/trial", "Task k was given more. Go on with it.", "session/sess-parent"); err != nil {
-			t.Fatal(err)
+		for _, who := range []string{"session/sess-kid", "session/sess-parent"} {
+			held, err := s.FromDispatcherFor(ctx, "agent/trial", "an ask, or an extend", who)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// What is held is said, for the command's answer.
+			if (held != "") != (i == 2) || i == 2 && !strings.Contains(held, "dispatch lift "+who) {
+				t.Errorf("round %d: %s's hold said %q", i+1, who, held)
+			}
 		}
 		for _, who := range []string{"session/sess-kid", "session/sess-parent"} {
 			if held, _ := inst.OfTypeAbout(ctx, message.TypeHeld, who); len(held) != max(0, i-1) {
@@ -685,27 +689,40 @@ func TestR2NoticesAnAgentsCommandCausesAreCounted(t *testing.T) {
 		t.Errorf("the fresh watcher's wake: counted %d", len(runs))
 	}
 
-	// A pod's word that its session stopped at the limit: what it tells
-	// a watcher counts against that session.
-	u := pod("trial", "pod-u")
-	start(t, s, cl, u, "sess-u", "watcher", message.Idle)
-	if _, err := s.Watch(ctx, u, "sess-u", "trial/alpha"); err != nil {
-		t.Fatal(err)
+	// A pod's word that its session stopped at the limit: its first stop
+	// in five hours is told uncounted; another under a fresh key counts
+	// against the session the pod said stopped.
+	stopped := func(c message.Caller, watcher, key string) {
+		t.Helper()
+		start(t, s, cl, c, watcher, watcher, message.Idle)
+		if _, err := s.Watch(ctx, c, watcher, "trial/alpha"); err != nil {
+			t.Fatal(err)
+		}
+		cl.set(c.Pod, false)
+		if _, err := s.HarnessLimited(ctx, a, "sess-a", key, "You've hit your 5-hour limit · resets 10:40am (UTC)"); err != nil {
+			t.Fatal(err)
+		}
 	}
-	cl.set(u.Pod, false)
 	for range 2 {
 		if _, err := s.Send(ctx, a, "sess-a", "agent/trial", "go", ""); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := s.HarnessLimited(ctx, a, "sess-a", "stop-1", "You've hit your 5-hour limit · resets 10:40am (UTC)"); err != nil {
-		t.Fatal(err)
+	stopped(pod("trial", "pod-u"), "sess-u", "stop-1")
+	if held, _ := inst.OfTypeAbout(ctx, message.TypeHeld, "session/sess-a"); len(held) != 0 {
+		t.Errorf("the first stop's tell was held: %d", len(held))
 	}
+	if runs, _ := inst.OfTypeAbout(ctx, message.TypeRun, "session/sess-a"); len(runs) != 2 {
+		t.Errorf("the first stop's tell was counted: %d runs", len(runs))
+	}
+	stopped(pod("trial", "pod-t"), "sess-t", "stop-2")
 	if held, _ := inst.OfTypeAbout(ctx, message.TypeHeld, "session/sess-a"); len(held) != 1 {
-		t.Errorf("the stop's tell past the stopped session's count: held %d", len(held))
+		t.Errorf("a second stop's tell past the stopped session's count: held %d", len(held))
 	}
-	if held, _ := inst.OfTypeAbout(ctx, message.TypeHeld, "session/sess-u"); len(held) != 0 {
-		t.Errorf("held on the watcher's count")
+	for _, w := range []string{"session/sess-u", "session/sess-t"} {
+		if held, _ := inst.OfTypeAbout(ctx, message.TypeHeld, w); len(held) != 0 {
+			t.Errorf("held on %s's count", w)
+		}
 	}
 }
 

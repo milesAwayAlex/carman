@@ -258,9 +258,15 @@ func (s *Service) FromDispatcher(ctx context.Context, to, body string, because C
 
 // FromDispatcherFor sends a message from the dispatcher that an agent's
 // own command caused: a run it starts counts against countsAs, that
-// command's session (ADR new-unattended-limits).
-func (s *Service) FromDispatcherFor(ctx context.Context, to, body, countsAs string) error {
-	return s.fromDispatcherOf(ctx, Message{To: to, Body: body, CountsAs: countsAs}, Cause{})
+// command's session (ADR new-unattended-limits). It says why the limit
+// held it, or "", for the command's answer.
+func (s *Service) FromDispatcherFor(ctx context.Context, to, body, countsAs string) (string, error) {
+	detail, err := s.routeFromDispatcher(ctx, Message{To: to, Body: body, CountsAs: countsAs}, Cause{})
+	if err != nil {
+		return "", err
+	}
+	_, why, _ := strings.Cut(detail, heldMark)
+	return why, nil
 }
 
 // FromDispatcherIfRunning sends a message from the dispatcher that never
@@ -284,16 +290,22 @@ func (s *Service) fromDispatcher(ctx context.Context, to, body string, because C
 }
 
 func (s *Service) fromDispatcherOf(ctx context.Context, m Message, because Cause) error {
-	m.ID, m.From, m.Agent, m.Sent = newID(), "dispatcher", "dispatcher", s.now().UTC()
+	_, err := s.routeFromDispatcher(ctx, m, because)
+	return err
+}
+
+// routeFromDispatcher sends a message from the dispatcher and says what
+// routing it did.
+func (s *Service) routeFromDispatcher(ctx context.Context, m Message, because Cause) (string, error) {
+	m.ID, m.From, m.Agent, m.Sent = newID(), Dispatcher, Dispatcher, s.now().UTC()
 	if because != (Cause{}) {
 		m.Because = &because
 	}
 	data, _ := json.Marshal(m)
 	if err := s.Store.Emit(ctx, dispatch.Event{ID: TypeSent + "/" + m.ID, Type: TypeSent, Source: Source, Subject: m.ID, Data: data}); err != nil {
-		return err
+		return "", err
 	}
-	_, err := s.Route(ctx, m)
-	return err
+	return s.Route(ctx, m)
 }
 
 // standing says whether a session is a standing agent's: interactive, in a

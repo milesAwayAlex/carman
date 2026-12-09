@@ -289,7 +289,18 @@ func (s *Service) Ask(ctx context.Context, c message.Caller, session, id string,
 		return "", err
 	}
 	if s.Tell != nil {
-		if err := s.tellFor(ctx, to, body, message.SessionAddress(a.session)); err != nil {
+		held, err := s.tellFor(ctx, to, body, message.SessionAddress(a.session))
+		if err == nil && held != "" {
+			// Held: not counted as asked, so it may be said again at once.
+			if _, e := s.act(ctx, id, func(_ Tx, t *Task) (string, map[string]any, error) {
+				t.Asked = time.Time{}
+				return TaskAsked, map[string]any{"held": held}, nil
+			}); e != nil {
+				return to, e
+			}
+			return to, &Held{To: to, Why: held}
+		}
+		if err != nil {
 			// Not sent: not counted, so it may be said again at once.
 			if _, e := s.act(ctx, id, func(_ Tx, t *Task) (string, map[string]any, error) {
 				t.Asked = time.Time{}
@@ -416,7 +427,9 @@ func (s *Service) Grant(ctx context.Context, c message.Caller, session, id strin
 		if byParent {
 			as = message.SessionAddress(a.session)
 		}
-		s.tellGiven(ctx, t, a.who, as, m)
+		if held := s.tellGiven(ctx, t, a.who, as, m); held != "" {
+			return t, &Held{To: message.SessionAddress(latest(t)), Why: held}
+		}
 	}
 	return t, nil
 }
@@ -471,28 +484,40 @@ func (s *Service) parentMay(tx Tx, t Task, m More, now time.Time) error {
 }
 
 // tellGiven tells a task's live session what it was given, a run it
-// starts counted against as (the parent's session that gave it).
-func (s *Service) tellGiven(ctx context.Context, t Task, by, as string, m More) {
+// starts counted against as (the parent's session that gave it); it says
+// why the limit held it, or "".
+func (s *Service) tellGiven(ctx context.Context, t Task, by, as string, m More) string {
 	if s.Tell == nil || latest(t) == "" || Finished(t.State) || heldOver(t) {
-		return
+		return ""
 	}
 	ss, ok, err := s.Store.Session(ctx, latest(t))
 	if err != nil || !ok || !ss.Ended.IsZero() {
-		return
+		return ""
 	}
 	body := fmt.Sprintf("Task %s was given %s by %s. Go on with it.", t.ID, m.words(), by)
-	if err := s.tellFor(ctx, message.SessionAddress(ss.ID), body, as); err != nil {
+	held, err := s.tellFor(ctx, message.SessionAddress(ss.ID), body, as)
+	if err != nil {
 		s.log("a session was not told what its task was given", "task", t.ID, "error", err)
 	}
+	return held
 }
 
 // tellFor tells as Tell does, a run it starts counted against as where
-// TellFor is set and as is said.
-func (s *Service) tellFor(ctx context.Context, to, body, as string) error {
+// TellFor is set and as is said; it says why the limit held it, or "".
+func (s *Service) tellFor(ctx context.Context, to, body, as string) (string, error) {
 	if s.TellFor != nil && as != "" {
 		return s.TellFor(ctx, to, body, as)
 	}
-	return s.Tell(ctx, to, body)
+	return "", s.Tell(ctx, to, body)
+}
+
+// Held is the answer of a command that was done while the notice it
+// caused was held by the run limit (ADR new-unattended-limits): it waits
+// for the owner's lift. Ask and Grant return it as their error.
+type Held struct{ To, Why string }
+
+func (h *Held) Error() string {
+	return fmt.Sprintf("done, but what tells %s of it is held: %s", h.To, h.Why)
 }
 
 // heldForMore says a task is held after its latest session handed it over

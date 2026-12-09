@@ -252,10 +252,23 @@ func taskCmd(ctx context.Context, c *api.Client, pos []string, flags map[string]
 			if err := c.Do(ctx, http.MethodPost, "/v1/lifecycle/tasks/"+url.PathEscape(pos[0]), nil, ch, &a); err != nil {
 				return err
 			}
+			if a.Held != "" {
+				fmt.Fprintf(out, "Asked %s, but the message is held, and %s is not told until it is lifted: %s\nGo on with what you can meanwhile; if it cannot wait, tell the owner.\n", a.To, a.To, a.Held)
+				return nil
+			}
 			fmt.Fprintf(out, "Asked %s. Go on with what you can meanwhile; the answer comes as a message (a grant also as the task's new limits).\n", a.To)
 			return nil
 		}
-		return change(pos[0], ch)
+		ch.Session = session(flags)
+		var e api.Extended
+		if err := c.Do(ctx, http.MethodPost, "/v1/lifecycle/tasks/"+url.PathEscape(pos[0]), nil, ch, &e); err != nil {
+			return err
+		}
+		fmt.Fprintln(out, taskLine(e.Task, time.Now()))
+		if e.Held != "" {
+			fmt.Fprintf(out, "Given, but the message that tells its session is held, and it is not told until that is lifted: %s\n", e.Held)
+		}
+		return nil
 	}
 	return errors.New("say:\n" + taskUsage)
 }

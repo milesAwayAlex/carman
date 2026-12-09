@@ -113,9 +113,11 @@ the owner lifts it (`dispatch lift SENDER`), which starts what was held.
 A wake the dispatcher sends because of an agent's act counts against
 the session whose act caused it (`counts_as`). That covers a forward to
 the session that took a task over, `task ask`, a parent's `task extend`,
-a watch's notice, what a pod's `/v1/limited` tells, and a timed message
-not sent. A wake it sends of its own accord is not counted, each with a
-bound of its own. A held forward is told to its sender, and the chart
+a watch's notice, what a pod's `/v1/limited` tells past a session's
+first stop in five hours, and a timed message not sent. A wake it sends
+of its own accord is not counted, each with a bound of its own. A held
+forward is told to its sender, a held ask or extend is said in the
+command's answer (a held ask not counted as asked), and the chart
 refuses an agent named `dispatcher` (ADR new-unattended-limits,
 proposed).
 The owner writes with `scripts/deploy.sh CONTEXT dispatch send`,
