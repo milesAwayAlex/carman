@@ -49,7 +49,10 @@ memory holds.
   to the next heading of its level or higher, sent whole (`cmem
   routine-questions`). It fails toward sending: a section with a "?"
   asks, and any other unless it is empty, or short and begins with none,
-  n/a, nothing or no question(s); a report that names the
+  n/a, nothing or no question(s). A section that begins with such a
+  "none" ends at the next paragraph opened by a list item, a label or a
+  bold line, the rest of the report, unless that paragraph asks. A report
+  that names the
   phrase in a sentence has no heading and sends nothing (2026-12-09: a
   run that had none was told as having some). Where the command cannot
   run, `run-routine` sends the report from the heading on, saying so. His
