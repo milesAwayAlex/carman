@@ -13,10 +13,34 @@
 # and none of its parent's session. The harness hides its credential from
 # the commands it runs; where the egress proxy holds it (ADR 0050) the
 # child is given the placeholder, and is counted as its pod's agent.
+#
+# In the pod of a job whose mode is not bypass (ADR 0117), the child may not
+# widen it: bypass, acceptEdits (where the pod's mode is not), allow rules
+# and settings of its own are refused. Its home and the pod's managed
+# settings refuse bypass too.
 set -eu
 [ $# -ge 2 ] || { echo "usage: child-harness MODEL 'PROMPT'|- [ARGS...]" >&2; exit 1; }
 model="$1" prompt="$2"
 shift 2
+pod="${CMEM_ROUTINE_PERMISSION_MODE:-bypassPermissions}"
+narrower() { case "$1" in "$pod" | default | dontAsk | plan) return 0 ;; esac; return 1; }
+refuse() { echo "child-harness: this pod runs in $pod (ADR 0117); a child may not $1" >&2; exit 2; }
+if [ "$pod" != bypassPermissions ]; then
+    asked=""
+    for arg in "$@"; do
+        if [ -n "$asked" ]; then
+            asked=""
+            narrower "$arg" || refuse "run in $arg"
+            continue
+        fi
+        case "$arg" in
+        --permission-mode) asked=1 ;;
+        --permission-mode=*) narrower "${arg#*=}" || refuse "run in ${arg#*=}" ;;
+        --dangerously-skip-permissions | --allow-dangerously-skip-permissions | --allowedTools | --allowedTools=* | --allowed-tools | --allowed-tools=* | --settings | --settings=*)
+            refuse "be given ${arg%%=*}" ;;
+        esac
+    done
+fi
 [ "$model" != default ] || model=""
 if [ -n "${AGENT_MODEL_PLACEHOLDER:-}" ]; then
     export CLAUDE_CODE_OAUTH_TOKEN="$AGENT_MODEL_PLACEHOLDER"

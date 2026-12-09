@@ -124,6 +124,14 @@ settings["hooks"] = {**settings.get("hooks", {}), **ours.get("hooks", {})}
 mode = os.environ.get("AGENT_PERMISSION_MODE")
 if mode:
     settings["permissions"]["defaultMode"] = mode
+# A job with every tool in a mode of its own (ADR 0117): no harness started
+# with this home runs in bypass, a nested one included (measured: it is
+# downgraded to default, and --settings does not undo it).
+if not os.environ.get("AGENT_INTERACTIVE"):
+    if os.environ.get("CMEM_ROUTINE_TOOLS") == "all" and os.environ.get("CMEM_ROUTINE_PERMISSION_MODE", "bypassPermissions") != "bypassPermissions":
+        settings["permissions"]["disableBypassPermissionsMode"] = "disable"
+    else:
+        settings["permissions"].pop("disableBypassPermissionsMode", None)
 # Tools the installation withholds from every agent (AGENT_DENIED_TOOLS, names
 # separated by commas): a deny rule for each, which the harness honours in
 # every permission mode. Ours are replaced at each start, by the record of

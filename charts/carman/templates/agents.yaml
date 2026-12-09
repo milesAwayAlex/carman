@@ -26,6 +26,11 @@ the agent's own, NAME under the node directory, at /share. */ -}}
 {{- /* A job's mode stands in for bypassPermissions (ADR 0117): a restricted
 job runs in dontAsk, which its mode would widen. */ -}}
 {{- if and (not .interactive) .permissionMode (ne (toString .tools) "all") }}{{ fail (printf "agent %s: permissionMode is for a job with tools: all (ADR 0117); a job whose tools are memory or named runs in dontAsk, held to them (ADR 0061)" .name) }}{{ end }}
+{{- /* The harness's modes; plan and default refuse or plan their way
+through every task of a job, where nobody answers. */ -}}
+{{- $modes := ternary (list "acceptEdits" "auto" "bypassPermissions" "default" "dontAsk" "plan") (list "acceptEdits" "auto" "bypassPermissions" "dontAsk") (default false .interactive) }}
+{{- if and (hasKey . "permissionMode") (not (has (toString .permissionMode) $modes)) }}{{ fail (printf "agent %s: permissionMode %q is not one %s takes: %s" .name (toString .permissionMode) (ternary "an interactive agent" "a job" (default false .interactive)) (join ", " $modes)) }}{{ end }}
+{{- $noBypass := and (not .interactive) .permissionMode (ne (toString .permissionMode) "bypassPermissions") }}
 {{- if not .interactive }}
 restartPolicy: Never
 {{- end }}
@@ -253,6 +258,12 @@ containers:
     volumeMounts:
       - name: home
         mountPath: /home/agent
+      {{- if $noBypass }}
+      # No harness here runs in bypass, whatever its home (ADR 0117).
+      - name: managed-settings
+        mountPath: /etc/claude-code
+        readOnly: true
+      {{- end }}
       {{- if not .interactive }}
       - name: work
         mountPath: /work
@@ -339,6 +350,11 @@ containers:
       capabilities:
         drop: ["ALL"]
 volumes:
+  {{- if $noBypass }}
+  - name: managed-settings
+    configMap:
+      name: agent-managed-settings
+  {{- end }}
   {{- if not .interactive }}
   - name: home
     emptyDir: {}
@@ -496,6 +512,22 @@ data:
     }}
 {{- end -}}
 {{- include "entries.known" . }}
+{{- $noBypass := false }}
+{{- range .Values.agents }}{{ if and (not .interactive) .permissionMode (ne (toString .permissionMode) "bypassPermissions") }}{{ $noBypass = true }}{{ end }}{{ end }}
+{{- if $noBypass }}
+---
+# The harness's managed settings, for the pods of a job whose mode is not
+# bypass (ADR 0117): read whatever the home, where the account's
+# organisation sends no settings of its own; the home's settings say the same.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: agent-managed-settings
+  namespace: {{ .Release.Namespace }}
+data:
+  managed-settings.json: |
+    {"permissions": {"disableBypassPermissionsMode": "disable"}}
+{{- end }}
 {{- if .Values.agents }}
 # What agent pods are to the cluster: nothing. The account exists so that a
 # pod has an identity of its own to present elsewhere.

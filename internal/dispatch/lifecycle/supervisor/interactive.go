@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -85,7 +84,7 @@ func (e *Exec) Open(ctx context.Context, t Turn) (int, error) {
 	if err := os.WriteFile("/tmp/agent-tmux", []byte(bin+"\n"), 0o644); err != nil {
 		return 0, err
 	}
-	if err := answerFirstStart(os.Getenv("HOME"), t.Cwd, addedDirs(t.Flags), slices.Contains(t.Flags, "bypassPermissions")); err != nil {
+	if err := answerFirstStart(os.Getenv("HOME"), t.Cwd, addedDirs(t.Flags), permissionMode(t.Flags)); err != nil {
 		fmt.Fprintf(e.Out, "supervisor: the harness's first-start answers were not written (%v); it may ask them\n", err)
 	}
 	var b strings.Builder
@@ -212,10 +211,11 @@ func (e *Exec) Own() []int {
 
 // answerFirstStart answers in the home what the harness asks at its first
 // start (onboarding, trust in the directory and in each directory added
-// with --add-dir, the warning about a permission mode that asks nothing),
-// as a job's own start answered it, so that a person lands in the
-// conversation. What is there is kept.
-func answerFirstStart(home, cwd string, added []string, bypass bool) error {
+// with --add-dir, the warning about a permission mode that asks nothing,
+// auto mode's warning at its first use), as a job's own start answered it,
+// so that a person lands in the conversation. What is there is kept.
+func answerFirstStart(home, cwd string, added []string, mode string) error {
+	bypass := mode == "bypassPermissions"
 	if home == "" {
 		return errors.New("no home")
 	}
@@ -252,6 +252,9 @@ func answerFirstStart(home, cwd string, added []string, bypass bool) error {
 		if bypass {
 			d["bypassPermissionsModeAccepted"] = true
 		}
+		if mode == "auto" {
+			d["hasSeenAutoModeEntryWarning"] = true
+		}
 	}); err != nil {
 		return err
 	}
@@ -263,6 +266,17 @@ func answerFirstStart(home, cwd string, added []string, bypass bool) error {
 			d["skipDangerousModePermissionPrompt"] = true
 		}
 	})
+}
+
+// permissionMode is the mode the harness's flags give it (--permission-mode
+// MODE), or "" where they give none.
+func permissionMode(flags []string) string {
+	for i, f := range flags {
+		if f == "--permission-mode" && i+1 < len(flags) {
+			return flags[i+1]
+		}
+	}
+	return ""
 }
 
 // addedDirs are the directories the harness's flags add (--add-dir DIR...).
