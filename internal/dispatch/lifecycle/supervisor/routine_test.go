@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -220,6 +221,24 @@ func TestR6_ExecRunsNoHarnessWithoutTheAgentsFlags(t *testing.T) {
 	}
 }
 
+// lockedBuilder is a strings.Builder safe for writers at once.
+type lockedBuilder struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (l *lockedBuilder) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedBuilder) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
+}
+
 // R6 (ADR 0118): Exec's set-up says which plugins, and marketplaces,
 // agent_setup said it could not install, and its words still go to the
 // pod's log.
@@ -233,7 +252,8 @@ func TestR6_ExecSaysWhatSetUpCouldNotInstall(t *testing.T) {
 		"  echo 'agent: plugin good@example'\n"+
 		"  echo 'agent: the plugin tracker@example could not be installed; the agent goes on without it' >&2\n"+
 		"  echo 'agent: something else' >&2\n}\n"), 0o644)
-	var out strings.Builder
+	// Set-up's stdout and stderr are copied to Out from two goroutines.
+	var out lockedBuilder
 	e := &Exec{AgentEnv: agentEnv, Dir: t.TempDir(), Out: &out}
 	set, err := e.Setup(context.Background())
 	if err != nil {

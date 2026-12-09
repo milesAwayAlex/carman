@@ -61,7 +61,12 @@ work waiting for him.
      stopped. A pod may call it again with a fresh key, and that repeat
      is its own act. A session's first stop in five hours is the plan's
      and is told uncounted, so a genuine stop spends nothing of the
-     stopped session's count, however many parties wait on it;
+     stopped session's count, however many parties wait on it. The
+     uncounted stop is claimed once per five-hour window
+     (`session.limited.free`), and the next one is allowed only five
+     hours after it, so of a burst of calls at once only one is told
+     uncounted. A stop recorded before stops said their time ages by
+     its stored time;
    - the notice that a timed message was not sent: whoever asked for it.
 
    A timed message at its time, and a message sent again after the
@@ -133,6 +138,18 @@ named `dispatcher`, the name of the dispatcher's own messages.
 
 ## Later work
 
+- **A genuine second stop within five hours is counted.** A plan's
+  window starts at first use after its reset, not at the stop, so a
+  session under heavy work can really stop twice in five hours. The
+  second then spends some of the stopped session's count, and where
+  that count is spent, its watchers and senders are held. Using the
+  previous stop's reset time instead would let a pod that writes its own
+  words choose a near reset, so the five-hour rule stays.
+- **A held ask, asked again, is held again.** A held ask is not counted
+  as asked, so the session may ask again at once. While its count is
+  spent, each repeat is another held message, and a lift delivers them
+  all at once. The client's words could tell it to wait for the lift or
+  for its count to free, instead of inviting a repeat.
 - **Nobody is told of a held notice.** A held watch notice, a stop's
   tells or a timed message not sent waits for `dispatch lift`, and
   nothing tells the owner that a lift waits.

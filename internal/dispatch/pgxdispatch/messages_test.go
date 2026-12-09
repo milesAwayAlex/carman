@@ -726,6 +726,95 @@ func TestR2NoticesAnAgentsCommandCausesAreCounted(t *testing.T) {
 	}
 }
 
+// stopTells is what the dispatcher told an address of stops at the limit:
+// how many were uncounted, and how many counted against a session.
+func stopTells(t *testing.T, inst *Dispatcher, to string) (free, counted int) {
+	t.Helper()
+	recs, err := inst.EventsOf(context.Background(), 0, message.TypeSent, 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range recs {
+		var m message.Message
+		json.Unmarshal(r.Data, &m)
+		if m.From != message.Dispatcher || m.To != to || !strings.Contains(m.Body, "stopped at the plan's usage limit") {
+			continue
+		}
+		if m.CountsAs == "" {
+			free++
+		} else {
+			counted++
+		}
+	}
+	return free, counted
+}
+
+// TestR2OnlyOneStopAWindowIsUncounted (ADR 0120): of a burst of stops a
+// pod says at once, each under a fresh key, one is told uncounted; a stop
+// recorded before stops said their time ages by its stored time; and one
+// within five hours of another is counted across a window's boundary.
+func TestR2OnlyOneStopAWindowIsUncounted(t *testing.T) {
+	s, cl, inst := messaging(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	s.Now = func() time.Time { return now }
+	const words = "You've hit your 5-hour limit · resets 10:40am (UTC)"
+	a, w := pod("trial", "pod-a"), pod("trial", "pod-w")
+	start(t, s, cl, a, "sess-a", "alpha", message.Busy)
+	start(t, s, cl, w, "sess-w", "watcher", message.Idle)
+	watch := func() {
+		t.Helper()
+		if _, err := s.Watch(ctx, w, "sess-w", "trial/alpha"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	watch()
+
+	// A record from before "at": recent by its stored time, then not.
+	old, _ := json.Marshal(map[string]any{"words": words})
+	if err := inst.Emit(ctx, dispatch.Event{ID: message.TypeSessionLimited + "/sess-a/old", Type: message.TypeSessionLimited, Source: message.Source, Subject: "sess-a", Data: old}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.HarnessLimited(ctx, a, "sess-a", "after-old", words); err != nil {
+		t.Fatal(err)
+	}
+	if free, counted := stopTells(t, inst, "session/sess-w"); free != 0 || counted != 1 {
+		t.Fatalf("within five hours of an old record: %d free, %d counted", free, counted)
+	}
+
+	// Six hours on: a burst at once, each with a fresh key.
+	now = now.Add(6 * time.Hour)
+	var wg sync.WaitGroup
+	for i := range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := s.HarnessLimited(ctx, a, "sess-a", fmt.Sprintf("burst-%d", i), words); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	if free, counted := stopTells(t, inst, "session/sess-w"); free != 1 || counted != 8 {
+		t.Errorf("a burst of 8: %d free, %d counted; want 1 free in all", free, counted)
+	}
+
+	// A stop a minute before a window's end, and another a minute after:
+	// the second is counted.
+	end := now.Add(12 * time.Hour).Truncate(5 * time.Hour).Add(5 * time.Hour)
+	now = end.Add(-time.Minute)
+	if _, err := s.HarnessLimited(ctx, a, "sess-a", "before-end", words); err != nil {
+		t.Fatal(err)
+	}
+	now = end.Add(time.Minute)
+	if _, err := s.HarnessLimited(ctx, a, "sess-a", "after-end", words); err != nil {
+		t.Fatal(err)
+	}
+	if free, counted := stopTells(t, inst, "session/sess-w"); free != 2 || counted != 9 {
+		t.Errorf("across a window's end: %d free, %d counted; want the first free and the second counted", free, counted)
+	}
+}
+
 // TestR2MessageRunAtLimit: a run started for a message that stops at the
 // plan's usage limit is recorded as that; the sender is told the work was
 // not done and when the limit resets; asked for, the dispatcher sends the

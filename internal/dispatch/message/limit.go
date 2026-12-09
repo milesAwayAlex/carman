@@ -173,6 +173,57 @@ const TypeSessionLimited = "session.limited"
 // limit at most once in it.
 const stopWindow = 5 * time.Hour
 
+// TypeStopFree marks a session's stop told uncounted, once in a window:
+// ID session.limited.free/SESSION/WINDOW-START.
+const TypeStopFree = "session.limited.free"
+
+// stopCounted says whose count what a stop tells counts against (ADR
+// 0120): nobody's for a session's first stop in a window's length, the
+// plan's; the session's for another, under a fresh key, the pod's act.
+// The uncounted one is claimed per window, so of a burst of stops at once
+// only one is told uncounted, and the next only five hours after it.
+func (s *Service) stopCounted(ctx context.Context, x Session, self string) (string, error) {
+	counted := SessionAddress(x.ID)
+	marks, err := s.Store.OfTypeAbout(ctx, TypeStopFree, x.ID)
+	if err != nil {
+		return "", err
+	}
+	for _, m := range marks {
+		var was struct{ At time.Time }
+		if json.Unmarshal(m.Data, &was) == nil && s.now().Sub(was.At) < stopWindow {
+			return counted, nil
+		}
+	}
+	// A stop recorded before these marks were: recent by its stored time.
+	if old, err := s.oldStopRecent(ctx, x.ID); err != nil || old {
+		return counted, err
+	}
+	window := s.now().UTC().Truncate(stopWindow).Format(time.RFC3339)
+	data, _ := json.Marshal(map[string]any{"stop": self, "at": s.now().UTC()})
+	free, err := s.Store.Claim(ctx, dispatch.Event{ID: TypeStopFree + "/" + x.ID + "/" + window, Type: TypeStopFree, Source: Source, Subject: x.ID, Data: data})
+	if err != nil || free {
+		return "", err
+	}
+	return counted, nil
+}
+
+// oldStopRecent says whether a session has a stop recorded before stops
+// said their time (and before TypeStopFree was), within five hours by its
+// stored time.
+func (s *Service) oldStopRecent(ctx context.Context, session string) (bool, error) {
+	recs, err := s.Store.OfTypeAbout(ctx, TypeSessionLimited, session)
+	if err != nil {
+		return false, err
+	}
+	for _, r := range recs {
+		var was struct{ At time.Time }
+		if json.Unmarshal(r.Data, &was) == nil && was.At.IsZero() && s.now().Sub(r.Time) < stopWindow {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // HarnessLimited is the pod's watcher saying that a session of its stopped
 // at the plan's limit: the harness waits by itself and says nothing, so
 // whoever waits on the session is told, once: those watching it, and the
@@ -199,23 +250,18 @@ func (s *Service) HarnessLimited(ctx context.Context, c Caller, session, key, wo
 	if !ok || key == "" {
 		return 0, fmt.Errorf("%w: say the stop (its key) and the harness's words at the plan's usage limit", ErrInvalid)
 	}
-	// A session's first stop in a window's length is the plan's, told
-	// uncounted; another within it, under a fresh key, is the pod's act,
-	// counted against the session (ADR 0120).
-	countsAs := ""
-	before, err := s.Store.OfTypeAbout(ctx, TypeSessionLimited, session)
-	if err != nil {
-		return 0, err
-	}
-	for _, b := range before {
-		var was struct{ At time.Time }
-		if json.Unmarshal(b.Data, &was) == nil && (was.At.IsZero() || s.now().Sub(was.At) < stopWindow) {
-			countsAs = SessionAddress(x.ID)
-		}
-	}
 	data, _ := json.Marshal(map[string]any{"words": words, "resets": reset, "at": s.now().UTC()})
-	if claimed, err := s.Store.Claim(ctx, dispatch.Event{ID: TypeSessionLimited + "/" + session + "/" + key, Type: TypeSessionLimited, Source: Source, Subject: session, Data: data}); err != nil || !claimed {
+	id := TypeSessionLimited + "/" + session + "/" + key
+	if claimed, err := s.Store.Claim(ctx, dispatch.Event{ID: id, Type: TypeSessionLimited, Source: Source, Subject: session, Data: data}); err != nil || !claimed {
 		return 0, err
+	}
+	countsAs, err := s.stopCounted(ctx, x, id)
+	if err != nil {
+		// The stop is claimed, so a retry tells nobody: told now, counted.
+		if s.Log != nil {
+			s.Log.Warn("whether a stop is told uncounted could not be read; told counted", "session", x.ID, "error", err)
+		}
+		countsAs = SessionAddress(x.ID)
 	}
 	when := "at a time the dispatcher could not read from its words"
 	if !reset.IsZero() {
