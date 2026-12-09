@@ -528,12 +528,11 @@ data:
   managed-settings.json: |
     {"permissions": {"disableBypassPermissionsMode": "disable"}}
 {{- end }}
-{{- if .Values.agents }}
 ---
 # What agent pods are to the cluster: nothing. The account exists so that a
-# pod has an identity of its own to present elsewhere.
+# pod has an identity of its own to present elsewhere. Made with no agents
+# too: the notify, usage and watch jobs run as it.
 {{ include "pod.account" (dict "name" "agent" "root" .) }}
-{{- end }}
 {{- range .Values.agents }}
 {{- /* The usage reading's job is the agent "usage" to the platform: where
 the proxy holds several accounts the meter follows that agent's word on the
