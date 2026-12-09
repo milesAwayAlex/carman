@@ -617,6 +617,9 @@ func (s *Service) change(ctx context.Context, c message.Caller, by string, ch Ch
 	if ch.Budget < 0 {
 		return Item{}, fmt.Errorf("%w: a budget is a number of weighted tokens", ErrInvalid)
 	}
+	if ch.SentTo != "" && ch.ID == "" {
+		return Item{}, fmt.Errorf("%w: only the queue says where it sent an item, as it starts it", ErrInvalid)
+	}
 	if ch.Budget > 0 && ch.ID == "" && s.Tasks != nil {
 		// A budget bounds a task; a job agent's run has none.
 		if to := orElse(strings.TrimSpace(ch.Agent), s.QueueAgent); to != "" && !s.Tasks(to) {

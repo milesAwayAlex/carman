@@ -216,7 +216,7 @@ spec:
             {{- if not (has . $takes) }}{{ fail (printf "dispatcher.queue.agents: %q is not an agent that takes messages (takesMessages: true); those are: %s" (toString .) (join ", " $takes)) }}{{ end }}
             {{- if not (has . $queueAgents) }}{{ $queueAgents = append $queueAgents . }}{{ end }}
             {{- end }}
-            {{- /* An agent with addsItems adds work only for itself or an agent whose writtenBy names it (ADR 0115): an item for one of the queue's agents, or a top-level task for an agent whose work is tasks. A grant usable for none is a mistake, said at the deploy. */}}
+            {{- /* An agent with addsItems adds work only for itself or an agent whose writtenBy names it (ADR 0115): an item for one of the queue's agents, or a top-level task for an agent whose work is tasks. A grant usable for none is a mistake, said at the deploy. Checked only where the queue runs: with none, an item names no agent and any grant may add one. */}}
             {{- range $a := $.Values.agents }}
             {{- if hasKey $a "addsItems" }}
             {{- $usable := false }}

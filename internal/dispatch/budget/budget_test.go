@@ -545,8 +545,14 @@ func TestR2AnItemNamesItsAgentAndBudget(t *testing.T) {
 	if _, err := s.Change(ctx, owner, Change{Priority: "work", Title: "x", Budget: -1}); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("a budget below zero: %v", err)
 	}
+	if _, err := s.Change(ctx, owner, Change{Priority: "work", Title: "x", SentTo: "lead"}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("an item added saying where the queue sent it: %v", err)
+	}
 	desk := message.Caller{Agent: "desk", Pod: "agent-desk-0"}
 	platform := message.Caller{Agent: "platform", Pod: "agent-platform-0"}
+	if _, err := s.Change(ctx, desk, Change{Priority: "work", Title: "x", Agent: "lead", SentTo: "lead"}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("an agent's item added saying where the queue sent it: %v", err)
+	}
 	desks, err := s.Change(ctx, desk, Change{Priority: "work", Title: "for the lead", Agent: "lead", Budget: 8_000_000})
 	if err != nil || desks.Agent != "lead" || desks.Budget != 8_000_000 || desks.AddedBy != "agent/desk" {
 		t.Fatalf("the desk's item for the lead, which it may write to: %+v %v", desks, err)
