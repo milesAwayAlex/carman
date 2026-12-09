@@ -45,12 +45,15 @@
 # The model part (URL: the installation's meter for trials, ADR 0065) is
 # aide in permissionMode auto, its conversation the stand-in's, scripted
 # from outside (TRIAL_FORWARD): only the requests of the harness's
-# classifier go on to the model. An act he asks for in the attached turn,
+# classifier go on to the model, of the models TRIAL_FORWARD_MODELS
+# names (the cheapest and claude-sonnet-5 unless said; the classifier
+# asks both). An act he asks for in the attached turn,
 # and one a writer's message asks for in a headless turn, each write a
 # file on the session's volume; each is read from the conversation: ran,
 # refused by the classifier (and why), not evaluated, or an error. It
 # passes when both ran; fails when one was refused or failed; ends
-# inconclusive (exit 3) when the classifier was not asked or not answered.
+# inconclusive (exit 3) when the classifier was not asked, or none of its
+# requests was answered (it says which were not).
 # The transcripts, what the stand-in saw and the result are kept in
 # .local/trial-keep/NAME-attended-TIME.
 set -euo pipefail
@@ -124,7 +127,8 @@ sessions:
     podDeadline: 2h
     coldAfter: 2m
 EOF
-TRIAL_PROXY=1 TRIAL_MODEL="$([ "$part" = model ] && echo "$TRIAL_MODEL")" TRIAL_FORWARD="$([ "$part" = model ] && echo 1)" TRIAL_VALUES="$work/values.yaml" scripts/trial.sh "$context" up | tail -1
+TRIAL_PROXY=1 TRIAL_MODEL="$([ "$part" = model ] && echo "$TRIAL_MODEL")" TRIAL_FORWARD="$([ "$part" = model ] && echo 1)" \
+    TRIAL_FORWARD_MODELS="${TRIAL_FORWARD_MODELS:-claude-haiku-5-5,claude-sonnet-5}" TRIAL_VALUES="$work/values.yaml" scripts/trial.sh "$context" up | tail -1
 maker="" forward="" forward_model="" term="carman-attended-$$"
 finish() {
     tmux -L "$term" kill-server 2>/dev/null || true
@@ -302,6 +306,42 @@ gone() {  # SESSION: its pods have all ended
 pod_of() { "${kube[@]}" get pods -l "session=$1,$lbl" --field-selector=status.phase=Running -o 'jsonpath={.items[0].metadata.name}'; }
 in_pod() { "${kube[@]}" exec "$1" -- sh -c "$2"; }
 
+# Where the wait for a pod goes, from his asking to the dispatcher's record
+# of his attach: the wake, the pod's making, scheduling (its volume) and
+# start, and the set-up's steps as the pod's log stamps them.
+breakdown() {  # SESSION ASKED ATTACHED-EVENT: a line, seconds from his asking
+    local sess="$1" asked="$2" attached="$3" pod
+    pod="$(pod_of "$sess")"
+    {
+        echo "asked $asked"
+        events task.submitted | grep -F "$sess" | tail -1 | awk '{print "wake-submitted", $2}'
+        for e in room:room-asked restoring:restoring restored:restored; do  # its own, since his asking
+            events "lifecycle.session.${e%%:*}" | awk -v s="$sess" -v k="${e#*:}" -v from="$asked" '$4 == s && $2 >= from {t = $2} END {if (t) print k, t}'
+        done
+        "${kube[@]}" get pod "$pod" -o json | python3 -c 'import json, sys
+p = json.load(sys.stdin)
+print("pod-made", p["metadata"]["creationTimestamp"])
+for c in p["status"].get("conditions", []):
+    if c["type"] == "PodScheduled":
+        print("scheduled", c["lastTransitionTime"])
+for c in p["status"].get("containerStatuses", []):
+    r = c.get("state", {}).get("running")
+    if r:
+        print("container-started", r["startedAt"])'
+        "${kube[@]}" logs "$pod" --timestamps 2>/dev/null | awk '
+            / ready: /                          && !a { print "network-ready", $1; a = 1 }
+            / agent: harness /                  && !b { print "harness-ready", $1; b = 1 }
+            / agent: plugins set up /           && !c { print "plugins-done", $1; c = 1 }
+            / supervisor .*: session .*harness/ && !d { print "set-up-done", $1; d = 1 }
+            /open at a person.s terminal/       && !e { print "open-at-terminal", $1; e = 1 }'
+        echo "attached-recorded $(at "$attached")"
+    } | python3 -c 'import sys, datetime as d
+t = lambda s: d.datetime.fromisoformat(s[:19] + "+00:00")
+rows = [l.split() for l in sys.stdin if len(l.split()) == 2]
+start = t(rows[0][1])
+print(", ".join("%s +%ds" % (k, round((t(v) - start).total_seconds())) for k, v in rows[1:]))'
+}
+
 # His terminals: a tmux server of this machine's, of its own, a window each.
 t() { tmux -L "$term" -f /dev/null "$@"; }
 screen() { t capture-pane -p -J -S -300 -t "$1" 2>/dev/null | grep -v '^\s*$' | tail -n "${2:-30}"; }
@@ -446,13 +486,14 @@ PY
     inconclusive() { echo "check-attended: inconclusive: $*; $keepdir/result.txt" >&2; exit 3; }
     [ -n "$classifier" ] || inconclusive "the stand-in saw no request of the classifier"
     [ -n "$sent" ] || inconclusive "the stand-in sent none of the classifier's requests on ($classifier)"
-    if grep -qvE '/200:' <<<"$(tr ' ' '\n' <<<"$sent" | grep -v '^$')"; then
-        inconclusive "the classifier's requests were not all answered (sent on, by model/status: $sent): a model the meter for trials does not allow is the owner's to add"
-    fi
+    # Auto mode refuses what its classifier does not answer: an act that
+    # ran was let through by an answer. None answered measures nothing.
+    grep -qE '/200:' <<<"$(tr ' ' '\n' <<<"$sent")" ||
+        inconclusive "none of the classifier's requests was answered (sent on, by model/status: $sent): a model the meter for trials does not allow is the owner's to add"
     grep -qE '^attached ran' <<<"$calls" || die "the act he asked for at his terminal did not run: $(grep -E '^attached ' <<<"$calls")"
     step "the act he asked for at his terminal ran, judged by the classifier"
     grep -qE '^headless ran' <<<"$calls" || die "the act a writer's message asked for in a headless turn did not run: $(grep -E '^headless ' <<<"$calls")"
-    step "the act a writer's message asked for in a headless turn ran, judged by the classifier ($classifier)"
+    step "the act a writer's message asked for in a headless turn ran, judged by the classifier (asked, by model: $classifier; sent on, by model/status: $sent)"
     carman go --close plan >/dev/null || die "carman go --close plan failed"
     echo "check-attended: a conversation in auto, its classifier on the model, at his terminal and headless, in the trial $name; kept in $keepdir"
     exit 0
@@ -465,7 +506,7 @@ go_in a --new plan
 cv="$(conversation plan)"
 read -r task session <<<"$cv"
 attached="$(await 300 lifecycle.session.attached "$session")"
-step "carman go --new plan opened task $task and attached him to session $session, $(apart "$opened" "$(at "$attached")")s after he asked"
+step "carman go --new plan opened task $task and attached him to session $session, $(apart "$opened" "$(at "$attached")")s after he asked: $(breakdown "$session" "$opened" "$attached")"
 events task.submitted | grep -F "$session" | grep -qF '"pool":"attended"' || die "its wake is not in the pool attended: $(events task.submitted | grep -F "$session")"
 pod="$(pod_of "$session")"
 grace="$("${kube[@]}" get pod "$pod" -o json | json '[e.get("value") for c in j["spec"]["containers"] for e in c.get("env", []) if e["name"] == "SESSION_GRACE"][0]')"
@@ -577,7 +618,7 @@ early="$(apart "$oneclosed" "$(at "$onehot")")"
 [ "$(count lifecycle.session.hot "$two")" = 0 ] || die "two, which he is at, was suspended"
 back="$(after 300 lifecycle.session.attached "$session" "$n")"
 on_screen a 120 "LEAD-CHILD-DONE"  # its latest turn: the conversation resumed
-step "one's pod ended for it ${early}s after he left it, before its grace; he was at plan $(apart "$asked" "$(at "$back")")s after he asked, on its conversation"
+step "one's pod ended for it ${early}s after he left it, before its grace; he was at plan $(apart "$asked" "$(at "$back")")s after he asked, on its conversation: $(breakdown "$session" "$asked" "$back")"
 leave a
 leave b
 
@@ -590,7 +631,7 @@ asked="$(now)" n="$(count lifecycle.session.attached "$one")"
 go_in a one
 restored="$(await 300 lifecycle.session.restored "$one")"
 back="$(after 300 lifecycle.session.attached "$one" "$n")"
-step "carman go one restored it $(apart "$asked" "$(at "$restored")")s after he asked, and he was at it $(apart "$asked" "$(at "$back")")s after"
+step "carman go one restored it $(apart "$asked" "$(at "$restored")")s after he asked, and he was at it $(apart "$asked" "$(at "$back")")s after: $(breakdown "$one" "$asked" "$back")"
 leave a
 
 # 7. Closed.

@@ -583,9 +583,9 @@ The account `agent-desk` stays, rendered by the new entry (section 2).
 - Work he hands to the background is a child: bounded, settled with the
   conversation, and its end wakes it.
 - Two agents with the desk's reach exist until the desk retires.
-- Not proven until slice 5: auto mode in a conversation's headless turn,
-  the time to install plugins and to restore a cold conversation, and
-  the installation's plugins in a fresh home.
+- Tried in slice 5 (its "as built"): auto mode in a conversation's
+  headless turn, the time to install plugins and to restore a cold
+  conversation, and the installation's plugins in a fresh home.
 
 ## Later
 
@@ -699,6 +699,44 @@ about 20M).
 
    About 21M; the least certain share, as trials have taken several
    runs.
+
+   As built: `scripts/check-attended.sh CONTEXT [model]`. The plugin is
+   the trial's own, from a marketplace served in the trial by smart HTTP
+   (`scripts/git-http-stand-in.py`: the harness clones a marketplace
+   shallow, which plain HTTP cannot serve); its SessionStart hook marks
+   the pod, and a plugin the marketplace lacks is given too, to be found
+   on the session's record. The installation's own plugins cannot be
+   fetched in a trial (their marketplace is private, and a trial's proxy
+   holds made-up keys); they were timed instead in a pod of the
+   installation with a home of its own, through its proxy: the
+   marketplace added and one plugin installed and updated in 3 to 5 s
+   over three tries, its MCP servers connected with no sign-in (the
+   proxy holds their keys). Under ten seconds: the plugins' directory
+   stays in the home, and `agent-env` says how long the plugins took
+   (`agent: plugins set up in Ns`). Measured on the stand-in, from his
+   asking (2026-12-09, on the warm image, where the harness is linked,
+   not installed: on an image without it, its download took 84 s of
+   every start):
+   - `--new` to the harness open at his terminal: 9 s (pod scheduled
+     4 s, its set-up done 6 s, the plugins 1 s of it);
+   - back to a conversation with the pool full: 13 s (the idle pod
+     asked 3 s, the new pod made 7 s);
+   - a cold conversation: restored from the store 10 s, at his
+     terminal 15 s;
+   - after he leaves, the pod ends at the attended grace counted from
+     his terminal's closing (the pod notices it 15 to 20 s later).
+   On the installation the pod's set-up also logs in the cloud identity
+   and installs its plugins from their marketplace (3 to 5 s), and the
+   harness starts its MCP servers. The model part is the conversation in
+   auto, its acts judged by auto mode's classifier on the model
+   (`TRIAL_FORWARD`): the classifier asks the cheapest model and
+   `claude-sonnet-5`; with the cheapest answered and `claude-sonnet-5`
+   refused by the meter for trials, an act he asked for at his terminal
+   and one a writer's message asked for in a headless turn both ran.
+   A run's cost at the meter for trials: two answered requests of the
+   cheapest model, about 95,000 tokens of a cached prompt (written once,
+   then read), about $0.01 at list price on the first run and $0.001
+   on the next.
 6. **Owner-side.** The new entry, `for:` lists, skills' `for:`, the
    lead's and the platform's `writtenBy`, `sessions.attended`; deploy; the desk retired
    later, on his word. Outside this repository.
