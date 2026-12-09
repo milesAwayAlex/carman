@@ -4,8 +4,9 @@ Status: Proposed (2026-12-09). Amends ADR 0099 (an agent whose tasks
 are the owner's conversations: no hand-over at compactions, no nudge
 when quiet, its own ages, its own pool), ADR 0104 (a session opened at
 his terminal with no first turn), ADR 0057 (`carman go --new` for such
-an agent) and ADR 0047 (who wakes one of his sessions while he is away).
-Uses ADR 0115 and ADR 0117 as they stand; ADR 0117's desk is replaced by
+an agent), ADR 0047 (who wakes one of his sessions while he is away)
+and ADR 0075 (a held message's sender is told at once). Revised the same
+day after a design review. Uses ADR 0115 and ADR 0117 as they stand; ADR 0117's desk is replaced by
 this agent where it hands the lead work. Supersedes nothing: the
 interactive agent of ADR 0034 stays for the platform's own sessions.
 
@@ -79,9 +80,18 @@ children, and any other task of the agent, are ordinary lifecycle tasks.
 
 The installation adds a new agent with this word and the desk's reach
 (the owner-side notes give its entry). The standing desk stays as it is
-until its sessions are done (section 10). The chart refuses
+until its sessions are done (section 11). The chart refuses
 `lifecycle: attended` with `interactive: true`, as it refuses
 `sessions` (`agents.yaml:634`), and with `addsItems` (section 4).
+
+The chart and the dispatcher know only `sessions` today. The render
+fails any other value (`dispatcher.yaml:313`); a `writtenBy` counts as
+usable only for `sessions` (`dispatcher.yaml:224`), as does the dreamer's
+check (`_helpers.tpl:242`); and `DISPATCHER_LIFECYCLE_AGENTS` carries
+names with no kind (`cmd/dispatcher/lifecycle.go:22-30`). Each takes
+`attended` as `sessions`. The dispatcher is given which lifecycle agents
+are attended (`NAME:attended` in that variable), and `records` and
+`runner` ask it where the rules below differ.
 
 Not converting the desk in place keeps every rule that decides by an
 agent's single kind as it is. It costs a second entry while both exist,
@@ -108,19 +118,23 @@ sandbox, which are the same for every agent.
 What it does not share: who the agent is to the platform. The
 dispatcher knows a caller by the pod's `agent` label, not by its account
 (`kube/identity.go:26-34, 315`). The egress proxy and meter know it by
-the pod, and the Job policy checks a session's Job against its template.
-So messages, grants, `for:` keys, the meter's records and budgets stay
+the pod. The Job policy checks a session's Job against what all
+lifecycle agents' templates name together (`dispatcher-admission.yaml:26-41,
+147-200`), not against its own agent's, so the shared account changes
+nothing there. So messages, grants, `for:` keys, the meter's records and budgets stay
 the new agent's own.
 
 What it risks:
 
 - Every pod running as `agent-desk` can take the cloud identity. That now
   includes the new agent's headless turns and its children (section 4),
-  not only sessions the owner sits at. The cloud side approved the
-  identity "for his interactive sessions". Children and headless turns
+  not only sessions the owner sits at. The cloud side may have approved
+  the identity for sessions a person sits at. Children and headless turns
   are his sessions' own work, under his budget and the rules of section
   4. Whether that is within the approval is the owner's call.
 - The two entries must not disagree: the render's check holds that.
+  While both exist, the sandbox's binding would list `agent-desk` twice
+  (`sandbox.yaml:64-69`), which is harmless; the render lists it once.
 - When the desk retires, the account stays, rendered by the new entry.
   Removing the desk's entry must not remove the account (a chart check).
 
@@ -138,14 +152,17 @@ owner (or his machine, as attach is today). The dispatcher:
 1. makes an owner's top-level task of the agent with a **name**
    (`Task.Name`, new): NAME, its title NAME, its done-criterion "the
    owner closes it", no budget and no deadline;
-2. makes its first session's record and does not begin it with a turn:
-   no `Start` is submitted (`runner.go:213-285` does so today for every
-   task);
+2. makes its first session's record and its volume, and submits no
+   start. `Runner.Begin` does both today (`runner.go:246-276` the volume,
+   `:277` the start) for every task `records` creates, so `open` keeps
+   the starter from beginning this task and has the volume made alone;
 3. answers with the session; `carman go` then attaches as for any
    lifecycle session. The attach wake starts the pod, and the supervisor
    opens the harness at his terminal with `--session-id` (no transcript
    yet, `supervisor/attach.go:198`). This is the path a forgotten
-   session takes today (ADR 0104), so no turn of a brief runs.
+   session takes today (ADR 0104), so no turn of a brief runs. The
+   attach's report fills the session's profile on its first pod
+   (`runner/report.go:385-389`).
 
 NAME is refused while an unfinished task of that agent has it. A
 finished one's name may be used again, and the newest wins, as for a
@@ -162,7 +179,8 @@ when set). So it is `AGENT/NAME` in the peers, and `carman go NAME` and
 has not seen for seven days only if it is the latest of its name or
 exchanged a message (`api/messages.go:282`, `view.go:335`). The latest
 session of an open conversation is always listed, however long ago it
-ran: he comes back to it after weeks.
+ran: he comes back to it after weeks. That widens the peers query's
+`since` for those sessions (`view.go:325-336`), not only its filter.
 
 **`--dir`.** The harness's working directory. Two choices:
 
@@ -173,15 +191,42 @@ ran: he comes back to it after weeks.
 - or none: `/session/work`, on the session's volume, copied cold and
   archived with it.
 
-It is kept on the task (`Task.Dir`, new), and on the session's profile,
-which every start takes (`runner.go:295`). A relative `--dir` is under
-`/session/work`.
+It is kept on the task (`Task.Dir`, new), and `freeze` writes it into
+the session's profile as `Cwd` (`runner.go:295`). The supervisor takes
+the profile's `Cwd` in the three places that give `/session/work` today:
+a headless turn (`supervisor.go:582`), a compaction's turn (`:657`) and
+the attach (`supervisor/attach.go:199`). A relative `--dir` is under
+`/session/work`. The transcript is found by a glob over
+`/session/projects/*` (`supervisor.go:270-276`), so a fixed directory
+elsewhere costs nothing there.
 
 A directory on a node directory is the owner's, and is not on the
 session's volume. It is not copied cold nor archived. The archive's
 record says which directory the session worked in. The transcripts are
 always on the volume (`/session/projects`). The harness keeps them under
 a name made of the working directory, which is fixed for the session.
+
+**What a conversation is told.** A lifecycle session learns its task,
+how to make children and that it must end its task from the first
+headless turn's words (`lifeNote`, `supervisor.go:870-881`). A
+conversation opened at his terminal has no such turn
+(`supervisor.go:362-368`). So its words come from the dispatcher's
+`SessionStart` hook, which already gives every session context
+(`cmd/dispatcher/messages.go:377, 458`) and runs at every start, resume
+and compaction. For a conversation they say:
+
+- its task's id;
+- how to make a child, as itself or for the lead, and that a child's end
+  comes back to it;
+- that the owner closes the conversation, and it never finishes or ends
+  its own task.
+
+Every headless turn of a conversation is given the same words, with
+guard 2's (section 4), and not `lifeNote`'s "you must end your task".
+The dispatcher refuses `task finish`, and `task state` to an end, on a
+conversation's task from anyone but the owner and his machine. Without
+that, "wrap it up" could make the session finish its task, and the pod
+would end under him at its next report (`supervisor.go:325-327`).
 
 **Scope.** `--scope` as for a task (ADR 0111). Without it, a `--dir`
 in a repository gives that repository's scope as the memory hook works
@@ -202,18 +247,32 @@ owner's conversation is given only:
 - its own (a timed message it asked for, a registered command's exit);
 - the dispatcher's about its own task: a child's end, a failed turn
   tried again, a plan's limit reset;
-- answers to messages it sent.
+- the first answer to each message it sent, within a day of sending it.
+
+An answer after the first, or later than a day, waits like anything
+else. Otherwise whoever it once wrote to could start a headless turn, as
+him, each time they reply.
 
 Anything else waits on record, `waiting for the owner` (a new wait
-kind), and is handed to the session when he is next attached. Its
-sender is told once, as a message that waited is told today (ADR 0075).
-This applies in two places:
+kind), and is handed to the session when he is next attached. Its sender
+is told at once, in words of its own ("held until the owner is at the
+session"), and not again. The ten-minute "not heard" notice of ADR 0075
+is not sent for a held message. The hold applies in three places:
 
-- routing, which would otherwise wake the session (`message.go:899-930`);
-- the supervisor's listener, which between headless turns would take
-  it. The listener takes only through `take`, which today reads every
-  message for the session (`deliver.go:113-139`); it skips the held kind
-  while the session is not attached.
+- routing (`message.go:899-930`), which would otherwise wake the session.
+  The rule goes before the `Running` check, so a pod in its grace is
+  covered too;
+- `take` (`deliver.go:113-139`), which skips the held kind while the
+  session is not attached. Both the supervisor's listener and the
+  harness's hooks take through it (`api/messages.go:155`), so one change
+  covers both;
+- the session's own reading. `dispatcher inbox` lists every unread
+  message for the session, delivered or not, without `take`
+  (`message/view.go:28-62`), and so does `dispatcher message ID`. While
+  no person is attached, both show a held message's sender and "held for
+  the owner", and not its words. Without that, a headless turn woken by
+  a child's end could read the platform's held words in its inbox and
+  act on them.
 
 His machine's sessions are not him (ADR 0049): their messages wait too.
 
@@ -227,8 +286,7 @@ an agent's own sessions writing to it by name stands.
 
 What it costs: the platform's word to one of his sessions waits until he
 is there, which may be days. The platform is told it waits. What
-needs doing sooner goes to the owner (a notice) or to the lead. Code:
-about 120 lines in messaging and its tests.
+needs doing sooner goes to the owner (a notice) or to the lead.
 
 **Not woken to be asked.** The runner's nudge of a quiet open task
 (`revive.go:220-290`: asked to finish after 30 minutes, then the owner
@@ -239,8 +297,8 @@ shows when he last went to each instead (`Session.Visited`).
 **No hand-over at compactions.** The hand-over at the second compaction
 (`records/handover.go:124`, `sessions.handover.compactions: 2`) does
 not apply to a conversation. A hand-over gives the task a new session
-id, and the session he comes back to would not be the one he left. The
-desk's sessions compact four to eight times in their lives. The
+id, and the session he comes back to would not be the one he left; a
+long conversation compacts several times in its life. The
 harness's own compaction (`agent.autoCompactWindow`) stays. A budget or
 deadline hand-over cannot arise: a conversation has neither.
 
@@ -265,9 +323,14 @@ he is the guard while he is attached. Two limits hold the rest:
   one; `limits.go:217` says "you may give it what the work needs"). Under
   a task with no budget, a child made by an agent's session gets at most
   the agent's `addsBudget` ceiling (ADR 0117), or
-  `sessions.messageBudget` (20M) where the entry gives none. That holds
-  for every lifecycle agent, not only this one. The owner's own children
-  are not capped.
+  `sessions.messageBudget` (20M) where the entry gives none. The cap
+  holds at creation and at extension. A parent's session raising its
+  child's budget (`dispatcher task extend CHILD --budget N`) goes through
+  `parentMay` (`records/limits.go:423-458`), which today looks at what
+  the parent has left only when the parent has a budget (`:439`). Under a
+  parent with none, it applies the same ceiling unless the granter is
+  the owner or his machine. That holds for every lifecycle agent, not
+  only this one. The owner's own children are not capped.
 
 **Work in the background.** Both ways are children of the conversation's
 task:
@@ -306,9 +369,15 @@ guards, in order:
 3. **Write switches held to his presence.** `attachedEnv:` on the entry:
    variables the supervisor exports only for the interactive harness
    (`supervisor/interactive.go:94` exports the session's own there today).
-   A tool that writes as him only when told to (the document tool's write
-   switch is one) is told only when he is there. Keys at the egress proxy
-   cannot be held so: the proxy does not know who is at a terminal.
+   They are not in the container's env, which a headless harness
+   inherits. The chart renders them under a prefix of their own, and the
+   supervisor sets them under their names for `Open` only. A tool that
+   writes as him only when told to (the document tool's write switch is
+   one) is told only when he is there. This is a hint, not a guard: the
+   egress proxy puts the tool's key on any request to its host, so a
+   steered headless turn could write through the API itself. Guard 1 is
+   the brake there. Keys at the proxy cannot be held to his presence:
+   the proxy does not know who is at a terminal.
 4. **The budgets above.**
 
 ### 5. Permission mode, attached and headless
@@ -332,7 +401,7 @@ mode again. No code.
 The desk's sessions are not moved (the owner, 2026-12-09). They go on in
 the standing pod, `desk/NAME` as today, until he is done with them. New
 work starts with `carman go --new NAME`. Both kinds are listed together
-(section 8), and `carman go NAME` goes to either. A name is per agent,
+(section 10), and `carman go NAME` goes to either. A name is per agent,
 so a new conversation may take a desk session's name. Two latest
 sessions of one name in two agents make `carman go NAME` ask which
 (`sessions.go:332-372`), and `AGENT/NAME` says which.
@@ -344,39 +413,44 @@ built here.
 
 ### 7. Resources and places
 
-**What the cap of three counts.** `dispatcher.maxRunning` (3 here) and
+**What `dispatcher.maxRunning` counts.** `dispatcher.maxRunning` and
 `dispatcher.reserve` count dispatched work in no pool: scheduled runs,
 the warm image, the backup, the usage reading. A lifecycle session's
 pod is in the sessions' pool (`runner.go:65-68`, `cmd/dispatcher/main.go:880`,
 `dispatch.go:173-196`). That pool's limit is `sessions.maxRunning`, 6 by
-default and not set in the installation. The reserve passes over any
-task of a pool (`cmd/dispatcher/reserve.go:24-29`). So the three places
-never held a lifecycle session. Today his attached session would wait
-only behind six session pods of the dreamer, the assistant and their
+default. The reserve passes over any task of a pool
+(`cmd/dispatcher/reserve.go:24-29`). So `dispatcher.maxRunning` never
+held a lifecycle session. Today his attached session would wait only
+behind a full sessions' pool of other lifecycle agents and their
 children: the attach wake goes first in the pool (priority 200), but a
 pool that is full has no place to give.
 
-**Recommended: a pool of its own.** The pods of owner's conversations
-(attached or in their grace) are counted in a pool `attended`, limited by
-`sessions.attended.maxRunning`. They are not counted in the sessions'
-pool, nor in the agent's `sessions.maxLive`. His sessions then never wait
-behind headless work, and headless work never waits behind his sessions.
-Children are ordinary sessions, in the sessions' pool.
+**Recommended: a pool of its own.** Every pod of an owner's
+conversation is counted in a pool `attended`, limited by
+`sessions.attended.maxRunning`: an attach's, and a headless wake's (a
+timed message, a child's end) too. A pod's pool is fixed when its wake
+is submitted (`runner.go:65-68` names one pool today), and he may attach
+to a pod a headless wake started. These pods are not counted in the
+sessions' pool, nor in the agent's `sessions.maxLive`. His sessions
+never wait behind other agents' headless work, and that work never waits
+behind his sessions. Children are ordinary sessions, in the sessions'
+pool.
 
-**Sizes.** The node has about 19.5 GiB of memory and 6 CPUs, read in a
-pod on 2026-12-09. Its tenants are the desk's standing pod (request 1Gi,
-limit 14Gi), the platform's (1Gi, 8Gi), the memory service, the
-dispatcher, the proxy and meter, Postgres, and the session pods. An idle
-harness holds 290-640 MiB (ADR 0099). The desk's 14Gi is the limit of
-one pod that holds all its sessions and their tools. Per session:
+**An attach to a full pool.** He moves between conversations: several
+sit in their grace (section 8) when he opens one more. When an attach
+wake finds the `attended` pool full, the dispatcher suspends the oldest
+pod of that pool that nobody is attached to and that is not in a turn,
+as at the end of its grace. The attach takes its place. Only when every
+pod of the pool is attached or in a turn does the attach wait, and
+`carman go` says so, naming them.
 
-- `resources` on the entry: requests `{cpu: 250m, memory: 1Gi}`, limit
-  `{memory: 6Gi}`: a build or a cloud tool in one session, not eight;
-- `sessions.attended.maxRunning: 6`. That is 6Gi requested at most, with
-  room for the standing pods while both exist. Limits are over-committed,
-  as they are today inside the desk's pod. Several heavy sessions at once
-  can bring the kernel to end the largest. After the desk retires, its
-  14Gi limit and 1Gi request are free, and the cap can go to 8.
+**Sizes.** Per session, not per agent: a session pod holds one harness
+and the tools of one session's turn. An idle harness holds 290-640 MiB
+(ADR 0099). The node's memory, less what the standing pods and services
+ask for, bounds `sessions.attended.maxRunning` times the request.
+Limits may be over-committed; several heavy sessions at once can then
+bring the kernel to end the largest. The installation's numbers are in
+its own notes.
 
 **A pod's deadline.** A session's pod ends at `sessions.podDeadline` (12
 h, a Job's `activeDeadlineSeconds`, `runner/job.go:189`). For a
@@ -420,9 +494,14 @@ with no setting.
   plugins' directory moves to the sessions' shared cache volume
   (`/var/cache/agent`, mounted for a lifecycle agent with `tools: all`
   where `sessions.cache.storage` is set, `dispatcher.yaml:410`; the
-  installation sets none today). The observability plugin is one of them. Its
-  needs beyond a fresh home are not known here; slice 5 starts it in a
-  conversation.
+  installation may set none). What a plugin needs beyond a fresh home is
+  not known here; slice 5 starts the installation's plugins in a
+  conversation. A failed install is not fatal (`agent-env:398-409`,
+  `supervisor/harness.go:40-47`): a wake whose marketplace cannot be
+  reached opens without the plugin, saying so only in the pod's log. The
+  supervisor reports it on the session's record, and the attach note
+  shows it to him. The harness itself is installed at each start too,
+  unless the warm image carries it (`agent-env:338-345`).
 - **MCP servers** reach both the headless turns and the interactive
   harness by `--mcp-config` in the agent's flags
   (`internal/cli/routine.go:405-411`). With `tools: all` there is no
@@ -498,7 +577,7 @@ The account `agent-desk` stays, rendered by the new entry (section 2).
 - Two agents with the desk's reach exist until the desk retires.
 - Not proven until slice 5: auto mode in a conversation's headless turn,
   the time to install plugins and to restore a cold conversation, and
-  the observability plugin in a fresh home.
+  the installation's plugins in a fresh home.
 
 ## Implementation plan
 
@@ -508,28 +587,53 @@ in weighted tokens, for the build on the work tier and its reviews,
 scaled from ADR 0117's slices (its slice 3, about 1,100 lines, cost
 about 20M).
 
-1. **Conversations.** `lifecycle: attended` in the chart (refused with
-   `interactive`, `addsItems`). `Task.Name` and `Task.Dir`, checked
-   against the agent's node directories. `POST /v1/lifecycle/open`,
-   which makes the task and a session that starts with no turn. The
-   messaging name from the task's name. The peers list keeps an open
-   conversation's latest session. `carman go --new` and `--close` for an
-   attended agent. Files: `records`, `runner`, `supervisor`,
-   `api/lifecycle.go`, `message/view.go`, `cmd/carman/new.go`,
-   `sessions.go`, the chart. About 20M.
-2. **Away.** For conversations: no hand-over at compactions, no
-   compaction before the lapse, no nudge. `sessions.attended.*` (grace,
-   coldAfter, podDeadline, awayBudget). The pool `attended`, not counted
-   in `maxLive`. The child cap under a task with no budget (every
-   lifecycle agent). Files: `records/handover.go`, `limits.go`,
-   `service.go`, `runner/revive.go`, `tiers`, `cmd/dispatcher/runner.go`,
-   the chart. About 18M.
-3. **The wake rule and what he sees.** The held kind in routing and in
-   `take`, given at attach. A by-name message refused. The sender told.
-   `attachedEnv`. The words of an unattended turn. The list's "last
-   visited" and "wait for you", and `dispatcher peers`' tier and task.
+1. **Conversations.**
+   - `lifecycle: attended` in the chart: accepted where `sessions` is
+     (`dispatcher.yaml:224, 313`, `_helpers.tpl:242`), refused with
+     `interactive` and `addsItems`; the kind given to the dispatcher
+     (`NAME:attended` in `DISPATCHER_LIFECYCLE_AGENTS`).
+   - `Task.Name` and `Task.Dir`, checked against the agent's node
+     directories; the supervisor taking the profile's `Cwd` in its three
+     places (`supervisor.go:582, 657`, `supervisor/attach.go:199`).
+   - `POST /v1/lifecycle/open`: the task, and its first session's volume
+     with no start (`Begin` split).
+   - The messaging name from the task's name; the peers query keeping an
+     open conversation's latest session.
+   - The conversation's words at `SessionStart`; `task finish` and an
+     ending `task state` refused on a conversation's task but by the
+     owner and his machine.
+   - `carman go --new` and `--close` for an attended agent.
+
+   Files: `records`, `runner`, `supervisor`, `api/lifecycle.go`,
+   `message/view.go`, `cmd/dispatcher/lifecycle.go`, `messages.go`,
+   `cmd/carman/new.go`, `sessions.go`, the chart. About 23M.
+2. **Away.**
+   - For conversations: no hand-over at compactions, no compaction before
+     the lapse, no nudge.
+   - `sessions.attended.*` (grace, coldAfter, podDeadline, maxRunning,
+     awayBudget).
+   - The pool `attended` for every pod of a conversation, not counted in
+     `maxLive`; an attach to a full pool suspending the oldest pod nobody
+     is attached to and not in a turn.
+   - The child cap under a task with no budget, at creation and at
+     extension (`parentMay`), for every lifecycle agent.
+
+   Files: `records/handover.go`, `limits.go`, `service.go`,
+   `runner/revive.go`, `runner.go`, `attach.go`, `tiers`,
+   `cmd/dispatcher/runner.go`, the chart. About 21M.
+3. **The wake rule and what he sees.**
+   - The held kind in routing (before `Running`), in `take`, and in
+     `inbox` and `message` (sender only, while unattended), given at
+     attach.
+   - The first answer only, within a day. A by-name message refused. The
+     sender told at once.
+   - `attachedEnv`, rendered apart from the container's env. The words
+     of an unattended turn. A failed plugin install on the record.
+   - The list's "last visited" and "wait for you", and `dispatcher
+     peers`' tier and task.
+
    Files: `message/message.go`, `deliver.go`, `view.go`, `supervisor`,
-   `cmd/carman`, `cmd/dispatcher/messages.go`. About 18M.
+   `cmd/carman`, `cmd/dispatcher/messages.go`, the chart. About 20M.
 4. **The account.** `account: AGENT` in the chart, the Job policy, the
    sandbox's binding, and the render's checks, `internal/chartcheck`.
    About 6M. Not needed if the owner takes the cloud-side binding.
@@ -540,16 +644,21 @@ about 20M).
    - a timed message waking it headless, and a platform message held and
      given at the next attach;
    - a child as itself and a child for the lead, each end waking it;
+   - a headless turn that runs `dispatcher inbox` while a platform
+     message is held, and sees only its sender;
+   - an attach while the pool is full of conversations in their grace;
    - a cold conversation restored at attach, timed;
-   - the plugins' install time, and the observability plugin started.
+   - the plugins' install time, and each of the installation's plugins
+     started.
 
-   About 20M; the least certain share, as trials have taken several
+   About 22M; the least certain share, as trials have taken several
    runs.
 6. **Owner-side.** The new entry, `for:` lists, skills' `for:`, the
-   lead's `writtenBy`, `sessions.attended`; deploy; the desk retired
+   lead's and the platform's `writtenBy`, `sessions.attended`; deploy; the desk retired
    later, on his word. Outside this repository.
 
-About 82M in all for slices 1 to 5, or 76M with the cloud-side binding.
+About 92M in all for slices 1 to 5, or 86M with the cloud-side binding
+(82M before the design review; its findings add about 10M).
 Slices 1 to 3 change nothing for an agent that is not attended, except
 the child cap of slice 2: a child that an agent's session makes under
 the owner's task with no budget is held to the ceiling, where today it
