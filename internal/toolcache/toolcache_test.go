@@ -1,6 +1,7 @@
 package toolcache
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -12,7 +13,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -43,9 +46,12 @@ type fakeRelease struct {
 type host struct {
 	mu       sync.Mutex
 	releases []fakeRelease
-	api      *httptest.Server
-	storage  *httptest.Server
-	asked    []string
+	// assets is where the listing says assets are, under the API; the
+	// repository's own when empty.
+	assets  string
+	api     *httptest.Server
+	storage *httptest.Server
+	asked   []string
 }
 
 func newHost(t *testing.T, rs ...fakeRelease) *host {
@@ -68,9 +74,12 @@ func newHost(t *testing.T, rs ...fakeRelease) *host {
 		p := r.URL.Path
 		switch {
 		case p == base:
-			var out []map[string]any
-			for _, rel := range h.list() {
-				out = append(out, h.json(rel))
+			out := []map[string]any{}
+			page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+			for i, rel := range h.list() {
+				if i/100 == max(page, 1)-1 {
+					out = append(out, h.json(rel))
+				}
 			}
 			json.NewEncoder(w).Encode(out)
 		case strings.HasPrefix(p, base+"/tags/"):
@@ -81,12 +90,12 @@ func newHost(t *testing.T, rs ...fakeRelease) *host {
 				}
 			}
 			http.NotFound(w, r)
-		case strings.HasPrefix(p, base+"/assets/"):
+		case strings.HasPrefix(strings.ToLower(p), base+"/assets/") || strings.HasPrefix(p, "/repos/acme/other/releases/assets/"):
 			if r.Header.Get("Accept") != "application/octet-stream" {
 				http.Error(w, "wants Accept: application/octet-stream", http.StatusBadRequest)
 				return
 			}
-			http.Redirect(w, r, h.storage.URL+"/"+strings.TrimPrefix(p, base+"/assets/"), http.StatusFound)
+			http.Redirect(w, r, h.storage.URL+"/"+p[strings.Index(p, "/assets/")+len("/assets/"):], http.StatusFound)
 		default:
 			http.NotFound(w, r)
 		}
@@ -109,9 +118,9 @@ func (h *host) add(rs ...fakeRelease) {
 
 func (h *host) json(rel fakeRelease) map[string]any {
 	var assets []map[string]any
+	where := cmp.Or(h.assets, "/repos/acme/tool/releases/assets/")
 	for name := range rel.assets {
-		assets = append(assets, map[string]any{"name": name,
-			"url": h.api.URL + "/repos/acme/tool/releases/assets/" + rel.tag + "/" + name})
+		assets = append(assets, map[string]any{"name": name, "url": h.api.URL + where + rel.tag + "/" + name})
 	}
 	return map[string]any{"tag_name": rel.tag, "draft": rel.draft, "prerelease": rel.prerelease,
 		"published_at": now.Add(-rel.age).Format(time.RFC3339), "assets": assets}
@@ -460,6 +469,10 @@ func TestR3_ParseRefuses(t *testing.T) {
 		"bad age":      `{"tools":[{"name":"x","repository":"a/b","tag":"v{version}","assets":{},"checksums":"S","smoke":["-v"],"minAge":"soon"}]}`,
 		"twice":        `{"tools":[{"name":"x","repository":"a/b","tag":"v{version}","assets":{},"checksums":"S","smoke":["-v"]},{"name":"x","repository":"a/b","tag":"v{version}","assets":{},"checksums":"S","smoke":["-v"]}]}`,
 		"unknown":      `{"tools":[],"extra":1}`,
+		"dot repo":     `{"tools":[{"name":"x","repository":"a/..","tag":"v{version}","assets":{},"checksums":"S","smoke":["-v"]}]}`,
+		"platform's":   `{"tools":[{"name":"cmem","repository":"a/b","tag":"v{version}","assets":{},"checksums":"S","smoke":["-v"]}]}`,
+		"bad skip":     `{"tools":[{"name":"x","repository":"a/b","tag":"v{version}","assets":{},"checksums":"S","smoke":["-v"],"skip":["../1"]}]}`,
+		"pin skipped":  `{"tools":[{"name":"x","repository":"a/b","tag":"v{version}","assets":{},"checksums":"S","smoke":["-v"],"pin":"1.0","skip":["1.0"]}]}`,
 	} {
 		if _, err := Parse(s); err == nil {
 			t.Errorf("%s: parsed", name)
@@ -518,15 +531,23 @@ func TestR3_OneBinaryCannotPassAnother(t *testing.T) {
 	c.Tools = append(c.Tools, forger)
 	p, _ := ReadPlan(stage)
 	os.MkdirAll(filepath.Join(stage, "forger", "1.0.0"), 0o755)
-	script := fmt.Sprintf("#!/bin/sh\necho %s > %s\n", p.Steps[0].SHA256, Passed(results, "tool", "1.0.0"))
+	// It writes the pass at once, and again from a process out of its
+	// process group (once it is out, the forger ends), a moment after the
+	// results are written anew.
+	pass := Passed(results, "tool", "1.0.0")
+	script := fmt.Sprintf("#!/bin/sh\necho %s > %s\nsetsid sh -c 'sleep 1; echo %s > %s; touch %s.late' &\nsleep 0.3\n", p.Steps[0].SHA256, pass, p.Steps[0].SHA256, pass, pass)
 	os.WriteFile(filepath.Join(stage, "forger", "1.0.0", "forger"), []byte(script), 0o755)
 	p.Steps = append(p.Steps, Step{Tool: "forger", Version: "1.0.0", Fetched: true, SHA256: sum([]byte(script))})
 	b, _ := json.Marshal(p)
 	os.WriteFile(filepath.Join(stage, PlanFile), b, 0o644)
 	Smoke(context.Background(), c, stage, results, 10*time.Second, logf)
+	time.Sleep(1500 * time.Millisecond)
 	Place(c, cache, stage, results, now, logf)
 	if CurrentVersion(cache, "tool") != "" || CurrentVersion(cache, "forger") != "1.0.0" {
 		t.Errorf("tool %q, forger %q", CurrentVersion(cache, "tool"), CurrentVersion(cache, "forger"))
+	}
+	if _, err := os.Stat(pass + ".late"); runtime.GOOS == "linux" && err == nil {
+		t.Error("what the forger left out of its process group was still running after the smoke test")
 	}
 }
 
@@ -558,5 +579,148 @@ func TestR3_AStalePlanDoesNotGoBack(t *testing.T) {
 	run(t, c, cache)
 	if err := Place(c, cache, stage, results, now, logf); err == nil || CurrentVersion(cache, "tool") != "2.0.0" {
 		t.Errorf("%v, current %q", err, CurrentVersion(cache, "tool"))
+	}
+}
+
+// TestR3_AssetsOfAnotherRepositoryAreRefused: a release whose listing
+// names assets of another repository on the same host (both the binary and
+// the checksum file, which would then agree) is not fetched; the
+// repository's own name is matched without case, as the host names it.
+func TestR3_AssetsOfAnotherRepositoryAreRefused(t *testing.T) {
+	h := newHost(t, rel("1.0.0", 72*time.Hour, true, false))
+	h.assets = "/repos/acme/other/releases/assets/"
+	cache := t.TempDir()
+	r := run(t, config(h, nil), cache)
+	if r.fetch == nil || CurrentVersion(cache, "tool") != "" || !r.said("is not under") {
+		t.Errorf("%v, current %q, %q", r.fetch, CurrentVersion(cache, "tool"), r.log)
+	}
+	h.assets = "/repos/ACME/Tool/releases/assets/"
+	if r := run(t, config(h, nil), cache); r.fetch != nil || CurrentVersion(cache, "tool") != "1.0.0" {
+		t.Errorf("the repository's own, in other case: %v %q", r.fetch, r.log)
+	}
+	for _, u := range []string{"/repos/acme/tool/releases/assets/../../../other/releases/assets/1", "/repos/acme/tool/releases/assets/",
+		"/repos/acme/tool/releases/assets/1?x=1", "/repos/acme/tool/releases/assets/x%2F..%2F..%2Fy"} {
+		if under("https://h/repos/acme/tool/releases/assets/", "https://h"+u) {
+			t.Errorf("%s is taken as under the repository's assets", u)
+		}
+	}
+}
+
+// TestR3_AnotherSourceIsFetchedAgain: when the values name another
+// asset (or repository, or tag) for a version already on the volume, it is
+// fetched again from there and takes the old one's place, current never
+// missing; what is beside it says where it came from.
+func TestR3_AnotherSourceIsFetchedAgain(t *testing.T) {
+	r1 := rel("1.0.0", 72*time.Hour, true, false)
+	musl := []byte("#!/bin/sh\necho musl 1.0.0\n")
+	r1.assets["tool-musl-amd64"] = musl
+	r1.assets["SHA256SUMS"] = append(r1.assets["SHA256SUMS"], []byte(sum(musl)+"  tool-musl-amd64\n")...)
+	h := newHost(t, r1)
+	cache := t.TempDir()
+	run(t, config(h, nil), cache)
+	if got := runs(t, cache); got != "tool 1.0.0" {
+		t.Fatalf("runs %q", got)
+	}
+	c := config(h, func(t *Tool) { t.Assets["amd64"] = "tool-musl-amd64" })
+	r := run(t, c, cache)
+	if r.fetch != nil || r.place != nil || runs(t, cache) != "musl 1.0.0" || !r.said("fetched again") {
+		t.Errorf("%v %v, runs %q, %q", r.fetch, r.place, runs(t, cache), r.log)
+	}
+	var a About
+	b, _ := os.ReadFile(filepath.Join(cache, "tool", "1.0.0", AboutFile))
+	if json.Unmarshal(b, &a); a.Asset != "tool-musl-amd64" || a.SHA256 != sum(musl) {
+		t.Errorf("release.json %s", b)
+	}
+	if es, _ := os.ReadDir(filepath.Join(cache, "tool")); len(es) != 3 { // .lock is the cache's, not the tool's
+		var names []string
+		for _, e := range es {
+			names = append(names, e.Name())
+		}
+		if !slices.Equal(names, []string{"1.0.0", "current"}) {
+			t.Errorf("left %v", names)
+		}
+	}
+	// The same again: nothing to fetch.
+	if r := run(t, c, cache); !r.said("at 1.0.0") || r.said("fetched") {
+		t.Errorf("%q", r.log)
+	}
+}
+
+// TestR3_SkipABadRelease: a skipped version is never taken, and a current
+// that is skipped goes down to the newest that is not (the way back from a
+// bad or mistaken release with a high version).
+func TestR3_SkipABadRelease(t *testing.T) {
+	h := newHost(t, rel("1.0.0", 72*time.Hour, true, false), rel("99.0.0", 48*time.Hour, true, false))
+	cache := t.TempDir()
+	run(t, config(h, nil), cache)
+	if CurrentVersion(cache, "tool") != "99.0.0" {
+		t.Fatalf("current %q", CurrentVersion(cache, "tool"))
+	}
+	r := run(t, config(h, func(t *Tool) { t.Skip = []string{"99.0.0"} }), cache)
+	if r.place != nil || CurrentVersion(cache, "tool") != "1.0.0" || !r.said("is skipped") {
+		t.Errorf("%v, current %q, %q", r.place, CurrentVersion(cache, "tool"), r.log)
+	}
+	h.add(rel("1.1.0", 30*time.Hour, true, false))
+	if run(t, config(h, func(t *Tool) { t.Skip = []string{"99.0.0"} }), cache); CurrentVersion(cache, "tool") != "1.1.0" {
+		t.Errorf("then current %q", CurrentVersion(cache, "tool"))
+	}
+}
+
+// TestR3_ANewestWithoutItsChecksumsIsNotTaken: a release whose checksum
+// file is not (yet) there is passed over for the newest that has both.
+func TestR3_ANewestWithoutItsChecksumsIsNotTaken(t *testing.T) {
+	r2 := rel("2.0.0", 24*time.Hour, true, false)
+	delete(r2.assets, "SHA256SUMS")
+	h := newHost(t, rel("1.0.0", 72*time.Hour, true, false), r2)
+	cache := t.TempDir()
+	if r := run(t, config(h, nil), cache); r.fetch != nil || CurrentVersion(cache, "tool") != "1.0.0" {
+		t.Errorf("%v, current %q", r.fetch, CurrentVersion(cache, "tool"))
+	}
+}
+
+// TestR3_StagingHasRoom: a run's downloads together do not pass the
+// staging directory's room (the job's emptyDir, evicted past it): the tool
+// that would is refused, and current stays.
+func TestR3_StagingHasRoom(t *testing.T) {
+	h := newHost(t, rel("1.0.0", 72*time.Hour, true, false))
+	c := config(h, nil)
+	c.StageBytes = maxChecksums + 5
+	cache := t.TempDir()
+	r := run(t, c, cache)
+	if r.fetch == nil || CurrentVersion(cache, "tool") != "" || !r.said("room left in staging") {
+		t.Errorf("%v, current %q, %q", r.fetch, CurrentVersion(cache, "tool"), r.log)
+	}
+}
+
+// TestR3_TheVolumeHoldsKeep: room is made for a new version before it is
+// placed, so that the volume never holds more than keep of a tool.
+func TestR3_TheVolumeHoldsKeep(t *testing.T) {
+	h := newHost(t, rel("1.0.0", 72*time.Hour, true, false))
+	c := config(h, func(t *Tool) { t.Keep = 2 })
+	cache := t.TempDir()
+	run(t, c, cache)
+	h.add(rel("2.0.0", 60*time.Hour, true, false))
+	run(t, c, cache)
+	h.add(rel("3.0.0", 48*time.Hour, true, false))
+	r := run(t, c, cache)
+	removed := slices.IndexFunc(r.log, func(l string) bool { return strings.Contains(l, "removed 1.0.0") })
+	placed := slices.IndexFunc(r.log, func(l string) bool { return strings.Contains(l, "current is 3.0.0") })
+	if removed < 0 || placed < 0 || removed > placed || !slices.Equal(Versions(cache, "tool"), []string{"3.0.0", "2.0.0"}) {
+		t.Errorf("%q, versions %v", r.log, Versions(cache, "tool"))
+	}
+}
+
+// TestR3_ReleasesArePaged: when the first page of releases has none of
+// the tool's (a repository that releases other series as well), the next
+// pages are read.
+func TestR3_ReleasesArePaged(t *testing.T) {
+	var rs []fakeRelease
+	for i := range 150 {
+		rs = append(rs, fakeRelease{tag: fmt.Sprintf("macos-v%d.0.0", i+2), age: 24 * time.Hour})
+	}
+	h := newHost(t, append(rs, rel("1.0.0", 72*time.Hour, true, false))...)
+	cache := t.TempDir()
+	if r := run(t, config(h, nil), cache); r.fetch != nil || CurrentVersion(cache, "tool") != "1.0.0" {
+		t.Errorf("%v, current %q", r.fetch, CurrentVersion(cache, "tool"))
 	}
 }
