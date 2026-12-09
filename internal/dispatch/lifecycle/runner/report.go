@@ -68,6 +68,9 @@ type Report struct {
 	Result string `json:"result,omitempty"`
 	// Of turn: it was told how long its start waited (PodReply.Waited).
 	Waited bool `json:"waited,omitempty"`
+	// Of idle: the tools the harness's permission mode refused in the
+	// turn, by name (ADR 0117). A refusal does not fail the turn.
+	Denials []string `json:"denials,omitempty"`
 }
 
 // PodReply is what a pod is told at its start: the task, what to answer,
@@ -183,6 +186,9 @@ func (r *Runner) Report(ctx context.Context, agent, pod string, rep Report) (any
 		}
 		if rep.Failed {
 			detail["failed"], detail["reason"] = true, clip(rep.Reason, 300)
+		}
+		if len(rep.Denials) > 0 {
+			detail["denials"] = rep.Denials
 		}
 		change = func(x *Session) error {
 			x.Tier, x.Activity = records.TierPod, records.Idle

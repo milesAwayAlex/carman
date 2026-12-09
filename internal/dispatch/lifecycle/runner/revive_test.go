@@ -865,3 +865,28 @@ func TestR6_AnIdleTaskWaitingOnAWakeOrATimerIsNotAsked(t *testing.T) {
 		t.Fatalf("the owner was told of a task of his queue: %v", h.told)
 	}
 }
+
+// ADR 0117: the tools a turn's permission mode refused are on the session's
+// idle record, by name, and do not make the turn a failed one.
+func TestADenialIsRecordedAndFailsNothing(t *testing.T) {
+	h := newReviving(t)
+	ctx := context.Background()
+	task := h.task("a change")
+	sid := task.Sessions[0]
+	h.pod("p1", sid)
+	h.report(t, "p1", Report{Session: sid, Kind: KindPod, Lifecycle: Start, Harness: "2.1.332"})
+	h.report(t, "p1", Report{Session: sid, Kind: KindTurn})
+	h.report(t, "p1", Report{Session: sid, Kind: KindIdle, Denials: []string{"Bash", "Write"}})
+	if s, _, _ := h.records.Session(ctx, sid); !s.TurnFailed.IsZero() {
+		t.Fatalf("a turn with a denial is on record as failed: %+v", s)
+	}
+	found := false
+	for _, e := range h.mem.Events() {
+		if strings.HasSuffix(e.Type, ".idle") && strings.Contains(string(e.Data), `"denials":["Bash","Write"]`) {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("the idle event does not name the denied tools")
+	}
+}

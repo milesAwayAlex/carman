@@ -243,9 +243,15 @@ func lastResult(stream string) TurnResult {
 			Type    string `json:"type"`
 			Result  string `json:"result"`
 			IsError bool   `json:"is_error"`
+			Denials []struct {
+				Tool string `json:"tool_name"`
+			} `json:"permission_denials"`
 		}
 		if json.Unmarshal(sc.Bytes(), &said) == nil && said.Type == "result" {
 			res = TurnResult{Result: said.Result, Failed: said.IsError}
+			for _, d := range said.Denials {
+				res.Denials = append(res.Denials, d.Tool)
+			}
 		}
 	}
 	return res
