@@ -201,10 +201,30 @@ type Task struct {
 	// Scope is the repository its sessions' memory is about (CMEM_SCOPE
 	// in their pods), where it, its parent or the task it follows named
 	// one; empty: its agent's, or none (ADR 0111).
-	Scope    string    `json:"scope,omitempty"`
+	Scope string `json:"scope,omitempty"`
+	// Name is an owner's conversation's name, which an attended agent's
+	// top-level task made by Open has (ADR 0118): its sessions are known by
+	// it (AGENT/NAME), not by the task's id. Empty for every other task.
+	Name string `json:"name,omitempty"`
+	// Dir is the working directory its sessions' harness runs in, where it
+	// was given one (a conversation's --dir); empty: /session/work.
+	Dir      string    `json:"dir,omitempty"`
 	Created  time.Time `json:"created"`
 	Changed  time.Time `json:"changed"`
 	Finished time.Time `json:"finished,omitzero"`
+}
+
+// Conversation says the task is one of the owner's conversations with an
+// attended agent (ADR 0118): opened by him at his terminal, closed by him.
+func (t Task) Conversation() bool { return t.Name != "" }
+
+// SessionName is what its sessions are called in messages: a
+// conversation's name, else the task's id.
+func (t Task) SessionName() string {
+	if t.Name != "" {
+		return t.Name
+	}
+	return t.ID
 }
 
 // Warned is what a task's session was warned near.
@@ -390,6 +410,9 @@ type Profile struct {
 	// Scope is its memory's scope: its task's, else its agent's entry's;
 	// empty for none (ADR 0111).
 	Scope string `json:"scope,omitempty"`
+	// Attended: a session of an owner's conversation (ADR 0118), not
+	// counted in its agent's sessions.maxLive.
+	Attended bool `json:"attended,omitempty"`
 }
 
 // Copy is a session's volume in the restic repository.

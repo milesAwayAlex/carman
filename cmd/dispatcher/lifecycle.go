@@ -31,6 +31,20 @@ func lifecycleAgents(getenv func(string) string) []string {
 	return out
 }
 
+// attendedAgents are the agents whose entry says lifecycle: attended (ADR
+// 0118), each with its node directories, as the chart gives them.
+func attendedAgents(getenv func(string) string) (map[string][]string, error) {
+	v := strings.TrimSpace(getenv("DISPATCHER_ATTENDED_AGENTS"))
+	if v == "" {
+		return nil, nil
+	}
+	var out map[string][]string
+	if err := json.Unmarshal([]byte(v), &out); err != nil {
+		return nil, fmt.Errorf("DISPATCHER_ATTENDED_AGENTS: %w", err)
+	}
+	return out, nil
+}
+
 // lifecycleOf is the lifecycle's records, where an agent's entry turns it
 // on, and its minute's work: the meter's records taken in, children of a
 // finished parent cancelled after the grace. Nil when no agent does.
@@ -56,6 +70,16 @@ func lifecycleOf(work context.Context, d *pgxdispatch.Dispatcher, messages *mess
 		return nil, err
 	}
 	s.Writers = writers
+	// An attended agent's top-level tasks are the owner's conversations,
+	// each with the node directories one may work in (ADR 0118).
+	attended, err := attendedAgents(os.Getenv)
+	if err != nil {
+		return nil, err
+	}
+	s.Attended = attended
+	if len(attended) > 0 && messages != nil {
+		messages.Kept = s.OpenConversations
+	}
 	// The hand-over (sessions.handover in the chart).
 	if v := strings.TrimSpace(os.Getenv("DISPATCHER_SESSION_HANDOVER_AT")); v != "" {
 		n, err := strconv.Atoi(v)

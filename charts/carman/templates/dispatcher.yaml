@@ -221,7 +221,7 @@ spec:
             {{- if hasKey $a "addsItems" }}
             {{- $usable := false }}
             {{- range $t := $.Values.agents }}
-            {{- if and (or (eq $t.name $a.name) (has $a.name ($t.writtenBy | default list))) (or (has $t.name $queueAgents) (eq (toString ($t.lifecycle | default "")) "sessions")) }}{{ $usable = true }}{{ end }}
+            {{- if and (or (eq $t.name $a.name) (has $a.name ($t.writtenBy | default list))) (ne (toString ($t.lifecycle | default "")) "attended") (or (has $t.name $queueAgents) (eq (toString ($t.lifecycle | default "")) "sessions")) }}{{ $usable = true }}{{ end }}
             {{- end }}
             {{- if and (eq (toString ($.Values.dreamer.lifecycle | default "")) "sessions") (has $a.name ($.Values.dreamer.writtenBy | default list)) }}{{ $usable = true }}{{ end }}
             {{- if not $usable }}{{ fail (printf "agent %s: addsItems lets it add work on the owner's behalf, but for no agent: none of the queue's agents (%s) is %s or names it in writtenBy, and no agent whose work is tasks (lifecycle: sessions) does either (ADR 0115). Name it in such an agent's writtenBy, or leave addsItems out" $a.name (join ", " $queueAgents) $a.name) }}{{ end }}
@@ -310,13 +310,25 @@ spec:
             {{- /* The agents whose work is tasks with sessions apart from pods (ADR 0099). */}}
             {{- range $a := .Values.agents }}
             {{- if hasKey $a "lifecycle" }}
-            {{- if ne (toString $a.lifecycle) "sessions" }}{{ fail (printf "agent %s: lifecycle is sessions (its work is tasks, each run by sessions apart from pods), or left out" $a.name) }}{{ end }}
+            {{- if not (has (toString $a.lifecycle) (list "sessions" "attended")) }}{{ fail (printf "agent %s: lifecycle is sessions (its work is tasks, each run by sessions apart from pods), attended (its top-level tasks are the owner's conversations, ADR 0118), or left out" $a.name) }}{{ end }}
+            {{- if and (eq (toString $a.lifecycle) "attended") (or (hasKey $a "addsItems") (hasKey $a "addsHardItems")) }}{{ fail (printf "agent %s: addsItems and addsHardItems are not for an attended agent (lifecycle: attended, ADR 0118): its top-level tasks are the owner's conversations, and work it hands on is a child of one" $a.name) }}{{ end }}
             {{- end }}
             {{- end }}
             {{- $lifecycleAgents := include "lifecycle.agents" . | fromJsonArray }}
             {{- if $lifecycleAgents }}
             - name: DISPATCHER_LIFECYCLE_AGENTS
               value: {{ join "," $lifecycleAgents | quote }}
+            {{- end }}
+            {{- /* The attended agents (ADR 0118), each with the node directories a conversation's --dir may name. */}}
+            {{- $attended := dict }}
+            {{- range $a := .Values.agents }}
+            {{- if eq (toString ($a.lifecycle | default "")) "attended" }}
+            {{- $_ := set $attended $a.name (concat ($.Values.agent.hostPaths | default list) ($a.hostPaths | default list) | uniq) }}
+            {{- end }}
+            {{- end }}
+            {{- if $attended }}
+            - name: DISPATCHER_ATTENDED_AGENTS
+              value: {{ toJson $attended | quote }}
             {{- end }}
             {{- /* Children on the strongest model a lifecycle agent's sessions may make in a day, beyond each task's own. */}}
             {{- $hardChildren := dict }}

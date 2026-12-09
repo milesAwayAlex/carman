@@ -398,6 +398,12 @@ Built so far:
   [--dir DIR] [--model MODEL]` opens a session in a standing agent's pod
   (`agent-open` there, so the pod remembers it) and goes to it; a name
   taken there is refused.
+  With an agent whose entry says `lifecycle: attended` (ADR 0118,
+  proposed), `--new NAME` opens the owner's conversation with it
+  instead: a named top-level task of the agent whose session is woken
+  for him at his terminal (`POST /v1/lifecycle/open`), in `--dir` on a
+  node directory of the agent's or on its volume, closed only by him
+  (`carman go --close NAME`); the rest of that ADR is not built yet.
   A session's record says who opened it, by the opener's word given
   before it starts and not by the session's own (ADR
   0091, proposed): the owner from his machine, a

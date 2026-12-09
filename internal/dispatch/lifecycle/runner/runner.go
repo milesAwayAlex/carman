@@ -12,6 +12,7 @@
 package runner
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -211,23 +212,59 @@ var ErrNotRun = errors.New("not run under the session lifecycle")
 // record and its volume, and submits the start of its pod. Begun again, it
 // gives the session it started and submits nothing more.
 func (r *Runner) Begin(ctx context.Context, taskID string) (Session, error) {
+	s, t, err := r.prepare(ctx, taskID)
+	if err != nil {
+		return s, err
+	}
+	if t.Conversation() && s.Seq <= 1 {
+		// Its first start is the owner's, at his terminal (Open); one
+		// after a hand-over starts as any.
+		return s, fmt.Errorf("task %s is the owner's conversation %s: its session starts when he goes to it", t.ID, t.Name)
+	}
+	return s, r.submitStart(ctx, s)
+}
+
+// Open starts an owner's conversation's first session (records.Opener):
+// its record and volume, as Begin makes them, and a wake of it for him at
+// his terminal, where no turn of a brief runs (ADR 0118). Opened again,
+// it starts no second wake while the first is on its way.
+func (r *Runner) Open(ctx context.Context, taskID, by string) (Session, error) {
+	s, t, err := r.prepare(ctx, taskID)
+	if err != nil {
+		return s, err
+	}
+	if !t.Conversation() {
+		return s, fmt.Errorf("task %s is no conversation: its first session starts with its brief", t.ID)
+	}
+	if _, err := r.attachWake(ctx, s, AttachState{Session: s.ID, Agent: s.Agent, Task: t.ID, Tier: s.Tier}, by); err != nil {
+		return s, err
+	}
+	if u, err := r.session(ctx, s.ID); err == nil {
+		s = u
+	}
+	return s, nil
+}
+
+// prepare makes a task's first session's record and volume, or gives the
+// ones made before.
+func (r *Runner) prepare(ctx context.Context, taskID string) (Session, Task, error) {
 	t, ok, err := r.Records.Task(ctx, taskID)
 	if err != nil {
-		return Session{}, err
+		return Session{}, t, err
 	}
 	if !ok {
-		return Session{}, fmt.Errorf("%w: task %s", dispatch.ErrNotFound, taskID)
+		return Session{}, t, fmt.Errorf("%w: task %s", dispatch.ErrNotFound, taskID)
 	}
 	if !r.Runs(t.Agent) {
-		return Session{}, fmt.Errorf("%w: task %s is for agent %s, whose entry does not say lifecycle: sessions", ErrNotRun, taskID, t.Agent)
+		return Session{}, t, fmt.Errorf("%w: task %s is for agent %s, whose entry does not say lifecycle: sessions", ErrNotRun, taskID, t.Agent)
 	}
 	if records.Finished(t.State) {
-		return Session{}, fmt.Errorf("task %s is %s: no session is started for it", taskID, t.State)
+		return Session{}, t, fmt.Errorf("task %s is %s: no session is started for it", taskID, t.State)
 	}
 	var s Session
 	if n := len(t.Sessions); n > 0 {
 		if last, ok, err := r.Records.Session(ctx, t.Sessions[n-1]); err != nil {
-			return Session{}, err
+			return Session{}, t, err
 		} else if ok && last.Ended.IsZero() {
 			s = last
 		}
@@ -235,14 +272,14 @@ func (r *Runner) Begin(ctx context.Context, taskID string) (Session, error) {
 	if s.ID == "" {
 		class, err := r.class(ctx, t.Agent)
 		if err != nil {
-			return Session{}, err
+			return Session{}, t, err
 		}
 		p, err := r.freeze(ctx, class, t)
 		if err != nil {
-			return Session{}, err
+			return Session{}, t, err
 		}
 		if s, err = r.Records.StartSession(ctx, taskID, p); err != nil {
-			return Session{}, err
+			return Session{}, t, err
 		}
 	}
 	// One that takes a task over from a session whose volume went cold is
@@ -265,15 +302,15 @@ func (r *Runner) Begin(ctx context.Context, taskID string) (Session, error) {
 			detail["volume"], detail["made"] = vol, "elsewhere: the cluster lets this dispatcher make no volumes"
 		}
 		if err != nil {
-			return s, fmt.Errorf("session %s: its volume: %w", s.ID, err)
+			return s, t, fmt.Errorf("session %s: its volume: %w", s.ID, err)
 		}
 		s, err = r.Records.SessionEvent(ctx, s.ID, "volume", detail,
 			func(x *Session) error { x.Volume = vol; return nil })
 		if err != nil {
-			return s, err
+			return s, t, err
 		}
 	}
-	return s, r.submitStart(ctx, s)
+	return s, t, nil
 }
 
 func (r *Runner) submitStart(ctx context.Context, s Session) error {
@@ -292,7 +329,7 @@ func (r *Runner) submitStart(ctx context.Context, s Session) error {
 // Its memory's scope is its task's, else its agent's (CMEM_SCOPE in the
 // template).
 func (r *Runner) freeze(ctx context.Context, class string, t Task) (Profile, error) {
-	p := Profile{Model: t.Model, Effort: t.Effort, Cwd: Mount + "/work", Home: "/home/agent", Scope: t.Scope}
+	p := Profile{Model: t.Model, Effort: t.Effort, Cwd: cmp.Or(t.Dir, Mount+"/work"), Home: "/home/agent", Scope: t.Scope}
 	if r.Starter == nil {
 		return p, nil
 	}

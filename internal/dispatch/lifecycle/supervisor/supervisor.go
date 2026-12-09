@@ -322,6 +322,13 @@ func (s *Supervisor) Run(ctx context.Context) error {
 	s.reply = reply
 	s.flags = flags // the agent's current flags; the model and effort are the session's
 	s.logf("session %s (task %s), %s, harness %s, model %s", s.Session, reply.Task.ID, s.Lifecycle, reply.Profile.Harness, reply.Profile.Model)
+	// Its name in messages, which the pod's presence says before any
+	// harness of it does: its task's id, or a conversation's name.
+	os.Setenv("DISPATCHER_SESSION_NAME", reply.Task.SessionName())
+	// A conversation's directory may be one it has not made yet (ADR 0118).
+	if err := os.MkdirAll(s.cwd(), 0o750); err != nil {
+		s.logf("its working directory %s could not be made: %v", s.cwd(), err)
+	}
 	if reply.Ended != "" {
 		s.end(ctx, "the session has ended: "+reply.Ended)
 		return nil
@@ -579,7 +586,7 @@ func (s *Supervisor) turn(ctx context.Context, prompt string, answer []string) (
 	s.report(ctx, runner.Report{Kind: runner.KindTurn, Messages: answer, Resume: resume, Resumed: told, Waited: waited})
 	p := s.reply.Profile
 	t := Turn{Session: s.Session, Resume: resume, Prompt: prompt, Model: p.Model, Effort: p.Effort,
-		Budget: s.Budget, Flags: s.flags, Cwd: filepath.Join(s.Dir, "work"), Name: s.reply.Task.ID,
+		Budget: s.Budget, Flags: s.flags, Cwd: s.cwd(), Name: s.reply.Task.SessionName(),
 		Started: func(pid int) { s.mu.Lock(); s.harness = pid; s.mu.Unlock() }}
 	s.turnRuns(true)
 	res, err := s.Harness.Turn(ctx, t)
@@ -654,7 +661,7 @@ func (s *Supervisor) routine(ctx context.Context, name string) error {
 	s.logf("the routine %s runs, as the session's first turn", name)
 	s.turnRuns(true)
 	res, err := rh.Routine(ctx, Turn{Session: s.Session, Model: p.Model, Effort: p.Effort, Flags: s.flags, Prompt: carry.String(),
-		Cwd: filepath.Join(s.Dir, "work"), Name: s.reply.Task.ID,
+		Cwd: s.cwd(), Name: s.reply.Task.SessionName(),
 		Started: func(pid int) { s.mu.Lock(); s.harness = pid; s.mu.Unlock() }}, name)
 	s.turnRuns(false)
 	actx := context.WithoutCancel(ctx)
@@ -776,6 +783,14 @@ func (s *Supervisor) prompt(first bool, msgs message.Taken) string {
 			// No conversation to resume: the task's record (its brief too,
 			// as context), not the first turn's charge to do it and end it.
 			fmt.Fprintf(&b, "Task %s, as its record has it:\n\n", t.ID)
+		case t.Conversation():
+			// The owner's conversation, woken before he has been in it: it
+			// is told how it lives, and not charged to end its task (ADR
+			// 0118).
+			if handed {
+				fmt.Fprintf(&b, "You are a session of agent %s, continuing task %s after the session before you handed it over.\n\n", os.Getenv("AGENT_NAME"), t.ID)
+			}
+			fmt.Fprintf(&b, "%s\n\n", records.ConversationWords(t))
 		case handed:
 			fmt.Fprintf(&b, "You are a session of agent %s, continuing task %s after the session before you handed it over.\n\n", os.Getenv("AGENT_NAME"), t.ID)
 		default:
@@ -817,7 +832,7 @@ func (s *Supervisor) prompt(first bool, msgs message.Taken) string {
 		if t.Decision && !followUp {
 			fmt.Fprintf(&b, "\n%s\n", decisionNote(t))
 		}
-		if !followUp {
+		if !followUp && !t.Conversation() {
 			fmt.Fprintf(&b, "\n%s\n", lifeNote(s.grace(), t.ID))
 		}
 	} else if len(s.reply.Children) > 0 && !s.childrenShown {
@@ -832,6 +847,22 @@ func (s *Supervisor) prompt(first bool, msgs message.Taken) string {
 		b.WriteString(msgs.Text)
 	}
 	return strings.TrimSpace(b.String())
+}
+
+// cwd is the directory the session's harness runs in: its profile's
+// (a conversation's --dir), else its volume's work directory; a directory
+// under /session/work is under this pod's volume, wherever that is
+// mounted.
+func (s *Supervisor) cwd() string {
+	c := s.reply.Profile.Cwd
+	work := runner.Mount + "/work"
+	switch {
+	case c == "" || c == work:
+		return filepath.Join(s.Dir, "work")
+	case strings.HasPrefix(c, work+"/"):
+		return filepath.Join(s.Dir, "work", strings.TrimPrefix(c, work+"/"))
+	}
+	return c
 }
 
 // handoverTo is the hand-over a session took its task over with, if any.

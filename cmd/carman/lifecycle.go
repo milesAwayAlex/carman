@@ -35,12 +35,9 @@ var (
 type askAttach func(ctx context.Context, session string) (api.Attached, error)
 
 func attachAsker(c config) (askAttach, error) {
-	cl, err := asOwner(c)
+	cl, err := ownerOrMachine(c)
 	if err != nil {
-		if c.URL == "" || c.Token == "" {
-			return nil, err
-		}
-		cl = &api.Client{URL: c.URL, Token: c.Token, HTTP: &http.Client{Timeout: 15 * time.Second}}
+		return nil, err
 	}
 	from := whereFrom(c)
 	return func(ctx context.Context, id string) (api.Attached, error) {

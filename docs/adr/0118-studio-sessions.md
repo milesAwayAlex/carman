@@ -89,10 +89,15 @@ The chart and the dispatcher know only `sessions` today. The render
 fails any other value (`dispatcher.yaml:313`); a `writtenBy` counts as
 usable only for `sessions` (`dispatcher.yaml:224`), as does the dreamer's
 check (`_helpers.tpl:242`); and `DISPATCHER_LIFECYCLE_AGENTS` carries
-names with no kind (`cmd/dispatcher/lifecycle.go:22-30`). Each takes
-`attended` as `sessions`. The dispatcher is given which lifecycle agents
-are attended (`NAME:attended` in that variable), and `records` and
-`runner` ask it where the rules below differ.
+names with no kind (`cmd/dispatcher/lifecycle.go:22-30`). The render
+and `DISPATCHER_LIFECYCLE_AGENTS` take `attended` as `sessions`. The
+`writtenBy` check and the dreamer's do not: an attended agent takes no
+top-level task by a grant (nor a queue item an agent added), so it makes
+no `addsItems` usable, as a queue's agent or otherwise. The dispatcher is given which lifecycle agents
+are attended in a variable of its own, `DISPATCHER_ATTENDED_AGENTS`,
+each with the node directories a conversation's `--dir` may be in (as
+built in slice 1; `DISPATCHER_LIFECYCLE_AGENTS` keeps its plain
+names), and `records` and `runner` ask it where the rules below differ.
 
 Not converting the desk in place keeps every rule that decides by an
 agent's single kind as it is. It costs a second entry while both exist,
@@ -165,8 +170,12 @@ owner (or his machine, as attach is today). The dispatcher:
    attach's report fills the session's profile on its first pod
    (`runner/report.go:385-389`).
 
-NAME is refused while an unfinished task of that agent has it. A
-finished one's name may be used again, and the newest wins, as for a
+NAME is refused while an unfinished task of that agent has it and its
+session has started. One whose session never started (an opening cut
+off, or left before its pod came) is replaced: cancelled, and opened
+anew with the directory, model and scope asked now, whether by the owner
+or his machine. A name shaped as a task's id is refused: other tasks'
+sessions are named by their ids. A finished one's name may be used again, and the newest wins, as for a
 standing agent's sessions. Without `--in`, `--new` takes the one
 attended agent when there is exactly one. Otherwise it is as today:
 `carman go --new` in a standing agent's pod is unchanged.
@@ -224,8 +233,11 @@ and compaction. For a conversation they say:
 
 Every headless turn of a conversation is given the same words, with
 guard 2's (section 4), and not `lifeNote`'s "you must end your task".
-The dispatcher refuses `task finish`, and `task state` to an end, on a
-conversation's task from anyone but the owner and his machine. Without
+The dispatcher refuses `task finish` on a conversation's task from
+anyone but the owner and his machine (`task state` sets only open,
+waiting or escalated, so it ends no task; `task cancel` is the owner's,
+the parent's or the creator's, which a conversation's session is not).
+Without
 that, "wrap it up" could make the session finish its task, and the pod
 would end under him at its next report (`supervisor.go:325-327`).
 
@@ -273,7 +285,10 @@ not apply to a conversation. A hand-over gives the task a new session
 id, and the session he comes back to would not be the one he left; a
 long conversation compacts several times in its life. The
 harness's own compaction (`agent.autoCompactWindow`) stays. A budget or
-deadline hand-over cannot arise: a conversation has neither.
+deadline hand-over cannot arise: a conversation has neither. Nor does
+its session hand its task over by itself: `task handover` on a
+conversation's task is refused but from the owner and his machine
+(`records/handover.go`), as `task finish` is.
 
 **Compaction before the cache lapses: off.** The platform's compaction
 50 minutes after the last request (ADR 0099, step 5) does not run on a
@@ -310,9 +325,13 @@ he is the guard while he is attached. Two limits hold the rest:
   - routing does not wake a conversation whose away budget is spent. The
     check goes before the `Running` check (`message.go:880-930`), with a
     wait of its own kind (`away-spent`, as `handed-over` is one today);
-  - its sender is told at once that it waits for the owner;
-  - at his attach, the waiting messages are routed again (`RouteWaiting`,
-    `deliver.go:532`) and reach the session he is in.
+  - its sender is told at once that it waits for the owner, and not told
+    it again after ten minutes: `tellWaited` (`message/refused.go:372-420`,
+    `TellWaiting`) passes over a message waiting as `away-spent`;
+  - at his attach, the away count is reset first, and then the waiting
+    messages are routed again (`RouteWaiting`, `deliver.go:532`) and reach
+    the session he is in. In the other order the routing would meet the
+    spent count and leave them waiting again.
 
   `take` needs no change: the pod has ended. Children already running
   go on within what they reserved.
@@ -355,8 +374,11 @@ task:
   names this agent (`records/service.go:754-758`). It has the lead's
   reach, not his.
 
-There are no top-level tasks: the chart refuses `addsItems` on an
-attended agent. A child is settled with its parent, its end wakes the
+There are no top-level tasks by a grant: the chart refuses `addsItems`
+on an attended agent, the records refuse an agent's top-level task for
+one and a queue item an agent added for one, and the chart counts no
+grant usable through an attended agent's `writtenBy`. The owner's own
+queue item for it is an ordinary task. A child is settled with its parent, its end wakes the
 session that made it, and its budget is bounded. A top-level task has
 none of these here. The queue (ADR 0079) remains how the owner hands
 over work no conversation waits for.
@@ -595,9 +617,10 @@ about 20M).
 
 1. **Conversations.**
    - `lifecycle: attended` in the chart: accepted where `sessions` is
-     (`dispatcher.yaml:224, 313`, `_helpers.tpl:242`), refused with
+     (`dispatcher.yaml:313`), not counted where a grant is checked for
+     use (`:224`, `_helpers.tpl:242`), refused with
      `interactive` and `addsItems`; the kind given to the dispatcher
-     (`NAME:attended` in `DISPATCHER_LIFECYCLE_AGENTS`).
+     (`DISPATCHER_ATTENDED_AGENTS`, with each one's node directories).
    - `Task.Name` and `Task.Dir`, checked against the agent's node
      directories; the supervisor taking the profile's `Cwd` in its three
      places (`supervisor.go:582, 657`, `supervisor/attach.go:199`).
@@ -605,17 +628,17 @@ about 20M).
      with no start (`Begin` split).
    - The messaging name from the task's name; the peers query keeping an
      open conversation's latest session.
-   - The conversation's words at `SessionStart`; `task finish` and an
-     ending `task state` refused on a conversation's task but by the
-     owner and his machine.
+   - The conversation's words at `SessionStart`; `task finish` refused
+     on a conversation's task but by the owner and his machine.
    - `carman go --new` and `--close` for an attended agent.
 
    Files: `records`, `runner`, `supervisor`, `api/lifecycle.go`,
    `message/view.go`, `cmd/dispatcher/lifecycle.go`, `messages.go`,
    `cmd/carman/new.go`, `sessions.go`, the chart. About 23M.
 2. **Away.**
-   - For conversations: no hand-over at compactions, no compaction before
-     the lapse, no nudge.
+   - For conversations: no hand-over at compactions, `task handover`
+     refused but by the owner and his machine, no compaction before the
+     lapse, no nudge.
    - `sessions.attended.*` (grace, coldAfter, podDeadline, maxRunning,
      awayBudget).
    - The pool `attended` for every pod of a conversation, not counted in
@@ -626,7 +649,8 @@ about 20M).
    - The away budget as a tree budget while he is away: children and
      extensions reserved out of it; the cut, ending the pod; routing's
      check before `Running`, its wait kind `away-spent` and the sender's
-     notice; `RouteWaiting` at his attach.
+     notice, told once (`tellWaited` passing over `away-spent`); at his
+     attach the count reset, then `RouteWaiting`.
 
    Files: `records/handover.go`, `limits.go`, `service.go`,
    `followup.go`, `runner/revive.go`, `runner.go`, `attach.go`, `tiers`,

@@ -129,6 +129,11 @@ func (r *Runner) Attach(ctx context.Context, id, by string) (AttachState, error)
 			st.Ready, st.Pod = true, s.Pod
 		case s.Pod != "":
 			st.Doing = "its pod " + s.Pod + " is ending; it is woken again once it has gone"
+		case t.Conversation() && s.Seq <= 1 && s.Profile.Harness == "":
+			// A conversation whose first pod has not come: its only start
+			// is a wake for the owner, again if that one has gone (ADR
+			// 0118).
+			return r.attachWake(ctx, s, st, by)
 		default:
 			st.Doing = "its pod is starting"
 		}

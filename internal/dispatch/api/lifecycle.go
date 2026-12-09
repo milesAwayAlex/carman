@@ -89,6 +89,33 @@ func (s *Server) lifecycleCreate(_ http.ResponseWriter, r *http.Request, _ Role)
 	return out, lifecycleErr(err)
 }
 
+// Opened is an owner's conversation just opened (ADR 0118): its task and
+// its first session, which carman go then goes to as to any lifecycle
+// session.
+type Opened struct {
+	Task    records.Task `json:"task"`
+	Session string       `json:"session"`
+	Tier    string       `json:"tier"`
+}
+
+// lifecycleOpen: the owner, or his machine, opens a conversation with an
+// attended agent.
+func (s *Server) lifecycleOpen(_ http.ResponseWriter, r *http.Request, _ Role) (any, error) {
+	l, err := s.lifecycle(r)
+	if err != nil {
+		return nil, err
+	}
+	var in records.NewConversation
+	if err := decode(r, &in); err != nil {
+		return nil, err
+	}
+	t, ss, err := l.Open(r.Context(), callerOf(r), in)
+	if err != nil {
+		return nil, lifecycleErr(err)
+	}
+	return Opened{Task: t, Session: ss.ID, Tier: ss.Tier}, nil
+}
+
 func (s *Server) lifecycleTask(_ http.ResponseWriter, r *http.Request, _ Role) (any, error) {
 	l, err := s.lifecycle(r)
 	if err != nil {

@@ -236,6 +236,9 @@ type Peer struct {
 	Mode     string `json:"mode,omitempty"`
 	Standing bool   `json:"standing,omitempty"`
 	ForOwner int    `json:"for_owner,omitempty"`
+	// Attended: an agent whose top-level tasks are the owner's
+	// conversations, opened with carman go --new (ADR 0118).
+	Attended bool `json:"attended,omitempty"`
 	// For an idle session, to the owner and the owner's machine: when it
 	// went idle (zero if that was before it was kept), and when the owner
 	// last went to it (zero if never).
@@ -282,6 +285,9 @@ type LifecyclePeer struct {
 	PassedTo  string `json:"passed_to,omitempty"`
 	// Attached says a person's terminal has the session open now.
 	Attached bool `json:"attached,omitempty"`
+	// Conversation is the name of the owner's conversation the task is
+	// (ADR 0118); empty for any other task.
+	Conversation string `json:"conversation,omitempty"`
 }
 
 // Peers are who is worth writing to: the owner, the agents a message
@@ -297,6 +303,9 @@ func (s *Service) Peers(ctx context.Context, c Caller, since time.Duration, all 
 	}
 	sessions, err := s.Store.Sessions(ctx, "", s.now().Add(-since))
 	if err != nil {
+		return nil, err
+	}
+	if sessions, err = s.kept(ctx, sessions); err != nil {
 		return nil, err
 	}
 	// Since when a session's opener is recorded: one with none was
@@ -619,7 +628,54 @@ func (r *Router) Sweep(ctx context.Context) error {
 		}
 	}
 	if s.Retention > 0 {
-		return s.Store.ForgetSessions(ctx, s.now().Add(-s.Retention))
+		// The latest session of an open conversation of the owner's is
+		// kept however long ago it ran (ADR 0118).
+		kept, err := s.kept(ctx, nil)
+		if err != nil {
+			return err
+		}
+		ids := make([]string, 0, len(kept))
+		for _, x := range kept {
+			ids = append(ids, x.ID)
+		}
+		return s.Store.ForgetSessions(ctx, s.now().Add(-s.Retention), ids...)
 	}
 	return nil
+}
+
+// kept adds to sessions, the latest first, the latest of each open
+// conversation of the owner's that is not among them (ADR 0118): he comes
+// back to one after weeks.
+func (s *Service) kept(ctx context.Context, sessions []Session) ([]Session, error) {
+	if s.Kept == nil {
+		return sessions, nil
+	}
+	keep, err := s.Kept(ctx)
+	if err != nil || len(keep) == 0 {
+		return sessions, err
+	}
+	have := map[[2]string]bool{}
+	for _, x := range sessions {
+		have[[2]string{x.Agent, x.Name}] = true
+	}
+	agents := map[string]bool{}
+	for k := range keep {
+		if !have[k] {
+			agents[k[0]] = true
+		}
+	}
+	for _, a := range slices.Sorted(maps.Keys(agents)) {
+		older, err := s.Store.Sessions(ctx, a, time.Time{})
+		if err != nil {
+			return nil, err
+		}
+		for _, x := range older { // the latest first
+			k := [2]string{x.Agent, x.Name}
+			if keep[k] && !have[k] {
+				sessions = append(sessions, x)
+				have[k] = true
+			}
+		}
+	}
+	return sessions, nil
 }
