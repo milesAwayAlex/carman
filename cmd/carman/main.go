@@ -42,8 +42,10 @@ import (
 const usage = `carman go [--keep] [NAME | AGENT/NAME | ID-PREFIX]   go to a session; with no name, pick one
 carman go --list [--names]                            print the sessions and exit
 carman go --print [NAME]                              pick or resolve, and print what it is gone to by
-carman go --new NAME [--in AGENT] [--dir DIR] [--model MODEL] [--keep]
-                                                      open a new session in a standing agent's pod and go to it
+carman go --new NAME [--in AGENT] [--dir DIR] [--model MODEL | --tier TIER] [--scope SCOPE] [--keep]
+                                                      open a new conversation with an attended agent, or a new
+                                                      session in a standing agent's pod, and go to it
+carman go --close NAME                                close a conversation with an attended agent: its task is done
 carman top [--once] [--every SECONDS]                 a live screen: sessions, what runs, the queue, accounts, spend, the cluster
 carman status [TASK-ID]                               the model's usage, what runs and ran lately, usage by agent
 carman plan [--json]                                  which account to hold and why; each account's standing
@@ -64,6 +66,17 @@ The pod remembers the session and opens it again when it restarts. A name
 that is taken there is refused, and nothing is opened: carman go NAME goes to
 that one. The list shows the new session once its harness has started, a few
 seconds after it is opened.
+
+With an attended agent (lifecycle: attended), --new opens a conversation:
+--in is not needed when there is one such agent, and with one, --new opens a
+conversation with it rather than a session in a standing agent's pod. Its
+session runs in a pod of its own, only while it works; --dir is a directory
+within the agent's node directories, or one under the session's own
+/session/work when not absolute; --tier or --model chooses its model, and
+--scope the repository its memory is about. A name is taken while its
+conversation is open. Writers the agent's writtenBy names, its timed
+messages and its children's ends wake it while you are away; it is closed
+only by you, with --close.
 
 Ending a session for good: /exit in it, then exit in the shell it leaves.
 That closes its window, and the pod no longer opens it again; its

@@ -13,9 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"time"
 
-	"carman/internal/dispatch/api"
 	"carman/internal/dispatch/message"
 )
 
@@ -23,6 +21,9 @@ import (
 // in a standing agent's pod, in a directory there, on a model.
 type opening struct {
 	Name, In, Dir, Model string
+	// Tier and Scope: of a conversation with an attended agent only (ADR
+	// 0118).
+	Tier, Scope string
 }
 
 // standingAgent is an agent whose pod holds sessions, and that pod.
@@ -172,12 +173,9 @@ func whereFrom(c config) string {
 // knows which by the token; where from is as said. Not having said it
 // stops nothing: the session's record then has only the pod's word.
 func sayOpening(ctx context.Context, c config, agent, name, id, how string, out io.Writer) {
-	cl, err := asOwner(c)
+	cl, err := ownerOrMachine(c)
 	if err != nil {
-		if c.URL == "" || c.Token == "" {
-			return
-		}
-		cl = &api.Client{URL: c.URL, Token: c.Token, HTTP: &http.Client{Timeout: 15 * time.Second}}
+		return
 	}
 	req := message.OpeningRequest{Agent: agent, Name: name, Session: id, How: how, From: whereFrom(c)}
 	if err := cl.Do(ctx, http.MethodPost, "/v1/sessions/opening", nil, req, nil); err != nil && !strings.Contains(err.Error(), ": 404 ") {
@@ -237,7 +235,7 @@ func goNew(ctx context.Context, c config, o opening, keep bool) int {
 		fmt.Fprintln(os.Stderr, "carman go:", err)
 		return exitError
 	}
-	s, err := open(c, peers, o, os.Stdin, os.Stderr, isTerminal(os.Stdin) && isTerminal(os.Stderr))
+	s, err := openFor(ctx, c, peers, o)
 	if errors.Is(err, errCancelled) {
 		return exitCancelled
 	} else if err != nil {
@@ -245,4 +243,27 @@ func goNew(ctx context.Context, c config, o opening, keep bool) int {
 		return exitError
 	}
 	return stay(ctx, c, s, keep)
+}
+
+// openFor opens the new session: a conversation with an attended agent
+// (ADR 0118), or else a session in a standing agent's pod.
+func openFor(ctx context.Context, c config, peers []message.Peer, o opening) (session, error) {
+	if o.Model != "" && o.Tier != "" {
+		return session{}, errors.New("--model or --tier, not both")
+	}
+	agent, err := conversationAgent(peers, o.In)
+	if err != nil {
+		return session{}, err
+	}
+	if agent == "" {
+		if o.Tier != "" || o.Scope != "" {
+			return session{}, errors.New("--tier and --scope are for a conversation with an attended agent (lifecycle: attended); a session in a standing agent's pod takes --model")
+		}
+		return open(c, peers, o, os.Stdin, os.Stderr, isTerminal(os.Stdin) && isTerminal(os.Stderr))
+	}
+	cl, err := ownerOrMachine(c)
+	if err != nil {
+		return session{}, err
+	}
+	return openConversation(ctx, cl, agent, o)
 }

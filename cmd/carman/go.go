@@ -222,7 +222,8 @@ func goCmd(args []string) int {
 	var keep, list, names, print, fresh bool
 	var word string
 	var o opening
-	valued := map[string]*string{"--new": &o.Name, "--in": &o.In, "--dir": &o.Dir, "--model": &o.Model}
+	var closeName string
+	valued := map[string]*string{"--new": &o.Name, "--in": &o.In, "--dir": &o.Dir, "--model": &o.Model, "--tier": &o.Tier, "--scope": &o.Scope, "--close": &closeName}
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		if into, ok := valued[a]; ok {
@@ -231,7 +232,8 @@ func goCmd(args []string) int {
 				return exitNoMatch
 			}
 			i++
-			*into, fresh = args[i], true
+			*into = args[i]
+			fresh = fresh || a != "--close"
 			continue
 		}
 		switch a {
@@ -256,9 +258,15 @@ func goCmd(args []string) int {
 		fmt.Fprintln(os.Stderr, "carman go:", err)
 		return code
 	}
+	if closeName != "" {
+		if fresh || word != "" || list || names || print || keep {
+			return fail(exitNoMatch, errors.New("a conversation is closed with --close NAME, and nothing else"))
+		}
+		return goClose(context.Background(), c, closeName)
+	}
 	if fresh {
 		if o.Name == "" || word != "" || list || names || print {
-			return fail(exitNoMatch, errors.New("a new session is opened with --new NAME [--in AGENT] [--dir DIR] [--model MODEL] [--keep], and nothing else"))
+			return fail(exitNoMatch, errors.New("a new session is opened with --new NAME [--in AGENT] [--dir DIR] [--model MODEL | --tier TIER] [--scope SCOPE] [--keep], and nothing else"))
 		}
 		return pause(goNew(context.Background(), c, o, keep))
 	}
