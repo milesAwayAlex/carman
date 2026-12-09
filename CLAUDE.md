@@ -90,7 +90,8 @@ Built so far:
   is `all`, `memory`, or a map naming all it may do, as the dreamer is
   held (ADR 0061, proposed); with `all`, a job's `permissionMode` (as
   `auto`) is its harness's mode in place of `bypassPermissions` (ADR
-  0117, proposed). `agent.deniedTools` names tools of the
+  0117, proposed; `scripts/check-lead-tasks.sh CONTEXT [model]` tries a
+  lead agent's tasks in a trial, on the stand-in or the cheapest model). `agent.deniedTools` names tools of the
   harness no agent of the installation is given, as deny rules in every
   agent's harness settings (ADR 0084,
   proposed). Tiers (ADR 0106, proposed): `tiers:` in the

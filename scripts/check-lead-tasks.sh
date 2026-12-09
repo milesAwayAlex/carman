@@ -517,11 +517,13 @@ delivered() {  # SESSION WORDS: the delivery to the session of a message with th
     die "no delivery to session $1 of a message with \"$2\"; sent: $(events message.sent | grep -F "session/$1" | tail -3)"
 }
 out="$(delivered "$told" "$lead")"
-has "$out" "which you made, is done"
+has "$out" "which you made"
+has "$out" "is done: LEAD-DONE"
 ! grep -qF '"how":"not-told"' <<<"$out" || die "the running session was not told: $out"
 step "the running desk/told was told its task $lead is done"
 out="$(delivered "$told" "$item")"
-has "$out" "which you added to the owner's queue"
+has "$out" "which you added"
+has "$out" "is done: ITEM-DONE"
 step "and of the end of the item's task $item, which it added"
 in_pod 'agent-open --close closed' >/dev/null
 for _ in $(seq 30); do grep -qF 'idle' <<<"$(peer closed)" || break; sleep 2; done
