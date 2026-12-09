@@ -2,6 +2,7 @@ package chartcheck
 
 import (
 	"encoding/json"
+	"maps"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -268,6 +269,22 @@ func TestR6_DispatcherHeldByAdmission(t *testing.T) {
 	}
 }
 
+// heldMaps gives the Job policy's accounts and node directories held to
+// agents, for a session's Job and for a template's; empty where it holds
+// none.
+func heldMaps(t *testing.T, vars map[string]string) (session, template map[string][]string) {
+	t.Helper()
+	session, template = map[string][]string{}, map[string][]string{}
+	for name, m := range map[string]map[string][]string{"sessionHeld": session, "templateHeld": template} {
+		if e, ok := vars[name]; ok {
+			if err := json.Unmarshal([]byte(e), &m); err != nil {
+				t.Fatalf("%s %q: %v", name, e, err)
+			}
+		}
+	}
+	return session, template
+}
+
 var jsonList = regexp.MustCompile(`\[[^\[\]]*\]`)
 
 // lists gives the JSON lists written into a policy's expression, in order.
@@ -408,18 +425,27 @@ func TestR6_JobPolicyFollowsTemplates(t *testing.T) {
 			if name == "a shared account" && !slices.Equal(set(sAccounts), []string{"agent-desk"}) {
 				t.Errorf("w's sessions run as %v, want agent-desk", set(sAccounts))
 			}
+			// What an entry's account: names and its own node directories
+			// are held to its agent apart (review S1 of the studio
+			// definition): the policy allows them beside its lists.
+			sHeld, tHeld := heldMaps(t, vars)
 			for _, c := range []struct {
 				what       string
 				policy, tm []string
 			}{
-				{"accounts", accounts[2], tAccounts},
-				{"a session's accounts", accounts[0], sAccounts},
+				{"accounts", append(slices.Clone(accounts[2]), slices.Collect(maps.Keys(tHeld))...), tAccounts},
+				{"a session's accounts", append(slices.Clone(accounts[0]), slices.Collect(maps.Keys(sHeld))...), sAccounts},
 				{"a volume job's accounts", accounts[1], vAccounts},
 				{"claims", claims[0], tClaims},
-				{"node directories", hosts[1], tHosts},
-				{"a session's node directories", hosts[0], sHosts},
+				{"node directories", append(slices.Clone(hosts[1]), slices.Collect(maps.Keys(tHeld))...), tHosts},
+				{"a session's node directories", append(slices.Clone(hosts[0]), slices.Collect(maps.Keys(sHeld))...), sHosts},
 				{"secrets", secretLists[0], tSecrets},
 			} {
+				if strings.Contains(c.what, "accounts") {
+					c.policy = slices.DeleteFunc(c.policy, func(x string) bool { return strings.HasPrefix(x, "/") })
+				} else if strings.Contains(c.what, "node directories") {
+					c.policy = slices.DeleteFunc(c.policy, func(x string) bool { return !strings.HasPrefix(x, "/") })
+				}
 				if !slices.Equal(set(c.policy), set(c.tm)) {
 					t.Errorf("%s: the policy has %v, the templates name %v", c.what, set(c.policy), set(c.tm))
 				}

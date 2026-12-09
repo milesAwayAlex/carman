@@ -45,10 +45,13 @@ trap cleanup EXIT
 # The policies as for an installation with a lifecycle agent, the backup
 # (so the tiers' accounts) and the sessions' caches, and an attended agent
 # that shares a standing agent's work tree (workFrom, ADR
-# 0119), so that the cluster type-checks that rule too.
+# 0119), and one that takes a standing agent's account and node directory
+# (account:, ADR 0118), beside a job with a node directory of its own, so
+# that the cluster type-checks those rules too.
 helm template t charts/carman --namespace "$ns" --set memory.image=m:0 --set agent.image=a:0 \
     --set dispatcher.image=d:0 --set backup.enabled=true --set backup.repository=r --set sessions.cache.storage=1Gi \
-    --set-json 'agents=[{"name":"w","lifecycle":"sessions"},{"name":"platform","interactive":true},{"name":"director","lifecycle":"attended","tools":"all","workFrom":"platform"},{"name":"studio","lifecycle":"attended","tools":"all"}]' \
+    --set cloud.google.audience=aud \
+    --set-json 'agents=[{"name":"w","lifecycle":"sessions"},{"name":"platform","interactive":true},{"name":"director","lifecycle":"attended","tools":"all","workFrom":"platform"},{"name":"desk","interactive":true,"google":{"serviceAccount":"desk@x"},"hostPaths":["/srv/shared"]},{"name":"studio","lifecycle":"attended","tools":"all","account":"desk","google":{"serviceAccount":"desk@x"},"hostPaths":["/srv/shared"]},{"name":"h","schedule":"0 * * * *","hostPaths":["/srv/h"]}]' \
     --show-only templates/dispatcher-admission.yaml | "${k[@]}" apply -f - >/dev/null
 
 # The dispatcher's account and the Role's rights on what is tried here.
@@ -251,6 +254,30 @@ try allowed "the backup's Job mounts the home read-only" "${as[@]}" create "${d[
     -f <(job w12 '{app: backup}' "serviceAccountName: backup, $home, $(mnt '{name: h, mountPath: /h, readOnly: true}')")
 try refused="other than read-only" "the backup's Job mounts the home read-write" "${as[@]}" create "${d[@]}" \
     -f <(job w15 '{app: backup}' "serviceAccountName: backup, $home, $(mnt '{name: h, mountPath: /h}')")
+
+# An entry's account: and its node directories (review S1 of the studio
+# definition): only its agent's Jobs, a session's by its agent label, a
+# template's by that or its app label; an attended agent's never in a
+# template's Job.
+shared='volumes: [{name: s, hostPath: {path: /srv/shared}}]'
+try allowed "studio's session Job runs as the desk's account on its node directory" "${as[@]}" create "${d[@]}" \
+    -f <(job a1 '{lifecycle: session}' "serviceAccountName: agent-desk, $shared, $plain" '{agent: studio}')
+try refused="may not run as agent-desk" "another agent's session Job runs as the desk's account" "${as[@]}" create "${d[@]}" \
+    -f <(job a2 '{lifecycle: session}' "serviceAccountName: agent-desk, $plain" "$director")
+try refused="mounts a node directory" "another agent's session Job mounts studio's node directory" "${as[@]}" create "${d[@]}" \
+    -f <(job a3 '{lifecycle: session}' "serviceAccountName: agent, $shared, $plain" "$director")
+try refused="may not run as agent-desk" "a session Job with no agent label runs as the desk's account" "${as[@]}" create "${d[@]}" \
+    -f <(job a4 '{lifecycle: session}' "serviceAccountName: agent-desk, $plain")
+try refused="may not run as agent-desk" "studio's template as a Job that is not a session's runs as the desk's account" "${as[@]}" create "${d[@]}" \
+    -f <(job a5 '{}' "serviceAccountName: agent-desk, $plain" '{agent: studio, app: agent-studio}')
+try refused="mounts a node directory" "studio's template as a Job that is not a session's mounts its node directory" "${as[@]}" create "${d[@]}" \
+    -f <(job a6 '{}' "serviceAccountName: agent, $shared, $plain" '{agent: studio, app: agent-studio}')
+try allowed "a job's template mounts its own node directory" "${as[@]}" create "${d[@]}" \
+    -f <(job a7 '{}' "serviceAccountName: agent, volumes: [{name: h, hostPath: {path: /srv/h}}], $plain" '{app: agent-h}')
+try refused="mounts a node directory" "another job's template mounts it" "${as[@]}" create "${d[@]}" \
+    -f <(job a8 '{}' "serviceAccountName: agent, volumes: [{name: h, hostPath: {path: /srv/h}}], $plain" '{app: agent-w}')
+try refused="may not run as agent-desk" "a volume job runs as the desk's account" "${as[@]}" create "${d[@]}" \
+    -f <(job a9 '{lifecycle: volume-job}' "serviceAccountName: agent-desk, $plain" '{agent: studio}')
 
 try allowed "the owner deletes the library's volume" delete pvc library --wait=false
 
