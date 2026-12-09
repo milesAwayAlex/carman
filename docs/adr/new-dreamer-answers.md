@@ -130,9 +130,10 @@ read itself:
 - a memory entry by ID;
 - an entry recording a check it ran.
 
-It marks the rest "for the owner". It answers once, either with
-`dispatcher reply` or by its turn's last words, which the supervisor
-sends as the answer. The answer goes to the dreamer's session.
+It marks the rest "for the owner". It answers once with `dispatcher
+reply`, then finishes its task. If it ends its turn without replying,
+the supervisor sends its last words as the answer. The answer goes to the
+dreamer's session.
 
 **Resuming the dreamer.** By then the dreamer's task has finished: the
 questions are sent at the end of the routine's turn. Today an answer from
@@ -205,9 +206,13 @@ that, ADR 0044). The cost is the follow-up's spend, which is bounded by
 
 - **A spend each night.** At most `perDay` answering tasks of at most
   `budget` each, on the answerer's tier. Each one causes at most one
-  follow-up of the dreamer, bounded by `followUpBudget`. With the values
-  proposed below (2 a day, 5M each, the work tier), the worst night is
-  about 10M for the answers and 10M for the follow-ups.
+  follow-up of the dreamer. ADR 0101 charges a follow-up to the asker's
+  task while that task is open, within what it has left, and otherwise to
+  the dreamer's finished task, within `followUpBudget`. The answering
+  routine replies first and finishes after, so the dreamer's follow-up
+  normally comes out of the same `budget`. With the values proposed below
+  (2 a day, 5M each, the work tier), the worst night is about 10M, and
+  20M if both answers come after their tasks ended.
 - **The dreamer holds a grant.** `addsItems` lets an agent make top-level
   tasks and queue items for agents whose `writtenBy` names it. The
   dreamer's `dispatcher` command can therefore make such a task itself,
@@ -310,4 +315,20 @@ dreamer:
   unchanged and still tested there and in `internal/cli`.
 - The init container's script was run by hand on a bundle of a real
   definition: the files laid out, `.deployed` written, no `.git`.
+- The consolidation routine was tried once, with the restricted harness's
+  limits text, on a library of four entries standing for the 2026-12-09
+  case. The run used a local memory service and the work tier's model,
+  read the definition laid out from a bundle beside `agents.yaml`, and
+  cost 0.29 USD (an earlier try, refused every `cmem` call by the trial's
+  permission mode, cost 0.17). It found the grant at `values.yaml` that
+  `agents.yaml` does not have, and so did not ask where it is. It merged
+  the two agents' observations itself, keeping every specific, and said
+  it was settled between agents' observations by the recorded failure.
+  It left the entry scoped to another repository as it was, without
+  asking. It asked one question, marked as the owner's word: whether the
+  approval condition, which the definition holds only as a comment,
+  should go into the director's definition. It did not correct the
+  entry's stale name for the agent that holds the grant. One pass, no
+  answering agent: the routing and the follow-up were not tried with a
+  model.
 - Not tried on an installation.

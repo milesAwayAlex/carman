@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -147,7 +148,9 @@ func TestR9_EachAgentSharesItsOwnFolder(t *testing.T) {
 		}
 		want := agent != nil && name != "quiet" && p.where != "CronJob/notify" && p.where != "CronJob/agent-usage"
 		if !want {
-			if share != nil || p.spec["initContainers"] != nil {
+			// Another init container (the dreamer's, which lays out the
+			// definition) is not the share's.
+			if share != nil || slices.ContainsFunc(items(p.spec["initContainers"]), func(c map[string]any) bool { return str(c["name"]) == "share-folder" }) {
 				t.Errorf("%s (%q): has a shared folder, or an init container, where it should have none", p.where, name)
 			}
 			if agent != nil {

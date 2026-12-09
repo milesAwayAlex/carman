@@ -48,11 +48,14 @@ for the owner, with its session's address.
      he is asked.
    Do not guess. An answer you are not sure of is for the owner, with what
    you found.
-4. Answer once, as your turn's last words or with `dispatcher reply ID`
-   (the message's ID): it goes to the dreamer's session. For each
-   question, by its number: `Settled:` with the answer and its evidence,
-   or `For the owner:` with why and what you found. Keep it short.
-5. Finish your task with the same answer.
+4. Answer once, with `dispatcher reply ID` (the message's ID): it goes
+   to the dreamer's session, which acts on it. For each question, by its
+   number: `Settled:` with the answer and its evidence, or `For the
+   owner:` with why and what you found. Keep it short. (Should you end
+   your turn without replying, what you end it with is sent as your
+   answer.)
+5. Then finish your task with the same answer. What the dreamer spends
+   acting on your answer is counted against your task while it is open.
 
 ## What you do not do
 
