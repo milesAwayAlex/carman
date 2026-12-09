@@ -349,6 +349,8 @@ type Session struct {
 	// interactively in its pod (ADR 0104); nil when none
 	// has. The pod is not suspended meanwhile.
 	Attached *Attachment `json:"attached,omitempty"`
+	// Yield: its pod is asked to end if idle, for another's attach.
+	Yield *Yield `json:"yield,omitempty"`
 }
 
 // Attachment is a person's terminal at a session: the pod, and since
@@ -413,8 +415,8 @@ type Profile struct {
 	// Scope is its memory's scope: its task's, else its agent's entry's;
 	// empty for none (ADR 0111).
 	Scope string `json:"scope,omitempty"`
-	// Attended: a session of an owner's conversation (ADR 0118), not
-	// counted in its agent's sessions.maxLive.
+	// Attended: a session of an owner's conversation (ADR 0118), whose
+	// pods are counted in the attended pool, with its grace and deadline.
 	Attended bool `json:"attended,omitempty"`
 }
 
@@ -452,6 +454,21 @@ type Wake struct {
 	Kind string    `json:"kind"` // message, timer, child, command, attach, compact
 	Ref  string    `json:"ref,omitempty"`
 	At   time.Time `json:"at,omitzero"`
+	// Room: an attach wake's place in the full attended pool, the session
+	// asked to end its idle pod for it; one at a time (ADR 0118).
+	Room string `json:"room,omitempty"`
+}
+
+// WakeAttach is the kind of a wake for a person at his terminal (the
+// runner's Attach).
+const WakeAttach = "attach"
+
+// Yield is a session asked to end its pod if it is idle, for the owner's
+// attach to a full pool (ADR 0118): its supervisor decides, as at the end
+// of its grace.
+type Yield struct {
+	For string    `json:"for"`
+	At  time.Time `json:"at"`
 }
 
 // Tiering is a change of tier in flight.

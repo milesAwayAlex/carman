@@ -88,3 +88,27 @@ func TestR2_ATurnWithoutTheOwnerIsToldSo(t *testing.T) {
 		t.Errorf("another task:\n%s", p)
 	}
 }
+
+// R7 (ADR 0118, review S1): asked to end for the owner's attach to a full
+// pool, an idle pod ends at once, as at its grace's end, saying why; the
+// supervisor decides, where its idleness is known.
+func TestR7_AnIdlePodAskedToEndForHisAttachEnds(t *testing.T) {
+	s, d, h := newSupervisor(t, runner.Woken)
+	s.Grace = 5 * time.Second
+	d.yield = "suspended for the owner's attach to session x"
+	d.send(message.Message{ID: "m1", From: "owner", Body: "first"})
+	start := time.Now()
+	wait(t, run(t, s), 4*time.Second)
+	if len(h.all()) != 1 {
+		t.Errorf("turns: %d; the message is taken first", len(h.all()))
+	}
+	if time.Since(start) > 3*time.Second {
+		t.Errorf("it waited out its grace")
+	}
+	d.mu.Lock()
+	last := d.reports[len(d.reports)-1]
+	d.mu.Unlock()
+	if last.Kind != runner.KindHot || last.Reason != d.yield {
+		t.Errorf("its last report: %+v", last)
+	}
+}

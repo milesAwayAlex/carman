@@ -69,7 +69,15 @@ func sessionRunningOf(getenv func(string) string) (*sessionRunning, error) {
 		}
 		cfg.MaxRunning = n
 	}
-	for name, d := range map[string]*time.Duration{"DISPATCHER_SESSION_GRACE": &cfg.Grace, "DISPATCHER_SESSION_POD_DEADLINE": &cfg.PodDeadline} {
+	if v := strings.TrimSpace(getenv("DISPATCHER_ATTENDED_MAX_RUNNING")); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n <= 0 {
+			return nil, fmt.Errorf("DISPATCHER_ATTENDED_MAX_RUNNING: a positive number of conversations' pods; got %q", v)
+		}
+		cfg.AttendedRunning = n
+	}
+	for name, d := range map[string]*time.Duration{"DISPATCHER_SESSION_GRACE": &cfg.Grace, "DISPATCHER_SESSION_POD_DEADLINE": &cfg.PodDeadline,
+		"DISPATCHER_ATTENDED_GRACE": &cfg.AttendedGrace, "DISPATCHER_ATTENDED_POD_DEADLINE": &cfg.AttendedPodDeadline} {
 		if v := strings.TrimSpace(getenv(name)); v != "" {
 			x, err := time.ParseDuration(v)
 			if err != nil || x <= 0 {
@@ -78,6 +86,9 @@ func sessionRunningOf(getenv func(string) string) (*sessionRunning, error) {
 			*d = x
 		}
 	}
+	// Some agent's top-level tasks are the owner's conversations, whose
+	// pods have a pool of their own (ADR 0118).
+	cfg.AttendedPool = strings.TrimSpace(getenv("DISPATCHER_ATTENDED_AGENTS")) != ""
 	return &sessionRunning{cfg: cfg}, nil
 }
 
@@ -87,7 +98,11 @@ func (w *sessionRunning) pools() map[string]int {
 	if w == nil {
 		return nil
 	}
-	return map[string]int{runner.Pool: w.cfg.Running()}
+	pools := map[string]int{runner.Pool: w.cfg.Running()}
+	if w.cfg.AttendedPool {
+		pools[runner.PoolAttended] = w.cfg.Attended()
+	}
+	return pools
 }
 
 // wire makes the runner, once the records are there, and starts its
@@ -222,9 +237,19 @@ func (w *sessionRunning) Amend(ctx context.Context, a dispatch.Attempt, job map[
 // The message layer's view (message.Lifecycle).
 
 func (w *sessionRunning) Runs(agent string) bool        { return w.cfg.Runs(agent) }
-func (w *sessionRunning) Timeout() time.Duration        { return w.cfg.Timeout() }
 func (w *sessionRunning) Payload(env map[string]string) { runner.Payload(env) }
-func (w *sessionRunning) Pool() string                  { return runner.Pool }
+
+// Place is a wake's pool and time: an owner's conversation's are the
+// attended pool's (ADR 0118), as its profile says.
+func (w *sessionRunning) Place(ctx context.Context, session string) (string, time.Duration) {
+	var p records.Profile
+	if rec := w.records.Load(); rec != nil {
+		if s, ok, err := rec.Session(ctx, session); err == nil && ok {
+			p = s.Profile
+		}
+	}
+	return w.cfg.PoolOf(p), w.cfg.TimeoutOf(p)
+}
 
 func (w *sessionRunning) Wakeable(ctx context.Context, session string) error {
 	rec := w.records.Load()
@@ -255,6 +280,14 @@ func (w *sessionRunning) Held(ctx context.Context, session string) (string, bool
 		return "", false, nil
 	}
 	return rec.Held(ctx, session)
+}
+
+func (w *sessionRunning) Yielding(ctx context.Context, session string) (string, error) {
+	rec := w.records.Load()
+	if rec == nil {
+		return "", nil
+	}
+	return rec.Yielding(ctx, session)
 }
 
 func (w *sessionRunning) FollowUp(ctx context.Context, session string, m message.Message) (string, bool, error) {

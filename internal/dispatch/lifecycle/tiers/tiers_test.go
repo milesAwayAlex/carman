@@ -438,6 +438,45 @@ func TestDue(t *testing.T) {
 	}
 }
 
+// R6 (ADR 0118): an owner's conversation is not compacted by the
+// platform before its cache lapses, and goes cold after
+// sessions.attended.coldAfter with nothing waking it, not coldAfter.
+func TestR6_AConversationsOwnAges(t *testing.T) {
+	p := Defaults()
+	p.Repository = "r"
+	at := func(d time.Duration) time.Time { return t0.Add(d) }
+	conv := func(s *Session) { s.Conversation = true }
+	for _, c := range []struct {
+		name string
+		s    Session
+		now  time.Time
+		want string
+	}{
+		{"large prompt at the compaction point: not compacted", hot(conv, func(s *Session) { s.PromptTokens = 300_000 }), at(40 * time.Minute), OpNone},
+		{"nothing woke it for 24 h: still hot", hot(conv), at(24 * time.Hour), OpNone},
+		{"a little less than 7 days", hot(conv), at(7*24*time.Hour - 11*time.Minute), OpNone},
+		{"nothing woke it for 7 days: cold", hot(conv), at(7*24*time.Hour - 10*time.Minute), OpCopy},
+		{"closed by him: cold once lapsed", hot(conv, finished), at(55 * time.Minute), OpCopy},
+	} {
+		if got := Due(c.s, c.now, p); got != c.want {
+			t.Errorf("%s: due %q, want %q", c.name, got, c.want)
+		}
+	}
+	q, err := FromEnv(func(n string) string {
+		if n == "DISPATCHER_ATTENDED_COLD_AFTER" {
+			return "72h"
+		}
+		return ""
+	})
+	if err != nil || q.AttendedColdAfter != 72*time.Hour {
+		t.Errorf("from the chart: %v, %v", q.AttendedColdAfter, err)
+	}
+	q.AttendedColdAfter = 0
+	if err := q.Check(); err == nil {
+		t.Error("no attended coldAfter is taken")
+	}
+}
+
 // With no store, nothing goes cold or is archived; compaction still runs.
 func TestDueWithoutAStore(t *testing.T) {
 	p := Defaults()

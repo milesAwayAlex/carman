@@ -252,6 +252,11 @@ func (r *Runner) quiet(ctx context.Context, t Task, s Session, now time.Time) (b
 	if t.Routine != "" || s.HandoverAsked != nil || w.Open || !w.Timer.IsZero() {
 		return false, nil
 	}
+	// An owner's conversation is not woken to be asked about its task: he
+	// comes and goes, and closes it himself (ADR 0118).
+	if t.Conversation() {
+		return false, nil
+	}
 	// The owner's visit counts as something happening.
 	if now.Sub(latest(s.LastRequest, s.LastWake, t.Changed, s.AskedToFinish, s.IdleTold, s.Visited)) < NudgeAfter {
 		return false, nil

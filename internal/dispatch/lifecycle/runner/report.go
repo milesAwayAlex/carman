@@ -229,7 +229,7 @@ func (r *Runner) Report(ctx context.Context, agent, pod string, rep Report) (any
 		detail["by"] = rep.Reason
 		change = func(x *Session) error {
 			x.Tier, x.Activity = records.TierPod, records.Idle
-			x.Attached = &records.Attachment{Pod: pod, At: now}
+			records.Attach(x, &records.Attachment{Pod: pod, At: now})
 			x.Visited = now
 			return nil
 		}
@@ -242,7 +242,7 @@ func (r *Runner) Report(ctx context.Context, agent, pod string, rep Report) (any
 			if x.Tier == records.TierPod || x.Tier == records.TierHeld {
 				x.Tier = offPod(*x)
 			}
-			x.Activity, x.Pod, x.Attached = records.NoHarn, "", nil
+			x.Activity, x.Pod, x.Attached, x.Yield = records.NoHarn, "", nil, nil
 			return nil
 		}
 	case KindRegistered, KindExited:
@@ -390,7 +390,7 @@ func (r *Runner) pod(ctx context.Context, pod string, s Session, rep Report) (an
 	ss, err := r.Records.SessionEvent(ctx, s.ID, KindPod, detail,
 		func(x *Session) error {
 			x.Tier, x.Activity, x.Pod, x.PodKind = records.TierPod, records.NoHarn, pod, wake
-			x.Attached = nil
+			x.Attached, x.Yield = nil, nil
 			// What this pod's set-up could not install; the pod before's
 			// no longer holds.
 			x.Missing = nil
@@ -650,7 +650,7 @@ func (r *Runner) Reconcile(ctx context.Context, sessions []Session) (int, error)
 				}
 				x.Tier, x.Activity, x.Pod = offPod(*x), records.NoHarn, ""
 			}
-			x.Attached = nil // nobody is at a pod that is gone
+			x.Attached, x.Yield = nil, nil // nobody is at a pod that is gone
 			return nil
 		}); err != nil {
 			return n, err

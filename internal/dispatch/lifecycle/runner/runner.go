@@ -68,6 +68,11 @@ const (
 // that pods that live for hours hold no place of DISPATCHER_MAX_RUNNING.
 const Pool = "sessions"
 
+// PoolAttended is the pool every pod of an owner's conversation is
+// counted in (ADR 0118), an attach's and a headless wake's alike: his
+// sessions wait behind no other agent's work, and it behind none of his.
+const PoolAttended = "attended"
+
 // Priorities within the pool: a wake to compact goes ahead of the others,
 // which have their cache's window to keep (a message's wake is the message
 // layer's, 50).
@@ -119,6 +124,16 @@ type Config struct {
 	// Labels go on every object the runner makes (the installation's
 	// pod labels).
 	Labels map[string]string
+	// AttendedGrace, AttendedPodDeadline and AttendedRunning are Grace,
+	// PodDeadline and MaxRunning for the pods of an owner's conversations
+	// (sessions.attended; 10 minutes, 24 hours and 6 when zero).
+	AttendedGrace       time.Duration
+	AttendedPodDeadline time.Duration
+	AttendedRunning     int
+	// AttendedPool: the dispatcher has the attended pool (an attended
+	// agent is in the installation); without it a conversation's pod
+	// is counted in the sessions' pool, not in no pool.
+	AttendedPool bool
 	// VolumesElsewhere is for a trial whose dispatcher the cluster lets
 	// make no volumes: refused, the runner takes the volume of the
 	// session's name as made by someone who may (the trial's check), and
@@ -151,6 +166,64 @@ func (c Config) Running() int {
 // Timeout is how long an attempt of a wake may run: the pod's deadline and
 // a margin, so that the Job's own failure is what is recorded.
 func (c Config) Timeout() time.Duration { return c.podDeadline() + 10*time.Minute }
+
+// Attended is how many pods of the owner's conversations may run at once:
+// the attended pool's limit.
+func (c Config) Attended() int {
+	if c.AttendedRunning > 0 {
+		return c.AttendedRunning
+	}
+	return 6
+}
+
+// graceOf, podDeadlineOf, PoolOf and TimeoutOf are a session's: its
+// profile says whether it is an owner's conversation's.
+func (c Config) graceOf(p Profile) time.Duration {
+	switch {
+	case !p.Attended:
+		return c.grace()
+	case c.AttendedGrace > 0:
+		return c.AttendedGrace
+	}
+	return 10 * time.Minute
+}
+
+func (c Config) podDeadlineOf(p Profile) time.Duration {
+	switch {
+	case !p.Attended:
+		return c.podDeadline()
+	case c.AttendedPodDeadline > 0:
+		return c.AttendedPodDeadline
+	}
+	return 24 * time.Hour
+}
+
+// PoolOf is the pool a session's pods are counted in.
+func (c Config) PoolOf(p Profile) string {
+	if p.Attended && c.AttendedPool {
+		return PoolAttended
+	}
+	return Pool
+}
+
+// TimeoutOf is Timeout for a session's wake.
+func (c Config) TimeoutOf(p Profile) time.Duration { return c.podDeadlineOf(p) + 10*time.Minute }
+
+// placeWords names a session's pool and its limit.
+func (c Config) placeWords(p Profile) string {
+	if c.PoolOf(p) == PoolAttended {
+		return fmt.Sprintf("the pods of the owner's conversations (sessions.attended.maxRunning: %d)", c.Attended())
+	}
+	return fmt.Sprintf("the installation's session pods (sessions.maxRunning: %d)", c.Running())
+}
+
+// limitOf is the limit of a session's pool.
+func (c Config) limitOf(p Profile) int {
+	if c.PoolOf(p) == PoolAttended {
+		return c.Attended()
+	}
+	return c.Running()
+}
 
 // Runs says whether an agent's sessions are run here.
 func (c Config) Runs(agent string) bool { return c.Agents[agent] }
@@ -329,7 +402,7 @@ func (r *Runner) submitStart(ctx context.Context, s Session) error {
 // Its memory's scope is its task's, else its agent's (CMEM_SCOPE in the
 // template).
 func (r *Runner) freeze(ctx context.Context, class string, t Task) (Profile, error) {
-	p := Profile{Model: t.Model, Effort: t.Effort, Cwd: cmp.Or(t.Dir, Mount+"/work"), Home: "/home/agent", Scope: t.Scope}
+	p := Profile{Model: t.Model, Effort: t.Effort, Cwd: cmp.Or(t.Dir, Mount+"/work"), Home: "/home/agent", Scope: t.Scope, Attended: t.Conversation()}
 	if r.Starter == nil {
 		return p, nil
 	}
@@ -451,7 +524,7 @@ func (r *Runner) submit(ctx context.Context, s Session, class, id string, priori
 		env[EnvAsked] = r.now().UTC().Format(time.RFC3339)
 	}
 	payload, _ := json.Marshal(map[string]any{"env": env})
-	return r.Submit(ctx, dispatch.TaskSpec{ID: id, Class: class, Priority: priority, Pool: Pool, Payload: payload, AttemptTimeout: r.Timeout()})
+	return r.Submit(ctx, dispatch.TaskSpec{ID: id, Class: class, Priority: priority, Pool: r.PoolOf(s.Profile), Payload: payload, AttemptTimeout: r.TimeoutOf(s.Profile)})
 }
 
 // Payload is what a message's wake of a session adds to the task the

@@ -110,7 +110,8 @@ func view(s records.Session, t *records.Task) Session {
 			v.TaskEnded = s.Ended
 		}
 		v.HeldOver = records.HeldFrom(*t, s.ID)
-		record["task"] = map[string]any{"id": t.ID, "title": t.Title, "done": t.Done, "creator": t.Creator,
+		v.Conversation = t.Conversation()
+		record["task"] = map[string]any{"id": t.ID, "title": t.Title, "name": t.Name, "dir": t.Dir, "done": t.Done, "creator": t.Creator,
 			"on_behalf": t.OnBehalf, "parent": t.Parent, "agent": t.Agent, "state": t.State, "result": t.Result,
 			"usage": t.Usage, "created": t.Created, "finished": t.Finished, "follows": t.Follows, "follow_ups": t.FollowUps}
 	}

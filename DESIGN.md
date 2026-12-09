@@ -877,8 +877,23 @@ top-level task of an attended agent, nor a queue item an agent added,
 and the chart counts no grant usable through one. A conversation's
 sessions are not counted in, nor held for, `sessions.maxLive`. Begin and Revive never start a
 conversation's first session; going to it again before its pod came
-wakes it again. What it may spend while he is away, its pool and its
-account are later slices of the ADR.
+wakes it again.
+
+While he is away (slice 2): a conversation is never handed over (not at
+compactions, nor by its session's `task handover`), not compacted by the
+platform before its cache lapses, and not nudged when quiet. Every pod of
+one is in the dispatcher's pool `attended` (`sessions.attended.maxRunning`,
+made only where an attended agent is), with its own grace, pod deadline
+and `coldAfter`; an attach wake that finds that pool full suspends the
+pod of it woken longest ago that nobody is attached to, in no turn and
+running no registered command: the dispatcher asks it (`Session.Yield`,
+one per attach wake, `Wake.Room`) and its supervisor ends it only if it
+is still idle; or the wake says which pods hold the pool. Without that
+pool a conversation's pods are in the sessions' pool. A conversation
+has no budget, while he is there or away, and its children have their
+budgets as ADR 0115 gives them (an away budget and a child cap were
+built and removed on his word, ADR 0118 "Later"). Its account
+is a later slice of the ADR.
 
 What he sees, and the words (its slice 3). A message to an attended agent
 by name is refused at the send, and a timed one when it is asked for,

@@ -36,6 +36,8 @@ type fakeLifecycle struct {
 	// forbid: a message that starts under its sender's grant is refused,
 	// saying this (ADR 0117).
 	forbid string
+	// yield: a session's idle pod asked to end, and why.
+	yield map[string]string
 }
 
 func (f *fakeLifecycle) retry() error {
@@ -49,9 +51,10 @@ func (f *fakeLifecycle) retry() error {
 }
 
 func (f *fakeLifecycle) Runs(agent string) bool        { return agent == "life" }
-func (f *fakeLifecycle) Timeout() time.Duration        { return f.timeout }
 func (f *fakeLifecycle) Payload(env map[string]string) { env["TASK_LIFECYCLE"] = "wake" }
-func (f *fakeLifecycle) Pool() string                  { return "sessions" }
+func (f *fakeLifecycle) Place(context.Context, string) (string, time.Duration) {
+	return "sessions", f.timeout
+}
 func (f *fakeLifecycle) FromMessage(_ context.Context, m message.Message, agent string) (string, string, error) {
 	if err := f.retry(); err != nil {
 		return "", "", err
@@ -75,6 +78,12 @@ func (f *fakeLifecycle) Successor(_ context.Context, session string) (string, bo
 func (f *fakeLifecycle) Held(_ context.Context, session string) (string, bool, error) {
 	task, ok := f.held[session]
 	return task, ok, nil
+}
+
+func (f *fakeLifecycle) Yielding(_ context.Context, session string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.yield[session], nil
 }
 
 func (f *fakeLifecycle) Claim(_ context.Context, c message.Caller, session string) error {
@@ -291,6 +300,38 @@ func TestR6AMessageForAHeldHandOverWaits(t *testing.T) {
 	}
 	if sends, _ := inst.OfTypeAbout(ctx, message.TypeSent, "fwd-"+res.ID); len(sends) != 1 {
 		t.Errorf("sent on %d times once the task was taken over", len(sends))
+	}
+}
+
+// R7 (ADR 0118): an idle pod waiting for a wake is told it is asked to end
+// for the owner's attach to a full pool, in place of messages; a start's
+// take, or one with messages, is not.
+func TestR7AnIdlePodIsToldItIsAskedToEnd(t *testing.T) {
+	s, cl, _ := messaging(t)
+	ctx := context.Background()
+	cl.agents["life"] = message.AgentInfo{Name: "life", Class: "agent-life", Deadline: time.Hour}
+	lc := &fakeLifecycle{ended: map[string]bool{}, timeout: time.Hour,
+		yield: map[string]string{"sess-conv": "suspended for the owner's attach"}}
+	s.Lifecycle = lc
+	p := pod("life", "life-pod-1")
+	cl.set(p.Pod, true)
+	if err := s.Present(ctx, p, message.Presence{Session: "sess-conv", Kind: "headless", State: message.Idle}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.Take(ctx, p, "sess-conv", "wake", nil, 0); err != nil || got.Yield != "suspended for the owner's attach" || len(got.Messages) != 0 {
+		t.Errorf("an idle pod's wait: %+v, %v", got, err)
+	}
+	if got, err := s.Take(ctx, p, "sess-conv", "wake", nil, time.Second); err != nil || got.Yield == "" {
+		t.Errorf("an idle pod's long wait: %+v, %v", got, err)
+	}
+	if got, err := s.Take(ctx, p, "sess-conv", "start", nil, 0); err != nil || got.Yield != "" {
+		t.Errorf("a start's take: %+v, %v", got, err)
+	}
+	if _, err := s.Send(ctx, message.Caller{Owner: true}, "", "session/sess-conv", "one more thing", ""); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.Take(ctx, p, "sess-conv", "wake", nil, 0); err != nil || got.Yield != "" || len(got.Messages) != 1 {
+		t.Errorf("a wait with a message: %+v, %v", got, err)
 	}
 }
 

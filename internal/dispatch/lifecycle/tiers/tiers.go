@@ -100,6 +100,9 @@ type Params struct {
 	// ColdAfter: a session goes cold once its binding has lapsed and its
 	// task is finished, or nothing woke it for this long.
 	ColdAfter time.Duration
+	// AttendedColdAfter is ColdAfter for an owner's conversation
+	// (sessions.attended.coldAfter, ADR 0118): he comes back over days.
+	AttendedColdAfter time.Duration
 	// ArchiveAfter: a cold copy is archived this long after its task finished.
 	ArchiveAfter time.Duration
 	// ArchiveKeep: an archive is forgotten from the store this long after
@@ -124,7 +127,7 @@ const DefaultStepLimit = 3 * time.Hour
 func Defaults() Params {
 	return Params{
 		CompactAfter: 50 * time.Minute, CompactAt: 200_000, CompactInput: "/compact",
-		BindingLapse: 65 * time.Minute, ColdAfter: 24 * time.Hour, ArchiveAfter: 14 * 24 * time.Hour, ArchiveKeep: 180 * 24 * time.Hour,
+		BindingLapse: 65 * time.Minute, ColdAfter: 24 * time.Hour, AttendedColdAfter: 7 * 24 * time.Hour, ArchiveAfter: 14 * 24 * time.Hour, ArchiveKeep: 180 * 24 * time.Hour,
 		Every: 30 * time.Second, Poll: 2 * time.Second,
 	}
 }
@@ -136,6 +139,7 @@ func FromEnv(getenv func(string) string) (Params, error) {
 	for name, d := range map[string]*time.Duration{
 		"DISPATCHER_SESSION_COMPACT_AFTER": &p.CompactAfter, "DISPATCHER_SESSION_BINDING_LAPSE": &p.BindingLapse,
 		"DISPATCHER_SESSION_COLD_AFTER": &p.ColdAfter, "DISPATCHER_SESSION_ARCHIVE_AFTER": &p.ArchiveAfter,
+		"DISPATCHER_ATTENDED_COLD_AFTER": &p.AttendedColdAfter,
 	} {
 		if v := getenv(name); v != "" {
 			x, err := time.ParseDuration(v)
@@ -169,8 +173,8 @@ func FromEnv(getenv func(string) string) (Params, error) {
 // Check says whether the parameters can be run.
 func (p Params) Check() error {
 	switch {
-	case p.CompactAfter <= 0 || p.CompactAt <= 0 || p.BindingLapse <= 0 || p.ColdAfter <= 0 || p.ArchiveAfter <= 0:
-		return errors.New("sessions: compactAfter, compactAt, bindingLapse, coldAfter and archiveAfter are positive")
+	case p.CompactAfter <= 0 || p.CompactAt <= 0 || p.BindingLapse <= 0 || p.ColdAfter <= 0 || p.ArchiveAfter <= 0 || p.AttendedColdAfter <= 0:
+		return errors.New("sessions: compactAfter, compactAt, bindingLapse, coldAfter, attended.coldAfter and archiveAfter are positive")
 	case p.ArchiveKeep < 0:
 		return errors.New("sessions: archiveDays is 0 (for ever) or more")
 	case p.CompactAfter >= p.BindingLapse:
@@ -200,6 +204,10 @@ type Session struct {
 	// Ended: the session will not be woken again (its task finished, or
 	// went on in a new session).
 	Ended bool
+	// Conversation: its task is an owner's conversation (ADR 0118): it
+	// is not compacted by the platform, and goes cold after
+	// AttendedColdAfter.
+	Conversation bool
 	// Of its task: its state, whether that is final, and when it finished
 	// (or, for a session that answered a follow-up since, when that ended).
 	TaskState    string
@@ -537,7 +545,11 @@ func Due(s Session, now time.Time, p Params) string {
 		}
 		// Not while its task is held after its hand-over: the next
 		// session takes this volume, however long the owner takes.
-		if lapsed && p.Repository != "" && !s.HeldOver && (s.TaskFinished || s.Ended || !now.Before(latest(s.LastWake, last).Add(p.ColdAfter))) {
+		coldAfter := p.ColdAfter
+		if s.Conversation {
+			coldAfter = p.AttendedColdAfter
+		}
+		if lapsed && p.Repository != "" && !s.HeldOver && (s.TaskFinished || s.Ended || !now.Before(latest(s.LastWake, last).Add(coldAfter))) {
 			return OpCopy
 		}
 	case TierCold:
@@ -560,6 +572,10 @@ func Due(s Session, now time.Time, p Params) string {
 // large prompt, past the compaction point and inside its cache's life,
 // compacted at most once between two wakes for work.
 func compactDue(s Session, now time.Time, p Params) bool {
+	// He compacts his conversation, or its harness does (ADR 0118).
+	if s.Conversation {
+		return false
+	}
 	if s.TaskFinished || s.Ended || s.LastRequest.IsZero() || s.PromptTokens < p.CompactAt || now.Before(s.LastRequest.Add(p.CompactAfter)) {
 		return false
 	}

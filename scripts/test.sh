@@ -365,6 +365,11 @@ if command -v helm >/dev/null; then
     grep -A1 'name: DISPATCHER_LIFECYCLE_AGENTS' <<<"$out" | grep -F 'value: "a,s"' >/dev/null || { echo "the chart does not run an attended agent under the session lifecycle" >&2; exit 1; }
     grep -A1 'name: DISPATCHER_ATTENDED_AGENTS' <<<"$out" | grep -F 'value: "{\"s\":[\"/srv/all\",\"/srv/s\"]}"' >/dev/null ||
         { echo "the chart does not give the dispatcher the attended agents and their node directories: $(grep -A1 'name: DISPATCHER_ATTENDED_AGENTS' <<<"$out")" >&2; exit 1; }
+    # R7: their pool, grace, deadline and cold (sessions.attended).
+    for kv in 'MAX_RUNNING:6' 'GRACE:10m' 'POD_DEADLINE:24h' 'COLD_AFTER:168h'; do
+        grep -A1 "name: DISPATCHER_ATTENDED_${kv%%:*}\$" <<<"$out" | grep -F "value: \"${kv#*:}\"" >/dev/null ||
+            { echo "the chart does not give the dispatcher sessions.attended's ${kv%%:*}: $(grep -A1 "DISPATCHER_ATTENDED_${kv%%:*}" <<<"$out")" >&2; exit 1; }
+    done
     if grep -F DISPATCHER_ATTENDED_AGENTS <<<"$("${render[@]}" --set-json 'agents=[{"name":"a","takesMessages":true,"lifecycle":"sessions"}]')" >/dev/null; then
         echo "the chart names attended agents where no entry is attended" >&2
         exit 1

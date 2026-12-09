@@ -64,6 +64,9 @@ type Taken struct {
 	Messages []Message `json:"messages"`
 	Text     string    `json:"text,omitempty"`
 	Busy     bool      `json:"busy,omitempty"` // a waiter's session became busy: it stops waiting
+	// Yield: with no message, the session's idle pod is asked to end, and
+	// why (ADR 0118); its supervisor ends it only if it is idle.
+	Yield string `json:"yield,omitempty"`
 }
 
 // Take hands a session the messages waiting for it, and records each as
@@ -80,7 +83,11 @@ func (s *Service) Take(ctx context.Context, c Caller, session, how string, ids [
 		return Taken{}, err
 	}
 	if wait <= 0 {
-		return s.take(ctx, c, session, how, ids)
+		t, err := s.take(ctx, c, session, how, ids)
+		if err == nil && len(t.Messages) == 0 {
+			t.Yield, err = s.yielding(ctx, session, how)
+		}
+		return t, err
 	}
 	ch := listening.add(session)
 	defer listening.remove(session, ch)
@@ -93,6 +100,9 @@ func (s *Service) Take(ctx context.Context, c Caller, session, how string, ids [
 				s.woke(ctx, c, session, t.Messages)
 			}
 			return t, err
+		}
+		if why, err := s.yielding(ctx, session, how); err != nil || why != "" {
+			return Taken{Yield: why}, err
 		}
 		select {
 		case <-ctx.Done():
@@ -107,6 +117,15 @@ func (s *Service) Take(ctx context.Context, c Caller, session, how string, ids [
 			// Another instance of the dispatcher may have had the message.
 		}
 	}
+}
+
+// yielding is what an idle session's pod waiting for a wake is asked by
+// the lifecycle, if anything: to end for another's attach (ADR 0118).
+func (s *Service) yielding(ctx context.Context, session, how string) (string, error) {
+	if how != "wake" || s.Lifecycle == nil {
+		return "", nil
+	}
+	return s.Lifecycle.Yielding(ctx, session)
 }
 
 func (s *Service) take(ctx context.Context, c Caller, session, how string, ids []string) (Taken, error) {

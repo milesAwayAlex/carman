@@ -24,6 +24,8 @@ type Records interface {
 	Children(ctx context.Context, taskID string) ([]Task, error)
 	// Tasks are the tasks a filter chooses (zero: those not finished).
 	Tasks(ctx context.Context, f records.TaskFilter) ([]Task, error)
+	// Sessions are the sessions a filter chooses.
+	Sessions(ctx context.Context, f records.SessionFilter) ([]Session, error)
 	// StartSession makes a task's next session, with an id it chooses,
 	// on the tier pod, with the profile given.
 	StartSession(ctx context.Context, taskID string, p Profile) (Session, error)
