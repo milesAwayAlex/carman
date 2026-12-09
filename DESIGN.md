@@ -435,6 +435,12 @@ the ADR: pods can write into one folder on the owner's machine.
 - **Permissions.** `dontAsk` mode with an allowlist is the documented headless
   setting. The agent's shell inherits the pod's identity, so the IAM bindings
   on the service account are the real permission system.
+- **Accounts.** An agent with a cloud identity of its own runs as
+  `agent-NAME`, the account the cloud side trusts; with `account: OTHER`
+  it runs as `agent-OTHER`, sharing that trust and the account's sandbox
+  rights, while the dispatcher, proxy and meter still know it by its pod
+  (ADR 0118). The chart makes each account once and fails the render
+  where sharers name different identities.
 - **Worker language.** The Agent SDK ships for TypeScript and Python only.
   Either the worker entrypoint is a thin TS or Python program, or Go drives the
   `claude` CLI headless. Open.

@@ -75,7 +75,9 @@ Built so far:
   asking the meter: ADR 0085, proposed;
   `scripts/check-kept-credential.sh CONTEXT`) and renews the ones that do not last (ADR 0035),
   and can be given plugins, MCP servers, a cloud
-  identity and commands of the installation's own; a deploy publishes the
+  identity (or, with `account: AGENT`, run as that agent's account and
+  share its identity: ADR 0118, proposed) and commands of the
+  installation's own; a deploy publishes the
   installation's routines and commands (`routines/`, `tools/` of its
   definition) and takes away what the definition no longer has (ADR
   0086, proposed;

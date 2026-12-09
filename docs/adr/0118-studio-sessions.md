@@ -643,6 +643,13 @@ about 20M).
 4. **The account.** `account: AGENT` in the chart, the Job policy, the
    sandbox's binding, and the render's checks, `internal/chartcheck`.
    About 6M. The owner chose this (2026-12-09).
+   As built: `_accounts.tpl` gives each entry its account and lists the
+   accounts to make. An entry with `account:` needs `google.serviceAccount`
+   itself (the same as the named entry's, or the render fails); the named
+   entry, when present, must have an account of its own and take no
+   other's. The sandbox's binding lists only accounts the chart makes, so
+   an entry with `google.serviceAccount` and no audience is no longer
+   listed under an account that does not exist.
 5. **A trial.** `scripts/check-attended.sh CONTEXT` in a sandbox trial
    with a real harness and the stand-in (no model), plus one
    cheapest-model run under auto. It checks:
