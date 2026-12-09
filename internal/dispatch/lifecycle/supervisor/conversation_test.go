@@ -8,11 +8,12 @@ import (
 	"time"
 
 	"carman/internal/dispatch/lifecycle/runner"
+	"carman/internal/dispatch/message"
 )
 
 // R2 (ADR 0118): an owner's conversation's turn without him runs in its
 // directory, under its name, and is told how a conversation lives, not
-// charged to end its task.
+// charged to end its task, and that he is not there.
 func TestR2_AConversationsTurnWithoutHimIsToldHowItLives(t *testing.T) {
 	t.Setenv("DISPATCHER_SESSION_NAME", "")
 	s, d, h := newSupervisor(t, runner.Start)
@@ -34,7 +35,7 @@ func TestR2_AConversationsTurnWithoutHimIsToldHowItLives(t *testing.T) {
 	if os.Getenv("DISPATCHER_SESSION_NAME") != "plan" {
 		t.Errorf("its name in messages: %q", os.Getenv("DISPATCHER_SESSION_NAME"))
 	}
-	for _, want := range []string{"owner's conversation plan", "only he closes it", "dispatcher task create", "Change the thing."} {
+	for _, want := range []string{"owner's conversation plan", "only he closes it", "dispatcher task create", "Change the thing.", "The owner is not at this session now", "only where he asked for that very act in this conversation"} {
 		if !strings.Contains(tn.Prompt, want) {
 			t.Errorf("the turn is not told %q:\n%s", want, tn.Prompt)
 		}
@@ -58,5 +59,32 @@ func TestR6_ASessionsDirectory(t *testing.T) {
 		if got := s.cwd(); got != want {
 			t.Errorf("%q: %q, want %q", cwd, got, want)
 		}
+	}
+}
+
+// R2 (ADR 0118): every headless turn of the owner's conversation is told he
+// is not there, not only its first; a child of one, at its first turn,
+// that it speaks for him only where its brief carries his asking; any
+// other task is told neither.
+func TestR2_ATurnWithoutTheOwnerIsToldSo(t *testing.T) {
+	s := &Supervisor{}
+	s.reply.Task = runner.Task{ID: "t1", Name: "plan", Agent: "aide", Title: "plan"}
+	if p := s.prompt(false, message.Taken{Text: "a message"}); !strings.Contains(p, "The owner is not at this session now") || !strings.HasSuffix(p, "a message") {
+		t.Errorf("a later turn of a conversation:\n%s", p)
+	}
+	s = &Supervisor{}
+	s.reply.Task = runner.Task{ID: "t2", Agent: "aide", Title: "look it up", Parent: "t1", Brief: "Find the numbers."}
+	s.reply.Conversation = "plan"
+	p := s.prompt(true, message.Taken{})
+	if !strings.Contains(p, "part of the owner's conversation plan") || !strings.Contains(p, "only where the brief above carries his asking") || strings.Contains(p, "not at this session now") {
+		t.Errorf("a child's first turn:\n%s", p)
+	}
+	if p := s.prompt(false, message.Taken{Text: "its child ended"}); strings.Contains(p, "owner's conversation") {
+		t.Errorf("a child's later turn is told again:\n%s", p)
+	}
+	s = &Supervisor{}
+	s.reply.Task = runner.Task{ID: "t3", Agent: "aide", Title: "other"}
+	if p := s.prompt(true, message.Taken{}); strings.Contains(p, "owner's conversation") || strings.Contains(p, "not at this session") {
+		t.Errorf("another task:\n%s", p)
 	}
 }

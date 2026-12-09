@@ -83,6 +83,24 @@ func (s *Service) Visit(ctx context.Context, c Caller, id string) error {
 	return s.seenSwitched(ctx, x)
 }
 
+// LastVisit is when the owner last went to any of the sessions named;
+// zero if he never did.
+func (s *Service) LastVisit(ctx context.Context, ids ...string) (time.Time, error) {
+	var last time.Time
+	for _, id := range ids {
+		vs, err := s.Store.OfTypeAbout(ctx, TypeVisited, id)
+		if err != nil {
+			return time.Time{}, err
+		}
+		for _, v := range vs {
+			if v.Time.After(last) {
+				last = v.Time
+			}
+		}
+	}
+	return last, nil
+}
+
 // Read marks messages read by the caller; only messages to it.
 func (s *Service) Read(ctx context.Context, c Caller, session string, ids []string) ([]string, error) {
 	if !c.Owner {

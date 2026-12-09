@@ -263,6 +263,9 @@ type Session struct {
 	// Pod is the pod that runs it now, as its runner last heard; empty
 	// when none does. Only that pod reports on it.
 	Pod string `json:"pod,omitempty"`
+	// Missing are the plugins (or their marketplaces) its latest pod's
+	// set-up could not install, which it went on without (ADR 0118).
+	Missing []string `json:"missing,omitempty"`
 	// PodKind is what that pod was started for (start, a wake, attach,
 	// compact), as it said.
 	PodKind string `json:"pod_kind,omitempty"`

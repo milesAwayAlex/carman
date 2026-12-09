@@ -428,6 +428,10 @@ type Service struct {
 	// OwnAgent is why a session of an agent whose work is tasks does not
 	// write to its own agent by name (ADR 0117).
 	OwnAgent func(agent string) string
+	// Attended says whether an agent's top-level tasks are the owner's
+	// conversations: a message to it by name is refused but from the
+	// owner (ADR 0118). Nil: none is.
+	Attended func(agent string) bool
 	Log      *slog.Logger
 	Now      func() time.Time
 
@@ -707,6 +711,10 @@ func (s *Service) send(ctx context.Context, c Caller, session, given, body, answ
 			return Result{}, err
 		}
 		return s.refuse(ctx, m, err.Error())
+	}
+	if why := s.attendedRule(c, to); why != "" {
+		m.To = to
+		return s.refuse(ctx, m, why)
 	}
 	if !c.Owner && !vouched {
 		target, err := s.targetAgent(ctx, to)

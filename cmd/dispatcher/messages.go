@@ -740,6 +740,18 @@ func peerLine(p message.Peer, me string) string {
 	if me != "" && p.Address == message.SessionAddress(me) {
 		mine = "  (you)"
 	}
+	// A session of a task: its tier and its task, or the owner's
+	// conversation it is (ADR 0118).
+	if l := p.Lifecycle; p.Kind == "session" && l != nil {
+		task := "task " + l.Task + prefixed(" ", l.TaskState)
+		if l.Conversation != "" {
+			task = "the owner's conversation " + l.Conversation + " (" + task + ")"
+		}
+		if l.Tier != "" {
+			task = "tier " + l.Tier + ", " + task
+		}
+		what += "; " + task
+	}
 	// Who opened it, in a word; who closed it, where somebody did.
 	if p.Kind == "session" && p.OpenedBy != "" {
 		what += "; opened by " + p.OpenedBy

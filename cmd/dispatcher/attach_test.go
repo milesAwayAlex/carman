@@ -49,17 +49,19 @@ func answering(t *testing.T, answers ...supervisor.Response) string {
 
 // R6 (ADR 0104): dispatcher attach, in a session's
 // pod, waits until the supervisor has opened the session at the terminal,
-// saying what it waits for once each time that changes, and what a
-// follow-up's first turn would be told; a refusal ends it with the status
+// saying what it waits for once each time that changes, what a
+// follow-up's first turn would be told, and what the pod's set-up could not
+// install (ADR 0118); a refusal ends it with the status
 // agent-view gives when there is nothing to show.
 func TestR6AttachWaitsForTheSupervisor(t *testing.T) {
 	turn := supervisor.Response{Attach: &supervisor.AttachInfo{Waiting: "a turn of the session runs"}}
-	sock := answering(t, turn, turn, turn, supervisor.Response{Attach: &supervisor.AttachInfo{Ready: true, Note: "You were resumed for a follow-up."}})
+	sock := answering(t, turn, turn, turn, supervisor.Response{Attach: &supervisor.AttachInfo{Ready: true, Note: "You were resumed for a follow-up.", Missing: []string{"tracker@example"}}})
 	var out bytes.Buffer
 	if code := attachWait(sock, "s1", &out, time.Millisecond, time.Second); code != 0 {
 		t.Fatalf("status %d: %s", code, out.String())
 	}
-	if strings.Count(out.String(), "a turn of the session runs") != 1 || !strings.Contains(out.String(), "You were resumed for a follow-up.") {
+	if strings.Count(out.String(), "a turn of the session runs") != 1 || !strings.Contains(out.String(), "You were resumed for a follow-up.") ||
+		!strings.Contains(out.String(), "could not install tracker@example") {
 		t.Errorf("said:\n%s", out.String())
 	}
 	out.Reset()
