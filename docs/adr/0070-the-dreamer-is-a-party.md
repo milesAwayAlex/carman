@@ -43,12 +43,15 @@ memory holds.
   that line is a summary, with no personal data, identifiers or keys.
 - **Its questions for the owner** are sent by `run-routine`, not the model:
   the first line "The ROUTINE routine has questions for you (session ID)",
-  then the questions, from the conversation that wrote them. A report has
-  questions only where a line is the heading `Questions for the owner`
-  alone and at least one item under it is not "none" (`cmem
-  routine-questions`); a report that says it has none, or names the
-  phrase in a sentence, sends nothing (2026-12-09: a run that had none
-  was told as having some). His
+  then the questions, from the conversation that wrote them. The
+  questions are the section under a line that is the heading
+  `Question(s) for the owner` alone (or goes on inline after a colon), up
+  to the next heading, sent whole (`cmem routine-questions`). It fails
+  toward sending: a section asks unless it is empty, or short and begins
+  with none, n/a, nothing or no question(s); a report that names the
+  phrase in a sentence has no heading and sends nothing (2026-12-09: a
+  run that had none was told as having some). Where the command cannot
+  run, `run-routine` sends the report from the heading on, saying so. His
   `dispatch reply` goes to that session, which is not running, so the
   dispatcher resumes it as the dreamer, which acts on the answer with the
   dreamer's role.

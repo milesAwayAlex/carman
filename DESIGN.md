@@ -1220,12 +1220,13 @@ which are the weakest parts. Three things are meant to keep that manageable:
   (ADR 0107, proposed: it is told to point
   at memory entries by ID and quote nothing of another repository's
   scope; the surveyor stays refused); its questions for the owner are a message from the
-  conversation that wrote them, and his reply resumes it. A report has
-  questions only under a line that is the heading `Questions for the
-  owner` alone, with at least one item that is not "none" (`cmem
-  routine-questions`, which `run-routine` and the report's record both
-  use); the message's first line, and so the notice's title, names the
-  routine and the session.
+  conversation that wrote them, and his reply resumes it. The questions
+  are the section under a line that is the heading `Question(s) for the
+  owner` alone (or inline after a colon), sent unless empty or a short
+  "none" (`cmem routine-questions`, which `run-routine` and the report's
+  record both use; `run-routine` falls back to the heading line where it
+  cannot run); the message's first line, and so the notice's title,
+  names the routine and the session.
 - A job's pod, and so a resumed conversation's, finds the harness already
   there (ADR 0041): it starts from a warm image, the agent image
   with the harness added as one layer outside the home, which a job of the
