@@ -1293,8 +1293,16 @@ which are the weakest parts. Three things are meant to keep that manageable:
   answers; every other request that asks is refused.
 - The queue (ADR 0079, proposed): where the
   installation turns it on, the dispatcher takes the next item of the
-  owner's list that waits and sends it, as the owner, to one agent, as
-  many at once as it is told; the run is given its model (not the
+  owner's list that waits and sends it, as the owner, to its agent, as
+  many at once as it is told: the agent the item names, one of the
+  agents the installation lists (`queue.agents`, each taking messages),
+  or else the queue's own (`queue.agent`; ADR 0117, proposed). The
+  agent is recorded on the item as the queue starts it, and in
+  `queue.started`; it is that agent's work to finish while the queue
+  still sends to it, and an item for an agent taken off the list fails,
+  saying so. An item may name its task's budget (`--budget`), which the
+  queue's message carries (only the queue's) to the task a lifecycle
+  agent makes of it; the run is given its model (not the
   strongest unless the item is hard or names one), and is not started
   while its model is refused, a weekly window of the account held is
   ahead of its line (ADR 0060), or its five-hour window at the plan's
@@ -1315,7 +1323,9 @@ which are the weakest parts. Three things are meant to keep that manageable:
   nobody unless said): N items in any 24 hours, under a priority there
   is, after the owner's; of them, only `addsHardItems` (none unless
   said) may be for the strongest model (marked hard, or naming it).
-  Such an item records the agent, by its pod's
+  An agent adds an item only for itself or an agent whose `writtenBy`
+  names it, whether it names that agent or the queue's own takes it (ADR
+  0115, 0117). Such an item records the agent, by its pod's
   token, and the session it names, checked to be its own; the queue
   sends it saying who added it on the owner's behalf, and the session
   that takes it is shown that agent's request, not the owner's word.

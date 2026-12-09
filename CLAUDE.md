@@ -207,7 +207,9 @@ Built so far:
 - The queue (ADR 0079, proposed): with
   `dispatcher.queue.enabled` the dispatcher works through the owner's list
   (`dispatcher priority add`) by itself: the next item that waits is sent
-  to the agent the installation names, on a model that is not the
+  to the agent it names (`--agent`, one of `queue.agents`; ADR 0117,
+  proposed) or else the one the installation names, with the budget it
+  names (`--budget`) for a lifecycle agent's task, on a model that is not the
   strongest unless the item is hard, while the weekly windows of the account held are at or under their line
   (ADR 0060), its five-hour window under the plan's ceiling, and the
   item's model not refused (where sessions are bound to accounts: on at
@@ -223,7 +225,7 @@ Built so far:
   over the agent's, a child taking its parent's; a session in no
   repository with none given has no scope made of its directory's name
   (ADR 0111, proposed). An agent makes tasks (children, or top-level by
-  its grant) only for itself or one whose `writtenBy` names it, and only the owner's task may
+  its grant), and adds items, only for itself or one whose `writtenBy` names it, and only the owner's task may
   have no budget: anyone else's naming none gets
   `sessions.messageBudget`, or its share of its parent's (ADR
   0115, proposed).
