@@ -257,6 +257,9 @@ type Peer struct {
 	// Attended: an agent whose top-level tasks are the owner's
 	// conversations, opened with carman go --new (ADR 0118).
 	Attended bool `json:"attended,omitempty"`
+	// AttendedDefault: the attended agent carman go --new takes without
+	// --in (sessions.attended.default; ADR new-attended-director).
+	AttendedDefault bool `json:"attended_default,omitempty"`
 	// For an idle session, to the owner and the owner's machine: when it
 	// went idle (zero if that was before it was kept), and when the owner
 	// last went to it (zero if never).

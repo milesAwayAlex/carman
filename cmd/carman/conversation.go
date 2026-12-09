@@ -45,11 +45,42 @@ func attended(peers []message.Peer) []string {
 	return out
 }
 
+// attendedDefault is the attended agent the dispatcher says --new takes
+// without --in (sessions.attended.default), or "".
+func attendedDefault(peers []message.Peer) string {
+	for _, p := range peers {
+		if p.Kind == "agent" && p.Attended && p.AttendedDefault {
+			return p.Agent
+		}
+	}
+	return ""
+}
+
+// opensWith says, where there are several attended agents, which one
+// carman go --new takes without --in, and which need it; "" otherwise.
+func opensWith(peers []message.Peer) string {
+	agents := attended(peers)
+	if len(agents) < 2 {
+		return ""
+	}
+	def := attendedDefault(peers)
+	var others []string
+	for _, a := range agents {
+		if a != def {
+			others = append(others, a)
+		}
+	}
+	if def == "" {
+		return fmt.Sprintf("carman go --new NAME --in AGENT opens a conversation with one of %s (none is the default)", strings.Join(agents, ", "))
+	}
+	return fmt.Sprintf("carman go --new NAME opens a conversation with %s, the default; with --in AGENT, with %s", def, strings.Join(others, ", "))
+}
+
 // conversationAgent is the attended agent a new session is a conversation
 // with, or "" when it is opened in a standing agent's pod as before: the
 // agent --in names, if it is attended; without --in, the one attended
-// agent when there is one, and an error that lists them when there are
-// several.
+// agent when there is one, else the default (sessions.attended.default),
+// and an error that lists them when there are several and no default.
 func conversationAgent(peers []message.Peer, in string) (string, error) {
 	agents := attended(peers)
 	if in != "" {
@@ -64,7 +95,10 @@ func conversationAgent(peers []message.Peer, in string) (string, error) {
 	case 1:
 		return agents[0], nil
 	}
-	return "", fmt.Errorf("say which agent with --in AGENT: conversations can be opened with %s", strings.Join(agents, ", "))
+	if def := attendedDefault(peers); def != "" {
+		return def, nil
+	}
+	return "", fmt.Errorf("say which agent with --in AGENT: conversations can be opened with %s, and the installation names none of them the default (sessions.attended.default)", strings.Join(agents, ", "))
 }
 
 // openConversation asks the dispatcher to open the owner's conversation

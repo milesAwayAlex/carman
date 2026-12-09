@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"carman/internal/dispatch/budget"
+	"carman/internal/dispatch/message"
 )
 
 // opener starts a conversation's first session as the runner does: the
@@ -230,5 +231,27 @@ func TestR7AnAttendedAgentsTopLevelTasksAreTheOwnersOnly(t *testing.T) {
 	kid := must[Task](t)(s.Create(ctx, agent("aide"), NewTask{Title: "dig", Done: "d", Session: ss.ID}))
 	if kid.State != Open || len(kid.Sessions) != 1 {
 		t.Errorf("a child beside two conversations and an item, under maxLive 2: %s (%s), %d sessions", kid.State, kid.Waits, len(kid.Sessions))
+	}
+}
+
+// TestR7AnAttendedAgentsGrantMakesWorkForOthers (ADR new-attended-director):
+// an attended agent may hold the grant itself, and its sessions make
+// top-level tasks with it for an agent whose writtenBy names it, on the
+// owner's behalf; never for itself or another attended agent, whose
+// top-level tasks stay the owner's conversations.
+func TestR7AnAttendedAgentsGrantMakesWorkForOthers(t *testing.T) {
+	s, _ := attendedService(t)
+	ctx := context.Background()
+	s.Attended["atelier"] = nil
+	s.Creators["aide"] = budget.Grant{Items: 2}
+	s.Writers = map[string][]string{"lead": {"aide"}, "atelier": {"aide"}, "aide": {"aide"}}
+	tk, err := s.Create(ctx, agent("aide"), NewTask{Title: "build it", Done: "merged", Agent: "lead"})
+	if err != nil || tk.Parent != "" || tk.OnBehalf != message.Owner || tk.Budget == 0 {
+		t.Fatalf("its grant's task for the lead: %+v, %v", tk, err)
+	}
+	for _, other := range []string{"aide", "atelier"} {
+		if _, err := s.Create(ctx, agent("aide"), NewTask{Title: "x", Done: "d", Agent: other}); !errors.Is(err, ErrForbidden) || !strings.Contains(err.Error(), "attended") {
+			t.Errorf("its grant's task for %s, attended: %v", other, err)
+		}
 	}
 }

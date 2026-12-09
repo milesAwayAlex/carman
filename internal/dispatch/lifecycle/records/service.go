@@ -76,6 +76,9 @@ type Service struct {
 	// each with the node directories a conversation's directory may be
 	// in: their top-level tasks are the owner's conversations.
 	Attended map[string][]string
+	// AttendedDefault is the attended agent `carman go --new` takes
+	// without --in (sessions.attended.default), or "".
+	AttendedDefault string
 	// SessionOf checks a session an agent names against what messaging
 	// knows of it (messages.Act): its agent's, and not running in another
 	// pod. Known says messaging knows it; a session of these records it

@@ -311,7 +311,6 @@ spec:
             {{- range $a := .Values.agents }}
             {{- if hasKey $a "lifecycle" }}
             {{- if not (has (toString $a.lifecycle) (list "sessions" "attended")) }}{{ fail (printf "agent %s: lifecycle is sessions (its work is tasks, each run by sessions apart from pods), attended (its top-level tasks are the owner's conversations, ADR 0118), or left out" $a.name) }}{{ end }}
-            {{- if and (eq (toString $a.lifecycle) "attended") (or (hasKey $a "addsItems") (hasKey $a "addsHardItems")) }}{{ fail (printf "agent %s: addsItems and addsHardItems are not for an attended agent (lifecycle: attended, ADR 0118): its top-level tasks are the owner's conversations, and work it hands on is a child of one" $a.name) }}{{ end }}
             {{- end }}
             {{- end }}
             {{- $lifecycleAgents := include "lifecycle.agents" . | fromJsonArray }}
@@ -319,16 +318,24 @@ spec:
             - name: DISPATCHER_LIFECYCLE_AGENTS
               value: {{ join "," $lifecycleAgents | quote }}
             {{- end }}
-            {{- /* The attended agents (ADR 0118), each with the node directories a conversation's --dir may name. */}}
+            {{- /* The attended agents (ADR 0118), each with the node directories a conversation's --dir may name, and the work tree it shares (workFrom, ADR new-attended-director). */}}
             {{- $attended := dict }}
             {{- range $a := .Values.agents }}
             {{- if eq (toString ($a.lifecycle | default "")) "attended" }}
-            {{- $_ := set $attended $a.name (concat ($.Values.agent.hostPaths | default list) ($a.hostPaths | default list) | uniq) }}
+            {{- $_ := set $attended $a.name (concat ($.Values.agent.hostPaths | default list) ($a.hostPaths | default list) (ternary (list "/home/agent/work") list (hasKey $a "workFrom")) | uniq) }}
             {{- end }}
+            {{- end }}
+            {{- with ((.Values.sessions.attended | default dict).default) }}
+            {{- if not (hasKey $attended (toString .)) }}{{ fail (printf "sessions.attended.default: %q is not an attended agent (lifecycle: attended); it is the one a new conversation is opened with where none is named (go --new without --in)" (toString .)) }}{{ end }}
             {{- end }}
             {{- if $attended }}
             - name: DISPATCHER_ATTENDED_AGENTS
               value: {{ toJson $attended | quote }}
+            {{- with ((.Values.sessions.attended | default dict).default) }}
+            # The one a new conversation is with where none is named.
+            - name: DISPATCHER_ATTENDED_DEFAULT
+              value: {{ toString . | quote }}
+            {{- end }}
             {{- with .Values.sessions.attended }}
             # Their conversations' pods (ADR 0118): a pool of their own, the
             # grace after he leaves, the longest a pod runs, and when a

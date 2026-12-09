@@ -276,10 +276,11 @@ func goCmd(args []string) int {
 		said := fail
 		fail = func(code int, err error) int { return pause(said(code, err)) }
 	}
-	all, err := fetch(ctx, c)
+	peers, err := fetchPeers(ctx, c)
 	if err != nil {
 		return fail(exitError, err)
 	}
+	all := sessions(peers)
 	if list {
 		now := time.Now()
 		if !names {
@@ -291,6 +292,9 @@ func goCmd(args []string) int {
 			} else {
 				fmt.Println(s.line(now))
 			}
+		}
+		if w := opensWith(peers); w != "" && !names {
+			fmt.Println(w)
 		}
 		return exitLeft
 	}

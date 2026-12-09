@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -98,12 +99,15 @@ func (st convStarter) Open(ctx context.Context, task, _ string) (records.Session
 
 // TestR10PeersSayWhenAConversationWasVisited (ADR 0118): the peers list
 // says, to the owner, when he last went to his conversation, though it
-// runs no more, and which conversation it is; to an agent, neither.
+// runs no more, and which conversation it is; to an agent, neither. It
+// marks the attended agents, and the default for carman go --new (ADR
+// new-attended-director).
 func TestR10PeersSayWhenAConversationWasVisited(t *testing.T) {
 	s, cl, inst := messaging(t)
 	ctx := context.Background()
 	cl.agents["aide"] = message.AgentInfo{Name: "aide", Class: "agent-aide", Deadline: time.Hour}
-	l := &records.Service{Store: inst.Lifecycle(), Attended: map[string][]string{"aide": nil}}
+	cl.agents["atelier"] = message.AgentInfo{Name: "atelier", Class: "agent-atelier", Deadline: time.Hour}
+	l := &records.Service{Store: inst.Lifecycle(), Attended: map[string][]string{"aide": nil, "atelier": nil}, AttendedDefault: "atelier"}
 	l.Starter = convStarter{l}
 	owner := message.Caller{Owner: true}
 	task, sess, err := l.Open(ctx, owner, records.NewConversation{Agent: "aide", Name: "plan"})
@@ -121,7 +125,7 @@ func TestR10PeersSayWhenAConversationWasVisited(t *testing.T) {
 		Verify: func(context.Context, string) (message.Caller, error) { return pod("other", "pod-o"), nil }}
 	hs := httptest.NewServer(srv.Handler())
 	defer hs.Close()
-	list := func(token string) message.Peer {
+	all := func(token string) []message.Peer {
 		req, _ := http.NewRequest(http.MethodGet, hs.URL+"/v1/peers", nil)
 		req.Header.Set("Authorization", "Bearer "+token)
 		resp, err := http.DefaultClient.Do(req)
@@ -133,6 +137,10 @@ func TestR10PeersSayWhenAConversationWasVisited(t *testing.T) {
 		if err := json.NewDecoder(resp.Body).Decode(&ps); err != nil {
 			t.Fatalf("%s: %v", resp.Status, err)
 		}
+		return ps
+	}
+	list := func(token string) message.Peer {
+		ps := all(token)
 		for _, p := range ps {
 			if p.Address == "session/"+sess.ID {
 				return p
@@ -140,6 +148,15 @@ func TestR10PeersSayWhenAConversationWasVisited(t *testing.T) {
 		}
 		t.Fatalf("the conversation's session is not listed: %+v", ps)
 		return message.Peer{}
+	}
+	marks := map[string]string{}
+	for _, p := range all("o") {
+		if p.Kind == "agent" {
+			marks[p.Agent] = fmt.Sprintf("%v/%v", p.Attended, p.AttendedDefault)
+		}
+	}
+	if marks["aide"] != "true/false" || marks["atelier"] != "true/true" {
+		t.Errorf("the agents' marks, attended/default: %v", marks)
 	}
 	p := list("o")
 	if p.Running || p.Visited.IsZero() || p.Lifecycle == nil || p.Lifecycle.Conversation != "plan" || p.Lifecycle.Task != task.ID {

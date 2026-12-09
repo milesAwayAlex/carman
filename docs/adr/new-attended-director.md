@@ -137,8 +137,8 @@ merge, not auto mode, as the guard over the tree.
 ### 3. Several attended agents
 
 `sessions.attended.default` names the agent `carman go --new` takes
-without `--in`. The dispatcher gives it in the peers, as `attended:
-"default"`. `carman go --new` names it in its error when there are
+without `--in`. The dispatcher marks it in the peers
+(`attended_default`). `carman go --new` names it in its error when there are
 several attended agents and none is the default, and `carman go --list`
 marks it. There is still one pool, and the installation raises its size.
 
@@ -241,6 +241,24 @@ Each slice is on its own `slice/` branch and merged when `scripts/test.sh
    grant usable only through an agent that is not attended, while the
    records still refuse a top-level task of an attended agent. Dispatcher
    and `cmd/carman` tests cover the default. About 300 lines.
+
+   As built:
+   - The render takes `workFrom` (a job's word) only on an attended entry
+     naming an interactive agent. It refuses `sessions.attended.default`
+     unless it names an attended agent.
+   - The Job policy holds `variables.workFrom` (each claim, with the
+     agents that may mount it) and reads the Job's agent from its pod
+     template's `agent` label. It refuses a session Job's mount of such a
+     claim unless the mount has subpath `work`, or `.claude/projects`
+     with `readOnly`. A `subPathExpr` is refused.
+   - The checks are textual (`internal/chartcheck`). The policy's
+     refusals are tried against a real API server only in slice 2's dry
+     run.
+   - `scripts/test.sh` renders an attended agent with a grant usable
+     through the queue's agent. It refuses one whose grant only another
+     attended agent's `writtenBy` names.
+   - The records test makes a grant's task for the lead from an attended
+     agent, and refuses one for itself or another attended agent.
 2. **A trial.** `scripts/check-attended-director.sh CONTEXT`: a sandbox
    trial with a standing agent and an attended agent with `workFrom`.
    - **On the stand-in, no model:**

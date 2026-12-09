@@ -322,6 +322,7 @@ func (s *Server) peers(_ http.ResponseWriter, r *http.Request, _ Role) (any, err
 	for i, p := range peers {
 		if p.Kind == "agent" {
 			_, peers[i].Attended = s.Lifecycle.Attended[p.Agent]
+			peers[i].AttendedDefault = peers[i].Attended && p.Agent == s.Lifecycle.AttendedDefault
 		}
 		if p.Kind != "session" {
 			continue

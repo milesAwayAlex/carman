@@ -32,17 +32,25 @@ func lifecycleAgents(getenv func(string) string) []string {
 }
 
 // attendedAgents are the agents whose entry says lifecycle: attended (ADR
-// 0118), each with its node directories, as the chart gives them.
-func attendedAgents(getenv func(string) string) (map[string][]string, error) {
+// 0118), each with its node directories, as the chart gives them, and the
+// one `carman go --new` takes without --in (ADR new-attended-director).
+func attendedAgents(getenv func(string) string) (map[string][]string, string, error) {
 	v := strings.TrimSpace(getenv("DISPATCHER_ATTENDED_AGENTS"))
+	def := strings.TrimSpace(getenv("DISPATCHER_ATTENDED_DEFAULT"))
 	if v == "" {
-		return nil, nil
+		if def != "" {
+			return nil, "", fmt.Errorf("DISPATCHER_ATTENDED_DEFAULT: %s is not an attended agent: there are none", def)
+		}
+		return nil, "", nil
 	}
 	var out map[string][]string
 	if err := json.Unmarshal([]byte(v), &out); err != nil {
-		return nil, fmt.Errorf("DISPATCHER_ATTENDED_AGENTS: %w", err)
+		return nil, "", fmt.Errorf("DISPATCHER_ATTENDED_AGENTS: %w", err)
 	}
-	return out, nil
+	if _, ok := out[def]; def != "" && !ok {
+		return nil, "", fmt.Errorf("DISPATCHER_ATTENDED_DEFAULT: %s is not one of the attended agents", def)
+	}
+	return out, def, nil
 }
 
 // lifecycleOf is the lifecycle's records, where an agent's entry turns it
@@ -72,11 +80,11 @@ func lifecycleOf(work context.Context, d *pgxdispatch.Dispatcher, messages *mess
 	s.Writers = writers
 	// An attended agent's top-level tasks are the owner's conversations,
 	// each with the node directories one may work in (ADR 0118).
-	attended, err := attendedAgents(os.Getenv)
+	attended, def, err := attendedAgents(os.Getenv)
 	if err != nil {
 		return nil, err
 	}
-	s.Attended = attended
+	s.Attended, s.AttendedDefault = attended, def
 	attendedMessages(messages, s)
 	// The hand-over (sessions.handover in the chart).
 	if v := strings.TrimSpace(os.Getenv("DISPATCHER_SESSION_HANDOVER_AT")); v != "" {

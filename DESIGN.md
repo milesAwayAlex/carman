@@ -850,8 +850,12 @@ whose predecessor's volume went cold anyway is restored from that copy.
 
 An agent whose entry says `lifecycle: attended` runs as `sessions` does,
 but its top-level tasks are the owner's conversations; the chart refuses
-it with `interactive` and with `addsItems`, and gives the dispatcher
+it with `interactive`, and gives the dispatcher
 `DISPATCHER_ATTENDED_AGENTS`, each such agent with its node directories.
+There may be several; `sessions.attended.default`
+(`DISPATCHER_ATTENDED_DEFAULT`, marked `attended_default` in the peers)
+is the one `carman go --new` takes without `--in` (ADR
+new-attended-director).
 `carman go --new NAME [--in AGENT] [--dir DIR] [--model M | --tier T]
 [--scope S]` asks `POST /v1/lifecycle/open` (the owner or his machine):
 a top-level task with a name (`Task.Name`), its title the name, done when
@@ -859,7 +863,8 @@ the owner closes it, with no budget and no deadline, and its first
 session's record and volume, woken for him at his terminal (an attach
 wake), with no turn of a brief; then `carman go` goes to it as to any
 session of a task. Without `--in` it takes the one attended agent when
-there is one. A name is taken while its conversation is open and its
+there is one, else the default, and with several and no default says
+which there are; `carman go --list` says which is the default. A name is taken while its conversation is open and its
 session has started; an opening whose session never started is replaced
 (cancelled, and opened anew with what is asked now). A name shaped as a
 task's id is refused. `--dir` is within one of the agent's node directories, or relative
@@ -874,10 +879,23 @@ it (`carman go --close NAME`, found among the open tasks; `task finish`
 from anyone else is refused; children not settled are cancelled after
 the grace), and background work is a child of its task. No grant makes a
 top-level task of an attended agent, nor a queue item an agent added,
-and the chart counts no grant usable through one. A conversation's
+and the chart counts no grant usable through one. An attended agent may
+hold a grant itself (`addsItems`, `addsHardItems`, `addsBudget`), for
+agents that are not attended: the platform's directing session's. A conversation's
 sessions are not counted in, nor held for, `sessions.maxLive`. Begin and Revive never start a
 conversation's first session; going to it again before its pod came
 wakes it again.
+
+The platform's directing session as a conversation (ADR
+new-attended-director, proposed): `workFrom: AGENT` on an attended entry
+mounts that interactive agent's home claim in its pods and its
+children's, subpath `work` read-write at `/home/agent/work` (worktrees
+record absolute paths) and `.claude/projects` read-only at
+`/var/lib/agent/standing/projects`; the agent's `--dir` may name the
+tree. The Job policy admits that claim to a session's Job only where the
+Job's pod label names an agent whose `workFrom` names it, and each mount
+of it only as those two (the dispatcher's other Jobs as before). Its
+workers are the conversation's children, which mount the same tree.
 
 While he is away (slice 2): a conversation is never handed over (not at
 compactions, nor by its session's `task handover`), not compacted by the

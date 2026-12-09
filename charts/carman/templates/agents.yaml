@@ -31,6 +31,16 @@ through every task of a job, where nobody answers. */ -}}
 {{- $modes := ternary (list "acceptEdits" "auto" "bypassPermissions" "default" "dontAsk" "manual" "plan") (list "acceptEdits" "auto" "bypassPermissions" "dontAsk") (default false .interactive) }}
 {{- if and (hasKey . "permissionMode") (not (has (toString .permissionMode) $modes)) }}{{ fail (printf "agent %s: permissionMode %q is not one %s takes: %s" .name (toString .permissionMode) (ternary "an interactive agent" "a job" (default false .interactive)) (join ", " $modes)) }}{{ end }}
 {{- $noBypass := and (not .interactive) .permissionMode (ne (toString .permissionMode) "bypassPermissions") }}
+{{- /* workFrom: AGENT, an interactive agent whose ~/work an attended
+agent's pods share (ADR new-attended-director). */ -}}
+{{- $workFrom := "" }}
+{{- if hasKey . "workFrom" }}
+{{- $workFrom = toString .workFrom }}
+{{- if ne (toString (.lifecycle | default "")) "attended" }}{{ fail (printf "agent %s: workFrom is for an attended agent (lifecycle: attended, ADR new-attended-director): its pods share a standing agent's ~/work" .name) }}{{ end }}
+{{- $standing := false }}
+{{- range $root.Values.agents }}{{ if and (eq (toString .name) $workFrom) .interactive }}{{ $standing = true }}{{ end }}{{ end }}
+{{- if not $standing }}{{ fail (printf "agent %s: workFrom names the interactive agent whose ~/work its pods share; %q is not one" .name $workFrom) }}{{ end }}
+{{- end }}
 {{- if not .interactive }}
 restartPolicy: Never
 {{- end }}
@@ -258,6 +268,18 @@ containers:
     volumeMounts:
       - name: home
         mountPath: /home/agent
+      {{- if $workFrom }}
+      # The standing agent's work tree, at the path it has there: a
+      # worktree records absolute paths (ADR new-attended-director).
+      - name: work-from
+        mountPath: /home/agent/work
+        subPath: work
+      # Its sessions' transcripts, to read.
+      - name: work-from
+        mountPath: /var/lib/agent/standing/projects
+        subPath: .claude/projects
+        readOnly: true
+      {{- end }}
       {{- if $noBypass }}
       # No harness here runs in bypass, whatever its home (ADR 0117).
       - name: managed-settings
@@ -361,6 +383,11 @@ volumes:
   # Where the agent checks things out and works. Gone with the pod.
   - name: work
     emptyDir: {}
+  {{- end }}
+  {{- with $workFrom }}
+  - name: work-from
+    persistentVolumeClaim:
+      claimName: home-agent-{{ . }}-0
   {{- end }}
   - name: routines
     configMap:
