@@ -14,16 +14,19 @@
 # the commands it runs; where the egress proxy holds it (ADR 0050) the
 # child is given the placeholder, and is counted as its pod's agent.
 #
-# In the pod of a job whose mode is not bypass (ADR 0117), the child may not
-# widen it: bypass, acceptEdits (where the pod's mode is not), allow rules
-# and settings of its own are refused. Its home and the pod's managed
-# settings refuse bypass too.
+# In the pod of a job whose mode is not bypass (ADR 0117), bypass is closed:
+# the home's and the pod's managed settings refuse it, and so does this. The
+# child reads only the home's settings (--setting-sources user), not those of
+# the directory it starts in, and is refused the flags that give it another
+# mode, allow rules, settings, an MCP tool or plugin that answers its
+# prompts. Any other way to run a harness without the classifier (claude -p
+# itself) is for the classifier of the call that starts it to stop.
 set -eu
 [ $# -ge 2 ] || { echo "usage: child-harness MODEL 'PROMPT'|- [ARGS...]" >&2; exit 1; }
 model="$1" prompt="$2"
 shift 2
 pod="${CMEM_ROUTINE_PERMISSION_MODE:-bypassPermissions}"
-narrower() { case "$1" in "$pod" | default | dontAsk | plan) return 0 ;; esac; return 1; }
+narrower() { case "$1" in "$pod" | default | manual | dontAsk | plan) return 0 ;; esac; return 1; }
 refuse() { echo "child-harness: this pod runs in $pod (ADR 0117); a child may not $1" >&2; exit 2; }
 if [ "$pod" != bypassPermissions ]; then
     asked=""
@@ -36,10 +39,15 @@ if [ "$pod" != bypassPermissions ]; then
         case "$arg" in
         --permission-mode) asked=1 ;;
         --permission-mode=*) narrower "${arg#*=}" || refuse "run in ${arg#*=}" ;;
-        --dangerously-skip-permissions | --allow-dangerously-skip-permissions | --allowedTools | --allowedTools=* | --allowed-tools | --allowed-tools=* | --settings | --settings=*)
+        --dangerously-skip-permissions | --allow-dangerously-skip-permissions | --allowedTools | --allowedTools=* | --allowed-tools | --allowed-tools=* | \
+            --settings | --settings=* | --setting-sources | --setting-sources=* | --permission-prompt-tool | --permission-prompt-tool=* | \
+            --mcp-config | --mcp-config=* | --plugin-dir | --plugin-dir=* | --plugin-url | --plugin-url=*)
             refuse "be given ${arg%%=*}" ;;
         esac
     done
+    # Measured (harness 2.1.332): a project's or local settings in the
+    # directory give a headless child their mode; with this, they do not.
+    set -- --setting-sources user "$@"
 fi
 [ "$model" != default ] || model=""
 if [ -n "${AGENT_MODEL_PLACEHOLDER:-}" ]; then

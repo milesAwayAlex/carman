@@ -191,6 +191,7 @@ def state(d):
         d["bypassPermissionsModeAccepted"] = True
     if mode == "auto":
         d["hasSeenAutoModeEntryWarning"] = True
+        d["hasSeenAutoModeOutsideReadPrompt"] = True
 def settings(d):
     d.setdefault("theme", "dark")
     if mode == "bypassPermissions":

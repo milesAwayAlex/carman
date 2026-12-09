@@ -212,7 +212,7 @@ func (e *Exec) Own() []int {
 // answerFirstStart answers in the home what the harness asks at its first
 // start (onboarding, trust in the directory and in each directory added
 // with --add-dir, the warning about a permission mode that asks nothing,
-// auto mode's warning at its first use), as a job's own start answered it,
+// auto mode's questions at its first use), as a job's own start answered it,
 // so that a person lands in the conversation. What is there is kept.
 func answerFirstStart(home, cwd string, added []string, mode string) error {
 	bypass := mode == "bypassPermissions"
@@ -253,7 +253,11 @@ func answerFirstStart(home, cwd string, added []string, mode string) error {
 			d["bypassPermissionsModeAccepted"] = true
 		}
 		if mode == "auto" {
+			// Its warning at first use, and whether to allow reads
+			// outside the working directories (allowed, as agent-env
+			// answers it).
 			d["hasSeenAutoModeEntryWarning"] = true
+			d["hasSeenAutoModeOutsideReadPrompt"] = true
 		}
 	}); err != nil {
 		return err
