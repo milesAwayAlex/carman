@@ -299,69 +299,25 @@ session he comes back to after more than an hour writes its whole
 prompt to the cache once (ADR 0099's measurement: a lapse of the hour
 breaks the cache).
 
-**What it may spend while he is away.** A conversation has no budget:
-he is the guard while he is attached. Two limits hold the rest:
+**What it may spend while he is away.** A conversation has no budget,
+while he is attached or away, as any task of his has none: he is the
+guard while he is attached, and the child cap below holds what its
+session hands to the background.
 
-- **The away budget: a tree budget while he is away.** From his leaving
-  to his next attach, a conversation and all it makes spend at most
-  `sessions.attended.awayBudget` (20M weighted tokens by default; the
-  owner sets it). It counts:
-  - the conversation's own headless turns;
-  - the children its session makes, and the budgets it extends, while
-    no person is attached. Each is reserved out of what is left of the
-    away budget: what it asks, at most all of it, or half of it when it
-    names none, as under any parent with a budget
-    (`records/service.go:883-899`). Its use counts there.
-
-  A child made while he was attached keeps its own budget under the cap
-  below, and is not counted here. So the bound a writer can start in one
-  conversation is the away budget, not the conversation's turns plus ten
-  children.
-
-  As built (slice 2's review, M1): what is reserved bounds only new
-  grants; whether the budget is spent is decided by use, the session's
-  own and its counted children's (each child tree's use beyond what it
-  had used when it was first counted). A turn that gives a child all
-  that is left goes on, and the child's end report reaches it. The
-  conversation's own turns may then use what its children hold, so the
-  bound is at most twice the away budget (its own turns up to it, and
-  its children within what they were given), plus what a turn spends in
-  the minute before the cut. A child made or raised while he is away is
-  held to the child cap below as well. Across conversations it is the away budget times the number
-  he has left open. A daily count of the wakes writers start, like
-  `addsItems`, would bound that too; it is not built here.
-
-  **Past it.** A turn is cut as at a follow-up's budget (ADR 0101,
-  `FollowUpCut`, `records/followup.go:22`), and its pod ends at the cut.
-  The session takes no headless turn until his next attach:
-  - routing does not wake a conversation whose away budget is spent. The
-    check goes before the `Running` check (`message.go:880-930`), with a
-    wait of its own kind (`away-spent`, as `handed-over` is one today);
-  - its sender is told at once that it waits for the owner, and not told
-    it again after ten minutes: in the send's answer, or, where it is
-    routed later (a timed message, a router's retry), in a message from
-    the dispatcher where telling costs no run, as `tellWaited` tells.
-    Either way its `message.waited` record is claimed then, so
-    `tellWaited` (`message/refused.go`, `TellWaiting`) passes over it;
-  - at his attach, the away count is reset first, and then the waiting
-    messages are routed again (`RouteWaiting`, `deliver.go:532`) and reach
-    the session he is in. In the other order the routing would meet the
-    spent count and leave them waiting again.
-
-  `take` needs no change: the pod has ended. Children already running
-  go on within what they reserved.
-
-  **Counting.** Session usage comes from the meter's tallies
-  (`records/service.go:1690-1712`). A tally closes after two minutes
-  idle, or 15 minutes into a run, and is dated by its last request. A
-  tally that spans his leaving counts wholly by that date: to the away
-  budget when its last request came after he left. That is how
-  `chargeFollowUp` counts a follow-up (`followup.go:360-372`).
-
-  **Reset.** Any attach starts the count again, even one of a few
-  seconds. Going to a session only to look gives its writers a fresh
-  away budget. That is accepted: he has been there, and could have
-  stopped what it was doing.
+- **The away budget: removed on his word.** A budget for a conversation
+  and all it makes from his leaving to his next attach was designed and
+  built in slice 2 (`sessions.attended.awayBudget`: children and raises
+  reserved out of what is left, spent decided by use, the turn cut and
+  the pod ended past it, messages waiting as `away-spent` with the
+  sender told once, the count reset at his attach and the waiting
+  messages routed again). The owner removed it on 2026-12-09, before
+  any of it was deployed: his conversations have no budget while he is
+  away, like any of his tasks. It is later work (see "Later" below), and its
+  design is in this record's history at the commits of slice 2 and its
+  two reviews. Without it, a writer's message wakes a headless turn of
+  his conversation as it reaches a desk session today, and what that
+  turn spends is bounded only by the child cap and the account's
+  windows.
 - **Children.** A child of a task with no budget may today ask any
   budget (`records/service.go:883-899` reserves only under a parent with
   one; `limits.go:217` says "you may give it what the work needs"). Under
@@ -526,7 +482,7 @@ measures it. A session suspended for more than an hour has lost its
 cache, as above.
 
 `sessions.attended.*` are new settings of the chart: grace, coldAfter,
-podDeadline, maxRunning and awayBudget. The hand-over at compactions,
+podDeadline and maxRunning. The hand-over at compactions,
 the compaction before the lapse and the nudge are off for conversations,
 with no setting.
 
@@ -627,13 +583,28 @@ The account `agent-desk` stays, rendered by the new entry (section 2).
 - He starts, leaves and comes back to sessions with the desk's reach,
   and no pod stands between them.
 - A message from the platform wakes one of his sessions headless, as it
-  reaches a desk session today, within the away budget.
+  reaches a desk session today, with no budget of its own (the away
+  budget was removed on his word).
 - Work he hands to the background is a child: bounded, settled with the
   conversation, and its end wakes it.
 - Two agents with the desk's reach exist until the desk retires.
 - Not proven until slice 5: auto mode in a conversation's headless turn,
   the time to install plugins and to restore a cold conversation, and
   the installation's plugins in a fresh home.
+
+## Later
+
+- **The away budget** (removed on the owner's word, 2026-12-09): what a
+  conversation and all it makes may spend from his leaving to his next
+  attach, as slice 2 built it and its reviews settled it: a grant
+  reserved out of what is left, spent decided by use (at most about
+  twice the budget, as its own turns may use what its children hold),
+  the turn cut and the pod ended past it (not a pod that came for him
+  and that he has not been at), messages waiting as `away-spent` with
+  the sender told once, and at his attach the count reset before what
+  waited is routed again.
+- A daily count of the wakes writers start in his conversations, like
+  `addsItems`.
 
 ## Implementation plan
 
@@ -666,30 +637,17 @@ about 20M).
 2. **Away.**
    - For conversations: no hand-over at compactions, `task handover`
      refused, no compaction before the lapse, no nudge.
-   - `sessions.attended.*` (grace, coldAfter, podDeadline, maxRunning,
-     awayBudget).
+   - `sessions.attended.*` (grace, coldAfter, podDeadline, maxRunning).
    - The pool `attended` for every pod of a conversation, not counted in
      `maxLive`; an attach to a full pool suspending the oldest pod nobody
      is attached to and not in a turn.
    - The child cap under a task with no budget, at creation and at
      extension (`parentMay`), for every lifecycle agent.
-   - The away budget as a tree budget while he is away: children and
-     extensions reserved out of it; the cut, ending the pod; routing's
-     check before `Running`, its wait kind `away-spent` and the sender's
-     notice, told once (its `message.waited` claimed at once, which
-     `tellWaited` then passes over); at his attach the count reset, then
-     `RouteWaiting`.
+   - The away budget was built here and removed on the owner's word
+     (2026-12-09), before it was deployed: later work.
 
    As built: the pool `attended` is made only where an attended agent
-   is. A spent conversation is also passed over by `Revive` (a failed
-   turn is not retried while he is away). The cut sets the session's
-   `Cut` (`away budget: ...`), so its ended turn is not counted as
-   failed; his attach lifts it. A pod woken for him (an attach wake)
-   that he has not been at since it came is not ended at the away
-   budget: his attach lifts it all. Once he has left it, it is cut as
-   any other. His own message
-   to a spent conversation waits for his attach too: only his attach
-   starts the count again, and `carman go` to it is how he goes on.
+   is.
 
    Files: `records/handover.go`, `limits.go`, `service.go`,
    `followup.go`, `runner/revive.go`, `runner.go`, `attach.go`, `tiers`,
@@ -734,9 +692,7 @@ about 20M).
    cheapest-model run under auto. It checks:
    - `--new`, talk, leave, and the pod gone after the grace;
    - a timed message and a platform message, each waking it headless;
-   - a child made while away, drawing on the away budget;
-   - a writer's message to a conversation whose away budget is spent,
-     waiting, and given to it at his attach;
+   - a child made while he is away, held to the child cap;
    - a child as itself and a child for the lead, each end waking it;
    - an attach while the pool is full of conversations in their grace;
    - a cold conversation restored at attach, timed;
@@ -752,7 +708,7 @@ about 20M).
 About 84M in all for slices 1 to 5. The design review's findings added
 about 10M (92M); the owner's answers took the hold and `attachedEnv`
 out (about 12M less, 80M); the second review's, the away budget as a
-tree budget and its wait, about 4M.
+tree budget and its wait, about 4M, since removed on his word.
 Slices 1 to 3 change nothing for an agent that is not attended, except
 the child cap of slice 2: a child that an agent's session makes under
 the owner's task with no budget is held to the ceiling, where today it

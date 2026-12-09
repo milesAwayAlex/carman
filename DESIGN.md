@@ -889,20 +889,9 @@ pod of it woken longest ago that nobody is attached to, in no turn and
 running no registered command: the dispatcher asks it (`Session.Yield`,
 one per attach wake, `Wake.Room`) and its supervisor ends it only if it
 is still idle; or the wake says which pods hold the pool. Without that
-pool a conversation's pods are in the sessions' pool. From his leaving
-(`Session.Away`) to his next attach, what a conversation gives children
-(made, or raised by its session) is reserved out of what is left of
-`sessions.attended.awayBudget` (less its use and what its children
-hold; `Task.AwayOf`, `AwayBase`, `AwayUsed`), each at most the child
-cap; it is spent when its own use and its counted children's reach the
-budget, so delegating what is left does not stop it (the bound is at
-most twice the budget). Then the minute's look marks it spent and ends
-its pod (not one woken for him that he has not been at yet), its turn cut, not failed, and routing
-does not wake it: a message waits as `away-spent`,
-its sender told at once and once (the send's answer, or a message from
-the dispatcher where it was routed later; its `message.waited` claimed so
-the ten-minute notice passes over it), and is routed again at his attach,
-after the count is reset. Under any task with no budget, a child an
+pool a conversation's pods are in the sessions' pool. A conversation
+has no budget, while he is there or away (an away budget was built and
+removed on his word, ADR 0118 "Later"). Under any task with no budget, a child an
 agent's session makes or raises gets at most its agent's `addsBudget`,
 else `sessions.messageBudget`; the owner's are not capped. Its account
 is a later slice of the ADR.
