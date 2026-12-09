@@ -783,7 +783,12 @@ func (s *Supervisor) prompt(first bool, msgs message.Taken) string {
 		if t.Done != "" {
 			fmt.Fprintf(&b, "Done when: %s\n", t.Done)
 		}
-		if t.Creator != "" {
+		switch {
+		case t.AddedBy != "":
+			// The owner's queue sent it, but an agent added it: the agent's
+			// request on his behalf, not his word (ADR 0117).
+			fmt.Fprintf(&b, "Given by: %s on behalf of owner (an item it added to the owner's queue%s)\n", t.AddedBy, prefixed(", from session ", t.AddedSession))
+		case t.Creator != "":
 			fmt.Fprintf(&b, "Given by: %s%s\n", t.Creator, prefixed(" on behalf of ", t.OnBehalf))
 		}
 		if t.Follows != "" {

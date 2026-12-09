@@ -230,7 +230,15 @@ Built so far:
   its grant), and adds items, only for itself or one whose `writtenBy` names it, and only the owner's task may
   have no budget: anyone else's naming none gets
   `sessions.messageBudget`, or its share of its parent's (ADR
-  0115, proposed).
+  0115, proposed). Its top-level tasks, items and messages' tasks are
+  within `addsBudget` on its entry; another agent's message to a
+  lifecycle agent by name is a task under the sender's `addsItems`,
+  refused without one, and a lifecycle session's to its own agent is
+  refused (a child, or its own session for a reminder); a vouched brief
+  is not counted. A queue item's task says the agent that added it, and
+  a top-level task tells the session that made it, or added its item,
+  when it ends, by a message that never waits. A standing agent's pod
+  names its session to make a task (ADR 0117, proposed).
 - The model's credential at the proxy (ADR 0050): with
   `agent.modelCredential: proxy` agent pods hold a placeholder, and a meter
   beside the proxy puts the credential on each request to the model. It

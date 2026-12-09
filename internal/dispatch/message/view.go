@@ -145,7 +145,10 @@ func (s *Service) Status(ctx context.Context, c Caller, id string) (Status, erro
 			_ = json.Unmarshal(r.Data, &st.Message)
 			st.State = map[string]string{TypeSent: "waiting", TypeRefused: "refused"}[r.Type]
 		case TypeDelivered:
-			if st.State == "waiting" {
+			var d Delivery
+			if st.State == "waiting" && json.Unmarshal(r.Data, &d) == nil && d.How == NotTold {
+				st.State = "not told"
+			} else if st.State == "waiting" {
 				st.State = "delivered"
 			}
 		case TypeUndelivered:

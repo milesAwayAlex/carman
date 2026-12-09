@@ -105,7 +105,15 @@ func (s *Service) Attending(ctx context.Context, c Caller) (Attend, error) {
 		}
 		a := Awaited{Name: n, Session: byName[n][0].ID, Cwd: byName[n][0].Cwd}
 		for _, r := range recs {
+			// One that never waits opens nothing (ADR 0117).
+			var m Message
+			if json.Unmarshal(r.Data, &m) == nil && m.IfRunning {
+				continue
+			}
 			a.Messages = append(a.Messages, r.Subject)
+		}
+		if len(a.Messages) == 0 {
+			continue
 		}
 		out.Waiting = append(out.Waiting, a)
 	}

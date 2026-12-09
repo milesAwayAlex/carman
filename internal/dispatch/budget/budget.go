@@ -191,6 +191,10 @@ type Service struct {
 	// owner's behalf, each with how many it may add in a day (ADR
 	// 0095). Nobody unless named.
 	Adders map[string]Grant
+	// MessageBudget is the budget of a lifecycle task that names none
+	// (sessions.messageBudget; DefaultMessageBudget when zero): an
+	// agent's item under addsBudget that names none takes the lesser.
+	MessageBudget int64
 	// Strongest is the model the queue runs a hard item on: an agent's
 	// item that names it is hard.
 	Strongest string
@@ -308,10 +312,37 @@ func orElse(s, alt string) string {
 func known(c message.Caller) bool { return owns(c) || (c.Agent != "" && c.Pod != "") }
 
 // Grant is how many items an agent may add in any 24 hours, and how many
-// of those may be hard (for the strongest model).
+// of those may be hard (for the strongest model); Budget is the largest
+// budget, in weighted tokens, of an item, top-level task or message's
+// task it makes (addsBudget, ADR 0117), zero for no ceiling.
 type Grant struct {
-	Items int `json:"items"`
-	Hard  int `json:"hard,omitempty"`
+	Items  int   `json:"items"`
+	Hard   int   `json:"hard,omitempty"`
+	Budget int64 `json:"budget,omitempty"`
+}
+
+// DefaultMessageBudget is a message's task's budget where the
+// installation names none (sessions.messageBudget).
+const DefaultMessageBudget = 20_000_000
+
+// Capped is the budget an agent with this grant gives what it makes,
+// having asked for asked (zero: none): refused past the ceiling, and the
+// lesser of the ceiling and the default where it asked none. The error
+// is the refusal's words, for the caller to wrap.
+func (g Grant) Capped(asked, byDefault int64) (int64, error) {
+	if g.Budget <= 0 {
+		return asked, nil
+	}
+	if asked > g.Budget {
+		return 0, fmt.Errorf("a budget of %d weighted tokens is more than the installation lets this agent give what it makes on the owner's behalf (addsBudget: %d); name less, or ask the owner", asked, g.Budget)
+	}
+	if asked == 0 {
+		if byDefault <= 0 {
+			byDefault = DefaultMessageBudget
+		}
+		return min(g.Budget, byDefault), nil
+	}
+	return asked, nil
 }
 
 // strong says whether an item is for the strongest model: marked hard,
@@ -680,6 +711,13 @@ func (s *Service) change(ctx context.Context, c message.Caller, by string, ch Ch
 			}
 			if hard && nHard >= grant.Hard {
 				return Item{}, fmt.Errorf("%w: %s has added %d items for the strongest model in the last 24 hours, as many as the installation lets it (addsHardItems: %d); add it without --hard, or ask the owner", ErrForbidden, ch.Who, nHard, grant.Hard)
+			}
+			// Within its ceiling (addsBudget, ADR 0117), for an agent whose
+			// runs are tasks: a job agent's run has no budget to give.
+			if to == "" || s.Tasks == nil || s.Tasks(to) {
+				if ch.Budget, err = grant.Capped(ch.Budget, s.MessageBudget); err != nil {
+					return Item{}, fmt.Errorf("%w: %v", ErrForbidden, err)
+				}
 			}
 			if err := s.record(ctx, TypeAdds, ch.Who, st.seq, struct{}{}); err != nil {
 				return Item{}, err

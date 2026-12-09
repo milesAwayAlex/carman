@@ -33,6 +33,9 @@ type fakeLifecycle struct {
 	latest   map[string]string
 	refuse   map[string]string
 	resumed  []string
+	// forbid: a message that starts under its sender's grant is refused,
+	// saying this (ADR 0117).
+	forbid string
 }
 
 func (f *fakeLifecycle) retry() error {
@@ -55,6 +58,9 @@ func (f *fakeLifecycle) FromMessage(_ context.Context, m message.Message, agent 
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.forbid != "" && message.StartsUnderGrant(m) {
+		return "", "", fmt.Errorf("%w: %s", message.ErrForbidden, f.forbid)
+	}
 	f.made = append(f.made, m.ID)
 	if f.full {
 		return "", "t1", nil

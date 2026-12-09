@@ -429,9 +429,14 @@ if command -v helm >/dev/null; then
         grep -A1 'name: DISPATCHER_ITEM_ADDERS' | grep -F 'value: "{\"a\":{\"hard\":2,\"items\":10},\"b\":{\"items\":2}}"' >/dev/null || { echo "the chart does not hand the dispatcher the agents that may add items, with their counts and hard counts" >&2; exit 1; }
     ! "${render[@]}" --set-json 'agents=[{"name":"a","interactive":true},{"name":"b","routines":["x"]}]' | grep -q DISPATCHER_ITEM_ADDERS ||
         { echo "the chart lets an agent add items that no entry named" >&2; exit 1; }
-    # A hard count (addsHardItems) is a part of addsItems: not without it, not more.
+    # A ceiling on its budgets (addsBudget, ADR 0117) goes with the grant.
+    "${render[@]}" --set-json 'agents=[{"name":"a","interactive":true,"addsItems":10,"addsBudget":50000000}]' |
+        grep -A1 'name: DISPATCHER_ITEM_ADDERS' | grep -F 'value: "{\"a\":{\"budget\":50000000,\"items\":10}}"' >/dev/null || { echo "the chart does not hand the dispatcher an agent's addsBudget with its grant" >&2; exit 1; }
+    # A hard count (addsHardItems) is a part of addsItems: not without it,
+    # not more; a ceiling (addsBudget) is on a grant, and a whole number.
     for bad in '"addsItems":0' '"addsItems":-1' '"addsItems":1.5' '"addsItems":"10"' '"addsItems":true' \
-        '"addsHardItems":1' '"addsItems":2,"addsHardItems":3' '"addsItems":2,"addsHardItems":0' '"addsItems":2,"addsHardItems":true'; do
+        '"addsHardItems":1' '"addsItems":2,"addsHardItems":3' '"addsItems":2,"addsHardItems":0' '"addsItems":2,"addsHardItems":true' \
+        '"addsBudget":1000' '"addsItems":2,"addsBudget":0' '"addsItems":2,"addsBudget":"20M"' '"addsItems":2,"addsBudget":1.5'; do
         if "${render[@]}" --set-json "agents=[{\"name\":\"a\",\"interactive\":true,$bad}]" >/dev/null 2>&1; then
             echo "the chart renders $bad" >&2; exit 1
         fi
@@ -641,7 +646,7 @@ if command -v helm >/dev/null; then
         "${known[@]}" -f "$values" >/dev/null || { echo "the chart refuses the repository's own values: $values" >&2; exit 1; }
     done
     said="$("${known[@]}" --set-json 'agents=[{"name":"job","routines":["x"],"storge":"1Gi","modle":"m"},{"name":"desk","interactive":true,"permisionMode":"auto"}]' 2>&1 >/dev/null || true)"
-    grep -q 'agent job: modle, storge' <<<"$said" && grep -q 'agent desk: permisionMode' <<<"$said" && grep -q "An agent's entry has: addsHardItems, addsItems, autoCompactWindow, " <<<"$said" && grep -q "a job also: after, " <<<"$said" ||
+    grep -q 'agent job: modle, storge' <<<"$said" && grep -q 'agent desk: permisionMode' <<<"$said" && grep -q "An agent's entry has: addsBudget, addsHardItems, addsItems, autoCompactWindow, " <<<"$said" && grep -q "a job also: after, " <<<"$said" ||
         { echo "the chart does not refuse the words it does not know on agents' entries, each with its agent: $said" >&2; exit 1; }
     said="$("${known[@]}" --set dreamer.modle=x 2>&1 >/dev/null || true)"
     grep -q 'dreamer: modle' <<<"$said" || { echo "the chart does not refuse a word it does not know of the dreamer: $said" >&2; exit 1; }

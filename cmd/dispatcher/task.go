@@ -402,6 +402,13 @@ func printShown(w io.Writer, sh records.Shown, now time.Time) {
 	if t.OnBehalf != "" && t.OnBehalf != t.Creator {
 		fmt.Fprintf(w, " on behalf of %s", t.OnBehalf)
 	}
+	if t.AddedBy != "" {
+		// An item an agent added: its request, not the owner's word (ADR 0117).
+		fmt.Fprintf(w, "; an item added by %s", t.AddedBy)
+		if t.AddedSession != "" {
+			fmt.Fprintf(w, " (session %s)", t.AddedSession)
+		}
+	}
 	fmt.Fprintf(w, ", %s ago\n", ageShort(now.Sub(t.Created)))
 	if t.Parent != "" {
 		fmt.Fprintf(w, "  child of %s (depth %d)", t.Parent, t.Depth)

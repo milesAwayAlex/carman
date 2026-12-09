@@ -256,9 +256,28 @@ func (s *Service) FromDispatcher(ctx context.Context, to, body string, because C
 	return s.fromDispatcher(ctx, to, body, because)
 }
 
+// FromDispatcherIfRunning sends a message from the dispatcher that never
+// waits (ADR 0117): to a session running, delivered as any message is; to
+// one that is not, recorded as not told, and nothing opens, wakes or
+// resumes a session for it.
+func (s *Service) FromDispatcherIfRunning(ctx context.Context, to, body string) error {
+	if kind, _ := Split(to); kind != "session" {
+		return fmt.Errorf("%w: a message that never waits is for a session", ErrInvalid)
+	}
+	return s.fromDispatcherOf(ctx, Message{To: to, Body: body, IfRunning: true}, Cause{})
+}
+
+// NotTold is how a message that never waits is marked delivered to a
+// session that was not running: it was not told.
+const NotTold = "not-told"
+
 // fromDispatcher sends a message from the dispatcher itself.
 func (s *Service) fromDispatcher(ctx context.Context, to, body string, because Cause) error {
-	m := Message{ID: newID(), From: "dispatcher", Agent: "dispatcher", To: to, Sent: s.now().UTC(), Body: body}
+	return s.fromDispatcherOf(ctx, Message{To: to, Body: body}, because)
+}
+
+func (s *Service) fromDispatcherOf(ctx context.Context, m Message, because Cause) error {
+	m.ID, m.From, m.Agent, m.Sent = newID(), "dispatcher", "dispatcher", s.now().UTC()
 	if because != (Cause{}) {
 		m.Because = &because
 	}
@@ -338,7 +357,8 @@ func (s *Service) unheard(ctx context.Context, c Caller, running []Session) ([]U
 		u := Unheard{Session: x.ID, Name: x.Name}
 		for _, r := range recs {
 			var m Message
-			if json.Unmarshal(r.Data, &m) == nil && s.now().Sub(m.Sent) >= UnheardGrace {
+			// One that never waits is nobody's to give a turn for (ADR 0117).
+			if json.Unmarshal(r.Data, &m) == nil && !m.IfRunning && s.now().Sub(m.Sent) >= UnheardGrace {
 				u.Messages = append(u.Messages, m.ID)
 			}
 		}

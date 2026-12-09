@@ -495,3 +495,48 @@ func TestR2AQueuedItemGoesToTheAgentItNames(t *testing.T) {
 		t.Errorf("the lead's item's task, put back: %s", tk.State)
 	}
 }
+
+// TestR2AMessagesTaskIsGivenByWhoAskedForIt (ADR 0117): another agent's
+// message makes a task under its grant, made by that agent on the owner's
+// behalf, or is refused as forbidden, which the router does not try
+// again; a queue item an agent added makes the owner's task, which says
+// who added it; a vouched brief makes one as before.
+func TestR2AMessagesTaskIsGivenByWhoAskedForIt(t *testing.T) {
+	ctx := context.Background()
+	w := &sessionRunning{cfg: runner.Config{Agents: map[string]bool{"lead": true}}}
+	rec := &records.Service{Store: records.NewMemory(), Creators: map[string]budget.Grant{"desk": {Items: 1, Budget: 8_000_000}},
+		Writers: map[string][]string{"lead": {"desk", "trial"}}}
+	rec.Starter = &fakeBegin{rec: rec}
+	w.records.Store(rec)
+	desks := message.Message{ID: "1209-0100-000001", From: "session/sess-d", Agent: "desk", To: "agent/lead", Body: "Lead this"}
+	_, id, err := w.FromMessage(ctx, desks, "lead")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tk, _, _ := rec.Task(ctx, id)
+	if tk.Creator != "agent/desk" || tk.CreatorSession != "sess-d" || tk.OnBehalf != message.Owner || tk.Budget != 8_000_000 {
+		t.Errorf("the desk's message's task: %+v", tk)
+	}
+	for _, m := range []message.Message{
+		{ID: "1209-0100-000002", From: "session/sess-d", Agent: "desk", To: "agent/lead", Body: "past its count"},
+		{ID: "1209-0100-000003", From: "session/sess-a", Agent: "trial", To: "agent/lead", Body: "no grant"},
+	} {
+		if _, _, err := w.FromMessage(ctx, m, "lead"); !errors.Is(err, message.ErrForbidden) || errors.Is(err, message.ErrRetry) {
+			t.Errorf("%s: %v; want forbidden, for good", m.Body, err)
+		}
+	}
+	item := message.Message{ID: "1209-0100-000004", From: message.Owner, To: "agent/lead", Body: "an item", AddedBy: "desk", AddedSession: "sess-q"}
+	if _, id, err = w.FromMessage(ctx, item, "lead"); err != nil {
+		t.Fatal(err)
+	}
+	if tk, _, _ := rec.Task(ctx, id); tk.Creator != message.Owner || tk.AddedBy != "agent/desk" || tk.AddedSession != "sess-q" {
+		t.Errorf("an item's task: %+v", tk)
+	}
+	brief := message.Message{ID: "1209-0100-000005", From: "session/sess-a", Agent: "trial", To: "agent/lead", Body: "a brief", Vouched: true}
+	if _, id, err = w.FromMessage(ctx, brief, "lead"); err != nil {
+		t.Fatalf("a vouched brief: %v", err)
+	}
+	if tk, _, _ := rec.Task(ctx, id); tk.Creator != "session/sess-a" || tk.OnBehalf != "" {
+		t.Errorf("a vouched brief's task: %+v", tk)
+	}
+}

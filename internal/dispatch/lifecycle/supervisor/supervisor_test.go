@@ -799,3 +799,16 @@ func TestR6_APodWhoseSessionEndedWaitsForItsReports(t *testing.T) {
 		t.Errorf("reports sent before the pod ended: %s", got)
 	}
 }
+
+// TestR2TheFirstTurnSaysAnItemsGiver (ADR 0117): the task of a queue item
+// an agent added is the owner's by its creator, and its first turn says it
+// was given by that agent on the owner's behalf, not by the owner.
+func TestR2TheFirstTurnSaysAnItemsGiver(t *testing.T) {
+	s, d, h := newSupervisor(t, runner.Start)
+	d.reply.Task.AddedBy, d.reply.Task.AddedSession = "agent/desk", "sess-q"
+	wait(t, run(t, s), 5*time.Second)
+	p := h.all()[0].Prompt
+	if !strings.Contains(p, "Given by: agent/desk on behalf of owner (an item it added to the owner's queue, from session sess-q)") || strings.Contains(p, "Given by: owner") {
+		t.Errorf("the first turn of an item an agent added:\n%s", p)
+	}
+}
