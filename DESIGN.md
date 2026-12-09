@@ -1296,13 +1296,16 @@ which are the weakest parts. Three things are meant to keep that manageable:
   owner's list that waits and sends it, as the owner, to its agent, as
   many at once as it is told: the agent the item names, one of the
   agents the installation lists (`queue.agents`, each taking messages),
-  or else the queue's own (`queue.agent`; ADR 0117, proposed). The
-  agent is recorded on the item as the queue starts it, and in
-  `queue.started`; it is that agent's work to finish while the queue
-  still sends to it, and an item for an agent taken off the list fails,
-  saying so. An item may name its task's budget (`--budget`), which the
-  queue's message carries (only the queue's) to the task a lifecycle
-  agent makes of it; the run is given its model (not the
+  or else the queue's own (`queue.agent`; ADR 0117, proposed) as it is
+  when the item starts. An agent's item that names none names the agent
+  its grant was checked for (ADR 0115). Where the queue sent an item is
+  recorded apart from what it named (`sent_to`, and `queue.started`); it
+  is that agent's work to finish while the queue still sends to it, and
+  an item for an agent taken off the list waits, its held reason saying
+  so; an installation where an agent's `addsItems` could add for no
+  agent fails to render. An item may name its task's budget
+  (`--budget`), for a lifecycle agent only, which the queue's message
+  carries (only the queue's) to the task that agent makes of it; the run is given its model (not the
   strongest unless the item is hard or names one), and is not started
   while its model is refused, a weekly window of the account held is
   ahead of its line (ADR 0060), or its five-hour window at the plan's
