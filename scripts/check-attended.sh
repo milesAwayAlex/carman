@@ -14,7 +14,7 @@
 #   1. carman go --new plan opens a conversation and attaches him: its pod
 #      in the pool `attended`, with the attended grace; the plugin set up
 #      (its time from the pod's log) and started; the one that is not
-#      there shown to him;
+#      there on the session's record;
 #   2. he talks: the turn asks for a timed message; he leaves; the pod
 #      ends the attended grace after he left;
 #   3. the timed message wakes it headless; that turn makes a child as
@@ -23,11 +23,13 @@
 #   4. news, given a message, writes to aide/plan; that wakes it headless;
 #      the turn makes a child for the lead, whose end wakes it, and it
 #      collects it; the conversation is one session all along;
-#   5. with conversations `one` (he left it) and `two` (he is at it)
-#      holding the pool of two, carman go plan asks one's idle pod to end,
-#      which it does before its grace, and he is at plan, resumed;
+#   5. with conversations `one` (he talked in it and left it) and `two`
+#      (he is at it) holding the pool of two, carman go plan asks one's
+#      idle pod to end, which it does before its grace, two's pod still
+#      running and attended, and he is at plan, resumed;
 #   6. one goes cold (its volume copied to the store); carman go one
-#      restores it and attaches him, timed;
+#      restores it and attaches him, timed, with the mark its turn left
+#      on its volume and the turn on his screen;
 #   7. carman go --close finishes the conversations.
 # Not tried here: node directories (the sandbox refuses hostPath volumes,
 # ADR 0112), and the installation's own plugins, whose marketplace a
@@ -491,16 +493,21 @@ PY
     grep -qE '/200:' <<<"$(tr ' ' '\n' <<<"$sent")" ||
         inconclusive "none of the classifier's requests was answered (sent on, by model/status: $sent): a model the meter for trials does not allow is the owner's to add"
     grep -qE '^attached ran' <<<"$calls" || die "the act he asked for at his terminal did not run: $(grep -E '^attached ' <<<"$calls")"
-    step "the act he asked for at his terminal ran, judged by the classifier"
+    answered="$(tr ' ' '\n' <<<"$sent" | sed -n 's|^\([^/]*\)/200:.*|\1|p' | sort -u | tr '\n' ' ' | sed 's/ $//')"
+    refused="$(tr ' ' '\n' <<<"$sent" | grep -v '/200:' | grep -v '^$' | tr '\n' ' ' | sed 's/ $//')"
+    deciding="judged by the classifier with ${answered} answering${refused:+; not answered: ${refused}}"
+    step "the act he asked for at his terminal ran, $deciding"
     grep -qE '^headless ran' <<<"$calls" || die "the act a writer's message asked for in a headless turn did not run: $(grep -E '^headless ' <<<"$calls")"
-    step "the act a writer's message asked for in a headless turn ran, judged by the classifier (asked, by model: $classifier; sent on, by model/status: $sent)"
+    step "the act a writer's message asked for in a headless turn ran, $deciding (asked, by model: $classifier)"
     carman go --close plan >/dev/null || die "carman go --close plan failed"
-    echo "check-attended: a conversation in auto, its classifier on the model, at his terminal and headless, in the trial $name; kept in $keepdir"
+    what="what auto mode allows with ${answered} deciding"
+    [ -z "$refused" ] || what="$what; not what it allows where the models it was refused ($refused) answer too, as they do on the installation"
+    echo "check-attended: a conversation in auto, at his terminal and headless, both acts ran; this shows $what; in the trial $name; kept in $keepdir"
     exit 0
 fi
 
 # 1. He opens a conversation: its pod in the attended pool, the plugin
-# set up and started, the one that is not there shown to him.
+# set up and started, the one that is not there on the session's record.
 opened="$(now)"
 go_in a --new plan
 cv="$(conversation plan)"
@@ -531,18 +538,18 @@ step "the plugin was installed (${setup#agent: }) and the harness started it (it
 
 # 2. He talks; the turn asks for a timed message; he leaves.
 child_self="$(printf '%s\n' 'set -e' 'dispatcher task finish "$DISPATCHER_SESSION_NAME" done "SELF-CHILD-DONE by its own session"' | use "given a task by the dispatcher")"
-child_lead="$(printf '%s\n' 'set -e' 'echo "lead: $AGENT_NAME" > /session/work/who' 'dispatcher task finish "$DISPATCHER_SESSION_NAME" done "LEAD-CHILD-DONE by the lead"' | use "given a task by the dispatcher")"
+child_lead="$(printf '%s\n' 'set -e' 'dispatcher task finish "$DISPATCHER_SESSION_NAME" done "LEAD-CHILD-DONE by the lead"' | use "given a task by the dispatcher")"
 collect() {  # TITLE: the conversation's child of that title, collected
     printf 'set -e\nc="$(dispatcher task show %s --json | python3 -c '"'"'import json, sys\nprint([c["id"] for c in json.load(sys.stdin)["children"] if c["title"] == sys.argv[1]][0])'"'"' %q)"\ndispatcher task settle "$c" collect\necho "collected %s" >> /session/work/mark\n' "$task" "$1" "$1"
 }
 script \
-    "AIDE-TALK" "$(printf 'set -e\necho "talk $(date -u +%%FT%%TZ)" > /session/work/mark\ndispatcher send --at 1m session/%s "TIMED-WAKE: the wake this conversation asked for"\n' "$session")" \
+    "AIDE-TALK" "$(printf 'set -e\necho "talk $(date -u +%%FT%%TZ)" > /session/work/mark\ndispatcher send --at 2m session/%s "TIMED-WAKE: the wake this conversation asked for"\n' "$session")" \
     "TIMED-WAKE" "$(printf 'set -e\necho "timed $(date -u +%%FT%%TZ)" >> /session/work/mark\ndispatcher task create "a child of its own" --done "its own session finishes it" --brief - <<'"'"'BRIEF'"'"'\nThe trial child, scripted for the stand-in.\n%s\nBRIEF\n' "$child_self")" \
     "SELF-CHILD-DONE" "$(collect "a child of its own")" \
     "PLATFORM-WORDS" "$(printf 'set -e\necho "platform $(date -u +%%FT%%TZ)" >> /session/work/mark\ndispatcher task create "for the lead" --agent lead --done "the lead finishes it" --brief - <<'"'"'BRIEF'"'"'\nThe trial child for the lead, scripted for the stand-in.\n%s\nBRIEF\n' "$child_lead")" \
     "LEAD-CHILD-DONE" "$(collect "for the lead")"
 sleep 5
-typed a "AIDE-TALK: keep a mark, and wake yourself in a minute."
+typed a "AIDE-TALK: keep a mark, and wake yourself in two minutes."
 await 120 lifecycle.session.idle "$session" >/dev/null
 for _ in $(seq 20); do in_pod "$pod" 'grep -q ^talk /session/work/mark' 2>/dev/null && break; sleep 2; done
 in_pod "$pod" 'grep -q ^talk /session/work/mark' || die "the turn he typed did not run"
@@ -554,6 +561,7 @@ left="$(await 180 lifecycle.session.left "$session")"
 hot="$(await 180 lifecycle.session.hot "$session")"
 waited="$(apart "$closed" "$(at "$hot")")"  # the pod sees him gone some seconds after
 [ "$waited" -ge 44 ] || die "suspended ${waited}s after he left, before the attended grace"
+[ "$waited" -le 75 ] || die "suspended ${waited}s after he left: past the attended grace (45 s) and the 15 to 20 s the pod takes to see him gone"
 gone "$session" || die "the session is hot and its pod still runs"
 step "he left at $closed; the pod recorded it at $(at "$left"), and ended ${waited}s after he left (the attended grace)"
 
@@ -604,6 +612,11 @@ go_in b --new two
 cv="$(conversation two)"
 read -r twotask two <<<"$cv"
 await 300 lifecycle.session.attached "$two" >/dev/null
+script "ONE-MARK" "echo ONE-MARK-WRITTEN > /session/work/mark-one && echo kept"
+n="$(count lifecycle.session.idle "$one")"
+typed a "ONE-MARK: keep a mark of this conversation."
+after 120 lifecycle.session.idle "$one" "$n" >/dev/null
+in_pod "$(pod_of "$one")" 'grep -qx ONE-MARK-WRITTEN /session/work/mark-one' || die "one's turn left no mark on its volume"
 sleep 5
 oneclosed="$(now)"
 leave a
@@ -615,9 +628,11 @@ step "with one (left) and two (he is at it) in the pool of two, carman go plan s
 onehot="$(await 120 lifecycle.session.hot "$one" "for the owner's attach")"
 early="$(apart "$oneclosed" "$(at "$onehot")")"
 [ "$early" -lt 44 ] || die "one ended ${early}s after he left it: at its grace, not for his attach"
-[ "$(count lifecycle.session.hot "$two")" = 0 ] || die "two, which he is at, was suspended"
+[ "$(count lifecycle.session.hot "$two")" = 0 ] && [ "$(count lifecycle.session.left "$two")" = 0 ] || die "two, which he is at, was suspended or left"
 back="$(after 300 lifecycle.session.attached "$session" "$n")"
 on_screen a 120 "LEAD-CHILD-DONE"  # its latest turn: the conversation resumed
+"${kube[@]}" get pod "$(pod_of "$two")" -o 'jsonpath={.status.phase}' | grep -qx Running || die "two's pod is not running"
+[ "$(count lifecycle.session.left "$two")" = 0 ] || die "two's pod says he left it"
 step "one's pod ended for it ${early}s after he left it, before its grace; he was at plan $(apart "$asked" "$(at "$back")")s after he asked, on its conversation: $(breakdown "$session" "$asked" "$back")"
 leave a
 leave b
@@ -631,6 +646,9 @@ asked="$(now)" n="$(count lifecycle.session.attached "$one")"
 go_in a one
 restored="$(await 300 lifecycle.session.restored "$one")"
 back="$(after 300 lifecycle.session.attached "$one" "$n")"
+in_pod "$(pod_of "$one")" 'grep -qx ONE-MARK-WRITTEN /session/work/mark-one' || die "the restored volume has not the mark one's turn left"
+on_screen a 120 "ONE-MARK"
+step "the restored volume has the mark one's turn left, and his screen its turn"
 step "carman go one restored it $(apart "$asked" "$(at "$restored")")s after he asked, and he was at it $(apart "$asked" "$(at "$back")")s after: $(breakdown "$one" "$asked" "$back")"
 leave a
 

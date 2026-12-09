@@ -45,6 +45,9 @@ func (e *Exec) Setup(ctx context.Context) (SetUp, error) {
 	setup := e.shell(ctx, "agent_setup")
 	// Its stdout and stderr are copied at once: one write at a time.
 	log := &oneAtATime{w: e.Out}
+	if e.Out == nil {
+		log.w = io.Discard
+	}
 	setup.Stdout = log
 	var said bytes.Buffer
 	setup.Stderr = io.MultiWriter(log, &said)

@@ -733,10 +733,35 @@ about 20M).
    `claude-sonnet-5`; with the cheapest answered and `claude-sonnet-5`
    refused by the meter for trials, an act he asked for at his terminal
    and one a writer's message asked for in a headless turn both ran.
-   A run's cost at the meter for trials: two answered requests of the
-   cheapest model, about 95,000 tokens of a cached prompt (written once,
-   then read), about $0.01 at list price on the first run and $0.001
-   on the next.
+   That shows what auto mode allows with the cheapest model deciding,
+   not what it allows on the installation, where `claude-sonnet-5`
+   answers too; the check's last line names the models that answered
+   and those that were not. A run's cost at the meter for trials: two
+   answered requests of the cheapest model, about 95,000 tokens of a
+   cached prompt (written once, then read), about $0.01 at list price
+   on the first run and $0.001 on the next. A conversation the trial
+   restores from cold has a turn's mark on its volume, found again
+   after the restore.
+
+   What the trial does not try of slices 1 to 4 (the review of slice 5):
+   - slice 1: node directories and `Task.Dir` (the sandbox refuses
+     hostPath), the conversation's words at `SessionStart`, `task
+     finish` refused on a conversation's task to anyone but the owner,
+     and the peers query keeping a conversation's latest session (the
+     name `AGENT/NAME` in messages is tried);
+   - slice 2: no hand-over at compaction and no compaction before the
+     lapse (nothing compacts in the trial), `task handover` refused, no
+     nudge (the trial is shorter than the nudge's wait), `podDeadline`,
+     the attended pool outside `maxLive`, and the choice of the oldest
+     of several pods nobody is at (one is ever there);
+   - slice 3: a message to the attended agent by name refused, sent or
+     timed; the words of an unattended turn reaching it; "last
+     visited" in `carman go --list` and `carman top`; the tier and task
+     in `dispatcher peers` (a failed install on the record is tried);
+   - slice 4: the account (the sandbox has no cloud identity; the
+     render's tests cover it);
+   - of slice 5's own list: the installation's plugins (timed by hand,
+     above) and auto mode with every model of its classifier answering.
 6. **Owner-side.** The new entry, `for:` lists, skills' `for:`, the
    lead's and the platform's `writtenBy`, `sessions.attended`; deploy; the desk retired
    later, on his word. Outside this repository.
