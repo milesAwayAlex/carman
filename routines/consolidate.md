@@ -256,9 +256,9 @@ End with a short report:
 - questions only a person can answer (see "Two entries that disagree"),
   under a heading that reads exactly `Questions for the owner` on a line of
   its own, each question a numbered item (`1.`, `2.`). The owner is told of
-  a report whose heading has at least one such item. With no question,
-  leave the heading out (or put `None.` under it); do not name the heading
-  in a sentence;
+  a report with that heading and anything under it but a short "none".
+  With no question, leave the heading out (or put `None.` under it); do
+  not name the heading in a sentence;
 - what else you left alone, and why, including scoped entries that look as
   if they might apply everywhere;
 - how to undo the run: `cmem consolidate revert RUN 'REASON'`.

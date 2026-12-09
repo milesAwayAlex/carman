@@ -9,28 +9,45 @@ import (
 	"testing"
 )
 
-// TestR10QuestionsForTheOwner: a routine's report asks the owner something
-// only under a line that is the heading alone, with at least one item that
-// is a question; a report that says it has none, or names the phrase in a
-// sentence, asks nothing.
+// TestR10QuestionsForTheOwner: a routine's report asks the owner what is
+// under a heading "Question(s) for the owner" alone on its line (or going
+// on inline after a colon), up to the next heading, sent whole. It fails
+// toward sending: only an empty section, or a short one that begins with
+// none, n/a, nothing or no question(s), asks nothing. A report that names
+// the phrase in a sentence has no heading.
 func TestR10QuestionsForTheOwner(t *testing.T) {
+	long := "None of the entries disagree outright, but 20261204-235519-wolp and 20261128-073802-qbb5 say different things about the release train; which is right?"
 	for name, c := range map[string]struct {
 		report string
 		asks   []string // in what Questions gives; none: it gives nothing
 	}{
-		"numbered":         {"Did things.\n\n## Questions for the owner\n\n1. Which day?\n2. Keep it?\n\nUndo: cmem consolidate revert R", []string{"1. Which day?", "2. Keep it?"}},
-		"lettered":         {"Questions for the owner:\na. Production cadence: is it daily?\nb. Keep the old one?\n", []string{"a. Production cadence", "b. Keep the old one?"}},
-		"bulleted, bold":   {"**Questions for the owner**\n- Which day?\n", []string{"- Which day?"}},
-		"a later heading":  {"Questions for the owner\nnone\n\n## Questions for the owner\n1. Which?\n", []string{"1. Which?"}},
-		"none":             {"Did things.\n\n## Questions for the owner\n\nNone.\n", nil},
-		"none as an item":  {"## Questions for the owner\n- None\n- n/a\n", nil},
-		"(none)":           {"## Questions for the owner\n1. (none)\n", nil},
-		"inline none":      {"Did things.\n\nQuestions for the owner: none.\n", nil},
-		"no questions":     {"Did things. No questions for the owner.\n", nil},
-		"in prose":         {"Did things. I left out the heading Questions for the owner since I have none.\n- Kept the entry.\n", nil},
-		"a heading, prose": {"## Questions for the owner\nI have none this time.\n", nil},
-		"empty":            {"## Questions for the owner\n\n## Undo\ncmem consolidate revert R\n", nil},
-		"no heading":       {"Did things.\n", nil},
+		"numbered":            {"Did things.\n\n## Questions for the owner\n\n1. Which day?\n2. Keep it?\n\n## Undo\ncmem consolidate revert R", []string{"1. Which day?", "2. Keep it?"}},
+		"lettered":            {"Questions for the owner:\na. Production cadence: is it daily?\nb. Keep the old one?\n", []string{"a. Production cadence", "b. Keep the old one?"}},
+		"bulleted, bold":      {"**Questions for the owner**\n- Which day?\n", []string{"- Which day?"}},
+		"a later heading":     {"Questions for the owner\nnone\n\n## Questions for the owner\n1. Which?\n", []string{"1. Which?"}},
+		"a plain sentence":    {"## Questions for the owner\nShould the cadence be weekly?\n", []string{"Should the cadence be weekly?"}},
+		"inline":              {"Done.\n\nQuestions for the owner: should X be Y?\n", []string{"should X be Y?"}},
+		"inline, bold":        {"**Questions for the owner:** should X be Y?\n", []string{"should X be Y?"}},
+		"singular":            {"## Question for the owner\n1. Keep it?\n", []string{"1. Keep it?"}},
+		"a parenthetical":     {"## Questions for the owner (2)\n1. Keep it?\n2. Drop it?\n", []string{"1. Keep it?", "2. Drop it?"}},
+		"none, then more":     {"## Questions for the owner\n" + long + "\n", []string{"which is right?"}},
+		"prose, then items":   {"## Questions for the owner\nTwo things.\n\n1. Keep it?\n\n2. Drop it?\n", []string{"Two things.", "1. Keep it?", "2. Drop it?"}},
+		"none":                {"Did things.\n\n## Questions for the owner\n\nNone.\n", nil},
+		"none this run":       {"## Questions for the owner\n- None this run.\n", nil},
+		"no questions item":   {"## Questions for the owner\n- No questions for the owner.\n", nil},
+		"none this time":      {"## Questions for the owner\nNone this time.\n", nil},
+		"none as items":       {"## Questions for the owner\n- None\n- n/a\n", nil},
+		"(none)":              {"## Questions for the owner\n1. _none_\n", nil},
+		"nothing":             {"## Questions for the owner\nNothing to ask.\n", nil},
+		"none, then undo":     {"## Questions for the owner\nNone.\n\nUndo: cmem consolidate revert R 'why'\n", nil},
+		"none, then the rest": {"## Questions for the owner\nNone.\n\nLeft alone: three scoped entries that look as if they might apply everywhere, each kept as it was, since nothing says otherwise.\n\nTo undo: cmem consolidate revert R 'why'\n", nil},
+		"a labelled question": {"## Questions for the owner\n1. Keep it?\n\nRelease cadence: should it be weekly?\n\nTo undo: cmem consolidate revert R 'why'\n", []string{"1. Keep it?", "Release cadence: should it be weekly?"}},
+		"inline none":         {"Did things.\n\nQuestions for the owner: none.\n", nil},
+		"no questions":        {"Did things. No questions for the owner.\n", nil},
+		"in prose":            {"Did things. I left out the heading Questions for the owner since I have none.\n- Kept the entry.\n", nil},
+		"a sentence opening":  {"Questions for the owner were none this time.\n", nil},
+		"empty":               {"## Questions for the owner\n\n## Undo\ncmem consolidate revert R\n", nil},
+		"no heading":          {"Did things.\n", nil},
 	} {
 		got := Questions(c.report)
 		if len(c.asks) == 0 {

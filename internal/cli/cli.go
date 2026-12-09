@@ -159,8 +159,9 @@ capped, and can be reverted as a unit:
         result whatever is said after it; stated again, the new one stands.
   cmem routine-questions [FILE]
         Print a routine report's questions for the owner (FILE, or standard
-        input): the items under a line that is only the heading "Questions
-        for the owner". Prints nothing where there are none, or only "none".
+        input): the section under a line that is only the heading
+        "Question(s) for the owner", or goes on after its colon. Prints
+        nothing where there is none, or it is empty or a short "none".
   cmem consolidate revert RUN REASON...
         Undo everything a run did.
 

@@ -90,19 +90,32 @@ for routine in "$@"; do
     # Where it is a party to messages (ADR 0070), they
     # go to the owner as a message from its conversation instead: his
     # answer (dispatch reply) resumes that conversation as this agent.
-    # The questions are those under the heading alone, each an item, as
-    # the routines are told to write them (cmem routine-questions): a
-    # report that says it has none, or names the phrase in a sentence,
-    # asks nothing.
+    # The questions are the section under the heading "Questions for the
+    # owner" (cmem routine-questions): a report that says it has none, or
+    # names the phrase in a sentence, asks nothing. Where that rule cannot
+    # be run, it fails toward sending: a line that begins with the heading
+    # sends the report from there.
+    # questions: begin (scripts/test.sh runs this block alone)
     questions=""
-    [ "${CMEM_ROUTINE_TOOLS:-}" = all ] || questions="$(cmem routine-questions "$said" | head -c 60000)" ||
-        echo "run-routine: the report's questions for the owner could not be read" >&2
+    if [ "${CMEM_ROUTINE_TOOLS:-}" != all ]; then
+        if q="$(cmem routine-questions "$said")"; then
+            questions="$(printf '%s' "$q" | head -c 60000)"
+        else
+            echo "run-routine: cmem routine-questions failed; the report's questions are taken from the heading on" >&2
+            if grep -qiE '^[#*_ ]*questions? for the owner' "$said"; then
+                questions="$(printf '(The rule for reading questions could not be run, so this is the report from its heading on.)\n\n'
+                    sed -n '/^[#*_ ]*[Qq]uestions\{0,1\} for the owner/,$p' "$said" | head -c 60000)"
+            fi
+        fi
+    fi
+    # questions: end
     if [ -n "$questions" ] && [ "${DISPATCHER_HOOK:-}" = on ] && [ -r /var/run/secrets/dispatcher/token ]; then
         id="$(ls -t "$HOME"/.claude/projects/*/*.jsonl 2>/dev/null | head -1)"
         id="${session:-$(basename "${id:-}" .jsonl)}"
+        short="$(printf %s "$id" | cut -c1-8)"
         {
             # The first line is what the owner's notice says it is about.
-            printf 'The %s routine has questions for you (session %s)\n\n' "$routine" "$(printf %s "$id" | cut -c1-8)"
+            printf 'The %s routine has questions for you%s\n\n' "$routine" "${short:+ (session $short)}"
             printf 'Its report ends with questions only you can answer. Answer them with dispatch reply; a run resumed as %s, with its role, acts on what you say.\n\n' "${AGENT_NAME:-this agent}"
             printf '%s\n' "$questions"
         } | DISPATCHER_SESSION="$id" dispatcher send owner - ||
