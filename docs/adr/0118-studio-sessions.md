@@ -664,6 +664,20 @@ about 20M).
 
    Files: `message/message.go`, `supervisor`, `cmd/carman`,
    `cmd/dispatcher/messages.go`. About 10M.
+   As built: the refusal is `message/attended.go`, asked at the send
+   (before the writers' lists, so a vouched brief is refused too) and
+   when a timed message is asked for. "Anyone but the owner" means the
+   owner and his machine, as elsewhere here: his machine's message by
+   name is sent as the owner's. The words are `records.AwayWords` and
+   `ChildAwayWords`; the pod learns the conversation from the runner
+   (`PodReply.Conversation`, its task or an ancestor's name). A failed
+   install is read from `agent-env`'s own lines on set-up's stderr,
+   which still go to the pod's log; it is kept per pod
+   (`Session.Missing`, cleared by a pod that installed all). "Last
+   visited" is the latest `session.visited` of any of the
+   conversation's sessions, filled by the API's peers for the owner and
+   his machine; the visits themselves were already recorded by
+   `carman go`.
 4. **The account.** `account: AGENT` in the chart, the Job policy, the
    sandbox's binding, and the render's checks, `internal/chartcheck`.
    About 6M. The owner chose this (2026-12-09).

@@ -39,6 +39,9 @@ type AttachInfo struct {
 	Ready   bool   `json:"ready"`
 	Waiting string `json:"waiting,omitempty"`
 	Note    string `json:"note,omitempty"`
+	// Missing are the plugins this pod's set-up could not install, which
+	// the session goes on without (ADR 0118).
+	Missing []string `json:"missing,omitempty"`
 }
 
 // How long a terminal may be away before the person counts as gone (a
@@ -67,6 +70,8 @@ type attachState struct {
 	own    []int
 	// note is what the pod's first turn is to be told, for a person.
 	note string
+	// missing are the plugins this pod's set-up could not install.
+	missing []string
 }
 
 // attachAsked answers a person's terminal that asks to go in: open, about
@@ -99,7 +104,7 @@ func (s *Supervisor) attachAsked(session string) Response {
 	case a.closing:
 		return Response{Error: "this pod is ending (its grace passed with nothing for the session); go to the session again and it is woken for you"}
 	case a.open:
-		return Response{Attach: &AttachInfo{Ready: true, Note: s.noteForPerson()}}
+		return Response{Attach: &AttachInfo{Ready: true, Note: s.noteForPerson(), Missing: a.missing}}
 	}
 	a.wanted = true
 	waiting := "the session is being opened for you"
@@ -115,6 +120,14 @@ func (s *Supervisor) attachAsked(session string) Response {
 // was resumed or how long its start waited, for the person to read (with
 // s.mu held).
 func (s *Supervisor) noteForPerson() string { return s.attach.note }
+
+// keepMissing keeps what this pod's set-up could not install, for a
+// person who goes to the session.
+func (s *Supervisor) keepMissing(missing []string) {
+	s.mu.Lock()
+	s.attach.missing = missing
+	s.mu.Unlock()
+}
 
 // keepNote keeps what the pod's first turn is to be told, for a person.
 func (s *Supervisor) keepNote(resumed, waited string) {

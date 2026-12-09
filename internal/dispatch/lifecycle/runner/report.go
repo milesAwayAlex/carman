@@ -41,6 +41,9 @@ type Report struct {
 	Flags     []string `json:"flags,omitempty"`
 	MCP       []string `json:"mcp,omitempty"`
 	Message   string   `json:"message,omitempty"`
+	// Of pod: the plugins (or their marketplaces) its set-up could not
+	// install, which the session goes on without (ADR 0118).
+	Missing []string `json:"missing,omitempty"`
 	// Of command.registered and command.exited.
 	Command *Command `json:"command,omitempty"`
 	// Of gate.refused and gate.ended: what ran, in words.
@@ -84,6 +87,9 @@ type PodReply struct {
 	// is shown them at each wake.
 	Task     Task    `json:"task"`
 	Children []Child `json:"children,omitempty"`
+	// Conversation is the name of the owner's conversation the task is,
+	// or is a child of, at any depth (ADR 0118); empty for any other.
+	Conversation string `json:"conversation,omitempty"`
 	// Answer are the messages the session was woken or started for that
 	// its first turn answers, if it does not answer them itself.
 	Answer []string `json:"answer,omitempty"`
@@ -373,11 +379,24 @@ func (r *Runner) pod(ctx context.Context, pod string, s Session, rep Report) (an
 		wake = Woken
 	}
 	now := r.now()
-	ss, err := r.Records.SessionEvent(ctx, s.ID, KindPod,
-		map[string]any{"pod": pod, "lifecycle": wake, "harness": rep.Harness, "flags": rep.Flags, "mcp": rep.MCP, "message": rep.Message, "image": digest},
+	missing := make([]string, 0, min(len(rep.Missing), 20))
+	for _, m := range rep.Missing[:min(len(rep.Missing), 20)] {
+		missing = append(missing, clip(m, 120))
+	}
+	detail := map[string]any{"pod": pod, "lifecycle": wake, "harness": rep.Harness, "flags": rep.Flags, "mcp": rep.MCP, "message": rep.Message, "image": digest}
+	if len(missing) > 0 {
+		detail["missing"] = missing
+	}
+	ss, err := r.Records.SessionEvent(ctx, s.ID, KindPod, detail,
 		func(x *Session) error {
 			x.Tier, x.Activity, x.Pod, x.PodKind = records.TierPod, records.NoHarn, pod, wake
 			x.Attached = nil
+			// What this pod's set-up could not install; the pod before's
+			// no longer holds.
+			x.Missing = nil
+			if len(missing) > 0 {
+				x.Missing = missing
+			}
 			if wake == Attach {
 				// The wake a person asked for has come.
 				x.Wakes = slices.DeleteFunc(x.Wakes, func(w Wake) bool { return w.Kind == Attach })
@@ -409,6 +428,7 @@ func (r *Runner) pod(ctx context.Context, pod string, s Session, rep Report) (an
 	reply := PodReply{Session: ss.ID, Profile: ss.Profile, First: first}
 	if t, ok, err := r.Records.Task(ctx, ss.Task); err == nil && ok {
 		reply.Task = t
+		reply.Conversation = r.conversationOf(ctx, t)
 		if kids, err := r.Records.Children(ctx, t.ID); err == nil {
 			for _, k := range kids {
 				c := Child{ID: k.ID, Title: k.Title, State: k.State, Agent: k.Agent, Settled: k.Settled}
@@ -435,6 +455,25 @@ func (r *Runner) pod(ctx context.Context, pod string, s Session, rep Report) (an
 		reply.Skip = "the compaction it was started for is no longer asked for (done, failed, or another try)"
 	}
 	return reply, nil
+}
+
+// conversationOf is the name of the owner's conversation a task is, or is
+// under at any depth; "" for any other.
+func (r *Runner) conversationOf(ctx context.Context, t Task) string {
+	for range records.MaxDepth + 1 {
+		if t.Conversation() {
+			return t.Name
+		}
+		if t.Parent == "" {
+			return ""
+		}
+		p, ok, err := r.Records.Task(ctx, t.Parent)
+		if err != nil || !ok {
+			return ""
+		}
+		t = p
+	}
+	return ""
 }
 
 // ErrForbidden is a report from a pod that is not the session's.

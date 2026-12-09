@@ -337,6 +337,14 @@ func (s *Server) peers(_ http.ResponseWriter, r *http.Request, _ Role) (any, err
 			lp.Conversation = t.Name
 			if c.Owner || c.Host {
 				lp.Title = t.Title
+				// When he last went to an owner's conversation, which is
+				// shown whether or not it runs (ADR 0118): any of its
+				// sessions.
+				if t.Conversation() {
+					if v, err := m.LastVisit(r.Context(), t.Sessions...); err == nil && v.After(p.Visited) {
+						peers[i].Visited = v
+					}
+				}
 			}
 		}
 		peers[i].Lifecycle = lp

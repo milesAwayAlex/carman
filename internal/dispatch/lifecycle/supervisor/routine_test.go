@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -210,11 +211,38 @@ func TestR6_ExecRunsNoHarnessWithoutTheAgentsFlags(t *testing.T) {
 	os.WriteFile(agentEnv, []byte("PATH="+bin+":$PATH\nagent_setup() { :; }\n"), 0o644)
 	var out strings.Builder
 	e := &Exec{AgentEnv: agentEnv, Dir: t.TempDir(), Out: &out}
-	if _, flags, _, err := e.Setup(context.Background()); err == nil || !strings.Contains(err.Error(), "limits") {
-		t.Errorf("Setup = flags %v, %v; want refused without the agent's flags", flags, err)
+	if set, err := e.Setup(context.Background()); err == nil || !strings.Contains(err.Error(), "limits") {
+		t.Errorf("Setup = flags %v, %v; want refused without the agent's flags", set.Flags, err)
 	}
 	os.WriteFile(filepath.Join(bin, "cmem"), []byte("#!/bin/sh\necho \"--permission-mode dontAsk --tools 'Bash,Read'\"\n"), 0o755)
-	if v, flags, _, err := e.Setup(context.Background()); err != nil || v != "2.1.332" || strings.Join(flags, "|") != "--permission-mode|dontAsk|--tools|Bash,Read" {
-		t.Errorf("Setup = %q %v, %v", v, flags, err)
+	if set, err := e.Setup(context.Background()); err != nil || set.Version != "2.1.332" || strings.Join(set.Flags, "|") != "--permission-mode|dontAsk|--tools|Bash,Read" {
+		t.Errorf("Setup = %q %v, %v", set.Version, set.Flags, err)
+	}
+}
+
+// R6 (ADR 0118): Exec's set-up says which plugins, and marketplaces,
+// agent_setup said it could not install, and its words still go to the
+// pod's log.
+func TestR6_ExecSaysWhatSetUpCouldNotInstall(t *testing.T) {
+	bin := t.TempDir()
+	os.WriteFile(filepath.Join(bin, "claude"), []byte("#!/bin/sh\necho '2.1.332 (Claude Code)'\n"), 0o755)
+	os.WriteFile(filepath.Join(bin, "cmem"), []byte("#!/bin/sh\necho \"--permission-mode dontAsk\"\n"), 0o755)
+	agentEnv := filepath.Join(bin, "agent-env")
+	os.WriteFile(agentEnv, []byte("PATH="+bin+":$PATH\nagent_setup() {\n"+
+		"  echo 'agent: the plugin marketplace example/plugins could not be added' >&2\n"+
+		"  echo 'agent: plugin good@example'\n"+
+		"  echo 'agent: the plugin tracker@example could not be installed; the agent goes on without it' >&2\n"+
+		"  echo 'agent: something else' >&2\n}\n"), 0o644)
+	var out strings.Builder
+	e := &Exec{AgentEnv: agentEnv, Dir: t.TempDir(), Out: &out}
+	set, err := e.Setup(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"marketplace example/plugins", "tracker@example"}; !slices.Equal(set.Missing, want) {
+		t.Errorf("missing %q, want %q", set.Missing, want)
+	}
+	if !strings.Contains(out.String(), "tracker@example could not be installed") || !strings.Contains(out.String(), "plugin good@example") {
+		t.Errorf("the log has:\n%s", out.String())
 	}
 }

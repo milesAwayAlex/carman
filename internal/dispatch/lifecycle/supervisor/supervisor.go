@@ -76,11 +76,20 @@ type Dispatcher interface {
 
 // Harness runs the harness.
 type Harness interface {
-	// Setup sets the pod up for it (agent_setup) and says its version, the
-	// flags its runs take, and its MCP servers' names.
-	Setup(ctx context.Context) (version string, flags, mcp []string, err error)
+	// Setup sets the pod up for it (agent_setup) and says what it set up.
+	Setup(ctx context.Context) (SetUp, error)
 	// Turn runs one turn to its end.
 	Turn(ctx context.Context, t Turn) (TurnResult, error)
+}
+
+// SetUp is what a pod's set-up says: the harness's version, the flags its
+// runs take, its MCP servers' names, and the plugins (or their
+// marketplaces) it could not install, which the agent goes on without.
+type SetUp struct {
+	Version string
+	Flags   []string
+	MCP     []string
+	Missing []string
 }
 
 // Turn is one run of the harness.
@@ -309,13 +318,17 @@ func (s *Supervisor) Run(ctx context.Context) error {
 		}
 		defer stop()
 	}
-	version, flags, mcp, err := s.Harness.Setup(ctx)
+	set, err := s.Harness.Setup(ctx)
 	if err != nil {
 		s.report(ctx, runner.Report{Kind: runner.KindFailed, Reason: "set-up: " + err.Error()})
 		return err
 	}
+	flags := set.Flags
+	// What set-up could not install is on the session's record and told
+	// to whoever goes to it here (ADR 0118).
+	s.keepMissing(set.Missing)
 	reply, err := s.D.Report(ctx, runner.Report{Session: s.Session, Kind: runner.KindPod, Lifecycle: s.Lifecycle,
-		Harness: version, Flags: flags, MCP: mcp, Message: s.Message, Key: s.Key})
+		Harness: set.Version, Flags: flags, MCP: set.MCP, Missing: set.Missing, Message: s.Message, Key: s.Key})
 	if err != nil {
 		return fmt.Errorf("the dispatcher did not take the pod's start: %w", err)
 	}
@@ -776,6 +789,11 @@ func (s *Supervisor) prompt(first bool, msgs message.Taken) string {
 		b.WriteString(s.waited + "\n\n")
 		s.waited, s.waitedTold = "", true
 	}
+	// A turn given here is headless: of the owner's conversation, every
+	// one is told he is not there (ADR 0118).
+	if t.Conversation() {
+		fmt.Fprintf(&b, "%s\n\n", records.AwayWords(t.Name))
+	}
 	if first {
 		h, handed := handoverTo(t, s.Session)
 		switch {
@@ -831,6 +849,10 @@ func (s *Supervisor) prompt(first bool, msgs message.Taken) string {
 		}
 		if t.Decision && !followUp {
 			fmt.Fprintf(&b, "\n%s\n", decisionNote(t))
+		}
+		if c := s.reply.Conversation; c != "" && !t.Conversation() && !followUp {
+			// A child of the owner's conversation, at any depth.
+			fmt.Fprintf(&b, "\n%s\n", records.ChildAwayWords(c))
 		}
 		if !followUp && !t.Conversation() {
 			fmt.Fprintf(&b, "\n%s\n", lifeNote(s.grace(), t.ID))

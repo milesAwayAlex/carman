@@ -136,10 +136,12 @@ type fakeHarness struct {
 	withCtx func(context.Context, Turn)
 	// fail: the turns end failed, as an error of the model's API.
 	fail bool
+	// missing: what set-up says it could not install.
+	missing []string
 }
 
-func (h *fakeHarness) Setup(context.Context) (string, []string, []string, error) {
-	return "2.1.332", []string{"--permission-mode", "bypassPermissions"}, nil, nil
+func (h *fakeHarness) Setup(context.Context) (SetUp, error) {
+	return SetUp{Version: "2.1.332", Flags: []string{"--permission-mode", "bypassPermissions"}, Missing: h.missing}, nil
 }
 
 func (h *fakeHarness) Turn(ctx context.Context, t Turn) (TurnResult, error) {

@@ -146,3 +146,31 @@ func TestR6GoWakesTheSessionForTheOwner(t *testing.T) {
 		t.Errorf("the same wait said twice at once:\n%s", said)
 	}
 }
+
+// TestR10GoListsWhenAConversationWasVisited (ADR 0118): the list says of
+// the owner's conversation when he last went to it, or that he never did,
+// whether or not it runs; not while he is at it, nor of another task.
+func TestR10GoListsWhenAConversationWasVisited(t *testing.T) {
+	now := time.Date(2026, 12, 9, 12, 0, 0, 0, time.Local)
+	conv := func(tier string, attached bool) *message.LifecyclePeer {
+		return &message.LifecyclePeer{Task: "t1", TaskState: "open", Tier: tier, Conversation: "plan", Attached: attached}
+	}
+	for _, c := range []struct {
+		s          session
+		want, none string
+	}{
+		{session{ID: "a", Lifecycle: conv("cold", false), Visited: now.Add(-2 * time.Hour)}, "in the store (cold), visited 10:00, task t1 open", ""},
+		{session{ID: "b", Lifecycle: conv("hot", false)}, "suspended (hot), not visited, task t1 open", ""},
+		{session{ID: "c", Running: true, State: "idle", Lifecycle: conv("pod", false), Visited: now.Add(-26 * time.Hour)}, "idle, visited Dec 8 10:00, task t1 open", ""},
+		{session{ID: "d", Running: true, State: "idle", Lifecycle: conv("pod", true), Visited: now}, "open at a terminal, task t1 open", "visited"},
+		{session{ID: "e", Lifecycle: &message.LifecyclePeer{Task: "t2", TaskState: "open", Tier: "hot"}}, "suspended (hot), task t2 open", "visited"},
+	} {
+		got := c.s.what(now)
+		if got != c.want && !strings.HasPrefix(got, c.want) {
+			t.Errorf("%s: %q; want %q", c.s.ID, got, c.want)
+		}
+		if c.none != "" && strings.Contains(got, c.none) {
+			t.Errorf("%s: %q says %q", c.s.ID, got, c.none)
+		}
+	}
+}

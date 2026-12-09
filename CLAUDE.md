@@ -403,7 +403,12 @@ Built so far:
   instead: a named top-level task of the agent whose session is woken
   for him at his terminal (`POST /v1/lifecycle/open`), in `--dir` on a
   node directory of the agent's or on its volume, closed only by him
-  (`carman go --close NAME`); the rest of that ADR is not built yet.
+  (`carman go --close NAME`). A message to it by name is refused but
+  from the owner and his machine; each headless turn of a conversation, and a child's
+  first turn under one, is told he is not there; a plugin its pod could
+  not install is on the session's record and said at attach; the list
+  says when he last went to each. What it spends while he is away, and
+  its pool, are not built yet.
   A session's record says who opened it, by the opener's word given
   before it starts and not by the session's own (ADR
   0091, proposed): the owner from his machine, a

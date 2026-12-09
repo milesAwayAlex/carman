@@ -77,9 +77,7 @@ func lifecycleOf(work context.Context, d *pgxdispatch.Dispatcher, messages *mess
 		return nil, err
 	}
 	s.Attended = attended
-	if len(attended) > 0 && messages != nil {
-		messages.Kept = s.OpenConversations
-	}
+	attendedMessages(messages, s)
 	// The hand-over (sessions.handover in the chart).
 	if v := strings.TrimSpace(os.Getenv("DISPATCHER_SESSION_HANDOVER_AT")); v != "" {
 		n, err := strconv.Atoi(v)
@@ -138,6 +136,17 @@ func lifecycleOf(work context.Context, d *pgxdispatch.Dispatcher, messages *mess
 // startRule gives messaging what an agent's message to a lifecycle agent
 // by name may start (ADR 0117): its own agent never, another within the
 // sender's grant.
+// attendedMessages tells messaging of the attended agents (ADR 0118): the
+// peers list keeps each open conversation's latest session, and a message
+// to such an agent by name is refused but from the owner.
+func attendedMessages(messages *message.Service, l *records.Service) {
+	if len(l.Attended) == 0 || messages == nil {
+		return
+	}
+	messages.Kept = l.OpenConversations
+	messages.Attended = func(agent string) bool { _, ok := l.Attended[agent]; return ok }
+}
+
 func startRule(messages *message.Service, l *records.Service) {
 	messages.OwnAgent = records.OwnAgentWords
 	messages.MayStart = func(ctx context.Context, agent string) error {

@@ -160,6 +160,9 @@ func (s *Service) SendAt(ctx context.Context, c Caller, session, given, body, at
 	if t.To, err = s.Resolve(ctx, given); err != nil {
 		return Result{}, err
 	}
+	if why := s.attendedRule(c, t.To); why != "" {
+		return Result{}, fmt.Errorf("%w: %s", ErrForbidden, why)
+	}
 	if !c.Owner {
 		target, err := s.targetAgent(ctx, t.To)
 		if err != nil {

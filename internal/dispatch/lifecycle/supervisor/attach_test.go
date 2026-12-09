@@ -372,3 +372,33 @@ func TestTheTurnSaysWhatItsModeRefused(t *testing.T) {
 		t.Errorf("the turn's result: %+v", res)
 	}
 }
+
+// R6 (ADR 0118): what a pod's set-up could not install is reported with
+// the pod's start, for the session's record, and told to a person when he
+// is let in.
+func TestR6_WhatSetUpCouldNotInstallIsToldAtAttach(t *testing.T) {
+	quickAttach(t, 200*time.Millisecond, 5*time.Second)
+	s, d, h := termSupervisor(t, runner.Attach)
+	h.missing = []string{"marketplace example/plugins", "tracker@example"}
+	done := run(t, s)
+	var got Response
+	for end := time.Now().Add(3 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		resp, err := Ask(s.Socket, Request{Op: "attach", Session: sid})
+		if err == nil && resp.Attach != nil && resp.Attach.Ready {
+			got = resp
+			break
+		}
+	}
+	if got.Attach == nil || !slices.Equal(got.Attach.Missing, h.missing) {
+		t.Fatalf("the person is told %+v", got.Attach)
+	}
+	h.set(1, true)
+	time.Sleep(50 * time.Millisecond)
+	h.set(1, false)
+	wait(t, done, 5*time.Second)
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if len(d.reports) == 0 || d.reports[0].Kind != runner.KindPod || !slices.Equal(d.reports[0].Missing, h.missing) {
+		t.Errorf("the pod's start reports %+v", d.reports)
+	}
+}

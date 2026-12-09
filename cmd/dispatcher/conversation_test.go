@@ -10,6 +10,9 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"carman/internal/dispatch/lifecycle/records"
+	"carman/internal/dispatch/message"
 )
 
 // TestR2ASessionIsToldWhatTheDispatcherSaysAtItsStart (ADR 0118): the
@@ -70,4 +73,22 @@ func TestR2TheAttendedAgentsAsTheChartGivesThem(t *testing.T) {
 	if _, err := attendedAgents(get("aide")); err == nil {
 		t.Errorf("a value that is no map is taken")
 	}
+}
+
+// TestR2MessagingIsToldTheAttendedAgents (ADR 0118): messaging is told
+// which agents are attended, so that a message to one by name is refused,
+// and keeps their open conversations in the peers list; with none, it is
+// told nothing.
+func TestR2MessagingIsToldTheAttendedAgents(t *testing.T) {
+	m := &message.Service{}
+	attendedMessages(m, &records.Service{Attended: map[string][]string{"aide": nil}})
+	if m.Attended == nil || !m.Attended("aide") || m.Attended("desk") || m.Kept == nil {
+		t.Errorf("messaging is not told the attended agents")
+	}
+	m = &message.Service{}
+	attendedMessages(m, &records.Service{})
+	if m.Attended != nil || m.Kept != nil {
+		t.Errorf("with none attended, messaging is told some")
+	}
+	attendedMessages(nil, &records.Service{Attended: map[string][]string{"aide": nil}})
 }

@@ -38,16 +38,20 @@ func (e *Exec) shell(ctx context.Context, script string, args ...string) *exec.C
 }
 
 // Setup runs agent_setup, then says the harness's version, the flags the
-// agent's runs take (cmem routine --flags) and the MCP servers it is given.
-func (e *Exec) Setup(ctx context.Context) (string, []string, []string, error) {
+// agent's runs take (cmem routine --flags), the MCP servers it is given,
+// and the plugins set-up said it could not install.
+func (e *Exec) Setup(ctx context.Context) (SetUp, error) {
 	setup := e.shell(ctx, "agent_setup")
 	setup.Stdout = e.Out
+	var said bytes.Buffer
+	setup.Stderr = io.MultiWriter(e.Out, &said)
 	if err := setup.Run(); err != nil {
 		fmt.Fprintf(e.Out, "supervisor: set-up did not finish (%v); going on\n", err)
 	}
+	missing := notInstalled(said.String())
 	out, err := e.shell(ctx, "claude --version").Output()
 	if err != nil {
-		return "", nil, nil, fmt.Errorf("the harness does not run: %w", err)
+		return SetUp{}, fmt.Errorf("the harness does not run: %w", err)
 	}
 	version, _, _ := strings.Cut(strings.TrimSpace(string(out)), " ")
 	var flags []string
@@ -60,9 +64,30 @@ func (e *Exec) Setup(ctx context.Context) (string, []string, []string, error) {
 	} else {
 		// Its defaults are not the agent's limits (the dreamer's, a
 		// restricted agent's): no turn without them.
-		return "", nil, nil, fmt.Errorf("the agent's harness flags (cmem routine --flags) could not be read, and the harness does not run without its limits: %w", err)
+		return SetUp{}, fmt.Errorf("the agent's harness flags (cmem routine --flags) could not be read, and the harness does not run without its limits: %w", err)
 	}
-	return version, flags, mcpServers(os.Getenv("CMEM_ROUTINE_MCP_CONFIG")), nil
+	return SetUp{Version: version, Flags: flags, MCP: mcpServers(os.Getenv("CMEM_ROUTINE_MCP_CONFIG")), Missing: missing}, nil
+}
+
+// notInstalled are the plugins, and the marketplaces, that agent_setup
+// said it could not install (agent-env), in the words it said them.
+func notInstalled(said string) []string {
+	var out []string
+	for _, line := range strings.Split(said, "\n") {
+		line = strings.TrimSpace(line)
+		if p, ok := strings.CutPrefix(line, "agent: the plugin marketplace "); ok {
+			if m, ok := strings.CutSuffix(p, " could not be added"); ok {
+				out = append(out, "marketplace "+m)
+			}
+			continue
+		}
+		if p, ok := strings.CutPrefix(line, "agent: the plugin "); ok {
+			if name, _, ok := strings.Cut(p, " could not be installed"); ok {
+				out = append(out, name)
+			}
+		}
+	}
+	return out
 }
 
 func mcpServers(path string) []string {

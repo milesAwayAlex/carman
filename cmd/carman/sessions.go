@@ -265,7 +265,7 @@ func (s session) what(now time.Time) string {
 	}
 	switch {
 	case s.Lifecycle != nil:
-		what = s.lifecycleWhat(what)
+		what = s.lifecycleWhat(what, now)
 	case !s.Running && !s.Standing:
 		what += ", a job's conversation"
 	case s.Running && s.Mode != "interactive":
@@ -275,8 +275,9 @@ func (s session) what(now time.Time) string {
 }
 
 // lifecycleWhat is what a session of a task is doing: where it is (in a
-// pod, at somebody's terminal, suspended, in the store), and its task.
-func (s session) lifecycleWhat(what string) string {
+// pod, at somebody's terminal, suspended, in the store), and its task; of
+// the owner's conversation, when he last went to it (ADR 0118).
+func (s session) lifecycleWhat(what string, now time.Time) string {
 	l := s.Lifecycle
 	switch {
 	case l.Attached:
@@ -292,6 +293,13 @@ func (s session) lifecycleWhat(what string) string {
 	}
 	if l.Title != "" {
 		task += ": " + l.Title
+	}
+	if l.Conversation != "" && !l.Attached {
+		if s.Visited.IsZero() {
+			what += ", not visited"
+		} else {
+			what += ", visited " + clock(s.Visited, now)
+		}
 	}
 	return what + ", " + task
 }
