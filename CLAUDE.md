@@ -407,8 +407,12 @@ Built so far:
   from the owner and his machine; each headless turn of a conversation, and a child's
   first turn under one, is told he is not there; a plugin its pod could
   not install is on the session's record and said at attach; the list
-  says when he last went to each. What it spends while he is away, and
-  its pool, are not built yet.
+  says when he last went to each. Its conversations have a pool of their
+  own (`sessions.attended`: maxRunning, grace, podDeadline, coldAfter),
+  are never handed over or nudged, and while he is away spend at most
+  `awayBudget` with what their children use, past which what is written
+  to one waits for his attach (`away-spent`); a child under a task with
+  no budget gets at most its agent's `addsBudget` or the message budget.
   A session's record says who opened it, by the opener's word given
   before it starts and not by the session's own (ADR
   0091, proposed): the owner from his machine, a

@@ -287,8 +287,9 @@ long conversation compacts several times in its life. The
 harness's own compaction (`agent.autoCompactWindow`) stays. A budget or
 deadline hand-over cannot arise: a conversation has neither. Nor does
 its session hand its task over by itself: `task handover` on a
-conversation's task is refused but from the owner and his machine
-(`records/handover.go`), as `task finish` is.
+conversation's task is refused (`records/handover.go`). Only a task's own
+session hands a task over, so the owner and his machine never do by that
+command either.
 
 **Compaction before the cache lapses: off.** The platform's compaction
 50 minutes after the last request (ADR 0099, step 5) does not run on a
@@ -326,8 +327,11 @@ he is the guard while he is attached. Two limits hold the rest:
     check goes before the `Running` check (`message.go:880-930`), with a
     wait of its own kind (`away-spent`, as `handed-over` is one today);
   - its sender is told at once that it waits for the owner, and not told
-    it again after ten minutes: `tellWaited` (`message/refused.go:372-420`,
-    `TellWaiting`) passes over a message waiting as `away-spent`;
+    it again after ten minutes: in the send's answer, or, where it is
+    routed later (a timed message, a router's retry), in a message from
+    the dispatcher where telling costs no run, as `tellWaited` tells.
+    Either way its `message.waited` record is claimed then, so
+    `tellWaited` (`message/refused.go`, `TellWaiting`) passes over it;
   - at his attach, the away count is reset first, and then the waiting
     messages are routed again (`RouteWaiting`, `deliver.go:532`) and reach
     the session he is in. In the other order the routing would meet the
@@ -465,7 +469,11 @@ pod of that pool that nobody is attached to, that is not in a turn and
 that holds no registered command (`dispatcher run --detach`), as at the
 end of its grace, which passes over such a pod too. The attach takes its place. Only when every
 pod of the pool is attached or in a turn does the attach wait, and
-`carman go` says so, naming them.
+`carman go` says so, naming them. As built: the dispatcher learns the
+pool is full when the wake waits for a place (`ReasonLimit`), which
+`carman go` asks every two seconds; "oldest" is the pod woken longest
+ago (`LastWake`); one pod is ended at a time, while another is being
+ended for it none more.
 
 **Sizes.** Per session, not per agent: a session pod holds one harness
 and the tools of one session's turn. An idle harness holds 290-640 MiB
@@ -637,8 +645,7 @@ about 20M).
    `cmd/carman/new.go`, `sessions.go`, the chart. About 23M.
 2. **Away.**
    - For conversations: no hand-over at compactions, `task handover`
-     refused but by the owner and his machine, no compaction before the
-     lapse, no nudge.
+     refused, no compaction before the lapse, no nudge.
    - `sessions.attended.*` (grace, coldAfter, podDeadline, maxRunning,
      awayBudget).
    - The pool `attended` for every pod of a conversation, not counted in
@@ -649,8 +656,15 @@ about 20M).
    - The away budget as a tree budget while he is away: children and
      extensions reserved out of it; the cut, ending the pod; routing's
      check before `Running`, its wait kind `away-spent` and the sender's
-     notice, told once (`tellWaited` passing over `away-spent`); at his
-     attach the count reset, then `RouteWaiting`.
+     notice, told once (its `message.waited` claimed at once, which
+     `tellWaited` then passes over); at his attach the count reset, then
+     `RouteWaiting`.
+
+   As built: the pool `attended` is made only where an attended agent
+   is. A spent conversation is also passed over by `Revive` (a failed
+   turn is not retried while he is away). The cut sets the session's
+   `Cut` (`away budget: ...`), so its ended turn is not counted as
+   failed; his attach lifts it.
 
    Files: `records/handover.go`, `limits.go`, `service.go`,
    `followup.go`, `runner/revive.go`, `runner.go`, `attach.go`, `tiers`,

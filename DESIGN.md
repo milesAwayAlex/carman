@@ -877,8 +877,29 @@ top-level task of an attended agent, nor a queue item an agent added,
 and the chart counts no grant usable through one. A conversation's
 sessions are not counted in, nor held for, `sessions.maxLive`. Begin and Revive never start a
 conversation's first session; going to it again before its pod came
-wakes it again. What it may spend while he is away, its pool and its
-account are later slices of the ADR.
+wakes it again.
+
+While he is away (slice 2): a conversation is never handed over (not at
+compactions, nor by its session's `task handover`), not compacted by the
+platform before its cache lapses, and not nudged when quiet. Every pod of
+one is in the dispatcher's pool `attended` (`sessions.attended.maxRunning`,
+made only where an attended agent is), with its own grace, pod deadline
+and `coldAfter`; an attach wake that finds that pool full suspends the
+pod of it woken longest ago that nobody is attached to, in no turn and
+running no registered command, one at a time, or says which pods hold
+it. From his leaving (`Session.Away`) to his next attach, the
+conversation's own use and what it gives children (made, or raised by
+its session) are counted against `sessions.attended.awayBudget`, each
+child reserved out of what is left (`Task.AwayOf`, `AwayBase`); past it
+the minute's look marks it spent and ends its pod, its turn cut, not
+failed, and routing does not wake it: a message waits as `away-spent`,
+its sender told at once and once (the send's answer, or a message from
+the dispatcher where it was routed later; its `message.waited` claimed so
+the ten-minute notice passes over it), and is routed again at his attach,
+after the count is reset. Under any task with no budget, a child an
+agent's session makes or raises gets at most its agent's `addsBudget`,
+else `sessions.messageBudget`; the owner's are not capped. Its account
+is a later slice of the ADR.
 
 What he sees, and the words (its slice 3). A message to an attended agent
 by name is refused at the send, and a timed one when it is asked for,
