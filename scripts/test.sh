@@ -734,9 +734,16 @@ if command -v helm >/dev/null; then
     # messages is refused.
     ! "${render[@]}" | grep -q DISPATCHER_QUEUE || { echo "the chart turns the queue on by itself" >&2; exit 1; }
     "${render[@]}" --set-json 'agents=[{"name":"b","takesMessages":true}]' --set-json 'dispatcher.queue={"enabled":true,"agent":"b","model":"plain","strongest":"strong"}' |
-        grep -F '{\"agent\":\"b\",\"model\":\"plain\",\"running\":1,\"strongest\":\"strong\",\"strongestEffort\":\"\"}' >/dev/null || { echo "the chart does not hand the dispatcher the queue's settings" >&2; exit 1; }
+        grep -F '{\"agent\":\"b\",\"agents\":[\"b\"],\"model\":\"plain\",\"running\":1,\"strongest\":\"strong\",\"strongestEffort\":\"\"}' >/dev/null || { echo "the chart does not hand the dispatcher the queue's settings" >&2; exit 1; }
     if "${render[@]}" --set-json 'agents=[{"name":"b","routines":["x"]}]' --set-json 'dispatcher.queue={"enabled":true,"agent":"b"}' >/dev/null 2>&1; then
         echo "the chart gives the queue an agent that takes no messages" >&2; exit 1
+    fi
+    # An item may name one of queue.agents (ADR 0117): each takes messages,
+    # and the default is first in the list the dispatcher is given.
+    "${render[@]}" --set-json 'agents=[{"name":"b","takesMessages":true},{"name":"c","takesMessages":true}]' --set-json 'dispatcher.queue={"enabled":true,"agent":"b","agents":["c","b"]}' |
+        grep -F '\"agents\":[\"b\",\"c\"]' >/dev/null || { echo "the chart does not hand the dispatcher the queue's agents, its default first" >&2; exit 1; }
+    if "${render[@]}" --set-json 'agents=[{"name":"b","takesMessages":true},{"name":"c","routines":["x"]}]' --set-json 'dispatcher.queue={"enabled":true,"agent":"b","agents":["c"]}' >/dev/null 2>&1; then
+        echo "the chart lets an item name a queue agent that takes no messages" >&2; exit 1
     fi
     # Agents' limits at the proxy reach the dispatcher (ADR 0064).
     "${render[@]}" --set-json 'agents=[{"name":"a","routines":["x"],"proxyLimit":{"day":40000000}},{"name":"b","routines":["x"]}]' \

@@ -210,12 +210,18 @@ spec:
             {{- if .enabled }}
             {{- $takes := list }}{{- range $.Values.agents }}{{- if .takesMessages }}{{- $takes = append $takes .name }}{{- end }}{{- end }}
             {{- if not (has .agent $takes) }}{{ fail (printf "dispatcher.queue.agent: %q is not an agent that takes messages (takesMessages: true); those are: %s" .agent (join ", " $takes)) }}{{ end }}
+            {{- /* The agents an item may name (ADR 0117), the default first. */}}
+            {{- $queueAgents := list .agent }}
+            {{- range (.agents | default list) }}
+            {{- if not (has . $takes) }}{{ fail (printf "dispatcher.queue.agents: %q is not an agent that takes messages (takesMessages: true); those are: %s" (toString .) (join ", " $takes)) }}{{ end }}
+            {{- if not (has . $queueAgents) }}{{ $queueAgents = append $queueAgents . }}{{ end }}
+            {{- end }}
             {{- if and .model (eq (include "tier.model" (dict "root" $ "name" .model)) (include "tier.model" (dict "root" $ "name" (.strongest | default "")))) }}{{ fail "dispatcher.queue: model is what an item runs on unless it is hard, and is not the strongest" }}{{ end }}
             # The owner's queue, worked through by itself (ADR 0079). Its
             # model and strongest may be tiers' names (ADR 0106),
             # which the dispatcher reads with DISPATCHER_TIERS.
             - name: DISPATCHER_QUEUE
-              value: {{ dict "agent" .agent "running" (.running | default 1 | int) "model" (.model | default "") "strongest" (.strongest | default "") "strongestEffort" (.strongestEffort | default "") | toJson | quote }}
+              value: {{ dict "agent" .agent "agents" $queueAgents "running" (.running | default 1 | int) "model" (.model | default "") "strongest" (.strongest | default "") "strongestEffort" (.strongestEffort | default "") | toJson | quote }}
             {{- end }}
             {{- end }}
             # The improvement loop's settings (ADR 0058).

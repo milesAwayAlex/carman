@@ -253,6 +253,9 @@ dispatcher:
     enabled: false
     # The agent that takes the items: one with takesMessages.
     agent: ""
+    # Other agents an item may name (priority add --agent, ADR 0117), each
+    # one with takesMessages; an item that names none goes to agent.
+    agents: []
     running: 1
     # Not the strongest model: that is for what is marked hard.
     model: ""
