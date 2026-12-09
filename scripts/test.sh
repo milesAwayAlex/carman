@@ -698,6 +698,10 @@ if command -v helm >/dev/null; then
     [ "$(awk '/^---/ { name = "" } /^  name: / { name = $2 } /mountPath: \/etc\/claude-code$/ { print name }' <<<"$moded")" = agent-lead ] &&
         grep -A6 'name: agent-managed-settings$' <<<"$moded" | grep -qF '{"permissions": {"disableBypassPermissionsMode": "disable"}}' ||
         { echo "the chart does not give a job in a mode of its own the managed settings that refuse bypass, or gives them to another pod" >&2; exit 1; }
+    # Each object its own document: of two in one, the later's keys win
+    # and the first is never made.
+    joined="$(awk '/^---/ { n = 0 } /^# Source: / { src = $3 } /^kind: / && ++n == 2 { print src ": " $2 }' <<<"$moded")"
+    [ -z "$joined" ] || { echo "the chart renders two objects in one document, and the first is lost: $joined" >&2; exit 1; }
     ! "${known[@]}" --set-json 'agents=[{"name":"plain","routines":["x"],"tools":"all","permissionMode":"bypassPermissions"},{"name":"desk","interactive":true}]' | grep -q 'claude-code\|agent-managed-settings' ||
         { echo "the chart mounts managed settings where no job's mode is other than bypass" >&2; exit 1; }
     # The harness changes no session's model by itself (ADR

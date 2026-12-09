@@ -529,6 +529,7 @@ data:
     {"permissions": {"disableBypassPermissionsMode": "disable"}}
 {{- end }}
 {{- if .Values.agents }}
+---
 # What agent pods are to the cluster: nothing. The account exists so that a
 # pod has an identity of its own to present elsewhere.
 {{ include "pod.account" (dict "name" "agent" "root" .) }}
