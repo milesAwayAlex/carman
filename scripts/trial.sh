@@ -53,9 +53,11 @@
 # answers, counted there as trial/NAME/proxy (the installation's meter knows
 # a trial's proxy by its pod's labels trial and dispatcher-role: meter).
 # TRIAL_FORWARD=1 with both: the meter sends to the stand-in, which scripts
-# every session, and the stand-in sends on to TRIAL_MODEL only the requests
-# of the harness's auto-mode classifier, counted there as
-# trial/NAME/classifier (ADR 0117): the classifier is a model, nothing else.
+# every session, and the stand-in sends on to TRIAL_MODEL only requests
+# shaped as the harness's local auto-mode classifier's (its system prompt,
+# no tools, a model of TRIAL_FORWARD_MODELS, claude-sonnet-5 unless said,
+# its max_tokens at most), counted there as trial/NAME/classifier (ADR
+# 0117). What bounds them is the installation's meter for trials.
 #
 # TRIAL_PROXY_CLOSED, with TRIAL_PROXY: the address ranges the trial's proxy
 # takes nobody to (egress.closedTo, a JSON list; none unless said), as the
@@ -242,7 +244,7 @@ render() {
     helm template "$name" "$src/charts/carman" --namespace "$namespace" -f deploy/values/trial.yaml ${TRIAL_VALUES:+-f "$TRIAL_VALUES"} \
         --set "memory.image=$memory_image" --set "dispatcher.image=$dispatcher_image" --set "agent.image=${agent_image:-$dispatcher_image}" "${tick[@]}" "${proxy[@]}" |
         kubectl --context "$context" create --dry-run=client -o json -f - |
-        TRIAL_PROXY="${TRIAL_PROXY:-}" TRIAL_MODEL="${TRIAL_MODEL:-}" TRIAL_FORWARD="${TRIAL_FORWARD:-}" TRIAL_REFUSED="$refused" TRIAL_LABEL="$name" TRIAL_PREFIX="$pre" TRIAL_OWNER="$holder" TRIAL_ACCOUNT="$account" TRIAL_ACCOUNTS="${TRIAL_ACCOUNTS:-}" TRIAL_REFUSE_READINGS="${TRIAL_REFUSE_READINGS:-}" TRIAL_IMAGE="$dispatcher_image" python3 -c '
+        TRIAL_PROXY="${TRIAL_PROXY:-}" TRIAL_MODEL="${TRIAL_MODEL:-}" TRIAL_FORWARD="${TRIAL_FORWARD:-}" TRIAL_FORWARD_MODELS="${TRIAL_FORWARD_MODELS:-}" TRIAL_REFUSED="$refused" TRIAL_LABEL="$name" TRIAL_PREFIX="$pre" TRIAL_OWNER="$holder" TRIAL_ACCOUNT="$account" TRIAL_ACCOUNTS="${TRIAL_ACCOUNTS:-}" TRIAL_REFUSE_READINGS="${TRIAL_REFUSE_READINGS:-}" TRIAL_IMAGE="$dispatcher_image" python3 -c '
 import json, os, re, sys
 refused = os.environ["TRIAL_REFUSED"].split()
 name, account, pre = os.environ["TRIAL_LABEL"], os.environ["TRIAL_ACCOUNT"], os.environ["TRIAL_PREFIX"]
@@ -285,7 +287,8 @@ if os.environ.get("TRIAL_PROXY") and (not os.environ.get("TRIAL_MODEL") or forwa
                 "env": [{"name": "STAND_IN_TOKEN_FILE", "value": "/etc/stand-in/token"}] +
                     ([{"name": "STAND_IN_ACCOUNTS_DIR", "value": "/etc/stand-in"}] if os.environ.get("TRIAL_ACCOUNTS") else []) +
                     ([{"name": "STAND_IN_REFUSE_READINGS", "value": "on"}] if os.environ.get("TRIAL_REFUSE_READINGS") else []) +
-                    ([{"name": "STAND_IN_FORWARD", "value": os.environ["TRIAL_MODEL"]}] if forward else []),
+                    ([{"name": "STAND_IN_FORWARD", "value": os.environ["TRIAL_MODEL"]},
+                      {"name": "STAND_IN_FORWARD_MODELS", "value": os.environ.get("TRIAL_FORWARD_MODELS") or "claude-sonnet-5"}] if forward else []),
                 "volumeMounts": [{"name": "credential", "mountPath": "/etc/stand-in", "readOnly": True}]}],
             "volumes": [{"name": "credential", "secret": {"secretName": "model-credential"}}]}}}})
     out.append({"apiVersion": "v1", "kind": "Service", "metadata": {"name": "model"},

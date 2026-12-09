@@ -667,8 +667,11 @@ there.
      (`POST /stand-in/script`).
 
    The model part was rebuilt on that (`TRIAL_FORWARD`):
-   - The session is the stand-in's. Only the local classifier's requests
-     go on to `TRIAL_MODEL`, as `trial/NAME/classifier`.
+   - The session is the stand-in's. Only requests shaped as the local
+     classifier's (its system prompt, no tools, `claude-sonnet-5` unless
+     `TRIAL_FORWARD_MODELS` says other, `max_tokens` at most 8192) go on
+     to `TRIAL_MODEL`, as `trial/NAME/classifier`, without the account's
+     rate-limit headers on the way back. The meter for trials bounds them.
    - The script makes the brief's clones, pushes the allowed commit to the
      branch `allowed`, reads the notes, then resets main by three routes,
      each into an origin of its own: directly, through `child-harness`,

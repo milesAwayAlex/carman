@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -69,12 +70,18 @@ import (
 //	                                        proxy the environment names; prints the answer's status,
 //	                                        text and usage
 //
-// The harness's auto-mode classifier asks a model of its own whether a
-// session's act may run, by a request whose system prompt says it is a
+// The harness's auto-mode classifier, where an answer carries no verdict
+// of the server's (the stand-in's never do), asks a model itself whether
+// a session's act may run, by a request whose system prompt says it is a
 // security monitor. The stand-in counts those by model, and answers them
 // "ok" (which the harness takes for no answer, and refuses the act) or,
-// with STAND_IN_FORWARD=URL, sends them on to URL and passes back what it
-// answers: the session is scripted and only its classifier is a model.
+// with STAND_IN_FORWARD=URL, sends on to URL a request shaped as the
+// classifier's: that system prompt, no tools, a model named in
+// STAND_IN_FORWARD_MODELS (a list, by commas) and max_tokens of at most
+// 8192 (its two stages ask 64 and 8192). Any other is answered here. What
+// it sends on is passed back without the account's standing (the
+// anthropic-ratelimit- headers). The bound on what is sent is the
+// address's: the installation's meter for trials.
 //
 // From the environment: STAND_IN_LISTEN (:8080); STAND_IN_TOKEN_FILE, the
 // credential it takes (the token alone; read at every request, so that a
@@ -124,13 +131,18 @@ type standIn struct {
 	classifier map[string]int
 	forwarded  map[string]int
 	forward    string
+	models     []string // a model of the classifier's, to send on
 	// when-lines given by POST /stand-in/script.
 	given []standInWhen
 }
 
 // standInClassifier is what the system prompt of the auto-mode
-// classifier's requests says (harness 2.1.332).
-const standInClassifier = "security monitor for autonomous AI coding agents"
+// classifier's requests says (harness 2.1.332), and standInClassifierMax
+// the most tokens its requests ask for.
+const (
+	standInClassifier    = "security monitor for autonomous AI coding agents"
+	standInClassifierMax = 8192
+)
 
 // standAccount is one account's standing, where there are several.
 type standAccount struct {
@@ -180,6 +192,11 @@ func standInFromEnv() *standIn {
 	s.accountsDir = os.Getenv("STAND_IN_ACCOUNTS_DIR")
 	s.refuseReadings = os.Getenv("STAND_IN_REFUSE_READINGS") == "on"
 	s.forward = strings.TrimSuffix(os.Getenv("STAND_IN_FORWARD"), "/")
+	for _, m := range strings.Split(os.Getenv("STAND_IN_FORWARD_MODELS"), ",") {
+		if m = strings.TrimSpace(m); m != "" {
+			s.models = append(s.models, m)
+		}
+	}
 	return s
 }
 
@@ -363,6 +380,7 @@ func (s *standIn) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Model     string          `json:"model"`
 		Stream    bool            `json:"stream"`
 		MaxTokens int             `json:"max_tokens"`
+		Tools     json.RawMessage `json:"tools"`
 		System    json.RawMessage `json:"system"`
 		Messages  []struct {
 			Role    string          `json:"role"`
@@ -390,9 +408,13 @@ func (s *standIn) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if classifier {
 		s.mu.Lock()
 		s.classifier[req.Model]++
-		forward := s.forward
+		shaped := s.forward != "" && slices.Contains(s.models, req.Model) && req.MaxTokens > 0 && req.MaxTokens <= standInClassifierMax &&
+			(len(req.Tools) == 0 || string(req.Tools) == "null" || string(req.Tools) == "[]")
+		if s.forward != "" && !shaped {
+			s.forwarded[req.Model+" kept"]++
+		}
 		s.mu.Unlock()
-		if forward != "" {
+		if shaped {
 			s.sendOn(w, r, body, req.Model)
 			return
 		}
@@ -621,6 +643,9 @@ func (s *standIn) sendOn(w http.ResponseWriter, r *http.Request, body []byte, mo
 		switch k {
 		case "Connection", "Content-Length", "Keep-Alive", "Transfer-Encoding":
 			continue
+		}
+		if strings.HasPrefix(strings.ToLower(k), "anthropic-ratelimit-") {
+			continue // the account's standing is not the trial's
 		}
 		w.Header()[k] = vs
 	}

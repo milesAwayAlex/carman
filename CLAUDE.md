@@ -452,7 +452,8 @@ Built so far:
   model; a conversation may script the tools it asks for, or the check
   give it a script) or, with `TRIAL_MODEL`, chained to the installation's meter for
   trials; with `TRIAL_FORWARD` as well, the stand-in answers the sessions
-  and sends on only the harness's auto-mode classifier (ADR 0117). `scripts/check-trial-proxy.sh CONTEXT` tries metering, the
+  and sends on only requests shaped as the harness's local auto-mode
+  classifier's, the meter for trials their bound (ADR 0117). `scripts/check-trial-proxy.sh CONTEXT` tries metering, the
   standing read from headers, a limit at the proxy and a credential's
   reload there. `scripts/check-stand-in.sh CONTEXT` sets the stand-in's
   answers beside the API's, a real harness asking both, and fails where

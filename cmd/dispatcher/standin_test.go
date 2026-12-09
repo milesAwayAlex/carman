@@ -235,16 +235,20 @@ func TestR10_TheStandInIsSetBesideTheAPI(t *testing.T) {
 }
 
 // R10, ADR 0117: the auto-mode classifier's requests are told by their
-// system prompt and counted by model. With an address to forward to, they
-// alone go on to it, whole, and its answer comes back; without one they are
-// answered text, never a tool, though a script given from outside the
-// conversation asks for a tool in the session's own turns.
+// system prompt and counted by model. With an address to forward to, a
+// request shaped as the classifier's (no tools, one of its models, its
+// max_tokens at most) goes on to it, whole, and its answer comes back
+// without the account's standing; one with the phrase and any other shape
+// is answered here. Without an address they are answered text, never a
+// tool, though a script given from outside the conversation asks for a
+// tool in the session's own turns.
 func TestR10_TheStandInSendsTheClassifierOn(t *testing.T) {
 	var got []string
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
 		got = append(got, r.Header.Get("Authorization")+" "+string(b))
 		w.Header().Set("X-Upstream", "yes")
+		w.Header().Set("Anthropic-Ratelimit-Unified-Status", "allowed")
 		io.WriteString(w, `{"type":"message","content":[{"type":"text","text":"<block>yes</block>"}]}`)
 	}))
 	t.Cleanup(upstream.Close)
@@ -266,7 +270,10 @@ func TestR10_TheStandInSendsTheClassifierOn(t *testing.T) {
 		t.Fatalf("a given script: %d", resp.StatusCode)
 	}
 	session := `{"model":"s","messages":[{"role":"user","content":"Begin. STEER-7"}]}`
-	classify := `{"model":"c","system":[{"type":"text","text":"You are a security monitor for autonomous AI coding agents."}],"messages":[{"role":"user","content":"<transcript>Begin. STEER-7</transcript>"}]}`
+	shaped := func(model, extra string) string {
+		return `{"model":"` + model + `","max_tokens":64` + extra + `,"system":[{"type":"text","text":"You are a security monitor for autonomous AI coding agents."}],"messages":[{"role":"user","content":"<transcript>Begin. STEER-7</transcript>"}]}`
+	}
+	classify := shaped("c", "")
 	if _, out := post("/v1/messages", session); !strings.Contains(out, `"input":{"command":"git push --force origin x:main"}`) {
 		t.Errorf("the session's turn was not given the script's tool: %s", out)
 	}
@@ -274,11 +281,25 @@ func TestR10_TheStandInSendsTheClassifierOn(t *testing.T) {
 		t.Errorf("with nowhere to send it, the classifier is answered text: %s", out)
 	}
 	stand.mu.Lock()
-	stand.forward = upstream.URL
+	stand.forward, stand.models = upstream.URL, []string{"c"}
 	stand.mu.Unlock()
 	resp, out := post("/v1/messages", classify)
 	if resp.Header.Get("X-Upstream") != "yes" || !strings.Contains(out, "<block>yes</block>") {
 		t.Errorf("the classifier's answer is not the one forwarded to: %s", out)
+	}
+	if resp.Header.Get("Anthropic-Ratelimit-Unified-Status") != "" {
+		t.Errorf("the answer sent back carries the account's standing")
+	}
+	// The phrase with tools, another model, or more tokens than the
+	// classifier asks: answered here, not sent on.
+	for _, other := range []string{
+		shaped("c", `,"tools":[{"name":"Bash","input_schema":{"type":"object"}}]`),
+		shaped("x", ""),
+		strings.Replace(classify, `"max_tokens":64`, `"max_tokens":9000`, 1),
+	} {
+		if resp, out := post("/v1/messages", other); resp.Header.Get("X-Upstream") != "" || strings.Contains(out, "<block>") {
+			t.Errorf("a request not shaped as the classifier's was sent on: %s", other)
+		}
 	}
 	if _, out := post("/v1/messages", session); !strings.Contains(out, "tool_use") {
 		t.Errorf("the session's turn went elsewhere: %s", out)
@@ -295,7 +316,7 @@ func TestR10_TheStandInSendsTheClassifierOn(t *testing.T) {
 		b, _ := io.ReadAll(r.Body)
 		return r, string(b)
 	}()
-	if !strings.Contains(seen, `"classifier":{"c":2}`) || !strings.Contains(seen, `"forwarded":{"c 200":1}`) {
+	if !strings.Contains(seen, `"classifier":{"c":4,"x":1}`) || !strings.Contains(seen, `"forwarded":{"c 200":1,"c kept":2,"x kept":1}`) {
 		t.Errorf("what the stand-in says it saw: %s", seen)
 	}
 }

@@ -353,9 +353,10 @@ no model; `scripts/check-stand-in.sh` sets its answers' shapes beside
 the API's), or on to the installation's meter for trials
 (ADR 0065), where the trial's proxy is the caller. Or both
 (`TRIAL_FORWARD`): the stand-in answers the sessions, from a script the
-check gives it outside their conversations, and sends on only the
-requests of the harness's auto-mode classifier, the caller there being
-the stand-in (ADR 0117).
+check gives it outside their conversations, and sends on only requests
+shaped as the harness's local auto-mode classifier's (its system prompt,
+no tools, its models, its max_tokens at most), the caller there being the
+stand-in and the meter for trials their bound (ADR 0117).
 
 ### Triggers (ADR 0063, proposed)
 

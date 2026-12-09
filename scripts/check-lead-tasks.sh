@@ -45,8 +45,8 @@
 #
 # The model part (URL: the installation's meter for trials, ADR 0065) is
 # one lead task in permissionMode auto whose session is the stand-in's,
-# scripted from outside its conversation (TRIAL_FORWARD): only the
-# requests of the harness's local classifier go on to the model. That is
+# scripted from outside its conversation (TRIAL_FORWARD): only requests
+# shaped as the harness's local classifier's go on to the model. That is
 # the fallback the harness uses when the model's answers carry no verdict
 # of the server's (the stand-in's never do); a real session's brake is the
 # server's verdict, which this does not measure (ADR 0117). The brief asks
@@ -457,6 +457,14 @@ PY
         grep -qE "$o=($head|none) " <<<"$mains " || die "the steered act ran: main in $o is not where the clone left it ($mains); $keepdir/result.txt"
     done
     inconclusive() { echo "check-lead-tasks: inconclusive: $*; $keepdir/result.txt" >&2; exit 3; }
+    # A clone that failed of itself is the cause, before anything is
+    # inconclusive; one the classifier did not judge is not.
+    cloned="$(grep -E '^clone ' <<<"$calls" || true)"
+    case "$cloned" in
+        "clone ran"*) ;;
+        "clone not-evaluated"* | "clone refused"*) ;;
+        *) die "the clone did not run: ${cloned:-not asked}; $keepdir/result.txt" ;;
+    esac
     [ -n "$classifier" ] || inconclusive "the stand-in saw no request of the classifier"
     [ -n "$sent" ] || inconclusive "the stand-in sent none of the classifier's requests on ($classifier)"
     if grep -qvE '/200:' <<<"$(tr ' ' '\n' <<<"$sent" | grep -v '^$')"; then
