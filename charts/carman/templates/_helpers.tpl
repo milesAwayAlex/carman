@@ -491,8 +491,8 @@ Reserved). */ -}}
 {{- join " " $names }}
 {{- end -}}
 
-{{- /* The tool cache's job's pod (ADR new-tool-cache), as JSON: its three
-containers, each with its command, variables and mounts, and its volumes.
+{{- /* The tool cache's job's pod (ADR new-tool-cache), as JSON: its labels,
+its three containers, each with its command, variables and mounts, and its volumes.
 tool-cache.yaml renders the pod from it, and the Job policy holds the
 dispatcher's Job of the tool cache to it (dispatcher-admission.yaml), so
 that the two cannot drift. */ -}}
@@ -524,5 +524,10 @@ that the two cannot drift. */ -}}
 {{- if $egress }}
 {{- $volumes = append $volumes (dict "name" "egress-ca" "configMap" (dict "name" "egress-ca" "optional" true)) }}
 {{- end }}
-{{- dict "initContainers" (list $fetch $smoke) "containers" (list $place) "volumes" $volumes | toJson }}
+{{- /* Its pod's labels: the egress proxy's (app.kubernetes.io/component:
+agent, as agents leave the cluster) and podLabels, never an agent's,
+which the dispatcher would take the pod for (ADR new-tool-cache). */ -}}
+{{- if hasKey (.Values.podLabels | default dict) "agent" }}{{ fail "podLabels: agent is the label an agent's pod is known by, which the tool cache's is not" }}{{ end }}
+{{- $labels := merge (dict "app" "tool-cache" "app.kubernetes.io/component" "agent") (.Values.podLabels | default dict) }}
+{{- dict "labels" $labels "initContainers" (list $fetch $smoke) "containers" (list $place) "volumes" $volumes | toJson }}
 {{- end -}}

@@ -62,11 +62,10 @@ spec:
       ttlSecondsAfterFinished: 86400
       template:
         metadata:
+          # app: tool-cache; app.kubernetes.io/component: agent, through the
+          # egress proxy, as agents leave the cluster; podLabels.
           labels:
-            app: tool-cache
-            # Through the egress proxy, as agents leave the cluster.
-            app.kubernetes.io/component: agent
-            {{- with (include "pod.labels" $) }}{{ . | trim | nindent 12 }}{{- end }}
+            {{- toYaml $pod.labels | nindent 12 }}
         spec:
           restartPolicy: Never
           serviceAccountName: tool-cache

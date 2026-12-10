@@ -325,10 +325,12 @@ try refused="the tool cache other than read-only" "an init container mounts it r
 try allowed "a template's Job mounts it read-only" "${as[@]}" create "${d[@]}" \
     -f <(job t5 '{}' "serviceAccountName: agent, volumes: [$tc], $(mnt "$ro")" '{app: agent-h}')
 # Its own Job: as the dispatcher makes it from the CronJob tool-cache.yaml
-# renders here (TASK_ variables added to its first container), and that
-# Job changed in one thing each, which the policy refuses (reviews of the
-# slice: what it fetches from, where the download runs with the volume
-# writable, and what could run beside its steps).
+# renders here (TASK_ variables added to its first container, and the
+# starter's labels and annotations to its pod), and that Job changed in
+# one thing each, which the policy refuses (reviews of the slice: what it
+# fetches from, where the download runs with the volume writable, what
+# could run beside its steps, what the binary under test in smoke would
+# run as: an agent's name, its own confinement, names or DNS of its own).
 command -v python3 >/dev/null || die "python3 makes the tool cache's Jobs from its template"
 tc_cron="$(helm template t charts/carman --namespace "$ns" --set memory.image=m:0 --set agent.image=a:0 --set dispatcher.image=d:0 \
     --set-json "$tc_tools" --show-only templates/tool-cache.yaml | "${k[@]}" create --dry-run=client -o json -f -)"
@@ -343,6 +345,10 @@ pod = spec["template"]["spec"]
 def ctr(n): return [c for c in pod.get("initContainers", []) + pod["containers"] if c["name"] == n][0]
 def tool_cache(c): return [e for e in c["env"] if e["name"] == "TOOL_CACHE"][0]
 pod["containers"][0]["env"] += [{"name": k, "value": "x"} for k in ("TASK_ATTEMPT", "TASK_CLASS", "TASK_ID")]
+meta = spec["template"].setdefault("metadata", {})
+meta.setdefault("labels", {}).update({"dispatcher/task": "x", "dispatcher/attempt": "1"})
+meta.setdefault("annotations", {}).update({"dispatcher/task": "x", "dispatcher/attempt": "x-1", "dispatcher/class": "tool-cache"})
+def sc(n): return ctr(n)["securityContext"]
 def other(old, new):
     for n in ("fetch", "smoke", "place"):
         e = tool_cache(ctr(n)); e["value"] = e["value"].replace(old, new)
@@ -369,6 +375,23 @@ change = {
     "another user": lambda: pod["securityContext"].update(runAsUser=0, runAsNonRoot=False),
     "a writable root": lambda: ctr("smoke")["securityContext"].update(readOnlyRootFilesystem=False),
     "two pods at once": lambda: spec.update(parallelism=2),
+    "a TASK_ variable in smoke": lambda: ctr("smoke")["env"].append({"name": "TASK_ID", "value": "x"}),
+    "an agent label": lambda: meta["labels"].update(agent="director"),
+    "another app label": lambda: meta["labels"].update(app="dispatcher"),
+    "a label more": lambda: meta["labels"].update(role="x"),
+    "no seccomp profile": lambda: pod["securityContext"].pop("seccompProfile"),
+    "seccomp unconfined": lambda: pod["securityContext"].update(seccompProfile={"type": "Unconfined"}),
+    "a seccomp profile of a step": lambda: sc("smoke").update(seccompProfile={"type": "Unconfined"}),
+    "an AppArmor profile of a step": lambda: sc("smoke").update(appArmorProfile={"type": "Unconfined"}),
+    "AppArmor by annotation": lambda: meta["annotations"].update({"container.apparmor.security.beta.kubernetes.io/smoke": "unconfined"}),
+    "SELinux options of a step": lambda: sc("smoke").update(seLinuxOptions={"type": "spc_t"}),
+    "SELinux options of the pod": lambda: pod["securityContext"].update(seLinuxOptions={"type": "spc_t"}),
+    "an unmasked /proc": lambda: (sc("smoke").update(procMount="Unmasked"), pod.update(hostUsers=False)),
+    "host aliases": lambda: pod.update(hostAliases=[{"ip": "192.0.2.1", "hostnames": ["api.github.com"]}]),
+    "a DNS config": lambda: pod.update(dnsConfig={"searches": ["example.com"]}),
+    "another DNS policy": lambda: pod.update(dnsPolicy="Default"),
+    "a runtime class": lambda: pod.update(runtimeClassName="runc"),
+    "a user namespace": lambda: pod.update(hostUsers=False),
 }[variant]()
 print(json.dumps({"apiVersion": "batch/v1", "kind": "Job", "metadata": {"name": name}, "spec": dict(spec, suspend=True)}))
 ' "$1" "$2" <<<"$tc_cron"
@@ -378,8 +401,19 @@ n=11
 for variant in "another repository" "another host" "smoke mounts the cache" "fetch mounts it writable" "another configMap" \
     "a variable more" "a secret" "a hook" "a sidecar" "processes shared" "a container more" "a command of its own" \
     "another image" "arguments" "its account token" "a token for the dispatcher" "a working directory on the volume" \
-    "a termination message on the volume" "another user" "a writable root" "two pods at once"; do
+    "a termination message on the volume" "another user" "a writable root" "two pods at once" \
+    "a TASK_ variable in smoke" "an agent label" "another app label" "a label more" "no seccomp profile" \
+    "seccomp unconfined" "a seccomp profile of a step" "an AppArmor profile of a step" "AppArmor by annotation" \
+    "SELinux options of a step" "SELinux options of the pod" "host aliases" "a DNS config" "another DNS policy" \
+    "a runtime class"; do
     try refused="is not as its template makes it" "the tool cache's Job with $variant" "${as[@]}" create "${d[@]}" -f <(tc_job "t$n" "$variant")
+    n=$((n + 1))
+done
+# Refused, but perhaps before the policy: the API refuses an unmasked
+# /proc in the node's user namespace, and a cluster without user
+# namespaces drops hostUsers (and so lets the Job through as made).
+for variant in "an unmasked /proc" "a user namespace"; do
+    try refused "the tool cache's Job with $variant" "${as[@]}" create "${d[@]}" -f <(tc_job "t$n" "$variant")
     n=$((n + 1))
 done
 try refused="may not run as tool-cache" "the tool cache's account in a session's Job" "${as[@]}" create "${d[@]}" \

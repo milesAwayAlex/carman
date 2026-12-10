@@ -845,11 +845,16 @@ Delete the pin to follow the newest again. A release with a wrong high
 version stays current (current never goes down by itself): name it in
 `skip: ["VERSION"]` and current goes down to the newest that is not
 skipped. Changing a tool's repository or asset fetches a version already on
-the volume again from the new source.
+the volume again from the new source. A repository renamed or moved on the
+code host fails the tool's run (its line in the log: "the asset's address
+... is not under" the old repository's): the job takes assets only from
+the repository it names, so set `repository` to the new name.
 
 With a tool listed the dispatcher's Job policy (`dispatcher.jobPolicy`) is
 on whatever that says: it holds every Job to mounting the volume
-read-only, and the tool cache's own Job to exactly what its template makes.
+read-only, and the tool cache's own Job to exactly what its template makes
+(its steps, its pod's labels, `podLabels` included, which may then not
+name an `agent`, its seccomp profile and DNS).
 Size the volume for `keep` versions of each tool, and `toolCache.stageMiB`
 (2048) for one run's downloads together.
 

@@ -160,8 +160,19 @@ What the image's copy gave, and a replacement must not weaken:
    under test could reach `place`'s mounts); the template's user, group
    and file group and its containers' locked-down security context; no
    working directory or termination message file of its own (the runtime
-   would make them on the volume, as root); one pod at a time. The dispatcher's own plain
-   `TASK_` variables are let through; nothing of the job reads them. A
+   would make them on the volume, as root); one pod at a time. The pod
+   is also what the binary under test in `smoke` runs as: its labels are
+   the template's (`app: tool-cache`, the proxy's component and
+   `podLabels`, which may not name an agent), and nothing more but the
+   dispatcher's and the Job controller's, so never an `agent` label, by
+   which the dispatcher's identity of a pod would take it for that
+   agent's; the runtime's seccomp profile for the pod, and no step with
+   a seccomp, AppArmor or SELinux setting or a `/proc` of its own, nor
+   one by annotation; the cluster's DNS, with no host aliases, DNS
+   configuration or policy of its own; no runtime class, no user
+   namespace setting. The dispatcher's own plain `TASK_` variables are
+   let through on `place`, its first container, where it adds them, and
+   on no other step; nothing of the job reads them. A
    dispatcher that went wrong could otherwise run a command of its
    choice with the claim writable, or the job's own commands steered to
    another repository or host, or the download's smoke test with the

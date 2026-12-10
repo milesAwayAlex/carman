@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"carman/internal/dispatch/kube"
 	"carman/internal/toolcache"
 )
 
@@ -227,6 +228,11 @@ func TestR3_ToolCacheValuesAreChecked(t *testing.T) {
 	if _, err := helmTemplate(t, "--set-json", tools, "--set", "toolCache.stageMiB=10"); err == nil {
 		t.Error("a staging room of 10 MiB: rendered")
 	}
+	// An agent's label on every pod would be the tool cache's too, which
+	// the dispatcher would take for that agent's (the second review's S1).
+	if _, err := helmTemplate(t, "--set-json", tools, "--set-json", `podLabels={"agent":"director"}`); err == nil {
+		t.Error("podLabels with an agent: rendered")
+	}
 	if _, err := helmTemplate(t, "--set-json", `toolCache.tools=[{"name":"t","repository":"a/b","tag":"v{version}","assets":{"arm64":"t"},"checksums":"S","smoke":["-v"],"pin":"1.1","skip":["1.0","2.0"]}]`); err != nil {
 		t.Errorf("a pin and skip: %v", err)
 	}
@@ -240,7 +246,9 @@ func TestR3_ToolCacheValuesAreChecked(t *testing.T) {
 // containers, commands, variables (TOOL_CACHE: the repositories and the
 // host), mounts and volumes the policy names are those of the rendered
 // CronJob, derived from the same toolCache.pod, with and without the
-// egress proxy; with none listed, none of it is rendered. The rules
+// egress proxy, and so are its pod's labels, never an agent's; and the
+// rule holds the pod's confinement and DNS (the second review's S1);
+// with none listed, none of it is rendered. The rules
 // themselves are tried with server dry runs by
 // scripts/check-dispatcher-admission.sh.
 func TestR6_JobPolicyHoldsTheToolCache(t *testing.T) {
@@ -248,9 +256,10 @@ func TestR6_JobPolicyHoldsTheToolCache(t *testing.T) {
 		args []string
 		on   bool
 	}{
-		"listed":           {[]string{"--set-json", tools}, true},
-		"listed, no proxy": {[]string{"--set-json", tools, "--set", "egress.enabled=false"}, true},
-		"none":             {[]string{"--set", "dispatcher.jobPolicy=true"}, false},
+		"listed":             {[]string{"--set-json", tools}, true},
+		"listed, no proxy":   {[]string{"--set-json", tools, "--set", "egress.enabled=false"}, true},
+		"listed, pod labels": {[]string{"--set-json", tools, "--set-json", `podLabels={"team":"x"}`}, true},
+		"none":               {[]string{"--set", "dispatcher.jobPolicy=true"}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			docs, err := helmTemplate(t, append([]string{"--namespace", "inst"}, c.args...)...)
@@ -258,13 +267,14 @@ func TestR6_JobPolicyHoldsTheToolCache(t *testing.T) {
 				t.Fatal(err)
 			}
 			var policy map[string]any
-			var job map[string]any
+			var job, labels map[string]any
 			for _, d := range docs {
 				switch {
 				case str(d["kind"]) == "ValidatingAdmissionPolicy" && str(dig(d, "metadata", "name")) == "dispatcher-jobs-inst":
 					policy = d
 				case str(d["kind"]) == "CronJob" && str(dig(d, "metadata", "name")) == "tool-cache":
 					job, _ = dig(d, "spec", "jobTemplate", "spec", "template", "spec").(map[string]any)
+					labels, _ = dig(d, "spec", "jobTemplate", "spec", "template", "metadata", "labels").(map[string]any)
 				}
 			}
 			if policy == nil {
@@ -293,7 +303,7 @@ func TestR6_JobPolicyHoldsTheToolCache(t *testing.T) {
 				}
 			}
 			if !c.on {
-				if vars["toolVolumes"]+vars["toolJob"]+readOnly+sessionClaim+strings.Join(held, "") != "" || job != nil {
+				if vars["toolVolumes"]+vars["toolJob"]+vars["toolLabels"]+readOnly+sessionClaim+strings.Join(held, "") != "" || job != nil {
 					t.Error("with no tool, the policy or the chart has the tool cache")
 				}
 				return
@@ -307,12 +317,37 @@ func TestR6_JobPolicyHoldsTheToolCache(t *testing.T) {
 				}
 			}
 			for _, want := range []string{"automountServiceAccountToken", "shareProcessNamespace", "!has(c.args)", `c.image == "a:0"`,
-				"!has(c.lifecycle)", "!has(c.livenessProbe)", "!has(c.restartPolicy)", "!has(e.valueFrom)", `!e.name.startsWith("TASK_")`,
+				"!has(c.lifecycle)", "!has(c.livenessProbe)", "!has(c.restartPolicy)", "!has(e.valueFrom)",
+				`!(c.name == "place" && e.name.startsWith("TASK_"))`,
 				"has(m.subPath)", `variables.kind == ""`, "!has(c.workingDir)", "c.terminationMessagePath", "runAsUser == 10001",
-				"fsGroup == 10001", "readOnlyRootFilesystem", "allowPrivilegeEscalation", "parallelism"} {
+				"fsGroup == 10001", "readOnlyRootFilesystem", "allowPrivilegeEscalation", "parallelism",
+				// What the binary under test in smoke runs as (the second review's S1).
+				`!("agent" in variables.podLabels)`, "variables.toolLabels.all(l, l in variables.podLabels && variables.podLabels[l] == variables.toolLabels[l])",
+				"variables.podLabels.all(l, l in variables.toolLabels || l in [", `"` + kube.LabelTask + `"`, `"` + kube.LabelAttempt + `"`,
+				`"batch.kubernetes.io/controller-uid","batch.kubernetes.io/job-name","controller-uid","job-name"]`,
+				`!a.startsWith("container.apparmor.security.beta.kubernetes.io/")`, `!a.startsWith("seccomp.security.alpha.kubernetes.io/")`,
+				`variables.spec.securityContext.seccompProfile.type == "RuntimeDefault"`,
+				"!has(variables.spec.securityContext.appArmorProfile)", "!has(variables.spec.securityContext.seLinuxOptions)",
+				"!has(variables.spec.securityContext.sysctls)", "!has(variables.spec.securityContext.supplementalGroups)",
+				"!has(c.securityContext.seccompProfile)", "!has(c.securityContext.appArmorProfile)", "!has(c.securityContext.seLinuxOptions)",
+				`(!has(c.securityContext.procMount) || c.securityContext.procMount == "Default")`,
+				"!has(variables.spec.hostAliases)", "!has(variables.spec.dnsConfig)",
+				`(!has(variables.spec.dnsPolicy) || variables.spec.dnsPolicy == "ClusterFirst")`,
+				"!has(variables.spec.runtimeClassName)", "!has(variables.spec.hostUsers)"} {
 				if !strings.Contains(held[0], want) {
 					t.Errorf("the tool cache's rule has no %s", want)
 				}
+			}
+			// The pod's labels the policy holds the job to, against its template's.
+			var policyLabels map[string]any
+			if err := json.Unmarshal([]byte(vars["toolLabels"]), &policyLabels); err != nil {
+				t.Fatalf("toolLabels %q: %v", vars["toolLabels"], err)
+			}
+			if !reflect.DeepEqual(policyLabels, labels) || labels["app"] != "tool-cache" || labels["agent"] != nil {
+				t.Errorf("the policy holds the pod's labels to %v, and its template makes %v", policyLabels, labels)
+			}
+			if job != nil && str(dig(job, "securityContext", "seccompProfile", "type")) != "RuntimeDefault" {
+				t.Errorf("the template's pod has seccomp %v", dig(job, "securityContext", "seccompProfile"))
 			}
 			// What the policy holds the job to, against what its template makes.
 			type step struct{ Command, Env, Mounts []string }
