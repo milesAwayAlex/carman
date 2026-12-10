@@ -167,7 +167,8 @@ dispatcher:
   # What runs is let finish; a wake of a session whose volume is on the
   # node, a compaction, a person's wake at his terminal and every pod of
   # the owner's conversations are not held; the session tiers' copies go
-  # first on the store meanwhile. null (or "") holds nothing; the watch
+  # before archives and forgets meanwhile (a restore a wake waits for still
+  # goes first). null (or "") holds nothing; the watch
   # then only tells.
   disk:
     enabled: false

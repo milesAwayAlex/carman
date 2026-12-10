@@ -401,8 +401,10 @@ type Reconciler struct {
 	swept time.Time
 	// Pressed says whether the disk watch holds new sessions (a node's
 	// free space under dispatcher.disk.admitBelow, ADR
-	// new-disk-admission): copies, which free the node, then go first on
-	// the store, before restores, archives and forgets. Nil: never.
+	// new-disk-admission): copies, which free the node, then go before
+	// archives and forgets. A restore a wake waits for still goes first:
+	// under the hold only wakes not held (a person's, the owner's
+	// conversations) or asked before it reach the store. Nil: never.
 	Pressed func() bool
 }
 
@@ -612,11 +614,10 @@ func (r *Reconciler) letGoOrphan(ctx context.Context, s Session) error {
 }
 
 // queueOrder is the order steps are let start in: a restore wanted first
-// (while the disk is pressed, the copies, which free the node, before
-// all), then those not tried yet before those that failed (a copy that
-// cannot leave does not hold the place from the rest: ADR
-// new-disk-admission), then by how long each has waited, those not
-// waiting yet last.
+// (while the disk is pressed, then the copies, which free the node), then
+// those not tried yet before those that failed (a copy that cannot leave
+// does not hold the place from the rest: ADR new-disk-admission), then by
+// how long each has waited, those not waiting yet last.
 func queueOrder(a, b Session, now time.Time, p Params, pressed bool) int {
 	first := func(x, y bool) int {
 		switch {
@@ -627,13 +628,13 @@ func queueOrder(a, b Session, now time.Time, p Params, pressed bool) int {
 		}
 		return 1
 	}
+	if c := first(restoreWanted(a), restoreWanted(b)); c != 0 {
+		return c
+	}
 	if pressed {
 		if c := first(Due(a, now, p) == OpCopy, Due(b, now, p) == OpCopy); c != 0 {
 			return c
 		}
-	}
-	if c := first(restoreWanted(a), restoreWanted(b)); c != 0 {
-		return c
 	}
 	if c := first(tries(a) == 0, tries(b) == 0); c != 0 {
 		return c
@@ -658,8 +659,8 @@ func since(s Session, now time.Time) time.Time {
 type turns struct {
 	limit, running int
 	restores       map[string]time.Time // session: waiting since
-	// pressed: the disk watch holds new sessions; a copy does not wait
-	// behind a restore.
+	// pressed: the disk watch holds new sessions; copies go before
+	// archives and forgets.
 	pressed bool
 }
 
@@ -687,7 +688,7 @@ func (t *turns) may(s Session, op string, now time.Time) (bool, string) {
 		mine = now
 	}
 	for id, at := range t.restores {
-		if id == s.ID || t.pressed && op == OpCopy {
+		if id == s.ID {
 			continue
 		}
 		if op != OpRestore {

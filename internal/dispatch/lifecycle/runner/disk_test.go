@@ -100,12 +100,16 @@ func TestDiskAdmission_NoNewSessionUnderTheLine(t *testing.T) {
 	if NeedsDisk(Session{Tier: records.TierPod, VolumeFrom: []string{"s0"}}, Start) {
 		t.Error("a hand-over's successor on its predecessor's volume: held")
 	}
+	if NeedsDisk(Session{Tier: records.TierHot, PodKind: Start, Profile: Profile{Harness: "claude"}}, Start) {
+		t.Error("a start again of a session that had its pod (its volume on the node): held")
+	}
 }
 
 // TestDiskAdmission_AHeldStartIsToldHowLongItWaited: a start held for
-// disk, started once the hold ends, clears its record's mark and tells
-// its session how long it waited for disk, apart from a place in its
-// pool.
+// disk is let go when the hold ends (its record no longer says it waits
+// for disk, and keeps how long it did); started later, its session is
+// told how long it waited for disk, and apart from that for a place in
+// its pool.
 func TestDiskAdmission_AHeldStartIsToldHowLongItWaited(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
@@ -116,14 +120,21 @@ func TestDiskAdmission_AHeldStartIsToldHowLongItWaited(t *testing.T) {
 		t.Fatal("started under the line")
 	}
 	h.now = h.now.Add(40 * time.Minute)
+	if ok, _ := h.runner.AdmitDisk(ctx, st, &disk.Gate{}); !ok {
+		t.Fatal("held with no hold")
+	}
+	if s, _, _ := h.records.Session(ctx, a); !s.DiskSince.IsZero() || s.DiskWaited != 40*time.Minute {
+		t.Fatalf("let go: since %v, waited %v", s.DiskSince, s.DiskWaited)
+	}
+	h.now = h.now.Add(60 * time.Minute) // then for a place in its pool
 	if err := h.starter.Start(ctx, dispatch.Attempt{Task: st, Number: 1, Name: dispatch.AttemptName(st.ID, 1)}); err != nil {
 		t.Fatal(err)
 	}
 	s, _, _ := h.records.Session(ctx, a)
-	if !s.DiskSince.IsZero() {
-		t.Errorf("held since %v after its start", s.DiskSince)
+	if !s.DiskSince.IsZero() || s.DiskWaited != 0 {
+		t.Errorf("held since %v, %v after its start", s.DiskSince, s.DiskWaited)
 	}
-	if !strings.Contains(s.Waited, "40m0s for disk") || strings.Contains(s.Waited, "for a place") {
+	if !strings.Contains(s.Waited, "40m0s for disk") || !strings.Contains(s.Waited, "1h0m0s for a place") {
 		t.Errorf("what it is told: %q", s.Waited)
 	}
 }

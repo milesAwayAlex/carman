@@ -42,8 +42,10 @@ func TestDiskAdmission_ACopyThatCannotLeaveDoesNotBlockTheRest(t *testing.T) {
 
 // TestDiskAdmission_CopiesGoFirstWhileTheDiskIsPressed: while the disk
 // watch holds new sessions, a copy, which frees the node, takes the
-// store's place before a restore that waits and an archive that waited
-// longer; with the disk not pressed, the restore goes first as before.
+// store's place before an archive that waited longer; a restore a wake
+// waits for (under the hold, a person's or the owner's) still goes first.
+// With the disk not pressed, the archive that waited longer goes before
+// the copy, as before.
 func TestDiskAdmission_CopiesGoFirstWhileTheDiskIsPressed(t *testing.T) {
 	restoreWaits := func(s *Session) {
 		coldCopy(s)
@@ -53,19 +55,20 @@ func TestDiskAdmission_CopiesGoFirstWhileTheDiskIsPressed(t *testing.T) {
 		finished(s)
 		coldCopy(s)
 		s.TaskEnded = t0.Add(-15 * 24 * time.Hour)
-		s.Tiering = &Tiering{Wait: OpArchive, Waiting: t0.Add(-2 * time.Hour)}
+		s.Tiering = &Tiering{Wait: OpArchive, Waiting: t0.Add(-10 * time.Minute)} // after its last wake
 	}
 	for _, pressed := range []bool{true, false} {
 		r, _, rn, c := setup(hot(id(sidA), archiving), hot(id(sidB), finished), hot(id(sidX), restoreWaits))
 		r.Pressed = func() bool { return pressed }
+		r.Params.TierJobs = 2
 		c.add(56 * time.Minute)
 		tick(t, r)
-		want := "copy-" + sidB
+		second := "copy-" + sidB
 		if !pressed {
-			want = "restore-" + sidX
+			second = "archive-" + sidA
 		}
-		if len(rn.made) != 1 || !strings.HasPrefix(rn.made[0], want) {
-			t.Errorf("pressed %v: made %v, want %s first", pressed, rn.made, want)
+		if len(rn.made) != 2 || !strings.HasPrefix(rn.made[0], "restore-"+sidX) || !strings.HasPrefix(rn.made[1], second) {
+			t.Errorf("pressed %v: made %v, want the restore, then %s", pressed, rn.made, second)
 		}
 	}
 }

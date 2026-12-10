@@ -1092,7 +1092,7 @@ func gib(n uint64) string {
 // and when it ends.
 func holdsWords(above string) string {
 	return "New sessions are held: a task's start and a wake of a session whose volume left the node wait for disk (dispatcher status shows them), " +
-		"and start in order once a node has " + above + " again; what runs goes on, and copies of finished sessions to the store go first."
+		"and start in order once a node has " + above + " again; what runs goes on, and copies of finished sessions to the store are put ahead."
 }
 
 // count is a number of things, in millions past a million.

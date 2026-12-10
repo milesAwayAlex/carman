@@ -358,6 +358,11 @@ func (w *Watch) Pass(ctx context.Context) error {
 	if st.Nodes == nil {
 		st.Nodes = map[string]*nodeState{}
 	}
+	if w.Gate != nil && st.Hold != nil {
+		// Held from the mark, before the kubelets are read: a pass that
+		// fails after this does not open the gate.
+		w.Gate.Set(st.Hold)
+	}
 	emit := func(id, typ, subject string, data any) error {
 		b, _ := json.Marshal(data)
 		return w.Log.Emit(ctx, dispatch.Event{ID: id, Type: typ, Source: Source, Subject: subject, Time: now, Data: b})

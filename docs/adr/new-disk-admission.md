@@ -38,12 +38,16 @@ none) takes effect with `dispatcher.disk.enabled`.
   recovery: 27.5 GiB for 25Gi): `disk.released`. A pass that cannot read,
   or reads part of a node, holds on: a watch gone blind near the line is
   no reason to start work. The hold is kept in the watch's mark, so a
-  restarted dispatcher holds from its first pass; each event's ID is the
-  count of holds, so a pass that stops before its mark records nothing
-  twice. With no line set, a hold the mark keeps is released (`off`).
+  restarted dispatcher holds as soon as its first pass has read the mark,
+  even if that pass then fails; each event's ID is the count of holds,
+  so a pass that stops before its mark records nothing twice. (A mark
+  lost while the log is kept would reuse an ID the log already has: the
+  hold would act but not be recorded or shown. Crossings share that
+  weakness since ADR 0124.) With no line set, a hold the mark keeps is released (`off`).
 - **What is held.** The dispatcher's admission, beside its other rules,
   asks the session runner of every task of the sessions' pool. A
-  task's start (a new session, which makes a new volume) and a wake of a
+  task's start (a new session that never had a pod: its claim, made at
+  its beginning, takes no room until a pod uses it) and a wake of a
   session whose volume has left the node (cold or archived, to be
   restored; forgotten, to be made anew) are refused with the reason
   `for disk: new sessions wait while a node's free disk space is under
@@ -61,7 +65,10 @@ none) takes effect with `dispatcher.disk.enabled`.
   runs that are not a lifecycle session's: their homes are emptyDirs that
   go with the pod.
 - **Where it is seen.** The session's record says since when its start
-  waits for disk (`DiskSince`, once, with a `disk.waiting` event);
+  waits for disk (`DiskSince`, once, with a `disk.waiting` event); when
+  the hold lets it go, the first admission that admits it moves that
+  time to `DiskWaited` (`disk.released` on the session), and its start
+  clears both;
   `dispatcher task show` and the list say `waits for disk since 21:40
   UTC`, and such a task is not shown stalled. `dispatcher status` and
   `carman top` say the hold, since when, why and how many wait for disk;
@@ -74,8 +81,11 @@ none) takes effect with `dispatcher.disk.enabled`.
   tell (an `admitBelow` that is not among `below`) is told on its own, at
   once. A release is recorded and not told.
 - **Copies first.** While held, the session tiers give the store's places
-  to copies, which free the node, before restores, archives and forgets;
-  a copy does not wait behind a restore a wake asked for before the hold.
+  to copies, which free the node, before archives and forgets. A restore
+  a wake waits for still goes first: under the hold the wakes that reach
+  the store are those not held (a person's at his terminal, the owner's
+  conversations) and those asked before the hold, and they are not to
+  wait behind a queue of copies that may each run for most of an hour.
 
 Several nodes: the lowest node holds every new session, since the
 dispatcher does not choose the node a pod lands on.
@@ -107,9 +117,11 @@ read for them.
   may name the store, stay in the log (ADR 0048).
 - **The volume's size.** A session's pod measures its volume as it ends:
   a walk of `/session` as `du` counts it (each file's blocks, a file of
-  more than one link once, links not followed), at most a minute, five
-  seconds when the pod is being stopped, and nothing said if it takes
-  longer. It goes with the `hot` report, and the record keeps it
+  more than one link once, links not followed), at most 20 seconds (the
+  session is still on record as on its pod meanwhile), five seconds when
+  the pod is being stopped, ended if the pod is stopped during it, and
+  nothing said if it takes longer. What cannot be read below the top is
+  left out: the size may be low, not high. It goes with the `hot` report, and the record keeps it
   (`VolumeBytes`, `VolumeMeasured`). Task show and the task list name the
   size of each session's volume that is on the node, so the largest are
   seen; the notice above names it.
@@ -138,18 +150,22 @@ read for them.
   the margin, held again on a fall; the hold told with the crossing of its
   reading or on its own; inodes told and held at the lines as shares, and
   not read where not counted; a hold kept across a restart, a blind pass
-  and a partial reading; a hold switched off; the kubelet's inodes read
+  and a partial reading; a hold switched off; the gate held from the
+  mark by a pass that then fails; the kubelet's inodes read
   (`TestDiskAdmission_*`).
 - `internal/dispatch/lifecycle/runner`: what is held and what is not; the
   record's mark once and cleared at the start, the start told how long it
-  waited for disk; the volume's size from the `hot` report; a task
+  waited for disk, let go by the hold and then waiting for a place told
+  both apart; a start again of a session that had its pod not held; the
+  volume's size from the `hot` report; a task
   waiting for disk not stalled.
 - `internal/dispatch/lifecycle/supervisor`: the volume measured as `du`
   counts it, a link once, a link not followed, a walk past its time not
   known.
 - `internal/dispatch/lifecycle/tiers`: a failed copy after an untried one,
-  the third failure's event with its tries and size; copies before a
-  restore and an archive while the disk is pressed, not otherwise.
+  the third failure's event with its tries and size; while the disk is
+  pressed, a restore first and then copies before an archive that
+  waited longer; not pressed, the archive before the copy.
 - `internal/dispatch/notice`: the crossing that tells a hold, a hold told
   on its own, a release not told, the inodes' words, the copy told once at
   its third failure with its size and without the failure's words; each

@@ -107,7 +107,7 @@ func (r *Runner) Amend(ctx context.Context, a dispatch.Attempt, job map[string]a
 				return fmt.Errorf("session %s changed as its pod was to start (volume %q): no pod is started for it", id, x.Volume)
 			}
 			x.Tier, x.Activity, x.Volume = records.TierPod, records.NoHarn, vol
-			x.RoomSince, x.DiskSince = time.Time{}, time.Time{}
+			x.RoomSince, x.DiskSince, x.DiskWaited = time.Time{}, time.Time{}, 0
 			if waited != "" {
 				x.Waited = waited
 			}
@@ -156,12 +156,13 @@ func (r *Runner) waited(s Session, kind string, room time.Duration, asked string
 		return ""
 	}
 	now := r.now()
-	var place, held time.Duration
+	// Held for disk (ADR new-disk-admission), until the hold let it go:
+	// no place was sought meanwhile.
+	held := s.DiskWaited
 	if !s.DiskSince.IsZero() {
-		// Held for disk since (ADR new-disk-admission): no place was
-		// sought meanwhile.
-		held = max(now.Sub(s.DiskSince), 0)
+		held += max(now.Sub(s.DiskSince), 0)
 	}
+	var place time.Duration
 	if at, err := time.Parse(time.RFC3339, asked); err == nil {
 		// Asked once the session had room (a first start), or held for
 		// room since (a wake): the rest is the pool's, but for its time

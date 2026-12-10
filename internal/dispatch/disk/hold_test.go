@@ -277,3 +277,23 @@ func TestDiskAdmission_TheKubeletsInodesAreRead(t *testing.T) {
 		t.Errorf("the lowest of the inodes: %+v %v", f, ok)
 	}
 }
+
+// TestDiskAdmission_TheGateHoldsFromTheMarkBeforeAPassEnds: a restarted
+// watch whose pass fails after reading its mark (the log refusing its
+// events) holds all the same.
+func TestDiskAdmission_TheGateHoldsFromTheMarkBeforeAPassEnds(t *testing.T) {
+	log := &fakeLog{}
+	r := &inodeReader{free: 10 * gib}
+	if err := (&Watch{Log: log, Reader: r, Below: []uint64{25 * gib, 15 * gib}, AdmitBelow: 25 * gib}).Pass(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	gate := &Gate{}
+	r.free = 5 * gib
+	log.fail = true
+	if err := (&Watch{Log: log, Reader: r, Below: []uint64{25 * gib, 15 * gib, 8 * gib}, AdmitBelow: 25 * gib, Gate: gate}).Pass(context.Background()); err == nil {
+		t.Fatal("a pass whose events could not be recorded says nothing")
+	}
+	if _, ok := gate.Held(); !ok {
+		t.Error("not held after a failed pass, with a hold in the mark")
+	}
+}

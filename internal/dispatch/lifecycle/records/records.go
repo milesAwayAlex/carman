@@ -348,6 +348,10 @@ type Session struct {
 	// node's free space under dispatcher.disk.admitBelow, ADR
 	// new-disk-admission); zero once it started.
 	DiskSince time.Time `json:"disk_since,omitzero"`
+	// DiskWaited is how long its start or wake was held for disk, once
+	// the hold let it go (DiskSince then cleared); what its next turn is
+	// told, and zero once it started.
+	DiskWaited time.Duration `json:"disk_waited,omitempty"`
 	// VolumeBytes is what its volume held when its last pod ended (du of
 	// it, as the pod said), VolumeMeasured when; zero when not known.
 	VolumeBytes    int64     `json:"volume_bytes,omitempty"`

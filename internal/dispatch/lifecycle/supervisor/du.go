@@ -9,9 +9,10 @@ import (
 	"time"
 )
 
-// measureWithin bounds the measure of a session's volume as its pod ends:
-// a volume too large to walk in it is said not measured.
-const measureWithin = time.Minute
+// measureWithin bounds the measure of a session's volume as its pod ends,
+// while its session is still on record as on the pod: a volume too large
+// to walk in it is said not measured.
+const measureWithin = 20 * time.Second
 
 // diskUsage is what the files under dir take on their disk, as du counts
 // it: each file's blocks, a file with more than one link once, links not
@@ -72,9 +73,9 @@ func (s *Supervisor) volumeBytes(ctx context.Context) int64 {
 	if s.Dir == "" {
 		return 0
 	}
-	within := measureWithin
 	if ctx.Err() != nil {
-		within = measureStopping
+		return diskUsage(context.WithoutCancel(ctx), s.Dir, measureStopping)
 	}
-	return diskUsage(context.WithoutCancel(ctx), s.Dir, within)
+	// A pod stopped during the walk ends it: its report goes first.
+	return diskUsage(ctx, s.Dir, measureWithin)
 }

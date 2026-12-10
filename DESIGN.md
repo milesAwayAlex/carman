@@ -610,19 +610,20 @@ hand-over's successor on its predecessor's volume) and a wake of a session
 whose volume left the node (cold, archived, forgotten) stay pending with
 the reason `for disk: ...`, as a task waits for a place in its pool, and
 start in order when the hold ends; the session's record says since when
-(`DiskSince`), which task show and the list say, and its first turn is told
-how long it waited for disk. A wake of a session whose volume is on the
+(`DiskSince`, moved to `DiskWaited` when the hold lets it go), which task
+show and the list say, and its first turn is told how long it waited for
+disk. A wake of a session whose volume is on the
 node, a compaction, a person's wake (attach) and every pod of the owner's
 conversations start; what runs is let finish. `dispatcher status` and
 `carman top` say the hold and how many wait for it. Meanwhile the session
-tiers give copies, which free the node, the store's place before restores,
-archives and forgets.
+tiers give copies, which free the node, the store's place before archives
+and forgets (a restore a wake waits for still goes first).
 
 A copy that cannot leave does not hold the place from the rest: a session
 whose copy failed goes after the copies not tried yet, and its third
 failure in a row (`cold.failed` with `tries` 3) is told once, with the
 volume's size. A session's pod measures its volume as it ends (a walk of
-`/session` as du counts it, a minute at most, five seconds when the pod is
+`/session` as du counts it, 20 seconds at most, five when the pod is
 being stopped) and reports it with `hot`; the record keeps it
 (`VolumeBytes`, `VolumeMeasured`), and task show and the list name the size
 of each volume on the node.
@@ -1157,7 +1158,7 @@ in its turn, or records it waiting and says so at once (`ErrTurn`: the
 dispatcher starts one task at a time, and is not held while a restore
 waits), and Run starts it in its turn; then the steps not tried yet before
 those that failed, and of each the one that has waited longest. Under the
-disk's hold, copies go before all (ADR new-disk-admission). A copy's wait ends with a wake (due again, it waits from then); a
+disk's hold, copies go next after restores (ADR new-disk-admission). A copy's wait ends with a wake (due again, it waits from then); a
 waiting restore that cannot have a volume lets go of its place
 (`restore.failed`), and so does one whose session ended meanwhile
 (`waiting.ended`: no wake waits for it); the next wake asks again. Each

@@ -34,7 +34,7 @@ func (r *Runner) AdmitDisk(ctx context.Context, task dispatch.TaskSpec, gate Dis
 		return true, ""
 	}
 	h, held := gate.Held()
-	if !held || task.Pool == PoolAttended {
+	if task.Pool == PoolAttended {
 		return true, ""
 	}
 	p, err := kube.ParsePayload(task.Payload)
@@ -46,8 +46,24 @@ func (r *Runner) AdmitDisk(ctx context.Context, task dispatch.TaskSpec, gate Dis
 		return true, ""
 	}
 	s, err := r.session(ctx, id)
-	if err != nil || s.Profile.Attended || !NeedsDisk(s, kind) {
+	if err != nil {
 		// What cannot be read is Amend's to refuse or say.
+		return true, ""
+	}
+	if !held || s.Profile.Attended || !NeedsDisk(s, kind) {
+		if !s.DiskSince.IsZero() {
+			// Let go by the hold: how long it was held is kept for its
+			// turn, and its task no longer shows it waiting for disk.
+			now := r.now()
+			_, _ = r.Records.SessionEvent(ctx, id, "disk.released", map[string]any{"task": task.ID},
+				func(x *Session) error {
+					if !x.DiskSince.IsZero() {
+						x.DiskWaited += max(now.Sub(x.DiskSince), 0)
+						x.DiskSince = time.Time{}
+					}
+					return nil
+				})
+		}
 		return true, ""
 	}
 	why := h.Words()
@@ -66,15 +82,16 @@ func (r *Runner) AdmitDisk(ctx context.Context, task dispatch.TaskSpec, gate Dis
 }
 
 // NeedsDisk says whether a session's pod, started for kind, puts a new
-// volume on the node: its task's start in a new session, or a wake of a
-// session whose volume left the node.
+// volume on the node: its task's start in a new session that never had a
+// pod (its claim, made at its beginning, takes no room until a pod uses
+// it), or a wake of a session whose volume left the node.
 func NeedsDisk(s Session, kind string) bool {
 	switch s.Tier {
 	case records.TierCold, records.TierArchive, records.TierForgotten:
 		return true
 	}
 	// A new session is on the tier pod from its making, before its pod.
-	return kind == Start && len(s.VolumeFrom) == 0
+	return kind == Start && len(s.VolumeFrom) == 0 && s.PodKind == "" && s.Profile.Harness == ""
 }
 
 // DiskWaitWords is what a session held for disk shows in its task: since
