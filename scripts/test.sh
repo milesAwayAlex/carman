@@ -1129,6 +1129,10 @@ if command -v helm >/dev/null; then
     grep -A1 'name: DISPATCHER_SESSION_TIER_JOBS' <<<"$few" | grep -q 'value: "3"' &&
         [ "$(grep -A1 'name: BACKUP_CONNECTIONS' <<<"$few" | grep -c 'value: "4"')" = 2 ] ||
         { echo "sessions.tierJobs or backup.connections is not what the chart gives" >&2; exit 1; }
+    # backup.env may set it instead, once (review N4).
+    over="$(tiers --set backup.enabled=true --set backup.repository=r --set-json "$life" --set backup.env.BACKUP_CONNECTIONS=5)"
+    [ "$(grep -c 'name: BACKUP_CONNECTIONS' <<<"$over")" = 2 ] && [ "$(grep -A1 'name: BACKUP_CONNECTIONS' <<<"$over" | grep -c 'value: "5"')" = 2 ] ||
+        { echo "a BACKUP_CONNECTIONS in backup.env is not the one value session-tier and the backup are given" >&2; exit 1; }
     untiered="$(tiers --set backup.enabled=true --set backup.repository=r)"
     ! grep -q 'session-tier\|DISPATCHER_SESSION_COMPACT' <<<"${untiered//\[backup, session-tier\]/}" ||
         { echo "the session tiers render with no agent in the lifecycle" >&2; exit 1; }

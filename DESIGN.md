@@ -876,7 +876,7 @@ change in one transaction (`compact.due`, `compacted`, `compact.failed`,
 `cold.copying`, `cold`, `cold.failed`, `cold.abandoned`, `cold.forgotten`,
 `volume.deleted`, `restoring`, `restored`, `restore.failed`, `archiving`,
 `archived`, `archive.failed`, `archive.forgetting`, `archive.forgotten`,
-`archive.forget-failed`, `fresh`, `waiting`, and with no change `delete.refused`,
+`archive.forget-failed`, `fresh`, `waiting`, `waiting.ended`, and with no change `delete.refused`,
 `swept`), and the step in flight is kept on the record
 (`Session.Tiering`), so a restart carries it on. The copies, restores and
 archives are Jobs from the suspended CronJob `session-tier` (the backup's
@@ -918,14 +918,26 @@ past that waits its turn: said once (`waiting`, with what it waits for
 and why), its place kept on the record (`Tiering.Wait`, `Tiering.Waiting`)
 so that a restart keeps the queue, and no try counted or failure
 recorded. A restore goes first, as a wake waits for it: `Ensure` starts it
-in its turn or records it waiting and waits for it, and Run starts one
-whose wake gave up; then the step that has waited longest. A copy's wait
-ends with a wake (due again, it waits from then); a waiting restore that
-cannot have a volume lets go of its place (`restore.failed`), and the next
-wake asks again. Each restic of `session-tier` and of the nightly backup
-opens at most `backup.connections` (2) connections to the store
-(`-o SCHEME.connections`, for a store restic reaches over the network),
-which it keeps alive between requests as restic always does.
+in its turn, or records it waiting and says so at once (`ErrTurn`: the
+dispatcher starts one task at a time, and is not held while a restore
+waits), and Run starts it in its turn; then the step that has waited
+longest. A copy's wait ends with a wake (due again, it waits from then); a
+waiting restore that cannot have a volume lets go of its place
+(`restore.failed`), and so does one whose session ended meanwhile
+(`waiting.ended`: no wake waits for it); the next wake asks again. Each
+restic of `session-tier` and of the nightly backup opens at most
+`backup.connections` (2) connections to the store (`-o
+SCHEME.connections`, for a store restic reaches over the network), which
+it keeps alive between requests as restic always does, and a request
+that makes no progress for `BACKUP_STUCK_REQUEST` (30s) is ended and
+tried again on a new connection by restic itself
+(`--stuck-request-timeout`; restic's default is five minutes). A
+read-back that sends nothing for `SESSION_TIER_STALL` is ended and read
+again by a new restic, before its first byte too unless another restic
+holds the exclusive lock it waits for: a stuck step gives up its place
+within minutes. The nightly backup is not counted among the steps: it
+runs beside a session's step, with its own connections, and waits for its
+lock as they wait for its.
 
 ### A session's hand-over (ADR 0099, proposed)
 

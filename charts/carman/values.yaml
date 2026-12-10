@@ -861,7 +861,11 @@ backup:
     - .claude/skills
     - .claude.json
     - .config/agent/sessions
-  # More of the job's environment, such as a store's region.
+  # More of the job's environment (and session-tier's), such as a store's
+  # region, or BACKUP_STUCK_REQUEST (how long restic lets a request to the
+  # store make no progress before it tries it again on a new connection:
+  # 30s if not set). A BACKUP_CONNECTIONS here is used in place of
+  # connections above.
   env: {}
   # A store on the installation's own network is reached directly and not
   # through the proxy: its host as the repository names it, and the
