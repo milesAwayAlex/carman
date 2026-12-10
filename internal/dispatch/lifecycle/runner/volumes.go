@@ -299,6 +299,11 @@ type VolumeJob struct {
 	Bare bool
 }
 
+// EnvJobStarted tells a volume job with a deadline when it was made, in
+// Unix seconds: its activeDeadlineSeconds counts from the Job's start, not
+// from its pod's, which may first wait for a node, its image or its volume.
+const EnvJobStarted = "JOB_STARTED_AT"
+
 // ScratchMount is where every volume job has its scratch directory: an
 // empty one, or the claim VolumeJob.Scratch names.
 const ScratchMount = "/scratch"
@@ -352,6 +357,9 @@ func (r *Runner) RunOnVolume(ctx context.Context, j VolumeJob) error {
 	}
 	if j.Volume != "" {
 		env[EnvDir] = Mount
+	}
+	if _, ok := spec["activeDeadlineSeconds"]; ok {
+		env[EnvJobStarted] = strconv.FormatInt(r.now().Unix(), 10)
 	}
 	for k, v := range j.Env {
 		if set[k] {
@@ -446,6 +454,22 @@ func lastLines(msg string, n int) string {
 	return strings.Join(lines[max(len(lines)-n, 0):], "\n")
 }
 
+// cutStart is the first word of a termination message that kubelet took
+// from the end of a log (FallbackToLogsOnError keeps its last 2048 bytes),
+// when it holds what is in an address's password or query: the log may
+// have been cut there, after the "://" that would show it is one.
+var cutStart = regexp.MustCompile(`^\S*[@?&=]\S*`)
+
+// failedLines' last lines of a failed job's termination message, its first
+// word taken out where the cut may have left part of a credential.
+func failedTail(msg string) string {
+	lines := strings.Split(strings.TrimRight(msg, "\n"), "\n")
+	if len(lines) <= failedLines {
+		lines[0] = cutStart.ReplaceAllString(lines[0], "...")
+	}
+	return lastLines(strings.Join(lines, "\n"), failedLines)
+}
+
 // ErrNoJob is a volume job that is not there: never made, or removed after
 // it ended.
 var ErrNoJob = errors.New("no such volume job")
@@ -480,16 +504,15 @@ func (r *Runner) VolumeJobResult(ctx context.Context, name string) (done bool, c
 		// A step that failed ends the job: its own container never runs.
 		for _, cs := range p.Status.InitContainerStatuses {
 			if t := cs.State.Terminated; t != nil && t.ExitCode != 0 {
-				return true, t.ExitCode, "the step " + cs.Name + " failed: " + lastLines(t.Message, failedLines), nil
+				return true, t.ExitCode, "the step " + cs.Name + " failed: " + failedTail(t.Message), nil
 			}
 		}
 		for _, cs := range p.Status.ContainerStatuses {
 			if t := cs.State.Terminated; t != nil {
-				n := 1
 				if t.ExitCode != 0 {
-					n = failedLines
+					return true, t.ExitCode, failedTail(t.Message), nil
 				}
-				return true, t.ExitCode, lastLines(t.Message, n), nil
+				return true, t.ExitCode, lastLines(t.Message, 1), nil
 			}
 		}
 	}

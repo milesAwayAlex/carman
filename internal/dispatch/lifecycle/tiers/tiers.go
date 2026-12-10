@@ -647,23 +647,40 @@ func clipReason(s string) string {
 	return s
 }
 
-// userinfo is the user and password of an address.
-var userinfo = regexp.MustCompile(`(?i)\b([a-z][a-z0-9+.-]*://)[^/@\s]*@`)
+var (
+	// userinfo is the user and password of an address.
+	userinfo = regexp.MustCompile(`(?i)\b([a-z][a-z0-9+.-]*://)[^/@\s]*@`)
+	// query is an address's query, where a signed or shared address
+	// carries its token (sig=, X-Amz-Signature=, access_token=).
+	query = regexp.MustCompile(`(?i)\b([a-z][a-z0-9+.-]*://[^?#\s]*)\?[^#\s]*`)
+	// secretParam is the value of a parameter named for a credential, in
+	// an address or not.
+	secretParam = regexp.MustCompile(`(?i)([\w.-]*(?:sig|signature|token|secret|passw|credential|key|sas|auth)[\w.-]*=)[^\s&;,]+`)
+)
+
+// scrub takes out of a Job's words what could be a credential: an
+// address's user and password and its query, and a parameter's value
+// named for one.
+func scrub(s string) string {
+	s = userinfo.ReplaceAllString(s, "${1}***@")
+	s = query.ReplaceAllString(s, "${1}?***")
+	return secretParam.ReplaceAllString(s, "${1}***")
+}
 
 // failure is what a session-tier Job that failed ended with, for its
 // record: its last lines (session-tier's reason, or the end of its log
-// where it crashed before it said one) on one line, with no user or
-// password of an address (restic hides a password it prints, and
-// session-tier takes out its credentials' values; the end of a log that
-// is not restic's is not so careful), bounded.
+// where it crashed before it said one) on one line, scrubbed (restic
+// hides a password it prints, and session-tier takes out its credentials'
+// values; the end of a log that is not restic's is not so careful) before
+// it is cut, bounded.
 func failure(last string) string {
 	var lines []string
-	for _, l := range strings.Split(last, "\n") {
+	for _, l := range strings.Split(scrub(last), "\n") {
 		if l = strings.Join(strings.Fields(l), " "); l != "" {
 			lines = append(lines, l)
 		}
 	}
-	return clipReason(userinfo.ReplaceAllString(strings.Join(lines, " | "), "${1}***@"))
+	return clipReason(strings.Join(lines, " | "))
 }
 
 // expect is a change that is taken only while the step it continues is

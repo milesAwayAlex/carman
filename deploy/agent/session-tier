@@ -43,13 +43,16 @@
 # From the environment: BACKUP_REPOSITORY, RESTIC_PASSWORD and the store's
 # own credential, as backup-state takes them (not for archive-reduce, which
 # refuses them); BACKUP_RETRY_LOCK, how long a command waits for a lock the
-# nightly backup holds (20m if not set); SESSION_TIER_SECONDS, how long the
-# Job may run (its activeDeadlineSeconds): every restic command is ended at
-# nine tenths of it, and a lock waited for no longer, so that a command
+# nightly backup holds (20m if not set, any duration restic takes);
+# SESSION_TIER_SECONDS, how long the Job may run (its activeDeadlineSeconds),
+# counted from JOB_STARTED_AT (when the dispatcher made the Job, in Unix
+# seconds; this script's start if not set): every restic command is ended
+# at nine tenths of it, and a lock waited for no longer, so that a command
 # stuck on the store or on a lock fails saying so before the deadline,
 # rather than be killed there with nothing said; SESSION_TIER_STALL, how
-# long a read-back may receive nothing before its restic is ended and run
-# once more, in a new process (600 seconds if not set); SESSION_RECORD, for
+# long a read-back may receive nothing, once it has its lock, before its
+# restic is ended and run once more, in a new process (600 seconds if not
+# set); SESSION_RECORD, for
 # archive, the session's record as JSON (kept as record.json);
 # SESSION_SCRATCH, for the archive's steps, the directory they share;
 # SESSION_FROM, for copy and archive, the sessions whose volume this one
@@ -75,39 +78,56 @@ esac
 # What restic said on standard error in its last command, and how that
 # ended, for a failure's reason.
 errs="$(mktemp)"
-trap 'rm -f "$errs" "$errs.rc"' EXIT
+trap 'rm -f "$errs" "$errs.rc" "$errs.tar"' EXIT
 # The reason for a failure, in one line of at most 1500 bytes: WHY, then the
-# last lines restic said, with the values of the store's credentials and
-# any user and password in an address taken out.
+# last lines restic said. What could be a credential is taken out of the
+# text as it was said, before it is cut or its spaces closed up: the value
+# of every variable named for a password, secret, key, token, SAS or
+# credential (the store's credentials, whichever the store takes), the user
+# and password of the repository's address and of any address, an
+# address's query, and the value of a parameter named so.
 reason() {  # WHY
     python3 -I -c 'import os, re, sys
 why, path = sys.argv[1], sys.argv[2]
 try:
     with open(path, errors="replace") as f:
-        lines = f.read().splitlines()
+        said = f.read()
 except OSError:
-    lines = []
-said = []
-for l in lines:
+    said = ""
+secrets = set()
+for k, v in os.environ.items():
+    if re.search(r"PASS|SECRET|KEY|TOKEN|SAS|CREDENTIAL|AUTH", k.upper()) and len(v) >= 4:
+        secrets.add(v)
+    elif k in ("BACKUP_REPOSITORY", "RESTIC_REPOSITORY"):
+        m = re.search(r"://([^@]*)@", v)
+        if m and len(m.group(1)) >= 4:
+            secrets.add(m.group(1))
+def scrub(s):
+    for v in sorted(secrets, key=len, reverse=True):
+        s = s.replace(v, "***")
+    s = re.sub(r"(?i)\b([a-z][a-z0-9+.-]*://)[^/@\s]*@", r"\1***@", s)
+    s = re.sub(r"(?i)\b([a-z][a-z0-9+.-]*://[^?#\s]*)\?[^#\s]*", r"\1?***", s)
+    return re.sub(r"(?i)([\w.-]*(?:sig|signature|token|secret|passw|credential|key|sas|auth)[\w.-]*=)[^\s&;,]+", r"\1***", s)
+lines = []
+for l in scrub(said).splitlines():
     l = " ".join(l.split())[:300]
-    if l and l not in said[-1:]:
-        said.append(l)
-text = "session-tier: " + why
-if said:
-    text += "; restic said: " + " | ".join(said[-6:])
-for k in ("RESTIC_PASSWORD", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AZURE_ACCOUNT_KEY",
-          "B2_ACCOUNT_KEY", "GOOGLE_ACCESS_TOKEN", "OS_PASSWORD", "RCLONE_CONFIG_PASS"):
-    v = os.environ.get(k, "")
-    if len(v) >= 4:
-        text = text.replace(v, "***")
-text = re.sub(r"://[^/@\s]*@", "://***@", text)
-print(text[:1500])' "$1" "$errs" 2>/dev/null || echo "session-tier: $1"
+    if l and l not in lines[-1:]:
+        lines.append(l)
+text = "session-tier: " + scrub(why)
+if lines:
+    text += "; restic said: " + " | ".join(lines[-6:])
+print(text.encode()[:1500].decode(errors="ignore"))' "$1" "$errs" 2>/dev/null || echo "session-tier: $1"
 }
 fail() {
     line="$(reason "$*")"
     echo "$line" >&2
     [ ! -w /dev/termination-log ] || printf '%s' "$line" > /dev/termination-log || true
     exit 1
+}
+# A failure that is not restic's: what restic said last is not its reason.
+fail_own() {
+    : > "$errs"
+    fail "$@"
 }
 cmd="$1" session="${2:-}"
 case "$cmd" in archive*)
@@ -137,17 +157,31 @@ for p in $prior; do
     case "$p" in *[!0-9a-f-]* | "") fail "SESSION_FROM names other than session IDs: $p" ;; esac
 done
 lock_wait="${BACKUP_RETRY_LOCK:-20m}"
-lock_s="$(printf '%s\n' "$lock_wait" | grep -E '^([0-9]+h)?([0-9]+m)?([0-9]+s)?$' | sed 's/h/*3600+/; s/m/*60+/; s/s$//; s/+$//')" || true
-[ -n "$lock_s" ] || fail "BACKUP_RETRY_LOCK must be a duration such as 20m, 1h30m or 0s: $lock_wait"
-lock_s=$((lock_s))
+# In whole seconds, from a duration as restic (Go) reads it: 20m, 1h30m, 1.5h, 90s500ms, 0.
+lock_s="$(python3 -I -c 'import re, sys
+s, unit = sys.argv[1], {"ns": 1e-9, "us": 1e-6, "\u00b5s": 1e-6, "\u03bcs": 1e-6, "ms": 1e-3, "s": 1, "m": 60, "h": 3600}
+parts = re.findall(r"([0-9]*(?:\.[0-9]*)?)(ns|us|\u00b5s|\u03bcs|ms|s|m|h)", s)
+if s == "0":
+    print(0)
+elif parts and "".join(n + u for n, u in parts) == s and all(n not in ("", ".") for n, _ in parts):
+    print(int(sum(float(n) * unit[u] for n, u in parts)))' "$lock_wait")" || true
+[ -n "$lock_s" ] || fail_own "BACKUP_RETRY_LOCK must be a duration such as 20m, 1h30m or 0s: $lock_wait"
+# The deadline counts from the Job's start, not this pod's: a pod may wait
+# for a node, its image or its volume (a volume taken from a lost node is
+# let go of after six minutes) before it runs at all.
+case "${JOB_STARTED_AT:-}" in
+"") ;;
+*[!0-9]*) fail_own "JOB_STARTED_AT must be a time in Unix seconds: $JOB_STARTED_AT" ;;
+*) [ "$JOB_STARTED_AT" -gt "$started" ] || started="$JOB_STARTED_AT" ;;
+esac
 ends=""
 case "${SESSION_TIER_SECONDS:-}" in
 "") ;;
-*[!0-9]*) fail "SESSION_TIER_SECONDS must be a number of seconds: $SESSION_TIER_SECONDS" ;;
+*[!0-9]*) fail_own "SESSION_TIER_SECONDS must be a number of seconds: $SESSION_TIER_SECONDS" ;;
 *) ends=$((started + SESSION_TIER_SECONDS * 9 / 10)) ;;
 esac
 stall="${SESSION_TIER_STALL:-600}"
-case "$stall" in "" | *[!0-9]*) fail "SESSION_TIER_STALL must be a number of seconds: $stall" ;; esac
+case "$stall" in "" | *[!0-9]*) fail_own "SESSION_TIER_STALL must be a number of seconds: $stall" ;; esac
 stall_for=""
 # Every command waits for a lock the nightly backup's forget, prune or
 # check holds, and they for this one's (backup-state); not past the time
@@ -155,7 +189,7 @@ stall_for=""
 # the log and is kept for a failure's reason, with a lock it did not get or
 # the time it ran out of. STALL_FOR set, its output is watched (stalled).
 restic() {
-    wait_s="$lock_s" left=""
+    sub="$1" wait_s="$lock_s" left=""
     if [ -n "$ends" ]; then
         left=$((ends - $(date +%s)))
         if [ "$left" -le 0 ]; then
@@ -174,7 +208,6 @@ restic() {
         if [ -n "$left" ]; then echo "session-tier: restic $1 was ended at nine tenths of the Job's ${SESSION_TIER_SECONDS}s"
         else echo "session-tier: restic $1 was killed"; fi ;;
     11) echo "session-tier: restic $1 waited ${wait_s}s for a lock, and the repository is still locked" ;;
-    75) echo "session-tier: restic $1 received nothing for ${stall}s, and was ended" ;;
     *) true ;;
     esac | tee -a "$errs" >&2
     return "$rc"
@@ -184,31 +217,46 @@ run_restic() {  # LEFT ARG...: restic, ended after LEFT seconds unless LEFT is e
     shift
     set -- restic "$@"
     [ -z "$t_" ] || set -- timeout -k 10 "$t_" "$@"
-    [ -z "$stall_for" ] || set -- python3 -I -c "$stalled" "$stall_for" "$@"
+    [ -z "$stall_for" ] || set -- python3 -I -c "$stalled" "$stall_for" "$((wait_s + stall_for))" "restic $sub" "$@"
     command "$@"
 }
 # Runs a command, passing on its standard output; one that sends nothing
 # for STALL seconds is ended, and this exits 75. A restic whose connections
 # to the store stopped answering went on trying them while a new restic in
-# the same pod could reach the store: a read stuck so is tried again.
-stalled='import os, select, subprocess, sys
-stall, cmd = int(sys.argv[1]), sys.argv[2:]
-p = subprocess.Popen(cmd, stdout=subprocess.PIPE)
+# the same pod could reach the store: a read stuck so is tried again. Until
+# its first byte, it may wait FIRST seconds: restic waits for a lock (the
+# nightly check's or prune's, held for as long as they run) saying nothing,
+# as --quiet must be (without it, restic says so on standard output, in the
+# tar), and it gives up on a lock by itself, saying so. The command is
+# ended with all it started (timeout, restic).
+stalled='import os, select, signal, subprocess, sys
+stall, first, what, cmd = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3], sys.argv[4:]
+p = subprocess.Popen(cmd, stdout=subprocess.PIPE, start_new_session=True)
 fd, out = p.stdout.fileno(), sys.stdout.buffer
-def end(code):
-    p.terminate()
+def signal_all(sig):
+    try:
+        os.killpg(p.pid, sig)
+    except ProcessLookupError:
+        pass
+def end(code, why=""):
+    if why:
+        print("session-tier: %s %s, and was ended" % (what, why), file=sys.stderr, flush=True)
+    signal_all(signal.SIGTERM)
     try:
         p.wait(20)
     except subprocess.TimeoutExpired:
-        p.kill()
+        signal_all(signal.SIGKILL)
         p.wait()
     sys.exit(code)
+got = False
 while True:
-    if not select.select([fd], [], [], stall)[0]:
-        end(75)
+    if not select.select([fd], [], [], stall if got else first)[0]:
+        end(75, "received nothing for %ds" % stall if got else
+            "sent nothing in %ds, %ds past the longest it may wait for a lock" % (first, stall))
     b = os.read(fd, 1 << 16)
     if not b:
         break
+    got = True
     try:
         out.write(b)
     except BrokenPipeError:
@@ -233,16 +281,22 @@ unlock_stale() {
 case "$cmd" in list | archive-reduce) ;; *) unlock_stale ;; esac
 # The manifest of SNAPSHOT as restic dumps it, into OUT. A dump that sends
 # nothing for SESSION_TIER_STALL seconds is ended, and tried once more in a
-# new process.
+# new process. Read whole only when restic ended well and the tar ends as a
+# tar does: a dump ended between two files (as one stalled is, while restic
+# loads the next) is a tar that reads well to where it was cut, and a copy
+# read so must not count as read back, as the archive's forget relies on.
 read_back() {  # SNAPSHOT OUT
     for try in 1 2; do
         stall_for="$stall"
-        if restic dump --quiet "$1" / --archive tar | manifest - > "$2"; then
-            stall_for=""
-            return 0
-        fi
+        whole=""
+        restic dump --quiet "$1" / --archive tar | manifest - > "$2" 2> "$errs.tar" && whole=1
         stall_for=""
-        [ "$try" = 1 ] && [ "$(cat "$errs.rc" 2>/dev/null)" = 75 ] || return 1
+        rc="$(cat "$errs.rc" 2>/dev/null || echo none)"
+        if [ "$rc" = 0 ]; then
+            [ -z "$whole" ] || return 0
+            echo "session-tier: what restic dump sent of $1 is not a whole tar: $(tail -n 1 "$errs.tar")" | tee -a "$errs" >&2
+        fi
+        [ "$try" = 1 ] && [ "$rc" = 75 ] || return 1
         echo "session-tier: reading $1 back again, with a new restic" >&2
     done
 }
@@ -264,15 +318,32 @@ print(s[0]["id"] if s else "")' "$1"
 
 # What a tree holds, one line a thing in a stable order: a directory, a link
 # and where it points, a file with its mode, size and SHA-256. Read from a
-# directory, or from a tar on standard input (restic's dump of a snapshot).
+# directory, or from a tar on standard input (restic's dump of a snapshot),
+# which must end as a tar does, with its zero blocks: Python's tarfile takes
+# a tar cut where a file's header would be as one that ended there.
 manifest() {  # DIR | -
     python3 -I -c '
 import hashlib, os, stat, sys, tarfile
 out = []
 def file_line(rel, mode, size, h):
     out.append("f %s %o %d %s" % (rel, mode, size, h))
+class Seen:
+    """A stream, and the last of it read (tarfile reads 10 KiB ahead at most)."""
+    WINDOW = 1 << 16
+    def __init__(self, f):
+        self.f, self.n, self.last, self.kept = f, 0, [], 0
+    def read(self, size=-1):
+        b = self.f.read(size)
+        if b:
+            self.n += len(b)
+            self.last.append(b)
+            self.kept += len(b)
+            while self.kept - len(self.last[0]) >= self.WINDOW:
+                self.kept -= len(self.last.pop(0))
+        return b
 if sys.argv[1] == "-":
-    with tarfile.open(fileobj=sys.stdin.buffer, mode="r|") as t:
+    seen = Seen(sys.stdin.buffer)
+    with tarfile.open(fileobj=seen, mode="r|") as t:
         for m in t:
             rel = os.path.normpath(m.name.lstrip("/"))
             if rel == ".":
@@ -287,6 +358,13 @@ if sys.argv[1] == "-":
                 for b in iter(lambda: f.read(1 << 20), b""):
                     h.update(b)
                 file_line(rel, stat.S_IMODE(m.mode), m.size, h.hexdigest())
+        end = t.offset
+    while seen.read(1 << 16):
+        pass
+    last = b"".join(seen.last)
+    since = end - (seen.n - len(last))
+    if seen.n - end < 1024 or since < 0 or last[since:].strip(b"\0"):
+        sys.exit("the tar ends at byte %d with no end of archive after its last file" % seen.n)
 else:
     root = sys.argv[1]
     for d, dirs, files in os.walk(root):
@@ -313,7 +391,7 @@ for line in sorted(out):
 # Copies DIR as COPY with TIER, unless COPY is kept already; then reads the
 # snapshot back whole from the store and compares it with DIR, byte for byte.
 keep() {  # COPY TIER DIR
-    [ -d "$3" ] || fail "$3 is not a directory"
+    [ -d "$3" ] || fail_own "$3 is not a directory"
     restic cat config >/dev/null 2>&1 || restic init >/dev/null || fail "the repository can be neither read nor made"
     snap="$(snapshot_of "$1")" || fail "the repository cannot be read"
     if [ -z "$snap" ]; then
@@ -322,7 +400,7 @@ keep() {  # COPY TIER DIR
         [ -n "$snap" ] || fail "restic said it kept the copy, and there is none tagged copy=$1"
     fi
     work="$(mktemp -d)"
-    manifest "$3" > "$work/here" || fail "$3 cannot be read whole"
+    manifest "$3" > "$work/here" || fail_own "$3 cannot be read whole"
     read_back "$snap" "$work/there" || { rm -rf "$work"; fail "the copy $snap cannot be read back"; }
     if ! cmp -s "$work/here" "$work/there"; then
         diff "$work/here" "$work/there" | head -20 >&2
@@ -675,7 +753,7 @@ archive)
         # What the step with no credential left: a directory and a line,
         # not a link to something of this container's.
         [ -d "$scratch/archive" ] && [ ! -L "$scratch/archive" ] && [ -f "$scratch/kept" ] && [ ! -L "$scratch/kept" ] ||
-            fail "nothing reduced in $scratch: archive-fetch and archive-reduce run first"
+            fail_own "nothing reduced in $scratch: archive-fetch and archive-reduce run first"
         kept="$(head -c 4000 "$scratch/kept" | tr -d '\000-\037')"
         rm -rf "$scratch/archive/record.json"
         [ -z "${SESSION_RECORD:-}" ] || printf '%s\n' "$SESSION_RECORD" > "$scratch/archive/record.json"

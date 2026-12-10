@@ -8,8 +8,10 @@
 # steps of which the one that reads the session's repositories has no
 # credential and runs nothing their configuration names; a lock the
 # nightly backup holds waited for, within the Job's time, and a stale one
-# removed; a read-back stuck on the store read again by a new restic; and a
-# failure's reason said, with no credential. Needs restic, python3 and git.
+# removed; a read-back stuck on the store read again by a new restic, one
+# cut between two files never taken as whole, one waiting for a lock not
+# taken as stuck; the Job's time counted from its start; and a failure's
+# reason said, with no credential. Needs restic, python3 and git.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 for c in restic python3 git; do
@@ -331,6 +333,9 @@ grep -q '^session-tier: stale locks: successfully removed 1 locks' "$t/k2.err" |
 python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["forgot"] == sys.argv[2], d' "$t/k2.out" "$ksnap" ||
     fail "the copy past a stale lock did not forget the one it replaces: $(cat "$t/k2.out")"
 echo three > "$kv/f"
+# The lock is held on this host, by a restic that runs: restic keeps it for
+# that. Another pod's live lock (another host) is kept by restic's other
+# rule, a lock refreshed within 30 minutes, which this does not exercise.
 hold
 began="$(date +%s)"
 if SESSION_TIER_SECONDS=45 tier copy "$k" "$k-c3" "$kv" >/dev/null 2> "$t/k3.err"; then release; fail "a copy passed while a live lock was held"; fi
@@ -340,33 +345,138 @@ release
     tail -n 1 "$t/k3.err" | grep -q '^session-tier: the cold copies this one replaces were not forgotten; restic said: .*already locked by PID.*waited [1-9][0-9]*s for a lock, and the repository is still locked' ||
     fail "a copy kept from a live lock did not wait for it within the Job's 45s ($took s) and fail saying so, or took the lock: $(tail -n 2 "$t/k3.err")"
 if BACKUP_RETRY_LOCK='5 minutes' quiet tier list "$k"; then fail "a BACKUP_RETRY_LOCK that is no duration was taken"; fi
+# Any duration restic takes (review N4).
+for d in 1.5m 90s500ms 1h0m 0 250ms; do
+    BACKUP_RETRY_LOCK="$d" quiet tier list "$k" || fail "a BACKUP_RETRY_LOCK restic takes, $d, was refused"
+done
 # A restic stuck on the store (its connections unanswered, as a new
 # restic's are not): a read-back that receives nothing is ended and read
 # again by a new restic; one that never ends is ended within the Job's
 # time, and the copy fails saying where; what restic said goes into the
-# reason with no credential.
+# reason with no credential. The stand-in restic's dump: STUCK=once sends
+# nothing the first time; always, never; cut-once sends the tar to the end
+# of its first file, then nothing, the first time; cut-stall so each time;
+# cut-fails and cut-ends end there, failing or not; locked waits for the
+# nightly check's exclusive lock, held for 8 seconds; say fails saying SAY.
 mkdir "$t/bin"
 cat > "$t/bin/restic" <<EOF
 #!/bin/sh
+real="$(command -v restic)"
 case " \$* " in *" dump "*)
-    if [ "\${STUCK:-}" = secret ]; then echo "Fatal: rest:https://someone:\$RESTIC_PASSWORD@store.invalid/ said password \$RESTIC_PASSWORD" >&2; exit 1; fi
-    if [ "\${STUCK:-}" = always ] || [ ! -e "$t/stuck-once" ]; then touch "$t/stuck-once"; exec sleep 600; fi ;;
+    case "\${STUCK:-}" in
+    say) printf '%s\n' "\$SAY" >&2; exit 1 ;;
+    always) exec sleep 600 ;;
+    once) [ -e "$t/stuck-once" ] || { touch "$t/stuck-once"; exec sleep 600; } ;;
+    cut-*)
+        if [ "\$STUCK" != cut-once ] || [ ! -e "$t/cut-once" ]; then
+            touch "$t/cut-once"
+            "\$real" "\$@" > "$t/dump.tar" || exit 1
+            python3 -c 'import sys, tarfile
+d = open(sys.argv[1], "rb").read()
+fs = [m for m in tarfile.open(sys.argv[1]).getmembers() if m.isfile()]
+assert len(fs) > 1, "the dump holds one file: there is no boundary to cut at"
+sys.stdout.buffer.write(d[:fs[0].offset_data + (fs[0].size + 511) // 512 * 512])' "$t/dump.tar" || exit 1
+            case "\$STUCK" in
+            cut-fails) echo "Fatal: load tree: connection reset by peer" >&2; exit 1 ;;
+            cut-ends) exit 0 ;;
+            esac
+            exec sleep 600
+        fi ;;
+    locked)
+        if [ ! -e "$t/locked-once" ]; then
+            touch "$t/locked-once"
+            "\$real" check --read-data --limit-download 1 >/dev/null 2>&1 </dev/null &
+            h=\$!
+            until [ -n "\$(ls "$BACKUP_REPOSITORY/locks")" ]; do sleep 0.2; done
+            (sleep 8; kill -TERM \$h; sleep 2; kill -KILL \$h) >/dev/null 2>&1 </dev/null &
+        fi ;;
+    esac ;;
 esac
-exec "$(command -v restic)" "\$@"
+exec "\$real" "\$@"
 EOF
 chmod +x "$t/bin/restic"
+echo g > "$kv/g"
 echo four > "$kv/f"
-PATH="$t/bin:$PATH" SESSION_TIER_STALL=3 tier copy "$k" "$k-c4" "$kv" > "$t/k4.out" 2> "$t/k4.err" ||
+PATH="$t/bin:$PATH" STUCK=once SESSION_TIER_STALL=3 BACKUP_RETRY_LOCK=2s tier copy "$k" "$k-c4" "$kv" > "$t/k4.out" 2> "$t/k4.err" ||
     fail "a copy whose first read-back stalled was not kept: $(tail -n 2 "$t/k4.err")"
-grep -q 'restic dump received nothing for 3s, and was ended' "$t/k4.err" && grep -q 'back again, with a new restic' "$t/k4.err" ||
+grep -q 'restic dump sent nothing in 5s, 3s past the longest it may wait for a lock, and was ended' "$t/k4.err" && grep -q 'back again, with a new restic' "$t/k4.err" ||
     fail "a stalled read-back was not said, or not tried again: $(cat "$t/k4.err")"
+# Stalled between two files (review M1): the tar read to there is no copy
+# read back. The copy reads it again, whole.
+echo cut > "$kv/f"
+PATH="$t/bin:$PATH" STUCK=cut-once SESSION_TIER_STALL=3 BACKUP_RETRY_LOCK=2s tier copy "$k" "$k-c6" "$kv" > "$t/k9.out" 2> "$t/k9.err" ||
+    fail "a copy whose first read-back stalled between two files was not kept: $(tail -n 2 "$t/k9.err")"
+grep -q 'restic dump received nothing for 3s, and was ended' "$t/k9.err" && grep -q 'back again, with a new restic' "$t/k9.err" ||
+    fail "a read-back stalled between two files was taken as whole, or not tried again: $(cat "$t/k9.err")"
+# An archive tried again after it was kept reads it back, then forgets the
+# session's other copies: a read cut between two files, whether restic
+# stalled, failed or ended there, fails it, and nothing is forgotten.
+m=aaaaaaaa-2222-4333-8444-555555555555
+mv="$t/volume-cut" && mkdir -p "$mv/projects/-session-work" && echo '{}' > "$mv/projects/-session-work/$m.jsonl" && echo notes > "$mv/notes.md"
+msnap="$(tier copy "$m" "$m-c1" "$mv" | idof)" && archive_steps "$m" "$msnap" "$m-a1" >/dev/null || fail "the cut check's archive was not made"
+echo later >> "$mv/notes.md"
+msnap2="$(tier copy "$m" "$m-c2" "$mv" | idof)" || fail "the cut check's later cold copy was not kept"
+for how in 'cut-stall|restic dump received nothing for 3s, and was ended' 'cut-fails|Fatal: load tree: connection reset by peer' \
+    'cut-ends|what restic dump sent of [0-9a-f]* is not a whole tar: the tar ends at byte [0-9]* with no end of archive'; do
+    if PATH="$t/bin:$PATH" STUCK="${how%%|*}" SESSION_TIER_STALL=3 BACKUP_RETRY_LOCK=2s SESSION_SCRATCH="$t/scratch" \
+        tier archive "$m" "$msnap2" "$m-a1" > "$t/m.out" 2> "$t/m.err"; then
+        fail "an archive read back cut between two files (${how%%|*}) was taken as read whole: $(cat "$t/m.out")"
+    fi
+    restic -r "$t/repo" snapshots --json --tag "session=$m" | grep -q "\"$msnap2" ||
+        fail "an archive read back cut between two files (${how%%|*}) forgot the session's other copy"
+    tail -n 1 "$t/m.err" | grep -q "^session-tier: the archive [0-9a-f]* cannot be read back; restic said: .*${how#*|}" ||
+        fail "an archive read back cut (${how%%|*}) did not say so: $(tail -n 1 "$t/m.err")"
+done
+out="$(SESSION_SCRATCH="$t/scratch" tier archive "$m" "$msnap2" "$m-a1")" && echo "$out" | grep -q "\"forgot\":\"$msnap2\"" ||
+    fail "the cut check's archive, read whole, did not forget the other copy: $out"
+# A read-back waiting for the nightly check's exclusive lock (review S1):
+# restic says nothing while it waits, and is not taken as stalled.
+echo locked > "$kv/f"
+began="$(date +%s)"
+PATH="$t/bin:$PATH" STUCK=locked SESSION_TIER_STALL=3 BACKUP_RETRY_LOCK=60s tier copy "$k" "$k-c7" "$kv" > "$t/k7.out" 2> "$t/k7.err" ||
+    fail "a copy whose read-back waited for a lock was not kept: $(tail -n 2 "$t/k7.err")"
+took=$(($(date +%s) - began))
+[ "$took" -ge 6 ] && ! grep -q 'and was ended' "$t/k7.err" ||
+    fail "a read-back that waited for a lock was ended as stalled, or did not wait ($took s): $(cat "$t/k7.err")"
 echo five > "$kv/f"
 began="$(date +%s)"
 if PATH="$t/bin:$PATH" STUCK=always SESSION_TIER_SECONDS=20 tier copy "$k" "$k-c5" "$kv" >/dev/null 2> "$t/k5.err"; then fail "a copy whose read-back never ended passed"; fi
 took=$(($(date +%s) - began))
 [ "$took" -lt 20 ] && tail -n 1 "$t/k5.err" | grep -q "^session-tier: the copy [0-9a-f]* cannot be read back; restic said: .*restic dump was ended at nine tenths of the Job's 20s" ||
     fail "a read-back that never ended did not fail within the Job's 20s ($took s) saying so: $(tail -n 2 "$t/k5.err")"
-if PATH="$t/bin:$PATH" STUCK=secret tier copy "$k" "$k-c5" "$kv" >/dev/null 2> "$t/k6.err"; then fail "a copy whose restic failed passed"; fi
-tail -n 1 "$t/k6.err" | grep -q 'restic said: Fatal: rest:https://\*\*\*@store.invalid/ said password \*\*\*' && ! tail -n 1 "$t/k6.err" | grep -q "someone\|$RESTIC_PASSWORD" ||
-    fail "a failure's reason holds a credential, or not what restic said: $(tail -n 1 "$t/k6.err")"
+# The Job's deadline counts from the Job's start, which the dispatcher
+# says (review S2): a pod that started 20s into a Job of 40s has 16s.
+began="$(date +%s)"
+if PATH="$t/bin:$PATH" STUCK=always SESSION_TIER_SECONDS=40 JOB_STARTED_AT=$((began - 20)) tier copy "$k" "$k-c5" "$kv" >/dev/null 2> "$t/k8.err"; then
+    fail "a copy whose read-back never ended passed"
+fi
+took=$(($(date +%s) - began))
+[ "$took" -lt 22 ] && tail -n 1 "$t/k8.err" | grep -q "restic dump was ended at nine tenths of the Job's 40s" ||
+    fail "a copy that started 20s into its Job of 40s did not fail by its nine tenths ($took s) saying so: $(tail -n 2 "$t/k8.err")"
+if JOB_STARTED_AT=soon quiet tier list "$k"; then fail "a JOB_STARTED_AT that is no time was taken"; fi
+# What restic said, with no credential in the reason: the store's own
+# credentials, whatever their name, an address's user, password and query,
+# a parameter named for a token; taken out before the line is cut or its
+# spaces closed up, so that none is left in part (review S3, S4).
+restic_said() {  # SAY [VAR=VALUE...]: the last line of a copy whose restic failed saying SAY
+    say="$1" && shift
+    if env "$@" SAY="$say" PATH="$t/bin:$PATH" STUCK=say sh deploy/agent/session-tier copy "$k" "$k-c5" "$kv" >/dev/null 2> "$t/said.err"; then
+        fail "a copy whose restic failed passed"
+    fi
+    tail -n 1 "$t/said.err"
+}
+r="$(restic_said "Fatal: rest:https://someone:$RESTIC_PASSWORD@store.invalid/ said password $RESTIC_PASSWORD")"
+echo "$r" | grep -q 'restic said: Fatal: rest:https://\*\*\*@store.invalid/ said password \*\*\*' && ! echo "$r" | grep -q "someone\|$RESTIC_PASSWORD" ||
+    fail "a failure's reason holds a credential, or not what restic said: $r"
+pad="$(printf '%0280d' 0)"
+r="$(restic_said "$pad key Sup3rSecretAccessKey
+$pad https://someone:n0tInTheEnvironment@store.invalid/r
+password: two  spaces  in it" AWS_SECRET_ACCESS_KEY=Sup3rSecretAccessKey OS_PASSWORD='two  spaces  in it')"
+! echo "$r" | grep -q 'Sup3r\|someone\|two  *spaces' ||
+    fail "a credential cut at a line's end or with spaces in it was left in part in the reason: $r"
+r="$(restic_said "Fatal: GET https://store.invalid/b/k?X-Amz-Signature=abcdef123456&X-Amz-Credential=AKIAQQQ failed
+rest: wrong password restpw-123456; sas sv=2026&sig=sasvalue777
+token=tok-998877 access_token=at-556677" RESTIC_REST_PASSWORD=restpw-123456 AZURE_ACCOUNT_SAS='sv=2026&sig=sasvalue777')"
+! echo "$r" | grep -q 'abcdef123456\|AKIAQQQ\|restpw-123456\|sasvalue777\|tok-998877\|at-556677' && echo "$r" | grep -q 'https://store.invalid/b/k?\*\*\* failed' ||
+    fail "a token in an address's query or a variable the store takes was left in the reason: $r"
 echo "check-session-tier: copies, restores, archives and forgets as the reconciler needs; the archive runs nothing a repository names; a lock is waited for within the Job's time, a stale one removed; a stalled read-back is tried again, and a failure says why"

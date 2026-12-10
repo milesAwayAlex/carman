@@ -1573,4 +1573,21 @@ func TestR6_AFailedCopyKeepsItsReason(t *testing.T) {
 	if f := failure("x https://a:b@h/p y\nrest:http://u@h z\n"); f != "x https://***@h/p y | rest:http://***@h z" {
 		t.Errorf("failure = %q", f)
 	}
+	// A token in an address's query, or in a parameter named for one (review
+	// S4); taken out before the line is cut, so that no part of it is left
+	// (review S3).
+	for in, want := range map[string]string{
+		"GET https://store.example/b/k?X-Amz-Signature=abc123&X-Amz-Credential=AKIA9 failed":  "GET https://store.example/b/k?*** failed",
+		"azure: https://acct.blob.example/c?sv=2026&sig=s1gnature%3D: 403":                    "azure: https://acct.blob.example/c?*** 403",
+		"refused: token=tok-998877 access_token=at-556677, sig=zz9 X-Amz-Signature=ff00 next": "refused: token=*** access_token=***, sig=*** X-Amz-Signature=*** next",
+		"plain words = stay, key words stay":                                                  "plain words = stay, key words stay",
+	} {
+		if f := failure(in); f != want {
+			t.Errorf("failure(%q) = %q; want %q", in, f, want)
+		}
+	}
+	long := strings.Repeat("y", reasonBytes-20) + " https://store.example/r?token=0123456789abcdef0123456789"
+	if f := failure(long); strings.Contains(f, "0123") || len(f) > reasonBytes+3 {
+		t.Errorf("a token cut at the reason's end was left in part: %q", f[len(f)-60:])
+	}
 }

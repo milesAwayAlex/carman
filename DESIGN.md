@@ -887,17 +887,24 @@ the nightly backup holds, which is idempotent by the copy's name: a Job made aga
 was lost finds what an earlier try kept. Each first removes the locks
 restic takes as stale (`restic unlock`, never `--remove-all`: a killed
 restic's, not refreshed for 30 minutes, or sooner when its process on the
-same host is gone) and says so. It is told its Job's deadline (`SESSION_TIER_SECONDS`): every
+same host is gone) and says so. It is told its Job's deadline (`SESSION_TIER_SECONDS`), counted
+from when the dispatcher made the Job (`JOB_STARTED_AT`), not from when its
+pod started: every
 restic command is ended at nine tenths of it and waits for a lock no longer,
 so a step stuck on the store or kept from a lock fails before the deadline
 rather than be deleted at it with its log; a read-back (`restic dump`) that
-receives nothing for ten minutes is ended and read again once by a new
-restic. A step that fails says why in its last line, its pod's termination
-message: what failed, then the last of what restic said, with the store's
-credentials and an address's password taken out. The dispatcher keeps the
-last lines of a failed Job's message (the end of its log where the script
-said nothing), as one line of at most 1600 bytes, on the failure's event
-and on the record (`Tiering.LastError`). A failed step is tried again after
+receives nothing for ten minutes, past the time it may wait for a lock, is
+ended and read again once by a new restic. A copy counts as read back only
+when restic ended well and its tar ends as a tar does: a dump ended between
+two files reads well to there, and the archive forgets the other copies on
+it. A step that fails says why in its last line, its pod's termination
+message: what failed, then the last of what restic said, with every
+credential's value in its environment, an address's password and query and
+a parameter named for a token taken out before the line is cut. The
+dispatcher keeps the last lines of a failed Job's message (the end of its
+log where the script said nothing), scrubbed so too, as one line of at
+most 1600 bytes, on the failure's event and on the record
+(`Tiering.LastError`). A failed step is tried again after
 15 minutes, doubling to six hours; a step not ended three hours after it
 began is failed, its Job ended. The times and sizes are the chart's
 `sessions:` block.
