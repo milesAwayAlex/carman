@@ -117,7 +117,7 @@ hours by default); past it a message is held, the sender told why, until
 the owner lifts it (`dispatch lift SENDER`), which starts what was held.
 A wake the dispatcher sends because of an agent's act counts against
 the session whose act caused it (`counts_as`). That covers a forward to
-the session that took a task over, `task ask`, a parent's `task extend`,
+the session that took a task over, `task ask`, a parent's or a maker's `task extend`,
 a watch's notice, what a pod's `/v1/limited` tells past a session's
 first stop in five hours, and a timed message not sent. A wake it sends
 of its own accord is not counted, each with a bound of its own. A held
@@ -1236,7 +1236,17 @@ owner told once with the status, when the task whose limit it is is
 top-level; waiting for its parent's session, told the same with what it
 has left to give, otherwise (`dispatcher task extend ID --budget N
 --deadline T --children N`, the owner, or a parent's session for its child
-from its own remainder; extending an ancestor whose limit held it sets it
+from its own remainder; a top-level task an agent made on the owner's
+behalf (`task create`, or its message made a task) is also given a later
+budget, within that agent's `addsBudget` as making it would be, or a later
+deadline, by any session of that agent but the task's own and those
+under it, the refusal naming the room left, the extension recorded as
+the agent's (`by_maker`) and its notice counted against the giving
+session; the agent's grant does not reset the count of hand-overs, and a
+task handed over as many times as the cap since it was last let go on is
+the owner's to let go on; the owner's notice at the limit names that agent; children,
+the owner's tasks, a queue item's and an attended agent's stay the
+owner's (ADR 0137, proposed); extending an ancestor whose limit held it sets it
 going too, carries a later deadline to the tasks that took the old one,
 and withdraws the requests it lifted),
 and then goes on the same way, or waits for room when the agent has as
