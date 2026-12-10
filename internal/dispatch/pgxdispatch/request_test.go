@@ -35,6 +35,7 @@ func rooted(t *testing.T) (*message.Service, *records.Service, *fakeCluster) {
 	s.Typist = l.Typist
 	s.MayBeInteractive = l.MayBeInteractive
 	s.Confirm = l.ConfirmTyped
+	s.Spend = l.Spend
 	l.AwaitingTurn = s.AwaitingTurn
 	l.ConfirmTurn = s.ConfirmTyped
 	return s, l, cl

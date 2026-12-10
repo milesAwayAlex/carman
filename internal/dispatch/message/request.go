@@ -1,6 +1,8 @@
 package message
 
 import (
+	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -530,21 +532,36 @@ func beginsTurn(how string) bool {
 // to it; any other take while none runs keeps what it handed for the
 // next. What begins a turn and what comes into it is kept on the session
 // besides (Took), for what its turns carried.
-func (x *Session) took(how string, typist Typing, came []Came, now time.Time) {
+//
+// Two prompts for one key: a prompt taken within Contested of another
+// prompt taken at the session (Prompts), whatever began or ended between
+// them, means one key may have been spent for both: a process of its pod
+// that took at a prompt as his Enter came, and his own prompt, taken
+// into its turn, into a turn it began at a tool's end, or after it said
+// its turn over; or a prompt of his taken into a turn a process held
+// open, its key then left for the process's next. Every typed turn begun
+// from the first of them to this one, this one too, is then not known
+// (contest), and so is what it makes from then on. The contest is given
+// back, for the keys that fit it to be spent.
+func (x *Session) took(how string, typist Typing, came []Came, now time.Time) *Contest {
 	open := x.Turn != nil && x.Turn.Open
 	begins := !open && beginsTurn(how)
 	prompt := how == "prompt" && x.Kind == "interactive"
+	var c *Contest
+	if prompt {
+		x.Prompts = slices.DeleteFunc(x.Prompts, func(at time.Time) bool { return now.Sub(at) > Contested })
+		if len(x.Prompts) > 0 {
+			c = &Contest{From: slices.MinFunc(x.Prompts, func(a, b time.Time) int { return a.Compare(b) }), To: now, Prompts: len(x.Prompts) + 1}
+		}
+		x.Prompts = append(x.Prompts, now)
+		if n := len(x.Prompts); n > maxPrompts {
+			x.Prompts = x.Prompts[n-maxPrompts:]
+		}
+	}
 	switch {
 	case open:
 		x.Turn.Came = keepCame(append(x.Turn.Came, came...))
 		x.Took = keepCame(append(x.Took, came...))
-		if t := x.Turn; prompt && t.Typed && now.Sub(t.At) <= Contested {
-			// A second prompt in a typed turn just begun: two prompts for
-			// one key (ADR new-root-giver). A process of its pod that
-			// took at a prompt as his Enter came spent his key, or his
-			// own was queued as it ran; either way not known.
-			x.retype(contest(t, "another prompt was taken in it "+since(t.At, now)+" after it began"))
-		}
 	case begins:
 		typed := prompt && len(x.Pending) == 0
 		all := append(append([]Came(nil), x.Pending...), came...)
@@ -556,13 +573,6 @@ func (x *Session) took(how string, typist Typing, came []Came, now time.Time) {
 			t.Typed, t.Typist, t.Why, t.Awaits = true, typist.Root, typist.Why, typist.Awaits
 			if t.Typist != "" {
 				t.Awaits = ""
-			}
-			if was := x.Turn; was != nil && was.Typed && !now.Before(was.At) && now.Sub(was.At) <= Contested {
-				// The turn before was typed just now and is over: a
-				// process of its pod that took at a prompt, and said its
-				// turn was over, before his own prompt was taken.
-				x.retype(contest(was, "a prompt began another turn "+since(was.At, now)+" after it began"))
-				contest(t, "another typed turn began "+since(was.At, now)+" before it, and was over")
 			}
 			began = append([]Came{{At: now, Request: typedRequest(t, "")}}, all...)
 		case how != "prompt" && len(all) == 0:
@@ -576,19 +586,60 @@ func (x *Session) took(how string, typist Typing, came []Came, now time.Time) {
 	default:
 		x.Pending = keepCame(append(x.Pending, came...))
 	}
+	if c != nil {
+		c.Turns = x.contest(*c)
+	}
+	return c
 }
 
-// contest marks a typed turn as one of two prompts for one key (ADR
+// A Contest is prompts taken at a session within Contested of each other
+// (Session.took): From the first, To the last, how many Prompts, and how
+// many typed Turns begun from the first to the last it made not known.
+type Contest struct {
+	From, To time.Time
+	Prompts  int
+	Turns    int
+}
+
+// maxPrompts is how many prompts taken lately a session keeps.
+const maxPrompts = 8
+
+// contest makes every typed turn begun within c not known, the one under
+// way too, and says so where its beginning is kept (Took): how many it
+// made so.
+func (x *Session) contest(c Contest) int {
+	what := fmt.Sprintf("%d prompts were taken at its session within %s of each other", c.Prompts, since(c.From, c.To))
+	n := 0
+	in := func(at time.Time) bool { return !at.Before(c.From) && !at.After(c.To) }
+	if t := x.Turn; t != nil && t.Typed && in(t.At) && !contested(t) {
+		contestTurn(t, what)
+		x.retype(t)
+		n++
+	}
+	for i := range x.Took {
+		r := &x.Took[i].Request
+		if x.Took[i].Message != "" || r.Cause != CauseTyped || !in(x.Took[i].At) || strings.HasPrefix(r.Why, twoPrompts) {
+			continue
+		}
+		r.Root, r.Why = RootUnknown, twoPromptsWhy(what)
+		n++
+	}
+	return n
+}
+
+// contested says a typed turn is one of two prompts for one key.
+func contested(t *Turn) bool { return t.Typist == "" && strings.HasPrefix(t.Why, twoPrompts) }
+
+// contestTurn marks a typed turn as one of two prompts for one key (ADR
 // new-root-giver): nobody is known to have typed it, and no key said
 // later confirms it.
-func contest(t *Turn, what string) *Turn {
-	if t.Typist == "" && strings.HasPrefix(t.Why, twoPrompts) {
-		return t
-	}
-	t.Typist, t.Awaits = "", ""
-	t.Why = twoPrompts + ": " + what + " (within " + Contested.String() + "), so either may have spent the other's key: " +
-		"a process of its pod that took at a prompt as his Enter came, or a prompt typed as the turn ran"
-	return t
+func contestTurn(t *Turn, what string) {
+	t.Typist, t.Awaits, t.Why = "", "", twoPromptsWhy(what)
+}
+
+func twoPromptsWhy(what string) string {
+	return twoPrompts + ": " + what + " (" + Contested.String() + " or less), so one may have spent the other's key: " +
+		"a process of its pod that took at a prompt as his Enter came, or a prompt of his taken into a turn it held open, or a prompt typed as the turn ran"
 }
 
 func since(from, to time.Time) string { return to.Sub(from).Round(time.Millisecond).String() }
@@ -596,8 +647,7 @@ func since(from, to time.Time) string { return to.Sub(from).Round(time.Milliseco
 const twoPrompts = "two prompts for one key"
 
 // retype puts what a typed turn now is on what the session's turns took
-// (Took), where its beginning is: only ever for the turn under way, or
-// the one just before.
+// (Took), where its beginning is.
 func (x *Session) retype(t *Turn) {
 	for i := len(x.Took) - 1; i >= 0; i-- {
 		c := &x.Took[i]

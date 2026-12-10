@@ -146,6 +146,7 @@ func lifecycleOf(work context.Context, d *pgxdispatch.Dispatcher, messages *mess
 		messages.RootOf = s.RequestOf
 		messages.Typist = s.Typist
 		messages.Confirm = s.ConfirmTyped
+		messages.Spend = s.Spend
 		s.AwaitingTurn = messages.AwaitingTurn
 		s.ConfirmTurn = messages.ConfirmTyped
 		messages.MayBeInteractive = s.MayBeInteractive

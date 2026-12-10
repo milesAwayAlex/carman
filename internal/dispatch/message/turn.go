@@ -3,7 +3,6 @@ package message
 import (
 	"context"
 	"fmt"
-	"strings"
 	"time"
 )
 
@@ -81,8 +80,9 @@ func (s *Service) fold(ctx context.Context, c Caller, session, how string, ms []
 	}
 	open := x.Turn != nil && x.Turn.Open
 	begins := !open && beginsTurn(how)
-	// A prompt in a typed turn under way may contest it (Session.took).
-	if len(ms) == 0 && !begins && !(open && how == "prompt" && x.Turn.Typed) {
+	// Every prompt at a terminal is kept, for two prompts for one key to
+	// show (Session.took).
+	if len(ms) == 0 && !begins && !(how == "prompt" && x.Kind == "interactive") {
 		return nil
 	}
 	came := make([]Came, 0, len(ms))
@@ -94,17 +94,23 @@ func (s *Service) fold(ctx context.Context, c Caller, session, how string, ms []
 		typist = s.typist(ctx, c, x)
 	}
 	now := s.now().UTC()
-	contested := false
+	var contest *Contest
 	y, _, err := s.Store.AmendSession(ctx, session, func(y *Session) {
-		was := contestedTurns(y)
-		y.took(how, typist, came, now)
-		contested = contestedTurns(y) > was
+		contest = y.took(how, typist, came, now)
 	})
 	if err != nil {
 		return fmt.Errorf("what began the turn of session %s could not be recorded: %w", session, err)
 	}
-	if contested && s.Log != nil {
-		s.Log.Warn("two prompts for one key: a typed turn is not known to be anyone's", "session", session, "how", how, "agent", c.Agent, "pod", c.Pod)
+	if contest != nil {
+		if s.Log != nil {
+			s.Log.Warn("two prompts for one key: typed turns are not known to be anyone's", "session", session, "how", how,
+				"prompts", contest.Prompts, "within", contest.To.Sub(contest.From).String(), "turns", contest.Turns, "agent", c.Agent, "pod", c.Pod)
+		}
+		if s.Spend != nil {
+			if err := s.Spend(ctx, session, contest.From, contest.To); err != nil && s.Log != nil {
+				s.Log.Warn("spending the keys of contested prompts", "session", session, "error", err)
+			}
+		}
 	}
 	// A turn that awaits its key: the key may have come as it was
 	// recorded (ADR new-root-giver). Never waited for.
@@ -114,18 +120,6 @@ func (s *Service) fold(ctx context.Context, c Caller, session, how string, ms []
 		}
 	}
 	return nil
-}
-
-// contestedTurns is how many typed turns of what the session took are
-// two prompts for one key.
-func contestedTurns(x *Session) int {
-	n := 0
-	for _, c := range x.Took {
-		if c.Request.Cause == CauseTyped && strings.HasPrefix(c.Request.Why, twoPrompts) {
-			n++
-		}
-	}
-	return n
 }
 
 // AwaitingTurn is the open typed turn of a session that no key has

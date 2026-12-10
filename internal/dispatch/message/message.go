@@ -236,6 +236,11 @@ type Session struct {
 	// the owner's): what its turns carried, for its task's end and the
 	// session that takes the task over (ADR new-root-giver).
 	Took []Came `json:"took,omitempty"`
+	// Prompts is when its harness, interactive, took at a prompt lately
+	// (within Contested): each, whether it began a turn or came into
+	// one, so that two prompts for one key show however the turns
+	// between them went (ADR new-root-giver).
+	Prompts []time.Time `json:"prompts,omitempty"`
 }
 
 const (
@@ -476,6 +481,11 @@ type Service struct {
 	// recorded, to confirm it with a key already said (the lifecycle's
 	// ConfirmTyped). Nil: none is.
 	Confirm func(ctx context.Context, session string) error
+	// Spend is asked once prompts taken at a session contest each other
+	// (Session.took): the keys of its terminal that fit any prompt taken
+	// from from to to are spent, those said already and those said later,
+	// so that none is left for a prompt (ADR new-root-giver).
+	Spend func(ctx context.Context, session string, from, to time.Time) error
 	// MayBeInteractive says whether a pod's session may say its harness
 	// runs at a terminal (the lifecycle: only where a terminal the
 	// dispatcher gave is open at it, or about to). Nil: any may.

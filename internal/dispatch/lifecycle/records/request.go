@@ -212,14 +212,21 @@ func (s *Service) Pressed(ctx context.Context, session, pod, by string, age time
 	if age < 0 || age > KeyFor {
 		return fmt.Errorf("%w: a key said %s after it was pressed cannot be matched to a prompt (at most %s)", ErrForbidden, age, KeyFor)
 	}
-	_, err := s.SessionEvent(ctx, session, "key", map[string]any{"by": by, "pod": pod, "age_ms": age.Milliseconds()}, func(x *Session) error {
+	detail := map[string]any{"by": by, "pod": pod, "age_ms": age.Milliseconds()}
+	_, err := s.SessionEvent(ctx, session, "key", detail, func(x *Session) error {
 		a := x.Attached
 		if a == nil || a.Pod != pod || a.By != by || by == "" || !a.Keys {
 			return fmt.Errorf("%w: no terminal %s went to is open at session %s in pod %s", ErrForbidden, by, session, pod)
 		}
 		now := s.now()
 		a.Pressed = slices.DeleteFunc(a.Pressed, func(at time.Time) bool { return at.Before(now.Add(-KeyFor - KeyWait)) })
-		a.Pressed = append(a.Pressed, now.Add(-age))
+		at := now.Add(-age)
+		if a.Spent.Has(at) {
+			// It fits prompts that contested each other: spent.
+			detail["spent"] = true
+			return nil
+		}
+		a.Pressed = append(a.Pressed, at)
 		slices.SortFunc(a.Pressed, func(x, y time.Time) int { return x.Compare(y) })
 		if n := len(a.Pressed); n > maxPressed {
 			a.Pressed = a.Pressed[n-maxPressed:]
@@ -230,6 +237,48 @@ func (s *Service) Pressed(ctx context.Context, session, pod, by string, age time
 		return err
 	}
 	return s.ConfirmTyped(ctx, session)
+}
+
+// Spend spends the keys of the terminal open at a session that fit any
+// prompt taken from from to to: prompts that contested each other
+// (message.Contest), of which none is known to be his. Those said already
+// are dropped, and those said later are not kept (Attachment.Spent).
+func (s *Service) Spend(ctx context.Context, session string, from, to time.Time) error {
+	w := Span{From: from.Add(-KeyFor), To: to.Add(KeyWait)}
+	detail := map[string]any{"from": w.From, "to": w.To}
+	_, err := s.SessionEvent(ctx, session, "key.spent", detail, func(x *Session) error {
+		a := x.Attached
+		if a == nil {
+			return errNoKey
+		}
+		n := len(a.Pressed)
+		a.Pressed = slices.DeleteFunc(a.Pressed, w.Has)
+		detail["keys"] = n - len(a.Pressed)
+		// One that no key said now can fall in is let go.
+		if p := a.Spent; p != nil && !p.To.Before(s.now().Add(-KeyFor)) {
+			w = Span{From: minTime(w.From, p.From), To: maxTime(w.To, p.To)}
+		}
+		a.Spent = &w
+		return nil
+	})
+	if errors.Is(err, errNoKey) {
+		return nil
+	}
+	return err
+}
+
+func minTime(a, b time.Time) time.Time {
+	if b.Before(a) {
+		return b
+	}
+	return a
+}
+
+func maxTime(a, b time.Time) time.Time {
+	if b.After(a) {
+		return b
+	}
+	return a
 }
 
 // ConfirmTyped confirms the session's open typed turn that awaits its

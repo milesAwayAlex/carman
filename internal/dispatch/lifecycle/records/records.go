@@ -380,6 +380,21 @@ type Attachment struct {
 	// KeyFor (ADR new-root-giver).
 	Keys    bool        `json:"keys,omitempty"`
 	Pressed []time.Time `json:"pressed,omitempty"`
+	// Spent is when the keys were pressed that fit prompts that contested
+	// each other (Service.Spend): none pressed from its first to its
+	// last is kept, said already or said later.
+	Spent *Span `json:"spent,omitempty"`
+}
+
+// Span is a span of time, From to To, both in it.
+type Span struct {
+	From time.Time `json:"from"`
+	To   time.Time `json:"to"`
+}
+
+// Has says at is in the span.
+func (p *Span) Has(at time.Time) bool {
+	return p != nil && !at.Before(p.From) && !at.After(p.To)
 }
 
 // Asked is who asked the dispatcher to go to a session, when, and the
