@@ -21,6 +21,8 @@ type store struct {
 	// afterList runs once after Sessions lists, as if between a tick's
 	// read and its step.
 	afterList func()
+	// lists counts the calls of Sessions.
+	lists int
 }
 
 func newStore(ss ...Session) *store {
@@ -50,6 +52,7 @@ func clone(s Session) Session {
 func (st *store) Sessions(_ context.Context, tier string) ([]Session, error) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
+	st.lists++
 	var out []Session
 	for _, s := range st.sessions {
 		if tier == "" || s.Tier == tier {
@@ -157,6 +160,7 @@ type fakeRunner struct {
 	wakeErr     error
 	runErr      error
 	deleteErr   error
+	volumeErr   error // NewVolume's
 	nextVol     int
 	onResult    func(name string) // called when a result is read
 	objects     []Object
@@ -243,6 +247,9 @@ func (r *fakeRunner) VolumeJobResult(_ context.Context, name string) (JobResult,
 func (r *fakeRunner) NewVolume(_ context.Context, session string) (string, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.volumeErr != nil {
+		return "", r.volumeErr
+	}
 	r.nextVol++
 	v := fmt.Sprintf("session-%s-%d", session, r.nextVol)
 	r.volumes[v] = true

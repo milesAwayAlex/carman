@@ -1172,6 +1172,19 @@ if command -v helm >/dev/null; then
     # It is told its Job's deadline, to fail before it saying why.
     grep -A1 'name: SESSION_TIER_SECONDS' <<<"$tiered" | grep -q 'value: "3600"' && grep -q 'activeDeadlineSeconds: 3600' <<<"$tiered" ||
         { echo "the session tiers' Job does not tell session-tier its deadline" >&2; exit 1; }
+    # Copies one at a time, each restic with few connections to the store;
+    # the nightly backup's restic too.
+    grep -A1 'name: DISPATCHER_SESSION_TIER_JOBS' <<<"$tiered" | grep -q 'value: "1"' &&
+        [ "$(grep -A1 'name: BACKUP_CONNECTIONS' <<<"$tiered" | grep -c 'value: "2"')" = 2 ] ||
+        { echo "the dispatcher is not told how many session-tier Jobs run at once, or session-tier and the backup how many connections restic opens" >&2; exit 1; }
+    few="$(tiers --set backup.enabled=true --set backup.repository=r --set-json "$life" --set sessions.tierJobs=3 --set backup.connections=4)"
+    grep -A1 'name: DISPATCHER_SESSION_TIER_JOBS' <<<"$few" | grep -q 'value: "3"' &&
+        [ "$(grep -A1 'name: BACKUP_CONNECTIONS' <<<"$few" | grep -c 'value: "4"')" = 2 ] ||
+        { echo "sessions.tierJobs or backup.connections is not what the chart gives" >&2; exit 1; }
+    # backup.env may set it instead, once (review N4).
+    over="$(tiers --set backup.enabled=true --set backup.repository=r --set-json "$life" --set backup.env.BACKUP_CONNECTIONS=5)"
+    [ "$(grep -c 'name: BACKUP_CONNECTIONS' <<<"$over")" = 2 ] && [ "$(grep -A1 'name: BACKUP_CONNECTIONS' <<<"$over" | grep -c 'value: "5"')" = 2 ] ||
+        { echo "a BACKUP_CONNECTIONS in backup.env is not the one value session-tier and the backup are given" >&2; exit 1; }
     untiered="$(tiers --set backup.enabled=true --set backup.repository=r)"
     ! grep -q 'session-tier\|DISPATCHER_SESSION_COMPACT' <<<"${untiered//\[backup, session-tier\]/}" ||
         { echo "the session tiers render with no agent in the lifecycle" >&2; exit 1; }

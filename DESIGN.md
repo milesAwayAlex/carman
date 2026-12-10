@@ -876,7 +876,7 @@ change in one transaction (`compact.due`, `compacted`, `compact.failed`,
 `cold.copying`, `cold`, `cold.failed`, `cold.abandoned`, `cold.forgotten`,
 `volume.deleted`, `restoring`, `restored`, `restore.failed`, `archiving`,
 `archived`, `archive.failed`, `archive.forgetting`, `archive.forgotten`,
-`archive.forget-failed`, `fresh`, and with no change `delete.refused`,
+`archive.forget-failed`, `fresh`, `waiting`, `waiting.ended`, `given-up`, and with no change `delete.refused`,
 `swept`), and the step in flight is kept on the record
 (`Session.Tiering`), so a restart carries it on. The copies, restores and
 archives are Jobs from the suspended CronJob `session-tier` (the backup's
@@ -884,7 +884,13 @@ account, secret and way out), running `session-tier copy|restore|archive`
 (an archive after `archive-fetch` and, from `session-reduce`,
 `archive-reduce`), waiting for a lock
 the nightly backup holds, which is idempotent by the copy's name: a Job made again after its result
-was lost finds what an earlier try kept. Each first removes the locks
+was lost finds what an earlier try kept. With no store (no
+`DISPATCHER_SESSION_REPOSITORY`, as when copies are paused), no copy,
+archive or forget is due, and one in flight whose Job is not there
+(deleted by hand) is not made again but given up (`given-up`): the session
+keeps what it had (hot on its volume, its cold copy, its archive), nothing
+forgotten, and a wake that waited for it fails saying so (`ErrNoStore`).
+A Job that is there is read to its end as with a store. Each first removes the locks
 restic takes as stale (`restic unlock`, never `--remove-all`: a killed
 restic's, not refreshed for 30 minutes, or sooner when its process on the
 same host is gone) and says so. It is told its Job's deadline (`SESSION_TIER_SECONDS`), counted
@@ -908,6 +914,36 @@ most 1600 bytes, on the failure's event and on the record
 15 minutes, doubling to six hours; a step not ended three hours after it
 began is failed, its Job ended. The times and sizes are the chart's
 `sessions:` block.
+
+Steps on the store take turns. Only `sessions.tierJobs` (1) copies,
+restores, archives (its three Jobs one after another) and forgets run at
+once, counted from the records, so that the store, often reached through
+a forwarder that drops new connections under many at once, is not opened
+by a restic per session when many sessions go cold together. A step due
+past that waits its turn: said once (`waiting`, with what it waits for
+and why), its place kept on the record (`Tiering.Wait`, `Tiering.Waiting`)
+so that a restart keeps the queue, and no try counted or failure
+recorded. A restore goes first, as a wake waits for it: `Ensure` starts it
+in its turn, or records it waiting and says so at once (`ErrTurn`: the
+dispatcher starts one task at a time, and is not held while a restore
+waits), and Run starts it in its turn; then the step that has waited
+longest. A copy's wait ends with a wake (due again, it waits from then); a
+waiting restore that cannot have a volume lets go of its place
+(`restore.failed`), and so does one whose session ended meanwhile
+(`waiting.ended`: no wake waits for it); the next wake asks again. Each
+restic of `session-tier` and of the nightly backup opens at most
+`backup.connections` (2) connections to the store (`-o
+SCHEME.connections`, for a store restic reaches over the network), which
+it keeps alive between requests as restic always does, and a request
+that makes no progress for `BACKUP_STUCK_REQUEST` (30s) is ended and
+tried again on a new connection by restic itself
+(`--stuck-request-timeout`; restic's default is five minutes). A
+read-back that sends nothing for `SESSION_TIER_STALL` is ended and read
+again by a new restic, before its first byte too unless another restic
+holds the exclusive lock it waits for: a stuck step gives up its place
+within minutes. The nightly backup is not counted among the steps: it
+runs beside a session's step, with its own connections, and waits for its
+lock as they wait for its.
 
 ### A session's hand-over (ADR 0099, proposed)
 

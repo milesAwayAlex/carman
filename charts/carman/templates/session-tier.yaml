@@ -80,6 +80,12 @@ spec:
                 # termination message, before the deadline deletes the pod.
                 - name: SESSION_TIER_SECONDS
                   value: {{ .Values.sessions.tierDeadlineSeconds | quote }}
+                # Each restic's connections to the store (few: a forwarder
+                # in front of it may drop many new ones at once).
+                {{- if not (hasKey (.Values.backup.env | default dict) "BACKUP_CONNECTIONS") }}
+                - name: BACKUP_CONNECTIONS
+                  value: {{ .Values.backup.connections | default 2 | int | quote }}
+                {{- end }}
                 {{- range $name, $value := .Values.backup.env }}
                 - name: {{ $name }}
                   value: {{ $value | quote }}

@@ -840,6 +840,12 @@ backup:
   # Keep the password outside the cluster as well: no copy can be read
   # without it, and the cluster is what a backup is for losing.
   secret: backup
+  # How many connections each restic opens to the store, where it reaches
+  # one over the network (this job's and the sessions' copies, restores and
+  # archives): restic's default is five, and a forwarder in front of a
+  # store may drop new connections when many come at once. restic keeps
+  # them alive between requests.
+  connections: 2
   # Which copies are kept, as restic's forget takes it; empty keeps them all.
   keep: "--keep-daily 30 --keep-weekly 12 --keep-monthly 12"
   # More to copy beside the library, each a name and a command whose output
@@ -874,7 +880,11 @@ backup:
     - .claude/skills
     - .claude.json
     - .config/agent/sessions
-  # More of the job's environment, such as a store's region.
+  # More of the job's environment (and session-tier's), such as a store's
+  # region, or BACKUP_STUCK_REQUEST (how long restic lets a request to the
+  # store make no progress before it tries it again on a new connection:
+  # 30s if not set). A BACKUP_CONNECTIONS here is used in place of
+  # connections above.
   env: {}
   # A store on the installation's own network is reached directly and not
   # through the proxy: its host as the repository names it, and the
@@ -1007,6 +1017,12 @@ sessions:
   # Job's start, and waits for a lock (backup.env BACKUP_RETRY_LOCK, 20m) no
   # longer.
   tierDeadlineSeconds: 3600
+  # How many of those steps (a copy, a restore, an archive's Jobs, a forget)
+  # run at once; past it one waits its turn, on record and not as a
+  # failure, a restore (a wake waits for it) first. Each restic opens
+  # backup.connections to the store: many sessions going cold together
+  # would otherwise open the store many times at once.
+  tierJobs: 1
   tierResources:
     requests: {cpu: 50m, memory: 256Mi}
     limits: {memory: 2Gi}
