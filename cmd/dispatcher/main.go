@@ -212,6 +212,15 @@ dispatcher caches trim [--bound SIZE] [--keep 1h] [--every 1h --loop]
                                           pnpm's store, pip's) over the bound (AGENT_CACHE_BOUND) down to three
                                           quarters of it, oldest first, never what was used or written within --keep
                                           (ADR 0124); --loop: again every --every until ended
+dispatcher tree add --task ID URL [--sparse DIR,DIR] [--base BRANCH] [--json]
+                                          in a pod of an agent with sharedWork: the task's worktree of the repository
+                                          in the work tree its sessions share (AGENT_SHARED_WORK), on the branch
+                                          task/ID, made or found (its mirror cloned or fetched under a lock), and what a
+                                          sweep kept of it put back (ADR new-lead-shared-tree)
+dispatcher tree list [--json]             the tasks' worktrees there, and the swept tasks whose keeping is there
+dispatcher tree sweep [--after 1h] [--keep 2160h]
+                                          remove the worktrees of tasks finished --after ago with no session in a pod,
+                                          keeping first what no remote has (the supervisor does it hourly)
 dispatcher source [--print]               a watch's job (ADR 0063): ask the source WATCH describes and tell the dispatcher
                                           a digest of what was kept; --print only prints it
 dispatcher tool-cache fetch|smoke|place --cache DIR --stage DIR --results DIR
@@ -350,6 +359,13 @@ func run(ctx context.Context, args []string) error {
 			return err
 		}
 		return slotsCmd(ctx, mc, pos, flags, os.Stdout)
+	}
+	if args[0] == "tree" {
+		pos, flags, err := parse(args[1:])
+		if err != nil {
+			return err
+		}
+		return treeCmd(ctx, os.Getenv, pos, flags, os.Stdout)
 	}
 	if args[0] == "caches" {
 		pos, flags, err := parse(args[1:])

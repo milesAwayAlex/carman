@@ -1437,6 +1437,18 @@ egress:
 #                                     # (with env GOCACHE, GOMODCACHE under
 #                                     # /home/agent/work/.cache its children
 #                                     # build warm: ADR 0128)
+#       sharedWork: 40Gi              # lifecycle: sessions only: a work tree its sessions share, one
+#                                     # claim of the agent's own (shared-work-NAME, of
+#                                     # sessions.volume's class, kept when the release or the word
+#                                     # goes) at ~/work in each of its sessions' pods: a mirror of each
+#                                     # repository, a worktree per task named by the task's id
+#                                     # (dispatcher tree add), and pnpm's store beside them
+#                                     # (npm_config_store_dir), which the worktrees' node_modules link
+#                                     # to, held by agent.caches' trim. Each pod's supervisor sweeps
+#                                     # the worktrees of tasks finished an hour ago with no session in a
+#                                     # pod, keeping first what no remote has (ADR new-lead-shared-tree).
+#                                     # ReadWriteOnce: on several nodes the agent's sessions run on the
+#                                     # claim's node, or the class gives ReadWriteMany
 #       hardChildren: 1               # with lifecycle: children on the strongest model its sessions
 #                                     # may make in any 24 hours beyond each task's own
 #                                     # (sessions.hardChildren); unset: none beyond, and past it a
