@@ -160,10 +160,16 @@ for (`Message.Root`, `Timed.Root`).
 into a session of a task, `carman go` asks with `keys: true`
 (`AttachRequest.Keys`, kept on the ask and the attachment) and runs
 `kubectl` at a pseudo-terminal of its own, passing each byte he types
-on as it comes. Each key that submits a prompt (a carriage return, not
-inside a bracketed paste, not right after an escape: Meta or Option
-with Enter is a new line) it says to the dispatcher beside what is
-typed, never holding it up: `POST /v1/lifecycle/key` with the session
+on as it comes. Each key that submits a prompt he typed (a carriage
+return, not inside a bracketed paste, not right after an escape: Meta
+or Option with Enter is a new line, nor right after a backslash, the
+harness's new line; and only where printable input, typed or pasted,
+came since the Enter before, less what Backspace, Ctrl-U or Ctrl-C took
+out, on a line that does not begin with `/`, `!` or `#`) it says to
+the dispatcher beside what is typed, never holding it up. So an Enter
+in a dialog, a menu or a picker chosen by arrows, at an empty prompt,
+or on a prompt recalled from history unchanged is not a key (the last
+is then `unknown`): `POST /v1/lifecycle/key` with the session
 and the pod, with the token that asked to go there (the owner's or his
 machine's; a pod's is refused). The dispatcher keeps it on the
 attachment (`Attachment.Pressed`) only where a terminal that asker went
@@ -194,19 +200,26 @@ for that terminal. A process in the pod can take at a prompt and say it
 is idle at a terminal; it cannot say a key, for it holds neither his
 token nor his machine's.
 
-**Two prompts for one key show.** A prompt taken in a typed turn within
-`KeyFor` + `KeyWait` (2.5 s, `message.Contested`) of the turn's
-beginning, or a typed turn that begins within that of a typed turn that
-is over, means one key may have been spent for two prompts: a process
-of the pod took at a prompt as his Enter came, and his own prompt
-followed (into its turn, or after it said that turn over). The turn, or
-both turns, are then `unknown` for good ("two prompts for one key"), no
-key confirms them after, what they make from then on is `unknown`, and
-what the session's turns took (`Took`, which a child's end and a
-hand-over carry) says so; the dispatcher logs it. What the first turn
-made before the second prompt came stays as it was made: that is the
-window left (Consequences). A prompt he queued that is taken that soon
-trips it too, which makes his own turn weaker, never a pod's stronger.
+**Two prompts for one key show.** The session keeps when its harness,
+interactive, took at a prompt lately (`Session.Prompts`): every such
+take, whether it began a turn or came into one already open. A prompt
+taken within `KeyFor` + `KeyWait` (2.5 s, `message.Contested`) of
+another means one key may have been spent for two prompts, whatever
+turns began or ended between them: a process of the pod took at a
+prompt as his Enter came, and his own prompt followed (into its turn,
+into a turn it began at a tool's end, or after it said its turn over);
+or his prompt was taken into a turn a process held open, and the
+process then took at a prompt with the key that prompt left. Every
+typed turn begun from the first of those prompts to the last is then
+`unknown` for good ("two prompts for one key"), no key confirms it
+after, what it makes from then on is `unknown`, and what the session's
+turns took (`Took`, which a child's end and a hand-over carry) says so;
+the dispatcher logs it. Every key of his terminal that fits any of
+those prompts is spent (`records.Spend`): those said already, and
+those said after (`Attachment.Spent`). What a turn made before the
+contest stays as it was made: that is part of the residual
+(Consequences). A prompt he queued that is taken that soon trips it
+too, which makes his own turn weaker, never a pod's stronger.
 
 **The windows, measured.** On Claude Code 2.1.332, in a pod, with a
 `UserPromptSubmit` hook that writes the time (n = 40; each sample
@@ -320,8 +333,8 @@ durable schedule set before the harness started, a kind of prompt the
 harness adds later) is `owner-machine`. At a lifecycle session's
 terminal, such a prompt is his only where it is taken at most `KeyFor`
 (1.5 s) after, or `KeyWait` (1 s) before, a key of his that no other
-prompt took: a spare key (Consequences lists them); else it is
-`unknown`.
+prompt took, with no other prompt taken within 2.5 s of it: a spare key
+(Consequences lists them); else it is `unknown`.
 
 ## Considered
 
@@ -382,44 +395,74 @@ prompt took: a spare key (Consequences lists them); else it is
 ## Consequences
 
 - Which process of a pod calls is the pod's word (ADR 0091): a process
-  an earlier turn left running acts between turns, and is `unknown`. The
-  window left for a process of the pod to begin a turn typed as his is
-  exactly this: while a terminal he went to with a `carman go` that
-  says its keys is open at the session, a take at a prompt (with
-  nothing handed while no turn ran, after the turn before was said
-  over) taken at most `KeyFor` (1.5 s) after a key his terminal said
-  that no prompt took yet, or at most `KeyWait` (1 s) before such a
-  key, which then confirms it. That is one of two ways:
-  - It races his own Enter. Its turn is his until his own prompt is
-    taken, within 2.5 s of it, which shows: both are then "two prompts
-    for one key", `unknown` from then on. What the pod's turn made in
-    those few hundred milliseconds before his prompt was taken stays
-    `owner`, and the log and the session's record show the contest
-    beside it. A pod that also keeps his harness's take from the
-    dispatcher (its hook runs in the pod) shows nothing, and leaves one
-    turn, which his harness then runs on his prompt: a turn he typed,
-    in which every call of the pod is his anyway (below).
-  - It uses a spare key: an Enter of his that submitted no prompt taken
-    at once. These are every case of it known: an Enter in a
-    permission dialog; in a menu or a picker (a slash command's, a
-    model's, the resume list's); at an empty prompt; and at a prompt he
-    queued while a turn ran. A queued prompt, measured on 2.1.332 with
-    a hook that waits, runs `UserPromptSubmit` only once the running
-    turn is over (its Stop, 3.7 s after its Enter, in the one sample);
-    the re-review saw one run at once, into the open turn. Either way
-    its Enter's key is spare for `KeyFor`, and the queued prompt itself
-    is `unknown` unless a key of his fits when it is taken (or, taken
-    into a turn begun within 2.5 s, contests it).
-  
-  Nothing else of the pod makes a typed turn his; before the `attached`
-  report, after he left, at a terminal that does not say its keys, it
-  is `unknown`. Within a turn he did type,
-  every call of the pod is that turn's until it is said over: a process
-  an earlier turn left running that makes a task while his turn runs
-  makes it as his, as his harness's model does after reading a page
-  that steered it (above, "What it says, and what it does not"). On his machine, which session
-  asks, and whether its harness is at a terminal, is the machine's word,
-  as for every call of its token: `owner-machine`.
+  an earlier turn left running acts between turns, and is `unknown`.
+  **The residual: what a process of his pod can still do.** This is
+  stated as it is, not narrowed further. While a terminal he went to
+  with a `carman go` that says its keys is open at the session, a
+  process of the pod can make a turn typed as his (`owner`, or
+  `owner-machine` at a terminal his machine went to) only by a take at a
+  prompt, after the turn before was said over and with nothing handed
+  while no turn ran, at most `KeyFor` (1.5 s) after a key his terminal
+  said that no prompt took, or at most `KeyWait` (1 s) before such a
+  key, which then confirms it. A key is an Enter on a line he typed
+  (Decision). One key makes one turn at most. That leaves exactly
+  these:
+  1. **It races his Enter, and his harness's take reaches the
+     dispatcher.** Its turn is his from when his key confirms it until
+     his harness takes his prompt. His harness's take is a prompt within
+     2.5 s of the pod's, whatever the pod made begin or end between them
+     (a turn at a tool's end, a turn held open, a turn said over), so
+     both are then "two prompts for one key": `unknown` from then on,
+     the keys that fit them spent, shown in the log and in the
+     session's `Took`. What the pod's turn made before his take stays
+     `owner`. That is what it made from the later of its take and his
+     key's arrival to his harness's take, which, as measured, reaches
+     the dispatcher less than 0.5 s after his Enter. It shows. A pod
+     that holds his harness's take back past 2.5 s is case 2.
+  2. **It keeps his harness's take from being a prompt.** The hook runs
+     in the pod, with the pod's token, so a process there can stop it
+     from reaching the dispatcher, or have it say something other than
+     a prompt. The pod's take is then the only prompt for his key, and
+     nothing shows. The turn it begins is the one in which his harness
+     runs the prompt he typed: a turn he typed, in which every call of
+     the pod is his anyway (below).
+  3. **It uses a spare key.** A spare key is an Enter of his that is
+     counted as a key but submitted no prompt taken within the window.
+     If no other prompt is taken within 2.5 s, nothing shows. These are
+     the cases:
+     - typed input went to a dialog and not to the prompt: an answer
+       typed into a permission dialog ("tell Claude what to do
+       instead") or a question's free-text option; an option chosen by
+       typing its number or letter, followed by an Enter;
+     - a prompt he queued while a turn ran. Measured on 2.1.332 with a
+       hook that waits, a queued prompt runs `UserPromptSubmit` only
+       once the running turn is over (its Stop, 3.7 s after its Enter,
+       in one sample). Its key is spare for `KeyFor`, and the queued
+       prompt itself is `unknown` unless a key fits when it is taken.
+       If the turn was shorter than 2.5 s, it contests instead;
+     - line editing that `carman go` does not follow: a line cleared
+       by Escape or by deleting words, then an Enter at what is an
+       empty prompt; a `/`, `!` or `#` put before what was typed first.
+
+     An Enter with nothing typed since the Enter before is not a key: in
+     a dialog, in a menu or picker chosen by arrows, at an empty prompt,
+     or on a prompt recalled from history. Nor is one on a line that
+     begins with `/`, `!` or `#`. The process has to take within the
+     window of the spare key, so it has to see his screen or guess the
+     moment.
+
+  Nothing else of the pod makes a typed turn his. Before the
+  `attached` report, after he left, or at a terminal that does not say
+  its keys, it is `unknown`. A key cannot be replayed, guessed or aged:
+  it is a call of his token, or his machine's, taken once, dated back
+  only by `carman go`'s word and refused older than `KeyFor`. Within a
+  turn he did type, every call of the pod is that turn's until it is
+  said over: a process an earlier turn left running that makes a task
+  while his turn runs makes it as his, as his harness's model does after
+  reading a page that steered it (above, "What it says, and what it
+  does not"). On his machine, which session asks, and whether its
+  harness is at a terminal, is the machine's word, as for every call of
+  its token: `owner-machine`.
 - A typed prompt at his terminal is taken at once, its key or not: the
   take is never held for it (the hook gives up at 3 s). One that no key
   of his confirms (one the harness submits of itself that the hook was
