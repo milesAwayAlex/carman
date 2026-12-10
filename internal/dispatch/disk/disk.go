@@ -207,12 +207,16 @@ func (w *Watch) now() time.Time {
 	return time.Now()
 }
 
+func (w *Watch) every() time.Duration {
+	if w.Every > 0 {
+		return w.Every
+	}
+	return 5 * time.Minute
+}
+
 // Run reads until ctx ends.
 func (w *Watch) Run(ctx context.Context) {
-	every := w.Every
-	if every <= 0 {
-		every = 5 * time.Minute
-	}
+	every := w.every()
 	for {
 		if err := w.Pass(ctx); err != nil && ctx.Err() == nil && w.Logger != nil {
 			w.Logger.Warn("the node disk watch", "error", err)
@@ -247,7 +251,11 @@ func (w *Watch) Pass(ctx context.Context) error {
 	if after <= 0 {
 		after = 15 * time.Minute
 	}
-	if st.FailingSince != nil && !st.UnreadTold && now.Sub(st.LastPass) > after {
+	// A gap longer than a pass's own interval allows is the dispatcher
+	// having been down, not the watch failing: the failure is counted from
+	// now. The gap allowed is the longer of UnreadAfter and two intervals,
+	// so that a watch read less often than UnreadAfter still tells.
+	if st.FailingSince != nil && !st.UnreadTold && now.Sub(st.LastPass) > max(after, 2*w.every()) {
 		st.FailingSince = nil
 	}
 	if rerr != nil {

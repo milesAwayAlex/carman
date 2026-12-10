@@ -357,3 +357,35 @@ func TestR10_DiskWatchSurvivesChangedLinesAndLostMarks(t *testing.T) {
 		t.Errorf("one failure after a long gap is told as unread")
 	}
 }
+
+// TestR10_DiskWatchReadLessOftenThanUnreadAfterStillTells: a watch whose
+// interval (dispatcher.disk.every) is as long as UnreadAfter or longer
+// tells a failure to read once, as a watch read every five minutes does;
+// a gap of hours between two passes is still the dispatcher having been
+// down, counted from then.
+func TestR10_DiskWatchReadLessOftenThanUnreadAfterStillTells(t *testing.T) {
+	for _, every := range []time.Duration{5 * time.Minute, 15 * time.Minute, 20 * time.Minute, time.Hour} {
+		log := &fakeLog{}
+		r := &fakeReader{err: &kube.APIError{Code: 403, Message: "forbidden"}}
+		clock := time.Date(2026, 1, 5, 10, 0, 0, 0, time.UTC)
+		w := &Watch{Log: log, Reader: r, Below: []uint64{25 * gib}, Every: every, UnreadAfter: 15 * time.Minute, Now: func() time.Time { return clock }}
+		for i := 0; i < 24; i++ {
+			if err := w.Pass(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			clock = clock.Add(every + 3*time.Second) // Run waits every after a pass, which itself takes a while
+		}
+		if n := len(log.of(TypeUnread)); n != 1 {
+			t.Errorf("every %v: unread told %d times in 24 failing passes, want once", every, n)
+		}
+
+		log = &fakeLog{}
+		w = &Watch{Log: log, Reader: r, Below: []uint64{25 * gib}, Every: every, UnreadAfter: 15 * time.Minute, Now: func() time.Time { return clock }}
+		w.Pass(context.Background())
+		clock = clock.Add(2*every + 5*time.Hour) // the dispatcher was down
+		w.Pass(context.Background())
+		if n := len(log.of(TypeUnread)); n != 0 {
+			t.Errorf("every %v: one failure after a long gap is told as unread", every)
+		}
+	}
+}
