@@ -887,7 +887,6 @@ func gib(n uint64) string {
 	return fmt.Sprintf("%.1f GiB", float64(n)/(1<<30))
 }
 
-// line is a word somebody else wrote, as one line of modest length.
 // MaxText is the most a notice's text carries, in characters: the
 // installation's notify-owner takes no more.
 const MaxText = 900
@@ -895,23 +894,35 @@ const MaxText = 900
 // askNotice is the notice of a task's ask for more (dispatcher task ask):
 // what it asks, in the asker's words, cut short to fit, the owner's
 // command that gives it, and how to say no. The message keeps all of it,
-// with where the task stands.
+// with where the task stands. The asker's words are made one line, so
+// that they cannot start a line of their own in the shape of the
+// owner's commands. When what is around the words passes MaxText alone,
+// what is asked and then the task's title are cut, and the text last.
 func (n *Notifier) askNotice(no Notice, id string, a message.Ask) Notice {
 	sess := message.SessionAddress(a.Session)
 	no.Title = fmt.Sprintf("Task %s asks for more: %s", a.Task, line(a.What, 100))
 	give := n.deploy("dispatch task extend " + a.Task + " " + a.Flags)
 	if strings.Contains(a.Flags, "--budget") {
-		give += " (a budget is its whole new budget)"
+		give += "\n(A budget is its whole new budget.)"
 	}
-	head := fmt.Sprintf("Session %s of task %s (%s) asks for %s.\n\nIn its words: ", short(a.Session), a.Task, line(a.Title, 80), line(a.What, 200))
 	tail := fmt.Sprintf("\n\nTo give it: %s\nTo say no, or what instead: %s\nAll of it, with where the task stands: %s",
 		give, n.deploy("dispatch send "+sess+" 'WHY'"), n.deploy("dispatch message "+id))
-	room := MaxText - len([]rune(head)) - len([]rune(tail))
-	words := strings.TrimSpace(a.Words)
-	if r := []rune(words); len(r) > room {
-		words = strings.TrimSpace(string(r[:max(room-1, 0)])) + "…"
+	var head string
+	room := 0
+	for _, most := range [][2]int{{80, 200}, {80, 60}, {40, 30}, {20, 20}} {
+		head = fmt.Sprintf("Session %s of task %s (%s) asks for %s.\n\nIn its words: ", short(a.Session), a.Task, line(a.Title, most[0]), line(a.What, most[1]))
+		if room = MaxText - len([]rune(head)) - len([]rune(tail)); room >= 40 {
+			break
+		}
+	}
+	words := ""
+	if room > 0 {
+		words = line(a.Words, room-1)
 	}
 	no.Text = head + words + tail
+	if r := []rune(no.Text); len(r) > MaxText {
+		no.Text = string(r[:MaxText-1]) + "…"
+	}
 	return no
 }
 
@@ -919,6 +930,7 @@ func (n *Notifier) askNotice(no Notice, id string, a message.Ask) Notice {
 // take it.
 func short(id string) string { return id[:min(len(id), 8)] }
 
+// line is a word somebody else wrote, as one line of modest length.
 func line(s string, most int) string {
 	s = strings.Join(strings.Fields(s), " ")
 	if r := []rune(s); len(r) > most {

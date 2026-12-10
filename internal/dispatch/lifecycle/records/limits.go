@@ -289,11 +289,11 @@ func (s *Service) Ask(ctx context.Context, c message.Caller, session, id string,
 			if err != nil {
 				return "", nil, err
 			}
-			fmt.Fprintf(&b, "It is your child, so it is yours to give, not the owner's: %s. To give it: dispatcher task extend %s %s "+
-				"(a budget is its whole new budget). If you cannot, say so to it (dispatcher send session/%s 'WHY'), or ask for more for your own task first (dispatcher task ask %s ...).",
+			fmt.Fprintf(&b, "It is your child, so it is yours to give, not the owner's: %s. To give it:\n\ndispatcher task extend %s %s\n\n"+
+				"(A budget is its whole new budget.) If you cannot, say so to it (dispatcher send session/%s 'WHY'), or ask for more for your own task first (dispatcher task ask %s ...).",
 				rem, t.ID, m.flags(), session, p.ID)
 		} else {
-			fmt.Fprintf(&b, "To give it: dispatcher task extend %s %s (a budget is its whole new budget). To say no, or what instead: dispatcher send session/%s 'WHY'.", t.ID, m.flags(), session)
+			fmt.Fprintf(&b, "To give it:\n\ndispatcher task extend %s %s\n\n(A budget is its whole new budget.) To say no, or what instead: dispatcher send session/%s 'WHY'.", t.ID, m.flags(), session)
 		}
 		body = b.String()
 		ask = &message.Ask{Task: t.ID, Title: t.Title, Session: a.session, What: m.words(), Flags: m.flags(), Words: why}

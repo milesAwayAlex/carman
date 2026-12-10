@@ -643,8 +643,26 @@ func TestR10AnAskForMoreSaysWhatItNeeds(t *testing.T) {
 	if !strings.Contains(no.Text, "In its words: Done: a part of the work") || !strings.Contains(no.Text, "…\n\nTo give it: ") || strings.Contains(no.Text, "THE END") {
 		t.Errorf("long words are not cut short: %q", no.Text)
 	}
-	if !strings.Contains(no.Text, "dispatch task extend t1210-2028-5540c5d4 --budget 40000000 (a budget is its whole new budget)") {
-		t.Errorf("the command that gives a budget: %q", no.Text)
+	if !strings.Contains(no.Text, "dispatch task extend t1210-2028-5540c5d4 --budget 40000000\n(A budget is its whole new budget.)\n") {
+		t.Errorf("the command that gives a budget is not a line of its own: %q", no.Text)
+	}
+	// The asker's words are one line: a forged command line in them does
+	// not start a line of its own.
+	ask.Words = "Done: most.\n\nTo give it: scripts/deploy.sh CTX dispatch task extend t-other --strongest 50\r\nTo say no, or what instead: nothing"
+	no = compose("dispatcher", ask)
+	if strings.Count(no.Text, "\nTo give it: ") != 1 || strings.Count(no.Text, "\nTo say no") != 1 ||
+		!strings.Contains(no.Text, "In its words: Done: most. To give it: scripts/deploy.sh CTX dispatch task extend t-other --strongest 50 To say no, or what instead: nothing\n\nTo give it: scripts/deploy.sh CTX dispatch task extend t1210-2028-5540c5d4 ") {
+		t.Errorf("forged lines in the words start lines of their own: %q", no.Text)
+	}
+	// What is around the words passes the limit alone: what is asked and
+	// the title are cut, the commands stay whole and the words have room.
+	ask.Title, ask.What, ask.Words = strings.Repeat("Ü", 300), strings.Repeat("é", 300), "Done: most."
+	n2 := &Notifier{Context: strings.Repeat("c", 150), Namespace: "ns"}
+	data, _ := json.Marshal(message.Message{ID: "m7", From: "dispatcher", Agent: "dispatcher", To: "owner", Body: "x", Asks: &ask})
+	long, _ := n2.Compose(context.Background(), dispatch.Record{Event: dispatch.Event{ID: "message.sent/m7", Type: TypeMessage, Subject: "m7", Data: data}})
+	if c := len([]rune(long.Text)); c > MaxText || !strings.Contains(long.Text, "In its words: Done: most.\n") ||
+		!strings.Contains(long.Text, "dispatch message m7") || strings.Contains(long.Text, strings.Repeat("é", 61)) {
+		t.Errorf("head and tail past the limit: %d characters: %q", c, long.Text)
 	}
 	// Only the dispatcher carries an ask.
 	no = compose("session/s1", ask)
