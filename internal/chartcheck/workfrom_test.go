@@ -246,3 +246,46 @@ func TestR6_WithoutWorkFromThePolicyIsAsBefore(t *testing.T) {
 		t.Errorf("workFrom with no Job policy: %v", err)
 	}
 }
+
+// TestR6_AWorkFromAgentsGoCacheReachesItsSupervisor: Go's caches named in
+// the env of an attended entry with workFrom (under the shared work tree,
+// ADR new-go-cache) are in its pods' container environment beside the
+// caches' bound, where the session's supervisor reads both to trim the
+// cache (ADR 0124) and the harness's builds take them; the standing agent
+// whose tree it is is not given them.
+func TestR6_AWorkFromAgentsGoCacheReachesItsSupervisor(t *testing.T) {
+	agents := `agents=[{"name":"platform","interactive":true},` +
+		`{"name":"director","lifecycle":"attended","tools":"all","workFrom":"platform",` +
+		`"env":{"GOCACHE":"/home/agent/work/.cache/go-build","GOMODCACHE":"/home/agent/work/.cache/go-mod"}}]`
+	docs, err := helmTemplate(t, "--set", "dispatcher.enabled=true", "--set-json", agents, "--set", "agent.caches.bound=8Gi")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for _, p := range pods(docs) {
+		director := strings.HasSuffix(p.where, "/agent-director")
+		standing := strings.HasSuffix(p.where, "/agent-platform")
+		if !director && !standing {
+			continue
+		}
+		for _, c := range items(p.spec["containers"]) {
+			env := map[string]string{}
+			for _, e := range items(c["env"]) {
+				env[str(e["name"])] = str(e["value"])
+			}
+			if env["AGENT_CACHE_BOUND"] == "" {
+				continue
+			}
+			seen[p.where] = true
+			switch {
+			case director && (env["GOCACHE"] != "/home/agent/work/.cache/go-build" || env["GOMODCACHE"] != "/home/agent/work/.cache/go-mod"):
+				t.Errorf("%s: GOCACHE %q GOMODCACHE %q beside the bound", p.where, env["GOCACHE"], env["GOMODCACHE"])
+			case standing && (env["GOCACHE"] != "" || env["GOMODCACHE"] != ""):
+				t.Errorf("%s: the standing agent was given the director's caches", p.where)
+			}
+		}
+	}
+	if len(seen) < 2 {
+		t.Fatalf("pods with the caches' bound: %v", seen)
+	}
+}

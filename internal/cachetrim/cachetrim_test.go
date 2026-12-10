@@ -559,3 +559,60 @@ func TestR6_NpmIndexThatCannotBeReadStopsThePass(t *testing.T) {
 		})
 	}
 }
+
+// TestR6_AGoCacheBesideTheCheckoutsOfASharedWorkTreeIsTrimmed: an attended
+// agent whose pods share a standing agent's ~/work (workFrom, ADR 0119)
+// may keep Go's build cache there, beside the checkouts, so that its
+// children build warm (ADR new-go-cache). The directory that holds the
+// checkouts is no work tree itself (no .git), so the cache is taken where
+// its setting puts it, and trimmed by its bound; a checkout's files and
+// Go's module cache beside it lose nothing. A setting that names a place
+// inside a checkout is still not followed, and a pod whose GOCACHE does
+// not name the shared one (the standing agent's) does not take it.
+func TestR6_AGoCacheBesideTheCheckoutsOfASharedWorkTreeIsTrimmed(t *testing.T) {
+	home := t.TempDir()
+	work := filepath.Join(home, "work")
+	src := put(t, filepath.Join(work, "repo", "main.go"), 64*kib, 48*time.Hour)
+	os.MkdirAll(filepath.Join(work, "repo", ".git"), 0o755)
+	gocache := filepath.Join(work, ".cache", "go-build")
+	var old []string
+	for i := 0; i < 8; i++ {
+		old = append(old, put(t, filepath.Join(gocache, fmt.Sprintf("%02x", i), fmt.Sprintf("%064x-d", i)), 256*kib, time.Duration(9-i)*time.Hour))
+	}
+	os.MkdirAll(filepath.Join(gocache, "ff"), 0o755)
+	recent := put(t, filepath.Join(gocache, "0b", "aaaa-d"), 256*kib, 30*time.Minute)
+	gomod := filepath.Join(work, ".cache", "go-mod")
+	mod := put(t, filepath.Join(gomod, "example.com", "m@v1.0.0", "m.go"), 64*kib, 48*time.Hour)
+	inRepo := filepath.Join(work, "repo", ".cache", "go-build")
+	os.MkdirAll(filepath.Join(inRepo, "00"), 0o755)
+	os.MkdirAll(filepath.Join(inRepo, "ff"), 0o755)
+
+	find := func(env map[string]string) []Cache {
+		env["HOME"] = home
+		return Find(func(k string) string { return env[k] })
+	}
+	got := find(map[string]string{"GOCACHE": gocache, "GOMODCACHE": gomod})
+	if fmt.Sprint(got) != fmt.Sprint([]Cache{{Go, gocache}}) {
+		t.Fatalf("with GOCACHE beside the checkouts: %v", got)
+	}
+	if got := find(map[string]string{"GOCACHE": inRepo}); len(got) != 0 {
+		t.Errorf("a GOCACHE inside a checkout: taken %v", got)
+	}
+	if got := find(map[string]string{}); len(got) != 0 {
+		t.Errorf("a pod whose GOCACHE is its own default: took %v", got)
+	}
+
+	before, _ := usage(gocache)
+	res, err := Trim(got[0], rules(before/2))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Removed == 0 || exists(old[0]) || res.After > before/2/4*3+4*kib {
+		t.Errorf("not trimmed oldest first to three quarters of the bound: %+v (before %d)", res, before)
+	}
+	for _, p := range []string{recent, src, mod} {
+		if !exists(p) {
+			t.Errorf("%s was removed", p)
+		}
+	}
+}

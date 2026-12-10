@@ -1310,6 +1310,9 @@ egress:
 #                                     # interactive agent's ~/work at /home/agent/work, and read its
 #                                     # transcripts at /var/lib/agent/standing/projects (ADR
 #                                     # 0119); --dir may name the tree
+#                                     # (with env GOCACHE, GOMODCACHE under
+#                                     # /home/agent/work/.cache its children
+#                                     # build warm: ADR new-go-cache)
 #       hardChildren: 1               # with lifecycle: children on the strongest model its sessions
 #                                     # may make in any 24 hours beyond each task's own
 #                                     # (sessions.hardChildren); unset: none beyond, and past it a
