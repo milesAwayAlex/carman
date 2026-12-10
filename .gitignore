@@ -7,3 +7,8 @@ CLAUDE.local.md
 # What `nix build` leaves behind.
 /result
 /result-*
+
+# Binaries go build ./cmd/NAME leaves at the top of the checkout.
+/cmem
+/dispatcher
+/carman
