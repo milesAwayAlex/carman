@@ -34,24 +34,48 @@ words saying the account is nearly at its weekly limit), within the same
 bounds of requests and time, and moves when it has; a small one, and one
 that cannot be asked, moves at once. They are moved when a reading
 shows it (an answer of the account's, or the dispatcher's log, looked at
-every minute), not only when they next ask.
+every 15 seconds in the manual mode live binding needs, every minute
+otherwise), not only when they next ask. Where it is moved by a reading
+and not at its own request, its prompt is taken to be cached until an
+hour after its last request, which wrote it there.
 
 **Only to an account with room.** A session leaves an account at its line
-only for one that does not rest for its model and has room by its
+only for one that does not rest for its model and has room by a recent
 reading (the five-hour window under its ceiling, the week under its
-line, the model's own under its line). Where none has, it stays, is
-told once (`stays`, `line`), and is not asked to compact for nothing; it
-leaves at the next reading after one has room.
+line, the model's own under its line), read within twice `readEvery`
+(2h as shipped): in the manual mode the meter reads no account itself,
+and an account with no traffic is known only by its last answer or the
+hourly usage reading. Where none has, it stays, is told once (`stays`,
+`line`, saying why: none has room, or the one that had was read too
+long ago), and is not asked to compact for nothing; it leaves at the
+next reading after one has room.
+
+**A hold by name is above it.** The sessions of an agent an account is
+held for by name (`account hold --for`) neither leave nor are asked to
+compact. Whether the agent is held is asked of the proxy's own word at
+the time (the source a request's hold comes from), not of the session's
+last request: a hold placed between two requests, or a meter that
+started again since, keeps them where they are. A session already kept
+at the line to be compacted when its agent is held stays at its first
+held request (`stays`, not compacted: the dispatcher stops waiting for
+its compaction), and its compaction is not waited for meanwhile; once
+the hold is gone it is at the line as any session, and is asked again.
 
 **Nothing rests.** The API has refused nothing: the account does not rest,
 and nothing is withheld from what its answers say. A line ends when a
 reading shows the window under it, or at its reset; a session kept to be
-compacted then stays (`stays`: under its line again).
+compacted then stays (`stays`: under its line again, not compacted, and
+the dispatcher stops waiting for its compaction). A limit the account
+already rests for (refused, or answered past it on extra usage) is a
+rest, told and left as one, and not also told as at its line.
 
 **Recorded and told.** The account is recorded once for each reset as
 `full` (in `model.binding`, or `model.binding.would` in shadow), with how
 many sessions the limit binds there; the table keeps what was told, so a
-meter that takes it up does not tell it again. Where bindings decide and
+meter that takes it up does not tell it again. A reading's reset moves by
+seconds between answers: resets within an hour of each other are the
+same one, for the account's `full`, a session's `stays` and the
+compaction it was asked for. Where bindings decide and
 some session is bound there, the owner is told in a line, as of a rest.
 Each session's move is `moved` with `line`.
 
@@ -73,6 +97,35 @@ moves at once, uncompacted).
   manual mode, for everybody) brings the sessions to it, and the next
   reading moves them off again, as a refusal does after a hold; a hold
   for named agents is above the bindings, and their sessions stay.
+- An account that nothing has read for two hours is not left for: near
+  the end of the week a session may stay on an account at its line
+  while another, unread, has room, until the usage reading or an answer
+  reads it.
+
+## Open points
+
+From the review of the first build (740c3d6), not done here:
+
+- A session told that it `stays` at the line (nowhere to go) is told so
+  again, once, by a meter that has started since: what each session was
+  told is not kept in the table.
+- A line whose reading carries no reset (an own window without
+  `resetsAt`) is kept, and told, once and never again in later weeks; so
+  is a session's `stays` for it. Such a line could be forgotten after a
+  week, or not kept.
+- Where a rest ends (the account "rests no more", ADR 0088) a session
+  kept to be compacted for it stays without the dispatcher being told
+  (no `not compacted`), so a compaction still wanted may be typed until
+  its time; at the line this is now told.
+- The `full` record's count of sessions includes those that do not
+  leave (held by name, sent to find out whether an account rests,
+  already leaving); its words say so.
+- A hold of an account at its line for everybody brings the sessions to
+  it until the next reading (Consequences); ADR 0088 and the values
+  describe a hold as above the bindings, which is true only of a hold by
+  name.
+- The chart does not check the range of `fiveHourCeiling`, as it now
+  does `weekFull` and `ownFull` (on main already).
 - The compaction asked for at the line is paid for within the plan, on
   the account at its line: it brings that account a little further
   toward its limit.

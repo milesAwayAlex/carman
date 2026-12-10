@@ -176,11 +176,12 @@ func TestR10AModelsOwnWeekAtItsLine(t *testing.T) {
 	if got := s.kinds(); got != "placed new-fable >b; placed new-haiku >a" {
 		t.Errorf("told: %s", got)
 	}
-	// A session of an agent held to an account (above the bindings) is not
-	// moved by a reading while its requests go there.
-	s.asks("held", "desk", lineFable, 50000)
+	// A session of an agent held to an account by name (above the
+	// bindings) is not moved by a reading while the hold lasts.
+	s.HeldFor = func(agent string) bool { return agent == "keeper" }
+	s.asks("held", "keeper", lineFable, 50000)
 	s.kinds()
-	s.Ask(Asked{Session: "held", Agent: "desk", Model: lineFable, Message: true, Held: true, Actual: "a"})
+	s.Ask(Asked{Session: "held", Agent: "keeper", Model: lineFable, Message: true, Held: true, Actual: "a"})
 	s.Gather("a", s.now) // and everybody comes to a
 	s.kinds()
 	s.at(t, "x", lineFable, ownAtLine)
@@ -272,7 +273,7 @@ func TestR10ALineEndsAtTheWeeksReset(t *testing.T) {
 	if to := s.asks("large", "desk", lineFable, 222000); to != "a" {
 		t.Errorf("after the reset it goes out on %s", to)
 	}
-	if len(s.told) != 1 || s.told[0].Kind != "stays" || !strings.Contains(s.told[0].Why, "account a is under its line again") {
+	if len(s.told) != 1 || s.told[0].Kind != "stays" || !strings.Contains(s.told[0].Why, "account a is under its line again") || !strings.HasPrefix(s.told[0].Compacted, "not compacted") {
 		t.Errorf("after the reset: %+v", s.told)
 	}
 }

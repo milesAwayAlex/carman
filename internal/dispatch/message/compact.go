@@ -181,7 +181,9 @@ func (s *Service) Compactable(ctx context.Context) ([]string, error) {
 
 // WantCompaction records that the meter keeps a session on an account to
 // be compacted, and says what state that is in. For the same rest of the
-// same account it changes nothing: a session is asked once.
+// same account it changes nothing: a session is asked once. But a
+// compaction the meter stopped waiting for before anything was asked (the
+// session's agent was held by name meanwhile) is wanted anew.
 func (s *Service) WantCompaction(ctx context.Context, session string, want Compaction) (string, error) {
 	x, ok, err := s.Store.GetSession(ctx, session)
 	if err != nil {
@@ -190,7 +192,7 @@ func (s *Service) WantCompaction(ctx context.Context, session string, want Compa
 	if !ok || !s.askable(x) {
 		return CompactCannot, nil
 	}
-	if c := x.Compact; c != nil && c.Account == want.Account && c.Limit == want.Limit && c.Rest == want.Rest {
+	if c := x.Compact; c != nil && c.Account == want.Account && c.Limit == want.Limit && c.Rest == want.Rest && !(c.Left && c.State == CompactWanted) {
 		return c.State, nil
 	}
 	want.State, want.Wanted, want.Asked, want.Done, want.Left = CompactWanted, s.now().UTC(), time.Time{}, time.Time{}, false

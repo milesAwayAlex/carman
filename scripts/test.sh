@@ -794,6 +794,9 @@ if command -v helm >/dev/null; then
         grep -A1 'name: METER_ACCOUNT_OWN_FULL$' <<<"$lf" | grep -q 'value: "0.98"' ||
         { echo "the chart does not tell the meter the lines of a full account and whether its sessions leave it (on with compact unless said)" >&2; exit 1; }
     if "${bound[@]}" --set egress.model.accounts.binding=live --set egress.model.accounts.leaveFull=yes >/dev/null 2>&1; then echo "the chart takes a leaveFull that is neither true nor false" >&2; exit 1; fi
+    for v in weekFull=98 ownFull=1.5 weekFull=-0.1; do
+        if "${bound[@]}" --set egress.model.accounts.binding=live --set "egress.model.accounts.$v" >/dev/null 2>&1; then echo "the chart takes a line that is not a share: $v" >&2; exit 1; fi
+    done
     grep -q '"PostCompact"' deploy/agent/settings.json && grep -q '"PostCompact"' adapters/claude-code/dispatcher.settings.example.json ||
         { echo "the harness's settings have no PostCompact hook: the dispatcher would not hear that a session compacted" >&2; exit 1; }
     # Every account is read: with several, the meter is told which agent's

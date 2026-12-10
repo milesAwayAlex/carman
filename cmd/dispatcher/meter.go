@@ -314,6 +314,13 @@ func meterCmd(ctx context.Context) error {
 			// sessions bound to it too: they leave it as from one past a
 			// limit. On where extra usage is put to compacting, unless said.
 			bindings.LeaveFull = bindings.Compact
+			// A session of an agent held to an account by name stays, by
+			// the proxy's own word now; and one leaves only for an account
+			// read within twice readEvery.
+			bindings.HeldFor = func(agent string) bool { _, held := accounts.HeldFor(agent); return held }
+			if accounts.Read > 0 {
+				bindings.Fresh = 2 * accounts.Read
+			}
 			if s := os.Getenv("METER_LEAVE_FULL"); s != "" {
 				if bindings.LeaveFull, err = strconv.ParseBool(s); err != nil {
 					return fmt.Errorf("METER_LEAVE_FULL is true or false: %q", s)

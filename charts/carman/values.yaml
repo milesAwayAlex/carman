@@ -1151,7 +1151,8 @@ egress:
       # Sessions bound to accounts (ADR 0088):
       # each session of a harness stays on one account while its prompt
       # cache can live, is placed by the accounts' last readings and moved
-      # only when the API refuses its account. `shadow` works this out and
+      # when the API refuses its account (with `leaveFull`, also when a
+      # reading shows its account at its line). `shadow` works this out and
       # records what it would do (`dispatcher account` shows it) and changes
       # nothing about which account a request goes out on. `live` (with
       # `mode: manual`) sends each session's requests out on its account:
@@ -1199,7 +1200,8 @@ egress:
       # sessions bound to it as well, before the API refuses it: they
       # leave it as from one past a limit (with `compact`, a large one is
       # compacted first, a small one moves at once), for an account with
-      # room by its reading; where none has, they stay and it is recorded.
+      # room by a reading within twice `readEvery`; where none has, they
+      # stay and it is recorded. Sessions of an agent held by name stay.
       # Not set: on where extraUsage is `compact`, off otherwise.
       # leaveFull: true
       # bindingLapse: how long after a session's last request its binding

@@ -218,3 +218,43 @@ func TestR10ACompactionNobodyCouldAskFor(t *testing.T) {
 		t.Errorf("past the time to ask, the meter is told %q", state)
 	}
 }
+
+// TestR10ACompactionLetBeBeforeItWasAskedIsWantedAgain: the meter stopped
+// waiting for a session's compaction before its watcher asked (its agent
+// was held to an account by name, ADR new-leave-at-the-line); wanted
+// again for the same line, its pod is told again. One typed and then let
+// be is not wanted again: /compact runs all the same.
+func TestR10ACompactionLetBeBeforeItWasAskedIsWantedAgain(t *testing.T) {
+	s, cl, _ := messaging(t)
+	ctx := context.Background()
+	c := clocked(s)
+	d := pod("desk", "pod-d")
+	start(t, s, cl, d, "held", "front", message.Busy)
+	start(t, s, cl, d, "typed", "back", message.Busy)
+	line := message.Compaction{Account: "a", Limit: "seven_day", Rest: 1796407200, AskBy: c.now().Add(50 * time.Minute), Reason: message.CompactAtLine}
+	for _, id := range []string{"held", "typed"} {
+		if _, err := s.WantCompaction(ctx, id, line); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.CompactAsked(ctx, d, "typed", message.CompactTyped, ""); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"held", "typed"} {
+		if err := s.LeftUncompacted(ctx, id, "not compacted: its agent is held to an account by name"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if at, _ := s.Attending(ctx, d); len(at.Compact) != 0 {
+		t.Fatalf("let be, its pod is told: %+v", at.Compact)
+	}
+	if state, err := s.WantCompaction(ctx, "held", line); err != nil || state != message.CompactWanted {
+		t.Errorf("wanted again: %q, %v", state, err)
+	}
+	if state, err := s.WantCompaction(ctx, "typed", line); err != nil || state != message.CompactTyped {
+		t.Errorf("typed, wanted again: %q, %v", state, err)
+	}
+	if at, _ := s.Attending(ctx, d); len(at.Compact) != 1 || at.Compact[0].Session != "held" {
+		t.Errorf("wanted again, its pod is told: %+v", at.Compact)
+	}
+}

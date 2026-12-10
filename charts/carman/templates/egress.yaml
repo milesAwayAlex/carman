@@ -309,10 +309,12 @@ spec:
             - name: METER_ACCOUNT_CEILING
               value: {{ .fiveHourCeiling | quote }}
             {{- with .weekFull }}
+            {{- if or (le (float64 .) 0.0) (gt (float64 .) 1.0) }}{{ fail (printf "egress.model.accounts.weekFull is a share of the seven-day window, above 0 and at most 1; got %v" .) }}{{ end }}
             - name: METER_ACCOUNT_FULL
               value: {{ . | quote }}
             {{- end }}
             {{- with .ownFull }}
+            {{- if or (le (float64 .) 0.0) (gt (float64 .) 1.0) }}{{ fail (printf "egress.model.accounts.ownFull is a share of a model's own weekly limit, above 0 and at most 1; got %v" .) }}{{ end }}
             - name: METER_ACCOUNT_OWN_FULL
               value: {{ . | quote }}
             {{- end }}
