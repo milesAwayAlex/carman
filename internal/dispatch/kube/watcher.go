@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -25,7 +26,50 @@ const (
 	// what ran (the CronJob, or the task's class); its data a JobEnded.
 	TypeJobEnded = "job.ended"
 	SourceJobs   = "job-watcher"
+	// TypeJobEnding is the dispatcher's word, recorded before it ends a
+	// Job on purpose (its task cancelled or settled, its session ended,
+	// closed or handed over, a step it gave up on): its subject is the Job,
+	// its data a JobEnding. The watcher matches a Job's end to it.
+	TypeJobEnding = "job.ending"
 )
+
+// JobEnding is the data of a job.ending event: why the dispatcher ends
+// the Job, in its words.
+type JobEnding struct {
+	Job string `json:"job"`
+	// UID is the Job's, as its pod names it: the mark is of that Job, not
+	// of another of the same name.
+	UID   string `json:"uid,omitempty"`
+	Cause string `json:"cause"`
+	// Tell: the Job's end is told to the owner all the same, in words that
+	// say the dispatcher ended it (a turn cut at its task's limit, an
+	// overrun; or a session's pods ended for no end on record).
+	Tell bool `json:"tell,omitempty"`
+	// Withdrawn: the dispatcher did not end the Job after all (its pod's
+	// delete failed), and takes its mark back: a failure that follows is
+	// the Job's own.
+	Withdrawn bool `json:"withdrawn,omitempty"`
+}
+
+// EndingWithin is how long after the dispatcher's mark (job.ending) a
+// Job's failure is still taken for its doing: the pod's grace (a
+// minute) and the Job controller's time, with room. A failure later than
+// that, or before the mark, is the Job's own and is told.
+const EndingWithin = 5 * time.Minute
+
+// Ending is the job.ending event of a Job the dispatcher is about to end
+// on purpose (or, Withdrawn, did not end after all). It is recorded
+// before the Job's pods are deleted, so that the end the watcher sees
+// comes after it; each is its own event, and the latest about the Job is
+// the one that counts.
+func Ending(e JobEnding, source string, at time.Time) dispatch.Event {
+	data, _ := json.Marshal(e)
+	id := TypeJobEnding + "/" + e.Job + "/" + at.UTC().Format(time.RFC3339Nano)
+	if e.Withdrawn {
+		id += "/withdrawn"
+	}
+	return dispatch.Event{ID: id, Type: TypeJobEnding, Source: source, Subject: e.Job, Time: at, Data: data}
+}
 
 // JobEnded is the data of a job.ended event.
 type JobEnded struct {
@@ -44,6 +88,13 @@ type JobEnded struct {
 	NotifiesOwner bool `json:"notifies_owner,omitempty"`
 	// Why it failed, as far as the cluster knows.
 	Why *Why `json:"why,omitempty"`
+	// EndedBy, on one that failed, is the cause the dispatcher recorded
+	// (job.ending) before it ended the Job on purpose: it did not fail of
+	// itself, and its end is not told as a failure.
+	EndedBy string `json:"ended_by_dispatcher,omitempty"`
+	// EndedTold: the dispatcher's mark asked that its end be told to the
+	// owner all the same (JobEnding.Tell), as ended by the dispatcher.
+	EndedTold bool `json:"ended_by_dispatcher_told,omitempty"`
 }
 
 // Why is what the cluster says of a failed Job and its last pod. Its log's
@@ -140,6 +191,11 @@ type Watcher struct {
 	Resync time.Duration
 	// Retry is how long to wait after a failure; five seconds when zero.
 	Retry time.Duration
+	// Before reads the dispatcher's log (the latest events of a type
+	// about a subject before a place in it). With it, a Job that failed
+	// after the dispatcher recorded that it ends it (TypeJobEnding) is
+	// recorded as ended by the dispatcher, with that cause.
+	Before func(ctx context.Context, typ, subject string, before int64, n int) ([]dispatch.Record, error)
 
 	mu   sync.Mutex
 	done map[string]bool // UIDs whose end this process has recorded
@@ -261,6 +317,13 @@ func (w *Watcher) handle(ctx context.Context, job object) error {
 		ended.Why.Message = clip(failedMessage(job))
 		ended.Why.Killed = killed(ended)
 	}
+	if ended.Outcome != "succeeded" {
+		mark, err := w.endedBy(ctx, job, ended.Ended)
+		if err != nil {
+			return err // read again at the next look; nothing is recorded yet
+		}
+		ended.EndedBy, ended.EndedTold = mark.Cause, mark.Tell
+	}
 	data, err := json.Marshal(ended)
 	if err != nil {
 		return err
@@ -274,7 +337,11 @@ func (w *Watcher) handle(ctx context.Context, job object) error {
 	}
 	if ended.Task != "" && ended.Attempt != "" {
 		f := dispatch.Finished{Attempt: ended.Attempt, Outcome: dispatch.OutcomeDone, Message: "job " + ended.Job + " succeeded"}
-		if ended.Outcome != "succeeded" {
+		if ended.Outcome != "succeeded" && ended.EndedBy != "" {
+			// Its attempt did not do its work; nor did it fail of itself.
+			f.Outcome = dispatch.OutcomeFailed
+			f.Message = "job " + ended.Job + " was ended by the dispatcher: " + ended.EndedBy
+		} else if ended.Outcome != "succeeded" {
 			f.Outcome = dispatch.OutcomeFailed
 			f.Message = "job " + ended.Job + " failed: " + ended.Reason
 			if ended.ExitCode != nil {
@@ -307,6 +374,40 @@ func (w *Watcher) handle(ctx context.Context, job object) error {
 	w.mu.Unlock()
 	return nil
 }
+
+// endedBy is the dispatcher's mark (TypeJobEnding) of a Job that failed
+// at ended, when the failure is its doing; none (an empty cause) when it
+// is not. When in doubt, it is none, and the failure is told: the mark
+// must be the latest about the Job and not withdrawn, of this Job (its
+// UID, and made after the Job was), readable, and before the failure by
+// at most EndingWithin; a Job that failed before the dispatcher meant to
+// end it failed of itself.
+func (w *Watcher) endedBy(ctx context.Context, job object, ended time.Time) (JobEnding, error) {
+	if w.Before == nil {
+		return JobEnding{}, nil
+	}
+	recs, err := w.Before(ctx, TypeJobEnding, job.Metadata.Name, math.MaxInt64, 1)
+	if err != nil || len(recs) == 0 {
+		return JobEnding{}, err
+	}
+	var e JobEnding
+	at := recs[0].Time
+	// The cluster's times are to the second; the mark's is not.
+	from := at.Truncate(time.Second).Add(-endingSkew)
+	switch {
+	case json.Unmarshal(recs[0].Data, &e) != nil || e.Cause == "" || e.Withdrawn:
+	case e.UID != "" && e.UID != job.Metadata.UID:
+	case at.Before(job.Metadata.CreationTimestamp.Add(-endingSkew)):
+	case ended.Before(from) || ended.Sub(at) > EndingWithin:
+	default:
+		e.Cause = clip(e.Cause)
+		return e, nil
+	}
+	return JobEnding{}, nil
+}
+
+// endingSkew is what the dispatcher's clock and the cluster's may differ by.
+const endingSkew = time.Second
 
 // endOf says how a Job ended, if it has.
 func endOf(job object) (JobEnded, bool) {

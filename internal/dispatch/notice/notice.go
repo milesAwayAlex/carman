@@ -119,6 +119,10 @@ type Given struct {
 	EventSeq int64  `json:"event_seq,omitempty"`
 	// After says it was told after the window's grace, not held.
 	After bool `json:"after_window,omitempty"`
+	// EndedBy, on one withheld, says the Job it is about did not fail of
+	// itself: the dispatcher ended it on purpose, for this cause (its
+	// job.ended's ended_by_dispatcher).
+	EndedBy string `json:"ended_by_dispatcher,omitempty"`
 }
 
 // Called is a call of the installation's notify-owner as the log keeps it
@@ -431,6 +435,13 @@ func (n *Notifier) handle(ctx context.Context, r dispatch.Record) error {
 	if !ok {
 		return nil
 	}
+	// A Job the dispatcher ended on purpose is not told as a failure: its
+	// notice is withheld, with the cause, unless the dispatcher asked that
+	// it be told (an overrun cut at its limit): then it is told as ended by
+	// the dispatcher.
+	if cause, tell := endedBy(r); cause != "" && !tell {
+		return n.give(ctx, r, no, giving{endedBy: cause})
+	}
 	// What a maintenance window explains is held while it is open, and
 	// recorded with it.
 	if n.Maintenance != nil {
@@ -441,10 +452,26 @@ func (n *Notifier) handle(ctx context.Context, r dispatch.Record) error {
 	return n.give(ctx, r, no, giving{})
 }
 
-// giving is how a notice is given: held by a window, or told after one.
+// giving is how a notice is given: held by a window, or told after one;
+// or withheld, its Job ended by the dispatcher for endedBy.
 type giving struct {
-	window string
-	held   bool
+	window  string
+	held    bool
+	endedBy string
+}
+
+// endedBy is the cause for which the dispatcher ended the Job a job.ended
+// is of, on purpose, and whether it asked that the end be told all the
+// same; "" for any other event.
+func endedBy(r dispatch.Record) (string, bool) {
+	if r.Type != kube.TypeJobEnded {
+		return "", false
+	}
+	var j kube.JobEnded
+	if json.Unmarshal(r.Data, &j) != nil || j.Outcome == "succeeded" {
+		return "", false
+	}
+	return j.EndedBy, j.EndedTold
 }
 
 // give hands a notice on to be sent, or records it withheld: while
@@ -466,13 +493,15 @@ func (n *Notifier) give(ctx context.Context, r dispatch.Record, no Notice, how g
 	if how.window != "" && !how.held {
 		id += "/after/" + how.window
 	}
-	// A notice a window holds, or tells after its grace, is not damped.
-	if how.window == "" {
+	given.EndedBy = how.endedBy
+	// A notice a window holds, or tells after its grace, is not damped,
+	// nor one withheld as its Job was ended by the dispatcher.
+	if how.window == "" && how.endedBy == "" {
 		if given.Damped, err = n.damped(ctx, r); err != nil {
 			return err
 		}
 	}
-	if !n.Enabled || how.held || given.Damped != "" {
+	if !n.Enabled || how.held || given.Damped != "" || given.EndedBy != "" {
 		data, _ := json.Marshal(given)
 		return n.Log.Emit(ctx, dispatch.Event{ID: TypeWithheld + "/" + id, Type: TypeWithheld, Source: Source, Subject: r.Subject, Data: data})
 	}
@@ -542,7 +571,8 @@ func startOf(j kube.JobEnded) time.Time {
 // or CronJob's run before failed too, or when that run was more than Damp
 // before (it runs less often, or nothing says how often); a Job of no
 // schedule is told at once. The attempts of one scheduled task are one
-// run: the run before is an earlier tick's.
+// run: the run before is an earlier tick's, and not one the dispatcher
+// ended on purpose.
 func (n *Notifier) damped(ctx context.Context, r dispatch.Record) (string, error) {
 	if r.Type != kube.TypeJobEnded {
 		return "", nil
@@ -565,6 +595,11 @@ func (n *Notifier) damped(ctx context.Context, r dispatch.Record) (string, error
 			continue
 		}
 		if o, ok := scheduled(prev); !ok || o != of {
+			continue
+		}
+		// A run the dispatcher ended on purpose says nothing of how the
+		// schedule goes: the run before it is looked at.
+		if prev.Outcome != "succeeded" && prev.EndedBy != "" {
 			continue
 		}
 		if prev.Outcome != "succeeded" || startOf(j).Sub(startOf(prev)) > Damp+dampSlack {
@@ -617,6 +652,17 @@ func (n *Notifier) Compose(ctx context.Context, r dispatch.Record) (Notice, bool
 			}
 			n.Logger.Warn("a notice's attempt failed", args...)
 			return no, false
+		}
+		// The dispatcher ended it on purpose: what it would say, recorded
+		// withheld (handle), or told when the dispatcher asked (an overrun).
+		if j.EndedBy != "" {
+			no.Title = fmt.Sprintf("%s was ended by the dispatcher", j.Template)
+			no.Text = fmt.Sprintf("The Job %s (%s, started by %s) was ended by the dispatcher on purpose at %s, not of itself: %s. The cluster says %s.",
+				j.Job, j.Template, j.By, at(j.Ended), line(j.EndedBy, 300), j.Reason)
+			if !j.EndedTold {
+				no.Urgency, no.Importance = "whenever", "low"
+			}
+			break
 		}
 		// A program that reports its own failure did, if it ended on its
 		// own (it has an exit code); killed, it could not.

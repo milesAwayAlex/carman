@@ -31,6 +31,15 @@ const HandoverStopAfter = 3 * time.Minute
 // a Job deleted while it runs is never told ended. A Job whose pod has not
 // come yet ends when the pod comes, told at its start that the session has
 // ended. One already gone is no error.
+//
+// Before a pod is deleted, the end of its Job is recorded as the
+// dispatcher's (kube.TypeJobEnding), with the session's end for its
+// cause: the Job's failure that follows is its doing, not the Job's, and
+// is not told to the owner as a failure. A turn cut at its task's limit,
+// or a session with no end on record, is marked to be told all the same.
+// A pod whose Job could not be marked is not deleted; Reconcile finds it
+// again. When the delete fails the mark is withdrawn, so that a failure
+// of the pod's own before the next try is told.
 func (r *Runner) Stop(ctx context.Context, sessionID string) error {
 	if r.Kube == nil {
 		return nil
@@ -38,8 +47,14 @@ func (r *Runner) Stop(ctx context.Context, sessionID string) error {
 	var list struct {
 		Items []struct {
 			Metadata struct {
-				Name              string  `json:"name"`
-				DeletionTimestamp *string `json:"deletionTimestamp"`
+				Name              string            `json:"name"`
+				DeletionTimestamp *string           `json:"deletionTimestamp"`
+				Labels            map[string]string `json:"labels"`
+				OwnerReferences   []struct {
+					Kind string `json:"kind"`
+					Name string `json:"name"`
+					UID  string `json:"uid"`
+				} `json:"ownerReferences"`
 			} `json:"metadata"`
 			Status struct {
 				Phase string `json:"phase"`
@@ -52,13 +67,43 @@ func (r *Runner) Stop(ctx context.Context, sessionID string) error {
 	}
 	var errs []error
 	var pods []string
+	var why *kube.JobEnding
 	for _, p := range list.Items {
 		if p.Metadata.DeletionTimestamp != nil || (p.Status.Phase != "Pending" && p.Status.Phase != "Running" && p.Status.Phase != "") {
 			continue
 		}
+		var mark kube.JobEnding
+		if job := jobOf(p.Metadata.Labels); job != "" && r.Emit != nil {
+			if why == nil {
+				w := r.stopCause(ctx, sessionID)
+				why = &w
+			}
+			mark = *why
+			mark.Job, mark.UID = job, p.Metadata.Labels["batch.kubernetes.io/controller-uid"]
+			for _, o := range p.Metadata.OwnerReferences {
+				if o.Kind == "Job" && o.Name == job && o.UID != "" {
+					mark.UID = o.UID
+				}
+			}
+			if err := r.Emit(ctx, kube.Ending(mark, Source, r.now())); err != nil {
+				errs = append(errs, fmt.Errorf("pod %s: recording that its Job %s is ended: %w", p.Metadata.Name, job, err))
+				continue
+			}
+		}
 		err := r.Kube.Do(ctx, http.MethodDelete, r.Kube.Path("pods")+"/"+p.Metadata.Name, nil, nil)
 		if err != nil && !kube.IsStatus(err, http.StatusNotFound) {
 			errs = append(errs, fmt.Errorf("pod %s: %w", p.Metadata.Name, err))
+			if mark.Job != "" {
+				// The pod runs on: a failure of its own before the next
+				// try is told (the watcher reads the latest mark).
+				back := mark
+				back.Withdrawn, back.Tell, back.Cause = true, false, "its pod "+p.Metadata.Name+" was not deleted: "+err.Error()
+				wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+				if err := r.Emit(wctx, kube.Ending(back, Source, r.now())); err != nil {
+					errs = append(errs, fmt.Errorf("pod %s: withdrawing the mark on its Job %s: %w", p.Metadata.Name, mark.Job, err))
+				}
+				cancel()
+			}
 			continue
 		}
 		pods = append(pods, p.Metadata.Name)
@@ -68,6 +113,29 @@ func (r *Runner) Stop(ctx context.Context, sessionID string) error {
 		errs = append(errs, err)
 	}
 	return errors.Join(errs...)
+}
+
+// jobOf is the Job a pod is of, by the labels its Job gave it.
+func jobOf(labels map[string]string) string {
+	if j := labels["batch.kubernetes.io/job-name"]; j != "" {
+		return j
+	}
+	return labels["job-name"]
+}
+
+// stopCause is why Stop ends a session's pods, in the dispatcher's words:
+// the session's end, as its record says. A turn cut at its task's limit
+// is an overrun, and a session with no end on record is not one Stop
+// should meet: their Jobs' ends are told all the same.
+func (r *Runner) stopCause(ctx context.Context, sessionID string) kube.JobEnding {
+	s, ok, err := r.Records.Session(ctx, sessionID)
+	switch {
+	case err != nil || !ok:
+		return kube.JobEnding{Cause: fmt.Sprintf("the dispatcher ended the pods of session %s, whose end it could not read", short(sessionID)), Tell: true}
+	case s.Ended.IsZero():
+		return kube.JobEnding{Cause: fmt.Sprintf("the dispatcher ended the pods of session %s of task %s, which had not ended", short(sessionID), s.Task), Tell: true}
+	}
+	return kube.JobEnding{Cause: fmt.Sprintf("its session %s of task %s ended: %s", short(sessionID), s.Task, s.EndReason), Tell: s.Cut != ""}
 }
 
 // Retries is how many times Revive wakes a session again, after a turn
