@@ -166,7 +166,14 @@ func TestR9ATurnBeginsWhereTheDispatcherSeesIt(t *testing.T) {
 	if x.Turn.Typed || !x.Turn.Open || x.TurnRequest(conv, "d/m").Root != RootUnknown {
 		t.Fatalf("a turn its harness began: %+v", x.Turn)
 	}
-	// What its turns took: the latest that is not his is a peer's.
+	// Over; its harness submits a prompt of its own (a wake a turn set it
+	// to): not typing, not known.
+	x.endTurn()
+	x.took(TakeHarness, RootOwner, nil, at.Add(6*time.Minute))
+	if x.Turn.Typed || !x.Turn.Open || x.TurnRequest(conv, "d/m").Root != RootUnknown {
+		t.Fatalf("a prompt its harness submitted: %+v", x.Turn)
+	}
+	// What its turns took: the latest that is not his is not known.
 	if w := Weakest(x.Carried("")...); w.Root != RootUnknown {
 		t.Errorf("what its turns carried: %+v", w)
 	}

@@ -299,3 +299,49 @@ func TestR10TheHookSaysTheHarnessCompacted(t *testing.T) {
 		t.Errorf("a session starting on a model it says: %+v", p)
 	}
 }
+
+// TestR9AHarnessOwnPromptIsNotTyping (ADR new-root-giver): a prompt a
+// turn set the harness to submit of itself (ScheduleWakeup, CronCreate,
+// as a PostToolBatch hook is told), or the harness's notice of a
+// background task, is taken as the harness's, not typed; anything else
+// at the prompt is. Only a harness that says it runs at a terminal
+// (entrypoint cli) is attended.
+func TestR9AHarnessOwnPromptIsNotTyping(t *testing.T) {
+	t.Setenv("DISPATCHER_HARNESS_DIR", t.TempDir())
+	var in hookInput
+	if err := json.Unmarshal([]byte(`{"session_id":"s-1","hook_event_name":"PostToolBatch","tool_calls":[
+		{"tool_name":"Bash","tool_input":{"command":"ls"}},
+		{"tool_name":"ScheduleWakeup","tool_input":{"delaySeconds":600,"prompt":"check the deploy again"}}]}`), &in); err != nil {
+		t.Fatal(err)
+	}
+	armWakes(in.SessionID, in.ToolCalls)
+	armWakes("s-1", []toolCall{{Name: "CronCreate", Input: json.RawMessage(`{"cron":"*/5 * * * *","prompt":"/babysit"}`)}})
+	for _, c := range []struct {
+		session, prompt string
+		harness         bool
+	}{
+		{"s-1", "check the deploy again", true},
+		{"s-1", "  /babysit\n", true},
+		{"s-1", "<task-notification>\n<task-id>b1</task-id> completed</task-notification>", true},
+		{"s-1", "merge it", false},
+		{"s-2", "check the deploy again", false},
+		{"../x", "check the deploy again", false},
+	} {
+		if got := harnessPrompt(c.session, c.prompt); got != c.harness {
+			t.Errorf("%s %q: harness's %v", c.session, c.prompt, got)
+		}
+	}
+	for _, c := range []struct {
+		entry, attended string
+		want            bool
+	}{
+		{"cli", "", true}, {"sdk-cli", "", false}, {"sdk-ts", "", false}, {"claude-code-github-action", "", false},
+		{"", "", false}, {"cli", "0", false}, {"sdk-py", "1", false},
+	} {
+		t.Setenv("CLAUDE_CODE_ENTRYPOINT", c.entry)
+		t.Setenv("CLAUDE_CODE_SESSION_ATTENDED", c.attended)
+		if got := attended(); got != c.want {
+			t.Errorf("entrypoint %q, attended %q: %v", c.entry, c.attended, got)
+		}
+	}
+}

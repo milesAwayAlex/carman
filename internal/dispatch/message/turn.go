@@ -78,7 +78,7 @@ func (s *Service) fold(ctx context.Context, c Caller, session, how string, ms []
 		return nil
 	}
 	open := x.Turn != nil && x.Turn.Open
-	begins := !open && (how == "prompt" || how == "tool" || how == "stop")
+	begins := !open && beginsTurn(how)
 	if len(ms) == 0 && !begins {
 		return nil
 	}

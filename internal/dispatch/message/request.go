@@ -462,6 +462,16 @@ func Weakest(rs ...Request) Request {
 	return rs[len(rs)-1]
 }
 
+// TakeHarness is how a session's hook takes at a prompt its harness
+// submitted of itself (a wake a turn set it to, a background task's
+// notice): it begins a turn as a tool's end does, never a typed one.
+const TakeHarness = "harness"
+
+// beginsTurn says a take begins a turn where none runs.
+func beginsTurn(how string) bool {
+	return how == "prompt" || how == TakeHarness || how == "tool" || how == "stop"
+}
+
 // took folds what a take handed a session into its turn (ADR
 // new-root-giver). A take at a prompt, a tool's end or a stop while no
 // turn runs begins one, with what came while none ran:
@@ -470,8 +480,9 @@ func Weakest(rs ...Request) Request {
 //     handed to is that wake's, not typing;
 //   - a headless harness's prompt is its runner's (a lifecycle session's
 //     supervisor gives it its task, and the messages it took);
-//   - a tool's end or a stop with nothing handed is a turn its harness
-//     began of itself (a reminder, a schedule, a background task's end
+//   - a prompt its harness submitted of itself (TakeHarness), a tool's
+//     end or a stop, with nothing handed, is a turn its harness began of
+//     itself (a reminder, a schedule, a background task's end
 //     an earlier turn may have set): not known.
 //
 // A turn never goes on from the one before. A take while a turn runs adds
@@ -480,7 +491,7 @@ func Weakest(rs ...Request) Request {
 // besides (Took), for what its turns carried.
 func (x *Session) took(how, typist string, came []Came, now time.Time) {
 	open := x.Turn != nil && x.Turn.Open
-	begins := !open && (how == "prompt" || how == "tool" || how == "stop")
+	begins := !open && beginsTurn(how)
 	switch {
 	case open:
 		x.Turn.Came = keepCame(append(x.Turn.Came, came...))

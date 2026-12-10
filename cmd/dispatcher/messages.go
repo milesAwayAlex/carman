@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -342,6 +344,13 @@ type hookInput struct {
 	Trigger string `json:"trigger"`
 	// The conversation's record, a file the harness adds to.
 	TranscriptPath string `json:"transcript_path"`
+	// Of UserPromptSubmit: the prompt. Of PostToolBatch, the calls it
+	// ran; of PostToolUse, the one (ADR new-root-giver: what a harness
+	// was set to submit of itself).
+	Prompt    string          `json:"prompt"`
+	ToolCalls []toolCall      `json:"tool_calls"`
+	ToolName  string          `json:"tool_name"`
+	ToolInput json.RawMessage `json:"tool_input"`
 	// Of SessionStart, in an interactive harness's fresh start (not a
 	// resumed one): the model it starts on.
 	Model string `json:"model"`
@@ -631,11 +640,22 @@ func hook(ctx context.Context, flags map[string][]string) error {
 	case "UserPromptSubmit":
 		supervisorTurn(in.SessionID, kind, message.Busy)
 		_ = present(message.Busy)
-		t, _ := take("prompt", 0)
+		// A prompt its harness submits of itself (a wake it was set to,
+		// a background task's notice) is not typing (ADR new-root-giver).
+		how := "prompt"
+		if harnessPrompt(in.SessionID, in.Prompt) {
+			how = message.TakeHarness
+		}
+		t, _ := take(how, 0)
 		say("UserPromptSubmit", t.Text)
 		// What the turn before left unread at its end.
 		looked()
 	case "PostToolBatch", "PostToolUse":
+		calls := in.ToolCalls
+		if in.ToolName != "" {
+			calls = append(calls, toolCall{Name: in.ToolName, Input: in.ToolInput})
+		}
+		armWakes(in.SessionID, calls)
 		supervisorTurn(in.SessionID, kind, message.Busy)
 		t, _ := take("tool", 0)
 		say(in.Event, t.Text)
@@ -720,19 +740,14 @@ func unattended() bool {
 
 // attended says whether the harness that runs this hook says, of itself,
 // that a person is at its terminal: run as the command line at a terminal
-// (its entrypoint cli), or saying it is attended. Anything else, a run a
-// program started (the Agent SDK's sdk-ts and sdk-py, a CI action) or one
-// that says nothing, is not known to be: what is typed there is not taken
-// for the owner's hand (ADR new-root-giver). A lifecycle session's
-// terminal is known by his attach instead.
+// (the entrypoint it gives itself is cli; claude -p gives itself sdk-cli),
+// and not said to be unattended. Anything else, a run a program started
+// (the Agent SDK's sdk-ts and sdk-py, a CI action's) or one that says
+// nothing, is not known to be: what is typed there is not taken for the
+// owner's hand (ADR new-root-giver). A lifecycle session's terminal is
+// known by his attach instead.
 func attended() bool {
-	switch {
-	case unattended():
-		return false
-	case os.Getenv("CLAUDE_CODE_SESSION_ATTENDED") == "1":
-		return true
-	}
-	return os.Getenv("CLAUDE_CODE_ENTRYPOINT") == "cli"
+	return !unattended() && os.Getenv("CLAUDE_CODE_ENTRYPOINT") == "cli"
 }
 
 // peerLine is one peer: the address to write to (a session's by name when
@@ -795,4 +810,93 @@ func peerLine(p message.Peer, me string) string {
 func has(flags map[string][]string, name string) bool {
 	_, ok := flags[name]
 	return ok
+}
+
+// toolCall is a tool a PostToolBatch hook is told ran, and what with.
+type toolCall struct {
+	Name  string          `json:"tool_name"`
+	Input json.RawMessage `json:"tool_input"`
+}
+
+// wakeTools are the harness's tools that set it to submit a prompt of
+// its own later: the prompt they are given is that prompt.
+var wakeTools = map[string]bool{"ScheduleWakeup": true, "CronCreate": true}
+
+// maxArmed is how many prompts a session's harness was set to submit are
+// remembered.
+const maxArmed = 64
+
+// armedFile is where a session's harness's own prompts are remembered,
+// beside its harness's record.
+func armedFile(session string) string {
+	if session == "" || strings.ContainsAny(session, "/.") {
+		return ""
+	}
+	return filepath.Join(harnessDir(), session+".armed")
+}
+
+// armWakes remembers the prompts a turn set its harness to submit of
+// itself (ADR new-root-giver), so that when it submits one it is not
+// taken for typing.
+func armWakes(session string, calls []toolCall) {
+	f := armedFile(session)
+	if f == "" {
+		return
+	}
+	var add []string
+	for _, c := range calls {
+		if !wakeTools[c.Name] {
+			continue
+		}
+		var in struct {
+			Prompt string `json:"prompt"`
+		}
+		if json.Unmarshal(c.Input, &in) == nil && strings.TrimSpace(in.Prompt) != "" {
+			add = append(add, promptSum(in.Prompt))
+		}
+	}
+	if len(add) == 0 {
+		return
+	}
+	b, _ := os.ReadFile(f)
+	lines := append(strings.Fields(string(b)), add...)
+	if len(lines) > maxArmed {
+		lines = lines[len(lines)-maxArmed:]
+	}
+	if os.MkdirAll(filepath.Dir(f), 0o700) == nil {
+		_ = os.WriteFile(f, []byte(strings.Join(lines, "\n")+"\n"), 0o600)
+	}
+}
+
+// harnessPrompt says a prompt is one the session's harness submits of
+// itself: one a turn set it to (armWakes), or the harness's notice of a
+// background task's end or a loop's sentinel. It cannot say more: the
+// harness tells a hook nothing of where a prompt came from.
+func harnessPrompt(session, prompt string) bool {
+	p := strings.TrimSpace(prompt)
+	for _, tag := range []string{"<task-notification", "<<autonomous-loop"} {
+		if strings.HasPrefix(p, tag) {
+			return true
+		}
+	}
+	f := armedFile(session)
+	if f == "" || p == "" {
+		return false
+	}
+	b, err := os.ReadFile(f)
+	if err != nil {
+		return false
+	}
+	sum := promptSum(p)
+	for _, l := range strings.Fields(string(b)) {
+		if l == sum {
+			return true
+		}
+	}
+	return false
+}
+
+func promptSum(p string) string {
+	h := sha256.Sum256([]byte(strings.TrimSpace(p)))
+	return hex.EncodeToString(h[:])
 }
