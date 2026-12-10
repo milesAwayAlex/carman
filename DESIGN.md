@@ -567,8 +567,8 @@ operations and merges by the repository's rules, for work that traces
 to his own words, and a task that does not is drafts, reviews and pull
 requests only. What is reserved to him (access, what cannot be undone,
 speaking as him, money, new standing work, the policy, restarting a pod
-he works in) is written in the installation's definition, as skills for
-every agent, not in the repository. The platform enforces only the
+he works in) is written in the installation's definition, as skills (for
+every agent unless its values say otherwise), not in the repository. The platform enforces only the
 access it gives (`writtenBy`, `addsItems`, grants, caps).
 
 ### A session's pods (ADR 0099, proposed)
