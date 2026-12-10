@@ -190,7 +190,9 @@ func (w *wtx) finished(r dispatch.Record) error {
 		var spec dispatch.TaskSpec
 		_ = json.Unmarshal(specJSON, &spec)
 		retried := 0
-		if spec.Retries > 0 {
+		if f.MayHaveWorked {
+			retried = spec.Retries // its work may be done: not again
+		} else if spec.Retries > 0 {
 			err = w.tx.QueryRow(w.ctx, `SELECT count(*) FROM events WHERE type = $1 AND subject = $2`,
 				dispatch.TypeRetrying, id).Scan(&retried)
 			if err != nil {

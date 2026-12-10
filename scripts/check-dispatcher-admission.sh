@@ -375,6 +375,8 @@ change = {
     "a working directory on the volume": lambda: ctr("place").update(workingDir="/cache/x"),
     "a termination message on the volume": lambda: ctr("place").update(terminationMessagePath="/cache/t/99.0.0/t"),
     "another user": lambda: pod["securityContext"].update(runAsUser=0, runAsNonRoot=False),
+    "another fsGroup change policy": lambda: pod["securityContext"].update(fsGroupChangePolicy="Always"),
+    "no fsGroup change policy": lambda: pod["securityContext"].pop("fsGroupChangePolicy"),
     "a writable root": lambda: ctr("smoke")["securityContext"].update(readOnlyRootFilesystem=False),
     "two pods at once": lambda: spec.update(parallelism=2),
     "a TASK_ variable in smoke": lambda: ctr("smoke")["env"].append({"name": "TASK_ID", "value": "x"}),
@@ -403,7 +405,8 @@ n=11
 for variant in "another repository" "another host" "smoke mounts the cache" "fetch mounts it writable" "another configMap" \
     "a variable more" "a secret" "a hook" "a sidecar" "processes shared" "a container more" "a command of its own" \
     "another image" "arguments" "its account token" "a token for the dispatcher" "a working directory on the volume" \
-    "a termination message on the volume" "another user" "a writable root" "two pods at once" \
+    "a termination message on the volume" "another user" "another fsGroup change policy" "no fsGroup change policy" \
+    "a writable root" "two pods at once" \
     "a TASK_ variable in smoke" "an agent label" "another app label" "a label more" "no seccomp profile" \
     "seccomp unconfined" "a seccomp profile of a step" "an AppArmor profile of a step" "AppArmor by annotation" \
     "SELinux options of a step" "SELinux options of the pod" "host aliases" "a DNS config" "another DNS policy" \

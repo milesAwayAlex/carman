@@ -50,14 +50,17 @@ type JobEnded struct {
 // lines are for the dispatcher's log only, never for a notice (ADR 0048):
 // a line shaped like a credential is withheld, and the whole is bounded.
 type Why struct {
-	Message            string   `json:"message,omitempty"`             // the Job's failed condition's
-	Pod                string   `json:"pod,omitempty"`                 // its last pod
-	PodReason          string   `json:"pod_reason,omitempty"`          // the pod's: Evicted, DeadlineExceeded
-	PodMessage         string   `json:"pod_message,omitempty"`         //
-	Termination        string   `json:"termination,omitempty"`         // the container's: Error, OOMKilled
-	TerminationMessage string   `json:"termination_message,omitempty"` // what it wrote to its termination log
-	Killed             string   `json:"killed,omitempty"`              // memory or deadline, when it was
-	LogTail            []string `json:"log_tail,omitempty"`            // its log's last lines
+	Message            string `json:"message,omitempty"`             // the Job's failed condition's
+	Pod                string `json:"pod,omitempty"`                 // its last pod
+	PodReason          string `json:"pod_reason,omitempty"`          // the pod's: Evicted, DeadlineExceeded
+	PodMessage         string `json:"pod_message,omitempty"`         //
+	Termination        string `json:"termination,omitempty"`         // the container's: Error, OOMKilled
+	TerminationMessage string `json:"termination_message,omitempty"` // what it wrote to its termination log
+	Killed             string `json:"killed,omitempty"`              // memory or deadline, when it was
+	// Its last pod's container never started: the pod waited (to be
+	// placed, for its image, its volumes or its init) until the Job ended.
+	NeverRan bool     `json:"never_ran,omitempty"`
+	LogTail  []string `json:"log_tail,omitempty"` // its log's last lines
 }
 
 // Bounds of what Why keeps of a pod's log and messages.
@@ -108,6 +111,7 @@ type object struct {
 }
 
 type containerState struct {
+	Running    *struct{} `json:"running"`
 	Terminated *struct {
 		ExitCode int    `json:"exitCode"`
 		Reason   string `json:"reason"`
@@ -279,6 +283,9 @@ func (w *Watcher) handle(ctx context.Context, job object) error {
 			if ended.Why != nil && ended.Why.Killed != "" {
 				f.Message += ", killed for its " + ended.Why.Killed
 			}
+			if f.MayHaveWorked = mayHaveWorked(ended); f.MayHaveWorked {
+				f.Message += "; its work may be done"
+			}
 		}
 		data, _ := json.Marshal(f)
 		err = w.Emit(ctx, dispatch.Event{
@@ -372,9 +379,15 @@ func (w *Watcher) lastPod(ctx context.Context, job string, failed bool) (*int, *
 		why.Pod, why.PodReason, why.PodMessage = last.Metadata.Name, last.Status.Reason, clip(last.Status.Message)
 	}
 	if len(last.Status.ContainerStatuses) == 0 {
+		if why != nil {
+			why.NeverRan = true
+		}
 		return nil, why
 	}
 	c := last.Status.ContainerStatuses[0]
+	if why != nil {
+		why.NeverRan = c.State.Running == nil && c.State.Terminated == nil && c.LastState.Terminated == nil
+	}
 	end := c.State.Terminated
 	if end == nil {
 		end = c.LastState.Terminated // restarted, and waiting again
@@ -413,6 +426,18 @@ func (w *Watcher) logTail(ctx context.Context, pod, container string) []string {
 		}
 	}
 	return lines[max(len(lines)-logTailLines, 0):]
+}
+
+// mayHaveWorked says whether a failed Job's command may have done its work
+// all the same (dispatch.Finished.MayHaveWorked): it exited 0 (the Job's
+// deadline passed as it ended), or its deadline killed it after it started
+// or with no pod left to say. A command that failed on its own, a pod
+// killed for its memory or one that never started did not.
+func mayHaveWorked(e JobEnded) bool {
+	if e.ExitCode != nil && *e.ExitCode == 0 {
+		return true
+	}
+	return e.Why != nil && e.Why.Killed == "deadline" && !e.Why.NeverRan
 }
 
 // failedMessage is the message of the Job's Failed condition.

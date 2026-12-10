@@ -86,7 +86,9 @@ once; work submitted through one is visible and finished through the other.
   the task waits `RetryAfter` for `task.retry` about it, which nothing
   emits, so its deadline wakes the next attempt. Retries are counted by
   the `task.retrying` events. An overrun is never tried again: its work
-  may still be running.
+  may still be running. Nor is a failed attempt whose `Finished` says
+  `MayHaveWorked` (the Job watcher's, for a command that exited 0 or a
+  deadline that killed it once started).
 - **A finished event names its attempt** (`Finished.Attempt`). Otherwise a
   late or repeated finished event of attempt 1 could end attempt 2. One for
   any attempt but the current one, or for a task that is waiting or final,

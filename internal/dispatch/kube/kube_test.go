@@ -393,6 +393,67 @@ func TestR6FailedJobSaysWhy(t *testing.T) {
 	}
 }
 
+// TestR6_AFailedJobThatMayHaveWorkedSaysSo: a failed Job's task.finished
+// says its work may be done when its command exited 0 (the Job's deadline
+// passed as it ended) or its deadline killed it once it ran or with no pod
+// left to say; not when the command failed on its own, was killed for its
+// memory, or never started. The dispatcher tries only the latter again: a
+// notice that went out is not sent twice.
+func TestR6_AFailedJobThatMayHaveWorkedSaysSo(t *testing.T) {
+	terminated := func(code int, reason string) any {
+		return map[string]any{"name": "main", "state": map[string]any{"terminated": map[string]any{"exitCode": code, "reason": reason}}}
+	}
+	for _, c := range []struct {
+		name      string
+		reason    string // the Job's
+		container any    // its last pod's first container's status; nil for no pod
+		noStatus  bool   // a pod without container statuses
+		want      bool
+	}{
+		{"exited 0, its deadline passed as it ended", "DeadlineExceeded", terminated(0, "Completed"), false, true},
+		{"killed for its deadline as it ran", "DeadlineExceeded", terminated(143, "Error"), false, true},
+		{"running when its deadline came", "DeadlineExceeded", map[string]any{"name": "main", "state": map[string]any{"running": map[string]any{}}}, false, true},
+		{"its deadline passed, no pod left to say", "DeadlineExceeded", nil, false, true},
+		{"its deadline passed while its image was pulled", "DeadlineExceeded", map[string]any{"name": "main", "state": map[string]any{"waiting": map[string]any{"reason": "ImagePullBackOff"}}}, false, false},
+		{"its deadline passed before it was placed", "DeadlineExceeded", nil, true, false},
+		{"failed on its own (connection refused)", "BackoffLimitExceeded", terminated(1, "Error"), false, false},
+		{"killed for its memory", "BackoffLimitExceeded", terminated(137, "OOMKilled"), false, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f, cl := newFakeAPI(t)
+			job := endedJob("notice-1", "u9", "failed", map[string]any{
+				AnnotationTask: "notice/e1", AnnotationAttempt: "notice/e1#1", AnnotationClass: "notify"})
+			dig(job, "status", "conditions").([]any)[0].(map[string]any)["reason"] = c.reason
+			f.jobs["notice-1"] = job
+			pod := map[string]any{"metadata": map[string]any{"name": "notice-1-abc", "labels": map[string]any{"job-name": "notice-1"},
+				"creationTimestamp": "2026-11-24T10:00:01Z"}, "status": map[string]any{}}
+			switch {
+			case c.container != nil:
+				pod["status"] = map[string]any{"containerStatuses": []any{c.container}}
+				f.pods = []any{pod}
+			case c.noStatus:
+				pod["status"] = map[string]any{"phase": "Pending"}
+				f.pods = []any{pod}
+			}
+			f.logs = map[string]string{"notice-1-abc": ""}
+			var l log
+			w := &Watcher{Client: cl, Emit: l.emit, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+			if _, err := w.Sync(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			var fin dispatch.Finished
+			for _, e := range l.all() {
+				if e.Type == dispatch.TypeFinished {
+					json.Unmarshal(e.Data, &fin)
+				}
+			}
+			if fin.Outcome != dispatch.OutcomeFailed || fin.MayHaveWorked != c.want || strings.Contains(fin.Message, "may be done") != c.want {
+				t.Errorf("task.finished %+v, want failed, may have worked %v", fin, c.want)
+			}
+		})
+	}
+}
+
 // TestR6WatchSeesAnEnd: a Job that ends while the watch is open is
 // recorded, once, though the watch reports it twice.
 func TestR6WatchSeesAnEnd(t *testing.T) {

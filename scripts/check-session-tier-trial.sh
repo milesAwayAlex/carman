@@ -166,9 +166,10 @@ claim "${pre}sv-2"
 said="$(tier_job "${pre}restore-1" "${pre}sv-2" false restore "$sid" "$snap" /session)"
 echo "restored: $said"
 run_pod "${pre}sv-read" "${pre}sv-2" "python3 -c '$manifest'" > "$work/restored"
-# Modes aside: every pod that mounts the volume with an fsGroup (as session
-# pods do) has the kubelet add the group's write bit; session-tier compares
-# modes as its own pod sees them.
+# Modes aside: a pod that mounts the volume with an fsGroup (as session
+# pods do) may have the kubelet add the group's write bit (with
+# OnRootMismatch, where the volume's top is not yet the group's: a new
+# claim); session-tier compares modes as its own pod sees them.
 nomode() { awk '$1 == "f" {$3 = ""} {print}' "$1"; }
 diff <(nomode "$work/written") <(nomode "$work/restored") >&2 || die "the restored volume differs from the one written"
 # The archive: three Jobs on a scratch claim; the reduce from the bare

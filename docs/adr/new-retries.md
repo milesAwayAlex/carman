@@ -37,17 +37,36 @@ retries are spent, a failed attempt ends the task as before. An overrun is
 not tried again: the dispatcher never heard that its work ended, and it
 may still be running.
 
+Nor is a failed attempt whose work may have been done all the same, which
+its `task.finished` says (`may_have_worked`). The Job watcher says so when
+the Job's last pod exited 0 (the Job controller checks a Job's deadline
+before its pods' success, so a command that ends just as its deadline
+passes leaves a Job failed `DeadlineExceeded`), and when its deadline
+killed it after its container started, or with no pod left to say. It
+does not when the command failed on its own (a refused connection), was
+killed for its memory, or never started (its pod not placed, its image or
+volume not ready). Where it cannot be known whether the work was done, it
+is done once rather than perhaps twice.
+
 The retries are counted by the `task.retrying` events, which the log keeps
 while the task is not ended; nothing new is kept in the tasks' table.
 
 A notice's task asks for three retries, two minutes apart: one that fails
 for a proxy's restart or a node's pressure is sent within about six
-minutes. A notice sent and then failed (an answer lost after the post) may
-reach the owner twice; one never sent is worse.
+minutes. `notify-owner` hands on its command's exit code, so a notice its
+command posted is not sent again. One case is left where a notice may
+reach the owner twice: the command posted, lost the answer and exited
+non-zero. ADR 0043's "sends nothing twice" holds but for it; the
+installation's command can tell such a repeat by `TASK_ID`, the same in
+every attempt. A notice whose task ends failed is logged as not gone out;
+one that is tried again, as a warning.
 
 ## Consequences
 
 - A notice outlasts a deploy's restart of the egress proxy.
 - `task.failed` is no longer every failed attempt: a failed attempt that
   is tried again is a `task.retrying`.
+- A notice that went out as its Job's deadline passed is not sent again;
+  one whose pod was killed for its deadline mid-send is not either, and
+  may be lost.
 - Other classes are as before; a submitter that wants retries asks.

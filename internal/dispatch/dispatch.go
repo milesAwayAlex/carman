@@ -88,7 +88,8 @@ type TaskSpec struct {
 	// records task.retrying and the task waits RetryAfter (for an event of
 	// type TypeRetry about it, or the deadline), then its next attempt
 	// starts as a woken one does. An overrun is not tried again: its work
-	// may still be running.
+	// may still be running. Nor is a failed attempt whose task.finished says
+	// its work may be done (Finished.MayHaveWorked).
 	Retries int `json:"retries,omitempty"`
 	// RetryAfter is how long the task waits before it is tried again:
 	// required, positive, with Retries.
@@ -474,6 +475,12 @@ type Finished struct {
 	// Wait is required when Outcome is waiting.
 	Wait    *Wait  `json:"wait,omitempty"`
 	Message string `json:"message,omitempty"`
+	// MayHaveWorked, on a failed attempt, says its work may have been done
+	// all the same: its command ended well though its Job failed (its
+	// deadline passed as it ended), or it was killed while it ran. Such an
+	// attempt ends its task whatever retries are left: work like a notice
+	// is better done once than twice.
+	MayHaveWorked bool `json:"may_have_worked,omitempty"`
 }
 
 // Transition is the data of a dispatcher event; only the fields its type

@@ -185,7 +185,7 @@ kind: Pod
 metadata: {name: $pod, labels: {tool-cache-check: $id}}
 spec:
   restartPolicy: Never
-  securityContext: {runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001, fsGroup: 10001, seccompProfile: {type: RuntimeDefault}}
+  securityContext: {runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001, fsGroup: 10001, fsGroupChangePolicy: OnRootMismatch, seccompProfile: {type: RuntimeDefault}}
   containers:
     - name: agent
       image: $image

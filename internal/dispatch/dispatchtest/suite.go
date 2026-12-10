@@ -618,8 +618,9 @@ func testAfterLapses(t *testing.T, f Factory) {
 
 // testRetry: a task given retries is tried again after a failed attempt,
 // RetryAfter later, as a woken attempt, until they are spent; one that then
-// succeeds is done. An overrun is not tried again, and a spec that asks for
-// retries without a wait, or too many, is refused.
+// succeeds is done. An overrun is not tried again, nor an attempt whose
+// work may be done though it failed; a spec that asks for retries without a
+// wait, or too many, is refused.
 func testRetry(t *testing.T, f Factory) {
 	e := newEnv(t, f, 4)
 	d := e.open("b1")
@@ -677,6 +678,21 @@ func testRetry(t *testing.T, f Factory) {
 	e.waitEvent(d, tid(dispatch.TypeStarted, "again", attempt("again", 2)), react)
 	e.finish(d, attempt("again", 2), dispatch.OutcomeDone, nil)
 	e.waitState(d, "again", dispatch.Done)
+
+	// A failed attempt whose work may be done all the same (its command
+	// exited 0 past its Job's deadline: a notice that went out) is not
+	// tried again, whatever retries are left.
+	s = spec("sent", 0)
+	s.Retries, s.RetryAfter = 3, time.Second
+	e.submit(d, s)
+	e.waitEvent(d, tid(dispatch.TypeStarted, "sent", attempt("sent", 1)), react)
+	ev := finishedEvent(attempt("sent", 1), dispatch.OutcomeFailed, nil)
+	ev.Data, _ = json.Marshal(dispatch.Finished{Attempt: attempt("sent", 1), Outcome: dispatch.OutcomeFailed, MayHaveWorked: true})
+	e.emit(d, ev)
+	e.waitState(d, "sent", dispatch.Failed)
+	e.wantTransitions(d, "sent", dispatch.TypeSubmitted, dispatch.TypeStarted+" sent#1", dispatch.TypeFailed+" sent#1")
+	time.Sleep(1500 * time.Millisecond)
+	e.expectNoCall(attempt("sent", 2), 0)
 
 	// An overrun's work may still be running: it is not tried again.
 	s = spec("slow", 0)
