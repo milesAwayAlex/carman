@@ -87,6 +87,25 @@ is refused. Nothing where no rule is named. */ -}}
 {{- if and $rules (not (kindIs "slice" $rules)) }}{{ fail (printf "%s.%s is a list of the harness's rules" $given.who $k) }}{{ end }}
 {{- range $rules }}
 {{- if not (and (kindIs "string" .) (regexMatch "^([A-Za-z][A-Za-z0-9_-]*|mcp__[A-Za-z0-9_-]+__\\*)(\\([^\\x00-\\x1f]+\\))?$" .)) }}{{ fail (printf "%s.%s: %q is not a rule of the harness (a tool's name, alone or with what it is held to in brackets: Bash(gh pr edit *))" $given.who $k (toString .)) }}{{ end }}
+{{- $rule := . }}{{ $spec := regexReplaceAll "^[^(]*\\((.*)\\)$" . "${1}" }}
+{{- /* What a rule is held to is one pair of brackets, the brackets within
+it paired: Bash(x) y(z) is not one rule. */ -}}
+{{- if contains "(" . }}{{ $depth := 0 }}
+{{- range splitList "" $spec }}{{ if eq . "(" }}{{ $depth = add1 $depth }}{{ else if eq . ")" }}{{ $depth = sub $depth 1 }}{{ if lt $depth 0 }}{{ fail (printf "%s.%s: %q is not a rule of the harness: a bracket in what it is held to closes one it did not open" $given.who $k $rule) }}{{ end }}{{ end }}{{ end }}
+{{- if ne $depth 0 }}{{ fail (printf "%s.%s: %q is not a rule of the harness: a bracket in what it is held to is not closed" $given.who $k $rule) }}{{ end }}
+{{- end }}
+{{- /* An allow rule never allows every use of a tool (ADR
+new-permission-rules): a name alone only for one MCP tool, and what it is
+held to begins with a literal word (after WebFetch's domain:), not a
+wildcard, a space or a colon, and is more than wildcards and path signs.
+A deny rule may be as broad as it likes. */ -}}
+{{- if eq $k "allow" }}
+{{- if not (contains "(" .) }}
+{{- if not (regexMatch "^mcp__[A-Za-z0-9_-]+__[A-Za-z0-9_-]+$" .) }}{{ fail (printf "%s.allow: %q would allow every use of a tool (or of an MCP server's tools); an allow rule is held to a use of it in brackets (Bash(gh pr edit *)) or names one MCP tool (mcp__SERVER__TOOL). A deny rule may be broad" $given.who .) }}{{ end }}
+{{- else }}{{ $held := trimPrefix "domain:" $spec }}
+{{- if or (regexMatch "^[*: ]" $held) (not (regexMatch "[A-Za-z0-9]" $held)) }}{{ fail (printf "%s.allow: %q would allow any use of the tool: what it is held to begins with a wildcard, a space or a colon, or is only wildcards and path signs; an allow rule begins with a literal word (Bash(gh pr edit *)). A deny rule may be broad" $given.who .) }}{{ end }}
+{{- end }}
+{{- end }}
 {{- end }}
 {{- if eq $k "allow" }}{{ $allow = concat $allow $rules }}{{ else }}{{ $deny = concat $deny $rules }}{{ end }}
 {{- end }}

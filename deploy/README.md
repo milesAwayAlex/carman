@@ -1731,14 +1731,24 @@ matches is done without asking, in `auto` without the classifier; a deny rule
 refuses in every mode and wins over any allow. A restricted job (tools
 `memory` or named) and the dreamer are given the deny rules only: an
 allow rule would widen what they may do, and one in such an entry is
-refused at the render. For example, routine work on pull requests:
+refused at the render. An allow rule never allows every use of a tool:
+a name alone only for one MCP tool (`mcp__SERVER__TOOL`), and what it is
+held to in brackets begins with a literal word, so the chart refuses
+`Bash`, `Bash(*)`, `Read(**)` and the like in `allow`; a deny rule may be
+broad. Flags come in any order, so a deny rule matches a flag wherever it
+is (`*--admin*`). For example, routine work on pull requests, without
+merging past the repository's rules or bringing people in:
 
 ```yaml
 agent:
   permissions:
     allow: ["Bash(gh pr edit *)", "Bash(gh pr comment *)", "Bash(gh pr ready *)", "Bash(gh pr merge *)"]
-    deny: ["Bash(gh pr merge --admin *)"]
+    deny: ["Bash(gh pr merge *--admin*)", "Bash(gh pr edit *--add-reviewer*)", "Bash(gh pr edit *--add-assignee*)"]
 ```
+
+What the chart sets from what an agent may do (`AGENT_PERMISSIONS`,
+`CMEM_ROUTINE_TOOLS` and the like) is refused in an entry's `env` and in
+`agent.env`.
 
 What an agent can be given, each by a line in its entry:
 

@@ -147,11 +147,14 @@ try:
     if not isinstance(given, dict):
         raise ValueError(given)
 except ValueError:
-    print("agent: AGENT_PERMISSIONS is not a map of allow and deny rules; none of the installation's is given", file=sys.stderr)
-    given = {}
+    print("agent: AGENT_PERMISSIONS is not a map of allow and deny rules; the deny rules of the last start are kept, and no allow rule is given", file=sys.stderr)
+    given = None
 def rules(d, key):
     got = d.get(key) if isinstance(d, dict) else None
     return list(dict.fromkeys(r for r in got if isinstance(r, str))) if isinstance(got, list) else []
+# Rules that cannot be read keep what was denied, and allow nothing.
+if given is None:
+    given = {"deny": rules(was, "deny")}
 settings.setdefault("permissions", {})
 allow = [rule for rule in settings["permissions"].get("allow", []) if rule not in rules(was, "allow")]
 settings["permissions"]["allow"] = allow
@@ -205,17 +208,30 @@ if deny or denied or given_deny:
     settings["permissions"]["deny"] = deny + denied + given_deny
 else:
     settings["permissions"].pop("deny", None)
-if given_allow or given_deny:
-    json.dump({key: value for key, value in (("allow", given_allow), ("deny", given_deny)) if value}, open(given_record, "w"), indent=2)
-elif os.path.exists(given_record):
-    os.remove(given_record)
+def record_given(rec):
+    rec = {key: value for key, value in rec.items() if value}
+    if rec:
+        with open(given_record + ".agent", "w") as f:
+            json.dump(rec, f, indent=2)
+        os.replace(given_record + ".agent", given_record)
+    elif os.path.exists(given_record):
+        os.remove(given_record)
+# Until the settings are written, the record holds what the last start put
+# there as well as what this one does: a start stopped between the two
+# leaves no rule of ours unrecorded, to stay as the home's for good.
+record_given({key: list(dict.fromkeys(rules(was, key) + now)) for key, now in (("allow", given_allow), ("deny", given_deny))})
 # The harness's own memory, where an agent is given it: one directory, whatever
 # directory a session runs in.
 builtin = os.environ.get("AGENT_BUILTIN_MEMORY")
 if builtin:
     os.makedirs(builtin, exist_ok=True)
     settings["autoMemoryDirectory"] = builtin
-json.dump(settings, open(path, "w"), indent=2)
+with open(path + ".agent", "w") as f:
+    json.dump(settings, f, indent=2)
+if os.path.exists(path):
+    os.chmod(path + ".agent", os.stat(path).st_mode & 0o777)
+os.replace(path + ".agent", path)
+record_given({"allow": given_allow, "deny": given_deny})
 PY
 }
 

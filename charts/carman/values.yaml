@@ -424,7 +424,11 @@ agent:
   # allow, as the harness has it. An agent's entry may add its own
   # (permissions: {allow: [...], deny: [...]}). A restricted routine (a
   # job whose tools are memory or named, the dreamer) is given the deny
-  # rules only: an allow rule would widen what it may do (ADR 0061). Empty:
+  # rules only: an allow rule would widen what it may do (ADR 0061). An
+  # allow rule never allows every use of a tool: a name alone only for one
+  # MCP tool, and what it is held to begins with a literal word (Bash,
+  # Bash(*), Read(**) are refused there); a deny rule may be broad, and
+  # matches a flag wherever it comes (Bash(gh pr merge *--admin*)). Empty:
   # nothing is added.
   permissions:
     allow: []

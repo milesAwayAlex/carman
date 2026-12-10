@@ -259,7 +259,7 @@ if python3 -c "" 2>/dev/null; then  # one that runs: a stub that only names itse
     # start; with none, nothing of them is left, nor any record.
     home="$(mktemp -d)" && mkdir "$home/.claude"
     echo '{"permissions":{"allow":["Bash(mine *)"],"deny":["WebFetch"]},"model":"m"}' > "$home/.claude/settings.json"
-    pr='{"allow":["Bash(gh pr edit *)","Bash(mine *)"],"deny":["Bash(gh pr merge --admin *)","WebFetch","Artifact"]}'
+    pr='{"allow":["Bash(gh pr edit *)","Bash(mine *)"],"deny":["Bash(gh pr merge *--admin*)","WebFetch","Artifact"]}'
     while IFS='|' read -r tools standing given want; do
         HOME="$home" CMEM_ROUTINE_TOOLS="$tools" AGENT_INTERACTIVE="$standing" AGENT_DENIED_TOOLS=Artifact AGENT_PERMISSIONS="$given" AGENT_SETTINGS=deploy/agent/settings.json \
             sh -c '. deploy/agent/agent-env && agent_harness_settings' </dev/null 2>"$home/err"
@@ -278,14 +278,30 @@ image = json.load(open("deploy/agent/settings.json"))["permissions"]["allow"]
 print(json.dumps([[x for x in p["allow"] if x not in image and not x.startswith("Read(")], p.get("deny", []), r, s["model"]], separators=(",", ":")))' "$home" </dev/null)"
         [ "$got" = "$want" ] || { echo "agent_harness_settings: tools ${tools:-none}${standing:+, standing}, AGENT_PERMISSIONS=${given:-none}: allow, deny and record are $got, not $want: $(cat "$home/err")" >&2; rm -rf "$home"; exit 1; }
     done <<EOF
-all||$pr|[["Bash(mine *)","Bash(gh pr edit *)"],["WebFetch","Artifact","Bash(gh pr merge --admin *)"],{"allow":["Bash(gh pr edit *)"],"deny":["Bash(gh pr merge --admin *)"]},"m"]
-memory||$pr|[["Bash(mine *)"],["WebFetch","Artifact","Bash(gh pr merge --admin *)"],{"deny":["Bash(gh pr merge --admin *)"]},"m"]
-named||$pr|[["Bash(mine *)"],["WebFetch","Artifact","Bash(gh pr merge --admin *)"],{"deny":["Bash(gh pr merge --admin *)"]},"m"]
-all||$pr|[["Bash(mine *)","Bash(gh pr edit *)"],["WebFetch","Artifact","Bash(gh pr merge --admin *)"],{"allow":["Bash(gh pr edit *)"],"deny":["Bash(gh pr merge --admin *)"]},"m"]
-|1|{"allow":["Bash(gh pr ready *)"]}|[["Bash(mine *)","Bash(gh pr ready *)"],["WebFetch","Artifact"],{"allow":["Bash(gh pr ready *)"]},"m"]
-|1|not rules|[["Bash(mine *)"],["WebFetch","Artifact"],null,"m"]
+all||$pr|[["Bash(mine *)","Bash(gh pr edit *)"],["WebFetch","Artifact","Bash(gh pr merge *--admin*)"],{"allow":["Bash(gh pr edit *)"],"deny":["Bash(gh pr merge *--admin*)"]},"m"]
+memory||$pr|[["Bash(mine *)"],["WebFetch","Artifact","Bash(gh pr merge *--admin*)"],{"deny":["Bash(gh pr merge *--admin*)"]},"m"]
+named||$pr|[["Bash(mine *)"],["WebFetch","Artifact","Bash(gh pr merge *--admin*)"],{"deny":["Bash(gh pr merge *--admin*)"]},"m"]
+all||$pr|[["Bash(mine *)","Bash(gh pr edit *)"],["WebFetch","Artifact","Bash(gh pr merge *--admin*)"],{"allow":["Bash(gh pr edit *)"],"deny":["Bash(gh pr merge *--admin*)"]},"m"]
+|1|{"allow":["Bash(gh pr ready *)"],"deny":["Bash(gh pr close *)"]}|[["Bash(mine *)","Bash(gh pr ready *)"],["WebFetch","Artifact","Bash(gh pr close *)"],{"allow":["Bash(gh pr ready *)"],"deny":["Bash(gh pr close *)"]},"m"]
+|1|not rules|[["Bash(mine *)"],["WebFetch","Artifact","Bash(gh pr close *)"],{"deny":["Bash(gh pr close *)"]},"m"]
 all|||[["Bash(mine *)"],["WebFetch","Artifact"],null,"m"]
 EOF
+    # A start stopped before the settings are written leaves the rules of
+    # the start before and its own recorded, so the next start takes away
+    # both and none stays as the home's.
+    HOME="$home" AGENT_INTERACTIVE=1 AGENT_PERMISSIONS='{"allow":["Bash(gh pr ready *)"]}' AGENT_SETTINGS=deploy/agent/settings.json \
+        sh -c '. deploy/agent/agent-env && agent_harness_settings' </dev/null 2>/dev/null
+    mkdir "$home/.claude/settings.json.agent"
+    HOME="$home" AGENT_INTERACTIVE=1 AGENT_PERMISSIONS='{"allow":["Bash(gh pr view *)"]}' AGENT_SETTINGS=deploy/agent/settings.json \
+        sh -c '. deploy/agent/agent-env && agent_harness_settings' </dev/null 2>/dev/null
+    rmdir "$home/.claude/settings.json.agent"
+    got="$(python3 -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1])), separators=(",", ":")))' "$home/.claude/agent-permissions")"
+    [ "$got" = '{"allow":["Bash(gh pr ready *)","Bash(gh pr view *)"]}' ] ||
+        { echo "agent_harness_settings: stopped before the settings were written, the record is $got, not the rules of both starts" >&2; rm -rf "$home"; exit 1; }
+    HOME="$home" AGENT_INTERACTIVE=1 AGENT_PERMISSIONS= AGENT_SETTINGS=deploy/agent/settings.json \
+        sh -c '. deploy/agent/agent-env && agent_harness_settings' </dev/null 2>/dev/null
+    ! grep -q 'gh pr' "$home/.claude/settings.json" && [ ! -e "$home/.claude/agent-permissions" ] ||
+        { echo "agent_harness_settings: after a start stopped before the settings were written, rules of ours stay: $(cat "$home/.claude/settings.json")" >&2; rm -rf "$home"; exit 1; }
     rm -rf "$home"
     # A job with every tool in a mode of its own (ADR 0117): no harness of
     # its home runs in bypass; the setting goes when its mode is bypass
