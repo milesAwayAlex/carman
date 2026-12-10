@@ -105,6 +105,36 @@ func TestR6_BuildSlotsThroughTheAPI(t *testing.T) {
 	if strings.Join(kinds, " ") != "slot.taken slot.given slot.taken slot.unslotted" {
 		t.Fatalf("recorded: %v", kinds)
 	}
+	// (the desk's pod holds the slot from here on)
+	// A waiter stopped keeps its place; the summary is read by those who
+	// read the slots; only the owner sets the mode, read at the next ask.
+	code, body = call("lead.pod.token", "POST", "/v1/slots", `{"what":"go test ./...","node":"n1"}`)
+	kept := answer(body)
+	if code, body := call("lead.pod.token", "POST", "/v1/slots/"+kept.ID+"/give", `{"keep":true}`); code != 200 {
+		t.Fatalf("give, keeping the place: %d %s", code, body)
+	}
+	if code, body := call("lead.pod.token", "POST", "/v1/slots", `{"what":"go test ./...","node":"n1"}`); code != 200 || answer(body).ID != kept.ID || !answer(body).Resumed {
+		t.Fatalf("its place, asked again: %d %s", code, body)
+	}
+	for _, tok := range []string{"o", "lead.pod.token"} {
+		if code, body := call(tok, "GET", "/v1/slots/summary?days=3", ""); code != 200 || !strings.Contains(body, `"runs":1`) {
+			t.Fatalf("%s reads the summary: %d %s", tok, code, body)
+		}
+	}
+	for _, tok := range []string{"a", "lead.pod.token"} {
+		if code, body := call(tok, "POST", "/v1/slots/mode", `{"mode":"off"}`); code != http.StatusForbidden {
+			t.Fatalf("%s set the mode: %d %s", tok, code, body)
+		}
+	}
+	if code, body := call("o", "POST", "/v1/slots/mode", `{"mode":"sometimes"}`); code != http.StatusBadRequest {
+		t.Fatalf("a mode that is none: %d %s", code, body)
+	}
+	if code, body := call("o", "POST", "/v1/slots/mode", `{"mode":"off"}`); code != 200 || !strings.Contains(body, `"mode":"off"`) || !strings.Contains(body, `"mode_set":true`) {
+		t.Fatalf("the owner sets the mode: %d %s", code, body)
+	}
+	if code, body := call("desk.pod.token", "POST", "/v1/slots", `{"what":"tsc"}`); code != http.StatusNotFound || !strings.Contains(body, "off") {
+		t.Fatalf("an ask with the slots off: %d %s", code, body)
+	}
 	s.Slots = nil
 	if code, body := call("lead.pod.token", "POST", "/v1/slots", `{"what":"tsc"}`); code != http.StatusNotFound {
 		t.Fatalf("no slots kept: %d %s", code, body)

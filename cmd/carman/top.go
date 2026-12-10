@@ -887,7 +887,11 @@ func (d topData) slotLines() []string {
 		return nil
 	}
 	held, waiting := d.Slots.Count()
-	lines := []string{fmt.Sprintf("build slots: %d held of %d a node, %d waiting", held, d.Slots.Slots, waiting)}
+	head := fmt.Sprintf("build slots: %d held of %d a node, %d waiting", held, d.Slots.Slots, waiting)
+	if d.Slots.Mode != "" && d.Slots.Mode != slots.ModeOn {
+		head += " (mode " + d.Slots.Mode + ")"
+	}
+	lines := []string{head}
 	for _, l := range d.Slots.Leases {
 		since := l.Asked
 		if l.State == slots.Held {
@@ -897,7 +901,11 @@ func (d topData) slotLines() []string {
 		if l.Session != "" {
 			who += "/" + l.Session
 		}
-		lines = append(lines, fmt.Sprintf("  %-7s %-30s %-28s %s", l.State, cut(who, 30), cut(l.What, 28), span(d.Slots.Now.Sub(since))))
+		mark := ""
+		if !l.Overheld.IsZero() {
+			mark = " past the longest hold"
+		}
+		lines = append(lines, fmt.Sprintf("  %-7s %-30s %-28s %s%s", l.State, cut(who, 30), cut(l.What, 28), span(d.Slots.Now.Sub(since)), mark))
 	}
 	return lines
 }

@@ -93,15 +93,19 @@ func kinds(m *slots.Memory) string {
 func TestR6_TheWrapperRunsAHeavyCommandInASlot(t *testing.T) {
 	mem, _, url := slotDispatcher(t, 2)
 	dir := t.TempDir()
-	r, _ := wrapper(url, "pod-a", "NODE_OPTIONS=--max-old-space-size=8192")
+	r, said := wrapper(url, "pod-a", "NODE_OPTIONS=--max-old-space-size=8192")
 	r.As, r.Path = "tsc", "/bin/sh"
 	r.Args = []string{"-c", `env > "$0"; exit 3`, filepath.Join(dir, "env")}
 	if code := r.run(context.Background()); code != 3 {
 		t.Fatalf("exit %d, want the command's 3", code)
 	}
+	// A heap the environment sets higher is left as it is, and said.
+	if !strings.Contains(said.String(), "build slot: NODE_OPTIONS sets Node's heap to 8192 MiB, above the build slots' 3072: left as it is") {
+		t.Errorf("not said: %q", said.String())
+	}
 	b, _ := os.ReadFile(filepath.Join(dir, "env"))
 	env := strings.Split(string(b), "\n")
-	for _, want := range []string{"NODE_OPTIONS=--max-old-space-size=3072", "npm_config_workspace_concurrency=1", "BUILD_SLOT_PID=" + strconv.Itoa(os.Getpid())} {
+	for _, want := range []string{"NODE_OPTIONS=--max-old-space-size=8192", "npm_config_workspace_concurrency=1", "BUILD_SLOT_PID=" + strconv.Itoa(os.Getpid())} {
 		if !slices.Contains(env, want) {
 			t.Errorf("the command's environment has no %s", want)
 		}
@@ -171,7 +175,7 @@ func TestR6_TheWrapperWaitsForAFreeSlot(t *testing.T) {
 	if !strings.Contains(out.String(), "pod pod-b) go test ./...") {
 		t.Errorf("not said behind whom: %q", out.String())
 	}
-	if err := svc.Give(context.Background(), other, held.ID, nil); err != nil {
+	if err := svc.Give(context.Background(), other, held.ID, slots.Giving{}); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -219,16 +223,30 @@ func TestR6_TheWrapperRunsUnslottedWhenTheDispatcherIsGone(t *testing.T) {
 	if env := strings.Split(string(b), "\n"); !slices.Contains(env, "BUILD_SLOT_PID="+strconv.Itoa(os.Getpid())) || !slices.Contains(env, "BUILD_SLOT=none") {
 		t.Fatalf("an unslotted command is not marked: %v", env)
 	}
+	// A dispatcher that keeps no slots, or has them off, is not waited
+	// for, and not said: the command is handed on as if the wrapper were
+	// not there.
 	_, svc, url := slotDispatcher(t, 1)
-	svc.Config.Slots = 0
-	r, out = wrapper(url, "pod-a")
-	r.As, r.Path, r.Args = "tsc", "/bin/sh", []string{"-c", "exit 0"}
-	start = time.Now()
-	if code := r.run(context.Background()); code != 0 || time.Since(start) > 2*time.Second {
-		t.Fatalf("exit %d after %s", code, time.Since(start))
-	}
-	if !strings.Contains(out.String(), "the dispatcher gives no slot") {
-		t.Fatalf("not said: %q", out.String())
+	for _, off := range []func(){
+		func() { svc.Config.Slots = 0 },
+		func() { svc.Config.Slots = 1; svc.SetMode(context.Background(), slots.ModeOff, "owner") },
+	} {
+		off()
+		r, out = wrapper(url, "pod-a")
+		r.As, r.Path, r.Args = "tsc", "/bin/sh", []string{"-c", "exit 0"}
+		var execd []string
+		r.Exec = func(path string, argv, env []string) error {
+			execd = argv
+			return errors.New("stop here")
+		}
+		start = time.Now()
+		r.run(context.Background())
+		if time.Since(start) > 2*time.Second || !slices.Equal(execd, []string{"tsc", "-c", "exit 0"}) {
+			t.Fatalf("handed on %v after %s", execd, time.Since(start))
+		}
+		if strings.Contains(out.String(), "no slot") || strings.Contains(out.String(), "without a slot") {
+			t.Fatalf("said: %q", out.String())
+		}
 	}
 }
 
@@ -368,14 +386,18 @@ func TestR6_TheDispatchersSlotsByItsEnvironment(t *testing.T) {
 	if c, err := slotConfig(get(nil)); err != nil || c.Slots != 0 {
 		t.Fatalf("%+v %v", c, err)
 	}
-	c, err := slotConfig(get(map[string]string{"DISPATCHER_BUILD_SLOTS": "2", "DISPATCHER_BUILD_SLOT_LEASE": "45s", "DISPATCHER_BUILD_SLOT_MAX_HOLD": "2h"}))
-	if err != nil || c.Slots != 2 || c.Lease != 45*time.Second || c.MaxHold != 2*time.Hour {
+	c, err := slotConfig(get(map[string]string{"DISPATCHER_BUILD_SLOTS": "2", "DISPATCHER_BUILD_SLOT_LEASE": "90s", "DISPATCHER_BUILD_SLOT_MAX_HOLD": "2h"}))
+	if err != nil || c.Slots != 2 || c.Lease != 90*time.Second || c.MaxHold != 2*time.Hour || c.Mode != slots.ModeRecord {
+		t.Fatalf("%+v %v", c, err)
+	}
+	if c, err := slotConfig(get(map[string]string{"DISPATCHER_BUILD_SLOTS": "2", "DISPATCHER_BUILD_SLOT_MODE": "on"})); err != nil || c.Mode != slots.ModeOn {
 		t.Fatalf("%+v %v", c, err)
 	}
 	for _, bad := range []map[string]string{
 		{"DISPATCHER_BUILD_SLOTS": "two"},
 		{"DISPATCHER_BUILD_SLOTS": "2", "DISPATCHER_BUILD_SLOT_LEASE": "1s"},
 		{"DISPATCHER_BUILD_SLOTS": "2", "DISPATCHER_BUILD_SLOT_MAX_HOLD": "long"},
+		{"DISPATCHER_BUILD_SLOTS": "2", "DISPATCHER_BUILD_SLOT_MODE": "sometimes"},
 	} {
 		if _, err := slotConfig(get(bad)); err == nil {
 			t.Errorf("%v accepted", bad)
@@ -398,5 +420,43 @@ func TestR10_SlotsAreShownWithWhoAndHowLong(t *testing.T) {
 `
 	if out.String() != want {
 		t.Fatalf("got\n%s\nwant\n%s", out.String(), want)
+	}
+}
+
+// TestR10_SlotsModeAndDaysAreShown: dispatcher slots says the mode and
+// whose it is, marks a hold past the longest, a place kept and a lease
+// in mode record, and sums each day: runs, waits, runs without a slot,
+// the longest hold.
+func TestR10_SlotsModeAndDaysAreShown(t *testing.T) {
+	now := time.Date(2026, 12, 10, 6, 0, 0, 0, time.UTC)
+	var out bytes.Buffer
+	printSlots(&out, slots.View{Slots: 2, LeaseMS: 90000, MaxHoldMS: 7200000, Mode: slots.ModeRecord, Now: now, Leases: []slots.Lease{
+		{State: slots.Held, Agent: "lead", Pod: "p1", What: "pnpm run e2e", Taken: now.Add(-150 * time.Minute), Overheld: now.Add(-30 * time.Minute)},
+		{State: slots.Held, Agent: "lead", Pod: "p2", What: "tsc", Taken: now.Add(-time.Minute), Record: true},
+		{State: slots.Waiting, Agent: "desk", Pod: "agent-desk-0", What: "jest", Asked: now.Add(-20 * time.Second), Left: now.Add(-5 * time.Second)},
+	}})
+	printSummary(&out, []slots.Day{
+		{Day: "2026-12-10", Runs: 12, Recorded: 12, Waited: 3, WaitP50MS: 0, WaitP95MS: 240_000, WaitMaxMS: 600_000, AtLeast: true, Unslotted: 1, LongestHoldMS: 2_700_000, Overheld: 1},
+		{Day: "2026-12-09", Runs: 4, Waited: 1, WaitP95MS: 30_000, WaitMaxMS: 30_000, LongestHoldMS: 600_000, Left: 2},
+	})
+	want := `build slots: 2 on each node; 2 held, 1 waiting (a lease lapses 1m30s unrenewed, the longest hold 2h0m0s)
+  mode record (the installation's): nothing waits; each heavy command's end records the wait it would have had
+  held    lead (pod p1) pnpm run e2e, for 2h30m0s, past the longest hold
+  held    lead (pod p2) tsc, for 1m0s, mode record
+  waiting desk (pod agent-desk-0) jest, for 20s, stopped: its place kept
+by day (UTC): heavy commands; their waits p50, p95, longest; without a slot; the longest hold
+  2026-12-10: 12 run, 3 would have waited; p50 0s, p95 4m0s, longest 10m0s (at least); 1 without a slot; longest hold 45m0s; 1 past the longest hold
+  2026-12-09: 4 run, 1 waited; p50 0s, p95 30s, longest 30s; 0 without a slot; longest hold 10m0s; 2 gave up waiting
+`
+	if out.String() != want {
+		t.Fatalf("got\n%s\nwant\n%s", out.String(), want)
+	}
+	out.Reset()
+	printSummary(&out, nil)
+	if out.String() != "by day (UTC): no heavy command has ended\n" {
+		t.Fatalf("%q", out.String())
+	}
+	if got := modeLine(slots.View{Mode: slots.ModeOn, ModeSet: true}); got != "mode on (set by the owner): a heavy command waits for its slot" {
+		t.Fatal(got)
 	}
 }

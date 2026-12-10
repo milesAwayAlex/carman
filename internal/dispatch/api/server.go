@@ -274,6 +274,8 @@ func (s *Server) routes() []route {
 		{http.MethodPost, "/v1/improvements/{id}", messengers, s.improvementChange},
 		{http.MethodPost, "/v1/improvements/{id}/brief", messengers, s.improvementBrief},
 		{http.MethodGet, "/v1/slots", messengers, s.slotsShown},
+		{http.MethodGet, "/v1/slots/summary", messengers, s.slotsSummary},
+		{http.MethodPost, "/v1/slots/mode", []Role{RoleOwner}, s.slotsMode},
 		{http.MethodPost, "/v1/slots", []Role{RoleAgent}, s.slotTake},
 		{http.MethodPost, "/v1/slots/unslotted", []Role{RoleAgent}, s.slotUnslotted},
 		{http.MethodPost, "/v1/slots/{id}/give", []Role{RoleAgent}, s.slotGive},

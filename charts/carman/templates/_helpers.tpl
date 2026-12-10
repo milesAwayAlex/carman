@@ -158,6 +158,8 @@ counted by. */}}
       fieldPath: spec.nodeName
 - name: BUILD_SLOT_UNREACHABLE
   value: {{ .unreachable | default "30s" | quote }}
+- name: BUILD_SLOT_OUTAGE
+  value: {{ .outage | default "10m" | quote }}
 - name: BUILD_SLOT_NODE_HEAP
   value: {{ int64 .nodeHeapMiB | quote }}
 {{- end }}
@@ -168,8 +170,9 @@ counted by. */}}
 {{- define "buildSlots.check" -}}
 {{- if not (regexMatch "^[0-9]+$" (toString .count)) }}{{ fail (printf "agent.buildSlots.count is how many heavy commands run at once on a node (2), 0 for none: %v" .count) }}{{ end }}
 {{- if not (regexMatch "^[0-9]+$" (toString .nodeHeapMiB)) }}{{ fail (printf "agent.buildSlots.nodeHeapMiB is a count of MiB (3072), 0 for no bound: %v" .nodeHeapMiB) }}{{ end }}
-{{- range $k, $v := dict "lease" .lease "maxHold" .maxHold "unreachable" .unreachable }}{{ if and $v (not (regexMatch "^([0-9]+(\\.[0-9]+)?(ns|us|ms|s|m|h))+$" (toString $v))) }}{{ fail (printf "agent.buildSlots.%s: %q is not a duration (45s)" $k (toString $v)) }}{{ end }}{{ end }}
-{{- if and .lease (regexMatch "^([0-2](\\.[0-9]+)?s|[0-9]+(\\.[0-9]+)?(ns|us|ms))$" (toString .lease)) }}{{ fail (printf "agent.buildSlots.lease: %q is too short to be renewed in; a few seconds at least (45s)" (toString .lease)) }}{{ end }}
+{{- if and .mode (not (has (toString .mode) (list "off" "record" "on"))) }}{{ fail (printf "agent.buildSlots.mode is off, record or on: %q" (toString .mode)) }}{{ end }}
+{{- range $k, $v := dict "lease" .lease "maxHold" .maxHold "unreachable" .unreachable "outage" .outage }}{{ if and $v (not (regexMatch "^([0-9]+(\\.[0-9]+)?(ns|us|ms|s|m|h))+$" (toString $v))) }}{{ fail (printf "agent.buildSlots.%s: %q is not a duration (90s)" $k (toString $v)) }}{{ end }}{{ end }}
+{{- if and .lease (regexMatch "^([0-5](\\.[0-9]+)?s|[0-9]+(\\.[0-9]+)?(ns|us|ms))$" (toString .lease)) }}{{ fail (printf "agent.buildSlots.lease: %q is too short to be renewed in; several seconds at least (90s)" (toString .lease)) }}{{ end }}
 {{- end }}
 
 {{- /* The harness is not to change a session's model by itself

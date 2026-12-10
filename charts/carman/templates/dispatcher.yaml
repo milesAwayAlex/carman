@@ -234,11 +234,14 @@ spec:
             {{- include "buildSlots.check" . }}
             {{- if gt (int64 .count) 0 }}
             # The node's build slots (ADR new-build-slots): how many, how
-            # long a lease lives unrenewed, the longest hold.
+            # long a lease lives unrenewed, the longest hold, the mode
+            # where the owner has set none.
             - name: DISPATCHER_BUILD_SLOTS
               value: {{ int64 .count | quote }}
             - name: DISPATCHER_BUILD_SLOT_LEASE
-              value: {{ .lease | default "45s" | quote }}
+              value: {{ .lease | default "90s" | quote }}
+            - name: DISPATCHER_BUILD_SLOT_MODE
+              value: {{ .mode | default "record" | quote }}
             {{- with .maxHold }}
             - name: DISPATCHER_BUILD_SLOT_MAX_HOLD
               value: {{ . | quote }}

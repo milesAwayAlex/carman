@@ -14,6 +14,7 @@ real=""
 IFS=:
 for dir in $PATH; do
     [ -n "$dir" ] && [ -x "$dir/$name" ] && [ ! -d "$dir/$name" ] || continue
+    [ "$dir" = "$here" ] && continue
     [ "$(cd "$dir" 2>/dev/null && pwd -P)" = "$here" ] && continue
     [ "$(readlink -f "$dir/$name" 2>/dev/null)" = "$self" ] && continue
     real="$dir/$name"

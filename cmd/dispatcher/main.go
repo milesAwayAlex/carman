@@ -81,6 +81,10 @@ import (
 )
 
 func main() {
+	if os.Getenv(guardPath) != "" {
+		// The guard of a heavy command a build slot's wrapper runs.
+		os.Exit(slotGuard())
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := run(ctx, os.Args[1:]); err != nil {

@@ -407,18 +407,25 @@ Built so far:
   cannot read (`node.disk.unread`).
 - The node's build slots (ADR new-build-slots, proposed): with
   `agent.buildSlots.count` (2; 0 none), a heavy command in any agent's
-  pod (go test, build or vet of a tree; tsc, jest, vitest, turbo's
+  pod (go test, build, vet or install; tsc, jest, vitest, turbo's
   tasks; a build, test, typecheck or lint script through npm, pnpm or
   yarn; `scripts/test.sh`) takes one of the node's slots first, through
   the image's wrapper first on PATH (`build-slot`, `dispatcher slot
   run`), waits while none is free and gives it back as it ends; one run
   inside it is part of it. The dispatcher holds them as leases renewed by
-  the holder (a killed pod's freed within `lease`, 45s; none held past
-  `maxHold`), records grants with their waits, gives, lapses and runs
-  without a slot (`slot.*`), and the wrapper applies the bounds (Node's
-  heap, one workspace at a time) and runs unslotted, said, when the
-  dispatcher does not answer for `unreachable`. `dispatcher slots`,
-  `dispatcher status` and `carman top` show them.
+  the holder (a renewal is one row's write, outside the write lock; a
+  killed pod's freed within `lease`, 90s, not counting the dispatcher's
+  own outage; a hold past `maxHold` recorded, not taken back; a slot only
+  to a waiter heard from lately; a stopped waiter's place kept a minute),
+  records grants with their waits, gives, lapses and runs without a slot
+  (`slot.*`), and the wrapper applies the bounds (Node's heap where unset,
+  one workspace at a time), runs its command under a guard that ends it
+  if the wrapper is killed, waits through the dispatcher's outage once it
+  has its place, and runs unslotted, said, only when a first ask has no
+  answer for `unreachable`. Mode `record` (as shipped; the owner's
+  `dispatcher slots mode on|record|off|default`, read at each ask): nothing
+  waits, each end records the wait it would have had. `dispatcher slots`
+  (with a line a day), `dispatcher status` and `carman top` show them.
 - `carman go` (ADR 0057, proposed): `cmd/carman`, the owner's way to a
   session from any directory. It lists the dispatcher's sessions, those
   waiting on him first, and goes to one: `kubectl exec` into a standing

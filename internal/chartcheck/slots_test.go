@@ -8,10 +8,11 @@ import (
 )
 
 // TestR6_BuildSlotsReachTheDispatcherAndEveryAgentPod: agent.buildSlots
-// gives the dispatcher how many slots, the lease and the longest hold, and
+// gives the dispatcher how many slots, the lease, the longest hold and the
+// mode (record as shipped), and
 // every agent's pod (a standing agent's, a lifecycle agent's sessions', a
 // job's) the count, its node, how long to wait for an unreachable
-// dispatcher and the heap's bound (ADR new-build-slots); a count of 0, or
+// dispatcher and through its outage, and the heap's bound (ADR new-build-slots); a count of 0, or
 // no dispatcher, gives nothing of it; values that are not what they say
 // are refused at the render.
 func TestR6_BuildSlotsReachTheDispatcherAndEveryAgentPod(t *testing.T) {
@@ -29,14 +30,15 @@ func TestR6_BuildSlotsReachTheDispatcherAndEveryAgentPod(t *testing.T) {
 			if d["kind"] != "Deployment" {
 				continue
 			}
-			for _, want := range []string{"name: DISPATCHER_BUILD_SLOTS\n", `value: "2"`, "name: DISPATCHER_BUILD_SLOT_LEASE\n", "value: 45s", "name: DISPATCHER_BUILD_SLOT_MAX_HOLD\n", "value: 90m"} {
+			for _, want := range []string{"name: DISPATCHER_BUILD_SLOTS\n", `value: "2"`, "name: DISPATCHER_BUILD_SLOT_LEASE\n", "value: 90s", "name: DISPATCHER_BUILD_SLOT_MAX_HOLD\n", "value: 90m",
+				"name: DISPATCHER_BUILD_SLOT_MODE\n", "value: record"} {
 				if !strings.Contains(s, want) {
 					t.Errorf("the dispatcher lacks %s", want)
 				}
 			}
 			seen[name] = true
 		case "agent-platform", "agent-w", "agent-j":
-			for _, want := range []string{"name: AGENT_BUILD_SLOTS\n", "name: AGENT_NODE\n", "fieldPath: spec.nodeName", "name: BUILD_SLOT_UNREACHABLE\n", "value: 30s", "name: BUILD_SLOT_NODE_HEAP\n", `value: "3072"`} {
+			for _, want := range []string{"name: AGENT_BUILD_SLOTS\n", "name: AGENT_NODE\n", "fieldPath: spec.nodeName", "name: BUILD_SLOT_UNREACHABLE\n", "value: 30s", "name: BUILD_SLOT_OUTAGE\n", "value: 10m", "name: BUILD_SLOT_NODE_HEAP\n", `value: "3072"`} {
 				if !strings.Contains(s, want) {
 					t.Errorf("%s lacks %s", name, want)
 				}
@@ -61,7 +63,7 @@ func TestR6_BuildSlotsReachTheDispatcherAndEveryAgentPod(t *testing.T) {
 			}
 		}
 	}
-	for _, bad := range []string{"agent.buildSlots.count=two", "agent.buildSlots.count=-1", "agent.buildSlots.count=1.5", "agent.buildSlots.lease=1s",
+	for _, bad := range []string{"agent.buildSlots.count=two", "agent.buildSlots.count=-1", "agent.buildSlots.count=1.5", "agent.buildSlots.lease=5s", "agent.buildSlots.mode=sometimes", "agent.buildSlots.outage=long",
 		"agent.buildSlots.lease=forever", "agent.buildSlots.maxHold=long", "agent.buildSlots.unreachable=30", "agent.buildSlots.nodeHeapMiB=3G"} {
 		if _, err := helmTemplate(t, "--set-json", diskAgents, "--set", bad); err == nil || !strings.Contains(err.Error(), "agent.buildSlots.") {
 			t.Errorf("%s rendered: %v", bad, err)

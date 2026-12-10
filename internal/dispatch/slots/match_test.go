@@ -49,6 +49,21 @@ func TestR6_TheWrapperMatchesHeavyCommands(t *testing.T) {
 		"go -C sub vet ./...":                             "go vet ./...",
 		"go test -json ./...":                             "go test ./...",
 		"go test -json -run X ./...":                      "go test ./...",
+		"go test":                                         "go test",
+		"go test ./internal/dispatch/slots":               "go test ./internal/dispatch/slots",
+		"go test -run TestX ./internal/dispatch/api":      "go test ./internal/dispatch/api",
+		"go build .":                                      "go build .",
+		"go build ./cmd/dispatcher":                       "go build ./cmd/dispatcher",
+		"go vet ./cmd/carman":                             "go vet ./cmd/carman",
+		"go install golang.org/x/tools/cmd/stringer@v0.30.0": "go install golang.org/x/tools/cmd/stringer@v0.30.0",
+		"go test -run ./... .":                               "go test .",
+		"pnpm run build:dev":                                 "pnpm run build:dev",
+		"pnpm build:development":                             "pnpm run build:development",
+		"npm run test:device":                                "npm run test:device",
+		"pnpm lint:devtools":                                 "pnpm run lint:devtools",
+		"yarn test:restart":                                  "yarn run test:restart",
+		"pnpm run e2e:serve-docs":                            "pnpm run e2e:serve-docs",
+		"turbo run build:dev":                                "turbo run build:dev",
 	}
 	for line, what := range heavyLines {
 		f := strings.Fields(line)
@@ -66,8 +81,9 @@ func TestR6_TheWrapperMatchesHeavyCommands(t *testing.T) {
 		"tsc --watch", "tsc -w", "tsc --version", "tsc --init", "tsc --showConfig", "tsc -h",
 		"jest --watch", "jest --watchAll", "jest --listTests", "jest --version",
 		"vitest watch", "vitest dev", "vitest --watch", "vitest list", "vitest --version",
-		"go test", "go test ./internal/dispatch/slots", "go build .", "go version", "go env GOPATH", "go mod tidy",
-		"go list ./...", "go run ./cmd/x ./...", "go test -run ./... .",
+		"go version", "go env GOPATH", "go mod tidy", "go build -n ./...", "go test -h",
+		"go list ./...", "go run ./cmd/x ./...", "go generate ./...", "go doc fmt",
+		"pnpm run dev:api", "pnpm start:prod", "npm run serve", "yarn preview", "pnpm run test:watch", "pnpm watch:build",
 		"pnpm test --watch", "npm test -- --watch", "pnpm run test -- --watchAll", "yarn test --watch", "npx jest --watch",
 		"node index.js", "make build",
 	}
@@ -100,7 +116,7 @@ func TestR6_TheWrappersNamesAreTheImages(t *testing.T) {
 }
 
 // TestR6_AHeavyCommandRunsWithinTheBounds: Node's heap is held to the
-// bound unless set lower, pnpm's workspaces run one at a time unless the
+// bound unless set (a higher one left as it is, and said), pnpm's workspaces run one at a time unless the
 // environment says, and turbo's tasks one at a time unless its line says.
 func TestR6_AHeavyCommandRunsWithinTheBounds(t *testing.T) {
 	cases := []struct {
@@ -108,8 +124,8 @@ func TestR6_AHeavyCommandRunsWithinTheBounds(t *testing.T) {
 	}{
 		{"", "--max-old-space-size=3072"},
 		{"NODE_OPTIONS=--enable-source-maps", "--enable-source-maps --max-old-space-size=3072"},
-		{"NODE_OPTIONS=--max-old-space-size=8192", "--max-old-space-size=3072"},
-		{"NODE_OPTIONS=--max-old-space-size 8192 --trace-warnings", "--max-old-space-size=3072 --trace-warnings"},
+		{"NODE_OPTIONS=--max-old-space-size=8192", "--max-old-space-size=8192"},
+		{"NODE_OPTIONS=--max-old-space-size 8192 --trace-warnings", "--max-old-space-size=8192 --trace-warnings"},
 		{"NODE_OPTIONS=--max-old-space-size=2048", "--max-old-space-size=2048"},
 		{"NODE_OPTIONS=--max_old_space_size=nonsense", "--max-old-space-size=3072"},
 	}
@@ -118,15 +134,21 @@ func TestR6_AHeavyCommandRunsWithinTheBounds(t *testing.T) {
 		if tc.env != "" {
 			env = []string{tc.env}
 		}
-		got, _ := Match("tsc", nil).Bounded(env, nil, 3072)
+		got, _, notes := Match("tsc", nil).Bounded(env, nil, 3072)
 		if i := slices.Index(got, "NODE_OPTIONS="+tc.want); i < 0 {
 			t.Errorf("%q: %v; want NODE_OPTIONS=%s", tc.env, got, tc.want)
+		}
+		// What it did not hold, or put in place of a setting, it says.
+		said := strings.Join(notes, "\n")
+		if strings.Contains(tc.env, "8192") != strings.Contains(said, "8192 MiB, above the build slots' 3072: left as it is") ||
+			strings.Contains(tc.env, "nonsense") != strings.Contains(said, "not a size") {
+			t.Errorf("%q: said %q", tc.env, said)
 		}
 		if !slices.Contains(got, "npm_config_workspace_concurrency=1") || !slices.Contains(got, "pnpm_config_workspace_concurrency=1") {
 			t.Errorf("no workspace concurrency: %v", got)
 		}
 	}
-	if got, _ := Match("tsc", nil).Bounded([]string{"npm_config_workspace_concurrency=3"}, nil, 0); slices.Contains(got, "npm_config_workspace_concurrency=1") ||
+	if got, _, _ := Match("tsc", nil).Bounded([]string{"npm_config_workspace_concurrency=3"}, nil, 0); slices.Contains(got, "npm_config_workspace_concurrency=1") ||
 		slices.ContainsFunc(got, func(e string) bool { return strings.HasPrefix(e, "NODE_OPTIONS=") }) {
 		t.Errorf("a concurrency set, and no heap bound: %v", got)
 	}
@@ -140,7 +162,7 @@ func TestR6_AHeavyCommandRunsWithinTheBounds(t *testing.T) {
 	} {
 		f := strings.Fields(line)
 		c := Match(f[0], f[1:])
-		_, args := c.Bounded(nil, f[1:], 3072)
+		_, args, _ := c.Bounded(nil, f[1:], 3072)
 		if got := strings.Join(append([]string{f[0]}, args...), " "); !c.Heavy || got != want {
 			t.Errorf("%q: %q; want %q", line, got, want)
 		}

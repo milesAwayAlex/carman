@@ -126,8 +126,9 @@ var goValued = set("-C", "-o", "-run", "-skip", "-bench", "-count", "-timeout", 
 	"-pkgdir", "-toolexec", "-overlay", "-pgo", "-vet", "-shuffle", "-benchtime", "-blockprofile", "-cpuprofile",
 	"-memprofile", "-mutexprofile", "-outputdir", "-trace", "-fuzz", "-fuzztime")
 
-// matchGo: go test, build, vet and install of a tree (a pattern with
-// "..."); one package is not heavy.
+// matchGo: go test, build, vet and install, of any package or pattern
+// (one package compiles its whole tree of dependencies, cold); not one
+// that only prints what it would do (-n).
 func matchGo(args []string) Command {
 	i := next(args, 0, goValued)
 	if i == len(args) {
@@ -137,11 +138,15 @@ func matchGo(args []string) Command {
 	if !slices.Contains([]string{"test", "build", "vet", "install"}, sub) {
 		return light()
 	}
-	var trees []string
+	var pkgs []string
 	for j := i + 1; j < len(args); j++ {
 		a := args[j]
 		if a == "--" || a == "-args" {
 			break
+		}
+		switch a {
+		case "-n", "-h", "-help", "--help":
+			return light()
 		}
 		if strings.HasPrefix(a, "-") {
 			if goValued[a] && !strings.Contains(a, "=") {
@@ -149,14 +154,9 @@ func matchGo(args []string) Command {
 			}
 			continue
 		}
-		if strings.Contains(a, "...") {
-			trees = append(trees, a)
-		}
+		pkgs = append(pkgs, a)
 	}
-	if len(trees) == 0 {
-		return light()
-	}
-	return heavy("go " + sub + " " + strings.Join(trees, " "))
+	return heavy(clip(strings.TrimSpace("go " + sub + " " + strings.Join(pkgs, " "))))
 }
 
 var tscValued = set("-p", "--project", "--outDir", "--target", "--module", "--lib", "--jsx", "--rootDir")
@@ -261,23 +261,28 @@ func matchTurbo(name string, args []string, at int) Command {
 var heavyBases = set("build", "test", "tests", "typecheck", "type-check", "check-types", "types", "tsc", "lint",
 	"eslint", "jest", "vitest", "check", "ci", "verify", "validate", "e2e", "coverage", "compile")
 
+// lightFirst are the first words of scripts that develop, serve or
+// start something, and run until stopped.
+var lightFirst = set("dev", "develop", "serve", "start", "preview")
+
 // heavyScript says whether a package's script of this name builds,
-// checks or tests: its name, or its part before a colon ("test:unit"),
-// or before a dash, underscore or dot ("build-all"), is one of
-// heavyBases. One that watches, serves or develops is not.
+// checks or tests. Its words (split at ":", "-", "_" and ".") are
+// matched whole: it is heavy when its part before a colon ("test:unit")
+// is one of heavyBases, or its first word is build, test, lint,
+// typecheck or compile ("build-all", "build:dev"); not when any word is
+// watch ("build:watch") or its first word develops, serves or starts
+// ("dev", "start:api").
 func heavyScript(script string) bool {
 	s := strings.ToLower(script)
-	for _, w := range []string{"watch", "dev", "serve", "start"} {
-		if strings.Contains(s, w) {
-			return false
-		}
+	words := strings.FieldsFunc(s, func(r rune) bool { return r == ':' || r == '-' || r == '_' || r == '.' })
+	if len(words) == 0 || slices.Contains(words, "watch") || lightFirst[words[0]] {
+		return false
 	}
 	base, _, _ := strings.Cut(s, ":")
 	if heavyBases[base] {
 		return true
 	}
-	first := strings.FieldsFunc(base, func(r rune) bool { return r == '-' || r == '_' || r == '.' })
-	return len(first) > 0 && slices.Contains([]string{"build", "test", "lint", "typecheck", "compile"}, first[0])
+	return slices.Contains([]string{"build", "test", "lint", "typecheck", "compile"}, words[0])
 }
 
 // heavyBins are the heavy commands a package runner may run by name.
@@ -395,14 +400,16 @@ func matchRunner(name string, args []string, at int) Command {
 	return light()
 }
 
-// Bounded is the environment and the line a heavy command runs with:
-// Node's heap held to heapMiB unless the environment holds it lower (none
-// with heapMiB 0), pnpm's workspaces one at a time unless set, and
-// turbo's tasks one at a time unless its line says how many.
-func (c Command) Bounded(env, args []string, heapMiB int) ([]string, []string) {
+// Bounded is the environment and the line a heavy command runs with, and
+// what it says of them: Node's heap held to heapMiB (none with heapMiB
+// 0), but a higher heap the environment sets is left as it is, said;
+// pnpm's workspaces one at a time unless set; turbo's tasks one at a time
+// unless its line says how many.
+func (c Command) Bounded(env, args []string, heapMiB int) ([]string, []string, []string) {
 	env = slices.Clone(env)
+	var notes []string
 	if heapMiB > 0 {
-		env = heap(env, heapMiB)
+		env, notes = heap(env, heapMiB)
 	}
 	for _, k := range []string{"npm_config_workspace_concurrency", "pnpm_config_workspace_concurrency"} {
 		if !slices.ContainsFunc(env, func(e string) bool { return strings.HasPrefix(strings.ToLower(e), k+"=") }) {
@@ -417,17 +424,19 @@ func (c Command) Bounded(env, args []string, heapMiB int) ([]string, []string) {
 		}
 		args = slices.Insert(args, at, "--concurrency=1")
 	}
-	return env, args
+	return env, args, notes
 }
 
-// heap holds NODE_OPTIONS's --max-old-space-size to mib at most.
-func heap(env []string, mib int) []string {
+// heap holds NODE_OPTIONS's --max-old-space-size to mib where it is not
+// set; a size set is left as it is, and one above mib said.
+func heap(env []string, mib int) ([]string, []string) {
 	i := slices.IndexFunc(env, func(e string) bool { return strings.HasPrefix(e, "NODE_OPTIONS=") })
 	if i < 0 {
-		return append(env, "NODE_OPTIONS=--max-old-space-size="+strconv.Itoa(mib))
+		return append(env, "NODE_OPTIONS=--max-old-space-size="+strconv.Itoa(mib)), nil
 	}
 	words := strings.Fields(strings.TrimPrefix(env[i], "NODE_OPTIONS="))
 	found := false
+	var notes []string
 	for j := 0; j < len(words); j++ {
 		w := words[j]
 		flag, value, eq := strings.Cut(w, "=")
@@ -439,9 +448,15 @@ func heap(env []string, mib int) []string {
 			words = slices.Delete(words, j+1, j+2)
 		}
 		found = true
-		if n, err := strconv.Atoi(value); err != nil || n > mib || n <= 0 {
+		n, err := strconv.Atoi(value)
+		switch {
+		case err != nil || n <= 0:
 			words[j] = "--max-old-space-size=" + strconv.Itoa(mib)
-		} else {
+			notes = append(notes, "NODE_OPTIONS's --max-old-space-size "+strconv.Quote(value)+" is not a size: "+strconv.Itoa(mib)+" MiB in its place")
+		case n > mib:
+			words[j] = "--max-old-space-size=" + value
+			notes = append(notes, "NODE_OPTIONS sets Node's heap to "+value+" MiB, above the build slots' "+strconv.Itoa(mib)+": left as it is")
+		default:
 			words[j] = "--max-old-space-size=" + value
 		}
 	}
@@ -449,5 +464,5 @@ func heap(env []string, mib int) []string {
 		words = append(words, "--max-old-space-size="+strconv.Itoa(mib))
 	}
 	env[i] = "NODE_OPTIONS=" + strings.Join(words, " ")
-	return env
+	return env, notes
 }

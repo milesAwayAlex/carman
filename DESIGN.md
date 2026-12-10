@@ -514,31 +514,48 @@ runs: a session's pod, a job's, a standing agent's. The agent image links
 `vitest` to its wrapper (`build-slot`), which `agent-env` puts first on
 PATH where `AGENT_BUILD_SLOTS` is set; the wrapper hands the next command
 of that name to `dispatcher slot run`. That runs a command `slots.Match`
-does not find heavy at once (`exec`), and a heavy one in a slot: asked of
-the dispatcher by the pod's own token with what it is and its node,
-waited for (said on stderr, with who holds the slots), the lease renewed
-every 15s while the command runs as its child with `BUILD_SLOT` and
-`BUILD_SLOT_PID` in its environment, given back with the exit code. A
-command run inside a slotted one (the wrapper that holds the slot alive)
-runs at once: one command, one slot, and no wait on one's own parent; a
-heavy command run without a slot is marked so too (`BUILD_SLOT=none`).
-The tool cache's wrapper, after this one on PATH, skips it when it looks
-for the image's command.
-Heavy commands run within the bounds: Node's heap held to
-`nodeHeapMiB` (3072) unless set lower, pnpm's workspaces and turbo's tasks
-one at a time unless said. `scripts/test.sh` takes a slot for its whole
-run itself.
+does not find heavy at once (`exec`), and a heavy one (go
+test/build/vet/install of any package; a script by its whole words) in a
+slot: asked of the dispatcher by the pod's own token with what it is, its
+session and its node, waited for (said on stderr, with who holds the
+slots and to run it in the background if the wait may outlast a tool
+call), the lease renewed every 15s while the command runs with
+`BUILD_SLOT` and `BUILD_SLOT_PID` in its environment, given back with the
+exit code. The command runs under a guard (the same program, with the
+parent-death signal and as subreaper) that ends it, and all under it,
+and gives the slot back, if the wrapper is killed. A command run inside a
+slotted one (the wrapper that holds the slot alive) runs at once: one
+command, one slot, and no wait on one's own parent; a heavy command run
+without a slot is marked so too (`BUILD_SLOT=none`). The tool cache's
+wrapper, after this one on PATH, skips it when it looks for the image's
+command. Heavy commands run within the bounds: Node's heap set to
+`nodeHeapMiB` (3072) where unset (a higher one left, and said), pnpm's
+workspaces and turbo's tasks one at a time unless said.
+`scripts/test.sh` takes a slot for its whole run itself.
 
 The dispatcher keeps the leases in its database (`build_slots`, internal
-`slots`): a free slot of the node to the oldest waiter, a lease not
-renewed for `lease` (45s) or held past `maxHold` (2h) let go of by the
-next call, each grant, give, interrupted wait, lapse and run without a
-slot an event (`slot.taken` with `waited_ms`, `slot.given` with `held_ms`
-and `exit`, `slot.left`, `slot.lapsed`, `slot.unslotted`), reserved to the
-dispatcher. With no answer from the dispatcher for `unreachable` (30s),
-the wrapper runs the command without a slot and says so, and tells the
-dispatcher afterwards where it can; a refusal (no slots kept, no pod's
-token) runs it at once. `dispatcher slots [--recent N]`, `dispatcher
+`slots`): a free slot of the node to the oldest waiter heard from in the
+last 9s; a renewal or a waiter's asking again is one row's write outside
+the write lock, which only asks, gives, grants and lapses take; a lease
+not renewed for `lease` (90s) while the dispatcher was heard from (a gap
+of 30s without calls, or its start, restarts that count) let go of by
+the next call; a hold past `maxHold` (2h) recorded and shown, not taken
+back; a stopped waiter's place kept a minute for the same command of the
+same session. Each grant, give, interrupted wait, lapse, long hold and
+run without a slot is an event (`slot.taken` with `waited_ms`,
+`slot.given` with `held_ms`, `exit` and in mode record `would_wait_ms`,
+`slot.left`, `slot.lapsed`, `slot.overheld`, `slot.unslotted`), reserved
+to the dispatcher. The mode (`off`, `record`, `on`; `agent.buildSlots.mode`,
+`record` as shipped, or the owner's, set at run time in
+`build_slot_settings` and read at each ask): in record every command holds
+at once and its end records the wait it would have had. A first ask with
+no answer for `unreachable` (30s) runs the command without a slot, said,
+and tells the dispatcher afterwards where it can; a waiter with its place
+waits through the dispatcher's silence (errors, 429, slow answers),
+jittered, for `outage` (10m), then runs without one by its place, a
+minute apart; a refusal runs it at once. `dispatcher slots [--days N]
+[--recent N]` (with a line a day: runs, waits p50/p95/longest, runs
+without a slot, the longest hold), `dispatcher slots mode`, `dispatcher
 status` and `carman top`'s cluster pane show them.
 
 ### Worker details (proposed)

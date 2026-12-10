@@ -3,6 +3,7 @@ package pgxdispatch
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -12,9 +13,11 @@ import (
 	"carman/internal/dispatch/slots"
 )
 
-// The node's build slots (ADR new-build-slots), on the table of
+// The node's build slots (ADR new-build-slots), on the tables of
 // migration 6. A change is a write transaction like any other: the leases
-// and their events are kept together, and two instances take turns.
+// and their events are kept together, and two instances take turns. A
+// renewal (a holder's, or a waiter's asking again) is a write of its own
+// row alone, outside the dispatcher's write lock.
 
 // errNoSlots is a refusal, not a failure: a wrapper runs its command at
 // once rather than wait for a dispatcher that will not answer otherwise.
@@ -42,12 +45,69 @@ func (s slotStore) Leases(ctx context.Context) ([]slots.Lease, time.Time, error)
 	if err := s.d.pool.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&now); err != nil {
 		return nil, now, err
 	}
+	ls, err := s.leases(ctx)
+	return ls, now.UTC(), err
+}
+
+func (s slotStore) leases(ctx context.Context) ([]slots.Lease, error) {
 	rows, err := s.d.pool.Query(ctx, `SELECT value FROM build_slots ORDER BY asked, id`)
 	if err != nil {
-		return nil, now, err
+		return nil, err
 	}
-	ls, err := pgx.CollectRows(rows, scanLease)
-	return ls, now.UTC(), err
+	return pgx.CollectRows(rows, scanLease)
+}
+
+// Touch renews one lease by one statement of its own: no meta lock, no
+// event, no sweep.
+func (s slotStore) Touch(ctx context.Context, id, pod string, lease time.Duration) ([]slots.Lease, time.Time, bool, error) {
+	if s.d.schema < 6 {
+		return nil, time.Time{}, false, errNoSlots
+	}
+	var now time.Time
+	err := s.d.pool.QueryRow(ctx, `WITH c AS (SELECT clock_timestamp() AS t)
+		UPDATE build_slots b SET expires = c.t + $3 * interval '1 millisecond',
+			value = b.value || jsonb_build_object('renewed', c.t, 'expires', c.t + $3 * interval '1 millisecond')
+		FROM c WHERE b.id = $1 AND b.pod = $2 RETURNING c.t`, id, pod, lease.Milliseconds()).Scan(&now)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, time.Time{}, false, nil
+	}
+	if err != nil {
+		return nil, time.Time{}, false, err
+	}
+	ls, err := s.leases(ctx)
+	return ls, now.UTC(), err == nil, err
+}
+
+func (s slotStore) Mode(ctx context.Context) (string, error) {
+	if s.d.schema < 6 {
+		return "", errNoSlots
+	}
+	var m string
+	err := s.d.pool.QueryRow(ctx, `SELECT value FROM build_slot_settings WHERE name = 'mode'`).Scan(&m)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	return m, err
+}
+
+func (s slotStore) Records(ctx context.Context, since time.Time) ([]dispatch.Event, error) {
+	if s.d.schema < 6 {
+		return nil, errNoSlots
+	}
+	rows, err := s.d.pool.Query(ctx, `SELECT seq, id, type, source, subject, time, data
+		FROM events WHERE type = ANY($1) AND time >= $2 ORDER BY seq`, slots.Types, since)
+	if err != nil {
+		return nil, err
+	}
+	recs, err := pgx.CollectRows(rows, scanRecord)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]dispatch.Event, len(recs))
+	for i, r := range recs {
+		out[i] = r.Event
+	}
+	return out, nil
 }
 
 func (x slotTx) Now() time.Time { return x.w.now.UTC() }
@@ -72,13 +132,23 @@ func (x slotTx) Put(l slots.Lease) error {
 	if err != nil {
 		return err
 	}
-	_, err = x.w.exec(`INSERT INTO build_slots (id, asked, expires, value) VALUES ($1, $2, $3, $4)
-		ON CONFLICT (id) DO UPDATE SET asked = $2, expires = $3, value = $4`, l.ID, l.Asked, l.Expires, string(b))
+	_, err = x.w.exec(`INSERT INTO build_slots (id, pod, asked, expires, value) VALUES ($1, $2, $3, $4, $5)
+		ON CONFLICT (id) DO UPDATE SET pod = $2, asked = $3, expires = $4, value = $5`, l.ID, l.Pod, l.Asked, l.Expires, string(b))
 	return err
 }
 
 func (x slotTx) Delete(id string) error {
 	_, err := x.w.exec(`DELETE FROM build_slots WHERE id = $1`, id)
+	return err
+}
+
+func (x slotTx) SetMode(mode string) error {
+	if mode == "" {
+		_, err := x.w.exec(`DELETE FROM build_slot_settings WHERE name = 'mode'`)
+		return err
+	}
+	_, err := x.w.exec(`INSERT INTO build_slot_settings (name, value, set_at) VALUES ('mode', $1, $2)
+		ON CONFLICT (name) DO UPDATE SET value = $1, set_at = $2`, mode, x.w.now)
 	return err
 }
 
