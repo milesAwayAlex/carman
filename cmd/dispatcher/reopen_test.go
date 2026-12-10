@@ -363,3 +363,66 @@ func TestR2ReopenCommand(t *testing.T) {
 		t.Errorf("with a dispatcher that does not know the call: %s\n%s", b, out.String())
 	}
 }
+
+// TestReopenNote: dispatcher reopen --note says what a session opened
+// again is told first (ADR new-reopen-ended): the general line, when its conversation
+// was last written before this container started; nothing when it was
+// written since (its harness ran here), or the container's start or the
+// conversation is not known.
+func TestReopenNote(t *testing.T) {
+	dir := t.TempDir()
+	conv := filepath.Join(dir, "s-a.jsonl")
+	os.WriteFile(conv, []byte("{}\n"), 0o644)
+	written := time.Date(2026, 12, 10, 19, 50, 0, 0, time.UTC)
+	os.Chtimes(conv, written, written)
+	started := time.Date(2026, 12, 10, 20, 14, 30, 0, time.UTC)
+
+	var out bytes.Buffer
+	if err := reopenCmd(context.Background(), map[string][]string{"note": {conv}, "started": {started.Format(time.RFC3339Nano)}}, &out); err != nil {
+		t.Fatal(err)
+	}
+	note := strings.TrimSpace(out.String())
+	want := "The dispatcher: this pod restarted at 2026-12-10 20:14 UTC, and this session was opened again on its conversation. " +
+		"Any background shell, monitor or watcher you started there is gone, and its end will not wake you. " +
+		"Your timed messages, watches (dispatcher watch) and child tasks are kept. Check what you were waiting on, and start again what you still need."
+	if note != want {
+		t.Errorf("note:\n%s\nwant:\n%s", note, want)
+	}
+	if strings.Contains(note, "\n") {
+		t.Error("the note is more than one line, with no command to list")
+	}
+	// Written in the two seconds after the start as read: from before it
+	// (the start is known to the second at best).
+	out.Reset()
+	reopenCmd(context.Background(), map[string][]string{"note": {conv}, "started": {written.Add(-time.Second).Format(time.RFC3339Nano)}}, &out)
+	if !strings.HasPrefix(out.String(), "The dispatcher: this pod restarted at 2026-12-10 19:49 UTC,") {
+		t.Errorf("written a second after the start as read: %q", out.String())
+	}
+	for name, at := range map[string]time.Time{"written since the start": written.Add(-3 * time.Second), "an hour since": written.Add(-time.Hour), "the start not known": {}} {
+		out.Reset()
+		started := "none"
+		if !at.IsZero() {
+			started = at.Format(time.RFC3339Nano)
+		}
+		if err := reopenCmd(context.Background(), map[string][]string{"note": {conv}, "started": {started}}, &out); err != nil || out.Len() != 0 {
+			t.Errorf("%s: %q, %v; want nothing", name, out.String(), err)
+		}
+	}
+	out.Reset()
+	if err := reopenCmd(context.Background(), map[string][]string{"note": {filepath.Join(dir, "none.jsonl")}, "started": {started.Format(time.RFC3339Nano)}}, &out); err != nil || out.Len() != 0 {
+		t.Errorf("no conversation: %q, %v; want nothing", out.String(), err)
+	}
+	if err := reopenCmd(context.Background(), map[string][]string{"note": {conv}, "started": {"soon"}}, &out); err == nil {
+		t.Error("a start that is no time was taken")
+	}
+	// This container's own start, read from /proc where it is not given:
+	// a conversation from before the machine started is older.
+	old := time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
+	os.Chtimes(conv, old, old)
+	out.Reset()
+	if _, err := os.Stat("/proc/1/stat"); err == nil {
+		if err := reopenCmd(context.Background(), map[string][]string{"note": {conv}}, &out); err != nil || !strings.HasPrefix(out.String(), "The dispatcher: this pod restarted at ") {
+			t.Errorf("with this container's start: %q, %v", out.String(), err)
+		}
+	}
+}

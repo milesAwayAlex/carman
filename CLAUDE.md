@@ -391,7 +391,15 @@ Built so far:
   pod went and nobody closed, and those it remembers, each on its
   conversation, directory and model, said to be the pod's start; one whose
   directory is gone is listed in the pod's log with why (`dispatcher
-  reopen`, `agent-open --start`; ADR 0129, proposed). A session stopped at the plan's usage
+  reopen`, `agent-open --start`; ADR 0129, proposed). Each one opened
+  again on a conversation from before the container started (and one the
+  watcher opens again for a message) is given a first prompt: the pod
+  restarted at that time, its background shells, monitors and watchers
+  there are gone, its timed messages, watches and child tasks are kept,
+  and to check what it waited on; a lifecycle session whose pod went
+  without saying so is told by a message which of its registered
+  commands ended with it (`dispatcher reopen --note`; ADR
+  new-reopen-ended, proposed). A session stopped at the plan's usage
   limit, and a run for a message that did, are told to whoever waits on
   them, the message sent again once after the reset if asked
   (`--again-after-limit`; ADR 0067). A pod's client refused again and

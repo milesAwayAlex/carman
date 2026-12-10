@@ -304,6 +304,9 @@ func harnessStarted(o toOpen, since time.Time) bool {
 
 // reopenCmd is `dispatcher reopen`.
 func reopenCmd(ctx context.Context, flags map[string][]string, out io.Writer) error {
+	if _, ok := flags["note"]; ok {
+		return noteCmd(flags, out)
+	}
 	atOnce, err := strconv.Atoi(one(flags, "at-once", or(os.Getenv("AGENT_REOPEN_AT_ONCE"), "3")))
 	if err != nil || atOnce < 1 {
 		return errors.New("--at-once is a number of sessions, 1 or more")
@@ -378,6 +381,56 @@ func reopenCmd(ctx context.Context, flags map[string][]string, out io.Writer) er
 		}
 	}
 	return nil
+}
+
+// noteCmd is `dispatcher reopen --note CONVERSATION`, which agent-open
+// --run asks before it resumes a session the pod's start or the watcher
+// opens again (ADR new-reopen-ended): the note the session's first prompt is, if the
+// conversation was last written before this container started (its
+// harness ran in a pod, or a container, that went), and nothing if not.
+func noteCmd(flags map[string][]string, out io.Writer) error {
+	file := one(flags, "note", "")
+	if file == "" {
+		return errors.New("--note is the conversation's file")
+	}
+	var started time.Time
+	switch v := one(flags, "started", ""); v {
+	case "":
+		started = containerStarted(procRoot)
+	case "none":
+	default:
+		var err error
+		if started, err = time.Parse(time.RFC3339Nano, v); err != nil {
+			return errors.New("--started is a time (RFC 3339), or none")
+		}
+	}
+	if note := endedNote(file, started); note != "" {
+		fmt.Fprintln(out, note)
+	}
+	return nil
+}
+
+// noteSlack is how long after the container's start, as read, a
+// conversation's last write is still taken as from before it.
+const noteSlack = 2 * time.Second
+
+// endedNote is what a session resumed from file is told first: nothing
+// where its conversation was written since this container started (its
+// harness ran here, and what it ran beside it may run still), nor where
+// the container's start or the file is not known.
+func endedNote(file string, started time.Time) string {
+	// The container's start is read to the second at best (the machine's
+	// boot time in whole seconds, and ticks): a conversation written in
+	// the two seconds after it was written as the old container went (a
+	// restart at once, with no backoff), as a harness starts later here.
+	st, err := os.Stat(file)
+	if err != nil || started.IsZero() || !st.ModTime().Before(started.Add(noteSlack)) {
+		return ""
+	}
+	// A standing pod's sessions cannot register commands (no supervisor
+	// runs there: dispatcher run refuses), so there are none to list.
+	return message.EndedNote("this pod restarted at "+message.NoteTime(started)+
+		", and this session was opened again on its conversation", nil)
 }
 
 // askReopen asks the dispatcher which sessions went with the last pod,
