@@ -174,7 +174,7 @@ down` unless the owner is to look at it.
 - Two more cluster-scoped policies, evaluated on each write in the
   sandbox; nothing elsewhere.
 - A listing of the sandbox and of the installation's pods every five
-  minutes (eight lists and four), and one at each task's finish.
+  minutes (eight lists and six), and one at each task's finish.
 - One notice per owner's orphans per pass, once per object. Right after
   the first deploy, everything already in the sandbox has no maker and
   is told at once, in one notice.

@@ -462,9 +462,8 @@ func (r *resolver) sessionOwner(id, agent, pod string) Owner {
 	st, ok := r.session(id)
 	if !ok {
 		// A session the dispatcher has no record of: as alive as its pod.
-		o.Ended = r.since("session/" + id)
-		if _, running := r.runningPodOf(id); running {
-			o.Ended = time.Time{}
+		if _, running := r.runningPodOf(id); !running {
+			o.Ended = r.since("session/" + id)
 		}
 		return o
 	}
