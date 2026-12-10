@@ -106,7 +106,8 @@ type Change struct {
 	// add (ADR 0095) said one; checked to be its own.
 	Session string `json:"session,omitempty"`
 	// Root is whose words the item traces to, as the dispatcher found it
-	// when the item was added (ADR new-root-giver); only it sets it.
+	// when the item was added, or when another than the owner's token
+	// changed its words (ADR new-root-giver); only it sets it.
 	Root *message.Request `json:"root,omitempty"`
 }
 
@@ -141,9 +142,10 @@ type Item struct {
 	// session it said (AddedSession).
 	AddedBy      string `json:"added_by,omitempty"`
 	AddedSession string `json:"added_session,omitempty"`
-	// Root is whose words it traces to, as it was added (ADR
-	// new-root-giver): the owner's, or the turn of the session that added
-	// it; nil for an item added before it was recorded.
+	// Root is whose words it traces to (ADR new-root-giver): the owner's,
+	// or the turn of the session that added it, and the weaker of that
+	// and the turn of any but his token that changed its words since; nil
+	// for an item added before it was recorded.
 	Root    *message.Request `json:"root,omitempty"`
 	Added   time.Time        `json:"added"`
 	Changed time.Time        `json:"changed"`
@@ -448,6 +450,16 @@ func (s *Service) fold(ctx context.Context) (*state, error) {
 				if c.Title != "" {
 					it.Title = c.Title
 				}
+				if ok && c.Root != nil {
+					// Its words changed by another than the owner's token
+					// (Change): whose they are now is the weaker.
+					was := message.Unknown("item " + it.ID + " was added before requests were recorded")
+					if it.Root != nil {
+						was = *it.Root
+					}
+					w := message.Weakest(was, *c.Root)
+					it.Root = &w
+				}
 				if ok && c.Priority != "" {
 					it.Priority = c.Priority
 				}
@@ -741,6 +753,12 @@ func (s *Service) change(ctx context.Context, c message.Caller, by string, ch Ch
 		it, ok := st.items[ch.ID]
 		if !ok {
 			return Item{}, fmt.Errorf("%w: no item %s", ErrNotFound, ch.ID)
+		}
+		if strings.TrimSpace(ch.Title) != "" && !c.Owner {
+			// New words by anyone but his token: the item is theirs too,
+			// the latest that is not his (ADR new-root-giver).
+			r := s.rootOf(ctx, c, ch.Session)
+			ch.Root = &r
 		}
 		ch.Session = ""
 		if ch.Budget != 0 {

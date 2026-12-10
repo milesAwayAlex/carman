@@ -803,4 +803,29 @@ func TestR9AnItemRecordsWhoseWordsItTracesTo(t *testing.T) {
 			}
 		}
 	}
+	// His machine rewrites his item's words in a turn a peer's message
+	// began: the item is the peer's now. His own rewording leaves it so.
+	if _, err := s.Change(ctx, place, Change{ID: his.ID, Title: "his, reworded", Session: "s-laptop"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Change(ctx, owner, Change{ID: his.ID, Title: "his, reworded again"}); err != nil {
+		t.Fatal(err)
+	}
+	// Moving it, its words unchanged, does not.
+	if _, err := s.Change(ctx, place, Change{ID: other.ID, First: true}); err != nil {
+		t.Fatal(err)
+	}
+	if v, err = s.View(ctx, owner); err != nil {
+		t.Fatal(err)
+	}
+	for _, st := range v.Streams {
+		for _, it := range st.Items {
+			switch {
+			case it.ID == his.ID && (it.Root == nil || it.Root.Root != "message:agent/assistant"):
+				t.Errorf("his item, reworded by his machine in a peer's turn: %+v", it.Root)
+			case it.ID == other.ID && (it.Root == nil || it.Root.Root != message.RootUnknown):
+				t.Errorf("an item moved: %+v", it.Root)
+			}
+		}
+	}
 }
