@@ -33,10 +33,12 @@ import (
 // inside a string the terminal sends of itself (an answer to what was
 // asked of it: OSC, DCS, APC, PM or SOS, up to its ST or BEL); and only
 // where printable input (typed or pasted) came since the Enter before,
-// on a line that does not begin with `/`, `!` or `#` (a command, a shell
-// line, a note: no prompt). So an Enter in a dialog, a menu or a picker
-// chosen by arrows, at an empty prompt, or on a prompt recalled from
-// history unchanged, is not one (ADR new-root-giver). An escape that
+// on a line that does not begin, after any spaces, with `/`, `!` or `#`
+// (a command, a shell line, a note: no prompt). So an Enter in a dialog,
+// a menu or a picker chosen by arrows, at an empty prompt, or on a prompt
+// recalled from history unchanged, is not one; nor is the first Enter
+// after Ctrl-R (history search: that Enter puts the prompt found at the
+// prompt, and submits nothing) (ADR new-root-giver). An escape that
 // ends what was read at once is the Escape key alone.
 type submits struct {
 	esc, inCSI, paste bool
@@ -46,9 +48,12 @@ type submits struct {
 	inStr, strEsc bool
 	strLen        int
 	// line is how many characters were typed since the Enter before,
-	// less those rubbed out; first the first of them, last the latest.
+	// less those rubbed out; first the first of them but spaces, last
+	// the latest.
 	line        int
 	first, last byte
+	// search: Ctrl-R came since the Enter before.
+	search bool
 }
 
 // maxStr is how long a terminal's string may be before what follows is
@@ -91,10 +96,13 @@ func (k *submits) scan(b []byte) (n int) {
 				k.rubOut()
 				continue
 			}
-			if k.line > 0 && k.first != '/' && k.first != '!' && k.first != '#' {
+			if !k.search && k.first != 0 && k.first != '/' && k.first != '!' && k.first != '#' {
 				n++
 			}
-			k.line, k.first, k.last = 0, 0, 0
+			k.line, k.first, k.last, k.search = 0, 0, 0, false
+		case c == 0x12:
+			// Ctrl-R: a history search, which its Enter ends.
+			k.search = true
 		case c == 0x7f || c == 0x08:
 			k.rubOut()
 		case c == 0x15 || c == 0x03:
@@ -102,7 +110,7 @@ func (k *submits) scan(b []byte) (n int) {
 			k.line, k.first, k.last = 0, 0, 0
 		case c >= 0x20 && (c < 0x80 || c >= 0xc0):
 			// A character (a UTF-8 one counted once, at its first byte).
-			if k.line == 0 {
+			if k.first == 0 && c != ' ' {
 				k.first = c
 			}
 			k.line++

@@ -20,8 +20,9 @@ import (
 // new line in the prompt), and the keys around it do not; a paste may
 // come in several reads. An Enter with nothing typed before it (a
 // dialog's, a menu's, an empty prompt's, a prompt recalled from history)
-// and one on a line that begins with /, ! or # (a command, a shell line,
-// a note) is not one.
+// and one on a line that begins, after any spaces, with /, ! or # (a
+// command, a shell line, a note) is not one; nor is the Enter that ends a
+// history search (Ctrl-R).
 func TestR9TheKeysThatSubmitAPrompt(t *testing.T) {
 	for _, c := range []struct {
 		reads []string
@@ -61,6 +62,14 @@ func TestR9TheKeysThatSubmitAPrompt(t *testing.T) {
 		{[]string{"/clear\r", "now this\r"}, 1},
 		{[]string{"\x1b[200~/not typed\x1b[201~\r"}, 0},
 		{[]string{"\x1b[200~pasted\x1b[201~\r"}, 1},
+		// A command after spaces; spaces alone.
+		{[]string{" /clear\r", "  !ls\r", "   \r"}, 0},
+		{[]string{" look\r"}, 1},
+		// Ctrl-R: its Enter puts the prompt found at the prompt; the
+		// Enter that then submits it unchanged has nothing typed.
+		{[]string{"\x12hel\r", "\r"}, 0},
+		{[]string{"\x12hel", "\r", " more\r"}, 1},
+		{[]string{"\x12hel\x1b", "new\r", "next\r"}, 1},
 	} {
 		var k submits
 		n := 0
