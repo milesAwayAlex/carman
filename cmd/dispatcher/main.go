@@ -1024,11 +1024,13 @@ func serve(ctx context.Context) error {
 	// The nodes' free disk space (ADR new-disk-guard), where the values
 	// name lines for it.
 	if spec := os.Getenv("DISPATCHER_DISK_BELOW"); spec != "" {
-		w, err := diskWatch(spec, os.Getenv("DISPATCHER_DISK_EVERY"), d, kubeClient, logger)
-		if err != nil {
-			return err
+		// A setting it cannot read leaves the watch off, said in the log,
+		// and not the dispatcher stopped: the chart refuses such values.
+		if w, err := diskWatch(spec, os.Getenv("DISPATCHER_DISK_EVERY"), d, kubeClient, logger); err != nil {
+			logger.Error("the node disk watch is off", "error", err)
+		} else {
+			go w.Run(work)
 		}
-		go w.Run(work)
 	}
 	var messages *message.Service
 	if cluster.Client != nil {

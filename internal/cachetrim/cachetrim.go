@@ -139,6 +139,15 @@ func Trim(c Cache, r Rules) (Result, error) {
 	if c.Kind == Npm {
 		root = filepath.Join(c.Dir, "_cacache")
 	}
+	// One pass at a time on a cache, which pods may share: two would each
+	// remove what brings it down to the mark. Taken before the walk, so
+	// that a pod that finds it held does not walk the cache too.
+	unlock, ok := lock(filepath.Join(c.Dir, lockName))
+	if !ok {
+		res.Skipped = "another pass trims it"
+		return res, nil
+	}
+	defer unlock()
 	size, err := usage(root)
 	if err != nil {
 		return res, err
@@ -151,14 +160,6 @@ func Trim(c Cache, r Rules) (Result, error) {
 		res.Skipped = string(c.Kind) + " runs here"
 		return res, nil
 	}
-	// One pass at a time on a cache, which pods may share: two would each
-	// remove what brings it down to the mark.
-	unlock, ok := lock(filepath.Join(c.Dir, lockName))
-	if !ok {
-		res.Skipped = "another pass trims it"
-		return res, nil
-	}
-	defer unlock()
 	switch c.Kind {
 	case Go:
 		err = trimGo(c.Dir, r, &res)
@@ -495,7 +496,7 @@ func readBuckets(dir string) ([]bucket, error) {
 			return nil
 		}
 		sc := bufio.NewScanner(f)
-		sc.Buffer(make([]byte, 64<<10), 16<<20)
+		sc.Buffer(make([]byte, min(64<<10, maxBucketLine)), maxBucketLine)
 		for sc.Scan() {
 			_, js, ok := strings.Cut(sc.Text(), "\t")
 			if !ok {
@@ -510,11 +511,19 @@ func readBuckets(dir string) ([]bucket, error) {
 			b.content = append(b.content, contentPaths(root, *line.Integrity)...)
 		}
 		f.Close()
+		if err := sc.Err(); err != nil {
+			// A bucket not read to its end may name content that would
+			// then look unnamed, and go while its index stays: ENOENT.
+			return fmt.Errorf("npm's index %s: %w", p, err)
+		}
 		out = append(out, b)
 		return nil
 	})
 	return out, err
 }
+
+// maxBucketLine is the longest line of an index bucket read.
+var maxBucketLine = 16 << 20
 
 // contentPaths are where cacache keeps the content of an integrity string
 // (one or more of ALGO-BASE64, with ?OPTIONS).

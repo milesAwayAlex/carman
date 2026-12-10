@@ -65,7 +65,8 @@ func TestR6_BoundedCachesReachEveryAgentPod(t *testing.T) {
 			t.Errorf("%s has no bound on its caches", n)
 		}
 	}
-	for _, bad := range [][]string{{"agent.caches.bound=lots"}, {"agent.caches.bound=4Gi", "agent.caches.every=60"}, {"agent.caches.bound=4GB"}} {
+	for _, bad := range [][]string{{"agent.caches.bound=lots"}, {"agent.caches.bound=4Gi", "agent.caches.every=60"}, {"agent.caches.bound=4GB"},
+		{"agent.caches.bound=0Gi"}, {"agent.caches.bound=0.0Mi"}, {"agent.caches.bound=4Gi", "agent.caches.keep=0s"}, {"agent.caches.bound=4Gi", "agent.caches.every=0m0s"}} {
 		args := []string{"--set-json", diskAgents}
 		for _, b := range bad {
 			args = append(args, "--set", b)
@@ -122,9 +123,12 @@ func TestR10_TheDiskWatchIsGivenReadingAndNoMore(t *testing.T) {
 		dig(binding, "roleRef", "name") != "dispatcher-node-disk-agents" {
 		t.Errorf("the binding: %s %v", subj, binding["roleRef"])
 	}
-	for _, bad := range []string{`["25 GiB"]`, `[]`} {
+	for _, bad := range []string{`["25 GiB"]`, `[]`, `["25Gi", "0Gi"]`} {
 		if _, err := helmTemplate(t, "--set", "dispatcher.disk.enabled=true", "--set-json", "dispatcher.disk.below="+bad); err == nil || !strings.Contains(err.Error(), "dispatcher.disk.below") {
 			t.Errorf("below %s rendered: %v", bad, err)
 		}
+	}
+	if _, err := helmTemplate(t, "--set", "dispatcher.disk.enabled=true", "--set", "dispatcher.disk.every=0s"); err == nil || !strings.Contains(err.Error(), "dispatcher.disk.every") {
+		t.Errorf("every 0s rendered: %v", err)
 	}
 }

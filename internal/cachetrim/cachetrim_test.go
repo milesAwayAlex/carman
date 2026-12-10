@@ -507,3 +507,19 @@ func TestR6_ASettingIsNotFollowedToWhatIsNotACache(t *testing.T) {
 		t.Error("the cache outside the home lost a file")
 	}
 }
+
+// TestR6_NpmIndexNotReadToItsEndStopsThePass: an index bucket with a line
+// longer than is read names content after that line that would look
+// unnamed; the pass removes nothing rather than leave an index entry whose
+// content is gone.
+func TestR6_NpmIndexNotReadToItsEndStopsThePass(t *testing.T) {
+	maxBucketLine = 4 * kib
+	defer func() { maxBucketLine = 16 << 20 }()
+	c := npmCache{t: t, root: t.TempDir()}
+	in, p := c.content(strings.Repeat("a", 128*kib), 50*time.Hour)
+	b := c.bucket("aabbcc", 10*time.Minute, "sha512-"+strings.Repeat("A", 8*kib), in)
+	_, err := Trim(Cache{Kind: Npm, Dir: c.root}, rules(16*kib))
+	if err == nil || !exists(p) || !exists(b) {
+		t.Errorf("an index not read to its end: content there %v, index there %v, error %v", exists(p), exists(b), err)
+	}
+}

@@ -96,7 +96,11 @@ first, and never by what was used or written within `agent.caches.keep`
   (it was not to be had where this was built).
 - npm, pnpm and pip do not record when a file was used, so their caches
   are not touched while a process of the tool runs in the pod (its program
-  or the script its interpreter runs, from `/proc`).
+  or the script its interpreter runs, from `/proc`). That is best effort:
+  it reads the pod's own processes once, before the pass, so neither a
+  tool in another pod sharing the cache nor one started during the pass is
+  seen. An npm index bucket that cannot be read to its end stops the npm
+  pass, since content named after the line not read would look unnamed.
 - Go's module cache is not trimmed: its directories are read-only, and Go
   does not notice part of a module missing. The watch sees it grow.
 
@@ -106,9 +110,10 @@ agent image): in a standing agent's pod at its start and every
 log in `/tmp/agent-caches.log`); in a lifecycle session's pod by its
 supervisor, at its start and every `every`, on the caches its sessions
 share (`sessions.cache`, ADR 0099) and its own. A pass holds a lock on the
-cache (`.trim.lock` in its directory) and one that finds it held leaves the
-cache to the other, so that pods sharing it do not each bring it down to
-the mark. A pass says what it did only when a cache was over the bound. Job pods get the setting too and
+cache (`.trim.lock` in its directory), taken before it measures the
+cache, and one that finds it held leaves the cache to the other without
+walking it, so that pods sharing it do not each bring it down to the
+mark. A pass says what it did only when a cache was over the bound. Job pods get the setting too and
 do nothing with it: their homes are gone with the pod.
 
 ### 2. The disk watch
