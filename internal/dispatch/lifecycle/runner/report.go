@@ -28,6 +28,7 @@ const (
 	KindRefused    = "gate.refused" // the stop was blocked: something still ran
 	KindEnded      = "gate.ended"   // at the second refusal, what ran was ended
 	KindFailed     = "failed"       // the supervisor could not go on
+	KindOOM        = "oom"          // the kernel killed a process of the pod for memory
 )
 
 // Report is what a session's supervisor says.
@@ -75,6 +76,38 @@ type Report struct {
 	// Of idle: the tools the harness's permission mode refused in the
 	// turn, by name (ADR 0117). A refusal does not fail the turn.
 	Denials []string `json:"denials,omitempty"`
+	// Of oom: what the pod's watcher saw of the kill (ADR new-oom-contain).
+	OOM *OOM `json:"oom,omitempty"`
+}
+
+// OOM is a kill for memory in a session's pod, as its supervisor's
+// watcher saw it: the kernel killed processes at the container's limit and
+// the pod lives on (the node kills the one process, singleProcessOOMKill).
+type OOM struct {
+	// Kills is how many processes were killed since the watcher's last
+	// read; Total and GroupKills are memory.events' counts after.
+	Kills      int64 `json:"kills"`
+	Total      int64 `json:"total"`
+	GroupKills int64 `json:"group_kills,omitempty"`
+	// Limit and Peak are the container's memory.max and memory.peak, in
+	// bytes; 0 where unread.
+	Limit int64 `json:"limit,omitempty"`
+	Peak  int64 `json:"peak,omitempty"`
+	// Largest is the watcher's last sample before the kill, the most
+	// resident first; Gone marks those not there after it, the first of
+	// which is most likely the one killed. SampledAt is when it was taken.
+	Largest   []OOMProcess `json:"largest,omitempty"`
+	SampledAt time.Time    `json:"sampled_at,omitzero"`
+	// InTurn: a turn of the harness ran when it was found.
+	InTurn bool `json:"in_turn,omitempty"`
+}
+
+// OOMProcess is one process of the watcher's sample.
+type OOMProcess struct {
+	PID  int    `json:"pid"`
+	RSS  int64  `json:"rss"`
+	Cmd  string `json:"cmd"`
+	Gone bool   `json:"gone,omitempty"`
 }
 
 // PodReply is what a pod is told at its start: the task, what to answer,
@@ -275,6 +308,18 @@ func (r *Runner) Report(ctx context.Context, agent, pod string, rep Report) (any
 			what[i] = ClipCmd(w)
 		}
 		detail["what"] = what
+	case KindOOM:
+		if rep.OOM == nil || rep.OOM.Kills <= 0 {
+			return nil, fmt.Errorf("%w: oom says what was killed", dispatch.ErrInvalid)
+		}
+		// On record as the pod said it, held to its size: ten processes at
+		// most, each command clipped.
+		o := *rep.OOM
+		o.Largest = slices.Clone(o.Largest[:min(len(o.Largest), 10)])
+		for i := range o.Largest {
+			o.Largest[i].Cmd = ClipCmd(o.Largest[i].Cmd)
+		}
+		detail["oom"] = o
 	case KindFailed:
 		detail["reason"] = rep.Reason
 		if s.Profile.Harness != "" && s.Cut == "" && s.Ended.IsZero() {
@@ -287,7 +332,7 @@ func (r *Runner) Report(ctx context.Context, agent, pod string, rep Report) (any
 			}
 		}
 	default:
-		return nil, fmt.Errorf("%w: a supervisor says pod, turn, idle, held, attached, left, hot, command.registered, command.exited, gate.refused, gate.ended or failed; got %q", dispatch.ErrInvalid, rep.Kind)
+		return nil, fmt.Errorf("%w: a supervisor says pod, turn, idle, held, attached, left, hot, command.registered, command.exited, gate.refused, gate.ended, oom or failed; got %q", dispatch.ErrInvalid, rep.Kind)
 	}
 	ss, err := r.Records.SessionEvent(ctx, s.ID, rep.Kind, detail, change)
 	if err == nil && rep.Kind == KindIdle && rep.Finish != "" {

@@ -180,6 +180,10 @@ type Supervisor struct {
 	// attach is a person's terminal at the session (ADR
 	// 0104), under mu.
 	attach attachState
+
+	// oom is what the memory watcher found and the session has not been
+	// told yet (ADR new-oom-contain), under mu.
+	oom oomState
 }
 
 // endedWhy is why the dispatcher said the session ended, or "".
@@ -312,6 +316,7 @@ func (s *Supervisor) Run(ctx context.Context) error {
 		if outer.Err() != nil {
 			within = cutWithin
 		}
+		s.flushKills(within)
 		s.settle(within)
 	}()
 	if s.Socket != "" {
