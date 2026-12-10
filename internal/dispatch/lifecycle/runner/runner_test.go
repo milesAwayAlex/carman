@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -514,6 +515,10 @@ func TestR6_Volumes(t *testing.T) {
 	c := asList(kube.Dig(job, "spec", "template", "spec", "containers"))[0].(map[string]any)
 	e := env(c)
 	mounts, _ := json.Marshal(c["volumeMounts"])
+	// Its deadline counts from the Job's start: it is told when that was.
+	if e[EnvJobStarted] != strconv.FormatInt(h.clock().Unix(), 10) {
+		t.Errorf("a volume job with a deadline is told it was made at %q; want %d", e[EnvJobStarted], h.clock().Unix())
+	}
 	if e["BACKUP_REPOSITORY"] != "s3:x" || e["SESSION_SCRATCH"] != "/scratch" || e["SESSION_ID"] != sid || c["args"] != nil ||
 		!strings.Contains(string(mounts), `{"mountPath":"/session","name":"session","readOnly":true}`) || c["terminationMessagePolicy"] != "FallbackToLogsOnError" {
 		t.Errorf("volume job: env %v, mounts %s, container %v", e, mounts, c)
@@ -532,6 +537,26 @@ func TestR6_Volumes(t *testing.T) {
 	done, code, last, err := h.runner.VolumeJobResult(ctx, "copy-1")
 	if err != nil || !done || code != 0 || last != `{"snapshot":"ab12"}` {
 		t.Errorf("result = %v %d %q %v", done, code, last, err)
+	}
+	// Failed: its last lines, the reason (R6: a failed copy keeps why).
+	h.api.pods["copy-1-x"] = map[string]any{"metadata": map[string]any{"name": "copy-1-x", "labels": map[string]any{"job-name": "copy-1"}},
+		"status": map[string]any{"containerStatuses": []any{map[string]any{"state": map[string]any{"terminated": map[string]any{"exitCode": 1,
+			"message": "1\n2\n3\n4\n5\n6\n7\n8\n9\nsession-tier: restic dump was ended\n"}}}}}}
+	if done, code, last, err := h.runner.VolumeJobResult(ctx, "copy-1"); err != nil || !done || code != 1 || last != "3\n4\n5\n6\n7\n8\n9\nsession-tier: restic dump was ended" {
+		t.Errorf("a failed job: %v %d %q %v", done, code, last, err)
+	}
+	// kubelet's end of a log, cut in an address (review S3): its first word,
+	// the rest of a password or a query, is taken out.
+	for msg, want := range map[string]string{
+		"ss@store.invalid/r: connection refused\nFatal: giving up\n":           "... connection refused\nFatal: giving up",
+		"Signature=abc123&X-Amz-Date=1 failed\n":                               "... failed",
+		"session-tier: the copy x cannot be read back; restic said: a@b c=d\n": "session-tier: the copy x cannot be read back; restic said: a@b c=d",
+	} {
+		h.api.pods["copy-1-x"] = map[string]any{"metadata": map[string]any{"name": "copy-1-x", "labels": map[string]any{"job-name": "copy-1"}},
+			"status": map[string]any{"containerStatuses": []any{map[string]any{"state": map[string]any{"terminated": map[string]any{"exitCode": 1, "message": msg}}}}}}
+		if _, _, last, _ := h.runner.VolumeJobResult(ctx, "copy-1"); last != want {
+			t.Errorf("a failed job's message %q: %q; want %q", msg, last, want)
+		}
 	}
 	// Succeeded, its pod gone: done, with no result to read, so that the
 	// step is tried again rather than waited on until the Job goes (review L5).

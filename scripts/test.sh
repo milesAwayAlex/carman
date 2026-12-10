@@ -1117,6 +1117,9 @@ if command -v helm >/dev/null; then
     # reduce step shares with the steps that hold the credentials (review M1).
     grep -A1 'name: RESTIC_CACHE_DIR' <<<"$tiered" | grep -q 'value: /home/agent/' ||
         { echo "the session tiers' restic cache is not in the home, which the archive's reduce step does not mount" >&2; exit 1; }
+    # It is told its Job's deadline, to fail before it saying why.
+    grep -A1 'name: SESSION_TIER_SECONDS' <<<"$tiered" | grep -q 'value: "3600"' && grep -q 'activeDeadlineSeconds: 3600' <<<"$tiered" ||
+        { echo "the session tiers' Job does not tell session-tier its deadline" >&2; exit 1; }
     untiered="$(tiers --set backup.enabled=true --set backup.repository=r)"
     ! grep -q 'session-tier\|DISPATCHER_SESSION_COMPACT' <<<"${untiered//\[backup, session-tier\]/}" ||
         { echo "the session tiers render with no agent in the lifecycle" >&2; exit 1; }

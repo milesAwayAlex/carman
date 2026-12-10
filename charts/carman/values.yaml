@@ -983,7 +983,10 @@ sessions:
   # longer has nothing left in the log to explain it.
   archiveDays: 180
   # The Jobs that copy, restore and archive (session-tier). restic over a
-  # large volume and git bundle of a large repository take memory.
+  # large volume and git bundle of a large repository take memory. Each
+  # restic command is ended at nine tenths of the deadline, counted from the
+  # Job's start, and waits for a lock (backup.env BACKUP_RETRY_LOCK, 20m) no
+  # longer.
   tierDeadlineSeconds: 3600
   tierResources:
     requests: {cpu: 50m, memory: 256Mi}

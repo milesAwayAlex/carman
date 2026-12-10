@@ -1540,3 +1540,54 @@ func TestR6_ACutForgotListClearsEveryPredecessorInTheStore(t *testing.T) {
 		t.Fatal("a predecessor's record of another session's copy, not forgotten, was cleared")
 	}
 }
+
+// TestR6_AFailedCopyKeepsItsReason: a copy's Job that failed leaves on the
+// record, before its Job goes, why: session-tier's reason with the last of
+// what restic said, or the end of its log where it crashed before it said
+// one, on one line, with no user or password of an address, bounded.
+func TestR6_AFailedCopyKeepsItsReason(t *testing.T) {
+	r, st, rn, c := setup(hot(finished))
+	c.add(56 * time.Minute)
+	tick(t, r)
+	why := "session-tier: the copy abc cannot be read back; restic said: Load(<data/1a2b>, 0, 0) returned error, retrying after 1.3s: " +
+		"Get \"https://store.example/data/1a2b\": dial tcp: i/o timeout | session-tier: restic dump was ended at nine tenths of the Job's 3600s"
+	rn.finish(rn.last(t, "copy-"), 1, why)
+	tick(t, r)
+	got, _ := st.detail(KindColdFailed)["error"].(string)
+	if !strings.Contains(got, why) || !strings.Contains(st.get(t, sid).Tiering.LastError, "nine tenths of the Job's 3600s") {
+		t.Fatalf("the reason on record: %q; LastError %q", got, st.get(t, sid).Tiering.LastError)
+	}
+	// Crashed before it said a reason: the end of its log (kubelet's), its
+	// lines joined, an address's password taken out, the whole bounded.
+	c.add(15 * time.Minute)
+	tick(t, r)
+	crash := "Traceback (most recent call last):\n  File \"<string>\", line 3\n" + strings.Repeat("x", 3000) +
+		"\nOSError: rest:https://user:hunter2@store.example/r cannot be read\n"
+	rn.finish(rn.last(t, "copy-"), 1, crash)
+	tick(t, r)
+	got, _ = st.detail(KindColdFailed)["error"].(string)
+	if strings.Contains(got, "hunter2") || strings.Contains(got, "\n") || len(got) > reasonBytes+10 ||
+		!strings.Contains(got, "session-tier copy ended with code 1: Traceback (most recent call last): | File") {
+		t.Fatalf("a crash's reason on record (%d bytes): %q", len(got), got)
+	}
+	if f := failure("x https://a:b@h/p y\nrest:http://u@h z\n"); f != "x https://***@h/p y | rest:http://***@h z" {
+		t.Errorf("failure = %q", f)
+	}
+	// A token in an address's query, or in a parameter named for one (review
+	// S4); taken out before the line is cut, so that no part of it is left
+	// (review S3).
+	for in, want := range map[string]string{
+		"GET https://store.example/b/k?X-Amz-Signature=abc123&X-Amz-Credential=AKIA9 failed":  "GET https://store.example/b/k?*** failed",
+		"azure: https://acct.blob.example/c?sv=2026&sig=s1gnature%3D: 403":                    "azure: https://acct.blob.example/c?*** 403",
+		"refused: token=tok-998877 access_token=at-556677, sig=zz9 X-Amz-Signature=ff00 next": "refused: token=*** access_token=***, sig=*** X-Amz-Signature=*** next",
+		"plain words = stay, key words stay":                                                  "plain words = stay, key words stay",
+	} {
+		if f := failure(in); f != want {
+			t.Errorf("failure(%q) = %q; want %q", in, f, want)
+		}
+	}
+	long := strings.Repeat("y", reasonBytes-20) + " https://store.example/r?token=0123456789abcdef0123456789"
+	if f := failure(long); strings.Contains(f, "0123") || len(f) > reasonBytes+3 {
+		t.Errorf("a token cut at the reason's end was left in part: %q", f[len(f)-60:])
+	}
+}
