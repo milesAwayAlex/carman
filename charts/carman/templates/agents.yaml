@@ -16,6 +16,13 @@ as an account of the agent's own, so that the cloud can tell the two apart. */ -
 {{- /* What every agent is given (agent.env, agent.hostPaths, agent.groups),
 with the agent's own beside it; an agent's own variable wins. */ -}}
 {{- $env := merge (dict) (.agent.env | default dict) ($root.Values.agent.env | default dict) }}
+{{- /* Not what the chart sets from what the agent may do (its tools, its
+mode, the installation's rules): rendered after it, a variable of these
+names would take its place unchecked (ADR 0061, ADR 0084, ADR
+0126). */ -}}
+{{- range list "AGENT_PERMISSIONS" "AGENT_DENIED_TOOLS" "AGENT_INTERACTIVE" "AGENT_PERMISSION_MODE" "CMEM_ROUTINE_TOOLS" "CMEM_ROUTINE_PERMISSION_MODE" "CMEM_ROUTINE_RUN" "CMEM_ROUTINE_COMMANDS" "CMEM_ROUTINE_MEMORY" }}
+{{- if hasKey $env . }}{{ fail (printf "agent %s: env (its own or agent.env) sets %s, which the chart sets from what the agent may do (tools, permissionMode, interactive, agent.permissions, agent.deniedTools); say it there" (toString $.agent.name) .) }}{{ end }}
+{{- end }}
 {{- $hostPaths := concat ($root.Values.agent.hostPaths | default list) (.agent.hostPaths | default list) | uniq }}
 {{- $groups := concat ($root.Values.agent.groups | default list) (.agent.groups | default list) | uniq }}
 {{- /* The folder shared with the owner's machine (ADR 0098):
@@ -181,6 +188,11 @@ containers:
       {{- include "agent.imageEnv" (dict "root" $root "standing" (default false .interactive)) | nindent 6 }}
       {{- with (include "agent.deniedTools" $root) }}
       # Tools no agent here is given, whatever else it may do.
+      {{- . | trim | nindent 6 }}
+      {{- end }}
+      {{- with (include "agent.permissions" (dict "root" $root "agent" .)) }}
+      # The harness's permission rules of the installation and its own:
+      # allow and deny, or deny only where its tools are named.
       {{- . | trim | nindent 6 }}
       {{- end }}
       {{- with (include "agent.noModelFallback" $root) }}

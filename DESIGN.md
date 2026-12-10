@@ -1894,6 +1894,11 @@ Decisions are recorded one per file in `docs/adr/`. The index,
    name (`agent.deniedTools`): a deny rule in every agent's harness
    settings, written at each start (ADR 0084,
    proposed).
+   It may also give them permission rules of the harness's own shape
+   (`agent.permissions: {allow, deny}`, and an entry's own added): merged
+   at each start into the harness's settings beside the home's, which
+   stay; a restricted routine is given the deny rules only (ADR
+   0126, proposed).
    The effort a harness is started with is said where its model is: in
    an agent's entry (or for all), and by the queue for an item (ADR
    0082, proposed). Both may be said at once by a tier's name (ADR

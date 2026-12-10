@@ -124,6 +124,11 @@ spec:
                 # Tools no agent here is given, whatever else it may do.
                 {{- . | trim | nindent 16 }}
                 {{- end }}
+                {{- with (include "agent.permissions" (dict "root" .)) }}
+                # The installation's deny rules: a restricted routine is
+                # given no allow rule.
+                {{- . | trim | nindent 16 }}
+                {{- end }}
                 {{- with (include "agent.noModelFallback" .) }}
                 # The harness changes no session's model by itself: it says so and stops.
                 {{- . | trim | nindent 16 }}

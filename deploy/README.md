@@ -1721,6 +1721,35 @@ stays, and a name taken off the list is given back at the pod's next start.
 An agent with every tool can write its own settings, so this keeps a tool
 out of use, and is no wall against an agent set on it: the proxy is.
 
+What every agent may or may not do without asking: `agent.permissions`
+gives rules of the harness's own (`allow` and `deny`, each a list of
+rules such as `Bash(gh pr edit *)`), and an agent's entry may add its own
+under `permissions`. Every pod that starts a harness merges them into the
+harness's settings at each start, beside the rules the home has, which
+stay; a rule taken off the list goes at the next start. What an allow rule
+matches is done without asking, in `auto` without the classifier; a deny rule
+refuses in every mode and wins over any allow. A restricted job (tools
+`memory` or named) and the dreamer are given the deny rules only: an
+allow rule would widen what they may do, and one in such an entry is
+refused at the render. An allow rule never allows every use of a tool:
+a name alone only for one MCP tool (`mcp__SERVER__TOOL`), and what it is
+held to in brackets begins with a literal word, so the chart refuses
+`Bash`, `Bash(*)`, `Read(**)` and the like in `allow`; a deny rule may be
+broad. Flags come in any order, so a deny rule matches a flag wherever it
+is (`*--admin*`). For example, routine work on pull requests, without
+merging past the repository's rules or bringing people in:
+
+```yaml
+agent:
+  permissions:
+    allow: ["Bash(gh pr edit *)", "Bash(gh pr comment *)", "Bash(gh pr ready *)", "Bash(gh pr merge *)"]
+    deny: ["Bash(gh pr merge *--admin*)", "Bash(gh pr edit *--add-reviewer*)", "Bash(gh pr edit *--add-assignee*)"]
+```
+
+What the chart sets from what an agent may do (`AGENT_PERMISSIONS`,
+`CMEM_ROUTINE_TOOLS` and the like) is refused in an entry's `env` and in
+`agent.env`.
+
 What an agent can be given, each by a line in its entry:
 
 - `tools: all`. Every tool of the harness, where the default is the memory
