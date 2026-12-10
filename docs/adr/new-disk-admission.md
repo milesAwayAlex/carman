@@ -101,6 +101,43 @@ same margin, and holds new sessions as free space does. A filesystem
 whose inodes are not counted (one that makes them as it needs) is not
 read for them.
 
+### 2a. Each disk at its own lines; a pod's emptyDirs limited
+
+A node may have more than one disk. The one this was written on has a
+state disk of 189 GiB (the container images and the volumes, sessions'
+among them: the kubelet's image filesystem) and the VM's root disk of
+58.7 GiB (the system, /nix, and the kubelet's own filesystem, node, with
+every pod's emptyDirs, logs and writable layers). The watch took the
+lowest of them against one set of lines, so the root disk was told at 25Gi,
+43% of it free, while nothing was wrong; and the hold, at 25Gi, would have
+held sessions for a disk their volumes are not on.
+
+- **Lines per filesystem.** `dispatcher.disk.filesystems` gives a
+  filesystem lines of its own, by the kubelet's name (node, image,
+  container). Each such is told apart, at its own lines, with its own
+  crossings and recoveries (their IDs name it: `.../fs/node/...`); the
+  others share `below`, the lowest of them told, as before, so a mark
+  kept from before reads as it did. `admit: false` keeps a filesystem out
+  of the hold, which then reads the rest; a node whose summary names none
+  of the rest (one disk, the kubelet's) is held on what it has. Each low
+  names its filesystem and the setting of its lines.
+- **As shipped:** `node: {below: [10Gi, 7Gi], admit: false}`. The root
+  disk's system takes about 10 of its 58.7 GiB; 10Gi free is room for
+  about one more home at its limit (below), and 7Gi comes before the
+  kubelet's own eviction on that filesystem (10% by its default, 5.9 GiB).
+  The hold reads the state disk at 25Gi, as the volumes are there.
+- **A pod's emptyDirs.** An agent's pod that is not interactive has its
+  home and /work as emptyDirs on the root disk; one session's home held
+  14 GiB on 2026-12-10, and an ordinary one 11 (Go's build cache 7.6 of
+  it, after the suite ran a few times). `agent.emptyDirLimits` (home
+  12Gi, work 8Gi; null for none) gives them a sizeLimit: past it the
+  kubelet evicts that pod, and the node does not fill. Six sessions' pods
+  (`sessions.maxRunning`) at these limits would not fit the root disk at
+  once: the limits bound the pod at fault, and the root disk's lines tell
+  what the pods hold together. Smaller limits would evict an ordinary
+  session that builds. An evicted session's pod ends as a stopped one does;
+  the session goes on in its next pod, with an empty home.
+
 ### 3. A copy that cannot leave is told, and does not block the rest
 
 - **Order.** Of the steps on the store due at once, a restore a wake
@@ -174,6 +211,12 @@ read for them.
   how many wait, a held start's words, task show and the list (the wait,
   the volume's size); the rule asked only once the runner is there; the
   settings read.
+- Each filesystem at its own lines: the root disk told at its own and not
+  holding, the state disk at the shared lines and holding, each recovered
+  apart; a node with one disk held on it; the setting read and refused
+  where wrong; the low's words naming its filesystem and setting
+  (`internal/dispatch/disk`, `cmd/dispatcher`, `internal/dispatch/notice`);
+  the chart's filesystems and emptyDir limits (`internal/chartcheck`).
 - `internal/chartcheck`: `admitBelow` given with the watch on (25Gi as
   shipped), none with null or the watch off, a value that is not a size
   refused.

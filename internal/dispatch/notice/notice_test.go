@@ -457,12 +457,12 @@ func TestR10_ALowNodeDiskIsTold(t *testing.T) {
 		got = append(got, p.Env)
 	}
 	first, second, unread, blind := got[0], got[1], got[2], got[3]
-	if first["TASK_TITLE"] != "A node of the cluster has 24.0 GiB of disk free" || strings.Contains(first["TASK_TITLE"]+first["TASK_TEXT"], "node-a") || first["TASK_URGENCY"] != "now" || first["TASK_IMPORTANCE"] != "normal" ||
-		!strings.Contains(first["TASK_TEXT"], "2026-01-05 10:20 UTC") || !strings.Contains(first["TASK_TEXT"], "of 200.0 GiB on the container images' filesystem, under the line of 25.0 GiB") ||
+	if first["TASK_TITLE"] != "A node of the cluster has 24.0 GiB of disk free on its image filesystem" || strings.Contains(first["TASK_TITLE"]+first["TASK_TEXT"], "node-a") || first["TASK_URGENCY"] != "now" || first["TASK_IMPORTANCE"] != "normal" ||
+		!strings.Contains(first["TASK_TEXT"], "2026-01-05 10:20 UTC") || !strings.Contains(first["TASK_TEXT"], "of 200.0 GiB on the container images' filesystem (image), under the line of 25.0 GiB") ||
 		!strings.Contains(first["TASK_TEXT"], "agents/agent-x-0 12.0 GiB") || !strings.Contains(first["TASK_TEXT"], "scripts/deploy.sh CTX dispatch log --type node.disk.low") {
 		t.Errorf("the first line's notice: %q", first)
 	}
-	if second["TASK_IMPORTANCE"] != "high" || !strings.Contains(second["TASK_TEXT"], "the kubelet's filesystem, under the line of 15.0 GiB") {
+	if second["TASK_IMPORTANCE"] != "high" || !strings.Contains(second["TASK_TEXT"], "the kubelet's filesystem (node: pods' emptyDirs, logs and writable layers), under the line of 15.0 GiB") {
 		t.Errorf("the last line's notice: %q", second)
 	}
 	if !strings.Contains(unread["TASK_TEXT"], "a kubelet refused the dispatcher's account") || strings.Contains(unread["TASK_TEXT"], "10.1.2.3") ||

@@ -104,3 +104,28 @@ func TestDiskAdmission_TheTaskSaysItWaitsForDiskAndHowLargeItsVolumeIs(t *testin
 		t.Errorf("a cold session's volume: %q", v)
 	}
 }
+
+// TestDiskAdmission_TheFilesystemsLinesAreRead: DISPATCHER_DISK_FILESYSTEMS
+// gives a filesystem its own lines, and noadmit keeps it out of the hold;
+// what is not a filesystem of the kubelet's, not a size or not noadmit is
+// refused.
+func TestDiskAdmission_TheFilesystemsLinesAreRead(t *testing.T) {
+	fs, err := diskFilesystems("node:7Gi,10Gi:noadmit image:30Gi")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := fs["node"]; len(n.Below) != 2 || n.Below[0] != 10<<30 || n.Below[1] != 7<<30 || !n.NoAdmit {
+		t.Errorf("node: %+v", n)
+	}
+	if i := fs["image"]; len(i.Below) != 1 || i.NoAdmit {
+		t.Errorf("image: %+v", i)
+	}
+	if fs, err := diskFilesystems(""); err != nil || fs != nil {
+		t.Errorf("none: %v %v", fs, err)
+	}
+	for _, bad := range []string{"root:10Gi", "node:lots", "node:10Gi:admit", "node", ":10Gi"} {
+		if _, err := diskFilesystems(bad); err == nil {
+			t.Errorf("%q: read", bad)
+		}
+	}
+}

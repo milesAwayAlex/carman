@@ -774,21 +774,25 @@ func (n *Notifier) Compose(ctx context.Context, r dispatch.Record) (Notice, bool
 		if d.Last {
 			no.Importance = "high"
 		}
-		fsName := map[string]string{"node": "the kubelet's", "image": "the container images'", "container": "the containers'"}[d.Filesystem]
-		if fsName == "" {
-			fsName = "a"
+		fsName := disk.FSWords(d.Filesystem)
+		setting := d.Setting
+		if setting == "" {
+			setting = "dispatcher.disk.below"
 		}
 		// Not the node's name, which is often its host's (ADR 0048): the
-		// log has it.
+		// log has it. The filesystem's, which is the kubelet's.
 		no.Title = fmt.Sprintf("A node of the cluster has %s of disk free", gib(d.Free))
-		no.Text = fmt.Sprintf("At %s a node of the cluster had %s free of %s on %s filesystem, under the line of %s (dispatcher.disk.below). "+
+		if d.Filesystem != "" {
+			no.Title += " on its " + d.Filesystem + " filesystem"
+		}
+		no.Text = fmt.Sprintf("At %s a node of the cluster had %s free of %s on %s, under the line of %s ("+setting+"). "+
 			"The kubelet evicts the node's pods when free space reaches its own threshold, well under this.",
 			at(d.At), gib(d.Free), gib(d.Capacity), fsName, gib(d.Below))
 		if i := d.Inodes; i != nil {
 			// Its inodes, at the line taken as a share of its size.
 			no.Title = fmt.Sprintf("A node of the cluster has %.1f%% of its inodes free", i.Share)
-			no.Text = fmt.Sprintf("At %s a node of the cluster had %.1f%% of its inodes free (%s of %s) on %s filesystem, under %.1f%%: the line of %s "+
-				"as a share of its %s (dispatcher.disk.below). With no inode free no file can be made, whatever the free space; the kubelet evicts on inodes too.",
+			no.Text = fmt.Sprintf("At %s a node of the cluster had %.1f%% of its inodes free (%s of %s) on %s, under %.1f%%: the line of %s "+
+				"as a share of its %s ("+setting+"). With no inode free no file can be made, whatever the free space; the kubelet evicts on inodes too.",
 				at(d.At), i.Share, count(i.Free), count(i.Total), fsName, i.Line, gib(d.Below), gib(d.Capacity))
 		}
 		if d.Holds {
@@ -837,16 +841,13 @@ func (n *Notifier) Compose(ctx context.Context, r dispatch.Record) (Notice, bool
 			return no, false
 		}
 		no.Urgency, no.Importance = "now", "normal"
-		fsName := map[string]string{"node": "the kubelet's", "image": "the container images'", "container": "the containers'"}[d.Filesystem]
-		if fsName == "" {
-			fsName = "a"
-		}
+		fsName := disk.FSWords(d.Filesystem)
 		no.Title = fmt.Sprintf("New sessions are held: a node of the cluster has %s of disk free", gib(d.Free))
-		no.Text = fmt.Sprintf("At %s a node of the cluster had %s free of %s on %s filesystem, under %s, under which no new session starts (dispatcher.disk.admitBelow).",
+		no.Text = fmt.Sprintf("At %s a node of the cluster had %s free of %s on %s, under %s, under which no new session starts (dispatcher.disk.admitBelow).",
 			at(d.Since), gib(d.Free), gib(d.Capacity), fsName, gib(d.Below))
 		if i := d.Inodes; i != nil {
 			no.Title = fmt.Sprintf("New sessions are held: a node of the cluster has %.1f%% of its inodes free", i.Share)
-			no.Text = fmt.Sprintf("At %s a node of the cluster had %.1f%% of its inodes free on %s filesystem, under %.1f%%, the line of %s under which no new session starts (dispatcher.disk.admitBelow) as a share of its %s.",
+			no.Text = fmt.Sprintf("At %s a node of the cluster had %.1f%% of its inodes free on %s, under %.1f%%, the line of %s under which no new session starts (dispatcher.disk.admitBelow) as a share of its %s.",
 				at(d.Since), i.Share, fsName, i.Line, gib(d.Below), gib(d.Capacity))
 		}
 		no.Text += " " + holdsWords(d.AboveWords()) + fmt.Sprintf(" The readings: %s.", n.deploy("dispatch log --type "+disk.TypeHeld))

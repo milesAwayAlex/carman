@@ -272,6 +272,19 @@ spec:
               value: {{ join "," .below | quote }}
             - name: DISPATCHER_DISK_EVERY
               value: {{ .every | default "5m" | quote }}
+            {{- with .filesystems }}
+            {{- $fs := list }}
+            {{- range $name, $f := . }}
+            {{- if not (has $name (list "node" "image" "container")) }}{{ fail (printf "dispatcher.disk.filesystems: %q is no filesystem of the kubelet's (node, image, container)" $name) }}{{ end }}
+            {{- if not $f.below }}{{ fail (printf "dispatcher.disk.filesystems.%s.below names no line" $name) }}{{ end }}
+            {{- range $f.below }}{{ if not (regexMatch "^[0-9]+(\\.[0-9]+)?(Ki|Mi|Gi|Ti|K|M|G|T)?$" (toString .)) }}{{ fail (printf "dispatcher.disk.filesystems.%s.below: %q is not a size (10Gi)" $name (toString .)) }}{{ end }}{{ if regexMatch "^0+(\\.0+)?[A-Za-z]*$" (toString .) }}{{ fail (printf "dispatcher.disk.filesystems.%s.below: %q is nothing (10Gi)" $name (toString .)) }}{{ end }}{{ end }}
+            {{- $fs = append $fs (printf "%s:%s%s" $name (join "," $f.below) (ternary ":noadmit" "" (eq (toString $f.admit) "false"))) }}
+            {{- end }}
+            # Filesystems with lines of their own: NAME:LINES, and
+            # noadmit where the hold does not read it.
+            - name: DISPATCHER_DISK_FILESYSTEMS
+              value: {{ join " " $fs | quote }}
+            {{- end }}
             {{- with .admitBelow }}
             {{- if not (regexMatch "^[0-9]+(\\.[0-9]+)?(Ki|Mi|Gi|Ti|K|M|G|T)?$" (toString .)) }}{{ fail (printf "dispatcher.disk.admitBelow: %q is not a size (25Gi)" (toString .)) }}{{ end }}
             {{- if regexMatch "^0+(\\.0+)?[A-Za-z]*$" (toString .) }}{{ fail (printf "dispatcher.disk.admitBelow: %q is nothing (25Gi; null holds nothing)" (toString .)) }}{{ end }}

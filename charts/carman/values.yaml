@@ -170,11 +170,30 @@ dispatcher:
   # before archives and forgets meanwhile (a restore a wake waits for still
   # goes first). null (or "") holds nothing; the watch
   # then only tells.
+  #
+  # `filesystems` gives a filesystem lines of its own, by the name the
+  # kubelet's summary gives it: node (the kubelet's own: pods' emptyDirs,
+  # logs and writable layers), image (the container images'), container.
+  # Each is told apart, at its own lines; the others share `below`, the
+  # lowest of them told. admit: false keeps it out of the hold, which then
+  # reads the rest. On a node with a state disk of its own (189 GiB: the
+  # images and the volumes, sessions' among them) beside the VM's root
+  # disk (58.7 GiB: the system, /nix, and the kubelet's emptyDirs, so the
+  # node filesystem), 25Gi on the root disk is 43% free, told while
+  # nothing is wrong. There 10Gi tells when one more home at its limit
+  # (agent.emptyDirLimits) would leave the disk near its end, and 7Gi
+  # comes before the kubelet's own eviction at 10% (5.9 GiB, its default);
+  # sessions do not start on its account, as their volumes are on the
+  # other disk: the hold reads image. Where the node has one disk, the
+  # kubelet gives image that disk's figures, or names no image at all and
+  # the hold reads node.
   disk:
     enabled: false
     below: [25Gi, 15Gi]
     every: 5m
     admitBelow: 25Gi
+    filesystems:
+      node: {below: [10Gi, 7Gi], admit: false}
   # Whose everything is (ADR 0130): with a sandbox
   # (agent.sandbox.namespace), every `every` the dispatcher lists the
   # sandbox's workloads, pods, services and claims and its own namespace's
@@ -527,6 +546,23 @@ agent:
   env: {}
   hostPaths: []
   groups: []
+  # The most an agent's pod (one that is not interactive) may keep in its
+  # home and in /work, which are emptyDirs on the node's root disk (the
+  # kubelet's filesystem), gone with the pod: past it the kubelet evicts
+  # that pod, and the node does not fill (ADR new-disk-admission). A
+  # lifecycle session's own work is on its volume, not here; its home holds
+  # the harness's files and the build caches (Go's build cache alone was
+  # 7.6 GiB in a session that had run the whole suite a few times, its
+  # home 11 GiB; one home held 14 GiB on 2026-12-10). The root disk is
+  # 58.7 GiB, about 10 of it the system's: six sessions' pods
+  # (sessions.maxRunning) at these limits would not fit at once, so they
+  # bound the pod at fault rather than promise room; the disk watch's
+  # lines for that disk (dispatcher.disk.filesystems.node) tell what the
+  # pods hold together. A pod evicted this way ends as a stopped one does,
+  # its session going on in its next pod with an empty home. null: none.
+  emptyDirLimits:
+    home: 12Gi
+    work: 8Gi
   # A folder shared with the owner's machine (ADR 0098), for a
   # cluster on that machine only: files the owner is to read or edit, and
   # his edits read back. Each agent has its own folder in it, NAME, at

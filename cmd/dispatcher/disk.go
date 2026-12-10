@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"carman/internal/cachetrim"
@@ -51,6 +52,36 @@ func diskWatch(below, every, admitBelow string, gate *disk.Gate, log disk.Log, c
 		w.Reader = disk.Kubelet{Client: client}
 	}
 	return w, nil
+}
+
+// diskFilesystems reads DISPATCHER_DISK_FILESYSTEMS, the filesystems with
+// lines of their own (the chart's dispatcher.disk.filesystems): entries
+// apart by spaces, each NAME:LINES or NAME:LINES:noadmit, NAME as the
+// kubelet names it (node, image, container), LINES as
+// DISPATCHER_DISK_BELOW writes them; noadmit: the hold under which no new
+// session starts does not read it.
+func diskFilesystems(spec string) (map[string]disk.Lines, error) {
+	out := map[string]disk.Lines{}
+	for _, e := range strings.Fields(spec) {
+		parts := strings.Split(e, ":")
+		if len(parts) < 2 || len(parts) > 3 || parts[0] == "" || (len(parts) == 3 && parts[2] != "noadmit") {
+			return nil, fmt.Errorf("DISPATCHER_DISK_FILESYSTEMS: %q is not NAME:LINES or NAME:LINES:noadmit", e)
+		}
+		switch parts[0] {
+		case "node", "image", "container":
+		default:
+			return nil, fmt.Errorf("DISPATCHER_DISK_FILESYSTEMS: %q names no filesystem of the kubelet's (node, image, container)", e)
+		}
+		lines, err := disk.ParseLines(parts[1], cachetrim.ParseSize)
+		if err != nil {
+			return nil, fmt.Errorf("DISPATCHER_DISK_FILESYSTEMS: %s: %w", parts[0], err)
+		}
+		out[parts[0]] = disk.Lines{Below: lines, NoAdmit: len(parts) == 3}
+	}
+	if len(out) == 0 {
+		return nil, nil
+	}
+	return out, nil
 }
 
 type noNodes struct{}

@@ -3,6 +3,7 @@ package disk
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -82,10 +83,18 @@ type lowest struct {
 	inodes bool
 }
 
-func lowestOf(readings []Reading) (lowest, bool) {
+// lowestOf is the lowest of the filesystems the hold reads (admits; all
+// where nil). A node with none of those (a summary that names only the
+// kubelet's) is read whole: one disk holds everything there.
+func lowestOf(readings []Reading, admits func(string) bool) (lowest, bool) {
 	var out lowest
 	found := false
 	for _, r := range readings {
+		if admits != nil {
+			if fs := slices.DeleteFunc(slices.Clone(r.FS), func(f FS) bool { return !admits(f.Name) }); len(fs) > 0 {
+				r.FS = fs
+			}
+		}
 		if len(r.FS) == 0 {
 			continue
 		}
@@ -103,7 +112,8 @@ func lowestOf(readings []Reading) (lowest, bool) {
 }
 
 // hold says whether a hold begins at this pass, or ends. One begins when
-// any reading, whole or not, is under AdmitBelow; it ends only at a pass
+// any reading, whole or not, of a filesystem the hold reads (all but
+// those whose own lines say NoAdmit) is under AdmitBelow; it ends only at a pass
 // that read every node whole, each above AdmitBelow by its margin. A
 // pass that cannot read keeps what was: held stays held.
 func (w *Watch) hold(st *state, readings []Reading, rerr error, now time.Time) (*Held, *Released) {
@@ -113,7 +123,7 @@ func (w *Watch) hold(st *state, readings []Reading, rerr error, now time.Time) (
 		}
 		return nil, nil
 	}
-	lo, ok := lowestOf(readings)
+	lo, ok := lowestOf(readings, w.admits)
 	if !ok {
 		return nil, nil
 	}
@@ -213,11 +223,11 @@ func (g *Gate) Set(h *Held) {
 	g.hold = h
 }
 
-func (g *Gate) set(h *Held, readings []Reading, now time.Time) {
+func (g *Gate) set(h *Held, readings []Reading, admits func(string) bool, now time.Time) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.hold = h
-	if lo, ok := lowestOf(readings); ok {
+	if lo, ok := lowestOf(readings, admits); ok {
 		g.now, g.nowAt, g.nowSet = lo, now, true
 	}
 }

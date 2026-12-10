@@ -446,11 +446,15 @@ volumes:
       name: agent-managed-settings
   {{- end }}
   {{- if not .interactive }}
+  {{- $limits := $root.Values.agent.emptyDirLimits | default dict }}
+  {{- range $k, $v := $limits }}{{ if and $v (not (regexMatch "^[0-9]+(\\.[0-9]+)?(Ki|Mi|Gi|Ti|K|M|G|T)?$" (toString $v))) }}{{ fail (printf "agent.emptyDirLimits.%s: %q is not a size (12Gi)" $k (toString $v)) }}{{ end }}{{ end }}
+  # Its home and /work are on the node's root disk: past their limits
+  # (agent.emptyDirLimits) the kubelet evicts this pod, not the node's.
   - name: home
-    emptyDir: {}
+    emptyDir: {{ with $limits.home }}{sizeLimit: {{ toString . }}}{{ else }}{}{{ end }}
   # Where the agent checks things out and works. Gone with the pod.
   - name: work
-    emptyDir: {}
+    emptyDir: {{ with $limits.work }}{sizeLimit: {{ toString . }}}{{ else }}{}{{ end }}
   {{- end }}
   {{- with $workFrom }}
   - name: work-from

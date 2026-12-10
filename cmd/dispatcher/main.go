@@ -1118,7 +1118,10 @@ func serve(ctx context.Context) error {
 		// and not the dispatcher stopped: the chart refuses such values.
 		if w, err := diskWatch(spec, os.Getenv("DISPATCHER_DISK_EVERY"), os.Getenv("DISPATCHER_DISK_ADMIT_BELOW"), diskGate, d, kubeClient, logger); err != nil {
 			logger.Error("the node disk watch is off", "error", err)
+		} else if fs, err := diskFilesystems(os.Getenv("DISPATCHER_DISK_FILESYSTEMS")); err != nil {
+			logger.Error("the node disk watch is off", "error", err)
 		} else {
+			w.Filesystems = fs
 			go w.Run(work)
 			if w.AdmitBelow > 0 {
 				logger.Info("holding new sessions while a node's free space is under the line", "admit_below", w.AdmitBelow)

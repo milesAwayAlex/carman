@@ -628,6 +628,18 @@ being stopped) and reports it with `hot`; the record keeps it
 (`VolumeBytes`, `VolumeMeasured`), and task show and the list name the size
 of each volume on the node.
 
+A node may have two disks: a state disk (the images and the volumes) and
+the VM's root disk (the system and the kubelet's own filesystem, with
+pods' emptyDirs). `dispatcher.disk.filesystems` gives a filesystem lines
+of its own by the kubelet's name (node, image, container), told apart at
+those, the others sharing `below`; `admit: false` keeps it out of the hold.
+As shipped the kubelet's own (node) is told at 10Gi and 7Gi and does not
+hold, so the hold reads the state disk (image); a node whose summary names
+only the kubelet's filesystem is held on it. Each low names its filesystem
+and the setting of its lines. An agent's pod that is not interactive has
+its home and /work emptyDirs limited (`agent.emptyDirLimits`, 12Gi and
+8Gi): past them the kubelet evicts that pod rather than the node filling.
+
 ### The node's build slots (ADR 0133, proposed)
 
 A heavy command (a build, a type check, a lint, a test suite) takes one of
