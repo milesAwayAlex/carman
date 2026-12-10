@@ -213,7 +213,11 @@ func (s session) line(now time.Time) string {
 	if !s.Seen.IsZero() {
 		where += ", " + ago(now.Sub(s.Seen))
 	}
-	return fmt.Sprintf("%-32s %-40s %s  %s%s", s.By(), s.what(now), short(s.ID), where, s.opener())
+	what := s.what(now)
+	if r := s.request(); r != "" {
+		what += ", " + r
+	}
+	return fmt.Sprintf("%-32s %-40s %s  %s%s", s.By(), what, short(s.ID), where, s.opener())
 }
 
 // opener is who opened a session, and who closed it, as the end of its
@@ -277,6 +281,19 @@ func (s session) what(now time.Time) string {
 // lifecycleWhat is what a session of a task is doing: where it is (in a
 // pod, at somebody's terminal, suspended, in the store), and its task; of
 // the owner's conversation, when he last went to it (ADR 0118).
+// request is whose words a session's task traces to, its root as the
+// dispatcher recorded it (ADR new-root-giver): unknown for a task made
+// before it was; "" for a session of no task.
+func (s session) request() string {
+	if s.Lifecycle == nil || s.Lifecycle.Task == "" {
+		return ""
+	}
+	if s.Lifecycle.Request == "" {
+		return "request unknown"
+	}
+	return "request " + s.Lifecycle.Request
+}
+
 func (s session) lifecycleWhat(what string, now time.Time) string {
 	l := s.Lifecycle
 	switch {
@@ -290,11 +307,6 @@ func (s session) lifecycleWhat(what string, now time.Time) string {
 	task := "task " + l.Task
 	if l.TaskState != "" {
 		task += " " + l.TaskState
-	}
-	if l.Request != "" && l.Conversation == "" {
-		// Whose words it traces to (ADR new-root-giver); a conversation
-		// is his.
-		task += ", request " + l.Request
 	}
 	if l.Title != "" {
 		task += ": " + l.Title

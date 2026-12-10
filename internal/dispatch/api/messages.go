@@ -336,11 +336,11 @@ func (s *Server) peers(_ http.ResponseWriter, r *http.Request, _ Role) (any, err
 		if t, ok, err := s.Lifecycle.Task(r.Context(), ss.Task); err == nil && ok {
 			lp.TaskState = t.State
 			lp.Conversation = t.Name
-			if t.Request != nil {
-				lp.Request = t.Request.Root
-			}
 			if c.Owner || c.Host {
 				lp.Title = t.Title
+				if t.Request != nil {
+					lp.Request = t.Request.Root
+				}
 				// When he last went to an owner's conversation, which is
 				// shown whether or not it runs (ADR 0118): any of its
 				// sessions.

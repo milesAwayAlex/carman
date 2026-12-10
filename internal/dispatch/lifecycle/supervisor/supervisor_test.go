@@ -823,8 +823,8 @@ func TestR2TheFirstTurnSaysAnItemsGiver(t *testing.T) {
 
 // TestR9TheFirstTurnSaysWhoseWordsItsTaskTracesTo (ADR new-root-giver):
 // beside who gave it, the first turn says whose words its task traces to,
-// as the dispatcher recorded it: the owner's typed turn, or a peer's
-// message; a task with none recorded says nothing of it.
+// as the dispatcher recorded it, its root token first: the owner's typed
+// turn, or a peer's message; a task with none recorded says unknown.
 func TestR9TheFirstTurnSaysWhoseWordsItsTaskTracesTo(t *testing.T) {
 	at := time.Date(2026, 1, 2, 22, 31, 0, 0, time.UTC)
 	for _, c := range []struct {
@@ -833,8 +833,8 @@ func TestR9TheFirstTurnSaysWhoseWordsItsTaskTracesTo(t *testing.T) {
 	}{
 		{&message.Request{Root: message.RootOwner, Cause: message.CauseTyped, In: "director/main", At: at}, "\nRequest from: owner (typed in director/main, 2026-01-02 22:31 UTC)\n"},
 		{&message.Request{Root: "message:agent/assistant", Cause: message.CauseMessage, From: "session/0123456789", In: "director/main", At: at},
-			"\nRequest from: a message from agent/assistant (sent by session/01234567 to director/main, 2026-01-02 22:31 UTC)\n"},
-		{nil, ""},
+			"\nRequest from: message:agent/assistant (a message from agent/assistant, sent by session/01234567 to director/main, 2026-01-02 22:31 UTC)\n"},
+		{nil, "\nRequest from: unknown (its task was made before requests were recorded)\n"},
 	} {
 		s, d, h := newSupervisor(t, runner.Start)
 		d.reply.Task.Creator, d.reply.Task.OnBehalf, d.reply.Task.Request = "agent/director", "owner", c.r
@@ -843,7 +843,7 @@ func TestR9TheFirstTurnSaysWhoseWordsItsTaskTracesTo(t *testing.T) {
 		if !strings.Contains(p, "Given by: agent/director on behalf of owner\n") {
 			t.Errorf("who gave it:\n%s", p)
 		}
-		if c.want == "" && strings.Contains(p, "Request from:") || c.want != "" && !strings.Contains(p, c.want) {
+		if !strings.Contains(p, c.want) {
 			t.Errorf("want %q in:\n%s", c.want, p)
 		}
 	}

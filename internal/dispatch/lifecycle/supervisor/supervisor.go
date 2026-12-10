@@ -843,11 +843,14 @@ func (s *Supervisor) prompt(first bool, msgs message.Taken) string {
 		case t.Creator != "":
 			fmt.Fprintf(&b, "Given by: %s%s\n", t.Creator, prefixed(" on behalf of ", t.OnBehalf))
 		}
+		// Whose words it traces to, as the dispatcher knows it, not as
+		// the brief says (ADR new-root-giver): its root first, as
+		// recorded; unknown for a task made before it was.
+		req := message.Unknown("its task was made before requests were recorded")
 		if t.Request != nil {
-			// Whose words it traces to, as the dispatcher knows it, not as
-			// the brief says (ADR new-root-giver).
-			fmt.Fprintf(&b, "Request from: %s\n", t.Request.Words(time.Now()))
+			req = *t.Request
 		}
+		fmt.Fprintf(&b, "Request from: %s\n", req.Words(time.Now()))
 		if t.Follows != "" {
 			fmt.Fprintf(&b, "Follows: task %s, finished (dispatcher task show %s; a question about its work is a follow-up, a message to its session)\n", t.Follows, t.Follows)
 		}
