@@ -261,7 +261,9 @@ func (s *Service) Spend(ctx context.Context, session string, from, to time.Time)
 		a.Spent = &w
 		return nil
 	})
-	if errors.Is(err, errNoKey) {
+	if errors.Is(err, errNoKey) || errors.Is(err, ErrNotFound) {
+		// No terminal open at it, or not a session of the lifecycle (one
+		// on his machine): no key to spend.
 		return nil
 	}
 	return err
