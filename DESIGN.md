@@ -1056,8 +1056,10 @@ seconds, from the records alone:
   `backup.repository` and `backup.secret`), read back whole and compared
   with the volume, recorded (`Session.Cold`: repository, snapshot, bytes) and
   deleted. Without a backup store nothing goes cold. The read-back is a
-  `restic restore` into the Job's scratch directory (the root disk, room
-  for one copy of the volume at a time), every file's SHA-256 compared
+  `restic restore` into the Job's scratch directory (the root disk, its
+  size limit twice the volume's size; a read-back that would pass it, or
+  leave less than `sessions.tierScratchReserve` free on the disk, is not
+  started, and the copy is tried again later), every file's SHA-256 compared
   with the volume's, the restored tree then removed: restore fetches a
   pack's blobs together, where `restic dump` fetched each in a request of
   its own (hours for a volume of tens of thousands of files). A copy kept

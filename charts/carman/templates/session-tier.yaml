@@ -80,6 +80,9 @@ spec:
                 # termination message, before the deadline deletes the pod.
                 - name: SESSION_TIER_SECONDS
                   value: {{ .Values.sessions.tierDeadlineSeconds | quote }}
+                # What a read-back leaves free on the node's disk.
+                - name: SESSION_SCRATCH_RESERVE
+                  value: {{ .Values.sessions.tierScratchReserve | default "0" | quote }}
                 # Each restic's connections to the store (few: a forwarder
                 # in front of it may drop many new ones at once).
                 {{- if not (hasKey (.Values.backup.env | default dict) "BACKUP_CONNECTIONS") }}

@@ -1121,6 +1121,12 @@ sessions:
   # Job's start, and waits for a lock (backup.env BACKUP_RETRY_LOCK, 20m) no
   # longer.
   tierDeadlineSeconds: 3600
+  # A copy is read back by restoring it on the node's disk (the Job's
+  # scratch, at most twice sessions.volume.size): a read-back that would
+  # leave less than this free on that disk is not started, and the copy is
+  # tried again later, rather than fill the disk past the kubelet's
+  # eviction line.
+  tierScratchReserve: 12Gi
   # How many of those steps (a copy, a restore, an archive's Jobs, a forget)
   # run at once; past it one waits its turn, on record and not as a
   # failure, a restore (a wake waits for it) first. Each restic opens

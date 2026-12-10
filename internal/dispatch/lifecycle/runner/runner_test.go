@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"carman/internal/cachetrim"
 	"carman/internal/dispatch"
 	"carman/internal/dispatch/kube"
 	"carman/internal/dispatch/lifecycle/records"
@@ -606,6 +607,17 @@ func TestR6_Volumes(t *testing.T) {
 	if e["BACKUP_REPOSITORY"] != "s3:x" || e["SESSION_SCRATCH"] != "/scratch" || e["SESSION_ID"] != sid || c["args"] != nil ||
 		!strings.Contains(string(mounts), `{"mountPath":"/session","name":"session","readOnly":true}`) || c["terminationMessagePolicy"] != "FallbackToLogsOnError" {
 		t.Errorf("volume job: env %v, mounts %s, container %v", e, mounts, c)
+	}
+	// Its empty scratch, on the node's disk, is bounded at twice a
+	// session volume's size, and the job told so.
+	size := h.runner.VolumeSize
+	if size == "" {
+		size = "5Gi"
+	}
+	n, _ := cachetrim.ParseSize(size)
+	vols, _ := json.Marshal(kube.Dig(job, "spec", "template", "spec", "volumes"))
+	if want := strconv.FormatInt(2*n, 10); e[EnvScratchLimit] != want || !strings.Contains(string(vols), `{"emptyDir":{"sizeLimit":"`+want+`"},"name":"scratch"}`) {
+		t.Errorf("the scratch's limit: told %q, volumes %s; want %s", e[EnvScratchLimit], vols, want)
 	}
 	if err := h.runner.RunOnVolume(ctx, VolumeJob{Name: "copy-2", Command: []string{"x"}, Env: map[string]string{"AGENT_NAME": "y"}}); err == nil {
 		t.Error("a variable the template sets was taken")

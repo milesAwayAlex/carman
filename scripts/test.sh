@@ -1223,6 +1223,9 @@ if command -v helm >/dev/null; then
     # It is told its Job's deadline, to fail before it saying why.
     grep -A1 'name: SESSION_TIER_SECONDS' <<<"$tiered" | grep -q 'value: "3600"' && grep -q 'activeDeadlineSeconds: 3600' <<<"$tiered" ||
         { echo "the session tiers' Job does not tell session-tier its deadline" >&2; exit 1; }
+    # A read-back keeps room free on the node's disk.
+    grep -A1 'name: SESSION_SCRATCH_RESERVE' <<<"$tiered" | grep -q 'value: "12Gi"' ||
+        { echo "session-tier is not told what a read-back leaves free on the node's disk" >&2; exit 1; }
     # Copies one at a time, each restic with few connections to the store;
     # the nightly backup's restic too.
     grep -A1 'name: DISPATCHER_SESSION_TIER_JOBS' <<<"$tiered" | grep -q 'value: "1"' &&
