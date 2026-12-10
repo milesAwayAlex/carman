@@ -105,6 +105,10 @@ type Change struct {
 	// Session is the session that added an item, where an agent that may
 	// add (ADR 0095) said one; checked to be its own.
 	Session string `json:"session,omitempty"`
+	// Root is whose words the item traces to, as the dispatcher found it
+	// when the item was added, or when another than the owner's token
+	// changed its words (ADR 0127); only it sets it.
+	Root *message.Request `json:"root,omitempty"`
 }
 
 // Item is something to be done under a priority.
@@ -136,10 +140,15 @@ type Item struct {
 	// AddedBy is who added it: the owner, place/NAME, or agent/NAME for
 	// an agent the installation lets add on the owner's behalf, with the
 	// session it said (AddedSession).
-	AddedBy      string    `json:"added_by,omitempty"`
-	AddedSession string    `json:"added_session,omitempty"`
-	Added        time.Time `json:"added"`
-	Changed      time.Time `json:"changed"`
+	AddedBy      string `json:"added_by,omitempty"`
+	AddedSession string `json:"added_session,omitempty"`
+	// Root is whose words it traces to (ADR 0127): the owner's,
+	// or the turn of the session that added it, and the weaker of that
+	// and the turn of any but his token that changed its words since; nil
+	// for an item added before it was recorded.
+	Root    *message.Request `json:"root,omitempty"`
+	Added   time.Time        `json:"added"`
+	Changed time.Time        `json:"changed"`
 	// Held is why the queue does not start it now, where it runs items by
 	// itself and holds this one (cmd/dispatcher/queue.go); not kept.
 	Held  string `json:"held,omitempty"`
@@ -200,6 +209,10 @@ type Service struct {
 	// Session says whether a session is the calling agent's own, where
 	// an agent names the session that adds an item; nil: not checked.
 	Session func(ctx context.Context, c message.Caller, session string) error
+	// RootOf is whose words the current turn of the session that adds an
+	// item traces to (ADR 0127); nil: the owner's for his own,
+	// else unknown.
+	RootOf func(ctx context.Context, c message.Caller, session string) message.Request
 	// Held says why an item that waits is not started now, where
 	// something starts items by itself (the queue); empty when it would
 	// be, or when nothing does.
@@ -429,13 +442,23 @@ func (s *Service) fold(ctx context.Context) (*state, error) {
 				}
 				it, ok := st.items[c.ID]
 				if !ok {
-					it = &Item{ID: c.ID, Priority: c.Priority, State: Waiting, Added: r.Time, AddedBy: c.Who, AddedSession: c.Session, order: r.Seq}
+					it = &Item{ID: c.ID, Priority: c.Priority, State: Waiting, Added: r.Time, AddedBy: c.Who, AddedSession: c.Session, Root: c.Root, order: r.Seq}
 					st.items[c.ID] = it
 					st.count[c.Priority]++
 				}
 				it.Changed = r.Time
 				if c.Title != "" {
 					it.Title = c.Title
+				}
+				if ok && c.Root != nil {
+					// Its words changed by another than the owner's token
+					// (Change): whose they are now is the weaker.
+					was := message.Unknown("item " + it.ID + " was added before requests were recorded")
+					if it.Root != nil {
+						was = *it.Root
+					}
+					w := message.Weakest(was, *c.Root)
+					it.Root = &w
 				}
 				if ok && c.Priority != "" {
 					it.Priority = c.Priority
@@ -610,6 +633,7 @@ func (s *Service) change(ctx context.Context, c message.Caller, by string, ch Ch
 		return Item{}, err
 	}
 	ch.Who = by
+	ch.Root = nil // the dispatcher's to say, as an item is added
 	switch ch.State {
 	case "", Waiting, Started, Done, Dropped, Failed:
 	default:
@@ -660,6 +684,10 @@ func (s *Service) change(ctx context.Context, c message.Caller, by string, ch Ch
 		}
 	}
 	if ch.ID == "" {
+		// Whose words it traces to (ADR 0127), before the
+		// session the owner's machine named is let go.
+		r := s.rootOf(ctx, c, ch.Session)
+		ch.Root = &r
 		grant, adds := s.Adders[c.Agent]
 		adds = adds && !owns(c) && grant.Items > 0
 		if !owns(c) && !adds {
@@ -726,6 +754,12 @@ func (s *Service) change(ctx context.Context, c message.Caller, by string, ch Ch
 		if !ok {
 			return Item{}, fmt.Errorf("%w: no item %s", ErrNotFound, ch.ID)
 		}
+		if strings.TrimSpace(ch.Title) != "" && !c.Owner {
+			// New words by anyone but his token: the item is theirs too,
+			// the latest that is not his (ADR 0127).
+			r := s.rootOf(ctx, c, ch.Session)
+			ch.Root = &r
+		}
 		ch.Session = ""
 		if ch.Budget != 0 {
 			return Item{}, fmt.Errorf("%w: an item's budget is named when it is added", ErrInvalid)
@@ -781,4 +815,23 @@ func (s *Service) record(ctx context.Context, typ, subject string, seq int64, da
 		return fmt.Errorf("%w: %s was changed by another at the same moment; look and say again", ErrInvalid, subject)
 	}
 	return nil
+}
+
+// rootOf is whose words an item added by the caller traces to: the
+// owner's for his; for one his machine or an agent adds, the current turn
+// of the session it names, where that session is the caller's own.
+func (s *Service) rootOf(ctx context.Context, c message.Caller, session string) message.Request {
+	now := s.now()
+	if c.Owner {
+		return message.OwnerToken(now)
+	}
+	if session != "" && s.Session != nil {
+		if err := s.Session(ctx, c, session); err != nil {
+			session = ""
+		}
+	}
+	if s.RootOf != nil {
+		return s.RootOf(ctx, c, session)
+	}
+	return message.Unknown("what began the turn that added it is not known here")
 }

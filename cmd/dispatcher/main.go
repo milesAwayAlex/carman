@@ -1133,6 +1133,8 @@ func serve(ctx context.Context) error {
 		logger.Info("agents may add to the owner's list on his behalf", "adders", priorities.Adders)
 	}
 	if messages != nil {
+		// Whose words an item traces to, as it is added (ADR 0127).
+		priorities.RootOf = messages.RequestOf
 		priorities.Session = func(ctx context.Context, c message.Caller, session string) error {
 			_, ok, err := messages.Act(ctx, c, session)
 			if err == nil && !ok {

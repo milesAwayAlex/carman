@@ -174,3 +174,34 @@ func TestR10GoListsWhenAConversationWasVisited(t *testing.T) {
 		}
 	}
 }
+
+// TestR9GoAndTopSayWhoseWordsATaskTracesTo (ADR 0127): carman
+// go's list and carman top's row say a session's task's request root, as
+// the dispatcher recorded it, in full: top's where its cut does not reach;
+// a conversation's too, and a task from before it was recorded says
+// unknown.
+func TestR9GoAndTopSayWhoseWordsATaskTracesTo(t *testing.T) {
+	now := time.Now()
+	for _, c := range []struct {
+		lp   message.LifecyclePeer
+		want string
+	}{
+		{message.LifecyclePeer{Task: "t1209-2235-bfa76869", TaskState: "open", Tier: "hot", Title: "Merge the branch the reviews passed", Request: "message:agent/assistant"}, "request message:agent/assistant"},
+		{message.LifecyclePeer{Task: "t1209-2235-bfa76869", TaskState: "open", Tier: "hot", Request: "owner"}, "request owner"},
+		{message.LifecyclePeer{Task: "t1209-2235-bfa76869", TaskState: "open", Tier: "hot", Request: "place/mac", Conversation: "main"}, "request place/mac"},
+		{message.LifecyclePeer{Task: "t1209-2235-bfa76869", TaskState: "open", Tier: "hot"}, "request unknown"},
+	} {
+		lp := c.lp
+		s := session{ID: "0123456789abcdef", Agent: "director", Running: true, State: "busy", Lifecycle: &lp}
+		if got := s.row(now); !strings.Contains(got, c.want) {
+			t.Errorf("top's row, %+v: %q", c.lp, got)
+		}
+		if got := s.line(now); !strings.Contains(got, c.want) {
+			t.Errorf("go's list, %+v: %q", c.lp, got)
+		}
+	}
+	// A session of no task says none.
+	if got := (session{ID: "0123456789abcdef", Agent: "assistant", Running: true, State: "idle"}).row(now); strings.Contains(got, "request") {
+		t.Errorf("a session of no task: %q", got)
+	}
+}

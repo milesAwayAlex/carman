@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"carman/internal/dispatch"
+	"carman/internal/dispatch/message"
 )
 
 // The states of a task. Done, failed and cancelled are finished.
@@ -124,6 +125,11 @@ type Task struct {
 	// giver, apart from its creator, the owner (ADR 0117).
 	AddedBy      string `json:"added_by,omitempty"`
 	AddedSession string `json:"added_session,omitempty"`
+	// Request is whose words it traces to, and how the dispatcher knows
+	// it, as it was made (ADR 0127): from the caller's token
+	// and what began the turn of the session that made it, never from
+	// its brief. Nil for a task made before it was recorded.
+	Request *message.Request `json:"request,omitempty"`
 	// Routine is the routine a schedule's tick made it to run (its
 	// brief is the routine's name, its first turn the routine run as
 	// cmem routine runs it, and its session's pod finishes it when that
@@ -349,6 +355,10 @@ type Session struct {
 	// interactively in its pod (ADR 0104); nil when none
 	// has. The pod is not suspended meanwhile.
 	Attached *Attachment `json:"attached,omitempty"`
+	// AttachAsked is the latest ask to go to it, by the owner or his
+	// machine, as the dispatcher gave the pod to go to, not yet taken by
+	// a terminal that pod opened.
+	AttachAsked *Asked `json:"attach_asked,omitempty"`
 	// Yield: its pod is asked to end if idle, for another's attach.
 	Yield *Yield `json:"yield,omitempty"`
 }
@@ -359,7 +369,49 @@ type Session struct {
 type Attachment struct {
 	Pod string    `json:"pod"`
 	At  time.Time `json:"at"`
+	// By is who asked to go to it, as the dispatcher recorded the ask
+	// (AttachAsked) shortly before the pod said its terminal opened:
+	// owner or place/NAME; empty when nobody asked through the dispatcher
+	// (ADR 0127).
+	By string `json:"by,omitempty"`
+	// Keys: the terminal that asked says, with the asker's token, each
+	// key at it that submits a prompt (carman go); Pressed are those not
+	// yet taken by a prompt of its harness, the latest maxPressed within
+	// KeyFor (ADR 0127).
+	Keys    bool        `json:"keys,omitempty"`
+	Pressed []time.Time `json:"pressed,omitempty"`
+	// Spent is when the keys were pressed that fit prompts that contested
+	// each other (Service.Spend): none pressed from its first to its
+	// last is kept, said already or said later.
+	Spent *Span `json:"spent,omitempty"`
 }
+
+// Span is a span of time, From to To, both in it.
+type Span struct {
+	From time.Time `json:"from"`
+	To   time.Time `json:"to"`
+}
+
+// Has says at is in the span.
+func (p *Span) Has(at time.Time) bool {
+	return p != nil && !at.Before(p.From) && !at.After(p.To)
+}
+
+// Asked is who asked the dispatcher to go to a session, when, and the
+// pod it gave them to go to.
+type Asked struct {
+	By  string    `json:"by"`
+	At  time.Time `json:"at"`
+	Pod string    `json:"pod,omitempty"`
+	// Keys: the asker's terminal says each key that submits a prompt
+	// (Attachment.Keys).
+	Keys bool `json:"keys,omitempty"`
+}
+
+// AttachAskedFor is how long an ask to go to a session is taken for the
+// terminal its pod opens next, once the dispatcher has given the pod to
+// go to: as long as reaching a running pod's terminal takes.
+const AttachAskedFor = 2 * time.Minute
 
 // HandoverAsk is the dispatcher's request for a hand-over.
 type HandoverAsk struct {

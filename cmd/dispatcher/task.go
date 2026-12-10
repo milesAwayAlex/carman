@@ -423,6 +423,12 @@ func printShown(w io.Writer, sh records.Shown, now time.Time) {
 		}
 	}
 	fmt.Fprintf(w, ", %s ago\n", ageShort(now.Sub(t.Created)))
+	// Whose words it traces to (ADR 0127).
+	if t.Request != nil {
+		fmt.Fprintf(w, "  request from %s\n", t.Request.Words(now))
+	} else {
+		fmt.Fprintf(w, "  request from unknown (made before requests were recorded)\n")
+	}
 	if t.Parent != "" {
 		fmt.Fprintf(w, "  child of %s (depth %d)", t.Parent, t.Depth)
 		if t.Settled != "" {

@@ -572,6 +572,11 @@ func (s session) row(now time.Time) string {
 	if !s.Seen.IsZero() {
 		heard = "heard from " + ago(now.Sub(s.Seen))
 	}
+	// Whose words its task traces to, first in what is not cut (ADR
+	// 0127).
+	if r := s.request(); r != "" {
+		heard = r + prefixedBy(heard) + heard
+	}
 	// Who opened it, in the words there is room for.
 	if s.OpenedBy != "" {
 		heard += prefixedBy(heard) + "opened by " + s.OpenedBy

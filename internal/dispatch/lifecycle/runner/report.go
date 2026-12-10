@@ -229,7 +229,11 @@ func (r *Runner) Report(ctx context.Context, agent, pod string, rep Report) (any
 		detail["by"] = rep.Reason
 		change = func(x *Session) error {
 			x.Tier, x.Activity = records.TierPod, records.Idle
-			records.Attach(x, &records.Attachment{Pod: pod, At: now})
+			// Whose terminal it is: who asked the dispatcher to go to it,
+			// lately; the pod's own word says only that one opened.
+			at := records.Attaching(x, pod, now)
+			detail["asked_by"], detail["keys"] = at.By, at.Keys
+			records.Attach(x, at)
 			x.Visited = now
 			return nil
 		}

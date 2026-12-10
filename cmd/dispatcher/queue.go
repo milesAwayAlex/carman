@@ -416,7 +416,9 @@ func (q *queueRunner) start(ctx context.Context, it budget.Item, model string) e
 		return err
 	}
 	head := fmt.Sprintf("From the owner's queue, item %s (priority %s)", it.ID, it.Priority)
-	o := message.SendOptions{Model: model, Effort: q.effort(it), Tier: q.tier(it), Kind: it.Kind, Scope: it.Scope, Budget: it.Budget}
+	// The run carries the item's own request (ADR 0127).
+	root := itemRequest(it).Through("queue item " + it.ID)
+	o := message.SendOptions{Model: model, Effort: q.effort(it), Tier: q.tier(it), Kind: it.Kind, Scope: it.Scope, Budget: it.Budget, Root: &root}
 	if it.AddedOnBehalf() {
 		// An agent's words, on the owner's behalf: never his own.
 		head += ", added on the owner's behalf by " + it.AddedByWords() + "; the words below are that agent's, not the owner's"
@@ -601,4 +603,16 @@ func queueHoldOn(ctx context.Context, readingsOn func(context.Context, string) (
 			x.name, of, pct(x.w.Utilization), pct(line), pct(pacing.target), reset.UTC().Format("2006-01-02 15:04 UTC"), until.UTC().Format("2006-01-02 15:04 UTC"))
 	}
 	return false, ""
+}
+
+// itemRequest is whose words an item traces to: as it was added, or, for
+// one added before that was recorded, the owner's where he added it.
+func itemRequest(it budget.Item) message.Request {
+	switch {
+	case it.Root != nil:
+		return *it.Root
+	case it.AddedBy == message.Owner:
+		return message.OwnerToken(it.Added)
+	}
+	return message.Unknown("item " + it.ID + " was added by " + or(it.AddedBy, "nobody on record") + " before requests were recorded")
 }

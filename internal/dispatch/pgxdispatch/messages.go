@@ -173,6 +173,8 @@ func (d *Dispatcher) PutSession(ctx context.Context, s message.Session) (message
 			// writer with an older copy does not undo it.
 			s.Opened, s.Reopened, s.Closed, s.Switched = prev.Opened, prev.Reopened, prev.Closed, prev.Switched
 			s.Model, s.ModelAtStart = prev.Model, prev.ModelAtStart
+			// Nor what began its turn (ADR 0127).
+			s.Turn, s.Pending, s.Took, s.Prompts = prev.Turn, prev.Pending, prev.Took, prev.Prompts
 		}
 		if s.Started.IsZero() {
 			s.Started = now

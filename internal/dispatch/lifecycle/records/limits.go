@@ -181,7 +181,10 @@ func (s *Service) tellDecision(ctx context.Context, t Task, why string) {
 	}
 	body = fmt.Sprintf("Your decision child %s (%s) was escalated to the owner by its session: %s\nIt waits for him. Go on with what does not depend on it, or wait for it (dispatcher task state %s waiting 'the owner, on decision %s'); its end wakes you.",
 		t.ID, t.Title, why, t.Parent, t.ID)
-	if err := s.Tell(ctx, to, body); err != nil {
+	// It quotes the child's session: the dispatcher's word, carrying what
+	// the child did (ADR 0127).
+	r := s.woke(ctx, message.RootDispatcher, "the escalation of decision child "+t.ID, t)
+	if err := s.tellCarrying(ctx, to, body, r, false); err != nil {
 		s.log("a parent was not told of its decision child's escalation", "task", t.ID, "error", err)
 	}
 }
@@ -611,7 +614,10 @@ func (s *Service) tellHeld(ctx context.Context, t Task, words string, h Handover
 		end = fmt.Sprintf("To end it instead: dispatcher task settle %s cancel 'WHY'.", t.ID)
 	}
 	body := fmt.Sprintf("%s %s\n\n%s\n\n%s %s", what, how, strings.TrimSpace(h.Text), give, end)
-	if err := s.Tell(ctx, to, body); err != nil {
+	// It quotes the task's session: the dispatcher's word, carrying what
+	// the task did (ADR 0127).
+	r := s.woke(ctx, message.RootDispatcher, "the hand-over of task "+t.ID, t)
+	if err := s.tellCarrying(ctx, to, body, r, false); err != nil {
 		s.log("a held task was not told to whoever gives it more", "task", t.ID, "to", to, "error", err)
 	}
 }
