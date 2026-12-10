@@ -186,12 +186,12 @@ type InodeFigures struct {
 
 // Recovered is a node.disk.recovered's data.
 type Recovered struct {
-	Node   string    `json:"node"`
+	Node       string    `json:"node"`
 	Free       uint64    `json:"free"`
 	Above      uint64    `json:"above"`
 	Inodes     bool      `json:"inodes,omitempty"`
 	Filesystem string    `json:"filesystem,omitempty"`
-	At     time.Time `json:"at"`
+	At         time.Time `json:"at"`
 }
 
 // Unread is a node.disk.unread's data. Why is the kind of failure in words
