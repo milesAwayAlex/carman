@@ -35,7 +35,8 @@ dispatcher task progress ID 'LINE'
 dispatcher task state ID open|waiting|escalated ['WHAT']
 dispatcher task handover ID --file FILE|-     (or the hand-over as words)
 dispatcher task extend ID [--budget TOKENS] [--deadline 2h|TIME] [--children N] [--strongest N]
-                     (the owner; a parent's session for its child, from its own remainder)
+                     (the owner; a parent's session for its child, from its own remainder;
+                      the agent that made a top-level task, a budget within its addsBudget or a deadline)
 dispatcher task ask ID [--budget TOKENS] [--deadline 2h|TIME] [--children N] [--strongest N] 'WHAT IS DONE, WHAT IS LEFT, WHY'
                      (its own session: to its parent's session, or the owner)
 A finished task is not reopened: a message to its session is a follow-up,

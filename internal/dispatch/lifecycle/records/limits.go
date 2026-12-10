@@ -15,7 +15,8 @@ import (
 // parent's session for a child and the owner only for a top-level task,
 // told with the session's status. A session asks for more itself (Ask),
 // and a parent's session gives a child more from its own remainder
-// (Grant).
+// (Grant); the agent that made a top-level task on the owner's behalf
+// gives it more within its addsBudget (ADR new-maker-extends).
 
 // AskEvery is how often a task's session may ask for more while it has
 // not been given any.
@@ -328,7 +329,9 @@ func (s *Service) Ask(ctx context.Context, c message.Caller, session, id string,
 
 // Grant gives a task more: the owner or his machine anything, its parent's
 // session a later budget or deadline from what the parent has left, or
-// more children up to what the parent may have itself. A task held after
+// more children up to what the parent may have itself; the agent that made
+// a top-level task on his behalf, from any session of it, a later budget
+// within its addsBudget or a later deadline (ADR new-maker-extends). A task held after
 // a hand-over at a limit, or at the cap of hand-overs, goes on in a new
 // session started with that hand-over once no limit holds it (its own nor
 // an ancestor's); held at the cap, it goes on when given nothing. Held
@@ -343,14 +346,15 @@ func (s *Service) Grant(ctx context.Context, c message.Caller, session, id strin
 		return Task{}, fmt.Errorf("%w: a budget is a number of weighted tokens, and children a number", ErrInvalid)
 	}
 	var next string
-	var byParent bool
+	var byParent, byMaker bool
 	t, err := s.act(ctx, id, func(tx Tx, t *Task) (string, map[string]any, error) {
 		if Finished(t.State) {
 			return "", nil, fmt.Errorf("%w: task %s is %s", ErrInvalid, t.ID, t.State)
 		}
 		byParent = !a.owns && a.task != "" && a.task == t.Parent
-		if !a.owns && !byParent {
-			return "", nil, fmt.Errorf("%w: a task is given more by the owner, his machine, or its parent task's session", ErrForbidden)
+		byMaker = !a.owns && !byParent && s.maker(*t) == a.who
+		if !a.owns && !byParent && !byMaker {
+			return "", nil, fmt.Errorf("%w: a task is given more by the owner, his machine, or its parent task's session; a top-level task an agent made on his behalf, also by a session of that agent, within its addsBudget (ADR new-maker-extends)", ErrForbidden)
 		}
 		held := heldForMore(*t)
 		if m.empty() && !held {
@@ -359,6 +363,11 @@ func (s *Service) Grant(ctx context.Context, c message.Caller, session, id strin
 		now := tx.Now()
 		if byParent {
 			if err := s.parentMay(tx, *t, m, now); err != nil {
+				return "", nil, err
+			}
+		}
+		if byMaker {
+			if err := s.makerMay(tx, a, *t, m); err != nil {
 				return "", nil, err
 			}
 		}
@@ -390,6 +399,9 @@ func (s *Service) Grant(ctx context.Context, c message.Caller, session, id strin
 		}
 		if byParent {
 			data["by_parent"] = true
+		}
+		if byMaker {
+			data["by_maker"] = true
 		}
 		what := "let it go on"
 		if !m.empty() {
@@ -424,7 +436,7 @@ func (s *Service) Grant(ctx context.Context, c message.Caller, session, id strin
 	if m.lifts() {
 		withdrawn = s.withdrawUnder(ctx, t.ID)
 		notify := message.Owner
-		if byParent {
+		if (byParent || byMaker) && a.session != "" {
 			notify = message.SessionAddress(a.session)
 		}
 		if held := s.continueUnder(ctx, t.ID); len(held) > 0 && s.Tell != nil {
@@ -436,8 +448,10 @@ func (s *Service) Grant(ctx context.Context, c message.Caller, session, id strin
 	}
 	if next == "" && !withdrawn && !m.empty() {
 		as := "" // the owner's grant counts against nobody
-		if byParent {
+		if byParent || byMaker && a.session != "" {
 			as = message.SessionAddress(a.session)
+		} else if byMaker {
+			as = a.who // a job agent's pod, with no session: its agent's count
 		}
 		if held := s.tellGiven(ctx, t, a.who, as, m); held != "" {
 			return t, &Held{To: message.SessionAddress(latest(t)), Why: held}
@@ -491,6 +505,65 @@ func (s *Service) parentMay(tx Tx, t Task, m More, now time.Time) error {
 	}
 	if m.Children > s.childLimit(p) {
 		return fmt.Errorf("%w: a parent gives a child at most the children it may have itself (%d)", ErrInvalid, s.childLimit(p))
+	}
+	return nil
+}
+
+// maker is the agent (agent/NAME) that made a top-level task on the
+// owner's behalf, which may give it more within its addsBudget (ADR
+// new-maker-extends); "" for any other task: a child, one the owner, his
+// machine or the dispatcher made (a queue item's task among them, whoever
+// added the item), and an attended agent's (ADR 0118).
+func (s *Service) maker(t Task) string {
+	if t.Parent != "" || t.Conversation() || !strings.HasPrefix(t.Creator, "agent/") || t.OnBehalf != message.Owner {
+		return ""
+	}
+	if _, ok := s.Attended[t.Agent]; ok {
+		return ""
+	}
+	return t.Creator
+}
+
+// makerMay checks what the agent that made a top-level task gives it: a
+// budget or a deadline only, not to a task its session works under, and a
+// budget more than it has, within the agent's addsBudget as it would be
+// counted making the task now. The refusal names the room that is left.
+func (s *Service) makerMay(tx Tx, a actor, t Task, m More) error {
+	if m.empty() {
+		return fmt.Errorf("%w: the agent that made a task gives it a budget or a deadline; a task held at the cap of hand-overs goes on as it is when the owner lets it", ErrInvalid)
+	}
+	if m.Children > 0 || m.Hard > 0 {
+		return fmt.Errorf("%w: the agent that made a top-level task gives it a budget or a deadline; more children are the owner's to give: dispatcher task ask %s --children N|--strongest N 'WHY' from its session", ErrForbidden, t.ID)
+	}
+	for id, n := a.task, 0; id != "" && n <= t.Depth+64; n++ {
+		if id == t.ID {
+			return fmt.Errorf("%w: a session gives no more to the task it works under (task %s); ask for it: dispatcher task ask %s --budget N|--deadline T 'WHY'", ErrForbidden, t.ID, a.task)
+		}
+		u, ok, err := tx.Task(id)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			break
+		}
+		id = u.Parent
+	}
+	grant := s.Creators[strings.TrimPrefix(a.who, "agent/")]
+	if grant.Items <= 0 {
+		return fmt.Errorf("%w: %s no longer adds work on the owner's behalf (addsItems on its entry), so task %s is the owner's to give more: ask him", ErrForbidden, a.who, t.ID)
+	}
+	if m.Budget <= 0 {
+		return nil
+	}
+	if m.Budget <= t.Budget {
+		return fmt.Errorf("%w: the agent that made a task gives it more, not less: task %s's budget is %d", ErrInvalid, t.ID, t.Budget)
+	}
+	if grant.Budget > 0 && m.Budget > grant.Budget {
+		room := max(grant.Budget-t.Budget, 0)
+		if room == 0 {
+			return fmt.Errorf("%w: a budget of %d weighted tokens for task %s is more than the installation lets %s give a task it makes on the owner's behalf (addsBudget: %d), and its budget of %d leaves no room; ask the owner", ErrForbidden, m.Budget, t.ID, a.who, grant.Budget, t.Budget)
+		}
+		return fmt.Errorf("%w: a budget of %d weighted tokens for task %s is more than the installation lets %s give a task it makes on the owner's behalf (addsBudget: %d); its budget is %d, so there is room for %d more: give at most --budget %d, or ask the owner", ErrForbidden, m.Budget, t.ID, a.who, grant.Budget, t.Budget, room, grant.Budget)
 	}
 	return nil
 }
@@ -604,6 +677,9 @@ func (s *Service) tellHeld(ctx context.Context, t Task, words string, h Handover
 	give := fmt.Sprintf("To let it go on: dispatcher task extend %s --budget N (its whole new budget) or --deadline T; its next session starts with this hand-over.", t.ID)
 	if capped {
 		give = fmt.Sprintf("To let it go on as it is: dispatcher task extend %s; its next session starts with this hand-over.", t.ID)
+	}
+	if mk := s.maker(t); mk != "" && !capped && to == message.Owner {
+		give += fmt.Sprintf(" %s, which made it on your behalf, may give it that too, a budget within its addsBudget (ADR new-maker-extends).", mk)
 	}
 	end := fmt.Sprintf("To end it instead: dispatcher task cancel %s 'WHY'.", t.ID)
 	if to != message.Owner {

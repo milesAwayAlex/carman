@@ -1041,7 +1041,7 @@ func (s *Service) route(ctx context.Context, m Message, lifted bool) (string, er
 		if task, held, err := s.Lifecycle.Held(ctx, x.ID); err != nil {
 			return "", err
 		} else if held {
-			reason := fmt.Sprintf("for session %s, which handed task %s over; no session has taken it yet (it waits for more: its parent's session gives a child more, the owner a top-level task, with dispatcher task extend %s): it is sent on to the session that does",
+			reason := fmt.Sprintf("for session %s, which handed task %s over; no session has taken it yet (it waits for more: its parent's session gives a child more, the owner (or the agent that made it) a top-level task, with dispatcher task extend %s): it is sent on to the session that does",
 				short(x.ID), task, task)
 			_, err := s.Store.Claim(ctx, s.waiting(m.ID, "handed-over", Wait{Reason: reason}))
 			return reason, err
