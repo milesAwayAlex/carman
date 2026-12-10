@@ -194,7 +194,11 @@ It marks the rest "for the owner", and passes a question the dreamer
 marked `(the owner's word)` on untouched. It answers once with
 `dispatcher reply`, then finishes its task. If it ends its turn without
 replying, the supervisor sends its last words as the answer. The answer
-goes to the dreamer's session.
+goes to the dreamer's session. A run that gave no answer gives the
+dreamer nothing: a turn that said nothing, or that stopped at the
+plan's usage limit, sends the questions on to the owner (below), and a
+turn that failed otherwise (its pod cut mid-turn, an error) leaves them
+open for the answer that may still come.
 
 **Only the first answer counts.** An answer to the questions counts when
 it comes back to the dreamer's session that asked, from a session of the
@@ -204,8 +208,10 @@ questions, once, and an answer routed again finds its own claim. Another
 session of the same agent, a second answer, and an answer after the
 questions went on to the owner wait, as any agent's answer does (ADR
 0101). The questions are not sent again after a usage limit (`--again-
-after-limit`): the answer that the limit's stop gave counts, resumes the
-dreamer, and the dreamer sends the owner what is left.
+after-limit`): the stop sends them on to the owner. Its words ("Not
+done: ... stopped at the plan's usage limit ... sent again at ...") are
+never the answer: told to the dreamer, they would count, close the
+questions and resume it on a promise the dispatcher does not keep.
 
 **Resuming the dreamer.** By then the dreamer's task has finished: the
 questions are sent at the end of the routine's turn. The answer that
@@ -221,6 +227,8 @@ the answerer), once, with why, in each of these cases:
 
 - no task of the answerer could be made of them (the task waits, or is
   refused, when routed);
+- the answering run stopped at the plan's usage limit, or ended its turn
+  without saying anything, before it answered;
 - the answer that counts does not resume the dreamer;
 - no answer came by the deadline. At the deadline the dispatcher's
   minute's look also ends the answering task if it is still open: done

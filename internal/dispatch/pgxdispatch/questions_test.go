@@ -250,3 +250,145 @@ func TestR2TheDreamersQuestionsGoToTheAnsweringAgentFirst(t *testing.T) {
 		t.Errorf("a late answer: %+v, closes %v", res, lc.closes)
 	}
 }
+
+// questionsBench is an installation whose dreamer's questions go to the
+// answering agent life, the dreamer's task finished once it asked.
+type questionsBench struct {
+	s    *message.Service
+	cl   *fakeCluster
+	inst *Dispatcher
+	lc   *answeringLifecycle
+	dr   message.Caller
+	now  *time.Time
+}
+
+func newQuestionsBench(t *testing.T) *questionsBench {
+	t.Helper()
+	s, cl, inst := messaging(t)
+	now := time.Now().UTC()
+	s.Now = func() time.Time { return now }
+	cl.agents["life"] = message.AgentInfo{Name: "life", Class: "agent-life", Deadline: time.Hour}
+	cl.agents["dreamer"] = message.AgentInfo{Name: "dreamer", Class: "dreamer", Deadline: time.Hour}
+	lc := &answeringLifecycle{fakeLifecycle: &fakeLifecycle{ended: map[string]bool{}, finished: map[string]bool{}, refuse: map[string]string{}, timeout: time.Hour},
+		of: map[string]string{}}
+	s.Lifecycle = lc
+	s.Questions = message.Questions{Answerer: "life", PerDay: 10, Budget: 1_000_000, WithinMinutes: 60}
+	s.Writers = map[string][]string{"life": {"dreamer"}}
+	dr := pod("dreamer", "dreamer-pod")
+	cl.set(dr.Pod, true)
+	if err := s.Present(context.Background(), dr, message.Presence{Session: "sess-dream", Name: "consolidate", Kind: "headless", State: message.Busy}); err != nil {
+		t.Fatal(err)
+	}
+	return &questionsBench{s: s, cl: cl, inst: inst, lc: lc, dr: dr, now: &now}
+}
+
+const benchQuestions = "The consolidate routine has questions for you (session sess-dre)\n\n1. Which entry holds the grant?\n"
+
+// ask sends the dreamer's questions, and gives the session that answers
+// them, running.
+func (b *questionsBench) ask(t *testing.T, session string) (message.Message, message.Caller) {
+	t.Helper()
+	ctx := context.Background()
+	res, err := b.s.SendWith(ctx, b.dr, "sess-dream", "owner", benchQuestions, "", message.SendOptions{Kind: message.KindQuestions})
+	if err != nil || res.State == "refused" {
+		t.Fatalf("the dreamer's questions: %+v %v", res, err)
+	}
+	m := sentMessage(t, b.inst, res.ID)
+	if m.Answerer != "life" {
+		t.Fatalf("not to the answerer: %+v", m)
+	}
+	c := pod("life", session+"-pod")
+	b.cl.set(c.Pod, true)
+	if err := b.s.Present(ctx, c, message.Presence{Session: session, Kind: "headless", State: message.Busy}); err != nil {
+		t.Fatal(err)
+	}
+	b.lc.of[session] = m.ID
+	return m, c
+}
+
+// finish ends the dreamer's task (its session's turn) after it asked.
+func (b *questionsBench) finish(t *testing.T) {
+	t.Helper()
+	if err := b.s.Present(context.Background(), b.dr, message.Presence{Session: "sess-dream", Kind: "headless", State: message.Ended}); err != nil {
+		t.Fatal(err)
+	}
+	b.cl.set(b.dr.Pod, false)
+	b.lc.finished["sess-dream"] = true
+}
+
+// toOwner says whether the questions went on to the owner, once, saying why.
+func (b *questionsBench) toOwner(t *testing.T, q message.Message, why string) {
+	t.Helper()
+	recs, _ := b.inst.OfTypeAbout(context.Background(), message.TypeSent, "own-"+q.ID)
+	if len(recs) != 1 {
+		t.Errorf("questions %s sent on to the owner %d times, want once saying %q", q.ID, len(recs), why)
+		return
+	}
+	m := sentMessage(t, b.inst, "own-"+q.ID)
+	if m.To != message.Owner || m.From != "session/sess-dream" || !strings.HasPrefix(m.Body, benchQuestions) || !strings.Contains(m.Body, why) {
+		t.Errorf("not to the owner, saying %q: %+v", why, m)
+	}
+}
+
+// TestR2AnAnsweringRunThatGaveNoAnswerIsNotTheAnswer (ADR
+// new-dreamer-answers; second review, S-C): what a run of the answering
+// agent ended with is not the answer that counts when it is no answer. A
+// turn that said nothing, and a stop at the plan's usage limit (resending
+// on or not), send the questions on to the owner at once, and the dreamer
+// is not resumed on them; the questions are not sent again after the
+// reset. A failed turn (its pod cut, an error) leaves them open: the
+// answer that comes after it still counts.
+func TestR2AnAnsweringRunThatGaveNoAnswerIsNotTheAnswer(t *testing.T) {
+	b := newQuestionsBench(t)
+	ctx := context.Background()
+	b.s.AgainAfterLimit = true
+	silent, a1 := b.ask(t, "sess-a1")
+	limit, a2 := b.ask(t, "sess-a2")
+	cut, a3 := b.ask(t, "sess-a3")
+	b.finish(t)
+
+	// Silent: the owner has the questions, the dreamer is not resumed.
+	if res, err := b.s.Answer(ctx, a1, "sess-a1", silent.ID, message.TurnSaidNothing, false); err != nil || res.To != message.Owner {
+		t.Fatalf("a turn that said nothing: %+v %v", res, err)
+	}
+	b.toOwner(t, silent, "ended its turn without an answer")
+
+	// The usage limit: the same, and not sent again.
+	words := "You've hit your limit · resets 10:40am (UTC)"
+	if res, err := b.s.Answer(ctx, a2, "sess-a2", limit.ID, words, true); err != nil || res.To != message.Owner {
+		t.Fatalf("a stop at the limit: %+v %v", res, err)
+	}
+	b.toOwner(t, limit, "stopped at the plan's usage limit before it answered")
+	recs, _ := b.inst.OfTypeAbout(ctx, message.TypeLimited, limit.ID)
+	if len(recs) != 1 || strings.Contains(string(recs[0].Data), `"again"`) {
+		t.Errorf("the stop's record: %v", recs)
+	}
+	*b.now = b.now.Add(25 * time.Hour)
+	if err := b.s.SendAgain(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if recs, _ := b.inst.OfTypeAbout(ctx, message.TypeResent, limit.ID); len(recs) != 0 {
+		t.Error("the questions were sent again after the limit's reset")
+	}
+	*b.now = b.now.Add(-25 * time.Hour)
+	if len(b.lc.resumed) != 0 || len(b.lc.closes) != 0 {
+		t.Fatalf("the dreamer was resumed on no answer: %v %v", b.lc.resumed, b.lc.closes)
+	}
+
+	// A failed turn: nothing to the dreamer, nothing to the owner; the
+	// answer after it counts.
+	if res, err := b.s.Answer(ctx, a3, "sess-a3", cut.ID, "The session's pod was ended during the turn; the session goes on.", true); err != nil || res.State != "waiting" {
+		t.Fatalf("a failed turn: %+v %v", res, err)
+	}
+	if recs, _ := b.inst.OfTypeAbout(ctx, message.TypeSent, "own-"+cut.ID); len(recs) != 0 || len(b.lc.resumed) != 0 {
+		t.Fatalf("a failed turn was taken for an answer: owner %d, resumed %v", len(recs), b.lc.resumed)
+	}
+	res, err := b.s.Send(ctx, a3, "sess-a3", "", "1. Settled: values.yaml:242.", cut.ID)
+	if err != nil || len(b.lc.closes) != 1 || b.lc.closes[0] != res.ID {
+		t.Fatalf("the answer after a failed turn: %+v %v, closes %v", res, err, b.lc.closes)
+	}
+	// A late answer of the silent one's session waits.
+	if res, err := b.s.Send(ctx, a1, "sess-a1", "", "1. Settled after all.", silent.ID); err != nil || len(b.lc.closes) != 1 {
+		t.Errorf("an answer after the questions went on: %+v %v, closes %v", res, err, b.lc.closes)
+	}
+}

@@ -1355,11 +1355,25 @@ func (s *Service) Answer(ctx context.Context, c Caller, session, id, body string
 			return s.limited(ctx, c, session, id, body, reset)
 		}
 	}
+	said := strings.TrimSpace(body) != "" && body != TurnSaidNothing
+	if failed || !said {
+		// The answering agent's run that gave no answer: its words are
+		// not one (ADR new-dreamer-answers).
+		if orig, ok, err := s.message(ctx, id); err != nil {
+			return Result{}, err
+		} else if ok && orig.Answerer != "" {
+			return s.notAnswered(ctx, orig, failed)
+		}
+	}
 	if strings.TrimSpace(body) == "" {
 		body = "(The run started for this message ended without saying anything.)"
 	}
 	return s.Send(ctx, c, session, "", body, id)
 }
+
+// TurnSaidNothing is what a lifecycle session's supervisor answers for a
+// turn that ended without a word.
+const TurnSaidNothing = "(The session's turn ended without saying anything.)"
 
 // agents are the agents by name: those the cluster has a job for, and those
 // that have had a session here (an interactive agent has no job).

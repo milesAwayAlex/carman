@@ -1343,7 +1343,9 @@ which are the weakest parts. Three things are meant to keep that manageable:
   session, once (`own-ID`, `instead`), where no task could be made of
   them, where the counted answer does not resume the dreamer, and where
   no answer came by the deadline, when the answering task still open is
-  ended too; they are not sent again after a usage limit. The dreamer
+  ended too; also where the answering run stopped at the usage limit or
+  said nothing (never sent again; its words are not the answer), while
+  a turn that failed otherwise leaves them open for the answer to come. The dreamer
   checks the evidence, acts on what it checked, and sends the owner what
   is left in one message, which his reply answers as before. An agent's
   answer is never recorded as his word.

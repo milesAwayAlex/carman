@@ -627,7 +627,7 @@ func (s *Supervisor) turn(ctx context.Context, prompt string, answer []string) (
 		s.logf("the turn did not run: %v", err)
 		body, failed = "The session's turn did not finish: "+err.Error(), true
 	} else if body == "" {
-		body = "(The session's turn ended without saying anything.)"
+		body = message.TurnSaidNothing
 	}
 	// Cut by the pod's end (a drain, its deadline, deleted) while the
 	// session goes on: failed, whatever the killed harness said, and taken

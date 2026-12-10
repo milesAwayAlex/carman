@@ -244,6 +244,39 @@ func (s *Service) questionsToOwner(ctx context.Context, orig Message, why string
 	return err
 }
 
+// notAnswered is a run of the answering agent that ended with no answer
+// (ADR new-dreamer-answers): its turn failed, or it said nothing. Those
+// words are not an answer: sent to the dreamer, they would count as the
+// first, close the questions and resume it on nothing. A turn that said
+// nothing sends the questions on to the owner now. A failed one leaves
+// them open: the dispatcher wakes the session again (a pod cut mid-turn
+// goes on), its answer may still come, and the deadline sends them on if
+// it does not. (A stop at the usage limit is limited's.)
+func (s *Service) notAnswered(ctx context.Context, orig Message, failed bool) (Result, error) {
+	if failed {
+		return Result{ID: orig.ID, To: orig.From, State: "waiting",
+			Detail: "the answering agent's turn failed, which is not an answer: the questions stay with it until " + orig.Due.UTC().Format(time.RFC3339) + ", then go on to the owner"}, nil
+	}
+	return s.questionsOnward(ctx, orig, "no answer", "the answering agent "+orig.Answerer+" ended its turn without an answer")
+}
+
+// questionsOnward closes the dreamer's questions sent to the answering
+// agent, as how says, and sends them on to the owner, saying why; where
+// they were closed already (answered, or sent on), it does nothing.
+func (s *Service) questionsOnward(ctx context.Context, orig Message, how, why string) (Result, error) {
+	closed, err := s.closeQuestions(ctx, orig.ID, questionsClosed{Owner: how})
+	if err != nil {
+		return Result{}, err
+	}
+	if !closed {
+		return Result{ID: orig.ID, To: orig.From, State: "answered", Detail: why + "; its questions were closed already"}, nil
+	}
+	if err := s.questionsToOwner(ctx, orig, why); err != nil {
+		return Result{}, err
+	}
+	return Result{ID: "own-" + orig.ID, To: Owner, State: "delivered", Detail: why + "; the questions went on to the owner"}, nil
+}
+
 // questionsLooked is how long after their due time questions are looked
 // at: a dispatcher down longer than that does not send them on.
 const questionsLooked = 7 * 24 * time.Hour
