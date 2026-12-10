@@ -14,7 +14,7 @@ import (
 
 const kib = 1 << 10
 
-var now = time.Date(2026, 12, 9, 22, 0, 0, 0, time.UTC)
+var now = time.Date(2026, 1, 5, 10, 0, 0, 0, time.UTC)
 
 func put(t *testing.T, path string, size int, age time.Duration) string {
 	t.Helper()

@@ -630,11 +630,25 @@ func (n *Notifier) Compose(ctx context.Context, r dispatch.Record) (Notice, bool
 		if json.Unmarshal(r.Data, &d) != nil {
 			return no, false
 		}
-		no.Urgency, no.Importance = "today", "normal"
+		// Told at once, as a crossing is: a watch that goes blind may do so
+		// as the disk fills (the kubelet itself can lose the disk's
+		// figures), and of high importance when its last reading was
+		// already under a line.
+		no.Urgency, no.Importance = "now", "normal"
 		no.Title = "The node disk watch cannot read the nodes' free space"
-		no.Text = fmt.Sprintf("Since %s the dispatcher has not read the nodes' free disk space: %s. Until it can, a disk that fills is not told. "+
-			"It needs nodes: list and nodes/stats: get for its account (dispatcher.disk) and the kubelets' port reachable from its pod. What it was told: %s.",
-			at(d.Since), line(d.Why, 200), n.deploy("dispatch log --type "+disk.TypeUnread))
+		no.Text = fmt.Sprintf("Since %s the dispatcher has not read the nodes' free disk space: %s. Until it can, a disk that fills is not told. ",
+			at(d.Since), line(d.Why, 200))
+		if l := d.Last; l != nil {
+			no.Text += fmt.Sprintf("Its last reading, at %s (%s before this), was %s free", at(l.At), ago(d.At.Sub(l.At)), gib(l.Free))
+			if l.Under > 0 {
+				no.Importance = "high"
+				no.Title = fmt.Sprintf("The node disk watch cannot read the nodes' free space, last seen at %s", gib(l.Free))
+				no.Text += fmt.Sprintf(", already under the line of %s", gib(l.Under))
+			}
+			no.Text += ". "
+		}
+		no.Text += fmt.Sprintf("It needs nodes: list and nodes/stats: get for its account (dispatcher.disk) and the kubelets' port reachable from its pod. What it was told: %s.",
+			n.deploy("dispatch log --type "+disk.TypeUnread))
 		if len(d.Read) > 0 {
 			no.Text += fmt.Sprintf(" It still reads %d node(s).", len(d.Read))
 		}
@@ -642,6 +656,15 @@ func (n *Notifier) Compose(ctx context.Context, r dispatch.Record) (Notice, bool
 		return no, false
 	}
 	return no, true
+}
+
+// ago is a duration for a person, to the minute.
+func ago(d time.Duration) string {
+	d = d.Round(time.Minute)
+	if d < time.Hour {
+		return fmt.Sprintf("%d min", int(d.Minutes()))
+	}
+	return fmt.Sprintf("%dh%02d", int(d.Hours()), int(d.Minutes())%60)
 }
 
 // gib is a size of a disk for a person.

@@ -72,7 +72,7 @@ func (r *fakeReader) Read(context.Context) ([]Reading, error) {
 	var out []Reading
 	for n, f := range r.free {
 		// The image filesystem holds the least: the lowest is told.
-		out = append(out, Reading{Node: n, FS: []FS{{Name: "node", Available: f + 5*gib, Capacity: 189 * gib}, {Name: "image", Available: f, Capacity: 189 * gib}}})
+		out = append(out, Reading{Node: n, FS: []FS{{Name: "node", Available: f + 5*gib, Capacity: 200 * gib}, {Name: "image", Available: f, Capacity: 200 * gib}}})
 	}
 	return out, r.err
 }
@@ -176,7 +176,7 @@ func TestR10_DiskWatchTellsNothingTwiceAcrossARestart(t *testing.T) {
 func TestR10_DiskWatchThatCannotReadIsTold(t *testing.T) {
 	log := &fakeLog{}
 	r := &fakeReader{free: map[string]uint64{}, err: &kube.APIError{Code: 403, Message: "forbidden"}}
-	clock := time.Date(2026, 12, 9, 22, 0, 0, 0, time.UTC)
+	clock := time.Date(2026, 1, 5, 10, 0, 0, 0, time.UTC)
 	w := &Watch{Log: log, Reader: r, Below: []uint64{25 * gib}, UnreadAfter: 15 * time.Minute, Now: func() time.Time { return clock }}
 	pass := func(n int) {
 		for i := 0; i < n; i++ {
@@ -347,7 +347,7 @@ func TestR10_DiskWatchSurvivesChangedLinesAndLostMarks(t *testing.T) {
 	}
 
 	log = &fakeLog{}
-	clock := time.Date(2026, 12, 9, 22, 0, 0, 0, time.UTC)
+	clock := time.Date(2026, 1, 5, 10, 0, 0, 0, time.UTC)
 	r.err = errors.New("down")
 	w = &Watch{Log: log, Reader: r, Below: []uint64{25 * gib}, Now: func() time.Time { return clock }}
 	w.Pass(context.Background())
@@ -387,5 +387,104 @@ func TestR10_DiskWatchReadLessOftenThanUnreadAfterStillTells(t *testing.T) {
 		if n := len(log.of(TypeUnread)); n != 0 {
 			t.Errorf("every %v: one failure after a long gap is told as unread", every)
 		}
+	}
+}
+
+// TestR10_UnreadSaysTheLastReading: the unread event carries the lowest
+// last reading of the nodes it no longer reads, with the line it was then
+// under, for the notice to say how near the disk was.
+func TestR10_UnreadSaysTheLastReading(t *testing.T) {
+	log := &fakeLog{}
+	r := &fakeReader{free: map[string]uint64{"n1": 14 * gib}}
+	clock := time.Date(2026, 1, 5, 10, 0, 0, 0, time.UTC)
+	w := &Watch{Log: log, Reader: r, Below: []uint64{25 * gib, 15 * gib}, Now: func() time.Time { return clock }}
+	w.Pass(context.Background())
+	read := clock
+	r.free, r.err = nil, errors.New("the kubelet: an answer of 500")
+	for range 5 {
+		clock = clock.Add(5 * time.Minute)
+		if err := w.Pass(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	u := log.of(TypeUnread)
+	if len(u) != 1 {
+		t.Fatalf("unread told %d times", len(u))
+	}
+	var d Unread
+	json.Unmarshal(u[0].Data, &d)
+	if d.Last == nil || d.Last.Free != 14*gib || !d.Last.At.Equal(read) || d.Last.Under != 15*gib || d.Last.Node != "n1" {
+		t.Errorf("the last reading: %+v", d.Last)
+	}
+}
+
+// TestR10_APartialSummaryIsNotARead: a kubelet's summary that names a
+// filesystem without its free space or size (the node's own missing, a
+// runtime's filesystem with only its use, a capacity of nought) counts as
+// a node not read, told as unread after UnreadAfter in words that say
+// which; what the summary does give still counts for the lines.
+func TestR10_APartialSummaryIsNotARead(t *testing.T) {
+	var body string
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/nodes":
+			u, _ := url.Parse("https://" + r.Host)
+			fmt.Fprintf(w, `{"items":[{"metadata":{"name":"node-a"},"status":{"addresses":[{"type":"InternalIP","address":%q}],"daemonEndpoints":{"kubeletEndpoint":{"Port":%s}}}}]}`, u.Hostname(), u.Port())
+		case "/stats/summary":
+			fmt.Fprint(w, body)
+		}
+	}))
+	defer srv.Close()
+	k := Kubelet{Client: &kube.Client{Base: srv.URL, HTTP: srv.Client()}}
+	const good = `{"availableBytes":10000000000,"capacityBytes":200000000000}`
+	for _, c := range []struct {
+		name, body, why string
+		fs          int
+	}{
+		{"the node's without its figures", `{"node":{"fs":{"usedBytes":5},"runtime":{"imageFs":` + good + `}}}`, "the kubelet's filesystem", 1},
+		{"no node filesystem", `{"node":{"runtime":{"imageFs":` + good + `}}}`, "the kubelet's filesystem", 1},
+		{"the image filesystem with its use only", `{"node":{"fs":` + good + `,"runtime":{"imageFs":{"usedBytes":7}}}}`, "the container images' filesystem", 1},
+		{"a capacity of nought", `{"node":{"fs":` + good + `,"runtime":{"containerFs":{"availableBytes":0,"capacityBytes":0}}}}`, "the containers' filesystem", 1},
+		{"nothing at all", `{"node":{}}`, "the kubelet's filesystem", 0},
+	} {
+		body = c.body
+		got, err := k.Read(context.Background())
+		if err == nil {
+			t.Errorf("%s: read as whole", c.name)
+		} else if !strings.Contains(Why(err), c.why) {
+			t.Errorf("%s: %v, %q", c.name, err, Why(err))
+		}
+		if len(got) != min(c.fs, 1) || (c.fs > 0 && (len(got[0].FS) != c.fs || len(got[0].Missing) != 1)) {
+			t.Errorf("%s: readings %+v", c.name, got)
+		}
+	}
+	body = `{"node":{"fs":` + good + `,"runtime":{"imageFs":` + good + `}}}`
+	if got, err := k.Read(context.Background()); err != nil || len(got) != 1 || len(got[0].Missing) != 0 {
+		t.Errorf("a whole summary: %+v %v", got, err)
+	}
+
+	// Through the watch: the node's filesystem gone from the summary while
+	// the image filesystem is under a line.
+	body = `{"node":{"fs":{"usedBytes":5},"runtime":{"imageFs":` + good + `}}}`
+	log := &fakeLog{}
+	clock := time.Date(2026, 1, 5, 10, 0, 0, 0, time.UTC)
+	w := &Watch{Log: log, Reader: k, Below: []uint64{25 * gib}, Now: func() time.Time { return clock }}
+	for range 4 {
+		if err := w.Pass(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		clock = clock.Add(5 * time.Minute)
+	}
+	if n := len(log.of(TypeLow)); n != 1 {
+		t.Errorf("the filesystem it could read: %d low events, want 1", n)
+	}
+	u := log.of(TypeUnread)
+	if len(u) != 1 {
+		t.Fatalf("a partial summary for 15 minutes: unread told %d times, want once", len(u))
+	}
+	var d Unread
+	json.Unmarshal(u[0].Data, &d)
+	if len(d.Read) != 0 || !strings.Contains(d.Why, "the kubelet's filesystem") {
+		t.Errorf("the unread event: %+v", d)
 	}
 }

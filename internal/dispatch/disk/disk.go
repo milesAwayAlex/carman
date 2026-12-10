@@ -73,6 +73,10 @@ type Reading struct {
 	Node    string   `json:"node"`
 	FS      []FS     `json:"fs"`
 	Holders []Holder `json:"holders,omitempty"`
+	// Missing are the filesystems the summary named without their free
+	// space or size (node, image, container): the reading is of the others
+	// only, and the watch counts the node as not read.
+	Missing []string `json:"missing,omitempty"`
 }
 
 // Lowest is the filesystem with the least free space.
@@ -121,7 +125,20 @@ type Unread struct {
 	Error string    `json:"error"`
 	Since time.Time `json:"since"`
 	Read  []string  `json:"read,omitempty"` // the nodes that were read
-	At    time.Time `json:"at"`
+	// Last is the lowest of the last readings the watch had of the nodes
+	// it cannot read now, if it had one: a watch that goes blind near a
+	// line is as urgent as a crossing.
+	Last *LastReading `json:"last,omitempty"`
+	At   time.Time    `json:"at"`
+}
+
+// LastReading is a node's free space when it was last read.
+type LastReading struct {
+	Node string    `json:"node"`
+	Free uint64    `json:"free"`
+	At   time.Time `json:"at"`
+	// Under is the lowest line it was under then; zero for none.
+	Under uint64 `json:"under,omitempty"`
 }
 
 // Log is what the watch needs of the dispatcher.
@@ -167,6 +184,24 @@ type state struct {
 	// LastPass is when a pass last ended: a failure that follows a long
 	// gap (the dispatcher was down) is counted from now.
 	LastPass time.Time `json:"last_pass,omitempty"`
+}
+
+// last is the lowest last reading of a node not in read.
+func (st *state) last(read map[string]bool) *LastReading {
+	var out *LastReading
+	for name, ns := range st.Nodes {
+		if read[name] || ns.At.IsZero() {
+			continue
+		}
+		if out == nil || ns.Free < out.Free {
+			l := &LastReading{Node: name, Free: ns.Free, At: ns.At}
+			if len(ns.Under) > 0 {
+				l.Under = slices.Min(ns.Under)
+			}
+			out = l
+		}
+	}
+	return out
 }
 
 // ParseLines reads the lines as the chart writes them (25Gi,15Gi), and
@@ -264,9 +299,14 @@ func (w *Watch) Pass(ctx context.Context) error {
 		}
 		if !st.UnreadTold && now.Sub(*st.FailingSince) >= after {
 			u := Unread{Why: Why(rerr), Error: rerr.Error(), Since: *st.FailingSince, At: now}
+			read := map[string]bool{}
 			for _, r := range readings {
-				u.Read = append(u.Read, r.Node)
+				if len(r.Missing) == 0 {
+					u.Read = append(u.Read, r.Node)
+					read[r.Node] = true
+				}
 			}
+			u.Last = st.last(read)
 			if err := emit(fmt.Sprintf("%s/%d", TypeUnread, st.Unread+1), TypeUnread, "", u); err != nil {
 				return err
 			}

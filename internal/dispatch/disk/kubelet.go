@@ -105,7 +105,11 @@ func (k Kubelet) Read(ctx context.Context) ([]Reading, error) {
 		r, err := k.node(ctx, n.Metadata.Name, "https://"+net.JoinHostPort(addr, strconv.Itoa(port))+"/stats/summary")
 		if err != nil {
 			errs = append(errs, fmt.Errorf("node %s: %w", n.Metadata.Name, err))
-			continue
+			if len(r.FS) == 0 {
+				continue
+			}
+			// A summary that lacks a filesystem's figures: what it has
+			// still counts, and the node is not read.
 		}
 		out = append(out, r)
 	}
@@ -139,19 +143,28 @@ func (k Kubelet) node(ctx context.Context, name, url string) (Reading, error) {
 		return Reading{}, fmt.Errorf("the kubelet's summary: %w", err)
 	}
 	r := Reading{Node: name}
-	add := func(fsName string, f *fsStats) {
-		if f == nil || f.AvailableBytes == nil || f.CapacityBytes == nil {
+	// The node's filesystem is the one the kubelet's eviction watches
+	// first, and is always there: missing, it is not read. The runtime's
+	// are there where they are filesystems of their own; one named without
+	// its figures is not read either.
+	add := func(fsName string, f *fsStats, always bool) {
+		if f == nil && !always {
+			return
+		}
+		if f == nil || f.AvailableBytes == nil || f.CapacityBytes == nil || *f.CapacityBytes == 0 {
+			r.Missing = append(r.Missing, fsName)
 			return
 		}
 		r.FS = append(r.FS, FS{Name: fsName, Available: *f.AvailableBytes, Capacity: *f.CapacityBytes})
 	}
-	add("node", s.Node.FS)
+	add("node", s.Node.FS, true)
 	if rt := s.Node.Runtime; rt != nil {
-		add("image", rt.ImageFs)
-		add("container", rt.ContainerFs)
+		add("image", rt.ImageFs, false)
+		add("container", rt.ContainerFs, false)
 	}
-	if len(r.FS) == 0 {
-		return r, errors.New("the kubelet's summary has no filesystem")
+	var partial error
+	if len(r.Missing) > 0 {
+		partial = missingError{r.Missing}
 	}
 	for _, p := range s.Pods {
 		if p.Ephemeral != nil && p.Ephemeral.UsedBytes != nil && *p.Ephemeral.UsedBytes > 0 {
@@ -164,7 +177,14 @@ func (k Kubelet) node(ctx context.Context, name, url string) (Reading, error) {
 		most = 3
 	}
 	r.Holders = r.Holders[:min(len(r.Holders), most)]
-	return r, nil
+	return r, partial
+}
+
+// missingError is a summary that names filesystems without their figures.
+type missingError struct{ fs []string }
+
+func (e missingError) Error() string {
+	return "the kubelet's summary has no free space or size for the filesystem(s): " + strings.Join(e.fs, ", ")
 }
 
 // listError is a failure to list the nodes from the API server.
@@ -182,6 +202,7 @@ func Why(err error) string {
 	var netErr net.Error
 	var opErr *net.OpError
 	var list listError
+	var missing missingError
 	if errors.As(err, &list) {
 		switch {
 		case errors.As(err, &api) && (api.Code == http.StatusForbidden || api.Code == http.StatusUnauthorized):
@@ -205,6 +226,13 @@ func Why(err error) string {
 		return "a kubelet's port could not be reached from the dispatcher's pod"
 	case strings.Contains(err.Error(), "no address"):
 		return "the cluster names a node with no address"
+	case errors.As(err, &missing):
+		names := map[string]string{"node": "the kubelet's", "image": "the container images'", "container": "the containers'"}
+		var fs []string
+		for _, f := range missing.fs {
+			fs = append(fs, names[f])
+		}
+		return "a kubelet's stats summary does not give the free space of " + strings.Join(fs, " and ") + " filesystem"
 	default:
 		return "a kubelet's answer could not be read"
 	}

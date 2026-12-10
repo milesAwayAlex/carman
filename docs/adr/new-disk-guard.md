@@ -143,11 +143,17 @@ each line of `dispatcher.disk.below` (`25Gi`, `15Gi`).
   emits the same ID again, which the log keeps once, and a deeper line
   crossed after such a pass has an ID of its own.
 - **A watch that cannot read is told.** Failing to read for fifteen
-  minutes (refused, unreachable, a certificate the CA did not sign) is
-  `node.disk.unread`, told once until it reads again, in words of the
-  failure's kind; the error itself, which may name addresses, stays in the
-  log (ADR 0048). A failure after a gap longer than that (the dispatcher
-  was down) is counted from then. The first reading after each start is recorded as
+  minutes (refused, unreachable, a certificate the CA did not sign, a
+  summary that names a filesystem without its free space or size, or has
+  no node filesystem) is `node.disk.unread`, told once until it reads
+  again, in words of the failure's kind; the error itself, which may name
+  addresses, stays in the log (ADR 0048). What a partial summary does give
+  still counts for the lines. The notice is told at once (`now`), as a
+  crossing is, since the kubelet can lose the disk's figures as it fills;
+  it gives the last reading of the nodes it no longer reads and its age,
+  and is of high importance when that reading was already under a line. A
+  failure after a gap longer than fifteen minutes and two of the watch's
+  intervals (the dispatcher was down) is counted from then. The first reading after each start is recorded as
   `node.disk.watched`, which says the watch reads, and what.
 - Notices are subject to `dispatcher.notices.enabled` as every other:
   withheld (`notice.withheld`) while it is off.
@@ -199,9 +205,12 @@ either.
   passes, a deeper crossing after a lost mark, the unread watch told
   once, and the kubelet read through a TLS server standing for both the API
   server and a kubelet (the token, the CA, a refusal, a certificate for
-  another address).
+  another address, a summary lacking a filesystem's figures), a watch read
+  less often than fifteen minutes that still tells it cannot read, and the
+  last reading in the unread event.
 - `internal/dispatch/notice`: the notices' words, and that an unread
-  watch's notice carries no address.
+  watch's notice carries no address, is told at once, and is of high
+  importance with its last reading under a line.
 - `internal/chartcheck`: with the values unset nothing of either is in the
   render (the chart's values, every file of `deploy/values`, an
   installation with a standing agent, lifecycle sessions sharing caches and
