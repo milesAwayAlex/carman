@@ -1,12 +1,14 @@
 # 0117: A lead agent runs the owner's work headless, and the desk hands it tasks
 
-Status: Proposed (2026-12-08). Amended by ADR new-owner-approval-policy
-(proposed): merging and changing production are no longer his alone
-(section 3), nor merging a matter for the brief's words (section 7). Amends ADR 0079 and ADR 0095 (the queue's
+Status: Proposed (2026-12-08). Amends ADR 0079 and ADR 0095 (the queue's
 one agent; what an agent's message to a lifecycle agent may start; a
 ceiling on the budget an agent names), ADR 0099 (who is told of a
 top-level task's end) and ADR 0047 (an agent's own sessions writing to it
 by name). Uses ADR 0115 as it stands. Amended by ADR
+new-owner-approval-policy (proposed): merging and changing production are
+no longer his alone (section 3 and the Consequences), a production
+operation may be handed to a child (section 7), and merging is not a
+matter for the brief's words (section 7). Amended by ADR
 0120 (proposed): one that names no budget is given the
 `addsBudget` ceiling, not the lesser of it and `sessions.messageBudget`. Revised twice on 2026-12-08 after
 reviews (see "Considered" and "The reviews' findings").
