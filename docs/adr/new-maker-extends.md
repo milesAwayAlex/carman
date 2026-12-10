@@ -51,7 +51,13 @@ already allowed the agent to give a task that much on his behalf.
    strongest model, stay the owner's. A task held at the cap of
    hand-overs goes on as it is when the owner lets it, not the maker. A
    task held at its budget or deadline goes on when the maker's grant
-   lifts the limit, as with the owner's grant.
+   lifts the limit, as with the owner's grant, but the maker's grant does
+   not reset the count of hand-overs the cap counts: it counts from when
+   the owner (or a parent's session) last let the task go on. A task
+   handed over as many times as the cap since then is the owner's to let
+   go on, whether the cap or a limit holds it; otherwise a maker's later
+   deadline at each hold would let a looping task go on without end. The
+   maker gives a later deadline, not an earlier one.
 
 4. **What stays as it is.**
    - A child: its parent's session gives it more, as before, whoever made
@@ -66,7 +72,9 @@ already allowed the agent to give a task that much on his behalf.
      where the entry became attended later.
    - The task's own session, and a session of a task under it, give it
      nothing: an agent's top-level task for itself would otherwise raise
-     its own budget. They ask, as before (`dispatcher task ask`).
+     its own budget. They ask, as before (`dispatcher task ask`). A call
+     that names no session is refused while any live session of the agent
+     works under the task.
 
 5. **Recorded and counted as now.** `lifecycle.task.extended` says `by`
    (`agent/NAME`) and `by_maker: true`; the task's interventions name the

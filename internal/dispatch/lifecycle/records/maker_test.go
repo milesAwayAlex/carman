@@ -145,8 +145,21 @@ func TestR7OnlyTheMakerGivesATopLevelTaskMoreAndOnlyItsOwn(t *testing.T) {
 	if _, err := s.Grant(ctx, desk, oks.ID, own.ID, More{Budget: 2000}); !errors.Is(err, ErrForbidden) || !strings.Contains(err.Error(), "the task it works under") {
 		t.Errorf("a session under it: %v", err)
 	}
+	// Nor its pod with no session said, while a session of it works under it.
+	if _, err := s.Grant(ctx, desk, "", own.ID, More{Budget: 2000}); !errors.Is(err, ErrForbidden) || !strings.Contains(err.Error(), "the task it works under") {
+		t.Errorf("no session said, a live session under it: %v", err)
+	}
 	if got := must[Task](t)(s.Grant(ctx, desk, "sess-d", own.ID, More{Budget: 2000})); got.Budget != 2000 {
 		t.Errorf("another session of the desk: %d", got.Budget)
+	}
+
+	// A later deadline, not an earlier one.
+	later := time.Now().Add(72 * time.Hour).UTC().Truncate(time.Second)
+	if got := must[Task](t)(s.Grant(ctx, desk, "sess-d", made.ID, More{Deadline: later})); !got.Deadline.Equal(later) {
+		t.Errorf("a later deadline: %s", got.Deadline)
+	}
+	if _, err := s.Grant(ctx, desk, "sess-d", made.ID, More{Deadline: later.Add(-time.Hour)}); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "a later deadline") {
+		t.Errorf("an earlier deadline: %v", err)
 	}
 
 	// An attended agent's task stays the owner's.
@@ -162,5 +175,82 @@ func TestR7OnlyTheMakerGivesATopLevelTaskMoreAndOnlyItsOwn(t *testing.T) {
 	// The owner gives anything still.
 	if got := must[Task](t)(s.Grant(ctx, owner, "", made.ID, More{Budget: 900_000, Children: 9})); got.Budget != 900_000 || got.ChildLimit != 9 {
 		t.Errorf("the owner: %d, %d", got.Budget, got.ChildLimit)
+	}
+}
+
+// TestR7TheMakerDoesNotLiftTheCapOfHandOvers (review of ADR
+// new-maker-extends, must-fix): a top-level task held at the cap of
+// hand-overs is the owner's to let go on; its maker's later deadline or
+// budget is refused, and the task stays held. A maker's grant that lifts a
+// limit does not reset the count, so a task handed over that many times
+// since the owner last let it go on is the owner's whatever held it.
+func TestR7TheMakerDoesNotLiftTheCapOfHandOvers(t *testing.T) {
+	s, _, _ := leadService(t)
+	ctx := context.Background()
+	s.MaxHandovers = 1
+	s.Creators["desk"] = budget.Grant{Items: 9, Budget: 50_000}
+	desk, lead := agent("desk"), agent("lead")
+	tk := must[Task](t)(s.Create(ctx, desk, NewTask{Title: "lead it", Done: "d", Agent: "lead", Budget: 2000, Session: "sess-made"}))
+	ls := running(t, s, tk, "vol-l")
+	tk = must[Task](t)(s.Handover(ctx, lead, ls.ID, tk.ID, "first"))
+	ls = running(t, s, tk, "vol-l")
+	tk = must[Task](t)(s.Handover(ctx, lead, ls.ID, tk.ID, "second"))
+	if tk.State != Escalated || !strings.Contains(tk.Waits, "sessions.handover.max: 1") {
+		t.Fatalf("at the cap: %s %q", tk.State, tk.Waits)
+	}
+	for _, m := range []More{{Deadline: time.Now().Add(48 * time.Hour)}, {Budget: 3000}} {
+		_, err := s.Grant(ctx, desk, "sess-other", tk.ID, m)
+		if !errors.Is(err, ErrForbidden) || !strings.Contains(err.Error(), "the owner lets it go on") {
+			t.Errorf("the maker gave %s at the cap: %v", m.words(), err)
+		}
+		t.Logf("refusal: %v", err)
+	}
+	if _, err := s.Grant(ctx, desk, "", tk.ID, More{Deadline: time.Now().Add(48 * time.Hour)}); !errors.Is(err, ErrForbidden) {
+		t.Errorf("the maker's pod with no session at the cap: %v", err)
+	}
+	got, _, _ := s.Store.Task(ctx, tk.ID)
+	if got.State != Escalated || len(got.Sessions) != 2 || got.HandoverBase != 0 || got.Budget != 2000 {
+		t.Fatalf("after the maker's refused grants: %s, %d sessions, base %d, budget %d", got.State, len(got.Sessions), got.HandoverBase, got.Budget)
+	}
+	// The owner lets it go on.
+	if got = must[Task](t)(s.Grant(ctx, owner, "", tk.ID, More{})); got.State != Open || len(got.Sessions) != 3 || got.HandoverBase != 2 {
+		t.Fatalf("let go on by the owner: %s, %d sessions, base %d", got.State, len(got.Sessions), got.HandoverBase)
+	}
+}
+
+// TestR7TheMakersGrantAtALimitKeepsTheCount: held at its budget, the
+// maker's grant lets the task go on and leaves the count of hand-overs as
+// it was; held at its budget after as many hand-overs as the cap, the
+// maker's grant is refused.
+func TestR7TheMakersGrantAtALimitKeepsTheCount(t *testing.T) {
+	s, _, _ := leadService(t)
+	ctx := context.Background()
+	s.MaxHandovers = 2
+	s.Creators["desk"] = budget.Grant{Items: 9, Budget: 50_000}
+	desk, lead := agent("desk"), agent("lead")
+	tk := must[Task](t)(s.Create(ctx, desk, NewTask{Title: "lead it", Done: "d", Agent: "lead", Budget: 2000, Session: "sess-made"}))
+	var spent int64
+	atLimit := func() {
+		t.Helper()
+		ls := running(t, s, tk, "vol-l")
+		spent = tk.Budget
+		must0(t, s.Observe(ctx, map[string]Seen{ls.ID: {Agent: "lead", Last: time.Now(), Prompt: 10, Weighted: spent}}))
+		s.Handovers(ctx)
+		tk = must[Task](t)(s.Handover(ctx, lead, ls.ID, tk.ID, "at the limit"))
+		if tk.State != Escalated {
+			t.Fatalf("at its budget: %s %q", tk.State, tk.Waits)
+		}
+	}
+	atLimit()
+	tk = must[Task](t)(s.Grant(ctx, desk, "sess-other", tk.ID, More{Budget: 4000}))
+	if tk.State != Open || tk.HandoverBase != 0 {
+		t.Fatalf("lifted by the maker: %s, base %d", tk.State, tk.HandoverBase)
+	}
+	atLimit()
+	if _, err := s.Grant(ctx, desk, "sess-other", tk.ID, More{Budget: 8000}); !errors.Is(err, ErrForbidden) || !strings.Contains(err.Error(), "the owner lets it go on") {
+		t.Fatalf("the maker at a limit after the cap's count of hand-overs: %v", err)
+	}
+	if tk = must[Task](t)(s.Grant(ctx, owner, "", tk.ID, More{Budget: 8000})); tk.State != Open || tk.HandoverBase != 2 {
+		t.Fatalf("lifted by the owner: %s, base %d", tk.State, tk.HandoverBase)
 	}
 }

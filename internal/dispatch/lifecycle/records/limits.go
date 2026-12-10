@@ -417,9 +417,15 @@ func (s *Service) Grant(ctx context.Context, c message.Caller, session, id strin
 		} else if why != "" {
 			return "", nil, fmt.Errorf("%w: task %s is still held: %s", ErrInvalid, t.ID, words)
 		}
+		base := t.HandoverBase
 		n, err := s.continueHeld(tx, t)
 		if err != nil {
 			return "", nil, err
+		}
+		if byMaker {
+			// The cap counts from when the owner, or a parent, last let it
+			// go on: the maker's grant does not reset it.
+			t.HandoverBase = base
 		}
 		if next = n; next != "" {
 			data["next"] = next
@@ -528,6 +534,8 @@ func (s *Service) maker(t Task) string {
 // budget or a deadline only, not to a task its session works under, and a
 // budget more than it has, within the agent's addsBudget as it would be
 // counted making the task now. The refusal names the room that is left.
+// A task handed over as many times as the cap since it was last let go on
+// is the owner's, whether the cap or a limit holds it.
 func (s *Service) makerMay(tx Tx, a actor, t Task, m More) error {
 	if m.empty() {
 		return fmt.Errorf("%w: the agent that made a task gives it a budget or a deadline; a task held at the cap of hand-overs goes on as it is when the owner lets it", ErrInvalid)
@@ -535,22 +543,43 @@ func (s *Service) makerMay(tx Tx, a actor, t Task, m More) error {
 	if m.Children > 0 || m.Hard > 0 {
 		return fmt.Errorf("%w: the agent that made a top-level task gives it a budget or a deadline; more children are the owner's to give: dispatcher task ask %s --children N|--strongest N 'WHY' from its session", ErrForbidden, t.ID)
 	}
-	for id, n := a.task, 0; id != "" && n <= t.Depth+64; n++ {
-		if id == t.ID {
-			return fmt.Errorf("%w: a session gives no more to the task it works under (task %s); ask for it: dispatcher task ask %s --budget N|--deadline T 'WHY'", ErrForbidden, t.ID, a.task)
-		}
-		u, ok, err := tx.Task(id)
+	if heldOver(t) && s.capped(t) {
+		return fmt.Errorf("%w: task %s has been handed over %d times since it was last let go on (sessions.handover.max: %d); it goes on when the owner lets it go on, not the agent that made it: ask him", ErrForbidden, t.ID, len(t.Handovers)-t.HandoverBase, s.maxHandovers())
+	}
+	// Not to a task it works under: the session's own, or with no session
+	// said, any live session of the agent's (review finding 2).
+	under := []string{a.task}
+	if a.session == "" {
+		live, err := tx.LiveSessions(strings.TrimPrefix(a.who, "agent/"))
 		if err != nil {
 			return err
 		}
-		if !ok {
-			break
+		under = under[:0]
+		for _, ss := range live {
+			under = append(under, ss.Task)
 		}
-		id = u.Parent
+	}
+	for _, from := range under {
+		for id, n := from, 0; id != "" && n <= t.Depth+64; n++ {
+			if id == t.ID {
+				return fmt.Errorf("%w: a session gives no more to the task it works under (task %s); ask for it: dispatcher task ask %s --budget N|--deadline T 'WHY'", ErrForbidden, t.ID, from)
+			}
+			u, ok, err := tx.Task(id)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				break
+			}
+			id = u.Parent
+		}
 	}
 	grant := s.Creators[strings.TrimPrefix(a.who, "agent/")]
 	if grant.Items <= 0 {
 		return fmt.Errorf("%w: %s no longer adds work on the owner's behalf (addsItems on its entry), so task %s is the owner's to give more: ask him", ErrForbidden, a.who, t.ID)
+	}
+	if !m.Deadline.IsZero() && !t.Deadline.IsZero() && !m.Deadline.After(t.Deadline) {
+		return fmt.Errorf("%w: the agent that made a task gives it a later deadline: task %s's is %s", ErrInvalid, t.ID, t.Deadline.Format(time.RFC3339))
 	}
 	if m.Budget <= 0 {
 		return nil

@@ -1154,7 +1154,9 @@ budget, within that agent's `addsBudget` as making it would be, or a later
 deadline, by any session of that agent but the task's own and those
 under it, the refusal naming the room left, the extension recorded as
 the agent's (`by_maker`) and its notice counted against the giving
-session; the owner's notice at the limit names that agent; children,
+session; the agent's grant does not reset the count of hand-overs, and a
+task handed over as many times as the cap since it was last let go on is
+the owner's to let go on; the owner's notice at the limit names that agent; children,
 the owner's tasks, a queue item's and an attended agent's stay the
 owner's (ADR new-maker-extends, proposed); extending an ancestor whose limit held it sets it
 going too, carries a later deadline to the tasks that took the old one,
