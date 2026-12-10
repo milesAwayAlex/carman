@@ -47,6 +47,13 @@ rules:
     # failed: read-only, the pods of its own namespace.
     resources: ["pods/log"]
     verbs: ["get"]
+  {{- if and .Values.agent.sandbox.namespace .Values.agents .Values.dispatcher.sandbox.enabled }}
+  - apiGroups: ["apps"]
+    # Whose each running pod is (ADR 0130): the workload a
+    # pod belongs to, and whether the deploy made it. Read only.
+    resources: ["deployments", "statefulsets", "replicasets"]
+    verbs: ["get", "list"]
+  {{- end }}
   {{- $sessionAgents := include "lifecycle.agents" . | fromJsonArray }}
   {{- if $sessionAgents }}
   - apiGroups: [""]
@@ -228,6 +235,24 @@ spec:
               value: {{ join "," .below | quote }}
             - name: DISPATCHER_DISK_EVERY
               value: {{ .every | default "5m" | quote }}
+            {{- end }}
+            {{- end }}
+            {{- if and .Values.agent.sandbox.namespace .Values.agents .Values.dispatcher.sandbox.enabled }}
+            {{- with .Values.dispatcher.sandbox }}
+            # Whose everything is (ADR 0130): the sandbox it
+            # lists beside its own namespace, how often, and how long after
+            # its owner ended an object is an orphan.
+            {{- range list "every" "orphanAfter" }}
+            {{- $v := index $.Values.dispatcher.sandbox . }}
+            {{- if not (regexMatch "^([0-9]+(\\.[0-9]+)?(ns|us|ms|s|m|h))+$" (toString $v)) }}{{ fail (printf "dispatcher.sandbox.%s: %q is not a duration (5m)" . (toString $v)) }}{{ end }}
+            {{- if regexMatch "^(0+(\\.0+)?(ns|us|ms|s|m|h))+$" (toString $v) }}{{ fail (printf "dispatcher.sandbox.%s: %q is no time (5m)" . (toString $v)) }}{{ end }}
+            {{- end }}
+            - name: DISPATCHER_SANDBOX
+              value: {{ $.Values.agent.sandbox.namespace | quote }}
+            - name: DISPATCHER_SANDBOX_EVERY
+              value: {{ .every | quote }}
+            - name: DISPATCHER_SANDBOX_ORPHAN_AFTER
+              value: {{ .orphanAfter | quote }}
             {{- end }}
             {{- end }}
             # Triggers (ADR 0063): rules, the watches' names, hooks and their secrets.

@@ -156,6 +156,10 @@ type Server struct {
 	// Lifecycle is the session lifecycle's tasks and sessions (ADR
 	// 0099); nil keeps none.
 	Lifecycle *records.Service
+	// Sandbox says what a task's sessions made in the sandbox and it
+	// still has, for the answer to its finish (ADR 0130);
+	// nil where the installation has no sandbox.
+	Sandbox SandboxMade
 	// Runner runs the lifecycle's sessions, each in a pod of its own; nil
 	// where none is run.
 	Runner *runner.Runner

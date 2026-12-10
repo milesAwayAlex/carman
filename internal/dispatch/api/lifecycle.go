@@ -1,12 +1,14 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
 	"time"
 
 	"carman/internal/dispatch/lifecycle/records"
+	"carman/internal/dispatch/owners"
 )
 
 // The session lifecycle's tasks (ADR 0099). Who may do
@@ -135,6 +137,36 @@ func (s *Server) lifecycleTask(_ http.ResponseWriter, r *http.Request, _ Role) (
 	return out, lifecycleErr(err)
 }
 
+// SandboxMade is what a task's sessions made in the sandbox and it still
+// has (owners.Watch.MadeFor).
+type SandboxMade interface {
+	MadeFor(ctx context.Context, task string) ([]owners.Entry, error)
+}
+
+// Finished is a finished task, with what its sessions left in the sandbox
+// (ADR 0130): the task's own fields, and sandbox beside
+// them, so that a client that reads a task reads it as before.
+type Finished struct {
+	records.Task
+	Sandbox []owners.Entry `json:"sandbox,omitempty"`
+}
+
+// leftInSandbox lists the sandbox for a task that just finished. It does
+// not hold the finish up for long, nor fail it: the task is finished
+// either way, and what it left is told to the owner later.
+func (s *Server) leftInSandbox(ctx context.Context, task string) []owners.Entry {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	left, err := s.Sandbox.MadeFor(ctx, task)
+	if err != nil {
+		if s.Log != nil {
+			s.Log.Warn("listing what a finished task left in the sandbox", "task", task, "error", err)
+		}
+		return nil
+	}
+	return left
+}
+
 func (s *Server) lifecycleChange(_ http.ResponseWriter, r *http.Request, _ Role) (any, error) {
 	l, err := s.lifecycle(r)
 	if err != nil {
@@ -153,6 +185,9 @@ func (s *Server) lifecycleChange(_ http.ResponseWriter, r *http.Request, _ Role)
 			res = *ch.Result
 		}
 		out, err = l.Finish(ctx, c, ch.Session, id, ch.State, res)
+		if err == nil && s.Sandbox != nil && records.Finished(out.State) {
+			return Finished{Task: out, Sandbox: s.leftInSandbox(ctx, out.ID)}, nil
+		}
 	case "cancel":
 		out, err = l.Cancel(ctx, c, ch.Session, id, ch.Words)
 	case "settle":

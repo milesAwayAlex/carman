@@ -74,6 +74,7 @@ import (
 	"carman/internal/dispatch/message"
 	"carman/internal/dispatch/meter"
 	"carman/internal/dispatch/notice"
+	"carman/internal/dispatch/owners"
 	"carman/internal/dispatch/pgxdispatch"
 	"carman/internal/dispatch/trigger"
 	"carman/internal/modeltier"
@@ -1231,6 +1232,18 @@ func serve(ctx context.Context) error {
 			startRule(messages, lifecycle)
 		}
 	}
+	// Whose everything is in the sandbox and here (ADR 0130),
+	// where the installation has a sandbox.
+	var sandbox *owners.Watch
+	if ns := os.Getenv("DISPATCHER_SANDBOX"); ns != "" && kubeClient != nil {
+		if w, err := sandboxWatch(ns, os.Getenv("DISPATCHER_SANDBOX_EVERY"), os.Getenv("DISPATCHER_SANDBOX_ORPHAN_AFTER"), d, kubeClient,
+			sessionStates{lifecycle: lifecycle, messages: d}, logger); err != nil {
+			logger.Error("the sandbox owners watch is off", "error", err)
+		} else {
+			sandbox = w
+			go w.Run(work)
+		}
+	}
 	// Its sessions, each in a pod of its own on a volume of its own.
 	lifeRunner := sessions.wire(work, lifecycle, kubeStarter, d, agentsOf, logger)
 	// Messages are routed once the session runner is there: a message for
@@ -1242,7 +1255,7 @@ func serve(ctx context.Context) error {
 	if _, err := tiersOf(work, lifecycle, lifeRunner, logger); err != nil {
 		return err
 	}
-	srv := &api.Server{Lifecycle: lifecycle, Runner: lifeRunner, Readers: readers, ReadingAgent: readingAgent, AccountAgents: accountAgents, ProofAgents: proofAgents, ModelAccounts: modelAccounts, Store: d, Tokens: tokens, OwnerSHA256: ownerSHA256, Check: check, Log: logger, Messages: messages, Verify: verify, Improve: list, Budget: priorities, Outside: outside, ProxyLimits: proxyLimits,
+	srv := &api.Server{Lifecycle: lifecycle, Runner: lifeRunner, Sandbox: sandboxMade(sandbox), Readers: readers, ReadingAgent: readingAgent, AccountAgents: accountAgents, ProofAgents: proofAgents, ModelAccounts: modelAccounts, Store: d, Tokens: tokens, OwnerSHA256: ownerSHA256, Check: check, Log: logger, Messages: messages, Verify: verify, Improve: list, Budget: priorities, Outside: outside, ProxyLimits: proxyLimits,
 		Dump: func(ctx context.Context, f *os.File) error {
 			args := []string{"--no-owner", "--no-privileges", "--format=plain"}
 			if dbURL != "" {

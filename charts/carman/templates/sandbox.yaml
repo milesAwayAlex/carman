@@ -66,6 +66,41 @@ subjects:
     namespace: {{ $.Release.Namespace }}
   {{- end }}
 ---
+{{- if and $.Values.dispatcher.enabled $.Values.dispatcher.sandbox.enabled }}
+# Whose everything here is (ADR 0130): the dispatcher reads
+# the kinds agents make, to say who made each and whether its owner is
+# alive. Read only.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: dispatcher-reads-the-sandbox
+  namespace: {{ .namespace }}
+rules:
+  - apiGroups: [""]
+    resources: [pods, services, persistentvolumeclaims]
+    verbs: [get, list]
+  - apiGroups: [apps]
+    resources: [deployments, statefulsets, replicasets]
+    verbs: [get, list]
+  - apiGroups: [batch]
+    resources: [jobs, cronjobs]
+    verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: dispatcher-reads-the-sandbox
+  namespace: {{ .namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: dispatcher-reads-the-sandbox
+subjects:
+  - kind: ServiceAccount
+    name: dispatcher
+    namespace: {{ $.Release.Namespace }}
+---
+{{- end }}
 {{- if .trial }}
 # A trial installation's dispatcher (scripts/trial.sh, ADR 0054): the rights
 # the dispatcher's Role gives it in the installation's namespace, here.

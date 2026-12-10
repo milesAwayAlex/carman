@@ -31,6 +31,7 @@ import (
 	"carman/internal/dispatch/disk"
 	"carman/internal/dispatch/kube"
 	"carman/internal/dispatch/message"
+	"carman/internal/dispatch/owners"
 	"carman/internal/secret"
 )
 
@@ -43,7 +44,7 @@ const (
 
 // Watched are the event types that may give a notice.
 var Watched = []string{kube.TypeJobEnded, kube.TypeRunMissed, dispatch.TypeNotStarted, dispatch.TypeOverran, dispatch.TypeFailed, dispatch.TypeMissed, TypeMessage,
-	TypeModelSwitched, TypeRunUsage, TypeTaskFinished, disk.TypeLow, disk.TypeUnread}
+	TypeModelSwitched, TypeRunUsage, TypeTaskFinished, disk.TypeLow, disk.TypeUnread, owners.TypeOrphan, owners.TypeUnread}
 
 // TypeTaskFinished is a lifecycle task's end (ADR 0099): one of a
 // scheduled routine that failed is told as a failed Job is (ADR
@@ -674,6 +675,101 @@ func (n *Notifier) Compose(ctx context.Context, r dispatch.Record) (Notice, bool
 		if len(d.Read) > 0 {
 			no.Text += fmt.Sprintf(" It still reads %d node(s).", len(d.Read))
 		}
+	case owners.TypeOrphan:
+		var d owners.Orphans
+		if json.Unmarshal(r.Data, &d) != nil || len(d.Groups) == 0 {
+			return no, false
+		}
+		// Told today: it holds the node's memory and CPU, not yet its
+		// life (ADR 0130). Nothing was deleted. One notice
+		// for a pass, each owner's objects in a namespace a line.
+		const mostGroups, mostEntries = 15, 12
+		var total owners.Entry
+		count := 0
+		inSandbox, atHome := false, false
+		var lines []string
+		for gi, g := range d.Groups {
+			if g.Sandbox {
+				inSandbox = true
+			} else {
+				atHome = true
+			}
+			var named, kept, del []string
+			for i, e := range g.Entries {
+				count++
+				total.Pods, total.CPU, total.Memory, total.Storage = total.Pods+e.Pods, total.CPU+e.CPU, total.Memory+e.Memory, total.Storage+e.Storage
+				if i < mostEntries {
+					w := line(e.Kind, 30) + " " + line(e.Name, 80)
+					if e.Pods > 0 || e.Storage > 0 {
+						w += " (" + e.Size() + ")"
+					}
+					named = append(named, w)
+					del = append(del, strings.ToLower(line(e.Kind, 30))+"/"+line(e.Name, 80))
+				}
+				if e.Keep != "" && len(kept) < mostEntries {
+					// An agent's words, not the dispatcher's: quoted.
+					kept = append(kept, fmt.Sprintf("%s %q", line(e.Name, 80), line(e.Keep, 200)))
+				}
+			}
+			if gi >= mostGroups {
+				continue
+			}
+			if len(g.Entries) > mostEntries {
+				named = append(named, fmt.Sprintf("and %d more", len(g.Entries)-mostEntries))
+			}
+			where := "the agents' sandbox"
+			if !g.Sandbox {
+				where = "the installation's namespace"
+			}
+			o := g.Owner
+			var l string
+			if o.Kind == owners.KindNone {
+				l = fmt.Sprintf("- In %s, no maker the dispatcher can find (%s): %s.", where, line(o.Why, 200), strings.Join(named, "; "))
+			} else {
+				l = fmt.Sprintf("- In %s, left by %s, which ended at %s: %s.", where, line(o.Words(), 200), at(o.Ended), strings.Join(named, "; "))
+			}
+			if len(kept) > 0 {
+				l += " Why it is kept, as the agent wrote it (sandbox/keep): " + strings.Join(kept, "; ") + "."
+			}
+			if g.Sandbox {
+				l += fmt.Sprintf(" To remove: kubectl --context %s -n %s delete %s.", n.Context, line(g.Namespace, 63), strings.Join(del, " "))
+			} else {
+				// Not the agents' to make, nor a command's to remove: the
+				// deploy's or the dispatcher's own, to be looked into.
+				l += " No command is given for the installation's own namespace."
+			}
+			lines = append(lines, l)
+		}
+		if len(d.Groups) > mostGroups {
+			lines = append(lines, fmt.Sprintf("- And %d more owners' objects.", len(d.Groups)-mostGroups))
+		}
+		where := "the agents' sandbox"
+		switch {
+		case inSandbox && atHome:
+			where = "the agents' sandbox and the installation's namespace"
+		case atHome:
+			where = "the installation's namespace"
+		}
+		things := "object"
+		if count > 1 {
+			things = "objects"
+		}
+		owned := "owner"
+		if len(d.Groups) > 1 {
+			owned = "owners"
+		}
+		no.Title = fmt.Sprintf("%d %s in %s with no owner alive", count, things, where)
+		no.Text = fmt.Sprintf("In %s, with no owner the dispatcher can find, or one that ended more than %s ago (%d %s; together %s). Nothing was deleted.\n\n%s\n\nWhose everything is: %s.",
+			where, line(d.After, 20), len(d.Groups), owned, total.Size(), strings.Join(lines, "\n"), n.deploy("dispatch log --type "+owners.TypeOwners))
+	case owners.TypeUnread:
+		var d owners.Unread
+		if json.Unmarshal(r.Data, &d) != nil {
+			return no, false
+		}
+		no.Title = "The dispatcher cannot list the sandbox to say whose everything is"
+		no.Text = fmt.Sprintf("Since %s the dispatcher has not listed the sandbox and its own namespace, so what runs there with no owner is not told. "+
+			"It needs its Role in the sandbox (dispatcher-reads-the-sandbox) and get and list of Deployments, StatefulSets and ReplicaSets in its own namespace. What it was told: %s.",
+			at(d.Since), n.deploy("dispatch log --type "+owners.TypeUnread))
 	default:
 		return no, false
 	}

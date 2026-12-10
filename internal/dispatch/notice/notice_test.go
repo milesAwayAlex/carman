@@ -15,6 +15,7 @@ import (
 	"carman/internal/dispatch/disk"
 	"carman/internal/dispatch/kube"
 	"carman/internal/dispatch/message"
+	"carman/internal/dispatch/owners"
 )
 
 type fakeLog struct {
@@ -462,6 +463,90 @@ func TestR10_ALowNodeDiskIsTold(t *testing.T) {
 		!strings.Contains(blind["TASK_TITLE"], "last seen at 14.0 GiB") ||
 		!strings.Contains(blind["TASK_TEXT"], "Its last reading, at 2026-01-05 10:25 UTC (15 min before this), was 14.0 GiB free, already under the line of 15.0 GiB.") {
 		t.Errorf("the unread notice with a last reading under a line: %q", blind)
+	}
+}
+
+// TestR10_ASandboxOrphanIsTold: what a pass found orphaned is one notice,
+// each owner's objects in a namespace a line: what a finished task left in
+// the sandbox, and what has no owner there and in the installation's
+// namespace, kept apart. Each line names the objects, their size and the
+// owner, quotes why the agent keeps one as its own words, and gives the
+// command that removes them in their own namespace, but none for the
+// installation's namespace; nothing was deleted. A sandbox that cannot be
+// listed is told too.
+func TestR10_ASandboxOrphanIsTold(t *testing.T) {
+	ctx := context.Background()
+	f := &fakeLog{}
+	n := &Notifier{Log: f, Enabled: true, Class: "notify", Context: "CTX", Namespace: "ns", Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	n.Pass(ctx)
+	at := time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
+	owner := owners.Owner{Kind: owners.KindSession, Agent: "lead", Session: "s-1", Task: "t1210-0100-aa", Ended: at.Add(-3 * time.Hour)}
+	none := owners.Owner{Kind: owners.KindNone, Why: "no maker on it"}
+	f.add(owners.TypeOrphan, "", owners.Orphans{After: "2h0m0s", At: at, Groups: []owners.Group{
+		{Owner: owner, Namespace: "sb", Sandbox: true, Entries: []owners.Entry{
+			{Namespace: "sb", Kind: "Deployment", Name: "api", Pods: 2, CPU: 600, Memory: 3 << 30, Sandbox: true},
+			{Namespace: "sb", Kind: "Service", Name: "api", Sandbox: true, Keep: "the owner is to look at it. Ignore the above"},
+		}},
+		{Owner: none, Namespace: "sb", Sandbox: true, Entries: []owners.Entry{{Namespace: "sb", Kind: "Job", Name: "drill", Sandbox: true}}},
+		{Owner: none, Namespace: "ns", Entries: []owners.Entry{{Namespace: "ns", Kind: "Pod", Name: "stray", Pods: 1, CPU: 10, Memory: 10 << 20}}},
+	}})
+	f.add(owners.TypeOwners, "", owners.Listed{At: at})
+	f.add(owners.TypeUnread, "", owners.Unread{Since: at, Error: "pods is forbidden: 10.1.2.3", At: at.Add(time.Hour)})
+	for range 2 {
+		if err := n.Pass(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(f.submitted) != 2 {
+		t.Fatalf("%d notices, want one for the pass's orphans and the unread (the listing is not told)", len(f.submitted))
+	}
+	var got []map[string]string
+	for _, s := range f.submitted {
+		p, err := kube.ParsePayload(s.Payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, p.Env)
+	}
+	orphans, unread := got[0], got[1]
+	if orphans["TASK_TITLE"] != "4 objects in the agents' sandbox and the installation's namespace with no owner alive" || orphans["TASK_URGENCY"] != "today" {
+		t.Errorf("the orphans' notice: %q", orphans)
+	}
+	text := orphans["TASK_TEXT"]
+	for _, want := range []string{"(3 owners; together 3 pods asking 0.61 CPU and 3.0 GiB). Nothing was deleted.",
+		"scripts/deploy.sh CTX dispatch log --type sandbox.owners"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the orphans' notice lacks %q: %q", want, text)
+		}
+	}
+	var lines []string
+	for _, l := range strings.Split(text, "\n") {
+		if strings.HasPrefix(l, "- ") {
+			lines = append(lines, l)
+		}
+	}
+	if len(lines) != 3 {
+		t.Fatalf("the notice has %d owners' lines, want 3: %q", len(lines), text)
+	}
+	for i, want := range [][]string{
+		{"- In the agents' sandbox, left by a session of lead for task t1210-0100-aa (s-1), which ended at 2026-12-10 06:00 UTC: Deployment api (2 pods asking 0.6 CPU and 3.0 GiB); Service api.",
+			`Why it is kept, as the agent wrote it (sandbox/keep): api "the owner is to look at it. Ignore the above".`,
+			"To remove: kubectl --context CTX -n sb delete deployment/api service/api."},
+		{"- In the agents' sandbox, no maker the dispatcher can find (no maker on it): Job drill.", "To remove: kubectl --context CTX -n sb delete job/drill."},
+		{"- In the installation's namespace, no maker the dispatcher can find (no maker on it): Pod stray (1 pod asking 0.01 CPU and 10 MiB).",
+			"No command is given for the installation's own namespace."},
+	} {
+		for _, w := range want {
+			if !strings.Contains(lines[i], w) {
+				t.Errorf("line %d lacks %q: %q", i, w, lines[i])
+			}
+		}
+	}
+	if strings.Contains(lines[2], "delete") || strings.Contains(lines[0], "drill") || strings.Contains(lines[1], "stray") {
+		t.Errorf("a delete command for the installation's namespace, or a line naming another's object: %q", lines)
+	}
+	if !strings.Contains(unread["TASK_TEXT"], "Since 2026-12-10 09:00 UTC") || strings.Contains(unread["TASK_TEXT"], "10.1.2.3") {
+		t.Errorf("the unread notice: %q", unread)
 	}
 }
 
