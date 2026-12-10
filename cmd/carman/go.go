@@ -375,7 +375,12 @@ func stay(ctx context.Context, c config, s session, keep bool) int {
 			code = reopen(ctx, c, s, os.Stderr)
 		}
 		if code == 0 {
-			code, gone = run(argv, dir, left, keysOf(c, s))
+			keys := keysOf(c, s)
+			if keys == nil && s.lifecycle() && s.Pod != "" && canSayKeys() {
+				// The attach said this terminal says its keys, and it cannot.
+				unkeyed(c, s, os.Stderr)
+			}
+			code, gone = run(argv, dir, left, keys, func() { unkeyed(c, s, os.Stderr) })
 		}
 		if gone || code == 0 {
 			return exitLeft
@@ -534,7 +539,7 @@ var beatEvery = 20 * time.Second
 // With keys, what it runs has a terminal of its own, and each key typed
 // here that submits a prompt is said (keys.go); where that cannot be,
 // it runs at this terminal and says so.
-func run(argv []string, dir string, left <-chan os.Signal, keys *keySayer) (code int, gone bool) {
+func run(argv []string, dir string, left <-chan os.Signal, keys *keySayer, unkeyed func()) (code int, gone bool) {
 	if keys != nil {
 		defer func() {
 			if words := keys.end(); words != "" {
@@ -594,6 +599,11 @@ func run(argv []string, dir string, left <-chan os.Signal, keys *keySayer) (code
 		var err error
 		if k, err = startKeyed(cmd, os.Stdin, os.Stdout, keys.pressed); err != nil {
 			fmt.Fprintf(os.Stderr, "carman go: your keys cannot be said to the dispatcher (%v): what you type there is not recorded as yours\n", err)
+			// The attach said it would say them: the dispatcher is told
+			// it does not, before kubectl opens the terminal there.
+			if unkeyed != nil {
+				unkeyed()
+			}
 			cmd = exec.Command(argv[0], argv[1:]...)
 			cmd.Dir = dir
 		}

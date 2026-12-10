@@ -35,6 +35,12 @@ var (
 type askAttach func(ctx context.Context, session string) (api.Attached, error)
 
 func attachAsker(c config) (askAttach, error) {
+	// It says its keys where it can (keys.go): only then is what he
+	// types there recorded as his.
+	return attachAskerWith(c, canSayKeys())
+}
+
+func attachAskerWith(c config, keys bool) (askAttach, error) {
 	cl, err := ownerOrMachine(c)
 	if err != nil {
 		return nil, err
@@ -42,12 +48,31 @@ func attachAsker(c config) (askAttach, error) {
 	from := whereFrom(c)
 	return func(ctx context.Context, id string) (api.Attached, error) {
 		var out api.Attached
-		// It says its keys where it can (keys.go): only then is what he
-		// types there recorded as his.
-		err := cl.Do(ctx, http.MethodPost, "/v1/lifecycle/attach", nil, api.AttachRequest{Session: id, From: from, Keys: canSayKeys()}, &out)
+		err := cl.Do(ctx, http.MethodPost, "/v1/lifecycle/attach", nil, api.AttachRequest{Session: id, From: from, Keys: keys}, &out)
 		return out, err
 	}, nil
 }
+
+// unkeyed tells the dispatcher that this terminal, whose attach said it
+// says its keys, cannot after all: it asks to go there again without
+// them (ADR new-root-giver), so that what he types there is recorded as
+// typed at a terminal that does not say its keys, not as a prompt no key
+// of his submitted. It says so where it cannot.
+func unkeyed(c config, s session, out io.Writer) {
+	ask, err := attachAskerWith(c, false)
+	if err == nil {
+		ctx, cancel := context.WithTimeout(context.Background(), unkeyedWithin)
+		defer cancel()
+		_, err = ask(ctx, s.ID)
+	}
+	if err != nil {
+		fmt.Fprintf(out, "carman go: the dispatcher could not be told your keys are not said (%v): each prompt you type there is recorded as one no key of yours confirmed\n", err)
+	}
+}
+
+// unkeyedWithin is how long telling the dispatcher a terminal does not
+// say its keys may take, before kubectl starts.
+var unkeyedWithin = 5 * time.Second
 
 // goInto wakes a session of a task for the owner, if it has no pod, and
 // gives it with the pod it is in once that pod is there. It says what the
