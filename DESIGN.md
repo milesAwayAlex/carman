@@ -971,32 +971,44 @@ pod's set-up says how long its plugins took.
 
 Each task records, as it is made, its request (`Task.Request`): a root
 (`owner`, `owner-machine`, `place/NAME`, `message:FROM`, `timed:FROM`,
-`routine:NAME`, `unknown`), the cause it is known by, the session and the
-time, and the last step it came through. It comes from the caller's
-token and from what began the current turn of the session that made it,
-never from a brief. Messaging keeps on each session's record what began
-its latest turn and what came into it (`Session.Turn`, `Pending`),
-amended only by its own reading of the session's takes: a take at a
-prompt, a tool's end or a stop while no turn runs begins one, typed at an
-interactive harness's prompt, by whom the dispatcher knows is at that
-terminal (his machine's token; the owner or his machine where a lifecycle
-session's terminal is one he or it asked to go to, `AttachAsked` taken
-into `Attachment.By`; else nobody known); saying idle or ended ends it; a
-turn only the dispatcher's own words began goes on from the one before.
-Each message is taken with the request it carries: the owner's is his,
-another's `message:FROM`, the dispatcher's what it was sent with (a
-child's end, a top-level task's end, a queue item's), a session's to
-itself what its turn had when it sent it; every message a session sends,
-and every one asked for at a time, is stamped with its turn's request
-(`Message.Root`, `Timed.Root`). The turn's request is the latest cause
-that is not the owner's; every headless turn of a session of a task
-counts its task's (and, after a hand-over, what the session before
-carried), so a child made on its parent's brief has its parent's. A task
-made of a message has the message's maker request; an item of the
-owner's queue records the adding turn's (`Item.Root`) and its task carries
-it; a routine's is `routine:NAME`. The first turn says `Request from:`
-under `Given by:`, `dispatcher task show` says it, and `carman go --list`
-and `carman top` give a session's task its root.
+`routine:NAME`, `child-end`, `task-end`, `dispatcher`, `self`,
+`timed:self`, `unknown`), the cause it is known by, the session and the
+time, the last step it came through and, of a wake, what it carried. It
+comes from the caller's token and from what began the current turn of
+the session that made it, never from a brief, and says `owner` only
+where the dispatcher itself knows he began that turn. Messaging keeps on
+each session's record what began its latest turn, what came into it and
+what all its turns took (`Session.Turn`, `Pending`, `Took`), amended only
+by its own reading of the session's takes, before a take hands anything
+(a take whose turn cannot be written hands nothing). A take at a prompt,
+a tool's end or a stop while no turn runs begins one; never goes on from
+the one before. At an interactive harness's prompt with nothing handed
+while no turn ran it is typed, by whom the dispatcher knows is at that
+terminal (his machine's token where its harness says it is at a
+terminal, entrypoint `cli`; the owner or his machine where a lifecycle
+session's terminal opened in the pod the dispatcher gave him within two
+minutes, `AttachAsked` taken into `Attachment.By`; else nobody known). A
+prompt the harness submits of itself (one a turn set with ScheduleWakeup
+or CronCreate, a background task's notice: the hook takes it as
+`harness`), a tool's end or a stop with nothing handed begins a turn
+that is not known. Saying idle or ended, or starting again, ends it; a
+call between turns is not known. Each message is taken with the request
+it carries: the owner's is his, another's `message:FROM`; a wake that is
+not his is its own cause, never the turn before: `child-end` and
+`task-end` (carrying what that task and its sessions' turns took in),
+`dispatcher` for any other word of the dispatcher's, `self` or
+`timed:self` for a session's message to itself (a registered command's
+end, a reminder), carrying what its turn had. The turn's request is the
+latest cause that is not the owner's; every turn of a session of a task,
+typed too, counts its task's (and what the sessions before took in), so
+a child made on its parent's brief has its parent's; the owner's
+conversation has no base. A task made of a message has the message's
+maker request; an item of the owner's queue records the adding turn's
+(`Item.Root`), made weaker by a change of its words by any but his
+token, and its task carries it; a routine's is `routine:NAME`. The
+first turn says `Request from:` under `Given by:`, the root token first,
+`dispatcher task show` says it, and `carman go --list` and `carman top`
+give a session's task its root, top's where its cut does not reach.
 
 ## 5. Pacing (proposed)
 

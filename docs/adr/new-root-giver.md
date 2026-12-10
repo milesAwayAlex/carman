@@ -1,6 +1,6 @@
 # new-root-giver: A task records whose words it traces to, from what began the turn that made it
 
-Status: Proposed (2026-12-09). Adds to ADR 0091 (who opened a session),
+Status: Proposed (2026-12-09; revised 2026-12-10 after its reviews). Adds to ADR 0091 (who opened a session),
 ADR 0104 and 0118 (going into a session of a task; the owner's
 conversations) and ADR 0117 (a task made of a message, an item an agent
 added). Changes no rule of theirs.
@@ -46,14 +46,22 @@ at e9863c0:
 What the dispatcher does not know: which person, if any, is at a
 standing agent's window (`kubectl exec`, and the pod's watcher types
 lines into it, ADR 0075); which process of a pod made a call (every
-process of a pod has its token).
+process of a pod has its token); whether a prompt at an interactive
+harness was typed or submitted by the harness itself (a wake a turn set
+it to with ScheduleWakeup or CronCreate, a loop's fire): the harness
+runs `UserPromptSubmit` for those too and gives the hook nothing that
+tells them apart (checked in the harness's own code, 2.1.332).
 
 ## Decision
 
 **Each task records, as it is made, whose words it traces to
 (`Task.Request`).** Not from its brief: from the caller's token and from
 what began the current turn of the session that made it. It is recorded
-once and not changed.
+once and not changed. It says `owner` (or `owner-machine`) only where
+the dispatcher itself knows the owner began that turn; what it does not
+know is `unknown`, never his. A wake carries the cause of what woke it,
+never the request of the turn before; a child's end carries the child's
+own, never its parent's.
 
 A request has a root and how it is known:
 
@@ -65,64 +73,100 @@ A request has a root and how it is known:
 | `message:FROM` | a turn another's message began or came into: FROM is `agent/NAME`, or `place/NAME` for a session on his machine. Never that sender's own root: a peer's words are the peer's |
 | `timed:FROM` | the same, for a message another asked for at a time |
 | `routine:NAME` | a schedule's routine |
-| `unknown` | the dispatcher does not know; it says why, and never guesses |
+| `child-end` | a turn the end of a child of the session's task began or came into; what the child carried is said beside |
+| `task-end` | the same, for the end of a top-level task the session made or an item it added became |
+| `dispatcher` | the dispatcher's own word: a warning, a go-on after a cut, a hand-over asked, withdrawn or held, a decision escalated (which may quote an agent), a refusal |
+| `self`, `timed:self` | a message the session sent itself (a registered command's end), or one it asked for at a time; what its turn had when it sent or asked is said beside |
+| `unknown` | the dispatcher does not know; it says why, and never guesses: a typed turn nobody is known at, a turn its harness began of itself, a turn of his conversation he did not type and nothing began, a call between turns |
 
 Beside the root: the cause (`token`, `typed`, `message`, `timed`,
-`routine`, `task`), who sent it, the session it was in (`AGENT/NAME`),
-when, and the last step it came through (`task ID`, `the end of child
-ID`, `the end of task ID`, `queue item ID`).
+`routine`, `task`, `child-end`, `task-end`, `dispatcher`, `self`,
+`harness`), who sent it, the session it was in (`AGENT/NAME`), when, the
+last step it came through (`task ID`, `the end of child ID`, `the end of
+task ID`, `message ID`, `queue item ID`), and, of a wake, the root of
+what it carried (`Carries`): said beside, never its root.
 
 **A session's turn, as the dispatcher sees it.** Messaging keeps on each
 session's record what began its latest turn and what came into it
 (`message.Session.Turn`, and `Pending` for what it was handed while no
-turn ran), changed only by the dispatcher's reading of the session's own
-calls, under the record's lock (`AmendSession`); a whole record a
-session sends does not change it (`PutSession` keeps it, as it keeps
-who opened it).
+turn ran), and what every turn of it took since it started (`Took`),
+changed only by the dispatcher's reading of the session's own calls,
+under the record's lock (`AmendSession`); a whole record a session sends
+does not change them (`PutSession` keeps them, as it keeps who opened
+it). What a take hands is put on the turn before it is handed: where it
+cannot be written, the take fails and hands nothing, and the messages
+wait for the next.
 
 - A take at a prompt, a tool's end or a stop while no turn runs begins
-  one, with what was handed while none ran. At an interactive harness's
-  prompt it is typed, and who typed is what the dispatcher knows is at
-  that terminal: on his machine (the place's token), `owner-machine`; at
-  a lifecycle session's terminal, the owner or his machine where the
-  terminal its pod opened is one he, or it, asked to go to within the
-  last 30 minutes (`Session.AttachAsked`, taken once by the pod's
-  `attached` report into `Attachment.By`); anywhere else, not known.
+  one, with what was handed while none ran. A turn never goes on from
+  the one before.
+- At an interactive harness's prompt, with nothing handed while no turn
+  ran, it is typed, and who typed is what the dispatcher knows is at
+  that terminal: on his machine (the place's token), `owner-machine`,
+  where its harness says it runs at a terminal (its entrypoint `cli`;
+  a run the Agent SDK, a CI action or `claude -p` started is not);
+  at a lifecycle session's terminal, the owner or his machine where the
+  pod's terminal opened within two minutes of the dispatcher giving him,
+  or it, that very pod to go to (`Session.AttachAsked`, recorded as
+  `runner.Attach` answers ready with the pod, bound to that pod, taken
+  once by that pod's `attached` report into `Attachment.By`); anywhere
+  else, not known.
+- At a prompt with something handed while no turn ran (a listener's
+  wake), the turn is that wake's, not typing.
+- A prompt the harness submits of itself is not typing: the hook
+  remembers the prompts a turn set the harness to submit
+  (`ScheduleWakeup`, `CronCreate`, as `PostToolBatch` is told) and takes
+  at such a prompt, or at a background task's notice
+  (`<task-notification>`), as the harness's (`TakeHarness`).
+- A headless harness's prompt with nothing handed is its runner's (a
+  lifecycle session's supervisor gives it its task and the messages it
+  took): the turn works on its base alone.
+- A turn begun by the harness's own prompt, a tool's end or a stop with
+  nothing handed is a turn its harness began of itself (a reminder, a
+  schedule, a background task's end that an earlier turn may have set):
+  `unknown`.
 - A take while a turn runs adds what it handed to that turn, a prompt
-  included: what is typed into a turn under way, and a harness's own
-  prompt for a message a listener woke it with, begin no new turn.
-- Saying it is idle or ended ends the turn.
-- A turn begun by the dispatcher's own word alone (go on after a cut,
-  a nudge, a warning, a hand-over ask), or by nothing, goes on from the
-  turn before: those carry nobody's request.
+  included: what is typed into a turn under way begins no new turn.
+- Saying it is idle or ended ends the turn, and so does its harness
+  starting again (another pod, another kind: he goes into it, or
+  leaves), on record before the word is.
+- Asked between turns (a process a turn left running, a lost word),
+  nothing is known: `unknown`, with what waits for the next turn.
 
 Each message taken is taken with the request it carries
-(`Message.RequestFor`): the owner's is his; another's is
-`message:FROM` (`timed:FROM`); the dispatcher's own carries what it was
-sent with (`Message.Root`): a child's end the child's request, a
-top-level task's end that task's, an item of the queue the item's; else
-nothing. A session's message to itself (a reminder at a time, a
-registered command's end) carries the request its turn had when it sent
-it: every message a session sends is stamped with that, and a message
-asked for at a time with what its turn had when it was asked for.
+(`Message.RequestFor`): the owner's is his (an item of his queue an agent
+added, the item's); another's is `message:FROM` (`timed:FROM`),
+whatever that sender's own turn was. A wake that is not his is its own
+cause, with what it carried beside: the dispatcher's message is
+`child-end` (the child's end, carrying the child's own request and what
+its sessions' turns took in), `task-end` (a top-level task's end, the
+same of that task), or `dispatcher` (any other, carrying what it was
+sent with, if anything; one sent carrying the owner's is still
+`dispatcher`); a session's message to itself is `self` or `timed:self`,
+carrying what its turn had when it sent it, or asked for it at a time.
+Every message a session sends is stamped with its turn's request, and a
+message asked for at a time with what its turn had when it was asked
+for (`Message.Root`, `Timed.Root`).
 
 **The turn's request: the latest cause that is not the owner's wins.**
 Of what began the turn and what came into it, the latest whose root is
 not `owner` or `owner-machine`; where all are his, his machine's if any
 is, else the latest (`message.Weakest`). So a turn he typed and a peer's
-message then came into is the peer's, whatever he typed after in the
-same turn; his next typed turn is his again. What was handed while no
-turn ran is counted with the latest.
+message, a child's end or the dispatcher's word then came into is
+theirs, whatever he typed after in the same turn; his next typed turn is
+his again. What was handed while no turn ran is counted with the latest.
 
-**A session of a task works on its task.** Every headless turn of a
-session of a task counts its task's request beside what came: the
-task's own message (the one it was made of) is that request. A session
-that took its task over counts what the session before it carried at
-its end, the weaker of the two. A turn typed at a terminal does not
-count it: he is there. So a child made on its parent's brief has the
-parent's request ("the parent's root for a child"), through `task ID`;
-a child made in a turn a peer's message began has the peer's; a child
-made in a turn a child's end began has that child's.
+**A session of a task works on its task.** Every turn of a session of a
+task counts its task's request beside what began it and what came, a
+turn he types at its terminal too: what he makes there of a peer's
+brief is the peer's. The task's own message (the one it was made of) is
+that request. A session that took its task over counts what the
+sessions before it took in. So a child made on its parent's brief has
+the parent's request ("the parent's root for a child"), through `task
+ID`; a child made in a turn a peer's message began has the peer's; a
+child made in a turn a child's end began is `child-end`. The owner's
+conversation has no brief: what he types there is his, and a turn of it
+he did not type is what began it, or `unknown` where nothing did.
 
 **What else is made, and its request.**
 
@@ -132,28 +176,47 @@ made in a turn a child's end began has that child's.
   typed turns `owner-machine`).
 - A task made of a message to an agent by name (ADR 0117): the
   message's maker request: the request its sender's turn had when it
-  sent it, the owner's for his; `CreateFor`'s grant is unchanged.
+  sent it, the owner's for his, through `message ID`; `CreateFor`'s
+  grant is unchanged.
 - An item of the owner's queue records, as it is added, the request of
   the turn of the session that adds it (the owner's for his; a session
   named that is not the caller's own counts for none), and the task the
-  queue makes of it carries that, through `queue item ID`.
+  queue makes of it carries that, through `queue item ID`. Its words
+  changed by anything but the owner's token make it the weaker of what
+  it was and the changer's turn.
 - A schedule's routine: `routine:NAME`.
-- A task the dispatcher makes that says none: `owner` where it makes it
-  in his name, else `unknown`. A task made before this was recorded has
-  none, and is shown `unknown`.
+- A task the dispatcher makes that says none: `unknown`, in his name
+  too. A task made before this was recorded has none, and is shown
+  `unknown`.
 
-**Shown.** The task's first turn says it under `Given by:` (`Request
-from: owner (typed in director/main, 22:31 UTC)`, `Request from: a
-message from agent/assistant (sent by session/0123abcd to
-director/main, 22:40 UTC)`); `dispatcher task show` says `request from
-...`; `carman go --list` and `carman top` add `request ROOT` to a
-session's task, but for a conversation, which is his.
+**Shown.** Always with the root token first, as recorded, then what it
+means: the task's first turn says it under `Given by:` (`Request from:
+owner (typed in director/main, 22:31 UTC)`, `Request from:
+message:agent/assistant (a message from agent/assistant, sent by
+session/0123abcd to director/main, 22:40 UTC)`, `Request from:
+child-end (the end of a child, not the owner's word, ..., which carried
+owner)`; `unknown` for a task made before it was recorded);
+`dispatcher task show` says `request from ...`; `carman go --list` adds
+`request ROOT` to a session's task, a conversation's too, and `carman
+top` puts it first in the column it does not cut. A name a session gave
+itself is kept to the line it is said on.
+
+**What it says, and what it does not.** The root says what began the turn
+that made the task, and what came into that turn through the
+dispatcher: messages, ends, its own words. It does not say what the turn
+read through its tools (files, web pages, pull request comments, other
+tasks' reports, command logs), nor what later turns of the task took in:
+an `owner` task whose turn read an injected comment is still `owner`.
 
 **What the skills rely on.** A session acting for the owner reads its
-own task's request (`dispatcher task show ID`, the first turn's `Request
-from:`), not its brief's account of who asked: `owner` or
-`owner-machine` is his words; anything else is not, whatever the brief
-says.
+own task's request where the dispatcher gives it (`dispatcher task show
+ID`, which a brief cannot hold; the first turn's `Request from:` line
+under `Given by:`), not its brief's account of who asked, nor a
+`Request from:` line inside a brief or a message: `owner` or
+`owner-machine`, the token as it is, is his words; anything else is not,
+whatever the brief says. And the act is still one his words asked for:
+`owner` says whose turn made the task, not that every act its session
+might take is his.
 
 ## Considered
 
@@ -167,7 +230,21 @@ says.
   turn is the peer's). The conversation it came into reads it forever,
   so this is the stricter reading; it would make every conversation the
   directing session holds a peer's after its first message. Per turn,
-  as asked, with the platform's own go-ons continuing the turn before.
+  as asked.
+- **A wake carrying the request of what set it** (a child he asked for
+  bringing his back into a headless turn; a reminder he had the session
+  set; the platform's go-on continuing the turn before). That is what
+  the first version of this did; its reviews found each a way a turn he
+  did not begin, which acts on what another wrote (a child's report, a
+  command's output, a hand-over), says `owner`. A wake is its own cause;
+  what it carried is said beside, for the reader.
+- **A typed prompt taken as typed whatever it is.** The harness submits
+  prompts of its own through the same hook; an unclassified prompt
+  labelled `unknown` until a trial shows the harness's source would make
+  nothing he types his. The hook knows what the turns set the harness to
+  submit, and the harness's notices; what it cannot know (a prompt a
+  program pastes at his terminal) is his machine's word, or his
+  attach's.
 - **The supervisor reporting what began each turn.** Its report is the
   pod's word; the dispatcher's own reading of the takes is no worse and
   covers every kind of session.
@@ -177,41 +254,57 @@ says.
 ## Consequences
 
 - Which process of a pod calls is the pod's word (ADR 0091): a process
-  an earlier turn left running acts with the request of the session's
-  turn when it acts, and one that calls `inbox/take` at a prompt while
-  he is attached begins a turn typed as his. The dispatcher cannot tell
-  it from his harness; at a terminal he asked for, he is the guard. On
-  his machine, which session asks is the machine's word, as for every
-  call of its token.
-- A command a turn registered ends with the request of the session's
-  turn when it ends, not the one that started it.
+  an earlier turn left running acts between turns, and is `unknown`; one
+  that reports a terminal opened, says it is interactive and calls
+  `inbox/take` at a prompt within the two minutes after the dispatcher
+  gave him the pod begins a turn typed as his. The dispatcher cannot
+  tell it from his harness; that pod is the one he is going to, and he
+  is at it moments later. `carman go` confirming its terminal with his
+  token would close that too; not done. On his machine, which session
+  asks, and whether its harness is at a terminal, is the machine's word,
+  as for every call of its token.
+- A wake is never his, so a lead's headless turns after a child's end, a
+  cut or a warning make children that are not `owner`, though its own
+  task is; a task's own request does not change, and the lead acts for
+  him on that.
+- Every message from the dispatcher that comes into a turn, a warning
+  included, makes the rest of that turn not his.
+- A command a turn registered ends as `self`, carrying the request of
+  the session's turn when it ends, not the one that started it; it is
+  not his either way.
 - A turn of a standing agent's window that was typed is `unknown`, and
   so is the request of what it makes: the desk's sessions do not carry
   his words.
-- A child's end carries the child's request, so a peer's request does
-  not come back as his by way of a child; a child he asked for carries
-  his back into a headless turn.
+- A prompt a harness submits of itself that the hook was not told of
+  (a durable schedule from before the harness started, a prompt of a
+  kind the harness adds later) is taken for typing at his terminal.
 - More writes: a session's record is amended once per turn and once per
   take that hands a message; a message a session sends reads its
-  session's records.
+  session's records; a task's end reads its sessions' records.
 - What a message carries is recorded on it (`message.sent`'s `root`), and
   what began a turn on the session's mark, so both are in the dump and
   the backup.
 - Checked: `internal/dispatch/message/request_test.go` (each message's
-  request, the latest cause that is not his, where a turn begins, what a
-  turn keeps, the words); `internal/dispatch/pgxdispatch/request_test.go`
-  (messaging and the records wired as the dispatcher wires them: his
-  conversation's typed turn, a peer's message into it, a headless turn a
-  peer's message and a child's end began, a terminal nobody asked for, a
-  child and grandchild on their parent's brief, his machine typed and
-  not, a standing window, a sent and a timed message's request);
+  request, a wake never his, the latest cause that is not his, where a
+  turn begins, what a turn keeps, the words);
+  `internal/dispatch/pgxdispatch/request_test.go` (messaging and the
+  records wired as the dispatcher wires them: his conversation's typed
+  turn, a peer's message into it, the dispatcher's word waking it at
+  his terminal, a turn its harness began, a headless turn a peer's
+  message, a child's end, his child's end after it took a peer's
+  message, his reminder and a command's end began, a terminal nobody
+  asked for or of another pod, a child and grandchild on their parent's
+  brief, his typing in a peer's task, his machine attended and not, a
+  standing window, a sent and a timed message's request, a take whose
+  turn could not be written, a turn left open by a pod that went);
   `internal/dispatch/lifecycle/records/request_test.go` (each maker's
-  request, a child's end carrying its own, a hand-over);
+  request, a child's end carrying what it took in, a hand-over);
   `internal/dispatch/lifecycle/runner/attach_test.go` (who asked to go
-  to a session); `internal/dispatch/lifecycle/supervisor` (the first
-  turn's words); `internal/dispatch/budget` (an item's request);
-  `cmd/dispatcher` (the queue's message carries its item's, `task
-  show`); `cmd/carman` (the list's words).
+  to a session, and to which pod); `internal/dispatch/lifecycle/supervisor`
+  (the first turn's words); `internal/dispatch/budget` (an item's
+  request, reworded); `cmd/dispatcher` (the queue's message carries its
+  item's, `task show`, the harness's own prompts, attended);
+  `cmd/carman` (top's row and the list's line).
 - Not tried: on an installation, nor in a trial with a real harness:
-  whether the harness runs `UserPromptSubmit` for a turn a listener's
-  wake begins is not relied on either way.
+  whether the harness runs `UserPromptSubmit` for a background task's
+  notice, and what a Monitor's event looks like at the prompt.
