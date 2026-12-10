@@ -786,6 +786,9 @@ func serve(ctx context.Context) error {
 		return err
 	}
 	namespace := os.Getenv("DISPATCHER_NAMESPACE")
+	if err := kube.CheckSelector(os.Getenv("DISPATCHER_SELECTOR")); err != nil {
+		return fmt.Errorf("DISPATCHER_SELECTOR: %w", err)
+	}
 	if client, err := kube.InCluster(namespace); err != nil {
 		logger.Warn("starting no jobs and watching none", "reason", err)
 		starter = noCluster{fmt.Errorf("this dispatcher is not in a cluster: %w", err)}
