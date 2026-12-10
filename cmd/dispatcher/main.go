@@ -253,6 +253,11 @@ dispatcher reopen [--at-once 3] [--settle 90s] [--wait 2m] [--list FILE] [--open
                                           (or this pod's container, before it started at TIME: read from /proc if not
                                           given) and those the pod remembers; say which were not, and why (ADR
                                           0129)
+dispatcher reopen --note CONVERSATION [--ran FILE] [--started TIME|none]
+                                          what a session resumed from CONVERSATION is told first if it was last
+                                          written before this container started (TIME): that the pod restarted, and
+                                          what of the session's ended with it (ADR 0136); nothing if not,
+                                          nor if FILE (touched as its harness starts) was written since
 dispatcher hook claude-code [--wait D]    the harness's hook that carries messages into a running session
 dispatcher attend [--notify 'CMD']        on the owner's machine (DISPATCHER_PLACE and the place's token): say when a
                                           session's harness has gone; opens nothing. CMD, or DISPATCHER_ATTEND_NOTIFY,

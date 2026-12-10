@@ -1606,6 +1606,8 @@ printf '#!/bin/sh\nsleep 60\n' > "$fake/claude"
 cat > "$fake/dispatcher" <<'SH'
 #!/bin/sh
 echo "dispatcher $*${DISPATCHER_SESSION:+ [session $DISPATCHER_SESSION]}" >> "$FAKE/calls"
+# The note a session opened again is told first (ADR 0136), where one is given.
+[ "$1 $2" != "reopen --note" ] || [ -z "${FAKE_NOTE:-}" ] || echo "$FAKE_NOTE"
 SH
 chmod +x "$fake/tmux" "$fake/claude" "$fake/dispatcher"
 mkfifo "$fake/fifo"
@@ -1617,13 +1619,13 @@ reopen() { FAKE="$fake" PATH="$fake:$PATH" AGENT_TMUX="$fake/tmux" AGENT_SESSION
 fail() { kill "$idle" "$job" "$harness" 2>/dev/null; rm -rf "$fake"; echo "$1" >&2; exit 1; }
 : > "$fake/calls"
 [ "$(reopen '' '' old)" = 3 ] || fail "agent-open --reopen opens a name it does not remember"
-[ "$(reopen '' '' vpn)" = 0 ] && grep -q '^new-window .* -n vpn ' "$fake/calls" || fail "agent-open --reopen does not make the window that is gone"
+[ "$(reopen '' '' vpn)" = 0 ] && grep -q "^new-window .* -n vpn .*agent-open --run vpn '-' '-' 'reopen'\$" "$fake/calls" || fail "agent-open --reopen does not make the window that is gone, as one opened again: $(cat "$fake/calls")"
 [ "$(grep -n -e '^dispatcher opening vpn --how opened again' -e '^new-window ' "$fake/calls" | cut -d: -f2 | cut -d' ' -f1 | tr '\n' ' ')" = "dispatcher new-window " ] ||
     fail "agent-open --reopen does not tell the dispatcher that it opens the session again, before it does: $(cat "$fake/calls")"
 # What a window runs is read from /proc, as in a pod: checked where there is one.
 if [ -r "/proc/$$/comm" ]; then
 : > "$fake/calls"
-[ "$(reopen vpn "$idle" vpn)" = 0 ] && grep -q '^respawn-window -k -t main:=vpn ' "$fake/calls" || fail "agent-open --reopen does not replace the shell a dead harness left"
+[ "$(reopen vpn "$idle" vpn)" = 0 ] && grep -q '^respawn-window -k -t main:=vpn .*agent-open --run vpn - - reopen$' "$fake/calls" || fail "agent-open --reopen does not replace the shell a dead harness left, as one opened again"
 for case in "$harness:a live harness" "$job:a shell with a job" "$idle 1:a window a person attached is looking at"; do
     : > "$fake/calls"
     what="${case%%:*}"
@@ -1710,7 +1712,7 @@ grep -q '^dispatcher closing plain --how forgotten (agent-open --forget).* \[ses
 export AGENT_ATTACH_DIR="$fake/attach"
 AGENT_OPEN_HOW="the pod's start: it was busy when the last pod went" open --start-one went "$fake/w" conv-1 claude-opus-5-5
 [ "$(grep -n -e "^dispatcher opening went --how the pod's start: it was busy when the last pod went\$" -e '^new-window ' "$fake/calls" | cut -d: -f2 | cut -d' ' -f1 | tr '\n' ' ')" = "dispatcher new-window " ] &&
-    grep -q "^new-window -d -t main: -n went -c $fake/w exec .*agent-open --run went 'conv-1' 'claude-opus-5-5'\$" "$fake/calls" &&
+    grep -q "^new-window -d -t main: -n went -c $fake/w exec .*agent-open --run went 'conv-1' 'claude-opus-5-5' 'start'\$" "$fake/calls" &&
     who | grep -q "^went  *opened by the pod's start, from the dispatcher's record" && [ "$(awk -F '\t' '$1 == "went" {print $2 "|" $3}' "$fake/list")" = "$fake/w|" ] ||
     { echo "agent-open --start-one does not open a session on its conversation and model, say so first, and remember it: $(cat "$fake/calls"; who)" >&2; rm -rf "$fake"; exit 1; }
 : > "$fake/calls"; code=0
@@ -1737,6 +1739,36 @@ grep -qx -- '--name went --model claude-opus-5-5 --resume conv-1' "$fake/harness
     sh "$OLDPWD/deploy/agent/agent-open" --run went - - >/dev/null 2>&1)
 grep -qx -- '--name went --model def-model' "$fake/harness" ||
     { echo "a window with no conversation and no model for its start does not run as before: $(cat "$fake/harness")" >&2; rm -rf "$fake"; exit 1; }
+# Opened again by the pod's start or the watcher (ADR 0136): the note
+# dispatcher reopen --note gives for its conversation is its first prompt,
+# one word to the harness; none given (its harness ran in this container),
+# none passed; opened any other way, not asked.
+printf '#!/bin/sh\nfor a; do printf "[%%s]" "$a"; done >> "$FAKE/harness"; echo >> "$FAKE/harness"\n' > "$fake/claude"
+runas() { (cd "$fake" && AGENT_EFFORT= AGENT_SESSION_MODEL= FAKE="$fake" FAKE_NOTE="${note:-}" PATH="$fake:$PATH" SHELL=/bin/true AGENT_ENV_FILE=/dev/null AGENT_TMUX="$fake/tmux" AGENT_SESSIONS_FILE="$fake/list" HOME="$fake/home" \
+    sh "$OLDPWD/deploy/agent/agent-open" --run went conv-1 - "$@" >/dev/null 2>&1); }
+conv="$fake/home/.claude/projects/$(printf '%s' "$fake" | sed 's/[^A-Za-z0-9]/-/g')/conv-1.jsonl"
+: > "$fake/harness"; : > "$fake/calls"
+note="The dispatcher: this pod restarted at 2026-12-10 20:14 UTC. Check what you were waiting on." runas start
+grep -qxF "[--name][went][--resume][conv-1][The dispatcher: this pod restarted at 2026-12-10 20:14 UTC. Check what you were waiting on.]" "$fake/harness" &&
+    grep -qxF "dispatcher reopen --note $conv --ran $fake/ran/went" "$fake/calls" && [ -f "$fake/ran/went" ] ||
+    { echo "a session opened again at the pod's start is not given the note as its first prompt, or what ran here is not kept: $(cat "$fake/harness" "$fake/calls")" >&2; rm -rf "$fake"; exit 1; }
+# A harness that refuses the note at once: the conversation again without
+# it, not a new one.
+printf '#!/bin/sh
+for a; do printf "[%%s]" "$a"; done >> "$FAKE/harness"; echo >> "$FAKE/harness"
+case "$*" in *"--resume conv-1 "*) exit 1 ;; esac
+' > "$fake/claude"
+: > "$fake/harness"
+note="The dispatcher: this pod restarted." runas start
+[ "$(cat "$fake/harness")" = "$(printf '%s\n%s' '[--name][went][--resume][conv-1][The dispatcher: this pod restarted.]' '[--name][went][--resume][conv-1]')" ] ||
+    { echo "a harness that refuses the note does not go on with the conversation: $(cat "$fake/harness")" >&2; rm -rf "$fake"; exit 1; }
+printf '#!/bin/sh
+for a; do printf "[%%s]" "$a"; done >> "$FAKE/harness"; echo >> "$FAKE/harness"
+' > "$fake/claude"
+: > "$fake/harness"; : > "$fake/calls"
+runas reopen; runas
+[ "$(cat "$fake/harness")" = "$(printf '%s\n%s' '[--name][went][--resume][conv-1]' '[--name][went][--resume][conv-1]')" ] && [ "$(grep -c '^dispatcher reopen --note ' "$fake/calls")" = 1 ] ||
+    { echo "a session with no note, or opened another way, is given a prompt, or the note is asked for one not opened again: $(cat "$fake/harness" "$fake/calls")" >&2; rm -rf "$fake"; exit 1; }
 : > "$fake/calls"
 AGENT_REOPEN_AT_START=off open --start && ! grep -q -e '^dispatcher' -e new-window "$fake/calls" ||
     { echo "agent-open --start with AGENT_REOPEN_AT_START=off opens something: $(cat "$fake/calls")" >&2; rm -rf "$fake"; exit 1; }

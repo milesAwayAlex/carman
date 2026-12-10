@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -152,3 +153,36 @@ func heard(x Session) time.Time {
 	}
 	return x.Heard
 }
+
+// RanCommand is a command a session registered (dispatcher run --detach)
+// that was running when its pod went.
+type RanCommand struct {
+	Cmd     string
+	Started time.Time
+}
+
+// EndedNote is what a session opened again after its pod went is told
+// first (ADR 0136): when, what of its ended there (the commands it
+// registered that ran, and whatever else it ran in the background), what
+// the dispatcher keeps for it, and to check what it was waiting on. went
+// says what happened, as a sentence without its stop ("this pod restarted
+// at ..., and this session was opened again on its conversation").
+func EndedNote(went string, cmds []RanCommand) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "The dispatcher: %s.", went)
+	if len(cmds) > 0 {
+		b.WriteString(" These commands you registered with `dispatcher run --detach` were running and ended there; their ends will not wake you:")
+		for _, c := range cmds {
+			fmt.Fprintf(&b, "\n- `%s` (since %s)", c.Cmd, NoteTime(c.Started))
+		}
+		b.WriteString("\nAny other background shell, monitor or watcher you started there is gone too.")
+	} else {
+		b.WriteString(" Any background shell, monitor or watcher you started there is gone, and its end will not wake you.")
+	}
+	b.WriteString(" Your timed messages, watches (dispatcher watch) and child tasks are kept." +
+		" Check what you were waiting on, and start again what you still need.")
+	return b.String()
+}
+
+// NoteTime is a time as a note says it: UTC, to the minute, with the day.
+func NoteTime(t time.Time) string { return t.UTC().Format("2006-01-02 15:04 UTC") }

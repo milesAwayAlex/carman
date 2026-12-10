@@ -589,3 +589,56 @@ func TestR6ALostWakeIsNamed(t *testing.T) {
 		t.Fatalf("the timer it waits on: %+v %v", w, err)
 	}
 }
+
+// A message that came while another's wake of the session was open waits
+// for that wake; where the wake's pod goes after its own message was
+// taken, before this one was, the message is lost as well, for the
+// runner to wake the session again (ADR 0136: the
+// dispatcher's note of what ended with a pod found gone, sent while that
+// pod's wake was still on record as running).
+func TestALostWakeLosesTheMessagesThatWaitedForIt(t *testing.T) {
+	s, cl, inst := messaging(t)
+	ctx := context.Background()
+	cl.agents["life"] = message.AgentInfo{Name: "life", Class: "agent-life", Deadline: time.Hour}
+	s.Lifecycle = &fakeLifecycle{ended: map[string]bool{}, timeout: time.Hour}
+	p := pod("life", "life-pod-1")
+	cl.set(p.Pod, true)
+	if err := s.Present(ctx, p, message.Presence{Session: "sess-1", Kind: "headless", State: message.Idle}); err != nil {
+		t.Fatal(err)
+	}
+	cl.set(p.Pod, false)
+	first, err := s.Send(ctx, message.Caller{Owner: true}, "", "session/sess-1", "your child has ended", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wake := message.TaskPrefix + first.ID
+	eventually(t, "the wake runs", func() bool {
+		st, err := inst.Explain(ctx, wake)
+		return err == nil && st.State == dispatch.Running
+	})
+	emit(t, inst, deliveredEvent(first.ID))
+	note, err := s.Send(ctx, message.Caller{Owner: true}, "", "session/sess-1", "your pod ended", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(note.Detail, "already open") {
+		t.Fatalf("the second message did not wait for the open wake: %+v", note)
+	}
+	if w, err := s.Waits(ctx, "sess-1"); err != nil || len(w.Lost) != 0 || !w.Open {
+		t.Fatalf("a wake that runs: %+v %v", w, err)
+	}
+	finish(t, inst, wake+"#1", dispatch.OutcomeFailed, nil)
+	eventually(t, "the wake failed", func() bool {
+		st, err := inst.Explain(ctx, wake)
+		return err == nil && st.State == dispatch.Failed
+	})
+	if w, err := s.Waits(ctx, "sess-1"); err != nil || len(w.Lost) != 1 || w.Lost[0] != note.ID || w.Open {
+		t.Fatalf("the message that waited for the lost wake: %+v %v; want lost %s", w, err, note.ID)
+	}
+	// One held for another reason (no wake of its own, none it waited
+	// for) is not lost.
+	emit(t, inst, deliveredEvent(note.ID))
+	if w, err := s.Waits(ctx, "sess-1"); err != nil || len(w.Lost) != 0 {
+		t.Fatalf("a message taken is lost: %+v %v", w, err)
+	}
+}

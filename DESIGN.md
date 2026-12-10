@@ -329,6 +329,17 @@ the next as one's `SessionStart` hook records it, or after ninety seconds;
 one whose window is there already holds no place. What is not opened (its
 directory gone, no conversation in the home) is listed with why in the
 pod's log. `agent.reopen.atStart: false` opens none at the start.
+A session opened again so, by the pod's start or by the watcher for a
+message, on a conversation last written before this container started, is
+given a first prompt (ADR 0136, proposed): that the pod
+restarted at the container's start, that any background shell, monitor or
+watcher it started there is gone and its end will not wake it, that its
+timed messages, watches and child tasks are kept, and to check what it was
+waiting on and start again what it still needs (`dispatcher reopen --note`,
+which `agent-open --run` asks); not where a harness started in this
+container on it, which `--run` keeps by touching a file per session name
+as it starts one. A standing pod runs no supervisor, so its
+sessions have no registered commands to list.
 
 A session that does not hear is noticed (ADR
 0075, proposed). A pod's client
@@ -903,7 +914,13 @@ while it runs. The `Stop` hook asks the supervisor what else runs
 (background shells, async subagents, processes not registered) and blocks
 the stop once with the reason, then ends them, on record. A pod that went
 without saying so is found by a reconciler each minute and its session set
-hot (a turn it was in, failed); a turn cut by its pod's end (a drain, the
+hot (a turn it was in, failed); the commands it had registered that ran are
+put on record as ended, and the session is told by a message, which wakes
+it, which commands ended (each with when it started) and that any other
+background work there is gone, its timed messages, watches and child tasks
+kept (ADR 0136, proposed); a message that waited for the pod's
+wake, which ended without giving it, is lost as the wake's own is, and the
+session woken again with it; a turn cut by its pod's end (a drain, the
 Job's deadline) while the session goes on is reported failed by the
 supervisor. The reconciler also ends the pod an ended session still has,
 ten minutes after it ended (three after a hand-over, so that the next

@@ -418,6 +418,90 @@ func TestR6_ReconcileFindsAPodGone(t *testing.T) {
 	}
 }
 
+// A session whose pod went without a word while commands it registered
+// ran: they are on record as ended, and it is told which, with when its
+// pod was found gone (ADR 0136); one with none running is told nothing.
+func TestReconcileTellsTheCommandsThatEnded(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	var told []string
+	var refuse error
+	h.runner.Tell = func(_ context.Context, to, body string) error {
+		if refuse != nil {
+			return refuse
+		}
+		told = append(told, to+": "+body)
+		return nil
+	}
+	sid := h.task("a change").Sessions[0]
+	other := h.task("another").Sessions[0]
+	h.pod("p1", sid)
+	h.pod("p2", other)
+	for _, x := range []struct{ pod, sid string }{{"p1", sid}, {"p2", other}} {
+		if _, err := h.runner.Report(ctx, "builder", x.pod, Report{Session: x.sid, Kind: KindPod, Lifecycle: Start, Harness: "2.1.332"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	since := h.now
+	code := 0
+	for _, r := range []Report{
+		{Kind: KindRegistered, Command: &Command{ID: "1", Cmd: "go test ./...", Started: since}},
+		{Kind: KindRegistered, Command: &Command{ID: "2", Cmd: "scripts/test.sh --strict", Started: since}},
+		{Kind: KindExited, Command: &Command{ID: "2", Cmd: "scripts/test.sh --strict", Started: since, Exited: &since, Code: &code}},
+		{Kind: KindRegistered, Command: &Command{ID: "3", Cmd: "sleep 600", Started: since}},
+		{Kind: KindHeld},
+	} {
+		r.Session = sid
+		if _, err := h.runner.Report(ctx, "builder", "p1", r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.runner.Report(ctx, "builder", "p2", Report{Session: other, Kind: KindIdle})
+	h.api.pods["p1"]["status"] = map[string]any{"phase": "Failed"}
+	h.api.pods["p2"]["status"] = map[string]any{"phase": "Failed"}
+	h.now = h.now.Add(5 * time.Minute)
+	list, _ := h.records.Sessions(ctx, records.SessionFilter{})
+	// The message not sent: the session is left as it was, to be told at
+	// the next pass; the other goes hot.
+	refuse = errors.New("the messages are not there")
+	if n, err := h.runner.Reconcile(ctx, list); err == nil || n != 1 {
+		t.Fatalf("reconcile, its message refused: %d, %v", n, err)
+	}
+	if s, _, _ := h.records.Session(ctx, sid); s.Tier != records.TierHeld || !runningCommands(s) {
+		t.Fatalf("its message refused, the session is %s, commands %+v", s.Tier, s.Commands)
+	}
+	refuse = nil
+	list, _ = h.records.Sessions(ctx, records.SessionFilter{})
+	if n, err := h.runner.Reconcile(ctx, list); err != nil || n != 1 {
+		t.Fatalf("reconcile: %d, %v", n, err)
+	}
+	s, _, _ := h.records.Session(ctx, sid)
+	for _, c := range s.Commands {
+		if c.Exited == nil {
+			t.Errorf("command %s still runs on record", c.ID)
+		}
+	}
+	if runningCommands(s) {
+		t.Error("the session holds commands its gone pod ran")
+	}
+	if len(told) != 1 {
+		t.Fatalf("told %d: %q; want the one with commands", len(told), told)
+	}
+	want := "session/" + sid + ": The dispatcher: your pod ended without saying so (found gone at " + message.NoteTime(h.now) + ")"
+	if !strings.HasPrefix(told[0], want) || !strings.Contains(told[0], "\n- `go test ./...` (since "+message.NoteTime(since)+")\n- `sleep 600` (since") ||
+		strings.Contains(told[0], "test.sh") {
+		t.Errorf("told %q", told[0])
+	}
+	// A later pass, with the list it read before or a new one: not told
+	// again.
+	h.runner.Reconcile(ctx, list)
+	list, _ = h.records.Sessions(ctx, records.SessionFilter{})
+	h.runner.Reconcile(ctx, list)
+	if len(told) != 1 {
+		t.Errorf("told again: %q", told[1:])
+	}
+}
+
 // A compaction wakes a hot session in a pod of its own, and only a hot one.
 func TestR6_WakeToCompact(t *testing.T) {
 	h := newHarness(t)
@@ -1138,5 +1222,70 @@ func TestR4ATasksScopeIsItsSessionsMemoryScope(t *testing.T) {
 		return x
 	}()); p.Scope != "repo:github.com/acme/billing" || v != "repo:github.com/acme/billing" {
 		t.Errorf("a task's scope over its agent's: profile %q, CMEM_SCOPE %q", p.Scope, v)
+	}
+}
+
+// failingStore is the records' store, its next update refused when asked.
+type failingStore struct {
+	*records.Memory
+	failNext bool
+}
+
+func (f *failingStore) Update(ctx context.Context, fn func(records.Tx) error) error {
+	if f.failNext {
+		f.failNext = false
+		return errors.New("the store is not there")
+	}
+	return f.Memory.Update(ctx, fn)
+}
+
+// A session told what ended with its pod, whose record then did not take
+// it (a store error), is not told again at the next pass, which records it.
+func TestReconcileDoesNotTellTwiceOnAStoreError(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	store := &failingStore{Memory: h.mem}
+	h.records.Store = store
+	var told []string
+	h.runner.Tell = func(_ context.Context, to, body string) error {
+		told = append(told, to)
+		store.failNext = true // the record of it, next, fails
+		return nil
+	}
+	sid := h.task("a change").Sessions[0]
+	h.pod("p1", sid)
+	since := h.now
+	for _, r := range []Report{
+		{Kind: KindPod, Lifecycle: Start, Harness: "2.1.332"},
+		{Kind: KindRegistered, Command: &Command{ID: "1", Cmd: "go test ./...", Started: since}},
+		{Kind: KindHeld},
+	} {
+		r.Session = sid
+		if _, err := h.runner.Report(ctx, "builder", "p1", r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.api.pods["p1"]["status"] = map[string]any{"phase": "Failed"}
+	h.now = h.now.Add(5 * time.Minute)
+	list, _ := h.records.Sessions(ctx, records.SessionFilter{})
+	if _, err := h.runner.Reconcile(ctx, list); err == nil {
+		t.Fatal("reconcile, its record refused: no error")
+	}
+	if s, _, _ := h.records.Session(ctx, sid); s.Tier != records.TierHeld || !runningCommands(s) {
+		t.Fatalf("its record refused, the session is %s, commands %+v", s.Tier, s.Commands)
+	}
+	h.runner.Tell = func(_ context.Context, to, body string) error {
+		told = append(told, to)
+		return nil
+	}
+	list, _ = h.records.Sessions(ctx, records.SessionFilter{})
+	if n, err := h.runner.Reconcile(ctx, list); err != nil || n != 1 {
+		t.Fatalf("reconcile: %d, %v", n, err)
+	}
+	if s, _, _ := h.records.Session(ctx, sid); runningCommands(s) || s.Tier == records.TierHeld {
+		t.Errorf("not recorded at the next pass: %s, %+v", s.Tier, s.Commands)
+	}
+	if len(told) != 1 {
+		t.Errorf("told %d times: %q", len(told), told)
 	}
 }

@@ -755,7 +755,7 @@ func TestR6_ALostWakeIsMadeAgain(t *testing.T) {
 		}
 	}
 	h.revive(t, 32*time.Minute)
-	if len(h.escalated) != 1 || !strings.Contains(h.escalated[0], "ended before its first turn") {
+	if len(h.escalated) != 1 || !strings.Contains(h.escalated[0], "ended before they were given to it") {
 		t.Fatalf("not escalated after three tries: %v", h.escalated)
 	}
 	if got, _, _ := h.records.Task(ctx, task.ID); got.State != records.Escalated {

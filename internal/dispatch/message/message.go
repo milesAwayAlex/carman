@@ -1421,7 +1421,16 @@ func (s *Service) Waits(ctx context.Context, session string) (SessionWaits, erro
 		}
 		st, err := s.Store.Explain(ctx, TaskPrefix+m.ID)
 		if errors.Is(err, dispatch.ErrNotFound) {
-			continue // no wake of its own: it waits for another's, or is held
+			// No wake of its own: it waited for another's, which has
+			// ended (no wake of the session is open) without its pod
+			// taking it, as a pod gone after its first message was
+			// taken (ADR 0136); or it is held, and waits.
+			if lost, err := s.waitedForAWake(ctx, m.ID); err != nil {
+				return w, err
+			} else if lost {
+				w.Lost = append(w.Lost, m.ID)
+			}
+			continue
 		}
 		if err != nil {
 			return w, err
@@ -1431,6 +1440,32 @@ func (s *Service) Waits(ctx context.Context, session string) (SessionWaits, erro
 		}
 	}
 	return w, nil
+}
+
+// waitedForAWake says whether a message waited for another's wake of its
+// session (start: the task already open for it) that has since ended.
+func (s *Service) waitedForAWake(ctx context.Context, msg string) (bool, error) {
+	recs, err := s.Store.OfTypeAbout(ctx, TypeWaiting, msg)
+	if err != nil {
+		return false, err
+	}
+	for _, r := range recs {
+		var wt Wait
+		if json.Unmarshal(r.Data, &wt) != nil || wt.Task == "" {
+			continue
+		}
+		st, err := s.Store.Explain(ctx, wt.Task)
+		if errors.Is(err, dispatch.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return false, err
+		}
+		if st.State == dispatch.Done || st.State == dispatch.Failed {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // Answer sends what a run started for a message ended with, as the answer
