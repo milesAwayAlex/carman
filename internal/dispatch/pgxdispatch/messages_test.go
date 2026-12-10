@@ -18,15 +18,32 @@ import (
 
 // fakeCluster has the pods named alive, and the agents given.
 type fakeCluster struct {
-	mu     sync.Mutex
-	alive  map[string]bool // pod name
-	agents map[string]message.AgentInfo
+	mu    sync.Mutex
+	alive map[string]bool // pod name
+	// replaced are pods, by uid, gone while one of their name runs.
+	replaced map[string]bool
+	agents   map[string]message.AgentInfo
 }
 
-func (f *fakeCluster) PodAlive(_ context.Context, name, _ string) (bool, error) {
+func (f *fakeCluster) PodAlive(_ context.Context, name, uid string) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.replaced[uid] {
+		// A pod of that name runs, and it is another.
+		return false, nil
+	}
 	return f.alive[name], nil
+}
+
+// replace says the pod of that uid has gone and another of its name runs
+// in its place, as a standing agent's pod is replaced.
+func (f *fakeCluster) replace(uid string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.replaced == nil {
+		f.replaced = map[string]bool{}
+	}
+	f.replaced[uid] = true
 }
 
 func (f *fakeCluster) Agents(context.Context) (map[string]message.AgentInfo, error) {

@@ -251,6 +251,7 @@ func (s *Server) routes() []route {
 		{http.MethodPost, "/v1/senders/lift", owner, s.lift},
 		{http.MethodGet, "/v1/attend", []Role{RoleAgent, RoleHost}, s.attending},
 		{http.MethodPost, "/v1/attend/gone", []Role{RoleAgent, RoleHost}, s.gone},
+		{http.MethodGet, "/v1/attend/reopen", []Role{RoleAgent}, s.reopening},
 		{http.MethodPost, "/v1/attend/hold", []Role{RoleAgent, RoleHost}, s.hold},
 		{http.MethodPost, "/v1/attend/limited", []Role{RoleAgent}, s.limited},
 		{http.MethodPost, "/v1/attend/compact", []Role{RoleAgent}, s.compactAsked},

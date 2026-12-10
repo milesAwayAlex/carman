@@ -437,6 +437,17 @@ func (s *Server) attending(_ http.ResponseWriter, r *http.Request, _ Role) (any,
 	return a, messageErr(err)
 }
 
+// reopening: which sessions a standing agent's pod, at its start, opens
+// again (ADR new-reopen-at-start).
+func (s *Server) reopening(_ http.ResponseWriter, r *http.Request, _ Role) (any, error) {
+	m, c, err := s.messaging(r)
+	if err != nil {
+		return nil, err
+	}
+	o, err := m.Reopening(r.Context(), c)
+	return o, messageErr(err)
+}
+
 func (s *Server) gone(_ http.ResponseWriter, r *http.Request, _ Role) (any, error) {
 	m, c, err := s.messaging(r)
 	if err != nil {

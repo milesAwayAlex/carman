@@ -231,6 +231,11 @@ type Session struct {
 	// one a switch said it was moved off before any did. Model is emptied
 	// at a start.
 	ModelAtStart string `json:"model_at_start,omitempty"`
+	// WentWithPod is what it was (busy or idle) when the dispatcher found
+	// its pod gone and recorded its end: a session nobody ended, which its
+	// pod's next start opens again (ADR new-reopen-at-start). Any word
+	// from the session after clears it.
+	WentWithPod string `json:"went_with_pod,omitempty"`
 }
 
 const (

@@ -378,7 +378,13 @@ Built so far:
   in its pod says when a session's harness process has gone (recorded by
   its `SessionStart` hook), and opens again with `agent-open --reopen` a
   remembered session a message waits for, with a backoff, telling the
-  sender why when it does not. A session stopped at the plan's usage
+  sender why when it does not. At its start the pod opens again, a few
+  at a time (`agent.reopen.atOnce`, 3; `agent.reopen.atStart: false` for
+  none), the sessions the dispatcher says were busy or idle when the last
+  pod went and nobody closed, and those it remembers, each on its
+  conversation, directory and model, said to be the pod's start; one whose
+  directory is gone is listed in the pod's log with why (`dispatcher
+  reopen`, `agent-open --start`; ADR new-reopen-at-start, proposed). A session stopped at the plan's usage
   limit, and a run for a message that did, are told to whoever waits on
   them, the message sent again once after the reset if asked
   (`--again-after-limit`; ADR 0067). A pod's client refused again and

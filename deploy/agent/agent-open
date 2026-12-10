@@ -20,7 +20,16 @@
 #                                conversation stays
 #   agent-open --who             the remembered sessions, each with who opened it here
 #                                first and when, as was said in this pod
-#   agent-open --all             open every remembered session (what the pod does at start)
+#   agent-open --all             open every remembered session, all at once
+#   agent-open --start           what the pod does at its start (ADR new-reopen-at-start): open
+#                                again every session that was open when the last pod went, as
+#                                the dispatcher remembers them (dispatcher reopen), and the
+#                                remembered ones, a few at a time (AGENT_REOPEN_AT_ONCE, 3);
+#                                none with AGENT_REOPEN_AT_START=off
+#   agent-open --start-one NAME DIR ID|- MODEL|-
+#                                one of those: on conversation ID, in DIR, on MODEL for this
+#                                start (- for none); remembered here if it was not. Exit 5
+#                                if DIR is gone
 #   agent-open --reopen NAME     open a remembered session again for a message (dispatcher
 #                                attend, ADR 0053): exit 3 if it is not remembered, 4 if its
 #                                window runs something other than the shell its harness left
@@ -83,14 +92,17 @@ tell() {  # opening|closing NAME HOW
     fi
 }
 
-open_window() {  # NAME DIR [ID]
+open_window() {  # NAME DIR [ID] [MODEL for this start]
     [ -d "$2" ] || { echo "agent-open: $1: no directory $2" >&2; return 1; }
     t has-session -t main 2>/dev/null || t -u new-session -d -s main -c "$HOME/work"
     if t list-windows -t main -F '#{window_name}' | grep -qxF "$1"; then
         echo "agent-open: $1 is open already (window $1 of the session)"
         return 0
     fi
-    t new-window -d -t main: -n "$1" -c "$2" "exec $self --run $1 ${3:-}"
+    # The window's command is a shell's: the id and the model (whose
+    # brackets would be a pattern) quoted, as what they are checked to be
+    # has no quote.
+    t new-window -d -t main: -n "$1" -c "$2" "exec $self --run $1 '${3:--}' '${4:--}'"
     echo "agent-open: $1 in $2"
 }
 
@@ -130,6 +142,52 @@ case "${1:-}" in
         fi
         open_window "$name" "$dir" || true
     done < "$list"
+    ;;
+--start)
+    # The pod's start (agent-session), not a session's doing.
+    case "${AGENT_REOPEN_AT_START:-on}" in
+    off | false | no | 0)
+        echo "agent-open: no session is opened at the pod's start (turned off: AGENT_REOPEN_AT_START=$AGENT_REOPEN_AT_START)"
+        exit 0 ;;
+    esac
+    if command -v dispatcher >/dev/null 2>&1; then
+        # Which, in what order and how many at once: the dispatcher's
+        # client, which asks the dispatcher what went with the last pod.
+        dispatcher reopen --at-once "${AGENT_REOPEN_AT_ONCE:-3}" --list "$list" --open "$self --start-one" && exit 0
+        echo "agent-open: dispatcher reopen did not finish; the remembered sessions are opened at once" >&2
+    fi
+    exec "$self" --all
+    ;;
+--start-one)
+    [ $# -eq 5 ] || { echo "usage: agent-open --start-one NAME DIR ID|- MODEL|-" >&2; exit 1; }
+    name="$2" dir="$3" id="$4" model="$5"
+    [ "$id" != - ] || id=""
+    [ "$model" != - ] || model=""
+    echo "$name" | grep -qE '^[A-Za-z0-9][A-Za-z0-9._-]*$' || { echo "agent-open: a name is letters, digits, dots, dashes and underscores" >&2; exit 1; }
+    echo "$id" | grep -qE '^[A-Za-z0-9._-]*$' || { echo "agent-open: a conversation's id is letters, digits, dots, dashes and underscores" >&2; exit 1; }
+    echo "$model" | grep -qE '^[][A-Za-z0-9._:-]*$' || { echo "agent-open: a model is letters, digits and ._:[]-" >&2; exit 1; }
+    [ -d "$dir" ] || { echo "agent-open: $name: its directory $dir is gone" >&2; exit 5; }
+    # Taking turns with carman go opening a closed session (its lock): a
+    # window one of them made is not made again.
+    marks="${AGENT_ATTACH_DIR:-/tmp/agent-attach}"
+    mkdir -p "$marks" && exec 9>"$marks/reopen.lock"
+    ! command -v flock >/dev/null 2>&1 || flock -w 30 9 || true
+    if t list-windows -t main -F '#{window_name}' 2>/dev/null | grep -qxF "$name"; then
+        echo "agent-open: $name is open already (window $name of the session)"
+        exit 0
+    fi
+    # Remembered as it was, in the directory it is opened in; one the pod
+    # did not remember is remembered from now on, with no model of its own.
+    own="$(model_of "$name")"
+    by="$(awk -F '\t' -v n="$name" '$1 == n {print $4; exit}' "$list")"
+    first="$(awk -F '\t' -v n="$name" '$1 == n {print $5; exit}' "$list")"
+    if [ -z "$(awk -F '\t' -v n="$name" '$1 == n {print "yes"; exit}' "$list")" ]; then
+        by="the pod's start, from the dispatcher's record of what was open when the last pod went" first="$(date -u +%Y-%m-%dT%H:%MZ)"
+    fi
+    tell opening "$name" "the pod's start (agent-open --start)"
+    forget "$name"
+    printf '%s\t%s\t%s\t%s\t%s\n' "$name" "$dir" "$own" "$by" "$first" >> "$list"
+    open_window "$name" "$dir" "$id" "$model"
     ;;
 --reopen)
     [ $# -eq 2 ] || { echo "usage: agent-open --reopen NAME" >&2; exit 1; }
@@ -175,14 +233,18 @@ case "${1:-}" in
     # conversations under a name made from its path, and writes a session's
     # name into its conversation: the latest one that carries this name is
     # the one to go on with. None starts a new one.
-    name="$2"; id="${3:-}"
+    name="$2"; id="${3:-}"; once="${4:-}"
+    [ "$id" != - ] || id=""
+    [ "$once" != - ] || once=""
     # The model it was opened with, if it was opened with one; else the
     # one the definition gives this agent's sessions (AGENT_SESSION_MODEL),
     # if it gives one. Either is given to the harness at every start, so
     # it stands above whatever the harness has saved as its default in
     # the home (a /model in another session, or the harness's own doing).
     # With neither, the harness takes its own.
-    model="$(model_of "$name")"
+    # At the pod's start, the model it last started on is given for this
+    # start alone (agent-open --start-one), above both.
+    model="${once:-$(model_of "$name")}"
     [ -n "$model" ] || model="${AGENT_SESSION_MODEL:-}"
     # The effort the definition gives this agent, if any (AGENT_EFFORT).
     effort="${AGENT_EFFORT:-}"
