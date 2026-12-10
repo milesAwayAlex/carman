@@ -112,7 +112,7 @@ PY
 # beside what the user has set. ARG: the harness was linked from the image.
 agent_harness_settings() {  # [FROM-IMAGE]
     AGENT_HARNESS_FROM_IMAGE="${1:-}" python3 - <<'PY' || echo "agent: the harness's settings could not be written; it starts without the memory hook" >&2
-import json, os
+import json, os, sys
 # A harness linked from the image: what its installer records about how it
 # was installed, which the installer would have written here.
 if os.environ.get("AGENT_HARNESS_FROM_IMAGE"):
@@ -132,10 +132,33 @@ except Exception:
 ours = json.load(open(os.environ.get("AGENT_SETTINGS", "/usr/local/lib/agent-settings.json")))
 settings["autoUpdatesChannel"] = os.environ.get("HARNESS_CHANNEL") or "stable"
 settings.setdefault("env", {}).update(ours.get("env", {}))
-allow = settings.setdefault("permissions", {}).setdefault("allow", [])
+# The installation's permission rules (AGENT_PERMISSIONS, JSON: allow and
+# deny, each a list of the harness's rules; ADR new-permission-rules), beside
+# the home's own. Ours are replaced at each start, by the record of what was
+# put here last time (~/.claude/agent-permissions); a rule the home had
+# already is not recorded as ours, and a rule the user set stays.
+given_record = os.path.expanduser("~/.claude/agent-permissions")
+try:
+    was = json.load(open(given_record))
+except Exception:
+    was = {}
+try:
+    given = json.loads(os.environ.get("AGENT_PERMISSIONS") or "{}")
+    if not isinstance(given, dict):
+        raise ValueError(given)
+except ValueError:
+    print("agent: AGENT_PERMISSIONS is not a map of allow and deny rules; none of the installation's is given", file=sys.stderr)
+    given = {}
+def rules(d, key):
+    got = d.get(key) if isinstance(d, dict) else None
+    return list(dict.fromkeys(r for r in got if isinstance(r, str))) if isinstance(got, list) else []
+settings.setdefault("permissions", {})
+allow = [rule for rule in settings["permissions"].get("allow", []) if rule not in rules(was, "allow")]
+settings["permissions"]["allow"] = allow
 # A restricted job has what cmem routine allows it and nothing more: rules
-# here would add to its own (ADR 0061).
+# here would add to its own (ADR 0061), the installation's too.
 restricted = not os.environ.get("AGENT_INTERACTIVE") and os.environ.get("CMEM_ROUTINE_TOOLS") != "all"
+given_allow = []
 if not restricted:
     allow += [rule for rule in ours.get("permissions", {}).get("allow", []) if rule not in allow]
     # The files beside a skill (the installation's are laid out outside the
@@ -145,6 +168,8 @@ if not restricted:
     if os.environ.get("AGENT_SKILLS_TREE"):
         skills.append("Read(/%s/**)" % os.environ["AGENT_SKILLS_TREE"])
     allow += [rule for rule in skills if rule not in allow]
+    given_allow = [rule for rule in rules(given, "allow") if rule not in allow]
+    allow += given_allow
 settings["hooks"] = {**settings.get("hooks", {}), **ours.get("hooks", {})}
 mode = os.environ.get("AGENT_PERMISSION_MODE")
 if mode:
@@ -166,17 +191,24 @@ try:
     before = open(record).read().split()
 except Exception:
     before = []
-deny = [rule for rule in settings["permissions"].get("deny", []) if rule not in before]
+deny = [rule for rule in settings["permissions"].get("deny", []) if rule not in before and rule not in rules(was, "deny")]
 denied = [tool for tool in os.environ.get("AGENT_DENIED_TOOLS", "").replace(",", " ").split() if tool not in deny]
 denied = list(dict.fromkeys(denied))
 if denied:
     open(record, "w").write("\n".join(denied) + "\n")
 elif os.path.exists(record):
     os.remove(record)
-if deny or denied:
-    settings["permissions"]["deny"] = deny + denied
+# The installation's deny rules, in every pod: the harness has a deny win
+# over any allow.
+given_deny = [rule for rule in rules(given, "deny") if rule not in deny and rule not in denied]
+if deny or denied or given_deny:
+    settings["permissions"]["deny"] = deny + denied + given_deny
 else:
     settings["permissions"].pop("deny", None)
+if given_allow or given_deny:
+    json.dump({key: value for key, value in (("allow", given_allow), ("deny", given_deny)) if value}, open(given_record, "w"), indent=2)
+elif os.path.exists(given_record):
+    os.remove(given_record)
 # The harness's own memory, where an agent is given it: one directory, whatever
 # directory a session runs in.
 builtin = os.environ.get("AGENT_BUILTIN_MEMORY")

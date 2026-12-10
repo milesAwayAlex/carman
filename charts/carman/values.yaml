@@ -414,6 +414,21 @@ agent:
   # allows the tool. Names only; an agent's own `tools:` says what it may do
   # of the rest. Empty: nothing is withheld.
   deniedTools: []
+  # The harness's permission rules for every agent (ADR
+  # new-permission-rules): full rules, a tool's name alone or with what it is
+  # held to in brackets (Bash(gh pr edit *)), merged at each start into the
+  # harness's settings in the home beside the rules the home has, which
+  # stay; a rule dropped here is taken out again at the next start. An
+  # allow rule lets the harness do it without asking, in auto mode without
+  # its classifier; a deny rule refuses it in every mode and wins over any
+  # allow, as the harness has it. An agent's entry may add its own
+  # (permissions: {allow: [...], deny: [...]}). A restricted routine (a
+  # job whose tools are memory or named, the dreamer) is given the deny
+  # rules only: an allow rule would widen what it may do (ADR 0061). Empty:
+  # nothing is added.
+  permissions:
+    allow: []
+    deny: []
   # The harness does not change a session's model by itself (ADR
   # 0090). Where it would put a session on another
   # model than the one it was started on (the model's plan allowance is

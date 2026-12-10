@@ -251,6 +251,42 @@ if python3 -c "" 2>/dev/null; then  # one that runs: a stub that only names itse
         [ "$got" = "${rest#*:} m" ] || { echo "agent_harness_settings: with AGENT_DENIED_TOOLS=${rest%%:*} the deny rules are '$got', not '${rest#*:}' and the user's settings" >&2; rm -rf "$home"; exit 1; }
     done
     rm -rf "$home"
+    # R9: the installation's permission rules (AGENT_PERMISSIONS, ADR
+    # new-permission-rules) beside the home's own, which stay, a rule the
+    # home had already given once and not taken as ours; a restricted job
+    # is given the deny rules and no allow rule, and loses any a start
+    # before put there; a rule the installation drops goes at the next
+    # start; with none, nothing of them is left, nor any record.
+    home="$(mktemp -d)" && mkdir "$home/.claude"
+    echo '{"permissions":{"allow":["Bash(mine *)"],"deny":["WebFetch"]},"model":"m"}' > "$home/.claude/settings.json"
+    pr='{"allow":["Bash(gh pr edit *)","Bash(mine *)"],"deny":["Bash(gh pr merge --admin *)","WebFetch","Artifact"]}'
+    while IFS='|' read -r tools standing given want; do
+        HOME="$home" CMEM_ROUTINE_TOOLS="$tools" AGENT_INTERACTIVE="$standing" AGENT_DENIED_TOOLS=Artifact AGENT_PERMISSIONS="$given" AGENT_SETTINGS=deploy/agent/settings.json \
+            sh -c '. deploy/agent/agent-env && agent_harness_settings' </dev/null 2>"$home/err"
+        if [ "$given" = "not rules" ] && ! grep -q 'AGENT_PERMISSIONS is not a map of allow and deny rules' "$home/err"; then
+            echo "agent_harness_settings does not say that AGENT_PERMISSIONS is not rules: $(cat "$home/err")" >&2; rm -rf "$home"; exit 1
+        fi
+        got="$(python3 -c '
+import json, os, sys
+s = json.load(open(sys.argv[1] + "/.claude/settings.json"))
+p = s["permissions"]
+try:
+    r = json.load(open(sys.argv[1] + "/.claude/agent-permissions"))
+except FileNotFoundError:
+    r = None
+image = json.load(open("deploy/agent/settings.json"))["permissions"]["allow"]
+print(json.dumps([[x for x in p["allow"] if x not in image and not x.startswith("Read(")], p.get("deny", []), r, s["model"]], separators=(",", ":")))' "$home" </dev/null)"
+        [ "$got" = "$want" ] || { echo "agent_harness_settings: tools ${tools:-none}${standing:+, standing}, AGENT_PERMISSIONS=${given:-none}: allow, deny and record are $got, not $want: $(cat "$home/err")" >&2; rm -rf "$home"; exit 1; }
+    done <<EOF
+all||$pr|[["Bash(mine *)","Bash(gh pr edit *)"],["WebFetch","Artifact","Bash(gh pr merge --admin *)"],{"allow":["Bash(gh pr edit *)"],"deny":["Bash(gh pr merge --admin *)"]},"m"]
+memory||$pr|[["Bash(mine *)"],["WebFetch","Artifact","Bash(gh pr merge --admin *)"],{"deny":["Bash(gh pr merge --admin *)"]},"m"]
+named||$pr|[["Bash(mine *)"],["WebFetch","Artifact","Bash(gh pr merge --admin *)"],{"deny":["Bash(gh pr merge --admin *)"]},"m"]
+all||$pr|[["Bash(mine *)","Bash(gh pr edit *)"],["WebFetch","Artifact","Bash(gh pr merge --admin *)"],{"allow":["Bash(gh pr edit *)"],"deny":["Bash(gh pr merge --admin *)"]},"m"]
+|1|{"allow":["Bash(gh pr ready *)"]}|[["Bash(mine *)","Bash(gh pr ready *)"],["WebFetch","Artifact"],{"allow":["Bash(gh pr ready *)"]},"m"]
+|1|not rules|[["Bash(mine *)"],["WebFetch","Artifact"],null,"m"]
+all|||[["Bash(mine *)"],["WebFetch","Artifact"],null,"m"]
+EOF
+    rm -rf "$home"
     # A job with every tool in a mode of its own (ADR 0117): no harness of
     # its home runs in bypass; the setting goes when its mode is bypass
     # again, and a standing pod's home is left as its user has it.

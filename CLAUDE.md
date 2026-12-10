@@ -102,7 +102,10 @@ Built so far:
   fallback for a server's verdict, alone is a model). `agent.deniedTools` names tools of the
   harness no agent of the installation is given, as deny rules in every
   agent's harness settings (ADR 0084,
-  proposed). Tiers (ADR 0106, proposed): `tiers:` in the
+  proposed). `agent.permissions` (`allow`, `deny`; an entry's
+  own added) are rules of the harness's own shape merged into every
+  agent's harness settings beside the home's, deny rules only for a
+  restricted routine (ADR new-permission-rules, proposed). Tiers (ADR 0106, proposed): `tiers:` in the
   values names `check`, `scoped`, `work` and `hard`, each a model and an
   effort, and a tier's name stands wherever a model is named (an entry's
   model or ladder, the dreamer's, the queue's, `dispatcher task create

@@ -183,6 +183,11 @@ containers:
       # Tools no agent here is given, whatever else it may do.
       {{- . | trim | nindent 6 }}
       {{- end }}
+      {{- with (include "agent.permissions" (dict "root" $root "agent" .)) }}
+      # The harness's permission rules of the installation and its own:
+      # allow and deny, or deny only where its tools are named.
+      {{- . | trim | nindent 6 }}
+      {{- end }}
       {{- with (include "agent.noModelFallback" $root) }}
       # The harness changes no session's model by itself: it says so and stops.
       {{- . | trim | nindent 6 }}

@@ -65,6 +65,43 @@ which agent_setup writes as deny rules in the harness's settings. */ -}}
 {{- end }}
 {{- end -}}
 
+{{- /* The harness's permission rules of the installation (agent.permissions)
+and of the agent's own entry (its permissions), added to them (ADR
+new-permission-rules): AGENT_PERMISSIONS, as JSON, which agent_setup merges
+into the harness's settings in the home. Given the root and the entry (none
+for the dreamer). A restricted routine (a job whose tools are not all, the
+dreamer, the platform's own templates) is given the deny rules only: an
+allow rule would widen what it may do (ADR 0061), and one on its own entry
+is refused. Nothing where no rule is named. */ -}}
+{{- define "agent.permissions" -}}
+{{- $allow := list }}{{ $deny := list }}
+{{- $entry := .agent | default dict }}
+{{- $restricted := true }}
+{{- with .agent }}{{ $restricted = and (not .interactive) (ne (toString (.tools | default "memory")) "all") }}{{ end }}
+{{- range $i, $given := list (dict "who" "agent.permissions" "p" .root.Values.agent.permissions) (dict "who" (printf "agent %s: permissions" (toString (get $entry "name"))) "p" (get $entry "permissions")) }}
+{{- with $given.p }}
+{{- if not (kindIs "map" .) }}{{ fail (printf "%s is a map of allow and deny, each a list of the harness's rules" $given.who) }}{{ end }}
+{{- range $k, $_ := . }}{{ if not (has $k (list "allow" "deny")) }}{{ fail (printf "%s: %s is not allow or deny" $given.who $k) }}{{ end }}{{ end }}
+{{- range $k := list "allow" "deny" }}
+{{- $rules := get $given.p $k | default list }}
+{{- if and $rules (not (kindIs "slice" $rules)) }}{{ fail (printf "%s.%s is a list of the harness's rules" $given.who $k) }}{{ end }}
+{{- range $rules }}
+{{- if not (and (kindIs "string" .) (regexMatch "^([A-Za-z][A-Za-z0-9_-]*|mcp__[A-Za-z0-9_-]+__\\*)(\\([^\\x00-\\x1f]+\\))?$" .)) }}{{ fail (printf "%s.%s: %q is not a rule of the harness (a tool's name, alone or with what it is held to in brackets: Bash(gh pr edit *))" $given.who $k (toString .)) }}{{ end }}
+{{- end }}
+{{- if eq $k "allow" }}{{ $allow = concat $allow $rules }}{{ else }}{{ $deny = concat $deny $rules }}{{ end }}
+{{- end }}
+{{- if and $i $restricted (get $given.p "allow") }}{{ fail (printf "%s.allow: a restricted routine (tools: memory or named, ADR 0061) is held to what its tools name, which an allow rule would widen; its entry may deny, not allow" $given.who) }}{{ end }}
+{{- end }}
+{{- end }}
+{{- $rules := dict }}
+{{- if and $allow (not $restricted) }}{{ $_ := set $rules "allow" (uniq $allow) }}{{ end }}
+{{- with $deny }}{{ $_ := set $rules "deny" (uniq .) }}{{ end }}
+{{- with $rules }}
+- name: AGENT_PERMISSIONS
+  value: {{ toJson . | quote }}
+{{- end }}
+{{- end -}}
+
 {{- /* The regenerable caches held to a size (ADR 0124): nothing
 where agent.caches.bound is unset. */}}
 {{- define "agent.caches" -}}
@@ -193,7 +230,7 @@ routines, its schedule, what it may do) on an interactive agent, and an
 interactive agent's own (its home, the model its sessions start on) on a
 job. */ -}}
 {{- define "entries.known" -}}
-{{- $both := list "name" "interactive" "models" "proxyLimit" "writtenBy" "scope" "memoryRole" "mcp" "plugins" "env" "google" "resources" "hostPaths" "groups" "share" "definition" "effort" "autoCompactWindow" "addsItems" "addsHardItems" "addsBudget" "lifecycle" "permissionMode" "account" "toolCache" }}
+{{- $both := list "name" "interactive" "models" "proxyLimit" "writtenBy" "scope" "memoryRole" "mcp" "plugins" "env" "google" "resources" "hostPaths" "groups" "share" "definition" "effort" "autoCompactWindow" "addsItems" "addsHardItems" "addsBudget" "lifecycle" "permissionMode" "account" "toolCache" "permissions" }}
 {{- $job := list "routines" "command" "schedule" "suspend" "dispatched" "takesMessages" "priority" "after" "afterWithin" "catchUpSeconds" "deadlineSeconds" "waitForLimitMinutes" "budgetUSD" "tools" "hardChildren" "taskBudget" "workFrom" }}
 {{- $standing := list "storage" "model" }}
 {{- $words := concat $both $job $standing }}
