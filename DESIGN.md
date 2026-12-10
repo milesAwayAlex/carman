@@ -162,9 +162,16 @@ the cause (`ended_by_dispatcher`), in words that say so; `dispatch status`
 shows it as ended. Such a run does not count as the run before when a
 later failure of its schedule is damped. The mark is in the dispatcher's
 own log, not on the Job: it needs no right to change Jobs, and it is
-there before the pod is deleted, so the end always comes after it. A Job
-that fails of itself, its pod's own deadline included, is told as
-before; a Job the dispatcher deletes whole (a storage step's, a
+there before the pod is deleted, so the end always comes after it. When
+in doubt the failure is told: the mark counts only when it is the latest
+about the Job and not withdrawn (a delete that failed withdraws it), of
+that Job (its UID, and made after the Job was), and before the failure
+by at most five minutes; a failure before the mark is the Job's own. A
+turn cut at its task's limit is an overrun, and a session's pods ended
+with no end on record are not expected: their marks ask to be told, and
+the Job's end is told to the owner as ended by the dispatcher, with the
+cause. A Job that fails of itself, its pod's own deadline included, is
+told as before; a Job the dispatcher deletes whole (a storage step's, a
 leftover) is gone before it can fail, and records no end.
 An agent named as a reader of the log reads who raised each notice, why
 and when (`dispatcher notices`); its words only where its own agent
@@ -927,8 +934,9 @@ every session's pod ended at once, and a pod's start that can never come
 (an ended or unknown session, an agent no longer run so) is refused for
 good. Before it deletes a session's pod, the dispatcher records that it
 ends the pod's Job, and why (`job.ending`, the session's end for its
-cause), and deletes no pod whose Job it could not so mark; the Job's
-failure that follows is recorded as ended by the dispatcher (below). The runner keeps open tasks going each
+cause), and deletes no pod whose Job it could not so mark, and
+withdraws the mark when the delete fails; the Job's failure that follows
+is recorded as ended by the dispatcher (below). The runner keeps open tasks going each
 minute: it begins one left with no session, starts again a first pod that
 never came, and wakes with a message a session whose last turn failed, three
 times at 2, 8 and 32 minutes, then escalates the task to the owner; a

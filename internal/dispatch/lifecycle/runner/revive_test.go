@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -957,5 +960,122 @@ func TestStopMarksTheJobItEndsOnPurposeFirst(t *testing.T) {
 	want := fmt.Sprintf("its session %s of task %s ended: its task is cancelled", sid[:8], task.ID)
 	if e.Job != "message-1-1" || e.Cause != want {
 		t.Errorf("the cause: %+v; want %q", e, want)
+	}
+}
+
+// A mark is of its Job, and taken back when the pod was not ended: Stop
+// names the Job's UID in its mark; when the pod's delete fails, it
+// withdraws the mark (so that a failure of the pod's own before the next
+// try is told), and the next try marks it again.
+func TestStopWithdrawsItsMarkWhenTheDeleteFails(t *testing.T) {
+	h := newReviving(t)
+	ctx := context.Background()
+	task := h.task("a change")
+	sid := task.Sessions[0]
+	h.pod("p1", sid)
+	h.api.mu.Lock()
+	md := h.api.pods["p1"]["metadata"].(map[string]any)
+	md["labels"].(map[string]any)["batch.kubernetes.io/job-name"] = "message-1-1"
+	md["ownerReferences"] = []any{map[string]any{"kind": "Job", "name": "message-1-1", "uid": "job-uid-1"}}
+	h.api.mu.Unlock()
+	var marked []kube.JobEnding
+	h.runner.Emit = func(_ context.Context, e dispatch.Event) error {
+		var m kube.JobEnding
+		json.Unmarshal(e.Data, &m)
+		marked = append(marked, m)
+		return nil
+	}
+	refuse := true
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if refuse && r.Method == http.MethodDelete && strings.HasSuffix(r.URL.Path, "/pods/p1") {
+			w.WriteHeader(http.StatusInternalServerError)
+			io.WriteString(w, `{"reason":"InternalError"}`)
+			return
+		}
+		h.api.serve(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	h.runner.Kube.Base = srv.URL
+	if _, err := h.records.Cancel(ctx, message.Caller{Owner: true}, "", task.ID, "no longer"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := h.api.pods["p1"]; !ok {
+		t.Fatal("the pod is gone though its delete failed")
+	}
+	if len(marked) != 2 || marked[0].Withdrawn || marked[0].UID != "job-uid-1" || marked[0].Tell ||
+		!marked[1].Withdrawn || marked[1].Job != "message-1-1" || marked[1].UID != "job-uid-1" {
+		t.Fatalf("marks %+v; want the Job's, then withdrawn", marked)
+	}
+	refuse = false
+	h.now = h.now.Add(time.Minute)
+	if err := h.runner.Stop(ctx, sid); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := h.api.pods["p1"]; ok {
+		t.Fatal("the pod was not ended at the next try")
+	}
+	if len(marked) != 3 || marked[2].Withdrawn || marked[2].UID != "job-uid-1" {
+		t.Fatalf("marks %+v; want it marked again", marked)
+	}
+}
+
+// An overrun is told: the pod of a turn cut at its task's limit, or of a
+// session with no end on record, is marked to be told all the same.
+func TestStopMarksACutTurnToBeTold(t *testing.T) {
+	h := newReviving(t)
+	ctx := context.Background()
+	var marked []kube.JobEnding
+	h.runner.Emit = func(_ context.Context, e dispatch.Event) error {
+		var m kube.JobEnding
+		json.Unmarshal(e.Data, &m)
+		marked = append(marked, m)
+		return nil
+	}
+	job := func(pod, sid, name string) {
+		h.pod(pod, sid)
+		h.api.mu.Lock()
+		h.api.pods[pod]["metadata"].(map[string]any)["labels"].(map[string]any)["batch.kubernetes.io/job-name"] = name
+		h.api.mu.Unlock()
+	}
+	// A session cut at its task's limit.
+	cut := h.task("an overrun")
+	err := h.mem.Update(ctx, func(tx records.Tx) error {
+		ss, _, err := tx.Session(cut.Sessions[0])
+		if err != nil {
+			return err
+		}
+		ss.Ended, ss.Cut, ss.EndReason = h.now, records.ByBudget, "its turn was cut at its task's limit, 10m0s after it was asked to hand over: its task's budget is spent"
+		return tx.PutSession(ss)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	job("p1", cut.Sessions[0], "message-1-1")
+	if err := h.runner.Stop(ctx, cut.Sessions[0]); err != nil {
+		t.Fatal(err)
+	}
+	// A session that has not ended.
+	open := h.task("still open")
+	job("p2", open.Sessions[0], "message-2-1")
+	if err := h.runner.Stop(ctx, open.Sessions[0]); err != nil {
+		t.Fatal(err)
+	}
+	// A session cancelled with its task: withheld.
+	gone := h.task("cancelled")
+	job("p3", gone.Sessions[0], "message-3-1")
+	if _, err := h.records.Cancel(ctx, message.Caller{Owner: true}, "", gone.ID, "no longer"); err != nil {
+		t.Fatal(err)
+	}
+	if len(marked) != 3 {
+		t.Fatalf("marks %+v", marked)
+	}
+	if m := marked[0]; m.Job != "message-1-1" || !m.Tell || !strings.Contains(m.Cause, "cut at its task's limit") {
+		t.Errorf("the cut turn's mark: %+v", m)
+	}
+	if m := marked[1]; m.Job != "message-2-1" || !m.Tell || !strings.Contains(m.Cause, "which had not ended") {
+		t.Errorf("the open session's mark: %+v", m)
+	}
+	if m := marked[2]; m.Job != "message-3-1" || m.Tell || !strings.Contains(m.Cause, "its task is cancelled") {
+		t.Errorf("the cancelled session's mark: %+v", m)
 	}
 }

@@ -436,8 +436,10 @@ func (n *Notifier) handle(ctx context.Context, r dispatch.Record) error {
 		return nil
 	}
 	// A Job the dispatcher ended on purpose is not told as a failure: its
-	// notice is withheld, with the cause.
-	if cause := endedBy(r); cause != "" {
+	// notice is withheld, with the cause, unless the dispatcher asked that
+	// it be told (an overrun cut at its limit): then it is told as ended by
+	// the dispatcher.
+	if cause, tell := endedBy(r); cause != "" && !tell {
 		return n.give(ctx, r, no, giving{endedBy: cause})
 	}
 	// What a maintenance window explains is held while it is open, and
@@ -459,16 +461,17 @@ type giving struct {
 }
 
 // endedBy is the cause for which the dispatcher ended the Job a job.ended
-// is of, on purpose; "" for any other event.
-func endedBy(r dispatch.Record) string {
+// is of, on purpose, and whether it asked that the end be told all the
+// same; "" for any other event.
+func endedBy(r dispatch.Record) (string, bool) {
 	if r.Type != kube.TypeJobEnded {
-		return ""
+		return "", false
 	}
 	var j kube.JobEnded
 	if json.Unmarshal(r.Data, &j) != nil || j.Outcome == "succeeded" {
-		return ""
+		return "", false
 	}
-	return j.EndedBy
+	return j.EndedBy, j.EndedTold
 }
 
 // give hands a notice on to be sent, or records it withheld: while
@@ -651,12 +654,14 @@ func (n *Notifier) Compose(ctx context.Context, r dispatch.Record) (Notice, bool
 			return no, false
 		}
 		// The dispatcher ended it on purpose: what it would say, recorded
-		// withheld (handle).
+		// withheld (handle), or told when the dispatcher asked (an overrun).
 		if j.EndedBy != "" {
 			no.Title = fmt.Sprintf("%s was ended by the dispatcher", j.Template)
 			no.Text = fmt.Sprintf("The Job %s (%s, started by %s) was ended by the dispatcher on purpose at %s, not of itself: %s. The cluster says %s.",
 				j.Job, j.Template, j.By, at(j.Ended), line(j.EndedBy, 300), j.Reason)
-			no.Urgency, no.Importance = "whenever", "low"
+			if !j.EndedTold {
+				no.Urgency, no.Importance = "whenever", "low"
+			}
 			break
 		}
 		// A program that reports its own failure did, if it ended on its
