@@ -385,6 +385,10 @@ func (w *sessionRunning) FromMessage(ctx context.Context, m message.Message, age
 	// Its first session answers the message at its first turn (the
 	// records give it the message when it starts).
 	in := records.NewTask{ID: TaskOfMessage(m.ID), Title: title, Brief: m.Body, Agent: agent, Model: m.Model, Effort: m.Effort, Tier: m.Tier, Resolved: m.Tier != "" && m.Model != "", Scope: m.Scope, Budget: m.Budget, Message: m.ID}
+	// Whose words it traces to: its sender's turn's as it sent it, an
+	// item's of the queue, the owner's for his (ADR 0127).
+	req := m.MakerRequest()
+	in.Request = &req
 	var t records.Task
 	var err error
 	if m.Answerer != "" {

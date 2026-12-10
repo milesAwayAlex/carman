@@ -148,6 +148,7 @@ func (s *Service) take(ctx context.Context, c Caller, session, how string, ids [
 	}
 	var t Taken
 	seen := map[string]bool{}
+	var ms []Message
 	for _, r := range recs {
 		var m Message
 		if json.Unmarshal(r.Data, &m) != nil || seen[m.ID] {
@@ -157,6 +158,15 @@ func (s *Service) take(ctx context.Context, c Caller, session, how string, ids [
 		if !slices.Contains(to, m.To) && m.To != AgentAddress(c.Agent) {
 			continue
 		}
+		ms = append(ms, m)
+	}
+	// What began its turn, and what came into it (ADR 0127),
+	// on record before any of it is handed: a take whose turn could not
+	// be recorded hands nothing.
+	if err := s.fold(ctx, c, session, how, ms); err != nil {
+		return Taken{}, err
+	}
+	for _, m := range ms {
 		d := Delivery{Session: SessionAddress(session), How: how, Pod: c.Pod, Agent: c.Agent}
 		ok, err := s.Store.Claim(ctx, s.mark(TypeDelivered, m.ID, d))
 		if err != nil {
@@ -310,6 +320,11 @@ type Presence struct {
 	Resumed bool `json:"resumed,omitempty"`
 	// Model, with a start: the model its harness says it starts on.
 	Model string `json:"model,omitempty"`
+	// Attended, with a kind: its harness says a person is at its terminal
+	// (an interactive run, not one a program started with a prompt): on
+	// the owner's machine, what is typed there is his machine's only
+	// where it says so (ADR 0127).
+	Attended bool `json:"attended,omitempty"`
 }
 
 // CompactStart is Presence.Compacted from the SessionStart hook that
@@ -341,9 +356,21 @@ func (s *Service) Present(ctx context.Context, c Caller, p Presence) error {
 	if state != Busy && state != Idle && state != Ended {
 		return fmt.Errorf("%w: a session is started, busy, idle or ended", ErrInvalid)
 	}
-	x := Session{ID: p.Session, Agent: c.Agent, Name: p.Name, Pod: c.Pod, PodUID: c.PodUID, Kind: p.Kind, State: state, Cwd: p.Cwd}
+	// A pod's session that becomes interactive: its prompts are then read
+	// as typed (ADR 0127), so the lifecycle is asked whether a
+	// terminal is open at it there.
+	if p.Kind == "interactive" && state != Ended && !c.Owner && !c.Host && s.MayBeInteractive != nil &&
+		(!found || known.State == Ended || known.Kind != "interactive" || known.PodUID != c.PodUID) {
+		if err := s.MayBeInteractive(ctx, p.Session, c.Pod); err != nil {
+			return fmt.Errorf("%w: %v", ErrForbidden, err)
+		}
+	}
+	x := Session{ID: p.Session, Agent: c.Agent, Name: p.Name, Pod: c.Pod, PodUID: c.PodUID, Kind: p.Kind, Attended: p.Attended && p.Kind == "interactive", State: state, Cwd: p.Cwd, Heard: s.now().UTC()}
 	if found {
 		x.Name, x.Kind, x.Cwd = or(p.Name, known.Name), or(p.Kind, known.Kind), or(p.Cwd, known.Cwd)
+		if p.Kind == "" {
+			x.Attended = known.Attended
+		}
 		if state != Ended {
 			x.Compact = known.Compact
 		}
@@ -390,6 +417,13 @@ func (s *Service) Present(ctx context.Context, c Caller, p Presence) error {
 		x.Cuts, x.CutAt, x.Resume = known.Cuts+1, s.now().UTC(), true
 	case state == Busy:
 		x.Cuts, x.CutAt = known.Cuts, known.CutAt // a turn began: it may be cut again
+	}
+	if found && known.Turn != nil && known.Turn.Open && (state == Idle || state == Ended || starts) {
+		// Its turn is over: it said so, or its harness started again (ADR
+		// 0127). On record before the word is, or neither is.
+		if _, _, err := s.Store.AmendSession(ctx, x.ID, func(y *Session) { y.endTurn() }); err != nil {
+			return err
+		}
 	}
 	prev, had, err := s.Store.PutSession(ctx, x)
 	if err != nil {

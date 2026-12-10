@@ -274,3 +274,25 @@ func TestR10AReadingIsOfTheAccountItNames(t *testing.T) {
 		t.Errorf("judged by the account a new session is placed on, at 90%% of its five-hour window: held %v, %s", held, why)
 	}
 }
+
+// TestR10TheLogSaysWhenEachModelsOwnLimitWasRead: the usage reading reads
+// some models less often than the week; what the meter is seeded with
+// says when each model's own limit was read, not the week's time.
+func TestR10TheLogSaysWhenEachModelsOwnLimitWasRead(t *testing.T) {
+	now := time.Date(2026, 12, 3, 3, 0, 0, 0, time.UTC)
+	week := now.Add(100 * time.Hour)
+	read := func(seq int64, at time.Time, model string, windows map[string]any) dispatch.Record {
+		b, _ := json.Marshal(map[string]any{"model": model, "account": "b", "rate_limit_info": map[string]any{"status": "allowed", "unifiedWindows": windows}})
+		return dispatch.Record{Seq: seq, Event: dispatch.Event{Type: TypeUsageObserved, Subject: model, Time: at, Data: b}}
+	}
+	weekOf := map[string]any{"utilization": 0.2, "resetsAt": week.Unix()}
+	readings := []dispatch.Record{
+		read(1, now.Add(-5*time.Hour), "claude-fable-5-2", map[string]any{"seven_day": weekOf,
+			"seven_day_opus": map[string]any{"utilization": 0.96, "resetsAt": week.Unix()}}),
+		read(2, now.Add(-10*time.Minute), "claude-haiku-5-5", map[string]any{"seven_day": weekOf}),
+	}
+	b := loggedAccounts(planOf(readings, nil, now, defaultPlan())).Accounts["b"]
+	if !b.At.Equal(now.Add(-10*time.Minute)) || b.Own["claude-fable-5-2"].Utilization != 0.96 || !b.OwnAt["claude-fable-5-2"].Equal(now.Add(-5*time.Hour)) {
+		t.Errorf("account b by the log: week read at %s, its own limit for Fable %+v read at %s", b.At, b.Own["claude-fable-5-2"], b.OwnAt["claude-fable-5-2"])
+	}
+}

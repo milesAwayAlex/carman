@@ -860,9 +860,12 @@ func loggedAccounts(p budgetPlan) meter.Logged {
 		if !a.Known || a.Name == "" {
 			continue
 		}
-		la := meter.LoggedAccount{Stood: meter.Stood{FiveHour: win(a.Five), SevenDay: win(a.Week), At: a.Week.ReadAt}, NoFiveHour: a.NoFive, Own: map[string]meter.Window{}}
+		la := meter.LoggedAccount{Stood: meter.Stood{FiveHour: win(a.Five), SevenDay: win(a.Week), At: a.Week.ReadAt}, NoFiveHour: a.NoFive, Own: map[string]meter.Window{}, OwnAt: map[string]time.Time{}}
 		for m, o := range a.Own {
 			la.Own[m] = win(o)
+			if !o.ReadAt.IsZero() {
+				la.OwnAt[m] = o.ReadAt
+			}
 		}
 		l.Accounts[a.Name] = la
 	}

@@ -458,8 +458,13 @@ func (w *wtx) submit(t dispatch.TaskSpec) error {
 	if !t.StartBy.IsZero() {
 		startBy = &t.StartBy
 	}
-	n, err := w.exec(`INSERT INTO tasks (id, spec, payload, priority, ord, timeout_us, start_by, state)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, 'pending') ON CONFLICT (id) DO NOTHING`,
+	// Since when it is pending, where the schema keeps it (0006).
+	since, sinceValue := "", ""
+	if w.schema >= schemaUsage {
+		since, sinceValue = ", pending_since", ", clock_timestamp()"
+	}
+	n, err := w.exec(`INSERT INTO tasks (id, spec, payload, priority, ord, timeout_us, start_by, state`+since+`)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, 'pending'`+sinceValue+`) ON CONFLICT (id) DO NOTHING`,
 		t.ID, mustJSON(bare), jsonArg(t.Payload), t.Priority, w.seq+1, t.AttemptTimeout.Microseconds(), startBy)
 	if err != nil || n == 0 {
 		return err

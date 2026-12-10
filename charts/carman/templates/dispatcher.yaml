@@ -47,6 +47,13 @@ rules:
     # failed: read-only, the pods of its own namespace.
     resources: ["pods/log"]
     verbs: ["get"]
+  {{- if and .Values.agent.sandbox.namespace .Values.agents .Values.dispatcher.sandbox.enabled }}
+  - apiGroups: ["apps"]
+    # Whose each running pod is (ADR 0130): the workload a
+    # pod belongs to, and whether the deploy made it. Read only.
+    resources: ["deployments", "statefulsets", "replicasets"]
+    verbs: ["get", "list"]
+  {{- end }}
   {{- $sessionAgents := include "lifecycle.agents" . | fromJsonArray }}
   {{- if $sessionAgents }}
   - apiGroups: [""]
@@ -65,11 +72,12 @@ rules:
     resources: ["pods"]
     verbs: ["delete"]
   {{- end }}
-{{- if .Values.dispatcher.disk.enabled }}
+{{- if or .Values.dispatcher.disk.enabled .Values.dispatcher.usage.enabled }}
 ---
-# The nodes' free disk space (ADR 0124): the nodes' names and
-# addresses, and each kubelet's stats summary, which the kubelet authorises
-# as nodes/stats. Read only; not nodes/proxy.
+# The nodes' free disk space (ADR 0124) and what their pods use (ADR
+# 0132): the nodes' names, addresses and sizes, and each
+# kubelet's stats summary, which the kubelet authorises as nodes/stats.
+# Read only; not nodes/proxy.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -98,6 +106,42 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
   name: dispatcher-node-disk-{{ .Release.Namespace }}
+subjects:
+  - kind: ServiceAccount
+    name: dispatcher
+    namespace: {{ .Release.Namespace }}
+{{- end }}
+{{- if and .Values.dispatcher.usage.enabled .Values.agent.sandbox.namespace .Values.agents }}
+---
+# What the node's pods use (ADR 0132): the sandbox's pods, listed
+# to say whom each is for. Read only.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: dispatcher-lists-pods
+  namespace: {{ .Values.agent.sandbox.namespace }}
+  {{- with .Values.podLabels }}
+  labels:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: dispatcher-lists-pods
+  namespace: {{ .Values.agent.sandbox.namespace }}
+  {{- with .Values.podLabels }}
+  labels:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: dispatcher-lists-pods
 subjects:
   - kind: ServiceAccount
     name: dispatcher
@@ -245,6 +289,40 @@ spec:
             {{- with .maxHold }}
             - name: DISPATCHER_BUILD_SLOT_MAX_HOLD
               value: {{ . | quote }}
+            {{- end }}
+            {{- end }}
+            {{- end }}
+            {{- if and .Values.agent.sandbox.namespace .Values.agents .Values.dispatcher.sandbox.enabled }}
+            {{- with .Values.dispatcher.sandbox }}
+            # Whose everything is (ADR 0130): the sandbox it
+            # lists beside its own namespace, how often, and how long after
+            # its owner ended an object is an orphan.
+            {{- range list "every" "orphanAfter" }}
+            {{- $v := index $.Values.dispatcher.sandbox . }}
+            {{- if not (regexMatch "^([0-9]+(\\.[0-9]+)?(ns|us|ms|s|m|h))+$" (toString $v)) }}{{ fail (printf "dispatcher.sandbox.%s: %q is not a duration (5m)" . (toString $v)) }}{{ end }}
+            {{- if regexMatch "^(0+(\\.0+)?(ns|us|ms|s|m|h))+$" (toString $v) }}{{ fail (printf "dispatcher.sandbox.%s: %q is no time (5m)" . (toString $v)) }}{{ end }}
+            {{- end }}
+            - name: DISPATCHER_SANDBOX
+              value: {{ $.Values.agent.sandbox.namespace | quote }}
+            - name: DISPATCHER_SANDBOX_EVERY
+              value: {{ .every | quote }}
+            - name: DISPATCHER_SANDBOX_ORPHAN_AFTER
+              value: {{ .orphanAfter | quote }}
+            {{- end }}
+            {{- end }}
+            {{- with .Values.dispatcher.usage }}
+            {{- if .enabled }}
+            # What the node's pods use (ADR 0132): how often it
+            # is read, and the sandbox whose pods are listed for their owners.
+            {{- if and .every (not (regexMatch "^([0-9]+(\\.[0-9]+)?(ns|us|ms|s|m|h))+$" (toString .every))) }}{{ fail (printf "dispatcher.usage.every: %q is not a duration (1m)" (toString .every)) }}{{ end }}
+            {{- if and .every (regexMatch "^(0+(\\.0+)?(ns|us|ms|s|m|h))+$" (toString .every)) }}{{ fail (printf "dispatcher.usage.every: %q is no time (1m)" (toString .every)) }}{{ end }}
+            - name: DISPATCHER_USAGE
+              value: "on"
+            - name: DISPATCHER_USAGE_EVERY
+              value: {{ .every | default "1m" | quote }}
+            {{- if and $.Values.agent.sandbox.namespace $.Values.agents }}
+            - name: DISPATCHER_USAGE_SANDBOX
+              value: {{ $.Values.agent.sandbox.namespace | quote }}
             {{- end }}
             {{- end }}
             {{- end }}

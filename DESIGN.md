@@ -281,6 +281,29 @@ handed a session whose harness the watcher then finds gone, with no word
 from the session in between, is recorded as not delivered and delivered
 once more, marked as a second time: at least once, never silently lost.
 
+A standing pod opens again, at its start, the sessions that were open when
+its last pod went (ADR 0129, proposed). The dispatcher says
+which (`/v1/attend/reopen`, the pod's own agent only): of each name of the
+agent that reported from a pod of this pod's name, the latest session (the
+one last at work), if it was busy or idle when that pod went (the sweep's
+end of a session whose pod has gone records what it was, `went_with_pod`),
+nobody closed it and it did not end of itself; busy ones first, then the
+most recently at work. The pod says when its container started, so that
+after a restart of the container in the same pod (same UID) the sessions
+of its own pod not heard from since are named too.
+`agent-open --start`, run beside the rest of `agent-session`, has
+`dispatcher reopen` open those, then the ones the pod remembers that the
+dispatcher did not name and does not say were closed (one whose harness
+had ended, its window left with a shell, is opened again), each with `agent-open
+--start-one`: on its conversation, from the directory its conversation's
+folder is named for, on the model it last started on for that start, said
+to the dispatcher first as the pod's start (as the session's, run by hand in
+one). At most `agent.reopen.atOnce` (3) harnesses are starting at a time:
+the next as one's `SessionStart` hook records it, or after ninety seconds;
+one whose window is there already holds no place. What is not opened (its
+directory gone, no conversation in the home) is listed with why in the
+pod's log. `agent.reopen.atStart: false` opens none at the start.
+
 A session that does not hear is noticed (ADR
 0075, proposed). A pod's client
 whose expired token the dispatcher refuses again and again (five in a
@@ -470,6 +493,47 @@ run` take a tool back; `skip` takes current down from a bad high version. The vo
 holds the pods that mount it to one node. With no tool listed nothing is
 rendered.
 
+### Whose everything is (ADR 0130, proposed)
+
+With a sandbox (and `dispatcher.sandbox.enabled`, on as shipped), the
+dispatcher lists every `dispatcher.sandbox.every` (5m), with no model, the
+sandbox's pods, claims, Services, ReplicaSets, Jobs, Deployments,
+StatefulSets and CronJobs, and its own namespace's pods with their
+workloads, dependents before their owners (a Role in the sandbox,
+`dispatcher-reads-the-sandbox`, and get and list of Deployments,
+StatefulSets and ReplicaSets in its own Role: reading only). Each object
+no listed object controls is an entry (a controller reference is followed
+only from an object no pod made, to a kind that makes it: a pod to its
+ReplicaSet, Job or StatefulSet, a ReplicaSet to its Deployment, a Job to
+its CronJob, a claim to its StatefulSet), sized by what
+its running pods ask for and a claim's storage, and owned by: at home, a
+lifecycle session (labels `lifecycle`, `session`, and so its task), a run
+of a task (`dispatcher/task`), the session runner, a standing agent's pod
+(`agent`), or the deploy (a workload, or a Job's CronJob, with helm's
+`meta.helm.sh/release-name`); in the sandbox, the pod `made-by/pod-uid`
+names: a pod at home as above, a pod of the sandbox through what that
+pod belongs to (a trial's dispatcher's Jobs are whoever made the trial),
+a pod gone through the session that recorded it (`session.started`), else
+the pod by name; a StatefulSet's claim is the StatefulSet's; an object a
+person made (`made-by/user`, no pod) is that user's; anything else has no
+owner. A session's owner is alive while its task is open or a pod of it
+runs, and a session with no task while its lifecycle record has not
+ended; a pod's while it runs. `sandbox.owners` records the entries when
+they change. An entry with no owner (once five minutes old, and naming
+no controller that is not listed: one being made or collected as the
+pass listed), or whose owner ended over `dispatcher.sandbox.orphanAfter`
+(2h) ago, is
+`sandbox.orphan`, told once per object, in one notice per pass: a line for
+each owner's objects in a namespace (what has no owner in the sandbox
+apart from what has none at home), naming each object, its size, the
+owner and since when, why its maker keeps it where an agent annotated
+`sandbox/keep` (quoted, as the agent's words), and the command that
+removes them, for the sandbox only. A watch that cannot list for an hour is
+`sandbox.unread`, told once. Nothing is deleted. A task's finish is
+answered with what its sessions left in the sandbox (listed then), and
+`dispatcher task finish` prints it with the command that removes it and
+how to say why it stays.
+
 ### The node's disk (ADR 0124, proposed)
 
 Two parts, each off until its value is set. `agent.caches.bound` (a size)
@@ -520,15 +584,20 @@ slot: asked of the dispatcher by the pod's own token with what it is, its
 session and its node, waited for (said on stderr, with who holds the
 slots and to run it in the background if the wait may outlast a tool
 call), the lease renewed every 15s while the command runs with
-`BUILD_SLOT` and `BUILD_SLOT_PID` in its environment, given back with the
-exit code. The command runs under a guard (the same program, with the
-parent-death signal and as subreaper) that ends it, and all under it,
-and gives the slot back, if the wrapper is killed. A command run inside a
+`BUILD_SLOT` and `BUILD_SLOT_PID` in its environment; in mode `on` alone
+it stands between the command and its caller: the command runs under a
+guard (the same program, with the parent-death signal and as subreaper)
+that ends it, and all under it, and gives the slot back, if the wrapper
+is killed, and the wrapper ends as the command does (its code, or killed
+by its signal), the slot given back with the exit code by a helper (the
+same program, `build-slot-watch`, its stdio `/dev/null`, its calls
+bounded) that nothing waits for. In every other case the command
+replaces the wrapper (`exec`), as it is. A command run inside a
 slotted one (the wrapper that holds the slot alive) runs at once: one
 command, one slot, and no wait on one's own parent; a heavy command run
 without a slot is marked so too (`BUILD_SLOT=none`). The tool cache's
 wrapper, after this one on PATH, skips it when it looks for the image's
-command. Heavy commands run within the bounds: Node's heap set to
+command. Heavy commands run within the bounds in mode `on` only: Node's heap set to
 `nodeHeapMiB` (3072) where unset (a higher one left, and said), pnpm's
 workspaces and turbo's tasks one at a time unless said.
 `scripts/test.sh` takes a slot for its whole run itself.
@@ -548,15 +617,57 @@ run without a slot is an event (`slot.taken` with `waited_ms`,
 to the dispatcher. The mode (`off`, `record`, `on`; `agent.buildSlots.mode`,
 `record` as shipped, or the owner's, set at run time in
 `build_slot_settings` and read at each ask): in record every command holds
-at once and its end records the wait it would have had. A first ask with
-no answer for `unreachable` (30s) runs the command without a slot, said,
-and tells the dispatcher afterwards where it can; a waiter with its place
+at once, is `exec`ed unbounded after one ask of 2s at most, and the
+helper beside it renews the lease and gives it back at its end, which
+records the wait it would have had. A refused connection runs the
+command at once in every mode. Where the pod last heard the mode is on
+(the wrapper keeps it in a file), a first ask with no answer for
+`unreachable` (30s) runs the command without a slot, said, and the
+helper tells the dispatcher afterwards where it can; elsewhere it runs
+as it is after 2s. A new ask takes back only a place its waiter gave up
+(stopped), never one another wrapper still polls. A waiter with its place
 waits through the dispatcher's silence (errors, 429, slow answers),
 jittered, for `outage` (10m), then runs without one by its place, a
 minute apart; a refusal runs it at once. `dispatcher slots [--days N]
 [--recent N]` (with a line a day: runs, waits p50/p95/longest, runs
 without a slot, the longest hold), `dispatcher slots mode`, `dispatcher
 status` and `carman top`'s cluster pane show them.
+
+### What the pods use, and waits (ADR 0132, proposed)
+
+`dispatcher.usage.enabled` has the dispatcher read each node's stats summary
+every minute (the disk watch's ClusterRole), with no model, and keep each
+pod's memory working set and CPU (the mean over the minute, from the
+cumulative counters) and each node's CPU and memory used and had, and its
+pressure: the share of the minute some task stalled for CPU, some and all
+for memory and I/O (from the PSI totals). Each pod of the installation's
+namespace and of the sandbox (a Role there: pods, list) is said to be for
+someone from what is recorded: the dispatcher's labels and its records of
+sessions (a session's agent, session and task; a run's task; a standing
+agent's), the controller (the platform's services), a trial's labels, the
+sandbox's maker (`made-by/pod-uid`, ADR new-sandbox-owners, before
+anything else a sandbox pod's own labels say); where it
+cannot be, the record says why, and other namespaces' pods are kept with
+their namespace and no owner. Rows are kept each minute for a day, as
+five-minute means for eight days and hourly for 92 (about 110 MB at 40
+pods), rolled as each bucket ends.
+
+Waits, recorded whatever the flag says: each `task.started` says
+`queued`, its pool and how long it was pending since it was submitted or
+woken, and of that how long its pool was full (whatever held it besides;
+not admission's holds with room in the pool); each session's first start
+and each wake say on `lifecycle.session.starting` how long they waited for
+room among the agent's sessions with a pod (`room_ms`, `sessions.maxLive`).
+With the flag, each listed pod's making and scheduling are kept, a pod not
+scheduled a minute after it was made is `pod.unscheduled`, once, with the
+scheduler's reason (recorded, not told), and one deleted or ended before
+it was scheduled is recorded so (a waiting pod gone from the listing,
+which leaves out ended pods, is read by its name).
+The build slots' `slot.taken` and `slot.left` are read where they exist.
+`dispatcher usage pods|pressure|waits` (the owner and the readers) gives
+memory and CPU at the median, 95th percentile and most by kind and agent,
+each node's pressure by hour against the pods and sessions that ran, and
+the waits' percentiles, from the finest step that covers the window.
 
 ### Worker details (proposed)
 
@@ -1105,6 +1216,12 @@ cluster). Its workers are the conversation's children, which mount the
 same tree (`scripts/check-attended-director.sh CONTEXT` tries it all in a
 trial, and with `model` the cheapest model's builder round and merge in
 auto).
+Such an entry may keep Go's caches in the tree (ADR 0128,
+proposed): `GOCACHE` and `GOMODCACHE` in its `env`, under
+`/home/agent/work/.cache`, so that its children build warm. The tree's
+root is no work tree, so ADR 0124's trim takes the build cache there, in
+each of the agent's session pods, to `agent.caches.bound`; the module
+cache is left whole. Only the pods that already share the tree share it.
 
 While he is away (slice 2): a conversation is never handed over (not at
 compactions, nor by its session's `task handover`), not compacted by the
@@ -1149,6 +1266,62 @@ from a marketplace served in the trial (`scripts/git-http-stand-in.py`),
 and prints where each wait for a pod went; `model` has its acts in auto
 judged by the classifier on the model, at his terminal and headless. A
 pod's set-up says how long its plugins took.
+
+### Whose words a task traces to (ADR 0127, proposed)
+
+Each task records, as it is made, its request (`Task.Request`): a root
+(`owner`, `owner-machine`, `place/NAME`, `message:FROM`, `timed:FROM`,
+`routine:NAME`, `child-end`, `task-end`, `dispatcher`, `self`,
+`timed:self`, `unknown`), the cause it is known by, the session and the
+time, the last step it came through and, of a wake, what it carried. It
+comes from the caller's token and from what began the current turn of
+the session that made it, never from a brief, and says `owner` only
+where the dispatcher itself knows he began that turn. Messaging keeps on
+each session's record what began its latest turn, what came into it and
+what all its turns took (`Session.Turn`, `Pending`, `Took`), amended only
+by its own reading of the session's takes, before a take hands anything
+(a take whose turn cannot be written hands nothing). A take at a prompt,
+a tool's end or a stop while no turn runs begins one; never goes on from
+the one before. At an interactive harness's prompt with nothing handed
+while no turn ran it is typed, by whom the dispatcher knows is at that
+terminal (his machine's token where its harness says it is at a
+terminal, entrypoint `cli`: `owner-machine`, the machine's own word; at
+a lifecycle session's terminal, the owner or his machine only where the
+terminal opened in the pod the dispatcher gave him within two minutes,
+`AttachAsked` taken into `Attachment.By`, and that terminal said with
+the token that asked, through `carman go`, the key that submitted the
+prompt, pressed at most 1.5 s before the take or 1 s after it (dated
+back by the age it is said with), each key once,
+`POST /v1/lifecycle/key`; else nobody known). The take never waits for
+its key: a turn whose key is not there yet is recorded as awaiting it,
+not known, and the key confirms it when it comes; a prompt taken within
+2.5 s of another prompt taken at the session, whatever turns began or
+ended between them, makes every typed turn begun in that span not known
+("two prompts for one key") and spends the keys that fit them. A key is
+an Enter on a line he typed: not one with nothing typed since the Enter
+before, nor one on a line that begins with `/`, `!` or `#`. A pod's lifecycle session
+may say it is interactive only while a terminal is open at it there. A
+prompt the harness submits of itself (one a turn set with ScheduleWakeup
+or CronCreate, a background task's notice: the hook takes it as
+`harness`), a tool's end or a stop with nothing handed begins a turn
+that is not known. Saying idle or ended, or starting again, ends it; a
+call between turns is not known. Each message is taken with the request
+it carries: the owner's is his, another's `message:FROM`; a wake that is
+not his is its own cause, never the turn before: `child-end` and
+`task-end` (carrying what that task and its sessions' turns took in),
+`dispatcher` for any other word of the dispatcher's, `self` or
+`timed:self` for a session's message to itself (a registered command's
+end, a reminder), carrying what its turn had. The turn's request is the
+latest cause that is not the owner's; every turn of a session of a task,
+typed too, counts its task's (and what the sessions before took in), so
+a child made on its parent's brief has its parent's; the owner's
+conversation has no base. A task made of a message has the message's
+maker request; an item of the owner's queue records the adding turn's
+(`Item.Root`), made weaker by a change of its words by any but his
+token, and its task carries it; a routine's is `routine:NAME`. The
+first turn says `Request from:` under `Given by:`, the root token first,
+`dispatcher task show` says it, and `carman go --list` and `carman top`
+give a session's task its root, top's where its cut does not reach.
 
 ## 5. Pacing (proposed)
 
@@ -1577,7 +1750,13 @@ which are the weakest parts. Three things are meant to keep that manageable:
   session's record, the pod's watcher types /compact with the dispatcher's own words for
   the reason after it, only where they are fit to type, and the meter sees
   the compaction's own request pass), so that the account it moves to
-  writes a small prompt. A session that leaves such an account is not
+  writes a small prompt. With `leaveFull` (on with `compact` unless set),
+  an account whose week a reading shows at `weekFull` (0.98), or a
+  model's own weekly limit at `ownFull` (0.97), is used up for the
+  sessions bound to it too: they leave it the same way, before the API
+  refuses it, but only for an account with room by a recent reading, and
+  stay where none has; those of an agent held to an account by name stay
+  (ADR 0131, proposed). A session that leaves such an account is not
   told its trouble: the answers passed on to it say allowed, which is the
   one place the meter changes what a caller sees, but for the proof
   switch: for one session of an agent the installation names for it
@@ -1728,6 +1907,19 @@ which are the weakest parts. Three things are meant to keep that manageable:
   (ADR 0054, proposed); `agent.sandbox.trial` lets its dispatcher start Jobs.
   Several sessions' trials stand side by side there, each one's objects
   named with its name as a prefix, and its dispatcher narrowed to its label.
+  Everything made there names its maker as the API server writes it from
+  the request's credential (ADR 0130, proposed;
+  `agent.sandbox.makers`): the labels `made-by/pod-uid` (the pod whose
+  token made it) and `made-by/account`, the annotations `made-by/user` and
+  `made-by/pod`, set on create whatever the client wrote and kept on
+  update, by a MutatingAdmissionPolicy, with a ValidatingAdmissionPolicy
+  that refuses an object that names another maker or drops the one it
+  had (not one that lacks them where the old object had none, so that the
+  moment of a deploy before the mutation is in force refuses nothing).
+  Both are rendered only where the API serves MutatingAdmissionPolicy v1;
+  `scripts/deploy.sh` tells `helm template` what the cluster serves. The
+  username is readable by every agent that can read the object. The
+  dispatcher tells whose everything is (below, "Whose everything is").
 - The installation's definition can be read and changed from within (ADR
   0056, proposed): an agent with `definition: true` has the deployed
   definition's bundle read-only, clones it (`agent-definition`), and sends

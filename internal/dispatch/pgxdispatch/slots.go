@@ -14,10 +14,14 @@ import (
 )
 
 // The node's build slots (ADR new-build-slots), on the tables of
-// migration 6. A change is a write transaction like any other: the leases
+// migration 7. A change is a write transaction like any other: the leases
 // and their events are kept together, and two instances take turns. A
 // renewal (a holder's, or a waiter's asking again) is a write of its own
 // row alone, outside the dispatcher's write lock.
+
+// schemaSlots is the schema that keeps the build slots' tables
+// (0007_slots.sql).
+const schemaSlots = 7
 
 // errNoSlots is a refusal, not a failure: a wrapper runs its command at
 // once rather than wait for a dispatcher that will not answer otherwise.
@@ -31,14 +35,14 @@ type slotStore struct{ d *Dispatcher }
 type slotTx struct{ w *wtx }
 
 func (s slotStore) Update(ctx context.Context, fn func(slots.Tx) error) error {
-	if s.d.schema < 6 {
+	if s.d.schema < schemaSlots {
 		return errNoSlots
 	}
 	return s.d.write(ctx, func(w *wtx) error { return fn(slotTx{w}) })
 }
 
 func (s slotStore) Leases(ctx context.Context) ([]slots.Lease, time.Time, error) {
-	if s.d.schema < 6 {
+	if s.d.schema < schemaSlots {
 		return nil, time.Time{}, errNoSlots
 	}
 	var now time.Time
@@ -60,7 +64,7 @@ func (s slotStore) leases(ctx context.Context) ([]slots.Lease, error) {
 // Touch renews one lease by one statement of its own: no meta lock, no
 // event, no sweep.
 func (s slotStore) Touch(ctx context.Context, id, pod string, lease time.Duration) ([]slots.Lease, time.Time, bool, error) {
-	if s.d.schema < 6 {
+	if s.d.schema < schemaSlots {
 		return nil, time.Time{}, false, errNoSlots
 	}
 	var now time.Time
@@ -79,7 +83,7 @@ func (s slotStore) Touch(ctx context.Context, id, pod string, lease time.Duratio
 }
 
 func (s slotStore) Mode(ctx context.Context) (string, error) {
-	if s.d.schema < 6 {
+	if s.d.schema < schemaSlots {
 		return "", errNoSlots
 	}
 	var m string
@@ -91,7 +95,7 @@ func (s slotStore) Mode(ctx context.Context) (string, error) {
 }
 
 func (s slotStore) Records(ctx context.Context, since time.Time) ([]dispatch.Event, error) {
-	if s.d.schema < 6 {
+	if s.d.schema < schemaSlots {
 		return nil, errNoSlots
 	}
 	rows, err := s.d.pool.Query(ctx, `SELECT seq, id, type, source, subject, time, data

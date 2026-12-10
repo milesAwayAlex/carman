@@ -42,7 +42,9 @@ func (s session) closed() bool {
 // Never a second harness on one conversation: a window of the name, the
 // record of the session's harness, and a harness started on that
 // conversation are looked for first; the pod's own opening of its
-// remembered sessions at its start is waited for; and two terminals that
+// remembered sessions at its start is waited for (agent-open --all, or
+// --start and each --start-one, for half a minute at most, then by turns
+// at the lock); and two terminals that
 // go to one closed session at once take turns (a lock), so that the second
 // finds the window the first made. Ends with 3 while the pod is still
 // starting, and with 6 when the session cannot be opened again here.
@@ -52,7 +54,7 @@ t() { "$tmux" -S "${AGENT_TMUX_SOCKET:-/tmp/tmux-$(id -u)/default}" "$@"; }
 [ -f "${AGENT_READY_FILE:-/tmp/agent-session-ready}" ] && t has-session -t main 2>/dev/null ||
     { echo "this pod is still starting: it has no tmux session yet" >&2; exit 3; }
 waited=0
-while pgrep -f 'agent-open --al[l]' >/dev/null 2>&1 && [ "$waited" -lt 30 ]; do sleep 1; waited=$((waited + 1)); done
+while pgrep -f 'agent-open --(al[l]|star[t])' >/dev/null 2>&1 && [ "$waited" -lt 30 ]; do sleep 1; waited=$((waited + 1)); done
 marks="${AGENT_ATTACH_DIR:-/tmp/agent-attach}"
 mkdir -p "$marks" && exec 9>"$marks/reopen.lock"
 ! command -v flock >/dev/null 2>&1 || flock -w 30 9 || true

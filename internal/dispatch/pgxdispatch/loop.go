@@ -226,7 +226,7 @@ func (w *wtx) wake(t waiter, wk dispatch.Wake) error {
 	name := dispatch.AttemptName(t.id, t.attempt)
 	_, err := w.exec(`UPDATE tasks SET state = 'pending', attempt = attempt + 1, wake = $2,
 		wait = NULL, wait_type = NULL, wait_subject = NULL, wait_deadline = NULL, wait_after = NULL,
-		reason = '', reason_detail = '' WHERE id = $1`, t.id, mustJSON(wk))
+		reason = '', reason_detail = ''`+w.pendingFrom()+` WHERE id = $1`, t.id, mustJSON(wk))
 	if err != nil {
 		return err
 	}
@@ -462,6 +462,8 @@ type candidate struct {
 	spec    dispatch.TaskSpec
 	attempt int
 	reason  dispatch.ReasonKind
+	// full: its pool was full when last seen (limit_since is set).
+	full bool
 }
 
 // startWhatCan offers pending tasks, in order, to the limit, admission and
@@ -475,7 +477,8 @@ func (d *Dispatcher) startWhatCan(ctx context.Context) (time.Duration, error) {
 	// now is left from a start whose outcome was not recorded: not live.
 	rows, err := d.pool.Query(ctx, `SELECT spec, payload, attempt, reason, state = 'running',
 			state = 'running' OR (t.starting_by <> $1 AND `+live(d.schema)+`),
-			CASE WHEN state = 'pending' AND attempt <= 1 AND NOT `+lapsed+` THEN `+blocker+` END
+			CASE WHEN state = 'pending' AND attempt <= 1 AND NOT `+lapsed+` THEN `+blocker+` END,
+			`+d.fullSince()+`, clock_timestamp()
 		FROM tasks t WHERE state IN ('pending', 'running')
 		ORDER BY priority DESC, ord`, d.id)
 	if err != nil {
@@ -483,6 +486,7 @@ func (d *Dispatcher) startWhatCan(ctx context.Context) (time.Duration, error) {
 	}
 	var cands []candidate
 	var running []dispatch.TaskSpec
+	var seen time.Time // the database's clock when the tasks were read
 	var held []candidate
 	var heldAfter []string
 	for rows.Next() {
@@ -490,7 +494,7 @@ func (d *Dispatcher) startWhatCan(ctx context.Context) (time.Duration, error) {
 		var c candidate
 		var isRunning, busy bool
 		var after *string
-		if err := rows.Scan(&spec, &payload, &c.attempt, &c.reason, &isRunning, &busy, &after); err != nil {
+		if err := rows.Scan(&spec, &payload, &c.attempt, &c.reason, &isRunning, &busy, &after, &c.full, &seen); err != nil {
 			rows.Close()
 			return again, err
 		}
@@ -526,7 +530,7 @@ func (d *Dispatcher) startWhatCan(ctx context.Context) (time.Duration, error) {
 		p := d.cfg.PoolOf(t)
 		runningIn[p] = append(runningIn[p], t)
 	}
-	var limited []string
+	var limited, full []string
 	for _, c := range cands {
 		pool := d.cfg.PoolOf(c.spec)
 		if len(runningIn[pool]) >= d.cfg.Limit(pool) {
@@ -534,7 +538,16 @@ func (d *Dispatcher) startWhatCan(ctx context.Context) (time.Duration, error) {
 			if c.reason != dispatch.ReasonAdmission && c.reason != dispatch.ReasonLimit {
 				limited = append(limited, c.spec.ID)
 			}
+			if !c.full {
+				full = append(full, c.spec.ID)
+			}
 			continue
+		}
+		if c.full {
+			// Its pool has room now: the time it was full is added up.
+			if err := d.placeFound(ctx, c, seen); err != nil {
+				return again, err
+			}
 		}
 		if d.cfg.Admission != nil {
 			err := d.call(ctx, func(ctx context.Context) error {
@@ -579,10 +592,20 @@ func (d *Dispatcher) startWhatCan(ctx context.Context) (time.Duration, error) {
 			again = min(again, retry)
 		}
 	}
-	if len(limited) == 0 {
+	if len(limited) == 0 && (len(full) == 0 || d.schema < schemaUsage) {
 		return again, nil
 	}
 	return again, d.write(ctx, func(w *wtx) error {
+		if len(full) > 0 && w.schema >= schemaUsage {
+			// Full since the tasks were read, whatever its reason says.
+			if _, err := w.exec(`UPDATE tasks SET limit_since = $2
+				WHERE id = ANY($1) AND state = 'pending' AND limit_since IS NULL`, full, seen); err != nil {
+				return err
+			}
+		}
+		if len(limited) == 0 {
+			return nil
+		}
 		_, err := w.exec(`UPDATE tasks SET reason = 'limit', reason_detail = ''
 			WHERE id = ANY($1) AND state = 'pending'`, limited)
 		return err
@@ -608,7 +631,7 @@ func (d *Dispatcher) claim(ctx context.Context, c candidate) (dispatch.Attempt, 
 	var spec, payload, wake []byte
 	found := false
 	err := d.write(ctx, func(w *wtx) error {
-		err := w.tx.QueryRow(ctx, `UPDATE tasks t SET starting_by = $3, attempt = $4
+		err := w.tx.QueryRow(ctx, `UPDATE tasks t SET starting_by = $3, attempt = $4`+w.limitEnds()+`
 			WHERE id = $1 AND state = 'pending' AND attempt = $2
 			  AND (t.starting_by IS NULL OR t.starting_by = $3 OR NOT `+live(d.schema)+`)
 			  AND (SELECT count(*) FROM tasks t WHERE (state = 'running'
@@ -645,18 +668,22 @@ func (d *Dispatcher) claim(ctx context.Context, c candidate) (dispatch.Attempt, 
 func (d *Dispatcher) recordStart(ctx context.Context, a dispatch.Attempt, serr error) error {
 	return d.write(ctx, func(w *wtx) error {
 		if serr != nil {
-			_, err := w.exec(`UPDATE tasks SET starting_by = NULL, reason = 'start-failed', reason_detail = $4
+			_, err := w.exec(`UPDATE tasks SET starting_by = NULL, reason = 'start-failed', reason_detail = $4`+w.limitEnds()+`
 				WHERE id = $1 AND attempt = $2 AND state = 'pending' AND starting_by = $3`,
 				a.Task.ID, a.Number, d.id, serr.Error())
 			return err
 		}
+		queued, err := w.queued(a, d.cfg.PoolOf(a.Task))
+		if err != nil {
+			return err
+		}
 		n, err := w.exec(`UPDATE tasks SET state = 'running', starting_by = NULL, started_at = $4, wake = NULL,
-				reason = '', reason_detail = ''
+				reason = '', reason_detail = ''`+w.pendingEnds()+`
 			WHERE id = $1 AND attempt = $2 AND state = 'pending' AND starting_by = $3`,
 			a.Task.ID, a.Number, d.id, w.now)
 		if err != nil || n == 0 {
 			return err
 		}
-		return w.transition(dispatch.TypeStarted, a.Task.ID, a.Name, dispatch.Transition{Attempt: a.Name})
+		return w.transition(dispatch.TypeStarted, a.Task.ID, a.Name, dispatch.Transition{Attempt: a.Name, Queued: queued})
 	})
 }

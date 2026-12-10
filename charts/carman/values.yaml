@@ -155,6 +155,41 @@ dispatcher:
     enabled: false
     below: [25Gi, 15Gi]
     every: 5m
+  # Whose everything is (ADR 0130): with a sandbox
+  # (agent.sandbox.namespace), every `every` the dispatcher lists the
+  # sandbox's workloads, pods, services and claims and its own namespace's
+  # pods, says who owns each (the chart, a session and its task, a run, the
+  # agent whose pod made it), records it as sandbox.owners when that
+  # changes, and tells the owner once of what has no owner, or whose owner
+  # (its task, its session) ended more than `orphanAfter` ago
+  # (sandbox.orphan). Nothing is deleted. Reads the sandbox through a Role
+  # there.
+  sandbox:
+    enabled: true
+    every: 5m
+    orphanAfter: 2h
+  # What the node's pods use (ADR 0132): with enabled, the
+  # dispatcher reads every node's kubelet stats summary every `every` (as
+  # the disk watch does, with the same ClusterRole) and keeps each pod's
+  # memory working set and CPU, with whom it is for (agent, session, task,
+  # the chart's object, trial, the sandbox's maker where labelled), and
+  # each node's CPU, memory and I/O pressure; and each pod's wait to be
+  # scheduled, a pod not scheduled after a minute recorded with the
+  # scheduler's reason (pod.unscheduled). Kept each minute for a day, as
+  # five-minute means for eight days and hourly for 92; read with
+  # `dispatcher usage pods|pressure|waits`. It lists the pods of the
+  # installation's namespace and, with a sandbox, of the sandbox (a Role
+  # there: pods, list), and no other namespace's: those are kept with
+  # their namespace and no owner.
+  # Recorded whatever enabled says (the dispatcher's own records, no
+  # reading of the nodes): how long each start of a task waited for a
+  # place in its pool (task.started's queued) and each session's start or
+  # wake for room among its agent's sessions (sessions.maxLive), read in
+  # `dispatcher usage waits`. Not the model's usage readings: those are the
+  # top-level `usage`.
+  usage:
+    enabled: false
+    every: 1m
   # Deferring what can wait: a task whose priority is below `below` is held
   # while the latest usage reading has a window at `above` or more that has
   # not reset. A reading older than maxAge is unknown, and unknown admits.
@@ -518,8 +553,10 @@ agent:
   # heavy command runs with Node's heap held to `nodeHeapMiB` where its
   # environment sets none (one set higher is left, and said; 0: not
   # held), pnpm's workspaces and turbo's tasks one at a time unless it
-  # says. A first ask with no answer from the dispatcher for
-  # `unreachable` runs without a slot, said; a command that has its place
+  # says (mode on only: in record a command runs as it is). In mode on, a
+  # first ask with no answer from the dispatcher for `unreachable` runs
+  # without a slot, said (one refused at once; in other modes, the ask is
+  # waited 2s, once); a command that has its place
   # waits through the dispatcher's outage for `outage`, then runs without
   # one, by its place, a minute apart. `dispatcher slots` and `dispatcher
   # status` show them. 0: none kept, and no wrapper on PATH. Needs the
@@ -581,6 +618,16 @@ agent:
     # is any. A claim always asks for one, the cluster's default where it
     # names none, and never names a volume or a selector.
     storageClasses: []
+    # Every object made in the sandbox names its maker, as the API server
+    # writes it from the request's credential (ADR 0130): the
+    # labels made-by/pod-uid and made-by/account, the annotations
+    # made-by/user and made-by/pod, set on create and kept on update.
+    # A MutatingAdmissionPolicy and a ValidatingAdmissionPolicy,
+    # rendered only where the API serves MutatingAdmissionPolicy v1
+    # (Kubernetes 1.36 or later: helm install asks the cluster, and
+    # scripts/deploy.sh passes it to helm template); cluster-scoped: false
+    # where whoever deploys may not make them.
+    makers: true
     quota:
       pods: "20"
       requests.cpu: "4"
@@ -593,6 +640,19 @@ agent:
   # several pods at once, which a cluster of one node allows and a larger
   # one may not.
   sessionStorage: ""
+  # What an interactive agent's pod opens again when it starts (ADR
+  # 0129): with atStart, every session the dispatcher
+  # remembers as open (busy or idle) in the pod that went, nobody having
+  # closed it, and every session the pod remembers (agent-open), each on
+  # its conversation, in its directory, on the model it last started on;
+  # atOnce of them starting at a time, the next as one's harness is up. A
+  # session whose directory is gone is listed in the pod's log as not
+  # opened, with why. Off: none is opened at the start; a person opens
+  # them (from the owner's machine, or agent-open), or the pod does for a
+  # message (ADR 0053).
+  reopen:
+    atStart: true
+    atOnce: 3
   # What an interactive agent's pod may use, unless its entry says otherwise.
   interactiveResources:
     requests: {cpu: 250m, memory: 1Gi}
@@ -1191,12 +1251,19 @@ egress:
       proofAgents: []
       readModel: ""
       fiveHourCeiling: 0.85
+      # The lines at which an account has no room, by its last reading:
+      # its week at `weekFull`, a model's own weekly limit at `ownFull`.
+      # No new session goes there; and with `leaveFull` (under binding),
+      # the sessions bound to it leave it too.
+      weekFull: 0.98
+      ownFull: 0.97
       hold: 30m
       readEvery: 1h
       # Sessions bound to accounts (ADR 0088):
       # each session of a harness stays on one account while its prompt
       # cache can live, is placed by the accounts' last readings and moved
-      # only when the API refuses its account. `shadow` works this out and
+      # when the API refuses its account (with `leaveFull`, also when a
+      # reading shows its account at its line). `shadow` works this out and
       # records what it would do (`dispatcher account` shows it) and changes
       # nothing about which account a request goes out on. `live` (with
       # `mode: manual`) sends each session's requests out on its account:
@@ -1239,6 +1306,19 @@ egress:
       # compactOver: 200000
       # compactWithin: 12
       # compactWait: 10m
+      # leaveFull: an account whose week a reading shows at `weekFull` (or
+      # a model's own weekly limit at `ownFull`) is used up for the
+      # sessions bound to it as well, before the API refuses it: they
+      # leave it as from one past a limit (with `compact`, a large one is
+      # compacted first, a small one moves at once), for an account with
+      # room by a reading within twice `readEvery` (its week, and the
+      # model's own limit by a reading of that model); where none has, they
+      # stay and it is recorded. In `mode: manual` the meter reads no
+      # account itself: an account without traffic is read only by the
+      # usage reading (`usage.schedule`, models other than the cheapest
+      # every `everyHours`). Sessions of an agent held by name stay.
+      # Not set: on where extraUsage is `compact`, off otherwise.
+      # leaveFull: true
       # bindingLapse: how long after a session's last request its binding
       # lives (65m: the prompt cache's hour and a margin).
     trials:
@@ -1345,6 +1425,9 @@ egress:
 #                                     # interactive agent's ~/work at /home/agent/work, and read its
 #                                     # transcripts at /var/lib/agent/standing/projects (ADR
 #                                     # 0119); --dir may name the tree
+#                                     # (with env GOCACHE, GOMODCACHE under
+#                                     # /home/agent/work/.cache its children
+#                                     # build warm: ADR 0128)
 #       hardChildren: 1               # with lifecycle: children on the strongest model its sessions
 #                                     # may make in any 24 hours beyond each task's own
 #                                     # (sessions.hardChildren); unset: none beyond, and past it a

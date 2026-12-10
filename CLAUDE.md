@@ -190,6 +190,10 @@ Built so far:
   watcher types /compact; bounded in requests and time) and moves small
   (`scripts/check-compact.sh CONTEXT`); a session that leaves such an
   account is passed its answers with the rejected standing made allowed.
+  With `leaveFull` (on with `compact` unless set) an account a reading
+  shows at its weekly line (`weekFull` 0.98, a model's own `ownFull`
+  0.97) is left the same way by its sessions, for an account with room
+  (ADR 0131, proposed).
   The proof switch: `dispatcher account proof SESSION past|other|withheld`
   (`off`), by the owner or an agent in `proofAgents` (none as shipped),
   forges the standing on one session's answers for an hour at most, each
@@ -381,7 +385,13 @@ Built so far:
   in its pod says when a session's harness process has gone (recorded by
   its `SessionStart` hook), and opens again with `agent-open --reopen` a
   remembered session a message waits for, with a backoff, telling the
-  sender why when it does not. A session stopped at the plan's usage
+  sender why when it does not. At its start the pod opens again, a few
+  at a time (`agent.reopen.atOnce`, 3; `agent.reopen.atStart: false` for
+  none), the sessions the dispatcher says were busy or idle when the last
+  pod went and nobody closed, and those it remembers, each on its
+  conversation, directory and model, said to be the pod's start; one whose
+  directory is gone is listed in the pod's log with why (`dispatcher
+  reopen`, `agent-open --start`; ADR 0129, proposed). A session stopped at the plan's usage
   limit, and a run for a message that did, are told to whoever waits on
   them, the message sent again once after the reset if asked
   (`--again-after-limit`; ADR 0067). A pod's client refused again and
@@ -418,14 +428,31 @@ Built so far:
   own outage; a hold past `maxHold` recorded, not taken back; a slot only
   to a waiter heard from lately; a stopped waiter's place kept a minute),
   records grants with their waits, gives, lapses and runs without a slot
-  (`slot.*`), and the wrapper applies the bounds (Node's heap where unset,
-  one workspace at a time), runs its command under a guard that ends it
-  if the wrapper is killed, waits through the dispatcher's outage once it
-  has its place, and runs unslotted, said, only when a first ask has no
-  answer for `unreachable`. Mode `record` (as shipped; the owner's
-  `dispatcher slots mode on|record|off|default`, read at each ask): nothing
-  waits, each end records the wait it would have had. `dispatcher slots`
+  (`slot.*`). In mode `on` alone the wrapper stands between a command
+  and its caller: it applies the bounds (Node's heap where unset, one
+  workspace at a time), runs its command under a guard that ends it if
+  the wrapper is killed, ends as the command does (its code, or killed by
+  its signal; the give left to a helper nothing waits for), waits through
+  the dispatcher's outage once it has its place, and runs unslotted,
+  said, when a first ask has no answer for `unreachable` (a refused
+  connection: at once). Mode `record` (as shipped; the owner's
+  `dispatcher slots mode on|record|off|default`, read at each ask): one
+  ask of 2s at most, then the command replaces the wrapper (`exec`),
+  unbounded, a helper beside it renewing and giving the lease; each end
+  records the wait it would have had. Off, no slots, no answer: `exec`. `dispatcher slots`
   (with a line a day), `dispatcher status` and `carman top` show them.
+- What the pods use (ADR 0132, proposed): with
+  `dispatcher.usage.enabled` the dispatcher keeps each pod's memory
+  working set and CPU each minute from the kubelets' summaries, with whom
+  it is for (derived from labels, controllers and its records of sessions;
+  why not, where not), each node's CPU, memory and I/O pressure, each
+  pod's wait to be scheduled (`pod.unscheduled` after a minute, with the
+  scheduler's reason); a day of minutes, eight days of five minutes, 92 of
+  hours; read with `dispatcher usage pods|pressure|waits`. Whatever the
+  flag says, each start's wait for a place in its pool (`task.started`'s
+  `queued`) and each session's start or wake's wait for room
+  (`lifecycle.session.starting`'s `room_ms`) are recorded, and the schema
+  moves on deploy.
 - `carman go` (ADR 0057, proposed): `cmd/carman`, the owner's way to a
   session from any directory. It lists the dispatcher's sessions, those
   waiting on him first, and goes to one: `kubectl exec` into a standing
@@ -476,6 +503,16 @@ Built so far:
   start; who opened it again, and who closed or forgot it (`agent-open
   --close NAME`); shown by `dispatcher peers`, `carman go --list` and
   `carman top`.
+  A task records whose words it traces to (ADR 0127,
+  proposed): from the caller's token and what began the turn of the
+  session that made it (typed at a terminal he asked to go to, whose
+  `carman go` said the key that submitted it, a
+  message and from whom, a queue item, a routine), the latest cause
+  that is not the owner's winning; a wake that is not his (a child's
+  end, the dispatcher's word, the session's own reminder or command)
+  is its own cause, never his, and `unknown` is said where not known;
+  said in its first turn (`Request from:`), `dispatcher task show`,
+  `carman go --list` and `carman top`.
   `carman top` is a live screen of it all (sessions, what runs, the
   queue, accounts, spend, the cluster's pods), read-only, `--once` as text.
   `carman status|plan|queue` print the dispatcher's client's `status`,

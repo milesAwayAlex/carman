@@ -270,6 +270,37 @@ func TestR6_AStoppedWaiterKeepsItsPlace(t *testing.T) {
 	}
 }
 
+// TestR7_ANewAskNeverTakesALiveWaitersPlace: a waiter that has not asked
+// lately (the dispatcher slow to answer it) still waits; the same command
+// of the same session asked meanwhile (a second subagent's) has a place
+// of its own, and the two are given two slots, not one.
+func TestR7_ANewAskNeverTakesALiveWaitersPlace(t *testing.T) {
+	s, _, c := newService(1)
+	h := take(t, s, pod("h"), ask("go test ./..."))
+	me := Holder{Agent: "lead", Pod: "p", Session: "s-1"}
+	first := take(t, s, me, ask("go test ./..."))
+	c.add(Fresh + 5*time.Second)
+	second := take(t, s, me, ask("go test ./..."))
+	if second.ID == first.ID || second.Resumed {
+		t.Fatalf("a new ask took the place of a waiter that still polls: %+v (first %s)", second, first.ID)
+	}
+	if second.Ahead != 1 {
+		t.Fatalf("the second is not behind the first: %+v", second)
+	}
+	if err := s.Give(context.Background(), pod("h"), h.ID, exit(0)); err != nil {
+		t.Fatal(err)
+	}
+	held := 0
+	for _, id := range []string{first.ID, second.ID} {
+		if take(t, s, me, again(id)).State == Held {
+			held++
+		}
+	}
+	if held != 1 {
+		t.Fatalf("%d of the two hold the node's one slot", held)
+	}
+}
+
 // TestR6_AHoldPastTheLongestIsRecordedNotTakenBack: a command that holds
 // its slot past maxHold and still renews (its process lives) keeps it:
 // the hold is recorded once and shown, and the waiter goes on waiting

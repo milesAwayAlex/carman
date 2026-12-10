@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -99,7 +98,7 @@ func TestR6_AWaiterKeepsItsPlaceThroughTheDispatchersOutage(t *testing.T) {
 	}
 	dir := t.TempDir()
 	ran := filepath.Join(dir, "ran")
-	r, out := wrapper(url, "pod-a", "BUILD_SLOT_UNREACHABLE=200ms", "BUILD_SLOT_OUTAGE=1m")
+	r, out := wrapper(t, url, "pod-a", "BUILD_SLOT_UNREACHABLE=200ms", "BUILD_SLOT_OUTAGE=1m")
 	r.Request = time.Second
 	r.As, r.Path, r.Args = "tsc", "/bin/sh", []string{"-c", `touch "$0"`, ran}
 	done := make(chan int)
@@ -127,9 +126,7 @@ func TestR6_AWaiterKeepsItsPlaceThroughTheDispatchersOutage(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatalf("it did not run once its slot was free: %q", out.String())
 	}
-	if got := kinds(mem); got != "slot.taken slot.given slot.taken slot.given" {
-		t.Fatalf("recorded: %s", got)
-	}
+	waitFor(t, "given back", func() bool { return kinds(mem) == "slot.taken slot.given slot.taken slot.given" })
 }
 
 // TestR6_AfterALongOutageWaitersRunOneAtATime: when the dispatcher has
@@ -145,7 +142,7 @@ func TestR6_AfterALongOutageWaitersRunOneAtATime(t *testing.T) {
 	ranAt := map[int]time.Time{}
 	var wg sync.WaitGroup
 	for i := range 3 {
-		r, out := wrapper(url, "pod-"+strconv.Itoa(i), "BUILD_SLOT_UNREACHABLE=100ms", "BUILD_SLOT_OUTAGE=300ms", "BUILD_SLOT_SPACING=600ms")
+		r, out := wrapper(t, url, "pod-"+strconv.Itoa(i), "BUILD_SLOT_UNREACHABLE=100ms", "BUILD_SLOT_OUTAGE=300ms", "BUILD_SLOT_SPACING=600ms")
 		r.Request = 200 * time.Millisecond
 		r.As, r.Path, r.Args = "tsc", "/bin/sh", []string{"-c", "exit 0"}
 		wg.Go(func() {
@@ -232,7 +229,7 @@ func TestR6_AStoppedWaiterIsToldHowToWaitAndKeepsItsPlace(t *testing.T) {
 	mem, svc, url := slotDispatcher(t, 1)
 	other := slots.Holder{Agent: "lead", Pod: "pod-b"}
 	held, _ := svc.Take(context.Background(), other, slots.Ask{What: "go test ./..."})
-	r, out := wrapper(url, "pod-a", "DISPATCHER_SESSION=s-1")
+	r, out := wrapper(t, url, "pod-a", "DISPATCHER_SESSION=s-1")
 	r.As, r.Path, r.Args = "pnpm", "/bin/true", []string{"run", "typecheck"}
 	ctx, stop := context.WithCancel(context.Background())
 	done := make(chan int)
@@ -249,7 +246,7 @@ func TestR6_AStoppedWaiterIsToldHowToWaitAndKeepsItsPlace(t *testing.T) {
 		t.Errorf("not told its place is kept: %q", out.String())
 	}
 	later, _ := svc.Take(context.Background(), slots.Holder{Agent: "lead", Pod: "pod-c"}, slots.Ask{What: "tsc"})
-	r2, out2 := wrapper(url, "pod-a", "DISPATCHER_SESSION=s-1")
+	r2, out2 := wrapper(t, url, "pod-a", "DISPATCHER_SESSION=s-1")
 	r2.As, r2.Path, r2.Args = "pnpm", "/bin/true", []string{"run", "typecheck"}
 	done = make(chan int)
 	go func() { done <- r2.run(context.Background()) }()
@@ -269,32 +266,5 @@ func TestR6_AStoppedWaiterIsToldHowToWaitAndKeepsItsPlace(t *testing.T) {
 	}
 	if v, _ := svc.View(context.Background()); !slices.ContainsFunc(v.Leases, func(l slots.Lease) bool { return l.ID == later.ID }) {
 		t.Fatalf("the later waiter: %+v", v.Leases)
-	}
-}
-
-// TestR6_ModeRecordRunsAtOnce: in mode record the wrapper runs a heavy
-// command at once, in a slot of the count, with nothing said, and its
-// end is recorded with the wait it would have had.
-func TestR6_ModeRecordRunsAtOnce(t *testing.T) {
-	mem, svc, url := slotDispatcher(t, 1)
-	svc.Config.Mode = slots.ModeRecord
-	other := slots.Holder{Agent: "lead", Pod: "pod-b"}
-	if _, err := svc.Take(context.Background(), other, slots.Ask{What: "go test ./..."}); err != nil {
-		t.Fatal(err)
-	}
-	r, out := wrapper(url, "pod-a")
-	r.As, r.Path, r.Args = "tsc", "/bin/sh", []string{"-c", "exit 5"}
-	start := time.Now()
-	if code := r.run(context.Background()); code != 5 || time.Since(start) > 3*time.Second {
-		t.Fatalf("exit %d after %s", code, time.Since(start))
-	}
-	if out.String() != "" {
-		t.Fatalf("said: %q", out.String())
-	}
-	ev := mem.Events()
-	last := ev[len(ev)-1]
-	var d slots.Record
-	if err := json.Unmarshal(last.Data, &d); err != nil || last.Type != slots.TypeGiven || d.Mode != slots.ModeRecord || d.WouldWaitMS == nil || !d.AtLeast {
-		t.Fatalf("recorded: %s %s", last.Type, last.Data)
 	}
 }

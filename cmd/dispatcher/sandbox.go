@@ -1,0 +1,103 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"time"
+
+	"carman/internal/dispatch/api"
+	"carman/internal/dispatch/kube"
+	"carman/internal/dispatch/lifecycle/records"
+	"carman/internal/dispatch/message"
+	"carman/internal/dispatch/owners"
+)
+
+// sandboxWatch is the watch of whose everything is (ADR
+// 0130): the sandbox DISPATCHER_SANDBOX names and the
+// dispatcher's own namespace, listed every DISPATCHER_SANDBOX_EVERY (5m),
+// an object an orphan DISPATCHER_SANDBOX_ORPHAN_AFTER (2h) after its owner
+// ended. The client is the dispatcher's (its selector is not used: the
+// watch reads everything of both namespaces).
+func sandboxWatch(sandbox, every, after string, log owners.Log, client *kube.Client, sessions owners.Sessions, logger *slog.Logger) (*owners.Watch, error) {
+	w := &owners.Watch{Log: log, Sessions: sessions, Logger: logger}
+	for _, d := range []struct {
+		name, v string
+		to      *time.Duration
+	}{{"DISPATCHER_SANDBOX_EVERY", every, &w.Every}, {"DISPATCHER_SANDBOX_ORPHAN_AFTER", after, &w.OrphanAfter}} {
+		if d.v == "" {
+			continue
+		}
+		x, err := time.ParseDuration(d.v)
+		if err != nil || x <= 0 {
+			return nil, fmt.Errorf("%s: %q is not a duration", d.name, d.v)
+		}
+		*d.to = x
+	}
+	c := *client
+	c.Selector = ""
+	w.Lister = owners.Kube{Client: &c, Sandbox: sandbox, Home: client.Namespace}
+	return w, nil
+}
+
+// sessionStates is what the dispatcher knows of a session, for the watch:
+// a lifecycle session's task and when it finished, and when its record
+// ended; and what messaging keeps of any session (its agent, its pod, when
+// it was last heard from).
+type sessionStates struct {
+	lifecycle *records.Service
+	messages  interface {
+		GetSession(ctx context.Context, id string) (message.Session, bool, error)
+	}
+}
+
+func (s sessionStates) Session(ctx context.Context, id string) (owners.SessionState, bool, error) {
+	var out owners.SessionState
+	found := false
+	if s.lifecycle != nil {
+		ls, ok, err := s.lifecycle.Session(ctx, id)
+		if err != nil {
+			return out, false, err
+		}
+		if ok {
+			found = true
+			out.Agent, out.Task = ls.Agent, ls.Task
+			out.Record, out.Ended = true, ls.Ended
+			if ls.Task != "" {
+				t, ok, err := s.lifecycle.Task(ctx, ls.Task)
+				if err != nil {
+					return out, false, err
+				}
+				if ok && records.Finished(t.State) {
+					out.TaskFinished = t.Finished
+					if out.TaskFinished.IsZero() {
+						out.TaskFinished = t.Changed
+					}
+				}
+			}
+		}
+	}
+	if s.messages != nil {
+		ms, ok, err := s.messages.GetSession(ctx, id)
+		if err != nil {
+			return out, false, err
+		}
+		if ok {
+			found = true
+			if out.Agent == "" {
+				out.Agent = ms.Agent
+			}
+			out.PodUID, out.Seen = ms.PodUID, ms.Seen
+		}
+	}
+	return out, found, nil
+}
+
+// sandboxMade is the watch as the API asks it at a task's finish; nil
+// where there is none, which the API takes as no sandbox.
+func sandboxMade(w *owners.Watch) api.SandboxMade {
+	if w == nil {
+		return nil
+	}
+	return w
+}

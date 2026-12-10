@@ -1,0 +1,2556 @@
+[
+ {
+  "metadata": {
+   "name": "agent-desk-0",
+   "namespace": "agents",
+   "uid": "3d7c40af-0ab8-4822-aac5-eda3470c2275",
+   "labels": {
+    "agent": "desk",
+    "app": "agent-desk",
+    "app.kubernetes.io/component": "agent",
+    "apps.kubernetes.io/pod-index": "0",
+    "controller-revision-hash": "agent-desk-7bc9f85799",
+    "statefulset.kubernetes.io/pod-name": "agent-desk-0"
+   },
+   "creationTimestamp": null,
+   "ownerReferences": [
+    {
+     "kind": "StatefulSet",
+     "name": "agent-desk",
+     "controller": true
+    }
+   ]
+  },
+  "status": {
+   "phase": "Running",
+   "conditions": [
+    {
+     "type": "PodReadyToStartContainers",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T02:30:25Z"
+    },
+    {
+     "type": "Initialized",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T02:30:28Z"
+    },
+    {
+     "type": "Ready",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T02:30:29Z"
+    },
+    {
+     "type": "ContainersReady",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T02:30:29Z"
+    },
+    {
+     "type": "PodScheduled",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T02:17:21Z"
+    }
+   ]
+  }
+ },
+ {
+  "metadata": {
+   "name": "agent-platform-0",
+   "namespace": "agents",
+   "uid": "3596045f-fe04-4cc5-afd8-c9f74517ec36",
+   "labels": {
+    "agent": "platform",
+    "app": "agent-platform",
+    "app.kubernetes.io/component": "agent",
+    "apps.kubernetes.io/pod-index": "0",
+    "controller-revision-hash": "agent-platform-74bdd54696",
+    "statefulset.kubernetes.io/pod-name": "agent-platform-0"
+   },
+   "creationTimestamp": null,
+   "ownerReferences": [
+    {
+     "kind": "StatefulSet",
+     "name": "agent-platform",
+     "controller": true
+    }
+   ]
+  },
+  "status": {
+   "phase": "Running",
+   "conditions": [
+    {
+     "type": "PodReadyToStartContainers",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T02:23:00Z"
+    },
+    {
+     "type": "Initialized",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T02:23:02Z"
+    },
+    {
+     "type": "Ready",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T02:23:03Z"
+    },
+    {
+     "type": "ContainersReady",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T02:23:03Z"
+    },
+    {
+     "type": "PodScheduled",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T02:22:59Z"
+    }
+   ]
+  }
+ },
+ {
+  "metadata": {
+   "name": "cmem-0",
+   "namespace": "agents",
+   "uid": "5002770e-a045-465f-a425-a2766b7e7fa3",
+   "labels": {
+    "app": "cmem",
+    "apps.kubernetes.io/pod-index": "0",
+    "controller-revision-hash": "cmem-56694c4cd8",
+    "statefulset.kubernetes.io/pod-name": "cmem-0"
+   },
+   "creationTimestamp": null,
+   "ownerReferences": [
+    {
+     "kind": "StatefulSet",
+     "name": "cmem",
+     "controller": true
+    }
+   ]
+  },
+  "status": {
+   "phase": "Running",
+   "conditions": [
+    {
+     "type": "PodReadyToStartContainers",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T02:12:39Z"
+    },
+    {
+     "type": "Initialized",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T02:12:38Z"
+    },
+    {
+     "type": "Ready",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T02:12:40Z"
+    },
+    {
+     "type": "ContainersReady",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T02:12:40Z"
+    },
+    {
+     "type": "PodScheduled",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T02:12:38Z"
+    }
+   ]
+  }
+ },
+ {
+  "metadata": {
+   "name": "copy-43f1f63b-b763-469b-b968-0af934485300-1796881406-r4h8f",
+   "namespace": "agents",
+   "uid": "e689eb06-c656-4635-af9c-d47623b7cabd",
+   "labels": {
+    "app": "session-tier",
+    "app.kubernetes.io/component": "agent",
+    "batch.kubernetes.io/job-name": "copy-43f1f63b-b763-469b-b968-0af934485300-1796881406",
+    "job-name": "copy-43f1f63b-b763-469b-b968-0af934485300-1796881406",
+    "lifecycle": "volume-job",
+    "session": "43f1f63b-b763-469b-b968-0af934485300",
+    "session-volume": "copy-43f1f63b-b763-469b-b968-0af934485300-1796881406"
+   },
+   "creationTimestamp": null,
+   "ownerReferences": [
+    {
+     "kind": "Job",
+     "name": "copy-43f1f63b-b763-469b-b968-0af934485300-1796881406",
+     "controller": true
+    }
+   ]
+  },
+  "status": {
+   "phase": "Running",
+   "conditions": [
+    {
+     "type": "PodReadyToStartContainers",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T05:48:27Z"
+    },
+    {
+     "type": "Initialized",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T05:48:24Z"
+    },
+    {
+     "type": "Ready",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T05:48:29Z"
+    },
+    {
+     "type": "ContainersReady",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T05:48:29Z"
+    },
+    {
+     "type": "PodScheduled",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T05:48:23Z"
+    }
+   ]
+  }
+ },
+ {
+  "metadata": {
+   "name": "copy-4f31d736-ced5-4764-aca5-391a26cd51bf-1796881136-b7cjz",
+   "namespace": "agents",
+   "uid": "a19e6d48-620f-488a-a8e3-5b0e733d5b70",
+   "labels": {
+    "app": "session-tier",
+    "app.kubernetes.io/component": "agent",
+    "batch.kubernetes.io/job-name": "copy-4f31d736-ced5-4764-aca5-391a26cd51bf-1796881136",
+    "job-name": "copy-4f31d736-ced5-4764-aca5-391a26cd51bf-1796881136",
+    "lifecycle": "volume-job",
+    "session": "4f31d736-ced5-4764-aca5-391a26cd51bf",
+    "session-volume": "copy-4f31d736-ced5-4764-aca5-391a26cd51bf-1796881136"
+   },
+   "creationTimestamp": null,
+   "ownerReferences": [
+    {
+     "kind": "Job",
+     "name": "copy-4f31d736-ced5-4764-aca5-391a26cd51bf-1796881136",
+     "controller": true
+    }
+   ]
+  },
+  "status": {
+   "phase": "Running",
+   "conditions": [
+    {
+     "type": "PodReadyToStartContainers",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T05:48:27Z"
+    },
+    {
+     "type": "Initialized",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T05:48:23Z"
+    },
+    {
+     "type": "Ready",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T05:48:29Z"
+    },
+    {
+     "type": "ContainersReady",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T05:48:29Z"
+    },
+    {
+     "type": "PodScheduled",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T05:48:23Z"
+    }
+   ]
+  }
+ },
+ {
+  "metadata": {
+   "name": "copy-7dcafa83-cbb2-4b3d-ab09-bb6d620d3fd9-1796881136-xnb24",
+   "namespace": "agents",
+   "uid": "b2c59ab2-9630-4891-b586-7b4e26ae0779",
+   "labels": {
+    "app": "session-tier",
+    "app.kubernetes.io/component": "agent",
+    "batch.kubernetes.io/job-name": "copy-7dcafa83-cbb2-4b3d-ab09-bb6d620d3fd9-1796881136",
+    "job-name": "copy-7dcafa83-cbb2-4b3d-ab09-bb6d620d3fd9-1796881136",
+    "lifecycle": "volume-job",
+    "session": "7dcafa83-cbb2-4b3d-ab09-bb6d620d3fd9",
+    "session-volume": "copy-7dcafa83-cbb2-4b3d-ab09-bb6d620d3fd9-1796881136"
+   },
+   "creationTimestamp": null,
+   "ownerReferences": [
+    {
+     "kind": "Job",
+     "name": "copy-7dcafa83-cbb2-4b3d-ab09-bb6d620d3fd9-1796881136",
+     "controller": true
+    }
+   ]
+  },
+  "status": {
+   "phase": "Running",
+   "conditions": [
+    {
+     "type": "PodReadyToStartContainers",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T05:48:27Z"
+    },
+    {
+     "type": "Initialized",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T05:48:23Z"
+    },
+    {
+     "type": "Ready",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T05:48:29Z"
+    },
+    {
+     "type": "ContainersReady",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T05:48:29Z"
+    },
+    {
+     "type": "PodScheduled",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T05:48:23Z"
+    }
+   ]
+  }
+ },
+ {
+  "metadata": {
+   "name": "copy-7e8731df-557d-4a3d-a9b6-449fbc28e201-1796881136-4nwv5",
+   "namespace": "agents",
+   "uid": "c5d72d4a-04d9-4dfc-91f5-bc4130fcff8a",
+   "labels": {
+    "app": "session-tier",
+    "app.kubernetes.io/component": "agent",
+    "batch.kubernetes.io/job-name": "copy-7e8731df-557d-4a3d-a9b6-449fbc28e201-1796881136",
+    "job-name": "copy-7e8731df-557d-4a3d-a9b6-449fbc28e201-1796881136",
+    "lifecycle": "volume-job",
+    "session": "7e8731df-557d-4a3d-a9b6-449fbc28e201",
+    "session-volume": "copy-7e8731df-557d-4a3d-a9b6-449fbc28e201-1796881136"
+   },
+   "creationTimestamp": null,
+   "ownerReferences": [
+    {
+     "kind": "Job",
+     "name": "copy-7e8731df-557d-4a3d-a9b6-449fbc28e201-1796881136",
+     "controller": true
+    }
+   ]
+  },
+  "status": {
+   "phase": "Running",
+   "conditions": [
+    {
+     "type": "PodReadyToStartContainers",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T05:48:26Z"
+    },
+    {
+     "type": "Initialized",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T05:48:23Z"
+    },
+    {
+     "type": "Ready",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T05:48:29Z"
+    },
+    {
+     "type": "ContainersReady",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T05:48:29Z"
+    },
+    {
+     "type": "PodScheduled",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T05:48:23Z"
+    }
+   ]
+  }
+ },
+ {
+  "metadata": {
+   "name": "copy-f262477b-940e-4586-9d5e-593e79ddf2b1-1796881136-spnn9",
+   "namespace": "agents",
+   "uid": "587002c2-8b40-46ce-90a6-535265e3970e",
+   "labels": {
+    "app": "session-tier",
+    "app.kubernetes.io/component": "agent",
+    "batch.kubernetes.io/job-name": "copy-f262477b-940e-4586-9d5e-593e79ddf2b1-1796881136",
+    "job-name": "copy-f262477b-940e-4586-9d5e-593e79ddf2b1-1796881136",
+    "lifecycle": "volume-job",
+    "session": "f262477b-940e-4586-9d5e-593e79ddf2b1",
+    "session-volume": "copy-f262477b-940e-4586-9d5e-593e79ddf2b1-1796881136"
+   },
+   "creationTimestamp": null,
+   "ownerReferences": [
+    {
+     "kind": "Job",
+     "name": "copy-f262477b-940e-4586-9d5e-593e79ddf2b1-1796881136",
+     "controller": true
+    }
+   ]
+  },
+  "status": {
+   "phase": "Running",
+   "conditions": [
+    {
+     "type": "PodReadyToStartContainers",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T05:48:27Z"
+    },
+    {
+     "type": "Initialized",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T05:48:23Z"
+    },
+    {
+     "type": "Ready",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T05:48:29Z"
+    },
+    {
+     "type": "ContainersReady",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T05:48:29Z"
+    },
+    {
+     "type": "PodScheduled",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T05:48:23Z"
+    }
+   ]
+  }
+ },
+ {
+  "metadata": {
+   "name": "dispatcher-56bdf8f754-kvm7q",
+   "namespace": "agents",
+   "uid": "e00d043c-d4bf-4fdd-9b51-8ae3d30a2f46",
+   "labels": {
+    "app": "dispatcher",
+    "pod-template-hash": "56bdf8f754"
+   },
+   "creationTimestamp": null,
+   "ownerReferences": [
+    {
+     "kind": "ReplicaSet",
+     "name": "dispatcher-56bdf8f754",
+     "controller": true
+    }
+   ]
+  },
+  "status": {
+   "phase": "Running",
+   "conditions": [
+    {
+     "type": "PodReadyToStartContainers",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T05:48:18Z"
+    },
+    {
+     "type": "Initialized",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T05:48:17Z"
+    },
+    {
+     "type": "Ready",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T05:48:26Z"
+    },
+    {
+     "type": "ContainersReady",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T05:48:26Z"
+    },
+    {
+     "type": "PodScheduled",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T05:48:17Z"
+    }
+   ]
+  }
+ },
+ {
+  "metadata": {
+   "name": "dispatcher-db-0",
+   "namespace": "agents",
+   "uid": "41a1db22-6125-44c0-b266-54dbcde44a9f",
+   "labels": {
+    "app": "dispatcher-db",
+    "apps.kubernetes.io/pod-index": "0",
+    "controller-revision-hash": "dispatcher-db-7b7b7d569b",
+    "statefulset.kubernetes.io/pod-name": "dispatcher-db-0"
+   },
+   "creationTimestamp": null,
+   "ownerReferences": [
+    {
+     "kind": "StatefulSet",
+     "name": "dispatcher-db",
+     "controller": true
+    }
+   ]
+  },
+  "status": {
+   "phase": "Running",
+   "conditions": [
+    {
+     "type": "PodReadyToStartContainers",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-07T06:08:00Z"
+    },
+    {
+     "type": "Initialized",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-11-25T01:01:52Z"
+    },
+    {
+     "type": "Ready",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T05:50:08Z"
+    },
+    {
+     "type": "ContainersReady",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T05:50:08Z"
+    },
+    {
+     "type": "PodScheduled",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-11-25T01:01:52Z"
+    }
+   ]
+  }
+ },
+ {
+  "metadata": {
+   "name": "egress-69bfb55f49-t9nsw",
+   "namespace": "agents",
+   "uid": "58c5c534-7aa7-4b67-8fe4-1358a8d55fd6",
+   "labels": {
+    "app": "egress",
+    "dispatcher-role": "meter",
+    "pod-template-hash": "69bfb55f49"
+   },
+   "creationTimestamp": null,
+   "ownerReferences": [
+    {
+     "kind": "ReplicaSet",
+     "name": "egress-69bfb55f49",
+     "controller": true
+    }
+   ]
+  },
+  "status": {
+   "phase": "Running",
+   "conditions": [
+    {
+     "type": "PodReadyToStartContainers",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T02:13:18Z"
+    },
+    {
+     "type": "Initialized",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T02:13:18Z"
+    },
+    {
+     "type": "Ready",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T02:13:25Z"
+    },
+    {
+     "type": "ContainersReady",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T02:13:25Z"
+    },
+    {
+     "type": "PodScheduled",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T02:13:17Z"
+    }
+   ]
+  }
+ },
+ {
+  "metadata": {
+   "name": "lifecycle-start-2b9cbb08-9239-45da-937e-fc694177512-xc924ecwbcr",
+   "namespace": "agents",
+   "uid": "8b340974-ca32-4ee4-b171-6767d2a8330d",
+   "labels": {
+    "agent": "director",
+    "app": "agent-director",
+    "app.kubernetes.io/component": "agent",
+    "batch.kubernetes.io/job-name": "lifecycle-start-2b9cbb08-9239-45da-937e-fc694177512-xc924e0e7-1",
+    "dispatcher/attempt": "1",
+    "dispatcher/task": "lifecycle-start-2b9cbb08-9239-45da-937e-fc6941775126",
+    "job-name": "lifecycle-start-2b9cbb08-9239-45da-937e-fc694177512-xc924e0e7-1",
+    "lifecycle": "session",
+    "session": "2b9cbb08-9239-45da-937e-fc6941775126"
+   },
+   "creationTimestamp": null,
+   "ownerReferences": [
+    {
+     "kind": "Job",
+     "name": "lifecycle-start-2b9cbb08-9239-45da-937e-fc694177512-xc924e0e7-1",
+     "controller": true
+    }
+   ]
+  },
+  "status": {
+   "phase": "Running",
+   "conditions": [
+    {
+     "type": "PodReadyToStartContainers",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T05:46:32Z"
+    },
+    {
+     "type": "Initialized",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T05:46:39Z"
+    },
+    {
+     "type": "Ready",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T05:46:42Z"
+    },
+    {
+     "type": "ContainersReady",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T05:46:42Z"
+    },
+    {
+     "type": "PodScheduled",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T05:46:23Z"
+    }
+   ]
+  }
+ },
+ {
+  "metadata": {
+   "name": "lifecycle-start-2f9afe60-e5ba-4345-b85a-ba8b4318905-x73b2az2wbl",
+   "namespace": "agents",
+   "uid": "1789b002-b3c3-4772-830a-d7a494f8ce69",
+   "labels": {
+    "agent": "lead",
+    "app": "agent-lead",
+    "app.kubernetes.io/component": "agent",
+    "batch.kubernetes.io/job-name": "lifecycle-start-2f9afe60-e5ba-4345-b85a-ba8b4318905-x73b2a5df-1",
+    "dispatcher/attempt": "1",
+    "dispatcher/task": "lifecycle-start-2f9afe60-e5ba-4345-b85a-ba8b43189050",
+    "job-name": "lifecycle-start-2f9afe60-e5ba-4345-b85a-ba8b4318905-x73b2a5df-1",
+    "lifecycle": "session",
+    "session": "2f9afe60-e5ba-4345-b85a-ba8b43189050"
+   },
+   "creationTimestamp": null,
+   "ownerReferences": [
+    {
+     "kind": "Job",
+     "name": "lifecycle-start-2f9afe60-e5ba-4345-b85a-ba8b4318905-x73b2a5df-1",
+     "controller": true
+    }
+   ]
+  },
+  "status": {
+   "phase": "Running",
+   "conditions": [
+    {
+     "type": "PodReadyToStartContainers",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T02:00:50Z"
+    },
+    {
+     "type": "Initialized",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T02:00:51Z"
+    },
+    {
+     "type": "Ready",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T02:00:51Z"
+    },
+    {
+     "type": "ContainersReady",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T02:00:51Z"
+    },
+    {
+     "type": "PodScheduled",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T02:00:50Z"
+    }
+   ]
+  }
+ },
+ {
+  "metadata": {
+   "name": "lifecycle-start-6a433c64-3fd3-4b5e-bda0-fe26ca9212e-xf59d1cs685",
+   "namespace": "agents",
+   "uid": "eee1bfaa-db16-4712-ab55-70377d990966",
+   "labels": {
+    "agent": "lead",
+    "app": "agent-lead",
+    "app.kubernetes.io/component": "agent",
+    "batch.kubernetes.io/job-name": "lifecycle-start-6a433c64-3fd3-4b5e-bda0-fe26ca9212e-xf59d1af3-1",
+    "dispatcher/attempt": "1",
+    "dispatcher/task": "lifecycle-start-6a433c64-3fd3-4b5e-bda0-fe26ca9212eb",
+    "job-name": "lifecycle-start-6a433c64-3fd3-4b5e-bda0-fe26ca9212e-xf59d1af3-1",
+    "lifecycle": "session",
+    "session": "6a433c64-3fd3-4b5e-bda0-fe26ca9212eb"
+   },
+   "creationTimestamp": null,
+   "ownerReferences": [
+    {
+     "kind": "Job",
+     "name": "lifecycle-start-6a433c64-3fd3-4b5e-bda0-fe26ca9212e-xf59d1af3-1",
+     "controller": true
+    }
+   ]
+  },
+  "status": {
+   "phase": "Running",
+   "conditions": [
+    {
+     "type": "PodReadyToStartContainers",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T05:39:02Z"
+    },
+    {
+     "type": "Initialized",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T05:39:02Z"
+    },
+    {
+     "type": "Ready",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T05:39:02Z"
+    },
+    {
+     "type": "ContainersReady",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T05:39:02Z"
+    },
+    {
+     "type": "PodScheduled",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T05:39:01Z"
+    }
+   ]
+  }
+ },
+ {
+  "metadata": {
+   "name": "lifecycle-start-7805cc84-4dc2-4a0c-b4f7-e3d6f5aeef3-x7f4a68sdk6",
+   "namespace": "agents",
+   "uid": "6e869780-d09a-450c-ad90-eb44d58a514a",
+   "labels": {
+    "agent": "director",
+    "app": "agent-director",
+    "app.kubernetes.io/component": "agent",
+    "batch.kubernetes.io/job-name": "lifecycle-start-7805cc84-4dc2-4a0c-b4f7-e3d6f5aeef3-x7f4a6550-1",
+    "dispatcher/attempt": "1",
+    "dispatcher/task": "lifecycle-start-7805cc84-4dc2-4a0c-b4f7-e3d6f5aeef39",
+    "job-name": "lifecycle-start-7805cc84-4dc2-4a0c-b4f7-e3d6f5aeef3-x7f4a6550-1",
+    "lifecycle": "session",
+    "session": "7805cc84-4dc2-4a0c-b4f7-e3d6f5aeef39"
+   },
+   "creationTimestamp": null,
+   "ownerReferences": [
+    {
+     "kind": "Job",
+     "name": "lifecycle-start-7805cc84-4dc2-4a0c-b4f7-e3d6f5aeef3-x7f4a6550-1",
+     "controller": true
+    }
+   ]
+  },
+  "status": {
+   "phase": "Running",
+   "conditions": [
+    {
+     "type": "PodReadyToStartContainers",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T05:44:47Z"
+    },
+    {
+     "type": "Initialized",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T05:44:48Z"
+    },
+    {
+     "type": "Ready",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T05:44:49Z"
+    },
+    {
+     "type": "ContainersReady",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T05:44:49Z"
+    },
+    {
+     "type": "PodScheduled",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T05:44:46Z"
+    }
+   ]
+  }
+ },
+ {
+  "metadata": {
+   "name": "lifecycle-start-92e47e17-ec8c-4abc-8738-696b66d72a1-x07d14b6d5q",
+   "namespace": "agents",
+   "uid": "cd1aa348-6252-4238-bf1b-91d8b8ed3a34",
+   "labels": {
+    "agent": "director",
+    "app": "agent-director",
+    "app.kubernetes.io/component": "agent",
+    "batch.kubernetes.io/job-name": "lifecycle-start-92e47e17-ec8c-4abc-8738-696b66d72a1-x07d14672-1",
+    "dispatcher/attempt": "1",
+    "dispatcher/task": "lifecycle-start-92e47e17-ec8c-4abc-8738-696b66d72a1d",
+    "job-name": "lifecycle-start-92e47e17-ec8c-4abc-8738-696b66d72a1-x07d14672-1",
+    "lifecycle": "session",
+    "session": "92e47e17-ec8c-4abc-8738-696b66d72a1d"
+   },
+   "creationTimestamp": null,
+   "ownerReferences": [
+    {
+     "kind": "Job",
+     "name": "lifecycle-start-92e47e17-ec8c-4abc-8738-696b66d72a1-x07d14672-1",
+     "controller": true
+    }
+   ]
+  },
+  "status": {
+   "phase": "Running",
+   "conditions": [
+    {
+     "type": "PodReadyToStartContainers",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T05:23:10Z"
+    },
+    {
+     "type": "Initialized",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T05:23:10Z"
+    },
+    {
+     "type": "Ready",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T05:23:10Z"
+    },
+    {
+     "type": "ContainersReady",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T05:23:10Z"
+    },
+    {
+     "type": "PodScheduled",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T05:23:09Z"
+    }
+   ]
+  }
+ },
+ {
+  "metadata": {
+   "name": "lifecycle-start-c14855bc-9f21-476d-92fd-045ef8e99e3-xae033b2hjd",
+   "namespace": "agents",
+   "uid": "186165ef-465a-4f66-96d2-f3953328168d",
+   "labels": {
+    "agent": "director",
+    "app": "agent-director",
+    "app.kubernetes.io/component": "agent",
+    "batch.kubernetes.io/job-name": "lifecycle-start-c14855bc-9f21-476d-92fd-045ef8e99e3-xae0330ac-1",
+    "dispatcher/attempt": "1",
+    "dispatcher/task": "lifecycle-start-c14855bc-9f21-476d-92fd-045ef8e99e33",
+    "job-name": "lifecycle-start-c14855bc-9f21-476d-92fd-045ef8e99e3-xae0330ac-1",
+    "lifecycle": "session",
+    "session": "c14855bc-9f21-476d-92fd-045ef8e99e33"
+   },
+   "creationTimestamp": null,
+   "ownerReferences": [
+    {
+     "kind": "Job",
+     "name": "lifecycle-start-c14855bc-9f21-476d-92fd-045ef8e99e3-xae0330ac-1",
+     "controller": true
+    }
+   ]
+  },
+  "status": {
+   "phase": "Running",
+   "conditions": [
+    {
+     "type": "PodReadyToStartContainers",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T05:49:58Z"
+    },
+    {
+     "type": "Initialized",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T05:50:01Z"
+    },
+    {
+     "type": "Ready",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T05:50:02Z"
+    },
+    {
+     "type": "ContainersReady",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T05:50:02Z"
+    },
+    {
+     "type": "PodScheduled",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T05:49:53Z"
+    }
+   ]
+  }
+ },
+ {
+  "metadata": {
+   "name": "lifecycle-start-f3006fff-91d3-4cfa-aaa6-4492939ca44-x05248smt7z",
+   "namespace": "agents",
+   "uid": "b46e49ce-119e-4f72-8ea3-b56be906312f",
+   "labels": {
+    "agent": "director",
+    "app": "agent-director",
+    "app.kubernetes.io/component": "agent",
+    "batch.kubernetes.io/job-name": "lifecycle-start-f3006fff-91d3-4cfa-aaa6-4492939ca44-x05248c99-1",
+    "dispatcher/attempt": "1",
+    "dispatcher/task": "lifecycle-start-f3006fff-91d3-4cfa-aaa6-4492939ca44c",
+    "job-name": "lifecycle-start-f3006fff-91d3-4cfa-aaa6-4492939ca44-x05248c99-1",
+    "lifecycle": "session",
+    "session": "f3006fff-91d3-4cfa-aaa6-4492939ca44c"
+   },
+   "creationTimestamp": null,
+   "ownerReferences": [
+    {
+     "kind": "Job",
+     "name": "lifecycle-start-f3006fff-91d3-4cfa-aaa6-4492939ca44-x05248c99-1",
+     "controller": true
+    }
+   ]
+  },
+  "status": {
+   "phase": "Running",
+   "conditions": [
+    {
+     "type": "PodReadyToStartContainers",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T05:44:47Z"
+    },
+    {
+     "type": "Initialized",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T05:44:48Z"
+    },
+    {
+     "type": "Ready",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T05:44:49Z"
+    },
+    {
+     "type": "ContainersReady",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T05:44:49Z"
+    },
+    {
+     "type": "PodScheduled",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T05:44:46Z"
+    }
+   ]
+  }
+ },
+ {
+  "metadata": {
+   "name": "message-1209-2239-a6c334376398-x116252c1-1-9bps5",
+   "namespace": "agents",
+   "uid": "6d7eb1d6-8cd1-43f6-82cd-d1810800e317",
+   "labels": {
+    "agent": "director",
+    "app": "agent-director",
+    "app.kubernetes.io/component": "agent",
+    "batch.kubernetes.io/job-name": "message-1209-2239-a6c334376398-x116252c1-1",
+    "dispatcher/attempt": "1",
+    "dispatcher/task": "message-1209-2239-a6c334376398",
+    "job-name": "message-1209-2239-a6c334376398-x116252c1-1",
+    "lifecycle": "session",
+    "session": "689bc97c-548a-4dea-be5e-cfbe68e05158"
+   },
+   "creationTimestamp": null,
+   "ownerReferences": [
+    {
+     "kind": "Job",
+     "name": "message-1209-2239-a6c334376398-x116252c1-1",
+     "controller": true
+    }
+   ]
+  },
+  "status": {
+   "phase": "Running",
+   "conditions": [
+    {
+     "type": "PodReadyToStartContainers",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-09T22:46:00Z"
+    },
+    {
+     "type": "Initialized",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-09T22:46:33Z"
+    },
+    {
+     "type": "Ready",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-09T22:46:33Z"
+    },
+    {
+     "type": "ContainersReady",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-09T22:46:33Z"
+    },
+    {
+     "type": "PodScheduled",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-09T22:45:00Z"
+    }
+   ]
+  }
+ },
+ {
+  "metadata": {
+   "name": "message-1210-0335-01d2d9553f2e-xbe5113e5-1-lvntr",
+   "namespace": "agents",
+   "uid": "f85a64eb-e45a-477a-9052-41c52725fe30",
+   "labels": {
+    "agent": "lead",
+    "app": "agent-lead",
+    "app.kubernetes.io/component": "agent",
+    "batch.kubernetes.io/job-name": "message-1210-0335-01d2d9553f2e-xbe5113e5-1",
+    "dispatcher/attempt": "1",
+    "dispatcher/task": "message-1210-0335-01d2d9553f2e",
+    "job-name": "message-1210-0335-01d2d9553f2e-xbe5113e5-1",
+    "lifecycle": "session",
+    "session": "f0fbe003-dd6d-4558-b0ed-9f422bac21a3"
+   },
+   "creationTimestamp": null,
+   "ownerReferences": [
+    {
+     "kind": "Job",
+     "name": "message-1210-0335-01d2d9553f2e-xbe5113e5-1",
+     "controller": true
+    }
+   ]
+  },
+  "status": {
+   "phase": "Running",
+   "conditions": [
+    {
+     "type": "PodReadyToStartContainers",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T03:35:14Z"
+    },
+    {
+     "type": "Initialized",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T03:35:14Z"
+    },
+    {
+     "type": "Ready",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T03:35:15Z"
+    },
+    {
+     "type": "ContainersReady",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T03:35:15Z"
+    },
+    {
+     "type": "PodScheduled",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T03:35:12Z"
+    }
+   ]
+  }
+ },
+ {
+  "metadata": {
+   "name": "message-1210-0547-75b441e75800-xfb10cb46-1-77nbl",
+   "namespace": "agents",
+   "uid": "bf016144-dfb1-480d-9259-20837b1b3394",
+   "labels": {
+    "agent": "lead",
+    "app": "agent-lead",
+    "app.kubernetes.io/component": "agent",
+    "batch.kubernetes.io/job-name": "message-1210-0547-75b441e75800-xfb10cb46-1",
+    "dispatcher/attempt": "1",
+    "dispatcher/task": "message-1210-0547-75b441e75800",
+    "job-name": "message-1210-0547-75b441e75800-xfb10cb46-1",
+    "lifecycle": "session",
+    "session": "01c01bfc-b3bc-489c-ae21-9a3e862a9676"
+   },
+   "creationTimestamp": null,
+   "ownerReferences": [
+    {
+     "kind": "Job",
+     "name": "message-1210-0547-75b441e75800-xfb10cb46-1",
+     "controller": true
+    }
+   ]
+  },
+  "status": {
+   "phase": "Running",
+   "conditions": [
+    {
+     "type": "PodReadyToStartContainers",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T05:47:44Z"
+    },
+    {
+     "type": "Initialized",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T05:47:45Z"
+    },
+    {
+     "type": "Ready",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T05:47:45Z"
+    },
+    {
+     "type": "ContainersReady",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T05:47:45Z"
+    },
+    {
+     "type": "PodScheduled",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T05:47:32Z"
+    }
+   ]
+  }
+ },
+ {
+  "metadata": {
+   "name": "coredns-65c9fc767d-6l5dz",
+   "namespace": "kube-system",
+   "uid": "fae32b19-3b0c-4f8b-b076-4fb7f02a6abb",
+   "labels": {
+    "k8s-app": "kube-dns",
+    "pod-template-hash": "65c9fc767d"
+   },
+   "creationTimestamp": null,
+   "ownerReferences": [
+    {
+     "kind": "ReplicaSet",
+     "name": "coredns-65c9fc767d",
+     "controller": true
+    }
+   ]
+  },
+  "status": {
+   "phase": "Running",
+   "conditions": [
+    {
+     "type": "PodReadyToStartContainers",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-07T06:07:59Z"
+    },
+    {
+     "type": "Initialized",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-11-27T07:33:37Z"
+    },
+    {
+     "type": "Ready",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T00:14:41Z"
+    },
+    {
+     "type": "ContainersReady",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T00:14:41Z"
+    },
+    {
+     "type": "PodScheduled",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-11-27T07:33:37Z"
+    }
+   ]
+  }
+ },
+ {
+  "metadata": {
+   "name": "local-path-provisioner-68868f474b-dxdqj",
+   "namespace": "kube-system",
+   "uid": "498b4d4b-2461-406f-9ac0-d744715a1f4a",
+   "labels": {
+    "app": "local-path-provisioner",
+    "pod-template-hash": "68868f474b"
+   },
+   "creationTimestamp": null,
+   "ownerReferences": [
+    {
+     "kind": "ReplicaSet",
+     "name": "local-path-provisioner-68868f474b",
+     "controller": true
+    }
+   ]
+  },
+  "status": {
+   "phase": "Running",
+   "conditions": [
+    {
+     "type": "PodReadyToStartContainers",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-07T06:07:59Z"
+    },
+    {
+     "type": "Initialized",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-11-19T21:07:41Z"
+    },
+    {
+     "type": "Ready",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-07T06:07:59Z"
+    },
+    {
+     "type": "ContainersReady",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-07T06:07:59Z"
+    },
+    {
+     "type": "PodScheduled",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-11-19T21:07:41Z"
+    }
+   ]
+  }
+ },
+ {
+  "metadata": {
+   "name": "metrics-server-7f4b6d9bd7-27lpk",
+   "namespace": "kube-system",
+   "uid": "4c3eb5cd-e2e9-4915-92ff-05fe3b965661",
+   "labels": {
+    "k8s-app": "metrics-server",
+    "pod-template-hash": "7f4b6d9bd7"
+   },
+   "creationTimestamp": null,
+   "ownerReferences": [
+    {
+     "kind": "ReplicaSet",
+     "name": "metrics-server-7f4b6d9bd7",
+     "controller": true
+    }
+   ]
+  },
+  "status": {
+   "phase": "Running",
+   "conditions": [
+    {
+     "type": "PodReadyToStartContainers",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-07T06:07:59Z"
+    },
+    {
+     "type": "Initialized",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-09-12T06:28:31Z"
+    },
+    {
+     "type": "Ready",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T00:24:00Z"
+    },
+    {
+     "type": "ContainersReady",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T00:24:00Z"
+    },
+    {
+     "type": "PodScheduled",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-09-12T06:28:31Z"
+    }
+   ]
+  }
+ },
+ {
+  "metadata": {
+   "name": "svclb-cmem-e04f7e77-7vzpf",
+   "namespace": "kube-system",
+   "uid": "36a06c84-4d7a-489d-94bb-aba459ca9355",
+   "labels": {
+    "app": "svclb-cmem-e04f7e77",
+    "controller-revision-hash": "f4f598c86",
+    "pod-template-generation": "1",
+    "svccontroller.k3s.cattle.io/svcname": "cmem",
+    "svccontroller.k3s.cattle.io/svcnamespace": "agents"
+   },
+   "creationTimestamp": null,
+   "ownerReferences": [
+    {
+     "kind": "DaemonSet",
+     "name": "svclb-cmem-e04f7e77",
+     "controller": true
+    }
+   ]
+  },
+  "status": {
+   "phase": "Running",
+   "conditions": [
+    {
+     "type": "PodReadyToStartContainers",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-07T06:07:59Z"
+    },
+    {
+     "type": "Initialized",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-11-19T05:25:39Z"
+    },
+    {
+     "type": "Ready",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-07T06:08:00Z"
+    },
+    {
+     "type": "ContainersReady",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-07T06:08:00Z"
+    },
+    {
+     "type": "PodScheduled",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-11-19T05:25:39Z"
+    }
+   ]
+  }
+ },
+ {
+  "metadata": {
+   "name": "svclb-dispatcher-46f29fe1-6lsj2",
+   "namespace": "kube-system",
+   "uid": "731597d6-8336-42e4-a1a1-af6a9bd97f88",
+   "labels": {
+    "app": "svclb-dispatcher-46f29fe1",
+    "controller-revision-hash": "688dff779f",
+    "pod-template-generation": "1",
+    "svccontroller.k3s.cattle.io/svcname": "dispatcher",
+    "svccontroller.k3s.cattle.io/svcnamespace": "agents"
+   },
+   "creationTimestamp": null,
+   "ownerReferences": [
+    {
+     "kind": "DaemonSet",
+     "name": "svclb-dispatcher-46f29fe1",
+     "controller": true
+    }
+   ]
+  },
+  "status": {
+   "phase": "Running",
+   "conditions": [
+    {
+     "type": "PodReadyToStartContainers",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-07T06:07:59Z"
+    },
+    {
+     "type": "Initialized",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-11-27T00:48:04Z"
+    },
+    {
+     "type": "Ready",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-07T06:08:00Z"
+    },
+    {
+     "type": "ContainersReady",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-07T06:08:00Z"
+    },
+    {
+     "type": "PodScheduled",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-11-27T00:48:04Z"
+    }
+   ]
+  }
+ },
+ {
+  "metadata": {
+   "name": "svclb-postgres-473ed73f-tv989",
+   "namespace": "kube-system",
+   "uid": "2d91b255-09be-44d5-bb9d-408eb70c7e64",
+   "labels": {
+    "app": "svclb-postgres-473ed73f",
+    "controller-revision-hash": "769f8fd67f",
+    "pod-template-generation": "1",
+    "svccontroller.k3s.cattle.io/svcname": "postgres",
+    "svccontroller.k3s.cattle.io/svcnamespace": "services"
+   },
+   "creationTimestamp": null,
+   "ownerReferences": [
+    {
+     "kind": "DaemonSet",
+     "name": "svclb-postgres-473ed73f",
+     "controller": true
+    }
+   ]
+  },
+  "status": {
+   "phase": "Running",
+   "conditions": [
+    {
+     "type": "PodReadyToStartContainers",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-07T06:07:59Z"
+    },
+    {
+     "type": "Initialized",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-11-22T08:56:46Z"
+    },
+    {
+     "type": "Ready",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-07T06:08:00Z"
+    },
+    {
+     "type": "ContainersReady",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-07T06:08:00Z"
+    },
+    {
+     "type": "PodScheduled",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-11-22T08:56:46Z"
+    }
+   ]
+  }
+ },
+ {
+  "metadata": {
+   "name": "svclb-redis-d3918b5f-55zdw",
+   "namespace": "kube-system",
+   "uid": "95486e48-bc6c-4dca-aa07-c36296f7694d",
+   "labels": {
+    "app": "svclb-redis-d3918b5f",
+    "controller-revision-hash": "864996dd59",
+    "pod-template-generation": "1",
+    "svccontroller.k3s.cattle.io/svcname": "redis",
+    "svccontroller.k3s.cattle.io/svcnamespace": "services"
+   },
+   "creationTimestamp": null,
+   "ownerReferences": [
+    {
+     "kind": "DaemonSet",
+     "name": "svclb-redis-d3918b5f",
+     "controller": true
+    }
+   ]
+  },
+  "status": {
+   "phase": "Running",
+   "conditions": [
+    {
+     "type": "PodReadyToStartContainers",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-07T06:07:59Z"
+    },
+    {
+     "type": "Initialized",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-11-22T08:56:46Z"
+    },
+    {
+     "type": "Ready",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-07T06:08:00Z"
+    },
+    {
+     "type": "ContainersReady",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-07T06:08:00Z"
+    },
+    {
+     "type": "PodScheduled",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-11-22T08:56:46Z"
+    }
+   ]
+  }
+ },
+ {
+  "metadata": {
+   "name": "t1-stack-reports-74db65bdfd-d5j6n",
+   "namespace": "sandbox",
+   "uid": "acaac0ff-03f6-49ff-a7b2-c2a98637c3bc",
+   "labels": {
+    "app": "t1-stack-reports",
+    "app.kubernetes.io/part-of": "t1-stack",
+    "pod-template-hash": "74db65bdfd"
+   },
+   "creationTimestamp": null,
+   "ownerReferences": [
+    {
+     "kind": "ReplicaSet",
+     "name": "t1-stack-reports-74db65bdfd",
+     "controller": true
+    }
+   ]
+  },
+  "status": {
+   "phase": "Running",
+   "conditions": [
+    {
+     "type": "PodReadyToStartContainers",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T04:39:56Z"
+    },
+    {
+     "type": "Initialized",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T04:39:55Z"
+    },
+    {
+     "type": "Ready",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T04:39:57Z"
+    },
+    {
+     "type": "ContainersReady",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T04:39:57Z"
+    },
+    {
+     "type": "PodScheduled",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T04:39:55Z"
+    }
+   ]
+  }
+ },
+ {
+  "metadata": {
+   "name": "t1-stack-api-5596cbdf9c-mvsdg",
+   "namespace": "sandbox",
+   "uid": "05b97eba-760f-4b1f-90fc-d35523132d9c",
+   "labels": {
+    "app": "t1-stack-api",
+    "app.kubernetes.io/part-of": "t1-stack",
+    "pod-template-hash": "5596cbdf9c"
+   },
+   "creationTimestamp": null,
+   "ownerReferences": [
+    {
+     "kind": "ReplicaSet",
+     "name": "t1-stack-api-5596cbdf9c",
+     "controller": true
+    }
+   ]
+  },
+  "status": {
+   "phase": "Running",
+   "conditions": [
+    {
+     "type": "PodReadyToStartContainers",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T04:50:09Z"
+    },
+    {
+     "type": "Initialized",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T04:50:08Z"
+    },
+    {
+     "type": "Ready",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T04:50:09Z"
+    },
+    {
+     "type": "ContainersReady",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T04:50:09Z"
+    },
+    {
+     "type": "PodScheduled",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T04:50:07Z"
+    }
+   ]
+  }
+ },
+ {
+  "metadata": {
+   "name": "t1-stack-api-5596cbdf9c-wznls",
+   "namespace": "sandbox",
+   "uid": "c1d57887-73c8-4a3f-b721-b908b0534337",
+   "labels": {
+    "app": "t1-stack-api",
+    "app.kubernetes.io/part-of": "t1-stack",
+    "pod-template-hash": "5596cbdf9c"
+   },
+   "creationTimestamp": null,
+   "ownerReferences": [
+    {
+     "kind": "ReplicaSet",
+     "name": "t1-stack-api-5596cbdf9c",
+     "controller": true
+    }
+   ]
+  },
+  "status": {
+   "phase": "Running",
+   "conditions": [
+    {
+     "type": "PodReadyToStartContainers",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T04:50:09Z"
+    },
+    {
+     "type": "Initialized",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T04:50:08Z"
+    },
+    {
+     "type": "Ready",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T04:50:09Z"
+    },
+    {
+     "type": "ContainersReady",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T04:50:09Z"
+    },
+    {
+     "type": "PodScheduled",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T04:50:07Z"
+    }
+   ]
+  }
+ },
+ {
+  "metadata": {
+   "name": "t1-stack-events-687449697d-nvj89",
+   "namespace": "sandbox",
+   "uid": "0529dbfb-e2d6-4328-afc8-0bb233487f13",
+   "labels": {
+    "app": "t1-stack-events",
+    "app.kubernetes.io/part-of": "t1-stack",
+    "pod-template-hash": "687449697d"
+   },
+   "creationTimestamp": null,
+   "ownerReferences": [
+    {
+     "kind": "ReplicaSet",
+     "name": "t1-stack-events-687449697d",
+     "controller": true
+    }
+   ]
+  },
+  "status": {
+   "phase": "Running",
+   "conditions": [
+    {
+     "type": "PodReadyToStartContainers",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T05:31:21Z"
+    },
+    {
+     "type": "Initialized",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T05:31:20Z"
+    },
+    {
+     "type": "Ready",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T05:31:22Z"
+    },
+    {
+     "type": "ContainersReady",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T05:31:22Z"
+    },
+    {
+     "type": "PodScheduled",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T05:31:20Z"
+    }
+   ]
+  }
+ },
+ {
+  "metadata": {
+   "name": "t1-stack-stub-58b98dbc6c-5n2rs",
+   "namespace": "sandbox",
+   "uid": "60b01637-78fb-4f5c-a1cf-ad124c910172",
+   "labels": {
+    "app": "t1-stack-stub",
+    "app.kubernetes.io/part-of": "t1-stack",
+    "pod-template-hash": "58b98dbc6c"
+   },
+   "creationTimestamp": null,
+   "ownerReferences": [
+    {
+     "kind": "ReplicaSet",
+     "name": "t1-stack-stub-58b98dbc6c",
+     "controller": true
+    }
+   ]
+  },
+  "status": {
+   "phase": "Running",
+   "conditions": [
+    {
+     "type": "PodReadyToStartContainers",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T05:31:19Z"
+    },
+    {
+     "type": "Initialized",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T05:31:18Z"
+    },
+    {
+     "type": "Ready",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T05:31:20Z"
+    },
+    {
+     "type": "ContainersReady",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T05:31:20Z"
+    },
+    {
+     "type": "PodScheduled",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T05:31:18Z"
+    }
+   ]
+  }
+ },
+ {
+  "metadata": {
+   "name": "t1-stack-auth-56f595c9f5-8n755",
+   "namespace": "sandbox",
+   "uid": "f6b04448-c5a7-4efd-a5f1-466fbd7696aa",
+   "labels": {
+    "app": "t1-stack-auth",
+    "app.kubernetes.io/part-of": "t1-stack",
+    "pod-template-hash": "56f595c9f5"
+   },
+   "creationTimestamp": null,
+   "ownerReferences": [
+    {
+     "kind": "ReplicaSet",
+     "name": "t1-stack-auth-56f595c9f5",
+     "controller": true
+    }
+   ]
+  },
+  "status": {
+   "phase": "Running",
+   "conditions": [
+    {
+     "type": "PodReadyToStartContainers",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T03:59:11Z"
+    },
+    {
+     "type": "Initialized",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T03:59:08Z"
+    },
+    {
+     "type": "Ready",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T03:59:11Z"
+    },
+    {
+     "type": "ContainersReady",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T03:59:11Z"
+    },
+    {
+     "type": "PodScheduled",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T03:59:08Z"
+    }
+   ]
+  }
+ },
+ {
+  "metadata": {
+   "name": "t1-stack-auth-migrate-7hdjd",
+   "namespace": "sandbox",
+   "uid": "ed5a09d8-f356-4d57-a553-714bed644bf3",
+   "labels": {
+    "app.kubernetes.io/part-of": "t1-stack",
+    "batch.kubernetes.io/job-name": "t1-stack-auth-migrate",
+    "job-name": "t1-stack-auth-migrate"
+   },
+   "creationTimestamp": null,
+   "ownerReferences": [
+    {
+     "kind": "Job",
+     "name": "t1-stack-auth-migrate",
+     "controller": true
+    }
+   ]
+  },
+  "status": {
+   "phase": "Succeeded",
+   "conditions": [
+    {
+     "type": "PodReadyToStartContainers",
+     "status": "False",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T02:22:17Z"
+    },
+    {
+     "type": "Initialized",
+     "status": "True",
+     "reason": "PodCompleted",
+     "message": null,
+     "lastTransitionTime": "2026-12-10T02:22:00Z"
+    },
+    {
+     "type": "Ready",
+     "status": "False",
+     "reason": "PodCompleted",
+     "message": null,
+     "lastTransitionTime": "2026-12-10T02:22:15Z"
+    },
+    {
+     "type": "ContainersReady",
+     "status": "False",
+     "reason": "PodCompleted",
+     "message": null,
+     "lastTransitionTime": "2026-12-10T02:22:15Z"
+    },
+    {
+     "type": "PodScheduled",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T02:22:00Z"
+    }
+   ]
+  }
+ },
+ {
+  "metadata": {
+   "name": "t1-stack-identity-676d4778c5-pnmtd",
+   "namespace": "sandbox",
+   "uid": "27a52e89-883b-4f15-94e9-bedcb8985026",
+   "labels": {
+    "app": "t1-stack-identity",
+    "app.kubernetes.io/part-of": "t1-stack",
+    "pod-template-hash": "676d4778c5"
+   },
+   "creationTimestamp": null,
+   "ownerReferences": [
+    {
+     "kind": "ReplicaSet",
+     "name": "t1-stack-identity-676d4778c5",
+     "controller": true
+    }
+   ]
+  },
+  "status": {
+   "phase": "Running",
+   "conditions": [
+    {
+     "type": "PodReadyToStartContainers",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T05:31:20Z"
+    },
+    {
+     "type": "Initialized",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T05:31:20Z"
+    },
+    {
+     "type": "Ready",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T05:31:21Z"
+    },
+    {
+     "type": "ContainersReady",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T05:31:21Z"
+    },
+    {
+     "type": "PodScheduled",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T05:31:20Z"
+    }
+   ]
+  }
+ },
+ {
+  "metadata": {
+   "name": "t1-stack-pg-589bf67c5f-jmhjg",
+   "namespace": "sandbox",
+   "uid": "be019600-747b-474d-ad86-4ef628dcf63a",
+   "labels": {
+    "app": "t1-stack-pg",
+    "app.kubernetes.io/part-of": "t1-stack",
+    "pod-template-hash": "589bf67c5f"
+   },
+   "creationTimestamp": null,
+   "ownerReferences": [
+    {
+     "kind": "ReplicaSet",
+     "name": "t1-stack-pg-589bf67c5f",
+     "controller": true
+    }
+   ]
+  },
+  "status": {
+   "phase": "Running",
+   "conditions": [
+    {
+     "type": "PodReadyToStartContainers",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T02:10:41Z"
+    },
+    {
+     "type": "Initialized",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T02:10:40Z"
+    },
+    {
+     "type": "Ready",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T03:19:50Z"
+    },
+    {
+     "type": "ContainersReady",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T03:19:50Z"
+    },
+    {
+     "type": "PodScheduled",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T02:10:40Z"
+    }
+   ]
+  }
+ },
+ {
+  "metadata": {
+   "name": "t1-stack-redis-59989f6b99-zkbfq",
+   "namespace": "sandbox",
+   "uid": "0d52368e-bda3-42ca-a89d-c977c20d5529",
+   "labels": {
+    "app": "t1-stack-redis",
+    "app.kubernetes.io/part-of": "t1-stack",
+    "pod-template-hash": "59989f6b99"
+   },
+   "creationTimestamp": null,
+   "ownerReferences": [
+    {
+     "kind": "ReplicaSet",
+     "name": "t1-stack-redis-59989f6b99",
+     "controller": true
+    }
+   ]
+  },
+  "status": {
+   "phase": "Running",
+   "conditions": [
+    {
+     "type": "PodReadyToStartContainers",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T03:59:05Z"
+    },
+    {
+     "type": "Initialized",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T03:59:03Z"
+    },
+    {
+     "type": "Ready",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T03:59:06Z"
+    },
+    {
+     "type": "ContainersReady",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T03:59:06Z"
+    },
+    {
+     "type": "PodScheduled",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T03:59:03Z"
+    }
+   ]
+  }
+ },
+ {
+  "metadata": {
+   "name": "t1-stack-authz-5c9c7cd44b-k992r",
+   "namespace": "sandbox",
+   "uid": "feb1f041-393b-4b88-8c3d-b4b3e789b11a",
+   "labels": {
+    "app": "t1-stack-authz",
+    "app.kubernetes.io/part-of": "t1-stack",
+    "pod-template-hash": "5c9c7cd44b"
+   },
+   "creationTimestamp": null,
+   "ownerReferences": [
+    {
+     "kind": "ReplicaSet",
+     "name": "t1-stack-authz-5c9c7cd44b",
+     "controller": true
+    }
+   ]
+  },
+  "status": {
+   "phase": "Running",
+   "conditions": [
+    {
+     "type": "PodReadyToStartContainers",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T05:36:48Z"
+    },
+    {
+     "type": "Initialized",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T05:36:47Z"
+    },
+    {
+     "type": "Ready",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T05:36:48Z"
+    },
+    {
+     "type": "ContainersReady",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T05:36:48Z"
+    },
+    {
+     "type": "PodScheduled",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-10T05:36:47Z"
+    }
+   ]
+  }
+ },
+ {
+  "metadata": {
+   "name": "postgres-0",
+   "namespace": "services",
+   "uid": "9badc579-be6e-4190-9792-c94cc59f500e",
+   "labels": {
+    "app": "postgres",
+    "apps.kubernetes.io/pod-index": "0",
+    "controller-revision-hash": "postgres-6c75b6567d",
+    "statefulset.kubernetes.io/pod-name": "postgres-0"
+   },
+   "creationTimestamp": null,
+   "ownerReferences": [
+    {
+     "kind": "StatefulSet",
+     "name": "postgres",
+     "controller": true
+    }
+   ]
+  },
+  "status": {
+   "phase": "Running",
+   "conditions": [
+    {
+     "type": "PodReadyToStartContainers",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-09T22:45:52Z"
+    },
+    {
+     "type": "Initialized",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-09T22:45:01Z"
+    },
+    {
+     "type": "Ready",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-09T22:45:57Z"
+    },
+    {
+     "type": "ContainersReady",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-09T22:45:57Z"
+    },
+    {
+     "type": "PodScheduled",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-09T22:45:00Z"
+    }
+   ]
+  }
+ },
+ {
+  "metadata": {
+   "name": "redis-0",
+   "namespace": "services",
+   "uid": "6b288cf3-07d6-492a-8429-e1bd2c93a325",
+   "labels": {
+    "app": "redis",
+    "apps.kubernetes.io/pod-index": "0",
+    "controller-revision-hash": "redis-775648b65c",
+    "statefulset.kubernetes.io/pod-name": "redis-0"
+   },
+   "creationTimestamp": null,
+   "ownerReferences": [
+    {
+     "kind": "StatefulSet",
+     "name": "redis",
+     "controller": true
+    }
+   ]
+  },
+  "status": {
+   "phase": "Running",
+   "conditions": [
+    {
+     "type": "PodReadyToStartContainers",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-09T22:45:56Z"
+    },
+    {
+     "type": "Initialized",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-09T22:45:01Z"
+    },
+    {
+     "type": "Ready",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-09T22:45:57Z"
+    },
+    {
+     "type": "ContainersReady",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-09T22:45:57Z"
+    },
+    {
+     "type": "PodScheduled",
+     "status": "True",
+     "reason": null,
+     "message": null,
+     "lastTransitionTime": "2026-12-09T22:45:00Z"
+    }
+   ]
+  }
+ }
+]

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"time"
 
 	"carman/internal/dispatch/lifecycle/records"
 	"carman/internal/dispatch/lifecycle/runner"
@@ -41,6 +42,22 @@ func (s *Server) sessionReport(_ http.ResponseWriter, r *http.Request, _ Role) (
 type AttachRequest struct {
 	Session string `json:"session"`
 	From    string `json:"from,omitempty"`
+	// Keys: this terminal says each key at it that submits a prompt
+	// (KeyRequest), so that a prompt typed there is known to be the
+	// caller's (ADR 0127).
+	Keys bool `json:"keys,omitempty"`
+}
+
+// KeyRequest is a terminal that went into a lifecycle session saying a
+// key at it that submits a prompt: the session, and the pod it went to.
+type KeyRequest struct {
+	Session string `json:"session"`
+	Pod     string `json:"pod"`
+	// AgeMS is how long ago, in milliseconds, the key was pressed, as
+	// the terminal's own clock (monotonic) says as it sends it: the
+	// dispatcher dates the key back by it, and refuses one older than
+	// records.KeyFor (ADR 0127).
+	AgeMS int64 `json:"age_ms"`
 }
 
 // Attached is where the session is, and, once its pod is there, whether
@@ -79,7 +96,7 @@ func (s *Server) sessionAttach(_ http.ResponseWriter, r *http.Request, _ Role) (
 	if c.Host {
 		by = "place/" + c.Agent
 	}
-	st, err := s.Runner.Attach(r.Context(), req.Session, by)
+	st, err := s.Runner.AttachWith(r.Context(), req.Session, by, req.Keys)
 	switch {
 	case errors.Is(err, runner.ErrForbidden), errors.Is(err, runner.ErrNotRun), errors.Is(err, records.ErrForbidden):
 		return nil, fmt.Errorf("%w: %v", errForbidden, err)
@@ -95,4 +112,40 @@ func (s *Server) sessionAttach(_ http.ResponseWriter, r *http.Request, _ Role) (
 		}
 	}
 	return out, nil
+}
+
+// sessionKey: the terminal the owner, or his machine, went into a session
+// at says a key that submits a prompt there (ADR 0127): only
+// the token that asked to go there says it, so a prompt its harness takes
+// at about that time is known to be typed at that terminal, which a
+// process in the pod, holding no such token, cannot say.
+func (s *Server) sessionKey(_ http.ResponseWriter, r *http.Request, _ Role) (any, error) {
+	if s.Runner == nil || s.Lifecycle == nil {
+		return nil, fmt.Errorf("%w: this dispatcher runs no lifecycle sessions (no agent's entry says lifecycle: sessions)", errForbidden)
+	}
+	_, c, err := s.messaging(r)
+	if err != nil {
+		return nil, err
+	}
+	if !c.Owner && !c.Host {
+		return nil, fmt.Errorf("%w: only the owner's terminal, or his machine's, says its keys", errForbidden)
+	}
+	var req KeyRequest
+	if err := decode(r, &req); err != nil {
+		return nil, err
+	}
+	if req.Session == "" || req.Pod == "" {
+		return nil, fmt.Errorf("%w: say which session, and which pod", errBadRequest)
+	}
+	by := message.Owner
+	if c.Host {
+		by = "place/" + c.Agent
+	}
+	switch err := s.Lifecycle.Pressed(r.Context(), req.Session, req.Pod, by, time.Duration(req.AgeMS)*time.Millisecond); {
+	case errors.Is(err, records.ErrForbidden), errors.Is(err, records.ErrNotFound):
+		return nil, fmt.Errorf("%w: %v", errForbidden, err)
+	case err != nil:
+		return nil, err
+	}
+	return map[string]bool{"ok": true}, nil
 }

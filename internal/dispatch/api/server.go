@@ -157,6 +157,10 @@ type Server struct {
 	// Lifecycle is the session lifecycle's tasks and sessions (ADR
 	// 0099); nil keeps none.
 	Lifecycle *records.Service
+	// Sandbox says what a task's sessions made in the sandbox and it
+	// still has, for the answer to its finish (ADR 0130);
+	// nil where the installation has no sandbox.
+	Sandbox SandboxMade
 	// Runner runs the lifecycle's sessions, each in a pod of its own; nil
 	// where none is run.
 	Runner *runner.Runner
@@ -165,7 +169,10 @@ type Server struct {
 	// Slots are the node's build slots (ADR new-build-slots); nil keeps
 	// none.
 	Slots *slots.Service
-	Log   *slog.Logger
+	// PodUsage reads what the node's pods used and the waits (ADR
+	// 0132); nil where they are not kept.
+	PodUsage PodUsage
+	Log      *slog.Logger
 }
 
 // Reserved are the prefixes of the types only the dispatcher, its job
@@ -178,11 +185,13 @@ type Server struct {
 // word: messages (a message.sent is routed, and makes a task, as its
 // sender says), the queue and the owner's list, sessions, the
 // improvement list's decisions, refused clients and missed runs, the
-// room a window leaves, and the build slots' records (slot.*). An agent writes run.usage and routine.report;
+// room a window leaves, and the build slots' records (slot.*); pod.*:
+// what the dispatcher saw of the cluster's pods (ADR 0132). An agent
+// writes run.usage and routine.report;
 // usage.observed is the meter's, the reading job's (readingJob) and the
 // owner's.
 var Reserved = []string{"task.", "job.", "schedule.", "installation.", records.Prefix, MeterPrefix, "notice.", "limits.",
-	"message.", "queue.", "budget.", "session.", "improvement.", "client.", "run.missed", "usage.room", slots.Prefix}
+	"message.", "queue.", "budget.", "session.", "improvement.", "client.", "run.missed", "usage.room", "pod.", slots.Prefix}
 
 // MeterPrefix is the prefix of the types the meter writes, and the only
 // ones it may.
@@ -198,7 +207,8 @@ type route struct {
 // reader (Server.Readers), known by its pod's own token: what the owner
 // reads of the log, the tasks and the account's standing.
 func (rt route) readable() bool {
-	return rt.method == http.MethodGet && slices.Contains([]string{"/v1/events", "/v1/tasks", "/v1/tasks/{id}", "/v1/meter/standing"}, rt.pattern)
+	return rt.method == http.MethodGet && slices.Contains([]string{"/v1/events", "/v1/tasks", "/v1/tasks/{id}", "/v1/meter/standing",
+		"/v1/usage/pods", "/v1/usage/pressure", "/v1/usage/waits"}, rt.pattern)
 }
 
 // readingJob says whether the caller is a pod of the usage reading's job,
@@ -231,6 +241,9 @@ func (s *Server) routes() []route {
 		{http.MethodGet, "/v1/model/proof", messengers, s.proofShown},
 		{http.MethodPost, "/v1/model/proof", messengers, s.proofArm},
 		{http.MethodGet, "/v1/usage/latest", []Role{RoleOwner, RoleAgent}, s.usageLatest},
+		{http.MethodGet, "/v1/usage/pods", owner, s.usagePods},
+		{http.MethodGet, "/v1/usage/pressure", owner, s.usagePressure},
+		{http.MethodGet, "/v1/usage/waits", owner, s.usageWaits},
 		{http.MethodGet, "/v1/deployed", messengers, s.deployed},
 		{http.MethodGet, "/v1/whoami", messengers, s.whoami},
 		{http.MethodGet, "/v1/peers", messengers, s.peers},
@@ -250,11 +263,13 @@ func (s *Server) routes() []route {
 		{http.MethodPost, "/v1/sessions/model", messengers, s.modelReported},
 		{http.MethodPost, "/v1/lifecycle/report", []Role{RoleAgent}, s.sessionReport},
 		{http.MethodPost, "/v1/lifecycle/attach", []Role{RoleOwner, RoleHost}, s.sessionAttach},
+		{http.MethodPost, "/v1/lifecycle/key", []Role{RoleOwner, RoleHost}, s.sessionKey},
 		{http.MethodPost, "/v1/lifecycle/open", []Role{RoleOwner, RoleHost}, s.lifecycleOpen},
 		{http.MethodPost, "/v1/watch", messengers, s.watch},
 		{http.MethodPost, "/v1/senders/lift", owner, s.lift},
 		{http.MethodGet, "/v1/attend", []Role{RoleAgent, RoleHost}, s.attending},
 		{http.MethodPost, "/v1/attend/gone", []Role{RoleAgent, RoleHost}, s.gone},
+		{http.MethodGet, "/v1/attend/reopen", []Role{RoleAgent}, s.reopening},
 		{http.MethodPost, "/v1/attend/hold", []Role{RoleAgent, RoleHost}, s.hold},
 		{http.MethodPost, "/v1/attend/limited", []Role{RoleAgent}, s.limited},
 		{http.MethodPost, "/v1/attend/compact", []Role{RoleAgent}, s.compactAsked},
@@ -492,7 +507,7 @@ func (s *Server) emit(_ http.ResponseWriter, r *http.Request, role Role) (any, e
 			var err error
 			switch {
 			case w.Kind == "leaving":
-				want := message.Compaction{Account: w.From, Limit: w.Limit, Rest: w.Until, Shadow: !w.Live, Reason: message.CompactAtLimit}
+				want := message.Compaction{Account: w.From, Limit: w.Limit, Rest: w.Until, Shadow: !w.Live, Reason: compactReason(w)}
 				if w.AskBy != nil {
 					want.AskBy = *w.AskBy
 				}
@@ -517,7 +532,7 @@ func (s *Server) emit(_ http.ResponseWriter, r *http.Request, role Role) (any, e
 			if s.Log != nil {
 				s.Log.Info("an account rests, found by a reading with no session bound to it: recorded, not told", "account", w.From, "limit", w.Limit, "event", e.ID)
 			}
-		} else if w.Kind == "rested" && w.Live {
+		} else if w.Kind == "rested" && w.Live || w.Kind == "full" && w.Live && w.Bound != nil && *w.Bound > 0 {
 			line := restedLine(w)
 			if err := s.Messages.FromDispatcher(r.Context(), message.Owner, line+".", message.CauseOf(e)); err != nil && s.Log != nil {
 				s.Log.Warn("the owner was not told that an account rests", "error", err)
@@ -543,11 +558,25 @@ func (s *Server) emit(_ http.ResponseWriter, r *http.Request, role Role) (any, e
 	return map[string]string{"id": e.ID}, nil
 }
 
+// compactReason is why a session the meter keeps to be compacted is to
+// compact: its account is past a limit, or at its weekly line.
+func compactReason(w meter.Would) string {
+	if w.Line {
+		return message.CompactAtLine
+	}
+	return message.CompactAtLimit
+}
+
 // restedLine is what the owner is told when an account begins to rest
 // where bindings decide: refused by the API, or answered past its limit on
 // extra usage, which is not a refusal and is paid for apart from the plan.
 func restedLine(w meter.Would) string {
 	limit, until := strings.TrimPrefix(w.Limit, "own/"), time.Unix(w.Until, 0).UTC().Format("2006-01-02 15:04 UTC")
+	if w.Kind == "full" {
+		// Not refused: a reading shows it at its line, and its sessions
+		// leave it before it is.
+		return "The model's account " + w.From + " is at its line, short of its limit: " + w.Why
+	}
 	if w.Over {
 		line := fmt.Sprintf("The model's account %s is past its limit for %s and the API answers it on extra usage, which is paid for apart from the plan. The sessions bound to it move to another account as they ask, where one has room; where none has, they stay and go on being answered on extra usage until %s",
 			w.From, limit, until)

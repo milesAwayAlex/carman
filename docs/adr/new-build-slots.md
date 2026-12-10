@@ -39,7 +39,7 @@ owner must be able to judge them, and turn them off, without a deploy.
 
 `agent.buildSlots.count` (2 as shipped; 0: none) heavy commands run at
 once on each node. The dispatcher holds them as **leases** in its database
-(table `build_slots`, migration 6), each grant, give and lapse written with
+(table `build_slots`, migration 7), each grant, give and lapse written with
 its event in one transaction, as the lifecycle's records are:
 
 - an agent's pod asks for a slot (`POST /v1/slots`) by its own token (the
@@ -127,13 +127,35 @@ slot run`, which:
 
 - runs a command that is **not heavy** at once, by `exec`: the cost is a
   shell and a Go program's start (about 20 ms, more with a long PATH);
-- for a **heavy** one, takes a slot (waiting, and saying on stderr for
-  what, how many are ahead and who holds the slots, at once and then once
-  a minute), runs the command with the slot in its environment
-  (`BUILD_SLOT`, `BUILD_SLOT_PID`), renews the lease while it runs,
-  passes on the signals it is sent, gives the slot back with the exit
-  code and exits with the command's code;
-- runs the command under a **guard**: a second process of its own program
+- for a **heavy** one, asks for a slot, and does what the dispatcher's
+  mode says (section 6). **Only in mode `on` does it stand between the
+  command and its caller**: it takes a slot (waiting, and saying on
+  stderr for what, how many are ahead and who holds the slots, at once
+  and then once a minute), applies the bounds, runs the command with the
+  slot in its environment (`BUILD_SLOT`, `BUILD_SLOT_PID`), renews the
+  lease while it runs (each renewal ended with the command), passes on
+  the signals it is sent, and **ends as soon as the command does**: the
+  slot is given back with the exit code by a helper (below) that nothing
+  waits for, and the wrapper exits with the command's code, or, where the
+  command was killed by a signal, is killed by the same signal (the guard
+  too), so that its caller sees what it would have seen (a shell stops a
+  script at a ^C so; the wrapper's own core is not dumped). In every
+  other case (mode `record` or `off`, no slots, no answer, a dispatcher
+  not there) the command **replaces the wrapper** (`exec`), its line and
+  environment untouched, no bounds: its process, exit status and signals
+  are its own;
+- the **helper** is a process of the same program (`dispatcher`, as
+  `build-slot-watch`) that makes the calls a command's end calls for: the
+  give in mode `on`; in mode `record`, the lease's renewals while the
+  command runs and its give when it ends (it is the command's child, and
+  sees its parent change within 0.2s); a run without a slot in mode `on`,
+  said when it ends. Its stdin, stdout and stderr are `/dev/null` (a
+  caller that reads the command's output to its end is not held), it
+  stays in the command's process group (a registered command's helper is
+  part of it, ADR 0119's stop check), ignores the signals a terminal or a
+  harness sends the group, and each of its calls is bounded (a give, 5s):
+  it ends when its work is done or the dispatcher does not answer;
+- in mode `on`, runs the command under a **guard**: a second process of its own program
   (`dispatcher`, as `build-slot-guard`), started with the kernel's
   parent-death signal (`Pdeathsig`, from a thread kept for the purpose),
   which starts the command, passes on what the wrapper passes it, and
@@ -145,8 +167,8 @@ slot run`, which:
   (`slot.given` with why). A SIGKILL to the whole group kills all three
   as before. The command stays in the wrapper's process group, so a
   terminal's ^C and a group's signal reach it as they did;
-- applies **the bounds** to a heavy command, which the skill no longer
-  needs to: `NODE_OPTIONS`'s `--max-old-space-size` set to
+- in mode `on`, applies **the bounds** to a heavy command, which the
+  skill no longer needs to: `NODE_OPTIONS`'s `--max-old-space-size` set to
   `agent.buildSlots.nodeHeapMiB` (3072) where the environment sets none,
   or a size that is not one (said); **a higher size the environment sets
   is left as it is and said on stderr** (a project that needs 6 GiB for
@@ -236,13 +258,23 @@ the skill still says to use the package's scripts.
 
 ### 4. When the dispatcher does not answer, or answers slowly
 
-The wrapper **never blocks forever**, and **never stampedes**:
+The wrapper **never blocks forever**, and **never stampedes**. Each pod's
+wrapper keeps the last mode the dispatcher said to it (a file in the
+pod's temporary directory), since a first ask that has no answer cannot
+say it:
 
-- **a first ask that has had no answer at all** (no connection, a server
-  error, no reply) for `agent.buildSlots.unreachable` (30s) runs the
-  command without a slot, with the bounds, said on stderr and told to
-  the dispatcher afterwards if it can (`slot.unslotted`): there may be no
-  dispatcher;
+- **a dispatcher that is not there at all** (a refused connection, no
+  such host) runs the command at once, in every mode, as an answer;
+- **a first ask that has no answer** where the pod has not heard the mode
+  is `on` (record, off, or nothing heard yet) is asked once and waited
+  for 2 seconds (`BUILD_SLOT_ASK`), then the command runs as it is,
+  nothing said: in mode `record` no command waits for more than that
+  bound, whatever the dispatcher does;
+- where the pod last heard the mode is `on`, **a first ask with no
+  answer** (a server error, 429, no reply) is asked again for
+  `agent.buildSlots.unreachable` (30s), then runs the command without a
+  slot, with the bounds, said on stderr and told to the dispatcher
+  afterwards by the helper if it can (`slot.unslotted`);
 - **a command that has its place in the line waits through an outage**:
   once the dispatcher has answered, its silence (server errors, refused
   connections, timeouts, 429 too many requests) is waited through, the
@@ -254,8 +286,9 @@ The wrapper **never blocks forever**, and **never stampedes**:
   command with n waiters ahead of it runs n minutes after the first,
   give or take a jittered half minute. If the dispatcher answers
   meanwhile, it goes on as before;
-- **a slow answer is not a failure**: an ask is waited for a minute once
-  the dispatcher has answered (a first ask, for what is left of its 30s);
+- **a slow answer is not a failure** in mode `on`: an ask is waited for
+  a minute once the dispatcher has answered (a first ask, for what is
+  left of its 30s);
 - **429 is asked again**, not a refusal; other refusals (no pod's token)
   run the command at once, said; a dispatcher that keeps no slots, or has
   them off, or an older one, runs it at once and says nothing.
@@ -286,9 +319,11 @@ be the newest. So:
   ahead of nobody), and the same command (`what`) of the same session and
   pod asked again within the minute has its place back, said ("in the
   place it had kept"). Not run again, it leaves the line, recorded
-  (`slot.left`). The same holds for a waiter killed without a word,
-  whose lease the same command of the same session takes back once it
-  has not asked for three polls.
+  (`slot.left`). Only a place given up so is taken back: a waiter that
+  has not asked for three polls may be alive and not yet answered (the
+  dispatcher slow), and two subagents of one session may run the same
+  command, each with a place of its own. A waiter killed without a word
+  leaves its place to lapse.
 
 ### 6. A mode, at run time: off, record, on
 
@@ -301,16 +336,28 @@ three seconds): **no deploy, no restart of the dispatcher or of any
 agent's pod**.
 
 - `on`: as above, a heavy command waits for its slot;
-- `record`: every heavy command is given a lease that holds at once, and
-  runs at once, with the bounds and the guard, and nothing said. The
-  dispatcher notes the leases that held its node's slots when it asked;
+- `record`: **the wrapper must not slow, block or change any command**.
+  It asks once (2s at most, section 4); the dispatcher gives a lease that
+  holds at once, and the command replaces the wrapper (`exec`) as it is:
+  no bounds, no guard, nothing said; its environment has `BUILD_SLOT` and
+  `BUILD_SLOT_PID` added (so that a heavy command inside it is part of
+  it, not asked again). The helper beside it renews the lease and gives
+  it back when it ends; nothing waits for it. The dispatcher notes the leases that held its node's slots when it asked;
   if they were as many as the slots, it would have waited for enough of
   them to end, and when they have, how long that took is kept, and
   recorded at its end (`slot.given`'s `would_wait_ms`; `at_least` where
   its command ended first). This is an estimate (a real wait would have
   moved later commands), good enough to judge by;
 - `off`: every ask is refused as "no slots": every command runs at once,
-  as if the wrapper were not there, and nothing is counted.
+  as if the wrapper were not there, and nothing is counted. A holder
+  whose renewal finds the slots turned off says so ("the build slots
+  were turned off"), not that its slot was lost.
+
+Turning record to on: the leases given in mode record that still run
+count as held, so with as many as the slots running, every new heavy
+command waits until enough of them end (a long test suite started in
+record holds its place to its end). The owner should expect the first
+waits to be of commands that began before the switch.
 
 Why `record` first: the owner's word was "this sounds hard to control, but
 a good idea". In record mode nothing in anyone's session waits; after a
@@ -345,8 +392,29 @@ wait longer than a tool call (section 5), the hold past maxHold (section
 (section 2), the summary (section 7) and the mode (section 6). Of the
 nits, the wrapper's shell compares its own directory by name before it
 resolves one (fewer forks per call), and a command that is there but may
-not be run exits 126, not 127. Left, as small and unlikely, or for
-later:
+not be run exits 126, not 127.
+
+The re-review (three musts, three shoulds, four nits) is answered so:
+mode `record` applied the bounds and ran every heavy command under the
+wrapper, the guard and the renewals, and the wrapper could be held a
+minute or two after its command by a hung dispatcher, and 30s before it
+by a dispatcher that was down. Now only mode `on` bounds a command or
+stands between it and its caller (section 2), the wrapper ends with its
+command whatever the dispatcher does (renewals ended with it, the give
+the helper's), a refused connection is not waited for (section 4), a new
+ask never takes a place another wrapper still polls (section 5), a
+command killed by a signal is reported so (section 2), and a holder is
+told the slots were turned off (section 6). One choice: a waiter that
+already has its place in mode `on` still waits through refused
+connections as through any outage (a deploy of the dispatcher refuses
+them for a minute or two; running every waiter then would be the
+stampede section 4 is against). On merging with the pods' usage (ADR
+0132) the migration is 7, and its waits for a build slot leave out the
+leases given in mode record, which waited for nothing (what they would
+have waited is `dispatcher slots`' summary). The wrapper's Linux-only
+parts (the parent-death signal, the subreaper, the signal's default
+action) are kept apart, so that `dispatcher` still builds for the
+owner's Mac. Left, as small and unlikely, or for later:
 
 - the wrapper resolves the next command on PATH at each call (a few
   forks per PATH entry ahead of it); a cache per name would save them;
@@ -365,6 +433,22 @@ later:
   it is passed over once it stops asking (section 1) and lapses;
 - what a lease says of its command (`what`, at most 120 characters) is
   readable by whoever reads the slots: a script's name goes there;
+- a dispatcher that does not answer within 2s in mode `record` (or with
+  no mode heard) leaves its command uncounted; a pod that has heard `on`
+  and then the mode is set to `record` while the dispatcher is slow
+  waits up to 30s once, until it hears the new mode;
+- in mode `record` the helper is the command's child until the command
+  ends: a program that waits for every child of its own (none of the
+  wrapped ones do) would wait for it too; and a harness that kills the
+  command's process group with SIGKILL kills it, so that the lease lapses
+  (recorded as lapsed) rather than is given back;
+- once its command has ended, the helper is an orphan for the time its
+  give takes (milliseconds; 5s at most with a hung dispatcher): a turn
+  that ends in that time, its command a foreground one, is refused once
+  by the stop check, which names it;
+- any first call after 30s of silence starts the dispatcher's "heard"
+  again, so a dead holder's lease may live up to 90s more when nobody
+  was asking (the re-review's N1);
 - whether newer npm warns on `npm_config_workspace_concurrency` (it is
   pnpm's setting; npm 10 here says nothing), and that pnpm reads
   `pnpm_config_workspace_concurrency`, are to be checked on the image's
@@ -390,13 +474,14 @@ later:
   on, changing the count, or the machine.
 - Each wrapped command costs about 20 ms more to start; a light one is
   `exec`ed, so its process, exit code and signals are its own. A heavy one
-  runs under the guard, one more small process.
+  in mode `record` is `exec`ed too, after one ask (a few ms; 2s at most)
+  and the helper's start, unbounded; in mode `on` it runs under the
+  guard, one more small process, and its wrapper ends as it does.
 - A renewal is a row's write outside the lock: about 3 a second with ten
   heavy commands on the node.
-- The dispatcher's schema moves to version 6: an older dispatcher build
-  refuses to start on it (the rule of its migrations). The migration's
-  number clashes with another slice's 6: whichever merges second
-  renumbers.
+- The dispatcher's schema moves to version 7 (after the pods' usage's
+  6): an older dispatcher build refuses to start on it (the rule of its
+  migrations).
 
 ## Alternatives considered
 

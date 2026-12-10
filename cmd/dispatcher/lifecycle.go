@@ -136,6 +136,20 @@ func lifecycleOf(work context.Context, d *pgxdispatch.Dispatcher, messages *mess
 			_, ok, err := messages.Act(ctx, c, session)
 			return ok, err
 		}
+		// Whose words a task, a message or an item traces to (ADR
+		// 0127): messaging reads a session's turn, the records
+		// know what a session of a task works on and who is at its
+		// terminal.
+		s.OwnRequest = messages.OwnRequestOf
+		s.Carried = messages.CarriedOf
+		s.TellCarrying = messages.FromDispatcherCarrying
+		messages.RootOf = s.RequestOf
+		messages.Typist = s.Typist
+		messages.Confirm = s.ConfirmTyped
+		messages.Spend = s.Spend
+		s.AwaitingTurn = messages.AwaitingTurn
+		s.ConfirmTurn = messages.ConfirmTyped
+		messages.MayBeInteractive = s.MayBeInteractive
 	}
 	logger.Info("the session lifecycle is on", "agents", agents, "creators", s.Creators, "hard_children", s.HardChildren,
 		"max_children", s.MaxChildren, "max_live", s.MaxLive, "message_budget", s.MessageBudget, "follow_up_budget", s.FollowUpBudget,

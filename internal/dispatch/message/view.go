@@ -309,6 +309,10 @@ type LifecyclePeer struct {
 	// Conversation is the name of the owner's conversation the task is
 	// (ADR 0118); empty for any other task.
 	Conversation string `json:"conversation,omitempty"`
+	// Request is whose words its task traces to, its root (ADR
+	// 0127), for the owner and his machine, as its title is;
+	// empty for a task made before that was recorded.
+	Request string `json:"request,omitempty"`
 }
 
 // Peers are who is worth writing to: the owner, the agents a message
@@ -643,11 +647,11 @@ func (r *Router) Sweep(ctx context.Context) error {
 		if alive {
 			continue
 		}
-		x.State = Ended
+		x.WentWithPod, x.State = x.State, Ended
 		if _, _, err := s.Store.PutSession(ctx, x); err != nil {
 			return err
 		}
-		if err := s.ended(ctx, x, "its pod "+x.Pod+" has gone"); err != nil {
+		if err := s.ended(ctx, x, podGoneWhy(x.Pod)); err != nil {
 			return err
 		}
 	}

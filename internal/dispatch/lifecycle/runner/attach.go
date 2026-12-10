@@ -70,6 +70,14 @@ type AttachState struct {
 // token: owner, or place/NAME): where it is, and, when it has no pod, a
 // wake for him. Asked again while the pod comes, it starts nothing more.
 func (r *Runner) Attach(ctx context.Context, id, by string) (AttachState, error) {
+	return r.AttachWith(ctx, id, by, false)
+}
+
+// AttachWith is Attach from a terminal that says, with the asker's token,
+// each key at it that submits a prompt (keys: carman go, ADR
+// 0127): only then is a prompt typed there known to be the
+// asker's.
+func (r *Runner) AttachWith(ctx context.Context, id, by string, keys bool) (AttachState, error) {
 	s, err := r.session(ctx, id)
 	if err != nil {
 		return AttachState{}, err
@@ -127,6 +135,11 @@ func (r *Runner) Attach(ctx context.Context, id, by string) (AttachState, error)
 			st.Doing = "its pod " + s.Pod + " is compacting it; it is woken for you once that is done"
 		case s.Pod != "" && r.podRuns(ctx, s.Pod):
 			st.Ready, st.Pod = true, s.Pod
+			// He goes to it now: the terminal this pod opens next is
+			// taken to be his (ADR 0127).
+			if err := r.askedToAttach(ctx, s, by, keys); err != nil {
+				return st, err
+			}
 		case s.Pod != "":
 			st.Doing = "its pod " + s.Pod + " is ending; it is woken again once it has gone"
 		case t.Conversation() && s.Seq <= 1 && s.Profile.Harness == "":
@@ -140,6 +153,32 @@ func (r *Runner) Attach(ctx context.Context, id, by string) (AttachState, error)
 		return st, nil
 	}
 	return r.attachWake(ctx, s, st, by)
+}
+
+// askedToAttach records who asked to go to a session, as the dispatcher
+// gives him its pod to go to (ADR 0127): the terminal that pod
+// opens next, within AttachAskedFor, is taken to be theirs, and a prompt
+// typed there theirs where that terminal says the key that submitted it
+// (keys). Not before: an ask for a pod still to come, or one he gave up
+// on, leaves nothing a pod could take. Asked again by the same for the
+// same pod within a minute, nothing more is recorded.
+func (r *Runner) askedToAttach(ctx context.Context, s Session, by string, keys bool) error {
+	now := r.now()
+	if a := s.AttachAsked; a != nil && a.By == by && a.Pod == s.Pod && a.Keys == keys && now.Sub(a.At) < attachAgain && !a.At.After(now) {
+		return nil
+	}
+	_, err := r.Records.SessionEvent(ctx, s.ID, "attach.asked", map[string]any{"by": by, "pod": s.Pod, "keys": keys}, func(x *Session) error {
+		x.AttachAsked = &records.Asked{By: by, At: now, Pod: s.Pod, Keys: keys}
+		// Asked again from a terminal that does not say its keys (one
+		// that said it would and then could not): the terminal of that
+		// asker open there says none from now on either, so that what is
+		// typed there is not taken for a prompt no key of it submitted.
+		if a := x.Attached; !keys && a != nil && a.By == by && a.Pod == s.Pod {
+			a.Keys, a.Pressed = false, nil
+		}
+		return nil
+	})
+	return err
 }
 
 // attachWake starts a wake for a person, or says where the one started

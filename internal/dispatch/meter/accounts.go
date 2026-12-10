@@ -36,6 +36,7 @@ type Accounts struct {
 	Manual  bool
 	Ceiling float64       // of a five-hour window (default 0.85)
 	Full    float64       // of a seven-day window: no room at or above it (default 0.98)
+	OwnFull float64       // of a model's own weekly limit: spent at or above it (default 0.97)
 	Hold    time.Duration // the least time between switches (default 30m)
 	Read    time.Duration // how often an account not held is read (default 1h)
 	Every   time.Duration // how often the files and the rules are looked at (default 2s)
@@ -240,7 +241,7 @@ func (a *Accounts) spent(account, model string, now time.Time) (Window, bool) {
 	if !ok || (w.ResetsAt != 0 && w.ResetsAt <= now.Unix()) {
 		return Window{}, false
 	}
-	return w, w.Status == "rejected" || w.Utilization >= ownFull
+	return w, w.Status == "rejected" || w.Utilization >= orDefault(a.OwnFull, ownFull)
 }
 
 // UseFor is Use for a request of one model. Where the held account's own
@@ -625,8 +626,11 @@ func NoRoomFor(model string, mayOf map[string][]string, none []string) bool {
 // LoggedAccount is one account's standing by the log.
 type LoggedAccount struct {
 	Stood
-	// Own is each model's own weekly limit on the account, by model.
-	Own map[string]Window `json:"own,omitempty"`
+	// Own is each model's own weekly limit on the account, by model, and
+	// OwnAt when each was read: the usage reading reads some models less
+	// often than the week (Stood.At).
+	Own   map[string]Window    `json:"own,omitempty"`
+	OwnAt map[string]time.Time `json:"own_at,omitempty"`
 	// NoFiveHour says the account's latest readings carry no five-hour
 	// window: it is bound by its week alone.
 	NoFiveHour bool `json:"no_five_hour,omitempty"`

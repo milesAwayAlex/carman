@@ -142,6 +142,13 @@ type Message struct {
 	// answering agent's answer that counts: it resumes the dreamer's
 	// finished session charged to no open task (ADR 0121).
 	ClosesQuestions bool `json:"-"`
+	// Root is the request it carries (ADR 0127): a session's
+	// message, the request of its sender's turn as it was sent; the
+	// dispatcher's own, the request it was sent with (a child's end, an
+	// item of the queue). Only the dispatcher sets it.
+	Root *Request `json:"root,omitempty"`
+	// Timed: sent at the time its sender asked for (ADR 0074).
+	Timed bool `json:"timed,omitempty"`
 }
 
 // StartsUnderGrant says whether a message, to a lifecycle agent by name,
@@ -183,16 +190,23 @@ type Wait struct {
 
 // Session is where a session is and what it is doing.
 type Session struct {
-	ID      string    `json:"id"`
-	Agent   string    `json:"agent"`
-	Name    string    `json:"name,omitempty"`
-	Pod     string    `json:"pod,omitempty"`
-	PodUID  string    `json:"pod_uid,omitempty"`
-	Kind    string    `json:"kind,omitempty"` // interactive or headless
-	State   string    `json:"state"`          // busy, idle or ended
-	Cwd     string    `json:"cwd,omitempty"`
-	Started time.Time `json:"started,omitzero"`
-	Seen    time.Time `json:"seen,omitzero"`
+	ID     string `json:"id"`
+	Agent  string `json:"agent"`
+	Name   string `json:"name,omitempty"`
+	Pod    string `json:"pod,omitempty"`
+	PodUID string `json:"pod_uid,omitempty"`
+	Kind   string `json:"kind,omitempty"` // interactive or headless
+	// Attended: its harness said a person is at its terminal (Presence).
+	Attended bool      `json:"attended,omitempty"`
+	State    string    `json:"state"` // busy, idle or ended
+	Cwd      string    `json:"cwd,omitempty"`
+	Started  time.Time `json:"started,omitzero"`
+	Seen     time.Time `json:"seen,omitzero"`
+	// Heard is when the session itself last said anything (Present):
+	// unlike Seen, which every write of its record sets, the dispatcher's
+	// own writes (a wake, a compaction asked, the sweep's end) leave it.
+	// Zero on a record from before it was kept.
+	Heard time.Time `json:"heard,omitzero"`
 	// IdleAt is when it last went idle (a turn of its ended), kept while
 	// it stays idle; zero for one that went idle before this was kept.
 	IdleAt time.Time `json:"idle_at,omitzero"`
@@ -231,6 +245,27 @@ type Session struct {
 	// one a switch said it was moved off before any did. Model is emptied
 	// at a start.
 	ModelAtStart string `json:"model_at_start,omitempty"`
+	// Turn is what began its latest turn and what came into it, and
+	// Pending what it was handed while no turn ran (ADR
+	// 0127): only its takes and words change them, through
+	// AmendSession.
+	Turn    *Turn  `json:"turn,omitempty"`
+	Pending []Came `json:"pending,omitempty"`
+	// Took is what began each of its turns and what came into them since
+	// it was first seen (the latest, and always the latest that is not
+	// the owner's): what its turns carried, for its task's end and the
+	// session that takes the task over (ADR 0127).
+	Took []Came `json:"took,omitempty"`
+	// Prompts is when its harness, interactive, took at a prompt lately
+	// (within Contested): each, whether it began a turn or came into
+	// one, so that two prompts for one key show however the turns
+	// between them went (ADR 0127).
+	Prompts []time.Time `json:"prompts,omitempty"`
+	// WentWithPod is what it was (busy or idle) when the dispatcher found
+	// its pod gone and recorded its end: a session nobody ended, which its
+	// pod's next start opens again (ADR 0129). Any word
+	// from the session after clears it.
+	WentWithPod string `json:"went_with_pod,omitempty"`
 }
 
 const (
@@ -271,7 +306,8 @@ type Store interface {
 	OfTypeAbout(ctx context.Context, typ, subject string) ([]dispatch.Record, error)
 	// PutSession records where a session is and what it is doing. Who
 	// opened it, opened it again and closed it, the model its harness
-	// moved it to, and the models it started on and is answered by, are
+	// moved it to, the models it started on and is answered by, and what
+	// began its turns (Turn, Pending, Took), are
 	// not its to change: of a session there is a record
 	// of, they stay as the record has them, whatever s says, and only
 	// AmendSession changes them. So a writer that read the record a
@@ -460,8 +496,31 @@ type Service struct {
 	// first (dreamer.questions; ADR 0121). No answerer:
 	// to the owner.
 	Questions Questions
-	Log       *slog.Logger
-	Now       func() time.Time
+	// RootOf is whose words a caller's session's current turn traces to
+	// (ADR 0127), from what the lifecycle knows of the session
+	// besides (its task, who is at its terminal). Nil: messaging's own
+	// reading, which knows no task.
+	RootOf func(ctx context.Context, c Caller, session string) Request
+	// Typist says who the dispatcher knows typed the prompt a session's
+	// harness takes now at its terminal: owner or owner-machine (an
+	// attach he, or his machine, asked for, whose terminal said the key
+	// that submitted it), or nobody, with why. Nil: nobody is known.
+	Typist func(ctx context.Context, session string) Typing
+	// Confirm is asked, once a typed turn that awaits its key is
+	// recorded, to confirm it with a key already said (the lifecycle's
+	// ConfirmTyped). Nil: none is.
+	Confirm func(ctx context.Context, session string) error
+	// Spend is asked once prompts taken at a session contest each other
+	// (Session.took): the keys of its terminal that fit any prompt taken
+	// from from to to are spent, those said already and those said later,
+	// so that none is left for a prompt (ADR 0127).
+	Spend func(ctx context.Context, session string, from, to time.Time) error
+	// MayBeInteractive says whether a pod's session may say its harness
+	// runs at a terminal (the lifecycle: only where a terminal the
+	// dispatcher gave is open at it, or about to). Nil: any may.
+	MayBeInteractive func(ctx context.Context, session, pod string) error
+	Log              *slog.Logger
+	Now              func() time.Time
 
 	// refused are the pods whose client is being refused.
 	refused refusals
@@ -648,6 +707,12 @@ type SendOptions struct {
 	// queue's item on the owner's behalf (SendQueued only).
 	AddedBy      string
 	AddedSession string
+	// Root: the request it carries, where the dispatcher sends it for
+	// another (an item of the queue: the item's; a timed message: its
+	// sender's turn's when it was asked for).
+	Root *Request
+	// timed: a message asked for at a time, sent now.
+	timed bool
 }
 
 // SendQueued sends an item of the owner's queue to an agent, as the owner,
@@ -688,7 +753,7 @@ func (s *Service) send(ctx context.Context, c Caller, session, given, body, answ
 	if len(body) > 64<<10 {
 		return Result{}, fmt.Errorf("%w: a message is at most 64 KiB; put more in a file or a repository and send where it is", ErrInvalid)
 	}
-	m := Message{ID: newID(), Given: given, Body: body, Answers: answers, Sent: s.now().UTC(), AgainAfterLimit: o.AgainAfterLimit, Model: o.Model, Effort: o.Effort, Tier: o.Tier, Kind: o.Kind, Scope: o.Scope, Budget: o.Budget, AddedBy: o.AddedBy, AddedSession: o.AddedSession}
+	m := Message{ID: newID(), Given: given, Body: body, Answers: answers, Sent: s.now().UTC(), AgainAfterLimit: o.AgainAfterLimit, Model: o.Model, Effort: o.Effort, Tier: o.Tier, Kind: o.Kind, Scope: o.Scope, Budget: o.Budget, AddedBy: o.AddedBy, AddedSession: o.AddedSession, Root: o.Root, Timed: o.timed}
 	if m.Kind != "" && !KindRe.MatchString(m.Kind) {
 		return Result{}, fmt.Errorf("%w: a kind is a short lowercase word (letters, digits and dashes, at most 32)", ErrInvalid)
 	}
@@ -706,6 +771,11 @@ func (s *Service) send(ctx context.Context, c Caller, session, given, body, answ
 			return Result{}, err
 		}
 		m.Agent, m.Name, m.Pod, m.Host = c.Agent, me.Name, c.Pod, c.Host
+		if m.Root == nil {
+			// The request its sender's turn has as it sends it.
+			r := s.RequestOf(ctx, c, session)
+			m.Root = &r
+		}
 	}
 	m.From = from(c, session)
 	if answers != "" && given == "" {

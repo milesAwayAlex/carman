@@ -768,7 +768,19 @@ context named `sandbox` and may run workloads and services there, within
 `agent.sandbox.quota`; they are reached as `NAME.sandbox`. Pods there cannot
 touch the node, and agents cannot change the namespace's own rules. They
 reach the internet only with `agent.sandbox.internet: true`, and then
-directly, without the proxy's credentials. Nothing cleans it up for you.
+directly, without the proxy's credentials. Nothing cleans it up for you,
+but everything made there names its maker (ADR 0130): the
+label `made-by/pod-uid` and the annotations `made-by/user` and
+`made-by/pod`, written by the API server from the credential that made it
+(on a cluster that serves MutatingAdmissionPolicy v1, Kubernetes 1.36).
+The dispatcher says whose each object is (`scripts/deploy.sh CONTEXT
+dispatch log --type sandbox.owners`), and tells you once of what has no
+owner or was left by a task that finished over two hours ago
+(`sandbox.orphan`), in one notice per pass with a line for each owner. It
+deletes nothing. A session finishing its task is
+shown what its task left there; to keep something on purpose, annotate it
+`sandbox/keep='WHY'`. After a deploy, `scripts/check-sandbox-makers.sh
+sandbox` (from an agent's pod) checks the makers are written.
 
 **A trial installation there** (ADR 0054): the session that builds the
 platform can stand up a small copy of it in the sandbox from a checkout
@@ -886,8 +898,9 @@ restart: `dispatcher slots mode on` (or `record`, `off`, `default` for the
 values' again). `lease` (90s) is how soon a killed pod's slot is free (the
 dispatcher's own outage does not count), `maxHold` (2h) how long a hold is
 before it is recorded and shown as too long, `unreachable` (30s) how long
-a first ask waits for a dispatcher that does not answer before the command
-runs without a slot, `outage` (10m) how long a command that has its place
+a first ask waits, in mode `on`, for a dispatcher that does not answer
+before the command runs without a slot (in the other modes 2s; a refused
+connection not at all), `outage` (10m) how long a command that has its place
 waits through the dispatcher's outage before it runs without one (by its
 place, a minute apart), and `nodeHeapMiB` (3072) Node's heap for a heavy
 command whose environment sets none. See who holds and who waits, the
@@ -896,7 +909,7 @@ the longest hold) with `dispatcher slots` in an agent's pod, or
 `scripts/deploy.sh CONTEXT dispatch status`; the records are `slot.*` in
 the log.
 
-The first deploy with slots moves the dispatcher's database to schema 6
+The first deploy with slots moves the dispatcher's database to schema 7
 (a table of leases; an older dispatcher build will not start on it),
 restarts the dispatcher, and changes every agent's template (five
 variables): the next Jobs and sessions take slots (in mode record: are

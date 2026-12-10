@@ -6,7 +6,6 @@ import (
 	"errors"
 	"io"
 	"log/slog"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -65,16 +64,40 @@ func (b *syncBuffer) String() string {
 	return b.b.String()
 }
 
-func wrapper(url, pod string, env ...string) (slotRun, *syncBuffer) {
+// ran is a test's exec: the command was run, and ended with this code.
+type ran int
+
+func (c ran) Error() string { return "ran, exit " + strconv.Itoa(int(c)) }
+func (c ran) ExitCode() int { return int(c) }
+
+// runIt is a test's stand-in for exec: it runs the command to its end.
+func runIt(path string, argv, env []string) error {
+	c := exec.Command(path)
+	c.Args, c.Env = argv, env
+	err := c.Run()
+	var ee *exec.ExitError
+	if errors.As(err, &ee) {
+		return ran(ee.ExitCode())
+	}
+	if err != nil {
+		return err
+	}
+	return ran(0)
+}
+
+// wrapper is a pod's wrapper of a command, in this process, with the
+// dispatcher's client its helper uses too.
+func wrapper(t *testing.T, url, pod string, env ...string) (slotRun, *syncBuffer) {
 	out := &syncBuffer{}
+	dir := t.TempDir()
 	return slotRun{
-		Env:    append([]string{"AGENT_BUILD_SLOTS=2", "PATH=" + os.Getenv("PATH")}, env...),
-		Client: &api.Client{URL: url, Token: pod + ".pod.token", HTTP: &http.Client{Timeout: 2 * time.Second}},
-		Stderr: out,
-		Exec: func(string, []string, []string) error {
-			return errors.New("exec is not for this test")
-		},
-		Poll: 20 * time.Millisecond,
+		Env: append([]string{"AGENT_BUILD_SLOTS=2", "PATH=" + os.Getenv("PATH"), "DISPATCHER_URL=" + url,
+			"DISPATCHER_TOKEN=" + pod + ".pod.token", "DISPATCHER_IDENTITY=" + filepath.Join(dir, "none")}, env...),
+		Client:   &api.Client{URL: url, Token: pod + ".pod.token", HTTP: &http.Client{Timeout: 2 * time.Second}},
+		Stderr:   out,
+		Exec:     runIt,
+		ModeFile: filepath.Join(dir, "mode"),
+		Poll:     20 * time.Millisecond,
 	}, out
 }
 
@@ -93,7 +116,7 @@ func kinds(m *slots.Memory) string {
 func TestR6_TheWrapperRunsAHeavyCommandInASlot(t *testing.T) {
 	mem, _, url := slotDispatcher(t, 2)
 	dir := t.TempDir()
-	r, said := wrapper(url, "pod-a", "NODE_OPTIONS=--max-old-space-size=8192")
+	r, said := wrapper(t, url, "pod-a", "NODE_OPTIONS=--max-old-space-size=8192")
 	r.As, r.Path = "tsc", "/bin/sh"
 	r.Args = []string{"-c", `env > "$0"; exit 3`, filepath.Join(dir, "env")}
 	if code := r.run(context.Background()); code != 3 {
@@ -113,9 +136,9 @@ func TestR6_TheWrapperRunsAHeavyCommandInASlot(t *testing.T) {
 	if !slices.ContainsFunc(env, func(e string) bool { return strings.HasPrefix(e, "BUILD_SLOT=slot-") }) {
 		t.Errorf("the command is not told its slot: %v", env)
 	}
-	if got := kinds(mem); got != "slot.taken slot.given" {
-		t.Fatalf("recorded: %s", got)
-	}
+	// The slot is given back by the wrapper's helper, which nothing waits
+	// for.
+	waitFor(t, "given back", func() bool { return kinds(mem) == "slot.taken slot.given" })
 	given := mem.Events()[1]
 	if !strings.Contains(string(given.Data), `"exit":3`) || !strings.Contains(string(given.Data), `"what":"tsc"`) {
 		t.Fatalf("the give: %s", given.Data)
@@ -130,7 +153,7 @@ func TestR6_TheWrapperRunsAHeavyCommandInASlot(t *testing.T) {
 		{"go", []string{"version"}, nil},
 		{"tsc", []string{"--noEmit"}, []string{"BUILD_SLOT_PID=" + strconv.Itoa(os.Getpid())}},
 	} {
-		r, _ := wrapper(url, "pod-a", tc.env...)
+		r, _ := wrapper(t, url, "pod-a", tc.env...)
 		r.As, r.Path, r.Args = tc.as, "/usr/bin/"+tc.as, tc.args
 		var execd []string
 		r.Exec = func(path string, argv, _ []string) error {
@@ -158,7 +181,7 @@ func TestR6_TheWrapperWaitsForAFreeSlot(t *testing.T) {
 		t.Fatal(held, err)
 	}
 	dir := t.TempDir()
-	r, out := wrapper(url, "pod-a")
+	r, out := wrapper(t, url, "pod-a")
 	r.As, r.Path, r.Args = "tsc", "/bin/sh", []string{"-c", `touch "$0"`, filepath.Join(dir, "ran")}
 	done := make(chan int)
 	go func() { done <- r.run(context.Background()) }()
@@ -189,63 +212,36 @@ func TestR6_TheWrapperWaitsForAFreeSlot(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "ran")); err != nil {
 		t.Fatal("it did not run")
 	}
-	if got := kinds(mem); got != "slot.taken slot.given slot.taken slot.given" {
-		t.Fatalf("recorded: %s", got)
-	}
+	waitFor(t, "given back", func() bool { return kinds(mem) == "slot.taken slot.given slot.taken slot.given" })
 }
 
-// TestR6_TheWrapperRunsUnslottedWhenTheDispatcherIsGone: with no answer
-// from the dispatcher for BUILD_SLOT_UNREACHABLE, the command runs without
-// a slot and says so; a dispatcher that keeps no slots is not waited for.
+// TestR6_TheWrapperRunsUnslottedWhenTheDispatcherIsGone: a dispatcher
+// that keeps no slots, or has them off, is not waited for, and not said:
+// the command is handed on as if the wrapper were not there.
 func TestR6_TheWrapperRunsUnslottedWhenTheDispatcherIsGone(t *testing.T) {
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	gone := "http://" + l.Addr().String()
-	l.Close()
-	r, out := wrapper(gone, "pod-a", "BUILD_SLOT_UNREACHABLE=300ms")
-	dir := t.TempDir()
-	r.As, r.Path, r.Args = "tsc", "/bin/sh", []string{"-c", `env > "$0"; exit 4`, filepath.Join(dir, "env")}
-	start := time.Now()
-	if code := r.run(context.Background()); code != 4 {
-		t.Fatalf("exit %d", code)
-	}
-	if took := time.Since(start); took > 4*time.Second {
-		t.Fatalf("waited %s for a dispatcher that is gone", took)
-	}
-	if !strings.Contains(out.String(), "the dispatcher did not answer for 300ms") || !strings.Contains(out.String(), "tsc runs without a slot") {
-		t.Fatalf("not said: %q", out.String())
-	}
-	// What it runs inside is part of it, and asks for no slot of its own
-	// (scripts/test.sh, run so, does not start itself again).
-	b, _ := os.ReadFile(filepath.Join(dir, "env"))
-	if env := strings.Split(string(b), "\n"); !slices.Contains(env, "BUILD_SLOT_PID="+strconv.Itoa(os.Getpid())) || !slices.Contains(env, "BUILD_SLOT=none") {
-		t.Fatalf("an unslotted command is not marked: %v", env)
-	}
-	// A dispatcher that keeps no slots, or has them off, is not waited
-	// for, and not said: the command is handed on as if the wrapper were
-	// not there.
 	_, svc, url := slotDispatcher(t, 1)
 	for _, off := range []func(){
 		func() { svc.Config.Slots = 0 },
 		func() { svc.Config.Slots = 1; svc.SetMode(context.Background(), slots.ModeOff, "owner") },
 	} {
 		off()
-		r, out = wrapper(url, "pod-a")
+		r, out := wrapper(t, url, "pod-a")
 		r.As, r.Path, r.Args = "tsc", "/bin/sh", []string{"-c", "exit 0"}
 		var execd []string
 		r.Exec = func(path string, argv, env []string) error {
 			execd = argv
 			return errors.New("stop here")
 		}
-		start = time.Now()
+		start := time.Now()
 		r.run(context.Background())
 		if time.Since(start) > 2*time.Second || !slices.Equal(execd, []string{"tsc", "-c", "exit 0"}) {
 			t.Fatalf("handed on %v after %s", execd, time.Since(start))
 		}
 		if strings.Contains(out.String(), "no slot") || strings.Contains(out.String(), "without a slot") {
 			t.Fatalf("said: %q", out.String())
+		}
+		if r.lastMode() != slots.ModeOff {
+			t.Fatalf("the pod's last mode: %q", r.lastMode())
 		}
 	}
 }
@@ -260,7 +256,7 @@ func TestR6_ACommandInsideASlottedOneUsesItsSlot(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	r, _ := wrapper(url, "pod-a", "DISPATCHER_TEST_AS_MAIN=1", "DISPATCHER_URL="+url, "DISPATCHER_TOKEN=pod-a.pod.token",
+	r, _ := wrapper(t, url, "pod-a", "DISPATCHER_TEST_AS_MAIN=1", "DISPATCHER_URL="+url, "DISPATCHER_TOKEN=pod-a.pod.token",
 		"DISPATCHER_IDENTITY="+filepath.Join(dir, "none"))
 	r.As, r.Always, r.Path = "scripts/test.sh", true, "/bin/sh"
 	inner := `"$0" slot run --as tsc -- /bin/sh -c 'echo inner > "$0"' "$1"`
@@ -278,9 +274,7 @@ func TestR6_ACommandInsideASlottedOneUsesItsSlot(t *testing.T) {
 	if b, _ := os.ReadFile(filepath.Join(dir, "inner")); string(b) != "inner\n" {
 		t.Fatalf("the inner command did not run: %q", b)
 	}
-	if got := kinds(mem); got != "slot.taken slot.given" {
-		t.Fatalf("recorded: %s", got)
-	}
+	waitFor(t, "given back, once", func() bool { return kinds(mem) == "slot.taken slot.given" })
 }
 
 // TestR6_TheImagesWrapperHandsOnOrSlots: deploy/agent/build-slot, linked

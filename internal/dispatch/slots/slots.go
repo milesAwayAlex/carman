@@ -84,8 +84,12 @@ var (
 	// ErrLost: no such lease: it was given back or lapsed.
 	ErrLost = fmt.Errorf("%w: no such lease (given back, or lapsed)", dispatch.ErrNotFound)
 	// ErrOff: the slots are off (mode off): a command runs at once.
-	ErrOff = fmt.Errorf("%w: the build slots are off here (mode off)", dispatch.ErrNotFound)
+	ErrOff = fmt.Errorf("%w: "+OffWords, dispatch.ErrNotFound)
 )
+
+// OffWords are in the refusal of a lease's renewal with the slots off,
+// by which its wrapper tells it from a lease lost.
+const OffWords = "the build slots are off here (mode off)"
 
 // Lease is a holder's place: waiting for a slot, or holding one.
 type Lease struct {
@@ -700,10 +704,13 @@ func (s *Service) Take(ctx context.Context, h Holder, a Ask) (Answer, error) {
 			node := cleanWords(a.Node, 80)
 			// The same command of the same session, stopped while it
 			// waited (a harness's call that timed out) and run again:
-			// its place, not the end of the line.
+			// its place, not the end of the line. Only a place its
+			// wrapper gave up (Left): one that has not asked lately may
+			// still be another wrapper's, which asks again once the
+			// dispatcher answers it.
 			i = slices.IndexFunc(leases, func(l Lease) bool {
-				return l.State == Waiting && session != "" && l.Pod == h.Pod && l.Session == session && l.What == what &&
-					l.Node == node && !fresh(l, now)
+				return l.State == Waiting && !l.Left.IsZero() && session != "" && l.Pod == h.Pod && l.Session == session &&
+					l.What == what && l.Node == node
 			})
 			if i >= 0 {
 				resumed = true

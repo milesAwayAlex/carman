@@ -31,12 +31,17 @@ mkdir -p "$HOME/work" "$HOME/.claude/projects" && cd "$HOME/work"
 # From here on a session may be attached to: everything above is in place.
 touch /tmp/agent-session-ready
 echo "agent-session: ready; attach with agent-attach"
-# The sessions that were open before this start are opened again, each on
-# its conversation (agent-open).
+# The sessions that were open when the last pod went are opened again,
+# each on its conversation, in its directory, on the model it last started
+# on: those the dispatcher remembers and those the pod does, a few at a
+# time (agent-open --start, ADR 0129; none with
+# AGENT_REOPEN_AT_START=off). Beside the rest of the start, which does not
+# wait for them; what was opened and what not, and why, is in the pod's log
+# and /tmp/agent-reopen.log.
 export AGENT_TMUX="$(command -v tmux)"
 echo "$AGENT_TMUX" > /tmp/agent-tmux
 tmux -u new-session -d -s main -c "$HOME/work" 2>/dev/null || true
-agent-open --all || echo "agent-session: the remembered sessions were not all opened" >&2
+(agent-open --start 2>&1 || echo "agent-session: the sessions to open at the start were not all opened") | tee -a /tmp/agent-reopen.log &
 # The watcher of this pod's sessions (ADR 0053): it tells the dispatcher
 # when a harness has gone without a word, and opens again a remembered
 # session a message waits for. Started again if it ends.

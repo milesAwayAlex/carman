@@ -8,15 +8,17 @@ import (
 	"io"
 	"io/fs"
 	"math/rand/v2"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 
@@ -32,15 +34,17 @@ import (
 const slotUsage = `dispatcher slot run [--as NAME] [--always] -- COMMAND ARG...
                                           in an agent's pod, what the image's wrapper of go, npm, npx, pnpm, pnpx, yarn,
                                           turbo, tsc, jest and vitest runs (ADR new-build-slots): a heavy command (a build,
-                                          a type check, a lint, a test suite; --always: this one, whatever it is) takes
-                                          one of the node's build slots first, waiting while none is free, runs within the
-                                          bounds (Node's heap, one workspace and one turbo task at a time) and gives the
-                                          slot back as it ends; any other command runs at once. One run inside a command
-                                          that holds a slot is part of it. A first ask with no answer from the dispatcher
-                                          for BUILD_SLOT_UNREACHABLE (30s) runs it without a slot, said; a command that has
-                                          its place waits through the dispatcher's outage for BUILD_SLOT_OUTAGE (10m), then
-                                          runs without one, one at a time by its place. In mode record (the dispatcher's)
-                                          it runs at once, and the wait it would have had is recorded
+                                          a type check, a lint, a test suite; --always: this one, whatever it is) asks for
+                                          one of the node's build slots; any other command runs at once. In mode on (the
+                                          dispatcher's) it waits while none is free, runs within the bounds (Node's heap,
+                                          one workspace and one turbo task at a time) and gives the slot back as it ends; a
+                                          first ask with no answer for BUILD_SLOT_UNREACHABLE (30s) runs it without a slot,
+                                          said, and a command that has its place waits through the dispatcher's outage for
+                                          BUILD_SLOT_OUTAGE (10m), then runs without one, one at a time by its place. In mode
+                                          record it runs as it is, at once, and the wait it would have had is recorded; in
+                                          mode off, with no answer within 2s (BUILD_SLOT_ASK) where on was not heard, or with
+                                          no dispatcher there, it runs as it is. One run inside a command that holds a slot
+                                          is part of it
 dispatcher slots [--recent N] [--days N]  the node's build slots: the mode, who holds them and who waits, for what and how
                                           long; a line a day (the last 7, or N): heavy commands, their waits' p50, p95 and
                                           longest (in mode record, the waits they would have had), runs without a slot, the
@@ -91,7 +95,7 @@ func slotCmd(ctx context.Context, args []string) error {
 	if len(args) == 0 || args[0] != "run" {
 		return errors.New(slotUsage)
 	}
-	r := slotRun{Env: os.Environ(), Stderr: os.Stderr, Exec: syscall.Exec}
+	r := slotRun{Env: os.Environ(), Stderr: os.Stderr, Exec: syscall.Exec, ModeFile: modeFile()}
 	rest := args[1:]
 	for len(rest) > 0 && rest[0] != "--" {
 		switch {
@@ -134,8 +138,13 @@ type slotRun struct {
 	Client   *api.Client
 	NoClient string
 	Stderr   io.Writer
-	// Exec replaces the process with the command (syscall.Exec).
+	// Exec replaces the process with the command (syscall.Exec). One that
+	// returns an error with an ExitCode (a test's, which ran the command)
+	// is the command's end.
 	Exec func(path string, argv, env []string) error
+	// ModeFile keeps the last mode the dispatcher said, for the pod's next
+	// first ask (modeFile); empty: none kept.
+	ModeFile string
 	// Poll, if set, is how long a waiter waits between asks, and a
 	// holder between renewals (tests).
 	Poll time.Duration
@@ -166,6 +175,50 @@ func (r slotRun) say(format string, a ...any) {
 	fmt.Fprintf(r.Stderr, "build slot: "+format+"\n", a...)
 }
 
+// modeFile is where a pod's wrapper keeps the last mode the dispatcher
+// said: BUILD_SLOT_MODE_FILE, or one of the user's in the temporary
+// directory (the pod's own).
+func modeFile() string {
+	if f := os.Getenv("BUILD_SLOT_MODE_FILE"); f != "" {
+		return f
+	}
+	return filepath.Join(os.TempDir(), "build-slot-mode-"+strconv.Itoa(os.Getuid()))
+}
+
+// lastMode is the mode the dispatcher last said to a wrapper of this pod;
+// empty where none has been heard.
+func (r slotRun) lastMode() string {
+	if r.ModeFile == "" {
+		return ""
+	}
+	b, err := os.ReadFile(r.ModeFile)
+	if m := strings.TrimSpace(string(b)); err == nil && slots.ValidMode(m) {
+		return m
+	}
+	return ""
+}
+
+// remember keeps the mode the dispatcher said, where it changed.
+func (r slotRun) remember(mode string) {
+	if r.ModeFile == "" || !slots.ValidMode(mode) || r.lastMode() == mode {
+		return
+	}
+	f, err := os.CreateTemp(filepath.Dir(r.ModeFile), ".build-slot-mode-*")
+	if err != nil {
+		return
+	}
+	_, err = f.WriteString(mode + "\n")
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(f.Name(), r.ModeFile)
+	}
+	if err != nil {
+		os.Remove(f.Name())
+	}
+}
+
 // alive says whether a process lives (or is somebody else's).
 func alive(pid int) bool {
 	if pid <= 0 {
@@ -179,7 +232,13 @@ func alive(pid int) bool {
 // slot: what it runs inside is part of it, as in a slot, and asks for
 // none (the wrapper's pid is the command's own once it is exec'ed).
 func unslotted(env []string) []string {
-	return append(env, "BUILD_SLOT=none", "BUILD_SLOT_PID="+strconv.Itoa(os.Getpid()))
+	return append(slices.Clone(env), "BUILD_SLOT=none", "BUILD_SLOT_PID="+strconv.Itoa(os.Getpid()))
+}
+
+// holding is a command's environment in its slot: what it runs inside is
+// part of it, and asks for none.
+func holding(env []string, lease string) []string {
+	return append(slices.Clone(env), "BUILD_SLOT="+lease, "BUILD_SLOT_PID="+strconv.Itoa(os.Getpid()))
 }
 
 // notRun is the exit code of a command that could not be started: 126
@@ -191,14 +250,42 @@ func notRun(err error) int {
 	return 127
 }
 
+// exec replaces this process with the command: nothing of the wrapper is
+// left between the command and its caller.
 func (r slotRun) exec(env, args []string) int {
 	err := r.Exec(r.Path, append([]string{r.As}, args...), env)
+	var ran interface{ ExitCode() int }
+	if errors.As(err, &ran) {
+		return ran.ExitCode()
+	}
 	r.say("%s: %v", r.Path, err)
 	return notRun(err)
 }
 
+// bounded is the command's environment and line within the bounds, said
+// where the environment's own are left as they are.
+func (r slotRun) bounded(cmd slots.Command) ([]string, []string) {
+	heap := 3072
+	if v := r.getenv("BUILD_SLOT_NODE_HEAP"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n >= 0 {
+			heap = n
+		}
+	}
+	env, args, notes := cmd.Bounded(r.Env, r.Args, heap)
+	for _, n := range notes {
+		r.say("%s", n)
+	}
+	return env, args
+}
+
 // The wrapper's waits.
 const (
+	// askTime is how long a first ask is waited for where the pod has not
+	// heard the mode is on: once, and then the command runs as it is.
+	askTime = 2 * time.Second
+	// unreachableTime is how long a first ask is waited for, and asked
+	// again, where the pod last heard the mode is on.
+	unreachableTime = 30 * time.Second
 	// requestTime is how long an ask is waited for once the dispatcher
 	// has answered once: a slow answer is not a failure.
 	requestTime = time.Minute
@@ -208,9 +295,26 @@ const (
 	// spacing is how far apart, by their places, commands that waited
 	// through an outage run without a slot: one at a time.
 	spacing = time.Minute
+	// leaveTime bounds the give of a waiter stopped before its command
+	// ran.
+	leaveTime = 2 * time.Second
+	// giveTime bounds the calls the wrapper's helper makes once the
+	// command has ended (a give, a run without a slot): nothing waits for
+	// them.
+	giveTime = 5 * time.Second
 )
 
-// run runs the command and returns its exit code.
+// run runs the command and returns its exit code (or ends this process
+// by the signal that killed the command).
+//
+// Only in mode on does the wrapper stand between the command and its
+// caller: it waits for a slot, applies the bounds, runs the command
+// under its guard, renews the lease, and on the command's end has a
+// helper give the slot back and ends at once, as the command did. In
+// every other case the command replaces the wrapper (exec), as it is:
+// mode record (after one short ask; a helper beside it renews the lease
+// and gives it back), mode off, no slots, no answer, a dispatcher that
+// is not there.
 func (r slotRun) run(ctx context.Context) int {
 	if pid, err := strconv.Atoi(r.getenv("BUILD_SLOT_PID")); err == nil && alive(pid) {
 		// Inside a command that holds a slot: part of it.
@@ -223,32 +327,26 @@ func (r slotRun) run(ctx context.Context) int {
 	if !cmd.Heavy {
 		return r.exec(r.Env, r.Args)
 	}
-	heap := 3072
-	if v := r.getenv("BUILD_SLOT_NODE_HEAP"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil && n >= 0 {
-			heap = n
-		}
-	}
-	env, args, notes := cmd.Bounded(r.Env, r.Args, heap)
-	for _, n := range notes {
-		r.say("%s", n)
-	}
 	switch r.getenv("AGENT_BUILD_SLOTS") {
 	case "", "off", "0":
-		return r.exec(unslotted(env), args)
+		return r.exec(r.Env, r.Args)
 	}
+	known := r.lastMode()
 	if r.Client == nil {
-		r.say("no dispatcher's client here (%s): %s runs without a slot", r.NoClient, cmd.What)
-		return r.exec(unslotted(env), args)
+		if known == slots.ModeOn {
+			r.say("no dispatcher's client here (%s): %s runs without a slot", r.NoClient, cmd.What)
+		}
+		return r.exec(r.Env, r.Args)
 	}
 	ask := slots.Ask{What: cmd.What, Session: r.getenv("DISPATCHER_SESSION"), Node: r.getenv("AGENT_NODE")}
 	if ask.Session == "" {
 		ask.Session = r.getenv("CLAUDE_CODE_SESSION_ID")
 	}
 	waitCtx, stop := signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
-	ans, why, record := r.take(waitCtx, ask)
+	t := r.take(waitCtx, ask, known)
 	interrupted := waitCtx.Err() != nil
 	stop()
+	ans := t.ans
 	if interrupted {
 		if ans.ID != "" && ans.State != slots.Held {
 			// Its place is kept for the same command run again.
@@ -267,26 +365,41 @@ func (r slotRun) run(ctx context.Context) int {
 		}
 		return 130
 	}
-	if ans.State != slots.Held {
-		if why == "" && !record {
-			// No slots kept here, or now: as if the wrapper were not here.
-			return r.exec(unslotted(env), args)
-		}
-		r.say("%s: %s runs without a slot", why, cmd.What)
-		start := time.Now()
-		code := r.child(unslotted(env), args, "")
-		if record {
-			r.unslotted(slots.Unslotted{What: cmd.What, Why: why, RanMS: time.Since(start).Milliseconds(), Session: ask.Session, Node: ask.Node})
-		}
-		return code
+	switch {
+	case ans.State == slots.Held && ans.Mode == slots.ModeRecord:
+		// Counted, and nothing else: the command is this process from
+		// here, unbounded; the helper beside it renews the lease and
+		// gives it back when it ends.
+		r.detach(slotHelper{Kind: watchRecord, Parent: os.Getpid(), Lease: ans.ID, EveryMS: ans.AgainMS})
+		return r.exec(holding(r.Env, ans.ID), r.Args)
+	case ans.State == slots.Held:
+		env, args := r.bounded(cmd)
+		return r.hold(ans, ask, env, args)
+	case t.mode != slots.ModeOn:
+		// Mode off, no slots kept, or no answer where the pod has not
+		// heard the mode is on: as if the wrapper were not here.
+		return r.exec(r.Env, r.Args)
+	default:
+		r.say("%s: %s runs without a slot", t.why, cmd.What)
+		env, args := r.bounded(cmd)
+		r.detach(slotHelper{Kind: watchUnslotted, Parent: os.Getpid(), Started: time.Now(),
+			Unslotted: &slots.Unslotted{What: cmd.What, Why: t.why, Session: ask.Session, Node: ask.Node}})
+		return r.exec(unslotted(env), args)
 	}
-	keep := make(chan struct{})
-	var kept sync.WaitGroup
-	kept.Go(func() { r.renew(ans, ask, keep) })
-	code := r.child(env, args, ans.ID)
-	close(keep)
-	kept.Wait()
-	r.give(ans.ID, slots.Giving{Exit: &code})
+}
+
+// hold runs the command in its slot (mode on), the lease renewed while it
+// runs; at its end a helper gives the slot back, and this process ends
+// at once as the command did, whatever the dispatcher does.
+func (r slotRun) hold(ans slots.Answer, ask slots.Ask, env, args []string) int {
+	renewing, stop := context.WithCancel(context.Background())
+	go r.renew(renewing, ans, ask)
+	code, sig := r.child(holding(env, ans.ID), args)
+	stop()
+	r.detach(slotHelper{Kind: watchGive, Lease: ans.ID, Exit: &code})
+	if sig != 0 {
+		dieBy(sig)
+	}
 	return code
 }
 
@@ -303,25 +416,48 @@ func slotBackoff(n int) time.Duration {
 	return jitter(min(d, 30*time.Second))
 }
 
+// down: the dispatcher is not there at all (nothing listens, no such
+// host), which is an answer at once, not a slow one.
+func down(err error) bool {
+	var dns *net.DNSError
+	return errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.ENETUNREACH) || errors.Is(err, syscall.EHOSTUNREACH) ||
+		(errors.As(err, &dns) && dns.IsNotFound)
+}
+
+// taken is what came of asking for a slot: the answer, why no slot was
+// given where it was asked (empty: none is kept, or said already), and
+// the mode as last heard (the dispatcher's answer, else the pod's last).
+type taken struct {
+	ans  slots.Answer
+	why  string
+	mode string
+}
+
 // take asks for a slot until one is given, the dispatcher refuses, or it
-// cannot be waited for. It returns the answer, and if no slot was given
-// why (empty: said already, or nothing to say), and whether the
-// dispatcher should be told afterwards.
+// cannot be waited for; known is the mode the pod last heard.
 //
-// A first ask that has had no answer at all for BUILD_SLOT_UNREACHABLE
-// runs the command without a slot: there may be no dispatcher. Once the
-// dispatcher has answered, its silence (errors, timeouts, too many
-// requests) is waited through: the command keeps its place, asking
-// again less often, and runs without a slot only after BUILD_SLOT_OUTAGE
-// without an answer, then by its place in the line, a minute apart.
-func (r slotRun) take(ctx context.Context, ask slots.Ask) (slots.Answer, string, bool) {
-	unreachable := r.duration("BUILD_SLOT_UNREACHABLE", 30*time.Second)
+// A first ask that fails runs the command at once, but where the pod last
+// heard the mode is on: there it is asked again, slow answers, errors and
+// busy refusals waited through, for BUILD_SLOT_UNREACHABLE, but a
+// dispatcher that is not there at all (a refused connection) is not
+// waited for. Elsewhere it is asked once, for BUILD_SLOT_ASK. Once the
+// dispatcher has answered with a place in the line, its silence (errors,
+// timeouts, too many requests) is waited through: the command keeps its
+// place, asking again less often, and runs without a slot only after
+// BUILD_SLOT_OUTAGE without an answer, then by its place in the line, a
+// minute apart.
+func (r slotRun) take(ctx context.Context, ask slots.Ask, known string) taken {
+	first := r.duration("BUILD_SLOT_ASK", askTime)
+	if known == slots.ModeOn {
+		first = r.duration("BUILD_SLOT_UNREACHABLE", unreachableTime)
+	}
 	outage := r.duration("BUILD_SLOT_OUTAGE", outageTime)
 	space := r.duration("BUILD_SLOT_SPACING", spacing)
 	request := requestTime
 	if r.Request > 0 {
 		request = r.Request
 	}
+	mode := known
 	asked := time.Now()
 	var heard, said, saidSilent time.Time
 	var last slots.Answer
@@ -331,7 +467,7 @@ func (r slotRun) take(ctx context.Context, ask slots.Ask) (slots.Answer, string,
 	for {
 		wait := request
 		if heard.IsZero() {
-			wait = max(unreachable-time.Since(asked), time.Second)
+			wait = max(first-time.Since(asked), time.Millisecond)
 		}
 		var ans slots.Answer
 		a := ask
@@ -347,13 +483,18 @@ func (r slotRun) take(ctx context.Context, ask slots.Ask) (slots.Answer, string,
 				// Given, or placed, as it was stopped: given back by run.
 				last = ans
 			}
-			return last, "", false
-		case err == nil && ans.State == slots.Held:
-			if id != "" && ans.Mode != slots.ModeRecord {
-				r.say("%s took a slot after %s", ask.What, time.Since(asked).Round(time.Second))
-			}
-			return ans, "", false
+			return taken{ans: last, mode: mode}
 		case err == nil:
+			if slots.ValidMode(ans.Mode) {
+				mode = ans.Mode
+				r.remember(mode)
+			}
+			if ans.State == slots.Held {
+				if id != "" && ans.Mode != slots.ModeRecord {
+					r.say("%s took a slot after %s", ask.What, time.Since(asked).Round(time.Second))
+				}
+				return taken{ans: ans, mode: mode}
+			}
 			heard, fails, id, last, release = time.Now(), 0, ans.ID, ans, -1
 			switch {
 			case said.IsZero():
@@ -364,10 +505,10 @@ func (r slotRun) take(ctx context.Context, ask slots.Ask) (slots.Answer, string,
 				}
 				r.say("%s waits for one of the node's %d slots%s (%d ahead of it; %s). If this may take longer than your "+
 					"tool call is allowed, run the command in the background: stopped and run again from this session within %s, "+
-					"it keeps its place", ask.What, ans.Slots, resumed, ans.Ahead, holding(ans.Holding), time.Duration(ans.KeepMS)*time.Millisecond)
+					"it keeps its place", ask.What, ans.Slots, resumed, ans.Ahead, holders(ans.Holding), time.Duration(ans.KeepMS)*time.Millisecond)
 			case time.Since(said) >= time.Minute:
 				said = time.Now()
-				r.say("%s still waits, %s so far (%d ahead of it; %s)", ask.What, time.Since(asked).Round(time.Second), ans.Ahead, holding(ans.Holding))
+				r.say("%s still waits, %s so far (%d ahead of it; %s)", ask.What, time.Since(asked).Round(time.Second), ans.Ahead, holders(ans.Holding))
 			}
 			r.sleep(ctx, jitter(time.Duration(ans.AgainMS)*time.Millisecond))
 			continue
@@ -377,21 +518,25 @@ func (r slotRun) take(ctx context.Context, ask slots.Ask) (slots.Answer, string,
 			continue
 		case errors.As(err, &refused) && refused.Status == http.StatusNotFound:
 			// No slots kept here, or now: as if there were none.
-			return slots.Answer{}, "", false
+			r.remember(slots.ModeOff)
+			return taken{mode: slots.ModeOff}
+		case heard.IsZero() && (mode != slots.ModeOn || down(err)):
+			// A first ask that failed: at once, without a slot.
+			return taken{why: fmt.Sprintf("the dispatcher did not answer (%v)", err), mode: mode}
 		case errors.As(err, &refused) && refused.Status == http.StatusTooManyRequests:
 			// Too many asks at once: it answers, and is asked again later.
 			if heard.IsZero() {
 				heard = time.Now()
 			}
 		case errors.As(err, &refused) && refused.Status < 500:
-			return slots.Answer{ID: id}, "the dispatcher gives no slot (" + err.Error() + ")", false
+			return taken{ans: slots.Answer{ID: id}, why: "the dispatcher gives no slot (" + err.Error() + ")", mode: mode}
 		}
 		fails++
 		if heard.IsZero() {
-			if time.Since(asked) >= unreachable {
-				return slots.Answer{}, fmt.Sprintf("the dispatcher did not answer for %s (%v)", unreachable, err), true
+			if time.Since(asked) >= first {
+				return taken{why: fmt.Sprintf("the dispatcher did not answer for %s (%v)", first, err), mode: mode}
 			}
-			r.sleep(ctx, min(slotBackoff(fails), max(unreachable-time.Since(asked), 0)+time.Millisecond))
+			r.sleep(ctx, min(slotBackoff(fails), max(first-time.Since(asked), 0)+time.Millisecond))
 			continue
 		}
 		silent := time.Since(heard)
@@ -402,7 +547,7 @@ func (r slotRun) take(ctx context.Context, ask slots.Ask) (slots.Answer, string,
 					"unless it answers first", silent.Round(time.Second), err, ask.What, (release - silent).Round(time.Second), last.Ahead)
 			}
 			if silent >= release {
-				return slots.Answer{ID: id}, fmt.Sprintf("the dispatcher has not answered for %s", silent.Round(time.Second)), true
+				return taken{ans: slots.Answer{ID: id}, why: fmt.Sprintf("the dispatcher has not answered for %s", silent.Round(time.Second)), mode: mode}
 			}
 			r.sleep(ctx, min(slotBackoff(fails), release-silent))
 			continue
@@ -431,7 +576,7 @@ func (r slotRun) sleep(ctx context.Context, d time.Duration) {
 	}
 }
 
-func holding(ls []slots.Lease) string {
+func holders(ls []slots.Lease) string {
 	if len(ls) == 0 {
 		return "held by nobody now"
 	}
@@ -450,10 +595,12 @@ func leaseWho(l slots.Lease) string {
 	return fmt.Sprintf("%s (pod %s) %s", who, l.Pod, l.What)
 }
 
-// renew keeps a lease until keep is closed; a lease lost, or held past
-// the longest hold, is said once. A renewal that fails is tried again at
-// the next turn: the dispatcher keeps a lease through its own outage.
-func (r slotRun) renew(ans slots.Answer, ask slots.Ask, keep <-chan struct{}) {
+// renew keeps a lease (mode on) until ctx ends, which its command's end
+// does, a renewal in flight with it; a lease lost, the slots turned off,
+// or a hold past the longest hold, is said once. A renewal that fails is
+// tried again at the next turn: the dispatcher keeps a lease through its
+// own outage.
+func (r slotRun) renew(ctx context.Context, ans slots.Answer, ask slots.Ask) {
 	every := time.Duration(ans.AgainMS) * time.Millisecond
 	if every <= 0 {
 		every = 15 * time.Second
@@ -470,17 +617,25 @@ func (r slotRun) renew(ans slots.Answer, ask slots.Ask, keep <-chan struct{}) {
 	overheld := false
 	for {
 		select {
-		case <-keep:
+		case <-ctx.Done():
 			return
 		case <-t.C:
 		}
-		ctx, done := context.WithTimeout(context.Background(), request)
+		rctx, done := context.WithTimeout(ctx, request)
 		var got slots.Answer
-		err := r.Client.Do(ctx, http.MethodPost, "/v1/slots", nil, slots.Ask{ID: ans.ID}, &got)
+		err := r.Client.Do(rctx, http.MethodPost, "/v1/slots", nil, slots.Ask{ID: ans.ID}, &got)
 		done()
+		if ctx.Err() != nil {
+			return
+		}
 		var refused *api.Refused
 		if errors.As(err, &refused) && refused.Status == http.StatusNotFound {
-			r.say("%s lost its slot (its lease lapsed, or the slots were turned off): it goes on without one", ask.What)
+			if strings.Contains(err.Error(), slots.OffWords) {
+				r.remember(slots.ModeOff)
+				r.say("the build slots were turned off (mode off): %s goes on, as every command now does", ask.What)
+			} else {
+				r.say("%s lost its slot (its lease lapsed): it goes on without one", ask.What)
+			}
 			return
 		}
 		if err == nil && got.Overheld && !overheld && got.Mode != slots.ModeRecord {
@@ -491,24 +646,152 @@ func (r slotRun) renew(ans slots.Answer, ask slots.Ask, keep <-chan struct{}) {
 	}
 }
 
+// give gives a waiter's lease back as it is stopped, within leaveTime.
 func (r slotRun) give(id string, g slots.Giving) {
-	ctx, done := context.WithTimeout(context.Background(), 10*time.Second)
-	defer done()
-	if err := r.Client.Do(ctx, http.MethodPost, "/v1/slots/"+url.PathEscape(id)+"/give", nil, api.GiveRequest(g), nil); err != nil {
+	if err := giveBack(r.Client, id, g, leaveTime); err != nil {
 		r.say("the slot was not given back (%v): it lapses by itself", err)
 	}
 }
 
-func (r slotRun) unslotted(u slots.Unslotted) {
-	ctx, done := context.WithTimeout(context.Background(), 3*time.Second)
+func giveBack(c *api.Client, id string, g slots.Giving, within time.Duration) error {
+	ctx, done := context.WithTimeout(context.Background(), within)
 	defer done()
-	_ = r.Client.Do(ctx, http.MethodPost, "/v1/slots/unslotted", nil, u, nil)
+	return c.Do(ctx, http.MethodPost, "/v1/slots/"+url.PathEscape(id)+"/give", nil, api.GiveRequest(g), nil)
 }
 
-// The guard: the wrapper runs a heavy command through a second process
-// of its own program (os.Executable) with these in its environment, which
-// starts the command and ends it, and all it started, if the wrapper is
-// killed (SIGKILL, which cannot be passed on), and gives back its slot.
+// The wrapper's helper: a process of the same program, started with
+// watchEnv in its environment, that makes the calls to the dispatcher a
+// command's end calls for, so that nothing waits for them. It holds none
+// of the caller's files (its stdin, stdout and stderr are /dev/null), and
+// stays in the command's process group (a registered command's helper is
+// part of it). It ignores the signals a terminal or a harness sends the
+// group: it ends when its work is done.
+const watchEnv = "BUILD_SLOT_WATCH"
+
+// The helper's kinds.
+const (
+	// watchRecord renews a lease given in mode record while the command
+	// (its parent, the wrapper's process exec'ed) runs, and gives it back
+	// when it ends.
+	watchRecord = "record"
+	// watchGive gives a slot back at once (mode on, its command ended).
+	watchGive = "give"
+	// watchUnslotted says, when the command (its parent) ends, that it ran
+	// without a slot and for how long.
+	watchUnslotted = "unslotted"
+)
+
+// watchPoll is how often the helper looks whether its parent ended.
+const watchPoll = 200 * time.Millisecond
+
+type slotHelper struct {
+	Kind string `json:"kind"`
+	// Parent is the process whose end the helper waits for.
+	Parent    int              `json:"parent,omitempty"`
+	Lease     string           `json:"lease,omitempty"`
+	EveryMS   int64            `json:"every_ms,omitempty"`
+	Exit      *int             `json:"exit,omitempty"`
+	Started   time.Time        `json:"started,omitzero"`
+	Unslotted *slots.Unslotted `json:"unslotted,omitempty"`
+}
+
+// detach starts the helper, and does not wait for it.
+func (r slotRun) detach(w slotHelper) {
+	self, err := os.Executable()
+	if err != nil {
+		return
+	}
+	b, err := json.Marshal(w)
+	if err != nil {
+		return
+	}
+	c := exec.Command(self)
+	c.Args = []string{"build-slot-watch"}
+	c.Env = append(slices.Clone(r.Env), watchEnv+"="+string(b))
+	if c.Start() == nil {
+		c.Process.Release()
+	}
+}
+
+// slotHelperMain is the helper's process.
+func slotHelperMain() int {
+	var w slotHelper
+	err := json.Unmarshal([]byte(os.Getenv(watchEnv)), &w)
+	os.Unsetenv(watchEnv)
+	if err != nil {
+		return 2
+	}
+	signal.Ignore(syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGQUIT, syscall.SIGPIPE)
+	c, err := client()
+	if err != nil {
+		return 0
+	}
+	c.HTTP = &http.Client{}
+	ended := make(chan struct{})
+	go func() {
+		for w.Parent > 0 && os.Getppid() == w.Parent {
+			time.Sleep(watchPoll)
+		}
+		close(ended)
+	}()
+	switch w.Kind {
+	case watchGive:
+		_ = giveBack(c, w.Lease, slots.Giving{Exit: w.Exit}, giveTime)
+	case watchUnslotted:
+		<-ended
+		if w.Unslotted != nil {
+			u := *w.Unslotted
+			u.RanMS = time.Since(w.Started).Milliseconds()
+			ctx, done := context.WithTimeout(context.Background(), giveTime)
+			_ = c.Do(ctx, http.MethodPost, "/v1/slots/unslotted", nil, u, nil)
+			done()
+		}
+	case watchRecord:
+		if helperRenew(c, w, ended) {
+			_ = giveBack(c, w.Lease, slots.Giving{}, giveTime)
+		}
+	}
+	return 0
+}
+
+// helperRenew renews a lease until ended is closed, a renewal in flight
+// with it, and says whether the lease is still there to give back.
+func helperRenew(c *api.Client, w slotHelper, ended <-chan struct{}) bool {
+	every := time.Duration(w.EveryMS) * time.Millisecond
+	if every <= 0 {
+		every = 15 * time.Second
+	}
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	go func() {
+		<-ended
+		stop()
+	}()
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-ended:
+			return true
+		case <-t.C:
+		}
+		rctx, done := context.WithTimeout(ctx, requestTime)
+		err := c.Do(rctx, http.MethodPost, "/v1/slots", nil, slots.Ask{ID: w.Lease}, nil)
+		done()
+		var refused *api.Refused
+		if errors.As(err, &refused) && refused.Status == http.StatusNotFound {
+			// Lapsed, or the slots turned off: nothing to renew or give.
+			<-ended
+			return false
+		}
+	}
+}
+
+// The guard: the wrapper runs a heavy command in its slot (mode on)
+// through a second process of its own program (os.Executable) with these
+// in its environment, which starts the command and ends it, and all it
+// started, if the wrapper is killed (SIGKILL, which cannot be passed on),
+// and gives back its slot.
 const (
 	guardPath = "BUILD_SLOT_GUARD"
 	guardAs   = "BUILD_SLOT_GUARD_AS"
@@ -518,17 +801,14 @@ const (
 )
 
 // child runs the command to its end, the signals the wrapper is sent
-// passed on, and returns its exit code. With a lease, it and its own
-// commands are told it holds a slot (BUILD_SLOT, BUILD_SLOT_PID). It
-// runs under the guard, which the kernel tells if the wrapper dies.
-func (r slotRun) child(env, args []string, lease string) int {
-	if lease != "" {
-		env = append(env, "BUILD_SLOT="+lease, "BUILD_SLOT_PID="+strconv.Itoa(os.Getpid()))
-	}
+// passed on, and returns its exit code, and the signal that killed it if
+// one did. It runs under the guard, which the kernel tells if the wrapper
+// dies (on Linux; elsewhere it is run as it is).
+func (r slotRun) child(env, args []string) (int, syscall.Signal) {
 	c := exec.Command(r.Path)
 	c.Args = append([]string{r.As}, args...)
 	c.Env = env
-	if self, err := os.Executable(); err == nil {
+	if self, err := os.Executable(); err == nil && guarded {
 		c = exec.Command(self)
 		c.Args = append([]string{"build-slot-guard"}, args...)
 		c.Env = append(env, guardPath+"="+r.Path, guardAs+"="+r.As)
@@ -537,14 +817,14 @@ func (r slotRun) child(env, args []string, lease string) int {
 	// process ends: this one is kept until the process has ended.
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
-	c.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGTERM}
+	c.SysProcAttr = deathSignal(syscall.SIGTERM)
 	c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
 	sigs := make(chan os.Signal, 4)
 	signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGQUIT)
 	defer signal.Stop(sigs)
 	if err := c.Start(); err != nil {
 		r.say("%s: %v", r.Path, err)
-		return notRun(err)
+		return notRun(err), 0
 	}
 	tty := terminal()
 	done := make(chan struct{})
@@ -565,7 +845,7 @@ func (r slotRun) child(env, args []string, lease string) int {
 	}()
 	err := c.Wait()
 	close(done)
-	return exitCode(err, func(e error) { r.say("%s: %v", r.Path, e) })
+	return exitStatus(err, func(e error) { r.say("%s: %v", r.Path, e) })
 }
 
 func terminal() bool {
@@ -573,38 +853,51 @@ func terminal() bool {
 	return err == nil && fi.Mode()&os.ModeCharDevice != 0
 }
 
-// exitCode is a command's exit code from its Wait: 128 and its signal
-// where it was killed.
-func exitCode(err error, say func(error)) int {
+// exitStatus is a command's exit code from its Wait, and the signal that
+// killed it (128 and its signal for the code).
+func exitStatus(err error, say func(error)) (int, syscall.Signal) {
 	var ee *exec.ExitError
 	if errors.As(err, &ee) {
 		if ws, ok := ee.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
-			return 128 + int(ws.Signal())
+			return 128 + int(ws.Signal()), ws.Signal()
 		}
-		return ee.ExitCode()
+		return ee.ExitCode(), 0
 	}
 	if err != nil {
 		say(err)
-		return 127
+		return 127, 0
 	}
-	return 0
+	return 0, 0
+}
+
+// dieBy ends this process by sig, as its command ended, so that its
+// caller sees the command killed by that signal, not an exit code (a
+// shell stops a script at a ^C so, and says a crash). No core of its own
+// is dumped. Where it cannot be so ended, it exits 128 and the signal.
+func dieBy(sig syscall.Signal) {
+	signal.Reset(sig)
+	runtime.LockOSThread()
+	_ = syscall.Setrlimit(syscall.RLIMIT_CORE, &syscall.Rlimit{})
+	defaultSignal(sig)
+	raise(sig)
+	time.Sleep(100 * time.Millisecond)
+	os.Exit(128 + int(sig))
 }
 
 // slotGuard is the guard's process: it runs the command, passes on the
-// signals the wrapper passes it, and exits with the command's code; when
-// the wrapper is gone (the kernel's parent-death signal, or its parent
-// changed), it ends the command and every process under it (SIGTERM,
-// then SIGKILL after guardGrace) and gives the slot back. It is the
-// processes' subreaper, so that what the command started and left is
-// still found under it.
+// signals the wrapper passes it, and ends as the command did (its code,
+// or its signal); when the wrapper is gone (the kernel's parent-death
+// signal, or its parent changed), it ends the command and every process
+// under it (SIGTERM, then SIGKILL after guardGrace) and gives the slot
+// back. It is the processes' subreaper, so that what the command started
+// and left is still found under it.
 func slotGuard() int {
 	path, as := os.Getenv(guardPath), os.Getenv(guardAs)
 	os.Unsetenv(guardPath)
 	os.Unsetenv(guardAs)
 	runtime.LockOSThread()
 	parent := os.Getppid()
-	const prSetChildSubreaper = 36
-	syscall.RawSyscall(syscall.SYS_PRCTL, prSetChildSubreaper, 1, 0)
+	subreaper()
 	sigs := make(chan os.Signal, 4)
 	signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGQUIT)
 	// A write to a closed stderr (the harness that read it went with the
@@ -615,7 +908,7 @@ func slotGuard() int {
 	c.Args = append([]string{as}, os.Args[1:]...)
 	c.Env = os.Environ()
 	c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
-	c.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
+	c.SysProcAttr = deathSignal(syscall.SIGKILL)
 	if err := c.Start(); err != nil {
 		fmt.Fprintf(os.Stderr, "build slot: %s: %v\n", path, err)
 		return notRun(err)
@@ -629,7 +922,7 @@ func slotGuard() int {
 		select {
 		case ws := <-exited:
 			if ws.Signaled() {
-				return 128 + int(ws.Signal())
+				dieBy(ws.Signal())
 			}
 			return ws.ExitStatus()
 		case s := <-sigs:
@@ -678,10 +971,7 @@ func orphaned(exited <-chan syscall.WaitStatus) int {
 	signalTree(syscall.SIGKILL)
 	if lease := os.Getenv("BUILD_SLOT"); strings.HasPrefix(lease, "slot-") {
 		if c, err := client(); err == nil {
-			ctx, done := context.WithTimeout(context.Background(), 10*time.Second)
-			_ = c.Do(ctx, http.MethodPost, "/v1/slots/"+url.PathEscape(lease)+"/give", nil,
-				api.GiveRequest{Why: "its wrapper was killed: the command was ended with it"}, nil)
-			done()
+			_ = giveBack(c, lease, slots.Giving{Why: "its wrapper was killed: the command was ended with it"}, giveTime)
 		}
 	}
 	return 128 + int(syscall.SIGKILL)

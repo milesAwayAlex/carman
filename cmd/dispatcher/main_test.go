@@ -18,6 +18,9 @@ func TestMain(m *testing.M) {
 	if os.Getenv(guardPath) != "" {
 		os.Exit(slotGuard())
 	}
+	if os.Getenv(watchEnv) != "" {
+		os.Exit(slotHelperMain())
+	}
 	// A test that needs this program as a command of its own (the build
 	// slots' wrapper inside a command it runs) runs the test binary so.
 	if os.Getenv("DISPATCHER_TEST_AS_MAIN") == "1" {

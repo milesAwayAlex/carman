@@ -110,8 +110,10 @@ func TestR6AttachIsTheOwners(t *testing.T) {
 		Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	srv := httptest.NewServer(s.Handler())
 	defer srv.Close()
-	call := func(token string) (int, string) {
-		req, _ := http.NewRequest("POST", srv.URL+"/v1/lifecycle/attach", strings.NewReader(`{"session":"s1"}`))
+	var callAt func(token, path, body string) (int, string)
+	call := func(token string) (int, string) { return callAt(token, "/v1/lifecycle/attach", `{"session":"s1"}`) }
+	callAt = func(token, path, body string) (int, string) {
+		req, _ := http.NewRequest("POST", srv.URL+path, strings.NewReader(body))
 		req.Header.Set("Authorization", "Bearer "+token)
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
@@ -126,5 +128,10 @@ func TestR6AttachIsTheOwners(t *testing.T) {
 	}
 	if code, body := call("o"); code != 403 || !strings.Contains(body, "runs no lifecycle sessions") {
 		t.Errorf("the owner, with no runner: %d %s", code, body)
+	}
+	// Only his terminal, or his machine's, says a key at a session's
+	// terminal (ADR 0127): never a pod.
+	if code, body := callAt("x.y.z", "/v1/lifecycle/key", `{"session":"s1","pod":"p1"}`); code != 403 {
+		t.Errorf("a pod says a key: %d %s", code, body)
 	}
 }

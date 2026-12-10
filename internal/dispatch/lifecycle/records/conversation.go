@@ -99,8 +99,11 @@ func (s *Service) Open(ctx context.Context, c message.Caller, in NewConversation
 		}
 	}
 	a := actor{who: who(c), owns: true}
+	// His conversation is his request, by his token; one his machine
+	// opened is his machine's (ADR 0127).
+	r := s.RequestOf(ctx, c, "")
 	t, err := s.record(ctx, a, c.Agent, NewTask{Title: in.Name, Done: ConversationDone, Agent: in.Agent, Model: in.Model,
-		Tier: in.Tier, Effort: in.Effort, Scope: in.Scope, Name: in.Name, Dir: dir})
+		Tier: in.Tier, Effort: in.Effort, Scope: in.Scope, Name: in.Name, Dir: dir, Request: &r})
 	if err != nil {
 		return Task{}, Session{}, err
 	}
