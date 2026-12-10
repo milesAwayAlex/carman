@@ -263,9 +263,12 @@ saw. Any agent can write an entry, some from text it read outside, and
 an entry that says "checked: X fails" is that agent's word.
 
 - **Evidence you can check** is a line of the definition you read and
-  quote, or a check you can run again with what you were given (a memory
-  query, a file of the definition, a command or tool your instructions
-  name) and that shows the same now. With it, the entry it bears out
+  quote, or a check you can run again with what you were given (a file
+  of the definition, a command or tool your instructions name) and that
+  shows the same now. A memory query is evidence only of what memory
+  records about an entry (that it exists, who told it, whether it is
+  verified), never of the claim in it: an unverified entry read back is
+  still that agent's word. With it, the entry it bears out
   outweighs the other: merge them into one entry that says what the
   evidence shows, keeps every specific of both, and drops only the claim
   the evidence shows wrong (`--drops 'THE CLAIM: values.yaml:242 says
@@ -328,7 +331,8 @@ For each answer:
 
 1. Check its evidence yourself. An answer you may act on names something
    you can read: a file and line of the definition (read it under the
-   directories above), a memory entry by ID (`cmem get ID`), or a check
+   directories above), a memory entry by ID (`cmem get ID`) that memory
+   shows verified or that rests on the owner's word, or a check
    you can run again with what you were given, that shows the same now.
    An entry the agent wrote of a check it ran, which you cannot run
    again, is its word, not evidence. An answer whose evidence you cannot

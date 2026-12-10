@@ -486,3 +486,30 @@ func TestR2TheRemainderAfterACountedAnswerReachesTheOwner(t *testing.T) {
 		}
 	}
 }
+
+// TestR2QuestionsSentOnAreNotAnsweredAfter (second review, N-E): the
+// dreamer's questions held for the answering agent (here it has no job)
+// past their deadline go on to the owner; routed again once it has one,
+// they make no task.
+func TestR2QuestionsSentOnAreNotAnsweredAfter(t *testing.T) {
+	b := newQuestionsBench(t)
+	ctx := context.Background()
+	life := b.cl.agents["life"]
+	delete(b.cl.agents, "life")
+	q, _ := b.ask(t, "sess-held")
+	if len(b.lc.made) != 0 {
+		t.Fatalf("a task was made with no job: %v", b.lc.made)
+	}
+	*b.now = b.now.Add(61 * time.Minute)
+	if err := b.s.QuestionsDue(ctx); err != nil {
+		t.Fatal(err)
+	}
+	b.toOwner(t, q, "gave no answer by")
+	b.cl.agents["life"] = life
+	if _, err := b.s.Route(ctx, q); err != nil {
+		t.Fatal(err)
+	}
+	if len(b.lc.made) != 0 {
+		t.Errorf("a task was made of questions the owner has: %v", b.lc.made)
+	}
+}

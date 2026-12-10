@@ -1199,6 +1199,17 @@ func (s *Service) startTask(ctx context.Context, m Message, agent string) (strin
 	} else if len(made) > 0 {
 		return fmt.Sprintf("for agent %s: a task is made of it already", agent), nil
 	}
+	if m.Answerer != "" {
+		// The dreamer's questions held (no job, the run limit) until they
+		// went on to the owner: no task answers them now.
+		if by, closed, err := s.questionsClosedBy(ctx, m.ID); err != nil {
+			return "", err
+		} else if closed && by.Owner != "" {
+			reason := fmt.Sprintf("for agent %s: the questions went on to the owner (%s) before a task could be made of them; none is made", agent, by.Owner)
+			_, err := s.Store.Claim(ctx, s.waiting(m.ID, "ended", Wait{Reason: reason}))
+			return reason, err
+		}
+	}
 	// The task is made idempotently, by the message's id: a restart, or
 	// a runner not ready yet, only has it made (or found) again.
 	session, task, err := s.Lifecycle.FromMessage(ctx, m, agent)

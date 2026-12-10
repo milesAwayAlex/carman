@@ -207,7 +207,9 @@ the first such: the first claims `message.questions.closed` for the
 questions, once, and an answer routed again finds its own claim. Another
 session of the same agent, a second answer, and an answer after the
 questions went on to the owner wait, as any agent's answer does (ADR
-0101). The questions are not sent again after a usage limit (`--again-
+0101), while the dreamer's session is not running. While its follow-up
+on the answer runs, they reach it as any message to a running session
+does; it reads them as data, as it does the first. The questions are not sent again after a usage limit (`--again-
 after-limit`): the stop sends them on to the owner. Its words ("Not
 done: ... stopped at the plan's usage limit ... sent again at ...") are
 never the answer: told to the dreamer, they would count, close the
@@ -321,7 +323,15 @@ that, ADR 0044). The cost is the follow-up's spend, which is bounded by
   a question can ask the answerer for anything. The answerer can only
   read the definition and memory, reply once to the dreamer and finish its
   task; the dreamer treats the answer as data and acts only on evidence
-  it checked. Both are told that the quoted text is data.
+  it checked. Both are told that the quoted text is data. One narrow
+  way out remains: `dispatcher reply` answers any message the owner sent
+  as well, so a message ID of his, planted in memory or quoted
+  in a question, would let the answerer write to him directly. It reaches
+  only him, who reads it as an agent's.
+- **The dreamer can write to the answerer's sessions.** Its `writtenBy`
+  lets it, so a message to a finished answering session resumes that
+  task as a follow-up, within `followUpBudget` and outside `perDay`. The answerer still only reads and
+  replies; the cost is spend.
 - **An agent's answer changes memory.** It does so only through the
   dreamer's own check of evidence it can read. Entries that rest on the
   owner's word are not moved by it, and an agent's account of a check it
@@ -409,6 +419,15 @@ dreamer:
     and no answer by the deadline: the owner gets the questions as the
     dreamer wrote them, from its session, once; the open answering tasks
     are ended at the deadline; a later answer waits.
+- `TestR2AnAnsweringRunThatGaveNoAnswerIsNotTheAnswer`: a turn that said
+  nothing and a stop at the usage limit (resending on) send the questions
+  to the owner at once, resume nothing and are not sent again; a failed
+  turn leaves them open, and the answer after it counts.
+- `TestR2TheRemainderAfterACountedAnswerReachesTheOwner`: the dreamer's
+  follow-up on the counted answer, on, answered, cut, or none taking it:
+  the owner gets the questions, once, for cut and none only.
+- `TestR2QuestionsSentOnAreNotAnsweredAfter`: questions held past their
+  deadline go to the owner, and routed again make no task.
 - `cmd/dispatcher/questions_test.go`,
   `TestR2TheAnsweringTaskIsTheDispatchersAndItsAnswerIsNotChargedToIt`,
   through the real records: the answering task is made with the budget
@@ -416,7 +435,8 @@ dreamer:
   refused); only its session is the answering one; with its budget spent,
   its counted answer still resumes the dreamer with the whole follow-up
   budget, charged to nobody, where the same answer not counted is
-  refused; at the deadline the open task is ended.
+  refused; the records say what became of the dreamer's follow-up on it
+  (`FollowUpOf`); at the deadline the open task is ended.
 - `internal/chartcheck/dreamer_test.go` covers:
   - the dreamer's init container, run on a bundle of a small definition
     (the files laid out, `.deployed`, no history; nothing and no failure
@@ -426,8 +446,9 @@ dreamer:
     added to what they may read, and none for an agent with every tool;
   - the answerer unset and set (`DISPATCHER_QUESTIONS`), and never a grant
     for the dreamer;
-  - each refusal: no agent, attended, standing, every tool, a `writtenBy`
-    without the dreamer, a dreamer not on sessions, the dispatcher off, an
+  - each refusal: no agent, attended, standing, every tool, tools that
+    do more than read and reply (`memory`, `mcp`, a `run` of `dispatcher
+    send` or `notify-owner`), a `writtenBy` without the dreamer, a dreamer not on sessions, the dispatcher off, an
     unknown word, and a bad count, budget or time.
 - `scripts/test.sh`: `run-routine` sends its questions with
   `--kind routine-questions`. `cmem routine-questions` parsing is
