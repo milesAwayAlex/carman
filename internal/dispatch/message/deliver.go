@@ -365,7 +365,7 @@ func (s *Service) Present(ctx context.Context, c Caller, p Presence) error {
 			return fmt.Errorf("%w: %v", ErrForbidden, err)
 		}
 	}
-	x := Session{ID: p.Session, Agent: c.Agent, Name: p.Name, Pod: c.Pod, PodUID: c.PodUID, Kind: p.Kind, Attended: p.Attended && p.Kind == "interactive", State: state, Cwd: p.Cwd}
+	x := Session{ID: p.Session, Agent: c.Agent, Name: p.Name, Pod: c.Pod, PodUID: c.PodUID, Kind: p.Kind, Attended: p.Attended && p.Kind == "interactive", State: state, Cwd: p.Cwd, Heard: s.now().UTC()}
 	if found {
 		x.Name, x.Kind, x.Cwd = or(p.Name, known.Name), or(p.Kind, known.Kind), or(p.Cwd, known.Cwd)
 		if p.Kind == "" {

@@ -211,6 +211,16 @@ containers:
       - name: DISPATCHER_URL
         value: http://dispatcher.{{ $root.Release.Namespace }}.svc:{{ $root.Values.dispatcher.service.port }}
       {{- end }}
+      # Which sessions its start opens again, and how many at once (ADR
+      # 0129).
+      {{- with $root.Values.agent.reopen }}
+      {{- if and (hasKey . "atStart") (not (kindIs "bool" .atStart)) }}{{ fail "agent.reopen.atStart is true or false" }}{{ end }}
+      {{- if and (hasKey . "atOnce") (or (not (regexMatch "^[0-9]+$" (toString .atOnce))) (lt (int64 .atOnce) 1)) }}{{ fail (printf "agent.reopen.atOnce is a number of sessions, 1 or more; got %v" .atOnce) }}{{ end }}
+      {{- end }}
+      - name: AGENT_REOPEN_AT_START
+        value: {{ ternary "off" "on" (and (hasKey ($root.Values.agent.reopen | default dict) "atStart") (eq ($root.Values.agent.reopen.atStart | toString) "false")) | quote }}
+      - name: AGENT_REOPEN_AT_ONCE
+        value: {{ (($root.Values.agent.reopen | default dict).atOnce | default 3) | toString | quote }}
       # How the harness treats what it is about to do, when started here.
       - name: AGENT_PERMISSION_MODE
         value: {{ .permissionMode | default "auto" | quote }}

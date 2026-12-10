@@ -558,6 +558,19 @@ agent:
   # several pods at once, which a cluster of one node allows and a larger
   # one may not.
   sessionStorage: ""
+  # What an interactive agent's pod opens again when it starts (ADR
+  # 0129): with atStart, every session the dispatcher
+  # remembers as open (busy or idle) in the pod that went, nobody having
+  # closed it, and every session the pod remembers (agent-open), each on
+  # its conversation, in its directory, on the model it last started on;
+  # atOnce of them starting at a time, the next as one's harness is up. A
+  # session whose directory is gone is listed in the pod's log as not
+  # opened, with why. Off: none is opened at the start; a person opens
+  # them (from the owner's machine, or agent-open), or the pod does for a
+  # message (ADR 0053).
+  reopen:
+    atStart: true
+    atOnce: 3
   # What an interactive agent's pod may use, unless its entry says otherwise.
   interactiveResources:
     requests: {cpu: 250m, memory: 1Gi}

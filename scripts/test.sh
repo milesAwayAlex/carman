@@ -1646,6 +1646,52 @@ FAKE_WINDOWS=made DISPATCHER_SESSION=s-1 open --close made
 grep -q '^dispatcher closing plain --how forgotten (agent-open --forget).* \[session s-1\]$' "$fake/calls" && grep -q '^dispatcher closing made --how closed (agent-open --close) \[session s-1\]$' "$fake/calls" &&
     grep -q '^kill-window -t main:=made$' "$fake/calls" && ! who | grep -q -e '^made ' -e '^plain ' && who | grep -q '^theirs ' ||
     { echo "agent-open does not say who forgets or closes a session, or --close does not end its window and forget it: $(cat "$fake/calls"; who)" >&2; rm -rf "$fake"; exit 1; }
+# The pod's start (ADR 0129): agent-open --start-one opens a
+# session the dispatcher says was open when the last pod went, on its
+# conversation and the model it last started on (for that start alone),
+# says so before, and remembers it; a directory that is gone is exit 5 and
+# no window; a window of its name already there is left as it is, and said
+# with exit 6 (it holds no place among those starting). Run by hand in a
+# session, the opening is that session's, not the pod's start.
+# --start asks dispatcher reopen, and with AGENT_REOPEN_AT_START=off opens
+# nothing.
+: > "$fake/calls"; : > "$fake/list"; mkdir -p "$fake/w"
+export AGENT_ATTACH_DIR="$fake/attach"
+AGENT_OPEN_HOW="the pod's start: it was busy when the last pod went" open --start-one went "$fake/w" conv-1 claude-opus-5-5
+[ "$(grep -n -e "^dispatcher opening went --how the pod's start: it was busy when the last pod went\$" -e '^new-window ' "$fake/calls" | cut -d: -f2 | cut -d' ' -f1 | tr '\n' ' ')" = "dispatcher new-window " ] &&
+    grep -q "^new-window -d -t main: -n went -c $fake/w exec .*agent-open --run went 'conv-1' 'claude-opus-5-5'\$" "$fake/calls" &&
+    who | grep -q "^went  *opened by the pod's start, from the dispatcher's record" && [ "$(awk -F '\t' '$1 == "went" {print $2 "|" $3}' "$fake/list")" = "$fake/w|" ] ||
+    { echo "agent-open --start-one does not open a session on its conversation and model, say so first, and remember it: $(cat "$fake/calls"; who)" >&2; rm -rf "$fake"; exit 1; }
+: > "$fake/calls"; code=0
+FAKE_WINDOWS=went open --start-one went "$fake/w" conv-1 - || code=$?
+[ "$code" = 6 ] && ! grep -q -e new-window -e '^dispatcher' "$fake/calls" ||
+    { echo "agent-open --start-one opens again a session whose window is there, or does not say so with exit 6 (exit $code): $(cat "$fake/calls")" >&2; rm -rf "$fake"; exit 1; }
+: > "$fake/calls"
+DISPATCHER_SESSION=s-3 DISPATCHER_SESSION_NAME=director open --start-one byhand "$fake/w" conv-3 -
+grep -q '^dispatcher opening byhand --how agent-open --start, run in a session \[session s-3\]$' "$fake/calls" &&
+    who | grep -q "^byhand  *opened by session s-3 (director), with agent-open --start" ||
+    { echo "agent-open --start-one run in a session does not say that session opened it: $(cat "$fake/calls"; who)" >&2; rm -rf "$fake"; exit 1; }
+code=0
+FAKE="$fake" PATH="$fake:$PATH" AGENT_TMUX="$fake/tmux" AGENT_SESSIONS_FILE="$fake/list" HOME="$fake/home" sh deploy/agent/agent-open --start-one gone "$fake/nowhere" conv-2 - >/dev/null 2>&1 || code=$?
+[ "$code" = 5 ] && ! grep -q -e 'new-window .* -n gone ' "$fake/calls" && ! who | grep -q '^gone ' ||
+    { echo "agent-open --start-one opens a session whose directory is gone, or does not say so: $(cat "$fake/calls")" >&2; rm -rf "$fake"; exit 1; }
+# Its window runs it on that conversation and that model, over the pod's.
+: > "$fake/harness"
+(cd "$fake" && AGENT_EFFORT= AGENT_SESSION_MODEL=def-model FAKE="$fake" PATH="$fake:$PATH" SHELL=/bin/true AGENT_ENV_FILE=/dev/null AGENT_TMUX="$fake/tmux" AGENT_SESSIONS_FILE="$fake/list" HOME="$fake/home" \
+    sh "$OLDPWD/deploy/agent/agent-open" --run went conv-1 claude-opus-5-5 >/dev/null 2>&1)
+grep -qx -- '--name went --model claude-opus-5-5 --resume conv-1' "$fake/harness" ||
+    { echo "a session opened at the pod's start does not run on its conversation and the model it last started on: $(cat "$fake/harness")" >&2; rm -rf "$fake"; exit 1; }
+: > "$fake/harness"
+(cd "$fake" && AGENT_EFFORT= AGENT_SESSION_MODEL=def-model FAKE="$fake" PATH="$fake:$PATH" SHELL=/bin/true AGENT_ENV_FILE=/dev/null AGENT_TMUX="$fake/tmux" AGENT_SESSIONS_FILE="$fake/list" HOME="$fake/home" \
+    sh "$OLDPWD/deploy/agent/agent-open" --run went - - >/dev/null 2>&1)
+grep -qx -- '--name went --model def-model' "$fake/harness" ||
+    { echo "a window with no conversation and no model for its start does not run as before: $(cat "$fake/harness")" >&2; rm -rf "$fake"; exit 1; }
+: > "$fake/calls"
+AGENT_REOPEN_AT_START=off open --start && ! grep -q -e '^dispatcher' -e new-window "$fake/calls" ||
+    { echo "agent-open --start with AGENT_REOPEN_AT_START=off opens something: $(cat "$fake/calls")" >&2; rm -rf "$fake"; exit 1; }
+AGENT_REOPEN_AT_ONCE=2 open --start && grep -q "^dispatcher reopen --at-once 2 --list $fake/list --open .*agent-open --start-one\$" "$fake/calls" ||
+    { echo "agent-open --start does not ask dispatcher reopen, with how many at once: $(cat "$fake/calls")" >&2; rm -rf "$fake"; exit 1; }
+unset AGENT_ATTACH_DIR
 rm -rf "$fake"
 # The same in the two starts of agent-resume: read, as it needs a pod to run.
 grep -q 'claude --resume .* ${AGENT_EFFORT:+--effort $AGENT_EFFORT}' deploy/agent/agent-resume &&

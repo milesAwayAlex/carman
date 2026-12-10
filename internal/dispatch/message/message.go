@@ -202,6 +202,11 @@ type Session struct {
 	Cwd      string    `json:"cwd,omitempty"`
 	Started  time.Time `json:"started,omitzero"`
 	Seen     time.Time `json:"seen,omitzero"`
+	// Heard is when the session itself last said anything (Present):
+	// unlike Seen, which every write of its record sets, the dispatcher's
+	// own writes (a wake, a compaction asked, the sweep's end) leave it.
+	// Zero on a record from before it was kept.
+	Heard time.Time `json:"heard,omitzero"`
 	// IdleAt is when it last went idle (a turn of its ended), kept while
 	// it stays idle; zero for one that went idle before this was kept.
 	IdleAt time.Time `json:"idle_at,omitzero"`
@@ -256,6 +261,11 @@ type Session struct {
 	// one, so that two prompts for one key show however the turns
 	// between them went (ADR 0127).
 	Prompts []time.Time `json:"prompts,omitempty"`
+	// WentWithPod is what it was (busy or idle) when the dispatcher found
+	// its pod gone and recorded its end: a session nobody ended, which its
+	// pod's next start opens again (ADR 0129). Any word
+	// from the session after clears it.
+	WentWithPod string `json:"went_with_pod,omitempty"`
 }
 
 const (

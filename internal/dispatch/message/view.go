@@ -647,11 +647,11 @@ func (r *Router) Sweep(ctx context.Context) error {
 		if alive {
 			continue
 		}
-		x.State = Ended
+		x.WentWithPod, x.State = x.State, Ended
 		if _, _, err := s.Store.PutSession(ctx, x); err != nil {
 			return err
 		}
-		if err := s.ended(ctx, x, "its pod "+x.Pod+" has gone"); err != nil {
+		if err := s.ended(ctx, x, podGoneWhy(x.Pod)); err != nil {
 			return err
 		}
 	}
