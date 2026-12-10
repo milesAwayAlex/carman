@@ -439,7 +439,7 @@ func TestR10_APartialSummaryIsNotARead(t *testing.T) {
 	const good = `{"availableBytes":10000000000,"capacityBytes":200000000000}`
 	for _, c := range []struct {
 		name, body, why string
-		fs          int
+		fs              int
 	}{
 		{"the node's without its figures", `{"node":{"fs":{"usedBytes":5},"runtime":{"imageFs":` + good + `}}}`, "the kubelet's filesystem", 1},
 		{"no node filesystem", `{"node":{"runtime":{"imageFs":` + good + `}}}`, "the kubelet's filesystem", 1},
