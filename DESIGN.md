@@ -744,6 +744,31 @@ minute apart; a refusal runs it at once. `dispatcher slots [--days N]
 without a slot, the longest hold), `dispatcher slots mode`, `dispatcher
 status` and `carman top`'s cluster pane show them.
 
+### A memory kill takes one process (ADR 0138, proposed)
+
+Where the node's kubelet has `singleProcessOOMKill: true` (the owner's
+machine; without it, `memory.oom.group` is set on each container and the
+kernel kills the whole container at its limit, the session's turn with
+it), a command that passes a session pod's memory limit is killed alone.
+The supervisor (`dispatcher supervise`) reads the container's
+`/sys/fs/cgroup/memory.events` every 5 s and samples the five processes
+with the most resident memory (`internal/dispatch/memwatch`); when
+`oom_kill` rises it reports `lifecycle.session.oom` (the kills, the limit,
+`memory.peak`, the last sample with those gone since marked, whether a
+turn ran) and tells the session, as a message to itself (between tool
+calls, or a wake), which process was most likely killed, at what limit,
+and to narrow it, bound it or leave the whole-repository check to CI;
+kills within a minute of the last told are told together. Where
+`memory.oom.group` is 1 at the pod's start, or there is no cgroup v2, it
+does not watch and its log says why. A read costs about 0.1 ms with ten
+processes in the container and 1.6 ms with 160. The build-slot wrapper,
+in mode `on`, adds one line to stderr when its command ended by signal 9
+(or 137) and `oom_kill` rose meanwhile. `scripts/check-oom.sh CONTEXT`
+tries the node: a 256Mi pod whose shell starts a child that allocates past
+it passes when the child is killed, the shell lives, and `memory.events`
+says `oom_kill 1`, `oom_group_kill 0`; it fails naming the missing
+setting when the container ended whole.
+
 ### What the pods use, and waits (ADR 0132, proposed)
 
 `dispatcher.usage.enabled` has the dispatcher read each node's stats summary

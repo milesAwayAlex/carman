@@ -18,6 +18,7 @@ import (
 	"carman/internal/dispatch/api"
 	"carman/internal/dispatch/lifecycle/runner"
 	"carman/internal/dispatch/lifecycle/supervisor"
+	"carman/internal/dispatch/memwatch"
 	"carman/internal/dispatch/message"
 )
 
@@ -89,7 +90,27 @@ func supervise(ctx context.Context) error {
 		cs.shared = []string{runner.CacheMount}
 		go trimCachesEvery(ctx, os.Getenv, cs, log)
 	}
+	// A kill for memory that leaves the pod alive (the node kills the one
+	// process) is recorded and told to the session (ADR 0138).
+	go watchMemory(ctx, memwatch.Cgroup, &memwatch.Watcher{Found: s.MemoryKilled}, log)
 	return s.Run(ctx)
+}
+
+// watchMemory runs the pod's memory watcher, unless a kill takes the
+// whole container (memory.oom.group 1: the node without
+// singleProcessOOMKill), where nothing would be left to see it, or there
+// is no cgroup v2 to read; it says which.
+func watchMemory(ctx context.Context, cgroup string, w *memwatch.Watcher, log io.Writer) {
+	w.Cgroup = cgroup
+	m := memwatch.ReadMemory(cgroup)
+	if m.Group {
+		fmt.Fprintf(log, "supervise: memory not watched: a kill for memory ends the whole pod here (memory.oom.group 1; the node lacks singleProcessOOMKill), limit %s\n", memwatch.Size(m.Limit))
+		return
+	}
+	if err := w.Run(ctx); err != nil {
+		fmt.Fprintf(log, "supervise: memory not watched: %v\n", err)
+		return
+	}
 }
 
 // reap collects orphans that come to the pod's first process, now and

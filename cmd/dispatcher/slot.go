@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"carman/internal/dispatch/api"
+	"carman/internal/dispatch/memwatch"
 	"carman/internal/dispatch/slots"
 )
 
@@ -97,7 +98,7 @@ func slotCmd(ctx context.Context, args []string) error {
 	if len(args) == 0 || args[0] != "run" {
 		return errors.New(slotUsage)
 	}
-	r := slotRun{Env: os.Environ(), Stderr: os.Stderr, Exec: syscall.Exec, ModeFile: modeFile()}
+	r := slotRun{Env: os.Environ(), Stderr: os.Stderr, Exec: syscall.Exec, ModeFile: modeFile(), Cgroup: or(os.Getenv("BUILD_SLOT_CGROUP"), memwatch.Cgroup)}
 	ignored := ignoredAtStart
 	rest := args[1:]
 	for len(rest) > 0 && rest[0] != "--" {
@@ -171,6 +172,11 @@ type slotRun struct {
 	// ignored in this process, which the command is exec'ed from, and not
 	// watched for.
 	Ignored []os.Signal
+	// Cgroup is the container's cgroup, whose memory.events says whether a
+	// command killed by signal 9 was killed for memory (ADR
+	// 0138): BUILD_SLOT_CGROUP, else /sys/fs/cgroup; empty: not
+	// read.
+	Cgroup string
 }
 
 // callerSignals are the signals a caller may leave ignored for what it
@@ -571,13 +577,31 @@ func (r slotRun) run(ctx context.Context) int {
 func (r slotRun) hold(ans slots.Answer, ask slots.Ask, env, args []string) int {
 	renewing, stop := context.WithCancel(context.Background())
 	go r.renew(renewing, ans, ask)
+	before, watched := r.oomKills()
 	code, sig := r.child(holding(env, ans.ID), args)
 	stop()
+	if watched && (sig == syscall.SIGKILL || code == 128+int(syscall.SIGKILL)) {
+		if after, ok := r.oomKills(); ok && after > before {
+			r.say("%s was killed for memory: the pod reached its memory limit of %s (oom_kill %d to %d). "+
+				"Do not run it again as it was: narrow it to the affected projects, bound it, or leave the whole-repository check to CI",
+				ask.What, memwatch.Size(memwatch.ReadMemory(r.Cgroup).Limit), before, after)
+		}
+	}
 	r.detach(slotHelper{Kind: watchGive, Lease: ans.ID, Exit: &code})
 	if sig != 0 {
 		dieBy(sig)
 	}
 	return code
+}
+
+// oomKills is the container's count of processes killed for memory, and
+// whether it was read.
+func (r slotRun) oomKills() (int64, bool) {
+	if r.Cgroup == "" {
+		return 0, false
+	}
+	e, err := memwatch.ReadEvents(r.Cgroup)
+	return e.Kill, err == nil
 }
 
 // jitter is d give or take a fifth, so that many waiters do not ask in

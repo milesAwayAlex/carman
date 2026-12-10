@@ -466,6 +466,14 @@ Built so far:
   unbounded, a helper beside it renewing and giving the lease; each end
   records the wait it would have had. Off, no slots, no answer: `exec`. `dispatcher slots`
   (with a line a day), `dispatcher status` and `carman top` show them.
+- A memory kill takes one process (ADR 0138, proposed):
+  where the node's kubelet has `singleProcessOOMKill` (the owner's
+  machine; `scripts/check-oom.sh CONTEXT` tries it, `--local` its own
+  reading), a session pod's supervisor watches its cgroup's
+  `memory.events`, records each kill (`lifecycle.session.oom`: limit,
+  peak, the largest processes) and tells the session which process was
+  killed and what to do; the build-slot wrapper in mode `on` says it on
+  stderr.
 - What the pods use (ADR 0132, proposed): with
   `dispatcher.usage.enabled` the dispatcher keeps each pod's memory
   working set and CPU each minute from the kubelets' summaries, with whom
