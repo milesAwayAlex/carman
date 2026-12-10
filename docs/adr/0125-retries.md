@@ -61,6 +61,16 @@ installation's command can tell such a repeat by `TASK_ID`, the same in
 every attempt. A notice whose task ends failed is logged as not gone out;
 one that is tried again, as a warning.
 
+Nor is a failed attempt whose command refused what it was given, which
+would be refused the same again: its command exited 65 (sysexits'
+`EX_DATAERR`), and its `task.finished` says `refused`, with why in its
+message. The installation's `notify-owner` refuses a text of more than
+900 characters ("keep it to a few sentences"), with the exit code it
+fails to send with, 1; the image's wrapper of it hands that refusal on as
+65. The dispatcher composes no notice past that bound (ADR 0130's first
+`sandbox.orphan` notice, which listed every object, was refused four
+times), and a refused one ends failed at once.
+
 ## Consequences
 
 - A notice outlasts a deploy's restart of the egress proxy.
@@ -70,3 +80,5 @@ one that is tried again, as a warning.
   one whose pod was killed for its deadline mid-send is not either, and
   may be lost.
 - Other classes are as before; a submitter that wants retries asks.
+- A task's command that exits 65 for another reason is not tried again
+  either.

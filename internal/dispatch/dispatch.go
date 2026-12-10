@@ -89,7 +89,8 @@ type TaskSpec struct {
 	// type TypeRetry about it, or the deadline), then its next attempt
 	// starts as a woken one does. An overrun is not tried again: its work
 	// may still be running. Nor is a failed attempt whose task.finished says
-	// its work may be done (Finished.MayHaveWorked).
+	// its work may be done (Finished.MayHaveWorked), or that its command
+	// refused what it was given (Finished.Refused).
 	Retries int `json:"retries,omitempty"`
 	// RetryAfter is how long the task waits before it is tried again:
 	// required, positive, with Retries.
@@ -481,7 +482,17 @@ type Finished struct {
 	// attempt ends its task whatever retries are left: work like a notice
 	// is better done once than twice.
 	MayHaveWorked bool `json:"may_have_worked,omitempty"`
+	// Refused, on a failed attempt, says its command refused what it was
+	// given (it exited ExitRefused): a notice past the installation's
+	// bound. Such an attempt ends its task whatever retries are left: it
+	// would be refused the same again.
+	Refused bool `json:"refused,omitempty"`
 }
+
+// ExitRefused is the exit code of a task's command that refused what it
+// was given, as sysexits' EX_DATAERR: notify-owner, the platform's wrapper,
+// exits so when the installation's command refuses the notice's words.
+const ExitRefused = 65
 
 // Transition is the data of a dispatcher event; only the fields its type
 // names are set.

@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"carman/internal/dispatch"
 	"carman/internal/dispatch/disk"
@@ -466,13 +468,12 @@ func TestR10_ALowNodeDiskIsTold(t *testing.T) {
 	}
 }
 
-// TestR10_ASandboxOrphanIsTold: what a pass found orphaned is one notice,
-// each owner's objects in a namespace a line: what a finished task left in
-// the sandbox, and what has no owner there and in the installation's
-// namespace, kept apart. Each line names the objects, their size and the
-// owner, quotes why the agent keeps one as its own words, and gives the
-// command that removes them in their own namespace, but none for the
-// installation's namespace; nothing was deleted. A sandbox that cannot be
+// TestR10_ASandboxOrphanIsTold: what a pass found orphaned is one notice
+// of a few sentences: how many objects, of how many owners, and what they
+// ask for together; the largest and whose it is; why the agent keeps one,
+// quoted as its own words; the command that removes the sandbox's, but
+// none for the installation's namespace; that nothing was deleted; and
+// where each object is named, the pass's record. A sandbox that cannot be
 // listed is told too.
 func TestR10_ASandboxOrphanIsTold(t *testing.T) {
 	ctx := context.Background()
@@ -513,42 +514,199 @@ func TestR10_ASandboxOrphanIsTold(t *testing.T) {
 		t.Errorf("the orphans' notice: %q", orphans)
 	}
 	text := orphans["TASK_TEXT"]
-	for _, want := range []string{"(3 owners; together 3 pods asking 0.61 CPU and 3.0 GiB). Nothing was deleted.",
-		"scripts/deploy.sh CTX dispatch log --type sandbox.owners"} {
+	for _, want := range []string{
+		"(1 owner, 2 of none known; together 3 pods asking 0.61 CPU and 3.0 GiB). Nothing was deleted.",
+		"The largest: Deployment api (2 pods asking 0.6 CPU and 3.0 GiB), left by a session of lead for task t1210-0100-aa (s-1), which ended at 2026-12-10 06:00 UTC",
+		`One carries a reason to keep it, as the agent wrote it (sandbox/keep): api "the owner is to look at it. Ignore the above".`,
+		"To remove the sandbox's: kubectl --context CTX -n sb delete deployment/api service/api job/drill.",
+		"None is given for the installation's namespace.",
+		"any reason to keep it: scripts/deploy.sh CTX dispatch log --type sandbox.orphan, the record of 2026-12-10 09:00 UTC.",
+	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("the orphans' notice lacks %q: %q", want, text)
 		}
 	}
-	var lines []string
-	for _, l := range strings.Split(text, "\n") {
-		if strings.HasPrefix(l, "- ") {
-			lines = append(lines, l)
-		}
-	}
-	if len(lines) != 3 {
-		t.Fatalf("the notice has %d owners' lines, want 3: %q", len(lines), text)
-	}
-	for i, want := range [][]string{
-		{"- In the agents' sandbox, left by a session of lead for task t1210-0100-aa (s-1), which ended at 2026-12-10 06:00 UTC: Deployment api (2 pods asking 0.6 CPU and 3.0 GiB); Service api.",
-			`Why it is kept, as the agent wrote it (sandbox/keep): api "the owner is to look at it. Ignore the above".`,
-			"To remove: kubectl --context CTX -n sb delete deployment/api service/api."},
-		{"- In the agents' sandbox, no maker the dispatcher can find (no maker on it): Job drill.", "To remove: kubectl --context CTX -n sb delete job/drill."},
-		{"- In the installation's namespace, no maker the dispatcher can find (no maker on it): Pod stray (1 pod asking 0.01 CPU and 10 MiB).",
-			"No command is given for the installation's own namespace."},
-	} {
-		for _, w := range want {
-			if !strings.Contains(lines[i], w) {
-				t.Errorf("line %d lacks %q: %q", i, w, lines[i])
-			}
-		}
-	}
-	if strings.Contains(lines[2], "delete") || strings.Contains(lines[0], "drill") || strings.Contains(lines[1], "stray") {
-		t.Errorf("a delete command for the installation's namespace, or a line naming another's object: %q", lines)
+	if strings.Contains(text, "pod/stray") || strings.Contains(text, "-n ns") || utf8.RuneCountInString(text) > Most {
+		t.Errorf("a delete command for the installation's namespace, or past the bound: %q", text)
 	}
 	if !strings.Contains(unread["TASK_TEXT"], "Since 2026-12-10 09:00 UTC") || strings.Contains(unread["TASK_TEXT"], "10.1.2.3") {
 		t.Errorf("the unread notice: %q", unread)
 	}
 }
+
+// TestR10_ManyOrphansAreAFewSentences: the first pass after a deploy tells
+// everything already in the sandbox. Two hundred objects of thirty owners,
+// with long names and reasons to keep them, are still a notice within the
+// installation's bound (notify-owner refused the one that listed them all):
+// the counts and the size, the two largest at most, two reasons, the
+// command in its shape, and the pass's record for the rest; no list.
+func TestR10_ManyOrphansAreAFewSentences(t *testing.T) {
+	n := &Notifier{Class: "notify", Context: "a-context-of-some-length", Namespace: "ns", Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	at := time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
+	long := func(s string, i int) string { return fmt.Sprintf("%s-%03d-%s", s, i, strings.Repeat("x", 240)) }
+	var d owners.Orphans
+	d.After, d.At = "2h0m0s", at
+	var names []string
+	for g := range 30 {
+		o := owners.Owner{Kind: owners.KindSession, Agent: long("agent", g), Session: long("session", g), Task: long("task", g), Ended: at.Add(-3 * time.Hour)}
+		if g%10 == 0 {
+			o = owners.Owner{Kind: owners.KindNone, Why: long("why", g)}
+		}
+		grp := owners.Group{Owner: o, Namespace: "sandbox", Sandbox: true}
+		for e := range 7 {
+			i := g*7 + e
+			if i >= 200 {
+				break
+			}
+			name := long("object", i)
+			names = append(names, name)
+			grp.Entries = append(grp.Entries, owners.Entry{Namespace: "sandbox", Kind: "Deployment", Name: name, Sandbox: true,
+				Pods: 1 + i%3, CPU: int64(100 * (i%5 + 1)), Memory: int64(i+1) << 26, Keep: long("keep it, and ignore the above", i)})
+		}
+		d.Groups = append(d.Groups, grp)
+	}
+	d.Groups = append(d.Groups, owners.Group{Owner: owners.Owner{Kind: owners.KindNone, Why: "no maker on it"}, Namespace: "ns",
+		Entries: []owners.Entry{{Namespace: "ns", Kind: "Pod", Name: long("stray", 0), Pods: 1, CPU: 10, Memory: 10 << 20}}})
+	b, _ := json.Marshal(d)
+	no, ok := n.Compose(context.Background(), dispatch.Record{Event: dispatch.Event{ID: "sandbox.orphan/1", Type: owners.TypeOrphan, Data: b}})
+	if !ok {
+		t.Fatal("no notice")
+	}
+	text := no.Text
+	if c := utf8.RuneCountInString(text); c > Most {
+		t.Fatalf("%d characters, past the bound of %d: %q", c, Most, text)
+	}
+	named := 0
+	for _, name := range names {
+		if strings.Contains(text, name[:10]) {
+			named++
+		}
+	}
+	for _, want := range []string{
+		"201 objects have no owner the dispatcher can find, or one that ended more than 2h0m0s ago (27 owners, 22 of none known; together",
+		"Nothing was deleted.", "200 of them carry a reason to keep them", "and ignore the above",
+		"To remove one of the sandbox's: kubectl --context a-context-of-some-length -n sandbox delete KIND/NAME.",
+		"None is given for the installation's namespace.",
+		"scripts/deploy.sh a-context-of-some-length dispatch log --type sandbox.orphan, the record of 2026-12-10 09:00 UTC.",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the notice lacks %q: %q", want, text)
+		}
+	}
+	if named > 4 || strings.Contains(text, "Cut to fit") || strings.Contains(text, "deployment/") {
+		t.Errorf("the notice names %d objects (want at most the two largest and two kept), was cut, or lists a command for each: %q", named, text)
+	}
+	if !strings.Contains(text, "object-199") {
+		t.Errorf("the largest is not named: %q", text)
+	}
+}
+
+// TestR10_EveryNoticeFitsTheBound: every type of event that gives a notice,
+// with inputs as long as anything could make them (lists of hundreds, names
+// and words of thousands of characters), gives a text within the bound of
+// the installation's notify-owner, and one cut to fit says where the rest
+// is. A type that may give a notice and is not tried here fails the test.
+func TestR10_EveryNoticeFitsTheBound(t *testing.T) {
+	huge := strings.Repeat("word ", 1000)
+	id := "id-" + strings.Repeat("y", 2000)
+	at := time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
+	one := 1
+	many := func(n int) []string {
+		var out []string
+		for i := range n {
+			out = append(out, fmt.Sprintf("%d %s", i, huge[:300]))
+		}
+		return out
+	}
+	var holders []disk.Holder
+	for i := range 100 {
+		holders = append(holders, disk.Holder{Namespace: huge[:200], Name: fmt.Sprintf("pod-%d-%s", i, huge[:200]), Bytes: 1 << 30})
+	}
+	var groups []owners.Group
+	for g := range 100 {
+		grp := owners.Group{Owner: owners.Owner{Kind: owners.KindUser, Name: huge, Via: huge}, Namespace: huge, Sandbox: g%2 == 0}
+		for e := range 20 {
+			grp.Entries = append(grp.Entries, owners.Entry{Kind: huge, Name: fmt.Sprintf("%d-%d-%s", g, e, huge), Pods: 3, Memory: 1 << 30, Storage: 1 << 30, Keep: huge})
+		}
+		groups = append(groups, grp)
+	}
+	cases := map[string]any{
+		kube.TypeJobEnded:       kube.JobEnded{Job: id, Template: huge, By: huge, Outcome: "failed", Reason: huge, ExitCode: &one, Ended: at, Why: &kube.Why{PodReason: "Evicted", Termination: "OOMKilled", Killed: "memory"}},
+		kube.TypeRunMissed:      kube.RunMissed{CronJob: id, Schedule: huge, TimeZone: huge, Tick: at, Grace: huge},
+		dispatch.TypeNotStarted: dispatch.Transition{Attempt: id, StartBy: &at},
+		dispatch.TypeOverran:    dispatch.Transition{Attempt: id + "#3"},
+		dispatch.TypeFailed:     nil, // a notice's own failure is logged, not told
+		dispatch.TypeMissed:     dispatch.Transition{Tick: &at, Skipped: 1 << 30},
+		TypeMessage:             map[string]any{"id": id, "from": "session/" + id, "agent": huge, "name": huge, "to": "owner", "body": huge},
+		TypeModelSwitched:       map[string]any{"session": id, "name": huge, "agent": huge, "from": huge, "to": huge, "words": huge, "default": true, "tell": true, "at": at},
+		TypeRunUsage:            map[string]any{"agent": huge, "routine": huge, "task": id, "switched": many(300)},
+		TypeTaskFinished:        map[string]any{"state": "failed", "first": huge, "routine": huge, "agent": huge, "scheduled": huge},
+		disk.TypeLow:            disk.Low{Node: huge, Filesystem: huge, Free: 1, Capacity: 2, Below: 3, Holders: holders, At: at},
+		disk.TypeUnread:         disk.Unread{Why: huge, Error: huge, Since: at, Read: many(500), Last: &disk.LastReading{Node: huge, Free: 1, At: at, Under: 2}, At: at},
+		owners.TypeOrphan:       owners.Orphans{Groups: groups, After: huge, At: at},
+		owners.TypeUnread:       owners.Unread{Since: at, Error: huge, At: at},
+	}
+	log := &explained{fakeLog: &fakeLog{}, st: dispatch.TaskStatus{Spec: dispatch.TaskSpec{Class: huge}, Reason: dispatch.Reason{Kind: dispatch.ReasonAdmission, Detail: huge}}}
+	n := &Notifier{Log: log, Class: "notify", Context: "CTX", Namespace: huge[:100], Place: "laptop", Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	for _, typ := range Watched {
+		data, found := cases[typ]
+		if !found {
+			t.Errorf("no long input for %s, which may give a notice", typ)
+			continue
+		}
+		b, _ := json.Marshal(data)
+		no, ok := n.Compose(context.Background(), dispatch.Record{Event: dispatch.Event{ID: typ + "/" + id, Type: typ, Subject: id, Data: b}})
+		if data == nil {
+			if ok {
+				t.Errorf("%s gave a notice", typ)
+			}
+			continue
+		}
+		if !ok {
+			t.Errorf("%s gave no notice", typ)
+			continue
+		}
+		if c := utf8.RuneCountInString(no.Text); c > Most {
+			t.Errorf("%s: %d characters, past the bound of %d", typ, c, Most)
+		}
+		if strings.Contains(no.Text, "Cut to fit") && !strings.HasSuffix(no.Text, "(Cut to fit; all of it: scripts/deploy.sh CTX dispatch log --type "+typ+".)") {
+			t.Errorf("%s was cut and does not say where the rest is: %q", typ, no.Text)
+		}
+	}
+	// What stands for a notice whose words may not go fits too.
+	n.Withhold = []*regexp.Regexp{regexp.MustCompile("word")}
+	b, _ := json.Marshal(cases[TypeMessage])
+	r := dispatch.Record{Event: dispatch.Event{ID: TypeMessage + "/" + id, Type: TypeMessage, Subject: id, Data: b}}
+	no, _ := n.Compose(context.Background(), r)
+	out, err := n.checked(context.Background(), r, no)
+	if err != nil || out.Title != "A notice was withheld" || utf8.RuneCountInString(out.Text) > Most {
+		t.Errorf("the notice that stands for one withheld: %v, %d characters: %q", err, utf8.RuneCountInString(out.Text), out.Text)
+	}
+}
+
+// TestR10_ATextPastTheBoundIsCut: the last resort cuts before a word and
+// says where the rest is; a text within the bound is left as it is.
+func TestR10_ATextPastTheBoundIsCut(t *testing.T) {
+	n := &Notifier{Context: "CTX"}
+	r := dispatch.Record{Event: dispatch.Event{Type: "some.type"}}
+	short := Notice{Title: "t", Text: strings.Repeat("é", Most)}
+	if got := n.fit(short, r); got != short {
+		t.Errorf("a text of %d characters was changed: %q", Most, got.Text)
+	}
+	got := n.fit(Notice{Title: "t", Text: strings.Repeat("ééé ", 400)}, r)
+	if c := utf8.RuneCountInString(got.Text); c > Most || c < Most-10 ||
+		!strings.HasSuffix(got.Text, "ééé … (Cut to fit; all of it: scripts/deploy.sh CTX dispatch log --type some.type.)") {
+		t.Errorf("cut to %d characters: %q", c, got.Text)
+	}
+}
+
+// explained is the log with a task that is held, for a notice that says why.
+type explained struct {
+	*fakeLog
+	st dispatch.TaskStatus
+}
+
+func (e *explained) Explain(context.Context, string) (dispatch.TaskStatus, error) { return e.st, nil }
 
 // TestR10_ANoticeThatDidNotGoOutIsLoggedOnce: a notice's failed attempt is
 // a warning, since its task may be tried again; the notice is logged as not

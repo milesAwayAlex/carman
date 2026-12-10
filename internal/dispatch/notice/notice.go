@@ -19,13 +19,16 @@
 package notice
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"carman/internal/dispatch"
 	"carman/internal/dispatch/disk"
@@ -264,7 +267,36 @@ func (n *Notifier) checked(ctx context.Context, r dispatch.Record, no Notice) (N
 	if _, still := n.unsafe(out); still {
 		out.Text = "A notice was not sent as written: its words held what this channel may not carry. Read it in the dispatcher's log, as " + TypeReplaced + "."
 	}
-	return out, nil
+	return n.fit(out, dispatch.Record{Event: dispatch.Event{Type: TypeReplaced}}), nil
+}
+
+// Most is how long a notice's text may be, in characters: the
+// installation's notify-owner refuses a text of more than 900 ("keep it to
+// a few sentences (under 900 characters); put the detail behind the
+// link"), counting the text alone, not the title. A refused notice is not
+// sent at all, and not tried again (ADR 0125).
+const Most = 900
+
+// fit is the notice, its text cut where it is longer than Most: what fits
+// before a word, and where the rest is, the event's record in the log.
+// Each notice is written to fit, its lists counted and its others' words
+// held to a line; this is the last resort, that every notice the
+// dispatcher composes passes through, so that none is refused for its
+// length.
+func (n *Notifier) fit(no Notice, r dispatch.Record) Notice {
+	if utf8.RuneCountInString(no.Text) <= Most {
+		return no
+	}
+	tail := fmt.Sprintf(" … (Cut to fit; all of it: %s.)", n.deploy("dispatch log --type "+r.Type))
+	if utf8.RuneCountInString(tail) > Most/3 {
+		tail = " … (Cut to fit; all of it is in the dispatcher's log.)"
+	}
+	cut := string([]rune(no.Text)[:Most-utf8.RuneCountInString(tail)])
+	if k := strings.LastIndexAny(cut, " \n"); k > len(cut)/2 {
+		cut = cut[:k]
+	}
+	no.Text = strings.TrimRight(cut, " \n,;:") + tail
+	return no
 }
 
 type place struct {
@@ -401,8 +433,13 @@ func (n *Notifier) Compose(ctx context.Context, r dispatch.Record) (Notice, bool
 		}
 		if j.Template == n.Class || n.isNotice(j.Task) {
 			// Its task may be tried again; one that ends failed is logged
-			// from its task.failed.
-			n.Logger.Warn("a notice's attempt failed", "job", j.Job, "task", j.Task, "attempt", j.Attempt, "reason", j.Reason)
+			// from its task.failed. One whose words notify-owner refused
+			// (its exit code dispatch.ExitRefused) is not tried again.
+			args := []any{"job", j.Job, "task", j.Task, "attempt", j.Attempt, "reason", j.Reason}
+			if j.ExitCode != nil {
+				args = append(args, "exit_code", *j.ExitCode, "refused", *j.ExitCode == dispatch.ExitRefused)
+			}
+			n.Logger.Warn("a notice's attempt failed", args...)
 			return no, false
 		}
 		// A program that reports its own failure did, if it ended on its
@@ -472,7 +509,7 @@ func (n *Notifier) Compose(ctx context.Context, r dispatch.Record) (Notice, bool
 			if st.Reason.Kind != dispatch.ReasonNone {
 				why = fmt.Sprintf(" It is held by %s", st.Reason.Kind)
 				if st.Reason.Detail != "" {
-					why += ": " + st.Reason.Detail
+					why += ": " + line(st.Reason.Detail, 200)
 				}
 				why += "."
 			}
@@ -588,7 +625,7 @@ func (n *Notifier) Compose(ctx context.Context, r dispatch.Record) (Notice, bool
 			// On the owner's own machine: in a terminal of his.
 			no.Text += fmt.Sprintf(" It stays there until somebody changes it: /model there puts it back once the account has room for %s.", line(w.From, 80))
 			no.Text += fmt.Sprintf(" (Session %s.)", id)
-			return no, true
+			return n.fit(no, r), true
 		case w.Default:
 			no.Text += fmt.Sprintf(" It made %s its default too. To put the session back once the account has room for %s: /exit there, then carman go %s, which opens it again on its conversation, on the model it is started with there; or /model there.", line(w.To, 80), line(w.From, 80), id)
 		default:
@@ -611,8 +648,11 @@ func (n *Notifier) Compose(ctx context.Context, r dispatch.Record) (Notice, bool
 			what += " (agent " + line(u.Agent, 80) + ")"
 		}
 		said := make([]string, 0, 3)
-		for _, s := range u.Switched[:min(len(u.Switched), 3)] {
-			said = append(said, line(s, 200))
+		for _, s := range u.Switched[:min(len(u.Switched), 2)] {
+			said = append(said, line(s, 150))
+		}
+		if len(u.Switched) > 2 {
+			said = append(said, fmt.Sprintf("and %d more", len(u.Switched)-2))
 		}
 		no.Urgency, no.Importance = "whenever", "low"
 		no.Title = what + " was answered by another model than it asked for"
@@ -641,7 +681,7 @@ func (n *Notifier) Compose(ctx context.Context, r dispatch.Record) (Notice, bool
 			at(d.At), gib(d.Free), gib(d.Capacity), fsName, gib(d.Below))
 		if len(d.Holders) > 0 {
 			var hs []string
-			for _, h := range d.Holders {
+			for _, h := range d.Holders[:min(len(d.Holders), 3)] {
 				hs = append(hs, fmt.Sprintf("%s/%s %s", line(h.Namespace, 60), line(h.Name, 80), gib(h.Bytes)))
 			}
 			no.Text += " The pods holding most of their own storage (writable layer, logs, emptyDir; not their volumes): " + strings.Join(hs, ", ") + "."
@@ -681,86 +721,8 @@ func (n *Notifier) Compose(ctx context.Context, r dispatch.Record) (Notice, bool
 			return no, false
 		}
 		// Told today: it holds the node's memory and CPU, not yet its
-		// life (ADR 0130). Nothing was deleted. One notice
-		// for a pass, each owner's objects in a namespace a line.
-		const mostGroups, mostEntries = 15, 12
-		var total owners.Entry
-		count := 0
-		inSandbox, atHome := false, false
-		var lines []string
-		for gi, g := range d.Groups {
-			if g.Sandbox {
-				inSandbox = true
-			} else {
-				atHome = true
-			}
-			var named, kept, del []string
-			for i, e := range g.Entries {
-				count++
-				total.Pods, total.CPU, total.Memory, total.Storage = total.Pods+e.Pods, total.CPU+e.CPU, total.Memory+e.Memory, total.Storage+e.Storage
-				if i < mostEntries {
-					w := line(e.Kind, 30) + " " + line(e.Name, 80)
-					if e.Pods > 0 || e.Storage > 0 {
-						w += " (" + e.Size() + ")"
-					}
-					named = append(named, w)
-					del = append(del, strings.ToLower(line(e.Kind, 30))+"/"+line(e.Name, 80))
-				}
-				if e.Keep != "" && len(kept) < mostEntries {
-					// An agent's words, not the dispatcher's: quoted.
-					kept = append(kept, fmt.Sprintf("%s %q", line(e.Name, 80), line(e.Keep, 200)))
-				}
-			}
-			if gi >= mostGroups {
-				continue
-			}
-			if len(g.Entries) > mostEntries {
-				named = append(named, fmt.Sprintf("and %d more", len(g.Entries)-mostEntries))
-			}
-			where := "the agents' sandbox"
-			if !g.Sandbox {
-				where = "the installation's namespace"
-			}
-			o := g.Owner
-			var l string
-			if o.Kind == owners.KindNone {
-				l = fmt.Sprintf("- In %s, no maker the dispatcher can find (%s): %s.", where, line(o.Why, 200), strings.Join(named, "; "))
-			} else {
-				l = fmt.Sprintf("- In %s, left by %s, which ended at %s: %s.", where, line(o.Words(), 200), at(o.Ended), strings.Join(named, "; "))
-			}
-			if len(kept) > 0 {
-				l += " Why it is kept, as the agent wrote it (sandbox/keep): " + strings.Join(kept, "; ") + "."
-			}
-			if g.Sandbox {
-				l += fmt.Sprintf(" To remove: kubectl --context %s -n %s delete %s.", n.Context, line(g.Namespace, 63), strings.Join(del, " "))
-			} else {
-				// Not the agents' to make, nor a command's to remove: the
-				// deploy's or the dispatcher's own, to be looked into.
-				l += " No command is given for the installation's own namespace."
-			}
-			lines = append(lines, l)
-		}
-		if len(d.Groups) > mostGroups {
-			lines = append(lines, fmt.Sprintf("- And %d more owners' objects.", len(d.Groups)-mostGroups))
-		}
-		where := "the agents' sandbox"
-		switch {
-		case inSandbox && atHome:
-			where = "the agents' sandbox and the installation's namespace"
-		case atHome:
-			where = "the installation's namespace"
-		}
-		things := "object"
-		if count > 1 {
-			things = "objects"
-		}
-		owned := "owner"
-		if len(d.Groups) > 1 {
-			owned = "owners"
-		}
-		no.Title = fmt.Sprintf("%d %s in %s with no owner alive", count, things, where)
-		no.Text = fmt.Sprintf("In %s, with no owner the dispatcher can find, or one that ended more than %s ago (%d %s; together %s). Nothing was deleted.\n\n%s\n\nWhose everything is: %s.",
-			where, line(d.After, 20), len(d.Groups), owned, total.Size(), strings.Join(lines, "\n"), n.deploy("dispatch log --type "+owners.TypeOwners))
+		// life (ADR 0130). Nothing was deleted.
+		no.Title, no.Text = n.orphans(d)
 	case owners.TypeUnread:
 		var d owners.Unread
 		if json.Unmarshal(r.Data, &d) != nil {
@@ -773,7 +735,181 @@ func (n *Notifier) Compose(ctx context.Context, r dispatch.Record) (Notice, bool
 	default:
 		return no, false
 	}
-	return no, true
+	return n.fit(no, r), true
+}
+
+// orphans is the notice of a pass's orphans (ADR 0130), a few sentences
+// however many there are: how many objects, of how many owners, and what
+// they ask for together; the reasons to keep one, quoted as the agents'
+// words; the command that removes the sandbox's; the two largest and
+// whose they are; and where each object is named, with its owner, its
+// size and its reason: the pass's record in the log. Where the whole does
+// not fit within Most, the first two reasons are quoted, then one, the
+// command is given in its shape (KIND/NAME), and the largest are one,
+// then none: the record has them all.
+func (n *Notifier) orphans(d owners.Orphans) (string, string) {
+	type orphan struct {
+		owners.Entry
+		group owners.Group
+	}
+	var all []orphan
+	var total owners.Entry
+	claims, unknown := 0, 0
+	whose := map[string]bool{}
+	sandboxes := map[string]bool{}
+	atHome := false
+	for _, g := range d.Groups {
+		if g.Sandbox {
+			sandboxes[g.Namespace] = true
+		} else {
+			atHome = true
+		}
+		if g.Owner.Kind == owners.KindNone {
+			unknown += len(g.Entries)
+		} else {
+			whose[g.Owner.Key()] = true
+		}
+		for _, e := range g.Entries {
+			all = append(all, orphan{e, g})
+			total.Pods, total.CPU, total.Memory, total.Storage = total.Pods+e.Pods, total.CPU+e.CPU, total.Memory+e.Memory, total.Storage+e.Storage
+			if e.Storage > 0 {
+				claims++
+			}
+		}
+	}
+	inSandbox := len(sandboxes) > 0
+	where := "the agents' sandbox"
+	switch {
+	case inSandbox && atHome:
+		where = "the agents' sandbox and the installation's namespace"
+	case atHome:
+		where = "the installation's namespace"
+	}
+	things, have := "object", "has"
+	if len(all) != 1 {
+		things, have = "objects", "have"
+	}
+	var of []string
+	switch len(whose) {
+	case 0:
+	case 1:
+		of = append(of, "1 owner")
+	default:
+		of = append(of, fmt.Sprintf("%d owners", len(whose)))
+	}
+	if unknown > 0 {
+		of = append(of, fmt.Sprintf("%d of none known", unknown))
+	}
+	size := total.Size()
+	if claims > 1 {
+		size = strings.Replace(size, "a claim of", fmt.Sprintf("%d claims of", claims), 1)
+	}
+	title := fmt.Sprintf("%d %s in %s with no owner alive", len(all), things, where)
+	head := fmt.Sprintf("In %s, %d %s %s no owner the dispatcher can find, or one that ended more than %s ago (%s; together %s). Nothing was deleted.",
+		where, len(all), things, have, line(d.After, 20), strings.Join(of, ", "), size)
+	end := fmt.Sprintf(" Each object, its owner and size, and any reason to keep it: %s, the record of %s.",
+		n.deploy("dispatch log --type "+owners.TypeOrphan), at(d.At))
+
+	// The largest by the memory and storage they ask for, then the CPU.
+	held := func(e owners.Entry) int64 { return e.Memory + e.Storage }
+	slices.SortStableFunc(all, func(a, b orphan) int {
+		if c := cmp.Compare(held(b.Entry), held(a.Entry)); c != 0 {
+			return c
+		}
+		return cmp.Compare(b.CPU, a.CPU)
+	})
+	var largest []string
+	for _, o := range all[:min(len(all), 2)] {
+		if o.Pods == 0 && o.Storage == 0 {
+			break
+		}
+		w := fmt.Sprintf("%s %s (%s), ", line(o.Kind, 30), line(o.Name, 60), o.Size())
+		if o.group.Owner.Kind == owners.KindNone {
+			w += fmt.Sprintf("of none known (%s)", line(o.group.Owner.Why, 80))
+		} else {
+			w += fmt.Sprintf("left by %s, which ended at %s", line(o.group.Owner.Words(), 120), at(o.group.Owner.Ended))
+		}
+		if inSandbox && atHome && !o.group.Sandbox {
+			w += ", in the installation's namespace"
+		}
+		largest = append(largest, w)
+	}
+	theLargest := func(k int) string {
+		if k == 0 {
+			return ""
+		}
+		if len(all) == 1 {
+			return " It is " + largest[0] + "."
+		}
+		return " The largest: " + strings.Join(largest[:k], "; ") + "."
+	}
+	var reasons []string
+	for _, o := range all {
+		if o.Keep != "" {
+			// An agent's words, not the dispatcher's: quoted.
+			reasons = append(reasons, fmt.Sprintf("%s %q", line(o.Name, 60), line(o.Keep, 120)))
+		}
+	}
+	kept := func(k int) string {
+		if len(reasons) == 0 {
+			return ""
+		}
+		lead := fmt.Sprintf(" %d of them carry a reason to keep them", len(reasons))
+		if len(reasons) == 1 {
+			lead = " One carries a reason to keep it"
+		}
+		if k == 0 {
+			return lead + ", in the record."
+		}
+		more := ""
+		if len(reasons) > k {
+			more = fmt.Sprintf("; and %d more", len(reasons)-k)
+		}
+		return lead + ", as the agent wrote it (sandbox/keep): " + strings.Join(reasons[:k], "; ") + more + "."
+	}
+	// The sandbox's only: the installation's namespace is the deploy's
+	// and the dispatcher's, not a command's to remove from.
+	ns := "NAMESPACE"
+	if len(sandboxes) == 1 {
+		for s := range sandboxes {
+			ns = line(s, 63)
+		}
+	}
+	var del []string
+	for _, o := range all {
+		if o.group.Sandbox {
+			del = append(del, strings.ToLower(line(o.Kind, 30))+"/"+line(o.Name, 80))
+		}
+	}
+	remove := func(whole bool) string {
+		s := ""
+		switch {
+		case inSandbox && whole && len(sandboxes) == 1:
+			s = fmt.Sprintf(" To remove the sandbox's: kubectl --context %s -n %s delete %s.", n.Context, ns, strings.Join(del, " "))
+		case inSandbox:
+			s = fmt.Sprintf(" To remove one of the sandbox's: kubectl --context %s -n %s delete KIND/NAME.", n.Context, ns)
+		}
+		if atHome {
+			s += " None is given for the installation's namespace."
+		}
+		return s
+	}
+
+	k, whole, big := 0, false, 0
+	text := func() string { return head + theLargest(big) + kept(k) + remove(whole) + end }
+	try := func(set func()) {
+		k0, big0, whole0 := k, big, whole
+		set()
+		if utf8.RuneCountInString(text()) > Most {
+			k, big, whole = k0, big0, whole0
+		}
+	}
+	try(func() { k = min(len(reasons), 1) })
+	try(func() { k = min(len(reasons), 2) })
+	try(func() { whole = true })
+	try(func() { big = min(len(largest), 1) })
+	try(func() { big = len(largest) })
+	return title, text()
 }
 
 // ago is a duration for a person, to the minute.

@@ -161,15 +161,22 @@ owner, once it is five minutes old and names no controller that is not
 listed, or whose owner ended more than
 `dispatcher.sandbox.orphanAfter` (two hours) ago, is an orphan: recorded
 as `sandbox.orphan` and told to the owner through the notices (`today`,
-normal importance), once per object. A pass's orphans are one event and
-one notice, with a line for each owner's objects in one namespace: what
-has no owner in the sandbox and what has none in the installation's
-namespace are two lines. Each line names the objects, their size, the
-owner and since when it ended; any `keep` reason, quoted and marked as
-the agent's words (an agent wrote it, not the dispatcher); and, for the
-sandbox only, the command that removes them, in that line's namespace.
-The installation's own namespace is the deploy's and the dispatcher's:
-no command is given for it. What was told is kept in a mark of the log, as the disk watch
+normal importance), once per object. A pass's orphans are one event,
+grouped by owner and namespace (what has no owner in the sandbox and what
+has none in the installation's namespace are two groups), and one notice
+of a few sentences, within the 900 characters the installation's
+`notify-owner` takes, however many there are (the first pass after the
+deploy tells everything already in the sandbox): how many objects, of how
+many owners, and what they ask for together; that nothing was deleted;
+any `keep` reasons, quoted and marked as the agent's words (an agent
+wrote them, not the dispatcher); for the sandbox only, the command that
+removes them; the two largest and whose they are; and where each object
+is, with its owner, its size and its reason: the pass's record
+(`dispatch log --type sandbox.orphan`). Where that does not fit, the
+largest named are one, then none; the command is given in its shape
+(`delete KIND/NAME`); and the reasons quoted are one, then none, their
+number still said. The installation's own namespace is the deploy's and
+the dispatcher's: no command is given for it. What was told is kept in a mark of the log, as the disk watch
 keeps its own (ADR 0124): a restart tells nothing twice, and an object
 that goes and comes back (the same name, a new UID) is told again. A
 watch that cannot list for an hour is `sandbox.unread`, told once until
@@ -220,7 +227,8 @@ down` unless the owner is to look at it.
   sandbox; nothing elsewhere.
 - A listing of the sandbox and of the installation's pods every five
   minutes (eight lists and six), and one at each task's finish.
-- At most one notice per pass, once per object, each owner a line. Right
+- At most one notice per pass, once per object, of a few sentences
+  however many objects it tells; the list is in the pass's record. Right
   after the first deploy, everything already in the sandbox has no maker
   and is told at once, in one notice; ten tasks that end together are one
   notice too.
@@ -254,16 +262,22 @@ down` unless the owner is to look at it.
   answers.
 - `cmd/dispatcher`: what the watch is told of a session, its record's end
   included.
-- `internal/dispatch/notice`: a pass's orphans are one notice, a line for
-  each owner in each namespace, naming the objects, the size and the
-  owner, quoting the agent's reason to keep one, and giving the command
-  that removes them for the sandbox only.
+- `internal/dispatch/notice`: a pass's orphans are one notice that says
+  how many, of how many owners, and their size, names the largest and its
+  owner, quotes the agent's reason to keep one, gives the command that
+  removes them for the sandbox only and points at the pass's record; two
+  hundred orphans of thirty owners, with long names and reasons, are a
+  notice within the bound, with no list; and every notice the dispatcher
+  composes, from inputs of any length, is within it.
 - `scripts/check-sandbox-makers.sh CONTEXT [NAMESPACE]`, on a cluster:
   server dry runs of a pod, a Deployment and a config map carry the
   caller's pod UID and account whatever labels the client wrote; a config
   map made with no label of its own is admitted and carries its maker (a
   fault of the mutating policy would refuse it); an update of an object
   made before the policies (a dry run, so left as it is) is admitted with
-  an empty maker, or is said not tried where none is left; and a real
-  config map keeps its maker through an update that tries to change it,
-  and is removed at the end.
+  an empty maker, also where the update names another maker, or is said
+  not tried where none is left (read from the API server's answer to a
+  patch: `kubectl label -o json` in a server dry run prints the object as
+  the client changed it, not as the server answered); and a real config
+  map keeps its maker through an update that tries to change it, and is
+  removed at the end.

@@ -286,6 +286,9 @@ func (w *Watcher) handle(ctx context.Context, job object) error {
 			if f.MayHaveWorked = mayHaveWorked(ended); f.MayHaveWorked {
 				f.Message += "; its work may be done"
 			}
+			if f.Refused = !f.MayHaveWorked && ended.ExitCode != nil && *ended.ExitCode == dispatch.ExitRefused; f.Refused {
+				f.Message += "; its command refused what it was given, which it would refuse again"
+			}
 		}
 		data, _ := json.Marshal(f)
 		err = w.Emit(ctx, dispatch.Event{
