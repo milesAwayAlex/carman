@@ -46,8 +46,84 @@ type nodeList struct {
 					Port int `json:"Port"`
 				} `json:"kubeletEndpoint"`
 			} `json:"daemonEndpoints"`
+			Capacity    map[string]string `json:"capacity"`
+			Allocatable map[string]string `json:"allocatable"`
 		} `json:"status"`
 	} `json:"items"`
+}
+
+// Node is a node as the API server lists it: its name, where its
+// kubelet's stats summary is, and what it has (capacity and allocatable,
+// as the API writes them: cpu "6", memory "20373484Ki").
+type Node struct {
+	Name        string
+	Summary     string // https://ADDRESS:PORT/stats/summary
+	Capacity    map[string]string
+	Allocatable map[string]string
+}
+
+// Nodes lists the nodes and where each kubelet's summary is; a node with
+// no address is in the error, the others are listed.
+func (k Kubelet) Nodes(ctx context.Context) ([]Node, error) {
+	var nodes nodeList
+	if err := k.Client.Do(ctx, http.MethodGet, "/api/v1/nodes", nil, &nodes); err != nil {
+		return nil, listError{err}
+	}
+	if len(nodes.Items) == 0 {
+		return nil, listError{errors.New("none")}
+	}
+	var out []Node
+	var errs []error
+	for _, n := range nodes.Items {
+		addr := ""
+		for _, want := range []string{"InternalIP", "ExternalIP", "Hostname"} {
+			for _, a := range n.Status.Addresses {
+				if a.Type == want && addr == "" {
+					addr = a.Address
+				}
+			}
+		}
+		port := n.Status.DaemonEndpoints.KubeletEndpoint.Port
+		if port == 0 {
+			port = 10250
+		}
+		if addr == "" {
+			errs = append(errs, fmt.Errorf("node %s: no address", n.Metadata.Name))
+			continue
+		}
+		out = append(out, Node{Name: n.Metadata.Name, Summary: "https://" + net.JoinHostPort(addr, strconv.Itoa(port)) + "/stats/summary",
+			Capacity: n.Status.Capacity, Allocatable: n.Status.Allocatable})
+	}
+	return out, errors.Join(errs...)
+}
+
+// Get reads a kubelet's JSON at url into v, as the dispatcher's account.
+func (k Kubelet) Get(ctx context.Context, url string, v any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Accept", "application/json")
+	if k.Client.Token != nil {
+		token, err := k.Client.Token()
+		if err != nil {
+			return err
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := k.Client.HTTP.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode/100 != 2 {
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
+		return &kube.APIError{Code: resp.StatusCode, Message: strings.TrimSpace(string(b))}
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<20)).Decode(v); err != nil {
+		return fmt.Errorf("the kubelet's summary: %w", err)
+	}
+	return nil
 }
 
 type fsStats struct {
@@ -76,35 +152,16 @@ type summary struct {
 
 // Read reads every node; the nodes it could not read are named in its error.
 func (k Kubelet) Read(ctx context.Context) ([]Reading, error) {
-	var nodes nodeList
-	if err := k.Client.Do(ctx, http.MethodGet, "/api/v1/nodes", nil, &nodes); err != nil {
-		return nil, listError{err}
-	}
-	if len(nodes.Items) == 0 {
-		return nil, listError{errors.New("none")}
+	nodes, err := k.Nodes(ctx)
+	if len(nodes) == 0 {
+		return nil, err
 	}
 	var out []Reading
-	var errs []error
-	for _, n := range nodes.Items {
-		addr := ""
-		for _, want := range []string{"InternalIP", "ExternalIP", "Hostname"} {
-			for _, a := range n.Status.Addresses {
-				if a.Type == want && addr == "" {
-					addr = a.Address
-				}
-			}
-		}
-		port := n.Status.DaemonEndpoints.KubeletEndpoint.Port
-		if port == 0 {
-			port = 10250
-		}
-		if addr == "" {
-			errs = append(errs, fmt.Errorf("node %s: no address", n.Metadata.Name))
-			continue
-		}
-		r, err := k.node(ctx, n.Metadata.Name, "https://"+net.JoinHostPort(addr, strconv.Itoa(port))+"/stats/summary")
+	errs := []error{err}
+	for _, n := range nodes {
+		r, err := k.node(ctx, n.Name, n.Summary)
 		if err != nil {
-			errs = append(errs, fmt.Errorf("node %s: %w", n.Metadata.Name, err))
+			errs = append(errs, fmt.Errorf("node %s: %w", n.Name, err))
 			if len(r.FS) == 0 {
 				continue
 			}
@@ -117,30 +174,9 @@ func (k Kubelet) Read(ctx context.Context) ([]Reading, error) {
 }
 
 func (k Kubelet) node(ctx context.Context, name, url string) (Reading, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return Reading{}, err
-	}
-	req.Header.Set("Accept", "application/json")
-	if k.Client.Token != nil {
-		token, err := k.Client.Token()
-		if err != nil {
-			return Reading{}, err
-		}
-		req.Header.Set("Authorization", "Bearer "+token)
-	}
-	resp, err := k.Client.HTTP.Do(req)
-	if err != nil {
-		return Reading{}, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode/100 != 2 {
-		b, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
-		return Reading{}, &kube.APIError{Code: resp.StatusCode, Message: strings.TrimSpace(string(b))}
-	}
 	var s summary
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<20)).Decode(&s); err != nil {
-		return Reading{}, fmt.Errorf("the kubelet's summary: %w", err)
+	if err := k.Get(ctx, url, &s); err != nil {
+		return Reading{}, err
 	}
 	r := Reading{Node: name}
 	// The node's filesystem is the one the kubelet's eviction watches

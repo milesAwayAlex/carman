@@ -161,7 +161,10 @@ type Server struct {
 	Runner *runner.Runner
 	// Outside takes what watches saw and what hooks were told (ADR 0063).
 	Outside *trigger.Outside
-	Log     *slog.Logger
+	// PodUsage reads what the node's pods used and the waits (ADR
+	// new-pod-usage); nil where they are not kept.
+	PodUsage PodUsage
+	Log      *slog.Logger
 }
 
 // Reserved are the prefixes of the types only the dispatcher, its job
@@ -174,11 +177,12 @@ type Server struct {
 // word: messages (a message.sent is routed, and makes a task, as its
 // sender says), the queue and the owner's list, sessions, the
 // improvement list's decisions, refused clients and missed runs, and
-// the room a window leaves. An agent writes run.usage and routine.report;
+// the room a window leaves; pod.*: what the dispatcher saw of the
+// cluster's pods (ADR new-pod-usage). An agent writes run.usage and routine.report;
 // usage.observed is the meter's, the reading job's (readingJob) and the
 // owner's.
 var Reserved = []string{"task.", "job.", "schedule.", "installation.", records.Prefix, MeterPrefix, "notice.", "limits.",
-	"message.", "queue.", "budget.", "session.", "improvement.", "client.", "run.missed", "usage.room"}
+	"message.", "queue.", "budget.", "session.", "improvement.", "client.", "run.missed", "usage.room", "pod."}
 
 // MeterPrefix is the prefix of the types the meter writes, and the only
 // ones it may.
@@ -194,7 +198,8 @@ type route struct {
 // reader (Server.Readers), known by its pod's own token: what the owner
 // reads of the log, the tasks and the account's standing.
 func (rt route) readable() bool {
-	return rt.method == http.MethodGet && slices.Contains([]string{"/v1/events", "/v1/tasks", "/v1/tasks/{id}", "/v1/meter/standing"}, rt.pattern)
+	return rt.method == http.MethodGet && slices.Contains([]string{"/v1/events", "/v1/tasks", "/v1/tasks/{id}", "/v1/meter/standing",
+		"/v1/usage/pods", "/v1/usage/pressure", "/v1/usage/waits"}, rt.pattern)
 }
 
 // readingJob says whether the caller is a pod of the usage reading's job,
@@ -227,6 +232,9 @@ func (s *Server) routes() []route {
 		{http.MethodGet, "/v1/model/proof", messengers, s.proofShown},
 		{http.MethodPost, "/v1/model/proof", messengers, s.proofArm},
 		{http.MethodGet, "/v1/usage/latest", []Role{RoleOwner, RoleAgent}, s.usageLatest},
+		{http.MethodGet, "/v1/usage/pods", owner, s.usagePods},
+		{http.MethodGet, "/v1/usage/pressure", owner, s.usagePressure},
+		{http.MethodGet, "/v1/usage/waits", owner, s.usageWaits},
 		{http.MethodGet, "/v1/deployed", messengers, s.deployed},
 		{http.MethodGet, "/v1/whoami", messengers, s.whoami},
 		{http.MethodGet, "/v1/peers", messengers, s.peers},

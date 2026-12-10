@@ -496,4 +496,17 @@ type Transition struct {
 	Tick    *time.Time `json:"tick,omitempty"`
 	Skipped int        `json:"skipped,omitempty"`
 	After   string     `json:"after,omitempty"`
+	// Queued is how long a started attempt waited (task.started).
+	Queued *Queued `json:"queued,omitempty"`
+}
+
+// Queued is how long an attempt waited before it started (ADR
+// new-pod-usage): since its task was last made pending (submitted, woken
+// for its next attempt), and of that how long its pool was full. A wait
+// for anything else (admission, a task it runs after, a start that failed)
+// is the difference. Pool is the pool it was counted in ("" the main one).
+type Queued struct {
+	Pool      string `json:"pool,omitempty"`
+	PendingMS int64  `json:"pending_ms"`
+	PlaceMS   int64  `json:"place_ms"`
 }

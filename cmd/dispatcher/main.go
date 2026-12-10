@@ -124,6 +124,11 @@ dispatcher limits [--pace] [--json]       each account's price of a point of eac
                                           measured from what was spent while its readings moved; resets made outside
                                           the installation; --pace: what the strongest model's pace would allow (shadow);
                                           prices and target as this client's DISPATCHER_LIMITS_PRICES and _TARGET say
+dispatcher usage pods|pressure|waits [--window 24h|--since T [--until T]] [--by kind,agent] [--json]
+                                          the owner's and the readers': what the node's pods used (memory working set
+                                          and CPU, median, 95th percentile and most, by kind and agent), each node's
+                                          pressure by hour against the pods that ran, and the waits for a place in a
+                                          pool, to be scheduled and for a build slot (ADR new-pod-usage)
 
 The session lifecycle's tasks (ADR 0099; only where an agent's entry says lifecycle: sessions):
 dispatcher task create 'TITLE' --done 'CRITERION' [--brief 'TEXT'|-] [--agent A] [--tier T|--model M] [--effort LEVEL]
@@ -391,7 +396,7 @@ func run(ctx context.Context, args []string) error {
 		return deployed(ctx, mc, nil, nil, os.Stdin)
 	}
 	c := &api.Client{URL: os.Getenv("DISPATCHER_URL"), Token: os.Getenv("DISPATCHER_TOKEN")}
-	if c.Token == "" && (args[0] == "status" || args[0] == "log" || args[0] == "plan" || args[0] == "limits" || args[0] == "notices") {
+	if c.Token == "" && (args[0] == "status" || args[0] == "log" || args[0] == "plan" || args[0] == "limits" || args[0] == "notices" || args[0] == "usage") {
 		// What is read, an agent the installation names as a reader reads
 		// too, by its pod's own token (dispatcher.readers).
 		mc, err := client()
@@ -433,6 +438,8 @@ func run(ctx context.Context, args []string) error {
 		return planCmd(ctx, c, flags)
 	case "limits":
 		return limitsCmd(ctx, c, flags)
+	case "usage":
+		return usageCmd(ctx, c, pos, flags, os.Stdout)
 	case "deployed":
 		return deployed(ctx, c, pos, flags, os.Stdin)
 	case "dump":
@@ -1052,6 +1059,16 @@ func serve(ctx context.Context) error {
 			go w.Run(work)
 		}
 	}
+	// What the node's pods use, the nodes' pressure and how long pods
+	// waited to be scheduled (ADR new-pod-usage).
+	if os.Getenv("DISPATCHER_USAGE") == "on" {
+		if w, err := podUsageWatch(os.Getenv, d, d, kubeClient, logger); err != nil {
+			logger.Error("the pods' usage is not recorded", "error", err)
+		} else {
+			go w.Run(work)
+			logger.Info("recording each pod's memory and CPU and each node's pressure every minute", "sandbox", w.Sandbox)
+		}
+	}
 	var messages *message.Service
 	if cluster.Client != nil {
 		messages = &message.Service{Store: d, Cluster: cluster, Context: contextName, Namespace: namespace, JobName: kube.JobName,
@@ -1227,7 +1244,7 @@ func serve(ctx context.Context) error {
 	if _, err := tiersOf(work, lifecycle, lifeRunner, logger); err != nil {
 		return err
 	}
-	srv := &api.Server{Lifecycle: lifecycle, Runner: lifeRunner, Readers: readers, ReadingAgent: readingAgent, AccountAgents: accountAgents, ProofAgents: proofAgents, ModelAccounts: modelAccounts, Store: d, Tokens: tokens, OwnerSHA256: ownerSHA256, Check: check, Log: logger, Messages: messages, Verify: verify, Improve: list, Budget: priorities, Outside: outside, ProxyLimits: proxyLimits,
+	srv := &api.Server{Lifecycle: lifecycle, Runner: lifeRunner, Readers: readers, ReadingAgent: readingAgent, AccountAgents: accountAgents, ProofAgents: proofAgents, ModelAccounts: modelAccounts, Store: d, Tokens: tokens, OwnerSHA256: ownerSHA256, Check: check, Log: logger, Messages: messages, Verify: verify, Improve: list, Budget: priorities, Outside: outside, ProxyLimits: proxyLimits, PodUsage: d,
 		Dump: func(ctx context.Context, f *os.File) error {
 			args := []string{"--no-owner", "--no-privileges", "--format=plain"}
 			if dbURL != "" {

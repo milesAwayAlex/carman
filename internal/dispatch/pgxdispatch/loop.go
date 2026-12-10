@@ -226,7 +226,7 @@ func (w *wtx) wake(t waiter, wk dispatch.Wake) error {
 	name := dispatch.AttemptName(t.id, t.attempt)
 	_, err := w.exec(`UPDATE tasks SET state = 'pending', attempt = attempt + 1, wake = $2,
 		wait = NULL, wait_type = NULL, wait_subject = NULL, wait_deadline = NULL, wait_after = NULL,
-		reason = '', reason_detail = '' WHERE id = $1`, t.id, mustJSON(wk))
+		reason = '', reason_detail = ''`+w.pendingFrom()+` WHERE id = $1`, t.id, mustJSON(wk))
 	if err != nil {
 		return err
 	}
@@ -583,7 +583,7 @@ func (d *Dispatcher) startWhatCan(ctx context.Context) (time.Duration, error) {
 		return again, nil
 	}
 	return again, d.write(ctx, func(w *wtx) error {
-		_, err := w.exec(`UPDATE tasks SET reason = 'limit', reason_detail = ''
+		_, err := w.exec(`UPDATE tasks SET reason = 'limit', reason_detail = ''`+w.limitFrom()+`
 			WHERE id = ANY($1) AND state = 'pending'`, limited)
 		return err
 	})
@@ -591,7 +591,7 @@ func (d *Dispatcher) startWhatCan(ctx context.Context) (time.Duration, error) {
 
 func (d *Dispatcher) setReason(ctx context.Context, c candidate, kind dispatch.ReasonKind, detail string) error {
 	return d.write(ctx, func(w *wtx) error {
-		_, err := w.exec(`UPDATE tasks SET reason = $3, reason_detail = $4
+		_, err := w.exec(`UPDATE tasks SET reason = $3, reason_detail = $4`+w.limitEnds()+`
 			WHERE id = $1 AND state = 'pending' AND attempt = $2
 			  AND (reason, reason_detail) IS DISTINCT FROM ($3, $4)`, c.spec.ID, c.attempt, string(kind), detail)
 		return err
@@ -645,18 +645,22 @@ func (d *Dispatcher) claim(ctx context.Context, c candidate) (dispatch.Attempt, 
 func (d *Dispatcher) recordStart(ctx context.Context, a dispatch.Attempt, serr error) error {
 	return d.write(ctx, func(w *wtx) error {
 		if serr != nil {
-			_, err := w.exec(`UPDATE tasks SET starting_by = NULL, reason = 'start-failed', reason_detail = $4
+			_, err := w.exec(`UPDATE tasks SET starting_by = NULL, reason = 'start-failed', reason_detail = $4`+w.limitEnds()+`
 				WHERE id = $1 AND attempt = $2 AND state = 'pending' AND starting_by = $3`,
 				a.Task.ID, a.Number, d.id, serr.Error())
 			return err
 		}
+		queued, err := w.queued(a, d.cfg.PoolOf(a.Task))
+		if err != nil {
+			return err
+		}
 		n, err := w.exec(`UPDATE tasks SET state = 'running', starting_by = NULL, started_at = $4, wake = NULL,
-				reason = '', reason_detail = ''
+				reason = '', reason_detail = ''`+w.pendingEnds()+`
 			WHERE id = $1 AND attempt = $2 AND state = 'pending' AND starting_by = $3`,
 			a.Task.ID, a.Number, d.id, w.now)
 		if err != nil || n == 0 {
 			return err
 		}
-		return w.transition(dispatch.TypeStarted, a.Task.ID, a.Name, dispatch.Transition{Attempt: a.Name})
+		return w.transition(dispatch.TypeStarted, a.Task.ID, a.Name, dispatch.Transition{Attempt: a.Name, Queued: queued})
 	})
 }
