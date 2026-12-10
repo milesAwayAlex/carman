@@ -198,6 +198,43 @@ func (s *Service) followUp(ctx context.Context, task, by, msg string, charge boo
 	return resumed, resumed != "", nil
 }
 
+// FollowUpOf is the follow-up of a session's task that took a message:
+// the one it asked, or else the one on when it came (at), which it reached
+// as a running session; ended or not (Ended zero). False where none did
+// (ADR new-dreamer-answers: what became of the dreamer's work on the
+// answer that counted).
+func (s *Service) FollowUpOf(ctx context.Context, session, msg string, at time.Time) (FollowUp, bool, error) {
+	ss, ok, err := s.Store.Session(ctx, session)
+	if err != nil || !ok {
+		return FollowUp{}, false, err
+	}
+	t, ok, err := s.Store.Task(ctx, ss.Task)
+	if err != nil || !ok {
+		return FollowUp{}, false, err
+	}
+	all := append([]FollowUp{}, t.FollowUps...)
+	for _, id := range t.Sessions {
+		x, ok, err := s.Store.Session(ctx, id)
+		if err != nil {
+			return FollowUp{}, false, err
+		}
+		if ok && x.FollowUp != nil {
+			all = append(all, *x.FollowUp)
+		}
+	}
+	for _, fu := range all {
+		if fu.Message == msg {
+			return fu, true, nil
+		}
+	}
+	for _, fu := range all {
+		if !fu.At.After(at) && (fu.Ended.IsZero() || !fu.Ended.Before(at)) {
+			return fu, true, nil
+		}
+	}
+	return FollowUp{}, false, nil
+}
+
 // EndFollowUp ends the follow-up a session answers, if one is on and the
 // session has no pod (but at its budget, cut): its outcome goes on its
 // task's FollowUps, and the session ends again, its tiers going on from

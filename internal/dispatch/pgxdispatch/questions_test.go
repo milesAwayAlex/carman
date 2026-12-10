@@ -21,6 +21,23 @@ type answeringLifecycle struct {
 	closes   []string          // answers that resumed the dreamer as counting
 	ends     []string          // messages whose answering task was ended, and how
 	failMake bool              // no task is made of a message
+	// followed: what became of the dreamer's work on an answer, by the
+	// answer's ID: "on", "none" (no follow-up took it), or how it ended
+	// and why; answered where not said.
+	followed map[string][2]string
+}
+
+func (a *answeringLifecycle) AnswerFollowUp(_ context.Context, session, answer string, _ time.Time) (string, string, bool, error) {
+	f, ok := a.followed[answer]
+	switch {
+	case !ok:
+		return "answered", "", true, nil
+	case f[0] == "on":
+		return "", "", true, nil
+	case f[0] == "none":
+		return "", "", false, nil
+	}
+	return f[0], f[1], true, nil
 }
 
 func (a *answeringLifecycle) Runs(agent string) bool { return agent == "life" || agent == "dreamer" }
@@ -270,7 +287,7 @@ func newQuestionsBench(t *testing.T) *questionsBench {
 	cl.agents["life"] = message.AgentInfo{Name: "life", Class: "agent-life", Deadline: time.Hour}
 	cl.agents["dreamer"] = message.AgentInfo{Name: "dreamer", Class: "dreamer", Deadline: time.Hour}
 	lc := &answeringLifecycle{fakeLifecycle: &fakeLifecycle{ended: map[string]bool{}, finished: map[string]bool{}, refuse: map[string]string{}, timeout: time.Hour},
-		of: map[string]string{}}
+		of: map[string]string{}, followed: map[string][2]string{}}
 	s.Lifecycle = lc
 	s.Questions = message.Questions{Answerer: "life", PerDay: 10, Budget: 1_000_000, WithinMinutes: 60}
 	s.Writers = map[string][]string{"life": {"dreamer"}}
@@ -390,5 +407,82 @@ func TestR2AnAnsweringRunThatGaveNoAnswerIsNotTheAnswer(t *testing.T) {
 	// A late answer of the silent one's session waits.
 	if res, err := b.s.Send(ctx, a1, "sess-a1", "", "1. Settled after all.", silent.ID); err != nil || len(b.lc.closes) != 1 {
 		t.Errorf("an answer after the questions went on: %+v %v, closes %v", res, err, b.lc.closes)
+	}
+}
+
+// TestR2TheRemainderAfterACountedAnswerReachesTheOwner (ADR
+// new-dreamer-answers; second review, S-A): after the answer that counts,
+// the dreamer's work on it is followed. While it is on, nothing; ended as
+// answered, nothing (it sent the owner what was left, or had nothing
+// left). Cut or failed, the owner has the questions as the dreamer wrote
+// them, once, saying so; and where no follow-up took the answer, the same
+// once half an hour has passed. Before the deadline as well as after it.
+func TestR2TheRemainderAfterACountedAnswerReachesTheOwner(t *testing.T) {
+	b := newQuestionsBench(t)
+	ctx := context.Background()
+	type asked struct {
+		q message.Message
+		c message.Caller
+		s string
+	}
+	var qs []asked
+	for _, s := range []string{"sess-on", "sess-done", "sess-cut", "sess-none"} {
+		q, c := b.ask(t, s)
+		qs = append(qs, asked{q, c, s})
+	}
+	b.finish(t)
+	answers := map[string]string{}
+	for _, a := range qs {
+		res, err := b.s.Send(ctx, a.c, a.s, "", "1. Settled: values.yaml:242.", a.q.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		answers[a.s] = res.ID
+		b.lc.finished["sess-dream"] = true // each follow-up ends before the next answer
+	}
+	if len(b.lc.closes) != 4 {
+		t.Fatalf("answers that counted: %v", b.lc.closes)
+	}
+	b.lc.followed[answers["sess-on"]] = [2]string{"on"}
+	b.lc.followed[answers["sess-cut"]] = [2]string{"cut", "its budget, 5000000 weighted tokens, is spent"}
+	b.lc.followed[answers["sess-none"]] = [2]string{"none"}
+	due := func() {
+		t.Helper()
+		for range 2 {
+			if err := b.s.QuestionsDue(ctx); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	sent := func(q message.Message) int {
+		recs, _ := b.inst.OfTypeAbout(ctx, message.TypeSent, "own-"+q.ID)
+		return len(recs)
+	}
+
+	due()
+	b.toOwner(t, qs[2].q, "was cut before it was known to have sent you what is left (its budget, 5000000 weighted tokens, is spent)")
+	for _, a := range []asked{qs[0], qs[1], qs[3]} {
+		if n := sent(a.q); n != 0 {
+			t.Errorf("questions of %s sent on to the owner %d times at once", a.s, n)
+		}
+	}
+	// Half an hour on: none took the answer.
+	*b.now = b.now.Add(31 * time.Minute)
+	due()
+	b.toOwner(t, qs[3].q, "resumed no work of the dreamer's")
+	// The one on ends as answered, past the deadline: nothing more.
+	*b.now = b.now.Add(time.Hour)
+	delete(b.lc.followed, answers["sess-on"])
+	due()
+	for _, a := range qs[:2] {
+		if n := sent(a.q); n != 0 {
+			t.Errorf("questions of %s, whose follow-up answered, sent on to the owner %d times", a.s, n)
+		}
+	}
+	b.toOwner(t, qs[2].q, "was cut")
+	for _, a := range qs {
+		if recs, _ := b.inst.OfTypeAbout(ctx, message.TypeQuestionsFollowed, a.q.ID); len(recs) != 1 {
+			t.Errorf("what became of %s's answer recorded %d times", a.s, len(recs))
+		}
 	}
 }

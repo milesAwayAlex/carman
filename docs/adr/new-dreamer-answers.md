@@ -230,8 +230,19 @@ the answerer), once, with why, in each of these cases:
 - the answering run stopped at the plan's usage limit, or ended its turn
   without saying anything, before it answered;
 - the answer that counts does not resume the dreamer;
-- no answer came by the deadline. At the deadline the dispatcher's
-  minute's look also ends the answering task if it is still open: done
+- the dreamer's work on the answer that counted did not end as
+  answered: its follow-up was cut (its budget, a limit) or failed, or no
+  follow-up of its task took the answer within half an hour. The
+  dispatcher reads how the follow-up ended from the dreamer's task's
+  record (the follow-up the answer asked, or the one on when it came,
+  which it reached running), on the same 30-second look, before the
+  deadline as after it, and records what it found once
+  (`message.questions.followed`). It cannot tell what the dreamer sent
+  before it stopped, so the owner may have part of it twice; none of it
+  is lost. A follow-up that ended as answered had its say: with nothing
+  left, it sends nothing;
+- no answer came by the deadline. At the deadline the router's
+  30-second look also ends the answering task if it is still open: done
   where its answer was taken, failed where it was not. The task's own
   deadline asks its session to wrap up first, as for any task.
 
@@ -318,12 +329,6 @@ that, ADR 0044). The cost is the follow-up's spend, which is bounded by
 
 ## Not built
 
-- **A remainder the dreamer fails to send.** If the follow-up fails
-  before it sends the owner what is left, nothing sends it. The answer
-  and the follow-up are in the dispatcher's log, and the follow-up's end
-  is on the task's record (`followups`), but no notice is raised. The
-  dispatcher could watch for a follow-up that ends without a message to
-  the owner. Later work.
 - **A verified observation by an agent.** `cmem note --evidence` is
   always unverified: only a passed task record or a person verifies. The
   answerer writes no notes.

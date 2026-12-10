@@ -25,10 +25,19 @@ const (
 	// message.questions.closed/MESSAGE): the answer that counts, or their
 	// going on to the owner. The first to claim it wins.
 	TypeQuestionsClosed = "message.questions.closed"
+	// TypeQuestionsFollowed records, once, what became of the dreamer's
+	// work on the answer that counted (ID message.questions.followed/
+	// MESSAGE): its follow-up answered (it sent the owner what was left,
+	// or had nothing left), or the questions went on to the owner because
+	// it was cut, failed, or none took the answer.
+	TypeQuestionsFollowed = "message.questions.followed"
 
 	// DefaultQuestionsWithin is how long the answering agent has, where
 	// the installation does not say.
 	DefaultQuestionsWithin = 2 * time.Hour
+	// answerTaken is how long after the answer that counted no follow-up
+	// of the dreamer's having taken it is taken for none.
+	answerTaken = 30 * time.Minute
 )
 
 // Questions says where the dreamer's questions for the owner go first
@@ -62,6 +71,8 @@ type questionsRouted struct {
 type questionsClosed struct {
 	Answer string `json:"answer,omitempty"`
 	Owner  string `json:"owner,omitempty"`
+	// At is when, the record's time.
+	At time.Time `json:"-"`
 }
 
 // toAnswerer readies the dreamer's questions for the owner to go to the
@@ -171,6 +182,14 @@ type ofMessage interface {
 	OfMessage(ctx context.Context, session, msg string) (bool, error)
 }
 
+// answerFollower is what a lifecycle can say of the dreamer's work on the
+// answer that counted: how the follow-up of its session's task that took
+// the answer went: on (""), or how it ended (answered, cut, failed) and
+// why; false where none took it.
+type answerFollower interface {
+	AnswerFollowUp(ctx context.Context, session, answer string, at time.Time) (outcome, why string, found bool, err error)
+}
+
 // questionsEnder is what a lifecycle can do for questions closed: end
 // the answering agent's task made of them, if it is still open.
 type questionsEnder interface {
@@ -226,6 +245,7 @@ func (s *Service) questionsClosedBy(ctx context.Context, id string) (questionsCl
 	}
 	var c questionsClosed
 	_ = json.Unmarshal(recs[0].Data, &c)
+	c.At = recs[0].Time
 	return c, true, nil
 }
 
@@ -284,7 +304,9 @@ const questionsLooked = 7 * 24 * time.Hour
 // QuestionsDue sends the owner the dreamer's questions whose answer is
 // past due and did not come (ADR new-dreamer-answers), and ends the
 // answering agent's task made of them where it is still open, answered or
-// not: its time is up.
+// not: its time is up. Of questions an answer closed, it sends them on to
+// the owner where the dreamer's work on that answer did not end as
+// answered (followAnswer).
 func (s *Service) QuestionsDue(ctx context.Context) error {
 	recs, err := s.Store.Last(ctx, TypeQuestionsRouted, 200)
 	if err != nil {
@@ -293,12 +315,20 @@ func (s *Service) QuestionsDue(ctx context.Context) error {
 	now := s.now()
 	for _, r := range recs {
 		var q questionsRouted
-		if json.Unmarshal(r.Data, &q) != nil || q.Due.IsZero() || q.Due.After(now) || now.Sub(q.Due) > questionsLooked {
+		if json.Unmarshal(r.Data, &q) != nil || q.Due.IsZero() || now.Sub(q.Due) > questionsLooked {
 			continue
 		}
 		by, closed, err := s.questionsClosedBy(ctx, r.Subject)
 		if err != nil {
 			return err
+		}
+		if closed && by.Answer != "" {
+			if err := s.followAnswer(ctx, r.Subject, by); err != nil {
+				return err
+			}
+		}
+		if q.Due.After(now) {
+			continue
 		}
 		why := fmt.Sprintf("the answering agent %s gave no answer by %s", q.Answerer, q.Due.UTC().Format(time.RFC3339))
 		if !closed {
@@ -331,4 +361,65 @@ func (s *Service) QuestionsDue(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// followAnswer looks, once it can tell, at what became of the dreamer's
+// work on the answer that closed its questions (ADR new-dreamer-answers;
+// second review, S-A). The answer resumed the dreamer's session as a
+// follow-up, which acts on it and sends the owner what is left. A
+// follow-up that ended as answered had its say: with nothing left it
+// sends nothing. One that was cut (its budget, a limit) or failed, or no
+// follow-up having taken the answer within answerTaken, sends the owner
+// the questions as the dreamer wrote them, once: the dispatcher cannot
+// tell what of them the dreamer sent before it stopped, so the owner may
+// have part of it twice, but none of it is lost.
+func (s *Service) followAnswer(ctx context.Context, id string, by questionsClosed) error {
+	f, ok := s.Lifecycle.(answerFollower)
+	if !ok {
+		return nil
+	}
+	if done, err := s.Store.OfTypeAbout(ctx, TypeQuestionsFollowed, id); err != nil || len(done) > 0 {
+		return err
+	}
+	orig, ok, err := s.message(ctx, id)
+	if err != nil || !ok {
+		return err
+	}
+	kind, session := Split(orig.From)
+	if kind != "session" {
+		return nil
+	}
+	outcome, why, found, err := f.AnswerFollowUp(ctx, session, by.Answer, by.At)
+	if err != nil {
+		if s.Log != nil {
+			s.Log.Warn("what became of the dreamer's work on an answer could not be read", "message", id, "answer", by.Answer, "error", err)
+		}
+		return nil
+	}
+	var owner string
+	switch {
+	case found && outcome == "":
+		return nil // on
+	case found && outcome == "answered":
+	case found:
+		owner = fmt.Sprintf("the dreamer's work on the answering agent's answer %s was %s before it was known to have sent you what is left", by.Answer, outcome)
+		if why != "" {
+			owner += " (" + why + ")"
+		}
+		owner += "; what it sent you before that, if anything, came first"
+	case s.now().Sub(by.At) < answerTaken:
+		return nil // the follow-up is still being made
+	default:
+		outcome = "none"
+		owner = fmt.Sprintf("the answering agent's answer %s resumed no work of the dreamer's that the dispatcher can see", by.Answer)
+	}
+	if owner != "" {
+		if err := s.questionsToOwner(ctx, orig, owner); err != nil {
+			return err
+		}
+	}
+	data, _ := json.Marshal(map[string]string{"answer": by.Answer, "outcome": outcome, "owner": owner})
+	_, err = s.Store.Claim(ctx, dispatch.Event{ID: TypeQuestionsFollowed + "/" + id, Type: TypeQuestionsFollowed, Source: Source,
+		Subject: id, Time: s.now().UTC(), Data: data})
+	return err
 }

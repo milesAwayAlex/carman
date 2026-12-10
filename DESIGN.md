@@ -1345,7 +1345,9 @@ which are the weakest parts. Three things are meant to keep that manageable:
   no answer came by the deadline, when the answering task still open is
   ended too; also where the answering run stopped at the usage limit or
   said nothing (never sent again; its words are not the answer), while
-  a turn that failed otherwise leaves them open for the answer to come. The dreamer
+  a turn that failed otherwise leaves them open for the answer to come. After the answer that counted, the dreamer's follow-up on it is
+  followed: cut, failed, or none having taken the answer, the owner has
+  the questions as well (`message.questions.followed`). The dreamer
   checks the evidence, acts on what it checked, and sends the owner what
   is left in one message, which his reply answers as before. An agent's
   answer is never recorded as his word.

@@ -20,8 +20,9 @@ import (
 // that counts resumes the dreamer's finished session even when the
 // answering task has spent its budget, as the dreamer's own follow-up of
 // the whole followUpBudget, charged to no open task; the same answer, not
-// counted, is refused as any agent's answer is. Once its time has passed,
-// the answering task still open is ended.
+// counted, is refused as any agent's answer is. The records say what
+// became of the dreamer's work on it (on, then how it ended). Once its
+// time has passed, the answering task still open is ended.
 func TestR2TheAnsweringTaskIsTheDispatchersAndItsAnswerIsNotChargedToIt(t *testing.T) {
 	ctx := context.Background()
 	w := &sessionRunning{cfg: runner.Config{Agents: map[string]bool{"dreamer": true, "answerer": true}}}
@@ -79,6 +80,21 @@ func TestR2TheAnsweringTaskIsTheDispatchersAndItsAnswerIsNotChargedToIt(t *testi
 	ss, _, _ := rec.Session(ctx, dreamer)
 	if f := ss.FollowUp; f == nil || f.Charged != "" || f.Budget != 5_000_000 || f.By != answer.From {
 		t.Fatalf("the dreamer's follow-up: %+v, want charged to nobody with the whole follow-up budget", f)
+	}
+
+	// What became of the dreamer's work on it: on, then cut; an
+	// answer no follow-up took is none's.
+	if outcome, _, found, err := w.AnswerFollowUp(ctx, dreamer, answer.ID, time.Now()); err != nil || !found || outcome != "" {
+		t.Errorf("the follow-up on: %q %v %v", outcome, found, err)
+	}
+	if _, found, _ := rec.FollowUpOf(ctx, dreamer, "1209-2320-dddddd", time.Now().Add(-time.Hour)); found {
+		t.Error("an answer no follow-up took was found taken")
+	}
+	if ended, err := rec.EndFollowUp(ctx, dreamer, records.FollowUpCut); err != nil || !ended {
+		t.Fatalf("the follow-up did not end: %v %v", ended, err)
+	}
+	if outcome, _, found, err := w.AnswerFollowUp(ctx, dreamer, answer.ID, time.Now()); err != nil || !found || outcome != records.FollowUpCut {
+		t.Errorf("the follow-up ended: %q %v %v", outcome, found, err)
 	}
 
 	// Its time passes with the task open: it is ended, done as answered.

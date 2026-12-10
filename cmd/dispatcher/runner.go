@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -318,6 +319,22 @@ func (w *sessionRunning) OfMessage(ctx context.Context, session, msg string) (bo
 		return false, retryable(err)
 	}
 	return ss.Task == TaskOfMessage(msg), nil
+}
+
+// AnswerFollowUp says how the dreamer's work on the answer that counted
+// went (ADR new-dreamer-answers): the follow-up of its session's task that
+// took the answer, on ("") or how it ended (answered, cut, failed) and why
+// where it was cut or failed; false where none took it.
+func (w *sessionRunning) AnswerFollowUp(ctx context.Context, session, answer string, at time.Time) (string, string, bool, error) {
+	rec := w.records.Load()
+	if rec == nil {
+		return "", "", false, w.notReady()
+	}
+	fu, ok, err := rec.FollowUpOf(ctx, session, answer, at)
+	if err != nil || !ok || fu.Ended.IsZero() {
+		return "", "", ok, err
+	}
+	return fu.Outcome, cmp.Or(fu.Cut, fu.Failed), true, nil
 }
 
 // EndQuestions ends the answering agent's task made of the dreamer's
