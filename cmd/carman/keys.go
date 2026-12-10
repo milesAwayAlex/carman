@@ -26,12 +26,18 @@ import (
 // (a pseudo-terminal) that this program passes the keys on to, reading
 // them as they go.
 
-// submits reads what is typed for the keys that submit a prompt: a
-// carriage return (Enter), but not inside a bracketed paste, nor right
-// after an escape (Meta or Option with Enter, a new line in the prompt),
-// nor inside a string the terminal sends of itself (an answer to what
-// was asked of it: OSC, DCS, APC, PM or SOS, up to its ST or BEL). An
-// escape that ends what was read at once is the Escape key alone.
+// submits reads what is typed for the keys that submit a prompt he
+// typed: a carriage return (Enter), but not inside a bracketed paste,
+// nor right after an escape (Meta or Option with Enter, a new line in the
+// prompt), nor right after a backslash (the harness's new line), nor
+// inside a string the terminal sends of itself (an answer to what was
+// asked of it: OSC, DCS, APC, PM or SOS, up to its ST or BEL); and only
+// where printable input (typed or pasted) came since the Enter before,
+// on a line that does not begin with `/`, `!` or `#` (a command, a shell
+// line, a note: no prompt). So an Enter in a dialog, a menu or a picker
+// chosen by arrows, at an empty prompt, or on a prompt recalled from
+// history unchanged, is not one (ADR new-root-giver). An escape that
+// ends what was read at once is the Escape key alone.
 type submits struct {
 	esc, inCSI, paste bool
 	csi               []byte
@@ -39,6 +45,10 @@ type submits struct {
 	// it, strLen how long it has been (one that does not end is let go).
 	inStr, strEsc bool
 	strLen        int
+	// line is how many characters were typed since the Enter before,
+	// less those rubbed out; first the first of them, last the latest.
+	line        int
+	first, last byte
 }
 
 // maxStr is how long a terminal's string may be before what follows is
@@ -76,7 +86,27 @@ func (k *submits) scan(b []byte) (n int) {
 		case c == 0x1b:
 			k.esc = true
 		case c == '\r' && !k.paste:
-			n++
+			if k.last == '\\' {
+				// A new line in the prompt, the backslash rubbed out.
+				k.rubOut()
+				continue
+			}
+			if k.line > 0 && k.first != '/' && k.first != '!' && k.first != '#' {
+				n++
+			}
+			k.line, k.first, k.last = 0, 0, 0
+		case c == 0x7f || c == 0x08:
+			k.rubOut()
+		case c == 0x15 || c == 0x03:
+			// Ctrl-U or Ctrl-C: the line is cleared.
+			k.line, k.first, k.last = 0, 0, 0
+		case c >= 0x20 && (c < 0x80 || c >= 0xc0):
+			// A character (a UTF-8 one counted once, at its first byte).
+			if k.line == 0 {
+				k.first = c
+			}
+			k.line++
+			k.last = c
 		}
 	}
 	// An escape, or the start of a terminal's string, that ends what was
@@ -84,6 +114,17 @@ func (k *submits) scan(b []byte) (n int) {
 	// answer comes whole.
 	k.esc, k.inStr = false, false
 	return n
+}
+
+// rubOut is a character rubbed out of the line.
+func (k *submits) rubOut() {
+	if k.line > 0 {
+		k.line--
+	}
+	k.last = 0
+	if k.line == 0 {
+		k.first = 0
+	}
 }
 
 // keySayer says the keys to the dispatcher, one call each, beside what is

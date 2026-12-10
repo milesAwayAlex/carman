@@ -14,31 +14,53 @@ import (
 	"time"
 )
 
-// TestR9TheKeysThatSubmitAPrompt (ADR new-root-giver): Enter submits; a
-// return inside a bracketed paste, Meta or Option with Enter (a new line
-// in the prompt) and the keys around it do not; a paste may come in
-// several reads.
+// TestR9TheKeysThatSubmitAPrompt (ADR new-root-giver): Enter submits a
+// line typed or pasted since the Enter before; a return inside a
+// bracketed paste, Meta or Option with Enter, or a backslash and Enter (a
+// new line in the prompt), and the keys around it do not; a paste may
+// come in several reads. An Enter with nothing typed before it (a
+// dialog's, a menu's, an empty prompt's, a prompt recalled from history)
+// and one on a line that begins with /, ! or # (a command, a shell line,
+// a note) is not one.
 func TestR9TheKeysThatSubmitAPrompt(t *testing.T) {
 	for _, c := range []struct {
 		reads []string
 		want  int
 	}{
-		{[]string{"\r"}, 1},
 		{[]string{"look at PR 5\r"}, 1},
 		{[]string{"a\rb\r"}, 2},
-		{[]string{"\x1b[A\r"}, 1},
+		{[]string{"l", "o", "o", "k", "\r"}, 1},
 		{[]string{"\x1b\r"}, 0},
-		{[]string{"\x1b", "\r"}, 1},
+		{[]string{"a\x1b\r", "b\r"}, 1},
+		{[]string{"a\x1b", "\r"}, 1},
 		{[]string{"\x1b[200~one\rtwo\r\x1b[201~"}, 0},
 		{[]string{"\x1b[200~one\r", "two\r", "\x1b[201~", "\r"}, 1},
-		{[]string{"\n"}, 0},
-		{[]string{"\x1b[13;2u"}, 0},
+		{[]string{"x\n"}, 0},
+		{[]string{"x\x1b[13;2u"}, 0},
+		{[]string{"one\\\rtwo\r"}, 1},
+		{[]string{"héllo\r"}, 1},
 		// A terminal's answers: a CR in their strings is not typed.
-		{[]string{"\x1bP>|term(1.0)\r\x1b\\\r"}, 1},
+		{[]string{"x\x1bP>|term(1.0)\r\x1b\\\r"}, 1},
 		{[]string{"\x1b]11;rgb:0000/0000/0000\r\x07"}, 0},
 		{[]string{"\x1b_G;ok\r\x1b\\"}, 0},
-		// Meta or Option with P, then Enter: typed.
-		{[]string{"\x1bP", "\r"}, 1},
+		// Meta or Option with P, then Enter: nothing typed on the line.
+		{[]string{"\x1bP", "\r"}, 0},
+		// Nothing typed: a dialog's, a menu's or an empty prompt's Enter.
+		{[]string{"\r"}, 0},
+		{[]string{"\x1b[B\r", "\x1b[A\x1b[A\r"}, 0},
+		{[]string{"hello\r", "\r"}, 1},
+		// A prompt recalled from history, unchanged.
+		{[]string{"\x1b[A\r"}, 0},
+		// Rubbed out, cleared.
+		{[]string{"ab\x7f\x7f\r"}, 0},
+		{[]string{"abc\x15\r"}, 0},
+		{[]string{"abc\x03\r"}, 0},
+		{[]string{"x\x7f/model\r"}, 0},
+		// A command, a shell line, a note.
+		{[]string{"/model\r", "!ls\r", "#remember this\r"}, 0},
+		{[]string{"/clear\r", "now this\r"}, 1},
+		{[]string{"\x1b[200~/not typed\x1b[201~\r"}, 0},
+		{[]string{"\x1b[200~pasted\x1b[201~\r"}, 1},
 	} {
 		var k submits
 		n := 0
