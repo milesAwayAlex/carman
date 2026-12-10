@@ -65,6 +65,9 @@ func TestR7_ARoomWaitIsToldToTheSession(t *testing.T) {
 	if !s.RoomSince.IsZero() || !strings.Contains(s.Waited, "12m0s for room") || !strings.Contains(s.Waited, "sessions.maxLive") || !strings.Contains(s.Waited, "nothing failed") {
 		t.Fatalf("after the wait: since %v, told %q", s.RoomSince, s.Waited)
 	}
+	if ms := roomOf(t, h, b); len(ms) != 1 || ms[0] != (12*time.Minute).Milliseconds() {
+		t.Fatalf("the room wait recorded: %v", ms)
+	}
 	h.pod("pb2", b)
 	reply, err := h.runner.Report(ctx, "builder", "pb2", Report{Session: b, Kind: KindPod, Lifecycle: Woken})
 	if err != nil {
@@ -89,6 +92,10 @@ func TestR7_ARoomWaitIsToldToTheSession(t *testing.T) {
 	}
 	if s, _, _ = h.records.Session(ctx, b); !strings.Contains(s.Waited, "7m0s for a place") || !strings.Contains(s.Waited, "sessions.maxRunning: 6") || strings.Contains(s.Waited, "for room") {
 		t.Fatalf("a wait in the pool: %q", s.Waited)
+	}
+	// With room at once: a room wait of 0, recorded.
+	if ms := roomOf(t, h, b); len(ms) != 2 || ms[1] != 0 {
+		t.Fatalf("the room waits recorded: %v", ms)
 	}
 	// One under a minute is not told.
 	h.pod("pb3", b)
@@ -131,6 +138,39 @@ func TestR7_AFirstStartThatWaitedForRoomIsTold(t *testing.T) {
 	if s, _, _ := h.records.Session(ctx, b.Sessions[0]); !strings.Contains(s.Waited, "This session's start waited 25m0s for room") {
 		t.Fatalf("the first session was told %q", s.Waited)
 	}
+	if ms := roomOf(t, h, b.Sessions[0]); len(ms) != 1 || ms[0] != (25*time.Minute).Milliseconds() {
+		t.Fatalf("the room wait recorded: %v", ms)
+	}
+}
+
+// roomOf is the room waits a session's lifecycle.session.starting events
+// record, in milliseconds, for the waits' read (ADR new-pod-usage); each
+// says its agent.
+func roomOf(t *testing.T, h *harness, session string) []int64 {
+	t.Helper()
+	var out []int64
+	for _, e := range h.mem.Events() {
+		if e.Type != records.SessionPrefix+"starting" || e.Subject != session {
+			continue
+		}
+		var d struct {
+			Detail struct {
+				Agent  string `json:"agent"`
+				RoomMS *int64 `json:"room_ms"`
+			} `json:"detail"`
+		}
+		if err := json.Unmarshal(e.Data, &d); err != nil {
+			t.Fatal(err)
+		}
+		if d.Detail.RoomMS == nil {
+			continue
+		}
+		if d.Detail.Agent != "builder" {
+			t.Errorf("a room wait of agent %q", d.Detail.Agent)
+		}
+		out = append(out, *d.Detail.RoomMS)
+	}
+	return out
 }
 
 // At a limit the session's wrap-up turn is not held for room, and its

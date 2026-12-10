@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"carman/internal/dispatch"
+	"carman/internal/dispatch/lifecycle/records"
 	"carman/internal/dispatch/podusage"
 )
 
@@ -299,11 +300,30 @@ func TestR10_UsageIsKeptRolledAndRead(t *testing.T) {
 	if err := d.RecordUsage(ctx, podusage.Record{At: now, Starts: st[2:]}); err != nil {
 		t.Fatal(err)
 	}
+	// A slot given at once has no waited_ms (slots.Record's omitempty):
+	// a wait of 0, not left out of the percentiles.
 	for i, ms := range []int{0, 0, 1000, 30000} {
-		b, _ := json.Marshal(map[string]any{"agent": "lead", "what": "pnpm run build", "waited_ms": ms})
+		data := map[string]any{"agent": "lead", "what": "pnpm run build", "waited_ms": ms}
+		if ms == 0 {
+			delete(data, "waited_ms")
+		}
+		b, _ := json.Marshal(data)
 		emit(t, d, dispatch.Event{ID: "slot-" + string(rune('a'+i)), Type: "slot.taken", Source: "test", Time: now.Add(time.Minute), Data: b})
 	}
 	emit(t, d, dispatch.Event{ID: "slot-left", Type: "slot.left", Source: "test", Time: now.Add(time.Minute), Data: []byte(`{}`)})
+	// Waits for room, as the runner records them on a session's start or
+	// wake; one that says nothing of it (a compaction, an older build) is
+	// not counted.
+	for i, detail := range []string{
+		`{"job":"j","lifecycle":"start","agent":"director","room_ms":1500000}`,
+		`{"job":"j","lifecycle":"wake","agent":"director","room_ms":0}`,
+		`{"job":"j","lifecycle":"wake","agent":"director","room_ms":200}`,
+		`{"job":"j","lifecycle":"wake","agent":"lead","room_ms":60000}`,
+		`{"job":"j","lifecycle":"compact"}`,
+	} {
+		emit(t, d, dispatch.Event{ID: "starting-" + string(rune('a'+i)), Type: records.SessionPrefix + "starting", Source: "test",
+			Subject: "s" + string(rune('a'+i)), Time: now.Add(time.Minute), Data: []byte(`{"task":"t","detail":` + detail + `}`)})
+	}
 	w, err = d.Waits(ctx, now.Add(-time.Hour), now.Add(time.Hour))
 	if err != nil {
 		t.Fatal(err)
@@ -313,6 +333,13 @@ func TestR10_UsageIsKeptRolledAndRead(t *testing.T) {
 	}
 	if len(w.Scheduling) != 1 || w.Scheduling[0].N != 3 || w.Scheduling[0].Max != 180 {
 		t.Errorf("scheduling: %+v", w.Scheduling)
+	}
+	if len(w.Room) == 2 {
+		w.Room[0].P50, w.Room[0].P95 = f64(w.Room[0].P50), f64(w.Room[0].P95)
+	}
+	if len(w.Room) != 2 || w.Room[0] != (podusage.RoomRow{Agent: "director", N: 3, Waited: 1, P50: 0.2, P95: 1350.02, Max: 1500}) ||
+		w.Room[1] != (podusage.RoomRow{Agent: "lead", N: 1, Waited: 1, P50: 60, P95: 60, Max: 60}) {
+		t.Errorf("room: %+v", w.Room)
 	}
 	if len(w.Slots) != 1 || w.Slots[0].N != 4 || w.Slots[0].P50 != 0.5 || w.Slots[0].Max != 30 || w.SlotsLeft != 1 || w.SlotsTaken != 4 {
 		t.Errorf("slots: %+v, left %d", w.Slots, w.SlotsLeft)

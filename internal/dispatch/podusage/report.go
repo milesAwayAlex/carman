@@ -139,6 +139,18 @@ type PlaceRow struct {
 	Pending WaitRow `json:"pending"`
 }
 
+// RoomRow is an agent's waits for room among its sessions with a pod
+// (sessions.maxLive): each start of a task's first session, and each
+// wake, as lifecycle.session.starting records them.
+type RoomRow struct {
+	Agent  string  `json:"agent"`
+	N      int     `json:"n"`
+	Waited int     `json:"waited"` // of N, those that waited a second or more
+	P50    float64 `json:"p50"`
+	P95    float64 `json:"p95"`
+	Max    float64 `json:"max"`
+}
+
 // Longest is one of the longest waits for a place.
 type Longest struct {
 	Task    string    `json:"task"`
@@ -153,7 +165,7 @@ type Longest struct {
 type UnscheduledRow struct {
 	Unscheduled
 	Scheduled time.Time `json:"scheduled,omitzero"`
-	// Gone is when it was no longer listed, not scheduled (deleted).
+	// Gone is when it was found deleted, or ended, before it was scheduled.
 	Gone time.Time `json:"gone,omitzero"`
 }
 
@@ -164,6 +176,8 @@ type WaitsReport struct {
 	// Place: each start of a dispatcher's task, by pool.
 	Place   []PlaceRow `json:"place"`
 	Longest []Longest  `json:"longest,omitempty"`
+	// Room: each session's start or wake, by agent.
+	Room []RoomRow `json:"room"`
 	// Scheduling: from a pod's making to its scheduling, by kind, of the
 	// namespaces read; those made in the window not scheduled yet, and
 	// those that went (deleted) unscheduled.

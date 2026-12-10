@@ -92,9 +92,8 @@ type SessionOf struct {
 	Task  string
 }
 
-// controller is the pod's controller as KIND/NAME: a ReplicaSet that a
-// Deployment made (its pods carry pod-template-hash, and its name is the
-// Deployment's with that hash) as the Deployment.
+// controller is the pod's controller as KIND/NAME (a ReplicaSet as
+// itself, not its Deployment).
 func controller(p Pod) string {
 	refs := p.Metadata.OwnerReferences
 	if len(refs) == 0 {
@@ -119,25 +118,33 @@ func ownerOf(p Pod, home string, makers map[string]Pod) Owner {
 	l := p.Metadata.Labels
 	o := Owner{Object: controller(p)}
 	if p.Metadata.Namespace != home {
+		// The maker, which the sandbox's admission policy writes, comes
+		// first: what else a sandbox pod's labels say, whoever made it
+		// wrote. A trial's pods name their trial (and, with no maker,
+		// their agent) themselves (ADR 0113), as its meter reads them.
+		o.Kind, o.Trial = KindSandbox, l[labelTrial]
+		if o.Trial != "" {
+			o.Kind = KindTrial
+		}
 		switch {
-		case l[labelTrial] != "":
-			// A trial's pods name their trial and agent themselves (ADR
-			// 0113), as its meter reads them.
-			o.Kind, o.Trial, o.Agent = KindTrial, l[labelTrial], l[labelAgent]
 		case l[LabelMadeBy] != "":
-			o.Kind = KindSandbox
 			maker, ok := makers[l[LabelMadeBy]]
 			if !ok {
 				o.Unknown = UnknownMakerGone
 				return o
 			}
 			m := ownerOf(maker, home, nil)
-			o.Agent, o.Session, o.Trial = m.Agent, m.Session, m.Trial
-			if o.Agent == "" && o.Session == "" && o.Trial == "" {
+			o.Agent, o.Session = m.Agent, m.Session
+			if o.Trial == "" {
+				o.Trial = m.Trial
+			}
+			if o.Agent == "" && o.Session == "" && m.Trial == "" {
 				o.Unknown = "its maker pod is " + m.Kind + " " + m.Object
 			}
+		case o.Trial != "":
+			o.Agent = l[labelAgent]
 		default:
-			o.Kind, o.Unknown = KindSandbox, UnknownNoMaker
+			o.Unknown = UnknownNoMaker
 		}
 		return o
 	}

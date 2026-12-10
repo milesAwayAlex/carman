@@ -49,6 +49,16 @@ func (k kubePods) Pods(ctx context.Context, namespace string) ([]podusage.Pod, e
 	if namespace == k.c.Namespace && k.c.Selector != "" {
 		q.Set("labelSelector", k.c.Selector)
 	}
+	return k.list(ctx, namespace, q)
+}
+
+// Named lists the pod of the name whatever its phase: by a list, which
+// is the only right the sandbox gives.
+func (k kubePods) Named(ctx context.Context, namespace, name string) ([]podusage.Pod, error) {
+	return k.list(ctx, namespace, url.Values{"fieldSelector": {"metadata.name=" + name}})
+}
+
+func (k kubePods) list(ctx context.Context, namespace string, q url.Values) ([]podusage.Pod, error) {
 	var list struct {
 		Items []podusage.Pod `json:"items"`
 	}
@@ -63,7 +73,8 @@ const usageUsage = `dispatcher usage pods|pressure|waits [--window 24h | --since
             session, trial, object, pod)
   pressure  each node by hour: CPU, memory and I/O pressure against the
             pods and sessions that ran, CPU and memory used and had
-  waits     waits for a place in a pool, to be scheduled, for a build slot
+  waits     waits for a place in a pool, for room among an agent's
+            sessions, to be scheduled, for a build slot
 
 A window of a day or less is read from each minute's readings, of eight
 days or less from five-minute means, and longer from hourly means.`
@@ -134,7 +145,11 @@ func writePods(out io.Writer, r podusage.PodsReport) {
 	for _, b := range r.By {
 		head = append(head, strings.ToUpper(b))
 	}
-	fmt.Fprintln(tw, strings.Join(head, "\t")+"\tPODS\tSAMPLES\tMEM p50\tp95\tmax\tCPU p50\tp95\tmax\tOWNER NOT KNOWN")
+	samples := "SAMPLES" // a pod's readings; over a coarser step, its means
+	if r.Step > podusage.StepMinute {
+		samples = "MEANS"
+	}
+	fmt.Fprintln(tw, strings.Join(head, "\t")+"\tPODS\t"+samples+"\tMEM p50\tp95\tmax\tCPU p50\tp95\tmax\tOWNER NOT KNOWN")
 	for _, row := range r.Rows {
 		var cells []string
 		for _, b := range r.By {
@@ -205,6 +220,17 @@ func writeWaits(out io.Writer, r podusage.WaitsReport) {
 			}
 		}
 	}
+	fmt.Fprintln(out, "\nFor room among an agent's sessions with a pod (sessions.maxLive): each session's first start and each wake; WAITED, a second or more.")
+	if len(r.Room) == 0 {
+		fmt.Fprintln(out, "  No start or wake recorded its wait in the window.")
+	} else {
+		tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+		fmt.Fprintln(tw, "  AGENT\tSTARTS\tWAITED\tp50\tp95\tmax")
+		for _, a := range r.Room {
+			fmt.Fprintf(tw, "  %s\t%d\t%d\t%s\t%s\t%s\n", a.Agent, a.N, a.Waited, seconds(a.P50), seconds(a.P95), seconds(a.Max))
+		}
+		tw.Flush()
+	}
 	fmt.Fprintln(out, "\nTo be scheduled: from a pod's making to its scheduling, by kind (to the second, as the API records them).")
 	if len(r.Scheduling) == 0 {
 		fmt.Fprintln(out, "  No pod recorded in the window.")
@@ -217,10 +243,10 @@ func writeWaits(out io.Writer, r podusage.WaitsReport) {
 		tw.Flush()
 	}
 	if r.NotYet > 0 {
-		fmt.Fprintf(out, "  %d made in the window not scheduled yet.\n", r.NotYet)
+		fmt.Fprintf(out, "  %d made in the window not scheduled when last read (some may be only seconds old).\n", r.NotYet)
 	}
 	if r.Gone > 0 {
-		fmt.Fprintf(out, "  %d made in the window deleted before they were scheduled.\n", r.Gone)
+		fmt.Fprintf(out, "  %d made in the window deleted or ended before they were scheduled.\n", r.Gone)
 	}
 	if len(r.Unscheduled) > 0 {
 		fmt.Fprintln(out, "  Not scheduled a minute after they were made (pod.unscheduled), latest first:")
@@ -236,7 +262,7 @@ func writeWaits(out io.Writer, r podusage.WaitsReport) {
 			case !u.Scheduled.IsZero():
 				after = "scheduled after " + seconds(u.Scheduled.Sub(u.Created).Seconds())
 			case !u.Gone.IsZero():
-				after = "deleted unscheduled after " + seconds(u.Gone.Sub(u.Created).Seconds())
+				after = "deleted or ended unscheduled after " + seconds(u.Gone.Sub(u.Created).Seconds())
 			}
 			fmt.Fprintf(out, "    %s %s/%s (%s): %s: %s; %s\n", u.Created.UTC().Format("01-02 15:04"), u.Namespace, u.Pod, who,
 				u.Reason, u.Message, after)

@@ -32,7 +32,12 @@ over 60 seconds, memory some 13% and full 4%, I/O some 14%, with 40 pods.
 
 `dispatcher.usage.enabled` (off as shipped; `every`, a minute) has the
 dispatcher read each node's summary every minute, with no model, and keep
-what follows in tables of its own.
+what follows in tables of its own: the pods' and nodes' readings (1, 2)
+and the waits to be scheduled (3). The waits for a place in a pool and
+for room among an agent's sessions (3) are the dispatcher's own records
+and are kept whatever the flag says; the schema (the new tables, and
+three columns on `tasks`) moves when this build is deployed, the flag on
+or off.
 
 ### 1. What is read
 
@@ -61,9 +66,14 @@ what is recorded, never from a name:
 | `agent` and a StatefulSet | standing | its agent |
 | `agent` otherwise (a CronJob's run) | run | its agent |
 | anything else of the installation's namespace | service | its controller as the pod names it (StatefulSet/NAME, ReplicaSet/NAME: a ReplicaSet's Deployment is not read, nor taken from its name) |
-| the sandbox, `trial` | trial | its trial and agent, as its pods name them (ADR 0113) |
-| the sandbox, `made-by/pod-uid` (ADR new-sandbox-owners) | sandbox | the maker pod's owner, as above |
+| the sandbox, `made-by/pod-uid` (ADR new-sandbox-owners) | sandbox (trial with `trial`) | the maker pod's owner, as above; its `trial` label kept as its trial |
+| the sandbox, `trial` and no maker | trial | its trial and agent, as its pods name them (ADR 0113) |
 | the sandbox, no maker | sandbox | its controller; owner not known |
+
+The maker comes first: the admission policy writes it, and whatever else
+a sandbox pod's labels say, whoever made the pod wrote. A trial's pod made
+by a session is counted against that session's agent and task, not the
+agent its labels name.
 | another namespace | other | not known: its pods are not read |
 
 Where an owner cannot be said, the record says why (no maker on the pod,
@@ -94,20 +104,36 @@ namespace's pods.
   start itself, are pending but not a wait for a place. A task made
   pending by a build before this one says nothing rather than a made-up
   wait.
+- **For room among an agent's sessions with a pod** (`sessions.maxLive`,
+  ADR 0099). A session held for room has no dispatcher's task pending yet
+  (a first session is made, and a held wake is put to the dispatcher, only
+  once there is room), so the wait is in neither of the above. The runner
+  already works it out to tell the session; it now also records it on
+  `lifecycle.session.starting` as `room_ms`, with the agent: for a wake,
+  from when it was first held (0 when it was not); for a task's first
+  session, from the task's making to the session's. Not for the session
+  that takes over at a hand-over (its wait for room is not told apart from
+  a wait for the owner) or a compaction (never held): those say nothing.
+  Recorded, like the place waits, whatever the flag says.
 - **To be scheduled.** Each listed pod's making and its scheduling
   (`PodScheduled`, to the second as the API records it) are kept. A pod
   not scheduled a minute after it was made is recorded once as
   `pod.unscheduled`, with its owner and the scheduler's reason and message
-  (for example `0/1 nodes are available: 1 Insufficient memory.`). One
-  listed unscheduled that a later listing of its namespace no longer has
-  was deleted first, and is recorded so (not counted as still waiting); a
-  dispatcher restarted in between does not know it, and it stays among
-  those not scheduled yet until the window passes it.
+  (for example `0/1 nodes are available: 1 Insufficient memory.`). The
+  listing leaves out pods that have ended, so one listed unscheduled that
+  a later listing no longer has is read by its name (a list by
+  `metadata.name`, the only right the sandbox gives), whatever its phase:
+  one scheduled since (and perhaps ended, as a short Job's pod does) is
+  recorded with its wait; one deleted, or ended unscheduled, is recorded
+  gone (not counted as still waiting). A dispatcher restarted in between
+  does not know it, and it stays among those not scheduled yet until the
+  window passes it.
   Recorded, not told to the owner: the reads say it. `pod.*` events are the
   dispatcher's alone (reserved).
 - **For a build slot**, where build slots exist (ADR new-build-slots):
-  their `slot.taken` (with `waited_ms`) and `slot.left` are read as they
-  are; nothing is recorded twice.
+  their `slot.taken` (with `waited_ms`; a slot given at once has none,
+  and counts as a wait of 0) and `slot.left` are read as they are;
+  nothing is recorded twice.
 
 ### 4. Kept so that a week is cheap
 
@@ -122,8 +148,11 @@ maxima, so that means and worsts roll up exactly:
 
 The first roll after a start makes up the day before it (the minutes are
 kept 25 hours), so a dispatcher down for less than a day loses no roll. Measured on Postgres 16, a pod's
-row is about 0.45 KiB with its index and a node's about 0.27 KiB. At 40
-pods on the node: a day of minutes about 26 MB, eight days of five
+row is about 0.45 KiB with its index and a node's about 0.27 KiB, and
+there is a row per distinct pod per bucket: short-lived pods (copies,
+turns, starts) each have their own, so with churn the five-minute and
+hourly figures below may be two or three times as much. At 40 pods on the
+node, one row per pod per bucket: a day of minutes about 26 MB, eight days of five
 minutes about 42 MB, 92 days of hours about 40 MB; the nodes' rows under
 2 MB; the starts (a row per pod made, 92 days) a few MB. About 110 MB in
 all at the steady state, which the nightly dump carries.
@@ -150,7 +179,8 @@ minute.
   free, memory pressure some and full, I/O pressure;
 - `waits`: the waits for a place by pool (starts, how many waited, median,
   95th percentile, most, and the same of the whole time pending), the five
-  longest; the waits to be scheduled by kind, and the pods recorded
+  longest; the waits for room by agent (starts and wakes, how many waited
+  a second or more, median, 95th percentile, most); the waits to be scheduled by kind, and the pods recorded
   unscheduled with the scheduler's reason and whether they were scheduled
   after or deleted; the build slots' waits.
 
@@ -161,13 +191,28 @@ minute.
   about one row per pod per minute.
 - The ClusterRole of ADR 0124 is made when either watch is on; it is
   unchanged.
+- The schema moves to this build's (the migration `0006_usage.sql`) on
+  deploy, whatever `dispatcher.usage.enabled` says. As with every
+  migration, a build from before it then refuses to start on the database
+  (`ErrSchemaNewer`), so a rollback past this build is not a plain one.
+- `dispatcher.usage` (the pods' readings) sits beside the top-level
+  `usage` (the model's usage readings) and `/v1/usage/latest`; the values
+  file says which is which. Renaming one (`dispatcher.podUsage`,
+  `dispatcher pods`) is left to whoever next changes either.
 - A pod that runs for less than a minute may be missing from the readings
   and from the starts (pods that ended are not listed).
 - The pods of other namespaces (the cluster's own, services the
   installation reaches) are counted with their namespace and no owner.
 - Not done: the sandbox's controller-made pods resolved through the
   sandbox owners' records; telling anyone of an unscheduled pod; a view in
-  `carman top`.
+  `carman top`; the wait for room of a session that takes over at a
+  hand-over.
+- Left from the review, as small: a counter reset is seen only when a
+  counter goes down (a pod that keeps its UID across a node's restart and
+  whose new counter passes the old within the minute has its first mean
+  understated; the summary's `startTime` would tell); `waits` counts as
+  not scheduled yet the pods made seconds before the last reading (it now
+  says so; counting only those older than a minute is not done).
 
 ## Checks
 
@@ -180,18 +225,27 @@ minute.
   first pressure is the 60-second averages and the next the share between
   totals, against `/proc/pressure` read on the node; the mean CPU between
   two readings; each owner in the reading, the sandbox's maker, a maker
-  gone, a trial; a pod unscheduled recorded once with the scheduler's
+  gone, a trial, a trial's pod with a maker its maker's; a pod
+  unscheduled recorded once with the scheduler's
   reason, and its wait once scheduled; one deleted unscheduled recorded
-  so, once.
+  so, once; one scheduled and ended between two readings (the listing,
+  like the API server's, leaves out ended pods) recorded with its wait,
+  and one ended unscheduled recorded gone.
 - `internal/dispatch/pgxdispatch` (Postgres): a start's wait for a place,
   apart from admission with room in the pool, while held by admission
   with the pool full, and from a waking; a task pending from an older
   build says nothing; rows kept, rolled every minute and again to the same
   rows, let go after their time; percentiles by kind and agent, pressure by
-  hour, waits to be scheduled, unscheduled pods, slots.
+  hour, waits to be scheduled, unscheduled pods, waits for room by agent
+  (a start that says nothing of it not counted), slots (one given at once
+  with no `waited_ms` a wait of 0).
+- `internal/dispatch/lifecycle/runner`: the wait for room recorded on
+  `lifecycle.session.starting` for a held wake, a wake with room (0) and a
+  first session held for room.
 - `internal/dispatch/api`: the reads for the owner and readers only, the
   window and grouping refused when they are not one, `pod.*` refused to an
   agent.
-- `cmd/dispatcher`: the reads written for a person.
+- `cmd/dispatcher`: the reads written for a person; the pods listed with
+  the list right only, a pod by its name whatever its phase.
 - `internal/chartcheck`: the settings, the ClusterRole and the sandbox's
   Role exactly, nothing unset, a duration that is not one refused.

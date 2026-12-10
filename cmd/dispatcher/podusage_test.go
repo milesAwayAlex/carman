@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"carman/internal/dispatch/api"
+	"carman/internal/dispatch/kube"
 	"carman/internal/dispatch/podusage"
 )
 
@@ -38,6 +40,7 @@ func TestR10_UsageIsWrittenForAPerson(t *testing.T) {
 			v = podusage.WaitsReport{Since: since, Until: until,
 				Place:      []podusage.PlaceRow{{Pool: "sessions", N: 60, Waited: 12, P50: 0, P95: 130, Max: 1980, Pending: podusage.WaitRow{N: 60, P95: 140, Max: 2000}}},
 				Longest:    []podusage.Longest{{Task: "lifecycle-start-x", Pool: "sessions", Place: 1980, Pending: 2000, Started: since.Add(23 * time.Hour)}},
+				Room:       []podusage.RoomRow{{Agent: "director", N: 14, Waited: 3, P50: 0, P95: 1500, Max: 2400}},
 				Scheduling: []podusage.WaitRow{{Of: "session", N: 58, P50: 3, P95: 9, Max: 672}},
 				Unscheduled: []podusage.UnscheduledRow{{Unscheduled: podusage.Unscheduled{Namespace: "agents", Pod: "lifecycle-start-y",
 					Owner: podusage.Owner{Kind: "session", Agent: "director", Task: "t1"}, Created: since.Add(time.Hour), Reason: "Unschedulable",
@@ -74,7 +77,7 @@ func TestR10_UsageIsWrittenForAPerson(t *testing.T) {
 	}
 	out = run("waits")
 	for _, want := range []string{"sessions  60", "2m10s", "33m00s", "lifecycle-start-x  33m00s for a place (33m20s pending)",
-		"session  58", "11m12s", "Insufficient memory.; scheduled after 11m12s", "session director t1", "None recorded"} {
+		"director  14", "25m00s", "40m00s", "session  58", "11m12s", "Insufficient memory.; scheduled after 11m12s", "session director t1", "None recorded"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("waits: no %q in\n%s", want, out)
 		}
@@ -87,5 +90,36 @@ func TestR10_UsageIsWrittenForAPerson(t *testing.T) {
 	}
 	if err := usageCmd(context.Background(), c, []string{"colours"}, nil, &bytes.Buffer{}); err == nil {
 		t.Error("an unknown read")
+	}
+}
+
+// The pods are listed as the sandbox's Role allows (list only): those
+// that have not ended, the installation's by its selector; and a pod by
+// its name, whatever its phase, to see one that ended between readings.
+func TestR10_PodsAreListedWithTheListRightOnly(t *testing.T) {
+	var asked []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked = append(asked, r.Method+" "+r.URL.Path+"?"+r.URL.RawQuery)
+		io.WriteString(w, `{"items":[{"metadata":{"name":"copy-a","namespace":"sandbox","uid":"u1"},"status":{"phase":"Succeeded"}}]}`)
+	}))
+	defer srv.Close()
+	k := kubePods{&kube.Client{Base: srv.URL, Namespace: "agents", Selector: "app=carman", HTTP: srv.Client()}}
+	if _, err := k.Pods(context.Background(), "agents"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := k.Pods(context.Background(), "sandbox"); err != nil {
+		t.Fatal(err)
+	}
+	named, err := k.Named(context.Background(), "sandbox", "copy-a")
+	if err != nil || len(named) != 1 || named[0].Metadata.UID != "u1" || named[0].Status.Phase != "Succeeded" {
+		t.Fatalf("named: %+v, %v", named, err)
+	}
+	want := []string{
+		"GET /api/v1/namespaces/agents/pods?fieldSelector=status.phase%21%3DSucceeded%2Cstatus.phase%21%3DFailed&labelSelector=app%3Dcarman",
+		"GET /api/v1/namespaces/sandbox/pods?fieldSelector=status.phase%21%3DSucceeded%2Cstatus.phase%21%3DFailed",
+		"GET /api/v1/namespaces/sandbox/pods?fieldSelector=metadata.name%3Dcopy-a",
+	}
+	if strings.Join(asked, "\n") != strings.Join(want, "\n") {
+		t.Errorf("asked\n%s", strings.Join(asked, "\n"))
 	}
 }

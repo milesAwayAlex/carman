@@ -97,7 +97,9 @@ type Start struct {
 	Scheduled time.Time // zero while it is not
 	Reason    string
 	Message   string
-	Gone      time.Time // when it was no longer listed, unscheduled
+	// Gone is when it was found deleted, or ended, before it was
+	// scheduled.
+	Gone time.Time
 }
 
 // Record is one pass's readings.
@@ -114,9 +116,13 @@ type Kubelet interface {
 	Get(ctx context.Context, url string, v any) error
 }
 
-// Lister lists a namespace's pods.
+// Lister lists a namespace's pods that have not ended (the API server
+// filters them by phase).
 type Lister interface {
 	Pods(ctx context.Context, namespace string) ([]Pod, error)
+	// Named lists the namespace's pods of the name, whatever their phase:
+	// one, or none once it is deleted.
+	Named(ctx context.Context, namespace, name string) ([]Pod, error)
 }
 
 // Store keeps the readings.
@@ -324,8 +330,10 @@ func (w *Watch) Pass(ctx context.Context) error {
 			st.Scheduled = time.Time{}
 		}
 		rec.Starts = append(rec.Starts, st)
-		ended := p.Status.Phase == "Succeeded" || p.Status.Phase == "Failed"
-		if !at.IsZero() || ended {
+		if !at.IsZero() || ended(p) {
+			if at.IsZero() {
+				st.Gone = now // ended unscheduled
+			}
 			w.done[uid] = true
 			delete(w.waiting, uid)
 			continue
@@ -346,17 +354,46 @@ func (w *Watch) Pass(ctx context.Context) error {
 		w.told[uid] = true
 	}
 	// A pod listed unscheduled that its namespace's listing no longer has
-	// was deleted before it was scheduled: so recorded, not left waiting.
+	// has ended (the listing leaves out ended pods) or was deleted. Read
+	// by its name, whatever its phase: one scheduled since is recorded so,
+	// one deleted or ended unscheduled as gone; not left waiting.
 	for _, uid := range slices.Sorted(maps.Keys(w.waiting)) {
 		st := w.waiting[uid]
 		if _, ok := listed[uid]; ok {
 			continue
 		}
-		if why, read := readNS[st.Namespace]; read && why == "" {
-			st.Gone = now
-			rec.Starts = append(rec.Starts, st)
-			delete(w.waiting, uid)
+		if why, read := readNS[st.Namespace]; !read || why != "" {
+			continue
 		}
+		named, err := w.Pods.Named(ctx, st.Namespace, st.Pod)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("pod %s/%s: %w", st.Namespace, st.Pod, err))
+			continue
+		}
+		var p *Pod
+		for i := range named {
+			if named[i].Metadata.UID == uid { // not another pod made since with the name
+				p = &named[i]
+			}
+		}
+		if p != nil {
+			at, reason, message := scheduled(*p)
+			switch {
+			case !at.IsZero():
+				st.Scheduled, st.Reason, st.Message = at.UTC(), "", ""
+			case ended(*p):
+				if reason != "" {
+					st.Reason, st.Message = reason, message
+				}
+				st.Gone = now
+			default:
+				continue // still waiting (out of the listing's selector)
+			}
+		} else {
+			st.Gone = now
+		}
+		rec.Starts = append(rec.Starts, st)
+		delete(w.waiting, uid)
 	}
 	// Forget what has gone: a pod's marks once it was not read for an
 	// hour, and what was told of pods no longer listed.
@@ -391,6 +428,9 @@ func (w *Watch) Pass(ctx context.Context) error {
 	}
 	return errors.Join(errs...)
 }
+
+// ended is whether the pod has ended.
+func ended(p Pod) bool { return p.Status.Phase == "Succeeded" || p.Status.Phase == "Failed" }
 
 // node is a node's sample from its summary.
 func (w *Watch) node(n disk.Node, s Summary, now time.Time) NodeSample {

@@ -75,7 +75,8 @@ func (r *Runner) Amend(ctx context.Context, a dispatch.Attempt, job map[string]a
 			return fmt.Errorf("session %s: %w", id, err)
 		}
 	}
-	waited := r.waited(ctx, s, kind, p.Env[EnvAsked])
+	room, roomKnown := r.roomWait(ctx, s, kind)
+	waited := r.waited(s, kind, room, p.Env[EnvAsked])
 	vol := s.Volume
 	if r.Tiers != nil {
 		if vol, err = r.Tiers.Ensure(ctx, id); err != nil {
@@ -89,7 +90,13 @@ func (r *Runner) Amend(ctx context.Context, a dispatch.Attempt, job map[string]a
 	// tiers copy or delete no volume a pod is about to mount. A pod that
 	// does not come is found by Reconcile.
 	name, _ := kube.Dig(job, "metadata", "name").(string)
-	if _, err := r.Records.SessionEvent(ctx, id, "starting", map[string]any{"job": name, "lifecycle": kind, "volume": vol},
+	detail := map[string]any{"job": name, "lifecycle": kind, "volume": vol}
+	if roomKnown {
+		// How long it waited for room among its agent's sessions with a
+		// pod, for the waits' read (ADR new-pod-usage).
+		detail["agent"], detail["room_ms"] = s.Agent, room.Milliseconds()
+	}
+	if _, err := r.Records.SessionEvent(ctx, id, "starting", detail,
 		func(x *Session) error {
 			// As read above: a session that handed over meanwhile, its
 			// volume passed on, is not given it back.
@@ -114,26 +121,41 @@ func (r *Runner) Amend(ctx context.Context, a dispatch.Attempt, job map[string]a
 	return r.amend(job, s, vol, kind)
 }
 
+// roomWait is how long a start or wake waited for room among its agent's
+// sessions with a pod (sessions.maxLive), and whether that is known: a
+// wake held for room, from when it was first held, and any other wake
+// none; a task's first session, from its task's making to its own (it is
+// made only when there is room). Not known for the session that takes
+// over at a hand-over (its wait for room is not told apart from a wait
+// for the owner), nor for a compaction, which is not held.
+func (r *Runner) roomWait(ctx context.Context, s Session, kind string) (time.Duration, bool) {
+	switch {
+	case kind == Compact:
+		return 0, false
+	case !s.RoomSince.IsZero():
+		return max(r.now().Sub(s.RoomSince), 0), true
+	case kind == Start && s.Seq == 1:
+		t, ok, err := r.Records.Task(ctx, s.Task)
+		if err != nil || !ok {
+			return 0, false
+		}
+		return max(s.Created.Sub(t.Created), 0), true
+	case kind == Start:
+		return 0, false
+	}
+	return 0, true
+}
+
 // waited says what a session's pod is to tell it of how long its start
 // waited: for room among its agent's sessions with a pod
-// (sessions.maxLive), and for a place among the installation's sessions'
-// pods (sessions.maxRunning); "" when neither was a minute or more.
-func (r *Runner) waited(ctx context.Context, s Session, kind, asked string) string {
+// (sessions.maxLive, roomWait), and for a place among the installation's
+// sessions' pods (sessions.maxRunning); "" when neither was a minute or
+// more.
+func (r *Runner) waited(s Session, kind string, room time.Duration, asked string) string {
 	if kind == Compact {
 		return ""
 	}
 	now := r.now()
-	var room time.Duration
-	switch {
-	case !s.RoomSince.IsZero():
-		room = now.Sub(s.RoomSince)
-	case kind == Start && s.Seq == 1:
-		// A first session is made only when there is room: its task waited
-		// from its making until then.
-		if t, ok, err := r.Records.Task(ctx, s.Task); err == nil && ok {
-			room = s.Created.Sub(t.Created)
-		}
-	}
 	var place time.Duration
 	if at, err := time.Parse(time.RFC3339, asked); err == nil {
 		// Asked once the session had room (a first start), or held for

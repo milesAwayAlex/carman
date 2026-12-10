@@ -56,12 +56,24 @@ func (k *fakeKubelet) Get(_ context.Context, _ string, v any) error {
 	return nil
 }
 
+// fakeLister lists as the API server does with the dispatcher's
+// selector: Pods leaves out the pods that have ended; Named does not.
 type fakeLister struct{ pods []Pod }
 
 func (l fakeLister) Pods(_ context.Context, ns string) ([]Pod, error) {
 	var out []Pod
 	for _, p := range l.pods {
-		if p.Metadata.Namespace == ns {
+		if p.Metadata.Namespace == ns && p.Status.Phase != "Succeeded" && p.Status.Phase != "Failed" {
+			out = append(out, p)
+		}
+	}
+	return out, nil
+}
+
+func (l fakeLister) Named(_ context.Context, ns, name string) ([]Pod, error) {
+	var out []Pod
+	for _, p := range l.pods {
+		if p.Metadata.Namespace == ns && p.Metadata.Name == name {
 			out = append(out, p)
 		}
 	}
@@ -466,7 +478,8 @@ func TestR10_OwnersAreDerivedNotGuessed(t *testing.T) {
 }
 
 // A sandbox pod's maker, as the sandbox's admission policy records it,
-// is the maker pod's owner; a trial's pods are their trial's.
+// is the maker pod's owner, before anything its own labels say; a trial's
+// pods are their trial's.
 func TestR10_ASandboxPodIsItsMakersAndATrialsItsTrials(t *testing.T) {
 	var pods []Pod
 	readJSON(t, "pods.json", &pods)
@@ -494,6 +507,17 @@ func TestR10_ASandboxPodIsItsMakersAndATrialsItsTrials(t *testing.T) {
 	trial.Metadata.Labels = map[string]string{"trial": "t-a", "agent": "dreamer"}
 	if o := ownerOf(trial, home, byUID); o != (Owner{Kind: KindTrial, Trial: "t-a", Agent: "dreamer"}) {
 		t.Errorf("a trial's: %+v", o)
+	}
+	// A trial's pod with a maker is its maker's: the agent its own labels
+	// claim is not taken, and its trial is kept.
+	trial.Metadata.Labels[LabelMadeBy] = session.Metadata.UID
+	o = withRecords(ownerOf(trial, home, byUID), map[string]SessionOf{"6a433c64-3fd3-4b5e-bda0-fe26ca9212eb": {Agent: "lead", Task: "t1"}})
+	if o != (Owner{Kind: KindTrial, Trial: "t-a", Agent: "lead", Session: "6a433c64-3fd3-4b5e-bda0-fe26ca9212eb", Task: "t1"}) {
+		t.Errorf("a trial's made by a session: %+v", o)
+	}
+	trial.Metadata.Labels[LabelMadeBy] = "0000-gone"
+	if o := ownerOf(trial, home, byUID); o != (Owner{Kind: KindTrial, Trial: "t-a", Unknown: UnknownMakerGone}) {
+		t.Errorf("a trial's whose maker has gone: %+v", o)
 	}
 }
 
@@ -616,6 +640,81 @@ func TestR10_AnUnscheduledPodIsRecordedOnceWithTheSchedulersReason(t *testing.T)
 	for _, s := range store.records[len(store.records)-1].Starts {
 		if s.UID == "uid-deleted" {
 			t.Errorf("gone recorded again: %+v", s)
+		}
+	}
+}
+
+// A pod that waited to be scheduled, and then was scheduled and ended
+// between two readings, is left out of the listing (it has ended); it is
+// recorded with its wait, not as deleted unscheduled. One that ended
+// unscheduled, or whose name is another pod's since, is recorded gone.
+func TestR10_AWaitingPodThatEndedBetweenReadingsKeepsItsWait(t *testing.T) {
+	w, store, _, now := fixtureWatch(t)
+	pending := func(name, uid string) Pod {
+		var p Pod
+		p.Metadata.Namespace, p.Metadata.Name, p.Metadata.UID = home, name, uid
+		p.Metadata.Labels = map[string]string{"lifecycle": "copy", "session": "6a433c64-3fd3-4b5e-bda0-fe26ca9212eb"}
+		p.Metadata.CreationTimestamp = now.Add(-30 * time.Second)
+		p.Status.Phase = "Pending"
+		p.Status.Conditions = append(p.Status.Conditions, struct {
+			Type               string    `json:"type"`
+			Status             string    `json:"status"`
+			Reason             string    `json:"reason"`
+			Message            string    `json:"message"`
+			LastTransitionTime time.Time `json:"lastTransitionTime"`
+		}{Type: "PodScheduled", Status: "False", Reason: "Unschedulable", Message: "0/1 nodes are available: 1 Insufficient memory."})
+		return p
+	}
+	lister := w.Pods.(fakeLister)
+	n := len(lister.pods)
+	lister.pods = append(lister.pods, pending("copy-a", "uid-copy-a"), pending("copy-b", "uid-copy-b"), pending("copy-c", "uid-copy-c"))
+	w.Pods = lister
+	for range 3 {
+		if err := w.Pass(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		*now = now.Add(time.Minute)
+	}
+	// Between two readings: a is scheduled, runs and succeeds; b fails
+	// unscheduled; c is deleted and another pod is made with its name.
+	a, b, c := &lister.pods[n], &lister.pods[n+1], &lister.pods[n+2]
+	a.Status.Phase = "Succeeded"
+	a.Status.Conditions[0].Status, a.Status.Conditions[0].Reason, a.Status.Conditions[0].Message = "True", "", ""
+	a.Status.Conditions[0].LastTransitionTime = now.Add(-20 * time.Second)
+	b.Status.Phase = "Failed"
+	c.Metadata.UID, c.Status.Phase = "uid-copy-c2", "Succeeded"
+	if err := w.Pass(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]Start{}
+	for _, s := range store.records[len(store.records)-1].Starts {
+		if strings.HasPrefix(s.UID, "uid-copy-") {
+			if _, twice := got[s.UID]; twice {
+				t.Errorf("%s recorded twice", s.UID)
+			}
+			got[s.UID] = s
+		}
+	}
+	created := lister.pods[n].Metadata.CreationTimestamp
+	if s := got["uid-copy-a"]; !s.Gone.IsZero() || s.Scheduled.Sub(created) != 3*time.Minute+10*time.Second || s.Reason != "" {
+		t.Errorf("scheduled and ended between readings: %+v", s)
+	}
+	if s := got["uid-copy-b"]; !s.Gone.Equal(*now) || !s.Scheduled.IsZero() || s.Reason != "Unschedulable" {
+		t.Errorf("ended unscheduled: %+v", s)
+	}
+	if s := got["uid-copy-c"]; !s.Gone.Equal(*now) || !s.Scheduled.IsZero() {
+		t.Errorf("deleted, its name another's: %+v", s)
+	}
+	if len(got) != 3 || len(w.waiting) != 0 {
+		t.Errorf("recorded %+v, still waiting %+v", got, w.waiting)
+	}
+	*now = now.Add(time.Minute)
+	if err := w.Pass(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range store.records[len(store.records)-1].Starts {
+		if strings.HasPrefix(s.UID, "uid-copy-") {
+			t.Errorf("recorded again: %+v", s)
 		}
 	}
 }

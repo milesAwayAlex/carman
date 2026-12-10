@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"carman/internal/dispatch/lifecycle/records"
 	"carman/internal/dispatch/podusage"
 )
 
@@ -271,7 +272,8 @@ func percentiles(x string) string {
 }
 
 // Waits are the waits over [since, until): for a place in a pool (each
-// task.started that says), to be scheduled (each pod made, of the
+// task.started that says), for room among an agent's sessions with a pod
+// (each lifecycle.session.starting that says), to be scheduled (each pod made, of the
 // namespaces read), and for a build slot (slot.taken, slot.left).
 func (d *Dispatcher) Waits(ctx context.Context, since, until time.Time) (podusage.WaitsReport, error) {
 	out := podusage.WaitsReport{Since: since.UTC(), Until: until.UTC()}
@@ -313,6 +315,27 @@ func (d *Dispatcher) Waits(ctx context.Context, since, until time.Time) (podusag
 		}
 		l.Started = l.Started.UTC()
 		out.Longest = append(out.Longest, l)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return out, err
+	}
+
+	room := `((data->'detail'->>'room_ms')::float8 / 1000)`
+	rows, err = d.pool.Query(ctx, `SELECT coalesce(data->'detail'->>'agent', ''), `+percentiles(room)+`,
+			count(*) FILTER (WHERE `+room+` >= 1)
+		FROM events WHERE type = $3 AND time >= $1 AND time < $2 AND data->'detail'->'room_ms' IS NOT NULL
+		GROUP BY 1 ORDER BY 1`, since, until, records.SessionPrefix+"starting")
+	if err != nil {
+		return out, err
+	}
+	for rows.Next() {
+		var r podusage.RoomRow
+		if err := rows.Scan(&r.Agent, &r.N, &r.P50, &r.P95, &r.Max, &r.Waited); err != nil {
+			rows.Close()
+			return out, err
+		}
+		out.Room = append(out.Room, r)
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
@@ -371,7 +394,7 @@ func (d *Dispatcher) Waits(ctx context.Context, since, until time.Time) (podusag
 		return out, err
 	}
 
-	slot := `((data->>'waited_ms')::float8 / 1000)`
+	slot := `(coalesce((data->>'waited_ms')::float8, 0) / 1000)`
 	rows, err = d.pool.Query(ctx, `SELECT coalesce(data->>'what', ''), `+percentiles(slot)+` FROM events
 		WHERE type = 'slot.taken' AND time >= $1 AND time < $2 GROUP BY 1 ORDER BY 2 DESC`, since, until)
 	if err != nil {
