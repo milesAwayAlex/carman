@@ -523,3 +523,35 @@ func TestR6_NpmIndexNotReadToItsEndStopsThePass(t *testing.T) {
 		t.Errorf("an index not read to its end: content there %v, index there %v, error %v", exists(p), exists(b), err)
 	}
 }
+
+// TestR6_NpmIndexThatCannotBeReadStopsThePass: a bucket that cannot be
+// opened, or a directory of buckets that cannot be listed, may name
+// content that would look unnamed; the pass removes nothing and says so.
+func TestR6_NpmIndexThatCannotBeReadStopsThePass(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads what its mode refuses")
+	}
+	for _, c := range []struct {
+		name string
+		lock func(bucket string) string
+	}{
+		{"a bucket that cannot be opened", func(b string) string { return b }},
+		{"a directory of buckets that cannot be listed", filepath.Dir},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			npm := npmCache{t: t, root: t.TempDir()}
+			in, p := npm.content(strings.Repeat("a", 128*kib), 50*time.Hour)
+			b := npm.bucket("aabbcc", 40*time.Hour, in)
+			locked := c.lock(b)
+			if err := os.Chmod(locked, 0); err != nil {
+				t.Fatal(err)
+			}
+			defer os.Chmod(locked, 0o755)
+			_, err := Trim(Cache{Kind: Npm, Dir: npm.root}, rules(16*kib))
+			os.Chmod(locked, 0o755)
+			if err == nil || !exists(p) || !exists(b) {
+				t.Errorf("content there %v, index there %v, error %v", exists(p), exists(b), err)
+			}
+		})
+	}
+}

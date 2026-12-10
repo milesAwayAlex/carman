@@ -476,24 +476,34 @@ type bucket struct {
 func readBuckets(dir string) ([]bucket, error) {
 	var out []bucket
 	root := filepath.Dir(dir)
+	// A bucket, or a directory of them, that cannot be read may name
+	// content that would then look unnamed, and go while its index stays
+	// (ENOENT): the pass stops. One that is gone since the walk listed it
+	// names nothing.
+	unread := func(p string, err error) error {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return fmt.Errorf("npm's index %s: %w", p, err)
+	}
 	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			if p == dir && errors.Is(err, fs.ErrNotExist) {
 				return filepath.SkipAll
 			}
-			return nil
+			return unread(p, err)
 		}
 		if !d.Type().IsRegular() {
 			return nil
 		}
 		info, err := d.Info()
 		if err != nil {
-			return nil
+			return unread(p, err)
 		}
 		b := bucket{path: p, mtime: info.ModTime()}
 		f, err := os.Open(p)
 		if err != nil {
-			return nil
+			return unread(p, err)
 		}
 		sc := bufio.NewScanner(f)
 		sc.Buffer(make([]byte, min(64<<10, maxBucketLine)), maxBucketLine)
@@ -512,8 +522,7 @@ func readBuckets(dir string) ([]bucket, error) {
 		}
 		f.Close()
 		if err := sc.Err(); err != nil {
-			// A bucket not read to its end may name content that would
-			// then look unnamed, and go while its index stays: ENOENT.
+			// Not read to its end: as one that cannot be read.
 			return fmt.Errorf("npm's index %s: %w", p, err)
 		}
 		out = append(out, b)
