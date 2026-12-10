@@ -332,14 +332,16 @@ try allowed "a template's Job mounts it read-only" "${as[@]}" create "${d[@]}" \
 # could run beside its steps, what the binary under test in smoke would
 # run as: an agent's name, its own confinement, names or DNS of its own).
 command -v python3 >/dev/null || die "python3 makes the tool cache's Jobs from its template"
+# The template's objects, as one List whichever way kubectl prints several
+# (a List, or the objects one after another: scripts/kube-list.py).
 tc_cron="$(helm template t charts/carman --namespace "$ns" --set memory.image=m:0 --set agent.image=a:0 --set dispatcher.image=d:0 \
-    --set-json "$tc_tools" --show-only templates/tool-cache.yaml | "${k[@]}" create --dry-run=client -o json -f -)"
+    --set-json "$tc_tools" --show-only templates/tool-cache.yaml | "${k[@]}" create --dry-run=client -o json -f - |
+    python3 -I scripts/kube-list.py)" || die "the tool cache's template could not be read as kubectl's objects"
 tc_job() {  # NAME VARIANT: the tool cache's Job, as made or changed so
     python3 -I -c '
 import copy, json, sys
 name, variant = sys.argv[1], sys.argv[2]
-doc = json.load(sys.stdin)
-cron = [o for o in doc.get("items", [doc]) if o["kind"] == "CronJob"][0]
+cron = [o for o in json.load(sys.stdin)["items"] if o["kind"] == "CronJob"][0]
 spec = cron["spec"]["jobTemplate"]["spec"]
 pod = spec["template"]["spec"]
 def ctr(n): return [c for c in pod.get("initContainers", []) + pod["containers"] if c["name"] == n][0]
