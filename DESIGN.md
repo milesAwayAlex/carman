@@ -531,7 +531,14 @@ made under no grant; an answer to the agent by name is a message to it
 like any other. The task of a queue item an
 agent added is the owner's, and records the agent and its session
 (`added_by`), its first turn saying it was given by that agent on the
-owner's behalf. A top-level task tells the session that made it, and
+owner's behalf. The owner decides what is done and what access each
+agent has; an agent decides how, including production operations and
+merges by the repository's rules, for work that traces to his own words,
+and a task that does not is drafts, reviews and pull requests only. What
+is reserved to him (access, what cannot be undone, speaking as him, money,
+new standing work, the policy) is in the installation's definition, as a
+skill every agent has, not in the repository (ADR new-owner-approval-policy,
+proposed). A top-level task tells the session that made it, and
 the one that added its item, when it ends, by a message that never
 waits: to a session not running it is recorded as not told, and
 nothing opens, wakes or attends a session for it; a task made of a
