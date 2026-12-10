@@ -1598,8 +1598,9 @@ AGENT_OPEN_HOW="the pod's start: it was busy when the last pod went" open --star
 : > "$fake/calls"
 FAKE_WINDOWS=went open --start-one went "$fake/w" conv-1 - && ! grep -q -e new-window -e '^dispatcher' "$fake/calls" ||
     { echo "agent-open --start-one opens again a session whose window is there: $(cat "$fake/calls")" >&2; rm -rf "$fake"; exit 1; }
-FAKE="$fake" PATH="$fake:$PATH" AGENT_TMUX="$fake/tmux" AGENT_SESSIONS_FILE="$fake/list" HOME="$fake/home" sh deploy/agent/agent-open --start-one gone "$fake/nowhere" conv-2 - >/dev/null 2>&1
-[ "$?" = 5 ] && ! grep -q -e 'new-window .* -n gone ' "$fake/calls" && ! who | grep -q '^gone ' ||
+code=0
+FAKE="$fake" PATH="$fake:$PATH" AGENT_TMUX="$fake/tmux" AGENT_SESSIONS_FILE="$fake/list" HOME="$fake/home" sh deploy/agent/agent-open --start-one gone "$fake/nowhere" conv-2 - >/dev/null 2>&1 || code=$?
+[ "$code" = 5 ] && ! grep -q -e 'new-window .* -n gone ' "$fake/calls" && ! who | grep -q '^gone ' ||
     { echo "agent-open --start-one opens a session whose directory is gone, or does not say so: $(cat "$fake/calls")" >&2; rm -rf "$fake"; exit 1; }
 # Its window runs it on that conversation and that model, over the pod's.
 : > "$fake/harness"
