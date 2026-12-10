@@ -742,7 +742,7 @@ func unattended() bool {
 // that a person is at its terminal: run as the command line at a terminal
 // (the entrypoint it gives itself is cli; claude -p gives itself sdk-cli),
 // and not said to be unattended. Anything else, a run a program started
-// (the Agent SDK's sdk-ts and sdk-py, a CI action's) or one that says
+// (the Agent SDK's sdk-ts, a CI action's) or one that says
 // nothing, is not known to be: what is typed there is not taken for the
 // owner's hand (ADR new-root-giver). A lifecycle session's terminal is
 // known by his attach instead.
