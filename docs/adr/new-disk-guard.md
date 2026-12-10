@@ -56,7 +56,11 @@ of it, oldest first, and never by what was used or written within
   `README`, `trim.txt` or the fuzz corpus, which nothing makes again; only
   entries whose time is older than `keep` plus Go's hour. A build that used
   an entry within `keep` keeps it, in this pod or another that shares the
-  cache. A build that holds an entry longer than `keep` after looking it up
+  cache. A scan of a large cache takes a while, and a build that starts
+  during it sets the time of old entries it uses: each entry's time is
+  read again just before it is removed, and one whose time changed since
+  the scan stays (so with every cache's files: what was written or had its
+  time set since the scan stays). A build that holds an entry longer than `keep` after looking it up
   is the one exposure; it then fails and is run again.
 - **npm:** content is removed only when no index entry names it. Index
   files go first, oldest first and older than `keep`; the content only
@@ -186,7 +190,7 @@ either.
 ## Checks
 
 - `internal/cachetrim`: each tool's rule against a fake cache tree (Go's
-  entries oldest first and none used within `keep`, npm's content only
+  entries oldest first and none used within `keep` or since the scan, npm's content only
   after its index, pnpm and pip by age and not a linked file, pip's pairs
   together, nothing while the tool runs, one pass at a time, where each
   cache is found).

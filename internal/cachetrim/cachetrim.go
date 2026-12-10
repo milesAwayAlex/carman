@@ -173,22 +173,53 @@ func Trim(c Cache, r Rules) (Result, error) {
 // entry is what may be removed: a file, or a directory as a whole.
 type entry struct {
 	path  string
-	mtime time.Time
-	size  int64 // what removing it frees
+	mtime time.Time // the latest of its files' times, for the order
+	size  int64     // what removing it frees
 	dir   bool
 	also  []string // files that go with it (pip's body beside its metadata)
+	// seen is each path's time as the scan read it (path, then also), to
+	// be read again just before it goes.
+	seen []time.Time
 }
 
 func oldestFirst(es []entry) {
 	sort.SliceStable(es, func(i, j int) bool { return es[i].mtime.Before(es[j].mtime) })
 }
 
+// beforeRemove is called between the scan and the removal; for tests.
+var beforeRemove func()
+
+// unchanged says whether each of e's files has still the time the scan
+// read. One whose time changed was used or written since (Go sets an
+// entry's time when a build uses it; another pass sets npm's content's):
+// it stays. Reading again just before removing makes the window between
+// the scan, which on a large cache takes a while, and the removal one of
+// a file's.
+func unchanged(e entry) bool {
+	for i, p := range append([]string{e.path}, e.also...) {
+		info, err := os.Lstat(p)
+		if err != nil {
+			continue // gone already: nothing of it is used
+		}
+		if i >= len(e.seen) || !info.ModTime().Equal(e.seen[i]) {
+			return false
+		}
+	}
+	return true
+}
+
 // remove removes es, oldest first, while the cache is over low.
 func remove(es []entry, low int64, res *Result) {
 	oldestFirst(es)
+	if beforeRemove != nil {
+		beforeRemove()
+	}
 	for _, e := range es {
 		if res.Before-res.Freed-res.Pending <= low {
 			return
+		}
+		if !unchanged(e) {
+			continue
 		}
 		var err error
 		if e.dir {
@@ -232,7 +263,7 @@ func trimGo(dir string, r Rules, res *Result) error {
 			if err != nil || !info.ModTime().Before(cutoff) {
 				continue
 			}
-			e := entry{path: p, mtime: info.ModTime(), dir: info.IsDir()}
+			e := entry{path: p, mtime: info.ModTime(), dir: info.IsDir(), seen: []time.Time{info.ModTime()}}
 			if e.dir {
 				e.size, _ = usage(p)
 			} else {
@@ -278,6 +309,7 @@ func trimFiles(dir string, r Rules, res *Result) error {
 		} else {
 			g.also = append(g.also, p)
 		}
+		g.seen = append(g.seen, info.ModTime())
 		if info.ModTime().After(g.mtime) {
 			g.mtime = info.ModTime()
 		}
@@ -317,14 +349,14 @@ func trimNpm(root string, r Rules, res *Result) error {
 	gone := map[string]bool{}
 	walkFiles(filepath.Join(root, "tmp"), func(p string, info fs.FileInfo) {
 		if info.ModTime().Before(cutoff) {
-			orphans = append(orphans, entry{path: p, mtime: info.ModTime(), size: freed(info)})
+			orphans = append(orphans, entry{path: p, mtime: info.ModTime(), size: freed(info), seen: []time.Time{info.ModTime()}})
 		}
 	})
 	content := map[string]fs.FileInfo{}
 	walkFiles(filepath.Join(root, "content-v2"), func(p string, info fs.FileInfo) {
 		content[p] = info
 		if refs[p] == 0 && info.ModTime().Before(cutoff) {
-			orphans = append(orphans, entry{path: p, mtime: info.ModTime(), size: freed(info)})
+			orphans = append(orphans, entry{path: p, mtime: info.ModTime(), size: freed(info), seen: []time.Time{info.ModTime()}})
 		}
 	})
 	before := res.Freed

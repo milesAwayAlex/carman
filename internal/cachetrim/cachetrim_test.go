@@ -379,3 +379,38 @@ func TestR6_OnePassAtATimeOnACache(t *testing.T) {
 		t.Errorf("not trimmed once free: %v", err)
 	}
 }
+
+// TestR6_GoEntryUsedSinceTheScanIsKept: an entry a build looks up between
+// the trim's scan and its removal (Go sets its time to now, it being more
+// than an hour old) is kept, though the scan found it old; the trim goes
+// on to the next oldest.
+func TestR6_GoEntryUsedSinceTheScanIsKept(t *testing.T) {
+	dir := t.TempDir()
+	var old []string
+	for i := 0; i < 8; i++ {
+		old = append(old, put(t, filepath.Join(dir, fmt.Sprintf("%02x", i), fmt.Sprintf("%064x-a", i)), 256*kib, time.Duration(9-i)*time.Hour))
+	}
+	exe := filepath.Join(dir, "0a", "ffff-d")
+	put(t, filepath.Join(exe, "tool"), 64*kib, 0)
+	os.Chtimes(exe, now.Add(-10*time.Hour), now.Add(-10*time.Hour))
+	beforeRemove = func() {
+		// A build that started after the scan uses the two oldest.
+		for _, p := range []string{exe, old[0]} {
+			if err := os.Chtimes(p, now, now); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	defer func() { beforeRemove = nil }()
+	before, _ := usage(dir)
+	res, err := Trim(Cache{Kind: Go, Dir: dir}, rules(before/2))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !exists(exe) || !exists(old[0]) {
+		t.Errorf("an entry used since the scan was removed: executable %v, oldest %v", exists(exe), exists(old[0]))
+	}
+	if exists(old[1]) || res.Removed == 0 {
+		t.Errorf("the next oldest, not used, was left (%+v)", res)
+	}
+}
