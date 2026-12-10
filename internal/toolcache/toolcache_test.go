@@ -766,3 +766,31 @@ func TestR3_NoRoomIsMadeForWhatIsNotPlaced(t *testing.T) {
 		t.Errorf("%v, versions %v, %q", r.place, Versions(cache, "tool"), r.log)
 	}
 }
+
+// TestR6_ResultsLeftWithoutRightsAreRemoved: a directory of mode 000 that
+// a binary under test leaves in results does not fail the run (the second
+// review's N3); everything there is removed before what passed is written.
+func TestR6_ResultsLeftWithoutRightsAreRemoved(t *testing.T) {
+	dir := t.TempDir()
+	locked := filepath.Join(dir, "t@1.0.0")
+	if err := os.MkdirAll(filepath.Join(locked, "inner"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(locked, "inner", "f"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "other@2.0.0"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []string{filepath.Join(locked, "inner"), locked} {
+		if err := os.Chmod(d, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := empty(dir); err != nil {
+		t.Fatal(err)
+	}
+	if es, err := os.ReadDir(dir); err != nil || len(es) != 0 {
+		t.Errorf("left %v (%v)", es, err)
+	}
+}

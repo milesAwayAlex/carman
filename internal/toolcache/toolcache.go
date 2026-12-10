@@ -25,6 +25,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/url"
 	"os"
@@ -742,14 +743,8 @@ func Smoke(ctx context.Context, c Config, stage, results string, timeout time.Du
 	// What a binary under test left in results is not taken: only what
 	// passed is written, after every test and all it started have ended.
 	sweep()
-	es, err := os.ReadDir(results)
-	if err != nil {
+	if err := empty(results); err != nil {
 		return err
-	}
-	for _, e := range es {
-		if err := os.RemoveAll(filepath.Join(results, e.Name())); err != nil {
-			return err
-		}
 	}
 	for f, sum := range passed {
 		if err := os.WriteFile(f, []byte(sum+"\n"), 0o644); err != nil {
@@ -758,6 +753,33 @@ func Smoke(ctx context.Context, c Config, stage, results string, timeout time.Du
 	}
 	if failed != nil {
 		return fmt.Errorf("%w: smoke test failed for %s", ErrTool, strings.Join(failed, ", "))
+	}
+	return nil
+}
+
+// empty removes everything in dir, making what a binary under test left
+// there without rights (a directory of mode 000) removable first. What
+// cannot be removed still fails the run: a file left there could pass
+// for a result.
+func empty(dir string) error {
+	es, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	for _, e := range es {
+		p := filepath.Join(dir, e.Name())
+		if os.RemoveAll(p) == nil {
+			continue
+		}
+		_ = filepath.WalkDir(p, func(q string, d fs.DirEntry, err error) error {
+			if d != nil && d.IsDir() {
+				_ = os.Chmod(q, 0o700)
+			}
+			return nil
+		})
+		if err := os.RemoveAll(p); err != nil {
+			return err
+		}
 	}
 	return nil
 }
