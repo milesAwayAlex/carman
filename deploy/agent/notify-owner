@@ -6,8 +6,9 @@
 # installation has one.
 #
 # The record fails open: a dispatcher that is not reached holds back no
-# notice, and the command's own exit code is the one returned. The
-# dispatcher's own notice task is not recorded again (its notice.sent is).
+# notice, and the command's own exit code is the one returned, but for its
+# refusal of the words (65, below). The dispatcher's own notice task is not
+# recorded again (its notice.sent is).
 real="${NOTIFY_OWNER_COMMAND:-/etc/agent/bin/notify-owner}"
 if [ ! -x "$real" ]; then
     echo "notify-owner: the installation has none ($real)" >&2
@@ -26,8 +27,18 @@ esac
 # A shared folder past its size, or that cannot be written, is said here,
 # where a document for the owner is likely to have just been put there.
 [ -z "${AGENT_SHARE:-}" ] || ! command -v agent-share >/dev/null 2>&1 || agent-share check
+# The installation's command refuses words past its bound ("keep it to a
+# few sentences (under 900 characters)") with the exit code it fails to
+# send with, 1. Its refusal is handed on as 65 (sysexits' EX_DATAERR), a
+# refusal: the dispatcher does not try its notice again, which would be
+# refused the same (ADR 0125). What the command says goes to standard
+# error as it is, once it has ended.
 rc=0
-"$real" "$@" || rc=$?
+exec 3>&1
+said="$("$real" "$@" 2>&1 >&3 3>&-)" || rc=$?
+exec 3>&-
+[ -z "$said" ] || printf '%s\n' "$said" >&2
+case "$rc:$said" in 1:*"keep it to a few sentences"*) rc=65 ;; esac
 case "${TASK_ID:-}" in notice/*) exit $rc ;; esac
 # The backup job knows the dispatcher by its backup role's token.
 [ -n "${DISPATCHER_TOKEN:-}" ] || [ -z "${DISPATCHER_BACKUP_TOKEN:-}" ] || DISPATCHER_TOKEN="$DISPATCHER_BACKUP_TOKEN"

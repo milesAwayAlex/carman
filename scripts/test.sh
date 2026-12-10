@@ -152,6 +152,18 @@ rm -f "$fake/recorded"; wrap TASK_ID=notice/message.sent/m1 || true
 [ ! -e "$fake/recorded" ] || { echo "deploy/agent/notify-owner: the dispatcher's own notice task is recorded twice" >&2; rm -rf "$fake"; exit 1; }
 env PATH="$fake:$PATH" NOTIFY_OWNER_COMMAND="$fake/real-notify" DISPATCHER_URL=http://dispatcher.invalid deploy/agent/notify-owner --dry-run t x >/dev/null 2>&1 || true
 [ ! -e "$fake/recorded" ] || { echo "deploy/agent/notify-owner: a dry run is recorded" >&2; rm -rf "$fake"; exit 1; }
+# The installation's refusal of words past its bound is handed on as 65,
+# a refusal the dispatcher does not try again (ADR 0125); its failure to
+# send as it is; what it said is said either way, and what it printed
+# stays on standard output.
+printf '#!/bin/sh\necho sent\necho "notify-owner: keep it to a few sentences (under 900 characters); put the detail behind the link" >&2\nexit 1\n' > "$fake/refusing"
+printf '#!/bin/sh\necho sent\necho "notify-owner: the message was not sent, either way" >&2\nexit 1\n' > "$fake/failing"
+chmod +x "$fake/refusing" "$fake/failing"
+for c in refusing:65 failing:1; do
+    rc=0; out="$(env PATH="$fake:$PATH" NOTIFY_OWNER_COMMAND="$fake/${c%:*}" TASK_ID=notice/e1 deploy/agent/notify-owner --urgency today --importance high t x 2>"$fake/err")" || rc=$?
+    [ "$rc" = "${c#*:}" ] && [ "$out" = sent ] && grep -q '^notify-owner: ' "$fake/err" ||
+        { echo "deploy/agent/notify-owner: the installation's command ${c%:*} gave exit $rc (want ${c#*:}), printed '$out', said '$(cat "$fake/err")'" >&2; rm -rf "$fake"; exit 1; }
+done
 # Its help says, where the pod shares a folder with the owner's machine,
 # that a document for the owner goes there and is named as the owner sees
 # it (R9, ADR 0098); agent-share says what is wrong with the

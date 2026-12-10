@@ -694,6 +694,20 @@ func testRetry(t *testing.T, f Factory) {
 	time.Sleep(1500 * time.Millisecond)
 	e.expectNoCall(attempt("sent", 2), 0)
 
+	// Nor is one whose command refused what it was given (a notice past
+	// the installation's bound): it would be refused the same again.
+	s = spec("refused", 0)
+	s.Retries, s.RetryAfter = 3, time.Second
+	e.submit(d, s)
+	e.waitEvent(d, tid(dispatch.TypeStarted, "refused", attempt("refused", 1)), react)
+	ev = finishedEvent(attempt("refused", 1), dispatch.OutcomeFailed, nil)
+	ev.Data, _ = json.Marshal(dispatch.Finished{Attempt: attempt("refused", 1), Outcome: dispatch.OutcomeFailed, Refused: true})
+	e.emit(d, ev)
+	e.waitState(d, "refused", dispatch.Failed)
+	e.wantTransitions(d, "refused", dispatch.TypeSubmitted, dispatch.TypeStarted+" refused#1", dispatch.TypeFailed+" refused#1")
+	time.Sleep(1500 * time.Millisecond)
+	e.expectNoCall(attempt("refused", 2), 0)
+
 	// An overrun's work may still be running: it is not tried again.
 	s = spec("slow", 0)
 	s.AttemptTimeout, s.Retries, s.RetryAfter = time.Second, 1, time.Second
