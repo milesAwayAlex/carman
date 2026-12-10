@@ -1223,6 +1223,14 @@ if command -v helm >/dev/null; then
     # It is told its Job's deadline, to fail before it saying why.
     grep -A1 'name: SESSION_TIER_SECONDS' <<<"$tiered" | grep -q 'value: "3600"' && grep -q 'activeDeadlineSeconds: 3600' <<<"$tiered" ||
         { echo "the session tiers' Job does not tell session-tier its deadline" >&2; exit 1; }
+    # A cold copy leaves the dependency directories out (sessions.coldExclude),
+    # names only; none, and it is copied whole.
+    grep -A1 'name: SESSION_COLD_EXCLUDE' <<<"$tiered" | grep -q 'value: "node_modules .pnpm-store"' &&
+        tiers --set backup.enabled=true --set backup.repository=r --set-json "$life" --set-json 'sessions.coldExclude=[]' |
+        grep -A1 'name: SESSION_COLD_EXCLUDE' | grep -q 'value: ""' ||
+        { echo "session-tier is not told sessions.coldExclude, or an empty one" >&2; exit 1; }
+    ! tiers --set backup.enabled=true --set backup.repository=r --set-json "$life" --set-json 'sessions.coldExclude=["a/b"]' >/dev/null 2>&1 ||
+        { echo "a sessions.coldExclude that is a path, not a name, was taken" >&2; exit 1; }
     # Copies one at a time, each restic with few connections to the store;
     # the nightly backup's restic too.
     grep -A1 'name: DISPATCHER_SESSION_TIER_JOBS' <<<"$tiered" | grep -q 'value: "1"' &&

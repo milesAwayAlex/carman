@@ -80,6 +80,14 @@ spec:
                 # termination message, before the deadline deletes the pod.
                 - name: SESSION_TIER_SECONDS
                   value: {{ .Values.sessions.tierDeadlineSeconds | quote }}
+                # What a cold copy leaves out: directories, by name.
+                {{- range .Values.sessions.coldExclude }}
+                {{- if or (not (regexMatch "^[A-Za-z0-9._@+-]+$" .)) (eq . ".") (eq . "..") }}
+                {{- fail (printf "sessions.coldExclude takes directory names (letters, digits and ._@+-), not %q" .) }}
+                {{- end }}
+                {{- end }}
+                - name: SESSION_COLD_EXCLUDE
+                  value: {{ join " " (.Values.sessions.coldExclude | default list) | quote }}
                 # Each restic's connections to the store (few: a forwarder
                 # in front of it may drop many new ones at once).
                 {{- if not (hasKey (.Values.backup.env | default dict) "BACKUP_CONNECTIONS") }}

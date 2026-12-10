@@ -157,6 +157,9 @@ type Supervisor struct {
 	// for; waitedTold that a turn was.
 	waited     string
 	waitedTold bool
+	// leftOut is what the next turn is told of the dependency directories
+	// a cold copy left out of the volume it was restored from.
+	leftOut string
 	// firstWait is how long the pod's first idle wait lasts at least: a
 	// pod woken for a person waits for him longer than its grace.
 	firstWait time.Duration
@@ -375,7 +378,8 @@ func (s *Supervisor) Run(ctx context.Context) error {
 		s.logf("the session was resumed for a follow-up by %s, its storage from %s", reply.Resumed.By, reply.Resumed.From)
 	}
 	s.waited = reply.Waited
-	s.keepNote(s.resumed, s.waited)
+	s.leftOut = leftOutWords(s.Dir)
+	s.keepNote(strings.TrimSpace(s.resumed+"\n"+s.leftOut), s.waited)
 	_ = s.D.Present(ctx, message.Idle)
 	var ids []string
 	if s.Message != "" {
@@ -805,6 +809,11 @@ func (s *Supervisor) prompt(first bool, msgs message.Taken) string {
 	if s.waited != "" {
 		b.WriteString(s.waited + "\n\n")
 		s.waited, s.waitedTold = "", true
+	}
+	if s.leftOut != "" {
+		b.WriteString(s.leftOut + "\n\n")
+		s.leftOut = ""
+		markLeftOutTold(s.Dir, s.logf)
 	}
 	// A turn given here is headless: of the owner's conversation, every
 	// one is told he is not there (ADR 0118).

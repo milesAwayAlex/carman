@@ -251,7 +251,10 @@ setting in the values:
 - **Sessions' copies** (ADR 0099, proposed). For an agent
   whose entry says `lifecycle: sessions`, a session's volume is copied to
   the same repository, with the same secret and account, once nothing needs
-  it (`sessions.coldAfter`), deleted, and put back on a new volume when the
+  it (`sessions.coldAfter`), without what the directories
+  `sessions.coldExclude` names hold (`node_modules`, `.pnpm-store`: an
+  install puts them back, and the woken session is told to run it),
+  deleted, and put back on a new volume when the
   session is woken; 14 days after its task finished (`sessions.archiveAfter`)
   the copy is reduced to the transcript, the record and the work not
   pushed (files a repository ignores are not kept), and the archive is

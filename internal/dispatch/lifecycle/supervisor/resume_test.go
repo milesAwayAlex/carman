@@ -375,3 +375,40 @@ func TestR6_EachSessionsLastTurnIsItsOwn(t *testing.T) {
 		t.Error("a last turn shared by every session on the volume")
 	}
 }
+
+// A session restored from a cold copy that left its dependency directories
+// out (sessions.coldExclude) is told, at the next turn it runs, to install
+// them again, once: the file the restore wrote is marked told.
+func TestTheTurnAfterARestoreIsToldWhatWasLeftOut(t *testing.T) {
+	s, d, h := newSupervisor(t, runner.Woken)
+	p := filepath.Join(s.Dir, "projects", "-session-work", sid+".jsonl")
+	os.MkdirAll(filepath.Dir(p), 0o750)
+	os.WriteFile(p, []byte("{}\n"), 0o640)
+	left := "# Left out of this session's cold copy, and not restored (sessions.coldExclude: .pnpm-store node_modules):\n" +
+		"# run the install again\n.pnpm-store\nwork/spare/lib/node_modules\nwork/spare/node_modules\n"
+	if err := os.WriteFile(filepath.Join(s.Dir, LeftOutFile), []byte(left), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	d.send(message.Message{ID: "m1", From: "agent/director", Body: "go on"})
+	wait(t, run(t, s), 5*time.Second)
+	turns := h.all()
+	if len(turns) != 1 {
+		t.Fatalf("turns = %+v", turns)
+	}
+	for _, w := range []string{"left out its installed dependencies (3 directories: .pnpm-store, work/spare/lib/node_modules, work/spare/node_modules;",
+		"Run the install again", filepath.Join(s.Dir, LeftOutFile), "go on"} {
+		if !strings.Contains(turns[0].Prompt, w) {
+			t.Errorf("the turn after a restore is not told %q: %s", w, turns[0].Prompt)
+		}
+	}
+	if w := leftOutWords(s.Dir); w != "" {
+		t.Errorf("told once, it would be told again: %s", w)
+	}
+	if b, _ := os.ReadFile(filepath.Join(s.Dir, LeftOutFile)); !strings.HasPrefix(string(b), left) {
+		t.Errorf("the file lost what it names: %s", b)
+	}
+	// Nothing left out, nothing said.
+	if w := leftOutWords(t.TempDir()); w != "" {
+		t.Errorf("a volume with no file is told: %s", w)
+	}
+}

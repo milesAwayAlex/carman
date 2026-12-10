@@ -62,7 +62,15 @@
 # then removed: room for a copy of the volume; TMPDIR if not set);
 # SESSION_FROM, for copy and archive, the sessions whose volume this one
 # took over at hand-overs, whose copies are forgotten with the ones it
-# replaces.
+# replaces; SESSION_COLD_EXCLUDE, for copy, the names of directories whose
+# contents a cold copy leaves out (sessions.coldExclude: installed
+# dependencies, which an install puts back), separated by spaces.
+#
+# A cold copy keeps each such directory empty, and is tagged
+# excluded=NAME:NAME; the manifest it is compared with skips their
+# contents as restic does. Restored, those directories are removed, and
+# cold-copy-left-out.txt at the volume's root names them, for the woken
+# session to install again.
 #
 # A command that fails says why in its last line, on standard error and as
 # the pod's termination message, which the dispatcher keeps on its record:
@@ -168,6 +176,13 @@ host=sessions
 prior="${SESSION_FROM:-}"
 for p in $prior; do
     case "$p" in *[!0-9a-f-]* | "") fail "SESSION_FROM names other than session IDs: $p" ;; esac
+done
+# Names of directories, nothing that a tag, a pattern or a path would read
+# otherwise.
+exclude=""
+for n in ${SESSION_COLD_EXCLUDE:-}; do
+    case "$n" in . | .. | *[!A-Za-z0-9._@+-]*) fail "SESSION_COLD_EXCLUDE names other than directory names: $n" ;; esac
+    exclude="${exclude:+$exclude }$n"
 done
 lock_wait="${BACKUP_RETRY_LOCK:-20m}"
 # In whole seconds, from a duration as restic (Go) reads it: 20m, 1h30m, 1.5h, 90s500ms, 0.
@@ -325,18 +340,34 @@ print(s[0]["id"] if s else "")' "$1")" || return 1
     printf '%s\n' "$newest"
 }
 
+# The names of the directories whose contents SNAPSHOT left out (its tag
+# excluded=NAME:NAME), separated by spaces; nothing for one that left none.
+excluded_of() {  # SNAPSHOT
+    restic snapshots --json "$1" | python3 -I -c 'import json, re, sys
+for s in json.load(sys.stdin) or []:
+    for t in s.get("tags") or []:
+        if t.startswith("excluded="):
+            names = t[len("excluded="):].split(":")
+            if not all(re.fullmatch(r"[A-Za-z0-9._@+-]+", n) and n not in (".", "..") for n in names):
+                sys.exit("the snapshot %s names other than directory names in %s" % (s["id"], t))
+            print(" ".join(names))'
+}
+
 # What a directory holds, one line a thing in a stable order: a directory,
 # a link and where it points, a file with its mode, size and SHA-256; with
 # "shape", without what a link points to or a file's SHA-256, as listed()
-# says a snapshot holds.
+# says a snapshot holds. A directory named in SKIP (names, separated by
+# spaces) is listed, and not what it holds, as a cold copy keeps it.
 manifest() {  # DIR [shape]
-    python3 -I -c '
+    SKIP="${SKIP:-}" python3 -I -c '
 import hashlib, os, stat, sys
 out = []
 root, shape = sys.argv[1], sys.argv[2:] == ["shape"]
+skip = set(os.environ.get("SKIP", "").split())
 for d, dirs, files in os.walk(root):
-    dirs.sort()
-    for name in sorted(dirs + files):
+    listed_dirs = sorted(dirs)
+    dirs[:] = [x for x in listed_dirs if x not in skip]
+    for name in sorted(listed_dirs + files):
         full = os.path.join(d, name)
         rel = os.path.relpath(full, root)
         st = os.lstat(full)
@@ -394,15 +425,25 @@ keep() {  # COPY TIER DIR
     [ -d "$3" ] || fail_own "$3 is not a directory"
     restic cat config >/dev/null 2>&1 || restic init >/dev/null || fail "the repository can be neither read nor made"
     snap="$(snapshot_of "$1")" || fail "the repository cannot be read"
+    # A cold copy leaves out what the directories SESSION_COLD_EXCLUDE
+    # names hold, keeping each empty to say where it was.
+    skip="" tags="session=$session,copy=$1,tier=$2" excl=""
+    if [ "$2" = cold ] && [ -n "$exclude" ]; then
+        skip="$exclude" tags="$tags,excluded=$(printf '%s' "$exclude" | tr ' ' ':')"
+        for n in $exclude; do excl="$excl --exclude=$n/*"; done
+    fi
     if [ -z "$snap" ]; then
-        (cd "$3" && restic backup --quiet --host "$host" --tag "session=$session,copy=$1,tier=$2" .) || fail "restic did not keep the copy"
+        # shellcheck disable=SC2086 # the exclusions: words checked to be names, not globbed (set -f)
+        (cd "$3" && set -f && restic backup --quiet --host "$host" --tag "$tags" $excl .) || fail "restic did not keep the copy"
         snap="$(snapshot_of "$1")"
         [ -n "$snap" ] || fail "restic said it kept the copy, and there is none tagged copy=$1"
     else
+        # As that try left things out, whatever this one would.
+        skip="$(excluded_of "$snap")" || fail "the repository cannot be read"
         echo "session-tier: $1 is kept already, as $snap: read back only" >&2
     fi
     work="$(mktemp -d)"
-    manifest "$3" > "$work/here" || fail_own "$3 cannot be read whole"
+    SKIP="$skip" manifest "$3" > "$work/here" || fail_own "$3 cannot be read whole"
     read_back "$snap" "$work/there" || { rm -rf "$work"; fail "the copy $snap cannot be read back"; }
     if ! cmp -s "$work/here" "$work/there"; then
         diff "$work/here" "$work/there" | head -20 >&2
@@ -735,6 +776,29 @@ restore)
     files="$(grep -c '^f ' "$work/here" || true)"
     bytes="$(awk '$1 == "f" {n += $4} END {print n + 0}' "$work/here")"
     rm -rf "$work"
+    # The directories a cold copy kept empty go, an install's to fill
+    # again (a directory there says it is installed, to some), and the
+    # volume's root names them, for the woken session to be told.
+    left="$(excluded_of "$snap")" || fail "the repository cannot be read"
+    if [ -n "$left" ]; then
+        python3 -I - "$dir" "$left" <<'PY' || fail_own "the directories the copy left out could not be named"
+import os, sys
+root, names = sys.argv[1], set(sys.argv[2].split())
+gone = []
+for d, dirs, files in os.walk(root):
+    for x in sorted(dirs):
+        p = os.path.join(d, x)
+        if x in names and not os.path.islink(p) and not os.listdir(p):
+            os.rmdir(p)
+            gone.append(os.path.relpath(p, root))
+    dirs[:] = [x for x in dirs if os.path.isdir(os.path.join(d, x))]
+if gone:
+    with open(os.path.join(root, "cold-copy-left-out.txt"), "w") as f:
+        f.write("# Left out of this session's cold copy, and not restored (sessions.coldExclude: %s):\n"
+                "# run the install again (pnpm install, npm ci, or the project's own) where they are needed.\n" % " ".join(sorted(names)))
+        f.write("".join(g + "\n" for g in sorted(gone)))
+PY
+    fi
     said "{\"copy\":\"$copy\",\"snapshot\":\"$snap\",\"files\":$files,\"bytes\":$bytes}"
     ;;
 archive-fetch)

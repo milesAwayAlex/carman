@@ -312,7 +312,10 @@ held for ever.
   their sizes, and the result names their count and bytes; `kept.tsv` says
   why each repository was kept. A directory whose `.git` git cannot read is
   kept whole, since nothing can say what it ignores. The cold copy stays a
-  whole copy of the volume until then.
+  whole copy of the volume until then, but for the installed dependencies
+  it leaves out (amended by ADR new-cold-exclude: what the directories
+  `sessions.coldExclude` names hold, which the woken session installs
+  again).
 - Reducing reads the session's own repositories, and a session could have
   written anything into a `.git/config` (an fsmonitor, an external diff, a
   filter, hooks, an include), so the archive is three Jobs on a scratch
