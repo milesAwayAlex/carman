@@ -12,7 +12,9 @@ for a check of how many a client opens, and keeps alive. With STORE_HANG
 set to a type (data, index, ...), the first request for a file of that
 type is never answered: its connection is held open, sent nothing, until
 the client closes it (as a connection stuck on its way to the store is),
-and a line "held TYPE" is added to STORE_CONNECTIONS_LOG.
+and a line "held TYPE" is added to STORE_CONNECTIONS_LOG. With STORE_DELAY
+set to seconds, each request is answered that much later, as a store far
+away or behind a slow forwarder answers, to time what a client does.
 """
 import http.server
 import json
@@ -20,6 +22,7 @@ import os
 import re
 import sys
 import threading
+import time
 
 root = sys.argv[1]
 port = int(sys.argv[2]) if len(sys.argv) > 2 else 8000
@@ -27,6 +30,7 @@ connections_log = os.environ.get("STORE_CONNECTIONS_LOG")
 connections = {"open": 0}
 connections_lock = threading.Lock()
 hang = {"type": os.environ.get("STORE_HANG", "")}
+delay = float(os.environ.get("STORE_DELAY", "0") or 0)
 
 
 def connection(what, peer, requests=None):
@@ -68,6 +72,8 @@ class Store(http.server.BaseHTTPRequestHandler):
                     pass
                 self.close_connection = True
                 return
+        if delay and line:
+            time.sleep(delay)
         super().handle_one_request()
         if getattr(self, "command", None):
             self.requests += 1

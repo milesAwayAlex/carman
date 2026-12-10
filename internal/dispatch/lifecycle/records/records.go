@@ -539,6 +539,10 @@ type Tiering struct {
 	// Archive is the name an archive is kept under, the same in every try
 	// of it: a try that kept it finds it there (review H2).
 	Archive string `json:"archive,omitempty"`
+	// Copy is the name a cold copy is kept under, the same in every try
+	// of it until the session is woken: a try that kept it and could not
+	// read it back leaves it for the next, which reads it back only.
+	Copy string `json:"copy,omitempty"`
 	// Wait is a step on the store (copy, restore, archive, forget) that
 	// waits its turn, with nothing in flight: only so many run at once
 	// (sessions.tierJobs). Waiting is when it began to wait, its place in

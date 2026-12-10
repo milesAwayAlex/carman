@@ -55,13 +55,11 @@
 # seconds; this script's start if not set): every restic command is ended
 # at nine tenths of it, and a lock waited for no longer, so that a command
 # stuck on the store or on a lock fails saying so before the deadline,
-# rather than be killed there with nothing said; SESSION_TIER_STALL, how
-# long a read-back may receive nothing before its restic is ended and run
-# once more, in a new process (600 seconds if not set): before its first
-# byte, longer only while another restic holds the lock it waits for;
-# SESSION_RECORD, for
+# rather than be killed there with nothing said; SESSION_RECORD, for
 # archive, the session's record as JSON (kept as record.json);
-# SESSION_SCRATCH, for the archive's steps, the directory they share;
+# SESSION_SCRATCH, for the archive's steps, the directory they share, and
+# for every command where a copy is read back (restored whole, compared,
+# then removed: room for a copy of the volume; TMPDIR if not set);
 # SESSION_FROM, for copy and archive, the sessions whose volume this one
 # took over at hand-overs, whose copies are forgotten with the ones it
 # replaces.
@@ -85,7 +83,15 @@ esac
 # What restic said on standard error in its last command, and how that
 # ended, for a failure's reason.
 errs="$(mktemp)"
-trap 'rm -f "$errs" "$errs.rc" "$errs.tar"' EXIT
+readback=""
+trap 'rm -f "$errs" "$errs.rc"; [ -z "$readback" ] || { clear_dir "$readback"; rm -f "$readback.listed"; }' EXIT
+# Removes a tree restored from a copy, whose directories may have been
+# kept with no write permission (a module cache's are).
+clear_dir() {  # DIR
+    [ -e "$1" ] || return 0
+    find "$1" -type d ! -perm -u=wx -exec chmod u+wx {} + 2>/dev/null || true
+    rm -rf "$1"
+}
 # The reason for a failure, in one line of at most 1500 bytes: WHY, then the
 # last lines restic said. What could be a credential is taken out of the
 # text as it was said, before it is cut or its spaces closed up: the value
@@ -212,16 +218,13 @@ case "${SESSION_TIER_SECONDS:-}" in
 *[!0-9]*) fail_own "SESSION_TIER_SECONDS must be a number of seconds: $SESSION_TIER_SECONDS" ;;
 *) ends=$((started + SESSION_TIER_SECONDS * 9 / 10)) ;;
 esac
-stall="${SESSION_TIER_STALL:-600}"
-case "$stall" in "" | *[!0-9]*) fail_own "SESSION_TIER_STALL must be a number of seconds: $stall" ;; esac
-stall_for=""
 # Every command waits for a lock the nightly backup's forget, prune or
 # check holds, and they for this one's (backup-state); not past the time
 # the Job has, which ends it too. What it says on standard error goes to
 # the log and is kept for a failure's reason, with a lock it did not get or
-# the time it ran out of. STALL_FOR set, its output is watched (stalled).
+# the time it ran out of.
 restic() {
-    sub="$1" wait_s="$lock_s" left=""
+    wait_s="$lock_s" left=""
     if [ -n "$ends" ]; then
         left=$((ends - $(date +%s)))
         if [ "$left" -le 0 ]; then
@@ -250,102 +253,8 @@ run_restic() {  # LEFT ARG...: restic, ended after LEFT seconds unless LEFT is e
     # shellcheck disable=SC2086 # store_opts is words
     set -- restic $store_opts "$@"
     [ -z "$t_" ] || set -- timeout -k 10 "$t_" "$@"
-    # shellcheck disable=SC2086 # store_opts is words
-    [ -z "$stall_for" ] || set -- python3 -I -c "$stalled" "$stall_for" "$((wait_s + stall_for))" "restic $sub" "restic $store_opts" "$@"
     command "$@"
 }
-# Runs a command, passing on its standard output; one that sends nothing
-# for STALL seconds is ended, and this exits 75. A restic whose connections
-# to the store stopped answering went on trying them while a new restic in
-# the same pod could reach the store: a read stuck so is tried again.
-# Before its first byte, it may wait longer, to FIRST seconds, only while
-# another restic holds an exclusive lock (the nightly check's or prune's,
-# held for as long as they run), and a minute and STALL after it was last
-# seen held (restic tries for a lock again at most a minute after the last
-# try): restic waits for it saying nothing, as --quiet must be (without
-# it, restic says so on standard output, in the tar), and gives up on it by
-# itself, saying so. A restic stuck before its first byte with no such
-# lock held (stuck on the store: it then holds the store's only place) is
-# ended after STALL. The locks are read
-# with RESTIC (the restic command and its options, as words), with no lock
-# of its own. The command is ended with all it started (timeout, restic).
-stalled='import datetime, json, os, re, select, signal, subprocess, sys, time
-stall, first, what, restic, cmd = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3], sys.argv[4].split(), sys.argv[5:]
-began = time.monotonic()
-def fresh(at):
-    # A lock refreshed in the last 30 minutes: restic takes an older one as stale.
-    m = re.match(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(\.\d+)?(Z|[+-]\d\d:\d\d)$", at or "")
-    if not m:
-        return True
-    t = datetime.datetime.fromisoformat(m[1] + ("+00:00" if m[3] == "Z" else m[3]))
-    return datetime.datetime.now(datetime.timezone.utc) - t < datetime.timedelta(minutes=30)
-def locked():
-    # Whether another restic holds an exclusive lock, as the store says in
-    # time; not, when it cannot say (the store is what is stuck).
-    t = min(120, max(stall, 10))
-    def run(*args):
-        return subprocess.run(restic + list(args) + ["--no-lock", "--quiet"], stdin=subprocess.DEVNULL,
-                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=t, text=True)
-    try:
-        ids = run("list", "locks")
-        if ids.returncode:
-            return False
-        for i in ids.stdout.split():
-            c = run("cat", "lock", i)
-            if c.returncode == 0:
-                lock = json.loads(c.stdout)
-                if lock.get("exclusive") and fresh(lock.get("time")):
-                    return True
-    except (OSError, ValueError, subprocess.SubprocessError):
-        pass
-    return False
-p = subprocess.Popen(cmd, stdout=subprocess.PIPE, start_new_session=True)
-fd, out = p.stdout.fileno(), sys.stdout.buffer
-def signal_all(sig):
-    try:
-        os.killpg(p.pid, sig)
-    except ProcessLookupError:
-        pass
-def end(code, why=""):
-    if why:
-        print("session-tier: %s %s, and was ended" % (what, why), file=sys.stderr, flush=True)
-    signal_all(signal.SIGTERM)
-    try:
-        p.wait(20)
-    except subprocess.TimeoutExpired:
-        signal_all(signal.SIGKILL)
-        p.wait()
-    sys.exit(code)
-got, held = False, None
-while True:
-    if got:
-        wait = stall
-    else:
-        wait = max(0, min(stall, first - (time.monotonic() - began)))
-    if not select.select([fd], [], [], wait)[0]:
-        if got:
-            end(75, "received nothing for %ds" % stall)
-        waited = time.monotonic() - began
-        if waited >= first:
-            end(75, "sent nothing in %ds, %ds past the longest it may wait for a lock" % (first, stall))
-        if locked():
-            held = time.monotonic()
-        elif held is None or time.monotonic() - held >= 60 + stall:
-            end(75, "sent nothing in %ds, and no restic holds a lock it waits for" % waited)
-        continue
-    b = os.read(fd, 1 << 16)
-    if not b:
-        break
-    got = True
-    try:
-        out.write(b)
-    except BrokenPipeError:
-        end(1)
-try:
-    out.flush()
-except BrokenPipeError:
-    end(1)
-sys.exit(p.wait())'
 # Removes the locks restic takes as stale (restic unlock removes only
 # those; never --remove-all, which would take the nightly backup's and
 # another copy's live ones), and says so when it removed any. A copy
@@ -359,26 +268,32 @@ unlock_stale() {
     fi
 }
 case "$cmd" in list | archive-reduce) ;; *) unlock_stale ;; esac
-# The manifest of SNAPSHOT as restic dumps it, into OUT. A dump that sends
-# nothing for SESSION_TIER_STALL seconds is ended, and tried once more in a
-# new process. Read whole only when restic ended well and the tar ends as a
-# tar does: a dump ended between two files (as one stalled is, while restic
-# loads the next) is a tar that reads well to where it was cut, and a copy
-# read so must not count as read back, as the archive's forget relies on.
+# Reads SNAPSHOT back whole from the store into the manifest OUT: restored
+# into a directory of the scratch's (SESSION_SCRATCH, or TMPDIR), every
+# byte of every file fetched from the store and checked by restic, the
+# restored tree's manifest taken, and the tree removed. restic restore
+# fetches a pack's blobs together, a few requests at once; restic dump,
+# which this replaces, fetched each blob in a request of its own, one
+# after another, hours for a volume of tens of thousands of files. A
+# restore that fails, or is ended at the Job's time, fails the read-back:
+# a tree restored in part is never read as whole.
 read_back() {  # SNAPSHOT OUT
-    for try in 1 2; do
-        stall_for="$stall"
-        whole=""
-        restic dump --quiet "$1" / --archive tar | manifest - > "$2" 2> "$errs.tar" && whole=1
-        stall_for=""
-        rc="$(cat "$errs.rc" 2>/dev/null || echo none)"
-        if [ "$rc" = 0 ]; then
-            [ -z "$whole" ] || return 0
-            echo "session-tier: what restic dump sent of $1 is not a whole tar: $(tail -n 1 "$errs.tar")" | tee -a "$errs" >&2
+    [ -n "$readback" ] || readback="$(mktemp -d "${SESSION_SCRATCH:-${TMPDIR:-/tmp}}/readback.XXXXXX")" ||
+        fail_own "no directory to read the copy back into"
+    clear_dir "$readback"
+    mkdir "$readback"
+    rb_ok=""
+    if restic restore --quiet "$1" --target "$readback" >/dev/null && manifest "$readback" > "$2"; then
+        # Whole: all restic lists of the snapshot is there, as it lists it.
+        if listed "$1" > "$readback.listed" && manifest "$readback" shape | cmp -s - "$readback.listed"; then
+            rb_ok=1
+        else
+            echo "session-tier: what restic restored of $1 is not all the snapshot holds" | tee -a "$errs" >&2
         fi
-        [ "$try" = 1 ] && [ "$rc" = 75 ] || return 1
-        echo "session-tier: reading $1 back again, with a new restic" >&2
-    done
+    fi
+    clear_dir "$readback"
+    rm -f "$readback.listed"
+    [ -n "$rb_ok" ]
 }
 said() {  # the result, on standard output and in the termination log
     echo "$1"
@@ -386,90 +301,95 @@ said() {  # the result, on standard output and in the termination log
 }
 
 # The one snapshot a copy's name (its tag) or its snapshot's ID selects, of
-# this session's, or nothing.
+# this session's, or nothing. Two tries of one copy may each have kept a
+# snapshot under its name (a try ended at its deadline while its backup
+# went on, and the next made another): the newest is the copy, and the
+# others are forgotten, or else every try after would fail on them.
 snapshot_of() {  # COPY
-    restic snapshots --json --host "$host" --tag "session=$session" | python3 -I -c 'import json,sys
+    found="$(restic snapshots --json --host "$host" --tag "session=$session" | python3 -I -c 'import json,sys
 want = sys.argv[1]
-s = [x for x in json.load(sys.stdin) or []
-     if "copy=" + want in (x.get("tags") or []) or (len(want) >= 8 and x["id"].startswith(want))]
+snaps = json.load(sys.stdin) or []
+named = sorted((x for x in snaps if "copy=" + want in (x.get("tags") or [])), key=lambda x: x["time"], reverse=True)
+if named:
+    print(" ".join(x["id"] for x in named))
+    sys.exit()
+s = [x for x in snaps if len(want) >= 8 and x["id"].startswith(want)]
 if len(s) > 1: sys.exit("more than one snapshot is selected by " + want)
-print(s[0]["id"] if s else "")' "$1"
+print(s[0]["id"] if s else "")' "$1")" || return 1
+    newest="${found%% *}"
+    if [ "$found" != "$newest" ]; then
+        echo "session-tier: more than one snapshot is tagged copy=$1; the newest, $newest, is the copy, and ${found#* } are forgotten" >&2
+        # shellcheck disable=SC2086 # snapshot IDs
+        restic forget ${found#* } >&2 || echo "session-tier: the older snapshots of copy=$1 were not forgotten; going on with the newest" >&2
+    fi
+    printf '%s\n' "$newest"
 }
 
-# What a tree holds, one line a thing in a stable order: a directory, a link
-# and where it points, a file with its mode, size and SHA-256. Read from a
-# directory, or from a tar on standard input (restic's dump of a snapshot),
-# which must end as a tar does, with its zero blocks: Python's tarfile takes
-# a tar cut where a file's header would be as one that ended there.
-manifest() {  # DIR | -
+# What a directory holds, one line a thing in a stable order: a directory,
+# a link and where it points, a file with its mode, size and SHA-256; with
+# "shape", without what a link points to or a file's SHA-256, as listed()
+# says a snapshot holds.
+manifest() {  # DIR [shape]
     python3 -I -c '
-import hashlib, os, stat, sys, tarfile
+import hashlib, os, stat, sys
 out = []
-def file_line(rel, mode, size, h):
-    out.append("f %s %o %d %s" % (rel, mode, size, h))
-class Seen:
-    """A stream, and the last of it read (tarfile reads 10 KiB ahead at most)."""
-    WINDOW = 1 << 16
-    def __init__(self, f):
-        self.f, self.n, self.last, self.kept = f, 0, [], 0
-    def read(self, size=-1):
-        b = self.f.read(size)
-        if b:
-            self.n += len(b)
-            self.last.append(b)
-            self.kept += len(b)
-            while self.kept - len(self.last[0]) >= self.WINDOW:
-                self.kept -= len(self.last.pop(0))
-        return b
-if sys.argv[1] == "-":
-    seen = Seen(sys.stdin.buffer)
-    with tarfile.open(fileobj=seen, mode="r|") as t:
-        for m in t:
-            rel = os.path.normpath(m.name.lstrip("/"))
-            if rel == ".":
-                continue
-            if m.isdir():
-                out.append("d " + rel)
-            elif m.issym():
-                out.append("l %s %s" % (rel, m.linkname))
-            elif m.isfile():
-                h = hashlib.sha256()
-                f = t.extractfile(m)
+root, shape = sys.argv[1], sys.argv[2:] == ["shape"]
+for d, dirs, files in os.walk(root):
+    dirs.sort()
+    for name in sorted(dirs + files):
+        full = os.path.join(d, name)
+        rel = os.path.relpath(full, root)
+        st = os.lstat(full)
+        if stat.S_ISDIR(st.st_mode):
+            out.append("d " + rel)
+        elif stat.S_ISLNK(st.st_mode):
+            out.append("l " + rel if shape else "l %s %s" % (rel, os.readlink(full)))
+        elif stat.S_ISREG(st.st_mode) and shape:
+            out.append("f %s %o %d" % (rel, stat.S_IMODE(st.st_mode), st.st_size))
+        elif stat.S_ISREG(st.st_mode):
+            h = hashlib.sha256()
+            with open(full, "rb") as f:
                 for b in iter(lambda: f.read(1 << 20), b""):
                     h.update(b)
-                file_line(rel, stat.S_IMODE(m.mode), m.size, h.hexdigest())
-        end = t.offset
-    while seen.read(1 << 16):
-        pass
-    last = b"".join(seen.last)
-    since = end - (seen.n - len(last))
-    if seen.n - end < 1024 or since < 0 or last[since:].strip(b"\0"):
-        sys.exit("the tar ends at byte %d with no end of archive after its last file" % seen.n)
-else:
-    root = sys.argv[1]
-    for d, dirs, files in os.walk(root):
-        dirs.sort()
-        for name in sorted(dirs + files):
-            full = os.path.join(d, name)
-            rel = os.path.relpath(full, root)
-            st = os.lstat(full)
-            if stat.S_ISDIR(st.st_mode):
-                out.append("d " + rel)
-            elif stat.S_ISLNK(st.st_mode):
-                out.append("l %s %s" % (rel, os.readlink(full)))
-            elif stat.S_ISREG(st.st_mode):
-                h = hashlib.sha256()
-                with open(full, "rb") as f:
-                    for b in iter(lambda: f.read(1 << 20), b""):
-                        h.update(b)
-                file_line(rel, stat.S_IMODE(st.st_mode), st.st_size, h.hexdigest())
+            out.append("f %s %o %d %s" % (rel, stat.S_IMODE(st.st_mode), st.st_size, h.hexdigest()))
 for line in sorted(out):
     print(line)
-' "$1"
+' "$@"
+}
+
+# What SNAPSHOT holds, as restic lists it (its trees only, no file's
+# content), in the lines of manifest DIR shape.
+listed() {  # SNAPSHOT
+    restic ls --json "$1" | python3 -I -c '
+import json, os, sys
+out = []
+for line in sys.stdin:
+    n = json.loads(line)
+    if n.get("struct_type") != "node":
+        continue
+    rel = os.path.normpath(n["path"].lstrip("/"))
+    if rel == ".":
+        continue
+    m = n.get("mode", 0)
+    # Go keeps setuid, setgid and sticky apart from the permission bits.
+    perm = m & 0o777 | (0o4000 if m & 1 << 23 else 0) | (0o2000 if m & 1 << 22 else 0) | (0o1000 if m & 1 << 20 else 0)
+    if n["type"] == "dir":
+        out.append("d " + rel)
+    elif n["type"] == "symlink":
+        out.append("l " + rel)
+    elif n["type"] == "file":
+        out.append("f %s %o %d" % (rel, perm, n.get("size", 0)))
+for line in sorted(out):
+    print(line)
+'
 }
 
 # Copies DIR as COPY with TIER, unless COPY is kept already; then reads the
-# snapshot back whole from the store and compares it with DIR, byte for byte.
+# snapshot back whole from the store and compares it with DIR, byte for
+# byte. A copy that cannot be read back is kept, and the next try (the
+# dispatcher gives it the same COPY) reads it back without copying again;
+# one that does not hold what DIR holds is forgotten, for the next to
+# make anew.
 keep() {  # COPY TIER DIR
     [ -d "$3" ] || fail_own "$3 is not a directory"
     restic cat config >/dev/null 2>&1 || restic init >/dev/null || fail "the repository can be neither read nor made"
@@ -478,6 +398,8 @@ keep() {  # COPY TIER DIR
         (cd "$3" && restic backup --quiet --host "$host" --tag "session=$session,copy=$1,tier=$2" .) || fail "restic did not keep the copy"
         snap="$(snapshot_of "$1")"
         [ -n "$snap" ] || fail "restic said it kept the copy, and there is none tagged copy=$1"
+    else
+        echo "session-tier: $1 is kept already, as $snap: read back only" >&2
     fi
     work="$(mktemp -d)"
     manifest "$3" > "$work/here" || fail_own "$3 cannot be read whole"
@@ -485,7 +407,8 @@ keep() {  # COPY TIER DIR
     if ! cmp -s "$work/here" "$work/there"; then
         diff "$work/here" "$work/there" | head -20 >&2
         rm -rf "$work"
-        fail "the copy $snap does not hold what $3 holds"
+        restic forget "$snap" >&2 || echo "session-tier: $snap was not forgotten" >&2
+        fail_own "the copy $snap does not hold what $3 holds; forgotten, for the next try to make anew"
     fi
     files="$(grep -c '^f ' "$work/here" || true)"
     bytes="$(awk '$1 == "f" {n += $4} END {print n + 0}' "$work/here")"
@@ -795,12 +718,20 @@ restore)
     [ -n "$snap" ] || fail "no copy of $session is tagged copy=$copy"
     mkdir -p "$dir"
     # A try that was cut off left part of it: start again from empty.
+    find "$dir" -mindepth 1 -type d ! -perm -u=wx -exec chmod u+wx {} + 2>/dev/null || true
     find "$dir" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
-    restic restore --quiet "$snap" --target "$dir" >/dev/null || fail "restic did not restore $snap"
+    # Read once: restic checks every blob it fetches, and --verify reads
+    # every file restored again and checks it against the snapshot; what
+    # was restored is then compared with what restic lists of the copy.
+    restic restore --quiet --verify "$snap" --target "$dir" >/dev/null || fail "restic did not restore $snap whole"
     work="$(mktemp -d)"
     manifest "$dir" > "$work/here"
-    read_back "$snap" "$work/there" || { rm -rf "$work"; fail "the copy $snap cannot be read back"; }
-    cmp -s "$work/here" "$work/there" || { rm -rf "$work"; fail "what was restored into $dir is not the copy $snap"; }
+    listed "$snap" > "$work/there" || { rm -rf "$work"; fail "what the copy $snap holds cannot be listed"; }
+    manifest "$dir" shape | cmp -s - "$work/there" || {
+        manifest "$dir" shape | diff - "$work/there" | head -20 >&2
+        rm -rf "$work"
+        fail_own "what was restored into $dir is not the copy $snap"
+    }
     files="$(grep -c '^f ' "$work/here" || true)"
     bytes="$(awk '$1 == "f" {n += $4} END {print n + 0}' "$work/here")"
     rm -rf "$work"

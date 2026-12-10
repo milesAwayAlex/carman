@@ -287,8 +287,11 @@ held for ever.
   a try that is no longer asked for (the compaction done, failed, or a
   later try) is told so at its start and runs no turn. A compaction that
   a wake for work overtook is recorded compacted, saying so.
-- A cold copy is read back whole from the store and compared, file by file,
-  with the volume before the volume is deleted; the record keeps the
+- A cold copy is read back whole from the store (restored into the Job's
+  scratch directory; amended 2026-12-10 from `restic dump`, which fetched
+  each blob in a request of its own and could not read back a volume of
+  tens of thousands of files within the Job's hour) and compared, file by
+  file, with the volume before the volume is deleted; the record keeps the
   repository, the snapshot and its size. The copies are snapshots under the
   host name `sessions`, tagged `session=ID`, `copy=NAME` and the tier, so
   the nightly backup's forget never touches them. Without a backup store
