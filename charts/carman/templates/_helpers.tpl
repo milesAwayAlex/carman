@@ -177,7 +177,7 @@ job. */ -}}
 {{- $job := list "routines" "command" "schedule" "suspend" "dispatched" "takesMessages" "priority" "after" "afterWithin" "catchUpSeconds" "deadlineSeconds" "waitForLimitMinutes" "budgetUSD" "tools" "hardChildren" "taskBudget" "workFrom" }}
 {{- $standing := list "storage" "model" }}
 {{- $words := concat $both $job $standing }}
-{{- $dreamer := list "routines" "schedule" "suspend" "dispatched" "priority" "after" "afterWithin" "catchUpSeconds" "deadlineSeconds" "models" "modelsFor" "budgetUSD" "proxyLimit" "resources" "mcp" "mcpTools" "commands" "definitions" "messages" "writtenBy" "effort" "autoCompactWindow" "lifecycle" "taskBudget" }}
+{{- $dreamer := list "routines" "schedule" "suspend" "dispatched" "priority" "after" "afterWithin" "catchUpSeconds" "deadlineSeconds" "models" "modelsFor" "budgetUSD" "proxyLimit" "resources" "mcp" "mcpTools" "commands" "definitions" "messages" "writtenBy" "effort" "autoCompactWindow" "lifecycle" "taskBudget" "questions" }}
 {{- $bad := list }}
 {{- range $i, $a := .Values.agents }}
 {{- if not (kindIs "map" $a) }}{{ fail (printf "agents: entry %d is not an agent's entry (a name and what it is to do)" (add $i 1)) }}{{ end }}
@@ -444,4 +444,82 @@ agent. Its own folder is NAME under it. */ -}}
 {{- if not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" (toString .agent.name)) }}{{ fail (printf "agent %s: a shared folder is named for its agent, and this name is not a plain one" (toString .agent.name)) }}{{ end }}
 {{- $path }}
 {{- end }}
+{{- end -}}
+
+{{- /*
+The agent the dreamer's questions go to before the owner (ADR
+0121), checked: an agent of the installation whose work is
+tasks (lifecycle: sessions), held to named tools that only read and
+reply (ADR 0061: its brief quotes memory any agent wrote), whose writtenBy names the dreamer, with the
+dreamer's routines run as sessions and the dispatcher on; perDay, budget
+and withinMinutes whole numbers from 1. Empty where none is named.
+*/ -}}
+{{- define "dreamer.answerer" -}}
+{{- $q := .Values.dreamer.questions | default dict }}
+{{- range $k, $_ := $q }}
+{{- if not (has $k (list "answerer" "perDay" "budget" "withinMinutes")) }}{{ fail (printf "dreamer.questions.%s is not one of answerer, perDay, budget, withinMinutes" $k) }}{{ end }}
+{{- end }}
+{{- with $q.answerer }}
+{{- $name := toString . }}
+{{- $entry := dict }}
+{{- range $.Values.agents }}{{ if eq .name $name }}{{ $entry = . }}{{ end }}{{ end }}
+{{- if not $entry }}{{ fail (printf "dreamer.questions.answerer: %q is not an agent here" $name) }}{{ end }}
+{{- if ne (toString ($entry.lifecycle | default "")) "sessions" }}{{ fail (printf "dreamer.questions.answerer: agent %s's work is not tasks (lifecycle: sessions): the questions become a task of the agent it names, which an attended agent takes from nobody but the owner and a standing one keeps until a session of its takes it" $name) }}{{ end }}
+{{- if not (kindIs "map" $entry.tools) }}{{ fail (printf "dreamer.questions.answerer: agent %s's tools are not named (ADR 0061): its task quotes memory entries any agent wrote, some from text read outside, so it is held to what answering needs (for example run: [dispatcher reply, dispatcher task finish, cmem recall, cmem get], with definition: true to read the definition)" $name) }}{{ end }}
+{{- /* What the map allows, not only that it is one: reading (read,
+commands that only read), the memory's reads and the dispatcher's reply
+and finish. No memory writes, no MCP tools (which the chart cannot tell
+from writes), no other command: a planted entry asks for those. */ -}}
+{{- if $entry.tools.memory }}{{ fail (printf "dreamer.questions.answerer: agent %s's tools.memory gives it the whole memory command, cmem note included; name the reads instead (run: [cmem recall, cmem get])" $name) }}{{ end }}
+{{- if $entry.tools.mcp }}{{ fail (printf "dreamer.questions.answerer: agent %s's tools.mcp names MCP tools, which may write; the answering agent reads only the definition and memory" $name) }}{{ end }}
+{{- range ($entry.tools.run | default list) }}
+{{- if not (has (toString .) (list "dispatcher reply" "dispatcher task finish" "cmem recall" "cmem get")) }}{{ fail (printf "dreamer.questions.answerer: agent %s's tools.run names %q; the answering agent runs only dispatcher reply, dispatcher task finish, cmem recall and cmem get" $name (toString .)) }}{{ end }}
+{{- end }}
+{{- if not (has "dreamer" ($entry.writtenBy | default list)) }}{{ fail (printf "dreamer.questions.answerer: agent %s's writtenBy does not name dreamer, so the dreamer's questions could not be sent to it (ADR 0107)" $name) }}{{ end }}
+{{- if not (and $.Values.dispatcher.enabled $.Values.dreamer.messages (eq (toString ($.Values.dreamer.lifecycle | default "")) "sessions")) }}{{ fail "dreamer.questions.answerer: the answer resumes the dreamer's run as a session of its task, which needs the dispatcher, dreamer.messages and dreamer.lifecycle: sessions" }}{{ end }}
+{{- range $k := list "perDay" "budget" "withinMinutes" }}
+{{- $n := get $q $k }}
+{{- if not (and (or (kindIs "int" $n) (kindIs "int64" $n) (and (kindIs "float64" $n) (eq (float64 (int64 $n)) $n))) (ge (int64 $n) 1)) }}{{ fail (printf "dreamer.questions.%s is %s, a whole number from 1" $k (get (dict "perDay" "how many times a day the questions may go to the answering agent" "budget" "the budget, in weighted tokens, of the answering agent's task" "withinMinutes" "how long the answering agent has to answer, after which the questions go on to the owner") $k)) }}{{ end }}
+{{- end }}
+{{- $name -}}
+{{- end }}
+{{- end }}
+
+{{- /*
+The installation's definition laid out (ADR 0121): an init
+container that clones the deployed bundle (ADR 0056, the ConfigMap
+installation, mounted as volume bundle) into the volume tree, without its
+history, the commit it is at in .deployed. A routine that may only read
+files cannot open a bundle. It goes on, laying out nothing, where none was
+deployed or it fails.
+*/ -}}
+{{- define "definition.layout" -}}
+- name: definition
+  {{- include "agent.jobImage" .root | nindent 2 }}
+  command:
+    - sh
+    - -c
+    - |
+      b=/etc/installation/definition.bundle
+      [ -s "$b" ] || { echo "no installation definition was deployed; nothing laid out"; exit 0; }
+      git clone -q "$b" /definition/tree && git -C /definition/tree log -1 --format='%h %cI %s' > /definition/tree/.deployed &&
+          rm -rf /definition/tree/.git && cp -a /definition/tree/. /definition/ && rm -rf /definition/tree ||
+          { echo "the installation definition could not be laid out" >&2; rm -rf /definition/tree; }
+  env:
+    - name: HOME
+      value: /tmp
+  resources:
+    requests: {cpu: 10m, memory: 32Mi}
+    limits: {memory: 256Mi}
+  securityContext:
+    allowPrivilegeEscalation: false
+    runAsNonRoot: true
+    capabilities:
+      drop: ["ALL"]
+  volumeMounts:
+    - name: {{ .bundle }}
+      mountPath: /etc/installation
+      readOnly: true
+    - name: {{ .tree }}
+      mountPath: /definition
 {{- end -}}

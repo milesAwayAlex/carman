@@ -88,6 +88,20 @@ type Resumed struct {
 // session is next resumed): those give an error that says why, and the
 // message waits.
 func (s *Service) FollowUpFor(ctx context.Context, session, from string, owner, answer bool, msg string) (string, bool, error) {
+	return s.followUpFor(ctx, session, from, owner, answer, true, msg)
+}
+
+// AnswerFor resumes, for the answering agent's answer to the dreamer's
+// questions that counts (ADR 0121), the dreamer's session
+// as FollowUpFor does for a new message, but charged to no open task: the
+// answering agent's task, which asked it, is spent on answering, and the
+// dreamer's work on the answer is its own follow-up, bounded by
+// FollowUpBudget as an owner's answer is.
+func (s *Service) AnswerFor(ctx context.Context, session, from, msg string) (string, bool, error) {
+	return s.followUpFor(ctx, session, from, false, false, false, msg)
+}
+
+func (s *Service) followUpFor(ctx context.Context, session, from string, owner, answer, charge bool, msg string) (string, bool, error) {
 	ss, ok, err := s.Store.Session(ctx, session)
 	if err != nil || !ok {
 		return "", false, err
@@ -118,13 +132,13 @@ func (s *Service) FollowUpFor(ctx context.Context, session, from string, owner, 
 	if answer && !owner {
 		return "", false, fmt.Errorf("%w: task %s is %s, and an answer does not resume its session: the answer waits with the session, which reads it when it is next resumed (by a new message)", ErrForbidden, t.ID, t.State)
 	}
-	return s.followUp(ctx, t.ID, from, msg)
+	return s.followUp(ctx, t.ID, from, msg, charge)
 }
 
 // followUp resumes a finished task's latest session for a follow-up, in
 // one transaction: its end cleared, the follow-up and what its next pod
 // tells it put on its record. The task's state and result do not change.
-func (s *Service) followUp(ctx context.Context, task, by, msg string) (string, bool, error) {
+func (s *Service) followUp(ctx context.Context, task, by, msg string, charge bool) (string, bool, error) {
 	var resumed string
 	err := s.Store.Update(ctx, func(tx Tx) error {
 		t, ok, err := tx.Task(task)
@@ -151,7 +165,7 @@ func (s *Service) followUp(ctx context.Context, task, by, msg string) (string, b
 		fu := &FollowUp{At: now, By: by, Message: msg, Session: l, From: ss.Tier, Budget: s.followUpBudget()}
 		if charged, ok, err := chargedTask(tx, by); err != nil {
 			return err
-		} else if ok {
+		} else if ok && charge {
 			// Work done for the asker's task: within what its tree has left,
 			// and not at all when a limit holds it.
 			if why, words, over, err := s.limitOf(tx, charged, now); err != nil {
@@ -182,6 +196,43 @@ func (s *Service) followUp(ctx context.Context, task, by, msg string) (string, b
 		return "", false, err
 	}
 	return resumed, resumed != "", nil
+}
+
+// FollowUpOf is the follow-up of a session's task that took a message:
+// the one it asked, or else the one on when it came (at), which it reached
+// as a running session; ended or not (Ended zero). False where none did
+// (ADR 0121: what became of the dreamer's work on the
+// answer that counted).
+func (s *Service) FollowUpOf(ctx context.Context, session, msg string, at time.Time) (FollowUp, bool, error) {
+	ss, ok, err := s.Store.Session(ctx, session)
+	if err != nil || !ok {
+		return FollowUp{}, false, err
+	}
+	t, ok, err := s.Store.Task(ctx, ss.Task)
+	if err != nil || !ok {
+		return FollowUp{}, false, err
+	}
+	all := append([]FollowUp{}, t.FollowUps...)
+	for _, id := range t.Sessions {
+		x, ok, err := s.Store.Session(ctx, id)
+		if err != nil {
+			return FollowUp{}, false, err
+		}
+		if ok && x.FollowUp != nil {
+			all = append(all, *x.FollowUp)
+		}
+	}
+	for _, fu := range all {
+		if fu.Message == msg {
+			return fu, true, nil
+		}
+	}
+	for _, fu := range all {
+		if !fu.At.After(at) && (fu.Ended.IsZero() || !fu.Ended.Before(at)) {
+			return fu, true, nil
+		}
+	}
+	return FollowUp{}, false, nil
 }
 
 // EndFollowUp ends the follow-up a session answers, if one is on and the

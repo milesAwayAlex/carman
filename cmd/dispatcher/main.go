@@ -1010,12 +1010,21 @@ func serve(ctx context.Context) error {
 	}
 	notices.Withhold = shapes
 	go notices.Run(work)
+	// Where the dreamer's questions go before the owner (dreamer.questions,
+	// ADR 0121): none named, to the owner.
+	var questions message.Questions
+	if raw := strings.TrimSpace(os.Getenv("DISPATCHER_QUESTIONS")); raw != "" {
+		if err := json.Unmarshal([]byte(raw), &questions); err != nil || questions.Answerer == "" || questions.PerDay < 1 || questions.Budget < 1 {
+			return fmt.Errorf("DISPATCHER_QUESTIONS is the answering agent, perDay and budget (ADR 0121): %q (%v)", raw, err)
+		}
+	}
 	var messages *message.Service
 	if cluster.Client != nil {
 		messages = &message.Service{Store: d, Cluster: cluster, Context: contextName, Namespace: namespace, JobName: kube.JobName,
 			Priority: 50, Timeout: 30 * time.Minute, Retention: messagesKept, Writers: writers, Place: os.Getenv("DISPATCHER_PLACE"), Log: logger,
 			RunsPerSender: runsPerSender, RunsPeriod: runsPeriod, AgainAfterLimit: os.Getenv("DISPATCHER_MESSAGE_AGAIN_AFTER_LIMIT") == "true",
-			WaitNotice: waitNotice}
+			WaitNotice: waitNotice,
+			Questions:  questions}
 		if sessions != nil {
 			messages.Lifecycle = sessions
 		}

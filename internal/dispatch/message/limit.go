@@ -91,8 +91,11 @@ func (s *Service) limited(ctx context.Context, c Caller, session, id, words stri
 		words = words[:300] + "…"
 	}
 	l := Limited{Message: id, Words: words, Resets: reset}
-	// Once: a message sent again is not sent a third time.
-	if ok && orig.Resends == "" && (orig.AgainAfterLimit || s.AgainAfterLimit) {
+	// Once: a message sent again is not sent a third time. The dreamer's
+	// questions sent to the answering agent are never sent again: they go
+	// on to the owner now (below).
+	routed := ok && orig.Answerer != ""
+	if ok && !routed && orig.Resends == "" && (orig.AgainAfterLimit || s.AgainAfterLimit) {
 		l.Again = s.now().Add(AgainUnknown)
 		if !reset.IsZero() {
 			l.Again = reset.Add(AgainMargin)
@@ -101,6 +104,15 @@ func (s *Service) limited(ctx context.Context, c Caller, session, id, words stri
 	data, _ := json.Marshal(l)
 	if _, err := s.Store.Claim(ctx, dispatch.Event{ID: TypeLimited + "/" + id, Type: TypeLimited, Source: Source, Subject: id, Data: data}); err != nil {
 		return Result{}, err
+	}
+	if routed {
+		// Not an answer: told to the dreamer, it would count as one, close
+		// the questions and resume it on nothing (ADR 0121).
+		when := "at a time the dispatcher could not read from its words"
+		if !reset.IsZero() {
+			when = "at " + reset.UTC().Format("2006-01-02 15:04 UTC")
+		}
+		return s.questionsOnward(ctx, orig, "limit", "the answering agent "+orig.Answerer+"'s run stopped at the plan's usage limit before it answered; the limit resets "+when)
 	}
 	var b strings.Builder
 	b.WriteString("Not done: the run started for this message stopped at the plan's usage limit, and the work it asks for was not done.")
@@ -141,7 +153,10 @@ func (s *Service) SendAgain(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		if !ok {
+		if !ok || orig.Answerer != "" {
+			// The dreamer's questions sent to the answering agent are not
+			// sent again: its stop sent them on to the owner (limited; ADR
+			// 0121). A record made before that said so.
 			continue
 		}
 		m := orig

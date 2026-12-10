@@ -47,7 +47,11 @@ Built so far:
 - What memory is not for (ADR 0044): one job's instructions, the
   present state of a system, the reasons for a design. Sessions are told so;
   the dreamer reads the installation's definitions (`agents.yaml` and its
-  routines) to retire a job's instruction its definition holds, and may be
+  routines, and the whole definition as last committed and deployed:
+  `values.yaml`, routines, skills, tools, laid out read-only at
+  `/etc/agent/installation`, as for any agent held to named tools with
+  `definition: true`; ADR 0121, proposed) to retire a job's instruction its
+  definition holds and check a claim about it, and may be
   given read-only MCP tools or command prefixes (ADR 0046) to check a
   claim. `cmem note --adds-to` adds to
   an entry without marking it corrected; `cmem relabel` turns a correction
@@ -270,7 +274,15 @@ Built so far:
   writes to the owner and in answer (ADR 0070); agents named in
   `dreamer.writtenBy` may write to it too (ADR
   0083, proposed), and it to agents whose `writtenBy` names it (ADR
-  0107, proposed). Every notice is recorded with who or what raised it
+  0107, proposed). With `dreamer.questions.answerer` its questions go
+  first to that agent, held to named tools: a task the dispatcher makes,
+  under no grant, a few a day, with a budget and a deadline past which
+  they go on to the owner; only the first answer of that task's session
+  counts, and resumes the dreamer's run as its own follow-up; the
+  dreamer acts on the evidence it checked and sends the owner what is
+  left, in one message; and it settles agents' own observations that
+  disagree by evidence it can check itself (ADR 0121,
+  proposed). Every notice is recorded with who or what raised it
   and why: the dispatcher's as `notice.sent` (or `notice.withheld`), with
   the event behind a message it sent of its own, and each call of
   `notify-owner` as `notice.called`, by the image's wrapper of that

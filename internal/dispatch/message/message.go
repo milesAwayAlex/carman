@@ -127,6 +127,21 @@ type Message struct {
 	// session not running when it is routed is not told, and nothing
 	// opens or starts one for it.
 	IfRunning bool `json:"if_running,omitempty"`
+	// Answerer, on the dreamer's questions for the owner, is the agent
+	// they were sent to first (ADR 0121): the first answer
+	// of the session of the task made of them resumes the dreamer's
+	// session. Due is when that answer is due: the task's deadline, past
+	// which the questions go on to the owner. Direct, on such questions
+	// that went to the owner after all, says why; Instead, on the message
+	// that carried them on to him, is the one sent to the answerer first.
+	Answerer string    `json:"answerer,omitempty"`
+	Due      time.Time `json:"due,omitzero"`
+	Direct   string    `json:"direct,omitempty"`
+	Instead  string    `json:"instead,omitempty"`
+	// ClosesQuestions, set by the router and never kept, marks the
+	// answering agent's answer that counts: it resumes the dreamer's
+	// finished session charged to no open task (ADR 0121).
+	ClosesQuestions bool `json:"-"`
 }
 
 // StartsUnderGrant says whether a message, to a lifecycle agent by name,
@@ -135,7 +150,7 @@ type Message struct {
 // vouched for or sent itself. An answer to an agent by name is one too: it
 // would start a task as any message to it does.
 func StartsUnderGrant(m Message) bool {
-	return m.From != Owner && !m.Host && !m.Vouched && m.Agent != "" && m.Agent != "dispatcher"
+	return m.From != Owner && !m.Host && !m.Vouched && m.Agent != "" && m.Agent != "dispatcher" && m.Answerer == ""
 }
 
 // Cause is an event of the log that made the dispatcher do something: its
@@ -441,8 +456,12 @@ type Service struct {
 	// conversations: a message to it by name is refused but from the
 	// owner and his machine (ADR 0118). Nil: none is.
 	Attended func(agent string) bool
-	Log      *slog.Logger
-	Now      func() time.Time
+	// Questions says where the dreamer's questions for the owner go
+	// first (dreamer.questions; ADR 0121). No answerer:
+	// to the owner.
+	Questions Questions
+	Log       *slog.Logger
+	Now       func() time.Time
 
 	// refused are the pods whose client is being refused.
 	refused refusals
@@ -721,6 +740,13 @@ func (s *Service) send(ctx context.Context, c Caller, session, given, body, answ
 		}
 		return s.refuse(ctx, m, err.Error())
 	}
+	if to == Owner && answers == "" && !c.Owner && !c.Host && c.Agent == Dreamer && m.Kind == KindQuestions && s.Questions.Answerer != "" {
+		if why := s.toAnswerer(ctx, c, &m); why == "" {
+			to = AgentAddress(s.Questions.Answerer)
+		} else {
+			m.Direct, m.Body = why, withDirect(m.Body, why)
+		}
+	}
 	if why := s.attendedRule(c, to); why != "" {
 		m.To = to
 		return s.refuse(ctx, m, why)
@@ -740,11 +766,15 @@ func (s *Service) send(ctx context.Context, c Caller, session, given, body, answ
 				return s.refuse(ctx, m, s.refusal(c.Agent, target))
 			}
 		}
-		if why, err := s.startRule(ctx, c, to, answers); err != nil {
-			return Result{}, err
-		} else if why != "" {
-			m.To = to
-			return s.refuse(ctx, m, why)
+		// The questions sent on to the answering agent are counted by
+		// their own day (dreamer.questions.perDay), under no agent's grant.
+		if m.Answerer == "" {
+			if why, err := s.startRule(ctx, c, to, answers); err != nil {
+				return Result{}, err
+			} else if why != "" {
+				m.To = to
+				return s.refuse(ctx, m, why)
+			}
 		}
 	}
 	m.Vouched = vouched && !c.Owner
@@ -752,6 +782,11 @@ func (s *Service) send(ctx context.Context, c Caller, session, given, body, answ
 	data, _ := json.Marshal(m)
 	if err := s.Store.Emit(ctx, dispatch.Event{ID: TypeSent + "/" + m.ID, Type: TypeSent, Source: Source, Subject: m.ID, Data: data}); err != nil {
 		return Result{}, err
+	}
+	if m.Answerer != "" {
+		if err := s.routedQuestions(ctx, m); err != nil {
+			return Result{}, err
+		}
 	}
 	if answers != "" && !c.Owner {
 		// Answering a message is having read it.
@@ -900,10 +935,27 @@ func (s *Service) route(ctx context.Context, m Message, lifted bool) (string, er
 		// resumes the session (or, for one that handed it over, the
 		// task's latest, to which it goes on) from whatever tier it is
 		// on; the task stays finished.
-		if to, ok, err := s.Lifecycle.FollowUp(ctx, x.ID, m); errors.Is(err, ErrRetry) {
+		// The answering agent's first answer to the dreamer's questions
+		// resumes the dreamer's session, as a new message would, charged
+		// to the dreamer's own follow-up (ADR 0121).
+		asked := m
+		orig, counts, err := s.answersQuestions(ctx, m)
+		if err != nil {
+			return "", err
+		}
+		asked.ClosesQuestions = counts
+		if to, ok, err := s.Lifecycle.FollowUp(ctx, x.ID, asked); errors.Is(err, ErrRetry) {
 			return "", err
 		} else if err != nil {
 			reason := fmt.Sprintf("for session %s, whose task has finished; it is not resumed: %v", short(x.ID), err)
+			if counts {
+				// Nobody would act on the answer: the questions go on to
+				// the owner as the dreamer wrote them.
+				if err := s.questionsToOwner(ctx, orig, "the answering agent's answer did not resume the dreamer's session: "+err.Error()); err != nil {
+					return "", err
+				}
+				reason += "; the questions went on to the owner"
+			}
 			_, err := s.Store.Claim(ctx, s.waiting(m.ID, "ended", Wait{Reason: reason}))
 			return reason, err
 		} else if ok && to != x.ID {
@@ -1147,6 +1199,17 @@ func (s *Service) startTask(ctx context.Context, m Message, agent string) (strin
 	} else if len(made) > 0 {
 		return fmt.Sprintf("for agent %s: a task is made of it already", agent), nil
 	}
+	if m.Answerer != "" {
+		// The dreamer's questions held (no job, the run limit) until they
+		// went on to the owner: no task answers them now.
+		if by, closed, err := s.questionsClosedBy(ctx, m.ID); err != nil {
+			return "", err
+		} else if closed && by.Owner != "" {
+			reason := fmt.Sprintf("for agent %s: the questions went on to the owner (%s) before a task could be made of them; none is made", agent, by.Owner)
+			_, err := s.Store.Claim(ctx, s.waiting(m.ID, "ended", Wait{Reason: reason}))
+			return reason, err
+		}
+	}
 	// The task is made idempotently, by the message's id: a restart, or
 	// a runner not ready yet, only has it made (or found) again.
 	session, task, err := s.Lifecycle.FromMessage(ctx, m, agent)
@@ -1169,6 +1232,17 @@ func (s *Service) startTask(ctx context.Context, m Message, agent string) (strin
 			return "", terr
 		}
 		return refusedRouted + why, nil
+	}
+	if err != nil && m.Answerer != "" {
+		// No task of the answering agent: the questions go on to the owner.
+		if closed, cerr := s.closeQuestions(ctx, m.ID, questionsClosed{Owner: "refused"}); cerr != nil {
+			return "", cerr
+		} else if closed {
+			if oerr := s.questionsToOwner(ctx, m, "no task of the answering agent could be made of them: "+err.Error()); oerr != nil {
+				return "", oerr
+			}
+		}
+		return fmt.Sprintf("for agent %s: no task could be made of it (%v); the questions went on to the owner", agent, err), nil
 	}
 	if err != nil {
 		reason := fmt.Sprintf("for agent %s, whose sessions live apart from pods; no task could be made of it: %v", agent, err)
@@ -1292,11 +1366,25 @@ func (s *Service) Answer(ctx context.Context, c Caller, session, id, body string
 			return s.limited(ctx, c, session, id, body, reset)
 		}
 	}
+	said := strings.TrimSpace(body) != "" && body != TurnSaidNothing
+	if failed || !said {
+		// The answering agent's run that gave no answer: its words are
+		// not one (ADR 0121).
+		if orig, ok, err := s.message(ctx, id); err != nil {
+			return Result{}, err
+		} else if ok && orig.Answerer != "" {
+			return s.notAnswered(ctx, orig, failed)
+		}
+	}
 	if strings.TrimSpace(body) == "" {
 		body = "(The run started for this message ended without saying anything.)"
 	}
 	return s.Send(ctx, c, session, "", body, id)
 }
+
+// TurnSaidNothing is what a lifecycle session's supervisor answers for a
+// turn that ended without a word.
+const TurnSaidNothing = "(The session's turn ended without saying anything.)"
 
 // agents are the agents by name: those the cluster has a job for, and those
 // that have had a session here (an interactive agent has no job).

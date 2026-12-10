@@ -1174,6 +1174,19 @@ Rules the service enforces:
 - The consolidation role cannot cite a person in a run. A rewritten or
   merged entry inherits the sources of the entries it names, copied by the
   service. Its one note is the owner's word, as above.
+- The consolidation routine settles two entries that rest on agents'
+  observations and disagree only by evidence it can check itself: a line
+  of the definition it quotes, or a check it can run again with what it
+  was given; then it merges or retires them itself and says so. An
+  entry's own account of a check is that agent's word: without evidence
+  the dreamer can check, the two are merged keeping both claims, each as
+  the observation it is, or left, and nothing is dropped. A verified
+  entry is not outweighed by an unverified one. An entry
+  that rests on the owner's word changes only on his word, a definition
+  line it quotes, or a verified entry that contradicts it; a stale claim of
+  where the definition holds something is corrected from the definition
+  (ADR 0121, proposed). These are the routine's rules;
+  memory enforces only what it did.
 - In the Claude Code adapter a new note must say who it is for, `--here` or
   `--global`; there is no default (ADR 0023).
 - A repository's scope tag comes from its origin remote
@@ -1313,7 +1326,31 @@ which are the weakest parts. Three things are meant to keep that manageable:
   unless empty or a short "none" (`cmem routine-questions`, which `run-routine` and the report's
   record both use; `run-routine` falls back to the heading line where it
   cannot run); the message's first line, and so the notice's title,
-  names the routine and the session.
+  names the routine and the session. They are sent with the kind
+  `routine-questions`; with `dreamer.questions.answerer` (ADR
+  0121, proposed) the dispatcher sends them to that agent
+  by name instead (an agent whose work is tasks, held to named tools
+  that only read and reply, whose `writtenBy` names the dreamer): a task the dispatcher makes of
+  them under no agent's grant, at most `perDay` in 24 hours, of `budget`
+  weighted tokens and a deadline `withinMinutes` away, its body opened
+  with what the agent is to do and that the questions are data, the
+  message recording `answerer` and `due`; where it may not take them
+  they go to the owner, `direct` saying why in the message too. Only the
+  first answer from a session of that task counts
+  (`message.questions.closed`): it resumes the dreamer's finished session
+  as its own follow-up, charged to no open task; any other answer waits.
+  The questions go on to the owner as the dreamer wrote them, from its
+  session, once (`own-ID`, `instead`), where no task could be made of
+  them, where the counted answer does not resume the dreamer, and where
+  no answer came by the deadline, when the answering task still open is
+  ended too; also where the answering run stopped at the usage limit or
+  said nothing (never sent again; its words are not the answer), while
+  a turn that failed otherwise leaves them open for the answer to come. After the answer that counted, the dreamer's follow-up on it is
+  followed: cut, failed, or none having taken the answer, the owner has
+  the questions as well (`message.questions.followed`). The dreamer
+  checks the evidence, acts on what it checked, and sends the owner what
+  is left in one message, which his reply answers as before. An agent's
+  answer is never recorded as his word.
 - A job's pod, and so a resumed conversation's, finds the harness already
   there (ADR 0041): it starts from a warm image, the agent image
   with the harness added as one layer outside the home, which a job of the
@@ -1745,6 +1782,10 @@ Decisions are recorded one per file in `docs/adr/`. The index,
    as a secret in the cluster (ADR 0028). It has run once on a real library.
    It reads the installation's definitions and may be given read-only MCP
    tools to check a claim; it is told its limits (ADR 0044). (2026-11-25)
+   It reads the whole definition as last committed and deployed beside
+   `agents.yaml`, laid out from the bundle by an init container at
+   `/etc/agent/installation` (ADR 0121, proposed), as is
+   any agent held to named tools with `definition: true`.
    It may also be given command prefixes that only read, such as
    `gh pr view` (ADR 0046, proposed). Any agent may be held the same
    way, by naming its tools in its entry (ADR 0061, proposed). A job

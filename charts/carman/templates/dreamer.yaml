@@ -76,6 +76,15 @@ spec:
             runAsUser: 10001
             runAsGroup: 10001
             seccompProfile: {type: RuntimeDefault}
+          {{- $_ := include "dreamer.answerer" . }}
+          {{- if .Values.dreamer.definitions }}
+          # The installation's definition is a git bundle (ADR 0056), which
+          # a routine that may only read files cannot open: its files are
+          # laid out here, read-only to the dreamer, with the commit they
+          # are at in .deployed. Nothing where none was deployed.
+          initContainers:
+            {{- include "definition.layout" (dict "root" . "bundle" "installation" "tree" "installation-tree") | nindent 12 }}
+          {{- end }}
           containers:
             - name: dreamer
               {{- include "agent.jobImage" . | nindent 14 }}
@@ -137,9 +146,11 @@ spec:
                   value: {{ .Values.dreamer.budgetUSD | quote }}
                 {{- if .Values.dreamer.definitions }}
                 # Beside memory it may read what each agent is and the
-                # installation's routines, and nothing else (ADR 0044).
+                # installation's routines (ADR 0044), and the installation's
+                # whole definition as last deployed: its values, routines,
+                # skills and commands (ADR 0121); nothing else.
                 - name: CMEM_ROUTINE_READ
-                  value: /etc/agent/definitions
+                  value: /etc/agent/definitions:/etc/agent/installation
                 {{- end }}
                 {{- if .Values.dreamer.mcp }}
                 # MCP servers, of whose tools it may call only these.
@@ -210,6 +221,10 @@ spec:
                 - name: definitions
                   mountPath: /etc/agent/definitions
                   readOnly: true
+                # The whole definition, laid out by the init container.
+                - name: installation-tree
+                  mountPath: /etc/agent/installation
+                  readOnly: true
                 {{- end }}
                 {{- if .Values.dreamer.mcp }}
                 - name: mcp
@@ -267,6 +282,15 @@ spec:
                   - configMap:
                       name: routines
                       optional: true
+            # The installation's definition as last deployed: a git bundle
+            # the deploy puts here (ADR 0056), and its files laid out.
+            - name: installation
+              configMap:
+                name: installation
+                optional: true
+            - name: installation-tree
+              emptyDir:
+                sizeLimit: 64Mi
             {{- end }}
             {{- if .Values.dreamer.mcp }}
             - name: mcp

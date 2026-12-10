@@ -113,6 +113,10 @@ got="$(block "$qdir/old" 'Done.\n\n## Questions for the owner\n1. Keep it?\n')" 
     got="$(block "$qdir/old" 'Done.\n\n## QUESTIONS FOR THE OWNER\n1. Keep it?\n')" && printf %s "$got" | grep -q "1. Keep it?" ||
     { echo "run-routine drops the questions, or says nothing, when cmem routine-questions fails: '$got'" >&2; rm -rf "$qdir"; exit 1; }
 rm -rf "$qdir"
+# They are sent as a routine's questions, which the dispatcher sends to the
+# installation's answering agent first (ADR 0121).
+grep -q 'dispatcher send --kind routine-questions owner -' deploy/agent/run-routine ||
+    { echo "deploy/agent/run-routine does not send its questions as a routine's (--kind routine-questions)" >&2; exit 1; }
 ! grep -qi "grep -qi 'questions for the owner'" deploy/agent/run-routine ||
     { echo "deploy/agent/run-routine still decides by the phrase anywhere in the report" >&2; exit 1; }
 # notify-owner as the image hands it on (R10): the installation's command
