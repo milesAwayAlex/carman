@@ -100,7 +100,7 @@ func view(s records.Session, t *records.Task) Session {
 		Cold: copyOf(s.Cold), Archive: copyOf(s.Archive), From: s.VolumeFrom}
 	if s.Tiering != nil {
 		v.Tiering = &Tiering{Op: s.Tiering.Op, Ref: s.Tiering.Ref, Started: s.Tiering.Started, Tries: s.Tiering.Tries,
-			LastError: s.Tiering.LastError, CompactedFor: s.Tiering.CompactedFor, CompactAsked: s.Tiering.CompactAsked, Archive: s.Tiering.Archive,
+			LastError: s.Tiering.LastError, CompactedFor: s.Tiering.CompactedFor, CompactAsked: s.Tiering.CompactAsked, Archive: s.Tiering.Archive, Copy: s.Tiering.Copy,
 			Wait: s.Tiering.Wait, Waiting: s.Tiering.Waiting}
 	}
 	record := map[string]any{"session": s}
@@ -134,7 +134,7 @@ func apply(v Session, rs *records.Session) {
 	rs.Tiering = nil
 	if v.Tiering != nil {
 		rs.Tiering = &records.Tiering{Op: v.Tiering.Op, Ref: v.Tiering.Ref, Started: v.Tiering.Started, Tries: v.Tiering.Tries,
-			LastError: v.Tiering.LastError, CompactedFor: v.Tiering.CompactedFor, CompactAsked: v.Tiering.CompactAsked, Archive: v.Tiering.Archive,
+			LastError: v.Tiering.LastError, CompactedFor: v.Tiering.CompactedFor, CompactAsked: v.Tiering.CompactAsked, Archive: v.Tiering.Archive, Copy: v.Tiering.Copy,
 			Wait: v.Tiering.Wait, Waiting: v.Tiering.Waiting}
 	}
 	if v.RestoredFrom != "" {

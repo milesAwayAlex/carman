@@ -990,10 +990,23 @@ seconds, from the records alone:
   volume is copied to the installation's restic repository (the backup's
   `backup.repository` and `backup.secret`), read back whole and compared
   with the volume, recorded (`Session.Cold`: repository, snapshot, bytes) and
-  deleted. Without a backup store nothing goes cold.
+  deleted. Without a backup store nothing goes cold. The read-back is a
+  `restic restore` into the Job's scratch directory (the root disk, room
+  for one copy of the volume at a time), every file's SHA-256 compared
+  with the volume's, the restored tree then removed: restore fetches a
+  pack's blobs together, where `restic dump` fetched each in a request of
+  its own (hours for a volume of tens of thousands of files). A copy kept
+  and not read back is kept under its name across its tries
+  (`Tiering.Copy`): the next try reads it back only. Two snapshots under
+  one name (a try ended while its backup went on, and the next made
+  another) are taken as the newest, the others forgotten. A copy that
+  does not hold what the volume holds is forgotten, for the next try to
+  make anew; a wake lets the name go.
 - **Wake of a cold session.** The runner asks the tiers for the volume
   before every wake (`Ensure`): a cold or archived session is restored to a
-  new volume first (a Job, compared with the copy), then woken; its binding
+  new volume first (a Job: restic checks every blob it fetches and every
+  file restored again, and what was restored is compared with what restic
+  lists of the copy), then woken; its binding
   has lapsed, so the meter places it on the preferred account as any new
   session. A session woken while its copy is being made keeps its volume and
   the copy is abandoned; one woken after its copy and before its volume was

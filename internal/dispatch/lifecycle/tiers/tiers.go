@@ -291,10 +291,22 @@ type Tiering struct {
 	// (and a restore's between them): a try whose result was lost after
 	// the store kept it and forgot the cold copy finds it (review H2).
 	Archive string
+	// Copy: the name a cold copy is kept under, kept across its tries
+	// while the session is not woken: a try that kept it and could not
+	// read it back leaves it to the next, which reads it back only.
+	Copy string
 	// Wait is a step on the store that waits its turn (nothing in
 	// flight), since Waiting, its place in the queue.
 	Wait    string
 	Waiting time.Time
+}
+
+// coldCopyOf is the name an earlier try of a cold copy kept it under, or "".
+func coldCopyOf(t *Tiering) string {
+	if t == nil {
+		return ""
+	}
+	return t.Copy
 }
 
 // archiveOf is the name an earlier try of an archive kept it under, or "".
@@ -881,6 +893,7 @@ func failed(t *Tiering, now time.Time, why string) *Tiering {
 		n.Tries = max(t.Tries, 1)
 		n.CompactedFor = t.CompactedFor
 		n.Archive = t.Archive
+		n.Copy = t.Copy
 	}
 	return n
 }
@@ -1080,12 +1093,19 @@ func (r *Reconciler) copyStart(ctx context.Context, s Session, now time.Time, q 
 	}
 	n := tries(s) + 1
 	name := opName(OpCopy, s.ID, now)
-	_, err := r.Store.Change(ctx, s.ID, KindCopying, map[string]any{"volume": s.Volume, "copy": name},
+	// The name a try before kept the copy under, if one did: this try
+	// reads that back rather than copy again.
+	cp := coldCopyOf(s.Tiering)
+	if cp == "" {
+		cp = name
+	}
+	s, err := r.Store.Change(ctx, s.ID, KindCopying, map[string]any{"volume": s.Volume, "copy": cp, "job": name},
 		func(c *Session) error {
-			if c.Tier != TierHot || c.Volume != s.Volume || tries(*c)+1 != n || Due(*c, now, r.Params) != OpCopy {
+			if c.Tier != TierHot || c.Volume != s.Volume || tries(*c)+1 != n || Due(*c, now, r.Params) != OpCopy ||
+				coldCopyOf(c.Tiering) != coldCopyOf(s.Tiering) {
 				return errStale
 			}
-			c.Tiering = &Tiering{Op: OpCopy, Ref: name, Started: now, Tries: n}
+			c.Tiering = &Tiering{Op: OpCopy, Ref: name, Started: now, Tries: n, Copy: cp}
 			return nil
 		})
 	if err != nil {
@@ -1095,9 +1115,20 @@ func (r *Reconciler) copyStart(ctx context.Context, s Session, now time.Time, q 
 	return r.Runner.RunOnVolume(ctx, r.copyJob(s, name))
 }
 
+// copyJob is the Job of the copy in flight named name.
 func (r *Reconciler) copyJob(s Session, name string) Job {
 	return Job{Name: name, Session: s.ID, Volume: s.Volume, ReadOnly: true, Env: fromEnv(s, nil),
-		Command: []string{"session-tier", "copy", s.ID, name, "/session"}}
+		Command: []string{"session-tier", "copy", s.ID, copyName(s, name), "/session"}}
+}
+
+// copyName is the name the copy in flight, its Job named job, is kept
+// under: the one its first try chose (Tiering.Copy), or the Job's own for
+// a step begun before that was kept on the record.
+func copyName(s Session, job string) string {
+	if cp := coldCopyOf(s.Tiering); cp != "" {
+		return cp
+	}
+	return job
 }
 
 // fromEnv adds to a Job's environment the sessions whose copies go with
@@ -1230,7 +1261,7 @@ func (r *Reconciler) copyWatch(ctx context.Context, s Session, now time.Time) er
 		return ignoreStale(cerr)
 	}
 	cp := &Copy{Repository: r.Params.Repository, Snapshot: got.Snapshot, Bytes: got.Bytes, At: now}
-	_, err = r.Store.Change(ctx, s.ID, KindCold, map[string]any{"copy": name, "snapshot": got.Snapshot, "bytes": got.Bytes, "files": got.Files, "volume": s.Volume, "forgot": got.Forgot},
+	_, err = r.Store.Change(ctx, s.ID, KindCold, map[string]any{"copy": copyName(s, name), "snapshot": got.Snapshot, "bytes": got.Bytes, "files": got.Files, "volume": s.Volume, "forgot": got.Forgot},
 		expect(OpCopy, name, func(c *Session) error {
 			if c.Tier != TierHot || c.Volume != s.Volume {
 				return errStale
@@ -1454,6 +1485,23 @@ func (r *Reconciler) Ensure(ctx context.Context, id string) (string, error) {
 		vol, err := r.fresh(ctx, s)
 		l.Unlock()
 		return vol, err
+	case s.Tier == TierHot && coldCopyOf(s.Tiering) != "":
+		// A try before kept a copy it could not read back: woken, the
+		// volume changes, and the next copy is made anew.
+		cp := coldCopyOf(s.Tiering)
+		_, err := r.Store.Change(ctx, id, KindColdAbandoned, map[string]any{"copy": cp, "why": "woken after a try that kept it"},
+			func(c *Session) error {
+				if c.Tier != TierHot || coldCopyOf(c.Tiering) != cp {
+					return errStale
+				}
+				c.Tiering.Copy = ""
+				return nil
+			})
+		l.Unlock()
+		if err != nil && !errors.Is(err, errStale) {
+			return "", err
+		}
+		return s.Volume, nil
 	case s.Tier != TierCold && s.Tier != TierArchive:
 		l.Unlock()
 		return s.Volume, nil

@@ -1598,3 +1598,54 @@ func TestR6_AFailedCopyKeepsItsReason(t *testing.T) {
 		t.Errorf("a token cut at the reason's end was left in part: %q", f[len(f)-60:])
 	}
 }
+
+// A copy that failed in its read-back keeps its snapshot: the next try is
+// given the same copy's name, and session-tier reads it back only rather
+// than copy again; its Job has a name of its own. A wake between makes the
+// next copy anew.
+func TestCopyTriedAgainUnderItsName(t *testing.T) {
+	r, st, rn, c := setup(hot(finished))
+	c.add(56 * time.Minute)
+	tick(t, r)
+	first := rn.last(t, "copy-")
+	copyArg := func(job string) string {
+		rn.mu.Lock()
+		defer rn.mu.Unlock()
+		return rn.jobs[job].Command[3]
+	}
+	if got := copyArg(first); got != first {
+		t.Fatalf("the first try's copy is %q, not its Job's name %q", got, first)
+	}
+	rn.finish(first, 1, "session-tier: the copy abc cannot be read back; restic said: context canceled")
+	tick(t, r)
+	if s := st.get(t, sid); s.Tiering == nil || s.Tiering.Copy != first {
+		t.Fatalf("a failed try did not keep its copy's name: %+v", s.Tiering)
+	}
+	c.add(15 * time.Minute)
+	tick(t, r)
+	second := rn.last(t, "copy-")
+	if second == first || copyArg(second) != first {
+		t.Fatalf("the second try is Job %s keeping copy %s; wanted a new Job keeping %s", second, copyArg(second), first)
+	}
+	rn.finish(second, 0, saidJSON(first, "5e5e", ""))
+	tick(t, r)
+	if s := st.get(t, sid); s.Tier != TierCold || s.Cold == nil || s.Cold.Snapshot != "5e5e" {
+		t.Fatalf("the try that read back the copy did not make the session cold: %+v", s)
+	}
+	if d := st.detail(KindCold); d["copy"] != first {
+		t.Fatalf("the cold event names copy %v, not %s", d["copy"], first)
+	}
+
+	// Woken after a failed try: the volume changes, the name is let go.
+	r, st, rn, c = setup(hot(finished))
+	c.add(56 * time.Minute)
+	tick(t, r)
+	rn.finish(rn.last(t, "copy-"), 1, "session-tier: the copy abc cannot be read back")
+	tick(t, r)
+	if vol, err := r.Ensure(context.Background(), sid); err != nil || vol != "session-"+sid {
+		t.Fatalf("ensure: %q %v", vol, err)
+	}
+	if s := st.get(t, sid); s.Tiering == nil || s.Tiering.Copy != "" || s.Tiering.Tries != 1 {
+		t.Fatalf("a wake after a failed try kept its copy's name, or its tries: %+v", s.Tiering)
+	}
+}
