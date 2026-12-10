@@ -139,7 +139,15 @@ caller says in it is its claim. `notice.*` is the dispatcher's to write.
 An agent named as a reader of the log reads who raised each notice, why
 and when (`dispatcher notices`); its words only where its own agent
 raised it or it is the dispatcher's about its own log, since a notice of
-a message is that message's words.
+a message is that message's words. A reader the owner also names in
+`dispatcher.noticeReaders` (empty as shipped; ADR new-notice-readers,
+proposed) reads the words of every notice to the owner and of every
+message sent to him, which can carry other agents' words; not the
+owner's own messages nor those between others, and nothing of Slack
+itself; a notice's task, which carries its words, shows them to the
+owner and those readers only. A reader reads from each of its pods by the pod's own token, a
+lifecycle pod's too, beside the token all agents share that a job's
+template gives it.
 (2026-11-25) Such a run has its agent's time limit (the Job's deadline,
 plus ten minutes; thirty minutes where there is none) and records its cost
 as `run.usage`, as a routine's run does.

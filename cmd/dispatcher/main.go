@@ -437,9 +437,16 @@ func run(ctx context.Context, args []string) error {
 		return deployed(ctx, mc, nil, nil, os.Stdin)
 	}
 	c := &api.Client{URL: os.Getenv("DISPATCHER_URL"), Token: os.Getenv("DISPATCHER_TOKEN")}
-	if c.Token == "" && (args[0] == "status" || args[0] == "log" || args[0] == "plan" || args[0] == "limits" || args[0] == "notices" || args[0] == "usage") {
+	if args[0] == "status" || args[0] == "log" || args[0] == "plan" || args[0] == "limits" || args[0] == "notices" || args[0] == "usage" {
 		// What is read, an agent the installation names as a reader reads
-		// too, by its pod's own token (dispatcher.readers).
+		// too, by its pod's own token (dispatcher.readers): that token
+		// wherever the pod has one, also beside DISPATCHER_TOKEN. A job's
+		// pod, and so each pod of the session lifecycle (a start, an
+		// attach: ADR 0099), which is made from the job's template, has
+		// both, and DISPATCHER_TOKEN there is the token all agents share,
+		// which names no agent and reads none of this. No pod is given the
+		// owner's token; a command run as the owner where a pod's token is
+		// at hand says DISPATCHER_IDENTITY=/dev/null.
 		mc, err := client()
 		if err != nil {
 			return err
@@ -1271,10 +1278,20 @@ func serve(ctx context.Context) error {
 	}
 	// The usage reading's job, which alone beside the meter writes readings.
 	readingAgent := strings.TrimSpace(os.Getenv("DISPATCHER_READING_AGENT"))
-	var readers []string
+	var readers, noticeReaders []string
 	for _, a := range strings.Split(os.Getenv("DISPATCHER_READERS"), ",") {
 		if a = strings.TrimSpace(a); a != "" {
 			readers = append(readers, a)
+		}
+	}
+	// Readers that also read the words of what the owner was told (ADR
+	// new-notice-readers); one that is no reader reads nothing by it.
+	for _, a := range strings.Split(os.Getenv("DISPATCHER_NOTICE_READERS"), ",") {
+		if a = strings.TrimSpace(a); a != "" {
+			if !slices.Contains(readers, a) {
+				logger.Warn("a reader of the notices' words is no reader of the log (dispatcher.readers), and reads nothing by it", "agent", a)
+			}
+			noticeReaders = append(noticeReaders, a)
 		}
 	}
 	// The session lifecycle's records (ADR 0099): off
@@ -1312,7 +1329,7 @@ func serve(ctx context.Context) error {
 	if _, err := tiersOf(work, lifecycle, lifeRunner, logger); err != nil {
 		return err
 	}
-	srv := &api.Server{Slots: slotService, Lifecycle: lifecycle, Runner: lifeRunner, Sandbox: sandboxMade(sandbox), Readers: readers, ReadingAgent: readingAgent, AccountAgents: accountAgents, ProofAgents: proofAgents, ModelAccounts: modelAccounts, Store: d, Tokens: tokens, OwnerSHA256: ownerSHA256, Check: check, Log: logger, Messages: messages, Verify: verify, Improve: list, Budget: priorities, Outside: outside, ProxyLimits: proxyLimits, PodUsage: d,
+	srv := &api.Server{Slots: slotService, Lifecycle: lifecycle, Runner: lifeRunner, Sandbox: sandboxMade(sandbox), Readers: readers, NoticeReaders: noticeReaders, ReadingAgent: readingAgent, AccountAgents: accountAgents, ProofAgents: proofAgents, ModelAccounts: modelAccounts, Store: d, Tokens: tokens, OwnerSHA256: ownerSHA256, Check: check, Log: logger, Messages: messages, Verify: verify, Improve: list, Budget: priorities, Outside: outside, ProxyLimits: proxyLimits, PodUsage: d,
 		Dump: func(ctx context.Context, f *os.File) error {
 			args := []string{"--no-owner", "--no-privileges", "--format=plain"}
 			if dbURL != "" {

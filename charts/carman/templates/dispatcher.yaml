@@ -534,6 +534,17 @@ spec:
             - name: DISPATCHER_READERS
               value: {{ join "," . | quote }}
             {{- end }}
+            {{- with .Values.dispatcher.noticeReaders }}
+            {{- range . }}
+            {{- if not (has . ($.Values.dispatcher.readers | default list)) }}
+            {{- fail (printf "dispatcher.noticeReaders names %s, which dispatcher.readers does not: a reader of the notices' words reads them in the log, as a reader" .) }}
+            {{- end }}
+            {{- end }}
+            # Readers that also read the words of every notice to the owner
+            # and of each message to the owner (ADR new-notice-readers).
+            - name: DISPATCHER_NOTICE_READERS
+              value: {{ join "," . | quote }}
+            {{- end }}
             {{- with .Values.egress.model.accounts.agents }}
             - name: DISPATCHER_ACCOUNT_AGENTS
               value: {{ join "," . | quote }}

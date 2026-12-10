@@ -119,6 +119,10 @@ type Server struct {
 	// account's standing as the owner does, less the words of messages
 	// that are not theirs.
 	Readers []string
+	// NoticeReaders are readers that also read the words of every notice
+	// to the owner, and of each message to the owner a notice is of (ADR
+	// new-notice-readers). One not among Readers reads nothing by it.
+	NoticeReaders []string
 	// ReadingAgent is the agent the usage reading's job is to the
 	// platform: with the meter, the only writer of usage.observed, known
 	// by its pod's own token (ADR 0116). Empty: none.
@@ -220,6 +224,12 @@ func (s *Server) readingJob(role Role, c message.Caller) bool {
 // reader says whether the caller is an agent named as a reader.
 func (s *Server) reader(role Role, c message.Caller) bool {
 	return role == RoleAgent && c.Agent != "" && c.Pod != "" && slices.Contains(s.Readers, c.Agent)
+}
+
+// noticeReader says whether the caller is a reader named also as a reader
+// of the notices' words (ADR new-notice-readers).
+func (s *Server) noticeReader(role Role, c message.Caller) bool {
+	return s.reader(role, c) && slices.Contains(s.NoticeReaders, c.Agent)
 }
 
 func (s *Server) routes() []route {
@@ -931,11 +941,12 @@ func (s *Server) events(_ http.ResponseWriter, r *http.Request, role Role) (any,
 	}
 	out := make([]Record, len(recs))
 	c := callerOf(r)
+	notices := s.noticeReader(role, c)
 	mine := map[string]bool{}
 	for i, rec := range recs {
 		out[i] = Record{Seq: rec.Seq, Event: rec.Event}
 		if role != RoleOwner {
-			out[i].Data = s.withoutWords(r, c.Agent, rec.Event, mine)
+			out[i].Data = s.withoutWords(r, c.Agent, notices, rec.Event, mine)
 		}
 	}
 	return out, nil
@@ -947,9 +958,16 @@ const Withheld = "[withheld: a message between others; its sender, addressee and
 
 // withoutWords is an event's data as a named reader sees it: a message's
 // words (message.sent, message.timed, message.refused) only where the
-// reader's agent sent it or it is for that agent or a session of its.
-func (s *Server) withoutWords(r *http.Request, agent string, e dispatch.Event, mine map[string]bool) json.RawMessage {
+// reader's agent sent it or it is for that agent or a session of its. A
+// reader of the notices' words (notices: ADR new-notice-readers) reads
+// every notice's words, and those of every message sent to the owner,
+// which is what a notice of a message is of; not a message the owner
+// sent, nor one to the owner that was refused or is still timed.
+func (s *Server) withoutWords(r *http.Request, agent string, notices bool, e dispatch.Event, mine map[string]bool) json.RawMessage {
 	if strings.HasPrefix(e.Type, "notice.") {
+		if notices {
+			return e.Data
+		}
 		return s.noticeWithoutWords(r, agent, e, mine)
 	}
 	if !strings.HasPrefix(e.Type, "message.") {
@@ -967,7 +985,8 @@ func (s *Server) withoutWords(r *http.Request, agent string, e dispatch.Event, m
 		_ = json.Unmarshal(m[k], &v)
 		return v
 	}
-	if str("agent") == agent || s.party(r, agent, str("to"), mine) || s.party(r, agent, str("from"), mine) {
+	if str("agent") == agent || s.party(r, agent, str("to"), mine) || s.party(r, agent, str("from"), mine) ||
+		notices && e.Type == message.TypeSent && str("to") == message.Owner {
 		return e.Data
 	}
 	m["body"], _ = json.Marshal(Withheld)
@@ -1134,7 +1153,7 @@ func (s *Server) submit(_ http.ResponseWriter, r *http.Request, _ Role) (any, er
 	return view(st), nil
 }
 
-func (s *Server) tasks(_ http.ResponseWriter, r *http.Request, _ Role) (any, error) {
+func (s *Server) tasks(_ http.ResponseWriter, r *http.Request, role Role) (any, error) {
 	state := dispatch.State(r.URL.Query().Get("state"))
 	limit, err := intParam(r, "limit", 100, 1000)
 	if err != nil {
@@ -1146,17 +1165,43 @@ func (s *Server) tasks(_ http.ResponseWriter, r *http.Request, _ Role) (any, err
 	}
 	out := make([]Task, len(sts))
 	for i, st := range sts {
-		out[i] = view(st)
+		out[i] = s.taskView(r, role, st)
 	}
 	return out, nil
 }
 
-func (s *Server) task(_ http.ResponseWriter, r *http.Request, _ Role) (any, error) {
+func (s *Server) task(_ http.ResponseWriter, r *http.Request, role Role) (any, error) {
 	st, err := s.Store.Explain(r.Context(), r.PathValue("id"))
 	if err != nil {
 		return nil, err
 	}
-	return view(st), nil
+	return s.taskView(r, role, st), nil
+}
+
+// taskView is a task as its caller sees it: a notice's task carries the
+// notice's words (TASK_TITLE, TASK_TEXT), which a reader of the log reads
+// only where it reads them in the log too, as a reader of the notices'
+// words (ADR new-notice-readers); others see them withheld, as in the
+// notice's record (ADR 0096).
+func (s *Server) taskView(r *http.Request, role Role, st dispatch.TaskStatus) Task {
+	t := view(st)
+	if role == RoleOwner || !strings.HasPrefix(t.ID, notice.TaskID("")) || s.noticeReader(role, callerOf(r)) {
+		return t
+	}
+	var p map[string]json.RawMessage
+	var env map[string]string
+	if json.Unmarshal(t.Payload, &p) != nil || json.Unmarshal(p["env"], &env) != nil {
+		t.Payload = nil
+		return t
+	}
+	for _, k := range []string{"TASK_TITLE", "TASK_TEXT"} {
+		if _, has := env[k]; has {
+			env[k] = WithheldNotice
+		}
+	}
+	p["env"], _ = json.Marshal(env)
+	t.Payload, _ = json.Marshal(p)
+	return t
 }
 
 // dump makes the whole dump in a file first, so that the answer has a

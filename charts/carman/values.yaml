@@ -226,6 +226,14 @@ dispatcher:
   # a session of its. Do not name an agent that is kept from messages on
   # purpose (the surveyor, ADR 0058).
   readers: []
+  # Readers (each also in `readers`) that read the words of what the owner
+  # was told as well (ADR new-notice-readers, proposed): every notice's
+  # title and text (notice.sent, notice.withheld, notice.called) and the
+  # words of every message sent to the owner, which a notice of a message
+  # is of. Those words are often other agents' messages: name only an agent
+  # trusted with all of them, as the owner's own choice. Slack itself is
+  # not read by this.
+  noticeReaders: []
   plan:
     enabled: false
     reserve: 0.25
