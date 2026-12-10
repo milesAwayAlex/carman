@@ -512,8 +512,8 @@ agent:
   # Node's heap held to `nodeHeapMiB` (unless set lower; 0: not held),
   # pnpm's workspaces and turbo's tasks one at a time unless it says. With
   # no answer from the dispatcher for `unreachable`, it runs without a slot
-  # and says so. `dispatcher slots`, `dispatcher status` and `carman top`
-  # show them. 0: none kept, and no wrapper on PATH. Needs the dispatcher.
+  # and says so. `dispatcher slots` and `dispatcher status` show them. 0:
+  # none kept, and no wrapper on PATH. Needs the dispatcher.
   buildSlots:
     count: 2
     lease: 45s
