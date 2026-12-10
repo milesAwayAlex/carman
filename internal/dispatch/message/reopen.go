@@ -21,10 +21,6 @@ type Reopen struct {
 	// (agent-open --close, --forget, carman go --close): not opened again,
 	// even where the pod still remembers them.
 	Closed []string `json:"closed"`
-	// Ended are the names whose latest session ended of itself before its
-	// pod went (its harness was left, or found gone): not the dispatcher's
-	// to open again; the pod opens them only if it remembers them.
-	Ended []string `json:"ended"`
 }
 
 // ToReopen is a session that was running or idle when its pod went.
@@ -34,19 +30,25 @@ type ToReopen struct {
 	Cwd   string `json:"cwd,omitempty"`
 	Model string `json:"model,omitempty"` // the model it last started on
 	Was   string `json:"was"`             // busy or idle, when its pod went
-	// Active is when it was last at work: when it went idle, or else when
-	// it started (its last word may be the dispatcher's own, its end).
+	// Active is when it was last at work: its last word, when it went
+	// idle, or when it started, whichever is latest.
 	Active time.Time `json:"active,omitzero"`
 }
 
 // Reopening says which sessions of the caller's agent went with a pod of
-// the caller's pod's name, nobody having closed or ended them, so that the
-// caller, the pod that took its place, opens them again. Only the latest
-// session of each name counts, and none of a name that runs, or ran, in
-// the caller's own pod. Busy ones come first (a turn was cut), then the
-// most recently at work.
-func (s *Service) Reopening(ctx context.Context, c Caller) (Reopen, error) {
-	out := Reopen{Sessions: []ToReopen{}, Closed: []string{}, Ended: []string{}}
+// the caller's pod's name, or with the caller's own container before it
+// started again, nobody having closed or ended them, so that the caller
+// opens them again. Only the latest session of each name counts (by when
+// it was last at work), and none of a name that runs, or ran, in the
+// caller: in its pod, or, where started (when the caller's container
+// started) is given, in its pod and heard from since then. Busy ones come
+// first (a turn was cut), then the most recently at work.
+//
+// A name whose latest session ended of itself (its harness was left, or
+// found gone) is neither here nor among the closed: the dispatcher does
+// not open it, and the pod does if it remembers it.
+func (s *Service) Reopening(ctx context.Context, c Caller, started time.Time) (Reopen, error) {
+	out := Reopen{Sessions: []ToReopen{}, Closed: []string{}}
 	if c.Host {
 		return out, fmt.Errorf("%w: only a standing agent's pod opens its sessions again at its start", ErrForbidden)
 	}
@@ -57,16 +59,21 @@ func (s *Service) Reopening(ctx context.Context, c Caller) (Reopen, error) {
 	if err != nil {
 		return out, err
 	}
-	// The latest of each name first, whatever order the store gives.
-	slices.SortStableFunc(all, func(a, b Session) int { return b.Seen.Compare(a.Seen) })
+	// The latest of each name first, whatever order the store gives: by
+	// when it was last at work, which the dispatcher's own writes (the
+	// sweep's end, a wake) do not move, as they move Seen.
+	slices.SortStableFunc(all, func(a, b Session) int { return active(b).Compare(active(a)) })
 	seen := map[string]bool{}
 	for _, x := range all {
 		if x.Name == "" || x.Kind != "interactive" || x.Pod != c.Pod || seen[x.Name] {
 			continue
 		}
 		seen[x.Name] = true
-		if x.PodUID == c.PodUID {
-			// Opened in this pod already, or ended here.
+		if x.PodUID == c.PodUID && (started.IsZero() || !heard(x).Before(started)) {
+			// Opened in this pod already, or ended here. With the
+			// container's start given: one heard from before it went
+			// with the container that was there before (a restart in the
+			// same pod, which keeps its UID), and is opened again.
 			continue
 		}
 		if x.Closed != nil {
@@ -78,8 +85,7 @@ func (s *Service) Reopening(ctx context.Context, c Caller) (Reopen, error) {
 			return out, err
 		}
 		if was == "" {
-			out.Ended = append(out.Ended, x.Name)
-			continue
+			continue // ended of itself
 		}
 		out.Sessions = append(out.Sessions, ToReopen{ID: x.ID, Name: x.Name, Cwd: x.Cwd, Model: x.ModelAtStart, Was: was, Active: active(x)})
 	}
@@ -125,10 +131,24 @@ func (s *Service) wentWithPod(ctx context.Context, x Session) (string, error) {
 // pod has gone.
 func podGoneWhy(pod string) string { return "its pod " + pod + " has gone" }
 
-// active is when a session was last at work, as far as its record says.
+// active is when a session was last at work, as far as its record says:
+// its last word, when it last went idle, or when it started, whichever is
+// latest.
 func active(x Session) time.Time {
-	if !x.IdleAt.IsZero() && x.IdleAt.After(x.Started) {
-		return x.IdleAt
+	t := x.Started
+	for _, u := range []time.Time{x.IdleAt, x.Heard} {
+		if u.After(t) {
+			t = u
+		}
 	}
-	return x.Started
+	return t
+}
+
+// heard is when the session last said anything: Seen, on a record from
+// before that was kept apart.
+func heard(x Session) time.Time {
+	if x.Heard.IsZero() {
+		return x.Seen
+	}
+	return x.Heard
 }

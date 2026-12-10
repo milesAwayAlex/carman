@@ -193,6 +193,11 @@ type Session struct {
 	Cwd     string    `json:"cwd,omitempty"`
 	Started time.Time `json:"started,omitzero"`
 	Seen    time.Time `json:"seen,omitzero"`
+	// Heard is when the session itself last said anything (Present):
+	// unlike Seen, which every write of its record sets, the dispatcher's
+	// own writes (a wake, a compaction asked, the sweep's end) leave it.
+	// Zero on a record from before it was kept.
+	Heard time.Time `json:"heard,omitzero"`
 	// IdleAt is when it last went idle (a turn of its ended), kept while
 	// it stays idle; zero for one that went idle before this was kept.
 	IdleAt time.Time `json:"idle_at,omitzero"`

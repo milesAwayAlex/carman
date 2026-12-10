@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -89,8 +90,9 @@ func folderOf(dir string) string { return notAlnum.ReplaceAllString(dir, "-") }
 // First the sessions the dispatcher says went with the last pod, in its
 // order; then those the pod remembers that it did not name, in the list's
 // order, unless the dispatcher says their latest session was closed.
-// from is nil where the dispatcher did not answer.
-func planReopen(from *message.Reopen, list []remembered, look reopenLook) ([]toOpen, []notOpened) {
+// from is nil where the dispatcher did not answer. by is who opens them,
+// for each session's record: the pod's start, or a session that ran it.
+func planReopen(from *message.Reopen, list []remembered, look reopenLook, by string) ([]toOpen, []notOpened) {
 	var open []toOpen
 	var not []notOpened
 	mine := map[string]remembered{}
@@ -106,7 +108,7 @@ func planReopen(from *message.Reopen, list []remembered, look reopenLook) ([]toO
 			done[x.Name] = true
 			r, isMine := mine[x.Name]
 			o := toOpen{Name: x.Name, ID: x.ID, Model: x.Model,
-				Why: fmt.Sprintf("the pod's start: it was %s when the last pod went", x.Was)}
+				Why: fmt.Sprintf("%s: it was %s when the last pod went", by, x.Was)}
 			if r.Model != "" {
 				o.Model = r.Model // opened with a model of its own, which stays
 			}
@@ -160,7 +162,7 @@ func planReopen(from *message.Reopen, list []remembered, look reopenLook) ([]toO
 		case !look.dirThere(r.Dir):
 			not = append(not, notOpened{r.Name, fmt.Sprintf("its directory %s is gone", r.Dir)})
 		default:
-			open = append(open, toOpen{Name: r.Name, Dir: r.Dir, Why: "the pod's start: remembered in the pod"})
+			open = append(open, toOpen{Name: r.Name, Dir: r.Dir, Why: by + ": remembered in the pod"})
 		}
 	}
 	return open, not
@@ -230,15 +232,23 @@ func conversationCwds(file string) []string {
 }
 
 // opener opens one session, and says whether it was opened and what was
-// said.
+// said: errOpenAlready where its window was there already.
 type opener func(ctx context.Context, o toOpen) (string, error)
+
+// errOpenAlready: the session's window was there already (carman go, or
+// the watcher, was first), and was left as it was. agent-open --start-one
+// says so with exit 6.
+var errOpenAlready = errors.New("open already")
+
+const exitOpenAlready = 6
 
 // startOpens opens the sessions a few at a time: at most atOnce whose
 // harness has not yet started, the next as soon as one has (ready) or has
-// had settle to. What could not be opened is added to not.
+// had settle to. One found open already takes no place, and is said
+// apart. What could not be opened is added to not.
 func startOpens(ctx context.Context, open []toOpen, atOnce int, settle time.Duration,
 	do opener, ready func(o toOpen, since time.Time) bool, now func() time.Time, sleep func(time.Duration),
-	logf func(string, ...any)) (opened []string, not []notOpened) {
+	logf func(string, ...any)) (opened, already []string, not []notOpened) {
 	type flight struct {
 		o     toOpen
 		since time.Time
@@ -259,12 +269,17 @@ func startOpens(ctx context.Context, open []toOpen, atOnce int, settle time.Dura
 					for _, o := range open[i:] {
 						not = append(not, notOpened{o.Name, "the pod's start was stopped before it was opened"})
 					}
-					return opened, not
+					return opened, already, not
 				}
 				sleep(time.Second)
 			}
 		}
 		said, err := do(ctx, o)
+		if errors.Is(err, errOpenAlready) {
+			already = append(already, o.Name)
+			logf("%s: open already: %s", o.Name, strings.TrimSpace(said))
+			continue
+		}
 		if err != nil {
 			not = append(not, notOpened{o.Name, strings.TrimSpace(or(said, err.Error()))})
 			logf("%s: not opened: %s", o.Name, strings.TrimSpace(or(said, err.Error())))
@@ -274,7 +289,7 @@ func startOpens(ctx context.Context, open []toOpen, atOnce int, settle time.Dura
 		logf("%s: %s (%s)", o.Name, strings.TrimSpace(said), o.Why)
 		up = append(up, flight{o, now()})
 	}
-	return opened, not
+	return opened, already, not
 }
 
 // harnessStarted says whether a session's harness has recorded itself (its
@@ -314,8 +329,26 @@ func reopenCmd(ctx context.Context, flags map[string][]string, out io.Writer) er
 	if err != nil {
 		logf("the pod's list of sessions could not be read (%v): only the dispatcher's are opened", err)
 	}
-	from, quiet := askReopen(ctx, wait, logf)
-	open, not := planReopen(from, list, podLook{projectsDir()})
+	// When this container started, so that what its pod had before a
+	// restart of the container is opened again.
+	var started time.Time
+	switch v := one(flags, "started", ""); v {
+	case "":
+		started = containerStarted(procRoot)
+	case "none":
+	default:
+		if started, err = time.Parse(time.RFC3339Nano, v); err != nil {
+			return errors.New("--started is a time (RFC 3339), or none")
+		}
+	}
+	from, quiet := askReopen(ctx, wait, started, logf)
+	// Run by hand from a session, the openings are that session's doing
+	// (the dispatcher's client says which session), not the pod's start.
+	by := "the pod's start"
+	if os.Getenv("DISPATCHER_SESSION") != "" {
+		by = "agent-open --start, run in a session"
+	}
+	open, not := planReopen(from, list, podLook{projectsDir()}, by)
 	logf("%d session(s) to open, %d at a time", len(open), atOnce)
 	do := func(ctx context.Context, o toOpen) (string, error) {
 		args := append(append([]string{}, openCmd[1:]...), o.Name, o.Dir, or(o.ID, "-"), or(o.Model, "-"))
@@ -327,11 +360,17 @@ func reopenCmd(ctx context.Context, flags map[string][]string, out io.Writer) er
 			cmd.Env = append(cmd.Env, "AGENT_OPEN_QUIET=1")
 		}
 		b, err := cmd.CombinedOutput()
+		if x, ok := errors.AsType[*exec.ExitError](err); ok && x.ExitCode() == exitOpenAlready {
+			return string(b), errOpenAlready
+		}
 		return string(b), err
 	}
-	opened, failed := startOpens(ctx, open, atOnce, settle, do, harnessStarted, time.Now, time.Sleep, logf)
+	opened, already, failed := startOpens(ctx, open, atOnce, settle, do, harnessStarted, time.Now, time.Sleep, logf)
 	not = append(not, failed...)
 	logf("opened %d: %s", len(opened), or(strings.Join(opened, ", "), "none"))
+	if len(already) > 0 {
+		logf("open already %d: %s", len(already), strings.Join(already, ", "))
+	}
 	if len(not) > 0 {
 		logf("not opened %d:", len(not))
 		for _, n := range not {
@@ -342,10 +381,11 @@ func reopenCmd(ctx context.Context, flags map[string][]string, out io.Writer) er
 }
 
 // askReopen asks the dispatcher which sessions went with the last pod,
-// waiting up to wait for it to answer (a deploy may start it beside the
-// pod). Nil where it did not answer, or this is no pod of an agent; quiet
-// says the openings need not wait to tell it.
-func askReopen(ctx context.Context, wait time.Duration, logf func(string, ...any)) (*message.Reopen, bool) {
+// or with this pod's container before it started again (started, where
+// known), waiting up to wait for it to answer (a deploy may start it
+// beside the pod). Nil where it did not answer, or this is no pod of an
+// agent; quiet says the openings need not wait to tell it.
+func askReopen(ctx context.Context, wait time.Duration, started time.Time, logf func(string, ...any)) (*message.Reopen, bool) {
 	if _, err := os.Stat(identityFile()); err != nil {
 		logf("no token of this pod for the dispatcher (%s): only the sessions this pod remembers are opened", identityFile())
 		return nil, true
@@ -356,10 +396,14 @@ func askReopen(ctx context.Context, wait time.Duration, logf func(string, ...any
 		return nil, true
 	}
 	c.HTTP = &http.Client{Timeout: 20 * time.Second}
+	var q url.Values
+	if !started.IsZero() {
+		q = url.Values{"started": {started.UTC().Format(time.RFC3339Nano)}}
+	}
 	deadline := time.Now().Add(wait)
 	for {
 		var r message.Reopen
-		err := c.Do(ctx, http.MethodGet, "/v1/attend/reopen", nil, nil, &r)
+		err := c.Do(ctx, http.MethodGet, "/v1/attend/reopen", q, nil, &r)
 		if err == nil {
 			logf("the dispatcher says %d session(s) were open when the last pod went; closed since: %s",
 				len(r.Sessions), or(strings.Join(r.Closed, ", "), "none"))
@@ -377,4 +421,50 @@ func askReopen(ctx context.Context, wait time.Duration, logf func(string, ...any
 		case <-time.After(5 * time.Second):
 		}
 	}
+}
+
+// containerStarted is when this container started: when its first
+// process did (root/1/stat, in clock ticks since the machine's boot,
+// root/stat's btime). A restart of the container keeps the pod, and the
+// dispatcher opens again what the pod had before this. Zero where it is
+// not known: what the pod has had is taken as open.
+func containerStarted(root string) time.Time {
+	ticks, err := startTicks(root)
+	if err != nil {
+		return time.Time{}
+	}
+	b, err := os.ReadFile(filepath.Join(root, "stat"))
+	if err != nil {
+		return time.Time{}
+	}
+	for _, l := range strings.Split(string(b), "\n") {
+		if f := strings.Fields(l); len(f) == 2 && f[0] == "btime" {
+			boot, err := strconv.ParseInt(f[1], 10, 64)
+			if err != nil {
+				return time.Time{}
+			}
+			// The kernel counts in USER_HZ, a hundred a second on Linux.
+			return time.Unix(boot, 0).Add(time.Duration(ticks) * 10 * time.Millisecond).UTC()
+		}
+	}
+	return time.Time{}
+}
+
+// startTicks is when the first process under root started, in ticks
+// since the machine's boot.
+func startTicks(root string) (int64, error) {
+	b, err := os.ReadFile(filepath.Join(root, "1", "stat"))
+	if err != nil {
+		return 0, err
+	}
+	// The command's name, in parentheses, may hold spaces.
+	i := strings.LastIndexByte(string(b), ')')
+	if i < 0 {
+		return 0, errors.New("no stat")
+	}
+	f := strings.Fields(string(b[i+1:]))
+	if len(f) < 20 {
+		return 0, errors.New("short stat")
+	}
+	return strconv.ParseInt(f[19], 10, 64)
 }

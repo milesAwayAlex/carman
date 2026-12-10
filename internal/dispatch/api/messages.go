@@ -438,13 +438,21 @@ func (s *Server) attending(_ http.ResponseWriter, r *http.Request, _ Role) (any,
 }
 
 // reopening: which sessions a standing agent's pod, at its start, opens
-// again (ADR new-reopen-at-start).
+// again (ADR new-reopen-at-start). started, where given, is when the
+// pod's container started (RFC 3339): what its own pod had before then
+// is opened again too, as after a restart of the container.
 func (s *Server) reopening(_ http.ResponseWriter, r *http.Request, _ Role) (any, error) {
 	m, c, err := s.messaging(r)
 	if err != nil {
 		return nil, err
 	}
-	o, err := m.Reopening(r.Context(), c)
+	var started time.Time
+	if v := r.URL.Query().Get("started"); v != "" {
+		if started, err = time.Parse(time.RFC3339Nano, v); err != nil {
+			return nil, fmt.Errorf("%w: started is a time (RFC 3339)", errBadRequest)
+		}
+	}
+	o, err := m.Reopening(r.Context(), c, started)
 	return o, messageErr(err)
 }
 

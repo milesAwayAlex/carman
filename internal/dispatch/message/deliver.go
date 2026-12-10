@@ -341,7 +341,7 @@ func (s *Service) Present(ctx context.Context, c Caller, p Presence) error {
 	if state != Busy && state != Idle && state != Ended {
 		return fmt.Errorf("%w: a session is started, busy, idle or ended", ErrInvalid)
 	}
-	x := Session{ID: p.Session, Agent: c.Agent, Name: p.Name, Pod: c.Pod, PodUID: c.PodUID, Kind: p.Kind, State: state, Cwd: p.Cwd}
+	x := Session{ID: p.Session, Agent: c.Agent, Name: p.Name, Pod: c.Pod, PodUID: c.PodUID, Kind: p.Kind, State: state, Cwd: p.Cwd, Heard: s.now().UTC()}
 	if found {
 		x.Name, x.Kind, x.Cwd = or(p.Name, known.Name), or(p.Kind, known.Kind), or(p.Cwd, known.Cwd)
 		if state != Ended {

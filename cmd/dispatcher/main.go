@@ -228,10 +228,12 @@ dispatcher closing [NAME] [--agent AGENT] [--of SESSION-ID] [--how WORDS]
 dispatcher attend [--every 10s] [--once]  in a standing agent's pod: say when a session's harness has gone, open again
                                           a remembered session a message waits for (ADR 0053), and type a line into the
                                           window of an idle one with no listener that a message waits for
-dispatcher reopen [--at-once 3] [--settle 90s] [--wait 2m] [--list FILE] [--open 'CMD']
+dispatcher reopen [--at-once 3] [--settle 90s] [--wait 2m] [--list FILE] [--open 'CMD'] [--started TIME|none]
                                           at a standing agent's pod's start (agent-open --start): open again, a few at
                                           a time, the sessions the dispatcher says were open when the last pod went
-                                          and those the pod remembers; say which were not, and why (ADR new-reopen-at-start)
+                                          (or this pod's container, before it started at TIME: read from /proc if not
+                                          given) and those the pod remembers; say which were not, and why (ADR
+                                          new-reopen-at-start)
 dispatcher hook claude-code [--wait D]    the harness's hook that carries messages into a running session
 dispatcher attend [--notify 'CMD']        on the owner's machine (DISPATCHER_PLACE and the place's token): say when a
                                           session's harness has gone; opens nothing. CMD, or DISPATCHER_ATTEND_NOTIFY,

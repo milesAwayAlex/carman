@@ -29,7 +29,7 @@
 #   agent-open --start-one NAME DIR ID|- MODEL|-
 #                                one of those: on conversation ID, in DIR, on MODEL for this
 #                                start (- for none); remembered here if it was not. Exit 5
-#                                if DIR is gone
+#                                if DIR is gone, 6 if its window is there already (left as it is)
 #   agent-open --reopen NAME     open a remembered session again for a message (dispatcher
 #                                attend, ADR 0053): exit 3 if it is not remembered, 4 if its
 #                                window runs something other than the shell its harness left
@@ -144,7 +144,8 @@ case "${1:-}" in
     done < "$list"
     ;;
 --start)
-    # The pod's start (agent-session), not a session's doing.
+    # The pod's start (agent-session); run by hand in a session, that
+    # session's doing, which dispatcher reopen and --start-one say.
     case "${AGENT_REOPEN_AT_START:-on}" in
     off | false | no | 0)
         echo "agent-open: no session is opened at the pod's start (turned off: AGENT_REOPEN_AT_START=$AGENT_REOPEN_AT_START)"
@@ -173,8 +174,9 @@ case "${1:-}" in
     mkdir -p "$marks" && exec 9>"$marks/reopen.lock"
     ! command -v flock >/dev/null 2>&1 || flock -w 30 9 || true
     if t list-windows -t main -F '#{window_name}' 2>/dev/null | grep -qxF "$name"; then
+        # Not opened, and no harness of this start to wait for: said apart.
         echo "agent-open: $name is open already (window $name of the session)"
-        exit 0
+        exit 6
     fi
     # Remembered as it was, in the directory it is opened in; one the pod
     # did not remember is remembered from now on, with no model of its own.
@@ -182,9 +184,19 @@ case "${1:-}" in
     by="$(awk -F '\t' -v n="$name" '$1 == n {print $4; exit}' "$list")"
     first="$(awk -F '\t' -v n="$name" '$1 == n {print $5; exit}' "$list")"
     if [ -z "$(awk -F '\t' -v n="$name" '$1 == n {print "yes"; exit}' "$list")" ]; then
-        by="the pod's start, from the dispatcher's record of what was open when the last pod went" first="$(date -u +%Y-%m-%dT%H:%MZ)"
+        first="$(date -u +%Y-%m-%dT%H:%MZ)"
+        if [ -n "${DISPATCHER_SESSION:-}" ]; then
+            by="$(opener), with agent-open --start"
+        else
+            by="the pod's start, from the dispatcher's record of what was open when the last pod went"
+        fi
     fi
-    tell opening "$name" "the pod's start (agent-open --start)"
+    # Run by a session, it is that session's doing, not the pod's start.
+    if [ -n "${DISPATCHER_SESSION:-}" ]; then
+        tell opening "$name" "agent-open --start, run in a session"
+    else
+        tell opening "$name" "the pod's start (agent-open --start)"
+    fi
     forget "$name"
     printf '%s\t%s\t%s\t%s\t%s\n' "$name" "$dir" "$own" "$by" "$first" >> "$list"
     open_window "$name" "$dir" "$id" "$model"

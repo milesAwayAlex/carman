@@ -71,17 +71,17 @@ func TestR2ReopenPlan(t *testing.T) {
 			{ID: "s-odd", Name: "odd", Cwd: "/w/x", Was: message.Idle},              // the folder names no directory known
 		},
 		Closed: []string{"shut"},
-		Ended:  []string{"left"},
 	}
 	list := []remembered{
 		{Name: "rem", Dir: "/w/r"},
 		{Name: "mine", Dir: "/w/m", Model: "small"},
 		{Name: "shut", Dir: "/w/a"},
-		{Name: "left", Dir: "/w/a"},
+		{Name: "left", Dir: "/w/a"}, // its latest session ended of itself: the dispatcher names it not
+
 		{Name: "lost", Dir: "/w/lost"},
 		{Name: "solo", Dir: "/w/c"},
 	}
-	open, not := planReopen(from, list, look)
+	open, not := planReopen(from, list, look, "the pod's start")
 	if got := openedNames(open); got != "beta alpha gamma rem mine left solo" {
 		t.Fatalf("opened, in order: %s", got)
 	}
@@ -122,9 +122,19 @@ func TestR2ReopenPlan(t *testing.T) {
 	if len(not) != 5 {
 		t.Errorf("not opened: %+v", not)
 	}
+	if o := by["left"]; o.ID != "" || !strings.Contains(o.Why, "remembered in the pod") {
+		t.Errorf("remembered, its latest session ended of itself: opened as the pod remembers it: %+v", o)
+	}
+	// Run by hand in a session: that session opens them, not the pod's start.
+	open, _ = planReopen(from, list, look, "agent-open --start, run in a session")
+	for _, o := range open {
+		if !strings.HasPrefix(o.Why, "agent-open --start, run in a session: ") {
+			t.Errorf("run in a session, %s is said to be opened %q", o.Name, o.Why)
+		}
+	}
 
 	// The dispatcher did not answer: what the pod remembers, as before.
-	open, not = planReopen(nil, list, look)
+	open, not = planReopen(nil, list, look, "the pod's start")
 	if got := openedNames(open); got != "rem mine shut left solo" || len(not) != 1 {
 		t.Errorf("without the dispatcher: %s; %+v", got, not)
 	}
@@ -175,7 +185,7 @@ func TestR2ReopenBound(t *testing.T) {
 		most = max(most, up())
 		clock = clock.Add(d)
 	}
-	opened, not := startOpens(context.Background(), open, 3, 30*time.Second, do, ready, func() time.Time { return clock }, sleep, func(string, ...any) {})
+	opened, _, not := startOpens(context.Background(), open, 3, 30*time.Second, do, ready, func() time.Time { return clock }, sleep, func(string, ...any) {})
 	most = max(most, up())
 	if strings.Join(order, " ") != "s0 s1 s2 s3 s4 s5 s7" || strings.Join(opened, " ") != "s0 s1 s2 s3 s4 s5 s7" {
 		t.Fatalf("opened in order: %v, %v", order, opened)
@@ -200,9 +210,52 @@ func TestR2ReopenBound(t *testing.T) {
 	cancel()
 	order, at = nil, map[string]time.Time{}
 	never := func(toOpen, time.Time) bool { return false }
-	opened, not = startOpens(ctx, open[:5], 2, time.Hour, do, never, func() time.Time { return clock }, func(d time.Duration) { clock = clock.Add(d) }, func(string, ...any) {})
+	opened, _, not = startOpens(ctx, open[:5], 2, time.Hour, do, never, func() time.Time { return clock }, func(d time.Duration) { clock = clock.Add(d) }, func(string, ...any) {})
 	if len(opened) != 2 || len(not) != 3 {
 		t.Errorf("stopped: opened %v, not %+v", opened, not)
+	}
+
+	// One whose window is there already holds no place: the next is
+	// opened at once, and it is said apart, neither opened nor failed.
+	clock = time.Unix(0, 0)
+	at = map[string]time.Time{}
+	open = []toOpen{{Name: "a", ID: "a"}, {Name: "there", ID: "t"}, {Name: "b", ID: "b"}}
+	doAlready := func(_ context.Context, o toOpen) (string, error) {
+		if o.Name == "there" {
+			return "agent-open: there is open already (window there of the session)", errOpenAlready
+		}
+		at[o.Name] = clock
+		return "opened", nil
+	}
+	opened, already, not := startOpens(context.Background(), open, 1, time.Hour, doAlready,
+		func(o toOpen, since time.Time) bool { return !clock.Before(since.Add(5 * time.Second)) },
+		func() time.Time { return clock }, func(d time.Duration) { clock = clock.Add(d) }, func(string, ...any) {})
+	if strings.Join(opened, " ") != "a b" || strings.Join(already, " ") != "there" || len(not) != 0 {
+		t.Errorf("with one open already: opened %v, already %v, not %+v", opened, already, not)
+	}
+	// b waits for a alone (5s), not for there's settle time (an hour).
+	if at["b"] != time.Unix(5, 0) {
+		t.Errorf("b opened at %v: one open already held a place", at["b"])
+	}
+}
+
+// TestR2ContainerStarted: when the container started, from its first
+// process's start and the machine's boot; none where /proc says nothing.
+func TestR2ContainerStarted(t *testing.T) {
+	root := t.TempDir()
+	os.MkdirAll(filepath.Join(root, "1"), 0o755)
+	// 22 fields; the 22nd, the start, 12345 ticks: 123.45s after boot.
+	os.WriteFile(filepath.Join(root, "1", "stat"), []byte("1 (sh agent-session) S 0 1 1 0 -1 4194560 1 0 0 0 0 0 0 0 20 0 1 0 12345 1000 100\n"), 0o644)
+	os.WriteFile(filepath.Join(root, "stat"), []byte("cpu  1 2 3\nbtime 1765000000\nprocesses 9\n"), 0o644)
+	want := time.Unix(1765000000, 0).Add(123450 * time.Millisecond).UTC()
+	if got := containerStarted(root); !got.Equal(want) {
+		t.Errorf("container started %v, not %v", got, want)
+	}
+	if got := containerStarted(filepath.Join(root, "none")); !got.IsZero() {
+		t.Errorf("no /proc: %v", got)
+	}
+	if got := containerStarted("/proc"); got.IsZero() || got.After(time.Now()) {
+		t.Errorf("this machine's: %v", got)
 	}
 }
 
@@ -231,11 +284,13 @@ func TestR2ReopenCommand(t *testing.T) {
 	os.WriteFile(script, []byte("#!/bin/sh\necho \"$* [$AGENT_OPEN_HOW]\" >> "+calls+"\necho \"agent-open: $2 in $3\"\n"), 0o755)
 
 	status := http.StatusOK
+	var asked string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/attend/reopen" || r.Header.Get("Authorization") != "Bearer pod-token" {
 			http.Error(w, `{"error":"no"}`, http.StatusForbidden)
 			return
 		}
+		asked = r.URL.Query().Get("started")
 		if status != http.StatusOK {
 			http.Error(w, `{"error":"no such call"}`, status)
 			return
@@ -249,9 +304,14 @@ func TestR2ReopenCommand(t *testing.T) {
 	t.Setenv("DISPATCHER_URL", srv.URL)
 
 	var out bytes.Buffer
-	flags := map[string][]string{"list": {list}, "open": {script + " --start-one"}, "settle": {"0s"}, "wait": {"0s"}}
+	t.Setenv("DISPATCHER_SESSION", "")
+	flags := map[string][]string{"list": {list}, "open": {script + " --start-one"}, "settle": {"0s"}, "wait": {"0s"},
+		"started": {"2026-12-10T04:00:00Z"}}
 	if err := reopenCmd(context.Background(), flags, &out); err != nil {
 		t.Fatal(err)
+	}
+	if asked != "2026-12-10T04:00:00Z" {
+		t.Errorf("the dispatcher is told the container started at %q", asked)
 	}
 	b, _ := os.ReadFile(calls)
 	want := "--start-one alpha " + work + " s-a claude-opus-5-5 [the pod's start: it was busy when the last pod went]\n" +
@@ -264,6 +324,32 @@ func TestR2ReopenCommand(t *testing.T) {
 			t.Errorf("it does not say %q:\n%s", says, out.String())
 		}
 	}
+
+	// Run by hand in a session: that session's doing. One whose window is
+	// there already (exit 6) is said so, not as one not opened.
+	os.Remove(calls)
+	os.WriteFile(script, []byte("#!/bin/sh\necho \"$* [$AGENT_OPEN_HOW]\" >> "+calls+"\n[ \"$2\" != kept ] || { echo \"agent-open: $2 is open already\"; exit 6; }\necho \"agent-open: $2 in $3\"\n"), 0o755)
+	t.Setenv("DISPATCHER_SESSION", "s-here")
+	out.Reset()
+	if err := reopenCmd(context.Background(), flags, &out); err != nil {
+		t.Fatal(err)
+	}
+	b, _ = os.ReadFile(calls)
+	want = "--start-one alpha " + work + " s-a claude-opus-5-5 [agent-open --start, run in a session: it was busy when the last pod went]\n" +
+		"--start-one kept " + work + " - - [agent-open --start, run in a session: remembered in the pod]\n"
+	if string(b) != want {
+		t.Errorf("run in a session, agent-open was asked:\n%s\nnot:\n%s", b, want)
+	}
+	for _, says := range []string{"opened 1: alpha", "open already 1: kept", "not opened 2:"} {
+		if !strings.Contains(out.String(), says) {
+			t.Errorf("it does not say %q:\n%s", says, out.String())
+		}
+	}
+	if strings.Contains(out.String(), "  kept:") {
+		t.Errorf("one open already is listed as not opened:\n%s", out.String())
+	}
+	t.Setenv("DISPATCHER_SESSION", "")
+	os.WriteFile(script, []byte("#!/bin/sh\necho \"$* [$AGENT_OPEN_HOW]\" >> "+calls+"\necho \"agent-open: $2 in $3\"\n"), 0o755)
 
 	// A dispatcher from before this: what the pod remembers.
 	os.Remove(calls)

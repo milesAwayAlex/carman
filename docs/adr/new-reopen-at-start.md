@@ -28,7 +28,10 @@ The pod's list is not the only record of what was open, and not the best:
 with the pod's own token, `GET /v1/attend/reopen`, answers with the
 sessions of the pod's agent that reported from a pod of this pod's name,
 other than this pod, and went with it: of each name only the latest
-session, and that one only if
+session (the one last at work: its last word, when it last went idle, or
+when it started, whichever is latest; not when its record was last
+written, which the dispatcher's own writes, the sweep's end or a wake,
+move), and that one only if
 
 - it was busy or idle when its pod went: not yet found ended, or ended by
   the dispatcher because its pod had gone. That end now says what the
@@ -39,12 +42,21 @@ session, and that one only if
   leaving its window, `carman go --close`: ADR 0091); those names are
   listed as closed;
 - it did not end of itself before (its `SessionEnd`, or the watcher
-  finding its harness gone: ADR 0053); those names are listed as ended.
+  finding its harness gone: ADR 0053); those names are not in the answer
+  at all, neither to open nor closed.
 
 A name that runs, or ran, in the asking pod is left out: it is open
-already. The answer is in the order to open them: busy ones first (a turn
-was cut), then the most recently at work (when it last went idle, or
-started). Each comes with its conversation's id, its directory and the
+already. A restart of the pod's container (an OOM kill takes the whole
+container) keeps the pod and its UID, and takes every session with it; so
+the pod says when its container started (`?started=`, from its first
+process's start in `/proc`), and then only a session of its own pod heard
+from since then is left out: one heard from before went with the
+container, and is in the answer as one of a pod that went would be. The
+session's own words are kept apart for this (`heard` on its record), as
+the dispatcher's own writes move the time its record was written. A pod
+that does not say (or cannot read `/proc`) is told nothing of its own pod.
+The answer is in the order to open them: busy ones first (a turn was
+cut), then the most recently at work. Each comes with its conversation's id, its directory and the
 model it last started on. The owner, the owner's machine and another
 agent's pod are refused; a pod is told only of its own agent.
 
@@ -58,8 +70,12 @@ not wait for it), which runs `dispatcher reopen`:
    for. Without an answer it opens what the pod remembers, as before.
 2. It opens first the dispatcher's sessions, in its order; then those the
    pod remembers that the dispatcher did not name, in the list's order,
-   but not one the dispatcher says was closed. A remembered session whose
-   latest session ended of itself is opened, as `agent-open --all` did.
+   but not one the dispatcher says was closed. A session the pod
+   remembers whose harness had ended before the pod went (it was left,
+   and its window with a shell) is opened again, as `agent-open --all`
+   did: the dispatcher does not name it, and the pod's list does. Only
+   closing or forgetting it (`agent-open --close`, `--forget`, leaving its
+   window) keeps it from opening.
 3. Each on its conversation, from the directory the conversation's folder
    is named for (the one remembered, the one last reported, or one its
    records name: the harness finds a conversation again only from there;
@@ -77,9 +93,13 @@ not wait for it), which runs `dispatcher reopen`:
    the dispatcher, before the window is made, that the pod's start opens
    it, and why ("it was busy when the last pod went", "remembered in the
    pod"): the session's record says it was opened again by the pod's start
-   (ADR 0091). It is remembered in the pod from then on. A window of its
-   name already there (`carman go` or the watcher was first) is left as it
-   is; they take turns at `carman go`'s lock.
+   (ADR 0091). Run by hand in a session (`DISPATCHER_SESSION` set), it is
+   that session's doing ("agent-open --start, run in a session"), as
+   `agent-open --all` told the two apart. It is remembered in the pod from
+   then on. A window of its name already there (`carman go` or the watcher
+   was first) is left as it is, and said with its own exit (6): it holds
+   no place among those starting, and the end of what the start says lists
+   it as open already; they take turns at `carman go`'s lock.
 
 A session whose directory is gone, whose conversation is not in the pod's
 home and that the pod does not remember, or whose conversation names no
@@ -113,11 +133,42 @@ or the watcher does for a message (ADR 0053).
   the latest of a name, busy first, before and after the dispatcher found
   the old pod gone, an end from before the record said it, closed and
   ended ones, a name opened in the new pod, refused callers, another
-  agent's pod of the same name); `cmd/dispatcher/reopen_test.go` (the plan:
-  order, directory from the conversation's folder, model, the pod's own
-  sessions, closed and gone ones; the bound, with a clock; the command
-  against a stand-in dispatcher and agent-open);
+  agent's pod of the same name; a restart of the container in the same
+  pod, with a wake written after it; the latest of a name by when it was
+  last at work, whatever the sweep or a wake wrote last);
+  `cmd/dispatcher/reopen_test.go` (the plan: order, directory from the
+  conversation's folder, model, the pod's own sessions, closed and gone
+  ones, run in a session; the bound, with a clock, and one open already
+  holding no place; the container's start read from `/proc`; the command
+  against a stand-in dispatcher and agent-open, with the container's start
+  and run in a session);
   `internal/chartcheck/reopen_test.go` (the values); `scripts/test.sh`
   (`agent-open --start-one` and `--start` against a fake tmux and
   dispatcher).
-- Not tried: in a pod on an installation, with real harnesses.
+- Not tried: in a pod on an installation, with real harnesses; nor a
+  restart of a container.
+
+## Open points
+
+- If `dispatcher reopen` fails, `agent-open --start` falls back to
+  `agent-open --all`: every remembered session at once, closed ones
+  included, as the dispatcher's list of closed ones is not known there.
+  Rare (it fails only on bad flags); `dispatcher reopen` with no
+  dispatcher would do the same with the bound.
+- The sweep reads a session, asks whether its pod lives, and writes back
+  what it read: a reopened session's `SessionStart` landing in between is
+  written back as ended, in the old pod (`message/view.go`, `Sweep`). It
+  was so with `agent-open --all`; this makes that moment routine. An
+  amendment that checks the pod's UID is unchanged would close it.
+- The watcher (`dispatcher attend`), started with the pod, may open a
+  remembered session first for a message that waits (`agent-open
+  --reopen`): on the latest conversation of its name and the pod's model,
+  not the model it last started on, and without the reopen lock.
+  `--start-one` then finds its window and leaves it.
+- What was not opened, and why, is in the pod's log and
+  `/tmp/agent-reopen.log` only: not told to the owner, nor on the
+  session's record or in `carman go --list`.
+- After a restart of the container, a session resumed with the same id in
+  the same pod is not a start to the dispatcher (its record is still busy
+  or idle in that pod), so the opening said before its window is made is
+  not put on its record as one would be after a new pod.

@@ -284,18 +284,23 @@ once more, marked as a second time: at least once, never silently lost.
 A standing pod opens again, at its start, the sessions that were open when
 its last pod went (ADR new-reopen-at-start, proposed). The dispatcher says
 which (`/v1/attend/reopen`, the pod's own agent only): of each name of the
-agent that reported from a pod of this pod's name, the latest session, if
-it was busy or idle when that pod went (the sweep's end of a session whose
-pod has gone records what it was, `went_with_pod`), nobody closed it and it
-did not end of itself; busy ones first, then the most recently at work.
+agent that reported from a pod of this pod's name, the latest session (the
+one last at work), if it was busy or idle when that pod went (the sweep's
+end of a session whose pod has gone records what it was, `went_with_pod`),
+nobody closed it and it did not end of itself; busy ones first, then the
+most recently at work. The pod says when its container started, so that
+after a restart of the container in the same pod (same UID) the sessions
+of its own pod not heard from since are named too.
 `agent-open --start`, run beside the rest of `agent-session`, has
 `dispatcher reopen` open those, then the ones the pod remembers that the
-dispatcher did not name and does not say were closed, each with `agent-open
+dispatcher did not name and does not say were closed (one whose harness
+had ended, its window left with a shell, is opened again), each with `agent-open
 --start-one`: on its conversation, from the directory its conversation's
 folder is named for, on the model it last started on for that start, said
-to the dispatcher first as the pod's start. At most `agent.reopen.atOnce`
-(3) harnesses are starting at a time: the next as one's `SessionStart`
-hook records it, or after ninety seconds. What is not opened (its
+to the dispatcher first as the pod's start (as the session's, run by hand in
+one). At most `agent.reopen.atOnce` (3) harnesses are starting at a time:
+the next as one's `SessionStart` hook records it, or after ninety seconds;
+one whose window is there already holds no place. What is not opened (its
 directory gone, no conversation in the home) is listed with why in the
 pod's log. `agent.reopen.atStart: false` opens none at the start.
 
