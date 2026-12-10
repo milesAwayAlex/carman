@@ -764,10 +764,22 @@ func (n *Notifier) Compose(ctx context.Context, r dispatch.Record) (Notice, bool
 		// session of a task another session made asks that session, so a
 		// lead under another session is not named here unless every
 		// session above it is gone, which is said.
-		no.Text = fmt.Sprintf("%s\n\nAll of it: %s. To answer %s, which acts on your answer: %s.", about,
-			n.deploy("dispatch message "+m.ID), answerer(m.From, m.Agent, m.Name), n.deploy("dispatch reply "+m.ID+" 'YOUR ANSWER'"))
+		to := ""
+		switch {
+		case m.From == message.Dispatcher:
+			// The dispatcher's own: nobody acts on an answer.
+		case n.Place != "" && m.Agent == n.Place:
+			to = " your session " + line(m.Name, 80) + " on your machine, which acts on your answer"
+			if m.Name == "" {
+				to = " your session on your machine, which acts on your answer"
+			}
+		default:
+			to = " " + answerer(m.From, m.Agent, m.Name) + ", which acts on your answer"
+		}
+		no.Text = fmt.Sprintf("%s\n\nAll of it: %s. To answer%s: %s.", about,
+			n.deploy("dispatch message "+m.ID), to, n.deploy("dispatch reply "+m.ID+" 'YOUR ANSWER'"))
 		if len(m.Passed) > 0 {
-			no.Text += fmt.Sprintf(" It came to you, not to the session that made its task, as that session is gone: %s.", line(strings.Join(m.Passed, "; "), 400))
+			no.Text += fmt.Sprintf(" It came to you, not to the session that made its task, as that session is gone: %s.", line(strings.Join(m.Passed, "; "), 200))
 		}
 		// The session it came from, by the owner's one command that goes to
 		// any session (carman go, ADR 0057), which takes the start of an

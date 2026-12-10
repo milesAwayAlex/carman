@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"carman/internal/dispatch"
@@ -44,6 +45,12 @@ type Maker struct {
 	// Known: the lifecycle has a record of it, which messaging's record
 	// may not have yet (a session not yet started).
 	Known bool `json:"known,omitempty"`
+	// Before are the sessions of its task before it (and, for a
+	// top-level task, the session that made it), the latest last: a
+	// session writes to any of them as to its maker, and a message for
+	// one messaging has no record of yet goes to the latest it has,
+	// whose task the router follows on to the session that took it.
+	Before []string `json:"before,omitempty"`
 }
 
 // Words name a maker for the sender and the owner.
@@ -104,8 +111,12 @@ func (s *Service) makerHop(ctx context.Context, c Caller, session, answers strin
 		}
 	}
 	chain, err := s.Makers(ctx, session)
-	if err != nil || len(chain) == 0 {
-		return nil, nil, err
+	if err != nil {
+		// Not known: to the owner, as before, rather than to nobody.
+		if s.Log != nil {
+			s.Log.Warn("the makers of a session's task could not be read; its message to the owner goes to him", "session", session, "error", err)
+		}
+		return nil, nil, nil
 	}
 	var passed []string
 	for _, k := range chain {
@@ -128,9 +139,30 @@ func (s *Service) makerHop(ctx context.Context, c Caller, session, answers strin
 // makerGone is why a maker cannot take a message (closed, forgotten), or
 // "": the lifecycle's word, else messaging's record of it.
 func (s *Service) makerGone(ctx context.Context, k *Maker) (string, error) {
+	if k.Gone != "" {
+		return k.Gone, nil
+	}
 	x, ok, err := s.Store.GetSession(ctx, k.Session)
 	if err != nil {
 		return "", err
+	}
+	if !ok && k.Known {
+		// The lifecycle's, not yet heard of by messaging (one that took
+		// its task over and waits to start): the latest session before
+		// it that messaging has, which the router follows on.
+		for i := len(k.Before) - 1; i >= 0 && !ok; i-- {
+			if k.Before[i] == k.Session {
+				continue
+			}
+			if x, ok, err = s.Store.GetSession(ctx, k.Before[i]); err != nil {
+				return "", err
+			} else if ok {
+				k.Session = x.ID
+			}
+		}
+		if !ok {
+			return "no longer on messaging's record (forgotten there)", nil
+		}
 	}
 	if ok {
 		if k.Agent == "" {
@@ -141,10 +173,12 @@ func (s *Service) makerGone(ctx context.Context, k *Maker) (string, error) {
 		}
 	}
 	switch {
-	case k.Gone != "":
-		return k.Gone, nil
-	case !ok && !k.Known:
+	case !ok:
 		return "no longer on record (forgotten)", nil
+	case !k.Known && x.State == Ended && x.Kind != "interactive":
+		// A job's run that ended: a question would start a run of its
+		// own, with none of the context, for each question.
+		return "a run that has ended", nil
 	case ok && x.Closed != nil:
 		by := x.Closed.By
 		if by == "" {
@@ -165,7 +199,7 @@ func takenDetail(k Maker, how string) string {
 		where = fmt.Sprintf(" (the session of task %s)", k.Of)
 	}
 	return fmt.Sprintf("sent to %s%s, which made your task; it decides what goes to the owner. "+
-		"A session asks the session that made its task, not the owner: its answer comes to you as a message. %s",
+		"A session asks the session that made its task, not the owner: its answer comes to you as a message. Where it is now: %s",
 		k.Words(), where, how)
 }
 
@@ -251,6 +285,7 @@ func (s *Service) takenOnToOwner(ctx context.Context, orig Message, why string) 
 	m := orig
 	m.ID, m.To, m.Given, m.Taken, m.Instead, m.Sent = "own-"+orig.ID, Owner, Owner, nil, orig.ID, s.now().UTC()
 	m.Direct = why
+	m.Passed = []string{fmt.Sprintf("%s (%s): %s", orig.Taken.Maker.Words(), orig.Taken.Maker.stands(), why)}
 	m.Body = orig.Body + "\n\n(The dispatcher took this first to " + orig.Taken.Maker.Words() + ", which made its sender's task: " + why + "; so it came to you.)"
 	data, _ := json.Marshal(m)
 	sent, err := s.Store.Claim(ctx, dispatch.Event{ID: TypeSent + "/" + m.ID, Type: TypeSent, Source: Source, Subject: m.ID, Data: data})
@@ -274,7 +309,7 @@ func (s *Service) inMakers(ctx context.Context, c Caller, session, to string) (b
 		return false, err
 	}
 	for _, k := range chain {
-		if k.Session == id {
+		if k.Session == id || slices.Contains(k.Before, id) {
 			return true, nil
 		}
 	}

@@ -47,7 +47,8 @@ func TestAskTheMakerOfATopLevelTaskIsTheSessionThatMadeIt(t *testing.T) {
 	// Its maker hands its task over: the session that took it is asked.
 	must[Task](t)(s.Handover(ctx, agent("desk"), deskSession, desk.ID, "Done: half. Left: half."))
 	next := sessionOf(t, s, desk.ID)
-	if got := makers(t, s, sessionOf(t, s, lead.ID)); len(got) != 1 || got[0].Session != next || next == deskSession {
+	if got := makers(t, s, sessionOf(t, s, lead.ID)); len(got) != 1 || got[0].Session != next || next == deskSession ||
+		len(got[0].Before) != 1 || got[0].Before[0] != deskSession {
 		t.Errorf("after the maker's hand-over: %+v (the task's latest %s)", got, next)
 	}
 	// Its conversation's archive forgotten: gone.

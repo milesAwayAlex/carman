@@ -963,3 +963,23 @@ func TestR10AOneOffFailureOfAFrequentScheduleIsWithheld(t *testing.T) {
 }
 
 func ptr(t time.Time) *time.Time { return &t }
+
+// TestAskTheMakerNoAnswererForTheDispatchersOwn (ADR new-ask-the-maker):
+// the dispatcher's own message to the owner names nobody who acts on an
+// answer; a session on his machine is his own.
+func TestAskTheMakerNoAnswererForTheDispatchersOwn(t *testing.T) {
+	n := &Notifier{Place: "mac"}
+	for _, c := range []struct {
+		m    map[string]string
+		want string
+	}{
+		{map[string]string{"id": "m1", "from": "dispatcher", "agent": "dispatcher", "to": "owner", "body": "Session x was cut."}, ". To answer: "},
+		{map[string]string{"id": "m2", "from": "session/0123456789", "agent": "mac", "name": "proj", "to": "owner", "body": "Done."}, "To answer your session proj on your machine, which acts on your answer: "},
+	} {
+		data, _ := json.Marshal(c.m)
+		no, _ := n.Compose(context.Background(), dispatch.Record{Event: dispatch.Event{Type: TypeMessage, Subject: c.m["id"], Data: data}})
+		if !strings.Contains(no.Text, c.want) {
+			t.Errorf("want %q in %q", c.want, no.Text)
+		}
+	}
+}

@@ -795,6 +795,12 @@ func (s *Service) send(ctx context.Context, c Caller, session, given, body, answ
 	if o.id != "" {
 		m.ID = o.id
 	}
+	if session == "" && !c.Owner && !c.Host && c.Session != "" && answers == "" && strings.TrimSpace(given) == Owner {
+		// A pod made for one session (its token's labels) writes to the
+		// owner as that session, so that its maker is found (ADR
+		// new-ask-the-maker) whatever its environment names.
+		session = c.Session
+	}
 	if c.Host && session == "" {
 		// The place is not an agent that a message starts: an answer to
 		// "the place" would wait for whichever session there read it first.
@@ -1284,9 +1290,11 @@ const TypeForwarded = "message.forwarded"
 // the original is delivered there.
 func (s *Service) forward(ctx context.Context, m Message, from, to string) (string, error) {
 	reason := fmt.Sprintf("for session %s, which handed its task over: sent on to session %s, which took it", short(from), short(to))
+	// Answered by the original's id: its sender gets it, and an answer
+	// to the owner's own message stays his (ADR new-ask-the-maker).
 	body := fmt.Sprintf("A message for session %s, which handed this task over to you, from %s (message %s, sent %s):\n\n%s\n\n"+
-		"It is yours to act on; to answer, write to its sender: dispatcher send %s 'YOUR ANSWER'.",
-		from, m.From, m.ID, m.Sent.UTC().Format(time.RFC3339), m.Body, m.From)
+		"It is yours to act on; to answer, answer the message itself: dispatcher reply %s 'YOUR ANSWER' (its sender, %s, gets it).",
+		from, m.From, m.ID, m.Sent.UTC().Format(time.RFC3339), m.Body, strings.ReplaceAll(m.ID, "fwd-", ""), m.From)
 	if m.Taken != nil {
 		// Written to the owner, brought to the maker (ADR new-ask-the-maker).
 		body += "\n\n" + strings.TrimSpace(takenWords(*m.Taken, m.From))

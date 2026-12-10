@@ -202,10 +202,10 @@ func TestR10ARestSaysWhatFoundIt(t *testing.T) {
 
 // TestAskTheMakerNotifyOwnerAsksFirst (ADR new-ask-the-maker): the
 // wrapper of notify-owner asks /v1/notices/maker before the installation's
-// command runs. A caller that is not a pod made for one session (its
-// token's labels name none), the owner, a dispatcher with no messaging,
-// is told the notice is the owner's, and nothing is recorded; words are
-// needed.
+// command runs; a dispatcher with no messaging tells a pod's caller and
+// the owner that the notice is the owner's, records nothing, and wants
+// words. (Which session a pod is, and the maker it goes to, are
+// messaging's: TestAskTheMakerTakesNotifyOwnerToo.)
 func TestAskTheMakerNotifyOwnerAsksFirst(t *testing.T) {
 	store := &accountStore{}
 	s := &Server{

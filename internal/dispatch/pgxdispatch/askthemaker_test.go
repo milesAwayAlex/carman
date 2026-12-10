@@ -278,3 +278,96 @@ func TestAskTheMakerWhoseTaskFinishedAndIsNotResumed(t *testing.T) {
 		t.Fatalf("the owner's: %+v", got)
 	}
 }
+
+// TestAskTheMakerReviewCases (ADR new-ask-the-maker), from the review of
+// the slice: a maker the lifecycle has and messaging has not yet (one
+// that took its task over and waits to start) is reached through the
+// latest session before it that messaging has, and one messaging forgot
+// is passed; a pod made for one session that names none writes as that
+// session; a job's run that ended is passed; a session writes to any
+// session of its maker's task.
+func TestAskTheMakerReviewCases(t *testing.T) {
+	s, cl, inst := messaging(t)
+	ctx := context.Background()
+	desk, lead := pod("desk", "pod-d"), pod("lead", "pod-l")
+	start(t, s, cl, desk, "sess-desk", "t-desk", message.Idle)
+	lead.Session = "sess-lead"
+	start(t, s, cl, lead, "sess-lead", "t-lead", message.Busy)
+
+	// Took over, not yet started: through the one before it.
+	s.Makers = makerChains(map[string][]message.Maker{"sess-lead": {{Session: "sess-desk-2", Agent: "desk", Below: "t-lead", Of: "t-desk", Known: true, Before: []string{"sess-desk"}}}})
+	res, err := s.Send(ctx, lead, "sess-lead", "owner", "a question", "")
+	if err != nil || res.To != "session/sess-desk" {
+		t.Fatalf("to a maker messaging has not heard of yet: %+v %v", res, err)
+	}
+	if res, err := s.Send(ctx, lead, "sess-lead", "session/sess-desk", "to the session that made my task", ""); err != nil || res.State == "refused" {
+		t.Errorf("to a session of its maker's task before the latest: %+v %v", res, err)
+	}
+	// Forgotten by messaging, every session of it: passed, to the owner.
+	s.Makers = makerChains(map[string][]message.Maker{"sess-lead": {{Session: "sess-gone", Agent: "desk", Below: "t-lead", Known: true, Before: []string{"sess-gone-0"}}}})
+	res, err = s.Send(ctx, lead, "sess-lead", "owner", "another", "")
+	if err != nil || res.To != "owner" {
+		t.Fatalf("a maker messaging forgot: %+v %v", res, err)
+	}
+	if m := sentMessage(t, inst, res.ID); len(m.Passed) != 1 || !strings.Contains(m.Passed[0], "forgotten there") {
+		t.Errorf("why: %+v", m.Passed)
+	}
+	// No session named: the pod's own, by its token.
+	s.Makers = makerChains(map[string][]message.Maker{"sess-lead": {{Session: "sess-desk", Agent: "desk", Below: "t-lead", Known: true}}})
+	res, err = s.Send(ctx, lead, "", "owner", "no session named", "")
+	if err != nil || res.To != "session/sess-desk" {
+		t.Fatalf("a pod of one session naming none: %+v %v", res, err)
+	}
+	if m := sentMessage(t, inst, res.ID); m.From != "session/sess-lead" {
+		t.Errorf("sent as %s", m.From)
+	}
+	// A job's run that ended made it: passed.
+	job := pod("builder", "pod-b")
+	cl.set("pod-b", true)
+	if err := s.Present(ctx, job, message.Presence{Session: "sess-job", Kind: "headless", State: message.Busy}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Present(ctx, job, message.Presence{Session: "sess-job", Kind: "headless", State: message.Ended}); err != nil {
+		t.Fatal(err)
+	}
+	s.Makers = makerChains(map[string][]message.Maker{"sess-lead": {{Session: "sess-job", Below: "t-lead"}}})
+	res, err = s.Send(ctx, lead, "sess-lead", "owner", "from under a job", "")
+	if err != nil || res.To != "owner" {
+		t.Fatalf("a job's ended run as maker: %+v %v", res, err)
+	}
+	if m := sentMessage(t, inst, res.ID); len(m.Passed) != 1 || !strings.Contains(m.Passed[0], "a run that has ended") {
+		t.Errorf("why: %+v", m.Passed)
+	}
+}
+
+// TestAskTheMakerAnAnswerAfterAHandOverIsTheOwners (ADR
+// new-ask-the-maker): the owner's message to a session that handed its
+// task over is forwarded saying to answer the message itself; that answer
+// goes to him, not to the maker.
+func TestAskTheMakerAnAnswerAfterAHandOverIsTheOwners(t *testing.T) {
+	s, cl, inst := messaging(t)
+	ctx := context.Background()
+	cl.agents["life"] = message.AgentInfo{Name: "life", Class: "agent-life", Deadline: time.Hour}
+	lc := &fakeLifecycle{ended: map[string]bool{}, timeout: time.Hour, next: map[string]string{"sess-l1": "sess-l2"}}
+	s.Lifecycle = lc
+	desk := pod("desk", "pod-d")
+	start(t, s, cl, desk, "sess-desk", "t-desk", message.Idle)
+	l1, l2 := pod("life", "pod-1"), pod("life", "pod-2")
+	start(t, s, cl, l1, "sess-l1", "t-lead", message.Idle)
+	cl.set("pod-1", false)
+	start(t, s, cl, l2, "sess-l2", "t-lead", message.Busy)
+	s.Makers = makerChains(map[string][]message.Maker{"sess-l2": {{Session: "sess-desk", Agent: "desk", Below: "t-lead", Known: true}}})
+
+	q, err := s.Send(ctx, message.Caller{Owner: true}, "", "session/sess-l1", "how far is it?", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fwd := sentMessage(t, inst, "fwd-"+q.ID)
+	if !strings.Contains(fwd.Body, "dispatcher reply "+q.ID+" ") {
+		t.Fatalf("the forward does not say to answer the message itself: %s", fwd.Body)
+	}
+	res, err := s.Send(ctx, l2, "sess-l2", "", "half way", q.ID)
+	if err != nil || res.To != "owner" {
+		t.Fatalf("the successor's answer to the owner's message: %+v %v", res, err)
+	}
+}

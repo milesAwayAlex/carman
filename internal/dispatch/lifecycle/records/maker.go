@@ -2,6 +2,7 @@ package records
 
 import (
 	"context"
+	"slices"
 	"strings"
 
 	"carman/internal/dispatch/message"
@@ -52,7 +53,7 @@ func (s *Service) Makers(ctx context.Context, session string) ([]message.Maker, 
 			if !ok {
 				return out, nil
 			}
-			k = message.Maker{Session: latest(p), Agent: p.Agent, Below: t.ID, Of: p.ID, Parent: true}
+			k = message.Maker{Session: latest(p), Agent: p.Agent, Below: t.ID, Of: p.ID, Parent: true, Before: before(p)}
 			next = p.ID
 		case strings.HasPrefix(t.Creator, "agent/") && t.CreatorSession != "":
 			k = message.Maker{Session: t.CreatorSession, Agent: strings.TrimPrefix(t.Creator, "agent/"), Below: t.ID}
@@ -67,7 +68,10 @@ func (s *Service) Makers(ctx context.Context, session string) ([]message.Maker, 
 				if mt, ok, err := s.Store.Task(ctx, ms.Task); err != nil {
 					return nil, err
 				} else if ok && latest(mt) != "" {
-					k.Session = latest(mt)
+					k.Session, k.Before = latest(mt), before(mt)
+					if !slices.Contains(k.Before, t.CreatorSession) && t.CreatorSession != k.Session {
+						k.Before = append([]string{t.CreatorSession}, k.Before...)
+					}
 				}
 			}
 		default:
@@ -124,4 +128,12 @@ func (s *Service) describe(ctx context.Context, k *message.Maker) error {
 		k.Gone = "its conversation is forgotten (its archive is past its age)"
 	}
 	return nil
+}
+
+// before are a task's sessions before its latest, the latest last.
+func before(t Task) []string {
+	if len(t.Sessions) < 2 {
+		return nil
+	}
+	return slices.Clone(t.Sessions[:len(t.Sessions)-1])
 }

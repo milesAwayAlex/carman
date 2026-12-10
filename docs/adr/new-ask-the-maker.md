@@ -92,6 +92,22 @@ resumed (its follow-up budget, a forgotten conversation), the message
 goes on to the owner as its sender wrote it, saying why, and is not left
 with nobody.
 
+**Which maker, exactly.** A maker the lifecycle has and messaging has
+not heard from yet (one that took its task over and waits to start) is
+reached through the latest session of its task that messaging has, which
+the router follows on to the one that took it, as it forwards any message there; one
+messaging forgot (its records keep a session for `retention`, the
+lifecycle for longer) is passed. A job's run that ended and is not a
+lifecycle session is passed: a question would start a run of its own,
+with none of the context. Where the makers cannot be read, the message
+goes to the owner, not to nobody. A session writes to any session of its
+maker's task, the one that made its task included, whoever its writers
+are. A pod made for one session that names none (its environment
+stripped) writes to the owner as that session, by its token. A message
+forwarded to the session that took a task over says to answer it with
+`dispatcher reply` and its own id, so that an answer to the owner's
+message stays his.
+
 **A notice.** The image's wrapper of `notify-owner` asks the dispatcher
 first (`dispatcher notice --maker`, `POST /v1/notices/maker`), with the
 words it was given. Which session asks is the pod's token's (its labels),
@@ -138,6 +154,17 @@ child, its parent task's session.
   `dispatcher message ID` and the log's `message.sent` (with `taken`) do.
 - An agent image from before this records a call as before, and its
   notice goes to the owner; the rule for messages holds at once.
+- A notice can reach both: where the dispatcher sent it to the maker but
+  its answer did not reach the wrapper in time (15 seconds), the wrapper
+  fails open and the owner gets it too. Where every maker is gone, the
+  owner's notice from `notify-owner` does not say which were passed (the
+  message does).
+- A message taken to a maker that starts a run counts against its
+  sender's runs, and past `runsPerSender` waits for the owner's lift like
+  any other, where before a message to the owner was never held.
+- A lead that answers the owner's message with `dispatcher send owner`,
+  not `dispatcher reply`, sends it to its maker: the message it answers
+  is what tells an answer apart.
 
 ## Later work
 
