@@ -150,6 +150,9 @@ func lifecycleOf(work context.Context, d *pgxdispatch.Dispatcher, messages *mess
 		s.AwaitingTurn = messages.AwaitingTurn
 		s.ConfirmTurn = messages.ConfirmTyped
 		messages.MayBeInteractive = s.MayBeInteractive
+		// What a session of a task another session made writes to the
+		// owner goes to that session (ADR new-ask-the-maker).
+		messages.Makers = s.Makers
 	}
 	logger.Info("the session lifecycle is on", "agents", agents, "creators", s.Creators, "hard_children", s.HardChildren,
 		"max_children", s.MaxChildren, "max_live", s.MaxLive, "message_budget", s.MessageBudget, "follow_up_budget", s.FollowUpBudget,

@@ -188,6 +188,42 @@ func TestR10AMessageToTheOwnerSaysWhatItIsAbout(t *testing.T) {
 	}
 }
 
+// TestAskTheMakerTheNoticeNamesWhoActsOnTheAnswer (ADR
+// new-ask-the-maker): the notice of a message to the owner from an agent's
+// session says, at To answer, which session the answer goes to and acts
+// on: the sender, by its agent, its name and the start of its id; a job's
+// run by its agent. One from a session whose makers were all gone says so.
+func TestAskTheMakerTheNoticeNamesWhoActsOnTheAnswer(t *testing.T) {
+	n := &Notifier{}
+	compose := func(m any) Notice {
+		t.Helper()
+		data, _ := json.Marshal(m)
+		no, ok := n.Compose(context.Background(), dispatch.Record{Event: dispatch.Event{Type: TypeMessage, Subject: "m1", Data: data}})
+		if !ok {
+			t.Fatal("a message to the owner is a notice")
+		}
+		return no
+	}
+	no := compose(map[string]string{"id": "m1", "from": "session/486d247a-0000", "agent": "desk", "name": "tenant-isolation", "to": "owner",
+		"body": "The lead's drill needs your announcement; may it go Monday?"})
+	if !strings.Contains(no.Text, "To answer agent desk's session tenant-isolation (486d247a), which acts on your answer: ") || !strings.Contains(no.Text, "dispatch reply m1 'YOUR ANSWER'.") {
+		t.Errorf("the notice does not name who acts on the answer: %q", no.Text)
+	}
+	if strings.Contains(no.Text, "It came to you") {
+		t.Errorf("a notice says its makers were gone: %q", no.Text)
+	}
+	no = compose(map[string]string{"id": "m1", "from": "agent/builder", "agent": "builder", "to": "owner", "body": "Built."})
+	if !strings.Contains(no.Text, "To answer agent builder, which acts on your answer:") {
+		t.Errorf("a job's run: %q", no.Text)
+	}
+	no = compose(message.Message{ID: "m1", From: "session/l-1234567890", Agent: "lead", Name: "t1209-2201", To: "owner", Body: "A question.",
+		Passed: []string{"agent desk's session tenant-isolation (486d247a) (which made task t1209-2201): closed by owner"}})
+	if !strings.Contains(no.Text, "To answer agent lead's session t1209-2201 (l-123456)") ||
+		!strings.Contains(no.Text, "It came to you, not to the session that made its task, as that session is gone: agent desk's session tenant-isolation (486d247a) (which made task t1209-2201): closed by owner.") {
+		t.Errorf("a lead whose maker is gone: %q", no.Text)
+	}
+}
+
 // TestR10TheOwnerIsToldOfAHarnessSwitch (ADR 0092):
 // a session whose harness changed its model by itself is a notice, once,
 // that says which session, what it asked for, what answers it now, why as

@@ -139,7 +139,11 @@ grep -q 'dispatcher send --kind routine-questions owner -' deploy/agent/run-rout
 # dispatcher's own notice task, a dry run and help record nothing.
 fake="$(mktemp -d)"
 printf '#!/bin/sh\necho "$@" > "%s/real"\nexit 3\n' "$fake" > "$fake/real-notify" && chmod +x "$fake/real-notify"
-printf '#!/bin/sh\necho "$DISPATCHER_TOKEN $*" >> "%s/recorded"\nexit ${FAKE_DISPATCHER_EXIT:-0}\n' "$fake" > "$fake/dispatcher" && chmod +x "$fake/dispatcher"
+# The stand-in of the dispatcher's client: asked first whether a maker
+# takes the notice (notice --maker, ADR new-ask-the-maker), it says no
+# (exit 3) unless FAKE_MAKER says what it was sent to, or exits
+# FAKE_MAKER_EXIT; every other call is recorded.
+printf '#!/bin/sh\ncase " $* " in *" --maker "*) echo "$*" >> "%s/asked"; [ -z "${FAKE_MAKER:-}" ] || { echo "$FAKE_MAKER"; exit 0; }; exit ${FAKE_MAKER_EXIT:-3} ;; esac\necho "$DISPATCHER_TOKEN $*" >> "%s/recorded"\nexit ${FAKE_DISPATCHER_EXIT:-0}\n' "$fake" "$fake" > "$fake/dispatcher" && chmod +x "$fake/dispatcher"
 wrap() { env -u DISPATCHER_TOKEN PATH="$fake:$PATH" NOTIFY_OWNER_COMMAND="$fake/real-notify" DISPATCHER_URL=http://dispatcher.invalid "$@" deploy/agent/notify-owner --urgency today --importance high "A title" "Some words" 2>"$fake/err"; }
 rc=0; wrap DISPATCHER_BACKUP_TOKEN=bt || rc=$?
 [ "$rc" = 3 ] && [ "$(cat "$fake/real")" = "--urgency today --importance high A title Some words" ] &&
@@ -148,8 +152,22 @@ rc=0; wrap DISPATCHER_BACKUP_TOKEN=bt || rc=$?
 rm -f "$fake/recorded" "$fake/real"; rc=0; wrap FAKE_DISPATCHER_EXIT=1 || rc=$?
 [ "$rc" = 3 ] && [ -s "$fake/real" ] && grep -q "not recorded" "$fake/err" ||
     { echo "deploy/agent/notify-owner: a record that fails changes the outcome (exit $rc) or is not said" >&2; rm -rf "$fake"; exit 1; }
-rm -f "$fake/recorded"; wrap TASK_ID=notice/message.sent/m1 || true
-[ ! -e "$fake/recorded" ] || { echo "deploy/agent/notify-owner: the dispatcher's own notice task is recorded twice" >&2; rm -rf "$fake"; exit 1; }
+rm -f "$fake/recorded" "$fake/asked"; wrap TASK_ID=notice/message.sent/m1 || true
+[ ! -e "$fake/recorded" ] && [ ! -e "$fake/asked" ] || { echo "deploy/agent/notify-owner: the dispatcher's own notice task is recorded twice, or taken to a maker" >&2; rm -rf "$fake"; exit 1; }
+# A session of a task another session made (ADR new-ask-the-maker): the
+# dispatcher, asked first with the words as given, sends the notice to the
+# maker; the wrapper says so, exits 0, and neither runs the installation's
+# command nor records a call. Where the dispatcher cannot say (not
+# reached, from before this), the owner's, as before.
+rm -f "$fake/recorded" "$fake/real" "$fake/asked"; rc=0
+out="$(env PATH="$fake:$PATH" NOTIFY_OWNER_COMMAND="$fake/real-notify" DISPATCHER_URL=http://dispatcher.invalid FAKE_MAKER='notify-owner: not sent to the owner: sent to session s1' deploy/agent/notify-owner --urgency today "A title" "Some words" 2>/dev/null)" || rc=$?
+[ "$rc" = 0 ] && [ "$out" = 'notify-owner: not sent to the owner: sent to session s1' ] && [ ! -e "$fake/real" ] && [ ! -e "$fake/recorded" ] &&
+    [ "$(cat "$fake/asked")" = "notice --maker --urgency today A title Some words" ] ||
+    { echo "deploy/agent/notify-owner: a notice the maker takes: exit $rc, printed '$out', ran '$(cat "$fake/real" 2>/dev/null)', asked '$(cat "$fake/asked" 2>/dev/null)'" >&2; rm -rf "$fake"; exit 1; }
+rm -f "$fake/recorded" "$fake/real"; rc=0; wrap FAKE_MAKER_EXIT=1 || rc=$?
+[ "$rc" = 3 ] && [ -s "$fake/real" ] && [ -s "$fake/recorded" ] ||
+    { echo "deploy/agent/notify-owner: a dispatcher that cannot say whether a maker takes it holds the notice back (exit $rc)" >&2; rm -rf "$fake"; exit 1; }
+rm -f "$fake/recorded" "$fake/real" "$fake/asked"
 env PATH="$fake:$PATH" NOTIFY_OWNER_COMMAND="$fake/real-notify" DISPATCHER_URL=http://dispatcher.invalid deploy/agent/notify-owner --dry-run t x >/dev/null 2>&1 || true
 [ ! -e "$fake/recorded" ] || { echo "deploy/agent/notify-owner: a dry run is recorded" >&2; rm -rf "$fake"; exit 1; }
 # The installation's refusal of words past its bound is handed on as 65,

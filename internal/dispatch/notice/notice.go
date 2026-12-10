@@ -717,6 +717,7 @@ func (n *Notifier) Compose(ctx context.Context, r dispatch.Record) (Notice, bool
 		var m struct {
 			ID, From, Agent, Name, To, Body string
 			Asks                            *message.Ask
+			Passed                          []string
 		}
 		if json.Unmarshal(r.Data, &m) != nil || m.To != "owner" {
 			return no, false
@@ -758,8 +759,16 @@ func (n *Notifier) Compose(ctx context.Context, r dispatch.Record) (Notice, bool
 			}
 			no.Title += ": " + short
 		}
-		no.Text = fmt.Sprintf("%s\n\nAll of it: %s. To answer: %s.", about,
-			n.deploy("dispatch message "+m.ID), n.deploy("dispatch reply "+m.ID+" 'YOUR ANSWER'"))
+		// To answer names the session the answer goes to, which acts on
+		// it (ADR new-ask-the-maker): the sender, the one he talks to. A
+		// session of a task another session made asks that session, so a
+		// lead under another session is not named here unless every
+		// session above it is gone, which is said.
+		no.Text = fmt.Sprintf("%s\n\nAll of it: %s. To answer %s, which acts on your answer: %s.", about,
+			n.deploy("dispatch message "+m.ID), answerer(m.From, m.Agent, m.Name), n.deploy("dispatch reply "+m.ID+" 'YOUR ANSWER'"))
+		if len(m.Passed) > 0 {
+			no.Text += fmt.Sprintf(" It came to you, not to the session that made its task, as that session is gone: %s.", line(strings.Join(m.Passed, "; "), 400))
+		}
 		// The session it came from, by the owner's one command that goes to
 		// any session (carman go, ADR 0057), which takes the start of an
 		// id. Not by name: a job's runs share one, and the name reaches only
@@ -1113,6 +1122,26 @@ func gib(n uint64) string {
 // MaxText is the most a notice's text carries, in characters: the
 // installation's notify-owner takes no more.
 const MaxText = 900
+
+// answerer names who an answer to a message goes to: its sender, a
+// session by its agent, name and the start of its id.
+func answerer(from, agent, name string) string {
+	id, ok := strings.CutPrefix(from, "session/")
+	if !ok || id == "" {
+		if agent != "" {
+			return "agent " + line(agent, 60)
+		}
+		return line(from, 80)
+	}
+	id = id[:min(len(id), 8)]
+	switch {
+	case agent != "" && name != "":
+		return fmt.Sprintf("agent %s's session %s (%s)", line(agent, 60), line(name, 80), id)
+	case agent != "":
+		return fmt.Sprintf("agent %s's session %s", line(agent, 60), id)
+	}
+	return "session " + id
+}
 
 // askNotice is the notice of a task's ask for more (dispatcher task ask):
 // what it asks, in the asker's words, cut short to fit, the owner's

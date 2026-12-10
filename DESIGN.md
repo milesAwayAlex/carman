@@ -102,9 +102,24 @@ ADR 0040's one-writer lock, and its last words go back as the answer
 (where the conversation was not kept, in a new one under the session's
 id, told that what went before is not there); one
 for an agent by name starts a new conversation; one for the owner is a
-notice, which carries its first line, how to read and answer it, and how
+notice, which carries its first line, how to read and answer it (naming
+the session the answer goes to, which acts on it), and how
 to go to the session it came from: `carman go` and the start of the
-session's id. A task's ask for more that goes to the owner (`dispatcher
+session's id. A session of a task another session made asks that
+session, not the owner (ADR new-ask-the-maker, proposed): its message to
+the owner goes to its maker instead (the session that made a top-level
+task an agent's session made, or a child's parent task's latest
+session; past a maker that is closed or forgotten, the one above it; with
+none left, the owner, whose notice says why), noted as written to the
+owner. The sender is told where it went and that the maker decides what
+goes to the owner; the maker answers it as any message, and tells the
+owner itself where it must. A maker whose task finished is resumed for it
+as a follow-up, and where it is not, the message goes on to the owner.
+A session writes to its makers whatever their agents' `writtenBy`, and
+its first turn names whom it asks. The owner's own sessions, his
+conversations, a task he made (his token, his machine's, an item of his
+queue), a session of no task and an answer to his own message are as
+before. A task's ask for more that goes to the owner (`dispatcher
 task ask`) is a notice of its own shape, from the parts the dispatcher's
 message carries (`asks`): what is asked, the asker's words cut short to
 fit notify-owner's 900 characters, the owner's command that gives it
@@ -140,7 +155,13 @@ of its own, the event that made it send it (`because` on the message);
 and a call of the installation's `notify-owner` that an agent or a job
 makes itself as `notice.called`, recorded by the image's wrapper of that
 command after it ran, by the caller's token, failing open; what the
-caller says in it is its claim. `notice.*` is the dispatcher's to write.
+caller says in it is its claim. Before it runs the command, the wrapper
+asks the dispatcher whether a maker takes the notice (`dispatcher notice
+--maker`, `/v1/notices/maker`; ADR new-ask-the-maker): from a pod made
+for a session of a task another session made (the session the pod
+token's labels name), the notice goes to that maker as a message, and
+nothing to the owner; otherwise, or where the dispatcher cannot say, the
+command runs as before. `notice.*` is the dispatcher's to write.
 A failed Job of a schedule (a CronJob's, or a scheduled task of the
 dispatcher's) is told only when the same schedule's or CronJob's run
 before failed too, or started more than six hours before (and a quarter

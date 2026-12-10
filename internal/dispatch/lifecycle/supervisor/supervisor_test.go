@@ -821,6 +821,35 @@ func TestR2TheFirstTurnSaysAnItemsGiver(t *testing.T) {
 	}
 }
 
+// TestAskTheMakerTheFirstTurnSaysWhomToAsk (ADR new-ask-the-maker): a
+// task another session made says in its first turn to ask that session
+// (a top-level task's maker, a child's parent task's session), and that
+// a message to the owner goes there; the owner's task says nothing of it.
+func TestAskTheMakerTheFirstTurnSaysWhomToAsk(t *testing.T) {
+	for _, c := range []struct {
+		creator, session, parent, want string
+	}{
+		{"agent/desk", "486d247a-0000", "", "\nQuestions: ask session/486d247a-0000 (agent/desk), which made this task"},
+		{"agent/director", "689bc97c", "t1209-2124", "\nQuestions: ask the session of your parent task t1209-2124, which made this task"},
+		{"owner", "", "", ""},
+		{"agent/platform", "", "", ""},
+	} {
+		s, d, h := newSupervisor(t, runner.Start)
+		d.reply.Task.Creator, d.reply.Task.CreatorSession, d.reply.Task.Parent = c.creator, c.session, c.parent
+		wait(t, run(t, s), 5*time.Second)
+		p := h.all()[0].Prompt
+		if c.want == "" {
+			if strings.Contains(p, "Questions:") {
+				t.Errorf("%s: says whom to ask:\n%s", c.creator, p)
+			}
+			continue
+		}
+		if !strings.Contains(p, c.want) || !strings.Contains(p, "a message to the owner from here goes to it") {
+			t.Errorf("want %q in:\n%s", c.want, p)
+		}
+	}
+}
+
 // TestR9TheFirstTurnSaysWhoseWordsItsTaskTracesTo (ADR 0127):
 // beside who gave it, the first turn says whose words its task traces to,
 // as the dispatcher recorded it, its root token first: the owner's typed

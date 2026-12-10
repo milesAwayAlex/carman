@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"carman/internal/dispatch"
+	"carman/internal/dispatch/message"
 	"carman/internal/dispatch/notice"
 	"carman/internal/secret"
 )
@@ -68,6 +69,30 @@ func (s *Server) noticeCalled(_ http.ResponseWriter, r *http.Request, role Role)
 		return nil, err
 	}
 	return map[string]string{"id": e.ID}, nil
+}
+
+// noticeToMaker is notify-owner asking, before the installation's
+// command runs, whether a maker takes it (ADR new-ask-the-maker): from a
+// pod made for a session of a task that another session made, the
+// notice is sent to that session as a message, and the caller sends
+// nothing; else state owner, and it goes to the owner as before. Which
+// session asks is the pod's token's (its labels), never the caller's word.
+func (s *Server) noticeToMaker(_ http.ResponseWriter, r *http.Request, _ Role) (any, error) {
+	var req NoticeCall
+	if err := decode(r, &req); err != nil {
+		return nil, err
+	}
+	if req.Title == "" && req.Text == "" {
+		return nil, fmt.Errorf("%w: a notice has a title or a text", errBadRequest)
+	}
+	c := callerOf(r)
+	if s.Messages == nil || c.Owner || c.Host || c.Pod == "" || c.Session == "" {
+		return message.Result{State: message.ForOwner, To: message.Owner, Detail: "for the owner"}, nil
+	}
+	res, err := s.Messages.NoticeToMaker(r.Context(), c, message.NoticeCall{
+		Title: clip(req.Title, 300), Text: clip(req.Text, 4000), Link: clip(req.Link, 500),
+		Urgency: clip(req.Urgency, 20), Importance: clip(req.Importance, 20)})
+	return res, messageErr(err)
 }
 
 func (s *Server) now() time.Time {

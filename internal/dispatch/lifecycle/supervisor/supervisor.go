@@ -843,6 +843,9 @@ func (s *Supervisor) prompt(first bool, msgs message.Taken) string {
 		case t.Creator != "":
 			fmt.Fprintf(&b, "Given by: %s%s\n", t.Creator, prefixed(" on behalf of ", t.OnBehalf))
 		}
+		if w := askWords(t); w != "" && !followUp {
+			fmt.Fprintf(&b, "Questions: %s\n", w)
+		}
 		// Whose words it traces to, as the dispatcher knows it, not as
 		// the brief says (ADR 0127): its root first, as
 		// recorded; unknown for a task made before it was.
@@ -946,6 +949,22 @@ func prefixed(p, s string) string {
 
 // lifeNote is how a session lives here, as it is told at its first turn:
 // how it works with its task, and how its pod lives.
+// askWords tell a session of a task another session made whom it asks
+// (ADR new-ask-the-maker): that session, not the owner; "" for a task the
+// owner made, his conversation, or one no session made.
+func askWords(t records.Task) string {
+	const rest = "; a message to the owner from here goes to it (dispatcher send owner, notify-owner), and it decides what goes to the owner"
+	switch {
+	case t.Conversation():
+		return ""
+	case t.Parent != "":
+		return "ask the session of your parent task " + t.Parent + ", which made this task" + rest
+	case strings.HasPrefix(t.Creator, "agent/") && t.CreatorSession != "":
+		return "ask session/" + t.CreatorSession + " (" + t.Creator + "), which made this task (or the session that took its task over)" + rest
+	}
+	return ""
+}
+
 func lifeNote(grace time.Duration, task string) string {
 	return "How to work with your task: the dispatcher keeps it, and only what you tell it there counts. " +
 		"Say where you are as you go: `dispatcher task progress " + task + " 'LINE'` (one line, shown to the owner). " +
