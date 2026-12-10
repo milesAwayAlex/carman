@@ -415,6 +415,18 @@ Built so far:
   each node's free space from its kubelet (`nodes/stats`) and tells the
   owner once per line crossed (`node.disk.low`, 25Gi and 15Gi), and when it
   cannot read (`node.disk.unread`).
+- What the pods use (ADR 0132, proposed): with
+  `dispatcher.usage.enabled` the dispatcher keeps each pod's memory
+  working set and CPU each minute from the kubelets' summaries, with whom
+  it is for (derived from labels, controllers and its records of sessions;
+  why not, where not), each node's CPU, memory and I/O pressure, each
+  pod's wait to be scheduled (`pod.unscheduled` after a minute, with the
+  scheduler's reason); a day of minutes, eight days of five minutes, 92 of
+  hours; read with `dispatcher usage pods|pressure|waits`. Whatever the
+  flag says, each start's wait for a place in its pool (`task.started`'s
+  `queued`) and each session's start or wake's wait for room
+  (`lifecycle.session.starting`'s `room_ms`) are recorded, and the schema
+  moves on deploy.
 - `carman go` (ADR 0057, proposed): `cmd/carman`, the owner's way to a
   session from any directory. It lists the dispatcher's sessions, those
   waiting on him first, and goes to one: `kubectl exec` into a standing

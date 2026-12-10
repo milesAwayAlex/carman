@@ -1,0 +1,4111 @@
+{
+ "node": {
+  "nodeName": "node-1",
+  "cpu": {
+   "time": "2026-12-10T05:50:19Z",
+   "usageNanoCores": 5954255285,
+   "usageCoreNanoSeconds": 310388164767000,
+   "psi": {
+    "full": {
+     "total": 0,
+     "avg10": 0,
+     "avg60": 0,
+     "avg300": 0
+    },
+    "some": {
+     "total": 16481369895,
+     "avg10": 94.05,
+     "avg60": 89.41,
+     "avg300": 66.63
+    }
+   }
+  },
+  "memory": {
+   "time": "2026-12-10T05:50:19Z",
+   "availableBytes": 8673841152,
+   "usageBytes": 17787830272,
+   "workingSetBytes": 12234166272,
+   "rssBytes": 10830925824,
+   "pageFaults": 12498425081,
+   "majorPageFaults": 5675218,
+   "psi": {
+    "full": {
+     "total": 686272448,
+     "avg10": 2.94,
+     "avg60": 4.01,
+     "avg300": 2.86
+    },
+    "some": {
+     "total": 1029354940,
+     "avg10": 10.38,
+     "avg60": 13.3,
+     "avg300": 8.66
+    }
+   }
+  },
+  "io": {
+   "time": "2026-12-10T05:50:19Z",
+   "psi": {
+    "full": {
+     "total": 1111749067,
+     "avg10": 0,
+     "avg60": 0.36,
+     "avg300": 0.93
+    },
+    "some": {
+     "total": 2156970090,
+     "avg10": 13.84,
+     "avg60": 14.43,
+     "avg300": 10.63
+    }
+   }
+  }
+ },
+ "pods": [
+  {
+   "podRef": {
+    "name": "lifecycle-start-f3006fff-91d3-4cfa-aaa6-4492939ca44-x05248smt7z",
+    "namespace": "agents",
+    "uid": "b46e49ce-119e-4f72-8ea3-b56be906312f"
+   },
+   "startTime": "2026-12-10T05:44:47Z",
+   "cpu": {
+    "time": "2026-12-10T05:50:28Z",
+    "usageNanoCores": 42774721,
+    "usageCoreNanoSeconds": 18843174000,
+    "psi": {
+     "full": {
+      "total": 11614790,
+      "avg10": 2.09,
+      "avg60": 2.1,
+      "avg300": 1.89
+     },
+     "some": {
+      "total": 14347031,
+      "avg10": 2.95,
+      "avg60": 2.62,
+      "avg300": 2.37
+     }
+    }
+   },
+   "memory": {
+    "time": "2026-12-10T05:50:28Z",
+    "availableBytes": 6250844160,
+    "usageBytes": 236875776,
+    "workingSetBytes": 191606784,
+    "rssBytes": 183566336,
+    "pageFaults": 353399,
+    "majorPageFaults": 75,
+    "psi": {
+     "full": {
+      "total": 496,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     },
+     "some": {
+      "total": 496,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     }
+    }
+   },
+   "containers": [
+    {
+     "name": "agent",
+     "startTime": "2026-12-10T05:44:49Z",
+     "cpu": {
+      "time": "2026-12-10T05:50:26Z",
+      "usageNanoCores": 29064783,
+      "usageCoreNanoSeconds": 18789939000,
+      "psi": {
+       "full": {
+        "total": 11838689,
+        "avg10": 1.86,
+        "avg60": 2.07,
+        "avg300": 1.88
+       },
+       "some": {
+        "total": 14634936,
+        "avg10": 2.87,
+        "avg60": 2.67,
+        "avg300": 2.38
+       }
+      }
+     },
+     "memory": {
+      "time": "2026-12-10T05:50:26Z",
+      "availableBytes": 6251028480,
+      "usageBytes": 236691456,
+      "workingSetBytes": 191422464,
+      "rssBytes": 183631872,
+      "pageFaults": 350665,
+      "majorPageFaults": 75,
+      "psi": {
+       "full": {
+        "total": 270,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       },
+       "some": {
+        "total": 270,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       }
+      }
+     }
+    }
+   ]
+  },
+  {
+   "podRef": {
+    "name": "t1-stack-identity-676d4778c5-pnmtd",
+    "namespace": "sandbox",
+    "uid": "27a52e89-883b-4f15-94e9-bedcb8985026"
+   },
+   "startTime": "2026-12-10T05:31:20Z",
+   "cpu": {
+    "time": "2026-12-10T05:50:24Z",
+    "usageNanoCores": 9913828,
+    "usageCoreNanoSeconds": 19784873000,
+    "psi": {
+     "full": {
+      "total": 26723718,
+      "avg10": 4.63,
+      "avg60": 5.64,
+      "avg300": 3.68
+     },
+     "some": {
+      "total": 27855476,
+      "avg10": 4.7,
+      "avg60": 5.78,
+      "avg300": 3.79
+     }
+    }
+   },
+   "memory": {
+    "time": "2026-12-10T05:50:24Z",
+    "availableBytes": 215105536,
+    "usageBytes": 260329472,
+    "workingSetBytes": 254656512,
+    "rssBytes": 229736448,
+    "pageFaults": 90813,
+    "majorPageFaults": 36,
+    "psi": {
+     "full": {
+      "total": 2,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     },
+     "some": {
+      "total": 2,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     }
+    }
+   },
+   "containers": [
+    {
+     "name": "app",
+     "startTime": "2026-12-10T05:31:20Z",
+     "cpu": {
+      "time": "2026-12-10T05:50:27Z",
+      "usageNanoCores": 9991156,
+      "usageCoreNanoSeconds": 19797811000,
+      "psi": {
+       "full": {
+        "total": 26846569,
+        "avg10": 3.83,
+        "avg60": 5.32,
+        "avg300": 3.65
+       },
+       "some": {
+        "total": 27997864,
+        "avg10": 4.02,
+        "avg60": 5.49,
+        "avg300": 3.76
+       }
+      }
+     },
+     "memory": {
+      "time": "2026-12-10T05:50:27Z",
+      "availableBytes": 215347200,
+      "usageBytes": 260087808,
+      "workingSetBytes": 254414848,
+      "rssBytes": 229699584,
+      "pageFaults": 89517,
+      "majorPageFaults": 36,
+      "psi": {
+       "full": {
+        "total": 100,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       },
+       "some": {
+        "total": 100,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       }
+      }
+     }
+    }
+   ]
+  },
+  {
+   "podRef": {
+    "name": "dispatcher-56bdf8f754-kvm7q",
+    "namespace": "agents",
+    "uid": "e00d043c-d4bf-4fdd-9b51-8ae3d30a2f46"
+   },
+   "startTime": "2026-12-10T05:48:18Z",
+   "cpu": {
+    "time": "2026-12-10T05:50:24Z",
+    "usageNanoCores": 24965048,
+    "usageCoreNanoSeconds": 5095972000,
+    "psi": {
+     "full": {
+      "total": 19313126,
+      "avg10": 13.42,
+      "avg60": 13.45,
+      "avg300": 5.26
+     },
+     "some": {
+      "total": 20615838,
+      "avg10": 14.49,
+      "avg60": 14.36,
+      "avg300": 5.65
+     }
+    }
+   },
+   "memory": {
+    "time": "2026-12-10T05:50:24Z",
+    "availableBytes": 245768192,
+    "usageBytes": 27000832,
+    "workingSetBytes": 22667264,
+    "rssBytes": 20164608,
+    "pageFaults": 64286,
+    "majorPageFaults": 9,
+    "psi": {
+     "full": {
+      "total": 9967,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     },
+     "some": {
+      "total": 9974,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     }
+    }
+   },
+   "containers": [
+    {
+     "name": "dispatcher",
+     "startTime": "2026-12-10T05:48:18Z",
+     "cpu": {
+      "time": "2026-12-10T05:50:28Z",
+      "usageNanoCores": 34204846,
+      "usageCoreNanoSeconds": 5256707000,
+      "psi": {
+       "full": {
+        "total": 19857754,
+        "avg10": 15.31,
+        "avg60": 13.74,
+        "avg300": 5.39
+       },
+       "some": {
+        "total": 21221006,
+        "avg10": 16.29,
+        "avg60": 14.5,
+        "avg300": 5.75
+       }
+      }
+     },
+     "memory": {
+      "time": "2026-12-10T05:50:28Z",
+      "availableBytes": 244617216,
+      "usageBytes": 28151808,
+      "workingSetBytes": 23818240,
+      "rssBytes": 22040576,
+      "pageFaults": 64972,
+      "majorPageFaults": 9,
+      "psi": {
+       "full": {
+        "total": 392,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       },
+       "some": {
+        "total": 392,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       }
+      }
+     }
+    }
+   ]
+  },
+  {
+   "podRef": {
+    "name": "t1-stack-auth-56f595c9f5-8n755",
+    "namespace": "sandbox",
+    "uid": "f6b04448-c5a7-4efd-a5f1-466fbd7696aa"
+   },
+   "startTime": "2026-12-10T03:59:09Z",
+   "cpu": {
+    "time": "2026-12-10T05:50:13Z",
+    "usageNanoCores": 485281,
+    "usageCoreNanoSeconds": 5474706000,
+    "psi": {
+     "full": {
+      "total": 10255489,
+      "avg10": 0.42,
+      "avg60": 0.63,
+      "avg300": 0.25
+     },
+     "some": {
+      "total": 11409136,
+      "avg10": 0.44,
+      "avg60": 0.7,
+      "avg300": 0.31
+     }
+    }
+   },
+   "memory": {
+    "time": "2026-12-10T05:50:13Z",
+    "availableBytes": 78139392,
+    "usageBytes": 46784512,
+    "workingSetBytes": 22523904,
+    "rssBytes": 16330752,
+    "pageFaults": 34120,
+    "majorPageFaults": 392,
+    "psi": {
+     "full": {
+      "total": 315817,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     },
+     "some": {
+      "total": 395584,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     }
+    }
+   },
+   "containers": [
+    {
+     "name": "auth",
+     "startTime": "2026-12-10T03:59:11Z",
+     "cpu": {
+      "time": "2026-12-10T05:50:26Z",
+      "usageNanoCores": 914915,
+      "usageCoreNanoSeconds": 4951660000,
+      "psi": {
+       "full": {
+        "total": 9968024,
+        "avg10": 0.2,
+        "avg60": 0.48,
+        "avg300": 0.23
+       },
+       "some": {
+        "total": 11041131,
+        "avg10": 0.21,
+        "avg60": 0.52,
+        "avg300": 0.25
+       }
+      }
+     },
+     "memory": {
+      "time": "2026-12-10T05:50:26Z",
+      "availableBytes": 78368768,
+      "usageBytes": 46555136,
+      "workingSetBytes": 22294528,
+      "rssBytes": 16289792,
+      "pageFaults": 32838,
+      "majorPageFaults": 392,
+      "psi": {
+       "full": {
+        "total": 9630,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       },
+       "some": {
+        "total": 22571,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       }
+      }
+     }
+    }
+   ]
+  },
+  {
+   "podRef": {
+    "name": "message-1210-0335-01d2d9553f2e-xbe5113e5-1-lvntr",
+    "namespace": "agents",
+    "uid": "f85a64eb-e45a-477a-9052-41c52725fe30"
+   },
+   "startTime": "2026-12-10T03:35:13Z",
+   "cpu": {
+    "time": "2026-12-10T05:50:28Z",
+    "usageNanoCores": 559529,
+    "usageCoreNanoSeconds": 165812200000,
+    "psi": {
+     "full": {
+      "total": 16374030,
+      "avg10": 0.02,
+      "avg60": 0.36,
+      "avg300": 0.14
+     },
+     "some": {
+      "total": 24469656,
+      "avg10": 0.03,
+      "avg60": 0.47,
+      "avg300": 0.19
+     }
+    }
+   },
+   "memory": {
+    "time": "2026-12-10T05:50:28Z",
+    "availableBytes": 8546172928,
+    "usageBytes": 55566336,
+    "workingSetBytes": 43761664,
+    "rssBytes": 7303168,
+    "pageFaults": 6388350,
+    "majorPageFaults": 403,
+    "psi": {
+     "full": {
+      "total": 107404,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     },
+     "some": {
+      "total": 129238,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     }
+    }
+   },
+   "containers": [
+    {
+     "name": "agent",
+     "startTime": "2026-12-10T03:35:14Z",
+     "cpu": {
+      "time": "2026-12-10T05:50:28Z",
+      "usageNanoCores": 560035,
+      "usageCoreNanoSeconds": 165769664000,
+      "psi": {
+       "full": {
+        "total": 16707537,
+        "avg10": 0.02,
+        "avg60": 0.33,
+        "avg300": 0.13
+       },
+       "some": {
+        "total": 25127694,
+        "avg10": 0.02,
+        "avg60": 0.42,
+        "avg300": 0.17
+       }
+      }
+     },
+     "memory": {
+      "time": "2026-12-10T05:50:28Z",
+      "availableBytes": 8546418688,
+      "usageBytes": 55320576,
+      "workingSetBytes": 43515904,
+      "rssBytes": 7262208,
+      "pageFaults": 6385392,
+      "majorPageFaults": 403,
+      "psi": {
+       "full": {
+        "total": 90302,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       },
+       "some": {
+        "total": 124225,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       }
+      }
+     }
+    }
+   ]
+  },
+  {
+   "podRef": {
+    "name": "metrics-server-7f4b6d9bd7-27lpk",
+    "namespace": "kube-system",
+    "uid": "4c3eb5cd-e2e9-4915-92ff-05fe3b965661"
+   },
+   "startTime": "2026-12-07T06:07:59Z",
+   "cpu": {
+    "time": "2026-12-10T05:50:27Z",
+    "usageNanoCores": 5931426,
+    "usageCoreNanoSeconds": 1046322321000,
+    "psi": {
+     "full": {
+      "total": 287819471,
+      "avg10": 1.23,
+      "avg60": 2.01,
+      "avg300": 1.33
+     },
+     "some": {
+      "total": 335885111,
+      "avg10": 1.56,
+      "avg60": 2.41,
+      "avg300": 1.61
+     }
+    }
+   },
+   "memory": {
+    "time": "2026-12-10T05:50:27Z",
+    "usageBytes": 82767872,
+    "workingSetBytes": 42131456,
+    "rssBytes": 24199168,
+    "pageFaults": 354509,
+    "majorPageFaults": 18450,
+    "psi": {
+     "full": {
+      "total": 3663287,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     },
+     "some": {
+      "total": 10557698,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     }
+    }
+   },
+   "containers": [
+    {
+     "name": "metrics-server",
+     "startTime": "2026-12-10T00:14:41Z",
+     "cpu": {
+      "time": "2026-12-10T05:50:19Z",
+      "usageNanoCores": 5966525,
+      "usageCoreNanoSeconds": 90503151000,
+      "psi": {
+       "full": {
+        "total": 162117032,
+        "avg10": 2.24,
+        "avg60": 2.37,
+        "avg300": 1.42
+       },
+       "some": {
+        "total": 188886313,
+        "avg10": 2.53,
+        "avg60": 2.62,
+        "avg300": 1.64
+       }
+      }
+     },
+     "memory": {
+      "time": "2026-12-10T05:50:19Z",
+      "usageBytes": 82251776,
+      "workingSetBytes": 41615360,
+      "rssBytes": 24162304,
+      "pageFaults": 187641,
+      "majorPageFaults": 4167,
+      "psi": {
+       "full": {
+        "total": 803039,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       },
+       "some": {
+        "total": 2497565,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       }
+      }
+     }
+    }
+   ]
+  },
+  {
+   "podRef": {
+    "name": "message-1209-2239-a6c334376398-x116252c1-1-9bps5",
+    "namespace": "agents",
+    "uid": "6d7eb1d6-8cd1-43f6-82cd-d1810800e317"
+   },
+   "startTime": "2026-12-09T22:46:00Z",
+   "cpu": {
+    "time": "2026-12-10T05:50:25Z",
+    "usageNanoCores": 295360813,
+    "usageCoreNanoSeconds": 4390053285000,
+    "psi": {
+     "full": {
+      "total": 810515562,
+      "avg10": 18.89,
+      "avg60": 16.89,
+      "avg300": 13.39
+     },
+     "some": {
+      "total": 1140118574,
+      "avg10": 21.77,
+      "avg60": 20.64,
+      "avg300": 18.39
+     }
+    }
+   },
+   "memory": {
+    "time": "2026-12-10T05:50:25Z",
+    "availableBytes": 5732577280,
+    "usageBytes": 1339658240,
+    "workingSetBytes": 709873664,
+    "rssBytes": 486100992,
+    "pageFaults": 153930517,
+    "majorPageFaults": 50421,
+    "psi": {
+     "full": {
+      "total": 5486532,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     },
+     "some": {
+      "total": 9234291,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     }
+    }
+   },
+   "containers": [
+    {
+     "name": "agent",
+     "startTime": "2026-12-09T22:46:33Z",
+     "cpu": {
+      "time": "2026-12-10T05:50:17Z",
+      "usageNanoCores": 204823556,
+      "usageCoreNanoSeconds": 4387405740000,
+      "psi": {
+       "full": {
+        "total": 820180702,
+        "avg10": 20.36,
+        "avg60": 16.85,
+        "avg300": 13.43
+       },
+       "some": {
+        "total": 1154643322,
+        "avg10": 23.27,
+        "avg60": 20.85,
+        "avg300": 18.61
+       }
+      }
+     },
+     "memory": {
+      "time": "2026-12-10T05:50:17Z",
+      "availableBytes": 5782597632,
+      "usageBytes": 1288216576,
+      "workingSetBytes": 659853312,
+      "rssBytes": 478732288,
+      "pageFaults": 153899363,
+      "majorPageFaults": 50407,
+      "psi": {
+       "full": {
+        "total": 5536142,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       },
+       "some": {
+        "total": 9287361,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       }
+      }
+     }
+    }
+   ]
+  },
+  {
+   "podRef": {
+    "name": "t1-stack-events-687449697d-nvj89",
+    "namespace": "sandbox",
+    "uid": "0529dbfb-e2d6-4328-afc8-0bb233487f13"
+   },
+   "startTime": "2026-12-10T05:31:21Z",
+   "cpu": {
+    "time": "2026-12-10T05:50:21Z",
+    "usageNanoCores": 17524207,
+    "usageCoreNanoSeconds": 39038993000,
+    "psi": {
+     "full": {
+      "total": 30595365,
+      "avg10": 6.37,
+      "avg60": 5.68,
+      "avg300": 3.8
+     },
+     "some": {
+      "total": 32928503,
+      "avg10": 6.68,
+      "avg60": 5.88,
+      "avg300": 4
+     }
+    }
+   },
+   "memory": {
+    "time": "2026-12-10T05:50:21Z",
+    "availableBytes": 357416960,
+    "usageBytes": 254341120,
+    "workingSetBytes": 246562816,
+    "rssBytes": 224849920,
+    "pageFaults": 119508,
+    "majorPageFaults": 4,
+    "psi": {
+     "full": {
+      "total": 151798,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     },
+     "some": {
+      "total": 155296,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     }
+    }
+   },
+   "containers": [
+    {
+     "name": "app",
+     "startTime": "2026-12-10T05:31:21Z",
+     "cpu": {
+      "time": "2026-12-10T05:50:16Z",
+      "usageNanoCores": 17541687,
+      "usageCoreNanoSeconds": 38676892000,
+      "psi": {
+       "full": {
+        "total": 30321610,
+        "avg10": 5.81,
+        "avg60": 5.52,
+        "avg300": 3.73
+       },
+       "some": {
+        "total": 32702317,
+        "avg10": 6.06,
+        "avg60": 5.69,
+        "avg300": 3.9
+       }
+      }
+     },
+     "memory": {
+      "time": "2026-12-10T05:50:16Z",
+      "availableBytes": 357650432,
+      "usageBytes": 254107648,
+      "workingSetBytes": 246329344,
+      "rssBytes": 224813056,
+      "pageFaults": 118208,
+      "majorPageFaults": 4,
+      "psi": {
+       "full": {
+        "total": 169942,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       },
+       "some": {
+        "total": 175812,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       }
+      }
+     }
+    }
+   ]
+  },
+  {
+   "podRef": {
+    "name": "svclb-redis-d3918b5f-55zdw",
+    "namespace": "kube-system",
+    "uid": "95486e48-bc6c-4dca-aa07-c36296f7694d"
+   },
+   "startTime": "2026-12-07T06:07:59Z",
+   "cpu": {
+    "time": "2026-12-10T05:50:21Z",
+    "usageNanoCores": 0,
+    "usageCoreNanoSeconds": 26110000,
+    "psi": {
+     "full": {
+      "total": 19040,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     },
+     "some": {
+      "total": 22476,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     }
+    }
+   },
+   "memory": {
+    "time": "2026-12-10T05:50:21Z",
+    "usageBytes": 483328,
+    "workingSetBytes": 483328,
+    "rssBytes": 131072,
+    "pageFaults": 3669,
+    "majorPageFaults": 1,
+    "psi": {
+     "full": {
+      "total": 0,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     },
+     "some": {
+      "total": 0,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     }
+    }
+   },
+   "containers": [
+    {
+     "name": "lb-tcp-6379",
+     "startTime": "2026-12-07T06:07:59Z",
+     "cpu": {
+      "time": "2026-12-10T05:50:18Z",
+      "usageNanoCores": 0,
+      "usageCoreNanoSeconds": 13901000,
+      "psi": {
+       "full": {
+        "total": 18240,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       },
+       "some": {
+        "total": 19625,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       }
+      }
+     },
+     "memory": {
+      "time": "2026-12-10T05:50:18Z",
+      "usageBytes": 258048,
+      "workingSetBytes": 258048,
+      "rssBytes": 94208,
+      "pageFaults": 2385,
+      "majorPageFaults": 1,
+      "psi": {
+       "full": {
+        "total": 0,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       },
+       "some": {
+        "total": 0,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       }
+      }
+     }
+    }
+   ]
+  },
+  {
+   "podRef": {
+    "name": "coredns-65c9fc767d-6l5dz",
+    "namespace": "kube-system",
+    "uid": "fae32b19-3b0c-4f8b-b076-4fb7f02a6abb"
+   },
+   "startTime": "2026-12-07T06:07:59Z",
+   "cpu": {
+    "time": "2026-12-10T05:50:15Z",
+    "usageNanoCores": 22341885,
+    "usageCoreNanoSeconds": 1554166472000,
+    "psi": {
+     "full": {
+      "total": 489611748,
+      "avg10": 5.15,
+      "avg60": 3.78,
+      "avg300": 2.04
+     },
+     "some": {
+      "total": 610622156,
+      "avg10": 5.86,
+      "avg60": 4.34,
+      "avg300": 2.43
+     }
+    }
+   },
+   "memory": {
+    "time": "2026-12-10T05:50:15Z",
+    "availableBytes": 137871360,
+    "usageBytes": 85565440,
+    "workingSetBytes": 40386560,
+    "rssBytes": 17928192,
+    "pageFaults": 421226,
+    "majorPageFaults": 28579,
+    "psi": {
+     "full": {
+      "total": 5057924,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     },
+     "some": {
+      "total": 14308524,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     }
+    }
+   },
+   "containers": [
+    {
+     "name": "coredns",
+     "startTime": "2026-12-10T00:14:41Z",
+     "cpu": {
+      "time": "2026-12-10T05:50:17Z",
+      "usageNanoCores": 23522432,
+      "usageCoreNanoSeconds": 179982584000,
+      "psi": {
+       "full": {
+        "total": 255012945,
+        "avg10": 4.62,
+        "avg60": 3.7,
+        "avg300": 2.05
+       },
+       "some": {
+        "total": 300256851,
+        "avg10": 5.24,
+        "avg60": 4.25,
+        "avg300": 2.43
+       }
+      }
+     },
+     "memory": {
+      "time": "2026-12-10T05:50:17Z",
+      "availableBytes": 138125312,
+      "usageBytes": 85311488,
+      "workingSetBytes": 40132608,
+      "rssBytes": 17887232,
+      "pageFaults": 164939,
+      "majorPageFaults": 6591,
+      "psi": {
+       "full": {
+        "total": 1055852,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       },
+       "some": {
+        "total": 3226560,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       }
+      }
+     }
+    }
+   ]
+  },
+  {
+   "podRef": {
+    "name": "local-path-provisioner-68868f474b-dxdqj",
+    "namespace": "kube-system",
+    "uid": "498b4d4b-2461-406f-9ac0-d744715a1f4a"
+   },
+   "startTime": "2026-12-07T06:07:59Z",
+   "cpu": {
+    "time": "2026-12-10T05:50:28Z",
+    "usageNanoCores": 258944,
+    "usageCoreNanoSeconds": 73824851000,
+    "psi": {
+     "full": {
+      "total": 180245601,
+      "avg10": 0.82,
+      "avg60": 3.76,
+      "avg300": 3.79
+     },
+     "some": {
+      "total": 189507942,
+      "avg10": 0.85,
+      "avg60": 3.84,
+      "avg300": 3.86
+     }
+    }
+   },
+   "memory": {
+    "time": "2026-12-10T05:50:28Z",
+    "usageBytes": 59334656,
+    "workingSetBytes": 27332608,
+    "rssBytes": 14135296,
+    "pageFaults": 143068,
+    "majorPageFaults": 3626,
+    "psi": {
+     "full": {
+      "total": 1733113,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     },
+     "some": {
+      "total": 7474552,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     }
+    }
+   },
+   "containers": [
+    {
+     "name": "local-path-provisioner",
+     "startTime": "2026-12-07T06:07:59Z",
+     "cpu": {
+      "time": "2026-12-10T05:50:25Z",
+      "usageNanoCores": 187714,
+      "usageCoreNanoSeconds": 73809943000,
+      "psi": {
+       "full": {
+        "total": 182182534,
+        "avg10": 1.54,
+        "avg60": 4.29,
+        "avg300": 3.92
+       },
+       "some": {
+        "total": 191498530,
+        "avg10": 1.56,
+        "avg60": 4.36,
+        "avg300": 3.98
+       }
+      }
+     },
+     "memory": {
+      "time": "2026-12-10T05:50:25Z",
+      "usageBytes": 59109376,
+      "workingSetBytes": 27107328,
+      "rssBytes": 14098432,
+      "pageFaults": 141784,
+      "majorPageFaults": 3625,
+      "psi": {
+       "full": {
+        "total": 1760069,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       },
+       "some": {
+        "total": 7507988,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       }
+      }
+     }
+    }
+   ]
+  },
+  {
+   "podRef": {
+    "name": "t1-stack-reports-74db65bdfd-d5j6n",
+    "namespace": "sandbox",
+    "uid": "acaac0ff-03f6-49ff-a7b2-c2a98637c3bc"
+   },
+   "startTime": "2026-12-10T04:39:56Z",
+   "cpu": {
+    "time": "2026-12-10T05:50:14Z",
+    "usageNanoCores": 12701121,
+    "usageCoreNanoSeconds": 168356066000,
+    "psi": {
+     "full": {
+      "total": 119503224,
+      "avg10": 7.48,
+      "avg60": 6.18,
+      "avg300": 3.7
+     },
+     "some": {
+      "total": 144894455,
+      "avg10": 7.49,
+      "avg60": 6.26,
+      "avg300": 3.79
+     }
+    }
+   },
+   "memory": {
+    "time": "2026-12-10T05:50:14Z",
+    "availableBytes": 1273978880,
+    "usageBytes": 478224384,
+    "workingSetBytes": 470851584,
+    "rssBytes": 449069056,
+    "pageFaults": 1359516,
+    "majorPageFaults": 107,
+    "psi": {
+     "full": {
+      "total": 286962,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     },
+     "some": {
+      "total": 289757,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     }
+    }
+   },
+   "containers": [
+    {
+     "name": "app",
+     "startTime": "2026-12-10T04:39:57Z",
+     "cpu": {
+      "time": "2026-12-10T05:50:23Z",
+      "usageNanoCores": 11779596,
+      "usageCoreNanoSeconds": 167796022000,
+      "psi": {
+       "full": {
+        "total": 122082701,
+        "avg10": 4.89,
+        "avg60": 5.75,
+        "avg300": 3.74
+       },
+       "some": {
+        "total": 148418389,
+        "avg10": 4.9,
+        "avg60": 5.82,
+        "avg300": 3.82
+       }
+      }
+     },
+     "memory": {
+      "time": "2026-12-10T05:50:23Z",
+      "availableBytes": 1274204160,
+      "usageBytes": 477999104,
+      "workingSetBytes": 470626304,
+      "rssBytes": 449032192,
+      "pageFaults": 1358384,
+      "majorPageFaults": 107,
+      "psi": {
+       "full": {
+        "total": 8663,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       },
+       "some": {
+        "total": 18881,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       }
+      }
+     }
+    }
+   ]
+  },
+  {
+   "podRef": {
+    "name": "svclb-postgres-473ed73f-tv989",
+    "namespace": "kube-system",
+    "uid": "2d91b255-09be-44d5-bb9d-408eb70c7e64"
+   },
+   "startTime": "2026-12-07T06:07:59Z",
+   "cpu": {
+    "time": "2026-12-10T05:50:13Z",
+    "usageNanoCores": 0,
+    "usageCoreNanoSeconds": 31974000,
+    "psi": {
+     "full": {
+      "total": 15576,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     },
+     "some": {
+      "total": 18240,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     }
+    }
+   },
+   "memory": {
+    "time": "2026-12-10T05:50:13Z",
+    "usageBytes": 499712,
+    "workingSetBytes": 499712,
+    "rssBytes": 126976,
+    "pageFaults": 3617,
+    "majorPageFaults": 8,
+    "psi": {
+     "full": {
+      "total": 0,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     },
+     "some": {
+      "total": 0,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     }
+    }
+   },
+   "containers": [
+    {
+     "name": "lb-tcp-5432",
+     "startTime": "2026-12-07T06:07:59Z",
+     "cpu": {
+      "time": "2026-12-10T05:50:27Z",
+      "usageNanoCores": 0,
+      "usageCoreNanoSeconds": 20109000,
+      "psi": {
+       "full": {
+        "total": 11420,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       },
+       "some": {
+        "total": 12313,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       }
+      }
+     },
+     "memory": {
+      "time": "2026-12-10T05:50:27Z",
+      "usageBytes": 274432,
+      "workingSetBytes": 274432,
+      "rssBytes": 90112,
+      "pageFaults": 2379,
+      "majorPageFaults": 8,
+      "psi": {
+       "full": {
+        "total": 0,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       },
+       "some": {
+        "total": 0,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       }
+      }
+     }
+    }
+   ]
+  },
+  {
+   "podRef": {
+    "name": "egress-69bfb55f49-t9nsw",
+    "namespace": "agents",
+    "uid": "58c5c534-7aa7-4b67-8fe4-1358a8d55fd6"
+   },
+   "startTime": "2026-12-10T02:13:17Z",
+   "cpu": {
+    "time": "2026-12-10T05:50:13Z",
+    "usageNanoCores": 62320345,
+    "usageCoreNanoSeconds": 186384401000,
+    "psi": {
+     "full": {
+      "total": 344958941,
+      "avg10": 27.45,
+      "avg60": 17.84,
+      "avg300": 8
+     },
+     "some": {
+      "total": 360764143,
+      "avg10": 28.49,
+      "avg60": 18.61,
+      "avg300": 8.38
+     }
+    }
+   },
+   "memory": {
+    "time": "2026-12-10T05:50:13Z",
+    "usageBytes": 157614080,
+    "workingSetBytes": 105627648,
+    "rssBytes": 82329600,
+    "pageFaults": 1771372,
+    "majorPageFaults": 1433,
+    "psi": {
+     "full": {
+      "total": 103153,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     },
+     "some": {
+      "total": 153847,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     }
+    }
+   },
+   "containers": [
+    {
+     "name": "renew-a",
+     "startTime": "2026-12-10T02:13:19Z",
+     "cpu": {
+      "time": "2026-12-10T05:50:24Z",
+      "usageNanoCores": 0,
+      "usageCoreNanoSeconds": 8468275000,
+      "psi": {
+       "full": {
+        "total": 6568283,
+        "avg10": 0.24,
+        "avg60": 1.12,
+        "avg300": 0.39
+       },
+       "some": {
+        "total": 6626131,
+        "avg10": 0.24,
+        "avg60": 1.12,
+        "avg300": 0.39
+       }
+      }
+     },
+     "memory": {
+      "time": "2026-12-10T05:50:24Z",
+      "availableBytes": 264232960,
+      "usageBytes": 17219584,
+      "workingSetBytes": 4202496,
+      "rssBytes": 225280,
+      "pageFaults": 323798,
+      "majorPageFaults": 275,
+      "psi": {
+       "full": {
+        "total": 743,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       },
+       "some": {
+        "total": 743,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       }
+      }
+     }
+    },
+    {
+     "name": "meter",
+     "startTime": "2026-12-10T02:13:19Z",
+     "cpu": {
+      "time": "2026-12-10T05:50:24Z",
+      "usageNanoCores": 6833664,
+      "usageCoreNanoSeconds": 35393688000,
+      "psi": {
+       "full": {
+        "total": 87818119,
+        "avg10": 4.63,
+        "avg60": 4.64,
+        "avg300": 2.6
+       },
+       "some": {
+        "total": 97193254,
+        "avg10": 4.9,
+        "avg60": 4.9,
+        "avg300": 2.81
+       }
+      }
+     },
+     "memory": {
+      "time": "2026-12-10T05:50:24Z",
+      "availableBytes": 245121024,
+      "usageBytes": 26906624,
+      "workingSetBytes": 23314432,
+      "rssBytes": 21299200,
+      "pageFaults": 579593,
+      "majorPageFaults": 92,
+      "psi": {
+       "full": {
+        "total": 20466,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       },
+       "some": {
+        "total": 60598,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       }
+      }
+     }
+    },
+    {
+     "name": "envoy",
+     "startTime": "2026-12-10T02:13:19Z",
+     "cpu": {
+      "time": "2026-12-10T05:50:19Z",
+      "usageNanoCores": 51871286,
+      "usageCoreNanoSeconds": 134597154000,
+      "psi": {
+       "full": {
+        "total": 322066934,
+        "avg10": 26.59,
+        "avg60": 17.77,
+        "avg300": 7.64
+       },
+       "some": {
+        "total": 328417304,
+        "avg10": 27.77,
+        "avg60": 18.32,
+        "avg300": 7.85
+       }
+      }
+     },
+     "memory": {
+      "time": "2026-12-10T05:50:19Z",
+      "availableBytes": 193773568,
+      "usageBytes": 92000256,
+      "workingSetBytes": 74661888,
+      "rssBytes": 60755968,
+      "pageFaults": 80564,
+      "majorPageFaults": 582,
+      "psi": {
+       "full": {
+        "total": 9792,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       },
+       "some": {
+        "total": 10868,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       }
+      }
+     }
+    },
+    {
+     "name": "renew-b",
+     "startTime": "2026-12-10T02:13:19Z",
+     "cpu": {
+      "time": "2026-12-10T05:50:25Z",
+      "usageNanoCores": 0,
+      "usageCoreNanoSeconds": 8229929000,
+      "psi": {
+       "full": {
+        "total": 7135389,
+        "avg10": 0.24,
+        "avg60": 1.1,
+        "avg300": 0.37
+       },
+       "some": {
+        "total": 8022328,
+        "avg10": 0.25,
+        "avg60": 1.14,
+        "avg300": 0.39
+       }
+      }
+     },
+     "memory": {
+      "time": "2026-12-10T05:50:25Z",
+      "availableBytes": 264478720,
+      "usageBytes": 21979136,
+      "workingSetBytes": 3956736,
+      "rssBytes": 229376,
+      "pageFaults": 783861,
+      "majorPageFaults": 473,
+      "psi": {
+       "full": {
+        "total": 95778,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       },
+       "some": {
+        "total": 95951,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       }
+      }
+     }
+    }
+   ]
+  },
+  {
+   "podRef": {
+    "name": "t1-stack-api-5596cbdf9c-mvsdg",
+    "namespace": "sandbox",
+    "uid": "05b97eba-760f-4b1f-90fc-d35523132d9c"
+   },
+   "startTime": "2026-12-10T04:50:08Z",
+   "cpu": {
+    "time": "2026-12-10T05:50:29Z",
+    "usageNanoCores": 591334272,
+    "usageCoreNanoSeconds": 853281487000,
+    "psi": {
+     "full": {
+      "total": 230803216,
+      "avg10": 37.2,
+      "avg60": 32.12,
+      "avg300": 13.29
+     },
+     "some": {
+      "total": 295365979,
+      "avg10": 46.96,
+      "avg60": 39.87,
+      "avg300": 16.27
+     }
+    }
+   },
+   "memory": {
+    "time": "2026-12-10T05:50:29Z",
+    "availableBytes": 574783488,
+    "usageBytes": 1111937024,
+    "workingSetBytes": 1102938112,
+    "rssBytes": 1061380096,
+    "pageFaults": 783031,
+    "majorPageFaults": 124,
+    "psi": {
+     "full": {
+      "total": 21166,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     },
+     "some": {
+      "total": 24937,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     }
+    }
+   },
+   "containers": [
+    {
+     "name": "app",
+     "startTime": "2026-12-10T04:50:09Z",
+     "cpu": {
+      "time": "2026-12-10T05:50:27Z",
+      "usageNanoCores": 561124708,
+      "usageCoreNanoSeconds": 852708114000,
+      "psi": {
+       "full": {
+        "total": 233075569,
+        "avg10": 36.63,
+        "avg60": 31.74,
+        "avg300": 13.12
+       },
+       "some": {
+        "total": 298155021,
+        "avg10": 45.78,
+        "avg60": 39.24,
+        "avg300": 16.03
+       }
+      }
+     },
+     "memory": {
+      "time": "2026-12-10T05:50:27Z",
+      "availableBytes": 574308352,
+      "usageBytes": 1112371200,
+      "workingSetBytes": 1103413248,
+      "rssBytes": 1061343232,
+      "pageFaults": 781499,
+      "majorPageFaults": 123,
+      "psi": {
+       "full": {
+        "total": 22328,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       },
+       "some": {
+        "total": 25669,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       }
+      }
+     }
+    }
+   ]
+  },
+  {
+   "podRef": {
+    "name": "t1-stack-redis-59989f6b99-zkbfq",
+    "namespace": "sandbox",
+    "uid": "0d52368e-bda3-42ca-a89d-c977c20d5529"
+   },
+   "startTime": "2026-12-10T03:59:04Z",
+   "cpu": {
+    "time": "2026-12-10T05:50:23Z",
+    "usageNanoCores": 3047413,
+    "usageCoreNanoSeconds": 27333166000,
+    "psi": {
+     "full": {
+      "total": 50516671,
+      "avg10": 0.51,
+      "avg60": 0.82,
+      "avg300": 0.59
+     },
+     "some": {
+      "total": 50534366,
+      "avg10": 0.51,
+      "avg60": 0.82,
+      "avg300": 0.59
+     }
+    }
+   },
+   "memory": {
+    "time": "2026-12-10T05:50:23Z",
+    "availableBytes": 61734912,
+    "usageBytes": 7364608,
+    "workingSetBytes": 5373952,
+    "rssBytes": 3731456,
+    "pageFaults": 18794,
+    "majorPageFaults": 81,
+    "psi": {
+     "full": {
+      "total": 1500,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     },
+     "some": {
+      "total": 1929,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     }
+    }
+   },
+   "containers": [
+    {
+     "name": "redis",
+     "startTime": "2026-12-10T03:59:06Z",
+     "cpu": {
+      "time": "2026-12-10T05:50:22Z",
+      "usageNanoCores": 3075319,
+      "usageCoreNanoSeconds": 27304862000,
+      "psi": {
+       "full": {
+        "total": 50906301,
+        "avg10": 0.7,
+        "avg60": 0.94,
+        "avg300": 0.6
+       },
+       "some": {
+        "total": 50915858,
+        "avg10": 0.7,
+        "avg60": 0.94,
+        "avg300": 0.6
+       }
+      }
+     },
+     "memory": {
+      "time": "2026-12-10T05:50:22Z",
+      "availableBytes": 61952000,
+      "usageBytes": 7147520,
+      "workingSetBytes": 5156864,
+      "rssBytes": 3694592,
+      "pageFaults": 17404,
+      "majorPageFaults": 81,
+      "psi": {
+       "full": {
+        "total": 491,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       },
+       "some": {
+        "total": 1434,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       }
+      }
+     }
+    }
+   ]
+  },
+  {
+   "podRef": {
+    "name": "copy-4f31d736-ced5-4764-aca5-391a26cd51bf-1796881136-b7cjz",
+    "namespace": "agents",
+    "uid": "a19e6d48-620f-488a-a8e3-5b0e733d5b70"
+   },
+   "startTime": "2026-12-10T05:48:25Z",
+   "cpu": {
+    "time": "2026-12-10T05:50:18Z",
+    "usageNanoCores": 131563770,
+    "usageCoreNanoSeconds": 13724258000,
+    "psi": {
+     "full": {
+      "total": 42152909,
+      "avg10": 57.71,
+      "avg60": 39.23,
+      "avg300": 12.51
+     },
+     "some": {
+      "total": 45950490,
+      "avg10": 62.85,
+      "avg60": 42.71,
+      "avg300": 13.64
+     }
+    }
+   },
+   "memory": {
+    "time": "2026-12-10T05:50:18Z",
+    "availableBytes": 1904549888,
+    "usageBytes": 342872064,
+    "workingSetBytes": 242933760,
+    "rssBytes": 231460864,
+    "pageFaults": 108084,
+    "majorPageFaults": 0,
+    "psi": {
+     "full": {
+      "total": 65782,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     },
+     "some": {
+      "total": 78559,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     }
+    }
+   },
+   "containers": [
+    {
+     "name": "session-tier",
+     "startTime": "2026-12-10T05:48:28Z",
+     "cpu": {
+      "time": "2026-12-10T05:50:26Z",
+      "usageNanoCores": 168068031,
+      "usageCoreNanoSeconds": 15211983000,
+      "psi": {
+       "full": {
+        "total": 47301884,
+        "avg10": 51.93,
+        "avg60": 41.16,
+        "avg300": 13.82
+       },
+       "some": {
+        "total": 51675924,
+        "avg10": 57.2,
+        "avg60": 44.99,
+        "avg300": 15.11
+       }
+      }
+     },
+     "memory": {
+      "time": "2026-12-10T05:50:26Z",
+      "availableBytes": 1903570944,
+      "usageBytes": 387981312,
+      "workingSetBytes": 243912704,
+      "rssBytes": 231452672,
+      "pageFaults": 106708,
+      "majorPageFaults": 0,
+      "psi": {
+       "full": {
+        "total": 1286,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       },
+       "some": {
+        "total": 14358,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       }
+      }
+     }
+    }
+   ]
+  },
+  {
+   "podRef": {
+    "name": "copy-f262477b-940e-4586-9d5e-593e79ddf2b1-1796881136-spnn9",
+    "namespace": "agents",
+    "uid": "587002c2-8b40-46ce-90a6-535265e3970e"
+   },
+   "startTime": "2026-12-10T05:48:25Z",
+   "cpu": {
+    "time": "2026-12-10T05:50:25Z",
+    "usageNanoCores": 126588768,
+    "usageCoreNanoSeconds": 11390295000,
+    "psi": {
+     "full": {
+      "total": 50077291,
+      "avg10": 54.48,
+      "avg60": 42.17,
+      "avg300": 14.36
+     },
+     "some": {
+      "total": 50302067,
+      "avg10": 54.48,
+      "avg60": 42.23,
+      "avg300": 14.41
+     }
+    }
+   },
+   "memory": {
+    "time": "2026-12-10T05:50:25Z",
+    "availableBytes": 2100662272,
+    "usageBytes": 427393024,
+    "workingSetBytes": 46821376,
+    "rssBytes": 42889216,
+    "pageFaults": 113290,
+    "majorPageFaults": 0,
+    "psi": {
+     "full": {
+      "total": 18223,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     },
+     "some": {
+      "total": 26798,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     }
+    }
+   },
+   "containers": [
+    {
+     "name": "session-tier",
+     "startTime": "2026-12-10T05:48:28Z",
+     "cpu": {
+      "time": "2026-12-10T05:50:18Z",
+      "usageNanoCores": 151509113,
+      "usageCoreNanoSeconds": 10397841000,
+      "psi": {
+       "full": {
+        "total": 46476040,
+        "avg10": 56.67,
+        "avg60": 41.43,
+        "avg300": 13.55
+       },
+       "some": {
+        "total": 46656948,
+        "avg10": 56.67,
+        "avg60": 41.48,
+        "avg300": 13.58
+       }
+      }
+     },
+     "memory": {
+      "time": "2026-12-10T05:50:18Z",
+      "availableBytes": 2101075968,
+      "usageBytes": 443842560,
+      "workingSetBytes": 46407680,
+      "rssBytes": 43065344,
+      "pageFaults": 94213,
+      "majorPageFaults": 0,
+      "psi": {
+       "full": {
+        "total": 16405,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       },
+       "some": {
+        "total": 24549,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       }
+      }
+     }
+    }
+   ]
+  },
+  {
+   "podRef": {
+    "name": "lifecycle-start-2f9afe60-e5ba-4345-b85a-ba8b4318905-x73b2az2wbl",
+    "namespace": "agents",
+    "uid": "1789b002-b3c3-4772-830a-d7a494f8ce69"
+   },
+   "startTime": "2026-12-10T02:00:50Z",
+   "cpu": {
+    "time": "2026-12-10T05:50:18Z",
+    "usageNanoCores": 46502743,
+    "usageCoreNanoSeconds": 1540272816000,
+    "psi": {
+     "full": {
+      "total": 269252064,
+      "avg10": 6.22,
+      "avg60": 4.55,
+      "avg300": 2.16
+     },
+     "some": {
+      "total": 354810738,
+      "avg10": 7.4,
+      "avg60": 5.31,
+      "avg300": 2.7
+     }
+    }
+   },
+   "memory": {
+    "time": "2026-12-10T05:50:18Z",
+    "availableBytes": 8403578880,
+    "usageBytes": 293740544,
+    "workingSetBytes": 186355712,
+    "rssBytes": 134410240,
+    "pageFaults": 37744005,
+    "majorPageFaults": 7545,
+    "psi": {
+     "full": {
+      "total": 1663495,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     },
+     "some": {
+      "total": 2622541,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     }
+    }
+   },
+   "containers": [
+    {
+     "name": "agent",
+     "startTime": "2026-12-10T02:00:51Z",
+     "cpu": {
+      "time": "2026-12-10T05:50:24Z",
+      "usageNanoCores": 42100686,
+      "usageCoreNanoSeconds": 1540412531000,
+      "psi": {
+       "full": {
+        "total": 273030677,
+        "avg10": 4.87,
+        "avg60": 4.37,
+        "avg300": 2.14
+       },
+       "some": {
+        "total": 359831377,
+        "avg10": 5.85,
+        "avg60": 5.06,
+        "avg300": 2.68
+       }
+      }
+     },
+     "memory": {
+      "time": "2026-12-10T05:50:24Z",
+      "availableBytes": 8405962752,
+      "usageBytes": 291356672,
+      "workingSetBytes": 183971840,
+      "rssBytes": 132231168,
+      "pageFaults": 37743812,
+      "majorPageFaults": 7545,
+      "psi": {
+       "full": {
+        "total": 1687494,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       },
+       "some": {
+        "total": 2644522,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       }
+      }
+     }
+    }
+   ]
+  },
+  {
+   "podRef": {
+    "name": "message-1210-0547-75b441e75800-xfb10cb46-1-77nbl",
+    "namespace": "agents",
+    "uid": "bf016144-dfb1-480d-9259-20837b1b3394"
+   },
+   "startTime": "2026-12-10T05:47:43Z",
+   "cpu": {
+    "time": "2026-12-10T05:50:18Z",
+    "usageNanoCores": 138359684,
+    "usageCoreNanoSeconds": 32818339000,
+    "psi": {
+     "full": {
+      "total": 20509372,
+      "avg10": 14.11,
+      "avg60": 16.18,
+      "avg300": 5.71
+     },
+     "some": {
+      "total": 24985925,
+      "avg10": 16.94,
+      "avg60": 19.47,
+      "avg300": 6.96
+     }
+    }
+   },
+   "memory": {
+    "time": "2026-12-10T05:50:18Z",
+    "availableBytes": 8274903040,
+    "usageBytes": 525701120,
+    "workingSetBytes": 315031552,
+    "rssBytes": 248057856,
+    "pageFaults": 639021,
+    "majorPageFaults": 317,
+    "psi": {
+     "full": {
+      "total": 37492,
+      "avg10": 0,
+      "avg60": 0.01,
+      "avg300": 0
+     },
+     "some": {
+      "total": 71582,
+      "avg10": 0.02,
+      "avg60": 0.05,
+      "avg300": 0.01
+     }
+    }
+   },
+   "containers": [
+    {
+     "name": "agent",
+     "startTime": "2026-12-10T05:47:45Z",
+     "cpu": {
+      "time": "2026-12-10T05:50:25Z",
+      "usageNanoCores": 74870440,
+      "usageCoreNanoSeconds": 32819946000,
+      "psi": {
+       "full": {
+        "total": 20689162,
+        "avg10": 7.1,
+        "avg60": 14.36,
+        "avg300": 5.61
+       },
+       "some": {
+        "total": 25146816,
+        "avg10": 8.36,
+        "avg60": 17.23,
+        "avg300": 6.82
+       }
+      }
+     },
+     "memory": {
+      "time": "2026-12-10T05:50:25Z",
+      "availableBytes": 8276369408,
+      "usageBytes": 524222464,
+      "workingSetBytes": 313565184,
+      "rssBytes": 246710272,
+      "pageFaults": 636592,
+      "majorPageFaults": 317,
+      "psi": {
+       "full": {
+        "total": 20367,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       },
+       "some": {
+        "total": 39814,
+        "avg10": 0,
+        "avg60": 0.01,
+        "avg300": 0
+       }
+      }
+     }
+    }
+   ]
+  },
+  {
+   "podRef": {
+    "name": "dispatcher-db-0",
+    "namespace": "agents",
+    "uid": "41a1db22-6125-44c0-b266-54dbcde44a9f"
+   },
+   "startTime": "2026-12-07T06:07:59Z",
+   "cpu": {
+    "time": "2026-12-10T05:50:28Z",
+    "usageNanoCores": 284987549,
+    "usageCoreNanoSeconds": 41125231199000,
+    "psi": {
+     "full": {
+      "total": 3048754709,
+      "avg10": 52.81,
+      "avg60": 47.25,
+      "avg300": 29.54
+     },
+     "some": {
+      "total": 3426065735,
+      "avg10": 56.84,
+      "avg60": 50.32,
+      "avg300": 31.85
+     }
+    }
+   },
+   "memory": {
+    "time": "2026-12-10T05:50:28Z",
+    "availableBytes": 441647104,
+    "usageBytes": 118181888,
+    "workingSetBytes": 95223808,
+    "rssBytes": 31023104,
+    "pageFaults": 6140883301,
+    "majorPageFaults": 5841,
+    "psi": {
+     "full": {
+      "total": 75824426,
+      "avg10": 0.26,
+      "avg60": 0.53,
+      "avg300": 0.37
+     },
+     "some": {
+      "total": 125873814,
+      "avg10": 0.67,
+      "avg60": 2.12,
+      "avg300": 1.39
+     }
+    }
+   },
+   "containers": [
+    {
+     "name": "postgres",
+     "startTime": "2026-12-07T06:08:00Z",
+     "cpu": {
+      "time": "2026-12-10T05:50:26Z",
+      "usageNanoCores": 256368509,
+      "usageCoreNanoSeconds": 41124472135000,
+      "psi": {
+       "full": {
+        "total": 3111160415,
+        "avg10": 53.06,
+        "avg60": 47.64,
+        "avg300": 29.87
+       },
+       "some": {
+        "total": 3495563642,
+        "avg10": 57.25,
+        "avg60": 50.67,
+        "avg300": 32.19
+       }
+      }
+     },
+     "memory": {
+      "time": "2026-12-10T05:50:26Z",
+      "availableBytes": 446672896,
+      "usageBytes": 113061888,
+      "workingSetBytes": 90198016,
+      "rssBytes": 26615808,
+      "pageFaults": 6140825434,
+      "majorPageFaults": 5841,
+      "psi": {
+       "full": {
+        "total": 76878200,
+        "avg10": 0.26,
+        "avg60": 0.53,
+        "avg300": 0.35
+       },
+       "some": {
+        "total": 126564586,
+        "avg10": 0.81,
+        "avg60": 2.35,
+        "avg300": 1.47
+       }
+      }
+     }
+    }
+   ]
+  },
+  {
+   "podRef": {
+    "name": "cmem-0",
+    "namespace": "agents",
+    "uid": "5002770e-a045-465f-a425-a2766b7e7fa3"
+   },
+   "startTime": "2026-12-10T02:12:39Z",
+   "cpu": {
+    "time": "2026-12-10T05:50:23Z",
+    "usageNanoCores": 5008977,
+    "usageCoreNanoSeconds": 18066853000,
+    "psi": {
+     "full": {
+      "total": 45798494,
+      "avg10": 2.26,
+      "avg60": 2.5,
+      "avg300": 1.45
+     },
+     "some": {
+      "total": 50853803,
+      "avg10": 2.56,
+      "avg60": 2.69,
+      "avg300": 1.57
+     }
+    }
+   },
+   "memory": {
+    "time": "2026-12-10T05:50:23Z",
+    "availableBytes": 230756352,
+    "usageBytes": 46215168,
+    "workingSetBytes": 37679104,
+    "rssBytes": 31555584,
+    "pageFaults": 87709,
+    "majorPageFaults": 320,
+    "psi": {
+     "full": {
+      "total": 8787,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     },
+     "some": {
+      "total": 21284,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     }
+    }
+   },
+   "containers": [
+    {
+     "name": "cmem",
+     "startTime": "2026-12-10T02:12:39Z",
+     "cpu": {
+      "time": "2026-12-10T05:50:24Z",
+      "usageNanoCores": 5115487,
+      "usageCoreNanoSeconds": 18049573000,
+      "psi": {
+       "full": {
+        "total": 45894117,
+        "avg10": 3.34,
+        "avg60": 2.89,
+        "avg300": 1.52
+       },
+       "some": {
+        "total": 50956578,
+        "avg10": 3.45,
+        "avg60": 3.09,
+        "avg300": 1.67
+       }
+      }
+     },
+     "memory": {
+      "time": "2026-12-10T05:50:24Z",
+      "availableBytes": 230981632,
+      "usageBytes": 45973504,
+      "workingSetBytes": 37453824,
+      "rssBytes": 31518720,
+      "pageFaults": 86317,
+      "majorPageFaults": 320,
+      "psi": {
+       "full": {
+        "total": 10774,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       },
+       "some": {
+        "total": 24352,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       }
+      }
+     }
+    }
+   ]
+  },
+  {
+   "podRef": {
+    "name": "lifecycle-start-c14855bc-9f21-476d-92fd-045ef8e99e3-xae033b2hjd",
+    "namespace": "agents",
+    "uid": "186165ef-465a-4f66-96d2-f3953328168d"
+   },
+   "startTime": "2026-12-10T05:49:56Z",
+   "cpu": {
+    "time": "2026-12-10T05:50:24Z",
+    "usageNanoCores": 104324476,
+    "usageCoreNanoSeconds": 3600222000,
+    "psi": {
+     "full": {
+      "total": 3111489,
+      "avg10": 9.43,
+      "avg60": 4.1,
+      "avg300": 1.01
+     },
+     "some": {
+      "total": 3828112,
+      "avg10": 11.84,
+      "avg60": 5.14,
+      "avg300": 1.27
+     }
+    }
+   },
+   "memory": {
+    "time": "2026-12-10T05:50:24Z",
+    "availableBytes": 6272274432,
+    "usageBytes": 178028544,
+    "workingSetBytes": 170176512,
+    "rssBytes": 127315968,
+    "pageFaults": 106543,
+    "majorPageFaults": 27,
+    "psi": {
+     "full": {
+      "total": 5371,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     },
+     "some": {
+      "total": 5371,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     }
+    }
+   },
+   "containers": [
+    {
+     "name": "agent",
+     "startTime": "2026-12-10T05:50:01Z",
+     "cpu": {
+      "time": "2026-12-10T05:50:17Z",
+      "usageNanoCores": 184384989,
+      "usageCoreNanoSeconds": 2940857000,
+      "psi": {
+       "full": {
+        "total": 2589514,
+        "avg10": 11.55,
+        "avg60": 3.53,
+        "avg300": 0.81
+       },
+       "some": {
+        "total": 3203779,
+        "avg10": 14.85,
+        "avg60": 4.47,
+        "avg300": 1.02
+       }
+      }
+     },
+     "memory": {
+      "time": "2026-12-10T05:50:17Z",
+      "availableBytes": 6279753728,
+      "usageBytes": 170483712,
+      "workingSetBytes": 162697216,
+      "rssBytes": 120369152,
+      "pageFaults": 92599,
+      "majorPageFaults": 24,
+      "psi": {
+       "full": {
+        "total": 832,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       },
+       "some": {
+        "total": 832,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       }
+      }
+     }
+    }
+   ]
+  },
+  {
+   "podRef": {
+    "name": "svclb-dispatcher-46f29fe1-6lsj2",
+    "namespace": "kube-system",
+    "uid": "731597d6-8336-42e4-a1a1-af6a9bd97f88"
+   },
+   "startTime": "2026-12-07T06:07:59Z",
+   "cpu": {
+    "time": "2026-12-10T05:50:29Z",
+    "usageNanoCores": 0,
+    "usageCoreNanoSeconds": 29447000,
+    "psi": {
+     "full": {
+      "total": 29373,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     },
+     "some": {
+      "total": 31649,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     }
+    }
+   },
+   "memory": {
+    "time": "2026-12-10T05:50:29Z",
+    "usageBytes": 475136,
+    "workingSetBytes": 475136,
+    "rssBytes": 126976,
+    "pageFaults": 3670,
+    "majorPageFaults": 0,
+    "psi": {
+     "full": {
+      "total": 0,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     },
+     "some": {
+      "total": 0,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     }
+    }
+   },
+   "containers": [
+    {
+     "name": "lb-tcp-8379",
+     "startTime": "2026-12-07T06:07:59Z",
+     "cpu": {
+      "time": "2026-12-10T05:50:14Z",
+      "usageNanoCores": 0,
+      "usageCoreNanoSeconds": 16580000,
+      "psi": {
+       "full": {
+        "total": 33808,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       },
+       "some": {
+        "total": 34650,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       }
+      }
+     },
+     "memory": {
+      "time": "2026-12-10T05:50:14Z",
+      "usageBytes": 249856,
+      "workingSetBytes": 249856,
+      "rssBytes": 90112,
+      "pageFaults": 2472,
+      "majorPageFaults": 0,
+      "psi": {
+       "full": {
+        "total": 0,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       },
+       "some": {
+        "total": 0,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       }
+      }
+     }
+    }
+   ]
+  },
+  {
+   "podRef": {
+    "name": "postgres-0",
+    "namespace": "services",
+    "uid": "9badc579-be6e-4190-9792-c94cc59f500e"
+   },
+   "startTime": "2026-12-09T22:45:52Z",
+   "cpu": {
+    "time": "2026-12-10T05:50:17Z",
+    "usageNanoCores": 228318746,
+    "usageCoreNanoSeconds": 2649829579000,
+    "psi": {
+     "full": {
+      "total": 1248774179,
+      "avg10": 50.85,
+      "avg60": 35.37,
+      "avg300": 17.67
+     },
+     "some": {
+      "total": 1370372474,
+      "avg10": 53.96,
+      "avg60": 37.46,
+      "avg300": 18.93
+     }
+    }
+   },
+   "memory": {
+    "time": "2026-12-10T05:50:17Z",
+    "availableBytes": 4050522112,
+    "usageBytes": 317796352,
+    "workingSetBytes": 244445184,
+    "rssBytes": 57290752,
+    "pageFaults": 156679095,
+    "majorPageFaults": 18203,
+    "psi": {
+     "full": {
+      "total": 265958328,
+      "avg10": 3.59,
+      "avg60": 4.3,
+      "avg300": 2.45
+     },
+     "some": {
+      "total": 318147445,
+      "avg10": 8.28,
+      "avg60": 7.7,
+      "avg300": 3.96
+     }
+    }
+   },
+   "containers": [
+    {
+     "name": "postgres",
+     "startTime": "2026-12-09T22:45:52Z",
+     "cpu": {
+      "time": "2026-12-10T05:50:20Z",
+      "usageNanoCores": 250062286,
+      "usageCoreNanoSeconds": 2650896077000,
+      "psi": {
+       "full": {
+        "total": 1272471331,
+        "avg10": 48.67,
+        "avg60": 35.87,
+        "avg300": 18.16
+       },
+       "some": {
+        "total": 1396664198,
+        "avg10": 52.25,
+        "avg60": 38.01,
+        "avg300": 19.42
+       }
+      }
+     },
+     "memory": {
+      "time": "2026-12-10T05:50:20Z",
+      "availableBytes": 4077961216,
+      "usageBytes": 291868672,
+      "workingSetBytes": 217006080,
+      "rssBytes": 33464320,
+      "pageFaults": 156740704,
+      "majorPageFaults": 18203,
+      "psi": {
+       "full": {
+        "total": 271259395,
+        "avg10": 2.91,
+        "avg60": 4.07,
+        "avg300": 2.47
+       },
+       "some": {
+        "total": 324893505,
+        "avg10": 8.24,
+        "avg60": 7.72,
+        "avg300": 4.08
+       }
+      }
+     }
+    }
+   ]
+  },
+  {
+   "podRef": {
+    "name": "t1-stack-pg-589bf67c5f-jmhjg",
+    "namespace": "sandbox",
+    "uid": "be019600-747b-474d-ad86-4ef628dcf63a"
+   },
+   "startTime": "2026-12-10T02:10:41Z",
+   "cpu": {
+    "time": "2026-12-10T05:50:24Z",
+    "usageNanoCores": 658194864,
+    "usageCoreNanoSeconds": 5410970650000,
+    "psi": {
+     "full": {
+      "total": 932029533,
+      "avg10": 11.03,
+      "avg60": 8.51,
+      "avg300": 3.16
+     },
+     "some": {
+      "total": 1406068517,
+      "avg10": 20.57,
+      "avg60": 15.04,
+      "avg300": 5.48
+     }
+    }
+   },
+   "memory": {
+    "time": "2026-12-10T05:50:24Z",
+    "availableBytes": 777318400,
+    "usageBytes": 918142976,
+    "workingSetBytes": 833294336,
+    "rssBytes": 322760704,
+    "pageFaults": 139174991,
+    "majorPageFaults": 6834,
+    "psi": {
+     "full": {
+      "total": 25748336,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     },
+     "some": {
+      "total": 29699111,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     }
+    }
+   },
+   "containers": [
+    {
+     "name": "postgres",
+     "startTime": "2026-12-10T03:19:50Z",
+     "cpu": {
+      "time": "2026-12-10T05:50:28Z",
+      "usageNanoCores": 592981831,
+      "usageCoreNanoSeconds": 4216530952000,
+      "psi": {
+       "full": {
+        "total": 816965414,
+        "avg10": 10.8,
+        "avg60": 8.68,
+        "avg300": 3.25
+       },
+       "some": {
+        "total": 1281721012,
+        "avg10": 20,
+        "avg60": 15.33,
+        "avg300": 5.63
+       }
+      }
+     },
+     "memory": {
+      "time": "2026-12-10T05:50:28Z",
+      "availableBytes": 786227200,
+      "usageBytes": 917450752,
+      "workingSetBytes": 824385536,
+      "rssBytes": 316698624,
+      "pageFaults": 136820912,
+      "majorPageFaults": 6253,
+      "psi": {
+       "full": {
+        "total": 12299666,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       },
+       "some": {
+        "total": 15740008,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       }
+      }
+     }
+    }
+   ]
+  },
+  {
+   "podRef": {
+    "name": "copy-43f1f63b-b763-469b-b968-0af934485300-1796881406-r4h8f",
+    "namespace": "agents",
+    "uid": "e689eb06-c656-4635-af9c-d47623b7cabd"
+   },
+   "startTime": "2026-12-10T05:48:25Z",
+   "cpu": {
+    "time": "2026-12-10T05:50:27Z",
+    "usageNanoCores": 116170603,
+    "usageCoreNanoSeconds": 15964755000,
+    "psi": {
+     "full": {
+      "total": 54762757,
+      "avg10": 55.47,
+      "avg60": 44.49,
+      "avg300": 15.58
+     },
+     "some": {
+      "total": 55003494,
+      "avg10": 55.47,
+      "avg60": 44.56,
+      "avg300": 15.64
+     }
+    }
+   },
+   "memory": {
+    "time": "2026-12-10T05:50:27Z",
+    "availableBytes": 2072260608,
+    "usageBytes": 299757568,
+    "workingSetBytes": 75223040,
+    "rssBytes": 53334016,
+    "pageFaults": 46640,
+    "majorPageFaults": 0,
+    "psi": {
+     "full": {
+      "total": 141160,
+      "avg10": 0.02,
+      "avg60": 0.07,
+      "avg300": 0.02
+     },
+     "some": {
+      "total": 141509,
+      "avg10": 0.02,
+      "avg60": 0.07,
+      "avg300": 0.02
+     }
+    }
+   },
+   "containers": [
+    {
+     "name": "session-tier",
+     "startTime": "2026-12-10T05:48:28Z",
+     "cpu": {
+      "time": "2026-12-10T05:50:09Z",
+      "usageNanoCores": 105899944,
+      "usageCoreNanoSeconds": 13808961000,
+      "psi": {
+       "full": {
+        "total": 44824701,
+        "avg10": 59.95,
+        "avg60": 41.06,
+        "avg300": 13.17
+       },
+       "some": {
+        "total": 45072254,
+        "avg10": 59.95,
+        "avg60": 41.14,
+        "avg300": 13.23
+       }
+      }
+     },
+     "memory": {
+      "time": "2026-12-10T05:50:09Z",
+      "availableBytes": 2074546176,
+      "usageBytes": 242601984,
+      "workingSetBytes": 72937472,
+      "rssBytes": 49946624,
+      "pageFaults": 44387,
+      "majorPageFaults": 0,
+      "psi": {
+       "full": {
+        "total": 139852,
+        "avg10": 0.13,
+        "avg60": 0.08,
+        "avg300": 0.01
+       },
+       "some": {
+        "total": 140202,
+        "avg10": 0.13,
+        "avg60": 0.08,
+        "avg300": 0.01
+       }
+      }
+     }
+    }
+   ]
+  },
+  {
+   "podRef": {
+    "name": "lifecycle-start-92e47e17-ec8c-4abc-8738-696b66d72a1-x07d14b6d5q",
+    "namespace": "agents",
+    "uid": "cd1aa348-6252-4238-bf1b-91d8b8ed3a34"
+   },
+   "startTime": "2026-12-10T05:23:09Z",
+   "cpu": {
+    "time": "2026-12-10T05:50:18Z",
+    "usageNanoCores": 389401455,
+    "usageCoreNanoSeconds": 236198450000,
+    "psi": {
+     "full": {
+      "total": 51006271,
+      "avg10": 22.89,
+      "avg60": 18.94,
+      "avg300": 9.56
+     },
+     "some": {
+      "total": 70217454,
+      "avg10": 27.67,
+      "avg60": 23.84,
+      "avg300": 12.86
+     }
+    }
+   },
+   "memory": {
+    "time": "2026-12-10T05:50:18Z",
+    "availableBytes": 6374133760,
+    "usageBytes": 392593408,
+    "workingSetBytes": 68317184,
+    "rssBytes": 18976768,
+    "pageFaults": 11585327,
+    "majorPageFaults": 744,
+    "psi": {
+     "full": {
+      "total": 353410,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0.02
+     },
+     "some": {
+      "total": 565026,
+      "avg10": 0,
+      "avg60": 0.01,
+      "avg300": 0.05
+     }
+    }
+   },
+   "containers": [
+    {
+     "name": "agent",
+     "startTime": "2026-12-10T05:23:10Z",
+     "cpu": {
+      "time": "2026-12-10T05:50:19Z",
+      "usageNanoCores": 383740464,
+      "usageCoreNanoSeconds": 236827133000,
+      "psi": {
+       "full": {
+        "total": 51402600,
+        "avg10": 21.44,
+        "avg60": 19.04,
+        "avg300": 9.7
+       },
+       "some": {
+        "total": 70963970,
+        "avg10": 25.87,
+        "avg60": 23.89,
+        "avg300": 13.05
+       }
+      }
+     },
+     "memory": {
+      "time": "2026-12-10T05:50:19Z",
+      "availableBytes": 6380851200,
+      "usageBytes": 384655360,
+      "workingSetBytes": 61599744,
+      "rssBytes": 13131776,
+      "pageFaults": 11618997,
+      "majorPageFaults": 744,
+      "psi": {
+       "full": {
+        "total": 366021,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0.02
+       },
+       "some": {
+        "total": 578339,
+        "avg10": 0,
+        "avg60": 0.01,
+        "avg300": 0.05
+       }
+      }
+     }
+    }
+   ]
+  },
+  {
+   "podRef": {
+    "name": "lifecycle-start-6a433c64-3fd3-4b5e-bda0-fe26ca9212e-xf59d1cs685",
+    "namespace": "agents",
+    "uid": "eee1bfaa-db16-4712-ab55-70377d990966"
+   },
+   "startTime": "2026-12-10T05:39:02Z",
+   "cpu": {
+    "time": "2026-12-10T05:50:22Z",
+    "usageNanoCores": 547334622,
+    "usageCoreNanoSeconds": 181121225000,
+    "psi": {
+     "full": {
+      "total": 62615985,
+      "avg10": 33.22,
+      "avg60": 29.43,
+      "avg300": 13.41
+     },
+     "some": {
+      "total": 80425238,
+      "avg10": 46.52,
+      "avg60": 38.04,
+      "avg300": 16.84
+     }
+    }
+   },
+   "memory": {
+    "time": "2026-12-10T05:50:22Z",
+    "availableBytes": 7417532416,
+    "usageBytes": 2129801216,
+    "workingSetBytes": 1172402176,
+    "rssBytes": 882368512,
+    "pageFaults": 2469607,
+    "majorPageFaults": 211,
+    "psi": {
+     "full": {
+      "total": 17567,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     },
+     "some": {
+      "total": 75244,
+      "avg10": 0,
+      "avg60": 0.03,
+      "avg300": 0
+     }
+    }
+   },
+   "containers": [
+    {
+     "name": "agent",
+     "startTime": "2026-12-10T05:39:02Z",
+     "cpu": {
+      "time": "2026-12-10T05:50:18Z",
+      "usageNanoCores": 533306545,
+      "usageCoreNanoSeconds": 178454386000,
+      "psi": {
+       "full": {
+        "total": 62088756,
+        "avg10": 37.06,
+        "avg60": 30.11,
+        "avg300": 13.43
+       },
+       "some": {
+        "total": 79228407,
+        "avg10": 48.93,
+        "avg60": 38.16,
+        "avg300": 16.66
+       }
+      }
+     },
+     "memory": {
+      "time": "2026-12-10T05:50:18Z",
+      "availableBytes": 7451127808,
+      "usageBytes": 2061086720,
+      "workingSetBytes": 1138806784,
+      "rssBytes": 861253632,
+      "pageFaults": 2452651,
+      "majorPageFaults": 211,
+      "psi": {
+       "full": {
+        "total": 16764,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       },
+       "some": {
+        "total": 79535,
+        "avg10": 0,
+        "avg60": 0.02,
+        "avg300": 0
+       }
+      }
+     }
+    }
+   ]
+  },
+  {
+   "podRef": {
+    "name": "svclb-cmem-e04f7e77-7vzpf",
+    "namespace": "kube-system",
+    "uid": "36a06c84-4d7a-489d-94bb-aba459ca9355"
+   },
+   "startTime": "2026-12-07T06:07:59Z",
+   "cpu": {
+    "time": "2026-12-10T05:50:16Z",
+    "usageNanoCores": 0,
+    "usageCoreNanoSeconds": 29648000,
+    "psi": {
+     "full": {
+      "total": 20412,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     },
+     "some": {
+      "total": 22323,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     }
+    }
+   },
+   "memory": {
+    "time": "2026-12-10T05:50:16Z",
+    "usageBytes": 479232,
+    "workingSetBytes": 479232,
+    "rssBytes": 126976,
+    "pageFaults": 3618,
+    "majorPageFaults": 0,
+    "psi": {
+     "full": {
+      "total": 0,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     },
+     "some": {
+      "total": 0,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     }
+    }
+   },
+   "containers": [
+    {
+     "name": "lb-tcp-8377",
+     "startTime": "2026-12-07T06:07:59Z",
+     "cpu": {
+      "time": "2026-12-10T05:50:08Z",
+      "usageNanoCores": 0,
+      "usageCoreNanoSeconds": 17396000,
+      "psi": {
+       "full": {
+        "total": 14512,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       },
+       "some": {
+        "total": 15979,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       }
+      }
+     },
+     "memory": {
+      "time": "2026-12-10T05:50:08Z",
+      "usageBytes": 253952,
+      "workingSetBytes": 253952,
+      "rssBytes": 90112,
+      "pageFaults": 2376,
+      "majorPageFaults": 0,
+      "psi": {
+       "full": {
+        "total": 0,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       },
+       "some": {
+        "total": 0,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       }
+      }
+     }
+    }
+   ]
+  },
+  {
+   "podRef": {
+    "name": "redis-0",
+    "namespace": "services",
+    "uid": "6b288cf3-07d6-492a-8429-e1bd2c93a325"
+   },
+   "startTime": "2026-12-09T22:45:56Z",
+   "cpu": {
+    "time": "2026-12-10T05:50:17Z",
+    "usageNanoCores": 15985796,
+    "usageCoreNanoSeconds": 228278049000,
+    "psi": {
+     "full": {
+      "total": 277046872,
+      "avg10": 4.9,
+      "avg60": 5.37,
+      "avg300": 2.64
+     },
+     "some": {
+      "total": 292394605,
+      "avg10": 5.15,
+      "avg60": 5.65,
+      "avg300": 2.8
+     }
+    }
+   },
+   "memory": {
+    "time": "2026-12-10T05:50:17Z",
+    "availableBytes": 1067642880,
+    "usageBytes": 24854528,
+    "workingSetBytes": 6098944,
+    "rssBytes": 4562944,
+    "pageFaults": 8938393,
+    "majorPageFaults": 3469,
+    "psi": {
+     "full": {
+      "total": 75183361,
+      "avg10": 0.41,
+      "avg60": 1.24,
+      "avg300": 0.65
+     },
+     "some": {
+      "total": 92636808,
+      "avg10": 0.9,
+      "avg60": 1.9,
+      "avg300": 0.96
+     }
+    }
+   },
+   "containers": [
+    {
+     "name": "redis",
+     "startTime": "2026-12-09T22:45:56Z",
+     "cpu": {
+      "time": "2026-12-10T05:50:24Z",
+      "usageNanoCores": 12974587,
+      "usageCoreNanoSeconds": 228328275000,
+      "psi": {
+       "full": {
+        "total": 281707214,
+        "avg10": 2.93,
+        "avg60": 5.14,
+        "avg300": 2.78
+       },
+       "some": {
+        "total": 297245655,
+        "avg10": 3.03,
+        "avg60": 5.33,
+        "avg300": 2.91
+       }
+      }
+     },
+     "memory": {
+      "time": "2026-12-10T05:50:24Z",
+      "availableBytes": 1068134400,
+      "usageBytes": 24363008,
+      "workingSetBytes": 5607424,
+      "rssBytes": 4521984,
+      "pageFaults": 8940464,
+      "majorPageFaults": 3469,
+      "psi": {
+       "full": {
+        "total": 76642180,
+        "avg10": 0.14,
+        "avg60": 1.09,
+        "avg300": 0.64
+       },
+       "some": {
+        "total": 94273096,
+        "avg10": 0.38,
+        "avg60": 1.81,
+        "avg300": 1
+       }
+      }
+     }
+    }
+   ]
+  },
+  {
+   "podRef": {
+    "name": "t1-stack-api-5596cbdf9c-wznls",
+    "namespace": "sandbox",
+    "uid": "c1d57887-73c8-4a3f-b721-b908b0534337"
+   },
+   "startTime": "2026-12-10T04:50:08Z",
+   "cpu": {
+    "time": "2026-12-10T05:50:27Z",
+    "usageNanoCores": 585150841,
+    "usageCoreNanoSeconds": 665813453000,
+    "psi": {
+     "full": {
+      "total": 206403413,
+      "avg10": 38.03,
+      "avg60": 33.48,
+      "avg300": 15.2
+     },
+     "some": {
+      "total": 257881041,
+      "avg10": 46.17,
+      "avg60": 39.84,
+      "avg300": 18.07
+     }
+    }
+   },
+   "memory": {
+    "time": "2026-12-10T05:50:27Z",
+    "availableBytes": 606502912,
+    "usageBytes": 1075810304,
+    "workingSetBytes": 1071218688,
+    "rssBytes": 1035055104,
+    "pageFaults": 842255,
+    "majorPageFaults": 78,
+    "psi": {
+     "full": {
+      "total": 35397,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     },
+     "some": {
+      "total": 35397,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     }
+    }
+   },
+   "containers": [
+    {
+     "name": "app",
+     "startTime": "2026-12-10T04:50:09Z",
+     "cpu": {
+      "time": "2026-12-10T05:50:20Z",
+      "usageNanoCores": 443906957,
+      "usageCoreNanoSeconds": 661297272000,
+      "psi": {
+       "full": {
+        "total": 205942613,
+        "avg10": 43.95,
+        "avg60": 33.52,
+        "avg300": 14.77
+       },
+       "some": {
+        "total": 256598942,
+        "avg10": 49.22,
+        "avg60": 39.11,
+        "avg300": 17.41
+       }
+      }
+     },
+     "memory": {
+      "time": "2026-12-10T05:50:20Z",
+      "availableBytes": 605716480,
+      "usageBytes": 1076596736,
+      "workingSetBytes": 1072005120,
+      "rssBytes": 1035948032,
+      "pageFaults": 839605,
+      "majorPageFaults": 78,
+      "psi": {
+       "full": {
+        "total": 19099,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       },
+       "some": {
+        "total": 19099,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       }
+      }
+     }
+    }
+   ]
+  },
+  {
+   "podRef": {
+    "name": "lifecycle-start-2b9cbb08-9239-45da-937e-fc694177512-xc924ecwbcr",
+    "namespace": "agents",
+    "uid": "8b340974-ca32-4ee4-b171-6767d2a8330d"
+   },
+   "startTime": "2026-12-10T05:46:28Z",
+   "cpu": {
+    "time": "2026-12-10T05:50:25Z",
+    "usageNanoCores": 48006236,
+    "usageCoreNanoSeconds": 18245316000,
+    "psi": {
+     "full": {
+      "total": 12265465,
+      "avg10": 4.62,
+      "avg60": 5.27,
+      "avg300": 2.73
+     },
+     "some": {
+      "total": 14385954,
+      "avg10": 5.18,
+      "avg60": 5.94,
+      "avg300": 3.16
+     }
+    }
+   },
+   "memory": {
+    "time": "2026-12-10T05:50:25Z",
+    "availableBytes": 6221377536,
+    "usageBytes": 288047104,
+    "workingSetBytes": 221073408,
+    "rssBytes": 208867328,
+    "pageFaults": 353429,
+    "majorPageFaults": 64,
+    "psi": {
+     "full": {
+      "total": 235389,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0.01
+     },
+     "some": {
+      "total": 249881,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0.02
+     }
+    }
+   },
+   "containers": [
+    {
+     "name": "agent",
+     "startTime": "2026-12-10T05:46:41Z",
+     "cpu": {
+      "time": "2026-12-10T05:50:24Z",
+      "usageNanoCores": 66467302,
+      "usageCoreNanoSeconds": 18060266000,
+      "psi": {
+       "full": {
+        "total": 12439256,
+        "avg10": 5.2,
+        "avg60": 5.6,
+        "avg300": 2.8
+       },
+       "some": {
+        "total": 14648323,
+        "avg10": 5.99,
+        "avg60": 6.43,
+        "avg300": 3.31
+       }
+      }
+     },
+     "memory": {
+      "time": "2026-12-10T05:50:24Z",
+      "availableBytes": 6221901824,
+      "usageBytes": 287506432,
+      "workingSetBytes": 220549120,
+      "rssBytes": 208814080,
+      "pageFaults": 350645,
+      "majorPageFaults": 63,
+      "psi": {
+       "full": {
+        "total": 268,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       },
+       "some": {
+        "total": 268,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       }
+      }
+     }
+    }
+   ]
+  },
+  {
+   "podRef": {
+    "name": "lifecycle-start-7805cc84-4dc2-4a0c-b4f7-e3d6f5aeef3-x7f4a68sdk6",
+    "namespace": "agents",
+    "uid": "6e869780-d09a-450c-ad90-eb44d58a514a"
+   },
+   "startTime": "2026-12-10T05:44:47Z",
+   "cpu": {
+    "time": "2026-12-10T05:50:25Z",
+    "usageNanoCores": 5791347,
+    "usageCoreNanoSeconds": 22486368000,
+    "psi": {
+     "full": {
+      "total": 14353090,
+      "avg10": 1.44,
+      "avg60": 3.45,
+      "avg300": 2.53
+     },
+     "some": {
+      "total": 17269603,
+      "avg10": 1.65,
+      "avg60": 4.05,
+      "avg300": 3.03
+     }
+    }
+   },
+   "memory": {
+    "time": "2026-12-10T05:50:25Z",
+    "availableBytes": 6226558976,
+    "usageBytes": 260575232,
+    "workingSetBytes": 215891968,
+    "rssBytes": 182759424,
+    "pageFaults": 380518,
+    "majorPageFaults": 54,
+    "psi": {
+     "full": {
+      "total": 29809,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     },
+     "some": {
+      "total": 33321,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     }
+    }
+   },
+   "containers": [
+    {
+     "name": "agent",
+     "startTime": "2026-12-10T05:44:49Z",
+     "cpu": {
+      "time": "2026-12-10T05:50:19Z",
+      "usageNanoCores": 28778860,
+      "usageCoreNanoSeconds": 22402849000,
+      "psi": {
+       "full": {
+        "total": 14578474,
+        "avg10": 3.26,
+        "avg60": 4.15,
+        "avg300": 2.66
+       },
+       "some": {
+        "total": 17550134,
+        "avg10": 3.73,
+        "avg60": 4.79,
+        "avg300": 3.18
+       }
+      }
+     },
+     "memory": {
+      "time": "2026-12-10T05:50:19Z",
+      "availableBytes": 6223405056,
+      "usageBytes": 263729152,
+      "workingSetBytes": 219045888,
+      "rssBytes": 186089472,
+      "pageFaults": 377597,
+      "majorPageFaults": 54,
+      "psi": {
+       "full": {
+        "total": 16611,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       },
+       "some": {
+        "total": 18268,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       }
+      }
+     }
+    }
+   ]
+  },
+  {
+   "podRef": {
+    "name": "t1-stack-authz-5c9c7cd44b-k992r",
+    "namespace": "sandbox",
+    "uid": "feb1f041-393b-4b88-8c3d-b4b3e789b11a"
+   },
+   "startTime": "2026-12-10T05:36:48Z",
+   "cpu": {
+    "time": "2026-12-10T05:50:20Z",
+    "usageNanoCores": 70976564,
+    "usageCoreNanoSeconds": 8995186000,
+    "psi": {
+     "full": {
+      "total": 6662649,
+      "avg10": 10.2,
+      "avg60": 3.79,
+      "avg300": 1.33
+     },
+     "some": {
+      "total": 6821906,
+      "avg10": 10.45,
+      "avg60": 3.99,
+      "avg300": 1.4
+     }
+    }
+   },
+   "memory": {
+    "time": "2026-12-10T05:50:20Z",
+    "availableBytes": 258113536,
+    "usageBytes": 357679104,
+    "workingSetBytes": 312311808,
+    "rssBytes": 293785600,
+    "pageFaults": 122977,
+    "majorPageFaults": 75,
+    "psi": {
+     "full": {
+      "total": 5674,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     },
+     "some": {
+      "total": 5708,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     }
+    }
+   },
+   "containers": [
+    {
+     "name": "authz",
+     "startTime": "2026-12-10T05:36:48Z",
+     "cpu": {
+      "time": "2026-12-10T05:50:21Z",
+      "usageNanoCores": 51103110,
+      "usageCoreNanoSeconds": 8966297000,
+      "psi": {
+       "full": {
+        "total": 6733939,
+        "avg10": 11.14,
+        "avg60": 4.22,
+        "avg300": 1.42
+       },
+       "some": {
+        "total": 6906059,
+        "avg10": 11.28,
+        "avg60": 4.36,
+        "avg300": 1.48
+       }
+      }
+     },
+     "memory": {
+      "time": "2026-12-10T05:50:21Z",
+      "availableBytes": 258355200,
+      "usageBytes": 357437440,
+      "workingSetBytes": 312070144,
+      "rssBytes": 293748736,
+      "pageFaults": 121703,
+      "majorPageFaults": 75,
+      "psi": {
+       "full": {
+        "total": 1807,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       },
+       "some": {
+        "total": 1807,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       }
+      }
+     }
+    }
+   ]
+  },
+  {
+   "podRef": {
+    "name": "copy-7e8731df-557d-4a3d-a9b6-449fbc28e201-1796881136-4nwv5",
+    "namespace": "agents",
+    "uid": "c5d72d4a-04d9-4dfc-91f5-bc4130fcff8a"
+   },
+   "startTime": "2026-12-10T05:48:24Z",
+   "cpu": {
+    "time": "2026-12-10T05:50:15Z",
+    "usageNanoCores": 103743182,
+    "usageCoreNanoSeconds": 12933289000,
+    "psi": {
+     "full": {
+      "total": 48725521,
+      "avg10": 59.51,
+      "avg60": 42.29,
+      "avg300": 13.99
+     },
+     "some": {
+      "total": 49068450,
+      "avg10": 59.51,
+      "avg60": 42.41,
+      "avg300": 14.08
+     }
+    }
+   },
+   "memory": {
+    "time": "2026-12-10T05:50:15Z",
+    "availableBytes": 2067509248,
+    "usageBytes": 218210304,
+    "workingSetBytes": 79974400,
+    "rssBytes": 55750656,
+    "pageFaults": 138959,
+    "majorPageFaults": 0,
+    "psi": {
+     "full": {
+      "total": 16564,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     },
+     "some": {
+      "total": 16732,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     }
+    }
+   },
+   "containers": [
+    {
+     "name": "session-tier",
+     "startTime": "2026-12-10T05:48:26Z",
+     "cpu": {
+      "time": "2026-12-10T05:50:23Z",
+      "usageNanoCores": 116391494,
+      "usageCoreNanoSeconds": 13989791000,
+      "psi": {
+       "full": {
+        "total": 52934684,
+        "avg10": 54.45,
+        "avg60": 44.13,
+        "avg300": 15.33
+       },
+       "some": {
+        "total": 53222985,
+        "avg10": 54.45,
+        "avg60": 44.21,
+        "avg300": 15.4
+       }
+      }
+     },
+     "memory": {
+      "time": "2026-12-10T05:50:23Z",
+      "availableBytes": 2064719872,
+      "usageBytes": 261931008,
+      "workingSetBytes": 82763776,
+      "rssBytes": 55373824,
+      "pageFaults": 156405,
+      "majorPageFaults": 0,
+      "psi": {
+       "full": {
+        "total": 8316,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       },
+       "some": {
+        "total": 8316,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       }
+      }
+     }
+    }
+   ]
+  },
+  {
+   "podRef": {
+    "name": "agent-desk-0",
+    "namespace": "agents",
+    "uid": "3d7c40af-0ab8-4822-aac5-eda3470c2275"
+   },
+   "startTime": "2026-12-10T02:30:25Z",
+   "cpu": {
+    "time": "2026-12-10T05:50:16Z",
+    "usageNanoCores": 84237023,
+    "usageCoreNanoSeconds": 1091721399000,
+    "psi": {
+     "full": {
+      "total": 375360138,
+      "avg10": 8.19,
+      "avg60": 8.42,
+      "avg300": 4.97
+     },
+     "some": {
+      "total": 442547495,
+      "avg10": 9.13,
+      "avg60": 9.67,
+      "avg300": 5.8
+     }
+    }
+   },
+   "memory": {
+    "time": "2026-12-10T05:50:16Z",
+    "availableBytes": 13536059392,
+    "usageBytes": 1662885888,
+    "workingSetBytes": 1496326144,
+    "rssBytes": 1415000064,
+    "pageFaults": 12227546,
+    "majorPageFaults": 8967,
+    "psi": {
+     "full": {
+      "total": 324803,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     },
+     "some": {
+      "total": 716883,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     }
+    }
+   },
+   "containers": [
+    {
+     "name": "agent",
+     "startTime": "2026-12-10T02:30:28Z",
+     "cpu": {
+      "time": "2026-12-10T05:50:29Z",
+      "usageNanoCores": 80816231,
+      "usageCoreNanoSeconds": 1092693551000,
+      "psi": {
+       "full": {
+        "total": 380866333,
+        "avg10": 5.67,
+        "avg60": 7.79,
+        "avg300": 5.03
+       },
+       "some": {
+        "total": 449119840,
+        "avg10": 6.35,
+        "avg60": 8.91,
+        "avg300": 5.84
+       }
+      }
+     },
+     "memory": {
+      "time": "2026-12-10T05:50:29Z",
+      "availableBytes": 13532782592,
+      "usageBytes": 1666146304,
+      "workingSetBytes": 1499602944,
+      "rssBytes": 1418682368,
+      "pageFaults": 12231695,
+      "majorPageFaults": 8965,
+      "psi": {
+       "full": {
+        "total": 310100,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       },
+       "some": {
+        "total": 687701,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       }
+      }
+     }
+    }
+   ]
+  },
+  {
+   "podRef": {
+    "name": "agent-platform-0",
+    "namespace": "agents",
+    "uid": "3596045f-fe04-4cc5-afd8-c9f74517ec36"
+   },
+   "startTime": "2026-12-10T02:23:00Z",
+   "cpu": {
+    "time": "2026-12-10T05:50:15Z",
+    "usageNanoCores": 42823274,
+    "usageCoreNanoSeconds": 397921824000,
+    "psi": {
+     "full": {
+      "total": 199972314,
+      "avg10": 5.58,
+      "avg60": 4.38,
+      "avg300": 2.45
+     },
+     "some": {
+      "total": 218690365,
+      "avg10": 5.84,
+      "avg60": 4.6,
+      "avg300": 2.62
+     }
+    }
+   },
+   "memory": {
+    "time": "2026-12-10T05:50:15Z",
+    "availableBytes": 8022716416,
+    "usageBytes": 599298048,
+    "workingSetBytes": 567218176,
+    "rssBytes": 545026048,
+    "pageFaults": 2834510,
+    "majorPageFaults": 1650,
+    "psi": {
+     "full": {
+      "total": 255018,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     },
+     "some": {
+      "total": 261801,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     }
+    }
+   },
+   "containers": [
+    {
+     "name": "agent",
+     "startTime": "2026-12-10T02:23:03Z",
+     "cpu": {
+      "time": "2026-12-10T05:50:13Z",
+      "usageNanoCores": 40052596,
+      "usageCoreNanoSeconds": 397588822000,
+      "psi": {
+       "full": {
+        "total": 204911747,
+        "avg10": 5.21,
+        "avg60": 4.44,
+        "avg300": 2.52
+       },
+       "some": {
+        "total": 224174137,
+        "avg10": 5.64,
+        "avg60": 4.7,
+        "avg300": 2.71
+       }
+      }
+     },
+     "memory": {
+      "time": "2026-12-10T05:50:13Z",
+      "availableBytes": 8022982656,
+      "usageBytes": 599015424,
+      "workingSetBytes": 566951936,
+      "rssBytes": 545067008,
+      "pageFaults": 2831724,
+      "majorPageFaults": 1647,
+      "psi": {
+       "full": {
+        "total": 140075,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       },
+       "some": {
+        "total": 145190,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       }
+      }
+     }
+    }
+   ]
+  },
+  {
+   "podRef": {
+    "name": "copy-7dcafa83-cbb2-4b3d-ab09-bb6d620d3fd9-1796881136-xnb24",
+    "namespace": "agents",
+    "uid": "b2c59ab2-9630-4891-b586-7b4e26ae0779"
+   },
+   "startTime": "2026-12-10T05:48:24Z",
+   "cpu": {
+    "time": "2026-12-10T05:50:28Z",
+    "usageNanoCores": 116137837,
+    "usageCoreNanoSeconds": 12433862000,
+    "psi": {
+     "full": {
+      "total": 51154551,
+      "avg10": 54.1,
+      "avg60": 42.15,
+      "avg300": 14.74
+     },
+     "some": {
+      "total": 51688860,
+      "avg10": 54.1,
+      "avg60": 42.33,
+      "avg300": 14.88
+     }
+    }
+   },
+   "memory": {
+    "time": "2026-12-10T05:50:28Z",
+    "availableBytes": 2090344448,
+    "usageBytes": 398942208,
+    "workingSetBytes": 57139200,
+    "rssBytes": 29339648,
+    "pageFaults": 47637,
+    "majorPageFaults": 0,
+    "psi": {
+     "full": {
+      "total": 6689,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     },
+     "some": {
+      "total": 10770,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     }
+    }
+   },
+   "containers": [
+    {
+     "name": "session-tier",
+     "startTime": "2026-12-10T05:48:27Z",
+     "cpu": {
+      "time": "2026-12-10T05:50:27Z",
+      "usageNanoCores": 113549887,
+      "usageCoreNanoSeconds": 12282889000,
+      "psi": {
+       "full": {
+        "total": 50787405,
+        "avg10": 53.38,
+        "avg60": 41.7,
+        "avg300": 14.49
+       },
+       "some": {
+        "total": 51255788,
+        "avg10": 53.38,
+        "avg60": 41.86,
+        "avg300": 14.61
+       }
+      }
+     },
+     "memory": {
+      "time": "2026-12-10T05:50:27Z",
+      "availableBytes": 2089758720,
+      "usageBytes": 419221504,
+      "workingSetBytes": 57724928,
+      "rssBytes": 29257728,
+      "pageFaults": 46324,
+      "majorPageFaults": 0,
+      "psi": {
+       "full": {
+        "total": 9670,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       },
+       "some": {
+        "total": 16262,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       }
+      }
+     }
+    }
+   ]
+  },
+  {
+   "podRef": {
+    "name": "t1-stack-stub-58b98dbc6c-5n2rs",
+    "namespace": "sandbox",
+    "uid": "60b01637-78fb-4f5c-a1cf-ad124c910172"
+   },
+   "startTime": "2026-12-10T05:31:19Z",
+   "cpu": {
+    "time": "2026-12-10T05:50:10Z",
+    "usageNanoCores": 0,
+    "usageCoreNanoSeconds": 517578000,
+    "psi": {
+     "full": {
+      "total": 280374,
+      "avg10": 0,
+      "avg60": 0.01,
+      "avg300": 0
+     },
+     "some": {
+      "total": 284336,
+      "avg10": 0,
+      "avg60": 0.01,
+      "avg300": 0
+     }
+    }
+   },
+   "memory": {
+    "time": "2026-12-10T05:50:10Z",
+    "availableBytes": 47591424,
+    "usageBytes": 24600576,
+    "workingSetBytes": 19517440,
+    "rssBytes": 9011200,
+    "pageFaults": 10208,
+    "majorPageFaults": 194,
+    "psi": {
+     "full": {
+      "total": 36798,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     },
+     "some": {
+      "total": 36798,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     }
+    }
+   },
+   "containers": [
+    {
+     "name": "stub",
+     "startTime": "2026-12-10T05:31:20Z",
+     "cpu": {
+      "time": "2026-12-10T05:50:15Z",
+      "usageNanoCores": 0,
+      "usageCoreNanoSeconds": 486516000,
+      "psi": {
+       "full": {
+        "total": 270777,
+        "avg10": 0,
+        "avg60": 0.01,
+        "avg300": 0
+       },
+       "some": {
+        "total": 271925,
+        "avg10": 0,
+        "avg60": 0.01,
+        "avg300": 0
+       }
+      }
+     },
+     "memory": {
+      "time": "2026-12-10T05:50:15Z",
+      "availableBytes": 47837184,
+      "usageBytes": 24354816,
+      "workingSetBytes": 19271680,
+      "rssBytes": 8970240,
+      "pageFaults": 8829,
+      "majorPageFaults": 194,
+      "psi": {
+       "full": {
+        "total": 36437,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       },
+       "some": {
+        "total": 36437,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       }
+      }
+     }
+    }
+   ]
+  }
+ ]
+}

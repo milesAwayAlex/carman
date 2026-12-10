@@ -168,6 +168,28 @@ dispatcher:
     enabled: true
     every: 5m
     orphanAfter: 2h
+  # What the node's pods use (ADR 0132): with enabled, the
+  # dispatcher reads every node's kubelet stats summary every `every` (as
+  # the disk watch does, with the same ClusterRole) and keeps each pod's
+  # memory working set and CPU, with whom it is for (agent, session, task,
+  # the chart's object, trial, the sandbox's maker where labelled), and
+  # each node's CPU, memory and I/O pressure; and each pod's wait to be
+  # scheduled, a pod not scheduled after a minute recorded with the
+  # scheduler's reason (pod.unscheduled). Kept each minute for a day, as
+  # five-minute means for eight days and hourly for 92; read with
+  # `dispatcher usage pods|pressure|waits`. It lists the pods of the
+  # installation's namespace and, with a sandbox, of the sandbox (a Role
+  # there: pods, list), and no other namespace's: those are kept with
+  # their namespace and no owner.
+  # Recorded whatever enabled says (the dispatcher's own records, no
+  # reading of the nodes): how long each start of a task waited for a
+  # place in its pool (task.started's queued) and each session's start or
+  # wake for room among its agent's sessions (sessions.maxLive), read in
+  # `dispatcher usage waits`. Not the model's usage readings: those are the
+  # top-level `usage`.
+  usage:
+    enabled: false
+    every: 1m
   # Deferring what can wait: a task whose priority is below `below` is held
   # while the latest usage reading has a window at `above` or more that has
   # not reset. A reading older than maxAge is unknown, and unknown admits.

@@ -569,6 +569,42 @@ what else fills a node (homes past their claims, sessions' volumes, kept
 Jobs' pods, images, the registry, trials): the watch sees all that is on
 the kubelet's or the runtime's filesystem; the trim bounds only the caches.
 
+### What the pods use, and waits (ADR 0132, proposed)
+
+`dispatcher.usage.enabled` has the dispatcher read each node's stats summary
+every minute (the disk watch's ClusterRole), with no model, and keep each
+pod's memory working set and CPU (the mean over the minute, from the
+cumulative counters) and each node's CPU and memory used and had, and its
+pressure: the share of the minute some task stalled for CPU, some and all
+for memory and I/O (from the PSI totals). Each pod of the installation's
+namespace and of the sandbox (a Role there: pods, list) is said to be for
+someone from what is recorded: the dispatcher's labels and its records of
+sessions (a session's agent, session and task; a run's task; a standing
+agent's), the controller (the platform's services), a trial's labels, the
+sandbox's maker (`made-by/pod-uid`, ADR new-sandbox-owners, before
+anything else a sandbox pod's own labels say); where it
+cannot be, the record says why, and other namespaces' pods are kept with
+their namespace and no owner. Rows are kept each minute for a day, as
+five-minute means for eight days and hourly for 92 (about 110 MB at 40
+pods), rolled as each bucket ends.
+
+Waits, recorded whatever the flag says: each `task.started` says
+`queued`, its pool and how long it was pending since it was submitted or
+woken, and of that how long its pool was full (whatever held it besides;
+not admission's holds with room in the pool); each session's first start
+and each wake say on `lifecycle.session.starting` how long they waited for
+room among the agent's sessions with a pod (`room_ms`, `sessions.maxLive`).
+With the flag, each listed pod's making and scheduling are kept, a pod not
+scheduled a minute after it was made is `pod.unscheduled`, once, with the
+scheduler's reason (recorded, not told), and one deleted or ended before
+it was scheduled is recorded so (a waiting pod gone from the listing,
+which leaves out ended pods, is read by its name).
+The build slots' `slot.taken` and `slot.left` are read where they exist.
+`dispatcher usage pods|pressure|waits` (the owner and the readers) gives
+memory and CPU at the median, 95th percentile and most by kind and agent,
+each node's pressure by hour against the pods and sessions that ran, and
+the waits' percentiles, from the finest step that covers the window.
+
 ### Worker details (proposed)
 
 - **Permissions.** `dontAsk` mode with an allowlist is the documented headless
