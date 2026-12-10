@@ -245,15 +245,46 @@ type Turn struct {
 	Typed  bool   `json:"typed,omitempty"`
 	Typist string `json:"typist,omitempty"`
 	// Why nobody is known to have typed it, where Typist is "".
-	Why  string `json:"why,omitempty"`
-	Came []Came `json:"came,omitempty"`
+	Why string `json:"why,omitempty"`
+	// Awaits is who typed it if a key of the terminal open at it, said
+	// later, confirms it (Typing.Awaits): until then nobody is known
+	// (ConfirmTyped).
+	Awaits string `json:"awaits,omitempty"`
+	Came   []Came `json:"came,omitempty"`
 }
 
 // Typing is who the dispatcher knows typed a prompt at a session's
 // terminal: Root owner or owner-machine; "" for nobody known, and Why.
+// Awaits, where nobody is known yet, is who did if a key of that
+// terminal confirms it later (ADR new-root-giver): the prompt is taken
+// at once, never held for its key.
 type Typing struct {
-	Root string
-	Why  string
+	Root   string
+	Why    string
+	Awaits string
+}
+
+// How a typed prompt at a terminal the owner went to is known to be his
+// (ADR new-root-giver): his terminal says each key it sends that submits
+// a prompt, with how long ago it was pressed; a prompt its harness takes
+// is his where such a key was pressed at most KeyFor before the take, or
+// at most KeyWait after it (the two reach the dispatcher by different
+// ways, his from his machine), each key taken once. A key said more than
+// KeyFor after it was pressed is refused. Measured (ADR new-root-giver):
+// the harness takes a prompt 15 to 100 ms after its Enter.
+const (
+	KeyFor  = 1500 * time.Millisecond
+	KeyWait = 1000 * time.Millisecond
+	// Contested is how soon after a typed turn began another prompt
+	// taken in it, or a typed turn begun after it, shows two prompts for
+	// one key: either may have spent the other's key.
+	Contested = KeyFor + KeyWait
+)
+
+// KeyFits says a key pressed at can have submitted a prompt taken at
+// took.
+func KeyFits(at, took time.Time) bool {
+	return !at.Before(took.Add(-KeyFor)) && !at.After(took.Add(KeyWait))
 }
 
 // Came is a message given to a turn, with the request the turn takes it
@@ -502,23 +533,42 @@ func beginsTurn(how string) bool {
 func (x *Session) took(how string, typist Typing, came []Came, now time.Time) {
 	open := x.Turn != nil && x.Turn.Open
 	begins := !open && beginsTurn(how)
+	prompt := how == "prompt" && x.Kind == "interactive"
 	switch {
 	case open:
 		x.Turn.Came = keepCame(append(x.Turn.Came, came...))
 		x.Took = keepCame(append(x.Took, came...))
+		if t := x.Turn; prompt && t.Typed && now.Sub(t.At) <= Contested {
+			// A second prompt in a typed turn just begun: two prompts for
+			// one key (ADR new-root-giver). A process of its pod that
+			// took at a prompt as his Enter came spent his key, or his
+			// own was queued as it ran; either way not known.
+			x.retype(contest(t, "another prompt was taken in it "+since(t.At, now)+" after it began"))
+		}
 	case begins:
-		typed := how == "prompt" && x.Kind == "interactive" && len(x.Pending) == 0
+		typed := prompt && len(x.Pending) == 0
 		all := append(append([]Came(nil), x.Pending...), came...)
 		x.Pending = nil
 		t := &Turn{At: now, Open: true, Came: keepCame(all)}
 		began := all
 		switch {
 		case typed:
-			t.Typed, t.Typist, t.Why = true, typist.Root, typist.Why
+			t.Typed, t.Typist, t.Why, t.Awaits = true, typist.Root, typist.Why, typist.Awaits
+			if t.Typist != "" {
+				t.Awaits = ""
+			}
+			if was := x.Turn; was != nil && was.Typed && !now.Before(was.At) && now.Sub(was.At) <= Contested {
+				// The turn before was typed just now and is over: a
+				// process of its pod that took at a prompt, and said its
+				// turn was over, before his own prompt was taken.
+				x.retype(contest(was, "a prompt began another turn "+since(was.At, now)+" after it began"))
+				contest(t, "another typed turn began "+since(was.At, now)+" before it, and was over")
+			}
 			began = append([]Came{{At: now, Request: typedRequest(t, "")}}, all...)
 		case how != "prompt" && len(all) == 0:
 			t.Came = []Came{{At: now, Request: Request{Root: RootUnknown, Cause: CauseHarness, At: now,
-				Why: "its harness began this turn of itself, handed nothing by the dispatcher (a reminder, a schedule or a background task's end that an earlier turn may have set)"}}}
+				Why: "a turn the dispatcher saw begin at a tool's end or a stop, handed nothing by it: its harness began it of itself " +
+					"(a reminder, a schedule or a background task's end an earlier turn may have set), or the take at the prompt that began it was not recorded"}}}
 			began = t.Came
 		}
 		x.Turn = t
@@ -526,6 +576,59 @@ func (x *Session) took(how string, typist Typing, came []Came, now time.Time) {
 	default:
 		x.Pending = keepCame(append(x.Pending, came...))
 	}
+}
+
+// contest marks a typed turn as one of two prompts for one key (ADR
+// new-root-giver): nobody is known to have typed it, and no key said
+// later confirms it.
+func contest(t *Turn, what string) *Turn {
+	if t.Typist == "" && strings.HasPrefix(t.Why, twoPrompts) {
+		return t
+	}
+	t.Typist, t.Awaits = "", ""
+	t.Why = twoPrompts + ": " + what + " (within " + Contested.String() + "), so either may have spent the other's key: " +
+		"a process of its pod that took at a prompt as his Enter came, or a prompt typed as the turn ran"
+	return t
+}
+
+func since(from, to time.Time) string { return to.Sub(from).Round(time.Millisecond).String() }
+
+const twoPrompts = "two prompts for one key"
+
+// retype puts what a typed turn now is on what the session's turns took
+// (Took), where its beginning is: only ever for the turn under way, or
+// the one just before.
+func (x *Session) retype(t *Turn) {
+	for i := len(x.Took) - 1; i >= 0; i-- {
+		c := &x.Took[i]
+		if c.Message == "" && c.Request.Cause == CauseTyped && c.At.Equal(t.At) {
+			c.Request = typedRequest(t, c.Request.In)
+			return
+		}
+	}
+}
+
+// Awaiting is the open typed turn of a session that no key has confirmed
+// yet: when it began and who typed it if a key confirms it.
+func (x Session) Awaiting() (at time.Time, root string, ok bool) {
+	t := x.Turn
+	if t == nil || !t.Open || !t.Typed || t.Awaits == "" || t.Typist != "" {
+		return time.Time{}, "", false
+	}
+	return t.At, t.Awaits, true
+}
+
+// confirm makes the open typed turn begun at, awaiting a key for root,
+// typed by root: a key of its terminal confirmed it. What the turn made
+// before stays as it was made.
+func (x *Session) confirm(at time.Time, root string) bool {
+	t := x.Turn
+	if gotAt, want, ok := x.Awaiting(); !ok || !gotAt.Equal(at) || want != root {
+		return false
+	}
+	t.Typist, t.Why, t.Awaits = root, "", ""
+	x.retype(t)
+	return true
 }
 
 // endTurn marks the session's turn over: it said it is idle or ended, or

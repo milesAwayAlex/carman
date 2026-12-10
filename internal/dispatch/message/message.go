@@ -472,6 +472,10 @@ type Service struct {
 	// attach he, or his machine, asked for, whose terminal said the key
 	// that submitted it), or nobody, with why. Nil: nobody is known.
 	Typist func(ctx context.Context, session string) Typing
+	// Confirm is asked, once a typed turn that awaits its key is
+	// recorded, to confirm it with a key already said (the lifecycle's
+	// ConfirmTyped). Nil: none is.
+	Confirm func(ctx context.Context, session string) error
 	// MayBeInteractive says whether a pod's session may say its harness
 	// runs at a terminal (the lifecycle: only where a terminal the
 	// dispatcher gave is open at it, or about to). Nil: any may.

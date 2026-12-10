@@ -3,6 +3,8 @@ package message
 import (
 	"context"
 	"fmt"
+	"strings"
+	"time"
 )
 
 // RequestOf is whose words the caller's session's current turn traces to
@@ -79,7 +81,8 @@ func (s *Service) fold(ctx context.Context, c Caller, session, how string, ms []
 	}
 	open := x.Turn != nil && x.Turn.Open
 	begins := !open && beginsTurn(how)
-	if len(ms) == 0 && !begins {
+	// A prompt in a typed turn under way may contest it (Session.took).
+	if len(ms) == 0 && !begins && !(open && how == "prompt" && x.Turn.Typed) {
 		return nil
 	}
 	came := make([]Came, 0, len(ms))
@@ -91,10 +94,59 @@ func (s *Service) fold(ctx context.Context, c Caller, session, how string, ms []
 		typist = s.typist(ctx, c, x)
 	}
 	now := s.now().UTC()
-	if _, _, err := s.Store.AmendSession(ctx, session, func(y *Session) { y.took(how, typist, came, now) }); err != nil {
+	contested := false
+	y, _, err := s.Store.AmendSession(ctx, session, func(y *Session) {
+		was := contestedTurns(y)
+		y.took(how, typist, came, now)
+		contested = contestedTurns(y) > was
+	})
+	if err != nil {
 		return fmt.Errorf("what began the turn of session %s could not be recorded: %w", session, err)
 	}
+	if contested && s.Log != nil {
+		s.Log.Warn("two prompts for one key: a typed turn is not known to be anyone's", "session", session, "how", how, "agent", c.Agent, "pod", c.Pod)
+	}
+	// A turn that awaits its key: the key may have come as it was
+	// recorded (ADR new-root-giver). Never waited for.
+	if _, _, ok := y.Awaiting(); ok && s.Confirm != nil {
+		if err := s.Confirm(ctx, session); err != nil && s.Log != nil {
+			s.Log.Warn("confirming a typed turn by its key", "session", session, "error", err)
+		}
+	}
 	return nil
+}
+
+// contestedTurns is how many typed turns of what the session took are
+// two prompts for one key.
+func contestedTurns(x *Session) int {
+	n := 0
+	for _, c := range x.Took {
+		if c.Request.Cause == CauseTyped && strings.HasPrefix(c.Request.Why, twoPrompts) {
+			n++
+		}
+	}
+	return n
+}
+
+// AwaitingTurn is the open typed turn of a session that no key has
+// confirmed yet (Session.Awaiting).
+func (s *Service) AwaitingTurn(ctx context.Context, session string) (at time.Time, root string, ok bool, err error) {
+	x, found, err := s.Store.GetSession(ctx, session)
+	if err != nil || !found {
+		return time.Time{}, "", false, err
+	}
+	at, root, ok = x.Awaiting()
+	return at, root, ok, nil
+}
+
+// ConfirmTyped makes the session's open typed turn begun at, awaiting a
+// key for root, typed by root: a key of its terminal confirmed it (ADR
+// new-root-giver). False where that turn is no longer under way, awaits
+// no key, or was contested.
+func (s *Service) ConfirmTyped(ctx context.Context, session string, at time.Time, root string) (bool, error) {
+	confirmed := false
+	_, _, err := s.Store.AmendSession(ctx, session, func(y *Session) { confirmed = y.confirm(at, root) })
+	return confirmed, err
 }
 
 // typist is who the dispatcher knows typed the prompt at the session's

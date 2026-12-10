@@ -2,6 +2,7 @@ package records
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -111,115 +112,150 @@ func (s *Service) woke(ctx context.Context, root, via string, t Task) message.Re
 
 // How a typed prompt at a terminal he went to is known to be his (ADR
 // new-root-giver): his terminal (carman go, with the token that asked to
-// go there) says each key it sends that submits a prompt; a prompt its
-// harness takes is typed by him only where such a key was pressed at
-// most KeyFor before the take, or within KeyWait after it (the two reach
-// the dispatcher by different ways), and each key is taken by one prompt
-// only. The pod cannot say a key: it does not hold his token.
+// go there) says each key it sends that submits a prompt, and how long
+// ago it was pressed; a prompt its harness takes is typed by him only
+// where such a key was pressed at most KeyFor before the take, or at most
+// KeyWait after it (message.KeyFits), and each key is taken by one prompt
+// only. The pod cannot say a key: it does not hold his token. The take
+// never waits for its key: a turn whose key is not there yet is recorded
+// as awaiting it, nobody's, and the key, when it is said, confirms it.
 const (
-	KeyFor  = 5 * time.Second
-	KeyWait = 5 * time.Second
+	KeyFor  = message.KeyFor
+	KeyWait = message.KeyWait
 	// maxPressed is how many keys not taken are kept.
 	maxPressed = 8
-	// keyLook is how often a take that waits for its key looks again.
-	keyLook = 200 * time.Millisecond
 )
 
 // Typist is who the dispatcher knows typed the prompt its harness takes
 // now at a session's terminal (message.Typing): the owner, or his
 // machine, where the terminal its pod opened is one that he, or his
 // machine, asked the dispatcher to go to, and that terminal said a key
-// that submits a prompt, unused, within KeyFor before now or KeyWait
-// after; else nobody, with why. It waits for the key only at a terminal
-// that says its keys (Attachment.Keys).
+// that submits a prompt, unused, pressed within KeyFor before now; else
+// nobody, with why, and, at a terminal that says its keys, who typed it
+// if such a key pressed within KeyWait after now is said later
+// (ConfirmTyped). It never waits.
 func (s *Service) Typist(ctx context.Context, session string) message.Typing {
 	took := s.now()
-	waited := time.NewTimer(s.keyWait())
-	defer waited.Stop()
-	for {
-		ss, ok, err := s.Store.Session(ctx, session)
-		switch {
-		case err != nil:
-			return message.Typing{Why: "its session's record could not be read: " + err.Error()}
-		case !ok || ss.Attached == nil:
-			return message.Typing{Why: "no terminal is known to be open at it"}
-		case ss.Attached.By == "":
-			return message.Typing{Why: "its terminal is not one the owner or his machine asked the dispatcher to go to"}
-		case !ss.Attached.Keys:
-			return message.Typing{Why: "the terminal " + ss.Attached.By + " went to does not say its keys (a carman go from before it did), so nothing shows the prompt came from it"}
-		}
-		root := ""
-		switch by := ss.Attached.By; {
-		case by == message.Owner:
-			root = message.RootOwner
-		case strings.HasPrefix(by, "place/"):
-			root = message.RootMachine
-		default:
-			return message.Typing{Why: "its terminal was asked for by " + by}
-		}
-		if slices.ContainsFunc(ss.Attached.Pressed, func(at time.Time) bool { return keyFits(at, took) }) {
-			taken := false
-			pod := ss.Attached.Pod
-			if _, err := s.SessionEvent(ctx, session, "key.taken", map[string]any{"by": ss.Attached.By, "pod": pod},
-				func(x *Session) error {
-					if x.Attached == nil || x.Attached.Pod != pod {
-						return nil
-					}
-					if i := slices.IndexFunc(x.Attached.Pressed, func(at time.Time) bool { return keyFits(at, took) }); i >= 0 {
-						x.Attached.Pressed = slices.Delete(x.Attached.Pressed, i, i+1)
-						taken = true
-					}
-					return nil
-				}); err != nil {
-				return message.Typing{Why: "the key that confirmed it could not be taken: " + err.Error()}
-			}
-			if taken {
-				return message.Typing{Root: root}
-			}
-			continue
-		}
-		select {
-		case <-ctx.Done():
-			return message.Typing{Why: "the take ended before a key of its terminal was said"}
-		case <-waited.C:
-			return message.Typing{Why: fmt.Sprintf("no key of the terminal %s went to submitted it (none within %s before it or %s after it): "+
-				"a prompt a process of its pod, or its harness, submitted", ss.Attached.By, KeyFor, s.keyWait())}
-		case <-time.After(keyLook):
-		}
+	ss, ok, err := s.Store.Session(ctx, session)
+	switch {
+	case err != nil:
+		return message.Typing{Why: "its session's record could not be read: " + err.Error()}
+	case !ok || ss.Attached == nil:
+		return message.Typing{Why: "no terminal is known to be open at it"}
+	case ss.Attached.By == "":
+		return message.Typing{Why: "its terminal is not one the owner or his machine asked the dispatcher to go to"}
+	case !ss.Attached.Keys:
+		return message.Typing{Why: "the terminal " + ss.Attached.By + " went to does not say its keys (a carman go from before it did, or one that could not), so nothing shows the prompt came from it"}
 	}
+	root := typistOf(ss.Attached.By)
+	if root == "" {
+		return message.Typing{Why: "its terminal was asked for by " + ss.Attached.By}
+	}
+	if hasKey(ss.Attached, took) && s.takeKey(ctx, session, ss.Attached.By, ss.Attached.Pod, took) {
+		return message.Typing{Root: root}
+	}
+	return message.Typing{Awaits: root, Why: fmt.Sprintf("no key of the terminal %s went to confirmed it "+
+		"(one pressed within %s before it was taken, or %s after): who submitted it at its terminal is not known", ss.Attached.By, KeyFor, KeyWait)}
 }
 
-// keyFits says a key pressed at, not taken yet, can have submitted a
-// prompt taken at took.
-func keyFits(at, took time.Time) bool {
-	return !at.Before(took.Add(-KeyFor))
+// typistOf is who types at a terminal by asked for: the owner, or his
+// machine; "" for any other.
+func typistOf(by string) string {
+	switch {
+	case by == message.Owner:
+		return message.RootOwner
+	case strings.HasPrefix(by, "place/"):
+		return message.RootMachine
+	}
+	return ""
 }
 
-func (s *Service) keyWait() time.Duration {
-	if s.KeyWait != 0 {
-		return s.KeyWait
+// takeKey takes a key, not taken yet, of the terminal by went to in pod,
+// that can have submitted a prompt taken at took: true where it did.
+func (s *Service) takeKey(ctx context.Context, session, by, pod string, took time.Time) bool {
+	taken := false
+	if _, err := s.SessionEvent(ctx, session, "key.taken", map[string]any{"by": by, "pod": pod, "prompt_at": took},
+		func(x *Session) error {
+			a := x.Attached
+			if a == nil || a.Pod != pod || a.By != by || !a.Keys {
+				return errNoKey
+			}
+			i := slices.IndexFunc(a.Pressed, func(at time.Time) bool { return message.KeyFits(at, took) })
+			if i < 0 {
+				return errNoKey
+			}
+			a.Pressed = slices.Delete(a.Pressed, i, i+1)
+			taken = true
+			return nil
+		}); err != nil {
+		return false
 	}
-	return KeyWait
+	return taken
 }
+
+// hasKey says a key of the terminal a, not taken yet, can have submitted
+// a prompt taken at took.
+func hasKey(a *Attachment, took time.Time) bool {
+	return slices.ContainsFunc(a.Pressed, func(at time.Time) bool { return message.KeyFits(at, took) })
+}
+
+// errNoKey: no key to take, and nothing recorded.
+var errNoKey = errors.New("no key to take")
 
 // Pressed records a key that submits a prompt at the terminal of a
-// session, as that terminal says with the token that asked to go to it
-// (by: owner or place/NAME): only at the terminal open at it now, in pod,
-// that this asker went to.
-func (s *Service) Pressed(ctx context.Context, session, pod, by string) error {
-	_, err := s.SessionEvent(ctx, session, "key", map[string]any{"by": by, "pod": pod}, func(x *Session) error {
+// session, pressed age ago, as that terminal says with the token that
+// asked to go to it (by: owner or place/NAME): only at the terminal open
+// at it now, in pod, that this asker went to, and only one said within
+// KeyFor of its pressing. It then confirms the session's typed turn that
+// awaits it, if the key can have submitted it.
+func (s *Service) Pressed(ctx context.Context, session, pod, by string, age time.Duration) error {
+	if age < 0 || age > KeyFor {
+		return fmt.Errorf("%w: a key said %s after it was pressed cannot be matched to a prompt (at most %s)", ErrForbidden, age, KeyFor)
+	}
+	_, err := s.SessionEvent(ctx, session, "key", map[string]any{"by": by, "pod": pod, "age_ms": age.Milliseconds()}, func(x *Session) error {
 		a := x.Attached
 		if a == nil || a.Pod != pod || a.By != by || by == "" || !a.Keys {
 			return fmt.Errorf("%w: no terminal %s went to is open at session %s in pod %s", ErrForbidden, by, session, pod)
 		}
 		now := s.now()
-		a.Pressed = slices.DeleteFunc(a.Pressed, func(at time.Time) bool { return at.Before(now.Add(-KeyFor)) })
-		a.Pressed = append(a.Pressed, now)
+		a.Pressed = slices.DeleteFunc(a.Pressed, func(at time.Time) bool { return at.Before(now.Add(-KeyFor - KeyWait)) })
+		a.Pressed = append(a.Pressed, now.Add(-age))
+		slices.SortFunc(a.Pressed, func(x, y time.Time) int { return x.Compare(y) })
 		if n := len(a.Pressed); n > maxPressed {
 			a.Pressed = a.Pressed[n-maxPressed:]
 		}
 		return nil
 	})
+	if err != nil {
+		return err
+	}
+	return s.ConfirmTyped(ctx, session)
+}
+
+// ConfirmTyped confirms the session's open typed turn that awaits its
+// key with a key of its terminal, not taken yet, that can have submitted
+// it: asked as such a turn is recorded, and as a key is said, so that
+// whichever comes second finds the other. What the turn made before is
+// as it was made.
+func (s *Service) ConfirmTyped(ctx context.Context, session string) error {
+	if s.AwaitingTurn == nil || s.ConfirmTurn == nil {
+		return nil
+	}
+	at, root, ok, err := s.AwaitingTurn(ctx, session)
+	if err != nil || !ok {
+		return err
+	}
+	ss, found, err := s.Store.Session(ctx, session)
+	if err != nil || !found || ss.Attached == nil || typistOf(ss.Attached.By) != root {
+		return err
+	}
+	if !hasKey(ss.Attached, at) || !s.takeKey(ctx, session, ss.Attached.By, ss.Attached.Pod, at) {
+		return nil
+	}
+	// The key is spent even where the turn was confirmed by another, or
+	// contested, meanwhile: a key lost makes a turn weaker, never one
+	// stronger.
+	_, err = s.ConfirmTurn(ctx, session, at, root)
 	return err
 }
 

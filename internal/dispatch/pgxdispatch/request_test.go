@@ -34,8 +34,9 @@ func rooted(t *testing.T) (*message.Service, *records.Service, *fakeCluster) {
 	s.RootOf = l.RequestOf
 	s.Typist = l.Typist
 	s.MayBeInteractive = l.MayBeInteractive
-	// A prompt no key confirms is not waited for long here.
-	l.KeyWait = 20 * time.Millisecond
+	s.Confirm = l.ConfirmTyped
+	l.AwaitingTurn = s.AwaitingTurn
+	l.ConfirmTurn = s.ConfirmTyped
 	return s, l, cl
 }
 
@@ -69,11 +70,19 @@ func attachIn(t *testing.T, l *records.Service, session, by, pod string) {
 	}
 }
 
+// later puts messaging's and the lifecycle's clocks d after now: a
+// typed turn begun just before is not taken to contest the next
+// (message.Contested).
+func later(s *message.Service, l *records.Service, d time.Duration) {
+	now := func() time.Time { return time.Now().Add(d) }
+	s.Now, l.Now = now, now
+}
+
 // press is his terminal (by: owner or place/NAME) saying a key that
 // submits a prompt at the session's terminal in pod-aide.
 func press(t *testing.T, l *records.Service, session, by string) {
 	t.Helper()
-	if err := l.Pressed(context.Background(), session, "pod-aide", by); err != nil {
+	if err := l.Pressed(context.Background(), session, "pod-aide", by, 0); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -167,8 +176,9 @@ func TestR9AConversationsTypedAndHeadlessTurns(t *testing.T) {
 	if r := mixed.Request; r.Root != "message:agent/platform" || r.From != "session/sess-p" {
 		t.Errorf("a child after a peer's message came into his turn: %+v", r)
 	}
-	// The turn ends; he types again: his once more.
+	// The turn ends; a while later he types again: his once more.
 	idle(t, s, a, sess.ID, "interactive")
+	later(s, l, message.Contested+time.Second)
 	press(t, l, sess.ID, message.Owner)
 	take(t, s, a, sess.ID, "prompt")
 	k := child(t, l, a, sess.ID, "typed again")
@@ -600,6 +610,12 @@ func TestR9AKeysOfHisTerminal(t *testing.T) {
 	a := pod("aide", "pod-aide")
 	clock := time.Now().UTC()
 	l.Now = func() time.Time { return clock }
+	s.Now = func() time.Time { return clock }
+	// next is a while later: no typed turn is just before the next.
+	next := func() {
+		clock = clock.Add(message.Contested + time.Second)
+		idle(t, s, a, sess.ID, "interactive")
+	}
 
 	// Before any terminal is open at it, its pod may not say it runs at
 	// one.
@@ -615,52 +631,75 @@ func TestR9AKeysOfHisTerminal(t *testing.T) {
 	idle(t, s, a, sess.ID, "interactive")
 
 	// Another token's key is not his terminal's.
-	if err := l.Pressed(ctx, sess.ID, "pod-aide", "place/host"); !errors.Is(err, records.ErrForbidden) {
+	if err := l.Pressed(ctx, sess.ID, "pod-aide", "place/host", 0); !errors.Is(err, records.ErrForbidden) {
 		t.Errorf("a key by another than who went there: %v", err)
 	}
-	if err := l.Pressed(ctx, sess.ID, "pod-other", message.Owner); !errors.Is(err, records.ErrForbidden) {
+	if err := l.Pressed(ctx, sess.ID, "pod-other", message.Owner, 0); !errors.Is(err, records.ErrForbidden) {
 		t.Errorf("a key for another pod: %v", err)
 	}
 	// His key, then the prompt: his; the key is taken.
 	press(t, l, sess.ID, message.Owner)
-	clock = clock.Add(2 * time.Second)
+	clock = clock.Add(time.Second)
 	take(t, s, a, sess.ID, "prompt")
 	if r := child(t, l, a, sess.ID, "typed").Request; r.Root != message.RootOwner || r.Cause != message.CauseTyped {
 		t.Errorf("a prompt his key submitted: %+v", r)
 	}
 	// The next prompt, with no key of his: not his, and why.
-	idle(t, s, a, sess.ID, "interactive")
+	next()
 	take(t, s, a, sess.ID, "prompt")
 	if r := child(t, l, a, sess.ID, "no key").Request; r.Root != message.RootUnknown || !strings.Contains(r.Why, "no key") {
 		t.Errorf("a prompt no key submitted: %+v", r)
 	}
 	// A key older than KeyFor submitted no prompt taken now.
-	idle(t, s, a, sess.ID, "interactive")
+	next()
 	press(t, l, sess.ID, message.Owner)
 	clock = clock.Add(records.KeyFor + time.Second)
 	take(t, s, a, sess.ID, "prompt")
 	if r := child(t, l, a, sess.ID, "old key").Request; r.Owners() {
 		t.Errorf("a prompt taken %s after his key: %+v", records.KeyFor+time.Second, r)
 	}
-	// His key said after the prompt was taken, within KeyWait: his (the
-	// two come by different ways).
-	idle(t, s, a, sess.ID, "interactive")
-	l.KeyWait = 3 * time.Second
-	go func() {
-		time.Sleep(300 * time.Millisecond)
-		l.Pressed(ctx, sess.ID, "pod-aide", message.Owner)
-	}()
+	// His key said after the prompt was taken (the two come by different
+	// ways): the take does not wait for it; the turn is nobody's until it
+	// comes, then his, if it was pressed within KeyWait of the take.
+	next()
 	take(t, s, a, sess.ID, "prompt")
-	if r := child(t, l, a, sess.ID, "key after").Request; r.Root != message.RootOwner {
+	if r := child(t, l, a, sess.ID, "before its key").Request; r.Owners() || !strings.Contains(r.Why, "no key") {
+		t.Errorf("a prompt whose key is not said yet: %+v", r)
+	}
+	clock = clock.Add(800 * time.Millisecond)
+	press(t, l, sess.ID, message.Owner)
+	if r := child(t, l, a, sess.ID, "key after").Request; r.Root != message.RootOwner || r.Cause != message.CauseTyped {
 		t.Errorf("a prompt his key, said just after, submitted: %+v", r)
 	}
-	l.KeyWait = 20 * time.Millisecond
-	idle(t, s, a, sess.ID, "interactive")
+	// Said late: a key pressed within KeyWait of the take, but said
+	// later than that, dates back to its pressing and is his.
+	next()
+	take(t, s, a, sess.ID, "prompt")
+	clock = clock.Add(records.KeyWait + time.Second)
+	if err := l.Pressed(ctx, sess.ID, "pod-aide", message.Owner, records.KeyWait+500*time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	if r := child(t, l, a, sess.ID, "key said late").Request; r.Root != message.RootOwner {
+		t.Errorf("a prompt his key, said late, submitted: %+v", r)
+	}
+	// A key pressed after KeyWait confirms nothing; one said more than
+	// KeyFor after its pressing is refused.
+	next()
+	take(t, s, a, sess.ID, "prompt")
+	clock = clock.Add(records.KeyWait + 100*time.Millisecond)
+	press(t, l, sess.ID, message.Owner)
+	if r := child(t, l, a, sess.ID, "key too late").Request; r.Owners() {
+		t.Errorf("a prompt confirmed by a key pressed %s after it: %+v", records.KeyWait+100*time.Millisecond, r)
+	}
+	if err := l.Pressed(ctx, sess.ID, "pod-aide", message.Owner, records.KeyFor+time.Millisecond); !errors.Is(err, records.ErrForbidden) {
+		t.Errorf("a key said %s after its pressing: %v", records.KeyFor+time.Millisecond, err)
+	}
+	next()
 
 	// He leaves: no key of his is taken there, and its pod, headless
 	// again, may not say it runs at a terminal.
 	leave(t, l, sess.ID)
-	if err := l.Pressed(ctx, sess.ID, "pod-aide", message.Owner); !errors.Is(err, records.ErrForbidden) {
+	if err := l.Pressed(ctx, sess.ID, "pod-aide", message.Owner, 0); !errors.Is(err, records.ErrForbidden) {
 		t.Errorf("a key at a terminal that has left: %v", err)
 	}
 	idle(t, s, a, sess.ID, "headless")
@@ -683,7 +722,7 @@ func TestR9AKeysOfHisTerminal(t *testing.T) {
 		t.Fatal(err)
 	}
 	idle(t, s, a, sess.ID, "interactive")
-	if err := l.Pressed(ctx, sess.ID, "pod-aide", message.Owner); !errors.Is(err, records.ErrForbidden) {
+	if err := l.Pressed(ctx, sess.ID, "pod-aide", message.Owner, 0); !errors.Is(err, records.ErrForbidden) {
 		t.Errorf("a key from a terminal that did not say it would say them: %v", err)
 	}
 	take(t, s, a, sess.ID, "prompt")

@@ -145,6 +145,9 @@ func lifecycleOf(work context.Context, d *pgxdispatch.Dispatcher, messages *mess
 		s.TellCarrying = messages.FromDispatcherCarrying
 		messages.RootOf = s.RequestOf
 		messages.Typist = s.Typist
+		messages.Confirm = s.ConfirmTyped
+		s.AwaitingTurn = messages.AwaitingTurn
+		s.ConfirmTurn = messages.ConfirmTyped
 		messages.MayBeInteractive = s.MayBeInteractive
 	}
 	logger.Info("the session lifecycle is on", "agents", agents, "creators", s.Creators, "hard_children", s.HardChildren,

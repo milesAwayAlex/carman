@@ -169,6 +169,13 @@ func (r *Runner) askedToAttach(ctx context.Context, s Session, by string, keys b
 	}
 	_, err := r.Records.SessionEvent(ctx, s.ID, "attach.asked", map[string]any{"by": by, "pod": s.Pod, "keys": keys}, func(x *Session) error {
 		x.AttachAsked = &records.Asked{By: by, At: now, Pod: s.Pod, Keys: keys}
+		// Asked again from a terminal that does not say its keys (one
+		// that said it would and then could not): the terminal of that
+		// asker open there says none from now on either, so that what is
+		// typed there is not taken for a prompt no key of it submitted.
+		if a := x.Attached; !keys && a != nil && a.By == by && a.Pod == s.Pod {
+			a.Keys, a.Pressed = false, nil
+		}
 		return nil
 	})
 	return err

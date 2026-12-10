@@ -246,3 +246,62 @@ func TestR9RequestWords(t *testing.T) {
 		t.Errorf("nothing: %s", Weakest().Words(now))
 	}
 }
+
+// TestR9ATypedTurnAwaitsItsKey (ADR new-root-giver): a typed turn whose
+// key is not said yet is recorded at once as awaiting it, nobody's; a key
+// confirms it, the turn under way only; a second prompt within Contested
+// of its beginning, in it or in a turn after it, makes it nobody's for
+// good, and shows in what its turns took.
+func TestR9ATypedTurnAwaitsItsKey(t *testing.T) {
+	at := time.Date(2026, 12, 10, 1, 0, 0, 0, time.UTC)
+	conv := Base{Request: Unknown("not typed")}
+	x := Session{Kind: "interactive"}
+	x.took("prompt", Typing{Awaits: RootOwner, Why: "no key yet"}, nil, at)
+	if r := x.TurnRequest(conv, "d/m"); r.Owners() || r.Why != "no key yet" {
+		t.Fatalf("awaiting its key: %+v", r)
+	}
+	if when, root, ok := x.Awaiting(); !ok || !when.Equal(at) || root != RootOwner {
+		t.Fatalf("awaiting: %v %s %v", when, root, ok)
+	}
+	if x.confirm(at.Add(time.Second), RootOwner) || x.confirm(at, RootMachine) {
+		t.Fatalf("confirmed as another turn, or another's: %+v", x.Turn)
+	}
+	if !x.confirm(at, RootOwner) || x.TurnRequest(conv, "d/m").Root != RootOwner || x.Carried("")[0].Root != RootOwner {
+		t.Fatalf("confirmed: %+v %+v", x.Turn, x.Took)
+	}
+	if _, _, ok := x.Awaiting(); ok || x.confirm(at, RootOwner) {
+		t.Fatalf("confirmed twice: %+v", x.Turn)
+	}
+	// A second prompt in it, just begun: two prompts for one key.
+	x.took("prompt", Typing{}, nil, at.Add(time.Second))
+	if r := x.TurnRequest(conv, "d/m"); r.Owners() || !strings.HasPrefix(r.Why, twoPrompts) || x.Carried("")[0].Owners() {
+		t.Fatalf("a second prompt in a typed turn just begun: %+v", r)
+	}
+	// One long after it began: a prompt queued as the turn ran, no
+	// contest.
+	x.endTurn()
+	x.took("prompt", Typing{Root: RootOwner}, nil, at.Add(time.Minute))
+	x.took("prompt", Typing{}, nil, at.Add(time.Minute+Contested+time.Second))
+	if r := x.TurnRequest(conv, "d/m"); r.Root != RootOwner {
+		t.Fatalf("a prompt long after its turn began: %+v", r)
+	}
+	// A typed turn begun just after one that is over: both contested,
+	// and no key confirms the second.
+	x.endTurn()
+	x.took("prompt", Typing{Root: RootOwner}, nil, at.Add(2*time.Minute))
+	x.endTurn()
+	x.took("prompt", Typing{Awaits: RootOwner}, nil, at.Add(2*time.Minute+time.Second))
+	if r := x.TurnRequest(conv, "d/m"); r.Owners() || !strings.HasPrefix(r.Why, twoPrompts) || x.confirm(at.Add(2*time.Minute+time.Second), RootOwner) {
+		t.Fatalf("a typed turn just after another: %+v", x.Turn)
+	}
+	if n := len(x.Took); n < 2 || x.Took[n-2].Request.Owners() || !strings.HasPrefix(x.Took[n-2].Request.Why, twoPrompts) {
+		t.Fatalf("the turn before, in what it took: %+v", x.Took)
+	}
+	// A turn begun at a tool's end with nothing handed: not blamed on
+	// its harness alone (a take at a prompt may not have been recorded).
+	x.endTurn()
+	x.took("tool", Typing{}, nil, at.Add(time.Hour))
+	if r := x.TurnRequest(conv, "d/m"); r.Owners() || !strings.Contains(r.Why, "was not recorded") {
+		t.Fatalf("a turn begun at a tool's end: %+v", r)
+	}
+}

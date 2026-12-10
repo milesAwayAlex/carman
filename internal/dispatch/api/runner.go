@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"time"
 
 	"carman/internal/dispatch/lifecycle/records"
 	"carman/internal/dispatch/lifecycle/runner"
@@ -52,6 +53,11 @@ type AttachRequest struct {
 type KeyRequest struct {
 	Session string `json:"session"`
 	Pod     string `json:"pod"`
+	// AgeMS is how long ago, in milliseconds, the key was pressed, as
+	// the terminal's own clock (monotonic) says as it sends it: the
+	// dispatcher dates the key back by it, and refuses one older than
+	// records.KeyFor (ADR new-root-giver).
+	AgeMS int64 `json:"age_ms"`
 }
 
 // Attached is where the session is, and, once its pod is there, whether
@@ -135,7 +141,7 @@ func (s *Server) sessionKey(_ http.ResponseWriter, r *http.Request, _ Role) (any
 	if c.Host {
 		by = "place/" + c.Agent
 	}
-	switch err := s.Lifecycle.Pressed(r.Context(), req.Session, req.Pod, by); {
+	switch err := s.Lifecycle.Pressed(r.Context(), req.Session, req.Pod, by, time.Duration(req.AgeMS)*time.Millisecond); {
 	case errors.Is(err, records.ErrForbidden), errors.Is(err, records.ErrNotFound):
 		return nil, fmt.Errorf("%w: %v", errForbidden, err)
 	case err != nil:

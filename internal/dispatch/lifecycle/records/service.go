@@ -20,9 +20,11 @@ import (
 type Service struct {
 	Store Store
 	Now   func() time.Time
-	// KeyWait is how long a typed prompt at a terminal he went to waits
-	// for its key (ADR new-root-giver); zero: KeyWait.
-	KeyWait time.Duration
+	// AwaitingTurn and ConfirmTurn read and confirm a session's typed
+	// turn that awaits a key of its terminal (messaging's AwaitingTurn
+	// and ConfirmTyped; ADR new-root-giver). Nil: no turn awaits one.
+	AwaitingTurn func(ctx context.Context, session string) (at time.Time, root string, ok bool, err error)
+	ConfirmTurn  func(ctx context.Context, session string, at time.Time, root string) (bool, error)
 	// Creators are the agents that may create top-level tasks on the
 	// owner's behalf, each with how many in a day and how many of those
 	// for the strongest model: the grant of addsItems and addsHardItems
