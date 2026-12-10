@@ -167,7 +167,7 @@ case "${1:-}" in
     echo "$id" | grep -qE '^[A-Za-z0-9._-]*$' || { echo "agent-open: a conversation's id is letters, digits, dots, dashes and underscores" >&2; exit 1; }
     echo "$model" | grep -qE '^[][A-Za-z0-9._:-]*$' || { echo "agent-open: a model is letters, digits and ._:[]-" >&2; exit 1; }
     [ -d "$dir" ] || { echo "agent-open: $name: its directory $dir is gone" >&2; exit 5; }
-    # Taking turns with carman go opening a closed session (its lock): a
+    # Taking turns with the owner's machine opening a closed session (its lock): a
     # window one of them made is not made again.
     marks="${AGENT_ATTACH_DIR:-/tmp/agent-attach}"
     mkdir -p "$marks" && exec 9>"$marks/reopen.lock"
