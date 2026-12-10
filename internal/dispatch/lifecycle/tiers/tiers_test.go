@@ -21,6 +21,8 @@ type store struct {
 	// afterList runs once after Sessions lists, as if between a tick's
 	// read and its step.
 	afterList func()
+	// lists counts the calls of Sessions.
+	lists int
 }
 
 func newStore(ss ...Session) *store {
@@ -50,6 +52,7 @@ func clone(s Session) Session {
 func (st *store) Sessions(_ context.Context, tier string) ([]Session, error) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
+	st.lists++
 	var out []Session
 	for _, s := range st.sessions {
 		if tier == "" || s.Tier == tier {

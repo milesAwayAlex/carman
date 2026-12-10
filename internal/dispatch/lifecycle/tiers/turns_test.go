@@ -142,7 +142,9 @@ func TestR6_ArchivesAndForgetsWaitTheirTurn(t *testing.T) {
 
 // R6: a restore goes first: a wake waits for it. Past the places, a wake's
 // restore waits, on record, ahead of every copy that waited longer; the
-// wake has its volume once its restore has run.
+// wake is told so at once (review S1: the dispatcher starts one task at a
+// time), Run starts the restore in its turn, and the wake, asking again,
+// has its volume once its restore has run.
 func TestR6_ARestoreGoesFirst(t *testing.T) {
 	r, st, rn, c := setup(hot(finished, id(sidA)), hot(finished, id(sidB)), hot(finished, id(sidX), coldCopy))
 	rn.onResult = func(name string) {
@@ -155,21 +157,13 @@ func TestR6_ARestoreGoesFirst(t *testing.T) {
 	copyA := rn.last(t, "copy-")
 	c.add(time.Minute)
 
-	type result struct {
-		vol string
-		err error
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	if _, err := r.Ensure(ctx, sidX); !errors.Is(err, ErrTurn) || !strings.Contains(err.Error(), "since 2026-12-05T08:57:00Z") {
+		t.Fatalf("a wake while the place is taken: %v", err)
 	}
-	woken := make(chan result, 1)
-	go func() {
-		vol, err := r.Ensure(context.Background(), sidX)
-		woken <- result{vol, err}
-	}()
-	deadline := time.Now().Add(5 * time.Second)
-	for len(st.eventsOf(KindWaiting)) < 2 {
-		if time.Now().After(deadline) {
-			t.Fatalf("the restore did not wait: %v", st.kinds())
-		}
-		time.Sleep(time.Millisecond)
+	if w := st.eventsOf(KindWaiting); len(w) != 2 {
+		t.Fatalf("the restore did not wait: %v", st.kinds())
 	}
 	if d := st.detail(KindWaiting); d["op"] != OpRestore {
 		t.Fatalf("the restore's wait: %v", d)
@@ -180,17 +174,27 @@ func TestR6_ARestoreGoesFirst(t *testing.T) {
 	if s := st.get(t, sidX); s.Tier != TierCold || s.Tiering == nil || s.Tiering.Wait != OpRestore {
 		t.Fatalf("the wake's restore on record: %+v", s.Tiering)
 	}
+	// Asked again while it waits: said at once, before a poll, and with no
+	// session's record but its own read.
+	lists := st.lists
+	r.Params.Poll = time.Hour
+	began := time.Now()
+	if _, err := r.Ensure(ctx, sidX); !errors.Is(err, ErrTurn) || time.Since(began) > time.Second || st.lists != lists {
+		t.Fatalf("a wake asking again: %v, in %s, %d lists", err, time.Since(began), st.lists-lists)
+	}
+	r.Params.Poll = time.Millisecond
+	if w := st.eventsOf(KindWaiting); len(w) != 2 {
+		t.Fatalf("the wait said again: %v", w)
+	}
 
 	// A's copy ends: the restore, not B's copy that waited longer.
 	rn.finish(copyA, 0, saidJSON(copyA, "5e5e", ""))
 	tick(t, r)
-	select {
-	case got := <-woken:
-		if got.err != nil || got.vol != "session-"+sidX+"-1" {
-			t.Fatalf("the wake: %q %v", got.vol, got.err)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("the wake did not get its volume")
+	if n := len(jobsOf(rn, "restore-")); n != 1 {
+		t.Fatalf("the restore was not started in its turn: %v", rn.made)
+	}
+	if vol, err := r.Ensure(ctx, sidX); err != nil || vol != "session-"+sidX+"-1" {
+		t.Fatalf("the wake: %q %v", vol, err)
 	}
 	if n := len(jobsOf(rn, "copy-")); n != 1 {
 		t.Fatalf("B's copy started before the restore: %v", rn.made)
@@ -215,9 +219,7 @@ func TestR6_TheQueueOutlivesARestart(t *testing.T) {
 	tick(t, r) // A copies, C waits
 	c.add(10 * time.Minute)
 	tick(t, r) // B waits, behind C
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
-	defer cancel()
-	if _, err := r.Ensure(ctx, sidX); !errors.Is(err, context.DeadlineExceeded) {
+	if _, err := r.Ensure(context.Background(), sidX); !errors.Is(err, ErrTurn) {
 		t.Fatalf("a wake while the place is taken: %v", err)
 	}
 	if s := st.get(t, sidX); s.Tiering == nil || s.Tiering.Wait != OpRestore {
@@ -249,9 +251,7 @@ func TestR6_AWaitingRestoreWithNoVolumeLetsGo(t *testing.T) {
 	r, st, rn, c := setup(hot(finished, id(sidA)), hot(finished, id(sidB)), hot(finished, id(sidX), coldCopy))
 	c.add(56 * time.Minute)
 	tick(t, r)
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
-	defer cancel()
-	if _, err := r.Ensure(ctx, sidX); !errors.Is(err, context.DeadlineExceeded) {
+	if _, err := r.Ensure(context.Background(), sidX); !errors.Is(err, ErrTurn) {
 		t.Fatal(err)
 	}
 	rn.mu.Lock()
@@ -268,6 +268,61 @@ func TestR6_AWaitingRestoreWithNoVolumeLetsGo(t *testing.T) {
 	tick(t, r)
 	if copies := jobsOf(rn, "copy-"); len(copies) != 2 || !strings.Contains(copies[1], sidB) {
 		t.Fatalf("B: %v", copies)
+	}
+}
+
+// R6, review S2: a restore that waits for a session that has ended since
+// (its task finished or was cancelled: no wake waits for it) is let go of,
+// on record, and not run: it holds no place, and the copy behind it runs.
+// The session resumed for a follow-up, its wake asks again.
+func TestR6_AnEndedSessionsRestoreLetsGo(t *testing.T) {
+	r, st, rn, c := setup(hot(finished, id(sidA)), hot(finished, id(sidB)), hot(finished, id(sidX), coldCopy))
+	c.add(56 * time.Minute)
+	tick(t, r) // A copies, B waits
+	if _, err := r.Ensure(context.Background(), sidX); !errors.Is(err, ErrTurn) {
+		t.Fatal(err)
+	}
+	st.mu.Lock()
+	x := st.sessions[sidX]
+	x.Ended = true
+	st.sessions[sidX] = x
+	st.mu.Unlock()
+	if !orphanRestore(x) || restoreWanted(x) || Due(x, c.now(), r.Params) == OpRestore {
+		t.Fatalf("an ended session's restore still wanted: %+v", x.Tiering)
+	}
+	if q := newTurns([]Session{x}, 1); len(q.restores) != 0 {
+		t.Fatalf("an ended session's restore holds a place: %+v", q)
+	}
+	if ok, why := newTurns([]Session{x}, 1).may(st.get(t, sidB), OpCopy, c.now()); !ok {
+		t.Fatalf("a copy behind an ended session's restore: %q", why)
+	}
+	copyA := rn.last(t, "copy-")
+	rn.finish(copyA, 0, saidJSON(copyA, "5e5e", ""))
+	tick(t, r)
+	if n := len(jobsOf(rn, "restore-")); n != 0 {
+		t.Fatalf("an ended session was restored: %v", rn.made)
+	}
+	if copies := jobsOf(rn, "copy-"); len(copies) != 2 || !strings.Contains(copies[1], sidB) {
+		t.Fatalf("B, not behind the ended session's restore: %v", copies)
+	}
+	if s := st.get(t, sidX); s.Tier != TierCold || s.Tiering == nil || s.Tiering.Wait != "" || len(st.eventsOf(KindWaitEnded)) != 1 {
+		t.Fatalf("the ended session's restore still waits: %+v %v", s.Tiering, st.kinds())
+	}
+	tick(t, r)
+	if n := len(st.eventsOf(KindWaitEnded)); n != 1 {
+		t.Fatalf("let go of %d times", n)
+	}
+	// Resumed for a follow-up: its wake asks anew, and waits behind B.
+	st.mu.Lock()
+	x = st.sessions[sidX]
+	x.Ended = false
+	st.sessions[sidX] = x
+	st.mu.Unlock()
+	if _, err := r.Ensure(context.Background(), sidX); !errors.Is(err, ErrTurn) {
+		t.Fatalf("the follow-up's wake: %v", err)
+	}
+	if s := st.get(t, sidX); !restoreWanted(s) || !s.Tiering.Waiting.Equal(c.now()) {
+		t.Fatalf("the follow-up's restore: %+v", s.Tiering)
 	}
 }
 

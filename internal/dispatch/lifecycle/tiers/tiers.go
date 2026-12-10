@@ -90,6 +90,10 @@ const (
 	// restore goes first; said once, when it begins to wait. Not a
 	// failure: no try is counted.
 	KindWaiting = "waiting"
+	// KindWaitEnded: a restore that waited its turn, let go of as its
+	// session ended meanwhile (its task finished or was cancelled): it is
+	// not run for no one.
+	KindWaitEnded = "waiting.ended"
 )
 
 // Params are the lifecycle's times and sizes (the chart's sessions: block).
@@ -201,7 +205,7 @@ func (p Params) Check() error {
 	case strings.TrimSpace(p.CompactInput) == "":
 		return errors.New("sessions: compactInput is empty")
 	case p.TierJobs < 0:
-		return errors.New("sessions: tierJobs is 1 or more")
+		return errors.New("sessions: tierJobs is 0 or more (0 is 1)")
 	}
 	return nil
 }
@@ -553,9 +557,32 @@ func waitingSince(s Session, op string) time.Time {
 }
 
 // restoreWanted: a wake asked for the session's restore, which waits its
-// turn on the store.
+// turn on the store. Not once the session has ended (its task finished, or
+// went on in a new session): no wake waits for it, and it holds no place.
+// A follow-up resumes it, and its wake asks again.
 func restoreWanted(s Session) bool {
-	return (s.Tier == TierCold || s.Tier == TierArchive) && !waitingSince(s, OpRestore).IsZero()
+	return (s.Tier == TierCold || s.Tier == TierArchive) && !s.Ended && !waitingSince(s, OpRestore).IsZero()
+}
+
+// orphanRestore: a restore waited its turn for a session that has ended
+// since; it is let go of (letGoOrphan).
+func orphanRestore(s Session) bool {
+	return s.Ended && s.Tiering != nil && s.Tiering.Op == OpNone && s.Tiering.Wait == OpRestore
+}
+
+// letGoOrphan clears, on record, the wait of a restore whose session ended
+// while it waited: it is not run, ahead of the store's other steps, for no
+// one.
+func (r *Reconciler) letGoOrphan(ctx context.Context, s Session) error {
+	_, err := r.Store.Change(ctx, s.ID, KindWaitEnded, map[string]any{"op": OpRestore, "why": "the session ended: no wake waits for it"},
+		func(c *Session) error {
+			if !orphanRestore(*c) {
+				return errStale
+			}
+			c.Tiering.Wait, c.Tiering.Waiting = "", time.Time{}
+			return nil
+		})
+	return err
 }
 
 // queueOrder is the order steps are let start in: a restore wanted first,
@@ -717,6 +744,9 @@ func tries(s Session) int {
 // on the store only in its turn (q, under Reconciler.slots).
 func (r *Reconciler) start(ctx context.Context, s Session, q *turns) error {
 	now := r.now()
+	if orphanRestore(s) {
+		return r.letGoOrphan(ctx, s)
+	}
 	switch Due(s, now, r.Params) {
 	case OpCompact:
 		return r.compact(ctx, s, now)
@@ -1268,6 +1298,18 @@ const restoreFailed = "restore failed: "
 // ErrNoCopy: a cold or archived session whose record has no copy.
 var ErrNoCopy = errors.New("the session is cold or archived and its record has no copy")
 
+// ErrTurn: a wake's restore waits its turn on the store, on record
+// (Params.TierJobs steps run, or a restore asked before it goes first).
+// Ensure says so at once, rather than wait for it: the dispatcher starts
+// one task at a time. Run starts the restore in its turn; the wake asks
+// again.
+var ErrTurn = errors.New("its restore waits its turn on the store")
+
+// turnErr is ErrTurn for s, with since when it waits.
+func turnErr(s Session) error {
+	return fmt.Errorf("%w, since %s", ErrTurn, waitingSince(s, OpRestore).UTC().Format(time.RFC3339))
+}
+
 // inFlight says a step that takes away what a wake restores from is
 // running: an archive (the cold copy) or a forget (the archive).
 func inFlight(s Session) bool {
@@ -1277,8 +1319,10 @@ func inFlight(s Session) bool {
 // Ensure gives the volume a session is to be woken on: at once for one
 // that has its volume, after restoring its copy to a new volume for one
 // that is cold or archived. It waits for the restore until ctx ends; the
-// restore goes on without it, and Run finishes it. A copy being made of a
-// session that is woken is abandoned, and its volume kept.
+// restore goes on without it, and Run finishes it. A restore that waits
+// its turn on the store is not waited for: Ensure returns ErrTurn at once,
+// and Run starts it in its turn. A copy being made of a session that is
+// woken is abandoned, and its volume kept.
 func (r *Reconciler) Ensure(ctx context.Context, id string) (string, error) {
 	l := r.lock(id)
 	l.Lock()
@@ -1365,16 +1409,21 @@ func (r *Reconciler) Ensure(ctx context.Context, id string) (string, error) {
 		l.Unlock()
 		return "", fmt.Errorf("the %s, and is tried again from %s", s.Tiering.LastError,
 			s.Tiering.Started.Add(backoff(s.Tiering.Tries)).UTC().Format(time.RFC3339))
+	case restoreWanted(s):
+		// Asked for at an earlier wake, it waits its turn, on record: Run
+		// starts it. Said at once, with no other session's record read.
+		l.Unlock()
+		return "", turnErr(s)
 	case s.Tiering == nil || s.Tiering.Op != OpRestore:
 		// In its turn on the store, a restore before any other step; past
-		// the places, it waits, on record, and is started here or by Run.
+		// the places, it waits, on record, and Run starts it in its turn.
 		if err := r.restoreAsked(ctx, s, now); err != nil {
 			l.Unlock()
 			return "", err
 		}
 	}
 	l.Unlock()
-	for polls := 1; ; polls++ {
+	for {
 		s, err := r.Store.Session(ctx, id)
 		if err != nil {
 			return "", err
@@ -1387,19 +1436,8 @@ func (r *Reconciler) Ensure(ctx context.Context, id string) (string, error) {
 			if vol, done, err := r.restoreWatch(ctx, s); err != nil || done {
 				return vol, err
 			}
-		case restoreWanted(s) && polls%turnPolls != 0:
-			// Its turn is asked for every turnPolls polls (each reads every
-			// session's record), and at Run's every look.
 		case restoreWanted(s):
-			l.Lock()
-			s, err := r.Store.Session(ctx, id)
-			if err == nil && restoreWanted(s) {
-				err = r.restoreAsked(ctx, s, r.now())
-			}
-			l.Unlock()
-			if err != nil {
-				return "", err
-			}
+			return "", turnErr(s)
 		default:
 			why := "the restore failed"
 			if s.Tiering != nil && s.Tiering.LastError != "" {
@@ -1414,10 +1452,6 @@ func (r *Reconciler) Ensure(ctx context.Context, id string) (string, error) {
 		}
 	}
 }
-
-// turnPolls: a wake's restore that waits its turn asks for it again every
-// so many polls.
-const turnPolls = 5
 
 func (r *Reconciler) poll() time.Duration {
 	if r.Params.Poll > 0 {

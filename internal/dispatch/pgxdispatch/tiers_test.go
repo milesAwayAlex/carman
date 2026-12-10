@@ -122,6 +122,9 @@ func TestR6StoreTurnsOutliveARestartOnPostgres(t *testing.T) {
 	c := session("c", func(*records.Session) {})
 	x := session("x", func(rs *records.Session) {
 		rs.Tier, rs.Volume, rs.Cold = records.TierCold, "", &records.Copy{Repository: "s3:x", Snapshot: "5e5e", At: base}
+		// Resumed for a follow-up, as a woken session of a finished task
+		// is: an ended session's restore is let go of (review S2).
+		rs.Ended, rs.EndReason = time.Time{}, ""
 	})
 	jobs := &storeJobs{results: map[string]tiers.JobResult{}}
 	p := tiers.Defaults()
@@ -146,9 +149,7 @@ func TestR6StoreTurnsOutliveARestartOnPostgres(t *testing.T) {
 	secondWaited := now()
 	add(10 * time.Minute)
 	tick(r) // b waits, behind
-	wctx, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
-	defer cancel()
-	if _, err := r.Ensure(wctx, x); !errors.Is(err, context.DeadlineExceeded) {
+	if _, err := r.Ensure(ctx, x); !errors.Is(err, tiers.ErrTurn) {
 		t.Fatalf("a wake while the place is taken: %v", err)
 	}
 	inst.Kill()
