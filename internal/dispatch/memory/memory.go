@@ -39,6 +39,7 @@ type task struct {
 	notStarted bool
 	submitted  time.Time
 	lapsed     bool // task.after-lapsed was emitted
+	retried    int  // task.retrying events recorded
 }
 
 type schedule struct {
@@ -341,6 +342,15 @@ func (d *Dispatcher) finished(r dispatch.Record) {
 		t.waitAfter = r.Seq
 		d.transition(dispatch.TypeWaiting, t.spec.ID, name, dispatch.Transition{Attempt: name, Event: r.ID, Wait: &w})
 	default:
+		if t.retried < t.spec.Retries {
+			w := dispatch.RetryWait(t.spec, time.Now())
+			t.retried++
+			t.state = dispatch.Waiting
+			t.wait = &w
+			t.waitAfter = r.Seq
+			d.transition(dispatch.TypeRetrying, t.spec.ID, name, dispatch.Transition{Attempt: name, Event: r.ID, Wait: &w})
+			return
+		}
 		t.state = dispatch.Failed
 		d.transition(dispatch.TypeFailed, t.spec.ID, name, dispatch.Transition{Attempt: name, Event: r.ID})
 	}

@@ -354,6 +354,9 @@ func (n *Notifier) handle(ctx context.Context, r dispatch.Record) error {
 	if err := n.Log.Submit(ctx, dispatch.TaskSpec{
 		ID: TaskID(r.ID), Class: n.Class, Priority: 1000, Payload: payload,
 		AttemptTimeout: 10 * time.Minute,
+		// A notice outlasts what fails it for a while: the egress proxy's
+		// restart (connection refused), the node's pressure.
+		Retries: Retries, RetryAfter: RetryAfter,
 	}); err != nil {
 		return err
 	}
@@ -363,6 +366,13 @@ func (n *Notifier) handle(ctx context.Context, r dispatch.Record) error {
 	data, _ := json.Marshal(given)
 	return n.Log.Emit(ctx, dispatch.Event{ID: TypeSent + "/" + r.ID, Type: TypeSent, Source: Source, Subject: r.Subject, Data: data})
 }
+
+// A notice's task is tried again Retries times, RetryAfter apart, when an
+// attempt fails.
+const (
+	Retries    = 3
+	RetryAfter = 2 * time.Minute
+)
 
 func (n *Notifier) isNotice(taskID string) bool { return strings.HasPrefix(taskID, "notice/") }
 
@@ -389,7 +399,7 @@ func (n *Notifier) Compose(ctx context.Context, r dispatch.Record) (Notice, bool
 			return no, false
 		}
 		if j.Template == n.Class || n.isNotice(j.Task) {
-			n.Logger.Error("a notice could not be sent", "job", j.Job, "task", j.Task, "reason", j.Reason)
+			n.Logger.Error("a notice could not be sent; the dispatcher tries it again while its retries last", "job", j.Job, "task", j.Task, "reason", j.Reason)
 			return no, false
 		}
 		// A program that reports its own failure did, if it ended on its

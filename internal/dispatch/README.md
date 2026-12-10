@@ -79,7 +79,14 @@ once; work submitted through one is visible and finished through the other.
 
 - **Attempt names are fixed by the contract**: `task#n`
   (`dispatch.AttemptName`). The number goes up only when a waiting task is
-  woken. There is no automatic retry: failed is final, so is overran.
+  woken. Failed is final, so is overran, unless the task asks to be
+  tried again (ADR new-retries): a spec's `Retries` (at most
+  `MaxRetries`) and `RetryAfter`. A failed attempt (an outcome failed or
+  malformed) with retries left is then recorded as `task.retrying`, and
+  the task waits `RetryAfter` for `task.retry` about it, which nothing
+  emits, so its deadline wakes the next attempt. Retries are counted by
+  the `task.retrying` events. An overrun is never tried again: its work
+  may still be running.
 - **A finished event names its attempt** (`Finished.Attempt`). Otherwise a
   late or repeated finished event of attempt 1 could end attempt 2. One for
   any attempt but the current one, or for a task that is waiting or final,
@@ -108,8 +115,9 @@ once; work submitted through one is visible and finished through the other.
   suite checks both the ID and that no transition appears twice under any
   ID.
 - **An overrun records two events**, `task.overran` (the notice) then
-  `task.failed` (the transition), in one step. Every failure, whatever its
-  cause, is a `task.failed`.
+  `task.failed` (the transition), in one step. Every failure that ends a
+  task, whatever its cause, is a `task.failed`; one that is tried again is
+  a `task.retrying`.
 - **`StartBy` applies to the first attempt only**; the attempt timeout to
   every attempt, counted from its `task.started`.
 - **A task held by admission does not block the tasks after it.** The next

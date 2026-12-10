@@ -25,6 +25,7 @@ var tests = []test{
 	{"R7_ReasonIsTheLastConsideration", false, testReasonAtLimit},
 	{"R7_PoolsCountedApart", false, testPools},
 	{"Overrun", false, testOverrun},
+	{"R6_FailedTaskTriedAgain", false, testRetry},
 	{"NotStartedInTime", false, testNotStarted},
 	{"After", false, testAfter},
 	{"AfterLapses", false, testAfterLapses},
@@ -612,5 +613,78 @@ func testAfterLapses(t *testing.T, f Factory) {
 	}
 	e.waitEvent(d, tid(dispatch.TypeStarted, "next", attempt("next", 1)), react)
 	e.wantTransitions(d, "next", dispatch.TypeSubmitted, dispatch.TypeAfterLapsed, dispatch.TypeStarted+" next#1")
+	e.check(d)
+}
+
+// testRetry: a task given retries is tried again after a failed attempt,
+// RetryAfter later, as a woken attempt, until they are spent; one that then
+// succeeds is done. An overrun is not tried again, and a spec that asks for
+// retries without a wait, or too many, is refused.
+func testRetry(t *testing.T, f Factory) {
+	e := newEnv(t, f, 4)
+	d := e.open("b1")
+	c, cancel := ctx()
+	defer cancel()
+	for _, bad := range []struct {
+		n     int
+		after time.Duration
+	}{{1, 0}, {0, time.Second}, {-1, time.Second}, {dispatch.MaxRetries + 1, time.Second}} {
+		s := spec("bad", 0)
+		s.Retries, s.RetryAfter = bad.n, bad.after
+		if err := d.Submit(c, s); !errors.Is(err, dispatch.ErrInvalid) {
+			t.Errorf("retries %d after %s: submit says %v", bad.n, bad.after, err)
+		}
+	}
+
+	s := spec("flaky", 0)
+	s.Retries, s.RetryAfter = 2, time.Second
+	e.submit(d, s)
+	for n := 1; n <= 3; n++ {
+		call := e.waitCall(attempt("flaky", n))
+		if n > 1 && (call.attempt.Wake == nil || call.attempt.Wake.Event != nil || call.attempt.Wake.Wait.Type != dispatch.TypeRetry ||
+			call.attempt.Wake.Wait.Subject != "flaky") {
+			t.Errorf("attempt %d was told %+v", n, call.attempt.Wake)
+		}
+		e.waitEvent(d, tid(dispatch.TypeStarted, "flaky", attempt("flaky", n)), react)
+		e.finish(d, attempt("flaky", n), dispatch.OutcomeFailed, nil)
+		if n == 3 {
+			break
+		}
+		r := e.waitEvent(d, tid(dispatch.TypeRetrying, "flaky", attempt("flaky", n)), react)
+		st := e.waitState(d, "flaky", dispatch.Waiting)
+		if st.Reason.Kind != dispatch.ReasonWaiting || st.Reason.Wait == nil || st.Reason.Wait.Type != dispatch.TypeRetry {
+			t.Errorf("a task to be tried again: %+v", st)
+		}
+		next := e.waitEvent(d, tid(dispatch.TypeStarted, "flaky", attempt("flaky", n+1)), react)
+		if gap := next.Time.Sub(r.Time); gap < time.Second-clockSkew {
+			t.Errorf("attempt %d started %s after attempt %d failed, before RetryAfter", n+1, gap, n)
+		}
+	}
+	e.waitState(d, "flaky", dispatch.Failed)
+	e.wantTransitions(d, "flaky", dispatch.TypeSubmitted,
+		dispatch.TypeStarted+" flaky#1", dispatch.TypeRetrying+" flaky#1", dispatch.TypeWoken+" flaky#1",
+		dispatch.TypeStarted+" flaky#2", dispatch.TypeRetrying+" flaky#2", dispatch.TypeWoken+" flaky#2",
+		dispatch.TypeStarted+" flaky#3", dispatch.TypeFailed+" flaky#3")
+	time.Sleep(1500 * time.Millisecond)
+	e.expectNoCall(attempt("flaky", 4), 0)
+
+	// One that succeeds on its second attempt is done.
+	s = spec("again", 0)
+	s.Retries, s.RetryAfter = 3, time.Second
+	e.submit(d, s)
+	e.waitEvent(d, tid(dispatch.TypeStarted, "again", attempt("again", 1)), react)
+	e.finish(d, attempt("again", 1), dispatch.OutcomeFailed, nil)
+	e.waitEvent(d, tid(dispatch.TypeStarted, "again", attempt("again", 2)), react)
+	e.finish(d, attempt("again", 2), dispatch.OutcomeDone, nil)
+	e.waitState(d, "again", dispatch.Done)
+
+	// An overrun's work may still be running: it is not tried again.
+	s = spec("slow", 0)
+	s.AttemptTimeout, s.Retries, s.RetryAfter = time.Second, 1, time.Second
+	e.submit(d, s)
+	e.waitEvent(d, tid(dispatch.TypeOverran, "slow", attempt("slow", 1)), react)
+	e.waitState(d, "slow", dispatch.Failed)
+	time.Sleep(1500 * time.Millisecond)
+	e.expectNoCall(attempt("slow", 2), 0)
 	e.check(d)
 }

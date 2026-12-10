@@ -221,6 +221,7 @@ spec:
         runAsGroup: 10001
         {{- if $renewals }}
         fsGroup: 10001
+        fsGroupChangePolicy: OnRootMismatch
         {{- end }}
         seccompProfile: {type: RuntimeDefault}
       {{- if $renewals }}

@@ -127,6 +127,11 @@ func TestR10Notices(t *testing.T) {
 	if err != nil || p.Env["TASK_TITLE"] != "agent-z did not run" {
 		t.Errorf("payload %+v, %v", p, err)
 	}
+	// A notice outlasts the egress proxy's restart: its task is tried again
+	// three times, a minute or more apart, and the dispatcher takes it.
+	if s := f.submitted[0]; s.Retries != 3 || s.RetryAfter < time.Minute || s.Check() != nil {
+		t.Errorf("the notice's task is tried again %d times, %s apart: %v", s.Retries, s.RetryAfter, s.Check())
+	}
 }
 
 // TestR10AMessageToTheOwnerSaysWhatItIsAbout: the notice for a message to

@@ -1,0 +1,53 @@
+# new-retries: A task may ask to be tried again after a failed attempt, and a notice does
+
+Status: Proposed (2026-12-10). Adds to ADR 0039 (the dispatcher's
+contract, where failed was final) and ADR 0043 (the dispatcher's notices).
+
+## Context
+
+The dispatcher's contract had no automatic retry: an attempt that failed
+ended its task. Most of the dispatcher's work is right to be so: a
+routine's run that failed is a notice to the owner, and its schedule
+starts the next one.
+
+A notice is not. It is one task of class `notify` per event, whose Job
+runs the installation's `notify-owner` through the egress proxy. A
+deploy restarts the proxy, and a notice sent meanwhile is refused its
+connection: the Job fails (`BackoffLimitExceeded`, its limit being 0),
+and the notice is never sent. Nothing tells the owner of a notice that
+failed: the dispatcher only logs it, since a notice of a failed notice
+would go the same way.
+
+A Job's own `backoffLimit` would try the pod again within seconds (10,
+20, 40), sooner than a proxy that drains for up to 40 seconds may be back,
+and a loop in the pod's command would not outlast the pod itself (evicted,
+its node short of disk).
+
+## Decision
+
+A task may ask to be tried again: `retries`, how many times more (at most
+10), and `retry_after`, how long it waits first, together. An attempt
+whose `task.finished` says failed, while its task has retries left, does
+not end the task: the dispatcher records `task.retrying` (keyed by the
+attempt, with the finished event and the wait) and the task waits, as a
+task that asked to wait does, for an event `task.retry` about it, which
+nothing emits, until `retry_after` has passed; then its next attempt
+starts as a woken one does, through the limit and admission. Once the
+retries are spent, a failed attempt ends the task as before. An overrun is
+not tried again: the dispatcher never heard that its work ended, and it
+may still be running.
+
+The retries are counted by the `task.retrying` events, which the log keeps
+while the task is not ended; nothing new is kept in the tasks' table.
+
+A notice's task asks for three retries, two minutes apart: one that fails
+for a proxy's restart or a node's pressure is sent within about six
+minutes. A notice sent and then failed (an answer lost after the post) may
+reach the owner twice; one never sent is worse.
+
+## Consequences
+
+- A notice outlasts a deploy's restart of the egress proxy.
+- `task.failed` is no longer every failed attempt: a failed attempt that
+  is tried again is a `task.retrying`.
+- Other classes are as before; a submitter that wants retries asks.

@@ -366,9 +366,10 @@ spec:
     # download runs) and nothing that runs beside them (a hook, a probe,
     # a sidecar); its volumes by name and kind, the configuration by
     # name; no token; no process namespace shared between its steps; the
-    # template's user, group and file group, its containers' locked-down
-    # security context, no working directory or termination message file
-    # of its own (which the runtime would make on the volume), one pod;
+    # template's user, group, file group and when the volume is given to
+    # it, its containers' locked-down security context, no working
+    # directory or termination message file of its own (which the runtime
+    # would make on the volume), one pod;
     # its pod's labels and nothing more but the dispatcher's and the Job
     # controller's (no agent's, which would give the binary smoke runs an
     # agent's name at the proxy, the meter and the dispatcher), the
@@ -394,6 +395,7 @@ spec:
          has(variables.spec.securityContext.runAsUser) && variables.spec.securityContext.runAsUser == 10001 &&
          has(variables.spec.securityContext.runAsGroup) && variables.spec.securityContext.runAsGroup == 10001 &&
          has(variables.spec.securityContext.fsGroup) && variables.spec.securityContext.fsGroup == 10001 &&
+         has(variables.spec.securityContext.fsGroupChangePolicy) && variables.spec.securityContext.fsGroupChangePolicy == "OnRootMismatch" &&
          has(variables.spec.securityContext.seccompProfile) && variables.spec.securityContext.seccompProfile.type == "RuntimeDefault" &&
          !has(variables.spec.securityContext.appArmorProfile) && !has(variables.spec.securityContext.seLinuxOptions) &&
          !has(variables.spec.securityContext.sysctls) && !has(variables.spec.securityContext.supplementalGroups) &&

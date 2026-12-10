@@ -151,7 +151,8 @@ func (w *wtx) finished(r dispatch.Record) error {
 	}
 	var state dispatch.State
 	var attempt int
-	err := w.tx.QueryRow(w.ctx, `SELECT state, attempt FROM tasks WHERE id = $1`, r.Subject).Scan(&state, &attempt)
+	var specJSON []byte
+	err := w.tx.QueryRow(w.ctx, `SELECT state, attempt, spec FROM tasks WHERE id = $1`, r.Subject).Scan(&state, &attempt, &specJSON)
 	if err == pgx.ErrNoRows {
 		return nil
 	} else if err != nil {
@@ -186,6 +187,29 @@ func (w *wtx) finished(r dispatch.Record) error {
 			err = w.transition(dispatch.TypeWaiting, id, name, tr)
 		}
 	default: // failed, or a malformed outcome
+		var spec dispatch.TaskSpec
+		_ = json.Unmarshal(specJSON, &spec)
+		retried := 0
+		if spec.Retries > 0 {
+			err = w.tx.QueryRow(w.ctx, `SELECT count(*) FROM events WHERE type = $1 AND subject = $2`,
+				dispatch.TypeRetrying, id).Scan(&retried)
+			if err != nil {
+				return err
+			}
+		}
+		if retried < spec.Retries {
+			spec.ID = id
+			wait := dispatch.RetryWait(spec, w.now)
+			tr.Wait = &wait
+			_, err = w.exec(`UPDATE tasks SET state = 'waiting', attempt = $2, starting_by = NULL, wake = NULL,
+				wait = $3, wait_type = $4, wait_subject = $5, wait_deadline = $6, wait_after = $7,
+				reason = '', reason_detail = '' WHERE id = $1`,
+				id, attempt, mustJSON(wait), wait.Type, wait.Subject, wait.Deadline, r.Seq)
+			if err == nil {
+				err = w.transition(dispatch.TypeRetrying, id, name, tr)
+			}
+			return err
+		}
 		_, err = w.exec(`UPDATE tasks SET state = 'failed', attempt = $2, starting_by = NULL, wake = NULL,
 			reason = '', reason_detail = ''`+w.ended()+` WHERE id = $1`, id, attempt)
 		if err == nil {
