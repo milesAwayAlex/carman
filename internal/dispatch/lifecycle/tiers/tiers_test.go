@@ -157,6 +157,7 @@ type fakeRunner struct {
 	wakeErr     error
 	runErr      error
 	deleteErr   error
+	volumeErr   error // NewVolume's
 	nextVol     int
 	onResult    func(name string) // called when a result is read
 	objects     []Object
@@ -243,6 +244,9 @@ func (r *fakeRunner) VolumeJobResult(_ context.Context, name string) (JobResult,
 func (r *fakeRunner) NewVolume(_ context.Context, session string) (string, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.volumeErr != nil {
+		return "", r.volumeErr
+	}
 	r.nextVol++
 	v := fmt.Sprintf("session-%s-%d", session, r.nextVol)
 	r.volumes[v] = true

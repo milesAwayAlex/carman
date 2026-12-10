@@ -479,4 +479,52 @@ rest: wrong password restpw-123456; sas sv=2026&sig=sasvalue777
 token=tok-998877 access_token=at-556677" RESTIC_REST_PASSWORD=restpw-123456 AZURE_ACCOUNT_SAS='sv=2026&sig=sasvalue777')"
 ! echo "$r" | grep -q 'abcdef123456\|AKIAQQQ\|restpw-123456\|sasvalue777\|tok-998877\|at-556677' && echo "$r" | grep -q 'https://store.invalid/b/k?\*\*\* failed' ||
     fail "a token in an address's query or a variable the store takes was left in the reason: $r"
-echo "check-session-tier: copies, restores, archives and forgets as the reconciler needs; the archive runs nothing a repository names; a lock is waited for within the Job's time, a stale one removed; a stalled read-back is tried again, and a failure says why"
+# Few connections to the store (backup.connections): a copy to a store
+# restic reaches over the network opens at most BACKUP_CONNECTIONS (2 if not
+# set) at once, each kept alive for many requests; the same for the nightly
+# backup (backup-state), and for an S3 store the option names s3.
+p="$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
+mkdir "$t/rest" && : > "$t/conns"
+STORE_CONNECTIONS_LOG="$t/conns" python3 scripts/restic-store-stand-in.py "$t/rest" "$p" & store=$!
+trap 'kill "$store" 2>/dev/null || true; rm -rf "$t"' EXIT
+for _ in $(seq 50); do python3 -c 'import socket, sys; socket.create_connection(("127.0.0.1", int(sys.argv[1])), 1)' "$p" 2>/dev/null && break; sleep 0.1; done
+mkdir "$t/many" && head -c 40000000 /dev/urandom > "$t/many/big" && for i in $(seq 100); do echo "$i" > "$t/many/f$i"; done
+BACKUP_REPOSITORY="rest:http://127.0.0.1:$p/" RESTIC_CACHE_DIR="$t/rest-cache" tier copy "$k" "$k-n1" "$t/many" > "$t/n1.out" 2> "$t/n1.err" ||
+    fail "a copy to a store over the network failed: $(tail -n 2 "$t/n1.err")"
+most="$(awk '$1 == "open" && $3 > m { m = $3 } END { print m + 0 }' "$t/conns")"
+opened="$(grep -c '^open' "$t/conns")"
+carried="$(awk '$1 == "close" { n += $4 } END { print n + 0 }' "$t/conns")"
+[ "$most" -le 2 ] && [ "$most" -ge 1 ] && [ "$carried" -ge $((opened * 10)) ] ||
+    fail "a copy opened $most connections at once (2 at most), $opened in all for $carried requests (kept alive, ten each or more)"
+: > "$t/conns"
+BACKUP_CONNECTIONS=1 BACKUP_REPOSITORY="rest:http://127.0.0.1:$p/" RESTIC_CACHE_DIR="$t/rest-cache" tier copy "$k" "$k-n2" "$t/many" > /dev/null 2> "$t/n2.err" ||
+    fail "a copy with one connection failed: $(tail -n 2 "$t/n2.err")"
+most="$(awk '$1 == "open" && $3 > m { m = $3 } END { print m + 0 }' "$t/conns")"
+[ "$most" -eq 1 ] || fail "BACKUP_CONNECTIONS=1: $most connections at once"
+: > "$t/conns"
+# The backup as its job runs it, with nothing it could tell the owner by
+# (a failure calls notify-owner, from paths an agent's pod has): a copy of
+# it that names no such command, and no dispatcher to wait for.
+mkdir "$t/nobody" && printf '#!/bin/sh\nexit 0\n' > "$t/nobody/dispatcher" && chmod +x "$t/nobody/dispatcher"
+sed -e 's|/etc/agent/bin/notify-owner|/nonexistent/notify-owner|g' -e 's|/usr/local/lib/agent-notify/notify-owner|/nonexistent/notify-owner|g' \
+    -e 's|command -v notify-owner|false|' deploy/agent/backup-state > "$t/backup-state"
+! grep -q 'agent/bin\|agent-notify\|command -v notify' "$t/backup-state" || fail "the backup's copy could still tell the owner"
+env -i PATH="$t/nobody:$PATH" HOME="$t" TMPDIR="$t" RESTIC_PASSWORD="$RESTIC_PASSWORD" BACKUP_REPOSITORY="rest:http://127.0.0.1:$p/" \
+    BACKUP_ALSO='[{"name": "many", "command": ["cat", "'"$t/many/big"'"]}]' RESTIC_CACHE_DIR="$t/rest-cache" \
+    sh "$t/backup-state" > "$t/bs.out" 2>&1 || fail "the nightly backup to a store over the network failed: $(tail -n 3 "$t/bs.out")"
+most="$(awk '$1 == "open" && $3 > m { m = $3 } END { print m + 0 }' "$t/conns")"
+[ "$most" -le 2 ] && [ "$most" -ge 1 ] || fail "the nightly backup opened $most connections at once (2 at most): $(tail -n 3 "$t/bs.out")"
+kill "$store" 2>/dev/null || true
+mkdir "$t/argv" && printf '#!/bin/sh\necho "$*" >> "%s"\nexit 1\n' "$t/argv.log" > "$t/argv/restic" && chmod +x "$t/argv/restic"
+if PATH="$t/argv:$PATH" BACKUP_REPOSITORY=s3:https://store.invalid/b BACKUP_CONNECTIONS=3 quiet tier copy "$k" "$k-n3" "$t/many"; then
+    fail "a copy whose restic failed passed"
+fi
+grep -q -- '-o s3.connections=3 ' "$t/argv.log" && ! grep -v -- '-o s3.connections=3 ' "$t/argv.log" | grep -q . ||
+    fail "not every restic of a copy to S3 was given s3.connections: $(head -n 3 "$t/argv.log")"
+: > "$t/argv.log"
+PATH="$t/argv:$PATH" BACKUP_REPOSITORY="$t/repo" quiet tier copy "$k" "$k-n4" "$t/many" || true
+! grep -q -- '-o ' "$t/argv.log" || fail "a store in a directory was given a connections option: $(head -n 1 "$t/argv.log")"
+if BACKUP_CONNECTIONS=0 quiet tier list "$k" || BACKUP_CONNECTIONS=many quiet tier list "$k"; then
+    fail "a BACKUP_CONNECTIONS that is no number of connections was taken"
+fi
+echo "check-session-tier: copies, restores, archives and forgets as the reconciler needs; the archive runs nothing a repository names; a lock is waited for within the Job's time, a stale one removed; a stalled read-back is tried again, and a failure says why; restic opens few connections to the store, kept alive"

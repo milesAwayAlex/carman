@@ -312,6 +312,9 @@ func (r *Runner) waitingFor(s Session, reason dispatch.Reason) (string, int64) {
 	switch {
 	case s.Tiering != nil && s.Tiering.Op == "restore":
 		return "its volume is being restored from the store, since " + s.Tiering.Started.UTC().Format("15:04:05") + " UTC", bytes
+	case s.Tiering != nil && s.Tiering.Op == "" && s.Tiering.Wait == "restore":
+		return "its turn to be restored from the store (only so many copies and restores run at once; a restore goes first), since " +
+			s.Tiering.Waiting.UTC().Format("15:04:05") + " UTC", bytes
 	case reason.Kind == dispatch.ReasonLimit:
 		return "a place among " + r.placeWords(s.Profile), bytes
 	case reason.Kind == dispatch.ReasonStartFailed && strings.Contains(reason.Detail, "restor"):

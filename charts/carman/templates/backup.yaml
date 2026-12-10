@@ -89,6 +89,9 @@ spec:
                       optional: true
                 - name: BACKUP_KEEP
                   value: {{ .Values.backup.keep | quote }}
+                # Each restic's connections to the store.
+                - name: BACKUP_CONNECTIONS
+                  value: {{ .Values.backup.connections | default 2 | int | quote }}
                 {{- $also := .Values.backup.also }}
                 {{- if and .Values.dispatcher.enabled (not .Values.dispatcher.database.host) }}
                 # The dispatcher's database, as SQL: the service makes the dump

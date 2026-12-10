@@ -27,6 +27,8 @@
 #                       (for example: --keep-daily 30 --keep-weekly 12); all, if not set
 #   BACKUP_RETRY_LOCK   how long forget, prune and check wait for a lock another
 #                       holds (a session's tier Job, ADR 0099): 10m if not set
+#   BACKUP_CONNECTIONS  how many connections restic opens to a store it reaches
+#                       over the network: 2 if not set (restic keeps them alive)
 # A tree of files as a tar stream. Names in a stable order, so that restic,
 # which cuts a stream where its content says, finds last night's chunks
 # again and stores only what was added. A transcript is appended to line by
@@ -103,17 +105,30 @@ set -u
 [ -n "${BACKUP_REPOSITORY:-}" ] || { echo "backup-state: BACKUP_REPOSITORY must be set" >&2; exit 2; }
 [ -n "${RESTIC_PASSWORD:-}${RESTIC_PASSWORD_FILE:-}" ] || { echo "backup-state: RESTIC_PASSWORD must be set" >&2; exit 2; }
 export RESTIC_REPOSITORY="$BACKUP_REPOSITORY" RESTIC_CACHE_DIR="${RESTIC_CACHE_DIR:-/tmp/restic-cache}" CMEM_HOOK=off
+# Few connections to the store, as session-tier: in front of it may be a
+# forwarder that drops new connections when many come at once.
+store_opts=""
+conns="${BACKUP_CONNECTIONS:-2}"
+case "$conns" in "" | *[!0-9]*) echo "backup-state: BACKUP_CONNECTIONS must be a number, 1 or more: $conns" >&2; exit 2 ;; esac
+[ "$conns" -ge 1 ] || { echo "backup-state: BACKUP_CONNECTIONS must be a number, 1 or more: $conns" >&2; exit 2; }
+case "$RESTIC_REPOSITORY" in
+s3:* | gs:* | azure:* | b2:* | rest:* | swift:* | sftp:* | rclone:*) store_opts="-o ${RESTIC_REPOSITORY%%:*}.connections=$conns" ;;
+esac
+# shellcheck disable=SC2086 # store_opts is words
+restic() { command restic $store_opts "$@"; }
 # Every copy is made under one name, whichever pod made it, so that the
 # copies of one thing are told apart only by when they were made.
 from="${BACKUP_FROM:-cluster}"
 
 case "${1:-}" in
 list)
-    exec restic snapshots --host "$from" --compact
+    # shellcheck disable=SC2086
+    exec restic $store_opts snapshots --host "$from" --compact
     ;;
 dump)
     [ -n "${2:-}" ] || { echo "usage: backup-state dump NAME [COPY]" >&2; exit 2; }
-    exec restic dump --quiet --host "$from" --tag "$2" "${3:-latest}" "/$2"
+    # shellcheck disable=SC2086
+    exec restic $store_opts dump --quiet --host "$from" --tag "$2" "${3:-latest}" "/$2"
     ;;
 "") ;;
 *)

@@ -290,6 +290,8 @@ func TestR6_ResumedThroughTheRecords(t *testing.T) {
 	s = archivedTask("forgotten")
 	c.add(181 * 24 * time.Hour)
 	rn.onResult = nil
+	// The first session's copy, due as well, takes a place on the store.
+	r.Params.TierJobs = 2
 	tick(t, r)
 	name := rn.last(t, "forget-")
 	rn.finish(name, 0, saidJSON("", "a4a4a4a4", `,"forgot":"a4a4a4a4"`))

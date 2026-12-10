@@ -524,6 +524,9 @@ spec:
               value: {{ .archiveAfter | quote }}
             - name: DISPATCHER_SESSION_ARCHIVE_DAYS
               value: {{ .archiveDays | int | quote }}
+            # How many copies, restores, archives and forgets run at once.
+            - name: DISPATCHER_SESSION_TIER_JOBS
+              value: {{ .tierJobs | default 1 | int | quote }}
             - name: DISPATCHER_SESSION_HANDOVER_AT
               value: {{ .handover.compactions | int | quote }}
             - name: DISPATCHER_SESSION_HANDOVER_WAIT

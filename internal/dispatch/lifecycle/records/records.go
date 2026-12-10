@@ -487,6 +487,12 @@ type Tiering struct {
 	// Archive is the name an archive is kept under, the same in every try
 	// of it: a try that kept it finds it there (review H2).
 	Archive string `json:"archive,omitempty"`
+	// Wait is a step on the store (copy, restore, archive, forget) that
+	// waits its turn, with nothing in flight: only so many run at once
+	// (sessions.tierJobs). Waiting is when it began to wait, its place in
+	// the queue.
+	Wait    string    `json:"wait,omitempty"`
+	Waiting time.Time `json:"waiting,omitzero"`
 }
 
 // TaskFilter chooses tasks. Zero chooses those not finished.

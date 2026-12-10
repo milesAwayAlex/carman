@@ -44,6 +44,9 @@
 # own credential, as backup-state takes them (not for archive-reduce, which
 # refuses them); BACKUP_RETRY_LOCK, how long a command waits for a lock the
 # nightly backup holds (20m if not set, any duration restic takes);
+# BACKUP_CONNECTIONS, how many connections each restic opens to a store it
+# reaches over the network (2 if not set; restic keeps them alive between
+# requests);
 # SESSION_TIER_SECONDS, how long the Job may run (its activeDeadlineSeconds),
 # counted from JOB_STARTED_AT (when the dispatcher made the Job, in Unix
 # seconds; this script's start if not set): every restic command is ended
@@ -166,6 +169,16 @@ if s == "0":
 elif parts and "".join(n + u for n, u in parts) == s and all(n not in ("", ".") for n, _ in parts):
     print(int(sum(float(n) * unit[u] for n, u in parts)))' "$lock_wait")" || true
 [ -n "$lock_s" ] || fail_own "BACKUP_RETRY_LOCK must be a duration such as 20m, 1h30m or 0s: $lock_wait"
+# Few connections to the store: in front of it may be a forwarder that drops
+# new connections when many come at once (restic's default is five for each
+# restic). Only for a store reached over the network; none in archive-reduce.
+store_opts=""
+conns="${BACKUP_CONNECTIONS:-2}"
+case "$conns" in "" | *[!0-9]*) fail_own "BACKUP_CONNECTIONS must be a number, 1 or more: $conns" ;; esac
+[ "$conns" -ge 1 ] || fail_own "BACKUP_CONNECTIONS must be a number, 1 or more: $conns"
+case "${RESTIC_REPOSITORY:-}" in
+s3:* | gs:* | azure:* | b2:* | rest:* | swift:* | sftp:* | rclone:*) store_opts="-o ${RESTIC_REPOSITORY%%:*}.connections=$conns" ;;
+esac
 # The deadline counts from the Job's start, not this pod's: a pod may wait
 # for a node, its image or its volume (a volume taken from a lost node is
 # let go of after six minutes) before it runs at all.
@@ -215,7 +228,8 @@ restic() {
 run_restic() {  # LEFT ARG...: restic, ended after LEFT seconds unless LEFT is empty
     t_="$1"
     shift
-    set -- restic "$@"
+    # shellcheck disable=SC2086 # store_opts is words
+    set -- restic $store_opts "$@"
     [ -z "$t_" ] || set -- timeout -k 10 "$t_" "$@"
     [ -z "$stall_for" ] || set -- python3 -I -c "$stalled" "$stall_for" "$((wait_s + stall_for))" "restic $sub" "$@"
     command "$@"
@@ -679,7 +693,8 @@ PY
 
 case "$cmd" in
 list)
-    exec restic snapshots --host "$host" --tag "session=$session"
+    # shellcheck disable=SC2086
+    exec restic $store_opts snapshots --host "$host" --tag "session=$session"
     ;;
 forget)
     # Only this session's archive, as the record names it: a snapshot of

@@ -876,7 +876,7 @@ change in one transaction (`compact.due`, `compacted`, `compact.failed`,
 `cold.copying`, `cold`, `cold.failed`, `cold.abandoned`, `cold.forgotten`,
 `volume.deleted`, `restoring`, `restored`, `restore.failed`, `archiving`,
 `archived`, `archive.failed`, `archive.forgetting`, `archive.forgotten`,
-`archive.forget-failed`, `fresh`, and with no change `delete.refused`,
+`archive.forget-failed`, `fresh`, `waiting`, and with no change `delete.refused`,
 `swept`), and the step in flight is kept on the record
 (`Session.Tiering`), so a restart carries it on. The copies, restores and
 archives are Jobs from the suspended CronJob `session-tier` (the backup's
@@ -908,6 +908,24 @@ most 1600 bytes, on the failure's event and on the record
 15 minutes, doubling to six hours; a step not ended three hours after it
 began is failed, its Job ended. The times and sizes are the chart's
 `sessions:` block.
+
+Steps on the store take turns. Only `sessions.tierJobs` (1) copies,
+restores, archives (its three Jobs one after another) and forgets run at
+once, counted from the records, so that the store, often reached through
+a forwarder that drops new connections under many at once, is not opened
+by a restic per session when many sessions go cold together. A step due
+past that waits its turn: said once (`waiting`, with what it waits for
+and why), its place kept on the record (`Tiering.Wait`, `Tiering.Waiting`)
+so that a restart keeps the queue, and no try counted or failure
+recorded. A restore goes first, as a wake waits for it: `Ensure` starts it
+in its turn or records it waiting and waits for it, and Run starts one
+whose wake gave up; then the step that has waited longest. A copy's wait
+ends with a wake (due again, it waits from then); a waiting restore that
+cannot have a volume lets go of its place (`restore.failed`), and the next
+wake asks again. Each restic of `session-tier` and of the nightly backup
+opens at most `backup.connections` (2) connections to the store
+(`-o SCHEME.connections`, for a store restic reaches over the network),
+which it keeps alive between requests as restic always does.
 
 ### A session's hand-over (ADR 0099, proposed)
 

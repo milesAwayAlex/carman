@@ -5,16 +5,32 @@ TLS, whole files in memory.
 
     python3 scripts/restic-store-stand-in.py DIR [PORT]
 
-restic reaches it as rest:http://HOST:PORT/.
+restic reaches it as rest:http://HOST:PORT/. With STORE_CONNECTIONS_LOG
+set, each connection's opening and closing is a line of that file
+("open PORT HOW-MANY-OPEN", "close PORT HOW-MANY-OPEN REQUESTS-IT-CARRIED"),
+for a check of how many a client opens, and keeps alive.
 """
 import http.server
 import json
 import os
 import re
 import sys
+import threading
 
 root = sys.argv[1]
 port = int(sys.argv[2]) if len(sys.argv) > 2 else 8000
+connections_log = os.environ.get("STORE_CONNECTIONS_LOG")
+connections = {"open": 0}
+connections_lock = threading.Lock()
+
+
+def connection(what, peer, requests=None):
+    if not connections_log:
+        return
+    with connections_lock:
+        connections["open"] += 1 if what == "open" else -1
+        with open(connections_log, "a") as f:
+            f.write("%s %s %d%s\n" % (what, peer[1], connections["open"], "" if requests is None else " %d" % requests))
 TYPES = ("data", "keys", "locks", "snapshots", "index")
 
 
@@ -23,6 +39,23 @@ class Store(http.server.BaseHTTPRequestHandler):
 
     def log_message(self, *args):
         pass
+
+    def setup(self):
+        super().setup()
+        self.requests = 0
+        connection("open", self.client_address)
+
+    def handle_one_request(self):
+        super().handle_one_request()
+        if getattr(self, "command", None):
+            self.requests += 1
+            self.command = None
+
+    def finish(self):
+        try:
+            super().finish()
+        finally:
+            connection("close", self.client_address, self.requests)
 
     def target(self):
         """The file a path names, or the type a listing names."""

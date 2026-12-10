@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"log/slog"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -84,6 +85,11 @@ const (
 	// KindSwept: a session's volume or volume Job that no record named,
 	// deleted by the sweep.
 	KindSwept = "swept"
+	// KindWaiting: a step on the store (copy, restore, archive, forget)
+	// that is due waits its turn, as Params.TierJobs run already or a
+	// restore goes first; said once, when it begins to wait. Not a
+	// failure: no try is counted.
+	KindWaiting = "waiting"
 )
 
 // Params are the lifecycle's times and sizes (the chart's sessions: block).
@@ -119,6 +125,11 @@ type Params struct {
 	// a Job not ended by then is ended and the step failed, to be tried
 	// again (review S5). Zero is DefaultStepLimit.
 	StepLimit time.Duration
+	// TierJobs is how many steps on the store (copy, restore, archive,
+	// forget; each a restic, or an archive's Jobs one after another) run
+	// at once (sessions.tierJobs). Past it a step waits its turn, a
+	// restore (a wake waits for it) first. Zero is 1.
+	TierJobs int
 }
 
 // DefaultStepLimit is StepLimit when none is given.
@@ -129,7 +140,7 @@ func Defaults() Params {
 	return Params{
 		CompactAfter: 50 * time.Minute, CompactAt: 200_000, CompactInput: "/compact",
 		BindingLapse: 65 * time.Minute, ColdAfter: 24 * time.Hour, AttendedColdAfter: 7 * 24 * time.Hour, ArchiveAfter: 14 * 24 * time.Hour, ArchiveKeep: 180 * 24 * time.Hour,
-		Every: 30 * time.Second, Poll: 2 * time.Second,
+		Every: 30 * time.Second, Poll: 2 * time.Second, TierJobs: 1,
 	}
 }
 
@@ -164,6 +175,13 @@ func FromEnv(getenv func(string) string) (Params, error) {
 		}
 		p.ArchiveKeep = time.Duration(n) * 24 * time.Hour
 	}
+	if v := getenv("DISPATCHER_SESSION_TIER_JOBS"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 {
+			return p, fmt.Errorf("DISPATCHER_SESSION_TIER_JOBS: how many steps on the store run at once, 1 or more; got %q", v)
+		}
+		p.TierJobs = n
+	}
 	if v := getenv("DISPATCHER_SESSION_COMPACT_INPUT"); v != "" {
 		p.CompactInput = v
 	}
@@ -182,6 +200,8 @@ func (p Params) Check() error {
 		return fmt.Errorf("sessions: compactAfter (%s) is before the binding lapses (%s), or the cache is gone when it compacts", p.CompactAfter, p.BindingLapse)
 	case strings.TrimSpace(p.CompactInput) == "":
 		return errors.New("sessions: compactInput is empty")
+	case p.TierJobs < 0:
+		return errors.New("sessions: tierJobs is 1 or more")
 	}
 	return nil
 }
@@ -260,6 +280,10 @@ type Tiering struct {
 	// (and a restore's between them): a try whose result was lost after
 	// the store kept it and forgot the cold copy finds it (review H2).
 	Archive string
+	// Wait is a step on the store that waits its turn (nothing in
+	// flight), since Waiting, its place in the queue.
+	Wait    string
+	Waiting time.Time
 }
 
 // archiveOf is the name an earlier try of an archive kept it under, or "".
@@ -354,6 +378,11 @@ type Reconciler struct {
 
 	mu    sync.Mutex
 	locks map[string]*sync.Mutex
+	// slots is held while a step on the store is let start, from the
+	// count of those in flight to its record: Tick and a wake's Ensure
+	// never both take the last place. Taken after a session's lock, never
+	// before it (a session's lock is only tried under it).
+	slots sync.Mutex
 	woken map[string]time.Time
 	swept time.Time
 }
@@ -442,8 +471,51 @@ func (r *Reconciler) Run(ctx context.Context) {
 	}
 }
 
-// Tick takes each session with no pod one step, where one is due.
+// Tick takes each session with no pod one step, where one is due: first
+// those with a step in flight, which may end and free a place on the
+// store, then those due for one, in their turn (the steps on the store:
+// a restore first, then the longest waiting).
 func (r *Reconciler) Tick(ctx context.Context) error {
+	var errs []error
+	keep := func(s Session, err error) {
+		if err != nil && !errors.Is(err, errStale) {
+			errs = append(errs, fmt.Errorf("session %s: %w", s.ID, err))
+		}
+	}
+	ss, err := r.sessions(ctx)
+	if err != nil {
+		errs = append(errs, err)
+	}
+	for _, s := range ss {
+		if s.Tiering != nil && s.Tiering.Op != OpNone {
+			keep(s, r.watch(ctx, s))
+		}
+	}
+	r.slots.Lock()
+	defer r.slots.Unlock()
+	// Read again: what the watches ended is a place free.
+	ss, err = r.sessions(ctx)
+	if err != nil {
+		return errors.Join(append(errs, err)...)
+	}
+	q := newTurns(ss, r.limit())
+	now := r.now()
+	var due []Session
+	for _, s := range ss {
+		if s.Tiering == nil || s.Tiering.Op == OpNone {
+			due = append(due, s)
+		}
+	}
+	slices.SortStableFunc(due, func(a, b Session) int { return queueOrder(a, b, now) })
+	for _, s := range due {
+		keep(s, r.start(ctx, s, q))
+	}
+	return errors.Join(errs...)
+}
+
+// sessions are those of the tiers with no pod.
+func (r *Reconciler) sessions(ctx context.Context) ([]Session, error) {
+	var all []Session
 	var errs []error
 	for _, tier := range []string{TierHot, TierCold, TierArchive} {
 		ss, err := r.Store.Sessions(ctx, tier)
@@ -451,13 +523,161 @@ func (r *Reconciler) Tick(ctx context.Context) error {
 			errs = append(errs, err)
 			continue
 		}
-		for _, s := range ss {
-			if err := r.step(ctx, s); err != nil && !errors.Is(err, errStale) {
-				errs = append(errs, fmt.Errorf("session %s: %w", s.ID, err))
-			}
+		all = append(all, ss...)
+	}
+	return all, errors.Join(errs...)
+}
+
+func (r *Reconciler) limit() int {
+	return max(r.Params.TierJobs, 1)
+}
+
+// --- turns on the store ---
+
+// storeOp says whether a step's Job reaches the store: a restic of its own.
+func storeOp(op string) bool {
+	return op == OpCopy || op == OpRestore || op == OpArchive || op == OpForget
+}
+
+// waitingSince is when s began to wait its turn for op, or zero. A copy's
+// wait ends with a wake: due again after it, it waits from then.
+func waitingSince(s Session, op string) time.Time {
+	t := s.Tiering
+	if t == nil || t.Op != OpNone || t.Wait != op || t.Waiting.IsZero() {
+		return time.Time{}
+	}
+	if op != OpRestore && !t.Waiting.After(s.LastWake) {
+		return time.Time{}
+	}
+	return t.Waiting
+}
+
+// restoreWanted: a wake asked for the session's restore, which waits its
+// turn on the store.
+func restoreWanted(s Session) bool {
+	return (s.Tier == TierCold || s.Tier == TierArchive) && !waitingSince(s, OpRestore).IsZero()
+}
+
+// queueOrder is the order steps are let start in: a restore wanted first,
+// then by how long each has waited, those not waiting yet last.
+func queueOrder(a, b Session, now time.Time) int {
+	ra, rb := restoreWanted(a), restoreWanted(b)
+	if ra != rb {
+		if ra {
+			return -1
+		}
+		return 1
+	}
+	wa, wb := since(a, now), since(b, now)
+	return wa.Compare(wb)
+}
+
+// since is when s began to wait for whatever step it waits for, or now.
+func since(s Session, now time.Time) time.Time {
+	if s.Tiering == nil || s.Tiering.Wait == "" {
+		return now
+	}
+	if t := waitingSince(s, s.Tiering.Wait); !t.IsZero() {
+		return t
+	}
+	return now
+}
+
+// turns are the places on the store, as the records read under
+// Reconciler.slots say: how many steps run, and the restores that wait.
+type turns struct {
+	limit, running int
+	restores       map[string]time.Time // session: waiting since
+}
+
+func newTurns(ss []Session, limit int) *turns {
+	t := &turns{limit: limit, restores: map[string]time.Time{}}
+	for _, s := range ss {
+		switch {
+		case s.Tiering != nil && storeOp(s.Tiering.Op):
+			t.running++
+		case restoreWanted(s):
+			t.restores[s.ID] = waitingSince(s, OpRestore)
 		}
 	}
-	return errors.Join(errs...)
+	return t
+}
+
+// may says whether s's step op may start now, or why it waits: the places
+// are taken, or a restore goes first (the one asked first, for restores).
+func (t *turns) may(s Session, op string, now time.Time) (bool, string) {
+	if t.running >= t.limit {
+		return false, fmt.Sprintf("%d of the %d steps on the store that may run at once run", t.running, t.limit)
+	}
+	mine := waitingSince(s, op)
+	if mine.IsZero() {
+		mine = now
+	}
+	for id, at := range t.restores {
+		if id == s.ID {
+			continue
+		}
+		if op != OpRestore {
+			return false, "a restore a wake waits for goes first"
+		}
+		if at.Before(mine) || at.Equal(mine) && id < s.ID {
+			return false, "a restore asked for before it goes first"
+		}
+	}
+	return true, ""
+}
+
+// took counts a step let start.
+func (t *turns) took(s Session) {
+	t.running++
+	delete(t.restores, s.ID)
+}
+
+// wait records, once, that s's step op waits its turn: on its record, its
+// place in the queue, kept across a restart of the dispatcher.
+func (r *Reconciler) wait(ctx context.Context, s Session, op, why string, q *turns, now time.Time) error {
+	if !waitingSince(s, op).IsZero() {
+		return nil
+	}
+	_, err := r.Store.Change(ctx, s.ID, KindWaiting, map[string]any{"op": op, "why": why, "running": q.running, "at_once": q.limit},
+		func(c *Session) error {
+			if c.Tiering != nil && c.Tiering.Op != OpNone || c.Tier != s.Tier {
+				return errStale
+			}
+			if op != OpRestore && Due(*c, now, r.Params) != op {
+				return errStale
+			}
+			if c.Tiering == nil {
+				c.Tiering = &Tiering{}
+			}
+			c.Tiering.Wait, c.Tiering.Waiting = op, now
+			return nil
+		})
+	if err == nil && op == OpRestore {
+		q.restores[s.ID] = now
+	}
+	return err
+}
+
+// watch takes a step in flight on.
+func (r *Reconciler) watch(ctx context.Context, s Session) error {
+	now := r.now()
+	switch s.Tiering.Op {
+	case OpCompact:
+		return r.compactWatch(ctx, s, now)
+	case OpCopy:
+		return r.copyWatch(ctx, s, now)
+	case OpDelete:
+		return r.deleteOld(ctx, s)
+	case OpRestore:
+		_, _, err := r.restoreWatch(ctx, s)
+		return err
+	case OpArchive:
+		return r.archiveWatch(ctx, s, now)
+	case OpForget:
+		return r.forgetWatch(ctx, s, now)
+	}
+	return nil
 }
 
 // overdue ends the Job of a step begun more than StepLimit ago, and says
@@ -493,35 +713,32 @@ func tries(s Session) int {
 	return s.Tiering.Tries
 }
 
-// step takes one session one step.
-func (r *Reconciler) step(ctx context.Context, s Session) error {
+// start begins the step a session with nothing in flight is due for; one
+// on the store only in its turn (q, under Reconciler.slots).
+func (r *Reconciler) start(ctx context.Context, s Session, q *turns) error {
 	now := r.now()
-	if s.Tiering != nil {
-		switch s.Tiering.Op {
-		case OpCompact:
-			return r.compactWatch(ctx, s, now)
-		case OpCopy:
-			return r.copyWatch(ctx, s, now)
-		case OpDelete:
-			return r.deleteOld(ctx, s)
-		case OpRestore:
-			_, _, err := r.restoreWatch(ctx, s)
-			return err
-		case OpArchive:
-			return r.archiveWatch(ctx, s, now)
-		case OpForget:
-			return r.forgetWatch(ctx, s, now)
-		}
-	}
 	switch Due(s, now, r.Params) {
 	case OpCompact:
 		return r.compact(ctx, s, now)
 	case OpCopy:
-		return r.copyStart(ctx, s, now)
+		return r.copyStart(ctx, s, now, q)
 	case OpArchive:
-		return r.archiveStart(ctx, s, now)
+		return r.archiveStart(ctx, s, now, q)
 	case OpForget:
-		return r.forgetStart(ctx, s, now)
+		return r.forgetStart(ctx, s, now, q)
+	case OpRestore:
+		// Its wake's Ensure gave up waiting, or the dispatcher restarted:
+		// the restore is still wanted, and starts here in its turn.
+		l := r.lock(s.ID)
+		if !l.TryLock() {
+			return nil // Ensure has it
+		}
+		defer l.Unlock()
+		s, err := r.Store.Session(ctx, s.ID)
+		if err != nil || !restoreWanted(s) {
+			return err
+		}
+		return r.restoreTurn(ctx, s, now, q)
 	}
 	return nil
 }
@@ -530,6 +747,11 @@ func (r *Reconciler) step(ctx context.Context, s Session) error {
 func Due(s Session, now time.Time, p Params) string {
 	if s.Tiering != nil && s.Tiering.Op != OpNone {
 		return OpNone
+	}
+	// A restore a wake asked for, waiting its turn: before any backoff of
+	// another step's (a wake's restore is tried at once).
+	if restoreWanted(s) {
+		return OpRestore
 	}
 	if s.Tiering != nil && s.Tiering.Tries > 0 && now.Before(s.Tiering.Started.Add(backoff(s.Tiering.Tries))) {
 		return OpNone
@@ -800,7 +1022,7 @@ func (r *Reconciler) compactWatch(ctx context.Context, s Session, now time.Time)
 
 // --- cold ---
 
-func (r *Reconciler) copyStart(ctx context.Context, s Session, now time.Time) error {
+func (r *Reconciler) copyStart(ctx context.Context, s Session, now time.Time, q *turns) error {
 	if s.Volume == "" {
 		return nil
 	}
@@ -815,6 +1037,9 @@ func (r *Reconciler) copyStart(ctx context.Context, s Session, now time.Time) er
 	if r.wokenLately(s.ID, now) {
 		return nil
 	}
+	if ok, why := q.may(s, OpCopy, now); !ok {
+		return r.wait(ctx, s, OpCopy, why, q, now)
+	}
 	n := tries(s) + 1
 	name := opName(OpCopy, s.ID, now)
 	_, err := r.Store.Change(ctx, s.ID, KindCopying, map[string]any{"volume": s.Volume, "copy": name},
@@ -828,6 +1053,7 @@ func (r *Reconciler) copyStart(ctx context.Context, s Session, now time.Time) er
 	if err != nil {
 		return err
 	}
+	q.took(s)
 	return r.Runner.RunOnVolume(ctx, r.copyJob(s, name))
 }
 
@@ -1140,13 +1366,15 @@ func (r *Reconciler) Ensure(ctx context.Context, id string) (string, error) {
 		return "", fmt.Errorf("the %s, and is tried again from %s", s.Tiering.LastError,
 			s.Tiering.Started.Add(backoff(s.Tiering.Tries)).UTC().Format(time.RFC3339))
 	case s.Tiering == nil || s.Tiering.Op != OpRestore:
-		if err := r.restoreStart(ctx, s, now); err != nil {
+		// In its turn on the store, a restore before any other step; past
+		// the places, it waits, on record, and is started here or by Run.
+		if err := r.restoreAsked(ctx, s, now); err != nil {
 			l.Unlock()
 			return "", err
 		}
 	}
 	l.Unlock()
-	for {
+	for polls := 1; ; polls++ {
 		s, err := r.Store.Session(ctx, id)
 		if err != nil {
 			return "", err
@@ -1154,15 +1382,30 @@ func (r *Reconciler) Ensure(ctx context.Context, id string) (string, error) {
 		if s.Tier != TierCold && s.Tier != TierArchive {
 			return s.Volume, nil
 		}
-		if s.Tiering == nil || s.Tiering.Op != OpRestore {
+		switch {
+		case s.Tiering != nil && s.Tiering.Op == OpRestore:
+			if vol, done, err := r.restoreWatch(ctx, s); err != nil || done {
+				return vol, err
+			}
+		case restoreWanted(s) && polls%turnPolls != 0:
+			// Its turn is asked for every turnPolls polls (each reads every
+			// session's record), and at Run's every look.
+		case restoreWanted(s):
+			l.Lock()
+			s, err := r.Store.Session(ctx, id)
+			if err == nil && restoreWanted(s) {
+				err = r.restoreAsked(ctx, s, r.now())
+			}
+			l.Unlock()
+			if err != nil {
+				return "", err
+			}
+		default:
 			why := "the restore failed"
 			if s.Tiering != nil && s.Tiering.LastError != "" {
 				why = s.Tiering.LastError
 			}
 			return "", errors.New(why)
-		}
-		if vol, done, err := r.restoreWatch(ctx, s); err != nil || done {
-			return vol, err
 		}
 		select {
 		case <-ctx.Done():
@@ -1171,6 +1414,10 @@ func (r *Reconciler) Ensure(ctx context.Context, id string) (string, error) {
 		}
 	}
 }
+
+// turnPolls: a wake's restore that waits its turn asks for it again every
+// so many polls.
+const turnPolls = 5
 
 func (r *Reconciler) poll() time.Duration {
 	if r.Params.Poll > 0 {
@@ -1187,6 +1434,35 @@ func restoreFrom(s Session) *Copy {
 	return s.Cold
 }
 
+// restoreAsked starts a wake's restore in its turn, or records that it
+// waits; the caller holds the session's lock.
+func (r *Reconciler) restoreAsked(ctx context.Context, s Session, now time.Time) error {
+	from := restoreFrom(s)
+	if from == nil || from.Snapshot == "" {
+		return ErrNoCopy
+	}
+	r.slots.Lock()
+	defer r.slots.Unlock()
+	ss, err := r.sessions(ctx)
+	if err != nil {
+		return err
+	}
+	return r.restoreTurn(ctx, s, now, newTurns(ss, r.limit()))
+}
+
+// restoreTurn starts s's restore if q lets it, else records that it waits.
+// The caller holds the session's lock and Reconciler.slots.
+func (r *Reconciler) restoreTurn(ctx context.Context, s Session, now time.Time, q *turns) error {
+	if ok, why := q.may(s, OpRestore, now); !ok {
+		return r.wait(ctx, s, OpRestore, why, q, now)
+	}
+	if err := r.restoreStart(ctx, s, now); err != nil {
+		return err
+	}
+	q.took(s)
+	return nil
+}
+
 func (r *Reconciler) restoreStart(ctx context.Context, s Session, now time.Time) error {
 	from := restoreFrom(s)
 	if from == nil || from.Snapshot == "" {
@@ -1194,6 +1470,20 @@ func (r *Reconciler) restoreStart(ctx context.Context, s Session, now time.Time)
 	}
 	vol, err := r.Runner.NewVolume(ctx, s.ID)
 	if err != nil {
+		// A restore that waited its turn is let go of: a volume that cannot
+		// be made is not to hold the store's other steps. The next wake asks
+		// again.
+		if restoreWanted(s) {
+			_, cerr := r.Store.Change(ctx, s.ID, KindRestoreFailed, map[string]any{"error": clip("a new volume: " + err.Error())},
+				func(c *Session) error {
+					if !restoreWanted(*c) {
+						return errStale
+					}
+					c.Tiering.Wait, c.Tiering.Waiting = "", time.Time{}
+					return nil
+				})
+			err = errors.Join(err, ignoreStale(cerr))
+		}
 		return fmt.Errorf("a new volume: %w", err)
 	}
 	_, err = r.Store.Change(ctx, s.ID, KindRestoring, map[string]any{"volume": vol, "snapshot": from.Snapshot, "tier": s.Tier},
@@ -1324,7 +1614,10 @@ func (r *Reconciler) archiveJobs(s Session) (fetch, reduce, keep Job) {
 	return fetch, reduce, keep
 }
 
-func (r *Reconciler) archiveStart(ctx context.Context, s Session, now time.Time) error {
+func (r *Reconciler) archiveStart(ctx context.Context, s Session, now time.Time, q *turns) error {
+	if ok, why := q.may(s, OpArchive, now); !ok {
+		return r.wait(ctx, s, OpArchive, why, q, now)
+	}
 	name := opName(OpArchive, s.ID, now)
 	cp := archiveOf(s.Tiering)
 	if cp == "" {
@@ -1341,6 +1634,7 @@ func (r *Reconciler) archiveStart(ctx context.Context, s Session, now time.Time)
 	if err != nil {
 		return err
 	}
+	q.took(s)
 	return r.archiveWatch(ctx, s, now)
 }
 
@@ -1556,7 +1850,10 @@ func (r *Reconciler) Sweep(ctx context.Context) error {
 // the store: session-tier forget, which forgets only the snapshot the
 // record names when it is this session's archive (host sessions, tags
 // session, copy and tier=archive), refusing anything else.
-func (r *Reconciler) forgetStart(ctx context.Context, s Session, now time.Time) error {
+func (r *Reconciler) forgetStart(ctx context.Context, s Session, now time.Time, q *turns) error {
+	if ok, why := q.may(s, OpForget, now); !ok {
+		return r.wait(ctx, s, OpForget, why, q, now)
+	}
 	name := opName(OpForget, s.ID, now)
 	s, err := r.Store.Change(ctx, s.ID, KindForgetting, map[string]any{"snapshot": s.Archive.Snapshot, "job": name, "made": s.Archive.At},
 		func(c *Session) error {
@@ -1569,6 +1866,7 @@ func (r *Reconciler) forgetStart(ctx context.Context, s Session, now time.Time) 
 	if err != nil {
 		return err
 	}
+	q.took(s)
 	return r.Runner.RunOnVolume(ctx, r.forgetJob(s))
 }
 
