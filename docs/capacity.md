@@ -71,9 +71,10 @@ onto a shared work tree (in work: t1210-2158-80bd22c2), and until then run
 it on per-session volumes with the read-back by restore and the admission
 line, which carry today's load. Do not grow the disk for this. Set the
 limits in section 3 from the numbers there: most stand, the copy
-deadline and the disk lines change, and four things the platform does not
-limit should be limited (inodes, the root disk apart from the state disk,
-a volume's size, heavy commands at once).
+deadline and the state disk's lines change, and four things the platform
+does not limit today should be limited: inodes and the root disk (both in
+the admission slice in flight), a volume's size, and heavy commands at
+once.
 
 ## 1. What was measured
 
@@ -358,12 +359,14 @@ Pods' homes and the copy Jobs' scratch are emptyDirs on the root disk:
   times `tierJobs`.
 - A wake's restore compares in the same way.
 
-The disk watch applies the state disk's lines to it: it told the owner at
-23.4 and 23.8 GiB free (12-10 22:27 and 22:47), 20 GiB above eviction,
-because of the one measurement run. The admission line in flight uses the
-lowest of the filesystems, so at those two times it would have held every
-new session for a disk that was not in danger. The root disk needs lines
-of its own: section 3.
+The disk watch applies the state disk's lines to it today: it told the
+owner at 23.4 and 23.8 GiB free (12-10 22:27 and 22:47), 20 GiB above
+eviction, because of the one measurement run. The admission slice in
+flight (t1210-2128-03b33058) gives the root disk lines of its own, 10Gi
+and 7Gi, keeps the hold off it, and bounds a pod's home at 12Gi. The
+numbers here agree: eviction at 2.9 (the kubelet of this node is set to
+5%, not its default of 10%), a read-back's scratch of up to 5, and 2 to
+spare, is 10. The copy Job's scratch should have a bound as the homes do.
 
 ### Memory
 
@@ -445,8 +448,9 @@ numbers above give.
 | `sessions.tierResources` | 256Mi requested, 2Gi limit, no CPU limit | a CPU limit of 2, once the dependency directories are left out | restic had all 8 cores open to it for the 53 s of a full backup; a copy should not take the node from five sessions. Held to 2 cores a full copy would be slower (not measured) and the one lane nearer its bound; without the dependency directories the backup is 4 s at any limit. Its memory on a full lead volume was not measured. |
 | `agent.keepFinishedSeconds` | 43200 (chart 259200) | 43200 | A kept pod pins its image: at 5 deploys a day and 1.6 GiB an image, 12 hours pin about 5 GiB (estimate); three days pinned 20. |
 | `dispatcher.disk.below`, state disk | 25Gi, 15Gi | 28Gi, 15Gi with per-session lead volumes; 15Gi, 12Gi with a shared tree | First line: eviction (9.4) and what the sessions already running may still write, 5 x 3.6 = 18. Second: eviction, one more volume, 2 to spare. With work trees of 0.88: 9.4 + 4.4. |
-| `dispatcher.disk.admitBelow` (in flight) | 25Gi, the lowest of the filesystems | the first line above, for the state disk only | The same arithmetic: under it nothing new may start, and what runs must be able to finish. |
-| the same lines, root disk | 25Gi, 15Gi (the same numbers) | 12Gi, 6Gi, of its own | Eviction is at 2.9; a read-back's scratch is up to 5 and the pods' homes grow by about 4. At 25 the watch told twice on 12-10 with 20 GiB to spare, and admission would have held all sessions. |
+| `dispatcher.disk.admitBelow` (in flight) | 25Gi, read on the state disk | the first line above: 28Gi, then 15Gi with a shared tree | The same arithmetic: under it nothing new may start, and what runs must be able to finish above eviction. |
+| the same lines, root disk | 25Gi, 15Gi, the state disk's numbers; in flight 10Gi, 7Gi of its own, not read by the hold | 10Gi, 7Gi, as in flight | Eviction is at 2.9 and a read-back's scratch is up to 5. At 25 the watch told twice on 12-10 with 20 GiB to spare. |
+| a pod's home and a copy's scratch (emptyDirs on the root disk) | no limit; in flight 12Gi a home, 8Gi a work directory | as in flight, and 6Gi for the copy Job's scratch | One home held 10.7 GiB in a measurement run and 1.8 otherwise; the scratch holds one restored volume, 5 at the claim. The limits end the pod at fault; ten homes at 12 would not fit in the 26 GiB above the line, which is what the line is for. |
 | inodes (in flight: the lines as shares, 13.3%) | not read today | 20% free (2.5 M) with per-session lead volumes; 13% with a shared tree | Five running leads may still make 5 x 375,000 = 1.9 M, and at none free every write on the disk fails; the kubelet does not evict for inodes here. |
 | `agent.caches.bound` | 8Gi a cache | 8Gi | The caches in use are at 4.8 (Go's, shared) and 2.3 (the package store): their bounds can add 9 GiB to the 100 that does not go with sessions. |
 | Memory limit, lead | 8Gi, 2 CPU | 8Gi, 2 CPU, and `buildSlots` on | One pod at 8 fits when the others are not all in a turn (6.2 to 9.8 left); two do not, and a limit on each pod cannot say so. It stays as the line that ends one runaway. |
@@ -525,9 +529,9 @@ install puts them back in 60 to 80 seconds).
 
 1. Ship the read-back by restore (in flight, t1210-2123-226621bc). It is
    what lets any lead volume leave: 4 minutes for 7 hours.
-2. Ship the admission line (in flight, t1210-2128-03b33058) with the lines
-   of section 3: the state disk at 28Gi while lead volumes are per
-   session, the root disk at 12Gi of its own, inodes at 20%.
+2. Ship the admission line (in flight, t1210-2128-03b33058) with the
+   state disk at 28Gi and inodes at 20% while lead volumes are per
+   session; its lines for the root disk and its limits on homes stand.
 3. Turn the build slots on (`dispatcher slots mode on`): the one burst the
    node cannot take is two heavy commands without a bound, and nothing
    prevents it today.
