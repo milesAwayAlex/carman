@@ -543,7 +543,14 @@ func beginsTurn(how string) bool {
 // from the first of them to this one, this one too, is then not known
 // (contest), and so is what it makes from then on. The contest is given
 // back, for the keys that fit it to be spent.
+//
+// A take is dated no earlier than any take the session recorded before
+// it (notBefore): which prompt came first, and which turns began between
+// two, is the order in which the session's record took them (its row's
+// lock: its commit order), not the order in which their takes read a
+// clock before they took that lock, or the clocks of two dispatchers.
 func (x *Session) took(how string, typist Typing, came []Came, now time.Time) *Contest {
+	now = x.notBefore(now)
 	open := x.Turn != nil && x.Turn.Open
 	begins := !open && beginsTurn(how)
 	prompt := how == "prompt" && x.Kind == "interactive"
@@ -590,6 +597,20 @@ func (x *Session) took(how string, typist Typing, came []Came, now time.Time) *C
 		c.Turns = x.contest(*c)
 	}
 	return c
+}
+
+// notBefore is now, or the latest time the session dated a take of a
+// prompt or a turn's beginning, where that is later (Session.took).
+func (x Session) notBefore(now time.Time) time.Time {
+	for _, at := range x.Prompts {
+		if at.After(now) {
+			now = at
+		}
+	}
+	if x.Turn != nil && x.Turn.At.After(now) {
+		now = x.Turn.At
+	}
+	return now
 }
 
 // A Contest is prompts taken at a session within Contested of each other

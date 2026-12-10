@@ -93,10 +93,11 @@ func (s *Service) fold(ctx context.Context, c Caller, session, how string, ms []
 	if begins && how == "prompt" && x.Kind == "interactive" && len(x.Pending) == 0 {
 		typist = s.typist(ctx, c, x)
 	}
-	now := s.now().UTC()
+	// The take is dated under the record's lock, so that the session's
+	// takes are dated in the order it recorded them (Session.took).
 	var contest *Contest
 	y, _, err := s.Store.AmendSession(ctx, session, func(y *Session) {
-		contest = y.took(how, typist, came, now)
+		contest = y.took(how, typist, came, s.now().UTC())
 	})
 	if err != nil {
 		return fmt.Errorf("what began the turn of session %s could not be recorded: %w", session, err)
