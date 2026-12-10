@@ -28,6 +28,12 @@ func TestR10TheWordsOfACompactionAreTheDispatchersOwn(t *testing.T) {
 			t.Errorf("reason %q: the words begin a command of their own: %q", reason, words)
 		}
 	}
+	// An account at its weekly line: fit to type too, and saying so.
+	words, tell := CompactWords(CompactAtLine)
+	if Typable(words) != nil || Typable(tell) != nil || !strings.Contains(words, "typed by the platform's watcher, not by a person") ||
+		!strings.Contains(words, "weekly limit") || strings.Contains(words, "usage credits") || !strings.Contains(tell, "Type /compact now") {
+		t.Errorf("at the line: %q, %q", words, tell)
+	}
 	if words, tell := CompactWords("whatever a caller says"); words != "" || tell != "" {
 		t.Errorf("a reason not known has words: %q, %q", words, tell)
 	}

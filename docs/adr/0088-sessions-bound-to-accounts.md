@@ -10,7 +10,9 @@ agents ... we should be preferring it". Stands beside ADRs 0077, 0078 and
 by ADR 0108 (the queue and the admission rule judge every
 account a new session may be placed on, not only the first), and by ADR
 0109 (the order a new session's accounts are tried in:
-the room that expires soonest, in shadow until the installation says).
+the room that expires soonest, in shadow until the installation says),
+and by ADR new-leave-at-the-line (an account at its weekly line is left
+by the sessions bound to it, as one past a limit).
 
 ## Context
 

@@ -163,6 +163,18 @@ func meterCmd(ctx context.Context) error {
 				return fmt.Errorf("METER_ACCOUNT_CEILING is a share of the five-hour window, above 0 and at most 1: %q", s)
 			}
 		}
+		// The lines at which a week, and a model's own weekly limit, have no
+		// room: for a new session, and (METER_LEAVE_FULL) for those bound.
+		for _, f := range []struct {
+			env, what string
+			v         *float64
+		}{{"METER_ACCOUNT_FULL", "the seven-day window", &accounts.Full}, {"METER_ACCOUNT_OWN_FULL", "a model's own weekly limit", &accounts.OwnFull}} {
+			if s := os.Getenv(f.env); s != "" {
+				if *f.v, err = strconv.ParseFloat(s, 64); err != nil || *f.v <= 0 || *f.v > 1 {
+					return fmt.Errorf("%s is a share of %s, above 0 and at most 1: %q", f.env, f.what, s)
+				}
+			}
+		}
 		if err := accounts.Load(); err != nil {
 			log.Error("no account's credential can be read; the one credential is used and nothing is switched", "error", err)
 			accounts = nil
@@ -256,7 +268,7 @@ func meterCmd(ctx context.Context) error {
 			binding = "off"
 		default:
 			told := make(chan meter.Would, 256)
-			bindings := &meter.Bindings{Names: accounts.Names, Log: log, Ceiling: accounts.Ceiling, Live: mode == "live", Wait: true,
+			bindings := &meter.Bindings{Names: accounts.Names, Log: log, Ceiling: accounts.Ceiling, Full: accounts.Full, OwnFull: accounts.OwnFull, Live: mode == "live", Wait: true,
 				Told: func(w meter.Would) {
 					select {
 					case told <- w:
@@ -296,6 +308,16 @@ func meterCmd(ctx context.Context) error {
 				}
 			default:
 				return fmt.Errorf("METER_EXTRA_USAGE is avoid, use or compact; got %q", extra)
+			}
+			// An account at its line (a week at METER_ACCOUNT_FULL, a
+			// model's own at METER_ACCOUNT_OWN_FULL) is used up for the
+			// sessions bound to it too: they leave it as from one past a
+			// limit. On where extra usage is put to compacting, unless said.
+			bindings.LeaveFull = bindings.Compact
+			if s := os.Getenv("METER_LEAVE_FULL"); s != "" {
+				if bindings.LeaveFull, err = strconv.ParseBool(s); err != nil {
+					return fmt.Errorf("METER_LEAVE_FULL is true or false: %q", s)
+				}
 			}
 			// The rule that orders a new session's accounts (ADR
 			// 0109), and the other one recorded beside it.

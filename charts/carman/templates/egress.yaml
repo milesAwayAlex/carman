@@ -308,6 +308,14 @@ spec:
               value: {{ .readModel | quote }}
             - name: METER_ACCOUNT_CEILING
               value: {{ .fiveHourCeiling | quote }}
+            {{- with .weekFull }}
+            - name: METER_ACCOUNT_FULL
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .ownFull }}
+            - name: METER_ACCOUNT_OWN_FULL
+              value: {{ . | quote }}
+            {{- end }}
             - name: METER_ACCOUNT_HOLD
               value: {{ .hold | quote }}
             - name: METER_ACCOUNT_READ
@@ -348,6 +356,15 @@ spec:
               value: {{ . | quote }}
             {{- end }}
             {{- end }}
+            {{- $leave := eq $extra "compact" }}
+            {{- if hasKey . "leaveFull" }}
+            {{- if not (kindIs "bool" .leaveFull) }}{{ fail (printf "egress.model.accounts.leaveFull is true or false (not set: true where extraUsage is compact); got %v" .leaveFull) }}{{ end }}
+            {{- $leave = .leaveFull }}
+            {{- end }}
+            # An account at its line is used up for the sessions bound to it
+            # too: they leave it as from one past a limit.
+            - name: METER_LEAVE_FULL
+              value: {{ $leave | quote }}
             {{- $placement := .placement | default "shadow" | toString }}
             {{- if not (has $placement (list "five-hour-first" "shadow" "soonest-reset")) }}{{ fail (printf "egress.model.accounts.placement is five-hour-first, shadow (five-hour-first places, soonest-reset is recorded beside it) or soonest-reset; got %q" $placement) }}{{ end }}
             - name: METER_PLACEMENT

@@ -1140,6 +1140,12 @@ egress:
       proofAgents: []
       readModel: ""
       fiveHourCeiling: 0.85
+      # The lines at which an account has no room, by its last reading:
+      # its week at `weekFull`, a model's own weekly limit at `ownFull`.
+      # No new session goes there; and with `leaveFull` (under binding),
+      # the sessions bound to it leave it too.
+      weekFull: 0.98
+      ownFull: 0.97
       hold: 30m
       readEvery: 1h
       # Sessions bound to accounts (ADR 0088):
@@ -1188,6 +1194,14 @@ egress:
       # compactOver: 200000
       # compactWithin: 12
       # compactWait: 10m
+      # leaveFull: an account whose week a reading shows at `weekFull` (or
+      # a model's own weekly limit at `ownFull`) is used up for the
+      # sessions bound to it as well, before the API refuses it: they
+      # leave it as from one past a limit (with `compact`, a large one is
+      # compacted first, a small one moves at once), for an account with
+      # room by its reading; where none has, they stay and it is recorded.
+      # Not set: on where extraUsage is `compact`, off otherwise.
+      # leaveFull: true
       # bindingLapse: how long after a session's last request its binding
       # lives (65m: the prompt cache's hour and a margin).
     trials:

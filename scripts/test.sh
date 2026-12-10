@@ -783,6 +783,17 @@ if command -v helm >/dev/null; then
         { echo "the chart does not tell the meter to compact at the limit, with its bounds" >&2; exit 1; }
     ! "${bound[@]}" --set egress.model.accounts.binding=live --set egress.model.accounts.compactOver=150000 | grep -q 'METER_COMPACT' ||
         { echo "the chart gives the meter bounds for compacting where extraUsage is not compact" >&2; exit 1; }
+    # An account at its line: the lines reach the meter (0.98 and 0.97 as
+    # shipped), and its sessions leave it where extraUsage is compact,
+    # unless leaveFull says otherwise; elsewhere only where it says so.
+    lf="$("${bound[@]}" --set egress.model.accounts.binding=live --set egress.model.accounts.leaveFull=true --set egress.model.accounts.weekFull=0.99 --set egress.model.accounts.ownFull=0.98)"
+    grep -A1 'name: METER_LEAVE_FULL$' <<<"$k" | grep -q 'value: "true"' && grep -A1 'name: METER_LEAVE_FULL$' <<<"$b" | grep -q 'value: "false"' &&
+        grep -A1 'name: METER_ACCOUNT_FULL$' <<<"$b" | grep -q 'value: "0.98"' && grep -A1 'name: METER_ACCOUNT_OWN_FULL$' <<<"$b" | grep -q 'value: "0.97"' &&
+        "${bound[@]}" --set egress.model.accounts.binding=live --set egress.model.accounts.extraUsage=compact --set egress.model.accounts.leaveFull=false | grep -A1 'name: METER_LEAVE_FULL$' | grep -q 'value: "false"' &&
+        grep -A1 'name: METER_LEAVE_FULL$' <<<"$lf" | grep -q 'value: "true"' && grep -A1 'name: METER_ACCOUNT_FULL$' <<<"$lf" | grep -q 'value: "0.99"' &&
+        grep -A1 'name: METER_ACCOUNT_OWN_FULL$' <<<"$lf" | grep -q 'value: "0.98"' ||
+        { echo "the chart does not tell the meter the lines of a full account and whether its sessions leave it (on with compact unless said)" >&2; exit 1; }
+    if "${bound[@]}" --set egress.model.accounts.binding=live --set egress.model.accounts.leaveFull=yes >/dev/null 2>&1; then echo "the chart takes a leaveFull that is neither true nor false" >&2; exit 1; fi
     grep -q '"PostCompact"' deploy/agent/settings.json && grep -q '"PostCompact"' adapters/claude-code/dispatcher.settings.example.json ||
         { echo "the harness's settings have no PostCompact hook: the dispatcher would not hear that a session compacted" >&2; exit 1; }
     # Every account is read: with several, the meter is told which agent's
