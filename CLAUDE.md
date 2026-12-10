@@ -190,6 +190,10 @@ Built so far:
   watcher types /compact; bounded in requests and time) and moves small
   (`scripts/check-compact.sh CONTEXT`); a session that leaves such an
   account is passed its answers with the rejected standing made allowed.
+  With `leaveFull` (on with `compact` unless set) an account a reading
+  shows at its weekly line (`weekFull` 0.98, a model's own `ownFull`
+  0.97) is left the same way by its sessions, for an account with room
+  (ADR 0131, proposed).
   The proof switch: `dispatcher account proof SESSION past|other|withheld`
   (`off`), by the owner or an agent in `proofAgents` (none as shipped),
   forges the standing on one session's answers for an hour at most, each

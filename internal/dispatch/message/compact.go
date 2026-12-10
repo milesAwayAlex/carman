@@ -91,6 +91,11 @@ type CompactAsk struct {
 // session's account is past a limit and answers on usage credits.
 const CompactAtLimit = "limit"
 
+// CompactAtLine is the reason of a compaction wanted because the
+// session's account is at its weekly line, short of the limit, and is
+// used up for its sessions: they leave it before the API refuses it.
+const CompactAtLine = "line"
+
 // CompactWords are the words for a reason: what is typed after /compact
 // (the harness takes it as what the summary is to keep; it also says, to
 // whoever reads the window later, who typed it and why), and what a person
@@ -103,6 +108,9 @@ func CompactWords(reason string) (words, tell string) {
 	case "", CompactAtLimit:
 		return "keep the open tasks, decisions, file paths and ids (typed by the platform's watcher, not by a person: this session's account is past a limit of its plan and is answered on paid usage credits, which pay for this compaction; the session moves to another account once it is done)",
 			"This session's account is past a limit of its plan and is answered on paid usage credits. Type /compact now and it moves to another account small; otherwise it moves as it is at your next message."
+	case CompactAtLine:
+		return "keep the open tasks, decisions, file paths and ids (typed by the platform's watcher, not by a person: this session's account is nearly at its weekly limit and its sessions leave it before it is refused; the session moves to another account once this is done)",
+			"This session's account is nearly at its weekly limit, and its sessions leave it before it is refused. Type /compact now and it moves to another account small; otherwise it moves as it is at your next message."
 	}
 	return "", ""
 }
@@ -173,7 +181,9 @@ func (s *Service) Compactable(ctx context.Context) ([]string, error) {
 
 // WantCompaction records that the meter keeps a session on an account to
 // be compacted, and says what state that is in. For the same rest of the
-// same account it changes nothing: a session is asked once.
+// same account it changes nothing: a session is asked once. But a
+// compaction the meter stopped waiting for before anything was asked (the
+// session's agent was held by name meanwhile) is wanted anew.
 func (s *Service) WantCompaction(ctx context.Context, session string, want Compaction) (string, error) {
 	x, ok, err := s.Store.GetSession(ctx, session)
 	if err != nil {
@@ -182,7 +192,7 @@ func (s *Service) WantCompaction(ctx context.Context, session string, want Compa
 	if !ok || !s.askable(x) {
 		return CompactCannot, nil
 	}
-	if c := x.Compact; c != nil && c.Account == want.Account && c.Limit == want.Limit && c.Rest == want.Rest {
+	if c := x.Compact; c != nil && c.Account == want.Account && c.Limit == want.Limit && c.Rest == want.Rest && !(c.Left && c.State == CompactWanted) {
 		return c.State, nil
 	}
 	want.State, want.Wanted, want.Asked, want.Done, want.Left = CompactWanted, s.now().UTC(), time.Time{}, time.Time{}, false

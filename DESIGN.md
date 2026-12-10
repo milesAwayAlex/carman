@@ -1650,7 +1650,13 @@ which are the weakest parts. Three things are meant to keep that manageable:
   session's record, the pod's watcher types /compact with the dispatcher's own words for
   the reason after it, only where they are fit to type, and the meter sees
   the compaction's own request pass), so that the account it moves to
-  writes a small prompt. A session that leaves such an account is not
+  writes a small prompt. With `leaveFull` (on with `compact` unless set),
+  an account whose week a reading shows at `weekFull` (0.98), or a
+  model's own weekly limit at `ownFull` (0.97), is used up for the
+  sessions bound to it too: they leave it the same way, before the API
+  refuses it, but only for an account with room by a recent reading, and
+  stay where none has; those of an agent held to an account by name stay
+  (ADR 0131, proposed). A session that leaves such an account is not
   told its trouble: the answers passed on to it say allowed, which is the
   one place the meter changes what a caller sees, but for the proof
   switch: for one session of an agent the installation names for it

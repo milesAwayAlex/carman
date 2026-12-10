@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"carman/internal/dispatch"
+	"carman/internal/dispatch/message"
 	"carman/internal/dispatch/meter"
 )
 
@@ -213,6 +214,15 @@ func TestR10TheOwnerIsToldWhatARestIs(t *testing.T) {
 		if !strings.Contains(compact, want) {
 			t.Errorf("past its limit, to be compacted: %q is not in: %s", want, compact)
 		}
+	}
+	// At its line, not refused: the meter's own words, and a session
+	// kept there to be compacted is asked in the words for the line.
+	full := restedLine(meter.Would{Kind: "full", Live: true, From: "a", Limit: "seven_day", Until: until, Line: true, Why: "a reading shows account a's week at 98%, its line 98%: ..."})
+	if !strings.Contains(full, "account a is at its line, short of its limit: a reading shows account a's week at 98%") || strings.Contains(full, "refused by the API") || strings.Contains(full, "extra usage") {
+		t.Errorf("at its line: %s", full)
+	}
+	if compactReason(meter.Would{Kind: "leaving", Line: true}) != message.CompactAtLine || compactReason(meter.Would{Kind: "leaving", Over: true}) != message.CompactAtLimit {
+		t.Error("a session kept to be compacted at the line is asked for the limit's reason, or the other way round")
 	}
 	use := restedLine(meter.Would{Kind: "rested", Live: true, From: "a", Limit: "five_hour", Until: until, Over: true, Extra: "use"})
 	if !strings.Contains(use, "on it, on extra usage, when every account rests (extraUsage: use)") || strings.Contains(use, "avoid") {

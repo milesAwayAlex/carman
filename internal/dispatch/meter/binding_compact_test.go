@@ -331,7 +331,7 @@ func TestR10AStayToBeCompactedSurvivesTheMeter(t *testing.T) {
 			kept = &table.Bindings[i]
 		}
 	}
-	if kept == nil || kept.Leaving == nil || kept.Leaving.Requests != 1 || kept.Asked["five_hour"] != 1796324400 {
+	if kept == nil || kept.Leaving == nil || kept.Leaving.Requests != 1 || kept.Asked["a five_hour"] != 1796324400 {
 		t.Fatalf("the table kept: %+v", kept)
 	}
 	var told []Would

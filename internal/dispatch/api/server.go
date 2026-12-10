@@ -488,7 +488,7 @@ func (s *Server) emit(_ http.ResponseWriter, r *http.Request, role Role) (any, e
 			var err error
 			switch {
 			case w.Kind == "leaving":
-				want := message.Compaction{Account: w.From, Limit: w.Limit, Rest: w.Until, Shadow: !w.Live, Reason: message.CompactAtLimit}
+				want := message.Compaction{Account: w.From, Limit: w.Limit, Rest: w.Until, Shadow: !w.Live, Reason: compactReason(w)}
 				if w.AskBy != nil {
 					want.AskBy = *w.AskBy
 				}
@@ -513,7 +513,7 @@ func (s *Server) emit(_ http.ResponseWriter, r *http.Request, role Role) (any, e
 			if s.Log != nil {
 				s.Log.Info("an account rests, found by a reading with no session bound to it: recorded, not told", "account", w.From, "limit", w.Limit, "event", e.ID)
 			}
-		} else if w.Kind == "rested" && w.Live {
+		} else if w.Kind == "rested" && w.Live || w.Kind == "full" && w.Live && w.Bound != nil && *w.Bound > 0 {
 			line := restedLine(w)
 			if err := s.Messages.FromDispatcher(r.Context(), message.Owner, line+".", message.CauseOf(e)); err != nil && s.Log != nil {
 				s.Log.Warn("the owner was not told that an account rests", "error", err)
@@ -539,11 +539,25 @@ func (s *Server) emit(_ http.ResponseWriter, r *http.Request, role Role) (any, e
 	return map[string]string{"id": e.ID}, nil
 }
 
+// compactReason is why a session the meter keeps to be compacted is to
+// compact: its account is past a limit, or at its weekly line.
+func compactReason(w meter.Would) string {
+	if w.Line {
+		return message.CompactAtLine
+	}
+	return message.CompactAtLimit
+}
+
 // restedLine is what the owner is told when an account begins to rest
 // where bindings decide: refused by the API, or answered past its limit on
 // extra usage, which is not a refusal and is paid for apart from the plan.
 func restedLine(w meter.Would) string {
 	limit, until := strings.TrimPrefix(w.Limit, "own/"), time.Unix(w.Until, 0).UTC().Format("2006-01-02 15:04 UTC")
+	if w.Kind == "full" {
+		// Not refused: a reading shows it at its line, and its sessions
+		// leave it before it is.
+		return "The model's account " + w.From + " is at its line, short of its limit: " + w.Why
+	}
 	if w.Over {
 		line := fmt.Sprintf("The model's account %s is past its limit for %s and the API answers it on extra usage, which is paid for apart from the plan. The sessions bound to it move to another account as they ask, where one has room; where none has, they stay and go on being answered on extra usage until %s",
 			w.From, limit, until)
