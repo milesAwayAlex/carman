@@ -64,7 +64,25 @@ another's. `up` refuses where an object of one of its names is there and
 is not the trial's. `down` deletes by the label, and takes only the
 session's own trial unless told a name (`down NAME`); what the deploy
 script made through `trial.sh deploy` (a model credential's secret) is
-labelled there, so `down` takes it too.
+labelled there, so `down` takes it too. So is what the trial's dispatcher
+makes itself, a lifecycle session's volume and its Jobs (ADR 0099): the
+runner gives every object it makes its selector's labels. A session's volume
+without the label (made by a dispatcher built before that) is the trial's
+when the trial's pods mount it, and `down` labels it first, after it has
+taken the trial's dispatcher down so that none is made meanwhile. With its
+volumes the trial's dispatcher now lists them, so the reconciler's sweep of
+volumes and volume Jobs no session records (ADR 0099) runs in a trial too,
+on the trial's own. `list` also reports the claims that belong to no trial
+that is up: a session's volume with no trial's label that no such trial's
+pod mounts, and any claim labelled with a trial that has nothing else
+left. `list --claims` names, one a line, for whoever removes them, only
+those nothing may still use: not one a pod that runs mounts, not an
+unlabelled one made since a trial that is up came up (its dispatcher, if
+built before the label, makes them so, and a session between its pods
+mounts nothing), and no unlabelled one where an installation's dispatcher
+runs. `list` reads secrets and config maps only with a trial's label, and
+reports the unlabelled Jobs of sessions and their volumes that an older
+dispatcher left, which `down` does not take.
 
 The other ways considered: names kept and one trial at a time (the first
 version; sessions waited for each other, and one tried its change without a

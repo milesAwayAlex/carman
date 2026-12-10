@@ -780,7 +780,10 @@ change against it, and take it down:
 scripts/trial.sh sandbox up                  # build, make the secrets, apply; about half a minute
 scripts/trial.sh sandbox check               # the services answer; a probe task runs through the dispatcher
 scripts/trial.sh sandbox deploy dispatch status   # the deploy script against the trial
-scripts/trial.sh sandbox list                # which trials are up, whose, since when, what of the quota each holds
+scripts/trial.sh sandbox list                # which trials are up, whose, since when, what of the quota each holds,
+                                             # and the claims that belong to no trial that is up
+scripts/trial.sh sandbox list --claims |     # the names of those nothing may still use, to remove
+    xargs -r kubectl --context sandbox delete pvc
 scripts/trial.sh sandbox down                # delete everything labelled with this session's trial; a few seconds
 ```
 

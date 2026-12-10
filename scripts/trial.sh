@@ -15,7 +15,12 @@
 #   scripts/trial.sh CONTEXT down [NAME] delete everything the trial made, and only that;
 #                                        another's only when NAME is said
 #   scripts/trial.sh CONTEXT list        which trials are up in the namespace, whose, since
-#                                        when, and what of its quota each holds
+#                                        when, and what of its quota each holds; and the claims
+#                                        that belong to no trial that is up (a session's volume
+#                                        with no trial's label, or one a trial left)
+#   scripts/trial.sh CONTEXT list --claims   the names of those that nothing may still use, one a
+#                                        line: none a pod that runs mounts, none an up trial may
+#                                        have made, none where an installation runs
 #   scripts/trial.sh CONTEXT name        this session's trial name
 #
 # TRIAL_DEFINITION=DIR, a git repository standing for an installation's
@@ -476,17 +481,96 @@ name)
     echo "$name"
     ;;
 list)
-    TRIAL_QUOTA="$("${kube[@]}" get resourcequota -o json)" python3 -c "$quota_py"'
+    # Every object of the kinds a trial leaves, not only those labelled; but
+    # secrets and config maps only with a trial's label, since their data is
+    # never needed and the namespace's others are not this script's to read.
+    # A claim of a session's (lifecycle=session) that carries no trial's
+    # label, or the label of a trial that is no longer up, belongs to no
+    # trial that is up, and `down` will not take it. A dispatcher built
+    # before ADR 0054's label went on its session volumes made such claims.
+    # `list --claims` names only those that nothing can still be using: none
+    # a pod that runs mounts, none an up trial's dispatcher may have made
+    # (one built before the label makes them unlabelled too), and none at
+    # all where an installation's dispatcher runs, whose volumes carry no
+    # trial's label either.
+    case "${3:-}" in "" | --claims) ;; *) die "say: list [--claims]" ;; esac
+    { "${kube[@]}" get configmaps,secrets -l trial -o json && "${kube[@]}" get deployments,statefulsets,services,cronjobs,jobs,pods,persistentvolumeclaims -o json; } |
+        TRIAL_QUOTA="$("${kube[@]}" get resourcequota -o json)" TRIAL_CLAIMS_ONLY="$([ "${3:-}" = --claims ] && echo 1)" TRIAL_SEE="kubectl --context $context --namespace $namespace" TRIAL_SCRIPT="scripts/trial.sh $context" python3 -c "$quota_py"'
 import os
-objs = json.load(sys.stdin)["items"]
+text, at, docs, dec = sys.stdin.read(), 0, [], json.JSONDecoder()
+while True:
+    while at < len(text) and text[at].isspace():
+        at += 1
+    if at >= len(text):
+        break
+    d, at = dec.raw_decode(text, at)
+    docs.append(d)
+if len(docs) != 2:
+    sys.exit("trial.sh list: the namespace was not read whole")
+objs = docs[0]["items"] + docs[1]["items"]
+# The phases in which a pod may still be using what it mounts.
+alive = ("Pending", "Running", "Unknown")
 trials = {}
 for o in objs:
     m = o["metadata"]
-    t = trials.setdefault(m["labels"]["trial"], {"since": m["creationTimestamp"], "owner": "", "use": {}})
+    t = m.get("labels", {}).get("trial")
+    # A trial is up while it has more than claims: a claim stays only when
+    # something did not take it down.
+    if not t or o["kind"] == "PersistentVolumeClaim":
+        continue
+    t = trials.setdefault(t, {"since": m["creationTimestamp"], "owner": "", "use": {}})
     t["since"] = min(t["since"], m["creationTimestamp"])
     t["owner"] = t["owner"] or m.get("annotations", {}).get("trial/owner", "")
     if o["kind"] == "Pod" and o.get("status", {}).get("phase") in ("Pending", "Running"):
         add(t["use"], pod_use(o["spec"], {}))
+# An installation runs here when its dispatcher does (the chart names it
+# dispatcher; a trial renames its own and labels it): the volumes of its
+# sessions carry no trial label, and are none of a trial.
+installation = any(o["kind"] == "Deployment" and o["metadata"]["name"] == "dispatcher" and "trial" not in o["metadata"].get("labels", {}) for o in objs)
+# A trial makes the volumes of its sessions after it came up: an unlabelled one
+# made since the first trial that is up came up may be one of theirs, the
+# idle volume of a session between its pods, if that trial runs a
+# dispatcher built before the label.
+first_up = min((t["since"] for t in trials.values()), default=None)
+# Which pods mount each claim, and of which trial.
+mounts = {}
+for o in objs:
+    if o["kind"] != "Pod":
+        continue
+    for v in o.get("spec", {}).get("volumes", []) or []:
+        c = (v.get("persistentVolumeClaim") or {}).get("claimName")
+        if c:
+            mounts.setdefault(c, []).append((o["metadata"]["name"], o["metadata"].get("labels", {}).get("trial", ""), o.get("status", {}).get("phase", "")))
+left, used, recent, installed = [], [], [], []
+for o in objs:
+    if o["kind"] != "PersistentVolumeClaim":
+        continue
+    m = o["metadata"]
+    labels = m.get("labels", {})
+    t = labels.get("trial", "")
+    if t in trials:
+        continue
+    if not t and labels.get("lifecycle") != "session":
+        continue  # not a trial claim: what else runs in the namespace
+    pods = mounts.get(m["name"], [])
+    if any(pt in trials for _, pt, _ in pods):
+        continue  # a session of a trial that is up, made before the label
+    if not t and installation:
+        installed.append(m["name"])
+        continue
+    running = sorted({p for p, _, ph in pods if ph in alive})
+    if running:
+        used.append((m["name"], running))
+        continue
+    if not t and first_up and m["creationTimestamp"] >= first_up:
+        recent.append(m["name"])
+        continue
+    size = o.get("spec", {}).get("resources", {}).get("requests", {}).get("storage", "0")
+    left.append((t, m["creationTimestamp"], m["name"], qty(size)))
+if os.environ.get("TRIAL_CLAIMS_ONLY"):
+    for t, since, n, size in sorted(left, key=lambda x: x[1]):
+        print(n)
+    sys.exit(0)
 q = quotas(os.environ["TRIAL_QUOTA"])
 cols = [k for k in ("pods", "requests.cpu", "requests.memory", "limits.memory") if k in q]
 print("%-26s %-28s %-21s %s" % ("TRIAL", "WHOSE", "SINCE", "  ".join(cols)))
@@ -496,7 +580,38 @@ if q:
     print("the quota, used of all:  " + ", ".join("%s %s of %s" % (k, show(k, q[k][1]), show(k, q[k][0])) for k in sorted(q)))
 if not trials:
     print("no trial is up in this namespace")
-' < <("${kube[@]}" get "$kinds" -l trial -o json)
+see, script = os.environ["TRIAL_SEE"], os.environ["TRIAL_SCRIPT"]
+if left:
+    gi = lambda v: "%gGi" % round(v / 2**30, 1)
+    print("%d claim(s) belong to no trial that is up, %s asked in all:" % (len(left), gi(sum(x[3] for x in left))))
+    groups = {}
+    for t, since, n, size in left:
+        g = groups.setdefault((t, since[:10]), [0, 0])
+        g[0] += 1
+        g[1] += size
+    for (t, day), (count, size) in sorted(groups.items(), key=lambda x: (x[0][1], x[0][0])):
+        print("  %-26s %s  %4d  %s" % (t or "(no trial label)", day, count, gi(size)))
+    for t in sorted({t for t, *_ in left if t}):
+        print("  %s down %s takes those of %s" % (script, t, t))
+    print("  their names: %s list --claims" % script)
+if used or recent or installed:
+    print("%d claim(s) of no trial that is up may still be in use, and list --claims does not name them:" % (len(used) + len(recent) + len(installed)))
+    for n, pods in used:
+        print("  %s, mounted by pods that run: %s" % (n, " ".join(pods)))
+    if recent:
+        print("  %d with no trial label, made since %s, when a trial that is up came up: the idle volumes of its sessions, if its dispatcher was built before it labelled them" % (len(recent), first_up))
+    if installed:
+        print("  %d with no trial label in a namespace where an installation runs (deployment/dispatcher): the volumes of its sessions" % len(installed))
+# The Jobs on a session or its volume that a dispatcher built before the
+# label made: down takes none of them. A finished one goes when its time to
+# be kept is out; one that runs is a session or a copy at work.
+if not installation:
+    jobs = [o for o in objs if o["kind"] == "Job" and not o["metadata"].get("labels", {}).get("trial") and o["metadata"].get("labels", {}).get("lifecycle") in ("session", "volume-job")]
+    if jobs:
+        active = sum(1 for o in jobs if o.get("status", {}).get("active"))
+        print("%d Job(s) of sessions or their volumes carry no trial label (made by a dispatcher built before it labelled them), %d of them running; down takes none of them, and a finished one goes when its time to be kept is out:" % (len(jobs), active))
+        print("  %s get jobs -l %s" % (see, chr(39) + "lifecycle in (session,volume-job),!trial" + chr(39)))
+'
     ;;
 up)
     mkdir -p "$work"
@@ -654,6 +769,15 @@ down)
         echo "taking down the trial $name, which is not this session's"
     fi
     started=$(date +%s)
+    # The trial's dispatcher goes first, with its pods, so that none makes
+    # another volume while the rest is labelled and deleted.
+    "${kube[@]}" delete deployments -l "$label" --cascade=foreground --wait=true --timeout=120s >/dev/null
+    # A session's volume made by a dispatcher built before it labelled them
+    # (ADR 0099) is known by the trial's pods that mount it: it is the trial's.
+    for claim in $("${kube[@]}" get pods -l "$label" -o 'jsonpath={range .items[*]}{range .spec.volumes[*]}{.persistentVolumeClaim.claimName}{"\n"}{end}{end}' 2>/dev/null | grep '^session-' | sort -u); do
+        [ "$("${kube[@]}" get persistentvolumeclaim "$claim" -o 'jsonpath={.metadata.labels.lifecycle}/{.metadata.labels.trial}' 2>/dev/null)" = session/ ] || continue
+        "${kube[@]}" label persistentvolumeclaim "$claim" "$label" >/dev/null || true
+    done
     "${kube[@]}" delete "$kinds" -l "$label" --wait=true --timeout=120s >/dev/null
     left="$("${kube[@]}" get "$kinds" -l "$label" -o name 2>/dev/null)"
     [ -z "$left" ] || die "still there: $(echo $left)"

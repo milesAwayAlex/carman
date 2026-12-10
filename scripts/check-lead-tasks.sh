@@ -154,7 +154,7 @@ finish() {
     if [ "$keep" = --keep ]; then
         echo "the trial is kept: scripts/trial.sh $context down"
     else
-        scripts/trial.sh "$context" down >/dev/null 2>&1 || true
+        { scripts/trial.sh "$context" down >/dev/null || echo "the trial was not taken down; scripts/trial.sh $context list says what is left" >&2; }
     fi
 }
 trap finish EXIT

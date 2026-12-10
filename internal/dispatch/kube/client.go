@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
 	"strings"
 )
 
@@ -178,6 +179,45 @@ func (c *Client) Selects(labels map[string]string) bool {
 		}
 	}
 	return true
+}
+
+// What Kubernetes allows of a label's key (an optional DNS prefix and a
+// name) and of its value.
+var (
+	labelKeyForm   = regexp.MustCompile(`^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$`)
+	labelValueForm = regexp.MustCompile(`^([A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?)?$`)
+)
+
+// CheckSelector says whether sel is a selector the dispatcher can keep to:
+// terms k=v, each a label it puts on what it makes (SelectorLabels) and
+// tests (Selects). Any other form (k!=v, k==v, k in (...), a key alone)
+// would put on every object a label Kubernetes refuses, or select what
+// Selects cannot tell, so the dispatcher does not start with one.
+func CheckSelector(sel string) error {
+	if sel == "" {
+		return nil
+	}
+	for _, term := range strings.Split(sel, ",") {
+		k, v, ok := strings.Cut(term, "=")
+		name := k[strings.LastIndex(k, "/")+1:]
+		if !ok || !labelKeyForm.MatchString(k) || len(name) > 63 || len(k)-len(name) > 254 || !labelValueForm.MatchString(v) || len(v) > 63 {
+			return fmt.Errorf("the selector %q: %q is not k=v with a label's key and value", sel, term)
+		}
+	}
+	return nil
+}
+
+// SelectorLabels are the selector's k=v pairs: what an object the
+// dispatcher makes must carry for it to list the object again, and for a
+// trial's `down`, which deletes by the label, to take it (ADR 0054).
+func (c *Client) SelectorLabels() map[string]string {
+	out := map[string]string{}
+	for _, kv := range strings.Split(c.Selector, ",") {
+		if k, v, ok := strings.Cut(kv, "="); ok && k != "" {
+			out[k] = v
+		}
+	}
+	return out
 }
 
 func (c *Client) path(resource string) string {

@@ -479,3 +479,24 @@ func TestR6SelectorKeepsTrialsApart(t *testing.T) {
 		t.Errorf("its own CronJob: %v", err)
 	}
 }
+
+// TestR6_ASelectorIsLabelsTheDispatcherCanPutOn: the dispatcher puts its
+// selector's labels on what it makes, so it starts only with a selector of
+// k=v terms that Kubernetes takes as labels; one like k!=v or k==v would
+// have every volume and Job refused.
+func TestR6_ASelectorIsLabelsTheDispatcherCanPutOn(t *testing.T) {
+	for _, sel := range []string{"", "trial=t1", "trial=a-b.c_d,app=x", "example.com/trial=t1", "trial="} {
+		if err := CheckSelector(sel); err != nil {
+			t.Errorf("%q: %v", sel, err)
+		}
+	}
+	for _, sel := range []string{"trial!=t1", "trial==t1", "trial", "trial in (a,b)", "=t1", "trial=t1,", "trial=-t1", "Trial/x=t1", "trial=" + strings.Repeat("a", 64)} {
+		if err := CheckSelector(sel); err == nil {
+			t.Errorf("%q is taken", sel)
+		}
+	}
+	c := &Client{Selector: "trial=t1,app=x"}
+	if l := c.SelectorLabels(); len(l) != 2 || l["trial"] != "t1" || l["app"] != "x" || !c.Selects(l) {
+		t.Errorf("the selector's labels: %v", l)
+	}
+}
