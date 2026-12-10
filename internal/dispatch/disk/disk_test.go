@@ -488,3 +488,84 @@ func TestR10_APartialSummaryIsNotARead(t *testing.T) {
 		t.Errorf("the unread event: %+v", d)
 	}
 }
+
+// scriptReader gives the readings it is handed, the error a partial
+// summary gives with them.
+type scriptReader struct{ r []Reading }
+
+func (s *scriptReader) Read(context.Context) ([]Reading, error) {
+	for _, r := range s.r {
+		if len(r.Missing) > 0 {
+			return s.r, missingError{r.Missing}
+		}
+	}
+	return s.r, nil
+}
+
+// TestR10_APartialReadingIsNoRecovery: a node already under a line whose
+// summary then lacks the node's filesystem, while its image filesystem has
+// room, is not told as recovered and keeps its last whole reading for the
+// unread notice; a crossing the partial reading does show is still told,
+// and the first whole reading with room is the recovery.
+func TestR10_APartialReadingIsNoRecovery(t *testing.T) {
+	log := &fakeLog{}
+	whole := func(free uint64) []Reading {
+		return []Reading{{Node: "n1", FS: []FS{{Name: "node", Available: free, Capacity: 200 * gib}, {Name: "image", Available: free, Capacity: 200 * gib}}}}
+	}
+	partial := func(image uint64) []Reading {
+		return []Reading{{Node: "n1", FS: []FS{{Name: "image", Available: image, Capacity: 200 * gib}}, Missing: []string{"node"}}}
+	}
+	r := &scriptReader{r: whole(20 * gib)}
+	clock := time.Date(2026, 1, 5, 10, 0, 0, 0, time.UTC)
+	w := &Watch{Log: log, Reader: r, Below: []uint64{25 * gib, 15 * gib}, Now: func() time.Time { return clock }}
+	pass := func(rs []Reading) {
+		t.Helper()
+		r.r = rs
+		if err := w.Pass(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		clock = clock.Add(5 * time.Minute)
+	}
+	read := clock
+	pass(whole(20 * gib))
+	for range 3 {
+		pass(partial(100 * gib))
+	}
+	if n := len(log.of(TypeRecovered)); n != 0 {
+		t.Errorf("partial readings with room: %d recovered events, want none", n)
+	}
+	// Fifteen minutes of partial readings, the last one under the lower
+	// line: the crossing and the unread notice both.
+	pass(partial(12 * gib))
+	lows := log.of(TypeLow)
+	if len(lows) != 2 {
+		t.Fatalf("low events: %d, want 2", len(lows))
+	}
+	var low Low
+	json.Unmarshal(lows[1].Data, &low)
+	if low.Below != 15*gib || low.Free != 12*gib {
+		t.Errorf("the crossing the partial reading shows: %+v", low)
+	}
+	u := log.of(TypeUnread)
+	if len(u) != 1 {
+		t.Fatalf("unread told %d times, want once", len(u))
+	}
+	var d Unread
+	json.Unmarshal(u[0].Data, &d)
+	if d.Last == nil || d.Last.Free != 20*gib || !d.Last.At.Equal(read) || d.Last.Under != 25*gib {
+		t.Errorf("the last reading is the last whole one: %+v", d.Last)
+	}
+	if n := len(log.of(TypeRecovered)); n != 0 {
+		t.Errorf("%d recovered events before a whole reading, want none", n)
+	}
+	pass(whole(100 * gib))
+	rec := log.of(TypeRecovered)
+	if len(rec) != 1 {
+		t.Fatalf("a whole reading with room: %d recovered events, want 1", len(rec))
+	}
+	var back Recovered
+	json.Unmarshal(rec[0].Data, &back)
+	if back.Free != 100*gib || back.Above != 15*gib {
+		t.Errorf("the recovery: %+v", back)
+	}
+}

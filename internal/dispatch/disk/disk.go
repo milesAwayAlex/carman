@@ -349,6 +349,14 @@ func (w *Watch) Pass(ctx context.Context) error {
 			ns.Crossings++
 			ns.Under = append(ns.Under, fresh...)
 		}
+		// A reading without some of its filesystems (Missing) may tell a
+		// crossing, for what it has is under the line, but it is no
+		// recovery and no last reading: the filesystem it lacks may be the
+		// one still under the line, and the kubelet's own is the one it
+		// evicts on.
+		if len(r.Missing) > 0 {
+			continue
+		}
 		// A line told is told again only once free space came back above
 		// it by the margin.
 		var back []uint64
