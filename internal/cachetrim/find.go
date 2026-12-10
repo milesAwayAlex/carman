@@ -107,8 +107,9 @@ func isDir(p string) bool {
 
 // layout says whether a directory has the shape of a kind's cache.
 var layout = map[Kind]func(string) bool{
-	// Go: one of the 256 two-hex-digit directories it makes at once.
-	Go:  func(d string) bool { return isDir(filepath.Join(d, "00")) || isDir(filepath.Join(d, "ff")) },
+	// Go: the first and last of the 256 two-hex-digit directories it
+	// makes at once.
+	Go:  func(d string) bool { return isDir(filepath.Join(d, "00")) && isDir(filepath.Join(d, "ff")) },
 	Npm: func(d string) bool { return isDir(filepath.Join(d, "_cacache")) },
 	// pnpm: a store per layout version, vN/files.
 	Pnpm: func(d string) bool {

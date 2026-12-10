@@ -329,9 +329,9 @@ func TestR6_TheToolsAreKnownByTheirCommandLines(t *testing.T) {
 // with GOCACHE=off, nor pip's with PIP_NO_CACHE_DIR.
 func TestR6_CachesAreFoundWhereTheToolsPutThem(t *testing.T) {
 	home, shared := t.TempDir(), t.TempDir()
-	for _, d := range []string{filepath.Join(home, ".cache", "go-build", "00"), filepath.Join(home, ".npm", "_cacache"),
+	for _, d := range []string{filepath.Join(home, ".cache", "go-build", "00"), filepath.Join(home, ".cache", "go-build", "ff"), filepath.Join(home, ".npm", "_cacache"),
 		filepath.Join(home, ".local", "share", "pnpm", "store", "v10", "files"), filepath.Join(home, ".cache", "pip", "http-v2"),
-		filepath.Join(shared, "go-build", "ff"), filepath.Join(shared, "npm", "_cacache")} {
+		filepath.Join(shared, "go-build", "00"), filepath.Join(shared, "go-build", "ff"), filepath.Join(shared, "npm", "_cacache")} {
 		os.MkdirAll(d, 0o755)
 	}
 	env := map[string]string{"HOME": home}
@@ -459,13 +459,17 @@ func TestR6_ASettingIsNotFollowedToWhatIsNotACache(t *testing.T) {
 	outBody := put(t, pipHTTP(outPip, "k")+".body", 64*kib, 48*time.Hour)
 	outGo := filepath.Join(elsewhere, "go-build")
 	os.MkdirAll(filepath.Join(outGo, "00"), 0o755)
+	os.MkdirAll(filepath.Join(outGo, "ff"), 0o755)
+	// A directory in the home with one directory of a Go cache's names.
+	data := filepath.Join(home, "data")
+	put(t, filepath.Join(data, "00", "report-a"), 64*kib, 48*time.Hour)
 	find := func(env map[string]string, shared ...string) []Cache {
 		env["HOME"] = home
 		return Find(func(k string) string { return env[k] }, shared...)
 	}
 	for _, env := range []map[string]string{
 		{"PIP_CACHE_DIR": work}, {"npm_config_store_dir": work}, {"NPM_CONFIG_STORE_DIR": work}, {"XDG_CACHE_HOME": filepath.Join(home, "work"), "GOCACHE": work},
-		{"PIP_CACHE_DIR": home}, {"PIP_CACHE_DIR": filepath.Join(home, "work")}, {"npm_config_store_dir": filepath.Join(home, "work")}, {"PIP_CACHE_DIR": outPip}, {"GOCACHE": outGo}, {"XDG_CACHE_HOME": elsewhere},
+		{"PIP_CACHE_DIR": home}, {"PIP_CACHE_DIR": filepath.Join(home, "work")}, {"npm_config_store_dir": filepath.Join(home, "work")}, {"PIP_CACHE_DIR": outPip}, {"GOCACHE": outGo}, {"XDG_CACHE_HOME": elsewhere}, {"GOCACHE": data},
 	} {
 		if got := find(env); len(got) != 0 {
 			t.Errorf("%v: taken %v", env, got)

@@ -19,7 +19,7 @@ func TestR6_CachesTrimCommand(t *testing.T) {
 	gocache := filepath.Join(home, ".cache", "go-build")
 	old := time.Now().Add(-10 * time.Hour)
 	var entries []string
-	for _, sub := range []string{"00", "01", "02", "03"} {
+	for _, sub := range []string{"00", "01", "02", "ff"} {
 		p := filepath.Join(gocache, sub, "e-d")
 		os.MkdirAll(filepath.Dir(p), 0o755)
 		os.WriteFile(p, bytes.Repeat([]byte("x"), 256<<10), 0o644)
