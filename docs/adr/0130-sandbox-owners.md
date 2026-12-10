@@ -264,6 +264,9 @@ down` unless the owner is to look at it.
   map made with no label of its own is admitted and carries its maker (a
   fault of the mutating policy would refuse it); an update of an object
   made before the policies (a dry run, so left as it is) is admitted with
-  an empty maker, or is said not tried where none is left; and a real
-  config map keeps its maker through an update that tries to change it,
-  and is removed at the end.
+  an empty maker, also where the update names another maker, or is said
+  not tried where none is left (read from the API server's answer to a
+  patch: `kubectl label -o json` in a server dry run prints the object as
+  the client changed it, not as the server answered); and a real config
+  map keeps its maker through an update that tries to change it, and is
+  removed at the end.

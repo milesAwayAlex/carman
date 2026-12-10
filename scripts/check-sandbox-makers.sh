@@ -9,9 +9,10 @@
 # mutating policy, whose failure policy is Fail, refuses it (the cluster
 # keeps no type check of a mutating policy to read). An update of an
 # object made before the policies, left as it is (a server dry run), is
-# admitted and carries an empty maker. Then a real config map, made and
-# changed by a label and an annotation that name another maker, keeps its
-# own; it is removed at the end, failed or not.
+# admitted and carries an empty maker, also where the update names
+# another. Then a real config map, made and changed by a label and an
+# annotation that name another maker, keeps its own; it is removed at the
+# end, failed or not.
 #
 #   scripts/check-sandbox-makers.sh CONTEXT [NAMESPACE]
 #
@@ -131,10 +132,19 @@ for o in json.load(sys.stdin)["items"]:
 ')" || die "could not list $ns to find an object made before the policies: $(cat "$errf")"
 if [ -z "$legacy" ]; then
     echo "skip  no object made before the policies is left in $ns, so the update of one is not tried"
-elif out="$("${k[@]}" label "$legacy" "makers-check=$id" --dry-run=server -o json 2>"$errf")"; then
-    check "$legacy, made before the policies, is admitted on an update and carries an empty maker" "$(maker <<<"$out")" "||||<none>"
 else
-    check "$legacy, made before the policies, is admitted on an update" "$(tr '\n' ' ' <"$errf")" admitted
+    # kubectl patch, not kubectl label: in a server dry run, kubectl label
+    # -o json prints the object as the client changed it, not as the API
+    # server answered, so the maker written would not be seen.
+    for update in "{\"labels\": {\"makers-check\": \"$id\"}}|<none>|admitted on an update and carries an empty maker" \
+        "{$(sed 's/labels: /"labels": /; s/annotations: /"annotations": /; s/keep:/"keep":/' <<<"$forged")}|yes|updated to name another maker, carries an empty one"; do
+        IFS='|' read -r meta keep what <<<"$update"
+        if out="$("${k[@]}" patch "$legacy" --type merge -p "{\"metadata\": $meta}" --dry-run=server -o json 2>"$errf")"; then
+            check "$legacy, made before the policies, is $what" "$(maker <<<"$out")" "||||$keep"
+        else
+            check "$legacy, made before the policies, is admitted on an update" "$(tr '\n' ' ' <"$errf")" admitted
+        fi
+    done
 fi
 
 # A real one, changed to name another.
