@@ -598,6 +598,30 @@ func (n *Notifier) deploy(args string) string {
 // kubeWord is the shape of the cluster's reasons (OOMKilled, Evicted).
 var kubeWord = regexp.MustCompile(`^[A-Z][A-Za-z]{1,40}$`)
 
+// kubeQuantity is the shape of a memory limit (8Gi, 512Mi, 2G).
+var kubeQuantity = regexp.MustCompile(`^[0-9]{1,6}(\.[0-9]{1,3})?([KMGT]i?)?$`)
+
+// sessionLabel is the shape of a session's label: its id.
+var sessionLabel = regexp.MustCompile(`^[0-9a-f-]{8,63}$`)
+
+// sessionWords say, of a failed Job that ran a lifecycle session's pod,
+// what becomes of the session (ADR new-oom-told): woken again and told
+// why its pod ended, or, for a scheduled routine's run, not.
+func sessionWords(j kube.JobEnded) string {
+	if !sessionLabel.MatchString(j.Session) {
+		return ""
+	}
+	if _, ok := scheduled(j); ok {
+		return fmt.Sprintf(" It ran a pod of session %s, a scheduled run, which is not woken again: the run is failed, and the next one starts afresh.", j.Session)
+	}
+	memory := ""
+	if j.Why != nil && j.Why.Killed == "memory" {
+		memory = " and not to run the same command again as it was; a third memory kill in one task escalates the task to you instead of waking it"
+	}
+	return fmt.Sprintf(" It ran a pod of session %s. If the session was in a turn or had commands running, the dispatcher wakes it again in a new pod "+
+		"on its conversation within a few minutes, and tells it why its pod ended%s.", j.Session, memory)
+}
+
 // Compose gives the notice an event calls for, if any.
 func (n *Notifier) Compose(ctx context.Context, r dispatch.Record) (Notice, bool) {
 	no := Notice{Urgency: "today", Importance: "normal", Event: r.ID}
@@ -638,12 +662,18 @@ func (n *Notifier) Compose(ctx context.Context, r dispatch.Record) (Notice, bool
 			}
 			if w.Killed != "" {
 				how += ", killed for its " + w.Killed
+				if w.Killed == "memory" && kubeQuantity.MatchString(w.MemoryLimit) {
+					how += " at its limit of " + w.MemoryLimit
+				}
+			}
+			if w.PodReason == "Evicted" {
+				how += ", evicted from its node (the node ran short, not the pod's own limit)"
 			}
 			more = fmt.Sprintf(" Why, with its log's last lines: %s.", n.deploy("dispatch log --type job.ended"))
 		}
 		no.Title = fmt.Sprintf("%s failed", j.Template)
-		no.Text = fmt.Sprintf("The Job %s (%s, started by %s) failed at %s: %s.%s Its log, while the cluster keeps the Job: %s. What ran lately: %s.",
-			j.Job, j.Template, j.By, at(j.Ended), strings.TrimPrefix(how, ", "), more, n.kubectl("logs job/"+j.Job), n.deploy("dispatch status"))
+		no.Text = fmt.Sprintf("The Job %s (%s, started by %s) failed at %s: %s.%s%s Its log, while the cluster keeps the Job: %s. What ran lately: %s.",
+			j.Job, j.Template, j.By, at(j.Ended), strings.TrimPrefix(how, ", "), sessionWords(j), more, n.kubectl("logs job/"+j.Job), n.deploy("dispatch status"))
 	case TypeTaskFinished:
 		var f struct{ State, First, Routine, Agent, Scheduled, By string }
 		if json.Unmarshal(r.Data, &f) != nil || f.Routine == "" || f.State != "failed" {

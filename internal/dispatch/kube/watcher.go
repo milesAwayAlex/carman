@@ -42,6 +42,9 @@ type JobEnded struct {
 	// The Job says it tells the owner of its own failure
 	// (AnnotationNotifiesOwner).
 	NotifiesOwner bool `json:"notifies_owner,omitempty"`
+	// Session is the lifecycle session the Job ran a pod of (its labels),
+	// when it ran one (ADR new-oom-told).
+	Session string `json:"session,omitempty"`
 	// Why it failed, as far as the cluster knows.
 	Why *Why `json:"why,omitempty"`
 }
@@ -57,6 +60,9 @@ type Why struct {
 	Termination        string `json:"termination,omitempty"`         // the container's: Error, OOMKilled
 	TerminationMessage string `json:"termination_message,omitempty"` // what it wrote to its termination log
 	Killed             string `json:"killed,omitempty"`              // memory or deadline, when it was
+	// MemoryLimit is its container's memory limit, as its spec says
+	// ("8Gi"): what a kill for memory was at (ADR new-oom-told).
+	MemoryLimit string `json:"memory_limit,omitempty"`
 	// Its last pod's container never started: the pod waited (to be
 	// placed, for its image, its volumes or its init) until the Job ended.
 	NeverRan bool     `json:"never_ran,omitempty"`
@@ -89,6 +95,15 @@ type object struct {
 			Name string `json:"name"`
 		} `json:"ownerReferences"`
 	} `json:"metadata"`
+	// A pod's: its containers' limits.
+	Spec struct {
+		Containers []struct {
+			Name      string `json:"name"`
+			Resources struct {
+				Limits map[string]string `json:"limits"`
+			} `json:"resources"`
+		} `json:"containers"`
+	} `json:"spec"`
 	Status struct {
 		StartTime      *time.Time `json:"startTime"`
 		CompletionTime *time.Time `json:"completionTime"`
@@ -334,6 +349,9 @@ func endOf(job object) (JobEnded, bool) {
 	m := job.Metadata
 	e.Task, e.Attempt = m.Annotations[AnnotationTask], m.Annotations[AnnotationAttempt]
 	e.NotifiesOwner = m.Annotations[AnnotationNotifiesOwner] == "true"
+	if m.Labels[LabelLifecycle] == "session" {
+		e.Session = m.Labels[LabelSession]
+	}
 	switch {
 	case e.Attempt != "":
 		e.By, e.Template = "dispatcher", m.Annotations[AnnotationClass]
@@ -398,6 +416,11 @@ func (w *Watcher) lastPod(ctx context.Context, job string, failed bool) (*int, *
 	if why != nil {
 		if end != nil {
 			why.Termination, why.TerminationMessage = end.Reason, withheld(clip(end.Message))
+		}
+		for _, sc := range last.Spec.Containers {
+			if sc.Name == c.Name {
+				why.MemoryLimit = sc.Resources.Limits["memory"]
+			}
 		}
 		why.LogTail = w.logTail(ctx, last.Metadata.Name, c.Name)
 	}

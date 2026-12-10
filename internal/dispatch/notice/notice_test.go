@@ -927,3 +927,46 @@ func TestR10AOneOffFailureOfAFrequentScheduleIsWithheld(t *testing.T) {
 }
 
 func ptr(t time.Time) *time.Time { return &t }
+
+// TestOOM_TheNoticeOfAFailedSessionJobSaysItIsWokenAgain: the owner's
+// notice of a session's Job that failed says why it ended (killed for
+// memory at its limit, or evicted) and that the session is woken again
+// and told why; a scheduled run's, that it is not (ADR new-oom-told).
+func TestOOM_TheNoticeOfAFailedSessionJobSaysItIsWokenAgain(t *testing.T) {
+	ctx := context.Background()
+	f := &fakeLog{}
+	n := &Notifier{Log: f, Class: "notify", Context: "CTX", Namespace: "ns", Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	n.Pass(ctx)
+	code := 137
+	sid := "d9b5636b-0c1d-4e55-9a77-2f4c8d1e0b31"
+	f.add(kube.TypeJobEnded, "agent-lead", kube.JobEnded{Job: "message-1210-0841-x", Template: "agent-lead", By: "dispatcher", Task: "message/1210-0841-x",
+		Outcome: "failed", Reason: "BackoffLimitExceeded", ExitCode: &code, Session: sid,
+		Why: &kube.Why{Termination: "OOMKilled", Killed: "memory", MemoryLimit: "8Gi"}})
+	f.add(kube.TypeJobEnded, "agent-lead", kube.JobEnded{Job: "message-1210-0900-y", Template: "agent-lead", By: "dispatcher", Task: "message/1210-0900-y",
+		Outcome: "failed", Reason: "BackoffLimitExceeded", Session: sid, Why: &kube.Why{PodReason: "Evicted", MemoryLimit: "8Gi"}})
+	f.add(kube.TypeJobEnded, "agent-dreamer", kube.JobEnded{Job: "dream-1", Template: "agent-dreamer", By: "dispatcher", Task: "dream@2026-12-10T08:00:00Z",
+		Outcome: "failed", Reason: "BackoffLimitExceeded", Session: sid, Why: &kube.Why{Termination: "OOMKilled", Killed: "memory", MemoryLimit: "1Gi; rm"}})
+	for range 2 {
+		if err := n.Pass(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w := f.withheld()
+	if len(w) != 3 {
+		t.Fatalf("withheld %+v", w)
+	}
+	for _, want := range []string{"exit code 137, OOMKilled, killed for its memory at its limit of 8Gi.", "It ran a pod of session " + sid,
+		"wakes it again in a new pod on its conversation within a few minutes, and tells it why its pod ended and not to run the same command again as it was",
+		"a third memory kill in one task escalates the task to you instead of waking it"} {
+		if !strings.Contains(w[0].Text, want) {
+			t.Errorf("the kill's notice does not say %q: %s", want, w[0].Text)
+		}
+	}
+	if !strings.Contains(w[1].Text, "evicted from its node (the node ran short, not the pod's own limit)") || !strings.Contains(w[1].Text, "tells it why its pod ended.") ||
+		strings.Contains(w[1].Text, "memory kill") {
+		t.Errorf("the eviction's notice: %s", w[1].Text)
+	}
+	if !strings.Contains(w[2].Text, "a scheduled run, which is not woken again") || strings.Contains(w[2].Text, "wakes it") || strings.Contains(w[2].Text, "1Gi; rm") {
+		t.Errorf("the scheduled run's notice: %s", w[2].Text)
+	}
+}
