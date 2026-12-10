@@ -560,6 +560,17 @@ sessions' pods ended (the pods deleted, their Jobs left to end and be
 recorded); a session that finishes its own
 task ends its pod when that turn is over.
 
+Who decides what is the installation's rule, not the platform's (ADR
+0122, proposed): the owner decides what is done and
+what access each agent has; an agent decides how, including production
+operations and merges by the repository's rules, for work that traces
+to his own words, and a task that does not is drafts, reviews and pull
+requests only. What is reserved to him (access, what cannot be undone,
+speaking as him, money, new standing work, the policy, restarting a pod
+he works in) is written in the installation's definition, as skills (for
+every agent unless its values say otherwise), not in the repository. The platform enforces only the
+access it gives (`writtenBy`, `addsItems`, grants, caps).
+
 ### A session's pods (ADR 0099, proposed)
 
 For an agent whose entry says `lifecycle: sessions`, each task's session has
