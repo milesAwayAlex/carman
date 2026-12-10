@@ -165,7 +165,13 @@ Nothing else changes. Only the dreamer's messages of that kind are routed.
 
 **The answering agent is held to named tools.** Its task quotes memory
 entries any agent wrote, text that used to reach only a person. So the
-chart refuses an answerer whose tools are not a map (ADR 0061). The
+chart refuses an answerer whose tools are not a map (ADR 0061), or whose
+map allows more than reading and replying: `memory` (the whole memory
+command, `cmem note` with it), `mcp` (tools the chart cannot tell from
+writes), or a `run` entry other than `dispatcher reply`, `dispatcher task
+finish`, `cmem recall` and `cmem get`. `read` and `commands` (prefixes
+that only read) stay allowed. The guard is the chart's, not only the
+entry's: a later edit of the values meets it at the deploy. The
 proposed entry names what answering needs and nothing more: reading the
 definition laid out for it (`definition: true`, above), `cmem recall` and
 `cmem get` to read memory, `dispatcher reply` to answer and `dispatcher

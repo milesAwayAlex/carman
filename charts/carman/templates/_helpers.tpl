@@ -449,8 +449,8 @@ agent. Its own folder is NAME under it. */ -}}
 {{- /*
 The agent the dreamer's questions go to before the owner (ADR
 new-dreamer-answers), checked: an agent of the installation whose work is
-tasks (lifecycle: sessions), held to named tools (ADR 0061: its brief
-quotes memory any agent wrote), whose writtenBy names the dreamer, with the
+tasks (lifecycle: sessions), held to named tools that only read and
+reply (ADR 0061: its brief quotes memory any agent wrote), whose writtenBy names the dreamer, with the
 dreamer's routines run as sessions and the dispatcher on; perDay, budget
 and withinMinutes whole numbers from 1. Empty where none is named.
 */ -}}
@@ -466,6 +466,15 @@ and withinMinutes whole numbers from 1. Empty where none is named.
 {{- if not $entry }}{{ fail (printf "dreamer.questions.answerer: %q is not an agent here" $name) }}{{ end }}
 {{- if ne (toString ($entry.lifecycle | default "")) "sessions" }}{{ fail (printf "dreamer.questions.answerer: agent %s's work is not tasks (lifecycle: sessions): the questions become a task of the agent it names, which an attended agent takes from nobody but the owner and a standing one keeps until a session of its takes it" $name) }}{{ end }}
 {{- if not (kindIs "map" $entry.tools) }}{{ fail (printf "dreamer.questions.answerer: agent %s's tools are not named (ADR 0061): its task quotes memory entries any agent wrote, some from text read outside, so it is held to what answering needs (for example run: [dispatcher reply, dispatcher task finish, cmem recall, cmem get], with definition: true to read the definition)" $name) }}{{ end }}
+{{- /* What the map allows, not only that it is one: reading (read,
+commands that only read), the memory's reads and the dispatcher's reply
+and finish. No memory writes, no MCP tools (which the chart cannot tell
+from writes), no other command: a planted entry asks for those. */ -}}
+{{- if $entry.tools.memory }}{{ fail (printf "dreamer.questions.answerer: agent %s's tools.memory gives it the whole memory command, cmem note included; name the reads instead (run: [cmem recall, cmem get])" $name) }}{{ end }}
+{{- if $entry.tools.mcp }}{{ fail (printf "dreamer.questions.answerer: agent %s's tools.mcp names MCP tools, which may write; the answering agent reads only the definition and memory" $name) }}{{ end }}
+{{- range ($entry.tools.run | default list) }}
+{{- if not (has (toString .) (list "dispatcher reply" "dispatcher task finish" "cmem recall" "cmem get")) }}{{ fail (printf "dreamer.questions.answerer: agent %s's tools.run names %q; the answering agent runs only dispatcher reply, dispatcher task finish, cmem recall and cmem get" $name (toString .)) }}{{ end }}
+{{- end }}
 {{- if not (has "dreamer" ($entry.writtenBy | default list)) }}{{ fail (printf "dreamer.questions.answerer: agent %s's writtenBy does not name dreamer, so the dreamer's questions could not be sent to it (ADR 0107)" $name) }}{{ end }}
 {{- if not (and $.Values.dispatcher.enabled $.Values.dreamer.messages (eq (toString ($.Values.dreamer.lifecycle | default "")) "sessions")) }}{{ fail "dreamer.questions.answerer: the answer resumes the dreamer's run as a session of its task, which needs the dispatcher, dreamer.messages and dreamer.lifecycle: sessions" }}{{ end }}
 {{- range $k := list "perDay" "budget" "withinMinutes" }}

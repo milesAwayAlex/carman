@@ -291,8 +291,10 @@ func TestM4_ARestrictedAgentReadsTheDefinitionLaidOut(t *testing.T) {
 
 // TestR2_AnAnswererThatCannotAnswerIsRefused: the chart refuses an
 // answerer that is no agent, one whose work is not tasks (attended or
-// standing), one with every tool (its brief quotes memory any agent
-// wrote: ADR 0061), one whose writtenBy does not name the dreamer, a
+// standing), one with every tool or with tools that do more than read and
+// reply (memory writes, MCP tools, a command beyond dispatcher reply and
+// task finish and cmem recall and get: its brief quotes memory any agent
+// wrote, ADR 0061), one whose writtenBy does not name the dreamer, a
 // dreamer whose routines are not sessions or with the dispatcher off, a
 // word it does not know, and a count, budget or time that is not a whole
 // number from 1.
@@ -305,7 +307,11 @@ func TestR2_AnAnswererThatCannotAnswerIsRefused(t *testing.T) {
 		"attended":         {[]string{"--set-json", `agents=[{"name":"a","lifecycle":"attended","tools":"all","writtenBy":["dreamer"]}]`, "--set", "dreamer.questions.answerer=a"}, "work is not tasks"},
 		"standing":         {[]string{"--set-json", `agents=[{"name":"a","interactive":true,"writtenBy":["dreamer"]}]`, "--set", "dreamer.questions.answerer=a"}, "work is not tasks"},
 		"every tool":       {[]string{"--set", "dreamer.questions.answerer=lead"}, "tools are not named"},
-		"not written to":   {[]string{"--set-json", `agents=[{"name":"a","lifecycle":"sessions","tools":{"memory":true}}]`, "--set", "dreamer.questions.answerer=a"}, "writtenBy does not name dreamer"},
+		"not written to":   {[]string{"--set-json", `agents=[{"name":"a","lifecycle":"sessions","tools":{"run":["cmem get"]}}]`, "--set", "dreamer.questions.answerer=a"}, "writtenBy does not name dreamer"},
+		"memory writes":    {[]string{"--set-json", `agents=[{"name":"a","lifecycle":"sessions","tools":{"memory":true},"writtenBy":["dreamer"]}]`, "--set", "dreamer.questions.answerer=a"}, "tools.memory gives it the whole memory command"},
+		"a send":           {[]string{"--set-json", `agents=[{"name":"a","lifecycle":"sessions","tools":{"run":["dispatcher reply","dispatcher send"]},"writtenBy":["dreamer"]}]`, "--set", "dreamer.questions.answerer=a"}, `tools.run names "dispatcher send"`},
+		"the owner told":   {[]string{"--set-json", `agents=[{"name":"a","lifecycle":"sessions","tools":{"run":["notify-owner send"]},"writtenBy":["dreamer"]}]`, "--set", "dreamer.questions.answerer=a"}, `tools.run names "notify-owner send"`},
+		"mcp tools":        {[]string{"--set-json", `agents=[{"name":"a","lifecycle":"sessions","mcp":{"t":"https://mcp.example.com/mcp"},"tools":{"mcp":{"t":["get_issue"]}},"writtenBy":["dreamer"]}]`, "--set", "dreamer.questions.answerer=a"}, "tools.mcp names MCP tools"},
 		"no sessions":      {[]string{"--set", "dreamer.questions.answerer=answerer", "--set", "dreamer.lifecycle=", "--set", "dreamer.dispatched=false"}, "dreamer.lifecycle: sessions"},
 		"no dispatcher":    {[]string{"--set", "dreamer.questions.answerer=answerer", "--set", "dispatcher.enabled=false"}, "needs the dispatcher"},
 		"a word unknown":   {[]string{"--set", "dreamer.questions.answerer=answerer", "--set", "dreamer.questions.perday=3"}, "dreamer.questions.perday is not one of"},

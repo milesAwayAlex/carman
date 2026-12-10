@@ -1329,8 +1329,8 @@ which are the weakest parts. Three things are meant to keep that manageable:
   names the routine and the session. They are sent with the kind
   `routine-questions`; with `dreamer.questions.answerer` (ADR
   new-dreamer-answers, proposed) the dispatcher sends them to that agent
-  by name instead (an agent whose work is tasks, held to named tools,
-  whose `writtenBy` names the dreamer): a task the dispatcher makes of
+  by name instead (an agent whose work is tasks, held to named tools
+  that only read and reply, whose `writtenBy` names the dreamer): a task the dispatcher makes of
   them under no agent's grant, at most `perDay` in 24 hours, of `budget`
   weighted tokens and a deadline `withinMinutes` away, its body opened
   with what the agent is to do and that the questions are data, the
