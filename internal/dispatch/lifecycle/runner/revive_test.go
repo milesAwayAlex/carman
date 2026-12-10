@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"carman/internal/dispatch"
+	"carman/internal/dispatch/kube"
 	"carman/internal/dispatch/lifecycle/records"
 	"carman/internal/dispatch/message"
 )
@@ -904,5 +905,57 @@ func TestADenialIsRecordedAndFailsNothing(t *testing.T) {
 	}
 	if !found {
 		t.Errorf("the idle event does not clip a long list of denials to twenty and their count")
+	}
+}
+
+// A Job the dispatcher ends on purpose is not told as a failure: before
+// Stop deletes a session's pod, it records the end of the pod's Job as
+// the dispatcher's (job.ending), with the session's end for its cause; a
+// pod whose Job could not be marked is left for the next look.
+func TestStopMarksTheJobItEndsOnPurposeFirst(t *testing.T) {
+	h := newReviving(t)
+	ctx := context.Background()
+	task := h.task("a change")
+	sid := task.Sessions[0]
+	h.pod("p1", sid)
+	h.api.mu.Lock()
+	h.api.pods["p1"]["metadata"].(map[string]any)["labels"].(map[string]any)["batch.kubernetes.io/job-name"] = "message-1-1"
+	h.api.mu.Unlock()
+	var marked []dispatch.Event
+	refuse := errors.New("the log is down")
+	h.runner.Emit = func(_ context.Context, e dispatch.Event) error {
+		if refuse != nil {
+			return refuse
+		}
+		h.api.mu.Lock()
+		_, there := h.api.pods["p1"]
+		h.api.mu.Unlock()
+		if !there {
+			t.Errorf("%s recorded after the pod was deleted", e.Type)
+		}
+		marked = append(marked, e)
+		return nil
+	}
+	if _, err := h.records.Cancel(ctx, message.Caller{Owner: true}, "", task.ID, "no longer"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := h.api.pods["p1"]; !ok {
+		t.Fatal("a pod was deleted whose Job's end could not be recorded as the dispatcher's")
+	}
+	refuse = nil
+	if err := h.runner.Stop(ctx, sid); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := h.api.pods["p1"]; ok {
+		t.Fatal("the pod was not ended")
+	}
+	if len(marked) != 1 || marked[0].Type != kube.TypeJobEnding || marked[0].Subject != "message-1-1" {
+		t.Fatalf("recorded %+v", marked)
+	}
+	var e kube.JobEnding
+	json.Unmarshal(marked[0].Data, &e)
+	want := fmt.Sprintf("its session %s of task %s ended: its task is cancelled", sid[:8], task.ID)
+	if e.Job != "message-1-1" || e.Cause != want {
+		t.Errorf("the cause: %+v; want %q", e, want)
 	}
 }

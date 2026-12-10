@@ -90,6 +90,9 @@ func TestR7Roles(t *testing.T) {
 		{"a", "POST", "/v1/events", `{"id":"e1","type":"ticket.opened","subject":"T-1","source":"desk"}`, 200},
 		{"a", "POST", "/v1/events", `{"type":"task.finished","subject":"t1"}`, 403},
 		{"a", "POST", "/v1/events", `{"type":"job.ended"}`, 403},
+		// Only the dispatcher says it ended a Job on purpose: a caller that could
+		// would keep a failure from the owner.
+		{"a", "POST", "/v1/events", `{"type":"job.ending","subject":"agent-x-1"}`, 403},
 		{"a", "POST", "/v1/tasks", task, 403},
 		{"a", "GET", "/v1/events", "", 403},
 		{"a", "GET", "/v1/dump", "", 403},

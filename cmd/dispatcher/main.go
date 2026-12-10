@@ -696,7 +696,12 @@ func status(ctx context.Context, c *api.Client, pos []string) error {
 		if j.Why != nil && j.Why.Killed != "" {
 			reason += " killed for its " + j.Why.Killed
 		}
-		fmt.Printf("  %s  %-22s %-9s%s%s  %s  %s, by %s\n", j.Ended.UTC().Format("2006-01-02 15:04"), j.Template, j.Outcome, reason, code, took, j.Job, j.By)
+		outcome := j.Outcome
+		if j.Outcome != "succeeded" && j.EndedBy != "" {
+			// Not a failure of its own: the dispatcher ended it on purpose.
+			outcome, reason = "ended", " by the dispatcher: "+j.EndedBy
+		}
+		fmt.Printf("  %s  %-22s %-9s%s%s  %s  %s, by %s\n", j.Ended.UTC().Format("2006-01-02 15:04"), j.Template, outcome, reason, code, took, j.Job, j.By)
 	}
 	return nil
 }
@@ -1081,7 +1086,8 @@ func serve(ctx context.Context) error {
 		logger.Info("recording each account's price of a point (limits.rate, limits.reset); the strongest model's pace in shadow only", "pace", lc.pace, "target", lc.cfg.Target)
 	}
 	if watcher != nil {
-		watcher.Emit = d.Emit
+		// A Job the dispatcher ended on purpose (job.ending) is told so.
+		watcher.Emit, watcher.Before = d.Emit, d.Before
 		go watcher.Run(work)
 	}
 	if expect != nil {

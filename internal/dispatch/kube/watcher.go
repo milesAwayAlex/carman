@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -25,7 +26,28 @@ const (
 	// what ran (the CronJob, or the task's class); its data a JobEnded.
 	TypeJobEnded = "job.ended"
 	SourceJobs   = "job-watcher"
+	// TypeJobEnding is the dispatcher's word, recorded before it ends a
+	// Job on purpose (its task cancelled or settled, its session ended,
+	// closed or handed over, a step it gave up on): its subject is the Job,
+	// its data a JobEnding. The watcher matches a Job's end to it.
+	TypeJobEnding = "job.ending"
 )
+
+// JobEnding is the data of a job.ending event: why the dispatcher ends
+// the Job, in its words.
+type JobEnding struct {
+	Job   string `json:"job"`
+	Cause string `json:"cause"`
+}
+
+// Ending is the job.ending event of a Job the dispatcher is about to end
+// on purpose, for cause. It is recorded before the Job's pods or the Job
+// are deleted, so that whatever end the watcher sees comes after it; its
+// ID is the Job's name, so that the first cause recorded is the one kept.
+func Ending(job, cause, source string, at time.Time) dispatch.Event {
+	data, _ := json.Marshal(JobEnding{Job: job, Cause: cause})
+	return dispatch.Event{ID: TypeJobEnding + "/" + job, Type: TypeJobEnding, Source: source, Subject: job, Time: at, Data: data}
+}
 
 // JobEnded is the data of a job.ended event.
 type JobEnded struct {
@@ -44,6 +66,10 @@ type JobEnded struct {
 	NotifiesOwner bool `json:"notifies_owner,omitempty"`
 	// Why it failed, as far as the cluster knows.
 	Why *Why `json:"why,omitempty"`
+	// EndedBy, on one that failed, is the cause the dispatcher recorded
+	// (job.ending) before it ended the Job on purpose: it did not fail of
+	// itself, and its end is not told as a failure.
+	EndedBy string `json:"ended_by_dispatcher,omitempty"`
 }
 
 // Why is what the cluster says of a failed Job and its last pod. Its log's
@@ -140,6 +166,11 @@ type Watcher struct {
 	Resync time.Duration
 	// Retry is how long to wait after a failure; five seconds when zero.
 	Retry time.Duration
+	// Before reads the dispatcher's log (the latest events of a type
+	// about a subject before a place in it). With it, a Job that failed
+	// after the dispatcher recorded that it ends it (TypeJobEnding) is
+	// recorded as ended by the dispatcher, with that cause.
+	Before func(ctx context.Context, typ, subject string, before int64, n int) ([]dispatch.Record, error)
 
 	mu   sync.Mutex
 	done map[string]bool // UIDs whose end this process has recorded
@@ -261,6 +292,13 @@ func (w *Watcher) handle(ctx context.Context, job object) error {
 		ended.Why.Message = clip(failedMessage(job))
 		ended.Why.Killed = killed(ended)
 	}
+	if ended.Outcome != "succeeded" {
+		cause, err := w.endedBy(ctx, job.Metadata.Name)
+		if err != nil {
+			return err // read again at the next look; nothing is recorded yet
+		}
+		ended.EndedBy = cause
+	}
 	data, err := json.Marshal(ended)
 	if err != nil {
 		return err
@@ -274,7 +312,11 @@ func (w *Watcher) handle(ctx context.Context, job object) error {
 	}
 	if ended.Task != "" && ended.Attempt != "" {
 		f := dispatch.Finished{Attempt: ended.Attempt, Outcome: dispatch.OutcomeDone, Message: "job " + ended.Job + " succeeded"}
-		if ended.Outcome != "succeeded" {
+		if ended.Outcome != "succeeded" && ended.EndedBy != "" {
+			// Its attempt did not do its work; nor did it fail of itself.
+			f.Outcome = dispatch.OutcomeFailed
+			f.Message = "job " + ended.Job + " was ended by the dispatcher: " + ended.EndedBy
+		} else if ended.Outcome != "succeeded" {
 			f.Outcome = dispatch.OutcomeFailed
 			f.Message = "job " + ended.Job + " failed: " + ended.Reason
 			if ended.ExitCode != nil {
@@ -306,6 +348,23 @@ func (w *Watcher) handle(ctx context.Context, job object) error {
 	w.done[job.Metadata.UID] = true
 	w.mu.Unlock()
 	return nil
+}
+
+// endedBy is the cause the dispatcher recorded before it ended a Job on
+// purpose (TypeJobEnding), or "" when it did not.
+func (w *Watcher) endedBy(ctx context.Context, job string) (string, error) {
+	if w.Before == nil {
+		return "", nil
+	}
+	recs, err := w.Before(ctx, TypeJobEnding, job, math.MaxInt64, 1)
+	if err != nil || len(recs) == 0 {
+		return "", err
+	}
+	var e JobEnding
+	if json.Unmarshal(recs[0].Data, &e) != nil || e.Cause == "" {
+		return "the dispatcher ended it", nil
+	}
+	return clip(e.Cause), nil
 }
 
 // endOf says how a Job ended, if it has.
