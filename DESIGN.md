@@ -474,11 +474,15 @@ rendered.
 
 With a sandbox (and `dispatcher.sandbox.enabled`, on as shipped), the
 dispatcher lists every `dispatcher.sandbox.every` (5m), with no model, the
-sandbox's Deployments, StatefulSets, ReplicaSets, Jobs, CronJobs, pods,
-Services and claims, and its own namespace's pods with their workloads
-(a Role in the sandbox, `dispatcher-reads-the-sandbox`, and get and list
-of Deployments, StatefulSets and ReplicaSets in its own Role: reading
-only). Each object no listed object controls is an entry, sized by what
+sandbox's pods, claims, Services, ReplicaSets, Jobs, Deployments,
+StatefulSets and CronJobs, and its own namespace's pods with their
+workloads, dependents before their owners (a Role in the sandbox,
+`dispatcher-reads-the-sandbox`, and get and list of Deployments,
+StatefulSets and ReplicaSets in its own Role: reading only). Each object
+no listed object controls is an entry (a controller reference is followed
+only from an object no pod made, to a kind that makes it: a pod to its
+ReplicaSet, Job or StatefulSet, a ReplicaSet to its Deployment, a Job to
+its CronJob, a claim to its StatefulSet), sized by what
 its running pods ask for and a claim's storage, and owned by: at home, a
 lifecycle session (labels `lifecycle`, `session`, and so its task), a run
 of a task (`dispatcher/task`), the session runner, a standing agent's pod
@@ -490,12 +494,18 @@ a pod gone through the session that recorded it (`session.started`), else
 the pod by name; a StatefulSet's claim is the StatefulSet's; an object a
 person made (`made-by/user`, no pod) is that user's; anything else has no
 owner. A session's owner is alive while its task is open or a pod of it
-runs; a pod's while it runs. `sandbox.owners` records the entries when
-they change. An entry with no owner, or whose owner ended over
-`dispatcher.sandbox.orphanAfter` (2h) ago, is `sandbox.orphan`, told
-once per object, one notice per owner per pass, naming each object, its
-size, the owner and since when, and why it is kept where its maker
-annotated `sandbox/keep`. A watch that cannot list for an hour is
+runs, and a session with no task while its lifecycle record has not
+ended; a pod's while it runs. `sandbox.owners` records the entries when
+they change. An entry with no owner (once five minutes old, and naming
+no controller that is not listed: one being made or collected as the
+pass listed), or whose owner ended over `dispatcher.sandbox.orphanAfter`
+(2h) ago, is
+`sandbox.orphan`, told once per object, in one notice per pass: a line for
+each owner's objects in a namespace (what has no owner in the sandbox
+apart from what has none at home), naming each object, its size, the
+owner and since when, why its maker keeps it where an agent annotated
+`sandbox/keep` (quoted, as the agent's words), and the command that
+removes them, for the sandbox only. A watch that cannot list for an hour is
 `sandbox.unread`, told once. Nothing is deleted. A task's finish is
 answered with what its sessions left in the sandbox (listed then), and
 `dispatcher task finish` prints it with the command that removes it and
@@ -1676,8 +1686,13 @@ which are the weakest parts. Three things are meant to keep that manageable:
   token made it) and `made-by/account`, the annotations `made-by/user` and
   `made-by/pod`, set on create whatever the client wrote and kept on
   update, by a MutatingAdmissionPolicy, with a ValidatingAdmissionPolicy
-  that refuses an object without them as written. The dispatcher tells
-  whose everything is (below, "Whose everything is").
+  that refuses an object that names another maker or drops the one it
+  had (not one that lacks them where the old object had none, so that the
+  moment of a deploy before the mutation is in force refuses nothing).
+  Both are rendered only where the API serves MutatingAdmissionPolicy v1;
+  `scripts/deploy.sh` tells `helm template` what the cluster serves. The
+  username is readable by every agent that can read the object. The
+  dispatcher tells whose everything is (below, "Whose everything is").
 - The installation's definition can be read and changed from within (ADR
   0056, proposed): an agent with `definition: true` has the deployed
   definition's bundle read-only, clones it (`agent-definition`), and sends

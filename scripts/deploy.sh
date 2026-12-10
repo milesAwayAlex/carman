@@ -1120,6 +1120,17 @@ EOF
     # Its routines and commands, as they are here: before the chart, so
     # that no job of this deploy starts without what it is to run.
     publish_definition_files
+    # helm template does not ask the cluster what it serves: what the chart
+    # renders only where an API is served (.Capabilities.APIVersions) is
+    # told it here. The sandbox's makers (ADR new-sandbox-owners) need
+    # MutatingAdmissionPolicy v1.
+    served="$(kubectl --context "$context" get --raw /apis/admissionregistration.k8s.io/v1)" ||
+        die "could not read what the cluster serves of admissionregistration.k8s.io/v1"
+    if printf '%s\n' "$served" | grep -E '"kind": *"MutatingAdmissionPolicy"' >/dev/null; then
+        chart_values+=(--api-versions admissionregistration.k8s.io/v1/MutatingAdmissionPolicy)
+    else
+        echo "deploy: the cluster does not serve MutatingAdmissionPolicy v1, so what agents make in the sandbox does not name its maker (agent.sandbox.makers)" >&2
+    fi
     rendered="$(helm template carman charts/carman --namespace "$namespace" "${chart_values[@]}" \
         --set "memory.image=$CARMAN_IMAGE" --set "agent.image=$CARMAN_AGENT_IMAGE" --set "dispatcher.image=$DISPATCHER_IMAGE" --set "egress.renewalImage=$renewal_image" --set "dreamer.suspend=${dreaming:-true}" \
         --set "dispatcher.notices.context=$context")" ||

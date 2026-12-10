@@ -253,11 +253,13 @@ func TestR10_SandboxOwnersAreFoundFromTheirMakers(t *testing.T) {
 }
 
 // TestR10_SandboxOrphansAreToldOnce: what has no owner and what a task
-// that finished over OrphanAfter ago left are told at the first pass, one
-// event for each owner; a pod gone that no session recorded is told once
-// OrphanAfter has passed since it was found gone; nothing is told twice,
-// across a restart too; what is gone and comes back with a new UID is
-// told again; the listing is recorded only when it changes.
+// that finished over OrphanAfter ago left are told at the first pass, in
+// one event, grouped by owner and namespace (what has no owner in the
+// sandbox apart from what has none in the installation's namespace); a pod
+// gone that no session recorded is told once OrphanAfter has passed since
+// it was found gone; nothing is told twice, across a restart too; what is
+// gone and comes back with a new UID is told again; the listing is
+// recorded only when it changes.
 func TestR10_SandboxOrphansAreToldOnce(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
@@ -275,15 +277,21 @@ func TestR10_SandboxOrphansAreToldOnce(t *testing.T) {
 			if err := json.Unmarshal(e.Data, &d); err != nil {
 				t.Fatal(err)
 			}
-			for _, x := range d.Entries {
-				out[e.Subject] = append(out[e.Subject], x.Kind+"/"+x.Name)
+			for _, g := range d.Groups {
+				for _, x := range g.Entries {
+					if x.Namespace != g.Namespace || x.Owner.Key() != g.Owner.Key() {
+						t.Errorf("%s/%s is in the group %s", x.Namespace, x.Name, g.Key())
+					}
+					out[g.Key()] = append(out[g.Key()], x.Kind+"/"+x.Name)
+				}
 			}
 		}
 		return out
 	}
 	want := map[string][]string{
-		"none":    {"Pod/stray", "Deployment/old", "Deployment/token"},
-		"task/t2": {"Deployment/left"},
+		"none in inst":  {"Pod/stray"},
+		"none in sb":    {"Deployment/old", "Deployment/token"},
+		"task/t2 in sb": {"Deployment/left"},
 	}
 	same := func(a, b map[string][]string) bool {
 		if len(a) != len(b) {
@@ -301,6 +309,14 @@ func TestR10_SandboxOrphansAreToldOnce(t *testing.T) {
 	}
 	if got := told(); !same(got, want) {
 		t.Fatalf("told %v, want %v", got, want)
+	}
+	if n := len(log.of(TypeOrphan)); n != 1 {
+		t.Fatalf("%d orphan events for one pass, want 1", n)
+	}
+	var first Orphans
+	_ = json.Unmarshal(log.of(TypeOrphan)[0].Data, &first)
+	if g := first.Groups; len(g) != 3 || !g[0].Sandbox || !g[1].Sandbox || g[2].Sandbox {
+		t.Errorf("the groups, the sandbox's first: %+v", g)
 	}
 	if n := len(log.of(TypeOwners)); n != 1 {
 		t.Fatalf("%d listings recorded, want 1", n)
@@ -325,13 +341,13 @@ func TestR10_SandboxOrphansAreToldOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := told()
-	if len(got) != 3 || len(got["pod//some-pod"]) != 1 {
+	if len(got) != 4 || len(got["pod//some-pod in sb"]) != 1 {
 		t.Fatalf("after two hours told %v; want the ghost too", got)
 	}
-	last := log.of(TypeOrphan)[2]
+	last := log.of(TypeOrphan)[1]
 	var d Orphans
 	_ = json.Unmarshal(last.Data, &d)
-	if d.Entries[0].Keep != "the owner is to look at it" || d.Owner.Kind != KindPod {
+	if len(d.Groups) != 1 || d.Groups[0].Entries[0].Keep != "the owner is to look at it" || d.Groups[0].Owner.Kind != KindPod {
 		t.Errorf("the ghost's notice data: %+v", d)
 	}
 	if n := len(log.of(TypeOwners)); n != 2 {
@@ -348,17 +364,21 @@ func TestR10_SandboxOrphansAreToldOnce(t *testing.T) {
 	if err := w.Pass(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if n := len(log.of(TypeOrphan)); n != 4 {
-		t.Fatalf("%d orphan events after old came back, want 4", n)
+	if n := len(log.of(TypeOrphan)); n != 3 {
+		t.Fatalf("%d orphan events after old came back, want 3", n)
 	}
-	if e := log.of(TypeOrphan)[3]; e.Subject != "none" || e.ID != TypeOrphan+"/4" {
-		t.Errorf("the fourth: %s %s", e.ID, e.Subject)
+	e := log.of(TypeOrphan)[2]
+	_ = json.Unmarshal(e.Data, &d)
+	if e.ID != TypeOrphan+"/3" || len(d.Groups) != 1 || d.Groups[0].Key() != "none in sb" || d.Groups[0].Entries[0].UID != "u-old-2" {
+		t.Errorf("the third: %s %+v", e.ID, d)
 	}
 }
 
 // TestR10_SandboxOwnerAliveWhileTaskOpenOrSessionRuns: a session's object
-// is alive while its task is open or the session runs; once both have
-// ended, it is an orphan only OrphanAfter after the later of the two.
+// is alive while its task is open or the session runs, and a session with
+// no task (a conversation, resumed by a message) while its record has not
+// ended; once those have ended, it is an orphan only OrphanAfter after the
+// latest.
 func TestR10_SandboxOwnerAliveWhileTaskOpenOrSessionRuns(t *testing.T) {
 	now := time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
 	cases := []struct {
@@ -370,7 +390,10 @@ func TestR10_SandboxOwnerAliveWhileTaskOpenOrSessionRuns(t *testing.T) {
 		{"task open, session not running", SessionState{Task: "t", Seen: now.Add(-10 * time.Hour)}, true, false},
 		{"task finished, session still running (a follow-up)", SessionState{Task: "t", TaskFinished: now.Add(-5 * time.Hour), PodUID: "p-s"}, true, false},
 		{"no task, its pod running", SessionState{PodUID: "p-s", Seen: now.Add(-5 * time.Hour)}, true, false},
-		{"no task, its pod gone", SessionState{PodUID: "p-old", Seen: now.Add(-5 * time.Hour)}, false, true},
+		{"no task, its pod gone, no lifecycle record", SessionState{PodUID: "p-old", Seen: now.Add(-5 * time.Hour)}, false, true},
+		{"no task, its pod gone, its record not ended (a conversation)", SessionState{PodUID: "p-old", Seen: now.Add(-5 * time.Hour), Record: true}, true, false},
+		{"no task, its record ended three hours ago", SessionState{PodUID: "p-old", Seen: now.Add(-5 * time.Hour), Record: true, Ended: now.Add(-3 * time.Hour)}, false, true},
+		{"no task, its record ended an hour ago", SessionState{PodUID: "p-old", Seen: now.Add(-5 * time.Hour), Record: true, Ended: now.Add(-time.Hour)}, false, false},
 		{"task finished an hour ago", SessionState{Task: "t", TaskFinished: now.Add(-time.Hour), Seen: now.Add(-time.Hour)}, false, false},
 		{"task finished five hours ago, session seen an hour ago", SessionState{Task: "t", TaskFinished: now.Add(-5 * time.Hour), Seen: now.Add(-time.Hour)}, false, false},
 		{"task finished three hours ago", SessionState{Task: "t", TaskFinished: now.Add(-3 * time.Hour), Seen: now.Add(-3 * time.Hour)}, false, true},
@@ -483,7 +506,7 @@ func TestR10_QuantitiesAsKubernetesWritesThem(t *testing.T) {
 }
 
 // TestR10_SandboxIsListedThroughTheAPI: the kinds listed in each namespace,
-// as the dispatcher's account, and what is read of each: owner
+// dependents before their owners, as the dispatcher's account, and what is read of each: owner
 // references, the maker, a pod's requests and phase, a claim's storage, a
 // StatefulSet's claim templates. A refusal is an error, not an empty
 // sandbox.
@@ -521,12 +544,14 @@ func TestR10_SandboxIsListedThroughTheAPI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Dependents before their owners, the sandbox before the pods that
+	// made what is in it.
 	wantAsked := []string{
-		"/apis/apps/v1/namespaces/sb/deployments", "/apis/apps/v1/namespaces/sb/statefulsets", "/apis/apps/v1/namespaces/sb/replicasets",
-		"/apis/batch/v1/namespaces/sb/cronjobs", "/apis/batch/v1/namespaces/sb/jobs", "/api/v1/namespaces/sb/services",
-		"/api/v1/namespaces/sb/persistentvolumeclaims", "/api/v1/namespaces/sb/pods",
-		"/apis/apps/v1/namespaces/inst/deployments", "/apis/apps/v1/namespaces/inst/statefulsets", "/apis/apps/v1/namespaces/inst/replicasets",
-		"/apis/batch/v1/namespaces/inst/cronjobs", "/apis/batch/v1/namespaces/inst/jobs", "/api/v1/namespaces/inst/pods",
+		"/api/v1/namespaces/sb/pods", "/api/v1/namespaces/sb/persistentvolumeclaims", "/api/v1/namespaces/sb/services",
+		"/apis/apps/v1/namespaces/sb/replicasets", "/apis/batch/v1/namespaces/sb/jobs",
+		"/apis/apps/v1/namespaces/sb/deployments", "/apis/apps/v1/namespaces/sb/statefulsets", "/apis/batch/v1/namespaces/sb/cronjobs",
+		"/api/v1/namespaces/inst/pods", "/apis/apps/v1/namespaces/inst/replicasets", "/apis/batch/v1/namespaces/inst/jobs",
+		"/apis/apps/v1/namespaces/inst/deployments", "/apis/apps/v1/namespaces/inst/statefulsets", "/apis/batch/v1/namespaces/inst/cronjobs",
 	}
 	if !slices.Equal(asked, wantAsked) {
 		t.Errorf("asked %v, want %v", asked, wantAsked)
@@ -555,5 +580,147 @@ func TestR10_SandboxIsListedThroughTheAPI(t *testing.T) {
 	refuse = "/apis/batch/v1/namespaces/sb/jobs"
 	if _, err := k.List(context.Background()); err == nil || !kube.IsStatus(errors.Unwrap(err), http.StatusForbidden) {
 		t.Errorf("a refused list gave %v", err)
+	}
+}
+
+// TestR10_ANewObjectWithNoOwnerIsNotToldAtOnce: a pod listed while its
+// ReplicaSet, made after the pods were listed, was not (a rollout as the
+// pass lists) is its own entry with no owner for that pass, naming a
+// controller not listed, and is not told. At the next pass its ReplicaSet
+// is listed and it is the Deployment's. An entry with no owner is told
+// only once it is NoneGrace old; one made long ago, or when is not known,
+// at once.
+func TestR10_ANewObjectWithNoOwnerIsNotToldAtOnce(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
+	made := func(at time.Time) func(*Object) { return func(o *Object) { o.Created = at } }
+	dep := obj(sb, "Deployment", "db", "u-db", madeBy("p-s1", agentUser, "lifecycle-start-s1-x"), made(now.Add(-time.Hour)))
+	rs := obj(sb, "ReplicaSet", "db-2", "u-rs2", ownedBy("Deployment", "db", "u-db"), madeBy("", "system:serviceaccount:kube-system:deployment-controller", ""), made(now.Add(-30*time.Second)))
+	pod := obj(sb, "Pod", "db-2-a", "u-pod2", ownedBy("ReplicaSet", "db-2", "u-rs2"), madeBy("", "system:serviceaccount:kube-system:replicaset-controller", ""),
+		running(100, mi), made(now.Add(-20*time.Second)))
+	old := obj(sb, "Deployment", "old", "u-old", made(now.Add(-24*time.Hour)))
+	// Made with no maker a minute ago (the policies not yet in force).
+	fresh := obj(sb, "Deployment", "fresh", "u-fresh", made(now.Add(-time.Minute)))
+	home := []Object{obj(inst, "Pod", "lifecycle-start-s1-x", "p-s1", running(1, 1), label("lifecycle", "session"), label("session", "s1"))}
+	lister := &fakeLister{l: Listing{Sandbox: []Object{pod, dep, old, fresh}, Home: home}}
+	log := &fakeLog{}
+	w := newWatch(log, lister, &now)
+	if err := w.Pass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var d Orphans
+	if ev := log.of(TypeOrphan); len(ev) != 1 || json.Unmarshal(ev[0].Data, &d) != nil || len(d.Groups) != 1 || len(d.Groups[0].Entries) != 1 || d.Groups[0].Entries[0].Name != "old" {
+		t.Fatalf("told %+v; want only the old Deployment, not the new pod nor the fresh Deployment", d)
+	}
+	first := byName(mustResolve(t, w, now))
+	if e := first["sb/Pod/db-2-a"]; e.Owner.Kind != KindNone || !e.Pending || Orphan(e, now, time.Hour) {
+		t.Errorf("the new pod: %+v, pending %t, an orphan %t", e.Owner, e.Pending, Orphan(e, now, time.Hour))
+	}
+	if e := first["sb/Deployment/fresh"]; e.Owner.Kind != KindNone || Orphan(e, now, time.Hour) || !Orphan(e, now.Add(NoneGrace), time.Hour) {
+		t.Errorf("the fresh Deployment: %+v, an orphan %t now, %t after the grace", e.Owner, Orphan(e, now, time.Hour), Orphan(e, now.Add(NoneGrace), time.Hour))
+	}
+	if !Orphan(Entry{Owner: Owner{Kind: KindNone}}, now, time.Hour) {
+		t.Error("an entry with no owner, made when is not known, is not told")
+	}
+
+	now = now.Add(5 * time.Minute)
+	lister.l.Sandbox = []Object{pod, rs, dep, old, fresh}
+	if err := w.Pass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if ev := log.of(TypeOrphan); len(ev) != 2 || json.Unmarshal(ev[1].Data, &d) != nil || len(d.Groups) != 1 || len(d.Groups[0].Entries) != 1 || d.Groups[0].Entries[0].Name != "fresh" {
+		t.Errorf("once the ReplicaSet is listed and the grace has passed, told %d events, the last %+v; want the fresh Deployment alone", len(ev), d)
+	}
+	got := byName(mustResolve(t, w, now))
+	if db := got["sb/Deployment/db"]; db.Pods != 1 || db.Owner.Kind != KindSession {
+		t.Errorf("the Deployment: %+v", db)
+	}
+	if _, ok := got["sb/Pod/db-2-a"]; ok {
+		t.Error("the pod is still an entry of its own")
+	}
+}
+
+// TestR10_WhatIsBeingCollectedIsNotTold: a Deployment deleted between the
+// pass's list of ReplicaSets and its list of Deployments leaves its old
+// ReplicaSet, which names it, an entry with no owner; it is the garbage
+// collector's to remove, and is not told. One whose controller is listed
+// but of a kind that does not make it is told.
+func TestR10_WhatIsBeingCollectedIsNotTold(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
+	long := func(o *Object) { o.Created = now.Add(-24 * time.Hour) }
+	rs := obj(sb, "ReplicaSet", "db-1", "u-rs", ownedBy("Deployment", "db", "u-db-deleted"), madeBy("", "system:serviceaccount:kube-system:deployment-controller", ""), long)
+	pod := obj(sb, "Pod", "db-1-a", "u-pod", ownedBy("ReplicaSet", "db-1", "u-rs"), madeBy("", "system:serviceaccount:kube-system:replicaset-controller", ""), running(100, mi), long)
+	dep := obj(sb, "Deployment", "web", "u-web", long)
+	misfit := obj(sb, "Pod", "misfit", "u-misfit", ownedBy("ReplicaSet", "web", "u-web"), running(1, mi), long)
+	log := &fakeLog{}
+	w := newWatch(log, &fakeLister{l: Listing{Sandbox: []Object{pod, misfit, rs, dep}}}, &now)
+	if err := w.Pass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	e := byName(mustResolve(t, w, now))
+	if r := e["sb/ReplicaSet/db-1"]; !r.Pending || r.Pods != 1 || Orphan(r, now, time.Hour) {
+		t.Errorf("the ReplicaSet whose Deployment went: %+v", r)
+	}
+	if m := e["sb/Pod/misfit"]; m.Pending || !Orphan(m, now, time.Hour) {
+		t.Errorf("the pod naming a Deployment: %+v", m)
+	}
+	var d Orphans
+	if ev := log.of(TypeOrphan); len(ev) != 1 || json.Unmarshal(ev[0].Data, &d) != nil || len(d.Groups) != 1 {
+		t.Fatalf("told %d events", len(ev))
+	}
+	var told []string
+	for _, x := range d.Groups[0].Entries {
+		told = append(told, x.Name)
+	}
+	slices.Sort(told)
+	if !slices.Equal(told, []string{"misfit", "web"}) {
+		t.Errorf("told %v, want the misfit pod and the Deployment with no maker, not what is being collected", told)
+	}
+}
+
+func mustResolve(t *testing.T, w *Watch, now time.Time) []Entry {
+	t.Helper()
+	var st state
+	got, err := w.resolve(context.Background(), &st, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+// TestR10_AControllerReferenceIsFollowedOnlyWhereItFits: an agent that
+// names another's workload as the controller of what it made does not put
+// it there: a reference is followed only from an object no pod made, to a
+// listed object of a kind that makes it (a pod to its ReplicaSet, Job or
+// StatefulSet; a ReplicaSet to its Deployment; a Job to its CronJob; a
+// claim to its StatefulSet).
+func TestR10_AControllerReferenceIsFollowedOnlyWhereItFits(t *testing.T) {
+	now := time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
+	l := world()
+	l.Sandbox = append(l.Sandbox,
+		// Made by the pod no session recorded, naming s1's ReplicaSet.
+		obj(sb, "Pod", "hidden", "u-hidden", ownedBy("ReplicaSet", "db-1", "u-db-rs"), madeBy("p-unknown", agentUser, "some-pod"), running(1000, 1<<30)),
+		// No maker, naming a Deployment, which makes no pod itself.
+		obj(sb, "Pod", "skips", "u-skips", ownedBy("ReplicaSet", "db", "u-db"), running(1, mi)),
+		// A Job of a CronJob, made by the cronjob controller.
+		obj(sb, "CronJob", "nightly", "u-cj", madeBy("p-s1", agentUser, "lifecycle-start-s1-x")),
+		obj(sb, "Job", "nightly-1", "u-cj-1", ownedBy("CronJob", "nightly", "u-cj"), madeBy("", "system:serviceaccount:kube-system:cronjob-controller", "")),
+	)
+	r := newResolver(l, map[string]PodSeen{}, map[string]time.Time{}, now, func(id string) (SessionState, bool) {
+		return SessionState{Agent: "lead", Task: "t1"}, id == "s1"
+	})
+	e := byName(r.entries())
+	if h := e["sb/Pod/hidden"]; h.Owner.Kind != KindPod || h.Owner.Pod != "some-pod" || h.CPU != 1000 {
+		t.Errorf("the pod naming another's ReplicaSet: %+v", h)
+	}
+	if db := e["sb/Deployment/db"]; db.Pods != 2 || db.CPU != 600 {
+		t.Errorf("db counts %d pods, %d mCPU: another's pod was put in it", db.Pods, db.CPU)
+	}
+	if s := e["sb/Pod/skips"]; s.Owner.Kind != KindNone {
+		t.Errorf("the pod naming a Deployment: %+v", s)
+	}
+	if _, ok := e["sb/Job/nightly-1"]; ok || e["sb/CronJob/nightly"].Owner.Task != "t1" {
+		t.Errorf("a CronJob's Job is not the CronJob's: %+v", e["sb/CronJob/nightly"])
 	}
 }

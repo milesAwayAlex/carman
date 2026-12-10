@@ -11,10 +11,11 @@
 // that has gone is still known. From those, each object's owner: the
 // chart, a session and its task, a run, an agent, a user, or none.
 //
-// An owner is alive while its task is open or its session runs. What has
-// no owner, or whose owner ended more than a set time ago, is an orphan:
-// recorded as sandbox.orphan and told to the owner once (the dispatcher's
-// notices). Nothing is deleted.
+// An owner is alive while its task is open or its session runs (one with
+// no task while its record has not ended). What has no owner, or whose
+// owner ended more than a set time ago, is an orphan: recorded as
+// sandbox.orphan and told to the owner once, a pass's in one notice (the
+// dispatcher's notices). Nothing is deleted.
 package owners
 
 import (
@@ -128,8 +129,8 @@ type Owner struct {
 // Alive says the owner has not ended.
 func (o Owner) Alive() bool { return o.Kind != KindNone && o.Ended.IsZero() }
 
-// Key is what a notice groups by: one per task, session, pod, user or
-// none.
+// Key is whose it is, as a notice groups by: one per task, session, pod,
+// user or none (and by namespace, Group).
 func (o Owner) Key() string {
 	switch {
 	case o.Task != "":
@@ -206,6 +207,10 @@ type Entry struct {
 	Keep string `json:"keep,omitempty"`
 	// Sandbox says it is of the sandbox, not the installation's namespace.
 	Sandbox bool `json:"sandbox,omitempty"`
+	// Pending says its controller reference names an object not listed:
+	// one made after this was listed, or one deleted whose dependents the
+	// garbage collector has yet to remove.
+	Pending bool `json:"pending,omitempty"`
 }
 
 // Size is what it holds, for a person.
@@ -250,6 +255,11 @@ type SessionState struct {
 	TaskFinished time.Time // zero while open
 	PodUID       string
 	Seen         time.Time
+	// Record says the lifecycle records have the session, and Ended when
+	// they ended it (zero while not): a session with no task (a
+	// conversation) can be resumed until its record ends.
+	Record bool
+	Ended  time.Time
 }
 
 // PodSeen is a pod a session said it runs in (session.started).
@@ -285,21 +295,51 @@ func newResolver(l Listing, pods map[string]PodSeen, gone map[string]time.Time, 
 	return r
 }
 
+// controls are the kinds of controller that make each kind: the only
+// controller references followed.
+var controls = map[string][]string{
+	"Pod":                   {"ReplicaSet", "Job", "StatefulSet", "DaemonSet"},
+	"ReplicaSet":            {"Deployment"},
+	"Job":                   {"CronJob"},
+	"PersistentVolumeClaim": {"StatefulSet"},
+}
+
 // top is the object an object is part of, following controllers that are
-// listed, at most a few steps.
+// listed, at most a few steps. A reference is followed only from an
+// object no pod made (its made-by/pod-uid empty or absent: a
+// controller's, or made before makers were recorded) to a listed object
+// of a kind that makes it, so that an agent cannot put what it made under
+// another's workload by naming that workload its controller.
 func top(o Object, by map[string]Object) Object {
 	for range 5 {
+		if o.Labels[LabelPodUID] != "" {
+			return o
+		}
 		ref, ok := o.controller()
 		if !ok {
 			return o
 		}
 		up, ok := by[ref.UID]
-		if !ok {
+		if !ok || !slices.Contains(controls[o.Kind], up.Kind) {
 			return o
 		}
 		o = up
 	}
 	return o
+}
+
+// pending says an object no pod made names a controller that is not
+// listed.
+func pending(o Object, by map[string]Object) bool {
+	if o.Labels[LabelPodUID] != "" {
+		return false
+	}
+	ref, ok := o.controller()
+	if !ok {
+		return false
+	}
+	_, listed := by[ref.UID]
+	return !listed
 }
 
 // entries are the listing's entries with their owners: the sandbox's every
@@ -320,7 +360,7 @@ func (r *resolver) entries() []Entry {
 	for _, o := range r.l.Sandbox {
 		t := top(o, r.sandbox)
 		i := add(t)
-		out[i].Sandbox = true
+		out[i].Sandbox, out[i].Pending = true, pending(t, r.sandbox)
 		if o.running() {
 			out[i].Pods++
 			out[i].CPU += o.CPU
@@ -337,6 +377,7 @@ func (r *resolver) entries() []Entry {
 		}
 		t := top(o, r.home)
 		i := add(t)
+		out[i].Pending = pending(t, r.home)
 		out[i].Pods++
 		out[i].CPU += o.CPU
 		out[i].Memory += o.Memory
@@ -428,7 +469,7 @@ func (r *resolver) sandboxOwnerOf(o Object, depth int) Owner {
 	}
 	switch {
 	case user == "":
-		return Owner{Kind: KindNone, Why: "no maker on it: made before the sandbox recorded makers"}
+		return Owner{Kind: KindNone, Why: "no maker on it: made before the sandbox recorded makers, or where its policies were not in force"}
 	case strings.HasPrefix(user, "system:"):
 		// An account's token that is no pod's, or the cluster's own
 		// controllers for an object no longer there.
@@ -478,9 +519,16 @@ func (r *resolver) sessionOwner(id, agent, pod string) Owner {
 	if running || (st.Task != "" && st.TaskFinished.IsZero()) {
 		return o
 	}
+	if st.Task == "" && st.Record && st.Ended.IsZero() {
+		// A conversation with no task, its pod gone: it is resumed by the
+		// next message, and so alive until its record ends.
+		return o
+	}
 	o.Ended = st.TaskFinished
-	if st.Seen.After(o.Ended) {
-		o.Ended = st.Seen
+	for _, t := range []time.Time{st.Seen, st.Ended} {
+		if t.After(o.Ended) {
+			o.Ended = t
+		}
 	}
 	if o.Ended.IsZero() {
 		o.Ended = r.since("session/" + id)
@@ -509,11 +557,21 @@ func (r *resolver) since(key string) time.Time {
 	return r.now
 }
 
-// Orphan says an entry is told: no owner, or its owner ended at least
-// after ago.
+// NoneGrace is how old an entry with no owner is before it is told. A
+// pass lists one kind after another, dependents before their owners, so
+// that a pod's ReplicaSet made while the pass lists is listed with it.
+// What is made in the moment between is its own entry with no owner for a
+// pass, and is not told for that.
+const NoneGrace = 5 * time.Minute
+
+// Orphan says an entry is told: no owner, made at least NoneGrace ago (or
+// when is not known) and naming no controller that is not listed (one
+// whose owner was deleted as the pass listed is the garbage collector's to
+// remove, and one whose owner was made then is that owner's at the next
+// pass); or its owner ended at least after ago.
 func Orphan(e Entry, now time.Time, after time.Duration) bool {
 	if e.Owner.Kind == KindNone {
-		return true
+		return !e.Pending && (e.Created.IsZero() || now.Sub(e.Created) >= NoneGrace)
 	}
 	return !e.Owner.Ended.IsZero() && now.Sub(e.Owner.Ended) >= after
 }

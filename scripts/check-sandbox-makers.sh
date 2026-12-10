@@ -4,9 +4,14 @@
 # a Deployment made with labels and annotations that name another maker
 # carry, as the API server answers a server dry run, the caller's own: its
 # pod's UID and name, its account and its username, as `kubectl auth
-# whoami` gives them. Then a real config map, made and changed by a label
-# and an annotation that name another maker, keeps its own; it is removed
-# at the end, failed or not.
+# whoami` gives them. A config map made as an agent makes one, with no
+# label of its own, is admitted and carries its maker: a fault of the
+# mutating policy, whose failure policy is Fail, refuses it (the cluster
+# keeps no type check of a mutating policy to read). An update of an
+# object made before the policies, left as it is (a server dry run), is
+# admitted and carries an empty maker. Then a real config map, made and
+# changed by a label and an annotation that name another maker, keeps its
+# own; it is removed at the end, failed or not.
 #
 #   scripts/check-sandbox-makers.sh CONTEXT [NAMESPACE]
 #
@@ -15,7 +20,9 @@
 # NAMESPACE is the sandbox, the context's own unless said. Where the
 # context may read cluster-scoped objects, the cluster's type check of the
 # validating policy must have no warning. The validating policy's refusal
-# is not reached from a client: the mutation is always before it.
+# is not reached from a client: the mutation is always before it. Where no
+# object made before the policies is left in the namespace, the update of
+# one is not tried, and said so.
 set -euo pipefail
 
 die() { echo "check-sandbox-makers: $*" >&2; exit 1; }
@@ -104,6 +111,31 @@ for kind in configmap pod deployment; do
     out="$("${k[@]}" create --dry-run=server -o json -f - <<<"$($kind)" 2>"$errf")" || { check "a $kind is admitted" "$(tr '\n' ' ' <"$errf")" admitted; continue; }
     check "a $kind made naming another maker carries its own (pod UID|account|user|pod|its own label)" "$(maker <<<"$out")" "$want"
 done
+
+# As an agent makes one: no label of its own.
+if out="$("${k[@]}" create configmap "makers-$id-plain" --from-literal=a=b --dry-run=server -o json 2>"$errf")"; then
+    check "a config map made with no label of its own is admitted and carries its maker" "$(maker <<<"$out")" "$uid|$account|$user|$pod|<none>"
+else
+    check "a config map made with no label of its own is admitted" "$(tr '\n' ' ' <"$errf")" admitted
+fi
+
+# An object made before the policies (no made-by/pod-uid at all), updated
+# by a server dry run, so left untouched.
+legacy="$("${k[@]}" get configmaps,services,persistentvolumeclaims,deployments,statefulsets,jobs,cronjobs -o json 2>"$errf" | python3 -c '
+import json, sys
+for o in json.load(sys.stdin)["items"]:
+    m = o["metadata"]
+    if "made-by/pod-uid" not in (m.get("labels") or {}):
+        print(o["kind"].lower() + "/" + m["name"])
+        break
+')" || die "could not list $ns to find an object made before the policies: $(cat "$errf")"
+if [ -z "$legacy" ]; then
+    echo "skip  no object made before the policies is left in $ns, so the update of one is not tried"
+elif out="$("${k[@]}" label "$legacy" "makers-check=$id" --dry-run=server -o json 2>"$errf")"; then
+    check "$legacy, made before the policies, is admitted on an update and carries an empty maker" "$(maker <<<"$out")" "||||<none>"
+else
+    check "$legacy, made before the policies, is admitted on an update" "$(tr '\n' ' ' <"$errf")" admitted
+fi
 
 # A real one, changed to name another.
 "${k[@]}" create -f - <<<"$(printf 'apiVersion: v1\nkind: ConfigMap\nmetadata: {name: makers-%s}\ndata: {a: b}\n' "$id")" >/dev/null

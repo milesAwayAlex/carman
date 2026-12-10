@@ -21,26 +21,30 @@ type Kube struct {
 	Home    string
 }
 
-// The kinds listed, by path below /api/v1 or /apis/GROUP/VERSION.
+// The kinds listed, by path below /api/v1 or /apis/GROUP/VERSION:
+// dependents before their owners (pods, then the ReplicaSets and Jobs that
+// make them, then the Deployments and CronJobs that make those; a claim
+// before the StatefulSet whose template made it). What is made while a
+// pass lists is then listed with whatever made it, made before it; an
+// owner made after its dependent was listed leaves no dependent alone.
 var (
 	sandboxKinds = []struct{ group, resource, kind string }{
+		{"v1", "pods", "Pod"},
+		{"v1", "persistentvolumeclaims", "PersistentVolumeClaim"},
+		{"v1", "services", "Service"},
+		{"apps/v1", "replicasets", "ReplicaSet"},
+		{"batch/v1", "jobs", "Job"},
 		{"apps/v1", "deployments", "Deployment"},
 		{"apps/v1", "statefulsets", "StatefulSet"},
-		{"apps/v1", "replicasets", "ReplicaSet"},
 		{"batch/v1", "cronjobs", "CronJob"},
-		{"batch/v1", "jobs", "Job"},
-		{"v1", "services", "Service"},
-		{"v1", "persistentvolumeclaims", "PersistentVolumeClaim"},
-		// Pods last: whatever made one is listed before it.
-		{"v1", "pods", "Pod"},
 	}
 	homeKinds = []struct{ group, resource, kind string }{
+		{"v1", "pods", "Pod"},
+		{"apps/v1", "replicasets", "ReplicaSet"},
+		{"batch/v1", "jobs", "Job"},
 		{"apps/v1", "deployments", "Deployment"},
 		{"apps/v1", "statefulsets", "StatefulSet"},
-		{"apps/v1", "replicasets", "ReplicaSet"},
 		{"batch/v1", "cronjobs", "CronJob"},
-		{"batch/v1", "jobs", "Job"},
-		{"v1", "pods", "Pod"},
 	}
 )
 
@@ -51,9 +55,9 @@ func listPath(group, ns, resource string) string {
 	return "/apis/" + group + "/namespaces/" + ns + "/" + resource
 }
 
-// List reads the sandbox first and the home namespace after: a pod that
-// made something listed in the sandbox is then listed too, unless it has
-// gone.
+// List reads the sandbox first and the home namespace after, for the same
+// reason: a pod that made something listed in the sandbox is then listed
+// too, unless it has gone.
 func (k Kube) List(ctx context.Context) (Listing, error) {
 	var l Listing
 	var err error

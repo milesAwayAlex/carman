@@ -57,10 +57,17 @@ On create they are set from `request.userInfo`, whatever the client sent;
 on update they keep the old object's values (empty where it had none). So
 an agent cannot name another as the maker, nor change the maker of what
 another made, nor stamp itself on an object made before the policy. The
-validating policy refuses any object whose four keys are not what the
-mutation would have written: a backstop should another mutation run after
-it, and a refusal rather than an object without its maker if the
-mutation is not in force (failure policy Fail, as the volume policies).
+validating policy refuses an object that carries one of the four keys
+other than as the mutation would have written it, or lacks one the old
+object had: a backstop should another mutation run after it (failure
+policy Fail, as the volume policies). It does not refuse an object that
+lacks a key the old object did not have (a create, or an update of an
+object made before the policies). The API server takes up each policy and
+binding on its own, a moment after it is applied, in no order a deploy
+can set; were a missing key refused, every write in the sandbox would be
+refused in the moment the validating policy is in force and the mutating
+one not yet. So nothing is refused then, and an object made in that
+moment carries no maker and is told as having no owner (section 2).
 
 The labels are on the object as made. A pod a controller makes (a
 Deployment's, a Job's) carries the controller as its maker and an empty
@@ -73,19 +80,47 @@ The agent's name, the session and the task are not labels: the
 credential does not carry them, and labels a client wrote are a claim,
 not a record. The dispatcher tells them from the pod (section 2). The
 policies are cluster-scoped, as the volume policies are: off
-(`makers: false`) where whoever deploys may not make them, and on a
-cluster older than 1.36.
+(`makers: false`) where whoever deploys may not make them. They are
+rendered only where the API serves `MutatingAdmissionPolicy` in
+`admissionregistration.k8s.io/v1` (`.Capabilities.APIVersions`), so that
+a cluster older than 1.36 is not refused the whole release. `helm install`
+asks the cluster; `helm template` does not, so `scripts/deploy.sh` reads
+what the cluster serves of the group and tells helm (`--api-versions`),
+and says when it is not served.
+
+`made-by/user` is the username as authenticated: for a person's
+credential, that person's name or address. Every agent that may read the
+object (every agent, in the shared sandbox) can read it. Today the
+sandbox's objects are made by the agents' accounts and the cluster's
+controllers; a person who makes something there with their own
+credential is named on it to every agent.
 
 ### 2. Whose everything is
 
 With a sandbox, the dispatcher reads, every `dispatcher.sandbox.every`
-(five minutes), with no model, the sandbox's Deployments, StatefulSets,
-ReplicaSets, Jobs, CronJobs, pods, Services and claims, then its own
-namespace's pods and the workloads they belong to. Each object that is
-not another's (no controller owner reference to an object listed) is an
+(five minutes), with no model, the sandbox's pods, claims, Services,
+ReplicaSets, Jobs, Deployments, StatefulSets and CronJobs, then its own
+namespace's pods and the workloads they belong to, in that order:
+dependents before their owners, one list after another. What is made
+while a pass lists (a rollout's ReplicaSet and its pods) is then listed
+with whatever made it, which was made before it; listed the other way,
+the pods would be listed and their new ReplicaSet not, and the pods would
+be an entry with no owner. The other way round, an object whose
+controller is made after it was listed, or deleted before its kind was
+listed (its dependents left for the garbage collector), names a
+controller that is not listed: such an entry is not told, as it is its
+owner's at the next pass or gone. An entry with no owner is also not told
+before it is five minutes old, should another moment of a pass leave one
+alone. Each object that is not another's is an
 entry, sized by what its pods ask for (CPU and memory requests of pods
 not ended, and their number) and, for a claim, the storage it asks for.
-Its owner is, first that applies:
+An object is another's when its controller owner reference names a
+listed object of a kind that makes it (a pod: a ReplicaSet, Job or
+StatefulSet; a ReplicaSet: a Deployment; a Job: a CronJob; a claim: a
+StatefulSet), and it carries no `made-by/pod-uid`: an agent may write
+owner references, and one that names another agent's workload as the
+controller of a pod it made does not put that pod there. Its owner is,
+first that applies:
 
 - **In the installation's namespace** (only running pods are entries):
   a lifecycle session's pod (its session, and the session's task); a
@@ -108,8 +143,11 @@ Its owner is, first that applies:
   that is no pod's.
 
 An owner is alive while its task is open or its session is running; a
-session's object whose task finished and whose session ended is the
-owner's ended, from the later of the two. A run, a standing agent's or
+session with no task (a conversation, which a message resumes in a new
+pod) is alive while its lifecycle record has not ended. A session's
+object whose task finished and whose session ended is the owner's ended,
+from the latest of the task's finish, the session's last word and its
+record's end. A run, a standing agent's or
 the runner's pod is alive while the pod is; a maker pod that has gone,
 and that no session recorded, ended when the watch first saw it gone.
 The chart and a user are always alive. An agent that keeps something
@@ -119,12 +157,19 @@ it is, and is said with it.
 What the dispatcher found is recorded as `sandbox.owners` when it
 changes (the entries, each with its owner and size; not told): what runs
 and whose, for `dispatch log --type sandbox.owners`. An entry with no
-owner, or whose owner ended more than `dispatcher.sandbox.orphanAfter`
-(two hours) ago, is an orphan: recorded as `sandbox.orphan` and told to
-the owner through the notices (`today`, normal importance), once per
-object, one notice for each owner's orphans found in a pass, naming the
-objects, their size, the owner, since when it ended, and any `keep`
-reason. What was told is kept in a mark of the log, as the disk watch
+owner, once it is five minutes old and names no controller that is not
+listed, or whose owner ended more than
+`dispatcher.sandbox.orphanAfter` (two hours) ago, is an orphan: recorded
+as `sandbox.orphan` and told to the owner through the notices (`today`,
+normal importance), once per object. A pass's orphans are one event and
+one notice, with a line for each owner's objects in one namespace: what
+has no owner in the sandbox and what has none in the installation's
+namespace are two lines. Each line names the objects, their size, the
+owner and since when it ended; any `keep` reason, quoted and marked as
+the agent's words (an agent wrote it, not the dispatcher); and, for the
+sandbox only, the command that removes them, in that line's namespace.
+The installation's own namespace is the deploy's and the dispatcher's:
+no command is given for it. What was told is kept in a mark of the log, as the disk watch
 keeps its own (ADR 0124): a restart tells nothing twice, and an object
 that goes and comes back (the same name, a new UID) is told again. A
 watch that cannot list for an hour is `sandbox.unread`, told once until
@@ -175,32 +220,50 @@ down` unless the owner is to look at it.
   sandbox; nothing elsewhere.
 - A listing of the sandbox and of the installation's pods every five
   minutes (eight lists and six), and one at each task's finish.
-- One notice per owner's orphans per pass, once per object. Right after
-  the first deploy, everything already in the sandbox has no maker and
-  is told at once, in one notice.
+- At most one notice per pass, once per object, each owner a line. Right
+  after the first deploy, everything already in the sandbox has no maker
+  and is told at once, in one notice; ten tasks that end together are one
+  notice too.
+- What is made in the moment of a deploy before the mutating policy is
+  in force carries no maker, and is told as having no owner.
 - What an agent's pod made with another account (a pod in the sandbox
   running under the sandbox's default account, with its own token) is
   that pod's, and so whoever made that pod's.
 
 ## Checks
 
-- `internal/chartcheck`: the policies are rendered only with a sandbox and
-  `makers` on, bound to the sandbox's namespace, for exactly the kinds of
-  the agents' Role, on create and update; the mutation and the validation
-  write and check the same four keys from `request.userInfo` and the old
-  object; the dispatcher's Role in the sandbox reads and does nothing
-  else; the settings reach the dispatcher.
+- `internal/chartcheck`: the policies are rendered only with a sandbox,
+  `makers` on and MutatingAdmissionPolicy v1 served, bound to the
+  sandbox's namespace, for exactly the kinds of the agents' Role, on
+  create and update; the mutation and the validation write and check the
+  same four keys from `request.userInfo` and the old object, and the
+  validation admits a key absent where the old object had none; the
+  dispatcher's Role in the sandbox reads and does nothing else; the
+  settings reach the dispatcher.
 - `internal/dispatch/owners`: against fake listings, each kind of owner
   (the chart, a session's pod and its task, a run, a trial's dispatcher's
   Job through its maker, a gone pod through `session.started`, a
-  StatefulSet's claim, a user, none), alive and ended, an orphan told
-  once and again after it came back, a restart, a kept object, the
-  listing recorded only on a change, a watch that cannot list told once,
-  and what a task's finish answers.
-- `internal/dispatch/notice`: the orphan's notice names the objects, the
-  size and the owner.
+  StatefulSet's claim, a user, none), alive and ended (a conversation
+  while its record has not ended), an orphan told once and again after it
+  came back, a pass's orphans in one event grouped by owner and namespace,
+  a restart, a kept object, the listing recorded only on a change, the
+  kinds listed dependents first, a new object with no owner not told
+  before five minutes, nor one whose controller is not listed (being made
+  or collected), a controller reference followed only where it
+  fits, a watch that cannot list told once, and what a task's finish
+  answers.
+- `cmd/dispatcher`: what the watch is told of a session, its record's end
+  included.
+- `internal/dispatch/notice`: a pass's orphans are one notice, a line for
+  each owner in each namespace, naming the objects, the size and the
+  owner, quoting the agent's reason to keep one, and giving the command
+  that removes them for the sandbox only.
 - `scripts/check-sandbox-makers.sh CONTEXT [NAMESPACE]`, on a cluster:
   server dry runs of a pod, a Deployment and a config map carry the
-  caller's pod UID and account whatever labels the client wrote, and a
-  real config map keeps its maker through an update that tries to change
-  it, and is removed at the end.
+  caller's pod UID and account whatever labels the client wrote; a config
+  map made with no label of its own is admitted and carries its maker (a
+  fault of the mutating policy would refuse it); an update of an object
+  made before the policies (a dry run, so left as it is) is admitted with
+  an empty maker, or is said not tried where none is left; and a real
+  config map keeps its maker through an update that tries to change it,
+  and is removed at the end.

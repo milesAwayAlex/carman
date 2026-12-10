@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strings"
 	"time"
 
 	"carman/internal/dispatch"
@@ -18,8 +19,8 @@ const (
 	// TypeOwners: what runs and whose, when that changed. Recorded.
 	TypeOwners = "sandbox.owners"
 	// TypeOrphan: entries with no owner, or whose owner ended at least
-	// OrphanAfter ago, of one owner, found in one pass. Told, once per
-	// object.
+	// OrphanAfter ago, found in one pass, by owner and namespace. Told,
+	// once per object: one notice for a pass.
 	TypeOrphan = "sandbox.orphan"
 	// TypeUnread: the watch could not list for UnreadAfter. Told.
 	TypeUnread = "sandbox.unread"
@@ -31,13 +32,24 @@ const (
 // typeSessionStarted is message.TypeSessionStarted: a session in a pod.
 const typeSessionStarted = "session.started"
 
-// Orphans is a sandbox.orphan's data.
+// Orphans is a sandbox.orphan's data: what one pass found newly
+// orphaned, by owner and namespace.
 type Orphans struct {
-	Owner   Owner     `json:"owner"`
-	Entries []Entry   `json:"entries"`
-	After   string    `json:"after"`
-	At      time.Time `json:"at"`
+	Groups []Group   `json:"groups"`
+	After  string    `json:"after"`
+	At     time.Time `json:"at"`
 }
+
+// Group is one owner's orphans in one namespace.
+type Group struct {
+	Owner     Owner   `json:"owner"`
+	Namespace string  `json:"namespace"`
+	Sandbox   bool    `json:"sandbox,omitempty"`
+	Entries   []Entry `json:"entries"`
+}
+
+// Key is the group's: its owner's and its namespace.
+func (g Group) Key() string { return g.Owner.Key() + " in " + g.Namespace }
 
 // Listed is a sandbox.owners's data.
 type Listed struct {
@@ -272,14 +284,13 @@ func (w *Watch) Pass(ctx context.Context) error {
 		st.Digest = d
 	}
 
-	// What is newly orphaned, by owner, in a fixed order: a pass that
-	// stops before its mark emits the same events again, which the log
-	// keeps once.
+	// What is newly orphaned, by owner and namespace, in a fixed order, in
+	// one event: a pass that stops before its mark emits the same event
+	// again, which the log keeps once.
 	if st.Told == nil {
 		st.Told = map[string]string{}
 	}
-	groups := map[string][]Entry{}
-	owners := map[string]Owner{}
+	groups := map[string]*Group{}
 	present := map[string]bool{}
 	for _, e := range entries {
 		present[e.UID] = true
@@ -292,23 +303,40 @@ func (w *Watch) Pass(ctx context.Context) error {
 		if _, told := st.Told[e.UID]; told {
 			continue
 		}
-		k := e.Owner.Key()
-		groups[k] = append(groups[k], e)
-		owners[k] = e.Owner
+		g := Group{Owner: e.Owner, Namespace: e.Namespace, Sandbox: e.Sandbox}
+		k := g.Key()
+		if groups[k] == nil {
+			groups[k] = &g
+		}
+		groups[k].Entries = append(groups[k].Entries, e)
 	}
-	keys := make([]string, 0, len(groups))
-	for k := range groups {
-		keys = append(keys, k)
-	}
-	slices.Sort(keys)
-	for _, k := range keys {
-		d := Orphans{Owner: owners[k], Entries: groups[k], After: w.after().String(), At: now}
-		if err := emit(fmt.Sprintf("%s/%d", TypeOrphan, st.Orphans+1), TypeOrphan, k, d); err != nil {
+	if len(groups) > 0 {
+		keys := make([]string, 0, len(groups))
+		for k := range groups {
+			keys = append(keys, k)
+		}
+		// The sandbox's first, then by owner.
+		slices.SortFunc(keys, func(a, b string) int {
+			if x, y := groups[a].Sandbox, groups[b].Sandbox; x != y {
+				if x {
+					return -1
+				}
+				return 1
+			}
+			return strings.Compare(a, b)
+		})
+		d := Orphans{After: w.after().String(), At: now}
+		for _, k := range keys {
+			d.Groups = append(d.Groups, *groups[k])
+		}
+		if err := emit(fmt.Sprintf("%s/%d", TypeOrphan, st.Orphans+1), TypeOrphan, "", d); err != nil {
 			return err
 		}
 		st.Orphans++
-		for _, e := range groups[k] {
-			st.Told[e.UID] = k
+		for _, k := range keys {
+			for _, e := range groups[k].Entries {
+				st.Told[e.UID] = k
+			}
 		}
 	}
 	for uid := range st.Told {

@@ -41,8 +41,9 @@ func sandboxWatch(sandbox, every, after string, log owners.Log, client *kube.Cli
 }
 
 // sessionStates is what the dispatcher knows of a session, for the watch:
-// a lifecycle session's task and when it finished, and what messaging
-// keeps of any session (its agent, its pod, when it was last heard from).
+// a lifecycle session's task and when it finished, and when its record
+// ended; and what messaging keeps of any session (its agent, its pod, when
+// it was last heard from).
 type sessionStates struct {
 	lifecycle *records.Service
 	messages  interface {
@@ -61,6 +62,7 @@ func (s sessionStates) Session(ctx context.Context, id string) (owners.SessionSt
 		if ok {
 			found = true
 			out.Agent, out.Task = ls.Agent, ls.Task
+			out.Record, out.Ended = true, ls.Ended
 			if ls.Task != "" {
 				t, ok, err := s.lifecycle.Task(ctx, ls.Task)
 				if err != nil {

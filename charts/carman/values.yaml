@@ -563,9 +563,11 @@ agent:
     # writes it from the request's credential (ADR new-sandbox-owners): the
     # labels made-by/pod-uid and made-by/account, the annotations
     # made-by/user and made-by/pod, set on create and kept on update.
-    # A MutatingAdmissionPolicy and a ValidatingAdmissionPolicy (Kubernetes
-    # 1.36 or later); cluster-scoped: false where whoever deploys may not
-    # make them.
+    # A MutatingAdmissionPolicy and a ValidatingAdmissionPolicy,
+    # rendered only where the API serves MutatingAdmissionPolicy v1
+    # (Kubernetes 1.36 or later: helm install asks the cluster, and
+    # scripts/deploy.sh passes it to helm template); cluster-scoped: false
+    # where whoever deploys may not make them.
     makers: true
     quota:
       pods: "20"

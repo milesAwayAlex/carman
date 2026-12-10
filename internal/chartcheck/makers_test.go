@@ -45,9 +45,20 @@ type makersPolicy struct {
 	} `yaml:"spec"`
 }
 
-// makers renders an installation in namespace inst with a sandbox sb and
-// gives its objects by kind/name.
+// servesMAP is what helm is told of a cluster that serves
+// MutatingAdmissionPolicy v1.
+const servesMAP = "admissionregistration.k8s.io/v1/MutatingAdmissionPolicy"
+
+// makers renders an installation in namespace inst with a sandbox sb, on a
+// cluster that serves MutatingAdmissionPolicy v1, and gives its objects by
+// kind/name.
 func makers(t *testing.T, args ...string) map[string]*makersPolicy {
+	t.Helper()
+	return makersOn(t, append([]string{"--api-versions", servesMAP}, args...)...)
+}
+
+// makersOn is makers on a cluster helm is told nothing of.
+func makersOn(t *testing.T, args ...string) map[string]*makersPolicy {
 	t.Helper()
 	out := map[string]*makersPolicy{}
 	for _, d := range render(t, append([]string{"--namespace", "inst", "--set", "agent.sandbox.namespace=sb"}, args...)...) {
@@ -85,8 +96,12 @@ func groupResources(rules []rule, only func(rule) bool) []string {
 // credential says it (the pod's UID, the account of the installation's
 // namespace, the username, the pod's name), or the old object's values on
 // update; a ValidatingAdmissionPolicy with the same variables refuses an
-// object that does not carry them. Both are bound to the sandbox alone and
-// fail closed.
+// object that carries one other than as written, or drops one the old
+// object had, but not one that lacks them where the old object had none:
+// the moment of a deploy in which the validating policy is in force and the
+// mutating one not yet refuses no write. Both are bound to the sandbox
+// alone and fail closed, and are rendered only where the API serves
+// MutatingAdmissionPolicy v1, which scripts/deploy.sh tells helm.
 func TestR6_SandboxObjectsNameTheirMaker(t *testing.T) {
 	o := makers(t)
 	mut, val := o["MutatingAdmissionPolicy/sandbox-makers-sb"], o["ValidatingAdmissionPolicy/sandbox-makers-sb"]
@@ -152,9 +167,35 @@ func TestR6_SandboxObjectsNameTheirMaker(t *testing.T) {
 		!strings.Contains(mut.Spec.Mutations[0].ApplyConfiguration.Expression, "labels: variables.labels, annotations: variables.annotations") {
 		t.Errorf("the mutation: %+v", mut.Spec.Mutations)
 	}
-	if len(val.Spec.Validations) != 1 || !strings.Contains(val.Spec.Validations[0].Expression, "object.metadata.labels[k] == variables.labels[k]") ||
-		!strings.Contains(val.Spec.Validations[0].Expression, "object.metadata.annotations[k] == variables.annotations[k]") {
-		t.Errorf("the validation: %+v", val.Spec.Validations)
+	if len(val.Spec.Validations) != 1 {
+		t.Fatalf("the validations: %+v", val.Spec.Validations)
+	}
+	v := strings.Join(strings.Fields(val.Spec.Validations[0].Expression), " ")
+	for _, want := range []string{
+		"variables.labels.all(k, has(object.metadata.labels) && k in object.metadata.labels ? object.metadata.labels[k] == variables.labels[k] : !(k in variables.oldLabels))",
+		"variables.annotations.all(k, has(object.metadata.annotations) && k in object.metadata.annotations ? object.metadata.annotations[k] == variables.annotations[k] : !(k in variables.oldAnnotations))",
+	} {
+		if !strings.Contains(v, want) {
+			t.Errorf("the validation lacks %q (a key present as written; absent only where the old object had none): %s", want, v)
+		}
+	}
+	// What the old object had is empty on a create: a create that lacks
+	// the keys (the mutation not yet in force) is admitted.
+	if !strings.Contains(vars["oldLabels"], "request.operation == 'UPDATE' && has(oldObject.metadata.labels) ? oldObject.metadata.labels : {}") ||
+		!strings.Contains(vars["oldAnnotations"], "request.operation == 'UPDATE' && has(oldObject.metadata.annotations) ? oldObject.metadata.annotations : {}") {
+		t.Errorf("the old object's keys: %q %q", vars["oldLabels"], vars["oldAnnotations"])
+	}
+
+	// On a cluster that does not serve MutatingAdmissionPolicy v1 (or a
+	// helm template not told it does): neither policy, so that no write is
+	// refused for want of the mutation; the rest of the sandbox stays.
+	for k := range makersOn(t) {
+		if strings.Contains(k, "sandbox-makers") {
+			t.Errorf("with no MutatingAdmissionPolicy v1 served, %s is rendered", k)
+		}
+	}
+	if makersOn(t)["Role/dispatcher-reads-the-sandbox"] == nil {
+		t.Error("with no MutatingAdmissionPolicy v1 served, the watch's Role went too")
 	}
 
 	// Off, and with no sandbox: none of it; the volume policies stay.

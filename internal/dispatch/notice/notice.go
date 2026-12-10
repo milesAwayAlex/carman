@@ -677,58 +677,90 @@ func (n *Notifier) Compose(ctx context.Context, r dispatch.Record) (Notice, bool
 		}
 	case owners.TypeOrphan:
 		var d owners.Orphans
-		if json.Unmarshal(r.Data, &d) != nil || len(d.Entries) == 0 {
+		if json.Unmarshal(r.Data, &d) != nil || len(d.Groups) == 0 {
 			return no, false
 		}
 		// Told today: it holds the node's memory and CPU, not yet its
-		// life (ADR new-sandbox-owners). Nothing was deleted.
-		var cpu, mem, storage int64
-		var named, kept, del []string
-		for i, e := range d.Entries {
-			cpu, mem, storage = cpu+e.CPU, mem+e.Memory, storage+e.Storage
-			if i < 12 {
-				w := line(e.Kind, 30) + " " + line(e.Name, 80)
-				if e.Pods > 0 || e.Storage > 0 {
-					w += " (" + e.Size() + ")"
+		// life (ADR new-sandbox-owners). Nothing was deleted. One notice
+		// for a pass, each owner's objects in a namespace a line.
+		const mostGroups, mostEntries = 15, 12
+		var total owners.Entry
+		count := 0
+		inSandbox, atHome := false, false
+		var lines []string
+		for gi, g := range d.Groups {
+			if g.Sandbox {
+				inSandbox = true
+			} else {
+				atHome = true
+			}
+			var named, kept, del []string
+			for i, e := range g.Entries {
+				count++
+				total.Pods, total.CPU, total.Memory, total.Storage = total.Pods+e.Pods, total.CPU+e.CPU, total.Memory+e.Memory, total.Storage+e.Storage
+				if i < mostEntries {
+					w := line(e.Kind, 30) + " " + line(e.Name, 80)
+					if e.Pods > 0 || e.Storage > 0 {
+						w += " (" + e.Size() + ")"
+					}
+					named = append(named, w)
+					del = append(del, strings.ToLower(line(e.Kind, 30))+"/"+line(e.Name, 80))
 				}
-				named = append(named, w)
-				del = append(del, strings.ToLower(line(e.Kind, 30))+"/"+line(e.Name, 80))
+				if e.Keep != "" && len(kept) < mostEntries {
+					// An agent's words, not the dispatcher's: quoted.
+					kept = append(kept, fmt.Sprintf("%s %q", line(e.Name, 80), line(e.Keep, 200)))
+				}
 			}
-			if e.Keep != "" {
-				kept = append(kept, line(e.Name, 80)+": "+line(e.Keep, 200))
+			if gi >= mostGroups {
+				continue
 			}
+			if len(g.Entries) > mostEntries {
+				named = append(named, fmt.Sprintf("and %d more", len(g.Entries)-mostEntries))
+			}
+			where := "the agents' sandbox"
+			if !g.Sandbox {
+				where = "the installation's namespace"
+			}
+			o := g.Owner
+			var l string
+			if o.Kind == owners.KindNone {
+				l = fmt.Sprintf("- In %s, no maker the dispatcher can find (%s): %s.", where, line(o.Why, 200), strings.Join(named, "; "))
+			} else {
+				l = fmt.Sprintf("- In %s, left by %s, which ended at %s: %s.", where, line(o.Words(), 200), at(o.Ended), strings.Join(named, "; "))
+			}
+			if len(kept) > 0 {
+				l += " Why it is kept, as the agent wrote it (sandbox/keep): " + strings.Join(kept, "; ") + "."
+			}
+			if g.Sandbox {
+				l += fmt.Sprintf(" To remove: kubectl --context %s -n %s delete %s.", n.Context, line(g.Namespace, 63), strings.Join(del, " "))
+			} else {
+				// Not the agents' to make, nor a command's to remove: the
+				// deploy's or the dispatcher's own, to be looked into.
+				l += " No command is given for the installation's own namespace."
+			}
+			lines = append(lines, l)
 		}
-		if len(d.Entries) > 12 {
-			named = append(named, fmt.Sprintf("and %d more", len(d.Entries)-12))
-		}
-		size := owners.Entry{CPU: cpu, Memory: mem, Storage: storage}
-		for _, e := range d.Entries {
-			size.Pods += e.Pods
+		if len(d.Groups) > mostGroups {
+			lines = append(lines, fmt.Sprintf("- And %d more owners' objects.", len(d.Groups)-mostGroups))
 		}
 		where := "the agents' sandbox"
-		if !d.Entries[0].Sandbox {
+		switch {
+		case inSandbox && atHome:
+			where = "the agents' sandbox and the installation's namespace"
+		case atHome:
 			where = "the installation's namespace"
 		}
-		count := len(d.Entries)
 		things := "object"
 		if count > 1 {
 			things = "objects"
 		}
-		o := d.Owner
-		if o.Kind == owners.KindNone {
-			no.Title = fmt.Sprintf("%d %s in %s with no known owner", count, things, where)
-			no.Text = fmt.Sprintf("In %s, with no maker the dispatcher can find (%s): %s. Together: %s.",
-				where, line(o.Why, 200), strings.Join(named, "; "), size.Size())
-		} else {
-			no.Title = fmt.Sprintf("%d %s left in %s by %s", count, things, where, line(o.Words(), 120))
-			no.Text = fmt.Sprintf("In %s, made by %s, which ended at %s (more than %s ago): %s. Together: %s.",
-				where, line(o.Words(), 200), at(o.Ended), line(d.After, 20), strings.Join(named, "; "), size.Size())
+		owned := "owner"
+		if len(d.Groups) > 1 {
+			owned = "owners"
 		}
-		if len(kept) > 0 {
-			no.Text += " Kept, its maker said, because " + strings.Join(kept, "; ") + "."
-		}
-		no.Text += fmt.Sprintf(" Nothing was deleted. To remove: kubectl --context %s -n %s delete %s. Whose everything is: %s.",
-			n.Context, line(d.Entries[0].Namespace, 63), strings.Join(del, " "), n.deploy("dispatch log --type "+owners.TypeOwners))
+		no.Title = fmt.Sprintf("%d %s in %s with no owner alive", count, things, where)
+		no.Text = fmt.Sprintf("In %s, with no owner the dispatcher can find, or one that ended more than %s ago (%d %s; together %s). Nothing was deleted.\n\n%s\n\nWhose everything is: %s.",
+			where, line(d.After, 20), len(d.Groups), owned, total.Size(), strings.Join(lines, "\n"), n.deploy("dispatch log --type "+owners.TypeOwners))
 	case owners.TypeUnread:
 		var d owners.Unread
 		if json.Unmarshal(r.Data, &d) != nil {
