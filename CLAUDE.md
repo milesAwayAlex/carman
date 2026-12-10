@@ -538,6 +538,13 @@ Built so far:
   is its own cause, never his, and `unknown` is said where not known;
   said in its first turn (`Request from:`), `dispatcher task show`,
   `carman go --list` and `carman top`.
+  A session of a task another session made asks that session, not the
+  owner (ADR new-ask-the-maker, proposed): its message to the owner,
+  and its `notify-owner` (whose wrapper asks `dispatcher notice --maker`
+  first, by the pod's token), go to the session that made its task (a
+  child's: its parent's), or past one closed or forgotten the one above,
+  noted as written to the owner, the sender told; the owner's notice of
+  a message names the session that acts on his answer.
   `carman top` is a live screen of it all (sessions, what runs, the
   queue, accounts, spend, the cluster's pods), read-only, `--once` as text.
   `carman status|plan|queue` print the dispatcher's client's `status`,
