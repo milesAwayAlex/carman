@@ -165,12 +165,15 @@ return, not inside a bracketed paste, not right after an escape: Meta
 or Option with Enter is a new line, nor right after a backslash, the
 harness's new line; and only where printable input, typed or pasted,
 came since the Enter before, less what Backspace, Ctrl-U or Ctrl-C took
-out, on a line that does not begin with `/`, `!` or `#`) it says to
-the dispatcher beside what is typed, never holding it up. So an Enter
-in a dialog, a menu or a picker chosen by arrows, at an empty prompt,
-or on a prompt recalled from history unchanged is not a key (the last
-is then `unknown`): `POST /v1/lifecycle/key` with the session
-and the pod, with the token that asked to go there (the owner's or his
+out, on a line that does not begin, after any spaces, with `/`, `!` or
+`#`; and not the first Enter after Ctrl-R) it says to the dispatcher
+beside what is typed, never holding it up. So an Enter in a dialog, a
+menu or a picker chosen by arrows, at an empty prompt, at the end of a
+history search (Ctrl-R: measured on 2.1.332, that Enter puts the prompt
+found at the prompt and submits nothing), or on a prompt recalled from
+history unchanged is not a key (a prompt recalled either way and
+submitted unchanged is then `unknown`): `POST /v1/lifecycle/key` with
+the session and the pod, with the token that asked to go there (the owner's or his
 machine's; a pod's is refused). The dispatcher keeps it on the
 attachment (`Attachment.Pressed`) only where a terminal that asker went
 to, that said it would say its keys, is open at the session in that
@@ -205,7 +208,11 @@ interactive, took at a prompt lately (`Session.Prompts`): every such
 take, whether it began a turn or came into one already open. A prompt
 taken within `KeyFor` + `KeyWait` (2.5 s, `message.Contested`) of
 another means one key may have been spent for two prompts, whatever
-turns began or ended between them: a process of the pod took at a
+turns began or ended between them (which came first, and which turns
+began between them, is the order in which the session's record took
+them: a take is dated under the record's lock, and never before a take
+it already recorded, so two takes that read a clock out of that order,
+or two dispatchers' clocks, still show): a process of the pod took at a
 prompt as his Enter came, and his own prompt followed (into its turn,
 into a turn it began at a tool's end, or after it said its turn over);
 or his prompt was taken into a turn a process held open, and the
@@ -417,8 +424,13 @@ prompt took, with no other prompt taken within 2.5 s of it: a spare key
      session's `Took`. What the pod's turn made before his take stays
      `owner`. That is what it made from the later of its take and his
      key's arrival to his harness's take, which, as measured, reaches
-     the dispatcher less than 0.5 s after his Enter. It shows. A pod
-     that holds his harness's take back past 2.5 s is case 2.
+     the dispatcher less than 0.5 s after his Enter. It shows, as long
+     as his harness's take reaches the dispatcher within 1.5 s of his
+     Enter: the pod's take may come up to `KeyWait` (1 s) before his
+     key, and the contest reaches 2.5 s after it. A take of his slower
+     than that, whatever made it slow (the pod holding it back, or a
+     slow hook or dispatcher), shows nothing: the pod's turn stays
+     `owner`, as in case 2.
   2. **It keeps his harness's take from being a prompt.** The hook runs
      in the pod, with the pod's token, so a process there can stop it
      from reaching the dispatcher, or have it say something other than
@@ -447,9 +459,11 @@ prompt took, with no other prompt taken within 2.5 s of it: a spare key
      An Enter with nothing typed since the Enter before is not a key: in
      a dialog, in a menu or picker chosen by arrows, at an empty prompt,
      or on a prompt recalled from history. Nor is one on a line that
-     begins with `/`, `!` or `#`. The process has to take within the
-     window of the spare key, so it has to see his screen or guess the
-     moment.
+     begins, after any spaces, with `/`, `!` or `#` (measured on
+     2.1.332, " /clear" runs `/clear` and takes no prompt), nor the
+     first Enter after Ctrl-R, which ends the history search. The
+     process has to take within the window of the spare key, so it has
+     to see his screen or guess the moment.
 
   Nothing else of the pod makes a typed turn his. Before the
   `attached` report, after he left, or at a terminal that does not say
