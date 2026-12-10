@@ -21,6 +21,9 @@ with the agent's own beside it; an agent's own variable wins. */ -}}
 {{- /* The folder shared with the owner's machine (ADR 0098):
 the agent's own, NAME under the node directory, at /share. */ -}}
 {{- $share := include "agent.shareNodePath" (dict "root" $root "agent" .agent) }}
+{{- /* The tool cache's volume, read-only, and its tools' names (ADR
+0123); none where no tool is listed or the entry says no. */ -}}
+{{- $tools := ternary "" (include "toolCache.names" $root) (eq (toString .agent.toolCache) "false") }}
 {{- with .agent }}
 {{- if and .interactive (kindIs "map" .tools) }}{{ fail (printf "agent %s: an interactive agent's tools are not named (ADR 0061): its permissionMode says how it works" .name) }}{{ end }}
 {{- /* A job's mode stands in for bypassPermissions (ADR 0117): a restricted
@@ -258,6 +261,15 @@ containers:
       - name: {{ $name }}
         value: {{ $value | quote }}
       {{- end }}
+      {{- if $tools }}
+      # The tool cache's tools: agent-env puts a wrapper of each on PATH,
+      # before the image's binaries, which runs its current version there,
+      # else the image's.
+      - name: AGENT_TOOLS
+        value: {{ $tools | quote }}
+      - name: AGENT_TOOLS_DIR
+        value: {{ $root.Values.toolCache.mountPath | quote }}
+      {{- end }}
       {{- if $root.Values.egress.enabled }}
       - name: HTTPS_PROXY
         value: http://egress:3128
@@ -335,6 +347,11 @@ containers:
       - name: tools
         mountPath: /etc/agent/bin
         readOnly: true
+      {{- if $tools }}
+      - name: tool-cache
+        mountPath: {{ $root.Values.toolCache.mountPath }}
+        readOnly: true
+      {{- end }}
       # The installation's skills (ADR 0089): those for
       # every agent, and those for this one by name. Laid out for the
       # harness at each start (agent-env, agent_skills).
@@ -442,6 +459,13 @@ volumes:
       name: tools
       optional: true
       defaultMode: 0555
+  {{- if $tools }}
+  # Tools kept current by the tool cache's job; no agent writes here.
+  - name: tool-cache
+    persistentVolumeClaim:
+      claimName: tool-cache
+      readOnly: true
+  {{- end }}
   # Its skills: a deploy publishes them (scripts/deploy.sh), and a pod
   # that runs has a change within about a minute.
   - name: skills

@@ -1,6 +1,8 @@
 {{- $sessionAgents := include "lifecycle.agents" . | fromJsonArray }}
 {{- $lifecycle := and $sessionAgents .Values.sessions.deletePolicy }}
-{{- $jobs := or $lifecycle .Values.dispatcher.jobPolicy }}
+{{- /* The tool cache's volume is what every agent runs from: with a tool
+listed, the Job policy that holds it (below) is on whatever jobPolicy says. */}}
+{{- $jobs := or $lifecycle .Values.dispatcher.jobPolicy (not (empty .Values.toolCache.tools)) }}
 {{- if and .Values.dispatcher.enabled $jobs }}
 {{- $ns := .Release.Namespace }}
 {{- $v := .Values }}
@@ -25,6 +27,36 @@ are made from: kept in step with them by internal/chartcheck. */}}
 {{- if eq (toString $v.agent.warm.credential) "basic" }}{{ $secrets = append $secrets $v.agent.warm.secret }}{{ end }}
 {{- end }}
 {{- if $v.agent.sessionStorage }}{{ $claims = append $claims "agent-sessions" }}{{ end }}
+{{- /* The tool cache (ADR 0123): its job's account, and its
+volume, which agents' templates mount read-only. */}}
+{{- $toolCache := not (empty $v.toolCache.tools) }}
+{{- /* Its job's pod as its template makes it (toolCache.pod, which
+tool-cache.yaml renders): each container's command, its variables as
+NAME=VALUE and its mounts as NAME:PATH:ro|rw, and the volumes as
+NAME=claim:CLAIM, NAME=emptyDir or NAME=configMap:NAME, in order, as the
+rule below writes those of a Job to compare. */}}
+{{- $toolJob := dict }}
+{{- $toolVolumes := list }}
+{{- $toolLabels := dict }}
+{{- $toolFirst := "" }}
+{{- if $toolCache }}
+{{- $pod := include "toolCache.pod" . | fromJson }}
+{{- $toolLabels = $pod.labels }}
+{{- /* The container the dispatcher's starter adds TASK_ variables to. */}}
+{{- $toolFirst = (index $pod.containers 0).name }}
+{{- range concat $pod.initContainers $pod.containers }}
+{{- $env := list }}{{ range .env }}{{ $env = append $env (printf "%s=%s" .name .value) }}{{ end }}
+{{- $mounts := list }}{{ range .volumeMounts }}{{ $mounts = append $mounts (printf "%s:%s:%s" .name .mountPath (ternary "ro" "rw" (default false .readOnly))) }}{{ end }}
+{{- $_ := set $toolJob .name (dict "command" .command "env" $env "mounts" $mounts) }}
+{{- end }}
+{{- range $pod.volumes }}
+{{- if .persistentVolumeClaim }}{{ $toolVolumes = append $toolVolumes (printf "%s=claim:%s" .name .persistentVolumeClaim.claimName) }}
+{{- else if .configMap }}{{ $toolVolumes = append $toolVolumes (printf "%s=configMap:%s" .name .configMap.name) }}
+{{- else }}{{ $toolVolumes = append $toolVolumes (printf "%s=emptyDir" .name) }}{{ end }}
+{{- end }}
+{{- $accounts = append $accounts "tool-cache" }}
+{{- $claims = append $claims "tool-cache" }}
+{{- end }}
 {{- /* The accounts an entry's account: names (ADR 0118), and each entry's
 own node directories: held to the agents whose entries name them, by the
 Job's agent, for a session's Job and for a template's apart; an attended
@@ -176,6 +208,27 @@ spec:
       expression: "variables.volumes.filter(v, has(v.persistentVolumeClaim)).map(v, v.persistentVolumeClaim.claimName)"
     - name: hostPaths
       expression: "variables.volumes.filter(v, has(v.hostPath)).map(v, v.hostPath.path)"
+    {{- if $toolCache }}
+    # The volumes of the Job that are the tool cache's. Rendered only where
+    # a tool is listed.
+    - name: toolVolumes
+      expression: "variables.volumes.filter(v, has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName == 'tool-cache').map(v, v.name)"
+    # The tool cache's job's containers by name, as its template makes them
+    # (toolCache.pod): command, variables, mounts.
+    - name: toolJob
+      expression: {{ toJson $toolJob | quote }}
+    # Its pod's labels, as its template makes them (toolCache.pod).
+    - name: toolLabels
+      expression: {{ toJson $toolLabels | quote }}
+    - name: podLabels
+      expression: >-
+        has(object.spec.template.metadata) && has(object.spec.template.metadata.labels)
+        ? object.spec.template.metadata.labels : {}
+    - name: podAnnotations
+      expression: >-
+        has(object.spec.template.metadata) && has(object.spec.template.metadata.annotations)
+        ? object.spec.template.metadata.annotations : {}
+    {{- end }}
     {{- if $workClaims }}
     # The standing homes an attended agent's sessions share (workFrom), each
     # with the agents whose session Jobs may mount it; the Job's agent, by
@@ -263,6 +316,9 @@ spec:
         + object.metadata.name + " may not run as " + variables.account
     - expression: >-
         variables.kind == "session" ? variables.claims.all(c, c.startsWith("session-") || c == {{ $cache | quote }}
+          {{- if $toolCache }}
+          || c == "tool-cache"
+          {{- end }}
           {{- if $workClaims }}
           || (c in variables.workFrom && variables.agent in variables.workFrom[c])
           {{- end }})
@@ -293,6 +349,80 @@ spec:
       messageExpression: '"the dispatcher''s Job " + object.metadata.name + " mounts a node directory no template names: " + variables.hostPaths.join(", ")'
     - expression: variables.secretsNamed
       messageExpression: '"the dispatcher''s Job " + object.metadata.name + " reads a secret no template names"'
+    {{- if $toolCache }}
+    # Agents run what is on the tool cache: only its own job writes it.
+    - expression: >-
+        variables.account == "tool-cache" || variables.toolVolumes.size() == 0 ||
+        (variables.volumes.all(v, !has(v.persistentVolumeClaim) || v.persistentVolumeClaim.claimName != "tool-cache"
+            || (has(v.persistentVolumeClaim.readOnly) && v.persistentVolumeClaim.readOnly)) &&
+          variables.containers.all(c, (!has(c.volumeDevices) || c.volumeDevices.all(d, !(d.name in variables.toolVolumes))) &&
+            (!has(c.volumeMounts) || c.volumeMounts.all(m, !(m.name in variables.toolVolumes) || (has(m.readOnly) && m.readOnly)))))
+      messageExpression: '"the dispatcher''s Job " + object.metadata.name + " mounts the tool cache other than read-only"'
+    # The job that writes it is its template's, as toolCache.pod has it,
+    # and holds nothing else: its containers by name and order, each with
+    # its command, from the job's image, with no arguments, its variables
+    # (TOOL_CACHE: the repositories, the host, and so what it fetches) and
+    # its mounts (the volume writable only in place, not where the
+    # download runs) and nothing that runs beside them (a hook, a probe,
+    # a sidecar); its volumes by name and kind, the configuration by
+    # name; no token; no process namespace shared between its steps; the
+    # template's user, group and file group, its containers' locked-down
+    # security context, no working directory or termination message file
+    # of its own (which the runtime would make on the volume), one pod;
+    # its pod's labels and nothing more but the dispatcher's and the Job
+    # controller's (no agent's, which would give the binary smoke runs an
+    # agent's name at the proxy, the meter and the dispatcher), the
+    # runtime's seccomp profile and no other confinement of a step's own
+    # (seccomp, AppArmor, SELinux, /proc) or in annotations, the cluster's
+    # DNS with no names or servers of its own, the cluster's runtime and
+    # the node's users. The dispatcher adds plain TASK_ variables to its
+    # first container, which nothing of it reads.
+    - expression: >-
+        variables.account != "tool-cache" ||
+        (variables.kind == "" &&
+         !("agent" in variables.podLabels) &&
+         variables.toolLabels.all(l, l in variables.podLabels && variables.podLabels[l] == variables.toolLabels[l]) &&
+         variables.podLabels.all(l, l in variables.toolLabels || l in {{ toJson (list "dispatcher/task" "dispatcher/attempt" "batch.kubernetes.io/controller-uid" "batch.kubernetes.io/job-name" "controller-uid" "job-name") }}) &&
+         variables.podAnnotations.all(a, !a.startsWith("container.apparmor.security.beta.kubernetes.io/") && !a.startsWith("seccomp.security.alpha.kubernetes.io/")) &&
+         !has(variables.spec.hostAliases) && !has(variables.spec.dnsConfig) &&
+         (!has(variables.spec.dnsPolicy) || variables.spec.dnsPolicy == "ClusterFirst") &&
+         !has(variables.spec.runtimeClassName) && !has(variables.spec.hostUsers) &&
+         has(variables.spec.automountServiceAccountToken) && !variables.spec.automountServiceAccountToken &&
+         !(has(variables.spec.shareProcessNamespace) && variables.spec.shareProcessNamespace) &&
+         (!has(object.spec.parallelism) || object.spec.parallelism <= 1) &&
+         has(variables.spec.securityContext) && has(variables.spec.securityContext.runAsNonRoot) && variables.spec.securityContext.runAsNonRoot &&
+         has(variables.spec.securityContext.runAsUser) && variables.spec.securityContext.runAsUser == 10001 &&
+         has(variables.spec.securityContext.runAsGroup) && variables.spec.securityContext.runAsGroup == 10001 &&
+         has(variables.spec.securityContext.fsGroup) && variables.spec.securityContext.fsGroup == 10001 &&
+         has(variables.spec.securityContext.seccompProfile) && variables.spec.securityContext.seccompProfile.type == "RuntimeDefault" &&
+         !has(variables.spec.securityContext.appArmorProfile) && !has(variables.spec.securityContext.seLinuxOptions) &&
+         !has(variables.spec.securityContext.sysctls) && !has(variables.spec.securityContext.supplementalGroups) &&
+         (has(variables.spec.initContainers) ? variables.spec.initContainers.map(c, c.name) : []) == {{ toJson (list "fetch" "smoke") }} &&
+         variables.spec.containers.map(c, c.name) == {{ toJson (list "place") }} &&
+         variables.volumes.map(v, v.name + "=" + (has(v.persistentVolumeClaim)
+           ? "claim:" + v.persistentVolumeClaim.claimName + (has(v.persistentVolumeClaim.readOnly) && v.persistentVolumeClaim.readOnly ? ":ro" : "")
+           : has(v.emptyDir) ? "emptyDir"
+           : has(v.configMap) && !has(v.configMap.items) ? "configMap:" + (has(v.configMap.name) ? v.configMap.name : "")
+           : "other")) == {{ toJson $toolVolumes }} &&
+         variables.containers.all(c, c.name in variables.toolJob &&
+           has(c.command) && c.command == variables.toolJob[c.name].command && !has(c.args) &&
+           c.image == {{ include "agent.jobImageName" $ | quote }} &&
+           !has(c.envFrom) && !has(c.lifecycle) && !has(c.livenessProbe) && !has(c.readinessProbe) && !has(c.startupProbe) &&
+           !has(c.restartPolicy) && !has(c.volumeDevices) && !has(c.workingDir) &&
+           (!has(c.terminationMessagePath) || c.terminationMessagePath == "/dev/termination-log") &&
+           has(c.securityContext) && !has(c.securityContext.runAsUser) && !has(c.securityContext.runAsGroup) &&
+           !(has(c.securityContext.runAsNonRoot) && !c.securityContext.runAsNonRoot) &&
+           !has(c.securityContext.seccompProfile) && !has(c.securityContext.appArmorProfile) && !has(c.securityContext.seLinuxOptions) &&
+           (!has(c.securityContext.procMount) || c.securityContext.procMount == "Default") &&
+           has(c.securityContext.allowPrivilegeEscalation) && !c.securityContext.allowPrivilegeEscalation &&
+           has(c.securityContext.readOnlyRootFilesystem) && c.securityContext.readOnlyRootFilesystem &&
+           has(c.securityContext.capabilities) && has(c.securityContext.capabilities.drop) && c.securityContext.capabilities.drop == ["ALL"] &&
+           (!has(c.env) || c.env.all(e, !has(e.valueFrom))) &&
+           (has(c.env) ? c.env.filter(e, !(c.name == {{ $toolFirst | quote }} && e.name.startsWith("TASK_"))) : []).map(e, e.name + "=" + (has(e.value) ? e.value : "")) == variables.toolJob[c.name].env &&
+           (has(c.volumeMounts) ? c.volumeMounts : []).map(m, m.name + ":" + m.mountPath + ":" + (has(m.readOnly) && m.readOnly ? "ro" : "rw")
+             + (has(m.subPath) || has(m.subPathExpr) || has(m.mountPropagation) ? ":more" : "")) == variables.toolJob[c.name].mounts))
+      messageExpression: '"the tool cache''s Job " + object.metadata.name + " is not as its template makes it (its steps, their image, variables, mounts and security context, its volumes, its pod''s labels) or is given more: a token, an argument, a hook, a probe, a shared process namespace, a confinement of its own, host names or DNS of its own, a runtime class or user namespace"'
+    {{- end }}
     - expression: >-
         variables.account != "session-reduce" ||
         (variables.kind == "volume-job" &&

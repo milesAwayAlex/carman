@@ -52,11 +52,15 @@ trap cleanup EXIT
 # (so the tiers' accounts) and the sessions' caches, and an attended agent
 # that shares a standing agent's work tree (workFrom, ADR
 # 0119), and one that takes a standing agent's account and node directory
-# (account:, ADR 0118), beside a job with a node directory of its own, so
-# that the cluster type-checks those rules too.
+# (account:, ADR 0118), beside a job with a node directory of its own, and
+# a tool of the tool cache (ADR 0123), so that the cluster
+# type-checks those rules too.
+# The tool cache's tool, here and for its Jobs below.
+tc_tools='toolCache.tools=[{"name":"t","repository":"a/t","tag":"v{version}","assets":{"amd64":"t"},"checksums":"S","smoke":["-v"]}]'
 helm template t charts/carman --namespace "$ns" --set memory.image=m:0 --set agent.image=a:0 \
     --set dispatcher.image=d:0 --set backup.enabled=true --set backup.repository=r --set sessions.cache.storage=1Gi \
     --set cloud.google.audience=aud \
+    --set-json "$tc_tools" \
     --set-json 'agents=[{"name":"w","lifecycle":"sessions","hostPaths":["/srv/w"]},{"name":"platform","interactive":true},{"name":"director","lifecycle":"attended","tools":"all","workFrom":"platform"},{"name":"desk","interactive":true,"google":{"serviceAccount":"desk@x"},"hostPaths":["/srv/shared"]},{"name":"studio","lifecycle":"attended","tools":"all","account":"desk","google":{"serviceAccount":"desk@x"},"hostPaths":["/srv/shared"]},{"name":"h","schedule":"0 * * * *","hostPaths":["/srv/h"]}]' \
     --show-only templates/dispatcher-admission.yaml | "${k[@]}" apply -f - >/dev/null
 # Held for sessions only (an attended agent's node directory), and for
@@ -304,6 +308,116 @@ try refused="mounts a node directory" "a template's Job of w with h's app label 
     -f <(job a13 '{}' "serviceAccountName: agent, volumes: [{name: h, hostPath: {path: /srv/h}}], $plain" '{agent: w, app: agent-h}')
 try refused="may not run as agent-desk" "a volume job runs as the desk's account" "${as[@]}" create "${d[@]}" \
     -f <(job a9 '{lifecycle: volume-job}' "serviceAccountName: agent-desk, $plain" '{agent: studio}')
+
+# The tool cache (ADR 0123): every Job mounts it read-only, the
+# claim and each mount, but its own job's, which holds nothing else.
+tc='{name: tc, persistentVolumeClaim: {claimName: tool-cache, readOnly: true}}'
+tcrw='{name: tc, persistentVolumeClaim: {claimName: tool-cache}}'
+ro='{name: tc, mountPath: /opt/agent-tools, readOnly: true}'
+try allowed "a session's Job mounts the tool cache read-only" "${as[@]}" create "${d[@]}" \
+    -f <(job t1 '{lifecycle: session}' "serviceAccountName: agent, volumes: [$tc, {name: s, persistentVolumeClaim: {claimName: session-trial}}], $(mnt "$ro")" '{agent: w}')
+try refused="the tool cache other than read-only" "a session's Job mounts it read-write" "${as[@]}" create "${d[@]}" \
+    -f <(job t2 '{lifecycle: session}' "serviceAccountName: agent, volumes: [$tc], $(mnt '{name: tc, mountPath: /opt/agent-tools}')" '{agent: w}')
+try refused="the tool cache other than read-only" "a session's Job mounts it read-only from a claim that is not" "${as[@]}" create "${d[@]}" \
+    -f <(job t3 '{lifecycle: session}' "serviceAccountName: agent, volumes: [$tcrw], $(mnt "$ro")" '{agent: w}')
+try refused="the tool cache other than read-only" "an init container mounts it read-write" "${as[@]}" create "${d[@]}" \
+    -f <(job t4 '{}' "serviceAccountName: agent, volumes: [$tc], initContainers: [{name: i, image: busybox, volumeMounts: [{name: tc, mountPath: /x}]}], $(mnt "$ro")" '{app: agent-h}')
+try allowed "a template's Job mounts it read-only" "${as[@]}" create "${d[@]}" \
+    -f <(job t5 '{}' "serviceAccountName: agent, volumes: [$tc], $(mnt "$ro")" '{app: agent-h}')
+# Its own Job: as the dispatcher makes it from the CronJob tool-cache.yaml
+# renders here (TASK_ variables added to its first container, and the
+# starter's labels and annotations to its pod), and that Job changed in
+# one thing each, which the policy refuses (reviews of the slice: what it
+# fetches from, where the download runs with the volume writable, what
+# could run beside its steps, what the binary under test in smoke would
+# run as: an agent's name, its own confinement, names or DNS of its own).
+command -v python3 >/dev/null || die "python3 makes the tool cache's Jobs from its template"
+tc_cron="$(helm template t charts/carman --namespace "$ns" --set memory.image=m:0 --set agent.image=a:0 --set dispatcher.image=d:0 \
+    --set-json "$tc_tools" --show-only templates/tool-cache.yaml | "${k[@]}" create --dry-run=client -o json -f -)"
+tc_job() {  # NAME VARIANT: the tool cache's Job, as made or changed so
+    python3 -I -c '
+import copy, json, sys
+name, variant = sys.argv[1], sys.argv[2]
+doc = json.load(sys.stdin)
+cron = [o for o in doc.get("items", [doc]) if o["kind"] == "CronJob"][0]
+spec = cron["spec"]["jobTemplate"]["spec"]
+pod = spec["template"]["spec"]
+def ctr(n): return [c for c in pod.get("initContainers", []) + pod["containers"] if c["name"] == n][0]
+def tool_cache(c): return [e for e in c["env"] if e["name"] == "TOOL_CACHE"][0]
+pod["containers"][0]["env"] += [{"name": k, "value": "x"} for k in ("TASK_ATTEMPT", "TASK_CLASS", "TASK_ID")]
+meta = spec["template"].setdefault("metadata", {})
+meta.setdefault("labels", {}).update({"dispatcher/task": "x", "dispatcher/attempt": "1"})
+meta.setdefault("annotations", {}).update({"dispatcher/task": "x", "dispatcher/attempt": "x-1", "dispatcher/class": "tool-cache"})
+def sc(n): return ctr(n)["securityContext"]
+def other(old, new):
+    for n in ("fetch", "smoke", "place"):
+        e = tool_cache(ctr(n)); e["value"] = e["value"].replace(old, new)
+change = {
+    "as made": lambda: None,
+    "another repository": lambda: other("\"a/t\"", "\"someone/else\""),
+    "another host": lambda: other("https://api.github.com", "https://elsewhere.example"),
+    "smoke mounts the cache": lambda: ctr("smoke")["volumeMounts"].append({"name": "cache", "mountPath": "/cache"}),
+    "fetch mounts it writable": lambda: ctr("fetch")["volumeMounts"][0].pop("readOnly"),
+    "another configMap": lambda: [v["configMap"].update(name="other") for v in pod["volumes"] if "configMap" in v],
+    "a variable more": lambda: ctr("smoke")["env"].append({"name": "HTTPS_PROXY", "value": "http://egress:3128"}),
+    "a secret": lambda: ctr("place")["env"].append({"name": "X", "valueFrom": {"secretKeyRef": {"name": "cmem-tokens", "key": "worker"}}}),
+    "a hook": lambda: ctr("place").update(lifecycle={"postStart": {"exec": {"command": ["sh", "-c", "true"]}}}),
+    "a sidecar": lambda: ctr("fetch").update(restartPolicy="Always"),
+    "processes shared": lambda: pod.update(shareProcessNamespace=True),
+    "a container more": lambda: pod["containers"].append(dict(copy.deepcopy(ctr("place")), name="place2")),
+    "a command of its own": lambda: ctr("place").update(command=["sh", "-c", "cp /x /cache/t/current"]),
+    "another image": lambda: ctr("place").update(image="busybox"),
+    "arguments": lambda: ctr("place").update(args=["--cache", "/elsewhere"]),
+    "its account token": lambda: pod.pop("automountServiceAccountToken"),
+    "a token for the dispatcher": lambda: pod["volumes"].append({"name": "p", "projected": {"sources": [{"serviceAccountToken": {"audience": "dispatcher", "path": "token"}}]}}),
+    "a working directory on the volume": lambda: ctr("place").update(workingDir="/cache/x"),
+    "a termination message on the volume": lambda: ctr("place").update(terminationMessagePath="/cache/t/99.0.0/t"),
+    "another user": lambda: pod["securityContext"].update(runAsUser=0, runAsNonRoot=False),
+    "a writable root": lambda: ctr("smoke")["securityContext"].update(readOnlyRootFilesystem=False),
+    "two pods at once": lambda: spec.update(parallelism=2),
+    "a TASK_ variable in smoke": lambda: ctr("smoke")["env"].append({"name": "TASK_ID", "value": "x"}),
+    "an agent label": lambda: meta["labels"].update(agent="director"),
+    "another app label": lambda: meta["labels"].update(app="dispatcher"),
+    "a label more": lambda: meta["labels"].update(role="x"),
+    "no seccomp profile": lambda: pod["securityContext"].pop("seccompProfile"),
+    "seccomp unconfined": lambda: pod["securityContext"].update(seccompProfile={"type": "Unconfined"}),
+    "a seccomp profile of a step": lambda: sc("smoke").update(seccompProfile={"type": "Unconfined"}),
+    "an AppArmor profile of a step": lambda: sc("smoke").update(appArmorProfile={"type": "Unconfined"}),
+    "AppArmor by annotation": lambda: meta["annotations"].update({"container.apparmor.security.beta.kubernetes.io/smoke": "unconfined"}),
+    "SELinux options of a step": lambda: sc("smoke").update(seLinuxOptions={"type": "spc_t"}),
+    "SELinux options of the pod": lambda: pod["securityContext"].update(seLinuxOptions={"type": "spc_t"}),
+    "an unmasked /proc": lambda: (sc("smoke").update(procMount="Unmasked"), pod.update(hostUsers=False)),
+    "host aliases": lambda: pod.update(hostAliases=[{"ip": "192.0.2.1", "hostnames": ["api.github.com"]}]),
+    "a DNS config": lambda: pod.update(dnsConfig={"searches": ["example.com"]}),
+    "another DNS policy": lambda: pod.update(dnsPolicy="Default"),
+    "a runtime class": lambda: pod.update(runtimeClassName="runc"),
+    "a user namespace": lambda: pod.update(hostUsers=False),
+}[variant]()
+print(json.dumps({"apiVersion": "batch/v1", "kind": "Job", "metadata": {"name": name}, "spec": dict(spec, suspend=True)}))
+' "$1" "$2" <<<"$tc_cron"
+}
+try allowed "the tool cache's own Job, as its template makes it, writes it" "${as[@]}" create "${d[@]}" -f <(tc_job t6 "as made")
+n=11
+for variant in "another repository" "another host" "smoke mounts the cache" "fetch mounts it writable" "another configMap" \
+    "a variable more" "a secret" "a hook" "a sidecar" "processes shared" "a container more" "a command of its own" \
+    "another image" "arguments" "its account token" "a token for the dispatcher" "a working directory on the volume" \
+    "a termination message on the volume" "another user" "a writable root" "two pods at once" \
+    "a TASK_ variable in smoke" "an agent label" "another app label" "a label more" "no seccomp profile" \
+    "seccomp unconfined" "a seccomp profile of a step" "an AppArmor profile of a step" "AppArmor by annotation" \
+    "SELinux options of a step" "SELinux options of the pod" "host aliases" "a DNS config" "another DNS policy" \
+    "a runtime class"; do
+    try refused="is not as its template makes it" "the tool cache's Job with $variant" "${as[@]}" create "${d[@]}" -f <(tc_job "t$n" "$variant")
+    n=$((n + 1))
+done
+# Refused, but perhaps before the policy: the API refuses an unmasked
+# /proc in the node's user namespace, and a cluster without user
+# namespaces drops hostUsers (and so lets the Job through as made).
+for variant in "an unmasked /proc" "a user namespace"; do
+    try refused "the tool cache's Job with $variant" "${as[@]}" create "${d[@]}" -f <(tc_job "t$n" "$variant")
+    n=$((n + 1))
+done
+try refused="may not run as tool-cache" "the tool cache's account in a session's Job" "${as[@]}" create "${d[@]}" \
+    -f <(job t10 '{lifecycle: session}' "serviceAccountName: tool-cache, automountServiceAccountToken: false, $plain" '{agent: w}')
 
 try allowed "the owner deletes the library's volume" delete pvc library --wait=false
 

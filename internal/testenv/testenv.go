@@ -24,7 +24,7 @@ var (
 		"KUBERNETES_", // the cluster, as a pod finds it
 		"PG",          // Postgres, as its clients find it where an address names no host
 	}
-	names = []string{"KUBECONFIG", "CLAUDECODE", "GOOGLE_APPLICATION_CREDENTIALS",
+	names = []string{"KUBECONFIG", "CLAUDECODE", "GOOGLE_APPLICATION_CREDENTIALS", "TOOL_CACHE",
 		"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "all_proxy", "no_proxy"}
 )
 

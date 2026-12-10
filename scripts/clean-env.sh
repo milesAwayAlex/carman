@@ -11,7 +11,7 @@
 for cleared in $(compgen -e); do
     case "$cleared" in
     DISPATCHER_* | CMEM_* | CARMAN_* | AGENT_* | TASK_* | METER_* | USAGE_* | WATCH_* | WORLD_* | STAND_IN_* | EGRESS_* | BACKUP_* | RESTIC_* | \
-        CLAUDE_* | CLAUDECODE | ANTHROPIC_* | KUBERNETES_* | KUBECONFIG | GOOGLE_APPLICATION_CREDENTIALS | PG* | \
+        CLAUDE_* | CLAUDECODE | ANTHROPIC_* | KUBERNETES_* | KUBECONFIG | GOOGLE_APPLICATION_CREDENTIALS | TOOL_CACHE | PG* | \
         HTTP_PROXY | HTTPS_PROXY | ALL_PROXY | NO_PROXY | http_proxy | https_proxy | all_proxy | no_proxy)
         unset "$cleared"
         ;;

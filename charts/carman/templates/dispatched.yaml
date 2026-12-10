@@ -5,13 +5,13 @@ on their own: they are suspended, with a schedule that is never used. */ -}}
 {{- /* A notice to the owner: the installation's notify-owner, with the words
 the dispatcher put in the task's payload. */ -}}
 {{- /* The platform's own templates are no agent's: no shared folder. */ -}}
-{{- $templates = append $templates (dict "name" "notify" "cronjob" "notify" "deadlineSeconds" 300 "share" false
+{{- $templates = append $templates (dict "name" "notify" "cronjob" "notify" "deadlineSeconds" 300 "share" false "toolCache" false
     "command" (list "sh" "-c" ". /usr/local/lib/agent-env && agent_setup >/dev/null 2>&1; exec notify-owner --urgency \"$TASK_URGENCY\" --importance \"$TASK_IMPORTANCE\" \"$TASK_TITLE\" \"$TASK_TEXT\"")
     "resources" (dict "requests" (dict "cpu" "20m" "memory" "64Mi") "limits" (dict "memory" "256Mi"))) }}
 {{- if .Values.usage.enabled }}
 {{- /* The reading's pods hold the one agent token that writes readings
 (ADR 0116): no memory, which any agent writes, beside it. */ -}}
-{{- $templates = append $templates (dict "name" "usage" "cronjob" "agent-usage" "deadlineSeconds" .Values.usage.deadlineSeconds "share" false "noMemory" true
+{{- $templates = append $templates (dict "name" "usage" "cronjob" "agent-usage" "deadlineSeconds" .Values.usage.deadlineSeconds "share" false "toolCache" false "noMemory" true
     "command" (list "usage-reading") "env" (dict "USAGE_MODELS" (include "usage.models" .)) "resources" .Values.usage.resources) }}
 {{- end }}
 {{- range $templates }}

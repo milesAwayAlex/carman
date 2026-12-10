@@ -173,7 +173,7 @@ routines, its schedule, what it may do) on an interactive agent, and an
 interactive agent's own (its home, the model its sessions start on) on a
 job. */ -}}
 {{- define "entries.known" -}}
-{{- $both := list "name" "interactive" "models" "proxyLimit" "writtenBy" "scope" "memoryRole" "mcp" "plugins" "env" "google" "resources" "hostPaths" "groups" "share" "definition" "effort" "autoCompactWindow" "addsItems" "addsHardItems" "addsBudget" "lifecycle" "permissionMode" "account" }}
+{{- $both := list "name" "interactive" "models" "proxyLimit" "writtenBy" "scope" "memoryRole" "mcp" "plugins" "env" "google" "resources" "hostPaths" "groups" "share" "definition" "effort" "autoCompactWindow" "addsItems" "addsHardItems" "addsBudget" "lifecycle" "permissionMode" "account" "toolCache" }}
 {{- $job := list "routines" "command" "schedule" "suspend" "dispatched" "takesMessages" "priority" "after" "afterWithin" "catchUpSeconds" "deadlineSeconds" "waitForLimitMinutes" "budgetUSD" "tools" "hardChildren" "taskBudget" "workFrom" }}
 {{- $standing := list "storage" "model" }}
 {{- $words := concat $both $job $standing }}
@@ -275,6 +275,12 @@ value says (ADR 0059); the dreamer only while it is switched on. */ -}}
 {{- if and .enabled .dispatched }}
 {{- $s := dict "name" "agent-warm" "class" "agent-warm" "cron" .schedule "timeZone" "UTC" "startWithin" (printf "%ds" (int .catchUpSeconds)) "timeout" (printf "%ds" (add (int .deadlineSeconds) 600)) "priority" (int .priority) }}
 {{- $out = append $out (include "dispatcher.after" (list $s .) | fromJson) }}
+{{- end }}
+{{- end }}
+{{- /* The tool cache's job (ADR 0123), hourly unless said. */ -}}
+{{- with .Values.toolCache }}
+{{- if and .tools .dispatched }}
+{{- $out = append $out (dict "name" "tool-cache" "class" "tool-cache" "cron" .schedule "timeZone" "UTC" "startWithin" (printf "%ds" (int .catchUpSeconds)) "timeout" (printf "%ds" (add (int .deadlineSeconds) 600)) "priority" (int .priority)) }}
 {{- end }}
 {{- end }}
 {{- /* A watch asks its source on its own schedule (ADR 0063). */ -}}
@@ -522,4 +528,84 @@ deployed or it fails.
       readOnly: true
     - name: {{ .tree }}
       mountPath: /definition
+{{- end -}}
+
+{{- /* The tool cache's tools (ADR 0123), checked, as their names
+apart by spaces: AGENT_TOOLS, the wrappers agent-env puts first on PATH.
+Empty where none is listed. */ -}}
+{{- define "toolCache.names" -}}
+{{- $known := list "name" "repository" "tag" "assets" "checksums" "smoke" "minAge" "pin" "keep" "skip" }}
+{{- /* The platform's own commands and what they run by, which a tool's
+wrapper first on PATH would take the place of (internal/toolcache's
+Reserved). */ -}}
+{{- $reserved := list "agent-attach" "agent-definition" "agent-env" "agent-open" "agent-resume" "agent-session" "agent-share" "agent-tool" "agent-view" "agent-wake" "backup-state" "bash" "child-harness" "claude" "cmem" "dispatcher" "env" "node" "notify-owner" "oauth-credential" "renew-credential" "run-routine" "session-tier" "sh" "usage-reading" "warm-harness" }}
+{{- $names := list }}
+{{- if and .Values.toolCache.tools (not (and (kindIs "float64" .Values.toolCache.stageMiB) (ge (int .Values.toolCache.stageMiB) 64))) }}{{ fail "toolCache.stageMiB is the job's scratch for downloads in MiB, a whole number from 64" }}{{ end }}
+{{- range $i, $t := .Values.toolCache.tools }}
+{{- if not (kindIs "map" $t) }}{{ fail (printf "toolCache.tools: entry %d is not a tool's entry" (add $i 1)) }}{{ end }}
+{{- $who := printf "toolCache.tools: %s" ($t.name | default (printf "entry %d" (add $i 1)) | toString) }}
+{{- range $word, $_ := $t }}{{ if not (has $word $known) }}{{ fail (printf "%s: %s is not a word the tool cache knows (%s)" $who $word (join ", " $known)) }}{{ end }}{{ end }}
+{{- if not (regexMatch "^[A-Za-z0-9][A-Za-z0-9._-]*$" (toString $t.name)) }}{{ fail (printf "%s: the name is a command's name (letters, digits and ._-)" $who) }}{{ end }}
+{{- if has (toString $t.name) $names }}{{ fail (printf "%s is listed twice" $who) }}{{ end }}
+{{- if has (toString $t.name) $reserved }}{{ fail (printf "%s: the name is the platform's own command's, which a tool does not take the place of" $who) }}{{ end }}
+{{- if or (not (regexMatch "^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$" (toString $t.repository))) (regexMatch "(^|/)\\.\\.?(/|$)" (toString $t.repository)) }}{{ fail (printf "%s: repository is OWNER/NAME on the code host" $who) }}{{ end }}
+{{- if ne (len (splitList "{version}" (toString $t.tag))) 2 }}{{ fail (printf "%s: tag is the releases' tag with {version} where the version is" $who) }}{{ end }}
+{{- if not (and (kindIs "map" $t.assets) $t.assets) }}{{ fail (printf "%s: assets names the binary for each architecture: {amd64: NAME, arm64: NAME}" $who) }}{{ end }}
+{{- if not $t.checksums }}{{ fail (printf "%s: checksums names the release's checksum file" $who) }}{{ end }}
+{{- if not (and (kindIs "slice" $t.smoke) $t.smoke) }}{{ fail (printf "%s: smoke is what the new binary is run with, a list: [--version]" $who) }}{{ end }}
+{{- range $t.smoke }}{{ if not (kindIs "string" .) }}{{ fail (printf "%s: smoke's arguments are strings: quote %v" $who .) }}{{ end }}{{ end }}
+{{- if and (hasKey $t "keep") (not (and (or (kindIs "int" $t.keep) (kindIs "int64" $t.keep) (and (kindIs "float64" $t.keep) (eq (float64 (int64 $t.keep)) $t.keep))) (ge (int64 $t.keep) 1))) }}{{ fail (printf "%s: keep is a whole number from 1" $who) }}{{ end }}
+{{- if and (hasKey $t "minAge") (not (regexMatch "^([0-9]+(\\.[0-9]+)?(ns|us|ms|s|m|h))+$" (toString $t.minAge))) }}{{ fail (printf "%s: minAge is a duration: 30m, 2h" $who) }}{{ end }}
+{{- if and (hasKey $t "pin") (not (kindIs "string" $t.pin)) }}{{ fail (printf "%s: pin is a version in quotes (\"1.20\"), which YAML would otherwise read as a number" $who) }}{{ end }}
+{{- $version := "^[0-9]+(\\.[0-9]+)*([-+][0-9A-Za-z.-]+)?$" }}
+{{- if and (hasKey $t "pin") (not (regexMatch $version (toString $t.pin))) }}{{ fail (printf "%s: pin is a version: \"1.20.3\"" $who) }}{{ end }}
+{{- if hasKey $t "skip" }}
+{{- if not (kindIs "slice" $t.skip) }}{{ fail (printf "%s: skip is a list of versions in quotes: [\"1.20.3\"]" $who) }}{{ end }}
+{{- range $t.skip }}{{ if not (and (kindIs "string" .) (regexMatch $version (toString .))) }}{{ fail (printf "%s: skip is a list of versions in quotes: [\"1.20.3\"]" $who) }}{{ end }}{{ end }}
+{{- if and (hasKey $t "pin") (has (toString $t.pin) $t.skip) }}{{ fail (printf "%s: pinned to a version it skips" $who) }}{{ end }}
+{{- end }}
+{{- $names = append $names (toString $t.name) }}
+{{- end }}
+{{- join " " $names }}
+{{- end -}}
+
+{{- /* The tool cache's job's pod (ADR 0123), as JSON: its labels,
+its three containers, each with its command, variables and mounts, and its volumes.
+tool-cache.yaml renders the pod from it, and the Job policy holds the
+dispatcher's Job of the tool cache to it (dispatcher-admission.yaml), so
+that the two cannot drift. */ -}}
+{{- define "toolCache.pod" -}}
+{{- $t := .Values.toolCache }}
+{{- $stageMiB := int $t.stageMiB }}
+{{- $config := dict "api" $t.api "keep" (int $t.keep) "stageBytes" (mul $stageMiB 1048576) "fetchSeconds" (div (int $t.deadlineSeconds) 2) "tools" $t.tools | toJson }}
+{{- $egress := .Values.egress.enabled }}
+{{- $proxy := list }}
+{{- $ca := list }}
+{{- if $egress }}
+{{- $proxy = list (dict "name" "HTTPS_PROXY" "value" "http://egress:3128") (dict "name" "NO_PROXY" "value" "localhost,127.0.0.1,.svc,.svc.cluster.local") (dict "name" "EGRESS_CA" "value" "/etc/agent/egress/ca.crt") }}
+{{- $ca = list (dict "name" "egress-ca" "mountPath" "/etc/agent/egress" "readOnly" true) }}
+{{- end }}
+{{- $tc := dict "name" "TOOL_CACHE" "value" $config }}
+{{- $fetch := dict "name" "fetch" "command" (list "dispatcher" "ready" "--" "dispatcher" "tool-cache" "fetch" "--cache" "/cache" "--stage" "/stage")
+    "env" (prepend $proxy $tc)
+    "volumeMounts" (concat (list (dict "name" "cache" "mountPath" "/cache" "readOnly" true) (dict "name" "stage" "mountPath" "/stage")) $ca) }}
+{{- $smoke := dict "name" "smoke" "command" (list "dispatcher" "tool-cache" "smoke" "--stage" "/stage" "--results" "/results")
+    "env" (list $tc (dict "name" "HOME" "value" "/tmp"))
+    "volumeMounts" (list (dict "name" "stage" "mountPath" "/stage" "readOnly" true) (dict "name" "results" "mountPath" "/results") (dict "name" "scratch" "mountPath" "/tmp")) }}
+{{- $place := dict "name" "place" "command" (list "dispatcher" "tool-cache" "place" "--cache" "/cache" "--stage" "/stage" "--results" "/results")
+    "env" (list $tc)
+    "volumeMounts" (list (dict "name" "cache" "mountPath" "/cache") (dict "name" "stage" "mountPath" "/stage" "readOnly" true) (dict "name" "results" "mountPath" "/results" "readOnly" true)) }}
+{{- $volumes := list (dict "name" "cache" "persistentVolumeClaim" (dict "claimName" "tool-cache"))
+    (dict "name" "stage" "emptyDir" (dict "sizeLimit" (printf "%dMi" $stageMiB)))
+    (dict "name" "results" "emptyDir" (dict "sizeLimit" "1Mi"))
+    (dict "name" "scratch" "emptyDir" (dict "sizeLimit" "256Mi")) }}
+{{- if $egress }}
+{{- $volumes = append $volumes (dict "name" "egress-ca" "configMap" (dict "name" "egress-ca" "optional" true)) }}
+{{- end }}
+{{- /* Its pod's labels: the egress proxy's (app.kubernetes.io/component:
+agent, as agents leave the cluster) and podLabels, never an agent's,
+which the dispatcher would take the pod for (ADR 0123). */ -}}
+{{- if hasKey (.Values.podLabels | default dict) "agent" }}{{ fail "podLabels: agent is the label an agent's pod is known by, which the tool cache's is not" }}{{ end }}
+{{- $labels := merge (dict "app" "tool-cache" "app.kubernetes.io/component" "agent") (.Values.podLabels | default dict) }}
+{{- dict "labels" $labels "initContainers" (list $fetch $smoke) "containers" (list $place) "volumes" $volumes | toJson }}
 {{- end -}}

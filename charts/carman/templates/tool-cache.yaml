@@ -1,0 +1,107 @@
+{{- /*
+The tool cache (ADR 0123): a volume of command-line tools that
+a job with no model keeps current, and agents' pods mount read-only
+(agent.podspec). A run is three containers, one after another, so that
+what writes the volume is only this project's code:
+  fetch  reads the volume, asks the code host through the egress proxy,
+         downloads and checks each binary against its release's checksum
+         file, into staging;
+  smoke  runs each staged binary with its smoke test, with staging
+         read-only and no volume, in a process group ended after it;
+         it is not given the proxy, though it shares the pod's network,
+         as agents' pods that run it do;
+  place  writes the volume: what passed, as TOOL/VERSION/TOOL, current
+         moved by a rename, the newest versions kept.
+Nothing is rendered unless toolCache.tools lists a tool.
+*/ -}}
+{{- with .Values.toolCache }}
+{{- if .tools }}
+{{- $_ := include "toolCache.names" $ }}
+{{- $dispatched := and $.Values.dispatcher.enabled .dispatched }}
+{{- $pod := include "toolCache.pod" $ | fromJson }}
+{{ include "pod.account" (dict "name" "tool-cache" "root" $) }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: tool-cache
+  namespace: {{ $.Release.Namespace }}
+  {{- with $.Values.podLabels }}
+  labels:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  accessModes: [{{ .volume.accessMode | default "ReadWriteOnce" | quote }}]
+  {{- with .volume.storageClass }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .volume.size }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: tool-cache
+  namespace: {{ $.Release.Namespace }}
+spec:
+  schedule: {{ .schedule | quote }}
+  timeZone: "Etc/UTC"
+  # Started by the dispatcher on the same schedule where it says (ADR 0059).
+  suspend: {{ $dispatched }}
+  startingDeadlineSeconds: {{ .catchUpSeconds }}
+  concurrencyPolicy: Forbid
+  # Each run says, a line for each tool, what it did.
+  successfulJobsHistoryLimit: 24
+  failedJobsHistoryLimit: 5
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: {{ .deadlineSeconds }}
+      # A day of hourly runs, for their lines (scripts/deploy.sh CONTEXT tools log).
+      ttlSecondsAfterFinished: 86400
+      template:
+        metadata:
+          # app: tool-cache; app.kubernetes.io/component: agent, through the
+          # egress proxy, as agents leave the cluster; podLabels.
+          labels:
+            {{- toYaml $pod.labels | nindent 12 }}
+        spec:
+          restartPolicy: Never
+          serviceAccountName: tool-cache
+          automountServiceAccountToken: false
+          {{- with (include "pod.placement" $) }}{{ . | trim | nindent 10 }}{{- end }}
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            fsGroup: 10001
+            seccompProfile: {type: RuntimeDefault}
+          {{- /* Its containers and volumes are toolCache.pod's, which the Job
+          policy holds the dispatcher's Job of it to. The first two run
+          one after the other before the third: what was downloaded runs
+          in smoke first, where it can write only its scratch and the
+          results, which are written anew after. */}}
+          {{- range $kind, $list := pick $pod "initContainers" "containers" }}
+          {{ $kind }}:
+            {{- range $list }}
+            - name: {{ .name }}
+              {{- include "agent.jobImage" $ | nindent 14 }}
+              command: {{ toJson .command }}
+              env:
+                {{- toYaml .env | nindent 16 }}
+              volumeMounts:
+                {{- toYaml .volumeMounts | nindent 16 }}
+              resources:
+                {{- toYaml $.Values.toolCache.resources | nindent 16 }}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+            {{- end }}
+          {{- end }}
+          volumes:
+            {{- toYaml $pod.volumes | nindent 12 }}
+{{- end }}
+{{- end }}

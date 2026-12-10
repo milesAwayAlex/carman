@@ -31,6 +31,31 @@ export PATH="/etc/agent/bin:$HOME/.local/bin:$PATH"
 if [ -x /etc/agent/bin/notify-owner ] && [ -x /usr/local/lib/agent-notify/notify-owner ]; then
     export PATH="/usr/local/lib/agent-notify:$PATH"
 fi
+# The tool cache's tools (ADR 0123), AGENT_TOOLS: a link of each
+# name to the image's wrapper, first on PATH, which runs the cache's current
+# version, else the image's own binary of that name.
+if [ -n "${AGENT_TOOLS:-}" ] && [ -x "${AGENT_TOOL_WRAPPER:-/usr/local/lib/agent-tool}" ]; then
+    agent_tools_bin="${AGENT_TOOLS_BIN:-/tmp/agent-tools}"
+    if mkdir -p "$agent_tools_bin" 2>/dev/null; then
+        for agent_tool in $AGENT_TOOLS; do
+            case "$agent_tool" in .*|*[!A-Za-z0-9._-]*) continue ;; esac
+            ln -sfn "${AGENT_TOOL_WRAPPER:-/usr/local/lib/agent-tool}" "$agent_tools_bin/$agent_tool"
+        done
+        # First on PATH every time it is sourced, ahead of /etc/agent/bin and
+        # ~/.local/bin, which each sourcing puts first again above.
+        agent_tools_path=":$PATH:"
+        while :; do
+            case "$agent_tools_path" in
+                *":$agent_tools_bin:"*) agent_tools_path="${agent_tools_path%%:"$agent_tools_bin":*}:${agent_tools_path#*:"$agent_tools_bin":}" ;;
+                *) break ;;
+            esac
+        done
+        agent_tools_path="${agent_tools_path#:}"
+        export PATH="$agent_tools_bin:${agent_tools_path%:}"
+        unset agent_tools_path
+    fi
+    unset agent_tools_bin agent_tool
+fi
 # Where the installation's skills are laid out for the harness (agent_skills):
 # what runs a restricted routine reads it from here.
 export AGENT_SKILLS_TREE="${AGENT_SKILLS_TREE:-/tmp/agent-skills}"
