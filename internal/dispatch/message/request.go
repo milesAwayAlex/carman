@@ -329,7 +329,8 @@ func (m Message) RequestFor(session string) Request {
 // MakerRequest is the request of a task the dispatcher makes of a
 // message (to an agent by name): its sender's, as the sender's own turn
 // had it when it sent it, the owner's for his, or else its sender;
-// through the message.
+// through the message, where it says no step of its own (an item of the
+// queue's).
 func (m Message) MakerRequest() Request {
 	var r Request
 	switch {
@@ -344,7 +345,7 @@ func (m Message) MakerRequest() Request {
 	default:
 		r = Unknown("a message from " + m.From + " that says no request")
 	}
-	if m.ID != "" {
+	if m.ID != "" && r.Via == "" {
 		r = r.Through("message " + m.ID)
 	}
 	return r
