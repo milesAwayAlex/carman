@@ -1052,6 +1052,12 @@ cluster). Its workers are the conversation's children, which mount the
 same tree (`scripts/check-attended-director.sh CONTEXT` tries it all in a
 trial, and with `model` the cheapest model's builder round and merge in
 auto).
+Such an entry may keep Go's caches in the tree (ADR 0128,
+proposed): `GOCACHE` and `GOMODCACHE` in its `env`, under
+`/home/agent/work/.cache`, so that its children build warm. The tree's
+root is no work tree, so ADR 0124's trim takes the build cache there, in
+each of the agent's session pods, to `agent.caches.bound`; the module
+cache is left whole. Only the pods that already share the tree share it.
 
 While he is away (slice 2): a conversation is never handed over (not at
 compactions, nor by its session's `task handover`), not compacted by the
