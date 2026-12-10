@@ -224,7 +224,7 @@ func TestR6LifecycleMessagesFollowAHandOver(t *testing.T) {
 			quoted = append(quoted, m.Body)
 		}
 	}
-	if len(quoted) != 1 || !strings.Contains(quoted[0], "the timer you asked for") || !strings.Contains(quoted[0], "dispatcher send owner") {
+	if len(quoted) != 1 || !strings.Contains(quoted[0], "the timer you asked for") || !strings.Contains(quoted[0], "dispatcher reply ") || !strings.Contains(quoted[0], "(its sender, owner, gets it)") {
 		t.Errorf("messages to the next session: %q", quoted)
 	}
 
