@@ -69,6 +69,7 @@ import (
 	"carman/internal/dispatch"
 	"carman/internal/dispatch/api"
 	"carman/internal/dispatch/budget"
+	"carman/internal/dispatch/disk"
 	"carman/internal/dispatch/improve"
 	"carman/internal/dispatch/kube"
 	"carman/internal/dispatch/message"
@@ -619,6 +620,10 @@ func describe(t api.Task) string {
 		s += fmt.Sprintf(": after %s, which has not ended (waits at most %s from its submission)", t.Detail, t.AfterWithin)
 	case t.Wait != nil:
 		s += fmt.Sprintf(": waiting for %s %s until %s", t.Wait.Type, t.Wait.Subject, t.Wait.Deadline.Format(time.RFC3339))
+	case t.Reason == string(dispatch.ReasonAdmission) && disk.WaitsForDisk(t.Detail):
+		// A session's start held for disk, as for a place (ADR
+		// new-disk-admission).
+		s += ": waiting " + t.Detail
 	case t.Reason != "":
 		s += ": " + t.Reason
 		if t.Detail != "" {
@@ -644,6 +649,7 @@ func status(ctx context.Context, c *api.Client, pos []string) error {
 		return err
 	}
 	slotsStatus(ctx, c, os.Stdout)
+	diskStatus(ctx, c, os.Stdout)
 	for _, state := range []dispatch.State{dispatch.Running, dispatch.Pending, dispatch.Waiting} {
 		var ts []api.Task
 		if err := c.Do(ctx, http.MethodGet, "/v1/tasks", url.Values{"state": {string(state)}}, nil, &ts); err != nil {
@@ -953,6 +959,14 @@ func serve(ctx context.Context) error {
 		admission = admitAll(reserve.admit, admission)
 		logger.Info("keeping places for scheduled work", "places", reserve.Places, "from", reserve.From, "of", maxRunning)
 	}
+	// The disk as a place (ADR new-disk-admission): under the disk
+	// watch's line, no new session starts; the watch, made further down,
+	// keeps the gate.
+	var diskGate *disk.Gate
+	if os.Getenv("DISPATCHER_DISK_BELOW") != "" && os.Getenv("DISPATCHER_DISK_ADMIT_BELOW") != "" {
+		diskGate = &disk.Gate{}
+		admission = admitAll(admission, sessions.admitDisk(diskGate))
+	}
 
 	dbURL := os.Getenv("DISPATCHER_DATABASE_URL")
 	// The database may be starting beside it: it is tried for two minutes.
@@ -1102,10 +1116,13 @@ func serve(ctx context.Context) error {
 	if spec := os.Getenv("DISPATCHER_DISK_BELOW"); spec != "" {
 		// A setting it cannot read leaves the watch off, said in the log,
 		// and not the dispatcher stopped: the chart refuses such values.
-		if w, err := diskWatch(spec, os.Getenv("DISPATCHER_DISK_EVERY"), d, kubeClient, logger); err != nil {
+		if w, err := diskWatch(spec, os.Getenv("DISPATCHER_DISK_EVERY"), os.Getenv("DISPATCHER_DISK_ADMIT_BELOW"), diskGate, d, kubeClient, logger); err != nil {
 			logger.Error("the node disk watch is off", "error", err)
 		} else {
 			go w.Run(work)
+			if w.AdmitBelow > 0 {
+				logger.Info("holding new sessions while a node's free space is under the line", "admit_below", w.AdmitBelow)
+			}
 		}
 	}
 	// The node's build slots (ADR 0133), where the values
@@ -1326,7 +1343,7 @@ func serve(ctx context.Context) error {
 		go (&message.Router{Service: messages, Logger: logger}).Run(work)
 	}
 	// And their storage down the tiers when nothing needs it.
-	if _, err := tiersOf(work, lifecycle, lifeRunner, logger); err != nil {
+	if _, err := tiersOf(work, lifecycle, lifeRunner, diskGate, logger); err != nil {
 		return err
 	}
 	srv := &api.Server{Slots: slotService, Lifecycle: lifecycle, Runner: lifeRunner, Sandbox: sandboxMade(sandbox), Readers: readers, NoticeReaders: noticeReaders, ReadingAgent: readingAgent, AccountAgents: accountAgents, ProofAgents: proofAgents, ModelAccounts: modelAccounts, Store: d, Tokens: tokens, OwnerSHA256: ownerSHA256, Check: check, Log: logger, Messages: messages, Verify: verify, Improve: list, Budget: priorities, Outside: outside, ProxyLimits: proxyLimits, PodUsage: d,

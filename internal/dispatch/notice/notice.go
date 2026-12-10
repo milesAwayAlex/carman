@@ -33,6 +33,8 @@ import (
 	"carman/internal/dispatch"
 	"carman/internal/dispatch/disk"
 	"carman/internal/dispatch/kube"
+	"carman/internal/dispatch/lifecycle/records"
+	"carman/internal/dispatch/lifecycle/tiers"
 	"carman/internal/dispatch/message"
 	"carman/internal/dispatch/owners"
 	"carman/internal/secret"
@@ -47,7 +49,13 @@ const (
 
 // Watched are the event types that may give a notice.
 var Watched = []string{kube.TypeJobEnded, kube.TypeRunMissed, dispatch.TypeNotStarted, dispatch.TypeOverran, dispatch.TypeFailed, dispatch.TypeMissed, TypeMessage,
-	TypeModelSwitched, TypeRunUsage, TypeTaskFinished, disk.TypeLow, disk.TypeUnread, owners.TypeOrphan, owners.TypeUnread}
+	TypeModelSwitched, TypeRunUsage, TypeTaskFinished, disk.TypeLow, disk.TypeUnread, owners.TypeOrphan, owners.TypeUnread,
+	disk.TypeHeld, TypeColdFailed}
+
+// TypeColdFailed is a session's copy to the store that failed (ADR
+// 0099): the one that makes tiers.ColdToldAt in a row is told, as a
+// volume that cannot leave the node (ADR new-disk-admission).
+const TypeColdFailed = records.SessionPrefix + tiers.KindColdFailed
 
 // TypeTaskFinished is a lifecycle task's end (ADR 0099): one of a
 // scheduled routine that failed is told as a failed Job is (ADR
@@ -776,6 +784,16 @@ func (n *Notifier) Compose(ctx context.Context, r dispatch.Record) (Notice, bool
 		no.Text = fmt.Sprintf("At %s a node of the cluster had %s free of %s on %s filesystem, under the line of %s (dispatcher.disk.below). "+
 			"The kubelet evicts the node's pods when free space reaches its own threshold, well under this.",
 			at(d.At), gib(d.Free), gib(d.Capacity), fsName, gib(d.Below))
+		if i := d.Inodes; i != nil {
+			// Its inodes, at the line taken as a share of its size.
+			no.Title = fmt.Sprintf("A node of the cluster has %.1f%% of its inodes free", i.Share)
+			no.Text = fmt.Sprintf("At %s a node of the cluster had %.1f%% of its inodes free (%s of %s) on %s filesystem, under %.1f%%: the line of %s "+
+				"as a share of its %s (dispatcher.disk.below). With no inode free no file can be made, whatever the free space; the kubelet evicts on inodes too.",
+				at(d.At), i.Share, count(i.Free), count(i.Total), fsName, i.Line, gib(d.Below), gib(d.Capacity))
+		}
+		if d.Holds {
+			no.Text += " " + holdsWords(d.HoldAbove)
+		}
 		if len(d.Holders) > 0 {
 			var hs []string
 			for _, h := range d.Holders[:min(len(d.Holders), 3)] {
@@ -812,6 +830,53 @@ func (n *Notifier) Compose(ctx context.Context, r dispatch.Record) (Notice, bool
 		if len(d.Read) > 0 {
 			no.Text += fmt.Sprintf(" It still reads %d node(s).", len(d.Read))
 		}
+	case disk.TypeHeld:
+		var d disk.Held
+		// Told with the crossing of the same reading, where there was one.
+		if json.Unmarshal(r.Data, &d) != nil || d.Low != "" {
+			return no, false
+		}
+		no.Urgency, no.Importance = "now", "normal"
+		fsName := map[string]string{"node": "the kubelet's", "image": "the container images'", "container": "the containers'"}[d.Filesystem]
+		if fsName == "" {
+			fsName = "a"
+		}
+		no.Title = fmt.Sprintf("New sessions are held: a node of the cluster has %s of disk free", gib(d.Free))
+		no.Text = fmt.Sprintf("At %s a node of the cluster had %s free of %s on %s filesystem, under %s, under which no new session starts (dispatcher.disk.admitBelow).",
+			at(d.Since), gib(d.Free), gib(d.Capacity), fsName, gib(d.Below))
+		if i := d.Inodes; i != nil {
+			no.Title = fmt.Sprintf("New sessions are held: a node of the cluster has %.1f%% of its inodes free", i.Share)
+			no.Text = fmt.Sprintf("At %s a node of the cluster had %.1f%% of its inodes free on %s filesystem, under %.1f%%, the line of %s under which no new session starts (dispatcher.disk.admitBelow) as a share of its %s.",
+				at(d.Since), i.Share, fsName, i.Line, gib(d.Below), gib(d.Capacity))
+		}
+		no.Text += " " + holdsWords(d.AboveWords()) + fmt.Sprintf(" The readings: %s.", n.deploy("dispatch log --type "+disk.TypeHeld))
+	case TypeColdFailed:
+		var e struct {
+			Detail struct {
+				Tries       int    `json:"tries"`
+				Agent       string `json:"agent"`
+				Task        string `json:"task"`
+				VolumeBytes int64  `json:"volume_bytes"`
+			} `json:"detail"`
+		}
+		if json.Unmarshal(r.Data, &e) != nil || e.Detail.Tries != tiers.ColdToldAt {
+			return no, false
+		}
+		d := e.Detail
+		size := ""
+		if d.VolumeBytes > 0 {
+			size = fmt.Sprintf(", %s when its last pod ended,", gib(uint64(d.VolumeBytes)))
+			no.Title = fmt.Sprintf("A session's volume of %s cannot leave the node", gib(uint64(d.VolumeBytes)))
+		} else {
+			no.Title = "A session's volume cannot leave the node"
+		}
+		// Today: it holds the node's disk, which the disk watch tells
+		// apart when it runs low.
+		no.Urgency, no.Importance = "today", "normal"
+		no.Text = fmt.Sprintf("The copy to the store of session %s (agent %s, task %s) failed %d times in a row, so its volume%s stays on the node. "+
+			"It is tried again, after the copies not yet tried, at a wait that doubles to six hours. Why each failed: %s. Its task: %s.",
+			line(short(r.Subject), 40), line(d.Agent, 60), line(d.Task, 60), d.Tries, size,
+			n.deploy("dispatch log --type "+TypeColdFailed), n.deploy("dispatch task show "+line(d.Task, 60)))
 	case owners.TypeOrphan:
 		var d owners.Orphans
 		if json.Unmarshal(r.Data, &d) != nil || len(d.Groups) == 0 {
@@ -1021,6 +1086,21 @@ func ago(d time.Duration) string {
 // gib is a size of a disk for a person.
 func gib(n uint64) string {
 	return fmt.Sprintf("%.1f GiB", float64(n)/(1<<30))
+}
+
+// holdsWords say what the disk's hold does (ADR new-disk-admission),
+// and when it ends.
+func holdsWords(above string) string {
+	return "New sessions are held: a task's start and a wake of a session whose volume left the node wait for disk (dispatcher status shows them), " +
+		"and start in order once a node has " + above + " again; what runs goes on, and copies of finished sessions to the store go first."
+}
+
+// count is a number of things, in millions past a million.
+func count(n uint64) string {
+	if n >= 1_000_000 {
+		return fmt.Sprintf("%.1f million", float64(n)/1e6)
+	}
+	return fmt.Sprintf("%d", n)
 }
 
 // MaxText is the most a notice's text carries, in characters: the

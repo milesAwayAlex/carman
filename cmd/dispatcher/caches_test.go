@@ -57,15 +57,22 @@ func TestR6_CachesTrimCommand(t *testing.T) {
 // first, and refuses what is not a size or a duration; out of a cluster it
 // reads nothing, which it tells as unread.
 func TestR10_DiskWatchSettings(t *testing.T) {
-	w, err := diskWatch("15Gi,25Gi", "2m", nil, nil, nil)
-	if err != nil || len(w.Below) != 2 || w.Below[0] != 25<<30 || w.Every != 2*time.Minute {
+	w, err := diskWatch("15Gi,25Gi", "2m", "", nil, nil, nil, nil)
+	if err != nil || len(w.Below) != 2 || w.Below[0] != 25<<30 || w.Every != 2*time.Minute || w.AdmitBelow != 0 {
 		t.Fatalf("%+v %v", w, err)
+	}
+	// The line under which no new session starts (ADR new-disk-admission).
+	if w, err := diskWatch("25Gi", "", "25Gi", nil, nil, nil, nil); err != nil || w.AdmitBelow != 25<<30 {
+		t.Fatalf("admitBelow: %+v %v", w, err)
+	}
+	if _, err := diskWatch("25Gi", "", "lots", nil, nil, nil, nil); err == nil {
+		t.Error("an admitBelow that is not a size taken")
 	}
 	if _, err := w.Reader.Read(context.Background()); err == nil {
 		t.Error("out of a cluster, the watch reads something")
 	}
 	for _, bad := range [][2]string{{"25 GiB", ""}, {"25Gi", "often"}, {"", ""}} {
-		if _, err := diskWatch(bad[0], bad[1], nil, nil, nil); err == nil {
+		if _, err := diskWatch(bad[0], bad[1], "", nil, nil, nil, nil); err == nil {
 			t.Errorf("%q taken", bad)
 		}
 	}

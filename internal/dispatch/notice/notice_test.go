@@ -651,10 +651,14 @@ func TestR10_EveryNoticeFitsTheBound(t *testing.T) {
 		TypeModelSwitched:       map[string]any{"session": id, "name": huge, "agent": huge, "from": huge, "to": huge, "words": huge, "default": true, "tell": true, "at": at},
 		TypeRunUsage:            map[string]any{"agent": huge, "routine": huge, "task": id, "switched": many(300)},
 		TypeTaskFinished:        map[string]any{"state": "failed", "first": huge, "routine": huge, "agent": huge, "scheduled": huge},
-		disk.TypeLow:            disk.Low{Node: huge, Filesystem: huge, Free: 1, Capacity: 2, Below: 3, Holders: holders, At: at},
-		disk.TypeUnread:         disk.Unread{Why: huge, Error: huge, Since: at, Read: many(500), Last: &disk.LastReading{Node: huge, Free: 1, At: at, Under: 2}, At: at},
-		owners.TypeOrphan:       owners.Orphans{Groups: groups, After: huge, At: at},
-		owners.TypeUnread:       owners.Unread{Since: at, Error: huge, At: at},
+		disk.TypeLow: disk.Low{Node: huge, Filesystem: huge, Free: 1, Capacity: 2, Below: 3, Holders: holders, At: at,
+			Inodes: &disk.InodeFigures{Free: 1 << 40, Total: 1 << 41, Share: 99.9, Line: 99.9}, Holds: true, HoldAbove: huge[:100]},
+		disk.TypeHeld: disk.Held{Node: huge, Filesystem: huge, Free: 1 << 50, Capacity: 1 << 51, Below: 1 << 50, Above: 1 << 51, Since: at,
+			Inodes: &disk.InodeFigures{Free: 1 << 40, Total: 1 << 41, Share: 99.9, Line: 99.9}},
+		TypeColdFailed:    map[string]any{"detail": map[string]any{"tries": 3, "agent": huge, "task": id, "volume_bytes": int64(1) << 50}},
+		disk.TypeUnread:   disk.Unread{Why: huge, Error: huge, Since: at, Read: many(500), Last: &disk.LastReading{Node: huge, Free: 1, At: at, Under: 2}, At: at},
+		owners.TypeOrphan: owners.Orphans{Groups: groups, After: huge, At: at},
+		owners.TypeUnread: owners.Unread{Since: at, Error: huge, At: at},
 	}
 	log := &explained{fakeLog: &fakeLog{}, st: dispatch.TaskStatus{Spec: dispatch.TaskSpec{Class: huge}, Reason: dispatch.Reason{Kind: dispatch.ReasonAdmission, Detail: huge}}}
 	n := &Notifier{Log: log, Class: "notify", Context: "CTX", Namespace: huge[:100], Place: "laptop", Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}

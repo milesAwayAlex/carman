@@ -18,9 +18,18 @@
 // nothing twice; each event's ID is made from the count of crossings, so
 // a pass that stops between the event and the mark emits the same event
 // again, which the log keeps once.
+//
+// It reads the filesystems' inodes too, where the kubelet counts them, and
+// tells at the same lines taken as shares of each filesystem's size (25Gi
+// of 200Gi: 12.5% of its inodes free). And it keeps the hold (ADR
+// new-disk-admission): under AdmitBelow, of free space or of inodes so
+// taken, no new session starts (disk.held) until it is back above the
+// line by the margin (disk.released); a Gate says so to the dispatcher's
+// admission and the session tiers.
 package disk
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -58,6 +67,37 @@ type FS struct {
 	Name      string `json:"name"`
 	Available uint64 `json:"available"`
 	Capacity  uint64 `json:"capacity"`
+	// InodesFree of Inodes, where the kubelet counts them (a filesystem
+	// that makes inodes as it needs them has none to count: zero).
+	InodesFree uint64 `json:"inodes_free,omitempty"`
+	Inodes     uint64 `json:"inodes,omitempty"`
+}
+
+// InodesAsBytes is the share of its inodes free, as so many bytes of its
+// size: what is compared with the lines, so that a line of 25Gi on a
+// filesystem of 200Gi is 12.5% of its inodes free. Zero, false where the
+// inodes are not counted.
+func (f FS) InodesAsBytes() (uint64, bool) {
+	if f.Inodes == 0 || f.Capacity == 0 {
+		return 0, false
+	}
+	return uint64(float64(min(f.InodesFree, f.Inodes)) / float64(f.Inodes) * float64(f.Capacity)), true
+}
+
+// Share is n bytes as a percentage of the filesystem's size.
+func (f FS) Share(n uint64) float64 {
+	if f.Capacity == 0 {
+		return 0
+	}
+	return float64(n) / float64(f.Capacity) * 100
+}
+
+// InodeShare is the percentage of its inodes free.
+func (f FS) InodeShare() float64 {
+	if f.Inodes == 0 {
+		return 0
+	}
+	return float64(min(f.InodesFree, f.Inodes)) / float64(f.Inodes) * 100
 }
 
 // Holder is a pod and what the kubelet counts as its own storage: its
@@ -90,6 +130,20 @@ func (r Reading) Lowest() FS {
 	return low
 }
 
+// LowestInodes is the filesystem with the least share of its inodes free,
+// of those whose inodes are counted.
+func (r Reading) LowestInodes() (FS, bool) {
+	var low FS
+	var lowBytes uint64
+	found := false
+	for _, f := range r.FS {
+		if b, ok := f.InodesAsBytes(); ok && (!found || b < lowBytes) {
+			low, lowBytes, found = f, b, true
+		}
+	}
+	return low, found
+}
+
 // Reader reads the nodes. It may return the readings it has together with
 // an error for the nodes it could not read.
 type Reader interface {
@@ -98,24 +152,42 @@ type Reader interface {
 
 // Low is a node.disk.low's data.
 type Low struct {
-	Node       string    `json:"node"`
-	Filesystem string    `json:"filesystem"`
-	Free       uint64    `json:"free"`
-	Capacity   uint64    `json:"capacity"`
-	Below      uint64    `json:"below"`
-	Line       int       `json:"line"` // 1 for the first (highest) line
-	Lines      []uint64  `json:"lines"`
-	Last       bool      `json:"last"` // the lowest line
-	Holders    []Holder  `json:"holders,omitempty"`
-	At         time.Time `json:"at"`
+	Node       string   `json:"node"`
+	Filesystem string   `json:"filesystem"`
+	Free       uint64   `json:"free"`
+	Capacity   uint64   `json:"capacity"`
+	Below      uint64   `json:"below"`
+	Line       int      `json:"line"` // 1 for the first (highest) line
+	Lines      []uint64 `json:"lines"`
+	Last       bool     `json:"last"` // the lowest line
+	Holders    []Holder `json:"holders,omitempty"`
+	// Inodes: it is the filesystem's inodes that fell under the line,
+	// taken as a share of its size; Free and Capacity are then its bytes.
+	Inodes *InodeFigures `json:"inodes,omitempty"`
+	// Holds: new sessions are held from this reading on (disk.held, told
+	// with this notice): they start again above HoldAbove.
+	Holds     bool      `json:"holds,omitempty"`
+	HoldAbove string    `json:"hold_above,omitempty"`
+	At        time.Time `json:"at"`
+}
+
+// InodeFigures are a filesystem's inodes, as a crossing tells them.
+type InodeFigures struct {
+	Free  uint64 `json:"free"`
+	Total uint64 `json:"total"`
+	// Share is the percentage free; Line the line's, as a share of the
+	// filesystem's size.
+	Share float64 `json:"share"`
+	Line  float64 `json:"line"`
 }
 
 // Recovered is a node.disk.recovered's data.
 type Recovered struct {
-	Node  string    `json:"node"`
-	Free  uint64    `json:"free"`
-	Above uint64    `json:"above"`
-	At    time.Time `json:"at"`
+	Node   string    `json:"node"`
+	Free   uint64    `json:"free"`
+	Above  uint64    `json:"above"`
+	Inodes bool      `json:"inodes,omitempty"`
+	At     time.Time `json:"at"`
 }
 
 // Unread is a node.disk.unread's data. Why is the kind of failure in words
@@ -159,8 +231,13 @@ type Watch struct {
 	// UnreadAfter is how long it fails to read before it tells; fifteen
 	// minutes when zero.
 	UnreadAfter time.Duration
-	Logger      *slog.Logger
-	Now         func() time.Time
+	// AdmitBelow is the line under which no new session starts
+	// (dispatcher.disk.admitBelow), in bytes; zero holds nothing. Gate is
+	// told the hold at each pass.
+	AdmitBelow uint64
+	Gate       *Gate
+	Logger     *slog.Logger
+	Now        func() time.Time
 
 	watched bool
 }
@@ -174,6 +251,9 @@ type nodeState struct {
 	Crossings int       `json:"crossings"`
 	Free      uint64    `json:"free"`
 	At        time.Time `json:"at"`
+	// InodesUnder and InodeCrossings are the same of its inodes.
+	InodesUnder    []uint64 `json:"inodes_under,omitempty"`
+	InodeCrossings int      `json:"inode_crossings,omitempty"`
 }
 
 type state struct {
@@ -184,6 +264,9 @@ type state struct {
 	// LastPass is when a pass last ended: a failure that follows a long
 	// gap (the dispatcher was down) is counted from now.
 	LastPass time.Time `json:"last_pass,omitempty"`
+	// Hold is the hold in force, nil for none; Holds counts them.
+	Hold  *Held `json:"hold,omitempty"`
+	Holds int   `json:"holds,omitempty"`
 }
 
 // last is the lowest last reading of a node not in read.
@@ -319,61 +402,40 @@ func (w *Watch) Pass(ctx context.Context) error {
 	} else {
 		st.FailingSince, st.UnreadTold = nil, false
 	}
+	start, release := w.hold(&st, readings, rerr, now)
 	for _, r := range readings {
 		if len(r.FS) == 0 {
 			continue
 		}
-		low := r.Lowest()
 		ns := st.Nodes[r.Node]
 		if ns == nil {
 			ns = &nodeState{}
 			st.Nodes[r.Node] = ns
 		}
-		// What it was told of that is no line now is forgotten.
-		ns.Under = slices.DeleteFunc(ns.Under, func(l uint64) bool { return !slices.Contains(w.Below, l) })
-		var fresh []uint64
-		for _, l := range w.Below {
-			if low.Available < l && !slices.Contains(ns.Under, l) {
-				fresh = append(fresh, l)
-			}
+		low := r.Lowest()
+		id, err := w.track(r, low, low.Available, false, &ns.Under, &ns.Crossings, start, now, emit)
+		if err != nil {
+			return err
 		}
-		if len(fresh) > 0 {
-			// One event for the lowest line crossed since the last pass.
-			line := fresh[len(fresh)-1]
-			k := slices.Index(w.Below, line)
-			d := Low{Node: r.Node, Filesystem: low.Name, Free: low.Available, Capacity: low.Capacity,
-				Below: line, Line: k + 1, Lines: w.Below, Last: k == len(w.Below)-1, Holders: r.Holders, At: now}
-			if err := emit(fmt.Sprintf("%s/%s/%d/%d", TypeLow, r.Node, line, ns.Crossings+1), TypeLow, r.Node, d); err != nil {
+		if f, ok := r.LowestInodes(); ok {
+			eq, _ := f.InodesAsBytes()
+			iid, err := w.track(r, f, eq, true, &ns.InodesUnder, &ns.InodeCrossings, start, now, emit)
+			if err != nil {
 				return err
 			}
-			ns.Crossings++
-			ns.Under = append(ns.Under, fresh...)
+			id = cmp.Or(id, iid)
 		}
-		// A reading without some of its filesystems (Missing) may tell a
-		// crossing, for what it has is under the line, but it is no
-		// recovery and no last reading: the filesystem it lacks may be the
-		// one still under the line, and the kubelet's own is the one it
-		// evicts on.
-		if len(r.Missing) > 0 {
-			continue
+		if start != nil && r.Node == start.Node && id != "" {
+			start.Low = id
 		}
-		// A line told is told again only once free space came back above
-		// it by the margin.
-		var back []uint64
-		for _, l := range ns.Under {
-			if low.Available >= l+Margin(l) {
-				back = append(back, l)
-			}
+		// A reading without some of its filesystems is no last reading
+		// (track).
+		if len(r.Missing) == 0 {
+			ns.Free, ns.At = low.Available, now
 		}
-		if len(back) > 0 {
-			above := slices.Min(back)
-			d := Recovered{Node: r.Node, Free: low.Available, Above: above, At: now}
-			if err := emit(fmt.Sprintf("%s/%s/%d/%d", TypeRecovered, r.Node, above, ns.Crossings), TypeRecovered, r.Node, d); err != nil {
-				return err
-			}
-			ns.Under = slices.DeleteFunc(ns.Under, func(l uint64) bool { return slices.Contains(back, l) })
-		}
-		ns.Free, ns.At = low.Available, now
+	}
+	if err := w.holdEvents(&st, start, release, now, emit); err != nil {
+		return err
 	}
 	if !w.watched && len(readings) > 0 {
 		if err := emit(TypeWatched+"/"+now.Format(time.RFC3339Nano), TypeWatched, "", map[string]any{"readings": readings, "lines": w.Below}); err != nil {
@@ -382,5 +444,73 @@ func (w *Watch) Pass(ctx context.Context) error {
 		w.watched = true
 	}
 	st.LastPass = now
+	if w.Gate != nil {
+		w.Gate.set(st.Hold, readings, now)
+	}
 	return w.Log.SetMark(ctx, MarkName, st)
+}
+
+// track takes one measure of a node (its lowest free space, or its
+// inodes free as bytes at their share) past the lines: a crossing told
+// once, the lowest line crossed since the last pass; a line told again
+// only once the measure came back above it by the margin. It gives the
+// ID of the low event it emitted, if one.
+func (w *Watch) track(r Reading, f FS, free uint64, inodes bool, under *[]uint64, crossings *int, start *Held, now time.Time,
+	emit func(id, typ, subject string, data any) error) (string, error) {
+	// What it was told of that is no line now is forgotten.
+	*under = slices.DeleteFunc(*under, func(l uint64) bool { return !slices.Contains(w.Below, l) })
+	kind := ""
+	if inodes {
+		kind = "inodes/"
+	}
+	var fresh []uint64
+	for _, l := range w.Below {
+		if free < l && !slices.Contains(*under, l) {
+			fresh = append(fresh, l)
+		}
+	}
+	var told string
+	if len(fresh) > 0 {
+		// One event for the lowest line crossed since the last pass.
+		line := fresh[len(fresh)-1]
+		k := slices.Index(w.Below, line)
+		d := Low{Node: r.Node, Filesystem: f.Name, Free: f.Available, Capacity: f.Capacity,
+			Below: line, Line: k + 1, Lines: w.Below, Last: k == len(w.Below)-1, Holders: r.Holders, At: now}
+		if inodes {
+			d.Inodes = &InodeFigures{Free: f.InodesFree, Total: f.Inodes, Share: f.InodeShare(), Line: f.Share(line)}
+		}
+		if start != nil && start.Node == r.Node {
+			d.Holds, d.HoldAbove = true, start.AboveWords()
+		}
+		told = fmt.Sprintf("%s/%s/%s%d/%d", TypeLow, r.Node, kind, line, *crossings+1)
+		if err := emit(told, TypeLow, r.Node, d); err != nil {
+			return "", err
+		}
+		*crossings++
+		*under = append(*under, fresh...)
+	}
+	// A reading without some of its filesystems (Missing) may tell a
+	// crossing, for what it has is under the line, but it is no
+	// recovery: the filesystem it lacks may be the one still under the
+	// line, and the kubelet's own is the one it evicts on.
+	if len(r.Missing) > 0 {
+		return told, nil
+	}
+	// A line told is told again only once free space came back above
+	// it by the margin.
+	var back []uint64
+	for _, l := range *under {
+		if free >= l+Margin(l) {
+			back = append(back, l)
+		}
+	}
+	if len(back) > 0 {
+		above := slices.Min(back)
+		d := Recovered{Node: r.Node, Free: f.Available, Above: above, Inodes: inodes, At: now}
+		if err := emit(fmt.Sprintf("%s/%s/%s%d/%d", TypeRecovered, r.Node, kind, above, *crossings), TypeRecovered, r.Node, d); err != nil {
+			return "", err
+		}
+		*under = slices.DeleteFunc(*under, func(l uint64) bool { return slices.Contains(back, l) })
+	}
+	return told, nil
 }

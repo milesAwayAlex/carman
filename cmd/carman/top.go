@@ -15,8 +15,10 @@ import (
 	"sync"
 	"time"
 
+	"carman/internal/dispatch"
 	"carman/internal/dispatch/api"
 	"carman/internal/dispatch/budget"
+	"carman/internal/dispatch/disk"
 	"carman/internal/dispatch/slots"
 )
 
@@ -60,6 +62,11 @@ type topData struct {
 	// none are kept.
 	Slots    *slots.View
 	SlotsErr error
+
+	// DiskHold is the hold on new sessions for disk (ADR
+	// new-disk-admission), where one is in force.
+	DiskHold    *disk.Held
+	DiskHoldErr error
 }
 
 // call is one pod's calls to the model as the proxy's meter recorded them
@@ -198,6 +205,21 @@ func gather(ctx context.Context, c config, now time.Time, run func(ctx context.C
 		}
 	})
 	part(func() { d.HeldErr = get("/v1/model/account", nil, &d.Held) })
+	part(func() {
+		held, err := events(disk.TypeHeld, 1)
+		if err != nil || len(held) == 0 {
+			d.DiskHoldErr = err
+			return
+		}
+		released, err := events(disk.TypeReleased, 1)
+		if err != nil {
+			d.DiskHoldErr = err
+			return
+		}
+		if h, ok := disk.LastHold(logRecords(held), logRecords(released)); ok {
+			d.DiskHold = &h
+		}
+	})
 	part(func() {
 		var v slots.View
 		err := get("/v1/slots", nil, &v)
@@ -620,6 +642,19 @@ func prefixedBy(before string) string {
 
 func (d topData) runningLines() []string {
 	var lines []string
+	if d.DiskHoldErr != nil {
+		lines = append(lines, problem("the hold for disk", d.DiskHoldErr))
+	} else if d.DiskHold != nil {
+		waiting := 0
+		for _, t := range d.Tasks {
+			if t.State == "pending" && t.Reason == "admission" && disk.WaitsForDisk(t.Detail) {
+				waiting++
+			}
+		}
+		h := *d.DiskHold
+		lines = append(lines, fmt.Sprintf("disk: new sessions held since %s, %d wait for disk", h.Since.UTC().Format("01-02 15:04 UTC"), waiting),
+			"  as "+h.UnderWords(), "  they start, in order, once it is back above "+h.AboveWords())
+	}
 	if d.TasksErr != nil {
 		lines = append(lines, problem("the dispatcher's tasks", d.TasksErr))
 	} else if len(d.Tasks) == 0 {
@@ -631,7 +666,11 @@ func (d topData) runningLines() []string {
 			if t.Attempt > 1 {
 				l += fmt.Sprintf(", attempt %d", t.Attempt)
 			}
-			if t.Reason != "" {
+			switch {
+			case t.Reason == string(dispatch.ReasonAdmission) && disk.WaitsForDisk(t.Detail):
+				// It waits for disk as for a place (ADR new-disk-admission).
+				l += ": " + t.Detail
+			case t.Reason != "":
 				l += ": " + strings.TrimSpace(t.Reason+" "+t.Detail)
 			}
 			lines = append(lines, l)
@@ -976,4 +1015,13 @@ func count(n int64) string {
 		return fmt.Sprintf("%.0fk", float64(n)/1e3)
 	}
 	return strconv.FormatInt(n, 10)
+}
+
+// logRecords are the API's records as the log's.
+func logRecords(rs []api.Record) []dispatch.Record {
+	out := make([]dispatch.Record, len(rs))
+	for i, r := range rs {
+		out[i] = dispatch.Record{Seq: r.Seq, Event: r.Event}
+	}
+	return out
 }

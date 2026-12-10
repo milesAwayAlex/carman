@@ -16,6 +16,7 @@ import (
 	"carman/internal/dispatch/api"
 	"carman/internal/dispatch/budget"
 	"carman/internal/dispatch/lifecycle/records"
+	"carman/internal/dispatch/lifecycle/runner"
 	"carman/internal/dispatch/owners"
 )
 
@@ -334,6 +335,9 @@ func waitsOn(n records.Node, now time.Time) string {
 		return ""
 	case n.Waits != "":
 		return "waits: " + n.Waits
+	case n.Latest != nil && !n.Latest.DiskSince.IsZero() && n.Latest.Ended.IsZero():
+		// Its session's start, held for disk (ADR new-disk-admission).
+		return "waits " + runner.DiskWaitWords(n.Latest.DiskSince)
 	case n.Stalled:
 		return "stalled: nothing for " + ageShort(now.Sub(lastHappened(n)))
 	case n.ChildrenTotal > n.ChildrenDone:
@@ -372,6 +376,9 @@ func printTrees(w io.Writer, trees []records.Node, now time.Time) {
 			tier := n.Latest.Tier
 			if n.Latest.Activity == records.Turn {
 				tier += ", a turn"
+			}
+			if v := volumeOnNode(*n.Latest); v != "" {
+				tier += ", " + v
 			}
 			if n.Latest.Seq > 1 {
 				tier = fmt.Sprintf("session %d, %s", n.Latest.Seq, tier)
@@ -491,6 +498,12 @@ func printShown(w io.Writer, sh records.Shown, now time.Time) {
 		if s.Compactions > 0 {
 			fmt.Fprintf(w, ", compacted %d times", s.Compactions)
 		}
+		if v := volumeOnNode(s); v != "" {
+			fmt.Fprintf(w, ", %s (as its pod ended %s ago)", v, ageShort(now.Sub(s.VolumeMeasured)))
+		}
+		if !s.DiskSince.IsZero() && s.Ended.IsZero() {
+			fmt.Fprintf(w, ", its start waits for disk since %s", s.DiskSince.UTC().Format("15:04 UTC"))
+		}
 		if !s.Ended.IsZero() {
 			fmt.Fprintf(w, ", ended: %s", s.EndReason)
 		}
@@ -521,6 +534,20 @@ func printShown(w io.Writer, sh records.Shown, now time.Time) {
 	for _, i := range t.Interventions {
 		fmt.Fprintf(w, "  %s %s: %s\n", i.At.Format("01-02 15:04"), i.Who, i.What)
 	}
+}
+
+// volumeOnNode is a session's volume's size where it is on the node and
+// was measured as its pod ended (ADR new-disk-admission): what the
+// tasks' list names, so that the largest are seen; "" otherwise.
+func volumeOnNode(s records.Session) string {
+	if s.VolumeBytes <= 0 || s.Volume == "" {
+		return ""
+	}
+	switch s.Tier {
+	case records.TierHot, records.TierPod, records.TierHeld:
+		return fmt.Sprintf("%.1f GiB on the node", float64(s.VolumeBytes)/(1<<30))
+	}
+	return ""
 }
 
 // prefixedWith is p and s, or "" when s is.

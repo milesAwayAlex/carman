@@ -151,10 +151,29 @@ dispatcher:
   # kubelets' port (10250) reachable from the dispatcher's pod. Not the
   # API server's node proxy (nodes/proxy), which would let the dispatcher
   # run commands in any pod of the node.
+  # It reads the filesystems' inodes too, where the kubelet counts them
+  # (inodesFree), and tells at the same lines taken as shares of each
+  # filesystem's size: 25Gi of 188Gi is 13.3% of its inodes free.
+  #
+  # The disk as a place (ADR new-disk-admission): with enabled, while a
+  # node's free space (or its inodes, as such a share) is under
+  # `admitBelow`, the dispatcher starts no new session of a lifecycle
+  # agent: a task's start, and a wake of a session whose volume left the
+  # node (cold or archived, to be restored). Those wait "for disk" as a
+  # task waits for a place in its pool (dispatcher status, carman top, task
+  # show), and start in order once free space is back above the line by a
+  # tenth of it (a GiB at least); disk.held and disk.released are
+  # recorded, and the hold is told with the crossing of the same reading.
+  # What runs is let finish; a wake of a session whose volume is on the
+  # node, a compaction, a person's wake at his terminal and every pod of
+  # the owner's conversations are not held; the session tiers' copies go
+  # first on the store meanwhile. null (or "") holds nothing; the watch
+  # then only tells.
   disk:
     enabled: false
     below: [25Gi, 15Gi]
     every: 5m
+    admitBelow: 25Gi
   # Whose everything is (ADR 0130): with a sandbox
   # (agent.sandbox.namespace), every `every` the dispatcher lists the
   # sandbox's workloads, pods, services and claims and its own namespace's

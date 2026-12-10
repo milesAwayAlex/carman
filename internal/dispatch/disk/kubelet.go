@@ -130,6 +130,8 @@ type fsStats struct {
 	AvailableBytes *uint64 `json:"availableBytes"`
 	CapacityBytes  *uint64 `json:"capacityBytes"`
 	UsedBytes      *uint64 `json:"usedBytes"`
+	InodesFree     *uint64 `json:"inodesFree"`
+	Inodes         *uint64 `json:"inodes"`
 }
 
 type summary struct {
@@ -191,7 +193,12 @@ func (k Kubelet) node(ctx context.Context, name, url string) (Reading, error) {
 			r.Missing = append(r.Missing, fsName)
 			return
 		}
-		r.FS = append(r.FS, FS{Name: fsName, Available: *f.AvailableBytes, Capacity: *f.CapacityBytes})
+		fs := FS{Name: fsName, Available: *f.AvailableBytes, Capacity: *f.CapacityBytes}
+		// Its inodes, where the kubelet counts them.
+		if f.InodesFree != nil && f.Inodes != nil && *f.Inodes > 0 {
+			fs.InodesFree, fs.Inodes = *f.InodesFree, *f.Inodes
+		}
+		r.FS = append(r.FS, fs)
 	}
 	add("node", s.Node.FS, true)
 	if rt := s.Node.Runtime; rt != nil {

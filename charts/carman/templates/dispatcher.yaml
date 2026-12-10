@@ -272,6 +272,14 @@ spec:
               value: {{ join "," .below | quote }}
             - name: DISPATCHER_DISK_EVERY
               value: {{ .every | default "5m" | quote }}
+            {{- with .admitBelow }}
+            {{- if not (regexMatch "^[0-9]+(\\.[0-9]+)?(Ki|Mi|Gi|Ti|K|M|G|T)?$" (toString .)) }}{{ fail (printf "dispatcher.disk.admitBelow: %q is not a size (25Gi)" (toString .)) }}{{ end }}
+            {{- if regexMatch "^0+(\\.0+)?[A-Za-z]*$" (toString .) }}{{ fail (printf "dispatcher.disk.admitBelow: %q is nothing (25Gi; null holds nothing)" (toString .)) }}{{ end }}
+            # The disk as a place (ADR new-disk-admission): under
+            # this line no new session starts.
+            - name: DISPATCHER_DISK_ADMIT_BELOW
+              value: {{ toString . | quote }}
+            {{- end }}
             {{- end }}
             {{- end }}
             {{- with .Values.agent.buildSlots }}

@@ -107,7 +107,7 @@ func (r *Runner) Amend(ctx context.Context, a dispatch.Attempt, job map[string]a
 				return fmt.Errorf("session %s changed as its pod was to start (volume %q): no pod is started for it", id, x.Volume)
 			}
 			x.Tier, x.Activity, x.Volume = records.TierPod, records.NoHarn, vol
-			x.RoomSince = time.Time{}
+			x.RoomSince, x.DiskSince = time.Time{}, time.Time{}
 			if waited != "" {
 				x.Waited = waited
 			}
@@ -156,18 +156,28 @@ func (r *Runner) waited(s Session, kind string, room time.Duration, asked string
 		return ""
 	}
 	now := r.now()
-	var place time.Duration
+	var place, held time.Duration
+	if !s.DiskSince.IsZero() {
+		// Held for disk since (ADR new-disk-admission): no place was
+		// sought meanwhile.
+		held = max(now.Sub(s.DiskSince), 0)
+	}
 	if at, err := time.Parse(time.RFC3339, asked); err == nil {
 		// Asked once the session had room (a first start), or held for
-		// room since (a wake): the rest is the pool's.
+		// room since (a wake): the rest is the pool's, but for its time
+		// held for disk.
 		place = now.Sub(at)
 		if !s.RoomSince.IsZero() {
 			place = s.RoomSince.Sub(at)
 		}
+		place = max(place-held, 0)
 	}
 	var parts []string
 	if room >= time.Minute {
 		parts = append(parts, fmt.Sprintf("%s for room, as its agent had as many sessions with a pod as the installation lets it at once (sessions.maxLive)", room.Round(time.Minute)))
+	}
+	if held >= time.Minute {
+		parts = append(parts, fmt.Sprintf("%s for disk, as a node's free space was under the line under which no new session starts (dispatcher.disk.admitBelow)", held.Round(time.Minute)))
 	}
 	if place >= time.Minute {
 		parts = append(parts, fmt.Sprintf("%s for a place among %s", place.Round(time.Minute), r.placeWords(s.Profile)))

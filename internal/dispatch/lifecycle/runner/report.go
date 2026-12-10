@@ -74,6 +74,9 @@ type Report struct {
 	// Of idle: the tools the harness's permission mode refused in the
 	// turn, by name (ADR 0117). A refusal does not fail the turn.
 	Denials []string `json:"denials,omitempty"`
+	// Of hot: what the session's volume holds as its pod ends (du of it),
+	// in bytes; zero when it was not measured (ADR new-disk-admission).
+	VolumeBytes int64 `json:"volume_bytes,omitempty"`
 }
 
 // PodReply is what a pod is told at its start: the task, what to answer,
@@ -242,11 +245,19 @@ func (r *Runner) Report(ctx context.Context, agent, pod string, rep Report) (any
 		change = func(x *Session) error { x.Attached, x.Activity, x.Visited = nil, records.Idle, now; return nil }
 	case KindHot:
 		detail["reason"] = rep.Reason
+		if rep.VolumeBytes > 0 {
+			detail["volume_bytes"] = rep.VolumeBytes
+		}
 		change = func(x *Session) error {
 			if x.Tier == records.TierPod || x.Tier == records.TierHeld {
 				x.Tier = offPod(*x)
 			}
 			x.Activity, x.Pod, x.Attached, x.Yield = records.NoHarn, "", nil, nil
+			// The volume's size as the pod leaves it, for the tiers'
+			// notice of a copy that cannot leave and the tasks' list.
+			if rep.VolumeBytes > 0 {
+				x.VolumeBytes, x.VolumeMeasured = rep.VolumeBytes, now
+			}
 			return nil
 		}
 	case KindRegistered, KindExited:

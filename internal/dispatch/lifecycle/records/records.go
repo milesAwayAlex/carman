@@ -344,6 +344,14 @@ type Session struct {
 	// RoomSince is when a wake of it was first held for room
 	// (sessions.maxLive); zero once it started.
 	RoomSince time.Time `json:"room_since,omitzero"`
+	// DiskSince is when its start or wake was first held for disk (a
+	// node's free space under dispatcher.disk.admitBelow, ADR
+	// new-disk-admission); zero once it started.
+	DiskSince time.Time `json:"disk_since,omitzero"`
+	// VolumeBytes is what its volume held when its last pod ended (du of
+	// it, as the pod said), VolumeMeasured when; zero when not known.
+	VolumeBytes    int64     `json:"volume_bytes,omitempty"`
+	VolumeMeasured time.Time `json:"volume_measured,omitzero"`
 	// Waited is what its next turn is told of how long it waited to start
 	// (for room, or for a place among the sessions' pods); empty once told.
 	Waited string `json:"waited,omitempty"`

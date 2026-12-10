@@ -454,7 +454,7 @@ func (s *Supervisor) Run(ctx context.Context) error {
 				why = s.yielded
 			}
 			s.mu.Unlock()
-			s.report(ctx, runner.Report{Kind: runner.KindHot, Reason: why})
+			s.report(ctx, runner.Report{Kind: runner.KindHot, Reason: why, VolumeBytes: s.volumeBytes(ctx)})
 			s.logf("the pod ends; the session is hot")
 			return nil
 		}
@@ -722,8 +722,9 @@ func (s *Supervisor) end(ctx context.Context, why string) {
 		s.cmds.stopAll()
 		s.cmds.waitAll(15 * time.Second)
 	}
+	vol := s.volumeBytes(ctx)
 	ctx = context.WithoutCancel(ctx)
-	s.report(ctx, runner.Report{Kind: runner.KindHot, Reason: why})
+	s.report(ctx, runner.Report{Kind: runner.KindHot, Reason: why, VolumeBytes: vol})
 	_ = s.D.Present(ctx, message.Ended)
 	s.logf("the pod ends (%s)", why)
 }
