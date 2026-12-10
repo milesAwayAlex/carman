@@ -17,6 +17,7 @@ import (
 
 	"carman/internal/dispatch/api"
 	"carman/internal/dispatch/budget"
+	"carman/internal/dispatch/maintenance"
 	"carman/internal/dispatch/slots"
 )
 
@@ -60,6 +61,11 @@ type topData struct {
 	// none are kept.
 	Slots    *slots.View
 	SlotsErr error
+
+	// Maintenance is the open maintenance window (ADR
+	// new-maintenance-windows), if one is.
+	Maintenance    *maintenance.Window
+	MaintenanceErr error
 }
 
 // call is one pod's calls to the model as the proxy's meter recorded them
@@ -198,6 +204,24 @@ func gather(ctx context.Context, c config, now time.Time, run func(ctx context.C
 		}
 	})
 	part(func() { d.HeldErr = get("/v1/model/account", nil, &d.Held) })
+	part(func() {
+		var v api.MaintenanceView
+		err := get("/v1/maintenance", nil, &v)
+		if err != nil && c.Token != "" {
+			// The machine's to read too.
+			cl := &api.Client{URL: c.URL, Token: c.Token, HTTP: &http.Client{Timeout: 15 * time.Second}}
+			err = cl.Do(ctx, http.MethodGet, "/v1/maintenance", nil, nil, &v)
+		}
+		var refused *api.Refused
+		switch {
+		case errors.As(err, &refused) && (refused.Status == http.StatusNotFound || refused.Status == http.StatusBadRequest):
+			// A dispatcher that keeps none.
+		case err != nil:
+			d.MaintenanceErr = err
+		default:
+			d.Maintenance = v.Open
+		}
+	})
 	part(func() {
 		var v slots.View
 		err := get("/v1/slots", nil, &v)
@@ -620,6 +644,15 @@ func prefixedBy(before string) string {
 
 func (d topData) runningLines() []string {
 	var lines []string
+	// An open maintenance window first: what fails now that a stop
+	// explains is held, and told at its end.
+	switch w := d.Maintenance; {
+	case w != nil:
+		lines = append(lines, fmt.Sprintf("MAINTENANCE window %s, opened by %s at %s for %s (expected %s): until %s at the latest, %s left; the notices a stop explains are held until its end",
+			w.ID, w.By, w.At.In(d.At.Location()).Format("15:04"), w.Reason, strings.TrimSuffix(w.Expected, "0s"), w.End().In(d.At.Location()).Format("15:04"), span(w.End().Sub(d.At))))
+	case d.MaintenanceErr != nil:
+		lines = append(lines, problem("whether a maintenance window is open", d.MaintenanceErr))
+	}
 	if d.TasksErr != nil {
 		lines = append(lines, problem("the dispatcher's tasks", d.TasksErr))
 	} else if len(d.Tasks) == 0 {
@@ -919,6 +952,9 @@ func (d topData) slotLines() []string {
 // work, and the account held.
 func (d topData) summary() string {
 	parts := []string{d.At.Format("15:04:05")}
+	if w := d.Maintenance; w != nil {
+		parts = append(parts, "MAINTENANCE until "+w.End().In(d.At.Location()).Format("15:04"))
+	}
 	if d.SessionsErr == nil {
 		parts = append(parts, needing(d.Sessions))
 	}

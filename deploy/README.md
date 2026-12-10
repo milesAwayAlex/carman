@@ -1086,6 +1086,29 @@ dispatcher's about its own log:
 scripts/deploy.sh devvm dispatch notices [--last 50]   # or, in a reader's pod: dispatcher notices
 ```
 
+**Maintenance windows** (ADR new-maintenance-windows). Before a planned
+stop (a deploy, the VM stopped to change it), the owner or his machine's
+session opens a window, and closes it once it has seen the installation
+come back:
+
+```sh
+scripts/deploy.sh devvm dispatch maintenance open 'the VM is given 8 CPUs' --expected 10m
+# ... the stop, and the resumption, watched ...
+scripts/deploy.sh devvm dispatch maintenance close 'every session pod is running again'
+scripts/deploy.sh devvm dispatch maintenance show 1   # what it held, and what came back
+```
+
+(`dispatcher maintenance ...` in a session on his machine, by the host's
+token; an agent in the cluster may only `show`.) While it is open, a
+failure a stop explains (a Job or pod ended, a task's end not heard, a
+reading not taken, a missed run) is recorded as always and its notice
+held, as `notice.withheld` with the window; nothing else is held. At its
+end, one notice says what failed, what came back as the dispatcher
+checked, and what has not; what has not 15 minutes after the end is told
+then as usual. One at a time, 30 minutes at most (it ends then whatever
+happens, and is never extended), an hour between windows, three a day.
+`carman top` shows an open one.
+
 **Usage** (ADR 0043, 0052). `agent-usage`, every hour at :07, asks each
 model due for one word and records the plan's windows as the harness
 reports them (`usage.observed`, one for each model). The models are every

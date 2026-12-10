@@ -1,0 +1,181 @@
+package notice
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"time"
+
+	"carman/internal/dispatch"
+	"carman/internal/dispatch/maintenance"
+)
+
+// What a maintenance window gives the owner (ADR new-maintenance-windows):
+// at its end one notice of what failed in it, what came back and what has
+// not; after its grace, the notice of each that has still not come back,
+// as it would have gone.
+
+// Most is the most a notice's text may be: the installation's
+// notify-owner refuses more.
+const Most = 900
+
+// summary is the notice at a window's end, from its maintenance.closed.
+func (n *Notifier) summary(ctx context.Context, r dispatch.Record) (Notice, error) {
+	var c maintenance.Closed
+	if err := json.Unmarshal(r.Data, &c); err != nil {
+		return Notice{}, err
+	}
+	w, found, err := n.Maintenance.Window(ctx, c.ID)
+	if err != nil {
+		return Notice{}, err
+	}
+	no := Notice{Urgency: "whenever", Importance: "low", Event: r.ID}
+	if !found {
+		no.Title = "A maintenance window ended"
+		no.Text = "Maintenance window " + line(c.ID, 20) + " ended; the log has no opening of it."
+		return no, nil
+	}
+	held, err := n.Maintenance.Held(ctx, w)
+	if err != nil {
+		return Notice{}, err
+	}
+	var back, not []maintenance.Held
+	for _, h := range held {
+		if h.Back.Back {
+			back = append(back, h)
+		} else {
+			not = append(not, h)
+		}
+	}
+	ended := "closed by " + line(w.Closed.By, 60)
+	if w.Closed.Cap {
+		ended = "at its cap of " + ago(maintenance.Cap)
+	}
+	took := w.End().Sub(w.At)
+	expected := ""
+	if e := w.ExpectedLength(); e > 0 && took > e+e/2 && took-e >= 5*time.Minute {
+		expected = fmt.Sprintf(", expected %s", ago(e))
+	}
+	no.Text = fmt.Sprintf("Maintenance window %s, opened by %s at %s (%s), ended at %s, %s, after %s%s.",
+		w.ID, line(w.By, 60), at(w.At), line(w.Reason, 120), at(w.End()), ended, ago(took), expected)
+	switch {
+	case len(held) == 0:
+		no.Title = "Maintenance ended: nothing failed"
+		no.Text += " Nothing that a stop explains failed while it was open."
+		if !w.Closed.Cap {
+			no.Text += fmt.Sprintf(" A Job the cluster marks failed after the end is held until %s and told then if not back.", at(w.GraceEnds()))
+		}
+	case len(not) == 0:
+		no.Title = fmt.Sprintf("Maintenance ended: %d failed, all back", len(held))
+		no.Text += fmt.Sprintf(" While it was open %s failed (%s), and the notices were held; all have come back, as the dispatcher checked.", many(len(held), "thing"), kinds(held))
+	default:
+		no.Urgency, no.Importance = "today", "normal"
+		no.Title = fmt.Sprintf("Maintenance ended: %d failed, %d not back yet", len(held), len(not))
+		no.Text += fmt.Sprintf(" While it was open %s failed (%s), and the notices were held. Back, as the dispatcher checked: %d. Not back yet: %s. What is not back by %s is told then as usual.",
+			many(len(held), "thing"), kinds(held), len(back), names(not, 3), at(w.GraceEnds()))
+	}
+	tail := fmt.Sprintf(" The detail: %s.", n.deploy("dispatch maintenance show "+w.ID))
+	if r := []rune(no.Text); len(r)+len([]rune(tail)) > Most {
+		no.Text = string(r[:Most-len([]rune(tail))-1]) + "…"
+	}
+	no.Text += tail
+	return no, nil
+}
+
+// settle tells, once a closed window's grace has passed, what it held and
+// has not come back, as it would have been told; and records the window
+// settled.
+func (n *Notifier) settle(ctx context.Context) error {
+	if n.Maintenance == nil {
+		return nil
+	}
+	now := n.now()
+	for _, w := range n.windows {
+		// One that ended at its cap with no close recorded (an older one
+		// CloseAtCap no longer looks at) is closed here first.
+		if w.Closed == nil && !now.Before(w.Ends) {
+			if err := n.Maintenance.CloseWindowAtCap(ctx, w); err != nil {
+				return err
+			}
+			continue // settled at a later pass, after its notice
+		}
+		if w.Settled != nil || w.Closed == nil || now.Before(w.GraceEnds()) {
+			continue
+		}
+		held, err := n.Maintenance.Held(ctx, w)
+		if err != nil {
+			return err
+		}
+		var back, told []string
+		for _, h := range held {
+			if h.Back.Back {
+				back = append(back, h.Event)
+				continue
+			}
+			no, ok := n.Compose(ctx, h.Record)
+			if !ok {
+				continue
+			}
+			add := fmt.Sprintf(" (Held in maintenance window %s, and not back within %s of its end.)", w.ID, ago(maintenance.Grace))
+			if r := []rune(no.Text); len(r)+len([]rune(add)) > Most {
+				no.Text = string(r[:max(0, Most-len([]rune(add))-1)]) + "…"
+			}
+			no.Text += add
+			if err := n.give(ctx, h.Record, no, giving{window: w.ID}); err != nil {
+				return err
+			}
+			told = append(told, h.Event)
+		}
+		if err := n.Maintenance.Settle(ctx, w, back, told); err != nil {
+			return err
+		}
+	}
+	return n.readWindows(ctx)
+}
+
+func many(k int, what string) string {
+	if k == 1 {
+		return "1 " + what
+	}
+	return fmt.Sprintf("%d %ss", k, what)
+}
+
+// kinds counts the held by kind: 4 Jobs or pods, 1 reading.
+func kinds(hs []maintenance.Held) string {
+	words := map[maintenance.Kind][2]string{
+		maintenance.KindJob:      {"Job or pod", "Jobs or pods"},
+		maintenance.KindTask:     {"task", "tasks"},
+		maintenance.KindSession:  {"session's task", "sessions' tasks"},
+		maintenance.KindReading:  {"reading", "readings"},
+		maintenance.KindSchedule: {"scheduled run", "scheduled runs"},
+	}
+	order := []maintenance.Kind{maintenance.KindJob, maintenance.KindTask, maintenance.KindSession, maintenance.KindReading, maintenance.KindSchedule}
+	count := map[maintenance.Kind]int{}
+	for _, h := range hs {
+		count[h.Kind]++
+	}
+	var out []string
+	for _, k := range order {
+		switch c := count[k]; {
+		case c == 1:
+			out = append(out, "1 "+words[k][0])
+		case c > 1:
+			out = append(out, fmt.Sprintf("%d %s", c, words[k][1]))
+		}
+	}
+	return strings.Join(out, ", ")
+}
+
+// names are the first few held: what failed.
+func names(hs []maintenance.Held, most int) string {
+	var out []string
+	for i, h := range hs {
+		if i == most {
+			out = append(out, fmt.Sprintf("and %d more", len(hs)-most))
+			break
+		}
+		out = append(out, line(h.What, 80))
+	}
+	return strings.Join(out, "; ")
+}

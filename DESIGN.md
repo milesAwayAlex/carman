@@ -140,6 +140,9 @@ An agent named as a reader of the log reads who raised each notice, why
 and when (`dispatcher notices`); its words only where its own agent
 raised it or it is the dispatcher's about its own log, since a notice of
 a message is that message's words.
+While a maintenance window is open, the notices a planned stop explains
+are held and recorded with the window; one notice at its end (below,
+"Maintenance windows").
 (2026-11-25) Such a run has its agent's time limit (the Job's deadline,
 plus ten minutes; thirty minutes where there is none) and records its cost
 as `run.usage`, as a routine's run does.
@@ -568,6 +571,50 @@ told is a mark of the log, so a restart tells nothing twice. The ADR lists
 what else fills a node (homes past their claims, sessions' volumes, kept
 Jobs' pods, images, the registry, trials): the watch sees all that is on
 the kubelet's or the runtime's filesystem; the trim bounds only the caches.
+
+### Maintenance windows (ADR new-maintenance-windows, proposed)
+
+A planned stop (a deploy, the VM stopped to change it) ends every pod,
+and each Job that ends failed would be a notice. A window says the stop
+is planned: `dispatcher maintenance open 'REASON' --expected 10m` (the
+owner's, as `scripts/deploy.sh CONTEXT dispatch maintenance ...`, or his
+machine's, the host place's; never an agent in the cluster), `close
+['WHAT I SAW']` by its opener or the owner, `show [N]`. It is events in
+the log (`maintenance.opened`, `.closed`, `.settled`), made only through
+`/v1/maintenance` and its rules (nobody emits `maintenance.*`): one at a
+time; at most 30 minutes (the longest maintenance here, a deploy that
+restarts a standing pod with a large home, is about 22), its end fixed
+when it opens and never extended, closed as `cap` at it whatever
+happens (a dispatcher down past it closes it on return before reading
+what followed); none for an hour after one ends nor before it is
+settled, three in any 24 hours.
+
+While it is open, every failure is recorded as always; the notice of one
+a stop explains (a Job or pod that ended failed, a task whose Job's end
+was never heard or that did not start in time, a routine's session task
+that failed, a disk, sandbox or usage reading not taken, a missed run)
+is held when its own moment falls within the window, and recorded as
+`notice.withheld` with `window` and `event_seq`. Never held: messages to
+the owner, `notify-owner` calls (they do not pass through the notices),
+a model switched, a disk under a line, objects with no owner, and
+anything whose moment is before the window opened or after its end
+(but a Job running at its end that ended failed within the grace after
+it: the cluster marks a Job the stop killed failed only once it is
+back). At
+its end the owner gets one notice (within the 900 characters
+`notify-owner` takes): who, why, how long; how many failed and of what
+kind; how many came back as the dispatcher checked for itself (a task
+that runs or is done, a session with a pod again, a template's Job that
+succeeded since, a reading the reading job took since, a missed run's
+next tick); the
+first few not back; and the command for the detail. What the closer
+says of the resumption is recorded as its word, never told as the
+dispatcher's. Fifteen minutes after the end (the longest start of a pod
+here), what has still not come back is told as it would have been, with
+a sentence naming the window, and the window is settled; nothing is held
+after. A real failure of a held kind is so told at most 45 minutes late.
+`carman top` shows an open window above every pane and first among what
+runs.
 
 ### The node's build slots (ADR 0133, proposed)
 

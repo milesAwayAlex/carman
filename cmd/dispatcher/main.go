@@ -12,6 +12,7 @@
 //	HARNESS | dispatcher reading [--model M] [--every HOURS]   record a model's standing from a harness's stream-json
 //	dispatcher reading --due              the models of USAGE_MODELS (MODEL=HOURS,...) to read this hour
 //	dispatcher account [hold NAME 'WHY' [--now]]   which account the proxy holds; tell it to hold another
+//	dispatcher maintenance [show [ID]|open 'REASON' --expected 10m|close ['SAID']]   a planned stop's window: notices it explains held, one at its end
 //	dispatcher plan [--json]              the plan of the model's budget: which account the proxy should hold
 //	dispatcher meter                      the egress proxy's meter of model use (ADR 0050; settings in meter.go)
 //
@@ -71,6 +72,7 @@ import (
 	"carman/internal/dispatch/budget"
 	"carman/internal/dispatch/improve"
 	"carman/internal/dispatch/kube"
+	"carman/internal/dispatch/maintenance"
 	"carman/internal/dispatch/message"
 	"carman/internal/dispatch/meter"
 	"carman/internal/dispatch/notice"
@@ -129,6 +131,7 @@ dispatcher account proof [SESSION past|other|withheld [--set NAME=VALUE] | off]
 dispatcher account hold NAME 'WHY' [--now]   the owner's, his machine's and the agents' the installation names: tell the
                                           proxy to hold another account. Every live conversation loses its prompt
                                           cache; --now: though sessions are in the middle of a turn
+` + maintenanceUsage + `
 dispatcher plan [--json]                  the owner's: the plan of the model's budget: each account's windows, which
                                           account the proxy should hold now and over the days ahead, what a reset loses
 dispatcher limits [--pace] [--json]       each account's price of a point of each window, in list-price dollars, as
@@ -392,6 +395,17 @@ func run(ctx context.Context, args []string) error {
 			return err
 		}
 		return noticeCmd(ctx, mc, pos, flags)
+	}
+	if args[0] == "maintenance" {
+		pos, flags, err := parse(args[1:])
+		if err != nil {
+			return err
+		}
+		mc, err := client()
+		if err != nil {
+			return err
+		}
+		return maintenanceCmd(ctx, mc, pos, flags, os.Stdout)
 	}
 	if args[0] == "account" {
 		pos, flags, err := parse(args[1:])
@@ -1081,6 +1095,12 @@ func serve(ctx context.Context) error {
 		logger.Error("dispatcher.notices.withhold", "error", err)
 	}
 	notices.Withhold = shapes
+	// The maintenance windows (ADR new-maintenance-windows): the
+	// notices a planned stop explains are held while one is open. The
+	// usage reading's Jobs (the chart's CronJob agent-usage) come back
+	// with the next reading.
+	windows := &maintenance.Service{Log: d, Namespace: namespace, Readings: []string{"agent-usage"}}
+	notices.Maintenance = windows
 	go notices.Run(work)
 	// Where the dreamer's questions go before the owner (dreamer.questions,
 	// ADR 0121): none named, to the owner.
@@ -1312,7 +1332,7 @@ func serve(ctx context.Context) error {
 	if _, err := tiersOf(work, lifecycle, lifeRunner, logger); err != nil {
 		return err
 	}
-	srv := &api.Server{Slots: slotService, Lifecycle: lifecycle, Runner: lifeRunner, Sandbox: sandboxMade(sandbox), Readers: readers, ReadingAgent: readingAgent, AccountAgents: accountAgents, ProofAgents: proofAgents, ModelAccounts: modelAccounts, Store: d, Tokens: tokens, OwnerSHA256: ownerSHA256, Check: check, Log: logger, Messages: messages, Verify: verify, Improve: list, Budget: priorities, Outside: outside, ProxyLimits: proxyLimits, PodUsage: d,
+	srv := &api.Server{Slots: slotService, Lifecycle: lifecycle, Runner: lifeRunner, Sandbox: sandboxMade(sandbox), Readers: readers, ReadingAgent: readingAgent, AccountAgents: accountAgents, ProofAgents: proofAgents, ModelAccounts: modelAccounts, Store: d, Tokens: tokens, OwnerSHA256: ownerSHA256, Check: check, Log: logger, Messages: messages, Verify: verify, Improve: list, Budget: priorities, Outside: outside, ProxyLimits: proxyLimits, PodUsage: d, Maintenance: windows,
 		Dump: func(ctx context.Context, f *os.File) error {
 			args := []string{"--no-owner", "--no-privileges", "--format=plain"}
 			if dbURL != "" {

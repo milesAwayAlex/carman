@@ -43,6 +43,7 @@ import (
 	"carman/internal/dispatch/improve"
 	"carman/internal/dispatch/lifecycle/records"
 	"carman/internal/dispatch/lifecycle/runner"
+	"carman/internal/dispatch/maintenance"
 	"carman/internal/dispatch/message"
 	"carman/internal/dispatch/meter"
 	"carman/internal/dispatch/notice"
@@ -172,7 +173,10 @@ type Server struct {
 	// PodUsage reads what the node's pods used and the waits (ADR
 	// 0132); nil where they are not kept.
 	PodUsage PodUsage
-	Log      *slog.Logger
+	// Maintenance keeps the maintenance windows (ADR
+	// new-maintenance-windows); nil where there are none.
+	Maintenance *maintenance.Service
+	Log         *slog.Logger
 }
 
 // Reserved are the prefixes of the types only the dispatcher, its job
@@ -186,12 +190,13 @@ type Server struct {
 // sender says), the queue and the owner's list, sessions, the
 // improvement list's decisions, refused clients and missed runs, the
 // room a window leaves, and the build slots' records (slot.*); pod.*:
-// what the dispatcher saw of the cluster's pods (ADR 0132). An agent
+// what the dispatcher saw of the cluster's pods (ADR 0132); maintenance.*:
+// the maintenance windows, which nobody emits by hand. An agent
 // writes run.usage and routine.report;
 // usage.observed is the meter's, the reading job's (readingJob) and the
 // owner's.
 var Reserved = []string{"task.", "job.", "schedule.", "installation.", records.Prefix, MeterPrefix, "notice.", "limits.",
-	"message.", "queue.", "budget.", "session.", "improvement.", "client.", "run.missed", "usage.room", "pod.", slots.Prefix}
+	"message.", "queue.", "budget.", "session.", "improvement.", "client.", "run.missed", "usage.room", "pod.", slots.Prefix, maintenance.Prefix}
 
 // MeterPrefix is the prefix of the types the meter writes, and the only
 // ones it may.
@@ -294,6 +299,8 @@ func (s *Server) routes() []route {
 		{http.MethodPost, "/v1/slots", []Role{RoleAgent}, s.slotTake},
 		{http.MethodPost, "/v1/slots/unslotted", []Role{RoleAgent}, s.slotUnslotted},
 		{http.MethodPost, "/v1/slots/{id}/give", []Role{RoleAgent}, s.slotGive},
+		{http.MethodGet, "/v1/maintenance", messengers, s.maintenanceShown},
+		{http.MethodPost, "/v1/maintenance", []Role{RoleOwner, RoleHost}, s.maintenanceChange},
 	}
 }
 
@@ -452,6 +459,11 @@ func (s *Server) emit(_ http.ResponseWriter, r *http.Request, role Role) (any, e
 	// from the answers' headers; an agent's limit is the owner's word.
 	if role == RoleMeter && (!strings.HasPrefix(e.Type, MeterPrefix) || e.Type == meter.TypeModelLimit || e.Type == meter.TypeModelProof) && e.Type != meter.TypeUsageObserved {
 		return nil, fmt.Errorf("%w: the meter emits only events of type %s* and %s, and not %s or %s", errForbidden, MeterPrefix, meter.TypeUsageObserved, meter.TypeModelLimit, meter.TypeModelProof)
+	}
+	// A maintenance window holds notices: it is opened and closed only
+	// by its rules (dispatcher maintenance), the owner's emit included.
+	if strings.HasPrefix(e.Type, maintenance.Prefix) {
+		return nil, fmt.Errorf("%w: events of type %s* are the dispatcher's own: dispatcher maintenance open|close", errForbidden, maintenance.Prefix)
 	}
 	// The lifecycle's records change only with their events, written by
 	// the dispatcher in one transaction: nobody emits those by hand.

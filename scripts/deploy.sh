@@ -63,6 +63,9 @@
 #                                       through the dispatcher (ADR 0042)
 #   scripts/deploy.sh CONTEXT dispatch plan [--json]   the plan of the model's budget: which account the proxy should hold
 #   scripts/deploy.sh CONTEXT dispatch priority [set NAME --share N | add NAME 'WHAT' | ...]   what the usage is for
+#   scripts/deploy.sh CONTEXT dispatch maintenance [show [ID] | open 'REASON' --expected 10m | close ['SAID']]
+#                                       a planned stop (ADR new-maintenance-windows): the notices it
+#                                       explains are held, one at its end; 30 min at most
 #   scripts/deploy.sh CONTEXT dispatch task [list | show ID | create 'TITLE' --done 'C' --agent A | cancel ID | settle ID HOW]   the session lifecycle's tasks
 #   scripts/deploy.sh CONTEXT dispatch peers|send|reply|inbox|read|message|watch|timed ...   messages,
 #                                       as the owner (ADR 0045): who can be written to, a message
@@ -1582,7 +1585,7 @@ dreamer)
     ;;
 dispatch)
     case "${3:-}" in
-    status | log | notices | submit | emit | deployed | peers | send | reply | inbox | read | message | watch | improve | lift | limit | timed | plan | priority | task | account)
+    status | log | notices | submit | emit | deployed | peers | send | reply | inbox | read | message | watch | improve | lift | limit | timed | plan | priority | task | account | maintenance)
         # Messages (ADR 0045) are sent and read as the owner; and the list
         # of improvements to the platform (ADR 0058).
         dispatch_client "${@:3}"
