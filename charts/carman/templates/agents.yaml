@@ -59,6 +59,10 @@ securityContext:
   runAsUser: 10001
   runAsGroup: 10001
   fsGroup: 10001
+  {{- /* The kubelet gives the home's files to the group only when the top
+  of the volume is not the group's: not every file of a large home again at
+  every start. Every chart pod with an fsGroup says the same. */}}
+  fsGroupChangePolicy: OnRootMismatch
   {{- with $groups }}
   # Groups of the node the agent is put in, for what a directory of the
   # node admits by group (hostPaths).

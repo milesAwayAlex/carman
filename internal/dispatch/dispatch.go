@@ -81,12 +81,31 @@ type TaskSpec struct {
 	// running tasks of its pool only. A pool with no limit there is the
 	// main one's: MaxRunning.
 	Pool string `json:"pool,omitempty"`
+	// Retries is how many times more the task is tried when an attempt
+	// fails: 0, the default, for never, at most MaxRetries. An attempt whose
+	// task.finished says failed (or gives no outcome the dispatcher knows)
+	// ends the task only once they are spent; before that the dispatcher
+	// records task.retrying and the task waits RetryAfter (for an event of
+	// type TypeRetry about it, or the deadline), then its next attempt
+	// starts as a woken one does. An overrun is not tried again: its work
+	// may still be running. Nor is a failed attempt whose task.finished says
+	// its work may be done (Finished.MayHaveWorked).
+	Retries int `json:"retries,omitempty"`
+	// RetryAfter is how long the task waits before it is tried again:
+	// required, positive, with Retries.
+	RetryAfter time.Duration `json:"retry_after,omitempty"`
 }
+
+// MaxRetries bounds TaskSpec.Retries.
+const MaxRetries = 10
 
 // Check says whether a task can be submitted.
 func (t TaskSpec) Check() error {
 	if t.ID == "" || t.Class == "" || t.AttemptTimeout <= 0 {
 		return fmt.Errorf("%w: task needs id, class and a positive attempt timeout", ErrInvalid)
+	}
+	if t.Retries < 0 || t.Retries > MaxRetries || t.RetryAfter < 0 || (t.Retries > 0) != (t.RetryAfter > 0) {
+		return fmt.Errorf("%w: a task tried again needs retries (at most %d) and a positive wait, together", ErrInvalid, MaxRetries)
 	}
 	if (t.After != "") != (t.AfterWithin > 0) || t.AfterWithin < 0 {
 		return fmt.Errorf("%w: a task after another needs a class and a positive wait, together", ErrInvalid)
@@ -419,7 +438,18 @@ const (
 	TypeNotStarted  = "task.not-started"  // key ""; data has StartBy
 	TypeMissed      = "schedule.missed"   // subject schedule name; key the tick fired; data has Tick, Skipped
 	TypeAfterLapsed = "task.after-lapsed" // key ""; data has After, the ID of the task still not ended
+	TypeRetrying    = "task.retrying"     // key attempt name; data has Event and Wait: a failed attempt to be tried again
 )
+
+// TypeRetry is what a task to be tried again waits for (TaskSpec.Retries),
+// with its ID as the subject. The dispatcher emits none: the deadline wakes
+// it, or such an event sooner.
+const TypeRetry = "task.retry"
+
+// RetryWait is what a task whose attempt failed waits for, from now.
+func RetryWait(t TaskSpec, now time.Time) Wait {
+	return Wait{Type: TypeRetry, Subject: t.ID, Deadline: now.Add(t.RetryAfter)}
+}
 
 // Source is the source of the dispatcher's own events.
 const Source = "dispatcher"
@@ -445,6 +475,12 @@ type Finished struct {
 	// Wait is required when Outcome is waiting.
 	Wait    *Wait  `json:"wait,omitempty"`
 	Message string `json:"message,omitempty"`
+	// MayHaveWorked, on a failed attempt, says its work may have been done
+	// all the same: its command ended well though its Job failed (its
+	// deadline passed as it ended), or it was killed while it ran. Such an
+	// attempt ends its task whatever retries are left: work like a notice
+	// is better done once than twice.
+	MayHaveWorked bool `json:"may_have_worked,omitempty"`
 }
 
 // Transition is the data of a dispatcher event; only the fields its type

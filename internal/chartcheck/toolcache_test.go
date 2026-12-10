@@ -320,7 +320,7 @@ func TestR6_JobPolicyHoldsTheToolCache(t *testing.T) {
 				"!has(c.lifecycle)", "!has(c.livenessProbe)", "!has(c.restartPolicy)", "!has(e.valueFrom)",
 				`!(c.name == "place" && e.name.startsWith("TASK_"))`,
 				"has(m.subPath)", `variables.kind == ""`, "!has(c.workingDir)", "c.terminationMessagePath", "runAsUser == 10001",
-				"fsGroup == 10001", "readOnlyRootFilesystem", "allowPrivilegeEscalation", "parallelism",
+				"fsGroup == 10001", `variables.spec.securityContext.fsGroupChangePolicy == "OnRootMismatch"`, "readOnlyRootFilesystem", "allowPrivilegeEscalation", "parallelism",
 				// What the binary under test in smoke runs as (the second review's S1).
 				`!("agent" in variables.podLabels)`, "variables.toolLabels.all(l, l in variables.podLabels && variables.podLabels[l] == variables.toolLabels[l])",
 				"variables.podLabels.all(l, l in variables.toolLabels || l in [", `"` + kube.LabelTask + `"`, `"` + kube.LabelAttempt + `"`,

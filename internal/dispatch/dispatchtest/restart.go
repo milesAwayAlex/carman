@@ -67,6 +67,60 @@ func testRestart(t *testing.T, f Factory) {
 		}
 		e.check(b)
 	})
+	t.Run("RetryAfter", func(t *testing.T) {
+		// A task waiting to be tried again when the instance stops is
+		// tried again by the next, RetryAfter after the failure, and the
+		// retries it had used count: with one retry, a second failure
+		// ends it.
+		t.Parallel()
+		e := newEnv(t, f, 4)
+		a := e.open("b1")
+		s := spec("t1", 0)
+		s.Retries, s.RetryAfter = 1, 2*time.Second
+		e.submit(a, s)
+		e.waitEvent(a, tid(dispatch.TypeStarted, "t1", attempt("t1", 1)), react)
+		e.finish(a, attempt("t1", 1), dispatch.OutcomeFailed, nil)
+		r := e.waitEvent(a, tid(dispatch.TypeRetrying, "t1", attempt("t1", 1)), react)
+		e.kill(a)
+		b := e.open("b1")
+		if st := e.explain(b, "t1"); st.State != dispatch.Waiting || st.Reason.Wait == nil || st.Reason.Wait.Type != dispatch.TypeRetry {
+			t.Errorf("after a restart a task to be tried again is %+v", st)
+		}
+		c := e.waitCall(attempt("t1", 2))
+		if c.attempt.Wake == nil || c.attempt.Wake.Wait.Type != dispatch.TypeRetry {
+			t.Errorf("attempt 2 was told %+v", c.attempt.Wake)
+		}
+		next := e.waitEvent(b, tid(dispatch.TypeStarted, "t1", attempt("t1", 2)), react)
+		if gap := next.Time.Sub(r.Time); gap < s.RetryAfter-clockSkew {
+			t.Errorf("attempt 2 started %s after attempt 1 failed, before RetryAfter", gap)
+		}
+		e.finish(b, attempt("t1", 2), dispatch.OutcomeFailed, nil)
+		e.waitState(b, "t1", dispatch.Failed)
+		e.wantTransitions(b, "t1", dispatch.TypeSubmitted,
+			dispatch.TypeStarted+" t1#1", dispatch.TypeRetrying+" t1#1", dispatch.TypeWoken+" t1#1",
+			dispatch.TypeStarted+" t1#2", dispatch.TypeFailed+" t1#2")
+		time.Sleep(2500 * time.Millisecond)
+		e.expectNoCall(attempt("t1", 3), 0)
+		e.check(b)
+	})
+	t.Run("RetryWaitPassedWhileDown", func(t *testing.T) {
+		t.Parallel()
+		e := newEnv(t, f, 4)
+		a := e.open("b1")
+		s := spec("t1", 0)
+		s.Retries, s.RetryAfter = 2, time.Second
+		e.submit(a, s)
+		e.waitEvent(a, tid(dispatch.TypeStarted, "t1", attempt("t1", 1)), react)
+		e.finish(a, attempt("t1", 1), dispatch.OutcomeFailed, nil)
+		e.waitEvent(a, tid(dispatch.TypeRetrying, "t1", attempt("t1", 1)), react)
+		e.kill(a)
+		time.Sleep(2 * time.Second)
+		b := e.open("b1")
+		e.waitEvent(b, tid(dispatch.TypeStarted, "t1", attempt("t1", 2)), react)
+		e.finish(b, attempt("t1", 2), dispatch.OutcomeDone, nil)
+		e.waitState(b, "t1", dispatch.Done)
+		e.check(b)
+	})
 	t.Run("WaitingWokenAfter", func(t *testing.T) {
 		t.Parallel()
 		e := newEnv(t, f, 4)

@@ -76,6 +76,7 @@ spec:
             runAsUser: 10001
             runAsGroup: 10001
             fsGroup: 10001
+            fsGroupChangePolicy: OnRootMismatch
             seccompProfile: {type: RuntimeDefault}
           {{- /* Its containers and volumes are toolCache.pod's, which the Job
           policy holds the dispatcher's Job of it to. The first two run

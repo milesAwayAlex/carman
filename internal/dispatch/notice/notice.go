@@ -42,7 +42,7 @@ const (
 )
 
 // Watched are the event types that may give a notice.
-var Watched = []string{kube.TypeJobEnded, kube.TypeRunMissed, dispatch.TypeNotStarted, dispatch.TypeOverran, dispatch.TypeMissed, TypeMessage,
+var Watched = []string{kube.TypeJobEnded, kube.TypeRunMissed, dispatch.TypeNotStarted, dispatch.TypeOverran, dispatch.TypeFailed, dispatch.TypeMissed, TypeMessage,
 	TypeModelSwitched, TypeRunUsage, TypeTaskFinished, disk.TypeLow, disk.TypeUnread}
 
 // TypeTaskFinished is a lifecycle task's end (ADR 0099): one of a
@@ -354,6 +354,9 @@ func (n *Notifier) handle(ctx context.Context, r dispatch.Record) error {
 	if err := n.Log.Submit(ctx, dispatch.TaskSpec{
 		ID: TaskID(r.ID), Class: n.Class, Priority: 1000, Payload: payload,
 		AttemptTimeout: 10 * time.Minute,
+		// A notice outlasts what fails it for a while: the egress proxy's
+		// restart (connection refused), the node's pressure.
+		Retries: Retries, RetryAfter: RetryAfter,
 	}); err != nil {
 		return err
 	}
@@ -363,6 +366,13 @@ func (n *Notifier) handle(ctx context.Context, r dispatch.Record) error {
 	data, _ := json.Marshal(given)
 	return n.Log.Emit(ctx, dispatch.Event{ID: TypeSent + "/" + r.ID, Type: TypeSent, Source: Source, Subject: r.Subject, Data: data})
 }
+
+// A notice's task is tried again Retries times, RetryAfter apart, when an
+// attempt fails.
+const (
+	Retries    = 3
+	RetryAfter = 2 * time.Minute
+)
 
 func (n *Notifier) isNotice(taskID string) bool { return strings.HasPrefix(taskID, "notice/") }
 
@@ -389,7 +399,9 @@ func (n *Notifier) Compose(ctx context.Context, r dispatch.Record) (Notice, bool
 			return no, false
 		}
 		if j.Template == n.Class || n.isNotice(j.Task) {
-			n.Logger.Error("a notice could not be sent", "job", j.Job, "task", j.Task, "reason", j.Reason)
+			// Its task may be tried again; one that ends failed is logged
+			// from its task.failed.
+			n.Logger.Warn("a notice's attempt failed", "job", j.Job, "task", j.Task, "attempt", j.Attempt, "reason", j.Reason)
 			return no, false
 		}
 		// A program that reports its own failure did, if it ended on its
@@ -436,6 +448,16 @@ func (n *Notifier) Compose(ctx context.Context, r dispatch.Record) (Notice, bool
 		no.Title = fmt.Sprintf("%s did not run", m.CronJob)
 		no.Text = fmt.Sprintf("The CronJob %s (%q, %s) was due to run at %s, and no Job of it started within %s. It may be suspended, or the cluster was down past its catch-up. Look: %s, and %s.",
 			m.CronJob, m.Schedule, zoneOr(m.TimeZone), at(m.Tick), m.Grace, n.kubectl("get cronjob "+m.CronJob), n.kubectl("get events --field-selector involvedObject.name="+m.CronJob))
+	case dispatch.TypeFailed:
+		// A failed task is told by its Job's end, or its overrun; only a
+		// notice's own, tried again until its retries were spent (or not,
+		// its work being perhaps done), is logged here: no notice of a
+		// notice that failed, since it would go the same way.
+		var tr dispatch.Transition
+		if n.isNotice(r.Subject) && json.Unmarshal(r.Data, &tr) == nil && !tr.Overran {
+			n.Logger.Error("a notice did not go out", "task", r.Subject, "attempt", tr.Attempt)
+		}
+		return no, false
 	case dispatch.TypeNotStarted, dispatch.TypeOverran:
 		if n.isNotice(r.Subject) {
 			n.Logger.Error("a notice did not go out", "task", r.Subject, "event", r.Type)

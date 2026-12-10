@@ -127,6 +127,11 @@ func TestR10Notices(t *testing.T) {
 	if err != nil || p.Env["TASK_TITLE"] != "agent-z did not run" {
 		t.Errorf("payload %+v, %v", p, err)
 	}
+	// A notice outlasts the egress proxy's restart: its task is tried again
+	// three times, a minute or more apart, and the dispatcher takes it.
+	if s := f.submitted[0]; s.Retries != 3 || s.RetryAfter < time.Minute || s.Check() != nil {
+		t.Errorf("the notice's task is tried again %d times, %s apart: %v", s.Retries, s.RetryAfter, s.Check())
+	}
 }
 
 // TestR10AMessageToTheOwnerSaysWhatItIsAbout: the notice for a message to
@@ -457,5 +462,41 @@ func TestR10_ALowNodeDiskIsTold(t *testing.T) {
 		!strings.Contains(blind["TASK_TITLE"], "last seen at 14.0 GiB") ||
 		!strings.Contains(blind["TASK_TEXT"], "Its last reading, at 2026-01-05 10:25 UTC (15 min before this), was 14.0 GiB free, already under the line of 15.0 GiB.") {
 		t.Errorf("the unread notice with a last reading under a line: %q", blind)
+	}
+}
+
+// TestR10_ANoticeThatDidNotGoOutIsLoggedOnce: a notice's failed attempt is
+// a warning, since its task may be tried again; the notice is logged as not
+// gone out once its task ends failed (not again after an overrun, logged
+// as such). Neither is a notice, nor is another task's end.
+func TestR10_ANoticeThatDidNotGoOutIsLoggedOnce(t *testing.T) {
+	ctx := context.Background()
+	f := &fakeLog{}
+	var out strings.Builder
+	n := &Notifier{Log: f, Class: "notify", Context: "CTX", Namespace: "ns", Logger: slog.New(slog.NewTextHandler(&out, nil))}
+	n.Pass(ctx)
+	for i := 1; i <= 2; i++ {
+		f.add(kube.TypeJobEnded, "notify", kube.JobEnded{Job: fmt.Sprintf("notice-1-%d", i), Template: "notify", Task: "notice/e1",
+			Attempt: fmt.Sprintf("notice/e1#%d", i), Outcome: "failed", Reason: "BackoffLimitExceeded"})
+	}
+	f.add(dispatch.TypeFailed, "notice/e1", dispatch.Transition{Attempt: "notice/e1#2"})
+	f.add(dispatch.TypeFailed, "notice/e2", dispatch.Transition{Attempt: "notice/e2#1", Overran: true})
+	f.add(dispatch.TypeFailed, "routine", dispatch.Transition{Attempt: "routine#1"})
+	if err := n.Pass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var warned, failed int
+	for _, line := range strings.Split(out.String(), "\n") {
+		switch {
+		case strings.Contains(line, "level=WARN") && strings.Contains(line, `msg="a notice's attempt failed"`):
+			warned++
+		case strings.Contains(line, "level=ERROR") && strings.Contains(line, `msg="a notice did not go out"`) && strings.Contains(line, "task=notice/e1"):
+			failed++
+		case strings.Contains(line, "level=ERROR"):
+			t.Errorf("logged %s", line)
+		}
+	}
+	if warned != 2 || failed != 1 || len(f.withheld()) != 0 || len(f.submitted) != 0 {
+		t.Errorf("%d attempts warned of, %d notices logged as not gone out, %d notices; log:\n%s", warned, failed, len(f.withheld()), out.String())
 	}
 }
