@@ -188,6 +188,11 @@ dispatcher stand-in                       a stand-in for the model's API, for a 
                                           no model; "stand-in ask [--model M] [--stream] [--session ID] [--hour] [--max-tokens N] [--account NAME] [--standing]" sends it one message through the proxy
 dispatcher ready [--for 20s] [-- COMMAND ARG...]   first in a pod: wait until the dispatcher, the memory and the proxy
                                           answer (a pod just made is not known to the network at once), then run COMMAND
+dispatcher caches trim [--bound SIZE] [--keep 1h] [--every 1h --loop]
+                                          in an agent's pod: bring each regenerable cache (Go's build cache, npm's,
+                                          pnpm's store, pip's) over the bound (AGENT_CACHE_BOUND) down to three
+                                          quarters of it, oldest first, never what was used or written within --keep
+                                          (ADR 0124); --loop: again every --every until ended
 dispatcher source [--print]               a watch's job (ADR 0063): ask the source WATCH describes and tell the dispatcher
                                           a digest of what was kept; --print only prints it
 dispatcher tool-cache fetch|smoke|place --cache DIR --stage DIR --results DIR
@@ -291,6 +296,13 @@ func run(ctx context.Context, args []string) error {
 	}
 	if args[0] == "stand-in" {
 		return standInCmd(ctx, args[1:])
+	}
+	if args[0] == "caches" {
+		pos, flags, err := parse(args[1:])
+		if err != nil {
+			return err
+		}
+		return cachesCmd(ctx, os.Getenv, pos, flags, os.Stdout)
 	}
 	if args[0] == "ready" {
 		return readyCmd(ctx, args[1:])
@@ -451,7 +463,7 @@ func parse(args []string) ([]string, map[string][]string, error) {
 			flags[n] = append(flags[n], v)
 			continue
 		}
-		if name == "read" || name == "all" || name == "once" || name == "body" || name == "from" || name == "print" || name == "stream" || name == "hour" || name == "again-after-limit" || name == "failed" || name == "json" || name == "default" || name == "hard" || name == "first" || name == "now" || name == "standing" || name == "top" || name == "items" || name == "decide" || name == "pace" { // a switch, not a flag with a value
+		if name == "read" || name == "all" || name == "once" || name == "body" || name == "from" || name == "print" || name == "stream" || name == "hour" || name == "again-after-limit" || name == "failed" || name == "json" || name == "default" || name == "hard" || name == "first" || name == "now" || name == "standing" || name == "top" || name == "items" || name == "decide" || name == "pace" || name == "loop" { // a switch, not a flag with a value
 			flags[name] = append(flags[name], "yes")
 			continue
 		}
@@ -798,11 +810,13 @@ func serve(ctx context.Context) error {
 	if err := kube.CheckSelector(os.Getenv("DISPATCHER_SELECTOR")); err != nil {
 		return fmt.Errorf("DISPATCHER_SELECTOR: %w", err)
 	}
+	var kubeClient *kube.Client
 	if client, err := kube.InCluster(namespace); err != nil {
 		logger.Warn("starting no jobs and watching none", "reason", err)
 		starter = noCluster{fmt.Errorf("this dispatcher is not in a cluster: %w", err)}
 	} else {
 		client.Selector = os.Getenv("DISPATCHER_SELECTOR")
+		kubeClient = client
 		s := &kube.Starter{Client: client, Scheduled: scheduled}
 		if sessions != nil {
 			s.Amend = sessions.Amend
@@ -1025,6 +1039,17 @@ func serve(ctx context.Context) error {
 	if raw := strings.TrimSpace(os.Getenv("DISPATCHER_QUESTIONS")); raw != "" {
 		if err := json.Unmarshal([]byte(raw), &questions); err != nil || questions.Answerer == "" || questions.PerDay < 1 || questions.Budget < 1 {
 			return fmt.Errorf("DISPATCHER_QUESTIONS is the answering agent, perDay and budget (ADR 0121): %q (%v)", raw, err)
+		}
+	}
+	// The nodes' free disk space (ADR 0124), where the values
+	// name lines for it.
+	if spec := os.Getenv("DISPATCHER_DISK_BELOW"); spec != "" {
+		// A setting it cannot read leaves the watch off, said in the log,
+		// and not the dispatcher stopped: the chart refuses such values.
+		if w, err := diskWatch(spec, os.Getenv("DISPATCHER_DISK_EVERY"), d, kubeClient, logger); err != nil {
+			logger.Error("the node disk watch is off", "error", err)
+		} else {
+			go w.Run(work)
 		}
 	}
 	var messages *message.Service

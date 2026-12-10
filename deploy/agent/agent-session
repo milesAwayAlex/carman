@@ -43,6 +43,13 @@ agent-open --all || echo "agent-session: the remembered sessions were not all op
 if [ -s "${DISPATCHER_IDENTITY:-/var/run/secrets/dispatcher/token}" ] && command -v dispatcher >/dev/null; then
     (while true; do dispatcher attend >> /tmp/agent-attend.log 2>&1; sleep 30; done) &
 fi
+# The regenerable caches in the home (Go's build cache, npm's, pnpm's
+# store, pip's) held to agent.caches.bound (ADR 0124): trimmed
+# now and every AGENT_CACHE_EVERY, never what a build used or a tool wrote
+# within AGENT_CACHE_KEEP. What it did is in /tmp/agent-caches.log.
+if [ -n "${AGENT_CACHE_BOUND:-}" ] && command -v dispatcher >/dev/null; then
+    (while true; do dispatcher caches trim --loop >> /tmp/agent-caches.log 2>&1; sleep 60; done) &
+fi
 while true; do
     # The shell in a window is a login shell; /etc/profile.d gives it the
     # same environment as this script has.

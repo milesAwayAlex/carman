@@ -65,6 +65,26 @@ which agent_setup writes as deny rules in the harness's settings. */ -}}
 {{- end }}
 {{- end -}}
 
+{{- /* The regenerable caches held to a size (ADR 0124): nothing
+where agent.caches.bound is unset. */}}
+{{- define "agent.caches" -}}
+{{- with .Values.agent.caches }}
+{{- with .bound }}
+{{- if not (regexMatch "^[0-9]+(\\.[0-9]+)?(Ki|Mi|Gi|Ti|K|M|G|T)?$" (toString .)) }}{{ fail (printf "agent.caches.bound: %q is not a size (4Gi)" (toString .)) }}{{ end }}
+{{- if regexMatch "^0+(\\.0+)?[A-Za-z]*$" (toString .) }}{{ fail (printf "agent.caches.bound: %q is nothing (4Gi)" (toString .)) }}{{ end }}
+- name: AGENT_CACHE_BOUND
+  value: {{ . | quote }}
+{{- end }}
+{{- if .bound }}
+{{- range $k, $v := dict "keep" .keep "every" .every }}{{ if and $v (not (regexMatch "^([0-9]+(\\.[0-9]+)?(ns|us|ms|s|m|h))+$" (toString $v))) }}{{ fail (printf "agent.caches.%s: %q is not a duration (1h)" $k (toString $v)) }}{{ end }}{{ if and $v (regexMatch "^(0+(\\.0+)?(ns|us|ms|s|m|h))+$" (toString $v)) }}{{ fail (printf "agent.caches.%s: %q is no time (1h)" $k (toString $v)) }}{{ end }}{{ end }}
+- name: AGENT_CACHE_KEEP
+  value: {{ .keep | default "1h" | quote }}
+- name: AGENT_CACHE_EVERY
+  value: {{ .every | default "1h" | quote }}
+{{- end }}
+{{- end }}
+{{- end }}
+
 {{- /* The harness is not to change a session's model by itself
 (agent.noModelFallback, ADR 0090): where it would
 put a session on another model than the one asked for, it ends the turn

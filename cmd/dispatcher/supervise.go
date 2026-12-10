@@ -81,6 +81,14 @@ func supervise(ctx context.Context) error {
 	s := &supervisor.Supervisor{Config: cfg, D: &podDispatcher{c: c, session: cfg.Session, cwd: filepath.Join(cfg.Dir, "work")},
 		Harness: &supervisor.Exec{AgentEnv: or(os.Getenv("AGENT_ENV"), "/usr/local/lib/agent-env"), Dir: cfg.Dir, Out: log}, Log: log}
 	go reap(ctx)
+	// The caches its sessions share (sessions.cache) held to a size, now
+	// and every so often while the pod runs (ADR 0124).
+	if cs, on, err := cacheSettingsOf(os.Getenv, nil); err != nil {
+		fmt.Fprintf(log, "supervise: the caches are not trimmed: %v\n", err)
+	} else if on {
+		cs.shared = []string{runner.CacheMount}
+		go trimCachesEvery(ctx, os.Getenv, cs, log)
+	}
 	return s.Run(ctx)
 }
 

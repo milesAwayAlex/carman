@@ -139,6 +139,22 @@ dispatcher:
     # only what has a shape; the installation's own notify-owner should run
     # the same check on what agents send through it.
     withhold: []
+  # The nodes' free disk space (ADR 0124): with enabled, the
+  # dispatcher reads every node's filesystems from its kubelet's stats
+  # summary every `every`, and the owner is told through the notices when
+  # the lowest falls under each of `below` (node.disk.low), once per
+  # crossing: again only after it has come back above the line by a tenth
+  # of it (a GiB at least). A watch that cannot read for fifteen minutes is
+  # told too (node.disk.unread). It needs a ClusterRole the chart then
+  # makes, bound to the dispatcher's account: nodes (get, list) and
+  # nodes/stats (get), which the kubelet asks the API server about; and the
+  # kubelets' port (10250) reachable from the dispatcher's pod. Not the
+  # API server's node proxy (nodes/proxy), which would let the dispatcher
+  # run commands in any pod of the node.
+  disk:
+    enabled: false
+    below: [25Gi, 15Gi]
+    every: 5m
   # Deferring what can wait: a task whose priority is below `below` is held
   # while the latest usage reading has a window at `above` or more that has
   # not reset. A reading older than maxAge is unknown, and unknown admits.
@@ -450,6 +466,18 @@ agent:
     # mounted when its pod started, is warned that the owner will not see
     # it. Empty: not checked.
     fsType: ""
+  # The regenerable caches in agents' pods held to a size (ADR
+  # 0124): Go's build cache, npm's, pnpm's store and pip's, each
+  # brought down to three quarters of `bound` when it is over it, oldest
+  # first, never what a build used or a tool wrote within `keep`; at a
+  # standing agent's start and every `every` beside its sessions, and in
+  # each lifecycle session's pod on the caches its sessions share
+  # (sessions.cache). npm's, pnpm's and pip's are left while their tool runs
+  # in the pod. Go's module cache is not trimmed. Unset bound: nothing is.
+  caches:
+    bound: ""
+    keep: 1h
+    every: 1h
   # How long a finished run's pod is kept, for its log. Its image stays on
   # the node as long; the conversation is kept elsewhere (sessionStorage).
   keepFinishedSeconds: 259200
