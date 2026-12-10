@@ -467,12 +467,17 @@ type Service struct {
 	// besides (its task, who is at its terminal). Nil: messaging's own
 	// reading, which knows no task.
 	RootOf func(ctx context.Context, c Caller, session string) Request
-	// Typist says who the dispatcher knows is at a session's terminal
-	// now: owner or owner-machine (an attach he, or his machine, asked
-	// for), or "" for not known. Nil: nobody is known.
-	Typist func(ctx context.Context, session string) string
-	Log    *slog.Logger
-	Now    func() time.Time
+	// Typist says who the dispatcher knows typed the prompt a session's
+	// harness takes now at its terminal: owner or owner-machine (an
+	// attach he, or his machine, asked for, whose terminal said the key
+	// that submitted it), or nobody, with why. Nil: nobody is known.
+	Typist func(ctx context.Context, session string) Typing
+	// MayBeInteractive says whether a pod's session may say its harness
+	// runs at a terminal (the lifecycle: only where a terminal the
+	// dispatcher gave is open at it, or about to). Nil: any may.
+	MayBeInteractive func(ctx context.Context, session, pod string) error
+	Log              *slog.Logger
+	Now              func() time.Time
 
 	// refused are the pods whose client is being refused.
 	refused refusals

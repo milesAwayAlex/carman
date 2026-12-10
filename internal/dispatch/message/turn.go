@@ -86,7 +86,7 @@ func (s *Service) fold(ctx context.Context, c Caller, session, how string, ms []
 	for _, m := range ms {
 		came = append(came, Came{Message: m.ID, At: m.Sent, Request: m.RequestFor(session)})
 	}
-	typist := ""
+	var typist Typing
 	if begins && how == "prompt" && x.Kind == "interactive" && len(x.Pending) == 0 {
 		typist = s.typist(ctx, c, x)
 	}
@@ -97,19 +97,20 @@ func (s *Service) fold(ctx context.Context, c Caller, session, how string, ms []
 	return nil
 }
 
-// typist is who the dispatcher knows is at the session's terminal: on the
-// owner's machine, his machine, where its harness said it is attended;
-// else whom the lifecycle knows attached.
-func (s *Service) typist(ctx context.Context, c Caller, x Session) string {
+// typist is who the dispatcher knows typed the prompt at the session's
+// terminal: on the owner's machine, his machine, where its harness said
+// it is attended (the machine's own word); else whom the lifecycle knows
+// is at its terminal and whose terminal said the key that submitted it.
+func (s *Service) typist(ctx context.Context, c Caller, x Session) Typing {
 	switch {
 	case c.Host && x.Attended:
-		return RootMachine
+		return Typing{Root: RootMachine}
 	case c.Host:
-		return ""
+		return Typing{Why: "its harness on his machine does not say it runs at a terminal"}
 	case s.Typist != nil:
 		return s.Typist(ctx, x.ID)
 	}
-	return ""
+	return Typing{Why: "nobody is known to be at its terminal"}
 }
 
 // FromDispatcherCarrying sends a message from the dispatcher that carries

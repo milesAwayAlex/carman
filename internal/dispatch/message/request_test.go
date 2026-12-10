@@ -123,53 +123,53 @@ func TestR9ATurnBeginsWhereTheDispatcherSeesIt(t *testing.T) {
 	word := Request{Root: RootDispatcher, Cause: CauseDispatcher}
 	conv := Base{Request: Unknown("not typed")}
 	x := Session{Kind: "interactive"}
-	x.took("prompt", RootOwner, nil, at)
+	x.took("prompt", Typing{Root: RootOwner}, nil, at)
 	if x.Turn == nil || !x.Turn.Typed || x.Turn.Typist != RootOwner || !x.Turn.Open {
 		t.Fatalf("typed: %+v", x.Turn)
 	}
-	x.took("tool", "", []Came{came("m1", peer)}, at)
+	x.took("tool", Typing{}, []Came{came("m1", peer)}, at)
 	if len(x.Turn.Came) != 1 {
 		t.Fatalf("a message in the turn: %+v", x.Turn)
 	}
 	// A rewake's prompt, or one typed in a turn under way: no new turn.
-	x.took("prompt", RootOwner, nil, at)
+	x.took("prompt", Typing{Root: RootOwner}, nil, at)
 	if len(x.Turn.Came) != 1 || x.TurnRequest(conv, "d/m").Root != peer.Root {
 		t.Fatalf("a prompt in a turn under way began another: %+v", x.Turn)
 	}
 	// Over; a wake hands a peer's message; the prompt that follows is the
 	// wake's, not typing.
 	x.endTurn()
-	x.took("wake", "", []Came{came("m2", peer)}, at)
+	x.took("wake", Typing{}, []Came{came("m2", peer)}, at)
 	if len(x.Pending) != 1 || x.Turn.Open {
 		t.Fatalf("a wake's message: %+v %+v", x.Turn, x.Pending)
 	}
-	x.took("prompt", RootOwner, nil, at.Add(time.Minute))
+	x.took("prompt", Typing{Root: RootOwner}, nil, at.Add(time.Minute))
 	if x.Turn.Typed || len(x.Turn.Came) != 1 || len(x.Pending) != 0 || x.TurnRequest(conv, "d/m").Root != peer.Root {
 		t.Fatalf("the turn after a wake: %+v", x.Turn)
 	}
 	// Over; the dispatcher's word wakes it: its turn is the dispatcher's,
 	// not the typed one before.
 	x.endTurn()
-	x.took("prompt", RootOwner, nil, at.Add(2*time.Minute))
+	x.took("prompt", Typing{Root: RootOwner}, nil, at.Add(2*time.Minute))
 	x.endTurn()
-	x.took("wake", "", []Came{came("warn", word)}, at)
-	x.took("prompt", RootOwner, nil, at.Add(3*time.Minute))
+	x.took("wake", Typing{}, []Came{came("warn", word)}, at)
+	x.took("prompt", Typing{Root: RootOwner}, nil, at.Add(3*time.Minute))
 	if x.Turn.Typed || x.TurnRequest(conv, "d/m").Root != RootDispatcher {
 		t.Fatalf("a dispatcher's wake after a typed turn: %+v", x.Turn)
 	}
 	// Over; its harness begins a turn of itself (a tool's end with nothing
 	// handed): not known, never the typed turn before.
 	x.endTurn()
-	x.took("prompt", RootOwner, nil, at.Add(4*time.Minute))
+	x.took("prompt", Typing{Root: RootOwner}, nil, at.Add(4*time.Minute))
 	x.endTurn()
-	x.took("tool", "", nil, at.Add(5*time.Minute))
+	x.took("tool", Typing{}, nil, at.Add(5*time.Minute))
 	if x.Turn.Typed || !x.Turn.Open || x.TurnRequest(conv, "d/m").Root != RootUnknown {
 		t.Fatalf("a turn its harness began: %+v", x.Turn)
 	}
 	// Over; its harness submits a prompt of its own (a wake a turn set it
 	// to): not typing, not known.
 	x.endTurn()
-	x.took(TakeHarness, RootOwner, nil, at.Add(6*time.Minute))
+	x.took(TakeHarness, Typing{Root: RootOwner}, nil, at.Add(6*time.Minute))
 	if x.Turn.Typed || !x.Turn.Open || x.TurnRequest(conv, "d/m").Root != RootUnknown {
 		t.Fatalf("a prompt its harness submitted: %+v", x.Turn)
 	}
@@ -180,22 +180,22 @@ func TestR9ATurnBeginsWhereTheDispatcherSeesIt(t *testing.T) {
 	// Headless: the dispatcher's go-on begins a turn of its own.
 	h := Session{Kind: "headless", Turn: &Turn{At: at, Came: []Came{came("m1", peer)}}}
 	task := Base{Request: Request{Root: RootOwner}, Always: true}
-	h.took("start", "", []Came{came("go-on", word)}, at)
-	h.took("prompt", "", nil, at.Add(time.Minute))
+	h.took("start", Typing{}, []Came{came("go-on", word)}, at)
+	h.took("prompt", Typing{}, nil, at.Add(time.Minute))
 	if !h.Turn.Open || !h.Turn.At.Equal(at.Add(time.Minute)) || h.TurnRequest(task, "d/t").Root != RootDispatcher {
 		t.Fatalf("a go-on: %+v", h.Turn)
 	}
 	// A headless prompt with nothing handed is its supervisor's: its task.
 	h.endTurn()
-	h.took("prompt", "", nil, at.Add(2*time.Minute))
+	h.took("prompt", Typing{}, nil, at.Add(2*time.Minute))
 	if len(h.Turn.Came) != 0 || h.TurnRequest(task, "d/t").Root != RootOwner {
 		t.Fatalf("a headless turn its supervisor began: %+v", h.Turn)
 	}
 	// A headless prompt with a message begins a new turn of that message.
 	h.endTurn()
 	his := Request{Root: RootOwner}
-	h.took("wake", "", []Came{came("m4", his)}, at)
-	h.took("prompt", "", nil, at.Add(2*time.Minute))
+	h.took("wake", Typing{}, []Came{came("m4", his)}, at)
+	h.took("prompt", Typing{}, nil, at.Add(2*time.Minute))
 	if h.Turn.Typed || len(h.Turn.Came) != 1 || h.Turn.Came[0].Message != "m4" {
 		t.Fatalf("a headless turn on his message: %+v", h.Turn)
 	}

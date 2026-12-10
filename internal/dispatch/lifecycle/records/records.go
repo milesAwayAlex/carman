@@ -374,6 +374,12 @@ type Attachment struct {
 	// owner or place/NAME; empty when nobody asked through the dispatcher
 	// (ADR new-root-giver).
 	By string `json:"by,omitempty"`
+	// Keys: the terminal that asked says, with the asker's token, each
+	// key at it that submits a prompt (carman go); Pressed are those not
+	// yet taken by a prompt of its harness, the latest maxPressed within
+	// KeyFor (ADR new-root-giver).
+	Keys    bool        `json:"keys,omitempty"`
+	Pressed []time.Time `json:"pressed,omitempty"`
 }
 
 // Asked is who asked the dispatcher to go to a session, when, and the
@@ -382,6 +388,9 @@ type Asked struct {
 	By  string    `json:"by"`
 	At  time.Time `json:"at"`
 	Pod string    `json:"pod,omitempty"`
+	// Keys: the asker's terminal says each key that submits a prompt
+	// (Attachment.Keys).
+	Keys bool `json:"keys,omitempty"`
 }
 
 // AttachAskedFor is how long an ask to go to a session is taken for the

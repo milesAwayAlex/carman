@@ -244,7 +244,16 @@ type Turn struct {
 	// owner-machine (his machine's token), or "" (not known).
 	Typed  bool   `json:"typed,omitempty"`
 	Typist string `json:"typist,omitempty"`
-	Came   []Came `json:"came,omitempty"`
+	// Why nobody is known to have typed it, where Typist is "".
+	Why  string `json:"why,omitempty"`
+	Came []Came `json:"came,omitempty"`
+}
+
+// Typing is who the dispatcher knows typed a prompt at a session's
+// terminal: Root owner or owner-machine; "" for nobody known, and Why.
+type Typing struct {
+	Root string
+	Why  string
 }
 
 // Came is a message given to a turn, with the request the turn takes it
@@ -411,7 +420,7 @@ func (x Session) TurnRequest(base Base, in string) Request {
 func typedRequest(t *Turn, in string) Request {
 	r := Request{Root: t.Typist, Cause: CauseTyped, In: in, At: t.At}
 	if r.Root == "" {
-		r.Root, r.Why = RootUnknown, "who was at its terminal is not known"
+		r.Root, r.Why = RootUnknown, or(t.Why, "who typed at its terminal is not known")
 	}
 	return r
 }
@@ -490,7 +499,7 @@ func beginsTurn(how string) bool {
 // to it; any other take while none runs keeps what it handed for the
 // next. What begins a turn and what comes into it is kept on the session
 // besides (Took), for what its turns carried.
-func (x *Session) took(how, typist string, came []Came, now time.Time) {
+func (x *Session) took(how string, typist Typing, came []Came, now time.Time) {
 	open := x.Turn != nil && x.Turn.Open
 	begins := !open && beginsTurn(how)
 	switch {
@@ -505,7 +514,7 @@ func (x *Session) took(how, typist string, came []Came, now time.Time) {
 		began := all
 		switch {
 		case typed:
-			t.Typed, t.Typist = true, typist
+			t.Typed, t.Typist, t.Why = true, typist.Root, typist.Why
 			began = append([]Came{{At: now, Request: typedRequest(t, "")}}, all...)
 		case how != "prompt" && len(all) == 0:
 			t.Came = []Came{{At: now, Request: Request{Root: RootUnknown, Cause: CauseHarness, At: now,

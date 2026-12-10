@@ -70,6 +70,14 @@ type AttachState struct {
 // token: owner, or place/NAME): where it is, and, when it has no pod, a
 // wake for him. Asked again while the pod comes, it starts nothing more.
 func (r *Runner) Attach(ctx context.Context, id, by string) (AttachState, error) {
+	return r.AttachWith(ctx, id, by, false)
+}
+
+// AttachWith is Attach from a terminal that says, with the asker's token,
+// each key at it that submits a prompt (keys: carman go, ADR
+// new-root-giver): only then is a prompt typed there known to be the
+// asker's.
+func (r *Runner) AttachWith(ctx context.Context, id, by string, keys bool) (AttachState, error) {
 	s, err := r.session(ctx, id)
 	if err != nil {
 		return AttachState{}, err
@@ -129,7 +137,7 @@ func (r *Runner) Attach(ctx context.Context, id, by string) (AttachState, error)
 			st.Ready, st.Pod = true, s.Pod
 			// He goes to it now: the terminal this pod opens next is
 			// taken to be his (ADR new-root-giver).
-			if err := r.askedToAttach(ctx, s, by); err != nil {
+			if err := r.askedToAttach(ctx, s, by, keys); err != nil {
 				return st, err
 			}
 		case s.Pod != "":
@@ -149,17 +157,18 @@ func (r *Runner) Attach(ctx context.Context, id, by string) (AttachState, error)
 
 // askedToAttach records who asked to go to a session, as the dispatcher
 // gives him its pod to go to (ADR new-root-giver): the terminal that pod
-// opens next, within AttachAskedFor, is taken to be theirs, and what is
-// typed there theirs. Not before: an ask for a pod still to come, or one
-// he gave up on, leaves nothing a pod could take. Asked again by the same
-// for the same pod within a minute, nothing more is recorded.
-func (r *Runner) askedToAttach(ctx context.Context, s Session, by string) error {
+// opens next, within AttachAskedFor, is taken to be theirs, and a prompt
+// typed there theirs where that terminal says the key that submitted it
+// (keys). Not before: an ask for a pod still to come, or one he gave up
+// on, leaves nothing a pod could take. Asked again by the same for the
+// same pod within a minute, nothing more is recorded.
+func (r *Runner) askedToAttach(ctx context.Context, s Session, by string, keys bool) error {
 	now := r.now()
-	if a := s.AttachAsked; a != nil && a.By == by && a.Pod == s.Pod && now.Sub(a.At) < attachAgain && !a.At.After(now) {
+	if a := s.AttachAsked; a != nil && a.By == by && a.Pod == s.Pod && a.Keys == keys && now.Sub(a.At) < attachAgain && !a.At.After(now) {
 		return nil
 	}
-	_, err := r.Records.SessionEvent(ctx, s.ID, "attach.asked", map[string]any{"by": by, "pod": s.Pod}, func(x *Session) error {
-		x.AttachAsked = &records.Asked{By: by, At: now, Pod: s.Pod}
+	_, err := r.Records.SessionEvent(ctx, s.ID, "attach.asked", map[string]any{"by": by, "pod": s.Pod, "keys": keys}, func(x *Session) error {
+		x.AttachAsked = &records.Asked{By: by, At: now, Pod: s.Pod, Keys: keys}
 		return nil
 	})
 	return err

@@ -356,6 +356,15 @@ func (s *Service) Present(ctx context.Context, c Caller, p Presence) error {
 	if state != Busy && state != Idle && state != Ended {
 		return fmt.Errorf("%w: a session is started, busy, idle or ended", ErrInvalid)
 	}
+	// A pod's session that becomes interactive: its prompts are then read
+	// as typed (ADR new-root-giver), so the lifecycle is asked whether a
+	// terminal is open at it there.
+	if p.Kind == "interactive" && state != Ended && !c.Owner && !c.Host && s.MayBeInteractive != nil &&
+		(!found || known.State == Ended || known.Kind != "interactive" || known.PodUID != c.PodUID) {
+		if err := s.MayBeInteractive(ctx, p.Session, c.Pod); err != nil {
+			return fmt.Errorf("%w: %v", ErrForbidden, err)
+		}
+	}
 	x := Session{ID: p.Session, Agent: c.Agent, Name: p.Name, Pod: c.Pod, PodUID: c.PodUID, Kind: p.Kind, Attended: p.Attended && p.Kind == "interactive", State: state, Cwd: p.Cwd}
 	if found {
 		x.Name, x.Kind, x.Cwd = or(p.Name, known.Name), or(p.Kind, known.Kind), or(p.Cwd, known.Cwd)

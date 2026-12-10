@@ -256,29 +256,47 @@ func TestR9_AnAttachIsWhoAskedForIt(t *testing.T) {
 	}
 	h.pod("p1", sid)
 	h.runner.Report(ctx, "builder", "p1", Report{Session: sid, Kind: KindPod, Lifecycle: Start, Harness: "2.1.332"})
-	if st, err := h.runner.Attach(ctx, sid, "place/mac"); err != nil || !st.Ready {
+	if st, err := h.runner.AttachWith(ctx, sid, "place/mac", true); err != nil || !st.Ready {
 		t.Fatalf("its pod runs: %+v %v", st, err)
 	}
-	if s, _, _ := h.records.Session(ctx, sid); s.AttachAsked == nil || s.AttachAsked.By != "place/mac" || s.AttachAsked.Pod != "p1" {
+	if s, _, _ := h.records.Session(ctx, sid); s.AttachAsked == nil || s.AttachAsked.By != "place/mac" || s.AttachAsked.Pod != "p1" || !s.AttachAsked.Keys {
 		t.Fatalf("the ask: %+v", s.AttachAsked)
 	}
 	if _, err := h.runner.Report(ctx, "builder", "p1", Report{Session: sid, Kind: KindAttached}); err != nil {
 		t.Fatal(err)
 	}
 	s, _, _ := h.records.Session(ctx, sid)
-	if s.Attached == nil || s.Attached.By != "place/mac" || s.AttachAsked != nil {
+	if s.Attached == nil || s.Attached.By != "place/mac" || !s.Attached.Keys || s.AttachAsked != nil {
 		t.Fatalf("attached: %+v, ask left %+v", s.Attached, s.AttachAsked)
 	}
-	if who := h.records.Typist(ctx, sid); who != message.RootMachine {
-		t.Errorf("who types there: %q", who)
+	h.records.KeyWait = time.Millisecond
+	if who := h.records.Typist(ctx, sid); who.Root != "" || !strings.Contains(who.Why, "no key") {
+		t.Errorf("a prompt no key of its terminal submitted: %+v", who)
+	}
+	// Its terminal says a key: the prompt it submitted is the machine's,
+	// once.
+	if err := h.records.Pressed(ctx, sid, "p1", "owner"); err == nil {
+		t.Errorf("a key said by another than who went there was taken")
+	}
+	if err := h.records.Pressed(ctx, sid, "p1", "place/mac"); err != nil {
+		t.Fatal(err)
+	}
+	if who := h.records.Typist(ctx, sid); who.Root != message.RootMachine {
+		t.Errorf("who types there: %+v", who)
+	}
+	if who := h.records.Typist(ctx, sid); who.Root != "" {
+		t.Errorf("a key taken twice: %+v", who)
 	}
 	h.runner.Report(ctx, "builder", "p1", Report{Session: sid, Kind: KindLeft})
-	if who := h.records.Typist(ctx, sid); who != "" {
-		t.Errorf("after he left: %q", who)
+	if who := h.records.Typist(ctx, sid); who.Root != "" {
+		t.Errorf("after he left: %+v", who)
+	}
+	if err := h.records.Pressed(ctx, sid, "p1", "place/mac"); err == nil {
+		t.Errorf("a key at a terminal that has left was taken")
 	}
 	// Opened again with no ask: nobody known.
 	h.runner.Report(ctx, "builder", "p1", Report{Session: sid, Kind: KindAttached})
-	if s, _, _ := h.records.Session(ctx, sid); s.Attached == nil || s.Attached.By != "" || h.records.Typist(ctx, sid) != "" {
+	if s, _, _ := h.records.Session(ctx, sid); s.Attached == nil || s.Attached.By != "" || h.records.Typist(ctx, sid).Root != "" {
 		t.Errorf("a terminal nobody asked for: %+v", s.Attached)
 	}
 	h.runner.Report(ctx, "builder", "p1", Report{Session: sid, Kind: KindLeft})
@@ -307,7 +325,15 @@ func TestR9_AnAttachIsWhoAskedForIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.runner.Report(ctx, "builder", "p1", Report{Session: sid, Kind: KindAttached})
-	if who := h.records.Typist(ctx, sid); who != message.RootOwner {
-		t.Errorf("his attach: %q", who)
+	if s, _, _ := h.records.Session(ctx, sid); s.Attached == nil || s.Attached.By != "owner" || s.Attached.Keys {
+		t.Errorf("his attach: %+v", s.Attached)
+	}
+	// From a terminal that does not say its keys: what is typed there is
+	// not known to be his.
+	if who := h.records.Typist(ctx, sid); who.Root != "" || !strings.Contains(who.Why, "does not say its keys") {
+		t.Errorf("his attach, no keys said: %+v", who)
+	}
+	if err := h.records.Pressed(ctx, sid, "p1", "owner"); err == nil {
+		t.Errorf("a key from a terminal that did not say it would say them was taken")
 	}
 }

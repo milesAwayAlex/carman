@@ -20,6 +20,9 @@ import (
 type Service struct {
 	Store Store
 	Now   func() time.Time
+	// KeyWait is how long a typed prompt at a terminal he went to waits
+	// for its key (ADR new-root-giver); zero: KeyWait.
+	KeyWait time.Duration
 	// Creators are the agents that may create top-level tasks on the
 	// owner's behalf, each with how many in a day and how many of those
 	// for the strongest model: the grant of addsItems and addsHardItems

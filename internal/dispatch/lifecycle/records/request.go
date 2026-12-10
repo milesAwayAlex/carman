@@ -2,6 +2,7 @@ package records
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -108,33 +109,151 @@ func (s *Service) woke(ctx context.Context, root, via string, t Task) message.Re
 		Via: via, Carries: s.carriedBy(ctx, t).Root}
 }
 
-// Typist is who the dispatcher knows is at a session's terminal now: the
-// owner, or his machine, where the terminal its pod opened is one that
-// he, or his machine, asked the dispatcher to go to; "" otherwise.
-func (s *Service) Typist(ctx context.Context, session string) string {
-	ss, ok, err := s.Store.Session(ctx, session)
-	if err != nil || !ok || ss.Attached == nil {
-		return ""
+// How a typed prompt at a terminal he went to is known to be his (ADR
+// new-root-giver): his terminal (carman go, with the token that asked to
+// go there) says each key it sends that submits a prompt; a prompt its
+// harness takes is typed by him only where such a key was pressed at
+// most KeyFor before the take, or within KeyWait after it (the two reach
+// the dispatcher by different ways), and each key is taken by one prompt
+// only. The pod cannot say a key: it does not hold his token.
+const (
+	KeyFor  = 5 * time.Second
+	KeyWait = 5 * time.Second
+	// maxPressed is how many keys not taken are kept.
+	maxPressed = 8
+	// keyLook is how often a take that waits for its key looks again.
+	keyLook = 200 * time.Millisecond
+)
+
+// Typist is who the dispatcher knows typed the prompt its harness takes
+// now at a session's terminal (message.Typing): the owner, or his
+// machine, where the terminal its pod opened is one that he, or his
+// machine, asked the dispatcher to go to, and that terminal said a key
+// that submits a prompt, unused, within KeyFor before now or KeyWait
+// after; else nobody, with why. It waits for the key only at a terminal
+// that says its keys (Attachment.Keys).
+func (s *Service) Typist(ctx context.Context, session string) message.Typing {
+	took := s.now()
+	waited := time.NewTimer(s.keyWait())
+	defer waited.Stop()
+	for {
+		ss, ok, err := s.Store.Session(ctx, session)
+		switch {
+		case err != nil:
+			return message.Typing{Why: "its session's record could not be read: " + err.Error()}
+		case !ok || ss.Attached == nil:
+			return message.Typing{Why: "no terminal is known to be open at it"}
+		case ss.Attached.By == "":
+			return message.Typing{Why: "its terminal is not one the owner or his machine asked the dispatcher to go to"}
+		case !ss.Attached.Keys:
+			return message.Typing{Why: "the terminal " + ss.Attached.By + " went to does not say its keys (a carman go from before it did), so nothing shows the prompt came from it"}
+		}
+		root := ""
+		switch by := ss.Attached.By; {
+		case by == message.Owner:
+			root = message.RootOwner
+		case strings.HasPrefix(by, "place/"):
+			root = message.RootMachine
+		default:
+			return message.Typing{Why: "its terminal was asked for by " + by}
+		}
+		if slices.ContainsFunc(ss.Attached.Pressed, func(at time.Time) bool { return keyFits(at, took) }) {
+			taken := false
+			pod := ss.Attached.Pod
+			if _, err := s.SessionEvent(ctx, session, "key.taken", map[string]any{"by": ss.Attached.By, "pod": pod},
+				func(x *Session) error {
+					if x.Attached == nil || x.Attached.Pod != pod {
+						return nil
+					}
+					if i := slices.IndexFunc(x.Attached.Pressed, func(at time.Time) bool { return keyFits(at, took) }); i >= 0 {
+						x.Attached.Pressed = slices.Delete(x.Attached.Pressed, i, i+1)
+						taken = true
+					}
+					return nil
+				}); err != nil {
+				return message.Typing{Why: "the key that confirmed it could not be taken: " + err.Error()}
+			}
+			if taken {
+				return message.Typing{Root: root}
+			}
+			continue
+		}
+		select {
+		case <-ctx.Done():
+			return message.Typing{Why: "the take ended before a key of its terminal was said"}
+		case <-waited.C:
+			return message.Typing{Why: fmt.Sprintf("no key of the terminal %s went to submitted it (none within %s before it or %s after it): "+
+				"a prompt a process of its pod, or its harness, submitted", ss.Attached.By, KeyFor, s.keyWait())}
+		case <-time.After(keyLook):
+		}
 	}
-	switch by := ss.Attached.By; {
-	case by == message.Owner:
-		return message.RootOwner
-	case strings.HasPrefix(by, "place/"):
-		return message.RootMachine
-	}
-	return ""
 }
 
-// AttachedBy is who asked to go to a session that a terminal of its pod
-// opened at: the latest ask, if the dispatcher gave him this pod within
-// AttachAskedFor, and then not taken again.
-func AttachedBy(x *Session, pod string, now time.Time) string {
+// keyFits says a key pressed at, not taken yet, can have submitted a
+// prompt taken at took.
+func keyFits(at, took time.Time) bool {
+	return !at.Before(took.Add(-KeyFor))
+}
+
+func (s *Service) keyWait() time.Duration {
+	if s.KeyWait != 0 {
+		return s.KeyWait
+	}
+	return KeyWait
+}
+
+// Pressed records a key that submits a prompt at the terminal of a
+// session, as that terminal says with the token that asked to go to it
+// (by: owner or place/NAME): only at the terminal open at it now, in pod,
+// that this asker went to.
+func (s *Service) Pressed(ctx context.Context, session, pod, by string) error {
+	_, err := s.SessionEvent(ctx, session, "key", map[string]any{"by": by, "pod": pod}, func(x *Session) error {
+		a := x.Attached
+		if a == nil || a.Pod != pod || a.By != by || by == "" || !a.Keys {
+			return fmt.Errorf("%w: no terminal %s went to is open at session %s in pod %s", ErrForbidden, by, session, pod)
+		}
+		now := s.now()
+		a.Pressed = slices.DeleteFunc(a.Pressed, func(at time.Time) bool { return at.Before(now.Add(-KeyFor)) })
+		a.Pressed = append(a.Pressed, now)
+		if n := len(a.Pressed); n > maxPressed {
+			a.Pressed = a.Pressed[n-maxPressed:]
+		}
+		return nil
+	})
+	return err
+}
+
+// Attaching is the person's terminal a session's pod says opened: who
+// asked to go to it, and whether it says its keys, from the latest ask,
+// if the dispatcher gave that asker this pod within AttachAskedFor; the
+// ask is then not taken again.
+func Attaching(x *Session, pod string, now time.Time) *Attachment {
 	a := x.AttachAsked
 	x.AttachAsked = nil
+	at := &Attachment{Pod: pod, At: now}
 	if a == nil || a.Pod == "" || a.Pod != pod || now.Sub(a.At) > AttachAskedFor || a.At.After(now) {
-		return ""
+		return at
 	}
-	return a.By
+	at.By, at.Keys = a.By, a.Keys
+	return at
+}
+
+// MayBeInteractive says whether a session's harness may say, from pod, it
+// runs at a terminal: a session of a task only while a terminal is open
+// at it in that pod, or the dispatcher has just given someone that pod to
+// go to (AttachAskedFor). Any other session is not the lifecycle's to say.
+func (s *Service) MayBeInteractive(ctx context.Context, session, pod string) error {
+	ss, ok, err := s.Store.Session(ctx, session)
+	switch {
+	case err != nil || !ok:
+		return err
+	case ss.Attached != nil && ss.Attached.Pod == pod:
+		return nil
+	}
+	if a := ss.AttachAsked; a != nil && a.Pod == pod && !s.now().Before(a.At) && s.now().Sub(a.At) <= AttachAskedFor {
+		return nil
+	}
+	return fmt.Errorf("%w: no terminal is open at session %s in pod %s, nor was that pod given to anyone to go to: its harness runs headless there", ErrForbidden, session, pod)
 }
 
 // tellCarrying sends a message from the dispatcher carrying a request,
