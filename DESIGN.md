@@ -990,8 +990,13 @@ a lifecycle session's terminal, the owner or his machine only where the
 terminal opened in the pod the dispatcher gave him within two minutes,
 `AttachAsked` taken into `Attachment.By`, and that terminal said with
 the token that asked, through `carman go`, the key that submitted the
-prompt, at most 5 s before the take or 5 s after it, each key once,
-`POST /v1/lifecycle/key`; else nobody known). A pod's lifecycle session
+prompt, pressed at most 1.5 s before the take or 1 s after it (dated
+back by the age it is said with), each key once,
+`POST /v1/lifecycle/key`; else nobody known). The take never waits for
+its key: a turn whose key is not there yet is recorded as awaiting it,
+not known, and the key confirms it when it comes; a second prompt within
+2.5 s of a typed turn's beginning, in it or in a turn after it, makes
+both not known ("two prompts for one key"). A pod's lifecycle session
 may say it is interactive only while a terminal is open at it there. A
 prompt the harness submits of itself (one a turn set with ScheduleWakeup
 or CronCreate, a background task's notice: the hook takes it as
