@@ -86,6 +86,7 @@ func supervise(ctx context.Context) error {
 	if cs, on, err := cacheSettingsOf(os.Getenv, nil); err != nil {
 		fmt.Fprintf(log, "supervise: the caches are not trimmed: %v\n", err)
 	} else if on {
+		cs.shared = []string{runner.CacheMount}
 		go trimCachesEvery(ctx, os.Getenv, cs, log)
 	}
 	return s.Run(ctx)

@@ -18,10 +18,16 @@
 //     time set to now, and content goes only when no index names it and its
 //     time is older than Keep: on a later pass, after any install that read
 //     the index has had Keep to read the content.
-//   - pnpm's store and pip's cache: files older than Keep. A file a project
-//     links to (more than one link) is left: removing it frees nothing.
-//     pnpm fetches again a package whose files are gone (tried with pnpm
-//     10).
+//   - pnpm's store and pip's cache: files older than Keep, and only the
+//     files of the tool's own layout (pnpm's vN/files and vN/index, pip's
+//     http, http-v2 and wheels, each by the shape of its names). A file a
+//     project links to (more than one link) is left: removing it frees
+//     nothing. pnpm fetches again a package whose files are gone (tried
+//     with pnpm 10).
+//
+// Find takes a cache only within the home or the caches the platform
+// shares, and only where it has its tool's layout: a setting that names
+// another directory is not followed.
 //
 // npm, pnpm and pip do not say when they used a file, so their caches are
 // not touched while a process of theirs runs in the pod (Busy).
@@ -159,7 +165,7 @@ func Trim(c Cache, r Rules) (Result, error) {
 	case Npm:
 		err = trimNpm(root, r, &res)
 	case Pnpm, Pip:
-		err = trimFiles(c.Dir, r, &res)
+		err = trimFiles(c.Dir, c.Kind, r, &res)
 	default:
 		return res, fmt.Errorf("no rule for a cache of %s", c.Kind)
 	}
@@ -276,17 +282,35 @@ func trimGo(dir string, r Rules, res *Result) error {
 	return nil
 }
 
-// trimFiles removes files older than Keep, oldest first. A file and the
-// same name with .body (pip's http-v2 cache keeps a response's metadata
-// and its body apart) go together, when both are old enough: metadata
-// left without its body is not a miss.
-func trimFiles(dir string, r Rules, res *Result) error {
+// trimFiles removes files older than Keep, oldest first, and only the
+// files of the tool's own layout (cacheFile), in the parts of the cache it
+// keeps them in: a directory named by a setting that is not the tool's
+// cache loses nothing. A file and the same name with .body (pip's http-v2
+// cache keeps a response's metadata and its body apart) go together, when
+// both are old enough: metadata left without its body is not a miss.
+func trimFiles(dir string, k Kind, r Rules, res *Result) error {
 	cutoff := r.now().Add(-r.keep())
 	groups := map[string]*entry{}
 	var order []string
 	young := map[string]bool{}
-	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
-		if err != nil || !d.Type().IsRegular() || filepath.Base(p) == lockName {
+	var parts []string
+	switch k {
+	case Pnpm:
+		vs, _ := filepath.Glob(filepath.Join(dir, "v[0-9]*"))
+		for _, v := range vs {
+			parts = append(parts, filepath.Join(v, "files"), filepath.Join(v, "index"))
+		}
+	case Pip:
+		for _, s := range pipDirs {
+			parts = append(parts, filepath.Join(dir, s))
+		}
+	}
+	known := cacheFile[k]
+	visit := func(p string, d fs.DirEntry, err error) error {
+		if err != nil || !d.Type().IsRegular() {
+			return nil
+		}
+		if rel, err := filepath.Rel(dir, p); err != nil || known == nil || !known.MatchString(filepath.ToSlash(rel)) {
 			return nil
 		}
 		info, err := d.Info()
@@ -315,7 +339,16 @@ func trimFiles(dir string, r Rules, res *Result) error {
 		}
 		g.size += freed(info)
 		return nil
-	})
+	}
+	var err error
+	for _, part := range parts {
+		if !isDir(part) {
+			continue // not there, or a link: not followed
+		}
+		if werr := filepath.WalkDir(part, visit); werr != nil && err == nil {
+			err = werr
+		}
+	}
 	var es []entry
 	for _, k := range order {
 		if !young[k] {

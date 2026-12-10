@@ -19,6 +19,9 @@ import (
 type cacheSettings struct {
 	rules cachetrim.Rules
 	every time.Duration
+	// shared are the directories of caches the platform mounts for pods
+	// to share, where a cache may be beside the home.
+	shared []string
 }
 
 // cacheSettingsOf reads the settings from the environment, and flags over
@@ -98,7 +101,7 @@ func trimCaches(getenv func(string) string, s cacheSettings, out io.Writer) {
 		r.Busy = cachetrim.Running("/proc")
 	}
 	at := time.Now().UTC().Format("2006-01-02 15:04 UTC")
-	for _, c := range cachetrim.Find(getenv) {
+	for _, c := range cachetrim.Find(getenv, s.shared...) {
 		res, err := cachetrim.Trim(c, r)
 		if err != nil {
 			fmt.Fprintf(out, "%s caches: %s %s: %v\n", at, c.Kind, c.Dir, err)

@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -14,7 +15,15 @@ import (
 // where each keeps it by default under the home. Go's module cache is not
 // one: its directories are read-only and a part of one missing is not
 // noticed by Go, so it is left whole.
-func Find(getenv func(string) string) []Cache {
+//
+// A setting is not followed out of the home: a cache is taken only where
+// it is, links resolved, within the home or one of shared (the caches the
+// platform mounts for pods to share), and not the home itself nor in a
+// work tree (a directory with .git) below it; and only
+// where it has its tool's layout (Go's two-hex-digit directories, npm's
+// _cacache, pnpm's vN/files, pip's http, http-v2 or wheels). Dir is the
+// directory as resolved.
+func Find(getenv func(string) string, shared ...string) []Cache {
 	home := getenv("HOME")
 	if home == "" {
 		home, _ = os.UserHomeDir()
@@ -35,33 +44,108 @@ func Find(getenv func(string) string) []Cache {
 		}
 		return ""
 	}
+	var roots []string
+	for _, r := range append([]string{home}, shared...) {
+		if r == "" || !filepath.IsAbs(r) {
+			continue
+		}
+		if real, err := filepath.EvalSymlinks(r); err == nil {
+			roots = append(roots, real)
+		}
+	}
 	var out []Cache
 	seen := map[string]bool{}
-	add := func(k Kind, dir string, must string) {
+	add := func(k Kind, dir string) {
 		if dir == "" || !filepath.IsAbs(dir) {
 			return
 		}
-		dir = filepath.Clean(dir)
-		if seen[dir] {
+		real, err := filepath.EvalSymlinks(dir)
+		if err != nil || seen[real] || !within(real, roots) || inWorkTree(real, roots) || !layout[k](real) {
 			return
 		}
-		if info, err := os.Stat(filepath.Join(dir, must)); err != nil || !info.IsDir() {
-			return
-		}
-		seen[dir] = true
-		out = append(out, Cache{Kind: k, Dir: dir})
+		seen[real] = true
+		out = append(out, Cache{Kind: k, Dir: real})
 	}
 	if g := getenv("GOCACHE"); g != "off" {
-		add(Go, first(g, join(cacheHome, "go-build")), ".")
+		add(Go, first(g, join(cacheHome, "go-build")))
 	}
-	add(Npm, first(getenv("npm_config_cache"), getenv("NPM_CONFIG_CACHE"), join(home, ".npm")), "_cacache")
-	// pnpm keeps a store per layout version (v3, v10) under the store.
-	store := first(getenv("npm_config_store_dir"), getenv("NPM_CONFIG_STORE_DIR"), join(join(dataHome, "pnpm"), "store"))
-	add(Pnpm, store, ".")
+	add(Npm, first(getenv("npm_config_cache"), getenv("NPM_CONFIG_CACHE"), join(home, ".npm")))
+	add(Pnpm, first(getenv("npm_config_store_dir"), getenv("NPM_CONFIG_STORE_DIR"), join(join(dataHome, "pnpm"), "store")))
 	if getenv("PIP_NO_CACHE_DIR") == "" {
-		add(Pip, first(getenv("PIP_CACHE_DIR"), join(cacheHome, "pip")), ".")
+		add(Pip, first(getenv("PIP_CACHE_DIR"), join(cacheHome, "pip")))
 	}
 	return out
+}
+
+// within says whether dir is under one of roots, and not a root itself.
+func within(dir string, roots []string) bool {
+	for _, r := range roots {
+		rel, err := filepath.Rel(r, dir)
+		if err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, "../") {
+			return true
+		}
+	}
+	return false
+}
+
+// inWorkTree says whether dir, or a directory between it and the root it
+// is under, holds .git: a work tree is never a cache, whatever a setting
+// says.
+func inWorkTree(dir string, roots []string) bool {
+	for d := dir; !slices.Contains(roots, d) && d != filepath.Dir(d); d = filepath.Dir(d) {
+		if _, err := os.Lstat(filepath.Join(d, ".git")); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
+func isDir(p string) bool {
+	info, err := os.Lstat(p)
+	return err == nil && info.IsDir()
+}
+
+// layout says whether a directory has the shape of a kind's cache.
+var layout = map[Kind]func(string) bool{
+	// Go: one of the 256 two-hex-digit directories it makes at once.
+	Go:  func(d string) bool { return isDir(filepath.Join(d, "00")) || isDir(filepath.Join(d, "ff")) },
+	Npm: func(d string) bool { return isDir(filepath.Join(d, "_cacache")) },
+	// pnpm: a store per layout version, vN/files.
+	Pnpm: func(d string) bool {
+		vs, _ := filepath.Glob(filepath.Join(d, "v[0-9]*", "files"))
+		for _, v := range vs {
+			if pnpmVersion.MatchString(filepath.Base(filepath.Dir(v))) && isDir(v) {
+				return true
+			}
+		}
+		return false
+	},
+	Pip: func(d string) bool {
+		for _, s := range pipDirs {
+			if isDir(filepath.Join(d, s)) {
+				return true
+			}
+		}
+		return false
+	},
+}
+
+var pnpmVersion = regexp.MustCompile(`^v[0-9]+$`)
+
+// pipDirs are the parts of pip's cache the trim walks: its HTTP caches
+// (http-v2 since pip 23.3) and its built wheels.
+var pipDirs = []string{"http", "http-v2", "wheels"}
+
+// cacheFile says, of a path relative to a pnpm store or a pip cache,
+// whether it is a file of the tool's own making there: pnpm's content and
+// index files (vN/files/XX/HASH[-exec|-index.json],
+// vN/index/XX/HASH-NAME@VERSION.json), pip's HTTP responses
+// (http-v2/a/b/c/d/e/SHA224[.body], pip's own layout) and built wheels
+// (wheels/ab/cd/ef/REST-OF-SHA224/FILE). Nothing else there is trimmed.
+var cacheFile = map[Kind]*regexp.Regexp{
+	Pnpm: regexp.MustCompile(`^v[0-9]+/(files|index)/[0-9a-f]{2}/[0-9a-f]{8,}[^/]*$`),
+	Pip: regexp.MustCompile(`^(http|http-v2)/[0-9a-f]/[0-9a-f]/[0-9a-f]/[0-9a-f]/[0-9a-f]/[0-9a-f]{56}(\.body)?$` +
+		`|^wheels/[0-9a-f]{2}/[0-9a-f]{2}/[0-9a-f]{2}/[0-9a-f]{50}/[^/]+$`),
 }
 
 func join(dir, name string) string {

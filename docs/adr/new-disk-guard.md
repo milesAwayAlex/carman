@@ -47,9 +47,15 @@ each regenerable cache of an agent's pod to it: Go's build cache
 (`GOCACHE`, else `~/.cache/go-build`), npm's (`npm_config_cache`, else
 `~/.npm`), pnpm's store (`npm_config_store_dir`, else
 `~/.local/share/pnpm/store`) and pip's (`PIP_CACHE_DIR`, else
-`~/.cache/pip`). A cache over the bound is brought down to three quarters
-of it, oldest first, and never by what was used or written within
-`agent.caches.keep` (an hour):
+`~/.cache/pip`). A setting is not followed out of the home: a cache is
+taken only where it is, links resolved, within the home or the caches the
+platform mounts for sessions to share (`sessions.cache`), not the home
+itself nor in a work tree (a directory with `.git`) below it, and only
+where it has its tool's layout (Go's two-hex-digit directories, npm's
+`_cacache`, pnpm's `vN/files`, pip's `http`, `http-v2` or `wheels`). A
+cache over the bound is brought down to three quarters of it, oldest
+first, and never by what was used or written within `agent.caches.keep`
+(an hour):
 
 - **Go:** only its entries (`*-a`, `*-d` in the 256 two-hex-digit
   directories; an executable's entry is a directory, removed whole), never
@@ -75,7 +81,13 @@ of it, oldest first, and never by what was used or written within
   again. It is milliseconds wide and needs a package fetched again at the
   moment its old copy is removed; the install then fails until `npm cache
   verify`.
-- **pnpm and pip:** files older than `keep`, oldest first. A file with a
+- **pnpm and pip:** files older than `keep`, oldest first, and only the
+  files of the tool's own layout: pnpm's `vN/files/XX/HASH…` and
+  `vN/index/XX/HASH…` (seen with pnpm 10.34: its store holds those and
+  `vN/projects`, links to the projects, which are left), pip's
+  `http-v2/a/b/c/d/e/SHA224[.body]` (and `http`) and
+  `wheels/ab/cd/ef/REST/FILE` (pip's own code). A directory a setting
+  names that is not the tool's cache loses nothing. A file with a
   second link (a project's `node_modules` links into pnpm's store) frees
   nothing and is left. pip's HTTP cache keeps a response's metadata and
   its body apart (`NAME`, `NAME.body`): the two go together, and neither
@@ -199,7 +211,9 @@ either.
   entries oldest first and none used within `keep` or since the scan, npm's content only
   after its index, pnpm and pip by age and not a linked file, pip's pairs
   together, nothing while the tool runs, one pass at a time, where each
-  cache is found).
+  cache is found, a setting naming a work tree, the home or a directory
+  outside the home not followed, and a work tree given to the trim
+  losing nothing).
 - `internal/dispatch/disk`: the lines and once per crossing, the margin, a
   restart and a pass that stopped before its mark, lines changed between
   passes, a deeper crossing after a lost mark, the unread watch told

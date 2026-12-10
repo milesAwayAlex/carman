@@ -1,6 +1,7 @@
 package cachetrim
 
 import (
+	"crypto/sha256"
 	"crypto/sha512"
 	"encoding/base64"
 	"encoding/hex"
@@ -29,6 +30,21 @@ func put(t *testing.T, path string, size int, age time.Duration) string {
 		t.Fatal(err)
 	}
 	return path
+}
+
+// pipHTTP is where pip keeps a response of the key's (its metadata; with
+// .body, its body): http-v2/a/b/c/d/e/SHA224.
+func pipHTTP(dir, key string) string {
+	h := fmt.Sprintf("%x", sha256.Sum224([]byte(key)))
+	return filepath.Join(append(append([]string{dir, "http-v2"}, strings.Split(h[:5], "")...), h)...)
+}
+
+// pnpmFile is a content file of pnpm's store, as pnpm names one (the
+// hash's first two hex digits, then the rest), under v10/files or
+// v10/index.
+func pnpmFile(dir, part, key, suffix string) string {
+	h := fmt.Sprintf("%x", sha512.Sum512([]byte(key)))
+	return filepath.Join(dir, "v10", part, h[:2], h[2:]+suffix)
 }
 
 func exists(path string) bool {
@@ -241,18 +257,28 @@ func TestR6_ToolCachesAreLeftWhileTheToolRuns(t *testing.T) {
 func TestR6_StoreFilesByAgeAndNotWhatAProjectLinks(t *testing.T) {
 	for _, k := range []Kind{Pnpm, Pip} {
 		dir := t.TempDir()
-		older := put(t, filepath.Join(dir, "v10", "files", "00", "a"), 128*kib, 10*time.Hour)
-		newer := put(t, filepath.Join(dir, "v10", "files", "01", "b"), 128*kib, 9*time.Hour)
-		young := put(t, filepath.Join(dir, "v10", "index", "02", "c.json"), 128*kib, 30*time.Minute)
-		linked := put(t, filepath.Join(dir, "v10", "files", "03", "d"), 128*kib, 20*time.Hour)
+		name := func(key, suffix string) string {
+			if k == Pip {
+				return pipHTTP(dir, key) + suffix
+			}
+			return pnpmFile(dir, "files", key, suffix)
+		}
+		older := put(t, name("a", ""), 128*kib, 10*time.Hour)
+		newer := put(t, name("b", ""), 128*kib, 9*time.Hour)
+		young := put(t, name("c", ".body"), 128*kib, 30*time.Minute)
+		if k == Pnpm {
+			young = put(t, pnpmFile(dir, "index", "c", "-c@1.0.0.json"), 128*kib, 30*time.Minute)
+		}
+		linked := put(t, name("d", ""), 128*kib, 20*time.Hour)
 		project := filepath.Join(t.TempDir(), "node_modules", "d")
 		os.MkdirAll(filepath.Dir(project), 0o755)
 		if err := os.Link(linked, project); err != nil {
 			t.Skip("no hard links here")
 		}
 		// Over the bound by less than the oldest file: it alone goes.
-		r := rules(500 * kib)
-		r.Low = 440 * kib
+		before, _ := usage(dir)
+		r := rules(before - 1)
+		r.Low = before - 64*kib
 		res, err := Trim(Cache{Kind: k, Dir: dir}, r)
 		if err != nil {
 			t.Fatal(err)
@@ -303,20 +329,20 @@ func TestR6_TheToolsAreKnownByTheirCommandLines(t *testing.T) {
 // with GOCACHE=off, nor pip's with PIP_NO_CACHE_DIR.
 func TestR6_CachesAreFoundWhereTheToolsPutThem(t *testing.T) {
 	home, shared := t.TempDir(), t.TempDir()
-	for _, d := range []string{filepath.Join(home, ".cache", "go-build"), filepath.Join(home, ".npm", "_cacache"),
-		filepath.Join(home, ".local", "share", "pnpm", "store"), filepath.Join(home, ".cache", "pip"),
-		filepath.Join(shared, "go-build"), filepath.Join(shared, "npm", "_cacache")} {
+	for _, d := range []string{filepath.Join(home, ".cache", "go-build", "00"), filepath.Join(home, ".npm", "_cacache"),
+		filepath.Join(home, ".local", "share", "pnpm", "store", "v10", "files"), filepath.Join(home, ".cache", "pip", "http-v2"),
+		filepath.Join(shared, "go-build", "ff"), filepath.Join(shared, "npm", "_cacache")} {
 		os.MkdirAll(d, 0o755)
 	}
 	env := map[string]string{"HOME": home}
-	got := Find(func(k string) string { return env[k] })
+	got := Find(func(k string) string { return env[k] }, shared)
 	want := []Cache{{Go, filepath.Join(home, ".cache", "go-build")}, {Npm, filepath.Join(home, ".npm")},
 		{Pnpm, filepath.Join(home, ".local", "share", "pnpm", "store")}, {Pip, filepath.Join(home, ".cache", "pip")}}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Errorf("in the home: %v, want %v", got, want)
 	}
 	env = map[string]string{"HOME": home, "GOCACHE": filepath.Join(shared, "go-build"), "npm_config_cache": filepath.Join(shared, "npm"), "PIP_NO_CACHE_DIR": "1"}
-	got = Find(func(k string) string { return env[k] })
+	got = Find(func(k string) string { return env[k] }, shared)
 	want = []Cache{{Go, filepath.Join(shared, "go-build")}, {Npm, filepath.Join(shared, "npm")}, {Pnpm, filepath.Join(home, ".local", "share", "pnpm", "store")}}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Errorf("shared: %v, want %v", got, want)
@@ -345,10 +371,10 @@ func TestR6_SizesAsTheValuesWriteThem(t *testing.T) {
 // and neither while the other was written within Keep.
 func TestR6_PipsMetadataAndBodyGoTogether(t *testing.T) {
 	dir := t.TempDir()
-	meta := put(t, filepath.Join(dir, "http-v2", "a", "b", "k1"), 4*kib, 2*time.Hour)
-	body := put(t, filepath.Join(dir, "http-v2", "a", "b", "k1.body"), 256*kib, 30*time.Hour)
-	freshMeta := put(t, filepath.Join(dir, "http-v2", "c", "d", "k2"), 4*kib, 10*time.Minute)
-	oldBody := put(t, filepath.Join(dir, "http-v2", "c", "d", "k2.body"), 256*kib, 40*time.Hour)
+	meta := put(t, pipHTTP(dir, "k1"), 4*kib, 2*time.Hour)
+	body := put(t, pipHTTP(dir, "k1")+".body", 256*kib, 30*time.Hour)
+	freshMeta := put(t, pipHTTP(dir, "k2"), 4*kib, 10*time.Minute)
+	oldBody := put(t, pipHTTP(dir, "k2")+".body", 256*kib, 40*time.Hour)
 	res, err := Trim(Cache{Kind: Pip, Dir: dir}, rules(64*kib))
 	if err != nil {
 		t.Fatal(err)
@@ -412,5 +438,72 @@ func TestR6_GoEntryUsedSinceTheScanIsKept(t *testing.T) {
 	}
 	if exists(old[1]) || res.Removed == 0 {
 		t.Errorf("the next oldest, not used, was left (%+v)", res)
+	}
+}
+
+// TestR6_ASettingIsNotFollowedToWhatIsNotACache: a tool's setting that
+// names a directory which is not its cache (a work tree, the home itself),
+// or a cache outside the home and the shared caches (named, or reached by
+// a link), is not taken; and the trim of pnpm's store or pip's cache, given
+// a directory that is not one, removes nothing that is not of the tool's
+// own layout.
+func TestR6_ASettingIsNotFollowedToWhatIsNotACache(t *testing.T) {
+	home, elsewhere := t.TempDir(), t.TempDir()
+	work := filepath.Join(home, "work", "x")
+	src := put(t, filepath.Join(work, "src", "main.go"), 64*kib, 48*time.Hour)
+	notes := put(t, filepath.Join(work, "v10", "files", "00", "notes.txt"), 64*kib, 48*time.Hour)
+	readme := put(t, filepath.Join(work, "http-v2", "README"), 64*kib, 48*time.Hour)
+	os.MkdirAll(filepath.Join(work, ".git"), 0o755)
+	// A real pip cache and a Go cache, outside the home.
+	outPip := filepath.Join(elsewhere, "pip")
+	outBody := put(t, pipHTTP(outPip, "k")+".body", 64*kib, 48*time.Hour)
+	outGo := filepath.Join(elsewhere, "go-build")
+	os.MkdirAll(filepath.Join(outGo, "00"), 0o755)
+	find := func(env map[string]string, shared ...string) []Cache {
+		env["HOME"] = home
+		return Find(func(k string) string { return env[k] }, shared...)
+	}
+	for _, env := range []map[string]string{
+		{"PIP_CACHE_DIR": work}, {"npm_config_store_dir": work}, {"NPM_CONFIG_STORE_DIR": work}, {"XDG_CACHE_HOME": filepath.Join(home, "work"), "GOCACHE": work},
+		{"PIP_CACHE_DIR": home}, {"PIP_CACHE_DIR": filepath.Join(home, "work")}, {"npm_config_store_dir": filepath.Join(home, "work")}, {"PIP_CACHE_DIR": outPip}, {"GOCACHE": outGo}, {"XDG_CACHE_HOME": elsewhere},
+	} {
+		if got := find(env); len(got) != 0 {
+			t.Errorf("%v: taken %v", env, got)
+		}
+	}
+	// The shared caches the platform mounts are taken.
+	if got := find(map[string]string{"GOCACHE": outGo, "PIP_CACHE_DIR": outPip}, elsewhere); fmt.Sprint(got) != fmt.Sprint([]Cache{{Go, outGo}, {Pip, outPip}}) {
+		t.Errorf("shared: %v", got)
+	}
+	// A link from the home to a cache elsewhere is not followed; one to a
+	// cache within the home is, as the directory it leads to.
+	os.MkdirAll(filepath.Join(home, ".cache"), 0o755)
+	if err := os.Symlink(outPip, filepath.Join(home, ".cache", "pip")); err != nil {
+		t.Fatal(err)
+	}
+	if got := find(map[string]string{}); len(got) != 0 {
+		t.Errorf("a link out of the home: taken %v", got)
+	}
+	inPip := filepath.Join(home, "caches", "pip")
+	os.MkdirAll(filepath.Join(inPip, "wheels"), 0o755)
+	os.Remove(filepath.Join(home, ".cache", "pip"))
+	os.Symlink(inPip, filepath.Join(home, ".cache", "pip"))
+	if got := find(map[string]string{}); fmt.Sprint(got) != fmt.Sprint([]Cache{{Pip, inPip}}) {
+		t.Errorf("a link within the home: %v", got)
+	}
+
+	// Given the work tree all the same, the trim removes nothing of it.
+	for _, k := range []Kind{Pip, Pnpm} {
+		if _, err := Trim(Cache{Kind: k, Dir: work}, rules(1)); err != nil {
+			t.Fatal(err)
+		}
+		for _, p := range []string{src, notes, readme} {
+			if !exists(p) {
+				t.Errorf("%s: %s of a work tree was removed", k, p)
+			}
+		}
+	}
+	if !exists(outBody) {
+		t.Error("the cache outside the home lost a file")
 	}
 }
