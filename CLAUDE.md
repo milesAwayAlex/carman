@@ -295,7 +295,10 @@ Built so far:
   `notify-owner` as `notice.called`, by the image's wrapper of that
   command, failing open, the caller's claim; readers list them with
   `dispatcher notices`, without the words of others' notices (ADR
-  0096, proposed). In a conversation of its that the owner resumed, the
+  0096, proposed), unless the owner names them in
+  `dispatcher.noticeReaders` (empty as shipped): those read the words of
+  every notice to him and of every message sent to him (ADR
+  0134, proposed; not Slack itself). In a conversation of its that the owner resumed, the
   dreamer records his answers as his word (`cmem note --human`), memory
   asking the dispatcher, with the pod's own token, who opened that
   conversation; refused in a scheduled run or a run for a message (ADR
@@ -533,7 +536,9 @@ Built so far:
   and `scripts/deploy.sh CONTEXT dispatch ...` runs the client on the
   owner's machine with it (`dispatch owner-token new|back`). Agents
   listed in `dispatcher.readers` read `dispatcher status|plan|log` in
-  their pods too, reading only, with the words of messages that are not
+  their pods too (each of them: the client shows the pod's own token
+  also where a job's template set the shared `DISPATCHER_TOKEN`, as in a
+  lifecycle pod), reading only, with the words of messages that are not
   theirs withheld.
 
 - A trial's agents reach the model (ADR 0065,

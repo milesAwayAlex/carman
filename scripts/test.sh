@@ -518,6 +518,18 @@ if command -v helm >/dev/null; then
     # session's volume. None of it without such an agent; no interactive
     # one, and no schedule of its own.
     full=(helm template t charts/carman --set memory.image=m:0 --set agent.image=a:0 --set dispatcher.image=d:0 --set backup.repository=r)
+    # Readers of the notices' words (ADR 0134): none as
+    # shipped; those named handed on; one that is no reader of the log
+    # fails the render, named.
+    ! "${full[@]}" | grep -F 'DISPATCHER_NOTICE_READERS' >/dev/null ||
+        { echo "the chart names readers of the notices' words that nobody named" >&2; exit 1; }
+    "${full[@]}" --set 'dispatcher.readers={platform,director}' --set 'dispatcher.noticeReaders={director}' |
+        grep -A1 'name: DISPATCHER_NOTICE_READERS' | grep -F 'value: "director"' >/dev/null ||
+        { echo "the chart does not hand the dispatcher dispatcher.noticeReaders" >&2; exit 1; }
+    err="$("${full[@]}" --set 'dispatcher.readers={platform}' --set 'dispatcher.noticeReaders={director}' 2>&1 >/dev/null)" &&
+        { echo "the chart takes a reader of the notices' words that is no reader of the log" >&2; exit 1; }
+    grep -F 'dispatcher.noticeReaders names director' <<<"$err" >/dev/null ||
+        { echo "the chart's refusal of a reader of the notices' words that is no reader does not name it: $err" >&2; exit 1; }
     out="$("${full[@]}" --set sessions.cache.storage=20Gi --set-json 'agents=[{"name":"w","tools":"all","lifecycle":"sessions"}]')"
     for want in 'name: DISPATCHER_SESSION_GRACE' 'name: DISPATCHER_SESSION_POD_DEADLINE' 'value: agent-session-caches' 'resources: ["persistentvolumeclaims"]' 'name: agent-session-caches' 'agent: "w"' 'memory: 400Mi'; do
         grep -F -- "$want" <<<"$out" >/dev/null || { echo "a lifecycle agent's chart has no $want" >&2; exit 1; }

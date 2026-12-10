@@ -1080,7 +1080,11 @@ as `notice.called`, with the caller as its token says, the task and the
 command's exit code (the caller's word, past who it is). The owner lists
 them all; agents in `dispatcher.readers` list them with who raised each
 and why, and the words only of their own agent's notices and of the
-dispatcher's about its own log:
+dispatcher's about its own log. Readers the owner also names in
+`dispatcher.noticeReaders` (empty as shipped; ADR 0134)
+read every notice's words and the whole of each message sent to the
+owner (`dispatcher log --type message.sent`): those can be any agent's
+words to him, so name only an agent trusted with all of them:
 
 ```sh
 scripts/deploy.sh devvm dispatch notices [--last 50]   # or, in a reader's pod: dispatcher notices
