@@ -107,6 +107,9 @@ type Given struct {
 	Replaced bool `json:"replaced,omitempty"`
 	// Task is the notice task that sends it.
 	Task string `json:"task,omitempty"`
+	// Damped, on one withheld while notices are on, says why: the first
+	// failure in a row of a scheduled Job that runs often.
+	Damped string `json:"damped,omitempty"`
 }
 
 // Called is a call of the installation's notify-owner as the log keeps it
@@ -181,6 +184,9 @@ type Log interface {
 	Mark(ctx context.Context, name string, v any) (bool, error)
 	SetMark(ctx context.Context, name string, v any) error
 	Last(ctx context.Context, typ string, n int) ([]dispatch.Record, error)
+	// Before lists up to n events of a type about a subject before seq
+	// before, the latest first.
+	Before(ctx context.Context, typ, subject string, before int64, n int) ([]dispatch.Record, error)
 }
 
 // Notifier reads the log and gives the notices.
@@ -376,7 +382,10 @@ func (n *Notifier) handle(ctx context.Context, r dispatch.Record) error {
 	given := Given{Notice: sent, About: r.Type, Replaced: sent != no}
 	given.RaisedBy, given.Because = raised(r)
 	given.From, given.Agent = sender(r)
-	if !n.Enabled {
+	if given.Damped, err = n.damped(ctx, r); err != nil {
+		return err
+	}
+	if !n.Enabled || given.Damped != "" {
 		data, _ := json.Marshal(given)
 		return n.Log.Emit(ctx, dispatch.Event{ID: TypeWithheld + "/" + r.ID, Type: TypeWithheld, Source: Source, Subject: r.Subject, Data: data})
 	}
@@ -398,6 +407,86 @@ func (n *Notifier) handle(ctx context.Context, r dispatch.Record) error {
 	given.Task = TaskID(r.ID)
 	data, _ := json.Marshal(given)
 	return n.Log.Emit(ctx, dispatch.Event{ID: TypeSent + "/" + r.ID, Type: TypeSent, Source: Source, Subject: r.Subject, Data: data})
+}
+
+// Damp is how often a schedule or CronJob runs, at least, for a failure
+// of one of its Jobs to be told only when its run before failed too: one
+// failure of a job that runs often is mostly an outage upstream, gone by
+// its next run. One that runs less often, a nightly backup, is told at
+// its first. dampSlack allows for a run that started late.
+const (
+	Damp      = 6 * time.Hour
+	dampSlack = 15 * time.Minute
+	// lookBack is how many earlier ends of the same template are read for
+	// the run before.
+	lookBack = 50
+)
+
+// scheduled is the schedule or CronJob a Job's run is of, if it is one:
+// the CronJob that made it, or the schedule of the dispatcher's task it
+// ran (ScheduledTaskID). A Job started by hand, or a task that is not a
+// schedule's, is none.
+func scheduled(j kube.JobEnded) (string, bool) {
+	switch j.By {
+	case "cronjob":
+		return "the CronJob " + j.Template, j.Template != ""
+	case "dispatcher":
+		k := strings.LastIndexByte(j.Task, '@')
+		if k <= 0 {
+			return "", false
+		}
+		if _, err := time.Parse(time.RFC3339, j.Task[k+1:]); err != nil {
+			return "", false
+		}
+		return "the schedule " + j.Task[:k], true
+	}
+	return "", false
+}
+
+func startOf(j kube.JobEnded) time.Time {
+	if j.Started != nil {
+		return *j.Started
+	}
+	return j.Ended
+}
+
+// damped says why the notice of a Job's failure is withheld, or "" when
+// it is told: a scheduled Job's failure is told when the same schedule's
+// or CronJob's run before failed too, or when that run was more than Damp
+// before (it runs less often, or nothing says how often); a Job of no
+// schedule is told at once. The attempts of one scheduled task are one
+// run: the run before is an earlier tick's.
+func (n *Notifier) damped(ctx context.Context, r dispatch.Record) (string, error) {
+	if r.Type != kube.TypeJobEnded {
+		return "", nil
+	}
+	var j kube.JobEnded
+	if json.Unmarshal(r.Data, &j) != nil {
+		return "", nil
+	}
+	of, ok := scheduled(j)
+	if !ok {
+		return "", nil
+	}
+	recs, err := n.Log.Before(ctx, kube.TypeJobEnded, r.Subject, r.Seq, lookBack)
+	if err != nil {
+		return "", err
+	}
+	for _, p := range recs {
+		var prev kube.JobEnded
+		if json.Unmarshal(p.Data, &prev) != nil || prev.Job == j.Job || (j.Task != "" && prev.Task == j.Task) {
+			continue
+		}
+		if o, ok := scheduled(prev); !ok || o != of {
+			continue
+		}
+		if prev.Outcome != "succeeded" || startOf(j).Sub(startOf(prev)) > Damp+dampSlack {
+			return "", nil
+		}
+		return fmt.Sprintf("the first failure in a row of %s, which runs at least every %g hours: its run before (the Job %s, ended %s) succeeded. "+
+			"It is told if the next run fails too.", of, Damp.Hours(), prev.Job, at(prev.Ended)), nil
+	}
+	return "", nil
 }
 
 // A notice's task is tried again Retries times, RetryAfter apart, when an
@@ -538,9 +627,17 @@ func (n *Notifier) Compose(ctx context.Context, r dispatch.Record) (Notice, bool
 		no.Text = fmt.Sprintf("The dispatcher was down across %d tick(s) of the schedule %s; on its return it ran only the latest, %s. Its log: %s.",
 			tr.Skipped, r.Subject, at(*tr.Tick), n.deploy("dispatch log --type schedule.missed"))
 	case TypeMessage:
-		var m struct{ ID, From, Agent, Name, To, Body string }
+		var m struct {
+			ID, From, Agent, Name, To, Body string
+			Asks                            *message.Ask
+		}
 		if json.Unmarshal(r.Data, &m) != nil || m.To != "owner" {
 			return no, false
+		}
+		// A task's ask for more, which the dispatcher carries: what the
+		// owner needs to act on it is in the notice itself.
+		if m.From == message.Dispatcher && m.Asks != nil && m.Asks.Task != "" && m.Asks.Flags != "" {
+			return n.askNotice(no, m.ID, *m.Asks), true
 		}
 		who := m.From
 		if m.Agent != "" {
@@ -925,6 +1022,49 @@ func ago(d time.Duration) string {
 func gib(n uint64) string {
 	return fmt.Sprintf("%.1f GiB", float64(n)/(1<<30))
 }
+
+// MaxText is the most a notice's text carries, in characters: the
+// installation's notify-owner takes no more.
+const MaxText = 900
+
+// askNotice is the notice of a task's ask for more (dispatcher task ask):
+// what it asks, in the asker's words, cut short to fit, the owner's
+// command that gives it, and how to say no. The message keeps all of it,
+// with where the task stands. The asker's words are made one line, so
+// that they cannot start a line of their own in the shape of the
+// owner's commands. When what is around the words passes MaxText alone,
+// what is asked and then the task's title are cut, and the text last.
+func (n *Notifier) askNotice(no Notice, id string, a message.Ask) Notice {
+	sess := message.SessionAddress(a.Session)
+	no.Title = fmt.Sprintf("Task %s asks for more: %s", a.Task, line(a.What, 100))
+	give := n.deploy("dispatch task extend " + a.Task + " " + a.Flags)
+	if strings.Contains(a.Flags, "--budget") {
+		give += "\n(A budget is its whole new budget.)"
+	}
+	tail := fmt.Sprintf("\n\nTo give it: %s\nTo say no, or what instead: %s\nAll of it, with where the task stands: %s",
+		give, n.deploy("dispatch send "+sess+" 'WHY'"), n.deploy("dispatch message "+id))
+	var head string
+	room := 0
+	for _, most := range [][2]int{{80, 200}, {80, 60}, {40, 30}, {20, 20}} {
+		head = fmt.Sprintf("Session %s of task %s (%s) asks for %s.\n\nIn its words: ", short(a.Session), a.Task, line(a.Title, most[0]), line(a.What, most[1]))
+		if room = MaxText - len([]rune(head)) - len([]rune(tail)); room >= 40 {
+			break
+		}
+	}
+	words := ""
+	if room > 0 {
+		words = line(a.Words, room-1)
+	}
+	no.Text = head + words + tail
+	if r := []rune(no.Text); len(r) > MaxText {
+		no.Text = string(r[:MaxText-1]) + "…"
+	}
+	return no
+}
+
+// short is the start of a session's id, by which the owner's commands
+// take it.
+func short(id string) string { return id[:min(len(id), 8)] }
 
 // line is a word somebody else wrote, as one line of modest length.
 func line(s string, most int) string {

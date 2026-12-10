@@ -80,4 +80,22 @@ func TestR7Reads(t *testing.T) {
 	if all, _ := inst.Last(ctx, "", 1); len(all) != 1 || all[0].Seq < subs[2].Seq {
 		t.Errorf("last of the log: %+v", all)
 	}
+	// Before: the events of a type about a subject before a place, the
+	// latest first (a Job's run before, for the notices).
+	for _, id := range []string{"a1", "b1", "a2", "a3"} {
+		if err := inst.Emit(ctx, dispatch.Event{ID: "job.ended/" + id, Type: "job.ended", Source: "jobs", Subject: id[:1], Data: []byte(`{"job":"` + id + `"}`)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ended, err := inst.EventsOf(ctx, 0, "job.ended", 10)
+	if err != nil || len(ended) != 4 {
+		t.Fatalf("ended: %+v, %v", ended, err)
+	}
+	before, err := inst.Before(ctx, "job.ended", "a", ended[3].Seq, 5)
+	if err != nil || len(before) != 2 || before[0].ID != "job.ended/a2" || before[1].ID != "job.ended/a1" {
+		t.Errorf("before a3: %+v, %v", before, err)
+	}
+	if one, _ := inst.Before(ctx, "job.ended", "a", ended[3].Seq, 1); len(one) != 1 || one[0].ID != "job.ended/a2" {
+		t.Errorf("the one before a3: %+v", one)
+	}
 }

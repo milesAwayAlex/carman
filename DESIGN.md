@@ -104,7 +104,12 @@ id, told that what went before is not there); one
 for an agent by name starts a new conversation; one for the owner is a
 notice, which carries its first line, how to read and answer it, and how
 to go to the session it came from: `carman go` and the start of the
-session's id. A sender's new messages (not answers; not the owner's, nor
+session's id. A task's ask for more that goes to the owner (`dispatcher
+task ask`) is a notice of its own shape, from the parts the dispatcher's
+message carries (`asks`): what is asked, the asker's words cut short to
+fit notify-owner's 900 characters, the owner's command that gives it
+(`scripts/deploy.sh CONTEXT dispatch task extend TASK FLAGS`), how to say
+no (`dispatch send session/ID 'WHY'`) and how to read all of it. A sender's new messages (not answers; not the owner's, nor
 the dispatcher's own, such as a child's end told to its parent, revive
 and nudges) start at
 most `dispatcher.messages.runsPerSender` runs in `runsPeriod` (24 in three
@@ -136,6 +141,16 @@ and a call of the installation's `notify-owner` that an agent or a job
 makes itself as `notice.called`, recorded by the image's wrapper of that
 command after it ran, by the caller's token, failing open; what the
 caller says in it is its claim. `notice.*` is the dispatcher's to write.
+A failed Job of a schedule (a CronJob's, or a scheduled task of the
+dispatcher's) is told only when the same schedule's or CronJob's run
+before failed too, or started more than six hours before (and a quarter
+of an hour, for a late start: a nightly backup is
+told at its first failure); the first failure in a row of one that runs
+more often, mostly an outage upstream gone by its next run, is recorded
+as `notice.withheld` with why (`damped`), which `dispatcher notices`
+shows. The attempts of one scheduled task are one run; a Job started by
+hand, or a task of no schedule's, is told at once. Other notices are not
+damped.
 An agent named as a reader of the log reads who raised each notice, why
 and when (`dispatcher notices`); its words only where its own agent
 raised it or it is the dispatcher's about its own log, since a notice of
