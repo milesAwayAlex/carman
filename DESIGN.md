@@ -876,7 +876,7 @@ change in one transaction (`compact.due`, `compacted`, `compact.failed`,
 `cold.copying`, `cold`, `cold.failed`, `cold.abandoned`, `cold.forgotten`,
 `volume.deleted`, `restoring`, `restored`, `restore.failed`, `archiving`,
 `archived`, `archive.failed`, `archive.forgetting`, `archive.forgotten`,
-`archive.forget-failed`, `fresh`, `waiting`, `waiting.ended`, and with no change `delete.refused`,
+`archive.forget-failed`, `fresh`, `waiting`, `waiting.ended`, `given-up`, and with no change `delete.refused`,
 `swept`), and the step in flight is kept on the record
 (`Session.Tiering`), so a restart carries it on. The copies, restores and
 archives are Jobs from the suspended CronJob `session-tier` (the backup's
@@ -884,7 +884,13 @@ account, secret and way out), running `session-tier copy|restore|archive`
 (an archive after `archive-fetch` and, from `session-reduce`,
 `archive-reduce`), waiting for a lock
 the nightly backup holds, which is idempotent by the copy's name: a Job made again after its result
-was lost finds what an earlier try kept. Each first removes the locks
+was lost finds what an earlier try kept. With no store (no
+`DISPATCHER_SESSION_REPOSITORY`, as when copies are paused), no copy,
+archive or forget is due, and one in flight whose Job is not there
+(deleted by hand) is not made again but given up (`given-up`): the session
+keeps what it had (hot on its volume, its cold copy, its archive), nothing
+forgotten, and a wake that waited for it fails saying so (`ErrNoStore`).
+A Job that is there is read to its end as with a store. Each first removes the locks
 restic takes as stale (`restic unlock`, never `--remove-all`: a killed
 restic's, not refreshed for 30 minutes, or sooner when its process on the
 same host is gone) and says so. It is told its Job's deadline (`SESSION_TIER_SECONDS`), counted

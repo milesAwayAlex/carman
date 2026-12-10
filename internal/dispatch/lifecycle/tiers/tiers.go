@@ -94,6 +94,13 @@ const (
 	// session ended meanwhile (its task finished or was cancelled): it is
 	// not run for no one.
 	KindWaitEnded = "waiting.ended"
+	// KindGivenUp: a copy, archive or forget in flight whose Job is not
+	// there (deleted by hand, or lost) while the dispatcher has no store
+	// (Params.Repository empty, as when copies are paused): its Job is not
+	// made again, and the step is given up. The session keeps what it had:
+	// hot on its volume for a copy, its cold copy for an archive, its
+	// archive for a forget; nothing is forgotten.
+	KindGivenUp = "given-up"
 )
 
 // Params are the lifecycle's times and sizes (the chart's sessions: block).
@@ -482,7 +489,8 @@ func (r *Reconciler) Run(ctx context.Context) {
 func (r *Reconciler) Tick(ctx context.Context) error {
 	var errs []error
 	keep := func(s Session, err error) {
-		if err != nil && !errors.Is(err, errStale) {
+		// A step given up with no store is on record, and logged.
+		if err != nil && !errors.Is(err, errStale) && !errors.Is(err, ErrNoStore) {
 			errs = append(errs, fmt.Errorf("session %s: %w", s.ID, err))
 		}
 	}
@@ -1193,9 +1201,12 @@ func (r *Reconciler) copyWatch(ctx context.Context, s Session, now time.Time) er
 		return nil
 	}
 	name := s.Tiering.Ref
-	res, err := r.result(ctx, r.copyJob(s, name))
+	res, gone, err := r.storeResult(ctx, r.copyJob(s, name))
 	if err != nil {
 		return err
+	}
+	if gone {
+		return r.giveUp(ctx, s, OpCopy, name, name)
 	}
 	var got said
 	switch {
@@ -1283,6 +1294,63 @@ func (r *Reconciler) deleteOldLocked(ctx context.Context, s Session) error {
 			return nil
 		}))
 	return ignoreStale(err)
+}
+
+// ErrNoStore: the dispatcher has no store (Params.Repository empty), and a
+// step on it in flight whose Job is not there is given up rather than made
+// again (KindGivenUp). A wake that waited for that step fails with it.
+var ErrNoStore = errors.New("the dispatcher has no store (DISPATCHER_SESSION_REPOSITORY is not set)")
+
+// storeResult is result for a copy's or a forget's Job, which, with no
+// store, is not made again: gone says it is not there, to be given up.
+func (r *Reconciler) storeResult(ctx context.Context, j Job) (res JobResult, gone bool, err error) {
+	if r.Params.Repository != "" {
+		res, err = r.result(ctx, j)
+		return res, false, err
+	}
+	res, err = r.Runner.VolumeJobResult(ctx, j.Name)
+	return res, err == nil && !res.Exists, err
+}
+
+// giveUp records that s's step op in flight (Tiering.Ref ref), its Job job
+// not there, is given up as the dispatcher has no store: the session keeps
+// what it had, with nothing in flight. It says so as an error wrapping
+// ErrNoStore, for a wake that waited for the step; nil when the step had
+// ended meanwhile.
+func (r *Reconciler) giveUp(ctx context.Context, s Session, op, ref, job string) error {
+	tier, kept := TierHot, "the session stays hot on its volume"
+	switch op {
+	case OpArchive:
+		tier, kept = TierCold, "its cold copy is kept"
+	case OpForget:
+		tier, kept = TierArchive, "its archive is kept"
+	}
+	_, err := r.Store.Change(ctx, s.ID, KindGivenUp, map[string]any{"op": op, "job": job, "kept": kept,
+		"why": "the dispatcher has no store (DISPATCHER_SESSION_REPOSITORY is not set): the step's Job, not there, is not made again"},
+		expect(op, ref, func(c *Session) error {
+			if c.Tier != tier {
+				return errStale
+			}
+			t := keepCompacted(c.Tiering)
+			if a := archiveOf(c.Tiering); a != "" {
+				// The name a try before may have kept it under, for the
+				// archive's next try once there is a store (review H2).
+				if t == nil {
+					t = &Tiering{}
+				}
+				t.Archive = a
+			}
+			c.Tiering = t
+			return nil
+		}))
+	if err != nil {
+		return ignoreStale(err)
+	}
+	if op == OpArchive {
+		r.dropScratch(ctx, s.ID, namesOf(s).scratch)
+	}
+	r.log().Info("session tiers: a step whose Job was not there given up, with no store", "session", s.ID, "op", op, "job", job)
+	return fmt.Errorf("its %s in flight was given up, not made again, as %w: %s", op, ErrNoStore, kept)
 }
 
 // ErrLeftElsewhere: the cluster lets the dispatcher delete no volumes, and
@@ -1681,6 +1749,10 @@ func (r *Reconciler) archiveWatch(ctx context.Context, s Session, now time.Time)
 	name := s.Tiering.Ref
 	fetch, reduce, keep := r.archiveJobs(s)
 	next := func(j Job) error {
+		if r.Params.Repository == "" {
+			// With no store, no Job of the archive is made (again).
+			return r.giveUp(ctx, s, OpArchive, name, j.Name)
+		}
 		if err := r.Runner.NewScratch(ctx, s.ID, j.Scratch); err != nil {
 			return fmt.Errorf("the archive's scratch volume: %w", err)
 		}
@@ -1915,9 +1987,12 @@ func (r *Reconciler) forgetWatch(ctx context.Context, s Session, now time.Time) 
 		return nil
 	}
 	name := s.Tiering.Ref
-	res, err := r.result(ctx, r.forgetJob(s))
+	res, gone, err := r.storeResult(ctx, r.forgetJob(s))
 	if err != nil {
 		return err
+	}
+	if gone {
+		return r.giveUp(ctx, s, OpForget, name, name)
 	}
 	switch {
 	case !res.Done:
