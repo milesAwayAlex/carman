@@ -1114,7 +1114,8 @@ again by a new restic, before its first byte too unless another restic
 holds the exclusive lock it waits for: a stuck step gives up its place
 within minutes. The nightly backup is not counted among the steps: it
 runs beside a session's step, with its own connections, and waits for its
-lock as they wait for its.
+lock as they wait for its; it first removes the stale locks as they do
+(`restic unlock`), and names each it removed in its log.
 
 ### A session's hand-over (ADR 0099, proposed)
 
