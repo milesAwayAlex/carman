@@ -9,7 +9,8 @@
 # credential and runs nothing their configuration names; a lock the
 # nightly backup holds waited for, within the Job's time, and a stale one
 # removed; a read-back restored in the scratch directory and removed, one
-# that fails kept for the next try to read back only, one restored in part
+# that fails kept for the next try to read back only, one with no room
+# not started, one restored in part
 # never taken as whole; two tries' snapshots of one copy taken as the
 # newest; dependency directories left out of a cold copy and named where
 # it is restored; the Job's time counted from its start; and a failure's
@@ -163,7 +164,7 @@ snap="$(tier copy "$s" "$s-c1" "$v" | python3 -c 'import json,sys; print(json.lo
 twin="$(restic -r "$t/repo" snapshots --json --tag "copy=$s-c1" | python3 -c 'import json,sys; print(max(json.load(sys.stdin), key=lambda x: x["time"])["id"])')"
 [ "$twin" != "$snap" ] || fail "the check made no second snapshot of the copy"
 out="$(tier copy "$s" "$s-c1" "$v" 2> "$t/twin.err")" && echo "$out" | grep -q "\"snapshot\":\"$twin\"" &&
-    grep -q "more than one snapshot is tagged copy=$s-c1; the newest, $twin, is the copy, and $snap are forgotten" "$t/twin.err" &&
+    grep -q "more than one snapshot is tagged copy=$s-c1; the newest, $twin, is the copy, and $snap go once it reads back" "$t/twin.err" &&
     [ "$(restic -r "$t/repo" snapshots --json --tag "copy=$s-c1" | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))')" = 1 ] ||
     fail "a copy with two tries' snapshots did not keep the newest and forget the other: $out $(tail -n 2 "$t/twin.err")"
 snap="$twin"
@@ -175,8 +176,23 @@ SESSION_SCRATCH="$t/sc" tier copy "$ro" "$ro-c1" "$rv" >/dev/null 2> "$t/ro.err"
 [ -z "$(ls -A "$t/sc")" ] || fail "the read-back left the scratch directory with $(ls -A "$t/sc")"
 SESSION_SCRATCH="$t/sc" tier restore "$ro" "$ro-c1" "$t/ro" >/dev/null && [ -f "$t/ro/work/ro/inner/f" ] && [ -z "$(ls -A "$t/sc")" ] ||
     fail "a copy with a read-only directory was not restored"
-# Restored again over that (a try cut off): its read-only directories go too.
-SESSION_SCRATCH="$t/sc" tier restore "$ro" "$ro-c1" "$t/ro" >/dev/null || fail "a restore over a read-only directory left by a try before failed"
+# Restored again over that (a try cut off): its read-only directories go
+# too, and one it could not even read.
+mkdir "$t/ro/closed" && echo x > "$t/ro/closed/f" && chmod 000 "$t/ro/closed"
+SESSION_SCRATCH="$t/sc" tier restore "$ro" "$ro-c1" "$t/ro" >/dev/null && [ ! -e "$t/ro/closed" ] || fail "a restore over a read-only directory left by a try before failed"
+# No room: a read-back that would pass the scratch's limit, or leave its
+# disk with less free than SESSION_SCRATCH_RESERVE, is not started; the copy
+# fails saying so, kept for the next try to read back only.
+echo more > "$rv/f"
+if SESSION_SCRATCH="$t/sc" SESSION_SCRATCH_RESERVE=100000Ti tier copy "$ro" "$ro-c2" "$rv" >/dev/null 2> "$t/room.err"; then fail "a read-back with no room passed"; fi
+tail -n 1 "$t/room.err" | grep -q "^session-tier: [0-9a-f]* is not read back: restored it takes .* GiB free, of which .* is to stay free (SESSION_SCRATCH_RESERVE); tried again later$" &&
+    [ -z "$(ls -A "$t/sc")" ] || fail "a read-back with no room did not say so, or left the scratch with $(ls -A "$t/sc"): $(tail -n 1 "$t/room.err")"
+if SESSION_SCRATCH="$t/sc" SESSION_SCRATCH_LIMIT=1Ki tier copy "$ro" "$ro-c2" "$rv" >/dev/null 2> "$t/room.err"; then fail "a read-back past the scratch's limit passed"; fi
+tail -n 1 "$t/room.err" | grep -q "is not read back: restored it takes .*, more than the scratch may hold (0.0 GiB, SESSION_SCRATCH_LIMIT)" &&
+    grep -q "is kept already, as [0-9a-f]*: read back only" "$t/room.err" || fail "a read-back past the scratch's limit did not say so, or the copy was made again: $(tail -n 2 "$t/room.err")"
+if SESSION_SCRATCH_RESERVE=lots quiet tier copy "$ro" "$ro-c2" "$rv"; then fail "a SESSION_SCRATCH_RESERVE that is no size was taken"; fi
+SESSION_SCRATCH="$t/sc" SESSION_SCRATCH_LIMIT=1Gi SESSION_SCRATCH_RESERVE=1Mi tier copy "$ro" "$ro-c2" "$rv" >/dev/null 2> "$t/room.err" ||
+    fail "a read-back with room was refused: $(tail -n 1 "$t/room.err")"
 chmod -R u+w "$t/ro" "$rv" && rm -rf "$t/ro"
 restic -r "$t/repo" forget -q "$(restic -r "$t/repo" snapshots --json --tag "session=$ro" | python3 -c 'import json,sys; print(json.load(sys.stdin)[0]["id"])')" ||
     fail "the read-only check's copy was not forgotten"
@@ -607,4 +623,4 @@ if BACKUP_STUCK_REQUEST=0s quiet tier list "$k" || BACKUP_STUCK_REQUEST=soon qui
     env -i PATH="$t/nobody:$PATH" RESTIC_PASSWORD=x BACKUP_REPOSITORY="$t/repo" BACKUP_STUCK_REQUEST=soon sh "$t/backup-state" list >/dev/null 2>&1; then
     fail "a BACKUP_STUCK_REQUEST that is no duration was taken"
 fi
-echo "check-session-tier: copies, restores, archives and forgets as the reconciler needs; the archive runs nothing a repository names; a lock is waited for within the Job's time, a stale one removed; a read-back restores the copy whole or fails, the next try reads it back only; dependency directories are left out of a cold copy and named where it is restored; a failure says why; restic opens few connections to the store, kept alive, and tries a request stuck on it again on a new connection"
+echo "check-session-tier: copies, restores, archives and forgets as the reconciler needs; the archive runs nothing a repository names; a lock is waited for within the Job's time, a stale one removed; a read-back restores the copy whole or fails, the next try reads it back only, one with no room on the disk is not started; dependency directories are left out of a cold copy and named where it is restored; a failure says why; restic opens few connections to the store, kept alive, and tries a request stuck on it again on a new connection"

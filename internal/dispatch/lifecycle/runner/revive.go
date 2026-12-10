@@ -301,14 +301,15 @@ func (r *Runner) quiet(ctx context.Context, t Task, s Session, now time.Time) (b
 	return false, nil
 }
 
-// wakeAgain wakes a session whose wake ended before its pod reached a
-// turn, the messages it was for given to it with the dispatcher's: at
+// wakeAgain wakes a session whose wake ended before its pod gave it its
+// messages (before a turn, or after one, to a message that waited for
+// that wake), the messages given to it with the dispatcher's: at
 // once, then after the waits of a failed turn; then its task is escalated.
 func (r *Runner) wakeAgain(ctx context.Context, t Task, s Session, lost []string, now time.Time) (bool, error) {
 	if s.Retries > 0 && now.Sub(s.RetriedAt) < RetryWait(min(s.Retries, Retries-1)) {
 		return false, nil
 	}
-	why := "a pod woken for its messages (" + strings.Join(lost, ", ") + ") ended before its first turn"
+	why := "a pod woken for its messages (" + strings.Join(lost, ", ") + ") ended before they were given to it"
 	if s.Retries >= Retries {
 		return true, r.escalate(ctx, t, s, fmt.Sprintf("session %s was woken %d times and %s", short(s.ID), s.Retries, why))
 	}
@@ -320,7 +321,7 @@ func (r *Runner) wakeAgain(ctx context.Context, t Task, s Session, lost []string
 	if err != nil {
 		return false, err
 	}
-	body := fmt.Sprintf("The dispatcher: a pod started to give you your messages ended before your turn began (try %d of %d to wake you again). "+
+	body := fmt.Sprintf("The dispatcher: a pod started to give you your messages ended before it gave you them all (try %d of %d to wake you again). "+
 		"The messages that waited are given to you with this one; go on with your task %s.", s.Retries, Retries, t.ID)
 	return true, r.Tell(ctx, message.SessionAddress(s.ID), body)
 }

@@ -1,6 +1,6 @@
 # 0129: A standing agent's pod opens again, at its start, the sessions that were open when its last pod went, a few at a time
 
-Status: Proposed (2026-12-10)
+Status: Proposed (2026-12-10); a session it opens again is given a first prompt by ADR 0136
 
 ## Context
 

@@ -258,6 +258,12 @@ type Runner struct {
 	// claims are pods' labels as Claim read them, by the pod's UID.
 	claimsMu sync.Mutex
 	claims   map[string]map[string]string
+
+	// toldEnded are sessions Reconcile told what ended with their pod
+	// whose record did not take it yet (a store error), so that the next
+	// pass does not tell them again; by session, the commands told of.
+	toldMu    sync.Mutex
+	toldEnded map[string]string
 }
 
 func (r *Runner) now() time.Time {

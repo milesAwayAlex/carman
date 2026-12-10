@@ -60,6 +60,13 @@
 # SESSION_SCRATCH, for the archive's steps, the directory they share, and
 # for every command where a copy is read back (restored whole, compared,
 # then removed: room for a copy of the volume; TMPDIR if not set);
+# SESSION_SCRATCH_LIMIT, the most a read-back may restore there (the
+# scratch's own size limit, which the dispatcher sets from the volume's
+# size), and SESSION_SCRATCH_RESERVE, what its disk keeps free past a
+# read-back (the node's disk, whose pods the kubelet evicts when it is
+# nearly full; nothing kept if not set), each a size such as 12Gi: a
+# read-back that would pass either is not started, and the command fails
+# saying so, to be tried again later;
 # SESSION_FROM, for copy and archive, the sessions whose volume this one
 # took over at hand-overs, whose copies are forgotten with the ones it
 # replaces; SESSION_COLD_EXCLUDE, for copy, the names of directories whose
@@ -97,7 +104,7 @@ trap 'rm -f "$errs" "$errs.rc"; [ -z "$readback" ] || { clear_dir "$readback"; r
 # kept with no write permission (a module cache's are).
 clear_dir() {  # DIR
     [ -e "$1" ] || return 0
-    find "$1" -type d ! -perm -u=wx -exec chmod u+wx {} + 2>/dev/null || true
+    chmod -R u+rwX "$1" 2>/dev/null || true
     rm -rf "$1"
 }
 # The reason for a failure, in one line of at most 1500 bytes: WHY, then the
@@ -296,11 +303,15 @@ read_back() {  # SNAPSHOT OUT
     [ -n "$readback" ] || readback="$(mktemp -d "${SESSION_SCRATCH:-${TMPDIR:-/tmp}}/readback.XXXXXX")" ||
         fail_own "no directory to read the copy back into"
     clear_dir "$readback"
+    # What the snapshot holds, as restic lists it: the room the restore
+    # takes, and what it must bring back.
+    listed "$1" > "$readback.listed" || { rm -f "$readback.listed"; return 1; }
+    why="$(room "$readback.listed" "$(dirname "$readback")" 2>&1)" || { rm -f "$readback.listed"; fail_own "$1 is not read back: $why"; }
     mkdir "$readback"
     rb_ok=""
     if restic restore --quiet "$1" --target "$readback" >/dev/null && manifest "$readback" > "$2"; then
         # Whole: all restic lists of the snapshot is there, as it lists it.
-        if listed "$1" > "$readback.listed" && manifest "$readback" shape | cmp -s - "$readback.listed"; then
+        if manifest "$readback" shape | cmp -s - "$readback.listed"; then
             rb_ok=1
         else
             echo "session-tier: what restic restored of $1 is not all the snapshot holds" | tee -a "$errs" >&2
@@ -310,6 +321,36 @@ read_back() {  # SNAPSHOT OUT
     rm -f "$readback.listed"
     [ -n "$rb_ok" ]
 }
+# Whether a read-back of what LISTING (listed's lines) holds has room in
+# DIR: within SESSION_SCRATCH_LIMIT, and leaving SESSION_SCRATCH_RESERVE
+# free on its disk. Each file is counted in whole 4 KiB blocks, each
+# directory and link as one; says why not.
+room() {  # LISTING DIR
+    python3 -I -c '
+import os, re, sys
+def size(name):
+    v = os.environ.get(name, "")
+    m = re.fullmatch(r"([0-9]+(?:\.[0-9]+)?)(Ki|Mi|Gi|Ti|K|M|G|T)?", v)
+    if v and not m:
+        sys.exit("%s must be a size such as 12Gi: %s" % (name, v))
+    units = {None: 1, "Ki": 1 << 10, "Mi": 1 << 20, "Gi": 1 << 30, "Ti": 1 << 40, "K": 10**3, "M": 10**6, "G": 10**9, "T": 10**12}
+    return int(float(m[1]) * units[m[2]]) if v else None
+limit, reserve = size("SESSION_SCRATCH_LIMIT"), size("SESSION_SCRATCH_RESERVE") or 0
+need = 0
+with open(sys.argv[1]) as f:
+    for line in f:
+        need += 4096
+        if line.startswith("f "):
+            need += (int(line.split()[-1]) + 4095) // 4096 * 4096
+st = os.statvfs(sys.argv[2])
+free = st.f_bavail * st.f_frsize
+gib = lambda n: "%.1f GiB" % (n / (1 << 30))
+if limit is not None and need > limit:
+    sys.exit("restored it takes %s, more than the scratch may hold (%s, SESSION_SCRATCH_LIMIT)" % (gib(need), gib(limit)))
+if free - need < reserve:
+    sys.exit("restored it takes %s, and the disk has %s free, of which %s is to stay free (SESSION_SCRATCH_RESERVE); tried again later" % (gib(need), gib(free), gib(reserve)))
+' "$1" "$2"
+}
 said() {  # the result, on standard output and in the termination log
     echo "$1"
     [ ! -w /dev/termination-log ] || printf '%s' "$1" > /dev/termination-log || true
@@ -318,8 +359,8 @@ said() {  # the result, on standard output and in the termination log
 # The one snapshot a copy's name (its tag) or its snapshot's ID selects, of
 # this session's, or nothing. Two tries of one copy may each have kept a
 # snapshot under its name (a try ended at its deadline while its backup
-# went on, and the next made another): the newest is the copy, and the
-# others are forgotten, or else every try after would fail on them.
+# went on, and the next made another): the newest is the copy, rather
+# than every try after failing on them.
 snapshot_of() {  # COPY
     found="$(restic snapshots --json --host "$host" --tag "session=$session" | python3 -I -c 'import json,sys
 want = sys.argv[1]
@@ -332,11 +373,10 @@ s = [x for x in snaps if len(want) >= 8 and x["id"].startswith(want)]
 if len(s) > 1: sys.exit("more than one snapshot is selected by " + want)
 print(s[0]["id"] if s else "")' "$1")" || return 1
     newest="${found%% *}"
-    if [ "$found" != "$newest" ]; then
-        echo "session-tier: more than one snapshot is tagged copy=$1; the newest, $newest, is the copy, and ${found#* } are forgotten" >&2
-        # shellcheck disable=SC2086 # snapshot IDs
-        restic forget ${found#* } >&2 || echo "session-tier: the older snapshots of copy=$1 were not forgotten; going on with the newest" >&2
-    fi
+    # The others go once the newest reads back: the copy's forget takes
+    # every other copy of its tier.
+    [ "$found" = "$newest" ] ||
+        echo "session-tier: more than one snapshot is tagged copy=$1; the newest, $newest, is the copy, and ${found#* } go once it reads back" >&2
     printf '%s\n' "$newest"
 }
 
@@ -759,7 +799,7 @@ restore)
     [ -n "$snap" ] || fail "no copy of $session is tagged copy=$copy"
     mkdir -p "$dir"
     # A try that was cut off left part of it: start again from empty.
-    find "$dir" -mindepth 1 -type d ! -perm -u=wx -exec chmod u+wx {} + 2>/dev/null || true
+    find "$dir" -mindepth 1 -maxdepth 1 -exec chmod -R u+rwX {} + 2>/dev/null || true
     find "$dir" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
     # Read once: restic checks every blob it fetches, and --verify reads
     # every file restored again and checks it against the snapshot; what

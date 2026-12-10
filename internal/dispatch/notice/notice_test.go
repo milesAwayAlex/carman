@@ -16,6 +16,7 @@ import (
 	"carman/internal/dispatch"
 	"carman/internal/dispatch/disk"
 	"carman/internal/dispatch/kube"
+	"carman/internal/dispatch/maintenance"
 	"carman/internal/dispatch/message"
 	"carman/internal/dispatch/owners"
 )
@@ -658,7 +659,14 @@ func TestR10_EveryNoticeFitsTheBound(t *testing.T) {
 	}
 	log := &explained{fakeLog: &fakeLog{}, st: dispatch.TaskStatus{Spec: dispatch.TaskSpec{Class: huge}, Reason: dispatch.Reason{Kind: dispatch.ReasonAdmission, Detail: huge}}}
 	n := &Notifier{Log: log, Class: "notify", Context: "CTX", Namespace: huge[:100], Place: "laptop", Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	// A window's end is told by its summary, not composed from the event,
+	// and its opening by nothing: TestR10TheNoticeAtTheEndIsShort and
+	// TestR10ANoticeFitsInBytes hold the summary to the bound.
+	elsewhere := []string{maintenance.TypeOpened, maintenance.TypeClosed}
 	for _, typ := range Watched {
+		if slices.Contains(elsewhere, typ) {
+			continue
+		}
 		data, found := cases[typ]
 		if !found {
 			t.Errorf("no long input for %s, which may give a notice", typ)

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"carman/internal/cachetrim"
 	"carman/internal/dispatch"
 	"carman/internal/dispatch/kube"
 )
@@ -308,6 +309,26 @@ const EnvJobStarted = "JOB_STARTED_AT"
 // empty one, or the claim VolumeJob.Scratch names.
 const ScratchMount = "/scratch"
 
+// EnvScratchLimit tells a volume job the size limit of its empty scratch
+// directory, in bytes.
+const EnvScratchLimit = "SESSION_SCRATCH_LIMIT"
+
+// scratchLimit is the size limit of a volume job's empty scratch
+// directory, on the node's disk: twice a session volume's size, room to
+// read back a copy of a volume a little past its claim (local-path does
+// not hold a volume to it). "" for none, when the size cannot be read.
+func (r *Runner) scratchLimit() string {
+	size := r.VolumeSize
+	if size == "" {
+		size = "5Gi"
+	}
+	n, err := cachetrim.ParseSize(size)
+	if err != nil || n <= 0 {
+		return ""
+	}
+	return strconv.FormatInt(2*n, 10)
+}
+
 // RunOnVolume makes a VolumeJob's Job, unless one of that name is there.
 func (r *Runner) RunOnVolume(ctx context.Context, j VolumeJob) error {
 	if j.Name == "" || len(j.Name) > 63 || len(j.Command) == 0 {
@@ -352,6 +373,15 @@ func (r *Runner) RunOnVolume(ctx context.Context, j VolumeJob) error {
 		}
 	}
 	env := map[string]string{"SESSION_SCRATCH": ScratchMount}
+	limit := ""
+	if j.Scratch == "" {
+		// The empty directory is on the node's disk: bounded, and the
+		// job told so (a read-back that would pass it is not started).
+		limit = r.scratchLimit()
+		if limit != "" {
+			env[EnvScratchLimit] = limit
+		}
+	}
 	if j.Session != "" {
 		env["SESSION_ID"] = j.Session
 	}
@@ -376,7 +406,11 @@ func (r *Runner) RunOnVolume(ctx context.Context, j VolumeJob) error {
 	delete(c, "args")
 	c["terminationMessagePolicy"] = "FallbackToLogsOnError"
 	mounts := append(asList(c["volumeMounts"]), map[string]any{"name": "scratch", "mountPath": ScratchMount})
-	scratch := map[string]any{"name": "scratch", "emptyDir": map[string]any{}}
+	empty := map[string]any{}
+	if limit != "" {
+		empty["sizeLimit"] = limit
+	}
+	scratch := map[string]any{"name": "scratch", "emptyDir": empty}
 	if j.Scratch != "" {
 		scratch = map[string]any{"name": "scratch", "persistentVolumeClaim": map[string]any{"claimName": j.Scratch}}
 	}

@@ -117,7 +117,7 @@ hours by default); past it a message is held, the sender told why, until
 the owner lifts it (`dispatch lift SENDER`), which starts what was held.
 A wake the dispatcher sends because of an agent's act counts against
 the session whose act caused it (`counts_as`). That covers a forward to
-the session that took a task over, `task ask`, a parent's `task extend`,
+the session that took a task over, `task ask`, a parent's or a maker's `task extend`,
 a watch's notice, what a pod's `/v1/limited` tells past a session's
 first stop in five hours, and a timed message not sent. A wake it sends
 of its own accord is not counted, each with a bound of its own. A held
@@ -163,6 +163,9 @@ itself; a notice's task, which carries its words, shows them to the
 owner and those readers only. A reader reads from each of its pods by the pod's own token, a
 lifecycle pod's too, beside the token all agents share that a job's
 template gives it.
+While a maintenance window is open, the notices a planned stop explains
+are held and recorded with the window; one notice at its end (below,
+"Maintenance windows").
 (2026-11-25) Such a run has its agent's time limit (the Job's deadline,
 plus ten minutes; thirty minutes where there is none) and records its cost
 as `run.usage`, as a routine's run does.
@@ -326,6 +329,17 @@ the next as one's `SessionStart` hook records it, or after ninety seconds;
 one whose window is there already holds no place. What is not opened (its
 directory gone, no conversation in the home) is listed with why in the
 pod's log. `agent.reopen.atStart: false` opens none at the start.
+A session opened again so, by the pod's start or by the watcher for a
+message, on a conversation last written before this container started, is
+given a first prompt (ADR 0136, proposed): that the pod
+restarted at the container's start, that any background shell, monitor or
+watcher it started there is gone and its end will not wake it, that its
+timed messages, watches and child tasks are kept, and to check what it was
+waiting on and start again what it still needs (`dispatcher reopen --note`,
+which `agent-open --run` asks); not where a harness started in this
+container on it, which `--run` keeps by touching a file per session name
+as it starts one. A standing pod runs no supervisor, so its
+sessions have no registered commands to list.
 
 A session that does not hear is noticed (ADR
 0075, proposed). A pod's client
@@ -592,6 +606,51 @@ what else fills a node (homes past their claims, sessions' volumes, kept
 Jobs' pods, images, the registry, trials): the watch sees all that is on
 the kubelet's or the runtime's filesystem; the trim bounds only the caches.
 
+### Maintenance windows (ADR 0135, proposed)
+
+A planned stop (a deploy, the VM stopped to change it) ends every pod,
+and each Job that ends failed would be a notice. A window says the stop
+is planned: `dispatcher maintenance open 'REASON' --expected 10m` (the
+owner's, as `scripts/deploy.sh CONTEXT dispatch maintenance ...`, or his
+machine's, the host place's; never an agent in the cluster), `close
+['WHAT I SAW']` by its opener or the owner, `show [N]`. It is events in
+the log (`maintenance.opened`, `.closed`, `.settled`), made only through
+`/v1/maintenance` and its rules (nobody emits `maintenance.*`): one at a
+time; at most 30 minutes (the longest maintenance here, a deploy that
+restarts a standing pod with a large home, is about 22), its end fixed
+when it opens and never extended, closed as `cap` at it whatever
+happens (a dispatcher down past it closes it on return before reading
+what followed); none for an hour after one ends nor before it is
+settled, three in any 24 hours.
+
+While it is open, every failure is recorded as always; the notice of one
+a stop explains (a Job or pod that ended failed, a task whose Job's end
+was never heard or that did not start in time, a routine's session task
+that failed, a disk, sandbox or usage reading not taken, a missed run)
+is held when its own moment falls within the window, and recorded as
+`notice.withheld` with `window` and `event_seq`. Never held: messages to
+the owner, `notify-owner` calls (they do not pass through the notices),
+a model switched, a disk under a line, objects with no owner, and
+anything whose moment is before the window opened or after its end
+(but a Job running at its end that ended failed within the grace after
+it: the cluster marks a Job the stop killed failed only once it is
+back). At
+its end the owner gets one notice (within the 900 characters
+`notify-owner` takes): who, why, how long; how many failed and of what
+kind; how many came back as the dispatcher checked for itself (a task
+that runs or is done, a session with a pod again, a template's Job that
+succeeded since, a reading the reading job took since, a missed run
+run since, a missed schedule's latest tick's task running; a task that
+overran only when done or a new attempt has started since); the
+first few not back; and the command for the detail. What the closer
+says of the resumption is recorded as its word, never told as the
+dispatcher's. Fifteen minutes after the end (the longest start of a pod
+here), what has still not come back is told as it would have been, with
+a sentence naming the window, and the window is settled; nothing is held
+after. A real failure of a held kind is so told at most 45 minutes late.
+`carman top` shows an open window above every pane and first among what
+runs.
+
 ### The node's build slots (ADR 0133, proposed)
 
 A heavy command (a build, a type check, a lint, a test suite) takes one of
@@ -855,7 +914,13 @@ while it runs. The `Stop` hook asks the supervisor what else runs
 (background shells, async subagents, processes not registered) and blocks
 the stop once with the reason, then ends them, on record. A pod that went
 without saying so is found by a reconciler each minute and its session set
-hot (a turn it was in, failed); a turn cut by its pod's end (a drain, the
+hot (a turn it was in, failed); the commands it had registered that ran are
+put on record as ended, and the session is told by a message, which wakes
+it, which commands ended (each with when it started) and that any other
+background work there is gone, its timed messages, watches and child tasks
+kept (ADR 0136, proposed); a message that waited for the pod's
+wake, which ended without giving it, is lost as the wake's own is, and the
+session woken again with it; a turn cut by its pod's end (a drain, the
 Job's deadline) while the session goes on is reported failed by the
 supervisor. The reconciler also ends the pod an ended session still has,
 ten minutes after it ended (three after a hand-over, so that the next
@@ -991,8 +1056,10 @@ seconds, from the records alone:
   `backup.repository` and `backup.secret`), read back whole and compared
   with the volume, recorded (`Session.Cold`: repository, snapshot, bytes) and
   deleted. Without a backup store nothing goes cold. The read-back is a
-  `restic restore` into the Job's scratch directory (the root disk, room
-  for one copy of the volume at a time), every file's SHA-256 compared
+  `restic restore` into the Job's scratch directory (the root disk, its
+  size limit twice the volume's size; a read-back that would pass it, or
+  leave less than `sessions.tierScratchReserve` free on the disk, is not
+  started, and the copy is tried again later), every file's SHA-256 compared
   with the volume's, the restored tree then removed: restore fetches a
   pack's blobs together, where `restic dump` fetched each in a request of
   its own (hours for a volume of tens of thousands of files). A copy kept
@@ -1190,7 +1257,17 @@ owner told once with the status, when the task whose limit it is is
 top-level; waiting for its parent's session, told the same with what it
 has left to give, otherwise (`dispatcher task extend ID --budget N
 --deadline T --children N`, the owner, or a parent's session for its child
-from its own remainder; extending an ancestor whose limit held it sets it
+from its own remainder; a top-level task an agent made on the owner's
+behalf (`task create`, or its message made a task) is also given a later
+budget, within that agent's `addsBudget` as making it would be, or a later
+deadline, by any session of that agent but the task's own and those
+under it, the refusal naming the room left, the extension recorded as
+the agent's (`by_maker`) and its notice counted against the giving
+session; the agent's grant does not reset the count of hand-overs, and a
+task handed over as many times as the cap since it was last let go on is
+the owner's to let go on; the owner's notice at the limit names that agent; children,
+the owner's tasks, a queue item's and an attended agent's stay the
+owner's (ADR 0137, proposed); extending an ancestor whose limit held it sets it
 going too, carries a later deadline to the tasks that took the old one,
 and withdraws the requests it lifted),
 and then goes on the same way, or waits for room when the agent has as

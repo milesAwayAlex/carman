@@ -80,6 +80,9 @@ spec:
                 # termination message, before the deadline deletes the pod.
                 - name: SESSION_TIER_SECONDS
                   value: {{ .Values.sessions.tierDeadlineSeconds | quote }}
+                # What a read-back leaves free on the node's disk.
+                - name: SESSION_SCRATCH_RESERVE
+                  value: {{ .Values.sessions.tierScratchReserve | default "0" | quote }}
                 # What a cold copy leaves out: directories, by name.
                 {{- range .Values.sessions.coldExclude }}
                 {{- if or (not (regexMatch "^[A-Za-z0-9._@+-]+$" .)) (eq . ".") (eq . "..") }}
