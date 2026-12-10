@@ -141,18 +141,37 @@ will be told; and the command for the detail (`scripts/deploy.sh CONTEXT
 dispatch maintenance show N`, the notices' way of giving a link). It is
 of low importance when all came back or nothing failed, of normal
 importance otherwise, and kept within the 900 characters the
-installation's `notify-owner` takes.
+installation's `notify-owner` takes (counted here as bytes, which are
+never fewer than characters, so that it fits however the command
+counts).
 
 What came back is the dispatcher's own check, from its log and its
-tasks: a task that runs again or is done; a session's pod whose session
+tasks: a task that runs again or is done; a task that overran, only when
+it is done, or a new attempt of it started since and none has overrun
+since (the attempt that overran may still be the one running); a
+session's pod whose session
 has a pod again since (a task of the same session started: it was
 woken, or opened again); a Job without a task whose template has a Job
-that succeeded since (for one made by name alone, as a session's copy
-is, `OP-SESSION-SECONDS`, a Job of the same name less its number); a reading taken since by the reading job itself
-(`usage.observed` of its source, not the meter's, which any agent's call
-gives), or a watch whose place in the log says it reads again; a missed run, whose
-next tick runs as usual. A routine's failed task does not come back by
-itself.
+that succeeded since and did not start before the failed one (for one
+made by name alone, as a session's copy is, `OP-SESSION-SECONDS`, a Job
+of the same name less its number); a reading taken since by the reading
+job itself (`usage.observed` of its source, not the meter's, which any
+agent's call gives), or a watch whose place in the log says it reads
+again; a missed run, only when a Job of its CronJob started at or after
+the missed tick succeeded since (a tick missed and not run again is not
+back, whenever its next tick is: the nightly backup missed is told); a
+schedule's missed ticks, when the task the dispatcher submitted for the
+latest tick runs or is done. A routine's failed task does not come back
+by itself. A hold whose event the log does not have where the hold says
+is not back, and is told as such after the grace.
+
+What is held is what a stop explains by its kind and moment, not only
+what the stop caused: any Job of the namespace that ended failed in the
+window is held, whatever made it fail. The guard against hiding a
+failure that has nothing to do with the stop is the check above and the
+grace: one is told unless the dispatcher sees it back, so a real failure
+reads as back only when its task runs a new attempt, its session has a
+pod again or its kind has a Job that succeeded since.
 
 **After a grace of 15 minutes** from the end (the longest start of a pod
 here, so that what was started at the end has its full time), each held

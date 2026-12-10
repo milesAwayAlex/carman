@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"carman/internal/dispatch"
 	"carman/internal/dispatch/maintenance"
@@ -16,8 +17,9 @@ import (
 // not; after its grace, the notice of each that has still not come back,
 // as it would have gone.
 
-// Most is the most a notice's text may be: the installation's
-// notify-owner refuses more.
+// Most is the most a notice's text may be, in bytes: the installation's
+// notify-owner refuses more (counted as bytes here, which is never fewer
+// than characters).
 const Most = 900
 
 // summary is the notice at a window's end, from its maintenance.closed.
@@ -75,12 +77,22 @@ func (n *Notifier) summary(ctx context.Context, r dispatch.Record) (Notice, erro
 		no.Text += fmt.Sprintf(" While it was open %s failed (%s), and the notices were held. Back, as the dispatcher checked: %d. Not back yet: %s. What is not back by %s is told then as usual.",
 			many(len(held), "thing"), kinds(held), len(back), names(not, 3), at(w.GraceEnds()))
 	}
-	tail := fmt.Sprintf(" The detail: %s.", n.deploy("dispatch maintenance show "+w.ID))
-	if r := []rune(no.Text); len(r)+len([]rune(tail)) > Most {
-		no.Text = string(r[:Most-len([]rune(tail))-1]) + "…"
-	}
-	no.Text += tail
+	no.Text = fit(no.Text, fmt.Sprintf(" The detail: %s.", n.deploy("dispatch maintenance show "+w.ID)))
 	return no, nil
+}
+
+// fit is text cut so that with its tail it is within Most bytes, the tail
+// whole: bytes, not characters, as the smaller whatever notify-owner
+// counts; cut at a character's start, with "…" for what was cut.
+func fit(text, tail string) string {
+	if len(text)+len(tail) <= Most {
+		return text + tail
+	}
+	room := max(0, Most-len(tail)-len("…"))
+	for room > 0 && !utf8.RuneStart(text[room]) {
+		room--
+	}
+	return text[:room] + "…" + tail
 }
 
 // settle tells, once a closed window's grace has passed, what it held and
@@ -114,14 +126,18 @@ func (n *Notifier) settle(ctx context.Context) error {
 				continue
 			}
 			no, ok := n.Compose(ctx, h.Record)
+			if h.Missing {
+				title := h.Title
+				if title == "" {
+					title = "A held notice could not be checked"
+				}
+				no, ok = Notice{Title: line(title, 120), Urgency: "today", Importance: "normal", Event: h.Event,
+					Text: fmt.Sprintf("A notice about %s (%s) was held, and the event is not in the log where the hold says, so whether it came back could not be checked.", line(h.Event, 200), line(h.About, 60))}, true
+			}
 			if !ok {
 				continue
 			}
-			add := fmt.Sprintf(" (Held in maintenance window %s, and not back within %s of its end.)", w.ID, ago(maintenance.Grace))
-			if r := []rune(no.Text); len(r)+len([]rune(add)) > Most {
-				no.Text = string(r[:max(0, Most-len([]rune(add))-1)]) + "…"
-			}
-			no.Text += add
+			no.Text = fit(no.Text, fmt.Sprintf(" (Held in maintenance window %s, and not back within %s of its end.)", w.ID, ago(maintenance.Grace)))
 			if err := n.give(ctx, h.Record, no, giving{window: w.ID}); err != nil {
 				return err
 			}
@@ -149,8 +165,9 @@ func kinds(hs []maintenance.Held) string {
 		maintenance.KindSession:  {"session's task", "sessions' tasks"},
 		maintenance.KindReading:  {"reading", "readings"},
 		maintenance.KindSchedule: {"scheduled run", "scheduled runs"},
+		"":                       {"hold not checked", "holds not checked"},
 	}
-	order := []maintenance.Kind{maintenance.KindJob, maintenance.KindTask, maintenance.KindSession, maintenance.KindReading, maintenance.KindSchedule}
+	order := []maintenance.Kind{maintenance.KindJob, maintenance.KindTask, maintenance.KindSession, maintenance.KindReading, maintenance.KindSchedule, ""}
 	count := map[maintenance.Kind]int{}
 	for _, h := range hs {
 		count[h.Kind]++

@@ -360,8 +360,8 @@ func TestR10WhatAWindowExplains(t *testing.T) {
 
 // TestR10WhatCameBack: the dispatcher checks for itself: a task that runs
 // or is done, a session with a pod again, a Job of the template that
-// succeeded since, a reading taken since, a watch that reads again, a
-// missed run's next tick.
+// succeeded since, a reading taken since, a watch that reads again; not
+// a missed run that has not run since.
 func TestR10WhatCameBack(t *testing.T) {
 	ctx := context.Background()
 	at := t0.Add(3 * time.Minute)
@@ -424,7 +424,7 @@ func TestR10WhatCameBack(t *testing.T) {
 		{"a reading after which only the meter's came", usageLate, false, "no Job of agent-usage succeeded since"},
 		{"a session's copy made again by name", copyS5, true, "a Job of copy-s5 succeeded since"},
 		{"a session's copy not made again", copyS6, false, "no Job of copy-s6 succeeded since"},
-		{"a missed run", missed, true, "its next run is at its next tick"},
+		{"a missed run not run since", missed, false, "it has not run since"},
 		{"the disk watch reads again", unread, true, "it reads again"},
 		{"the sandbox watch still cannot", sandbox, false, "it still cannot read"},
 		{"a routine's failed task", routine, false, "does not run again by itself"},
@@ -438,5 +438,92 @@ func TestR10WhatCameBack(t *testing.T) {
 	late := jobOf("session-tier", "")
 	if b, _ := s.Came(ctx, late); b.Back {
 		t.Errorf("a copy that failed last: %+v", b)
+	}
+}
+
+// TestR10WhatIsNotBack: what the dispatcher has not seen come back is not
+// counted back: a missed run whose CronJob has not run since (or only a
+// Job that started before the tick); a missed schedule whose latest
+// tick's task has not run; a task that overran and runs no new attempt,
+// or overran again; a Job whose kind succeeded only in a Job that was
+// already running when it started.
+func TestR10WhatIsNotBack(t *testing.T) {
+	ctx := context.Background()
+	at := t0.Add(3 * time.Minute)
+	l := &memLog{tasks: map[string]dispatch.TaskStatus{}, marks: map[string][]byte{}}
+	s := service(l, &at)
+	tick := at.Add(-time.Minute)
+	before, after := tick.Add(-time.Hour), tick.Add(time.Minute)
+
+	backup := l.add(kube.TypeRunMissed, "agent-backup", tick, kube.RunMissed{CronJob: "agent-backup", Tick: tick})
+	l.add(kube.TypeJobEnded, "agent-backup", at.Add(time.Second), kube.JobEnded{Job: "agent-backup-1", Template: "agent-backup", Outcome: "succeeded", Started: &before})
+	dreamer := l.add(kube.TypeRunMissed, "agent-dreamer", tick, kube.RunMissed{CronJob: "agent-dreamer", Tick: tick})
+	l.add(kube.TypeJobEnded, "agent-dreamer", at.Add(2*time.Second), kube.JobEnded{Job: "agent-dreamer-2", Template: "agent-dreamer", Outcome: "succeeded", Started: &after})
+
+	missed := func(name string, state dispatch.State) dispatch.Record {
+		l.tasks[dispatch.ScheduledTaskID(name, tick)] = dispatch.TaskStatus{State: state}
+		return l.add(dispatch.TypeMissed, name, at, dispatch.Transition{Tick: &tick, Skipped: 2})
+	}
+	waits, runs := missed("nightly", dispatch.Pending), missed("hourly", dispatch.Running)
+
+	overran := func(id string, at time.Time) dispatch.Record {
+		return l.add(dispatch.TypeOverran, id, at, dispatch.Transition{Attempt: dispatch.AttemptName(id, 1)})
+	}
+	l.tasks["hung"] = dispatch.TaskStatus{State: dispatch.Running}
+	hung := overran("hung", at)
+	l.tasks["retried"] = dispatch.TaskStatus{State: dispatch.Running}
+	retried := overran("retried", at)
+	l.add(dispatch.TypeStarted, "retried", at.Add(time.Minute), dispatch.Transition{Attempt: dispatch.AttemptName("retried", 2)})
+	l.tasks["loops"] = dispatch.TaskStatus{State: dispatch.Running}
+	loops := overran("loops", at)
+	l.add(dispatch.TypeStarted, "loops", at.Add(time.Minute), dispatch.Transition{Attempt: dispatch.AttemptName("loops", 2)})
+	l.add(dispatch.TypeOverran, "loops", at.Add(2*time.Minute), dispatch.Transition{Attempt: dispatch.AttemptName("loops", 2)})
+	l.add(dispatch.TypeStarted, "loops", at.Add(3*time.Minute), dispatch.Transition{Attempt: dispatch.AttemptName("loops", 3)})
+	l.tasks["finished"] = dispatch.TaskStatus{State: dispatch.Done}
+	finished := overran("finished", at)
+
+	started := at.Add(-time.Minute)
+	earlier := at.Add(-time.Hour)
+	tier := l.add(kube.TypeJobEnded, "session-tier", at, kube.JobEnded{Job: "tier-1", Template: "session-tier", Outcome: "failed", Started: &started, Ended: at})
+	l.add(kube.TypeJobEnded, "session-tier", at.Add(time.Second), kube.JobEnded{Job: "tier-0", Template: "session-tier", Outcome: "succeeded", Started: &earlier})
+
+	for _, c := range []struct {
+		name string
+		r    dispatch.Record
+		back bool
+		how  string
+	}{
+		{"a missed run whose only success since started before the tick", backup, false, "it has not run since"},
+		{"a missed run run since", dreamer, true, "it has run since"},
+		{"a missed schedule whose latest task waits", waits, false, "its task is pending"},
+		{"a missed schedule whose latest task runs", runs, true, "its task runs again"},
+		{"an overran task with no attempt since", hung, false, "no attempt started since it overran"},
+		{"an overran task with a new attempt", retried, true, "a new attempt"},
+		{"an overran task that overran again", loops, false, "overran again since"},
+		{"an overran task done", finished, true, "its task is done"},
+		{"a Job whose kind succeeded only in one already running", tier, false, "no Job of session-tier succeeded since"},
+	} {
+		b, err := s.Came(ctx, c.r)
+		if err != nil || b.Back != c.back || !strings.Contains(b.How, c.how) {
+			t.Errorf("%s: %+v %v", c.name, b, err)
+		}
+	}
+}
+
+// TestR10AHoldWhoseEventIsGoneIsNotDropped: a hold of the window whose
+// event the log does not have where it says is listed, not back.
+func TestR10AHoldWhoseEventIsGoneIsNotDropped(t *testing.T) {
+	ctx := context.Background()
+	now := t0
+	l := &memLog{tasks: map[string]dispatch.TaskStatus{}, marks: map[string][]byte{}}
+	s := service(l, &now)
+	w, err := s.Open(ctx, "owner", "", "a deploy", 10*time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.add(TypeWithheld, "x", now, map[string]any{"title": "agent-x failed", "event": "job.ended/agent-x/1", "about": kube.TypeJobEnded, "window": w.ID, "event_seq": 99})
+	held, err := s.Held(ctx, w)
+	if err != nil || len(held) != 1 || held[0].Back.Back || !held[0].Missing || held[0].Event != "job.ended/agent-x/1" || held[0].Title != "agent-x failed" {
+		t.Fatalf("held: %+v %v", held, err)
 	}
 }

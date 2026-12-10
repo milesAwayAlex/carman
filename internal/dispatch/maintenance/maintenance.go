@@ -513,9 +513,9 @@ type Back struct {
 
 // Came checks whether what the event r says failed has come back: a task
 // that runs or is done, a session with a pod again, a Job of the same
-// template that succeeded since, a reading taken since, a schedule that
-// ran since. What a missed run is: it does not come back; its next tick
-// runs as usual, and is counted back.
+// template that succeeded since, a reading taken since, a missed run
+// that ran since, a missed schedule whose latest tick's task runs or is
+// done, an attempt that overran followed by a new one (overranBack).
 func (s *Service) Came(ctx context.Context, r dispatch.Record) (Back, error) {
 	kind, _, ok := s.Explained(r)
 	if !ok {
@@ -548,27 +548,41 @@ func (s *Service) Came(ctx context.Context, r dispatch.Record) (Back, error) {
 		}
 		ok, err := s.after(ctx, r.Seq, []string{kube.TypeJobEnded}, func(x dispatch.Record) bool {
 			var k kube.JobEnded
-			return json.Unmarshal(x.Data, &k) == nil && k.Outcome == "succeeded" && kind(k) == kind(j)
+			// One that was already running when the failed one started
+			// is not it made again.
+			return json.Unmarshal(x.Data, &k) == nil && k.Outcome == "succeeded" && kind(k) == kind(j) &&
+				(j.Started == nil || k.Started == nil || !k.Started.Before(*j.Started))
 		})
 		if ok {
 			return Back{Back: true, How: "a Job of " + kind(j) + " succeeded since"}, err
 		}
 		return Back{How: "no Job of " + kind(j) + " succeeded since"}, err
-	case dispatch.TypeOverran, dispatch.TypeNotStarted:
+	case dispatch.TypeNotStarted:
 		return s.taskBack(ctx, r.Seq, r.Subject)
+	case dispatch.TypeOverran:
+		return s.overranBack(ctx, r)
 	case kube.TypeRunMissed:
+		// Back only when a run of it succeeded since: a tick missed and
+		// never run again is not back, whenever its next tick is.
 		var m kube.RunMissed
 		_ = json.Unmarshal(r.Data, &m)
 		ok, err := s.after(ctx, r.Seq, []string{kube.TypeJobEnded}, func(x dispatch.Record) bool {
 			var k kube.JobEnded
-			return json.Unmarshal(x.Data, &k) == nil && k.Template == m.CronJob && k.Outcome == "succeeded"
+			return json.Unmarshal(x.Data, &k) == nil && k.Template == m.CronJob && k.Outcome == "succeeded" &&
+				(k.Started == nil || !k.Started.Before(m.Tick))
 		})
 		if ok || err != nil {
 			return Back{Back: ok, How: "it has run since"}, err
 		}
-		return Back{Back: true, How: "its next run is at its next tick"}, nil
+		return Back{How: "it has not run since"}, nil
 	case dispatch.TypeMissed:
-		return Back{Back: true, How: "the latest tick ran when the dispatcher came back"}, nil
+		// The dispatcher submitted the latest tick's task when it came
+		// back: back when that task runs or is done.
+		var tr dispatch.Transition
+		if json.Unmarshal(r.Data, &tr) != nil || tr.Tick == nil {
+			return Back{How: "the missed event names no tick"}, nil
+		}
+		return s.taskBack(ctx, r.Seq, dispatch.ScheduledTaskID(r.Subject, *tr.Tick))
 	case disk.TypeUnread:
 		return s.readsAgain(ctx, disk.MarkName)
 	case owners.TypeUnread:
@@ -576,6 +590,44 @@ func (s *Service) Came(ctx context.Context, r dispatch.Record) (Back, error) {
 	}
 	// A session's task that ended failed does not come back by itself.
 	return Back{How: "a failed task does not run again by itself"}, nil
+}
+
+// overranBack: an attempt that overran is back when its task is done, or
+// when a later attempt of it started since and none has overrun since. A
+// task that runs is not enough: the attempt that overran may still be the
+// one running, and one that overruns again is not back.
+func (s *Service) overranBack(ctx context.Context, r dispatch.Record) (Back, error) {
+	id := r.Subject
+	var o dispatch.Transition
+	_ = json.Unmarshal(r.Data, &o)
+	again, err := s.after(ctx, r.Seq, []string{dispatch.TypeOverran}, func(x dispatch.Record) bool { return x.Subject == id })
+	if err != nil {
+		return Back{}, err
+	}
+	if again {
+		return Back{How: "its task overran again since"}, nil
+	}
+	st, err := s.Log.Explain(ctx, id)
+	if errors.Is(err, dispatch.ErrNotFound) {
+		return Back{How: "the dispatcher has no such task"}, nil
+	}
+	if err != nil {
+		return Back{}, err
+	}
+	if st.State == dispatch.Done {
+		return Back{Back: true, How: "its task is done"}, nil
+	}
+	if st.State != dispatch.Running {
+		return s.taskBack(ctx, r.Seq, id)
+	}
+	started, err := s.after(ctx, r.Seq, []string{dispatch.TypeStarted}, func(x dispatch.Record) bool {
+		var t dispatch.Transition
+		return x.Subject == id && json.Unmarshal(x.Data, &t) == nil && (o.Attempt == "" || t.Attempt != o.Attempt)
+	})
+	if started {
+		return Back{Back: true, How: "its task runs again, a new attempt"}, err
+	}
+	return Back{How: "its task runs no attempt started since it overran"}, err
 }
 
 // taskBack: the task runs or is done, or, for a session's task, a task of
@@ -680,6 +732,9 @@ type Held struct {
 	// What is what failed, in a few words: the Job, the session's pod,
 	// the task, the reading.
 	What string `json:"what"`
+	// Missing: the event it is about is not in the log where the hold
+	// says; it is not back, and is told as such.
+	Missing bool `json:"missing,omitempty"`
 	Back
 	// Record is the event itself.
 	Record dispatch.Record `json:"-"`
@@ -704,14 +759,21 @@ func (s *Service) Held(ctx context.Context, w Window) ([]Held, error) {
 			}
 			// Not a notice told after the grace (recorded withheld while
 			// notices are off): the hold is the record.
-			if json.Unmarshal(r.Data, &g) != nil || g.Window != w.ID || g.EventSeq <= 0 || g.After {
+			if json.Unmarshal(r.Data, &g) != nil || g.Window != w.ID || g.After {
 				continue
 			}
-			orig, err := s.Log.EventsOfTypes(ctx, g.EventSeq-1, []string{g.About}, 1)
-			if err != nil {
-				return nil, err
+			var orig []dispatch.Record
+			if g.EventSeq > 0 {
+				if orig, err = s.Log.EventsOfTypes(ctx, g.EventSeq-1, []string{g.About}, 1); err != nil {
+					return nil, err
+				}
 			}
 			if len(orig) == 0 || orig[0].ID != g.Event {
+				// A hold whose event cannot be found is not back: it is
+				// told, as what it is, rather than dropped.
+				out = append(out, Held{Event: g.Event, About: g.About, Title: g.Title, What: "the event " + g.Event, Missing: true,
+					Back:   Back{How: "the event it is about is not in the log"},
+					Record: dispatch.Record{Seq: g.EventSeq, Event: dispatch.Event{ID: g.Event, Type: g.About}}})
 				continue
 			}
 			h := Held{Event: g.Event, About: g.About, Title: g.Title, Record: orig[0]}

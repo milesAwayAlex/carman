@@ -605,8 +605,9 @@ its end the owner gets one notice (within the 900 characters
 `notify-owner` takes): who, why, how long; how many failed and of what
 kind; how many came back as the dispatcher checked for itself (a task
 that runs or is done, a session with a pod again, a template's Job that
-succeeded since, a reading the reading job took since, a missed run's
-next tick); the
+succeeded since, a reading the reading job took since, a missed run
+run since, a missed schedule's latest tick's task running; a task that
+overran only when done or a new attempt has started since); the
 first few not back; and the command for the detail. What the closer
 says of the resumption is recorded as its word, never told as the
 dispatcher's. Fifteen minutes after the end (the longest start of a pod

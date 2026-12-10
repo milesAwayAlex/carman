@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"carman/internal/dispatch"
 	"carman/internal/dispatch/disk"
@@ -366,5 +367,56 @@ func TestR10TheNoticeAtTheEndIsShort(t *testing.T) {
 	got := l.sent(0)
 	if len(got) != 1 || len([]rune(got[0].Text)) > Most || !strings.Contains(got[0].Text, "and 37 more") || !strings.HasSuffix(got[0].Text, "dispatch maintenance show 1.") {
 		t.Fatalf("%d notices; the one at the end, %d characters: %s", len(got), len([]rune(got[0].Text)), got[0].Text)
+	}
+}
+
+// TestR10ANoticeFitsInBytes: the limit is kept in bytes, so that a text
+// of characters wider than a byte fits whatever notify-owner counts, and
+// is cut at a character's start.
+func TestR10ANoticeFitsInBytes(t *testing.T) {
+	tail := " The detail: x."
+	got := fit(strings.Repeat("é", Most), tail)
+	if len(got) > Most || !utf8.ValidString(got) || !strings.HasSuffix(got, "…"+tail) {
+		t.Fatalf("%d bytes, valid %v: %q", len(got), utf8.ValidString(got), got[len(got)-40:])
+	}
+	if short := fit("short", tail); short != "short"+tail {
+		t.Errorf("a short text: %q", short)
+	}
+}
+
+// TestR10AHoldWhoseEventIsGoneIsTold: a hold whose event the log no
+// longer has where the hold says is not back, and is told after the
+// grace rather than dropped.
+func TestR10AHoldWhoseEventIsGoneIsTold(t *testing.T) {
+	ctx := context.Background()
+	l, n, svc, now := windowed(t)
+	*now = w0
+	w, err := svc.Open(ctx, "place/host", "", "a deploy", 10*time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.add(TypeWithheld, "x", w0.Add(time.Minute), map[string]any{"title": "agent-x failed", "event": "job.ended/agent-x/7", "about": kube.TypeJobEnded, "window": w.ID, "event_seq": 999})
+	*now = w0.Add(5 * time.Minute)
+	if _, err := svc.Close(ctx, "place/host", false, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := n.Pass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if end := l.sent(0); len(end) != 1 || !strings.Contains(end[0].Title, "1 not back yet") {
+		t.Fatalf("at the end: %+v", end)
+	}
+	*now = w0.Add(5*time.Minute + maintenance.Grace)
+	for range 2 {
+		if err := n.Pass(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	after := l.sent(1)
+	if len(after) != 1 || after[0].Title != "agent-x failed" || !strings.Contains(after[0].Text, "not in the log") || !strings.Contains(after[0].Text, "Held in maintenance window 1") {
+		t.Fatalf("after the grace: %+v", after)
+	}
+	if w, _, _ := svc.Window(ctx, w.ID); w.Settled == nil || len(w.Settled.Told) != 1 {
+		t.Errorf("settled: %+v", w.Settled)
 	}
 }
