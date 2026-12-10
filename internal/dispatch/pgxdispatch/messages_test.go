@@ -649,7 +649,7 @@ func TestR2NoticesAnAgentsCommandCausesAreCounted(t *testing.T) {
 	// session not running: a run each, until each side's count is spent.
 	for i := range 3 {
 		for _, who := range []string{"session/sess-kid", "session/sess-parent"} {
-			held, err := s.FromDispatcherFor(ctx, "agent/trial", "an ask, or an extend", who)
+			held, err := s.FromDispatcherFor(ctx, "agent/trial", "an ask, or an extend", who, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -119,7 +119,11 @@ func noticeLine(r api.Record) string {
 			why += " (" + b.Event + ")"
 		}
 	}
-	return fmt.Sprintf("%s  %s  raised by %s, on %s: %s", when, word, orNone(g.RaisedBy), orNone(why), oneLine(g.Title, 120))
+	line := fmt.Sprintf("%s  %s  raised by %s, on %s: %s", when, word, orNone(g.RaisedBy), orNone(why), oneLine(g.Title, 120))
+	if g.Damped != "" {
+		line += " (withheld as " + g.Damped + ")"
+	}
+	return line
 }
 
 func short(id string) string {

@@ -258,6 +258,7 @@ func (s *Service) Ask(ctx context.Context, c message.Caller, session, id string,
 		return "", fmt.Errorf("%w: what you say is at most 8 KiB; put more in a file in /session/work and name it", ErrInvalid)
 	}
 	var to, body string
+	var ask *message.Ask
 	_, err = s.act(ctx, id, func(tx Tx, t *Task) (string, map[string]any, error) {
 		if Finished(t.State) {
 			return "", nil, fmt.Errorf("%w: task %s is %s", ErrInvalid, t.ID, t.State)
@@ -295,13 +296,14 @@ func (s *Service) Ask(ctx context.Context, c message.Caller, session, id string,
 			fmt.Fprintf(&b, "To give it: dispatcher task extend %s %s (a budget is its whole new budget). To say no, or what instead: dispatcher send session/%s 'WHY'.", t.ID, m.flags(), session)
 		}
 		body = b.String()
+		ask = &message.Ask{Task: t.ID, Title: t.Title, Session: a.session, What: m.words(), Flags: m.flags(), Words: why}
 		return TaskAsked, map[string]any{"to": to, "budget": m.Budget, "deadline": m.Deadline, "children": m.Children, "hard": m.Hard, "session": session}, nil
 	})
 	if err != nil {
 		return "", err
 	}
 	if s.Tell != nil {
-		held, err := s.tellFor(ctx, to, body, message.SessionAddress(a.session))
+		held, err := s.tellFor(ctx, to, body, message.SessionAddress(a.session), ask)
 		if err == nil && held != "" {
 			// Held: not counted as asked, so it may be said again at once.
 			if _, e := s.act(ctx, id, func(_ Tx, t *Task) (string, map[string]any, error) {
@@ -507,7 +509,7 @@ func (s *Service) tellGiven(ctx context.Context, t Task, by, as string, m More) 
 		return ""
 	}
 	body := fmt.Sprintf("Task %s was given %s by %s. Go on with it.", t.ID, m.words(), by)
-	held, err := s.tellFor(ctx, message.SessionAddress(ss.ID), body, as)
+	held, err := s.tellFor(ctx, message.SessionAddress(ss.ID), body, as, nil)
 	if err != nil {
 		s.log("a session was not told what its task was given", "task", t.ID, "error", err)
 	}
@@ -516,9 +518,9 @@ func (s *Service) tellGiven(ctx context.Context, t Task, by, as string, m More) 
 
 // tellFor tells as Tell does, a run it starts counted against as where
 // TellFor is set and as is said; it says why the limit held it, or "".
-func (s *Service) tellFor(ctx context.Context, to, body, as string) (string, error) {
+func (s *Service) tellFor(ctx context.Context, to, body, as string, ask *message.Ask) (string, error) {
 	if s.TellFor != nil && as != "" {
-		return s.TellFor(ctx, to, body, as)
+		return s.TellFor(ctx, to, body, as, ask)
 	}
 	return "", s.Tell(ctx, to, body)
 }

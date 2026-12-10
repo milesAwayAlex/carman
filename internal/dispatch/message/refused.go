@@ -259,9 +259,10 @@ func (s *Service) FromDispatcher(ctx context.Context, to, body string, because C
 // FromDispatcherFor sends a message from the dispatcher that an agent's
 // own command caused: a run it starts counts against countsAs, that
 // command's session (ADR 0120). It says why the limit
-// held it, or "", for the command's answer.
-func (s *Service) FromDispatcherFor(ctx context.Context, to, body, countsAs string) (string, error) {
-	detail, err := s.routeFromDispatcher(ctx, Message{To: to, Body: body, CountsAs: countsAs}, Cause{})
+// held it, or "", for the command's answer. An ask for more goes in parts
+// too (Asks), for the owner's notice of it.
+func (s *Service) FromDispatcherFor(ctx context.Context, to, body, countsAs string, ask *Ask) (string, error) {
+	detail, err := s.routeFromDispatcher(ctx, Message{To: to, Body: body, CountsAs: countsAs, Asks: ask}, Cause{})
 	if err != nil {
 		return "", err
 	}

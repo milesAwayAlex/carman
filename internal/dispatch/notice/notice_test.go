@@ -65,6 +65,16 @@ func (f *fakeLog) Last(context.Context, string, int) ([]dispatch.Record, error) 
 	return f.recs[len(f.recs)-1:], nil
 }
 
+func (f *fakeLog) Before(_ context.Context, typ, subject string, before int64, n int) ([]dispatch.Record, error) {
+	var out []dispatch.Record
+	for i := len(f.recs) - 1; i >= 0 && len(out) < n; i-- {
+		if r := f.recs[i]; r.Seq < before && r.Type == typ && r.Subject == subject {
+			out = append(out, r)
+		}
+	}
+	return out, nil
+}
+
 func (f *fakeLog) withheld() []Notice {
 	var out []Notice
 	for _, r := range f.recs {
@@ -585,3 +595,151 @@ func TestR10_ANoticeThatDidNotGoOutIsLoggedOnce(t *testing.T) {
 		t.Errorf("%d attempts warned of, %d notices logged as not gone out, %d notices; log:\n%s", warned, failed, len(f.withheld()), out.String())
 	}
 }
+
+// TestR10AnAskForMoreSaysWhatItNeeds: the notice of a task's ask for more
+// says what is asked, the asker's own words (cut short to fit), the
+// owner's command that gives it and how to say no, within notify-owner's
+// 900 characters; it is a shape of its own, and a sender's message that
+// claims to be an ask keeps the shape of any message.
+func TestR10AnAskForMoreSaysWhatItNeeds(t *testing.T) {
+	n := &Notifier{Context: "CTX", Namespace: "ns"}
+	compose := func(from string, ask message.Ask) Notice {
+		t.Helper()
+		data, _ := json.Marshal(message.Message{ID: "m7", From: from, Agent: from, To: "owner",
+			Body: "Session x of task t1 (title) asks for more: 2 children on the strongest model.\n\nIn its words:\n...", Asks: &ask})
+		no, ok := n.Compose(context.Background(), dispatch.Record{Event: dispatch.Event{ID: "message.sent/m7", Type: TypeMessage, Subject: "m7", Data: data}})
+		if !ok {
+			t.Fatal("an ask to the owner is a notice")
+		}
+		return no
+	}
+	sess := "83734c95-1673-4ed2-8846-6f52fb9d7ad6"
+	ask := message.Ask{Task: "t1210-2028-5540c5d4", Title: "Notices: an ask says what it needs", Session: sess,
+		What: "2 children on the strongest model", Flags: "--strongest 2", Words: "Done: the data on both stores. Left: which one to keep, which I cannot decide."}
+	no := compose("dispatcher", ask)
+	for _, want := range []string{
+		"Task t1210-2028-5540c5d4 asks for more: 2 children on the strongest model",
+		"Session 83734c95 of task t1210-2028-5540c5d4 (Notices: an ask says what it needs) asks for 2 children on the strongest model.",
+		"In its words: Done: the data on both stores. Left: which one to keep, which I cannot decide.",
+		"To give it: scripts/deploy.sh CTX dispatch task extend t1210-2028-5540c5d4 --strongest 2\n",
+		"To say no, or what instead: scripts/deploy.sh CTX dispatch send session/" + sess + " 'WHY'",
+		"scripts/deploy.sh CTX dispatch message m7",
+	} {
+		if !strings.Contains(no.Title+"\n"+no.Text, want) {
+			t.Errorf("the ask's notice lacks %q:\n%s\n%s", want, no.Title, no.Text)
+		}
+	}
+	if strings.Contains(no.Text, "All of it: ") || strings.Contains(no.Text, "dispatch reply") {
+		t.Errorf("the ask's notice has the shape of any message: %q", no.Text)
+	}
+	// A budget says it is the whole new budget; long words are cut short,
+	// and the commands stay whole.
+	ask.Flags, ask.What = "--budget 40000000", "a budget of 40000000 weighted tokens"
+	ask.Words = strings.Repeat("Done: a part of the work, and more of it. ", 200) + "THE END"
+	no = compose("dispatcher", ask)
+	if c := len([]rune(no.Text)); c > MaxText {
+		t.Errorf("the ask's notice is %d characters, more than %d", c, MaxText)
+	}
+	if !strings.Contains(no.Text, "In its words: Done: a part of the work") || !strings.Contains(no.Text, "…\n\nTo give it: ") || strings.Contains(no.Text, "THE END") {
+		t.Errorf("long words are not cut short: %q", no.Text)
+	}
+	if !strings.Contains(no.Text, "dispatch task extend t1210-2028-5540c5d4 --budget 40000000 (a budget is its whole new budget)") {
+		t.Errorf("the command that gives a budget: %q", no.Text)
+	}
+	// Only the dispatcher carries an ask.
+	no = compose("session/s1", ask)
+	if !strings.Contains(no.Text, "All of it: ") || strings.Contains(no.Text, "task extend") {
+		t.Errorf("a sender's claimed ask has the ask's shape: %q", no.Text)
+	}
+}
+
+// TestR10AOneOffFailureOfAFrequentScheduleIsWithheld: a scheduled Job's
+// failure is told when the same schedule's or CronJob's run before failed
+// too, or when it runs less often than every six hours; the first failure
+// of one that runs more often is recorded as withheld, with why. A Job of
+// no schedule (by hand, or a task of no schedule's) is told at once, and
+// the attempts of one scheduled task are one run.
+func TestR10AOneOffFailureOfAFrequentScheduleIsWithheld(t *testing.T) {
+	ctx := context.Background()
+	f := &fakeLog{}
+	n := &Notifier{Log: f, Enabled: true, Class: "notify", Context: "CTX", Namespace: "ns", Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	n.Pass(ctx)
+	at := func(h, m int) *time.Time {
+		x := time.Date(2026, 12, 10, h, m, 0, 0, time.UTC)
+		return &x
+	}
+	end := func(template, job, by, task, outcome string, started *time.Time) {
+		f.add(kube.TypeJobEnded, template, kube.JobEnded{Job: job, Template: template, By: by, Task: task, Attempt: map[bool]string{true: "a1"}[task != ""],
+			Outcome: outcome, Reason: map[bool]string{true: "BackoffLimitExceeded"}[outcome == "failed"], Started: started, Ended: started.Add(time.Minute)})
+	}
+	told := func() []string {
+		t.Helper()
+		if err := n.Pass(ctx); err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, s := range f.submitted {
+			p, _ := kube.ParsePayload(s.Payload)
+			out = append(out, p.Env["TASK_TITLE"])
+		}
+		f.submitted = nil
+		return out
+	}
+	// The hourly tool cache: its first failure is withheld, its second in
+	// a row is told; a success between starts the count again.
+	end("tool-cache", "tool-cache-1", "cronjob", "", "succeeded", at(18, 0))
+	end("tool-cache", "tool-cache-2", "cronjob", "", "failed", at(19, 0))
+	if got := told(); len(got) != 0 {
+		t.Fatalf("an hourly CronJob's first failure is told: %q", got)
+	}
+	var g Given
+	for _, r := range f.recs {
+		if r.Type == TypeWithheld {
+			json.Unmarshal(r.Data, &g)
+		}
+	}
+	if g.Title != "tool-cache failed" || !strings.Contains(g.Damped, "the first failure in a row of the CronJob tool-cache") ||
+		!strings.Contains(g.Damped, "tool-cache-1") || !strings.Contains(g.Damped, "told if the next run fails too") {
+		t.Errorf("the withheld failure is recorded as %+v", g)
+	}
+	end("tool-cache", "tool-cache-3", "cronjob", "", "failed", at(20, 0))
+	if got := told(); !slices.Equal(got, []string{"tool-cache failed"}) {
+		t.Errorf("an hourly CronJob's second failure in a row: told %q", got)
+	}
+	// A nightly backup is told at its first failure, as is a CronJob's
+	// first run, with none before it to say how often it runs.
+	end("backup", "backup-1", "cronjob", "", "succeeded", at(2, 0))
+	f.recs[len(f.recs)-1].Data, _ = json.Marshal(kube.JobEnded{Job: "backup-1", Template: "backup", By: "cronjob", Outcome: "succeeded", Started: ptr(at(2, 0).Add(-24 * time.Hour))})
+	end("backup", "backup-2", "cronjob", "", "failed", at(2, 0))
+	end("new", "new-1", "cronjob", "", "failed", at(20, 5))
+	if got := told(); !slices.Equal(got, []string{"backup failed", "new failed"}) {
+		t.Errorf("a nightly and a first run's failure: told %q", got)
+	}
+	// A Job started by hand from a CronJob, and a task of no schedule's,
+	// are told at once.
+	end("warm", "warm-1", "cronjob", "", "succeeded", at(20, 0))
+	end("warm", "warm-manual-1", "by-hand", "", "failed", at(20, 10))
+	end("warm", "warm-x", "dispatcher", "warm-now", "failed", at(20, 12))
+	if got := told(); !slices.Equal(got, []string{"warm failed", "warm failed"}) {
+		t.Errorf("one-off failures: told %q", got)
+	}
+	// A schedule of the dispatcher's: two failed attempts of one tick are
+	// one run, withheld; the next tick's failure is the second in a row.
+	end("agent-warm", "agent-warm-1", "dispatcher", "warm@2026-12-10T18:00:00Z", "succeeded", at(18, 0))
+	end("agent-warm", "agent-warm-2", "dispatcher", "warm@2026-12-10T20:00:00Z", "failed", at(20, 0))
+	end("agent-warm", "agent-warm-3", "dispatcher", "warm@2026-12-10T20:00:00Z", "failed", at(20, 2))
+	if got := told(); len(got) != 0 {
+		t.Fatalf("a schedule's first failed tick is told: %q", got)
+	}
+	end("agent-warm", "agent-warm-4", "dispatcher", "warm@2026-12-10T22:00:00Z", "failed", at(22, 0))
+	if got := told(); !slices.Equal(got, []string{"agent-warm failed"}) {
+		t.Errorf("a schedule's second failed tick: told %q", got)
+	}
+	// Another schedule of the same class is not the run before.
+	end("agent-warm", "agent-warm-5", "dispatcher", "other@2026-12-10T22:30:00Z", "failed", at(22, 30))
+	if got := told(); !slices.Equal(got, []string{"agent-warm failed"}) {
+		t.Errorf("another schedule's first run: told %q", got)
+	}
+}
+
+func ptr(t time.Time) *time.Time { return &t }

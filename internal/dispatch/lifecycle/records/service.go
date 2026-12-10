@@ -105,9 +105,10 @@ type Service struct {
 	Tell func(ctx context.Context, to, body string) error
 	// TellFor sends as Tell does, a notice an agent's own command caused
 	// (an ask, a parent's extend): a run it starts counts against countsAs
-	// (ADR 0120). It says why the limit held it, or "".
+	// (ADR 0120). It says why the limit held it, or "". An ask carries
+	// itself in parts too, for the owner's notice of it; nil otherwise.
 	// Nil: Tell, counted against nobody.
-	TellFor func(ctx context.Context, to, body, countsAs string) (string, error)
+	TellFor func(ctx context.Context, to, body, countsAs string, ask *message.Ask) (string, error)
 	// TellIfRunning sends a message from the dispatcher that never waits:
 	// a top-level task's end to the session that made it, or added its
 	// item (ADR 0117). One not running is not told. Nil tells nobody.

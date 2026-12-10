@@ -149,6 +149,22 @@ type Message struct {
 	Root *Request `json:"root,omitempty"`
 	// Timed: sent at the time its sender asked for (ADR 0074).
 	Timed bool `json:"timed,omitempty"`
+	// Asks, on the dispatcher's message that carries a task's ask for
+	// more (dispatcher task ask), is that ask in parts, for the owner's
+	// notice of it. Only the dispatcher sets it.
+	Asks *Ask `json:"asks,omitempty"`
+}
+
+// Ask is a task's ask for more in parts: the task, the session that
+// asked, what it asks in words and as the flags of task extend that give
+// it, and its own words of why.
+type Ask struct {
+	Task    string `json:"task"`
+	Title   string `json:"title,omitempty"`
+	Session string `json:"session"`
+	What    string `json:"what"`
+	Flags   string `json:"flags"`
+	Words   string `json:"words,omitempty"`
 }
 
 // StartsUnderGrant says whether a message, to a lifecycle agent by name,

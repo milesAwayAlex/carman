@@ -270,7 +270,7 @@ func TestR7ASessionAsksForMore(t *testing.T) {
 func TestR2AnAskAndAnExtendAreCountedAgainstTheirSession(t *testing.T) {
 	s, _, _, tl := newService(t)
 	var counted []string
-	s.TellFor = func(ctx context.Context, to, body, as string) (string, error) {
+	s.TellFor = func(ctx context.Context, to, body, as string, _ *message.Ask) (string, error) {
 		counted = append(counted, to+" as "+as)
 		return "", tl.tell(ctx, to, body)
 	}
@@ -299,13 +299,47 @@ func TestR2AnAskAndAnExtendAreCountedAgainstTheirSession(t *testing.T) {
 	}
 }
 
+// An ask carries itself in parts to whoever is told (the owner's notice
+// is made of them): the task, the asking session, what it asks in words
+// and as the flags of task extend that give it, and its words; an extend
+// carries none.
+func TestR2AnAskCarriesWhatTheOwnersNoticeNeeds(t *testing.T) {
+	s, _, _, tl := newService(t)
+	var asks []*message.Ask
+	s.TellFor = func(ctx context.Context, to, body, as string, ask *message.Ask) (string, error) {
+		asks = append(asks, ask)
+		return "", tl.tell(ctx, to, body)
+	}
+	ctx := context.Background()
+	pa := agent("platform")
+	root := must[Task](t)(s.Create(ctx, owner, NewTask{Title: "root", Done: "d", Agent: "platform", Budget: 10_000}))
+	rs := running(t, s, root, "vol-r")
+	if to := must[string](t)(s.Ask(ctx, pa, rs.ID, root.ID, More{Hard: 2}, "Done: the data. Left: which store to keep.")); to != message.Owner {
+		t.Fatalf("the ask went to %s", to)
+	}
+	k := must[Task](t)(child(t, s, root, "k", NewTask{Budget: 1000}))
+	ks := running(t, s, k, "vol-k")
+	must[string](t)(s.Ask(ctx, pa, ks.ID, k.ID, More{Budget: 2000}, "Left: the tests."))
+	must[Task](t)(s.Grant(ctx, pa, rs.ID, k.ID, More{Budget: 2000}))
+	if len(asks) != 3 || asks[2] != nil {
+		t.Fatalf("told with %+v", asks)
+	}
+	want := message.Ask{Task: root.ID, Title: "root", Session: rs.ID, What: "2 children on the strongest model", Flags: "--strongest 2", Words: "Done: the data. Left: which store to keep."}
+	if asks[0] == nil || *asks[0] != want {
+		t.Errorf("the owner's ask: %+v, want %+v", asks[0], want)
+	}
+	if a := asks[1]; a == nil || a.Task != k.ID || a.Flags != "--budget 2000" || a.Session != ks.ID {
+		t.Errorf("the parent's ask: %+v", a)
+	}
+}
+
 // A held ask, and a held extend, are said in the command's answer; a held
 // ask is not counted as asked, so it may be said again at once (ADR
 // 0120).
 func TestR2AHeldAskOrExtendIsSaid(t *testing.T) {
 	s, m, _, tl := newService(t)
 	const why = "session/x has started 24 runs by messages; it starts when the owner lifts the limit (dispatch lift session/x)"
-	s.TellFor = func(ctx context.Context, to, body, as string) (string, error) {
+	s.TellFor = func(ctx context.Context, to, body, as string, _ *message.Ask) (string, error) {
 		return why, tl.tell(ctx, to, body)
 	}
 	ctx := context.Background()
