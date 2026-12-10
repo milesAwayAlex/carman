@@ -433,7 +433,8 @@ Built so far:
   `carman top`.
   A task records whose words it traces to (ADR new-root-giver,
   proposed): from the caller's token and what began the turn of the
-  session that made it (typed at a terminal he asked to go to, a
+  session that made it (typed at a terminal he asked to go to, whose
+  `carman go` said the key that submitted it, a
   message and from whom, a queue item, a routine), the latest cause
   that is not the owner's winning; a wake that is not his (a child's
   end, the dispatcher's word, the session's own reminder or command)

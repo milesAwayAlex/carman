@@ -1,6 +1,6 @@
 # new-root-giver: A task records whose words it traces to, from what began the turn that made it
 
-Status: Proposed (2026-12-09; revised 2026-12-10 after its reviews). Adds to ADR 0091 (who opened a session),
+Status: Proposed (2026-12-09; revised 2026-12-10 after its reviews and its re-review). Adds to ADR 0091 (who opened a session),
 ADR 0104 and 0118 (going into a session of a task; the owner's
 conversations) and ADR 0117 (a task made of a message, an item an agent
 added). Changes no rule of theirs.
@@ -40,6 +40,12 @@ at e9863c0:
   conversation): the owner or his machine. The pod then reports that a
   terminal opened (`attached`) and that he left (`left`); the pod's word
   says only that one opened, not whose it is.
+- How he is at a session's terminal: `carman go`, on his machine with
+  his token, runs `kubectl exec -it` into the pod, where `agent-view`
+  attaches to the pod's tmux session, whose window runs the harness.
+  Every byte he types passes through his machine before the pod; the
+  harness's `UserPromptSubmit` hook, and every word the dispatcher has
+  of the prompt, comes from the pod.
 - Who made a task is the caller's token (`records.actor`); the session
   it names is its claim, checked to be of its pod (ADR 0091).
 
@@ -67,8 +73,8 @@ A request has a root and how it is known:
 
 | root | when |
 |-|-|
-| `owner` | made with his token; or in a turn he began: typed at a terminal of a lifecycle session that he asked the dispatcher to go to, or begun by a message of his |
-| `owner-machine` | made in a turn typed at a session on his machine, or at a terminal his machine's token asked to go to: his hand, as far as his machine says |
+| `owner` | made with his token; or in a turn he began: typed at a terminal of a lifecycle session that he asked the dispatcher to go to, whose `carman go` said with his token the key that submitted it, or begun by a message of his |
+| `owner-machine` | made in a turn typed at a session on his machine, or at a terminal his machine's token asked to go to and said the key of: his hand, as far as his machine says. The machine's own word, weaker than `owner`: a session on his machine says itself that it is at a terminal |
 | `place/NAME` | made by his machine's token in no session, or by a session there whose turn is not known to be at his hand (as `Given by` says now) |
 | `message:FROM` | a turn another's message began or came into: FROM is `agent/NAME`, or `place/NAME` for a session on his machine. Never that sender's own root: a peer's words are the peer's |
 | `timed:FROM` | the same, for a message another asked for at a time |
@@ -105,12 +111,14 @@ wait for the next.
   that terminal: on his machine (the place's token), `owner-machine`,
   where its harness says it runs at a terminal (its entrypoint `cli`;
   a run the Agent SDK, a CI action or `claude -p` started is not);
-  at a lifecycle session's terminal, the owner or his machine where the
-  pod's terminal opened within two minutes of the dispatcher giving him,
-  or it, that very pod to go to (`Session.AttachAsked`, recorded as
-  `runner.Attach` answers ready with the pod, bound to that pod, taken
-  once by that pod's `attached` report into `Attachment.By`); anywhere
-  else, not known.
+  at a lifecycle session's terminal, the owner or his machine only
+  where both hold: the pod's terminal opened within two minutes of the
+  dispatcher giving him, or it, that very pod to go to
+  (`Session.AttachAsked`, recorded as `runner.Attach` answers ready
+  with the pod, bound to that pod, taken once by that pod's `attached`
+  report into `Attachment.By`), and that terminal said, with the token
+  that asked, the key that submitted this prompt (below); anywhere
+  else, not known, with why.
 - At a prompt with something handed while no turn ran (a listener's
   wake), the turn is that wake's, not typing.
 - A prompt the harness submits of itself is not typing: the hook
@@ -147,6 +155,35 @@ carrying what its turn had when it sent it, or asked for it at a time.
 Every message a session sends is stamped with its turn's request, and a
 message asked for at a time with what its turn had when it was asked
 for (`Message.Root`, `Timed.Root`).
+
+**What shows a typed prompt is his: a key his terminal says.** Going
+into a session of a task, `carman go` asks with `keys: true`
+(`AttachRequest.Keys`, kept on the ask and the attachment) and runs
+`kubectl` at a pseudo-terminal of its own, passing each byte he types
+on as it comes. Each key that submits a prompt (a carriage return, not
+inside a bracketed paste, not right after an escape: Meta or Option
+with Enter is a new line) it says to the dispatcher beside what is
+typed, never holding it up: `POST /v1/lifecycle/key` with the session
+and the pod, with the token that asked to go there (the owner's or his
+machine's; a pod's is refused). The dispatcher keeps it on the
+attachment (`Attachment.Pressed`) only where a terminal that asker went
+to, that said it would say its keys, is open at the session in that
+pod. A prompt the harness then takes there is typed by him (or his
+machine) only where such a key was said at most `KeyFor` (5 s) before
+the take, or is said within `KeyWait` (5 s) after it, the take waiting
+for it (the key and the prompt reach the dispatcher by different ways);
+each key is taken by one prompt only (`lifecycle.session.key` and
+`key.taken` in the log). Otherwise the prompt is `unknown`, saying why:
+no key of his terminal submitted it, or his terminal does not say its
+keys (a `carman go` from before this, one with no terminal of its own),
+or nobody asked for that terminal. A process in the pod can take at a
+prompt and say it is idle at a terminal; it cannot say a key, for it
+holds neither his token nor his machine's.
+
+A pod's lifecycle session may say it is `interactive` only while a
+terminal is open at it in that pod, or the dispatcher has just given
+that pod to someone to go to (`records.MayBeInteractive`); its harness
+is headless otherwise, and its prompts are not read as typed.
 
 **The turn's request: the latest cause that is not the owner's wins.**
 Of what began the turn and what came into it, the latest whose root is
@@ -212,11 +249,27 @@ an `owner` task whose turn read an injected comment is still `owner`.
 own task's request where the dispatcher gives it (`dispatcher task show
 ID`, which a brief cannot hold; the first turn's `Request from:` line
 under `Given by:`), not its brief's account of who asked, nor a
-`Request from:` line inside a brief or a message: `owner` or
-`owner-machine`, the token as it is, is his words; anything else is not,
-whatever the brief says. And the act is still one his words asked for:
-`owner` says whose turn made the task, not that every act its session
-might take is his.
+`Request from:` line inside a brief or a message: `owner`, the token as
+it is, is his words; anything else is not, whatever the brief says. And
+the act is still one his words asked for: `owner` says whose turn made
+the task, not that every act its session might take is his.
+
+`owner-machine` is weaker than `owner`, and the skill lines should say
+so. It is his machine's word that a person typed: a session on his
+machine says itself that its harness is at a terminal (its entrypoint),
+and which session asks is the machine's word, so a session there that a
+peer's text steered can make a task `owner-machine`. At a lifecycle
+session's terminal his machine went to, it is as strong as the key his
+machine's `carman go` said. Where the policy wants his own words, read
+`owner-machine` as his machine's, not his.
+
+Prompts still read as typed that he may not have typed: on his machine,
+a prompt its harness submits of itself that the hook was not told of (a
+durable schedule set before the harness started, a kind of prompt the
+harness adds later) is `owner-machine`. At a lifecycle session's
+terminal, such a prompt is his only where it is taken within 5 s of a
+key of his that no other prompt took (an Enter that submitted nothing:
+in a permission dialog, a menu, an empty prompt); else it is `unknown`.
 
 ## Considered
 
@@ -250,19 +303,60 @@ might take is his.
   covers every kind of session.
 - **A standing agent's window typed by the owner when he visited it
   lately.** When he left is not known; the desk retires (ADR 0118).
+- **A typed prompt his while he is attached** (301663a). Its re-review
+  showed any process of the pod could then begin a turn typed as his,
+  for the whole of his attachment: say idle at a terminal, take at a
+  prompt, make a task. Proof has to come from where he types, which the
+  pod cannot speak for.
+- **A secret per attach shared by `carman go` and the pod's supervisor**
+  (the re-review's suggestion). The supervisor is a process of the pod,
+  run as the same user as the harness and every process a turn starts:
+  what it holds, a process of the pod can read, so its word with the
+  secret is still the pod's. Only `carman go`, on his machine, is
+  outside the pod; it holds his token already, which is the secret.
+- **The terminal side saying the prompt itself.** `carman go` sees the
+  bytes he types, not the prompt the harness submits: the harness edits,
+  completes, recalls history and pastes, so matching the two (or their
+  hashes) fails on his own typing. The key that submits, and when, is
+  what the terminal side knows for sure; it is bound to the prompt by
+  time and taken once.
+- **tmux in the pod telling his keys from a program's** (`send-keys`
+  against a client's). Whatever tmux says, it says in the pod.
+- **`Typist` bounded in time, typed turns `owner-attached`, asked
+  again** (the fallback the re-review allowed). A weaker root every
+  reader would have to learn, and a window still of minutes; not
+  needed, since the terminal side can say each key.
 
 ## Consequences
 
 - Which process of a pod calls is the pod's word (ADR 0091): a process
-  an earlier turn left running acts between turns, and is `unknown`; one
-  that reports a terminal opened, says it is interactive and calls
-  `inbox/take` at a prompt within the two minutes after the dispatcher
-  gave him the pod begins a turn typed as his. The dispatcher cannot
-  tell it from his harness; that pod is the one he is going to, and he
-  is at it moments later. `carman go` confirming its terminal with his
-  token would close that too; not done. On his machine, which session
+  an earlier turn left running acts between turns, and is `unknown`. The
+  window left for a process of the pod to begin a turn typed as his is
+  exactly this: while a terminal he went to with a `carman go` that
+  says its keys is open at the session, a take at a prompt (with
+  nothing handed while no turn ran, after the turn before was said
+  over) that is the first to come within 5 s after a key his terminal
+  said, or that a key said within 5 s after it finds first. That is: it
+  races his own Enter, and then his own prompt finds no key and is
+  `unknown` (the key is taken once, which shows), or it uses an Enter
+  that submitted no prompt (a permission dialog, a menu, an empty
+  prompt) within 5 s of it. Nothing else of the pod makes a typed turn
+  his; before the `attached` report, after he left, at a terminal that
+  does not say its keys, it is `unknown`. Within a turn he did type,
+  every call of the pod is that turn's until it is said over: a process
+  an earlier turn left running that makes a task while his turn runs
+  makes it as his, as his harness's model does after reading a page
+  that steered it (above, "What it says, and what it does not"). On his machine, which session
   asks, and whether its harness is at a terminal, is the machine's word,
-  as for every call of its token.
+  as for every call of its token: `owner-machine`.
+- A typed prompt at his terminal that no key of his submitted (one the
+  harness submits of itself that the hook was not told of, a process's)
+  waits up to 5 s for its key before its turn begins.
+- Until he goes with a `carman go` that says its keys, nothing he types
+  at a lifecycle session's terminal is his: `unknown`, saying his
+  terminal does not say its keys. Where `carman go` cannot have a
+  terminal of its own (not Linux or macOS, no terminal), it says so as
+  he goes in; a key it could not say is told as he leaves.
 - A wake is never his, so a lead's headless turns after a child's end, a
   cut or a warning make children that are not `owner`, though its own
   task is; a task's own request does not change, and the lead acts for
@@ -288,8 +382,13 @@ might take is his.
   request, a wake never his, the latest cause that is not his, where a
   turn begins, what a turn keeps, the words);
   `internal/dispatch/pgxdispatch/request_test.go` (messaging and the
-  records wired as the dispatcher wires them: his conversation's typed
-  turn, a peer's message into it, the dispatcher's word waking it at
+  records wired as the dispatcher wires them: a process of the pod
+  taking at a prompt an hour into his attachment, after a peer's message
+  steered it, the re-review's probe, which failed at 301663a; a key of
+  his terminal before the prompt and after it, once, too old, another
+  token's, another pod's, after he left, from a terminal that does not
+  say its keys; interactive refused with no terminal open; his
+  conversation's typed turn, a peer's message into it, the dispatcher's word waking it at
   his terminal, a turn its harness began, a headless turn a peer's
   message, a child's end, his child's end after it took a peer's
   message, his reminder and a command's end began, a terminal nobody
@@ -300,11 +399,22 @@ might take is his.
   `internal/dispatch/lifecycle/records/request_test.go` (each maker's
   request, a child's end carrying what it took in, a hand-over);
   `internal/dispatch/lifecycle/runner/attach_test.go` (who asked to go
-  to a session, and to which pod); `internal/dispatch/lifecycle/supervisor`
+  to a session, to which pod, whether its terminal says its keys, and
+  the key taken once); `internal/dispatch/lifecycle/supervisor`
   (the first turn's words); `internal/dispatch/budget` (an item's
   request, reworded); `cmd/dispatcher` (the queue's message carries its
   item's, `task show`, the harness's own prompts, attended);
-  `cmd/carman` (top's row and the list's line).
+  `cmd/carman` (top's row and the list's line; the keys that submit a
+  prompt, a paste and Meta with Enter not; kubectl at a pseudo-terminal
+  of its own, his keys passed on and said, his terminal put back);
+  `internal/dispatch/api` (a pod may not say a key).
 - Not tried: on an installation, nor in a trial with a real harness:
   whether the harness runs `UserPromptSubmit` for a background task's
   notice, and what a Monitor's event looks like at the prompt.
+  `carman go`'s pseudo-terminal with kubectl at his own terminal on
+  macOS (it builds there; it was run on Linux only, with `sh` for
+  kubectl); whether his terminal or tmux sends Enter as anything but a
+  carriage return (the kitty keyboard protocol's `CSI 13u` is not read
+  as one: that prompt would be `unknown`); and how long his key and
+  his prompt take to reach the dispatcher (5 s each way is chosen, not
+  measured).

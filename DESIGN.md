@@ -985,9 +985,14 @@ a tool's end or a stop while no turn runs begins one; never goes on from
 the one before. At an interactive harness's prompt with nothing handed
 while no turn ran it is typed, by whom the dispatcher knows is at that
 terminal (his machine's token where its harness says it is at a
-terminal, entrypoint `cli`; the owner or his machine where a lifecycle
-session's terminal opened in the pod the dispatcher gave him within two
-minutes, `AttachAsked` taken into `Attachment.By`; else nobody known). A
+terminal, entrypoint `cli`: `owner-machine`, the machine's own word; at
+a lifecycle session's terminal, the owner or his machine only where the
+terminal opened in the pod the dispatcher gave him within two minutes,
+`AttachAsked` taken into `Attachment.By`, and that terminal said with
+the token that asked, through `carman go`, the key that submitted the
+prompt, at most 5 s before the take or 5 s after it, each key once,
+`POST /v1/lifecycle/key`; else nobody known). A pod's lifecycle session
+may say it is interactive only while a terminal is open at it there. A
 prompt the harness submits of itself (one a turn set with ScheduleWakeup
 or CronCreate, a background task's notice: the hook takes it as
 `harness`), a tool's end or a stop with nothing handed begins a turn
