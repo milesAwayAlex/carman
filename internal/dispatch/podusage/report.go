@@ -23,8 +23,9 @@ var Keep = map[int]time.Duration{
 }
 
 // RollBack is how far back the first roll after a start makes rows
-// again, so that what a stopped dispatcher did not roll is made up.
-const RollBack = 6 * time.Hour
+// again, so that what a stopped dispatcher did not roll is made up: a
+// day, the minutes kept less an hour.
+const RollBack = 24 * time.Hour
 
 // StepFor is the finest step whose rows still cover a window that begins
 // at since.
@@ -152,6 +153,8 @@ type Longest struct {
 type UnscheduledRow struct {
 	Unscheduled
 	Scheduled time.Time `json:"scheduled,omitzero"`
+	// Gone is when it was no longer listed, not scheduled (deleted).
+	Gone time.Time `json:"gone,omitzero"`
 }
 
 // WaitsReport is the waits over a window.
@@ -162,9 +165,11 @@ type WaitsReport struct {
 	Place   []PlaceRow `json:"place"`
 	Longest []Longest  `json:"longest,omitempty"`
 	// Scheduling: from a pod's making to its scheduling, by kind, of the
-	// namespaces read; and those made in the window not scheduled yet.
+	// namespaces read; those made in the window not scheduled yet, and
+	// those that went (deleted) unscheduled.
 	Scheduling  []WaitRow        `json:"scheduling"`
 	NotYet      int              `json:"not_yet"`
+	Gone        int              `json:"gone"`
 	Unscheduled []UnscheduledRow `json:"unscheduled,omitempty"`
 	// Slots: each build slot granted, by what it was for, and the waiters
 	// that gave up (slot.taken, slot.left).

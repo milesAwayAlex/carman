@@ -219,6 +219,9 @@ func writeWaits(out io.Writer, r podusage.WaitsReport) {
 	if r.NotYet > 0 {
 		fmt.Fprintf(out, "  %d made in the window not scheduled yet.\n", r.NotYet)
 	}
+	if r.Gone > 0 {
+		fmt.Fprintf(out, "  %d made in the window deleted before they were scheduled.\n", r.Gone)
+	}
 	if len(r.Unscheduled) > 0 {
 		fmt.Fprintln(out, "  Not scheduled a minute after they were made (pod.unscheduled), latest first:")
 		for _, u := range r.Unscheduled {
@@ -229,8 +232,11 @@ func writeWaits(out io.Writer, r podusage.WaitsReport) {
 				}
 			}
 			after := "not scheduled since"
-			if !u.Scheduled.IsZero() {
+			switch {
+			case !u.Scheduled.IsZero():
 				after = "scheduled after " + seconds(u.Scheduled.Sub(u.Created).Seconds())
+			case !u.Gone.IsZero():
+				after = "deleted unscheduled after " + seconds(u.Gone.Sub(u.Created).Seconds())
 			}
 			fmt.Fprintf(out, "    %s %s/%s (%s): %s: %s; %s\n", u.Created.UTC().Format("01-02 15:04"), u.Namespace, u.Pod, who,
 				u.Reason, u.Message, after)

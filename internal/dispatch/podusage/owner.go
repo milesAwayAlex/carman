@@ -56,7 +56,7 @@ type Owner struct {
 	// show), from the dispatcher's records.
 	Task  string `json:"task,omitempty"`
 	Trial string `json:"trial,omitempty"`
-	// Object is the pod's controller (StatefulSet/NAME, Deployment/NAME,
+	// Object is the pod's controller (StatefulSet/NAME, ReplicaSet/NAME,
 	// Job/NAME, DaemonSet/NAME), or the dispatcher's task a run is of
 	// (task/ID).
 	Object  string `json:"object,omitempty"`
@@ -78,7 +78,7 @@ const (
 // Why an owner is not known.
 const (
 	UnknownNotRead   = "the dispatcher does not read the pods of this namespace"
-	UnknownNotListed = "not in its namespace's listing (made or ended between the two readings)"
+	UnknownNotListed = "not in its namespace's listing (made or ended between the two readings, or not the installation's by its selector)"
 	UnknownNoList    = "its namespace's pods could not be listed"
 	UnknownNoMaker   = "no maker on the pod (made-by/pod-uid): made before the sandbox's admission policy, or by a controller"
 	UnknownMakerGone = "its maker pod (made-by/pod-uid) is not among the pods read"
@@ -107,11 +107,8 @@ func controller(p Pod) string {
 			break
 		}
 	}
-	if h := p.Metadata.Labels["pod-template-hash"]; r.Kind == "ReplicaSet" && h != "" {
-		if d, ok := strings.CutSuffix(r.Name, "-"+h); ok && d != "" {
-			return "Deployment/" + d
-		}
-	}
+	// The ReplicaSet's own Deployment is not read: its name is not taken
+	// apart for one.
 	return r.Kind + "/" + r.Name
 }
 

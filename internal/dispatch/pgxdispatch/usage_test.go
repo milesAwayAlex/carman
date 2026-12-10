@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"math"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -53,9 +55,9 @@ func TestR10_AStartSaysHowLongItWaitedForAPlace(t *testing.T) {
 	}
 
 	// Held by admission with the pool free: no wait for a place.
+	finish(t, d, "b#1", dispatch.OutcomeDone, nil)
 	s.hold("c")
 	submit(t, d, "c", 9)
-	finish(t, d, "b#1", dispatch.OutcomeDone, nil)
 	eventually(t, "c to be held", func() bool { return reason(t, d, "c") == dispatch.ReasonAdmission })
 	time.Sleep(300 * time.Millisecond)
 	s.release("c")
@@ -75,14 +77,36 @@ func TestR10_AStartSaysHowLongItWaitedForAPlace(t *testing.T) {
 		t.Fatalf("a woken: %+v", q)
 	}
 
+	// Held by admission, and then its pool full: the time it was full is
+	// a wait for a place, whatever its reason says.
+	finish(t, d, "a#2", dispatch.OutcomeDone, nil)
+	s.hold("e")
+	submit(t, d, "e", 5)
+	eventually(t, "e to be held", func() bool { return reason(t, d, "e") == dispatch.ReasonAdmission })
+	submit(t, d, "f", 5)
+	if q := started(t, d, "f#1"); q == nil || q.PlaceMS != 0 {
+		t.Fatalf("f: %+v", q)
+	}
+	time.Sleep(300 * time.Millisecond)
+	s.release("e")
+	finish(t, d, "f#1", dispatch.OutcomeDone, nil)
+	q = started(t, d, "e#1")
+	if q == nil || q.PlaceMS < 300 || q.PendingMS < q.PlaceMS {
+		t.Fatalf("e: %+v", q)
+	}
+
 	w, err := d.Waits(context.Background(), time.Now().Add(-time.Hour), time.Now().Add(time.Minute))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(w.Place) != 1 || w.Place[0].N != 4 || w.Place[0].Waited != 2 || w.Place[0].Max < 0.4 || w.Place[0].Pending.Max < 0.4 {
+	if len(w.Place) != 1 || w.Place[0].N != 6 || w.Place[0].Waited != 3 || w.Place[0].Max < 0.4 || w.Place[0].Pending.Max < 0.4 {
 		t.Errorf("place: %+v", w.Place)
 	}
-	if len(w.Longest) != 2 || w.Longest[0].Task != "b" || w.Longest[1].Task != "a" {
+	var longest []string
+	for _, l := range w.Longest {
+		longest = append(longest, l.Task)
+	}
+	if slices.Sort(longest); strings.Join(longest, ",") != "a,b,e" {
 		t.Errorf("longest: %+v", w.Longest)
 	}
 }

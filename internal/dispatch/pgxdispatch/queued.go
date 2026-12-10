@@ -1,6 +1,7 @@
 package pgxdispatch
 
 import (
+	"context"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -13,10 +14,20 @@ import (
 const schemaUsage = 6
 
 // How long a task waited before its attempt started (ADR new-pod-usage):
-// pending_since is set where a task is made pending (submitted, woken),
-// limit_since while its pool is full (reason limit), and limited_us adds
-// up the times its pool was full before now. A build older than the
-// schema leaves them; a start then says what there is.
+// pending_since is set where a task is made pending (submitted, woken);
+// limit_since when a round finds its pool full (whatever its reason says:
+// admission's word stands while the pool is full, and the pool is still
+// full), cleared when a round finds room for it or it is claimed; and
+// limited_us adds up the times its pool was full. A build older than the
+// schema leaves them; a start then says nothing of its wait.
+
+// fullSince is the candidates' column that says limit_since is set.
+func (d *Dispatcher) fullSince() string {
+	if d.schema < schemaUsage {
+		return "false"
+	}
+	return "limit_since IS NOT NULL"
+}
 
 // pendingFrom is the SET clause for a task made pending now.
 func (w *wtx) pendingFrom() string {
@@ -26,17 +37,8 @@ func (w *wtx) pendingFrom() string {
 	return `, pending_since = clock_timestamp(), limit_since = NULL, limited_us = 0`
 }
 
-// limitFrom is the SET clause for a task its pool's limit holds: from
-// now, unless it was held so already.
-func (w *wtx) limitFrom() string {
-	if w.schema < schemaUsage {
-		return ""
-	}
-	return `, limit_since = CASE WHEN reason = 'limit' AND limit_since IS NOT NULL THEN limit_since ELSE clock_timestamp() END`
-}
-
-// limitEnds is the SET clause for a task held now for another reason, or
-// none: the time it was held by the limit is added up.
+// limitEnds is the SET clause that adds up the time the task's pool has
+// been full until now, and clears limit_since.
 func (w *wtx) limitEnds() string {
 	if w.schema < schemaUsage {
 		return ""
@@ -52,10 +54,20 @@ func (w *wtx) pendingEnds() string {
 	return `, pending_since = NULL, limit_since = NULL, limited_us = 0`
 }
 
-// heldUS is the microseconds a task has been held by its pool's limit
-// since limit_since, as SQL.
-const heldUS = `CASE WHEN reason = 'limit' AND limit_since IS NOT NULL
+// heldUS is the microseconds since limit_since, as SQL.
+const heldUS = `CASE WHEN limit_since IS NOT NULL
 	THEN greatest((extract(epoch FROM clock_timestamp() - limit_since) * 1e6)::bigint, 0) ELSE 0 END`
+
+// placeFound adds up the time a task's pool was full, until the round
+// that found room for it read the tasks (at).
+func (d *Dispatcher) placeFound(ctx context.Context, c candidate, at time.Time) error {
+	return d.write(ctx, func(w *wtx) error {
+		_, err := w.exec(`UPDATE tasks SET limited_us = limited_us +
+				greatest((extract(epoch FROM $3::timestamptz - limit_since) * 1e6)::bigint, 0), limit_since = NULL
+			WHERE id = $1 AND attempt = $2 AND state = 'pending' AND limit_since IS NOT NULL`, c.spec.ID, c.attempt, at)
+		return err
+	})
+}
 
 // queued says how long the attempt about to be recorded as started
 // waited: nil before the schema, or for a task made pending by a build

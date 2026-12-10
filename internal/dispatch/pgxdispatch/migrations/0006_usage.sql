@@ -74,6 +74,7 @@ CREATE TABLE IF NOT EXISTS usage_starts (
     created   timestamptz NOT NULL,
     scheduled timestamptz,
     reason    text NOT NULL DEFAULT '',
-    message   text NOT NULL DEFAULT ''
+    message   text NOT NULL DEFAULT '',
+    gone      timestamptz -- when it was no longer listed, unscheduled
 );
 CREATE INDEX IF NOT EXISTS usage_starts_created ON usage_starts (created);

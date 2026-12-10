@@ -90,13 +90,17 @@ func (d *Dispatcher) RecordUsage(ctx context.Context, r podusage.Record) error {
 		if !s.Scheduled.IsZero() {
 			sched = s.Scheduled
 		}
-		b.Queue(`INSERT INTO usage_starts (uid, namespace, pod, kind, agent, session, created, scheduled, reason, message)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+		var gone any
+		if !s.Gone.IsZero() {
+			gone = s.Gone
+		}
+		b.Queue(`INSERT INTO usage_starts (uid, namespace, pod, kind, agent, session, created, scheduled, reason, message, gone)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
 			ON CONFLICT (uid) DO UPDATE SET scheduled = excluded.scheduled, reason = excluded.reason, message = excluded.message,
-				kind = excluded.kind, agent = excluded.agent, session = excluded.session
-			WHERE usage_starts.scheduled IS NULL`,
+				kind = excluded.kind, agent = excluded.agent, session = excluded.session, gone = excluded.gone
+			WHERE usage_starts.scheduled IS NULL AND usage_starts.gone IS NULL`,
 			s.UID, s.Namespace, s.Pod, s.Owner.Kind, s.Owner.Agent, s.Owner.Session, s.Created, sched,
-			s.Reason, truncate(s.Message, 2000))
+			s.Reason, truncate(s.Message, 2000), gone)
 	}
 	return d.pool.SendBatch(ctx, b).Close()
 }
@@ -333,19 +337,20 @@ func (d *Dispatcher) Waits(ctx context.Context, since, until time.Time) (podusag
 	if err := rows.Err(); err != nil {
 		return out, err
 	}
-	if err := d.pool.QueryRow(ctx, `SELECT count(*) FROM usage_starts
-		WHERE created >= $1 AND created < $2 AND scheduled IS NULL AND reason <> ''`, since, until).Scan(&out.NotYet); err != nil {
+	if err := d.pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE gone IS NULL), count(*) FILTER (WHERE gone IS NOT NULL)
+		FROM usage_starts WHERE created >= $1 AND created < $2 AND scheduled IS NULL AND reason <> ''`,
+		since, until).Scan(&out.NotYet, &out.Gone); err != nil {
 		return out, err
 	}
-	rows, err = d.pool.Query(ctx, `SELECT e.data, s.scheduled FROM events e LEFT JOIN usage_starts s ON s.uid = e.data->>'uid'
+	rows, err = d.pool.Query(ctx, `SELECT e.data, s.scheduled, s.gone FROM events e LEFT JOIN usage_starts s ON s.uid = e.data->>'uid'
 		WHERE e.type = $3 AND e.time >= $1 AND e.time < $2 ORDER BY e.time DESC LIMIT 20`, since, until, podusage.TypeUnscheduled)
 	if err != nil {
 		return out, err
 	}
 	for rows.Next() {
 		var raw []byte
-		var sched *time.Time
-		if err := rows.Scan(&raw, &sched); err != nil {
+		var sched, gone *time.Time
+		if err := rows.Scan(&raw, &sched, &gone); err != nil {
 			rows.Close()
 			return out, err
 		}
@@ -355,6 +360,9 @@ func (d *Dispatcher) Waits(ctx context.Context, since, until time.Time) (podusag
 		}
 		if sched != nil {
 			u.Scheduled = sched.UTC()
+		}
+		if gone != nil {
+			u.Gone = gone.UTC()
 		}
 		out.Unscheduled = append(out.Unscheduled, u)
 	}

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"math"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -425,7 +426,7 @@ func TestR10_OwnersAreDerivedNotGuessed(t *testing.T) {
 	want := map[string]Owner{
 		"agents/agent-desk-0":                {Kind: KindStanding, Agent: "desk", Object: "StatefulSet/agent-desk"},
 		"agents/cmem-0":                      {Kind: KindService, Object: "StatefulSet/cmem"},
-		"agents/dispatcher-56bdf8f754-kvm7q": {Kind: KindService, Object: "Deployment/dispatcher"},
+		"agents/dispatcher-56bdf8f754-kvm7q": {Kind: KindService, Object: "ReplicaSet/dispatcher-56bdf8f754"},
 		"agents/lifecycle-start-6a433c64-3fd3-4b5e-bda0-fe26ca9212e-xf59d1cs685": {Kind: KindSession, Agent: "lead",
 			Session: "6a433c64-3fd3-4b5e-bda0-fe26ca9212eb", Task: "t1210-0521-20812998",
 			Object: "Job/lifecycle-start-6a433c64-3fd3-4b5e-bda0-fe26ca9212e-xf59d1af3-1"},
@@ -448,7 +449,7 @@ func TestR10_OwnersAreDerivedNotGuessed(t *testing.T) {
 			Unknown: UnknownNoSession},
 		// The sandbox's stack, made before any maker was recorded: its
 		// Deployment, and why no more.
-		"sandbox/t1-stack-api-5596cbdf9c-mvsdg": {Kind: KindSandbox, Object: "Deployment/t1-stack-api", Unknown: UnknownNoMaker},
+		"sandbox/t1-stack-api-5596cbdf9c-mvsdg": {Kind: KindSandbox, Object: "ReplicaSet/t1-stack-api-5596cbdf9c", Unknown: UnknownNoMaker},
 		"kube-system/coredns-65c9fc767d-6l5dz":  {Kind: KindOther, Unknown: UnknownNotRead},
 		"services/postgres-0":                   {Kind: KindOther, Unknown: UnknownNotRead},
 	}
@@ -578,6 +579,43 @@ func TestR10_AnUnscheduledPodIsRecordedOnceWithTheSchedulersReason(t *testing.T)
 	for _, s := range store.records[len(store.records)-1].Starts {
 		if s.UID == "uid-waiting" {
 			t.Errorf("recorded again: %+v", s)
+		}
+	}
+	// One deleted before it was scheduled is recorded gone, once, and is
+	// not left waiting.
+	lister = w.Pods.(fakeLister)
+	q := p
+	q.Metadata.Name, q.Metadata.UID = "lifecycle-start-bbbb-x1", "uid-deleted"
+	q.Metadata.CreationTimestamp = *now
+	q.Status.Conditions = slices.Clone(q.Status.Conditions) // p's is scheduled by now
+	q.Status.Conditions[0].Status, q.Status.Conditions[0].Reason = "False", "Unschedulable"
+	lister.pods = append(lister.pods, q)
+	w.Pods = lister
+	if err := w.Pass(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	lister.pods = lister.pods[:len(lister.pods)-1]
+	w.Pods = lister
+	*now = now.Add(time.Minute)
+	if err := w.Pass(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	var gone []Start
+	for _, s := range store.records[len(store.records)-1].Starts {
+		if s.UID == "uid-deleted" {
+			gone = append(gone, s)
+		}
+	}
+	if len(gone) != 1 || !gone[0].Gone.Equal(*now) || !gone[0].Scheduled.IsZero() || gone[0].Reason != "Unschedulable" {
+		t.Errorf("deleted unscheduled: %+v", gone)
+	}
+	*now = now.Add(time.Minute)
+	if err := w.Pass(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range store.records[len(store.records)-1].Starts {
+		if s.UID == "uid-deleted" {
+			t.Errorf("gone recorded again: %+v", s)
 		}
 	}
 }

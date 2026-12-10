@@ -525,9 +525,11 @@ pods), rolled as each bucket ends.
 
 Waits: each `task.started` says `queued`, its pool and how long it was
 pending since it was submitted or woken, and of that how long its pool was
-full (not admission's holds); each listed pod's making and scheduling are
-kept, and a pod not scheduled a minute after it was made is
-`pod.unscheduled`, once, with the scheduler's reason (recorded, not told).
+full (whatever held it besides; not admission's holds with room in the
+pool); each listed pod's making and scheduling are kept, a pod not
+scheduled a minute after it was made is `pod.unscheduled`, once, with the
+scheduler's reason (recorded, not told), and one deleted before it was
+scheduled is recorded so.
 The build slots' `slot.taken` and `slot.left` are read where they exist.
 `dispatcher usage pods|pressure|waits` (the owner and the readers) gives
 memory and CPU at the median, 95th percentile and most by kind and agent,

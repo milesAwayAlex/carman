@@ -97,6 +97,7 @@ type Start struct {
 	Scheduled time.Time // zero while it is not
 	Reason    string
 	Message   string
+	Gone      time.Time // when it was no longer listed, unscheduled
 }
 
 // Record is one pass's readings.
@@ -157,6 +158,8 @@ type Watch struct {
 	told map[string]bool      // pod.unscheduled recorded, by UID
 	done map[string]bool      // scheduled and recorded, by UID
 	seen map[string]time.Time // when each mark was last read, to forget
+	// waiting: the pods listed unscheduled, by UID, as last recorded.
+	waiting map[string]Start
 	// rolled is when the rows were last rolled.
 	rolled time.Time
 }
@@ -199,6 +202,7 @@ func (w *Watch) Pass(ctx context.Context) error {
 	now := w.now().UTC()
 	if w.cpu == nil {
 		w.cpu, w.psi, w.told, w.done, w.seen = map[string]cpuMark{}, map[string]psiMark{}, map[string]bool{}, map[string]bool{}, map[string]time.Time{}
+		w.waiting = map[string]Start{}
 	}
 	var errs []error
 	nodes, err := w.Kubelet.Nodes(ctx)
@@ -323,8 +327,10 @@ func (w *Watch) Pass(ctx context.Context) error {
 		ended := p.Status.Phase == "Succeeded" || p.Status.Phase == "Failed"
 		if !at.IsZero() || ended {
 			w.done[uid] = true
+			delete(w.waiting, uid)
 			continue
 		}
+		w.waiting[uid] = st
 		if w.told[uid] || now.Sub(st.Created) < after {
 			continue
 		}
@@ -338,6 +344,19 @@ func (w *Watch) Pass(ctx context.Context) error {
 			continue
 		}
 		w.told[uid] = true
+	}
+	// A pod listed unscheduled that its namespace's listing no longer has
+	// was deleted before it was scheduled: so recorded, not left waiting.
+	for _, uid := range slices.Sorted(maps.Keys(w.waiting)) {
+		st := w.waiting[uid]
+		if _, ok := listed[uid]; ok {
+			continue
+		}
+		if why, read := readNS[st.Namespace]; read && why == "" {
+			st.Gone = now
+			rec.Starts = append(rec.Starts, st)
+			delete(w.waiting, uid)
+		}
 	}
 	// Forget what has gone: a pod's marks once it was not read for an
 	// hour, and what was told of pods no longer listed.

@@ -60,7 +60,7 @@ what is recorded, never from a name:
 | `dispatcher/task` | run | its agent, `task/ID` |
 | `agent` and a StatefulSet | standing | its agent |
 | `agent` otherwise (a CronJob's run) | run | its agent |
-| anything else of the installation's namespace | service | its controller (StatefulSet/NAME; a ReplicaSet whose pods carry `pod-template-hash` as its Deployment) |
+| anything else of the installation's namespace | service | its controller as the pod names it (StatefulSet/NAME, ReplicaSet/NAME: a ReplicaSet's Deployment is not read, nor taken from its name) |
 | the sandbox, `trial` | trial | its trial and agent, as its pods name them (ADR 0113) |
 | the sandbox, `made-by/pod-uid` (ADR new-sandbox-owners) | sandbox | the maker pod's owner, as above |
 | the sandbox, no maker | sandbox | its controller; owner not known |
@@ -73,7 +73,7 @@ sandbox carries the controller as its maker; its owner is found through
 the workload, which the sandbox owners' watch resolves (`sandbox.owners`,
 ADR new-sandbox-owners). Taking sandbox owners from those records is later
 work, once both are merged; until then such pods are kept with their
-Deployment and the reason.
+ReplicaSet and the reason.
 
 Listing the sandbox's pods is a Role there, `dispatcher-lists-pods`: pods,
 list, nothing else. A list returns the pods' specs, so the dispatcher reads
@@ -83,18 +83,26 @@ namespace's pods.
 ### 3. How long work waited
 
 - **For a place in a pool.** A task records when it was made pending
-  (submitted, or woken for its next attempt), and while its pool is full
-  (the reason `limit`), since when; the time held so adds up. Its
-  `task.started` says `queued`: its pool, how long it was pending, and of
-  that how long its pool was full. Time held by admission (a usage window),
-  by a task it runs after, or by a start that failed is pending but not a
-  wait for a place. A task made pending by a build before this one says
-  nothing rather than a made-up wait.
+  (submitted, or woken for its next attempt), and, from the round that
+  finds its pool full to the round that finds room for it (or claims it),
+  since when; the times so held add up. Its pool being full is what counts,
+  not its reason: a task admission refused, whose pool then fills, waits
+  for a place from then (admission is not asked while the pool is full).
+  Its `task.started` says `queued`: its pool, how long it was pending, and
+  of that how long its pool was full. Time held by admission with room in
+  the pool, by a task it runs after, or by a start that failed, and the
+  start itself, are pending but not a wait for a place. A task made
+  pending by a build before this one says nothing rather than a made-up
+  wait.
 - **To be scheduled.** Each listed pod's making and its scheduling
   (`PodScheduled`, to the second as the API records it) are kept. A pod
   not scheduled a minute after it was made is recorded once as
   `pod.unscheduled`, with its owner and the scheduler's reason and message
-  (for example `0/1 nodes are available: 1 Insufficient memory.`).
+  (for example `0/1 nodes are available: 1 Insufficient memory.`). One
+  listed unscheduled that a later listing of its namespace no longer has
+  was deleted first, and is recorded so (not counted as still waiting); a
+  dispatcher restarted in between does not know it, and it stays among
+  those not scheduled yet until the window passes it.
   Recorded, not told to the owner: the reads say it. `pod.*` events are the
   dispatcher's alone (reserved).
 - **For a build slot**, where build slots exist (ADR new-build-slots):
@@ -112,8 +120,8 @@ maxima, so that means and worsts roll up exactly:
 | five minutes | 8 days | from the minutes, as each bucket ends |
 | an hour | 92 days | from the five minutes, as each hour ends |
 
-The first roll after a start makes up the six hours before it, so a
-dispatcher that was down loses no roll. Measured on Postgres 16, a pod's
+The first roll after a start makes up the day before it (the minutes are
+kept 25 hours), so a dispatcher down for less than a day loses no roll. Measured on Postgres 16, a pod's
 row is about 0.45 KiB with its index and a node's about 0.27 KiB. At 40
 pods on the node: a day of minutes about 26 MB, eight days of five
 minutes about 42 MB, 92 days of hours about 40 MB; the nodes' rows under
@@ -144,7 +152,7 @@ minute.
   95th percentile, most, and the same of the whole time pending), the five
   longest; the waits to be scheduled by kind, and the pods recorded
   unscheduled with the scheduler's reason and whether they were scheduled
-  after; the build slots' waits.
+  after or deleted; the build slots' waits.
 
 ## Consequences
 
@@ -173,9 +181,11 @@ minute.
   totals, against `/proc/pressure` read on the node; the mean CPU between
   two readings; each owner in the reading, the sandbox's maker, a maker
   gone, a trial; a pod unscheduled recorded once with the scheduler's
-  reason, and its wait once scheduled.
+  reason, and its wait once scheduled; one deleted unscheduled recorded
+  so, once.
 - `internal/dispatch/pgxdispatch` (Postgres): a start's wait for a place,
-  apart from admission, and from a waking; a task pending from an older
+  apart from admission with room in the pool, while held by admission
+  with the pool full, and from a waking; a task pending from an older
   build says nothing; rows kept, rolled every minute and again to the same
   rows, let go after their time; percentiles by kind and agent, pressure by
   hour, waits to be scheduled, unscheduled pods, slots.
