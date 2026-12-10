@@ -27,6 +27,15 @@ func (st cliStarter) Begin(ctx context.Context, task string) (records.Session, e
 func TestR10TheOwnersTreeOfTasks(t *testing.T) {
 	l := &records.Service{Store: records.NewMemory()}
 	l.Starter = cliStarter{l}
+	// Messaging's reading of a session's turn: each a headless turn on
+	// its task's brief, nothing else come into it (ADR new-root-giver).
+	l.OwnRequest = func(_ context.Context, c message.Caller, session string, base *message.Base) message.Request {
+		b := message.Base{Request: message.Unknown("no task")}
+		if base != nil {
+			b = *base
+		}
+		return message.Session{Turn: &message.Turn{Open: true}}.TurnRequest(b, c.Agent+"/"+session)
+	}
 	srv := httptest.NewServer((&api.Server{Tokens: map[string]api.Role{"o": api.RoleOwner}, Lifecycle: l,
 		Log: slog.New(slog.NewTextHandler(io.Discard, nil))}).Handler())
 	defer srv.Close()

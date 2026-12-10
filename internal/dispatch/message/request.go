@@ -8,29 +8,54 @@ import (
 // Whose words a piece of work traces to: its request's root (ADR
 // new-root-giver). The dispatcher records it on each task as the task is
 // made, from what it knows itself (who called, what began the turn of
-// the session that made it), never from the words of a brief.
+// the session that made it), never from the words of a brief. It says
+// owner, or owner-machine, only where the dispatcher itself knows the
+// owner began that turn; what it does not know is unknown, never his.
 const (
 	// RootOwner: the owner made it with his token, or it was made in a
 	// turn he began: typed at a terminal his own attach opened, or a
 	// message of his.
 	RootOwner = "owner"
-	// RootMachine: made in a turn typed at a session on his machine, or
-	// at a terminal his machine's token opened: his hand, as far as his
-	// machine says.
+	// RootMachine: made in a turn typed at a session on his machine whose
+	// harness says it is attended, or at a terminal his machine's token
+	// opened: his hand, as far as his machine says.
 	RootMachine = "owner-machine"
 	// RootUnknown: the dispatcher does not know, and does not guess.
 	RootUnknown = "unknown"
+	// What woke a turn, where that was not the owner: a wake carries the
+	// cause of what woke it, never the request of the turn before, and
+	// what it carried is said beside (Request.Carries).
+	//
+	// RootChildEnd: the end of a child of the session's task; it carries
+	// the child's own request, its task's and what its turns took in.
+	RootChildEnd = "child-end"
+	// RootTaskEnd: the end of a top-level task the session made, or an
+	// item it added became; it carries that task's own.
+	RootTaskEnd = "task-end"
+	// RootDispatcher: the dispatcher's own word (a warning, a go-on after
+	// a cut, a hand-over asked or withdrawn, a refusal), which may quote
+	// another's.
+	RootDispatcher = "dispatcher"
+	// RootSelf: a message the session sent itself, a registered command's
+	// end among them; RootTimedSelf: one it asked for at a time.
+	RootSelf      = "self"
+	RootTimedSelf = "timed:self"
 )
 
 // What a request is known by: the act, or what began the turn, that made
 // the work.
 const (
-	CauseToken   = "token"   // made with the caller's own token, in no session's turn
-	CauseTyped   = "typed"   // a prompt typed at the session's terminal
-	CauseMessage = "message" // a message to the session, or one a task was made of
-	CauseTimed   = "timed"   // a message asked for at a time, by another
-	CauseRoutine = "routine" // a schedule's routine
-	CauseTask    = "task"    // the work of the task the session is of (its brief, and what its turns carry on)
+	CauseToken      = "token"      // made with the caller's own token, in no session's turn
+	CauseTyped      = "typed"      // a prompt typed at the session's terminal
+	CauseMessage    = "message"    // a message to the session, or one a task was made of
+	CauseTimed      = "timed"      // a message asked for at a time
+	CauseRoutine    = "routine"    // a schedule's routine
+	CauseTask       = "task"       // the work of the task the session is of (its brief, and what its turns carry on)
+	CauseChildEnd   = "child-end"  // the end of a child
+	CauseTaskEnd    = "task-end"   // the end of a task the session made
+	CauseDispatcher = "dispatcher" // the dispatcher's own word
+	CauseSelf       = "self"       // the session's own message (a command's end)
+	CauseHarness    = "harness"    // a turn its harness began of itself, handed nothing
 )
 
 // Request is whose words a piece of work traces to, and how the
@@ -54,6 +79,10 @@ type Request struct {
 	Via string `json:"via,omitempty"`
 	// Why, of an unknown root, says why it is not known.
 	Why string `json:"why,omitempty"`
+	// Carries, of a wake (a child's end, a task's end, the dispatcher's
+	// word, the session's own message), is the root of the request what
+	// woke it carried: said beside, never its root.
+	Carries string `json:"carries,omitempty"`
 }
 
 // Owners says the request traces to the owner's own words: his, or his
@@ -75,27 +104,18 @@ func (r Request) Through(via string) Request {
 	return r
 }
 
-// Words says a request in a line, for a person or a session: its root,
-// then how the dispatcher knows it, in brackets.
+// Words says a request in a line, for a person or a session: its root as
+// it is recorded, the token a reader acting for the owner matches, then
+// what it means and how the dispatcher knows it, in brackets.
 func (r Request) Words(now time.Time) string {
 	root := r.Root
-	switch {
-	case root == RootOwner:
-		root = "owner"
-	case root == RootMachine:
-		root = "the owner's machine"
-	case strings.HasPrefix(root, "message:"):
-		root = "a message from " + strings.TrimPrefix(root, "message:")
-	case strings.HasPrefix(root, "timed:"):
-		root = "a timed message from " + strings.TrimPrefix(root, "timed:")
-	case strings.HasPrefix(root, "routine:"):
-		root = "the routine " + strings.TrimPrefix(root, "routine:")
-	case strings.HasPrefix(root, "place/"):
-		root += ", a session on the owner's machine not known to be at his hand"
-	case root == "":
+	if root == "" {
 		root = RootUnknown
 	}
 	var how []string
+	if w := rootWords(root); w != "" {
+		how = append(how, w)
+	}
 	switch r.Cause {
 	case CauseToken:
 		switch {
@@ -112,7 +132,7 @@ func (r Request) Words(now time.Time) string {
 			w = "his message"
 		}
 		if r.From != "" && !strings.HasPrefix(r.Root, "message:") && !strings.HasPrefix(r.Root, "timed:") {
-			w += " by " + r.From
+			w += " by " + shortAddr(r.From)
 		} else if r.From != "" && strings.HasPrefix(r.From, "session/") {
 			w += " by " + shortAddr(r.From)
 		}
@@ -121,7 +141,12 @@ func (r Request) Words(now time.Time) string {
 		how = append(how, "its schedule")
 	case CauseTask:
 		how = append(how, "its task's own work"+preWords(" in ", r.In))
-	case "":
+	case CauseHarness:
+		how = append(how, "begun by its harness"+preWords(" in ", r.In))
+	case "", CauseChildEnd, CauseTaskEnd, CauseDispatcher, CauseSelf:
+		if r.In != "" {
+			how = append(how, "in "+r.In)
+		}
 	default:
 		how = append(how, r.Cause+preWords(" in ", r.In))
 	}
@@ -131,13 +156,54 @@ func (r Request) Words(now time.Time) string {
 	if r.Via != "" {
 		how = append(how, "through "+r.Via)
 	}
+	if r.Carries != "" {
+		how = append(how, "which carried "+r.Carries)
+	}
 	if r.Why != "" {
 		how = append(how, r.Why)
 	}
 	if len(how) == 0 {
-		return root
+		return oneLine(root)
 	}
-	return root + " (" + strings.Join(how, ", ") + ")"
+	return oneLine(root + " (" + strings.Join(how, ", ") + ")")
+}
+
+// oneLine keeps words a session's own record gave (its name) to the one
+// line they are said in.
+func oneLine(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f || r == 0x2028 || r == 0x2029 {
+			return ' '
+		}
+		return r
+	}, s)
+}
+
+// rootWords is what a root means, where its token does not say it.
+func rootWords(root string) string {
+	switch {
+	case root == RootMachine:
+		return "the owner's machine, at his hand as far as it says"
+	case root == RootTimedSelf:
+		return "a message it asked for itself at a time, not the owner's word"
+	case strings.HasPrefix(root, "message:"):
+		return "a message from " + strings.TrimPrefix(root, "message:")
+	case strings.HasPrefix(root, "timed:"):
+		return "a timed message from " + strings.TrimPrefix(root, "timed:")
+	case strings.HasPrefix(root, "routine:"):
+		return "the routine " + strings.TrimPrefix(root, "routine:")
+	case strings.HasPrefix(root, "place/"):
+		return "a session on the owner's machine not known to be at his hand"
+	case root == RootChildEnd:
+		return "the end of a child, not the owner's word"
+	case root == RootTaskEnd:
+		return "the end of a task it made, not the owner's word"
+	case root == RootDispatcher:
+		return "the dispatcher's own word, not the owner's"
+	case root == RootSelf:
+		return "its own message (a registered command's end, or one it sent itself), not the owner's word"
+	}
+	return ""
 }
 
 func preWords(p, s string) string {
@@ -213,24 +279,38 @@ func keepCame(cs []Came) []Came {
 }
 
 // RequestFor is the request a message carries into a turn of the session
-// that takes it. The owner's message is his; another's message is its
-// sender's request (message:FROM, timed:FROM), whatever that sender's own
-// turn was; a session's message to itself (a timed reminder, a command's
-// end) carries the request its turn had when it sent it; the dispatcher's
-// own message carries the request it was sent with (a child's end, an
-// item of the queue), or none (a reminder of its own, a warning).
+// that takes it. The owner's message is his (an item of his queue an
+// agent added, the item's); another's message is its sender's
+// (message:FROM, timed:FROM), whatever that sender's own turn was. A wake
+// that is not his carries the cause of what woke it, never the request of
+// the turn before: a session's message to itself (a reminder it asked
+// for, a registered command's end) is self or timed:self, the
+// dispatcher's own a child's end, a task's end, or dispatcher; what it
+// carried is said beside (Carries). None of these is ever his.
 func (m Message) RequestFor(session string) Request {
 	switch {
 	case session != "" && m.From == SessionAddress(session):
+		r := Request{Root: RootSelf, Cause: CauseSelf, From: m.From, At: m.Sent, Carries: RootUnknown}
+		if m.Timed {
+			r.Root, r.Cause = RootTimedSelf, CauseTimed
+		}
+		if m.Root != nil && m.Root.Root != "" {
+			r.Carries = m.Root.Root
+		}
+		return r
+	case m.From == Dispatcher:
+		if m.Root != nil && m.Root.Root != "" && !m.Root.Owners() {
+			return *m.Root
+		}
+		r := Request{Root: RootDispatcher, Cause: CauseDispatcher, From: Dispatcher, At: m.Sent}
+		if m.Root != nil {
+			r.Carries, r.Via = m.Root.Root, m.Root.Via
+		}
+		return r
+	case m.From == Owner && !m.Host:
 		if m.Root != nil {
 			return *m.Root
 		}
-		return Unknown("its own message, sent before requests were recorded")
-	case m.Root != nil && (m.From == Dispatcher || (m.From == Owner && !m.Host)):
-		return *m.Root
-	case m.From == Dispatcher:
-		return Request{}
-	case m.From == Owner && !m.Host:
 		return Request{Root: RootOwner, Cause: CauseMessage, At: m.Sent}
 	}
 	who := m.From
@@ -248,26 +328,33 @@ func (m Message) RequestFor(session string) Request {
 
 // MakerRequest is the request of a task the dispatcher makes of a
 // message (to an agent by name): its sender's, as the sender's own turn
-// had it when it sent it, the owner's for his, or else its sender.
+// had it when it sent it, the owner's for his, or else its sender;
+// through the message.
 func (m Message) MakerRequest() Request {
+	var r Request
 	switch {
 	case m.Root != nil:
-		return *m.Root
+		r = *m.Root
 	case m.From == Owner && !m.Host:
-		return Request{Root: RootOwner, Cause: CauseMessage, At: m.Sent}
+		r = Request{Root: RootOwner, Cause: CauseMessage, At: m.Sent}
 	case m.Host:
-		return Request{Root: "place/" + m.Agent, Cause: CauseMessage, From: m.From, At: m.Sent}
+		r = Request{Root: "place/" + m.Agent, Cause: CauseMessage, From: m.From, At: m.Sent}
 	case m.Agent != "" && m.Agent != Dispatcher:
-		return Request{Root: "message:" + AgentAddress(m.Agent), Cause: CauseMessage, From: m.From, At: m.Sent}
+		r = Request{Root: "message:" + AgentAddress(m.Agent), Cause: CauseMessage, From: m.From, At: m.Sent}
+	default:
+		r = Unknown("a message from " + m.From + " that says no request")
 	}
-	return Unknown("a message from " + m.From + " that says no request")
+	if m.ID != "" {
+		r = r.Through("message " + m.ID)
+	}
+	return r
 }
 
-// Base is what a turn the platform began works on, when the session's
-// turn has nothing of its own to say: its task's request, for a
-// session of a task (Always: every turn of it works on its task, so it
-// is counted beside whatever came); else what the session is, counted
-// only where nothing came.
+// Base is what every turn of a session works on besides what began it:
+// its task's request, for a session of a task (Always: every turn of it,
+// typed or not, works on its task, so it is counted beside whatever came);
+// else what the session is (an owner's conversation: not known; a session
+// on his machine: its place), counted only where nothing began its turn.
 type Base struct {
 	Request Request
 	Always  bool
@@ -276,40 +363,33 @@ type Base struct {
 	Own string
 }
 
-// TurnRequest is whose words the session's current turn traces to: what
-// began it (typed at its terminal by whom, or the platform's turn on its
-// base), then what came into it. The latest that is not the owner's wins;
-// where all are his, his machine's if any is, else the latest. What came
-// while no turn ran belongs to the next, and is counted with the latest.
-// in names the session, as AGENT/NAME.
+// TurnRequest is whose words the session's current turn traces to: its
+// task's (for a session of a task), what began the turn (typed at its
+// terminal by whom, a wake, its harness of itself), then what came into
+// it. The latest that is not the owner's wins; where all are his, his
+// machine's if any is, else the latest. Between turns (none the
+// dispatcher saw begin is under way: a process its turn left running, a
+// lost word) it is not known, with what came while none ran. in names the
+// session, as AGENT/NAME.
 func (x Session) TurnRequest(base Base, in string) Request {
 	t := x.Turn
-	var came []Came
-	if t != nil {
-		came = append(came, t.Came...)
-	}
-	if t == nil || !t.Open {
-		came = append(came, x.Pending...)
-	}
 	var entries []Request
-	switch {
-	case t != nil && t.Typed:
-		r := Request{Root: t.Typist, Cause: CauseTyped, In: in, At: t.At}
-		if r.Root == "" {
-			r.Root, r.Why = RootUnknown, "who was at its terminal is not known"
-		}
-		entries = append(entries, r)
-	case base.Always:
+	if base.Always {
 		entries = append(entries, base.Request)
 	}
-	for _, c := range came {
-		r := c.Request
-		switch {
-		case c.Message != "" && c.Message == base.Own:
-			continue // the task's own message: its request is the base
-		case r.Root == "":
-			continue // the dispatcher's own word
+	var came []Came
+	switch {
+	case t != nil && t.Open:
+		if t.Typed {
+			entries = append(entries, typedRequest(t, in))
 		}
+		came = t.Came
+	default:
+		entries = append(entries, Request{Root: RootUnknown, In: in,
+			Why: "asked between its session's turns: no turn the dispatcher saw begin was under way"})
+		came = x.Pending
+	}
+	for _, r := range cameRequests(came, base.Own) {
 		if r.In == "" {
 			r.In = in
 		}
@@ -323,6 +403,43 @@ func (x Session) TurnRequest(base Base, in string) Request {
 		return r
 	}
 	return Weakest(entries...)
+}
+
+// typedRequest is the request of a turn typed at the session's terminal:
+// whoever the dispatcher knew was there, else not known.
+func typedRequest(t *Turn, in string) Request {
+	r := Request{Root: t.Typist, Cause: CauseTyped, In: in, At: t.At}
+	if r.Root == "" {
+		r.Root, r.Why = RootUnknown, "who was at its terminal is not known"
+	}
+	return r
+}
+
+// cameRequests are the requests of what came, but the session's task's
+// own message (its request is the task's); a came of no root (none is
+// recorded so) is the dispatcher's word.
+func cameRequests(cs []Came, own string) []Request {
+	var out []Request
+	for _, c := range cs {
+		if c.Message != "" && c.Message == own {
+			continue
+		}
+		r := c.Request
+		if r.Root == "" {
+			r = Request{Root: RootDispatcher, Cause: CauseDispatcher, At: c.At}
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+// Carried is whose words everything the session's turns took traces to,
+// beside its task's: what began each turn and what came into it, since
+// it started, but its task's own message (own). A child's end carries
+// this with its task's request, and the session that takes a task over
+// works on it.
+func (x Session) Carried(own string) []Request {
+	return cameRequests(x.Took, own)
 }
 
 // Weakest is the request work that answers several traces to: the latest
@@ -346,45 +463,54 @@ func Weakest(rs ...Request) Request {
 }
 
 // took folds what a take handed a session into its turn (ADR
-// new-root-giver): a take at a prompt, a tool's end or a stop while no
-// turn runs begins one (typed, by typist, where it was at an interactive
-// harness's prompt), with what came while none ran; a turn that only
-// the dispatcher's own words, or nothing, began goes on from the turn
-// before it. A take while a turn runs adds to it; any other take while
-// none runs keeps what it handed for the next.
+// new-root-giver). A take at a prompt, a tool's end or a stop while no
+// turn runs begins one, with what came while none ran:
+//   - a prompt at an interactive harness that nothing was handed to
+//     while no turn ran is typed, by typist; one that something was
+//     handed to is that wake's, not typing;
+//   - a headless harness's prompt is its runner's (a lifecycle session's
+//     supervisor gives it its task, and the messages it took);
+//   - a tool's end or a stop with nothing handed is a turn its harness
+//     began of itself (a reminder, a schedule, a background task's end
+//     an earlier turn may have set): not known.
+//
+// A turn never goes on from the one before. A take while a turn runs adds
+// to it; any other take while none runs keeps what it handed for the
+// next. What begins a turn and what comes into it is kept on the session
+// besides (Took), for what its turns carried.
 func (x *Session) took(how, typist string, came []Came, now time.Time) {
 	open := x.Turn != nil && x.Turn.Open
 	begins := !open && (how == "prompt" || how == "tool" || how == "stop")
 	switch {
 	case open:
 		x.Turn.Came = keepCame(append(x.Turn.Came, came...))
+		x.Took = keepCame(append(x.Took, came...))
 	case begins:
+		typed := how == "prompt" && x.Kind == "interactive" && len(x.Pending) == 0
 		all := append(append([]Came(nil), x.Pending...), came...)
 		x.Pending = nil
-		typed := how == "prompt" && x.Kind == "interactive"
-		if !typed && x.Turn != nil && !carries(all) {
-			// The platform's own go-on, or a turn with nothing given:
-			// the turn before goes on.
-			x.Turn.Open = true
-			x.Turn.Came = keepCame(append(x.Turn.Came, all...))
-			return
-		}
 		t := &Turn{At: now, Open: true, Came: keepCame(all)}
-		if typed {
+		began := all
+		switch {
+		case typed:
 			t.Typed, t.Typist = true, typist
+			began = append([]Came{{At: now, Request: typedRequest(t, "")}}, all...)
+		case how != "prompt" && len(all) == 0:
+			t.Came = []Came{{At: now, Request: Request{Root: RootUnknown, Cause: CauseHarness, At: now,
+				Why: "its harness began this turn of itself, handed nothing by the dispatcher (a reminder, a schedule or a background task's end that an earlier turn may have set)"}}}
+			began = t.Came
 		}
 		x.Turn = t
+		x.Took = keepCame(append(x.Took, began...))
 	default:
 		x.Pending = keepCame(append(x.Pending, came...))
 	}
 }
 
-// carries says something given carries a request.
-func carries(cs []Came) bool {
-	for _, c := range cs {
-		if c.Request.Root != "" {
-			return true
-		}
+// endTurn marks the session's turn over: it said it is idle or ended, or
+// its harness started again.
+func (x *Session) endTurn() {
+	if x.Turn != nil {
+		x.Turn.Open = false
 	}
-	return false
 }

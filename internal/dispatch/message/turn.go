@@ -46,62 +46,70 @@ func (s *Service) OwnRequestOf(ctx context.Context, c Caller, session string, ba
 		b.Request = Request{Root: "place/" + c.Agent, In: in}
 	}
 	if !ok {
-		return b.Request
+		return Weakest(b.Request, Unknown("its session's turns are not on record"))
 	}
 	return x.TurnRequest(b, in)
 }
 
-// fold puts what a take handed a session into its turn (Session.took):
-// written only where it changes something, so that a tool's take in a
-// turn under way costs nothing more.
-func (s *Service) fold(ctx context.Context, c Caller, session, how string, ms []Message) {
+// CarriedOf is what a session's turns carried since it started, but its
+// task's own message (own) (Session.Carried): nothing for a session
+// messaging has no record of, which took nothing.
+func (s *Service) CarriedOf(ctx context.Context, session, own string) ([]Request, error) {
 	x, ok, err := s.Store.GetSession(ctx, session)
 	if err != nil || !ok {
-		return
+		return nil, err
+	}
+	return x.Carried(own), nil
+}
+
+// fold puts what a take handed a session into its turn (Session.took),
+// before the take hands it: written only where it changes something, so
+// that a tool's take in a turn under way costs nothing more. Where it
+// cannot be written the take fails and hands nothing (the messages wait
+// for the next), so that no turn goes on as the owner's with what it did
+// not record.
+func (s *Service) fold(ctx context.Context, c Caller, session, how string, ms []Message) error {
+	x, ok, err := s.Store.GetSession(ctx, session)
+	if err != nil {
+		return fmt.Errorf("what began the turn of session %s could not be read: %w", session, err)
+	}
+	if !ok {
+		// No record to begin a turn on: what it makes is not known.
+		return nil
 	}
 	open := x.Turn != nil && x.Turn.Open
 	begins := !open && (how == "prompt" || how == "tool" || how == "stop")
 	if len(ms) == 0 && !begins {
-		return
+		return nil
 	}
 	came := make([]Came, 0, len(ms))
 	for _, m := range ms {
 		came = append(came, Came{Message: m.ID, At: m.Sent, Request: m.RequestFor(session)})
 	}
 	typist := ""
-	if begins && how == "prompt" && x.Kind == "interactive" {
-		typist = s.typist(ctx, c, session)
+	if begins && how == "prompt" && x.Kind == "interactive" && len(x.Pending) == 0 {
+		typist = s.typist(ctx, c, x)
 	}
 	now := s.now().UTC()
-	if _, _, err := s.Store.AmendSession(ctx, session, func(y *Session) { y.took(how, typist, came, now) }); err != nil && s.Log != nil {
-		s.Log.Warn("a session's turn was not recorded", "session", session, "error", err)
+	if _, _, err := s.Store.AmendSession(ctx, session, func(y *Session) { y.took(how, typist, came, now) }); err != nil {
+		return fmt.Errorf("what began the turn of session %s could not be recorded: %w", session, err)
 	}
+	return nil
 }
 
 // typist is who the dispatcher knows is at the session's terminal: on the
-// owner's machine, his machine; else whom the lifecycle knows attached.
-func (s *Service) typist(ctx context.Context, c Caller, session string) string {
+// owner's machine, his machine, where its harness said it is attended;
+// else whom the lifecycle knows attached.
+func (s *Service) typist(ctx context.Context, c Caller, x Session) string {
 	switch {
-	case c.Host:
+	case c.Host && x.Attended:
 		return RootMachine
+	case c.Host:
+		return ""
 	case s.Typist != nil:
-		return s.Typist(ctx, session)
+		return s.Typist(ctx, x.ID)
 	}
 	return ""
-}
-
-// turnEnded marks a session's turn over: it said it is idle or ended.
-func (s *Service) turnEnded(ctx context.Context, x Session) {
-	if x.Turn == nil || !x.Turn.Open {
-		return
-	}
-	if _, _, err := s.Store.AmendSession(ctx, x.ID, func(y *Session) {
-		if y.Turn != nil {
-			y.Turn.Open = false
-		}
-	}); err != nil && s.Log != nil {
-		s.Log.Warn("a session's turn was not marked over", "session", x.ID, "error", err)
-	}
 }
 
 // FromDispatcherCarrying sends a message from the dispatcher that carries

@@ -356,7 +356,8 @@ type Session struct {
 	// has. The pod is not suspended meanwhile.
 	Attached *Attachment `json:"attached,omitempty"`
 	// AttachAsked is the latest ask to go to it, by the owner or his
-	// machine, not yet taken by a terminal its pod opened.
+	// machine, as the dispatcher gave the pod to go to, not yet taken by
+	// a terminal that pod opened.
 	AttachAsked *Asked `json:"attach_asked,omitempty"`
 	// Yield: its pod is asked to end if idle, for another's attach.
 	Yield *Yield `json:"yield,omitempty"`
@@ -375,15 +376,18 @@ type Attachment struct {
 	By string `json:"by,omitempty"`
 }
 
-// Asked is who asked the dispatcher to go to a session, and when.
+// Asked is who asked the dispatcher to go to a session, when, and the
+// pod it gave them to go to.
 type Asked struct {
-	By string    `json:"by"`
-	At time.Time `json:"at"`
+	By  string    `json:"by"`
+	At  time.Time `json:"at"`
+	Pod string    `json:"pod,omitempty"`
 }
 
 // AttachAskedFor is how long an ask to go to a session is taken for the
-// terminal its pod opens next: as long as a cold session takes to come.
-const AttachAskedFor = 30 * time.Minute
+// terminal its pod opens next, once the dispatcher has given the pod to
+// go to: as long as reaching a running pod's terminal takes.
+const AttachAskedFor = 2 * time.Minute
 
 // HandoverAsk is the dispatcher's request for a hand-over.
 type HandoverAsk struct {

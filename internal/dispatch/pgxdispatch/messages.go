@@ -174,7 +174,7 @@ func (d *Dispatcher) PutSession(ctx context.Context, s message.Session) (message
 			s.Opened, s.Reopened, s.Closed, s.Switched = prev.Opened, prev.Reopened, prev.Closed, prev.Switched
 			s.Model, s.ModelAtStart = prev.Model, prev.ModelAtStart
 			// Nor what began its turn (ADR new-root-giver).
-			s.Turn, s.Pending = prev.Turn, prev.Pending
+			s.Turn, s.Pending, s.Took = prev.Turn, prev.Pending, prev.Took
 		}
 		if s.Started.IsZero() {
 			s.Started = now

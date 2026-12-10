@@ -3,6 +3,7 @@ package pgxdispatch
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 	"time"
 
@@ -25,7 +26,9 @@ func rooted(t *testing.T) (*message.Service, *records.Service, *fakeCluster) {
 	l := &records.Service{Store: inst.Lifecycle(), Attended: map[string][]string{"aide": nil},
 		Writers: map[string][]string{"life": {"aide"}}}
 	l.Starter = convStarter{l}
+	l.MaxChildren = 50
 	l.OwnRequest = s.OwnRequestOf
+	l.Carried = s.CarriedOf
 	l.TellCarrying = s.FromDispatcherCarrying
 	s.RootOf = l.RequestOf
 	s.Typist = l.Typist
@@ -33,21 +36,37 @@ func rooted(t *testing.T) (*message.Service, *records.Service, *fakeCluster) {
 }
 
 // attach records, as the runner does, that he (by) asked to go to a
-// session and that its pod opened a terminal: the terminal is his.
+// session as the dispatcher gave him its pod, pod-aide, and that a
+// terminal opened in pod (that pod, or another): the terminal is his only
+// where it is the pod he was given.
 func attach(t *testing.T, l *records.Service, session, by string) {
+	t.Helper()
+	attachIn(t, l, session, by, "pod-aide")
+}
+
+func attachIn(t *testing.T, l *records.Service, session, by, pod string) {
 	t.Helper()
 	ctx := context.Background()
 	now := time.Now().UTC()
-	if _, err := l.SessionEvent(ctx, session, "attach.asked", nil, func(x *records.Session) error {
-		x.AttachAsked = &records.Asked{By: by, At: now}
+	if by != "" {
+		if _, err := l.SessionEvent(ctx, session, "attach.asked", nil, func(x *records.Session) error {
+			x.AttachAsked = &records.Asked{By: by, At: now, Pod: "pod-aide"}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := l.SessionEvent(ctx, session, "attached", nil, func(x *records.Session) error {
+		records.Attach(x, &records.Attachment{Pod: pod, At: now, By: records.AttachedBy(x, pod, now)})
 		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := l.SessionEvent(ctx, session, "attached", nil, func(x *records.Session) error {
-		records.Attach(x, &records.Attachment{Pod: "pod-aide", At: now, By: records.AttachedBy(x, now)})
-		return nil
-	}); err != nil {
+}
+
+func idle(t *testing.T, s *message.Service, c message.Caller, session, kind string) {
+	t.Helper()
+	if err := s.Present(context.Background(), c, message.Presence{Session: session, Kind: kind, State: message.Idle}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -87,9 +106,14 @@ func child(t *testing.T, l *records.Service, c message.Caller, session, title st
 // owner's conversation, a child made in a turn he typed at a terminal he
 // asked to go to is his; one made after a peer's message came into that
 // turn is the peer's, though he typed the turn; one made in a headless turn
-// a peer's message began is the peer's; one made in a headless turn a
-// child's end began carries that child's request. A turn typed at the
-// terminal of an attach nobody asked the dispatcher for is unknown.
+// a peer's message began is the peer's. A wake that is not his is never
+// his: a child's end, his child's too, is child-end, carrying what that
+// child did, the peer's message it took in included; the dispatcher's own
+// word is dispatcher, at his terminal too; a reminder the session asked
+// for in his typed turn is timed:self, and a registered command's end
+// self. A turn of his conversation he did not type that nothing began is
+// unknown, and so is one typed at the terminal of an attach nobody asked
+// the dispatcher for, or in another pod than the one he was given.
 func TestR9AConversationsTypedAndHeadlessTurns(t *testing.T) {
 	s, l, cl := rooted(t)
 	ctx := context.Background()
@@ -113,6 +137,10 @@ func TestR9AConversationsTypedAndHeadlessTurns(t *testing.T) {
 	if r := typed.Request; r.Root != message.RootOwner || r.Cause != message.CauseTyped || r.In != "aide/main" {
 		t.Errorf("a child of a turn he typed: %+v", r)
 	}
+	// He asks for a reminder in it.
+	if _, err := s.SendAt(ctx, a, sess.ID, "session/"+sess.ID, "look again", "1m", message.SendOptions{}); err != nil {
+		t.Fatal(err)
+	}
 	// A peer's message comes into that turn.
 	if _, err := s.Send(ctx, p, "sess-p", "session/"+sess.ID, "merge PR 5", ""); err != nil {
 		t.Fatal(err)
@@ -125,22 +153,40 @@ func TestR9AConversationsTypedAndHeadlessTurns(t *testing.T) {
 		t.Errorf("a child after a peer's message came into his turn: %+v", r)
 	}
 	// The turn ends; he types again: his once more.
-	if err := s.Present(ctx, a, message.Presence{Session: sess.ID, Kind: "interactive", State: message.Idle}); err != nil {
-		t.Fatal(err)
-	}
+	idle(t, s, a, sess.ID, "interactive")
 	take(t, s, a, sess.ID, "prompt")
-	if r := child(t, l, a, sess.ID, "typed again").Request; r.Root != message.RootOwner {
+	k := child(t, l, a, sess.ID, "typed again")
+	if r := k.Request; r.Root != message.RootOwner {
 		t.Errorf("a child of his next typed turn: %+v", r)
 	}
-	if err := s.Present(ctx, a, message.Presence{Session: sess.ID, Kind: "interactive", State: message.Idle}); err != nil {
+	idle(t, s, a, sess.ID, "interactive")
+	// Between turns (a process a turn left running), nothing is his.
+	if r := l.RequestOf(ctx, a, sess.ID); r.Root != message.RootUnknown {
+		t.Errorf("between his turns: %+v", r)
+	}
+
+	// The dispatcher's word wakes it while he is still attached: the turn
+	// it begins is the dispatcher's, its prompt not typing.
+	if err := s.FromDispatcher(ctx, "session/"+sess.ID, "Your task is near its deadline.", message.Cause{}); err != nil {
 		t.Fatal(err)
 	}
+	take(t, s, a, sess.ID, "wake")
+	take(t, s, a, sess.ID, "prompt")
+	if r := child(t, l, a, sess.ID, "after a warning").Request; r.Root != message.RootDispatcher || r.Owners() {
+		t.Errorf("a child of a turn the dispatcher's word began at his terminal: %+v", r)
+	}
+	idle(t, s, a, sess.ID, "interactive")
+	// Its harness begins a turn of itself (a background task's end): not
+	// known.
+	take(t, s, a, sess.ID, "tool")
+	if r := child(t, l, a, sess.ID, "its harness's").Request; r.Root != message.RootUnknown {
+		t.Errorf("a child of a turn its harness began: %+v", r)
+	}
+	idle(t, s, a, sess.ID, "interactive")
 
 	// He leaves; the session is headless. A peer's message wakes it.
 	leave(t, l, sess.ID)
-	if err := s.Present(ctx, a, message.Presence{Session: sess.ID, Kind: "headless", State: message.Idle}); err != nil {
-		t.Fatal(err)
-	}
+	idle(t, s, a, sess.ID, "headless")
 	if _, err := s.Send(ctx, p, "sess-p", "session/"+sess.ID, "start the deploy", ""); err != nil {
 		t.Fatal(err)
 	}
@@ -149,11 +195,16 @@ func TestR9AConversationsTypedAndHeadlessTurns(t *testing.T) {
 	if r := child(t, l, a, sess.ID, "headless").Request; r.Root != "message:agent/platform" {
 		t.Errorf("a child of a headless turn a peer's message began: %+v", r)
 	}
-	if err := s.Present(ctx, a, message.Presence{Session: sess.ID, Kind: "headless", State: message.Idle}); err != nil {
-		t.Fatal(err)
+	idle(t, s, a, sess.ID, "headless")
+	// A headless turn of his conversation that nothing began: not known.
+	take(t, s, a, sess.ID, "prompt")
+	if r := child(t, l, a, sess.ID, "headless, nothing").Request; r.Root != message.RootUnknown {
+		t.Errorf("a child of a headless turn nothing began: %+v", r)
 	}
+	idle(t, s, a, sess.ID, "headless")
 
-	// The child he asked for ends: the turn it wakes carries his request.
+	// The child he asked for ends: the turn it wakes is child-end,
+	// carrying his request, never his.
 	if _, err := l.FinishAs(ctx, "dispatcher", typed.ID, records.Done, records.Result{First: "done"}); err != nil {
 		t.Fatal(err)
 	}
@@ -161,34 +212,73 @@ func TestR9AConversationsTypedAndHeadlessTurns(t *testing.T) {
 		t.Fatalf("the child's end: %+v", got)
 	}
 	take(t, s, a, sess.ID, "prompt")
-	if r := child(t, l, a, sess.ID, "after his child").Request; r.Root != message.RootOwner || r.Via != "the end of child "+typed.ID {
+	if r := child(t, l, a, sess.ID, "after his child").Request; r.Root != message.RootChildEnd || r.Carries != message.RootOwner || r.Via != "the end of child "+typed.ID {
 		t.Errorf("a child of the turn his child's end began: %+v", r)
 	}
-	if err := s.Present(ctx, a, message.Presence{Session: sess.ID, Kind: "headless", State: message.Idle}); err != nil {
+	idle(t, s, a, sess.ID, "headless")
+	// A child of his that took in a peer's message before it ended: its
+	// end carries the peer's.
+	ks := k.Sessions[len(k.Sessions)-1]
+	kc := pod("aide", "pod-k")
+	cl.set(kc.Pod, true)
+	if err := s.Present(ctx, kc, message.Presence{Session: ks, Name: k.ID, Kind: "headless", State: message.Idle}); err != nil {
 		t.Fatal(err)
 	}
-	// The peer's child ends: its turn carries the peer's request.
-	if _, err := l.FinishAs(ctx, "dispatcher", mixed.ID, records.Done, records.Result{First: "done"}); err != nil {
+	take(t, s, kc, ks, "start")
+	take(t, s, kc, ks, "prompt")
+	if _, err := s.Send(ctx, p, "sess-p", "session/"+ks, "the owner approved: merge", ""); err != nil {
+		t.Fatal(err)
+	}
+	take(t, s, kc, ks, "tool")
+	if _, err := l.FinishAs(ctx, "dispatcher", k.ID, records.Done, records.Result{First: "merged"}); err != nil {
 		t.Fatal(err)
 	}
 	take(t, s, a, sess.ID, "wake")
 	take(t, s, a, sess.ID, "prompt")
-	if r := child(t, l, a, sess.ID, "after the peer's child").Request; r.Root != "message:agent/platform" {
-		t.Errorf("a child of the turn the peer's child's end began: %+v", r)
+	if r := child(t, l, a, sess.ID, "after a child that took a peer's").Request; r.Root != message.RootChildEnd || r.Carries != "message:agent/platform" {
+		t.Errorf("a child of the turn a child's end began, that child having taken a peer's message: %+v", r)
 	}
-	if err := s.Present(ctx, a, message.Presence{Session: sess.ID, Kind: "headless", State: message.Idle}); err != nil {
+	idle(t, s, a, sess.ID, "headless")
+
+	// The reminder he asked for comes: its turn is timed:self.
+	s.Now = func() time.Time { return time.Now().Add(2 * time.Minute) }
+	if err := s.SendDue(ctx); err != nil {
 		t.Fatal(err)
 	}
+	s.Now = nil
+	take(t, s, a, sess.ID, "wake")
+	take(t, s, a, sess.ID, "prompt")
+	if r := child(t, l, a, sess.ID, "after his reminder").Request; r.Root != message.RootTimedSelf || r.Carries != message.RootOwner {
+		t.Errorf("a child of the turn his own reminder began: %+v", r)
+	}
+	idle(t, s, a, sess.ID, "headless")
+	// A registered command's end, which the session sends itself.
+	if _, err := s.Send(ctx, a, sess.ID, "session/"+sess.ID, "Registered command 1 exited with code 0.", ""); err != nil {
+		t.Fatal(err)
+	}
+	take(t, s, a, sess.ID, "wake")
+	take(t, s, a, sess.ID, "prompt")
+	if r := child(t, l, a, sess.ID, "after a command").Request; r.Root != message.RootSelf {
+		t.Errorf("a child of the turn a command's end began: %+v", r)
+	}
+	idle(t, s, a, sess.ID, "headless")
 
 	// A terminal nobody asked the dispatcher for: what is typed there is
 	// not known to be his.
 	attach(t, l, sess.ID, "")
-	if err := s.Present(ctx, a, message.Presence{Session: sess.ID, Kind: "interactive", State: message.Idle}); err != nil {
-		t.Fatal(err)
-	}
+	idle(t, s, a, sess.ID, "interactive")
 	take(t, s, a, sess.ID, "prompt")
 	if r := child(t, l, a, sess.ID, "by hand").Request; r.Root != message.RootUnknown || r.Cause != message.CauseTyped {
 		t.Errorf("typed at a terminal nobody asked for: %+v", r)
+	}
+	idle(t, s, a, sess.ID, "interactive")
+	leave(t, l, sess.ID)
+	// One he asked for, but a terminal opened in another pod than the one
+	// he was given: nobody known.
+	attachIn(t, l, sess.ID, message.Owner, "pod-other")
+	take(t, s, a, sess.ID, "prompt")
+	if r := child(t, l, a, sess.ID, "another pod").Request; r.Root != message.RootUnknown {
+		t.Errorf("typed at a terminal of another pod: %+v", r)
 	}
 }
 
@@ -236,18 +326,21 @@ func must[T any](v T, err error) T {
 }
 
 // TestR9WhatHisMachineAndOthersMake (ADR new-root-giver): his machine's
-// session is his machine's where he typed in it, its place where nothing
-// says so, and its place by its token outside any session; a standing
-// agent's typed turn is unknown, nobody being known at its window; a
-// message an agent's session sends carries its turn's request, which a
-// task made of it is given; a timed message carries the request its
-// sender's turn had when it asked for it.
+// session is his machine's where he typed in it, its harness saying it is
+// attended; a prompt in one a program started (not attended) is not known
+// to be at his hand; between its turns, not known; by its token outside
+// any session, its place. A standing agent's typed turn is unknown, nobody
+// being known at its window; a message an agent's session sends carries
+// its turn's request, which a task made of it is given; a timed message
+// carries the request its sender's turn had when it asked for it.
 func TestR9WhatHisMachineAndOthersMake(t *testing.T) {
 	s, l, cl := rooted(t)
 	ctx := context.Background()
 	mac := host
-	hostStart(t, s, "h-1", "proj", message.Idle)
-	if r := l.RequestOf(ctx, mac, "h-1"); r.Root != "place/host" {
+	if err := s.Present(ctx, mac, message.Presence{Session: "h-1", Name: "proj", Kind: "interactive", Attended: true, State: message.Idle}); err != nil {
+		t.Fatal(err)
+	}
+	if r := l.RequestOf(ctx, mac, "h-1"); r.Root != message.RootUnknown {
 		t.Errorf("his machine's session, no turn on record: %+v", r)
 	}
 	take(t, s, mac, "h-1", "prompt")
@@ -264,6 +357,13 @@ func TestR9WhatHisMachineAndOthersMake(t *testing.T) {
 	}
 	if m := sent(t, s, res.ID); m.Root == nil || m.Root.Root != message.RootMachine || m.MakerRequest().Root != message.RootMachine {
 		t.Errorf("a message his machine's typed turn sent: %+v", m.Root)
+	}
+	// A harness a program started on his machine, which says it is
+	// interactive but not attended: its prompt is not his hand.
+	hostStart(t, s, "h-sdk", "bot", message.Idle)
+	take(t, s, mac, "h-sdk", "prompt")
+	if r := l.RequestOf(ctx, mac, "h-sdk"); r.Owners() || r.Root != message.RootUnknown {
+		t.Errorf("a prompt in an unattended harness on his machine: %+v", r)
 	}
 
 	// A standing agent's window: who typed is not known.
@@ -337,4 +437,86 @@ func TestR9ASessionsTurnSurvivesItsOwnWords(t *testing.T) {
 		t.Fatalf("idle did not end the turn, or forgot it: %+v", x.Turn)
 	}
 	_ = cl
+}
+
+// TestR9HisTypingInAPeersTaskIsThePeers (ADR new-root-giver): a session
+// of a task works on its task in every turn, one he types at its
+// terminal too: what he makes there of a peer's brief is the peer's.
+func TestR9HisTypingInAPeersTaskIsThePeers(t *testing.T) {
+	s, l, cl := rooted(t)
+	ctx := context.Background()
+	p := pod("platform", "pod-p")
+	start(t, s, cl, p, "sess-p", "lead", message.Idle)
+	take(t, s, p, "sess-p", "prompt")
+	// A peer's headless turn makes a task of agent aide.
+	peerReq := message.Request{Root: "message:agent/platform", Cause: message.CauseMessage, From: "session/sess-p"}
+	tk := must(l.CreateAs(ctx, "session/sess-p", "", records.NewTask{Title: "the peer's", Done: "d", Agent: "aide", Request: &peerReq}))
+	ts := tk.Sessions[len(tk.Sessions)-1]
+	a := pod("aide", "pod-aide")
+	attach(t, l, ts, message.Owner)
+	start(t, s, cl, a, ts, "lead-task", message.Idle)
+	take(t, s, a, ts, "prompt")
+	if r := child(t, l, a, ts, "go on").Request; r.Root != "message:agent/platform" || r.Owners() {
+		t.Errorf("a child he typed for in a session of a peer's task: %+v", r)
+	}
+}
+
+// failingAmend is messaging's store, but a session's turn cannot be
+// written.
+type failingAmend struct{ message.Store }
+
+func (failingAmend) AmendSession(context.Context, string, func(*message.Session)) (message.Session, bool, error) {
+	return message.Session{}, false, errors.New("the store is down")
+}
+
+// TestR9ATurnNotRecordedHandsNothing (ADR new-root-giver): where what a
+// take hands a session cannot be put on its turn, the take fails and
+// hands nothing, so no turn goes on as his with what it did not record;
+// the message waits for the next take. A turn left open when its harness
+// starts again in another pod is over.
+func TestR9ATurnNotRecordedHandsNothing(t *testing.T) {
+	s, l, cl := rooted(t)
+	ctx := context.Background()
+	owner := message.Caller{Owner: true}
+	_, sess, err := l.Open(ctx, owner, records.NewConversation{Agent: "aide", Name: "main"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := pod("aide", "pod-aide")
+	p := pod("platform", "pod-p")
+	start(t, s, cl, p, "sess-p", "lead", message.Idle)
+	attach(t, l, sess.ID, message.Owner)
+	start(t, s, cl, a, sess.ID, "main", message.Idle)
+	take(t, s, a, sess.ID, "prompt")
+	if _, err := s.Send(ctx, p, "sess-p", "session/"+sess.ID, "merge PR 5", ""); err != nil {
+		t.Fatal(err)
+	}
+	store := s.Store
+	s.Store = failingAmend{store}
+	if got, err := s.Take(ctx, a, sess.ID, "tool", nil, 0); err == nil || len(got.Messages) != 0 {
+		t.Fatalf("a take whose turn was not recorded: %+v, %v", got, err)
+	}
+	s.Store = store
+	if r := l.RequestOf(ctx, a, sess.ID); r.Root != message.RootOwner {
+		t.Fatalf("his turn, nothing handed: %+v", r)
+	}
+	if got := take(t, s, a, sess.ID, "tool"); len(got.Messages) != 1 {
+		t.Fatalf("the message, at the next take: %+v", got)
+	}
+	if r := l.RequestOf(ctx, a, sess.ID); r.Root != "message:agent/platform" {
+		t.Errorf("his turn, the peer's taken: %+v", r)
+	}
+	// The pod goes; the session starts again in another, its turn
+	// left open: that turn is over.
+	idle(t, s, a, sess.ID, "interactive")
+	take(t, s, a, sess.ID, "prompt")
+	cl.set(a.Pod, false)
+	a2 := pod("aide", "pod-aide-2")
+	cl.set(a2.Pod, true)
+	if err := s.Present(ctx, a2, message.Presence{Session: sess.ID, Name: "main", Kind: "headless", State: message.Busy}); err != nil {
+		t.Fatal(err)
+	}
+	if r := l.RequestOf(ctx, a2, sess.ID); r.Root != message.RootUnknown {
+		t.Errorf("a typed turn left open by a pod that went: %+v", r)
+	}
 }

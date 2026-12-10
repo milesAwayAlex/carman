@@ -118,6 +118,11 @@ type Service struct {
 	// a task works on (base; nil for a session of no task) (messages'
 	// OwnRequestOf). Nil: what these records know alone.
 	OwnRequest func(ctx context.Context, c message.Caller, session string, base *message.Base) message.Request
+	// Carried is what the turns of a session took in since it started,
+	// but its task's own message (own) (messages' CarriedOf): a task's
+	// end, and the session that takes a task over, carry it. Nil: not
+	// known, which is never the owner's.
+	Carried func(ctx context.Context, session, own string) ([]message.Request, error)
 	// Standing says whether an agent is a standing one (interactive, in a
 	// pod of a StatefulSet): its pod names its session to make a task
 	// (ADR 0117). Nil asks none to.
@@ -1212,8 +1217,9 @@ func (s *Service) tellCreator(ctx context.Context, t Task) {
 			how = "added to the owner's queue (session " + short(session) + ")"
 		}
 		body := fmt.Sprintf("Task %s (%s), which you %s, is %s: %s\nIts report: dispatcher task show %s.", t.ID, t.Title, how, t.State, first, t.ID)
-		// It carries the task's own request (ADR new-root-giver).
-		r := requestOfTask(t).Through("the end of task " + t.ID)
+		// A wake of its own, which carries what the task did (ADR
+		// new-root-giver).
+		r := s.woke(ctx, message.RootTaskEnd, "the end of task "+t.ID, t)
 		if err := s.tellCarrying(ctx, message.SessionAddress(session), body, r, true); err != nil {
 			s.log("a task's end was not told to the session that made it", "task", t.ID, "session", session, "error", err)
 		}
@@ -1244,9 +1250,9 @@ func (s *Service) tellParent(ctx context.Context, t Task) {
 		}
 	}
 	to := message.SessionAddress(p.Sessions[len(p.Sessions)-1])
-	// The turn it wakes works on what the child did, whose request it
-	// carries (ADR new-root-giver).
-	r := requestOfTask(t).Through("the end of child " + t.ID)
+	// A wake of its own, which carries what the child did: its request
+	// and what its turns took in, never its parent's (ADR new-root-giver).
+	r := s.woke(ctx, message.RootChildEnd, "the end of child "+t.ID, t)
 	if err := s.tellCarrying(ctx, to, body, r, false); err != nil {
 		s.log("a child's end was not told to its parent's session", "task", t.ID, "parent", p.ID, "error", err)
 	}

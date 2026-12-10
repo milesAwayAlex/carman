@@ -141,6 +141,7 @@ func lifecycleOf(work context.Context, d *pgxdispatch.Dispatcher, messages *mess
 		// know what a session of a task works on and who is at its
 		// terminal.
 		s.OwnRequest = messages.OwnRequestOf
+		s.Carried = messages.CarriedOf
 		s.TellCarrying = messages.FromDispatcherCarrying
 		messages.RootOf = s.RequestOf
 		messages.Typist = s.Typist

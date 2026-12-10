@@ -13,20 +13,16 @@ import (
 // task as it is made, from the caller's token and what began the turn of
 // the session that made it.
 
-// maxHandoverReach is how many sessions back a task's hand-overs are
-// followed for what the session before carried.
-const maxHandoverReach = 8
-
 // RequestOf is whose words the current turn of the caller's session
 // traces to: the owner's token is his; a session of a task works on its
 // task (its request, and what the session it took over from carried) and
 // on whatever came into its turn; any other session's turn is as
 // messaging has it.
 func (s *Service) RequestOf(ctx context.Context, c message.Caller, session string) message.Request {
-	return s.requestOf(ctx, c, session, 0)
+	return s.requestOf(ctx, c, session)
 }
 
-func (s *Service) requestOf(ctx context.Context, c message.Caller, session string, depth int) message.Request {
+func (s *Service) requestOf(ctx context.Context, c message.Caller, session string) message.Request {
 	now := s.now()
 	switch {
 	case c.Owner:
@@ -42,39 +38,74 @@ func (s *Service) requestOf(ctx context.Context, c message.Caller, session strin
 	case err != nil:
 		return message.Unknown("its session's record could not be read: " + err.Error())
 	case ok:
-		b := s.baseOf(ctx, ss, depth)
+		b := s.baseOf(ctx, ss)
 		base = &b
 	}
 	if s.OwnRequest == nil {
-		if base != nil {
-			return base.Request
+		r := message.Unknown("what began its session's turn is not known here")
+		if base != nil && base.Always {
+			r = message.Weakest(base.Request, r)
 		}
-		return message.Unknown("what began its session's turn is not on record")
+		return r
 	}
 	return s.OwnRequest(ctx, c, session, base)
 }
 
 // baseOf is what a session of a task works on in every turn: its task's
-// request, and, for one that took the task over, what the session before
-// it carried at its end, the latest that is not the owner's.
-func (s *Service) baseOf(ctx context.Context, ss Session, depth int) message.Base {
+// request, and, for one that took the task over, what the sessions before
+// it carried, the latest that is not the owner's. A session of the
+// owner's conversation works on no brief: what he typed there is his, and
+// a turn he did not type is what began it, else not known.
+func (s *Service) baseOf(ctx context.Context, ss Session) message.Base {
 	t, ok, err := s.Store.Task(ctx, ss.Task)
 	switch {
 	case err != nil:
 		return message.Base{Request: message.Unknown("its task's record could not be read: " + err.Error()), Always: true}
 	case !ok:
 		return message.Base{Request: message.Unknown("its task " + ss.Task + " is not on record"), Always: true}
+	case t.Conversation():
+		return message.Base{Request: message.Unknown("a turn of the owner's conversation " + t.Agent + "/" + t.Name + " that he did not type, and nothing the dispatcher handed began"), Own: t.Message}
 	}
-	r := message.Unknown("its task was made before requests were recorded")
-	if t.Request != nil {
-		r = *t.Request
-	}
-	r = r.Through("task " + t.ID)
-	if i := slices.Index(t.Sessions, ss.ID); i > 0 && depth < maxHandoverReach {
-		before := s.requestOf(ctx, message.Caller{Agent: ss.Agent}, t.Sessions[i-1], depth+1)
-		r = message.Weakest(r, before)
+	r := requestOfTask(t).Through("task " + t.ID)
+	if i := slices.Index(t.Sessions, ss.ID); i > 0 {
+		r = message.Weakest(append([]message.Request{r}, s.carried(ctx, t, t.Sessions[:i])...)...)
 	}
 	return message.Base{Request: r, Always: true, Own: t.Message}
+}
+
+// carried is what the turns of these sessions of a task took in, beside
+// its own message (their request is the task's); not known where it
+// cannot be read.
+func (s *Service) carried(ctx context.Context, t Task, sessions []string) []message.Request {
+	if s.Carried == nil {
+		return []message.Request{message.Unknown("what the sessions of task " + t.ID + " took in is not known here")}
+	}
+	var out []message.Request
+	for _, id := range sessions {
+		rs, err := s.Carried(ctx, id, t.Message)
+		if err != nil {
+			out = append(out, message.Unknown("what session "+short(id)+" of task "+t.ID+" took in could not be read: "+err.Error()))
+			continue
+		}
+		out = append(out, rs...)
+	}
+	return out
+}
+
+// carriedBy is whose words what a task did traces to: its own request,
+// and what every turn of its sessions took in, the latest that is not the
+// owner's. A task's end carries it, never the request of whoever made it.
+func (s *Service) carriedBy(ctx context.Context, t Task) message.Request {
+	return message.Weakest(append([]message.Request{requestOfTask(t)}, s.carried(ctx, t, t.Sessions)...)...)
+}
+
+// woke is the request of a wake from the dispatcher that tells of task
+// t: root the wake's own (a child's end, a task's end, the dispatcher's
+// word), never the owner's, and what t did carried beside.
+func (s *Service) woke(ctx context.Context, root, via string, t Task) message.Request {
+	cause := root
+	return message.Request{Root: root, Cause: cause, From: message.Dispatcher, At: s.now(),
+		Via: via, Carries: s.carriedBy(ctx, t).Root}
 }
 
 // Typist is who the dispatcher knows is at a session's terminal now: the
@@ -95,12 +126,12 @@ func (s *Service) Typist(ctx context.Context, session string) string {
 }
 
 // AttachedBy is who asked to go to a session that a terminal of its pod
-// opened at: the latest ask, if it was made within AttachAskedFor, and
-// then not taken again.
-func AttachedBy(x *Session, now time.Time) string {
+// opened at: the latest ask, if the dispatcher gave him this pod within
+// AttachAskedFor, and then not taken again.
+func AttachedBy(x *Session, pod string, now time.Time) string {
 	a := x.AttachAsked
 	x.AttachAsked = nil
-	if a == nil || now.Sub(a.At) > AttachAskedFor || a.At.After(now) {
+	if a == nil || a.Pod == "" || a.Pod != pod || now.Sub(a.At) > AttachAskedFor || a.At.After(now) {
 		return ""
 	}
 	return a.By
@@ -131,8 +162,9 @@ func requestOfTask(t Task) message.Request {
 
 // requestMade is the request a task is made with: a schedule's routine's
 // own; else what its maker said it was made of (a message, an item of the
-// queue) or the records worked out for the caller; else the owner's for
-// what the dispatcher makes in his name, and unknown for anything else.
+// queue) or the records worked out for the caller; else unknown, the
+// dispatcher's own making in his name included: what does not say is
+// never his.
 func requestMade(a actor, in NewTask, now time.Time) *message.Request {
 	var r message.Request
 	switch {
@@ -140,8 +172,6 @@ func requestMade(a actor, in NewTask, now time.Time) *message.Request {
 		r = message.Request{Root: "routine:" + in.Routine, Cause: message.CauseRoutine, From: in.Routine, At: now}
 	case in.Request != nil:
 		r = *in.Request
-	case a.who == message.Owner:
-		r = message.OwnerToken(now)
 	default:
 		r = message.Unknown("made by " + a.who + ", which said no request")
 	}

@@ -77,9 +77,6 @@ func (r *Runner) Attach(ctx context.Context, id, by string) (AttachState, error)
 	if !r.Runs(s.Agent) {
 		return AttachState{}, fmt.Errorf("%w: session %s is agent %s's", ErrNotRun, s.ID, s.Agent)
 	}
-	if err := r.askedToAttach(ctx, s, by); err != nil {
-		return AttachState{}, err
-	}
 	st := AttachState{Session: s.ID, Agent: s.Agent, Task: s.Task, Tier: s.Tier}
 	t, ok, err := r.Records.Task(ctx, s.Task)
 	if err != nil {
@@ -130,6 +127,11 @@ func (r *Runner) Attach(ctx context.Context, id, by string) (AttachState, error)
 			st.Doing = "its pod " + s.Pod + " is compacting it; it is woken for you once that is done"
 		case s.Pod != "" && r.podRuns(ctx, s.Pod):
 			st.Ready, st.Pod = true, s.Pod
+			// He goes to it now: the terminal this pod opens next is
+			// taken to be his (ADR new-root-giver).
+			if err := r.askedToAttach(ctx, s, by); err != nil {
+				return st, err
+			}
 		case s.Pod != "":
 			st.Doing = "its pod " + s.Pod + " is ending; it is woken again once it has gone"
 		case t.Conversation() && s.Seq <= 1 && s.Profile.Harness == "":
@@ -145,17 +147,19 @@ func (r *Runner) Attach(ctx context.Context, id, by string) (AttachState, error)
 	return r.attachWake(ctx, s, st, by)
 }
 
-// askedToAttach records who asked to go to a session (ADR
-// new-root-giver): the terminal its pod opens next is taken to be theirs,
-// and what is typed there theirs. Asked again by the same within a
-// minute, nothing more is recorded.
+// askedToAttach records who asked to go to a session, as the dispatcher
+// gives him its pod to go to (ADR new-root-giver): the terminal that pod
+// opens next, within AttachAskedFor, is taken to be theirs, and what is
+// typed there theirs. Not before: an ask for a pod still to come, or one
+// he gave up on, leaves nothing a pod could take. Asked again by the same
+// for the same pod within a minute, nothing more is recorded.
 func (r *Runner) askedToAttach(ctx context.Context, s Session, by string) error {
 	now := r.now()
-	if a := s.AttachAsked; a != nil && a.By == by && now.Sub(a.At) < attachAgain && !a.At.After(now) {
+	if a := s.AttachAsked; a != nil && a.By == by && a.Pod == s.Pod && now.Sub(a.At) < attachAgain && !a.At.After(now) {
 		return nil
 	}
-	_, err := r.Records.SessionEvent(ctx, s.ID, "attach.asked", map[string]any{"by": by}, func(x *Session) error {
-		x.AttachAsked = &records.Asked{By: by, At: now}
+	_, err := r.Records.SessionEvent(ctx, s.ID, "attach.asked", map[string]any{"by": by, "pod": s.Pod}, func(x *Session) error {
+		x.AttachAsked = &records.Asked{By: by, At: now, Pod: s.Pod}
 		return nil
 	})
 	return err

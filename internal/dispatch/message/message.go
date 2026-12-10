@@ -175,16 +175,18 @@ type Wait struct {
 
 // Session is where a session is and what it is doing.
 type Session struct {
-	ID      string    `json:"id"`
-	Agent   string    `json:"agent"`
-	Name    string    `json:"name,omitempty"`
-	Pod     string    `json:"pod,omitempty"`
-	PodUID  string    `json:"pod_uid,omitempty"`
-	Kind    string    `json:"kind,omitempty"` // interactive or headless
-	State   string    `json:"state"`          // busy, idle or ended
-	Cwd     string    `json:"cwd,omitempty"`
-	Started time.Time `json:"started,omitzero"`
-	Seen    time.Time `json:"seen,omitzero"`
+	ID     string `json:"id"`
+	Agent  string `json:"agent"`
+	Name   string `json:"name,omitempty"`
+	Pod    string `json:"pod,omitempty"`
+	PodUID string `json:"pod_uid,omitempty"`
+	Kind   string `json:"kind,omitempty"` // interactive or headless
+	// Attended: its harness said a person is at its terminal (Presence).
+	Attended bool      `json:"attended,omitempty"`
+	State    string    `json:"state"` // busy, idle or ended
+	Cwd      string    `json:"cwd,omitempty"`
+	Started  time.Time `json:"started,omitzero"`
+	Seen     time.Time `json:"seen,omitzero"`
 	// IdleAt is when it last went idle (a turn of its ended), kept while
 	// it stays idle; zero for one that went idle before this was kept.
 	IdleAt time.Time `json:"idle_at,omitzero"`
@@ -229,6 +231,11 @@ type Session struct {
 	// AmendSession.
 	Turn    *Turn  `json:"turn,omitempty"`
 	Pending []Came `json:"pending,omitempty"`
+	// Took is what began each of its turns and what came into them since
+	// it was first seen (the latest, and always the latest that is not
+	// the owner's): what its turns carried, for its task's end and the
+	// session that takes the task over (ADR new-root-giver).
+	Took []Came `json:"took,omitempty"`
 }
 
 const (
@@ -270,7 +277,7 @@ type Store interface {
 	// PutSession records where a session is and what it is doing. Who
 	// opened it, opened it again and closed it, the model its harness
 	// moved it to, the models it started on and is answered by, and what
-	// began its turn (Turn, Pending), are
+	// began its turns (Turn, Pending, Took), are
 	// not its to change: of a session there is a record
 	// of, they stay as the record has them, whatever s says, and only
 	// AmendSession changes them. So a writer that read the record a

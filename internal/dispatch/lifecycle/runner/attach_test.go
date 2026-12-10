@@ -238,19 +238,28 @@ func TestR6_AttachWaitsForACompaction(t *testing.T) {
 
 // R9 (ADR new-root-giver): a terminal a session's pod opens is the
 // owner's, or his machine's, only where he or it asked the dispatcher to
-// go to the session shortly before: the pod's word says only that one
-// opened. The ask is taken once; a terminal opened after no ask, or after
-// one too old, is nobody's known.
+// go to the session and the dispatcher gave that pod to go to, shortly
+// before: the pod's word says only that one opened. An ask while no pod
+// is there to give records nothing a pod could take; the ask is taken
+// once; a terminal opened after no ask, one too old, or in another pod is
+// nobody's known.
 func TestR9_AnAttachIsWhoAskedForIt(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
 	sid := h.task("a change").Sessions[0]
+	// Asked while no pod runs it: nothing to take.
+	if st, err := h.runner.Attach(ctx, sid, "owner"); err != nil || st.Ready {
+		t.Fatalf("no pod yet: %+v %v", st, err)
+	}
+	if s, _, _ := h.records.Session(ctx, sid); s.AttachAsked != nil {
+		t.Fatalf("an ask with no pod to give: %+v", s.AttachAsked)
+	}
 	h.pod("p1", sid)
 	h.runner.Report(ctx, "builder", "p1", Report{Session: sid, Kind: KindPod, Lifecycle: Start, Harness: "2.1.332"})
-	if _, err := h.runner.Attach(ctx, sid, "place/mac"); err != nil {
-		t.Fatal(err)
+	if st, err := h.runner.Attach(ctx, sid, "place/mac"); err != nil || !st.Ready {
+		t.Fatalf("its pod runs: %+v %v", st, err)
 	}
-	if s, _, _ := h.records.Session(ctx, sid); s.AttachAsked == nil || s.AttachAsked.By != "place/mac" {
+	if s, _, _ := h.records.Session(ctx, sid); s.AttachAsked == nil || s.AttachAsked.By != "place/mac" || s.AttachAsked.Pod != "p1" {
 		t.Fatalf("the ask: %+v", s.AttachAsked)
 	}
 	if _, err := h.runner.Report(ctx, "builder", "p1", Report{Session: sid, Kind: KindAttached}); err != nil {
@@ -283,7 +292,17 @@ func TestR9_AnAttachIsWhoAskedForIt(t *testing.T) {
 		t.Errorf("an old ask: %+v", s.Attached)
 	}
 	h.runner.Report(ctx, "builder", "p1", Report{Session: sid, Kind: KindLeft})
-	// His, in time.
+	// His, in time, but a terminal in another pod says it opened: not his.
+	if _, err := h.runner.Attach(ctx, sid, "owner"); err != nil {
+		t.Fatal(err)
+	}
+	h.pod("p2", sid)
+	h.runner.Report(ctx, "builder", "p2", Report{Session: sid, Kind: KindAttached})
+	if s, _, _ := h.records.Session(ctx, sid); s.Attached != nil && s.Attached.By != "" {
+		t.Errorf("a terminal in another pod than the one he was given: %+v", s.Attached)
+	}
+	h.runner.Report(ctx, "builder", "p2", Report{Session: sid, Kind: KindLeft})
+	// His, in time, in the pod he was given.
 	if _, err := h.runner.Attach(ctx, sid, "owner"); err != nil {
 		t.Fatal(err)
 	}

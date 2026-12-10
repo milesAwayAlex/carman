@@ -437,10 +437,13 @@ func hook(ctx context.Context, flags map[string][]string) error {
 	if (os.Getenv("AGENT_INTERACTIVE") != "" || place != "") && os.Getenv("DISPATCHER_SESSION_KIND") == "" && !unattended() {
 		kind = "interactive"
 	}
+	// Whether a person is at its terminal, as its harness says it, which
+	// is what makes a prompt there typed (ADR new-root-giver).
+	att := kind == "interactive" && attended()
 	name := sessionName(place, in.Cwd)
 	present := func(state string) error {
 		return c.Do(ctx, http.MethodPost, "/v1/sessions", nil, message.Presence{Session: in.SessionID, State: state,
-			Name: name, Kind: kind, Cwd: in.Cwd}, nil)
+			Name: name, Kind: kind, Attended: att, Cwd: in.Cwd}, nil)
 	}
 	take := func(how string, wait time.Duration) (message.Taken, error) {
 		var t message.Taken
@@ -593,7 +596,7 @@ func hook(ctx context.Context, flags map[string][]string) error {
 		// A job says which task of the dispatcher's it is of: believed
 		// there only where the pod's own name bears it out.
 		if err := c.Do(ctx, http.MethodPost, "/v1/sessions", nil, message.Presence{Session: in.SessionID, State: state,
-			Name: name, Kind: kind, Cwd: in.Cwd, Compacted: map[bool]string{true: message.CompactStart}[in.Source == "compact"],
+			Name: name, Kind: kind, Attended: att, Cwd: in.Cwd, Compacted: map[bool]string{true: message.CompactStart}[in.Source == "compact"],
 			Task: os.Getenv("TASK_ID"), Attempt: os.Getenv("TASK_ATTEMPT"), Resumed: in.Source == "resume", Model: in.Model}, &registered); err != nil {
 			fmt.Fprintf(os.Stderr, "dispatcher: this session could not be registered for messages: %v\n", err)
 			return nil
@@ -661,13 +664,13 @@ func hook(ctx context.Context, flags map[string][]string) error {
 		// Stop hook runs then. The session is idle; the dispatcher is
 		// told why, and tells it to go on.
 		_ = c.Do(ctx, http.MethodPost, "/v1/sessions", nil, message.Presence{Session: in.SessionID, State: message.Idle,
-			Name: name, Kind: kind, Cwd: in.Cwd, Cut: in.failure()}, nil)
+			Name: name, Kind: kind, Attended: att, Cwd: in.Cwd, Cut: in.failure()}, nil)
 		looked()
 	case "PostCompact":
 		// The harness has compacted the conversation: by its own rule, at
 		// a person's word, or at the platform's (ADR 0088).
 		_ = c.Do(ctx, http.MethodPost, "/v1/sessions", nil, message.Presence{Session: in.SessionID,
-			Name: name, Kind: kind, Cwd: in.Cwd, Compacted: or(in.Trigger, "post")}, nil)
+			Name: name, Kind: kind, Attended: att, Cwd: in.Cwd, Compacted: or(in.Trigger, "post")}, nil)
 	case "SessionEnd":
 		// A supervised harness ends at every turn's end and its pod goes
 		// on: the supervisor says when the session has no pod.
@@ -713,6 +716,23 @@ func safeName(s string) string {
 // run must not be given an idle listener, wherever it was started.
 func unattended() bool {
 	return os.Getenv("CLAUDE_CODE_ENTRYPOINT") == "sdk-cli" || os.Getenv("CLAUDE_CODE_SESSION_ATTENDED") == "0"
+}
+
+// attended says whether the harness that runs this hook says, of itself,
+// that a person is at its terminal: run as the command line at a terminal
+// (its entrypoint cli), or saying it is attended. Anything else, a run a
+// program started (the Agent SDK's sdk-ts and sdk-py, a CI action) or one
+// that says nothing, is not known to be: what is typed there is not taken
+// for the owner's hand (ADR new-root-giver). A lifecycle session's
+// terminal is known by his attach instead.
+func attended() bool {
+	switch {
+	case unattended():
+		return false
+	case os.Getenv("CLAUDE_CODE_SESSION_ATTENDED") == "1":
+		return true
+	}
+	return os.Getenv("CLAUDE_CODE_ENTRYPOINT") == "cli"
 }
 
 // peerLine is one peer: the address to write to (a session's by name when

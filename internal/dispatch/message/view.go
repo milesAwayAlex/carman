@@ -310,7 +310,8 @@ type LifecyclePeer struct {
 	// (ADR 0118); empty for any other task.
 	Conversation string `json:"conversation,omitempty"`
 	// Request is whose words its task traces to, its root (ADR
-	// new-root-giver); empty for a task made before that was recorded.
+	// new-root-giver), for the owner and his machine, as its title is;
+	// empty for a task made before that was recorded.
 	Request string `json:"request,omitempty"`
 }
 
