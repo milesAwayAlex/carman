@@ -142,9 +142,10 @@ child, its parent task's session.
 ## Later work
 
 - **An ask for more.** `dispatcher task ask` from a top-level task an
-  agent's session made still goes to the owner: the maker may not give a
-  top-level task more until a decision such as new-maker-extends is
-  merged. Once it may, the ask can go to the maker the same way.
+  agent's session made still goes to the owner, though the agent that
+  made it may now give it a later budget or deadline (ADR 0137, which
+  names this as its own later work). It can go to the maker the same
+  way, with the owner where the ask is past the maker's `addsBudget`.
 - **An escalated task.** `dispatcher task state ID escalated` tells the
   owner, as before; for a task with a maker it could tell the maker first.
 - **A standing pod's notify-owner.** Its token does not say which of its
