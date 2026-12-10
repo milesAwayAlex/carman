@@ -118,8 +118,12 @@ type BoundStanding struct {
 	// window: learned, not configured.
 	FiveHourWindow bool `json:"five_hour_window"`
 	// Own is each model's own limit on the account, as that model's
-	// answers gave it.
-	Own map[string]Window `json:"own,omitempty"`
+	// answers gave it. OwnAt is when each model's own limit was last read
+	// (an answer of that model, or the log's reading of it), whether or
+	// not it showed one: not the account's read time, which any model's
+	// answer brings up.
+	Own   map[string]Window    `json:"own,omitempty"`
+	OwnAt map[string]time.Time `json:"own_at,omitempty"`
 	// Rests is until when the account rests, by limit (five_hour,
 	// seven_day, or own/MODEL).
 	Rests map[string]int64 `json:"rests,omitempty"`
@@ -147,13 +151,23 @@ type Bound struct {
 	// find out whether it still does: it stays until that account answers.
 	trying bool
 	// Leaving is set while the session stays on an account that is past
-	// a limit, to be compacted before it moves; Asked is, by limit, the
-	// rest (its end) for which it was asked to compact: once for each.
+	// a limit, to be compacted before it moves; Asked is, by account and
+	// limit (limitOf), the rest (its end) for which it was asked to
+	// compact: once for each. Another account's limit is another, whatever
+	// its reset.
 	Leaving *Leaving         `json:"leaving,omitempty"`
 	Asked   map[string]int64 `json:"asked_to_compact,omitempty"`
-	// stayed is, by limit, the reset for which it was told that it stays
-	// on an account at its line, no other having room: once for each.
+	// stayed is, by account and limit, the reset for which it was told
+	// that it stays on an account at its line, no other having room: once
+	// for each.
 	stayed map[string]int64
+}
+
+// limitOf is what a session's Asked and stayed are kept under: an
+// account's limit ("ACCOUNT LIMIT"). A table kept before they were by
+// account has the limit alone, of the account the session is bound to.
+func limitOf(account, limit string) string {
+	return account + " " + limit
 }
 
 // copy is a stay of its own: what is given out to be kept is not the
@@ -551,6 +565,9 @@ func (b *Bindings) standing(account string) *BoundStanding {
 		s = &BoundStanding{Own: map[string]Window{}, Rests: map[string]int64{}}
 		b.stand[account] = s
 	}
+	if s.OwnAt == nil {
+		s.OwnAt = map[string]time.Time{}
+	}
 	return s
 }
 
@@ -567,16 +584,33 @@ func (b *Bindings) Seed(l Logged) {
 	now := b.now()
 	for n, a := range l.Accounts {
 		s := b.standing(n)
+		// A model's own limit whose reading the log dates is taken where it
+		// is newer than the meter's own of that model, whatever the week.
+		for m, w := range a.Own {
+			t, dated := a.OwnAt[m]
+			if !dated || !t.After(s.OwnAt[m]) {
+				continue
+			}
+			if _, known := s.Own[m]; !known && len(s.Own) >= mostModels {
+				continue
+			}
+			if s.Own[m].Status != "rejected" {
+				s.Own[m], s.OwnAt[m] = w, t
+			}
+		}
 		if a.At.IsZero() || !a.At.After(s.At) {
 			continue
 		}
 		s.Stood, s.FiveHourWindow = a.Stood, !a.NoFiveHour
 		for m, w := range a.Own {
+			if _, dated := a.OwnAt[m]; dated {
+				continue
+			}
 			if _, known := s.Own[m]; !known && len(s.Own) >= mostModels {
 				continue
 			}
 			if s.Own[m].Status != "rejected" {
-				s.Own[m] = w
+				s.Own[m] = w // when it was read is not known: not as fresh
 			}
 		}
 		// What the reading shows, as an answer's standing would.
@@ -675,6 +709,9 @@ func (b *Bindings) saw(account, model string, li LimitInfo, sent, now time.Time)
 		delete(s.Own, model)
 	case known || len(s.Own) < mostModels:
 		s.Own[model] = own
+	}
+	if _, known := s.OwnAt[model]; known || len(s.OwnAt) < mostModels {
+		s.OwnAt[model] = now
 	}
 }
 
@@ -803,6 +840,9 @@ func (b *Bindings) leaveLines(account string, now time.Time) {
 	}
 	var on []*Bound
 	for _, x := range b.byID {
+		if x.Account == account && x.Leaving != nil && b.heldNow(x.Agent) {
+			b.heldAtLine(x, "", now) // held since it was asked to compact
+		}
 		if x.Account == account && x.Leaving == nil && !x.trying && !b.heldNow(x.Agent) {
 			on = append(on, x)
 		}
@@ -818,11 +858,14 @@ func (b *Bindings) leaveLines(account string, now time.Time) {
 	}
 }
 
-// lineTo is the account a session leaving one at its line would go to:
-// the first in the order (as place has it) that does not rest for the
-// session's model and has room by a reading no older than Fresh. With
-// none, it says why not.
-func (b *Bindings) lineTo(s *Bound, now time.Time) (to, why, not string) {
+// lineTo is the account a session leaving one at its line for limit would
+// go to: the first in the order (as place has it) that does not rest for
+// the session's model and has room by a reading no older than Fresh. Where
+// its room depends on the model's own limit (the session is at that one's
+// line, or the account has one for the model), that limit's own reading
+// is to be no older than Fresh too: an answer of another model brings the
+// account's reading up, not that one. With none, it says why not.
+func (b *Bindings) lineTo(s *Bound, limit string, now time.Time) (to, why, not string) {
 	stale := ""
 	for _, n := range b.candidates(s.Session, s.Agent, s.Model, "", now) {
 		if n == s.Account {
@@ -840,12 +883,41 @@ func (b *Bindings) lineTo(s *Bound, now time.Time) (to, why, not string) {
 			}
 			continue
 		}
+		if age, read := b.ownAge(n, s.Model, limit, now); !read || age > b.fresh() {
+			if stale == "" {
+				stale = fmt.Sprintf("account %s's own limit for %s was never read", n, s.Model)
+				if read {
+					stale = fmt.Sprintf("account %s's own limit for %s was last read %s ago (more than %s), and its room for %s now is not known", n, s.Model, age.Round(time.Second), b.fresh(), s.Model)
+				}
+			}
+			continue
+		}
 		return n, b.describe(n, s.Model, now) + ": the first in the order with room", ""
 	}
 	if stale != "" {
 		return "", "", fmt.Sprintf("no other account has room for %s by a recent reading: %s", orNone(s.Model), stale)
 	}
 	return "", "", fmt.Sprintf("no other account has room for %s by its reading", orNone(s.Model))
+}
+
+// ownAge is how long ago an account's own limit for a model was read,
+// where its room for a session leaving at limit depends on it: the session
+// is at the model's own line, or the account has an own limit for the
+// model that has not reset. Nothing (0, read) where it does not depend on it.
+func (b *Bindings) ownAge(account, model, limit string, now time.Time) (time.Duration, bool) {
+	st := b.stand[account]
+	if model == "" || st == nil {
+		return 0, true
+	}
+	w, has := st.Own[model]
+	if limit != "own/"+model && (!has || (w.ResetsAt != 0 && w.ResetsAt <= now.Unix())) {
+		return 0, true
+	}
+	t, read := st.OwnAt[model]
+	if !read {
+		return 0, false
+	}
+	return now.Sub(t), true
 }
 
 // fresh is how old a reading of an account may be for a session to leave
@@ -875,7 +947,7 @@ func (b *Bindings) heldAtLine(s *Bound, actual string, now time.Time) {
 	compacted := "compacted"
 	if !l.Done {
 		compacted = "not compacted: its agent is held to an account by name"
-		delete(s.Asked, l.Limit)
+		delete(s.Asked, limitOf(s.Account, l.Limit))
 	}
 	b.tell(Would{Kind: "stays", Session: s.Session, Agent: s.Agent, Model: s.Model, From: s.Account, Line: true, Limit: l.Limit, Until: l.Until,
 		Compacted: compacted, Requests: int64(l.Requests), Actual: actual, At: now,
@@ -1511,7 +1583,9 @@ func (b *Bindings) Ask(q Asked) string {
 				s.Leaving.Requests++ // this one goes out past the limit
 			}
 		} else if s.Leaving != nil && limit == "" {
-			// Under its line again: there is nothing to leave.
+			// Under its line again: there is nothing to leave. Asked again
+			// if the line comes back.
+			delete(s.Asked, limitOf(s.Account, s.Leaving.Limit))
 			s.Leaving, b.changed = nil, true
 			b.tell(Would{Kind: "stays", Session: s.Session, Agent: s.Agent, Model: s.Model, From: s.Account, Line: true, Actual: q.Actual, At: now,
 				Compacted: fmt.Sprintf("not compacted: account %s is under its line again", s.Account),
@@ -1595,15 +1669,15 @@ func (b *Bindings) move(s *Bound, limit string, until int64, standing *LimitInfo
 		default:
 			return // it stays, to be compacted
 		}
-	case line && func() bool { to, _, _ := b.lineTo(s, now); return to == "" }():
+	case line && func() bool { to, _, _ := b.lineTo(s, limit, now); return to == "" }():
 		// At the line with no account to go to that has room: it stays,
 		// and is not asked to compact for nothing. Told once.
-		if was, told := s.stayed[limit]; !told || !sameReset(was, until) {
+		if was, told := s.stayed[limitOf(from, limit)]; !told || !sameReset(was, until) {
 			if s.stayed == nil {
 				s.stayed = map[string]int64{}
 			}
-			s.stayed[limit] = until
-			_, _, not := b.lineTo(s, now)
+			s.stayed[limitOf(from, limit)] = until
+			_, _, not := b.lineTo(s, limit, now)
 			b.tell(Would{Kind: "stays", Session: s.Session, Agent: s.Agent, Model: s.Model, From: from, Line: true, Limit: limit, Until: until, Actual: actual, At: now,
 				Why: fmt.Sprintf("account %s is at its line (%s), and %s: it stays on account %s, and leaves when one has", from, b.lineWords(from, limit, now), not, from)})
 		}
@@ -1612,7 +1686,7 @@ func (b *Bindings) move(s *Bound, limit string, until int64, standing *LimitInfo
 		if s.Asked == nil {
 			s.Asked = map[string]int64{}
 		}
-		s.Asked[limit] = until
+		s.Asked[limitOf(from, limit)] = until
 		s.Leaving = &Leaving{Limit: limit, Until: until, Since: now, Prefix: s.prompt(), AskBy: b.cached(s, standing != nil, reading, now), Line: line}
 		b.changed = true
 		why := fmt.Sprintf("account %s is past its limit for %s (%s) and answers on extra usage", from, s.Model, strings.TrimPrefix(limit, "own/"))
@@ -1645,7 +1719,7 @@ func (b *Bindings) move(s *Bound, limit string, until int64, standing *LimitInfo
 	to, why := b.place(s.Session, s.Agent, s.Model, now, false)
 	if line {
 		var not string
-		if to, why, not = b.lineTo(s, now); to == "" {
+		if to, why, not = b.lineTo(s, limit, now); to == "" {
 			stays(fmt.Sprintf("%s: it stays on account %s", not, from))
 			return
 		}
@@ -1700,10 +1774,11 @@ func (b *Bindings) cached(s *Bound, own, reading bool, now time.Time) time.Time 
 	return wrote.Add(55 * time.Minute)
 }
 
-// asked says whether a session was asked to compact for a limit's reset
-// already: once for each (a reset that moves by seconds is the same).
+// asked says whether a session was asked to compact for its account's
+// limit's reset already: once for each (a reset that moves by seconds is
+// the same; another account's is another).
 func (b *Bindings) asked(s *Bound, limit string, until int64) bool {
-	was, ok := s.Asked[limit]
+	was, ok := s.Asked[limitOf(s.Account, limit)]
 	return ok && sameReset(was, until)
 }
 
@@ -2262,6 +2337,17 @@ func (b *Bindings) restore(t *BindingTable, since []Would, last map[string]time.
 			}
 			c := s
 			weigh(&c)
+			if len(c.Asked) > 0 {
+				// Kept by limit alone: of the account it is bound to.
+				asked := map[string]int64{}
+				for k, u := range c.Asked {
+					if !strings.Contains(k, " ") {
+						k = limitOf(c.Account, k)
+					}
+					asked[k] = u
+				}
+				c.Asked = asked
+			}
 			b.byID[s.Session] = &c
 		}
 		for n, rs := range t.Rests {

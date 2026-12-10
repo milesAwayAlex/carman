@@ -45,7 +45,14 @@ reading (the five-hour window under its ceiling, the week under its
 line, the model's own under its line), read within twice `readEvery`
 (2h as shipped): in the manual mode the meter reads no account itself,
 and an account with no traffic is known only by its last answer or the
-hourly usage reading. Where none has, it stays, is told once (`stays`,
+hourly usage reading. Each is judged by its own reading's time: an
+answer of one model reads the account's week, not another model's own
+limit, so the meter keeps when each model's own limit was read (from
+the answers of that model, and the log's reading of it). Where the
+destination has an own limit for the session's model, or the session is
+at that model's own line, that limit is to have been read within the
+same bound; one never read for the model is not left for at the
+model's own line. Where none has, it stays, is told once (`stays`,
 `line`, saying why: none has room, or the one that had was read too
 long ago), and is not asked to compact for nothing; it leaves at the
 next reading after one has room.
@@ -56,16 +63,17 @@ compact. Whether the agent is held is asked of the proxy's own word at
 the time (the source a request's hold comes from), not of the session's
 last request: a hold placed between two requests, or a meter that
 started again since, keeps them where they are. A session already kept
-at the line to be compacted when its agent is held stays at its first
-held request (`stays`, not compacted: the dispatcher stops waiting for
-its compaction), and its compaction is not waited for meanwhile; once
+at the line to be compacted when its agent is held stays at the next
+reading or its first held request, whichever comes first (`stays`, not
+compacted: the dispatcher stops waiting for its compaction); once
 the hold is gone it is at the line as any session, and is asked again.
 
 **Nothing rests.** The API has refused nothing: the account does not rest,
 and nothing is withheld from what its answers say. A line ends when a
 reading shows the window under it, or at its reset; a session kept to be
 compacted then stays (`stays`: under its line again, not compacted, and
-the dispatcher stops waiting for its compaction). A limit the account
+the dispatcher stops waiting for its compaction), and is asked again if
+the line comes back. A limit the account
 already rests for (refused, or answered past it on extra usage) is a
 rest, told and left as one, and not also told as at its line.
 
@@ -75,7 +83,9 @@ many sessions the limit binds there; the table keeps what was told, so a
 meter that takes it up does not tell it again. A reading's reset moves by
 seconds between answers: resets within an hour of each other are the
 same one, for the account's `full`, a session's `stays` and the
-compaction it was asked for. Where bindings decide and
+compaction it was asked for. The last two are of the account the
+session was on: moved to another account, it is asked to compact, or
+told that it stays, at that account's line, whatever its reset. Where bindings decide and
 some session is bound there, the owner is told in a line, as of a rest.
 Each session's move is `moved` with `line`.
 
@@ -101,6 +111,14 @@ moves at once, uncompacted).
   the end of the week a session may stay on an account at its line
   while another, unread, has room, until the usage reading or an answer
   reads it.
+- A session at a model's own line leaves only for an account whose own
+  limit for that model was read within the same two hours. The usage
+  reading reads models other than the cheapest every `everyHours` (6h as
+  shipped), so it is mostly the answers of that model's sessions there,
+  new sessions placed there included, that read it.
+- The compaction asked for at the line is paid for within the plan, on
+  the account at its line: it brings that account a little further
+  toward its limit.
 
 ## Open points
 
@@ -126,6 +144,3 @@ From the review of the first build (740c3d6), not done here:
   name.
 - The chart does not check the range of `fiveHourCeiling`, as it now
   does `weekFull` and `ownFull` (on main already).
-- The compaction asked for at the line is paid for within the plan, on
-  the account at its line: it brings that account a little further
-  toward its limit.

@@ -152,6 +152,9 @@ func TestR10AtTheLineWithNowhereToGoASessionStays(t *testing.T) {
 // elsewhere, of another model there.
 func TestR10AModelsOwnWeekAtItsLine(t *testing.T) {
 	s := leavingFull(t)
+	// b's own limit for the model is read: where a session leaves for it,
+	// its room depends on that one.
+	s.Answered(Answered{Model: lineFable, Actual: "b", Status: 200, Info: info(t, otherRoom), Said: true})
 	s.asks("fable", "desk", lineFable, 50000)
 	s.asks("haiku", "desk", lineHaiku, 50000)
 	s.kinds()

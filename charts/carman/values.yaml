@@ -1200,8 +1200,12 @@ egress:
       # sessions bound to it as well, before the API refuses it: they
       # leave it as from one past a limit (with `compact`, a large one is
       # compacted first, a small one moves at once), for an account with
-      # room by a reading within twice `readEvery`; where none has, they
-      # stay and it is recorded. Sessions of an agent held by name stay.
+      # room by a reading within twice `readEvery` (its week, and the
+      # model's own limit by a reading of that model); where none has, they
+      # stay and it is recorded. In `mode: manual` the meter reads no
+      # account itself: an account without traffic is read only by the
+      # usage reading (`usage.schedule`, models other than the cheapest
+      # every `everyHours`). Sessions of an agent held by name stay.
       # Not set: on where extraUsage is `compact`, off otherwise.
       # leaveFull: true
       # bindingLapse: how long after a session's last request its binding
