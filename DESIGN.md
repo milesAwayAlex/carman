@@ -505,6 +505,39 @@ what else fills a node (homes past their claims, sessions' volumes, kept
 Jobs' pods, images, the registry, trials): the watch sees all that is on
 the kubelet's or the runtime's filesystem; the trim bounds only the caches.
 
+### The node's build slots (ADR new-build-slots, proposed)
+
+A heavy command (a build, a type check, a lint, a test suite) takes one of
+`agent.buildSlots.count` (2) slots of its node before it runs, wherever it
+runs: a session's pod, a job's, a standing agent's. The agent image links
+`go`, `npm`, `npx`, `pnpm`, `pnpx`, `yarn`, `turbo`, `tsc`, `jest` and
+`vitest` to its wrapper (`build-slot`), which `agent-env` puts first on
+PATH where `AGENT_BUILD_SLOTS` is set; the wrapper hands the next command
+of that name to `dispatcher slot run`. That runs a command `slots.Match`
+does not find heavy at once (`exec`), and a heavy one in a slot: asked of
+the dispatcher by the pod's own token with what it is and its node,
+waited for (said on stderr, with who holds the slots), the lease renewed
+every 15s while the command runs as its child with `BUILD_SLOT` and
+`BUILD_SLOT_PID` in its environment, given back with the exit code. A
+command run inside a slotted one (the wrapper that holds the slot alive)
+runs at once: one command, one slot, and no wait on one's own parent.
+Heavy commands run within the bounds: Node's heap held to
+`nodeHeapMiB` (3072) unless set lower, pnpm's workspaces and turbo's tasks
+one at a time unless said. `scripts/test.sh` takes a slot for its whole
+run itself.
+
+The dispatcher keeps the leases in its database (`build_slots`, internal
+`slots`): a free slot of the node to the oldest waiter, a lease not
+renewed for `lease` (45s) or held past `maxHold` (2h) let go of by the
+next call, each grant, give, interrupted wait, lapse and run without a
+slot an event (`slot.taken` with `waited_ms`, `slot.given` with `held_ms`
+and `exit`, `slot.left`, `slot.lapsed`, `slot.unslotted`), reserved to the
+dispatcher. With no answer from the dispatcher for `unreachable` (30s),
+the wrapper runs the command without a slot and says so, and tells the
+dispatcher afterwards where it can; a refusal (no slots kept, no pod's
+token) runs it at once. `dispatcher slots [--recent N]`, `dispatcher
+status` and `carman top`'s cluster pane show them.
+
 ### Worker details (proposed)
 
 - **Permissions.** `dontAsk` mode with an allowlist is the documented headless

@@ -66,6 +66,12 @@ COPY agent-env /usr/local/lib/agent-env
 # The wrapper of a tool of the tool cache (ADR 0123), linked by
 # each tool's name at start (agent-env).
 COPY agent-tool /usr/local/lib/agent-tool
+# The node's build slots (ADR new-build-slots): the wrapper, and each
+# heavy command's name linked to it, which agent-env puts first on PATH
+# where the installation keeps slots (AGENT_BUILD_SLOTS).
+COPY build-slot /usr/local/lib/agent-slot/build-slot
+RUN mkdir -p /usr/local/lib/agent-slot/bin \
+ && for name in go npm npx pnpm pnpx yarn turbo tsc jest vitest; do ln -s ../build-slot "/usr/local/lib/agent-slot/bin/$name"; done
 # notify-owner as the platform hands it on: the installation's, and a
 # record of the call (agent-env puts it first where there is one).
 COPY notify-owner /usr/local/lib/agent-notify/notify-owner
@@ -82,7 +88,7 @@ RUN ln -s /usr/local/lib/agent-env /etc/profile.d/agent-env.sh
 COPY routines /routines
 # What moves a session's volume to the store and back (ADR 0099).
 COPY session-tier /usr/local/bin/
-RUN chmod 0755 /usr/local/lib/agent-tool /usr/local/lib/agent-notify/notify-owner /usr/local/bin/cmem /usr/local/bin/dispatcher /usr/local/bin/run-routine /usr/local/bin/usage-reading /usr/local/bin/backup-state /usr/local/bin/warm-harness /usr/local/bin/agent-session /usr/local/bin/agent-attach /usr/local/bin/agent-resume /usr/local/bin/agent-open /usr/local/bin/agent-definition /usr/local/bin/agent-view /usr/local/bin/agent-wake /usr/local/bin/child-harness /usr/local/bin/renew-credential /usr/local/bin/oauth-credential && cmem help > /dev/null
+RUN chmod 0755 /usr/local/lib/agent-tool /usr/local/lib/agent-slot/build-slot /usr/local/lib/agent-notify/notify-owner /usr/local/bin/cmem /usr/local/bin/dispatcher /usr/local/bin/run-routine /usr/local/bin/usage-reading /usr/local/bin/backup-state /usr/local/bin/warm-harness /usr/local/bin/agent-session /usr/local/bin/agent-attach /usr/local/bin/agent-resume /usr/local/bin/agent-open /usr/local/bin/agent-definition /usr/local/bin/agent-view /usr/local/bin/agent-wake /usr/local/bin/child-harness /usr/local/bin/renew-credential /usr/local/bin/oauth-credential && cmem help > /dev/null
 USER 10001
 # OpenTofu switches Go's post-quantum key exchange off in its go.mod; this
 # switches it on again, for it and every other Go program here, after what

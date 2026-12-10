@@ -17,6 +17,7 @@ import (
 	"carman/internal/dispatch"
 	"carman/internal/dispatch/api"
 	"carman/internal/dispatch/message"
+	"carman/internal/dispatch/slots"
 )
 
 var topNow = time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
@@ -75,6 +76,11 @@ func topInstallation(t *testing.T, broken string) (config, func(context.Context,
 			w.Write([]byte(`{"priorities":[{"name":"general","share":1,"default":true,"part":1,"done":4,"items":[
 				{"id":"general-5","priority":"general","title":"Write the weekly report","state":"running","effort":"high","agent":"lead"},
 				{"id":"general-6","priority":"general","title":"Look at the bill","state":"waiting","hard":true,"model":"big","held":"the five-hour window is at the ceiling"}]}]}`))
+		case "slots":
+			say(slots.View{Slots: 2, Now: topNow, Leases: []slots.Lease{
+				{State: slots.Held, Agent: "lead", Session: "s-1", Pod: "p1", What: "pnpm run typecheck", Taken: at(3)},
+				{State: slots.Waiting, Agent: "desk", Pod: "agent-desk-0", What: "go test ./...", Asked: at(1)},
+			}})
 		case "model/account":
 			w.Write([]byte(`{"held":"a","since":"2026-11-29T06:06:00Z","by":"agent/platform","why":"sessions stay on a","for":{"trial":"b","assistant":"b"}}`))
 		}
@@ -148,7 +154,7 @@ func TestR2TopOneFrame(t *testing.T) {
 		"desk                                       -     0         -     0         0      20k",
 		"all                                    $1.25          $14.75",
 		"runs by model, effort and kind, last seven days:\n  claude-big-1, effort high, queue: $11.25 (2 runs)\n  unknown, effort unknown, unknown: $3.50 (1 runs)\n",
-		"== 6 cluster ==\nNAMESPACE  POD                                  PHASE    CPU                  MEMORY\nagents     agent-desk-0                         Running  500m of 2 (25%)      2.0Gi of 4.1Gi (49%)\nbox        trial-db-0                           Pending  ? of no limit        ? of no limit\nagents: succeeded, not listed: 1\n",
+		"== 6 cluster ==\nNAMESPACE  POD                                  PHASE    CPU                  MEMORY\nagents     agent-desk-0                         Running  500m of 2 (25%)      2.0Gi of 4.1Gi (49%)\nbox        trial-db-0                           Pending  ? of no limit        ? of no limit\nagents: succeeded, not listed: 1\nbuild slots: 1 held of 2 a node, 1 waiting\n  held    lead/s-1                       pnpm run typecheck           3m\n  waiting desk                           go test ./...                1m\n",
 	} {
 		if !strings.Contains(frame, want) {
 			t.Errorf("the frame lacks %q", want)

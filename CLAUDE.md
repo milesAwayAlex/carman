@@ -405,6 +405,20 @@ Built so far:
   each node's free space from its kubelet (`nodes/stats`) and tells the
   owner once per line crossed (`node.disk.low`, 25Gi and 15Gi), and when it
   cannot read (`node.disk.unread`).
+- The node's build slots (ADR new-build-slots, proposed): with
+  `agent.buildSlots.count` (2; 0 none), a heavy command in any agent's
+  pod (go test, build or vet of a tree; tsc, jest, vitest, turbo's
+  tasks; a build, test, typecheck or lint script through npm, pnpm or
+  yarn; `scripts/test.sh`) takes one of the node's slots first, through
+  the image's wrapper first on PATH (`build-slot`, `dispatcher slot
+  run`), waits while none is free and gives it back as it ends; one run
+  inside it is part of it. The dispatcher holds them as leases renewed by
+  the holder (a killed pod's freed within `lease`, 45s; none held past
+  `maxHold`), records grants with their waits, gives, lapses and runs
+  without a slot (`slot.*`), and the wrapper applies the bounds (Node's
+  heap, one workspace at a time) and runs unslotted, said, when the
+  dispatcher does not answer for `unreachable`. `dispatcher slots`,
+  `dispatcher status` and `carman top` show them.
 - `carman go` (ADR 0057, proposed): `cmd/carman`, the owner's way to a
   session from any directory. It lists the dispatcher's sessions, those
   waiting on him first, and goes to one: `kubectl exec` into a standing

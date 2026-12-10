@@ -870,6 +870,28 @@ until then it runs the image's copy. A deploy that changes only a tool's
 pin, skip, minAge or keep changes the job and the Job policy alone; one that adds a tool changes
 agents' templates too (the names they are told), and restarts nothing.
 
+## Build slots for the node
+
+`agent.buildSlots` (ADR new-build-slots): `count` heavy commands (2; 0
+for none) run at once on each node, whichever agents' pods they are in.
+The agent image's wrapper of `go`, `npm`, `npx`, `pnpm`, `pnpx`, `yarn`,
+`turbo`, `tsc`, `jest` and `vitest` is first on PATH in every agent's pod
+where it is set, and takes a slot from the dispatcher for a heavy one;
+`scripts/test.sh` takes one for its whole run. `lease` (45s) is how soon
+a killed pod's slot is free, `maxHold` (2h) the longest a command holds
+one, `unreachable` (30s) how long the wrapper waits for a dispatcher that
+does not answer before it runs the command without a slot, and
+`nodeHeapMiB` (3072) Node's heap for a heavy command. See who holds and
+who waits with `dispatcher slots` in an agent's pod, or `scripts/deploy.sh
+CONTEXT dispatch status`; the records are `slot.*` in the log.
+
+The first deploy with slots moves the dispatcher's database to schema 6
+(a table of leases; an older dispatcher build will not start on it),
+restarts the dispatcher, and changes every agent's template (four
+variables): the next Jobs and sessions take slots. A standing agent takes
+them once it is restarted with the new image (`scripts/deploy.sh CONTEXT
+agent restart NAME`); until then its commands run as before.
+
 ## The warm image
 
 An agent's job used to spend half a minute or more installing the harness,

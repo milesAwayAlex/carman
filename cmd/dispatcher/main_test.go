@@ -13,6 +13,13 @@ import (
 // run by a test as a session of the owner's machine would otherwise write
 // under the home of whoever runs the tests, where a watcher reads.
 func TestMain(m *testing.M) {
+	// A test that needs this program as a command of its own (the build
+	// slots' wrapper inside a command it runs) runs the test binary so.
+	if os.Getenv("DISPATCHER_TEST_AS_MAIN") == "1" {
+		os.Unsetenv("DISPATCHER_TEST_AS_MAIN")
+		main()
+		os.Exit(0)
+	}
 	testenv.Clear()
 	dir, err := os.MkdirTemp("", "harness")
 	if err != nil {

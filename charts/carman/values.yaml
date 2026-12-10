@@ -497,6 +497,29 @@ agent:
     bound: ""
     keep: 1h
     every: 1h
+  # The node's build slots (ADR new-build-slots): a heavy command (a
+  # build, a type check, a lint, a test suite: go test, build and vet of a
+  # tree; tsc, jest, vitest, turbo's tasks; a package's build, test,
+  # typecheck or lint script through npm, pnpm or yarn) in any agent's pod
+  # takes one of `count` slots of its node before it runs, through the
+  # image's wrapper of go, npm, npx, pnpm, pnpx, yarn, turbo, tsc, jest and
+  # vitest, first on PATH; it waits while none is free and gives the slot
+  # back as it ends. What it runs inside is part of it: no second slot. The
+  # dispatcher holds them as leases the holder renews: one not renewed for
+  # `lease` is freed (a killed pod's within a minute), none is held past
+  # `maxHold`, and every grant (with how long it waited), give, lapse and
+  # run without a slot is in the log (slot.*). A heavy command runs with
+  # Node's heap held to `nodeHeapMiB` (unless set lower; 0: not held),
+  # pnpm's workspaces and turbo's tasks one at a time unless it says. With
+  # no answer from the dispatcher for `unreachable`, it runs without a slot
+  # and says so. `dispatcher slots`, `dispatcher status` and `carman top`
+  # show them. 0: none kept, and no wrapper on PATH. Needs the dispatcher.
+  buildSlots:
+    count: 2
+    lease: 45s
+    maxHold: 2h
+    unreachable: 30s
+    nodeHeapMiB: 3072
   # How long a finished run's pod is kept, for its log. Its image stays on
   # the node as long; the conversation is kept elsewhere (sessionStorage).
   keepFinishedSeconds: 259200

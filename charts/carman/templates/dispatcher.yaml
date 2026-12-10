@@ -230,6 +230,21 @@ spec:
               value: {{ .every | default "5m" | quote }}
             {{- end }}
             {{- end }}
+            {{- with .Values.agent.buildSlots }}
+            {{- include "buildSlots.check" . }}
+            {{- if gt (int64 .count) 0 }}
+            # The node's build slots (ADR new-build-slots): how many, how
+            # long a lease lives unrenewed, the longest hold.
+            - name: DISPATCHER_BUILD_SLOTS
+              value: {{ int64 .count | quote }}
+            - name: DISPATCHER_BUILD_SLOT_LEASE
+              value: {{ .lease | default "45s" | quote }}
+            {{- with .maxHold }}
+            - name: DISPATCHER_BUILD_SLOT_MAX_HOLD
+              value: {{ . | quote }}
+            {{- end }}
+            {{- end }}
+            {{- end }}
             # Triggers (ADR 0063): rules, the watches' names, hooks and their secrets.
             {{- with .Values.dispatcher.rules }}
             - name: DISPATCHER_RULES

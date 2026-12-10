@@ -75,6 +75,7 @@ import (
 	"carman/internal/dispatch/meter"
 	"carman/internal/dispatch/notice"
 	"carman/internal/dispatch/pgxdispatch"
+	"carman/internal/dispatch/slots"
 	"carman/internal/dispatch/trigger"
 	"carman/internal/modeltier"
 )
@@ -234,6 +235,9 @@ dispatcher attend [--notify 'CMD']        on the owner's machine (DISPATCHER_PLA
                                           is run as CMD NAME COUNT (DISPATCHER_NOTIFY_FIRST: the first one's first line)
                                           for messages that wait for a session of that name that is not running there
 
+The node's build slots (ADR new-build-slots):
+` + slotUsage + `
+
 The list of improvements to the platform (ADR 0058):
 ` + improveUsage
 
@@ -296,6 +300,20 @@ func run(ctx context.Context, args []string) error {
 	}
 	if args[0] == "stand-in" {
 		return standInCmd(ctx, args[1:])
+	}
+	if args[0] == "slot" {
+		return slotCmd(ctx, args[1:])
+	}
+	if args[0] == "slots" {
+		pos, flags, err := parse(args[1:])
+		if err != nil {
+			return err
+		}
+		mc, err := client()
+		if err != nil {
+			return err
+		}
+		return slotsCmd(ctx, mc, pos, flags, os.Stdout)
 	}
 	if args[0] == "caches" {
 		pos, flags, err := parse(args[1:])
@@ -588,6 +606,7 @@ func status(ctx context.Context, c *api.Client, pos []string) error {
 	if err := refusedClients(ctx, c, os.Stdout); err != nil {
 		return err
 	}
+	slotsStatus(ctx, c, os.Stdout)
 	for _, state := range []dispatch.State{dispatch.Running, dispatch.Pending, dispatch.Waiting} {
 		var ts []api.Task
 		if err := c.Do(ctx, http.MethodGet, "/v1/tasks", url.Values{"state": {string(state)}}, nil, &ts); err != nil {
@@ -1052,6 +1071,18 @@ func serve(ctx context.Context) error {
 			go w.Run(work)
 		}
 	}
+	// The node's build slots (ADR new-build-slots), where the values
+	// keep them.
+	// A setting it cannot read leaves them off, said in the log, and not
+	// the dispatcher stopped: the chart refuses such values.
+	buildSlots, err := slotConfig(os.Getenv)
+	if err != nil {
+		logger.Error("the build slots are off", "error", err)
+	}
+	var slotService *slots.Service
+	if err == nil && buildSlots.Slots > 0 {
+		slotService = &slots.Service{Store: d.Slots(), Config: buildSlots}
+	}
 	var messages *message.Service
 	if cluster.Client != nil {
 		messages = &message.Service{Store: d, Cluster: cluster, Context: contextName, Namespace: namespace, JobName: kube.JobName,
@@ -1227,7 +1258,7 @@ func serve(ctx context.Context) error {
 	if _, err := tiersOf(work, lifecycle, lifeRunner, logger); err != nil {
 		return err
 	}
-	srv := &api.Server{Lifecycle: lifecycle, Runner: lifeRunner, Readers: readers, ReadingAgent: readingAgent, AccountAgents: accountAgents, ProofAgents: proofAgents, ModelAccounts: modelAccounts, Store: d, Tokens: tokens, OwnerSHA256: ownerSHA256, Check: check, Log: logger, Messages: messages, Verify: verify, Improve: list, Budget: priorities, Outside: outside, ProxyLimits: proxyLimits,
+	srv := &api.Server{Slots: slotService, Lifecycle: lifecycle, Runner: lifeRunner, Readers: readers, ReadingAgent: readingAgent, AccountAgents: accountAgents, ProofAgents: proofAgents, ModelAccounts: modelAccounts, Store: d, Tokens: tokens, OwnerSHA256: ownerSHA256, Check: check, Log: logger, Messages: messages, Verify: verify, Improve: list, Budget: priorities, Outside: outside, ProxyLimits: proxyLimits,
 		Dump: func(ctx context.Context, f *os.File) error {
 			args := []string{"--no-owner", "--no-privileges", "--format=plain"}
 			if dbURL != "" {
