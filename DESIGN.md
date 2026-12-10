@@ -310,7 +310,9 @@ restarted at the container's start, that any background shell, monitor or
 watcher it started there is gone and its end will not wake it, that its
 timed messages, watches and child tasks are kept, and to check what it was
 waiting on and start again what it still needs (`dispatcher reopen --note`,
-which `agent-open --run` asks). A standing pod runs no supervisor, so its
+which `agent-open --run` asks); not where a harness started in this
+container on it, which `--run` keeps by touching a file per session name
+as it starts one. A standing pod runs no supervisor, so its
 sessions have no registered commands to list.
 
 A session that does not hear is noticed (ADR
@@ -845,7 +847,9 @@ hot (a turn it was in, failed); the commands it had registered that ran are
 put on record as ended, and the session is told by a message, which wakes
 it, which commands ended (each with when it started) and that any other
 background work there is gone, its timed messages, watches and child tasks
-kept (ADR new-reopen-ended, proposed); a turn cut by its pod's end (a drain, the
+kept (ADR new-reopen-ended, proposed); a message that waited for the pod's
+wake, which ended without giving it, is lost as the wake's own is, and the
+session woken again with it; a turn cut by its pod's end (a drain, the
 Job's deadline) while the session goes on is reported failed by the
 supervisor. The reconciler also ends the pod an ended session still has,
 ten minutes after it ended (three after a hand-over, so that the next

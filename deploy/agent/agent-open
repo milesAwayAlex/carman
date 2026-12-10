@@ -286,16 +286,31 @@ case "${1:-}" in
     # Opened again by the pod's start or the watcher (ADR new-reopen-ended), on a
     # conversation last written before this container started: its first
     # prompt says that the pod restarted, and that what it ran beside it
-    # there is gone. Nothing where its harness ran in this container.
+    # there is gone. Nothing where its harness ran in this container, which
+    # the file touched here as each harness starts says where the
+    # conversation does not (a harness that resumed it and wrote nothing).
+    ran="$(dirname "$list")/ran/$name"
     note=""
     if [ -n "$how" ] && [ -n "$id" ] && command -v dispatcher >/dev/null 2>&1; then
-        note="$(dispatcher reopen --note "$kept/$id.jsonl" 2>/dev/null || true)"
+        note="$(dispatcher reopen --note "$kept/$id.jsonl" --ran "$ran" 2>/dev/null || true)"
     fi
+    mkdir -p "$(dirname "$ran")" && touch "$ran"
     if [ -n "$id" ]; then
-        # If the harness gives the conversation up at once, start new.
+        # If the harness gives the conversation up at once, start new; with
+        # a note, first again on the conversation without it, so that a
+        # harness that refused the note does not lose the conversation.
         began="$(date +%s)"
-        claude --name "$name" ${model:+--model "$model"} ${effort:+--effort "$effort"} --resume "$id" ${note:+"$note"} ||
-            { [ $(( $(date +%s) - began )) -gt 10 ] || claude --name "$name" ${model:+--model "$model"} ${effort:+--effort "$effort"} || true; }
+        claude --name "$name" ${model:+--model "$model"} ${effort:+--effort "$effort"} --resume "$id" ${note:+"$note"} || {
+            [ $(( $(date +%s) - began )) -gt 10 ] || {
+                if [ -n "$note" ]; then
+                    began="$(date +%s)"
+                    claude --name "$name" ${model:+--model "$model"} ${effort:+--effort "$effort"} --resume "$id" ||
+                        { [ $(( $(date +%s) - began )) -gt 10 ] || claude --name "$name" ${model:+--model "$model"} ${effort:+--effort "$effort"} || true; }
+                else
+                    claude --name "$name" ${model:+--model "$model"} ${effort:+--effort "$effort"} || true
+                fi
+            }
+        }
     else
         claude --name "$name" ${model:+--model "$model"} ${effort:+--effort "$effort"} || true
     fi

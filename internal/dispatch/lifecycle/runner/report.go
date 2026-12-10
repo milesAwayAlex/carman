@@ -654,13 +654,16 @@ func (r *Runner) Reconcile(ctx context.Context, sessions []Session) (int, error)
 		// new-reopen-ended), and then they are on record as ended. Told
 		// first, so that a message that could not be sent is tried again
 		// at the next pass, the pod not yet on record as gone.
-		if ran := r.endedWithPod(ctx, s); len(ran) > 0 {
+		// One told at an earlier pass whose record did not take it is not
+		// told again.
+		if ran := r.endedWithPod(ctx, s); len(ran) > 0 && !r.toldOf(s.ID, ran) {
 			note := message.EndedNote("your pod ended without saying so (found gone at "+message.NoteTime(now)+
 				"); this message wakes you in a new one, on your conversation", ran)
 			if err := r.Tell(ctx, message.SessionAddress(s.ID), note); err != nil {
 				untold = append(untold, fmt.Errorf("session %s was not told the commands that ended with its pod (tried again): %w", s.ID, err))
 				continue
 			}
+			r.told(s.ID, ran)
 		}
 		if _, err := r.Records.SessionEvent(ctx, s.ID, KindHot, map[string]any{"reason": "its pod ended without saying so", "activity": s.Activity}, func(x *Session) error {
 			if x.Tier == records.TierPod || x.Tier == records.TierHeld {
@@ -679,12 +682,45 @@ func (r *Runner) Reconcile(ctx context.Context, sessions []Session) (int, error)
 		}); err != nil {
 			return n, err
 		}
+		r.told(s.ID, nil)
 		if _, err := r.Records.EndFollowUp(ctx, s.ID, ""); err != nil {
 			return n, err
 		}
 		n++
 	}
 	return n, errors.Join(untold...)
+}
+
+// toldOf says whether Reconcile told a session of these commands ended
+// with its pod, at a pass whose record of it did not go through.
+func (r *Runner) toldOf(session string, ran []message.RanCommand) bool {
+	r.toldMu.Lock()
+	defer r.toldMu.Unlock()
+	k, ok := r.toldEnded[session]
+	return ok && k == ranKey(ran)
+}
+
+// told remembers that a session was told of these commands (none: its
+// record took it, and nothing is remembered).
+func (r *Runner) told(session string, ran []message.RanCommand) {
+	r.toldMu.Lock()
+	defer r.toldMu.Unlock()
+	if ran == nil {
+		delete(r.toldEnded, session)
+		return
+	}
+	if r.toldEnded == nil {
+		r.toldEnded = map[string]string{}
+	}
+	r.toldEnded[session] = ranKey(ran)
+}
+
+func ranKey(ran []message.RanCommand) string {
+	var b strings.Builder
+	for _, c := range ran {
+		fmt.Fprintf(&b, "%s\x00%s\n", c.Started.UTC().Format(time.RFC3339Nano), c.Cmd)
+	}
+	return b.String()
 }
 
 // endedWithPod are the registered commands of a session whose pod went

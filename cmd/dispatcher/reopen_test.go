@@ -408,6 +408,26 @@ func TestReopenNote(t *testing.T) {
 			t.Errorf("%s: %q, %v; want nothing", name, out.String(), err)
 		}
 	}
+	// A harness started here on it (agent-open --run touched FILE since
+	// the start) that wrote nothing: no note; FILE from before the start,
+	// or none, changes nothing.
+	ran := filepath.Join(dir, "ran-a")
+	os.WriteFile(ran, nil, 0o644)
+	for name, at := range map[string]time.Time{"ran here": started.Add(time.Minute), "ran at the start": started} {
+		os.Chtimes(ran, at, at)
+		out.Reset()
+		if err := reopenCmd(context.Background(), map[string][]string{"note": {conv}, "ran": {ran}, "started": {started.Format(time.RFC3339Nano)}}, &out); err != nil || out.Len() != 0 {
+			t.Errorf("%s: %q, %v; want nothing", name, out.String(), err)
+		}
+	}
+	for name, f := range map[string]string{"ran in the last pod": ran, "never ran": filepath.Join(dir, "ran-none")} {
+		before := started.Add(-time.Minute)
+		os.Chtimes(ran, before, before)
+		out.Reset()
+		if err := reopenCmd(context.Background(), map[string][]string{"note": {conv}, "ran": {f}, "started": {started.Format(time.RFC3339Nano)}}, &out); err != nil || strings.TrimSpace(out.String()) != want {
+			t.Errorf("%s: %q, %v; want the note", name, out.String(), err)
+		}
+	}
 	out.Reset()
 	if err := reopenCmd(context.Background(), map[string][]string{"note": {filepath.Join(dir, "none.jsonl")}, "started": {started.Format(time.RFC3339Nano)}}, &out); err != nil || out.Len() != 0 {
 		t.Errorf("no conversation: %q, %v; want nothing", out.String(), err)

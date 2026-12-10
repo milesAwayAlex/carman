@@ -1726,8 +1726,21 @@ conv="$fake/home/.claude/projects/$(printf '%s' "$fake" | sed 's/[^A-Za-z0-9]/-/
 : > "$fake/harness"; : > "$fake/calls"
 note="The dispatcher: this pod restarted at 2026-12-10 20:14 UTC. Check what you were waiting on." runas start
 grep -qxF "[--name][went][--resume][conv-1][The dispatcher: this pod restarted at 2026-12-10 20:14 UTC. Check what you were waiting on.]" "$fake/harness" &&
-    grep -qxF "dispatcher reopen --note $conv" "$fake/calls" ||
-    { echo "a session opened again at the pod's start is not given the note as its first prompt: $(cat "$fake/harness" "$fake/calls")" >&2; rm -rf "$fake"; exit 1; }
+    grep -qxF "dispatcher reopen --note $conv --ran $fake/ran/went" "$fake/calls" && [ -f "$fake/ran/went" ] ||
+    { echo "a session opened again at the pod's start is not given the note as its first prompt, or what ran here is not kept: $(cat "$fake/harness" "$fake/calls")" >&2; rm -rf "$fake"; exit 1; }
+# A harness that refuses the note at once: the conversation again without
+# it, not a new one.
+printf '#!/bin/sh
+for a; do printf "[%%s]" "$a"; done >> "$FAKE/harness"; echo >> "$FAKE/harness"
+case "$*" in *"--resume conv-1 "*) exit 1 ;; esac
+' > "$fake/claude"
+: > "$fake/harness"
+note="The dispatcher: this pod restarted." runas start
+[ "$(cat "$fake/harness")" = "$(printf '%s\n%s' '[--name][went][--resume][conv-1][The dispatcher: this pod restarted.]' '[--name][went][--resume][conv-1]')" ] ||
+    { echo "a harness that refuses the note does not go on with the conversation: $(cat "$fake/harness")" >&2; rm -rf "$fake"; exit 1; }
+printf '#!/bin/sh
+for a; do printf "[%%s]" "$a"; done >> "$FAKE/harness"; echo >> "$FAKE/harness"
+' > "$fake/claude"
 : > "$fake/harness"; : > "$fake/calls"
 runas reopen; runas
 [ "$(cat "$fake/harness")" = "$(printf '%s\n%s' '[--name][went][--resume][conv-1]' '[--name][went][--resume][conv-1]')" ] && [ "$(grep -c '^dispatcher reopen --note ' "$fake/calls")" = 1 ] ||

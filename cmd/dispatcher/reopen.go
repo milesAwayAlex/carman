@@ -383,11 +383,14 @@ func reopenCmd(ctx context.Context, flags map[string][]string, out io.Writer) er
 	return nil
 }
 
-// noteCmd is `dispatcher reopen --note CONVERSATION`, which agent-open
-// --run asks before it resumes a session the pod's start or the watcher
-// opens again (ADR new-reopen-ended): the note the session's first prompt is, if the
-// conversation was last written before this container started (its
-// harness ran in a pod, or a container, that went), and nothing if not.
+// noteCmd is `dispatcher reopen --note CONVERSATION [--ran FILE]`, which
+// agent-open --run asks before it resumes a session the pod's start or
+// the watcher opens again (ADR new-reopen-ended): the note the session's
+// first prompt is, if the conversation was last written before this
+// container started (its harness ran in a pod, or a container, that
+// went), and nothing if not, nor where FILE, which agent-open touches as
+// it starts the session's harness, was written since (a harness ran here
+// on the conversation, and wrote nothing to it).
 func noteCmd(flags map[string][]string, out io.Writer) error {
 	file := one(flags, "note", "")
 	if file == "" {
@@ -402,6 +405,13 @@ func noteCmd(flags map[string][]string, out io.Writer) error {
 		var err error
 		if started, err = time.Parse(time.RFC3339Nano, v); err != nil {
 			return errors.New("--started is a time (RFC 3339), or none")
+		}
+	}
+	// A harness that ran here on it and wrote nothing (agent-open --run
+	// touches this file as it starts one): its pod did not restart.
+	if ran := one(flags, "ran", ""); ran != "" {
+		if st, err := os.Stat(ran); err == nil && !started.IsZero() && !st.ModTime().Before(started) {
+			return nil
 		}
 	}
 	if note := endedNote(file, started); note != "" {

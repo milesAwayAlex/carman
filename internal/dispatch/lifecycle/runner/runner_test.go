@@ -1224,3 +1224,68 @@ func TestR4ATasksScopeIsItsSessionsMemoryScope(t *testing.T) {
 		t.Errorf("a task's scope over its agent's: profile %q, CMEM_SCOPE %q", p.Scope, v)
 	}
 }
+
+// failingStore is the records' store, its next update refused when asked.
+type failingStore struct {
+	*records.Memory
+	failNext bool
+}
+
+func (f *failingStore) Update(ctx context.Context, fn func(records.Tx) error) error {
+	if f.failNext {
+		f.failNext = false
+		return errors.New("the store is not there")
+	}
+	return f.Memory.Update(ctx, fn)
+}
+
+// A session told what ended with its pod, whose record then did not take
+// it (a store error), is not told again at the next pass, which records it.
+func TestReconcileDoesNotTellTwiceOnAStoreError(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	store := &failingStore{Memory: h.mem}
+	h.records.Store = store
+	var told []string
+	h.runner.Tell = func(_ context.Context, to, body string) error {
+		told = append(told, to)
+		store.failNext = true // the record of it, next, fails
+		return nil
+	}
+	sid := h.task("a change").Sessions[0]
+	h.pod("p1", sid)
+	since := h.now
+	for _, r := range []Report{
+		{Kind: KindPod, Lifecycle: Start, Harness: "2.1.332"},
+		{Kind: KindRegistered, Command: &Command{ID: "1", Cmd: "go test ./...", Started: since}},
+		{Kind: KindHeld},
+	} {
+		r.Session = sid
+		if _, err := h.runner.Report(ctx, "builder", "p1", r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.api.pods["p1"]["status"] = map[string]any{"phase": "Failed"}
+	h.now = h.now.Add(5 * time.Minute)
+	list, _ := h.records.Sessions(ctx, records.SessionFilter{})
+	if _, err := h.runner.Reconcile(ctx, list); err == nil {
+		t.Fatal("reconcile, its record refused: no error")
+	}
+	if s, _, _ := h.records.Session(ctx, sid); s.Tier != records.TierHeld || !runningCommands(s) {
+		t.Fatalf("its record refused, the session is %s, commands %+v", s.Tier, s.Commands)
+	}
+	h.runner.Tell = func(_ context.Context, to, body string) error {
+		told = append(told, to)
+		return nil
+	}
+	list, _ = h.records.Sessions(ctx, records.SessionFilter{})
+	if n, err := h.runner.Reconcile(ctx, list); err != nil || n != 1 {
+		t.Fatalf("reconcile: %d, %v", n, err)
+	}
+	if s, _, _ := h.records.Session(ctx, sid); runningCommands(s) || s.Tier == records.TierHeld {
+		t.Errorf("not recorded at the next pass: %s, %+v", s.Tier, s.Commands)
+	}
+	if len(told) != 1 {
+		t.Errorf("told %d times: %q", len(told), told)
+	}
+}
