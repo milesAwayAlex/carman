@@ -130,7 +130,7 @@ namespace's pods.
   window passes it.
   Recorded, not told to the owner: the reads say it. `pod.*` events are the
   dispatcher's alone (reserved).
-- **For a build slot**, where build slots exist (ADR new-build-slots):
+- **For a build slot**, where build slots exist (ADR 0133):
   their `slot.taken` (with `waited_ms`; a slot given at once has none,
   and counts as a wait of 0) and `slot.left` are read as they are;
   nothing is recorded twice.

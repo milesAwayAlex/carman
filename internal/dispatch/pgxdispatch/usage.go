@@ -274,7 +274,9 @@ func percentiles(x string) string {
 // Waits are the waits over [since, until): for a place in a pool (each
 // task.started that says), for room among an agent's sessions with a pod
 // (each lifecycle.session.starting that says), to be scheduled (each pod made, of the
-// namespaces read), and for a build slot (slot.taken, slot.left).
+// namespaces read), and for a build slot (slot.taken, slot.left; not a
+// slot given in mode record, which waits for nothing: what it would have
+// waited is the build slots' own summary, dispatcher slots).
 func (d *Dispatcher) Waits(ctx context.Context, since, until time.Time) (podusage.WaitsReport, error) {
 	out := podusage.WaitsReport{Since: since.UTC(), Until: until.UTC()}
 	if d.schema < schemaUsage {
@@ -396,7 +398,7 @@ func (d *Dispatcher) Waits(ctx context.Context, since, until time.Time) (podusag
 
 	slot := `(coalesce((data->>'waited_ms')::float8, 0) / 1000)`
 	rows, err = d.pool.Query(ctx, `SELECT coalesce(data->>'what', ''), `+percentiles(slot)+` FROM events
-		WHERE type = 'slot.taken' AND time >= $1 AND time < $2 GROUP BY 1 ORDER BY 2 DESC`, since, until)
+		WHERE type = 'slot.taken' AND time >= $1 AND time < $2 AND coalesce(data->>'mode', '') <> 'record' GROUP BY 1 ORDER BY 2 DESC`, since, until)
 	if err != nil {
 		return out, err
 	}

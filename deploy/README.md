@@ -882,6 +882,41 @@ until then it runs the image's copy. A deploy that changes only a tool's
 pin, skip, minAge or keep changes the job and the Job policy alone; one that adds a tool changes
 agents' templates too (the names they are told), and restarts nothing.
 
+## Build slots for the node
+
+`agent.buildSlots` (ADR 0133): `count` heavy commands (2; 0
+for none) run at once on each node, whichever agents' pods they are in.
+The agent image's wrapper of `go`, `npm`, `npx`, `pnpm`, `pnpx`, `yarn`,
+`turbo`, `tsc`, `jest` and `vitest` is first on PATH in every agent's pod
+where it is set, and takes a slot from the dispatcher for a heavy one;
+`scripts/test.sh` takes one for its whole run. `mode` (`record` as
+shipped) is the mode where the owner has set none: `on`, a heavy command
+waits for its slot; `record`, nothing waits and each command's end records
+the wait it would have had; `off`, nothing is counted. The owner changes
+it at run time, read at the next ask of every pod, with no deploy or
+restart: `dispatcher slots mode on` (or `record`, `off`, `default` for the
+values' again). `lease` (90s) is how soon a killed pod's slot is free (the
+dispatcher's own outage does not count), `maxHold` (2h) how long a hold is
+before it is recorded and shown as too long, `unreachable` (30s) how long
+a first ask waits, in mode `on`, for a dispatcher that does not answer
+before the command runs without a slot (in the other modes 2s; a refused
+connection not at all), `outage` (10m) how long a command that has its place
+waits through the dispatcher's outage before it runs without one (by its
+place, a minute apart), and `nodeHeapMiB` (3072) Node's heap for a heavy
+command whose environment sets none. See who holds and who waits, the
+mode, and a line a day (runs, waits p50/p95/longest, runs without a slot,
+the longest hold) with `dispatcher slots` in an agent's pod, or
+`scripts/deploy.sh CONTEXT dispatch status`; the records are `slot.*` in
+the log.
+
+The first deploy with slots moves the dispatcher's database to schema 7
+(a table of leases; an older dispatcher build will not start on it),
+restarts the dispatcher, and changes every agent's template (five
+variables): the next Jobs and sessions take slots (in mode record: are
+counted). A standing agent takes
+them once it is restarted with the new image (`scripts/deploy.sh CONTEXT
+agent restart NAME`); until then its commands run as before.
+
 ## The warm image
 
 An agent's job used to spend half a minute or more installing the harness,

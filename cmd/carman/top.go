@@ -17,6 +17,7 @@ import (
 
 	"carman/internal/dispatch/api"
 	"carman/internal/dispatch/budget"
+	"carman/internal/dispatch/slots"
 )
 
 // carman top: one screen of the installation, read again every few
@@ -54,6 +55,11 @@ type topData struct {
 	Pods       []podRow
 	ClusterErr []string // one line for each namespace that could not be read
 	MetricsErr string
+
+	// Slots are the node's build slots (ADR 0133); nil where
+	// none are kept.
+	Slots    *slots.View
+	SlotsErr error
 }
 
 // call is one pod's calls to the model as the proxy's meter recorded them
@@ -192,6 +198,19 @@ func gather(ctx context.Context, c config, now time.Time, run func(ctx context.C
 		}
 	})
 	part(func() { d.HeldErr = get("/v1/model/account", nil, &d.Held) })
+	part(func() {
+		var v slots.View
+		err := get("/v1/slots", nil, &v)
+		var refused *api.Refused
+		switch {
+		case errors.As(err, &refused) && refused.Status == http.StatusNotFound:
+			// None kept.
+		case err != nil:
+			d.SlotsErr = err
+		default:
+			d.Slots = &v
+		}
+	})
 	part(func() {
 		// The accounts' standing is the plan's arithmetic, which is the
 		// dispatcher's client's: asked for as JSON.
@@ -857,8 +876,41 @@ func (d topData) clusterLines() []string {
 	for _, k := range kinds {
 		lines = append(lines, fmt.Sprintf("%s, not listed: %d", k, ended[k]))
 	}
+	lines = append(lines, d.slotLines()...)
 	if len(lines) == 0 {
 		lines = append(lines, "no pods")
+	}
+	return lines
+}
+
+// slotLines are the build slots: how many, who holds and who waits.
+func (d topData) slotLines() []string {
+	if d.SlotsErr != nil {
+		return []string{"build slots: " + d.SlotsErr.Error()}
+	}
+	if d.Slots == nil {
+		return nil
+	}
+	held, waiting := d.Slots.Count()
+	head := fmt.Sprintf("build slots: %d held of %d a node, %d waiting", held, d.Slots.Slots, waiting)
+	if d.Slots.Mode != "" && d.Slots.Mode != slots.ModeOn {
+		head += " (mode " + d.Slots.Mode + ")"
+	}
+	lines := []string{head}
+	for _, l := range d.Slots.Leases {
+		since := l.Asked
+		if l.State == slots.Held {
+			since = l.Taken
+		}
+		who := l.Agent
+		if l.Session != "" {
+			who += "/" + l.Session
+		}
+		mark := ""
+		if !l.Overheld.IsZero() {
+			mark = " past the longest hold"
+		}
+		lines = append(lines, fmt.Sprintf("  %-7s %-30s %-28s %s%s", l.State, cut(who, 30), cut(l.What, 28), span(d.Slots.Now.Sub(since)), mark))
 	}
 	return lines
 }

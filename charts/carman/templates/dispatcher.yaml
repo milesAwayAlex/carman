@@ -274,6 +274,24 @@ spec:
               value: {{ .every | default "5m" | quote }}
             {{- end }}
             {{- end }}
+            {{- with .Values.agent.buildSlots }}
+            {{- include "buildSlots.check" . }}
+            {{- if gt (int64 .count) 0 }}
+            # The node's build slots (ADR 0133): how many, how
+            # long a lease lives unrenewed, the longest hold, the mode
+            # where the owner has set none.
+            - name: DISPATCHER_BUILD_SLOTS
+              value: {{ int64 .count | quote }}
+            - name: DISPATCHER_BUILD_SLOT_LEASE
+              value: {{ .lease | default "90s" | quote }}
+            - name: DISPATCHER_BUILD_SLOT_MODE
+              value: {{ .mode | default "record" | quote }}
+            {{- with .maxHold }}
+            - name: DISPATCHER_BUILD_SLOT_MAX_HOLD
+              value: {{ . | quote }}
+            {{- end }}
+            {{- end }}
+            {{- end }}
             {{- if and .Values.agent.sandbox.namespace .Values.agents .Values.dispatcher.sandbox.enabled }}
             {{- with .Values.dispatcher.sandbox }}
             # Whose everything is (ADR 0130): the sandbox it

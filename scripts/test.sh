@@ -7,6 +7,19 @@
 # for whoever merges. Postgres is DISPATCH_TEST_DATABASE_URL.
 set -euo pipefail
 
+# The node's build slots (ADR 0133): in an agent's pod where
+# the installation keeps them, the whole run is one heavy command, in one
+# slot, taken before anything is cleared from the environment; the go
+# test and go vet it runs are part of it.
+case "${AGENT_BUILD_SLOTS:-off}" in
+    ""|off|0) ;;
+    *)
+        if ! { [ -n "${BUILD_SLOT_PID:-}" ] && kill -0 "$BUILD_SLOT_PID" 2>/dev/null; } && command -v dispatcher >/dev/null 2>&1; then
+            exec dispatcher slot run --as scripts/test.sh --always -- "$0" "$@"
+        fi
+        ;;
+esac
+
 cd "$(dirname "$0")/.."
 # What the place the checks are run in is set up with is not theirs to
 # inherit: an agent's pod and the owner's machine name the real dispatcher,

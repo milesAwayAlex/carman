@@ -569,6 +569,77 @@ what else fills a node (homes past their claims, sessions' volumes, kept
 Jobs' pods, images, the registry, trials): the watch sees all that is on
 the kubelet's or the runtime's filesystem; the trim bounds only the caches.
 
+### The node's build slots (ADR 0133, proposed)
+
+A heavy command (a build, a type check, a lint, a test suite) takes one of
+`agent.buildSlots.count` (2) slots of its node before it runs, wherever it
+runs: a session's pod, a job's, a standing agent's. The agent image links
+`go`, `npm`, `npx`, `pnpm`, `pnpx`, `yarn`, `turbo`, `tsc`, `jest` and
+`vitest` to its wrapper (`build-slot`), which `agent-env` puts first on
+PATH where `AGENT_BUILD_SLOTS` is set; the wrapper hands the next command
+of that name to `dispatcher slot run`. That runs a command `slots.Match`
+does not find heavy at once (`exec`), and a heavy one (go
+test/build/vet/install of any package; a script by its whole words) in a
+slot: asked of the dispatcher by the pod's own token with what it is, its
+session and its node, waited for (said on stderr, with who holds the
+slots and to run it in the background if the wait may outlast a tool
+call), the lease renewed every 15s while the command runs with
+`BUILD_SLOT` and `BUILD_SLOT_PID` in its environment; in mode `on` alone
+it stands between the command and its caller: the command runs under a
+guard (the same program, with the parent-death signal and as subreaper)
+that ends it, and all under it, and gives the slot back, if the wrapper
+is killed, and the wrapper ends as the command does (its code, or killed
+by its signal), the slot given back with the exit code by a helper (the
+same program, `build-slot-watch`, its stdio `/dev/null`, its calls
+bounded) that nothing waits for. In every other case the command
+replaces the wrapper (`exec`), as it is. A command run inside a
+slotted one (the wrapper that holds the slot alive) runs at once: one
+command, one slot, and no wait on one's own parent; a heavy command run
+without a slot is marked so too (`BUILD_SLOT=none`). The tool cache's
+wrapper, after this one on PATH, skips it when it looks for the image's
+command. Heavy commands run within the bounds in mode `on` only: Node's heap set to
+`nodeHeapMiB` (3072) where unset (a higher one left, and said), pnpm's
+workspaces and turbo's tasks one at a time unless said.
+`scripts/test.sh` takes a slot for its whole run itself.
+
+The dispatcher keeps the leases in its database (`build_slots`, internal
+`slots`): a free slot of the node to the oldest waiter heard from in the
+last 9s; a renewal or a waiter's asking again is one row's write outside
+the write lock, which only asks, gives, grants and lapses take; a lease
+not renewed for `lease` (90s) while the dispatcher was heard from (a gap
+of 30s without calls, or its start, restarts that count) let go of by
+the next call; a hold past `maxHold` (2h) recorded and shown, not taken
+back; a stopped waiter's place kept a minute for the same command of the
+same session. Each grant, give, interrupted wait, lapse, long hold and
+run without a slot is an event (`slot.taken` with `waited_ms`,
+`slot.given` with `held_ms`, `exit` and in mode record `would_wait_ms`,
+`slot.left`, `slot.lapsed`, `slot.overheld`, `slot.unslotted`), reserved
+to the dispatcher. The mode (`off`, `record`, `on`; `agent.buildSlots.mode`,
+`record` as shipped, or the owner's, set at run time in
+`build_slot_settings` and read at each ask): in record every command holds
+at once, is `exec`ed unbounded after one ask of 0.5s at most, and the
+helper beside it renews the lease and gives it back at its end, which
+records the wait it would have had. A refused connection runs the
+command at once in every mode. Where the pod last heard the mode is on
+(the wrapper keeps it in a file), a first ask with no answer for
+`unreachable` (30s) runs the command without a slot, said, and the
+helper tells the dispatcher afterwards where it can; elsewhere it runs
+as it is after 0.5s. A first ask with no answer in its time is not made
+again by the pod's wrappers for 30s (its commands run as if it had
+been), and after that it is waited for 0.5s, `on` or not, until the
+dispatcher answers again: a hung dispatcher costs a pod one wait, not
+one per command. Mode `off`, heard, is not asked again for a minute.
+The signals a command's caller left ignored (nohup, a job in the
+background) stay ignored in it on every path, the wrapper's shell saying
+which (Go's runtime keeps only SIGHUP's and SIGINT's). A new ask takes back only a place its waiter gave up
+(stopped), never one another wrapper still polls. A waiter with its place
+waits through the dispatcher's silence (errors, 429, slow answers),
+jittered, for `outage` (10m), then runs without one by its place, a
+minute apart; a refusal runs it at once. `dispatcher slots [--days N]
+[--recent N]` (with a line a day: runs, waits p50/p95/longest, runs
+without a slot, the longest hold), `dispatcher slots mode`, `dispatcher
+status` and `carman top`'s cluster pane show them.
+
 ### What the pods use, and waits (ADR 0132, proposed)
 
 `dispatcher.usage.enabled` has the dispatcher read each node's stats summary

@@ -203,6 +203,10 @@ containers:
       # Its regenerable caches held to a size (ADR 0124).
       {{- . | trim | nindent 6 }}
       {{- end }}
+      {{- with (include "agent.buildSlots" $root) }}
+      # Its heavy commands in the node's build slots (ADR 0133).
+      {{- . | trim | nindent 6 }}
+      {{- end }}
       {{- if .interactive }}
       - name: AGENT_INTERACTIVE
         value: "1"

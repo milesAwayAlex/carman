@@ -56,6 +56,28 @@ if [ -n "${AGENT_TOOLS:-}" ] && [ -x "${AGENT_TOOL_WRAPPER:-/usr/local/lib/agent
     fi
     unset agent_tools_bin agent_tool
 fi
+# The node's build slots (ADR 0133), AGENT_BUILD_SLOTS: the
+# image's links of the heavy commands' names to its wrapper (build-slot),
+# first on PATH every time this is sourced, ahead of the tool cache's.
+agent_slot_bin="${AGENT_SLOT_BIN:-/usr/local/lib/agent-slot/bin}"
+case "${AGENT_BUILD_SLOTS:-off}" in
+    ""|off|0) ;;
+    *)
+        if [ -x "$agent_slot_bin/go" ]; then
+            agent_slot_path=":$PATH:"
+            while :; do
+                case "$agent_slot_path" in
+                    *":$agent_slot_bin:"*) agent_slot_path="${agent_slot_path%%:"$agent_slot_bin":*}:${agent_slot_path#*:"$agent_slot_bin":}" ;;
+                    *) break ;;
+                esac
+            done
+            agent_slot_path="${agent_slot_path#:}"
+            export PATH="$agent_slot_bin:${agent_slot_path%:}"
+            unset agent_slot_path
+        fi
+        ;;
+esac
+unset agent_slot_bin
 # Where the installation's skills are laid out for the harness (agent_skills):
 # what runs a restricted routine reads it from here.
 export AGENT_SKILLS_TREE="${AGENT_SKILLS_TREE:-/tmp/agent-skills}"

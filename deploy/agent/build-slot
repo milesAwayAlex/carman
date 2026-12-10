@@ -1,0 +1,47 @@
+#!/bin/sh
+# The node's build slots (ADR 0133): each of the commands that
+# may run a build, a type check, a lint or a test suite (go, npm, npx,
+# pnpm, pnpx, yarn, turbo, tsc, jest, vitest) is linked here, in
+# /usr/local/lib/agent-slot/bin, which agent-env puts first on PATH where
+# the installation keeps build slots (AGENT_BUILD_SLOTS). This finds the
+# next command of the name it was run as on PATH and hands both to
+# `dispatcher slot run`, which runs a heavy one in a slot of the node,
+# within the bounds, and any other at once.
+name="${0##*/}"
+here="$(cd "$(dirname "$0")" 2>/dev/null && pwd -P)"
+self="$(readlink -f "$0" 2>/dev/null)"
+real=""
+IFS=:
+for dir in $PATH; do
+    [ -n "$dir" ] && [ -x "$dir/$name" ] && [ ! -d "$dir/$name" ] || continue
+    [ "$dir" = "$here" ] && continue
+    [ "$(cd "$dir" 2>/dev/null && pwd -P)" = "$here" ] && continue
+    [ "$(readlink -f "$dir/$name" 2>/dev/null)" = "$self" ] && continue
+    real="$dir/$name"
+    break
+done
+unset IFS
+[ -n "$real" ] || { echo "$name: command not found (beyond the build slots' wrapper)" >&2; exit 127; }
+# Inside a command that holds a slot (its wrapper is alive), this is part
+# of it: the same slot, nothing asked.
+if [ -n "${BUILD_SLOT_PID:-}" ] && kill -0 "$BUILD_SLOT_PID" 2>/dev/null; then
+    exec "$real" "$@"
+fi
+# Slots off, or no dispatcher's client: as if this were not here.
+case "${AGENT_BUILD_SLOTS:-off}" in ""|off|0) exec "$real" "$@" ;; esac
+command -v dispatcher >/dev/null 2>&1 || exec "$real" "$@"
+# The signals this shell's caller left ignored (nohup, a job in the
+# background) reach the command ignored, as they would without the
+# wrapper: Go's runtime does not keep them, so they are said, as this
+# shell's own SigIgn. bash, as sh, ignores SIGQUIT itself (and sets it back
+# before an exec): there SIGQUIT is the caller's only where trap says so.
+ignored=""
+if [ -r "/proc/$$/status" ]; then
+    while IFS=" 	:" read -r key value; do
+        [ "$key" = SigIgn ] && { ignored="$value"; break; }
+    done < "/proc/$$/status"
+    if [ -n "$ignored" ] && [ -n "${BASH_VERSION:-}" ] && [ "$(trap -p QUIT)" != "trap -- '' SIGQUIT" ]; then
+        printf -v ignored '%x' $(( 0x$ignored & ~4 ))
+    fi
+fi
+exec dispatcher slot run ${ignored:+--ignored "$ignored"} --as "$name" -- "$real" "$@"

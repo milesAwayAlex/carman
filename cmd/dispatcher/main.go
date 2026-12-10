@@ -76,11 +76,21 @@ import (
 	"carman/internal/dispatch/notice"
 	"carman/internal/dispatch/owners"
 	"carman/internal/dispatch/pgxdispatch"
+	"carman/internal/dispatch/slots"
 	"carman/internal/dispatch/trigger"
 	"carman/internal/modeltier"
 )
 
 func main() {
+	if os.Getenv(guardPath) != "" {
+		// The guard of a heavy command a build slot's wrapper runs.
+		os.Exit(slotGuard())
+	}
+	if os.Getenv(watchEnv) != "" {
+		// The helper of a build slot's wrapper, which makes its calls at
+		// and after its command's end.
+		os.Exit(slotHelperMain())
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := run(ctx, os.Args[1:]); err != nil {
@@ -246,6 +256,9 @@ dispatcher attend [--notify 'CMD']        on the owner's machine (DISPATCHER_PLA
                                           is run as CMD NAME COUNT (DISPATCHER_NOTIFY_FIRST: the first one's first line)
                                           for messages that wait for a session of that name that is not running there
 
+The node's build slots (ADR 0133):
+` + slotUsage + `
+
 The list of improvements to the platform (ADR 0058):
 ` + improveUsage
 
@@ -315,6 +328,20 @@ func run(ctx context.Context, args []string) error {
 	}
 	if args[0] == "stand-in" {
 		return standInCmd(ctx, args[1:])
+	}
+	if args[0] == "slot" {
+		return slotCmd(ctx, args[1:])
+	}
+	if args[0] == "slots" {
+		pos, flags, err := parse(args[1:])
+		if err != nil {
+			return err
+		}
+		mc, err := client()
+		if err != nil {
+			return err
+		}
+		return slotsCmd(ctx, mc, pos, flags, os.Stdout)
 	}
 	if args[0] == "caches" {
 		pos, flags, err := parse(args[1:])
@@ -609,6 +636,7 @@ func status(ctx context.Context, c *api.Client, pos []string) error {
 	if err := refusedClients(ctx, c, os.Stdout); err != nil {
 		return err
 	}
+	slotsStatus(ctx, c, os.Stdout)
 	for _, state := range []dispatch.State{dispatch.Running, dispatch.Pending, dispatch.Waiting} {
 		var ts []api.Task
 		if err := c.Do(ctx, http.MethodGet, "/v1/tasks", url.Values{"state": {string(state)}}, nil, &ts); err != nil {
@@ -1073,6 +1101,18 @@ func serve(ctx context.Context) error {
 			go w.Run(work)
 		}
 	}
+	// The node's build slots (ADR 0133), where the values
+	// keep them.
+	// A setting it cannot read leaves them off, said in the log, and not
+	// the dispatcher stopped: the chart refuses such values.
+	buildSlots, err := slotConfig(os.Getenv)
+	if err != nil {
+		logger.Error("the build slots are off", "error", err)
+	}
+	var slotService *slots.Service
+	if err == nil && buildSlots.Slots > 0 {
+		slotService = &slots.Service{Store: d.Slots(), Config: buildSlots}
+	}
 	// What the node's pods use, the nodes' pressure and how long pods
 	// waited to be scheduled (ADR 0132).
 	if os.Getenv("DISPATCHER_USAGE") == "on" {
@@ -1272,7 +1312,7 @@ func serve(ctx context.Context) error {
 	if _, err := tiersOf(work, lifecycle, lifeRunner, logger); err != nil {
 		return err
 	}
-	srv := &api.Server{Lifecycle: lifecycle, Runner: lifeRunner, Sandbox: sandboxMade(sandbox), Readers: readers, ReadingAgent: readingAgent, AccountAgents: accountAgents, ProofAgents: proofAgents, ModelAccounts: modelAccounts, Store: d, Tokens: tokens, OwnerSHA256: ownerSHA256, Check: check, Log: logger, Messages: messages, Verify: verify, Improve: list, Budget: priorities, Outside: outside, ProxyLimits: proxyLimits, PodUsage: d,
+	srv := &api.Server{Slots: slotService, Lifecycle: lifecycle, Runner: lifeRunner, Sandbox: sandboxMade(sandbox), Readers: readers, ReadingAgent: readingAgent, AccountAgents: accountAgents, ProofAgents: proofAgents, ModelAccounts: modelAccounts, Store: d, Tokens: tokens, OwnerSHA256: ownerSHA256, Check: check, Log: logger, Messages: messages, Verify: verify, Improve: list, Budget: priorities, Outside: outside, ProxyLimits: proxyLimits, PodUsage: d,
 		Dump: func(ctx context.Context, f *os.File) error {
 			args := []string{"--no-owner", "--no-privileges", "--format=plain"}
 			if dbURL != "" {

@@ -310,6 +310,10 @@ func TestR10_UsageIsKeptRolledAndRead(t *testing.T) {
 		b, _ := json.Marshal(data)
 		emit(t, d, dispatch.Event{ID: "slot-" + string(rune('a'+i)), Type: "slot.taken", Source: "test", Time: now.Add(time.Minute), Data: b})
 	}
+	// One given in mode record (ADR 0133) waited for nothing,
+	// as it would not in mode on: not a wait at all.
+	emit(t, d, dispatch.Event{ID: "slot-record", Type: "slot.taken", Source: "test", Time: now.Add(time.Minute),
+		Data: []byte(`{"agent":"lead","what":"go test ./...","mode":"record","running":3}`)})
 	emit(t, d, dispatch.Event{ID: "slot-left", Type: "slot.left", Source: "test", Time: now.Add(time.Minute), Data: []byte(`{}`)})
 	// Waits for room, as the runner records them on a session's start or
 	// wake; one that says nothing of it (a compaction, an older build) is

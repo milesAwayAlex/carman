@@ -46,6 +46,7 @@ import (
 	"carman/internal/dispatch/message"
 	"carman/internal/dispatch/meter"
 	"carman/internal/dispatch/notice"
+	"carman/internal/dispatch/slots"
 	"carman/internal/dispatch/trigger"
 )
 
@@ -165,6 +166,9 @@ type Server struct {
 	Runner *runner.Runner
 	// Outside takes what watches saw and what hooks were told (ADR 0063).
 	Outside *trigger.Outside
+	// Slots are the node's build slots (ADR 0133); nil keeps
+	// none.
+	Slots *slots.Service
 	// PodUsage reads what the node's pods used and the waits (ADR
 	// 0132); nil where they are not kept.
 	PodUsage PodUsage
@@ -180,13 +184,14 @@ type Server struct {
 // for model.*, the meter. Also what the dispatcher acts on as its own
 // word: messages (a message.sent is routed, and makes a task, as its
 // sender says), the queue and the owner's list, sessions, the
-// improvement list's decisions, refused clients and missed runs, and
-// the room a window leaves; pod.*: what the dispatcher saw of the
-// cluster's pods (ADR 0132). An agent writes run.usage and routine.report;
+// improvement list's decisions, refused clients and missed runs, the
+// room a window leaves, and the build slots' records (slot.*); pod.*:
+// what the dispatcher saw of the cluster's pods (ADR 0132). An agent
+// writes run.usage and routine.report;
 // usage.observed is the meter's, the reading job's (readingJob) and the
 // owner's.
 var Reserved = []string{"task.", "job.", "schedule.", "installation.", records.Prefix, MeterPrefix, "notice.", "limits.",
-	"message.", "queue.", "budget.", "session.", "improvement.", "client.", "run.missed", "usage.room", "pod."}
+	"message.", "queue.", "budget.", "session.", "improvement.", "client.", "run.missed", "usage.room", "pod.", slots.Prefix}
 
 // MeterPrefix is the prefix of the types the meter writes, and the only
 // ones it may.
@@ -283,6 +288,12 @@ func (s *Server) routes() []route {
 		{http.MethodGet, "/v1/improvements/{id}", messengers, s.improvement},
 		{http.MethodPost, "/v1/improvements/{id}", messengers, s.improvementChange},
 		{http.MethodPost, "/v1/improvements/{id}/brief", messengers, s.improvementBrief},
+		{http.MethodGet, "/v1/slots", messengers, s.slotsShown},
+		{http.MethodGet, "/v1/slots/summary", messengers, s.slotsSummary},
+		{http.MethodPost, "/v1/slots/mode", []Role{RoleOwner}, s.slotsMode},
+		{http.MethodPost, "/v1/slots", []Role{RoleAgent}, s.slotTake},
+		{http.MethodPost, "/v1/slots/unslotted", []Role{RoleAgent}, s.slotUnslotted},
+		{http.MethodPost, "/v1/slots/{id}/give", []Role{RoleAgent}, s.slotGive},
 	}
 }
 

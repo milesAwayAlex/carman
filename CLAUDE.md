@@ -415,6 +415,32 @@ Built so far:
   each node's free space from its kubelet (`nodes/stats`) and tells the
   owner once per line crossed (`node.disk.low`, 25Gi and 15Gi), and when it
   cannot read (`node.disk.unread`).
+- The node's build slots (ADR 0133, proposed): with
+  `agent.buildSlots.count` (2; 0 none), a heavy command in any agent's
+  pod (go test, build, vet or install; tsc, jest, vitest, turbo's
+  tasks; a build, test, typecheck or lint script through npm, pnpm or
+  yarn; `scripts/test.sh`) takes one of the node's slots first, through
+  the image's wrapper first on PATH (`build-slot`, `dispatcher slot
+  run`), waits while none is free and gives it back as it ends; one run
+  inside it is part of it. The dispatcher holds them as leases renewed by
+  the holder (a renewal is one row's write, outside the write lock; a
+  killed pod's freed within `lease`, 90s, not counting the dispatcher's
+  own outage; a hold past `maxHold` recorded, not taken back; a slot only
+  to a waiter heard from lately; a stopped waiter's place kept a minute),
+  records grants with their waits, gives, lapses and runs without a slot
+  (`slot.*`). In mode `on` alone the wrapper stands between a command
+  and its caller: it applies the bounds (Node's heap where unset, one
+  workspace at a time), runs its command under a guard that ends it if
+  the wrapper is killed, ends as the command does (its code, or killed by
+  its signal; the give left to a helper nothing waits for), waits through
+  the dispatcher's outage once it has its place, and runs unslotted,
+  said, when a first ask has no answer for `unreachable` (a refused
+  connection: at once). Mode `record` (as shipped; the owner's
+  `dispatcher slots mode on|record|off|default`, read at each ask): one
+  ask of 2s at most, then the command replaces the wrapper (`exec`),
+  unbounded, a helper beside it renewing and giving the lease; each end
+  records the wait it would have had. Off, no slots, no answer: `exec`. `dispatcher slots`
+  (with a line a day), `dispatcher status` and `carman top` show them.
 - What the pods use (ADR 0132, proposed): with
   `dispatcher.usage.enabled` the dispatcher keeps each pod's memory
   working set and CPU each minute from the kubelets' summaries, with whom

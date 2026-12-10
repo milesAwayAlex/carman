@@ -12,6 +12,9 @@ for dir in $PATH; do
     [ -n "$dir" ] && [ -x "$dir/$name" ] && [ ! -d "$dir/$name" ] || continue
     [ "$(cd "$dir" 2>/dev/null && pwd -P)" = "$here" ] && continue
     [ "$(readlink -f "$dir/$name" 2>/dev/null)" = "$self" ] && continue
+    # The build slots' wrapper (ADR 0133) is before this on
+    # PATH and hands on to this: not back.
+    case "$(readlink -f "$dir/$name" 2>/dev/null)" in */build-slot) continue ;; esac
     exec "$dir/$name" "$@"
 done
 echo "$name: not on the tool cache ($current) and not in the image" >&2
