@@ -1186,6 +1186,26 @@ if command -v python3 >/dev/null; then
 else
     skip "a trial's clean-up (scripts/check-trial-cleanup.sh): no python3"
 fi
+# kubectl's JSON for several objects (a client dry run's), read the same
+# whichever way its version prints them: one List, or the objects one
+# after another (scripts/kube-list.py, which check-dispatcher-admission.sh
+# and trial.sh read it through).
+if command -v python3 >/dev/null; then
+    sa='{"apiVersion": "v1", "kind": "ServiceAccount", "metadata": {"name": "tool-cache"}}'
+    cron='{"apiVersion": "batch/v1", "kind": "CronJob", "metadata": {"name": "tool-cache"}, "spec": {"schedule": "0 * * * *"}}'
+    want='{"apiVersion": "v1", "kind": "List", "items": ['"$sa"', '"$cron"']}'
+    same() { python3 -I -c 'import json, sys; sys.exit(json.loads(sys.argv[1]) != json.loads(sys.argv[2]))' "$1" "$2"; }
+    as_list="$(printf '{\n    "apiVersion": "v1",\n    "items": [%s, %s],\n    "kind": "List",\n    "metadata": {"resourceVersion": ""}\n}\n' "$sa" "$cron" | python3 -I scripts/kube-list.py)" &&
+        as_stream="$(printf '%s\n%s\n' "$sa" "$(python3 -I -c 'import json, sys; print(json.dumps(json.loads(sys.argv[1]), indent=4))' "$cron")" | python3 -I scripts/kube-list.py)" &&
+        same "$as_list" "$want" && same "$as_stream" "$want" &&
+        same "$(printf '%s' "$cron" | python3 -I scripts/kube-list.py)" '{"apiVersion": "v1", "kind": "List", "items": ['"$cron"']}' &&
+        same "$(printf '%s {"kind": "List", "items": [%s]}' "$sa" "$cron" | python3 -I scripts/kube-list.py)" "$want" &&
+        same "$(printf '\n' | python3 -I scripts/kube-list.py)" '{"apiVersion": "v1", "kind": "List", "items": []}' &&
+        ! printf '%s {' "$sa" | python3 -I scripts/kube-list.py >/dev/null 2>&1 ||
+        { echo "scripts/kube-list.py does not read kubectl's List and its stream of objects alike" >&2; exit 1; }
+else
+    skip "kubectl's List and stream of objects (scripts/kube-list.py): no python3"
+fi
 # M1's verdict (ADR 0119), from what the model part of
 # check-attended-director.sh keeps: passed, failed, or inconclusive where
 # the trial's meter, the model's API or an unanswered classifier stopped it.
