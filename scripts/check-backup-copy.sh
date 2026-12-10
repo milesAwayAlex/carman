@@ -148,4 +148,18 @@ for _ in $(seq 1 300); do grep -q 'already locked' "$t/log" && break; sleep 0.2;
 grep -q 'already locked' "$t/log" || { release; fail "the night did not wait for the lock: $(tail -3 "$t/log")"; }
 release
 wait "$night" || { cat "$t/log" >&2; fail "the night failed after it waited for a session's lock"; }
-echo "check-backup-copy: sessions and kept conversations copied, restored and compared; the next night stored ${grew} kB for a ${size} kB transcript; forget, prune and check wait for a lock"
+# A copy killed as it held its lock (its pod gone with the machine): the
+# lock is stale, and the night removes it, says so, and its forget goes
+# through without waiting.
+hold
+kill -9 "$holder"
+wait "$holder" 2>/dev/null || true
+touch "$t/release"
+[ -n "$(restic -r "$BACKUP_REPOSITORY" --no-lock list locks)" ] || fail "a restic killed as it copied left no lock: the check holds none"
+if ! BACKUP_KEEP="--keep-last 3" BACKUP_RETRY_LOCK=0s BACKUP_ALSO="$also" backup-state > "$t/log" 2>&1; then
+    cat "$t/log" >&2
+    fail "the night was kept from its forget by the lock of a restic that was killed"
+fi
+grep -q "removed the stale lock .*process $holder," "$t/log" || fail "the night did not say which stale lock it removed: $(cat "$t/log")"
+[ -z "$(restic -r "$BACKUP_REPOSITORY" --no-lock list locks)" ] || fail "a lock is left after the night"
+echo "check-backup-copy: sessions and kept conversations copied, restored and compared; the next night stored ${grew} kB for a ${size} kB transcript; forget, prune and check wait for a lock, and a killed copy's stale lock is removed"

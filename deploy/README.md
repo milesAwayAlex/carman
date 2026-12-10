@@ -280,7 +280,9 @@ setting in the values:
   `session-ID-scratch-UNIX`, deleted after. Its commands and the nightly job's forget, prune
   and check wait for each other's lock (`BACKUP_RETRY_LOCK` in
   `backup.env`: 20m for the sessions', 10m for the night's; the night's
-  `backup.deadlineSeconds` has to leave room for it). A hot session's
+  `backup.deadlineSeconds` has to leave room for it); each first removes
+  the locks restic takes as stale, those of a copy whose pod died (`restic
+  unlock`). A hot session's
   volume is in no backup: it is copied only when it goes cold. Volumes and
   Jobs labelled as a session's that no record names are deleted an hour
   after they were made, as `lifecycle.session.swept` in the dispatcher's

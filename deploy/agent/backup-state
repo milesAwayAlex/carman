@@ -151,6 +151,31 @@ esac
 # (a wrong password, a store out of reach), making it fails too, and says why.
 restic cat config >/dev/null 2>&1 || restic init || exit 1
 
+# The locks restic takes as stale are removed before anything takes one,
+# as session-tier does: a session's copy killed with its pod leaves one
+# (not refreshed for 30 minutes, or sooner when its process on this host
+# is gone), and forget and prune, which need the repository whole, would
+# wait for it to the Job's deadline. restic unlock removes only those;
+# never --remove-all, which would take a running copy's. Each one removed
+# is said in the log: whose it was, and since when.
+held="$(restic --no-lock list locks 2>/dev/null | while read -r id; do
+    printf '%s %s\n' "$id" "$(restic --no-lock cat lock "$id" 2>/dev/null |
+        jq -r '"\(.hostname), process \(.pid), from \(.time)\(if .exclusive then ", exclusive" else "" end)"' 2>/dev/null)"
+done)"
+if said="$(restic unlock 2>&1)"; then
+    case "$said" in
+    *removed*)
+        echo "backup-state: stale locks: $said"
+        left="$(restic --no-lock list locks 2>/dev/null)" || left=""
+        printf '%s\n' "$held" | while read -r id whose; do
+            [ -z "$id" ] || case "$left" in *"$id"*) ;; *) echo "backup-state: removed the stale lock $id: ${whose:-not read}" ;; esac
+        done
+        ;;
+    esac
+else
+    echo "backup-state: stale locks could not be removed; going on: $(printf '%s\n' "$said" | tail -n 1)" >&2
+fi
+
 failed=""
 # forget, prune and check lock the repository whole: they wait for a
 # session's copy or archive (session-tier) rather than fail the night.

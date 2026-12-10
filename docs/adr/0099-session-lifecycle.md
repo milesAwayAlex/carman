@@ -346,7 +346,9 @@ held for ever.
   (`--retry-lock`, `BACKUP_RETRY_LOCK`, 20 minutes), and the nightly
   backup's forget, prune and check wait for a tier Job's (10 minutes). A
   Job killed mid-copy leaves a lock restic takes as stale after 30 minutes;
-  a night that falls in that time fails, and says so.
+  a night that falls in that time fails, and says so. The night, as each
+  tier Job, first removes the locks restic takes as stale (`restic
+  unlock`, never `--remove-all`).
 - A hot session's volume is in no backup for now (decided 2026-12-05): a
   session lost with its volume before it went cold is lost. For the owner:
   whether the nightly backup should copy hot volumes.
