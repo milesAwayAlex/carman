@@ -25,17 +25,29 @@ import (
 
 // flaky is a dispatcher in front of which the test sets how it answers:
 // as it is, not at all (503, as a restart behind a proxy), too many
-// requests (429), or slowly.
+// requests (429), slowly, or never (hung); and counts the requests.
 type flaky struct {
 	h    http.Handler
-	mode atomic.Value // "", "down", "busy", "slow"
+	mode atomic.Value // "", "down", "busy", "slow", "hang"
+	asks atomic.Int32
+	// stop ends the hung requests (the test's end).
+	stop chan struct{}
 }
 
 func (f *flaky) set(m string) { f.mode.Store(m) }
 
 func (f *flaky) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	m, _ := f.mode.Load().(string)
+	f.asks.Add(1)
 	switch m {
+	case "hang":
+		// The body read, the server sees the client go.
+		io.Copy(io.Discard, r.Body)
+		select {
+		case <-r.Context().Done():
+		case <-f.stop:
+		}
+		return
 	case "down":
 		http.Error(w, "the dispatcher restarts", http.StatusServiceUnavailable)
 		return
@@ -65,9 +77,10 @@ func flakyDispatcher(t *testing.T, n int) (*slots.Memory, *slots.Service, string
 		Slots: svc,
 		Log:   slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
-	f := &flaky{h: s.Handler()}
+	f := &flaky{h: s.Handler(), stop: make(chan struct{})}
 	srv := httptest.NewServer(f)
 	t.Cleanup(srv.Close)
+	t.Cleanup(func() { close(f.stop) })
 	return mem, svc, srv.URL, f
 }
 

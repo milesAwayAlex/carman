@@ -30,4 +30,18 @@ fi
 # Slots off, or no dispatcher's client: as if this were not here.
 case "${AGENT_BUILD_SLOTS:-off}" in ""|off|0) exec "$real" "$@" ;; esac
 command -v dispatcher >/dev/null 2>&1 || exec "$real" "$@"
-exec dispatcher slot run --as "$name" -- "$real" "$@"
+# The signals this shell's caller left ignored (nohup, a job in the
+# background) reach the command ignored, as they would without the
+# wrapper: Go's runtime does not keep them, so they are said, as this
+# shell's own SigIgn. bash, as sh, ignores SIGQUIT itself (and sets it back
+# before an exec): there SIGQUIT is the caller's only where trap says so.
+ignored=""
+if [ -r "/proc/$$/status" ]; then
+    while IFS=" 	:" read -r key value; do
+        [ "$key" = SigIgn ] && { ignored="$value"; break; }
+    done < "/proc/$$/status"
+    if [ -n "$ignored" ] && [ -n "${BASH_VERSION:-}" ] && [ "$(trap -p QUIT)" != "trap -- '' SIGQUIT" ]; then
+        printf -v ignored '%x' $(( 0x$ignored & ~4 ))
+    fi
+fi
+exec dispatcher slot run ${ignored:+--ignored "$ignored"} --as "$name" -- "$real" "$@"

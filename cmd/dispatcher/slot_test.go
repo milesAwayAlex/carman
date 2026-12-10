@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -62,6 +63,12 @@ func (b *syncBuffer) String() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.b.String()
+}
+
+func (b *syncBuffer) Reset() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.b.Reset()
 }
 
 // ran is a test's exec: the command was run, and ended with this code.
@@ -307,7 +314,9 @@ func TestR6_TheImagesWrapperHandsOnOrSlots(t *testing.T) {
 	if got := run(); got != "real tsc --noEmit" {
 		t.Errorf("slots off: %q", got)
 	}
-	if got, want := run("AGENT_BUILD_SLOTS=2"), "dispatcher slot run --as tsc -- "+realBin+"/tsc --noEmit"; got != want {
+	// What the caller left ignored is said (--ignored, the shell's SigIgn).
+	handed := regexp.MustCompile(`^dispatcher slot run --ignored [0-9a-f]+ `)
+	if got, want := handed.ReplaceAllString(run("AGENT_BUILD_SLOTS=2"), "dispatcher slot run "), "dispatcher slot run --as tsc -- "+realBin+"/tsc --noEmit"; got != want {
 		t.Errorf("slots on: %q, want %q", got, want)
 	}
 	if got := run("AGENT_BUILD_SLOTS=2", "BUILD_SLOT_PID="+strconv.Itoa(os.Getpid())); got != "real tsc --noEmit" {
@@ -329,7 +338,7 @@ func TestR6_TheImagesWrapperHandsOnOrSlots(t *testing.T) {
 			"AGENT_BUILD_SLOTS=" + slotsOn}
 		b, _ := c.CombinedOutput()
 		done()
-		got := strings.TrimSpace(string(b))
+		got := handed.ReplaceAllString(strings.TrimSpace(string(b)), "dispatcher slot run ")
 		want := "real tsc --noEmit"
 		if slotsOn != "" {
 			want = "dispatcher slot run --as tsc -- " + toolBin + "/tsc --noEmit"

@@ -617,14 +617,21 @@ run without a slot is an event (`slot.taken` with `waited_ms`,
 to the dispatcher. The mode (`off`, `record`, `on`; `agent.buildSlots.mode`,
 `record` as shipped, or the owner's, set at run time in
 `build_slot_settings` and read at each ask): in record every command holds
-at once, is `exec`ed unbounded after one ask of 2s at most, and the
+at once, is `exec`ed unbounded after one ask of 0.5s at most, and the
 helper beside it renews the lease and gives it back at its end, which
 records the wait it would have had. A refused connection runs the
 command at once in every mode. Where the pod last heard the mode is on
 (the wrapper keeps it in a file), a first ask with no answer for
 `unreachable` (30s) runs the command without a slot, said, and the
 helper tells the dispatcher afterwards where it can; elsewhere it runs
-as it is after 2s. A new ask takes back only a place its waiter gave up
+as it is after 0.5s. A first ask with no answer in its time is not made
+again by the pod's wrappers for 30s (its commands run as if it had
+been), and after that it is waited for 0.5s, `on` or not, until the
+dispatcher answers again: a hung dispatcher costs a pod one wait, not
+one per command. Mode `off`, heard, is not asked again for a minute.
+The signals a command's caller left ignored (nohup, a job in the
+background) stay ignored in it on every path, the wrapper's shell saying
+which (Go's runtime keeps only SIGHUP's and SIGINT's). A new ask takes back only a place its waiter gave up
 (stopped), never one another wrapper still polls. A waiter with its place
 waits through the dispatcher's silence (errors, 429, slow answers),
 jittered, for `outage` (10m), then runs without one by its place, a

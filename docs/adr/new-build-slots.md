@@ -143,7 +143,15 @@ slot run`, which:
   other case (mode `record` or `off`, no slots, no answer, a dispatcher
   not there) the command **replaces the wrapper** (`exec`), its line and
   environment untouched, no bounds: its process, exit status and signals
-  are its own;
+  are its own. **The signals its caller left ignored** (SIGHUP, SIGINT,
+  SIGQUIT, SIGPIPE, SIGTERM: nohup, a shell's job in the background, a
+  supervisor) stay ignored in the command, on every path, in mode `on`
+  too: Go's runtime keeps an inherited SIG_IGN only of SIGHUP and SIGINT
+  and catches the others, which an exec then sets back to their default,
+  so the wrapper's shell reads its own `SigIgn` (`/proc`) and says it
+  (`--ignored`), and the wrapper ignores those again before it execs (and
+  its guard before it starts the command); it does not watch for them
+  either;
 - the **helper** is a process of the same program (`dispatcher`, as
   `build-slot-watch`) that makes the calls a command's end calls for: the
   give in mode `on`; in mode `record`, the lease's renewals while the
@@ -267,14 +275,30 @@ say it:
   such host) runs the command at once, in every mode, as an answer;
 - **a first ask that has no answer** where the pod has not heard the mode
   is `on` (record, off, or nothing heard yet) is asked once and waited
-  for 2 seconds (`BUILD_SLOT_ASK`), then the command runs as it is,
-  nothing said: in mode `record` no command waits for more than that
-  bound, whatever the dispatcher does;
+  for half a second (`BUILD_SLOT_ASK`; a healthy answer takes a few
+  milliseconds), then the command runs as it is, nothing said: in mode
+  `record` no command waits for more than that bound, whatever the
+  dispatcher does;
 - where the pod last heard the mode is `on`, **a first ask with no
   answer** (a server error, 429, no reply) is asked again for
   `agent.buildSlots.unreachable` (30s), then runs the command without a
   slot, with the bounds, said on stderr and told to the dispatcher
   afterwards by the helper if it can (`slot.unslotted`);
+- **a pod waits once for a dispatcher that does not answer**, not once a
+  command: a first ask with no answer in its time (a hung dispatcher, a
+  black-holed network, or `unreachable` spent) is kept in the pod's mode
+  file, and for 30s its wrappers do not ask: each command runs as if it
+  had asked and had none (as it is; where `on` was heard, without a slot,
+  said). After that a first ask is waited for half a second, `on` heard
+  or not, until the dispatcher answers again: `unreachable` is waited
+  once in a silence, in each pod. So the owner's switch to `record` or
+  `off` during the dispatcher's incident is heard by each pod at its
+  first ask after the dispatcher answers again, and its commands stop
+  stalling at once. A refused connection is not kept (it costs nothing);
+- **mode `off`, heard, is not asked again for a minute**: the pod's
+  commands run as if the wrapper were not there, whatever the
+  dispatcher does; the owner's switch away from `off` is heard within
+  the minute;
 - **a command that has its place in the line waits through an outage**:
   once the dispatcher has answered, its silence (server errors, refused
   connections, timeouts, 429 too many requests) is waited through, the
@@ -337,7 +361,7 @@ agent's pod**.
 
 - `on`: as above, a heavy command waits for its slot;
 - `record`: **the wrapper must not slow, block or change any command**.
-  It asks once (2s at most, section 4); the dispatcher gives a lease that
+  It asks once (half a second at most, section 4); the dispatcher gives a lease that
   holds at once, and the command replaces the wrapper (`exec`) as it is:
   no bounds, no guard, nothing said; its environment has `BUILD_SLOT` and
   `BUILD_SLOT_PID` added (so that a heavy command inside it is part of
@@ -349,7 +373,8 @@ agent's pod**.
   its command ended first). This is an estimate (a real wait would have
   moved later commands), good enough to judge by;
 - `off`: every ask is refused as "no slots": every command runs at once,
-  as if the wrapper were not there, and nothing is counted. A holder
+  as if the wrapper were not there, and nothing is counted; a pod that
+  heard `off` does not ask again for a minute. A holder
   whose renewal finds the slots turned off says so ("the build slots
   were turned off"), not that its slot was lost.
 
@@ -414,7 +439,25 @@ leases given in mode record, which waited for nothing (what they would
 have waited is `dispatcher slots`' summary). The wrapper's Linux-only
 parts (the parent-death signal, the subreaper, the signal's default
 action) are kept apart, so that `dispatcher` still builds for the
-owner's Mac. Left, as small and unlikely, or for later:
+owner's Mac.
+
+The final review (no musts, three shoulds, eight nits) is answered so:
+the signals a caller left ignored were lost at the exec (Go's runtime
+catches SIGINT, SIGQUIT, SIGPIPE and SIGTERM): they are kept, said by the
+wrapper's shell (section 2); a hung dispatcher cost every heavy command
+2s in `record` and `off`, and 30s in a pod that had heard `on`, even
+after the owner set another mode: a pod now waits once in a silence, the
+ask is half a second, and `off` heard is not asked for a minute (section
+4); and the helper's give in mode `record` is bounded at 2s (its N1).
+The strict suite run for it found one more, older: the guard's
+parent-death signal was SIGTERM, which the kernel sends when the
+wrapper's thread that started the guard ends, and a killed wrapper's
+threads end one by one, so the guard could see it while its parent was
+still the wrapper, take it for a signal passed on, and end the command
+alone, what it started in the background left running (6 runs of 20 of
+its test). The guard's parent-death signal is now SIGUSR2, which the
+wrapper never passes on: it means the wrapper is gone. The other nits
+are below. Left, as small and unlikely, or for later:
 
 - the wrapper resolves the next command on PATH at each call (a few
   forks per PATH entry ahead of it); a cache per name would save them;
@@ -433,22 +476,43 @@ owner's Mac. Left, as small and unlikely, or for later:
   it is passed over once it stops asking (section 1) and lapses;
 - what a lease says of its command (`what`, at most 120 characters) is
   readable by whoever reads the slots: a script's name goes there;
-- a dispatcher that does not answer within 2s in mode `record` (or with
-  no mode heard) leaves its command uncounted; a pod that has heard `on`
-  and then the mode is set to `record` while the dispatcher is slow
-  waits up to 30s once, until it hears the new mode;
+- a dispatcher that does not answer within half a second in mode
+  `record` (or with no mode heard) leaves its command, and the pod's
+  commands for 30s after, uncounted; a pod that has heard `on` and then
+  the mode is set to `record` while the dispatcher does not answer waits
+  up to 30s once, runs its commands without a slot (said) until it hears
+  the new mode, and asks for half a second each 30s meanwhile;
 - in mode `record` the helper is the command's child until the command
   ends: a program that waits for every child of its own (none of the
   wrapped ones do) would wait for it too; and a harness that kills the
   command's process group with SIGKILL kills it, so that the lease lapses
   (recorded as lapsed) rather than is given back;
 - once its command has ended, the helper is an orphan for the time its
-  give takes (milliseconds; 5s at most with a hung dispatcher): a turn
+  give takes (milliseconds; 2s at most in mode `record`, 5s in `on`, with a hung dispatcher): a turn
   that ends in that time, its command a foreground one, is refused once
   by the stop check, which names it;
 - any first call after 30s of silence starts the dispatcher's "heard"
   again, so a dead holder's lease may live up to 90s more when nobody
   was asking (the re-review's N1);
+- a SIGINT, SIGTERM or SIGHUP while the wrapper asks (half a second at
+  most where `on` was not heard) stops it before its command runs (exit
+  130, said), not as the signal's death; the command had not started;
+- an ask given up at its bound may still make a lease at the dispatcher,
+  which nothing renews: it counts as held for 90s (in `record`, in the
+  waits it would have had) only while the dispatcher is slow;
+- a helper killed with SIGKILL (a harness's or a task runner's group
+  kill) never gives its lease back: it lapses after 90s, recorded as
+  lapsed; and where the dispatcher's binary was replaced while the pod
+  runs (`os.Executable` then names a deleted file) no helper starts, and
+  the lease lapses so too;
+- a long-lived command (`pnpm dev`, a watcher) holds its lease in
+  `record` for hours, shown past the longest hold, and every heavy command
+  it starts is part of it, not counted;
+- each heavy command in `record` writes two events (`slot.taken`,
+  `slot.given`): forty commands, eighty events;
+- where `/bin/sh` is bash, the caller's SIGQUIT is told by `trap -p`, a
+  fork; with no `/proc` (the owner's Mac) only SIGHUP and SIGINT are
+  kept, which Go's runtime itself keeps;
 - whether newer npm warns on `npm_config_workspace_concurrency` (it is
   pnpm's setting; npm 10 here says nothing), and that pnpm reads
   `pnpm_config_workspace_concurrency`, are to be checked on the image's

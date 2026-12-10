@@ -556,7 +556,8 @@ agent:
   # says (mode on only: in record a command runs as it is). In mode on, a
   # first ask with no answer from the dispatcher for `unreachable` runs
   # without a slot, said (one refused at once; in other modes, the ask is
-  # waited 2s, once); a command that has its place
+  # waited 0.5s, once; a pod whose ask had no answer does not ask for
+  # 30s, and waits `unreachable` once in a silence); a command that has its place
   # waits through the dispatcher's outage for `outage`, then runs without
   # one, by its place, a minute apart. `dispatcher slots` and `dispatcher
   # status` show them. 0: none kept, and no wrapper on PATH. Needs the

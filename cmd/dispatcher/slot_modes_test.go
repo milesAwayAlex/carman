@@ -103,7 +103,9 @@ func TestR7_OnlyModeOnBoundsOrStandsBetween(t *testing.T) {
 		svc.SetMode(context.Background(), mode, "owner")
 		out := filepath.Join(dir, mode)
 		os.MkdirAll(out, 0o755)
-		c := wrapperProcess(t, url, filepath.Join(dir, "mode"), "--as", "turbo", "--", script, "run", "build")
+		// A mode file of its own: a pod that heard off a moment ago does
+		// not ask again (offTime).
+		c := wrapperProcess(t, url, filepath.Join(dir, "mode-"+mode), "--as", "turbo", "--", script, "run", "build")
 		c.Env = append(c.Env, "OUT="+out)
 		var stderr bytes.Buffer
 		c.Stderr = &stderr

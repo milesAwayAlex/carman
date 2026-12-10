@@ -31,20 +31,22 @@ import (
 // image's wrapper (build-slot) hands every command of the names it stands
 // in front of, and `dispatcher slots`, which shows them.
 
-const slotUsage = `dispatcher slot run [--as NAME] [--always] -- COMMAND ARG...
+const slotUsage = `dispatcher slot run [--as NAME] [--always] [--ignored MASK] -- COMMAND ARG...
                                           in an agent's pod, what the image's wrapper of go, npm, npx, pnpm, pnpx, yarn,
                                           turbo, tsc, jest and vitest runs (ADR new-build-slots): a heavy command (a build,
                                           a type check, a lint, a test suite; --always: this one, whatever it is) asks for
                                           one of the node's build slots; any other command runs at once. In mode on (the
                                           dispatcher's) it waits while none is free, runs within the bounds (Node's heap,
                                           one workspace and one turbo task at a time) and gives the slot back as it ends; a
-                                          first ask with no answer for BUILD_SLOT_UNREACHABLE (30s) runs it without a slot,
-                                          said, and a command that has its place waits through the dispatcher's outage for
-                                          BUILD_SLOT_OUTAGE (10m), then runs without one, one at a time by its place. In mode
-                                          record it runs as it is, at once, and the wait it would have had is recorded; in
-                                          mode off, with no answer within 2s (BUILD_SLOT_ASK) where on was not heard, or with
-                                          no dispatcher there, it runs as it is. One run inside a command that holds a slot
-                                          is part of it
+                                          first ask with no answer for BUILD_SLOT_UNREACHABLE (30s; once in a silence, then
+                                          as any first ask) runs it without a slot, said, and a command that has its place
+                                          waits through the dispatcher's outage for BUILD_SLOT_OUTAGE (10m), then runs
+                                          without one, one at a time by its place. In mode record it runs as it is, at once,
+                                          and the wait it would have had is recorded; in mode off (not asked for a minute
+                                          once heard), with no answer within 0.5s (BUILD_SLOT_ASK) where on was not heard
+                                          (then not asked for 30s), or with no dispatcher there, it runs as it is. The
+                                          signals its caller left ignored stay so (--ignored: the wrapper's shell's SigIgn).
+                                          One run inside a command that holds a slot is part of it
 dispatcher slots [--recent N] [--days N]  the node's build slots: the mode, who holds them and who waits, for what and how
                                           long; a line a day (the last 7, or N): heavy commands, their waits' p50, p95 and
                                           longest (in mode record, the waits they would have had), runs without a slot, the
@@ -96,11 +98,19 @@ func slotCmd(ctx context.Context, args []string) error {
 		return errors.New(slotUsage)
 	}
 	r := slotRun{Env: os.Environ(), Stderr: os.Stderr, Exec: syscall.Exec, ModeFile: modeFile()}
+	ignored := ignoredAtStart
 	rest := args[1:]
 	for len(rest) > 0 && rest[0] != "--" {
 		switch {
 		case rest[0] == "--as" && len(rest) > 1:
 			r.As, rest = rest[1], rest[2:]
+		case rest[0] == "--ignored" && len(rest) > 1:
+			// The wrapper's shell's own SigIgn (/proc): what its caller
+			// left ignored, which this program's runtime cannot see.
+			if m, err := strconv.ParseUint(strings.TrimPrefix(rest[1], "0x"), 16, 64); err == nil {
+				ignored |= m
+			}
+			rest = rest[2:]
 		case rest[0] == "--always":
 			r.Always, rest = true, rest[1:]
 		default:
@@ -109,6 +119,12 @@ func slotCmd(ctx context.Context, args []string) error {
 	}
 	if len(rest) < 2 {
 		return errors.New(slotUsage)
+	}
+	// What the caller left ignored stays so, in this process and in the
+	// command, which an exec leaves it to (and the guard, in mode on).
+	r.Ignored = callerIgnored(ignored)
+	if len(r.Ignored) > 0 {
+		signal.Ignore(r.Ignored...)
 	}
 	r.Path, r.Args = rest[1], rest[2:]
 	if r.As == "" {
@@ -151,6 +167,59 @@ type slotRun struct {
 	// Request, if set, is how long an ask is waited for once the
 	// dispatcher has answered (60s; tests).
 	Request time.Duration
+	// Ignored are the signals the caller left ignored (of callerSignals):
+	// ignored in this process, which the command is exec'ed from, and not
+	// watched for.
+	Ignored []os.Signal
+}
+
+// callerSignals are the signals a caller may leave ignored for what it
+// runs (nohup, a shell's job in the background, a supervisor), which must
+// reach the command so. The Go runtime keeps an inherited SIG_IGN only of
+// SIGHUP and SIGINT, and catches the others, which an exec then sets back
+// to their default: the wrapper's shell says which were ignored
+// (--ignored), and this process ignores them again before it execs.
+var callerSignals = []syscall.Signal{syscall.SIGHUP, syscall.SIGINT, syscall.SIGQUIT, syscall.SIGPIPE, syscall.SIGTERM}
+
+// ignoredAtStart is the mask (bit n-1 for signal n, as /proc's SigIgn) of
+// the callerSignals this process started with ignored, as far as the Go
+// runtime keeps it: read before any is watched (signal.Notify clears it).
+var ignoredAtStart = func() uint64 {
+	var m uint64
+	for _, s := range callerSignals {
+		if signal.Ignored(s) {
+			m |= 1 << (uint(s) - 1)
+		}
+	}
+	return m
+}()
+
+// callerIgnored are the callerSignals in mask.
+func callerIgnored(mask uint64) []os.Signal {
+	var ss []os.Signal
+	for _, s := range callerSignals {
+		if mask&(1<<(uint(s)-1)) != 0 {
+			ss = append(ss, s)
+		}
+	}
+	return ss
+}
+
+// signalMask is the mask of ss.
+func signalMask(ss []os.Signal) uint64 {
+	var m uint64
+	for _, s := range ss {
+		if n, ok := s.(syscall.Signal); ok && n > 0 && n <= 64 {
+			m |= 1 << (uint(n) - 1)
+		}
+	}
+	return m
+}
+
+// watched are those of sigs not in ignored: what a process watches for
+// (signal.Notify with none would watch for every signal).
+func watched(ignored []os.Signal, sigs ...os.Signal) []os.Signal {
+	return slices.DeleteFunc(sigs, func(s os.Signal) bool { return slices.Contains(ignored, s) })
 }
 
 func (r slotRun) getenv(k string) string {
@@ -185,29 +254,70 @@ func modeFile() string {
 	return filepath.Join(os.TempDir(), "build-slot-mode-"+strconv.Itoa(os.Getuid()))
 }
 
-// lastMode is the mode the dispatcher last said to a wrapper of this pod;
-// empty where none has been heard.
-func (r slotRun) lastMode() string {
-	if r.ModeFile == "" {
-		return ""
-	}
-	b, err := os.ReadFile(r.ModeFile)
-	if m := strings.TrimSpace(string(b)); err == nil && slots.ValidMode(m) {
-		return m
-	}
-	return ""
+// podMode is what a pod's wrappers keep of the dispatcher, in the mode
+// file: the mode it last said, when it last answered, and when a first
+// ask last had no answer where none has come since.
+//
+// The file is the mode on its first line, then "heard" and "silent" with
+// their times (Unix milliseconds); only the mode is required.
+type podMode struct {
+	Mode   string
+	Heard  time.Time
+	Silent time.Time
 }
 
-// remember keeps the mode the dispatcher said, where it changed.
-func (r slotRun) remember(mode string) {
-	if r.ModeFile == "" || !slots.ValidMode(mode) || r.lastMode() == mode {
+// pod is what the pod keeps; nothing where none is kept or heard.
+func (r slotRun) pod() podMode {
+	var p podMode
+	if r.ModeFile == "" {
+		return p
+	}
+	b, err := os.ReadFile(r.ModeFile)
+	if err != nil {
+		return p
+	}
+	for i, line := range strings.Split(string(b), "\n") {
+		f := strings.Fields(line)
+		switch {
+		case i == 0 && len(f) == 1 && slots.ValidMode(f[0]):
+			p.Mode = f[0]
+		case len(f) == 2 && (f[0] == "heard" || f[0] == "silent"):
+			ms, err := strconv.ParseInt(f[1], 10, 64)
+			if err != nil || ms <= 0 {
+				continue
+			}
+			if f[0] == "heard" {
+				p.Heard = time.UnixMilli(ms)
+			} else {
+				p.Silent = time.UnixMilli(ms)
+			}
+		}
+	}
+	return p
+}
+
+// lastMode is the mode the dispatcher last said to a wrapper of this pod;
+// empty where none has been heard.
+func (r slotRun) lastMode() string { return r.pod().Mode }
+
+// keep writes what the pod keeps, as a whole (another wrapper's at the
+// same time is either one or the other).
+func (r slotRun) keep(p podMode) {
+	if r.ModeFile == "" {
 		return
+	}
+	text := p.Mode + "\n"
+	if !p.Heard.IsZero() {
+		text += "heard " + strconv.FormatInt(p.Heard.UnixMilli(), 10) + "\n"
+	}
+	if !p.Silent.IsZero() {
+		text += "silent " + strconv.FormatInt(p.Silent.UnixMilli(), 10) + "\n"
 	}
 	f, err := os.CreateTemp(filepath.Dir(r.ModeFile), ".build-slot-mode-*")
 	if err != nil {
 		return
 	}
-	_, err = f.WriteString(mode + "\n")
+	_, err = f.WriteString(text)
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
@@ -217,6 +327,35 @@ func (r slotRun) remember(mode string) {
 	if err != nil {
 		os.Remove(f.Name())
 	}
+}
+
+// remember keeps that the dispatcher answered, and the mode it said (where
+// it said one): written where the mode changed, a silence is over, or the
+// time heard is older than heardEvery.
+func (r slotRun) remember(mode string) {
+	p := r.pod()
+	if !slots.ValidMode(mode) {
+		mode = p.Mode
+	}
+	if mode == p.Mode && p.Silent.IsZero() && time.Since(p.Heard) < heardEvery && !p.Heard.After(time.Now()) {
+		return
+	}
+	r.keep(podMode{Mode: mode, Heard: time.Now()})
+}
+
+// silence keeps that a first ask had no answer: the pod's wrappers do not
+// ask again for silentTime.
+func (r slotRun) silence() {
+	p := r.pod()
+	p.Silent = time.Now()
+	r.keep(p)
+}
+
+// quiet says how long ago the pod's last first ask had no answer, where
+// that is less than silentTime ago: not asked again yet.
+func (p podMode) quiet(now time.Time) (time.Duration, bool) {
+	ago := now.Sub(p.Silent)
+	return ago, !p.Silent.IsZero() && ago >= 0 && ago < silentTime
 }
 
 // alive says whether a process lives (or is somebody else's).
@@ -281,11 +420,26 @@ func (r slotRun) bounded(cmd slots.Command) ([]string, []string) {
 // The wrapper's waits.
 const (
 	// askTime is how long a first ask is waited for where the pod has not
-	// heard the mode is on: once, and then the command runs as it is.
-	askTime = 2 * time.Second
+	// heard the mode is on, or the dispatcher has not answered since a
+	// first ask last had none: once, and then the command runs as it is
+	// (where on was heard, without a slot). A healthy answer takes
+	// milliseconds.
+	askTime = 500 * time.Millisecond
 	// unreachableTime is how long a first ask is waited for, and asked
-	// again, where the pod last heard the mode is on.
+	// again, where the pod last heard the mode is on, and the dispatcher
+	// has answered since a first ask last had no answer: once in a
+	// dispatcher's silence, in each pod.
 	unreachableTime = 30 * time.Second
+	// silentTime is how long, after a first ask had no answer, the pod's
+	// wrappers do not ask: a command runs as if it had asked and had no
+	// answer, at once.
+	silentTime = 30 * time.Second
+	// offTime is how long mode off, heard, is taken as the mode without
+	// asking: the owner's change of it is heard within that.
+	offTime = time.Minute
+	// heardEvery is how often, at most, an answer of the same mode is
+	// written to the pod's mode file.
+	heardEvery = 10 * time.Second
 	// requestTime is how long an ask is waited for once the dispatcher
 	// has answered once: a slow answer is not a failure.
 	requestTime = time.Minute
@@ -302,6 +456,10 @@ const (
 	// command has ended (a give, a run without a slot): nothing waits for
 	// them.
 	giveTime = 5 * time.Second
+	// recordGiveTime bounds the give of a lease of mode record, which
+	// costs nothing if it lapses: the helper lingers less after its
+	// command.
+	recordGiveTime = 2 * time.Second
 )
 
 // run runs the command and returns its exit code (or ends this process
@@ -331,7 +489,8 @@ func (r slotRun) run(ctx context.Context) int {
 	case "", "off", "0":
 		return r.exec(r.Env, r.Args)
 	}
-	known := r.lastMode()
+	pod := r.pod()
+	known := pod.Mode
 	if r.Client == nil {
 		if known == slots.ModeOn {
 			r.say("no dispatcher's client here (%s): %s runs without a slot", r.NoClient, cmd.What)
@@ -342,29 +501,47 @@ func (r slotRun) run(ctx context.Context) int {
 	if ask.Session == "" {
 		ask.Session = r.getenv("CLAUDE_CODE_SESSION_ID")
 	}
-	waitCtx, stop := signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
-	t := r.take(waitCtx, ask, known)
-	interrupted := waitCtx.Err() != nil
-	stop()
-	ans := t.ans
-	if interrupted {
-		if ans.ID != "" && ans.State != slots.Held {
-			// Its place is kept for the same command run again.
-			r.give(ans.ID, slots.Giving{Keep: true})
-			keep := time.Duration(ans.KeepMS) * time.Millisecond
-			if keep <= 0 {
-				keep = slots.DefaultKeep
-			}
-			r.say("stopped while waiting: %s did not run. Its place in the line is kept for %s: run the same command again "+
-				"from this session to keep it, in the background if it may wait longer than a tool call lasts", cmd.What, keep)
-		} else {
-			if ans.ID != "" {
-				r.give(ans.ID, slots.Giving{})
-			}
-			r.say("stopped while waiting: %s did not run", cmd.What)
+	var t taken
+	now := time.Now()
+	ago, quiet := pod.quiet(now)
+	switch {
+	case quiet:
+		// A first ask had no answer a moment ago: not asked again yet, as
+		// if it had been and had none.
+		t = taken{mode: known, why: fmt.Sprintf("the dispatcher did not answer %s ago (asked again %s after)",
+			ago.Round(time.Second), silentTime)}
+	case known == slots.ModeOff && now.Sub(pod.Heard) >= 0 && now.Sub(pod.Heard) < offTime:
+		// Mode off, heard a moment ago: not asked.
+		return r.exec(r.Env, r.Args)
+	default:
+		waitCtx, stop := context.WithCancel(ctx)
+		if sigs := watched(r.Ignored, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP); len(sigs) > 0 {
+			waitCtx, stop = signal.NotifyContext(ctx, sigs...)
 		}
-		return 130
+		t = r.take(waitCtx, ask, pod)
+		interrupted := waitCtx.Err() != nil
+		stop()
+		if interrupted {
+			ans := t.ans
+			if ans.ID != "" && ans.State != slots.Held {
+				// Its place is kept for the same command run again.
+				r.give(ans.ID, slots.Giving{Keep: true})
+				keep := time.Duration(ans.KeepMS) * time.Millisecond
+				if keep <= 0 {
+					keep = slots.DefaultKeep
+				}
+				r.say("stopped while waiting: %s did not run. Its place in the line is kept for %s: run the same command again "+
+					"from this session to keep it, in the background if it may wait longer than a tool call lasts", cmd.What, keep)
+			} else {
+				if ans.ID != "" {
+					r.give(ans.ID, slots.Giving{})
+				}
+				r.say("stopped while waiting: %s did not run", cmd.What)
+			}
+			return 130
+		}
 	}
+	ans := t.ans
 	switch {
 	case ans.State == slots.Held && ans.Mode == slots.ModeRecord:
 		// Counted, and nothing else: the command is this process from
@@ -424,6 +601,13 @@ func down(err error) bool {
 		(errors.As(err, &dns) && dns.IsNotFound)
 }
 
+// timedOut: an ask had no answer in its time (a hung dispatcher, a
+// black-holed network), unlike one refused or answered with an error.
+func timedOut(err error) bool {
+	var ne net.Error
+	return errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &ne) && ne.Timeout())
+}
+
 // taken is what came of asking for a slot: the answer, why no slot was
 // given where it was asked (empty: none is kept, or said already), and
 // the mode as last heard (the dispatcher's answer, else the pod's last).
@@ -446,9 +630,10 @@ type taken struct {
 // place, asking again less often, and runs without a slot only after
 // BUILD_SLOT_OUTAGE without an answer, then by its place in the line, a
 // minute apart.
-func (r slotRun) take(ctx context.Context, ask slots.Ask, known string) taken {
+func (r slotRun) take(ctx context.Context, ask slots.Ask, pod podMode) taken {
+	known := pod.Mode
 	first := r.duration("BUILD_SLOT_ASK", askTime)
-	if known == slots.ModeOn {
+	if known == slots.ModeOn && pod.Silent.IsZero() {
 		first = r.duration("BUILD_SLOT_UNREACHABLE", unreachableTime)
 	}
 	outage := r.duration("BUILD_SLOT_OUTAGE", outageTime)
@@ -487,8 +672,8 @@ func (r slotRun) take(ctx context.Context, ask slots.Ask, known string) taken {
 		case err == nil:
 			if slots.ValidMode(ans.Mode) {
 				mode = ans.Mode
-				r.remember(mode)
 			}
+			r.remember(ans.Mode)
 			if ans.State == slots.Held {
 				if id != "" && ans.Mode != slots.ModeRecord {
 					r.say("%s took a slot after %s", ask.What, time.Since(asked).Round(time.Second))
@@ -521,7 +706,11 @@ func (r slotRun) take(ctx context.Context, ask slots.Ask, known string) taken {
 			r.remember(slots.ModeOff)
 			return taken{mode: slots.ModeOff}
 		case heard.IsZero() && (mode != slots.ModeOn || down(err)):
-			// A first ask that failed: at once, without a slot.
+			// A first ask that failed: at once, without a slot; one with
+			// no answer in its time, not asked again for a while.
+			if timedOut(err) {
+				r.silence()
+			}
 			return taken{why: fmt.Sprintf("the dispatcher did not answer (%v)", err), mode: mode}
 		case errors.As(err, &refused) && refused.Status == http.StatusTooManyRequests:
 			// Too many asks at once: it answers, and is asked again later.
@@ -534,6 +723,7 @@ func (r slotRun) take(ctx context.Context, ask slots.Ask, known string) taken {
 		fails++
 		if heard.IsZero() {
 			if time.Since(asked) >= first {
+				r.silence()
 				return taken{why: fmt.Sprintf("the dispatcher did not answer for %s (%v)", first, err), mode: mode}
 			}
 			r.sleep(ctx, min(slotBackoff(fails), max(first-time.Since(asked), 0)+time.Millisecond))
@@ -748,7 +938,7 @@ func slotHelperMain() int {
 		}
 	case watchRecord:
 		if helperRenew(c, w, ended) {
-			_ = giveBack(c, w.Lease, slots.Giving{}, giveTime)
+			_ = giveBack(c, w.Lease, slots.Giving{}, recordGiveTime)
 		}
 	}
 	return 0
@@ -795,6 +985,16 @@ func helperRenew(c *api.Client, w slotHelper, ended <-chan struct{}) bool {
 const (
 	guardPath = "BUILD_SLOT_GUARD"
 	guardAs   = "BUILD_SLOT_GUARD_AS"
+	// guardIgnored is the mask of the signals the wrapper's caller left
+	// ignored, which the guard ignores, and its command with it.
+	guardIgnored = "BUILD_SLOT_GUARD_IGNORED"
+	// guardDeath is the guard's parent-death signal: one the wrapper
+	// never passes on. The kernel sends it when the wrapper's thread that
+	// started the guard ends, which, the wrapper killed, may be before
+	// its other threads are gone and the guard's parent changes: a
+	// SIGTERM so sent was taken for one passed on, and the command alone
+	// ended, what it left in the background running on.
+	guardDeath = syscall.SIGUSR2
 	// guardGrace is how long the command is given to end after SIGTERM
 	// before it, and everything under it, is killed.
 	guardGrace = 10 * time.Second
@@ -808,20 +1008,27 @@ func (r slotRun) child(env, args []string) (int, syscall.Signal) {
 	c := exec.Command(r.Path)
 	c.Args = append([]string{r.As}, args...)
 	c.Env = env
+	death := syscall.SIGTERM
 	if self, err := os.Executable(); err == nil && guarded {
+		death = guardDeath
 		c = exec.Command(self)
 		c.Args = append([]string{"build-slot-guard"}, args...)
 		c.Env = append(env, guardPath+"="+r.Path, guardAs+"="+r.As)
+		if m := signalMask(r.Ignored); m != 0 {
+			c.Env = append(c.Env, guardIgnored+"="+strconv.FormatUint(m, 16))
+		}
 	}
 	// The parent-death signal is sent when the thread that started the
 	// process ends: this one is kept until the process has ended.
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
-	c.SysProcAttr = deathSignal(syscall.SIGTERM)
+	c.SysProcAttr = deathSignal(death)
 	c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
 	sigs := make(chan os.Signal, 4)
-	signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGQUIT)
-	defer signal.Stop(sigs)
+	if w := watched(r.Ignored, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGQUIT); len(w) > 0 {
+		signal.Notify(sigs, w...)
+		defer signal.Stop(sigs)
+	}
 	if err := c.Start(); err != nil {
 		r.say("%s: %v", r.Path, err)
 		return notRun(err), 0
@@ -893,17 +1100,30 @@ func dieBy(sig syscall.Signal) {
 // and left is still found under it.
 func slotGuard() int {
 	path, as := os.Getenv(guardPath), os.Getenv(guardAs)
+	mask, _ := strconv.ParseUint(os.Getenv(guardIgnored), 16, 64)
 	os.Unsetenv(guardPath)
 	os.Unsetenv(guardAs)
+	os.Unsetenv(guardIgnored)
 	runtime.LockOSThread()
+	death := make(chan os.Signal, 1)
+	signal.Notify(death, guardDeath)
 	parent := os.Getppid()
 	subreaper()
+	ignored := callerIgnored(mask | ignoredAtStart)
+	if len(ignored) > 0 {
+		signal.Ignore(ignored...)
+	}
 	sigs := make(chan os.Signal, 4)
-	signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGQUIT)
+	if w := watched(ignored, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGQUIT); len(w) > 0 {
+		signal.Notify(sigs, w...)
+	}
 	// A write to a closed stderr (the harness that read it went with the
 	// wrapper) is an error, not this process's end; caught, not ignored,
-	// so that the command has SIGPIPE as it would.
-	signal.Notify(make(chan os.Signal, 1), syscall.SIGPIPE)
+	// so that the command has SIGPIPE as it would (ignored, where the
+	// caller left it so).
+	if !slices.Contains(ignored, os.Signal(syscall.SIGPIPE)) {
+		signal.Notify(make(chan os.Signal, 1), syscall.SIGPIPE)
+	}
 	c := exec.Command(path)
 	c.Args = append([]string{as}, os.Args[1:]...)
 	c.Env = os.Environ()
@@ -925,6 +1145,8 @@ func slotGuard() int {
 				dieBy(ws.Signal())
 			}
 			return ws.ExitStatus()
+		case <-death:
+			return orphaned(exited)
 		case s := <-sigs:
 			if os.Getppid() != parent {
 				return orphaned(exited)
