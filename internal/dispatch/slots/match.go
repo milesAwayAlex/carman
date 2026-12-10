@@ -82,6 +82,18 @@ func watching(args []string, short bool) bool {
 	return false
 }
 
+// watchingAnywhere: a package runner's line asks its script to watch,
+// before or after "--" (pnpm test --watch, npm test -- --watch).
+func watchingAnywhere(args []string) bool {
+	for _, a := range args {
+		switch a {
+		case "--watch", "--watchAll", "--watch=true", "--watchAll=true":
+			return true
+		}
+	}
+	return false
+}
+
 // next is the index of the first argument at or after i that is not a
 // flag, skipping the values of the flags that take one (given as
 // "--flag value"); len(args) if none.
@@ -112,7 +124,7 @@ func set(words ...string) map[string]bool {
 var goValued = set("-C", "-o", "-run", "-skip", "-bench", "-count", "-timeout", "-tags", "-p", "-parallel", "-cpu",
 	"-coverprofile", "-covermode", "-coverpkg", "-exec", "-ldflags", "-gcflags", "-asmflags", "-mod", "-modfile",
 	"-pkgdir", "-toolexec", "-overlay", "-pgo", "-vet", "-shuffle", "-benchtime", "-blockprofile", "-cpuprofile",
-	"-memprofile", "-mutexprofile", "-outputdir", "-trace", "-fuzz", "-fuzztime", "-json")
+	"-memprofile", "-mutexprofile", "-outputdir", "-trace", "-fuzz", "-fuzztime")
 
 // matchGo: go test, build, vet and install of a tree (a pattern with
 // "..."); one package is not heavy.
@@ -275,6 +287,9 @@ var npmValued = set("-w", "--workspace", "--prefix", "--loglevel", "--userconfig
 
 // matchNpm: npm run SCRIPT, npm test, npm exec BIN.
 func matchNpm(args []string) Command {
+	if watchingAnywhere(args) {
+		return light()
+	}
 	i := next(args, 0, npmValued)
 	if i == len(args) {
 		return light()
@@ -332,6 +347,9 @@ var runnerLight = set("install", "i", "add", "remove", "rm", "uninstall", "un", 
 // command by its name alone (`pnpm build`, `pnpm tsc`), `exec` and `dlx`
 // of a heavy command, and their recursive and workspace forms.
 func matchRunner(name string, args []string, at int) Command {
+	if watchingAnywhere(args[at:]) {
+		return light()
+	}
 	i := next(args, at, runnerValued)
 	if i == len(args) {
 		return light()

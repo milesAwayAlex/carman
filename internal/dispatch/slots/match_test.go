@@ -47,6 +47,8 @@ func TestR6_TheWrapperMatchesHeavyCommands(t *testing.T) {
 		"go test -race -run TestX ./internal/...":         "go test ./internal/...",
 		"go build ./...":                                  "go build ./...",
 		"go -C sub vet ./...":                             "go vet ./...",
+		"go test -json ./...":                             "go test ./...",
+		"go test -json -run X ./...":                      "go test ./...",
 	}
 	for line, what := range heavyLines {
 		f := strings.Fields(line)
@@ -66,6 +68,7 @@ func TestR6_TheWrapperMatchesHeavyCommands(t *testing.T) {
 		"vitest watch", "vitest dev", "vitest --watch", "vitest list", "vitest --version",
 		"go test", "go test ./internal/dispatch/slots", "go build .", "go version", "go env GOPATH", "go mod tidy",
 		"go list ./...", "go run ./cmd/x ./...", "go test -run ./... .",
+		"pnpm test --watch", "npm test -- --watch", "pnpm run test -- --watchAll", "yarn test --watch", "npx jest --watch",
 		"node index.js", "make build",
 	}
 	for _, line := range lightLines {

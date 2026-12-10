@@ -520,7 +520,10 @@ waited for (said on stderr, with who holds the slots), the lease renewed
 every 15s while the command runs as its child with `BUILD_SLOT` and
 `BUILD_SLOT_PID` in its environment, given back with the exit code. A
 command run inside a slotted one (the wrapper that holds the slot alive)
-runs at once: one command, one slot, and no wait on one's own parent.
+runs at once: one command, one slot, and no wait on one's own parent; a
+heavy command run without a slot is marked so too (`BUILD_SLOT=none`).
+The tool cache's wrapper, after this one on PATH, skips it when it looks
+for the image's command.
 Heavy commands run within the bounds: Node's heap held to
 `nodeHeapMiB` (3072) unless set lower, pnpm's workspaces and turbo's tasks
 one at a time unless said. `scripts/test.sh` takes a slot for its whole

@@ -3,7 +3,7 @@ package pgxdispatch
 import (
 	"context"
 	"encoding/json"
-	"errors"
+	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -16,7 +16,9 @@ import (
 // migration 6. A change is a write transaction like any other: the leases
 // and their events are kept together, and two instances take turns.
 
-var errNoSlots = errors.New("pgxdispatch: this schema has no build slots' table yet")
+// errNoSlots is a refusal, not a failure: a wrapper runs its command at
+// once rather than wait for a dispatcher that will not answer otherwise.
+var errNoSlots = fmt.Errorf("%w: this dispatcher's schema has no build slots' table yet", dispatch.ErrNotFound)
 
 // Slots is the store of the build slots' leases.
 func (d *Dispatcher) Slots() slots.Store { return slotStore{d} }

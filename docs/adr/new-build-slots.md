@@ -107,6 +107,11 @@ slot run`, which:
 run itself (`dispatcher slot run --always`), before it clears the
 environment; the `go test` and `go vet` it runs are part of it.
 
+The tool cache's wrapper (ADR 0123) of a name that is also wrapped here
+comes after this one on PATH; it skips this one when it looks for the
+image's command, so that the two never hand a command back and forth (a
+tool with no current version yet would otherwise loop).
+
 ### 3. What is heavy
 
 Matched by the command's name and its arguments (`slots.Match`), so that
@@ -130,16 +135,22 @@ whole line:
   (`build-all`) is one of build, test, typecheck, type-check, check-types,
   types, tsc, lint, eslint, jest, vitest, check, ci, verify, validate,
   e2e, coverage, compile; never one whose name says watch, dev, serve or
-  start. Installing (`install`, `add`, `ci` of npm) is not heavy: it is
-  bound by the network and the disk, and a slot would hold builds behind
-  downloads.
+  start, nor a line that asks it to watch (`pnpm test --watch`, `npm test
+  -- --watch`). Installing (`install`, `add`, `ci` of npm) is not heavy:
+  it is bound by the network and the disk, and a slot would hold builds
+  behind downloads. `vitest` with no command watches where it has a
+  terminal; a harness's commands have none, and `maxHold` bounds the
+  rest.
 
 **One command, one slot.** A heavy command's children are part of it: a
 script that runs tsc, a turbo that runs eight packages' lints, a
 `scripts/test.sh` that runs `go test` are each one slot. The wrapper
 inside a slotted command sees `BUILD_SLOT_PID`, the wrapper that holds the
 slot, alive, and runs the command at once: **nested calls never wait for
-a slot their own parent holds**, so they cannot deadlock. (Most do not
+a slot their own parent holds**, so they cannot deadlock. A heavy
+command that runs without a slot (below) is marked the same way
+(`BUILD_SLOT=none`): what it runs inside asks for no slot either, and
+`scripts/test.sh` run so does not start itself again. (Most do not
 even reach the wrapper: npm, pnpm and yarn put the package's
 `node_modules/.bin` first on PATH for a script.) A process that outlives
 the command that held the slot (a daemon it started) finds the holder
@@ -164,7 +175,8 @@ reach it (or it answers with a server error) for
 the command runs without a slot, with the bounds, and the wrapper says so
 on stderr; after the command it tells the dispatcher, if it can then
 (`slot.unslotted`). A refusal (no slots kept, no pod's token, a
-dispatcher older than the slots) runs the command at once, said. While a
+dispatcher older than the slots, or one whose database is not yet at the
+slots' schema) runs the command at once, said. While a
 slot is held, a renewal that fails is tried again at the next turn; a
 lease found lapsed or taken back is said once, and the command goes on.
 A wait for a slot that the dispatcher answers lasts as long as the

@@ -140,6 +140,13 @@ func alive(pid int) bool {
 	return err == nil || errors.Is(err, syscall.EPERM)
 }
 
+// unslotted is a heavy command's environment where it runs without a
+// slot: what it runs inside is part of it, as in a slot, and asks for
+// none (the wrapper's pid is the command's own once it is exec'ed).
+func unslotted(env []string) []string {
+	return append(env, "BUILD_SLOT=none", "BUILD_SLOT_PID="+strconv.Itoa(os.Getpid()))
+}
+
 func (r slotRun) exec(env, args []string) int {
 	err := r.Exec(r.Path, append([]string{r.As}, args...), env)
 	r.say("%s: %v", r.Path, err)
@@ -168,11 +175,11 @@ func (r slotRun) run(ctx context.Context) int {
 	env, args := cmd.Bounded(r.Env, r.Args, heap)
 	switch r.getenv("AGENT_BUILD_SLOTS") {
 	case "", "off", "0":
-		return r.exec(env, args)
+		return r.exec(unslotted(env), args)
 	}
 	if r.Client == nil {
 		r.say("no dispatcher's client here (%s): %s runs without a slot", r.NoClient, cmd.What)
-		return r.exec(env, args)
+		return r.exec(unslotted(env), args)
 	}
 	unreachable := 30 * time.Second
 	if v := r.getenv("BUILD_SLOT_UNREACHABLE"); v != "" {
@@ -198,7 +205,7 @@ func (r slotRun) run(ctx context.Context) int {
 	if ans.State != slots.Held {
 		r.say("%s: %s runs without a slot", why, cmd.What)
 		start := time.Now()
-		code := r.child(env, args, "")
+		code := r.child(unslotted(env), args, "")
 		if record {
 			r.unslotted(slots.Unslotted{What: cmd.What, Why: why, RanMS: time.Since(start).Milliseconds(), Session: ask.Session, Node: ask.Node})
 		}
@@ -230,6 +237,10 @@ func (r slotRun) take(ctx context.Context, ask slots.Ask, unreachable time.Durat
 		var refused *api.Refused
 		switch {
 		case ctx.Err() != nil:
+			if err == nil && ans.ID != "" {
+				// Given, or placed, as it was stopped: given back by run.
+				id = ans.ID
+			}
 			return slots.Answer{ID: id}, "", false
 		case err == nil && ans.State == slots.Held:
 			if id != "" {

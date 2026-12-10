@@ -201,7 +201,8 @@ func TestR6_TheWrapperRunsUnslottedWhenTheDispatcherIsGone(t *testing.T) {
 	gone := "http://" + l.Addr().String()
 	l.Close()
 	r, out := wrapper(gone, "pod-a", "BUILD_SLOT_UNREACHABLE=300ms")
-	r.As, r.Path, r.Args = "tsc", "/bin/sh", []string{"-c", "exit 4"}
+	dir := t.TempDir()
+	r.As, r.Path, r.Args = "tsc", "/bin/sh", []string{"-c", `env > "$0"; exit 4`, filepath.Join(dir, "env")}
 	start := time.Now()
 	if code := r.run(context.Background()); code != 4 {
 		t.Fatalf("exit %d", code)
@@ -211,6 +212,12 @@ func TestR6_TheWrapperRunsUnslottedWhenTheDispatcherIsGone(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "the dispatcher did not answer for 300ms") || !strings.Contains(out.String(), "tsc runs without a slot") {
 		t.Fatalf("not said: %q", out.String())
+	}
+	// What it runs inside is part of it, and asks for no slot of its own
+	// (scripts/test.sh, run so, does not start itself again).
+	b, _ := os.ReadFile(filepath.Join(dir, "env"))
+	if env := strings.Split(string(b), "\n"); !slices.Contains(env, "BUILD_SLOT_PID="+strconv.Itoa(os.Getpid())) || !slices.Contains(env, "BUILD_SLOT=none") {
+		t.Fatalf("an unslotted command is not marked: %v", env)
 	}
 	_, svc, url := slotDispatcher(t, 1)
 	svc.Config.Slots = 0
@@ -297,8 +304,39 @@ func TestR6_TheImagesWrapperHandsOnOrSlots(t *testing.T) {
 	if got := run("AGENT_BUILD_SLOTS=2", "BUILD_SLOT_PID=999999999"); !strings.HasPrefix(got, "dispatcher slot run") {
 		t.Errorf("a slot whose holder is gone: %q", got)
 	}
+	// The tool cache's wrapper of the same name, after this one on PATH,
+	// with no current version: each hands on past the other, to the
+	// image's command, and not back and forth.
+	toolBin := filepath.Join(dir, "tools")
+	os.MkdirAll(toolBin, 0o755)
+	os.Symlink(filepath.Join(root, "deploy/agent/agent-tool"), filepath.Join(toolBin, "tsc"))
+	for _, slotsOn := range []string{"", "2"} {
+		ctx, done := context.WithTimeout(context.Background(), 10*time.Second)
+		c := exec.CommandContext(ctx, filepath.Join(slotBin, "tsc"), "--noEmit")
+		c.Env = []string{"PATH=" + slotBin + ":" + toolBin + ":" + fake + ":" + realBin + ":/usr/bin:/bin", "AGENT_TOOLS_DIR=" + filepath.Join(dir, "none"),
+			"AGENT_BUILD_SLOTS=" + slotsOn}
+		b, _ := c.CombinedOutput()
+		done()
+		got := strings.TrimSpace(string(b))
+		want := "real tsc --noEmit"
+		if slotsOn != "" {
+			want = "dispatcher slot run --as tsc -- " + toolBin + "/tsc --noEmit"
+		}
+		if got != want {
+			t.Errorf("with the tool cache's wrapper, slots %q: %q, want %q", slotsOn, got, want)
+		}
+	}
+	// And the tool cache's wrapper, as a slot's command, goes on to the
+	// image's, past the slots' wrapper.
+	ctx, done := context.WithTimeout(context.Background(), 10*time.Second)
+	defer done()
+	c := exec.CommandContext(ctx, filepath.Join(toolBin, "tsc"), "--noEmit")
+	c.Env = []string{"PATH=" + slotBin + ":" + toolBin + ":" + realBin + ":/usr/bin:/bin", "AGENT_TOOLS_DIR=" + filepath.Join(dir, "none")}
+	if b, _ := c.CombinedOutput(); strings.TrimSpace(string(b)) != "real tsc --noEmit" {
+		t.Errorf("the tool cache's wrapper: %q", b)
+	}
 	os.Remove(filepath.Join(realBin, "tsc"))
-	c := exec.Command(filepath.Join(slotBin, "tsc"))
+	c = exec.Command(filepath.Join(slotBin, "tsc"))
 	c.Env = []string{"PATH=" + slotBin + ":" + realBin + ":/usr/bin:/bin", "AGENT_BUILD_SLOTS=2"}
 	if err := c.Run(); c.ProcessState.ExitCode() != 127 {
 		t.Errorf("no command beyond the wrapper: %v", err)
