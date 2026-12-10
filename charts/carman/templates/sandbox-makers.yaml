@@ -1,0 +1,110 @@
+{{- /*
+Who made each object in the sandbox (ADR new-sandbox-owners), by the API
+server's word: the pod whose token made the request (its UID as a label,
+its name as an annotation), the account when it is one of the
+installation's namespace (a label), and the username (an annotation). Set
+from request.userInfo on create, whatever the client wrote; kept from the
+old object on update (empty where it had none). A mutating policy writes
+them; a validating one, with the same variables, refuses an object that
+does not carry them as written, should the mutation not be in force or
+another change them after it. Cluster-scoped, so named for the namespace.
+*/ -}}
+{{- with .Values.agent.sandbox }}
+{{- if and .namespace $.Values.agents .makers }}
+{{- $ns := .namespace }}
+{{- $home := $.Release.Namespace }}
+{{- /* The kinds of the agents' Role in the sandbox (sandbox.yaml), kept
+in step with it by internal/chartcheck. */}}
+{{- $rules := list
+  (dict "apiGroups" (list "") "resources" (list "pods" "services" "configmaps" "secrets" "persistentvolumeclaims"))
+  (dict "apiGroups" (list "apps") "resources" (list "deployments" "statefulsets" "replicasets"))
+  (dict "apiGroups" (list "batch") "resources" (list "jobs" "cronjobs")) }}
+{{- $extra := "authentication.kubernetes.io" }}
+{{- range list "Mutating" "Validating" }}
+apiVersion: admissionregistration.k8s.io/v1
+kind: {{ . }}AdmissionPolicy
+metadata:
+  name: sandbox-makers-{{ $ns }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ $ns }}
+    resourceRules:
+      {{- range $rules }}
+      - {apiGroups: {{ .apiGroups | toJson }}, apiVersions: ["*"], resources: {{ .resources | toJson }}, operations: ["CREATE", "UPDATE"]}
+      {{- end }}
+  variables:
+    - name: podUID
+      expression: >-
+        has(request.userInfo.extra) && '{{ $extra }}/pod-uid' in request.userInfo.extra
+        && size(request.userInfo.extra['{{ $extra }}/pod-uid']) > 0
+        ? request.userInfo.extra['{{ $extra }}/pod-uid'][0] : ''
+    - name: podName
+      expression: >-
+        has(request.userInfo.extra) && '{{ $extra }}/pod-name' in request.userInfo.extra
+        && size(request.userInfo.extra['{{ $extra }}/pod-name']) > 0
+        ? request.userInfo.extra['{{ $extra }}/pod-name'][0] : ''
+    - name: user
+      expression: "request.userInfo.username"
+    - name: userParts
+      expression: "variables.user.split(':')"
+    # An account of the installation's namespace, by name; a label value
+    # is at most 63 characters.
+    - name: account
+      expression: >-
+        variables.userParts.size() == 4
+        && variables.userParts[0] == 'system' && variables.userParts[1] == 'serviceaccount'
+        && variables.userParts[2] == '{{ $home }}' && size(variables.userParts[3]) <= 63
+        ? variables.userParts[3] : ''
+    - name: oldLabels
+      expression: "request.operation == 'UPDATE' && has(oldObject.metadata.labels) ? oldObject.metadata.labels : {}"
+    - name: oldAnnotations
+      expression: "request.operation == 'UPDATE' && has(oldObject.metadata.annotations) ? oldObject.metadata.annotations : {}"
+    - name: labels
+      expression: >-
+        request.operation == 'CREATE'
+        ? {'made-by/pod-uid': variables.podUID, 'made-by/account': variables.account}
+        : {'made-by/pod-uid': 'made-by/pod-uid' in variables.oldLabels ? variables.oldLabels['made-by/pod-uid'] : '',
+           'made-by/account': 'made-by/account' in variables.oldLabels ? variables.oldLabels['made-by/account'] : ''}
+    - name: annotations
+      expression: >-
+        request.operation == 'CREATE'
+        ? {'made-by/user': variables.user, 'made-by/pod': variables.podName}
+        : {'made-by/user': 'made-by/user' in variables.oldAnnotations ? variables.oldAnnotations['made-by/user'] : '',
+           'made-by/pod': 'made-by/pod' in variables.oldAnnotations ? variables.oldAnnotations['made-by/pod'] : ''}
+  {{- if eq . "Mutating" }}
+  reinvocationPolicy: IfNeeded
+  mutations:
+    - patchType: ApplyConfiguration
+      applyConfiguration:
+        expression: >-
+          Object{metadata: Object.metadata{labels: variables.labels, annotations: variables.annotations}}
+  {{- else }}
+  validations:
+    - expression: >-
+        variables.labels.all(k, has(object.metadata.labels) && k in object.metadata.labels && object.metadata.labels[k] == variables.labels[k])
+        && variables.annotations.all(k, has(object.metadata.annotations) && k in object.metadata.annotations && object.metadata.annotations[k] == variables.annotations[k])
+      messageExpression: >-
+        "an object in the sandbox carries its maker as the API server writes it (made-by/pod-uid, made-by/account, made-by/user, made-by/pod): "
+        + request.kind.kind + " " + object.metadata.name + " does not; is the policy sandbox-makers-{{ $ns }} in force?"
+  {{- end }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: {{ . }}AdmissionPolicyBinding
+metadata:
+  name: sandbox-makers-{{ $ns }}
+spec:
+  policyName: sandbox-makers-{{ $ns }}
+  {{- if eq . "Validating" }}
+  validationActions: [Deny]
+  {{- end }}
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ $ns }}
+---
+{{- end }}
+{{- end }}
+{{- end }}

@@ -470,6 +470,37 @@ run` take a tool back; `skip` takes current down from a bad high version. The vo
 holds the pods that mount it to one node. With no tool listed nothing is
 rendered.
 
+### Whose everything is (ADR new-sandbox-owners, proposed)
+
+With a sandbox (and `dispatcher.sandbox.enabled`, on as shipped), the
+dispatcher lists every `dispatcher.sandbox.every` (5m), with no model, the
+sandbox's Deployments, StatefulSets, ReplicaSets, Jobs, CronJobs, pods,
+Services and claims, and its own namespace's pods with their workloads
+(a Role in the sandbox, `dispatcher-reads-the-sandbox`, and get and list
+of Deployments, StatefulSets and ReplicaSets in its own Role: reading
+only). Each object no listed object controls is an entry, sized by what
+its running pods ask for and a claim's storage, and owned by: at home, a
+lifecycle session (labels `lifecycle`, `session`, and so its task), a run
+of a task (`dispatcher/task`), the session runner, a standing agent's pod
+(`agent`), or the deploy (a workload, or a Job's CronJob, with helm's
+`meta.helm.sh/release-name`); in the sandbox, the pod `made-by/pod-uid`
+names: a pod at home as above, a pod of the sandbox through what that
+pod belongs to (a trial's dispatcher's Jobs are whoever made the trial),
+a pod gone through the session that recorded it (`session.started`), else
+the pod by name; a StatefulSet's claim is the StatefulSet's; an object a
+person made (`made-by/user`, no pod) is that user's; anything else has no
+owner. A session's owner is alive while its task is open or a pod of it
+runs; a pod's while it runs. `sandbox.owners` records the entries when
+they change. An entry with no owner, or whose owner ended over
+`dispatcher.sandbox.orphanAfter` (2h) ago, is `sandbox.orphan`, told
+once per object, one notice per owner per pass, naming each object, its
+size, the owner and since when, and why it is kept where its maker
+annotated `sandbox/keep`. A watch that cannot list for an hour is
+`sandbox.unread`, told once. Nothing is deleted. A task's finish is
+answered with what its sessions left in the sandbox (listed then), and
+`dispatcher task finish` prints it with the command that removes it and
+how to say why it stays.
+
 ### The node's disk (ADR 0124, proposed)
 
 Two parts, each off until its value is set. `agent.caches.bound` (a size)
@@ -1639,6 +1670,14 @@ which are the weakest parts. Three things are meant to keep that manageable:
   (ADR 0054, proposed); `agent.sandbox.trial` lets its dispatcher start Jobs.
   Several sessions' trials stand side by side there, each one's objects
   named with its name as a prefix, and its dispatcher narrowed to its label.
+  Everything made there names its maker as the API server writes it from
+  the request's credential (ADR new-sandbox-owners, proposed;
+  `agent.sandbox.makers`): the labels `made-by/pod-uid` (the pod whose
+  token made it) and `made-by/account`, the annotations `made-by/user` and
+  `made-by/pod`, set on create whatever the client wrote and kept on
+  update, by a MutatingAdmissionPolicy, with a ValidatingAdmissionPolicy
+  that refuses an object without them as written. The dispatcher tells
+  whose everything is (below, "Whose everything is").
 - The installation's definition can be read and changed from within (ADR
   0056, proposed): an agent with `definition: true` has the deployed
   definition's bundle read-only, clones it (`agent-definition`), and sends

@@ -16,6 +16,7 @@ import (
 	"carman/internal/dispatch/api"
 	"carman/internal/dispatch/budget"
 	"carman/internal/dispatch/lifecycle/records"
+	"carman/internal/dispatch/owners"
 )
 
 const taskUsage = `dispatcher task create 'TITLE' --done 'HOW IT IS KNOWN DONE' [--brief 'TEXT'|-] [--brief-file FILE] [--agent A] [--tier T|--model M]
@@ -56,11 +57,14 @@ func taskCmd(ctx context.Context, c *api.Client, pos []string, flags map[string]
 	_, asJSON := flags["json"]
 	change := func(id string, ch api.TaskChange) error {
 		ch.Session = session(flags)
-		var t records.Task
+		// A finish is answered with what the task's sessions left in the
+		// sandbox, beside the task (ADR new-sandbox-owners).
+		var t api.Finished
 		if err := c.Do(ctx, http.MethodPost, "/v1/lifecycle/tasks/"+url.PathEscape(id), nil, ch, &t); err != nil {
 			return err
 		}
-		fmt.Fprintln(out, taskLine(t, time.Now()))
+		fmt.Fprintln(out, taskLine(t.Task, time.Now()))
+		printLeft(out, t.Sandbox)
 		return nil
 	}
 	switch cmd {
@@ -519,4 +523,23 @@ func prefixedWith(p, s string) string {
 		return ""
 	}
 	return p + s
+}
+
+// printLeft tells a session that finished its task what its task's
+// sessions made in the sandbox and it still has: to remove it, or to say
+// why it stays, before its owner is told of it.
+func printLeft(out io.Writer, left []owners.Entry) {
+	if len(left) == 0 {
+		return
+	}
+	ns := left[0].Namespace
+	fmt.Fprintf(out, "\nThe sandbox still has what this task's sessions made (%d):\n", len(left))
+	var names []string
+	for _, e := range left {
+		fmt.Fprintf(out, "  %s %s: %s\n", e.Kind, e.Name, e.Size())
+		names = append(names, strings.ToLower(e.Kind)+"/"+e.Name)
+	}
+	fmt.Fprintf(out, "Remove what is no longer needed:\n  kubectl --context sandbox -n %s delete %s\n", ns, strings.Join(names, " "))
+	fmt.Fprintf(out, "or, to keep one, say why on it (the owner is told of it, with the reason):\n  kubectl --context sandbox -n %s annotate KIND/NAME %s='WHY'\n", ns, owners.AnnotationKeep)
+	fmt.Fprintln(out, "Whatever a finished task leaves is told to the owner a while after it finished.")
 }

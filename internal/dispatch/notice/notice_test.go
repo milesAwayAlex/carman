@@ -15,6 +15,7 @@ import (
 	"carman/internal/dispatch/disk"
 	"carman/internal/dispatch/kube"
 	"carman/internal/dispatch/message"
+	"carman/internal/dispatch/owners"
 )
 
 type fakeLog struct {
@@ -462,6 +463,61 @@ func TestR10_ALowNodeDiskIsTold(t *testing.T) {
 		!strings.Contains(blind["TASK_TITLE"], "last seen at 14.0 GiB") ||
 		!strings.Contains(blind["TASK_TEXT"], "Its last reading, at 2026-01-05 10:25 UTC (15 min before this), was 14.0 GiB free, already under the line of 15.0 GiB.") {
 		t.Errorf("the unread notice with a last reading under a line: %q", blind)
+	}
+}
+
+// TestR10_ASandboxOrphanIsTold: what a finished task left in the sandbox,
+// and what has no owner, each a notice that names the objects, their size
+// and the owner, says why one is kept, how to remove them, and that
+// nothing was deleted; a sandbox that cannot be listed is told too.
+func TestR10_ASandboxOrphanIsTold(t *testing.T) {
+	ctx := context.Background()
+	f := &fakeLog{}
+	n := &Notifier{Log: f, Enabled: true, Class: "notify", Context: "CTX", Namespace: "ns", Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	n.Pass(ctx)
+	at := time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
+	owner := owners.Owner{Kind: owners.KindSession, Agent: "lead", Session: "s-1", Task: "t1210-0100-aa", Ended: at.Add(-3 * time.Hour)}
+	f.add(owners.TypeOrphan, "task/t1210-0100-aa", owners.Orphans{Owner: owner, After: "2h0m0s", At: at, Entries: []owners.Entry{
+		{Namespace: "sb", Kind: "Deployment", Name: "api", Pods: 2, CPU: 600, Memory: 3 << 30, Sandbox: true},
+		{Namespace: "sb", Kind: "Service", Name: "api", Sandbox: true, Keep: "the owner is to look at it"},
+	}})
+	f.add(owners.TypeOrphan, "none", owners.Orphans{Owner: owners.Owner{Kind: owners.KindNone, Why: "no maker on it"}, After: "2h0m0s", At: at, Entries: []owners.Entry{
+		{Namespace: "sb", Kind: "Job", Name: "drill", Sandbox: true},
+	}})
+	f.add(owners.TypeOwners, "", owners.Listed{At: at})
+	f.add(owners.TypeUnread, "", owners.Unread{Since: at, Error: "pods is forbidden: 10.1.2.3", At: at.Add(time.Hour)})
+	for range 2 {
+		if err := n.Pass(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(f.submitted) != 3 {
+		t.Fatalf("%d notices, want the two orphans and the unread (the listing is not told)", len(f.submitted))
+	}
+	var got []map[string]string
+	for _, s := range f.submitted {
+		p, err := kube.ParsePayload(s.Payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, p.Env)
+	}
+	left, none, unread := got[0], got[1], got[2]
+	for _, want := range []string{"made by a session of lead for task t1210-0100-aa (s-1), which ended at 2026-12-10 06:00 UTC (more than 2h0m0s ago)",
+		"Deployment api (2 pods asking 0.6 CPU and 3.0 GiB)", "Service api", "Kept, its maker said, because api: the owner is to look at it",
+		"Nothing was deleted", "kubectl --context CTX -n sb delete deployment/api service/api", "scripts/deploy.sh CTX dispatch log --type sandbox.owners"} {
+		if !strings.Contains(left["TASK_TEXT"], want) {
+			t.Errorf("the left objects' notice lacks %q: %q", want, left["TASK_TEXT"])
+		}
+	}
+	if left["TASK_TITLE"] != "2 objects left in the agents' sandbox by a session of lead for task t1210-0100-aa (s-1)" || left["TASK_URGENCY"] != "today" {
+		t.Errorf("the left objects' notice: %q", left)
+	}
+	if none["TASK_TITLE"] != "1 object in the agents' sandbox with no known owner" || !strings.Contains(none["TASK_TEXT"], "(no maker on it): Job drill") {
+		t.Errorf("the ownerless notice: %q", none)
+	}
+	if !strings.Contains(unread["TASK_TEXT"], "Since 2026-12-10 09:00 UTC") || strings.Contains(unread["TASK_TEXT"], "10.1.2.3") {
+		t.Errorf("the unread notice: %q", unread)
 	}
 }
 

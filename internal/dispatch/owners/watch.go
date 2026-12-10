@@ -1,0 +1,356 @@
+package owners
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"slices"
+	"time"
+
+	"carman/internal/dispatch"
+)
+
+// The events the watch records.
+const (
+	// TypeOwners: what runs and whose, when that changed. Recorded.
+	TypeOwners = "sandbox.owners"
+	// TypeOrphan: entries with no owner, or whose owner ended at least
+	// OrphanAfter ago, of one owner, found in one pass. Told, once per
+	// object.
+	TypeOrphan = "sandbox.orphan"
+	// TypeUnread: the watch could not list for UnreadAfter. Told.
+	TypeUnread = "sandbox.unread"
+
+	Source   = "sandbox"
+	MarkName = "sandbox-owners"
+)
+
+// typeSessionStarted is message.TypeSessionStarted: a session in a pod.
+const typeSessionStarted = "session.started"
+
+// Orphans is a sandbox.orphan's data.
+type Orphans struct {
+	Owner   Owner     `json:"owner"`
+	Entries []Entry   `json:"entries"`
+	After   string    `json:"after"`
+	At      time.Time `json:"at"`
+}
+
+// Listed is a sandbox.owners's data.
+type Listed struct {
+	Entries []Entry   `json:"entries"`
+	At      time.Time `json:"at"`
+}
+
+// Unread is a sandbox.unread's data. Error stays in the log.
+type Unread struct {
+	Since time.Time `json:"since"`
+	Error string    `json:"error"`
+	At    time.Time `json:"at"`
+}
+
+// Log is what the watch needs of the dispatcher.
+type Log interface {
+	Emit(ctx context.Context, e dispatch.Event) error
+	Mark(ctx context.Context, name string, v any) (bool, error)
+	SetMark(ctx context.Context, name string, v any) error
+	EventsOfTypes(ctx context.Context, after int64, types []string, limit int) ([]dispatch.Record, error)
+}
+
+// Lister reads the cluster.
+type Lister interface {
+	List(ctx context.Context) (Listing, error)
+}
+
+// Sessions says what the dispatcher knows of a session.
+type Sessions interface {
+	Session(ctx context.Context, id string) (SessionState, bool, error)
+}
+
+// Watch lists every so often.
+type Watch struct {
+	Log      Log
+	Lister   Lister
+	Sessions Sessions
+	// OrphanAfter is how long after its owner ended an entry is told;
+	// two hours when zero.
+	OrphanAfter time.Duration
+	// Every is how often it lists; five minutes when zero.
+	Every time.Duration
+	// UnreadAfter is how long it fails to list before it tells; an hour
+	// when zero.
+	UnreadAfter time.Duration
+	// KeepPods is how long a pod a session ran in is remembered; thirty
+	// days when zero.
+	KeepPods time.Duration
+	Logger   *slog.Logger
+	Now      func() time.Time
+}
+
+type state struct {
+	// Pos is how far the log's session.started were read, and Pods the
+	// pods they named, by UID.
+	Pos  int64              `json:"pos"`
+	Pods map[string]PodSeen `json:"pods,omitempty"`
+	// Gone is when a pod or a session was first found gone, by its UID or
+	// session/ID.
+	Gone map[string]time.Time `json:"gone,omitempty"`
+	// Told are the entries told as orphans, by UID, with whose they were.
+	Told    map[string]string `json:"told,omitempty"`
+	Orphans int               `json:"orphans"`
+	// Digest is of the listing last recorded, and Listings how many were.
+	Digest   string `json:"digest,omitempty"`
+	Listings int    `json:"listings"`
+
+	FailingSince *time.Time `json:"failing_since,omitempty"`
+	UnreadTold   bool       `json:"unread_told,omitempty"`
+	Unread       int        `json:"unread,omitempty"`
+}
+
+func (w *Watch) now() time.Time {
+	if w.Now != nil {
+		return w.Now()
+	}
+	return time.Now()
+}
+
+func (w *Watch) every() time.Duration {
+	if w.Every > 0 {
+		return w.Every
+	}
+	return 5 * time.Minute
+}
+
+func (w *Watch) after() time.Duration {
+	if w.OrphanAfter > 0 {
+		return w.OrphanAfter
+	}
+	return 2 * time.Hour
+}
+
+// listTimeout bounds a pass's listing.
+const listTimeout = 30 * time.Second
+
+// Run lists until ctx ends.
+func (w *Watch) Run(ctx context.Context) {
+	for {
+		if err := w.Pass(ctx); err != nil && ctx.Err() == nil && w.Logger != nil {
+			w.Logger.Warn("the sandbox owners watch", "error", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(w.every()):
+		}
+	}
+}
+
+// pods reads the session.started the log has since pos, into the pods.
+func (w *Watch) pods(ctx context.Context, st *state, now time.Time) error {
+	if st.Pods == nil {
+		st.Pods = map[string]PodSeen{}
+	}
+	for {
+		recs, err := w.Log.EventsOfTypes(ctx, st.Pos, []string{typeSessionStarted}, 500)
+		if err != nil {
+			return err
+		}
+		for _, r := range recs {
+			st.Pos = r.Seq
+			var s struct {
+				ID     string `json:"id"`
+				Agent  string `json:"agent"`
+				PodUID string `json:"pod_uid"`
+			}
+			if json.Unmarshal(r.Data, &s) != nil || s.PodUID == "" || s.ID == "" {
+				continue
+			}
+			at := r.Time
+			if at.IsZero() {
+				at = now
+			}
+			st.Pods[s.PodUID] = PodSeen{Session: s.ID, Agent: s.Agent, At: at}
+		}
+		if len(recs) < 500 {
+			break
+		}
+	}
+	keep := w.KeepPods
+	if keep <= 0 {
+		keep = 30 * 24 * time.Hour
+	}
+	for uid, p := range st.Pods {
+		if now.Sub(p.At) > keep {
+			delete(st.Pods, uid)
+		}
+	}
+	return nil
+}
+
+// resolve lists and says whose each entry is.
+func (w *Watch) resolve(ctx context.Context, st *state, now time.Time) ([]Entry, error) {
+	lctx, cancel := context.WithTimeout(ctx, listTimeout)
+	l, err := w.Lister.List(lctx)
+	cancel()
+	if err != nil {
+		return nil, err
+	}
+	if st.Gone == nil {
+		st.Gone = map[string]time.Time{}
+	}
+	var serr error
+	r := newResolver(l, st.Pods, st.Gone, now, func(id string) (SessionState, bool) {
+		if w.Sessions == nil {
+			return SessionState{}, false
+		}
+		s, ok, err := w.Sessions.Session(ctx, id)
+		if err != nil && serr == nil {
+			serr = err
+		}
+		return s, ok
+	})
+	entries := r.entries()
+	if serr != nil {
+		// A session's state not read is no owner ended.
+		return nil, fmt.Errorf("reading a session: %w", serr)
+	}
+	for k := range st.Gone {
+		if !r.touched[k] {
+			delete(st.Gone, k)
+		}
+	}
+	return entries, nil
+}
+
+// Pass lists once, records what changed and tells what is newly orphaned.
+// Its error is the log's or a session's; a listing that fails is the
+// watch's own business, told once it has failed for UnreadAfter.
+func (w *Watch) Pass(ctx context.Context) error {
+	now := w.now().UTC()
+	var st state
+	if _, err := w.Log.Mark(ctx, MarkName, &st); err != nil {
+		return err
+	}
+	emit := func(id, typ, subject string, data any) error {
+		b, _ := json.Marshal(data)
+		return w.Log.Emit(ctx, dispatch.Event{ID: id, Type: typ, Source: Source, Subject: subject, Time: now, Data: b})
+	}
+	if err := w.pods(ctx, &st, now); err != nil {
+		return err
+	}
+	entries, lerr := w.resolve(ctx, &st, now)
+	if lerr != nil {
+		if st.FailingSince == nil {
+			st.FailingSince = &now
+		}
+		unreadAfter := w.UnreadAfter
+		if unreadAfter <= 0 {
+			unreadAfter = time.Hour
+		}
+		if !st.UnreadTold && now.Sub(*st.FailingSince) >= unreadAfter {
+			if err := emit(fmt.Sprintf("%s/%d", TypeUnread, st.Unread+1), TypeUnread, "", Unread{Since: *st.FailingSince, Error: lerr.Error(), At: now}); err != nil {
+				return err
+			}
+			st.Unread++
+			st.UnreadTold = true
+		}
+		if w.Logger != nil {
+			w.Logger.Warn("the sandbox owners watch could not list", "error", lerr)
+		}
+		return w.Log.SetMark(ctx, MarkName, st)
+	}
+	st.FailingSince, st.UnreadTold = nil, false
+
+	if d := digest(entries, now, w.after()); d != st.Digest {
+		if err := emit(fmt.Sprintf("%s/%d", TypeOwners, st.Listings+1), TypeOwners, "", Listed{Entries: entries, At: now}); err != nil {
+			return err
+		}
+		st.Listings++
+		st.Digest = d
+	}
+
+	// What is newly orphaned, by owner, in a fixed order: a pass that
+	// stops before its mark emits the same events again, which the log
+	// keeps once.
+	if st.Told == nil {
+		st.Told = map[string]string{}
+	}
+	groups := map[string][]Entry{}
+	owners := map[string]Owner{}
+	present := map[string]bool{}
+	for _, e := range entries {
+		present[e.UID] = true
+		if !Orphan(e, now, w.after()) {
+			// An owner that came back (a follow-up resumed its session)
+			// makes it an orphan anew when it ends again.
+			delete(st.Told, e.UID)
+			continue
+		}
+		if _, told := st.Told[e.UID]; told {
+			continue
+		}
+		k := e.Owner.Key()
+		groups[k] = append(groups[k], e)
+		owners[k] = e.Owner
+	}
+	keys := make([]string, 0, len(groups))
+	for k := range groups {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	for _, k := range keys {
+		d := Orphans{Owner: owners[k], Entries: groups[k], After: w.after().String(), At: now}
+		if err := emit(fmt.Sprintf("%s/%d", TypeOrphan, st.Orphans+1), TypeOrphan, k, d); err != nil {
+			return err
+		}
+		st.Orphans++
+		for _, e := range groups[k] {
+			st.Told[e.UID] = k
+		}
+	}
+	for uid := range st.Told {
+		if !present[uid] {
+			delete(st.Told, uid)
+		}
+	}
+	return w.Log.SetMark(ctx, MarkName, st)
+}
+
+// digest is of what a listing says: each entry, its owner, whether the
+// owner is alive or the entry an orphan, and how many pods run of it.
+func digest(entries []Entry, now time.Time, after time.Duration) string {
+	h := sha256.New()
+	for _, e := range entries {
+		fmt.Fprintf(h, "%s\x00%s\x00%s\x00%t\x00%t\x00%d\x00%s\n", e.UID, e.Owner.Key(), e.Owner.Kind, e.Owner.Alive(), Orphan(e, now, after), e.Pods, e.Keep)
+	}
+	return hex.EncodeToString(h.Sum(nil))[:16]
+}
+
+// MadeFor lists now and gives the sandbox's entries whose owner is the
+// task: what its sessions made and the sandbox still has. It changes
+// nothing of the watch's.
+func (w *Watch) MadeFor(ctx context.Context, task string) ([]Entry, error) {
+	now := w.now().UTC()
+	var st state
+	if _, err := w.Log.Mark(ctx, MarkName, &st); err != nil {
+		return nil, err
+	}
+	// The pods sessions said they ran in since the watch last read.
+	if err := w.pods(ctx, &st, now); err != nil {
+		return nil, err
+	}
+	entries, err := w.resolve(ctx, &st, now)
+	if err != nil {
+		return nil, err
+	}
+	var out []Entry
+	for _, e := range entries {
+		if e.Sandbox && e.Owner.Kind == KindSession && e.Owner.Task == task {
+			out = append(out, e)
+		}
+	}
+	return out, nil
+}

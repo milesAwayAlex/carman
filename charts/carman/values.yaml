@@ -155,6 +155,19 @@ dispatcher:
     enabled: false
     below: [25Gi, 15Gi]
     every: 5m
+  # Whose everything is (ADR new-sandbox-owners): with a sandbox
+  # (agent.sandbox.namespace), every `every` the dispatcher lists the
+  # sandbox's workloads, pods, services and claims and its own namespace's
+  # pods, says who owns each (the chart, a session and its task, a run, the
+  # agent whose pod made it), records it as sandbox.owners when that
+  # changes, and tells the owner once of what has no owner, or whose owner
+  # (its task, its session) ended more than `orphanAfter` ago
+  # (sandbox.orphan). Nothing is deleted. Reads the sandbox through a Role
+  # there.
+  sandbox:
+    enabled: true
+    every: 5m
+    orphanAfter: 2h
   # Deferring what can wait: a task whose priority is below `below` is held
   # while the latest usage reading has a window at `above` or more that has
   # not reset. A reading older than maxAge is unknown, and unknown admits.
@@ -546,6 +559,14 @@ agent:
     # is any. A claim always asks for one, the cluster's default where it
     # names none, and never names a volume or a selector.
     storageClasses: []
+    # Every object made in the sandbox names its maker, as the API server
+    # writes it from the request's credential (ADR new-sandbox-owners): the
+    # labels made-by/pod-uid and made-by/account, the annotations
+    # made-by/user and made-by/pod, set on create and kept on update.
+    # A MutatingAdmissionPolicy and a ValidatingAdmissionPolicy (Kubernetes
+    # 1.36 or later); cluster-scoped: false where whoever deploys may not
+    # make them.
+    makers: true
     quota:
       pods: "20"
       requests.cpu: "4"

@@ -31,6 +31,7 @@ import (
 	"carman/internal/dispatch/disk"
 	"carman/internal/dispatch/kube"
 	"carman/internal/dispatch/message"
+	"carman/internal/dispatch/owners"
 	"carman/internal/secret"
 )
 
@@ -43,7 +44,7 @@ const (
 
 // Watched are the event types that may give a notice.
 var Watched = []string{kube.TypeJobEnded, kube.TypeRunMissed, dispatch.TypeNotStarted, dispatch.TypeOverran, dispatch.TypeFailed, dispatch.TypeMissed, TypeMessage,
-	TypeModelSwitched, TypeRunUsage, TypeTaskFinished, disk.TypeLow, disk.TypeUnread}
+	TypeModelSwitched, TypeRunUsage, TypeTaskFinished, disk.TypeLow, disk.TypeUnread, owners.TypeOrphan, owners.TypeUnread}
 
 // TypeTaskFinished is a lifecycle task's end (ADR 0099): one of a
 // scheduled routine that failed is told as a failed Job is (ADR
@@ -674,6 +675,69 @@ func (n *Notifier) Compose(ctx context.Context, r dispatch.Record) (Notice, bool
 		if len(d.Read) > 0 {
 			no.Text += fmt.Sprintf(" It still reads %d node(s).", len(d.Read))
 		}
+	case owners.TypeOrphan:
+		var d owners.Orphans
+		if json.Unmarshal(r.Data, &d) != nil || len(d.Entries) == 0 {
+			return no, false
+		}
+		// Told today: it holds the node's memory and CPU, not yet its
+		// life (ADR new-sandbox-owners). Nothing was deleted.
+		var cpu, mem, storage int64
+		var named, kept, del []string
+		for i, e := range d.Entries {
+			cpu, mem, storage = cpu+e.CPU, mem+e.Memory, storage+e.Storage
+			if i < 12 {
+				w := line(e.Kind, 30) + " " + line(e.Name, 80)
+				if e.Pods > 0 || e.Storage > 0 {
+					w += " (" + e.Size() + ")"
+				}
+				named = append(named, w)
+				del = append(del, strings.ToLower(line(e.Kind, 30))+"/"+line(e.Name, 80))
+			}
+			if e.Keep != "" {
+				kept = append(kept, line(e.Name, 80)+": "+line(e.Keep, 200))
+			}
+		}
+		if len(d.Entries) > 12 {
+			named = append(named, fmt.Sprintf("and %d more", len(d.Entries)-12))
+		}
+		size := owners.Entry{CPU: cpu, Memory: mem, Storage: storage}
+		for _, e := range d.Entries {
+			size.Pods += e.Pods
+		}
+		where := "the agents' sandbox"
+		if !d.Entries[0].Sandbox {
+			where = "the installation's namespace"
+		}
+		count := len(d.Entries)
+		things := "object"
+		if count > 1 {
+			things = "objects"
+		}
+		o := d.Owner
+		if o.Kind == owners.KindNone {
+			no.Title = fmt.Sprintf("%d %s in %s with no known owner", count, things, where)
+			no.Text = fmt.Sprintf("In %s, with no maker the dispatcher can find (%s): %s. Together: %s.",
+				where, line(o.Why, 200), strings.Join(named, "; "), size.Size())
+		} else {
+			no.Title = fmt.Sprintf("%d %s left in %s by %s", count, things, where, line(o.Words(), 120))
+			no.Text = fmt.Sprintf("In %s, made by %s, which ended at %s (more than %s ago): %s. Together: %s.",
+				where, line(o.Words(), 200), at(o.Ended), line(d.After, 20), strings.Join(named, "; "), size.Size())
+		}
+		if len(kept) > 0 {
+			no.Text += " Kept, its maker said, because " + strings.Join(kept, "; ") + "."
+		}
+		no.Text += fmt.Sprintf(" Nothing was deleted. To remove: kubectl --context %s -n %s delete %s. Whose everything is: %s.",
+			n.Context, line(d.Entries[0].Namespace, 63), strings.Join(del, " "), n.deploy("dispatch log --type "+owners.TypeOwners))
+	case owners.TypeUnread:
+		var d owners.Unread
+		if json.Unmarshal(r.Data, &d) != nil {
+			return no, false
+		}
+		no.Title = "The dispatcher cannot list the sandbox to say whose everything is"
+		no.Text = fmt.Sprintf("Since %s the dispatcher has not listed the sandbox and its own namespace, so what runs there with no owner is not told. "+
+			"It needs its Role in the sandbox (dispatcher-reads-the-sandbox) and get and list of Deployments, StatefulSets and ReplicaSets in its own namespace. What it was told: %s.",
+			at(d.Since), n.deploy("dispatch log --type "+owners.TypeUnread))
 	default:
 		return no, false
 	}
