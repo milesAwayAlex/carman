@@ -375,7 +375,7 @@ func stay(ctx context.Context, c config, s session, keep bool) int {
 			code = reopen(ctx, c, s, os.Stderr)
 		}
 		if code == 0 {
-			code, gone = run(argv, dir, left)
+			code, gone = run(argv, dir, left, keysOf(c, s))
 		}
 		if gone || code == 0 {
 			return exitLeft
@@ -530,7 +530,18 @@ var beatEvery = 20 * time.Second
 // it runs is ended with it, and gone says so: kubectl does not end by
 // itself when its terminal is hung up (seen 2026-11-27: it stayed behind
 // a closed window, and its view stayed in the pod).
-func run(argv []string, dir string, left <-chan os.Signal) (code int, gone bool) {
+//
+// With keys, what it runs has a terminal of its own, and each key typed
+// here that submits a prompt is said (keys.go); where that cannot be,
+// it runs at this terminal and says so.
+func run(argv []string, dir string, left <-chan os.Signal, keys *keySayer) (code int, gone bool) {
+	if keys != nil {
+		defer func() {
+			if words := keys.end(); words != "" {
+				fmt.Fprint(os.Stderr, "\r\ncarman go: "+words+"\r\n")
+			}
+		}()
+	}
 	// bye tells the pod this end has left, so that the view goes at once
 	// and not when its beat has been silent long enough.
 	bye := func() {}
@@ -578,13 +589,32 @@ func run(argv []string, dir string, left <-chan os.Signal) (code int, gone bool)
 	}
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir = dir
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-	if err := cmd.Start(); err != nil {
-		fmt.Fprintln(os.Stderr, "carman go:", err)
-		return 255, false
+	var k *keyed
+	if keys != nil {
+		var err error
+		if k, err = startKeyed(cmd, os.Stdin, os.Stdout, keys.pressed); err != nil {
+			fmt.Fprintf(os.Stderr, "carman go: your keys cannot be said to the dispatcher (%v): what you type there is not recorded as yours\n", err)
+			cmd = exec.Command(argv[0], argv[1:]...)
+			cmd.Dir = dir
+		}
+	}
+	if k == nil {
+		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+		if err := cmd.Start(); err != nil {
+			fmt.Fprintln(os.Stderr, "carman go:", err)
+			return 255, false
+		}
 	}
 	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
+	go func() {
+		err := cmd.Wait()
+		if k != nil {
+			// This terminal is put back once it has ended, before
+			// anything more is said here.
+			k.end()
+		}
+		done <- err
+	}()
 	hadTerminal := terminalThere()
 	look := time.NewTicker(terminalLook)
 	defer look.Stop()

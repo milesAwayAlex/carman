@@ -42,7 +42,9 @@ func attachAsker(c config) (askAttach, error) {
 	from := whereFrom(c)
 	return func(ctx context.Context, id string) (api.Attached, error) {
 		var out api.Attached
-		err := cl.Do(ctx, http.MethodPost, "/v1/lifecycle/attach", nil, api.AttachRequest{Session: id, From: from}, &out)
+		// It says its keys where it can (keys.go): only then is what he
+		// types there recorded as his.
+		err := cl.Do(ctx, http.MethodPost, "/v1/lifecycle/attach", nil, api.AttachRequest{Session: id, From: from, Keys: canSayKeys()}, &out)
 		return out, err
 	}, nil
 }
