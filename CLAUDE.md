@@ -418,6 +418,20 @@ Built so far:
   each node's free space from its kubelet (`nodes/stats`) and tells the
   owner once per line crossed (`node.disk.low`, 25Gi and 15Gi), and when it
   cannot read (`node.disk.unread`).
+- Maintenance windows (ADR 0135, proposed): the
+  owner or his machine (never an agent in the cluster) opens one for a
+  planned stop, `dispatcher maintenance open 'REASON' --expected 10m`
+  (`scripts/deploy.sh CONTEXT dispatch maintenance ...`), and its opener
+  closes it (`close ['WHAT I SAW']`; `show [N]`). One at a time, 30
+  minutes at most, ended at the cap whatever happens, never extended,
+  an hour between windows (and none before the last is settled) and
+  three in 24 hours. While it is open the
+  notices a stop explains (a Job, pod or session ended, a reading not
+  taken, a missed run) are held and recorded (`notice.withheld` with the
+  window); messages, `notify-owner` calls and other notices are not. At
+  its end one notice says what failed, what came back as the dispatcher
+  checked for itself, and what has not; what is not back 15 minutes
+  after is told as usual. `carman top` shows an open window.
 - The node's build slots (ADR 0133, proposed): with
   `agent.buildSlots.count` (2; 0 none), a heavy command in any agent's
   pod (go test, build, vet or install; tsc, jest, vitest, turbo's

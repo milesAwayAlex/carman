@@ -16,6 +16,7 @@ import (
 
 	"carman/internal/dispatch"
 	"carman/internal/dispatch/api"
+	"carman/internal/dispatch/maintenance"
 	"carman/internal/dispatch/message"
 	"carman/internal/dispatch/slots"
 )
@@ -81,6 +82,15 @@ func topInstallation(t *testing.T, broken string) (config, func(context.Context,
 				{State: slots.Held, Agent: "lead", Session: "s-1", Pod: "p1", What: "pnpm run typecheck", Taken: at(3), Overheld: at(1)},
 				{State: slots.Waiting, Agent: "desk", Pod: "agent-desk-0", What: "go test ./...", Asked: at(1)},
 			}})
+		case "maintenance":
+			// "window": a maintenance window is open.
+			v := api.MaintenanceView{Now: topNow}
+			if broken == "window" {
+				w := maintenance.Window{Opened: maintenance.Opened{ID: "2", By: "place/host", Reason: "the VM is given 8 CPUs", Expected: "10m0s",
+					At: at(8), Ends: at(8).Add(maintenance.Cap)}}
+				v.Open, v.Windows = &w, []maintenance.Window{w}
+			}
+			say(v)
 		case "model/account":
 			w.Write([]byte(`{"held":"a","since":"2026-11-29T06:06:00Z","by":"agent/platform","why":"sessions stay on a","for":{"trial":"b","assistant":"b"}}`))
 		}
@@ -214,6 +224,32 @@ func TestR2TopAPartThatCannotBeHad(t *testing.T) {
 	frame = gather(context.Background(), c, topNow, run).frame(100)
 	if !strings.Contains(frame, "== 6 cluster ==\nCARMAN_CONTEXT is not set") {
 		t.Errorf("with no context:\n%s", frame)
+	}
+}
+
+// TestR10TopShowsAnOpenMaintenanceWindow: an open maintenance window
+// (ADR 0135) is on the line above every pane, and
+// first among what runs, with who opened it, why and until when; with
+// none open, nothing is said of it; a dispatcher that cannot say is
+// said in the pane.
+func TestR10TopShowsAnOpenMaintenanceWindow(t *testing.T) {
+	c, run := topInstallation(t, "window")
+	frame := gather(context.Background(), c, topNow, run).frame(200)
+	for _, want := range []string{
+		"carman top | 12:00:00 | MAINTENANCE until 12:22 | 2 need you",
+		"== 2 running ==\nMAINTENANCE window 2, opened by place/host at 11:52 for the VM is given 8 CPUs (expected 10m): until 12:22 at the latest, 22m left;",
+	} {
+		if !strings.Contains(frame, want) {
+			t.Errorf("the frame lacks %q:\n%s", want, frame)
+		}
+	}
+	c, run = topInstallation(t, "")
+	if frame := gather(context.Background(), c, topNow, run).frame(200); strings.Contains(frame, "MAINTENANCE") || strings.Contains(frame, "maintenance") {
+		t.Errorf("with no window open:\n%s", frame)
+	}
+	c, run = topInstallation(t, "maintenance")
+	if frame := gather(context.Background(), c, topNow, run).frame(200); !strings.Contains(frame, "whether a maintenance window is open: not shown: ") {
+		t.Errorf("with the dispatcher failing to say:\n%s", frame)
 	}
 }
 

@@ -33,6 +33,7 @@ import (
 	"carman/internal/dispatch"
 	"carman/internal/dispatch/disk"
 	"carman/internal/dispatch/kube"
+	"carman/internal/dispatch/maintenance"
 	"carman/internal/dispatch/message"
 	"carman/internal/dispatch/owners"
 	"carman/internal/secret"
@@ -47,7 +48,8 @@ const (
 
 // Watched are the event types that may give a notice.
 var Watched = []string{kube.TypeJobEnded, kube.TypeRunMissed, dispatch.TypeNotStarted, dispatch.TypeOverran, dispatch.TypeFailed, dispatch.TypeMissed, TypeMessage,
-	TypeModelSwitched, TypeRunUsage, TypeTaskFinished, disk.TypeLow, disk.TypeUnread, owners.TypeOrphan, owners.TypeUnread}
+	TypeModelSwitched, TypeRunUsage, TypeTaskFinished, disk.TypeLow, disk.TypeUnread, owners.TypeOrphan, owners.TypeUnread,
+	maintenance.TypeOpened, maintenance.TypeClosed}
 
 // TypeTaskFinished is a lifecycle task's end (ADR 0099): one of a
 // scheduled routine that failed is told as a failed Job is (ADR
@@ -110,6 +112,13 @@ type Given struct {
 	// Damped, on one withheld while notices are on, says why: the first
 	// failure in a row of a scheduled Job that runs often.
 	Damped string `json:"damped,omitempty"`
+	// Window is the maintenance window that held it (notice.withheld),
+	// or after whose grace it was told, not having come back; EventSeq
+	// is the place in the log of the event it is about.
+	Window   string `json:"window,omitempty"`
+	EventSeq int64  `json:"event_seq,omitempty"`
+	// After says it was told after the window's grace, not held.
+	After bool `json:"after_window,omitempty"`
 }
 
 // Called is a call of the installation's notify-owner as the log keeps it
@@ -208,6 +217,20 @@ type Notifier struct {
 	// carry (its account ids, hostnames, e-mail addresses), beside the
 	// credentials secret.Find knows.
 	Withhold []*regexp.Regexp
+	// Maintenance keeps the maintenance windows (ADR
+	// 0135); nil holds nothing.
+	Maintenance *maintenance.Service
+	// windows are the latest, as the pass last read them.
+	windows []maintenance.Window
+	// Now is the clock; nil is time.Now.
+	Now func() time.Time
+}
+
+func (n *Notifier) now() time.Time {
+	if n.Now != nil {
+		return n.Now().UTC()
+	}
+	return time.Now().UTC()
 }
 
 // Shapes reads the installation's shapes, one regular expression a line,
@@ -348,6 +371,16 @@ func (n *Notifier) Pass(ctx context.Context) error {
 		}
 		return n.Log.SetMark(ctx, MarkName, p)
 	}
+	if n.Maintenance != nil {
+		// A window ends at its cap whatever happens: closed here, before
+		// what follows it is read, if nobody closed it.
+		if _, err := n.Maintenance.CloseAtCap(ctx); err != nil {
+			return err
+		}
+		if err := n.readWindows(ctx); err != nil {
+			return err
+		}
+	}
 	for {
 		recs, err := n.Log.EventsOfTypes(ctx, p.Seq, Watched, 200)
 		if err != nil {
@@ -365,16 +398,58 @@ func (n *Notifier) Pass(ctx context.Context) error {
 			}
 		}
 		if len(recs) < 200 {
-			return nil
+			break
 		}
 	}
+	return n.settle(ctx)
+}
+
+func (n *Notifier) readWindows(ctx context.Context) error {
+	ws, err := n.Maintenance.Windows(ctx, 3)
+	n.windows = ws
+	return err
 }
 
 func (n *Notifier) handle(ctx context.Context, r dispatch.Record) error {
+	if r.Type == maintenance.TypeOpened || r.Type == maintenance.TypeClosed {
+		if n.Maintenance == nil {
+			return nil
+		}
+		if err := n.readWindows(ctx); err != nil {
+			return err
+		}
+		if r.Type == maintenance.TypeOpened {
+			return nil
+		}
+		no, err := n.summary(ctx, r)
+		if err != nil {
+			return err
+		}
+		return n.give(ctx, r, no, giving{})
+	}
 	no, ok := n.Compose(ctx, r)
 	if !ok {
 		return nil
 	}
+	// What a maintenance window explains is held while it is open, and
+	// recorded with it.
+	if n.Maintenance != nil {
+		if w, held := n.Maintenance.Holding(n.windows, r); held {
+			return n.give(ctx, r, no, giving{window: w.ID, held: true})
+		}
+	}
+	return n.give(ctx, r, no, giving{})
+}
+
+// giving is how a notice is given: held by a window, or told after one.
+type giving struct {
+	window string
+	held   bool
+}
+
+// give hands a notice on to be sent, or records it withheld: while
+// notices are off, or held by a maintenance window.
+func (n *Notifier) give(ctx context.Context, r dispatch.Record, no Notice, how giving) error {
 	sent, err := n.checked(ctx, r, no)
 	if err != nil {
 		return err
@@ -382,19 +457,31 @@ func (n *Notifier) handle(ctx context.Context, r dispatch.Record) error {
 	given := Given{Notice: sent, About: r.Type, Replaced: sent != no}
 	given.RaisedBy, given.Because = raised(r)
 	given.From, given.Agent = sender(r)
-	if given.Damped, err = n.damped(ctx, r); err != nil {
-		return err
+	if how.window != "" {
+		given.Window, given.EventSeq, given.After = how.window, r.Seq, !how.held
 	}
-	if !n.Enabled || given.Damped != "" {
+	// A notice told after a window's grace has an ID of its own beside
+	// the hold's.
+	id := r.ID
+	if how.window != "" && !how.held {
+		id += "/after/" + how.window
+	}
+	// A notice a window holds, or tells after its grace, is not damped.
+	if how.window == "" {
+		if given.Damped, err = n.damped(ctx, r); err != nil {
+			return err
+		}
+	}
+	if !n.Enabled || how.held || given.Damped != "" {
 		data, _ := json.Marshal(given)
-		return n.Log.Emit(ctx, dispatch.Event{ID: TypeWithheld + "/" + r.ID, Type: TypeWithheld, Source: Source, Subject: r.Subject, Data: data})
+		return n.Log.Emit(ctx, dispatch.Event{ID: TypeWithheld + "/" + id, Type: TypeWithheld, Source: Source, Subject: r.Subject, Data: data})
 	}
 	no = sent
 	payload, _ := json.Marshal(kube.Payload{Env: map[string]string{
 		"TASK_TITLE": no.Title, "TASK_TEXT": no.Text, "TASK_URGENCY": no.Urgency, "TASK_IMPORTANCE": no.Importance,
 	}})
 	if err := n.Log.Submit(ctx, dispatch.TaskSpec{
-		ID: TaskID(r.ID), Class: n.Class, Priority: 1000, Payload: payload,
+		ID: TaskID(id), Class: n.Class, Priority: 1000, Payload: payload,
 		AttemptTimeout: 10 * time.Minute,
 		// A notice outlasts what fails it for a while: the egress proxy's
 		// restart (connection refused), the node's pressure.
@@ -404,9 +491,9 @@ func (n *Notifier) handle(ctx context.Context, r dispatch.Record) error {
 	}
 	// After the task: a pass that stops between the two submits again,
 	// which does nothing, and records it then.
-	given.Task = TaskID(r.ID)
+	given.Task = TaskID(id)
 	data, _ := json.Marshal(given)
-	return n.Log.Emit(ctx, dispatch.Event{ID: TypeSent + "/" + r.ID, Type: TypeSent, Source: Source, Subject: r.Subject, Data: data})
+	return n.Log.Emit(ctx, dispatch.Event{ID: TypeSent + "/" + id, Type: TypeSent, Source: Source, Subject: r.Subject, Data: data})
 }
 
 // Damp is how often a schedule or CronJob runs, at least, for a failure
