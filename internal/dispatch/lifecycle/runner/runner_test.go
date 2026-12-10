@@ -533,6 +533,13 @@ func TestR6_Volumes(t *testing.T) {
 	if err != nil || !done || code != 0 || last != `{"snapshot":"ab12"}` {
 		t.Errorf("result = %v %d %q %v", done, code, last, err)
 	}
+	// Failed: its last lines, the reason (R6: a failed copy keeps why).
+	h.api.pods["copy-1-x"] = map[string]any{"metadata": map[string]any{"name": "copy-1-x", "labels": map[string]any{"job-name": "copy-1"}},
+		"status": map[string]any{"containerStatuses": []any{map[string]any{"state": map[string]any{"terminated": map[string]any{"exitCode": 1,
+			"message": "1\n2\n3\n4\n5\n6\n7\n8\n9\nsession-tier: restic dump was ended\n"}}}}}}
+	if done, code, last, err := h.runner.VolumeJobResult(ctx, "copy-1"); err != nil || !done || code != 1 || last != "3\n4\n5\n6\n7\n8\n9\nsession-tier: restic dump was ended" {
+		t.Errorf("a failed job: %v %d %q %v", done, code, last, err)
+	}
 	// Succeeded, its pod gone: done, with no result to read, so that the
 	// step is tried again rather than waited on until the Job goes (review L5).
 	delete(h.api.pods, "copy-1-x")

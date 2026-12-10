@@ -884,7 +884,20 @@ account, secret and way out), running `session-tier copy|restore|archive`
 (an archive after `archive-fetch` and, from `session-reduce`,
 `archive-reduce`), waiting for a lock
 the nightly backup holds, which is idempotent by the copy's name: a Job made again after its result
-was lost finds what an earlier try kept. A failed step is tried again after
+was lost finds what an earlier try kept. Each first removes the locks
+restic takes as stale (`restic unlock`, never `--remove-all`: a killed
+restic's, not refreshed for 30 minutes, or sooner when its process on the
+same host is gone) and says so. It is told its Job's deadline (`SESSION_TIER_SECONDS`): every
+restic command is ended at nine tenths of it and waits for a lock no longer,
+so a step stuck on the store or kept from a lock fails before the deadline
+rather than be deleted at it with its log; a read-back (`restic dump`) that
+receives nothing for ten minutes is ended and read again once by a new
+restic. A step that fails says why in its last line, its pod's termination
+message: what failed, then the last of what restic said, with the store's
+credentials and an address's password taken out. The dispatcher keeps the
+last lines of a failed Job's message (the end of its log where the script
+said nothing), as one line of at most 1600 bytes, on the failure's event
+and on the record (`Tiering.LastError`). A failed step is tried again after
 15 minutes, doubling to six hours; a step not ended three hours after it
 began is failed, its Job ended. The times and sizes are the chart's
 `sessions:` block.

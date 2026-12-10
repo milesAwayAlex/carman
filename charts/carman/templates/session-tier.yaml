@@ -73,6 +73,12 @@ spec:
                       optional: true
                 - name: RESTIC_CACHE_DIR
                   value: /home/agent/.cache/restic
+                # The Job's deadline: session-tier ends restic at nine tenths
+                # of it, and waits for a lock no longer, so a step stuck on
+                # the store or a lock fails saying why, in its pod's
+                # termination message, before the deadline deletes the pod.
+                - name: SESSION_TIER_SECONDS
+                  value: {{ .Values.sessions.tierDeadlineSeconds | quote }}
                 {{- range $name, $value := .Values.backup.env }}
                 - name: {{ $name }}
                   value: {{ $value | quote }}

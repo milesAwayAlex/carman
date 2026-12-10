@@ -435,13 +435,26 @@ func bare(name string, tmpl, podSpec map[string]any) error {
 	return nil
 }
 
+// failedLines is how many of the last lines of a failed volume job's
+// termination message are its reason: the script's own line, or where it
+// wrote none (it crashed) the end of its log, which kubelet keeps.
+const failedLines = 8
+
+// lastLines is the last n lines of a termination message.
+func lastLines(msg string, n int) string {
+	lines := strings.Split(strings.TrimRight(msg, "\n"), "\n")
+	return strings.Join(lines[max(len(lines)-n, 0):], "\n")
+}
+
 // ErrNoJob is a volume job that is not there: never made, or removed after
 // it ended.
 var ErrNoJob = errors.New("no such volume job")
 
 // VolumeJobResult says whether a volume job has ended, its exit code and
 // what it ended with (its termination message: what it wrote to
-// /dev/termination-log, or else the end of its output).
+// /dev/termination-log, or else the end of its output): the last line of
+// one that succeeded, its result; the last lines, failedLines at most, of
+// one that failed, its reason.
 func (r *Runner) VolumeJobResult(ctx context.Context, name string) (done bool, code int, last string, err error) {
 	type status struct {
 		Name  string `json:"name"`
@@ -467,14 +480,16 @@ func (r *Runner) VolumeJobResult(ctx context.Context, name string) (done bool, c
 		// A step that failed ends the job: its own container never runs.
 		for _, cs := range p.Status.InitContainerStatuses {
 			if t := cs.State.Terminated; t != nil && t.ExitCode != 0 {
-				lines := strings.Split(strings.TrimRight(t.Message, "\n"), "\n")
-				return true, t.ExitCode, "the step " + cs.Name + " failed: " + lines[len(lines)-1], nil
+				return true, t.ExitCode, "the step " + cs.Name + " failed: " + lastLines(t.Message, failedLines), nil
 			}
 		}
 		for _, cs := range p.Status.ContainerStatuses {
 			if t := cs.State.Terminated; t != nil {
-				lines := strings.Split(strings.TrimRight(t.Message, "\n"), "\n")
-				return true, t.ExitCode, lines[len(lines)-1], nil
+				n := 1
+				if t.ExitCode != 0 {
+					n = failedLines
+				}
+				return true, t.ExitCode, lastLines(t.Message, n), nil
 			}
 		}
 	}
@@ -485,7 +500,7 @@ func (r *Runner) VolumeJobResult(ctx context.Context, name string) (done bool, c
 		return false, 0, "", err
 	}
 	if failed, _ := kube.Dig(job, "status", "failed").(float64); failed > 0 {
-		return true, -1, "the job failed and its pod is gone", nil
+		return true, -1, "the job failed and its pod is gone, with what it said (a Job past its deadline has its pod deleted)", nil
 	}
 	if ok, _ := kube.Dig(job, "status", "succeeded").(float64); ok > 0 {
 		// Its result went with its pod: a line that is no result, so the

@@ -6,8 +6,10 @@
 # archive that holds the transcripts, the record and the working directories
 # with work not pushed, and nothing else, the cold copy forgotten, in three
 # steps of which the one that reads the session's repositories has no
-# credential and runs nothing their configuration names; and a lock the
-# nightly backup holds waited for. Needs restic, python3 and git.
+# credential and runs nothing their configuration names; a lock the
+# nightly backup holds waited for, within the Job's time, and a stale one
+# removed; a read-back stuck on the store read again by a new restic; and a
+# failure's reason said, with no credential. Needs restic, python3 and git.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 for c in restic python3 git; do
@@ -313,4 +315,58 @@ for q in $lfrom; do
     [ "$(restic -r "$t/repo" snapshots --json --tag "session=$q" | python3 -c 'import json,sys; print(len(json.load(sys.stdin) or []))')" = 0 ] ||
         fail "a predecessor's copy was not forgotten with the archive"
 done
-echo "check-session-tier: copies, restores, archives and forgets as the reconciler needs; the archive runs nothing a repository names, and a lock is waited for"
+
+# A stale lock (left by a restic that was killed: a pod evicted, a Job
+# ended at its deadline in its forget) is removed before a command works,
+# and said; a live one is not, and a copy that cannot get it fails within
+# the Job's time, saying so, rather than at its deadline.
+k=88888888-2222-4333-8444-555555555555
+kv="$t/volume-locks" && mkdir -p "$kv" && echo one > "$kv/f"
+ksnap="$(tier copy "$k" "$k-c1" "$kv" | idof)" || fail "the lock check's first copy was not kept"
+hold && kill -9 "$holder" && { wait "$holder" 2>/dev/null || true; } && touch "$t/release"
+[ -n "$(ls "$t/repo/locks")" ] || fail "the restic killed left no lock: the check holds none"
+echo two > "$kv/f"
+BACKUP_RETRY_LOCK=0s tier copy "$k" "$k-c2" "$kv" > "$t/k2.out" 2> "$t/k2.err" || fail "a copy did not get past a stale lock: $(tail -3 "$t/k2.err")"
+grep -q '^session-tier: stale locks: successfully removed 1 locks' "$t/k2.err" || fail "a copy did not say it removed a stale lock: $(cat "$t/k2.err")"
+python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["forgot"] == sys.argv[2], d' "$t/k2.out" "$ksnap" ||
+    fail "the copy past a stale lock did not forget the one it replaces: $(cat "$t/k2.out")"
+echo three > "$kv/f"
+hold
+began="$(date +%s)"
+if SESSION_TIER_SECONDS=45 tier copy "$k" "$k-c3" "$kv" >/dev/null 2> "$t/k3.err"; then release; fail "a copy passed while a live lock was held"; fi
+took=$(($(date +%s) - began))
+release
+[ "$took" -lt 45 ] && ! grep -q '^session-tier: stale locks' "$t/k3.err" &&
+    tail -n 1 "$t/k3.err" | grep -q '^session-tier: the cold copies this one replaces were not forgotten; restic said: .*already locked by PID.*waited [1-9][0-9]*s for a lock, and the repository is still locked' ||
+    fail "a copy kept from a live lock did not wait for it within the Job's 45s ($took s) and fail saying so, or took the lock: $(tail -n 2 "$t/k3.err")"
+if BACKUP_RETRY_LOCK='5 minutes' quiet tier list "$k"; then fail "a BACKUP_RETRY_LOCK that is no duration was taken"; fi
+# A restic stuck on the store (its connections unanswered, as a new
+# restic's are not): a read-back that receives nothing is ended and read
+# again by a new restic; one that never ends is ended within the Job's
+# time, and the copy fails saying where; what restic said goes into the
+# reason with no credential.
+mkdir "$t/bin"
+cat > "$t/bin/restic" <<EOF
+#!/bin/sh
+case " \$* " in *" dump "*)
+    if [ "\${STUCK:-}" = secret ]; then echo "Fatal: rest:https://someone:\$RESTIC_PASSWORD@store.invalid/ said password \$RESTIC_PASSWORD" >&2; exit 1; fi
+    if [ "\${STUCK:-}" = always ] || [ ! -e "$t/stuck-once" ]; then touch "$t/stuck-once"; exec sleep 600; fi ;;
+esac
+exec "$(command -v restic)" "\$@"
+EOF
+chmod +x "$t/bin/restic"
+echo four > "$kv/f"
+PATH="$t/bin:$PATH" SESSION_TIER_STALL=3 tier copy "$k" "$k-c4" "$kv" > "$t/k4.out" 2> "$t/k4.err" ||
+    fail "a copy whose first read-back stalled was not kept: $(tail -n 2 "$t/k4.err")"
+grep -q 'restic dump received nothing for 3s, and was ended' "$t/k4.err" && grep -q 'back again, with a new restic' "$t/k4.err" ||
+    fail "a stalled read-back was not said, or not tried again: $(cat "$t/k4.err")"
+echo five > "$kv/f"
+began="$(date +%s)"
+if PATH="$t/bin:$PATH" STUCK=always SESSION_TIER_SECONDS=20 tier copy "$k" "$k-c5" "$kv" >/dev/null 2> "$t/k5.err"; then fail "a copy whose read-back never ended passed"; fi
+took=$(($(date +%s) - began))
+[ "$took" -lt 20 ] && tail -n 1 "$t/k5.err" | grep -q "^session-tier: the copy [0-9a-f]* cannot be read back; restic said: .*restic dump was ended at nine tenths of the Job's 20s" ||
+    fail "a read-back that never ended did not fail within the Job's 20s ($took s) saying so: $(tail -n 2 "$t/k5.err")"
+if PATH="$t/bin:$PATH" STUCK=secret tier copy "$k" "$k-c5" "$kv" >/dev/null 2> "$t/k6.err"; then fail "a copy whose restic failed passed"; fi
+tail -n 1 "$t/k6.err" | grep -q 'restic said: Fatal: rest:https://\*\*\*@store.invalid/ said password \*\*\*' && ! tail -n 1 "$t/k6.err" | grep -q "someone\|$RESTIC_PASSWORD" ||
+    fail "a failure's reason holds a credential, or not what restic said: $(tail -n 1 "$t/k6.err")"
+echo "check-session-tier: copies, restores, archives and forgets as the reconciler needs; the archive runs nothing a repository names; a lock is waited for within the Job's time, a stale one removed; a stalled read-back is tried again, and a failure says why"

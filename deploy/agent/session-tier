@@ -43,12 +43,27 @@
 # From the environment: BACKUP_REPOSITORY, RESTIC_PASSWORD and the store's
 # own credential, as backup-state takes them (not for archive-reduce, which
 # refuses them); BACKUP_RETRY_LOCK, how long a command waits for a lock the
-# nightly backup holds (20m if not set); SESSION_RECORD, for archive, the
-# session's record as JSON (kept as record.json); SESSION_SCRATCH, for the
-# archive's steps, the directory they share; SESSION_FROM, for copy and
-# archive, the sessions whose volume this one took over at hand-overs, whose
-# copies are forgotten with the ones it replaces.
+# nightly backup holds (20m if not set); SESSION_TIER_SECONDS, how long the
+# Job may run (its activeDeadlineSeconds): every restic command is ended at
+# nine tenths of it, and a lock waited for no longer, so that a command
+# stuck on the store or on a lock fails saying so before the deadline,
+# rather than be killed there with nothing said; SESSION_TIER_STALL, how
+# long a read-back may receive nothing before its restic is ended and run
+# once more, in a new process (600 seconds if not set); SESSION_RECORD, for
+# archive, the session's record as JSON (kept as record.json);
+# SESSION_SCRATCH, for the archive's steps, the directory they share;
+# SESSION_FROM, for copy and archive, the sessions whose volume this one
+# took over at hand-overs, whose copies are forgotten with the ones it
+# replaces.
+#
+# A command that fails says why in its last line, on standard error and as
+# the pod's termination message, which the dispatcher keeps on its record:
+# the reason, then the last of what restic said, with no credential in it.
+# Before it works, a command removes the locks restic takes as stale (left
+# by a restic that was killed: not refreshed for 30 minutes, or its
+# process on the same host gone), and says so when it removed any.
 set -eu
+started="$(date +%s)"
 usage() { sed -n '5,23p' "$0" >&2; exit 2; }
 case "${1:-}" in
 copy | restore | archive | archive-fetch) [ $# -eq 4 ] || usage ;;
@@ -57,7 +72,43 @@ list) [ $# -eq 2 ] || usage ;;
 archive-reduce) [ $# -eq 1 ] || usage ;;
 *) usage ;;
 esac
-fail() { echo "session-tier: $*" >&2; exit 1; }
+# What restic said on standard error in its last command, and how that
+# ended, for a failure's reason.
+errs="$(mktemp)"
+trap 'rm -f "$errs" "$errs.rc"' EXIT
+# The reason for a failure, in one line of at most 1500 bytes: WHY, then the
+# last lines restic said, with the values of the store's credentials and
+# any user and password in an address taken out.
+reason() {  # WHY
+    python3 -I -c 'import os, re, sys
+why, path = sys.argv[1], sys.argv[2]
+try:
+    with open(path, errors="replace") as f:
+        lines = f.read().splitlines()
+except OSError:
+    lines = []
+said = []
+for l in lines:
+    l = " ".join(l.split())[:300]
+    if l and l not in said[-1:]:
+        said.append(l)
+text = "session-tier: " + why
+if said:
+    text += "; restic said: " + " | ".join(said[-6:])
+for k in ("RESTIC_PASSWORD", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AZURE_ACCOUNT_KEY",
+          "B2_ACCOUNT_KEY", "GOOGLE_ACCESS_TOKEN", "OS_PASSWORD", "RCLONE_CONFIG_PASS"):
+    v = os.environ.get(k, "")
+    if len(v) >= 4:
+        text = text.replace(v, "***")
+text = re.sub(r"://[^/@\s]*@", "://***@", text)
+print(text[:1500])' "$1" "$errs" 2>/dev/null || echo "session-tier: $1"
+}
+fail() {
+    line="$(reason "$*")"
+    echo "$line" >&2
+    [ ! -w /dev/termination-log ] || printf '%s' "$line" > /dev/termination-log || true
+    exit 1
+}
 cmd="$1" session="${2:-}"
 case "$cmd" in archive*)
     scratch="${SESSION_SCRATCH:-}"
@@ -86,9 +137,115 @@ for p in $prior; do
     case "$p" in *[!0-9a-f-]* | "") fail "SESSION_FROM names other than session IDs: $p" ;; esac
 done
 lock_wait="${BACKUP_RETRY_LOCK:-20m}"
+lock_s="$(printf '%s\n' "$lock_wait" | grep -E '^([0-9]+h)?([0-9]+m)?([0-9]+s)?$' | sed 's/h/*3600+/; s/m/*60+/; s/s$//; s/+$//')" || true
+[ -n "$lock_s" ] || fail "BACKUP_RETRY_LOCK must be a duration such as 20m, 1h30m or 0s: $lock_wait"
+lock_s=$((lock_s))
+ends=""
+case "${SESSION_TIER_SECONDS:-}" in
+"") ;;
+*[!0-9]*) fail "SESSION_TIER_SECONDS must be a number of seconds: $SESSION_TIER_SECONDS" ;;
+*) ends=$((started + SESSION_TIER_SECONDS * 9 / 10)) ;;
+esac
+stall="${SESSION_TIER_STALL:-600}"
+case "$stall" in "" | *[!0-9]*) fail "SESSION_TIER_STALL must be a number of seconds: $stall" ;; esac
+stall_for=""
 # Every command waits for a lock the nightly backup's forget, prune or
-# check holds, and they for this one's (backup-state).
-restic() { command restic --retry-lock "$lock_wait" "$@"; }
+# check holds, and they for this one's (backup-state); not past the time
+# the Job has, which ends it too. What it says on standard error goes to
+# the log and is kept for a failure's reason, with a lock it did not get or
+# the time it ran out of. STALL_FOR set, its output is watched (stalled).
+restic() {
+    wait_s="$lock_s" left=""
+    if [ -n "$ends" ]; then
+        left=$((ends - $(date +%s)))
+        if [ "$left" -le 0 ]; then
+            echo 124 > "$errs.rc"
+            echo "session-tier: no time was left for restic $1, of the Job's ${SESSION_TIER_SECONDS}s" | tee "$errs" >&2
+            return 124
+        fi
+        # It gives up on a lock half a minute before it is ended, to say so.
+        [ "$wait_s" -le "$((left - 30))" ] || wait_s=$((left > 30 ? left - 30 : 0))
+    fi
+    { { if run_restic "$left" --retry-lock "${wait_s}s" "$@"; then rc=0; else rc=$?; fi; echo "$rc" > "$errs.rc"; } 2>&1 >&3 3>&- |
+        tee "$errs" >&2; } 3>&1
+    rc="$(cat "$errs.rc")"
+    case "$rc" in
+    124 | 137)
+        if [ -n "$left" ]; then echo "session-tier: restic $1 was ended at nine tenths of the Job's ${SESSION_TIER_SECONDS}s"
+        else echo "session-tier: restic $1 was killed"; fi ;;
+    11) echo "session-tier: restic $1 waited ${wait_s}s for a lock, and the repository is still locked" ;;
+    75) echo "session-tier: restic $1 received nothing for ${stall}s, and was ended" ;;
+    *) true ;;
+    esac | tee -a "$errs" >&2
+    return "$rc"
+}
+run_restic() {  # LEFT ARG...: restic, ended after LEFT seconds unless LEFT is empty
+    t_="$1"
+    shift
+    set -- restic "$@"
+    [ -z "$t_" ] || set -- timeout -k 10 "$t_" "$@"
+    [ -z "$stall_for" ] || set -- python3 -I -c "$stalled" "$stall_for" "$@"
+    command "$@"
+}
+# Runs a command, passing on its standard output; one that sends nothing
+# for STALL seconds is ended, and this exits 75. A restic whose connections
+# to the store stopped answering went on trying them while a new restic in
+# the same pod could reach the store: a read stuck so is tried again.
+stalled='import os, select, subprocess, sys
+stall, cmd = int(sys.argv[1]), sys.argv[2:]
+p = subprocess.Popen(cmd, stdout=subprocess.PIPE)
+fd, out = p.stdout.fileno(), sys.stdout.buffer
+def end(code):
+    p.terminate()
+    try:
+        p.wait(20)
+    except subprocess.TimeoutExpired:
+        p.kill()
+        p.wait()
+    sys.exit(code)
+while True:
+    if not select.select([fd], [], [], stall)[0]:
+        end(75)
+    b = os.read(fd, 1 << 16)
+    if not b:
+        break
+    try:
+        out.write(b)
+    except BrokenPipeError:
+        end(1)
+try:
+    out.flush()
+except BrokenPipeError:
+    end(1)
+sys.exit(p.wait())'
+# Removes the locks restic takes as stale (restic unlock removes only
+# those; never --remove-all, which would take the nightly backup's and
+# another copy's live ones), and says so when it removed any. A copy
+# killed at its deadline in its forget, or a pod evicted, leaves one, and
+# it keeps every command that needs the whole repository waiting.
+unlock_stale() {
+    if out="$(restic unlock 2>/dev/null)"; then
+        case "$out" in *removed*) echo "session-tier: stale locks: $out" >&2 ;; esac
+    elif [ "$(cat "$errs.rc")" != 10 ]; then  # 10: no repository yet
+        echo "session-tier: stale locks could not be removed; going on: $(tail -n 1 "$errs")" >&2
+    fi
+}
+case "$cmd" in list | archive-reduce) ;; *) unlock_stale ;; esac
+# The manifest of SNAPSHOT as restic dumps it, into OUT. A dump that sends
+# nothing for SESSION_TIER_STALL seconds is ended, and tried once more in a
+# new process.
+read_back() {  # SNAPSHOT OUT
+    for try in 1 2; do
+        stall_for="$stall"
+        if restic dump --quiet "$1" / --archive tar | manifest - > "$2"; then
+            stall_for=""
+            return 0
+        fi
+        stall_for=""
+        [ "$try" = 1 ] && [ "$(cat "$errs.rc" 2>/dev/null)" = 75 ] || return 1
+        echo "session-tier: reading $1 back again, with a new restic" >&2
+    done
+}
 said() {  # the result, on standard output and in the termination log
     echo "$1"
     [ ! -w /dev/termination-log ] || printf '%s' "$1" > /dev/termination-log || true
@@ -166,7 +323,7 @@ keep() {  # COPY TIER DIR
     fi
     work="$(mktemp -d)"
     manifest "$3" > "$work/here" || fail "$3 cannot be read whole"
-    restic dump --quiet "$snap" / --archive tar | manifest - > "$work/there" || { rm -rf "$work"; fail "the copy $snap cannot be read back"; }
+    read_back "$snap" "$work/there" || { rm -rf "$work"; fail "the copy $snap cannot be read back"; }
     if ! cmp -s "$work/here" "$work/there"; then
         diff "$work/here" "$work/there" | head -20 >&2
         rm -rf "$work"
@@ -483,7 +640,7 @@ restore)
     restic restore --quiet "$snap" --target "$dir" >/dev/null || fail "restic did not restore $snap"
     work="$(mktemp -d)"
     manifest "$dir" > "$work/here"
-    restic dump --quiet "$snap" / --archive tar | manifest - > "$work/there" || { rm -rf "$work"; fail "the copy $snap cannot be read back"; }
+    read_back "$snap" "$work/there" || { rm -rf "$work"; fail "the copy $snap cannot be read back"; }
     cmp -s "$work/here" "$work/there" || { rm -rf "$work"; fail "what was restored into $dir is not the copy $snap"; }
     files="$(grep -c '^f ' "$work/here" || true)"
     bytes="$(awk '$1 == "f" {n += $4} END {print n + 0}' "$work/here")"
@@ -527,7 +684,7 @@ archive)
         # Kept by an earlier try, which may not have forgotten what it replaces.
         snap="$(snapshot_of "$to")"
         there="$(mktemp)"
-        restic dump --quiet "$snap" / --archive tar | manifest - > "$there" || { rm -f "$there"; fail "the archive $snap cannot be read back"; }
+        read_back "$snap" "$there" || { rm -f "$there"; fail "the archive $snap cannot be read back"; }
         files="$(grep -c '^f ' "$there" || true)"
         bytes="$(awk '$1 == "f" {n += $4} END {print n + 0}' "$there")"
         rm -f "$there"

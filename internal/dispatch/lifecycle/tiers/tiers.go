@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -615,7 +616,7 @@ func keepCompacted(t *Tiering) *Tiering {
 // failed is the Tiering after a failed step: nothing in flight, the tries
 // so far (the step in flight counted itself) and when, for the backoff.
 func failed(t *Tiering, now time.Time, why string) *Tiering {
-	n := &Tiering{Started: now, Tries: 1, LastError: clip(why)}
+	n := &Tiering{Started: now, Tries: 1, LastError: clipReason(why)}
 	if t != nil {
 		n.Tries = max(t.Tries, 1)
 		n.CompactedFor = t.CompactedFor
@@ -630,6 +631,39 @@ func clip(s string) string {
 		return s[:300] + "..."
 	}
 	return s
+}
+
+// reasonBytes bounds a failed step's reason on its record: room for
+// session-tier's own line (at most 1500 bytes), which names what failed
+// and the last of what restic said.
+const reasonBytes = 1600
+
+// clipReason is clip, to reasonBytes, for a failed step's reason.
+func clipReason(s string) string {
+	s = strings.TrimSpace(s)
+	if len(s) > reasonBytes {
+		return strings.ToValidUTF8(s[:reasonBytes], "") + "..."
+	}
+	return s
+}
+
+// userinfo is the user and password of an address.
+var userinfo = regexp.MustCompile(`(?i)\b([a-z][a-z0-9+.-]*://)[^/@\s]*@`)
+
+// failure is what a session-tier Job that failed ended with, for its
+// record: its last lines (session-tier's reason, or the end of its log
+// where it crashed before it said one) on one line, with no user or
+// password of an address (restic hides a password it prints, and
+// session-tier takes out its credentials' values; the end of a log that
+// is not restic's is not so careful), bounded.
+func failure(last string) string {
+	var lines []string
+	for _, l := range strings.Split(last, "\n") {
+		if l = strings.Join(strings.Fields(l), " "); l != "" {
+			lines = append(lines, l)
+		}
+	}
+	return clipReason(userinfo.ReplaceAllString(strings.Join(lines, " | "), "${1}***@"))
 }
 
 // expect is a change that is taken only while the step it continues is
@@ -901,10 +935,10 @@ func (r *Reconciler) copyWatch(ctx context.Context, s Session, now time.Time) er
 	case res.Code == 0:
 		got, err = parseSaid(res.Last)
 	default:
-		err = fmt.Errorf("session-tier copy ended with code %d: %s", res.Code, clip(res.Last))
+		err = fmt.Errorf("session-tier copy ended with code %d: %s", res.Code, failure(res.Last))
 	}
 	if err != nil {
-		_, cerr := r.Store.Change(ctx, s.ID, KindColdFailed, map[string]any{"copy": name, "error": clip(err.Error())},
+		_, cerr := r.Store.Change(ctx, s.ID, KindColdFailed, map[string]any{"copy": name, "error": clipReason(err.Error())},
 			expect(OpCopy, name, func(c *Session) error {
 				c.Tiering = failed(c.Tiering, now, err.Error())
 				return nil
@@ -1210,13 +1244,13 @@ func (r *Reconciler) restoreWatch(ctx context.Context, s Session) (string, bool,
 		}
 		err = perr
 	default:
-		err = fmt.Errorf("session-tier restore ended with code %d: %s", res.Code, clip(res.Last))
+		err = fmt.Errorf("session-tier restore ended with code %d: %s", res.Code, failure(res.Last))
 	}
 	if derr := r.Runner.DeleteVolume(ctx, vol); derr != nil {
 		r.log().Warn("deleting a volume a restore failed on", "volume", vol, "error", derr)
 		r.noteRefused(ctx, s.ID, "volume", vol, derr)
 	}
-	_, cerr := r.Store.Change(ctx, s.ID, KindRestoreFailed, map[string]any{"volume": vol, "error": clip(err.Error())},
+	_, cerr := r.Store.Change(ctx, s.ID, KindRestoreFailed, map[string]any{"volume": vol, "error": clipReason(err.Error())},
 		expect(OpRestore, vol, func(c *Session) error {
 			c.Tiering = failed(c.Tiering, now, restoreFailed+err.Error())
 			return nil
@@ -1335,7 +1369,7 @@ func (r *Reconciler) archiveWatch(ctx context.Context, s Session, now time.Time)
 			case !fr.Done:
 				return running(fetch)
 			case fr.Code != 0:
-				return r.archiveFailed(ctx, s, now, fmt.Errorf("session-tier archive-fetch ended with code %d: %s", fr.Code, clip(fr.Last)))
+				return r.archiveFailed(ctx, s, now, fmt.Errorf("session-tier archive-fetch ended with code %d: %s", fr.Code, failure(fr.Last)))
 			}
 			return next(reduce)
 		}
@@ -1343,7 +1377,7 @@ func (r *Reconciler) archiveWatch(ctx context.Context, s Session, now time.Time)
 		case !rr.Done:
 			return running(reduce)
 		case rr.Code != 0:
-			return r.archiveFailed(ctx, s, now, fmt.Errorf("session-tier archive-reduce ended with code %d: %s", rr.Code, clip(rr.Last)))
+			return r.archiveFailed(ctx, s, now, fmt.Errorf("session-tier archive-reduce ended with code %d: %s", rr.Code, failure(rr.Last)))
 		}
 		return next(keep)
 	}
@@ -1354,7 +1388,7 @@ func (r *Reconciler) archiveWatch(ctx context.Context, s Session, now time.Time)
 	if res.Code == 0 {
 		got, err = parseSaid(res.Last)
 	} else {
-		err = fmt.Errorf("session-tier archive ended with code %d: %s", res.Code, clip(res.Last))
+		err = fmt.Errorf("session-tier archive ended with code %d: %s", res.Code, failure(res.Last))
 	}
 	if err != nil {
 		return r.archiveFailed(ctx, s, now, err)
@@ -1378,7 +1412,7 @@ func (r *Reconciler) archiveWatch(ctx context.Context, s Session, now time.Time)
 
 func (r *Reconciler) archiveFailed(ctx context.Context, s Session, now time.Time, err error) error {
 	name := s.Tiering.Ref
-	_, cerr := r.Store.Change(ctx, s.ID, KindArchiveFailed, map[string]any{"copy": name, "error": clip(err.Error())},
+	_, cerr := r.Store.Change(ctx, s.ID, KindArchiveFailed, map[string]any{"copy": name, "error": clipReason(err.Error())},
 		expect(OpArchive, name, func(c *Session) error {
 			c.Tiering = failed(c.Tiering, now, err.Error())
 			return nil
@@ -1563,9 +1597,9 @@ func (r *Reconciler) forgetWatch(ctx context.Context, s Session, now time.Time) 
 			return ignoreStale(err)
 		}
 	default:
-		err = fmt.Errorf("session-tier forget ended with code %d: %s", res.Code, clip(res.Last))
+		err = fmt.Errorf("session-tier forget ended with code %d: %s", res.Code, failure(res.Last))
 	}
-	_, cerr := r.Store.Change(ctx, s.ID, KindForgetFailed, map[string]any{"job": name, "error": clip(err.Error())},
+	_, cerr := r.Store.Change(ctx, s.ID, KindForgetFailed, map[string]any{"job": name, "error": clipReason(err.Error())},
 		expect(OpForget, name, func(c *Session) error {
 			c.Tiering = failed(c.Tiering, now, err.Error())
 			return nil
