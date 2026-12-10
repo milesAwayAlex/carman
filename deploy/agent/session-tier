@@ -46,16 +46,20 @@
 # nightly backup holds (20m if not set, any duration restic takes);
 # BACKUP_CONNECTIONS, how many connections each restic opens to a store it
 # reaches over the network (2 if not set; restic keeps them alive between
-# requests);
+# requests); BACKUP_STUCK_REQUEST, how long a request to such a store may
+# make no progress (a connection stuck in its connect, or unanswered)
+# before restic ends it and tries it again on a new connection (30s if not
+# set; restic's own default is five minutes);
 # SESSION_TIER_SECONDS, how long the Job may run (its activeDeadlineSeconds),
 # counted from JOB_STARTED_AT (when the dispatcher made the Job, in Unix
 # seconds; this script's start if not set): every restic command is ended
 # at nine tenths of it, and a lock waited for no longer, so that a command
 # stuck on the store or on a lock fails saying so before the deadline,
 # rather than be killed there with nothing said; SESSION_TIER_STALL, how
-# long a read-back may receive nothing, once it has its lock, before its
-# restic is ended and run once more, in a new process (600 seconds if not
-# set); SESSION_RECORD, for
+# long a read-back may receive nothing before its restic is ended and run
+# once more, in a new process (600 seconds if not set): before its first
+# byte, longer only while another restic holds the lock it waits for;
+# SESSION_RECORD, for
 # archive, the session's record as JSON (kept as record.json);
 # SESSION_SCRATCH, for the archive's steps, the directory they share;
 # SESSION_FROM, for copy and archive, the sessions whose volume this one
@@ -161,13 +165,16 @@ for p in $prior; do
 done
 lock_wait="${BACKUP_RETRY_LOCK:-20m}"
 # In whole seconds, from a duration as restic (Go) reads it: 20m, 1h30m, 1.5h, 90s500ms, 0.
-lock_s="$(python3 -I -c 'import re, sys
+seconds() {
+    python3 -I -c 'import re, sys
 s, unit = sys.argv[1], {"ns": 1e-9, "us": 1e-6, "\u00b5s": 1e-6, "\u03bcs": 1e-6, "ms": 1e-3, "s": 1, "m": 60, "h": 3600}
 parts = re.findall(r"([0-9]*(?:\.[0-9]*)?)(ns|us|\u00b5s|\u03bcs|ms|s|m|h)", s)
 if s == "0":
     print(0)
 elif parts and "".join(n + u for n, u in parts) == s and all(n not in ("", ".") for n, _ in parts):
-    print(int(sum(float(n) * unit[u] for n, u in parts)))' "$lock_wait")" || true
+    print(int(sum(float(n) * unit[u] for n, u in parts)))' "$1" || true
+}
+lock_s="$(seconds "$lock_wait")"
 [ -n "$lock_s" ] || fail_own "BACKUP_RETRY_LOCK must be a duration such as 20m, 1h30m or 0s: $lock_wait"
 # Few connections to the store: in front of it may be a forwarder that drops
 # new connections when many come at once (restic's default is five for each
@@ -176,8 +183,20 @@ store_opts=""
 conns="${BACKUP_CONNECTIONS:-2}"
 case "$conns" in "" | *[!0-9]*) fail_own "BACKUP_CONNECTIONS must be a number, 1 or more: $conns" ;; esac
 [ "$conns" -ge 1 ] || fail_own "BACKUP_CONNECTIONS must be a number, 1 or more: $conns"
+# A request stuck on the store is ended and tried again on a new
+# connection by restic itself, after BACKUP_STUCK_REQUEST with no progress
+# rather than its default five minutes: in every command, the copy, the
+# restore and the forget as well as a read-back. Measured with restic
+# 0.19.1: a connect never answered (SYN_SENT) is given up at 30s by
+# restic's own dialer, whatever this says; a request sent and never
+# answered (as through a forwarder whose own connect hangs) only at this
+# time. 30s ends either at 30s.
+stuck="${BACKUP_STUCK_REQUEST:-30s}"
+stuck_s="$(seconds "$stuck")"
+[ -n "$stuck_s" ] && [ "$stuck_s" -ge 1 ] || fail_own "BACKUP_STUCK_REQUEST must be a duration of a second or more, such as 60s or 2m: $stuck"
 case "${RESTIC_REPOSITORY:-}" in
-s3:* | gs:* | azure:* | b2:* | rest:* | swift:* | sftp:* | rclone:*) store_opts="-o ${RESTIC_REPOSITORY%%:*}.connections=$conns" ;;
+s3:* | gs:* | azure:* | b2:* | rest:* | swift:* | sftp:* | rclone:*)
+    store_opts="-o ${RESTIC_REPOSITORY%%:*}.connections=$conns --stuck-request-timeout ${stuck_s}s" ;;
 esac
 # The deadline counts from the Job's start, not this pod's: a pod may wait
 # for a node, its image or its volume (a volume taken from a lost node is
@@ -231,20 +250,55 @@ run_restic() {  # LEFT ARG...: restic, ended after LEFT seconds unless LEFT is e
     # shellcheck disable=SC2086 # store_opts is words
     set -- restic $store_opts "$@"
     [ -z "$t_" ] || set -- timeout -k 10 "$t_" "$@"
-    [ -z "$stall_for" ] || set -- python3 -I -c "$stalled" "$stall_for" "$((wait_s + stall_for))" "restic $sub" "$@"
+    # shellcheck disable=SC2086 # store_opts is words
+    [ -z "$stall_for" ] || set -- python3 -I -c "$stalled" "$stall_for" "$((wait_s + stall_for))" "restic $sub" "restic $store_opts" "$@"
     command "$@"
 }
 # Runs a command, passing on its standard output; one that sends nothing
 # for STALL seconds is ended, and this exits 75. A restic whose connections
 # to the store stopped answering went on trying them while a new restic in
-# the same pod could reach the store: a read stuck so is tried again. Until
-# its first byte, it may wait FIRST seconds: restic waits for a lock (the
-# nightly check's or prune's, held for as long as they run) saying nothing,
-# as --quiet must be (without it, restic says so on standard output, in the
-# tar), and it gives up on a lock by itself, saying so. The command is
-# ended with all it started (timeout, restic).
-stalled='import os, select, signal, subprocess, sys
-stall, first, what, cmd = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3], sys.argv[4:]
+# the same pod could reach the store: a read stuck so is tried again.
+# Before its first byte, it may wait longer, to FIRST seconds, only while
+# another restic holds an exclusive lock (the nightly check's or prune's,
+# held for as long as they run), and a minute and STALL after it was last
+# seen held (restic tries for a lock again at most a minute after the last
+# try): restic waits for it saying nothing, as --quiet must be (without
+# it, restic says so on standard output, in the tar), and gives up on it by
+# itself, saying so. A restic stuck before its first byte with no such
+# lock held (stuck on the store: it then holds the store's only place) is
+# ended after STALL. The locks are read
+# with RESTIC (the restic command and its options, as words), with no lock
+# of its own. The command is ended with all it started (timeout, restic).
+stalled='import datetime, json, os, re, select, signal, subprocess, sys, time
+stall, first, what, restic, cmd = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3], sys.argv[4].split(), sys.argv[5:]
+began = time.monotonic()
+def fresh(at):
+    # A lock refreshed in the last 30 minutes: restic takes an older one as stale.
+    m = re.match(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(\.\d+)?(Z|[+-]\d\d:\d\d)$", at or "")
+    if not m:
+        return True
+    t = datetime.datetime.fromisoformat(m[1] + ("+00:00" if m[3] == "Z" else m[3]))
+    return datetime.datetime.now(datetime.timezone.utc) - t < datetime.timedelta(minutes=30)
+def locked():
+    # Whether another restic holds an exclusive lock, as the store says in
+    # time; not, when it cannot say (the store is what is stuck).
+    t = min(120, max(stall, 10))
+    def run(*args):
+        return subprocess.run(restic + list(args) + ["--no-lock", "--quiet"], stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=t, text=True)
+    try:
+        ids = run("list", "locks")
+        if ids.returncode:
+            return False
+        for i in ids.stdout.split():
+            c = run("cat", "lock", i)
+            if c.returncode == 0:
+                lock = json.loads(c.stdout)
+                if lock.get("exclusive") and fresh(lock.get("time")):
+                    return True
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    return False
 p = subprocess.Popen(cmd, stdout=subprocess.PIPE, start_new_session=True)
 fd, out = p.stdout.fileno(), sys.stdout.buffer
 def signal_all(sig):
@@ -262,11 +316,23 @@ def end(code, why=""):
         signal_all(signal.SIGKILL)
         p.wait()
     sys.exit(code)
-got = False
+got, held = False, None
 while True:
-    if not select.select([fd], [], [], stall if got else first)[0]:
-        end(75, "received nothing for %ds" % stall if got else
-            "sent nothing in %ds, %ds past the longest it may wait for a lock" % (first, stall))
+    if got:
+        wait = stall
+    else:
+        wait = max(0, min(stall, first - (time.monotonic() - began)))
+    if not select.select([fd], [], [], wait)[0]:
+        if got:
+            end(75, "received nothing for %ds" % stall)
+        waited = time.monotonic() - began
+        if waited >= first:
+            end(75, "sent nothing in %ds, %ds past the longest it may wait for a lock" % (first, stall))
+        if locked():
+            held = time.monotonic()
+        elif held is None or time.monotonic() - held >= 60 + stall:
+            end(75, "sent nothing in %ds, and no restic holds a lock it waits for" % waited)
+        continue
     b = os.read(fd, 1 << 16)
     if not b:
         break

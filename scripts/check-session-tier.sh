@@ -397,10 +397,15 @@ EOF
 chmod +x "$t/bin/restic"
 echo g > "$kv/g"
 echo four > "$kv/f"
-PATH="$t/bin:$PATH" STUCK=once SESSION_TIER_STALL=3 BACKUP_RETRY_LOCK=2s tier copy "$k" "$k-c4" "$kv" > "$t/k4.out" 2> "$t/k4.err" ||
+# Stalled before its first byte, with no lock held that it would wait for
+# (review M1: its connect never answered, as the night's were): read again
+# after the stall, not after the longest it may wait for a lock as well.
+began="$(date +%s)"
+PATH="$t/bin:$PATH" STUCK=once SESSION_TIER_STALL=3 BACKUP_RETRY_LOCK=60s tier copy "$k" "$k-c4" "$kv" > "$t/k4.out" 2> "$t/k4.err" ||
     fail "a copy whose first read-back stalled was not kept: $(tail -n 2 "$t/k4.err")"
-grep -q 'restic dump sent nothing in 5s, 3s past the longest it may wait for a lock, and was ended' "$t/k4.err" && grep -q 'back again, with a new restic' "$t/k4.err" ||
-    fail "a stalled read-back was not said, or not tried again: $(cat "$t/k4.err")"
+took=$(($(date +%s) - began))
+grep -q 'restic dump sent nothing in [0-9]*s, and no restic holds a lock it waits for, and was ended' "$t/k4.err" && grep -q 'back again, with a new restic' "$t/k4.err" &&
+    [ "$took" -lt 30 ] || fail "a read-back stalled before its first byte, no lock held, was not said, or not tried again within its stall ($took s; it may wait 63s for a lock): $(cat "$t/k4.err")"
 # Stalled between two files (review M1): the tar read to there is no copy
 # read back. The copy reads it again, whole.
 echo cut > "$kv/f"
@@ -430,7 +435,8 @@ done
 out="$(SESSION_SCRATCH="$t/scratch" tier archive "$m" "$msnap2" "$m-a1")" && echo "$out" | grep -q "\"forgot\":\"$msnap2\"" ||
     fail "the cut check's archive, read whole, did not forget the other copy: $out"
 # A read-back waiting for the nightly check's exclusive lock (review S1):
-# restic says nothing while it waits, and is not taken as stalled.
+# restic says nothing while it waits, and is not taken as stalled, past its
+# stall too (3s; the lock is held for 8).
 echo locked > "$kv/f"
 began="$(date +%s)"
 PATH="$t/bin:$PATH" STUCK=locked SESSION_TIER_STALL=3 BACKUP_RETRY_LOCK=60s tier copy "$k" "$k-c7" "$kv" > "$t/k7.out" 2> "$t/k7.err" ||
@@ -502,6 +508,23 @@ BACKUP_CONNECTIONS=1 BACKUP_REPOSITORY="rest:http://127.0.0.1:$p/" RESTIC_CACHE_
 most="$(awk '$1 == "open" && $3 > m { m = $3 } END { print m + 0 }' "$t/conns")"
 [ "$most" -eq 1 ] || fail "BACKUP_CONNECTIONS=1: $most connections at once"
 : > "$t/conns"
+# A request the store never answers (review M1: a connection stuck on its
+# way to the store) is ended by restic after BACKUP_STUCK_REQUEST and tried
+# again on a new connection, in the same restic: the copy is kept.
+kill "$store" 2>/dev/null || true
+STORE_HANG=data STORE_CONNECTIONS_LOG="$t/conns" python3 scripts/restic-store-stand-in.py "$t/rest" "$p" & store=$!
+for _ in $(seq 50); do python3 -c 'import socket, sys; socket.create_connection(("127.0.0.1", int(sys.argv[1])), 1)' "$p" 2>/dev/null && break; sleep 0.1; done
+echo hung > "$t/many/f1"
+began="$(date +%s)"
+BACKUP_STUCK_REQUEST=2s BACKUP_REPOSITORY="rest:http://127.0.0.1:$p/" RESTIC_CACHE_DIR="$t/rest-cache-hung" tier copy "$k" "$k-n5" "$t/many" > /dev/null 2> "$t/n5.err" ||
+    fail "a copy one of whose requests the store never answered failed: $(tail -n 2 "$t/n5.err")"
+took=$(($(date +%s) - began))
+grep -q '^held data' "$t/conns" && grep -q 'request timeout' "$t/n5.err" && [ "$took" -lt 60 ] ||
+    fail "a request the store never answered was not ended and tried again by restic within 60s ($took s): $(grep held "$t/conns"; tail -n 3 "$t/n5.err")"
+: > "$t/conns"
+kill "$store" 2>/dev/null || true
+STORE_CONNECTIONS_LOG="$t/conns" python3 scripts/restic-store-stand-in.py "$t/rest" "$p" & store=$!
+for _ in $(seq 50); do python3 -c 'import socket, sys; socket.create_connection(("127.0.0.1", int(sys.argv[1])), 1)' "$p" 2>/dev/null && break; sleep 0.1; done
 # The backup as its job runs it, with nothing it could tell the owner by
 # (a failure calls notify-owner, from paths an agent's pod has): a copy of
 # it that names no such command, and no dispatcher to wait for.
@@ -519,12 +542,25 @@ mkdir "$t/argv" && printf '#!/bin/sh\necho "$*" >> "%s"\nexit 1\n' "$t/argv.log"
 if PATH="$t/argv:$PATH" BACKUP_REPOSITORY=s3:https://store.invalid/b BACKUP_CONNECTIONS=3 quiet tier copy "$k" "$k-n3" "$t/many"; then
     fail "a copy whose restic failed passed"
 fi
-grep -q -- '-o s3.connections=3 ' "$t/argv.log" && ! grep -v -- '-o s3.connections=3 ' "$t/argv.log" | grep -q . ||
-    fail "not every restic of a copy to S3 was given s3.connections: $(head -n 3 "$t/argv.log")"
+grep -q -- '-o s3.connections=3 --stuck-request-timeout 30s ' "$t/argv.log" &&
+    ! grep -v -- '-o s3.connections=3 --stuck-request-timeout 30s ' "$t/argv.log" | grep -q . ||
+    fail "not every restic of a copy to S3 was given s3.connections and a short --stuck-request-timeout: $(head -n 3 "$t/argv.log")"
+: > "$t/argv.log"
+PATH="$t/argv:$PATH" BACKUP_REPOSITORY=s3:https://store.invalid/b BACKUP_STUCK_REQUEST=1m30s quiet tier copy "$k" "$k-n3" "$t/many" || true
+grep -q -- '--stuck-request-timeout 90s ' "$t/argv.log" || fail "BACKUP_STUCK_REQUEST=1m30s was not given restic: $(head -n 1 "$t/argv.log")"
+: > "$t/argv.log"
+env -i PATH="$t/argv:$t/nobody:$PATH" HOME="$t" TMPDIR="$t" RESTIC_PASSWORD="$RESTIC_PASSWORD" BACKUP_REPOSITORY=s3:https://store.invalid/b \
+    sh "$t/backup-state" > /dev/null 2>&1 || true
+grep -q . "$t/argv.log" && ! grep -v -- '-o s3.connections=2 --stuck-request-timeout 30s ' "$t/argv.log" | grep -q . ||
+    fail "not every restic of the nightly backup to S3 was given s3.connections and a short --stuck-request-timeout: $(head -n 3 "$t/argv.log")"
 : > "$t/argv.log"
 PATH="$t/argv:$PATH" BACKUP_REPOSITORY="$t/repo" quiet tier copy "$k" "$k-n4" "$t/many" || true
 ! grep -q -- '-o ' "$t/argv.log" || fail "a store in a directory was given a connections option: $(head -n 1 "$t/argv.log")"
 if BACKUP_CONNECTIONS=0 quiet tier list "$k" || BACKUP_CONNECTIONS=many quiet tier list "$k"; then
     fail "a BACKUP_CONNECTIONS that is no number of connections was taken"
 fi
-echo "check-session-tier: copies, restores, archives and forgets as the reconciler needs; the archive runs nothing a repository names; a lock is waited for within the Job's time, a stale one removed; a stalled read-back is tried again, and a failure says why; restic opens few connections to the store, kept alive"
+if BACKUP_STUCK_REQUEST=0s quiet tier list "$k" || BACKUP_STUCK_REQUEST=soon quiet tier list "$k" ||
+    env -i PATH="$t/nobody:$PATH" RESTIC_PASSWORD=x BACKUP_REPOSITORY="$t/repo" BACKUP_STUCK_REQUEST=soon sh "$t/backup-state" list >/dev/null 2>&1; then
+    fail "a BACKUP_STUCK_REQUEST that is no duration was taken"
+fi
+echo "check-session-tier: copies, restores, archives and forgets as the reconciler needs; the archive runs nothing a repository names; a lock is waited for within the Job's time, a stale one removed; a stalled read-back is tried again, and a failure says why; restic opens few connections to the store, kept alive, and tries a request stuck on it again on a new connection"

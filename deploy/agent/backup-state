@@ -29,6 +29,10 @@
 #                       holds (a session's tier Job, ADR 0099): 10m if not set
 #   BACKUP_CONNECTIONS  how many connections restic opens to a store it reaches
 #                       over the network: 2 if not set (restic keeps them alive)
+#   BACKUP_STUCK_REQUEST  how long a request to such a store may make no progress
+#                       (a connect never answered) before restic ends it and tries
+#                       it again on a new connection: 30s if not set (restic's
+#                       default is 5m)
 # A tree of files as a tar stream. Names in a stable order, so that restic,
 # which cuts a stream where its content says, finds last night's chunks
 # again and stores only what was added. A transcript is appended to line by
@@ -111,8 +115,15 @@ store_opts=""
 conns="${BACKUP_CONNECTIONS:-2}"
 case "$conns" in "" | *[!0-9]*) echo "backup-state: BACKUP_CONNECTIONS must be a number, 1 or more: $conns" >&2; exit 2 ;; esac
 [ "$conns" -ge 1 ] || { echo "backup-state: BACKUP_CONNECTIONS must be a number, 1 or more: $conns" >&2; exit 2; }
+# A request stuck on the store, as session-tier: ended and tried again on
+# a new connection by restic after BACKUP_STUCK_REQUEST with no progress.
+stuck="${BACKUP_STUCK_REQUEST:-30s}"
+python3 -I -c 'import re, sys
+sys.exit(not re.fullmatch(r"([0-9]+(\.[0-9]*)?(ns|us|ms|s|m|h))+", sys.argv[1]) or not re.search(r"[1-9]", sys.argv[1]))' "$stuck" ||
+    { echo "backup-state: BACKUP_STUCK_REQUEST must be a duration such as 60s or 2m: $stuck" >&2; exit 2; }
 case "$RESTIC_REPOSITORY" in
-s3:* | gs:* | azure:* | b2:* | rest:* | swift:* | sftp:* | rclone:*) store_opts="-o ${RESTIC_REPOSITORY%%:*}.connections=$conns" ;;
+s3:* | gs:* | azure:* | b2:* | rest:* | swift:* | sftp:* | rclone:*)
+    store_opts="-o ${RESTIC_REPOSITORY%%:*}.connections=$conns --stuck-request-timeout $stuck" ;;
 esac
 # shellcheck disable=SC2086 # store_opts is words
 restic() { command restic $store_opts "$@"; }
