@@ -18,8 +18,8 @@ import (
 const (
 	// TypeOwners: what runs and whose, when that changed. Recorded.
 	TypeOwners = "sandbox.owners"
-	// TypeOrphan: entries with no owner, or whose owner ended at least
-	// OrphanAfter ago, found in one pass, by owner and namespace. Told,
+	// TypeOrphan: entries seen with no owner for NoneGrace, or whose owner
+	// ended at least OrphanAfter ago, found in one pass, by owner and namespace. Told,
 	// once per object: one notice for a pass.
 	TypeOrphan = "sandbox.orphan"
 	// TypeUnread: the watch could not list for UnreadAfter. Told.
@@ -90,6 +90,13 @@ type Watch struct {
 	// OrphanAfter is how long after its owner ended an entry is told;
 	// two hours when zero.
 	OrphanAfter time.Duration
+	// NoneGrace is how long an entry is seen with no owner before it is
+	// told; NoneGrace (thirty minutes) when zero.
+	NoneGrace time.Duration
+	// Places are the host places the installation has (DISPATCHER_PLACE,
+	// where the host role has a token): what carries made-by/place naming
+	// one is its, alive.
+	Places []string
 	// Every is how often it lists; five minutes when zero.
 	Every time.Duration
 	// UnreadAfter is how long it fails to list before it tells; an hour
@@ -110,6 +117,9 @@ type state struct {
 	// Gone is when a pod or a session was first found gone, by its UID or
 	// session/ID.
 	Gone map[string]time.Time `json:"gone,omitempty"`
+	// Unowned is when each entry was first seen with no owner, by UID, for
+	// as long as it has none.
+	Unowned map[string]time.Time `json:"unowned,omitempty"`
 	// Told are the entries told as orphans, by UID, with whose they were.
 	Told    map[string]string `json:"told,omitempty"`
 	Orphans int               `json:"orphans"`
@@ -141,6 +151,13 @@ func (w *Watch) after() time.Duration {
 		return w.OrphanAfter
 	}
 	return 2 * time.Hour
+}
+
+func (w *Watch) grace() time.Duration {
+	if w.NoneGrace > 0 {
+		return w.NoneGrace
+	}
+	return NoneGrace
 }
 
 // listTimeout bounds a pass's listing.
@@ -223,7 +240,7 @@ func (w *Watch) resolve(ctx context.Context, st *state, now time.Time) ([]Entry,
 			serr = err
 		}
 		return s, ok
-	})
+	}, w.Places...)
 	entries := r.entries()
 	if serr != nil {
 		// A session's state not read is no owner ended.
@@ -276,7 +293,21 @@ func (w *Watch) Pass(ctx context.Context) error {
 	}
 	st.FailingSince, st.UnreadTold = nil, false
 
-	if d := digest(entries, now, w.after()); d != st.Digest {
+	// Since when each entry with no owner has been seen so.
+	unowned := map[string]time.Time{}
+	for i, e := range entries {
+		if e.Owner.Kind != KindNone {
+			continue
+		}
+		since, ok := st.Unowned[e.UID]
+		if !ok {
+			since = now
+		}
+		unowned[e.UID], entries[i].Unowned = since, since
+	}
+	st.Unowned = unowned
+
+	if d := digest(entries, now, w.after(), w.grace()); d != st.Digest {
 		if err := emit(fmt.Sprintf("%s/%d", TypeOwners, st.Listings+1), TypeOwners, "", Listed{Entries: entries, At: now}); err != nil {
 			return err
 		}
@@ -294,7 +325,7 @@ func (w *Watch) Pass(ctx context.Context) error {
 	present := map[string]bool{}
 	for _, e := range entries {
 		present[e.UID] = true
-		if !Orphan(e, now, w.after()) {
+		if !Orphan(e, now, w.after(), w.grace()) {
 			// An owner that came back (a follow-up resumed its session)
 			// makes it an orphan anew when it ends again.
 			delete(st.Told, e.UID)
@@ -349,10 +380,10 @@ func (w *Watch) Pass(ctx context.Context) error {
 
 // digest is of what a listing says: each entry, its owner, whether the
 // owner is alive or the entry an orphan, and how many pods run of it.
-func digest(entries []Entry, now time.Time, after time.Duration) string {
+func digest(entries []Entry, now time.Time, after, grace time.Duration) string {
 	h := sha256.New()
 	for _, e := range entries {
-		fmt.Fprintf(h, "%s\x00%s\x00%s\x00%t\x00%t\x00%d\x00%s\n", e.UID, e.Owner.Key(), e.Owner.Kind, e.Owner.Alive(), Orphan(e, now, after), e.Pods, e.Keep)
+		fmt.Fprintf(h, "%s\x00%s\x00%s\x00%t\x00%t\x00%d\x00%s\n", e.UID, e.Owner.Key(), e.Owner.Kind, e.Owner.Alive(), Orphan(e, now, after, grace), e.Pods, e.Keep)
 	}
 	return hex.EncodeToString(h.Sum(nil))[:16]
 }

@@ -1,6 +1,6 @@
 # 0130: What runs in the sandbox names its maker, and the dispatcher says whose everything is
 
-Status: Proposed (2026-12-10). The owner asked for it built. Adds to ADR
+Status: Proposed (2026-12-10; section 5 added 2026-12-11). The owner asked for it built. Adds to ADR
 0037 (the sandbox), ADR 0054 (trials), ADR 0112 (the sandbox's volume
 policies), ADR 0099 (tasks and sessions) and ADR 0124 (the dispatcher's
 watches of the cluster, which tell through its notices).
@@ -110,8 +110,8 @@ controller is made after it was listed, or deleted before its kind was
 listed (its dependents left for the garbage collector), names a
 controller that is not listed: such an entry is not told, as it is its
 owner's at the next pass or gone. An entry with no owner is also not told
-before it is five minutes old, should another moment of a pass leave one
-alone. Each object that is not another's is an
+before it has been seen so for a grace (section 5), should another moment
+of a pass leave one alone. Each object that is not another's is an
 entry, sized by what its pods ask for (CPU and memory requests of pods
 not ended, and their number) and, for a claim, the storage it asks for.
 An object is another's when its controller owner reference names a
@@ -127,7 +127,8 @@ first that applies:
   run of a dispatcher's task (`dispatcher/task`); another pod of the
   session runner (`lifecycle`); a pod of a workload the deploy made
   (`meta.helm.sh/release-name` on the workload, or on the Job's CronJob):
-  the chart.
+  the chart; else what says it was made by hand from the owner's machine
+  (`made-by/place`, section 5).
 - **In the sandbox**: the maker pod named by `made-by/pod-uid`. A pod of
   the installation's namespace is its owner as above (so a lifecycle
   session's object is its session's and its task's); a pod of the sandbox
@@ -138,7 +139,8 @@ first that applies:
 - A claim a StatefulSet's controller made from its claim template is the
   StatefulSet's.
 - An object a person or a tool outside the pods made (`made-by/user` with
-  no pod) is that user's.
+  no pod) is the host place's where it says so (`made-by/place`, section
+  5), else that user's.
 - Anything else has no owner: made before the policy, or by an account
   that is no pod's.
 
@@ -157,8 +159,9 @@ it is, and is said with it.
 What the dispatcher found is recorded as `sandbox.owners` when it
 changes (the entries, each with its owner and size; not told): what runs
 and whose, for `dispatch log --type sandbox.owners`. An entry with no
-owner, once it is five minutes old and names no controller that is not
-listed, or whose owner ended more than
+owner, once it has been seen so for `dispatcher.sandbox.unownedAfter`
+(section 5) and names no controller that is not listed, or whose owner
+ended more than
 `dispatcher.sandbox.orphanAfter` (two hours) ago, is an orphan: recorded
 as `sandbox.orphan` and told to the owner through the notices (`today`,
 normal importance), once per object. A pass's orphans are one event,
@@ -216,6 +219,44 @@ instructions: before finishing, remove what the task made in the sandbox,
 or annotate why it stays; a trial is taken down with `scripts/trial.sh
 down` unless the owner is to look at it.
 
+### 5. A grace, and what is made by hand (2026-12-11)
+
+At 23:02 one evening the owner was told of a pod, `capacity-probe`, in
+the installation's namespace, made five minutes before by a measurement
+his own machine ran by hand: "no label of the dispatcher's and no
+workload the deploy made". It was his, and short-lived; the notice was
+noise. Two changes:
+
+- **A grace.** An entry with no owner is told only once the watch has
+  seen it with no owner for `dispatcher.sandbox.unownedAfter` (30m, a
+  chart value): from the first pass that saw it so, kept in the watch's
+  mark (`unowned`, by UID) and recorded with the entry in
+  `sandbox.owners`, however long ago it was made. One that ends, or
+  gains an owner, within the grace is never told; one that loses its
+  owner again starts a new grace. It replaces the five minutes from the
+  object's making, which covered only the moment between a pass's
+  lists. The first pass after a deploy tells nothing with no owner;
+  the pass after the grace does, in one notice as before. What an ended
+  owner left is unchanged (`orphanAfter`).
+- **A label for the host place.** What a person makes by hand from the
+  owner's machine says so with the label `made-by/place`, its value the
+  host place's name (`dispatcher.host.place`, ADR 0049), the place
+  whose sessions hold the host role's token. In the installation's
+  namespace it is read on the pod, its workload or a Job's CronJob,
+  after the dispatcher's labels and the deploy's release; in the sandbox
+  only where a person's credential made the object (no
+  `made-by/pod-uid`, and a `made-by/user` that is no account's), so an
+  agent's object is its pod's whatever it is labelled, and an account's
+  token that is no pod's is not taken at its word. Such an entry is the
+  place's (owner kind `place`), alive while the installation has the
+  place (`DISPATCHER_PLACE`, with the host role's token); naming a place
+  it does not have, its owner ended when the watch first saw that, and
+  it is told `orphanAfter` later. The check scripts put the label on the
+  pods they make (`DISPATCHER_PLACE`, else `host`), and the deploy
+  README says how to put it on a probe run by hand. In the
+  installation's namespace nobody but the deploy, the dispatcher and the
+  owner makes objects, so the label is trusted there as written.
+
 ## Consequences
 
 - Every object an agent makes in the sandbox says which pod made it, by
@@ -225,6 +266,9 @@ down` unless the owner is to look at it.
   watch still calls it ownerless.
 - Two more cluster-scoped policies, evaluated on each write in the
   sandbox; nothing elsewhere.
+- A probe made by hand that lives less than the grace is never told;
+  what is to stay says so with `made-by/place`, and is then never told
+  while the place is the installation's (section 5).
 - A listing of the sandbox and of the installation's pods every five
   minutes (eight lists and six), and one at each task's finish.
 - At most one notice per pass, once per object, of a few sentences
@@ -255,9 +299,12 @@ down` unless the owner is to look at it.
   while its record has not ended), an orphan told once and again after it
   came back, a pass's orphans in one event grouped by owner and namespace,
   a restart, a kept object, the listing recorded only on a change, the
-  kinds listed dependents first, a new object with no owner not told
-  before five minutes, nor one whose controller is not listed (being made
-  or collected), a controller reference followed only where it
+  kinds listed dependents first, an object with no owner not told
+  before the watch has seen it so for the grace, however old (a probe
+  that ends within it never), nor one whose controller is not listed
+  (being made or collected), what carries `made-by/place` the place's
+  while it is (at home on the pod or its workload; in the sandbox only
+  from a person's credential) and ended once it is not, a controller reference followed only where it
   fits, a watch that cannot list told once, and what a task's finish
   answers.
 - `cmd/dispatcher`: what the watch is told of a session, its record's end

@@ -569,19 +569,20 @@ its running pods ask for and a claim's storage, and owned by: at home, a
 lifecycle session (labels `lifecycle`, `session`, and so its task), a run
 of a task (`dispatcher/task`), the session runner, a standing agent's pod
 (`agent`), or the deploy (a workload, or a Job's CronJob, with helm's
-`meta.helm.sh/release-name`); in the sandbox, the pod `made-by/pod-uid`
-names: a pod at home as above, a pod of the sandbox through what that
+`meta.helm.sh/release-name`), or the host place (below); in the sandbox,
+the pod `made-by/pod-uid` names: a pod at home as above, a pod of the sandbox through what that
 pod belongs to (a trial's dispatcher's Jobs are whoever made the trial),
 a pod gone through the session that recorded it (`session.started`), else
 the pod by name; a StatefulSet's claim is the StatefulSet's; an object a
-person made (`made-by/user`, no pod) is that user's; anything else has no
-owner. A session's owner is alive while its task is open or a pod of it
+person made (`made-by/user`, no pod) is the host place's where it says so
+(below), else that user's; anything else has no owner. A session's owner is alive while its task is open or a pod of it
 runs, and a session with no task while its lifecycle record has not
 ended; a pod's while it runs. `sandbox.owners` records the entries when
-they change. An entry with no owner (once five minutes old, and naming
-no controller that is not listed: one being made or collected as the
-pass listed), or whose owner ended over `dispatcher.sandbox.orphanAfter`
-(2h) ago, is
+they change. An entry the watch has seen with no owner for
+`dispatcher.sandbox.unownedAfter` (30m, from the first pass that saw it
+so, however old it is; and naming no controller that is not listed: one
+being made or collected as the pass listed), or whose owner ended over
+`dispatcher.sandbox.orphanAfter` (2h) ago, is
 `sandbox.orphan`, told once per object, in one notice per pass: a line for
 each owner's objects in a namespace (what has no owner in the sandbox
 apart from what has none at home), naming each object, its size, the
@@ -592,6 +593,19 @@ removes them, for the sandbox only. A watch that cannot list for an hour is
 answered with what its sessions left in the sandbox (listed then), and
 `dispatcher task finish` prints it with the command that removes it and
 how to say why it stays.
+
+What a person makes by hand from the owner's machine (a probe, a
+measurement) in the installation's namespace or the sandbox says so with
+the label `made-by/place=PLACE`, the host place's name
+(`dispatcher.host.place`, ADR 0049): at home on the pod, its workload or
+a Job's CronJob; in the sandbox where a person's credential made it (its
+`made-by/user` no account's, and no `made-by/pod-uid`: an agent's object
+is its pod's whatever it is labelled). It is the place's, alive, while
+the installation has the place (`DISPATCHER_PLACE`, with the host role's
+token); naming a place it does not have, its owner ended when the watch
+first saw that. The check scripts put it on the pods they make, and the
+deploy README says how to put it on a probe run by hand. A probe left
+unlabelled and gone within the grace is never told.
 
 ### The node's disk (ADR 0124, proposed)
 

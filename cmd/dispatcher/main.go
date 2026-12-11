@@ -1341,7 +1341,13 @@ func serve(ctx context.Context) error {
 	// where the installation has a sandbox.
 	var sandbox *owners.Watch
 	if ns := os.Getenv("DISPATCHER_SANDBOX"); ns != "" && kubeClient != nil {
-		if w, err := sandboxWatch(ns, os.Getenv("DISPATCHER_SANDBOX_EVERY"), os.Getenv("DISPATCHER_SANDBOX_ORPHAN_AFTER"), d, kubeClient,
+		// The host place is the installation's while the host role has a
+		// token (ADR 0049).
+		place := os.Getenv("DISPATCHER_PLACE")
+		if os.Getenv("DISPATCHER_HOST_TOKEN") == "" {
+			place = ""
+		}
+		if w, err := sandboxWatch(ns, os.Getenv("DISPATCHER_SANDBOX_EVERY"), os.Getenv("DISPATCHER_SANDBOX_ORPHAN_AFTER"), os.Getenv("DISPATCHER_SANDBOX_UNOWNED_AFTER"), place, d, kubeClient,
 			sessionStates{lifecycle: lifecycle, messages: d}, logger); err != nil {
 			logger.Error("the sandbox owners watch is off", "error", err)
 		} else {

@@ -91,7 +91,7 @@ image="$("${kube[@]}" get "cronjob/${pre}session-tier" -o 'jsonpath={.spec.jobTe
 "${kube[@]}" apply -f - >/dev/null <<EOF
 apiVersion: v1
 kind: Pod
-metadata: {name: ${pre}session-store, labels: {trial: "$name", app: ${pre}session-store}}
+metadata: {name: ${pre}session-store, labels: {made-by/place: "${DISPATCHER_PLACE:-host}", trial: "$name", app: ${pre}session-store}}
 spec:
   securityContext: {runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001, fsGroup: 10001}
   containers:

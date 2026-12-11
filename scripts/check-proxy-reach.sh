@@ -50,7 +50,7 @@ apiVersion: v1
 kind: Pod
 metadata:
   name: ${pre}pod-of-$agent
-  labels: {trial: "$name", app: "${pre}pod-of-$agent", agent: "$agent", app.kubernetes.io/component: agent}
+  labels: {made-by/place: "${DISPATCHER_PLACE:-host}", trial: "$name", app: "${pre}pod-of-$agent", agent: "$agent", app.kubernetes.io/component: agent}
 spec:
   restartPolicy: Never
   containers:

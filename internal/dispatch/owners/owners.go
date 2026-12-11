@@ -11,11 +11,16 @@
 // that has gone is still known. From those, each object's owner: the
 // chart, a session and its task, a run, an agent, a user, or none.
 //
+// An object made by hand from the owner's machine says so with the label
+// made-by/place, naming the host place (ADR 0049): it is the place's for
+// as long as the installation has that place.
+//
 // An owner is alive while its task is open or its session runs (one with
-// no task while its record has not ended). What has no owner, or whose
-// owner ended more than a set time ago, is an orphan: recorded as
-// sandbox.orphan and told to the owner once, a pass's in one notice (the
-// dispatcher's notices). Nothing is deleted.
+// no task while its record has not ended). What has been seen with no
+// owner for a grace (thirty minutes), or whose owner ended more than a set
+// time ago, is an orphan: recorded as sandbox.orphan and told to the owner
+// once, a pass's in one notice (the dispatcher's notices). So a probe that
+// lives a few minutes is never told. Nothing is deleted.
 package owners
 
 import (
@@ -33,6 +38,9 @@ const (
 	AnnotationUser = "made-by/user"
 	AnnotationPod  = "made-by/pod"
 	AnnotationKeep = "sandbox/keep"
+	// LabelPlace is put by a person on what they make by hand from the
+	// owner's machine: the host place's name (DISPATCHER_PLACE).
+	LabelPlace = "made-by/place"
 	// AnnotationRelease is the release helm made an object in.
 	AnnotationRelease = "meta.helm.sh/release-name"
 )
@@ -106,6 +114,7 @@ const (
 	KindAgent   = "agent"   // a standing agent's pod
 	KindPod     = "pod"     // a pod that has gone, of no session known
 	KindUser    = "user"    // a person or a tool outside the pods
+	KindPlace   = "place"   // made by hand from the owner's machine (made-by/place)
 	KindNone    = "none"
 )
 
@@ -176,6 +185,9 @@ func (o Owner) Words() string {
 		}
 	case KindUser:
 		s = "user " + o.Name
+	case KindPlace:
+		// Ended: the place is no longer the installation's, said with when.
+		s = "place " + o.Name + " (made by hand there)"
 	default:
 		s = "nobody known"
 		if o.Why != "" {
@@ -211,6 +223,9 @@ type Entry struct {
 	// one made after this was listed, or one deleted whose dependents the
 	// garbage collector has yet to remove.
 	Pending bool `json:"pending,omitempty"`
+	// Unowned is since when the watch has seen it with no owner (the first
+	// pass that did); zero where it has one, or the watch has not said.
+	Unowned time.Time `json:"unowned,omitzero"`
 }
 
 // Size is what it holds, for a person.
@@ -278,14 +293,20 @@ type resolver struct {
 	gone     map[string]time.Time
 	now      time.Time
 	session  func(id string) (SessionState, bool)
+	places   map[string]bool  // the host places the installation has
 	resolved map[string]Owner // sandbox entries' owners, by UID
 	busy     map[string]bool  // cycles of made-by between sandbox pods
 	touched  map[string]bool  // the keys of gone read this pass
 }
 
-func newResolver(l Listing, pods map[string]PodSeen, gone map[string]time.Time, now time.Time, session func(string) (SessionState, bool)) *resolver {
+func newResolver(l Listing, pods map[string]PodSeen, gone map[string]time.Time, now time.Time, session func(string) (SessionState, bool), places ...string) *resolver {
 	r := &resolver{l: l, sandbox: map[string]Object{}, home: map[string]Object{}, pods: pods, gone: gone, now: now, session: session,
-		resolved: map[string]Owner{}, busy: map[string]bool{}, touched: map[string]bool{}}
+		places: map[string]bool{}, resolved: map[string]Owner{}, busy: map[string]bool{}, touched: map[string]bool{}}
+	for _, p := range places {
+		if p != "" {
+			r.places[p] = true
+		}
+	}
 	for _, o := range l.Sandbox {
 		r.sandbox[o.UID] = o
 	}
@@ -414,12 +435,30 @@ func (r *resolver) homeOwner(p, t Object) Owner {
 		return o
 	}
 	// A workload the deploy made, or a Job of a CronJob it made.
-	for _, o := range []Object{t, r.cronJobOf(t)} {
+	cron := r.cronJobOf(t)
+	for _, o := range []Object{t, cron} {
 		if rel := o.Annotations[AnnotationRelease]; rel != "" {
 			return Owner{Kind: KindChart, Name: rel}
 		}
 	}
-	return Owner{Kind: KindNone, Why: "no label of the dispatcher's and no workload the deploy made"}
+	// Made by hand from the owner's machine: the pod, its workload or the
+	// Job's CronJob says so.
+	for _, o := range []Object{p, t, cron} {
+		if place := o.Labels[LabelPlace]; place != "" {
+			return r.placeOwner(place)
+		}
+	}
+	return Owner{Kind: KindNone, Why: "no label of the dispatcher's, no workload the deploy made and no " + LabelPlace}
+}
+
+// placeOwner is a host place's, alive while the installation has it; one
+// it does not have (any more) ended when the watch first found that.
+func (r *resolver) placeOwner(place string) Owner {
+	o := Owner{Kind: KindPlace, Name: place}
+	if !r.places[place] {
+		o.Ended = r.since("place/" + place)
+	}
+	return o
 }
 
 // cronJobOf is the CronJob a Job belongs to, when it is listed.
@@ -466,6 +505,12 @@ func (r *resolver) sandboxOwnerOf(o Object, depth int) Owner {
 				}
 			}
 		}
+	}
+	// Made by hand from the owner's machine, by a person's credential (no
+	// account's: an agent's pod names its maker by its UID, above, and an
+	// account's token that is no pod's is not taken at its word).
+	if place := o.Labels[LabelPlace]; place != "" && user != "" && !strings.HasPrefix(user, "system:serviceaccount:") {
+		return r.placeOwner(place)
 	}
 	switch {
 	case user == "":
@@ -557,21 +602,27 @@ func (r *resolver) since(key string) time.Time {
 	return r.now
 }
 
-// NoneGrace is how old an entry with no owner is before it is told. A
-// pass lists one kind after another, dependents before their owners, so
-// that a pod's ReplicaSet made while the pass lists is listed with it.
-// What is made in the moment between is its own entry with no owner for a
+// NoneGrace is how long an entry is seen with no owner before it is told,
+// where the watch is not given another (dispatcher.sandbox.unownedAfter).
+// A probe a person runs for a few minutes is gone before it; and a pass
+// lists one kind after another, dependents before their owners, so what
+// is made in the moment between is its own entry with no owner for a
 // pass, and is not told for that.
-const NoneGrace = 5 * time.Minute
+const NoneGrace = 30 * time.Minute
 
-// Orphan says an entry is told: no owner, made at least NoneGrace ago (or
-// when is not known) and naming no controller that is not listed (one
-// whose owner was deleted as the pass listed is the garbage collector's to
-// remove, and one whose owner was made then is that owner's at the next
-// pass); or its owner ended at least after ago.
-func Orphan(e Entry, now time.Time, after time.Duration) bool {
+// Orphan says an entry is told: no owner, seen so for at least grace (from
+// Unowned, else from when it was made; at once where neither is known)
+// and naming no controller that is not listed (one whose owner was deleted
+// as the pass listed is the garbage collector's to remove, and one whose
+// owner was made then is that owner's at the next pass); or its owner
+// ended at least after ago.
+func Orphan(e Entry, now time.Time, after, grace time.Duration) bool {
 	if e.Owner.Kind == KindNone {
-		return !e.Pending && (e.Created.IsZero() || now.Sub(e.Created) >= NoneGrace)
+		since := e.Unowned
+		if since.IsZero() {
+			since = e.Created
+		}
+		return !e.Pending && (since.IsZero() || now.Sub(since) >= grace)
 	}
 	return !e.Owner.Ended.IsZero() && now.Sub(e.Owner.Ended) >= after
 }

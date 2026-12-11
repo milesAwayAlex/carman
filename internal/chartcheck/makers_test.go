@@ -257,8 +257,8 @@ func TestR10_TheSandboxWatchReadsAndNoMore(t *testing.T) {
 		t.Fatal(err)
 	}
 	env := dispatcherEnv(t, docs)
-	if env["DISPATCHER_SANDBOX"] != "sb" || env["DISPATCHER_SANDBOX_EVERY"] != "5m" || env["DISPATCHER_SANDBOX_ORPHAN_AFTER"] != "2h" {
-		t.Errorf("the dispatcher's settings: %q %q %q", env["DISPATCHER_SANDBOX"], env["DISPATCHER_SANDBOX_EVERY"], env["DISPATCHER_SANDBOX_ORPHAN_AFTER"])
+	if env["DISPATCHER_SANDBOX"] != "sb" || env["DISPATCHER_SANDBOX_EVERY"] != "5m" || env["DISPATCHER_SANDBOX_ORPHAN_AFTER"] != "2h" || env["DISPATCHER_SANDBOX_UNOWNED_AFTER"] != "30m" {
+		t.Errorf("the dispatcher's settings: %q %q %q %q", env["DISPATCHER_SANDBOX"], env["DISPATCHER_SANDBOX_EVERY"], env["DISPATCHER_SANDBOX_ORPHAN_AFTER"], env["DISPATCHER_SANDBOX_UNOWNED_AFTER"])
 	}
 
 	off := makers(t, "--set", "dispatcher.sandbox.enabled=false")
@@ -277,7 +277,7 @@ func TestR10_TheSandboxWatchReadsAndNoMore(t *testing.T) {
 	if _, ok := dispatcherEnv(t, docs)["DISPATCHER_SANDBOX"]; ok {
 		t.Error("off, the dispatcher is still told the sandbox")
 	}
-	for _, bad := range [][]string{{"dispatcher.sandbox.every=0s"}, {"dispatcher.sandbox.every=5"}, {"dispatcher.sandbox.orphanAfter=two hours"}, {"dispatcher.sandbox.orphanAfter=0h"}} {
+	for _, bad := range [][]string{{"dispatcher.sandbox.every=0s"}, {"dispatcher.sandbox.every=5"}, {"dispatcher.sandbox.orphanAfter=two hours"}, {"dispatcher.sandbox.orphanAfter=0h"}, {"dispatcher.sandbox.unownedAfter=half an hour"}, {"dispatcher.sandbox.unownedAfter=0m"}} {
 		args := []string{"--namespace", "inst", "--set", "agent.sandbox.namespace=sb", "--set-json", `agents=[{"name":"w","lifecycle":"sessions"}]`}
 		for _, b := range bad {
 			args = append(args, "--set", b)

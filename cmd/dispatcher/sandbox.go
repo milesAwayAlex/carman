@@ -17,14 +17,20 @@ import (
 // 0130): the sandbox DISPATCHER_SANDBOX names and the
 // dispatcher's own namespace, listed every DISPATCHER_SANDBOX_EVERY (5m),
 // an object an orphan DISPATCHER_SANDBOX_ORPHAN_AFTER (2h) after its owner
-// ended. The client is the dispatcher's (its selector is not used: the
-// watch reads everything of both namespaces).
-func sandboxWatch(sandbox, every, after string, log owners.Log, client *kube.Client, sessions owners.Sessions, logger *slog.Logger) (*owners.Watch, error) {
+// ended, or once seen with no owner for DISPATCHER_SANDBOX_UNOWNED_AFTER
+// (30m). What carries made-by/place naming the host place (place, where
+// the host role has a token) is the place's. The client is the
+// dispatcher's (its selector is not used: the watch reads everything of
+// both namespaces).
+func sandboxWatch(sandbox, every, after, unowned, place string, log owners.Log, client *kube.Client, sessions owners.Sessions, logger *slog.Logger) (*owners.Watch, error) {
 	w := &owners.Watch{Log: log, Sessions: sessions, Logger: logger}
+	if place != "" {
+		w.Places = []string{place}
+	}
 	for _, d := range []struct {
 		name, v string
 		to      *time.Duration
-	}{{"DISPATCHER_SANDBOX_EVERY", every, &w.Every}, {"DISPATCHER_SANDBOX_ORPHAN_AFTER", after, &w.OrphanAfter}} {
+	}{{"DISPATCHER_SANDBOX_EVERY", every, &w.Every}, {"DISPATCHER_SANDBOX_ORPHAN_AFTER", after, &w.OrphanAfter}, {"DISPATCHER_SANDBOX_UNOWNED_AFTER", unowned, &w.NoneGrace}} {
 		if d.v == "" {
 			continue
 		}
