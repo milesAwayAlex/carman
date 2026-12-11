@@ -40,9 +40,10 @@ type Records interface {
 	// FollowUpFor resumes a finished task's latest session for a
 	// follow-up by whoever asks (ADR 0101): a person going into it.
 	FollowUpFor(ctx context.Context, session, from string, owner, answer bool, msg string) (string, bool, error)
-	// Room says whether a session of the agent's task may have a pod now
-	// (records.ErrNoRoom when it may not).
-	Room(ctx context.Context, agent, task string) error
+	// WakeRoom says whether a wake of a session may have a pod now, in
+	// its agent's order of waits for room (records.ErrNoRoom when it may
+	// not), and puts a held wake's wait on the session's record.
+	WakeRoom(ctx context.Context, id string) error
 	// CreateAs makes a task for the dispatcher itself (a schedule's
 	// routine), once by its id; FinishAs finishes one for it (a routine's
 	// run that failed or passed its time); FinishOwn finishes a routine's

@@ -162,6 +162,10 @@ type Service struct {
 	MaxHandovers int
 	// Log says what went wrong where nobody is waiting on an answer.
 	Log func(msg string, args ...any)
+	// Kicks is told (without waiting) when a start or wake found room
+	// that waits before it should have, for StartHeld at once rather than
+	// at the minute (Kick); nil tells none.
+	Kicks chan struct{}
 }
 
 // MessageWaits is what a session waits on in messaging (review M1, S1, S2).
@@ -280,34 +284,11 @@ func (s *Service) messageBudget() int64 {
 	return budget.DefaultMessageBudget
 }
 
-// full says why an agent may start no more pods, or "": its sessions
-// that hold a pod, of other tasks than except, are counted.
-func (s *Service) full(live []Session, agent, except string) string {
-	n := 0
-	for _, ss := range live {
-		// An owner's conversation's sessions are not counted (ADR 0118).
-		if ss.Task != except && ss.Ended.IsZero() && !ss.Profile.Attended && (ss.Tier == TierPod || ss.Tier == TierHeld) {
-			n++
-		}
-	}
-	limit, by := s.maxLive(agent)
-	if n < limit {
-		return ""
-	}
-	return fmt.Sprintf("agent %s has %d sessions with a pod, as many as the installation lets it at once (%s: %d)", agent, n, by, limit)
-}
-
 // Room says whether a session of a task of the agent's may have a pod
-// now: ErrNoRoom, with why, when it may not.
+// now, as a wait for room that begins now (behind every wait before it):
+// ErrNoRoom, with why, when it may not.
 func (s *Service) Room(ctx context.Context, agent, task string) error {
-	live, err := s.Store.Sessions(ctx, SessionFilter{Agent: agent})
-	if err != nil {
-		return err
-	}
-	if why := s.full(live, agent, task); why != "" {
-		return fmt.Errorf("%w: %s", ErrNoRoom, why)
-	}
-	return nil
+	return s.roomAt(ctx, agent, task, s.now(), false)
 }
 
 func (s *Service) stalledAfter() time.Duration {
@@ -673,8 +654,10 @@ func (s *Service) begin(ctx context.Context, t Task) bool {
 	return true
 }
 
-// StartHeld starts, oldest first, the tasks whose first session waits for
-// room, while their agents have room, and gives how many it started.
+// StartHeld starts the tasks whose session waits for room while their
+// agents have room, each agent's in its order of waits for room (ADR
+// new-room-order), and gives how many it started. A held wake of a
+// session before them keeps its place: they wait behind it.
 func (s *Service) StartHeld(ctx context.Context) (int, error) {
 	if s.Starter == nil {
 		return 0, nil
@@ -683,16 +666,29 @@ func (s *Service) StartHeld(ctx context.Context) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	var held []Task
+	for _, t := range open {
+		if waitsForRoom(t) {
+			held = append(held, t)
+		}
+	}
+	slices.SortStableFunc(held, func(a, b Task) int {
+		if c := roomSinceOf(a).Compare(roomSinceOf(b)); c != 0 {
+			return c
+		}
+		return strings.Compare(a.ID, b.ID)
+	})
 	full := map[string]bool{}
 	n := 0
-	for _, t := range open {
-		if t.State != Waiting || !strings.HasPrefix(t.Waits, WaitsRoom) || full[t.Agent] || (len(t.Sessions) > 0 && !heldOver(t)) {
+	for _, t := range held {
+		if full[t.Agent] {
 			continue
 		}
-		if err := s.Room(ctx, t.Agent, t.ID); err != nil {
+		if err := s.roomAt(ctx, t.Agent, t.ID, roomSinceOf(t), true); err != nil {
 			if !errors.Is(err, ErrNoRoom) {
 				return n, err
 			}
+			// Those after it wait behind it.
 			full[t.Agent] = true
 			continue
 		}
@@ -703,11 +699,15 @@ func (s *Service) StartHeld(ctx context.Context) (int, error) {
 				s.log("a task held after a hand-over was not continued", "task", t.ID, "error", err)
 			} else if ok {
 				n++
+			} else {
+				full[t.Agent] = true
 			}
 			continue
 		}
 		if s.begin(ctx, t) {
 			n++
+		} else if u, ok, err := s.Store.Task(ctx, t.ID); err == nil && ok && waitsForRoom(u) {
+			full[t.Agent] = true
 		}
 	}
 	return n, nil
@@ -1556,7 +1556,7 @@ func (s *Service) setState(ctx context.Context, a actor, id, state, waits string
 				return "", nil, fmt.Errorf("%w: task %s is held after its hand-over: %s; it goes on when given more: dispatcher task extend %s --budget N|--deadline T",
 					ErrInvalid, t.ID, words, over)
 			}
-			n, err := s.continueHeld(tx, t)
+			n, err := s.continueHeld(tx, t, nil)
 			if err != nil {
 				return "", nil, err
 			}
@@ -1584,6 +1584,18 @@ func (s *Service) setState(ctx context.Context, a actor, id, state, waits string
 // dispatcher chose, its profile frozen, in a pod.
 func (s *Service) StartSession(ctx context.Context, task string, p Profile) (Session, error) {
 	var out Session
+	// A task's first session takes its place in its agent's order of
+	// waits for room (ADR new-room-order); a later one (a hand-over's)
+	// takes its task's own.
+	var waiting []Task
+	if t, ok, err := s.Store.Task(ctx, task); err != nil {
+		return out, err
+	} else if ok && len(t.Sessions) == 0 && !t.Conversation() {
+		if waiting, err = s.waitingOf(ctx, t.Agent); err != nil {
+			return out, err
+		}
+	}
+	kick := false
 	err := s.Store.Update(ctx, func(tx Tx) error {
 		t, ok, err := tx.Task(task)
 		if err != nil {
@@ -1603,7 +1615,12 @@ func (s *Service) StartSession(ctx context.Context, task string, p Profile) (Ses
 			if err != nil {
 				return err
 			}
-			if why := s.full(live, t.Agent, t.ID); why != "" {
+			var a ahead
+			if len(t.Sessions) == 0 {
+				a = aheadOf(roomOrder(waiting, live, tx.Now()), t.ID, roomSinceOf(t))
+			}
+			var why string
+			if why, kick = s.roomWhy(live, t.Agent, t.ID, a); why != "" {
 				return fmt.Errorf("%w: %s", ErrNoRoom, why)
 			}
 		}
@@ -1613,6 +1630,9 @@ func (s *Service) StartSession(ctx context.Context, task string, p Profile) (Ses
 		}
 		return tx.PutTask(t)
 	})
+	if kick {
+		s.Kick()
+	}
 	return out, err
 }
 

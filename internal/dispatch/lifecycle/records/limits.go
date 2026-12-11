@@ -420,7 +420,7 @@ func (s *Service) Grant(ctx context.Context, c message.Caller, session, id strin
 			return "", nil, fmt.Errorf("%w: task %s is still held: %s", ErrInvalid, t.ID, words)
 		}
 		base := t.HandoverBase
-		n, err := s.continueHeld(tx, t)
+		n, err := s.continueHeld(tx, t, nil)
 		if err != nil {
 			return "", nil, err
 		}

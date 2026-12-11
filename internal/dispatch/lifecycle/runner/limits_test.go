@@ -110,6 +110,60 @@ func TestR7_ARoomWaitIsToldToTheSession(t *testing.T) {
 	}
 }
 
+// A wake that comes as a place frees, while a task of its agent waited
+// for room before it, waits behind that task (ADR new-room-order): the
+// pool's retry of the wake each second does not take the place ahead of
+// the minute's StartHeld. Held, it keeps its own place before tasks made
+// after it.
+func TestR7_AWakeWaitsBehindATaskThatWaitedForRoomFirst(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	a, b := h.task("a").Sessions[0], h.task("b").Sessions[0]
+	h.pod("pa", a)
+	h.pod("pb", b)
+	if _, err := h.runner.Report(ctx, "builder", "pb", Report{Session: b, Kind: KindHot}); err != nil {
+		t.Fatal(err)
+	}
+	h.records.MaxLive = 1
+	h.now = h.now.Add(time.Minute)
+	c := h.task("c")
+	if c.State != records.Waiting {
+		t.Fatalf("c past the limit: %s", c.State)
+	}
+	h.now = h.now.Add(time.Minute)
+	if _, err := h.runner.Report(ctx, "builder", "pa", Report{Session: a, Kind: KindHot}); err != nil {
+		t.Fatal(err)
+	}
+	wake := wakeOf(b, "message-run/m1", h.now)
+	if err := h.starter.Start(ctx, wake); !errors.Is(err, records.ErrNoRoom) || !strings.Contains(err.Error(), "began before this one") {
+		t.Fatalf("a wake as a place freed, c waiting before it: %v; want no room", err)
+	}
+	if n, err := h.records.StartHeld(ctx); err != nil || n != 1 {
+		t.Fatalf("StartHeld started %d, %v", n, err)
+	}
+	if c, _, _ = h.records.Task(ctx, c.ID); c.State != records.Open {
+		t.Fatalf("c, first in the order: %s", c.State)
+	}
+	// d is made after b's wake was held: b goes first when c's place frees.
+	h.now = h.now.Add(time.Minute)
+	d := h.task("d")
+	if d.State != records.Waiting {
+		t.Fatalf("d past the limit: %s", d.State)
+	}
+	if _, err := h.records.SessionEvent(ctx, c.Sessions[0], "hot", nil, func(x *Session) error { x.Tier = records.TierHot; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := h.records.StartHeld(ctx); err != nil || n != 0 {
+		t.Fatalf("StartHeld started %d ahead of the held wake, %v", n, err)
+	}
+	if err := h.starter.Start(ctx, wake); err != nil {
+		t.Fatalf("the held wake, first in the order: %v", err)
+	}
+	if s, _, _ := h.records.Session(ctx, b); !s.RoomSince.IsZero() || !s.RoomTried.IsZero() || !strings.Contains(s.Waited, "for room") {
+		t.Fatalf("the wake once started: since %v, tried %v, told %q", s.RoomSince, s.RoomTried, s.Waited)
+	}
+}
+
 // A task whose first session waited for room is told so at its start.
 func TestR7_AFirstStartThatWaitedForRoomIsTold(t *testing.T) {
 	h := newHarness(t)
