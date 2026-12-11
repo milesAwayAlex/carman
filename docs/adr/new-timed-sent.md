@@ -14,20 +14,22 @@ been sent since 07:05: six whose time had come (09:30 twice, 10:00,
 The router's pass sends what is due oldest first, and stopped at the
 first error. The oldest one waiting, asked on 12-10 at 09:23 by a lead's
 session for 12-11 09:30, could not be sent: the sender is acted as again
-at the time (`Act`), and for an agent under the session lifecycle that
-asks the runner whether the pod may act as the session (`Claim`), which
-reads the pod's labels from the cluster. The pod the lead asked from had
-ended the day before. The runner remembers the labels of the pods it has
+at the time (`Act`), as the session's last pod on record, and for an
+agent under the session lifecycle that asks the runner whether that pod
+may act as the session (`Claim`), which reads the pod's labels from the
+cluster. The lead's session had not run since the day before, and its
+last pod had ended. The runner remembers the labels of the pods it has
 seen since it started, and the dispatcher had been deployed at 04:09, so
-it asked the cluster, which said not found: an error, not a refusal. So
-from 09:30 the pass failed at that message every three seconds, and every
-message due after it was never tried. The dispatcher only logged a
-warning.
+it asked the cluster, which said not found: an error, not a refusal.
+The same lead's message from that pod had been sent at 21:00 the day
+before, while the runner still remembered it. So from 09:30 the pass
+failed at that message every three seconds, and every message due after
+it was never tried. The dispatcher only logged a warning.
 
 A session asks for a message to itself and ends its turn; its pod ends a
-minute and a half later. So the pod it asked from is gone at the time
-more often than not; what made it fail was the restart that emptied the
-runner's memory of pods.
+minute and a half later. So a lifecycle session's last pod is gone at
+the time more often than not, and any such message failed when the
+dispatcher had restarted since that pod was last seen.
 
 ## Decision
 
@@ -57,9 +59,9 @@ runner's memory of pods.
 ## Consequences
 
 - When this is deployed, the messages that waited since 12-11 09:30 are
-  sent at once, each saying how late it is; those that can no longer be
-  sent (a session ended with its task) are refused and their senders
-  told.
+  sent at once, each saying how late it is. One a session whose task
+  has finished asked for itself is sent and waits with the session; it
+  does not resume it (as any message from a session to itself).
 - A failure of one message no longer stops the others; a failure that
   lasts is in the log as a refusal within an hour, and told to its
   sender, not only in the dispatcher's warnings.

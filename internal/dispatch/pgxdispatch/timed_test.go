@@ -421,6 +421,10 @@ func TestR2MessagesAtATimeFromSessionsWhosePodsHaveGone(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// By 15:00 that pod has ended too: the session runs nowhere.
+	cl.set(second.Pod, false)
+	lc.gone[second.Pod] = true
+
 	// 15:00: both are sent, the first late and saying so.
 	clock.add(7*time.Hour + 48*time.Minute)
 	if err := s.SendDue(ctx); err != nil {
@@ -431,7 +435,7 @@ func TestR2MessagesAtATimeFromSessionsWhosePodsHaveGone(t *testing.T) {
 		t.Fatalf("the conversation's reminder at 15:00: %+v, sent %v", m, ok)
 	}
 	m, ok = sentAs(t, inst, early.ID)
-	if !ok || m.From != "session/sess-lead" || !strings.Contains(m.Body, "It is 5h30m0s late: it could not be sent at its time.") {
+	if !ok || m.From != "session/sess-lead" || !strings.Contains(m.Body, "It is 5h30m late: it could not be sent at its time.") {
 		t.Fatalf("the lead's reminder at 09:30, sent at 15:00: %+v, sent %v", m, ok)
 	}
 	for _, id := range []string{early.ID, main.ID} {
@@ -491,7 +495,7 @@ func TestR2AMessageAtATimeThatCannotBeSentHoldsNoOtherBack(t *testing.T) {
 		t.Fatalf("the pass that gives it up: %v", err)
 	}
 	if _, d, _, err := s.TimedStatus(ctx, stuck.ID); err != nil || d == nil || d.How != "refused" ||
-		!strings.Contains(d.Why, "sending it failed from 14:10 UTC to 15:20 UTC: the grants are not read yet") {
+		!strings.Contains(d.Why, "sending it failed from 2026-03-01 14:10 UTC to 2026-03-01 15:20 UTC: the grants are not read yet") {
 		t.Fatalf("what became of it: %+v, %v", d, err)
 	}
 	if _, ok := sentAs(t, inst, stuck.ID); ok {

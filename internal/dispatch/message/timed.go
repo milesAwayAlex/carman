@@ -340,6 +340,7 @@ func (s *Service) finishTimed(ctx context.Context, t Timed, d TimedDone) (bool, 
 			s.timed.done = map[string]bool{}
 		}
 		s.timed.done[t.ID] = true
+		delete(s.timed.failing, t.ID)
 	}
 	return claimed, err
 }
@@ -378,6 +379,9 @@ func (s *Service) SendDue(ctx context.Context) error {
 func (s *Service) sendTimed(ctx context.Context, t Timed, now time.Time) error {
 	s.timed.mu.Lock()
 	if done, err := s.timedDone(ctx, t.ID); err != nil || done || s.timed.sending[t.ID] {
+		if done {
+			delete(s.timed.failing, t.ID)
+		}
 		s.timed.mu.Unlock()
 		return err
 	}
@@ -404,9 +408,15 @@ func (s *Service) sendTimed(ctx context.Context, t Timed, now time.Time) error {
 		if now.Sub(since) < TimedGiveUp {
 			return err
 		}
-		d = TimedDone{How: "refused", Why: fmt.Sprintf("sending it failed from %s to %s: %v", since.Format("15:04 UTC"), now.Format("15:04 UTC"), err)}
+		d = TimedDone{How: "refused", Why: fmt.Sprintf("sending it failed from %s to %s: %v", since.Format("2006-01-02 15:04 UTC"), now.Format("2006-01-02 15:04 UTC"), err)}
+		// Recorded sent on this last try, its routing failing after: it
+		// is sent, and the router routes it again.
+		if _, sent, serr := s.message(ctx, t.ID); serr != nil {
+			return errors.Join(err, serr)
+		} else if sent {
+			d = TimedDone{How: "sent", Message: t.ID}
+		}
 	}
-	delete(s.timed.failing, t.ID)
 	claimed, err := s.finishTimed(ctx, t, d)
 	if err != nil || !claimed || d.How != "refused" {
 		return err
@@ -436,7 +446,7 @@ func (s *Service) sendTimedNow(ctx context.Context, t Timed, now time.Time) (Tim
 	if late := now.Sub(t.At); late > 2*time.Minute {
 		// The dispatcher was not running at its time, or could not send
 		// it then.
-		note += fmt.Sprintf(" It is %s late: it could not be sent at its time.", late.Round(time.Minute))
+		note += fmt.Sprintf(" It is %s late: it could not be sent at its time.", strings.TrimSuffix(late.Round(time.Minute).String(), "0s"))
 	}
 	res, err := s.send(ctx, c, t.Session, t.Given, note+"\n\n"+t.Body, "", false, SendOptions{AgainAfterLimit: t.AgainAfterLimit, Kind: t.Kind, id: t.ID, Root: t.Root, timed: true})
 	switch {
