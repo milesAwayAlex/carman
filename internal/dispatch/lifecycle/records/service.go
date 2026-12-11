@@ -666,10 +666,13 @@ func (s *Service) StartHeld(ctx context.Context) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	var held []Task
+	var held, storage []Task
 	for _, t := range open {
-		if waitsForRoom(t) {
+		switch {
+		case waitsForRoom(t):
 			held = append(held, t)
+		case waitsForStorage(t) && heldOver(t):
+			storage = append(storage, t)
 		}
 	}
 	slices.SortStableFunc(held, func(a, b Task) int {
@@ -708,6 +711,17 @@ func (s *Service) StartHeld(ctx context.Context) (int, error) {
 			n++
 		} else if u, ok, err := s.Store.Task(ctx, t.ID); err == nil && ok && waitsForRoom(u) {
 			full[t.Agent] = true
+		}
+	}
+	// Held for their storage: each goes on once its step is done, as a
+	// wait for room that begins then, behind those waiting before it; it
+	// holds nobody's place meanwhile.
+	for _, t := range storage {
+		ok, err := s.continueWaiting(ctx, t.ID)
+		if err != nil {
+			s.log("a task held for its storage was not continued", "task", t.ID, "error", err)
+		} else if ok {
+			n++
 		}
 	}
 	return n, nil
@@ -1533,6 +1547,10 @@ func (s *Service) setState(ctx context.Context, a actor, id, state, waits string
 	waits = strings.TrimSpace(strings.ReplaceAll(waits, "\n", " "))
 	var decided bool
 	var next string
+	var waiting []Task
+	if state == Open {
+		waiting = s.waitingFor(ctx, id)
+	}
 	t, err := s.act(ctx, id, func(tx Tx, t *Task) (string, map[string]any, error) {
 		if !a.own(*t) {
 			return "", nil, fmt.Errorf("%w: a task's state is said by its own session or the owner", ErrForbidden)
@@ -1556,7 +1574,7 @@ func (s *Service) setState(ctx context.Context, a actor, id, state, waits string
 				return "", nil, fmt.Errorf("%w: task %s is held after its hand-over: %s; it goes on when given more: dispatcher task extend %s --budget N|--deadline T",
 					ErrInvalid, t.ID, words, over)
 			}
-			n, err := s.continueHeld(tx, t, nil)
+			n, err := s.continueHeld(tx, t, waiting)
 			if err != nil {
 				return "", nil, err
 			}

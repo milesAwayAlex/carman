@@ -2,6 +2,7 @@ package records
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -23,7 +24,7 @@ const (
 	// place before others: its pool's task tries it each second while it
 	// is held for room, and one gone (or waiting for a place in the pool,
 	// or for disk) holds no place from the rest meanwhile. Tried again,
-	// it is back in its place.
+	// it waits from then, as a new wait.
 	roomStale = 2 * time.Minute
 	// roomTouch is how often a held wake's try is put on its record.
 	roomTouch = 30 * time.Second
@@ -42,7 +43,7 @@ type roomWait struct {
 // waitsForRoom says a task waits for room for its session: its first, or
 // the one that takes it over after a hand-over.
 func waitsForRoom(t Task) bool {
-	return t.State == Waiting && strings.HasPrefix(t.Waits, WaitsRoom) && (len(t.Sessions) == 0 || heldOver(t))
+	return t.State == Waiting && strings.HasPrefix(t.Waits, WaitsRoom) && !waitsForStorage(t) && (len(t.Sessions) == 0 || heldOver(t))
 }
 
 // roomSinceOf is when a task's wait for room began: its making, for its
@@ -66,14 +67,21 @@ func roomSinceOf(t Task) time.Time {
 // session with a pod, an owner's conversation's, holds or waits for no
 // place here).
 func heldWake(ss Session, now time.Time) bool {
-	if !ss.Ended.IsZero() || ss.RoomSince.IsZero() || ss.Profile.Attended || ss.Tier == TierPod || ss.Tier == TierHeld {
+	// One held for disk (ADR 0141) waits for disk, not room.
+	if !ss.Ended.IsZero() || ss.RoomSince.IsZero() || !ss.DiskSince.IsZero() || ss.Profile.Attended || ss.Tier == TierPod || ss.Tier == TierHeld {
 		return false
 	}
+	return !roomGone(ss, now)
+}
+
+// roomGone says a session's wake held for room has not been tried for
+// roomStale: it keeps no place, and tried again it waits from then.
+func roomGone(ss Session, now time.Time) bool {
 	tried := ss.RoomTried
 	if tried.IsZero() {
 		tried = ss.RoomSince
 	}
-	return now.Sub(tried) < roomStale
+	return now.Sub(tried) >= roomStale
 }
 
 // roomOrder is an agent's waits for room, oldest first: of its tasks,
@@ -141,6 +149,21 @@ func (s *Service) waitingOf(ctx context.Context, agent string) ([]Task, error) {
 	return out, nil
 }
 
+// waitingFor are the tasks that wait for room of a task's agent, for a
+// change that may continue the task (waitingOf); nil, logged, when they
+// cannot be read: the task then goes before them, as before the order.
+func (s *Service) waitingFor(ctx context.Context, id string) []Task {
+	t, ok, err := s.Store.Task(ctx, id)
+	if err != nil || !ok {
+		return nil
+	}
+	waiting, err := s.waitingOf(ctx, t.Agent)
+	if err != nil {
+		s.log("the tasks waiting for room were not read", "agent", t.Agent, "error", err)
+	}
+	return waiting
+}
+
 // roomWhy says why a start or wake of a session of task may not have a
 // pod now, or "": the agent's sessions that hold a pod, of other tasks
 // than task, and the waits before it leave no place. kick says there
@@ -195,7 +218,10 @@ func (s *Service) roomAt(ctx context.Context, agent, task string, since time.Tim
 // agent's order of waits for room (ErrNoRoom when it may not). Held, the
 // session's record says since when (RoomSince, and
 // lifecycle.session.room.waiting once) and when it was last tried
-// (RoomTried), which keeps its place before later waits.
+// (RoomTried), which keeps its place before later waits. It is asked at
+// each try of the wake (each second while it is held): it decides on what
+// it reads, and writes only the first refusal and a try every roomTouch,
+// for a write wakes the pool, which would try it again at once.
 func (s *Service) WakeRoom(ctx context.Context, id string) error {
 	ss, ok, err := s.Store.Session(ctx, id)
 	if err != nil {
@@ -208,56 +234,58 @@ func (s *Service) WakeRoom(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	var why string
-	var kick bool
-	err = s.Store.Update(ctx, func(tx Tx) error {
-		ss, ok, err := tx.Session(id)
-		if err != nil {
-			return err
-		}
-		if !ok {
-			return fmt.Errorf("%w: no session %s", ErrNotFound, id)
-		}
-		live, err := tx.LiveSessions(ss.Agent)
-		if err != nil {
-			return err
-		}
-		now := tx.Now()
-		since := ss.RoomSince
-		if since.IsZero() {
-			since = now
-		}
-		why, kick = s.roomWhy(live, ss.Agent, ss.Task, aheadOf(roomOrder(waiting, live, now), ss.Task, since))
-		if why == "" {
-			return nil
-		}
-		first := ss.RoomSince.IsZero()
-		if !first && now.Sub(ss.RoomTried) < roomTouch {
-			return nil
-		}
-		if first {
-			ss.RoomSince = now
-		}
-		ss.RoomTried = now
-		ss.Changed = now
-		if err := tx.PutSession(ss); err != nil {
-			return err
-		}
-		if !first {
-			return nil
-		}
-		return sessionEvent(tx, SessionPrefix+"room.waiting", ss, map[string]any{"detail": map[string]any{"why": fmt.Sprintf("%s: %s", ErrNoRoom, why)}})
-	})
+	live, err := s.Store.Sessions(ctx, SessionFilter{Agent: ss.Agent})
 	if err != nil {
 		return err
 	}
+	now := s.now()
+	// A wake not tried for a while (its start gone, or held in the pool
+	// or for disk) waits from now, as a new one.
+	fresh := ss.RoomSince.IsZero() || roomGone(ss, now)
+	since := ss.RoomSince
+	if fresh {
+		since = now
+	}
+	why, kick := s.roomWhy(live, ss.Agent, ss.Task, aheadOf(roomOrder(waiting, live, now), ss.Task, since))
 	if why == "" {
 		return nil
 	}
 	if kick {
 		s.Kick()
 	}
-	return fmt.Errorf("%w: %s", ErrNoRoom, why)
+	held := fmt.Errorf("%w: %s", ErrNoRoom, why)
+	if !fresh && now.Sub(ss.RoomTried) < roomTouch {
+		return held
+	}
+	if err := s.holdWake(ctx, id, held.Error()); err != nil {
+		return errors.Join(held, err)
+	}
+	return held
+}
+
+// holdWake puts a held wake's try on its session's record: when it was
+// tried (RoomTried) and, first held or held again after it was not tried
+// for a while, since when (RoomSince, with lifecycle.session.room.waiting).
+func (s *Service) holdWake(ctx context.Context, id, why string) error {
+	return s.Store.Update(ctx, func(tx Tx) error {
+		ss, ok, err := tx.Session(id)
+		if err != nil || !ok {
+			return err
+		}
+		now := tx.Now()
+		first := ss.RoomSince.IsZero() || roomGone(ss, now)
+		if first {
+			ss.RoomSince = now
+		}
+		ss.RoomTried, ss.Changed = now, now
+		if err := tx.PutSession(ss); err != nil {
+			return err
+		}
+		if !first {
+			return nil
+		}
+		return sessionEvent(tx, SessionPrefix+"room.waiting", ss, map[string]any{"detail": map[string]any{"why": why}})
+	})
 }
 
 // Kick asks for StartHeld at once (Kicks): a start or wake found a place
