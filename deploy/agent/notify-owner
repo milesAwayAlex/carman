@@ -24,6 +24,24 @@ case " $* " in
     exit $rc ;;
 *" --dry-run "*) exec "$real" "$@" ;;
 esac
+# A session of a task that another session made asks that session, not
+# the owner (ADR 0138): the dispatcher, asked first with the
+# pod's own token, sends the notice to it as a message and says so (exit
+# 0), and nothing goes to the owner; that session decides what does. Exit
+# 3: the owner's, as before. Anything else (no dispatcher reached, one
+# from before this, words it refuses) fails open: the owner's, as before.
+case "${TASK_ID:-}" in
+notice/*) ;;
+*)
+    if [ -n "${DISPATCHER_URL:-}" ] && command -v dispatcher >/dev/null 2>&1; then
+        bound=""
+        ! command -v timeout >/dev/null 2>&1 || bound="timeout 15"
+        if took="$($bound dispatcher notice --maker "$@" 2>/dev/null)"; then
+            printf '%s\n' "$took"
+            exit 0
+        fi
+    fi ;;
+esac
 # A shared folder past its size, or that cannot be written, is said here,
 # where a document for the owner is likely to have just been put there.
 [ -z "${AGENT_SHARE:-}" ] || ! command -v agent-share >/dev/null 2>&1 || agent-share check
