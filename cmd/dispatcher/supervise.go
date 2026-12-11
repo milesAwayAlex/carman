@@ -70,15 +70,36 @@ func supervise(ctx context.Context) error {
 	// Any other waits for the pod that holds it to end (an ending pod takes
 	// a minute, a compaction's turn seconds), fifteen minutes at most. A pod
 	// started for a message the last pod took as it ended gets the volume,
-	// finds nothing and ends after its grace, no failure. One that waited
-	// the whole fifteen minutes fails: what it was started for (a first
-	// turn, or a message no pod took) was not given.
-	unlock, err := takeVolume(ctx, cfg.Dir, cfg.Lifecycle, log)
+	// finds nothing and ends after its grace, no failure. A message's wake
+	// that finds the session taken by a pod woken since it was asked (two
+	// wakes made at once) ends at once, and well, the dispatcher's note on
+	// record: that pod takes its message. One that waited the whole
+	// fifteen minutes fails: what it was started for (a first turn, or a
+	// message no pod took) was not given.
+	pd := &podDispatcher{c: c, session: cfg.Session, cwd: filepath.Join(cfg.Dir, "work")}
+	var taken func(ctx context.Context, holder string) (string, error)
+	if cfg.Lifecycle == runner.Woken {
+		asked, _ := time.Parse(time.RFC3339, os.Getenv(runner.EnvAsked))
+		taken = func(ctx context.Context, holder string) (string, error) {
+			// Once: asked again at the next look.
+			var reply runner.PodReply
+			err := pd.quick().Do(ctx, http.MethodPost, "/v1/lifecycle/report", nil,
+				runner.Report{Session: cfg.Session, Kind: runner.KindTaken, Holder: holder, Asked: asked, Message: cfg.Message}, &reply)
+			if err != nil {
+				return "", err
+			}
+			if reply.Ended != "" {
+				return "the session has ended: " + reply.Ended, nil
+			}
+			return reply.Taken, nil
+		}
+	}
+	unlock, err := takeVolume(ctx, cfg.Dir, cfg.Lifecycle, log, taken)
 	if err != nil || unlock == nil {
 		return err
 	}
 	defer unlock()
-	s := &supervisor.Supervisor{Config: cfg, D: &podDispatcher{c: c, session: cfg.Session, cwd: filepath.Join(cfg.Dir, "work")},
+	s := &supervisor.Supervisor{Config: cfg, D: pd,
 		Harness: &supervisor.Exec{AgentEnv: or(os.Getenv("AGENT_ENV"), "/usr/local/lib/agent-env"), Dir: cfg.Dir, Out: log}, Log: log}
 	go reap(ctx)
 	// The caches its sessions share (sessions.cache) held to a size, now
@@ -139,15 +160,40 @@ func reapPass() {
 // lockWait is how long a session's pod waits for its volume.
 var lockWait = 15 * time.Minute
 
+// takenEvery is how often a wake's pod that waits for the volume asks
+// whether the pod that holds it has taken the session (takeVolume).
+var takenEvery = 10 * time.Second
+
 // takeVolume takes the session's volume for the pod: a pod to compact
 // tries once, and finding it held gives no unlock and no error (the pod
-// ends well); any other waits lockWait.
-func takeVolume(ctx context.Context, dir, lifecycle string, log io.Writer) (func(), error) {
+// ends well); any other waits lockWait. A message's wake asks, as it
+// waits, whether the holder has taken the session since the wake was
+// asked (taken, nil for none: a note when it has): then it gives no unlock
+// and no error either, and says why.
+func takeVolume(ctx context.Context, dir, lifecycle string, log io.Writer, taken func(ctx context.Context, holder string) (string, error)) (func(), error) {
 	within := lockWait
 	if lifecycle == runner.Compact {
 		within = 0
 	}
-	unlock, err := lockVolume(ctx, filepath.Join(dir, ".lock"), within)
+	var ask func(holder string) bool
+	if taken != nil {
+		ask = func(holder string) bool {
+			note, err := taken(ctx, holder)
+			if err != nil {
+				fmt.Fprintf(log, "supervisor: whether the session is taken was not answered (asked again): %v\n", err)
+				return false
+			}
+			if note == "" {
+				return false
+			}
+			fmt.Fprintf(log, "supervisor: this pod's wake is not needed, and it ends: %s\n", note)
+			return true
+		}
+	}
+	unlock, err := lockVolume(ctx, filepath.Join(dir, ".lock"), within, ask)
+	if errors.Is(err, errTaken) {
+		return nil, nil
+	}
 	if err != nil && lifecycle == runner.Compact && ctx.Err() == nil {
 		fmt.Fprintf(log, "supervisor: nothing compacted: %v\n", err)
 		return nil, nil
@@ -155,15 +201,22 @@ func takeVolume(ctx context.Context, dir, lifecycle string, log io.Writer) (func
 	return unlock, err
 }
 
+// errTaken is a wait for the volume ended because the pod that holds it
+// has the session (lockVolume's ask).
+var errTaken = errors.New("the session is taken by the pod that holds its volume")
+
 // lockVolume takes the volume's lock, waiting for it as long as within
-// (zero: one try).
-func lockVolume(ctx context.Context, path string, within time.Duration) (func(), error) {
+// (zero: one try). While it waits, ask (when given) is asked every
+// takenEvery with the pod that holds it, as the lock says; its yes ends
+// the wait with errTaken.
+func lockVolume(ctx context.Context, path string, within time.Duration, ask func(holder string) bool) (func(), error) {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o640)
 	if err != nil {
 		return nil, err
 	}
 	deadline := time.Now().Add(within)
 	said := false
+	asked := time.Now()
 	for {
 		if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err == nil {
 			_ = f.Truncate(0)
@@ -180,13 +233,30 @@ func lockVolume(ctx context.Context, path string, within time.Duration) (func(),
 			holder, _ := os.ReadFile(path)
 			fmt.Fprintf(os.Stderr, "supervisor: the session's volume is held (%s); waiting for it\n", strings.TrimSpace(string(holder)))
 		}
+		if ask != nil && time.Since(asked) >= takenEvery {
+			asked = time.Now()
+			held, _ := os.ReadFile(path)
+			if h := holderOf(string(held)); h != "" && ask(h) {
+				f.Close()
+				return nil, errTaken
+			}
+		}
 		select {
 		case <-ctx.Done():
 			f.Close()
 			return nil, ctx.Err()
-		case <-time.After(2 * time.Second):
+		case <-time.After(min(2*time.Second, takenEvery)):
 		}
 	}
+}
+
+// holderOf is the pod a volume's lock names ("pod NAME since TIME").
+func holderOf(lock string) string {
+	f := strings.Fields(lock)
+	if len(f) >= 2 && f[0] == "pod" {
+		return f[1]
+	}
+	return ""
 }
 
 func waited(d time.Duration) string {
