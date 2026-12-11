@@ -173,7 +173,7 @@ type slotRun struct {
 	// watched for.
 	Ignored []os.Signal
 	// Cgroup is the container's cgroup, whose memory.events says whether a
-	// command that failed was killed for memory (ADR 0142):
+	// command that failed was killed for memory (ADR 0143):
 	// /sys/fs/cgroup in a pod (BUILD_SLOT_CGROUP names another, for the
 	// tests); empty: not read.
 	Cgroup string

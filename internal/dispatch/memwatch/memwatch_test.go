@@ -203,7 +203,7 @@ func TestR10_NoCgroupIsNothingToWatch(t *testing.T) {
 }
 
 // The watcher's cost at each read, on this machine's own /proc (the
-// capacity note of ADR 0142).
+// capacity note of ADR 0143).
 func BenchmarkCheck(b *testing.B) {
 	if _, err := ReadEvents(Cgroup); err != nil {
 		b.Skip("no cgroup v2 here")

@@ -79,7 +79,7 @@ type Report struct {
 	// Of hot: what the session's volume holds as its pod ends (du of it),
 	// in bytes; zero when it was not measured (ADR 0141).
 	VolumeBytes int64 `json:"volume_bytes,omitempty"`
-	// Of oom: what the pod's watcher saw of the kill (ADR 0142).
+	// Of oom: what the pod's watcher saw of the kill (ADR 0143).
 	OOM *OOM `json:"oom,omitempty"`
 }
 

@@ -19,7 +19,7 @@ import (
 // code of its own), with the cause (the pod's limit, or the node, from the
 // peak) and what to do; not one that ended well, not one killed with no
 // rise, and not in mode record, where the command is run as it is (ADR
-// 0142).
+// 0143).
 func TestR10_ACommandKilledForMemoryIsSaidByTheWrapper(t *testing.T) {
 	_, svc, url := slotDispatcher(t, 2)
 	const rise = `printf 'oom 1\noom_kill 1\noom_group_kill 0\n' > "$CG/memory.events"; `

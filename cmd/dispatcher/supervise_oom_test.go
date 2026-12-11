@@ -16,7 +16,7 @@ import (
 // TestR10_ThePodWatchesItsMemoryOnlyWhereAKillLeavesItAlive: a pod whose
 // container is killed whole at its limit (memory.oom.group 1) does not
 // watch and says why; one with no cgroup to read says so; any other
-// watches, and a rise of oom_kill is found (ADR 0142).
+// watches, and a rise of oom_kill is found (ADR 0143).
 func TestR10_ThePodWatchesItsMemoryOnlyWhereAKillLeavesItAlive(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

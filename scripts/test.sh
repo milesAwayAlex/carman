@@ -1360,7 +1360,7 @@ else
     skip "a trial's clean-up (scripts/check-trial-cleanup.sh): no python3"
 fi
 # The node check for a memory kill that takes one process (ADR
-# 0142) reads a kill as it should, against a stand-in for
+# 0143) reads a kill as it should, against a stand-in for
 # kubectl.
 scripts/check-oom.sh --local
 # kubectl's JSON for several objects (a client dry run's), read the same
