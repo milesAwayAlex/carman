@@ -305,8 +305,9 @@ read_back() {  # SNAPSHOT OUT
     clear_dir "$readback"
     # What the snapshot holds, as restic lists it: the room the restore
     # takes, and what it must bring back.
-    listed "$1" > "$readback.listed" || { rm -f "$readback.listed"; return 1; }
-    why="$(room "$readback.listed" "$(dirname "$readback")" 2>&1)" || { rm -f "$readback.listed"; fail_own "$1 is not read back: $why"; }
+    listed "$1" "$readback.room" > "$readback.listed" || { rm -f "$readback.listed" "$readback.room"; return 1; }
+    why="$(room "$(cat "$readback.room")" "$(dirname "$readback")" 2>&1)" || { rm -f "$readback.listed" "$readback.room"; fail_own "$1 is not read back: $why"; }
+    rm -f "$readback.room"
     mkdir "$readback"
     rb_ok=""
     if restic restore --quiet "$1" --target "$readback" >/dev/null && manifest "$readback" > "$2"; then
@@ -321,11 +322,10 @@ read_back() {  # SNAPSHOT OUT
     rm -f "$readback.listed"
     [ -n "$rb_ok" ]
 }
-# Whether a read-back of what LISTING (listed's lines) holds has room in
-# DIR: within SESSION_SCRATCH_LIMIT, and leaving SESSION_SCRATCH_RESERVE
-# free on its disk. Each file is counted in whole 4 KiB blocks, each
-# directory and link as one; says why not.
-room() {  # LISTING DIR
+# Whether a read-back that takes NEED bytes (as listed counts them) has
+# room in DIR: within SESSION_SCRATCH_LIMIT, and leaving
+# SESSION_SCRATCH_RESERVE free on its disk; says why not.
+room() {  # NEED DIR
     python3 -I -c '
 import os, re, sys
 def size(name):
@@ -336,12 +336,7 @@ def size(name):
     units = {None: 1, "Ki": 1 << 10, "Mi": 1 << 20, "Gi": 1 << 30, "Ti": 1 << 40, "K": 10**3, "M": 10**6, "G": 10**9, "T": 10**12}
     return int(float(m[1]) * units[m[2]]) if v else None
 limit, reserve = size("SESSION_SCRATCH_LIMIT"), size("SESSION_SCRATCH_RESERVE") or 0
-need = 0
-with open(sys.argv[1]) as f:
-    for line in f:
-        need += 4096
-        if line.startswith("f "):
-            need += (int(line.split()[-1]) + 4095) // 4096 * 4096
+need = int(sys.argv[1])
 st = os.statvfs(sys.argv[2])
 free = st.f_bavail * st.f_frsize
 gib = lambda n: "%.1f GiB" % (n / (1 << 30))
@@ -456,11 +451,19 @@ for line in sorted(out):
 }
 
 # What SNAPSHOT holds, as restic lists it (its trees only, no file's
-# content), in the lines of manifest DIR shape.
-listed() {  # SNAPSHOT
+# content), in the lines of manifest DIR shape; and, into the file ROOM,
+# the room restored it takes, in bytes. Each directory, link and file is
+# counted as one 4 KiB block, and a file's content in whole 4 KiB blocks
+# besides; the names of one file (hard links: pnpm's node_modules are
+# links into its store) once, as restic restores them as links of one
+# file. Names are taken as one file by what restic lists of each (its
+# inode, device if listed, size and times), so that two files are never
+# taken as one; restic restores as links only what it kept as links.
+listed() {  # SNAPSHOT [ROOM]
     restic ls --json "$1" | python3 -I -c '
 import json, os, sys
 out = []
+need, seen = 0, set()
 for line in sys.stdin:
     n = json.loads(line)
     if n.get("struct_type") != "node":
@@ -477,17 +480,31 @@ for line in sys.stdin:
         out.append("l " + rel)
     elif n["type"] == "file":
         out.append("f %s %o %d" % (rel, perm, n.get("size", 0)))
+    else:
+        continue
+    if n["type"] == "file" and n.get("inode"):
+        one = (n["inode"], n.get("device_id"), n.get("size", 0), n.get("mtime"), n.get("ctime"))
+        if one in seen:
+            continue
+        seen.add(one)
+    need += 4096
+    if n["type"] == "file":
+        need += (n.get("size", 0) + 4095) // 4096 * 4096
 for line in sorted(out):
     print(line)
-'
+if sys.argv[1:] != [""]:
+    with open(sys.argv[1], "w") as f:
+        f.write("%d\n" % need)
+' "${2:-}"
 }
 
 # Copies DIR as COPY with TIER, unless COPY is kept already; then reads the
 # snapshot back whole from the store and compares it with DIR, byte for
 # byte. A copy that cannot be read back is kept, and the next try (the
-# dispatcher gives it the same COPY) reads it back without copying again;
-# one that does not hold what DIR holds is forgotten, for the next to
-# make anew.
+# dispatcher gives it the same COPY) reads it back without copying again,
+# unless it left out other directories than this try would (then it is
+# copied again, the old snapshot left for the copy's forget); one that
+# does not hold what DIR holds is forgotten, for the next to make anew.
 keep() {  # COPY TIER DIR
     [ -d "$3" ] || fail_own "$3 is not a directory"
     restic cat config >/dev/null 2>&1 || restic init >/dev/null || fail "the repository can be neither read nor made"
@@ -518,14 +535,25 @@ for d, dirs, fs in os.walk(root):
 print("session-tier: the cold copy leaves out what %d directories named %s hold: %d files, %d bytes" % (dirs_n, " or ".join(sorted(names)), files, size))
 PY
     fi
+    # A copy kept by a try before is read back only if it left out what
+    # this one would (its tag excluded=NAME:NAME): one that left out other
+    # directories (kept before sessions.coldExclude changed) is taken
+    # again, and goes with the copies this one replaces once it reads back.
+    again=""
+    if [ -n "$snap" ]; then
+        was="$(excluded_of "$snap")" || fail "the repository cannot be read"
+        # shellcheck disable=SC2086 # words checked to be directory names
+        if [ "$(printf '%s\n' $was | sort -u)" != "$(printf '%s\n' $skip | sort -u)" ]; then
+            echo "session-tier: $1 is kept already, as $snap, which leaves out ${was:-nothing}, not ${skip:-nothing}: taken again; $snap goes once the new copy reads back" >&2
+            again="$snap" snap=""
+        fi
+    fi
     if [ -z "$snap" ]; then
         # shellcheck disable=SC2086 # the exclusions: words checked to be names, not globbed (set -f)
         (cd "$3" && set -f && restic backup --quiet --host "$host" --tag "$tags" $excl .) || fail "restic did not keep the copy"
         snap="$(snapshot_of "$1")"
-        [ -n "$snap" ] || fail "restic said it kept the copy, and there is none tagged copy=$1"
+        [ -n "$snap" ] && [ "$snap" != "$again" ] || fail "restic said it kept the copy, and there is none tagged copy=$1"
     else
-        # As that try left things out, whatever this one would.
-        skip="$(excluded_of "$snap")" || fail "the repository cannot be read"
         echo "session-tier: $1 is kept already, as $snap: read back only" >&2
     fi
     work="$(mktemp -d)"
