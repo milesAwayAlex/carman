@@ -36,11 +36,13 @@ func TestR7_ARoomWaitIsToldToTheSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	wake := wakeOf(b, "message-run/m1", h.now)
-	for range 3 {
+	// Tried again and again (the pool tries each second; here each
+	// minute, within the two after which an untried wake keeps no place).
+	for range 12 {
 		if err := h.starter.Start(ctx, wake); !errors.Is(err, records.ErrNoRoom) {
 			t.Fatalf("a wake past the limit: %v; want no room", err)
 		}
-		h.now = h.now.Add(4 * time.Minute)
+		h.now = h.now.Add(time.Minute)
 	}
 	s, _, _ := h.records.Session(ctx, b)
 	if s.RoomSince.IsZero() {
@@ -53,7 +55,7 @@ func TestR7_ARoomWaitIsToldToTheSession(t *testing.T) {
 		}
 	}
 	if n != 1 {
-		t.Fatalf("%d room.waiting events for three refusals; want one", n)
+		t.Fatalf("%d room.waiting events for twelve refusals; want one", n)
 	}
 	if _, err := h.runner.Report(ctx, "builder", "pa", Report{Session: a, Kind: KindHot}); err != nil {
 		t.Fatal(err)

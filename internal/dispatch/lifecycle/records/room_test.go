@@ -157,3 +157,153 @@ func TestR7AHandOverIsNotHeldBehindOtherWaits(t *testing.T) {
 		t.Fatalf("a task's next session behind another's wait: %v", err)
 	}
 }
+
+// A task held after its hand-over for its storage's step waits for the
+// step, not for room: it takes no place in its agent's order, nor stops
+// StartHeld from starting the tasks after it; once the step is done it
+// waits for room from then.
+func TestR7AStorageWaitHoldsNoPlaceInTheOrder(t *testing.T) {
+	s, _, c, _ := newService(t)
+	s.MaxLive = 2
+	ctx := context.Background()
+	x := top(t, s, owner, "x")
+	first := running(t, s, x, "session-vol-1")
+	must[Session](t)(s.SessionEvent(ctx, first.ID, "x", nil, func(ss *Session) error {
+		ss.Tier, ss.Tiering = TierHot, &Tiering{Op: "copy", Ref: "copy-1", Started: time.Now()}
+		return nil
+	}))
+	x = must[Task](t)(s.Handover(ctx, agent("platform"), first.ID, x.ID, "Done: A."))
+	if !waitsForStorage(x) || waitsForRoom(x) {
+		t.Fatalf("handed over during a copy: %s %q", x.State, x.Waits)
+	}
+	c.add(time.Second)
+	a := top(t, s, owner, "a")
+	b := top(t, s, owner, "b")
+	if a.State != Open || b.State != Open {
+		t.Fatalf("two places, a task waiting for its storage: a %s, b %s %q; want both open", a.State, b.State, b.Waits)
+	}
+	c.add(time.Second)
+	w := top(t, s, owner, "w")
+	leavePod(t, s, a.Sessions[0])
+	if n := must[int](t)(s.StartHeld(ctx)); n != 1 {
+		x, _, _ = s.Task(ctx, x.ID)
+		w, _, _ = s.Task(ctx, w.ID)
+		t.Fatalf("StartHeld with a place and a storage wait: started %d; x %s %q %v; w %s", n, x.State, x.Waits, x.Sessions, w.State)
+	}
+	if w, _, _ = s.Task(ctx, w.ID); w.State != Open {
+		t.Fatalf("w, behind no wait for room: %s %q", w.State, w.Waits)
+	}
+	// The step done, with no place: x waits for room from then, in order.
+	must[Session](t)(s.SessionEvent(ctx, first.ID, "x", nil, func(ss *Session) error { ss.Tiering = nil; return nil }))
+	c.add(time.Second)
+	if n := must[int](t)(s.StartHeld(ctx)); n != 0 {
+		t.Fatalf("started %d with no place", n)
+	}
+	x, _, _ = s.Task(ctx, x.ID)
+	if !waitsForRoom(x) || !x.RoomSince.Equal(c.now()) {
+		t.Fatalf("x, its step done: %s %q since %v; want waiting for room from now", x.State, x.Waits, x.RoomSince)
+	}
+	c.add(time.Second)
+	late := top(t, s, owner, "late")
+	leavePod(t, s, b.Sessions[0])
+	if n := must[int](t)(s.StartHeld(ctx)); n != 1 {
+		t.Fatalf("started %d with room for one", n)
+	}
+	x, _, _ = s.Task(ctx, x.ID)
+	late, _, _ = s.Task(ctx, late.ID)
+	if x.State != Open || len(x.Sessions) != 2 || late.State != Waiting {
+		t.Fatalf("x, waiting before late: x %s %v, late %s", x.State, x.Sessions, late.State)
+	}
+}
+
+// A task held after its hand-over at a limit, and continued when it is
+// given more or set open, waits for room from then, behind the waits
+// before it; one that waited for room keeps its place when set open.
+func TestR7AHeldTaskContinuedLaterWaitsInTheOrder(t *testing.T) {
+	s, _, c, _ := newService(t)
+	s.MaxLive = 1
+	ctx := context.Background()
+	h := must[Task](t)(s.Create(ctx, owner, NewTask{Title: "bounded", Done: "d", Agent: "platform", Budget: 1000}))
+	first := running(t, s, h, "session-vol-1")
+	must0(t, s.Observe(ctx, map[string]Seen{first.ID: {Seq: 1, Agent: "platform", Last: time.Now(), Prompt: 10, Weighted: 1200}}))
+	must[int](t)(func() (int, error) { n, _, err := s.Handovers(ctx); return n, err }())
+	h = must[Task](t)(s.Handover(ctx, agent("platform"), first.ID, h.ID, "Done: half. Left: half."))
+	if !heldOver(h) || waitsForRoom(h) {
+		t.Fatalf("held at its budget: %s %q", h.State, h.Waits)
+	}
+	c.add(time.Second)
+	b := top(t, s, owner, "b")
+	c.add(time.Second)
+	w := top(t, s, owner, "w")
+	if w.State != Waiting {
+		t.Fatalf("w past the limit: %s", w.State)
+	}
+	leavePod(t, s, b.Sessions[0])
+	c.add(time.Second)
+	h = must[Task](t)(s.Extend(ctx, owner, h.ID, 5000, time.Time{}))
+	if !waitsForRoom(h) || len(h.Sessions) != 1 || !strings.Contains(h.Waits, "began before this one") || !h.RoomSince.Equal(c.now()) {
+		t.Fatalf("extended as a place freed, w waiting before it: %s %q, sessions %v, since %v; want waiting behind w", h.State, h.Waits, h.Sessions, h.RoomSince)
+	}
+	if n := must[int](t)(s.StartHeld(ctx)); n != 1 {
+		t.Fatalf("started %d with room for one", n)
+	}
+	if w, _, _ = s.Task(ctx, w.ID); w.State != Open {
+		t.Fatalf("w, first in the order: %s", w.State)
+	}
+	// Set open while it waits for room, it keeps its place: behind none,
+	// before a task made after it.
+	c.add(time.Second)
+	late := top(t, s, owner, "late")
+	leavePod(t, s, w.Sessions[0])
+	h = must[Task](t)(s.SetState(ctx, owner, "", h.ID, Open, ""))
+	late, _, _ = s.Task(ctx, late.ID)
+	if h.State != Open || len(h.Sessions) != 2 || late.State != Waiting {
+		t.Fatalf("set open, first in the order: h %s %v, late %s", h.State, h.Sessions, late.State)
+	}
+}
+
+// A held wake is tried each second: what it reads decides, and only its
+// first refusal and a try every roomTouch are written, for a write wakes
+// the pool, which would try it again at once. One not tried for roomStale
+// waits from its next try, as a new wait.
+func TestR7AHeldWakeIsWrittenSeldom(t *testing.T) {
+	s, m, c, _ := newService(t)
+	s.MaxLive = 1
+	ctx := context.Background()
+	w := top(t, s, owner, "w")
+	ws := w.Sessions[0]
+	leavePod(t, s, ws)
+	top(t, s, owner, "a")
+	writes := func() int { return len(m.Events()) }
+	if err := s.WakeRoom(ctx, ws); !errors.Is(err, ErrNoRoom) {
+		t.Fatal(err)
+	}
+	held, _, _ := s.Session(ctx, ws)
+	n := writes()
+	for range 10 {
+		c.add(time.Second)
+		if err := s.WakeRoom(ctx, ws); !errors.Is(err, ErrNoRoom) {
+			t.Fatal(err)
+		}
+	}
+	if ss, _, _ := s.Session(ctx, ws); writes() != n || !ss.Changed.Equal(held.Changed) {
+		t.Fatalf("ten tries within %v wrote %d events, changed %v -> %v", roomTouch, writes()-n, held.Changed, ss.Changed)
+	}
+	c.add(roomTouch)
+	must0(t, func() error {
+		if err := s.WakeRoom(ctx, ws); !errors.Is(err, ErrNoRoom) {
+			return err
+		}
+		return nil
+	}())
+	if ss, _, _ := s.Session(ctx, ws); !ss.RoomTried.Equal(c.now()) || !ss.RoomSince.Equal(held.RoomSince) {
+		t.Fatalf("a try after %v: tried %v, since %v", roomTouch, ss.RoomTried, ss.RoomSince)
+	}
+	c.add(roomStale + time.Second)
+	if err := s.WakeRoom(ctx, ws); !errors.Is(err, ErrNoRoom) {
+		t.Fatal(err)
+	}
+	if ss, _, _ := s.Session(ctx, ws); !ss.RoomSince.Equal(c.now()) {
+		t.Fatalf("tried again after %v untried: since %v; want now", roomStale, ss.RoomSince)
+	}
+}

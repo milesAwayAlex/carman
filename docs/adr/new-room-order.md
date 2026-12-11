@@ -39,10 +39,14 @@ were overtaken by everything else.
 
 1. **One order an agent.** The waits for room of one agent are one
    order, by when each began: a task's first session from the task's
-   making (its start is asked as it is made), the session that takes a
-   task over after a hand-over from when it was held for room (the
-   task's `room_since`), a wake from its first refusal (the session's
-   `room_since`). Ties go by task id. There is no priority between wakes
+   making (its start is asked as it is made); the session that takes a
+   task over after a hand-over, held at a limit or for its storage's
+   step, from when it was held for room once it could go on (given more,
+   set open, or its step done: the task's `room_since`), a task set open
+   while it waits for room keeping its place; a wake from its first
+   refusal (the session's `room_since`). A task held for its storage's
+   step waits for the step, not for room, and takes no place meanwhile.
+   Ties go by task id. There is no priority between wakes
    of existing sessions and new tasks: a parent's wake waits behind a
    task made before it was held, and a task made after a wake was held
    waits behind the wake. The owner asked for the order the waits began;
@@ -56,7 +60,12 @@ were overtaken by everything else.
    reason says so ("4 sessions with a pod and 1 wait for room that began
    before this one, which go first"). The count of sessions with a pod
    stays the transaction's own; the waiting tasks are read just before
-   it, so a race may misorder two waits but never passes the limit.
+   it, so a race may misorder two waits. For a task's session the count
+   and its place on the tier pod share one transaction, so the limit
+   holds. A wake is counted only once its pod is about to start, after its
+   volume is ready (a restore from a cold copy can take minutes), so two
+   wakes, or a wake and a new task, can still pass the limit by one in
+   that window, as before this record.
 
 3. **Served at once.** When a start or wake is held although there is a
    place, because tasks waiting before it are to have it, the dispatcher
@@ -65,13 +74,17 @@ were overtaken by everything else.
    minute's pass) rather than at the minute. A held wake first in the
    order starts at its pool's next try, within a second.
 
-4. **A held wake keeps its place while it is tried.** Its record says
-   when it was last tried (`room_tried`, written at most every 30
-   seconds). One not tried for two minutes (its start gone, or waiting
-   for a place in the pool or for disk, where its start is not tried)
-   keeps no place from later waits until it is tried again, when it is
-   back in its place: a held wake that will never be tried cannot stop
-   its agent.
+4. **A held wake keeps its place while it is tried.** The pool tries
+   it each second. Each try decides on what it reads, and writes only
+   the first refusal and a try every 30 seconds (`room_tried`): a write
+   wakes the pool, which would try it again at once. One not tried for
+   two minutes (its start gone, or waiting for a place in the pool)
+   keeps no place from later waits, and tried again it waits from then,
+   as a new wait. A held wake cannot stop its agent once it is no longer
+   tried. One held for disk (ADR 0141) waits for disk and takes no
+   place. One that found room but does not start for another reason
+   (a restore failing, a full pool) keeps its place until its two
+   minutes pass.
 
 5. **What is not held, as before.** A hand-over's next session keeps its
    task's place (it is not held behind other waits); a compaction, a

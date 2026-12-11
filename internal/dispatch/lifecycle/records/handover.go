@@ -560,8 +560,19 @@ func storageBusy(ss Session) bool {
 // storageWaits is what a task waits on while its last session's storage
 // is in a step: StartHeld continues it once the step is done.
 func storageWaits(ss Session) string {
-	return fmt.Sprintf("%sthe storage of its last session %s is in a step of the tiers (%s, since %s); the next session takes it over once that is done",
-		WaitsRoom, short(ss.ID), ss.Tiering.Op, ss.Tiering.Started.UTC().Format("15:04 UTC"))
+	return fmt.Sprintf("%s%s%s is in a step of the tiers (%s, since %s); the next session takes it over once that is done",
+		WaitsRoom, waitsStorage, short(ss.ID), ss.Tiering.Op, ss.Tiering.Started.UTC().Format("15:04 UTC"))
+}
+
+// waitsStorage follows WaitsRoom in what a task waits on while its last
+// session's storage is in a step (storageWaits): a wait for the step, not
+// for room, which takes no place in its agent's order of waits for room.
+const waitsStorage = "the storage of its last session "
+
+// waitsForStorage says a task waits for its last session's storage step
+// (storageWaits).
+func waitsForStorage(t Task) bool {
+	return t.State == Waiting && strings.HasPrefix(t.Waits, WaitsRoom+waitsStorage)
 }
 
 // beginNext starts the pod of a task's new session, if there is one (its
@@ -691,6 +702,10 @@ func (s *Service) continueUnder(ctx context.Context, id string) []string {
 			continue
 		}
 		var next, still, own string
+		waiting, err := s.waitingOf(ctx, k.Agent)
+		if err != nil {
+			s.log("the tasks waiting for room were not read", "agent", k.Agent, "error", err)
+		}
 		k, err := s.act(ctx, k.ID, func(tx Tx, t *Task) (string, map[string]any, error) {
 			n := len(t.Handovers)
 			if !heldForMore(*t) || !limited(t.Handovers[n-1].Why) {
@@ -724,7 +739,7 @@ func (s *Service) continueUnder(ctx context.Context, id string) []string {
 				}
 				return "", nil, nil
 			}
-			nx, err := s.continueHeld(tx, t, nil)
+			nx, err := s.continueHeld(tx, t, waiting)
 			if err != nil {
 				return "", nil, err
 			}
@@ -769,26 +784,16 @@ func heldOver(t Task) bool {
 // continueHeld starts the session that takes over a task held after a
 // hand-over, in the transaction, and gives its id; when the agent has no
 // room it starts none, and the task waits for room (StartHeld continues
-// it), the hand-over still open. A task that waits for room already
-// takes its place in its agent's order of waits (ADR new-room-order),
-// among waiting, its agent's tasks read before; one that does not yet
-// takes its own task's place, as a hand-over does.
+// it), the hand-over still open. It takes its place in its agent's order
+// of waits for room (ADR new-room-order), among waiting (its agent's
+// tasks, read before the transaction): a task that waits for room
+// already from when it began to, any other (held at a limit, or for its
+// storage, until now) as a wait that begins now.
 func (s *Service) continueHeld(tx Tx, t *Task, waiting []Task) (string, error) {
 	now := tx.Now()
 	live, err := tx.LiveSessions(t.Agent)
 	if err != nil {
 		return "", err
-	}
-	var a ahead
-	if waitsForRoom(*t) {
-		a = aheadOf(roomOrder(waiting, live, now), t.ID, roomSinceOf(*t))
-	}
-	if why, _ := s.roomWhy(live, t.Agent, t.ID, a); why != "" {
-		if !waitsForRoom(*t) {
-			t.RoomSince = now
-		}
-		t.State, t.Waits = Waiting, WaitsRoom+why
-		return "", nil
 	}
 	ss, ok, err := tx.Session(latest(*t))
 	if err != nil {
@@ -796,6 +801,23 @@ func (s *Service) continueHeld(tx Tx, t *Task, waiting []Task) (string, error) {
 	}
 	if !ok {
 		return "", fmt.Errorf("%w: task %s's latest session %s", ErrNotFound, t.ID, short(latest(*t)))
+	}
+	if storageBusy(ss) {
+		// It waits for the step first, which holds no place.
+		t.State, t.Waits = Waiting, storageWaits(ss)
+		return "", nil
+	}
+	since := now
+	if waitsForRoom(*t) {
+		since = roomSinceOf(*t)
+	}
+	a := aheadOf(roomOrder(waiting, live, now), t.ID, since)
+	if why, _ := s.roomWhy(live, t.Agent, t.ID, a); why != "" {
+		if !waitsForRoom(*t) {
+			t.RoomSince = now
+		}
+		t.State, t.Waits = Waiting, WaitsRoom+why
+		return "", nil
 	}
 	n := len(t.Handovers)
 	h := t.Handovers[n-1]
@@ -838,12 +860,18 @@ func (s *Service) continueWaiting(ctx context.Context, id string) (bool, error) 
 		if t.State != Waiting || !strings.HasPrefix(t.Waits, WaitsRoom) || !heldOver(*t) {
 			return "", nil, errStill
 		}
+		storage := waitsForStorage(*t)
 		n, err := s.continueHeld(tx, t, waiting)
-		if err != nil || n == "" {
-			if err == nil {
-				err = errStill
-			}
+		if err != nil {
 			return "", nil, err
+		}
+		if n == "" {
+			if storage && !waitsForStorage(*t) {
+				// Its step done, it waits for room from now: on record, so
+				// that it keeps that place.
+				return TaskState, map[string]any{"from": Waiting, "waits": t.Waits, "by": "dispatcher"}, nil
+			}
+			return "", nil, errStill
 		}
 		next = n
 		return TaskState, map[string]any{"from": Waiting, "next": n, "by": "dispatcher"}, nil
@@ -855,7 +883,7 @@ func (s *Service) continueWaiting(ctx context.Context, id string) (bool, error) 
 		return false, err
 	}
 	s.beginNext(ctx, t, next)
-	return true, nil
+	return next != "", nil
 }
 
 // errStill: nothing to do yet (an act that writes nothing).

@@ -349,6 +349,7 @@ func (s *Service) Grant(ctx context.Context, c message.Caller, session, id strin
 	}
 	var next string
 	var byParent, byMaker bool
+	waiting := s.waitingFor(ctx, id)
 	t, err := s.act(ctx, id, func(tx Tx, t *Task) (string, map[string]any, error) {
 		if Finished(t.State) {
 			return "", nil, fmt.Errorf("%w: task %s is %s", ErrInvalid, t.ID, t.State)
@@ -420,7 +421,7 @@ func (s *Service) Grant(ctx context.Context, c message.Caller, session, id strin
 			return "", nil, fmt.Errorf("%w: task %s is still held: %s", ErrInvalid, t.ID, words)
 		}
 		base := t.HandoverBase
-		n, err := s.continueHeld(tx, t, nil)
+		n, err := s.continueHeld(tx, t, waiting)
 		if err != nil {
 			return "", nil, err
 		}

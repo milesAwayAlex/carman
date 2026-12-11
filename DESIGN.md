@@ -977,14 +977,18 @@ past the second a task or a wake waits for room, never refused, and its
 session is told how long it waited, as for a wait for a place among the
 sessions' pods; the waits are served in one order an agent, by when each
 began (a task's first session from the task's making, the session that
-takes a task over from when it was held for room, a wake from its first
-refusal), wakes of existing sessions and new tasks alike: a start or wake
+takes a task over from when it was held for room once it could go on, a
+wake from its first refusal; a task held for its storage's step waits
+for the step and takes no place), wakes of existing sessions and new
+tasks alike: a start or wake
 takes a place only where the sessions with a pod and the waits before it
 leave one, so a task made, or a wake tried again, as a place frees waits
 behind those that waited first, and tasks waiting before it are then
-started at once rather than at the minute; a held wake not tried again
-for two minutes (its start gone, or waiting for a place in the pool or
-for disk) keeps no place from later waits until it is; a hand-over's next
+started at once rather than at the minute; a held wake, tried each
+second, writes only its first refusal and a try each half minute, and
+one not tried for two minutes (its start gone, or waiting for a place in
+the pool), or held for disk, keeps no place from later waits, waiting
+from its next try; a hand-over's next
 session keeps its task's place, and a compaction, a wrap-up turn, a
 person's wake and an owner's conversation are not held (ADR
 new-room-order); past the first a child is refused with how to go on, and
