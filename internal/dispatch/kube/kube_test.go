@@ -602,7 +602,7 @@ func TestOOM_ASessionsJobEndSaysItsSessionAndMemoryLimit(t *testing.T) {
 
 // TestR10AStorageStepsJobEndSaysItsSession: the end of a Job of the
 // session tiers (a volume Job) names the session it was a step of, apart
-// from a session's own pod (ADR new-copy-notice-once).
+// from a session's own pod (ADR 0143).
 func TestR10AStorageStepsJobEndSaysItsSession(t *testing.T) {
 	f, c := newFakeAPI(t)
 	job := endedJob("copy-0f2b9a6e-1c1d-4e55-9a77-2f4c8d1e0b31-1796956356", "u9", "failed", nil)

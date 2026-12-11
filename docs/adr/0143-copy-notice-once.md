@@ -1,4 +1,4 @@
-# new-copy-notice-once: A session's storage step that keeps failing is told once, and sessions failing the same way in one notice
+# 0143: A session's storage step that keeps failing is told once, and sessions failing the same way in one notice
 
 Status: Proposed (2026-12-11). Amends ADR 0141 (section 3, "Told
 once") and the dispatcher's notices of failed Jobs (ADR 0042, 0096).

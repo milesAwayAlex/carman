@@ -196,7 +196,7 @@ told as before; a Job the dispatcher deletes whole (a storage step's, a
 leftover) is gone before it can fail, and records no end.
 A failed Job of the session tiers (a session's copy to the store,
 restore, archive or forget: a volume Job, labelled with its session) is
-told once per session and kind of failure (ADR new-copy-notice-once): the
+told once per session and kind of failure (ADR 0143): the
 first, with why in session-tier's own words (the line its `fail` writes,
 cut before what restic said, the store's address left out, identifiers
 cut to their start; the cluster's words for a Job the cluster ended), in one
@@ -735,7 +735,7 @@ and forgets (a restore a wake waits for still goes first).
 
 A copy that cannot leave does not hold the place from the rest: a session
 whose copy failed goes after the copies not tried yet. Its failure is
-told from its Job's end, once (below, ADR new-copy-notice-once); the
+told from its Job's end, once (below, ADR 0143); the
 third failure in a row (`cold.failed` with `tries` 3), with the volume's
 size, is told only for a copy whose Jobs' ends were not (one that never
 ended, overdue). A session's pod measures its volume as it ends (a walk of

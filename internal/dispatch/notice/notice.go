@@ -133,7 +133,7 @@ type Given struct {
 	EndedBy string `json:"ended_by_dispatcher,omitempty"`
 	// Once, on one withheld, says why: a session's storage step that
 	// failed the same way was told already, or is told with others in
-	// one notice (ADR new-copy-notice-once). Sessions are those a notice of storage steps
+	// one notice (ADR 0143). Sessions are those a notice of storage steps
 	// names.
 	Once     string   `json:"told_once,omitempty"`
 	Sessions []string `json:"sessions,omitempty"`
@@ -468,7 +468,7 @@ func (n *Notifier) handle(ctx context.Context, r dispatch.Record) error {
 			return n.give(ctx, r, no, giving{window: w.ID, held: true})
 		}
 	}
-	// A session's storage step that failed is told once (ADR new-copy-notice-once).
+	// A session's storage step that failed is told once (ADR 0143).
 	if done, err := n.storageEnded(ctx, r, no, ""); done || err != nil {
 		return err
 	}

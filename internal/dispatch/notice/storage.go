@@ -19,7 +19,7 @@ import (
 // a forget: the Jobs of the session tiers, ADR 0099) that keeps failing
 // is tried again and again, each try a Job that fails the same way. Its
 // failures are told once per session and kind of failure (ADR
-// new-copy-notice-once):
+// 0143):
 //
 //   - A session's first failure of a kind is told with why, in
 //     session-tier's own last line; not at once, but in one notice with
