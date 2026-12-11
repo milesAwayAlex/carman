@@ -145,46 +145,77 @@ var (
 	numbers      = regexp.MustCompile(`[0-9]+(\.[0-9]+)?`)
 )
 
-// stepReason is why a step's Job failed, in session-tier's own last line
-// (its words, not another program's, which stay in the log: ADR 0048),
-// the store's address taken out and identifiers cut to their start; and
-// the kind of failure: those words with numbers and identifiers taken
-// out, or the cluster's words for one that left no line of its own.
-func stepReason(j kube.JobEnded, how string) (reason, kind string) {
-	var lines []string
-	if j.Why != nil {
-		lines = append(strings.Split(j.Why.TerminationMessage, "\n"), j.Why.LogTail...)
+// stepReason is why a step's Job failed: the line session-tier's fail()
+// wrote (its termination message, a line of its own), as far as it is
+// session-tier's own words (what restic said, after "; restic said:",
+// stays in the log: ADR 0048), the store's address taken out and
+// identifiers cut to their start; and the kind of failure: those words
+// with numbers and identifiers taken out. A Job the cluster ended (killed,
+// evicted, at its deadline, never run) or one that did not end through
+// fail() (its exit code not session-tier's 1 or 2) is told by the
+// cluster's words, which are its kind too.
+func stepReason(j kube.JobEnded) (reason, kind string) {
+	cluster := "the Job " + clusterWords(j)
+	w := j.Why
+	if w == nil || w.Killed != "" || w.NeverRan || w.PodReason == "Evicted" || j.Reason == "DeadlineExceeded" ||
+		j.ExitCode == nil || *j.ExitCode != 1 && *j.ExitCode != 2 {
+		return cluster, cluster
 	}
-	for i := len(lines) - 1; i >= 0; i-- {
-		l, ok := strings.CutPrefix(strings.TrimSpace(lines[i]), "session-tier: ")
-		if !ok || strings.TrimSpace(l) == "" {
-			continue
+	said := strings.TrimSpace(w.TerminationMessage)
+	if said == "" && len(w.LogTail) > 0 {
+		said = strings.TrimSpace(w.LogTail[len(w.LogTail)-1])
+	}
+	if k := strings.LastIndexByte(said, '\n'); k >= 0 {
+		said = strings.TrimSpace(said[k+1:])
+	}
+	l, ok := strings.CutPrefix(said, "session-tier: ")
+	if k := strings.Index(l, "; restic said:"); k >= 0 {
+		l = l[:k]
+	}
+	if !ok || strings.TrimSpace(l) == "" {
+		return cluster, cluster
+	}
+	l = storeAddress.ReplaceAllString(l, "(the store)")
+	// The kind: identifiers (hex of six or more with a letter) and
+	// numbers taken out, before the words are cut.
+	kind = hexWord.ReplaceAllStringFunc(uuidShape.ReplaceAllString(l, "ID"), func(s string) string {
+		if !strings.ContainsAny(s, "abcdef") {
+			return s
 		}
-		l = storeAddress.ReplaceAllString(l, "(the store)")
-		// The kind: identifiers (hex of six or more with a letter) and
-		// numbers taken out, before the words are cut.
-		kind = hexWord.ReplaceAllStringFunc(uuidShape.ReplaceAllString(l, "ID"), func(s string) string {
-			if !strings.ContainsAny(s, "abcdef") {
-				return s
-			}
-			return "ID"
-		})
-		kind = numbers.ReplaceAllString(line(kind, 300), "N")
-		l = uuidShape.ReplaceAllStringFunc(l, func(s string) string { return s[:8] })
-		l = longHex.ReplaceAllStringFunc(l, func(s string) string {
-			if !strings.ContainsAny(s, "abcdef") {
-				return s // a number
-			}
-			return s[:8] + "…"
-		})
-		reason = line(l, 300)
-		break
+		return "ID"
+	})
+	kind = numbers.ReplaceAllString(line(kind, 300), "N")
+	l = uuidShape.ReplaceAllStringFunc(l, func(s string) string { return s[:8] })
+	l = longHex.ReplaceAllStringFunc(l, func(s string) string {
+		if !strings.ContainsAny(s, "abcdef") {
+			return s // a number
+		}
+		return s[:8] + "…"
+	})
+	return line(l, 300), kind
+}
+
+// clusterWords is how the cluster says a Job ended: its reason, exit
+// code, the pod's and container's words, a kill.
+func clusterWords(j kube.JobEnded) string {
+	how := j.Reason
+	if j.ExitCode != nil {
+		how += fmt.Sprintf(", exit code %d", *j.ExitCode)
 	}
-	if reason == "" {
-		how = "the Job " + strings.TrimPrefix(how, ", ")
-		return how, how
+	if w := j.Why; w != nil {
+		for _, r := range []string{w.PodReason, w.Termination} {
+			if r != "" && r != j.Reason && kubeWord.MatchString(r) {
+				how += ", " + r
+			}
+		}
+		if w.Killed != "" {
+			how += ", killed for its " + w.Killed
+		}
+		if w.NeverRan {
+			how += ", its container never started"
+		}
 	}
-	return reason, kind
+	return strings.TrimPrefix(how, ", ")
 }
 
 func (n *Notifier) storage(ctx context.Context) (*storageState, error) {
@@ -199,8 +230,10 @@ func (n *Notifier) storage(ctx context.Context) (*storageState, error) {
 // session's failures of that step; a failure is told (its second), held
 // for the next notice of its kind, or withheld. It says whether r was
 // such a Job's end. A failure the dispatcher caused (it ended the Job) is
-// not one.
-func (n *Notifier) storageEnded(ctx context.Context, r dispatch.Record, no Notice) (bool, error) {
+// not one. After, the maintenance window that held it, is for a failure
+// taken in at the window's settling, past the place the state has reached
+// (ADR 0135): its records' IDs are the window's.
+func (n *Notifier) storageEnded(ctx context.Context, r dispatch.Record, no Notice, after string) (bool, error) {
 	if r.Type != kube.TypeJobEnded {
 		return false, nil
 	}
@@ -216,10 +249,15 @@ func (n *Notifier) storageEnded(ctx context.Context, r dispatch.Record, no Notic
 	if err != nil {
 		return true, err
 	}
-	if r.Seq <= st.Applied {
-		return true, nil // taken in, and its record made, before a restart
+	suffix := ""
+	if after == "" {
+		if r.Seq <= st.Applied {
+			return true, nil // taken in, and its record made, before a restart
+		}
+		st.Applied = r.Seq
+	} else {
+		suffix = "/after/" + after
 	}
-	st.Applied = r.Seq
 	now := n.now()
 	st.prune(now)
 	if j.Outcome != "failed" {
@@ -228,11 +266,7 @@ func (n *Notifier) storageEnded(ctx context.Context, r dispatch.Record, no Notic
 		}
 		return true, n.Log.SetMark(ctx, StorageMark, st)
 	}
-	how := j.Reason
-	if j.ExitCode != nil {
-		how += fmt.Sprintf(", exit code %d", *j.ExitCode)
-	}
-	reason, kind := stepReason(j, how)
+	reason, kind := stepReason(j)
 	var g *storageGroup
 	for _, x := range st.Groups {
 		if x.Step == step && x.Kind == kind {
@@ -254,7 +288,7 @@ func (n *Notifier) storageEnded(ctx context.Context, r dispatch.Record, no Notic
 	case s.Told == nil && g.Batch == nil:
 		// The first to be told next: its notice, at the batch's end, is
 		// this event's.
-		g.Batch = &storageEvent{ID: r.ID, Seq: r.Seq, Subject: r.Subject}
+		g.Batch = &storageEvent{ID: r.ID + suffix, Seq: r.Seq, Subject: r.Subject}
 		g.Due = now.Add(StorageWindow)
 		if g.Told != nil {
 			g.Due = now.Add(StorageBatch)
@@ -265,7 +299,7 @@ func (n *Notifier) storageEnded(ctx context.Context, r dispatch.Record, no Notic
 			stepWords(step), short(s.ID), at(g.Due), stepWords(step), TaskID(g.Batch.ID))
 	case s.Again == nil && !j.Ended.Before(s.Since.Add(StorageAgain)):
 		// Six hours of it: the owner needs to act.
-		if err := n.storageTell(ctx, g, storageEvent{ID: r.ID, Seq: r.Seq, Subject: r.Subject}, true, now); err != nil {
+		if err := n.storageTell(ctx, g, storageEvent{ID: r.ID + suffix, Seq: r.Seq, Subject: r.Subject}, true, now); err != nil {
 			return true, err
 		}
 		return true, n.Log.SetMark(ctx, StorageMark, st)
@@ -277,7 +311,7 @@ func (n *Notifier) storageEnded(ctx context.Context, r dispatch.Record, no Notic
 			stepWords(step), short(s.ID), at(*s.Told), at(*s.Again))
 	}
 	// The record first: read again after a restart, the same record.
-	if err := n.give(ctx, r, no, giving{once: why}); err != nil {
+	if err := n.give(ctx, r, no, giving{once: why, suffix: suffix}); err != nil {
 		return true, err
 	}
 	return true, n.Log.SetMark(ctx, StorageMark, st)
@@ -339,7 +373,7 @@ func (n *Notifier) storageTell(ctx context.Context, g *storageGroup, e storageEv
 	for _, s := range g.Sessions {
 		switch {
 		case !again && s.Told == nil:
-		case again && s.Told != nil && s.Again == nil && now.Sub(s.Last) <= StorageAgain+dampSlack:
+		case again && s.Told != nil && s.Again == nil && now.Sub(s.Last) <= StorageAgain+dampSlack && !s.Last.Before(s.Since.Add(StorageAgain)):
 		default:
 			continue
 		}
@@ -421,7 +455,7 @@ func (n *Notifier) storageNotice(g *storageGroup, named []*storageSession, again
 	case "restore":
 		then = " A wake that waited for it is refused, saying why; the next wake tries again."
 	}
-	after := fmt.Sprintf(" Further failures the same way are recorded, not told (dispatcher notices): a session still failing six hours after its first is told once more, and one whose %s succeeds is told afresh if it fails again.", what)
+	after := " Further failures the same way are recorded, not told; told once more if still failing six hours on, afresh after a success."
 	if again {
 		after = " That needs you: what it says, or the store. Nothing more is told of these failures until a session's step succeeds and fails anew."
 	}
@@ -458,26 +492,38 @@ func (n *Notifier) storageNotice(g *storageGroup, named []*storageSession, again
 	return n.fit(no, dispatch.Record{Event: dispatch.Event{Type: kube.TypeJobEnded}})
 }
 
-// storageCold says why the notice of a session's third failed copy in
-// a row (cold.failed) is withheld: its copy's failures are told from its
-// Jobs' ends, once (storageEnded). "" when the notifier has none of them.
-func (n *Notifier) storageCold(ctx context.Context, r dispatch.Record) (string, error) {
+// storageCold gives the notice of a session's third failed copy in a
+// row (cold.failed, ADR 0141): withheld when its copy's failures are told
+// from its Jobs' ends (storageEnded), told otherwise. One the state has
+// passed (read again after a restart) was given already. It says whether
+// r was a cold.failed.
+func (n *Notifier) storageCold(ctx context.Context, r dispatch.Record, no Notice) (bool, error) {
 	if r.Type != TypeColdFailed {
-		return "", nil
+		return false, nil
 	}
 	st, err := n.storage(ctx)
 	if err != nil {
-		return "", err
+		return true, err
 	}
+	if r.Seq <= st.Applied {
+		return true, nil
+	}
+	st.Applied = r.Seq
+	why := ""
 	for _, g := range st.Groups {
 		s := g.session(r.Subject)
 		if g.Step != "copy" || s == nil {
 			continue
 		}
 		if s.Told == nil {
-			return fmt.Sprintf("the copy of session %s failed, and is told from its Job's end at %s", short(r.Subject), at(g.Due)), nil
+			why = fmt.Sprintf("the copy of session %s failed, and is told from its Job's end at %s", short(r.Subject), at(g.Due))
+		} else {
+			why = fmt.Sprintf("the copy of session %s failed, and was told from its Job's end at %s", short(r.Subject), at(*s.Told))
 		}
-		return fmt.Sprintf("the copy of session %s failed, and was told from its Job's end at %s", short(r.Subject), at(*s.Told)), nil
+		break
 	}
-	return "", nil
+	if err := n.give(ctx, r, no, giving{once: why}); err != nil {
+		return true, err
+	}
+	return true, n.Log.SetMark(ctx, StorageMark, st)
 }

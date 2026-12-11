@@ -121,6 +121,16 @@ func (n *Notifier) settle(ctx context.Context) error {
 				continue
 			}
 			no, ok := n.Compose(ctx, h.Record)
+			// A session's storage step is told once, as out of a window
+			// (ADR new-copy-notice-once).
+			if ok && !h.Missing {
+				if done, err := n.storageEnded(ctx, h.Record, no, w.ID); err != nil {
+					return err
+				} else if done {
+					told = append(told, h.Event)
+					continue
+				}
+			}
 			if h.Missing {
 				title := h.Title
 				if title == "" {
