@@ -61,6 +61,9 @@ type Service struct {
 	// tier pod or held) at once (5 when zero). Past it a new task waits
 	// for room, and a wake is not started yet.
 	MaxLive int
+	// MaxLiveOf is, for an agent whose entry sets one (maxLive), its own
+	// number of sessions with a pod at once, in place of MaxLive.
+	MaxLiveOf map[string]int
 	// MessageBudget is the budget, in weighted tokens, of a task the
 	// dispatcher makes of a message, and of any task made by anyone but
 	// the owner that names none and has no parent's to draw on (20M when
@@ -251,11 +254,16 @@ func (s *Service) warnAt() int {
 	return 80
 }
 
-func (s *Service) maxLive() int {
-	if s.MaxLive > 0 {
-		return s.MaxLive
+// maxLive is how many sessions of the agent may hold a pod at once, and
+// the setting that says so: its entry's maxLive, or sessions.maxLive.
+func (s *Service) maxLive(agent string) (int, string) {
+	if n := s.MaxLiveOf[agent]; n > 0 {
+		return n, "maxLive on its entry"
 	}
-	return 5
+	if s.MaxLive > 0 {
+		return s.MaxLive, "sessions.maxLive"
+	}
+	return 5, "sessions.maxLive"
 }
 
 func (s *Service) followUpBudget() int64 {
@@ -282,10 +290,11 @@ func (s *Service) full(live []Session, agent, except string) string {
 			n++
 		}
 	}
-	if n < s.maxLive() {
+	limit, by := s.maxLive(agent)
+	if n < limit {
 		return ""
 	}
-	return fmt.Sprintf("agent %s has %d sessions with a pod, as many as the installation lets it at once (sessions.maxLive: %d)", agent, n, s.maxLive())
+	return fmt.Sprintf("agent %s has %d sessions with a pod, as many as the installation lets it at once (%s: %d)", agent, n, by, limit)
 }
 
 // Room says whether a session of a task of the agent's may have a pod

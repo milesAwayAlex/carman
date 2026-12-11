@@ -609,6 +609,21 @@ if command -v helm >/dev/null; then
     grep -A1 -F 'DISPATCHER_SESSION_HARD_PER_TASK' <<<"$out" | grep -F 'value: "1"' >/dev/null || { echo "a task's own child on the strongest model is not 1 as shipped" >&2; exit 1; }
     "${full[@]}" --set sessions.hardChildren=0 --set-json 'agents=[{"name":"w","tools":"all","lifecycle":"sessions"}]' | grep -A1 -F 'DISPATCHER_SESSION_HARD_PER_TASK' | grep -F 'value: "0"' >/dev/null ||
         { echo "sessions.hardChildren: 0 is not handed over as none" >&2; exit 1; }
+    # An agent's own maxLive, on a lifecycle agent's entry only, a whole
+    # number from 1; none set, the variable is not written.
+    out="$("${full[@]}" --set-json 'agents=[{"name":"w","tools":"all","lifecycle":"sessions","maxLive":5},{"name":"x","tools":"all","lifecycle":"attended","maxLive":8},{"name":"v","tools":"all","lifecycle":"sessions"}]')"
+    grep -A1 -F 'name: DISPATCHER_SESSION_MAX_LIVE_OF' <<<"$out" | grep -F 'value: "{\"w\":5,\"x\":8}"' >/dev/null ||
+        { echo "the chart does not hand the dispatcher each agent's own maxLive" >&2; exit 1; }
+    if "${full[@]}" --set-json 'agents=[{"name":"w","tools":"all","lifecycle":"sessions"}]' | grep -F 'name: DISPATCHER_SESSION_MAX_LIVE_OF' >/dev/null; then
+        echo "the chart writes agents' own maxLive where no entry sets one" >&2
+        exit 1
+    fi
+    for bad in '[{"name":"w","routines":["x"],"maxLive":3}]' '[{"name":"w","lifecycle":"sessions","maxLive":0}]' '[{"name":"w","lifecycle":"sessions","maxLive":2.5}]' '[{"name":"w","interactive":true,"lifecycle":"sessions","maxLive":3}]'; do
+        if "${full[@]}" --set-json "agents=$bad" >/dev/null 2>&1; then
+            echo "the chart takes a maxLive it should refuse: $bad" >&2
+            exit 1
+        fi
+    done
     for bad in '[{"name":"w","routines":["x"],"hardChildren":1}]' '[{"name":"w","lifecycle":"sessions","hardChildren":0}]' '[{"name":"w","lifecycle":"sessions","hardChildren":1.5}]'; do
         if "${full[@]}" --set-json "agents=$bad" >/dev/null 2>&1; then
             echo "the chart takes a hardChildren it should refuse: $bad" >&2
