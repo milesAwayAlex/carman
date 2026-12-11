@@ -1,4 +1,4 @@
-# new-timed-sent: A message at a time is sent as the session that asked for it, whatever its pod; one that cannot be sent holds no other back
+# 0144: A message at a time is sent as the session that asked for it, whatever its pod; one that cannot be sent holds no other back
 
 Status: Proposed (2026-12-11). Amends ADR 0074 ("Sent as an ordinary
 message, at the time").
