@@ -1,4 +1,4 @@
-# NNNN: A cold copy leaves installed dependencies out
+# new-cold-exclude: A cold copy leaves installed dependencies out
 
 Status: Proposed (2026-12-10). Amends ADR 0099's consequence that a cold
 session comes back whole: it comes back without the directories
@@ -22,7 +22,8 @@ checkout, transcripts and notes) is about a gigabyte.
 
 Installed dependencies are what an install makes again from the
 checkout's lockfile and the registry; they are not the session's work.
-The archive (ADR 0099) already drops them as files a repository ignores.
+The archive (ADR 0099) already drops them where a repository ignores
+them, as most do; it kept one in no repository, or not ignored, whole.
 
 ## Decision
 
@@ -37,12 +38,20 @@ The archive (ADR 0099) already drops them as files a repository ignores.
 - A restore removes those empty directories (an empty `node_modules`
   reads as installed to a check that only looks for the directory) and
   writes `cold-copy-left-out.txt` at the volume's root: a comment naming
-  the rule, then each path left out.
+  the rule, then each path left out, relative to the root. The archive's
+  first step does the same to the cold copy it reduces, so that the file
+  is in the archive (which keeps no empty directory, and whose list of
+  ignored files comes from git, which does not list an empty one) and a
+  session woken from it is told too.
 - The next turn the woken session runs (its pod's first, whatever woke
   it) is told that its volume came back without them, which ones, and to
   run its install again before it builds, tests or runs anything there;
-  then the file is marked told, so that it is said once. A resumed
-  session's words for a cold restore say the same.
+  the file is marked told once that turn has run (not if the harness
+  failed to start it), so that it is said once. A resumed session's
+  words for a cold restore say the same.
+- A cold copy says in its Job's log how many such directories it left
+  out, and their files and bytes, so that a size that surprises can be
+  seen.
 - An empty `sessions.coldExclude` copies volumes whole, as before.
 
 ## Consequences

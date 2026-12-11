@@ -2,6 +2,7 @@ package supervisor
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -395,7 +396,8 @@ func TestTheTurnAfterARestoreIsToldWhatWasLeftOut(t *testing.T) {
 	if len(turns) != 1 {
 		t.Fatalf("turns = %+v", turns)
 	}
-	for _, w := range []string{"left out its installed dependencies (3 directories: .pnpm-store, work/spare/lib/node_modules, work/spare/node_modules;",
+	for _, w := range []string{"left out its installed dependencies (3 directories: " + filepath.Join(s.Dir, ".pnpm-store") + ", " +
+		filepath.Join(s.Dir, "work/spare/lib/node_modules") + ", " + filepath.Join(s.Dir, "work/spare/node_modules") + ";",
 		"Run the install again", filepath.Join(s.Dir, LeftOutFile), "go on"} {
 		if !strings.Contains(turns[0].Prompt, w) {
 			t.Errorf("the turn after a restore is not told %q: %s", w, turns[0].Prompt)
@@ -410,5 +412,33 @@ func TestTheTurnAfterARestoreIsToldWhatWasLeftOut(t *testing.T) {
 	// Nothing left out, nothing said.
 	if w := leftOutWords(t.TempDir()); w != "" {
 		t.Errorf("a volume with no file is told: %s", w)
+	}
+}
+
+// A turn that was given what was left out and did not run (the harness
+// failed to start) does not mark it told: the next pod's turn is told.
+func TestWhatWasLeftOutIsToldAgainIfTheTurnDidNotRun(t *testing.T) {
+	s, d, h := newSupervisor(t, runner.Woken)
+	p := filepath.Join(s.Dir, "projects", "-session-work", sid+".jsonl")
+	os.MkdirAll(filepath.Dir(p), 0o750)
+	os.WriteFile(p, []byte("{}\n"), 0o640)
+	if err := os.WriteFile(filepath.Join(s.Dir, LeftOutFile), []byte("# left out\nwork/app/node_modules\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	h.refuse = errors.New("the harness could not be started")
+	d.send(message.Message{ID: "m1", From: "agent/director", Body: "go on"})
+	select {
+	case err := <-run(t, s):
+		if err == nil || !strings.Contains(err.Error(), "could not be started") {
+			t.Fatalf("the pod's end: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the pod did not end")
+	}
+	if turns := h.all(); len(turns) != 1 || !strings.Contains(turns[0].Prompt, filepath.Join(s.Dir, "work/app/node_modules")) {
+		t.Fatalf("the first turn was not given what was left out: %+v", turns)
+	}
+	if w := leftOutWords(s.Dir); w == "" {
+		t.Fatal("marked told by a turn that did not run")
 	}
 }

@@ -393,6 +393,33 @@ for s in json.load(sys.stdin) or []:
             print(" ".join(names))'
 }
 
+# Removes the directories NAMES (names, separated by spaces) that a cold
+# copy kept empty under DIR, restored from it: an install's to fill again
+# (an empty one reads as installed to a check that looks for the
+# directory). If it removed any, cold-copy-left-out.txt at DIR names them,
+# relative to DIR, for the woken session to be told; else it is left as it
+# is. Nothing for no NAMES.
+left_out() {  # DIR NAMES
+    [ -n "$2" ] || return 0
+    python3 -I - "$1" "$2" <<'PY'
+import os, sys
+root, names = sys.argv[1], set(sys.argv[2].split())
+gone = []
+for d, dirs, files in os.walk(root):
+    for x in sorted(dirs):
+        p = os.path.join(d, x)
+        if x in names and not os.path.islink(p) and not os.listdir(p):
+            os.rmdir(p)
+            gone.append(os.path.relpath(p, root))
+    dirs[:] = [x for x in dirs if os.path.isdir(os.path.join(d, x))]
+if gone:
+    with open(os.path.join(root, "cold-copy-left-out.txt"), "w") as f:
+        f.write("# Left out of this session's cold copy, and not restored (sessions.coldExclude: %s):\n"
+                "# run the install again (pnpm install, npm ci, or the project's own) where they are needed.\n" % " ".join(sorted(names)))
+        f.write("".join(g + "\n" for g in sorted(gone)))
+PY
+}
+
 # What a directory holds, one line a thing in a stable order: a directory,
 # a link and where it points, a file with its mode, size and SHA-256; with
 # "shape", without what a link points to or a file's SHA-256, as listed()
@@ -471,6 +498,25 @@ keep() {  # COPY TIER DIR
     if [ "$2" = cold ] && [ -n "$exclude" ]; then
         skip="$exclude" tags="$tags,excluded=$(printf '%s' "$exclude" | tr ' ' ':')"
         for n in $exclude; do excl="$excl --exclude=$n/*"; done
+        # Said in the Job's log, so that a size left out that surprises
+        # (work kept in such a directory) can be seen.
+        python3 -I - "$3" "$exclude" <<'PY' >&2 || true
+import os, sys
+root, names = sys.argv[1], set(sys.argv[2].split())
+dirs_n = files = size = 0
+for d, dirs, fs in os.walk(root):
+    for x in [x for x in dirs if x in names and not os.path.islink(os.path.join(d, x))]:
+        dirs.remove(x)
+        dirs_n += 1
+        for dd, _, ff in os.walk(os.path.join(d, x)):
+            for f in ff:
+                try:
+                    size += os.lstat(os.path.join(dd, f)).st_size
+                    files += 1
+                except OSError:
+                    pass
+print("session-tier: the cold copy leaves out what %d directories named %s hold: %d files, %d bytes" % (dirs_n, " or ".join(sorted(names)), files, size))
+PY
     fi
     if [ -z "$snap" ]; then
         # shellcheck disable=SC2086 # the exclusions: words checked to be names, not globbed (set -f)
@@ -817,28 +863,9 @@ restore)
     bytes="$(awk '$1 == "f" {n += $4} END {print n + 0}' "$work/here")"
     rm -rf "$work"
     # The directories a cold copy kept empty go, an install's to fill
-    # again (a directory there says it is installed, to some), and the
-    # volume's root names them, for the woken session to be told.
+    # again, and the volume's root names them, for the woken session.
     left="$(excluded_of "$snap")" || fail "the repository cannot be read"
-    if [ -n "$left" ]; then
-        python3 -I - "$dir" "$left" <<'PY' || fail_own "the directories the copy left out could not be named"
-import os, sys
-root, names = sys.argv[1], set(sys.argv[2].split())
-gone = []
-for d, dirs, files in os.walk(root):
-    for x in sorted(dirs):
-        p = os.path.join(d, x)
-        if x in names and not os.path.islink(p) and not os.listdir(p):
-            os.rmdir(p)
-            gone.append(os.path.relpath(p, root))
-    dirs[:] = [x for x in dirs if os.path.isdir(os.path.join(d, x))]
-if gone:
-    with open(os.path.join(root, "cold-copy-left-out.txt"), "w") as f:
-        f.write("# Left out of this session's cold copy, and not restored (sessions.coldExclude: %s):\n"
-                "# run the install again (pnpm install, npm ci, or the project's own) where they are needed.\n" % " ".join(sorted(names)))
-        f.write("".join(g + "\n" for g in sorted(gone)))
-PY
-    fi
+    left_out "$dir" "$left" || fail_own "the directories the copy left out could not be named"
     said "{\"copy\":\"$copy\",\"snapshot\":\"$snap\",\"files\":$files,\"bytes\":$bytes}"
     ;;
 archive-fetch)
@@ -850,6 +877,11 @@ archive-fetch)
         [ -n "$src" ] || fail "no copy of $session is tagged copy=$from"
         mkdir "$scratch/whole"
         restic restore --quiet "$src" --target "$scratch/whole" >/dev/null || fail "restic did not restore $src"
+        # What the cold copy left out is named in the archive, as at a
+        # restore: an archive drops what repositories ignore, and git does
+        # not list an empty ignored directory.
+        left="$(excluded_of "$src")" || fail "the repository cannot be read"
+        left_out "$scratch/whole" "$left" || fail_own "the directories the copy left out could not be named"
         echo "session-tier: fetched $src to be reduced"
     else
         echo "session-tier: $to is kept already; nothing to fetch"

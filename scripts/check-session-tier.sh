@@ -13,7 +13,7 @@
 # not started, one restored in part
 # never taken as whole; two tries' snapshots of one copy taken as the
 # newest; dependency directories left out of a cold copy and named where
-# it is restored; the Job's time counted from its start; and a failure's
+# it is restored or archived; the Job's time counted from its start; and a failure's
 # reason said, with no credential. Needs restic, python3 and git.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -225,7 +225,9 @@ echo x > "$xv/work/app/node_modules/.bin/tool" && echo y > "$xv/work/app/node_mo
     echo s > "$xv/.pnpm-store/v10/files/00/abc" && echo 'a file' > "$xv/work/file-named/node_modules" &&
     ln -s ../app/node_modules "$xv/work/lib/linked" && mkdir "$xv/work/lib/vendor" && ln -s ../app/src "$xv/work/lib/vendor/node_modules"
 if SESSION_COLD_EXCLUDE='node_modules a/b' quiet tier copy "$x" "$x-c1" "$xv"; then fail "a SESSION_COLD_EXCLUDE that names a path was taken"; fi
-xout="$(SESSION_COLD_EXCLUDE='node_modules .pnpm-store' tier copy "$x" "$x-c1" "$xv")" || fail "a copy that leaves dependencies out was not kept"
+xout="$(SESSION_COLD_EXCLUDE='node_modules .pnpm-store' tier copy "$x" "$x-c1" "$xv" 2> "$t/xc.err")" || fail "a copy that leaves dependencies out was not kept: $(tail -n 2 "$t/xc.err")"
+grep -q '^session-tier: the cold copy leaves out what 3 directories named .pnpm-store or node_modules hold: 5 files, 10 bytes$' "$t/xc.err" ||
+    fail "the copy does not say what it leaves out: $(cat "$t/xc.err")"
 xsnap="$(echo "$xout" | python3 -c 'import json,sys; print(json.load(sys.stdin)["snapshot"])')"
 restic -r "$t/repo" snapshots --json --tag "excluded=node_modules:.pnpm-store" | grep -q "\"$xsnap" ||
     fail "the copy is not tagged with what it left out"
@@ -251,7 +253,16 @@ diff -r --no-dereference -x node_modules -x .pnpm-store -x cold-copy-left-out.tx
 # A copy that left nothing out restores with no such file.
 tier restore "$s" "$s-c1" "$t/whole" >/dev/null && [ ! -e "$t/whole/cold-copy-left-out.txt" ] || fail "a whole copy's restore names something left out"
 rm -rf "$t/whole" "$t/xr"
-restic -r "$t/repo" forget -q "$xsnap" || fail "the dependency check's copy was not forgotten"
+# Archived, the copy's left-out directories are named in the archive, for
+# the session woken from it (an archive keeps no empty directory, and git
+# does not list an empty ignored one).
+xa="$(archive_steps "$x" "$xsnap" "$x-a1")" || fail "the copy that left dependencies out was not archived"
+xasnap="$(echo "$xa" | python3 -c 'import json,sys; print(json.load(sys.stdin)["snapshot"])')"
+tier restore "$x" "$x-a1" "$t/xa" >/dev/null || fail "the archive of a copy that left dependencies out cannot be restored"
+[ "$(sed '/^#/d' "$t/xa/cold-copy-left-out.txt" | tr '\n' ' ')" = ".pnpm-store work/app/node_modules work/lib/node_modules " ] ||
+    fail "the archive does not name what its cold copy left out: $(cat "$t/xa/cold-copy-left-out.txt" 2>&1)"
+rm -rf "$t/xa"
+restic -r "$t/repo" forget -q "$xasnap" || fail "the dependency check's archive was not forgotten"
 
 # A second round's cold copy forgets the one it replaces once it reads back,
 # waiting for a lock the nightly backup holds (review S7): without the wait
@@ -623,4 +634,4 @@ if BACKUP_STUCK_REQUEST=0s quiet tier list "$k" || BACKUP_STUCK_REQUEST=soon qui
     env -i PATH="$t/nobody:$PATH" RESTIC_PASSWORD=x BACKUP_REPOSITORY="$t/repo" BACKUP_STUCK_REQUEST=soon sh "$t/backup-state" list >/dev/null 2>&1; then
     fail "a BACKUP_STUCK_REQUEST that is no duration was taken"
 fi
-echo "check-session-tier: copies, restores, archives and forgets as the reconciler needs; the archive runs nothing a repository names; a lock is waited for within the Job's time, a stale one removed; a read-back restores the copy whole or fails, the next try reads it back only, one with no room on the disk is not started; dependency directories are left out of a cold copy and named where it is restored; a failure says why; restic opens few connections to the store, kept alive, and tries a request stuck on it again on a new connection"
+echo "check-session-tier: copies, restores, archives and forgets as the reconciler needs; the archive runs nothing a repository names; a lock is waited for within the Job's time, a stale one removed; a read-back restores the copy whole or fails, the next try reads it back only, one with no room on the disk is not started; dependency directories are left out of a cold copy, said in its log, and named where it is restored or archived; a failure says why; restic opens few connections to the store, kept alive, and tries a request stuck on it again on a new connection"

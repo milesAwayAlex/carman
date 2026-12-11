@@ -68,6 +68,16 @@ for first in run-routine usage-reading agent-session agent-resume backup-state w
         { echo "deploy/agent/$first is a pod's first command and does not wait for the network to know the pod (agent_setup, or dispatcher ready)" >&2; exit 1; }
 done
 grep -q 'dispatcher ready' deploy/agent/agent-env || { echo "agent_setup does not wait for the network to know the pod" >&2; exit 1; }
+# An ADR is headed with its own number; one waiting for it
+# (docs/adr/new-SLUG.md) with "new-SLUG", which scripts/adr-number.sh
+# rewrites at the merge, not a placeholder it leaves as it is.
+for adr in docs/adr/[0-9]*.md docs/adr/new-*.md; do
+    [ -e "$adr" ] || continue
+    name="$(basename "$adr" .md)"
+    case "$name" in new-*) id="$name" ;; *) id="${name%%-*}" ;; esac
+    head -n 1 "$adr" | grep -q -E "^# (ADR )?$id[:.] " ||
+        { echo "$adr is headed \"$(head -n 1 "$adr")\", not with $id (docs/adr: a new ADR is headed \"# new-SLUG: \")" >&2; exit 1; }
+done
 # A routine's questions for the owner (R10): run-routine tells the owner of
 # what is under the heading "Question(s) for the owner", as cmem
 # routine-questions reads it, failing toward sending; a report that says it

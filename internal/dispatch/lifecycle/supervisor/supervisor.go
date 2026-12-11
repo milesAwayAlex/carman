@@ -158,8 +158,10 @@ type Supervisor struct {
 	waited     string
 	waitedTold bool
 	// leftOut is what the next turn is told of the dependency directories
-	// a cold copy left out of the volume it was restored from.
-	leftOut string
+	// a cold copy left out of the volume it was restored from; leftOutTold
+	// that the turn being given was told, to be marked once it has run.
+	leftOut     string
+	leftOutTold bool
 	// firstWait is how long the pod's first idle wait lasts at least: a
 	// pod woken for a person waits for him longer than its grace.
 	firstWait time.Duration
@@ -622,9 +624,18 @@ func (s *Supervisor) turn(ctx context.Context, prompt string, answer []string) (
 	t := Turn{Session: s.Session, Resume: resume, Prompt: prompt, Model: p.Model, Effort: p.Effort,
 		Budget: s.Budget, Flags: s.flags, Cwd: s.cwd(), Name: s.reply.Task.SessionName(),
 		Started: func(pid int) { s.mu.Lock(); s.harness = pid; s.mu.Unlock() }}
+	leftOut := s.leftOutTold
+	s.leftOutTold = false
 	s.turnRuns(true)
 	res, err := s.Harness.Turn(ctx, t)
 	s.turnRuns(false)
+	// What was left out of the volume is told once: marked when the turn
+	// it was given to has run, and given again to the next one if not.
+	if leftOut && err == nil {
+		markLeftOutTold(s.Dir, s.logf)
+	} else if leftOut {
+		s.leftOut = leftOutWords(s.Dir)
+	}
 	actx := context.WithoutCancel(ctx)
 	body, failed := strings.TrimSpace(res.Result), res.Failed
 	if err != nil {
@@ -812,8 +823,7 @@ func (s *Supervisor) prompt(first bool, msgs message.Taken) string {
 	}
 	if s.leftOut != "" {
 		b.WriteString(s.leftOut + "\n\n")
-		s.leftOut = ""
-		markLeftOutTold(s.Dir, s.logf)
+		s.leftOut, s.leftOutTold = "", true
 	}
 	// A turn given here is headless: of the owner's conversation, every
 	// one is told he is not there (ADR 0118).

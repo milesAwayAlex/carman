@@ -142,6 +142,8 @@ type fakeHarness struct {
 	withCtx func(context.Context, Turn)
 	// fail: the turns end failed, as an error of the model's API.
 	fail bool
+	// refuse: the turns do not run, the harness failing to start.
+	refuse error
 	// missing: what set-up says it could not install.
 	missing []string
 }
@@ -154,6 +156,9 @@ func (h *fakeHarness) Turn(ctx context.Context, t Turn) (TurnResult, error) {
 	h.mu.Lock()
 	h.turns = append(h.turns, t)
 	h.mu.Unlock()
+	if h.refuse != nil {
+		return TurnResult{}, h.refuse
+	}
 	if h.during != nil {
 		h.during(t)
 	}

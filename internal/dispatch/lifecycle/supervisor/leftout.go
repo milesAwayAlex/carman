@@ -10,9 +10,10 @@ import (
 
 // LeftOutFile is where, at the root of a session's volume, a restore from
 // a cold copy names the directories the copy left out (sessions.coldExclude:
-// installed dependencies), one path a line, its comments starting "#"
-// (deploy/agent/session-tier writes it). The next turn the session runs is
-// told to install them again, once: the file is then marked told, and a
+// installed dependencies), one path a line relative to that root, its
+// comments starting "#" (deploy/agent/session-tier writes it, at a restore
+// and into an archive). The next turn the session runs is told to install
+// them again, once: the file is marked told when that turn has run, and a
 // later restore writes it anew.
 const LeftOutFile = "cold-copy-left-out.txt"
 
@@ -33,7 +34,7 @@ func leftOutWords(dir string) string {
 			return ""
 		}
 		if l != "" && !strings.HasPrefix(l, "#") {
-			paths = append(paths, l)
+			paths = append(paths, filepath.Join(dir, l))
 		}
 	}
 	if len(paths) == 0 {
@@ -43,8 +44,8 @@ func leftOutWords(dir string) string {
 	if len(shown) > 8 {
 		shown, more = shown[:8], fmt.Sprintf(", and %d more", len(paths)-8)
 	}
-	return fmt.Sprintf("Your volume was restored from a cold copy that left out its installed dependencies (%d directories: %s%s; all in %s). "+
-		"Run the install again (pnpm install, npm ci, or the project's own) in a checkout before you build, test or run anything there.",
+	return fmt.Sprintf("Your volume was restored from a cold copy (or from an archive made of one) that left out its installed dependencies (%d directories: %s%s; all in %s). "+
+		"Run the install again (pnpm install, npm ci, or the project's own) where they are needed before you build, test or run anything there.",
 		len(paths), strings.Join(shown, ", "), more, filepath.Join(dir, LeftOutFile))
 }
 
