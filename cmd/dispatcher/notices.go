@@ -151,6 +151,12 @@ func noticeLine(r api.Record) string {
 	if g.Damped != "" {
 		line += " (withheld as " + g.Damped + ")"
 	}
+	if g.Once != "" {
+		line += " (withheld: " + g.Once + ")"
+	}
+	if len(g.Sessions) > 1 {
+		line += fmt.Sprintf(" (%d sessions)", len(g.Sessions))
+	}
 	return line
 }
 

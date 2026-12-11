@@ -131,6 +131,12 @@ type Given struct {
 	// itself: the dispatcher ended it on purpose, for this cause (its
 	// job.ended's ended_by_dispatcher).
 	EndedBy string `json:"ended_by_dispatcher,omitempty"`
+	// Once, on one withheld, says why: a session's storage step that
+	// failed the same way was told already, or is told with others in
+	// one notice (ADR new-copy-notice-once). Sessions are those a notice of storage steps
+	// names.
+	Once     string   `json:"told_once,omitempty"`
+	Sessions []string `json:"sessions,omitempty"`
 }
 
 // Called is a call of the installation's notify-owner as the log keeps it
@@ -413,6 +419,9 @@ func (n *Notifier) Pass(ctx context.Context) error {
 			break
 		}
 	}
+	if err := n.storageDue(ctx); err != nil {
+		return err
+	}
 	return n.settle(ctx)
 }
 
@@ -441,7 +450,9 @@ func (n *Notifier) handle(ctx context.Context, r dispatch.Record) error {
 	}
 	no, ok := n.Compose(ctx, r)
 	if !ok {
-		return nil
+		// A step's success is taken in, for its failures to be told again.
+		_, err := n.storageEnded(ctx, r, no)
+		return err
 	}
 	// A Job the dispatcher ended on purpose is not told as a failure: its
 	// notice is withheld, with the cause, unless the dispatcher asked that
@@ -457,6 +468,16 @@ func (n *Notifier) handle(ctx context.Context, r dispatch.Record) error {
 			return n.give(ctx, r, no, giving{window: w.ID, held: true})
 		}
 	}
+	// A session's storage step that failed is told once (ADR new-copy-notice-once).
+	if done, err := n.storageEnded(ctx, r, no); done || err != nil {
+		return err
+	}
+	if why, err := n.storageCold(ctx, r); why != "" || err != nil {
+		if err != nil {
+			return err
+		}
+		return n.give(ctx, r, no, giving{once: why})
+	}
 	return n.give(ctx, r, no, giving{})
 }
 
@@ -466,6 +487,12 @@ type giving struct {
 	window  string
 	held    bool
 	endedBy string
+	// once withholds it as told already, saying so (a session's storage
+	// step); sessions are those a notice of storage steps names, and
+	// suffix ends its ID, beside the event's (its second notice).
+	once     string
+	sessions []string
+	suffix   string
 }
 
 // endedBy is the cause for which the dispatcher ended the Job a job.ended
@@ -501,15 +528,17 @@ func (n *Notifier) give(ctx context.Context, r dispatch.Record, no Notice, how g
 	if how.window != "" && !how.held {
 		id += "/after/" + how.window
 	}
+	id += how.suffix
 	given.EndedBy = how.endedBy
+	given.Once, given.Sessions = how.once, how.sessions
 	// A notice a window holds, or tells after its grace, is not damped,
 	// nor one withheld as its Job was ended by the dispatcher.
-	if how.window == "" && how.endedBy == "" {
+	if how.window == "" && how.endedBy == "" && how.once == "" && how.sessions == nil {
 		if given.Damped, err = n.damped(ctx, r); err != nil {
 			return err
 		}
 	}
-	if !n.Enabled || how.held || given.Damped != "" || given.EndedBy != "" {
+	if !n.Enabled || how.held || given.Damped != "" || given.EndedBy != "" || given.Once != "" {
 		data, _ := json.Marshal(given)
 		return n.Log.Emit(ctx, dispatch.Event{ID: TypeWithheld + "/" + id, Type: TypeWithheld, Source: Source, Subject: r.Subject, Data: data})
 	}

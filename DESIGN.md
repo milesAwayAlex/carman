@@ -194,6 +194,23 @@ the Job's end is told to the owner as ended by the dispatcher, with the
 cause. A Job that fails of itself, its pod's own deadline included, is
 told as before; a Job the dispatcher deletes whole (a storage step's, a
 leftover) is gone before it can fail, and records no end.
+A failed Job of the session tiers (a session's copy to the store,
+restore, archive or forget: a volume Job, labelled with its session) is
+told once per session and kind of failure (ADR new-copy-notice-once): the
+first, with why in session-tier's own last line (the store's address and
+another program's words left out, identifiers cut to their start), in one
+notice with the other sessions whose step fails the same way within ten
+minutes of the first of a kind, or within an hour once that kind was told;
+further failures of the same session the same way are recorded as
+`notice.withheld` with why (`told_once`) and not sent. A session told of
+whose step fails again six hours or more after its first failure is told
+once more, of high importance, with every other session of that kind
+still failing and not yet told twice: it needs the owner. Then nothing,
+until the session's step succeeds (forgotten: a later failure is told
+afresh) or has not failed for twelve hours (woken, or the copies paused).
+The kind is the line with its numbers and identifiers taken out, or the
+cluster's words for a Job that left none. What was told is kept in the
+mark `notices.storage`.
 The notice of a failed Job that ran a lifecycle session's pod
 says why it ended (killed for memory at its limit, evicted) and that the
 session, if it was in a turn or had commands running, is woken again and
@@ -714,9 +731,11 @@ tiers give copies, which free the node, the store's place before archives
 and forgets (a restore a wake waits for still goes first).
 
 A copy that cannot leave does not hold the place from the rest: a session
-whose copy failed goes after the copies not tried yet, and its third
-failure in a row (`cold.failed` with `tries` 3) is told once, with the
-volume's size. A session's pod measures its volume as it ends (a walk of
+whose copy failed goes after the copies not tried yet. Its failure is
+told from its Job's end, once (below, ADR new-copy-notice-once); the
+third failure in a row (`cold.failed` with `tries` 3), with the volume's
+size, is told only for a copy whose Jobs' ends were not (one that never
+ended, overdue). A session's pod measures its volume as it ends (a walk of
 `/session` as du counts it, 20 seconds at most, five when the pod is
 being stopped) and reports it with `hot`; the record keeps it
 (`VolumeBytes`, `VolumeMeasured`), and task show and the list name the size

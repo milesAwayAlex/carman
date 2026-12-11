@@ -25,6 +25,7 @@ type fakeLog struct {
 	recs      []dispatch.Record
 	submitted []dispatch.TaskSpec
 	mark      []byte
+	marks     map[string][]byte
 }
 
 func (f *fakeLog) add(typ, subject string, data any) {
@@ -51,14 +52,26 @@ func (f *fakeLog) Emit(_ context.Context, e dispatch.Event) error {
 	f.recs = append(f.recs, dispatch.Record{Seq: int64(len(f.recs) + 1), Event: e})
 	return nil
 }
-func (f *fakeLog) Mark(_ context.Context, _ string, v any) (bool, error) {
-	if f.mark == nil {
+func (f *fakeLog) Mark(_ context.Context, name string, v any) (bool, error) {
+	m := f.mark
+	if name != MarkName {
+		m = f.marks[name]
+	}
+	if m == nil {
 		return false, nil
 	}
-	return true, json.Unmarshal(f.mark, v)
+	return true, json.Unmarshal(m, v)
 }
-func (f *fakeLog) SetMark(_ context.Context, _ string, v any) error {
-	f.mark, _ = json.Marshal(v)
+func (f *fakeLog) SetMark(_ context.Context, name string, v any) error {
+	b, _ := json.Marshal(v)
+	if name == MarkName {
+		f.mark = b
+		return nil
+	}
+	if f.marks == nil {
+		f.marks = map[string][]byte{}
+	}
+	f.marks[name] = b
 	return nil
 }
 func (f *fakeLog) Last(context.Context, string, int) ([]dispatch.Record, error) {

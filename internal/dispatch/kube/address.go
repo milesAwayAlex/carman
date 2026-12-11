@@ -144,6 +144,10 @@ func (a *Addresses) find(ip string) (message.Caller, bool) {
 const (
 	LabelSession   = "session"
 	LabelLifecycle = "lifecycle"
+	// LifecycleVolumeJob is the lifecycle label of a Job the session tiers
+	// run on a session's volume or the store (its copy, restore, archive,
+	// forget).
+	LifecycleVolumeJob = "volume-job"
 )
 
 // Sure is Lookup for a decision that must not rest on an old table (a
