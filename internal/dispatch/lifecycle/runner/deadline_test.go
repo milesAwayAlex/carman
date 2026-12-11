@@ -269,3 +269,43 @@ func TestR10_ATellThatFailedIsToldAtTheNextPassOnce(t *testing.T) {
 		t.Errorf("on record: %+v", ends)
 	}
 }
+
+// R10 (second review of ADR 0145, A): a tell taken on record by another
+// pass or dispatcher is not told again while its lease runs; one whose
+// teller stopped before telling is told once the lease has passed.
+func TestR10_ATellTakenByAnotherIsNotToldTwice(t *testing.T) {
+	h := newOOM(t)
+	ctx := context.Background()
+	task := h.task("a change")
+	sid := task.Sessions[0]
+	pod := "message-m4-x4-1-abcde"
+	h.working(t, pod, sid, true)
+	if _, err := h.records.SetStateAs(ctx, "dispatcher", task.ID, records.Escalated, "stuck"); err != nil {
+		t.Fatal(err)
+	}
+	h.now = h.now.Add(12 * time.Hour)
+	h.deadline("message-m4-x4-1", sid)
+	h.report(t, pod, Report{Session: sid, Kind: KindIdle, Failed: true, Reason: "its pod was ended during the turn"})
+	h.report(t, pod, Report{Session: sid, Kind: KindHot, Reason: "ended from outside"})
+	// Another took the tell, and stopped: on record, its lease from now.
+	tell := h.runner.Tell
+	h.runner.Tell = func(context.Context, string, string) error { return errors.New("stopped") }
+	h.now = h.now.Add(time.Second)
+	h.runner.PodDeadlines(ctx)
+	h.runner.Tell = tell
+	if s, _, _ := h.records.Session(ctx, sid); len(s.PodEnds) != 1 || s.PodEnds[0].Telling.IsZero() || s.PodEnds[0].Untold == "" {
+		t.Fatalf("the tell is not taken on record: %+v", s.PodEnds)
+	}
+	h.deadlines(t, tellLease-time.Second)
+	if len(h.told) != 0 {
+		t.Fatalf("told while another's lease ran: %v", h.told)
+	}
+	h.deadlines(t, time.Second)
+	h.deadlines(t, time.Minute)
+	if len(h.told) != 1 {
+		t.Errorf("told %d times after the lease: %v", len(h.told), h.told)
+	}
+	if s, _, _ := h.records.Session(ctx, sid); s.PodEnds[0].Untold != "" || !s.PodEnds[0].Telling.IsZero() {
+		t.Errorf("not on record as told: %+v", s.PodEnds)
+	}
+}

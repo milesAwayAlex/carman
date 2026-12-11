@@ -439,6 +439,9 @@ type PodEnd struct {
 	// Untold is what the owner is still to be told of it: a turn it cut
 	// that nothing takes up; cleared once he was.
 	Untold string `json:"untold,omitempty"`
+	// Telling is when a pass took the tell on record (the runner's
+	// lease), until it is told.
+	Telling time.Time `json:"telling,omitzero"`
 }
 
 // Heavy is a heavy command a pod held a build slot for (ADR 0133).
@@ -468,6 +471,9 @@ func AddPodEnd(s *Session, e PodEnd) {
 		if x.Pod == e.Pod {
 			// Noted once, whatever the end read later says.
 			e.Noted, e.Job, e.Untold = e.Noted || x.Noted, cmp.Or(e.Job, x.Job), cmp.Or(e.Untold, x.Untold)
+			if e.Telling.IsZero() {
+				e.Telling = x.Telling
+			}
 		}
 		if x.Pod == e.Pod && x.Cause == e.Cause {
 			e.Escalated = e.Escalated || x.Escalated

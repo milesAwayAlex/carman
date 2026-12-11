@@ -84,10 +84,13 @@ reconciler keeps the mark.
 Where a turn was cut and nothing takes it up by itself (its task is not
 open: waiting on something of its own, escalated, or held, which Revive
 does not wake), the owner is told so by a message from the dispatcher. What he is to be
-told is put on record with the end first (`untold`), then sent, then
-cleared on record (`lifecycle.session.pod.deadline.told`): a message that
-failed, or a dispatcher stopped before it went, is sent at a later pass;
-one that went whose clearing failed is not sent again by that process:
+told is put on record with the end first (`untold`); a pass then takes
+the tell on record for two minutes (`telling`, a lease: no other pass or
+dispatcher tells it meanwhile), sends it, and clears it on record
+(`lifecycle.session.pod.deadline.told`). A message that failed, or a
+dispatcher stopped before it went, is sent at a later pass once the lease
+has passed; one that went whose clearing failed is not sent again by that
+process (by another only after the lease, at least once):
 
 > Session 5e5f4df7 of task T (TITLE, agent lead): its pod reached its
 > Job's deadline at 2026-12-11 09:03 UTC, after 12h0m0s and ended during a
@@ -157,7 +160,13 @@ session taken, still fails after fifteen minutes.
   wakes the session; the session starts it again if it still needs it.
 - The lock holds no row; a dispatcher that dies holding it frees it with
   its connection. Each wake of a session with no pod opens one more
-  connection to the database while it is made. Its key names the schema, so trials and tests on one
+  connection to the database while it is made (and a connect), outside
+  the pool's bound: wakes of many sessions at once use as many connections
+  more. A hook on the pool's connections (none today) would not apply to
+  it.
+- An end is looked for among the latest 500 Jobs' ends of the last day: a
+  dispatcher away longer, or a day with more Jobs, can miss one, whose
+  notice is withheld all the same. Its key names the schema, so trials and tests on one
   database do not share it.
 - A wake started for an attach (the owner going to a conversation) or to
   compact does not ask whether the session is taken: an attach wake is
@@ -182,8 +191,8 @@ using the pool, no other key held up, and a wait ends with its context);
   pod's end, on record once its last reports are in, with its commands
   and what woke it, not told, not twice; a cut turn of an open task taken
   up by Revive, which says the deadline, and of a waiting task told to
-  the owner once; a tell that failed on record and told at the next pass,
-  once; an idle pod's on record after the wait for its record;
+  the owner once; a tell that failed on record and told at a later pass,
+  once; a tell another took not told again while its lease runs; an idle pod's on record after the wait for its record;
   the reconciler's read of a deadline Job's end that names no pod).
 
 ## Open points

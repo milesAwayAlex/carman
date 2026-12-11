@@ -172,27 +172,62 @@ func (r *Runner) podDeadline(ctx context.Context, j kube.JobEnded, now time.Time
 // errNoted: the end is on record already.
 var errNoted = errors.New("the pod's deadline is on record already")
 
+// tellLease is how long a pass that is telling the owner of a pod's
+// deadline holds the tell on record before another may tell it.
+const tellLease = 2 * time.Minute
+
+// errTelling: another pass (or dispatcher) is telling it now.
+var errTelling = errors.New("the owner is being told of it now")
+
 // tellDeadline tells the owner of a pod's end on record whose cut work
 // nothing takes up, if he is still to be told, and puts it on record that
-// he was. Told and not yet on record (a store error) is remembered, not
-// told again by this process.
+// he was. The tell is taken on record first (Telling, for tellLease), so
+// that two passes or dispatchers do not both tell it; one that stopped
+// before its tell went is told by another once its lease has passed.
+// Told and not yet on record (a store error) is remembered, not told
+// again by this process (review of ADR 0145, A).
 func (r *Runner) tellDeadline(ctx context.Context, session string, end PodEnd) error {
 	if end.Untold == "" {
 		return nil
 	}
+	if r.Tell == nil {
+		return errors.New("the runner has no way to tell the owner")
+	}
 	if !r.toldDeadline(end.Job) {
-		if r.Tell == nil {
-			return errors.New("the runner has no way to tell the owner")
+		now := r.now()
+		words := ""
+		_, err := r.Records.SessionEvent(ctx, session, "pod.deadline.telling", map[string]any{"job": end.Job}, func(x *Session) error {
+			for i := range x.PodEnds {
+				p := &x.PodEnds[i]
+				if p.Job != end.Job {
+					continue
+				}
+				if p.Untold == "" {
+					return errNoted
+				}
+				if !p.Telling.IsZero() && now.Sub(p.Telling) < tellLease {
+					return errTelling
+				}
+				p.Telling, words = now, p.Untold
+				return nil
+			}
+			return errNoted
+		})
+		if errors.Is(err, errNoted) || errors.Is(err, errTelling) {
+			return nil
 		}
-		if err := r.Tell(ctx, message.Owner, end.Untold); err != nil {
+		if err != nil {
 			return err
+		}
+		if err := r.Tell(ctx, message.Owner, words); err != nil {
+			return err // told again once the lease has passed
 		}
 		r.toldOfDeadline(end.Job, true)
 	}
 	_, err := r.Records.SessionEvent(ctx, session, "pod.deadline.told", map[string]any{"job": end.Job, "pod": end.Pod}, func(x *Session) error {
 		for i := range x.PodEnds {
 			if x.PodEnds[i].Job == end.Job {
-				x.PodEnds[i].Untold = ""
+				x.PodEnds[i].Untold, x.PodEnds[i].Telling = "", time.Time{}
 			}
 		}
 		return nil
