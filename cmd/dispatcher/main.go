@@ -70,6 +70,7 @@ import (
 	"carman/internal/dispatch"
 	"carman/internal/dispatch/api"
 	"carman/internal/dispatch/budget"
+	"carman/internal/dispatch/disk"
 	"carman/internal/dispatch/improve"
 	"carman/internal/dispatch/kube"
 	"carman/internal/dispatch/maintenance"
@@ -642,6 +643,10 @@ func describe(t api.Task) string {
 		s += fmt.Sprintf(": after %s, which has not ended (waits at most %s from its submission)", t.Detail, t.AfterWithin)
 	case t.Wait != nil:
 		s += fmt.Sprintf(": waiting for %s %s until %s", t.Wait.Type, t.Wait.Subject, t.Wait.Deadline.Format(time.RFC3339))
+	case t.Reason == string(dispatch.ReasonAdmission) && disk.WaitsForDisk(t.Detail):
+		// A session's start held for disk, as for a place (ADR
+		// 0141).
+		s += ": waiting " + t.Detail
 	case t.Reason != "":
 		s += ": " + t.Reason
 		if t.Detail != "" {
@@ -667,6 +672,7 @@ func status(ctx context.Context, c *api.Client, pos []string) error {
 		return err
 	}
 	slotsStatus(ctx, c, os.Stdout)
+	diskStatus(ctx, c, os.Stdout)
 	for _, state := range []dispatch.State{dispatch.Running, dispatch.Pending, dispatch.Waiting} {
 		var ts []api.Task
 		if err := c.Do(ctx, http.MethodGet, "/v1/tasks", url.Values{"state": {string(state)}}, nil, &ts); err != nil {
@@ -981,6 +987,26 @@ func serve(ctx context.Context) error {
 		admission = admitAll(reserve.admit, admission)
 		logger.Info("keeping places for scheduled work", "places", reserve.Places, "from", reserve.From, "of", maxRunning)
 	}
+	// The nodes' free disk space (ADR 0124), where the values name lines
+	// for it; started once the log is open. A setting it cannot read
+	// leaves the watch off, said in the log, and not the dispatcher
+	// stopped: the chart refuses such values.
+	var diskWatcher *disk.Watch
+	if os.Getenv("DISPATCHER_DISK_BELOW") != "" {
+		if diskWatcher, err = diskWatch(os.Getenv, kubeClient, logger); err != nil {
+			logger.Error("the node disk watch is off", "error", err)
+			diskWatcher = nil
+		}
+	}
+	// The disk as a place (ADR 0141): under the disk
+	// watch's line, no new session starts; the watch keeps the gate, which
+	// holds until its first pass. No gate where the watch is off: a gate
+	// no watch keeps would hold for ever.
+	var diskGate *disk.Gate
+	if diskWatcher != nil && diskWatcher.Gate != nil {
+		diskGate = diskWatcher.Gate
+		admission = admitAll(admission, sessions.admitDisk(diskGate))
+	}
 
 	dbURL := os.Getenv("DISPATCHER_DATABASE_URL")
 	// The database may be starting beside it: it is tried for two minutes.
@@ -1132,15 +1158,12 @@ func serve(ctx context.Context) error {
 			return fmt.Errorf("DISPATCHER_QUESTIONS is the answering agent, perDay and budget (ADR 0121): %q (%v)", raw, err)
 		}
 	}
-	// The nodes' free disk space (ADR 0124), where the values
-	// name lines for it.
-	if spec := os.Getenv("DISPATCHER_DISK_BELOW"); spec != "" {
-		// A setting it cannot read leaves the watch off, said in the log,
-		// and not the dispatcher stopped: the chart refuses such values.
-		if w, err := diskWatch(spec, os.Getenv("DISPATCHER_DISK_EVERY"), d, kubeClient, logger); err != nil {
-			logger.Error("the node disk watch is off", "error", err)
-		} else {
-			go w.Run(work)
+	if w := diskWatcher; w != nil {
+		w.Log = d
+		go w.Run(work)
+		if w.AdmitBelow > 0 {
+			logger.Info("holding new sessions while the disk where their volumes are is under the line", "admit_below", w.AdmitBelow,
+				"admit_on", w.AdmitOn, "admit_inodes_below", w.AdmitInodes)
 		}
 	}
 	// The node's build slots (ADR 0133), where the values
@@ -1367,7 +1390,7 @@ func serve(ctx context.Context) error {
 		go (&message.Router{Service: messages, Logger: logger}).Run(work)
 	}
 	// And their storage down the tiers when nothing needs it.
-	if _, err := tiersOf(work, lifecycle, lifeRunner, logger); err != nil {
+	if _, err := tiersOf(work, lifecycle, lifeRunner, diskGate, logger); err != nil {
 		return err
 	}
 	srv := &api.Server{Slots: slotService, Lifecycle: lifecycle, Runner: lifeRunner, Sandbox: sandboxMade(sandbox), Readers: readers, NoticeReaders: noticeReaders, ReadingAgent: readingAgent, AccountAgents: accountAgents, ProofAgents: proofAgents, ModelAccounts: modelAccounts, Store: d, Tokens: tokens, OwnerSHA256: ownerSHA256, Check: check, Log: logger, Messages: messages, Verify: verify, Improve: list, Budget: priorities, Outside: outside, ProxyLimits: proxyLimits, PodUsage: d, Maintenance: windows,
