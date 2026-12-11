@@ -75,26 +75,30 @@ spec:
     - name: place
       expression: >-
         has(object.metadata.labels) && 'made-by/place' in object.metadata.labels
-        ? object.metadata.labels['made-by/place'] : ''
+        ? string(object.metadata.labels['made-by/place']) : ''
     - name: oldLabels
       expression: "request.operation == 'UPDATE' && has(oldObject.metadata.labels) ? oldObject.metadata.labels : {}"
     - name: oldAnnotations
       expression: "request.operation == 'UPDATE' && has(oldObject.metadata.annotations) ? oldObject.metadata.annotations : {}"
+    # A map literal's keys and values (and a list's elements) are each of
+    # one type to the API server's CEL: what is read of the object or the
+    # old one (dyn to it) goes through string(), or the API server refuses
+    # the policy; charts/celcheck compiles these as it does.
     - name: labels
       expression: >-
         request.operation == 'CREATE'
         ? {'made-by/pod-uid': variables.podUID, 'made-by/account': variables.account,
            'made-by/place': variables.owner ? variables.place : ''}
-        : {'made-by/pod-uid': 'made-by/pod-uid' in variables.oldLabels ? variables.oldLabels['made-by/pod-uid'] : '',
-           'made-by/account': 'made-by/account' in variables.oldLabels ? variables.oldLabels['made-by/account'] : '',
+        : {'made-by/pod-uid': 'made-by/pod-uid' in variables.oldLabels ? string(variables.oldLabels['made-by/pod-uid']) : '',
+           'made-by/account': 'made-by/account' in variables.oldLabels ? string(variables.oldLabels['made-by/account']) : '',
            'made-by/place': variables.owner ? variables.place
-             : 'made-by/place' in variables.oldLabels ? variables.oldLabels['made-by/place'] : ''}
+             : 'made-by/place' in variables.oldLabels ? string(variables.oldLabels['made-by/place']) : ''}
     - name: annotations
       expression: >-
         request.operation == 'CREATE'
         ? {'made-by/user': variables.user, 'made-by/pod': variables.podName}
-        : {'made-by/user': 'made-by/user' in variables.oldAnnotations ? variables.oldAnnotations['made-by/user'] : '',
-           'made-by/pod': 'made-by/pod' in variables.oldAnnotations ? variables.oldAnnotations['made-by/pod'] : ''}
+        : {'made-by/user': 'made-by/user' in variables.oldAnnotations ? string(variables.oldAnnotations['made-by/user']) : '',
+           'made-by/pod': 'made-by/pod' in variables.oldAnnotations ? string(variables.oldAnnotations['made-by/pod']) : ''}
   {{- if eq . "Mutating" }}
   reinvocationPolicy: IfNeeded
   mutations:

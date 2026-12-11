@@ -148,7 +148,7 @@ func TestR6_SandboxObjectsNameTheirMaker(t *testing.T) {
 		"account":   {"== 'serviceaccount'", "== 'inst'", "<= 63"},
 		"oldLabels": {"request.operation == 'UPDATE'", "oldObject.metadata.labels"},
 		"labels": {"request.operation == 'CREATE'", "'made-by/pod-uid': variables.podUID", "'made-by/account': variables.account", "variables.oldLabels['made-by/pod-uid']", "variables.oldLabels['made-by/account']",
-			"'made-by/place': variables.owner ? variables.place : ''}", "'made-by/place': variables.owner ? variables.place : 'made-by/place' in variables.oldLabels ? variables.oldLabels['made-by/place'] : ''}"},
+			"'made-by/place': variables.owner ? variables.place : ''}", "'made-by/place': variables.owner ? variables.place : 'made-by/place' in variables.oldLabels ? string(variables.oldLabels['made-by/place']) : ''}"},
 		"owner":       {"variables.user in []"},
 		"place":       {"object.metadata.labels['made-by/place']"},
 		"annotations": {"'made-by/user': variables.user", "'made-by/pod': variables.podName", "variables.oldAnnotations['made-by/user']", "variables.oldAnnotations['made-by/pod']"},
