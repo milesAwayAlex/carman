@@ -1292,7 +1292,8 @@ or the parent's session up to its own, raise one task's with `dispatch
 task extend ID --children N`),
 and an agent at most `sessions.maxLive` sessions with a pod at once (5,
 running or held; a suspended session holds none, and a child's counts for
-its agent). Past that a new task is recorded and waits (`waiting for room:
+its agent; `maxLive` on an agent's entry gives that agent its own, sized
+as in docs/capacity.md). Past that a new task is recorded and waits (`waiting for room:
 ...` in `carman queue`), and starts, oldest first, within a minute of a
 place freeing; a wake for one of its sessions waits to start in the
 dispatcher (`dispatch status` shows why). Neither is refused, a message

@@ -1043,7 +1043,8 @@ sessions:
   # children one task may have, all it ever had counted; how many
   # sessions of one agent may hold a pod (running or held) at once, a
   # task's children among them: past it a new task waits for room and a
-  # wake waits to start, never refused; and the budget, in weighted
+  # wake waits to start, never refused (maxLive on an agent's entry gives
+  # that agent its own; docs/capacity.md sizes each); and the budget, in weighted
   # tokens (ADR 0064), of a task the dispatcher makes of a message to the
   # agent, and of any task made by anyone but the owner that names no
   # budget and has no parent's to draw on (ADR 0115).
@@ -1453,6 +1454,11 @@ egress:
 #                                     # may make in any 24 hours beyond each task's own
 #                                     # (sessions.hardChildren); unset: none beyond, and past it a
 #                                     # child that names no model takes the agent's
+#       maxLive: 8                    # with lifecycle: how many of its sessions may hold a pod at
+#                                     # once, its tasks' children among them, in place of
+#                                     # sessions.maxLive; an owner's conversation is not counted.
+#                                     # Size it from what its pods take (docs/capacity.md): a
+#                                     # light agent may have more than one whose pods build
 #       tools: all                    # "memory" (the default): the memory command only; or only what
 #                                     # is named, refused otherwise, and told so (ADR 0061):
 #                                     #   tools:

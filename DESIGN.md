@@ -616,6 +616,11 @@ how to say why it stays.
 
 ### The node's disk (ADR 0124, proposed)
 
+What one node holds, and each limit below and under sessions sized from
+measurements of it (disk, memory, CPU, the copy lane, sessions at once),
+is in [docs/capacity.md](docs/capacity.md), with the scripts that measure
+it again.
+
 Two parts, each off until its value is set. `agent.caches.bound` (a size)
 holds each regenerable cache of an agent's pod to it: Go's build cache,
 npm's, pnpm's store and pip's, where each tool's own setting or default puts
@@ -858,6 +863,9 @@ asks, or half; refused when nothing is left; what it did not spend goes
 back when it finishes, so a budget holds the whole tree) and its
 deadline no later than the parent's, at most ten children a task
 and five sessions with a pod an agent (`sessions.maxChildren`, `maxLive`;
+an agent's entry may set its own `maxLive`, sized from what its pods take
+on the node: [docs/capacity.md](docs/capacity.md) gives each limit from
+measured numbers;
 an owner's conversation, which never finishes, counts only its children
 not yet ended, a handed one that runs too, ADR 0119;
 past the second a task or a wake waits for room, never refused, and its

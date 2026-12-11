@@ -155,7 +155,7 @@ func lifecycleOf(work context.Context, d *pgxdispatch.Dispatcher, messages *mess
 		messages.Makers = s.Makers
 	}
 	logger.Info("the session lifecycle is on", "agents", agents, "creators", s.Creators, "hard_children", s.HardChildren,
-		"max_children", s.MaxChildren, "max_live", s.MaxLive, "message_budget", s.MessageBudget, "follow_up_budget", s.FollowUpBudget,
+		"max_children", s.MaxChildren, "max_live", s.MaxLive, "max_live_of", s.MaxLiveOf, "message_budget", s.MessageBudget, "follow_up_budget", s.FollowUpBudget,
 		"hard_per_task", s.HardPerTask, "warn_at", s.WarnAt, "cut_after", s.CutAfter)
 	go runLifecycle(work, s, d, logger, time.Minute)
 	return s, nil
@@ -241,7 +241,8 @@ func parseCreators(raw string) (map[string]budget.Grant, error) {
 }
 
 // lifecycleLimits reads what the chart says sessions may make: children
-// of a task, live sessions of an agent, a message's task's budget,
+// of a task, live sessions of an agent (and of each agent whose entry
+// sets its own), a message's task's budget,
 // children on the strongest model (each task's, and each agent's grant in
 // a day), hand-overs a task goes on from by itself, what a follow-up may
 // spend, how long a wrap-up turn at a limit goes on, and when a session is
@@ -296,6 +297,18 @@ func lifecycleLimits(getenv func(string) string, s *records.Service) error {
 	if v := strings.TrimSpace(getenv("DISPATCHER_SESSION_HARD_CHILDREN")); v != "" {
 		if err := json.Unmarshal([]byte(v), &s.HardChildren); err != nil {
 			return fmt.Errorf("DISPATCHER_SESSION_HARD_CHILDREN: %w", err)
+		}
+	}
+	// An agent's own number of sessions with a pod at once, where its
+	// entry sets one (maxLive), in place of sessions.maxLive.
+	if v := strings.TrimSpace(getenv("DISPATCHER_SESSION_MAX_LIVE_OF")); v != "" {
+		if err := json.Unmarshal([]byte(v), &s.MaxLiveOf); err != nil {
+			return fmt.Errorf("DISPATCHER_SESSION_MAX_LIVE_OF: %w", err)
+		}
+		for agent, n := range s.MaxLiveOf {
+			if n <= 0 {
+				return fmt.Errorf("DISPATCHER_SESSION_MAX_LIVE_OF: agent %s: a whole number from 1; got %d", agent, n)
+			}
 		}
 	}
 	return nil
