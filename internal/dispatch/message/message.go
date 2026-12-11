@@ -354,6 +354,9 @@ type Store interface {
 	Mark(ctx context.Context, name string, v any) (bool, error)
 	SetMark(ctx context.Context, name string, v any) error
 	Last(ctx context.Context, typ string, n int) ([]dispatch.Record, error)
+	// Exclusive runs fn while holding the database's lock named key: one
+	// holder at a time, across goroutines and dispatchers.
+	Exclusive(ctx context.Context, key string, fn func(context.Context) error) error
 }
 
 // AgentInfo is an agent the cluster knows: the CronJob whose template
@@ -1186,19 +1189,40 @@ func (s *Service) start(ctx context.Context, m Message, agent, session string, l
 		_, err := s.Store.Claim(ctx, s.waiting(m.ID, "no-job", Wait{Reason: reason}))
 		return reason, err
 	}
-	// One task at a time takes a session's messages: a second message
-	// while the first's task is open is taken by that task.
-	key := m.ID
-	if session != "" {
-		if open, ok, err := s.openTaskFor(ctx, session); err != nil {
-			return "", err
-		} else if ok {
-			reason := fmt.Sprintf("for %s, by the task already open for it (%s)", what, open)
-			_, err := s.Store.Claim(ctx, s.waiting(m.ID, open, Wait{Reason: reason, Task: open}))
-			return reason, err
-		}
+	if session == "" {
+		return s.startOne(ctx, m, agent, session, lifted, info, what)
 	}
-	task := TaskPrefix + key
+	// One task at a time takes a session's messages: a second message
+	// while the first's task is open is taken by that task. Two messages
+	// routed at once (two goroutines, or two dispatchers) take turns on
+	// the session's lock in the database, from the look for an open task
+	// to the record of the one submitted, so that the second finds the
+	// first's and waits on it before any Job is made.
+	var reason string
+	err = s.Store.Exclusive(ctx, WakeLock(session), func(ctx context.Context) error {
+		open, ok, err := s.openTaskFor(ctx, session)
+		if err != nil {
+			return err
+		}
+		if ok {
+			reason = fmt.Sprintf("for %s, by the task already open for it (%s)", what, open)
+			_, err := s.Store.Claim(ctx, s.waiting(m.ID, open, Wait{Reason: reason, Task: open}))
+			return err
+		}
+		reason, err = s.startOne(ctx, m, agent, session, lifted, info, what)
+		return err
+	})
+	return reason, err
+}
+
+// WakeLock is the name of the database's lock a session's wake by a
+// message is made under (Store.Exclusive).
+func WakeLock(session string) string { return "message.wake/" + session }
+
+// startOne submits the task that takes the message, no task being open
+// for its session (start holds the session's lock).
+func (s *Service) startOne(ctx context.Context, m Message, agent, session string, lifted bool, info AgentInfo, what string) (string, error) {
+	task := TaskPrefix + m.ID
 	if limited, why, err := s.overLimit(ctx, m, task, lifted); err != nil {
 		return "", err
 	} else if limited {
@@ -1277,7 +1301,7 @@ func (s *Service) start(ctx context.Context, m Message, agent, session string, l
 	if st, err := s.Store.Explain(ctx, task); err == nil && st.State == dispatch.Pending && st.Reason.Kind != "" {
 		reason += fmt.Sprintf("; it waits to start (%s%s)", st.Reason.Kind, prefixed(st.Reason.Detail))
 	}
-	_, err = s.Store.Claim(ctx, s.waiting(m.ID, task, Wait{Reason: reason, Task: task}))
+	_, err := s.Store.Claim(ctx, s.waiting(m.ID, task, Wait{Reason: reason, Task: task}))
 	return reason, err
 }
 

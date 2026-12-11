@@ -28,6 +28,10 @@ const (
 	KindRefused    = "gate.refused" // the stop was blocked: something still ran
 	KindEnded      = "gate.ended"   // at the second refusal, what ran was ended
 	KindFailed     = "failed"       // the supervisor could not go on
+	// KindTaken asks, from a wake's pod that waits for the session's
+	// volume, whether another pod has taken the session since the wake
+	// was asked; recorded only when it has (lifecycle.session.wake.taken).
+	KindTaken = "taken"
 )
 
 // Report is what a session's supervisor says.
@@ -78,6 +82,10 @@ type Report struct {
 	// Of hot: what the session's volume holds as its pod ends (du of it),
 	// in bytes; zero when it was not measured (ADR 0141).
 	VolumeBytes int64 `json:"volume_bytes,omitempty"`
+	// Of taken: the pod that holds the session's volume (as its lock
+	// says), and when the wake this pod was started for was asked.
+	Holder string    `json:"holder,omitempty"`
+	Asked  time.Time `json:"asked,omitzero"`
 }
 
 // PodReply is what a pod is told at its start: the task, what to answer,
@@ -109,6 +117,10 @@ type PodReply struct {
 	Resumed *records.Resumed `json:"resumed,omitempty"`
 	// Waited is what its next turn is told of how long its start waited.
 	Waited string `json:"waited,omitempty"`
+	// Taken, in reply to taken, says that another pod has the session,
+	// taken since this pod's wake was asked: the wake is not needed (that
+	// pod takes its message), and this pod ends well, with this note.
+	Taken string `json:"taken,omitempty"`
 }
 
 // MaxCmd is how much of a command line goes on record, in its events and
@@ -147,6 +159,9 @@ func (r *Runner) Report(ctx context.Context, agent, pod string, rep Report) (any
 	}
 	if rep.Kind == KindPod {
 		return r.pod(ctx, pod, s, rep)
+	}
+	if rep.Kind == KindTaken {
+		return r.taken(ctx, pod, s, rep)
 	}
 	// Every other report only from the pod that runs the session now: not
 	// another session's, nor one of its own that a later pod replaced.

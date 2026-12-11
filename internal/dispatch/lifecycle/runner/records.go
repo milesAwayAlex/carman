@@ -32,6 +32,9 @@ type Records interface {
 	// SessionEvent appends lifecycle.session.KIND about a session and
 	// changes its record, in one transaction.
 	SessionEvent(ctx context.Context, id, kind string, detail any, change func(*Session) error) (Session, error)
+	// SessionNote appends lifecycle.session.KIND about a session and
+	// changes no record.
+	SessionNote(ctx context.Context, id, kind string, detail any) error
 	// Compacted counts a compaction of a session's conversation.
 	Compacted(ctx context.Context, id, trigger string) (Session, error)
 	// EndFollowUp ends the follow-up a session answers, if one is on,

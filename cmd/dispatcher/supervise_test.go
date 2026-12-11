@@ -68,13 +68,13 @@ func TestR6_StopHookAsksTheSupervisor(t *testing.T) {
 // only once the wait is over.
 func TestS8_AHeldVolume(t *testing.T) {
 	dir := t.TempDir()
-	held, err := lockVolume(context.Background(), filepath.Join(dir, ".lock"), 0)
+	held, err := lockVolume(context.Background(), filepath.Join(dir, ".lock"), 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var log strings.Builder
 	start := time.Now()
-	unlock, err := takeVolume(context.Background(), dir, runner.Compact, &log)
+	unlock, err := takeVolume(context.Background(), dir, runner.Compact, &log, nil)
 	if err != nil || unlock != nil || time.Since(start) > time.Second || !strings.Contains(log.String(), "nothing compacted") {
 		t.Fatalf("a compaction's pod on a held volume: %v, unlock %v, after %s, said %q", err, unlock != nil, time.Since(start), log.String())
 	}
@@ -82,17 +82,63 @@ func TestS8_AHeldVolume(t *testing.T) {
 	lockWait = 3 * time.Second
 	release := make(chan struct{})
 	go func(free func()) { time.Sleep(time.Second); free(); close(release) }(held)
-	unlock, err = takeVolume(context.Background(), dir, runner.Woken, &log)
+	unlock, err = takeVolume(context.Background(), dir, runner.Woken, &log, nil)
 	<-release
 	if err != nil || unlock == nil {
 		t.Fatalf("a wake's pod did not wait for the volume: %v", err)
 	}
 	unlock()
-	held, _ = lockVolume(context.Background(), filepath.Join(dir, ".lock"), 0)
+	held, _ = lockVolume(context.Background(), filepath.Join(dir, ".lock"), 0, nil)
 	defer held()
 	lockWait = 0
-	if _, err := takeVolume(context.Background(), dir, runner.Woken, &log); err == nil {
+	if _, err := takeVolume(context.Background(), dir, runner.Woken, &log, nil); err == nil {
 		t.Fatal("a wake's pod that never had the volume did not fail")
+	}
+}
+
+// R6, one wake per session: a message's wake whose pod finds the volume
+// held asks, as it waits, whether the holder has taken the session since
+// the wake was asked; told so, it ends at once and well (no unlock, no
+// error: exit 0, not a failed Job), saying why. An answer that fails, or
+// says no, leaves it waiting as before.
+func TestR6_AWakeThatFindsItsSessionTakenEndsWell(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HOSTNAME", "pod-holder")
+	held, err := lockVolume(context.Background(), filepath.Join(dir, ".lock"), 0, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held()
+	defer func(w, e time.Duration) { lockWait, takenEvery = w, e }(lockWait, takenEvery)
+	lockWait, takenEvery = 5*time.Second, 50*time.Millisecond
+	var asked []string
+	taken := func(_ context.Context, holder string) (string, error) {
+		asked = append(asked, holder)
+		switch len(asked) {
+		case 1:
+			return "", errors.New("connection refused")
+		case 2:
+			return "", nil
+		}
+		return "session s1 runs in pod pod-holder, woken after this pod's wake was asked", nil
+	}
+	var log strings.Builder
+	start := time.Now()
+	unlock, err := takeVolume(context.Background(), dir, runner.Woken, &log, taken)
+	if err != nil || unlock != nil {
+		t.Fatalf("a wake whose session was taken: %v, unlock %v", err, unlock != nil)
+	}
+	if len(asked) != 3 || asked[0] != "pod-holder" || time.Since(start) > 3*time.Second {
+		t.Errorf("asked %v in %s", asked, time.Since(start))
+	}
+	if !strings.Contains(log.String(), "this pod's wake is not needed, and it ends: session s1 runs in pod pod-holder") ||
+		!strings.Contains(log.String(), "not answered (asked again)") {
+		t.Errorf("it said %q", log.String())
+	}
+	// Never taken: the wait ends as before, failed.
+	lockWait = 200 * time.Millisecond
+	if _, err := takeVolume(context.Background(), dir, runner.Woken, &log, func(context.Context, string) (string, error) { return "", nil }); err == nil {
+		t.Error("a wake's pod that never had the volume, nor found it taken, did not fail")
 	}
 }
 

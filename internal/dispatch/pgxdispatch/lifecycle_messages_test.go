@@ -642,3 +642,156 @@ func TestALostWakeLosesTheMessagesThatWaitedForIt(t *testing.T) {
 		t.Fatalf("a message taken is lost: %+v %v", w, err)
 	}
 }
+
+// R2, one wake per session: messages routed at once for a session with no
+// pod (a pod's registered commands, ended with it, each telling the
+// session; on 2026-12-11 two such made two wakes and two Jobs) make one
+// wake's task, whichever goroutine or dispatcher routes them: the others
+// wait on that task before any Job is made, and their senders are told
+// so. The look for an open task and the submit are under the session's
+// lock in the database (Exclusive), not a check in one process.
+func TestR2ConcurrentWakesOfASessionMakeOneTask(t *testing.T) {
+	s, cl, inst, other := twoDispatchers(t)
+	ctx := context.Background()
+	cl.agents["life"] = message.AgentInfo{Name: "life", Class: "agent-life", Deadline: time.Hour}
+	lc := &fakeLifecycle{ended: map[string]bool{}, timeout: 12 * time.Hour}
+	s.Lifecycle = lc
+	s2 := &message.Service{Store: other, Cluster: cl, Log: slog.Default(), Timeout: time.Minute, Lifecycle: lc}
+
+	p := pod("life", "life-pod-1")
+	cl.set(p.Pod, true)
+	if err := s.Present(ctx, p, message.Presence{Session: "sess-1", Kind: "headless", State: message.Idle}); err != nil {
+		t.Fatal(err)
+	}
+	cl.set(p.Pod, false)
+
+	const n = 8
+	var wg sync.WaitGroup
+	ids := make([]string, n)
+	errs := make([]error, n)
+	gate := make(chan struct{})
+	for i := range n {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			svc := s
+			if i%2 == 1 {
+				svc = s2
+			}
+			<-gate
+			res, err := svc.Send(ctx, message.Caller{Owner: true}, "", "session/sess-1", fmt.Sprintf("command %d exited", i), "")
+			ids[i], errs[i] = res.ID, err
+		}()
+	}
+	close(gate)
+	wg.Wait()
+	var tasks, waiting []string
+	for i, id := range ids {
+		if errs[i] != nil {
+			t.Fatalf("send %d: %v", i, errs[i])
+		}
+		if _, err := inst.Explain(ctx, message.TaskPrefix+id); err == nil {
+			tasks = append(tasks, id)
+		} else if !errors.Is(err, dispatch.ErrNotFound) {
+			t.Fatal(err)
+		} else {
+			waiting = append(waiting, id)
+		}
+	}
+	if len(tasks) != 1 {
+		t.Fatalf("%d wakes' tasks for one session (%v); want one", len(tasks), tasks)
+	}
+	for _, id := range waiting {
+		recs, err := inst.OfTypeAbout(ctx, message.TypeWaiting, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, r := range recs {
+			var w message.Wait
+			json.Unmarshal(r.Data, &w)
+			if w.Task == message.TaskPrefix+tasks[0] && strings.Contains(w.Reason, "by the task already open for it") {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("message %s does not wait on the one wake %s: %v", id, tasks[0], recs)
+		}
+	}
+	recs, err := inst.OfTypeAbout(ctx, "message.task", message.SessionAddress("sess-1"))
+	if err != nil || len(recs) != 1 {
+		t.Errorf("wakes on record for the session: %d (%v)", len(recs), err)
+	}
+}
+
+// Exclusive holds one holder at a time per key, across dispatchers on one
+// database; other keys are not held up, and a wait ends with its context.
+func TestExclusiveIsOneHolderAtATime(t *testing.T) {
+	_, _, inst, other := twoDispatchers(t)
+	ctx := context.Background()
+	var mu sync.Mutex
+	in, most := 0, 0
+	var wg sync.WaitGroup
+	for i := range 10 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			d := inst
+			if i%2 == 1 {
+				d = other
+			}
+			err := d.Exclusive(ctx, "k", func(ctx context.Context) error {
+				mu.Lock()
+				in++
+				most = max(most, in)
+				mu.Unlock()
+				// What a holder does uses the pool's other connections.
+				if _, err := d.Last(ctx, "", 1); err != nil {
+					return err
+				}
+				time.Sleep(5 * time.Millisecond)
+				mu.Lock()
+				in--
+				mu.Unlock()
+				return nil
+			})
+			if err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	if most != 1 {
+		t.Errorf("%d holders at once", most)
+	}
+	held := make(chan struct{})
+	release := make(chan struct{})
+	go inst.Exclusive(ctx, "k", func(context.Context) error { close(held); <-release; return nil })
+	<-held
+	if err := other.Exclusive(ctx, "another key", func(context.Context) error { return nil }); err != nil {
+		t.Errorf("another key was held up: %v", err)
+	}
+	short, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+	defer cancel()
+	if err := other.Exclusive(short, "k", func(context.Context) error { t.Error("ran while held"); return nil }); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("a wait for a held lock ended with %v", err)
+	}
+	close(release)
+}
+
+// twoDispatchers is messaging's, and a second dispatcher on its database.
+func twoDispatchers(t *testing.T) (*message.Service, *fakeCluster, *Dispatcher, *Dispatcher) {
+	t.Helper()
+	d := factory(t).(db)
+	var insts []*Dispatcher
+	for _, build := range []string{"b1", "b2"} {
+		inst, err := OpenWith(context.Background(), d.url, newFake().config(1), build, Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(inst.Kill)
+		insts = append(insts, inst)
+	}
+	cl := &fakeCluster{alive: map[string]bool{}, agents: map[string]message.AgentInfo{}}
+	return &message.Service{Store: insts[0], Cluster: cl, Log: slog.Default(), Timeout: time.Minute}, cl, insts[0], insts[1]
+}
