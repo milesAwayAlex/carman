@@ -273,6 +273,9 @@ type Runner struct {
 	// gone are when Reconcile first found a session's pod gone, its Job's
 	// end not yet in the log (ADR 0140); by session.
 	gone map[string]goneAt
+	// deadlineTold are Jobs whose deadline's cut the owner was told of at
+	// a pass whose record did not take it (PodDeadlines).
+	deadlineTold map[string]bool
 }
 
 func (r *Runner) now() time.Time {

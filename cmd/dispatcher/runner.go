@@ -190,6 +190,13 @@ func (w *sessionRunning) wire(work context.Context, rec *records.Service, starte
 			if err != nil && work.Err() == nil {
 				logger.Error("the sessions' pods were not reconciled", "error", err)
 			}
+			// A pod its Job's deadline ended is an ordinary end: on record,
+			// told to the owner only where cut work is not taken up.
+			if n, err := r.PodDeadlines(work); err != nil && work.Err() == nil {
+				logger.Error("sessions' pods ended by their deadline were not put on record", "error", err, "recorded", n)
+			} else if n > 0 {
+				logger.Info("sessions' pods ended by their deadline, on record", "pods", n)
+			}
 			if n, err := r.Revive(work); err != nil && work.Err() == nil {
 				logger.Error("open tasks were not kept going", "error", err, "acted", n)
 			} else if n > 0 {

@@ -9,6 +9,7 @@
 package records
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -420,6 +421,11 @@ type PodEnd struct {
 	Nth int `json:"nth,omitempty"`
 	// Escalated: its task was escalated for it, not woken.
 	Escalated bool `json:"escalated,omitempty"`
+	// Job is the pod's Job, and Noted that the runner put the end of a pod
+	// its Job's deadline ended on record (lifecycle.session.pod.deadline),
+	// once.
+	Job   string `json:"job,omitempty"`
+	Noted bool   `json:"noted,omitempty"`
 }
 
 // Heavy is a heavy command a pod held a build slot for (ADR 0133).
@@ -446,6 +452,10 @@ func AddPodEnd(s *Session, e PodEnd) {
 	// One on record already keeps its place among the kills and its
 	// escalation: the same end read again is not a new kill.
 	for _, x := range s.PodEnds {
+		if x.Pod == e.Pod {
+			// Noted once, whatever the end read later says.
+			e.Noted, e.Job = e.Noted || x.Noted, cmp.Or(e.Job, x.Job)
+		}
 		if x.Pod == e.Pod && x.Cause == e.Cause {
 			e.Escalated = e.Escalated || x.Escalated
 			if x.Nth > 0 {

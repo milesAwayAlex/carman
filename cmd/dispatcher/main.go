@@ -731,6 +731,9 @@ func status(ctx context.Context, c *api.Client, pos []string) error {
 		if j.Outcome != "succeeded" && j.EndedBy != "" {
 			// Not a failure of its own: the dispatcher ended it on purpose.
 			outcome, reason = "ended", " by the dispatcher: "+j.EndedBy
+		} else if j.Outcome != "succeeded" && j.Session != "" && j.Why != nil && j.Why.Killed == "deadline" {
+			// A session's pod at its deadline: an ordinary end of the pod.
+			outcome, reason = "ended", " at its deadline, a session's pod (the session goes on in the next)"
 		}
 		fmt.Printf("  %s  %-22s %-9s%s%s  %s  %s, by %s\n", j.Ended.UTC().Format("2006-01-02 15:04"), j.Template, outcome, reason, code, took, j.Job, j.By)
 	}
