@@ -100,30 +100,16 @@ func (t *Tree) Sweep(ctx context.Context, state func(context.Context, string) (S
 	}
 	now := t.now()
 	for _, task := range tasks {
-		st, err := state(ctx, task)
+		if ctx.Err() != nil {
+			break // the pod ends: the next sweep goes on
+		}
+		why, err := t.sweepOne(ctx, task, state, now, r, &res)
 		switch {
 		case err != nil:
-			res.Kept[task] = "its task could not be read: " + err.Error()
-			continue
-		case !st.Known:
-			res.Kept[task] = "the dispatcher has no such task of this agent"
-			continue
-		case !st.Finished:
-			res.Kept[task] = "its task is open"
-			continue
-		case st.Live:
-			res.Kept[task] = "a session of its task has a pod"
-			continue
-		case now.Sub(st.At) < r.after():
-			res.Kept[task] = fmt.Sprintf("its task finished %s ago, under %s", now.Sub(st.At).Round(time.Minute), r.after())
-			continue
-		}
-		s, err := t.sweepTask(ctx, task)
-		if err != nil {
 			res.Errors = append(res.Errors, fmt.Errorf("task %s: %w", task, err))
-			continue
+		case why != "":
+			res.Kept[task] = why
 		}
-		res.Swept = append(res.Swept, s)
 	}
 	res.Forgotten, err = t.forget(ctx, now, r.keep())
 	if err != nil {
@@ -132,59 +118,117 @@ func (t *Tree) Sweep(ctx context.Context, state func(context.Context, string) (S
 	return res, nil
 }
 
+// sweepOne sweeps a task's worktrees if its task is settled, holding the
+// task's lock (an Add of it waits, or this one is not done now), the state
+// read under it; why it kept them otherwise.
+func (t *Tree) sweepOne(ctx context.Context, task string, state func(context.Context, string) (State, error), now time.Time, r Rules, res *Result) (string, error) {
+	if err := os.MkdirAll(filepath.Join(t.Root, locks), 0o755); err != nil {
+		return "", err
+	}
+	unlock, ok, err := tryLock(t.taskLock(task))
+	if err != nil {
+		return "", err
+	}
+	if !ok {
+		return "a session is adding its worktree now", nil
+	}
+	defer unlock()
+	st, err := state(ctx, task)
+	switch {
+	case err != nil:
+		return "its task could not be read: " + err.Error(), nil
+	case !st.Known:
+		return "the dispatcher has no such task of this agent", nil
+	case !st.Finished:
+		return "its task is open", nil
+	case st.Live:
+		return "a session of its task has a pod", nil
+	case now.Sub(st.At) < r.after():
+		return fmt.Sprintf("its task finished %s ago, under %s", now.Sub(st.At).Round(time.Minute), r.after()), nil
+	}
+	s, why, err := t.sweepTask(ctx, task)
+	if err == nil && why == "" {
+		res.Swept = append(res.Swept, s)
+	}
+	return why, err
+}
+
+// keepingFiles are the files the sweep keeps of a repository's worktree.
+var keepingFiles = []string{".bundle", ".patch", ".untracked.tar"}
+
 // sweepTask keeps what no remote has of each of a task's worktrees and
-// removes them.
-func (t *Tree) sweepTask(ctx context.Context, task string) (SweptTask, error) {
+// removes them, one at a time, the record written before each goes. A
+// repository whose earlier keeping is still there (not put back, or put
+// back only in part) is not swept again: why says so.
+func (t *Tree) sweepTask(ctx context.Context, task string) (SweptTask, string, error) {
 	out := SweptTask{Task: task, Repos: map[string]keptRepo{}}
 	dir := t.TaskDir(task)
 	swept := t.SweptDir(task)
 	k, err := readSwept(swept)
-	if err != nil || k.Repos == nil {
-		k = kept{Task: task, Repos: map[string]keptRepo{}}
+	if err != nil {
+		k = kept{}
+	}
+	if k.Repos == nil {
+		k.Repos = map[string]keptRepo{}
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return out, err
+		return out, "", err
 	}
 	for _, e := range entries {
+		for _, ext := range keepingFiles {
+			if isFile(filepath.Join(swept, e.Name()+ext)) {
+				return out, fmt.Sprintf("what an earlier sweep kept of %s is still in %s, not put back", e.Name(), swept), nil
+			}
+		}
+	}
+	// A pod's end does not cut a worktree's keeping and removal in two.
+	work := context.WithoutCancel(ctx)
+	for _, e := range entries {
+		if ctx.Err() != nil {
+			return out, "the pod ended during its sweep", nil
+		}
 		n := e.Name()
 		wt := filepath.Join(dir, n)
 		if err := os.MkdirAll(swept, 0o755); err != nil {
-			return out, err
+			return out, "", err
 		}
-		var kr keptRepo
+		k.Task, k.At = task, t.now().UTC()
 		mirror := t.MirrorDir(n)
-		if ValidName(n) && e.IsDir() && isDir(mirror) && t.isWorktree(ctx, wt) {
+		if ValidName(n) && e.IsDir() && isDir(mirror) && t.isWorktree(work, wt) {
 			unlock, err := lockWait(ctx, mirror+".lock", t.lockWait())
 			if err != nil {
-				return out, fmt.Errorf("the mirror %s: %w", n, err)
+				return out, "", fmt.Errorf("the mirror %s: %w", n, err)
 			}
-			kr, err = t.sweepRepo(ctx, task, n, wt, mirror, swept)
+			kr, err := t.keepRepo(work, task, n, wt, mirror, swept)
+			if err == nil {
+				k.Repos[n] = kr
+				out.Repos[n] = kr
+				if err = writeSwept(swept, k); err == nil {
+					err = t.removeWorktree(work, mirror, wt)
+				}
+			}
 			unlock()
 			if err != nil {
-				return out, fmt.Errorf("%s: %w", n, err)
+				return out, "", fmt.Errorf("%s: %w", n, err)
 			}
-		} else {
-			// Not a worktree of a mirror here: whatever it is, kept whole.
-			tarFile := filepath.Join(swept, safeName(n)+".tar")
-			if b, err := exec.CommandContext(ctx, "tar", "-C", dir, "-cf", tarFile, "--", n).CombinedOutput(); err != nil {
-				return out, fmt.Errorf("keeping %s: %v: %s", wt, err, strings.TrimSpace(string(b)))
-			}
-			kr = keptRepo{Whole: true, Files: []string{filepath.Base(tarFile)}}
-			if err := os.RemoveAll(wt); err != nil {
-				return out, err
-			}
+			continue
 		}
-		k.Repos[n] = kr
-		out.Repos[n] = kr
-	}
-	if len(k.Repos) > 0 {
-		k.At = t.now().UTC()
+		// Not a worktree of a mirror here: whatever it is, kept whole,
+		// under a name no other keeping has.
+		name := fmt.Sprintf("%s-%d.tar", safeName(n), t.now().UnixNano())
+		if b, err := exec.CommandContext(work, "tar", "-C", dir, "-cf", filepath.Join(swept, name), "--", n).CombinedOutput(); err != nil {
+			return out, "", fmt.Errorf("keeping %s: %v: %s", wt, err, strings.TrimSpace(string(b)))
+		}
+		k.Whole = append(k.Whole, name)
 		if err := writeSwept(swept, k); err != nil {
-			return out, err
+			return out, "", err
+		}
+		if err := os.RemoveAll(wt); err != nil {
+			return out, "", err
 		}
 	}
-	return out, os.Remove(dir)
+	return out, "", os.Remove(dir)
 }
 
 // safeName is a name for a file of what was kept, from a directory's
@@ -199,32 +243,40 @@ func safeName(s string) string {
 	return string(b)
 }
 
-func (t *Tree) sweepRepo(ctx context.Context, task, n, wt, mirror, swept string) (keptRepo, error) {
-	g := func(args ...string) (string, error) {
-		return t.git(ctx, wt, append(append([]string{}, safe...), args...)...)
+// keepRepo writes what no remote has of a worktree into swept, and makes
+// refs/swept/TASK/NAME hold its HEAD; the bundle holds that ref, so that a
+// mirror made again gets the commits back by it.
+func (t *Tree) keepRepo(ctx context.Context, task, n, wt, mirror, swept string) (keptRepo, error) {
+	g := func(dir string, args ...string) (string, error) {
+		return t.git(ctx, dir, append(append([]string{}, safe...), args...)...)
 	}
 	var kr keptRepo
-	head, err := g("rev-parse", "HEAD")
+	head, err := g(wt, "rev-parse", "HEAD")
 	if err != nil {
 		return kr, err
 	}
 	kr.Head = strings.TrimSpace(head)
-	if b, err := g("symbolic-ref", "-q", "--short", "HEAD"); err == nil {
+	if b, err := g(wt, "symbolic-ref", "-q", "--short", "HEAD"); err == nil {
 		kr.Branch = strings.TrimSpace(b)
 	}
-	count, err := g("rev-list", "--count", "HEAD", "--not", "--remotes")
+	// The HEAD stays reachable in the mirror, whatever branch it was on.
+	sweptRef := "refs/swept/" + task + "/" + n
+	if _, err := t.git(ctx, mirror, "update-ref", sweptRef, kr.Head); err != nil {
+		return kr, err
+	}
+	count, err := g(wt, "rev-list", "--count", "HEAD", "--not", "--remotes")
 	if err != nil {
 		return kr, err
 	}
 	kr.Unpushed = atoi(count)
 	if kr.Unpushed > 0 {
 		bundle := filepath.Join(swept, n+".bundle")
-		if _, err := g("bundle", "create", "-q", bundle, "HEAD", "--not", "--remotes"); err != nil {
+		if _, err := g(mirror, "bundle", "create", "-q", bundle, sweptRef, "--not", "--remotes"); err != nil {
 			return kr, err
 		}
 		kr.Files = append(kr.Files, filepath.Base(bundle))
 	}
-	diff, err := g("diff", "HEAD", "--binary", "--no-ext-diff", "--no-textconv")
+	diff, err := g(wt, "diff", "HEAD", "--binary", "--no-ext-diff", "--no-textconv")
 	if err != nil {
 		return kr, err
 	}
@@ -235,14 +287,15 @@ func (t *Tree) sweepRepo(ctx context.Context, task, n, wt, mirror, swept string)
 		}
 		kr.Files = append(kr.Files, filepath.Base(patch))
 	}
-	others, err := g("ls-files", "-z", "--others", "--exclude-standard")
+	others, err := g(wt, "ls-files", "-z", "--others", "--exclude-standard")
 	if err != nil {
 		return kr, err
 	}
 	if others != "" {
+		// A repository inside is listed as its directory, and taken whole.
 		kr.Untracked = strings.Count(others, "\x00")
 		tarFile := filepath.Join(swept, n+".untracked.tar")
-		cmd := exec.CommandContext(ctx, "tar", "-C", wt, "--null", "--no-recursion", "-T", "-", "-cf", tarFile)
+		cmd := exec.CommandContext(ctx, "tar", "-C", wt, "--null", "-T", "-", "-cf", tarFile)
 		cmd.Stdin = strings.NewReader(others)
 		var errb bytes.Buffer
 		cmd.Stderr = &errb
@@ -251,21 +304,22 @@ func (t *Tree) sweepRepo(ctx context.Context, task, n, wt, mirror, swept string)
 		}
 		kr.Files = append(kr.Files, filepath.Base(tarFile))
 	}
-	// The HEAD stays reachable in the mirror, whatever branch it was on.
-	if _, err := t.git(ctx, mirror, "update-ref", "refs/swept/"+task+"/"+n, kr.Head); err != nil {
-		return kr, err
-	}
-	if _, err := t.git(ctx, mirror, "worktree", "remove", "--force", "--force", wt); err != nil {
+	return kr, nil
+}
+
+// removeWorktree removes a worktree its keeping is written for.
+func (t *Tree) removeWorktree(ctx context.Context, mirror, wt string) error {
+	if _, err := t.git(ctx, mirror, "worktree", "remove", "--force", "--force", "--", wt); err != nil {
 		// A worktree git will not remove (its files gone wrong): removed
 		// here, and git told.
 		if rmErr := os.RemoveAll(wt); rmErr != nil {
-			return kr, errors.Join(err, rmErr)
+			return errors.Join(err, rmErr)
 		}
 		if _, err := t.git(ctx, mirror, "worktree", "prune"); err != nil {
-			return kr, err
+			return err
 		}
 	}
-	return kr, nil
+	return nil
 }
 
 // forget removes what was kept of tasks swept more than keep ago, with
@@ -307,6 +361,7 @@ func (t *Tree) forget(ctx context.Context, now time.Time, keep time.Duration) ([
 			errs = append(errs, err)
 			continue
 		}
+		_ = os.Remove(t.taskLock(task))
 		out = append(out, task)
 	}
 	return out, errors.Join(errs...)

@@ -1,10 +1,14 @@
 package main
 
 import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	"carman/internal/dispatch/api"
 	"carman/internal/dispatch/lifecycle/records"
 )
 
@@ -48,5 +52,37 @@ func TestR6_TreeNeedsTheSharedWork(t *testing.T) {
 	}
 	if err := treeCmd(t.Context(), getenv, []string{"sweep"}, nil, nil); err == nil || !strings.Contains(err.Error(), "not a duration") {
 		t.Fatalf("got %v", err)
+	}
+}
+
+// The sweep's question to the dispatcher: a task it does not have (or the
+// pod may not read: not found) is unknown, and kept; any other refusal is
+// an error, and kept; a task it has is read by stateOf.
+func TestR6_TreeTaskStates(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/lifecycle/tasks/gone":
+			w.WriteHeader(http.StatusNotFound)
+			w.Write([]byte(`{"error":"no task gone"}`))
+		case "/v1/lifecycle/tasks/broken":
+			w.WriteHeader(http.StatusInternalServerError)
+		case "/v1/lifecycle/tasks/done":
+			var sh records.Shown
+			sh.ID, sh.State, sh.Finished = "done", records.Done, time.Now()
+			json.NewEncoder(w).Encode(sh)
+		default:
+			t.Errorf("asked %s", r.URL.Path)
+		}
+	}))
+	defer srv.Close()
+	states := taskStates(&api.Client{URL: srv.URL, Token: "t"})
+	if st, err := states(t.Context(), "gone"); err != nil || st.Known {
+		t.Errorf("gone: %+v %v", st, err)
+	}
+	if _, err := states(t.Context(), "broken"); err == nil {
+		t.Error("broken: no error")
+	}
+	if st, err := states(t.Context(), "done"); err != nil || !st.Known || !st.Finished || st.Live {
+		t.Errorf("done: %+v %v", st, err)
 	}
 }

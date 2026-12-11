@@ -335,16 +335,230 @@ func TestR6_SweepOneAtATime(t *testing.T) {
 }
 
 // What is in a task's directory but not a worktree of a mirror is kept
-// whole.
+// whole, and a task woken after is told of it and never loses it (review
+// of the slice, 1).
 func TestR6_SweepKeepsWhatIsNotAWorktree(t *testing.T) {
 	gitEnv(t)
+	ctx := context.Background()
+	url := remote(t)
 	tr := &Tree{Root: t.TempDir()}
+	// A clone made by hand in the task's directory, with a commit of its own.
+	clone := filepath.Join(tr.TaskDir("done"), "monorepo")
+	if err := os.MkdirAll(tr.TaskDir("done"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	run(t, tr.TaskDir("done"), "clone", "-q", url, clone)
+	write(t, filepath.Join(clone, "lib", "index.js"), "by hand\n")
+	run(t, clone, "commit", "-q", "-am", "by hand")
 	write(t, filepath.Join(tr.TaskDir("done"), "scratch", "notes.txt"), "notes\n")
-	res, err := tr.Sweep(context.Background(), states{"done": {Known: true, Finished: true, At: time.Now().Add(-2 * time.Hour)}}.of, Rules{})
+	done := states{"done": {Known: true, Finished: true, At: time.Now().Add(-2 * time.Hour)}}
+	res, err := tr.Sweep(ctx, done.of, Rules{})
 	if err != nil || len(res.Errors) > 0 || len(res.Swept) != 1 {
 		t.Fatalf("%+v %v", res, err)
 	}
-	if !isFile(filepath.Join(tr.SweptDir("done"), "scratch.tar")) || isDir(tr.TaskDir("done")) {
-		t.Fatal("not kept whole, or not removed")
+	k, err := readSwept(tr.SweptDir("done"))
+	if err != nil || len(k.Whole) != 2 || isDir(tr.TaskDir("done")) {
+		t.Fatalf("kept %+v %v; task dir left %v", k, err, isDir(tr.TaskDir("done")))
+	}
+	a, err := tr.Add(ctx, "done", url, AddOptions{})
+	if err != nil || !a.Made {
+		t.Fatal(a, err)
+	}
+	if len(a.Restored) != 2 || !strings.Contains(a.Restored[0], "kept whole") {
+		t.Errorf("restored %q", a.Restored)
+	}
+	for _, w := range k.Whole {
+		if !isFile(filepath.Join(tr.SweptDir("done"), w)) {
+			t.Errorf("%s went at the task's wake", w)
+		}
+	}
+}
+
+// A task swept with an unpushed commit, its mirror then made again: the
+// commit comes back from the bundle, under the ref it was kept by, and the
+// keeping goes only once it is back (review of the slice, 2).
+func TestR6_SweepBundleBringsBackWhatTheMirrorLost(t *testing.T) {
+	gitEnv(t)
+	ctx := context.Background()
+	url := remote(t)
+	tr := &Tree{Root: t.TempDir()}
+	a, err := tr.Add(ctx, "x", url, AddOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(a.Dir, "lib", "index.js"), "only here\n")
+	run(t, a.Dir, "commit", "-q", "-am", "only here")
+	head := run(t, a.Dir, "rev-parse", "HEAD")
+	res, err := tr.Sweep(ctx, states{"x": {Known: true, Finished: true, At: time.Now().Add(-2 * time.Hour)}}.of, Rules{})
+	if err != nil || len(res.Swept) != 1 || len(res.Errors) > 0 {
+		t.Fatalf("%+v %v", res, err)
+	}
+	if err := os.RemoveAll(tr.MirrorDir("monorepo")); err != nil {
+		t.Fatal(err)
+	}
+	b, err := tr.Add(ctx, "x", url, AddOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := run(t, b.Dir, "rev-parse", "HEAD"); got != head {
+		t.Fatalf("HEAD %s, want %s (restored %q)", got, head, b.Restored)
+	}
+	if got := run(t, b.Dir, "symbolic-ref", "--short", "HEAD"); got != "task/x" {
+		t.Errorf("on %s", got)
+	}
+	if isDir(tr.SweptDir("x")) {
+		t.Error("the keeping is still there, all of it back")
+	}
+}
+
+// A worktree swept detached, with changes against that HEAD: it comes
+// back detached at it with the changes, not on the branch's tip (review
+// of the slice, 3).
+func TestR6_SweepDetachedHeadComesBackWhereItWas(t *testing.T) {
+	gitEnv(t)
+	ctx := context.Background()
+	url := remote(t)
+	tr := &Tree{Root: t.TempDir()}
+	a, err := tr.Add(ctx, "d", url, AddOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(a.Dir, "lib", "index.js"), "on the branch\n")
+	run(t, a.Dir, "commit", "-q", "-am", "on the branch")
+	run(t, a.Dir, "checkout", "-q", "--detach", "HEAD~1")
+	write(t, filepath.Join(a.Dir, "lib", "index.js"), "changed, detached\n")
+	head := run(t, a.Dir, "rev-parse", "HEAD")
+	if _, err := tr.Sweep(ctx, states{"d": {Known: true, Finished: true, At: time.Now().Add(-2 * time.Hour)}}.of, Rules{}); err != nil {
+		t.Fatal(err)
+	}
+	b, err := tr.Add(ctx, "d", url, AddOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := run(t, b.Dir, "rev-parse", "HEAD"); got != head {
+		t.Errorf("HEAD %s, want %s", got, head)
+	}
+	if got, _ := os.ReadFile(filepath.Join(b.Dir, "lib", "index.js")); string(got) != "changed, detached\n" {
+		t.Errorf("lib/index.js %q", got)
+	}
+	if b.Branch != "" || !strings.Contains(strings.Join(b.Restored, " "), "detached") {
+		t.Errorf("branch %q, restored %q", b.Branch, b.Restored)
+	}
+}
+
+// What an earlier sweep kept and was not put back is never written over:
+// the task's worktree stays and the sweep says why (review of the slice,
+// 3 and 4); Add says the keeping is there.
+func TestR6_SweepNeverWritesOverAnEarlierKeeping(t *testing.T) {
+	gitEnv(t)
+	ctx := context.Background()
+	url := remote(t)
+	tr := &Tree{Root: t.TempDir()}
+	a, err := tr.Add(ctx, "k", url, AddOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(a.Dir, "app", "index.js"), "first\n")
+	done := states{"k": {Known: true, Finished: true, At: time.Now().Add(-2 * time.Hour)}}
+	if _, err := tr.Sweep(ctx, done.of, Rules{}); err != nil {
+		t.Fatal(err)
+	}
+	patch := filepath.Join(tr.SweptDir("k"), "monorepo.patch")
+	first, err := os.ReadFile(patch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A worktree made again by hand, beside the keeping, with other changes.
+	if _, err := exec.Command("git", "-C", tr.MirrorDir("monorepo"), "worktree", "add", "-q", a.Dir, "task/k").CombinedOutput(); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(a.Dir, "app", "index.js"), "second\n")
+	b, err := tr.Add(ctx, "k", url, AddOptions{})
+	if err != nil || b.Made || len(b.Restored) != 1 || !strings.Contains(b.Restored[0], "not put back") {
+		t.Fatalf("%+v %v", b, err)
+	}
+	res, err := tr.Sweep(ctx, done.of, Rules{})
+	if err != nil || len(res.Swept) != 0 || !strings.Contains(res.Kept["k"], "not put back") {
+		t.Fatalf("%+v %v", res, err)
+	}
+	if got, _ := os.ReadFile(patch); string(got) != string(first) || !isDir(a.Dir) {
+		t.Error("the earlier keeping was written over, or the worktree removed")
+	}
+}
+
+// A task with two repositories, the second of which git cannot read: the
+// first is swept and its record written; the second stays and is told.
+func TestR6_SweepRecordsEachRepositoryAsItGoes(t *testing.T) {
+	gitEnv(t)
+	ctx := context.Background()
+	tr := &Tree{Root: t.TempDir()}
+	one, two := remote(t), remote(t)
+	twoURL := filepath.Join(filepath.Dir(two), "other.git")
+	if err := os.Rename(two, twoURL); err != nil {
+		t.Fatal(err)
+	}
+	a, err := tr.Add(ctx, "two", one, AddOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(a.Dir, "app", "index.js"), "changed\n")
+	b, err := tr.Add(ctx, "two", twoURL, AddOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Its HEAD unreadable: a branch that names nothing.
+	write(t, filepath.Join(tr.MirrorDir("other"), "worktrees", "other", "HEAD"), "ref: refs/heads/nothing\n")
+	res, err := tr.Sweep(ctx, states{"two": {Known: true, Finished: true, At: time.Now().Add(-2 * time.Hour)}}.of, Rules{})
+	if err != nil || len(res.Errors) != 1 {
+		t.Fatalf("%+v %v", res, err)
+	}
+	k, err := readSwept(tr.SweptDir("two"))
+	if err != nil || len(k.Repos["monorepo"].Files) != 1 || isDir(a.Dir) || !isDir(b.Dir) {
+		t.Fatalf("kept %+v %v; first left %v, second left %v", k, err, isDir(a.Dir), isDir(b.Dir))
+	}
+}
+
+// Two repositories of one name are not one mirror (review of the slice, 7),
+// and nothing that begins with a dash reaches git as an option.
+func TestR6_AddRefusesAnotherRepositoryOfTheName(t *testing.T) {
+	gitEnv(t)
+	ctx := context.Background()
+	tr := &Tree{Root: t.TempDir()}
+	if _, err := tr.Add(ctx, "a", remote(t), AddOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tr.Add(ctx, "b", remote(t), AddOptions{}); err == nil || !strings.Contains(err.Error(), "one tree holds one repository of a name") {
+		t.Errorf("another repository named monorepo: %v", err)
+	}
+	for _, o := range []AddOptions{{Sparse: []string{"--x"}}, {Base: "--upload-pack=x"}} {
+		if _, err := tr.Add(ctx, "c", remote(t), o); err == nil {
+			t.Errorf("%+v was taken", o)
+		}
+	}
+	if _, err := tr.Add(ctx, "c", "--upload-pack=touch /tmp/x", AddOptions{}); err == nil {
+		t.Error("an option for an address was taken")
+	}
+}
+
+// A repository inside a worktree, untracked, is kept with its files
+// (review of the slice, 6).
+func TestR6_SweepKeepsANestedRepository(t *testing.T) {
+	gitEnv(t)
+	ctx := context.Background()
+	url := remote(t)
+	tr := &Tree{Root: t.TempDir()}
+	a, err := tr.Add(ctx, "n", url, AddOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	nested := filepath.Join(a.Dir, "vendor", "nested")
+	run(t, a.Dir, "init", "-q", nested)
+	write(t, filepath.Join(nested, "file.txt"), "nested\n")
+	if _, err := tr.Sweep(ctx, states{"n": {Known: true, Finished: true, At: time.Now().Add(-2 * time.Hour)}}.of, Rules{}); err != nil {
+		t.Fatal(err)
+	}
+	list, err := exec.Command("tar", "-tf", filepath.Join(tr.SweptDir("n"), "monorepo.untracked.tar")).Output()
+	if err != nil || !strings.Contains(string(list), "vendor/nested/file.txt") {
+		t.Fatalf("the tar holds %q (%v)", list, err)
 	}
 }

@@ -135,26 +135,35 @@ worktree (git's own ref locks: a fetch that meets another may fail with
 Each session pod's supervisor sweeps a minute after its start and every
 hour while it runs (`dispatcher tree sweep` does it by hand), one sweep at
 a time of all the pods (a lock file; a second finds it held and does
-nothing). For each task under `tasks/`, it asks the dispatcher (a pod of
-the agent reads its agent's tasks): a task that is open, finished less
-than an hour ago (`AGENT_SHARED_WORK_AFTER`, for the follow-up that comes
-soon), finished with a session in a pod or held (a follow-up of a
-finished task resumes its session, the task left finished: ADR 0101),
-unknown to the dispatcher, or not read, is kept. Of a settled one, each
-worktree, under its mirror's lock:
+nothing). For each task under `tasks/`, it takes the task's lock
+(`.locks/TASK.lock`, which `tree add` holds too, so that a task is never
+added and swept at once; one held is left for the next sweep) and then
+asks the dispatcher (a pod of the agent reads its agent's tasks): a task
+that is open, finished less than an hour ago (`AGENT_SHARED_WORK_AFTER`,
+for the follow-up that comes soon), finished with a session in a pod or
+held (a follow-up of a finished task resumes its session, the task left
+finished: ADR 0101), unknown to the dispatcher, or not read, is kept. Of
+a settled one, each worktree in turn, under its mirror's lock:
 
-- what no remote has is kept in `swept/TASK`: a bundle of the commits of
-  its HEAD that no remote branch has (`--not --remotes`), a patch of its
-  uncommitted changes, staged or not, and a tar of its untracked files.
-  Not the files it ignores: dependencies, build output, a machine's
-  settings and credentials (`.env`), as ADR 0099's archive leaves them.
-  `swept.json` says when and what;
-- its branch stays in the mirror, and `refs/swept/TASK/NAME` holds the
-  HEAD it had, so its commits stay whatever branch it was on;
-- it is removed (`git worktree remove`), and the task's directory.
+- `refs/swept/TASK/NAME` is made to hold its HEAD, so its commits stay in
+  the mirror whatever branch it was on, and its branch stays;
+- what no remote has is kept in `swept/TASK`: a bundle of that ref's
+  commits that no remote branch has (`--not --remotes`), from which a
+  mirror made again gets them back; a patch of its uncommitted changes,
+  staged or not; and a tar of its untracked files, a repository inside
+  it whole. Not the files it ignores: dependencies, build output, a
+  machine's settings and credentials (`.env`), as ADR 0099's archive
+  leaves them;
+- `swept.json` is written with what was kept, and only then is the
+  worktree removed (`git worktree remove`); once the last is, the task's
+  directory goes.
 
-A directory in `tasks/TASK` that is not a worktree of a mirror is kept
-whole, as a tar. What was kept, the branch and the ref go after 90 days
+The keeping and removal of a worktree, once begun, are not cut by the
+pod's end (the next task is not begun). What an earlier sweep kept of a
+repository and was not put back is never written over: the task's
+worktrees then stay, and the sweep says why. A directory in
+`tasks/TASK` that is not a worktree of a mirror is kept whole, as a tar
+of its own name. What was kept, the branch and the ref go after 90 days
 (`AGENT_SHARED_WORK_KEEP`, the archive's age, ADR 0100), unless the
 task's worktree is back. Nothing is pushed: a sweep does not publish a
 session's work; pushing is the session's.
@@ -168,10 +177,18 @@ archive's pod holds the store's credentials, which a session's pod does
 not.
 
 **A woken session whose worktree was swept** runs `tree add` as at its
-first turn and gets it back: the worktree on its branch, the patch
-applied, the untracked files put back, and a line for each; a HEAD that
-was not the branch's tip is named with its ref. It installs again (from
-the store, about a minute). Its ignored files are gone.
+first turn and gets it back where it was: at the HEAD it had, on its
+branch if the branch is still there (detached, and said, if the branch
+moved since), the commits fetched back from the bundle if the mirror lost
+them, the patch applied and the untracked files put back, a line for
+each. What was kept is removed only once all of it is back; a restore
+that fails leaves it, and says so, as does `tree add` while it is there.
+A tar kept whole is named, not unpacked. The session installs again (from
+the store, about a minute); its ignored files are gone.
+
+A mirror is of one repository: `tree add` refuses another address whose
+last element names the same mirror (two owners' repositories of one
+name), and nothing that begins with a dash reaches git as an option.
 
 ### 4. The store
 
@@ -283,14 +300,21 @@ a day), with the numbers above:
 ## Checks
 
 - `internal/sharedtree`: a mirror and a task's worktree made, found again;
-  a sparse worktree; names refused; five tasks' worktrees asked for at once
-  on no mirror make one clone; the sweep removes only settled tasks'
-  worktrees (open, recent, live, unknown and unreadable kept), keeps a
-  bundle, a patch and the untracked files and not the ignored, and a woken
-  task gets them back; what was kept and the branch go after Keep, the
-  remote's branches stay; a second sweep does nothing; what is not a
-  worktree is kept whole.
-- `cmd/dispatcher`: a task's state as the sweep reads it.
+  a sparse worktree; names, options and another repository of a name
+  refused; five tasks' worktrees asked for at once on no mirror make one
+  clone; the sweep removes only settled tasks' worktrees (open, recent,
+  live, unknown and unreadable kept), keeps a bundle, a patch and the
+  untracked files (a repository inside whole) and not the ignored, and a
+  woken task gets them back; the commits come back from the bundle when
+  the mirror is made again; a detached HEAD comes back detached with its
+  changes; an earlier keeping not put back is never written over; with
+  two repositories, the first's record is written though the second
+  fails; what is not a worktree is kept whole and survives the wake; what
+  was kept and the branch go after Keep, the remote's branches stay; a
+  second sweep does nothing. These came of the slice's review, which
+  found the restore and a second sweep losing work.
+- `cmd/dispatcher`: a task's state as the sweep reads it, and the
+  dispatcher's not found, an error and a task answered.
 - `internal/chartcheck`: the claim, its mounts and environment for the
   entry with `sharedWork` only; the words refused amiss; the Job policy's
   claim rule and that it renders nothing of it without the word.
