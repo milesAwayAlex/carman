@@ -367,3 +367,145 @@ func TestR2MessageAtATimeThroughTheDoor(t *testing.T) {
 		t.Error("the cancelled one was sent")
 	}
 }
+
+// TestR2MessagesAtATimeFromSessionsWhosePodsHaveGone is what happened on
+// 2026-12-11: a session of an agent under the session lifecycle asked for
+// a message to itself a day ahead, and its pod was gone at the time; the
+// runner's check that a pod may act as the session asked the cluster for
+// that pod, which said not found, an error that is not a refusal, and the
+// pass gave up there, every three seconds, for every message after it. An
+// attended conversation's own reminder at 15:00, asked from a pod it
+// had since left, was never sent. A message at a time is sent as the
+// session that proved itself when it asked, whatever pod it is in now,
+// and none holds back another; one held back is sent late, saying so.
+func TestR2MessagesAtATimeFromSessionsWhosePodsHaveGone(t *testing.T) {
+	s, cl, inst := messaging(t)
+	ctx := context.Background()
+	cl.agents["life"] = message.AgentInfo{Name: "life", Class: "agent-life", Deadline: time.Hour}
+	lc := &fakeLifecycle{ended: map[string]bool{}, timeout: time.Hour, gone: map[string]bool{}}
+	s.Lifecycle = lc
+	clock := &hands{t: time.Date(2026, 12, 10, 9, 23, 0, 0, time.UTC)}
+	s.Now = clock.now
+
+	// A lead's session asks for a message to itself tomorrow, and its pod
+	// ends.
+	lead := pod("life", "lead-pod")
+	cl.set(lead.Pod, true)
+	if err := s.Present(ctx, lead, message.Presence{Session: "sess-lead", Kind: "headless", State: message.Idle}); err != nil {
+		t.Fatal(err)
+	}
+	early, err := s.SendAt(ctx, lead, "sess-lead", "session/sess-lead", "look at the pull request again", "2026-12-11T09:30Z", message.SendOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cl.set(lead.Pod, false)
+	lc.gone[lead.Pod] = true
+
+	// The conversation asks for one at 15:00, from a pod it has left by
+	// then: a new pod is the session's now.
+	clock.add(21*time.Hour + 49*time.Minute) // 12-11 07:12
+	first := pod("life", "attach-1")
+	cl.set(first.Pod, true)
+	if err := s.Present(ctx, first, message.Presence{Session: "sess-main", Kind: "interactive", State: message.Idle}); err != nil {
+		t.Fatal(err)
+	}
+	main, err := s.SendAt(ctx, first, "sess-main", "session/sess-main", "check the shared tree", "15:00", message.SendOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cl.set(first.Pod, false)
+	lc.gone[first.Pod] = true
+	second := pod("life", "attach-2")
+	cl.set(second.Pod, true)
+	if err := s.Present(ctx, second, message.Presence{Session: "sess-main", Kind: "interactive", State: message.Idle}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 15:00: both are sent, the first late and saying so.
+	clock.add(7*time.Hour + 48*time.Minute)
+	if err := s.SendDue(ctx); err != nil {
+		t.Fatalf("the pass: %v", err)
+	}
+	m, ok := sentAs(t, inst, main.ID)
+	if !ok || m.From != "session/sess-main" || m.To != "session/sess-main" || m.Pod != second.Pod || strings.Contains(m.Body, "late") {
+		t.Fatalf("the conversation's reminder at 15:00: %+v, sent %v", m, ok)
+	}
+	m, ok = sentAs(t, inst, early.ID)
+	if !ok || m.From != "session/sess-lead" || !strings.Contains(m.Body, "It is 5h30m0s late: it could not be sent at its time.") {
+		t.Fatalf("the lead's reminder at 09:30, sent at 15:00: %+v, sent %v", m, ok)
+	}
+	for _, id := range []string{early.ID, main.ID} {
+		if _, d, _, err := s.TimedStatus(ctx, id); err != nil || d == nil || d.How != "sent" {
+			t.Errorf("what became of %s: %+v, %v", id, d, err)
+		}
+	}
+}
+
+// TestR2AMessageAtATimeThatCannotBeSentHoldsNoOtherBack: one whose sending
+// fails before it is sent (here the grant it would start under cannot be
+// read) is tried again at each pass while the others are sent; after
+// TimedGiveUp of failing it is refused and its sender told why.
+func TestR2AMessageAtATimeThatCannotBeSentHoldsNoOtherBack(t *testing.T) {
+	s, cl, inst := messaging(t)
+	ctx := context.Background()
+	cl.agents["life"] = message.AgentInfo{Name: "life", Class: "agent-life", Deadline: time.Hour}
+	s.Lifecycle = &fakeLifecycle{ended: map[string]bool{}, timeout: time.Hour}
+	s.Writers = map[string][]string{"life": {"desk"}}
+	var grants sync.Mutex
+	grantErr := error(nil)
+	s.MayStart = func(context.Context, string) error { grants.Lock(); defer grants.Unlock(); return grantErr }
+	clock := &hands{t: time.Date(2026, 3, 1, 14, 0, 0, 0, time.UTC)}
+	s.Now = clock.now
+	a := pod("desk", "pod-a")
+	start(t, s, cl, a, "sess-a", "alpha", message.Busy)
+	stuck, err := s.SendAt(ctx, a, "sess-a", "agent/life", "a task for life", "14:10", message.SendOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fine, err := s.SendAt(ctx, a, "sess-a", "desk/alpha", "to myself", "14:20", message.SendOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	grants.Lock()
+	grantErr = errors.New("the grants are not read yet")
+	grants.Unlock()
+
+	clock.add(10 * time.Minute) // 14:10
+	if err := s.SendDue(ctx); err == nil || !strings.Contains(err.Error(), "the grants are not read yet") || !strings.Contains(err.Error(), stuck.ID) {
+		t.Fatalf("the pass with one that fails: %v", err)
+	}
+	clock.add(10 * time.Minute) // 14:20
+	if err := s.SendDue(ctx); err == nil {
+		t.Fatal("the pass hid the failure")
+	}
+	if _, ok := sentAs(t, inst, fine.ID); !ok {
+		t.Fatal("one that fails held back the next")
+	}
+	if list, _ := s.Timed(ctx, a, "sess-a"); len(list) != 1 || list[0].ID != stuck.ID {
+		t.Fatalf("what waits: %+v", list)
+	}
+
+	// An hour of failing: refused, and its sender told.
+	clock.add(message.TimedGiveUp)
+	if err := s.SendDue(ctx); err != nil {
+		t.Fatalf("the pass that gives it up: %v", err)
+	}
+	if _, d, _, err := s.TimedStatus(ctx, stuck.ID); err != nil || d == nil || d.How != "refused" ||
+		!strings.Contains(d.Why, "sending it failed from 14:10 UTC to 15:20 UTC: the grants are not read yet") {
+		t.Fatalf("what became of it: %+v, %v", d, err)
+	}
+	if _, ok := sentAs(t, inst, stuck.ID); ok {
+		t.Error("sent after all")
+	}
+	told, err := s.Take(ctx, a, "sess-a", "prompt", nil, 0)
+	found := false
+	for _, m := range told.Messages {
+		found = found || (m.From == message.Dispatcher && strings.Contains(m.Body, stuck.ID) && strings.Contains(m.Body, "was not sent"))
+	}
+	if err != nil || !found {
+		t.Errorf("its sender was not told: %+v, %v", told.Messages, err)
+	}
+	if list, _ := s.Timed(ctx, a, "sess-a"); len(list) != 0 {
+		t.Errorf("still waits: %+v", list)
+	}
+}

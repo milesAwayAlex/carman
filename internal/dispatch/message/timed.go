@@ -30,6 +30,9 @@ const (
 	// TimedPending is how many one agent's sessions together, the owner's
 	// machine's, or the owner may have waiting for their time.
 	TimedPending = 20
+	// TimedGiveUp is how long sending one may fail (the store, the
+	// cluster) before it is given up, refused, and its sender told.
+	TimedGiveUp = time.Hour
 
 	timedMark = "messages.timed"
 )
@@ -83,6 +86,8 @@ type timing struct {
 	mu      sync.Mutex
 	done    map[string]bool
 	sending map[string]bool // being sent now: not to be cancelled
+	// failing: since when sending one has failed, in this dispatcher.
+	failing map[string]time.Time
 }
 
 var (
@@ -343,22 +348,28 @@ func (s *Service) finishTimed(ctx context.Context, t Timed, d TimedDone) (bool, 
 // it now: the addressee is resolved and the right to write to it judged at
 // this moment. The message has the id it was asked for under, so one that
 // was sent just before the dispatcher stopped is not sent twice. One that
-// cannot be sent is told to whoever asked for it.
+// cannot be sent is told to whoever asked for it. One whose sending fails
+// holds no other back: it is tried again at the next pass, and the
+// failures are returned together.
 func (s *Service) SendDue(ctx context.Context) error {
 	pending, err := s.pendingTimed(ctx)
 	if err != nil {
 		return err
 	}
 	now := s.now().UTC()
+	var errs []error
 	for _, t := range pending {
 		if t.At.After(now) {
 			continue
 		}
+		if ctx.Err() != nil {
+			break
+		}
 		if err := s.sendTimed(ctx, t, now); err != nil {
-			return err
+			errs = append(errs, fmt.Errorf("message %s: %w", t.ID, err))
 		}
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 // sendTimed sends one. The lock is not held while it is sent, which may
@@ -380,8 +391,22 @@ func (s *Service) sendTimed(ctx context.Context, t Timed, now time.Time) error {
 	defer s.timed.mu.Unlock()
 	delete(s.timed.sending, t.ID)
 	if err != nil {
-		return err // the store, or the cluster: tried again at the next pass
+		// The store, or the cluster: tried again at the next pass, until
+		// it has failed for TimedGiveUp.
+		if s.timed.failing == nil {
+			s.timed.failing = map[string]time.Time{}
+		}
+		since, ok := s.timed.failing[t.ID]
+		if !ok {
+			s.timed.failing[t.ID] = now
+			return err
+		}
+		if now.Sub(since) < TimedGiveUp {
+			return err
+		}
+		d = TimedDone{How: "refused", Why: fmt.Sprintf("sending it failed from %s to %s: %v", since.Format("15:04 UTC"), now.Format("15:04 UTC"), err)}
 	}
+	delete(s.timed.failing, t.ID)
 	claimed, err := s.finishTimed(ctx, t, d)
 	if err != nil || !claimed || d.How != "refused" {
 		return err
@@ -398,8 +423,9 @@ func (s *Service) sendTimedNow(ctx context.Context, t Timed, now time.Time) (Tim
 	}
 	c := Caller{Owner: t.Owner, Host: t.Host, Agent: t.Agent, Pod: t.Pod, PodUID: t.PodUID}
 	if !c.Owner && !c.Host && t.Session != "" {
-		// The sender proved who it was when it asked; its session may be
-		// in another pod of its agent by now.
+		// The sender proved who it was when it asked, and is not asked to
+		// again (send's act); its session may be in another pod of its
+		// agent by now, which the message names, or in none.
 		if x, ok, err := s.Store.GetSession(ctx, t.Session); err != nil {
 			return TimedDone{}, err
 		} else if ok && x.Agent == c.Agent && x.PodUID != "" {
@@ -408,7 +434,9 @@ func (s *Service) sendTimedNow(ctx context.Context, t Timed, now time.Time) (Tim
 	}
 	note := fmt.Sprintf("Sent at the time its sender asked for: asked at %s for %s.", t.Asked.UTC().Format("2006-01-02 15:04 UTC"), t.At.UTC().Format("2006-01-02 15:04 UTC"))
 	if late := now.Sub(t.At); late > 2*time.Minute {
-		note += fmt.Sprintf(" It is %s late: the dispatcher was not running at its time.", late.Round(time.Minute))
+		// The dispatcher was not running at its time, or could not send
+		// it then.
+		note += fmt.Sprintf(" It is %s late: it could not be sent at its time.", late.Round(time.Minute))
 	}
 	res, err := s.send(ctx, c, t.Session, t.Given, note+"\n\n"+t.Body, "", false, SendOptions{AgainAfterLimit: t.AgainAfterLimit, Kind: t.Kind, id: t.ID, Root: t.Root, timed: true})
 	switch {

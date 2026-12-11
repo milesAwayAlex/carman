@@ -253,8 +253,12 @@ event (`message.timed`), so it outlasts the dispatcher and is in the
 backup; the router's pass sends it at its time as an ordinary message
 under the same id, the address resolved and the right to write judged
 then, and records what became of it once (`message.timed.done`: sent,
-cancelled, refused). `dispatcher timed` lists a sender's own and cancels
-one. A session is told at its start to ask for such a message in the turn
+cancelled, refused). It is sent as the session that asked, which proved
+itself then, whatever pod the session is in at the time or none (ADR
+new-timed-sent); one whose sending fails holds no other back, is tried
+at each pass, and after an hour of failing is refused and its sender
+told; one sent late says how late. `dispatcher timed` lists a sender's
+own and cancels one. A session is told at its start to ask for such a message in the turn
 in which it says it will do something at a time.
 
 `peers` lists who is worth writing to (2026-11-27). The agents a message

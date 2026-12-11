@@ -652,6 +652,15 @@ func (s *Service) resolveSession(ctx context.Context, agent, ref string) (string
 // pod a caller is, is the caller's word, except for an agent under the
 // session lifecycle, whose pods are each made for one session.
 func (s *Service) Act(ctx context.Context, c Caller, session string) (Session, bool, error) {
+	return s.act(ctx, c, session, false)
+}
+
+// act is Act. asked: the caller proved it was the session when it asked
+// for what is done now (a message at a time, which the dispatcher sends at
+// its time): its pod then is not asked about again, nor whether another
+// pod of the session runs, since the session may be in any pod by now, or
+// in none.
+func (s *Service) act(ctx context.Context, c Caller, session string, asked bool) (Session, bool, error) {
 	if c.Owner {
 		return Session{}, false, fmt.Errorf("%w: the owner is not a session", ErrForbidden)
 	}
@@ -661,7 +670,7 @@ func (s *Service) Act(ctx context.Context, c Caller, session string) (Session, b
 	if session == "" {
 		return Session{}, false, nil
 	}
-	if s.Lifecycle != nil && !c.Host && s.Lifecycle.Runs(c.Agent) {
+	if s.Lifecycle != nil && !c.Host && !asked && s.Lifecycle.Runs(c.Agent) {
 		if err := s.Lifecycle.Claim(ctx, c, session); err != nil {
 			return Session{ID: session, Agent: c.Agent}, false, err
 		}
@@ -673,7 +682,7 @@ func (s *Service) Act(ctx context.Context, c Caller, session string) (Session, b
 	if known.Agent != c.Agent {
 		return known, true, fmt.Errorf("%w: session %s is agent %s's, and this pod is agent %s's", ErrForbidden, short(session), known.Agent, c.Agent)
 	}
-	if known.State != Ended && known.PodUID != "" && known.PodUID != c.PodUID {
+	if !asked && known.State != Ended && known.PodUID != "" && known.PodUID != c.PodUID {
 		alive, err := s.Cluster.PodAlive(ctx, known.Pod, known.PodUID)
 		if err != nil {
 			return known, true, err
@@ -807,7 +816,7 @@ func (s *Service) send(ctx context.Context, c Caller, session, given, body, answ
 		return Result{}, fmt.Errorf("%w: say which session sends this (--session ID, or DISPATCHER_SESSION): an answer has to find it", ErrInvalid)
 	}
 	if !c.Owner {
-		me, _, err := s.Act(ctx, c, session)
+		me, _, err := s.act(ctx, c, session, o.timed)
 		if err != nil {
 			return Result{}, err
 		}

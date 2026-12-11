@@ -38,6 +38,9 @@ type fakeLifecycle struct {
 	forbid string
 	// yield: a session's idle pod asked to end, and why.
 	yield map[string]string
+	// gone: pods the cluster no longer has, which the runner's Claim
+	// cannot look at (its labels are read from the pod).
+	gone map[string]bool
 }
 
 func (f *fakeLifecycle) retry() error {
@@ -87,6 +90,10 @@ func (f *fakeLifecycle) Yielding(_ context.Context, session string) (string, err
 }
 
 func (f *fakeLifecycle) Claim(_ context.Context, c message.Caller, session string) error {
+	if f.gone[c.Pod] {
+		// As the runner says it: the cluster's answer, not a refusal.
+		return fmt.Errorf("pod %s: the server could not find the requested resource", c.Pod)
+	}
 	if want, ok := f.pods[c.Pod]; ok && want != session {
 		return fmt.Errorf("%w: pod %s was made for session %s", message.ErrForbidden, c.Pod, want)
 	}
