@@ -3,6 +3,7 @@ package memwatch
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -107,6 +108,16 @@ func TestR10_LargestAreTheMostResidentWithTheirCommands(t *testing.T) {
 	if len(all) != 5 || all[3].Cmd != "[kworker]" {
 		t.Fatalf("Largest(10) = %+v", all)
 	}
+	// Ended between its statm and its command line: dropped.
+	write(t, filepath.Join(root, "60", "statm"), "1 25600 1 1 0 1 0\n")
+	// A credential on the line: the program only.
+	proc(t, root, 61, 20000, "curl", "-H", "Authorization: Bearer abcdefghijklmnopqrstuvwxyz0123", "https://x")
+	top := Largest(root, 7)
+	if top[0].PID != 61 || top[0].Cmd != "curl (its arguments withheld: they hold what looks like a bearer token)" ||
+		slices.ContainsFunc(top, func(p Process) bool { return p.PID == 60 }) {
+		t.Fatalf("Largest with a credential and one ended: %+v", top)
+	}
+	os.RemoveAll(filepath.Join(root, "61"))
 	long := make([]string, 100)
 	for i := range long {
 		long[i] = "argument"
@@ -187,5 +198,25 @@ func BenchmarkCheck(b *testing.B) {
 	}
 	for b.Loop() {
 		w.Check()
+	}
+}
+
+// R10: the cause said is the pod's limit where the pod came near it, the
+// node where it did not (the global OOM killer, which oom_kill counts too)
+// or has no limit, and either where the peak is unknown.
+func TestR10_TheCauseIsThePodsLimitOrTheNode(t *testing.T) {
+	for _, tc := range []struct {
+		m    Memory
+		want string
+	}{
+		{Memory{Limit: 8 << 30, Peak: 8 << 30}, "the pod reached its memory limit of 8.0 GiB (its peak so far 8.0 GiB)"},
+		{Memory{Limit: 8 << 30, Peak: 2 << 30}, "the node ran out of memory, not the pod: its peak so far 2.0 GiB is below its limit of 8.0 GiB"},
+		{Memory{Limit: 8 << 30}, "the pod reached its memory limit of 8.0 GiB, or the node ran out of memory"},
+		{Memory{Peak: 2 << 30}, "the node ran out of memory (this pod has no limit; its peak so far 2.0 GiB)"},
+		{Memory{}, "the node ran out of memory (this pod has no limit)"},
+	} {
+		if got := tc.m.Cause(); got != tc.want {
+			t.Errorf("%+v: %q, want %q", tc.m, got, tc.want)
+		}
 	}
 }

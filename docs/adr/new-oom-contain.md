@@ -1,6 +1,7 @@
 # new-oom-contain: A memory kill takes one process, and the session is told which and what to do
 
-Status: Proposed (2026-12-10). The platform's part of containing a kill
+Status: Proposed (2026-12-10); revised after its review (0 musts, 7
+shoulds, 7 nits; section "The review"). The platform's part of containing a kill
 for memory; the node's part (the kubelet's `singleProcessOOMKill`) is the
 owner's machine's. Adds to ADR 0099 (session pods), ADR 0132 (pod usage)
 and ADR 0133 (build slots).
@@ -49,24 +50,38 @@ with its child. The node kills the group.
      largest), and whether a turn ran;
    - tells the session, as a message to itself (the path a registered
      command's exit takes: between tool calls in a turn, a wake when
-     idle), that a process was killed for memory, which, at what limit,
-     and what to do: not run it again as it was, but narrow it (the
-     affected projects), bound it (a smaller heap, one workspace, fewer
-     workers), or leave the whole-repository check to CI; and if the work
-     cannot fit in the pod, say so in its task.
+     idle), that a process was killed for memory, which, why (the pod at
+     its limit; or the node out of memory, where the pod's peak stayed
+     below 90% of its limit: the kernel's global OOM killer counts in
+     `oom_kill` too), and what to do: not run it again as it was, but
+     narrow it (the affected projects), bound it (a heap of half the
+     pod's limit, one workspace, fewer workers), or leave the
+     whole-repository check to CI; and if the work cannot fit in the pod,
+     say so in its task.
+   The command lines of the sample go to the dispatcher's log and the
+   session: one that holds what looks like a credential (`secret.Find`)
+   is kept as its program only.
    Kills within a minute of the last told are told together, once, with
-   their count; each is on record at once. Where `memory.oom.group` is 1
+   their count; each is on record at once. A kill found before the pod's
+   own report (during its set-up) is held until that report is taken,
+   since one before it would be refused as another pod's. As the pod
+   ends, kills held for the gap are told and tells under way are waited
+   for, within the end's deadline shared with the reports; a kill found
+   after is on record only. Where `memory.oom.group` is 1
    at the pod's start the watcher does not run (a kill ends it with the
    pod) and the supervisor's log says why; where there is no cgroup v2
    memory controller, likewise.
 
 3. **The build-slot wrapper says it on stderr.** In mode `on`, where the
    wrapper stands between the command and its caller, a command that
-   ended by signal 9 (or 137, as a shell says it) while the container's
-   `oom_kill` rose has one line more on stderr: `build slot: CMD was
-   killed for memory: the pod reached its memory limit of L (oom_kill A
-   to B). Do not run it again as it was:
-   ...`. The session reads it as part of the command's output, before the
+   failed while the container's `oom_kill` rose has one line more on
+   stderr: where it ended by signal 9 (or 137, as a shell says it),
+   `build slot: CMD was killed for memory: the pod reached its memory
+   limit of L (its peak so far P) (oom_kill A to B). Do not run it again
+   as it was: ...`; where it ended otherwise (a package manager or task
+   runner says its child's kill with a code of its own: pnpm and npm 1,
+   make 2), `CMD failed while the kernel killed a process of this pod for
+   memory (most likely one of its own): ...`. The session reads it as part of the command's output, before the
    supervisor's message reaches it. In mode `record` and `off` the command
    replaces the wrapper (exec) and nothing is said.
 
@@ -75,7 +90,8 @@ with its child. The node kills the group.
    sandbox), and passes when the child is killed, the shell is alive, and
    `memory.events` says `oom_kill 1` and `oom_group_kill 0`; it fails
    saying the node lacks `singleProcessOOMKill` when the container ended
-   whole. `--local` checks its own reading against a stand-in for kubectl
+   whole `OOMKilled`, and with the reason and code when it ended
+   otherwise (an image that cannot start). `--local` checks its own reading against a stand-in for kubectl
    (in `scripts/test.sh`).
 
 ## Capacity
@@ -104,7 +120,34 @@ command that reaches gigabytes takes longer than that to grow.
   the command (the harness, if it were the largest) is told the same way;
   the turn that loses its harness fails as before and is woken (Revive).
 - A node pressure eviction (the node, not the pod, out of memory) is not
-  this: the kubelet evicts a whole pod, which this does not change.
+  this: the kubelet evicts a whole pod, which this does not change. The
+  kernel's global OOM killer, where the node runs out before the kubelet
+  evicts, kills one process in some pod; that pod's watcher sees it and
+  says the node ran out, not the pod.
+- Which process was killed is the watcher's inference (the largest of
+  the last sample that is gone since); one small beside the limit is said
+  possibly to have ended on its own.
+- The PASS path of `scripts/check-oom.sh` has not been seen on a real
+  node yet (the node it was tried on group-kills), and the stand-in's
+  answer for it is a guess: once the setting is on, its output replaces
+  the stand-in's.
+
+## The review
+
+Of `a0cb0be`, by a second session: no musts; the shoulds, all taken:
+a tell under way at the pod's end was not waited for, and a kill found
+after the flush was lost (S1); a kill before the pod's own report was
+refused (S2); a package manager's failure was not said (S3); the heap
+advised was a fixed 3 GiB whatever the limit (S4); a global OOM kill was
+told as the pod's limit (S5); any end of the trial's container was read
+as the missing setting (S6); the supervisor's package was not in the race
+run, and tests were missing for S1 and S2 (S7). Of the nits: the
+comments say why `oom_kill` and not `oom` is read (N1), a missing
+`oom_group_kill` is said as absent (N2), a small process gone is said
+possibly to have ended on its own (N3), one that ended between its
+reads is dropped (N4), `BUILD_SLOT_CGROUP` is said to be for the tests
+(N5), the end's two waits share one deadline (N6), and credentials are
+kept out of the sampled command lines (N7).
 
 ## Alternatives considered
 

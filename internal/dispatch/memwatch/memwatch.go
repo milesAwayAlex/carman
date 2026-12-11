@@ -4,8 +4,13 @@
 //
 // In a container with its own cgroup namespace (a pod's, with cgroup v2),
 // /sys/fs/cgroup is the container's cgroup: memory.events counts the OOM
-// kills in it (oom_kill) and the group kills (oom_group_kill), memory.max
-// is its limit, memory.peak the most it has used. Where the node kills the
+// kills of its processes (oom_kill, charged to the victim's cgroup) and
+// the group kills (oom_group_kill), memory.max is its limit, memory.peak
+// the most it has used. Its oom and max count only where this cgroup is
+// the one that reached its limit: with the pod's limit equal to the
+// container's, the pod's cgroup (which holds the pause container too)
+// reaches it first, and the container's oom stays 0 while oom_kill rises;
+// so oom_kill is what is read. Where the node kills the
 // whole container at its limit (memory.oom.group 1, the kubelet's default
 // until singleProcessOOMKill), nothing in it is left to watch: the
 // watcher sees a kill only where the node kills the one process.
@@ -23,6 +28,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"carman/internal/secret"
 )
 
 // Cgroup is where a container's own cgroup is, and Proc its processes.
@@ -33,7 +40,7 @@ const (
 
 // Events is what memory.events counts.
 type Events struct {
-	OOM       int64 // the limit was reached and the OOM killer was run
+	OOM       int64 // this cgroup reached its limit and the OOM killer ran (not its parent's)
 	Kill      int64 // processes killed by it
 	GroupKill int64 // times the whole cgroup was killed (memory.oom.group)
 }
@@ -90,6 +97,23 @@ type Memory struct {
 	Limit, Peak, Current int64
 	// Group: memory.oom.group is 1, so a kill takes the whole container.
 	Group bool
+}
+
+// Cause says why the kernel killed for memory, from the container's limit
+// and peak: the pod at its limit, or the node out of memory (the global OOM
+// killer, which oom_kill counts too) where the pod never came near it.
+func (m Memory) Cause() string {
+	switch {
+	case m.Limit <= 0 && m.Peak > 0:
+		return fmt.Sprintf("the node ran out of memory (this pod has no limit; its peak so far %s)", Size(m.Peak))
+	case m.Limit <= 0:
+		return "the node ran out of memory (this pod has no limit)"
+	case m.Peak <= 0:
+		return fmt.Sprintf("the pod reached its memory limit of %s, or the node ran out of memory", Size(m.Limit))
+	case m.Peak*10 < m.Limit*9:
+		return fmt.Sprintf("the node ran out of memory, not the pod: its peak so far %s is below its limit of %s", Size(m.Peak), Size(m.Limit))
+	}
+	return fmt.Sprintf("the pod reached its memory limit of %s (its peak so far %s)", Size(m.Limit), Size(m.Peak))
 }
 
 // ReadMemory reads dir's memory.max, memory.peak, memory.current and
@@ -149,10 +173,14 @@ func Largest(root string, n int) []Process {
 	if len(all) > n {
 		all = all[:n]
 	}
-	for i := range all {
-		all[i].Cmd = cmdline(root, all[i].PID)
+	kept := all[:0]
+	for _, p := range all {
+		var ok bool
+		if p.Cmd, ok = cmdline(root, p.PID); ok {
+			kept = append(kept, p) // not one that ended since its statm was read
+		}
 	}
-	return all
+	return kept
 }
 
 // residentOf reads the resident pages of a statm file (its second field)
@@ -176,19 +204,31 @@ func residentOf(path string, buf []byte) (int64, bool) {
 }
 
 // cmdline is a process's command line, its arguments joined by spaces and
-// clipped; its name (comm) where it has none.
-func cmdline(root string, pid int) string {
+// clipped; its name (comm) where it has none; false where the process has
+// gone. A line that holds what looks like a credential is kept as its
+// program only: it goes to the dispatcher's log and the session.
+func cmdline(root string, pid int) (string, bool) {
 	dir := filepath.Join(root, strconv.Itoa(pid))
 	b, err := os.ReadFile(filepath.Join(dir, "cmdline"))
 	s := strings.TrimSpace(strings.ReplaceAll(string(b), "\x00", " "))
 	if err != nil || s == "" {
-		c, _ := os.ReadFile(filepath.Join(dir, "comm"))
+		c, err := os.ReadFile(filepath.Join(dir, "comm"))
+		if err != nil {
+			return "", false
+		}
 		s = "[" + strings.TrimSpace(string(c)) + "]"
+	}
+	if kind, found := secret.Find(s); found {
+		prog, _, _ := strings.Cut(s, " ")
+		if _, again := secret.Find(prog); again {
+			prog = "a command"
+		}
+		s = prog + " (its arguments withheld: they hold what looks like " + kind + ")"
 	}
 	if r := []rune(s); len(r) > cmdMax {
 		s = string(r[:cmdMax-1]) + "…"
 	}
-	return s
+	return s, true
 }
 
 // alive says whether pid is still under root.
