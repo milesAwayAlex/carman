@@ -394,6 +394,15 @@ dispatcher:
   host:
     place: host
     writtenBy: []
+    # The Kubernetes usernames of the owner's own credentials, as
+    # `kubectl auth whoami` gives them on his machine (k3s's admin
+    # certificate: system:admin). Only a request by one of them may put the
+    # label made-by/place on what is made in the sandbox or the
+    # installation's namespace, or change it: in the sandbox the makers'
+    # policy writes it empty for anyone else, in the installation's
+    # namespace a policy refuses it (agent.sandbox.makers; ADR 0130 section
+    # 5). Empty: nobody may, and nothing is the place's.
+    users: []
   resources:
     requests: {cpu: 10m, memory: 32Mi}
     limits: {memory: 256Mi}

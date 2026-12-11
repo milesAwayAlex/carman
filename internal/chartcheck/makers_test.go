@@ -142,22 +142,27 @@ func TestR6_SandboxObjectsNameTheirMaker(t *testing.T) {
 		vars[v.Name] = v.Expression
 	}
 	for name, want := range map[string][]string{
-		"podUID":      {"request.userInfo.extra['authentication.kubernetes.io/pod-uid'][0]"},
-		"podName":     {"request.userInfo.extra['authentication.kubernetes.io/pod-name'][0]"},
-		"user":        {"request.userInfo.username"},
-		"account":     {"== 'serviceaccount'", "== 'inst'", "<= 63"},
-		"oldLabels":   {"request.operation == 'UPDATE'", "oldObject.metadata.labels"},
-		"labels":      {"request.operation == 'CREATE'", "'made-by/pod-uid': variables.podUID", "'made-by/account': variables.account", "variables.oldLabels['made-by/pod-uid']", "variables.oldLabels['made-by/account']"},
+		"podUID":    {"request.userInfo.extra['authentication.kubernetes.io/pod-uid'][0]"},
+		"podName":   {"request.userInfo.extra['authentication.kubernetes.io/pod-name'][0]"},
+		"user":      {"request.userInfo.username"},
+		"account":   {"== 'serviceaccount'", "== 'inst'", "<= 63"},
+		"oldLabels": {"request.operation == 'UPDATE'", "oldObject.metadata.labels"},
+		"labels": {"request.operation == 'CREATE'", "'made-by/pod-uid': variables.podUID", "'made-by/account': variables.account", "variables.oldLabels['made-by/pod-uid']", "variables.oldLabels['made-by/account']",
+			"'made-by/place': variables.owner ? variables.place : ''}", "'made-by/place': variables.owner ? variables.place : 'made-by/place' in variables.oldLabels ? variables.oldLabels['made-by/place'] : ''}"},
+		"owner":       {"variables.user in []"},
+		"place":       {"object.metadata.labels['made-by/place']"},
 		"annotations": {"'made-by/user': variables.user", "'made-by/pod': variables.podName", "variables.oldAnnotations['made-by/user']", "variables.oldAnnotations['made-by/pod']"},
 	} {
 		for _, w := range want {
-			if !strings.Contains(vars[name], w) {
+			if !strings.Contains(strings.Join(strings.Fields(vars[name]), " "), w) {
 				t.Errorf("the variable %s lacks %q: %s", name, w, vars[name])
 			}
 		}
 	}
 	// Nothing else of the client's is taken: the labels come from the
-	// request's user and the old object, never from object.
+	// request's user and the old object, never from object, but for
+	// made-by/place where the user is the owner's (variables.place, read
+	// only under variables.owner).
 	for _, name := range []string{"labels", "annotations", "podUID", "podName", "account"} {
 		if strings.Contains(vars[name], "object.") && !strings.Contains(vars[name], "oldObject.") {
 			t.Errorf("the variable %s reads what the client sent: %s", name, vars[name])
@@ -257,8 +262,8 @@ func TestR10_TheSandboxWatchReadsAndNoMore(t *testing.T) {
 		t.Fatal(err)
 	}
 	env := dispatcherEnv(t, docs)
-	if env["DISPATCHER_SANDBOX"] != "sb" || env["DISPATCHER_SANDBOX_EVERY"] != "5m" || env["DISPATCHER_SANDBOX_ORPHAN_AFTER"] != "2h" || env["DISPATCHER_SANDBOX_UNOWNED_AFTER"] != "30m" {
-		t.Errorf("the dispatcher's settings: %q %q %q %q", env["DISPATCHER_SANDBOX"], env["DISPATCHER_SANDBOX_EVERY"], env["DISPATCHER_SANDBOX_ORPHAN_AFTER"], env["DISPATCHER_SANDBOX_UNOWNED_AFTER"])
+	if env["DISPATCHER_SANDBOX"] != "sb" || env["DISPATCHER_SANDBOX_EVERY"] != "5m" || env["DISPATCHER_SANDBOX_ORPHAN_AFTER"] != "2h" || env["DISPATCHER_SANDBOX_UNOWNED_AFTER"] != "30m" || env["DISPATCHER_HOST_USERS"] != "[]" {
+		t.Errorf("the dispatcher's settings: %q %q %q %q %q", env["DISPATCHER_SANDBOX"], env["DISPATCHER_SANDBOX_EVERY"], env["DISPATCHER_SANDBOX_ORPHAN_AFTER"], env["DISPATCHER_SANDBOX_UNOWNED_AFTER"], env["DISPATCHER_HOST_USERS"])
 	}
 
 	off := makers(t, "--set", "dispatcher.sandbox.enabled=false")
@@ -284,6 +289,85 @@ func TestR10_TheSandboxWatchReadsAndNoMore(t *testing.T) {
 		}
 		if _, err := helmTemplate(t, args...); err == nil || !strings.Contains(err.Error(), "dispatcher.sandbox.") {
 			t.Errorf("%v rendered: %v", bad, err)
+		}
+	}
+}
+
+// TestR6_OnlyTheOwnersCredentialsSayAPlaceMadeIt (ADR 0130 section 5):
+// the label made-by/place, which makes an object the host place's, is the
+// owner's own credentials' (dispatcher.host.users) to write, whatever kind
+// of user an agent is. In the sandbox the makers' policies take it from
+// the object only for them (TestR6_SandboxObjectsNameTheirMaker); in the
+// installation's namespace a ValidatingAdmissionPolicy, failing closed,
+// refuses anyone else's request that puts it on, changes or drops it, on
+// the pods and workloads the watch reads there, but for an object a
+// controller makes (an owner reference), whose label the watch does not
+// read. It is rendered with the makers' policies and the watch, on a
+// cluster that serves no MutatingAdmissionPolicy too; and the dispatcher
+// is told the same users.
+func TestR6_OnlyTheOwnersCredentialsSayAPlaceMadeIt(t *testing.T) {
+	users := []string{"--set-json", `dispatcher.host.users=["system:admin","alex@example.com"]`}
+	o := makers(t, users...)
+	p, b := o["ValidatingAdmissionPolicy/made-by-place-inst"], o["ValidatingAdmissionPolicyBinding/made-by-place-inst"]
+	if p == nil || b == nil {
+		t.Fatalf("policy %v, binding %v", p != nil, b != nil)
+	}
+	if p.Spec.FailurePolicy != "Fail" || p.Spec.MatchConstraints.NamespaceSelector.MatchLabels["kubernetes.io/metadata.name"] != "inst" ||
+		b.Spec.PolicyName != "made-by-place-inst" || b.Spec.MatchResources.NamespaceSelector.MatchLabels["kubernetes.io/metadata.name"] != "inst" ||
+		!slices.Equal(b.Spec.ValidationActions, []string{"Deny"}) {
+		t.Errorf("policy %+v, binding %+v", p.Spec, b.Spec)
+	}
+	want := []string{"/pods", "apps/daemonsets", "apps/deployments", "apps/replicasets", "apps/statefulsets", "batch/cronjobs", "batch/jobs"}
+	if got := groupResources(p.Spec.MatchConstraints.ResourceRules, nil); !slices.Equal(got, want) {
+		t.Errorf("it matches %v, want %v", got, want)
+	}
+	for _, r := range p.Spec.MatchConstraints.ResourceRules {
+		if !slices.Equal(set(r.Operations), []string{"CREATE", "UPDATE"}) {
+			t.Errorf("%v on %v", r.Operations, r.Resources)
+		}
+	}
+	vars := map[string]string{}
+	for _, v := range p.Spec.Variables {
+		vars[v.Name] = strings.Join(strings.Fields(v.Expression), " ")
+	}
+	for name, w := range map[string]string{
+		"user":       "request.userInfo.username",
+		"owner":      `variables.user in ["system:admin","alex@example.com"]`,
+		"place":      "has(object.metadata.labels) && 'made-by/place' in object.metadata.labels ? object.metadata.labels['made-by/place'] : ''",
+		"oldPlace":   "request.operation == 'UPDATE' && has(oldObject.metadata.labels) && 'made-by/place' in oldObject.metadata.labels ? oldObject.metadata.labels['made-by/place'] : ''",
+		"controlled": "has(object.metadata.ownerReferences) && size(object.metadata.ownerReferences) > 0",
+	} {
+		if vars[name] != w {
+			t.Errorf("the variable %s: %q, want %q", name, vars[name], w)
+		}
+	}
+	if len(p.Spec.Validations) != 1 || p.Spec.Validations[0].Expression != "variables.owner || variables.controlled || variables.place == variables.oldPlace" {
+		t.Errorf("the validations: %+v", p.Spec.Validations)
+	}
+	// The sandbox's makers' policies name the same users.
+	for _, v := range o["MutatingAdmissionPolicy/sandbox-makers-sb"].Spec.Variables {
+		if v.Name == "owner" && strings.TrimSpace(v.Expression) != `variables.user in ["system:admin","alex@example.com"]` {
+			t.Errorf("the makers' owner: %q", v.Expression)
+		}
+	}
+	docs, err := helmTemplate(t, append([]string{"--namespace", "inst", "--set", "agent.sandbox.namespace=sb", "--set-json", `agents=[{"name":"w","lifecycle":"sessions"}]`}, users...)...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := dispatcherEnv(t, docs)["DISPATCHER_HOST_USERS"]; got != `["system:admin","alex@example.com"]` {
+		t.Errorf("the dispatcher is told %q", got)
+	}
+
+	// On a cluster that serves no MutatingAdmissionPolicy too; not with
+	// the makers' policies off, nor without the watch.
+	if makersOn(t, users...)["ValidatingAdmissionPolicy/made-by-place-inst"] == nil {
+		t.Error("not rendered where MutatingAdmissionPolicy is not served")
+	}
+	for _, off := range []string{"agent.sandbox.makers=false", "dispatcher.sandbox.enabled=false"} {
+		for k := range makers(t, append(users, "--set", off)...) {
+			if strings.Contains(k, "made-by-place") {
+				t.Errorf("%s renders %s", off, k)
+			}
 		}
 	}
 }

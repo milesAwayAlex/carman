@@ -311,6 +311,10 @@ spec:
               value: {{ .orphanAfter | quote }}
             - name: DISPATCHER_SANDBOX_UNOWNED_AFTER
               value: {{ .unownedAfter | quote }}
+            # The owner's own credentials, whose made-by/place in the
+            # sandbox is taken (ADR 0130 section 5).
+            - name: DISPATCHER_HOST_USERS
+              value: {{ $.Values.dispatcher.host.users | default list | toJson | quote }}
             {{- end }}
             {{- end }}
             {{- with .Values.dispatcher.usage }}

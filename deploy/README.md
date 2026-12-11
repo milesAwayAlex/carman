@@ -794,7 +794,16 @@ either way. The check scripts label the pods they make so
 (`DISPATCHER_PLACE`, else `host`); by hand:
 
     kubectl --context CONTEXT -n NAMESPACE run capacity-probe --restart=Never \
-        --labels made-by/place=host --image IMAGE -- COMMAND A session finishing its task is
+        --labels made-by/place=host --image IMAGE -- COMMAND
+
+Only your own credentials may write the label: list their usernames, as
+`kubectl auth whoami` gives them, in `dispatcher.host.users`
+(`deploy/values/local.yaml` lists k3s's admin certificate,
+`system:admin`). Anyone else's request (an agent's) that puts it on,
+changes or drops it is refused in the installation's namespace, and in
+the sandbox has it written empty, or as it was (ADR 0130 section 5).
+
+A session finishing its task is
 shown what its task left there; to keep something on purpose, annotate it
 `sandbox/keep='WHY'`. After a deploy, `scripts/check-sandbox-makers.sh
 sandbox` (from an agent's pod) checks the makers are written.

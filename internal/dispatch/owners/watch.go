@@ -97,6 +97,11 @@ type Watch struct {
 	// where the host role has a token): what carries made-by/place naming
 	// one is its, alive.
 	Places []string
+	// HostUsers are the Kubernetes usernames of the owner's own
+	// credentials (DISPATCHER_HOST_USERS, dispatcher.host.users): an
+	// object of the sandbox carrying made-by/place is the place's only
+	// where one of them made it.
+	HostUsers []string
 	// Every is how often it lists; five minutes when zero.
 	Every time.Duration
 	// UnreadAfter is how long it fails to list before it tells; an hour
@@ -241,6 +246,11 @@ func (w *Watch) resolve(ctx context.Context, st *state, now time.Time) ([]Entry,
 		}
 		return s, ok
 	}, w.Places...)
+	for _, u := range w.HostUsers {
+		if u != "" {
+			r.hostUsers[u] = true
+		}
+	}
 	entries := r.entries()
 	if serr != nil {
 		// A session's state not read is no owner ended.
@@ -302,6 +312,12 @@ func (w *Watch) Pass(ctx context.Context) error {
 		since, ok := st.Unowned[e.UID]
 		if !ok {
 			since = now
+			if _, told := st.Told[e.UID]; told {
+				// Told already, with no record of since when (a mark
+				// kept from before the records were): it has been so
+				// at least the grace, and is not told again.
+				since = now.Add(-w.grace())
+			}
 		}
 		unowned[e.UID], entries[i].Unowned = since, since
 	}

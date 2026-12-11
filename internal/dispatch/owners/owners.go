@@ -286,22 +286,25 @@ type PodSeen struct {
 
 // resolver says whose each object is, from one listing.
 type resolver struct {
-	l        Listing
-	sandbox  map[string]Object // by UID
-	home     map[string]Object
-	pods     map[string]PodSeen // session.started's pods, by UID
-	gone     map[string]time.Time
-	now      time.Time
-	session  func(id string) (SessionState, bool)
-	places   map[string]bool  // the host places the installation has
-	resolved map[string]Owner // sandbox entries' owners, by UID
-	busy     map[string]bool  // cycles of made-by between sandbox pods
-	touched  map[string]bool  // the keys of gone read this pass
+	l       Listing
+	sandbox map[string]Object // by UID
+	home    map[string]Object
+	pods    map[string]PodSeen // session.started's pods, by UID
+	gone    map[string]time.Time
+	now     time.Time
+	session func(id string) (SessionState, bool)
+	places  map[string]bool // the host places the installation has
+	// hostUsers are the usernames of the owner's own credentials, whose
+	// made-by/place in the sandbox is taken.
+	hostUsers map[string]bool
+	resolved  map[string]Owner // sandbox entries' owners, by UID
+	busy      map[string]bool  // cycles of made-by between sandbox pods
+	touched   map[string]bool  // the keys of gone read this pass
 }
 
 func newResolver(l Listing, pods map[string]PodSeen, gone map[string]time.Time, now time.Time, session func(string) (SessionState, bool), places ...string) *resolver {
 	r := &resolver{l: l, sandbox: map[string]Object{}, home: map[string]Object{}, pods: pods, gone: gone, now: now, session: session,
-		places: map[string]bool{}, resolved: map[string]Owner{}, busy: map[string]bool{}, touched: map[string]bool{}}
+		places: map[string]bool{}, hostUsers: map[string]bool{}, resolved: map[string]Owner{}, busy: map[string]bool{}, touched: map[string]bool{}}
 	for _, p := range places {
 		if p != "" {
 			r.places[p] = true
@@ -442,9 +445,12 @@ func (r *resolver) homeOwner(p, t Object) Owner {
 		}
 	}
 	// Made by hand from the owner's machine: the pod, its workload or the
-	// Job's CronJob says so.
+	// Job's CronJob says so, where nothing made it (no owner reference):
+	// what a controller made carries what its template says, which the
+	// namespace's policy (made-by-place) does not hold to the owner's
+	// credentials as it holds the object's own labels.
 	for _, o := range []Object{p, t, cron} {
-		if place := o.Labels[LabelPlace]; place != "" {
+		if place := o.Labels[LabelPlace]; place != "" && len(o.Owners) == 0 {
 			return r.placeOwner(place)
 		}
 	}
@@ -506,10 +512,10 @@ func (r *resolver) sandboxOwnerOf(o Object, depth int) Owner {
 			}
 		}
 	}
-	// Made by hand from the owner's machine, by a person's credential (no
-	// account's: an agent's pod names its maker by its UID, above, and an
-	// account's token that is no pod's is not taken at its word).
-	if place := o.Labels[LabelPlace]; place != "" && user != "" && !strings.HasPrefix(user, "system:serviceaccount:") {
+	// Made by hand from the owner's machine: by one of the owner's own
+	// credentials (dispatcher.host.users), whatever kind of user it is;
+	// the makers' policy writes the label empty for anyone else's.
+	if place := o.Labels[LabelPlace]; place != "" && r.hostUsers[user] {
 		return r.placeOwner(place)
 	}
 	switch {

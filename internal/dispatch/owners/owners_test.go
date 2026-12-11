@@ -753,14 +753,87 @@ func TestR10_AProbeThatEndsWithinTheGraceIsNeverTold(t *testing.T) {
 	}
 }
 
+// TestR10_WhatWasToldIsNotToldAgainAfterADeploy: the watch's mark from
+// before the grace was recorded (told entries, no record of since when they
+// had no owner) tells none of them again, at the first pass after the
+// deploy or after the grace; an entry it never told is told after the
+// grace. And the clock of one with no owner is kept across a restart: a
+// new watch on the same log tells it at the grace from when it was first
+// seen, not from the restart.
+func TestR10_WhatWasToldIsNotToldAgainAfterADeploy(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 11, 1, 0, 0, 0, time.UTC)
+	made := func(o *Object) { o.Created = now.Add(-2 * time.Hour) }
+	probe := obj(inst, "Pod", "capacity-probe", "u-probe", running(1000, 1<<30), made)
+	left := obj(sb, "Deployment", "left-unmarked", "u-left", made)
+	fresh := obj(sb, "Deployment", "never-told", "u-fresh", made)
+	lister := &fakeLister{l: Listing{Home: []Object{probe}, Sandbox: []Object{left, fresh}}}
+	log := &fakeLog{}
+	none := Owner{Kind: KindNone}
+	if err := log.SetMark(ctx, MarkName, state{Told: map[string]string{
+		"u-probe": Group{Owner: none, Namespace: inst}.Key(),
+		"u-left":  Group{Owner: none, Namespace: sb, Sandbox: true}.Key(),
+	}, Orphans: 1}); err != nil {
+		t.Fatal(err)
+	}
+	w := newWatch(log, lister, &now)
+	start := now
+	for now.Sub(start) <= 2*NoneGrace {
+		if err := w.Pass(ctx); err != nil {
+			t.Fatal(err)
+		}
+		now = now.Add(5 * time.Minute)
+	}
+	var told []string
+	for _, ev := range log.of(TypeOrphan) {
+		var d Orphans
+		_ = json.Unmarshal(ev.Data, &d)
+		for _, g := range d.Groups {
+			for _, x := range g.Entries {
+				told = append(told, x.Name)
+			}
+		}
+	}
+	if !slices.Equal(told, []string{"never-told"}) {
+		t.Errorf("after the deploy told %v, want only the one never told", told)
+	}
+
+	// A restart within the grace keeps the clock.
+	probe2 := obj(inst, "Pod", "probe-2", "u-probe-2", running(1, 1))
+	lister.l = Listing{Home: []Object{probe2}}
+	first := now
+	if err := w.Pass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	before := len(log.of(TypeOrphan))
+	now = now.Add(NoneGrace - 10*time.Minute)
+	w = newWatch(log, lister, &now)
+	if err := w.Pass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(log.of(TypeOrphan)); n != before {
+		t.Fatalf("%v after it was first seen, after a restart, told %d events", now.Sub(first), n-before)
+	}
+	now = first.Add(NoneGrace)
+	if err := w.Pass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(log.of(TypeOrphan)); n != before+1 {
+		t.Errorf("at the grace from when it was first seen, after a restart, told %d events, want 1", n-before)
+	}
+}
+
 // TestR10_WhatAPlaceMadeIsItsWhileItIs: an object made by hand from the
 // owner's machine says so with made-by/place, naming the host place: in
 // the installation's namespace on the pod, its workload or a Job's
-// CronJob; in the sandbox where a person's credential made it (not an
-// account's token, nor over an agent's pod named as its maker). It is the
-// place's, alive, while the installation has the place; one naming a
-// place it does not have is the place's, ended when that was first seen,
-// and told OrphanAfter later.
+// CronJob, where no owner reference says a controller made it (a pod
+// made from a labelled template of a workload that is not is not the
+// place's); in the sandbox where one of the owner's own credentials
+// (HostUsers) made it, whatever kind of user it is: not another person's,
+// not an account's token that is not one of them, nor over an agent's pod
+// named as its maker. It is the place's, alive, while the installation
+// has the place; one naming a place it does not have is the place's,
+// ended when that was first seen, and told OrphanAfter later.
 func TestR10_WhatAPlaceMadeIsItsWhileItIs(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2026, 12, 10, 23, 0, 0, 0, time.UTC)
@@ -771,10 +844,14 @@ func TestR10_WhatAPlaceMadeIsItsWhileItIs(t *testing.T) {
 		obj(inst, "ReplicaSet", "measure-1", "rs-m", ownedBy("Deployment", "measure", "d-m")),
 		obj(inst, "Pod", "measure-1-a", "p-m", ownedBy("ReplicaSet", "measure-1", "rs-m"), running(10, mi)),
 		obj(inst, "Pod", "elsewhere-probe", "p-else", running(10, mi), label(LabelPlace, "laptop")),
+		obj(inst, "ReplicaSet", "templated-1", "rs-t"),
+		obj(inst, "Pod", "templated-1-a", "p-t", ownedBy("ReplicaSet", "templated-1", "rs-t"), running(10, mi), label(LabelPlace, "host")),
 	)
 	l.Sandbox = append(l.Sandbox,
 		obj(sb, "Deployment", "by-hand", "u-hand", madeBy("", "system:admin", ""), label(LabelPlace, "host")),
 		obj(sb, "Deployment", "by-token", "u-tok", madeBy("", "system:serviceaccount:sb:default", ""), label(LabelPlace, "host")),
+		obj(sb, "Deployment", "by-another", "u-another", madeBy("", "alice", ""), label(LabelPlace, "host")),
+		obj(sb, "Deployment", "by-machine", "u-machine", madeBy("", "system:serviceaccount:kube-system:owner-mac", ""), label(LabelPlace, "host")),
 		obj(sb, "Deployment", "by-agent", "u-agent", madeBy("p-s1", agentUser, "lifecycle-start-s1-x"), label(LabelPlace, "host")),
 		obj(sb, "Deployment", "unmarked", "u-unmarked", label(LabelPlace, "host")),
 	)
@@ -782,9 +859,10 @@ func TestR10_WhatAPlaceMadeIsItsWhileItIs(t *testing.T) {
 	lister := &fakeLister{l: l}
 	w := newWatch(log, lister, &now)
 	w.Places = []string{"host"}
+	w.HostUsers = []string{"system:admin", "system:serviceaccount:kube-system:owner-mac"}
 	e := byName(mustResolve(t, w, now))
 	place := Owner{Kind: KindPlace, Name: "host"}
-	for _, k := range []string{"home/Pod/capacity-probe", "home/Deployment/measure", "sb/Deployment/by-hand"} {
+	for _, k := range []string{"home/Pod/capacity-probe", "home/Deployment/measure", "sb/Deployment/by-hand", "sb/Deployment/by-machine"} {
 		if e[k].Owner != place || !e[k].Owner.Alive() {
 			t.Errorf("%s is %+v, want the place's, alive", k, e[k].Owner)
 		}
@@ -794,6 +872,12 @@ func TestR10_WhatAPlaceMadeIsItsWhileItIs(t *testing.T) {
 	}
 	if o := e["sb/Deployment/by-token"].Owner; o.Kind != KindNone {
 		t.Errorf("an account's token's object, labelled for the place: %+v", o)
+	}
+	if o := e["sb/Deployment/by-another"].Owner; o.Kind != KindUser || o.Name != "alice" {
+		t.Errorf("another person's object, labelled for the place: %+v, want hers", o)
+	}
+	if o := e["home/ReplicaSet/templated-1"].Owner; o.Kind != KindNone {
+		t.Errorf("a pod made from a labelled template of a workload that is not: %+v", o)
 	}
 	if o := e["sb/Deployment/by-agent"].Owner; o.Kind != KindSession || o.Session != "s1" {
 		t.Errorf("an agent's object, labelled for the place: %+v", o)

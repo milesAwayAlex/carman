@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"time"
@@ -19,13 +20,20 @@ import (
 // an object an orphan DISPATCHER_SANDBOX_ORPHAN_AFTER (2h) after its owner
 // ended, or once seen with no owner for DISPATCHER_SANDBOX_UNOWNED_AFTER
 // (30m). What carries made-by/place naming the host place (place, where
-// the host role has a token) is the place's. The client is the
+// the host role has a token) is the place's: in the sandbox where one of
+// the owner's own credentials made it (DISPATCHER_HOST_USERS, a JSON list
+// of usernames). The client is the
 // dispatcher's (its selector is not used: the watch reads everything of
 // both namespaces).
-func sandboxWatch(sandbox, every, after, unowned, place string, log owners.Log, client *kube.Client, sessions owners.Sessions, logger *slog.Logger) (*owners.Watch, error) {
+func sandboxWatch(sandbox, every, after, unowned, place, hostUsers string, log owners.Log, client *kube.Client, sessions owners.Sessions, logger *slog.Logger) (*owners.Watch, error) {
 	w := &owners.Watch{Log: log, Sessions: sessions, Logger: logger}
 	if place != "" {
 		w.Places = []string{place}
+	}
+	if hostUsers != "" {
+		if err := json.Unmarshal([]byte(hostUsers), &w.HostUsers); err != nil {
+			return nil, fmt.Errorf("DISPATCHER_HOST_USERS: %q is not a list of names: %w", hostUsers, err)
+		}
 	}
 	for _, d := range []struct {
 		name, v string

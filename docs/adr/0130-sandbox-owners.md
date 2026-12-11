@@ -243,19 +243,59 @@ noise. Two changes:
   host place's name (`dispatcher.host.place`, ADR 0049), the place
   whose sessions hold the host role's token. In the installation's
   namespace it is read on the pod, its workload or a Job's CronJob,
-  after the dispatcher's labels and the deploy's release; in the sandbox
-  only where a person's credential made the object (no
-  `made-by/pod-uid`, and a `made-by/user` that is no account's), so an
-  agent's object is its pod's whatever it is labelled, and an account's
-  token that is no pod's is not taken at its word. Such an entry is the
+  after the dispatcher's labels and the deploy's release, and only on an
+  object with no owner reference; in the sandbox only where one of the
+  owner's own credentials made the object (no `made-by/pod-uid`, and a
+  `made-by/user` listed in `dispatcher.host.users`), so an agent's
+  object is its pod's whatever it is labelled, and nobody else's
+  credential is taken at its word, whatever kind of user it is. Such an entry is the
   place's (owner kind `place`), alive while the installation has the
   place (`DISPATCHER_PLACE`, with the host role's token); naming a place
   it does not have, its owner ended when the watch first saw that, and
   it is told `orphanAfter` later. The check scripts put the label on the
   pods they make (`DISPATCHER_PLACE`, else `host`), and the deploy
-  README says how to put it on a probe run by hand. In the
-  installation's namespace nobody but the deploy, the dispatcher and the
-  owner makes objects, so the label is trusted there as written.
+  README says how to put it on a probe run by hand.
+- **Only the owner's credentials write the label.** A label is a claim
+  any holder of update rights can make, and this one hides an object
+  from the owner. `dispatcher.host.users` lists the Kubernetes usernames
+  of the owner's own credentials (as `kubectl auth whoami` gives them on
+  his machine; the local values list k3s's admin certificate,
+  `system:admin`); empty, nobody's. The guard does not rest on agents'
+  credentials being service accounts, nor on who has rights where:
+  - In the sandbox the makers' policies (section 1) take the label as
+    the client wrote it only from a request by one of them; anyone
+    else's is written empty on create and as the old object had it on
+    update, so an agent can neither put it on its own object or a
+    person's, nor change or drop the owner's. The validating policy
+    holds it as written. An agent's check script that labels its pods
+    so (the scripts label what they make, wherever they run) has the
+    label emptied, not refused. The watch takes the label only where
+    `made-by/user` is one of the listed users.
+  - In the installation's namespace, where no makers are written, a
+    ValidatingAdmissionPolicy, `made-by-place-NAMESPACE` (failure policy
+    Fail, rendered with the makers' policies and the watch, on any
+    cluster that serves ValidatingAdmissionPolicy v1), refuses a
+    request by anyone else that puts the label on a pod or workload,
+    changes it or drops it. An object with an owner reference is
+    admitted (a controller makes it from a template, whose label it
+    copies); the watch does not read the label on such an object. Today
+    only the deploy, the dispatcher and the owner make objects there;
+    the policy keeps the label the owner's should another be let make
+    them.
+  - The dispatcher is told the same list (`DISPATCHER_HOST_USERS`).
+  Where `agent.sandbox.makers` is off (whoever deploys may not make
+  cluster-scoped policies), the label is not guarded at home, and in the
+  sandbox no maker is written, so it is never taken there.
+- **A told object stays told across the change.** A mark kept from
+  before the grace has the entries already told and no record of since
+  when they had no owner; the first pass takes such an entry as seen so
+  for the grace already, so it is not forgotten as told and told again
+  30 minutes after the deploy.
+
+A hand-made object with the label is never told while the place is,
+however long it runs: the owner asked for that (for as long as the place
+exists); an object of his he forgets is his to find in
+`sandbox.owners`.
 
 ## Consequences
 
@@ -289,9 +329,14 @@ noise. Two changes:
   sandbox's namespace, for exactly the kinds of the agents' Role, on
   create and update; the mutation and the validation write and check the
   same four keys from `request.userInfo` and the old object, and the
-  validation admits a key absent where the old object had none; the
-  dispatcher's Role in the sandbox reads and does nothing else; the
-  settings reach the dispatcher.
+  validation admits a key absent where the old object had none, and
+  `made-by/place` from the object only under the owner's credentials
+  (`dispatcher.host.users`); the policy `made-by-place-NAMESPACE` at home
+  (its kinds, Fail, Deny, the owner, controlled and unchanged as the only
+  ways through), rendered with the makers and the watch and also where
+  MutatingAdmissionPolicy is not served; the dispatcher's Role in the
+  sandbox reads and does nothing else; the settings reach the dispatcher,
+  the owner's users included.
 - `internal/dispatch/owners`: against fake listings, each kind of owner
   (the chart, a session's pod and its task, a run, a trial's dispatcher's
   Job through its maker, a gone pod through `session.started`, a
@@ -303,12 +348,15 @@ noise. Two changes:
   before the watch has seen it so for the grace, however old (a probe
   that ends within it never), nor one whose controller is not listed
   (being made or collected), what carries `made-by/place` the place's
-  while it is (at home on the pod or its workload; in the sandbox only
-  from a person's credential) and ended once it is not, a controller reference followed only where it
+  while it is (at home on the pod or its workload with no owner
+  reference; in the sandbox only from one of the owner's credentials,
+  whatever kind of user, and not another person's) and ended once it is
+  not, entries told before the grace was recorded not told again after
+  the deploy, the grace's clock kept across a restart, a controller reference followed only where it
   fits, a watch that cannot list told once, and what a task's finish
   answers.
 - `cmd/dispatcher`: what the watch is told of a session, its record's end
-  included.
+  included, and the owner's users (`DISPATCHER_HOST_USERS`).
 - `internal/dispatch/notice`: a pass's orphans are one notice that says
   how many, of how many owners, and their size, names the largest and its
   owner, quotes the agent's reason to keep one, gives the command that
@@ -327,4 +375,5 @@ noise. Two changes:
   patch: `kubectl label -o json` in a server dry run prints the object as
   the client changed it, not as the server answered); and a real config
   map keeps its maker through an update that tries to change it, and is
-  removed at the end.
+  removed at the end; a server dry run labelled `made-by/place` by an
+  account's credential carries it empty.

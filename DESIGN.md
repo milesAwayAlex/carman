@@ -598,9 +598,16 @@ What a person makes by hand from the owner's machine (a probe, a
 measurement) in the installation's namespace or the sandbox says so with
 the label `made-by/place=PLACE`, the host place's name
 (`dispatcher.host.place`, ADR 0049): at home on the pod, its workload or
-a Job's CronJob; in the sandbox where a person's credential made it (its
-`made-by/user` no account's, and no `made-by/pod-uid`: an agent's object
-is its pod's whatever it is labelled). It is the place's, alive, while
+a Job's CronJob, where no owner reference says a controller made it; in
+the sandbox where one of the owner's own credentials made it (its
+`made-by/user` one of `dispatcher.host.users`, and no `made-by/pod-uid`:
+an agent's object is its pod's whatever it is labelled). Only those
+credentials may write the label: in the sandbox the makers' mutating
+policy writes it as the client sent it for them, and empty on create or
+as it was on update for anyone else; at home the ValidatingAdmissionPolicy
+`made-by-place-NAMESPACE` refuses anyone else's request that puts it on,
+changes or drops it, but on an object with an owner reference (a
+controller's, from a template, whose label is not read). It is the place's, alive, while
 the installation has the place (`DISPATCHER_PLACE`, with the host role's
 token); naming a place it does not have, its owner ended when the watch
 first saw that. The check scripts put it on the pods they make, and the
