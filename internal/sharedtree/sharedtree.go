@@ -1,5 +1,5 @@
 // Package sharedtree keeps the work tree a lifecycle agent's session pods
-// share (ADR 0141): one claim of the agent's own,
+// share (ADR 0142): one claim of the agent's own,
 // mounted at the same path in each of its sessions' pods, holding
 //
 //   - mirrors/NAME.git: one bare clone of each repository, its remote's
