@@ -1,6 +1,6 @@
 // Package memwatch reads a container's memory from its cgroup (v2) and its
 // processes from /proc, and watches for the kernel killing one of them for
-// memory (ADR 0140).
+// memory (ADR 0142).
 //
 // In a container with its own cgroup namespace (a pod's, with cgroup v2),
 // /sys/fs/cgroup is the container's cgroup: memory.events counts the OOM
@@ -280,7 +280,7 @@ type Watcher struct {
 }
 
 // Every is how often the watcher reads, and Top how many processes it keeps
-// of each sample (the capacity note of ADR 0140).
+// of each sample (the capacity note of ADR 0142).
 const (
 	Every = 5 * time.Second
 	Top   = 5

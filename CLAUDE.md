@@ -466,7 +466,7 @@ Built so far:
   unbounded, a helper beside it renewing and giving the lease; each end
   records the wait it would have had. Off, no slots, no answer: `exec`. `dispatcher slots`
   (with a line a day), `dispatcher status` and `carman top` show them.
-- A memory kill takes one process (ADR 0140, proposed):
+- A memory kill takes one process (ADR 0142, proposed):
   where the node's kubelet has `singleProcessOOMKill` (the owner's
   machine; `scripts/check-oom.sh CONTEXT` tries it, `--local` its own
   reading), a session pod's supervisor watches its cgroup's

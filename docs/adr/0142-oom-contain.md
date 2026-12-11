@@ -1,4 +1,4 @@
-# 0140: A memory kill takes one process, and the session is told which and what to do
+# 0142: A memory kill takes one process, and the session is told which and what to do
 
 Status: Proposed (2026-12-10); revised after its review (0 musts, 7
 shoulds, 7 nits; section "The review"). The platform's part of containing a kill

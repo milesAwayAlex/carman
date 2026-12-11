@@ -853,7 +853,7 @@ minute apart; a refusal runs it at once. `dispatcher slots [--days N]
 without a slot, the longest hold), `dispatcher slots mode`, `dispatcher
 status` and `carman top`'s cluster pane show them.
 
-### A memory kill takes one process (ADR 0140, proposed)
+### A memory kill takes one process (ADR 0142, proposed)
 
 Where the node's kubelet has `singleProcessOOMKill: true` (the owner's
 machine; without it, `memory.oom.group` is set on each container and the

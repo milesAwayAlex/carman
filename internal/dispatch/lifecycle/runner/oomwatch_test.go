@@ -10,7 +10,7 @@ import (
 // TestR10_AKillForMemoryIsOnTheSessionsRecord: a pod's oom report is
 // appended as lifecycle.session.oom with what its watcher saw, ten
 // processes at most and each command clipped; one that says nothing was
-// killed is refused (ADR 0140).
+// killed is refused (ADR 0142).
 func TestR10_AKillForMemoryIsOnTheSessionsRecord(t *testing.T) {
 	h := newReviving(t)
 	sid := h.task("a change").Sessions[0]

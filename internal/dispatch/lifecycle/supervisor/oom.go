@@ -17,7 +17,7 @@ import (
 var tellGap = time.Minute
 
 // oomState is what the supervisor holds of kills for memory (ADR
-// 0140), under mu.
+// 0142), under mu.
 type oomState struct {
 	// ready: the pod's own report has been taken, after which a kill may
 	// be reported; early are the kills found before it.
@@ -33,7 +33,7 @@ type oomState struct {
 }
 
 // MemoryKilled is told by the pod's memory watcher that the kernel killed
-// processes of the pod for memory (ADR 0140), the pod living
+// processes of the pod for memory (ADR 0142), the pod living
 // on: it is put on the session's record (lifecycle.session.oom) and the
 // session is told, between tool calls if a turn runs, else woken. A kill
 // found before the pod's own report is held until it has been taken (a

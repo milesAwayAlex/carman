@@ -33,7 +33,7 @@ func (d *fakeD) told() []string {
 // is reported (lifecycle.session.oom: the limit, the peak, the largest
 // processes, the one gone) and the session is told, as a message to
 // itself, which process was killed for memory and what to do instead of
-// running it again (ADR 0140).
+// running it again (ADR 0142).
 func TestR10_AKillForMemoryIsRecordedAndToldToTheSession(t *testing.T) {
 	s, d, _ := newSupervisor(t, runner.Woken)
 	s.oomReady()
@@ -140,7 +140,7 @@ func waitTold(t *testing.T, d *fakeD, n int) {
 // TestR10_AKillBeforeThePodsReportWaitsForIt: a kill the watcher finds
 // before the pod's own report (its set-up, a plugin's install) is reported
 // and told only once that report has been taken: one before it would be
-// refused as another pod's (ADR 0140).
+// refused as another pod's (ADR 0142).
 func TestR10_AKillBeforeThePodsReportWaitsForIt(t *testing.T) {
 	s, d, h := newSupervisor(t, runner.Woken)
 	s.MemoryKilled(aKill(time.Now(), 1))

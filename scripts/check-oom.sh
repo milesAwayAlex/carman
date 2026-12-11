@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Whether the node kills the one process that overran a container's memory,
-# not the whole container (ADR 0140): the kubelet's
+# not the whole container (ADR 0142): the kubelet's
 # singleProcessOOMKill. Tried on a cluster, in a namespace one may make
 # pods and exec into (an agent's sandbox context will do).
 #
