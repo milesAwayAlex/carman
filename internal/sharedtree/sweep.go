@@ -181,6 +181,14 @@ func (t *Tree) sweepTask(ctx context.Context, task string) (SweptTask, string, e
 				return out, fmt.Sprintf("what an earlier sweep kept of %s is still in %s, not put back", e.Name(), swept), nil
 			}
 		}
+		// A submodule's commits and changes are in its own repository,
+		// which neither the bundle nor the patch holds, and git will not
+		// remove such a worktree: it is left for its task to settle.
+		if wt := filepath.Join(dir, e.Name()); e.IsDir() && t.isWorktree(ctx, wt) {
+			if subs := t.submodules(ctx, wt); len(subs) > 0 {
+				return out, fmt.Sprintf("%s has submodules checked out (%s), which the sweep does not keep: push them and remove the worktree by hand", wt, strings.Join(subs, ", ")), nil
+			}
+		}
 	}
 	// A pod's end does not cut a worktree's keeping and removal in two.
 	work := context.WithoutCancel(ctx)
@@ -269,9 +277,22 @@ func (t *Tree) keepRepo(ctx context.Context, task, n, wt, mirror, swept string) 
 		return kr, err
 	}
 	kr.Unpushed = atoi(count)
-	if kr.Unpushed > 0 {
+	// The bundle holds every commit of HEAD that the default branch has
+	// not, pushed or not: a branch pushed, merged by squash and deleted is
+	// in no mirror made again, and a bundle short of it would not apply.
+	not := []string{"--remotes"}
+	if def, err := t.defaultBranch(ctx, mirror); err == nil {
+		if _, err := g(mirror, "rev-parse", "-q", "--verify", "refs/remotes/origin/"+def+"^{commit}"); err == nil {
+			not = []string{"refs/remotes/origin/" + def}
+		}
+	}
+	ahead, err := g(wt, append([]string{"rev-list", "--count", "HEAD", "--not"}, not...)...)
+	if err != nil {
+		return kr, err
+	}
+	if atoi(ahead) > 0 {
 		bundle := filepath.Join(swept, n+".bundle")
-		if _, err := g(mirror, "bundle", "create", "-q", bundle, sweptRef, "--not", "--remotes"); err != nil {
+		if _, err := g(mirror, append([]string{"bundle", "create", "-q", bundle, sweptRef, "--not"}, not...)...); err != nil {
 			return kr, err
 		}
 		kr.Files = append(kr.Files, filepath.Base(bundle))
@@ -307,6 +328,24 @@ func (t *Tree) keepRepo(ctx context.Context, task, n, wt, mirror, swept string) 
 	return kr, nil
 }
 
+// submodules are the submodules checked out in a worktree.
+func (t *Tree) submodules(ctx context.Context, wt string) []string {
+	ls, err := t.git(ctx, wt, append(append([]string{}, safe...), "ls-files", "-s", "-z")...)
+	if err != nil {
+		return nil
+	}
+	var subs []string
+	for _, l := range strings.Split(ls, "\x00") {
+		mode, path, ok := strings.Cut(l, "\t")
+		if ok && strings.HasPrefix(mode, "160000 ") {
+			if _, err := os.Lstat(filepath.Join(wt, path, ".git")); err == nil {
+				subs = append(subs, path)
+			}
+		}
+	}
+	return subs
+}
+
 // removeWorktree removes a worktree its keeping is written for.
 func (t *Tree) removeWorktree(ctx context.Context, mirror, wt string) error {
 	if _, err := t.git(ctx, mirror, "worktree", "remove", "--force", "--force", "--", wt); err != nil {
@@ -333,36 +372,65 @@ func (t *Tree) forget(ctx context.Context, now time.Time, keep time.Duration) ([
 	var out []string
 	var errs []error
 	for _, task := range tasks {
-		dir := t.SweptDir(task)
-		k, err := readSwept(dir)
-		if err != nil || now.Sub(k.At) < keep || isDir(t.TaskDir(task)) {
+		if ctx.Err() != nil {
+			break
+		}
+		if !ValidName(task) {
 			continue
 		}
-		for n := range k.Repos {
-			mirror := t.MirrorDir(n)
-			if !ValidName(n) || !isDir(mirror) {
-				continue
-			}
-			unlock, err := lockWait(ctx, mirror+".lock", t.lockWait())
-			if err != nil {
-				errs = append(errs, err)
-				continue
-			}
-			for _, ref := range []string{"refs/heads/" + BranchPrefix + task, "refs/swept/" + task + "/" + n} {
-				if _, err := t.git(ctx, mirror, "rev-parse", "-q", "--verify", ref); err == nil {
-					if _, err := t.git(ctx, mirror, "update-ref", "-d", ref); err != nil {
-						errs = append(errs, err)
-					}
-				}
-			}
-			unlock()
-		}
-		if err := os.RemoveAll(dir); err != nil {
+		// Under the task's lock, as Add and the sweep take it: a task
+		// being woken is not forgotten under it.
+		unlockTask, ok, err := tryLock(t.taskLock(task))
+		if err != nil {
 			errs = append(errs, err)
 			continue
 		}
-		_ = os.Remove(t.taskLock(task))
-		out = append(out, task)
+		if !ok {
+			continue
+		}
+		if t.forgetOne(ctx, task, now, keep, &errs) {
+			out = append(out, task)
+		}
+		unlockTask()
 	}
 	return out, errors.Join(errs...)
+}
+
+// forgetOne forgets a task, its lock held; the lock's file stays, as
+// another may be waiting on it.
+func (t *Tree) forgetOne(ctx context.Context, task string, now time.Time, keep time.Duration, errs *[]error) bool {
+	dir := t.SweptDir(task)
+	k, err := readSwept(dir)
+	if err != nil || now.Sub(k.At) < keep || isDir(t.TaskDir(task)) {
+		return false
+	}
+	failed := false
+	for n := range k.Repos {
+		mirror := t.MirrorDir(n)
+		if !ValidName(n) || !isDir(mirror) {
+			continue
+		}
+		unlock, err := lockWait(ctx, mirror+".lock", t.lockWait())
+		if err != nil {
+			*errs = append(*errs, err)
+			return false
+		}
+		for _, ref := range []string{"refs/heads/" + BranchPrefix + task, "refs/swept/" + task + "/" + n} {
+			if _, err := t.git(ctx, mirror, "rev-parse", "-q", "--verify", ref); err == nil {
+				if _, err := t.git(ctx, mirror, "update-ref", "-d", ref); err != nil {
+					*errs = append(*errs, err)
+					failed = true
+				}
+			}
+		}
+		unlock()
+	}
+	if failed {
+		return false // tried again at the next sweep
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		*errs = append(*errs, err)
+		return false
+	}
+	return true
 }

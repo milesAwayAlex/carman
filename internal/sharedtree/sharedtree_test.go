@@ -261,8 +261,9 @@ func TestR6_Sweep(t *testing.T) {
 	if got := run(t, tr.MirrorDir("monorepo"), "worktree", "list", "--porcelain"); strings.Count(got, "worktree ") != 6 {
 		t.Fatalf("git still knows the swept worktrees:\n%s", got)
 	}
-	// pushed: nothing to keep but the record.
-	if k, err := readSwept(tr.SweptDir("pushed")); err != nil || len(k.Repos["monorepo"].Files) != 0 || k.Repos["monorepo"].Unpushed != 0 {
+	// pushed: nothing unpushed, and a bundle of its commits main has not,
+	// in case its remote branch goes.
+	if k, err := readSwept(tr.SweptDir("pushed")); err != nil || strings.Join(k.Repos["monorepo"].Files, " ") != "monorepo.bundle" || k.Repos["monorepo"].Unpushed != 0 {
 		t.Fatalf("pushed kept %+v %v", k, err)
 	}
 	// unpushed: the bundle, the patch, the untracked file and not the
@@ -560,5 +561,108 @@ func TestR6_SweepKeepsANestedRepository(t *testing.T) {
 	list, err := exec.Command("tar", "-tf", filepath.Join(tr.SweptDir("n"), "monorepo.untracked.tar")).Output()
 	if err != nil || !strings.Contains(string(list), "vendor/nested/file.txt") {
 		t.Fatalf("the tar holds %q (%v)", list, err)
+	}
+}
+
+// The sweep forgets a task only under the task's lock, as Add takes it:
+// a task being woken is never forgotten under it, and the lock's file
+// stays for whoever waits on it (second review of the slice, A).
+func TestR6_ForgetWaitsForTheTask(t *testing.T) {
+	gitEnv(t)
+	ctx := context.Background()
+	url := remote(t)
+	now := time.Now()
+	tr := &Tree{Root: t.TempDir(), Now: func() time.Time { return now }}
+	if _, err := tr.Add(ctx, "f", url, AddOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	done := states{"f": {Known: true, Finished: true, At: now.Add(-2 * time.Hour)}}
+	rules := Rules{After: time.Hour, Keep: time.Hour}
+	if res, err := tr.Sweep(ctx, done.of, rules); err != nil || len(res.Swept) != 1 {
+		t.Fatalf("%+v %v", res, err)
+	}
+	now = now.Add(2 * time.Hour)
+	unlock, ok, err := tryLock(tr.taskLock("f"))
+	if err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	res, err := tr.Sweep(ctx, done.of, rules)
+	if err != nil || len(res.Forgotten) != 0 || !isDir(tr.SweptDir("f")) {
+		t.Fatalf("forgotten under a held lock: %+v %v", res, err)
+	}
+	unlock()
+	res, err = tr.Sweep(ctx, done.of, rules)
+	if err != nil || len(res.Forgotten) != 1 || isDir(tr.SweptDir("f")) {
+		t.Fatalf("%+v %v", res, err)
+	}
+	if !isFile(tr.taskLock("f")) {
+		t.Error("the task's lock file was removed")
+	}
+	if err := exec.Command("git", "-C", tr.MirrorDir("monorepo"), "rev-parse", "-q", "--verify", "refs/heads/task/f").Run(); err == nil {
+		t.Error("the forgotten task's branch is still in the mirror")
+	}
+}
+
+// A worktree with a submodule checked out is not swept: neither the
+// bundle nor the patch holds the submodule's own commits and changes
+// (second review of the slice, B).
+func TestR6_SweepLeavesAWorktreeWithSubmodules(t *testing.T) {
+	gitEnv(t)
+	ctx := context.Background()
+	url, sub := remote(t), remote(t)
+	tr := &Tree{Root: t.TempDir()}
+	a, err := tr.Add(ctx, "s", url, AddOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run(t, a.Dir, "-c", "protocol.file.allow=always", "submodule", "add", "-q", sub, "sub")
+	run(t, a.Dir, "commit", "-q", "-m", "a submodule")
+	write(t, filepath.Join(a.Dir, "sub", "lib", "index.js"), "only in the submodule\n")
+	res, err := tr.Sweep(ctx, states{"s": {Known: true, Finished: true, At: time.Now().Add(-2 * time.Hour)}}.of, Rules{})
+	if err != nil || len(res.Swept) != 0 || !strings.Contains(res.Kept["s"], "submodules") {
+		t.Fatalf("%+v %v", res, err)
+	}
+	if b, err := os.ReadFile(filepath.Join(a.Dir, "sub", "lib", "index.js")); err != nil || string(b) != "only in the submodule\n" {
+		t.Errorf("the submodule's change: %q %v", b, err)
+	}
+}
+
+// A branch pushed, then merged by squash and deleted on the remote, with
+// a commit on top that was never pushed: once the mirror is made again,
+// the bundle alone brings the HEAD back, as it holds every commit the
+// default branch has not (second review of the slice).
+func TestR6_SweepBundleOutlivesASquashedBranch(t *testing.T) {
+	gitEnv(t)
+	ctx := context.Background()
+	url := remote(t)
+	tr := &Tree{Root: t.TempDir()}
+	a, err := tr.Add(ctx, "q", url, AddOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(a.Dir, "lib", "index.js"), "pushed\n")
+	run(t, a.Dir, "commit", "-q", "-am", "pushed")
+	run(t, a.Dir, "push", "-q", "origin", "HEAD:refs/heads/slice-q")
+	run(t, tr.MirrorDir("monorepo"), "fetch", "-q", "origin")
+	write(t, filepath.Join(a.Dir, "lib", "index.js"), "not pushed\n")
+	run(t, a.Dir, "commit", "-q", "-am", "not pushed")
+	head := run(t, a.Dir, "rev-parse", "HEAD")
+	if res, err := tr.Sweep(ctx, states{"q": {Known: true, Finished: true, At: time.Now().Add(-2 * time.Hour)}}.of, Rules{}); err != nil || len(res.Swept) != 1 {
+		t.Fatalf("%+v %v", res, err)
+	}
+	run(t, url, "branch", "-D", "slice-q")
+	if err := os.RemoveAll(tr.MirrorDir("monorepo")); err != nil {
+		t.Fatal(err)
+	}
+	b, err := tr.Add(ctx, "q", url, AddOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := run(t, b.Dir, "rev-parse", "HEAD"); got != head {
+		t.Fatalf("HEAD %s, want %s", got, head)
+	}
+	// All of it back: the ref the HEAD was kept by goes with the keeping.
+	if err := exec.Command("git", "-C", tr.MirrorDir("monorepo"), "rev-parse", "-q", "--verify", "refs/swept/q/monorepo").Run(); err == nil {
+		t.Error("refs/swept/q/monorepo is left in the mirror")
 	}
 }

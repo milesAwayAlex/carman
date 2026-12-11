@@ -298,7 +298,7 @@ func (t *Tree) Add(ctx context.Context, task, remote string, o AddOptions) (Adde
 			at = []string{"-b", out.Branch, "--", out.Dir, kr.Head}
 		default:
 			at = []string{"--detach", "--", out.Dir, kr.Head}
-			out.Restored = append(out.Restored, fmt.Sprintf("HEAD at %s, detached, as it was when swept (the branch %s is at %s; the HEAD is kept as %s)", kr.Head, out.Branch, tip(branchRef), sweptRef))
+			out.Restored = append(out.Restored, fmt.Sprintf("HEAD at %s, detached, as it was when swept (the branch %s is at %s)", kr.Head, out.Branch, tip(branchRef)))
 			out.Branch = ""
 		}
 	case has(branchRef):
@@ -342,12 +342,16 @@ func (t *Tree) Add(ctx context.Context, task, remote string, o AddOptions) (Adde
 		}
 		out.Restored = append(out.Restored, "the untracked files")
 	}
-	// All of it back: the keeping of this repository is spent; the branch
-	// and the ref of the HEAD stay in the mirror until the keeping's age.
+	// All of it back: the keeping of this repository is spent.
 	for _, ext := range []string{".bundle", ".patch", ".untracked.tar"} {
 		if err := os.Remove(filepath.Join(swept, n+ext)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return out, err
 		}
+	}
+	// The worktree holds its HEAD now (git's gc keeps every worktree's
+	// HEAD), and nothing would forget the ref once the keeping goes.
+	if _, err := t.git(ctx, mirror, "update-ref", "-d", sweptRef); err != nil {
+		return out, err
 	}
 	delete(kept.Repos, n)
 	if len(kept.Repos) == 0 && len(kept.Whole) == 0 {

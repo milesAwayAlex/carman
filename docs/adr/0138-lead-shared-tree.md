@@ -147,9 +147,11 @@ a settled one, each worktree in turn, under its mirror's lock:
 
 - `refs/swept/TASK/NAME` is made to hold its HEAD, so its commits stay in
   the mirror whatever branch it was on, and its branch stays;
-- what no remote has is kept in `swept/TASK`: a bundle of that ref's
-  commits that no remote branch has (`--not --remotes`), from which a
-  mirror made again gets them back; a patch of its uncommitted changes,
+- what no remote may keep is kept in `swept/TASK`: a bundle of that
+  ref's commits that the default branch does not have (pushed or not: a
+  branch pushed, merged by squash and deleted on the remote is in no
+  mirror made again), from which a mirror made again gets them back; a
+  patch of its uncommitted changes,
   staged or not; and a tar of its untracked files, a repository inside
   it whole. Not the files it ignores: dependencies, build output, a
   machine's settings and credentials (`.env`), as ADR 0099's archive
@@ -161,11 +163,16 @@ a settled one, each worktree in turn, under its mirror's lock:
 The keeping and removal of a worktree, once begun, are not cut by the
 pod's end (the next task is not begun). What an earlier sweep kept of a
 repository and was not put back is never written over: the task's
-worktrees then stay, and the sweep says why. A directory in
+worktrees then stay, and the sweep says why. A worktree with a
+submodule checked out is not swept either, and the sweep says why: the
+submodule's commits and changes are in its own repository, which neither
+the bundle nor the patch holds, and git will not remove such a worktree;
+its task's session pushes it and removes it by hand. A directory in
 `tasks/TASK` that is not a worktree of a mirror is kept whole, as a tar
 of its own name. What was kept, the branch and the ref go after 90 days
-(`AGENT_SHARED_WORK_KEEP`, the archive's age, ADR 0100), unless the
-task's worktree is back. Nothing is pushed: a sweep does not publish a
+(`AGENT_SHARED_WORK_KEEP`, the archive's age, ADR 0100), under the
+task's lock and unless the task's worktree is back; the lock's file
+stays (an empty file a task), as another may be waiting on it. Nothing is pushed: a sweep does not publish a
 session's work; pushing is the session's.
 
 The sweep's git runs on worktrees other sessions of the same agent made,
@@ -182,7 +189,9 @@ branch if the branch is still there (detached, and said, if the branch
 moved since), the commits fetched back from the bundle if the mirror lost
 them, the patch applied and the untracked files put back, a line for
 each. What was kept is removed only once all of it is back; a restore
-that fails leaves it, and says so, as does `tree add` while it is there.
+that fails leaves it, and says so, as does `tree add` while it is there;
+one that succeeds removes the ref too, the worktree's HEAD holding the
+commits now.
 A tar kept whole is named, not unpacked. The session installs again (from
 the store, about a minute); its ignored files are gone.
 
@@ -306,13 +315,15 @@ a day), with the numbers above:
   live, unknown and unreadable kept), keeps a bundle, a patch and the
   untracked files (a repository inside whole) and not the ignored, and a
   woken task gets them back; the commits come back from the bundle when
-  the mirror is made again; a detached HEAD comes back detached with its
-  changes; an earlier keeping not put back is never written over; with
+  the mirror is made again, a branch pushed and then deleted on the
+  remote too; a detached HEAD comes back detached with its changes; an earlier keeping not put back is never written over; with
   two repositories, the first's record is written though the second
   fails; what is not a worktree is kept whole and survives the wake; what
-  was kept and the branch go after Keep, the remote's branches stay; a
-  second sweep does nothing. These came of the slice's review, which
-  found the restore and a second sweep losing work.
+  was kept and the branch go after Keep, the remote's branches stay, and
+  never while the task's lock is held; a worktree with a submodule is not
+  swept; a second sweep does nothing. These came of the slice's two
+  reviews, which found the restore, a second sweep, the forgetting of a
+  task being woken and submodules losing work.
 - `cmd/dispatcher`: a task's state as the sweep reads it, and the
   dispatcher's not found, an error and a task answered.
 - `internal/chartcheck`: the claim, its mounts and environment for the
