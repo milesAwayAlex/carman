@@ -773,7 +773,7 @@ func TestExclusiveIsOneHolderAtATime(t *testing.T) {
 	}
 	// Holders of more keys at once than the pool has connections (two
 	// here), each using the pool as it holds: none waits on another
-	// (review of ADR 0145, 1).
+	// (review of ADR 0146, 1).
 	within, cancelAll := context.WithTimeout(ctx, 20*time.Second)
 	defer cancelAll()
 	started := make(chan struct{})

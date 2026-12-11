@@ -49,7 +49,7 @@ func (h *oom) deadlines(t *testing.T, after time.Duration) int {
 	return n
 }
 
-// R6, R10 (ADR 0145): a held session's pod that its
+// R6, R10 (ADR 0146): a held session's pod that its
 // deadline ended (2026-12-11 09:03: idle, two watchers registered) is put
 // on record once its supervisor's last reports are in, with no turn cut,
 // the commands that ran, and what wakes it; the owner is not told. Not
@@ -187,7 +187,7 @@ func TestR10_AnIdlePodAtItsDeadlineWaitsForTheNextMessage(t *testing.T) {
 	}
 }
 
-// R6 (ADR 0140, ADR 0145): a pod its deadline ended
+// R6 (ADR 0140, ADR 0146): a pod its deadline ended
 // that the reconciler finds gone has its end read from its Job's, which
 // names no pod (its pods were deleted), by the Job's name: the cut turn
 // is on record as its deadline's, and then the end as such.
@@ -221,7 +221,7 @@ func TestR6_TheReconcilerReadsADeadlineJobsEndThatNamesNoPod(t *testing.T) {
 	}
 }
 
-// R10 (review of ADR 0145, 2): the end is on record
+// R10 (review of ADR 0146, 2): the end is on record
 // before the owner is told; a tell that fails is tried at the next pass
 // from the record, and once it went, it is on record and not told again.
 func TestR10_ATellThatFailedIsToldAtTheNextPassOnce(t *testing.T) {
@@ -270,7 +270,7 @@ func TestR10_ATellThatFailedIsToldAtTheNextPassOnce(t *testing.T) {
 	}
 }
 
-// R10 (second review of ADR 0145, A): a tell taken on record by another
+// R10 (second review of ADR 0146, A): a tell taken on record by another
 // pass or dispatcher is not told again while its lease runs; one whose
 // teller stopped before telling is told once the lease has passed.
 func TestR10_ATellTakenByAnotherIsNotToldTwice(t *testing.T) {

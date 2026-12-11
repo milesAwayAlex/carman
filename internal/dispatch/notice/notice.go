@@ -141,7 +141,7 @@ type Given struct {
 	// lifecycle session's pod that its deadline ended: an ordinary end of
 	// the pod, not a failure; the runner puts it on the session's record
 	// and tells the owner only of cut work nothing takes up (ADR
-	// 0145).
+	// 0146).
 	PodDeadline string `json:"pod_deadline,omitempty"`
 }
 
@@ -234,7 +234,7 @@ type Notifier struct {
 	// SessionDeadlines says that the session runner runs here, which puts
 	// a session's pod its Job's deadline ended on record and tells the
 	// owner of a turn it cut that nothing takes up (ADR
-	// 0145): only then is that Job's notice withheld;
+	// 0146): only then is that Job's notice withheld;
 	// nil or false, it is told as before.
 	SessionDeadlines func() bool
 	// Place is what the owner's own machine is called (ADR 0049): a session
