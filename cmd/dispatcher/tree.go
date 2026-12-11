@@ -20,7 +20,7 @@ import (
 )
 
 // The work tree a lifecycle agent's sessions share (ADR
-// 0138): the chart's sharedWork on the agent's entry
+// 0140): the chart's sharedWork on the agent's entry
 // mounts one claim at AGENT_SHARED_WORK in each of its sessions' pods.
 // A session makes its task's worktree there with `dispatcher tree add`;
 // the supervisor of each of the agent's pods sweeps the worktrees of

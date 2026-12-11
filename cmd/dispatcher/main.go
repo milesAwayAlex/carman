@@ -220,7 +220,7 @@ dispatcher tree add --task ID URL [--sparse DIR,DIR] [--base BRANCH] [--json]
                                           in a pod of an agent with sharedWork: the task's worktree of the repository
                                           in the work tree its sessions share (AGENT_SHARED_WORK), on the branch
                                           task/ID, made or found (its mirror cloned or fetched under a lock), and what a
-                                          sweep kept of it put back (ADR 0138)
+                                          sweep kept of it put back (ADR 0140)
 dispatcher tree list [--json]             the tasks' worktrees there, and the swept tasks whose keeping is there
 dispatcher tree sweep [--after 1h] [--keep 2160h]
                                           remove the worktrees of tasks finished --after ago with no session in a pod,
