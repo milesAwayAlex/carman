@@ -321,8 +321,10 @@ func (s *Supervisor) Run(ctx context.Context) error {
 		if outer.Err() != nil {
 			within = cutWithin
 		}
-		s.flushKills(within)
-		s.settle(within)
+		// One deadline for the kills' tells and the reports.
+		deadline := time.Now().Add(within)
+		s.flushKills(deadline)
+		s.settle(max(time.Until(deadline), time.Second))
 	}()
 	if s.Socket != "" {
 		stop, err := s.serve(s.Socket)
@@ -346,6 +348,7 @@ func (s *Supervisor) Run(ctx context.Context) error {
 		return fmt.Errorf("the dispatcher did not take the pod's start: %w", err)
 	}
 	s.reply = reply
+	s.oomReady()    // kills found before this report are reported now
 	s.flags = flags // the agent's current flags; the model and effort are the session's
 	s.logf("session %s (task %s), %s, harness %s, model %s", s.Session, reply.Task.ID, s.Lifecycle, reply.Profile.Harness, reply.Profile.Model)
 	// Its name in messages, which the pod's presence says before any

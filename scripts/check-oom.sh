@@ -17,8 +17,9 @@
 #
 # --local checks this script's own reading, with no cluster: against a
 # stand-in for kubectl, a node that kills the one process passes, one that
-# kills the container whole fails saying it lacks singleProcessOOMKill, and
-# one where nothing is killed fails saying so (scripts/test.sh runs it).
+# kills the container whole fails saying it lacks singleProcessOOMKill, one
+# whose container ends otherwise (it could not start) fails saying that,
+# and one where nothing is killed fails saying so (scripts/test.sh runs it).
 #
 # OOM_TRIAL_IMAGE names the image (a busybox; docker.io/library/busybox:1.36
 # unless said); OOM_TRIAL_WAIT how long to wait for the kill (120 s).
@@ -31,7 +32,7 @@ if [ "${1:-}" = --local ]; then
     trap 'rm -rf "$stand"' EXIT
     # The stand-in answers as the node of OOM_STAND_IN would: single (the
     # child killed, the shell alive), whole (the container OOMKilled), none
-    # (nothing killed).
+    # (nothing killed), error (the container could not start).
     cat >"$stand/kubectl" <<'STAND'
 #!/usr/bin/env bash
 case "$OOM_STAND_IN:$*" in
@@ -39,7 +40,9 @@ case "$OOM_STAND_IN:$*" in
 *" apply "*) cat >/dev/null ;;
 *" delete "*) ;;
 *"{.spec.nodeName}"*) echo node-a ;;
-whole:*"{.status.phase}"*) echo Failed ;;
+whole:*"{.status.phase}"*|error:*"{.status.phase}"*) echo Failed ;;
+error:*"terminated.reason}"*) echo StartError ;;
+error:*"terminated.exitCode}"*) echo 128 ;;
 *"{.status.phase}"*) echo Running ;;
 whole:*"terminated.reason}"*) echo OOMKilled ;;
 whole:*"terminated.exitCode}"*) echo 137 ;;
@@ -58,9 +61,11 @@ STAND
     grep -q '^PASS: ' "$stand/out" || die "--local: the pass was not said"
     ! try whole || die "--local: a container killed whole passed"
     grep -q 'FAIL: the node lacks singleProcessOOMKill' "$stand/out" || { cat "$stand/out" >&2; die "--local: a container killed whole was not said to lack singleProcessOOMKill"; }
+    ! try error || die "--local: a container that could not start passed"
+    grep -q 'FAIL: the container ended StartError (exit 128), not killed for memory' "$stand/out" || { cat "$stand/out" >&2; die "--local: a container that could not start was not said as it is"; }
     ! try none || die "--local: nothing killed passed"
     grep -q 'FAIL: nothing ended within 2s' "$stand/out" || { cat "$stand/out" >&2; die "--local: nothing killed was not said"; }
-    echo "check-oom --local: a node that kills the one process passes; one that kills the container whole, or nothing, fails"
+    echo "check-oom --local: a node that kills the one process passes; one that kills the container whole, one whose container did not start, or nothing, fails"
     exit 0
 fi
 
@@ -143,6 +148,9 @@ case "$state" in
 whole)
     code="$("${k[@]}" get pod "$pod" -o jsonpath='{.status.containerStatuses[0].state.terminated.exitCode}' 2>/dev/null || true)"
     echo "the container ended whole: ${reason:-no reason} (exit ${code:-unknown}), the shell with its child"
+    # Only a kill for memory says the node's setting; any other end (an
+    # image that cannot start, a policy) is said as it is.
+    [ "$reason" = OOMKilled ] || die "FAIL: the container ended ${reason:-without a reason} (exit ${code:-unknown}), not killed for memory: the trial did not run; see the pod's words above"
     die "FAIL: the node lacks singleProcessOOMKill: a memory overrun kills the whole container (memory.oom.group), not the one process. Set singleProcessOOMKill: true in the kubelet's configuration (on k3s a drop-in in /var/lib/rancher/k3s/agent/etc/kubelet.conf.d/) and restart it; pods made after take it"
     ;;
 child) ;;
@@ -164,4 +172,4 @@ groupkills="$(awk '$1 == "oom_group_kill" { print $2 }' <<<"$events")"
 [ "$ended" = 137 ] || die "FAIL: the child ended with $ended, not 137 (killed by signal 9)"
 [ "$kills" = 1 ] || die "FAIL: memory.events says oom_kill ${kills:-nothing}, not 1"
 [ "${groupkills:-0}" = 0 ] || die "FAIL: memory.events says oom_group_kill $groupkills: the node lacks singleProcessOOMKill"
-echo "PASS: the node kills the one process that overran (singleProcessOOMKill): the child was killed, the shell lives, oom_kill 1, oom_group_kill ${groupkills:-0}"
+echo "PASS: the node kills the one process that overran (singleProcessOOMKill): the child was killed, the shell lives, oom_kill 1, oom_group_kill ${groupkills:-absent (a kernel before 5.17)}"

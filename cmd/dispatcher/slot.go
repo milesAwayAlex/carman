@@ -173,9 +173,9 @@ type slotRun struct {
 	// watched for.
 	Ignored []os.Signal
 	// Cgroup is the container's cgroup, whose memory.events says whether a
-	// command killed by signal 9 was killed for memory (ADR
-	// 0140): BUILD_SLOT_CGROUP, else /sys/fs/cgroup; empty: not
-	// read.
+	// command that failed was killed for memory (ADR 0140):
+	// /sys/fs/cgroup in a pod (BUILD_SLOT_CGROUP names another, for the
+	// tests); empty: not read.
 	Cgroup string
 }
 
@@ -580,11 +580,18 @@ func (r slotRun) hold(ans slots.Answer, ask slots.Ask, env, args []string) int {
 	before, watched := r.oomKills()
 	code, sig := r.child(holding(env, ans.ID), args)
 	stop()
-	if watched && (sig == syscall.SIGKILL || code == 128+int(syscall.SIGKILL)) {
+	if watched && (sig != 0 || code != 0) {
 		if after, ok := r.oomKills(); ok && after > before {
-			r.say("%s was killed for memory: the pod reached its memory limit of %s (oom_kill %d to %d). "+
+			// Its own kill by signal 9 (or 137, as a shell says it), or a
+			// failure while the kernel killed in the pod: a package manager
+			// or a task runner says its child's kill with a code of its own.
+			what := ask.What + " was killed for memory"
+			if sig != syscall.SIGKILL && code != 128+int(syscall.SIGKILL) {
+				what = ask.What + " failed while the kernel killed a process of this pod for memory (most likely one of its own)"
+			}
+			r.say("%s: %s (oom_kill %d to %d). "+
 				"Do not run it again as it was: narrow it to the affected projects, bound it, or leave the whole-repository check to CI",
-				ask.What, memwatch.Size(memwatch.ReadMemory(r.Cgroup).Limit), before, after)
+				what, memwatch.ReadMemory(r.Cgroup).Cause(), before, after)
 		}
 	}
 	r.detach(slotHelper{Kind: watchGive, Lease: ans.ID, Exit: &code})

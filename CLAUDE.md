@@ -472,8 +472,9 @@ Built so far:
   reading), a session pod's supervisor watches its cgroup's
   `memory.events`, records each kill (`lifecycle.session.oom`: limit,
   peak, the largest processes) and tells the session which process was
-  killed and what to do; the build-slot wrapper in mode `on` says it on
-  stderr.
+  killed, why (the pod's limit or the node) and what to do; the
+  build-slot wrapper in mode `on` says it on stderr when its command
+  failed so.
 - What the pods use (ADR 0132, proposed): with
   `dispatcher.usage.enabled` the dispatcher keeps each pod's memory
   working set and CPU each minute from the kubelets' summaries, with whom
