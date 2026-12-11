@@ -35,14 +35,19 @@ failure.
   restore, archive, forget; an archive's `-fetch` and `-reduce` Jobs are
   its step's). Every other Job is told as before.
 - **Why, told.** The notice carries the reason in session-tier's own
-  last line (`session-tier: ...` from the Job's termination message or
-  log), cut to 300 characters, with a store's address (`s3:...`,
+  words: the line its `fail` writes to the termination log
+  (`session-tier: WHY; restic said: ...`), cut before "; restic said:"
+  and to 300 characters, with a store's address (`s3:...`,
   `rest:http...`) replaced and identifiers (snapshot ids, session ids) cut
-  to their first eight characters. Another program's lines (restic's)
-  stay in the log, as ADR 0048 asks; a Job that left no line of
-  session-tier's is told by the cluster's words, as before.
+  to their first eight characters. What restic said (which can name the
+  store, its project, its account and hosts) stays in the log, as ADR
+  0048 asks. A Job the cluster ended (killed, evicted, at its deadline,
+  never started) or one that did not end through `fail` (exit code other
+  than 1 or 2) is told by the cluster's words, as before, which are then
+  its kind.
 - **Kind of failure.** The step, and the reason with its numbers and
-  identifiers taken out: two sessions whose copies "take 15.7 GiB" and
+  identifiers (hex of six characters or more with a letter, uuids) taken
+  out, before it is cut: two sessions whose copies "take 15.7 GiB" and
   "take 22.1 GiB" fail the same way.
 - **One notice for many.** The first failure of a kind is held ten
   minutes (`StorageWindow`); every session whose step fails the same way
@@ -62,8 +67,10 @@ failure.
   copy's backoff reaches six hours after about seven and three quarter
   hours of tries; the volume is on the node, since the copy Job mounts
   it) is told once more, of high importance, naming every session of
-  that kind still failing (a failure within the last six hours and a
-  quarter) and not told twice yet, each with since when and its tries.
+  that kind that has itself failed for six hours, still fails (a failure
+  within the last six hours and a quarter) and was not told twice yet,
+  each with since when and its tries. A session of the kind that has
+  failed for less is told again at its own six hours.
   Nothing more is told of those failures after that: the disk watch
   tells the node's disk when it runs short (ADR 0124, 0141).
 - **Forgotten.** A session's step that succeeds (its last Job's end
@@ -78,8 +85,11 @@ failure.
 
 A Job of a step that the dispatcher ended on purpose is withheld as
 before (its `job.ending`, DESIGN.md), and is not a failure of its kind. A step
-failure held by a maintenance window is held and told after it as before
-(ADR 0135), not grouped.
+failure held by a maintenance window is held as before (ADR 0135); one
+not back after the window's grace is taken in then as above, told once
+with the others of its kind, its records' IDs the window's. ADR 0141's
+`cold.failed` is decided once: read again after a restart, past the place
+the state has reached, it is not given again.
 
 ## Consequences
 
@@ -92,5 +102,7 @@ failure held by a maintenance window is held and told after it as before
   retried, not urgent: told "today".
 - A session that first fails after the others' second notice is told in
   its batch, and once more at its own six hours.
+- A notice says less of why than the log: what restic said is read with
+  `dispatch log --type job.ended`, which the notice names.
 - A change of the words session-tier prints is a new kind: told once
   more.

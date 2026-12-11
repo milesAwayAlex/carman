@@ -451,7 +451,7 @@ func (n *Notifier) handle(ctx context.Context, r dispatch.Record) error {
 	no, ok := n.Compose(ctx, r)
 	if !ok {
 		// A step's success is taken in, for its failures to be told again.
-		_, err := n.storageEnded(ctx, r, no)
+		_, err := n.storageEnded(ctx, r, no, "")
 		return err
 	}
 	// A Job the dispatcher ended on purpose is not told as a failure: its
@@ -469,14 +469,11 @@ func (n *Notifier) handle(ctx context.Context, r dispatch.Record) error {
 		}
 	}
 	// A session's storage step that failed is told once (ADR new-copy-notice-once).
-	if done, err := n.storageEnded(ctx, r, no); done || err != nil {
+	if done, err := n.storageEnded(ctx, r, no, ""); done || err != nil {
 		return err
 	}
-	if why, err := n.storageCold(ctx, r); why != "" || err != nil {
-		if err != nil {
-			return err
-		}
-		return n.give(ctx, r, no, giving{once: why})
+	if done, err := n.storageCold(ctx, r, no); done || err != nil {
+		return err
 	}
 	return n.give(ctx, r, no, giving{})
 }

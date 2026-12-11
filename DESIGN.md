@@ -197,15 +197,18 @@ leftover) is gone before it can fail, and records no end.
 A failed Job of the session tiers (a session's copy to the store,
 restore, archive or forget: a volume Job, labelled with its session) is
 told once per session and kind of failure (ADR new-copy-notice-once): the
-first, with why in session-tier's own last line (the store's address and
-another program's words left out, identifiers cut to their start), in one
+first, with why in session-tier's own words (the line its `fail` writes,
+cut before what restic said, the store's address left out, identifiers
+cut to their start; the cluster's words for a Job the cluster ended), in one
 notice with the other sessions whose step fails the same way within ten
 minutes of the first of a kind, or within an hour once that kind was told;
 further failures of the same session the same way are recorded as
 `notice.withheld` with why (`told_once`) and not sent. A session told of
 whose step fails again six hours or more after its first failure is told
 once more, of high importance, with every other session of that kind
-still failing and not yet told twice: it needs the owner. Then nothing,
+that has failed for six hours and not yet been told twice: it needs the
+owner. Failures a maintenance window held and that are not back after
+its grace are taken in the same way. Then nothing,
 until the session's step succeeds (forgotten: a later failure is told
 afresh) or has not failed for twelve hours (woken, or the copies paused).
 The kind is the line with its numbers and identifiers taken out, or the

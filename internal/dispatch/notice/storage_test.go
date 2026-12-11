@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"carman/internal/dispatch/kube"
+	"carman/internal/dispatch/maintenance"
 )
 
 // copyEnded is the end of a copy Job of the session tiers, as the job
@@ -136,14 +137,22 @@ func TestR10StorageToldOnce(t *testing.T) {
 		t.Fatalf("not told again after six hours: %d", len(f.submitted))
 	}
 	again := given(f, TypeSent)[2]
-	if !strings.Contains(again.Title, "still fails after six hours") || again.Importance != "high" || len(again.Sessions) != 3 || !strings.HasSuffix(again.Task, "/again") {
+	if !strings.Contains(again.Title, "still fails after six hours") || again.Importance != "high" || len(again.Sessions) != 1 || !strings.HasSuffix(again.Task, "/again") {
 		t.Errorf("again: %+v", again)
 	}
 	now = now.Add(time.Hour)
 	fail(a, "115934366ce8ba6c6d58a70f5f5c1ff9e32f2522a5c95d100ba9d554d59296a1", 15.7)
 	fail(b, "45c6de08dfb98c6fcc7fa8887608631755941c6ee6c81ff01c00000de426679d", 17.6)
 	pass()
-	if len(f.submitted) != 3 {
+	// b at its own six hours; a not a third time.
+	if len(f.submitted) != 4 || given(f, TypeSent)[3].Sessions[0] != b {
+		t.Fatalf("after the second: %d", len(f.submitted))
+	}
+	now = now.Add(time.Hour)
+	fail(a, "115934366ce8ba6c6d58a70f5f5c1ff9e32f2522a5c95d100ba9d554d59296a1", 15.7)
+	fail(b, "45c6de08dfb98c6fcc7fa8887608631755941c6ee6c81ff01c00000de426679d", 17.6)
+	pass()
+	if len(f.submitted) != 4 {
 		t.Fatalf("told a third time: %d", len(f.submitted))
 	}
 
@@ -156,7 +165,7 @@ func TestR10StorageToldOnce(t *testing.T) {
 	pass()
 	now = now.Add(StorageBatch)
 	pass()
-	if len(f.submitted) != 4 || given(f, TypeSent)[3].Sessions[0] != a {
+	if len(f.submitted) != 5 || given(f, TypeSent)[4].Sessions[0] != a {
 		t.Fatalf("not told afresh after a success: %d", len(f.submitted))
 	}
 
@@ -164,7 +173,7 @@ func TestR10StorageToldOnce(t *testing.T) {
 	// told twice.
 	f.mark = []byte(`{"seq":0}`)
 	pass()
-	if len(f.submitted) != 4 {
+	if len(f.submitted) != 5 {
 		t.Errorf("read again, told again: %d", len(f.submitted))
 	}
 }
@@ -245,5 +254,140 @@ func TestR10StorageFit(t *testing.T) {
 	json.Unmarshal(f.submitted[0].Payload, &payload)
 	if utf8.RuneCountInString(payload.Env["TASK_TEXT"]) > Most {
 		t.Errorf("the payload's text is too long")
+	}
+}
+
+// TestR10StorageResticWordsStayInTheLog: what restic said, which
+// session-tier's line carries after "; restic said:", is not told (ADR
+// 0048), nor makes each try a kind of its own (review finding 1, 2); a
+// pod the cluster ended is told by the cluster's words, not by an
+// informational line of its log (finding 3).
+func TestR10StorageResticWordsStayInTheLog(t *testing.T) {
+	ctx := context.Background()
+	f := &fakeLog{}
+	now := time.Date(2026, 12, 11, 3, 0, 0, 0, time.UTC)
+	n := &Notifier{Log: f, Enabled: true, Class: "notify", Context: "CTX", Namespace: "ns", Now: func() time.Time { return now },
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	n.Pass(ctx)
+	s := "81e02a52-f653-4a1b-bf00-48bfd2176bfa"
+	for i, holder := range []string{"x7k2p", "q9z4m", "a1b2c"} {
+		said := fmt.Sprintf("session-tier: the repository cannot be read; restic said: Fatal: unable to open config file: Stat: googleapi: Error 403: copier@acme-prod-123456.iam.gserviceaccount.com does not have storage.objects.get access | repository is already locked exclusively by PID 7 on copy-4a1cec0a-5949-4b7f-9899-137571031261-1796956356-%s", holder)
+		f.add(kube.TypeJobEnded, "copy", copyEnded(s, now.Add(time.Duration(i)*11*time.Minute), "failed", said))
+	}
+	evicted := copyEnded("d9b5636b-b5ab-438f-bedc-8a6e6ff15532", now, "failed", roomSaid("45c6de08dfb98c6f", 17.6))
+	evicted.Why.PodReason, evicted.Why.TerminationMessage = "Evicted", ""
+	evicted.Why.LogTail = []string{"session-tier: the cold copy leaves out what 98 directories named node_modules hold: 727421 files, 11228733249 bytes"}
+	evicted.ExitCode = nil
+	f.add(kube.TypeJobEnded, "copy", evicted)
+	n.Pass(ctx)
+	now = now.Add(StorageWindow)
+	n.Pass(ctx)
+	sent := given(f, TypeSent)
+	if len(sent) != 2 {
+		t.Fatalf("not one notice per session: %d", len(sent))
+	}
+	all := sent[0].Text + "\n" + sent[1].Text
+	for _, bad := range []string{"acme-prod", "gserviceaccount", "googleapi", "restic said", "x7k2p", "leaves out"} {
+		if strings.Contains(all, bad) {
+			t.Errorf("told %q:\n%s", bad, all)
+		}
+	}
+	for _, want := range []string{"the repository cannot be read.", "BackoffLimitExceeded, Evicted"} {
+		if !strings.Contains(all, want) {
+			t.Errorf("no %q in:\n%s", want, all)
+		}
+	}
+}
+
+// TestR10StorageAgainOnlyAfterSixHours: the second notice names only the
+// sessions that have themselves failed for six hours; a session told
+// later is told again at its own six hours (review finding 5).
+func TestR10StorageAgainOnlyAfterSixHours(t *testing.T) {
+	ctx := context.Background()
+	f := &fakeLog{}
+	t0 := time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC)
+	now := t0
+	n := &Notifier{Log: f, Enabled: true, Class: "notify", Context: "CTX", Namespace: "ns", Now: func() time.Time { return now },
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	n.Pass(ctx)
+	a, b := "7f2cd5db-f8f0-4a05-8951-1090abbd639a", "d9b5636b-b5ab-438f-bedc-8a6e6ff15532"
+	fail := func(s string) {
+		f.add(kube.TypeJobEnded, "copy", copyEnded(s, now, "failed", roomSaid("115934366ce8ba6c", 15.7)))
+		n.Pass(ctx)
+	}
+	fail(a)
+	now = t0.Add(StorageWindow)
+	n.Pass(ctx)
+	now = t0.Add(5 * time.Hour)
+	fail(b)
+	now = t0.Add(6 * time.Hour)
+	n.Pass(ctx) // b told in its batch
+	now = t0.Add(6*time.Hour + 5*time.Minute)
+	fail(b)
+	fail(a)
+	sent := given(f, TypeSent)
+	if len(sent) != 3 || len(sent[2].Sessions) != 1 || sent[2].Sessions[0] != a {
+		t.Fatalf("the second notice: %+v", sent)
+	}
+	now = t0.Add(11 * time.Hour)
+	fail(b)
+	sent = given(f, TypeSent)
+	if len(sent) != 4 || sent[3].Sessions[0] != b || !strings.Contains(sent[3].Title, "still fails after six hours") {
+		t.Fatalf("b at its own six hours: %+v", sent)
+	}
+}
+
+// TestR10StorageColdFailedReadAgain: read again after a restart, ADR
+// 0141's third failed copy withheld before is not sent though the copy
+// succeeded since (review finding 6).
+func TestR10StorageColdFailedReadAgain(t *testing.T) {
+	ctx := context.Background()
+	f := &fakeLog{}
+	now := time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC)
+	n := &Notifier{Log: f, Enabled: true, Class: "notify", Context: "CTX", Namespace: "ns", Now: func() time.Time { return now },
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	n.Pass(ctx)
+	a := "7f2cd5db-f8f0-4a05-8951-1090abbd639a"
+	f.add(kube.TypeJobEnded, "copy", copyEnded(a, now, "failed", roomSaid("115934366ce8ba6c", 15.7)))
+	f.add(TypeColdFailed, a, map[string]any{"detail": map[string]any{"tries": 3, "agent": "director", "task": "t1"}})
+	f.add(kube.TypeJobEnded, "copy", copyEnded(a, now.Add(time.Minute), "succeeded", ""))
+	n.Pass(ctx)
+	f.mark = []byte(`{"seq":0}`) // the place lost: all of it read again
+	n.Pass(ctx)
+	if len(f.submitted) != 0 {
+		t.Errorf("sent on reading again: %+v", f.submitted)
+	}
+}
+
+// TestR10StorageHeldByAWindow: copies a maintenance window held, not back
+// after its grace, are told once, as out of a window (review finding 4).
+func TestR10StorageHeldByAWindow(t *testing.T) {
+	ctx := context.Background()
+	l, n, svc, now := windowed(t)
+	*now = w0
+	if _, err := svc.Open(ctx, "place/host", "", "the store is moved", 25*time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	a, b := "7f2cd5db-f8f0-4a05-8951-1090abbd639a", "d9b5636b-b5ab-438f-bedc-8a6e6ff15532"
+	for i, s := range []string{a, b, a, b, a} {
+		at := w0.Add(time.Duration(5+i) * time.Minute)
+		l.add(kube.TypeJobEnded, "copy-"+s, at, copyEnded(s, at, "failed", "session-tier: the repository cannot be read"))
+	}
+	*now = w0.Add(20 * time.Minute)
+	if err := n.Pass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Close(ctx, "place/host", false, "done"); err != nil {
+		t.Fatal(err)
+	}
+	n.Pass(ctx)
+	before := len(l.submitted) // the window's own notice
+	*now = w0.Add(20*time.Minute + maintenance.Grace + time.Second)
+	n.Pass(ctx)
+	*now = now.Add(StorageWindow)
+	n.Pass(ctx)
+	got := l.sent(before)
+	if len(got) != 1 || !strings.Contains(got[0].Title, "2 sessions failed the same way") {
+		t.Fatalf("after the window: %q", titles(got))
 	}
 }
