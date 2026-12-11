@@ -3,6 +3,7 @@ package runner
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -217,5 +218,54 @@ func TestR6_TheReconcilerReadsADeadlineJobsEndThatNamesNoPod(t *testing.T) {
 	s, _, _ = h.records.Session(ctx, sid)
 	if len(s.PodEnds) != 1 || !s.PodEnds[0].Noted || s.PodEnds[0].Job != "message-m2-x2-1" {
 		t.Errorf("the session's ends: %+v", s.PodEnds)
+	}
+}
+
+// R10 (review of ADR new-deadline-not-failure, 2): the end is on record
+// before the owner is told; a tell that fails is tried at the next pass
+// from the record, and once it went, it is on record and not told again.
+func TestR10_ATellThatFailedIsToldAtTheNextPassOnce(t *testing.T) {
+	h := newOOM(t)
+	ctx := context.Background()
+	task := h.task("a change")
+	sid := task.Sessions[0]
+	pod := "message-m3-x3-1-abcde"
+	h.working(t, pod, sid, true)
+	if _, err := h.records.SetStateAs(ctx, "dispatcher", task.ID, records.Escalated, "stuck"); err != nil {
+		t.Fatal(err)
+	}
+	h.now = h.now.Add(12 * time.Hour)
+	h.deadline("message-m3-x3-1", sid)
+	h.report(t, pod, Report{Session: sid, Kind: KindIdle, Failed: true, Reason: "its pod was ended during the turn"})
+	h.report(t, pod, Report{Session: sid, Kind: KindHot, Reason: "ended from outside"})
+	tell := h.runner.Tell
+	tries := 0
+	h.runner.Tell = func(ctx context.Context, to, body string) error {
+		tries++
+		if tries == 1 {
+			return errors.New("the dispatcher is away")
+		}
+		return tell(ctx, to, body)
+	}
+	h.now = h.now.Add(time.Second)
+	if n, err := h.runner.PodDeadlines(ctx); n != 1 || err == nil {
+		t.Fatalf("the first pass: %d, %v", n, err)
+	}
+	if s, _, _ := h.records.Session(ctx, sid); len(s.PodEnds) != 1 || !s.PodEnds[0].Noted || s.PodEnds[0].Untold == "" {
+		t.Fatalf("on record before the owner is told: %+v", s.PodEnds)
+	}
+	for range 3 {
+		if n := h.deadlines(t, time.Minute); n != 0 {
+			t.Errorf("put on record again: %d", n)
+		}
+	}
+	if tries != 2 || len(h.told) != 1 || !strings.Contains(h.told[0], "is escalated") {
+		t.Errorf("tries %d, told %v", tries, h.told)
+	}
+	if s, _, _ := h.records.Session(ctx, sid); s.PodEnds[0].Untold != "" {
+		t.Errorf("still to be told: %+v", s.PodEnds)
+	}
+	if ends := h.deadlineEnds(t); len(ends) != 1 || !ends[0].Told || ends[0].TakenUp {
+		t.Errorf("on record: %+v", ends)
 	}
 }

@@ -1157,6 +1157,9 @@ func serve(ctx context.Context) error {
 	if notices.Class == "" {
 		notices.Class = "notify"
 	}
+	// A session's pod at its deadline is withheld only where the runner
+	// that puts it on record, and tells of cut work, runs.
+	notices.SessionDeadlines = func() bool { return sessions != nil && sessions.run.Load() != nil }
 	shapes, err := notice.Shapes(os.Getenv("DISPATCHER_NOTICE_WITHHOLD"))
 	if err != nil {
 		logger.Error("dispatcher.notices.withhold", "error", err)

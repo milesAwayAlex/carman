@@ -196,7 +196,8 @@ cause. A lifecycle session's pod that its Job's deadline ended
 ordinary end of the pod, not a failure: its notice is withheld with
 `pod_deadline`, and the runner tells the owner only of a turn it cut that
 nothing takes up (below; ADR new-deadline-not-failure, proposed). Any other
-Job that fails of itself, its own deadline included, is told as before; a Job the dispatcher deletes whole (a storage step's, a
+Job that fails of itself, its own deadline included, is told as before; a
+Job the dispatcher deletes whole (a storage step's, a
 leftover) is gone before it can fail, and records no end.
 A failed Job of the session tiers (a session's copy to the store,
 restore, archive or forget: a volume Job, labelled with its session) is
@@ -1074,7 +1075,8 @@ Postgres advisory lock, `Store.Exclusive`), so that messages routed at once,
 by any goroutine or dispatcher, make one wake and the rest wait on it; a
 wake's pod that finds the volume held by a pod that took the session since
 the wake was asked ends at once and well, the dispatcher's note on record
-(`lifecycle.session.wake.taken`; ADR new-deadline-not-failure, proposed). `dispatcher run --detach --timeout T -- CMD` registers a command with
+(`lifecycle.session.wake.taken`; ADR new-deadline-not-failure, proposed).
+`dispatcher run --detach --timeout T -- CMD` registers a command with
 the supervisor, which logs it on the volume and holds the pod (`held`)
 while it runs. The `Stop` hook asks the supervisor what else runs
 (background shells, async subagents, processes not registered) and blocks
@@ -1091,7 +1093,8 @@ a kill for memory numbered among its task's; it puts that on the session's
 record, and the session's wake (the note, or Revive's) says it, what is
 kept, and not to run the command again as it was but narrow it, bound it or
 leave it to CI, or escalate; the third kill for memory in a task escalates
-the task with the facts instead of a wake (ADR 0140, proposed); a Job's end that names no pod (its deadline deleted
+the task with the facts instead of a wake (ADR 0140, proposed); a Job's
+end that names no pod (its deadline deleted
 them) is the session's pod's by the Job's name. A pod its Job's deadline
 ended is put on the session's record once its record has taken the end
 (`lifecycle.session.pod.deadline`: whether a turn was cut, the registered

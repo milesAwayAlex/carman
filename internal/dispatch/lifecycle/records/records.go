@@ -426,6 +426,9 @@ type PodEnd struct {
 	// once.
 	Job   string `json:"job,omitempty"`
 	Noted bool   `json:"noted,omitempty"`
+	// Untold is what the owner is still to be told of it: a turn it cut
+	// that nothing takes up; cleared once he was.
+	Untold string `json:"untold,omitempty"`
 }
 
 // Heavy is a heavy command a pod held a build slot for (ADR 0133).
@@ -454,7 +457,7 @@ func AddPodEnd(s *Session, e PodEnd) {
 	for _, x := range s.PodEnds {
 		if x.Pod == e.Pod {
 			// Noted once, whatever the end read later says.
-			e.Noted, e.Job = e.Noted || x.Noted, cmp.Or(e.Job, x.Job)
+			e.Noted, e.Job, e.Untold = e.Noted || x.Noted, cmp.Or(e.Job, x.Job), cmp.Or(e.Untold, x.Untold)
 		}
 		if x.Pod == e.Pod && x.Cause == e.Cause {
 			e.Escalated = e.Escalated || x.Escalated

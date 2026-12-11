@@ -231,6 +231,12 @@ type Notifier struct {
 	Class string
 	// Context and Namespace are named in the commands a notice suggests.
 	Context, Namespace string
+	// SessionDeadlines says that the session runner runs here, which puts
+	// a session's pod its Job's deadline ended on record and tells the
+	// owner of a turn it cut that nothing takes up (ADR
+	// new-deadline-not-failure): only then is that Job's notice withheld;
+	// nil or false, it is told as before.
+	SessionDeadlines func() bool
 	// Place is what the owner's own machine is called (ADR 0049): a session
 	// there is in a terminal of the owner's, not somewhere to be taken to.
 	Place  string
@@ -469,7 +475,7 @@ func (n *Notifier) handle(ctx context.Context, r dispatch.Record) error {
 	}
 	// A session's pod its Job's deadline ended is an ordinary end of the
 	// pod: withheld, with why; the runner tells of cut work not taken up.
-	if why := podDeadline(r); why != "" {
+	if why := podDeadline(r); why != "" && n.SessionDeadlines != nil && n.SessionDeadlines() {
 		return n.give(ctx, r, no, giving{podDeadline: why})
 	}
 	// What a maintenance window explains is held while it is open, and
