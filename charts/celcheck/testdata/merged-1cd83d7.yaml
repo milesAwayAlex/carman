@@ -1,0 +1,178 @@
+# What charts/carman rendered of the sandbox-makers policies at main 1cd83d7, which
+# the API server (k3s v1.36.6) refused: TestCatchesMerged.
+---
+# Source: carman/templates/sandbox-makers.yaml
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicy
+metadata:
+  name: sandbox-makers-sb
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: sb
+    resourceRules:
+      - {apiGroups: [""], apiVersions: ["*"], resources: ["pods","services","configmaps","secrets","persistentvolumeclaims"], operations: ["CREATE", "UPDATE"]}
+      - {apiGroups: ["apps"], apiVersions: ["*"], resources: ["deployments","statefulsets","replicasets"], operations: ["CREATE", "UPDATE"]}
+      - {apiGroups: ["batch"], apiVersions: ["*"], resources: ["jobs","cronjobs"], operations: ["CREATE", "UPDATE"]}
+  variables:
+    - name: podUID
+      expression: >-
+        has(request.userInfo.extra) && 'authentication.kubernetes.io/pod-uid' in request.userInfo.extra
+        && size(request.userInfo.extra['authentication.kubernetes.io/pod-uid']) > 0
+        ? request.userInfo.extra['authentication.kubernetes.io/pod-uid'][0] : ''
+    - name: podName
+      expression: >-
+        has(request.userInfo.extra) && 'authentication.kubernetes.io/pod-name' in request.userInfo.extra
+        && size(request.userInfo.extra['authentication.kubernetes.io/pod-name']) > 0
+        ? request.userInfo.extra['authentication.kubernetes.io/pod-name'][0] : ''
+    - name: user
+      expression: "request.userInfo.username"
+    - name: userParts
+      expression: "variables.user.split(':')"
+    # An account of the installation's namespace, by name; a label value
+    # is at most 63 characters.
+    - name: account
+      expression: >-
+        variables.userParts.size() == 4
+        && variables.userParts[0] == 'system' && variables.userParts[1] == 'serviceaccount'
+        && variables.userParts[2] == 'inst' && size(variables.userParts[3]) <= 63
+        ? variables.userParts[3] : ''
+    # The owner's own credentials (dispatcher.host.users), the only ones
+    # whose made-by/place is taken (ADR 0130 section 5).
+    - name: owner
+      expression: >-
+        variables.user in ["system:admin"]
+    - name: place
+      expression: >-
+        has(object.metadata.labels) && 'made-by/place' in object.metadata.labels
+        ? object.metadata.labels['made-by/place'] : ''
+    - name: oldLabels
+      expression: "request.operation == 'UPDATE' && has(oldObject.metadata.labels) ? oldObject.metadata.labels : {}"
+    - name: oldAnnotations
+      expression: "request.operation == 'UPDATE' && has(oldObject.metadata.annotations) ? oldObject.metadata.annotations : {}"
+    - name: labels
+      expression: >-
+        request.operation == 'CREATE'
+        ? {'made-by/pod-uid': variables.podUID, 'made-by/account': variables.account,
+           'made-by/place': variables.owner ? variables.place : ''}
+        : {'made-by/pod-uid': 'made-by/pod-uid' in variables.oldLabels ? variables.oldLabels['made-by/pod-uid'] : '',
+           'made-by/account': 'made-by/account' in variables.oldLabels ? variables.oldLabels['made-by/account'] : '',
+           'made-by/place': variables.owner ? variables.place
+             : 'made-by/place' in variables.oldLabels ? variables.oldLabels['made-by/place'] : ''}
+    - name: annotations
+      expression: >-
+        request.operation == 'CREATE'
+        ? {'made-by/user': variables.user, 'made-by/pod': variables.podName}
+        : {'made-by/user': 'made-by/user' in variables.oldAnnotations ? variables.oldAnnotations['made-by/user'] : '',
+           'made-by/pod': 'made-by/pod' in variables.oldAnnotations ? variables.oldAnnotations['made-by/pod'] : ''}
+  reinvocationPolicy: IfNeeded
+  mutations:
+    - patchType: ApplyConfiguration
+      applyConfiguration:
+        expression: >-
+          Object{metadata: Object.metadata{labels: variables.labels, annotations: variables.annotations}}
+---
+# Source: carman/templates/sandbox-makers.yaml
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicyBinding
+metadata:
+  name: sandbox-makers-sb
+spec:
+  policyName: sandbox-makers-sb
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: sb
+---
+# Source: carman/templates/sandbox-makers.yaml
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: sandbox-makers-sb
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: sb
+    resourceRules:
+      - {apiGroups: [""], apiVersions: ["*"], resources: ["pods","services","configmaps","secrets","persistentvolumeclaims"], operations: ["CREATE", "UPDATE"]}
+      - {apiGroups: ["apps"], apiVersions: ["*"], resources: ["deployments","statefulsets","replicasets"], operations: ["CREATE", "UPDATE"]}
+      - {apiGroups: ["batch"], apiVersions: ["*"], resources: ["jobs","cronjobs"], operations: ["CREATE", "UPDATE"]}
+  variables:
+    - name: podUID
+      expression: >-
+        has(request.userInfo.extra) && 'authentication.kubernetes.io/pod-uid' in request.userInfo.extra
+        && size(request.userInfo.extra['authentication.kubernetes.io/pod-uid']) > 0
+        ? request.userInfo.extra['authentication.kubernetes.io/pod-uid'][0] : ''
+    - name: podName
+      expression: >-
+        has(request.userInfo.extra) && 'authentication.kubernetes.io/pod-name' in request.userInfo.extra
+        && size(request.userInfo.extra['authentication.kubernetes.io/pod-name']) > 0
+        ? request.userInfo.extra['authentication.kubernetes.io/pod-name'][0] : ''
+    - name: user
+      expression: "request.userInfo.username"
+    - name: userParts
+      expression: "variables.user.split(':')"
+    # An account of the installation's namespace, by name; a label value
+    # is at most 63 characters.
+    - name: account
+      expression: >-
+        variables.userParts.size() == 4
+        && variables.userParts[0] == 'system' && variables.userParts[1] == 'serviceaccount'
+        && variables.userParts[2] == 'inst' && size(variables.userParts[3]) <= 63
+        ? variables.userParts[3] : ''
+    # The owner's own credentials (dispatcher.host.users), the only ones
+    # whose made-by/place is taken (ADR 0130 section 5).
+    - name: owner
+      expression: >-
+        variables.user in ["system:admin"]
+    - name: place
+      expression: >-
+        has(object.metadata.labels) && 'made-by/place' in object.metadata.labels
+        ? object.metadata.labels['made-by/place'] : ''
+    - name: oldLabels
+      expression: "request.operation == 'UPDATE' && has(oldObject.metadata.labels) ? oldObject.metadata.labels : {}"
+    - name: oldAnnotations
+      expression: "request.operation == 'UPDATE' && has(oldObject.metadata.annotations) ? oldObject.metadata.annotations : {}"
+    - name: labels
+      expression: >-
+        request.operation == 'CREATE'
+        ? {'made-by/pod-uid': variables.podUID, 'made-by/account': variables.account,
+           'made-by/place': variables.owner ? variables.place : ''}
+        : {'made-by/pod-uid': 'made-by/pod-uid' in variables.oldLabels ? variables.oldLabels['made-by/pod-uid'] : '',
+           'made-by/account': 'made-by/account' in variables.oldLabels ? variables.oldLabels['made-by/account'] : '',
+           'made-by/place': variables.owner ? variables.place
+             : 'made-by/place' in variables.oldLabels ? variables.oldLabels['made-by/place'] : ''}
+    - name: annotations
+      expression: >-
+        request.operation == 'CREATE'
+        ? {'made-by/user': variables.user, 'made-by/pod': variables.podName}
+        : {'made-by/user': 'made-by/user' in variables.oldAnnotations ? variables.oldAnnotations['made-by/user'] : '',
+           'made-by/pod': 'made-by/pod' in variables.oldAnnotations ? variables.oldAnnotations['made-by/pod'] : ''}
+  # A key present is as written; a key absent only where the old object
+  # had none (a create, or an object made before the policies).
+  validations:
+    - expression: >-
+        variables.labels.all(k, has(object.metadata.labels) && k in object.metadata.labels
+        ? object.metadata.labels[k] == variables.labels[k] : !(k in variables.oldLabels))
+        && variables.annotations.all(k, has(object.metadata.annotations) && k in object.metadata.annotations
+        ? object.metadata.annotations[k] == variables.annotations[k] : !(k in variables.oldAnnotations))
+      messageExpression: >-
+        "an object in the sandbox carries its maker as the API server writes it (made-by/pod-uid, made-by/account, made-by/user, made-by/pod), and keeps it, and made-by/place as only the owner's credentials write it: "
+        + request.kind.kind + " " + object.metadata.name + " names another, or drops it; is the policy sandbox-makers-sb in force?"
+---
+# Source: carman/templates/sandbox-makers.yaml
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: sandbox-makers-sb
+spec:
+  policyName: sandbox-makers-sb
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: sb

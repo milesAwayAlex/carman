@@ -28,6 +28,7 @@ cd "$(dirname "$0")/.."
 # environment that says nothing. The modules are fetched first, while the
 # way out (a proxy, in a pod) is still named.
 go mod download >/dev/null 2>&1 || true
+go -C charts/celcheck mod download >/dev/null 2>&1 || true
 . scripts/clean-env.sh
 left="$(compgen -e | grep -E '^(DISPATCHER_|CMEM_|CARMAN_|AGENT_|TASK_|METER_|KUBERNETES_|KUBECONFIG$|HTTPS?_PROXY$|PG)' || true)"
 [ -z "$left" ] || { echo "scripts/clean-env.sh left these in the environment: $left" >&2; exit 1; }
@@ -2147,6 +2148,10 @@ rm -rf "$fake"
 plain=()
 [ -n "${CGO_ENABLED+x}" ] || [ "$(uname -s)" != Linux ] || plain=(env CGO_ENABLED=0)
 "${plain[@]}" go vet ./...
+# The chart's admission policies as the API server validates them, its CEL
+# compiled with the API server's own library (charts/celcheck): a module of
+# its own, which go test ./... does not reach.
+"${plain[@]}" go -C charts/celcheck vet ./...
 [ -n "${DISPATCH_TEST_DATABASE_URL:-}" ] ||
     skip "the dispatcher's Postgres suite (internal/dispatch/pgxdispatch): DISPATCH_TEST_DATABASE_URL is not set"
 # Every package's tests begin with those variables cleared by themselves
@@ -2189,6 +2194,7 @@ else
 fi
 status=0
 "${guard[@]}" "${plain[@]}" go test ./... "$@" || status=$?
+"${guard[@]}" "${plain[@]}" go -C charts/celcheck test ./... || status=$?
 # The race detector, where there is a C compiler (it needs cgo): the
 # packages that do things at once are run again under it, and a data race
 # fails the run. A test that fails there with no race reported is slowed
