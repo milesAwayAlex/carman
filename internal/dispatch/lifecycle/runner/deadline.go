@@ -20,7 +20,7 @@ import (
 // Job's end is withheld (notice: pod_deadline); the runner puts the end on
 // the session's record with what it cut and what wakes the session, and
 // tells the owner only when work was cut and nothing takes it up by
-// itself (ADR new-deadline-not-failure).
+// itself (ADR 0145).
 
 // deadlineLook is how far back the Jobs' ends are looked at for a
 // session's pod its deadline ended (of the latest the runner reads): a
@@ -140,7 +140,7 @@ func (r *Runner) podDeadline(ctx context.Context, j kube.JobEnded, now time.Time
 	// On record first, once (its transaction refuses a second, of another
 	// pass or dispatcher); then the owner is told, and that on record too:
 	// a tell that failed, or a dispatcher stopped before its record, is
-	// told at a later pass (review of ADR new-deadline-not-failure, 2).
+	// told at a later pass (review of ADR 0145, 2).
 	var noted PodEnd
 	_, err = r.Records.SessionEvent(ctx, s.ID, "pod.deadline", e, func(x *Session) error {
 		for _, p := range x.PodEnds {

@@ -14,7 +14,7 @@ import (
 // pool and closed after, so that holders and waiters take none of the
 // pool's connections, which fn uses as usual: however many keys are held
 // at once, none waits on another for a connection (review of ADR
-// new-deadline-not-failure, 1). A wait for the lock ends with ctx. The
+// 0145, 1). A wait for the lock ends with ctx. The
 // lock is the database's, not the schema's: its key names the schema.
 func (d *Dispatcher) Exclusive(ctx context.Context, key string, fn func(context.Context) error) error {
 	conn, err := pgx.ConnectConfig(ctx, d.pool.Config().ConnConfig.Copy())

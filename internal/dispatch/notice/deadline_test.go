@@ -13,7 +13,7 @@ import (
 	"carman/internal/dispatch/kube"
 )
 
-// R10, a session's pod at its deadline (ADR new-deadline-not-failure): the
+// R10, a session's pod at its deadline (ADR 0145): the
 // Job of a lifecycle session's pod that its deadline ended (start, wake,
 // attach, message; a held lead's after 12 hours, the owner's idle
 // conversation's after 24, on 2026-12-11) is not told as a failure: its
@@ -77,7 +77,7 @@ func TestR10_ASessionsPodAtItsDeadlineIsNotToldAsAFailure(t *testing.T) {
 	}
 }
 
-// R10 (review of ADR new-deadline-not-failure, 4): where no session runner
+// R10 (review of ADR 0145, 4): where no session runner
 // runs to put the end on record and tell of cut work, a session's pod at
 // its deadline is told as before.
 func TestR10_WithoutTheRunnerASessionsPodAtItsDeadlineIsTold(t *testing.T) {

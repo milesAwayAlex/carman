@@ -1,4 +1,4 @@
-# new-deadline-not-failure: A session's pod at its deadline is not a failure; one wake per session
+# 0145: A session's pod at its deadline is not a failure; one wake per session
 
 Status: Proposed (2026-12-11). Amends ADR 0099 (a session's pods and its
 wakes), ADR 0136 and ADR 0140 (how a pod's end is read and told), and the
