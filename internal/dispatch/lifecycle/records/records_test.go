@@ -612,6 +612,37 @@ func TestR2ATaskHasAtMostMaxChildren(t *testing.T) {
 	must[Task](t)(child(t, s, root, "eleventh", NewTask{}))
 }
 
+// An agent whose entry sets its own maxLive (MaxLiveOf) is held at that
+// number, not sessions.maxLive, and is told which setting held it; an
+// agent with none keeps the installation's.
+func TestAnAgentsOwnMaxLiveTakesThePlaceOfTheInstallations(t *testing.T) {
+	s, _, c, _ := newService(t)
+	s.MaxLive, s.MaxLiveOf = 1, map[string]int{"platform": 3}
+	ctx := context.Background()
+	var tasks []Task
+	for _, title := range []string{"a", "b", "c", "d"} {
+		c.add(time.Second)
+		tasks = append(tasks, must[Task](t)(s.Create(ctx, owner, NewTask{Title: title, Done: "d", Agent: "platform"})))
+	}
+	for i, x := range tasks[:3] {
+		if x.State != Open || len(x.Sessions) != 1 {
+			t.Fatalf("task %d of the agent's 3: %s %q, sessions %v; want open with a session", i+1, x.State, x.Waits, x.Sessions)
+		}
+	}
+	if d := tasks[3]; d.State != Waiting || !strings.HasPrefix(d.Waits, WaitsRoom) || !strings.Contains(d.Waits, "(maxLive on its entry: 3)") || len(d.Sessions) != 0 {
+		t.Fatalf("the fourth, past its agent's own 3: %s %q, sessions %v; want waiting for room by its entry", d.State, d.Waits, d.Sessions)
+	}
+	if err := s.Room(ctx, "platform", "other"); !errors.Is(err, ErrNoRoom) || !strings.Contains(err.Error(), "maxLive on its entry: 3") {
+		t.Errorf("room for a wake at the agent's own limit: %v", err)
+	}
+	// Another agent, with no number of its own, has the installation's 1.
+	first := must[Task](t)(s.Create(ctx, owner, NewTask{Title: "e", Done: "d", Agent: "builder"}))
+	second := must[Task](t)(s.Create(ctx, owner, NewTask{Title: "f", Done: "d", Agent: "builder"}))
+	if first.State != Open || second.State != Waiting || !strings.Contains(second.Waits, "(sessions.maxLive: 1)") {
+		t.Fatalf("an agent with no maxLive of its own: %s, then %s %q; want open, then waiting by sessions.maxLive", first.State, second.State, second.Waits)
+	}
+}
+
 // S4 of the review, as decided after it: an agent has at most MaxLive
 // sessions with a pod. A task past it is recorded and waits for room,
 // never refused, and starts, oldest first, when a session leaves its

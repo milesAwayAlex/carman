@@ -157,6 +157,11 @@ type Supervisor struct {
 	// for; waitedTold that a turn was.
 	waited     string
 	waitedTold bool
+	// leftOut is what the next turn is told of the dependency directories
+	// a cold copy left out of the volume it was restored from; leftOutTold
+	// that the turn being given was told, to be marked once it has run.
+	leftOut     string
+	leftOutTold bool
 	// firstWait is how long the pod's first idle wait lasts at least: a
 	// pod woken for a person waits for him longer than its grace.
 	firstWait time.Duration
@@ -380,7 +385,8 @@ func (s *Supervisor) Run(ctx context.Context) error {
 		s.logf("the session was resumed for a follow-up by %s, its storage from %s", reply.Resumed.By, reply.Resumed.From)
 	}
 	s.waited = reply.Waited
-	s.keepNote(s.resumed, s.waited)
+	s.leftOut = leftOutWords(s.Dir)
+	s.keepNote(strings.TrimSpace(s.resumed+"\n"+s.leftOut), s.waited)
 	_ = s.D.Present(ctx, message.Idle)
 	var ids []string
 	if s.Message != "" {
@@ -623,9 +629,18 @@ func (s *Supervisor) turn(ctx context.Context, prompt string, answer []string) (
 	t := Turn{Session: s.Session, Resume: resume, Prompt: prompt, Model: p.Model, Effort: p.Effort,
 		Budget: s.Budget, Flags: s.flags, Cwd: s.cwd(), Name: s.reply.Task.SessionName(),
 		Started: func(pid int) { s.mu.Lock(); s.harness = pid; s.mu.Unlock() }}
+	leftOut := s.leftOutTold
+	s.leftOutTold = false
 	s.turnRuns(true)
 	res, err := s.Harness.Turn(ctx, t)
 	s.turnRuns(false)
+	// What was left out of the volume is told once: marked when the turn
+	// it was given to has run, and given again to the next one if not.
+	if leftOut && err == nil {
+		markLeftOutTold(s.Dir, s.logf)
+	} else if leftOut {
+		s.leftOut = leftOutWords(s.Dir)
+	}
 	actx := context.WithoutCancel(ctx)
 	body, failed := strings.TrimSpace(res.Result), res.Failed
 	if err != nil {
@@ -811,6 +826,10 @@ func (s *Supervisor) prompt(first bool, msgs message.Taken) string {
 		b.WriteString(s.waited + "\n\n")
 		s.waited, s.waitedTold = "", true
 	}
+	if s.leftOut != "" {
+		b.WriteString(s.leftOut + "\n\n")
+		s.leftOut, s.leftOutTold = "", true
+	}
 	// A turn given here is headless: of the owner's conversation, every
 	// one is told he is not there (ADR 0118).
 	if t.Conversation() {
@@ -847,6 +866,9 @@ func (s *Supervisor) prompt(first bool, msgs message.Taken) string {
 			fmt.Fprintf(&b, "Given by: %s on behalf of owner (an item it added to the owner's queue%s)\n", t.AddedBy, prefixed(", from session ", t.AddedSession))
 		case t.Creator != "":
 			fmt.Fprintf(&b, "Given by: %s%s\n", t.Creator, prefixed(" on behalf of ", t.OnBehalf))
+		}
+		if w := askWords(t); w != "" && !followUp {
+			fmt.Fprintf(&b, "Questions: %s\n", w)
 		}
 		// Whose words it traces to, as the dispatcher knows it, not as
 		// the brief says (ADR 0127): its root first, as
@@ -951,6 +973,22 @@ func prefixed(p, s string) string {
 
 // lifeNote is how a session lives here, as it is told at its first turn:
 // how it works with its task, and how its pod lives.
+// askWords tell a session of a task another session made whom it asks
+// (ADR 0138): that session, not the owner; "" for a task the
+// owner made, his conversation, or one no session made.
+func askWords(t records.Task) string {
+	const rest = "; a message to the owner from here goes to it (dispatcher send owner, notify-owner), and it decides what goes to the owner"
+	switch {
+	case t.Conversation():
+		return ""
+	case t.Parent != "":
+		return "ask the session of your parent task " + t.Parent + ", which made this task" + rest
+	case strings.HasPrefix(t.Creator, "agent/") && t.CreatorSession != "":
+		return "ask session/" + t.CreatorSession + " (" + t.Creator + "), which made this task (or the session that took its task over)" + rest
+	}
+	return ""
+}
+
 func lifeNote(grace time.Duration, task string) string {
 	return "How to work with your task: the dispatcher keeps it, and only what you tell it there counts. " +
 		"Say where you are as you go: `dispatcher task progress " + task + " 'LINE'` (one line, shown to the owner). " +

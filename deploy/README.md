@@ -251,7 +251,10 @@ setting in the values:
 - **Sessions' copies** (ADR 0099, proposed). For an agent
   whose entry says `lifecycle: sessions`, a session's volume is copied to
   the same repository, with the same secret and account, once nothing needs
-  it (`sessions.coldAfter`), deleted, and put back on a new volume when the
+  it (`sessions.coldAfter`), without what the directories
+  `sessions.coldExclude` names hold (`node_modules`, `.pnpm-store`: an
+  install puts them back, and the woken session is told to run it),
+  deleted, and put back on a new volume when the
   session is woken; 14 days after its task finished (`sessions.archiveAfter`)
   the copy is reduced to the transcript, the record and the work not
   pushed (files a repository ignores are not kept), and the archive is
@@ -1289,7 +1292,8 @@ or the parent's session up to its own, raise one task's with `dispatch
 task extend ID --children N`),
 and an agent at most `sessions.maxLive` sessions with a pod at once (5,
 running or held; a suspended session holds none, and a child's counts for
-its agent). Past that a new task is recorded and waits (`waiting for room:
+its agent; `maxLive` on an agent's entry gives that agent its own, sized
+as in docs/capacity.md). Past that a new task is recorded and waits (`waiting for room:
 ...` in `carman queue`), and starts, oldest first, within a minute of a
 place freeing; a wake for one of its sessions waits to start in the
 dispatcher (`dispatch status` shows why). Neither is refused, a message

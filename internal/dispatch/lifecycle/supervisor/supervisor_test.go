@@ -142,6 +142,8 @@ type fakeHarness struct {
 	withCtx func(context.Context, Turn)
 	// fail: the turns end failed, as an error of the model's API.
 	fail bool
+	// refuse: the turns do not run, the harness failing to start.
+	refuse error
 	// missing: what set-up says it could not install.
 	missing []string
 }
@@ -154,6 +156,9 @@ func (h *fakeHarness) Turn(ctx context.Context, t Turn) (TurnResult, error) {
 	h.mu.Lock()
 	h.turns = append(h.turns, t)
 	h.mu.Unlock()
+	if h.refuse != nil {
+		return TurnResult{}, h.refuse
+	}
 	if h.during != nil {
 		h.during(t)
 	}
@@ -818,6 +823,35 @@ func TestR2TheFirstTurnSaysAnItemsGiver(t *testing.T) {
 	p := h.all()[0].Prompt
 	if !strings.Contains(p, "Given by: agent/desk on behalf of owner (an item it added to the owner's queue, from session sess-q)") || strings.Contains(p, "Given by: owner") {
 		t.Errorf("the first turn of an item an agent added:\n%s", p)
+	}
+}
+
+// TestAskTheMakerTheFirstTurnSaysWhomToAsk (ADR 0138): a
+// task another session made says in its first turn to ask that session
+// (a top-level task's maker, a child's parent task's session), and that
+// a message to the owner goes there; the owner's task says nothing of it.
+func TestAskTheMakerTheFirstTurnSaysWhomToAsk(t *testing.T) {
+	for _, c := range []struct {
+		creator, session, parent, want string
+	}{
+		{"agent/desk", "486d247a-0000", "", "\nQuestions: ask session/486d247a-0000 (agent/desk), which made this task"},
+		{"agent/director", "689bc97c", "t1209-2124", "\nQuestions: ask the session of your parent task t1209-2124, which made this task"},
+		{"owner", "", "", ""},
+		{"agent/platform", "", "", ""},
+	} {
+		s, d, h := newSupervisor(t, runner.Start)
+		d.reply.Task.Creator, d.reply.Task.CreatorSession, d.reply.Task.Parent = c.creator, c.session, c.parent
+		wait(t, run(t, s), 5*time.Second)
+		p := h.all()[0].Prompt
+		if c.want == "" {
+			if strings.Contains(p, "Questions:") {
+				t.Errorf("%s: says whom to ask:\n%s", c.creator, p)
+			}
+			continue
+		}
+		if !strings.Contains(p, c.want) || !strings.Contains(p, "a message to the owner from here goes to it") {
+			t.Errorf("want %q in:\n%s", c.want, p)
+		}
 	}
 }
 

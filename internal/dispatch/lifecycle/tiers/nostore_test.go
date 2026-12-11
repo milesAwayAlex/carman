@@ -222,3 +222,39 @@ func TestWithAStoreAJobDeletedByHandIsMadeAgain(t *testing.T) {
 		t.Fatalf("an archive's Job not made again: %v %v", rn.made, st.kinds())
 	}
 }
+
+// A copy given up with no store (its Job stopped by hand while copies were
+// paused), after a try that kept a copy it could not read back, is copied
+// again once the store is set: under a new name, its Job made at once (the
+// given-up step leaves no backoff).
+func TestNoStoreACopyGivenUpIsCopiedAgainWithTheStore(t *testing.T) {
+	r, st, rn, c := setup(hot(finished))
+	c.add(56 * time.Minute)
+	tick(t, r)
+	first := rn.last(t, "copy-")
+	rn.finish(first, 1, "session-tier: the copy abc cannot be read back; restic said: context canceled")
+	tick(t, r)
+	c.add(15 * time.Minute)
+	tick(t, r)
+	second := rn.last(t, "copy-")
+	if second == first {
+		t.Fatalf("not tried again: %v", rn.made)
+	}
+	rn.lose(second)
+	tick(t, noStore(r))
+	givenUp(t, st, OpCopy)
+	c.add(time.Minute)
+	tick(t, r)
+	third := rn.last(t, "copy-")
+	if third == second || len(rn.made) != 3 {
+		t.Fatalf("not copied again with the store: %v", rn.made)
+	}
+	if s := st.get(t, sid); s.Tiering == nil || s.Tiering.Op != OpCopy || s.Tiering.Ref != third || s.Tiering.Copy != third {
+		t.Fatalf("the copy after the given-up one: %+v", s.Tiering)
+	}
+	rn.finish(third, 0, saidJSON(third, "5e5e", ""))
+	tick(t, r)
+	if s := st.get(t, sid); s.Tier != TierCold || s.Cold == nil {
+		t.Fatalf("not cold after the copy made again: %+v", s)
+	}
+}

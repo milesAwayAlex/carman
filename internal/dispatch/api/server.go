@@ -264,6 +264,7 @@ func (s *Server) routes() []route {
 		{http.MethodGet, "/v1/peers", messengers, s.peers},
 		{http.MethodPost, "/v1/sessions/{id}/visited", owner, s.visited},
 		{http.MethodPost, "/v1/notices", []Role{RoleOwner, RoleAgent, RoleHost, RoleBackup}, s.noticeCalled},
+		{http.MethodPost, "/v1/notices/maker", messengers, s.noticeToMaker},
 		{http.MethodPost, "/v1/messages", messengers, s.send},
 		{http.MethodGet, "/v1/messages/{id}", messengers, s.messageStatus},
 		{http.MethodPost, "/v1/messages/{id}/answer", messengers, s.answer},

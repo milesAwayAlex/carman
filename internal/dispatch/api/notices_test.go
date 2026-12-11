@@ -199,3 +199,51 @@ func TestR10ARestSaysWhatFoundIt(t *testing.T) {
 		t.Errorf("a session's rest with nothing bound: %+v", told.sent)
 	}
 }
+
+// TestAskTheMakerNotifyOwnerAsksFirst (ADR 0138): the
+// wrapper of notify-owner asks /v1/notices/maker before the installation's
+// command runs; a dispatcher with no messaging tells a pod's caller and
+// the owner that the notice is the owner's, records nothing, and wants
+// words. (Which session a pod is, and the maker it goes to, are
+// messaging's: TestAskTheMakerTakesNotifyOwnerToo.)
+func TestAskTheMakerNotifyOwnerAsksFirst(t *testing.T) {
+	store := &accountStore{}
+	s := &Server{
+		Store:  store,
+		Tokens: map[string]Role{"o": RoleOwner},
+		Verify: func(_ context.Context, tok string) (message.Caller, error) {
+			if tok == "lead.pod.token" {
+				return message.Caller{Agent: "lead", Pod: "lead-pod", Session: "sess-lead"}, nil
+			}
+			return message.Caller{}, errors.New("no")
+		},
+		Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}
+	srv := httptest.NewServer(s.Handler())
+	defer srv.Close()
+	call := func(token, body string) (int, string) {
+		req, _ := http.NewRequest("POST", srv.URL+"/v1/notices/maker", strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+token)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(b)
+	}
+	for _, tok := range []string{"lead.pod.token", "o"} {
+		code, body := call(tok, `{"title":"A question","text":"Which way?"}`)
+		var res message.Result
+		_ = json.Unmarshal([]byte(body), &res)
+		if code != 200 || res.State != message.ForOwner {
+			t.Errorf("%s: %d %s", tok, code, body)
+		}
+	}
+	if code, _ := call("lead.pod.token", `{}`); code != 400 {
+		t.Errorf("a notice of no words: %d", code)
+	}
+	if recs, _ := store.Last(context.Background(), notice.TypeCalled, 10); len(recs) != 0 {
+		t.Errorf("asking recorded a call: %d", len(recs))
+	}
+}

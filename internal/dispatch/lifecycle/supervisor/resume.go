@@ -61,7 +61,7 @@ func (s *Supervisor) resumedWords(ctx context.Context, r *records.Resumed) strin
 		fmt.Fprintf(&b, "Nothing of it was kept: its archive was forgotten from the store%s, at the age the installation keeps archives (sessions.archiveDays). "+
 			"Its conversation and working directory are gone; this is a new conversation under the same session, with only the task's record (dispatcher task show %s).\n", at, t.ID)
 	case records.TierCold:
-		b.WriteString("Its volume was restored whole from its cold copy: /session/work is as it was left.\n")
+		b.WriteString("Its volume was restored whole from its cold copy (but for the installed dependencies it left out, if it says so): /session/work is as it was left.\n")
 	default:
 		b.WriteString("Its volume was kept: /session/work is as it was left.\n")
 	}
