@@ -19,7 +19,7 @@ import (
 // disk: ..."; a hold released says nothing.
 func TestDiskAdmission_StatusSaysTheHoldAndWhatWaits(t *testing.T) {
 	since := time.Date(2026, 12, 10, 21, 40, 0, 0, time.UTC)
-	h := disk.Held{Node: "n1", Filesystem: "node", Free: 17 << 30, Capacity: 188 << 30, Below: 25 << 30, Above: 27<<30 + 1<<29, Since: since}
+	h := disk.Held{Node: "n1", Filesystem: "image", Volumes: true, Free: 17 << 30, Capacity: 188 << 30, Below: 25 << 30, Above: 27<<30 + 1<<29, Since: since}
 	b, _ := json.Marshal(h)
 	held := []api.Record{{Seq: 10, Event: dispatch.Event{ID: "disk.held/1", Type: disk.TypeHeld, Data: b}}}
 	var released []api.Record
@@ -36,11 +36,11 @@ func TestDiskAdmission_StatusSaysTheHoldAndWhatWaits(t *testing.T) {
 		return released, nil
 	}
 	line, err := diskHoldLine(context.Background(), events, func() ([]api.Task, error) { return pending, nil })
-	if err != nil || line != "disk: new sessions held since 2026-12-10 21:40 UTC, as a node's free disk space is under 25.0 GiB (dispatcher.disk.admitBelow), "+
+	if err != nil || line != "disk: new sessions held since 2026-12-10 21:40 UTC, as the free space of the disk where sessions' volumes are (image) is under 25.0 GiB (dispatcher.disk.admitBelow), "+
 		"17.0 GiB free then; they start, in order, once it is back above 27.5 GiB free; 2 wait for disk" {
 		t.Errorf("the line: %q %v", line, err)
 	}
-	if d := describe(pending[0]); !strings.HasPrefix(d, "pending: waiting for disk: new sessions wait while a node's free disk space is under 25.0 GiB") {
+	if d := describe(pending[0]); !strings.HasPrefix(d, "pending: waiting for disk: new sessions wait while the free space of the disk where sessions' volumes are (image) is under 25.0 GiB") {
 		t.Errorf("a start held for disk: %q", d)
 	}
 	released = []api.Record{{Seq: 11, Event: dispatch.Event{ID: "disk.released/1", Type: disk.TypeReleased}}}
@@ -79,7 +79,7 @@ func TestDiskAdmission_TheTaskSaysItWaitsForDiskAndHowLargeItsVolumeIs(t *testin
 	var out strings.Builder
 	printShown(&out, records.Shown{Node: records.Node{Task: task, Latest: &held}, Sessions: []records.Session{held}}, now)
 	for _, want := range []string{
-		"  now: waits for disk since 21:40 UTC: no new session starts while a node's free space is under dispatcher.disk.admitBelow (dispatcher status says how much is free)",
+		"  now: waits for disk since 21:40 UTC: no new session starts while the disk where sessions' volumes are is under dispatcher.disk.admitBelow (dispatcher status says how much is free)",
 		"its start waits for disk since 21:40 UTC",
 	} {
 		if !strings.Contains(out.String(), want) {
@@ -106,24 +106,24 @@ func TestDiskAdmission_TheTaskSaysItWaitsForDiskAndHowLargeItsVolumeIs(t *testin
 }
 
 // TestDiskAdmission_TheFilesystemsLinesAreRead: DISPATCHER_DISK_FILESYSTEMS
-// gives a filesystem its own lines, and noadmit keeps it out of the hold;
-// what is not a filesystem of the kubelet's, not a size or not noadmit is
-// refused.
+// gives a filesystem its own lines; what is not a filesystem of the
+// kubelet's or not a size is refused, and so is the noadmit of before:
+// the hold names the filesystem it reads itself (DISPATCHER_DISK_ADMIT_ON).
 func TestDiskAdmission_TheFilesystemsLinesAreRead(t *testing.T) {
-	fs, err := diskFilesystems("node:7Gi,10Gi:noadmit image:30Gi")
+	fs, err := diskFilesystems("node:7Gi,10Gi image:30Gi")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n := fs["node"]; len(n.Below) != 2 || n.Below[0] != 10<<30 || n.Below[1] != 7<<30 || !n.NoAdmit {
+	if n := fs["node"]; len(n.Below) != 2 || n.Below[0] != 10<<30 || n.Below[1] != 7<<30 {
 		t.Errorf("node: %+v", n)
 	}
-	if i := fs["image"]; len(i.Below) != 1 || i.NoAdmit {
+	if i := fs["image"]; len(i.Below) != 1 {
 		t.Errorf("image: %+v", i)
 	}
 	if fs, err := diskFilesystems(""); err != nil || fs != nil {
 		t.Errorf("none: %v %v", fs, err)
 	}
-	for _, bad := range []string{"root:10Gi", "node:lots", "node:10Gi:admit", "node", ":10Gi"} {
+	for _, bad := range []string{"root:10Gi", "node:lots", "node:10Gi:noadmit", "node", ":10Gi"} {
 		if _, err := diskFilesystems(bad); err == nil {
 			t.Errorf("%q: read", bad)
 		}

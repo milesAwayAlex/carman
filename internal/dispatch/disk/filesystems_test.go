@@ -12,14 +12,15 @@ import (
 // kubelet's emptyDirs, at 10Gi and 7Gi) is told at those, apart from the
 // others, which keep the shared lines (25Gi, 15Gi) as before; each low
 // names its filesystem and the setting of its lines. The hold reads only
-// the filesystems it admits: the root disk under 25Gi holds nothing, the
-// state disk under it holds, and that crossing tells the hold.
+// the filesystem it names (admitOn): the root disk under 25Gi holds
+// nothing, the state disk under it holds, and that crossing tells the
+// hold.
 func TestDiskAdmission_EachFilesystemAtItsOwnLines(t *testing.T) {
 	log := &fakeLog{}
 	r := &scriptReader{}
 	gate := &Gate{}
-	w := &Watch{Log: log, Reader: r, Below: []uint64{25 * gib, 15 * gib}, AdmitBelow: 25 * gib, Gate: gate,
-		Filesystems: map[string]Lines{"node": {Below: []uint64{10 * gib, 7 * gib}, NoAdmit: true}}}
+	w := &Watch{Log: log, Reader: r, Below: []uint64{25 * gib, 15 * gib}, AdmitBelow: 25 * gib, AdmitOn: "image", Gate: gate,
+		Filesystems: map[string]Lines{"node": {Below: []uint64{10 * gib, 7 * gib}}}}
 	read := func(node, image uint64) {
 		r.r = []Reading{{Node: "n1", FS: []FS{{Name: "node", Available: node, Capacity: 59 * gib}, {Name: "image", Available: image, Capacity: 189 * gib}}}}
 		if err := w.Pass(context.Background()); err != nil {
@@ -84,18 +85,17 @@ func TestDiskAdmission_EachFilesystemAtItsOwnLines(t *testing.T) {
 	}
 }
 
-// TestDiskAdmission_ANodeWithOneDiskIsHeldOnIt: where the kubelet names
-// only its own filesystem (one disk holds everything), the hold reads it
-// though its lines say admit: false.
+// TestDiskAdmission_ANodeWithOneDiskIsHeldOnIt: where the node has one
+// disk and the installation names it (admitOn: node), the hold reads it.
 func TestDiskAdmission_ANodeWithOneDiskIsHeldOnIt(t *testing.T) {
 	gate := &Gate{}
 	w := &Watch{Log: &fakeLog{}, Reader: &scriptReader{r: []Reading{{Node: "n1", FS: []FS{{Name: "node", Available: 20 * gib, Capacity: 100 * gib}}}}},
-		Below: []uint64{25 * gib}, AdmitBelow: 25 * gib, Gate: gate,
-		Filesystems: map[string]Lines{"node": {Below: []uint64{10 * gib}, NoAdmit: true}}}
+		Below: []uint64{25 * gib}, AdmitBelow: 25 * gib, AdmitOn: "node", Gate: gate,
+		Filesystems: map[string]Lines{"node": {Below: []uint64{10 * gib}}}}
 	if err := w.Pass(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if h, ok := gate.Held(); !ok || h.Filesystem != "node" {
+	if h, ok := gate.Held(); !ok || h.Filesystem != "node" || !h.Volumes {
 		t.Fatalf("one disk under the line: held %v %+v", ok, h)
 	}
 }

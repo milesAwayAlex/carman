@@ -67,6 +67,11 @@ func (r *Runner) AdmitDisk(ctx context.Context, task dispatch.TaskSpec, gate Dis
 		return true, ""
 	}
 	why := h.Words()
+	if h.Pending {
+		// The seconds before the watch's first pass since the
+		// dispatcher started: held, and not recorded as a wait.
+		return false, why
+	}
 	if s.DiskSince.IsZero() {
 		now := r.now()
 		// Said once; a failure to say it holds the start all the same.
@@ -98,5 +103,5 @@ func NeedsDisk(s Session, kind string) bool {
 // when, and where to read why.
 func DiskWaitWords(since time.Time) string {
 	return "for disk since " + since.UTC().Format("15:04 UTC") +
-		": no new session starts while a node's free space is under dispatcher.disk.admitBelow (dispatcher status says how much is free)"
+		": no new session starts while the disk where sessions' volumes are is under dispatcher.disk.admitBelow (dispatcher status says how much is free)"
 }

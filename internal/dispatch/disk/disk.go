@@ -32,6 +32,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -167,6 +168,9 @@ type Low struct {
 	// Setting is the value that gives the lines: dispatcher.disk.below,
 	// or the filesystem's own (dispatcher.disk.filesystems.NAME.below).
 	Setting string `json:"setting,omitempty"`
+	// Volumes: the filesystem is the one the hold reads
+	// (dispatcher.disk.admitOn), where sessions' volumes are.
+	Volumes bool `json:"volumes,omitempty"`
 	// Holds: new sessions are held from this reading on (disk.held, told
 	// with this notice): they start again above HoldAbove.
 	Holds     bool      `json:"holds,omitempty"`
@@ -201,6 +205,11 @@ type Unread struct {
 	Error string    `json:"error"`
 	Since time.Time `json:"since"`
 	Read  []string  `json:"read,omitempty"` // the nodes that were read
+	// HoldBlind: the hold (dispatcher.disk.admitBelow) cannot read the
+	// filesystem it reads on every node either; Held is the hold in
+	// force, which then stays until it can.
+	HoldBlind bool  `json:"hold_blind,omitempty"`
+	Held      *Held `json:"held,omitempty"`
 	// Last is the lowest of the last readings the watch had of the nodes
 	// it cannot read now, if it had one: a watch that goes blind near a
 	// line is as urgent as a crossing.
@@ -244,20 +253,27 @@ type Watch struct {
 	// (dispatcher.disk.admitBelow), in bytes; zero holds nothing. Gate is
 	// told the hold at each pass.
 	AdmitBelow uint64
-	Gate       *Gate
-	Logger     *slog.Logger
-	Now        func() time.Time
+	// AdmitOn is the filesystem the hold reads, by the kubelet's name
+	// (dispatcher.disk.admitOn): the disk where sessions' volumes are. It
+	// reads no other: a node whose summary does not name it is not read
+	// for the hold. Empty: the lowest of each node's filesystems.
+	AdmitOn string
+	// AdmitInodes is the share of its inodes free, in percent, under which
+	// the hold holds too (dispatcher.disk.admitInodesBelow); zero:
+	// AdmitBelow taken as a share of the filesystem's size.
+	AdmitInodes float64
+	Gate        *Gate
+	Logger      *slog.Logger
+	Now         func() time.Time
 
 	watched bool
 }
 
 // Lines are a filesystem's own (ADR new-disk-admission): the lines it is
-// told at, highest first, and whether the hold reads it.
+// told at, highest first. Which filesystem the hold reads is not theirs
+// to say: Watch.AdmitOn names it.
 type Lines struct {
 	Below []uint64
-	// NoAdmit: the hold under which no new session starts does not read
-	// it (a disk the sessions' volumes are not on).
-	NoAdmit bool
 }
 
 // FSWords names a filesystem as the kubelet's summary does, in words.
@@ -273,15 +289,16 @@ func FSWords(name string) string {
 	return "a filesystem"
 }
 
+// VolumesWords names the filesystem the hold reads (dispatcher.disk.admitOn):
+// the disk where sessions' volumes are.
+func VolumesWords(name string) string {
+	return "the disk where sessions' volumes are (" + name + ")"
+}
+
 // own is whether a filesystem has lines of its own.
 func (w *Watch) own(name string) bool {
 	_, ok := w.Filesystems[name]
 	return ok
-}
-
-// admits is whether the hold reads a filesystem.
-func (w *Watch) admits(name string) bool {
-	return !w.Filesystems[name].NoAdmit
 }
 
 // shared are a reading's filesystems without lines of their own.
@@ -329,6 +346,11 @@ type state struct {
 	// Hold is the hold in force, nil for none; Holds counts them.
 	Hold  *Held `json:"hold,omitempty"`
 	Holds int   `json:"holds,omitempty"`
+	// HoldBlindSince is since when the hold has not read its filesystem
+	// of every node whole; UnreadHeld is the count of the hold (Holds)
+	// last told in a node.disk.unread as staying for that.
+	HoldBlindSince *time.Time `json:"hold_blind_since,omitempty"`
+	UnreadHeld     int        `json:"unread_held,omitempty"`
 }
 
 // last is the lowest last reading of a node not in read.
@@ -432,6 +454,19 @@ func (w *Watch) Pass(ctx context.Context) error {
 	rctx, cancel := context.WithTimeout(ctx, readTimeout)
 	readings, rerr := w.Reader.Read(rctx)
 	cancel()
+	if w.AdmitBelow > 0 && w.AdmitOn != "" {
+		// A summary that does not name the filesystem the hold reads is a
+		// reading the hold does not have: said as one that fails.
+		var absent []error
+		for _, r := range readings {
+			if _, ok := w.holdFS(r); !ok && !slices.Contains(r.Missing, w.AdmitOn) {
+				absent = append(absent, fmt.Errorf("node %s: %w", r.Node, absentError{w.AdmitOn}))
+			}
+		}
+		if len(absent) > 0 {
+			rerr = errors.Join(append([]error{rerr}, absent...)...)
+		}
+	}
 	after := w.UnreadAfter
 	if after <= 0 {
 		after = 15 * time.Minute
@@ -440,36 +475,28 @@ func (w *Watch) Pass(ctx context.Context) error {
 	// having been down, not the watch failing: the failure is counted from
 	// now. The gap allowed is the longer of UnreadAfter and two intervals,
 	// so that a watch read less often than UnreadAfter still tells.
-	if st.FailingSince != nil && !st.UnreadTold && now.Sub(st.LastPass) > max(after, 2*w.every()) {
+	gap := now.Sub(st.LastPass) > max(after, 2*w.every())
+	if st.FailingSince != nil && !st.UnreadTold && gap {
 		st.FailingSince = nil
 	}
-	if rerr != nil {
-		if st.FailingSince == nil {
-			st.FailingSince = &now
-		}
-		if !st.UnreadTold && now.Sub(*st.FailingSince) >= after {
-			u := Unread{Why: Why(rerr), Error: rerr.Error(), Since: *st.FailingSince, At: now}
-			read := map[string]bool{}
-			for _, r := range readings {
-				if len(r.Missing) == 0 {
-					u.Read = append(u.Read, r.Node)
-					read[r.Node] = true
-				}
-			}
-			u.Last = st.last(read)
-			if err := emit(fmt.Sprintf("%s/%d", TypeUnread, st.Unread+1), TypeUnread, "", u); err != nil {
-				return err
-			}
-			st.Unread++
-			st.UnreadTold = true
-		}
-		if w.Logger != nil {
-			w.Logger.Warn("the node disk watch could not read", "error", rerr)
-		}
-	} else {
-		st.FailingSince, st.UnreadTold = nil, false
+	ms, whole := w.holdReadings(readings, rerr)
+	if blind := w.AdmitBelow > 0 && !whole; !blind {
+		st.HoldBlindSince = nil
+	} else if st.HoldBlindSince == nil || gap {
+		st.HoldBlindSince = &now
 	}
-	start, release := w.hold(&st, readings, rerr, now)
+	start, release := w.hold(&st, ms, whole, now)
+	// The nodes read whole, and the last reading of the others as it was
+	// before this pass, for a notice that it cannot read.
+	var wholeNodes []string
+	read := map[string]bool{}
+	for _, r := range readings {
+		if len(r.Missing) == 0 {
+			wholeNodes = append(wholeNodes, r.Node)
+			read[r.Node] = true
+		}
+	}
+	last := st.last(read)
 	for _, r := range readings {
 		if len(r.FS) == 0 {
 			continue
@@ -523,6 +550,34 @@ func (w *Watch) Pass(ctx context.Context) error {
 	if err := w.holdEvents(&st, start, release, now, emit); err != nil {
 		return err
 	}
+	if rerr != nil {
+		if st.FailingSince == nil {
+			st.FailingSince = &now
+		}
+		// Told once, until it reads again; and once more for a hold in
+		// force that it has not told to stay for it, as the owner may
+		// have to act: a hold that cannot read does not end.
+		heldBlind := st.Hold != nil && st.HoldBlindSince != nil && st.UnreadHeld != st.Holds && now.Sub(*st.HoldBlindSince) >= after
+		if (!st.UnreadTold && now.Sub(*st.FailingSince) >= after) || heldBlind {
+			u := Unread{Why: Why(rerr), Error: rerr.Error(), Since: *st.FailingSince, HoldBlind: st.HoldBlindSince != nil, Read: wholeNodes, Last: last, At: now}
+			if u.HoldBlind && st.Hold != nil {
+				u.Held = st.Hold
+			}
+			if err := emit(fmt.Sprintf("%s/%d", TypeUnread, st.Unread+1), TypeUnread, "", u); err != nil {
+				return err
+			}
+			st.Unread++
+			st.UnreadTold = true
+			if u.Held != nil {
+				st.UnreadHeld = st.Holds
+			}
+		}
+		if w.Logger != nil {
+			w.Logger.Warn("the node disk watch could not read", "error", rerr)
+		}
+	} else {
+		st.FailingSince, st.UnreadTold = nil, false
+	}
 	if !w.watched && len(readings) > 0 {
 		if err := emit(TypeWatched+"/"+now.Format(time.RFC3339Nano), TypeWatched, "", map[string]any{"readings": readings, "lines": w.Below}); err != nil {
 			return err
@@ -531,7 +586,11 @@ func (w *Watch) Pass(ctx context.Context) error {
 	}
 	st.LastPass = now
 	if w.Gate != nil {
-		w.Gate.set(st.Hold, readings, w.admits, now)
+		var blind time.Time
+		if st.Hold != nil && st.HoldBlindSince != nil {
+			blind = *st.HoldBlindSince
+		}
+		w.Gate.set(st.Hold, ms, blind, now)
 	}
 	return w.Log.SetMark(ctx, MarkName, st)
 }
@@ -591,6 +650,7 @@ func (w *Watch) track(r Reading, f FS, free uint64, inodes bool, lines []uint64,
 		if inodes {
 			d.Inodes = &InodeFigures{Free: f.InodesFree, Total: f.Inodes, Share: f.InodeShare(), Line: f.Share(line)}
 		}
+		d.Volumes = w.AdmitBelow > 0 && w.AdmitOn != "" && f.Name == w.AdmitOn
 		if holds {
 			d.Holds, d.HoldAbove = true, start.AboveWords()
 		}

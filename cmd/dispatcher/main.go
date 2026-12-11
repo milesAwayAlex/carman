@@ -959,12 +959,24 @@ func serve(ctx context.Context) error {
 		admission = admitAll(reserve.admit, admission)
 		logger.Info("keeping places for scheduled work", "places", reserve.Places, "from", reserve.From, "of", maxRunning)
 	}
+	// The nodes' free disk space (ADR 0124), where the values name lines
+	// for it; started once the log is open. A setting it cannot read
+	// leaves the watch off, said in the log, and not the dispatcher
+	// stopped: the chart refuses such values.
+	var diskWatcher *disk.Watch
+	if os.Getenv("DISPATCHER_DISK_BELOW") != "" {
+		if diskWatcher, err = diskWatch(os.Getenv, kubeClient, logger); err != nil {
+			logger.Error("the node disk watch is off", "error", err)
+			diskWatcher = nil
+		}
+	}
 	// The disk as a place (ADR new-disk-admission): under the disk
-	// watch's line, no new session starts; the watch, made further down,
-	// keeps the gate.
+	// watch's line, no new session starts; the watch keeps the gate, which
+	// holds until its first pass. No gate where the watch is off: a gate
+	// no watch keeps would hold for ever.
 	var diskGate *disk.Gate
-	if os.Getenv("DISPATCHER_DISK_BELOW") != "" && os.Getenv("DISPATCHER_DISK_ADMIT_BELOW") != "" {
-		diskGate = &disk.Gate{}
+	if diskWatcher != nil && diskWatcher.Gate != nil {
+		diskGate = diskWatcher.Gate
 		admission = admitAll(admission, sessions.admitDisk(diskGate))
 	}
 
@@ -1111,21 +1123,12 @@ func serve(ctx context.Context) error {
 			return fmt.Errorf("DISPATCHER_QUESTIONS is the answering agent, perDay and budget (ADR 0121): %q (%v)", raw, err)
 		}
 	}
-	// The nodes' free disk space (ADR 0124), where the values
-	// name lines for it.
-	if spec := os.Getenv("DISPATCHER_DISK_BELOW"); spec != "" {
-		// A setting it cannot read leaves the watch off, said in the log,
-		// and not the dispatcher stopped: the chart refuses such values.
-		if w, err := diskWatch(spec, os.Getenv("DISPATCHER_DISK_EVERY"), os.Getenv("DISPATCHER_DISK_ADMIT_BELOW"), diskGate, d, kubeClient, logger); err != nil {
-			logger.Error("the node disk watch is off", "error", err)
-		} else if fs, err := diskFilesystems(os.Getenv("DISPATCHER_DISK_FILESYSTEMS")); err != nil {
-			logger.Error("the node disk watch is off", "error", err)
-		} else {
-			w.Filesystems = fs
-			go w.Run(work)
-			if w.AdmitBelow > 0 {
-				logger.Info("holding new sessions while a node's free space is under the line", "admit_below", w.AdmitBelow)
-			}
+	if w := diskWatcher; w != nil {
+		w.Log = d
+		go w.Run(work)
+		if w.AdmitBelow > 0 {
+			logger.Info("holding new sessions while the disk where their volumes are is under the line", "admit_below", w.AdmitBelow,
+				"admit_on", w.AdmitOn, "admit_inodes_below", w.AdmitInodes)
 		}
 	}
 	// The node's build slots (ADR 0133), where the values

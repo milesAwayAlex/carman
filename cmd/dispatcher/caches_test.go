@@ -57,22 +57,56 @@ func TestR6_CachesTrimCommand(t *testing.T) {
 // first, and refuses what is not a size or a duration; out of a cluster it
 // reads nothing, which it tells as unread.
 func TestR10_DiskWatchSettings(t *testing.T) {
-	w, err := diskWatch("15Gi,25Gi", "2m", "", nil, nil, nil, nil)
-	if err != nil || len(w.Below) != 2 || w.Below[0] != 25<<30 || w.Every != 2*time.Minute || w.AdmitBelow != 0 {
+	env := func(kv ...string) func(string) string {
+		m := map[string]string{}
+		for i := 0; i+1 < len(kv); i += 2 {
+			m[kv[i]] = kv[i+1]
+		}
+		return func(k string) string { return m[k] }
+	}
+	w, err := diskWatch(env("DISPATCHER_DISK_BELOW", "15Gi,25Gi", "DISPATCHER_DISK_EVERY", "2m"), nil, nil)
+	if err != nil || len(w.Below) != 2 || w.Below[0] != 25<<30 || w.Every != 2*time.Minute || w.AdmitBelow != 0 || w.Gate != nil {
 		t.Fatalf("%+v %v", w, err)
-	}
-	// The line under which no new session starts (ADR new-disk-admission).
-	if w, err := diskWatch("25Gi", "", "25Gi", nil, nil, nil, nil); err != nil || w.AdmitBelow != 25<<30 {
-		t.Fatalf("admitBelow: %+v %v", w, err)
-	}
-	if _, err := diskWatch("25Gi", "", "lots", nil, nil, nil, nil); err == nil {
-		t.Error("an admitBelow that is not a size taken")
 	}
 	if _, err := w.Reader.Read(context.Background()); err == nil {
 		t.Error("out of a cluster, the watch reads something")
 	}
 	for _, bad := range [][2]string{{"25 GiB", ""}, {"25Gi", "often"}, {"", ""}} {
-		if _, err := diskWatch(bad[0], bad[1], "", nil, nil, nil, nil); err == nil {
+		if _, err := diskWatch(env("DISPATCHER_DISK_BELOW", bad[0], "DISPATCHER_DISK_EVERY", bad[1]), nil, nil); err == nil {
+			t.Errorf("%q taken", bad)
+		}
+	}
+}
+
+// TestDiskAdmission_TheHoldNamesTheFilesystemItReads: the line under
+// which no new session starts (ADR new-disk-admission) is read with the
+// filesystem it reads (DISPATCHER_DISK_ADMIT_ON, required with it) and
+// the inodes' line in percent; a gate that holds until the first pass
+// comes with it; what is not a size, a filesystem or a share is refused.
+func TestDiskAdmission_TheHoldNamesTheFilesystemItReads(t *testing.T) {
+	env := func(kv ...string) func(string) string {
+		m := map[string]string{"DISPATCHER_DISK_BELOW": "25Gi"}
+		for i := 0; i+1 < len(kv); i += 2 {
+			m[kv[i]] = kv[i+1]
+		}
+		return func(k string) string { return m[k] }
+	}
+	w, err := diskWatch(env("DISPATCHER_DISK_ADMIT_BELOW", "28Gi", "DISPATCHER_DISK_ADMIT_ON", "image", "DISPATCHER_DISK_ADMIT_INODES_BELOW", "20"), nil, nil)
+	if err != nil || w.AdmitBelow != 28<<30 || w.AdmitOn != "image" || w.AdmitInodes != 20 || w.Gate == nil {
+		t.Fatalf("admitBelow: %+v %v", w, err)
+	}
+	if h, held := w.Gate.Held(); !held || !h.Pending {
+		t.Errorf("the gate before the first pass: %v %+v", held, h)
+	}
+	for _, bad := range [][]string{
+		{"DISPATCHER_DISK_ADMIT_BELOW", "lots", "DISPATCHER_DISK_ADMIT_ON", "image"},
+		{"DISPATCHER_DISK_ADMIT_BELOW", "28Gi"},
+		{"DISPATCHER_DISK_ADMIT_BELOW", "28Gi", "DISPATCHER_DISK_ADMIT_ON", "root"},
+		{"DISPATCHER_DISK_ADMIT_BELOW", "28Gi", "DISPATCHER_DISK_ADMIT_ON", "image", "DISPATCHER_DISK_ADMIT_INODES_BELOW", "120"},
+		{"DISPATCHER_DISK_ADMIT_BELOW", "28Gi", "DISPATCHER_DISK_ADMIT_ON", "image", "DISPATCHER_DISK_ADMIT_INODES_BELOW", "some"},
+		{"DISPATCHER_DISK_ADMIT_BELOW", "28Gi", "DISPATCHER_DISK_ADMIT_ON", "image", "DISPATCHER_DISK_FILESYSTEMS", "node:10Gi:noadmit"},
+	} {
+		if _, err := diskWatch(env(bad...), nil, nil); err == nil {
 			t.Errorf("%q taken", bad)
 		}
 	}

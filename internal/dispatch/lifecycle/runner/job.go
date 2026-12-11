@@ -178,7 +178,7 @@ func (r *Runner) waited(s Session, kind string, room time.Duration, asked string
 		parts = append(parts, fmt.Sprintf("%s for room, as its agent had as many sessions with a pod as the installation lets it at once (sessions.maxLive)", room.Round(time.Minute)))
 	}
 	if held >= time.Minute {
-		parts = append(parts, fmt.Sprintf("%s for disk, as a node's free space was under the line under which no new session starts (dispatcher.disk.admitBelow)", held.Round(time.Minute)))
+		parts = append(parts, fmt.Sprintf("%s for disk, as the disk where sessions' volumes are was under the line under which no new session starts (dispatcher.disk.admitBelow)", held.Round(time.Minute)))
 	}
 	if place >= time.Minute {
 		parts = append(parts, fmt.Sprintf("%s for a place among %s", place.Round(time.Minute), r.placeWords(s.Profile)))

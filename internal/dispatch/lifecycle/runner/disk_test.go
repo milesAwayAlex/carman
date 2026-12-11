@@ -16,7 +16,7 @@ const gib = uint64(1) << 30
 
 func heldGate(since time.Time) *disk.Gate {
 	g := &disk.Gate{}
-	g.Set(&disk.Held{Node: "n1", Filesystem: "node", Free: 20 * gib, Capacity: 200 * gib, Below: 25 * gib, Above: 25*gib + disk.Margin(25*gib), Since: since})
+	g.Set(&disk.Held{Node: "n1", Filesystem: "image", Volumes: true, Free: 20 * gib, Capacity: 200 * gib, Below: 25 * gib, Above: 25*gib + disk.Margin(25*gib), Since: since})
 	return g
 }
 
@@ -187,5 +187,30 @@ func TestDiskAdmission_ATaskWaitingForDiskIsNotStalled(t *testing.T) {
 	h.now = h.now.Add(24 * time.Hour)
 	if stalled, _, err := h.records.Stalled(ctx, task); err != nil || !stalled {
 		t.Errorf("no longer waiting for disk, nothing for a day: stalled %v (%v)", stalled, err)
+	}
+}
+
+// TestDiskAdmission_AStartBeforeTheFirstReadingWaits: after the
+// dispatcher starts, until the disk watch's first pass has read, a new
+// session's start waits for disk (the gate from disk.NewGate), and is not
+// recorded as held: the wait is seconds; once the pass found room, it
+// starts.
+func TestDiskAdmission_AStartBeforeTheFirstReadingWaits(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	start := h.submitted
+	a := h.task("a").Sessions[0]
+	start = h.submitted[len(start):]
+	gate := disk.NewGate()
+	ok, why := h.runner.AdmitDisk(ctx, start[0], gate)
+	if ok || !strings.HasPrefix(why, "for disk: the disk watch has not yet read the nodes") {
+		t.Fatalf("before the first reading: %v %q", ok, why)
+	}
+	if s, _, _ := h.records.Session(ctx, a); !s.DiskSince.IsZero() {
+		t.Errorf("recorded as held for disk since %v", s.DiskSince)
+	}
+	gate.Set(nil)
+	if ok, why := h.runner.AdmitDisk(ctx, start[0], gate); !ok {
+		t.Errorf("after a reading with room: held (%s)", why)
 	}
 }

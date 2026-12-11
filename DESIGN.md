@@ -597,13 +597,20 @@ filesystem's size (25Gi of 188Gi: 13.3% of its inodes free).
 
 ### The disk as a place (ADR new-disk-admission, proposed)
 
-With the watch on, `dispatcher.disk.admitBelow` (the 25Gi line as shipped;
-null for none) is a line under which no new lifecycle session starts. The
-watch keeps the hold: `disk.held` when the lowest of a pass's readings (free
-space, or inodes as such a share) is under it, `disk.released` once a pass
-that read every node whole has each above it by the margin (a tenth, a GiB
-at least); kept in its mark, so a restart, or a pass that cannot read,
-holds on. A hold that begins with a crossing is told in that crossing's
+With the watch on, `dispatcher.disk.admitBelow` (28Gi as shipped; null for
+none) is a line under which no new lifecycle session starts, read on the
+filesystem `dispatcher.disk.admitOn` names (image as shipped: the disk
+where sessions' volumes are) and no other; `admitInodesBelow` (20) is the
+share of its inodes free under which it holds too. The watch keeps the
+hold: `disk.held` when a pass reads that filesystem of a node under either
+line, `disk.released` once a pass that read it of every node whole has each
+above both by their margins (a tenth, a GiB at least); kept in its mark, so
+a restart, or a pass that cannot read, holds on. A node whose summary does
+not name the filesystem is not read for the hold (and is told as unread);
+a hold in force whose reading stops is told once more (`node.disk.unread`
+with the hold: it stays until the watch reads, or admitBelow is set to
+null), and the held starts' reason says so. A restarted dispatcher holds
+new starts until the watch's first pass has read. A hold that begins with a crossing is told in that crossing's
 notice, else on its own; a release is recorded. The dispatcher's admission
 asks the runner (`AdmitDisk`): a task's start (a new session, not a
 hand-over's successor on its predecessor's volume) and a wake of a session
@@ -632,13 +639,16 @@ A node may have two disks: a state disk (the images and the volumes) and
 the VM's root disk (the system and the kubelet's own filesystem, with
 pods' emptyDirs). `dispatcher.disk.filesystems` gives a filesystem lines
 of its own by the kubelet's name (node, image, container), told apart at
-those, the others sharing `below`; `admit: false` keeps it out of the hold.
-As shipped the kubelet's own (node) is told at 10Gi and 7Gi and does not
-hold, so the hold reads the state disk (image); a node whose summary names
-only the kubelet's filesystem is held on it. Each low names its filesystem
-and the setting of its lines. An agent's pod that is not interactive has
-its home and /work emptyDirs limited (`agent.emptyDirLimits`, 12Gi and
-8Gi): past them the kubelet evicts that pod rather than the node filling.
+those, the others sharing `below`; which one the hold reads is `admitOn`'s
+alone. As shipped the kubelet's own (node) is told at 10Gi and 7Gi and the
+hold reads the state disk (image). Each low names its filesystem and the
+setting of its lines, the hold's as the disk where sessions' volumes are.
+An agent's pod that is not interactive has its home and /work emptyDirs
+limited (`agent.emptyDirLimits`, 12Gi and 8Gi): past them the kubelet
+evicts that pod rather than the node filling. Standing agents' pods
+(interactive: the desk's, the platform's) are not limited, and their homes
+are volumes of their own, which no limit touches; the pods of the owner's
+attended conversations with a lifecycle agent are limited.
 
 ### The node's build slots (ADR 0133, proposed)
 

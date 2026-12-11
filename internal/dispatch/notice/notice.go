@@ -775,6 +775,9 @@ func (n *Notifier) Compose(ctx context.Context, r dispatch.Record) (Notice, bool
 			no.Importance = "high"
 		}
 		fsName := disk.FSWords(d.Filesystem)
+		if d.Volumes {
+			fsName = disk.VolumesWords(d.Filesystem)
+		}
 		setting := d.Setting
 		if setting == "" {
 			setting = "dispatcher.disk.below"
@@ -798,15 +801,23 @@ func (n *Notifier) Compose(ctx context.Context, r dispatch.Record) (Notice, bool
 		if d.Holds {
 			no.Text += " " + holdsWords(d.HoldAbove)
 		}
-		if len(d.Holders) > 0 {
-			var hs []string
-			for _, h := range d.Holders[:min(len(d.Holders), 3)] {
-				hs = append(hs, fmt.Sprintf("%s/%s %s", line(h.Namespace, 60), line(h.Name, 80), gib(h.Bytes)))
+		// What fills it. Not with a hold, whose words come first within
+		// the bound: the readings name the pods.
+		switch {
+		case d.Holds:
+		case d.Volumes:
+			no.Text += " What fills it: sessions' volumes (the task list names each one's size on the node), standing agents' homes, kept trials."
+		default:
+			if len(d.Holders) > 0 {
+				var hs []string
+				for _, h := range d.Holders[:min(len(d.Holders), 3)] {
+					hs = append(hs, fmt.Sprintf("%s/%s %s", line(h.Namespace, 40), line(h.Name, 60), gib(h.Bytes)))
+				}
+				no.Text += " The pods holding most of their own storage (writable layer, logs, emptyDir; not their volumes): " + strings.Join(hs, ", ") + "."
 			}
-			no.Text += " The pods holding most of their own storage (writable layer, logs, emptyDir; not their volumes): " + strings.Join(hs, ", ") + "."
+			no.Text += " What else fills a node: the volumes of standing agents' homes and of sessions, the container store's images, kept trials."
 		}
-		no.Text += fmt.Sprintf(" What else fills a node: the volumes of standing agents' homes and of sessions, the container store's images, kept trials. The readings, with the node's name: %s.",
-			n.deploy("dispatch log --type "+disk.TypeLow))
+		no.Text += fmt.Sprintf(" The readings, with the node's name: %s.", n.deploy("dispatch log --type "+disk.TypeLow))
 	case disk.TypeUnread:
 		var d disk.Unread
 		if json.Unmarshal(r.Data, &d) != nil {
@@ -818,9 +829,13 @@ func (n *Notifier) Compose(ctx context.Context, r dispatch.Record) (Notice, bool
 		// already under a line.
 		no.Urgency, no.Importance = "now", "normal"
 		no.Title = "The node disk watch cannot read the nodes' free space"
-		no.Text = fmt.Sprintf("Since %s the dispatcher has not read the nodes' free disk space: %s. Until it can, a disk that fills is not told. ",
-			at(d.Since), line(d.Why, 200))
-		if l := d.Last; l != nil {
+		no.Text = fmt.Sprintf("Since %s the dispatcher has not read the nodes' free disk space: %s. ", at(d.Since), line(d.Why, 140))
+		if d.Held == nil {
+			no.Text += "Until it can, a disk that fills is not told. "
+		}
+		// With a hold in force, the hold's words in place of the last
+		// reading, within the bound.
+		if l := d.Last; l != nil && d.Held == nil {
 			no.Text += fmt.Sprintf("Its last reading, at %s (%s before this), was %s free", at(l.At), ago(d.At.Sub(l.At)), gib(l.Free))
 			if l.Under > 0 {
 				no.Importance = "high"
@@ -829,8 +844,19 @@ func (n *Notifier) Compose(ctx context.Context, r dispatch.Record) (Notice, bool
 			}
 			no.Text += ". "
 		}
-		no.Text += fmt.Sprintf("It needs nodes: list and nodes/stats: get for its account (dispatcher.disk) and the kubelets' port reachable from its pod. What it was told: %s.",
-			n.deploy("dispatch log --type "+disk.TypeUnread))
+		no.Text += "It needs nodes: list and nodes/stats: get for its account (dispatcher.disk) and the kubelets' port reachable from its pod. "
+		switch h := d.Held; {
+		case h != nil:
+			// A hold that cannot read does not end: what the owner can do.
+			no.Importance = "high"
+			no.Title = "New sessions stay held: the node disk watch cannot read " + h.FSWords()
+			no.Text += fmt.Sprintf("New sessions, held since %s as %s, stay held until it reads %s again on every node; "+
+				"to let them start sooner, set dispatcher.disk.admitBelow to null and deploy. ",
+				at(h.Since), h.UnderWords(), h.AboveWords())
+		case d.HoldBlind:
+			no.Text += "Nor can the hold on new sessions read its disk (dispatcher.disk.admitOn): they start whatever it has free. "
+		}
+		no.Text += fmt.Sprintf("What it was told: %s.", n.deploy("dispatch log --type "+disk.TypeUnread))
 		if len(d.Read) > 0 {
 			no.Text += fmt.Sprintf(" It still reads %d node(s).", len(d.Read))
 		}
@@ -841,14 +867,19 @@ func (n *Notifier) Compose(ctx context.Context, r dispatch.Record) (Notice, bool
 			return no, false
 		}
 		no.Urgency, no.Importance = "now", "normal"
-		fsName := disk.FSWords(d.Filesystem)
+		fsName := d.FSWords()
 		no.Title = fmt.Sprintf("New sessions are held: a node of the cluster has %s of disk free", gib(d.Free))
 		no.Text = fmt.Sprintf("At %s a node of the cluster had %s free of %s on %s, under %s, under which no new session starts (dispatcher.disk.admitBelow).",
 			at(d.Since), gib(d.Free), gib(d.Capacity), fsName, gib(d.Below))
 		if i := d.Inodes; i != nil {
 			no.Title = fmt.Sprintf("New sessions are held: a node of the cluster has %.1f%% of its inodes free", i.Share)
-			no.Text = fmt.Sprintf("At %s a node of the cluster had %.1f%% of its inodes free on %s, under %.1f%%, the line of %s under which no new session starts (dispatcher.disk.admitBelow) as a share of its %s.",
-				at(d.Since), i.Share, fsName, i.Line, gib(d.Below), gib(d.Capacity))
+			if d.InodeLine {
+				no.Text = fmt.Sprintf("At %s a node of the cluster had %.1f%% of its inodes free (%s of %s) on %s, under %.1f%%, under which no new session starts (dispatcher.disk.admitInodesBelow).",
+					at(d.Since), i.Share, count(i.Free), count(i.Total), fsName, i.Line)
+			} else {
+				no.Text = fmt.Sprintf("At %s a node of the cluster had %.1f%% of its inodes free on %s, under %.1f%%, the line of %s under which no new session starts (dispatcher.disk.admitBelow) as a share of its %s.",
+					at(d.Since), i.Share, fsName, i.Line, gib(d.Below), gib(d.Capacity))
+			}
 		}
 		no.Text += " " + holdsWords(d.AboveWords()) + fmt.Sprintf(" The readings: %s.", n.deploy("dispatch log --type "+disk.TypeHeld))
 	case TypeColdFailed:

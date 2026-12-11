@@ -22,28 +22,51 @@ import (
 // diskWatch is the watch of the nodes' free disk space (ADR
 // 0124): lines as DISPATCHER_DISK_BELOW names them (25Gi,15Gi),
 // read every DISPATCHER_DISK_EVERY (5m) from the kubelets, as the
-// dispatcher's account.
+// dispatcher's account; filesystems with lines of their own as
+// DISPATCHER_DISK_FILESYSTEMS names them. Its Log is the caller's to set.
 //
 // With DISPATCHER_DISK_ADMIT_BELOW (a size; the chart's
-// dispatcher.disk.admitBelow, 25Gi as shipped) it also keeps the hold
-// under which no new session starts (ADR new-disk-admission), on gate.
-func diskWatch(below, every, admitBelow string, gate *disk.Gate, log disk.Log, client *kube.Client, logger *slog.Logger) (*disk.Watch, error) {
-	lines, err := disk.ParseLines(below, cachetrim.ParseSize)
+// dispatcher.disk.admitBelow, 28Gi as shipped) it also keeps the hold
+// under which no new session starts (ADR new-disk-admission), on the
+// filesystem DISPATCHER_DISK_ADMIT_ON names (dispatcher.disk.admitOn:
+// node, image or container; required with it), and under
+// DISPATCHER_DISK_ADMIT_INODES_BELOW percent of its inodes free
+// (dispatcher.disk.admitInodesBelow, 20; none: the line taken as a
+// share). Its gate (NewGate) holds until its first pass.
+func diskWatch(getenv func(string) string, client *kube.Client, logger *slog.Logger) (*disk.Watch, error) {
+	lines, err := disk.ParseLines(getenv("DISPATCHER_DISK_BELOW"), cachetrim.ParseSize)
 	if err != nil {
 		return nil, fmt.Errorf("DISPATCHER_DISK_BELOW: %w", err)
 	}
-	w := &disk.Watch{Log: log, Below: lines, Logger: logger, Gate: gate}
-	if admitBelow != "" {
+	w := &disk.Watch{Below: lines, Logger: logger}
+	if admitBelow := getenv("DISPATCHER_DISK_ADMIT_BELOW"); admitBelow != "" {
 		n, err := cachetrim.ParseSize(admitBelow)
 		if err != nil || n <= 0 {
-			return nil, fmt.Errorf("DISPATCHER_DISK_ADMIT_BELOW: %q is not a size (25Gi)", admitBelow)
+			return nil, fmt.Errorf("DISPATCHER_DISK_ADMIT_BELOW: %q is not a size (28Gi)", admitBelow)
 		}
 		w.AdmitBelow = uint64(n)
+		switch w.AdmitOn = getenv("DISPATCHER_DISK_ADMIT_ON"); w.AdmitOn {
+		case "node", "image", "container":
+		case "":
+			return nil, fmt.Errorf("DISPATCHER_DISK_ADMIT_ON: the hold (DISPATCHER_DISK_ADMIT_BELOW) names no filesystem to read (node, image, container: where sessions' volumes are)")
+		default:
+			return nil, fmt.Errorf("DISPATCHER_DISK_ADMIT_ON: %q names no filesystem of the kubelet's (node, image, container)", w.AdmitOn)
+		}
+		if s := getenv("DISPATCHER_DISK_ADMIT_INODES_BELOW"); s != "" {
+			p, err := strconv.ParseFloat(strings.TrimSuffix(s, "%"), 64)
+			if err != nil || p <= 0 || p >= 100 {
+				return nil, fmt.Errorf("DISPATCHER_DISK_ADMIT_INODES_BELOW: %q is not a share of inodes in percent (20)", s)
+			}
+			w.AdmitInodes = p
+		}
 	}
-	if every != "" {
+	if every := getenv("DISPATCHER_DISK_EVERY"); every != "" {
 		if w.Every, err = time.ParseDuration(every); err != nil || w.Every <= 0 {
 			return nil, fmt.Errorf("DISPATCHER_DISK_EVERY: %q is not a duration", every)
 		}
+	}
+	if w.Filesystems, err = diskFilesystems(getenv("DISPATCHER_DISK_FILESYSTEMS")); err != nil {
+		return nil, err
 	}
 	if client == nil {
 		// Out of a cluster there is nothing to read: told as unread.
@@ -51,21 +74,23 @@ func diskWatch(below, every, admitBelow string, gate *disk.Gate, log disk.Log, c
 	} else {
 		w.Reader = disk.Kubelet{Client: client}
 	}
+	if w.AdmitBelow > 0 {
+		w.Gate = disk.NewGate()
+	}
 	return w, nil
 }
 
 // diskFilesystems reads DISPATCHER_DISK_FILESYSTEMS, the filesystems with
 // lines of their own (the chart's dispatcher.disk.filesystems): entries
-// apart by spaces, each NAME:LINES or NAME:LINES:noadmit, NAME as the
-// kubelet names it (node, image, container), LINES as
-// DISPATCHER_DISK_BELOW writes them; noadmit: the hold under which no new
-// session starts does not read it.
+// apart by spaces, each NAME:LINES, NAME as the kubelet names it (node,
+// image, container), LINES as DISPATCHER_DISK_BELOW writes them. Which
+// the hold reads is DISPATCHER_DISK_ADMIT_ON's to say.
 func diskFilesystems(spec string) (map[string]disk.Lines, error) {
 	out := map[string]disk.Lines{}
 	for _, e := range strings.Fields(spec) {
 		parts := strings.Split(e, ":")
-		if len(parts) < 2 || len(parts) > 3 || parts[0] == "" || (len(parts) == 3 && parts[2] != "noadmit") {
-			return nil, fmt.Errorf("DISPATCHER_DISK_FILESYSTEMS: %q is not NAME:LINES or NAME:LINES:noadmit", e)
+		if len(parts) != 2 || parts[0] == "" {
+			return nil, fmt.Errorf("DISPATCHER_DISK_FILESYSTEMS: %q is not NAME:LINES", e)
 		}
 		switch parts[0] {
 		case "node", "image", "container":
@@ -76,7 +101,7 @@ func diskFilesystems(spec string) (map[string]disk.Lines, error) {
 		if err != nil {
 			return nil, fmt.Errorf("DISPATCHER_DISK_FILESYSTEMS: %s: %w", parts[0], err)
 		}
-		out[parts[0]] = disk.Lines{Below: lines, NoAdmit: len(parts) == 3}
+		out[parts[0]] = disk.Lines{Below: lines}
 	}
 	if len(out) == 0 {
 		return nil, nil

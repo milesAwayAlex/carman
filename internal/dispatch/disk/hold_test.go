@@ -151,7 +151,7 @@ func TestDiskAdmission_InodesAreToldAndHeldAtTheLinesAsShares(t *testing.T) {
 	if !ok || h.Inodes == nil || !h.NowInodes || h.NowShare != 12 {
 		t.Fatalf("held for inodes: %v %+v", ok, h)
 	}
-	if words := h.Words(); !strings.Contains(words, "free inodes are under 12.5%") || !strings.Contains(words, "13.8% of its inodes free") {
+	if words := h.Words(); !strings.Contains(words, "are under 12.5%") || !strings.Contains(words, "13.8% of its inodes free") {
 		t.Errorf("the words: %q", words)
 	}
 	r.share = 13.5 // above the line, within its margin (13.75%)

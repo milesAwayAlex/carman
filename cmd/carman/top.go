@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"carman/internal/dispatch"
 	"carman/internal/dispatch/api"
@@ -652,8 +653,9 @@ func (d topData) runningLines() []string {
 			}
 		}
 		h := *d.DiskHold
-		lines = append(lines, fmt.Sprintf("disk: new sessions held since %s, %d wait for disk", h.Since.UTC().Format("01-02 15:04 UTC"), waiting),
-			"  as "+h.UnderWords(), "  they start, in order, once it is back above "+h.AboveWords())
+		lines = append(lines, fmt.Sprintf("disk: new sessions held since %s, %d wait for disk", h.Since.UTC().Format("01-02 15:04 UTC"), waiting))
+		lines = append(lines, wrapped("  as "+h.UnderWords(), "    ", 100)...)
+		lines = append(lines, "  they start, in order, once it is back above "+h.AboveWords())
 	}
 	if d.TasksErr != nil {
 		lines = append(lines, problem("the dispatcher's tasks", d.TasksErr))
@@ -1022,6 +1024,35 @@ func logRecords(rs []api.Record) []dispatch.Record {
 	out := make([]dispatch.Record, len(rs))
 	for i, r := range rs {
 		out[i] = dispatch.Record{Seq: r.Seq, Event: r.Event}
+	}
+	return out
+}
+
+// wrapped is s in lines of at most width columns, at spaces, the lines
+// after the first led by indent.
+func wrapped(s, indent string, width int) []string {
+	var out []string
+	cur := ""
+	for _, w := range strings.Fields(s) {
+		lead := ""
+		if len(out) == 0 && cur == "" {
+			lead = s[:len(s)-len(strings.TrimLeft(s, " "))]
+		}
+		switch {
+		case cur == "":
+			cur = lead + w
+			if len(out) > 0 {
+				cur = indent + w
+			}
+		case utf8.RuneCountInString(cur)+1+utf8.RuneCountInString(w) > width:
+			out = append(out, cur)
+			cur = indent + w
+		default:
+			cur += " " + w
+		}
+	}
+	if cur != "" {
+		out = append(out, cur)
 	}
 	return out
 }

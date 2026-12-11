@@ -2,12 +2,15 @@ package notice
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
+	"carman/internal/dispatch"
 	"carman/internal/dispatch/disk"
 	"carman/internal/dispatch/kube"
 )
@@ -101,5 +104,61 @@ func TestDiskAdmission_ALowNamesItsFilesystemAndItsLinesSetting(t *testing.T) {
 	if p.Env["TASK_TITLE"] != "A node of the cluster has 9.0 GiB of disk free on its node filesystem" ||
 		!strings.Contains(p.Env["TASK_TEXT"], "9.0 GiB free of 59.0 GiB on the kubelet's filesystem (node: pods' emptyDirs, logs and writable layers), under the line of 10.0 GiB (dispatcher.disk.filesystems.node.below)") {
 		t.Errorf("the root disk's low: %q", p.Env)
+	}
+}
+
+// TestDiskAdmission_TheDiskNoticesFitWithARealContext: the disk's
+// notices, at their longest (a low that holds, of inodes, of the kubelet's
+// filesystem the hold reads, with three pods named at the most their
+// names are given; an unread with a hold in force), fit within the
+// bound with a context name as long as a cluster's often is, their
+// pointer to the readings whole; the volumes' disk is named as where
+// sessions' volumes are.
+func TestDiskAdmission_TheDiskNoticesFitWithARealContext(t *testing.T) {
+	ctx := context.Background()
+	long := "gke_an-installation-project-name_europe-west4_its-cluster-name1"
+	n := &Notifier{Log: &fakeLog{}, Enabled: true, Class: "notify", Context: long, Namespace: "ns", Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	at := time.Date(2026, 12, 10, 21, 40, 0, 0, time.UTC)
+	const g = uint64(1) << 30
+	pod := strings.Repeat("p", 70)
+	holders := []disk.Holder{{Namespace: strings.Repeat("n", 50), Name: pod, Bytes: 11 * g}, {Namespace: strings.Repeat("n", 50), Name: pod, Bytes: 9 * g}, {Namespace: strings.Repeat("n", 50), Name: pod, Bytes: 7 * g}}
+	held := &disk.Held{Node: "node-a", Filesystem: "image", Volumes: true, Free: 120 * g, Capacity: 189 * g, Below: 189 * g / 5, Above: 189*g/5 + 189*g/50, Since: at, InodeLine: true,
+		Inodes: &disk.InodeFigures{Free: 2_400_000, Total: 12_580_000, Share: 19.1, Line: 20}}
+	for _, c := range []struct {
+		name string
+		typ  string
+		data any
+		want []string
+	}{
+		{"a low of the root disk that holds, of inodes, with pods", disk.TypeLow, disk.Low{Node: "node-a", Filesystem: "node", Volumes: true, Free: 20 * g, Capacity: 59 * g, Below: 25 * g, Line: 1, Lines: []uint64{25 * g, 15 * g},
+			Holders: holders, Setting: "dispatcher.disk.filesystems.node.below", Holds: true, HoldAbove: "22.0% of its inodes free", At: at,
+			Inodes: &disk.InodeFigures{Free: 1_200_000, Total: 12_580_000, Share: 9.5, Line: 13.3}},
+			[]string{"the disk where sessions' volumes are (node)", "New sessions are held", "scripts/deploy.sh " + long + " dispatch log --type node.disk.low."}},
+		{"a low of the volumes' disk", disk.TypeLow, disk.Low{Node: "node-a", Filesystem: "image", Volumes: true, Free: 24 * g, Capacity: 189 * g, Below: 25 * g, Line: 1, At: at, Holders: holders},
+			[]string{"the disk where sessions' volumes are (image)", "What fills it: sessions' volumes"}},
+		{"an unread with the hold in force", disk.TypeUnread, disk.Unread{Why: strings.Repeat("w", 140), Since: at, HoldBlind: true, Held: held, At: at.Add(time.Hour),
+			Last: &disk.LastReading{Node: "node-a", Free: 20 * g, At: at, Under: 25 * g}, Read: []string{"node-b"}},
+			[]string{"New sessions, held since 2026-12-10 21:40 UTC as", "stay held until it reads 22.0% of its inodes free again on every node", "set dispatcher.disk.admitBelow to null and deploy",
+				"the free inodes of the disk where sessions' volumes are (image) are under 20.0% (dispatcher.disk.admitInodesBelow)"}},
+		{"a hold told on its own, of inodes at their own line", disk.TypeHeld, *held,
+			[]string{"19.1% of its inodes free (2.4 million of 12.6 million) on the disk where sessions' volumes are (image), under 20.0%, under which no new session starts (dispatcher.disk.admitInodesBelow)"}},
+	} {
+		b, _ := json.Marshal(c.data)
+		no, ok := n.Compose(ctx, dispatch.Record{Seq: 1, Event: dispatch.Event{ID: c.typ + "/x", Type: c.typ, Data: b}})
+		if !ok {
+			t.Fatalf("%s: not told", c.name)
+		}
+		t.Logf("%s (%d)\n%s\n%s", c.name, utf8.RuneCountInString(no.Text), no.Title, no.Text)
+		if l := utf8.RuneCountInString(no.Text); l > Most {
+			t.Errorf("%s: %d characters, over %d", c.name, l, Most)
+		}
+		if !strings.Contains(no.Text, "scripts/deploy.sh "+long+" dispatch log --type "+c.typ+".") {
+			t.Errorf("%s: the pointer to the readings is not whole", c.name)
+		}
+		for _, w := range c.want {
+			if !strings.Contains(no.Text, w) {
+				t.Errorf("%s: lacks %q", c.name, w)
+			}
+		}
 	}
 }
