@@ -17,11 +17,13 @@ import (
 // PodEnd is how a session's pod ended, on its record (ADR new-oom-told).
 type PodEnd = records.PodEnd
 
-// PodEndWait is how long, after a session's record last changed, the
-// reconciler waits for the Job's end of a pod found gone, so that the
-// session is told why its pod went (the Job ends seconds after its pod,
-// and the watcher records it); past it, the pod's end is put on record
-// unknown.
+// PodEndWait is how long, after the reconciler first found a session's
+// pod gone, it waits for the pod's Job's end, so that the session is told
+// why its pod went (the Job ends seconds after its pod, and the watcher
+// records it); past it, the pod's end is put on record unknown. A Job's
+// end that is there and says nothing of its pod (it succeeded) is not
+// waited past. When the reconciler first found it is kept in memory: a
+// dispatcher that restarts waits again.
 const PodEndWait = 3 * time.Minute
 
 // EscalateKills is the kill for memory in one task that escalates the
@@ -32,17 +34,19 @@ const EscalateKills = 3
 // when the Job's start is not known.
 const slotsBack = 24 * time.Hour
 
-// podEnd is how a pod ended, from its Job's end in the dispatcher's log
-// and the build slots its pod held then: ok false while no Job's end of
-// it is there (none that failed: a Job that succeeded says nothing of its
-// pod). Nth is not counted here.
-func (r *Runner) podEnd(ctx context.Context, pod string) (PodEnd, bool, error) {
+// podEnd is how a session's pod ended, from its Job's end in the
+// dispatcher's log and the build slots its pod held then: known false
+// while no failed Job's end of it is there. Settled says that its Job's
+// end is there, failed or not: a Job that succeeded says nothing of its
+// pod, and nothing more is waited for (review of ADR new-oom-told, 4).
+// Nth is not counted here.
+func (r *Runner) podEnd(ctx context.Context, session, pod string) (e PodEnd, known, settled bool, err error) {
 	if r.JobEnds == nil || pod == "" {
-		return PodEnd{}, false, nil
+		return PodEnd{}, false, false, nil
 	}
 	ends, err := r.JobEnds(ctx)
 	if err != nil {
-		return PodEnd{}, false, err
+		return PodEnd{}, false, false, err
 	}
 	var j *kube.JobEnded
 	for i := len(ends) - 1; i >= 0; i-- {
@@ -50,11 +54,16 @@ func (r *Runner) podEnd(ctx context.Context, pod string) (PodEnd, bool, error) {
 			j = &ends[i]
 			break
 		}
+		// A Job's pods are named for it (JOB-xxxxx); its session's label
+		// keeps another Job's whose name begins the same out.
+		if ends[i].Why == nil && ends[i].Session != "" && ends[i].Session == kube.LabelValue(session) && strings.HasPrefix(pod, ends[i].Job+"-") {
+			return PodEnd{}, false, true, nil
+		}
 	}
 	if j == nil {
-		return PodEnd{}, false, nil
+		return PodEnd{}, false, false, nil
 	}
-	e := PodEnd{Pod: pod, At: j.Ended, Limit: j.Why.MemoryLimit}
+	e = PodEnd{Pod: pod, At: j.Ended, Limit: j.Why.MemoryLimit}
 	switch {
 	case j.Why.PodReason == "Evicted":
 		e.Cause, e.Reason = records.EndEvicted, clip(j.Why.PodMessage, 300)
@@ -70,11 +79,11 @@ func (r *Runner) podEnd(ctx context.Context, pod string) (PodEnd, bool, error) {
 		}
 		recs, err := r.SlotRecords(ctx, since)
 		if err != nil {
-			return e, true, err
+			return e, true, true, err
 		}
 		e.Heavy = heldBy(pod, recs)
 	}
-	return e, true, nil
+	return e, true, true, nil
 }
 
 // heldBy are the heavy commands a pod held build slots for at the end of
@@ -165,7 +174,7 @@ func (r *Runner) notePodEnd(ctx context.Context, s Session) (Session, PodEnd, bo
 	if s.Pod == s.TurnPod && (s.Tier == records.TierPod || s.Tier == records.TierHeld) {
 		return s, PodEnd{}, false, nil
 	}
-	e, ok, err := r.podEnd(ctx, s.TurnPod)
+	e, ok, _, err := r.podEnd(ctx, s.ID, s.TurnPod)
 	if err != nil || !ok {
 		return s, e, false, err
 	}
@@ -246,7 +255,7 @@ func PodEndWords(taskID string, e PodEnd) string {
 		if e.Reason != "" {
 			fmt.Fprintf(&b, ", saying %q", strings.TrimSuffix(e.Reason, "."))
 		}
-		b.WriteString(". This was not your pod's own limit")
+		b.WriteString(". Your pod did not reach its own memory limit")
 		if e.Limit != "" {
 			b.WriteString(" (" + e.Limit + ")")
 		}

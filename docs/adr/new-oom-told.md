@@ -105,8 +105,14 @@ third kill as well. A failure to escalate is tried again at the next pass.
 session is in a turn** (its record on a pod, in a turn), **or while a wake
 of it is on its way** (the note of its commands waiting for room or a
 place). The failed-turn mark stays until a turn ends well, as before; if
-the revived turn fails, the tries go on from where they were. A turn that
-never ends is so no longer caught by Revive's tries.
+the revived turn fails, the tries go on from where they were. The hold is
+bounded: once an hour (HoldLimit) has passed with nothing heard of the
+session (no model request, no wake, no try), a turn that asks nothing of
+the model or a wake that does not come has its task escalated, once
+(an owner's conversation is held on, as it may wait on him in its turn; a
+scheduled run is failed). A wake whose pod is killed before a turn began
+in it makes that pod the failed turn's, so that the session is told of
+its end, and its task escalated at its third kill.
 
 **The owner's notice of a failed session Job says what follows**: for a
 kill for memory, the limit ("killed for its memory at its limit of 8Gi");
@@ -134,8 +140,11 @@ next starts afresh.
 - The heavy commands are known only where the build slots are on or in
   mode record and the command goes through their wrapper. With the slots
   off, the message says that none was held.
-- A pod gone without its Job's end (a Job deleted by hand) is put on record
-  up to three minutes later than before.
+- A pod gone without its Job's end (a Job deleted by hand, or not yet
+  ended) is put on record up to three minutes later than before; one whose
+  Job is on record as succeeded is not waited for. When the reconciler
+  first found a pod gone is kept in memory, so a dispatcher that restarts
+  waits again.
 - Containing a kill to the process that overran (the kubelet's
   `singleProcessOOMKill`) is a separate decision; after it, a kill for
   memory would end one command, not the pod, and would not reach this

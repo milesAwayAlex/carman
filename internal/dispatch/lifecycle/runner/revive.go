@@ -178,14 +178,32 @@ func (r *Runner) revive(ctx context.Context, t Task) (bool, error) {
 	// pod) and in a turn now, or a wake of it on its way: its failed-turn
 	// mark clears only when that turn ends well, and no further try is
 	// sent, nor the task escalated, meanwhile (ADR new-oom-told).
+	// Held off no longer than HoldLimit with nothing heard of it: a turn
+	// that asks nothing of the model, or a wake that does not come, has
+	// its task escalated (review of ADR new-oom-told, 3).
+	held := ""
 	if started && s.Activity == records.Turn && (s.Tier == records.TierPod || s.Tier == records.TierHeld) {
-		return false, nil
-	}
-	if started {
+		held = "it is in a turn that has asked nothing of the model"
+	} else if started {
 		if w, err := r.Records.MessageWaits(ctx, s.ID); err != nil {
 			return false, err
 		} else if w.Open {
+			held = "a wake of it, on its way, has not come"
+		}
+	}
+	if held != "" {
+		since := latest(s.TurnFailed, s.RetriedAt, s.LastRequest, s.LastWake)
+		// An owner's conversation may wait on the owner in its turn.
+		if now.Sub(since) < HoldLimit || t.Conversation() {
 			return false, nil
+		}
+		if t.Routine == "" {
+			woken := ""
+			if s.Retries > 0 {
+				woken = fmt.Sprintf(", it was woken again (try %d of %d),", s.Retries, Retries)
+			}
+			return true, r.escalate(ctx, t, s, fmt.Sprintf("session %s's last turn failed (%s)%s and %s since %s",
+				short(s.ID), s.TurnError, woken, held, clock(since)))
 		}
 	}
 	// A scheduled routine's run that did not finish is not taken up again
@@ -258,6 +276,12 @@ func ReviveWords(taskID string, s Session, end PodEnd) string {
 	return fmt.Sprintf("The dispatcher: your last turn did not finish (%s). Go on with your task %s from where it stopped "+
 		"(try %d of %d). If it cannot go on, say so: dispatcher task state %s escalated 'WHY'.", s.TurnError, taskID, s.Retries, Retries, taskID)
 }
+
+// HoldLimit is how long Revive holds off for a session whose last turn
+// failed while it is in a turn again, or a wake of it is on its way,
+// nothing heard of it (no model request, no wake) meanwhile: past it,
+// the task is escalated. A turn's commands are bounded well within it.
+const HoldLimit = time.Hour
 
 // NudgeAfter is how long an open task may sit, its session's last turn
 // ended well and its pod gone, nothing happening to it, before the

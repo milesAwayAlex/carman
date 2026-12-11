@@ -942,7 +942,8 @@ minute: it begins one left with no session, starts again a first pod that
 never came, and wakes with a message a session whose last turn failed, three
 times at 2, 8 and 32 minutes, then escalates the task to the owner, and
 sends no further try, nor escalates, while the woken session is in a turn
-(ADR new-oom-told); a
+or a wake of it is on its way, for up to an hour with nothing heard of it,
+then escalates (ADR new-oom-told); a
 session whose wake's pod ended before its turn, the message never handed
 over, is woken again the same way. A session whose turn ended well with its
 task still open, no child unfinished and nothing happening for 30 minutes

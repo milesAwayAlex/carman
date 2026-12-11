@@ -77,6 +77,15 @@ func (h *oom) gone(t *testing.T, pod string, after time.Duration) int {
 	return n
 }
 
+// asked puts on the session's record that it asked the model now, as
+// the meter's records do.
+func (h *oom) asked(t *testing.T, sid string) {
+	t.Helper()
+	if _, err := h.records.SessionEvent(context.Background(), sid, "meter", nil, func(x *records.Session) error { x.LastRequest = h.now; return nil }); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func has(t *testing.T, what, text string, words ...string) {
 	t.Helper()
 	for _, w := range words {
@@ -169,7 +178,7 @@ func TestOOM_AnEvictionIsSaidAsSuch(t *testing.T) {
 	if len(h.told) != 1 {
 		t.Fatalf("not woken: %v", h.told)
 	}
-	has(t, "the wake", h.told[0], "evicted from its node at", "The node was low on resource: memory", "not your pod's own limit (8Gi)",
+	has(t, "the wake", h.told[0], "evicted from its node at", "The node was low on resource: memory", "did not reach its own memory limit (8Gi)",
 		"the node as a whole ran short", "Kept: /session", "If your last turn ran a heavy command, do not run it again as it was", "(try 1 of 3)")
 	if strings.Contains(h.told[0], "memory kill") || strings.Contains(h.told[0], "killed for memory") {
 		t.Errorf("an eviction is told as a kill for memory: %s", h.told[0])
@@ -197,10 +206,11 @@ func TestOOM_NoFurtherTryWhileTheRevivedSessionIsInATurn(t *testing.T) {
 	if len(h.told) != 1 || !strings.Contains(h.told[0], "try 1 of 3") {
 		t.Fatalf("try 1: %v", h.told)
 	}
-	h.working(t, "p2", sid, false) // woken by it, and working: a long turn
-	for _, after := range []time.Duration{RetryWait(1), RetryWait(2), RetryWait(2), 2 * time.Hour} {
-		if n := h.revive(t, after); n != 0 {
-			t.Fatalf("acted on a session in a turn %s on", after)
+	h.working(t, "p2", sid, false) // woken by it, and working: a long turn, asking the model
+	for i := range 8 {
+		h.asked(t, sid)
+		if n := h.revive(t, 25*time.Minute); n != 0 {
+			t.Fatalf("acted on a session in a turn %d minutes on", (i+1)*25)
 		}
 	}
 	if len(h.told) != 1 || len(h.escalated) != 0 {
@@ -387,12 +397,120 @@ func TestOOM_NoTryWhileAWakeIsOnItsWayAndALogNotReadWakesAsBefore(t *testing.T) 
 	h.working(t, "p1", sid, true)
 	h.report(t, "p1", Report{Session: sid, Kind: KindIdle, Failed: true, Reason: "its pod was ended during the turn"})
 	h.report(t, "p1", Report{Session: sid, Kind: KindHot, Reason: "ended from outside"})
-	if n := h.revive(t, time.Hour); n != 0 || len(h.told) != 0 {
+	if n := h.revive(t, 30*time.Minute); n != 0 || len(h.told) != 0 {
 		t.Fatalf("a try with a wake on its way: %v", h.told)
 	}
 	open = false
 	h.revive(t, time.Minute)
 	if len(h.told) != 1 || !strings.Contains(h.told[0], "its pod was ended during the turn") || !strings.Contains(h.told[0], "try 1 of 3") {
 		t.Fatalf("told %v", h.told)
+	}
+}
+
+// The review of slice/oom-told, 2: a session killed in a turn (p1), woken,
+// whose new pod (p2) is killed before a turn began in it, is told of p2's
+// end, not p1's again; and p2's kill, its task's third, escalates it.
+func TestOOM_AWakesPodKilledBeforeATurnIsTheOneTold(t *testing.T) {
+	h := newOOM(t)
+	ctx := context.Background()
+	task := h.task("a change")
+	sid := task.Sessions[0]
+	h.working(t, "p1", sid, true)
+	h.killed("p1")
+	h.gone(t, "p1", time.Minute)
+	h.revive(t, RetryWait(0))
+	has(t, "wake 1", h.told[0], "the 1st memory kill", "(try 1 of 3)")
+	// Woken in p2, killed before its harness began a turn.
+	h.pod("p2", sid)
+	h.report(t, "p2", Report{Session: sid, Kind: KindPod, Lifecycle: Woken, Harness: "2.1.332"})
+	h.now = h.now.Add(3 * time.Minute)
+	h.killed("p2")
+	h.gone(t, "p2", time.Minute)
+	if s, _, _ := h.records.Session(ctx, sid); s.TurnPod != "p2" {
+		t.Fatalf("the failed turn's pod: %q", s.TurnPod)
+	}
+	h.revive(t, RetryWait(1))
+	if len(h.told) != 2 {
+		t.Fatalf("not woken after p2: %v", h.told)
+	}
+	has(t, "wake 2", h.told[1], "the 2nd memory kill", "the next one escalates it", "(try 2 of 3)")
+	// And again: the third kill escalates, though no turn began in p3.
+	h.pod("p3", sid)
+	h.report(t, "p3", Report{Session: sid, Kind: KindPod, Lifecycle: Woken, Harness: "2.1.332"})
+	h.now = h.now.Add(3 * time.Minute)
+	h.killed("p3")
+	h.gone(t, "p3", time.Minute)
+	h.revive(t, 0)
+	if len(h.told) != 2 || len(h.escalated) != 1 || !strings.Contains(h.escalated[0], "3rd memory kill") {
+		t.Fatalf("p3: told %v, escalated %v", h.told, h.escalated)
+	}
+}
+
+// The review of slice/oom-told, 3: Revive's holds are bounded. A revived
+// turn that has asked nothing of the model for HoldLimit, or a wake of
+// the session that has not come in HoldLimit, has its task escalated,
+// once; not sooner.
+func TestOOM_AHoldWithNothingHeardEscalatesAfterHoldLimit(t *testing.T) {
+	t.Run("a turn that asks nothing", func(t *testing.T) {
+		h := newOOM(t)
+		ctx := context.Background()
+		task := h.task("a change")
+		sid := task.Sessions[0]
+		h.working(t, "p1", sid, true)
+		h.report(t, "p1", Report{Session: sid, Kind: KindIdle, Failed: true, Reason: "API Error: 529 overloaded"})
+		h.report(t, "p1", Report{Session: sid, Kind: KindHot, Reason: "nothing for it within the grace"})
+		h.revive(t, RetryWait(0))
+		h.working(t, "p2", sid, false)
+		h.asked(t, sid)
+		if n := h.revive(t, HoldLimit-time.Minute); n != 0 || len(h.escalated) != 0 {
+			t.Fatalf("escalated before HoldLimit: %v", h.escalated)
+		}
+		if n := h.revive(t, time.Minute); n != 1 || len(h.escalated) != 1 || len(h.told) != 1 {
+			t.Fatalf("a hung turn: acted %d, told %v, escalated %v", n, h.told, h.escalated)
+		}
+		has(t, "the escalation", h.escalated[0], "woken again (try 1 of 3)", "in a turn that has asked nothing of the model since")
+		if got, _, _ := h.records.Task(ctx, task.ID); got.State != records.Escalated {
+			t.Fatalf("the task: %s", got.State)
+		}
+		h.revive(t, 2*HoldLimit)
+		if len(h.escalated) != 1 {
+			t.Fatalf("escalated again: %v", h.escalated)
+		}
+	})
+	t.Run("a wake that does not come", func(t *testing.T) {
+		h := newOOM(t)
+		sid := h.task("a change").Sessions[0]
+		h.records.Waits = func(context.Context, string) (message.SessionWaits, error) {
+			return message.SessionWaits{Open: true}, nil
+		}
+		h.working(t, "p1", sid, true)
+		h.report(t, "p1", Report{Session: sid, Kind: KindIdle, Failed: true, Reason: "its pod was ended during the turn"})
+		h.report(t, "p1", Report{Session: sid, Kind: KindHot, Reason: "ended from outside"})
+		if n := h.revive(t, HoldLimit-time.Minute); n != 0 {
+			t.Fatal("escalated before HoldLimit")
+		}
+		if n := h.revive(t, time.Minute); n != 1 || len(h.escalated) != 1 || len(h.told) != 0 {
+			t.Fatalf("a wake that does not come: acted %d, told %v, escalated %v", n, h.told, h.escalated)
+		}
+		has(t, "the escalation", h.escalated[0], "a wake of it, on its way, has not come since")
+	})
+}
+
+// The review of slice/oom-told, 4: a pod whose Job's end is in the log
+// and says nothing of it (the Job succeeded) is put on record at once,
+// not after PodEndWait; another session's Job of a like name is no
+// such end.
+func TestOOM_APodWhoseJobSucceededIsNotWaitedFor(t *testing.T) {
+	h := newOOM(t)
+	sid := h.task("a change").Sessions[0]
+	h.working(t, "job7-abcde", sid, true)
+	h.report(t, "job7-abcde", Report{Session: sid, Kind: KindIdle})
+	h.jobs = append(h.jobs, kube.JobEnded{Job: "job7", Outcome: "succeeded", Ended: h.now, Session: "another"})
+	if n := h.gone(t, "job7-abcde", time.Minute); n != 0 {
+		t.Fatalf("another session's Job taken for this pod's: reconciled %d", n)
+	}
+	h.jobs = append(h.jobs, kube.JobEnded{Job: "job7", Outcome: "succeeded", Ended: h.now, Session: kube.LabelValue(sid)})
+	if n := h.gone(t, "job7-abcde", time.Second); n != 1 {
+		t.Fatalf("waited for a Job's end that is there: reconciled %d", n)
 	}
 }

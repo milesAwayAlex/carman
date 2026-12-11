@@ -653,10 +653,10 @@ func (r *Runner) Reconcile(ctx context.Context, sessions []Session) (int, error)
 		// Why the pod went, from its Job's end (ADR new-oom-told): waited
 		// for a little, as the Job ends just after its pod; the kills for
 		// memory counted over the task.
-		end, known, err := r.podEnd(ctx, s.Pod)
+		end, known, settled, err := r.podEnd(ctx, s.ID, s.Pod)
 		if err != nil {
 			untold = append(untold, fmt.Errorf("session %s: how its pod %s ended was not read: %w", s.ID, s.Pod, err))
-		} else if !known && s.Pod != "" && r.JobEnds != nil && now.Sub(r.foundGone(s.ID, s.Pod, now)) < PodEndWait {
+		} else if !settled && s.Pod != "" && r.JobEnds != nil && now.Sub(r.foundGone(s.ID, s.Pod, now)) < PodEndWait {
 			continue
 		}
 		if known {
@@ -698,6 +698,12 @@ func (r *Runner) Reconcile(ctx context.Context, sessions []Session) (int, error)
 					// task with the facts instead of the note waking it,
 					// and wakes it, told, when the owner sets it open.
 					x.TurnFailed, x.TurnError, x.TurnPod = now, "its pod was killed for memory between turns", x.Pod
+				} else if !x.TurnFailed.IsZero() && x.Ended.IsZero() && x.Cut == "" && x.Pod != "" {
+					// A failed turn's wake whose pod went before a turn
+					// began in it: the failed turn's pod is now this one,
+					// so that Revive tells of its end, and escalates at
+					// its task's third kill (review of ADR new-oom-told, 2).
+					x.TurnPod = x.Pod
 				}
 				if known {
 					records.AddPodEnd(x, end)
