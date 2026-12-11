@@ -25,7 +25,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
-	"slices"
 	"strings"
 	"testing"
 
@@ -47,19 +46,65 @@ const servesMAP = "admissionregistration.k8s.io/v1/MutatingAdmissionPolicy"
 const tools = `toolCache.tools=[{"name":"tool","repository":"acme/tool","tag":"tool-v{version}",` +
 	`"assets":{"amd64":"tool-linux-amd64","arm64":"tool-linux-arm64"},"checksums":"SHA256SUMS","smoke":["--version"],"minAge":"1h"}]`
 
-// everything renders every admission policy of the chart: a sandbox with
-// its makers and volume policy, the dispatcher's delete, volume and Job
+// base renders every admission policy of the chart: a sandbox with its
+// makers and volume policy, the dispatcher's delete, volume and Job
 // policies, on a cluster that serves MutatingAdmissionPolicy v1.
-var everything = []string{"--namespace", "inst", "--api-versions", servesMAP,
+var base = []string{"--namespace", "inst", "--api-versions", servesMAP,
 	"--set", "backup.enabled=true", "--set", "backup.repository=s3:https://store.example/b",
-	"--set-json", `agents=[{"name":"w","lifecycle":"sessions"},{"name":"i","interactive":true}]`,
 	"--set", "agent.sandbox.namespace=sb", "--set", "dispatcher.jobPolicy=true", "--set-json", tools}
 
-// renders are the value sets the policies are checked with: the owner's
-// credentials named (dispatcher.host.users) or none (an empty list in CEL).
+// branches are agents and values that render the parts of the policies
+// that are there only for some (branchMarks): agents that hold host paths
+// or an account of their own, an attended one that works from another's
+// volumes, and the storage classes a claim in the sandbox may ask for.
+var branches = []string{"--set-json", `agents=[{"name":"platform","interactive":true,"hostPaths":["/srv/p"]},` +
+	`{"name":"director","lifecycle":"attended","tools":"all","workFrom":"platform"},` +
+	`{"name":"w","lifecycle":"sessions","hostPaths":["/srv/shared"]},{"name":"j","routines":["x"],"hostPaths":["/srv/j"]}]`,
+	"--set-json", `agent.sandbox.storageClasses=["local-path"]`}
+
+// renders are the value sets the policies are checked with: with every
+// branch, the owner's credentials named (dispatcher.host.users) or none
+// (an empty list in CEL), and with few agents.
 var renders = map[string][]string{
-	"owner's credentials named": append(slices.Clone(everything), "--set-json", `dispatcher.host.users=["system:admin","alex@example.com"]`),
-	"no owner's credentials":    slices.Clone(everything),
+	"owner's credentials named": concat(base, branches, []string{"--set-json", `dispatcher.host.users=["system:admin","alex@example.com"]`}),
+	"no owner's credentials":    concat(base, branches),
+	"few agents":                concat(base, []string{"--set-json", `agents=[{"name":"w","lifecycle":"sessions"},{"name":"i","interactive":true}]`}),
+}
+
+// branchMarks are what the policies hold only where some value renders
+// it, each in at least one of the renders: a new {{ if }} around CEL in a
+// policy template is to be added here, with values that render it.
+var branchMarks = []string{
+	"variables.held",                    // dispatcher-admission.yaml: $held
+	"variables.workFrom",                // dispatcher-admission.yaml: $workClaims
+	"variables.toolJob",                 // dispatcher-admission.yaml: $toolCache
+	".storageClassName in",              // sandbox-admission.yaml: storageClasses
+	`variables.user in ["system:`,       // the owner's credentials named
+	"variables.owner ? variables.place", // sandbox-makers.yaml
+}
+
+func concat(parts ...[]string) []string {
+	var out []string
+	for _, p := range parts {
+		out = append(out, p...)
+	}
+	return out
+}
+
+// TestBranchesRendered: every part of the policies that only some values
+// render is rendered, and so validated, by one of the renders.
+func TestBranchesRendered(t *testing.T) {
+	var all []byte
+	for _, args := range renders {
+		for _, d := range admissionDocs(t, render(t, args...)) {
+			all = append(all, d.body...)
+		}
+	}
+	for _, m := range branchMarks {
+		if !bytes.Contains(all, []byte(m)) {
+			t.Errorf("no render holds %q: the check does not validate that part of the policies", m)
+		}
+	}
 }
 
 // TestAdmissionPoliciesValidate: every admission policy the chart renders,
@@ -137,7 +182,10 @@ func TestCatchesMerged(t *testing.T) {
 var decoder = func() k8sruntime.Decoder {
 	scheme := k8sruntime.NewScheme()
 	install.Install(scheme)
-	return serializer.NewCodecFactory(scheme).UniversalDecoder(admissionregistration.SchemeGroupVersion)
+	// Strict: a field the API does not know is an error here, where the
+	// API server (as helm asks it, fieldValidation Warn) drops it, and with
+	// it whatever CEL it held, unchecked and never in force.
+	return serializer.NewCodecFactory(scheme, serializer.EnableStrict).UniversalDecoder(admissionregistration.SchemeGroupVersion)
 }()
 
 // validate is what the API server's validation says of a policy or binding
@@ -266,4 +314,21 @@ func render(t *testing.T, args ...string) []byte {
 		t.Fatalf("helm template: %v: %s", err, errb.String())
 	}
 	return out.Bytes()
+}
+
+// TestStrictDecode: a field the API does not know, here validation for
+// validations, fails the check.
+func TestStrictDecode(t *testing.T) {
+	body := []byte(`apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata: {name: misspelled}
+spec:
+  failurePolicy: Fail
+  matchConstraints: {resourceRules: [{apiGroups: [""], apiVersions: ["*"], resources: ["pods"], operations: ["CREATE"]}]}
+  validation:
+    - expression: "nonsense("
+`)
+	if _, _, err := decoder.Decode(body, nil, nil); err == nil || !strings.Contains(err.Error(), "validation") {
+		t.Errorf("a misspelled field is decoded without an error: %v", err)
+	}
 }

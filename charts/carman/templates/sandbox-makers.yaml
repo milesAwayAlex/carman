@@ -80,10 +80,10 @@ spec:
       expression: "request.operation == 'UPDATE' && has(oldObject.metadata.labels) ? oldObject.metadata.labels : {}"
     - name: oldAnnotations
       expression: "request.operation == 'UPDATE' && has(oldObject.metadata.annotations) ? oldObject.metadata.annotations : {}"
-    # A map literal's values are of one type to the API server's CEL: what
-    # is read of the object or the old one (dyn to it) goes through
-    # string(), or the API server refuses the policy; charts/celcheck
-    # compiles these as it does.
+    # A map literal's keys and values (and a list's elements) are each of
+    # one type to the API server's CEL: what is read of the object or the
+    # old one (dyn to it) goes through string(), or the API server refuses
+    # the policy; charts/celcheck compiles these as it does.
     - name: labels
       expression: >-
         request.operation == 'CREATE'
