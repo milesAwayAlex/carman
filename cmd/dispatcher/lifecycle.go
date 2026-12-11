@@ -157,6 +157,7 @@ func lifecycleOf(work context.Context, d *pgxdispatch.Dispatcher, messages *mess
 	logger.Info("the session lifecycle is on", "agents", agents, "creators", s.Creators, "hard_children", s.HardChildren,
 		"max_children", s.MaxChildren, "max_live", s.MaxLive, "max_live_of", s.MaxLiveOf, "message_budget", s.MessageBudget, "follow_up_budget", s.FollowUpBudget,
 		"hard_per_task", s.HardPerTask, "warn_at", s.WarnAt, "cut_after", s.CutAfter)
+	s.Kicks = make(chan struct{}, 1)
 	go runLifecycle(work, s, d, logger, time.Minute)
 	return s, nil
 }
@@ -186,10 +187,19 @@ func startRule(messages *message.Service, l *records.Service) {
 	}
 }
 
-// runLifecycle does the lifecycle records' work every so often.
+// runLifecycle does the lifecycle records' work every so often, and
+// starts tasks waiting for room at once when a start or wake found room
+// that they wait for (s.Kicks; ADR new-room-order).
 func runLifecycle(ctx context.Context, s *records.Service, log records.UsageLog, logger *slog.Logger, every time.Duration) {
 	t := time.NewTicker(every)
 	defer t.Stop()
+	startHeld := func() {
+		if n, err := s.StartHeld(ctx); err != nil && ctx.Err() == nil {
+			logger.Error("tasks waiting for room were not started", "error", err)
+		} else if n > 0 {
+			logger.Info("tasks that waited for room started", "tasks", n)
+		}
+	}
 	for {
 		if err := s.Project(ctx, log); err != nil && ctx.Err() == nil {
 			logger.Error("the meter's records were not taken into the lifecycle's", "error", err)
@@ -209,20 +219,23 @@ func runLifecycle(ctx context.Context, s *records.Service, log records.UsageLog,
 		} else if n > 0 {
 			logger.Info("follow-ups stopped at their budget", "sessions", n)
 		}
-		if n, err := s.StartHeld(ctx); err != nil && ctx.Err() == nil {
-			logger.Error("tasks waiting for room were not started", "error", err)
-		} else if n > 0 {
-			logger.Info("tasks that waited for room started", "tasks", n)
-		}
+		startHeld()
 		if n, err := s.Reconcile(ctx); err != nil && ctx.Err() == nil {
 			logger.Error("the lifecycle's children were not reconciled", "error", err)
 		} else if n > 0 {
 			logger.Info("children of finished tasks cancelled", "tasks", n)
 		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
+		for waiting := true; waiting; {
+			select {
+			case <-ctx.Done():
+				return
+			case <-s.Kicks:
+				// Only the tasks waiting for room, in the same goroutine
+				// as the minute's, so that two never start one task.
+				startHeld()
+			case <-t.C:
+				waiting = false
+			}
 		}
 	}
 }

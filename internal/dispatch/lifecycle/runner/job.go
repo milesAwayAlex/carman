@@ -59,19 +59,10 @@ func (r *Runner) Amend(ctx context.Context, a dispatch.Attempt, job map[string]a
 	// wrap-up turn at a limit, which is not held back either; nor is a
 	// person's, who waits at his terminal (ADR 0104); nor an owner's
 	// conversation's, which is not counted there (ADR 0118).
+	// It takes its place in its agent's order of waits for room, from
+	// when it was first held (ADR new-room-order).
 	if kind == Woken && !s.Profile.Attended && s.Tier != records.TierPod && s.Tier != records.TierHeld && !records.WrappingUp(s) {
-		if err := r.Records.Room(ctx, s.Agent, s.Task); err != nil {
-			if errors.Is(err, records.ErrNoRoom) && s.RoomSince.IsZero() {
-				now := r.now()
-				if _, e := r.Records.SessionEvent(ctx, id, "room.waiting", map[string]any{"why": err.Error()}, func(x *Session) error {
-					if x.RoomSince.IsZero() {
-						x.RoomSince = now
-					}
-					return nil
-				}); e != nil {
-					err = errors.Join(err, e)
-				}
-			}
+		if err := r.Records.WakeRoom(ctx, id); err != nil {
 			return fmt.Errorf("session %s: %w", id, err)
 		}
 	}
@@ -107,7 +98,7 @@ func (r *Runner) Amend(ctx context.Context, a dispatch.Attempt, job map[string]a
 				return fmt.Errorf("session %s changed as its pod was to start (volume %q): no pod is started for it", id, x.Volume)
 			}
 			x.Tier, x.Activity, x.Volume = records.TierPod, records.NoHarn, vol
-			x.RoomSince, x.DiskSince, x.DiskWaited = time.Time{}, time.Time{}, 0
+			x.RoomSince, x.RoomTried, x.DiskSince, x.DiskWaited = time.Time{}, time.Time{}, time.Time{}, 0
 			if waited != "" {
 				x.Waited = waited
 			}

@@ -724,7 +724,7 @@ func (s *Service) continueUnder(ctx context.Context, id string) []string {
 				}
 				return "", nil, nil
 			}
-			nx, err := s.continueHeld(tx, t)
+			nx, err := s.continueHeld(tx, t, nil)
 			if err != nil {
 				return "", nil, err
 			}
@@ -769,14 +769,24 @@ func heldOver(t Task) bool {
 // continueHeld starts the session that takes over a task held after a
 // hand-over, in the transaction, and gives its id; when the agent has no
 // room it starts none, and the task waits for room (StartHeld continues
-// it), the hand-over still open.
-func (s *Service) continueHeld(tx Tx, t *Task) (string, error) {
+// it), the hand-over still open. A task that waits for room already
+// takes its place in its agent's order of waits (ADR new-room-order),
+// among waiting, its agent's tasks read before; one that does not yet
+// takes its own task's place, as a hand-over does.
+func (s *Service) continueHeld(tx Tx, t *Task, waiting []Task) (string, error) {
 	now := tx.Now()
 	live, err := tx.LiveSessions(t.Agent)
 	if err != nil {
 		return "", err
 	}
-	if why := s.full(live, t.Agent, t.ID); why != "" {
+	var a ahead
+	if waitsForRoom(*t) {
+		a = aheadOf(roomOrder(waiting, live, now), t.ID, roomSinceOf(*t))
+	}
+	if why, _ := s.roomWhy(live, t.Agent, t.ID, a); why != "" {
+		if !waitsForRoom(*t) {
+			t.RoomSince = now
+		}
 		t.State, t.Waits = Waiting, WaitsRoom+why
 		return "", nil
 	}
@@ -807,7 +817,7 @@ func (s *Service) continueHeld(tx Tx, t *Task) (string, error) {
 			return "", err
 		}
 	}
-	t.State, t.Waits, t.HeldBy = Open, "", ""
+	t.State, t.Waits, t.HeldBy, t.RoomSince = Open, "", "", time.Time{}
 	t.HandoverBase = len(t.Handovers)
 	return ns.ID, nil
 }
@@ -816,11 +826,19 @@ func (s *Service) continueHeld(tx Tx, t *Task) (string, error) {
 // room, now that there is some: StartHeld's, for such a task.
 func (s *Service) continueWaiting(ctx context.Context, id string) (bool, error) {
 	var next string
+	t0, ok, err := s.Store.Task(ctx, id)
+	if err != nil || !ok {
+		return false, err
+	}
+	waiting, err := s.waitingOf(ctx, t0.Agent)
+	if err != nil {
+		return false, err
+	}
 	t, err := s.act(ctx, id, func(tx Tx, t *Task) (string, map[string]any, error) {
 		if t.State != Waiting || !strings.HasPrefix(t.Waits, WaitsRoom) || !heldOver(*t) {
 			return "", nil, errStill
 		}
-		n, err := s.continueHeld(tx, t)
+		n, err := s.continueHeld(tx, t, waiting)
 		if err != nil || n == "" {
 			if err == nil {
 				err = errStill

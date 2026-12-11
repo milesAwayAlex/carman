@@ -1,0 +1,90 @@
+# new-room-order: An agent's waits for room are served in the order they began, wakes and new tasks alike
+
+Status: Proposed (2026-12-11). Amends ADR 0099 ("Limits on what sessions
+make": tasks waiting for room started oldest first each minute) and ADR
+0102 (`sessions.maxLive`: a wake past it refused and tried again) in the
+order in which they get a place.
+
+## Context
+
+ADR 0099 and 0102 say that a task past its agent's `sessions.maxLive`
+waits for room and is "started oldest first as room frees". Between
+2026-12-11 00:00 and 02:30 UTC an agent with `maxLive` 5 had up to six
+tasks waiting for room at once, and the log shows they were not served
+in that order. A task waiting since 00:07 started at 01:32 (85 minutes);
+meanwhile seven tasks made later started within 100 ms of being made
+(`room_ms` 19 to 71), and two wakes of existing sessions started with no
+wait at all, each while a task waited. A task made at 01:15 was still
+waiting when one made at 01:20:40 started at once.
+
+Each place was taken by whoever asked first after it freed, whatever had
+waited. A place frees when a session ends or leaves its pod; most often
+it was a child task's session ending, which at once wakes its parent's
+session, whose next act is often to make another child. Three paths ask
+for a place, and each counted only the sessions with a pod:
+
+- a new task's first session, in the request that makes the task
+  (`StartSession`): one place free, it took it;
+- a wake of a suspended session, which the pool tries again each second
+  while it is refused (`Room`, from the runner's start of the pod);
+- the tasks waiting for room, which `StartHeld` started oldest first,
+  but only once a minute.
+
+A place that freed was therefore almost always taken by a new task or a
+wake within seconds, before the minute's pass came to the tasks that had
+waited. Among themselves the waiting tasks were started in order; they
+were overtaken by everything else.
+
+## Decision
+
+1. **One order an agent.** The waits for room of one agent are one
+   order, by when each began: a task's first session from the task's
+   making (its start is asked as it is made), the session that takes a
+   task over after a hand-over from when it was held for room (the
+   task's `room_since`), a wake from its first refusal (the session's
+   `room_since`). Ties go by task id. There is no priority between wakes
+   of existing sessions and new tasks: a parent's wake waits behind a
+   task made before it was held, and a task made after a wake was held
+   waits behind the wake. The owner asked for the order the waits began;
+   a stated priority (wakes first) would let a busy tree of tasks keep a
+   task from another tree out indefinitely.
+
+2. **A place is taken only in order.** A start or wake takes a place only
+   when the agent's sessions with a pod, of other tasks, and the waits
+   before it leave one (`n + ahead < maxLive`). A task made, or a wake
+   tried again, as a place frees waits behind those before it; its
+   reason says so ("4 sessions with a pod and 1 wait for room that began
+   before this one, which go first"). The count of sessions with a pod
+   stays the transaction's own; the waiting tasks are read just before
+   it, so a race may misorder two waits but never passes the limit.
+
+3. **Served at once.** When a start or wake is held although there is a
+   place, because tasks waiting before it are to have it, the dispatcher
+   starts the waiting tasks at once (`StartHeld`, asked through a kick to
+   the lifecycle loop, which runs it in the same goroutine as the
+   minute's pass) rather than at the minute. A held wake first in the
+   order starts at its pool's next try, within a second.
+
+4. **A held wake keeps its place while it is tried.** Its record says
+   when it was last tried (`room_tried`, written at most every 30
+   seconds). One not tried for two minutes (its start gone, or waiting
+   for a place in the pool or for disk, where its start is not tried)
+   keeps no place from later waits until it is tried again, when it is
+   back in its place: a held wake that will never be tried cannot stop
+   its agent.
+
+5. **What is not held, as before.** A hand-over's next session keeps its
+   task's place (it is not held behind other waits); a compaction, a
+   wrap-up turn at a limit, a person's wake (attach) and an owner's
+   conversation's sessions are neither held nor counted.
+
+## Consequences
+
+- A place may stay empty for up to a second (a held wake's next try) or
+  for the time `StartHeld` takes; it no longer goes to whoever asks
+  first.
+- A parent that wakes as its child ends may now wait for a place behind
+  tasks of other trees that waited first, where before it took its
+  child's place at once. Its session is told how long it waited, as any
+  wait for room.
+- The minute's `StartHeld` stays, for places that free when nobody asks.
