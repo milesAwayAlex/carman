@@ -29,6 +29,11 @@ type session struct {
 	// session is judged.
 	Finished, Visited time.Time
 	Told              bool
+	// NotHis says, of an idle session he never went to, why what it
+	// finishes is not his to see: another opened it (an agent, or the
+	// dispatcher for a task another made). Empty when it is his, when who
+	// opened it is not known, and from a dispatcher that does not say.
+	NotHis string
 	// Latest says a name reaches this one: the last seen of its name.
 	Latest bool
 	// OpenedBy is who opened it, in a few words, as the dispatcher has it
@@ -81,14 +86,26 @@ func (s session) By() string {
 }
 
 // unseen says the session finished a turn the owner has not seen: it is
-// idle, at a terminal he can go to, and went idle after he last went to it
-// (or he never did). One that went idle before the dispatcher kept when is
-// judged by when it was last heard from.
+// idle, at a terminal he can go to, his to see, and went idle after he
+// last went to it (or he never did). One that went idle before the
+// dispatcher kept when is judged by when it was last heard from.
 func (s session) unseen() bool {
-	if !s.judged() {
+	if !s.judged() || !s.his() {
 		return false
 	}
 	return s.Visited.IsZero() || s.finished().After(s.Visited)
+}
+
+// his says what the session finishes is the owner's to see: he opened it,
+// went to it, or it is his conversation, or who opened it is not known
+// (ADR 0057). One another opened that he never went to (an agent's, or
+// the dispatcher's for a task another made) reports to whoever opened it,
+// and one open at his terminal now he sees as it finishes.
+func (s session) his() bool {
+	if s.Lifecycle != nil && s.Lifecycle.Attached {
+		return false
+	}
+	return s.NotHis == ""
 }
 
 // judged says the session is one of which seen or not seen is said: idle,
@@ -105,8 +122,8 @@ func (s session) finished() time.Time {
 }
 
 // needs says the session needs the owner: it sent him something he has
-// not read, finished a turn he has not seen, or was put on another model
-// by its harness since he was last at it.
+// not read, finished a turn of his to see that he has not seen, or was
+// put on another model by its harness since he was last at it.
 func (s session) needs() bool { return s.ForOwner > 0 || s.unseen() || s.moved() }
 
 // needing is the line above the list: how many need the owner.
@@ -165,7 +182,7 @@ func sessions(peers []message.Peer) []session {
 		_, id := message.Split(p.Address)
 		s := session{ID: id, Agent: p.Agent, Name: p.Name, Pod: p.Pod, Mode: p.Mode, Running: p.Running, ForOwner: p.ForOwner,
 			Standing: p.Standing, Seen: p.Seen, Latest: p.Named != "", State: "not running", Finished: p.IdleSince, Visited: p.Visited, Told: told,
-			OpenedBy: p.OpenedBy, Closed: p.Closed, Switched: p.Switched, SwitchedAt: p.SwitchedAt, Model: p.Model, StartedOn: p.StartedOn,
+			NotHis: p.NotHis, OpenedBy: p.OpenedBy, Closed: p.Closed, Switched: p.Switched, SwitchedAt: p.SwitchedAt, Model: p.Model, StartedOn: p.StartedOn,
 			Lifecycle: p.Lifecycle}
 		if p.Lifecycle != nil && p.Lifecycle.PassedTo != "" && !p.Running {
 			// It handed its task over: the session that took it is listed.
@@ -252,13 +269,16 @@ func (s session) what(now time.Time) string {
 	if s.closed() {
 		what = "closed, opens again when gone to"
 	}
-	// An idle session at a terminal: whether he has seen what it finished.
-	if s.judged() {
-		if s.unseen() {
-			what += ", finished " + clock(s.finished(), now) + ", not seen"
-		} else {
-			what += ", seen"
-		}
+	// An idle session at a terminal: whether he has seen what it finished,
+	// or that it is not his to see.
+	switch {
+	case !s.judged():
+	case s.NotHis != "":
+		what += ", finished " + clock(s.finished(), now) + ", not yours"
+	case s.unseen():
+		what += ", finished " + clock(s.finished(), now) + ", not seen"
+	default:
+		what += ", seen"
 	}
 	if s.ForOwner > 0 {
 		what += fmt.Sprintf(", %d unread for you", s.ForOwner)

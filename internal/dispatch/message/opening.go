@@ -107,6 +107,33 @@ type OpeningRequest struct {
 	InPod string `json:"in_pod,omitempty"`
 }
 
+// NotHis says why what a session finishes is not the owner's to see, for
+// a session he has never gone to (ADR 0057): another opened it, as the
+// dispatcher knows the opener by its token (an agent's pod, or the
+// dispatcher for a task), and he has not opened it again since. Empty
+// where he opened it or opened it again, with his token or from his
+// machine, and where who opened it is not known (opened before openers
+// were recorded, no longer on record, nobody said): a session of his is
+// not hidden for want of a record. A conversation of his is his whoever
+// opened its session; the lifecycle, which knows it, says so.
+func (x Session) NotHis() string {
+	o := x.Opened
+	if o == nil || o.Lost || o.By == "" || o.owners() || x.Reopened.owners() {
+		return ""
+	}
+	return "opened by " + o.Who()
+}
+
+// owners says the owner said the opening: with his token, or from his
+// machine.
+func (o *Opening) owners() bool {
+	if o == nil {
+		return false
+	}
+	kind, _ := Split(o.By)
+	return o.By == Owner || kind == "place"
+}
+
 // Who is the opener in a few words: for a list. Which session of a pod
 // it was is that pod's own word, and is marked as said.
 func (o *Opening) Who() string { return o.who(" (said)") }

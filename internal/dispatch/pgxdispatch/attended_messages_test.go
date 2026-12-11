@@ -139,10 +139,11 @@ func TestR10PeersSayWhenAConversationWasVisited(t *testing.T) {
 		}
 		return ps
 	}
-	list := func(token string) message.Peer {
+	list := func(token string, id ...string) message.Peer {
+		want := append(id, sess.ID)[0]
 		ps := all(token)
 		for _, p := range ps {
-			if p.Address == "session/"+sess.ID {
+			if p.Address == "session/"+want {
 				return p
 			}
 		}
@@ -166,5 +167,23 @@ func TestR10PeersSayWhenAConversationWasVisited(t *testing.T) {
 	start(t, s, cl, pod("other", "pod-o"), "sess-o", "x", message.Idle)
 	if p := list("x.y.z"); !p.Visited.IsZero() {
 		t.Errorf("an agent is told when the owner went to it: %v", p.Visited)
+	}
+	// A conversation of his he has not gone to yet, its session opened by
+	// its pod's word: what it finishes is his to see all the same (ADR
+	// 0057).
+	_, draft, err := l.Open(ctx, owner, records.NewConversation{Agent: "aide", Name: "draft"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := pod("aide", "pod-aide-2")
+	if err := s.Opening(ctx, b, message.OpeningRequest{Name: "draft", How: "agent-open"}); err != nil {
+		t.Fatal(err)
+	}
+	start(t, s, cl, b, draft.ID, "draft", message.Idle)
+	if p := peers(t, s, owner, false)["session/"+draft.ID]; p.NotHis == "" {
+		t.Fatalf("opened by its pod, as the messages alone have it: %+v", p)
+	}
+	if p := list("o", draft.ID); p.NotHis != "" || p.Lifecycle == nil || p.Lifecycle.Conversation != "draft" {
+		t.Errorf("his conversation is said not to be his: %q, %+v", p.NotHis, p.Lifecycle)
 	}
 }

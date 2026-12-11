@@ -345,6 +345,9 @@ func (s *Server) peers(_ http.ResponseWriter, r *http.Request, _ Role) (any, err
 				// shown whether or not it runs (ADR 0118): any of its
 				// sessions.
 				if t.Conversation() {
+					// His own conversation, whoever started its session:
+					// what it finishes is his to see.
+					peers[i].NotHis = ""
 					if v, err := m.LastVisit(r.Context(), t.Sessions...); err == nil && v.After(p.Visited) {
 						peers[i].Visited = v
 					}

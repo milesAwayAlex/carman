@@ -279,6 +279,42 @@ and so showed nothing.
   of them. It was read from the owner's oldest 200 unread messages, so a
   session that wrote today counted for nothing behind 200 old ones.
 
+**Only what is his to see** (added 2026-12-11; the owner: "carman top
+shows 15, but most of those are marked mistakenly, such as subagents i
+never meant to interact with"). A session finished and not seen was
+marked whoever had opened it, so a standing agent's sessions its own
+pod opened, which report to the session that opened them, counted as
+waiting on him.
+
+- A session needs him when it has unread messages for him (as before);
+  when its harness put it off its model (ADR 0092, as before); or when
+  it finished a turn he has not seen and that turn is his to see: he
+  opened it (with his token or from his machine) or opened it again,
+  went to it, or it is a conversation of his (ADR 0118).
+- One another opened that he never went to (a session of an agent's
+  pod, by its word; the dispatcher's, for a task another made) is listed
+  among the idle ones, `idle, finished 21:40, not yours`, and not
+  counted. The dispatcher says it, to the owner and his machine, as
+  `not_his` on an idle session's peer (why: who opened it); the
+  lifecycle clears it on his conversations. A client that is not told
+  judges as before. Going to one without the owner's token records no
+  visit, and `carman go` says the list goes on saying `not yours`.
+- Where who opened it is not known (opened before openers were
+  recorded, on 2026-12-05; nobody said; no longer on record) it is his:
+  hiding a session of his is worse than one mark too many. Every session
+  opened since is judged by its recorded opener.
+- One open at his terminal now (a lifecycle session he is attached to)
+  is not marked: he sees its turns as they finish. When he leaves, the
+  visit is recorded as before.
+- Reconstructed from the dispatcher's log at 21:50 the day it was
+  asked: no session of a task another made was marked, a headless
+  session never being judged. The fifteen were, at most, five of the
+  assistant's sessions of 2026-12-08, each with an answer to him unread,
+  and the ten idle sessions at a terminal in standing agents' pods and
+  his conversation. Of those, only his conversation, while he is in it,
+  leaves the count by this rule: the sessions opened before openers were
+  recorded stay his. The assistant's answers go when he reads them.
+
 **A live screen** (added 2026-11-29). `carman top` shows the installation
 on one screen, read again every five seconds (`--every`), and changes
 nothing: the sessions with those that need the owner marked; the

@@ -90,7 +90,11 @@ sandbox's namespace to show beside the installation's.
 
 The list says which sessions need you, and how many: one with unread
 messages for you, and one that finished a turn since you last went to it
-(idle, finished 07:25, not seen). Going to one records that you looked.
+(idle, finished 07:25, not seen) where that is yours to see: you opened
+it or went to it, it is your conversation, or who opened it is not known.
+One another opened that you never went to (an agent's, a task's another
+made) says not yours and is not counted, nor is a task's session open at
+your terminal. Going to one records that you looked.
 Unread: going to a session marks what it sent you as read, with the owner's
 token; carman inbox shows everything unread, also from sessions that are gone.
 status, plan and queue are the dispatcher's client's own words (dispatcher
