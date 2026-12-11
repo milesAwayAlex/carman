@@ -12,8 +12,9 @@
 # that fails kept for the next try to read back only, one with no room
 # not started, one restored in part
 # never taken as whole; two tries' snapshots of one copy taken as the
-# newest; the Job's time counted from its start; and a failure's reason
-# said, with no credential. Needs restic, python3 and git.
+# newest; dependency directories left out of a cold copy and named where
+# it is restored or archived; the Job's time counted from its start; and a failure's
+# reason said, with no credential. Needs restic, python3 and git.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 for c in restic python3 git; do
@@ -210,6 +211,58 @@ if quiet tier restore "$s" "$s-none" "$t/none"; then fail "a copy that is not th
 # By its snapshot's ID, as the dispatcher's record keeps it; and not as another session's.
 tier restore "$s" "$snap" "$t/byid" >/dev/null && diff -r --no-dereference "$v" "$t/byid" >/dev/null || fail "the copy was not restored by its snapshot's ID"
 if quiet tier restore 99999999-2222-4333-8444-555555555555 "$snap" "$t/other"; then fail "a session's copy was restored as another session's"; fi
+
+# Dependency directories left out of a cold copy (sessions.coldExclude):
+# kept empty in the copy, their contents skipped by the comparison as by
+# restic, at any depth; a file or a link of that name is kept. Restored,
+# the empty directories go, and the volume's root names them.
+x=13131313-2222-4333-8444-555555555555 xv="$t/volume-deps"
+mkdir -p "$xv/work/app/node_modules/.bin" "$xv/work/app/node_modules/dep/node_modules/inner" "$xv/work/app/src" \
+    "$xv/work/lib/node_modules/other" "$xv/.pnpm-store/v10/files/00" "$xv/work/file-named"
+echo 'console.log(1)' > "$xv/work/app/src/index.js" && echo '{"name":"app"}' > "$xv/work/app/package.json"
+echo x > "$xv/work/app/node_modules/.bin/tool" && echo y > "$xv/work/app/node_modules/dep/index.js" &&
+    echo z > "$xv/work/app/node_modules/dep/node_modules/inner/index.js" && echo o > "$xv/work/lib/node_modules/other/i.js" &&
+    echo s > "$xv/.pnpm-store/v10/files/00/abc" && echo 'a file' > "$xv/work/file-named/node_modules" &&
+    ln -s ../app/node_modules "$xv/work/lib/linked" && mkdir "$xv/work/lib/vendor" && ln -s ../app/src "$xv/work/lib/vendor/node_modules"
+if SESSION_COLD_EXCLUDE='node_modules a/b' quiet tier copy "$x" "$x-c1" "$xv"; then fail "a SESSION_COLD_EXCLUDE that names a path was taken"; fi
+xout="$(SESSION_COLD_EXCLUDE='node_modules .pnpm-store' tier copy "$x" "$x-c1" "$xv" 2> "$t/xc.err")" || fail "a copy that leaves dependencies out was not kept: $(tail -n 2 "$t/xc.err")"
+grep -q '^session-tier: the cold copy leaves out what 3 directories named .pnpm-store or node_modules hold: 5 files, 10 bytes$' "$t/xc.err" ||
+    fail "the copy does not say what it leaves out: $(cat "$t/xc.err")"
+xsnap="$(echo "$xout" | python3 -c 'import json,sys; print(json.load(sys.stdin)["snapshot"])')"
+restic -r "$t/repo" snapshots --json --tag "excluded=node_modules:.pnpm-store" | grep -q "\"$xsnap" ||
+    fail "the copy is not tagged with what it left out"
+xls="$(restic -r "$t/repo" ls "$xsnap")"
+for p in /work/app/node_modules /work/lib/node_modules /.pnpm-store /work/file-named/node_modules /work/lib/linked /work/lib/vendor/node_modules /work/app/src/index.js; do
+    grep -qx "$p" <<<"$xls" || fail "the copy that leaves dependencies out does not keep $p: $xls"
+done
+! grep -q 'node_modules/\|\.pnpm-store/' <<<"$xls" || fail "the copy kept what a dependency directory holds: $(grep 'node_modules/\|\.pnpm-store/' <<<"$xls")"
+# What a left-out directory holds may change: the copy still holds what the volume does.
+echo changed > "$xv/work/app/node_modules/dep/index.js"
+SESSION_COLD_EXCLUDE='node_modules .pnpm-store' tier copy "$x" "$x-c1" "$xv" >/dev/null 2>&1 || fail "a copy read back again after a left-out file changed was refused"
+# Read back by a try told to leave out nothing: as the copy was made.
+tier copy "$x" "$x-c1" "$xv" >/dev/null 2> "$t/x.err" || fail "a copy read back by a try with another SESSION_COLD_EXCLUDE was refused: $(tail -n 2 "$t/x.err")"
+tier restore "$x" "$x-c1" "$t/xr" >/dev/null 2> "$t/xr.err" || fail "a copy that left dependencies out was not restored: $(tail -n 2 "$t/xr.err")"
+[ "$(sed '/^#/d' "$t/xr/cold-copy-left-out.txt" | tr '\n' ' ')" = ".pnpm-store work/app/node_modules work/lib/node_modules " ] &&
+    grep -q '^# .*sessions.coldExclude: .pnpm-store node_modules' "$t/xr/cold-copy-left-out.txt" ||
+    fail "the restored volume does not name what was left out: $(cat "$t/xr/cold-copy-left-out.txt" 2>&1)"
+[ ! -e "$t/xr/work/app/node_modules" ] && [ ! -e "$t/xr/.pnpm-store" ] && [ -f "$t/xr/work/file-named/node_modules" ] &&
+    [ -L "$t/xr/work/lib/vendor/node_modules" ] && [ -L "$t/xr/work/lib/linked" ] ||
+    fail "the restore left an empty dependency directory, or took a file or link of that name"
+diff -r --no-dereference -x node_modules -x .pnpm-store -x cold-copy-left-out.txt "$xv" "$t/xr" >/dev/null &&
+    [ -f "$t/xr/work/file-named/node_modules" ] || fail "the rest of the volume was not restored as it was: $(diff -r --no-dereference -x node_modules -x .pnpm-store "$xv" "$t/xr" | head -5)"
+# A copy that left nothing out restores with no such file.
+tier restore "$s" "$s-c1" "$t/whole" >/dev/null && [ ! -e "$t/whole/cold-copy-left-out.txt" ] || fail "a whole copy's restore names something left out"
+rm -rf "$t/whole" "$t/xr"
+# Archived, the copy's left-out directories are named in the archive, for
+# the session woken from it (an archive keeps no empty directory, and git
+# does not list an empty ignored one).
+xa="$(archive_steps "$x" "$xsnap" "$x-a1")" || fail "the copy that left dependencies out was not archived"
+xasnap="$(echo "$xa" | python3 -c 'import json,sys; print(json.load(sys.stdin)["snapshot"])')"
+tier restore "$x" "$x-a1" "$t/xa" >/dev/null || fail "the archive of a copy that left dependencies out cannot be restored"
+[ "$(sed '/^#/d' "$t/xa/cold-copy-left-out.txt" | tr '\n' ' ')" = ".pnpm-store work/app/node_modules work/lib/node_modules " ] ||
+    fail "the archive does not name what its cold copy left out: $(cat "$t/xa/cold-copy-left-out.txt" 2>&1)"
+rm -rf "$t/xa"
+restic -r "$t/repo" forget -q "$xasnap" || fail "the dependency check's archive was not forgotten"
 
 # A second round's cold copy forgets the one it replaces once it reads back,
 # waiting for a lock the nightly backup holds (review S7): without the wait
@@ -581,4 +634,4 @@ if BACKUP_STUCK_REQUEST=0s quiet tier list "$k" || BACKUP_STUCK_REQUEST=soon qui
     env -i PATH="$t/nobody:$PATH" RESTIC_PASSWORD=x BACKUP_REPOSITORY="$t/repo" BACKUP_STUCK_REQUEST=soon sh "$t/backup-state" list >/dev/null 2>&1; then
     fail "a BACKUP_STUCK_REQUEST that is no duration was taken"
 fi
-echo "check-session-tier: copies, restores, archives and forgets as the reconciler needs; the archive runs nothing a repository names; a lock is waited for within the Job's time, a stale one removed; a read-back restores the copy whole or fails, the next try reads it back only, one with no room on the disk is not started, and a failure says why; restic opens few connections to the store, kept alive, and tries a request stuck on it again on a new connection"
+echo "check-session-tier: copies, restores, archives and forgets as the reconciler needs; the archive runs nothing a repository names; a lock is waited for within the Job's time, a stale one removed; a read-back restores the copy whole or fails, the next try reads it back only, one with no room on the disk is not started; dependency directories are left out of a cold copy, said in its log, and named where it is restored or archived; a failure says why; restic opens few connections to the store, kept alive, and tries a request stuck on it again on a new connection"

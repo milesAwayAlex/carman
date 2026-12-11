@@ -1094,7 +1094,14 @@ seconds, from the records alone:
   one name (a try ended while its backup went on, and the next made
   another) are taken as the newest, the others forgotten. A copy that
   does not hold what the volume holds is forgotten, for the next try to
-  make anew; a wake lets the name go.
+  make anew; a wake lets the name go. A cold copy leaves out what the
+  directories `sessions.coldExclude` names hold (`node_modules`,
+  `.pnpm-store`: installed dependencies), keeping each empty and tagging
+  the snapshot `excluded=NAME:NAME`, and the comparison skips the same
+  (ADR 0139). Restored, those directories are removed,
+  `cold-copy-left-out.txt` at the volume's root names them (in an
+  archive made of the copy too), and the next turn the session runs is
+  told to run its install again, once.
 - **Wake of a cold session.** The runner asks the tiers for the volume
   before every wake (`Ensure`): a cold or archived session is restored to a
   new volume first (a Job: restic checks every blob it fetches and every

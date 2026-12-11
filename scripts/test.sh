@@ -68,6 +68,16 @@ for first in run-routine usage-reading agent-session agent-resume backup-state w
         { echo "deploy/agent/$first is a pod's first command and does not wait for the network to know the pod (agent_setup, or dispatcher ready)" >&2; exit 1; }
 done
 grep -q 'dispatcher ready' deploy/agent/agent-env || { echo "agent_setup does not wait for the network to know the pod" >&2; exit 1; }
+# An ADR is headed with its own number; one waiting for it
+# (docs/adr/new-SLUG.md) with "new-SLUG", which scripts/adr-number.sh
+# rewrites at the merge, not a placeholder it leaves as it is.
+for adr in docs/adr/[0-9]*.md docs/adr/new-*.md; do
+    [ -e "$adr" ] || continue
+    name="$(basename "$adr" .md)"
+    case "$name" in new-*) id="$name" ;; *) id="${name%%-*}" ;; esac
+    head -n 1 "$adr" | grep -q -E "^# (ADR )?$id[:.] " ||
+        { echo "$adr is headed \"$(head -n 1 "$adr")\", not with $id (docs/adr: a new ADR is headed \"# new-SLUG: \")" >&2; exit 1; }
+done
 # A routine's questions for the owner (R10): run-routine tells the owner of
 # what is under the heading "Question(s) for the owner", as cmem
 # routine-questions reads it, failing toward sending; a report that says it
@@ -1226,6 +1236,14 @@ if command -v helm >/dev/null; then
     # A read-back keeps room free on the node's disk.
     grep -A1 'name: SESSION_SCRATCH_RESERVE' <<<"$tiered" | grep -q 'value: "12Gi"' ||
         { echo "session-tier is not told what a read-back leaves free on the node's disk" >&2; exit 1; }
+    # A cold copy leaves the dependency directories out (sessions.coldExclude),
+    # names only; none, and it is copied whole.
+    grep -A1 'name: SESSION_COLD_EXCLUDE' <<<"$tiered" | grep -q 'value: "node_modules .pnpm-store"' &&
+        tiers --set backup.enabled=true --set backup.repository=r --set-json "$life" --set-json 'sessions.coldExclude=[]' |
+        grep -A1 'name: SESSION_COLD_EXCLUDE' | grep -q 'value: ""' ||
+        { echo "session-tier is not told sessions.coldExclude, or an empty one" >&2; exit 1; }
+    ! tiers --set backup.enabled=true --set backup.repository=r --set-json "$life" --set-json 'sessions.coldExclude=["a/b"]' >/dev/null 2>&1 ||
+        { echo "a sessions.coldExclude that is a path, not a name, was taken" >&2; exit 1; }
     # Copies one at a time, each restic with few connections to the store;
     # the nightly backup's restic too.
     grep -A1 'name: DISPATCHER_SESSION_TIER_JOBS' <<<"$tiered" | grep -q 'value: "1"' &&
