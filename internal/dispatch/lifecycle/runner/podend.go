@@ -54,6 +54,12 @@ func (r *Runner) podEnd(ctx context.Context, session, pod string) (e PodEnd, kno
 			j = &ends[i]
 			break
 		}
+		// A Job its deadline ended has its pods deleted: its end may name
+		// none, and is that pod's by the Job's name and the session.
+		if ofJob(ends[i], session, pod) {
+			j = &ends[i]
+			break
+		}
 		// A Job's pods are named for it (JOB-xxxxx); its session's label
 		// keeps another Job's whose name begins the same out.
 		if ends[i].Why == nil && ends[i].Session != "" && ends[i].Session == kube.LabelValue(session) && strings.HasPrefix(pod, ends[i].Job+"-") {
@@ -84,6 +90,14 @@ func (r *Runner) podEnd(ctx context.Context, session, pod string) (e PodEnd, kno
 		e.Heavy = heldBy(pod, recs)
 	}
 	return e, true, true, nil
+}
+
+// ofJob says that a pod of a session is of the Job whose end this is, by
+// the session's label and the Job's name (its pods are JOB-xxxxx), where
+// the end names no pod.
+func ofJob(j kube.JobEnded, session, pod string) bool {
+	return j.Why != nil && j.Why.Pod == "" && pod != "" && j.Session != "" && j.Session == kube.LabelValue(session) &&
+		strings.HasPrefix(pod, j.Job+"-")
 }
 
 // heldBy are the heavy commands a pod held build slots for at the end of

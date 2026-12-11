@@ -191,8 +191,12 @@ by at most five minutes; a failure before the mark is the Job's own. A
 turn cut at its task's limit is an overrun, and a session's pods ended
 with no end on record are not expected: their marks ask to be told, and
 the Job's end is told to the owner as ended by the dispatcher, with the
-cause. A Job that fails of itself, its pod's own deadline included, is
-told as before; a Job the dispatcher deletes whole (a storage step's, a
+cause. A lifecycle session's pod that its Job's deadline ended
+(`sessions.podDeadline`, 12h; 24h for the owner's conversations) is an
+ordinary end of the pod, not a failure: its notice is withheld with
+`pod_deadline`, and the runner tells the owner only of a turn it cut that
+nothing takes up (below; ADR new-deadline-not-failure, proposed). Any other
+Job that fails of itself, its own deadline included, is told as before; a Job the dispatcher deletes whole (a storage step's, a
 leftover) is gone before it can fail, and records no end.
 A failed Job of the session tiers (a session's copy to the store,
 restore, archive or forget: a volume Job, labelled with its session) is
@@ -1085,7 +1089,13 @@ message to it (a timer's, a child's end from the dispatcher, a registered
 command's exit from the supervisor), given together when they come within
 seconds. With nothing for the session for the grace (90 s) the pod ends and
 the session is hot; a message for it then starts a pod again on the same
-volume. `dispatcher run --detach --timeout T -- CMD` registers a command with
+volume. One wake of a session at a time: a message looks for a wake of it
+open and submits its own under the session's lock in the database (a
+Postgres advisory lock, `Store.Exclusive`), so that messages routed at once,
+by any goroutine or dispatcher, make one wake and the rest wait on it; a
+wake's pod that finds the volume held by a pod that took the session since
+the wake was asked ends at once and well, the dispatcher's note on record
+(`lifecycle.session.wake.taken`; ADR new-deadline-not-failure, proposed). `dispatcher run --detach --timeout T -- CMD` registers a command with
 the supervisor, which logs it on the volume and holds the pod (`held`)
 while it runs. The `Stop` hook asks the supervisor what else runs
 (background shells, async subagents, processes not registered) and blocks
@@ -1102,7 +1112,14 @@ a kill for memory numbered among its task's; it puts that on the session's
 record, and the session's wake (the note, or Revive's) says it, what is
 kept, and not to run the command again as it was but narrow it, bound it or
 leave it to CI, or escalate; the third kill for memory in a task escalates
-the task with the facts instead of a wake (ADR 0140, proposed); a message that waited for the pod's
+the task with the facts instead of a wake (ADR 0140, proposed); a Job's end that names no pod (its deadline deleted
+them) is the session's pod's by the Job's name. A pod its Job's deadline
+ended is put on the session's record once its record has taken the end
+(`lifecycle.session.pod.deadline`: whether a turn was cut, the registered
+commands that ran, what wakes the session now), and the owner is told only
+where a turn was cut and nothing takes it up (its task not open, so Revive
+does not wake it); the Job's notice is withheld (ADR
+new-deadline-not-failure, proposed). A message that waited for the pod's
 wake, which ended without giving it, is lost as the wake's own is, and the
 session woken again with it; a turn cut by its pod's end (a drain, the
 Job's deadline) while the session goes on is reported failed by the

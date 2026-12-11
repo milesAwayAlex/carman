@@ -137,6 +137,12 @@ type Given struct {
 	// names.
 	Once     string   `json:"told_once,omitempty"`
 	Sessions []string `json:"sessions,omitempty"`
+	// PodDeadline, on one withheld, says the Job it is about ran a
+	// lifecycle session's pod that its deadline ended: an ordinary end of
+	// the pod, not a failure; the runner puts it on the session's record
+	// and tells the owner only of cut work nothing takes up (ADR
+	// new-deadline-not-failure).
+	PodDeadline string `json:"pod_deadline,omitempty"`
 }
 
 // Called is a call of the installation's notify-owner as the log keeps it
@@ -461,6 +467,11 @@ func (n *Notifier) handle(ctx context.Context, r dispatch.Record) error {
 	if cause, tell := endedBy(r); cause != "" && !tell {
 		return n.give(ctx, r, no, giving{endedBy: cause})
 	}
+	// A session's pod its Job's deadline ended is an ordinary end of the
+	// pod: withheld, with why; the runner tells of cut work not taken up.
+	if why := podDeadline(r); why != "" {
+		return n.give(ctx, r, no, giving{podDeadline: why})
+	}
 	// What a maintenance window explains is held while it is open, and
 	// recorded with it.
 	if n.Maintenance != nil {
@@ -484,6 +495,8 @@ type giving struct {
 	window  string
 	held    bool
 	endedBy string
+	// podDeadline withholds it as the ordinary end of a session's pod.
+	podDeadline string
 	// once withholds it as told already, saying so (a session's storage
 	// step); sessions are those a notice of storage steps names, and
 	// suffix ends its ID, beside the event's (its second notice).
@@ -506,6 +519,27 @@ func endedBy(r dispatch.Record) (string, bool) {
 	return j.EndedBy, j.EndedTold
 }
 
+// podDeadline is why a job.ended is not a failure to tell: its Job ran a
+// lifecycle session's pod (start, wake, attach, message) and its deadline
+// ended it, not the dispatcher (job.ending) nor the pod of itself; "" for
+// any other event. A scheduled routine's run among them too: its run cut
+// is failed, which is told as the routine's failure.
+func podDeadline(r dispatch.Record) string {
+	if r.Type != kube.TypeJobEnded {
+		return ""
+	}
+	var j kube.JobEnded
+	if json.Unmarshal(r.Data, &j) != nil || !isPodDeadline(j) {
+		return ""
+	}
+	return fmt.Sprintf("the pod of session %s reached its Job's deadline: an ordinary end of a session's pod, which goes on in the next; "+
+		"the dispatcher puts it on the session's record and tells of a cut turn nothing takes up", j.Session)
+}
+
+func isPodDeadline(j kube.JobEnded) bool {
+	return j.Outcome == "failed" && j.EndedBy == "" && sessionLabel.MatchString(j.Session) && j.Why != nil && j.Why.Killed == "deadline"
+}
+
 // give hands a notice on to be sent, or records it withheld: while
 // notices are off, or held by a maintenance window.
 func (n *Notifier) give(ctx context.Context, r dispatch.Record, no Notice, how giving) error {
@@ -526,16 +560,16 @@ func (n *Notifier) give(ctx context.Context, r dispatch.Record, no Notice, how g
 		id += "/after/" + how.window
 	}
 	id += how.suffix
-	given.EndedBy = how.endedBy
+	given.EndedBy, given.PodDeadline = how.endedBy, how.podDeadline
 	given.Once, given.Sessions = how.once, how.sessions
 	// A notice a window holds, or tells after its grace, is not damped,
 	// nor one withheld as its Job was ended by the dispatcher.
-	if how.window == "" && how.endedBy == "" && how.once == "" && how.sessions == nil {
+	if how.window == "" && how.endedBy == "" && how.podDeadline == "" && how.once == "" && how.sessions == nil {
 		if given.Damped, err = n.damped(ctx, r); err != nil {
 			return err
 		}
 	}
-	if !n.Enabled || how.held || given.Damped != "" || given.EndedBy != "" || given.Once != "" {
+	if !n.Enabled || how.held || given.Damped != "" || given.EndedBy != "" || given.PodDeadline != "" || given.Once != "" {
 		data, _ := json.Marshal(given)
 		return n.Log.Emit(ctx, dispatch.Event{ID: TypeWithheld + "/" + id, Type: TypeWithheld, Source: Source, Subject: r.Subject, Data: data})
 	}
@@ -720,6 +754,21 @@ func (n *Notifier) Compose(ctx context.Context, r dispatch.Record) (Notice, bool
 			if !j.EndedTold {
 				no.Urgency, no.Importance = "whenever", "low"
 			}
+			break
+		}
+		// A session's pod its deadline ended: what it would say, recorded
+		// withheld (handle).
+		if isPodDeadline(j) {
+			no.Title = fmt.Sprintf("%s: a session's pod reached its deadline", j.Template)
+			ran := ""
+			if j.Started != nil {
+				ran = fmt.Sprintf(" after %s", j.Ended.Sub(*j.Started).Round(time.Minute))
+			}
+			no.Text = fmt.Sprintf("The Job %s (%s) ran a pod of session %s and reached its deadline at %s%s: an ordinary end of the pod, not a failure. "+
+				"The session goes on in the next pod: a turn it cut is woken again, its registered commands' ends wake it, and otherwise the next message does. "+
+				"What it cut and what wakes it: %s.",
+				j.Job, j.Template, j.Session, at(j.Ended), ran, n.deploy("dispatch log --type lifecycle.session.pod.deadline"))
+			no.Urgency, no.Importance = "whenever", "low"
 			break
 		}
 		// A program that reports its own failure did, if it ended on its
