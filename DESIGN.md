@@ -338,7 +338,12 @@ The dispatcher lists the session once its harness has started.
 The list says which sessions need him, with how many in a line above:
 one with unread messages for him, and one that is idle and went idle
 after he last went to it (`idle, finished 07:25, not seen` against `idle,
-seen`). A session's record keeps when it went idle; going to a session
+seen`), where what it finishes is his to see: he opened it, opened it
+again or went to it, it is his conversation, or who opened it is not
+known. One another opened that he never went to (an agent's pod, the
+dispatcher for a task another made) is `idle, finished 07:25, not yours`
+and not counted, and so is one open at his terminal now; the dispatcher
+says which (`not_his`, with who opened it). A session's record keeps when it went idle; going to a session
 records the visit (`session.visited`, the owner's to record) as it marks
 its messages read.
 

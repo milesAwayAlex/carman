@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"carman/internal/dispatch/kube"
 	"carman/internal/dispatch/message"
 )
 
@@ -392,5 +393,78 @@ func TestR10PeersKeepAnOpenConversation(t *testing.T) {
 	}
 	if len(left) != 1 || left[0] != "session/plan-2" {
 		t.Errorf("after the sessions past their retention were forgotten: %v", left)
+	}
+}
+
+// TestR2PeersSayWhatIsNotHisToSee (ADR 0057): of an idle session the
+// owner never went to, the list says when what it finishes is not his to
+// see: another opened it (a session of an agent's pod, the dispatcher for
+// a task). One he opened, opened again or went to is his, and so is one
+// whose opener is not known: nobody said, or opened before openers were
+// recorded. Told to the owner and his machine, not to an agent.
+func TestR2PeersSayWhatIsNotHisToSee(t *testing.T) {
+	s, cl, d := messaging(t)
+	s.Place, s.JobName = "host", kube.JobName
+	ctx := context.Background()
+	owner := message.Caller{Owner: true}
+	desk := pod("desk", "agent-desk-0")
+	opening := func(c message.Caller, req message.OpeningRequest) {
+		t.Helper()
+		if err := s.Opening(ctx, c, req); err != nil {
+			t.Fatal(err)
+		}
+	}
+	opening(owner, message.OpeningRequest{Agent: "desk", Name: "plan", How: "carman go --new"})
+	start(t, s, cl, desk, "s-plan", "plan", message.Idle)
+	opening(desk, message.OpeningRequest{Name: "side", BySession: "s-plan", How: "agent-open"})
+	start(t, s, cl, desk, "s-side", "side", message.Idle)
+	opening(desk, message.OpeningRequest{Name: "loop", How: "agent-open"})
+	start(t, s, cl, desk, "s-loop", "loop", message.Idle)
+	start(t, s, cl, desk, "s-hand", "hand", message.Idle)
+	if _, _, err := d.PutSession(ctx, message.Session{ID: "s-old", Agent: "desk", Name: "old", Pod: desk.Pod, PodUID: desk.PodUID, Kind: "interactive", State: message.Idle}); err != nil {
+		t.Fatal(err)
+	}
+	task := "message/1211-2150-6ecd484fd214"
+	job := pod("trial", kube.JobName(task, 1)+"-x7k2p")
+	cl.set(job.Pod, true)
+	if err := s.Present(ctx, job, message.Presence{Session: "s-job", Kind: "headless", State: message.Idle, Task: task, Attempt: task + "#1"}); err != nil {
+		t.Fatal(err)
+	}
+	got := peers(t, s, owner, false)
+	for id, want := range map[string]string{
+		"s-plan": "",
+		"s-side": "opened by desk/plan (said)",
+		"s-loop": "opened by pod agent-desk-0, no session said",
+		"s-hand": "",
+		"s-old":  "",
+		"s-job":  "opened by the dispatcher, for task " + task,
+	} {
+		if p := got["session/"+id]; p.NotHis != want {
+			t.Errorf("%s: not his %q, want %q", id, p.NotHis, want)
+		}
+	}
+	if p := peers(t, s, host, false)["session/s-side"]; p.NotHis == "" {
+		t.Errorf("the owner's machine is not told: %+v", p)
+	}
+	if p := peers(t, s, desk, false)["session/s-side"]; p.NotHis != "" {
+		t.Errorf("an agent's pod is told: %+v", p)
+	}
+	// He goes to one: his from then on.
+	if err := s.Visit(ctx, owner, "s-side"); err != nil {
+		t.Fatal(err)
+	}
+	start(t, s, cl, desk, "s-side", "side", message.Busy)
+	start(t, s, cl, desk, "s-side", "side", message.Idle)
+	if p := peers(t, s, owner, false)["session/s-side"]; p.NotHis != "" || p.Visited.IsZero() {
+		t.Errorf("gone to: %+v", p)
+	}
+	// He opens one again: his.
+	if err := s.Present(ctx, desk, message.Presence{Session: "s-loop", State: message.Ended}); err != nil {
+		t.Fatal(err)
+	}
+	opening(owner, message.OpeningRequest{Session: "s-loop", How: "carman go (opened again)"})
+	start(t, s, cl, desk, "s-loop", "loop", message.Idle)
+	if p := peers(t, s, owner, false)["session/s-loop"]; p.NotHis != "" {
+		t.Errorf("opened again by him: %+v", p)
 	}
 }

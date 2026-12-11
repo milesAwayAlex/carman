@@ -122,6 +122,74 @@ func TestR2GoNeedsYou(t *testing.T) {
 	}
 }
 
+// TestR2GoNeedsYouOnlyWhatIsHis (ADR 0057): a turn finished and not seen
+// needs the owner only where it is his to see. One another opened that he
+// never went to (an agent's session, a task's another made: the
+// dispatcher says why) is listed among the idle ones, said to be not his,
+// and not counted; so is one open at his terminal now, which he sees as
+// it finishes. One of those that sent him a message he has not read, or
+// that its harness put off its model, still needs him. Where the
+// dispatcher does not say who opened it, it is his.
+func TestR2GoNeedsYouOnlyWhatIsHis(t *testing.T) {
+	now := time.Date(2026, 12, 11, 21, 50, 0, 0, time.UTC)
+	at := func(m int) time.Time { return now.Add(-time.Duration(m) * time.Minute) }
+	idle := func(id, agent, name, notHis string) message.Peer {
+		return message.Peer{Address: "session/" + id, Kind: "session", Agent: agent, Name: name, Named: agent + "/" + name, Running: true, State: "idle",
+			Pod: "agent-" + agent + "-0", Mode: "interactive", Standing: true, Seen: at(1), IdleSince: at(10), NotHis: notHis}
+	}
+	loop := idle("aaaa0001", "platform", "loop", "opened by pod agent-platform-0, no session said")
+	mine := idle("aaaa0002", "desk", "vpn", "")
+	wrote := idle("aaaa0003", "platform", "wake", "opened by platform/carman (said)")
+	wrote.ForOwner = 1
+	moved := idle("aaaa0004", "platform", "side", "opened by platform/carman (said)")
+	moved.Switched = "asked for claude-opus-5-5, on claude-sonnet-5-5"
+	task := idle("aaaa0005", "director", "t1211-2036-f7764235", "opened by the dispatcher, for task lifecycle-start/aaaa0005")
+	task.Standing = false
+	task.Lifecycle = &message.LifecyclePeer{Task: "t1211-2036-f7764235", Tier: "pod", TaskState: "open"}
+	attached := idle("aaaa0006", "director", "main", "")
+	attached.Standing = false
+	attached.Visited = at(60)
+	attached.Lifecycle = &message.LifecyclePeer{Task: "t1209-2124-8a87ef2c", Tier: "pod", TaskState: "open", Conversation: "main", Attached: true}
+	all := sessions([]message.Peer{loop, mine, wrote, moved, task, attached})
+	var got []string
+	lines := map[string]string{}
+	for _, s := range all {
+		got = append(got, s.By())
+		lines[s.By()] = strings.Join(strings.Fields(s.line(now)), " ")
+	}
+	want := "platform/wake desk/vpn platform/side platform/loop director/t1211-2036-f7764235 director/main"
+	if strings.Join(got, " ") != want {
+		t.Errorf("order:\n got %s\nwant %s", strings.Join(got, " "), want)
+	}
+	for by, has := range map[string]string{
+		"platform/loop":                "idle, finished 21:40, not yours aaaa0001",
+		"desk/vpn":                     "idle, finished 21:40, not seen aaaa0002",
+		"platform/wake":                "idle, finished 21:40, not yours, 1 unread for you aaaa0003",
+		"platform/side":                "its model was changed",
+		"director/t1211-2036-f7764235": "idle, finished 21:40, not yours, task t1211-2036-f7764235 open",
+		"director/main":                "open at a terminal, task t1209-2124-8a87ef2c open",
+	} {
+		if !strings.Contains(lines[by], has) {
+			t.Errorf("%s: %q lacks %q", by, lines[by], has)
+		}
+	}
+	needs := map[string]bool{}
+	for _, s := range all {
+		needs[s.By()] = s.needs()
+	}
+	if !needs["desk/vpn"] || !needs["platform/wake"] || !needs["platform/side"] || needs["platform/loop"] || needs["director/t1211-2036-f7764235"] || needs["director/main"] {
+		t.Errorf("which need him: %v", needs)
+	}
+	if needing(all) != "3 need you" {
+		t.Errorf("the total: %q", needing(all))
+	}
+	// Gone from his terminal, his conversation's turn since is his to see.
+	attached.Lifecycle.Attached = false
+	if s := sessions([]message.Peer{attached})[0]; !s.needs() || !strings.Contains(s.line(now), "not seen") {
+		t.Errorf("his conversation, left: %q", s.line(now))
+	}
+}
+
 // TestR2GoOlderDispatcher: a dispatcher that does not yet say a session's
 // pod and how it runs apart says them in words, which are read.
 func TestR2GoOlderDispatcher(t *testing.T) {

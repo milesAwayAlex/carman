@@ -265,6 +265,10 @@ type Peer struct {
 	// last went to it (zero if never).
 	IdleSince time.Time `json:"idle_since,omitzero"`
 	Visited   time.Time `json:"visited,omitzero"`
+	// NotHis says, of such a session he never went to, why a turn it
+	// finishes is not his to see (Session.NotHis): another opened it.
+	// Empty when it is his, or when who opened it is not known.
+	NotHis string `json:"not_his,omitempty"`
 	// Refused says, for a session whose pod's client the dispatcher is
 	// refusing, since when and why; empty otherwise.
 	Refused string `json:"refused,omitempty"`
@@ -407,6 +411,9 @@ func (s *Service) Peers(ctx context.Context, c Caller, since time.Duration, all 
 			p.IdleSince = x.IdleAt
 			if vs, err := s.Store.OfTypeAbout(ctx, TypeVisited, x.ID); err == nil && len(vs) > 0 {
 				p.Visited = vs[len(vs)-1].Time
+			}
+			if p.Visited.IsZero() {
+				p.NotHis = x.NotHis()
 			}
 		}
 		if s.isPlace(x.Agent) && !on {

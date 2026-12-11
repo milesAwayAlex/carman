@@ -487,7 +487,9 @@ Built so far:
   moves on deploy.
 - `carman go` (ADR 0057, proposed): `cmd/carman`, the owner's way to a
   session from any directory. It lists the dispatcher's sessions, those
-  waiting on him first, and goes to one: `kubectl exec` into a standing
+  waiting on him first (a turn finished counts only where it is his to
+  see: one another opened that he never went to is `not yours`), and
+  goes to one: `kubectl exec` into a standing
   agent's pod, at a view of its own (`agent-view`: a tmux session that
   holds that one window, with no status line and no prefix; ADR
   0071), attached again after a
