@@ -599,3 +599,27 @@ func TestOOM_ASessionsJobEndSaysItsSessionAndMemoryLimit(t *testing.T) {
 		t.Fatalf("the Job's end: %+v, why %+v", ended, ended.Why)
 	}
 }
+
+// TestR10AStorageStepsJobEndSaysItsSession: the end of a Job of the
+// session tiers (a volume Job) names the session it was a step of, apart
+// from a session's own pod (ADR new-copy-notice-once).
+func TestR10AStorageStepsJobEndSaysItsSession(t *testing.T) {
+	f, c := newFakeAPI(t)
+	job := endedJob("copy-0f2b9a6e-1c1d-4e55-9a77-2f4c8d1e0b31-1796956356", "u9", "failed", nil)
+	dig(job, "metadata").(map[string]any)["labels"] = map[string]any{LabelSession: "0f2b9a6e-1c1d-4e55-9a77-2f4c8d1e0b31", LabelLifecycle: LifecycleVolumeJob}
+	f.jobs["copy-0f2b9a6e-1c1d-4e55-9a77-2f4c8d1e0b31-1796956356"] = job
+	var l log
+	w := &Watcher{Client: c, Emit: l.emit, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	if _, err := w.Sync(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	var ended JobEnded
+	for _, e := range l.all() {
+		if e.Type == TypeJobEnded {
+			json.Unmarshal(e.Data, &ended)
+		}
+	}
+	if ended.StepOf != "0f2b9a6e-1c1d-4e55-9a77-2f4c8d1e0b31" || ended.Session != "" {
+		t.Fatalf("the Job's end: %+v", ended)
+	}
+}

@@ -89,6 +89,10 @@ type JobEnded struct {
 	// Session is the lifecycle session the Job ran a pod of (its labels),
 	// when it ran one (ADR 0140).
 	Session string `json:"session,omitempty"`
+	// StepOf is the lifecycle session whose storage step (a copy, a
+	// restore, an archive or a forget of the session tiers, ADR 0099) the
+	// Job ran: a volume Job (its labels lifecycle=volume-job and session).
+	StepOf string `json:"step_of,omitempty"`
 	// Why it failed, as far as the cluster knows.
 	Why *Why `json:"why,omitempty"`
 	// EndedBy, on one that failed, is the cause the dispatcher recorded
@@ -450,8 +454,11 @@ func endOf(job object) (JobEnded, bool) {
 	m := job.Metadata
 	e.Task, e.Attempt = m.Annotations[AnnotationTask], m.Annotations[AnnotationAttempt]
 	e.NotifiesOwner = m.Annotations[AnnotationNotifiesOwner] == "true"
-	if m.Labels[LabelLifecycle] == "session" {
+	switch m.Labels[LabelLifecycle] {
+	case "session":
 		e.Session = m.Labels[LabelSession]
+	case LifecycleVolumeJob:
+		e.StepOf = m.Labels[LabelSession]
 	}
 	switch {
 	case e.Attempt != "":

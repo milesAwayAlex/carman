@@ -424,7 +424,7 @@ func (r *Runner) RunOnVolume(ctx context.Context, j VolumeJob) error {
 	podSpec["volumes"] = volumes
 	podSpec["restartPolicy"] = "Never"
 	spec["backoffLimit"] = 0
-	labels := map[string]any{LabelVolume: kube.LabelValue(j.Name), LabelLifecycle: "volume-job"}
+	labels := map[string]any{LabelVolume: kube.LabelValue(j.Name), LabelLifecycle: kube.LifecycleVolumeJob}
 	if j.Session != "" {
 		labels[LabelSession] = kube.LabelValue(j.Session)
 	}
