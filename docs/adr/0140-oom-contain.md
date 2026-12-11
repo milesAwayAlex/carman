@@ -1,4 +1,4 @@
-# 0138: A memory kill takes one process, and the session is told which and what to do
+# 0140: A memory kill takes one process, and the session is told which and what to do
 
 Status: Proposed (2026-12-10). The platform's part of containing a kill
 for memory; the node's part (the kubelet's `singleProcessOOMKill`) is the

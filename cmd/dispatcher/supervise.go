@@ -91,7 +91,7 @@ func supervise(ctx context.Context) error {
 		go trimCachesEvery(ctx, os.Getenv, cs, log)
 	}
 	// A kill for memory that leaves the pod alive (the node kills the one
-	// process) is recorded and told to the session (ADR 0138).
+	// process) is recorded and told to the session (ADR 0140).
 	go watchMemory(ctx, memwatch.Cgroup, &memwatch.Watcher{Found: s.MemoryKilled}, log)
 	return s.Run(ctx)
 }

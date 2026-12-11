@@ -174,7 +174,7 @@ type slotRun struct {
 	Ignored []os.Signal
 	// Cgroup is the container's cgroup, whose memory.events says whether a
 	// command killed by signal 9 was killed for memory (ADR
-	// 0138): BUILD_SLOT_CGROUP, else /sys/fs/cgroup; empty: not
+	// 0140): BUILD_SLOT_CGROUP, else /sys/fs/cgroup; empty: not
 	// read.
 	Cgroup string
 }

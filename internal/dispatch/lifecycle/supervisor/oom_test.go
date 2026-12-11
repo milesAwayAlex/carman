@@ -32,7 +32,7 @@ func (d *fakeD) told() []string {
 // is reported (lifecycle.session.oom: the limit, the peak, the largest
 // processes, the one gone) and the session is told, as a message to
 // itself, which process was killed for memory and what to do instead of
-// running it again (ADR 0138).
+// running it again (ADR 0140).
 func TestR10_AKillForMemoryIsRecordedAndToldToTheSession(t *testing.T) {
 	s, d, _ := newSupervisor(t, runner.Woken)
 	at := time.Date(2026, 12, 10, 8, 45, 28, 0, time.UTC)

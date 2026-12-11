@@ -16,7 +16,7 @@ import (
 // container's oom_kill rose has one line more on stderr that says it was
 // killed for memory, at what limit, and what to do; not one killed so
 // with no rise, not one that failed otherwise, and not in mode record,
-// where the command is run as it is (ADR 0138).
+// where the command is run as it is (ADR 0140).
 func TestR10_ACommandKilledForMemoryIsSaidByTheWrapper(t *testing.T) {
 	_, svc, url := slotDispatcher(t, 2)
 	const rise = `printf 'oom 1\noom_kill 1\noom_group_kill 0\n' > "$CG/memory.events"; `

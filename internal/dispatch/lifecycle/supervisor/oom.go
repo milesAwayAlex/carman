@@ -23,7 +23,7 @@ type oomState struct {
 }
 
 // MemoryKilled is told by the pod's memory watcher that the kernel killed
-// processes of the pod for memory (ADR 0138), the pod living
+// processes of the pod for memory (ADR 0140), the pod living
 // on: it is put on the session's record (lifecycle.session.oom) and the
 // session is told, between tool calls if a turn runs, else woken.
 func (s *Supervisor) MemoryKilled(k memwatch.Kill) {

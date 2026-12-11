@@ -187,7 +187,7 @@ type Supervisor struct {
 	attach attachState
 
 	// oom is what the memory watcher found and the session has not been
-	// told yet (ADR 0138), under mu.
+	// told yet (ADR 0140), under mu.
 	oom oomState
 }
 

@@ -76,7 +76,7 @@ type Report struct {
 	// Of idle: the tools the harness's permission mode refused in the
 	// turn, by name (ADR 0117). A refusal does not fail the turn.
 	Denials []string `json:"denials,omitempty"`
-	// Of oom: what the pod's watcher saw of the kill (ADR 0138).
+	// Of oom: what the pod's watcher saw of the kill (ADR 0140).
 	OOM *OOM `json:"oom,omitempty"`
 }
 
