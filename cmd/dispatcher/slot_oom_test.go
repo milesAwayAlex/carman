@@ -24,19 +24,22 @@ func TestR10_ACommandKilledForMemoryIsSaidByTheWrapper(t *testing.T) {
 	_, svc, url := slotDispatcher(t, 2)
 	const rise = `printf 'oom 1\noom_kill 1\noom_group_kill 0\n' > "$CG/memory.events"; `
 	const killed = "tsc was killed for memory: "
-	const failed = "tsc failed while the kernel killed a process of this pod for memory (most likely one of its own): "
-	const atLimit = "the pod reached its memory limit of 256 MiB (its peak so far 256 MiB) (oom_kill 0 to 1)"
+	const failed = "tsc failed while the kernel killed a process of this pod for memory: "
+	const atLimit = "the pod reached its memory limit of 256 MiB (its peak so far 256 MiB); oom_kill 0 to 1"
+	const said, maybe = ". Do not run it again as it was", "; the pod's supervisor says which. If it was one of this command's, do not run it again as it was"
 	for _, tc := range []struct {
 		mode, script, peak string
 		said               string
 	}{
-		{slots.ModeOn, rise + "kill -KILL $$", "268435456", killed + atLimit},
-		{slots.ModeOn, rise + "exit 137", "268435456", killed + atLimit},
-		// A package manager's child killed, the manager ending 1.
-		{slots.ModeOn, rise + `sh -c 'kill -KILL $$'; exit 1`, "268435456", failed + atLimit},
-		{slots.ModeOn, rise + "kill -TERM $$", "268435456", failed + atLimit},
+		{slots.ModeOn, rise + "kill -KILL $$", "268435456", killed + atLimit + said},
+		{slots.ModeOn, rise + "exit 137", "268435456", killed + atLimit + said},
+		// A package manager's child killed, the manager ending 1: said as
+		// a possibility (oom_kill counts every process of the pod).
+		{slots.ModeOn, rise + `sh -c 'kill -KILL $$'; exit 1`, "268435456", failed + atLimit + maybe},
+		{slots.ModeOn, rise + "exit 1", "268435456", failed + atLimit + maybe},
+		{slots.ModeOn, rise + "kill -TERM $$", "268435456", failed + atLimit + maybe},
 		// The node out of memory, the pod far below its limit.
-		{slots.ModeOn, rise + "kill -KILL $$", "52428800", killed + "the node ran out of memory, not the pod: its peak so far 50 MiB is below its limit of 256 MiB (oom_kill 0 to 1)"},
+		{slots.ModeOn, rise + "kill -KILL $$", "52428800", killed + "the node ran out of memory, not the pod: its peak so far 50 MiB is below its limit of 256 MiB; oom_kill 0 to 1" + said},
 		{slots.ModeOn, "kill -KILL $$", "268435456", ""},
 		{slots.ModeOn, rise + "exit 0", "268435456", ""},
 		{slots.ModeRecord, rise + "kill -KILL $$", "268435456", ""},
@@ -58,7 +61,7 @@ func TestR10_ACommandKilledForMemoryIsSaidByTheWrapper(t *testing.T) {
 			}
 			continue
 		}
-		if !strings.Contains(got, "build slot: "+tc.said+". Do not run it again as it was") ||
+		if !strings.Contains(got, "build slot: "+tc.said) ||
 			!strings.Contains(got, "leave the whole-repository check to CI") || strings.Count(got, "for memory") != 1 {
 			t.Errorf("%s, %q: want %q in %q", tc.mode, tc.script, tc.said, got)
 		}

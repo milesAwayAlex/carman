@@ -582,16 +582,20 @@ func (r slotRun) hold(ans slots.Answer, ask slots.Ask, env, args []string) int {
 	stop()
 	if watched && (sig != 0 || code != 0) {
 		if after, ok := r.oomKills(); ok && after > before {
-			// Its own kill by signal 9 (or 137, as a shell says it), or a
-			// failure while the kernel killed in the pod: a package manager
-			// or a task runner says its child's kill with a code of its own.
-			what := ask.What + " was killed for memory"
-			if sig != syscall.SIGKILL && code != 128+int(syscall.SIGKILL) {
-				what = ask.What + " failed while the kernel killed a process of this pod for memory (most likely one of its own)"
+			// Its own kill by signal 9 (or 137, as a shell says it): said
+			// so. Any other failure while the kernel killed in the pod (a
+			// package manager or task runner says its child's kill with a
+			// code of its own, but oom_kill counts every process of the
+			// pod): said as a possibility, the supervisor's message naming
+			// which.
+			cause := memwatch.ReadMemory(r.Cgroup).Cause()
+			advice := "narrow it to the affected projects, bound it, or leave the whole-repository check to CI"
+			if sig == syscall.SIGKILL || code == 128+int(syscall.SIGKILL) {
+				r.say("%s was killed for memory: %s; oom_kill %d to %d. Do not run it again as it was: %s", ask.What, cause, before, after, advice)
+			} else {
+				r.say("%s failed while the kernel killed a process of this pod for memory: %s; oom_kill %d to %d; the pod's supervisor says which. "+
+					"If it was one of this command's, do not run it again as it was: %s", ask.What, cause, before, after, advice)
 			}
-			r.say("%s: %s (oom_kill %d to %d). "+
-				"Do not run it again as it was: narrow it to the affected projects, bound it, or leave the whole-repository check to CI",
-				what, memwatch.ReadMemory(r.Cgroup).Cause(), before, after)
 		}
 	}
 	r.detach(slotHelper{Kind: watchGive, Lease: ans.ID, Exit: &code})

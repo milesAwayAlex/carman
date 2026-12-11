@@ -50,6 +50,23 @@ func (s *Supervisor) MemoryKilled(k memwatch.Kill) {
 	s.memoryKilled(k)
 }
 
+// earlyKillWords says the kills held for the pod's report, for a set-up
+// that failed before it: "" where there were none.
+func (s *Supervisor) earlyKillWords() string {
+	s.mu.Lock()
+	early := s.oom.early
+	s.mu.Unlock()
+	if len(early) == 0 {
+		return ""
+	}
+	var n int64
+	for _, k := range early {
+		n += k.Kills
+	}
+	first := early[0]
+	return fmt.Sprintf("; the kernel killed %d process(es) for memory during it (%s): %s", n, first.Memory.Cause(), killedWords(first))
+}
+
 // oomReady is told that the pod's own report was taken: the kills found
 // before it are reported and told now.
 func (s *Supervisor) oomReady() {

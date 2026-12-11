@@ -32,7 +32,8 @@ if [ "${1:-}" = --local ]; then
     trap 'rm -rf "$stand"' EXIT
     # The stand-in answers as the node of OOM_STAND_IN would: single (the
     # child killed, the shell alive), whole (the container OOMKilled), none
-    # (nothing killed), error (the container could not start).
+    # (nothing killed), error (the container could not start), pull (its image
+# not pulled).
     cat >"$stand/kubectl" <<'STAND'
 #!/usr/bin/env bash
 case "$OOM_STAND_IN:$*" in
@@ -41,6 +42,9 @@ case "$OOM_STAND_IN:$*" in
 *" delete "*) ;;
 *"{.spec.nodeName}"*) echo node-a ;;
 whole:*"{.status.phase}"*|error:*"{.status.phase}"*) echo Failed ;;
+pull:*"{.status.phase}"*) echo Pending ;;
+pull:*"waiting.reason}"*) echo ImagePullBackOff ;;
+*"waiting.reason}"*) ;;
 error:*"terminated.reason}"*) echo StartError ;;
 error:*"terminated.exitCode}"*) echo 128 ;;
 *"{.status.phase}"*) echo Running ;;
@@ -63,9 +67,11 @@ STAND
     grep -q 'FAIL: the node lacks singleProcessOOMKill' "$stand/out" || { cat "$stand/out" >&2; die "--local: a container killed whole was not said to lack singleProcessOOMKill"; }
     ! try error || die "--local: a container that could not start passed"
     grep -q 'FAIL: the container ended StartError (exit 128), not killed for memory' "$stand/out" || { cat "$stand/out" >&2; die "--local: a container that could not start was not said as it is"; }
+    ! try pull || die "--local: a container whose image was not pulled passed"
+    grep -q 'FAIL: the container never ran within 2s (waiting: ImagePullBackOff)' "$stand/out" || { cat "$stand/out" >&2; die "--local: an image not pulled was not said as it is"; }
     ! try none || die "--local: nothing killed passed"
     grep -q 'FAIL: nothing ended within 2s' "$stand/out" || { cat "$stand/out" >&2; die "--local: nothing killed was not said"; }
-    echo "check-oom --local: a node that kills the one process passes; one that kills the container whole, one whose container did not start, or nothing, fails"
+    echo "check-oom --local: a node that kills the one process passes; one that kills the container whole, one whose container did not start or whose image was not pulled, or nothing, fails"
     exit 0
 fi
 
@@ -156,6 +162,11 @@ whole)
 child) ;;
 *)
     phase="$("${k[@]}" get pod "$pod" -o jsonpath='{.status.phase}' 2>/dev/null || true)"
+    # A container that never ran (an image not pulled, a pod not
+    # scheduled) is said as it is, not as a child that was not killed.
+    waiting="$("${k[@]}" get pod "$pod" -o jsonpath='{.status.containerStatuses[0].state.waiting.reason}' 2>/dev/null || true)"
+    [ -z "$waiting" ] || die "FAIL: the container never ran within ${wait_for}s (waiting: $waiting): the trial did not run"
+    [ "$phase" != Pending ] || die "FAIL: the pod was not started within ${wait_for}s (Pending: not scheduled, or its image not pulled yet): the trial did not run"
     die "FAIL: nothing ended within ${wait_for}s (pod $phase): the child was not killed; is the limit applied, and does the image have busybox's tail?"
     ;;
 esac

@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -118,6 +119,21 @@ func TestR10_LargestAreTheMostResidentWithTheirCommands(t *testing.T) {
 		t.Fatalf("Largest with a credential and one ended: %+v", top)
 	}
 	os.RemoveAll(filepath.Join(root, "61"))
+	for _, args := range [][]string{
+		{"psql", "--password", "hunter2"},
+		{"cli", "--token=abc"},
+		{"curl", "-u", "me:hunter2", "https://x"},
+	} {
+		proc(t, root, 62, 30000, args...)
+		if c := Largest(root, 1)[0].Cmd; !strings.HasPrefix(c, args[0]+" (its arguments withheld: they hold what looks like a") {
+			t.Errorf("%v kept as %q", args, c)
+		}
+	}
+	proc(t, root, 62, 30000, "node", "tsc", "-p", "tsconfig.json", "--user-config")
+	if c := Largest(root, 1)[0].Cmd; c != "node tsc -p tsconfig.json --user-config" {
+		t.Errorf("a line with no credential withheld: %q", c)
+	}
+	os.RemoveAll(filepath.Join(root, "62"))
 	long := make([]string, 100)
 	for i := range long {
 		long[i] = "argument"
