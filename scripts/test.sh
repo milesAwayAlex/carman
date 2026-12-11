@@ -68,6 +68,16 @@ for first in run-routine usage-reading agent-session agent-resume backup-state w
         { echo "deploy/agent/$first is a pod's first command and does not wait for the network to know the pod (agent_setup, or dispatcher ready)" >&2; exit 1; }
 done
 grep -q 'dispatcher ready' deploy/agent/agent-env || { echo "agent_setup does not wait for the network to know the pod" >&2; exit 1; }
+# An ADR is headed with its own number; one waiting for it
+# (docs/adr/new-SLUG.md) with "new-SLUG", which scripts/adr-number.sh
+# rewrites at the merge, not a placeholder it leaves as it is.
+for adr in docs/adr/[0-9]*.md docs/adr/new-*.md; do
+    [ -e "$adr" ] || continue
+    name="$(basename "$adr" .md)"
+    case "$name" in new-*) id="$name" ;; *) id="${name%%-*}" ;; esac
+    head -n 1 "$adr" | grep -q -E "^# (ADR )?$id[:.] " ||
+        { echo "$adr is headed \"$(head -n 1 "$adr")\", not with $id (docs/adr: a new ADR is headed \"# new-SLUG: \")" >&2; exit 1; }
+done
 # A routine's questions for the owner (R10): run-routine tells the owner of
 # what is under the heading "Question(s) for the owner", as cmem
 # routine-questions reads it, failing toward sending; a report that says it
@@ -139,7 +149,11 @@ grep -q 'dispatcher send --kind routine-questions owner -' deploy/agent/run-rout
 # dispatcher's own notice task, a dry run and help record nothing.
 fake="$(mktemp -d)"
 printf '#!/bin/sh\necho "$@" > "%s/real"\nexit 3\n' "$fake" > "$fake/real-notify" && chmod +x "$fake/real-notify"
-printf '#!/bin/sh\necho "$DISPATCHER_TOKEN $*" >> "%s/recorded"\nexit ${FAKE_DISPATCHER_EXIT:-0}\n' "$fake" > "$fake/dispatcher" && chmod +x "$fake/dispatcher"
+# The stand-in of the dispatcher's client: asked first whether a maker
+# takes the notice (notice --maker, ADR 0138), it says no
+# (exit 3) unless FAKE_MAKER says what it was sent to, or exits
+# FAKE_MAKER_EXIT; every other call is recorded.
+printf '#!/bin/sh\ncase " $* " in *" --maker "*) echo "$*" >> "%s/asked"; [ -z "${FAKE_MAKER:-}" ] || { echo "$FAKE_MAKER"; exit 0; }; exit ${FAKE_MAKER_EXIT:-3} ;; esac\necho "$DISPATCHER_TOKEN $*" >> "%s/recorded"\nexit ${FAKE_DISPATCHER_EXIT:-0}\n' "$fake" "$fake" > "$fake/dispatcher" && chmod +x "$fake/dispatcher"
 wrap() { env -u DISPATCHER_TOKEN PATH="$fake:$PATH" NOTIFY_OWNER_COMMAND="$fake/real-notify" DISPATCHER_URL=http://dispatcher.invalid "$@" deploy/agent/notify-owner --urgency today --importance high "A title" "Some words" 2>"$fake/err"; }
 rc=0; wrap DISPATCHER_BACKUP_TOKEN=bt || rc=$?
 [ "$rc" = 3 ] && [ "$(cat "$fake/real")" = "--urgency today --importance high A title Some words" ] &&
@@ -148,8 +162,22 @@ rc=0; wrap DISPATCHER_BACKUP_TOKEN=bt || rc=$?
 rm -f "$fake/recorded" "$fake/real"; rc=0; wrap FAKE_DISPATCHER_EXIT=1 || rc=$?
 [ "$rc" = 3 ] && [ -s "$fake/real" ] && grep -q "not recorded" "$fake/err" ||
     { echo "deploy/agent/notify-owner: a record that fails changes the outcome (exit $rc) or is not said" >&2; rm -rf "$fake"; exit 1; }
-rm -f "$fake/recorded"; wrap TASK_ID=notice/message.sent/m1 || true
-[ ! -e "$fake/recorded" ] || { echo "deploy/agent/notify-owner: the dispatcher's own notice task is recorded twice" >&2; rm -rf "$fake"; exit 1; }
+rm -f "$fake/recorded" "$fake/asked"; wrap TASK_ID=notice/message.sent/m1 || true
+[ ! -e "$fake/recorded" ] && [ ! -e "$fake/asked" ] || { echo "deploy/agent/notify-owner: the dispatcher's own notice task is recorded twice, or taken to a maker" >&2; rm -rf "$fake"; exit 1; }
+# A session of a task another session made (ADR 0138): the
+# dispatcher, asked first with the words as given, sends the notice to the
+# maker; the wrapper says so, exits 0, and neither runs the installation's
+# command nor records a call. Where the dispatcher cannot say (not
+# reached, from before this), the owner's, as before.
+rm -f "$fake/recorded" "$fake/real" "$fake/asked"; rc=0
+out="$(env PATH="$fake:$PATH" NOTIFY_OWNER_COMMAND="$fake/real-notify" DISPATCHER_URL=http://dispatcher.invalid FAKE_MAKER='notify-owner: not sent to the owner: sent to session s1' deploy/agent/notify-owner --urgency today "A title" "Some words" 2>/dev/null)" || rc=$?
+[ "$rc" = 0 ] && [ "$out" = 'notify-owner: not sent to the owner: sent to session s1' ] && [ ! -e "$fake/real" ] && [ ! -e "$fake/recorded" ] &&
+    [ "$(cat "$fake/asked")" = "notice --maker --urgency today A title Some words" ] ||
+    { echo "deploy/agent/notify-owner: a notice the maker takes: exit $rc, printed '$out', ran '$(cat "$fake/real" 2>/dev/null)', asked '$(cat "$fake/asked" 2>/dev/null)'" >&2; rm -rf "$fake"; exit 1; }
+rm -f "$fake/recorded" "$fake/real"; rc=0; wrap FAKE_MAKER_EXIT=1 || rc=$?
+[ "$rc" = 3 ] && [ -s "$fake/real" ] && [ -s "$fake/recorded" ] ||
+    { echo "deploy/agent/notify-owner: a dispatcher that cannot say whether a maker takes it holds the notice back (exit $rc)" >&2; rm -rf "$fake"; exit 1; }
+rm -f "$fake/recorded" "$fake/real" "$fake/asked"
 env PATH="$fake:$PATH" NOTIFY_OWNER_COMMAND="$fake/real-notify" DISPATCHER_URL=http://dispatcher.invalid deploy/agent/notify-owner --dry-run t x >/dev/null 2>&1 || true
 [ ! -e "$fake/recorded" ] || { echo "deploy/agent/notify-owner: a dry run is recorded" >&2; rm -rf "$fake"; exit 1; }
 # The installation's refusal of words past its bound is handed on as 65,
@@ -599,6 +627,21 @@ if command -v helm >/dev/null; then
     grep -A1 -F 'DISPATCHER_SESSION_HARD_PER_TASK' <<<"$out" | grep -F 'value: "1"' >/dev/null || { echo "a task's own child on the strongest model is not 1 as shipped" >&2; exit 1; }
     "${full[@]}" --set sessions.hardChildren=0 --set-json 'agents=[{"name":"w","tools":"all","lifecycle":"sessions"}]' | grep -A1 -F 'DISPATCHER_SESSION_HARD_PER_TASK' | grep -F 'value: "0"' >/dev/null ||
         { echo "sessions.hardChildren: 0 is not handed over as none" >&2; exit 1; }
+    # An agent's own maxLive, on a lifecycle agent's entry only, a whole
+    # number from 1; none set, the variable is not written.
+    out="$("${full[@]}" --set-json 'agents=[{"name":"w","tools":"all","lifecycle":"sessions","maxLive":5},{"name":"x","tools":"all","lifecycle":"attended","maxLive":8},{"name":"v","tools":"all","lifecycle":"sessions"}]')"
+    grep -A1 -F 'name: DISPATCHER_SESSION_MAX_LIVE_OF' <<<"$out" | grep -F 'value: "{\"w\":5,\"x\":8}"' >/dev/null ||
+        { echo "the chart does not hand the dispatcher each agent's own maxLive" >&2; exit 1; }
+    if "${full[@]}" --set-json 'agents=[{"name":"w","tools":"all","lifecycle":"sessions"}]' | grep -F 'name: DISPATCHER_SESSION_MAX_LIVE_OF' >/dev/null; then
+        echo "the chart writes agents' own maxLive where no entry sets one" >&2
+        exit 1
+    fi
+    for bad in '[{"name":"w","routines":["x"],"maxLive":3}]' '[{"name":"w","lifecycle":"sessions","maxLive":0}]' '[{"name":"w","lifecycle":"sessions","maxLive":2.5}]' '[{"name":"w","interactive":true,"lifecycle":"sessions","maxLive":3}]'; do
+        if "${full[@]}" --set-json "agents=$bad" >/dev/null 2>&1; then
+            echo "the chart takes a maxLive it should refuse: $bad" >&2
+            exit 1
+        fi
+    done
     for bad in '[{"name":"w","routines":["x"],"hardChildren":1}]' '[{"name":"w","lifecycle":"sessions","hardChildren":0}]' '[{"name":"w","lifecycle":"sessions","hardChildren":1.5}]'; do
         if "${full[@]}" --set-json "agents=$bad" >/dev/null 2>&1; then
             echo "the chart takes a hardChildren it should refuse: $bad" >&2
@@ -1226,6 +1269,14 @@ if command -v helm >/dev/null; then
     # A read-back keeps room free on the node's disk.
     grep -A1 'name: SESSION_SCRATCH_RESERVE' <<<"$tiered" | grep -q 'value: "12Gi"' ||
         { echo "session-tier is not told what a read-back leaves free on the node's disk" >&2; exit 1; }
+    # A cold copy leaves the dependency directories out (sessions.coldExclude),
+    # names only; none, and it is copied whole.
+    grep -A1 'name: SESSION_COLD_EXCLUDE' <<<"$tiered" | grep -q 'value: "node_modules .pnpm-store"' &&
+        tiers --set backup.enabled=true --set backup.repository=r --set-json "$life" --set-json 'sessions.coldExclude=[]' |
+        grep -A1 'name: SESSION_COLD_EXCLUDE' | grep -q 'value: ""' ||
+        { echo "session-tier is not told sessions.coldExclude, or an empty one" >&2; exit 1; }
+    ! tiers --set backup.enabled=true --set backup.repository=r --set-json "$life" --set-json 'sessions.coldExclude=["a/b"]' >/dev/null 2>&1 ||
+        { echo "a sessions.coldExclude that is a path, not a name, was taken" >&2; exit 1; }
     # Copies one at a time, each restic with few connections to the store;
     # the nightly backup's restic too.
     grep -A1 'name: DISPATCHER_SESSION_TIER_JOBS' <<<"$tiered" | grep -q 'value: "1"' &&

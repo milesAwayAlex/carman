@@ -251,7 +251,10 @@ setting in the values:
 - **Sessions' copies** (ADR 0099, proposed). For an agent
   whose entry says `lifecycle: sessions`, a session's volume is copied to
   the same repository, with the same secret and account, once nothing needs
-  it (`sessions.coldAfter`), deleted, and put back on a new volume when the
+  it (`sessions.coldAfter`), without what the directories
+  `sessions.coldExclude` names hold (`node_modules`, `.pnpm-store`: an
+  install puts them back, and the woken session is told to run it),
+  deleted, and put back on a new volume when the
   session is woken; 14 days after its task finished (`sessions.archiveAfter`)
   the copy is reduced to the transcript, the record and the work not
   pushed (files a repository ignores are not kept), and the archive is
@@ -776,10 +779,31 @@ label `made-by/pod-uid` and the annotations `made-by/user` and
 `made-by/pod`, written by the API server from the credential that made it
 (on a cluster that serves MutatingAdmissionPolicy v1, Kubernetes 1.36).
 The dispatcher says whose each object is (`scripts/deploy.sh CONTEXT
-dispatch log --type sandbox.owners`), and tells you once of what has no
-owner or was left by a task that finished over two hours ago
+dispatch log --type sandbox.owners`), and tells you once of what it has
+seen with no owner for half an hour (`dispatcher.sandbox.unownedAfter`)
+or was left by a task that finished over two hours ago
 (`sandbox.orphan`), in one notice per pass with a line for each owner. It
-deletes nothing. A session finishing its task is
+deletes nothing. It watches the installation's own namespace too.
+
+What you make by hand from your machine, there or in the sandbox (a
+probe, a measurement), says so with the label `made-by/place`, naming
+your machine's place (`dispatcher.host.place`, `host` unless you changed
+it); it is then yours, and never told, for as long as the installation
+has the place. A probe that is gone within the half hour is never told
+either way. The check scripts label the pods they make so
+(`DISPATCHER_PLACE`, else `host`); by hand:
+
+    kubectl --context CONTEXT -n NAMESPACE run capacity-probe --restart=Never \
+        --labels made-by/place=host --image IMAGE -- COMMAND
+
+Only your own credentials may write the label: list their usernames, as
+`kubectl auth whoami` gives them, in `dispatcher.host.users`
+(`deploy/values/local.yaml` lists k3s's admin certificate,
+`system:admin`). Anyone else's request (an agent's) that puts it on,
+changes or drops it is refused in the installation's namespace, and in
+the sandbox has it written empty, or as it was (ADR 0130 section 5).
+
+A session finishing its task is
 shown what its task left there; to keep something on purpose, annotate it
 `sandbox/keep='WHY'`. After a deploy, `scripts/check-sandbox-makers.sh
 sandbox` (from an agent's pod) checks the makers are written.
@@ -1289,7 +1313,8 @@ or the parent's session up to its own, raise one task's with `dispatch
 task extend ID --children N`),
 and an agent at most `sessions.maxLive` sessions with a pod at once (5,
 running or held; a suspended session holds none, and a child's counts for
-its agent). Past that a new task is recorded and waits (`waiting for room:
+its agent; `maxLive` on an agent's entry gives that agent its own, sized
+as in docs/capacity.md). Past that a new task is recorded and waits (`waiting for room:
 ...` in `carman queue`), and starts, oldest first, within a minute of a
 place freeing; a wake for one of its sessions waits to start in the
 dispatcher (`dispatch status` shows why). Neither is refused, a message

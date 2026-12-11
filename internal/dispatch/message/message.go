@@ -153,6 +153,14 @@ type Message struct {
 	// more (dispatcher task ask), is that ask in parts, for the owner's
 	// notice of it. Only the dispatcher sets it.
 	Asks *Ask `json:"asks,omitempty"`
+	// Taken, on a message its sender wrote to the owner, is the maker of
+	// its sender's task the dispatcher took it to instead (ADR
+	// 0138). Only the dispatcher sets it.
+	Taken *ToMaker `json:"taken,omitempty"`
+	// Passed, on a message to the owner from a session of a task that
+	// another session made, is why it came to him after all: each maker
+	// above its task was gone. Only the dispatcher sets it.
+	Passed []string `json:"passed,omitempty"`
 }
 
 // Ask is a task's ask for more in parts: the task, the session that
@@ -535,8 +543,16 @@ type Service struct {
 	// runs at a terminal (the lifecycle: only where a terminal the
 	// dispatcher gave is open at it, or about to). Nil: any may.
 	MayBeInteractive func(ctx context.Context, session, pod string) error
-	Log              *slog.Logger
-	Now              func() time.Time
+	// Makers are the sessions above a session's task, the nearest first
+	// (ADR 0138): the session that made it, where an agent's
+	// session made it at the top, or its parent task's latest session,
+	// then the same of that session's task, up to a task the owner made,
+	// his conversation, or one no session made. What the session writes
+	// to the owner goes to the first that is not gone. Nil, or none:
+	// to the owner.
+	Makers func(ctx context.Context, session string) ([]Maker, error)
+	Log    *slog.Logger
+	Now    func() time.Time
 
 	// refused are the pods whose client is being refused.
 	refused refusals
@@ -729,6 +745,9 @@ type SendOptions struct {
 	Root *Request
 	// timed: a message asked for at a time, sent now.
 	timed bool
+	// via: a call of notify-owner, sent only where a maker takes it
+	// (NoticeToMaker).
+	via string
 }
 
 // SendQueued sends an item of the owner's queue to an agent, as the owner,
@@ -775,6 +794,12 @@ func (s *Service) send(ctx context.Context, c Caller, session, given, body, answ
 	}
 	if o.id != "" {
 		m.ID = o.id
+	}
+	if session == "" && !c.Owner && !c.Host && c.Session != "" && answers == "" && strings.TrimSpace(given) == Owner {
+		// A pod made for one session (its token's labels) writes to the
+		// owner as that session, so that its maker is found (ADR
+		// 0138) whatever its environment names.
+		session = c.Session
 	}
 	if c.Host && session == "" {
 		// The place is not an agent that a message starts: an answer to
@@ -833,11 +858,30 @@ func (s *Service) send(ctx context.Context, c Caller, session, given, body, answ
 			m.Direct, m.Body = why, withDirect(m.Body, why)
 		}
 	}
+	// A session of a task another session made asks that session, not
+	// the owner (ADR 0138).
+	toMaker := false
+	if to == Owner {
+		k, passed, err := s.makerHop(ctx, c, session, answers)
+		if err != nil {
+			return Result{}, err
+		}
+		if k != nil {
+			m.Taken = &ToMaker{Meant: Owner, Via: o.via, Maker: *k, Passed: passed}
+			to, toMaker = SessionAddress(k.Session), true
+		} else {
+			m.Passed = passed
+		}
+	}
+	if o.via != "" && !toMaker {
+		// notify-owner with no maker to take it: its caller sends it.
+		return Result{State: ForOwner, To: Owner, Detail: "for the owner"}, nil
+	}
 	if why := s.attendedRule(c, to); why != "" {
 		m.To = to
 		return s.refuse(ctx, m, why)
 	}
-	if !c.Owner && !vouched {
+	if !c.Owner && !vouched && !toMaker {
 		target, err := s.targetAgent(ctx, to)
 		if err != nil {
 			return Result{}, err
@@ -846,6 +890,13 @@ func (s *Service) send(ctx context.Context, c Caller, session, given, body, answ
 			ok, err := s.answering(ctx, c, to, answers)
 			if err != nil {
 				return Result{}, err
+			}
+			if !ok {
+				// The session that made its task, whoever may write to
+				// that session's agent (ADR 0138).
+				if ok, err = s.inMakers(ctx, c, session, to); err != nil {
+					return Result{}, err
+				}
 			}
 			if !ok {
 				m.To = to
@@ -881,13 +932,20 @@ func (s *Service) send(ctx context.Context, c Caller, session, given, body, answ
 	detail, err := s.Route(ctx, m)
 	if errors.Is(err, ErrRetry) {
 		// Sent: the router takes it again in a moment.
-		return Result{ID: m.ID, To: to, State: "waiting", Detail: "sent; it is routed again in a moment (" + err.Error() + ")"}, nil
+		detail := "sent; it is routed again in a moment (" + err.Error() + ")"
+		if m.Taken != nil {
+			detail = takenDetail(m.Taken.Maker, detail)
+		}
+		return Result{ID: m.ID, To: to, State: "waiting", Detail: detail}, nil
 	}
 	if err != nil {
 		return Result{}, err
 	}
 	if strings.HasPrefix(detail, refusedRouted) {
 		return Result{ID: m.ID, To: to, State: "refused", Detail: strings.TrimPrefix(detail, refusedRouted)}, nil
+	}
+	if m.Taken != nil {
+		detail = takenDetail(m.Taken.Maker, detail)
 	}
 	return Result{ID: m.ID, To: to, State: "waiting", Detail: detail}, nil
 }
@@ -1041,6 +1099,13 @@ func (s *Service) route(ctx context.Context, m Message, lifted bool) (string, er
 					return "", err
 				}
 				reason += "; the questions went on to the owner"
+			} else if m.Taken != nil {
+				// The maker cannot take what its task's session wrote to
+				// the owner: it goes on to him (ADR 0138).
+				if err := s.takenOnToOwner(ctx, m, "its task has finished, and its session was not resumed: "+err.Error()); err != nil {
+					return "", err
+				}
+				reason += "; it went on to the owner, as its sender wrote it"
 			}
 			_, err := s.Store.Claim(ctx, s.waiting(m.ID, "ended", Wait{Reason: reason}))
 			return reason, err
@@ -1225,9 +1290,15 @@ const TypeForwarded = "message.forwarded"
 // the original is delivered there.
 func (s *Service) forward(ctx context.Context, m Message, from, to string) (string, error) {
 	reason := fmt.Sprintf("for session %s, which handed its task over: sent on to session %s, which took it", short(from), short(to))
+	// Answered by the original's id: its sender gets it, and an answer
+	// to the owner's own message stays his (ADR 0138).
 	body := fmt.Sprintf("A message for session %s, which handed this task over to you, from %s (message %s, sent %s):\n\n%s\n\n"+
-		"It is yours to act on; to answer, write to its sender: dispatcher send %s 'YOUR ANSWER'.",
-		from, m.From, m.ID, m.Sent.UTC().Format(time.RFC3339), m.Body, m.From)
+		"It is yours to act on; to answer, answer the message itself: dispatcher reply %s 'YOUR ANSWER' (its sender, %s, gets it).",
+		from, m.From, m.ID, m.Sent.UTC().Format(time.RFC3339), m.Body, strings.ReplaceAll(m.ID, "fwd-", ""), m.From)
+	if m.Taken != nil {
+		// Written to the owner, brought to the maker (ADR 0138).
+		body += "\n\n" + strings.TrimSpace(takenWords(*m.Taken, m.From))
+	}
 	// The forwarded message is sent once, by an id of the original's: a
 	// retry finds it sent (the router routes it if this pass did not),
 	// and the original is marked delivered only after.

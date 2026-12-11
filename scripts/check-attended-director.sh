@@ -299,7 +299,7 @@ for s in json.load(sys.stdin).get("sessions") or []:
         "${kube[@]}" apply -f - >/dev/null <<EOF
 apiVersion: v1
 kind: Pod
-metadata: {name: ${pre}director-reader, labels: {trial: "$name"}}
+metadata: {name: ${pre}director-reader, labels: {made-by/place: "${DISPATCHER_PLACE:-host}", trial: "$name"}}
 spec:
   securityContext: {runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001, fsGroup: 10001}
   containers:

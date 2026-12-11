@@ -39,11 +39,39 @@ func noticeCmd(ctx context.Context, c *api.Client, pos []string, flags map[strin
 		}
 		req.Exit = &n
 	}
+	if one(flags, "maker", "") != "" {
+		return noticeToMaker(ctx, c, req)
+	}
 	var out map[string]string
 	if err := c.Do(ctx, http.MethodPost, "/v1/notices", nil, req, &out); err != nil {
 		return err
 	}
 	fmt.Println("recorded", out["id"])
+	return nil
+}
+
+// ForOwnerExit is the exit code of notice --maker where no maker takes
+// the notice: the wrapper then runs the installation's notify-owner.
+const ForOwnerExit = 3
+
+// noticeToMaker asks the dispatcher, before notify-owner runs, whether
+// the session that made the caller's task takes the notice (ADR
+// 0138): if so, it is sent there, and what the dispatcher
+// said is printed; else it exits ForOwnerExit, printing nothing.
+func noticeToMaker(ctx context.Context, c *api.Client, req api.NoticeCall) error {
+	var res struct {
+		ID, To, State, Detail string
+	}
+	if err := c.Do(ctx, http.MethodPost, "/v1/notices/maker", nil, req, &res); err != nil {
+		return err
+	}
+	if res.State == "owner" || res.State == "" {
+		os.Exit(ForOwnerExit)
+	}
+	if res.State == "refused" {
+		return fmt.Errorf("the notice was refused for the session that made your task: %s", res.Detail)
+	}
+	fmt.Printf("notify-owner: not sent to the owner: %s (message %s)\n", res.Detail, res.ID)
 	return nil
 }
 

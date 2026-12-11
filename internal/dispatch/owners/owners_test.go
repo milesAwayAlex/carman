@@ -252,14 +252,15 @@ func TestR10_SandboxOwnersAreFoundFromTheirMakers(t *testing.T) {
 	}
 }
 
-// TestR10_SandboxOrphansAreToldOnce: what has no owner and what a task
-// that finished over OrphanAfter ago left are told at the first pass, in
-// one event, grouped by owner and namespace (what has no owner in the
-// sandbox apart from what has none in the installation's namespace); a pod
-// gone that no session recorded is told once OrphanAfter has passed since
-// it was found gone; nothing is told twice, across a restart too; what is
-// gone and comes back with a new UID is told again; the listing is
-// recorded only when it changes.
+// TestR10_SandboxOrphansAreToldOnce: what a task that finished over
+// OrphanAfter ago left is told at the first pass; what has no owner once
+// it has been seen so for NoneGrace, in one event, grouped by owner and
+// namespace (what has no owner in the sandbox apart from what has none in
+// the installation's namespace); a pod gone that no session recorded is
+// told once OrphanAfter has passed since it was found gone; nothing is
+// told twice, across a restart too; what is gone and comes back with a new
+// UID is told again, once seen for the grace; the listing is recorded only
+// when it changes.
 func TestR10_SandboxOrphansAreToldOnce(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
@@ -289,8 +290,6 @@ func TestR10_SandboxOrphansAreToldOnce(t *testing.T) {
 		return out
 	}
 	want := map[string][]string{
-		"none in inst":  {"Pod/stray"},
-		"none in sb":    {"Deployment/old", "Deployment/token"},
 		"task/t2 in sb": {"Deployment/left"},
 	}
 	same := func(a, b map[string][]string) bool {
@@ -308,18 +307,43 @@ func TestR10_SandboxOrphansAreToldOnce(t *testing.T) {
 		return true
 	}
 	if got := told(); !same(got, want) {
-		t.Fatalf("told %v, want %v", got, want)
+		t.Fatalf("the first pass told %v, want %v", got, want)
 	}
 	if n := len(log.of(TypeOrphan)); n != 1 {
 		t.Fatalf("%d orphan events for one pass, want 1", n)
 	}
-	var first Orphans
-	_ = json.Unmarshal(log.of(TypeOrphan)[0].Data, &first)
-	if g := first.Groups; len(g) != 3 || !g[0].Sandbox || !g[1].Sandbox || g[2].Sandbox {
-		t.Errorf("the groups, the sandbox's first: %+v", g)
-	}
 	if n := len(log.of(TypeOwners)); n != 1 {
 		t.Fatalf("%d listings recorded, want 1", n)
+	}
+
+	// Just short of the grace, and from a new watch (a restart): nothing
+	// new, nor a listing.
+	now = now.Add(NoneGrace - time.Minute)
+	if err := newWatch(log, lister, &now).Pass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := told(); !same(got, want) || len(log.of(TypeOwners)) != 1 {
+		t.Fatalf("a pass within the grace told %v and recorded %d listings", got, len(log.of(TypeOwners)))
+	}
+
+	// Seen with no owner for the grace: told, in one event, the sandbox's
+	// first.
+	now = now.Add(time.Minute)
+	if err := w.Pass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	want["none in inst"] = []string{"Pod/stray"}
+	want["none in sb"] = []string{"Deployment/old", "Deployment/token"}
+	if got := told(); !same(got, want) || len(log.of(TypeOrphan)) != 2 {
+		t.Fatalf("after the grace told %v in %d events, want %v in 2", got, len(log.of(TypeOrphan)), want)
+	}
+	var second Orphans
+	_ = json.Unmarshal(log.of(TypeOrphan)[1].Data, &second)
+	if g := second.Groups; len(g) != 2 || !g[0].Sandbox || g[1].Sandbox {
+		t.Errorf("the groups, the sandbox's first: %+v", g)
+	}
+	if n := len(log.of(TypeOwners)); n != 2 {
+		t.Fatalf("%d listings recorded once they were orphans, want 2", n)
 	}
 
 	// Again, and again from a new watch (a restart): nothing new.
@@ -330,7 +354,7 @@ func TestR10_SandboxOrphansAreToldOnce(t *testing.T) {
 	if err := newWatch(log, lister, &now).Pass(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if got := told(); !same(got, want) || len(log.of(TypeOwners)) != 1 {
+	if got := told(); !same(got, want) || len(log.of(TypeOwners)) != 2 {
 		t.Fatalf("a pass with nothing new told %v and recorded %d listings", got, len(log.of(TypeOwners)))
 	}
 
@@ -344,14 +368,14 @@ func TestR10_SandboxOrphansAreToldOnce(t *testing.T) {
 	if len(got) != 4 || len(got["pod//some-pod in sb"]) != 1 {
 		t.Fatalf("after two hours told %v; want the ghost too", got)
 	}
-	last := log.of(TypeOrphan)[1]
+	last := log.of(TypeOrphan)[2]
 	var d Orphans
 	_ = json.Unmarshal(last.Data, &d)
 	if len(d.Groups) != 1 || d.Groups[0].Entries[0].Keep != "the owner is to look at it" || d.Groups[0].Owner.Kind != KindPod {
 		t.Errorf("the ghost's notice data: %+v", d)
 	}
-	if n := len(log.of(TypeOwners)); n != 2 {
-		t.Errorf("%d listings recorded after an entry became an orphan, want 2", n)
+	if n := len(log.of(TypeOwners)); n != 3 {
+		t.Errorf("%d listings recorded after an entry became an orphan, want 3", n)
 	}
 
 	// old goes, and something of the same name comes back, unmade by
@@ -365,11 +389,18 @@ func TestR10_SandboxOrphansAreToldOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	if n := len(log.of(TypeOrphan)); n != 3 {
-		t.Fatalf("%d orphan events after old came back, want 3", n)
+		t.Fatalf("%d orphan events as old came back, want 3: it is new, and seen with no owner only now", n)
 	}
-	e := log.of(TypeOrphan)[2]
+	now = now.Add(NoneGrace)
+	if err := w.Pass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(log.of(TypeOrphan)); n != 4 {
+		t.Fatalf("%d orphan events once old came back for the grace, want 4", n)
+	}
+	e := log.of(TypeOrphan)[3]
 	_ = json.Unmarshal(e.Data, &d)
-	if e.ID != TypeOrphan+"/3" || len(d.Groups) != 1 || d.Groups[0].Key() != "none in sb" || d.Groups[0].Entries[0].UID != "u-old-2" {
+	if e.ID != TypeOrphan+"/4" || len(d.Groups) != 1 || d.Groups[0].Key() != "none in sb" || d.Groups[0].Entries[0].UID != "u-old-2" {
 		t.Errorf("the third: %s %+v", e.ID, d)
 	}
 }
@@ -409,8 +440,8 @@ func TestR10_SandboxOwnerAliveWhileTaskOpenOrSessionRuns(t *testing.T) {
 		r := newResolver(l, map[string]PodSeen{"p-x": {Session: "s"}}, map[string]time.Time{}, now,
 			func(string) (SessionState, bool) { return c.st, true })
 		e := r.entries()[0]
-		if e.Owner.Alive() != c.alive || Orphan(e, now, 2*time.Hour) != c.orphan {
-			t.Errorf("%s: alive %t orphan %t, want %t %t (%+v)", c.name, e.Owner.Alive(), Orphan(e, now, 2*time.Hour), c.alive, c.orphan, e.Owner)
+		if e.Owner.Alive() != c.alive || Orphan(e, now, 2*time.Hour, NoneGrace) != c.orphan {
+			t.Errorf("%s: alive %t orphan %t, want %t %t (%+v)", c.name, e.Owner.Alive(), Orphan(e, now, 2*time.Hour, NoneGrace), c.alive, c.orphan, e.Owner)
 		}
 	}
 }
@@ -588,8 +619,9 @@ func TestR10_SandboxIsListedThroughTheAPI(t *testing.T) {
 // pass lists) is its own entry with no owner for that pass, naming a
 // controller not listed, and is not told. At the next pass its ReplicaSet
 // is listed and it is the Deployment's. An entry with no owner is told
-// only once it is NoneGrace old; one made long ago, or when is not known,
-// at once.
+// only once the watch has seen it so for NoneGrace, however long ago it
+// was made; outside the watch, from when it was made, or at once where
+// that is not known.
 func TestR10_ANewObjectWithNoOwnerIsNotToldAtOnce(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
@@ -608,18 +640,24 @@ func TestR10_ANewObjectWithNoOwnerIsNotToldAtOnce(t *testing.T) {
 	if err := w.Pass(ctx); err != nil {
 		t.Fatal(err)
 	}
-	var d Orphans
-	if ev := log.of(TypeOrphan); len(ev) != 1 || json.Unmarshal(ev[0].Data, &d) != nil || len(d.Groups) != 1 || len(d.Groups[0].Entries) != 1 || d.Groups[0].Entries[0].Name != "old" {
-		t.Fatalf("told %+v; want only the old Deployment, not the new pod nor the fresh Deployment", d)
+	if ev := log.of(TypeOrphan); len(ev) != 0 {
+		t.Fatalf("the first pass told %d events; nothing has been seen with no owner for the grace", len(ev))
+	}
+	var listed Listed
+	if ev := log.of(TypeOwners); len(ev) != 1 || json.Unmarshal(ev[0].Data, &listed) != nil {
+		t.Fatal("no listing recorded")
+	}
+	if e := byName(listed.Entries)["sb/Deployment/old"]; !e.Unowned.Equal(now) {
+		t.Errorf("the listing says the old Deployment has been seen with no owner since %v, want %v", e.Unowned, now)
 	}
 	first := byName(mustResolve(t, w, now))
-	if e := first["sb/Pod/db-2-a"]; e.Owner.Kind != KindNone || !e.Pending || Orphan(e, now, time.Hour) {
-		t.Errorf("the new pod: %+v, pending %t, an orphan %t", e.Owner, e.Pending, Orphan(e, now, time.Hour))
+	if e := first["sb/Pod/db-2-a"]; e.Owner.Kind != KindNone || !e.Pending || Orphan(e, now, time.Hour, NoneGrace) {
+		t.Errorf("the new pod: %+v, pending %t, an orphan %t", e.Owner, e.Pending, Orphan(e, now, time.Hour, NoneGrace))
 	}
-	if e := first["sb/Deployment/fresh"]; e.Owner.Kind != KindNone || Orphan(e, now, time.Hour) || !Orphan(e, now.Add(NoneGrace), time.Hour) {
-		t.Errorf("the fresh Deployment: %+v, an orphan %t now, %t after the grace", e.Owner, Orphan(e, now, time.Hour), Orphan(e, now.Add(NoneGrace), time.Hour))
+	if e := first["sb/Deployment/fresh"]; e.Owner.Kind != KindNone || Orphan(e, now, time.Hour, NoneGrace) || !Orphan(e, now.Add(NoneGrace), time.Hour, NoneGrace) {
+		t.Errorf("the fresh Deployment: %+v, an orphan %t now, %t after the grace", e.Owner, Orphan(e, now, time.Hour, NoneGrace), Orphan(e, now.Add(NoneGrace), time.Hour, NoneGrace))
 	}
-	if !Orphan(Entry{Owner: Owner{Kind: KindNone}}, now, time.Hour) {
+	if !Orphan(Entry{Owner: Owner{Kind: KindNone}}, now, time.Hour, NoneGrace) {
 		t.Error("an entry with no owner, made when is not known, is not told")
 	}
 
@@ -628,8 +666,8 @@ func TestR10_ANewObjectWithNoOwnerIsNotToldAtOnce(t *testing.T) {
 	if err := w.Pass(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if ev := log.of(TypeOrphan); len(ev) != 2 || json.Unmarshal(ev[1].Data, &d) != nil || len(d.Groups) != 1 || len(d.Groups[0].Entries) != 1 || d.Groups[0].Entries[0].Name != "fresh" {
-		t.Errorf("once the ReplicaSet is listed and the grace has passed, told %d events, the last %+v; want the fresh Deployment alone", len(ev), d)
+	if ev := log.of(TypeOrphan); len(ev) != 0 {
+		t.Errorf("five minutes on, told %d events", len(ev))
 	}
 	got := byName(mustResolve(t, w, now))
 	if db := got["sb/Deployment/db"]; db.Pods != 1 || db.Owner.Kind != KindSession {
@@ -637,6 +675,262 @@ func TestR10_ANewObjectWithNoOwnerIsNotToldAtOnce(t *testing.T) {
 	}
 	if _, ok := got["sb/Pod/db-2-a"]; ok {
 		t.Error("the pod is still an entry of its own")
+	}
+
+	// Seen with no owner for the grace: the old Deployment and the fresh
+	// one, in one event; the pod, which has its owner, not.
+	now = now.Add(NoneGrace - 5*time.Minute)
+	if err := w.Pass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var d Orphans
+	if ev := log.of(TypeOrphan); len(ev) != 1 || json.Unmarshal(ev[0].Data, &d) != nil || len(d.Groups) != 1 || len(d.Groups[0].Entries) != 2 {
+		t.Fatalf("after the grace told %d events, %+v; want the two Deployments with no maker", len(ev), d)
+	}
+	for _, e := range d.Groups[0].Entries {
+		if e.Name != "old" && e.Name != "fresh" {
+			t.Errorf("told %s", e.Name)
+		}
+	}
+}
+
+// TestR10_AProbeThatEndsWithinTheGraceIsNeverTold: a pod made by hand in
+// the installation's namespace, with no label of the dispatcher's and no
+// workload of the deploy's (a measurement run from the owner's machine),
+// that is gone within the grace is never told; one still there after it
+// is, once. The grace is the watch's to set.
+func TestR10_AProbeThatEndsWithinTheGraceIsNeverTold(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 10, 22, 57, 0, 0, time.UTC)
+	probe := obj(inst, "Pod", "capacity-probe", "u-probe", running(1000, 1<<30), func(o *Object) { o.Created = now })
+	lister := &fakeLister{l: Listing{Home: []Object{probe}}}
+	log := &fakeLog{}
+	w := newWatch(log, lister, &now)
+	w.Every = 5 * time.Minute
+	for range 5 { // 22:57 to 23:17
+		if err := w.Pass(ctx); err != nil {
+			t.Fatal(err)
+		}
+		now = now.Add(5 * time.Minute)
+	}
+	lister.l.Home = nil // it ends at 23:20
+	for range 12 {
+		if err := w.Pass(ctx); err != nil {
+			t.Fatal(err)
+		}
+		now = now.Add(5 * time.Minute)
+	}
+	if ev := log.of(TypeOrphan); len(ev) != 0 {
+		t.Fatalf("a probe that lived 25 minutes was told: %d events", len(ev))
+	}
+
+	// The same, left running: told once the grace has passed, and once.
+	probe.UID, probe.Created = "u-probe-2", now
+	lister.l.Home = []Object{probe}
+	start := now
+	for range 12 {
+		if err := w.Pass(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if n := len(log.of(TypeOrphan)); (now.Sub(start) < NoneGrace) != (n == 0) || n > 1 {
+			t.Fatalf("%v after it was first seen, %d events", now.Sub(start), n)
+		}
+		now = now.Add(5 * time.Minute)
+	}
+
+	// A shorter grace, the watch's own.
+	log2 := &fakeLog{}
+	w2 := newWatch(log2, lister, &now)
+	w2.NoneGrace = 10 * time.Minute
+	for range 3 {
+		if err := w2.Pass(ctx); err != nil {
+			t.Fatal(err)
+		}
+		now = now.Add(5 * time.Minute)
+	}
+	if n := len(log2.of(TypeOrphan)); n != 1 {
+		t.Errorf("with a grace of ten minutes, after ten, %d events", n)
+	}
+}
+
+// TestR10_WhatWasToldIsNotToldAgainAfterADeploy: the watch's mark from
+// before the grace was recorded (told entries, no record of since when they
+// had no owner) tells none of them again, at the first pass after the
+// deploy or after the grace; an entry it never told is told after the
+// grace. And the clock of one with no owner is kept across a restart: a
+// new watch on the same log tells it at the grace from when it was first
+// seen, not from the restart.
+func TestR10_WhatWasToldIsNotToldAgainAfterADeploy(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 11, 1, 0, 0, 0, time.UTC)
+	made := func(o *Object) { o.Created = now.Add(-2 * time.Hour) }
+	probe := obj(inst, "Pod", "capacity-probe", "u-probe", running(1000, 1<<30), made)
+	left := obj(sb, "Deployment", "left-unmarked", "u-left", made)
+	fresh := obj(sb, "Deployment", "never-told", "u-fresh", made)
+	lister := &fakeLister{l: Listing{Home: []Object{probe}, Sandbox: []Object{left, fresh}}}
+	log := &fakeLog{}
+	none := Owner{Kind: KindNone}
+	if err := log.SetMark(ctx, MarkName, state{Told: map[string]string{
+		"u-probe": Group{Owner: none, Namespace: inst}.Key(),
+		"u-left":  Group{Owner: none, Namespace: sb, Sandbox: true}.Key(),
+	}, Orphans: 1}); err != nil {
+		t.Fatal(err)
+	}
+	w := newWatch(log, lister, &now)
+	start := now
+	for now.Sub(start) <= 2*NoneGrace {
+		if err := w.Pass(ctx); err != nil {
+			t.Fatal(err)
+		}
+		now = now.Add(5 * time.Minute)
+	}
+	var told []string
+	for _, ev := range log.of(TypeOrphan) {
+		var d Orphans
+		_ = json.Unmarshal(ev.Data, &d)
+		for _, g := range d.Groups {
+			for _, x := range g.Entries {
+				told = append(told, x.Name)
+			}
+		}
+	}
+	if !slices.Equal(told, []string{"never-told"}) {
+		t.Errorf("after the deploy told %v, want only the one never told", told)
+	}
+
+	// A restart within the grace keeps the clock.
+	probe2 := obj(inst, "Pod", "probe-2", "u-probe-2", running(1, 1))
+	lister.l = Listing{Home: []Object{probe2}}
+	first := now
+	if err := w.Pass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	before := len(log.of(TypeOrphan))
+	now = now.Add(NoneGrace - 10*time.Minute)
+	w = newWatch(log, lister, &now)
+	if err := w.Pass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(log.of(TypeOrphan)); n != before {
+		t.Fatalf("%v after it was first seen, after a restart, told %d events", now.Sub(first), n-before)
+	}
+	now = first.Add(NoneGrace)
+	if err := w.Pass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(log.of(TypeOrphan)); n != before+1 {
+		t.Errorf("at the grace from when it was first seen, after a restart, told %d events, want 1", n-before)
+	}
+}
+
+// TestR10_WhatAPlaceMadeIsItsWhileItIs: an object made by hand from the
+// owner's machine says so with made-by/place, naming the host place: in
+// the installation's namespace on the pod, its workload or a Job's
+// CronJob, where no owner reference says a controller made it (a pod
+// made from a labelled template of a workload that is not is not the
+// place's); in the sandbox where one of the owner's own credentials
+// (HostUsers) made it, whatever kind of user it is: not another person's,
+// not an account's token that is not one of them, nor over an agent's pod
+// named as its maker. It is the place's, alive, while the installation
+// has the place; one naming a place it does not have is the place's,
+// ended when that was first seen, and told OrphanAfter later.
+func TestR10_WhatAPlaceMadeIsItsWhileItIs(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 10, 23, 0, 0, 0, time.UTC)
+	l := world()
+	l.Home = append(l.Home,
+		obj(inst, "Pod", "capacity-probe", "p-probe", running(1000, 1<<30), label(LabelPlace, "host")),
+		obj(inst, "Deployment", "measure", "d-m", label(LabelPlace, "host")),
+		obj(inst, "ReplicaSet", "measure-1", "rs-m", ownedBy("Deployment", "measure", "d-m")),
+		obj(inst, "Pod", "measure-1-a", "p-m", ownedBy("ReplicaSet", "measure-1", "rs-m"), running(10, mi)),
+		obj(inst, "Pod", "elsewhere-probe", "p-else", running(10, mi), label(LabelPlace, "laptop")),
+		obj(inst, "ReplicaSet", "templated-1", "rs-t"),
+		obj(inst, "Pod", "templated-1-a", "p-t", ownedBy("ReplicaSet", "templated-1", "rs-t"), running(10, mi), label(LabelPlace, "host")),
+	)
+	l.Sandbox = append(l.Sandbox,
+		obj(sb, "Deployment", "by-hand", "u-hand", madeBy("", "system:admin", ""), label(LabelPlace, "host")),
+		obj(sb, "Deployment", "by-token", "u-tok", madeBy("", "system:serviceaccount:sb:default", ""), label(LabelPlace, "host")),
+		obj(sb, "Deployment", "by-another", "u-another", madeBy("", "alice", ""), label(LabelPlace, "host")),
+		obj(sb, "Deployment", "by-machine", "u-machine", madeBy("", "system:serviceaccount:kube-system:owner-mac", ""), label(LabelPlace, "host")),
+		obj(sb, "Deployment", "by-agent", "u-agent", madeBy("p-s1", agentUser, "lifecycle-start-s1-x"), label(LabelPlace, "host")),
+		obj(sb, "Deployment", "unmarked", "u-unmarked", label(LabelPlace, "host")),
+	)
+	log := &fakeLog{}
+	lister := &fakeLister{l: l}
+	w := newWatch(log, lister, &now)
+	w.Places = []string{"host"}
+	w.HostUsers = []string{"system:admin", "system:serviceaccount:kube-system:owner-mac"}
+	e := byName(mustResolve(t, w, now))
+	place := Owner{Kind: KindPlace, Name: "host"}
+	for _, k := range []string{"home/Pod/capacity-probe", "home/Deployment/measure", "sb/Deployment/by-hand", "sb/Deployment/by-machine"} {
+		if e[k].Owner != place || !e[k].Owner.Alive() {
+			t.Errorf("%s is %+v, want the place's, alive", k, e[k].Owner)
+		}
+	}
+	if o := e["home/Pod/elsewhere-probe"].Owner; o.Kind != KindPlace || o.Name != "laptop" || o.Alive() {
+		t.Errorf("a place the installation does not have: %+v, want the place's, ended", o)
+	}
+	if o := e["sb/Deployment/by-token"].Owner; o.Kind != KindNone {
+		t.Errorf("an account's token's object, labelled for the place: %+v", o)
+	}
+	if o := e["sb/Deployment/by-another"].Owner; o.Kind != KindUser || o.Name != "alice" {
+		t.Errorf("another person's object, labelled for the place: %+v, want hers", o)
+	}
+	if o := e["home/ReplicaSet/templated-1"].Owner; o.Kind != KindNone {
+		t.Errorf("a pod made from a labelled template of a workload that is not: %+v", o)
+	}
+	if o := e["sb/Deployment/by-agent"].Owner; o.Kind != KindSession || o.Session != "s1" {
+		t.Errorf("an agent's object, labelled for the place: %+v", o)
+	}
+	if o := e["sb/Deployment/unmarked"].Owner; o.Kind != KindNone {
+		t.Errorf("an object with no maker written, labelled for the place: %+v", o)
+	}
+	if w := place.Words(); w != "place host (made by hand there)" {
+		t.Errorf("the place's words: %q", w)
+	}
+
+	// Never told while the place is; the one of a place it does not have,
+	// OrphanAfter after it was first seen.
+	toldOf := func() []string {
+		var out []string
+		for _, ev := range log.of(TypeOrphan) {
+			var d Orphans
+			_ = json.Unmarshal(ev.Data, &d)
+			for _, g := range d.Groups {
+				for _, x := range g.Entries {
+					out = append(out, x.Name)
+				}
+			}
+		}
+		return out
+	}
+	for range 3 {
+		if err := w.Pass(ctx); err != nil {
+			t.Fatal(err)
+		}
+		now = now.Add(time.Hour)
+	}
+	got := toldOf()
+	for _, n := range []string{"capacity-probe", "measure", "by-hand"} {
+		if slices.Contains(got, n) {
+			t.Errorf("%s, the place's, was told", n)
+		}
+	}
+	if !slices.Contains(got, "elsewhere-probe") || !slices.Contains(got, "by-token") {
+		t.Errorf("told %v; want the other place's probe after two hours, and the token's", got)
+	}
+
+	// The installation no longer has the place (no host token): what it
+	// made is told OrphanAfter after that was first seen.
+	w.Places = nil
+	for range 4 {
+		if err := w.Pass(ctx); err != nil {
+			t.Fatal(err)
+		}
+		now = now.Add(time.Hour)
+	}
+	if got := toldOf(); !slices.Contains(got, "capacity-probe") || !slices.Contains(got, "measure") || !slices.Contains(got, "by-hand") {
+		t.Errorf("once the place is gone, told %v", got)
 	}
 }
 
@@ -655,14 +949,17 @@ func TestR10_WhatIsBeingCollectedIsNotTold(t *testing.T) {
 	misfit := obj(sb, "Pod", "misfit", "u-misfit", ownedBy("ReplicaSet", "web", "u-web"), running(1, mi), long)
 	log := &fakeLog{}
 	w := newWatch(log, &fakeLister{l: Listing{Sandbox: []Object{pod, misfit, rs, dep}}}, &now)
-	if err := w.Pass(ctx); err != nil {
-		t.Fatal(err)
+	for range 2 { // seen, and seen again after the grace
+		if err := w.Pass(ctx); err != nil {
+			t.Fatal(err)
+		}
+		now = now.Add(NoneGrace)
 	}
 	e := byName(mustResolve(t, w, now))
-	if r := e["sb/ReplicaSet/db-1"]; !r.Pending || r.Pods != 1 || Orphan(r, now, time.Hour) {
+	if r := e["sb/ReplicaSet/db-1"]; !r.Pending || r.Pods != 1 || Orphan(r, now, time.Hour, NoneGrace) {
 		t.Errorf("the ReplicaSet whose Deployment went: %+v", r)
 	}
-	if m := e["sb/Pod/misfit"]; m.Pending || !Orphan(m, now, time.Hour) {
+	if m := e["sb/Pod/misfit"]; m.Pending || !Orphan(m, now, time.Hour, NoneGrace) {
 		t.Errorf("the pod naming a Deployment: %+v", m)
 	}
 	var d Orphans

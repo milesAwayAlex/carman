@@ -111,6 +111,10 @@ dispatcher notices [--last N] [--json]    the notices to the owner, the latest l
                                           installation's notify-owner that agents and jobs made themselves
 dispatcher notice [--urgency U] [--importance I] [--link URL] [--exit N] TITLE TEXT
                                           record a call of notify-owner (the image's wrapper of it does, after it ran)
+dispatcher notice --maker [--urgency U] [--importance I] [--link URL] TITLE TEXT
+                                          before notify-owner runs (its wrapper asks): from a session of a task
+                                          another session made, send it to that session instead and say so
+                                          (exit 0); exit 3 where it is the owner's to be sent as before
 dispatcher dump > FILE
 dispatcher deployed   what commit of the platform is deployed, since when, and what it brought
 git log --oneline PREVIOUS..COMMIT | dispatcher deployed COMMIT [--previous PREVIOUS]   what a deploy deployed (the owner's)
@@ -553,7 +557,7 @@ func parse(args []string) ([]string, map[string][]string, error) {
 			flags[n] = append(flags[n], v)
 			continue
 		}
-		if name == "read" || name == "all" || name == "once" || name == "body" || name == "from" || name == "print" || name == "stream" || name == "hour" || name == "again-after-limit" || name == "failed" || name == "json" || name == "default" || name == "hard" || name == "first" || name == "now" || name == "standing" || name == "top" || name == "items" || name == "decide" || name == "pace" || name == "loop" { // a switch, not a flag with a value
+		if name == "read" || name == "all" || name == "once" || name == "body" || name == "from" || name == "print" || name == "stream" || name == "hour" || name == "again-after-limit" || name == "failed" || name == "json" || name == "default" || name == "hard" || name == "first" || name == "now" || name == "standing" || name == "top" || name == "items" || name == "decide" || name == "pace" || name == "loop" || name == "maker" { // a switch, not a flag with a value
 			flags[name] = append(flags[name], "yes")
 			continue
 		}
@@ -1357,7 +1361,13 @@ func serve(ctx context.Context) error {
 	// where the installation has a sandbox.
 	var sandbox *owners.Watch
 	if ns := os.Getenv("DISPATCHER_SANDBOX"); ns != "" && kubeClient != nil {
-		if w, err := sandboxWatch(ns, os.Getenv("DISPATCHER_SANDBOX_EVERY"), os.Getenv("DISPATCHER_SANDBOX_ORPHAN_AFTER"), d, kubeClient,
+		// The host place is the installation's while the host role has a
+		// token (ADR 0049).
+		place := os.Getenv("DISPATCHER_PLACE")
+		if os.Getenv("DISPATCHER_HOST_TOKEN") == "" {
+			place = ""
+		}
+		if w, err := sandboxWatch(ns, os.Getenv("DISPATCHER_SANDBOX_EVERY"), os.Getenv("DISPATCHER_SANDBOX_ORPHAN_AFTER"), os.Getenv("DISPATCHER_SANDBOX_UNOWNED_AFTER"), place, os.Getenv("DISPATCHER_HOST_USERS"), d, kubeClient,
 			sessionStates{lifecycle: lifecycle, messages: d}, logger); err != nil {
 			logger.Error("the sandbox owners watch is off", "error", err)
 		} else {

@@ -80,7 +80,7 @@ apiVersion: v1
 kind: Pod
 metadata:
   name: ${pre}caller
-  labels: {trial: "$name", app: "${pre}caller", agent: "caller"}
+  labels: {made-by/place: "${DISPATCHER_PLACE:-host}", trial: "$name", app: "${pre}caller", agent: "caller"}
 spec:
   containers:
     - name: main

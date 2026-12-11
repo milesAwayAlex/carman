@@ -43,7 +43,7 @@ apiVersion: v1
 kind: Pod
 metadata:
   name: ${pre}compare
-  labels: {trial: "$name", app: "${pre}compare", agent: "compare", reaches-the-model: "true"}
+  labels: {made-by/place: "${DISPATCHER_PLACE:-host}", trial: "$name", app: "${pre}compare", agent: "compare", reaches-the-model: "true"}
 spec:
   restartPolicy: Never
   containers:

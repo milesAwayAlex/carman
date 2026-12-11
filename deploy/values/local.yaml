@@ -19,6 +19,12 @@ dispatcher:
     type: LoadBalancer
     admitFrom:
       - {namespace: kube-system, podLabels: {svccontroller.k3s.cattle.io/svcname: dispatcher}}
+  # The owner's kubectl: k3s's admin certificate, as `kubectl auth whoami`
+  # gives it on the laptop. Only it may label what it makes by hand
+  # made-by/place (ADR 0130 section 5); where his is another, the list in
+  # .local/values.yaml replaces this one.
+  host:
+    users: [system:admin]
 # The namespace is isolated (the chart's default): nothing else on the
 # cluster, the agents' sandbox included, reaches the memory, the dispatcher
 # or an agent's pod. The laptop comes in by the load balancer, named above.
