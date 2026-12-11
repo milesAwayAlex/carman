@@ -380,7 +380,9 @@ func TestOOM_NoTryWhileAWakeIsOnItsWayAndALogNotReadWakesAsBefore(t *testing.T) 
 	h := newOOM(t)
 	sid := h.task("a change").Sessions[0]
 	open := true
-	h.records.Waits = func(context.Context, string) (message.SessionWaits, error) { return message.SessionWaits{Open: open}, nil }
+	h.records.Waits = func(context.Context, string) (message.SessionWaits, error) {
+		return message.SessionWaits{Open: open}, nil
+	}
 	h.runner.JobEnds = func(context.Context) ([]kube.JobEnded, error) { return nil, errors.New("the log is away") }
 	h.working(t, "p1", sid, true)
 	h.report(t, "p1", Report{Session: sid, Kind: KindIdle, Failed: true, Reason: "its pod was ended during the turn"})
