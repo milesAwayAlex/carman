@@ -188,7 +188,7 @@ func TestR10AMaintenanceWindowTellsTheOwnerOnce(t *testing.T) {
 	if err := n.Pass(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := titles(l.sent(0)), []string{"agent-old failed", "A message from agent desk (abcdef01): The report is ready", "A node of the cluster has 10.0 GiB of disk free", "1 object in the agents' sandbox with no owner alive"}; !slices.Equal(got, want) {
+	if got, want := titles(l.sent(0)), []string{"agent-old failed", "A message from agent desk (abcdef01): The report is ready", "A node of the cluster has 10.0 GiB of disk free on its node filesystem", "1 object in the agents' sandbox with no owner alive"}; !slices.Equal(got, want) {
 		t.Fatalf("told while the window is open: %q, want %q", got, want)
 	}
 	held := l.of(TypeWithheld)

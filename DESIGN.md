@@ -678,6 +678,64 @@ told is a mark of the log, so a restart tells nothing twice. The ADR lists
 what else fills a node (homes past their claims, sessions' volumes, kept
 Jobs' pods, images, the registry, trials): the watch sees all that is on
 the kubelet's or the runtime's filesystem; the trim bounds only the caches.
+It reads each filesystem's inodes too, where the kubelet counts them
+(`inodesFree`), and tells at the same lines taken as shares of the
+filesystem's size (25Gi of 188Gi: 13.3% of its inodes free).
+
+### The disk as a place (ADR 0141, proposed)
+
+With the watch on, `dispatcher.disk.admitBelow` (28Gi as shipped; null for
+none) is a line under which no new lifecycle session starts, read on the
+filesystem `dispatcher.disk.admitOn` names (image as shipped: the disk
+where sessions' volumes are) and no other; `admitInodesBelow` (20) is the
+share of its inodes free under which it holds too. The watch keeps the
+hold: `disk.held` when a pass reads that filesystem of a node under either
+line, `disk.released` once a pass that read it of every node whole has each
+above both by their margins (a tenth, a GiB at least); kept in its mark, so
+a restart, or a pass that cannot read, holds on. A node whose summary does
+not name the filesystem is not read for the hold (and is told as unread);
+a hold in force whose reading stops is told once more (`node.disk.unread`
+with the hold: it stays until the watch reads, or admitBelow is set to
+null), and the held starts' reason says so. A restarted dispatcher holds
+new starts until the watch's first pass has read. A hold that begins with a crossing is told in that crossing's
+notice, else on its own; a release is recorded. The dispatcher's admission
+asks the runner (`AdmitDisk`): a task's start (a new session, not a
+hand-over's successor on its predecessor's volume) and a wake of a session
+whose volume left the node (cold, archived, forgotten) stay pending with
+the reason `for disk: ...`, as a task waits for a place in its pool, and
+start in order when the hold ends; the session's record says since when
+(`DiskSince`, moved to `DiskWaited` when the hold lets it go), which task
+show and the list say, and its first turn is told how long it waited for
+disk. A wake of a session whose volume is on the
+node, a compaction, a person's wake (attach) and every pod of the owner's
+conversations start; what runs is let finish. `dispatcher status` and
+`carman top` say the hold and how many wait for it. Meanwhile the session
+tiers give copies, which free the node, the store's place before archives
+and forgets (a restore a wake waits for still goes first).
+
+A copy that cannot leave does not hold the place from the rest: a session
+whose copy failed goes after the copies not tried yet, and its third
+failure in a row (`cold.failed` with `tries` 3) is told once, with the
+volume's size. A session's pod measures its volume as it ends (a walk of
+`/session` as du counts it, 20 seconds at most, five when the pod is
+being stopped) and reports it with `hot`; the record keeps it
+(`VolumeBytes`, `VolumeMeasured`), and task show and the list name the size
+of each volume on the node.
+
+A node may have two disks: a state disk (the images and the volumes) and
+the VM's root disk (the system and the kubelet's own filesystem, with
+pods' emptyDirs). `dispatcher.disk.filesystems` gives a filesystem lines
+of its own by the kubelet's name (node, image, container), told apart at
+those, the others sharing `below`; which one the hold reads is `admitOn`'s
+alone. As shipped the kubelet's own (node) is told at 10Gi and 7Gi and the
+hold reads the state disk (image). Each low names its filesystem and the
+setting of its lines, the hold's as the disk where sessions' volumes are.
+An agent's pod that is not interactive has its home and /work emptyDirs
+limited (`agent.emptyDirLimits`, 12Gi and 8Gi): past them the kubelet
+evicts that pod rather than the node filling. Standing agents' pods
+(interactive: the desk's, the platform's) are not limited, and their homes
+are volumes of their own, which no limit touches; the pods of the owner's
+attended conversations with a lifecycle agent are limited.
 
 ### Maintenance windows (ADR 0135, proposed)
 
@@ -1297,8 +1355,9 @@ so that a restart keeps the queue, and no try counted or failure
 recorded. A restore goes first, as a wake waits for it: `Ensure` starts it
 in its turn, or records it waiting and says so at once (`ErrTurn`: the
 dispatcher starts one task at a time, and is not held while a restore
-waits), and Run starts it in its turn; then the step that has waited
-longest. A copy's wait ends with a wake (due again, it waits from then); a
+waits), and Run starts it in its turn; then the steps not tried yet before
+those that failed, and of each the one that has waited longest. Under the
+disk's hold, copies go next after restores (ADR 0141). A copy's wait ends with a wake (due again, it waits from then); a
 waiting restore that cannot have a volume lets go of its place
 (`restore.failed`), and so does one whose session ended meanwhile
 (`waiting.ended`: no wake waits for it); the next wake asks again. Each

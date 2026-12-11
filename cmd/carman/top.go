@@ -14,9 +14,12 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
+	"carman/internal/dispatch"
 	"carman/internal/dispatch/api"
 	"carman/internal/dispatch/budget"
+	"carman/internal/dispatch/disk"
 	"carman/internal/dispatch/maintenance"
 	"carman/internal/dispatch/slots"
 )
@@ -66,6 +69,10 @@ type topData struct {
 	// 0135), if one is.
 	Maintenance    *maintenance.Window
 	MaintenanceErr error
+	// DiskHold is the hold on new sessions for disk (ADR
+	// 0141), where one is in force.
+	DiskHold    *disk.Held
+	DiskHoldErr error
 }
 
 // call is one pod's calls to the model as the proxy's meter recorded them
@@ -220,6 +227,21 @@ func gather(ctx context.Context, c config, now time.Time, run func(ctx context.C
 			d.MaintenanceErr = err
 		default:
 			d.Maintenance = v.Open
+		}
+	})
+	part(func() {
+		held, err := events(disk.TypeHeld, 1)
+		if err != nil || len(held) == 0 {
+			d.DiskHoldErr = err
+			return
+		}
+		released, err := events(disk.TypeReleased, 1)
+		if err != nil {
+			d.DiskHoldErr = err
+			return
+		}
+		if h, ok := disk.LastHold(logRecords(held), logRecords(released)); ok {
+			d.DiskHold = &h
 		}
 	})
 	part(func() {
@@ -653,6 +675,20 @@ func (d topData) runningLines() []string {
 	case d.MaintenanceErr != nil:
 		lines = append(lines, problem("whether a maintenance window is open", d.MaintenanceErr))
 	}
+	if d.DiskHoldErr != nil {
+		lines = append(lines, problem("the hold for disk", d.DiskHoldErr))
+	} else if d.DiskHold != nil {
+		waiting := 0
+		for _, t := range d.Tasks {
+			if t.State == "pending" && t.Reason == "admission" && disk.WaitsForDisk(t.Detail) {
+				waiting++
+			}
+		}
+		h := *d.DiskHold
+		lines = append(lines, fmt.Sprintf("disk: new sessions held since %s, %d wait for disk", h.Since.UTC().Format("01-02 15:04 UTC"), waiting))
+		lines = append(lines, wrapped("  as "+h.UnderWords(), "    ", 100)...)
+		lines = append(lines, "  they start, in order, once it is back above "+h.AboveWords())
+	}
 	if d.TasksErr != nil {
 		lines = append(lines, problem("the dispatcher's tasks", d.TasksErr))
 	} else if len(d.Tasks) == 0 {
@@ -664,7 +700,11 @@ func (d topData) runningLines() []string {
 			if t.Attempt > 1 {
 				l += fmt.Sprintf(", attempt %d", t.Attempt)
 			}
-			if t.Reason != "" {
+			switch {
+			case t.Reason == string(dispatch.ReasonAdmission) && disk.WaitsForDisk(t.Detail):
+				// It waits for disk as for a place (ADR 0141).
+				l += ": " + t.Detail
+			case t.Reason != "":
 				l += ": " + strings.TrimSpace(t.Reason+" "+t.Detail)
 			}
 			lines = append(lines, l)
@@ -1012,4 +1052,42 @@ func count(n int64) string {
 		return fmt.Sprintf("%.0fk", float64(n)/1e3)
 	}
 	return strconv.FormatInt(n, 10)
+}
+
+// logRecords are the API's records as the log's.
+func logRecords(rs []api.Record) []dispatch.Record {
+	out := make([]dispatch.Record, len(rs))
+	for i, r := range rs {
+		out[i] = dispatch.Record{Seq: r.Seq, Event: r.Event}
+	}
+	return out
+}
+
+// wrapped is s in lines of at most width columns, at spaces, the lines
+// after the first led by indent.
+func wrapped(s, indent string, width int) []string {
+	var out []string
+	cur := ""
+	for _, w := range strings.Fields(s) {
+		lead := ""
+		if len(out) == 0 && cur == "" {
+			lead = s[:len(s)-len(strings.TrimLeft(s, " "))]
+		}
+		switch {
+		case cur == "":
+			cur = lead + w
+			if len(out) > 0 {
+				cur = indent + w
+			}
+		case utf8.RuneCountInString(cur)+1+utf8.RuneCountInString(w) > width:
+			out = append(out, cur)
+			cur = indent + w
+		default:
+			cur += " " + w
+		}
+	}
+	if cur != "" {
+		out = append(out, cur)
+	}
+	return out
 }

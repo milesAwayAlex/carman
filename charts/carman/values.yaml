@@ -151,10 +151,69 @@ dispatcher:
   # kubelets' port (10250) reachable from the dispatcher's pod. Not the
   # API server's node proxy (nodes/proxy), which would let the dispatcher
   # run commands in any pod of the node.
+  # It reads the filesystems' inodes too, where the kubelet counts them
+  # (inodesFree), and tells at the same lines taken as shares of each
+  # filesystem's size: 25Gi of 188Gi is 13.3% of its inodes free.
+  #
+  # The disk as a place (ADR 0141): with enabled, while the
+  # free space of the disk where sessions' volumes are (`admitOn`, by the
+  # kubelet's name for it) is under `admitBelow` on a node, or its inodes
+  # free under `admitInodesBelow` percent, the dispatcher starts no new
+  # session of a lifecycle agent: a task's start, and a wake of a session whose volume left the
+  # node (cold or archived, to be restored). Those wait "for disk" as a
+  # task waits for a place in its pool (dispatcher status, the owner's top
+  # view, task show), and start in order once free space is back above the
+  # line by a tenth of it (a GiB at least); disk.held and disk.released are
+  # recorded, and the hold is told with the crossing of the same reading.
+  # What runs is let finish; a wake of a session whose volume is on the
+  # node, a compaction, a person's wake at his terminal and every pod of
+  # the owner's conversations are not held; the session tiers' copies go
+  # before archives and forgets meanwhile (a restore a wake waits for still
+  # goes first). null (or "") holds nothing; the watch
+  # then only tells.
+  # The hold reads `admitOn` and no other filesystem: a node whose summary
+  # does not name it (or names it without its figures) is not read for
+  # the hold, which neither begins nor ends on another disk's figures,
+  # and the watch tells it cannot read after fifteen minutes
+  # (node.disk.unread). A hold in force while the watch cannot read stays
+  # until it reads again, and the owner is told so, once, with what to do:
+  # restore the reading, or set admitBelow to null and deploy.
+  # The lines as docs/capacity.md gives them while lead sessions each have
+  # a volume of their own (3.6 GiB and 375,000 inodes each, at the most
+  # five running): 28Gi is eviction's 9.4 GiB and what the sessions
+  # already running may still write (5 x 3.6 = 18 GiB); 20% of the state
+  # disk's 12.58 M inodes (2.5 M) is the 1.9 M the five may still make,
+  # with room. The inodes need a line of their own: 28Gi as a share of
+  # 188.7 GiB is 14.8%, past the point where the sessions running can use
+  # up the rest. With a work tree shared by the lead's sessions both are
+  # lower (15Gi, 13%). `below` keeps ADR 0124's lines, at which the owner
+  # is told: the hold at 28Gi is told on its own (disk.held).
+  #
+  # `filesystems` gives a filesystem lines of its own, by the name the
+  # kubelet's summary gives it: node (the kubelet's own: pods' emptyDirs,
+  # logs and writable layers), image (the container images'), container.
+  # Each is told apart, at its own lines; the others share `below`, the
+  # lowest of them told. Which the hold reads is `admitOn`'s to say, not
+  # theirs. On a node with a state disk of its own (189 GiB: the
+  # images and the volumes, sessions' among them) beside the VM's root
+  # disk (58.7 GiB: the system, /nix, and the kubelet's emptyDirs, so the
+  # node filesystem), 25Gi on the root disk is 43% free, told while
+  # nothing is wrong. There 10Gi tells when one more home at its limit
+  # (agent.emptyDirLimits) would leave the disk near its end, and 7Gi
+  # comes before the kubelet's own eviction at 10% (5.9 GiB, its default);
+  # sessions do not start on its account, as their volumes are on the
+  # state disk, the kubelet's image filesystem: admitOn: image. Where the
+  # node has one disk, the kubelet gives image that disk's figures; where
+  # it names no image at all, set admitOn: node.
   disk:
     enabled: false
     below: [25Gi, 15Gi]
     every: 5m
+    admitBelow: 28Gi
+    admitOn: image
+    admitInodesBelow: 20
+    filesystems:
+      node: {below: [10Gi, 7Gi]}
   # Whose everything is (ADR 0130): with a sandbox
   # (agent.sandbox.namespace), every `every` the dispatcher lists the
   # sandbox's workloads, pods, services and claims and its own namespace's
@@ -523,6 +582,31 @@ agent:
   env: {}
   hostPaths: []
   groups: []
+  # The most an agent's pod (one that is not interactive) may keep in its
+  # home and in /work, which are emptyDirs on the node's root disk (the
+  # kubelet's filesystem), gone with the pod: past it the kubelet evicts
+  # that pod, and the node does not fill (ADR 0141).
+  # Not standing agents (interactive: true, such as the desk and the
+  # platform agents): their pods get no limit, and their homes are
+  # volumes of their own (home-agent-NAME-0), which keep the owner's work
+  # trees and which no limit here touches; nor does it touch a pod's
+  # mount of such a home (workFrom). Every other agent's pod is limited,
+  # the pods of the owner's attended conversations with a lifecycle
+  # agent among them: there an eviction ends the turn at his terminal,
+  # and the session goes on in its next pod. A
+  # lifecycle session's own work is on its volume, not here; its home holds
+  # the harness's files and the build caches (Go's build cache alone was
+  # 7.6 GiB in a session that had run the whole suite a few times, its
+  # home 11 GiB; one home held 14 GiB on 2026-12-10). The root disk is
+  # 58.7 GiB, about 10 of it the system's: six sessions' pods
+  # (sessions.maxRunning) at these limits would not fit at once, so they
+  # bound the pod at fault rather than promise room; the disk watch's
+  # lines for that disk (dispatcher.disk.filesystems.node) tell what the
+  # pods hold together. A pod evicted this way ends as a stopped one does,
+  # its session going on in its next pod with an empty home. null: none.
+  emptyDirLimits:
+    home: 12Gi
+    work: 8Gi
   # A folder shared with the owner's machine (ADR 0098), for a
   # cluster on that machine only: files the owner is to read or edit, and
   # his edits read back. Each agent has its own folder in it, NAME, at
