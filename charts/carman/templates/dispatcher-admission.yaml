@@ -15,6 +15,7 @@ are made from: kept in step with them by internal/chartcheck. */}}
 {{- $sessionHostPaths := $v.agent.hostPaths | default list }}
 {{- $volumeAccounts := list }}
 {{- $workClaims := dict }}
+{{- $sharedClaims := dict }}
 {{- $secrets := list $v.memory.tokensSecret $v.dispatcher.tokensSecret }}
 {{- if ne ($v.agent.modelCredential | default "pod") "proxy" }}{{ $secrets = append $secrets $v.agent.modelSecret }}{{ end }}
 {{- if $v.backup.enabled }}
@@ -94,6 +95,11 @@ ADR 0119): the claim, and the agents whose Jobs may mount it. */}}
 {{- if hasKey . "workFrom" }}
 {{- $claim := printf "home-agent-%s-0" (toString .workFrom) }}
 {{- $_ := set $workClaims $claim (append (get $workClaims $claim | default list) (toString .name)) }}
+{{- end }}
+{{- /* The work tree a lifecycle agent's sessions share (sharedWork, ADR
+0142): its claim, and the one agent whose Jobs may mount it. */}}
+{{- if hasKey . "sharedWork" }}
+{{- $_ := set $sharedClaims (printf "shared-work-%s" (toString .name)) (list (toString .name)) }}
 {{- end }}
 {{- end }}
 {{- /* The dreamer's sessions, under the lifecycle (ADR 0103). */}}
@@ -245,6 +251,17 @@ spec:
     - name: homeVolumes
       expression: "variables.volumes.filter(v, has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName.startsWith('home-agent-')).map(v, v.name)"
     {{- end }}
+    {{- if $sharedClaims }}
+    # The work trees lifecycle agents' sessions share (sharedWork), each
+    # with the agent whose session Jobs may mount it, and the Job's agent
+    # by its pod's label. Rendered only where an entry names sharedWork.
+    - name: sharedWork
+      expression: {{ toJson $sharedClaims | quote }}
+    - name: sharedAgent
+      expression: >-
+        has(object.spec.template.metadata) && has(object.spec.template.metadata.labels) && "agent" in object.spec.template.metadata.labels
+        ? object.spec.template.metadata.labels["agent"] : ""
+    {{- end }}
     {{- $held := or $sessionBound $templateBound }}
     {{- if $held }}
     {{- if not $workClaims }}
@@ -321,6 +338,9 @@ spec:
           {{- end }}
           {{- if $workClaims }}
           || (c in variables.workFrom && variables.agent in variables.workFrom[c])
+          {{- end }}
+          {{- if $sharedClaims }}
+          || (c in variables.sharedWork && variables.sharedAgent in variables.sharedWork[c])
           {{- end }})
         : variables.kind == "volume-job" ? variables.claims.all(c, c.startsWith("session-"))
         : variables.claims.all(c, c in {{ $claims | uniq | toJson }}

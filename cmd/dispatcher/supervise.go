@@ -90,6 +90,11 @@ func supervise(ctx context.Context) error {
 		cs.shared = []string{runner.CacheMount}
 		go trimCachesEvery(ctx, os.Getenv, cs, log)
 	}
+	// The work tree the agent's sessions share (sharedWork): the worktrees
+	// of settled tasks swept, a minute after the start and every hour.
+	if os.Getenv(EnvSharedWork) != "" {
+		go sweepTreeEvery(ctx, os.Getenv, c, log)
+	}
 	// A kill for memory that leaves the pod alive (the node kills the one
 	// process) is recorded and told to the session (ADR 0142).
 	go watchMemory(ctx, memwatch.Cgroup, &memwatch.Watcher{Found: s.MemoryKilled}, log)

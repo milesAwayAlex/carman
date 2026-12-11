@@ -1,0 +1,31 @@
+{{- /* The work tree a lifecycle agent's sessions share (sharedWork on its
+entry, ADR 0142): one claim of the agent's own, which every
+pod of its sessions mounts at ~/work. Kept when the release or the word
+goes: it holds the tasks' worktrees, work that may be pushed nowhere yet. */ -}}
+{{- range .Values.agents }}
+{{- if hasKey . "sharedWork" }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: shared-work-{{ .name }}
+  namespace: {{ $.Release.Namespace }}
+  annotations:
+    helm.sh/resource-policy: keep
+  labels:
+    {{- with $.Values.podLabels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+    agent: {{ .name | quote }}
+spec:
+  # One node's: every pod that mounts it runs there (see sessions.volume
+  # for the class; on several nodes, a class that gives ReadWriteMany).
+  accessModes: [ReadWriteOnce]
+  {{- with $.Values.sessions.volume.storageClass }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .sharedWork }}
+{{- end }}
+{{- end }}
