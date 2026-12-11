@@ -3,6 +3,7 @@ package runner
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -10,6 +11,7 @@ import (
 	"carman/internal/dispatch"
 	"carman/internal/dispatch/kube"
 	"carman/internal/dispatch/lifecycle/records"
+	"carman/internal/dispatch/message"
 	"carman/internal/dispatch/slots"
 )
 
@@ -129,10 +131,14 @@ func TestOOM_TheReconcilerWaitsForTheJobsEndThenGoesOn(t *testing.T) {
 	ctx := context.Background()
 	sid := h.task("a change").Sessions[0]
 	h.working(t, "p1", sid, true)
-	if n := h.gone(t, "p1", 2*time.Minute); n != 0 {
+	h.now = h.now.Add(time.Hour) // a long turn: its record unchanged since (review 5)
+	if n := h.gone(t, "p1", time.Minute); n != 0 {
 		t.Fatalf("reconciled before the Job's end came or the wait passed: %d", n)
 	}
-	if n := h.gone(t, "p1", PodEndWait); n != 1 {
+	if n := h.gone(t, "p1", PodEndWait-time.Second); n != 0 {
+		t.Fatalf("reconciled before the wait passed: %d", n)
+	}
+	if n := h.gone(t, "p1", time.Second); n != 1 {
 		t.Fatalf("not reconciled after the wait: %d", n)
 	}
 	s, _, _ := h.records.Session(ctx, sid)
@@ -310,10 +316,81 @@ func TestOOM_ANoteOfCommandsEndedWithAKilledPodSaysWhy(t *testing.T) {
 	has(t, "the note", h.told[0], "`pnpm -r run build`", "killed for memory", "8Gi", "the 1st memory kill", "Do not run it again as it was")
 	kill("p2")
 	kill("p3")
+	h.revive(t, 0)
 	if len(h.told) != 2 || len(h.escalated) != 1 || !strings.Contains(h.escalated[0], "3rd memory kill") {
 		t.Fatalf("the third kill: told %v, escalated %v", h.told, h.escalated)
 	}
 	if n := h.revive(t, time.Hour); n != 0 || len(h.told) != 2 {
 		t.Fatalf("woken after its task was escalated: %v", h.told)
+	}
+	// The owner sets it open: the session is woken, told of the kill
+	// (review 1), and the task is not escalated again for it.
+	if _, err := h.records.SetStateAs(context.Background(), "owner", task.ID, records.Open, ""); err != nil {
+		t.Fatal(err)
+	}
+	h.revive(t, RetryWait(0))
+	if len(h.told) != 3 || len(h.escalated) != 1 {
+		t.Fatalf("set open: told %v, escalated %v", h.told, h.escalated)
+	}
+	has(t, "the wake after the owner", h.told[2], "killed for memory", "the 3rd memory kill in your task", "Do not run it again as it was")
+}
+
+// The same pod's end read again (the reconciler after Revive, review 3)
+// keeps its place among the kills and its escalation.
+func TestOOM_AnEndReadAgainKeepsItsEscalation(t *testing.T) {
+	var s records.Session
+	records.AddPodEnd(&s, PodEnd{Pod: "p3", Cause: records.EndMemory, Nth: 3, Escalated: true})
+	records.AddPodEnd(&s, PodEnd{Pod: "p3", Cause: records.EndMemory, Nth: 4})
+	if e, _ := records.PodEndOf(s, "p3"); len(s.PodEnds) != 1 || !e.Escalated || e.Nth != 3 || escalates(e) {
+		t.Fatalf("%+v", s.PodEnds)
+	}
+}
+
+// A third kill for memory of a task waiting on something of its own
+// escalates it too (review 4): nothing else would wake it.
+func TestOOM_AWaitingTasksThirdKillEscalatesIt(t *testing.T) {
+	h := newOOM(t)
+	ctx := context.Background()
+	task := h.task("a change")
+	sid := task.Sessions[0]
+	for i, pod := range []string{"p1", "p2", "p3"} {
+		h.working(t, pod, sid, i == 0)
+		if i == 2 {
+			if _, err := h.records.SetStateAs(ctx, "dispatcher", task.ID, records.Waiting, "a child"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		h.killed(pod)
+		h.gone(t, pod, time.Minute)
+		h.revive(t, RetryWait(0))
+	}
+	if len(h.escalated) != 1 || !strings.Contains(h.escalated[0], "3rd memory kill") {
+		t.Fatalf("escalated %v", h.escalated)
+	}
+	told := len(h.told)
+	if h.revive(t, time.Hour); len(h.told) != told || len(h.escalated) != 1 {
+		t.Fatalf("acted on after the escalation: told %v, escalated %v", h.told, h.escalated)
+	}
+}
+
+// No try is sent while a wake of the session is on its way (the note of
+// its commands, waiting for room or a place: review 6); the dispatcher's
+// log not read, the session is woken as before (review 7).
+func TestOOM_NoTryWhileAWakeIsOnItsWayAndALogNotReadWakesAsBefore(t *testing.T) {
+	h := newOOM(t)
+	sid := h.task("a change").Sessions[0]
+	open := true
+	h.records.Waits = func(context.Context, string) (message.SessionWaits, error) { return message.SessionWaits{Open: open}, nil }
+	h.runner.JobEnds = func(context.Context) ([]kube.JobEnded, error) { return nil, errors.New("the log is away") }
+	h.working(t, "p1", sid, true)
+	h.report(t, "p1", Report{Session: sid, Kind: KindIdle, Failed: true, Reason: "its pod was ended during the turn"})
+	h.report(t, "p1", Report{Session: sid, Kind: KindHot, Reason: "ended from outside"})
+	if n := h.revive(t, time.Hour); n != 0 || len(h.told) != 0 {
+		t.Fatalf("a try with a wake on its way: %v", h.told)
+	}
+	open = false
+	h.revive(t, time.Minute)
+	if len(h.told) != 1 || !strings.Contains(h.told[0], "its pod was ended during the turn") || !strings.Contains(h.told[0], "try 1 of 3") {
+		t.Fatalf("told %v", h.told)
 	}
 }

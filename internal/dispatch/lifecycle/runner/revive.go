@@ -165,12 +165,28 @@ func (r *Runner) revive(ctx context.Context, t Task) (bool, error) {
 	if started && s.TurnFailed.IsZero() {
 		return r.quiet(ctx, t, s, now)
 	}
+	// Its task's third kill for memory escalates it, with the facts,
+	// instead of a wake (ADR new-oom-told).
+	var end PodEnd
+	if started && t.Routine == "" {
+		var did bool
+		if s, end, did, err = r.killsFirst(ctx, t, s); did || err != nil {
+			return did, err
+		}
+	}
 	// Woken again (by its last try, or by a note of what ended with its
-	// pod) and in a turn now: its failed-turn mark clears only when that
-	// turn ends well, and no further try is sent, nor the task
-	// escalated, while it works (ADR new-oom-told).
+	// pod) and in a turn now, or a wake of it on its way: its failed-turn
+	// mark clears only when that turn ends well, and no further try is
+	// sent, nor the task escalated, meanwhile (ADR new-oom-told).
 	if started && s.Activity == records.Turn && (s.Tier == records.TierPod || s.Tier == records.TierHeld) {
 		return false, nil
+	}
+	if started {
+		if w, err := r.Records.MessageWaits(ctx, s.ID); err != nil {
+			return false, err
+		} else if w.Open {
+			return false, nil
+		}
 	}
 	// A scheduled routine's run that did not finish is not taken up again
 	// in its conversation: it failed, as its Job did when it ended in error,
@@ -185,20 +201,6 @@ func (r *Runner) revive(ctx context.Context, t Task) (bool, error) {
 	if started {
 		if reset, limited := message.LimitReset(s.TurnError, s.TurnFailed); limited && !reset.IsZero() && now.Before(reset.Add(time.Minute)) {
 			return false, nil
-		}
-	}
-	// How the pod of its failed turn went, put on record here if its
-	// supervisor said the pod was ending and the reconciler did not see
-	// it go (ADR new-oom-told). Its task's third kill for memory
-	// escalates the task at once, with the facts, instead of a wake.
-	var end PodEnd
-	if started {
-		var known bool
-		if s, end, known, err = r.notePodEnd(ctx, s); err != nil {
-			return false, err
-		}
-		if known && escalates(end) {
-			return true, r.escalateKills(ctx, t, s, end)
 		}
 	}
 	// After the last try, the wait before escalating is the last one's.
@@ -368,6 +370,14 @@ func (r *Runner) reviveWaiting(ctx context.Context, t Task) (bool, error) {
 		return false, nil
 	}
 	s, ok, err := r.Records.Session(ctx, t.Sessions[len(t.Sessions)-1])
+	if err == nil && ok && s.Ended.IsZero() && t.Routine == "" {
+		// A third kill for memory escalates a task waiting on something of
+		// its own as well (ADR new-oom-told): the note that would have
+		// woken its session is not sent.
+		if _, _, did, err := r.killsFirst(ctx, t, s); did || err != nil {
+			return did, err
+		}
+	}
 	if err != nil || !ok || !s.Ended.IsZero() || s.Profile.Harness == "" || !s.TurnFailed.IsZero() ||
 		s.Tier == records.TierPod || s.Tier == records.TierHeld || s.Cut != "" || s.Attached != nil || s.FollowUp != nil {
 		return false, err

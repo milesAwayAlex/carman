@@ -956,8 +956,8 @@ func TestOOM_TheNoticeOfAFailedSessionJobSaysItIsWokenAgain(t *testing.T) {
 		t.Fatalf("withheld %+v", w)
 	}
 	for _, want := range []string{"exit code 137, OOMKilled, killed for its memory at its limit of 8Gi.", "It ran a pod of session " + sid,
-		"wakes it again in a new pod on its conversation within a few minutes, and tells it why its pod ended and not to run the same command again as it was",
-		"a third memory kill in one task escalates the task to you instead of waking it"} {
+		"wakes it again in a new pod on its conversation (a few minutes after the pod is found gone, later on a later try) and tells it why its pod ended and not to run the same command again as it was",
+		"at its task's third memory kill the task is escalated to you instead, with the facts"} {
 		if !strings.Contains(w[0].Text, want) {
 			t.Errorf("the kill's notice does not say %q: %s", want, w[0].Text)
 		}

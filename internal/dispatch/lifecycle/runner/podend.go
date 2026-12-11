@@ -160,6 +160,11 @@ func (r *Runner) notePodEnd(ctx context.Context, s Session) (Session, PodEnd, bo
 	if e, ok := records.PodEndOf(s, s.TurnPod); ok || s.TurnPod == "" {
 		return s, e, ok, nil
 	}
+	// Its turn failed in a pod that still runs it (the model's error): no
+	// end to read.
+	if s.Pod == s.TurnPod && (s.Tier == records.TierPod || s.Tier == records.TierHeld) {
+		return s, PodEnd{}, false, nil
+	}
 	e, ok, err := r.podEnd(ctx, s.TurnPod)
 	if err != nil || !ok {
 		return s, e, false, err
@@ -294,17 +299,42 @@ func (r *Runner) escalateKills(ctx context.Context, t Task, s Session, e PodEnd)
 	if err != nil {
 		return err
 	}
-	if _, err := r.Records.SessionEvent(ctx, s.ID, "pod.end.escalated", map[string]any{"pod": e.Pod, "nth": e.Nth}, func(x *Session) error {
+	// Escalated first, then marked: an escalation that failed is tried
+	// again at the next pass; a mark that failed after it, on a task set
+	// open again, escalates it once more rather than not at all.
+	if err := r.escalate(ctx, t, s, killsEscalation(s, e, before)); err != nil {
+		return err
+	}
+	_, err = r.Records.SessionEvent(ctx, s.ID, "pod.end.escalated", map[string]any{"pod": e.Pod, "nth": e.Nth}, func(x *Session) error {
 		for i := range x.PodEnds {
 			if x.PodEnds[i].Pod == e.Pod {
 				x.PodEnds[i].Escalated = true
 			}
 		}
 		return nil
-	}); err != nil {
-		return err
+	})
+	return err
+}
+
+// killsFirst escalates the task of a session whose failed turn's pod was
+// its task's third kill for memory (ADR new-oom-told), before anything
+// else Revive would do: a wake, a try, or holding off for a turn that
+// runs. It says whether it did. How the pod ended is put on record here
+// when its supervisor said it was ending and the reconciler did not see
+// it go; a failure to read it leaves the end unknown, and the session is
+// woken as before.
+func (r *Runner) killsFirst(ctx context.Context, t Task, s Session) (Session, PodEnd, bool, error) {
+	if s.TurnFailed.IsZero() || s.Profile.Harness == "" {
+		return s, PodEnd{}, false, nil
 	}
-	return r.escalate(ctx, t, s, killsEscalation(s, e, before))
+	ns, end, known, err := r.notePodEnd(ctx, s)
+	if err != nil {
+		return s, PodEnd{}, false, nil
+	}
+	if known && escalates(end) {
+		return ns, end, true, r.escalateKills(ctx, t, ns, end)
+	}
+	return ns, end, false, nil
 }
 
 // escalates says whether a pod's end escalates its task instead of a wake.

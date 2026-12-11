@@ -270,6 +270,9 @@ type Runner struct {
 	// pass does not tell them again; by session, the commands told of.
 	toldMu    sync.Mutex
 	toldEnded map[string]string
+	// gone are when Reconcile first found a session's pod gone, its Job's
+	// end not yet in the log (ADR new-oom-told); by session.
+	gone map[string]goneAt
 }
 
 func (r *Runner) now() time.Time {

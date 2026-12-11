@@ -616,10 +616,10 @@ func sessionWords(j kube.JobEnded) string {
 	}
 	memory := ""
 	if j.Why != nil && j.Why.Killed == "memory" {
-		memory = " and not to run the same command again as it was; a third memory kill in one task escalates the task to you instead of waking it"
+		memory = " and not to run the same command again as it was; at its task's third memory kill the task is escalated to you instead, with the facts"
 	}
 	return fmt.Sprintf(" It ran a pod of session %s. If the session was in a turn or had commands running, the dispatcher wakes it again in a new pod "+
-		"on its conversation within a few minutes, and tells it why its pod ended%s.", j.Session, memory)
+		"on its conversation (a few minutes after the pod is found gone, later on a later try) and tells it why its pod ended%s.", j.Session, memory)
 }
 
 // Compose gives the notice an event calls for, if any.

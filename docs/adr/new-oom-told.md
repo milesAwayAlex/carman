@@ -55,8 +55,9 @@ when it went. Those come from the build slots' log (ADR 0133): each
 A kill for memory is numbered among its task's kills, counted over all
 of the task's sessions (`Nth`). The failed turn keeps the pod it ran in
 (`TurnPod`). The Job ends seconds after its pod, so the reconciler waits
-for its end up to `PodEndWait` (3 minutes after the session's record last
-changed) and then goes on without it, as before.
+for its end up to `PodEndWait` (3 minutes after it first found the pod
+gone) and then goes on without it, as before. The same end read again
+keeps its number and its escalation.
 
 A pod whose supervisor said it was ending (an eviction with its grace)
 is not seen by the reconciler; Revive, before it wakes the session, looks
@@ -94,20 +95,26 @@ session**, at once, with the facts: the limit, the times of the three
 kills, the heavy commands, and what the session keeps. Its kill is marked
 escalated, so that the owner who sets the task open has the session woken,
 told of the kill, and a fourth kill escalates again. A third kill while
-the session was between turns (its note would have woken it) is escalated
-by the reconciler, and the note is not sent.
+the session was between turns is put on record as a failed turn ("its pod
+was killed for memory between turns") and the note is not sent, so that
+Revive escalates it the same way and wakes it, told, when the owner sets
+the task open. A task waiting on something of its own is escalated at its
+third kill as well. A failure to escalate is tried again at the next pass.
 
 **Revive sends no further try, and does not escalate, while the revived
-session is in a turn** (its record on a pod, in a turn). The failed-turn
-mark stays until a turn ends well, as before; if the revived turn fails,
-the tries go on from where they were.
+session is in a turn** (its record on a pod, in a turn), **or while a wake
+of it is on its way** (the note of its commands waiting for room or a
+place). The failed-turn mark stays until a turn ends well, as before; if
+the revived turn fails, the tries go on from where they were. A turn that
+never ends is so no longer caught by Revive's tries.
 
 **The owner's notice of a failed session Job says what follows**: for a
 kill for memory, the limit ("killed for its memory at its limit of 8Gi");
 for an eviction, that the node ran short; and that, if the session was in
-a turn or had commands running, the dispatcher wakes it again within a few
-minutes and tells it why its pod ended (and, for memory, not to run the
-same command again, and that a third kill escalates the task). A scheduled
+a turn or had commands running, the dispatcher wakes it again (a few
+minutes after the pod is found gone, later on a later try) and tells it why
+its pod ended (and, for memory, not to run the same command again, and
+that at the task's third kill the task is escalated instead). A scheduled
 routine's run is said not to be woken again: its run is failed, and the
 next starts afresh.
 
@@ -119,10 +126,11 @@ next starts afresh.
 - The count is per task and is not reset by a turn that ends well, unlike
   the tries. It is kept on the sessions' records (the latest ten ends of
   each), so a hand-over carries it.
-- Revive reads the latest 500 Jobs' ends for a failed turn whose pod's end
-  is not on record, at most once a minute per such session. A failed turn
-  of the model's API (its pod alive) finds no failed Job and is told as
-  before.
+- Revive reads the latest 500 Jobs' ends for a failed turn whose pod has
+  gone and whose end is not on record, at most once a minute per such
+  session; a turn that failed in a pod that still runs it (the model's
+  error) is not looked up. When the log cannot be read the session is woken
+  as before.
 - The heavy commands are known only where the build slots are on or in
   mode record and the command goes through their wrapper. With the slots
   off, the message says that none was held.

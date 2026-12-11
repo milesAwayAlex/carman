@@ -431,6 +431,16 @@ func PodEndOf(s Session, pod string) (PodEnd, bool) {
 // AddPodEnd puts a pod's end on the session's record, in place of one of
 // the same pod, keeping the latest MaxPodEnds.
 func AddPodEnd(s *Session, e PodEnd) {
+	// One on record already keeps its place among the kills and its
+	// escalation: the same end read again is not a new kill.
+	for _, x := range s.PodEnds {
+		if x.Pod == e.Pod && x.Cause == e.Cause {
+			e.Escalated = e.Escalated || x.Escalated
+			if x.Nth > 0 {
+				e.Nth = x.Nth
+			}
+		}
+	}
 	s.PodEnds = slices.DeleteFunc(s.PodEnds, func(x PodEnd) bool { return x.Pod == e.Pod })
 	s.PodEnds = append(s.PodEnds, e)
 	if n := len(s.PodEnds); n > MaxPodEnds {
