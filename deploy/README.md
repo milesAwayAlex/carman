@@ -779,10 +779,31 @@ label `made-by/pod-uid` and the annotations `made-by/user` and
 `made-by/pod`, written by the API server from the credential that made it
 (on a cluster that serves MutatingAdmissionPolicy v1, Kubernetes 1.36).
 The dispatcher says whose each object is (`scripts/deploy.sh CONTEXT
-dispatch log --type sandbox.owners`), and tells you once of what has no
-owner or was left by a task that finished over two hours ago
+dispatch log --type sandbox.owners`), and tells you once of what it has
+seen with no owner for half an hour (`dispatcher.sandbox.unownedAfter`)
+or was left by a task that finished over two hours ago
 (`sandbox.orphan`), in one notice per pass with a line for each owner. It
-deletes nothing. A session finishing its task is
+deletes nothing. It watches the installation's own namespace too.
+
+What you make by hand from your machine, there or in the sandbox (a
+probe, a measurement), says so with the label `made-by/place`, naming
+your machine's place (`dispatcher.host.place`, `host` unless you changed
+it); it is then yours, and never told, for as long as the installation
+has the place. A probe that is gone within the half hour is never told
+either way. The check scripts label the pods they make so
+(`DISPATCHER_PLACE`, else `host`); by hand:
+
+    kubectl --context CONTEXT -n NAMESPACE run capacity-probe --restart=Never \
+        --labels made-by/place=host --image IMAGE -- COMMAND
+
+Only your own credentials may write the label: list their usernames, as
+`kubectl auth whoami` gives them, in `dispatcher.host.users`
+(`deploy/values/local.yaml` lists k3s's admin certificate,
+`system:admin`). Anyone else's request (an agent's) that puts it on,
+changes or drops it is refused in the installation's namespace, and in
+the sandbox has it written empty, or as it was (ADR 0130 section 5).
+
+A session finishing its task is
 shown what its task left there; to keep something on purpose, annotate it
 `sandbox/keep='WHY'`. After a deploy, `scripts/check-sandbox-makers.sh
 sandbox` (from an agent's pod) checks the makers are written.

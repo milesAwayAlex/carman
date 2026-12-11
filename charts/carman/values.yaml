@@ -160,14 +160,21 @@ dispatcher:
   # sandbox's workloads, pods, services and claims and its own namespace's
   # pods, says who owns each (the chart, a session and its task, a run, the
   # agent whose pod made it), records it as sandbox.owners when that
-  # changes, and tells the owner once of what has no owner, or whose owner
-  # (its task, its session) ended more than `orphanAfter` ago
-  # (sandbox.orphan). Nothing is deleted. Reads the sandbox through a Role
-  # there.
+  # changes, and tells the owner once of what it has seen with no owner for
+  # `unownedAfter`, or whose owner (its task, its session) ended more than
+  # `orphanAfter` ago (sandbox.orphan). Nothing is deleted. Reads the
+  # sandbox through a Role there.
   sandbox:
     enabled: true
     every: 5m
     orphanAfter: 2h
+    # How long an object is seen with no owner before it is told: a probe
+    # run by hand for a few minutes (a measurement from the owner's
+    # machine) ends before it and is never told. What is made by hand and
+    # is to stay says so with the label made-by/place=PLACE
+    # (`dispatcher.host.place`), and is the place's while the installation
+    # has it (ADR 0130).
+    unownedAfter: 30m
   # What the node's pods use (ADR 0132): with enabled, the
   # dispatcher reads every node's kubelet stats summary every `every` (as
   # the disk watch does, with the same ClusterRole) and keeps each pod's
@@ -387,6 +394,15 @@ dispatcher:
   host:
     place: host
     writtenBy: []
+    # The Kubernetes usernames of the owner's own credentials, as
+    # `kubectl auth whoami` gives them on his machine (k3s's admin
+    # certificate: system:admin). Only a request by one of them may put the
+    # label made-by/place on what is made in the sandbox or the
+    # installation's namespace, or change it: in the sandbox the makers'
+    # policy writes it empty for anyone else, in the installation's
+    # namespace a policy refuses it (agent.sandbox.makers; ADR 0130 section
+    # 5). Empty: nobody may, and nothing is the place's.
+    users: []
   resources:
     requests: {cpu: 10m, memory: 32Mi}
     limits: {memory: 256Mi}

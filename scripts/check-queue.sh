@@ -61,7 +61,7 @@ apiVersion: v1
 kind: Pod
 metadata:
   name: ${pre}caller
-  labels: {trial: "$name", app: "${pre}caller", agent: "caller", app.kubernetes.io/component: agent}
+  labels: {made-by/place: "${DISPATCHER_PLACE:-host}", trial: "$name", app: "${pre}caller", agent: "caller", app.kubernetes.io/component: agent}
 spec:
   containers:
     - name: main

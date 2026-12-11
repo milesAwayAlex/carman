@@ -4,7 +4,9 @@
 # a Deployment made with labels and annotations that name another maker
 # carry, as the API server answers a server dry run, the caller's own: its
 # pod's UID and name, its account and its username, as `kubectl auth
-# whoami` gives them. A config map made as an agent makes one, with no
+# whoami` gives them; a label made-by/place the caller wrote is kept only
+# where the caller is the owner's (an agent's comes back empty). A config
+# map made as an agent makes one, with no
 # label of its own, is admitted and carries its maker: a fault of the
 # mutating policy, whose failure policy is Fail, refuses it (the cluster
 # keeps no type check of a mutating policy to read). An update of an
@@ -118,6 +120,22 @@ if out="$("${k[@]}" create configmap "makers-$id-plain" --from-literal=a=b --dry
     check "a config map made with no label of its own is admitted and carries its maker" "$(maker <<<"$out")" "$uid|$account|$user|$pod|<none>"
 else
     check "a config map made with no label of its own is admitted" "$(tr '\n' ' ' <"$errf")" admitted
+fi
+
+# The label made-by/place is the owner's own credentials' alone
+# (dispatcher.host.users, ADR 0130 section 5): an agent's comes back
+# empty. From a credential that is no pod's (the owner's), what comes back
+# is said, not checked: the list is the chart's.
+placed="$(printf 'apiVersion: v1\nkind: ConfigMap\nmetadata: {name: makers-%s-place, labels: {made-by/place: forged}}\ndata: {a: b}\n' "$id")"
+if out="$("${k[@]}" create --dry-run=server -o json -f - <<<"$placed" 2>"$errf")"; then
+    got="$(python3 -c 'import json, sys; print((json.load(sys.stdin)["metadata"].get("labels") or {}).get("made-by/place", "<none>"))' <<<"$out")"
+    if [ -n "$uid" ]; then
+        check "a config map an agent labels made-by/place carries it empty" "$got" ""
+    else
+        echo "note  a config map $user labels made-by/place=forged carries made-by/place=$got (forged where $user is in dispatcher.host.users, else empty)"
+    fi
+else
+    check "a config map labelled made-by/place is admitted" "$(tr '\n' ' ' <"$errf")" admitted
 fi
 
 # An object made before the policies (no made-by/pod-uid at all), updated

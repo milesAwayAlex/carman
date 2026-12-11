@@ -701,7 +701,7 @@ kind: Pod
 metadata:
   name: ${pre}definition-reader
   namespace: $namespace
-  labels: {trial: "$name"}
+  labels: {made-by/place: "${DISPATCHER_PLACE:-host}", trial: "$name"}
 spec:
   restartPolicy: Never
   containers:

@@ -67,7 +67,7 @@ apiVersion: v1
 kind: Pod
 metadata:
   name: ${pre}$1
-  labels: {trial: "$name", app: "${pre}$1", agent: "$2"}
+  labels: {made-by/place: "${DISPATCHER_PLACE:-host}", trial: "$name", app: "${pre}$1", agent: "$2"}
 spec:
   containers:
     - name: main

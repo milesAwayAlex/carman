@@ -272,7 +272,7 @@ EOF
 "${kube[@]}" apply -f - >/dev/null <<EOF
 apiVersion: v1
 kind: Pod
-metadata: {name: ${pre}lead-repo, labels: {trial: "$name", app: ${pre}lead-repo}}
+metadata: {name: ${pre}lead-repo, labels: {made-by/place: "${DISPATCHER_PLACE:-host}", trial: "$name", app: ${pre}lead-repo}}
 spec:
   securityContext: {runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001, fsGroup: 10001}
   containers:
@@ -370,7 +370,7 @@ for n in json.load(sys.stdin):
     "${kube[@]}" apply -f - >/dev/null <<EOF
 apiVersion: v1
 kind: Pod
-metadata: {name: ${pre}lead-reader, labels: {trial: "$name"}}
+metadata: {name: ${pre}lead-reader, labels: {made-by/place: "${DISPATCHER_PLACE:-host}", trial: "$name"}}
 spec:
   securityContext: {runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001, fsGroup: 10001}
   containers:
