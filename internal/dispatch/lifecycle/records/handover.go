@@ -785,7 +785,7 @@ func heldOver(t Task) bool {
 // hand-over, in the transaction, and gives its id; when the agent has no
 // room it starts none, and the task waits for room (StartHeld continues
 // it), the hand-over still open. It takes its place in its agent's order
-// of waits for room (ADR new-room-order), among waiting (its agent's
+// of waits for room (ADR 0145), among waiting (its agent's
 // tasks, read before the transaction): a task that waits for room
 // already from when it began to, any other (held at a limit, or for its
 // storage, until now) as a wait that begins now.

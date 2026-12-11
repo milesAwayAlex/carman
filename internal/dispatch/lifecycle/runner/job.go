@@ -60,7 +60,7 @@ func (r *Runner) Amend(ctx context.Context, a dispatch.Attempt, job map[string]a
 	// person's, who waits at his terminal (ADR 0104); nor an owner's
 	// conversation's, which is not counted there (ADR 0118).
 	// It takes its place in its agent's order of waits for room, from
-	// when it was first held (ADR new-room-order).
+	// when it was first held (ADR 0145).
 	if kind == Woken && !s.Profile.Attended && s.Tier != records.TierPod && s.Tier != records.TierHeld && !records.WrappingUp(s) {
 		if err := r.Records.WakeRoom(ctx, id); err != nil {
 			return fmt.Errorf("session %s: %w", id, err)

@@ -113,7 +113,7 @@ func TestR7_ARoomWaitIsToldToTheSession(t *testing.T) {
 }
 
 // A wake that comes as a place frees, while a task of its agent waited
-// for room before it, waits behind that task (ADR new-room-order): the
+// for room before it, waits behind that task (ADR 0145): the
 // pool's retry of the wake each second does not take the place ahead of
 // the minute's StartHeld. Held, it keeps its own place before tasks made
 // after it.

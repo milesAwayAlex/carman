@@ -189,7 +189,7 @@ func startRule(messages *message.Service, l *records.Service) {
 
 // runLifecycle does the lifecycle records' work every so often, and
 // starts tasks waiting for room at once when a start or wake found room
-// that they wait for (s.Kicks; ADR new-room-order).
+// that they wait for (s.Kicks; ADR 0145).
 func runLifecycle(ctx context.Context, s *records.Service, log records.UsageLog, logger *slog.Logger, every time.Duration) {
 	t := time.NewTicker(every)
 	defer t.Stop()

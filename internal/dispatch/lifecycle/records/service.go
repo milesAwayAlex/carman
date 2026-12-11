@@ -656,7 +656,7 @@ func (s *Service) begin(ctx context.Context, t Task) bool {
 
 // StartHeld starts the tasks whose session waits for room while their
 // agents have room, each agent's in its order of waits for room (ADR
-// new-room-order), and gives how many it started. A held wake of a
+// 0145), and gives how many it started. A held wake of a
 // session before them keeps its place: they wait behind it.
 func (s *Service) StartHeld(ctx context.Context) (int, error) {
 	if s.Starter == nil {
@@ -1603,7 +1603,7 @@ func (s *Service) setState(ctx context.Context, a actor, id, state, waits string
 func (s *Service) StartSession(ctx context.Context, task string, p Profile) (Session, error) {
 	var out Session
 	// A task's first session takes its place in its agent's order of
-	// waits for room (ADR new-room-order); a later one (a hand-over's)
+	// waits for room (ADR 0145); a later one (a hand-over's)
 	// takes its task's own.
 	var waiting []Task
 	if t, ok, err := s.Store.Task(ctx, task); err != nil {

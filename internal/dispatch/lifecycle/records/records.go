@@ -190,7 +190,7 @@ type Task struct {
 	HeldBy string `json:"held_by,omitempty"`
 	// RoomSince is when the session that takes it over after a hand-over
 	// began waiting for room, while it waits: its place in its agent's
-	// order of waits for room (ADR new-room-order). A first session's
+	// order of waits for room (ADR 0145). A first session's
 	// wait begins at the task's making.
 	RoomSince time.Time `json:"room_since,omitzero"`
 	// Asked is when its session last asked for more (Ask), cleared when
@@ -359,7 +359,7 @@ type Session struct {
 	RoomSince time.Time `json:"room_since,omitzero"`
 	// RoomTried is when its wake held for room was last tried, put on
 	// the record every half minute or so: a held wake not tried for two
-	// minutes keeps no place before later waits (ADR new-room-order);
+	// minutes keeps no place before later waits (ADR 0145);
 	// zero once it started.
 	RoomTried time.Time `json:"room_tried,omitzero"`
 	// DiskSince is when its start or wake was first held for disk (a

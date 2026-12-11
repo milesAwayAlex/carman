@@ -10,7 +10,7 @@ import (
 )
 
 // The order of an agent's waits for room among its sessions with a pod
-// (sessions.maxLive; ADR new-room-order). One order an agent: its tasks
+// (sessions.maxLive; ADR 0145). One order an agent: its tasks
 // whose session waits for room (a first start, or the session that takes
 // a task over after a hand-over) and its sessions whose wake is held for
 // room, each from when it began waiting. A start or wake takes room only

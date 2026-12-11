@@ -1,4 +1,4 @@
-# new-room-order: An agent's waits for room are served in the order they began, wakes and new tasks alike
+# 0145: An agent's waits for room are served in the order they began, wakes and new tasks alike
 
 Status: Proposed (2026-12-11). Amends ADR 0099 ("Limits on what sessions
 make": tasks waiting for room started oldest first each minute) and ADR

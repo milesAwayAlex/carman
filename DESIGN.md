@@ -995,7 +995,7 @@ the pool), or held for disk, keeps no place from later waits, waiting
 from its next try; a hand-over's next
 session keeps its task's place, and a compaction, a wrap-up turn, a
 person's wake and an owner's conversation are not held (ADR
-new-room-order); past the first a child is refused with how to go on, and
+0145); past the first a child is refused with how to go on, and
 the owner or the parent's session raises one task's), one child on the
 strongest model a task to decide what its session could not after
 gathering data (`sessions.hardChildren`, `--decide`; it decides or

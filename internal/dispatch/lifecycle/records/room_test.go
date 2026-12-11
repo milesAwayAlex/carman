@@ -15,7 +15,7 @@ func leavePod(t *testing.T, s *Service, id string) {
 }
 
 // The waits for room of one agent are served in the order they began
-// (ADR new-room-order): a task made when a place has just freed, before
+// (ADR 0145): a task made when a place has just freed, before
 // the minute's StartHeld came, waits behind the tasks that waited before
 // it, and is not started ahead of them; StartHeld is asked for at once.
 func TestR7NewTasksWaitBehindTheTasksThatWaitedForRoomFirst(t *testing.T) {
