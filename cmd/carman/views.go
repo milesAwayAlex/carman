@@ -384,6 +384,9 @@ func looked(ctx context.Context, c config, s session, out io.Writer) {
 			fmt.Fprintf(out, "carman go: %d unread from %s stay unread: %v\n", s.ForOwner, s.By(), err)
 		} else if s.unseen() {
 			fmt.Fprintf(out, "carman go: that you went to %s is not recorded, and the list goes on saying not seen: %v\n", s.By(), err)
+		} else if s.judged() && s.NotHis != "" {
+			// Another opened it: unrecorded, his visit leaves it not his.
+			fmt.Fprintf(out, "carman go: that you went to %s is not recorded, and the list goes on saying not yours and does not mark it: %v\n", s.By(), err)
 		}
 		return
 	}

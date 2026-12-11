@@ -297,7 +297,8 @@ waiting on him.
   counted. The dispatcher says it, to the owner and his machine, as
   `not_his` on an idle session's peer (why: who opened it); the
   lifecycle clears it on his conversations. A client that is not told
-  judges as before.
+  judges as before. Going to one without the owner's token records no
+  visit, and `carman go` says the list goes on saying `not yours`.
 - Where who opened it is not known (opened before openers were
   recorded, on 2026-12-05; nobody said; no longer on record) it is his:
   hiding a session of his is worse than one mark too many. Every session

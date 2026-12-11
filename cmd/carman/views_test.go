@@ -366,3 +366,23 @@ func TestR2GoingToASessionReadsThemBehindOthers(t *testing.T) {
 		t.Errorf("a count with nothing to mark: %q", out.String())
 	}
 }
+
+// TestR2GoNotRecordedSaysNotYours: without the owner's token a visit is
+// not recorded; going to a session another opened then says the list goes
+// on calling it not yours, as it says not seen of one of his.
+func TestR2GoNotRecordedSaysNotYours(t *testing.T) {
+	now := time.Now()
+	s := session{ID: "abcd", Agent: "platform", Name: "loop", Latest: true, Running: true, State: "idle", Mode: "interactive", Told: true,
+		Finished: now.Add(-time.Minute), NotHis: "opened by pod agent-platform-0, no session said"}
+	var out bytes.Buffer
+	looked(context.Background(), config{}, s, &out)
+	if !strings.Contains(out.String(), "platform/loop is not recorded, and the list goes on saying not yours") {
+		t.Errorf("not another's: %q", out.String())
+	}
+	out.Reset()
+	s.NotHis = ""
+	looked(context.Background(), config{}, s, &out)
+	if !strings.Contains(out.String(), "goes on saying not seen") {
+		t.Errorf("his: %q", out.String())
+	}
+}
