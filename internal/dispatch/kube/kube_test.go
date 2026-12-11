@@ -566,3 +566,36 @@ func TestR6_ASelectorIsLabelsTheDispatcherCanPutOn(t *testing.T) {
 		t.Errorf("the selector's labels: %v", l)
 	}
 }
+
+// TestOOM_ASessionsJobEndSaysItsSessionAndMemoryLimit: the end of a
+// lifecycle session's Job names the session (its labels) and, when it
+// failed, its container's memory limit, what a kill for memory was at
+// (ADR 0140).
+func TestOOM_ASessionsJobEndSaysItsSessionAndMemoryLimit(t *testing.T) {
+	f, c := newFakeAPI(t)
+	job := endedJob("lifecycle-start-s1-1", "u9", "failed", map[string]any{
+		AnnotationTask: "lifecycle-start/s1", AnnotationAttempt: "lifecycle-start/s1#1", AnnotationClass: "agent-lead"})
+	dig(job, "metadata").(map[string]any)["labels"] = map[string]any{LabelSession: "0f2b9a6e-1c1d-4e55-9a77-2f4c8d1e0b31", LabelLifecycle: "session"}
+	f.jobs["lifecycle-start-s1-1"] = job
+	f.pods = []any{map[string]any{"metadata": map[string]any{"name": "lifecycle-start-s1-1-abc", "labels": map[string]any{"job-name": "lifecycle-start-s1-1"},
+		"creationTimestamp": "2026-11-24T10:00:01Z"},
+		"spec": map[string]any{"containers": []any{
+			map[string]any{"name": "sidecar", "resources": map[string]any{"limits": map[string]any{"memory": "64Mi"}}},
+			map[string]any{"name": "agent", "resources": map[string]any{"limits": map[string]any{"memory": "8Gi", "cpu": "4"}}}}},
+		"status": map[string]any{"containerStatuses": []any{map[string]any{"name": "agent", "state": map[string]any{"terminated": map[string]any{
+			"exitCode": 137, "reason": "OOMKilled"}}}}}}}
+	var l log
+	w := &Watcher{Client: c, Emit: l.emit, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	if _, err := w.Sync(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	var ended JobEnded
+	for _, e := range l.all() {
+		if e.Type == TypeJobEnded {
+			json.Unmarshal(e.Data, &ended)
+		}
+	}
+	if ended.Session != "0f2b9a6e-1c1d-4e55-9a77-2f4c8d1e0b31" || ended.Why == nil || ended.Why.Killed != "memory" || ended.Why.MemoryLimit != "8Gi" {
+		t.Fatalf("the Job's end: %+v, why %+v", ended, ended.Why)
+	}
+}
