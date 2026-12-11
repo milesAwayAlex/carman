@@ -330,7 +330,9 @@ func (s *Supervisor) Run(ctx context.Context) error {
 	}
 	set, err := s.Harness.Setup(ctx)
 	if err != nil {
-		s.report(ctx, runner.Report{Kind: runner.KindFailed, Reason: "set-up: " + err.Error()})
+		// Kills for memory found during it are held for the pod's report,
+		// which will not come: the failure says them.
+		s.report(ctx, runner.Report{Kind: runner.KindFailed, Reason: "set-up: " + err.Error() + s.earlyKillWords()})
 		return err
 	}
 	flags := set.Flags

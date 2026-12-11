@@ -745,9 +745,10 @@ line that holds a credential is kept as its program. Where
 does not watch and its log says why. A read costs about 0.1 ms with ten
 processes in the container and 1.6 ms with 160. The build-slot wrapper,
 in mode `on`, adds one line to stderr when its command failed while
-`oom_kill` rose: killed for memory where it ended by signal 9 (or 137),
-failed while the kernel killed in the pod where it ended otherwise (a
-package manager's own code). `scripts/check-oom.sh CONTEXT`
+`oom_kill` rose: killed for memory where it ended by signal 9 (or 137);
+where it ended otherwise (a package manager's own code), as a
+possibility, pointing to the supervisor's message, since `oom_kill`
+counts every process of the pod. `scripts/check-oom.sh CONTEXT`
 tries the node: a 256Mi pod whose shell starts a child that allocates past
 it passes when the child is killed, the shell lives, and `memory.events`
 says `oom_kill 1`, `oom_group_kill 0`; it fails naming the missing

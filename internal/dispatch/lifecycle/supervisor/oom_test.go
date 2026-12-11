@@ -116,6 +116,42 @@ func TestR10_KillsInAMinuteAreToldTogether(t *testing.T) {
 	}
 }
 
+// TestR10_AFlushAsTheGapsTimerFiresTellsTheHeldKillOnce: the pod's end
+// and the gap's timer at about the same moment tell the held kill once,
+// whichever comes first.
+func TestR10_AFlushAsTheGapsTimerFiresTellsTheHeldKillOnce(t *testing.T) {
+	old := tellGap
+	t.Cleanup(func() { tellGap = old })
+	for i := range 40 {
+		tellGap = time.Duration(1+i%5) * time.Millisecond
+		s, d, _ := newSupervisor(t, runner.Woken)
+		s.oomReady()
+		s.MemoryKilled(aKill(time.Now(), 1))
+		waitTold(t, d, 1)
+		s.MemoryKilled(aKill(time.Now(), 1)) // held for the gap
+		time.Sleep(time.Duration(i%7) * 500 * time.Microsecond)
+		s.flushKills(time.Now().Add(2 * time.Second))
+		time.Sleep(10 * time.Millisecond) // a timer that fired late finds nothing
+		if n := len(d.told()); n != 2 {
+			t.Fatalf("try %d: told %d, want 2", i, n)
+		}
+	}
+}
+
+// TestR10_ASetUpThatFailedSaysTheKillsDuringIt: kills held for the pod's
+// report, which a failed set-up never makes, are said in the failure.
+func TestR10_ASetUpThatFailedSaysTheKillsDuringIt(t *testing.T) {
+	s, _, _ := newSupervisor(t, runner.Woken)
+	if w := s.earlyKillWords(); w != "" {
+		t.Fatalf("no kill: %q", w)
+	}
+	s.MemoryKilled(aKill(time.Date(2026, 12, 10, 8, 45, 28, 0, time.UTC), 2))
+	if w := s.earlyKillWords(); !strings.Contains(w, "the kernel killed 2 process(es) for memory during it (the pod reached its memory limit of 8.0 GiB") ||
+		!strings.Contains(w, "most likely `node tsc -p tsconfig.json`") {
+		t.Fatalf("held kills: %q", w)
+	}
+}
+
 func countKind(d *fakeD, kind string) int {
 	n := 0
 	for _, k := range d.kinds() {

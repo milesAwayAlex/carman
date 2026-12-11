@@ -218,7 +218,11 @@ func cmdline(root string, pid int) (string, bool) {
 		}
 		s = "[" + strings.TrimSpace(string(c)) + "]"
 	}
-	if kind, found := secret.Find(s); found {
+	kind, found := secret.Find(s)
+	if !found {
+		kind, found = credentialArg(strings.Fields(s))
+	}
+	if found {
 		prog, _, _ := strings.Cut(s, " ")
 		if _, again := secret.Find(prog); again {
 			prog = "a command"
@@ -229,6 +233,26 @@ func cmdline(root string, pid int) (string, bool) {
 		s = string(r[:cmdMax-1]) + "…"
 	}
 	return s, true
+}
+
+// credentialFlags take a credential as their value, the next argument or
+// after "=".
+var credentialFlags = []string{"--password", "--passwd", "--pass", "--token", "--secret", "--api-key", "--apikey", "--auth", "--client-secret"}
+
+// credentialArg says whether a command line passes a credential as an
+// argument, in the forms secret.Find does not see: a flag of
+// credentialFlags with its value, and curl's -u USER:PASSWORD.
+func credentialArg(args []string) (string, bool) {
+	for i, a := range args {
+		name, value, eq := strings.Cut(strings.ToLower(a), "=")
+		if slices.Contains(credentialFlags, name) && (eq && value != "" || !eq && i+1 < len(args)) {
+			return "a credential passed as " + name, true
+		}
+		if (a == "-u" || a == "--user") && i+1 < len(args) && strings.Contains(args[i+1], ":") {
+			return "a user's password", true
+		}
+	}
+	return "", false
 }
 
 // alive says whether pid is still under root.
