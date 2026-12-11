@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -121,6 +122,31 @@ func (w *sessionRunning) wire(work context.Context, rec *records.Service, starte
 		Escalate: func(ctx context.Context, task, why string) error {
 			_, err := rec.SetStateAs(ctx, "dispatcher", task, records.Escalated, why)
 			return err
+		},
+		// How a session's pod ended (ADR 0140): the latest Jobs'
+		// ends, and the build slots' records, whose absence (no slots
+		// here) only leaves the heavy commands unsaid.
+		JobEnds: func(ctx context.Context) ([]kube.JobEnded, error) {
+			recs, err := d.Last(ctx, kube.TypeJobEnded, jobEndsRead)
+			if err != nil {
+				return nil, err
+			}
+			out := make([]kube.JobEnded, 0, len(recs))
+			for _, rc := range recs {
+				var j kube.JobEnded
+				if json.Unmarshal(rc.Data, &j) == nil {
+					out = append(out, j)
+				}
+			}
+			return out, nil
+		},
+		SlotRecords: func(ctx context.Context, since time.Time) ([]dispatch.Event, error) {
+			recs, err := d.Slots().Records(ctx, since)
+			if err != nil {
+				logger.Warn("the build slots' records were not read for a pod's end", "error", err)
+				return nil, nil
+			}
+			return recs, nil
 		}}
 	if agents != nil {
 		r.Class = func(ctx context.Context, agent string) (string, error) {
@@ -174,6 +200,9 @@ func (w *sessionRunning) wire(work context.Context, rec *records.Service, starte
 	logger.Info("running lifecycle sessions", "agents", w.cfg.Agents, "grace", w.cfg.Grace, "volume", w.cfg.VolumeSize, "cache", w.cfg.CacheClaim, "max_running", w.cfg.Running())
 	return r
 }
+
+// jobEndsRead is how many of the latest Jobs' ends are read for a pod's.
+const jobEndsRead = 500
 
 // errNotReady is not final: what asked is asked again.
 var errNotReady = fmt.Errorf("the session runner is not ready yet: %w", message.ErrRetry)

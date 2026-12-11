@@ -194,6 +194,10 @@ the Job's end is told to the owner as ended by the dispatcher, with the
 cause. A Job that fails of itself, its pod's own deadline included, is
 told as before; a Job the dispatcher deletes whole (a storage step's, a
 leftover) is gone before it can fail, and records no end.
+The notice of a failed Job that ran a lifecycle session's pod
+says why it ended (killed for memory at its limit, evicted) and that the
+session, if it was in a turn or had commands running, is woken again and
+told why; a scheduled run's, that it is not (ADR 0140, proposed).
 An agent named as a reader of the log reads who raised each notice, why
 and when (`dispatcher notices`); its words only where its own agent
 raised it or it is the dispatcher's about its own log, since a notice of
@@ -990,7 +994,14 @@ hot (a turn it was in, failed); the commands it had registered that ran are
 put on record as ended, and the session is told by a message, which wakes
 it, which commands ended (each with when it started) and that any other
 background work there is gone, its timed messages, watches and child tasks
-kept (ADR 0136, proposed); a message that waited for the pod's
+kept (ADR 0136, proposed). The reconciler takes why the pod went from its
+Job's end: killed for memory at its limit, evicted with the kubelet's words,
+or past its deadline, with the heavy commands it held build slots for, and
+a kill for memory numbered among its task's; it puts that on the session's
+record, and the session's wake (the note, or Revive's) says it, what is
+kept, and not to run the command again as it was but narrow it, bound it or
+leave it to CI, or escalate; the third kill for memory in a task escalates
+the task with the facts instead of a wake (ADR 0140, proposed); a message that waited for the pod's
 wake, which ended without giving it, is lost as the wake's own is, and the
 session woken again with it; a turn cut by its pod's end (a drain, the
 Job's deadline) while the session goes on is reported failed by the
@@ -1006,7 +1017,10 @@ withdraws the mark when the delete fails; the Job's failure that follows
 is recorded as ended by the dispatcher (below). The runner keeps open tasks going each
 minute: it begins one left with no session, starts again a first pod that
 never came, and wakes with a message a session whose last turn failed, three
-times at 2, 8 and 32 minutes, then escalates the task to the owner; a
+times at 2, 8 and 32 minutes, then escalates the task to the owner, and
+sends no further try, nor escalates, while the woken session is in a turn
+or a wake of it is on its way, for up to an hour with nothing heard of it,
+then escalates (ADR 0140); a
 session whose wake's pod ended before its turn, the message never handed
 over, is woken again the same way. A session whose turn ended well with its
 task still open, no child unfinished and nothing happening for 30 minutes

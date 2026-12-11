@@ -183,7 +183,7 @@ func (s *Service) followUp(ctx context.Context, task, by, msg string, charge boo
 			fu.Charged = charged.ID
 		}
 		ss.Ended, ss.EndReason, ss.HandoverAsked, ss.Cut = time.Time{}, "", nil, ""
-		ss.TurnFailed, ss.TurnError, ss.Retries, ss.RetriedAt = time.Time{}, "", 0, time.Time{}
+		ss.TurnFailed, ss.TurnError, ss.Retries, ss.RetriedAt, ss.TurnPod = time.Time{}, "", 0, time.Time{}, ""
 		ss.FollowUp = fu
 		ss.Resumed = &Resumed{At: now, By: by, Was: t.State, First: first, Budget: fu.Budget, From: ss.Tier}
 		ss.Changed = now

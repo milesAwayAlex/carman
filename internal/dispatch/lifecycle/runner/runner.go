@@ -250,6 +250,12 @@ type Runner struct {
 	// (when Revive gives up on it).
 	Tell     func(ctx context.Context, to, body string) error
 	Escalate func(ctx context.Context, task, why string) error
+	// JobEnds are the latest Jobs' ends in the dispatcher's log, and
+	// SlotRecords the build slots' events since a time: how a session's
+	// pod ended, and the heavy commands it held slots for (ADR
+	// 0140). Nil: not known.
+	JobEnds     func(ctx context.Context) ([]kube.JobEnded, error)
+	SlotRecords func(ctx context.Context, since time.Time) ([]dispatch.Event, error)
 	// Class is the class (the CronJob) that runs an agent; "agent-NAME"
 	// when nil.
 	Class func(ctx context.Context, agent string) (string, error)
@@ -264,6 +270,9 @@ type Runner struct {
 	// pass does not tell them again; by session, the commands told of.
 	toldMu    sync.Mutex
 	toldEnded map[string]string
+	// gone are when Reconcile first found a session's pod gone, its Job's
+	// end not yet in the log (ADR 0140); by session.
+	gone map[string]goneAt
 }
 
 func (r *Runner) now() time.Time {

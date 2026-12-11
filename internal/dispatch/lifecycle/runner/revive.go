@@ -233,6 +233,47 @@ func (r *Runner) revive(ctx context.Context, t Task) (bool, error) {
 	if started && s.TurnFailed.IsZero() {
 		return r.quiet(ctx, t, s, now)
 	}
+	// Its task's third kill for memory escalates it, with the facts,
+	// instead of a wake (ADR 0140).
+	var end PodEnd
+	if started && t.Routine == "" {
+		var did bool
+		if s, end, did, err = r.killsFirst(ctx, t, s); did || err != nil {
+			return did, err
+		}
+	}
+	// Woken again (by its last try, or by a note of what ended with its
+	// pod) and in a turn now, or a wake of it on its way: its failed-turn
+	// mark clears only when that turn ends well, and no further try is
+	// sent, nor the task escalated, meanwhile (ADR 0140).
+	// Held off no longer than HoldLimit with nothing heard of it: a turn
+	// that asks nothing of the model, or a wake that does not come, has
+	// its task escalated (review of ADR 0140, 3).
+	held := ""
+	if started && s.Activity == records.Turn && (s.Tier == records.TierPod || s.Tier == records.TierHeld) {
+		held = "it is in a turn that has asked nothing of the model"
+	} else if started {
+		if w, err := r.Records.MessageWaits(ctx, s.ID); err != nil {
+			return false, err
+		} else if w.Open {
+			held = "a wake of it, on its way, has not come"
+		}
+	}
+	if held != "" {
+		since := latest(s.TurnFailed, s.RetriedAt, s.LastRequest, s.LastWake)
+		// An owner's conversation may wait on the owner in its turn.
+		if now.Sub(since) < HoldLimit || t.Conversation() {
+			return false, nil
+		}
+		if t.Routine == "" {
+			woken := ""
+			if s.Retries > 0 {
+				woken = fmt.Sprintf(", it was woken again (try %d of %d),", s.Retries, Retries)
+			}
+			return true, r.escalate(ctx, t, s, fmt.Sprintf("session %s's last turn failed (%s)%s and %s since %s",
+				short(s.ID), s.TurnError, woken, held, clock(since)))
+		}
+	}
 	// A scheduled routine's run that did not finish is not taken up again
 	// in its conversation: it failed, as its Job did when it ended in error,
 	// and the next tick runs the routine again.
@@ -267,6 +308,9 @@ func (r *Runner) revive(ctx context.Context, t Task) (bool, error) {
 	why := "its first pod did not start"
 	if started {
 		why = "its last turn failed: " + s.TurnError
+		if end.Cause != "" {
+			why += " (" + end.Cause + ")"
+		}
 	}
 	if s.Retries >= Retries {
 		return true, r.escalate(ctx, t, s, fmt.Sprintf("session %s was woken %d times and %s", short(s.ID), s.Retries, why))
@@ -286,10 +330,26 @@ func (r *Runner) revive(ctx context.Context, t Task) (bool, error) {
 	if r.Tell == nil {
 		return true, errors.New("the runner has no way to tell a session")
 	}
-	body := fmt.Sprintf("The dispatcher: your last turn did not finish (%s). Go on with your task %s from where it stopped "+
-		"(try %d of %d). If it cannot go on, say so: dispatcher task state %s escalated 'WHY'.", s.TurnError, t.ID, s.Retries, Retries, t.ID)
-	return true, r.Tell(ctx, message.SessionAddress(s.ID), body)
+	return true, r.Tell(ctx, message.SessionAddress(s.ID), ReviveWords(t.ID, s, end))
 }
+
+// ReviveWords are the message that wakes a session whose last turn
+// failed: why, and for a pod that ended, how it ended and what to do
+// now (ADR 0140); then which try it is.
+func ReviveWords(taskID string, s Session, end PodEnd) string {
+	if words := PodEndWords(taskID, end); words != "" {
+		return fmt.Sprintf("The dispatcher: your last turn did not finish. %s Go on with your task %s from where it stopped (try %d of %d).",
+			words, taskID, s.Retries, Retries)
+	}
+	return fmt.Sprintf("The dispatcher: your last turn did not finish (%s). Go on with your task %s from where it stopped "+
+		"(try %d of %d). If it cannot go on, say so: dispatcher task state %s escalated 'WHY'.", s.TurnError, taskID, s.Retries, Retries, taskID)
+}
+
+// HoldLimit is how long Revive holds off for a session whose last turn
+// failed while it is in a turn again, or a wake of it is on its way,
+// nothing heard of it (no model request, no wake) meanwhile: past it,
+// the task is escalated. A turn's commands are bounded well within it.
+const HoldLimit = time.Hour
 
 // NudgeAfter is how long an open task may sit, its session's last turn
 // ended well and its pod gone, nothing happening to it, before the
@@ -402,6 +462,14 @@ func (r *Runner) reviveWaiting(ctx context.Context, t Task) (bool, error) {
 		return false, nil
 	}
 	s, ok, err := r.Records.Session(ctx, t.Sessions[len(t.Sessions)-1])
+	if err == nil && ok && s.Ended.IsZero() && t.Routine == "" {
+		// A third kill for memory escalates a task waiting on something of
+		// its own as well (ADR 0140): the note that would have
+		// woken its session is not sent.
+		if _, _, did, err := r.killsFirst(ctx, t, s); did || err != nil {
+			return did, err
+		}
+	}
 	if err != nil || !ok || !s.Ended.IsZero() || s.Profile.Harness == "" || !s.TurnFailed.IsZero() ||
 		s.Tier == records.TierPod || s.Tier == records.TierHeld || s.Cut != "" || s.Attached != nil || s.FollowUp != nil {
 		return false, err
