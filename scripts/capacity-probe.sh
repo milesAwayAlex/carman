@@ -3,7 +3,8 @@
 # restore and a dump of two sessions' volumes, a large one and a small one,
 # and of 256 MiB that neither packs nor repeats, from a pod made as a
 # session-tier Job's pod is (cronjob/session-tier's own template: image,
-# account, secret, labels, resources), the volumes mounted read-only.
+# account, secret, labels, resources), the volumes mounted read-only, and
+# labelled made-by/place (DISPATCHER_PLACE, else host) as made by hand.
 # Leaves nothing: the pod is deleted and the probe's snapshots (host
 # capacity-probe) are forgotten; the nightly prune removes their data.
 # Run where kubectl reaches the installation's namespace, with no copy
@@ -15,7 +16,7 @@
 # The volumes are named /lead and /director in the output, after the two
 # kinds measured first.
 set -euo pipefail
-[ $# -eq 4 ] || { sed -n '2,16p' "$0" >&2; exit 2; }
+[ $# -eq 4 ] || { sed -n '2,17p' "$0" >&2; exit 2; }
 ctx="$1" lead="$3" dir="$4"
 K=(kubectl --context "$ctx" -n "$2")
 echo "== when: $(date -u +%FT%TZ)"
@@ -24,7 +25,7 @@ echo "== tier pods running"; "${K[@]}" get pods -l app=session-tier --field-sele
 echo "== session volumes"; "${K[@]}" get pvc -o name | grep -c '/session-' || true
 "${K[@]}" delete pod capacity-probe --ignore-not-found --wait=true >/dev/null
 "${K[@]}" get cronjob/session-tier -o json | python3 -c '
-import json, sys
+import json, os, sys
 lead, director = sys.argv[1:3]
 t = json.load(sys.stdin)["spec"]["jobTemplate"]["spec"]["template"]
 spec = t["spec"]
@@ -42,6 +43,9 @@ spec.setdefault("volumes", []).extend([
 spec["activeDeadlineSeconds"] = 7200
 labels = dict(t.get("metadata", {}).get("labels", {}))
 labels["probe"] = "capacity"
+# Made by hand from the machine of the owner (ADR 0130 section 5): the
+# host place owns it, so the sandbox owners watch does not tell it.
+labels["made-by/place"] = os.environ.get("DISPATCHER_PLACE") or "host"
 print(json.dumps({"apiVersion": "v1", "kind": "Pod",
     "metadata": {"name": "capacity-probe", "labels": labels}, "spec": spec}))
 ' "$lead" "$dir" | "${K[@]}" apply -f - >/dev/null
