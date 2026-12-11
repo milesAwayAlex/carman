@@ -32,7 +32,7 @@ apiVersion: v1
 kind: Pod
 metadata:
   name: ${pre}stand-in-$agent
-  labels: {trial: "$name", agent: "$agent"}
+  labels: {made-by/place: "${DISPATCHER_PLACE:-host}", trial: "$name", agent: "$agent"}
 spec:
   restartPolicy: Never
   containers:

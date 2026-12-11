@@ -248,6 +248,9 @@ type Session struct {
 	// HeldOver: its task is held after this session handed it over (at a
 	// limit, or then for room): its volume is kept for the next session.
 	HeldOver bool
+	// VolumeBytes is its volume's size as its last pod left it (du), zero
+	// when not known: the notice of a copy that cannot leave names it.
+	VolumeBytes int64
 	// RestoredFrom is written by a restore, for the session's next pod:
 	// archive (RestoredCopy is the archive) or forgotten (a new volume).
 	RestoredFrom string
@@ -408,6 +411,22 @@ type Reconciler struct {
 	slots sync.Mutex
 	woken map[string]time.Time
 	swept time.Time
+	// Pressed says whether the disk watch holds new sessions (a node's
+	// free space under dispatcher.disk.admitBelow, ADR
+	// 0141): copies, which free the node, then go before
+	// archives and forgets. A restore a wake waits for still goes first:
+	// under the hold only wakes not held (a person's, the owner's
+	// conversations) or asked before it reach the store. Nil: never.
+	Pressed func() bool
+}
+
+// ColdToldAt is the failed copy of a session at which the owner is told
+// that its volume cannot leave the node (ADR 0141): once, at
+// the third in a row; it is tried again after the others.
+const ColdToldAt = 3
+
+func (r *Reconciler) pressed() bool {
+	return r.Pressed != nil && r.Pressed()
 }
 
 // wokenWindow: a session Ensure gave its volume to is not copied for this
@@ -523,6 +542,7 @@ func (r *Reconciler) Tick(ctx context.Context) error {
 		return errors.Join(append(errs, err)...)
 	}
 	q := newTurns(ss, r.limit())
+	q.pressed = r.pressed()
 	now := r.now()
 	var due []Session
 	for _, s := range ss {
@@ -530,7 +550,7 @@ func (r *Reconciler) Tick(ctx context.Context) error {
 			due = append(due, s)
 		}
 	}
-	slices.SortStableFunc(due, func(a, b Session) int { return queueOrder(a, b, now) })
+	slices.SortStableFunc(due, func(a, b Session) int { return queueOrder(a, b, now, r.Params, q.pressed) })
 	for _, s := range due {
 		keep(s, r.start(ctx, s, q))
 	}
@@ -605,15 +625,31 @@ func (r *Reconciler) letGoOrphan(ctx context.Context, s Session) error {
 	return err
 }
 
-// queueOrder is the order steps are let start in: a restore wanted first,
-// then by how long each has waited, those not waiting yet last.
-func queueOrder(a, b Session, now time.Time) int {
-	ra, rb := restoreWanted(a), restoreWanted(b)
-	if ra != rb {
-		if ra {
+// queueOrder is the order steps are let start in: a restore wanted first
+// (while the disk is pressed, then the copies, which free the node), then
+// those not tried yet before those that failed (a copy that cannot leave
+// does not hold the place from the rest: ADR 0141), then by
+// how long each has waited, those not waiting yet last.
+func queueOrder(a, b Session, now time.Time, p Params, pressed bool) int {
+	first := func(x, y bool) int {
+		switch {
+		case x == y:
+			return 0
+		case x:
 			return -1
 		}
 		return 1
+	}
+	if c := first(restoreWanted(a), restoreWanted(b)); c != 0 {
+		return c
+	}
+	if pressed {
+		if c := first(Due(a, now, p) == OpCopy, Due(b, now, p) == OpCopy); c != 0 {
+			return c
+		}
+	}
+	if c := first(tries(a) == 0, tries(b) == 0); c != 0 {
+		return c
 	}
 	wa, wb := since(a, now), since(b, now)
 	return wa.Compare(wb)
@@ -635,6 +671,9 @@ func since(s Session, now time.Time) time.Time {
 type turns struct {
 	limit, running int
 	restores       map[string]time.Time // session: waiting since
+	// pressed: the disk watch holds new sessions; copies go before
+	// archives and forgets.
+	pressed bool
 }
 
 func newTurns(ss []Session, limit int) *turns {
@@ -1253,7 +1292,14 @@ func (r *Reconciler) copyWatch(ctx context.Context, s Session, now time.Time) er
 		err = fmt.Errorf("session-tier copy ended with code %d: %s", res.Code, failure(res.Last))
 	}
 	if err != nil {
-		_, cerr := r.Store.Change(ctx, s.ID, KindColdFailed, map[string]any{"copy": name, "error": clipReason(err.Error())},
+		// The tries in a row, the one in flight counted; at ColdToldAt
+		// the owner is told, from this event, that the volume cannot
+		// leave the node.
+		detail := map[string]any{"copy": name, "error": clipReason(err.Error()), "tries": tries(s), "agent": s.Agent, "task": s.Task}
+		if s.VolumeBytes > 0 {
+			detail["volume_bytes"] = s.VolumeBytes
+		}
+		_, cerr := r.Store.Change(ctx, s.ID, KindColdFailed, detail,
 			expect(OpCopy, name, func(c *Session) error {
 				c.Tiering = failed(c.Tiering, now, err.Error())
 				return nil

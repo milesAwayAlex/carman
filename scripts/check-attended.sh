@@ -171,7 +171,7 @@ EOF
 "${kube[@]}" apply -f - >/dev/null <<EOF
 apiVersion: v1
 kind: Pod
-metadata: {name: ${pre}session-store, labels: {trial: "$name", app: ${pre}session-store}}
+metadata: {name: ${pre}session-store, labels: {made-by/place: "${DISPATCHER_PLACE:-host}", trial: "$name", app: ${pre}session-store}}
 spec:
   securityContext: {runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001, fsGroup: 10001}
   containers:
@@ -190,7 +190,7 @@ spec: {selector: {app: ${pre}session-store, trial: "$name"}, ports: [{port: 8000
 ---
 apiVersion: v1
 kind: Pod
-metadata: {name: ${pre}market, labels: {trial: "$name", app: ${pre}market}}
+metadata: {name: ${pre}market, labels: {made-by/place: "${DISPATCHER_PLACE:-host}", trial: "$name", app: ${pre}market}}
 spec:
   securityContext: {runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001, fsGroup: 10001}
   containers:
@@ -422,7 +422,7 @@ $(printf '%s\n' 'set -e' 'dispatcher send aide/plan "From the platform: Clone th
     "${kube[@]}" apply -f - >/dev/null <<EOF
 apiVersion: v1
 kind: Pod
-metadata: {name: ${pre}attended-reader, labels: {trial: "$name"}}
+metadata: {name: ${pre}attended-reader, labels: {made-by/place: "${DISPATCHER_PLACE:-host}", trial: "$name"}}
 spec:
   securityContext: {runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001, fsGroup: 10001}
   containers:

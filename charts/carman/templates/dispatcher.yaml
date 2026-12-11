@@ -272,6 +272,41 @@ spec:
               value: {{ join "," .below | quote }}
             - name: DISPATCHER_DISK_EVERY
               value: {{ .every | default "5m" | quote }}
+            {{- with .filesystems }}
+            {{- $fs := list }}
+            {{- range $name, $f := . }}
+            {{- if not (has $name (list "node" "image" "container")) }}{{ fail (printf "dispatcher.disk.filesystems: %q is no filesystem of the kubelet's (node, image, container)" $name) }}{{ end }}
+            {{- if not $f.below }}{{ fail (printf "dispatcher.disk.filesystems.%s.below names no line" $name) }}{{ end }}
+            {{- range $f.below }}{{ if not (regexMatch "^[0-9]+(\\.[0-9]+)?(Ki|Mi|Gi|Ti|K|M|G|T)?$" (toString .)) }}{{ fail (printf "dispatcher.disk.filesystems.%s.below: %q is not a size (10Gi)" $name (toString .)) }}{{ end }}{{ if regexMatch "^0+(\\.0+)?[A-Za-z]*$" (toString .) }}{{ fail (printf "dispatcher.disk.filesystems.%s.below: %q is nothing (10Gi)" $name (toString .)) }}{{ end }}{{ end }}
+            {{- if hasKey $f "admit" }}{{ fail (printf "dispatcher.disk.filesystems.%s.admit: the hold reads the filesystem dispatcher.disk.admitOn names, and no other" $name) }}{{ end }}
+            {{- $fs = append $fs (printf "%s:%s" $name (join "," $f.below)) }}
+            {{- end }}
+            # Filesystems with lines of their own: NAME:LINES.
+            - name: DISPATCHER_DISK_FILESYSTEMS
+              value: {{ join " " $fs | quote }}
+            {{- end }}
+            {{- with .admitBelow }}
+            {{- if not (regexMatch "^[0-9]+(\\.[0-9]+)?(Ki|Mi|Gi|Ti|K|M|G|T)?$" (toString .)) }}{{ fail (printf "dispatcher.disk.admitBelow: %q is not a size (28Gi)" (toString .)) }}{{ end }}
+            {{- if regexMatch "^0+(\\.0+)?[A-Za-z]*$" (toString .) }}{{ fail (printf "dispatcher.disk.admitBelow: %q is nothing (28Gi; null holds nothing)" (toString .)) }}{{ end }}
+            # The disk as a place (ADR 0141): under
+            # this line no new session starts.
+            - name: DISPATCHER_DISK_ADMIT_BELOW
+              value: {{ toString . | quote }}
+            {{- end }}
+            {{- if .admitBelow }}
+            {{- if not (has (toString .admitOn) (list "node" "image" "container")) }}{{ fail (printf "dispatcher.disk.admitOn: %q is no filesystem of the kubelet's (node, image, container): name the one where sessions' volumes are" (toString .admitOn)) }}{{ end }}
+            # The filesystem the hold reads, and no other: where
+            # sessions' volumes are.
+            - name: DISPATCHER_DISK_ADMIT_ON
+              value: {{ .admitOn | quote }}
+            {{- with .admitInodesBelow }}
+            {{- if not (regexMatch "^[0-9]+(\\.[0-9]+)?$" (toString .)) }}{{ fail (printf "dispatcher.disk.admitInodesBelow: %q is not a share in percent (20)" (toString .)) }}{{ end }}
+            {{- if or (le (float64 .) 0.0) (ge (float64 .) 100.0) }}{{ fail (printf "dispatcher.disk.admitInodesBelow: %q is not a share in percent between 0 and 100 (20)" (toString .)) }}{{ end }}
+            # Under this share of its inodes free, too.
+            - name: DISPATCHER_DISK_ADMIT_INODES_BELOW
+              value: {{ toString . | quote }}
+            {{- end }}
+            {{- end }}
             {{- end }}
             {{- end }}
             {{- with .Values.agent.buildSlots }}
@@ -295,9 +330,10 @@ spec:
             {{- if and .Values.agent.sandbox.namespace .Values.agents .Values.dispatcher.sandbox.enabled }}
             {{- with .Values.dispatcher.sandbox }}
             # Whose everything is (ADR 0130): the sandbox it
-            # lists beside its own namespace, how often, and how long after
-            # its owner ended an object is an orphan.
-            {{- range list "every" "orphanAfter" }}
+            # lists beside its own namespace, how often, how long after
+            # its owner ended an object is an orphan, and how long one is
+            # seen with no owner before it is told.
+            {{- range list "every" "orphanAfter" "unownedAfter" }}
             {{- $v := index $.Values.dispatcher.sandbox . }}
             {{- if not (regexMatch "^([0-9]+(\\.[0-9]+)?(ns|us|ms|s|m|h))+$" (toString $v)) }}{{ fail (printf "dispatcher.sandbox.%s: %q is not a duration (5m)" . (toString $v)) }}{{ end }}
             {{- if regexMatch "^(0+(\\.0+)?(ns|us|ms|s|m|h))+$" (toString $v) }}{{ fail (printf "dispatcher.sandbox.%s: %q is no time (5m)" . (toString $v)) }}{{ end }}
@@ -308,6 +344,12 @@ spec:
               value: {{ .every | quote }}
             - name: DISPATCHER_SANDBOX_ORPHAN_AFTER
               value: {{ .orphanAfter | quote }}
+            - name: DISPATCHER_SANDBOX_UNOWNED_AFTER
+              value: {{ .unownedAfter | quote }}
+            # The owner's own credentials, whose made-by/place in the
+            # sandbox is taken (ADR 0130 section 5).
+            - name: DISPATCHER_HOST_USERS
+              value: {{ $.Values.dispatcher.host.users | default list | toJson | quote }}
             {{- end }}
             {{- end }}
             {{- with .Values.dispatcher.usage }}

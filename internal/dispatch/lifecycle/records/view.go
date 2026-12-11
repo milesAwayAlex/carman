@@ -191,6 +191,11 @@ func (s *Service) stalled(t Task, latest *Session, last time.Time, openChild boo
 		return false
 	}
 	if latest != nil {
+		// Its session's start waits for disk (ADR 0141),
+		// which comes back as copies leave the node, or is told.
+		if !latest.DiskSince.IsZero() && latest.Ended.IsZero() {
+			return false
+		}
 		for _, w := range latest.Wakes {
 			switch w.Kind {
 			case "child", "command":

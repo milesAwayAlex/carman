@@ -157,7 +157,7 @@ apiVersion: v1
 kind: Pod
 metadata:
   name: ${pre}world
-  labels: {trial: "$name", app: "${pre}world"}
+  labels: {made-by/place: "${DISPATCHER_PLACE:-host}", trial: "$name", app: "${pre}world"}
 spec:
   containers:
     - name: world
@@ -204,7 +204,7 @@ apiVersion: v1
 kind: Pod
 metadata:
   name: ${pre}seed
-  labels: {trial: "$name"}
+  labels: {made-by/place: "${DISPATCHER_PLACE:-host}", trial: "$name"}
 spec:
   restartPolicy: Never
   containers:

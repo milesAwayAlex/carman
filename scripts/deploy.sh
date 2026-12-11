@@ -70,6 +70,10 @@
 #   scripts/deploy.sh CONTEXT dispatch peers|send|reply|inbox|read|message|watch|timed ...   messages,
 #                                       as the owner (ADR 0045): who can be written to, a message
 #                                       to a session, an agent or the owner, the owner's inbox
+#   scripts/deploy.sh CONTEXT dispatch slots [mode off|record|on|default]   the node's build slots (ADR 0133)
+#   scripts/deploy.sh CONTEXT dispatch usage pods|pressure|waits [--window 24h]   what the pods used (ADR 0132)
+#   scripts/deploy.sh CONTEXT dispatch limits [--pace]   each account's price of a point of each window
+#   scripts/deploy.sh CONTEXT dispatch whoami          what the dispatcher makes of the caller
 #   scripts/deploy.sh CONTEXT dispatch improve [list|show ID|agree ID|decline ID 'WHY'|note ...]
 #                                        the list of what should be improved in the platform (ADR 0058)
 #   scripts/deploy.sh CONTEXT dispatch dump > FILE      its database, as SQL
@@ -1585,9 +1589,12 @@ dreamer)
     ;;
 dispatch)
     case "${3:-}" in
-    status | log | notices | submit | emit | deployed | peers | send | reply | inbox | read | message | watch | improve | lift | limit | timed | plan | priority | task | account | maintenance)
-        # Messages (ADR 0045) are sent and read as the owner; and the list
-        # of improvements to the platform (ADR 0058).
+    status | log | notices | submit | emit | deployed | peers | send | reply | inbox | read | message | watch | whoami | improve | lift | limit | limits | timed | plan | priority | task | account | maintenance | slots | usage)
+        # Every command of the client's that the owner gives the dispatcher
+        # (cmd/dispatcher's TestDeployPassesTheOwnersCommands keeps this
+        # list whole): messages (ADR 0045) sent and read as the owner, the
+        # list of improvements to the platform (ADR 0058), the node's build
+        # slots (ADR 0133), what the pods used (ADR 0132).
         dispatch_client "${@:3}"
         ;;
     dump)
@@ -1650,7 +1657,7 @@ EOF
         *) die "say: dispatch owner-token new, or dispatch owner-token back" ;;
         esac
         ;;
-    *) die "say: dispatch status [ID], dispatch log, dispatch notices, dispatch submit CLASS [ID], dispatch emit TYPE, dispatch dump > FILE, dispatch restore FILE, dispatch owner-token new|back, or for messages: dispatch peers, send TO 'TEXT', reply ID 'TEXT', inbox [--read], read ID, message ID, watch SESSION; for the list of improvements: dispatch improve [list|show ID|agree ID|decline ID 'WHY'|...]" ;;
+    *) die "say: dispatch status [ID], dispatch log, dispatch notices, dispatch submit CLASS [ID], dispatch emit TYPE, dispatch dump > FILE, dispatch restore FILE, dispatch owner-token new|back, or for messages: dispatch peers, send TO 'TEXT', reply ID 'TEXT', inbox [--read], read ID, message ID, watch SESSION, whoami; dispatch slots [mode MODE], dispatch usage pods|pressure|waits, dispatch limits, dispatch plan, dispatch priority ..., dispatch task ..., dispatch account ..., dispatch maintenance ..., dispatch limit ..., dispatch timed, dispatch lift SENDER, dispatch deployed; for the list of improvements: dispatch improve [list|show ID|agree ID|decline ID 'WHY'|...]" ;;
     esac
     ;;
 *)

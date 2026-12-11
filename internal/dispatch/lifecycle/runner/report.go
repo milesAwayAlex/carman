@@ -76,6 +76,9 @@ type Report struct {
 	// Of idle: the tools the harness's permission mode refused in the
 	// turn, by name (ADR 0117). A refusal does not fail the turn.
 	Denials []string `json:"denials,omitempty"`
+	// Of hot: what the session's volume holds as its pod ends (du of it),
+	// in bytes; zero when it was not measured (ADR 0141).
+	VolumeBytes int64 `json:"volume_bytes,omitempty"`
 	// Of oom: what the pod's watcher saw of the kill (ADR 0140).
 	OOM *OOM `json:"oom,omitempty"`
 }
@@ -248,10 +251,10 @@ func (r *Runner) Report(ctx context.Context, agent, pod string, rep Report) (any
 				// Nor one of a follow-up: its task is finished, and the
 				// follow-up ends failed when its pod goes.
 				if x.Cut == "" && x.Ended.IsZero() && !records.NoteFollowUpFailure(x, clip(rep.Reason, 300)) {
-					x.TurnFailed, x.TurnError = now, clip(rep.Reason, 300)
+					x.TurnFailed, x.TurnError, x.TurnPod = now, clip(rep.Reason, 300), pod
 				}
 			} else {
-				x.TurnFailed, x.TurnError, x.Retries = time.Time{}, "", 0
+				x.TurnFailed, x.TurnError, x.Retries, x.TurnPod = time.Time{}, "", 0, ""
 			}
 			return nil
 		}
@@ -276,11 +279,19 @@ func (r *Runner) Report(ctx context.Context, agent, pod string, rep Report) (any
 		change = func(x *Session) error { x.Attached, x.Activity, x.Visited = nil, records.Idle, now; return nil }
 	case KindHot:
 		detail["reason"] = rep.Reason
+		if rep.VolumeBytes > 0 {
+			detail["volume_bytes"] = rep.VolumeBytes
+		}
 		change = func(x *Session) error {
 			if x.Tier == records.TierPod || x.Tier == records.TierHeld {
 				x.Tier = offPod(*x)
 			}
 			x.Activity, x.Pod, x.Attached, x.Yield = records.NoHarn, "", nil, nil
+			// The volume's size as the pod leaves it, for the tiers'
+			// notice of a copy that cannot leave and the tasks' list.
+			if rep.VolumeBytes > 0 {
+				x.VolumeBytes, x.VolumeMeasured = rep.VolumeBytes, now
+			}
 			return nil
 		}
 	case KindRegistered, KindExited:
@@ -326,7 +337,7 @@ func (r *Runner) Report(ctx context.Context, agent, pod string, rep Report) (any
 			// A session that had begun: its wake failed as a turn would.
 			change = func(x *Session) error {
 				if x.Cut == "" && x.Ended.IsZero() && !records.NoteFollowUpFailure(x, clip("its pod failed: "+rep.Reason, 300)) {
-					x.TurnFailed, x.TurnError = now, clip("its pod failed: "+rep.Reason, 300)
+					x.TurnFailed, x.TurnError, x.TurnPod = now, clip("its pod failed: "+rep.Reason, 300), pod
 				}
 				return nil
 			}
@@ -673,6 +684,7 @@ func (r *Runner) Reconcile(ctx context.Context, sessions []Session) (int, error)
 			continue
 		}
 		if alive[kube.LabelValue(s.ID)] {
+			r.goneDone(s.ID)
 			if !s.Ended.IsZero() && now.Sub(s.Ended) >= r.stopAfter(ctx, s) {
 				if err := r.Stop(ctx, s.ID); err != nil {
 					return n, err
@@ -694,26 +706,63 @@ func (r *Runner) Reconcile(ctx context.Context, sessions []Session) (int, error)
 				continue
 			}
 		}
+		// Why the pod went, from its Job's end (ADR 0140): waited
+		// for a little, as the Job ends just after its pod; the kills for
+		// memory counted over the task.
+		end, known, settled, err := r.podEnd(ctx, s.ID, s.Pod)
+		if err != nil {
+			untold = append(untold, fmt.Errorf("session %s: how its pod %s ended was not read: %w", s.ID, s.Pod, err))
+		} else if !settled && s.Pod != "" && r.JobEnds != nil && now.Sub(r.foundGone(s.ID, s.Pod, now)) < PodEndWait {
+			continue
+		}
+		if known {
+			if end, _, err = r.counted(ctx, s.Task, end); err != nil {
+				untold = append(untold, fmt.Errorf("session %s: its task's kills for memory were not counted: %w", s.ID, err))
+			}
+		}
 		// The commands it registered that ran ended with the pod, and no
 		// exit of theirs will wake it: the session is told which (ADR
-		// 0136), and then they are on record as ended. Told
-		// first, so that a message that could not be sent is tried again
-		// at the next pass, the pod not yet on record as gone.
+		// 0136), and why its pod went, and then they are on record as
+		// ended. Told first, so that a message that could not be sent is
+		// tried again at the next pass, the pod not yet on record as gone.
 		// One told at an earlier pass whose record did not take it is not
-		// told again.
-		if ran := r.endedWithPod(ctx, s); len(ran) > 0 && !r.toldOf(s.ID, ran) {
+		// told again. Not at the kill for memory that escalates its task:
+		// it is not woken (below).
+		if ran := r.endedWithPod(ctx, s); len(ran) > 0 && !r.toldOf(s.ID, ran) && !escalates(end) {
 			note := message.EndedNote("your pod ended without saying so (found gone at "+message.NoteTime(now)+
 				"); this message wakes you in a new one, on your conversation", ran)
+			if words := PodEndWords(s.Task, end); words != "" {
+				note += " " + words
+			}
 			if err := r.Tell(ctx, message.SessionAddress(s.ID), note); err != nil {
 				untold = append(untold, fmt.Errorf("session %s was not told the commands that ended with its pod (tried again): %w", s.ID, err))
 				continue
 			}
 			r.told(s.ID, ran)
 		}
-		if _, err := r.Records.SessionEvent(ctx, s.ID, KindHot, map[string]any{"reason": "its pod ended without saying so", "activity": s.Activity}, func(x *Session) error {
+		hot := map[string]any{"reason": "its pod ended without saying so", "activity": s.Activity}
+		if known {
+			hot["end"] = end
+		}
+		_, err = r.Records.SessionEvent(ctx, s.ID, KindHot, hot, func(x *Session) error {
 			if x.Tier == records.TierPod || x.Tier == records.TierHeld {
 				if x.Activity == records.Turn && x.Ended.IsZero() && x.Cut == "" && !records.NoteFollowUpFailure(x, "its pod ended during the turn") {
-					x.TurnFailed, x.TurnError = now, "its pod ended during the turn"
+					x.TurnFailed, x.TurnError, x.TurnPod = now, "its pod ended during the turn", x.Pod
+				} else if known && escalates(end) && x.Ended.IsZero() && x.Cut == "" && x.FollowUp == nil {
+					// Its task's third kill for memory between turns: on
+					// record as a failed turn, so that Revive escalates the
+					// task with the facts instead of the note waking it,
+					// and wakes it, told, when the owner sets it open.
+					x.TurnFailed, x.TurnError, x.TurnPod = now, "its pod was killed for memory between turns", x.Pod
+				} else if !x.TurnFailed.IsZero() && x.Ended.IsZero() && x.Cut == "" && x.Pod != "" {
+					// A failed turn's wake whose pod went before a turn
+					// began in it: the failed turn's pod is now this one,
+					// so that Revive tells of its end, and escalates at
+					// its task's third kill (review of ADR 0140, 2).
+					x.TurnPod = x.Pod
+				}
+				if known {
+					records.AddPodEnd(x, end)
 				}
 				x.Tier, x.Activity, x.Pod = offPod(*x), records.NoHarn, ""
 				for i, c := range x.Commands {
@@ -724,16 +773,46 @@ func (r *Runner) Reconcile(ctx context.Context, sessions []Session) (int, error)
 			}
 			x.Attached, x.Yield = nil, nil // nobody is at a pod that is gone
 			return nil
-		}); err != nil {
+		})
+		if err != nil {
 			return n, err
 		}
 		r.told(s.ID, nil)
+		r.goneDone(s.ID)
 		if _, err := r.Records.EndFollowUp(ctx, s.ID, ""); err != nil {
 			return n, err
 		}
 		n++
 	}
 	return n, errors.Join(untold...)
+}
+
+// foundGone is when the reconciler first found the session's pod gone
+// (this process), for the wait for its Job's end.
+func (r *Runner) foundGone(session, pod string, now time.Time) time.Time {
+	r.toldMu.Lock()
+	defer r.toldMu.Unlock()
+	if r.gone == nil {
+		r.gone = map[string]goneAt{}
+	}
+	g, ok := r.gone[session]
+	if !ok || g.pod != pod {
+		g = goneAt{pod: pod, at: now}
+		r.gone[session] = g
+	}
+	return g.at
+}
+
+// goneDone forgets when a session's pod was found gone, once on record.
+func (r *Runner) goneDone(session string) {
+	r.toldMu.Lock()
+	defer r.toldMu.Unlock()
+	delete(r.gone, session)
+}
+
+type goneAt struct {
+	pod string
+	at  time.Time
 }
 
 // toldOf says whether Reconcile told a session of these commands ended

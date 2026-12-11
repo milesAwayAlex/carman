@@ -494,12 +494,12 @@ func TestR10_ALowNodeDiskIsTold(t *testing.T) {
 		got = append(got, p.Env)
 	}
 	first, second, unread, blind := got[0], got[1], got[2], got[3]
-	if first["TASK_TITLE"] != "A node of the cluster has 24.0 GiB of disk free" || strings.Contains(first["TASK_TITLE"]+first["TASK_TEXT"], "node-a") || first["TASK_URGENCY"] != "now" || first["TASK_IMPORTANCE"] != "normal" ||
-		!strings.Contains(first["TASK_TEXT"], "2026-01-05 10:20 UTC") || !strings.Contains(first["TASK_TEXT"], "of 200.0 GiB on the container images' filesystem, under the line of 25.0 GiB") ||
+	if first["TASK_TITLE"] != "A node of the cluster has 24.0 GiB of disk free on its image filesystem" || strings.Contains(first["TASK_TITLE"]+first["TASK_TEXT"], "node-a") || first["TASK_URGENCY"] != "now" || first["TASK_IMPORTANCE"] != "normal" ||
+		!strings.Contains(first["TASK_TEXT"], "2026-01-05 10:20 UTC") || !strings.Contains(first["TASK_TEXT"], "of 200.0 GiB on the container images' filesystem (image), under the line of 25.0 GiB") ||
 		!strings.Contains(first["TASK_TEXT"], "agents/agent-x-0 12.0 GiB") || !strings.Contains(first["TASK_TEXT"], "scripts/deploy.sh CTX dispatch log --type node.disk.low") {
 		t.Errorf("the first line's notice: %q", first)
 	}
-	if second["TASK_IMPORTANCE"] != "high" || !strings.Contains(second["TASK_TEXT"], "the kubelet's filesystem, under the line of 15.0 GiB") {
+	if second["TASK_IMPORTANCE"] != "high" || !strings.Contains(second["TASK_TEXT"], "the kubelet's filesystem (node: pods' emptyDirs, logs and writable layers), under the line of 15.0 GiB") {
 		t.Errorf("the last line's notice: %q", second)
 	}
 	if !strings.Contains(unread["TASK_TEXT"], "a kubelet refused the dispatcher's account") || strings.Contains(unread["TASK_TEXT"], "10.1.2.3") ||
@@ -688,10 +688,14 @@ func TestR10_EveryNoticeFitsTheBound(t *testing.T) {
 		TypeModelSwitched:       map[string]any{"session": id, "name": huge, "agent": huge, "from": huge, "to": huge, "words": huge, "default": true, "tell": true, "at": at},
 		TypeRunUsage:            map[string]any{"agent": huge, "routine": huge, "task": id, "switched": many(300)},
 		TypeTaskFinished:        map[string]any{"state": "failed", "first": huge, "routine": huge, "agent": huge, "scheduled": huge},
-		disk.TypeLow:            disk.Low{Node: huge, Filesystem: huge, Free: 1, Capacity: 2, Below: 3, Holders: holders, At: at},
-		disk.TypeUnread:         disk.Unread{Why: huge, Error: huge, Since: at, Read: many(500), Last: &disk.LastReading{Node: huge, Free: 1, At: at, Under: 2}, At: at},
-		owners.TypeOrphan:       owners.Orphans{Groups: groups, After: huge, At: at},
-		owners.TypeUnread:       owners.Unread{Since: at, Error: huge, At: at},
+		disk.TypeLow: disk.Low{Node: huge, Filesystem: huge, Free: 1, Capacity: 2, Below: 3, Holders: holders, At: at,
+			Inodes: &disk.InodeFigures{Free: 1 << 40, Total: 1 << 41, Share: 99.9, Line: 99.9}, Holds: true, HoldAbove: huge[:100]},
+		disk.TypeHeld: disk.Held{Node: huge, Filesystem: huge, Free: 1 << 50, Capacity: 1 << 51, Below: 1 << 50, Above: 1 << 51, Since: at,
+			Inodes: &disk.InodeFigures{Free: 1 << 40, Total: 1 << 41, Share: 99.9, Line: 99.9}},
+		TypeColdFailed:    map[string]any{"detail": map[string]any{"tries": 3, "agent": huge, "task": id, "volume_bytes": int64(1) << 50}},
+		disk.TypeUnread:   disk.Unread{Why: huge, Error: huge, Since: at, Read: many(500), Last: &disk.LastReading{Node: huge, Free: 1, At: at, Under: 2}, At: at},
+		owners.TypeOrphan: owners.Orphans{Groups: groups, After: huge, At: at},
+		owners.TypeUnread: owners.Unread{Since: at, Error: huge, At: at},
 	}
 	log := &explained{fakeLog: &fakeLog{}, st: dispatch.TaskStatus{Spec: dispatch.TaskSpec{Class: huge}, Reason: dispatch.Reason{Kind: dispatch.ReasonAdmission, Detail: huge}}}
 	n := &Notifier{Log: log, Class: "notify", Context: "CTX", Namespace: huge[:100], Place: "laptop", Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
@@ -981,5 +985,48 @@ func TestAskTheMakerNoAnswererForTheDispatchersOwn(t *testing.T) {
 		if !strings.Contains(no.Text, c.want) {
 			t.Errorf("want %q in %q", c.want, no.Text)
 		}
+	}
+}
+
+// TestOOM_TheNoticeOfAFailedSessionJobSaysItIsWokenAgain: the owner's
+// notice of a session's Job that failed says why it ended (killed for
+// memory at its limit, or evicted) and that the session is woken again
+// and told why; a scheduled run's, that it is not (ADR 0140).
+func TestOOM_TheNoticeOfAFailedSessionJobSaysItIsWokenAgain(t *testing.T) {
+	ctx := context.Background()
+	f := &fakeLog{}
+	n := &Notifier{Log: f, Class: "notify", Context: "CTX", Namespace: "ns", Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	n.Pass(ctx)
+	code := 137
+	sid := "d9b5636b-0c1d-4e55-9a77-2f4c8d1e0b31"
+	f.add(kube.TypeJobEnded, "agent-lead", kube.JobEnded{Job: "message-1210-0841-x", Template: "agent-lead", By: "dispatcher", Task: "message/1210-0841-x",
+		Outcome: "failed", Reason: "BackoffLimitExceeded", ExitCode: &code, Session: sid,
+		Why: &kube.Why{Termination: "OOMKilled", Killed: "memory", MemoryLimit: "8Gi"}})
+	f.add(kube.TypeJobEnded, "agent-lead", kube.JobEnded{Job: "message-1210-0900-y", Template: "agent-lead", By: "dispatcher", Task: "message/1210-0900-y",
+		Outcome: "failed", Reason: "BackoffLimitExceeded", Session: sid, Why: &kube.Why{PodReason: "Evicted", MemoryLimit: "8Gi"}})
+	f.add(kube.TypeJobEnded, "agent-dreamer", kube.JobEnded{Job: "dream-1", Template: "agent-dreamer", By: "dispatcher", Task: "dream@2026-12-10T08:00:00Z",
+		Outcome: "failed", Reason: "BackoffLimitExceeded", Session: sid, Why: &kube.Why{Termination: "OOMKilled", Killed: "memory", MemoryLimit: "1Gi; rm"}})
+	for range 2 {
+		if err := n.Pass(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w := f.withheld()
+	if len(w) != 3 {
+		t.Fatalf("withheld %+v", w)
+	}
+	for _, want := range []string{"exit code 137, OOMKilled, killed for its memory at its limit of 8Gi.", "It ran a pod of session " + sid,
+		"wakes it again in a new pod on its conversation (a few minutes after the pod is found gone, later on a later try) and tells it why its pod ended and not to run the same command again as it was",
+		"at its task's third memory kill the task is escalated to you instead, with the facts"} {
+		if !strings.Contains(w[0].Text, want) {
+			t.Errorf("the kill's notice does not say %q: %s", want, w[0].Text)
+		}
+	}
+	if !strings.Contains(w[1].Text, "evicted from its node (the node ran short, not the pod's own limit)") || !strings.Contains(w[1].Text, "tells it why its pod ended.") ||
+		strings.Contains(w[1].Text, "memory kill") {
+		t.Errorf("the eviction's notice: %s", w[1].Text)
+	}
+	if !strings.Contains(w[2].Text, "a scheduled run, which is not woken again") || strings.Contains(w[2].Text, "wakes it") || strings.Contains(w[2].Text, "1Gi; rm") {
+		t.Errorf("the scheduled run's notice: %s", w[2].Text)
 	}
 }

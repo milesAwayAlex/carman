@@ -132,7 +132,7 @@ trap cleanup EXIT
 "${k[@]}" apply -f - >/dev/null <<YAML
 apiVersion: v1
 kind: Pod
-metadata: {name: $id-releases, labels: {tool-cache-check: $id, app: $id-releases}}
+metadata: {name: $id-releases, labels: {made-by/place: "${DISPATCHER_PLACE:-host}", tool-cache-check: $id, app: $id-releases}}
 spec:
   securityContext: {runAsNonRoot: true, runAsUser: 10001, seccompProfile: {type: RuntimeDefault}}
   containers:
@@ -182,7 +182,7 @@ read_only() {  # what faketool says in a pod that mounts the claim as agents do,
     "${k[@]}" apply -f - >/dev/null <<YAML
 apiVersion: v1
 kind: Pod
-metadata: {name: $pod, labels: {tool-cache-check: $id}}
+metadata: {name: $pod, labels: {made-by/place: "${DISPATCHER_PLACE:-host}", tool-cache-check: $id}}
 spec:
   restartPolicy: Never
   securityContext: {runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001, fsGroup: 10001, fsGroupChangePolicy: OnRootMismatch, seccompProfile: {type: RuntimeDefault}}

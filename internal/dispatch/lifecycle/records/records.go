@@ -14,6 +14,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"carman/internal/dispatch"
@@ -296,6 +297,13 @@ type Session struct {
 	TurnError  string    `json:"turn_error,omitempty"`
 	Retries    int       `json:"retries,omitempty"`
 	RetriedAt  time.Time `json:"retried_at,omitzero"`
+	// TurnPod is the pod its failed turn ran in, while TurnFailed is set:
+	// the pod whose end (PodEnds) its wake tells of (ADR 0140).
+	TurnPod string `json:"turn_pod,omitempty"`
+	// PodEnds are how its pods that ended without a word of the
+	// supervisor's (or with one in a turn) ended, as their Jobs' ends say,
+	// the latest MaxPodEnds (ADR 0140).
+	PodEnds []PodEnd `json:"pod_ends,omitempty"`
 	// AskedToFinish is when the dispatcher asked it to finish its open
 	// task, or say what it waits on, after a turn that ended well left
 	// the task open and nothing came of it; IdleTold when the owner was
@@ -344,6 +352,18 @@ type Session struct {
 	// RoomSince is when a wake of it was first held for room
 	// (sessions.maxLive); zero once it started.
 	RoomSince time.Time `json:"room_since,omitzero"`
+	// DiskSince is when its start or wake was first held for disk (a
+	// node's free space under dispatcher.disk.admitBelow, ADR
+	// 0141); zero once it started.
+	DiskSince time.Time `json:"disk_since,omitzero"`
+	// DiskWaited is how long its start or wake was held for disk, once
+	// the hold let it go (DiskSince then cleared); what its next turn is
+	// told, and zero once it started.
+	DiskWaited time.Duration `json:"disk_waited,omitempty"`
+	// VolumeBytes is what its volume held when its last pod ended (du of
+	// it, as the pod said), VolumeMeasured when; zero when not known.
+	VolumeBytes    int64     `json:"volume_bytes,omitempty"`
+	VolumeMeasured time.Time `json:"volume_measured,omitzero"`
 	// Waited is what its next turn is told of how long it waited to start
 	// (for room, or for a place among the sessions' pods); empty once told.
 	Waited string `json:"waited,omitempty"`
@@ -361,6 +381,83 @@ type Session struct {
 	AttachAsked *Asked `json:"attach_asked,omitempty"`
 	// Yield: its pod is asked to end if idle, for another's attach.
 	Yield *Yield `json:"yield,omitempty"`
+}
+
+// The causes of a pod's end (PodEnd.Cause), as its Job's end says.
+const (
+	// EndMemory: its container reached its memory limit, and the kernel
+	// killed it (OOMKilled).
+	EndMemory = "memory"
+	// EndEvicted: the kubelet took the pod off its node (the node ran
+	// short), not for the pod's own limit.
+	EndEvicted = "evicted"
+	// EndDeadline: the pod's Job ran past its deadline.
+	EndDeadline = "deadline"
+)
+
+// MaxPodEnds is how many pod ends a session keeps on record.
+const MaxPodEnds = 10
+
+// PodEnd is how one of a session's pods ended, as the dispatcher took it
+// from the pod's Job's end and the build slots' log (ADR 0140).
+type PodEnd struct {
+	Pod string `json:"pod"`
+	// At is when its Job ended.
+	At time.Time `json:"at"`
+	// Cause is EndMemory, EndEvicted or EndDeadline; empty when its Job's
+	// end says none of them (a container that failed of itself).
+	Cause string `json:"cause,omitempty"`
+	// Limit is its container's memory limit ("8Gi").
+	Limit string `json:"limit,omitempty"`
+	// Reason is the cluster's words: the kubelet's for an eviction, the
+	// Job's for a deadline.
+	Reason string `json:"reason,omitempty"`
+	// Heavy are the heavy commands it held build slots for (or waited
+	// for one) when it ended, as their wrapper matched them.
+	Heavy []Heavy `json:"heavy,omitempty"`
+	// Nth, for a kill for memory, is which of its task's it was: 1 for
+	// the first, counted over the task's sessions.
+	Nth int `json:"nth,omitempty"`
+	// Escalated: its task was escalated for it, not woken.
+	Escalated bool `json:"escalated,omitempty"`
+}
+
+// Heavy is a heavy command a pod held a build slot for (ADR 0133).
+type Heavy struct {
+	What  string    `json:"what"`
+	Since time.Time `json:"since"`
+	// Waiting: it had asked for a slot and not been given one yet.
+	Waiting bool `json:"waiting,omitempty"`
+}
+
+// PodEndOf is the end on record of the session's pod, if one is.
+func PodEndOf(s Session, pod string) (PodEnd, bool) {
+	for i := len(s.PodEnds) - 1; i >= 0; i-- {
+		if pod != "" && s.PodEnds[i].Pod == pod {
+			return s.PodEnds[i], true
+		}
+	}
+	return PodEnd{}, false
+}
+
+// AddPodEnd puts a pod's end on the session's record, in place of one of
+// the same pod, keeping the latest MaxPodEnds.
+func AddPodEnd(s *Session, e PodEnd) {
+	// One on record already keeps its place among the kills and its
+	// escalation: the same end read again is not a new kill.
+	for _, x := range s.PodEnds {
+		if x.Pod == e.Pod && x.Cause == e.Cause {
+			e.Escalated = e.Escalated || x.Escalated
+			if x.Nth > 0 {
+				e.Nth = x.Nth
+			}
+		}
+	}
+	s.PodEnds = slices.DeleteFunc(s.PodEnds, func(x PodEnd) bool { return x.Pod == e.Pod })
+	s.PodEnds = append(s.PodEnds, e)
+	if n := len(s.PodEnds); n > MaxPodEnds {
+		s.PodEnds = s.PodEnds[n-MaxPodEnds:]
+	}
 }
 
 // Attachment is a person's terminal at a session: the pod, and since

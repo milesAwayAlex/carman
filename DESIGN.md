@@ -194,6 +194,10 @@ the Job's end is told to the owner as ended by the dispatcher, with the
 cause. A Job that fails of itself, its pod's own deadline included, is
 told as before; a Job the dispatcher deletes whole (a storage step's, a
 leftover) is gone before it can fail, and records no end.
+The notice of a failed Job that ran a lifecycle session's pod
+says why it ended (killed for memory at its limit, evicted) and that the
+session, if it was in a turn or had commands running, is woken again and
+told why; a scheduled run's, that it is not (ADR 0140, proposed).
 An agent named as a reader of the log reads who raised each notice, why
 and when (`dispatcher notices`); its words only where its own agent
 raised it or it is the dispatcher's about its own log, since a notice of
@@ -590,19 +594,20 @@ its running pods ask for and a claim's storage, and owned by: at home, a
 lifecycle session (labels `lifecycle`, `session`, and so its task), a run
 of a task (`dispatcher/task`), the session runner, a standing agent's pod
 (`agent`), or the deploy (a workload, or a Job's CronJob, with helm's
-`meta.helm.sh/release-name`); in the sandbox, the pod `made-by/pod-uid`
-names: a pod at home as above, a pod of the sandbox through what that
+`meta.helm.sh/release-name`), or the host place (below); in the sandbox,
+the pod `made-by/pod-uid` names: a pod at home as above, a pod of the sandbox through what that
 pod belongs to (a trial's dispatcher's Jobs are whoever made the trial),
 a pod gone through the session that recorded it (`session.started`), else
 the pod by name; a StatefulSet's claim is the StatefulSet's; an object a
-person made (`made-by/user`, no pod) is that user's; anything else has no
-owner. A session's owner is alive while its task is open or a pod of it
+person made (`made-by/user`, no pod) is the host place's where it says so
+(below), else that user's; anything else has no owner. A session's owner is alive while its task is open or a pod of it
 runs, and a session with no task while its lifecycle record has not
 ended; a pod's while it runs. `sandbox.owners` records the entries when
-they change. An entry with no owner (once five minutes old, and naming
-no controller that is not listed: one being made or collected as the
-pass listed), or whose owner ended over `dispatcher.sandbox.orphanAfter`
-(2h) ago, is
+they change. An entry the watch has seen with no owner for
+`dispatcher.sandbox.unownedAfter` (30m, from the first pass that saw it
+so, however old it is; and naming no controller that is not listed: one
+being made or collected as the pass listed), or whose owner ended over
+`dispatcher.sandbox.orphanAfter` (2h) ago, is
 `sandbox.orphan`, told once per object, in one notice per pass: a line for
 each owner's objects in a namespace (what has no owner in the sandbox
 apart from what has none at home), naming each object, its size, the
@@ -613,6 +618,26 @@ removes them, for the sandbox only. A watch that cannot list for an hour is
 answered with what its sessions left in the sandbox (listed then), and
 `dispatcher task finish` prints it with the command that removes it and
 how to say why it stays.
+
+What a person makes by hand from the owner's machine (a probe, a
+measurement) in the installation's namespace or the sandbox says so with
+the label `made-by/place=PLACE`, the host place's name
+(`dispatcher.host.place`, ADR 0049): at home on the pod, its workload or
+a Job's CronJob, where no owner reference says a controller made it; in
+the sandbox where one of the owner's own credentials made it (its
+`made-by/user` one of `dispatcher.host.users`, and no `made-by/pod-uid`:
+an agent's object is its pod's whatever it is labelled). Only those
+credentials may write the label: in the sandbox the makers' mutating
+policy writes it as the client sent it for them, and empty on create or
+as it was on update for anyone else; at home the ValidatingAdmissionPolicy
+`made-by-place-NAMESPACE` refuses anyone else's request that puts it on,
+changes or drops it, but on an object with an owner reference (a
+controller's, from a template, whose label is not read). It is the place's, alive, while
+the installation has the place (`DISPATCHER_PLACE`, with the host role's
+token); naming a place it does not have, its owner ended when the watch
+first saw that. The check scripts put it on the pods they make, and the
+deploy README says how to put it on a probe run by hand. A probe left
+unlabelled and gone within the grace is never told.
 
 ### The node's disk (ADR 0124, proposed)
 
@@ -653,6 +678,64 @@ told is a mark of the log, so a restart tells nothing twice. The ADR lists
 what else fills a node (homes past their claims, sessions' volumes, kept
 Jobs' pods, images, the registry, trials): the watch sees all that is on
 the kubelet's or the runtime's filesystem; the trim bounds only the caches.
+It reads each filesystem's inodes too, where the kubelet counts them
+(`inodesFree`), and tells at the same lines taken as shares of the
+filesystem's size (25Gi of 188Gi: 13.3% of its inodes free).
+
+### The disk as a place (ADR 0141, proposed)
+
+With the watch on, `dispatcher.disk.admitBelow` (28Gi as shipped; null for
+none) is a line under which no new lifecycle session starts, read on the
+filesystem `dispatcher.disk.admitOn` names (image as shipped: the disk
+where sessions' volumes are) and no other; `admitInodesBelow` (20) is the
+share of its inodes free under which it holds too. The watch keeps the
+hold: `disk.held` when a pass reads that filesystem of a node under either
+line, `disk.released` once a pass that read it of every node whole has each
+above both by their margins (a tenth, a GiB at least); kept in its mark, so
+a restart, or a pass that cannot read, holds on. A node whose summary does
+not name the filesystem is not read for the hold (and is told as unread);
+a hold in force whose reading stops is told once more (`node.disk.unread`
+with the hold: it stays until the watch reads, or admitBelow is set to
+null), and the held starts' reason says so. A restarted dispatcher holds
+new starts until the watch's first pass has read. A hold that begins with a crossing is told in that crossing's
+notice, else on its own; a release is recorded. The dispatcher's admission
+asks the runner (`AdmitDisk`): a task's start (a new session, not a
+hand-over's successor on its predecessor's volume) and a wake of a session
+whose volume left the node (cold, archived, forgotten) stay pending with
+the reason `for disk: ...`, as a task waits for a place in its pool, and
+start in order when the hold ends; the session's record says since when
+(`DiskSince`, moved to `DiskWaited` when the hold lets it go), which task
+show and the list say, and its first turn is told how long it waited for
+disk. A wake of a session whose volume is on the
+node, a compaction, a person's wake (attach) and every pod of the owner's
+conversations start; what runs is let finish. `dispatcher status` and
+`carman top` say the hold and how many wait for it. Meanwhile the session
+tiers give copies, which free the node, the store's place before archives
+and forgets (a restore a wake waits for still goes first).
+
+A copy that cannot leave does not hold the place from the rest: a session
+whose copy failed goes after the copies not tried yet, and its third
+failure in a row (`cold.failed` with `tries` 3) is told once, with the
+volume's size. A session's pod measures its volume as it ends (a walk of
+`/session` as du counts it, 20 seconds at most, five when the pod is
+being stopped) and reports it with `hot`; the record keeps it
+(`VolumeBytes`, `VolumeMeasured`), and task show and the list name the size
+of each volume on the node.
+
+A node may have two disks: a state disk (the images and the volumes) and
+the VM's root disk (the system and the kubelet's own filesystem, with
+pods' emptyDirs). `dispatcher.disk.filesystems` gives a filesystem lines
+of its own by the kubelet's name (node, image, container), told apart at
+those, the others sharing `below`; which one the hold reads is `admitOn`'s
+alone. As shipped the kubelet's own (node) is told at 10Gi and 7Gi and the
+hold reads the state disk (image). Each low names its filesystem and the
+setting of its lines, the hold's as the disk where sessions' volumes are.
+An agent's pod that is not interactive has its home and /work emptyDirs
+limited (`agent.emptyDirLimits`, 12Gi and 8Gi): past them the kubelet
+evicts that pod rather than the node filling. Standing agents' pods
+(interactive: the desk's, the platform's) are not limited, and their homes
+are volumes of their own, which no limit touches; the pods of the owner's
+attended conversations with a lifecycle agent are limited.
 
 ### Maintenance windows (ADR 0135, proposed)
 
@@ -1001,7 +1084,14 @@ hot (a turn it was in, failed); the commands it had registered that ran are
 put on record as ended, and the session is told by a message, which wakes
 it, which commands ended (each with when it started) and that any other
 background work there is gone, its timed messages, watches and child tasks
-kept (ADR 0136, proposed); a message that waited for the pod's
+kept (ADR 0136, proposed). The reconciler takes why the pod went from its
+Job's end: killed for memory at its limit, evicted with the kubelet's words,
+or past its deadline, with the heavy commands it held build slots for, and
+a kill for memory numbered among its task's; it puts that on the session's
+record, and the session's wake (the note, or Revive's) says it, what is
+kept, and not to run the command again as it was but narrow it, bound it or
+leave it to CI, or escalate; the third kill for memory in a task escalates
+the task with the facts instead of a wake (ADR 0140, proposed); a message that waited for the pod's
 wake, which ended without giving it, is lost as the wake's own is, and the
 session woken again with it; a turn cut by its pod's end (a drain, the
 Job's deadline) while the session goes on is reported failed by the
@@ -1017,7 +1107,10 @@ withdraws the mark when the delete fails; the Job's failure that follows
 is recorded as ended by the dispatcher (below). The runner keeps open tasks going each
 minute: it begins one left with no session, starts again a first pod that
 never came, and wakes with a message a session whose last turn failed, three
-times at 2, 8 and 32 minutes, then escalates the task to the owner; a
+times at 2, 8 and 32 minutes, then escalates the task to the owner, and
+sends no further try, nor escalates, while the woken session is in a turn
+or a wake of it is on its way, for up to an hour with nothing heard of it,
+then escalates (ADR 0140); a
 session whose wake's pod ended before its turn, the message never handed
 over, is woken again the same way. A session whose turn ended well with its
 task still open, no child unfinished and nothing happening for 30 minutes
@@ -1294,8 +1387,9 @@ so that a restart keeps the queue, and no try counted or failure
 recorded. A restore goes first, as a wake waits for it: `Ensure` starts it
 in its turn, or records it waiting and says so at once (`ErrTurn`: the
 dispatcher starts one task at a time, and is not held while a restore
-waits), and Run starts it in its turn; then the step that has waited
-longest. A copy's wait ends with a wake (due again, it waits from then); a
+waits), and Run starts it in its turn; then the steps not tried yet before
+those that failed, and of each the one that has waited longest. Under the
+disk's hold, copies go next after restores (ADR 0141). A copy's wait ends with a wake (due again, it waits from then); a
 waiting restore that cannot have a volume lets go of its place
 (`restore.failed`), and so does one whose session ended meanwhile
 (`waiting.ended`: no wake waits for it); the next wake asks again. Each

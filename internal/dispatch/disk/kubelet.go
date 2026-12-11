@@ -130,6 +130,8 @@ type fsStats struct {
 	AvailableBytes *uint64 `json:"availableBytes"`
 	CapacityBytes  *uint64 `json:"capacityBytes"`
 	UsedBytes      *uint64 `json:"usedBytes"`
+	InodesFree     *uint64 `json:"inodesFree"`
+	Inodes         *uint64 `json:"inodes"`
 }
 
 type summary struct {
@@ -191,7 +193,12 @@ func (k Kubelet) node(ctx context.Context, name, url string) (Reading, error) {
 			r.Missing = append(r.Missing, fsName)
 			return
 		}
-		r.FS = append(r.FS, FS{Name: fsName, Available: *f.AvailableBytes, Capacity: *f.CapacityBytes})
+		fs := FS{Name: fsName, Available: *f.AvailableBytes, Capacity: *f.CapacityBytes}
+		// Its inodes, where the kubelet counts them.
+		if f.InodesFree != nil && f.Inodes != nil && *f.Inodes > 0 {
+			fs.InodesFree, fs.Inodes = *f.InodesFree, *f.Inodes
+		}
+		r.FS = append(r.FS, fs)
 	}
 	add("node", s.Node.FS, true)
 	if rt := s.Node.Runtime; rt != nil {
@@ -223,6 +230,14 @@ func (e missingError) Error() string {
 	return "the kubelet's summary has no free space or size for the filesystem(s): " + strings.Join(e.fs, ", ")
 }
 
+// absentError is a summary that does not name the filesystem the hold
+// reads (dispatcher.disk.admitOn).
+type absentError struct{ fs string }
+
+func (e absentError) Error() string {
+	return "the kubelet's summary does not name the filesystem the hold reads: " + e.fs
+}
+
 // listError is a failure to list the nodes from the API server.
 type listError struct{ err error }
 
@@ -239,6 +254,7 @@ func Why(err error) string {
 	var opErr *net.OpError
 	var list listError
 	var missing missingError
+	var absent absentError
 	if errors.As(err, &list) {
 		switch {
 		case errors.As(err, &api) && (api.Code == http.StatusForbidden || api.Code == http.StatusUnauthorized):
@@ -262,6 +278,8 @@ func Why(err error) string {
 		return "a kubelet's port could not be reached from the dispatcher's pod"
 	case strings.Contains(err.Error(), "no address"):
 		return "the cluster names a node with no address"
+	case errors.As(err, &absent):
+		return fmt.Sprintf("a kubelet's stats summary does not name the %s filesystem, which the hold on new sessions reads (dispatcher.disk.admitOn)", absent.fs)
 	case errors.As(err, &missing):
 		names := map[string]string{"node": "the kubelet's", "image": "the container images'", "container": "the containers'"}
 		var fs []string

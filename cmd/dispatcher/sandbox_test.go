@@ -2,9 +2,12 @@ package main
 
 import (
 	"context"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
+	"carman/internal/dispatch/kube"
 	"carman/internal/dispatch/lifecycle/records"
 	"carman/internal/dispatch/message"
 )
@@ -54,5 +57,25 @@ func TestR10_TheSandboxWatchKnowsWhenASessionRecordEnded(t *testing.T) {
 		if found != want.found || got.Record != want.record || !got.Ended.Equal(want.ended) || !got.Seen.Equal(want.seen) || got.Agent != want.agent || got.PodUID != want.pod {
 			t.Errorf("%s: %t %+v, want %+v", id, found, got, want)
 		}
+	}
+}
+
+// TestR10_TheSandboxWatchIsToldTheOwnersCredentials (ADR 0130 section
+// 5): DISPATCHER_HOST_USERS, the chart's JSON list of the owner's own
+// usernames, is the watch's HostUsers; empty is none, and one that is no
+// list turns the watch off with the variable named.
+func TestR10_TheSandboxWatchIsToldTheOwnersCredentials(t *testing.T) {
+	client := &kube.Client{Namespace: "inst"}
+	for in, want := range map[string][]string{`["system:admin","alex@example.com"]`: {"system:admin", "alex@example.com"}, `[]`: nil, ``: nil} {
+		w, err := sandboxWatch("sb", "", "", "", "host", in, nil, client, nil, nil)
+		if err != nil {
+			t.Fatalf("%q: %v", in, err)
+		}
+		if !slices.Equal(w.HostUsers, want) {
+			t.Errorf("%q: %q, want %q", in, w.HostUsers, want)
+		}
+	}
+	if _, err := sandboxWatch("sb", "", "", "", "host", "system:admin", nil, client, nil, nil); err == nil || !strings.Contains(err.Error(), "DISPATCHER_HOST_USERS") {
+		t.Errorf("a name that is no list: %v", err)
 	}
 }
