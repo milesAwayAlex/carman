@@ -24,7 +24,9 @@ import (
 func TestR10_ASessionsPodAtItsDeadlineIsNotToldAsAFailure(t *testing.T) {
 	ctx := context.Background()
 	f := &fakeLog{}
-	n := &Notifier{Log: f, Enabled: true, Class: "notify", Context: "CTX", Namespace: "ns", Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	runs := true
+	n := &Notifier{Log: f, Enabled: true, Class: "notify", Context: "CTX", Namespace: "ns", Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		SessionDeadlines: func() bool { return runs }}
 	n.Pass(ctx)
 	at := time.Date(2026, 12, 11, 9, 3, 16, 0, time.UTC)
 	started := at.Add(-12 * time.Hour)
@@ -72,5 +74,25 @@ func TestR10_ASessionsPodAtItsDeadlineIsNotToldAsAFailure(t *testing.T) {
 	}
 	if g := withheld["agent-lead"]; !strings.Contains(g.Text, "after 12h0m0s") || !strings.Contains(g.Text, "lifecycle.session.pod.deadline") {
 		t.Errorf("the lead's: %s", g.Text)
+	}
+}
+
+// R10 (review of ADR new-deadline-not-failure, 4): where no session runner
+// runs to put the end on record and tell of cut work, a session's pod at
+// its deadline is told as before.
+func TestR10_WithoutTheRunnerASessionsPodAtItsDeadlineIsTold(t *testing.T) {
+	ctx := context.Background()
+	f := &fakeLog{}
+	n := &Notifier{Log: f, Enabled: true, Class: "notify", Context: "CTX", Namespace: "ns", Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		SessionDeadlines: func() bool { return false }}
+	n.Pass(ctx)
+	f.add(kube.TypeJobEnded, "agent-lead", kube.JobEnded{Job: "lifecycle-start-s-1", Template: "agent-lead", By: "dispatcher", Task: "lifecycle-start/s",
+		Attempt: "a1", Outcome: "failed", Reason: "DeadlineExceeded", Ended: time.Now(), Session: "5e5f4df7-fd03-4472-b709-dc4d750b2f0e",
+		Why: &kube.Why{Killed: "deadline"}})
+	if err := n.Pass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.submitted) != 1 {
+		t.Errorf("told %d", len(f.submitted))
 	}
 }

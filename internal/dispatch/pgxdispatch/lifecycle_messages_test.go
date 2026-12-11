@@ -771,6 +771,30 @@ func TestExclusiveIsOneHolderAtATime(t *testing.T) {
 	if most != 1 {
 		t.Errorf("%d holders at once", most)
 	}
+	// Holders of more keys at once than the pool has connections (two
+	// here), each using the pool as it holds: none waits on another
+	// (review of ADR new-deadline-not-failure, 1).
+	within, cancelAll := context.WithTimeout(ctx, 20*time.Second)
+	defer cancelAll()
+	started := make(chan struct{})
+	var all sync.WaitGroup
+	for i := range 6 {
+		all.Add(1)
+		go func() {
+			defer all.Done()
+			err := inst.Exclusive(within, fmt.Sprintf("key %d", i), func(ctx context.Context) error {
+				<-started
+				_, err := inst.Last(ctx, "", 1)
+				return err
+			})
+			if err != nil {
+				t.Errorf("key %d: %v", i, err)
+			}
+		}()
+	}
+	time.Sleep(200 * time.Millisecond) // all six hold their keys
+	close(started)
+	all.Wait()
 	held := make(chan struct{})
 	release := make(chan struct{})
 	go inst.Exclusive(ctx, "k", func(context.Context) error { close(held); <-release; return nil })

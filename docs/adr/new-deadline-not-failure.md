@@ -54,7 +54,9 @@ not found.
 pod.** A `job.ended` of a Job that ran a lifecycle session's pod (its
 `session` label: a start, wake, attach or message wake) and that the
 cluster says was killed for its deadline, and that the dispatcher did not
-end on purpose (no `job.ending` mark), is not told: its notice is recorded
+end on purpose (no `job.ending` mark), is not told where the session
+runner runs (which puts it on record and tells of cut work; without it,
+it is told as before): its notice is recorded
 as `notice.withheld` with `pod_deadline` (why), titled "a session's pod
 reached its deadline", and is not damped. `dispatch status` shows it as
 ended at its deadline. A Job of no session at its deadline (the backup, a
@@ -64,10 +66,10 @@ cut is failed by Revive, which is told as the routine's failure.
 
 **The runner puts the end on the session's record, and tells the owner
 only of cut work nothing takes up.** Each minute, after the reconciler,
-`PodDeadlines` reads the latest Jobs' ends (those of the last two hours)
-for such a pod's. Once the session's record has taken the pod's end (it no
-longer has the session on that pod, or five minutes, `PodEndWait` and two,
-have passed), it records `lifecycle.session.pod.deadline` with the Job,
+`PodDeadlines` reads the latest Jobs' ends (those of the last day) for
+such a pod's. Once the session's record has taken the pod's end (it no
+longer has the session on that pod, or five minutes have passed:
+`PodEndWait`, 3m, and 2m), it records `lifecycle.session.pod.deadline` with the Job,
 the pod where known, how long it ran, whether a turn was cut (the failed
 turn's pod is the Job's, or the record still had the session in a turn
 there), the registered commands that ran when it ended, what wakes the
@@ -75,14 +77,17 @@ session now (it runs again in another pod; a wake of it on its way;
 Revive, for a cut turn of an open task; its commands' ends; nothing until
 the next message), and whether what was cut is taken up by itself. The
 pod's end goes on the session's record (`PodEnds`, cause `deadline`, its
-Job, `noted`), once: a later pass, or the same end read again by the
-reconciler, does not record or tell it again.
+Job, `noted`), once: the transaction that records it refuses a second (a
+later pass, another dispatcher), and the same end read again by the
+reconciler keeps the mark.
 
 Where a turn was cut and nothing takes it up by itself (its task is not
 open: waiting on something of its own, escalated, or held, which Revive
-does not wake), the owner is told so by a message from the dispatcher,
-before it is put on record (a message that went but whose record failed is
-remembered, not sent again):
+does not wake), the owner is told so by a message from the dispatcher. What he is to be
+told is put on record with the end first (`untold`), then sent, then
+cleared on record (`lifecycle.session.pod.deadline.told`): a message that
+failed, or a dispatcher stopped before it went, is sent at a later pass;
+one that went whose clearing failed is not sent again by that process:
 
 > Session 5e5f4df7 of task T (TITLE, agent lead): its pod reached its
 > Job's deadline at 2026-12-11 09:03 UTC, after 12h0m0s and ended during a
@@ -109,11 +114,14 @@ own under the session's lock in the database
 the look to the record of the task it submitted (`message.task`), one
 holder at a time, whichever goroutine or dispatcher routes it. The second
 message finds the first's task and waits on it ("by the task already open
-for it") before any Job is made. The lock is a session lock of a
-connection held while the holder works; a lock held by another is tried
-again every 20-40 ms with the connection given back, so that waiters do
-not take the connections the holder needs. The look and the submit take
-milliseconds.
+for it") before any Job is made. The lock is held by a connection of its
+own, made for it apart from the dispatcher's pool and closed after (its
+end frees the lock), so that holders and waiters of any number of keys
+take none of the pool's connections, which the holder's work uses: a lock
+held in a pooled connection deadlocked as soon as as many sessions were
+woken at once as the pool has connections (review, 1). A connection is
+made per wake of a session with no pod, a few milliseconds; the look and
+the submit take milliseconds.
 
 **A wake's Job made in a race that finds the session taken ends well.**
 A message's wake whose pod finds the session's volume held asks the
@@ -148,7 +156,8 @@ session taken, still fails after fifteen minutes.
   what is left of its pod's deadline is cut at the deadline, and its end
   wakes the session; the session starts it again if it still needs it.
 - The lock holds no row; a dispatcher that dies holding it frees it with
-  its connection. Its key names the schema, so trials and tests on one
+  its connection. Each wake of a session with no pod opens one more
+  connection to the database while it is made. Its key names the schema, so trials and tests on one
   database do not share it.
 - A wake started for an attach (the owner going to a conversation) or to
   compact does not ask whether the session is taken: an attach wake is
@@ -157,7 +166,8 @@ session taken, still fails after fifteen minutes.
   (eight messages for one session sent at once through two dispatchers
   on one database make one wake's task, the rest waiting on it; without
   the lock seven or eight were made; `Exclusive` holds one holder at a
-  time per key, holds up no other key, and a wait ends with its context);
+  time per key, six keys held at once on a pool of two connections each
+using the pool, no other key held up, and a wait ends with its context);
   `internal/dispatch/lifecycle/runner/taken_test.go` (taken only by the
   session's pod woken since the wake was asked; not by the pod before,
   another pod, a session gone hot; a pod of another session refused);
@@ -167,11 +177,13 @@ session taken, still fails after fifteen minutes.
   `internal/dispatch/notice/deadline_test.go` (a lead's and the owner's
   conversation's pods at their deadline withheld as such, not damped; a
   Job of no session at its deadline and a session's pod killed for memory
-  told); `internal/dispatch/lifecycle/runner/deadline_test.go` (a held
+  told; without the session runner, told as before);
+  `internal/dispatch/lifecycle/runner/deadline_test.go` (a held
   pod's end, on record once its last reports are in, with its commands
   and what woke it, not told, not twice; a cut turn of an open task taken
   up by Revive, which says the deadline, and of a waiting task told to
-  the owner once; an idle pod's on record after the wait for its record;
+  the owner once; a tell that failed on record and told at the next pass,
+  once; an idle pod's on record after the wait for its record;
   the reconciler's read of a deadline Job's end that names no pod).
 
 ## Open points

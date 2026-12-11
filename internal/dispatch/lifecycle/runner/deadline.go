@@ -23,8 +23,10 @@ import (
 // itself (ADR new-deadline-not-failure).
 
 // deadlineLook is how far back the Jobs' ends are looked at for a
-// session's pod its deadline ended.
-const deadlineLook = 2 * time.Hour
+// session's pod its deadline ended (of the latest the runner reads): a
+// day, so that a dispatcher away for hours still puts each on record and
+// tells what is to be told; each end once, by its record.
+const deadlineLook = 24 * time.Hour
 
 // deadlineSettle is how long after such a Job's end its session's record
 // may still name the pod (its supervisor's last reports, or the
@@ -95,7 +97,8 @@ func (r *Runner) podDeadline(ctx context.Context, j kube.JobEnded, now time.Time
 	}
 	for _, e := range s.PodEnds {
 		if e.Noted && (e.Job == j.Job || of(e.Pod)) {
-			return false, nil
+			// On record: the owner is told what is still to be told.
+			return false, r.tellDeadline(ctx, s.ID, e)
 		}
 	}
 	onIt := of(s.Pod) && (s.Tier == records.TierPod || s.Tier == records.TierHeld)
@@ -114,7 +117,7 @@ func (r *Runner) podDeadline(ctx context.Context, j kube.JobEnded, now time.Time
 	}
 	e.InTurn = (of(s.TurnPod) && !s.TurnFailed.IsZero()) || (onIt && s.Activity == records.Turn)
 	for _, c := range s.Commands {
-		if j.Started != nil && c.Started.Before(j.Started.Add(-time.Minute)) || c.Started.After(j.Ended) {
+		if (j.Started != nil && c.Started.Before(j.Started.Add(-time.Minute))) || c.Started.After(j.Ended) {
 			continue
 		}
 		if c.Exited == nil || !c.Exited.Before(j.Ended.Add(-2*time.Minute)) {
@@ -130,35 +133,74 @@ func (r *Runner) podDeadline(ctx context.Context, j kube.JobEnded, now time.Time
 		return false, err
 	}
 	e.Woken, e.TakenUp = deadlineWoken(s, t, w, e, of)
+	untold := ""
 	if !e.TakenUp {
-		if r.Tell == nil {
-			return false, errors.New("the runner has no way to tell the owner")
-		}
-		if !r.toldDeadline(j.Job) {
-			if err := r.Tell(ctx, message.Owner, DeadlineWords(s, t, e)); err != nil {
-				return false, err
-			}
-			r.toldOfDeadline(j.Job, true)
-		}
-		e.Told = true
+		untold, e.Told = DeadlineWords(s, t, e), true
 	}
+	// On record first, once (its transaction refuses a second, of another
+	// pass or dispatcher); then the owner is told, and that on record too:
+	// a tell that failed, or a dispatcher stopped before its record, is
+	// told at a later pass (review of ADR new-deadline-not-failure, 2).
+	var noted PodEnd
 	_, err = r.Records.SessionEvent(ctx, s.ID, "pod.deadline", e, func(x *Session) error {
-		end := PodEnd{Pod: e.Pod, At: e.At, Cause: records.EndDeadline, Reason: clip(j.Why.Message, 300), Job: j.Job, Noted: true}
+		for _, p := range x.PodEnds {
+			if p.Noted && (p.Job == j.Job || of(p.Pod)) {
+				return errNoted
+			}
+		}
+		end := PodEnd{Pod: e.Pod, At: e.At, Cause: records.EndDeadline, Reason: clip(j.Why.Message, 300)}
 		if old, ok := records.PodEndOf(*x, e.Pod); ok && old.Cause == records.EndDeadline {
-			old.Job, old.Noted = j.Job, true
 			end = old
 		}
+		end.Job, end.Noted, end.Untold = j.Job, true, untold
 		if end.Pod == "" {
 			end.Pod = j.Job // the pod's name is not known: its Job's
 		}
 		records.AddPodEnd(x, end)
+		noted = end
 		return nil
 	})
+	if errors.Is(err, errNoted) {
+		return false, nil
+	}
 	if err != nil {
 		return false, err
 	}
-	r.toldOfDeadline(j.Job, false)
-	return true, nil
+	return true, r.tellDeadline(ctx, s.ID, noted)
+}
+
+// errNoted: the end is on record already.
+var errNoted = errors.New("the pod's deadline is on record already")
+
+// tellDeadline tells the owner of a pod's end on record whose cut work
+// nothing takes up, if he is still to be told, and puts it on record that
+// he was. Told and not yet on record (a store error) is remembered, not
+// told again by this process.
+func (r *Runner) tellDeadline(ctx context.Context, session string, end PodEnd) error {
+	if end.Untold == "" {
+		return nil
+	}
+	if !r.toldDeadline(end.Job) {
+		if r.Tell == nil {
+			return errors.New("the runner has no way to tell the owner")
+		}
+		if err := r.Tell(ctx, message.Owner, end.Untold); err != nil {
+			return err
+		}
+		r.toldOfDeadline(end.Job, true)
+	}
+	_, err := r.Records.SessionEvent(ctx, session, "pod.deadline.told", map[string]any{"job": end.Job, "pod": end.Pod}, func(x *Session) error {
+		for i := range x.PodEnds {
+			if x.PodEnds[i].Job == end.Job {
+				x.PodEnds[i].Untold = ""
+			}
+		}
+		return nil
+	})
+	if err == nil {
+		r.toldOfDeadline(end.Job, false)
+	}
+	return err
 }
 
 // deadlineWoken is what wakes a session whose pod its deadline ended, in
