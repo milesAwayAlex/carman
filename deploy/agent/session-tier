@@ -99,7 +99,7 @@ esac
 # ended, for a failure's reason.
 errs="$(mktemp)"
 readback=""
-trap 'rm -f "$errs" "$errs.rc"; [ -z "$readback" ] || { clear_dir "$readback"; rm -f "$readback.listed"; }' EXIT
+trap 'rm -f "$errs" "$errs.rc"; [ -z "$readback" ] || { clear_dir "$readback"; rm -f "$readback.listed" "$readback.room"; }' EXIT
 # Removes a tree restored from a copy, whose directories may have been
 # kept with no write permission (a module cache's are).
 clear_dir() {  # DIR
@@ -355,23 +355,30 @@ said() {  # the result, on standard output and in the termination log
 # this session's, or nothing. Two tries of one copy may each have kept a
 # snapshot under its name (a try ended at its deadline while its backup
 # went on, and the next made another): the newest is the copy, rather
-# than every try after failing on them.
-snapshot_of() {  # COPY
+# than every try after failing on them. Given SKIP (names, separated by
+# spaces: what a copy would leave out), the newest of those that left out
+# just what SKIP names is the copy, if one did: a copy taken again, as
+# what it replaces left out others, may be older by a clock than that.
+snapshot_of() {  # COPY [SKIP]
     found="$(restic snapshots --json --host "$host" --tag "session=$session" | python3 -I -c 'import json,sys
-want = sys.argv[1]
+want, skip = sys.argv[1], sys.argv[2:]
 snaps = json.load(sys.stdin) or []
 named = sorted((x for x in snaps if "copy=" + want in (x.get("tags") or [])), key=lambda x: x["time"], reverse=True)
+def left(x):
+    return set(next((t[len("excluded="):].split(":") for t in x.get("tags") or [] if t.startswith("excluded=")), []))
+if skip:
+    named.sort(key=lambda x: left(x) != set(skip[0].split()))
 if named:
     print(" ".join(x["id"] for x in named))
     sys.exit()
 s = [x for x in snaps if len(want) >= 8 and x["id"].startswith(want)]
 if len(s) > 1: sys.exit("more than one snapshot is selected by " + want)
-print(s[0]["id"] if s else "")' "$1")" || return 1
+print(s[0]["id"] if s else "")' "$@")" || return 1
     newest="${found%% *}"
     # The others go once the newest reads back: the copy's forget takes
     # every other copy of its tier.
     [ "$found" = "$newest" ] ||
-        echo "session-tier: more than one snapshot is tagged copy=$1; the newest, $newest, is the copy, and ${found#* } go once it reads back" >&2
+        echo "session-tier: more than one snapshot is tagged copy=$1; the newest${2:+ that leaves out $2}, $newest, is the copy, and ${found#* } go once it reads back" >&2
     printf '%s\n' "$newest"
 }
 
@@ -456,7 +463,7 @@ for line in sorted(out):
 # counted as one 4 KiB block, and a file's content in whole 4 KiB blocks
 # besides; the names of one file (hard links: pnpm's node_modules are
 # links into its store) once, as restic restores them as links of one
-# file. Names are taken as one file by what restic lists of each (its
+# file, each name after the first as 256 bytes of its directory. Names are taken as one file by what restic lists of each (its
 # inode, device if listed, size and times), so that two files are never
 # taken as one; restic restores as links only what it kept as links.
 listed() {  # SNAPSHOT [ROOM]
@@ -485,6 +492,7 @@ for line in sys.stdin:
     if n["type"] == "file" and n.get("inode"):
         one = (n["inode"], n.get("device_id"), n.get("size", 0), n.get("mtime"), n.get("ctime"))
         if one in seen:
+            need += 256
             continue
         seen.add(one)
     need += 4096
@@ -508,7 +516,6 @@ if sys.argv[1:] != [""]:
 keep() {  # COPY TIER DIR
     [ -d "$3" ] || fail_own "$3 is not a directory"
     restic cat config >/dev/null 2>&1 || restic init >/dev/null || fail "the repository can be neither read nor made"
-    snap="$(snapshot_of "$1")" || fail "the repository cannot be read"
     # A cold copy leaves out what the directories SESSION_COLD_EXCLUDE
     # names hold, keeping each empty to say where it was.
     skip="" tags="session=$session,copy=$1,tier=$2" excl=""
@@ -539,6 +546,7 @@ PY
     # this one would (its tag excluded=NAME:NAME): one that left out other
     # directories (kept before sessions.coldExclude changed) is taken
     # again, and goes with the copies this one replaces once it reads back.
+    snap="$(snapshot_of "$1" "$skip")" || fail "the repository cannot be read"
     again=""
     if [ -n "$snap" ]; then
         was="$(excluded_of "$snap")" || fail "the repository cannot be read"
@@ -549,10 +557,20 @@ PY
         fi
     fi
     if [ -z "$snap" ]; then
+        # The copy is the snapshot restic says it made, not the newest by
+        # its time: the one taken again may be older, by a clock, than
+        # the one it replaces.
         # shellcheck disable=SC2086 # the exclusions: words checked to be names, not globbed (set -f)
-        (cd "$3" && set -f && restic backup --quiet --host "$host" --tag "$tags" $excl .) || fail "restic did not keep the copy"
-        snap="$(snapshot_of "$1")"
-        [ -n "$snap" ] && [ "$snap" != "$again" ] || fail "restic said it kept the copy, and there is none tagged copy=$1"
+        made="$(cd "$3" && set -f && restic backup --quiet --json --host "$host" --tag "$tags" $excl .)" || fail "restic did not keep the copy"
+        snap="$(printf '%s\n' "$made" | python3 -I -c 'import json, re, sys
+for line in sys.stdin:
+    try:
+        m = json.loads(line)
+    except ValueError:
+        continue
+    if isinstance(m, dict) and m.get("message_type") == "summary" and re.fullmatch(r"[0-9a-f]{64}", str(m.get("snapshot_id"))):
+        print(m["snapshot_id"])')"
+        [ -n "$snap" ] && [ "$snap" != "$again" ] || fail "restic said it kept the copy, and named no snapshot of it"
     else
         echo "session-tier: $1 is kept already, as $snap: read back only" >&2
     fi

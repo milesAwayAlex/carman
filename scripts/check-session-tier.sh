@@ -288,25 +288,38 @@ restic -r "$t/repo" forget -q "$xasnap" || fail "the dependency check's archive 
 
 # A copy kept by a try before that left out other directories than this
 # try would (kept before sessions.coldExclude changed, and not read back)
-# is taken again, and the old snapshot goes once the new one reads back;
-# the try after reads the new one back only.
+# is taken again, and the old snapshot goes once the new one reads back,
+# even if the old one is newer by a clock (another node's): a try that
+# fails to read the new one back leaves both, and the try after reads
+# the new one back only. Restored, it names what it left out.
 xv2="$t/volume-deps2" && mkdir -p "$xv2/work/app/node_modules/dep" "$xv2/work/app/src" &&
     echo y > "$xv2/work/app/node_modules/dep/index.js" && echo 'console.log(2)' > "$xv2/work/app/src/index.js"
-if SESSION_SCRATCH="$t/sc" SESSION_SCRATCH_LIMIT=1Ki tier copy "$x" "$x-c2" "$xv2" >/dev/null 2> "$t/x2.err"; then fail "a read-back past the scratch's limit passed"; fi
+(cd "$xv2" && restic -r "$t/repo" backup --quiet --host sessions --time "2099-01-01 00:00:00" --tag "session=$x,copy=$x-c2,tier=cold" .) ||
+    fail "a copy kept before the exclude was not made"
 old="$(restic -r "$t/repo" snapshots --json --tag "copy=$x-c2" | python3 -c 'import json,sys; s=json.load(sys.stdin); print(s[0]["id"] if len(s) == 1 else "")')"
-[ -n "$old" ] || fail "a copy whose read-back had no room was not kept"
-x2out="$(SESSION_SCRATCH="$t/sc" SESSION_SCRATCH_LIMIT=1Gi SESSION_COLD_EXCLUDE='node_modules .pnpm-store' tier copy "$x" "$x-c2" "$xv2" 2> "$t/x2.err")" ||
-    fail "a copy kept before with other directories left out was not taken again: $(tail -n 2 "$t/x2.err")"
+[ -n "$old" ] || fail "the check made no copy kept before the exclude"
+if SESSION_SCRATCH="$t/sc" SESSION_SCRATCH_LIMIT=1Ki SESSION_COLD_EXCLUDE='node_modules .pnpm-store' tier copy "$x" "$x-c2" "$xv2" >/dev/null 2> "$t/x2.err"; then
+    fail "a read-back past the scratch's limit passed"
+fi
 grep -q "^session-tier: $x-c2 is kept already, as $old, which leaves out nothing, not node_modules .pnpm-store: taken again; $old goes once the new copy reads back$" "$t/x2.err" &&
-    ! grep -q "read back only" "$t/x2.err" || fail "a copy kept before with other directories left out was read back as it was: $(cat "$t/x2.err")"
-new="$(echo "$x2out" | python3 -c 'import json,sys; print(json.load(sys.stdin)["snapshot"])')"
-[ "$new" != "$old" ] && grep -q "\"forgot\":\"$old\"" <<<"$x2out" &&
-    [ "$(restic -r "$t/repo" snapshots --json --tag "copy=$x-c2" | python3 -c 'import json,sys; print(" ".join(x["id"] for x in json.load(sys.stdin)))')" = "$new" ] &&
-    restic -r "$t/repo" snapshots --json --tag "excluded=node_modules:.pnpm-store" | grep -q "\"$new" ||
-    fail "the copy taken again is not the one kept, tagged with what it leaves out, or the old one was not forgotten: $x2out"
-SESSION_COLD_EXCLUDE='.pnpm-store node_modules' tier copy "$x" "$x-c2" "$xv2" 2> "$t/x2.err" | grep -q "\"snapshot\":\"$new\"" &&
-    grep -q "is kept already, as $new: read back only" "$t/x2.err" || fail "a copy that leaves out the same directories, named in another order, was taken again: $(cat "$t/x2.err")"
-restic -r "$t/repo" forget -q "$new" || fail "the dependency check's copy taken again was not forgotten"
+    ! grep -q "read back only" "$t/x2.err" && tail -n 1 "$t/x2.err" | grep -q "more than the scratch may hold" ||
+    fail "a copy kept before with other directories left out was read back as it was: $(cat "$t/x2.err")"
+new="$(restic -r "$t/repo" snapshots --json --tag "excluded=node_modules:.pnpm-store,copy=$x-c2" | python3 -c 'import json,sys; s=json.load(sys.stdin); print(s[0]["id"] if len(s) == 1 else "")')"
+[ -n "$new" ] && [ "$new" != "$old" ] && restic -r "$t/repo" snapshots --json | grep -q "\"$old" ||
+    fail "a copy taken again whose read-back failed was not kept beside the old one, tagged with what it leaves out"
+x2out="$(SESSION_SCRATCH="$t/sc" SESSION_SCRATCH_LIMIT=1Gi SESSION_COLD_EXCLUDE='.pnpm-store node_modules' tier copy "$x" "$x-c2" "$xv2" 2> "$t/x2.err")" ||
+    fail "a copy taken again was not read back when tried again: $(tail -n 2 "$t/x2.err")"
+grep -q "is kept already, as $new: read back only" "$t/x2.err" && grep -q "\"snapshot\":\"$new\"" <<<"$x2out" && grep -q "\"forgot\":\"$old\"" <<<"$x2out" &&
+    [ "$(restic -r "$t/repo" snapshots --json --tag "copy=$x-c2" | python3 -c 'import json,sys; print(" ".join(x["id"] for x in json.load(sys.stdin)))')" = "$new" ] ||
+    fail "the copy taken again was not read back only, or the old one, newer by its clock, was not forgotten: $x2out $(cat "$t/x2.err")"
+tier restore "$x" "$x-c2" "$t/xr2" >/dev/null 2> "$t/x2.err" && [ "$(sed '/^#/d' "$t/xr2/cold-copy-left-out.txt")" = work/app/node_modules ] &&
+    [ -f "$t/xr2/work/app/src/index.js" ] || fail "the copy taken again was not restored, naming what it left out: $(tail -n 2 "$t/x2.err")"
+rm -rf "$t/xr2"
+# Told to leave out nothing again, it is taken again, whole.
+SESSION_SCRATCH="$t/sc" tier copy "$x" "$x-c2" "$xv2" > "$t/x2.out" 2> "$t/x2.err" &&
+    grep -q "^session-tier: $x-c2 is kept already, as $new, which leaves out node_modules .pnpm-store, not nothing: taken again" "$t/x2.err" &&
+    grep -q "\"forgot\":\"$new\"" "$t/x2.out" || fail "a copy that left out directories was read back by a try that leaves out none: $(cat "$t/x2.out" "$t/x2.err")"
+restic -r "$t/repo" forget -q "$(python3 -c 'import json,sys; print(json.load(sys.stdin)["snapshot"])' < "$t/x2.out")" || fail "the dependency check's copy taken again was not forgotten"
 
 # A second round's cold copy forgets the one it replaces once it reads back,
 # waiting for a lock the nightly backup holds (review S7): without the wait
