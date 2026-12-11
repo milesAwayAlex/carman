@@ -866,9 +866,9 @@ func (s *Service) continueWaiting(ctx context.Context, id string) (bool, error) 
 			return "", nil, err
 		}
 		if n == "" {
-			if storage && !waitsForStorage(*t) {
-				// Its step done, it waits for room from now: on record, so
-				// that it keeps that place.
+			if storage != waitsForStorage(*t) {
+				// Its step done, it waits for room from now, or the other
+				// way: on record, so that it keeps its place, or holds none.
 				return TaskState, map[string]any{"from": Waiting, "waits": t.Waits, "by": "dispatcher"}, nil
 			}
 			return "", nil, errStill

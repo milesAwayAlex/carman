@@ -82,9 +82,10 @@ were overtaken by everything else.
    keeps no place from later waits, and tried again it waits from then,
    as a new wait. A held wake cannot stop its agent once it is no longer
    tried. One held for disk (ADR 0141) waits for disk and takes no
-   place. One that found room but does not start for another reason
-   (a restore failing, a full pool) keeps its place until its two
-   minutes pass.
+   place. One that found room but does not start yet for another reason
+   (its restore waiting its turn or backing off) is still tried each
+   second, each try that finds room written every 30 seconds too, and
+   keeps its place and its wait.
 
 5. **What is not held, as before.** A hand-over's next session keeps its
    task's place (it is not held behind other waits); a compaction, a

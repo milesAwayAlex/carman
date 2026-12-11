@@ -989,7 +989,8 @@ takes a place only where the sessions with a pod and the waits before it
 leave one, so a task made, or a wake tried again, as a place frees waits
 behind those that waited first, and tasks waiting before it are then
 started at once rather than at the minute; a held wake, tried each
-second, writes only its first refusal and a try each half minute, and
+second, writes only its first refusal and a try each half minute (one
+that finds room while its start still waits, too, and keeps its place), and
 one not tried for two minutes (its start gone, or waiting for a place in
 the pool), or held for disk, keeps no place from later waits, waiting
 from its next try; a hand-over's next

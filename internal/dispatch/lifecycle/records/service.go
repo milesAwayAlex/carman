@@ -702,7 +702,7 @@ func (s *Service) StartHeld(ctx context.Context) (int, error) {
 				s.log("a task held after a hand-over was not continued", "task", t.ID, "error", err)
 			} else if ok {
 				n++
-			} else {
+			} else if u, found, err := s.Store.Task(ctx, t.ID); err == nil && found && waitsForRoom(u) {
 				full[t.Agent] = true
 			}
 			continue
@@ -717,6 +717,11 @@ func (s *Service) StartHeld(ctx context.Context) (int, error) {
 	// wait for room that begins then, behind those waiting before it; it
 	// holds nobody's place meanwhile.
 	for _, t := range storage {
+		// Read first: one whose step still runs is not written to (a
+		// write wakes the pool).
+		if ss, ok, err := s.Store.Session(ctx, latest(t)); err == nil && ok && storageBusy(ss) {
+			continue
+		}
 		ok, err := s.continueWaiting(ctx, t.ID)
 		if err != nil {
 			s.log("a task held for its storage was not continued", "task", t.ID, "error", err)

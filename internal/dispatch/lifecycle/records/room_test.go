@@ -307,3 +307,39 @@ func TestR7AHeldWakeIsWrittenSeldom(t *testing.T) {
 		t.Fatalf("tried again after %v untried: since %v; want now", roomStale, ss.RoomSince)
 	}
 }
+
+// A held wake whose turn has come but whose start waits for something
+// else (a restore's turn) is tried each second and finds room: it keeps
+// its place, and its wait, past two minutes.
+func TestR7AWakeThatFoundRoomKeepsItsPlaceWhileItsStartWaits(t *testing.T) {
+	s, _, c, _ := newService(t)
+	s.MaxLive = 1
+	ctx := context.Background()
+	w := top(t, s, owner, "w")
+	ws := w.Sessions[0]
+	leavePod(t, s, ws)
+	a := top(t, s, owner, "a")
+	if err := s.WakeRoom(ctx, ws); !errors.Is(err, ErrNoRoom) {
+		t.Fatal(err)
+	}
+	held, _, _ := s.Session(ctx, ws)
+	c.add(10 * time.Second)
+	x := top(t, s, owner, "x")
+	c.add(10 * time.Second)
+	leavePod(t, s, a.Sessions[0])
+	for range 180 {
+		c.add(time.Second)
+		if err := s.WakeRoom(ctx, ws); err != nil {
+			t.Fatalf("the wake, first in the order, at %v: %v", c.now().Sub(held.RoomSince), err)
+		}
+	}
+	if n := must[int](t)(s.StartHeld(ctx)); n != 0 {
+		t.Fatalf("StartHeld started %d ahead of a wake that found room 3m ago", n)
+	}
+	if x, _, _ = s.Task(ctx, x.ID); x.State != Waiting {
+		t.Fatalf("x: %s", x.State)
+	}
+	if ss, _, _ := s.Session(ctx, ws); !ss.RoomSince.Equal(held.RoomSince) {
+		t.Fatalf("its wait moved from %v to %v", held.RoomSince, ss.RoomSince)
+	}
+}

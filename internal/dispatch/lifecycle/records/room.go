@@ -248,6 +248,11 @@ func (s *Service) WakeRoom(ctx context.Context, id string) error {
 	}
 	why, kick := s.roomWhy(live, ss.Agent, ss.Task, aheadOf(roomOrder(waiting, live, now), ss.Task, since))
 	if why == "" {
+		if !ss.RoomSince.IsZero() && now.Sub(ss.RoomTried) >= roomTouch {
+			// Its place found, its start may still wait (a restore's
+			// turn): tried, it keeps the place.
+			return s.touchWake(ctx, id)
+		}
 		return nil
 	}
 	if kick {
@@ -261,6 +266,20 @@ func (s *Service) WakeRoom(ctx context.Context, id string) error {
 		return errors.Join(held, err)
 	}
 	return held
+}
+
+// touchWake puts on a held wake's record that it was tried and found
+// room (RoomTried), keeping since when it waits.
+func (s *Service) touchWake(ctx context.Context, id string) error {
+	return s.Store.Update(ctx, func(tx Tx) error {
+		ss, ok, err := tx.Session(id)
+		if err != nil || !ok || ss.RoomSince.IsZero() {
+			return err
+		}
+		now := tx.Now()
+		ss.RoomTried, ss.Changed = now, now
+		return tx.PutSession(ss)
+	})
 }
 
 // holdWake puts a held wake's try on its session's record: when it was
