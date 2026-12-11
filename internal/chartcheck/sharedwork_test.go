@@ -7,7 +7,7 @@ import (
 )
 
 // leading is a lifecycle agent with a shared work tree and one without
-// (ADR 0140).
+// (ADR 0141).
 const leading = `agents=[{"name":"lead","lifecycle":"sessions","tools":"all","sharedWork":"40Gi"},` +
 	`{"name":"other","lifecycle":"sessions","tools":"all"}]`
 

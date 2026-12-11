@@ -54,11 +54,11 @@ agent's pods share (ADR 0119). */ -}}
 {{- if not (and $root.Values.dispatcher.enabled (or $root.Values.sessions.deletePolicy $root.Values.dispatcher.jobPolicy)) }}{{ fail (printf "agent %s: workFrom needs the dispatcher's Job policy (sessions.deletePolicy or dispatcher.jobPolicy), which alone holds its sessions to the standing home's work tree and transcripts" .name) }}{{ end }}
 {{- end }}
 {{- /* sharedWork: SIZE, a work tree the agent's sessions share (ADR
-0140): one claim of the agent's own, at ~/work in each of
+0141): one claim of the agent's own, at ~/work in each of
 its sessions' pods. */ -}}
 {{- $sharedWork := "" }}
 {{- if hasKey . "sharedWork" }}
-{{- if ne (toString (.lifecycle | default "")) "sessions" }}{{ fail (printf "agent %s: sharedWork is for an agent whose entry says lifecycle: sessions: its sessions' pods share the claim (ADR 0140)" .name) }}{{ end }}
+{{- if ne (toString (.lifecycle | default "")) "sessions" }}{{ fail (printf "agent %s: sharedWork is for an agent whose entry says lifecycle: sessions: its sessions' pods share the claim (ADR 0141)" .name) }}{{ end }}
 {{- if not (regexMatch "^[1-9][0-9]*(Mi|Gi|Ti)$" (toString .sharedWork)) }}{{ fail (printf "agent %s: sharedWork: %q is not a size (40Gi)" .name (toString .sharedWork)) }}{{ end }}
 {{- $sharedWork = printf "shared-work-%s" .name }}
 {{- end }}
@@ -303,7 +303,7 @@ containers:
       {{- if $sharedWork }}
       # The work tree its sessions share (sharedWork): dispatcher tree add
       # makes a task's worktree there, and pnpm keeps one store beside the
-      # worktrees, which link to it (ADR 0140).
+      # worktrees, which link to it (ADR 0141).
       - name: AGENT_SHARED_WORK
         value: /home/agent/work
       - name: npm_config_store_dir

@@ -1475,7 +1475,7 @@ egress:
 #                                     # (npm_config_store_dir), which the worktrees' node_modules link
 #                                     # to, held by agent.caches' trim. Each pod's supervisor sweeps
 #                                     # the worktrees of tasks finished an hour ago with no session in a
-#                                     # pod, keeping first what no remote has (ADR 0140).
+#                                     # pod, keeping first what no remote has (ADR 0141).
 #                                     # ReadWriteOnce: on several nodes the agent's sessions run on the
 #                                     # claim's node, or the class gives ReadWriteMany
 #       hardChildren: 1               # with lifecycle: children on the strongest model its sessions

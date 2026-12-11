@@ -426,7 +426,7 @@ Built so far:
   each node's free space from its kubelet (`nodes/stats`) and tells the
   owner once per line crossed (`node.disk.low`, 25Gi and 15Gi), and when it
   cannot read (`node.disk.unread`).
-- A work tree a lifecycle agent's sessions share (ADR 0140,
+- A work tree a lifecycle agent's sessions share (ADR 0141,
   proposed): `sharedWork: SIZE` on its entry, one claim at `~/work` in its
   sessions' pods with a mirror per repository, a worktree per task
   (`dispatcher tree add --task ID URL`) and pnpm's store, whose files the

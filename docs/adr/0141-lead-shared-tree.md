@@ -1,4 +1,4 @@
-# 0140: A lifecycle agent's sessions share one work tree: a mirror per repository, a worktree per task, one pnpm store
+# 0141: A lifecycle agent's sessions share one work tree: a mirror per repository, a worktree per task, one pnpm store
 
 Status: Proposed (2026-12-10). The owner agreed to it "if it helps the
 system scale"; the measurements below say it does. Adds to ADR 0099 (a

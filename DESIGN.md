@@ -1317,7 +1317,7 @@ runs beside a session's step, with its own connections, and waits for its
 lock as they wait for its; it first removes the stale locks as they do
 (`restic unlock`), and names each it removed in its log.
 
-### A work tree a lifecycle agent's sessions share (ADR 0140, proposed)
+### A work tree a lifecycle agent's sessions share (ADR 0141, proposed)
 
 `sharedWork: SIZE` on a `lifecycle: sessions` entry makes one claim of
 the agent's own, `shared-work-NAME` (`sessions.volume`'s class,
