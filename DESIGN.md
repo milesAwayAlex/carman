@@ -1246,6 +1246,47 @@ runs beside a session's step, with its own connections, and waits for its
 lock as they wait for its; it first removes the stale locks as they do
 (`restic unlock`), and names each it removed in its log.
 
+### A work tree a lifecycle agent's sessions share (ADR 0138, proposed)
+
+`sharedWork: SIZE` on a `lifecycle: sessions` entry makes one claim of
+the agent's own, `shared-work-NAME` (`sessions.volume`'s class,
+`ReadWriteOnce`, kept by Helm when the release or the word goes), which
+every pod of its sessions mounts at `/home/agent/work`, with
+`AGENT_SHARED_WORK` naming it and `npm_config_store_dir` putting pnpm's
+store there. The Job policy admits the claim to a session's Job only
+where the Job's pod label names that agent; these rules are rendered only
+where an entry names `sharedWork`. In the tree (`internal/sharedtree`):
+`mirrors/NAME.git`, one bare clone of each repository with its remote's
+branches under `refs/remotes/origin` and no `refs/heads` but the tasks';
+`tasks/TASK/NAME`, a git worktree per task on the branch `task/TASK`,
+which every session of the task (a wake, a hand-over's next session)
+finds by the task's id; `.pnpm-store`, which the worktrees'
+`node_modules` hard-link into, on the same file system; and
+`swept/TASK`. `dispatcher tree add --task ID URL [--sparse DIRS]` makes
+or finds a task's worktree, the mirror cloned or fetched under a lock
+file beside it (one pod at a time per mirror). Each session pod's
+supervisor sweeps a minute after its start and every hour (`dispatcher
+tree sweep`, one sweep at a time of all the pods): a task finished at
+least an hour ago (`AGENT_SHARED_WORK_AFTER`) with no session in a pod
+or held, read under the task's lock (which `tree add` holds too), has
+its worktrees removed one at a time, each after `refs/swept/TASK/NAME`
+holds its HEAD and `swept/TASK` keeps a bundle of that ref's commits no
+remote branch has, a patch of the uncommitted changes and a tar of the
+untracked files (not the ignored: dependencies, build output, `.env`),
+recorded in `swept.json` before the removal; an earlier keeping not put
+back is never written over (the worktrees stay, said). `dispatcher tree
+add` for a swept task puts it all back at the HEAD it had, and removes
+the keeping only once all of it is back. What was kept goes after 90 days
+(`AGENT_SHARED_WORK_KEEP`), with the branch and the ref. A task the
+dispatcher does not know (or the pod may not read) is kept. The store is
+one of ADR 0124's caches (in the home, not in a work tree), trimmed to
+`agent.caches.bound` by every pod's supervisor, never a file a worktree
+links to. A session's own volume then holds its transcripts and notes,
+and goes cold small; its worktree stays on the claim while its task is
+open. The claim is in no backup. On a cluster of several nodes the
+claim's node holds the agent's sessions, unless the class gives
+`ReadWriteMany`.
+
 ### A session's hand-over (ADR 0099, proposed)
 
 A task outlives its sessions too. Each minute the dispatcher looks at each

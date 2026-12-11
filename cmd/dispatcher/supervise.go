@@ -89,6 +89,11 @@ func supervise(ctx context.Context) error {
 		cs.shared = []string{runner.CacheMount}
 		go trimCachesEvery(ctx, os.Getenv, cs, log)
 	}
+	// The work tree the agent's sessions share (sharedWork): the worktrees
+	// of settled tasks swept, a minute after the start and every hour.
+	if os.Getenv(EnvSharedWork) != "" {
+		go sweepTreeEvery(ctx, os.Getenv, c, log)
+	}
 	return s.Run(ctx)
 }
 

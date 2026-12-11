@@ -426,6 +426,13 @@ Built so far:
   each node's free space from its kubelet (`nodes/stats`) and tells the
   owner once per line crossed (`node.disk.low`, 25Gi and 15Gi), and when it
   cannot read (`node.disk.unread`).
+- A work tree a lifecycle agent's sessions share (ADR 0138,
+  proposed): `sharedWork: SIZE` on its entry, one claim at `~/work` in its
+  sessions' pods with a mirror per repository, a worktree per task
+  (`dispatcher tree add --task ID URL`) and pnpm's store, whose files the
+  worktrees link to; each pod's supervisor sweeps the worktrees of settled
+  tasks hourly, keeping first what no remote has, and `tree add` puts it
+  back for a woken session.
 - Maintenance windows (ADR 0135, proposed): the
   owner or his machine (never an agent in the cluster) opens one for a
   planned stop, `dispatcher maintenance open 'REASON' --expected 10m`
