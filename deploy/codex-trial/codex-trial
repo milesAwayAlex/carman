@@ -176,8 +176,13 @@ word_result() {  # RUN
 if [ -z "${CODEX_TRIAL_WORD:-}" ]; then
     # Not exported: Codex's shell is to find the word in memory, not in its environment.
     CODEX_TRIAL_ID="t$(od -An -N3 -tx4 /dev/urandom | tr -d ' ')" CODEX_TRIAL_WORD="heron-$(od -An -N4 -tx4 /dev/urandom | tr -d ' ')"
-    cmem note --kind fact --global --separate --evidence "the codex trial's check made it up" "The word of codex trial $CODEX_TRIAL_ID is $CODEX_TRIAL_WORD." >/dev/null ||
-        echo "codex-trial: the word was not put in memory" >&2
+    # Without the word in memory no turn is asked for: a turn costs the plan.
+    noted=""
+    for _ in $(seq 12); do
+        cmem note --kind fact --global --separate --evidence "the codex trial's check made it up" "The word of codex trial $CODEX_TRIAL_ID is $CODEX_TRIAL_WORD." >/dev/null 2>/tmp/note.err && { noted=1; break; }
+        sleep 5
+    done
+    [ -n "$noted" ] || { echo "codex-trial: the word was not put in memory, so nothing was run: $(tail -c 300 /tmp/note.err | tr '\n' ' ')" >&2; exit 1; }
 fi
 status=0
 for run in "$@"; do

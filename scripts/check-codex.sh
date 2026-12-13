@@ -51,6 +51,8 @@ whose="${there#*/}"
 
 TRIAL_CODEX=1 TRIAL_PROXY=1 TRIAL_MODEL="" TRIAL_PROXY_HOSTS=chatgpt.com TRIAL_VALUES=deploy/codex-trial/values.yaml scripts/trial.sh "$context" up | tail -1
 "${kube[@]}" rollout status "deployment/${pre}egress" --timeout=240s >/dev/null
+# The memory the turns ask: `up` may have made it again with this build.
+"${kube[@]}" rollout status "statefulset/${pre}cmem" --timeout=240s >/dev/null
 credential() { "${kube[@]}" exec "deployment/${pre}egress" -c renew-codex -- codex-credential "$@"; }
 field() { python3 -I -c 'import json,sys; print(json.loads(sys.argv[1]).get(sys.argv[2]))' "$1" "$2"; }
 
