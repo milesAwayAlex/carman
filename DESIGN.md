@@ -525,9 +525,10 @@ that comes back, and is the only one that does). The pod is given a
 sign-in that is a placeholder, and the proxy's credentials for the plan's
 host replace the token and the account's id on each request. Because the
 meter knows one API, the proxy itself holds and records such a host
-(`egress.watched`): a hard number of counted requests in a period, and on
-each one's line of the log the answer's standing headers and the use its
-stream carried. A job runs `codex exec` with memory by `AGENTS.md`, then
+(`egress.watched`): the host is closed but for the paths named, the
+counted ones draw on a bucket filled again over a period, and each one's
+line of the log has the answer's standing headers and the use its stream
+carried. A job runs `codex exec` with memory by `AGENTS.md`, then
 with today's two hooks unchanged, each call recorded. What this answered
 is in the ADR; the meter's second provider and Codex as a session's
 harness are later slices.

@@ -618,9 +618,9 @@ Built so far:
   trial's agent image; the trial's proxy holds a person's sign-in (a secret
   that person made, mounted only by the renewal `codex-credential`, the one
   refresher) and the pod a placeholder; `egress.watched` makes the proxy cap
-  and record a host the meter does not know (a number of counted requests
-  in a period; the answer's headers and the use in its stream on each line
-  of the log). `scripts/check-codex.sh CONTEXT` runs a `codex exec` turn
+  and record a host the meter does not know (closed but for the paths
+  named; the counted ones draw on a bucket filled again over a period; the
+  answer's headers and the use in its stream on each line of the log). `scripts/check-codex.sh CONTEXT` runs a `codex exec` turn
   with memory by `AGENTS.md` and one with today's two hooks, and is skipped
   where no sign-in is; `scripts/check-codex-credential.sh` tries the renewal
   against a stand-in, with no cluster. Nothing of it is on in an
