@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Codex runs in a trial's pod (ADR NEW-codex-trial). The pod has no
+# Codex runs in a trial's pod (ADR new-codex-trial). The pod has no
 # credential: Codex is given a sign-in that is a placeholder, and the trial's
 # egress proxy puts the real one on what goes to the plan's backend.
 #

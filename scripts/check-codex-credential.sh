@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The Codex trial's renewal (deploy/codex-trial/codex-credential, ADR
-# NEW-codex-trial) against a stand-in for the sign-in service, with no
+# new-codex-trial) against a stand-in for the sign-in service, with no
 # cluster and no sign-in: it takes a sign-in from the secret's file once,
 # hands on the token and the account's id, renews when little time is left
 # and when asked, keeps the refresh token that comes back, and says what a

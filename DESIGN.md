@@ -511,6 +511,27 @@ shaped as the harness's local auto-mode classifier's (its system prompt,
 no tools, its models, its max_tokens at most), the caller there being the
 stand-in and the meter for trials their bound (ADR 0117).
 
+### Another harness under its plan, in a trial (ADR new-codex-trial, proposed)
+
+Whether OpenAI's Codex CLI can run as an agent's harness under a ChatGPT
+plan, with the credential at the proxy, is tried in a trial and switched
+on nowhere else (`TRIAL_CODEX` with `TRIAL_PROXY`; `scripts/check-codex.sh
+CONTEXT`). The trial's agent image gets one pinned release of the CLI,
+held to its digests (`deploy/codex-trial/release`). A person signs in on
+their own machine and puts the sign-in into a secret; only the renewal
+beside the trial's proxy mounts it (`codex-credential`: it takes the
+sign-in once, renews with the grant Codex makes, keeps the refresh token
+that comes back, and is the only one that does). The pod is given a
+sign-in that is a placeholder, and the proxy's credentials for the plan's
+host replace the token and the account's id on each request. Because the
+meter knows one API, the proxy itself holds and records such a host
+(`egress.watched`): a hard number of counted requests in a period, and on
+each one's line of the log the answer's standing headers and the use its
+stream carried. A job runs `codex exec` with memory by `AGENTS.md`, then
+with today's two hooks unchanged, each call recorded. What this answered
+is in the ADR; the meter's second provider and Codex as a session's
+harness are later slices.
+
 ### Triggers (ADR 0063, proposed)
 
 Beside the clock, a command and a message, work starts when something

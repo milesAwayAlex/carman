@@ -1482,7 +1482,7 @@ egress:
   renewalStorage: 100Mi
   # A host above whose use the proxy itself holds and records, for a service
   # the meter does not know (a trial of another harness's plan, ADR
-  # NEW-codex-trial): of the requests whose path starts with `path`, at most
+  # new-codex-trial): of the requests whose path starts with `path`, at most
   # `atMost` pass in `every` seconds (a day unless said; the proxy forgets
   # when it restarts) and the rest are refused with 429. Each one's line in
   # the proxy's log says the answer's `headers` and the last value of each

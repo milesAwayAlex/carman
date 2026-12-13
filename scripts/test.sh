@@ -738,7 +738,7 @@ if command -v helm >/dev/null; then
         --set-json 'egress.credentials=[{"host":"a.example.com","key":"app"},{"host":"a.example.com","key":"c"}]' >/dev/null 2>&1; then
         echo "the chart renders two credentials of one host for one header" >&2; exit 1
     fi
-    # A watched host (ADR NEW-codex-trial): its counted requests have a
+    # A watched host (ADR new-codex-trial): its counted requests have a
     # bucket of their own and are asked for uncompressed, each line of the
     # log says the answer's headers and the use read from its stream, the
     # rest of the host passes unread; none watched, none of it; what the
@@ -1389,7 +1389,7 @@ if command -v python3 >/dev/null; then
 else
     skip "a trial's clean-up (scripts/check-trial-cleanup.sh): no python3"
 fi
-# The Codex trial's renewal (ADR NEW-codex-trial), against a stand-in for
+# The Codex trial's renewal (ADR new-codex-trial), against a stand-in for
 # the sign-in service.
 if command -v python3 >/dev/null; then
     scripts/check-codex-credential.sh

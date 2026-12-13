@@ -59,7 +59,7 @@ to be kept one that every agent has. */}}
 {{- if not (regexMatch "^[A-Za-z][A-Za-z0-9-]*$" (.header | default "Authorization")) }}{{ fail (printf "egress.credentials: %s: header %q is not a header's name" .key .header) }}{{ end }}
 {{- if not (has .host $hosts) }}{{- $hosts = append $hosts .host }}{{- $firsts = append $firsts . }}{{- end }}
 {{- end }}
-{{- /* A host whose use the proxy itself holds and records (ADR NEW-codex-trial). */}}
+{{- /* A host whose use the proxy itself holds and records (ADR new-codex-trial). */}}
 {{- range .Values.egress.watched }}
 {{- range $word, $_ := . }}{{- if not (has $word (list "host" "path" "atMost" "every" "headers" "usage")) }}{{ fail (printf "egress.watched: an entry says %q, which is not one of host, path, atMost, every, headers, usage" $word) }}{{ end }}{{- end }}
 {{- if not (has .host $hosts) }}{{ fail (printf "egress.watched: %v has no credential here (egress.credentials); the proxy sees only the hosts it answers for" .host) }}{{ end }}

@@ -1,4 +1,4 @@
-# The Codex CLI release a trial runs (ADR NEW-codex-trial), and the digests of
+# The Codex CLI release a trial runs (ADR new-codex-trial), and the digests of
 # its archives as the release page gives them. scripts/trial.sh fetches from
 # https://github.com/openai/codex/releases/download/TAG/NAME-TARGET.tar.gz
 # and refuses an archive whose digest is not the one here.

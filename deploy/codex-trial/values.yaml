@@ -1,4 +1,4 @@
-# A trial of Codex under a ChatGPT plan (ADR NEW-codex-trial), on top of the
+# A trial of Codex under a ChatGPT plan (ADR new-codex-trial), on top of the
 # trial's own values: scripts/check-codex.sh CONTEXT.
 egress:
   # The plan's backend: the proxy answers in its name and puts on the token

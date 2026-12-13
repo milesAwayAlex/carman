@@ -69,7 +69,7 @@
 # proxy itself refuses them: a trial makes no network policy.
 #
 # TRIAL_CODEX=1, with TRIAL_PROXY and TRIAL_AGENT_BASE: the trial of another
-# harness under its plan (ADR NEW-codex-trial). The agent image gets the Codex
+# harness under its plan (ADR new-codex-trial). The agent image gets the Codex
 # CLI of the one release deploy/codex-trial/release names, fetched and held
 # to the digests there, and what a run of it needs (deploy/codex-trial); and
 # the renewal `codex` beside the trial's proxy is given the secret

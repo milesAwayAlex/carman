@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Codex under a ChatGPT plan, in a trial and nowhere else (ADR
-# NEW-codex-trial): the trial's egress proxy holds a person's sign-in and
+# new-codex-trial): the trial's egress proxy holds a person's sign-in and
 # renews it, a pod of the trial runs `codex exec` with a placeholder, and the
 # proxy caps and records what goes to the plan's backend. What is tried:
 # the proxy has the sign-in and the pod has none; a turn with memory by

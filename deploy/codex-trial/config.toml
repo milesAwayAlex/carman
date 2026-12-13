@@ -1,4 +1,4 @@
-# Codex's settings in a trial's pod (ADR NEW-codex-trial): nothing but the
+# Codex's settings in a trial's pod (ADR new-codex-trial): nothing but the
 # model's backend is asked, and the turns are short.
 check_for_update_on_startup = false
 cli_auth_credentials_store = "file"
