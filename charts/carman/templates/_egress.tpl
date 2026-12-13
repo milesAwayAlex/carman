@@ -59,6 +59,15 @@ to be kept one that every agent has. */}}
 {{- if not (regexMatch "^[A-Za-z][A-Za-z0-9-]*$" (.header | default "Authorization")) }}{{ fail (printf "egress.credentials: %s: header %q is not a header's name" .key .header) }}{{ end }}
 {{- if not (has .host $hosts) }}{{- $hosts = append $hosts .host }}{{- $firsts = append $firsts . }}{{- end }}
 {{- end }}
+{{- /* A host whose use the proxy itself holds and records (ADR NEW-codex-trial). */}}
+{{- range .Values.egress.watched }}
+{{- range $word, $_ := . }}{{- if not (has $word (list "host" "path" "atMost" "every" "headers" "usage")) }}{{ fail (printf "egress.watched: an entry says %q, which is not one of host, path, atMost, every, headers, usage" $word) }}{{ end }}{{- end }}
+{{- if not (has .host $hosts) }}{{ fail (printf "egress.watched: %v has no credential here (egress.credentials); the proxy sees only the hosts it answers for" .host) }}{{ end }}
+{{- if or (not (kindIs "string" .path)) (not (hasPrefix "/" (.path | default ""))) }}{{ fail (printf "egress.watched: %s: path is the start of the paths that are counted, from the first /" .host) }}{{ end }}
+{{- if lt (int (.atMost | default 0)) 1 }}{{ fail (printf "egress.watched: %s: atMost is how many requests pass in `every` seconds, 1 or more" .host) }}{{ end }}
+{{- range (concat (.headers | default list) (.usage | default list)) }}{{- if not (regexMatch "^[a-z][a-z0-9_-]*$" .) }}{{ fail (printf "egress.watched: %q is not a header's or a field's name in lower case" .) }}{{ end }}{{- end }}
+{{- $host := .host }}{{- range $creds }}{{- if and (eq .host $host) (hasKey . "for") }}{{ fail (printf "egress.watched: %s has a credential kept for named agents (%s); a watched host has none" $host .key) }}{{ end }}{{- end }}
+{{- end }}
 {{- if $renewed }}
 # A credential that is read again when its file changes is fetched as a
 # discovered secret, and the proxy has to have a name to ask for one.
@@ -209,6 +218,7 @@ static_resources:
     {{- $host := .host }}
     {{- /* The credentials of this host that are kept for named agents. */}}
     {{- $kept := list }}{{- range $creds }}{{- if and (eq .host $host) (hasKey . "for") }}{{- $kept = append $kept . }}{{- end }}{{- end }}
+    {{- $watch := dict }}{{- range $.Values.egress.watched }}{{- if eq .host $host }}{{- $watch = . }}{{- end }}{{- end }}
     - name: answer-{{ .key }}
       internal_listener: {}
       {{- if $model }}
@@ -262,7 +272,7 @@ static_resources:
                       "@type": type.googleapis.com/envoy.extensions.access_loggers.stream.v3.StdoutAccessLog
                       log_format:
                         text_format_source:
-                          inline_string: "%START_TIME% egress credential={{ .key }} {{ if $model }}from=%DOWNSTREAM_REMOTE_ADDRESS_WITHOUT_PORT% {{ end }}%REQ(:METHOD)% %REQ(:AUTHORITY)%%REQ(:PATH):160% status=%RESPONSE_CODE% flags=%RESPONSE_FLAGS% ms=%DURATION%{{ if $kept }} asked=%ROUTE_NAME%{{ end }}\n"
+                          inline_string: "%START_TIME% egress credential={{ .key }} {{ if $model }}from=%DOWNSTREAM_REMOTE_ADDRESS_WITHOUT_PORT% {{ end }}%REQ(:METHOD)% %REQ(:AUTHORITY)%%REQ(:PATH):160% status=%RESPONSE_CODE% flags=%RESPONSE_FLAGS% ms=%DURATION%{{ if $kept }} asked=%ROUTE_NAME%{{ end }}{{ if $watch }} counted=%ROUTE_NAME%{{ range $watch.headers }} {{ . }}=%RESP({{ . }})%{{ end }}{{ range $watch.usage }} {{ . }}=%DYNAMIC_METADATA(envoy.filters.http.lua:{{ . }})%{{ end }}{{ end }}\n"
                 route_config:
                   name: real-{{ .key }}
                   virtual_hosts:
@@ -316,7 +326,34 @@ static_resources:
                             {{- end }}
                         {{- end }}
                         {{- end }}
-                        {{- if not $kept }}
+                        {{- if $watch }}
+                        # What is counted at {{ $host }}: at most {{ $watch.atMost }}
+                        # pass in {{ int ($watch.every | default 86400) }} s, the rest are
+                        # refused here (429). Answers are asked for
+                        # uncompressed, so that their use can be read.
+                        - name: "yes"
+                          match: {prefix: "{{ $watch.path }}"}
+                          route: {cluster: real-{{ .key }}, timeout: 0s}
+                          request_headers_to_remove: ["accept-encoding"]
+                          typed_per_filter_config:
+                            envoy.filters.http.local_ratelimit:
+                              "@type": type.googleapis.com/envoy.extensions.filters.http.local_ratelimit.v3.LocalRateLimit
+                              stat_prefix: watched_{{ .key | replace "-" "_" }}
+                              token_bucket: {max_tokens: {{ int $watch.atMost }}, tokens_per_fill: {{ int $watch.atMost }}, fill_interval: {{ int ($watch.every | default 86400) }}s}
+                              filter_enabled: {default_value: {numerator: 100, denominator: HUNDRED}}
+                              filter_enforced: {default_value: {numerator: 100, denominator: HUNDRED}}
+                              response_headers_to_add:
+                                - header: {key: x-egress-held, value: "the proxy passes at most {{ int $watch.atMost }} of these in {{ int ($watch.every | default 86400) }} s"}
+                        - name: "no"
+                          match: {prefix: "/"}
+                          route: {cluster: real-{{ .key }}, timeout: 0s}
+                          {{- if $watch.usage }}
+                          typed_per_filter_config:
+                            envoy.filters.http.lua:
+                              "@type": type.googleapis.com/envoy.extensions.filters.http.lua.v3.LuaPerRoute
+                              disabled: true
+                          {{- end }}
+                        {{- else if not $kept }}
                         - match: {prefix: "/"}
                           route: {cluster: real-{{ .key }}, timeout: 0s}
                         {{- else }}
@@ -392,6 +429,37 @@ static_resources:
                           credential: {name: credential-{{ .key }}}
                           {{- end }}
                           header: {{ .header | default "Authorization" }}
+                  {{- end }}
+                  {{- end }}
+                  {{- if $watch }}
+                  # Holds nothing itself: the counted route above has the bucket.
+                  - name: envoy.filters.http.local_ratelimit
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.local_ratelimit.v3.LocalRateLimit
+                      stat_prefix: watched_{{ .key | replace "-" "_" }}
+                  {{- if $watch.usage }}
+                  # Reads the named numbers from a counted answer as it
+                  # streams by (the last of each), for its line in the log.
+                  # Nothing is kept back and nothing else is read.
+                  - name: envoy.filters.http.lua
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.lua.v3.Lua
+                      default_source_code:
+                        inline_string: |
+                          local fields = { {{- range $i, $f := $watch.usage }}{{ if $i }}, {{ end }}"{{ $f }}"{{- end }} }
+                          function envoy_on_response(handle)
+                            local seen = handle:streamInfo():dynamicMetadata()
+                            local tail = ""
+                            for chunk in handle:bodyChunks() do
+                              local text = tail .. chunk:getBytes(0, chunk:length())
+                              for _, field in ipairs(fields) do
+                                for n in text:gmatch('"' .. field .. '":%s*(%d+)') do
+                                  seen:set("envoy.filters.http.lua", field, n)
+                                end
+                              end
+                              tail = text:sub(-80)
+                            end
+                          end
                   {{- end }}
                   {{- end }}
                   - name: envoy.filters.http.router

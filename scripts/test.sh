@@ -738,6 +738,35 @@ if command -v helm >/dev/null; then
         --set-json 'egress.credentials=[{"host":"a.example.com","key":"app"},{"host":"a.example.com","key":"c"}]' >/dev/null 2>&1; then
         echo "the chart renders two credentials of one host for one header" >&2; exit 1
     fi
+    # A watched host (ADR NEW-codex-trial): its counted requests have a
+    # bucket of their own and are asked for uncompressed, each line of the
+    # log says the answer's headers and the use read from its stream, the
+    # rest of the host passes unread; none watched, none of it; what the
+    # chart refuses.
+    watch=(helm template t charts/carman --set memory.image=m:0 --set agent.image=a:0 --set dispatcher.image=d:0 --set backup.repository=r
+        --set-json 'egress.credentials=[{"host":"a.example.com","key":"app"},{"host":"b.example.com","key":"b"}]')
+    one="$("${watch[@]}" --set-json 'egress.watched=[{"host":"a.example.com","path":"/v1/answers","atMost":40,"every":3600,"headers":["x-used-percent"],"usage":["input_tokens","output_tokens"]}]')"
+    grep -q 'token_bucket: {max_tokens: 40, tokens_per_fill: 40, fill_interval: 3600s}' <<<"$one" && grep -q 'match: {prefix: "/v1/answers"}' <<<"$one" &&
+        [ "$(grep -c 'request_headers_to_remove: \["accept-encoding"\]' <<<"$one")" = 1 ] ||
+        { echo "the chart does not hold a watched host's counted requests to their number" >&2; exit 1; }
+    grep -q 'counted=%ROUTE_NAME% x-used-percent=%RESP(x-used-percent)% input_tokens=%DYNAMIC_METADATA(envoy.filters.http.lua:input_tokens)% output_tokens=%DYNAMIC_METADATA(envoy.filters.http.lua:output_tokens)%' <<<"$one" &&
+        grep -q 'local fields = {"input_tokens", "output_tokens" }' <<<"$one" && [ "$(grep -c 'LuaPerRoute' <<<"$one")" = 1 ] &&
+        [ "$(grep -c 'envoy.extensions.filters.http.lua.v3.Lua$' <<<"$one")" = 1 ] ||
+        { echo "the chart does not put a watched host's headers and use on its line of the log, for the counted requests alone" >&2; exit 1; }
+    none="$("${watch[@]}")"
+    ! grep -q 'local_ratelimit\|filters.http.lua\|counted=' <<<"$none" || { echo "the chart renders a watch where no host is watched" >&2; exit 1; }
+    for bad in '{"host":"c.example.com","path":"/v1","atMost":1}' '{"host":"a.example.com","path":"v1","atMost":1}' '{"host":"a.example.com","atMost":1}' \
+        '{"host":"a.example.com","path":"/v1"}' '{"host":"a.example.com","path":"/v1","atMost":0}' '{"host":"a.example.com","path":"/v1","atMost":1,"header":["x"]}' \
+        '{"host":"a.example.com","path":"/v1","atMost":1,"headers":["X-Used"]}' '{"host":"a.example.com","path":"/v1","atMost":1,"usage":["a\"b"]}'; do
+        if "${watch[@]}" --set-json "egress.watched=[$bad]" >/dev/null 2>&1; then
+            echo "the chart renders the watched host $bad" >&2; exit 1
+        fi
+    done
+    if "${watch[@]}" --set agent.modelCredential=proxy --set-json 'agents=[{"name":"desk","interactive":true}]' \
+        --set-json 'egress.credentials=[{"host":"a.example.com","key":"app"},{"host":"a.example.com","key":"own","header":"X-Own","for":["desk"]}]' \
+        --set-json 'egress.watched=[{"host":"a.example.com","path":"/v1","atMost":1}]' >/dev/null 2>&1; then
+        echo "the chart renders a watched host with a credential kept for named agents" >&2; exit 1
+    fi
     # A credential kept for named agents (ADR 0085):
     # the proxy holds no secret and no file of it, asks the meter for a
     # request that asks by name and for no other, and the meter's container
@@ -1359,6 +1388,13 @@ if command -v python3 >/dev/null; then
     scripts/check-trial-cleanup.sh
 else
     skip "a trial's clean-up (scripts/check-trial-cleanup.sh): no python3"
+fi
+# The Codex trial's renewal (ADR NEW-codex-trial), against a stand-in for
+# the sign-in service.
+if command -v python3 >/dev/null; then
+    scripts/check-codex-credential.sh
+else
+    skip "the Codex trial's renewal (scripts/check-codex-credential.sh): no python3"
 fi
 # kubectl's JSON for several objects (a client dry run's), read the same
 # whichever way its version prints them: one List, or the objects one
