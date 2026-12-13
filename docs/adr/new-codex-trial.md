@@ -12,7 +12,7 @@ would keep unattended work going when the first provider is unavailable,
 and is the comparison M8 asks for. A study of OpenAI's Codex CLI as that
 harness (from its source and documentation, nothing run) found the shapes
 close to today's: lifecycle hooks with the same configuration and fields, a
-headless `exec`, `HTTPS_PROXY` and a custom authority honoured, the plan's
+headless `exec`, `HTTPS_PROXY` and a custom authority honored, the plan's
 standing in response headers. It left open what only a run can answer:
 
 1. Does the plan's backend answer through the proxy's interception, or does

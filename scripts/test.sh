@@ -741,23 +741,30 @@ if command -v helm >/dev/null; then
     # A watched host (ADR new-codex-trial): its counted requests have a
     # bucket of their own and are asked for uncompressed, each line of the
     # log says the answer's headers and the use read from its stream, the
-    # rest of the host passes unread; none watched, none of it; what the
-    # chart refuses.
+    # paths named open pass unread, the rest of the host is refused, and
+    # paths are made plain before they are matched; none watched, none of
+    # it; what the chart refuses.
     watch=(helm template t charts/carman --set memory.image=m:0 --set agent.image=a:0 --set dispatcher.image=d:0 --set backup.repository=r
         --set-json 'egress.credentials=[{"host":"a.example.com","key":"app"},{"host":"b.example.com","key":"b"}]')
-    one="$("${watch[@]}" --set-json 'egress.watched=[{"host":"a.example.com","path":"/v1/answers","atMost":40,"every":3600,"headers":["x-used-percent"],"usage":["input_tokens","output_tokens"]}]')"
+    one="$("${watch[@]}" --set-json 'egress.watched=[{"host":"a.example.com","path":"/v1/answers","open":["/v1/models"],"atMost":40,"every":3600,"headers":["x-used-percent"],"usage":["input_tokens","output_tokens"]}]')"
     grep -q 'token_bucket: {max_tokens: 40, tokens_per_fill: 40, fill_interval: 3600s}' <<<"$one" && grep -q 'match: {prefix: "/v1/answers"}' <<<"$one" &&
         [ "$(grep -c 'request_headers_to_remove: \["accept-encoding"\]' <<<"$one")" = 1 ] ||
         { echo "the chart does not hold a watched host's counted requests to their number" >&2; exit 1; }
     grep -q 'counted=%ROUTE_NAME% x-used-percent=%RESP(x-used-percent)% input_tokens=%DYNAMIC_METADATA(envoy.filters.http.lua:input_tokens)% output_tokens=%DYNAMIC_METADATA(envoy.filters.http.lua:output_tokens)%' <<<"$one" &&
-        grep -q 'local fields = {"input_tokens", "output_tokens" }' <<<"$one" && [ "$(grep -c 'LuaPerRoute' <<<"$one")" = 1 ] &&
+        grep -q 'local fields = {"input_tokens", "output_tokens" }' <<<"$one" && [ "$(grep -c 'LuaPerRoute' <<<"$one")" = 2 ] &&
         [ "$(grep -c 'envoy.extensions.filters.http.lua.v3.Lua$' <<<"$one")" = 1 ] ||
         { echo "the chart does not put a watched host's headers and use on its line of the log, for the counted requests alone" >&2; exit 1; }
+    grep -q 'match: {prefix: "/v1/models"}' <<<"$one" && [ "$(grep -c 'direct_response:' <<<"$one")" = 1 ] && grep -q 'status: 403' <<<"$one" &&
+        [ "$(grep -c 'normalize_path: true' <<<"$one")" = 1 ] && [ "$(grep -c 'path_with_escaped_slashes_action: REJECT_REQUEST' <<<"$one")" = 1 ] ||
+        { echo "the chart does not close a watched host but for the paths named, matched as plain paths" >&2; exit 1; }
     none="$("${watch[@]}")"
-    ! grep -q 'local_ratelimit\|filters.http.lua\|counted=' <<<"$none" || { echo "the chart renders a watch where no host is watched" >&2; exit 1; }
+    ! grep -q 'local_ratelimit\|filters.http.lua\|counted=\|direct_response\|normalize_path' <<<"$none" || { echo "the chart renders a watch where no host is watched" >&2; exit 1; }
     for bad in '{"host":"c.example.com","path":"/v1","atMost":1}' '{"host":"a.example.com","path":"v1","atMost":1}' '{"host":"a.example.com","atMost":1}' \
         '{"host":"a.example.com","path":"/v1"}' '{"host":"a.example.com","path":"/v1","atMost":0}' '{"host":"a.example.com","path":"/v1","atMost":1,"header":["x"]}' \
-        '{"host":"a.example.com","path":"/v1","atMost":1,"headers":["X-Used"]}' '{"host":"a.example.com","path":"/v1","atMost":1,"usage":["a\"b"]}'; do
+        '{"host":"a.example.com","path":"/v1","atMost":1,"headers":["X-Used"]}' '{"host":"a.example.com","path":"/v1","atMost":1,"usage":["a\"b"]}' \
+        '{"host":"a.example.com","path":"/v1","atMost":1,"usage":["in-tokens"]}' '{"host":"a.example.com","path":"/v1","atMost":1,"every":0}' \
+        '{"host":"a.example.com","path":"/v\"1","atMost":1}' '{"host":"a.example.com","path":"/v1","atMost":1,"open":["v2"]}' \
+        '{"host":"a.example.com","path":"/v1","atMost":1},{"host":"a.example.com","path":"/v2","atMost":1}'; do
         if "${watch[@]}" --set-json "egress.watched=[$bad]" >/dev/null 2>&1; then
             echo "the chart renders the watched host $bad" >&2; exit 1
         fi

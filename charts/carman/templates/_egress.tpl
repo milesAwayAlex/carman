@@ -59,13 +59,18 @@ to be kept one that every agent has. */}}
 {{- if not (regexMatch "^[A-Za-z][A-Za-z0-9-]*$" (.header | default "Authorization")) }}{{ fail (printf "egress.credentials: %s: header %q is not a header's name" .key .header) }}{{ end }}
 {{- if not (has .host $hosts) }}{{- $hosts = append $hosts .host }}{{- $firsts = append $firsts . }}{{- end }}
 {{- end }}
-{{- /* A host whose use the proxy itself holds and records (ADR new-codex-trial). */}}
+{{- /* A host the proxy itself holds and records (ADR new-codex-trial). */}}
+{{- $watchedHosts := list }}
 {{- range .Values.egress.watched }}
-{{- range $word, $_ := . }}{{- if not (has $word (list "host" "path" "atMost" "every" "headers" "usage")) }}{{ fail (printf "egress.watched: an entry says %q, which is not one of host, path, atMost, every, headers, usage" $word) }}{{ end }}{{- end }}
+{{- range $word, $_ := . }}{{- if not (has $word (list "host" "path" "open" "atMost" "every" "headers" "usage")) }}{{ fail (printf "egress.watched: an entry says %q, which is not one of host, path, open, atMost, every, headers, usage" $word) }}{{ end }}{{- end }}
 {{- if not (has .host $hosts) }}{{ fail (printf "egress.watched: %v has no credential here (egress.credentials); the proxy sees only the hosts it answers for" .host) }}{{ end }}
-{{- if or (not (kindIs "string" .path)) (not (hasPrefix "/" (.path | default ""))) }}{{ fail (printf "egress.watched: %s: path is the start of the paths that are counted, from the first /" .host) }}{{ end }}
-{{- if lt (int (.atMost | default 0)) 1 }}{{ fail (printf "egress.watched: %s: atMost is how many requests pass in `every` seconds, 1 or more" .host) }}{{ end }}
-{{- range (concat (.headers | default list) (.usage | default list)) }}{{- if not (regexMatch "^[a-z][a-z0-9_-]*$" .) }}{{ fail (printf "egress.watched: %q is not a header's or a field's name in lower case" .) }}{{ end }}{{- end }}
+{{- if has .host $watchedHosts }}{{ fail (printf "egress.watched: two entries for %s" .host) }}{{ end }}
+{{- $watchedHosts = append $watchedHosts .host }}
+{{- range (prepend (.open | default list) .path) }}{{- if or (not (kindIs "string" .)) (not (regexMatch "^/[A-Za-z0-9/._~-]*$" (toString .))) }}{{ fail (printf "egress.watched: %v is not the start of a path (from the first /; letters, digits and / . _ ~ -)" .) }}{{ end }}{{- end }}
+{{- if lt (int (.atMost | default 0)) 1 }}{{ fail (printf "egress.watched: %s: atMost is the bucket of counted requests, 1 or more" .host) }}{{ end }}
+{{- if and (hasKey . "every") (lt (int .every) 1) }}{{ fail (printf "egress.watched: %s: every is the seconds the bucket is filled again over, 1 or more" .host) }}{{ end }}
+{{- range (.headers | default list) }}{{- if not (regexMatch "^[a-z][a-z0-9-]*$" (toString .)) }}{{ fail (printf "egress.watched: %q is not a header's name in lower case" .) }}{{ end }}{{- end }}
+{{- range (.usage | default list) }}{{- if not (regexMatch "^[a-z][a-z0-9_]*$" (toString .)) }}{{ fail (printf "egress.watched: %q is not a field's name (lower case, digits, _)" .) }}{{ end }}{{- end }}
 {{- $host := .host }}{{- range $creds }}{{- if and (eq .host $host) (hasKey . "for") }}{{ fail (printf "egress.watched: %s has a credential kept for named agents (%s); a watched host has none" $host .key) }}{{ end }}{{- end }}
 {{- end }}
 {{- if $renewed }}
@@ -247,6 +252,14 @@ static_resources:
               typed_config:
                 "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
                 stat_prefix: answer_{{ .key }}
+                {{- if $watch }}
+                # A watched host's paths are matched as they will be read:
+                # dot segments and doubled slashes taken out, and a path
+                # with an escaped slash refused.
+                normalize_path: true
+                merge_slashes: true
+                path_with_escaped_slashes_action: REJECT_REQUEST
+                {{- end }}
                 {{- if $model }}
                 # The caller is where the tunnel came from, as the listener
                 # in front said; a header that claims otherwise is not
@@ -327,10 +340,11 @@ static_resources:
                         {{- end }}
                         {{- end }}
                         {{- if $watch }}
-                        # What is counted at {{ $host }}: at most {{ $watch.atMost }}
-                        # pass in {{ int ($watch.every | default 86400) }} s, the rest are
-                        # refused here (429). Answers are asked for
-                        # uncompressed, so that their use can be read.
+                        # What is counted at {{ $host }}: a bucket of {{ int $watch.atMost }},
+                        # filled again over {{ int ($watch.every | default 86400) }} s; with it
+                        # empty a request is refused here (429). Answers
+                        # are asked for uncompressed, so that their use
+                        # can be read.
                         - name: "yes"
                           match: {prefix: "{{ $watch.path }}"}
                           route: {cluster: real-{{ .key }}, timeout: 0s}
@@ -343,10 +357,25 @@ static_resources:
                               filter_enabled: {default_value: {numerator: 100, denominator: HUNDRED}}
                               filter_enforced: {default_value: {numerator: 100, denominator: HUNDRED}}
                               response_headers_to_add:
-                                - header: {key: x-egress-held, value: "the proxy passes at most {{ int $watch.atMost }} of these in {{ int ($watch.every | default 86400) }} s"}
+                                - header: {key: x-egress-held, value: "the proxy's bucket of {{ int $watch.atMost }} for these is empty"}
+                        {{- range ($watch.open | default list) }}
+                        # Passes with the credential, not counted.
                         - name: "no"
+                          match: {prefix: "{{ . }}"}
+                          route: {cluster: real-{{ $key }}, timeout: 0s}
+                          {{- if $watch.usage }}
+                          typed_per_filter_config:
+                            envoy.filters.http.lua:
+                              "@type": type.googleapis.com/envoy.extensions.filters.http.lua.v3.LuaPerRoute
+                              disabled: true
+                          {{- end }}
+                        {{- end }}
+                        # Nothing else at the host is asked with the credential.
+                        - name: "refused"
                           match: {prefix: "/"}
-                          route: {cluster: real-{{ .key }}, timeout: 0s}
+                          direct_response:
+                            status: 403
+                            body: {inline_string: "the egress proxy passes only the paths named for this host (egress.watched)\n"}
                           {{- if $watch.usage }}
                           typed_per_filter_config:
                             envoy.filters.http.lua:

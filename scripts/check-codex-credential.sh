@@ -23,14 +23,22 @@ import base64, http.server, json, sys, time
 def jwt(claims):
     part = lambda d: base64.urlsafe_b64encode(json.dumps(d).encode()).rstrip(b"=").decode()
     return ".".join([part({"alg": "none"}), part(claims), "sig"])
-state = {"good": "refresh-0", "n": 0, "asked": []}
+state = {"good": "refresh-0", "n": 0, "asked": [], "next": None}
 class H(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a): pass
     def do_GET(self):
         body = json.dumps(state).encode()
         self.send_response(200); self.end_headers(); self.wfile.write(body)
+    def do_PUT(self):
+        # The next answer, once: a status and a body, for a service that is busy or says odd things.
+        state["next"] = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        self.send_response(200); self.end_headers()
     def do_POST(self):
         asked = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if state["next"]:
+            status, body = state["next"]; state["next"] = None
+            state["asked"].append({})
+            self.send_response(status); self.end_headers(); self.wfile.write(json.dumps(body).encode()); return
         state["asked"].append({k: v for k, v in asked.items() if k != "refresh_token"})
         if asked.get("refresh_token") != state["good"]:
             body = json.dumps({"error": {"code": "refresh_token_reused", "message": "was " + str(asked.get("refresh_token"))}}).encode()
@@ -58,6 +66,7 @@ print(json.dumps({"auth_mode": "chatgpt", "tokens": {"id_token": jwt({"https://a
 }
 run() { PATH="$dir/bin:$PATH" CODEX_STORE="$dir/store" CODEX_SEED="$dir/seed/auth.json" CODEX_ACCOUNT_KEY=codex-account CODEX_REFRESH_URL="http://127.0.0.1:$port/oauth/token" python3 -I deploy/codex-trial/codex-credential "$@"; }
 n_of() { python3 -I -c 'import base64, json, sys; p = sys.argv[1].split(".")[1]; print(json.loads(base64.urlsafe_b64decode(p + "=" * (-len(p) % 4)))["n"])' "${1#Bearer }"; }
+next_answer() { python3 -I -c 'import sys, urllib.request; urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:%s/" % sys.argv[1], data=sys.argv[2].encode(), method="PUT"))' "$port" "$1"; }
 asked() { python3 -I -c 'import json, sys, urllib.request; print(len(json.load(urllib.request.urlopen("http://127.0.0.1:%s/" % sys.argv[1]))["asked"]))' "$port"; }
 
 out="$(run token 2>&1)" && die "a token came with no sign-in: $out"
@@ -69,14 +78,24 @@ seed 3600 refresh-0
 value="$(run token)"
 [ "${value#Bearer }" != "$value" ] && [ "$(n_of "$value")" = 0 ] || die "the sign-in's own token was not handed on"
 [ "$(cat "$dir/written.codex-account")" = acct-1 ] || die "the account's id was not handed to the proxy"
+# The proxy's pod made again has lost its file for the id: it is handed over each time.
+rm "$dir/written.codex-account"; run token >/dev/null
+[ "$(cat "$dir/written.codex-account" 2>/dev/null)" = acct-1 ] || die "the account's id was not handed to a proxy made again"
 [ "$(asked)" = 0 ] || die "a token with an hour left was renewed"
 status="$(run status)"
 grep -q '"plan": "plus"' <<<"$status" && grep -q '"refreshes": 0' <<<"$status" && ! grep -q "refresh-0\|eyJ" <<<"$status" || die "status says a secret or not the plan: $status"
 
-# Asked to renew: the next token renews once, and the new refresh token is kept.
+# Asked to renew while the service is busy, or its edge refuses: said, with
+# nothing of the answer but a plain code; the sign-in is not given up, and
+# the ask stands until a renewal gets through.
 run refresh >/dev/null
-[ "$(n_of "$(run token)")" = 1 ] && [ "$(asked)" = 1 ] || die "asked to renew, it did not renew once"
-[ "$(n_of "$(run token)")" = 1 ] && [ "$(asked)" = 1 ] || die "it renewed again with an hour left"
+next_answer '[503, {"error": "invalid_grant: refresh-0 is busy"}]'
+out="$(run token 2>&1)" && die "a renewal the service did not answer handed on a token"
+grep -q "not answered: status 503" <<<"$out" && ! grep -q "refresh-0\|busy" <<<"$out" || die "a busy service was said as: $out"
+grep -q '"failed": ""' <<<"$(run status)" || die "a busy service ended the sign-in: $(run status)"
+# The next token renews once, and the new refresh token is kept.
+[ "$(n_of "$(run token)")" = 1 ] && [ "$(asked)" = 2 ] || die "asked to renew, it did not renew when the service answered"
+[ "$(n_of "$(run token)")" = 1 ] && [ "$(asked)" = 2 ] || die "it renewed again with an hour left"
 grep -q '"refresh_token": "refresh-1"' "$dir/store/auth.json" || die "the refresh token that came back was not kept"
 grep -q '"last_refresh"' "$dir/store/auth.json" || die "the kept file does not say when it was renewed, as Codex's own does"
 grep -q '"refreshes": 1' <<<"$(run status)" && grep -q '"rotated": true' <<<"$(run status)" || die "status does not say the renewal: $(run status)"
@@ -89,16 +108,18 @@ import base64, json, sys, time
 part = lambda d: base64.urlsafe_b64encode(json.dumps(d).encode()).rstrip(b"=").decode()
 a = json.load(open(sys.argv[1])); a["tokens"]["access_token"] = ".".join([part({"alg": "none"}), part({"exp": int(time.time()) + 60, "n": 1}), "sig"])
 json.dump(a, open(sys.argv[1], "w"))' "$dir/store/auth.json"
-[ "$(n_of "$(run token)")" = 2 ] && [ "$(asked)" = 2 ] || die "a token with a minute left was not renewed"
+[ "$(n_of "$(run token)")" = 2 ] && [ "$(asked)" = 3 ] || die "a token with a minute left was not renewed"
 
 # A new sign-in in the secret replaces the kept one; one whose refresh token
 # the service refuses says so, with the code and no token, and hands on nothing.
+# (the new sign-in's own token has n 0 again)
 seed 60 refresh-stale
 out="$(run token 2>&1)" && die "a refused renewal handed on a token"
 grep -q "status 401 refresh_token_reused" <<<"$out" || die "a refused renewal said: $out"
 ! grep -q "refresh-stale" <<<"$out" || die "the refusal repeats the refresh token: $out"
 # Refused once, the refresh token is not offered again; the token kept serves while it lasts.
 was="$(asked)"
-[ "${value#Bearer }" != "$(run token)" ] && [ "$(asked)" = "$was" ] || die "a refused refresh token was offered again"
+out="$(run token)"
+[ "${out#Bearer }" != "$out" ] && [ "$(n_of "$out")" = 0 ] && [ "$(asked)" = "$was" ] || die "a refused refresh token was offered again, or the token kept was not handed on"
 grep -q 'status 401 refresh_token_reused' <<<"$(run status)" || die "status does not say the refusal: $(run status)"
 echo "ok: the Codex trial's renewal takes a sign-in once, renews when due and when asked, keeps what comes back, and says a refusal without a token"

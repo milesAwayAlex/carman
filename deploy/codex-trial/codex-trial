@@ -70,7 +70,7 @@ turn() {  # RUN PROMPT: one `codex exec` turn, and what it came to
 import glob, json, os, sys
 run, d, code = sys.argv[1], sys.argv[2], sys.argv[3]
 say = lambda text: print("codex-trial: %s: %s" % (run, text))
-kinds, usage, failed, thread, items = {}, {}, "", "", {}
+kinds, usage, failed, thread, items, cmem = {}, {}, "", "", {}, {"recall": 0, "get": 0, "note": 0}
 for line in open(os.path.join(d, "events.jsonl")):
     try:
         e = json.loads(line)
@@ -86,9 +86,15 @@ for line in open(os.path.join(d, "events.jsonl")):
     if e.get("type") == "item.completed":
         t = (e.get("item") or {}).get("type")
         items[t] = items.get(t, 0) + 1
+        # The commands Codex ran that asked memory, by what they asked.
+        if t == "command_execution":
+            for verb in cmem:
+                if "cmem " + verb in str(e["item"].get("command")):
+                    cmem[verb] += 1
 say("exit=%s completed=%s thread=%s" % (code, kinds.get("turn.completed", 0), thread))
 say("events " + " ".join("%s=%d" % kv for kv in sorted(kinds.items(), key=lambda kv: str(kv[0]))))
 say("items " + " ".join("%s=%d" % kv for kv in sorted(items.items(), key=lambda kv: str(kv[0]))))
+say("memory cmem-recall=%d cmem-get=%d cmem-note=%d" % (cmem["recall"], cmem["get"], cmem["note"]))
 if usage:
     say("usage " + " ".join("%s=%s" % kv for kv in sorted(usage.items())))
 if failed:
@@ -168,7 +174,8 @@ word_result() {  # RUN
 # The word, put in memory here as an agent notes anything.
 # Each trial has a name of its own, so that one word answers.
 if [ -z "${CODEX_TRIAL_WORD:-}" ]; then
-    export CODEX_TRIAL_ID="t$(od -An -N3 -tx4 /dev/urandom | tr -d ' ')" CODEX_TRIAL_WORD="heron-$(od -An -N4 -tx4 /dev/urandom | tr -d ' ')"
+    # Not exported: Codex's shell is to find the word in memory, not in its environment.
+    CODEX_TRIAL_ID="t$(od -An -N3 -tx4 /dev/urandom | tr -d ' ')" CODEX_TRIAL_WORD="heron-$(od -An -N4 -tx4 /dev/urandom | tr -d ' ')"
     cmem note --kind fact --global --separate --evidence "the codex trial's check made it up" "The word of codex trial $CODEX_TRIAL_ID is $CODEX_TRIAL_WORD." >/dev/null ||
         echo "codex-trial: the word was not put in memory" >&2
 fi

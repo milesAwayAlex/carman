@@ -39,10 +39,14 @@ step() { echo "ok: $*"; }
 has() { grep -qF -- "$2" <<<"$1" || die "expected \"$2\" in:
 $1"; }
 
-if ! "${kube[@]}" get secret "$auth" >/dev/null 2>&1; then
+there="$("${kube[@]}" get secret "$auth" --ignore-not-found -o 'jsonpath={.metadata.name}/{.metadata.labels.codex-trial}')" || die "the cluster did not say whether the secret $auth is in $namespace"
+if [ -z "$there" ]; then
     echo "check-codex: skipped: no sign-in to try with (no secret $auth in $namespace); the head of this script says how one is put there"
     exit 0
 fi
+# A sign-in has one refresher: another trial's is not taken.
+whose="${there#*/}"
+[ -z "$whose" ] || [ "$whose" = "$name" ] || die "the sign-in in the secret $auth is the trial $whose's; a sign-in has one refresher, so this trial ($name) does not take it"
 [ -n "${TRIAL_AGENT_BASE:-}" ] || die "set TRIAL_AGENT_BASE, an agent image for Codex to be laid over"
 
 TRIAL_CODEX=1 TRIAL_PROXY=1 TRIAL_MODEL="" TRIAL_PROXY_HOSTS=chatgpt.com TRIAL_VALUES=deploy/codex-trial/values.yaml scripts/trial.sh "$context" up | tail -1
@@ -82,8 +86,13 @@ fi
 since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 job="${pre}agent-codex-$(date -u +%H%M%S)"
 "${kube[@]}" create job "$job" "--from=cronjob/${pre}agent-codex" >/dev/null
-"${kube[@]}" wait --for=condition=complete "job/$job" --timeout=900s >/dev/null 2>&1 ||
-    "${kube[@]}" wait --for=condition=failed "job/$job" --timeout=5s >/dev/null 2>&1 || die "the run $job neither ended nor failed in fifteen minutes"
+ended=""
+for _ in $(seq 180); do
+    ended="$("${kube[@]}" get "job/$job" -o 'jsonpath={.status.conditions[?(@.status=="True")].type}')"
+    case " $ended " in *" Complete "*|*" Failed "*) break ;; esac
+    sleep 5
+done
+case " $ended " in *" Complete "*|*" Failed "*) ;; *) die "the run $job neither ended nor failed in fifteen minutes" ;; esac
 out="$("${kube[@]}" logs "job/$job" --tail=-1 | grep '^codex-trial: ' || true)"
 [ -n "$out" ] || die "the run $job said nothing: $("${kube[@]}" logs "job/$job" --tail=20 2>&1)"
 said() { grep -F -- "codex-trial: $1: " <<<"$out" | sed "s/^codex-trial: $1: //"; }
@@ -96,9 +105,12 @@ import json, sys
 auth = sys.argv[1]
 for pod in json.load(sys.stdin)["items"]:
     for v in pod["spec"].get("volumes", []):
-        if (v.get("secret") or {}).get("secretName") == auth:
+        named = [(v.get("secret") or {}).get("secretName")] + [(s.get("secret") or {}).get("name") for s in (v.get("projected") or {}).get("sources", [])]
+        if auth in named:
             sys.exit("the pod mounts the sign-in")
-    for c in pod["spec"]["containers"]:
+    for c in pod["spec"]["containers"] + pod["spec"].get("initContainers", []):
+        if any((f.get("secretRef") or {}).get("name") == auth for f in c.get("envFrom", [])):
+            sys.exit("the pod has the sign-in in its environment (envFrom)")
         for e in c.get("env", []):
             if e["name"] in ("OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN") or (e.get("valueFrom", {}).get("secretKeyRef") or {}).get("name") == auth:
                 sys.exit("the pod has %s in its environment" % e["name"])
@@ -109,12 +121,14 @@ step "the pod has no credential: the sign-in is not mounted or in its environmen
 
 has "$(said agents)" "exit=0 completed=1"
 has "$(said agents)" "word-written=yes"
-step "a turn of codex exec with memory by AGENTS.md completed: the word the run put in memory was found with cmem and written ($(said agents | grep '^usage ' || echo 'no usage said'))"
+recalled="$(said agents | sed -n 's/^memory //p')"
+grep -q "cmem-recall=[1-9]" <<<"$recalled" || die "the word was written, but no command of the turn asked memory for it: $recalled"
+step "a turn of codex exec with memory by AGENTS.md completed: the word the run put in memory was asked of cmem in the shell and written ($recalled; $(said agents | grep '^usage ' || echo 'no usage said'))"
 
 has "$(said hooks)" "exit=0 completed=1"
 calls="$(said hooks | grep '^hook ' || true)"
 has "$calls" "hook SessionStart"
-step "a turn with today's two hooks completed (the word written: $(said hooks | sed -n 's/.*word-written=\([a-z]*\).*/\1/p')); each hook's calls and whether what it printed reached the model:
+step "a turn with today's two hooks completed (the word written: $(said hooks | sed -n 's/.*word-written=\([a-z]*\).*/\1/p'); $(said hooks | sed -n 's/^memory //p')); each hook's calls and whether what it printed reached the model:
 $(sed 's/^hook /      /' <<<"$calls")"
 step "Codex's own sandbox in the pod: $(said sandbox | tr '\n' ' ')"
 
