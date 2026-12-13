@@ -76,7 +76,8 @@
 # TRIAL_CODEX_AUTH (codex-trial-auth unless said) to start from: a person's
 # sign-in, put there by that person, which no agent's pod mounts. The secret
 # is that one trial's from then on (the label codex-trial=NAME; `up` refuses
-# one that is another's), and goes with it.
+# one that is another's, and mounts only one it has labelled, so a sign-in
+# put there after `up` is taken by the next `up`), and goes with it.
 # scripts/check-codex.sh CONTEXT says the rest.
 #
 # TRIAL_VALUES=FILE: values on top of the trial's own (deploy/values/trial.yaml),
@@ -288,7 +289,7 @@ render() {
     helm template "$name" "$src/charts/carman" --namespace "$namespace" -f deploy/values/trial.yaml ${TRIAL_VALUES:+-f "$TRIAL_VALUES"} \
         --set "memory.image=$memory_image" --set "dispatcher.image=$dispatcher_image" --set "agent.image=${agent_image:-$dispatcher_image}" "${tick[@]}" "${proxy[@]}" |
         kubectl --context "$context" create --dry-run=client -o json -f - | python3 -I scripts/kube-list.py |
-        TRIAL_PROXY="${TRIAL_PROXY:-}" TRIAL_MODEL="${TRIAL_MODEL:-}" TRIAL_FORWARD="${TRIAL_FORWARD:-}" TRIAL_FORWARD_MODELS="${TRIAL_FORWARD_MODELS:-}" TRIAL_REFUSED="$refused" TRIAL_LABEL="$name" TRIAL_PREFIX="$pre" TRIAL_OWNER="$holder" TRIAL_ACCOUNT="$account" TRIAL_ACCOUNTS="${TRIAL_ACCOUNTS:-}" TRIAL_REFUSE_READINGS="${TRIAL_REFUSE_READINGS:-}" TRIAL_IMAGE="$dispatcher_image" TRIAL_CODEX_SEED="${TRIAL_CODEX:+${TRIAL_CODEX_AUTH:-codex-trial-auth}}" python3 -c '
+        TRIAL_PROXY="${TRIAL_PROXY:-}" TRIAL_MODEL="${TRIAL_MODEL:-}" TRIAL_FORWARD="${TRIAL_FORWARD:-}" TRIAL_FORWARD_MODELS="${TRIAL_FORWARD_MODELS:-}" TRIAL_REFUSED="$refused" TRIAL_LABEL="$name" TRIAL_PREFIX="$pre" TRIAL_OWNER="$holder" TRIAL_ACCOUNT="$account" TRIAL_ACCOUNTS="${TRIAL_ACCOUNTS:-}" TRIAL_REFUSE_READINGS="${TRIAL_REFUSE_READINGS:-}" TRIAL_IMAGE="$dispatcher_image" TRIAL_CODEX_SEED="${codex_seed:-}" python3 -c '
 import json, os, re, sys
 refused = os.environ["TRIAL_REFUSED"].split()
 name, account, pre = os.environ["TRIAL_LABEL"], os.environ["TRIAL_ACCOUNT"], os.environ["TRIAL_PREFIX"]
@@ -658,9 +659,14 @@ up)
         # second trial on it would be a second refresher. The label is its
         # own, so that `list`, which reads what carries `trial`, never reads it.
         codex_auth="${TRIAL_CODEX_AUTH:-codex-trial-auth}"
-        if whose="$("${kube[@]}" get secret "$codex_auth" -o 'jsonpath={.metadata.labels.codex-trial}' 2>/dev/null)"; then
+        there="$("${kube[@]}" get secret "$codex_auth" --ignore-not-found -o 'jsonpath={.metadata.name}/{.metadata.labels.codex-trial}')" || die "the cluster did not say whether the secret $codex_auth is there"
+        if [ -n "$there" ]; then
+            whose="${there#*/}"
             [ -z "$whose" ] || [ "$whose" = "$name" ] || die "the sign-in in the secret $codex_auth is the trial $whose's, and a sign-in has one refresher; take that trial down, or put a sign-in of this trial's own in another secret (TRIAL_CODEX_AUTH)"
             [ -n "$whose" ] || "${kube[@]}" label secret "$codex_auth" "codex-trial=$name" >/dev/null
+            # Mounted only once it is this trial's: one put there later is
+            # taken by the next `up`, which labels it first.
+            codex_seed="$codex_auth"
         fi
     fi
     mkdir -p "$work"

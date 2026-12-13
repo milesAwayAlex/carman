@@ -15,11 +15,16 @@ egress:
   # The cap: a bucket of sixty requests to the model, filled again over
   # thirty days (a dozen or two short turns; full again if the proxy
   # restarts), and what each answer says of use and of the plan's standing.
-  # Of the rest of the plan's host only what Codex asks before a turn passes.
+  # Of the rest of the plan's host only what Codex reads before a turn
+  # passes, and the plan's standing; nothing that spends or changes.
   watched:
     - host: chatgpt.com
       path: /backend-api/codex/responses
-      open: [/backend-api/codex/models, /backend-api/wham/]
+      open:
+        - /backend-api/codex/models
+        - /backend-api/wham/accounts/check
+        - /backend-api/wham/settings/user
+        - /backend-api/wham/usage
       atMost: 60
       every: 2592000
       headers:

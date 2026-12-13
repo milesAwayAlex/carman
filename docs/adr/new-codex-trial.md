@@ -43,8 +43,9 @@ CONTEXT`) and nothing in an installation's proxy:
   trial's namespace by standard input. The secret is mounted into one
   container, the renewal beside the trial's proxy, and into no agent's pod.
   `up` labels it as one trial's (`codex-trial=NAME`, a label `list` does not
-  read by) and refuses one that is another trial's, since a second trial on
-  it would be a second refresher; `down` deletes it. That no session reads
+  read by), mounts only one it has labelled, and refuses one that is
+  another trial's, since a second trial on it would be a second refresher;
+  `down` deletes it. That no session reads
   it is a convention and not a control: whoever may read secrets or run
   commands in the pods of the trial's namespace, as the sessions that run
   trials may, could read the sign-in.
@@ -55,8 +56,8 @@ CONTEXT`) and nothing in an installation's proxy:
   header (`also`); and renews with the grant Codex itself makes (the same
   endpoint, client id and body) when ten minutes are left or when asked,
   keeping what comes back before anything else. A refresh token the service
-  refused as a token (400 or 401 with `invalid_grant` or a `refresh_token_`
-  code) is not offered again; any other failure is tried again at the next
+  refused as a token (401, or 400 with `invalid_grant` or a `refresh_token_`
+  code, which is where Codex itself gives a sign-in up) is not offered again; any other failure is tried again at the next
   round. It prints no token except to the renewal, says of a failure only
   the status and a code that is plainly a code, and its `status` says
   times, the plan and counts only. The secret keeps the sign-in as it was
@@ -88,8 +89,9 @@ CONTEXT`) and nothing in an installation's proxy:
   and is off for the other paths; counted requests are sent on without
   `accept-encoding` so that the answer is readable). The trial's values
   give Codex a bucket of 60 requests to the model over 30 days, and open
-  only the model list and the account's own state (`/backend-api/wham/`),
-  which Codex asks before a turn.
+  only what Codex reads before a turn (the model list, the account's
+  check and settings) and the plan's standing (`/backend-api/wham/usage`):
+  nothing that spends or changes anything.
 - **The runs.** A job of the trial's agent `codex` runs `codex-trial agents
   hooks sandbox` in an agent's pod: a turn of `codex exec` with memory by
   `AGENTS.md` (a word the run put in memory, and not in Codex's

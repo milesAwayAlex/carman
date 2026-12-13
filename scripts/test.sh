@@ -763,7 +763,7 @@ if command -v helm >/dev/null; then
         '{"host":"a.example.com","path":"/v1"}' '{"host":"a.example.com","path":"/v1","atMost":0}' '{"host":"a.example.com","path":"/v1","atMost":1,"header":["x"]}' \
         '{"host":"a.example.com","path":"/v1","atMost":1,"headers":["X-Used"]}' '{"host":"a.example.com","path":"/v1","atMost":1,"usage":["a\"b"]}' \
         '{"host":"a.example.com","path":"/v1","atMost":1,"usage":["in-tokens"]}' '{"host":"a.example.com","path":"/v1","atMost":1,"every":0}' \
-        '{"host":"a.example.com","path":"/v\"1","atMost":1}' '{"host":"a.example.com","path":"/v1","atMost":1,"open":["v2"]}' \
+        '{"host":"a.example.com","path":"/v1","atMost":1,"open":["/v1/models"]}' '{"host":"a.example.com","path":"/v\"1","atMost":1}' '{"host":"a.example.com","path":"/v1","atMost":1,"open":["v2"]}' \
         '{"host":"a.example.com","path":"/v1","atMost":1},{"host":"a.example.com","path":"/v2","atMost":1}'; do
         if "${watch[@]}" --set-json "egress.watched=[$bad]" >/dev/null 2>&1; then
             echo "the chart renders the watched host $bad" >&2; exit 1

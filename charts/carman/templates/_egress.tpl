@@ -67,6 +67,7 @@ to be kept one that every agent has. */}}
 {{- if has .host $watchedHosts }}{{ fail (printf "egress.watched: two entries for %s" .host) }}{{ end }}
 {{- $watchedHosts = append $watchedHosts .host }}
 {{- range (prepend (.open | default list) .path) }}{{- if or (not (kindIs "string" .)) (not (regexMatch "^/[A-Za-z0-9/._~-]*$" (toString .))) }}{{ fail (printf "egress.watched: %v is not the start of a path (from the first /; letters, digits and / . _ ~ -)" .) }}{{ end }}{{- end }}
+{{- $path := .path }}{{- range (.open | default list) }}{{- if hasPrefix $path . }}{{ fail (printf "egress.watched: the open path %s starts with the counted one (%s), and would be counted" . $path) }}{{ end }}{{- end }}
 {{- if lt (int (.atMost | default 0)) 1 }}{{ fail (printf "egress.watched: %s: atMost is the bucket of counted requests, 1 or more" .host) }}{{ end }}
 {{- if and (hasKey . "every") (lt (int .every) 1) }}{{ fail (printf "egress.watched: %s: every is the seconds the bucket is filled again over, 1 or more" .host) }}{{ end }}
 {{- range (.headers | default list) }}{{- if not (regexMatch "^[a-z][a-z0-9-]*$" (toString .)) }}{{ fail (printf "egress.watched: %q is not a header's name in lower case" .) }}{{ end }}{{- end }}
