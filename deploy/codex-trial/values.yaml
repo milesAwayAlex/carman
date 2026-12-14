@@ -22,7 +22,6 @@ egress:
       path: /backend-api/codex/responses
       open:
         - /backend-api/codex/models
-        - /backend-api/wham/accounts/check
         - /backend-api/wham/settings/user
         - /backend-api/wham/usage
       atMost: 60

@@ -21,17 +21,20 @@ limit="${CODEX_TRIAL_SECONDS:-300}"
 
 # A sign-in Codex takes for one under a plan, with nothing in it: tokens that
 # say only that they are placeholders and run out in 2100, so Codex never
-# tries to renew, and a renewal address that goes nowhere if it does.
+# tries to renew, and a renewal address that goes nowhere if it does. It
+# names no account: with an id there, Codex asks the backend for the
+# person's workspaces before a turn and ends the turn unless that id is one
+# of them; with none it does not ask, and the proxy names the account.
 placeholder() {
     python3 -I - <<'PY'
 import base64, json, time
 def part(d):
     return base64.urlsafe_b64encode(json.dumps(d).encode()).rstrip(b"=").decode()
 held = "held-by-the-egress-proxy"
-claims = {"exp": 4102444800, "sub": held, "https://api.openai.com/auth": {"chatgpt_account_id": held, "chatgpt_user_id": held}}
+claims = {"exp": 4102444800, "sub": held, "https://api.openai.com/auth": {"chatgpt_user_id": held}}
 jwt = ".".join([part({"alg": "none", "typ": "JWT"}), part(claims), part(held)])
 print(json.dumps({"auth_mode": "chatgpt", "OPENAI_API_KEY": None,
-                  "tokens": {"id_token": jwt, "access_token": jwt, "refresh_token": held, "account_id": held},
+                  "tokens": {"id_token": jwt, "access_token": jwt, "refresh_token": held, "account_id": None},
                   "last_refresh": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}))
 PY
 }
