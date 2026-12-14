@@ -1,0 +1,11 @@
+# The trial of Codex's sandbox in a pod (ADR new-sandbox-in-pod), on top of
+# the trial's own values: scripts/check-codex-sandbox.sh CONTEXT. One agent
+# whose pod the check takes as the platform makes it, and makes again with
+# the security settings it tries. No model is asked and no sign-in is held.
+agents:
+  - name: codex
+    command: [codex-trial, sandbox, sandbox-least]
+    tools: all
+    resources:
+      requests: {cpu: 100m, memory: 256Mi}
+      limits: {memory: 1Gi}

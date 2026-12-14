@@ -3,12 +3,14 @@
 # credential: Codex is given a sign-in that is a placeholder, and the trial's
 # egress proxy puts the real one on what goes to the plan's backend.
 #
-#   codex-trial RUN...     each of: agents, hooks, hooks-as-is, sandbox
+#   codex-trial RUN...     each of: agents, hooks, hooks-as-is, sandbox, sandbox-least
 #
 #   agents       one `codex exec` turn with memory by AGENTS.md (cmem in the shell)
 #   hooks        one turn with today's two hooks, unchanged, on Codex's events
 #   hooks-as-is  one turn with the hooks of the agent's settings.json as they are
-#   sandbox      whether Codex's own sandbox starts here; no model is asked
+#   sandbox      whether Codex's own sandbox starts here, and what it holds; no model is asked
+#   sandbox-least  which calls the sandbox needs that the runtime's default seccomp
+#                profile refuses, in a pod with no profile (ADR new-sandbox-in-pod); no model
 #
 # Every run says what happened in lines that start "codex-trial: RUN:", and
 # leaves its files under ~/codex-trial/RUN (Codex's home, the events of the
@@ -177,29 +179,48 @@ word_result() {  # RUN
     echo "codex-trial: $1: sign-in-in-the-pod=$(sign_in "$1") word-written=$wrote answer=$(tr -d '\n' < "$dir/last.txt" 2>/dev/null | cut -c1-80)"
 }
 
-# The word, put in memory here as an agent notes anything.
-# Each trial has a name of its own, so that one word answers.
-if [ -z "${CODEX_TRIAL_WORD:-}" ]; then
+# The word, put in memory here as an agent notes anything, before the first
+# run that asks a turn. Each trial has a name of its own, so that one word answers.
+word() {
+    [ -z "${CODEX_TRIAL_WORD:-}" ] || return 0
     # Not exported: Codex's shell is to find the word in memory, not in its environment.
     CODEX_TRIAL_ID="t$(od -An -N3 -tx4 /dev/urandom | tr -d ' ')" CODEX_TRIAL_WORD="heron-$(od -An -N4 -tx4 /dev/urandom | tr -d ' ')"
     # Without the word in memory no turn is asked for: a turn costs the plan.
-    noted=""
+    local noted=""
     for _ in $(seq 12); do
         cmem note --kind fact --global --separate --evidence "the codex trial's check made it up" "The word of codex trial $CODEX_TRIAL_ID is $CODEX_TRIAL_WORD." >/dev/null 2>/tmp/note.err && { noted=1; break; }
         sleep 5
     done
     [ -n "$noted" ] || { echo "codex-trial: the word was not put in memory, so nothing was run: $(tail -c 300 /tmp/note.err | tr '\n' ' ')" >&2; exit 1; }
-fi
+}
+
+# The sandbox, tried with no model: `codex sandbox` runs one command as a
+# turn's command would be run. POLICY is read-only (Codex's own choice for
+# the command) or workspace-write (what its automatic review runs under).
+boxed() {  # POLICY COMMAND...
+    local policy=()
+    [ "$1" = read-only ] || policy=(-c "sandbox_mode=\"$1\"")
+    shift
+    (cd "$base/${box:-sandbox}/work" && timeout 60 ${under:-} codex sandbox "${policy[@]}" -- "$@" 2>&1)
+}
+# What the pod is, in the words the settings are tried by.
+pod_is() {
+    local users=the-nodes proc=masked filter
+    [ "$(tr -s ' ' < /proc/self/uid_map)" = " 0 0 4294967295" ] || users=its-own
+    [ "$(grep -c ' /proc' /proc/self/mountinfo)" -gt 1 ] || proc=unmasked
+    filter="$(awk '$1 == "Seccomp:" {print $2 == 0 ? "none" : "filtered"}' /proc/self/status)"
+    echo "user-namespace=$users proc=$proc seccomp=$filter capabilities=$(awk '$1 == "CapBnd:" {print $2 ~ /^0+$/ ? "none" : $2}' /proc/self/status) no-new-privileges=$(awk '$1 == "NoNewPrivs:" {print $2}' /proc/self/status)"
+}
 status=0
 for run in "$@"; do
     case "$run" in
         agents)
-            prepare agents
+            word; prepare agents
             cp "$lib/AGENTS.md" "$CODEX_HOME/AGENTS.md"
             turn agents "$(word_task)" || status=1
             word_result agents ;;
         hooks)
-            prepare hooks
+            word; prepare hooks
             hooks_for_codex > "$CODEX_HOME/hooks.json"; cp "$CODEX_HOME/hooks.json" "$base/hooks/hooks.json.given"
             turn hooks "$(word_task)" || status=1
             word_result hooks ;;
@@ -209,10 +230,54 @@ for run in "$@"; do
             limit=120 turn hooks-as-is "Answer with the one word: ok" || true ;;
         sandbox)
             prepare sandbox
-            out="$(cd "$base/sandbox/work" && timeout 60 codex sandbox -- sh -c 'echo inside-the-sandbox' 2>&1)"; code=$?
-            echo "codex-trial: sandbox: exit=$code started=$(grep -q inside-the-sandbox <<<"$out" && echo yes || echo no)"
-            echo "codex-trial: sandbox: said $(tail -3 <<<"$out" | tr '\n' ' ' | cut -c1-300)" ;;
-        *) echo "codex-trial: no run called $run (agents, hooks, hooks-as-is, sandbox)" >&2; status=2 ;;
+            mkdir -p "$base/sandbox/outside"
+            echo "codex-trial: sandbox: pod $(pod_is)"
+            out="$(boxed read-only sh -c 'echo inside-the-sandbox')"; code=$?
+            started=no; grep -q inside-the-sandbox <<<"$out" && started=yes
+            echo "codex-trial: sandbox: exit=$code started=$started"
+            echo "codex-trial: sandbox: said $(tail -3 <<<"$out" | tr '\n' ' ' | cut -c1-300)"
+            if [ "$started" = yes ]; then
+                # What it holds: a write is tried where each policy forbids
+                # and allows one, a socket is opened, and /proc is counted.
+                did() { "$@" >/dev/null 2>&1 && echo done || echo refused; }
+                pids="$(boxed read-only sh -c 'ls /proc | grep -c "^[0-9]"' | tail -1)"
+                [ "$pids" -lt "$(ls /proc | grep -c '^[0-9]')" ] 2>/dev/null && proc=its-own || proc=the-pods
+                echo "codex-trial: sandbox: holds read-only-write=$(did boxed read-only sh -c 'echo x > in.txt')" \
+                    "workspace-write-inside=$(did boxed workspace-write sh -c 'echo x > in.txt')" \
+                    "workspace-write-outside=$(did boxed workspace-write sh -c 'echo x > ../outside/out.txt')" \
+                    "socket=$(did boxed workspace-write python3 -I -c 'import socket; socket.socket()')" \
+                    "socket-in-the-pod=$(did python3 -I -c 'import socket; socket.socket()')" \
+                    "proc=$proc"
+            fi ;;
+        sandbox-least)
+            prepare sandbox-least
+            box=sandbox-least
+            if [ "$(awk '$1 == "Seccomp:" {print $2}' /proc/self/status)" != 0 ]; then
+                echo "codex-trial: sandbox-least: not-tried the pod has a seccomp filter of its own, and one laid over it can only refuse more"
+            elif ! echo '#include <sys/syscall.h>' | gcc -E -dM - 2>/dev/null | grep -E '^#define __NR_[a-z0-9_]+ [0-9]+$' > "$base/sandbox-least/numbers" || ! [ -s "$base/sandbox-least/numbers" ]; then
+                echo "codex-trial: sandbox-least: not-tried no compiler here to say the calls' numbers"
+            else
+                # The default profile's rules laid by hand, then with what a
+                # capability would add, then the five calls, then each of
+                # the five left out in turn.
+                admin=bpf,clone-ns,clone3,fanotify_init,fsconfig,fsmount,fsopen,fspick,lookup_dcookie,mount,mount_setattr,move_mount,open_tree,perf_event_open,quotactl,quotactl_fd,setdomainname,sethostname,setns,syslog,umount2,unshare
+                five="unshare clone-ns mount umount2 pivot_root"
+                try() {  # NAME EXTRA
+                    local out ok=no
+                    under="python3 -I /usr/local/bin/codex-seccomp --names $lib/seccomp-default --numbers $base/sandbox-least/numbers $2"
+                    out="$(boxed workspace-write sh -c 'echo x > in.txt && echo inside-the-sandbox')"
+                    grep -q inside-the-sandbox <<<"$out" && ok=yes
+                    echo "codex-trial: sandbox-least: $1 started=$ok$([ "$ok" = yes ] || echo " said $(tail -1 <<<"$out" | cut -c1-160)")"
+                }
+                try default none
+                try default-and-sys-admin "$admin"
+                try default-and-five "$(tr ' ' ',' <<<"$five")"
+                for one in $five; do
+                    try "five-without-$one" "$(tr ' ' '\n' <<<"$five" | grep -vx "$one" | paste -sd, -)"
+                done
+                unset under
+            fi ;;
+        *) echo "codex-trial: no run called $run (agents, hooks, hooks-as-is, sandbox, sandbox-least)" >&2; status=2 ;;
     esac
 done
 exit "$status"
