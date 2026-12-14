@@ -223,6 +223,35 @@ the model.
    the five-hour window and stayed at 0% of the week's. The proxy's numbers
    for each run equal what Codex itself said its turns used.
 
+## The sign-in after the trial
+
+A sign-in is a person's act, and once the renewal has renewed, its volume
+holds the only live one: the refresh token in the secret is spent. A trial
+that is to hand its sign-in on is kept up with only its proxy's pod running
+(the rest scaled to nothing; the renewal renews about every ten days by
+itself), and is taken down by nobody who has not been told.
+
+An installation's proxy can take the sign-in over without a new one,
+because what the renewal keeps (`auth.json` in its home, `~/codex`) has
+the shape of what it takes from a secret:
+
+1. See that no renewal is near: `codex-credential status` in the trial's
+   renewal, `seconds_left` far above ten minutes.
+2. Put the kept file into a secret of the installation's namespace, by a
+   pipe that prints nothing: `kubectl -n TRIAL-NAMESPACE exec
+   deployment/NAME-egress -c renew-codex -- sh -c 'cat ~/codex/auth.json' |
+   kubectl -n NAMESPACE create secret generic SECRET
+   --from-file=auth.json=/dev/stdin`. It is the act of someone who may read
+   the trial's pods and make that secret: the tokens pass through their
+   pipe.
+3. Take the trial down at once (`scripts/trial.sh CONTEXT down NAME`), so
+   that its renewal, now a second holder, is gone long before either would
+   renew.
+4. The installation's renewal takes the secret once, as the trial's did.
+
+Not tried here: an installation has no such renewal until the next slice
+gives its proxy one.
+
 ## What this does not settle
 
 - The meter. Codex's use is not attributed to a pod's agent, not in the
