@@ -658,7 +658,9 @@ Built so far:
 Not built yet: the way in from a laptop to a service on a shared cluster,
 more than one machine of the owner's (one place per installation),
 opening a session again on the owner's machine,
-the task-stream benchmark (M7), a second harness (M8), and for agents that
+the task-stream benchmark (M7), a second harness (M8; tried in a trial,
+and its plan of slices to parity is ADR new-harness-parity, proposed), and
+for agents that
 do work outside memory: rules that chain or keep events for later (ADR
 0063), and a way for the
 owner to answer an agent's message where it arrives (today: `dispatch reply`
