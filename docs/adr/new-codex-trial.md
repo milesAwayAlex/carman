@@ -66,9 +66,10 @@ CONTEXT`) and nothing in an installation's proxy:
 - **The pod holds a placeholder.** `codex-trial` writes Codex an `auth.json`
   whose tokens are unsigned and say only `held-by-the-egress-proxy`, with an
   expiry in 2100 so that Codex never tries to renew, and points Codex's
-  refresh address at nothing in case it does. The proxy's
-  `egress.credentials` for `chatgpt.com` replace `Authorization` and
-  `ChatGPT-Account-ID` on every request.
+  refresh address at nothing in case it does. It names no account, so the
+  pod knows nothing of whose plan it is. The proxy's `egress.credentials`
+  for `chatgpt.com` put `Authorization` and `ChatGPT-Account-ID` on every
+  request.
 - **The proxy holds and records the use: `egress.watched`.** The meter knows
   one API (ADR 0050); until it knows a second, the proxy itself does the
   least that lets a plan be tried with a bound. A watched host (one the
@@ -89,9 +90,9 @@ CONTEXT`) and nothing in an installation's proxy:
   and is off for the other paths; counted requests are sent on without
   `accept-encoding` so that the answer is readable). The trial's values
   give Codex a bucket of 60 requests to the model over 30 days, and open
-  only what Codex reads before a turn (the model list, the account's
-  check and settings) and the plan's standing (`/backend-api/wham/usage`):
-  nothing that spends or changes anything.
+  only what Codex reads before a turn (the model list and the account's
+  settings) and the plan's standing (`/backend-api/wham/usage`): nothing
+  that spends or changes anything.
 - **The runs.** A job of the trial's agent `codex` runs `codex-trial agents
   hooks sandbox` in an agent's pod: a turn of `codex exec` with memory by
   `AGENTS.md` (a word the run put in memory, and not in Codex's
