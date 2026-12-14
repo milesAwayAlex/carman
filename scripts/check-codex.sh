@@ -117,6 +117,9 @@ for pod in json.load(sys.stdin)["items"]:
             if e["name"] in ("OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN") or (e.get("valueFrom", {}).get("secretKeyRef") or {}).get("name") == auth:
                 sys.exit("the pod has %s in its environment" % e["name"])
 ' "$auth" <<<"$spec" || die "a credential is in the pod"
+# A run that could not put its word in memory asked for no turn, and says so.
+none="$(grep -F "codex-trial: the word was not put in memory" <<<"$out" || true)"
+[ -z "$none" ] || die "the run $job made no turn: $none"
 has "$(said agents)" "sign-in-in-the-pod=placeholder"
 has "$(said hooks)" "sign-in-in-the-pod=placeholder"
 step "the pod has no credential: the sign-in is not mounted or in its environment, and Codex's own file there is the placeholder before and after the turns"
@@ -137,12 +140,9 @@ step "Codex's own sandbox in the pod: $(said sandbox | tr '\n' ' ')"
 
 # At the proxy: each request to the model in the log, with the use its
 # answer carried and the plan's standing from its headers.
-sleep 12  # the proxy writes its log out every ten seconds
-seen="$("${kube[@]}" logs "deployment/${pre}egress" -c envoy --since-time="$since" | grep "egress credential=codex " || true)"
-counted="$(grep " status=200 .* counted=yes " <<<"$seen" || true)"
-[ -n "$counted" ] || die "the proxy's log has no answered request to the model since $since; it has:
-$(tail -20 <<<"$seen")"
-python3 -I -c '
+tmp="${TMPDIR:-/tmp}/check-codex.$$"
+reckon() {
+    python3 -I -c '
 import re, sys
 lines = [l for l in sys.stdin.read().splitlines() if l]
 field = lambda l, k: (re.search(r" %s=(\S+)" % re.escape(k), l) or [None, "-"])[1]
@@ -154,20 +154,35 @@ if not stood:
     sys.exit("no answer carried the plan%ss standing (x-codex-primary-used-percent)" % chr(39))
 total = lambda k: sum(int(field(l, k)) for l in used if field(l, k).isdigit())
 last = stood[-1]
-# What the proxy read is what Codex was told: the sums of its turns.
-said = {k: sum(int(n) for n in re.findall(r"\b%s=(\d+)" % k, sys.argv[1])) for k in ("input_tokens", "output_tokens")}
-for k in said:
-    if total(k) != said[k]:
-        sys.exit("the proxy read %s=%d from the answers, and Codex said its turns used %d" % (k, total(k), said[k]))
+# What the proxy read is what Codex was told: the sums of its turns, under
+# the names each gives them.
+names = {"input_tokens": "input_tokens", "cached_tokens": "cached_input_tokens", "output_tokens": "output_tokens", "reasoning_tokens": "reasoning_output_tokens"}
+for k, theirs in names.items():
+    said = sum(int(n) for n in re.findall(r"\b%s=(\d+)" % theirs, sys.argv[1]))
+    if total(k) != said:
+        sys.exit("the proxy read %s=%d from the answers, and Codex said its turns used %d" % (k, total(k), said))
 print("%d answered request(s) to the model, %d with their use, which is what Codex said its turns used: input %d (of it cached %d), output %d (of it reasoning %d)" % (
     len(lines), len(used), total("input_tokens"), total("cached_tokens"), total("output_tokens"), total("reasoning_tokens")))
 print("the plan%ss standing on the last: %s%% of a window of %s minutes, %s%% of one of %s minutes" % (chr(39),
     field(last, "x-codex-primary-used-percent"), field(last, "x-codex-primary-window-minutes"),
     field(last, "x-codex-secondary-used-percent"), field(last, "x-codex-secondary-window-minutes")))
-' "$(said agents | grep '^usage '; said hooks | grep '^usage ')" <<<"$counted" > "${TMPDIR:-/tmp}/check-codex.$$" || { cat "${TMPDIR:-/tmp}/check-codex.$$"; rm -f "${TMPDIR:-/tmp}/check-codex.$$"; die "the proxy's log does not say what was asked for; its lines:
+' "$(said agents | grep '^usage '; said hooks | grep '^usage ')" <<<"$counted" > "$tmp" 2>&1
+}
+# The proxy writes its log out every ten seconds: it is asked until its
+# sums are Codex's, for half a minute.
+seen="" counted="" agreed=""
+for _ in 1 2 3 4 5 6; do
+    sleep 6
+    seen="$("${kube[@]}" logs "deployment/${pre}egress" -c envoy --since-time="$since" | grep "egress credential=codex " || true)"
+    counted="$(grep " status=200 .* counted=yes " <<<"$seen" || true)"
+    if [ -n "$counted" ] && reckon; then agreed=1; break; fi
+done
+[ -n "$counted" ] || die "the proxy's log has no answered request to the model since $since; it has:
+$(tail -20 <<<"$seen")"
+[ -n "$agreed" ] || { why="$(cat "$tmp")"; rm -f "$tmp"; die "the proxy's log does not say what was asked for: $why; its lines:
 $(tail -5 <<<"$counted")"; }
-step "seen at the proxy: $(sed -n 1p "${TMPDIR:-/tmp}/check-codex.$$"); $(sed -n 2p "${TMPDIR:-/tmp}/check-codex.$$")"
-rm -f "${TMPDIR:-/tmp}/check-codex.$$"
+step "seen at the proxy: $(sed -n 1p "$tmp"); $(sed -n 2p "$tmp")"
+rm -f "$tmp"
 other="$(grep -v " counted=yes " <<<"$seen" | sed -n 's/.* \([A-Z]*\) chatgpt.com\(\/[^ ?]*\).* status=\([0-9]*\) .*/\1 \2 \3/p' | sort | uniq -c | tr '\n' ';' || true)"
 refused="$(grep -c " status=429 .* counted=yes " <<<"$seen" || true)"
 echo "    also asked of the plan's host, and not counted: ${other:-nothing}; refused by the proxy's cap: $refused"

@@ -349,6 +349,9 @@ static_resources:
                         # An upgrade of the connection (a WebSocket) at the
                         # counted path is refused before it is counted: what
                         # would pass inside one is neither counted nor read.
+                        # Envoy refuses it by itself while this listener has
+                        # no upgrade_configs; the route makes the log say
+                        # so, and holds if one is ever added.
                         - name: "refused"
                           match:
                             prefix: "{{ $watch.path }}"
@@ -485,8 +488,11 @@ static_resources:
                       stat_prefix: watched_{{ .key | replace "-" "_" }}
                   {{- if $watch.usage }}
                   # Reads the named numbers from a counted answer as it
-                  # streams by (the last of each), for its line in the log.
-                  # Nothing is kept back and nothing else is read.
+                  # streams by (those of its last "usage" object), for its
+                  # line in the log. Nothing is kept back and nothing else
+                  # is read. The numbers are the stream's word: an answer
+                  # that carried a second such object would be read by it.
+                  # The bucket counts the request whatever they say.
                   - name: envoy.filters.http.lua
                     typed_config:
                       "@type": type.googleapis.com/envoy.extensions.filters.http.lua.v3.Lua
@@ -496,7 +502,9 @@ static_resources:
                           -- The numbers are those of the answer's "usage"
                           -- object, the last one its stream carries: the
                           -- same names stand elsewhere in an answer (the
-                          -- use of a tool, all zero) and are not it.
+                          -- use of a tool, all zero) and are not it. One
+                          -- that comes in pieces is read if it is under
+                          -- 4096 bytes, which is all that is held.
                           function envoy_on_response(handle)
                             local tail = ""
                             for chunk in handle:bodyChunks() do
