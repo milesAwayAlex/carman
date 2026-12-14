@@ -565,8 +565,8 @@ Equal is a test: every `scripts/check-*.sh` that tries a real harness
 takes `HARNESS` from its environment, `scripts/check-parity.sh CONTEXT
 both` runs the matrix, and the record lists each check, what its Codex
 column needs, and the few that stay the first harness's with the reason.
-The slices are in the record, in four groups; the first gives a
-fallback switched by hand for headless work. After parity, two
+The slices are in the record, in four groups (A, B, C and E); groups A
+and B give a fallback switched by hand for headless work. After parity, two
 evaluations set each tier's Codex model and effort: `bench/transfer`
 with a Codex arm (M8), and a fixed set of an installation's past tasks
 by kind, scored against the tier's present model, cost reckoned in
