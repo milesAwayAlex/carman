@@ -261,6 +261,9 @@ build_agent_image() {
         mkdir -p "$dir/bin/codex-resources" "$dir/lib/codex-trial"
         codex_fetch codex "$arch" "$dir/bin/codex"
         codex_fetch bwrap "$arch" "$dir/bin/codex-resources/bwrap"
+        # The release's host for the model's tool calls (its "code mode"):
+        # Codex looks for it beside itself and runs no command without it.
+        codex_fetch codex-code-mode-host "$arch" "$dir/bin/codex-code-mode-host"
         for f in codex-credential codex-trial codex-hook-record; do cp "deploy/codex-trial/$f" "$dir/bin/" && chmod 0755 "$dir/bin/$f"; done
         cp deploy/codex-trial/config.toml deploy/codex-trial/AGENTS.md "$dir/lib/codex-trial/"
     fi

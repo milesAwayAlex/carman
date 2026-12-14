@@ -346,6 +346,22 @@ static_resources:
                         # empty a request is refused here (429). Answers
                         # are asked for uncompressed, so that their use
                         # can be read.
+                        # An upgrade of the connection (a WebSocket) at the
+                        # counted path is refused before it is counted: what
+                        # would pass inside one is neither counted nor read.
+                        - name: "refused"
+                          match:
+                            prefix: "{{ $watch.path }}"
+                            headers: [{name: upgrade, present_match: true}]
+                          direct_response:
+                            status: 403
+                            body: {inline_string: "the egress proxy takes no upgrade of a connection at a counted path (egress.watched)\n"}
+                          {{- if $watch.usage }}
+                          typed_per_filter_config:
+                            envoy.filters.http.lua:
+                              "@type": type.googleapis.com/envoy.extensions.filters.http.lua.v3.LuaPerRoute
+                              disabled: true
+                          {{- end }}
                         - name: "yes"
                           match: {prefix: "{{ $watch.path }}"}
                           route: {cluster: real-{{ .key }}, timeout: 0s}
@@ -478,13 +494,15 @@ static_resources:
                         inline_string: |
                           local fields = { {{- range $i, $f := $watch.usage }}{{ if $i }}, {{ end }}"{{ $f }}"{{- end }} }
                           function envoy_on_response(handle)
-                            local seen = handle:streamInfo():dynamicMetadata()
                             local tail = ""
                             for chunk in handle:bodyChunks() do
                               local text = tail .. chunk:getBytes(0, chunk:length())
                               for _, field in ipairs(fields) do
                                 for n in text:gmatch('"' .. field .. '":%s*(%d+)') do
-                                  seen:set("envoy.filters.http.lua", field, n)
+                                  -- Asked for anew each time: what Envoy hands a
+                                  -- script is dead once the script has waited
+                                  -- for the next piece of the answer.
+                                  handle:streamInfo():dynamicMetadata():set("envoy.filters.http.lua", field, n)
                                 end
                               end
                               tail = text:sub(-80)
