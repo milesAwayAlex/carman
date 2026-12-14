@@ -70,8 +70,8 @@ CONTEXT`) and nothing in an installation's proxy:
 - **The pod holds a placeholder.** `codex-trial` writes Codex an `auth.json`
   whose tokens are unsigned and say only `held-by-the-egress-proxy`, with an
   expiry in 2100 so that Codex never tries to renew, and points Codex's
-  refresh address at nothing in case it does. It names no account, so the
-  pod knows nothing of whose plan it is. The proxy's `egress.credentials`
+  refresh address at nothing in case it does. It names no account, so
+  nothing in the pod names whose plan it is. The proxy's `egress.credentials`
   for `chatgpt.com` put `Authorization` and `ChatGPT-Account-ID` on every
   request.
 - **The proxy holds and records the use: `egress.watched`.** The meter knows
@@ -125,9 +125,14 @@ CONTEXT`) and nothing in an installation's proxy:
 Codex CLI 0.177.4, in the sandbox, 2026-12-13 and 2026-12-14. "Without a
 sign-in" means the trial as built, the proxy putting a made-up token on the
 requests; "with the sign-in", a person's sign-in under a team plan, held by
-the trial's proxy. With the sign-in `scripts/check-codex.sh` passed, plain
-and with `renew`: six turns of `codex exec` in all, 23 answered requests to
-the model.
+the trial's proxy. With the sign-in there were four runs of
+`scripts/check-codex.sh`, two turns of `codex exec` each: eight turns and
+31 answered requests to the model in all. The first failed (no command of
+the model's ran, see 6) and showed two faults in how the proxy read an
+answer's use; the second passed a check that did not yet hold the proxy's
+numbers to Codex's; the third, with `renew`, and the fourth, plain, passed
+with the numbers held to each other, the fourth with the check as it
+stands.
 
 1. **Interception.** The plan's backend answers through the proxy. Requests
    from the pod to `chatgpt.com` end at the proxy's listener and reach the
@@ -146,7 +151,11 @@ the model.
    one of them ("selected workspace missing from routing discovery"), so a
    made-up id fails as soon as the sign-in is real; with none Codex does
    not ask, sends no `ChatGPT-Account-ID`, and the proxy's header names
-   the account. So the pod knows neither the token nor whose plan it is.
+   the account. So the pod holds neither the token nor the account's name.
+   What it could still learn by asking was not looked at: the open paths
+   (the account's settings, the plan's standing) answer with the proxy's
+   credential, and every answer's headers reach it (the plan's kind among
+   them).
    With analytics and the update check off in `config.toml`, a run asked
    `chatgpt.com` and no other host: the model list
    (`/backend-api/codex/models`), the account's settings
@@ -186,8 +195,9 @@ the model.
    `tool_response` after; `last_assistant_message` and `stop_hook_active`
    on `Stop`; `reason` on `SessionEnd`; and a `turn_id` on the events of a
    turn. The `additionalContext` each hook prints at `SessionStart` is in
-   the conversation Codex keeps, unchanged, and the model used it: it took
-   the word from the memory's own words there without asking `cmem recall`.
+   the conversation Codex keeps, unchanged, and the model used it: in two
+   of the three such turns it took the word from the memory's own words
+   there without asking `cmem recall`.
    On the other events neither hook printed anything in these runs, so
    whether Codex takes what they print there (a message delivered at
    `PostToolUse`, a `Stop` that is blocked) is not answered. Codex loads the
@@ -216,20 +226,25 @@ the model.
    and took about half a minute. Each request carried about 13 000 tokens
    in (Codex's own instructions and tools; the hooks' text at the start
    adds some 800), nine tenths of them read from the cache after the
-   first, and some 40 to 70 tokens out, with reasoning effort low. The six
-   turns together: 23 requests, 305 000 tokens in (278 000 of them cached),
-   1 400 out. The plan's standing, which every answer carries
-   (`x-codex-primary-used-percent` and its fellows), went from 0% to 1% of
-   the five-hour window and stayed at 0% of the week's. The proxy's numbers
-   for each run equal what Codex itself said its turns used.
+   first, and some 40 to 70 tokens out, with reasoning effort low. The eight
+   turns together, by Codex's own count: 31 requests, 413 000 tokens in
+   (375 000 of them cached), 1 900 out. The plan's standing, which every
+   answer carries (`x-codex-primary-used-percent` and its fellows), went
+   from 0% to 2% of the five-hour window and stayed at 0% of the week's.
+   In the last two runs (four turns, 17 requests) the proxy's sums of the
+   four numbers equalled what Codex said its turns used; in the two before,
+   the proxy read none and then zeros, which is what those runs corrected.
+   The numbers are the stream's word: the proxy reads the last `usage`
+   object an answer carries and does not know another from the real one.
 
 ## The sign-in after the trial
 
 A sign-in is a person's act, and once the renewal has renewed, its volume
 holds the only live one: the refresh token in the secret is spent. A trial
 that is to hand its sign-in on is kept up with only its proxy's pod running
-(the rest scaled to nothing; the renewal renews about every ten days by
-itself), and is taken down by nobody who has not been told.
+(the rest scaled to nothing by hand, which `up` or the check undoes; the
+renewal renews about every ten days by itself), and is taken down by
+nobody who has not been told.
 
 An installation's proxy can take the sign-in over without a new one,
 because what the renewal keeps (`auth.json` in its home, `~/codex`) has
@@ -264,6 +279,12 @@ gives its proxy one.
 - WebSocket through the proxy, or Codex told to do without it: each
   session spends some seven seconds asking first.
 - The terms for anything but one owner's own sign-in in a trial.
+- A plan of another kind. For a business, enterprise or education plan
+  Codex fetches the organisation's managed configuration
+  (`/backend-api/wham/config/bundle`), deciding by the plan its own file
+  claims; the placeholder claims none and the watched host would refuse
+  the path, so such a plan's rules would not reach the pod's Codex. Under
+  the team plan tried Codex does not ask.
 - What reaches the provider. A turn sends the model the prompt, the
   instructions, the hooks' text and what the commands print; under a plan
   that is another organisation's to see, a standing use needs a rule for
