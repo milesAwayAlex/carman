@@ -535,6 +535,44 @@ with today's two hooks unchanged, each call recorded. What this answered,
 with a sign-in under a team plan, is in the ADR; the meter's second provider and Codex as a session's
 harness are later slices.
 
+### Two harnesses at parity (ADR 0148, proposed)
+
+A design and a plan of slices, nothing built. The harness is a property
+of a tier (`tiers.NAME.harness`: `claude` where unset, or `codex`), so
+that every place that takes a tier's name (an agent's model, a ladder's
+rung, a queue item, `dispatcher task create --tier`) takes Codex with no
+new surface; a model named directly runs on the first harness, and a
+session of a task keeps one harness from its start to its end. What
+differs between the harnesses is behind one package (`internal/harness`:
+the start, the stream, the conversation file and its readers, the
+hooks' events and shapes, the terminal, the configuration written from
+an agent's entry), with `cmem hook codex` and `dispatcher hook codex`
+beside today's two. The installation's proxy holds and renews the
+sign-in (ADR 0147's renewal, taking over the trial's live sign-in); the
+meter gets a second upstream with a provider (paths, use, standing,
+refusals), accounts and readings say their provider, and planning and
+the queue's hold reckon per provider. One agent image carries both
+harnesses, Codex pinned. Codex's sandbox does not start in an
+unprivileged pod, so restricted agents are held there by a managed
+`PreToolUse` hook that reads the same rules, and an entry in auto mode
+does not start on Codex until the sandbox does, unless its entry
+releases that tier to bypass (`permissionModeFor`). A task crosses harnesses by a hand-over
+that names the next tier, or by a move the platform makes when the
+session cannot write one (`dispatcher task move`); a conversation is
+never continued natively in the other harness.
+
+Equal is a test: every `scripts/check-*.sh` that tries a real harness
+takes `HARNESS` from its environment, `scripts/check-parity.sh CONTEXT
+both` runs the matrix, and the record lists each check, what its Codex
+column needs, and the few that stay the first harness's with the reason.
+The slices are in the record, in four groups (A, B, C and E); groups A
+and B give a fallback switched by hand for headless work. After parity, two
+evaluations set each tier's Codex model and effort: `bench/transfer`
+with a Codex arm (M8), and a fixed set of an installation's past tasks
+by kind, scored against the tier's present model, cost reckoned in
+list-price dollars for a successful task and, where they can be
+measured, in points of the plan's windows.
+
 ### Triggers (ADR 0063, proposed)
 
 Beside the clock, a command and a message, work starts when something
@@ -2504,7 +2542,8 @@ stream. Its pilot was inconclusive: the task was noisy, and the arms were
 confounded by differently worded instructions (since fixed, and the
 lesson is kept: one frame of wording for every arm).
 
-M8 is checked by running the carman arm on a second harness with only the CLI.
+M8 is checked by running the carman arm on a second harness with only the CLI. The
+arm, and when M8 counts as met, are in ADR 0148 (proposed).
 
 ## 8. Open questions
 
@@ -2560,7 +2599,9 @@ Decisions are recorded one per file in `docs/adr/`. The index,
 3. A memory larger than the index: the scale test, and the cheap-model brief
    if it shows the tail is not being found (ADR 0017).
 4. Deploy the service to the cluster and reach it over Tailscale (R4).
-5. A second harness on the benchmark (M8).
+5. A second harness on the benchmark (M8). Tried in a trial (ADR 0147,
+   proposed); the plan to parity and the benchmark's arm are ADR
+   0148 (proposed).
 6. The task-stream benchmark (M7), if the transfer benchmark stops being
    enough to decide on.
 7. The dreamer, as the first agent carman runs by itself: the consolidation
