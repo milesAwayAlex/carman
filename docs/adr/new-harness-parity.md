@@ -38,8 +38,8 @@ from):
   contains one family's word is taken for the strongest
   (`budget.strong`); the default model is one vendor's.
 - The supervisor has an interface for its harness (`supervisor.Harness`:
-  `Setup`, `Turn`; `Interactive`: `Open`, `Alive`, `Close`) with one
-  implementation, and assumes the first harness around it: the
+  `Setup`, `Turn`; `Interactive`: `Open`, `Clients`, `Alive`, `Close`,
+  `Own`) with one implementation, and assumes the first harness around it: the
   dispatcher's session id is given to the harness as its conversation's
   id; whether a turn resumes is whether a file exists at that harness's
   path; compaction is a typed `/compact`; the gate on background work
@@ -62,9 +62,10 @@ from):
 - About a dozen readers open the harness's conversation file (for the
   model that answered, a switch of model, a limit stop, the directory, a
   session's title, work still in flight).
-- Forty-one `scripts/check-*.sh` try the platform; some twenty of them
-  start a real harness, and none takes a harness as an argument
-  (`check-codex.sh` tries Codex by a script and values of its own).
+- Forty-one `scripts/check-*.sh` try the platform; twenty-six of them
+  take an agent's image with a real harness in it, and none takes a
+  harness as an argument (`check-codex.sh` tries Codex by a script and
+  values of its own).
 
 So "the same task on either harness" is not one change. It is a seam
 through each of those places and a way to know when the seam is whole.
@@ -75,12 +76,17 @@ through each of those places and a way to know when the seam is whole.
 
 `tiers.NAME` takes a third key, `harness`: `claude` (where unset) or
 `codex`. Nothing else names a harness: no flag, no key on an agent's
-entry, no variable a session may set. Every place that takes a tier's
+entry, no variable a session may set (decision 9's release is keyed by
+a tier). Every place that takes a tier's
 name therefore takes Codex with no new surface: an agent's `model`, a
 job's `models` (each rung of its ladder), the dreamer's `models` and
 `modelsFor`, the queue's `model` and `strongest`, `dispatcher task
 create --tier`, `dispatcher priority add --tier`, `carman go --new
---model`, `child-harness TIER`, and the models a trial may ask for.
+--model`, and the models a trial may ask for. Two places that take only
+a model's name today learn a tier's: `child-harness` (slice B1) and
+`agent-open --model` (slice C2). `usage.model` stays a model of the
+first provider: a Codex account is read from the plan's usage path,
+with no model (decision 3).
 
 - A model named directly, with no tier, runs on the first harness, as
   today. To run on Codex, name a tier.
@@ -96,8 +102,10 @@ create --tier`, `dispatcher priority add --tier`, `carman go --new
   harness takes. A tier with `harness: codex` in an installation that has
   no Codex account (decision 2) fails the render, named.
 - What is recorded: `harness` beside `tier_asked` and `tier_answered` on
-  a run (`run.usage`), a task, an item and a session's profile, which
-  today holds only the harness's version. A tier redefined later changes
+  a run (`run.usage`), a task, an item and a session's profile. The
+  profile's present `Harness` is the harness's version, and is read in
+  several places as "this session has started": it stays that, and the
+  kind is a new field (`harness_name`). A tier redefined later changes
   no work already made, as ADR 0106 has it.
 - A session of a task has one harness from its first start to its end;
   its profile is fixed then (ADR 0099). It changes harness only by a
@@ -105,13 +113,17 @@ create --tier`, `dispatcher priority add --tier`, `carman go --new
   freely: each attempt is a process of its own.
 - "Hard" stops being a model's family name in the code: an item is hard
   when it is marked so or its model is the one the tier `queue.strongest`
-  names. `hardChildren` and `addsHardItems` bound that tier only; a Codex
-  tier is held by its account's windows (decision 3).
-- While the slices are being built, a start on a Codex tier of a kind
-  not yet built is refused at its making, with the reason (`harness
-  codex: standing sessions are not built yet`), from one list in the
-  seam that each slice shortens. Nothing falls back to the first harness
-  silently.
+  names, compared as `modeltier.SameModel` compares. `hardChildren` and
+  `addsHardItems` bound that tier only; a Codex tier is held by its
+  account's windows (decision 3). This is a change: the family's word
+  also caught a hard item under an installation whose `strongest` named
+  a model no longer served, and such an installation is now told at
+  render that its `strongest` is no tier and no tier's model.
+- While the slices are being built, a start on a Codex tier of a kind not
+  yet built is refused at its making, with the reason (`harness codex:
+  standing sessions are not built yet`), from one list in the seam that
+  each slice shortens (the list is with the slices). Nothing falls back
+  to the first harness silently.
 
 Moving a whole kind of work to Codex by hand is then one line of the
 installation's definition (the tier's own entry, or an agent's `model`),
@@ -143,6 +155,18 @@ kind.
   It reads the renewed value where the renewal writes it; a pod of an
   agent holds the placeholder of ADR 0147, which names no account, and
   no environment variable of Codex's that names a key.
+- The account's name in the records is a label the installation's values
+  give. It is never read from the sign-in.
+- What a pod could learn by asking is closed in slice A3, which first
+  looks at what the open paths answer under the real sign-in (ADR 0147
+  did not look). The plan's standing is answered to the meter's own
+  calls and to the reading job's pod, and to no other. The account's
+  settings, which Codex asks for before a turn, pass to a pod only if
+  they name no person, workspace or plan; otherwise the meter answers
+  them itself with the least Codex takes. The header that says the
+  plan's kind is taken off an answer before a pod gets it, if Codex
+  runs without it. Until A3 has tried this it is among what this record
+  does not settle.
 - The trial's live sign-in is taken over without a new one, by ADR
   0147's four steps (the kept file piped into the installation's secret,
   the trial taken down at once, the installation's renewal taking it
@@ -172,14 +196,16 @@ caller's address, and each upstream has a `provider`. What a provider
 says: its host, the paths that are counted, the paths that are open
 uncounted, how a stream's use is read, which headers carry the standing,
 which header names the session, and how a refusal is shaped for its
-harness. For Codex, as ADR 0147 measured:
+harness. For Codex, as far as ADR 0147 measured it and otherwise as Codex's
+source has it (the table after decision 14 says which is which):
 
 - **Host and paths.** `chatgpt.com`. Counted: `POST
-  /backend-api/codex/responses`. Open: the model list, the account's
-  settings, the plan's standing (`/backend-api/wham/usage`). Everything
-  else is refused, so that the credential serves nothing else there,
-  with paths made plain before they are matched; `egress.watched` of ADR
-  0147 goes when this is built.
+  /backend-api/codex/responses`. Open to a pod: the model list, and the
+  account's settings as decision 2 bounds them. The plan's standing
+  (`/backend-api/wham/usage`): to the reading job's pod and the meter's
+  own calls. Everything else is refused, so that the credential serves
+  nothing else there, with paths made plain before they are matched;
+  `egress.watched` of ADR 0147 goes when this is built.
 - **WebSocket.** An upgrade at the counted path is refused, uncounted,
   and Codex asks over HTTP. Codex is told not to try where a setting of
   its own does that under a plan's sign-in (to try in slice A5; it was
@@ -202,7 +228,8 @@ harness. For Codex, as ADR 0147 measured:
   under its minutes and used by no rule until one names it. The reading
   job asks the plan's usage path through the meter, which calls no model.
 - **Sessions.** Bound to the caller's session by Codex's `session-id`
-  header, as the first harness's header is read today. The model that
+  header, as the first harness's header is read today; a pod that names
+  another pod's session is refused, as it is there. The model that
   answered a request is recorded from the answer, which is how a run or
   a session on Codex is known to have been served by another model than
   the one asked for (ADR 0090's `switched`).
@@ -244,13 +271,13 @@ implementation; `cmem routine`, `agent-resume`, `agent-open`,
 
 Options weighed. *A `claude` that is a wrapper around Codex* (translate
 the flags and the stream, leave the callers alone): the cheapest start,
-and the pretence ends at the conversation file, the hooks and the
-terminal, each of which would need its own lie. *Codex driven through
-its app server's protocol* (`turn/start`, `turn/steer`, a queue), with a
-supervisor of the platform's for every kind of session: the sturdier
-way to wake and steer, and it rests on methods marked experimental and
-gives the owner no terminal; the seam does not rule it out later.
-*Each vendor's SDK*: a second supervisor.
+and it does not reach the conversation file, the hooks or the terminal,
+each of which would need a translation of its own anyway. *Codex driven
+through its app server's protocol* (`turn/start`, `turn/steer`, a queue),
+with a supervisor of the platform's for every kind of session: the
+sturdier way to wake and steer, and it rests on methods marked
+experimental and gives the owner no terminal; the seam does not rule it
+out later. *Each vendor's SDK*: a second supervisor.
 
 ### 5. One image, and the configuration made from the same entries
 
@@ -289,17 +316,18 @@ gives the owner no terminal; the seam does not rule it out later.
 ### 6. `cmem hook codex`
 
 The present hook with Codex's events and shapes, from the seam's table:
-the index at `SessionStart` (whole: Codex's own cut of long context is
-turned off for it); recall at `UserPromptSubmit` and before a command
-(`PreToolUse`, the tool Codex names `Bash`); after a command that
-failed, told from `PostToolUse`'s `tool_response`, since Codex has no
-event for a failure; and the prompt at the end of a turn as `{"decision":
-"block","reason":TEXT}`, which Codex makes a new prompt, guarded by
-`stop_hook_active`. `adapters/codex` says how a person installs it on
-their own machine. To try in its slice, because the trial's hooks
-printed nothing after `SessionStart`: that Codex takes
-`additionalContext` on the three later events, and what a blocked `Stop`
-does to a headless turn.
+the index at `SessionStart` (whole, if Codex's own cut of long context
+can be turned off for a hook; in parts as today if not); recall at
+`UserPromptSubmit` and before a command (`PreToolUse`, the tool Codex
+names `Bash`); after a command that failed, told from `PostToolUse`'s
+`tool_response`, since Codex has no event for a failure; and the prompt
+at the end of a turn as `{"decision": "block","reason":TEXT}`, which by
+Codex's source becomes a new prompt, guarded by `stop_hook_active`.
+`adapters/codex` says how a person installs it on their own machine. To
+try in its slice, because the trial's hooks printed nothing after
+`SessionStart`: that Codex takes `additionalContext` on the three later
+events, that a blocked `Stop` goes on with the reason as a prompt, and
+what that does to a headless turn.
 
 M8's arm does not use it: memory through `AGENTS.md` and the CLI alone
 worked in the trial and is what M8 asks for.
@@ -320,12 +348,25 @@ worked in the trial and is what M8 asks for.
 | A model changed | Not from the conversation: the meter's record (decision 3) |
 | A wake the session armed itself | The tools' names and the prompts' marks are the first harness's; for Codex the seam says which exist, and none is assumed |
 
+Of this table the trial showed that the six events are called with
+these fields and that `SessionStart`'s context is taken. Delivery at
+`PostToolUse`, the blocked `Stop`, `PostCompact` and the report of a
+failed request are from Codex's source and are tried first in slice B2
+(C2 for a terminal). The hook knows the dispatcher's session from the
+environment its start gives it, not from Codex's id; decision 8 adds
+the learned id to the record.
+
 The gate's knowledge of what still runs (the harness's shells by a path
 of its home, its subagents by records of its conversation) is the
 seam's, written for Codex from what its release does; where Codex has no
 background work of a kind, the gate has nothing to ask about it.
 
 ### 8. The supervisor: start, resume, the stream, the learned id, cut turns
+
+The trial ran `codex exec --json` with a prompt as its argument and
+read the thread's id and each turn's use from its stream. The other
+forms below are from Codex's source; slice B3a tries each before it
+builds on it.
 
 - **Start and resume.** `codex exec --json` for a first turn and `codex
   exec resume ID -` after, the prompt on standard input, with the
@@ -362,54 +403,113 @@ background work of a kind, the gate has nothing to ask about it.
 
 ### 9. What an agent may do
 
-Codex's sandbox does not start in an unprivileged pod, so a Codex
-session there runs with approvals and sandbox bypassed and the pod as
-its boundary, as a `tools: all` agent in bypass mode runs today. Each
-control the first harness gives is carried as follows.
+Codex's sandbox does not start in an unprivileged pod (ADR 0147), so a
+Codex session there has one mode of its own: approvals and sandbox
+bypassed, the pod its boundary. Each mode and control of the first
+harness is carried, held another way, or refused; none becomes bypass
+silently.
 
-- **`tools: all`, mode bypass.** Equal as it is.
-- **`agent.deniedTools`, `agent.permissions` (deny), a `tools:` map,
-  `tools: memory`.** Held by a managed `PreToolUse` hook that the image
-  lays and the session cannot edit: `dispatcher hook codex --permit`
-  reads the same rules the first harness is given, translated by the
-  seam, and answers deny for what they do not allow. Three conditions
-  make it a control and not a hint, and the slice (C4) proves each
-  before any restricted agent is started on Codex:
-  1. *Every tool passes it.* From the pinned release's source and by
-     trial, each tool Codex can call either runs `PreToolUse` or is
-     switched off in the managed configuration. A release that adds a
-     tool fails the check until the table names it.
-  2. *A command is read as the shell reads it.* A rule that allows a
-     prefix is not satisfied by a line that starts with it: the
-     evaluator parses the command (lists, pipes, substitutions,
-     redirections), holds every simple command in it to the rules, and
-     refuses what it cannot parse.
-  3. *It fails closed.* A hook that errors, times out or is absent
-     denies; the managed configuration forbids running without it, and a
-     nested Codex (`child-harness`) gets the same.
-  A deny rule on a tool Codex does not have is satisfied by its absence.
-  A rule in a shape the seam cannot translate fails the render for an
+**Modes.** The mode that counts is the effective one: an entry that
+names none has the chart's default (`auto` for a standing or attended
+agent, bypass for a job with `tools: all`, `dontAsk` for a restricted
+job).
+
+| Effective mode | On a Codex tier |
+|---|---|
+| `bypassPermissions` | Bypass. Equal |
+| `dontAsk` (a restricted job, with `tools: memory` or a map) | Bypass in Codex, held by the managed hook below, which denies what the rules do not allow. Refused until slice C4's check passes |
+| `auto` | Codex's automatic review, where the sandbox starts (slice A7). Otherwise refused, unless released for that tier (below) |
+| `acceptEdits`, `default`, `manual`, `plan`, and `dontAsk` with `tools: all` | Refused. Whether Codex's own asking works at a terminal with no sandbox is tried in slice C3; until a record says what each becomes, none is started |
+| Any other | Refused |
+
+Slice A1 has a test for each row.
+
+**The release for auto.** `permissionModeFor: {TIER: bypassPermissions}`
+on an agent's entry says that its sessions on that tier run in bypass
+although the entry's mode is `auto`. It is keyed by a tier's name, so it
+names no harness (decision 1) and releases one tier, not every Codex
+tier; its only value is `bypassPermissions`; it does nothing where the
+effective mode is not `auto`, or where the tier's harness can give auto;
+and nothing at run time sets it: not a task's `--tier`, not a session.
+It is the owner's to set in his installation's definition. Those
+sessions are then where every agent was before ADR 0117: inside the
+pod's and the proxy's bounds, with no reviewer between text from outside
+and a command. The platform ships with none set, and the mode a session
+ran in is on its record.
+
+**The managed hook** (slice C4) holds `agent.deniedTools`,
+`agent.permissions`, a `tools:` map and `tools: memory`: `dispatcher
+hook codex --permit` on `PreToolUse` reads the same rules the first
+harness is given, translated by the seam, and answers deny for what
+they do not allow. The hook's configuration and the rules it reads are
+laid by the image and the render, owned by root, read-only to the
+agent's user and on no volume of the session, so that a session with a
+free shell cannot edit or remove them. Five conditions make it a control
+and not a hint. None was seen in the trial, where every hook exited 0
+and none denied. C4 tries each against the pinned release before any
+restricted agent starts on Codex; if one fails, restricted agents stay
+on the first harness, and the list of what stays there gains them.
+
+1. *A deny is honoured* when Codex runs with approvals and sandbox
+   bypassed, which is the only way it runs here.
+2. *Every tool passes it.* The tools Codex can call are a table in the
+   seam, each either running `PreToolUse` (with the fields the hook
+   reads for it; the trial saw a command's only) or switched off in the
+   managed configuration. The test asks the pinned release for its tools
+   and fails on one the table does not name, so that a release that adds
+   a tool fails `scripts/test.sh` at the change of the pin.
+3. *A command is read as the shell reads it.* A rule that allows a
+   prefix is not satisfied by a line that starts with it: the evaluator
+   parses the command (lists, pipes, substitutions, redirections), holds
+   every simple command in it to the rules, and refuses what it cannot
+   parse.
+4. *It fails closed.* The hook denies on every path it controls: an
+   error of its own, a rule it cannot read, an evaluator that does not
+   start. What Codex does when a hook crashes or runs out of time, and
+   whether its managed configuration can forbid running without the
+   hook, are to try.
+5. *A nested Codex is held alike*: one started with another home, or
+   with settings on its command line, still passes the managed layer.
+
+**How each kind of rule is translated.** Codex has a shell and a patch
+tool where the first harness has tools of its own for reading,
+searching, editing and fetching. A rule about a tool Codex lacks is
+therefore not met by the tool's absence:
+
+- A rule on a command (`Bash(...)`, a map's commands and prefixes): the
+  same rule, on each simple command of the line.
+- A rule on an MCP tool: the same, by Codex's name for the tool.
+- File access in an entry whose shell is not free (a map's `read:` and
+  its directories for writing, `tools: memory`): the shell is allowed a
+  short list of reading programs whose arguments the evaluator knows,
+  and only with every path argument and redirection inside the
+  directories, links and `..` resolved; a glob or a substitution in a
+  path is refused; the patch tool is held to the directories for
+  writing. Everything else of the shell is denied as a command not
+  allowed.
+- A deny on file access or on fetching in an entry whose shell is free
+  (`tools: all` with a `Read(...)`, `Edit(...)` or `WebFetch` deny): held
+  on the patch tool's paths, on the known reading programs' arguments
+  and on the fetching tool Codex has, and said on the session's record
+  to be held no further. A free shell reads what the pod can read, on
+  either harness; an entry for which such a rule is the only hold does
+  not belong on a harness without a sandbox, and A7's sandbox is the
+  hold it waits for.
+- A rule in a shape the seam cannot translate fails the render for an
   entry that can start on Codex.
-- **Auto mode** (ADR 0117). Codex's automatic review of commands needs
-  its sandbox. Two things are done, in this order:
-  1. *Make the sandbox start* (slice A7): a pod with a user namespace of
-     its own (`hostUsers: false`) and the least that bubblewrap then
-     needs, tried on the cluster in use, with `codex sandbox` as the
-     check. If it holds, `permissionMode: auto` on Codex is Codex's
-     automatic review, and a read-only sandbox becomes a second hold on
-     restricted agents.
-  2. *Until it does, refuse.* An entry whose mode is `auto` does not
-     start on a Codex tier, with that reason, unless the entry itself
-     says what its Codex sessions run as (`permissionModeFor: {codex:
-     bypassPermissions}`). That key is the owner's to set in his
-     installation's definition: it puts those sessions back where every
-     agent was before ADR 0117, inside the pod's and the proxy's bounds
-     and with no reviewer between text from outside and a command. The
-     platform ships refusing; the mode a session ran in is on its
-     record.
-- **`noModelFallback`** has nothing to forbid on Codex, which is not
-  known to change a session's model by itself; the meter's record of the
-  model that answered (decision 3) is the check on that belief.
+
+**`child-harness` on a Codex tier.** From a pod whose effective mode is
+bypass: a Codex in bypass. From any other pod, whichever harness its
+session is on: refused until C4, then a Codex under the managed hook
+with the pod's rules, the flags that widen a mode or replace the
+configuration refused as they are for the first harness today; and from
+a pod in `auto`, refused unless the sandbox starts or the entry releases
+that tier. `check-lead-tasks.sh` part 8 gets the case of a lead on the
+first harness starting a Codex child.
+
+**`noModelFallback`** has nothing to forbid on Codex, which is not
+known to change a session's model by itself; the meter's record of the
+model that answered (decision 3) is the check on that belief.
 
 Options weighed for restricted agents. *Keep them on the first harness
 for good*: simple, and then not every task runs on either. *Codex's own
@@ -417,9 +517,11 @@ command rules* (`execpolicy`): its own parser of commands, and it rules
 on commands alone, and whether it holds with approvals bypassed is not
 known; slice C4 tries it as a second layer, not the first. *A shell and
 a path that hold only the allowed programs*: a second image per entry.
-For auto mode, *a reviewer of the platform's own behind the hook*: a
-model asked on every command by a component the platform would have to
-write and tune; not before the sandbox has been tried.
+*A sandbox that only reads*, for the rules on files: the better hold,
+and it waits on A7. For auto mode, *a reviewer of the platform's own
+behind the hook*: a model asked on every command by a component the
+platform would have to write and tune; not before the sandbox has been
+tried.
 
 ### 10. Plugins
 
@@ -487,8 +589,30 @@ with its reason.
 
 Until the evaluation is run, an installation's Codex tiers name the
 model Codex's catalogue gives by default, at the effort of the tier of
-the same kind, and are for the fallback and for the checks. The
-evaluation below then sets each one.
+the same kind in Codex's own words (its highest where the first
+harness's word has none), and are for the fallback and for the checks.
+The evaluation below then proposes each one; a tier it proposes nothing
+for stays as the installation had it.
+
+### What the trial showed, and what is still to try
+
+The decisions above write Codex's shapes as they are expected. Only the
+first row was seen in ADR 0147's turns; the rest is from Codex's source
+and documentation as the study before the trial read them, and the
+slice named tries each before it builds on it. A shape that turns out
+otherwise changes the slice, and this record if a decision rested on it.
+
+| What | Standing | Tried in |
+|---|---|---|
+| Interception by the proxy; the placeholder that names no account; the renewal's grant; a WebSocket refused, then HTTP; the six hook events and their fields; `SessionStart`'s context taken; memory by `AGENTS.md` and the CLI; no sandbox in an unprivileged pod; `codex exec --json` with a prompt as its argument, its thread's id and each turn's use; the use in the stream's last `usage`; the standing headers on every answer | Seen (ADR 0147) | |
+| What the open paths answer under a real sign-in (the account's settings, the plan's standing) | Not looked at | A3 |
+| The standing headers' window minutes and resets; whether output counts reasoning; the `session-id` header; the shape of a refusal Codex takes as final; `usage_limit_reached` as the plan's refusal; a setting that skips the WebSocket under a plan's sign-in | Source | A5 |
+| `additionalContext` taken on the events after `SessionStart`; a blocked `Stop` made a new prompt, headless too; Codex's cut of long context turned off for a hook | Source | A6 |
+| Managed hooks run with no trust asked; skills read from `$CODEX_HOME/skills`; `[mcp_servers]`; a repository's `CLAUDE.md` by the fallback file names; Codex's own memory off | Source | B1 |
+| A message delivered at `PostToolUse`; `PostCompact`, and `SessionStart` with `source: compact`; a failed request reported to a hook | Source | B2, C2 |
+| `codex exec resume ID -` with the prompt on standard input; the id recoverable from the conversation file; `turn.failed` for an error of the API; a way to compact headless; `codex resume ID` at a terminal, and Codex's own asking there with no sandbox | Source | B3a, B3b, C3 |
+| The five conditions of decision 9's hook; `execpolicy` with approvals bypassed | Not known | C4 |
+| The sandbox in a pod with a user namespace of its own | Not known | A7 |
 
 ## What stays with the first harness, and why
 
@@ -498,7 +622,10 @@ evaluation below then sets each one.
   account is added.
 - **A harness that changes its model by itself** (ADRs 0090, 0092):
   Codex is not known to. The meter's record stands in.
-- **Auto mode**, until the sandbox starts in a pod (decision 9).
+- **Auto mode**, until the sandbox starts in a pod, and **the modes that
+  ask a person**, until a record says what each becomes (decision 9).
+- **Restricted agents**, if a condition of decision 9's hook fails when
+  slice C4 tries it.
 - **A plugin's hooks, commands and agents** (decision 10).
 - **The import of the first harness's own memories** (`cmem import`),
   which is about that harness's files.
@@ -512,12 +639,14 @@ evaluation below then sets each one.
 
 `scripts/check-parity.sh CONTEXT [claude|codex|both]` runs the rows below
 and prints the table: for each check and harness `pass`, `fail`, `not
-yet` (the check's Codex side is not built: exit 3 from the check) or
-`n/a` with the reason this record gives. It ends well only when no cell
-is `fail` or `not yet`. **Functionally equal means that command ends
-well for `both`.** A row leaves the matrix, or becomes one harness's
-only, by a change to this table in a record, not by a judgement at the
-time.
+yet` (the check's Codex side is not built: exit 3 from the check), `part`
+(the check has named parts, printed each with its own state, and some are
+not `pass`) or `n/a` with the reason this record gives. It ends well only
+when no cell and no part is `fail` or `not yet`. It is given what the
+checks are given (`TRIAL_AGENT_BASE`, `TRIAL_MODEL`) in its environment
+and passes them on. **Functionally equal means that command ends well for
+`both`.** A row leaves the matrix, or becomes one harness's only, by a
+change to this table in a record, not by a judgement at the time.
 
 How a check takes its harness: `HARNESS=claude|codex` in its environment
 (`claude` where unset), beside the `TRIAL_*` switches it already reads.
@@ -525,13 +654,14 @@ How a check takes its harness: `HARNESS=claude|codex` in its environment
 gets the pinned Codex release beside the first harness (what
 `TRIAL_CODEX` did for the trial of ADR 0147, which it replaces), the
 trial's tiers name `harness: codex`, and its stand-in answers in the
-shapes of that harness's API. A check that scripts the stand-in (`stand-in:
-use Bash {...}`) keeps its script: the stand-in turns it into a tool call
-of the shape the asking harness takes. Where a check reads something of
-one harness's own (a prompt's glyph, a file under the harness's home, a
-hook's name in the settings, a line of the stream), it asks the harness
-seam (`dispatcher harness ...`, decision 4) and names no harness itself.
-A check that needs a model (**M** below) reaches it on Codex through the trial's own proxy, chained to the installation's meter
+shapes of that harness's API. A check that scripts the stand-in
+(`stand-in: use Bash {...}`) keeps its script: the stand-in turns it into
+a tool call of the shape the asking harness takes. Where a check reads
+something of one harness's own (a prompt's glyph, a file under the
+harness's home, a hook's name in the settings, a line of the stream), it
+asks the harness seam (`dispatcher harness ...`, decision 4) and names no
+harness itself. A check that needs a model (**M** below) reaches it on
+Codex through the trial's own proxy, chained to the installation's meter
 for trials, since a pod of a trial holds no sign-in.
 
 "Tries" says what the check starts: **SI**, a real harness against the
@@ -544,17 +674,17 @@ and no harness; **none**, no harness and no provider.
 | Check | Tries | What the Codex column needs beyond the trial switch | Slice |
 |---|---|---|---|
 | `check-stand-in.sh` | M and SI | The stand-in's second shape; `stand-in compare` starts Codex against both and fails where the stand-in says what the backend does not | A4 |
-| `check-trial-proxy.sh` | P | The meter's second provider: the credential put on, a pod that is no agent's refused, the standing from Codex's headers, a limit held, the renewed credential taken up, the model that answered recorded | A5 |
+| `check-trial-proxy.sh` | P | The meter's second provider: the credential put on, a pod that is no agent's refused, the standing from Codex's headers, a limit held, the renewed credential taken up, the model that answered recorded, a pod that names another pod's session refused | A5 |
 | `check-proxy-reach.sh` | P | Its raw request in the second API's shape at the second route | A5 |
-| `check-skills.sh` | M | Skills linked into Codex's home and loaded by a session and a job; the first-prompt wait asked of the seam | B1 |
+| `check-skills.sh` | M | Skills linked into Codex's home and loaded; the first-prompt wait asked of the seam. Parts: the files and a headless job (B1); a prompt typed into a standing session (C2); a restricted job (C4) | B1, C2, C4 |
 | `check-trial-messages.sh` | SI | Message runs on Codex (`agent-resume`), `dispatcher hook codex` delivering between tool calls and at the end of a turn | B2, B4 |
 | `check-session-runner.sh` | SI | The supervisor's start, resume in a new pod, the id learned and kept, a registered command; a background process at the end of a turn refused, in the form Codex has one | B3a |
 | `check-session-life.sh` | SI | Suspend, timed wake, a child, compaction counted, cold and restore with Codex's home on the volume, a hand-over; and a new part: a task moved across harnesses, both ways | B3b, C1 |
 | `check-session-schedule.sh` | SI | A scheduled routine as a session; the dreamer's part when restricted routines hold | B3a, B4, C8 |
-| `check-lead-tasks.sh` | SI, M | A lead agent's tasks, budgets, children and notices; part 8 (no nested harness outside the entry's mode) by Codex's managed configuration; part 9 and `model` (auto mode) only where the sandbox starts | B3a, B4, C4, A7 |
-| `check-queue.sh` | SI | An item on a Codex tier runs and ends; a hard item is held on the Codex account's own windows | B4, C7 |
+| `check-lead-tasks.sh` | SI, M | A lead agent's tasks, budgets, children and notices (parts 1 to 4 and 7); parts 5 and 6, which need the standing session (C2); part 8, no nested harness outside the entry's mode, with a Codex child of a lead on the first harness as well (C4); part 9 and `model`, auto mode, only where the sandbox starts (A7) | B3a, B4, C2, C4, A7 |
+| `check-queue.sh` | SI | An item on a Codex tier runs and ends (B4); an item is held on its own provider's windows, each way: a Codex item while the first provider answers, and the reverse (C7) | B4, C7 |
 | `check-run-report.sh` | SI | A run's own report from `exec --json` set against the meter's record: plain, with a subagent, left running, cut short, each in the form Codex has it | B4 |
-| `check-trial-agents.sh` | M | A routine started by a rule, two agents writing to each other, the meter for trials refusing strays and models not allowed, for the second provider | A5, B4 |
+| `check-trial-agents.sh` | M | Two agents writing to each other, the meter for trials refusing strays and models not allowed, for the second provider (A5, B4); its first part, a routine of an agent held to one command, started by a rule (C4) | A5, B4, C4 |
 | `check-cut.sh` | SI | A standing session's cut turn inferred from Codex's events, recorded as `session.cut` and told to go on | C2 |
 | `check-unheard.sh` | SI | A standing Codex session woken by the typed line (its only wake), not while a person is at it or a line is half typed | C2 |
 | `check-timed.sh` | SI | A timed message waking an idle standing session | C2 |
@@ -562,7 +692,7 @@ and no harness; **none**, no harness and no provider.
 | `check-session-attach.sh` | SI | `carman go` to a task's session on Codex at the owner's terminal, a message in mid-turn, the grace | C3 |
 | `check-attended.sh` | SI, M | The owner's conversations on a Codex tier; the plugin part with a plugin's skills and MCP servers; `model` (auto mode) only where the sandbox starts | C3, C6, A7 |
 | `check-attended-director.sh` | SI, M | The directing conversation on a Codex tier; its auto-mode parts only where the sandbox starts | C3, A7 |
-| `check-reading.sh` | P | The Codex account read from the plan's usage path with no model call, bound to nothing | C7 |
+| `check-reading.sh` | SI | Its first step only: the reading taken by the reading job's pod from the plan's usage path through the meter, with no harness and no model, and refused to another pod. Its steps on two accounts are the first harness's, for the reason given below for `check-account.sh` | C7 |
 | `check-improve.sh` | none | What a restricted routine's start is given on Codex (the managed rules made from its `tools:`), beside the flags it asserts today | C4 |
 | `check-backup-copy.sh` | none | A made-up Codex home: its conversations copied and restored, its placeholder sign-in and caches not | C2 |
 | `check-session-tier.sh`, `check-session-tier-trial.sh` | none | The session volume's layout with Codex's home beside the first harness's | B3b |
@@ -583,7 +713,7 @@ and no harness; **none**, no harness and no provider.
 | Check | Why it has no Codex column |
 |---|---|
 | `check-account.sh`, `check-switch.sh` | They try the choice between several accounts of one provider. An installation has one Codex account at first; the records carry the provider (decision 3), and the column is owed when a second Codex account is added |
-| `check-binding.sh`, `check-proof.sh`, `check-compact.sh` | Sessions bound to accounts rest on several accounts and on the first API's prompt cache and extra usage; `check-compact.sh` tries the typed `/compact` that moves a session between accounts. Compaction as such is counted in `check-session-life.sh` |
+| `check-binding.sh`, `check-proof.sh`, `check-compact.sh` | Sessions bound to accounts rest on several accounts and on the first API's prompt cache and extra usage; `check-compact.sh` tries the typed `/compact` that moves a session between accounts. Compaction as such is counted in `check-session-life.sh`, and the one case of `check-proof.sh` that is not about accounts, a pod naming another pod's session, is tried for Codex in `check-trial-proxy.sh` |
 | `check-model-switch.sh` | It tries a harness that changes its model by itself and writes so into its conversation. Codex is not known to; the model that answered a Codex request is recorded by the meter and tried in `check-trial-proxy.sh` |
 | `bench-stream.sh` (`bench/clbench`) | Its pilot was inconclusive; it is not carried to a second harness |
 
@@ -602,93 +732,127 @@ today), and it stays strict.
 ## The slices
 
 Each ends with a check that can be run. Sizes are rough: days of one
-agent's work, and weighted tokens for the build with its reviews and
-fixes. A slice is built on the work tier unless it says otherwise; a
-slice on a risk surface (ADR 0106: credentials, limits and budgets,
-state across a restart or a hand-over, what an agent may do) gets a
-scoped review of that surface, and a further hard-tier review where
-said. Each slice adds its own file to `internal/harness` and takes its
-kind of start off the list decision 1 refuses by.
+agent's work (not calendar days), and weighted tokens for the build
+with its reviews and fixes. A slice is built on the work tier unless it
+says otherwise; a slice on a risk surface (ADR 0106: credentials, limits
+and budgets, state across a restart or a hand-over, what an agent may
+do) gets a scoped review of that surface, and a further hard-tier review
+where said. Every slice comes after A1 and A2, which the "After" columns
+do not repeat. Each adds its own file to `internal/harness`, writes the
+Codex side of the checks in its row, and takes its kinds of start off
+the list decision 1 refuses by (the table after group C). A reader of
+the conversation file is written by the slice that first needs it, with
+a test on a recorded file: work in flight and a limit stop (B3b), the
+model that answered, the directory and the title (C2), the digest (C1).
 
 **F** marks the slices that together give the fallback switched by hand
 for headless work: a task made with `--tier work-codex`, a queue item,
 a ladder's rung.
 
-A slice merges on its own tests and on the cells of the matrix it can
-fill then. Cells that try the stand-in need A4; cells that need a model
-in a trial need A5 (the meter for trials knowing the provider). Between
-A3 and A5, a real Codex turn is made from an agent's pod of the
-installation through its proxy, under ADR 0147's `egress.watched`
-bucket: bounded, not attributed, for the builders' few turns.
+A slice merges on its own tests and on the parts of the matrix it can
+fill then. Parts that try the stand-in need A4; parts that need a model
+in a trial need A5 (the meter for trials knowing the provider). A real
+Codex turn before that is made in one of two places. Until A3's
+take-over, in the trial of ADR 0147, which holds the sign-in. After it,
+by a Job of an agent of the installation whose command fetches the
+pinned release into its pod (the trial's fetch, held to the digests,
+which A3 moves to `deploy/agent`) and runs it with a `CODEX_HOME` of its
+own through the installation's proxy, under ADR 0147's `egress.watched`
+bucket until A5: bounded, not attributed, for the builders' few turns.
+B1 then puts the release in the image. What needs no model (`codex
+sandbox`, a made-up `codex`, recorded inputs) needs none of this.
 
 ### Group A: started at once, in parallel
 
 | | Slice | What | Check | Size | |
 |---|---|---|---|---|---|
-| A1 | `tier-harness` | `harness` on a tier in the chart and `internal/modeltier`; the names' rule; `harness` on the records; "hard" by the strongest tier, not a family's word; the seam's package with the kind and the not-built list; `permissionModeFor` | `scripts/test.sh` (parse, render, the refusals); in a trial, a task on a Codex tier is refused with its reason and one on the first harness runs as before | 1 to 2 days, 8M | F |
-| A2 | `parity-runner` | `scripts/check-parity.sh`; `HARNESS` in every check (exit 3, `not yet`, on its Codex side); `TRIAL_HARNESS` in `scripts/trial.sh`, replacing `TRIAL_CODEX` | `check-parity.sh CONTEXT claude` ends as the checks do today; `codex` prints the table, every cell `not yet` or `n/a` | 1 day, 5M | |
-| A3 | `codex-credential` | `egress.codex`: the renewal in the installation's egress pod, the placeholder as the image's file, `check-codex.sh` on a schedule; **the take-over of the trial's live sign-in** (ADR 0147's steps, done once, the trial taken down); the plan's host under `egress.watched` until A5 | `check-codex-credential.sh`; `check-codex.sh CONTEXT` against the installation: the renewal holds the sign-in, a pod holds none, a turn is answered. Hard-tier review of the credential's path | 1 to 2 days, 8M | F |
+| A1 | `tier-harness` | `harness` on a tier in the chart and `internal/modeltier`; the names' rule; `harness_name` on the records; "hard" by the strongest tier, not a family's word; the seam's package with the kind and the not-built list; the modes' table of decision 9 and `permissionModeFor` | `scripts/test.sh` (parse, render, each row of the modes' table, each refusal of the list); in a trial, a task on a Codex tier is refused with its reason and one on the first harness runs as before | 1 to 2 days, 8M | F |
+| A2 | `parity-runner` | `scripts/check-parity.sh`, given what the checks are given (`TRIAL_AGENT_BASE`, `TRIAL_MODEL`) in its environment; one helper every check sources for `HARNESS` (exit 3, `not yet`, with its parts named); `TRIAL_HARNESS` in `scripts/trial.sh`, replacing `TRIAL_CODEX` | `check-parity.sh CONTEXT claude` ends as the checks do today; `codex` prints the table, every cell `not yet` or `n/a` | 2 days, 8M | |
+| A3 | `codex-credential` | `egress.codex`: the renewal in the installation's egress pod, the placeholder as the image's file, the release's fetch, `check-codex.sh` on a schedule; what the open paths answer under the real sign-in, and their closing (decision 2); **the take-over of the trial's live sign-in** (ADR 0147's steps, done once, the trial taken down); the plan's host under `egress.watched` until A5 | `check-codex-credential.sh`; `check-codex.sh CONTEXT` against the installation: the renewal holds the sign-in, a pod holds none and learns no account from the open paths, and a Job's turn is answered. Hard-tier review of the credential's path | 1 to 2 days, 8M | F |
 | A4 | `stand-in-responses` | The stand-in's second API (stream, use, standing headers, model list, refusals, the script's tool calls in that shape); `stand-in compare` for Codex | `check-stand-in.sh`, Codex column: a real Codex completes a scripted turn against the stand-in; its comparison with the backend joins when A5 is in | 2 to 3 days, 15M | F |
 | A5 | `meter-provider` | Decision 3 but for planning: a second upstream in the meter with its provider (paths, use, weights, prices, standing, the session's header, refusals, the renewed credential, the model that answered), `provider` on the records, the meter for trials, the proxy's route; `egress.watched` removed | `check-trial-proxy.sh` and `check-proxy-reach.sh`, Codex columns; `check-codex.sh` against the installation with its sums equal to the meter's records; `check-stand-in.sh` comparing. Hard-tier review before it is on in an installation. Merges after A3 and A4 | 4 to 5 days, 25M | F |
 | A6 | `cmem-hook-codex` | Decision 6; `adapters/codex` | `scripts/test.sh` on inputs recorded from real turns; a real turn in which recall before a command, the note after a failed one and the blocked `Stop` are each in the conversation Codex kept | 1 day, 5M | F |
-| A7 | `sandbox-in-pod` | An experiment with a written answer: a pod with its own user namespace and the least bubblewrap needs; if it starts, auto mode on Codex as its automatic review | `codex sandbox` in such a pod of a trial; then a turn under automatic review that refuses a scripted act. If it does not start, the record says why and decision 9's refusal stands. Hard-tier review if a pod's security settings change | 1 to 2 days, 8M | |
+| A7 | `sandbox-in-pod` | An experiment with a written answer: a pod with its own user namespace and the least bubblewrap needs; if it starts, auto mode on Codex as its automatic review | `codex sandbox`, which calls no model, in such a pod of a trial; then, after A4, a turn against the stand-in under automatic review that refuses a scripted act. If it does not start, the record says why and decision 9's refusal stands. Hard-tier review if a pod's security settings change | 1 to 2 days, 8M | |
 
-### Group B: the headless path, after A1
+### Group B: the headless path
 
 | | Slice | What | Check | After | Size | |
 |---|---|---|---|---|---|---|
-| B1 | `codex-image-config` | Decision 5: Codex pinned in the agent image and the warm job; the configuration written from the entry (`config.toml`, managed hooks, instructions, skills, MCP servers, the placeholder); `child-harness` on a Codex tier | `scripts/test.sh` (what is written, from made-up entries); a turn from a pod: the hooks run with no trust asked, a skill is used, an MCP server listed. `check-skills.sh`, Codex column, once A5 is in | A1 | 3 days, 15M | F |
-| B2 | `dispatcher-hook-codex` | Decision 7 for headless sessions: register, busy, delivery between tool calls and at the end of a turn, idle, compaction, the end | `scripts/test.sh` on recorded inputs; a turn against the stand-in in which a message sent during it and one waiting at its end are both in the conversation | B1, A4 | 2 to 3 days, 12M | F |
+| B1 | `codex-image-config` | Decision 5: Codex pinned in the agent image and the warm job; the configuration written from the entry (`config.toml`, managed hooks, instructions, skills, MCP servers, the placeholder); `child-harness` taking a tier, and on a Codex tier refused from a pod that is not in bypass (decision 9) | `scripts/test.sh` (what is written, from made-up entries; the refusal); a turn from a pod: the hooks run with no trust asked, a skill is used, an MCP server listed. `check-skills.sh`, Codex column, its parts for the files and a headless job, once A5 is in | | 3 days, 15M | F |
+| B2 | `dispatcher-hook-codex` | Decision 7 for headless sessions: register (the session known from the environment its start gives), busy, delivery between tool calls and at the end of a turn, idle, compaction, the end | `scripts/test.sh` on recorded inputs; a turn against the stand-in in which a message sent during it and one waiting at its end are both in the conversation | B1, A4 | 2 to 3 days, 12M | F |
 | B3a | `supervisor-codex` | Decision 8: start, resume, the stream, the learned id and its recovery, limits by their code, cut turns | `check-session-runner.sh`, Codex column. Hard-tier review (state across a pod's end) | B2 | 3 to 4 days, 20M | F |
-| B3b | `session-life-codex` | Compaction counted, the gate on background work, `CODEX_HOME` through suspension, cold and restore, the policies' paths, a hand-over from Codex to Codex | `check-session-life.sh`, `check-session-tier.sh`, `check-session-tier-trial.sh`, `check-dispatcher-admission.sh`, Codex columns | B3a | 3 days, 15M | |
-| B4 | `jobs-codex` | Decision 11 for unrestricted jobs: `cmem routine`, `agent-resume`, `run-routine` through the seam; a ladder across harnesses; a run's report | `check-trial-messages.sh`, `check-run-report.sh`, `check-trial-agents.sh`, `check-queue.sh` (an item runs), `check-lead-tasks.sh` (parts 1 to 7, with B3a), `check-session-schedule.sh`, Codex columns | B2 | 3 to 4 days, 18M | F |
+| B3b | `session-life-codex` | Compaction counted, the gate on background work, `CODEX_HOME` through suspension, cold and restore, the policies' paths, a hand-over from Codex to Codex | `check-session-life.sh`, `check-session-tier.sh`, `check-session-tier-trial.sh`, `check-dispatcher-admission.sh`, Codex columns | B3a | 3 days, 15M | F |
+| B4 | `jobs-codex` | Decision 11 for unrestricted jobs: `cmem routine`, `agent-resume`, `run-routine` through the seam; a ladder across harnesses; a run's report | `check-trial-messages.sh`, `check-run-report.sh`, `check-queue.sh` (an item runs), `check-session-schedule.sh`, and the unrestricted parts of `check-trial-agents.sh` and `check-lead-tasks.sh` (parts 1 to 4 and 7, with B3a), Codex columns | B2 | 3 to 4 days, 18M | F |
 
-With A1, A3 to A6, B1, B2, B3a and B4 merged and deployed, headless work
-runs on Codex when someone names a Codex tier. For an agent whose mode
-is `auto` that also needs A7's answer or the owner's `permissionModeFor`
-(decision 9).
+With A1, A3 to A6 and group B merged and deployed, headless work runs
+on Codex when someone names a Codex tier. B3b is part of it: a task's
+session that waits on a child or a timed message is suspended and goes
+cold, and without B3b its Codex conversation would not come back. For
+an agent whose effective mode is `auto` it also needs A7's answer or
+the owner's release of the tier (decision 9).
 
 ### Group C: the rest of parity, in parallel as their predecessors land
 
 | | Slice | What | Check | After | Size |
 |---|---|---|---|---|---|
-| C1 | `across-harnesses` | Decision 12 by hand: `handover --tier`, `task move`, the hand-over the platform makes, the digest | `check-session-life.sh`, its new part, both ways, the first provider's stand-in refusing. Hard-tier review. It completes the fallback for a task already running | B3b | 2 to 3 days, 12M |
-| C2 | `standing-codex` | Standing sessions: `agent-open`, `agent-session`, the watcher's knowledge of the process and the prompt, the typed wake, a cut turn at a terminal, the reopening at a pod's start, the backup | `check-unheard.sh`, `check-timed.sh`, `check-cut.sh`, `check-session-model.sh`, `check-backup-copy.sh`, Codex columns | B2 | 3 to 4 days, 18M |
-| C3 | `attended-codex` | `carman go` to a task's session and the owner's conversations on a Codex tier | `check-session-attach.sh`, `check-attended.sh`, `check-attended-director.sh`, Codex columns but for auto mode | C2, B3a | 2 to 3 days, 12M |
-| C4 | `permit-hook` | Decision 9's managed hook: the rules' translation, the command's parsing, every tool held or off, failing closed; `deniedTools`, `permissions`, `tools:` maps; a nested Codex held alike. **Hard tier**, and an independent hard-tier review: a miss here is silent | `scripts/test.sh` with a table of commands that must be refused (compound, substituted, redirected, unparsable); `check-improve.sh` and `check-lead-tasks.sh` part 8, Codex columns; a restricted trial agent on Codex refused an act outside its map | B1 | 4 to 5 days, 25M |
+| C1 | `across-harnesses` | Decision 12 by hand: `handover --tier`, `task move`, the hand-over the platform makes, the digest | `check-session-life.sh`, its new part, both ways, the first provider's stand-in refusing. Hard-tier review. It completes the fallback for a task already running | B3a | 2 to 3 days, 12M |
+| C2 | `standing-codex` | Standing sessions: `agent-open` (its `--model` taking a tier), `agent-session`, the watcher's knowledge of the process and the prompt, the typed wake, a cut turn at a terminal, the reopening at a pod's start, the backup | `check-unheard.sh`, `check-timed.sh`, `check-cut.sh`, `check-session-model.sh`, `check-backup-copy.sh`, Codex columns; the standing parts of `check-skills.sh` and `check-lead-tasks.sh` (5 and 6) | B2 | 3 to 4 days, 18M |
+| C3 | `attended-codex` | `carman go` to a task's session and the owner's conversations on a Codex tier; Codex's own asking at a terminal with no sandbox, tried, with a written answer for decision 9's modes that ask a person | `check-session-attach.sh`, `check-attended.sh`, `check-attended-director.sh`, Codex columns but for auto mode | C2, B3a, B3b | 2 to 3 days, 12M |
+| C4 | `permit-hook` | Decision 9's managed hook: its five conditions tried first; the rules' home; the translation of each kind of rule; the command's parsing; the table of tools; `deniedTools`, `permissions`, `tools:` maps; `child-harness` under the hook. **Hard tier**, and an independent hard-tier review: a miss here is silent | `scripts/test.sh` with a table of lines that must be refused (compound, substituted, redirected, unparsable; `cat` of a path outside, `ls ../..`, an allowed command followed by a read outside, a search outside) and the release asked for its tools; `check-improve.sh`, `check-lead-tasks.sh` part 8 and the restricted parts of `check-skills.sh` and `check-trial-agents.sh`, Codex columns | B2, B4, A4 | 4 to 5 days, 25M |
 | C6 | `plugins-codex` | Decision 10 | `check-attended.sh`, its plugin part, Codex column | B1, C3 | 1 to 2 days, 8M |
-| C7 | `plan-codex` | Decision 3's planning: readings from the plan's usage path, `plan`, `limits`, the admission rule and the queue's hold per provider | `check-reading.sh` and `check-queue.sh` (a held item), Codex columns; `scripts/test.sh` for the arithmetic | A5 | 3 days, 15M |
-| C8 | `restricted-routines-codex` | The dreamer and other restricted routines on a Codex rung; `scripts/consolidate.sh` with a harness | `check-session-schedule.sh` (the dreamer's part), Codex column; `bench-transfer.sh consolidate` on Codex | C4, B4 | 1 to 2 days, 8M |
+| C7 | `plan-codex` | Decision 3's planning: readings from the plan's usage path, `plan`, `limits`, the admission rule and the queue's hold per provider | `check-reading.sh` (its first step) and `check-queue.sh` (an item held, each way), Codex columns; `scripts/test.sh` for the arithmetic | A5 | 3 days, 15M |
+| C8 | `restricted-routines-codex` | The dreamer and other restricted routines on a Codex rung; `scripts/consolidate.sh` with a harness | `check-session-schedule.sh` (the dreamer's part), Codex column; `bench-transfer.sh consolidate` on Codex | C4 | 1 to 2 days, 8M |
 | C9 | `fallback-by-rule` | Decision 12's rule: `else` on a tier, the move made by the platform, the owner told. Hard-tier review | A trial in which the first provider's stand-in refuses every account: a running task is moved, a new one starts on the other tier, each recorded; and nothing moves while one account answers | C1, C7 | 2 to 3 days, 12M |
 | C10 | `adapters-codex-host` | The hooks on a person's own machine, as a place (ADR 0049). Scoped tier | `scripts/test.sh` for the installer's file; by hand on one machine | A6, B2 | half a day, 3M |
 
 `scripts/check-parity.sh CONTEXT both` ends well when A, B and C are in
 (C9 and C10 are not rows of it; A7 decides whether the auto-mode parts
-are rows or `n/a`).
+are rows or `n/a`, and C4's first step whether the restricted parts
+are).
+
+What decision 1's list refuses, and the slice that takes each off it:
+
+| A start on a Codex tier of | Until |
+|---|---|
+| A task's session, a queue item's task | B3a and B3b |
+| A job's run, a message run, a ladder's rung | B4 |
+| `child-harness` from a pod in bypass | B1 |
+| `child-harness` from any other pod; a restricted agent or routine | C4, C8 |
+| A hand-over or a move that names another harness | C1 |
+| A standing agent's session | C2 |
+| A task's session at the owner's terminal; an attended conversation | C3 |
+| An entry with plugins (started without them, said, from B1; with their parts from C6) | C6 |
+| An entry whose effective mode is `auto` | A7, or the entry's release |
+| A mode that asks a person | A later record, after C3's answer |
 
 ### Group E: the evaluations
 
 | | Slice | What | Check | After | Size |
 |---|---|---|---|---|---|
 | E1 | `bench-transfer-codex` | `--harness` in `bench/transfer`, the Codex arms, run from an agent's pod; use from the meter | One case, arms `none` and `cmem`, on Codex, its transcripts read; then the run (its cost said first) | B1, A6, A5 | 2 days, 8M, and the run |
-| E2 | `bench-tiers` | The selector, the case format, the runner (a trial per arm, the mirror cut at a commit, memory as of a time), the scorers, the report | `scripts/test.sh` for the selector and the scorers; one case a kind run end to end on the first harness | B3a | 3 to 4 days, 18M |
+| E2 | `bench-tiers` | The selector and its reserve, the case format, the runner (a trial per arm, the mirror cut at a commit, the closed proxy, memory cut at a time), the scorers, the report | `scripts/test.sh` for the selector and the scorers; one case a kind run end to end on the first harness | B3a | 3 to 4 days, 18M |
 | E3 | the runs | Stage 0 once the headless rows pass; stages 1 to 3 when the matrix passes for both | The report, and the commit that sets the tiers | parity | measured by stage 0 and said before each stage |
 
 ### Order and size
 
 - **At once:** A1, A2, A3, A4, A6, A7, and A5 beside them (it merges
   after A3 and A4). A1 and A2 are small and are merged first, since
-  every later slice touches what they make.
-- **Then, as each predecessor lands:** B1; B2; B3a and B4 together; B3b.
-  C4, C6 and C7 need only B1 or A5 and are started as soon as those are
-  in, beside group B. E1 and E2 likewise.
-- **Last:** C1, C2 then C3, C8, C9, C10.
-- **The longest chain:** A1, B1, B2, B3a, B3b, C1, C9, some 17 to 21 days
-  of one agent's work end to end; C4 then C8 is the other long one.
-- **In all:** about 300M weighted tokens and 50 days of agent work
-  (group A 74M, B 80M, C 113M, E 26M and its runs). With five or six
-  sessions at once, the fallback by hand is about a week away and the
-  whole matrix about two to three.
+  every later slice builds on what they make.
+- **Then, as each predecessor lands:** B1; B2; B3a and B4 together; B3b
+  and C1 after B3a. C7 needs only A5 and is started beside group B; E1
+  and E2 likewise when theirs are in.
+- **Last:** C2 then C3 then C6; C4 (after B4) then C8; C9; C10.
+- **The chain to the fallback:** A1, B1, B2, B3a, B3b: 12 to 15 days of
+  work one after another (A4 then A5, 6 to 8 days, runs beside it), and
+  the hard-tier reviews of A3, A5 and B3a on top.
+- **The chains to the whole matrix:** that chain, then C3 and C6: 15 to
+  20 days. A1, B1, B2, B4, C4, C8: 14 to 19.
+- **In all:** about 300M weighted tokens (group A 77M, B 80M, C 113M, E
+  26M and its runs) and 50 to 65 days of agent work. These are days of
+  work, not of the calendar: sessions work at any hour and wait on
+  reviews and merges. With five or six sessions at once, a fair guess
+  is two to three weeks to the fallback and three to four to the
+  matrix.
 
 ## The evaluations (designed here, run after parity)
 
@@ -698,30 +862,37 @@ states its expected cost before it is started (the pilot gives it).
 ### E1. M8: the transfer benchmark with a Codex arm
 
 `bench/transfer` gets a harness switch (`--harness claude|codex`; slice
-E1). On Codex the arms are the same and are configured through Codex's
-own files:
+E1). On Codex the arms keep their names and are configured through
+Codex's own files:
 
 | Arm | On Codex |
 |---|---|
 | `none` | No memory: no `AGENTS.md` paragraph, no hooks, Codex's own memories off |
 | `oracle` | The lesson written into the task's `AGENTS.md` |
 | `cmem` | The instruction paragraph in `$CODEX_HOME/AGENTS.md`, no hooks: a shell and the CLI only. This is M8's arm |
-| `cmem-hook` | `cmem hook codex` on Codex's events |
+| `cmem_hook` | `cmem hook codex` on Codex's events |
 | `builtin` | Codex's own memories (`features.memories`), per repository; reported, not part of M8 |
 
 Same cases, same wording frame for every arm, same grading (a regular
-expression on the file the agent writes). Use is read from the meter and
-from `exec --json` (tokens; dollars from the price table), since Codex
-reports no dollars. M8's letter names the task stream: when M7's run on
-the stream is done for the first harness, the `notes` arm is run on a
-Codex tier of the trial the same way, which needs nothing more than
-parity. Until then the transfer benchmark stands for it, as DESIGN
-section 7 already says it does for M7.
+expression on the file the agent writes). The runs are made from an
+agent's pod, where the proxy holds the sign-in, not in a container on a
+person's machine. Use is read from the meter and from `exec --json`
+(tokens; dollars from the price table), since Codex reports no dollars.
+M8's letter names the task stream: when M7's run on the stream is done
+for the first harness, the `notes` arm is run on a Codex tier of the
+trial the same way, which needs nothing more than parity. Until then
+the transfer benchmark stands for it, as DESIGN section 7 has it for M7.
 
-Decided before the run: M8 is met when the `cmem` arm on Codex is within
-the margin the owner sets for M7 of the `cmem` arm on the first harness
-(success over the same cases, three runs a case), and above Codex's own
-`none` arm by more than the spread between its runs.
+Decided before the run: M8 is met when the `cmem` arm on Codex succeeds
+within the owner's margin of the `cmem` arm on the first harness, over
+the same cases, three runs a case. REQUIREMENTS words M7's margin on
+the cost of a task and M8's on the score; this record reads M8 as
+success within the margin, reports each harness's cost a task beside it
+in its own list-price dollars, and asks the owner to say which he means
+when he sets the margin. One condition is this record's and not
+REQUIREMENTS': the arm must also be above Codex's own `none` arm by
+more than the spread between its runs, so that a pass is memory's
+doing.
 
 ### E2. Which Codex model and effort a tier gets
 
@@ -745,84 +916,139 @@ drawn from the dispatcher's records by rule and not by hand:
   and decisions whose outcome is on record.
 - Forty cases at most; fewer where a kind has too few that can be scored.
   Tasks whose result depends on a live system's state at the time are
-  left out, as are tasks that could only be done with a credential.
+  left out, as are tasks that could only be done with a credential, and
+  tasks whose brief names what came after it (a branch, a number given
+  at a merge, a later task) unless the brief can be cut back to what
+  was known then.
+- A **reserve** of two more cases a kind is drawn by the same rule and
+  kept apart: stage 0 uses it, and nothing in it is scored.
 - The repository names no installation, so the format, the selector and
-  the runner are in the repository (`bench/tiers`) and the set itself
-  (briefs, commits, known faults, results) is in the installation's
-  definition, as its routines are.
+  the runner are in the repository (`bench/tiers`). The set itself is an
+  installation's and is kept in two places: what a run is given (the
+  brief, the commit, the budget) with the installation's definition,
+  and what scores it (known faults, results, reference answers) where
+  no pod mounts it and no agent's copy of the definition holds it; the
+  scorer reads the second, a run never.
 
-**What a case fixes.** The brief as given; the done criterion; the tree
-at the task's starting commit, served from a mirror cut at that commit,
-so that the merged result is not reachable; memory as it was before the
-task began (a kept copy of the library, read as of that time), the same
-for every arm; the task's budget in weighted tokens as the original had
-it. A run is a real task of a trial's lifecycle agent on a tier made for
-the arm, so that what is measured is the platform's task on that harness
-(hooks, instructions, the task protocol), not the bare model.
+**What a case fixes.** The brief as given; the done criterion; the
+task's budget in weighted tokens as the original had it. A run is a
+real task of a trial's lifecycle agent on a tier made for the arm, so
+that what is measured is the platform's task on that harness (hooks,
+instructions, the task protocol), not the bare model. So that the
+answer cannot be looked up:
+
+- the tree is served from a mirror cut at the task's starting commit,
+  and the trial's pods reach no other code host;
+- the trial's proxy passes the model, the mirror and the trial's own
+  services, and nothing else: no web, and the search tool of either
+  harness is off;
+- the trial has its own dispatcher and memory, so the installation's
+  log and history are not there to ask;
+- memory is a kept copy of the library with every entry written,
+  replaced or added to after the task's start taken out, the same for
+  every arm.
 
 **Arms.** The reference: the tier's Claude model and effort as the
 installation has them, run again through the same path (the original
 run is not the reference: it was one run in another context). Codex:
-each model of the plan's catalogue that is offered for coding, at each
-effort Codex takes for it.
+models of the plan's catalogue that are offered for coding, at the
+efforts Codex takes for them. One wording of the generated instructions
+is used for every arm, the reference included, fixed after stage 0.
 
 **Stages**, so that the grid is not run whole:
 
-0. *Shakedown.* Two cases a kind on Codex's default model. It is read
-   for failures of protocol and wording (no progress said, a task not
-   finished through the dispatcher, a skill not found), and those are
-   fixed in the generated instructions before anything is scored. The
-   instructions were tuned on one family of models; an eval of the model
-   should not be an eval of that.
-1. *Screen.* Every Codex model at medium effort, one run a case, on the
-   kinds it could plausibly serve. A model that fails more than half of
-   a kind's cases is dropped for that kind.
-2. *Sweep.* The models left, at every effort, with the reference: three
-   runs a case for check and scoped, two for work and hard.
-3. *Confirm.* The chosen arm of each kind and its reference, three more
-   runs on the cases where they differed.
+0. *Shakedown*, on the reserve. Two cases a kind on Codex's default
+   model, read for failures of protocol and wording (no progress said,
+   a task not finished through the dispatcher, a skill not found).
+   Those are fixed in the generated instructions for both harnesses,
+   and the wording is then frozen. The instructions were tuned on one
+   family of models; an evaluation of the model should not be an
+   evaluation of that. Stage 0 also gives the cost of a case, from
+   which the later stages are counted.
+1. *Screen.* Every Codex model at medium effort and the reference, one
+   run a case, each arm alone on its account for its block (see cost).
+   A model is dropped for a kind when it succeeds on fewer than half
+   the cases the reference succeeded on.
+2. *Sweep.* At most two models a kind, at three efforts at most (six
+   arms a kind), with the reference: three runs a case for check and
+   scoped, two for work and hard.
+3. *Confirm.* For each kind, the arm the rule would choose and the
+   reference, on all the kind's cases, fresh runs, as many again as the
+   sweep. The decision is made on these runs alone, so that an arm
+   chosen for a lucky sweep has to repeat it. If it does not, the next
+   arm by the rule is confirmed once the same way; after that the kind
+   has no result.
+
+A run stopped by a plan's limit is neither a success nor a failure: it
+is run again after the reset, and its wait is not in its time.
 
 **Scores.** Per run, by the case's own check and by no model where there
 is one: the answer matched; the known fault found (and what else was
 claimed that is not a fault); the slice's check and the reference
-result's tests pass; the budget not passed. Decisions and the findings of
-a review that match no known fault are judged blind (the arm's name and
-harness removed) by two judges, one of each family, and count only where
-both agree; where they differ a person reads them. Beside the score,
-each run records: weighted tokens and list-price dollars by kind of
-token (the meter), wall time, turns, cut turns, compactions, hand-overs,
-and whether the task protocol was followed.
+result's tests pass; the budget not passed. Decisions, and the findings
+of a review that match no known fault, are judged blind (the arm's name
+and harness removed) by two judges, one of each family, and count only
+where both agree; where they differ, the session that runs the
+evaluation reads them and records its reading with its reasons, and
+the report lists each such case. Beside the score, each run records:
+weighted tokens and list-price dollars by kind of token (the meter),
+wall time, turns, cut turns, compactions, hand-overs, whether the task
+protocol was followed, and whether it claimed done while its check
+failed.
 
-**Cost in the plan's points.** A plan reports its windows in whole
-percent, too coarse for one task. So, as ADR 0105 measures the first
-provider: the meter's records for the eval's requests are priced at list
-(the price table gets the Codex models' prices), and what a point of
-each Codex window costs in those dollars is measured over the whole
-eval from the standing's movement, with nothing else on that account
-while it runs. A run's cost is then its dollars divided by the dollars
-of a point: points of the five-hour window and of the week. The
-reference's cost is the same reckoning on the Claude account its
-requests went out on. Reported per kind and arm: success rate with its
-interval, points of the week per successful task (cost divided by
-successes, so that a cheap arm that fails is not cheap), and the median
-wall time.
+**Cost.** The unit an arm is ranked by is list-price dollars for a
+successful task: the meter's records for its runs, priced by the table
+(which gets the Codex models' prices), divided by its successes, so
+that a cheap arm that fails is not cheap. What the owner asked for is
+the cost to the plan, in points of its windows, and a plan reports
+those in whole percent, too coarse for one task. So points are derived,
+as ADR 0105 derives them for the first provider, and with its cautions:
+
+- That a point of a Codex window costs the same list-price dollars
+  whatever the model and effort is an assumption. ADR 0105 measured it
+  for the first provider's models and nothing has for Codex's. Stages 0
+  and 1 test it: each arm runs alone on the account for its block, and
+  the windows' movement over the block is set against the block's
+  dollars. A model whose dollars a point differ from the others' by more
+  than the measurement's spread gets a factor of its own, and the
+  ranking is then by points.
+- A factor is reported with its confidence as ADR 0105 grades it (low
+  under twenty points moved), windows are taken in pieces between
+  resets, and a cost in points is reported only as finely as its factor
+  allows. Where the factor is low, the report says dollars and says that
+  points are not known.
+- Cost is not compared across providers. The reference's cost is
+  reported in its own account's dollars and points, for the owner's
+  reading; no rule here divides one plan's points by the other's.
+
+Reported per kind and arm: the success rate and the interval of its
+difference from the reference, dollars for a successful task with its
+interval, points of the five-hour window and of the week where they
+are known, and the median wall time.
 
 **The rule, written before any run.**
 
-- An arm is *eligible* for a kind when its success rate over the kind's
-  cases is not below the reference's by more than the margin (the
-  owner's, as for M7; 10 points proposed), by a paired comparison over
-  cases, and it harmed nothing a check would not catch (no claimed-done
-  task that failed its check more often than the reference).
-- The tier's Codex model and effort are the eligible arm with the fewest
-  points of the week per successful task; between arms within a tenth of
-  each other, the lower effort.
-- Where no arm is eligible the tier gets no Codex model: its name stays
-  undefined, work of that kind is refused on Codex with that reason, and
-  the result says how far the best arm was. Nothing is promoted to fill
-  the gap.
-- With this many cases an eval tells arms about fifteen points apart. A
-  difference smaller than that is reported as none.
+- The difference between an arm and the reference is taken over cases,
+  paired (each case's mean over its runs), with a 90% interval by
+  resampling the cases. An arm is *eligible* for a kind when the
+  interval's lower end is above minus the margin, and it claimed done
+  on a failed check in no more runs than the reference did, plus one.
+- The margin is the owner's, as for M7. It cannot usefully be smaller
+  than what the cases resolve: twelve cases at three runs tell arms
+  some fifteen to twenty points apart, so 15 points is proposed for
+  check and scoped.
+- Work (8 cases) and hard (6) cannot be decided by such a rule: one
+  case is twelve to seventeen points. For them the evaluation reports
+  the same numbers and a recommendation, and the owner decides on the
+  whole result; or more cases are found first.
+- Among eligible arms the tier gets the one with the least cost for a
+  successful task. Two arms whose cost intervals overlap are tied, and
+  the tie goes to the lower effort, then to the smaller model.
+- Where no arm is eligible, the evaluation proposes none. The tier the
+  installation had before (decision 14) stays as it was, for the checks
+  and for work someone sends there by name, and the report says how far
+  short the best arm was. Decision 12's rule may send work only to a
+  tier this evaluation found eligible or the owner set by his own word.
 
 **What it sets.** The installation's `tiers:` entries for Codex, in a
 commit of its definition with the results beside it; the chart's shipped
@@ -830,9 +1056,18 @@ Codex tiers follow only if the result is not peculiar to one
 installation's tasks. It is run again when a tier's model changes on
 either side.
 
-**Its bound.** The screen and the sweep are counted from the shakedown's
-measured cost a case before they start, and the eval's trial is held by
-the meter for trials to that many requests and weighted tokens a day.
+**Its size and its bound.** A sweep's arm is about a hundred runs
+(12 x 3, 12 x 3, 8 x 2, 6 x 2), each a real task with the budget its
+original had. Six arms a kind are not six hundred runs a kind, since an
+arm runs only its kind's cases, but the sweep and the confirmation
+together are some hundreds of tasks on the Codex account and a hundred
+or two on the first provider's. That is days to weeks of the plan's
+windows, during which the Codex account is the evaluation's alone and
+is not there as a fallback; it is run in a week when the first provider
+is not near its limits. The stages after the shakedown are counted from
+its measured cost a case and said before they start, and the
+evaluation's trial is held by the meter for trials to that many
+requests and weighted tokens a day.
 
 ## What this does not settle
 
@@ -855,13 +1090,23 @@ the meter for trials to that many requests and weighted tokens a day.
   skills and task protocol were written for one family of models. The
   matrix proves the mechanics on the stand-in; the evaluation's first
   stage is where wording is found wanting.
-- **One account.** The fallback has no fallback of its own.
+- **What a pod can learn of the account** from the paths left open and
+  from an answer's headers, until slice A3 has looked (decision 2).
+- **A sign-in that lapses.** ADR 0147 did not see how long a refresh
+  token that is not used stays good, and its renewal renewed only when
+  asked. The installation's renewal renews by itself about every ten
+  days; if the service refuses the token, the renewal stops, the
+  scheduled `check-codex.sh` fails and the owner is told through the
+  notices, and only a person's new sign-in brings Codex back. That may
+  be the day the fallback is wanted.
+- **One account.** A refused or lapsed Codex sign-in leaves no second
+  one, and the evaluation takes the account for its own while it runs.
 
 ## Alternatives considered
 
 - **Parity by a list of features, judged.** Each slice would end with a
   claim. The checks exist, most already try a real harness, and a matrix
-  cannot be argued with.
+  gives the same answer whoever reads it.
 - **A separate set of checks for Codex** (`check-codex-*.sh`). Two
   suites drift; one script with a harness in its environment is held to
   the same assertions.

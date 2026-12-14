@@ -555,8 +555,8 @@ the queue's hold reckon per provider. One agent image carries both
 harnesses, Codex pinned. Codex's sandbox does not start in an
 unprivileged pod, so restricted agents are held there by a managed
 `PreToolUse` hook that reads the same rules, and an entry in auto mode
-does not start on Codex until the sandbox does, unless its entry says
-what its Codex sessions run as. A task crosses harnesses by a hand-over
+does not start on Codex until the sandbox does, unless its entry
+releases that tier to bypass (`permissionModeFor`). A task crosses harnesses by a hand-over
 that names the next tier, or by a move the platform makes when the
 session cannot write one (`dispatcher task move`); a conversation is
 never continued natively in the other harness.
@@ -570,7 +570,8 @@ fallback switched by hand for headless work. After parity, two
 evaluations set each tier's Codex model and effort: `bench/transfer`
 with a Codex arm (M8), and a fixed set of an installation's past tasks
 by kind, scored against the tier's present model, cost reckoned in
-points of each plan's week.
+list-price dollars for a successful task and, where they can be
+measured, in points of the plan's windows.
 
 ### Triggers (ADR 0063, proposed)
 
