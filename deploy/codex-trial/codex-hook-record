@@ -1,0 +1,32 @@
+#!/usr/bin/env python3
+"""Runs a hook's command for Codex in a trial and keeps a record of it.
+
+    codex-hook-record COMMAND...
+
+What Codex handed the hook goes to the command unchanged and what the
+command printed goes back to Codex unchanged, with its exit code. One line
+for each call is added to the file CODEX_TRIAL_RECORD names: the event, the
+command, the fields handed in and those of a tool's input (names only),
+the exit code, and what was printed (its first 4000 characters).
+"""
+import json, os, subprocess, sys, time
+
+given = sys.stdin.buffer.read()
+try:
+    fields = json.loads(given)
+except ValueError:
+    fields = {}
+started = time.time()
+done = subprocess.run(sys.argv[1:], input=given, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+record = {"event": fields.get("hook_event_name"), "command": " ".join(sys.argv[1:]), "fields": sorted(fields),
+          "input": sorted(fields["tool_input"]) if isinstance(fields.get("tool_input"), dict) else [],
+          "source": fields.get("source"), "tool": fields.get("tool_name"), "exit": done.returncode,
+          "ms": int((time.time() - started) * 1000), "printed": done.stdout.decode(errors="replace")[:4000],
+          "complained": done.stderr.decode(errors="replace")[:500]}
+path = os.environ.get("CODEX_TRIAL_RECORD")
+if path:
+    with open(path, "a") as f:
+        f.write(json.dumps(record) + "\n")
+sys.stdout.buffer.write(done.stdout)
+sys.stderr.buffer.write(done.stderr)
+sys.exit(done.returncode)

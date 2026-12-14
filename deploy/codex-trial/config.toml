@@ -1,0 +1,11 @@
+# Codex's settings in a trial's pod (ADR 0147): nothing but the
+# model's backend is asked, and the turns are short.
+check_for_update_on_startup = false
+cli_auth_credentials_store = "file"
+model_reasoning_effort = "low"
+
+[analytics]
+enabled = false
+
+[feedback]
+enabled = false

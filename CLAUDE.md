@@ -612,6 +612,22 @@ Built so far:
   answers beside the API's, a real harness asking both, and fails where
   the stand-in says what the API does not.
 
+- Codex under a ChatGPT plan, in a trial only (ADR 0147,
+  proposed): `TRIAL_CODEX=1` with `TRIAL_PROXY=1` lays one pinned release of
+  the Codex CLI (`deploy/codex-trial/release`, held to its digests: the
+  binary, its host for the model's commands and its `bwrap`) over the
+  trial's agent image; the trial's proxy holds a person's sign-in (a secret
+  that person made, mounted only by the renewal `codex-credential`, the one
+  refresher) and the pod a placeholder that names no account; `egress.watched` makes the proxy cap
+  and record a host the meter does not know (closed but for the paths
+  named; the counted ones draw on a bucket filled again over a period, an
+  upgrade to a WebSocket there is refused, so Codex falls back to HTTP; the
+  answer's headers and the use in its stream on each line of the log). `scripts/check-codex.sh CONTEXT` runs a `codex exec` turn
+  with memory by `AGENTS.md` and one with today's two hooks, and is skipped
+  where no sign-in is; `scripts/check-codex-credential.sh` tries the renewal
+  against a stand-in, with no cluster. Nothing of it is on in an
+  installation.
+
 - Triggers (ADR 0063, proposed): `dispatcher.rules` start a task of a
   class when an event of a kind is in the log (`internal/dispatch/trigger`):
   once per event, at most so often (`rule.held` otherwise), never for a

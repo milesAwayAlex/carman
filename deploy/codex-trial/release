@@ -1,0 +1,11 @@
+# The Codex CLI release a trial runs (ADR 0147), and the digests of
+# its archives as the release page gives them. scripts/trial.sh fetches from
+# https://github.com/openai/codex/releases/download/TAG/NAME-TARGET.tar.gz
+# and refuses an archive whose digest is not the one here.
+tag rust-v0.177.4
+codex arm64 aarch64-unknown-linux-musl 191243322a421a9d6004051abae7258438566b726ac748d91a10c6aaf01bfeff
+codex amd64 x86_64-unknown-linux-musl ce7f935d57c42f85e579062da33705e99bd1f88dd174d2abd866db077e63d22c
+bwrap arm64 aarch64-unknown-linux-musl e7ff6d4a2f1b8487e50945ff5db6092a553110694c5af5888e3a4ae2db4fe28b
+bwrap amd64 x86_64-unknown-linux-musl ac948c9e9b76240086138efebfedf285671f60d45e50aec990ec4f7a99080de8
+codex-code-mode-host arm64 aarch64-unknown-linux-musl 5137c24c435d6f1b1bc6961eb76774633e9672d4ae0ae4df915d021f2dac4dc4
+codex-code-mode-host amd64 x86_64-unknown-linux-musl cef25d7c09536ee5cf7584e8fb0ace45c8ea589079919c6fcdc1dcca9a8190ae

@@ -68,6 +68,18 @@
 # takes nobody to (egress.closedTo, a JSON list; none unless said), as the
 # proxy itself refuses them: a trial makes no network policy.
 #
+# TRIAL_CODEX=1, with TRIAL_PROXY and TRIAL_AGENT_BASE: the trial of another
+# harness under its plan (ADR 0147). The agent image gets the Codex
+# CLI of the one release deploy/codex-trial/release names, fetched and held
+# to the digests there, and what a run of it needs (deploy/codex-trial); and
+# the renewal `codex` beside the trial's proxy is given the secret
+# TRIAL_CODEX_AUTH (codex-trial-auth unless said) to start from: a person's
+# sign-in, put there by that person, which no agent's pod mounts. The secret
+# is that one trial's from then on (the label codex-trial=NAME; `up` refuses
+# one that is another's, and mounts only one it has labelled, so a sign-in
+# put there after `up` is taken by the next `up`), and goes with it.
+# scripts/check-codex.sh CONTEXT says the rest.
+#
 # TRIAL_VALUES=FILE: values on top of the trial's own (deploy/values/trial.yaml),
 # for a trial of something they leave off.
 #
@@ -204,6 +216,25 @@ proxy_secrets() {
     echo "made the trial proxy's authority and certificate, and a made-up credential for the model"
 }
 
+# One archive of the Codex release, by the digest deploy/codex-trial/release
+# has for it, unpacked to a file. Kept under .local/trial/cache between builds.
+codex_fetch() {  # WHAT ARCH TO
+    local tag target digest cache
+    tag="$(awk '$1 == "tag" {print $2}' deploy/codex-trial/release)"
+    read -r target digest < <(awk -v what="$1" -v arch="$2" '$1 == what && $2 == arch {print $3, $4}' deploy/codex-trial/release) || true
+    [ -n "$tag" ] && [ -n "${digest:-}" ] || die "deploy/codex-trial/release names no $1 for $2"
+    cache=".local/trial/cache/$1-$digest"
+    if [ ! -s "$cache" ]; then
+        mkdir -p "$cache.dir"
+        curl -fsSL --retry 2 -o "$cache.tar.gz" "https://github.com/openai/codex/releases/download/$tag/$1-$target.tar.gz" ||
+            die "the Codex release's $1-$target.tar.gz did not come"
+        [ "$(shasum -a 256 "$cache.tar.gz" | cut -d' ' -f1)" = "$digest" ] ||
+            { rm -f "$cache.tar.gz"; die "$1-$target.tar.gz of $tag is not the archive deploy/codex-trial/release names (its digest differs)"; }
+        tar -xzf "$cache.tar.gz" -C "$cache.dir" "$1-$target" && mv "$cache.dir/$1-$target" "$cache" && rm -rf "$cache.tar.gz" "$cache.dir"
+    fi
+    cp "$cache" "$3" && chmod 0755 "$3"
+}
+
 # An agent image for the trial: an image that has the harness (TRIAL_AGENT_BASE,
 # the installation's own warm image) with this checkout's binaries, scripts
 # and routines laid over it, so that a trial's agents run what the checkout
@@ -224,6 +255,18 @@ build_agent_image() {
     mkdir -p "$dir/lib/agent-notify" && cp "$src/deploy/agent/notify-owner" "$dir/lib/agent-notify/notify-owner" && chmod 0755 "$dir/lib/agent-notify/notify-owner"
     cp "$src/deploy/agent/attention.md" "$dir/lib/agent-attention.md"
     cp "$src/deploy/agent/settings.json" "$dir/lib/agent-settings.json"
+    if [ -n "${TRIAL_CODEX:-}" ]; then
+        # Codex looks for its sandbox's helper beside itself. From this
+        # checkout whatever TRIAL_SOURCE is: an older one has none of it.
+        mkdir -p "$dir/bin/codex-resources" "$dir/lib/codex-trial"
+        codex_fetch codex "$arch" "$dir/bin/codex"
+        codex_fetch bwrap "$arch" "$dir/bin/codex-resources/bwrap"
+        # The release's host for the model's tool calls (its "code mode"):
+        # Codex looks for it beside itself and runs no command without it.
+        codex_fetch codex-code-mode-host "$arch" "$dir/bin/codex-code-mode-host"
+        for f in codex-credential codex-trial codex-hook-record; do cp "deploy/codex-trial/$f" "$dir/bin/" && chmod 0755 "$dir/bin/$f"; done
+        cp deploy/codex-trial/config.toml deploy/codex-trial/AGENTS.md "$dir/lib/codex-trial/"
+    fi
     cp -R "$src/routines" "$dir/routines"
     printf 'FROM %s\nCOPY bin/ /usr/local/bin/\nCOPY lib/ /usr/local/lib/\nCOPY routines/ /routines/\n' "$TRIAL_AGENT_BASE" > "$dir/Dockerfile"
     push_image agent "$dir" "$arch" || die "the agent's image did not build on $TRIAL_AGENT_BASE; the whole build is in $dir/build.log"
@@ -249,7 +292,7 @@ render() {
     helm template "$name" "$src/charts/carman" --namespace "$namespace" -f deploy/values/trial.yaml ${TRIAL_VALUES:+-f "$TRIAL_VALUES"} \
         --set "memory.image=$memory_image" --set "dispatcher.image=$dispatcher_image" --set "agent.image=${agent_image:-$dispatcher_image}" "${tick[@]}" "${proxy[@]}" |
         kubectl --context "$context" create --dry-run=client -o json -f - | python3 -I scripts/kube-list.py |
-        TRIAL_PROXY="${TRIAL_PROXY:-}" TRIAL_MODEL="${TRIAL_MODEL:-}" TRIAL_FORWARD="${TRIAL_FORWARD:-}" TRIAL_FORWARD_MODELS="${TRIAL_FORWARD_MODELS:-}" TRIAL_REFUSED="$refused" TRIAL_LABEL="$name" TRIAL_PREFIX="$pre" TRIAL_OWNER="$holder" TRIAL_ACCOUNT="$account" TRIAL_ACCOUNTS="${TRIAL_ACCOUNTS:-}" TRIAL_REFUSE_READINGS="${TRIAL_REFUSE_READINGS:-}" TRIAL_IMAGE="$dispatcher_image" python3 -c '
+        TRIAL_PROXY="${TRIAL_PROXY:-}" TRIAL_MODEL="${TRIAL_MODEL:-}" TRIAL_FORWARD="${TRIAL_FORWARD:-}" TRIAL_FORWARD_MODELS="${TRIAL_FORWARD_MODELS:-}" TRIAL_REFUSED="$refused" TRIAL_LABEL="$name" TRIAL_PREFIX="$pre" TRIAL_OWNER="$holder" TRIAL_ACCOUNT="$account" TRIAL_ACCOUNTS="${TRIAL_ACCOUNTS:-}" TRIAL_REFUSE_READINGS="${TRIAL_REFUSE_READINGS:-}" TRIAL_IMAGE="$dispatcher_image" TRIAL_CODEX_SEED="${codex_seed:-}" python3 -c '
 import json, os, re, sys
 refused = os.environ["TRIAL_REFUSED"].split()
 name, account, pre = os.environ["TRIAL_LABEL"], os.environ["TRIAL_ACCOUNT"], os.environ["TRIAL_PREFIX"]
@@ -397,6 +440,13 @@ for o in out:
         if o["kind"] == "Deployment" and o["metadata"]["name"] == pre + "dispatcher":
             for c in pod["spec"]["containers"]:
                 c.setdefault("env", []).append({"name": "DISPATCHER_SELECTOR", "value": "trial=" + name})
+    if pod is not None and o["metadata"]["name"] == pre + "egress" and os.environ.get("TRIAL_CODEX_SEED"):
+        # The sign-in the Codex renewal starts from: a secret a person made,
+        # by its own name, for that container alone; there or not yet.
+        for c in pod["spec"]["containers"]:
+            if c["name"] == "renew-codex":
+                c.setdefault("volumeMounts", []).append({"name": "codex-seed", "mountPath": "/seed", "readOnly": True})
+                pod["spec"].setdefault("volumes", []).append({"name": "codex-seed", "secret": {"secretName": os.environ["TRIAL_CODEX_SEED"], "optional": True}})
     if o["kind"] == "StatefulSet":
         spec["serviceName"] = pre + spec["serviceName"]
     if o["kind"] in ("Deployment", "StatefulSet"):
@@ -606,6 +656,22 @@ if not installation:
 '
     ;;
 up)
+    if [ -n "${TRIAL_CODEX:-}" ]; then
+        [ -n "${TRIAL_PROXY:-}" ] && [ -n "${TRIAL_AGENT_BASE:-}" ] || die "TRIAL_CODEX needs TRIAL_PROXY=1, whose proxy holds the sign-in, and TRIAL_AGENT_BASE, the image Codex is laid over"
+        # The sign-in a person put there is one trial's, and goes with it: a
+        # second trial on it would be a second refresher. The label is its
+        # own, so that `list`, which reads what carries `trial`, never reads it.
+        codex_auth="${TRIAL_CODEX_AUTH:-codex-trial-auth}"
+        there="$("${kube[@]}" get secret "$codex_auth" --ignore-not-found -o 'jsonpath={.metadata.name}/{.metadata.labels.codex-trial}')" || die "the cluster did not say whether the secret $codex_auth is there"
+        if [ -n "$there" ]; then
+            whose="${there#*/}"
+            [ -z "$whose" ] || [ "$whose" = "$name" ] || die "the sign-in in the secret $codex_auth is the trial $whose's, and a sign-in has one refresher; take that trial down, or put a sign-in of this trial's own in another secret (TRIAL_CODEX_AUTH)"
+            [ -n "$whose" ] || "${kube[@]}" label secret "$codex_auth" "codex-trial=$name" >/dev/null
+            # Mounted only once it is this trial's: one put there later is
+            # taken by the next `up`, which labels it first.
+            codex_seed="$codex_auth"
+        fi
+    fi
     mkdir -p "$work"
     started=$(date +%s)
     memory_image="$(build_image memory cmem "$src/deploy/Dockerfile")"
@@ -614,6 +680,9 @@ up)
     [ -z "${TRIAL_AGENT_BASE:-}" ] || agent_image="$(build_agent_image)"
     echo "built $memory_image and $dispatcher_image in $(( $(date +%s) - started ))s"
     render > "$work/manifest.json"
+    # A trial's dispatcher sees its own trial and no other (ADR 0054).
+    grep -q '"name": "DISPATCHER_SELECTOR", "value": "trial='"$name"'"' "$work/manifest.json" ||
+        die "the rendered dispatcher is not held to trial=$name (DISPATCHER_SELECTOR); nothing was applied"
     clash="$(foreign "$work/manifest.json")"
     for s in $made_secrets; do
         have="$("${kube[@]}" get "secret/$s" -o 'jsonpath={.metadata.labels.trial}' 2>/dev/null)" || continue
@@ -771,6 +840,8 @@ down)
         "${kube[@]}" label persistentvolumeclaim "$claim" "$label" >/dev/null || true
     done
     "${kube[@]}" delete "$kinds" -l "$label" --wait=true --timeout=120s >/dev/null
+    # A sign-in the trial was given (TRIAL_CODEX) goes with it.
+    "${kube[@]}" delete secrets -l "codex-$label" --ignore-not-found >/dev/null 2>&1 || true
     left="$("${kube[@]}" get "$kinds" -l "$label" -o name 2>/dev/null)"
     [ -z "$left" ] || die "still there: $(echo $left)"
     rm -rf "$work"

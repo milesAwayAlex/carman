@@ -1,0 +1,218 @@
+#!/usr/bin/env bash
+# Codex runs in a trial's pod (ADR 0147). The pod has no
+# credential: Codex is given a sign-in that is a placeholder, and the trial's
+# egress proxy puts the real one on what goes to the plan's backend.
+#
+#   codex-trial RUN...     each of: agents, hooks, hooks-as-is, sandbox
+#
+#   agents       one `codex exec` turn with memory by AGENTS.md (cmem in the shell)
+#   hooks        one turn with today's two hooks, unchanged, on Codex's events
+#   hooks-as-is  one turn with the hooks of the agent's settings.json as they are
+#   sandbox      whether Codex's own sandbox starts here; no model is asked
+#
+# Every run says what happened in lines that start "codex-trial: RUN:", and
+# leaves its files under ~/codex-trial/RUN (Codex's home, the events of the
+# turn, the record of each hook's call).
+set -uo pipefail
+. /usr/local/lib/agent-env
+lib=/usr/local/lib/codex-trial
+base="${CODEX_TRIAL_DIR:-$HOME/codex-trial}"
+limit="${CODEX_TRIAL_SECONDS:-300}"
+
+# A sign-in Codex takes for one under a plan, with nothing in it: tokens that
+# say only that they are placeholders and run out in 2100, so Codex never
+# tries to renew, and a renewal address that goes nowhere if it does. It
+# names no account: with an id there, Codex asks the backend for the
+# person's workspaces before a turn and ends the turn unless that id is one
+# of them; with none it does not ask, and the proxy names the account.
+placeholder() {
+    python3 -I - <<'PY'
+import base64, json, time
+def part(d):
+    return base64.urlsafe_b64encode(json.dumps(d).encode()).rstrip(b"=").decode()
+held = "held-by-the-egress-proxy"
+claims = {"exp": 4102444800, "sub": held, "https://api.openai.com/auth": {"chatgpt_user_id": held}}
+jwt = ".".join([part({"alg": "none", "typ": "JWT"}), part(claims), part(held)])
+print(json.dumps({"auth_mode": "chatgpt", "OPENAI_API_KEY": None,
+                  "tokens": {"id_token": jwt, "access_token": jwt, "refresh_token": held, "account_id": None},
+                  "last_refresh": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}))
+PY
+}
+
+# Today's two hooks, each through the recorder, on the events Codex has.
+hooks_for_codex() {
+    python3 -I - <<'PY'
+import json
+both = [{"type": "command", "command": "codex-hook-record cmem hook claude-code", "timeout": 10},
+        {"type": "command", "command": "codex-hook-record dispatcher hook claude-code", "timeout": 10}]
+events = ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop", "SessionEnd", "PreCompact", "PostCompact"]
+print(json.dumps({"hooks": {e: [{"hooks": both}] for e in events}}, indent=1))
+PY
+}
+
+# The hooks of the agent's settings.json as they are, each command through
+# the recorder; one that waits for weeks is held to the run's limit.
+hooks_as_is() {
+    python3 -I - "$1" <<'PY'
+import json, sys
+hooks = json.load(open(sys.argv[1]))["hooks"]
+for groups in hooks.values():
+    for group in groups:
+        for h in group.get("hooks", []):
+            h["command"] = "codex-hook-record " + h["command"]
+print(json.dumps({"hooks": hooks}, indent=1))
+PY
+}
+
+turn() {  # RUN PROMPT: one `codex exec` turn, and what it came to
+    local run="$1" dir="$base/$1" code
+    (cd "$dir/work" && timeout "$limit" codex exec --json --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox \
+        --dangerously-bypass-hook-trust -o "$dir/last.txt" "$2" < /dev/null > "$dir/events.jsonl" 2> "$dir/stderr.txt")
+    code=$?
+    python3 -I - "$run" "$dir" "$code" <<'PY'
+import glob, json, os, sys
+run, d, code = sys.argv[1], sys.argv[2], sys.argv[3]
+say = lambda text: print("codex-trial: %s: %s" % (run, text))
+kinds, usage, failed, thread, items, cmem = {}, {}, "", "", {}, {"recall": 0, "get": 0, "note": 0}
+for line in open(os.path.join(d, "events.jsonl")):
+    try:
+        e = json.loads(line)
+    except ValueError:
+        continue
+    kinds[e.get("type")] = kinds.get(e.get("type"), 0) + 1
+    if e.get("type") == "thread.started":
+        thread = e.get("thread_id", "")
+    if e.get("type") == "turn.completed":
+        usage = e.get("usage") or {}
+    if e.get("type") in ("turn.failed", "error"):
+        failed = json.dumps(e.get("error") or e.get("message") or e)[:400]
+    if e.get("type") == "item.completed":
+        t = (e.get("item") or {}).get("type")
+        items[t] = items.get(t, 0) + 1
+        # The commands Codex ran that asked memory, by what they asked.
+        if t == "command_execution":
+            for verb in cmem:
+                if "cmem " + verb in str(e["item"].get("command")):
+                    cmem[verb] += 1
+say("exit=%s completed=%s thread=%s" % (code, kinds.get("turn.completed", 0), thread))
+say("events " + " ".join("%s=%d" % kv for kv in sorted(kinds.items(), key=lambda kv: str(kv[0]))))
+say("items " + " ".join("%s=%d" % kv for kv in sorted(items.items(), key=lambda kv: str(kv[0]))))
+say("memory cmem-recall=%d cmem-get=%d cmem-note=%d" % (cmem["recall"], cmem["get"], cmem["note"]))
+if usage:
+    say("usage " + " ".join("%s=%s" % kv for kv in sorted(usage.items())))
+if failed:
+    say("failed " + failed)
+for line in open(os.path.join(d, "stderr.txt"), errors="replace").read().splitlines()[-12:]:
+    say("stderr " + line[:300])
+# Each hook's call, and whether what it printed for the model reached the
+# model: the conversation Codex kept has it or has not.
+kept = ""
+for path in glob.glob(os.path.join(d, "home", "sessions", "**", "*.jsonl"), recursive=True):
+    kept += open(path, errors="replace").read()
+calls, handed = {}, {}
+try:
+    lines = open(os.path.join(d, "hooks.jsonl")).read().splitlines()
+except FileNotFoundError:
+    lines = []
+for line in lines:
+    r = json.loads(line)
+    shape, reached = "nothing", "-"
+    try:
+        out = json.loads(r["printed"]) if r["printed"].strip() else None
+    except ValueError:
+        out, shape = None, "text"
+    if isinstance(out, dict):
+        spec = out.get("hookSpecificOutput") or {}
+        text = spec.get("additionalContext") or out.get("reason") or out.get("systemMessage") or ""
+        shape = "+".join(sorted(k for k in out if k != "hookSpecificOutput") + sorted("hookSpecificOutput." + k for k in spec if k != "hookEventName")) or "empty"
+        if text:
+            probe = json.dumps(text.strip()[:60])[1:-1]
+            reached = "yes" if probe and probe in kept else "no"
+    elif shape == "text":
+        probe = json.dumps(r["printed"].strip()[:60])[1:-1]
+        reached = "yes" if probe in kept else "no"
+    key = (r["event"], r["command"].split()[0], r["exit"], shape, reached, r.get("source") or r.get("tool") or "")
+    calls[key] = calls.get(key, 0) + 1
+    handed.setdefault(r["event"], set()).update(r.get("fields") or [], ("tool_input." + k for k in r.get("input") or []))
+for (event, cmd, code, shape, reached, about), n in sorted(calls.items(), key=str):
+    say("hook %s %s%s calls=%d exit=%s printed=%s reached-the-model=%s" % (event, cmd, " (" + about + ")" if about else "", n, code, shape, reached))
+for event, names in sorted(handed.items(), key=str):
+    say("handed %s %s" % (event, " ".join(sorted(names))))
+if os.path.exists(os.path.join(d, "hooks.json.given")) and not lines:
+    say("hook none was called")
+PY
+    return "$code"
+}
+
+prepare() {  # RUN: a home for Codex and a directory to work in, both empty
+    local dir="$base/$1"
+    rm -rf "$dir" && mkdir -p "$dir/home" "$dir/work"
+    export CODEX_HOME="$dir/home" CODEX_TRIAL_RECORD="$dir/hooks.jsonl"
+    export CODEX_REFRESH_TOKEN_URL_OVERRIDE="http://127.0.0.1:9/held-by-the-egress-proxy"
+    cp "$lib/config.toml" "$CODEX_HOME/config.toml"
+    placeholder > "$CODEX_HOME/auth.json"
+    cp "$CODEX_HOME/auth.json" "$dir/placeholder.json"
+}
+
+# Whether Codex's file for its sign-in still holds the placeholder's tokens.
+sign_in() {  # RUN
+    python3 -I - "$base/$1/home/auth.json" "$base/$1/placeholder.json" <<'PY'
+import json, sys
+try:
+    now, was = (json.load(open(p)).get("tokens") or {} for p in sys.argv[1:3])
+    same = all(now.get(k) == was[k] for k in ("access_token", "refresh_token"))
+    print("placeholder" if same else "changed")
+except (OSError, ValueError):
+    print("unreadable")
+PY
+}
+
+# What a turn is asked: the word the check put in memory, found, written to
+# a file and noted. With AGENTS.md the instructions say how; with the hooks
+# the memory's own words at the session's start do.
+word_task() { echo "Memory holds the word of codex trial $CODEX_TRIAL_ID. Find the word, write it alone into the file word.txt in the current directory, and record in memory, as a fact, that the word of codex trial $CODEX_TRIAL_ID was written to a file. Then answer with the word alone."; }
+word_result() {  # RUN
+    local dir="$base/$1" wrote=no
+    [ -n "${CODEX_TRIAL_WORD:-}" ] && grep -qF -- "$CODEX_TRIAL_WORD" "$dir/work/word.txt" 2>/dev/null && wrote=yes
+    echo "codex-trial: $1: sign-in-in-the-pod=$(sign_in "$1") word-written=$wrote answer=$(tr -d '\n' < "$dir/last.txt" 2>/dev/null | cut -c1-80)"
+}
+
+# The word, put in memory here as an agent notes anything.
+# Each trial has a name of its own, so that one word answers.
+if [ -z "${CODEX_TRIAL_WORD:-}" ]; then
+    # Not exported: Codex's shell is to find the word in memory, not in its environment.
+    CODEX_TRIAL_ID="t$(od -An -N3 -tx4 /dev/urandom | tr -d ' ')" CODEX_TRIAL_WORD="heron-$(od -An -N4 -tx4 /dev/urandom | tr -d ' ')"
+    # Without the word in memory no turn is asked for: a turn costs the plan.
+    noted=""
+    for _ in $(seq 12); do
+        cmem note --kind fact --global --separate --evidence "the codex trial's check made it up" "The word of codex trial $CODEX_TRIAL_ID is $CODEX_TRIAL_WORD." >/dev/null 2>/tmp/note.err && { noted=1; break; }
+        sleep 5
+    done
+    [ -n "$noted" ] || { echo "codex-trial: the word was not put in memory, so nothing was run: $(tail -c 300 /tmp/note.err | tr '\n' ' ')" >&2; exit 1; }
+fi
+status=0
+for run in "$@"; do
+    case "$run" in
+        agents)
+            prepare agents
+            cp "$lib/AGENTS.md" "$CODEX_HOME/AGENTS.md"
+            turn agents "$(word_task)" || status=1
+            word_result agents ;;
+        hooks)
+            prepare hooks
+            hooks_for_codex > "$CODEX_HOME/hooks.json"; cp "$CODEX_HOME/hooks.json" "$base/hooks/hooks.json.given"
+            turn hooks "$(word_task)" || status=1
+            word_result hooks ;;
+        hooks-as-is)
+            prepare hooks-as-is
+            hooks_as_is /usr/local/lib/agent-settings.json > "$CODEX_HOME/hooks.json"; cp "$CODEX_HOME/hooks.json" "$base/hooks-as-is/hooks.json.given"
+            limit=120 turn hooks-as-is "Answer with the one word: ok" || true ;;
+        sandbox)
+            prepare sandbox
+            out="$(cd "$base/sandbox/work" && timeout 60 codex sandbox -- sh -c 'echo inside-the-sandbox' 2>&1)"; code=$?
+            echo "codex-trial: sandbox: exit=$code started=$(grep -q inside-the-sandbox <<<"$out" && echo yes || echo no)"
+            echo "codex-trial: sandbox: said $(tail -3 <<<"$out" | tr '\n' ' ' | cut -c1-300)" ;;
+        *) echo "codex-trial: no run called $run (agents, hooks, hooks-as-is, sandbox)" >&2; status=2 ;;
+    esac
+done
+exit "$status"

@@ -1,0 +1,45 @@
+# A trial of Codex under a ChatGPT plan (ADR 0147), on top of the
+# trial's own values: scripts/check-codex.sh CONTEXT.
+egress:
+  # The plan's backend: the proxy answers in its name and puts on the token
+  # of the sign-in and the account's id, both from the one renewal.
+  credentials:
+    - {host: chatgpt.com, key: codex}
+    - {host: chatgpt.com, key: codex-account, header: ChatGPT-Account-ID}
+  renewals:
+    - key: codex
+      every: 60
+      also: [codex-account]
+      command: [codex-credential, token]
+      env: {CODEX_ACCOUNT_KEY: codex-account}
+  # The cap: a bucket of sixty requests to the model, filled again over
+  # thirty days (a dozen or two short turns; full again if the proxy
+  # restarts), and what each answer says of use and of the plan's standing.
+  # Of the rest of the plan's host only what Codex reads before a turn
+  # passes, and the plan's standing; nothing that spends or changes.
+  watched:
+    - host: chatgpt.com
+      path: /backend-api/codex/responses
+      open:
+        - /backend-api/codex/models
+        - /backend-api/wham/settings/user
+        - /backend-api/wham/usage
+      atMost: 60
+      every: 2592000
+      headers:
+        - x-codex-primary-used-percent
+        - x-codex-primary-window-minutes
+        - x-codex-primary-reset-at
+        - x-codex-secondary-used-percent
+        - x-codex-secondary-window-minutes
+        - x-codex-secondary-reset-at
+        - x-codex-plan-type
+      usage: [input_tokens, cached_tokens, output_tokens, reasoning_tokens]
+agents:
+  # A job whose pod runs Codex instead of a routine.
+  - name: codex
+    command: [codex-trial, agents, hooks, sandbox]
+    tools: all
+    resources:
+      requests: {cpu: 100m, memory: 256Mi}
+      limits: {memory: 1Gi}
