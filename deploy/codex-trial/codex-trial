@@ -109,7 +109,7 @@ for line in open(os.path.join(d, "stderr.txt"), errors="replace").read().splitli
 kept = ""
 for path in glob.glob(os.path.join(d, "home", "sessions", "**", "*.jsonl"), recursive=True):
     kept += open(path, errors="replace").read()
-calls = {}
+calls, handed = {}, {}
 try:
     lines = open(os.path.join(d, "hooks.jsonl")).read().splitlines()
 except FileNotFoundError:
@@ -133,8 +133,11 @@ for line in lines:
         reached = "yes" if probe in kept else "no"
     key = (r["event"], r["command"].split()[0], r["exit"], shape, reached, r.get("source") or r.get("tool") or "")
     calls[key] = calls.get(key, 0) + 1
+    handed.setdefault(r["event"], set()).update(r.get("fields") or [], ("tool_input." + k for k in r.get("input") or []))
 for (event, cmd, code, shape, reached, about), n in sorted(calls.items(), key=str):
     say("hook %s %s%s calls=%d exit=%s printed=%s reached-the-model=%s" % (event, cmd, " (" + about + ")" if about else "", n, code, shape, reached))
+for event, names in sorted(handed.items(), key=str):
+    say("handed %s %s" % (event, " ".join(sorted(names))))
 if os.path.exists(os.path.join(d, "hooks.json.given")) and not lines:
     say("hook none was called")
 PY

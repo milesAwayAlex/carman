@@ -754,7 +754,7 @@ if command -v helm >/dev/null; then
     grep -q 'counted=%ROUTE_NAME% x-used-percent=%RESP(x-used-percent)% input_tokens=%DYNAMIC_METADATA(envoy.filters.http.lua:input_tokens)% output_tokens=%DYNAMIC_METADATA(envoy.filters.http.lua:output_tokens)%' <<<"$one" &&
         grep -q 'local fields = {"input_tokens", "output_tokens" }' <<<"$one" && [ "$(grep -c 'LuaPerRoute' <<<"$one")" = 3 ] &&
         [ "$(grep -c 'envoy.extensions.filters.http.lua.v3.Lua$' <<<"$one")" = 1 ] &&
-        grep -q 'handle:streamInfo():dynamicMetadata():set("envoy.filters.http.lua", field, n)' <<<"$one" ||
+        grep -q 'handle:streamInfo():dynamicMetadata():set("envoy.filters.http.lua", field, n)' <<<"$one" && grep -qF 'text:find('"'"'"usage":%s*{'"'"', from)' <<<"$one" ||
         { echo "the chart does not put a watched host's headers and use on its line of the log, for the counted requests alone" >&2; exit 1; }
     grep -q 'match: {prefix: "/v1/models"}' <<<"$one" && [ "$(grep -c 'direct_response:' <<<"$one")" = 2 ] && grep -q 'status: 403' <<<"$one" &&
         grep -q 'headers: \[{name: upgrade, present_match: true}\]' <<<"$(grep -A3 'name: "refused"' <<<"$one" | grep -A1 'prefix: "/v1/answers"')" &&

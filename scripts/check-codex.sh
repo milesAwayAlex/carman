@@ -130,12 +130,14 @@ step "a turn of codex exec with memory by AGENTS.md completed: the word the run 
 has "$(said hooks)" "exit=0 completed=1"
 calls="$(said hooks | grep '^hook ' || true)"
 has "$calls" "hook SessionStart"
-step "a turn with today's two hooks completed (the word written: $(said hooks | sed -n 's/.*word-written=\([a-z]*\).*/\1/p'); $(said hooks | sed -n 's/^memory //p')); each hook's calls and whether what it printed reached the model:
-$(sed 's/^hook /      /' <<<"$calls")"
+step "a turn with today's two hooks completed (the word written: $(said hooks | sed -n 's/.*word-written=\([a-z]*\).*/\1/p'); $(said hooks | sed -n 's/^memory //p')); each hook's calls and whether what it printed reached the model, then the fields each event handed a hook:
+$(sed 's/^hook /      /' <<<"$calls")
+$(said hooks | sed -n 's/^handed /      /p')"
 step "Codex's own sandbox in the pod: $(said sandbox | tr '\n' ' ')"
 
 # At the proxy: each request to the model in the log, with the use its
 # answer carried and the plan's standing from its headers.
+sleep 12  # the proxy writes its log out every ten seconds
 seen="$("${kube[@]}" logs "deployment/${pre}egress" -c envoy --since-time="$since" | grep "egress credential=codex " || true)"
 counted="$(grep " status=200 .* counted=yes " <<<"$seen" || true)"
 [ -n "$counted" ] || die "the proxy's log has no answered request to the model since $since; it has:
@@ -152,12 +154,17 @@ if not stood:
     sys.exit("no answer carried the plan%ss standing (x-codex-primary-used-percent)" % chr(39))
 total = lambda k: sum(int(field(l, k)) for l in used if field(l, k).isdigit())
 last = stood[-1]
-print("%d answered request(s) to the model, %d with their use: input %d (of it cached %d), output %d (of it reasoning %d)" % (
+# What the proxy read is what Codex was told: the sums of its turns.
+said = {k: sum(int(n) for n in re.findall(r"\b%s=(\d+)" % k, sys.argv[1])) for k in ("input_tokens", "output_tokens")}
+for k in said:
+    if total(k) != said[k]:
+        sys.exit("the proxy read %s=%d from the answers, and Codex said its turns used %d" % (k, total(k), said[k]))
+print("%d answered request(s) to the model, %d with their use, which is what Codex said its turns used: input %d (of it cached %d), output %d (of it reasoning %d)" % (
     len(lines), len(used), total("input_tokens"), total("cached_tokens"), total("output_tokens"), total("reasoning_tokens")))
 print("the plan%ss standing on the last: %s%% of a window of %s minutes, %s%% of one of %s minutes" % (chr(39),
     field(last, "x-codex-primary-used-percent"), field(last, "x-codex-primary-window-minutes"),
     field(last, "x-codex-secondary-used-percent"), field(last, "x-codex-secondary-window-minutes")))
-' <<<"$counted" > "${TMPDIR:-/tmp}/check-codex.$$" || { cat "${TMPDIR:-/tmp}/check-codex.$$"; rm -f "${TMPDIR:-/tmp}/check-codex.$$"; die "the proxy's log does not say what was asked for; its lines:
+' "$(said agents | grep '^usage '; said hooks | grep '^usage ')" <<<"$counted" > "${TMPDIR:-/tmp}/check-codex.$$" || { cat "${TMPDIR:-/tmp}/check-codex.$$"; rm -f "${TMPDIR:-/tmp}/check-codex.$$"; die "the proxy's log does not say what was asked for; its lines:
 $(tail -5 <<<"$counted")"; }
 step "seen at the proxy: $(sed -n 1p "${TMPDIR:-/tmp}/check-codex.$$"); $(sed -n 2p "${TMPDIR:-/tmp}/check-codex.$$")"
 rm -f "${TMPDIR:-/tmp}/check-codex.$$"

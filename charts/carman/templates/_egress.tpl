@@ -493,19 +493,37 @@ static_resources:
                       default_source_code:
                         inline_string: |
                           local fields = { {{- range $i, $f := $watch.usage }}{{ if $i }}, {{ end }}"{{ $f }}"{{- end }} }
+                          -- The numbers are those of the answer's "usage"
+                          -- object, the last one its stream carries: the
+                          -- same names stand elsewhere in an answer (the
+                          -- use of a tool, all zero) and are not it.
                           function envoy_on_response(handle)
                             local tail = ""
                             for chunk in handle:bodyChunks() do
                               local text = tail .. chunk:getBytes(0, chunk:length())
-                              for _, field in ipairs(fields) do
-                                for n in text:gmatch('"' .. field .. '":%s*(%d+)') do
+                              local keep, from = #text - 15, 1
+                              while true do
+                                local s, e = text:find('"usage":%s*{', from)
+                                if not s then break end
+                                local depth, close = 0, nil
+                                for i = e, #text do
+                                  local c = text:byte(i)
+                                  if c == 123 then depth = depth + 1 elseif c == 125 then depth = depth - 1 end
+                                  if depth == 0 then close = i; break end
+                                end
+                                -- Not whole yet: kept until the next piece.
+                                if not close then keep = math.min(keep, s); break end
+                                local object = text:sub(e, close)
+                                for _, field in ipairs(fields) do
+                                  local n = object:match('"' .. field .. '":%s*(%d+)')
                                   -- Asked for anew each time: what Envoy hands a
                                   -- script is dead once the script has waited
                                   -- for the next piece of the answer.
-                                  handle:streamInfo():dynamicMetadata():set("envoy.filters.http.lua", field, n)
+                                  if n then handle:streamInfo():dynamicMetadata():set("envoy.filters.http.lua", field, n) end
                                 end
+                                from = close + 1
                               end
-                              tail = text:sub(-80)
+                              tail = text:sub(math.max(keep, #text - 4095, 1))
                             end
                           end
                   {{- end }}
