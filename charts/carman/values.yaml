@@ -1486,13 +1486,14 @@ egress:
   # whose path starts with `path` are counted, those that start with one of
   # `open` pass uncounted, and the rest are refused (403); paths are made
   # plain first (dot segments, doubled slashes; an escaped slash is
-  # refused). The counted ones draw on a bucket of `atMost`, filled again
+  # refused), and an upgrade of the connection (a WebSocket) at the counted
+  # path is refused uncounted. The counted ones draw on a bucket of `atMost`, filled again
   # over `every` seconds (a day unless said): with it empty they are
   # refused (429). That is up to twice `atMost` in such a period at worst,
   # and the bucket is full again when the proxy restarts. Each counted
   # request's line in the proxy's log says the answer's `headers` and the
-  # last value of each number named in `usage` that the answer's stream
-  # carried. Not for a host with a credential kept for named agents.
+  # numbers named in `usage`, from the last `usage` object the answer's
+  # stream carried. Not for a host with a credential kept for named agents.
   #   watched:
   #     - host: api.example.com
   #       path: /v1/answers

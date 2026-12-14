@@ -24,8 +24,10 @@ standing in response headers. It left open what only a run can answer:
 6. Does Codex's own sandbox start in an unprivileged pod?
 7. What does a short turn cost?
 
-The owner decided the terms question for his own account (2026-12-12): a
-personal plan, his own sign-in, on his own cluster, in a trial.
+The owner decided the terms question for his own sign-in (2026-12-12): on
+his own cluster, in a trial. The sign-in tried was under a team plan, by
+his decision (2026-12-14); a work plan of that kind is the account a
+standing fallback would use.
 
 ## Decision
 
@@ -35,8 +37,10 @@ CONTEXT`) and nothing in an installation's proxy:
 - **The release is pinned.** `deploy/codex-trial/release` names one tag of
   the Codex CLI (`rust-v0.177.4`) and the digests of its archives;
   `scripts/trial.sh` fetches them, refuses another digest, and lays the
-  binary (and the release's `bwrap`, which Codex's sandbox looks for beside
-  it) over the trial's agent image. Nothing else is installed.
+  binary over the trial's agent image with two more archives of the
+  release that Codex looks for beside itself: `codex-code-mode-host`,
+  through which it runs the model's commands, and `bwrap`, for its
+  sandbox. Nothing else is installed.
 - **The sign-in is the owner's act.** He runs `codex login` on his machine
   with a `CODEX_HOME` of its own (so that it is a sign-in apart from the one
   his Codex there uses) and puts its `auth.json` into a secret of the
@@ -79,16 +83,18 @@ CONTEXT`) and nothing in an installation's proxy:
   credential serves nothing else at the host. Paths are made plain before
   they are matched (dot segments and doubled slashes taken out, percent
   escapes of plain characters undone, an escaped slash refused), so a
-  spelling of the counted path is counted. Counted requests draw on a
+  spelling of the counted path is counted. An upgrade of the connection (a
+  WebSocket) at the counted path is refused and not counted: what would
+  pass inside one would be neither counted nor read. Counted requests draw on a
   bucket of `atMost`, filled again over `every` seconds (Envoy's local rate
   limit, one bucket for the route); with it empty they are refused with
   429. That bounds a period of `every` to twice `atMost` at worst, and the
   bucket is full again when the proxy restarts: a bound for a trial, not a
   budget. Each counted request's line in the log names the answer's
-  `headers` and the last value of each number in `usage` that its stream
-  carried (a Lua filter reads the stream as it passes, keeps nothing back,
-  and is off for the other paths; counted requests are sent on without
-  `accept-encoding` so that the answer is readable). The trial's values
+  `headers` and the numbers named in `usage`, from the last `usage` object
+  its stream carried (a Lua filter reads the stream as it passes, keeps
+  nothing back, and is off for the other paths; counted requests are sent
+  on without `accept-encoding` so that the answer is readable). The trial's values
   give Codex a bucket of 60 requests to the model over 30 days, and open
   only what Codex reads before a turn (the model list and the account's
   settings) and the plan's standing (`/backend-api/wham/usage`): nothing
@@ -108,50 +114,91 @@ CONTEXT`) and nothing in an installation's proxy:
   sign-in; the pod mounts and names no credential and Codex's file there is
   the placeholder before and after; the `AGENTS.md` turn completed, asked
   memory in the shell and wrote the word; the hooks turn completed, and each hook's calls are listed; and
-  the proxy's log has the answered requests with their use and the plan's
-  standing. `renew` first makes the renewal renew.
+  the proxy's log has the answered requests with the plan's standing and
+  their use, which must add up to what Codex said its turns used. `renew`
+  first makes the renewal renew.
   `scripts/check-codex-credential.sh` tries the renewal against a stand-in
   for the sign-in service, with no cluster (in `scripts/test.sh`).
 
 ## What was answered
 
-Codex CLI 0.177.4, in the sandbox, 2026-12-13. "Without a sign-in" means
-the trial as built, the proxy putting a made-up token on the requests.
+Codex CLI 0.177.4, in the sandbox, 2026-12-13 and 2026-12-14. "Without a
+sign-in" means the trial as built, the proxy putting a made-up token on the
+requests; "with the sign-in", a person's sign-in under a team plan, held by
+the trial's proxy. With the sign-in `scripts/check-codex.sh` passed, plain
+and with `renew`: six turns of `codex exec` in all, 23 answered requests to
+the model.
 
-1. **Interception.** Without a sign-in: the plan's backend answers through
-   the proxy. Requests from the pod to `chatgpt.com` end at the proxy's
-   listener and reach the backend with the proxy's headers; the backend
-   answered 401 in its own words ("Could not parse your authentication
-   token"), with no challenge page from the protection in front of it. With
-   the sign-in: PENDING.
+1. **Interception.** The plan's backend answers through the proxy. Requests
+   from the pod to `chatgpt.com` end at the proxy's listener and reach the
+   backend with the proxy's headers. Without a sign-in the backend answered
+   401 in its own words ("Could not parse your authentication token"), with
+   no challenge page from the protection in front of it. With the sign-in
+   it answered every request the watched host passes (200): the model list,
+   the account's settings, and each turn's requests to the model, as a
+   stream. Nothing asked for a signature or refused the client.
 2. **The placeholder.** Codex takes the fabricated `auth.json` for a sign-in
    under a plan: it starts a turn, asks the backend and never tries to
-   renew. Codex's file held the placeholder before and after each run. With
-   analytics and the update check off in `config.toml`, a run asked
+   renew. Codex's file held the placeholder before and after each run. The
+   placeholder must name no account. With an account id in it Codex asks
+   the backend for the person's workspaces before a turn
+   (`/backend-api/wham/accounts/check`) and ends the turn unless that id is
+   one of them ("selected workspace missing from routing discovery"), so a
+   made-up id fails as soon as the sign-in is real; with none Codex does
+   not ask, sends no `ChatGPT-Account-ID`, and the proxy's header names
+   the account. So the pod knows neither the token nor whose plan it is.
+   With analytics and the update check off in `config.toml`, a run asked
    `chatgpt.com` and no other host: the model list
-   (`/backend-api/codex/models`), the account's state
-   (`/backend-api/wham/accounts/check`, without which a turn fails;
-   `/backend-api/wham/settings/user`), and plugins and their MCP server
+   (`/backend-api/codex/models`), the account's settings
+   (`/backend-api/wham/settings/user`), and plugins and their MCP server
    (`/backend-api/ps/...`), which the watched host refuses and Codex does
    without.
-3. **Renewal.** The renewal's logic is tried against a stand-in
-   (`scripts/check-codex-credential.sh`). Against the sign-in service
-   itself, and the token's lifetime: PENDING.
-4. **WebSocket or HTTP.** PENDING.
-5. **The hooks.** Without a sign-in (the events before the model's first
-   answer): `SessionStart` runs both hooks, and the `additionalContext` each
-   prints is in the conversation Codex keeps, unchanged; `UserPromptSubmit`
-   runs both (neither printed anything here); `SessionEnd` runs both, with
-   Codex holding its timeout to 3 s. The fields the hooks read are there
-   under the same names (`session_id`, `cwd`, `hook_event_name`, `source`,
-   `prompt`, `transcript_path`, `model`, `permission_mode`). Codex loads the
+3. **Renewal.** With the sign-in, asked to renew, the renewal made Codex's
+   grant at the sign-in service once: a new access token and a new refresh
+   token came back and were kept, the proxy took the new token within the
+   minute, and the turns after it were answered. An access token lasts ten
+   days, so a renewal that runs when ten minutes are left renews about
+   every ten days, and the trial's did so only when asked. The renewal's
+   logic (taking the sign-in once, a refusal that is final, a failure that
+   is not) is tried against a stand-in (`scripts/check-codex-credential.sh`).
+   Not seen: how long a refresh token that is not used stays good.
+4. **WebSocket or HTTP.** Codex asks for a WebSocket first
+   (`GET /backend-api/codex/responses` with `Upgrade`), seven times over
+   about seven seconds at the start of each `codex exec`, and when all are
+   refused falls back to HTTP for the rest of the session: a `POST` to the
+   same path for each request to the model, answered as a stream of
+   events. The proxy refuses the upgrades (403, not counted) and counts and
+   reads the `POST`s, so through this proxy Codex runs over HTTP, at the
+   price of those seconds a session. A provider of Codex's own configuration
+   with `supports_websockets = false` goes to HTTP at once; that was tried
+   against a stand-in only, not the plan's backend. Letting the WebSocket
+   through was not tried: the proxy would count a connection and read
+   nothing of what passes in it.
+5. **The hooks.** With the sign-in, a turn in which the model ran three
+   commands called both hooks on every event Codex has for it:
+   `SessionStart`, `UserPromptSubmit`, `PreToolUse` and `PostToolUse` (once
+   for each command, the tool named `Bash`), `Stop` and `SessionEnd`. Each
+   call exited 0. The fields the hooks read are there under the same names:
+   `session_id`, `cwd`, `hook_event_name` and `transcript_path` on every
+   event; `model` and `permission_mode` on all but `SessionEnd`; `source`
+   on `SessionStart`; `prompt` on `UserPromptSubmit`; `tool_name`,
+   `tool_input.command` and `tool_use_id` on the tool events, with
+   `tool_response` after; `last_assistant_message` and `stop_hook_active`
+   on `Stop`; `reason` on `SessionEnd`; and a `turn_id` on the events of a
+   turn. The `additionalContext` each hook prints at `SessionStart` is in
+   the conversation Codex keeps, unchanged, and the model used it: it took
+   the word from the memory's own words there without asking `cmem recall`.
+   On the other events neither hook printed anything in these runs, so
+   whether Codex takes what they print there (a message delivered at
+   `PostToolUse`, a `Stop` that is blocked) is not answered. Codex loads the
    `hooks` of the agent's `settings.json` as they are: events it does not
    have (`PostToolUseFailure`, `PostToolBatch`, `StopFailure`) and fields it
    does not know (`asyncRewake`) are passed over without complaint, and the
    listener that waits for messages returns at once, so nothing wakes an
-   idle Codex session. Hooks not managed run only with
-   `--dangerously-bypass-hook-trust`. `PreToolUse`, `PostToolUse` and `Stop`
-   with a model's turn: PENDING.
+   idle Codex session. `SessionEnd` hooks are held to 3 s. Hooks not managed
+   run only with `--dangerously-bypass-hook-trust`.
+   Memory by `AGENTS.md` alone also works: told there how, the model asked
+   `cmem recall`, wrote the word and recorded a note with `cmem note`.
 6. **The sandbox.** It does not start in an unprivileged pod. Codex's Linux
    sandbox is bubblewrap, which needs a user namespace; a pod with no
    capabilities, no new privileges and the runtime's default seccomp
@@ -161,7 +208,20 @@ the trial as built, the proxy putting a made-up token on the requests.
    `--dangerously-bypass-approvals-and-sandbox`, the pod being the boundary
    as it is today, and its automatic review of commands
    (`--approve-for-me`), which needs the sandbox, is not available there.
-7. **The costs.** PENDING.
+   Apart from the sandbox, Codex runs the model's commands through a second
+   program of the release (`codex-code-mode-host`); without it beside the
+   binary a turn completes but no command runs.
+7. **The costs.** A short turn (find a word in memory, write a file, record
+   a note: three or four commands) was three to five requests to the model
+   and took about half a minute. Each request carried about 13 000 tokens
+   in (Codex's own instructions and tools; the hooks' text at the start
+   adds some 800), nine tenths of them read from the cache after the
+   first, and some 40 to 70 tokens out, with reasoning effort low. The six
+   turns together: 23 requests, 305 000 tokens in (278 000 of them cached),
+   1 400 out. The plan's standing, which every answer carries
+   (`x-codex-primary-used-percent` and its fellows), went from 0% to 1% of
+   the five-hour window and stayed at 0% of the week's. The proxy's numbers
+   for each run equal what Codex itself said its turns used.
 
 ## What this does not settle
 
@@ -169,9 +229,16 @@ the trial as built, the proxy putting a made-up token on the requests.
   dispatcher's log, not budgeted and not paced: `egress.watched` is a cap
   and a line of the proxy's log. The meter's second provider is the next
   slice, and `egress.watched` can go when it is built.
-- Codex as a session's harness: the supervisor, resume, the hook adapters
-  for the outputs listed above as refused.
-- The terms for anything but one owner's own account in a trial.
+- Codex as a session's harness: the supervisor, resume, and what Codex
+  does with a hook's output on the events after `SessionStart`, which
+  today's hooks did not print on here.
+- WebSocket through the proxy, or Codex told to do without it: each
+  session spends some seven seconds asking first.
+- The terms for anything but one owner's own sign-in in a trial.
+- What reaches the provider. A turn sends the model the prompt, the
+  instructions, the hooks' text and what the commands print; under a plan
+  that is another organisation's to see, a standing use needs a rule for
+  what may be in them.
 - Whether the backend keeps answering a client that is not Codex's own; a
   signing identity for requests (`use_agent_identity`, off in this release)
   would end header injection if it became required. The check is the alarm.
