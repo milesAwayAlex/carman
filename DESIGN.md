@@ -532,7 +532,8 @@ lines, and a tool of the first harness's (`Bash`) becomes a call of the
 tool the request offers Codex. `dispatcher stand-in try --harness codex`
 has a real Codex complete a scripted turn against it, and
 `scripts/check-stand-in.sh` with `HARNESS=codex` runs that in a trial; its
-comparison with the backend waits on the meter's second provider (A5).
+comparison with the backend runs through the installation's meter for
+trials, which knows the second provider (A5).
 
 ### Another harness under its plan, in a trial (ADR 0147, proposed)
 
@@ -546,15 +547,14 @@ their own machine and puts the sign-in into a secret; only the renewal
 beside the trial's proxy mounts it (`codex-credential`: it takes the
 sign-in once, renews with the grant Codex makes, keeps the refresh token
 that comes back, and is the only one that does). The pod is given a
-sign-in that is a placeholder and names no account, and the proxy's
-credentials for the plan's host put the token and the account's id on
-each request. Because the
-meter knows one API, the proxy itself holds and records such a host
-(`egress.watched`): the host is closed but for the paths named, the
-counted ones draw on a bucket filled again over a period, an upgrade to a
-WebSocket there is refused (Codex then asks over HTTP), and each one's
-line of the log has the answer's standing headers and the use its stream
-carried. A job runs `codex exec` with memory by `AGENTS.md`, then
+sign-in that is a placeholder and names no account, and the trial's
+meter puts the token and the account's id on each request, as an
+installation's does (`egress.codex`; slice A5, below). Before the meter
+knew the second provider the proxy itself held and recorded such a host
+(`egress.watched`, gone with A5): the host closed but for the paths
+named, the counted ones drawing on a bucket, an upgrade to a WebSocket
+refused (Codex then asks over HTTP), the standing headers and the use in
+the log. A job runs `codex exec` with memory by `AGENTS.md`, then
 with today's two hooks unchanged, each call recorded. What this answered,
 with a sign-in under a team plan, is in the ADR; the meter's second provider and Codex as a session's
 harness are later slices.
@@ -566,13 +566,13 @@ renewal `codex` (`deploy/agent/codex-credential`, in the agent image), the
 one refresher, which takes a person's sign-in once from a secret mounted in
 its container alone (a renewal's `seed`, optional so that the proxy starts
 first) and keeps and renews it on the renewals' volume; the token and the
-account's id on every request to the plan's host; and the host watched
-until the meter knows the provider: the model counted against a bucket,
-the model list open, the account's settings answered by the proxy itself
-with `{}` (a watched host's `answered`: the real answer names the person),
-the plan's usage and every other path refused (it names the person, the
-account and the plan), and the plan's kind taken off every answer
-(`strip`). `account` is a label of the installation's for the records. A
+account's id on every request to the plan's host, put on by the meter
+(slice A5, below; until it, the proxy held and bounded the host itself as
+`egress.watched`, which is gone): the model counted, the model list open,
+the account's settings answered with `{}` (the real answer names the
+person), the plan's usage and every other path refused (it names the
+person, the account and the plan), and the plan's kind taken off every
+answer. `account` is a label of the installation's for the records. A
 pod holds the image's placeholder (`/usr/local/lib/codex/auth.json`),
 which names no account, and fetches the pinned release with `codex-fetch`
 until the image carries it (slice B1). `codex-check`, an agent's job on a
@@ -585,6 +585,47 @@ sign-in is taken over once, by ADR 0147's steps with the trial disarmed
 rather than taken down until the installation has renewed it; the
 renewal takes a seed only newer than what it keeps, and renews two days
 before the token runs out.
+
+### The meter's second provider (ADR 0148, slice A5)
+
+With `egress.codex` the proxy ends TLS for the plan's host as it does for
+the model's API and hands every request to the meter, at a socket of its
+own (`/run/meter/codex.sock`), with the caller's address; the meter
+(`internal/dispatch/meter`, `Codex`, beside the first provider's `Proxy`,
+which is unchanged) knows the caller by its pod and refuses one that is no
+agent's, and passes: a turn (`POST /backend-api/codex/responses`),
+counted; the model list; the account's settings, which it answers itself
+with `{}`; the plan's standing (`/backend-api/wham/usage`) to the reading
+job's pod alone, cut to its windows. Everything else, a path in another
+spelling, a request compressed (the image's Codex sends plain), an agent
+over its limit at the proxy (ADR 0064) and a request that names a session
+another agent named first are refused with a 403 whose code
+(`inference_hook_denied`) Codex takes as final, showing the meter's words;
+an upgrade to a WebSocket is refused with 426, on which Codex asks over
+HTTP at once (no setting of Codex's skips the WebSocket on the plan's
+built-in provider). It puts on the token and the account's id the renewal
+writes (read again when the renewal replaces them), takes the plan's kind
+off every answer and off the plan's own refusal, which otherwise passes as
+the backend said it (429 `usage_limit_reached`) and is a reading. The use
+is read from the stream's `response.completed` (or its incomplete or failed
+end; an answer cut before it is counted from what came) and recorded in the
+first provider's names, so that a budget means the same number on either
+harness: the input not cached as `input_tokens`, the cached as
+`cache_read_input_tokens` (weight 0.1), the output, reasoning included, as
+`output_tokens` (weight 5), the reasoning beside it; under the model that
+answered and with `provider: codex` on the `model.usage` record. The
+standing headers (`x-codex-primary-*`, `x-codex-secondary-*`: used percent,
+window's minutes, reset) are `usage.observed` readings with the provider
+and the account's label, a window named by its length (300 minutes
+`five_hour`, 10 080 `seven_day`, another `N_minutes`). What plans for the
+first provider (the plan, the limits, the accounts, the bindings, the
+standing `dispatch status` prints) reads none of the second's records until
+planning per provider (slice C6); budgets, task budgets and the meter for
+trials count both. The meter for trials hands requests under
+`/backend-api/` to the second provider, under the same trial limits. A
+model of the second provider is priced by the installation's own price
+table, else as the dearest it names of that provider, else the dearest
+known (`limits.PriceOfProvider`).
 
 ### Two harnesses at parity (ADR 0148, proposed)
 
