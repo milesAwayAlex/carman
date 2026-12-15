@@ -1856,6 +1856,11 @@ pt="$(mktemp -d)"
 ptfail() { echo "the check matrix (scripts/check-parity.sh): $1" >&2; rm -rf "$pt"; exit 1; }
 mkdir -p "$pt/bin" "$pt/checks"
 for c in kubectl helm buildctl; do printf '#!/bin/sh\necho "%s $*" >> "%s/touched"\nexit 1\n' "$c" "$pt" > "$pt/bin/$c"; done
+# helm template renders the chart and touches no cluster (check-backup-copy
+# reads the backup's commands so): the real helm's, where there is one.
+if realhelm="$(command -v helm)"; then
+    printf '#!/bin/sh\n[ "$1" = template ] && exec "%s" "$@"\necho "helm $*" >> "%s/touched"\nexit 1\n' "$realhelm" "$pt" > "$pt/bin/helm"
+fi
 chmod +x "$pt/bin/"*
 listed="$(scripts/check-parity.sh --list)" || ptfail "--list did not list the matrix"
 for f in scripts/check-*.sh scripts/bench-transfer.sh scripts/stream.sh scripts/consolidate.sh scripts/bench-stream.sh; do
