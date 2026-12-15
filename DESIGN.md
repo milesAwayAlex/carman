@@ -2171,6 +2171,36 @@ already, unless the owner names it. A task that ran on the strongest
 model keeps `ran_strong` when it goes below it, and the counts of work
 on that model count it still.
 
+The fallback by rule (ADR 0148, decision 12, slice C8): a tier may name
+the tier that takes its work when its provider refuses (`tiers.NAME.else`,
+another tier on the other harness; the render and the dispatcher refuse
+anything else). An else is the owner's word for that tier, and the only
+thing that makes the rule send work anywhere. Each minute, before Revive,
+the session runner moves (`MoveByRule`: a move as above, made by
+`dispatcher`, which may name the strongest's tier and move a decision
+child as the owner may, and whose moves count toward the hand-overs' cap)
+an open task of such a tier whose live session's last turn failed and is
+not in a turn again, where either every account of its provider refuses
+the tier's model past that session's next wake (the wake Revive would make
+for the failed turn, were no limit holding it), or its turns were cut by
+errors of the model's API (`turn_cut`: Codex's code, the first harness's
+result beginning `API Error`; not a limit) as many times as Revive tries,
+so that it is moved where Revive would escalate it. A new task's first
+session starts on the else while its tier's provider refuses
+(`StartOnElse`, `lifecycle.task.fallback`; its tier is the one asked, else
+its agent's). Nothing is sent where the else's provider refuses too, nor
+for a routine's task or an owner's conversation; what the records refuse
+(the agent's pods do not run the else's harness, the cap) is recorded once
+as `fallback.held`, and the work stays where it was. Each act is on the
+task's record and the owner told in a line. What refuses is read as the
+queue's holds read it: for the first provider, every account the log knows
+where it knows two or more (else the one held), each refusing by its
+latest reading of the model, or a refusal of a window every model shares
+with no answer after it, until a time to come and not answered on extra
+usage; an account with no reading of it answers. For Codex, its plan's
+latest reading. Back is a hand-over or a move by hand: nothing moves work
+back when the refusal ends.
+
 ### The owner's conversations (ADR 0118, proposed)
 
 An agent whose entry says `lifecycle: attended` runs as `sessions` does,
