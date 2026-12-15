@@ -134,10 +134,11 @@ rm -f "$values"
 
 owner() { scripts/trial.sh "$context" deploy dispatch "$@"; }
 events() { owner log --type "$1" --last 100; }
+mark=0
 await() {  # TYPE WORDS... : the latest event of the type with every one of the words
     local type="$1" out; shift
     for _ in $(seq 60); do
-        out="$(events "$type" 2>/dev/null || true)"
+        out="$(events "$type" 2>/dev/null | awk -v n="$mark" '$1 > n' || true)"
         for w in "$@"; do out="$(grep -F -- "$w" <<<"$out" || true)"; done
         [ -z "$out" ] || { tail -1 <<<"$out"; return 0; }
         sleep 2
@@ -147,6 +148,10 @@ $(owner log --last 40 | cut -c1-300)"
 }
 field() { sed -n "s/.*\"$1\":\"\\([^\"]*\\)\".*/\\1/p" <<<"$2"; }
 
+# What a trial kept from an earlier run logged is not this run's: the
+# events read are those after this mark.
+mark="$(owner log --last 1 2>/dev/null | awk '{print $1; exit}')"
+mark="${mark:-0}"
 # The owner tells asker; asker's run sends, with its own command.
 owner send asker 'Do it.
 stand-in: use Bash {"command":"dispatcher send answerer from-asker-to-answerer"}' >/dev/null
@@ -169,8 +174,7 @@ step "the answer reached asker: $(sed -n 's/.*\("how":"[a-z]*"\).*/\1/p' <<<"$ba
 # so the two would answer each other for ever: the dispatcher ends an
 # exchange at its sixth answer.
 for _ in $(seq 60); do owner status | grep -q '^running: 0' && break; sleep 3; done
-since="$(awk '{print $1; exit}' <<<"$asked")"
-between="$(events message.sent | awk -v n="$since" '$1 > n' | grep '"to":"session/' | grep -cE '"agent":"(asker|answerer)"' || true)"
+between="$(events message.sent | awk -v n="$mark" '$1 > n' | grep '"to":"session/' | grep -cE '"agent":"(asker|answerer)"' || true)"
 [ "$between" -le 6 ] || die "the two agents' exchange went on to $between answers"
 step "left to answer each other, the two stopped after $between answers: the dispatcher ends an exchange at six"
 
