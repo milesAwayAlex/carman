@@ -553,7 +553,11 @@ meter gets a second upstream with a provider (paths, use, standing,
 refusals), accounts and readings say their provider, and planning and
 the queue's hold reckon per provider. One agent image carries both
 harnesses, Codex pinned. Codex's sandbox does not start in an
-unprivileged pod, so restricted agents are held there by a managed
+unprivileged pod (nor in one with a user namespace of its own: what it
+lacks is five system calls the runtime's default seccomp profile
+refuses, ADR new-sandbox-in-pod, proposed, which changes no pod;
+`scripts/check-codex-sandbox.sh CONTEXT` holds a cluster to that
+answer), so restricted agents are held there by a managed
 `PreToolUse` hook that reads the same rules, and an entry in auto mode
 does not start on Codex until the sandbox does, unless its entry
 releases that tier to bypass (`permissionModeFor`). A task crosses harnesses by a hand-over

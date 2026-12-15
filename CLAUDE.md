@@ -627,6 +627,16 @@ Built so far:
   where no sign-in is; `scripts/check-codex-credential.sh` tries the renewal
   against a stand-in, with no cluster. Nothing of it is on in an
   installation.
+- Codex's sandbox in a pod (ADR new-sandbox-in-pod, proposed): an
+  experiment with a written answer, and no setting of the chart.
+  `scripts/check-codex-sandbox.sh CONTEXT` makes a trial's agent pod again
+  with each security setting tried (a user namespace of its own, `/proc`
+  unmasked, no seccomp profile) and runs `codex sandbox` in each, with no
+  model and no sign-in; where a pod has no profile,
+  `deploy/codex-trial/codex-seccomp` lays the runtime's default profile by
+  hand with a few calls more, to say which the sandbox needs. It fails
+  where the answer no longer holds (the sandbox starts in a pod as the
+  platform makes it); `--no-cluster` is its part in `scripts/test.sh`.
 
 - Triggers (ADR 0063, proposed): `dispatcher.rules` start a task of a
   class when an event of a kind is in the log (`internal/dispatch/trigger`):

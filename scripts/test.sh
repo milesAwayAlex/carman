@@ -1406,6 +1406,15 @@ if command -v python3 >/dev/null; then
 else
     skip "the Codex trial's renewal (scripts/check-codex-credential.sh): no python3"
 fi
+# Codex's sandbox in a pod (R9, ADR new-sandbox-in-pod): the pods the
+# check makes are the agent's pod with one case's settings changed and no
+# other, and the default seccomp profile laid by hand refuses what the
+# runtime's does; against made-up inputs, no cluster.
+if command -v python3 >/dev/null; then
+    scripts/check-codex-sandbox.sh --no-cluster
+else
+    skip "Codex's sandbox in a pod (scripts/check-codex-sandbox.sh --no-cluster): no python3"
+fi
 # kubectl's JSON for several objects (a client dry run's), read the same
 # whichever way its version prints them: one List, or the objects one
 # after another (scripts/kube-list.py, which check-dispatcher-admission.sh

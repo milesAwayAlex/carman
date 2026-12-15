@@ -140,15 +140,15 @@ TRIAL_CODEX=1 TRIAL_PROXY=1 TRIAL_MODEL="" TRIAL_CODEX_AUTH="${pre}no-sign-in" T
 "${kube[@]}" delete pods -l "trial=$name,codex-sandbox" --ignore-not-found --wait=true --timeout=120s >/dev/null
 made="$("${kube[@]}" get "cronjob/${pre}agent-codex" -o json | pods "$pre")"
 cases="$(python3 -I -c 'import json,sys; print(" ".join(p["metadata"]["labels"]["codex-sandbox"] for p in json.load(sys.stdin)["items"]))' <<<"$made")"
-# Each pod by itself: one the cluster refuses is said, and the rest are tried.
-declare -A refused=()
+# One pod at a time, so that the namespace's quota is asked for one: a pod
+# the cluster refuses is said, and the rest are tried.
+declare -A refused=() out=()
 for case in $cases; do
     one="$(python3 -I -c 'import json,sys; print(json.dumps(next(p for p in json.load(sys.stdin)["items"] if p["metadata"]["labels"]["codex-sandbox"] == sys.argv[1])))' "$case" <<<"$made")"
-    said="$("${kube[@]}" apply -f - <<<"$one" 2>&1 >/dev/null)" || refused[$case]="$(tr '\n' ' ' <<<"$said" | sed 's/.*is forbidden: //' | cut -c1-240)"
-done
-declare -A out=()
-for case in $cases; do
-    [ -z "${refused[$case]:-}" ] || continue
+    if ! said="$("${kube[@]}" apply -f - <<<"$one" 2>&1 >/dev/null)"; then
+        refused[$case]="$(tr '\n' ' ' <<<"$said" | sed 's/.*is forbidden: //' | cut -c1-240)"
+        continue
+    fi
     phase=""
     for _ in $(seq 100); do
         phase="$("${kube[@]}" get "pod/${pre}sandbox-$case" -o 'jsonpath={.status.phase}')"
@@ -159,6 +159,7 @@ for case in $cases; do
         Succeeded|Failed) out[$case]="$("${kube[@]}" logs "pod/${pre}sandbox-$case" --tail=-1 | grep '^codex-trial: ' || true)" ;;
         *) refused[$case]="the pod did not run ($phase): $("${kube[@]}" get events --field-selector "involvedObject.name=${pre}sandbox-$case" -o 'jsonpath={range .items[*]}{.reason}: {.message}{"\n"}{end}' | tail -1 | cut -c1-240)" ;;
     esac
+    "${kube[@]}" delete "pod/${pre}sandbox-$case" --ignore-not-found --wait=true --timeout=120s >/dev/null
 done
 said() { grep -F -- "codex-trial: $2: " <<<"${out[$1]:-}" | sed "s/^codex-trial: $2: //" || true; }
 has() { grep -qF -- "$2" <<<"$1" || die "expected \"$2\" in:
@@ -233,5 +234,4 @@ else
         step "the least it needs of the profile, by the default's rules laid by hand in $case: five calls more (unshare, a clone that makes a namespace, mount, umount2, pivot_root), each of them needed; what CAP_SYS_ADMIN would add is not enough ($(sed -n 's/^default-and-sys-admin started=no said //p' <<<"$least" | cut -c1-60))"
     fi
 fi
-"${kube[@]}" delete pods -l "trial=$name,codex-sandbox" --ignore-not-found --wait=false >/dev/null
 echo "Codex's sandbox does not start in a pod as the platform makes it, in the trial $name; ADR new-sandbox-in-pod says what follows. Take the trial down with: scripts/trial.sh $context down"
