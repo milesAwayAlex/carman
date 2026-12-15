@@ -1301,3 +1301,29 @@ func TestReconcileDoesNotTellTwiceOnAStoreError(t *testing.T) {
 		t.Errorf("told %d times: %q", len(told), told)
 	}
 }
+
+// TestM8ASessionsProfileSaysItsHarness (ADR 0148, decision 1): a session's
+// profile says the kind of harness it runs (harness_name), its task's, else
+// its tier's, the first harness where nothing names one; one on Codex is
+// not started, with the seam's reason.
+func TestM8ASessionsProfileSaysItsHarness(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	c := asList(kube.Dig(h.api.cronjobs["agent-builder"], "spec", "jobTemplate", "spec", "template", "spec", "containers"))[0].(map[string]any)
+	c["env"] = append(asList(c["env"]), map[string]any{"name": "AGENT_TIER", "value": "work"},
+		map[string]any{"name": "AGENT_TIERS", "value": `{"work":{"model":"claude-opus-5-5","effort":"high"},"work-codex":{"model":"gpt-6.3-astra","harness":"codex"}}`})
+	for _, task := range []Task{{}, {HarnessName: "claude", TierAsked: "work", Model: "claude-opus-5-5"}, {Model: "claude-sonnet-5-5"}} {
+		if p, err := h.runner.freeze(ctx, "agent-builder", task); err != nil || p.HarnessName != "claude" {
+			t.Errorf("%+v: %+v %v", task, p, err)
+		}
+	}
+	for _, task := range []Task{{HarnessName: "codex"}, {TierAsked: "work-codex", Model: "gpt-6.3-astra"}} {
+		if _, err := h.runner.freeze(ctx, "agent-builder", task); err == nil || !strings.Contains(err.Error(), "harness codex: sessions of tasks") {
+			t.Errorf("%+v: %v", task, err)
+		}
+	}
+	// No tiers in the template: the first harness.
+	if p, _ := newHarness(t).runner.freeze(ctx, "agent-builder", Task{}); p.HarnessName != "claude" {
+		t.Errorf("no tiers: %+v", p)
+	}
+}

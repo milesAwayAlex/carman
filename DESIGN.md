@@ -578,7 +578,7 @@ before the token runs out.
 
 ### Two harnesses at parity (ADR 0148, proposed)
 
-A design and a plan of slices, nothing built. The harness is a property
+A design and a plan of slices; slice A1 is built (below). The harness is a property
 of a tier (`tiers.NAME.harness`: `claude` where unset, or `codex`), so
 that every place that takes a tier's name (an agent's model, a ladder's
 rung, a queue item, `dispatcher task create --tier`) takes Codex with no
@@ -617,6 +617,29 @@ with a Codex arm (M8), and a fixed set of an installation's past tasks
 by kind, scored against the tier's present model, cost reckoned in
 list-price dollars for a successful task and, where they can be
 measured, in points of the plan's windows.
+
+Built (slice A1): `tiers.NAME.harness` in the chart and
+`internal/modeltier`, a tier's name starting with no vendor's model
+prefix and its effort one its harness takes; a Codex tier needs the
+installation's Codex account (`egress.codex.enabled`). `internal/harness`
+holds the kinds, the efforts, decision 9's table of modes (with the
+effective mode, the chart's default where an entry names none) and the
+list of the kinds of start not built on Codex, in a file the chart reads
+too (`files/harness.json`, held equal by a test), so that the render
+refuses a Codex tier wherever the definition would start one (an agent's
+model or ladder, the dreamer's, the queue's) and the dispatcher refuses
+a task (by `--tier`, a tier's name as its model, or a child) and a queue
+item on one, and `cmem routine` a run, each with the list's reason
+(`harness codex: ... (until slice ... of ADR 0148)`); nothing falls back
+to the first harness. Tasks, items, sessions' profiles and runs record
+`harness_name` (claude until later slices); a child inherits its
+parent's as it was made. `permissionModeFor: {TIER: bypassPermissions}`
+on an entry is checked (a defined tier, that one value). Hard is the
+strongest tier's model: `DISPATCHER_STRONGEST` is `queue.strongest`,
+else the tier `hard`, given whether or not the queue runs, and a
+strongest that is no tier and no tier's model fails the render; no
+family's word makes a model hard. `scripts/check-tier-harness.sh
+CONTEXT` tries it in a trial.
 
 ### Triggers (ADR 0063, proposed)
 

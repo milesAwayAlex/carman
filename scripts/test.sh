@@ -49,7 +49,7 @@ if [ -n "$unformatted" ]; then
 fi
 # The chart and the agent image are deployed under names an installation
 # chooses (scripts/chart-export.sh): only Chart.yaml may say this project's.
-named="$(grep -rli carman charts/carman/templates charts/carman/values.yaml deploy/agent deploy/dispatcher deploy/Dockerfile || true)"
+named="$(grep -rli carman charts/carman/templates charts/carman/files charts/carman/values.yaml deploy/agent deploy/dispatcher deploy/Dockerfile || true)"
 if [ -n "$named" ]; then
     echo "These name the project, and what runs in a cluster must not:" >&2
     echo "$named" >&2
@@ -1161,6 +1161,53 @@ if command -v helm >/dev/null; then
     for bad in 'tiers.Work.model=m' 'tiers.claude-x.model=m' 'tiers.work.effort=huge' 'tiers.work.model=hard' 'tiers.work.size=big'; do
         if "${all[@]}" --set "$bad" >/dev/null 2>&1; then echo "the chart takes a tier that is not one: $bad" >&2; exit 1; fi
     done
+    # The harness of a tier (ADR 0148, decision 1; M8): claude where
+    # unset, or codex with the installation's Codex account; the names'
+    # rule and each harness's efforts; a Codex tier refused at the render
+    # wherever it would start a kind not built, by the seam's list, with
+    # its reason; permissionModeFor names tiers and says bypassPermissions
+    # (decision 9); the strongest is a tier or a tier's model, given to the
+    # dispatcher whether or not the queue runs.
+    cx=(--set egress.codex.enabled=true --set-json 'tiers.work-codex={"model":"gpt-6.3-astra","effort":"ultra","harness":"codex"}')
+    refused() {  # WORDS ARGS...: the render fails, saying WORDS
+        local words="$1" err; shift
+        if err="$("${all[@]}" --set dispatcher.enabled=true "$@" 2>&1 >/dev/null)"; then echo "the chart renders what it should refuse ($words): $*" >&2; exit 1; fi
+        grep -qF -- "$words" <<<"$err" || { echo "the chart refuses $* without saying \"$words\": $err" >&2; exit 1; }
+    }
+    plain="$("${all[@]}" --set dispatcher.enabled=true)"
+    ! grep -A1 -E 'name: (AGENT|DISPATCHER)_TIERS$' <<<"$plain" | grep -q harness || { echo "an installation with no tier naming a harness renders one" >&2; exit 1; }
+    grep -A1 'name: DISPATCHER_STRONGEST$' <<<"$plain" | grep -q 'value: "hard"' || { echo "the dispatcher is not told the strongest is the tier hard where the queue names none" >&2; exit 1; }
+    "${all[@]}" --set dispatcher.enabled=true "${cx[@]}" | grep -A1 'name: DISPATCHER_TIERS$' | grep -qF '\"work-codex\":{\"effort\":\"ultra\",\"harness\":\"codex\",\"model\":\"gpt-6.3-astra\"}' ||
+        { echo "a Codex tier does not reach the dispatcher with its harness" >&2; exit 1; }
+    refused "no Codex account" --set-json 'tiers.work-codex={"model":"gpt-6.3-astra","harness":"codex"}'
+    refused "none of claude-, gpt-, codex- first" --set tiers.gpt-work.model=m
+    refused "none of claude-, gpt-, codex- first" --set egress.codex.enabled=true --set tiers.codex-work.model=m --set tiers.codex-work.harness=codex
+    refused 'harness "openai" is not one of claude, codex' --set tiers.work.harness=openai
+    refused 'effort "ultra" is not one the claude harness takes' --set tiers.work.effort=ultra
+    refused 'effort "minimal" is not one the codex harness takes' "${cx[@]}" --set tiers.work-codex.effort=minimal
+    refused "standing sessions are not built yet (until slice C2" "${cx[@]}" --set-json 'agents=[{"name":"s","interactive":true,"model":"work-codex"}]'
+    refused "sessions of tasks, and queue items' tasks, are not built yet" "${cx[@]}" --set-json 'agents=[{"name":"l","lifecycle":"sessions","tools":"all","models":["work-codex"]}]'
+    refused "sessions of tasks, and queue items' tasks, are not built yet" "${cx[@]}" --set-json 'agents=[{"name":"a","lifecycle":"attended","tools":"all","models":["work-codex"]}]'
+    refused "jobs' runs, message runs and ladders' rungs are not built yet (until slice B4" "${cx[@]}" --set-json 'agents=[{"name":"j","routines":["x"],"tools":"all","models":["work","work-codex"]}]'
+    refused "dreamer: work-codex is a tier of harness codex" "${cx[@]}" --set-json 'dreamer.modelsFor={"consolidate":["work-codex"]}'
+    refused "dispatcher.queue: work-codex is a tier of harness codex" "${cx[@]}" --set dispatcher.queue.model=work-codex
+    refused "the strongest (dispatcher.queue.strongest, else the tier hard): hard is a tier of harness codex" "${cx[@]}" --set tiers.hard.harness=codex --set tiers.hard.model=gpt-6.3-astra
+    refused "the model of work-codex" "${cx[@]}" --set tiers.hard=null --set dispatcher.queue.strongest=gpt-6.3-astra
+    refused "standing sessions are not built yet" "${cx[@]}" --set-json 'agents=[{"name":"s","interactive":true,"models":["work-codex"]}]'
+    "${all[@]}" "${cx[@]}" --set-json 'egress.model.trials.models=["work-codex"]' >/dev/null || { echo "the trials' models do not take a Codex tier" >&2; exit 1; }
+    refused 'permissionModeFor names "nope", which is no tier' --set-json 'agents=[{"name":"s","interactive":true,"permissionModeFor":{"nope":"bypassPermissions"}}]'
+    refused "its only value is bypassPermissions" "${cx[@]}" --set-json 'agents=[{"name":"s","interactive":true,"permissionModeFor":{"work-codex":"auto"}}]'
+    refused "permissionModeFor is {TIER: bypassPermissions}" --set-json 'agents=[{"name":"s","interactive":true,"permissionModeFor":"bypassPermissions"}]'
+    "${all[@]}" "${cx[@]}" --set-json 'agents=[{"name":"s","interactive":true,"model":"work","permissionModeFor":{"work-codex":"bypassPermissions"}},{"name":"j","routines":["x"],"permissionModeFor":{"work":"bypassPermissions"}}]' >/dev/null ||
+        { echo "an entry's permissionModeFor of a tier is refused" >&2; exit 1; }
+    refused 'dispatcher.queue.strongest: "nothing" is no tier and no tier'"'"'s model' --set dispatcher.queue.strongest=nothing
+    for same in 'claude-fable-5-2[1m]' claude-fable-5-2-20261201; do
+        "${all[@]}" --set dispatcher.enabled=true --set "dispatcher.queue.strongest=$same" >/dev/null || { echo "a strongest that is a tier's model as the dispatcher compares models is refused: $same" >&2; exit 1; }
+    done
+    refused "the installation names no strongest" --set tiers.hard=null --set-json 'agents=[{"name":"l","lifecycle":"sessions","tools":"all","hardChildren":1}]'
+    strong="$("${all[@]}" --set dispatcher.enabled=true --set dispatcher.queue.strongest=claude-fable-5-2)" && grep -A1 'name: DISPATCHER_STRONGEST$' <<<"$strong" | grep -q 'value: "claude-fable-5-2"' ||
+        { echo "a strongest that is a tier's model is not given to the dispatcher" >&2; exit 1; }
+    "${all[@]}" --set dispatcher.enabled=true --set tiers.hard=null | grep -q 'name: DISPATCHER_STRONGEST$' && { echo "a strongest is said where there is no tier hard and the queue names none" >&2; exit 1; }
     # Tools withheld (ADR 0084): named once,
     # in every pod that starts a harness (a job with every tool, a restricted
     # one, a standing pod, the notice and usage jobs, the dreamer); none
@@ -1178,10 +1225,10 @@ if command -v helm >/dev/null; then
     if "${all[@]}" --set agent.deniedTools=Publish >/dev/null 2>&1; then echo "the chart takes agent.deniedTools that is not a list" >&2; exit 1; fi
     # The queue (ADR 0079): off unless said; on, the
     # dispatcher is told its agent and models, and an agent that takes no
-    # messages is refused.
+    # messages is refused. Its strongest is a tier or a tier's model (ADR 0148).
     ! "${render[@]}" | grep -q DISPATCHER_QUEUE || { echo "the chart turns the queue on by itself" >&2; exit 1; }
-    "${render[@]}" --set-json 'agents=[{"name":"b","takesMessages":true}]' --set-json 'dispatcher.queue={"enabled":true,"agent":"b","model":"plain","strongest":"strong"}' |
-        grep -F '{\"agent\":\"b\",\"agents\":[\"b\"],\"model\":\"plain\",\"running\":1,\"strongest\":\"strong\",\"strongestEffort\":\"\"}' >/dev/null || { echo "the chart does not hand the dispatcher the queue's settings" >&2; exit 1; }
+    "${render[@]}" --set-json 'agents=[{"name":"b","takesMessages":true}]' --set-json 'dispatcher.queue={"enabled":true,"agent":"b","model":"plain","strongest":"claude-fable-5-2"}' |
+        grep -F '{\"agent\":\"b\",\"agents\":[\"b\"],\"model\":\"plain\",\"running\":1,\"strongest\":\"claude-fable-5-2\",\"strongestEffort\":\"\"}' >/dev/null || { echo "the chart does not hand the dispatcher the queue's settings" >&2; exit 1; }
     if "${render[@]}" --set-json 'agents=[{"name":"b","routines":["x"]}]' --set-json 'dispatcher.queue={"enabled":true,"agent":"b"}' >/dev/null 2>&1; then
         echo "the chart gives the queue an agent that takes no messages" >&2; exit 1
     fi

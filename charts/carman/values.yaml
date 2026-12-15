@@ -496,6 +496,21 @@ dispatcher:
 # --model, child-harness) a model is named. A model named directly works
 # as before.
 # Runs and tasks record the tier asked and the tier that answered.
+# A tier names its harness (ADR 0148, decision 1): `harness: claude`
+# where unset, or `harness: codex`, which needs the installation's Codex
+# account (egress.codex.enabled); nothing else names a harness, and a
+# model named directly runs on the first harness. Its effort is a word its
+# harness takes (Codex's: low, medium, high, xhigh, max, ultra,
+# persistent), and its name starts with no model prefix (claude-, gpt-,
+# codex-). A Codex tier is named, by convention, for its kind
+# (check-codex, scoped-codex, work-codex, hard-codex):
+#   work-codex: {model: MODEL, effort: high, harness: codex}
+# Until the slices of ADR 0148 build each kind of start on Codex, the
+# render refuses a Codex tier wherever it would start one (an agent's
+# model or ladder, the dreamer's, the queue's), and the dispatcher a task
+# or an item on one, each with its reason (files/harness.json).
+# The strongest is queue.strongest, else the tier hard: a tier, or a
+# tier's model; an item or a child is hard when it names its model.
 #   check   probes, plumbing checks, yes-or-no lookups
 #   scoped  searches, reads, mechanical edits, a review of one surface
 #   work    all work, scheduled or not, unless its kind says otherwise
@@ -1662,6 +1677,12 @@ egress:
 #                                     # scripts/deploy.sh CONTEXT agent attach desk
 #       storage: 20Gi                 # its home, which outlives the pod
 #       permissionMode: auto          # how the harness treats what it is about to do
+#       permissionModeFor: {work-codex: bypassPermissions}
+#                                     # its sessions on that tier run in bypass though its
+#                                     # mode is auto, where the tier's harness cannot give
+#                                     # auto (Codex, until its sandbox starts in a pod: ADR
+#                                     # 0148, decision 9). Keyed by a tier; the only value;
+#                                     # the owner's to set, none as shipped. Any entry.
 #       model: claude-sonnet-5-5      # the model its sessions start on, unless a session was opened
 #                                     # with one of its own (agent-open --model). Given to the
 #                                     # harness at every start, so it stands above what the harness
