@@ -71,8 +71,39 @@ func ChildMode(k Kind, tier string, p Pod) (string, error) {
 	if err := Refused(k, ChildHarness); err != nil {
 		return "", err
 	}
+	return startMode(k, tier, p, "child")
+}
+
+// JobMode is the mode a job's own run on the tier named runs in on
+// harness k from its pod (a routine's attempt, a ladder's rung, a message
+// run; decision 11), or why it is refused: on Codex, refused while a job
+// is not built there, then as ChildMode reckons it (a deny rule until
+// B5, a restricted job until C4, and its routine until C7, auto not
+// released until A7, a mode that asks a person until a later record);
+// bypass otherwise. routine says it is a routine's run (cmem routine),
+// not a message run.
+func JobMode(k Kind, tier string, p Pod, routine bool) (string, error) {
+	if k == Claude {
+		return p.Effective, nil
+	}
+	if err := Refused(k, Job); err != nil {
+		return "", err
+	}
+	if p.Restricted && routine {
+		// A restricted routine, on a rung or the dreamer's (C7), after
+		// the hold of a restricted agent (C4).
+		if err := Refused(k, RestrictedRoutine); err != nil {
+			return "", err
+		}
+	}
+	return startMode(k, tier, p, "run")
+}
+
+// startMode is the mode a start of its own of a pod's (what: a child, a
+// run) on Codex runs in, or why it is refused.
+func startMode(k Kind, tier string, p Pod, what string) (string, error) {
 	if p.Effective == "" {
-		return "", fmt.Errorf("harness %s: this pod does not say its entry's effective mode (AGENT_EFFECTIVE_MODE; ADR 0148, decision 9), so no Codex child is started from it", k)
+		return "", fmt.Errorf("harness %s: this pod does not say its entry's effective mode (AGENT_EFFECTIVE_MODE; ADR 0148, decision 9), so no Codex %s is started from it", k, what)
 	}
 	if p.DenyRules {
 		if err := Refused(k, DenyRule); err != nil {
@@ -91,7 +122,7 @@ func ChildMode(k Kind, tier string, p Pod) (string, error) {
 		// Codex's own automatic review (A7) or asking (C3), once built,
 		// are for the session's own start; a child is started in bypass
 		// or not at all until a record says otherwise.
-		return "", fmt.Errorf("harness %s: a child in %s is not built yet; child-harness starts Codex in bypass only", k, mode)
+		return "", fmt.Errorf("harness %s: a %s in %s is not built yet; Codex is started in bypass only", k, what, mode)
 	}
 	return mode, nil
 }

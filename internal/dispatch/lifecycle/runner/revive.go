@@ -143,6 +143,12 @@ func (r *Runner) stopCause(ctx context.Context, sessionID string) kube.JobEnding
 // the task to the owner.
 const Retries = 3
 
+// LimitUnsaid is how long a turn refused for the plan's usage limit by its
+// harness's code (Codex's usage_limit_exceeded, ADR 0148, decision 8), with
+// no reset the standing or its words said, waits before each wake: the
+// refusal holds for longer than the retries' minutes.
+const LimitUnsaid = time.Hour
+
 // RetryWait is how long after a failure (or the last retry) the retry
 // after n others comes: 2, 8 and 32 minutes; the task is escalated 32
 // minutes after the last.
@@ -289,6 +295,10 @@ func (r *Runner) revive(ctx context.Context, t Task) (bool, error) {
 		reset, limited := s.TurnResets, s.TurnLimited
 		if !limited {
 			reset, limited = message.LimitReset(s.TurnError, s.TurnFailed)
+		} else if reset.IsZero() {
+			// Refused for the limit by its code, with no reset said: an
+			// hour after it each time, not the retries' minutes.
+			reset = s.TurnFailed.Add(LimitUnsaid)
 		}
 		if limited && !reset.IsZero() && now.Before(reset.Add(time.Minute)) {
 			return false, nil

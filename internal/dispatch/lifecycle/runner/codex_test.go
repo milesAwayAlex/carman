@@ -132,3 +132,37 @@ func TestM8ACodexSessionsHomeIsOnItsVolume(t *testing.T) {
 		}
 	}
 }
+
+// M8: a turn on Codex refused for the plan's limit by its code with no
+// reset said waits an hour (LimitUnsaid) before each wake, not the
+// retries' minutes; and a later failure of another kind (its pod failed)
+// takes the limit's mark off, so that it is woken as any failed turn.
+func TestM8ALimitWithNoResetSaidWaitsAndAnotherFailureIsNoLimit(t *testing.T) {
+	h := newReviving(t)
+	ctx := context.Background()
+	sid := h.task("a change").Sessions[0]
+	h.pod("p1", sid)
+	h.report(t, "p1", Report{Session: sid, Kind: KindPod, Lifecycle: Start, Harness: "0.177.4"})
+	h.report(t, "p1", Report{Session: sid, Kind: KindTurn})
+	h.report(t, "p1", Report{Session: sid, Kind: KindIdle, Failed: true, Limited: true, Reason: "(The turn failed: quota exceeded (usage_limit_exceeded))"})
+	h.report(t, "p1", Report{Session: sid, Kind: KindHot})
+	h.revive(t, RetryWait(2)+time.Minute)
+	if len(h.told) != 0 || len(h.escalated) != 0 {
+		t.Fatalf("woken at the retries' wait: told %v, escalated %v", h.told, h.escalated)
+	}
+	h.revive(t, LimitUnsaid-RetryWait(2))
+	if len(h.told) != 1 {
+		t.Fatalf("not woken an hour after: %v", h.told)
+	}
+
+	h = newReviving(t)
+	sid = h.task("another").Sessions[0]
+	h.pod("p1", sid)
+	h.report(t, "p1", Report{Session: sid, Kind: KindPod, Lifecycle: Start, Harness: "0.177.4"})
+	h.report(t, "p1", Report{Session: sid, Kind: KindTurn})
+	h.report(t, "p1", Report{Session: sid, Kind: KindIdle, Failed: true, Limited: true, Resets: h.now.Add(48 * time.Hour), Reason: "limited"})
+	h.report(t, "p1", Report{Session: sid, Kind: KindFailed, Reason: "the harness did not start"})
+	if s, _, _ := h.records.Session(ctx, sid); s.TurnLimited || !s.TurnResets.IsZero() || !strings.Contains(s.TurnError, "its pod failed") {
+		t.Fatalf("another failure kept the limit's mark: %v %v %q", s.TurnLimited, s.TurnResets, s.TurnError)
+	}
+}

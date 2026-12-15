@@ -746,9 +746,10 @@ which a message sent during it and one waiting at its end are both in
 the conversation Codex kept; its part for message runs is B4's.
 
 Built (slice B3a): a task's session on a Codex tier, headless, in the
-supervisor (`internal/harness/session.go`, the seam's file for it). Each
-turn is `codex exec --json` (a first turn) or `codex exec resume --json
-ID` (a later one), the prompt on standard input, in bypass where decision
+supervisor (`internal/harness/session.go`, beside the headless turn it
+shares with B4, `codexexec.go`). Each turn is `codex exec --json -` (a
+first turn) or `codex exec --json resume ID -` (a later one), the prompt
+on standard input, in bypass where decision
 9 lets the entry's pods run Codex at all (`harness.SessionMode`: bypass,
 or auto with the session's tier released; under a deny rule, restricted,
 in auto not released or a mode that asks a person, the pod runs no turn
@@ -762,14 +763,16 @@ pod that ended before the id was kept finds it again under the session's
 `CODEX_HOME`, which the runner puts on the session's volume
 (`/session/codex`): by the mark the supervisor writes there as Codex
 names the id (`carman-session-SESSION`), else the conversation file that
-began first, as its own first line names it, of those no other session's
-mark names and begun after the hand-over the session took its task with
+began first, as its own first line names it, of those `codex exec` began
+that no other session's mark names and begun after the hand-over the session took its task with
 (a Codex the session's commands started begins its own later; a volume
-passed on holds the session before's). A turn that failed (`turn.failed`) says how by Codex's code
-in the conversation's file, not by its words: refused for the plan's
+passed on holds the session before's). A conversation on record that is
+gone from the volume fails the turn at once, saying so. A turn that failed (`turn.failed`) says how by Codex's code
+in the conversation's file, else by its words: refused for the plan's
 usage limit (`usage_limit_exceeded`), with the reset of the window the
-standing it last read shows full, which Revive holds the wake until
-(`turn_limited`, `turn_resets`); any other is an error of the model's
+standing it last read shows full, else the words', which Revive holds the
+wake until (`turn_limited`, `turn_resets`; an hour each time where none is
+said, and cleared by any other failure); any other is an error of the model's
 API, a cut turn, on record as `"cut": true` and woken again as every
 failed turn of a lifecycle session is (ADR 0140's tries). The session
 is named to the dispatcher's hook and its commands in Codex's process
@@ -778,9 +781,7 @@ compaction counted, a pod only to compact (none for a Codex session:
 its pod ends), `CODEX_HOME` through an archive's reduction and a
 hand-over (B3b); a routine's run as a session (B4); a person's terminal
 at the session (C3). Until B3b the list still refuses a task's session
-on Codex; a trial tries it before then with `harness.trying` in its
-values, the kinds of start of the list it starts anyway (the render and
-the dispatcher skip those rows, the dispatcher says so at its start).
+on Codex; a trial's release tries it before then with `harness.trying`.
 `scripts/check-session-runner.sh CONTEXT` with `HARNESS=codex` tries it
 in a trial, Codex asking the stand-in through the trial's proxy and
 meter (slice A5): the id learned and kept, a registered command whose

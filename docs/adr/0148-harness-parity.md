@@ -503,11 +503,13 @@ Codex 0.177.4 against the stand-in (recorded in
 `internal/harness/testdata`; `check-session-runner.sh`, Codex column).
 What it found and settled on the way:
 
-- **The forms.** `codex exec resume --json ... ID -` takes the prompt on
-  standard input and names the same thread in its first event; `resume`
-  takes `--json`, `--skip-git-repo-check`, the bypass, `-m` and `-c` as
-  `exec` does, but no `--cd` or `--sandbox` (the process's directory is
-  the session's). The effort is `-c model_reasoning_effort=E`.
+- **The forms.** A turn is the seam's headless turn, shared with B4
+  (`harness.CodexExec`, `ReadCodexExec`): `codex exec --json ... [resume
+  ID] -`, the prompt on standard input, Codex in UTC so that its words of
+  a reset read; the resumed turn names the same thread in its first
+  event, and the process's directory is the session's. The session reads
+  the id from that event as it comes (`harness.CodexThreadStarted`), and
+  B4's reading of the whole stream at the turn's end.
 - **The conversation's file** is `CODEX_HOME/sessions/YYYY/MM/DD/
   rollout-TIME-ID.jsonl` (the date the local clock's), its first line a
   `session_meta` naming the id. `CODEX_HOME` of a task's session is on
@@ -519,33 +521,39 @@ What it found and settled on the way:
   the volume (`CODEX_HOME/carman-session-SESSION`, written at once) and
   then reported, queued ahead of the turn's end; a pod whose record keeps
   none reads its session's mark, and failing that takes the conversation
-  that began first, by its first line, of those no other session's mark
-  names and that began after the hand-over this session took its task
-  with.
+  that began first, by its first line, of those `codex exec` began (not a
+  subagent's), that no other session's mark names and that began after
+  the hand-over this session took its task with. A conversation kept on
+  record and gone from the volume (a volume lost) is not gone on in: the
+  turn fails at once and says so, and the task escalates after its tries
+  (a session has one conversation; a person decides).
 - **How a turn failed is not in the stream.** `turn.failed` carries the
   error's words only; Codex's code is in the conversation's file, in the
   turn's `task_complete` (`codex_error_info`): `usage_limit_exceeded` for
   the plan's `usage_limit_reached`, `other` for a stream cut, and so on,
   beside the standing Codex read last (`token_count`'s `rate_limits`),
-  whose window at 100% gives the reset. The supervisor reads both there.
-  Codex tries a cut stream five times itself before the turn fails.
+  whose window at 100% gives the reset. The supervisor reads both there;
+  where the file says no code it reads Codex's words (B4's
+  `CodexLimit`), and the words' reset where the standing named none.
+  Codex's `usage_limit_exceeded` also stands for a quota spent and a plan
+  with no usage, which name no window: a turn refused by that code with
+  no reset said waits an hour before each wake (`LimitUnsaid`), not the
+  retries' minutes. Codex tries a cut stream five times itself before the
+  turn fails.
 - **A cut turn's rule** (reversible). A task's session is woken again
   after a failed turn by ADR 0140's tries (2, 8 and 32 minutes, then its
   task escalated), as the first harness's failed turns there are; ADR
   0080's minute that doubles, five times, is the standing session's
   (C2). The cut is on record (`"cut": true` on the turn's
   `lifecycle.session.idle`); a refusal for the plan's limit is on the
-  session's record (`turn_limited`, `turn_resets`) and holds the wake
-  until the reset where the standing named one. An answer such a turn
+  session's record (`turn_limited`, `turn_resets`), which every other
+  failure clears, and holds the wake until the reset. An answer such a turn
   gives a message is its words, which the message layer reads as a limit
   with no reset it can parse (ADR 0067's hour).
 - **The list.** A task's session stays on decision 1's list until B3b,
-  which gives what a session needs across a suspension. So that B3a's
-  check runs before then, a trial names the kinds of start it tries
-  anyway (`harness.trying` in its values, which the render and the
-  dispatcher pass, the dispatcher saying so at its start; reversible, and
-  gone with the list). It is the owner's definition like any value; it is
-  empty as shipped.
+  which gives what a session needs across a suspension. B3a's check tries
+  it before then with `harness.trying: [task-session]` in its
+  `TRIAL_VALUES`, a trial's release only (after the list's table).
 - **Not built here:** a nested Codex's commands still speak as the
   parent (decision 7): the learned id is now on the session's record,
   which is where they could be told apart, and nothing tells them apart

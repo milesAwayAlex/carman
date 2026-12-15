@@ -356,6 +356,8 @@ func (r *Runner) Report(ctx context.Context, agent, pod string, rep Report) (any
 			change = func(x *Session) error {
 				if x.Cut == "" && x.Ended.IsZero() && !records.NoteFollowUpFailure(x, clip("its pod failed: "+rep.Reason, 300)) {
 					x.TurnFailed, x.TurnError, x.TurnPod = now, clip("its pod failed: "+rep.Reason, 300), pod
+					// Not the plan's limit (a mark of an earlier turn's goes).
+					x.TurnLimited, x.TurnResets = false, time.Time{}
 				}
 				return nil
 			}
@@ -766,12 +768,16 @@ func (r *Runner) Reconcile(ctx context.Context, sessions []Session) (int, error)
 			if x.Tier == records.TierPod || x.Tier == records.TierHeld {
 				if x.Activity == records.Turn && x.Ended.IsZero() && x.Cut == "" && !records.NoteFollowUpFailure(x, "its pod ended during the turn") {
 					x.TurnFailed, x.TurnError, x.TurnPod = now, "its pod ended during the turn", x.Pod
+					// Not the plan's limit (a mark of an earlier turn's goes).
+					x.TurnLimited, x.TurnResets = false, time.Time{}
 				} else if known && escalates(end) && x.Ended.IsZero() && x.Cut == "" && x.FollowUp == nil {
 					// Its task's third kill for memory between turns: on
 					// record as a failed turn, so that Revive escalates the
 					// task with the facts instead of the note waking it,
 					// and wakes it, told, when the owner sets it open.
 					x.TurnFailed, x.TurnError, x.TurnPod = now, "its pod was killed for memory between turns", x.Pod
+					// Not the plan's limit (a mark of an earlier turn's goes).
+					x.TurnLimited, x.TurnResets = false, time.Time{}
 				} else if !x.TurnFailed.IsZero() && x.Ended.IsZero() && x.Cut == "" && x.Pod != "" {
 					// A failed turn's wake whose pod went before a turn
 					// began in it: the failed turn's pod is now this one,

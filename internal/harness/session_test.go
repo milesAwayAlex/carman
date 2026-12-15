@@ -10,33 +10,6 @@ import (
 	"time"
 )
 
-// M8: a task's session on Codex, headless (ADR 0148, decision 8, slice
-// B3a): a first turn begins a conversation, a later one resumes it by the
-// id Codex chose, the prompt on standard input each time, in bypass only.
-func TestM8CodexSessionTurnArgs(t *testing.T) {
-	first, err := CodexTurn{Model: "gpt-5.6-luna", Effort: "high", Mode: Bypass}.Args()
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := []string{"exec", "--json", "--skip-git-repo-check", "--dangerously-bypass-approvals-and-sandbox", "-m", "gpt-5.6-luna", "-c", "model_reasoning_effort=high", "-"}
-	if !slices.Equal(first, want) {
-		t.Fatalf("first turn: %q", first)
-	}
-	later, err := CodexTurn{Conversation: "01a2784b-8e4c-70e0-aa78-a6929b52789c", Mode: Bypass}.Args()
-	if err != nil {
-		t.Fatal(err)
-	}
-	want = []string{"exec", "resume", "--json", "--skip-git-repo-check", "--dangerously-bypass-approvals-and-sandbox", "01a2784b-8e4c-70e0-aa78-a6929b52789c", "-"}
-	if !slices.Equal(later, want) {
-		t.Fatalf("a later turn: %q", later)
-	}
-	for _, mode := range []string{"", AutoMode, DontAsk, AcceptEdits} {
-		if _, err := (CodexTurn{Mode: mode}).Args(); err == nil {
-			t.Errorf("a turn in %q was given arguments", mode)
-		}
-	}
-}
-
 // M8: the mode a task's session runs in on Codex (decision 9): bypass
 // from an entry in bypass, or in auto releasing the tier; refused with the
 // list's reason otherwise; the first harness's is the entry's own.
@@ -78,47 +51,46 @@ func TestM8CodexSessionMode(t *testing.T) {
 	}
 }
 
-func readStream(t *testing.T, name string) (CodexStream, []string) {
+func recordedSession(t *testing.T, name string) []byte {
 	t.Helper()
-	f, err := os.Open(filepath.Join("testdata", name))
+	b, err := os.ReadFile(filepath.Join("testdata", name))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer f.Close()
-	var told []string
-	s, err := ReadCodexStream(f, func(id string) { told = append(told, id) })
-	if err != nil {
-		t.Fatal(err)
-	}
-	return s, told
+	return b
 }
 
-// M8: a turn's stream as Codex 0.177.4 printed it against the stand-in:
-// the conversation's id told once, as its first event names it; the last
-// message; the use; a turn that failed (the stand-in cutting every answer,
-// and refusing for the plan's limit) failed, with its words.
+// M8: a turn's stream as Codex 0.177.4 printed it against the stand-in,
+// read as a session reads it: the conversation's id from the line that
+// names it, as it comes, the same in a resumed turn; B4's reading of the
+// whole stream (ReadCodexExec) the last message, and a turn the stand-in
+// cut, and one it refused for the plan's limit, failed.
 func TestM8CodexSessionStream(t *testing.T) {
-	s, told := readStream(t, "codex-session-exec-start.jsonl")
-	if s.Thread != "01a2784f-413c-7e72-8d58-2623d407f099" || !slices.Equal(told, []string{s.Thread}) {
-		t.Fatalf("the id: %q, told %q", s.Thread, told)
+	var told []string
+	for _, line := range strings.Split(string(recordedSession(t, "codex-session-exec-start.jsonl")), "\n") {
+		if id := CodexThreadStarted([]byte(line)); id != "" {
+			told = append(told, id)
+		}
 	}
-	if !s.Completed || s.Failed != "" || !strings.HasPrefix(s.Last, "result 1: ") || s.Use.Input == 0 || s.Use.Output == 0 {
+	if !slices.Equal(told, []string{"01a2784f-413c-7e72-8d58-2623d407f099"}) {
+		t.Fatalf("the id told: %q", told)
+	}
+	if CodexThreadStarted([]byte(`{"type":"turn.started"}`)) != "" || CodexThreadStarted([]byte("not json")) != "" {
+		t.Fatal("an id told from a line that names none")
+	}
+	now := time.Date(2026, 12, 15, 6, 10, 0, 0, time.UTC)
+	s := ReadCodexExec(recordedSession(t, "codex-session-exec-start.jsonl"), now)
+	if s.Thread != told[0] || s.Completed != 1 || s.Failed || !strings.HasPrefix(s.Result, "result 1: ") {
 		t.Fatalf("a first turn: %+v", s)
 	}
-	r, _ := readStream(t, "codex-session-exec-resume.jsonl")
-	if r.Thread != s.Thread || !r.Completed {
+	if r := ReadCodexExec(recordedSession(t, "codex-session-exec-resume.jsonl"), now); r.Thread != told[0] || r.Completed != 1 {
 		t.Fatalf("the resumed turn goes on in the same conversation: %+v", r)
 	}
-	c, _ := readStream(t, "codex-session-exec-cut.jsonl")
-	if c.Completed || !strings.Contains(c.Failed, "stream disconnected") || len(c.Errors) != 6 {
+	if c := ReadCodexExec(recordedSession(t, "codex-session-exec-cut.jsonl"), now); !c.Failed || c.Limit || !strings.Contains(c.Error, "stream disconnected") {
 		t.Fatalf("a turn the stand-in cut: %+v", c)
 	}
-	l, _ := readStream(t, "codex-session-exec-limit.jsonl")
-	if l.Completed || !strings.Contains(l.Failed, "usage limit") {
+	if l := ReadCodexExec(recordedSession(t, "codex-session-exec-limit.jsonl"), now); !l.Failed || !l.Limit {
 		t.Fatalf("a turn refused for the plan's limit: %+v", l)
-	}
-	if empty, err := ReadCodexStream(strings.NewReader("not json\n"), nil); err != nil || empty.Thread != "" || empty.Completed {
-		t.Fatalf("a stream of nothing: %+v %v", empty, err)
 	}
 }
 
@@ -140,8 +112,9 @@ func lay(t *testing.T, home, day, name, from string) string {
 
 // M8: the learned id found again from the session's CODEX_HOME by a pod
 // that ended before it was kept (decision 8): the conversation that began
-// first, as its own first line names it, not one a command of the session
-// began later; none where there is none.
+// first, as its own first line names it, of those `codex exec` began: not
+// one a command of the session began later, nor a subagent's; none where
+// there is none.
 func TestM8CodexSessionIDRecovered(t *testing.T) {
 	home := t.TempDir()
 	if id, err := CodexRecover(home, nil); err != nil || id != "" {
@@ -154,6 +127,11 @@ func TestM8CodexSessionIDRecovered(t *testing.T) {
 	b, _ := os.ReadFile(filepath.Join(home, "sessions", "2026/12/14", "rollout-2026-12-14T23-02-43-01a2784b-ce02-7d92-8692-973430601d3f.jsonl"))
 	later := strings.ReplaceAll(string(b), "2026-12-15T06:02:43", "2026-12-15T07:02:43")
 	os.WriteFile(filepath.Join(home, "sessions", "2026/12/14", "rollout-2026-12-14T23-02-43-01a2784b-ce02-7d92-8692-973430601d3f.jsonl"), []byte(later), 0o600)
+	// A subagent's conversation, begun first: no session's.
+	sub := strings.Replace(string(recordedSession(t, "codex-session-rollout-cut.jsonl")), `"source":"exec"`, `"source":{"subagent":{"thread_spawn":{"parent_thread_id":"01a2784f-413c-7e72-8d58-2623d407f099"}}}`, 1)
+	sub = strings.ReplaceAll(sub, "01a2784b-ce02-7d92-8692-973430601d3f", "01a2784a-0000-7000-8000-000000000001")
+	sub = strings.ReplaceAll(sub, "2026-12-15T06:02:43", "2026-12-15T05:02:43")
+	os.WriteFile(filepath.Join(home, "sessions", "2026/12/14", "rollout-2026-12-14T22-02-43-01a2784a-0000-7000-8000-000000000001.jsonl"), []byte(sub), 0o600)
 	// And a file that does not read.
 	os.WriteFile(filepath.Join(home, "sessions", "2026/12/14", "rollout-broken.jsonl"), []byte("{"), 0o600)
 	id, err := CodexRecover(home, nil)
@@ -165,11 +143,8 @@ func TestM8CodexSessionIDRecovered(t *testing.T) {
 	if err != nil || other != "01a2784b-ce02-7d92-8692-973430601d3f" {
 		t.Fatalf("with the first refused: %q %v", other, err)
 	}
-	if got := CodexConversation(home, id); got != session {
-		t.Fatalf("its file: %q", got)
-	}
-	if got := CodexConversation(home, "01a2784f-0000"); got != "" {
-		t.Fatalf("a file for an id that has none: %q", got)
+	if got, err := FindCodexConversation(home, id); err != nil || got.File != session {
+		t.Fatalf("its file: %+v %v", got, err)
 	}
 }
 
