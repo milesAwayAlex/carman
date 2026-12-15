@@ -283,9 +283,14 @@ func (r *Runner) revive(ctx context.Context, t Task) (bool, error) {
 		return true, err
 	}
 	// A turn stopped at the plan's usage limit is woken once the limit has
-	// reset, if its words say when (ADR 0067), and not before.
+	// reset, if its words say when (ADR 0067), or its harness's code and
+	// the standing it read (Codex: ADR 0148, decision 8), and not before.
 	if started {
-		if reset, limited := message.LimitReset(s.TurnError, s.TurnFailed); limited && !reset.IsZero() && now.Before(reset.Add(time.Minute)) {
+		reset, limited := s.TurnResets, s.TurnLimited
+		if !limited {
+			reset, limited = message.LimitReset(s.TurnError, s.TurnFailed)
+		}
+		if limited && !reset.IsZero() && now.Before(reset.Add(time.Minute)) {
 			return false, nil
 		}
 	}

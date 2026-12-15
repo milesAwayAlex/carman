@@ -1,0 +1,134 @@
+package runner
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"time"
+
+	"carman/internal/dispatch/kube"
+)
+
+// M8: the id Codex chose for a session's conversation (ADR 0148,
+// decision 8, slice B3a) is kept on the session's record as first said,
+// said again by a pod that found it again with nothing recorded, never
+// replaced by another, and given to every later pod of the session, which
+// resumes it.
+func TestM8TheConversationIsKeptOnceAndGivenToTheNextPod(t *testing.T) {
+	h := newReviving(t)
+	ctx := context.Background()
+	sid := h.task("a change").Sessions[0]
+	h.pod("p1", sid)
+	reply := h.report(t, "p1", Report{Session: sid, Kind: KindPod, Lifecycle: Start, Harness: "0.177.4"}).(PodReply)
+	if reply.HarnessConversation != "" {
+		t.Fatalf("a session that has not begun is given a conversation: %+v", reply)
+	}
+	const id = "01a2784f-413c-7e72-8d58-2623d407f099"
+	h.report(t, "p1", Report{Session: sid, Kind: KindTurn})
+	h.report(t, "p1", Report{Session: sid, Kind: KindConversation, Conversation: id})
+	before := len(h.mem.Events())
+	h.report(t, "p1", Report{Session: sid, Kind: KindConversation, Conversation: id})
+	if len(h.mem.Events()) != before {
+		t.Error("the same id said again was recorded again")
+	}
+	for _, bad := range []string{"01a2784b-0000-7000-8000-000000000000", "", "a/b", strings.Repeat("x", 201)} {
+		if _, err := h.runner.Report(ctx, "builder", "p1", Report{Session: sid, Kind: KindConversation, Conversation: bad}); err == nil {
+			t.Errorf("the conversation %q was taken", bad)
+		}
+	}
+	s, _, _ := h.records.Session(ctx, sid)
+	if s.Conversation != id {
+		t.Fatalf("kept %q", s.Conversation)
+	}
+	var said int
+	for _, e := range h.mem.Events() {
+		if e.Type == "lifecycle.session.conversation" && strings.Contains(string(e.Data), id) {
+			said++
+		}
+	}
+	if said != 1 {
+		t.Errorf("the conversation recorded %d times", said)
+	}
+	h.report(t, "p1", Report{Session: sid, Kind: KindIdle})
+	h.report(t, "p1", Report{Session: sid, Kind: KindHot})
+	h.pod("p2", sid)
+	reply = h.report(t, "p2", Report{Session: sid, Kind: KindPod, Lifecycle: Woken, Harness: "0.177.4"}).(PodReply)
+	if reply.HarnessConversation != id {
+		t.Fatalf("the next pod is not given the conversation: %+v", reply)
+	}
+}
+
+// M8: a turn on Codex refused for the plan's usage limit, which Codex
+// says by its code and not in words the first harness's reading knows, is
+// woken again only once the reset its standing named has passed; a turn
+// cut by an error of the model's API is on record as cut and woken as any
+// failed turn.
+func TestM8ATurnRefusedForThePlansLimitByItsCodeWaitsForTheReset(t *testing.T) {
+	h := newReviving(t) // 08:00 UTC
+	ctx := context.Background()
+	sid := h.task("a change").Sessions[0]
+	h.pod("p1", sid)
+	h.report(t, "p1", Report{Session: sid, Kind: KindPod, Lifecycle: Start, Harness: "0.177.4"})
+	h.report(t, "p1", Report{Session: sid, Kind: KindTurn})
+	h.report(t, "p1", Report{Session: sid, Kind: KindIdle, Failed: true, Limited: true, Resets: h.now.Add(3 * time.Hour),
+		Reason: "You’ve hit your usage limit. Try again at Dec 5th, 2026 11:00 AM. (usage_limit_exceeded)"})
+	h.report(t, "p1", Report{Session: sid, Kind: KindHot})
+	s, _, _ := h.records.Session(ctx, sid)
+	if !s.TurnLimited || !s.TurnResets.Equal(h.now.Add(3*time.Hour)) {
+		t.Fatalf("the record: limited %v, resets %v", s.TurnLimited, s.TurnResets)
+	}
+	h.revive(t, 2*time.Hour)
+	if len(h.told) != 0 || len(h.escalated) != 0 {
+		t.Fatalf("woken before the reset: told %v, escalated %v", h.told, h.escalated)
+	}
+	h.revive(t, time.Hour+time.Minute)
+	if len(h.told) != 1 {
+		t.Fatalf("not woken after the reset: %v", h.told)
+	}
+	// A turn that ends well clears it.
+	h.pod("p2", sid)
+	h.report(t, "p2", Report{Session: sid, Kind: KindPod, Lifecycle: Woken, Harness: "0.177.4"})
+	h.report(t, "p2", Report{Session: sid, Kind: KindTurn})
+	h.report(t, "p2", Report{Session: sid, Kind: KindIdle})
+	if s, _, _ = h.records.Session(ctx, sid); s.TurnLimited || !s.TurnResets.IsZero() {
+		t.Fatalf("a turn that ended well left the limit on record: %v %v", s.TurnLimited, s.TurnResets)
+	}
+
+	h = newReviving(t)
+	sid = h.task("another").Sessions[0]
+	h.pod("p1", sid)
+	h.report(t, "p1", Report{Session: sid, Kind: KindPod, Lifecycle: Start, Harness: "0.177.4"})
+	h.report(t, "p1", Report{Session: sid, Kind: KindTurn})
+	h.report(t, "p1", Report{Session: sid, Kind: KindIdle, Failed: true, Cut: true, Reason: "(The turn failed: stream disconnected before completion (other))"})
+	h.report(t, "p1", Report{Session: sid, Kind: KindHot})
+	var cut bool
+	for _, e := range h.mem.Events() {
+		cut = cut || (e.Type == "lifecycle.session.idle" && strings.Contains(string(e.Data), `"cut":true`))
+	}
+	if !cut {
+		t.Fatal("the cut turn is not on record as cut")
+	}
+	h.revive(t, RetryWait(0)+time.Minute)
+	if len(h.told) != 1 || !strings.Contains(h.told[0], "your last turn did not finish") {
+		t.Fatalf("the cut turn was not woken again: %v", h.told)
+	}
+}
+
+// M8: a session on Codex keeps Codex's home on its volume (ADR 0148,
+// decision 5): its pods are given CODEX_HOME there; the first harness's
+// are not.
+func TestM8ACodexSessionsHomeIsOnItsVolume(t *testing.T) {
+	h := newHarness(t)
+	for _, c := range []struct{ kind, want string }{{"codex", "/session/codex"}, {"claude", ""}, {"", ""}} {
+		job := map[string]any{"spec": map[string]any{"template": map[string]any{"spec": map[string]any{
+			"containers": []any{map[string]any{"name": "agent"}}}}}}
+		s := Session{ID: "s1", Agent: "builder", Profile: Profile{HarnessName: c.kind}}
+		if err := h.runner.amend(job, s, "session-s1", Start); err != nil {
+			t.Fatal(err)
+		}
+		c0 := asList(kube.Dig(job, "spec", "template", "spec", "containers"))[0].(map[string]any)
+		if got := env(c0)["CODEX_HOME"]; got != c.want {
+			t.Errorf("%q: CODEX_HOME %q, want %q", c.kind, got, c.want)
+		}
+	}
+}

@@ -13,6 +13,7 @@ import (
 	"carman/internal/dispatch"
 	"carman/internal/dispatch/kube"
 	"carman/internal/dispatch/lifecycle/records"
+	seam "carman/internal/harness"
 	"carman/internal/modeltier"
 )
 
@@ -268,6 +269,12 @@ func (r *Runner) amend(job map[string]any, s Session, vol, kind string) error {
 		"DISPATCHER_SESSION_KIND": "headless",
 		"DISPATCHER_SUPERVISED":   "1",
 		"SESSION_SUPERVISOR":      "/tmp/session-supervisor.sock",
+	}
+	// Codex's home is on the session's volume too, beside the first
+	// harness's conversations (ADR 0148, decision 5): its conversation
+	// files, its state, and what each start lays out there.
+	if s.Profile.HarnessName == string(seam.Codex) {
+		env["CODEX_HOME"] = Mount + "/codex"
 	}
 	if caches {
 		env["GOCACHE"] = CacheMount + "/go-build"
