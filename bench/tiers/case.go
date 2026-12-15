@@ -67,9 +67,10 @@ type ScoreCase struct {
 // Answer is a lookup's reference answer, admitted only where a later
 // record settled it, and the parts of it a run's answer must hold.
 type Answer struct {
-	Reference string   `json:"reference"`
-	Keys      []string `json:"keys"`
-	SettledBy []string `json:"settled_by"`
+	Reference string              `json:"reference"`
+	Keys      []string            `json:"keys"`       // the parts of it a settling brief carries
+	SettledBy []string            `json:"settled_by"` // the later tasks that settled it
+	KeysBy    map[string][]string `json:"keys_by"`    // by settling task, the keys its brief carries
 }
 
 // Fault is a known fault: a finding of the original review that a later
@@ -90,6 +91,7 @@ type Result struct {
 	Branch string   `json:"branch"`
 	Commit string   `json:"commit"`
 	Base   string   `json:"base"`
+	From   string   `json:"from,omitempty"` // where the branch stood when the task was made, where it was there already
 	Tests  []string `json:"tests"`
 	Check  []string `json:"check"`
 }
@@ -170,20 +172,42 @@ func writeCases(runDir, scoreDir string, sel Selection, runs map[string]RunCase,
 	return writeJSON(filepath.Join(scoreDir, "verdicts.json"), verdicts)
 }
 
-// apart refuses two directories that are one, or one inside the other.
+// apart refuses two directories that are one, or one inside the other,
+// links resolved: a link into the other part is the other part (review N2).
 func apart(a, b string) error {
 	if a == "" || b == "" {
 		return fmt.Errorf("name both the run part's directory and the score part's")
 	}
-	aa, err1 := filepath.Abs(a)
-	bb, err2 := filepath.Abs(b)
+	aa, err1 := resolved(a)
+	bb, err2 := resolved(b)
 	if err1 != nil || err2 != nil {
-		return fmt.Errorf("the directories %s and %s cannot be made absolute", a, b)
+		return fmt.Errorf("the directories %s and %s cannot be resolved: %v %v", a, b, err1, err2)
 	}
 	if within(aa, bb) || within(bb, aa) {
 		return fmt.Errorf("the run part (%s) and the score part (%s) must be kept apart, neither inside the other", a, b)
 	}
 	return nil
+}
+
+// resolved is a path made absolute with its links resolved, as far as it
+// exists; what does not exist yet is added to that as written.
+func resolved(p string) (string, error) {
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		return "", err
+	}
+	rest := ""
+	for at := abs; ; {
+		if r, err := filepath.EvalSymlinks(at); err == nil {
+			return filepath.Join(r, rest), nil
+		}
+		parent := filepath.Dir(at)
+		if parent == at {
+			return abs, nil
+		}
+		rest = filepath.Join(filepath.Base(at), rest)
+		at = parent
+	}
 }
 
 func within(parent, child string) bool {

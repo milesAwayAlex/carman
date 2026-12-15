@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -23,13 +24,13 @@ func main() {
 	}
 }
 
-const usage = `tiers select --records FILE --repo HOST/OWNER/NAME=CLONE... --run DIR --score DIR [--seed S]
+const usage = `tiers select --records FILE --repo HOST/OWNER/NAME=CLONE... --run DIR --score DIR [--seed S] [--branches RE] [--review RE] [--exclude RE]...
 tiers cut-mirror --case FILE --source CLONE --out DIR
 tiers cut-library --library DIR --at TIME --out DIR
 tiers prompt --case FILE --mirror URL
 tiers collect --case FILE --arm-json JSON --task FILE --log FILE [--transcripts DIR] [--waited SECONDS] [--limit-stops N] [--prices FILE] --out FILE
-tiers score --runs DIR --score DIR [--repo HOST/OWNER/NAME=CLONE]... [--judge FAMILY=COMMAND]... [--readings FILE] [--timeout 1h] --out FILE
-tiers report --scores FILE --arms FILE [--margin KIND=POINTS]... [--factors FILE] [--seed S] --out DIR`
+tiers score --runs DIR --score DIR [--repo HOST/OWNER/NAME=CLONE]... [--judge FAMILY=COMMAND]... [--readings FILE] [--timeout 1h] [--run-checks-here] [--reserve] --out FILE
+tiers report --scores FILE --arms FILE --selection FILE [--margin KIND=POINTS]... [--factors FILE] [--seed S] --out DIR`
 
 type multi []string
 
@@ -59,6 +60,9 @@ func run(args []string) error {
 		pricesPath                                                                  string
 		armsPath, factorsPath                                                       string
 		waited, limitStops                                                          int
+		reserve, checksHere                                                         bool
+		branches, review, selPath                                                   string
+		excludes                                                                    multi
 		timeout                                                                     time.Duration
 		repos, judges, margins                                                      multi
 	)
@@ -85,6 +89,12 @@ func run(args []string) error {
 	fs.IntVar(&waited, "waited", 0, "")
 	fs.IntVar(&limitStops, "limit-stops", 0, "")
 	fs.DurationVar(&timeout, "timeout", time.Hour, "")
+	fs.BoolVar(&reserve, "reserve", false, "")
+	fs.BoolVar(&checksHere, "run-checks-here", false, "")
+	fs.StringVar(&branches, "branches", defaultBranches, "")
+	fs.StringVar(&review, "review", defaultReview, "")
+	fs.StringVar(&selPath, "selection", "", "")
+	fs.Var(&excludes, "exclude", "")
 	fs.Var(&repos, "repo", "")
 	fs.Var(&judges, "judge", "")
 	fs.Var(&margins, "margin", "")
@@ -108,6 +118,19 @@ func run(args []string) error {
 			return err
 		}
 		cfg := selectConfig{Seed: seed, Repos: map[string]*Repo{}}
+		if cfg.Branches, err = regexp.Compile(branches); err != nil {
+			return fmt.Errorf("--branches: %v", err)
+		}
+		if cfg.Review, err = regexp.Compile(review); err != nil {
+			return fmt.Errorf("--review: %v", err)
+		}
+		for _, x := range excludes {
+			re, err := regexp.Compile(x)
+			if err != nil {
+				return fmt.Errorf("--exclude: %v", err)
+			}
+			cfg.Exclude = append(cfg.Exclude, exclusion{re, "the installation's exclusion: " + x})
+		}
 		for name, dir := range repoDirs {
 			r, err := openRepo(strings.ToLower(name), dir)
 			if err != nil {
@@ -202,23 +225,28 @@ func run(args []string) error {
 				return err
 			}
 		}
-		rs, dirs, err := loadRuns(runsDir)
+		cfg.Reserve, cfg.RunChecksHere = reserve, checksHere
+		rs, dirs, refused, err := loadRuns(runsDir)
 		if err != nil {
 			return err
 		}
+		for _, x := range refused {
+			fmt.Fprintf(os.Stderr, "tiers: not a run (the meter refused it; counts neither way): %s\n", x)
+		}
 		// One run that cannot be scored does not stop the others; it is
 		// said, and the command fails at the end.
-		var scores []Score
-		var failed []string
-		for i, r := range rs {
-			s, err := scoreRun(r, dirs[i], cfg)
-			if err != nil {
-				failed = append(failed, fmt.Sprintf("%s by %s: %v", r.Case, r.Arm, err))
-				fmt.Fprintf(os.Stderr, "tiers: %s by %s: not scored: %v\n", r.Case, r.Arm, err)
-				continue
-			}
-			scores = append(scores, s)
-			fmt.Printf("%s by %s: %s\n", r.Case, r.Arm, verdictWord(s))
+		scores, skipped, failed, err := scoreAll(rs, dirs, cfg)
+		if err != nil {
+			return err
+		}
+		for _, x := range skipped {
+			fmt.Fprintf(os.Stderr, "tiers: left out: %s\n", x)
+		}
+		for _, x := range failed {
+			fmt.Fprintf(os.Stderr, "tiers: not scored: %s\n", x)
+		}
+		for _, s := range scores {
+			fmt.Printf("%s by %s: %s\n", s.Case, s.Arm, verdictWord(s))
 		}
 		if err := writeJSON(out, scores); err != nil {
 			return err
@@ -252,14 +280,21 @@ func run(args []string) error {
 				return err
 			}
 		}
-		known := map[string]bool{}
-		for _, a := range cfg.Arms {
-			known[a.Name] = true
+		if err := checkArms(cfg.Arms, scores); err != nil {
+			return err
 		}
-		for _, sc := range scores {
-			if !known[sc.Arm] {
-				return fmt.Errorf("a score of arm %q, which the arms file does not have", sc.Arm)
-			}
+		// The set the arms are held to: a kind is decided only where every
+		// arm and the reference have a known score of each of its cases.
+		if selPath == "" {
+			return fmt.Errorf("report: --selection FILE (the set's selection.json), which the rule holds every arm to")
+		}
+		var sel Selection
+		if err := readJSON(selPath, &sel); err != nil {
+			return err
+		}
+		cfg.Set = sel.Set
+		if cfg.Set == nil {
+			cfg.Set = map[string][]string{}
 		}
 		krs := report(scores, cfg)
 		if err := writeJSON(filepath.Join(out, "report.json"), krs); err != nil {
@@ -280,6 +315,8 @@ func sortJudges(js []Judge) {
 
 func verdictWord(s Score) string {
 	switch {
+	case s.Unscorable != "":
+		return "unscorable: " + s.Unscorable
 	case s.Success == nil:
 		return "the judges differ (read it)"
 	case *s.Success:

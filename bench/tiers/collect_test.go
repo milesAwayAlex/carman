@@ -26,7 +26,7 @@ func TestM8CollectRun(t *testing.T) {
 		`4 2030-01-01T10:04:00Z lifecycle.task.progress t-run dispatcher {"text":"half"}`,
 		`5 2030-01-01T10:05:00Z lifecycle.task.handover t-child dispatcher {}`,
 		// The first harness: its records name the dispatcher's sessions.
-		`6 2030-01-01T10:10:00Z model.usage bench meter {"agent":"bench","model":"claude-opus-5-5","sessions":["s-1"],"tokens":{"input_tokens":1000000,"output_tokens":100000}}`,
+		`6 2030-01-01T10:10:00Z model.usage bench meter {"agent":"bench","model":"claude-opus-5-5","sessions":["s-1"],"tokens":{"input_tokens":1000000,"output_tokens":100000},"server_tool_use":{"web_search_requests":2,"web_fetch_requests":0}}`,
 		// The second: its own conversation's id, the agent's name.
 		`7 2030-01-01T10:11:00Z model.usage bench meter {"agent":"bench","provider":"codex","model":"made-up-codex-1","sessions":["c0ffee"],"tokens":{"input_tokens":1000000,"cache_read_input_tokens":1000000,"output_tokens":1000000}}`,
 		// Another agent of the trial: not the run's.
@@ -50,6 +50,16 @@ func TestM8CollectRun(t *testing.T) {
 	}
 	if r.PriceNote != "" {
 		t.Errorf("a price given was noted as missing: %s", r.PriceNote)
+	}
+	// A model that is not the arm's, and the provider's server tools, are
+	// said in the record (review S8, S10).
+	if len(r.OtherModels) != 1 || r.OtherModels[0] != "claude-opus-5-5" || r.ServerTools["web_search_requests"] != 2 || len(r.ServerTools) != 1 {
+		t.Errorf("other models %v, server tools %v", r.OtherModels, r.ServerTools)
+	}
+	own, _ := collectRun(Arm{Name: "cx", Model: "made-up-codex-1", Models: []string{"claude-opus-5"}}, RunCase{ID: "c1"},
+		filepath.Join(dir, "task.json"), filepath.Join(dir, "log.txt"), "", 0, 0, prices)
+	if len(own.OtherModels) != 0 {
+		t.Errorf("the arm's own models (a dated name too) were called other: %v", own.OtherModels)
 	}
 	if r.Weighted != 1200 || r.Turns != 2 || r.Cuts != 1 || r.Progress != 1 || r.Handovers != 1 || r.FinishedBy != "session" || !r.Protocol() {
 		t.Errorf("the record: %+v", r)

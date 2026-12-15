@@ -22,7 +22,7 @@ func TestM8SelectorAdmitsEachKindOfCase(t *testing.T) {
 	decision.Decision = true
 	acted := task("t2030-0101-0000dddd", "work", "Act on it", "As t2030-0101-0000cccc decided, go left.", 3, 3)
 	lookup := withResult(task("t2030-0101-0000eeee", "check", "What is the limit", "What limit does the app set?", 2, 2), "The limit is `42`, in config.yaml", "")
-	settles := task("t2030-0101-0000ffff", "work", "Use the limit", "Set it to 42 as t2030-0101-0000eeee found.", 3, 3)
+	settles := task("t2030-0101-0000ffff", "work", "Use the limit", "Set it to 42 in config.yaml as t2030-0101-0000eeee found.", 3, 3)
 	tasks := []Task{review, build, decision, acted, lookup, settles}
 	sel, runs, scores, verdicts := selectCases(tasks, w.cfg())
 	byID := map[string]Verdict{}
@@ -163,8 +163,8 @@ func TestM8SelectorReserveAndDeterminism(t *testing.T) {
 	var tasks []Task
 	for i := 0; i < 20; i++ {
 		id := fmt.Sprintf("t2030-0101-%08x", 0x100+i)
-		tasks = append(tasks, withResult(task(id, "check", "Look", "Look it up.", 2, 2), fmt.Sprintf("It is `%d`", i), ""))
-		tasks = append(tasks, task(id+"-x", "work", "x", fmt.Sprintf("after %s, which said %d", id, i), 4, 4))
+		tasks = append(tasks, withResult(task(id, "check", "Look", "Look it up.", 2, 2), fmt.Sprintf("It is `limit%d`", i), ""))
+		tasks = append(tasks, task(id+"-x", "work", "x", fmt.Sprintf("after %s, which said limit%d", id, i), 4, 4))
 	}
 	sel, runs, scores, _ := selectCases(tasks, w.cfg())
 	if len(sel.Set["check"]) != 12 || len(sel.Reserve["check"]) != 2 || len(runs) != 14 || len(scores) != 14 {
@@ -249,11 +249,25 @@ func TestM8AnswerKeysAndSettling(t *testing.T) {
 	if verdicts[0].In != "" || !strings.Contains(verdicts[0].Reason, "no later record settled") {
 		t.Errorf("settled by a brief that only names it: %+v", verdicts[0])
 	}
-	carries := task("t2030-0101-0000ffff", "work", "x", "As t2030-0101-0000eeee found, the 3 callers.", 3, 3)
+	// A small number alone settles nothing: any long answer holds it.
+	small := task("t2030-0101-0000ffff", "work", "x", "As t2030-0101-0000eeee found, the 3 callers.", 3, 3)
+	_, _, _, verdicts = selectCases([]Task{lookup, small}, w.cfg())
+	if verdicts[0].In != "" || !strings.Contains(verdicts[0].Reason, "only a small number") {
+		t.Errorf("settled by a small number alone: %+v", verdicts[0])
+	}
+	carries := task("t2030-0101-0000ffff", "work", "x", "As t2030-0101-0000eeee found, the 3 callers in internal/x.", 3, 3)
 	_, _, scores, verdicts := selectCases([]Task{lookup, carries}, w.cfg())
 	a := scores[lookup.ID].Answer
-	if a == nil || !reflect.DeepEqual(a.Keys, []string{"internal/x", "3"}) {
+	if a == nil || !reflect.DeepEqual(a.Keys, []string{"internal/x", "3"}) || !reflect.DeepEqual(a.KeysBy[carries.ID], []string{"internal/x", "3"}) {
 		t.Fatalf("keys: %+v %+v", a, verdicts)
+	}
+	// Only what a settling brief carries is a key: the rest of the first
+	// line is the original's own claim (review S3).
+	part := withResult(task("t2030-0101-0000eeee", "check", "When", "When did it break?", 2, 2), "Found `ErrNoRoom` in internal/x.go; 3 callers, 400000 tokens", "")
+	fix := task("t2030-0101-0000ffff", "work", "x", "Fix the callers of ErrNoRoom that t2030-0101-0000eeee found.", 3, 3)
+	_, _, scores, _ = selectCases([]Task{part, fix}, w.cfg())
+	if a := scores[part.ID].Answer; a == nil || !reflect.DeepEqual(a.Keys, []string{"ErrNoRoom"}) || a.SettledBy[0] != fix.ID {
+		t.Errorf("keys not settled were kept: %+v", a)
 	}
 	for text, want := range map[string]bool{"three: 3 of them in internal/x": true, "30 in internal/x": false, "3.5 in internal/x": false, "it is 3. internal/x": true, "in INTERNAL/X (3)": true, "1,3 in internal/x": false, "3, in internal/x": true} {
 		if got := containsKey(text, "3") && containsKey(text, "internal/x"); got != want {
