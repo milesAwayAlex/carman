@@ -17,7 +17,8 @@ set -euo pipefail
 . "$(dirname "$0")/harness.sh"
 # On Codex (ADR 0148, slice C4) what holds the surveyor is the managed
 # hook's allowance, made by the chart from its tools; the hook is asked of
-# it here. Its routine's start on a Codex rung is slice C7's.
+# it here. Its routine on a Codex rung (slice C7) is held by the same
+# allowance: check-trial-agents.sh runs it on the model.
 harness_side claude codex
 
 cd "$(dirname "$0")/.."

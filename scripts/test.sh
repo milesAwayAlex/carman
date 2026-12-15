@@ -1575,9 +1575,8 @@ if command -v helm >/dev/null; then
     grep -qxF 'chart_values+=(--set trial=false)' scripts/deploy.sh && grep -qF -- '--set trial=true' scripts/trial.sh ||
         { echo "scripts/deploy.sh does not hold an installation's release to no trial, or scripts/trial.sh does not mark a trial's" >&2; exit 1; }
     # A job's rung on a Codex tier runs there (slice B4): the ladder as
-    # written beside its models, its effort in Codex's words; a
-    # restricted job's routine is refused still (C7), and one under a deny
-    # rule runs there held by the platform's hook (slice B5).
+    # written beside its models, its effort in Codex's words; one under a
+    # deny rule runs there held by the platform's hook (slice B5).
     job="$("${all[@]}" "${cx[@]}" --set-json 'agents=[{"name":"j","routines":["x"],"tools":"all","models":["work-codex","work"]}]')" &&
         grep -A1 'name: CMEM_ROUTINE_LADDER$' <<<"$job" | grepq 'value: "work-codex,work"' &&
         grep -A1 'name: CMEM_ROUTINE_MODELS$' <<<"$job" | grepq 'value: "gpt-6.3-astra,' &&
@@ -1588,13 +1587,14 @@ if command -v helm >/dev/null; then
     # A restricted entry (slice C4): held by the platform's hook to what its
     # tools name, its allowance in its rules' file and Codex's requirements
     # of its own (no typed shell, no hosted search, the managed hooks
-    # alone); its routines wait on C7, and one that runs none renders.
-    refused "restricted routines and the dreamer are not built yet (until slice C7" "${cx[@]}" --set-json 'agents=[{"name":"j","routines":["x"],"models":["work","work-codex"]}]'
+    # alone); its routines on a Codex rung too (C7).
+    "${all[@]}" --set dispatcher.enabled=true "${cx[@]}" --set-json 'agents=[{"name":"j","routines":["x"],"models":["work","work-codex"]},{"name":"k","routines":["x"],"tools":{"run":["dispatcher improve"]},"lifecycle":"sessions","models":["work-codex"]}]' >/dev/null ||
+        { echo "a restricted entry's routine on a Codex rung is refused at the render" >&2; exit 1; }
     held="$("${all[@]}" --set dispatcher.enabled=true "${cx[@]}" --set-json 'agents=[{"name":"m","takesMessages":true,"models":["work-codex"]},{"name":"n","takesMessages":true,"models":["work-codex"],"tools":{"run":["dispatcher improve"],"commands":["gh pr view"],"read":["/srv/notes"],"mcp":{"tracker":["get_issue"]}},"mcp":{"tracker":"https://tracker.example/mcp"}}]')" &&
         grep -qF 'm.json: "{\"deniedTools\":[],\"deny\":[],\"restricted\":{\"commands\":[],\"mcp\":[],\"memory\":true,\"messages\":true,\"read\":[\"/etc/agent/skills\",\"/tmp/agent-skills\"],\"run\":[],\"write\":[]}}"' <<<"$held" &&
         grep -qF 'n.json: "{\"deniedTools\":[],\"deny\":[],\"restricted\":{\"commands\":[\"gh pr view\"],\"mcp\":[\"mcp__tracker__get_issue\"],\"memory\":false,\"messages\":false,\"read\":[\"/srv/notes\",\"/etc/agent/skills\",\"/tmp/agent-skills\"],\"run\":[\"dispatcher improve\"],\"write\":[]}}"' <<<"$held" &&
-        grep -q '^  m.toml: |' <<<"$held" && grep -q '^  n.toml: |' <<<"$held" && [ "$(grep -cx '    allowed_web_search_modes = \["disabled"\]' <<<"$held")" = 2 ] &&
-        [ "$(grep -cx '    unified_exec = false' <<<"$held")" = 2 ] && [ "$(grep -cx '    allow_managed_hooks_only = true' <<<"$held")" = 2 ] ||
+        grep -q '^  m.toml: |' <<<"$held" && grep -q '^  n.toml: |' <<<"$held" && [ "$(grep -cx '    allowed_web_search_modes = \["disabled"\]' <<<"$held")" = 3 ] &&
+        [ "$(grep -cx '    unified_exec = false' <<<"$held")" = 3 ] && [ "$(grep -cx '    allow_managed_hooks_only = true' <<<"$held")" = 3 ] ||
         { echo "a restricted entry on a Codex tier does not render with its allowance for the hook and Codex's requirements of its own" >&2; exit 1; }
     all_json="$("${all[@]}" --set-json 'agents=[{"name":"a","routines":["x"],"tools":"all"}]')" &&
         grep -qF 'a.json: "{\"deniedTools\":[],\"deny\":[]}"' <<<"$all_json" || { echo "an entry with every tool is given a restricted allowance" >&2; exit 1; }
@@ -1603,7 +1603,25 @@ if command -v helm >/dev/null; then
         grep -qx '    allowed_web_search_modes = \["disabled"\]' <<<"$job" && grep -qx '    allow_managed_hooks_only = true' <<<"$job" ||
         { echo "a job under a deny rule whose ladder has a Codex tier does not render with its rules for the hook and Codex's requirements of its own" >&2; exit 1; }
     refused 'effort "ultra" is not one of low, medium, high, xhigh, max' "${cx[@]}" --set-json 'agents=[{"name":"j","routines":["x"],"tools":"all","effort":"ultra","models":["work","work-codex"]}]'
-    refused "dreamer: work-codex is a tier of harness codex" "${cx[@]}" --set-json 'dreamer.modelsFor={"consolidate":["work-codex"]}'
+    # M8: the dreamer on a Codex rung (slice C7): its pods hold Codex to its
+    # allowance (the memory's commands, messages, its commands and
+    # definitions, the skills) by root's rules and requirements of its
+    # own; its ladders as written; its effort in its first tier's
+    # harness's words; under lifecycle: sessions, its ladders on one
+    # harness.
+    dreamer_cx="$("${all[@]}" --set dispatcher.enabled=true "${cx[@]}" --set-json 'dreamer.models=["work-codex","work"]' --set-json 'dreamer.modelsFor={"consolidate":["work-codex"]}' --set-json 'dreamer.commands=["gh pr view"]' --set dreamer.definitions=true)" &&
+        grep -qF '_dreamer.json: "{\"deniedTools\":[],\"deny\":[],\"restricted\":{\"commands\":[\"gh pr view\"],\"mcp\":[],\"memory\":true,\"messages\":true,\"read\":[\"/etc/agent/definitions\",\"/etc/agent/installation\",\"/etc/agent/skills\",\"/tmp/agent-skills\"],\"run\":[],\"write\":[]}}"' <<<"$dreamer_cx" &&
+        grep -q '^  _dreamer.toml: |' <<<"$dreamer_cx" &&
+        grep -A1 'name: CMEM_ROUTINE_LADDER$' <<<"$dreamer_cx" | grepq 'value: "work-codex,work"' &&
+        grep -A1 'name: CMEM_ROUTINE_LADDER_CONSOLIDATE$' <<<"$dreamer_cx" | grepq 'value: "work-codex"' &&
+        grep -A1 'name: AGENT_EFFORT$' <<<"$dreamer_cx" | grepq 'value: "ultra"' &&
+        awk '/^kind: CronJob/ { c = 0 } /^  name: dreamer$/ { c = 1 } c && /subPath: _dreamer\.(json|toml)$/ { n++ } c && /name: AGENT_EFFECTIVE_MODE$/ { getline; if ($0 ~ /dontAsk/) m = 1 } END { exit !(n == 2 && m) }' <<<"$dreamer_cx" ||
+        { echo "the dreamer on a Codex rung does not render held: its allowance, requirements, mode and ladders as written" >&2; exit 1; }
+    ! "${all[@]}" | grepq 'name: CMEM_ROUTINE_LADDER' || { echo "a dreamer with no Codex rung is given its ladder as written" >&2; exit 1; }
+    "${all[@]}" --set dispatcher.enabled=true "${cx[@]}" --set dreamer.lifecycle=sessions --set dreamer.dispatched=true --set-json 'dreamer.models=["work-codex"]' --set-json 'dreamer.modelsFor={"distill":["work-codex"]}' >/dev/null ||
+        { echo "the dreamer of sessions on a Codex tier is refused" >&2; exit 1; }
+    refused "dreamer: lifecycle: sessions, and its ladders (models, modelsFor) are on two harnesses (claude: claude-haiku-5-5; codex: work-codex)" "${cx[@]}" --set dreamer.lifecycle=sessions --set dreamer.dispatched=true --set-json 'dreamer.models=["work-codex"]' --set-json 'dreamer.modelsFor={"distill":["claude-haiku-5-5"]}'
+    refused 'dreamer.effort "ultra" is not one of low, medium, high, xhigh, max' "${cx[@]}" --set dreamer.effort=ultra
     # The queue's model and the strongest on a Codex tier: its tasks'
     # sessions and jobs are built (B3b, B4).
     for q in "--set dispatcher.queue.model=work-codex" "--set tiers.hard.harness=codex --set tiers.hard.model=gpt-6.3-astra" "--set tiers.hard=null --set dispatcher.queue.strongest=gpt-6.3-astra"; do

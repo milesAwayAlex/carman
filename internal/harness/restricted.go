@@ -84,9 +84,20 @@ type restrictedHold struct {
 // fails closed), saying why.
 var RunsOthers = words("sh bash zsh dash ksh ash env sudo xargs eval exec command nohup time timeout nice watch find busybox python3 python perl node")
 
-// cmemHeld are the memory's commands a restricted entry with memory may
-// run on Codex.
-var cmemHeld = []string{"recall", "get", "note", "flag", "record", "consolidate", "add", "supersede", "retire", "relabel"}
+// MemoryCommands are the memory's commands a restricted entry with memory
+// may run, on either harness (cmem routine gives the first harness these
+// alone: slice C7): those that read and write entries through its
+// service; not the whole program, which has commands that read a file or
+// directory they are named (import, backup, restore, routine,
+// routine-questions, scope, serve, check), run a harness (turn) or are a
+// hook's (hook, index, flashback). Found by C4's first hard review.
+var MemoryCommands = []string{"recall", "get", "note", "flag", "record", "consolidate", "add", "supersede", "retire", "relabel"}
+
+// MessageCommands are the dispatcher's client's commands for messages,
+// which a restricted entry that may message runs on either harness: not
+// its whole client, which has commands that run another (dispatcher slot
+// run, dispatcher run).
+var MessageCommands = []string{"peers", "send", "reply", "inbox", "message"}
 
 var restrictedPrefix = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*( [a-z0-9][a-z0-9._-]*){1,3}$`)
 
@@ -98,19 +109,14 @@ func readRestricted(r PermitRestricted) (*restrictedHold, error) {
 	h.prefixes = append(h.prefixes, []string{"cmem", "routine-result"})
 	if r.Memory {
 		// The memory's commands that read and write entries, through its
-		// service; not the whole program, which has commands that read a
-		// file or directory they are named (import, backup, restore,
-		// routine, routine-questions, scope, serve, check), run a harness
-		// (turn) or are a hook's (hook). Found by C4's first hard review.
-		for _, sub := range cmemHeld {
+		// service (MemoryCommands).
+		for _, sub := range MemoryCommands {
 			h.prefixes = append(h.prefixes, []string{"cmem", sub})
 		}
 	}
 	if r.Messages {
-		// The client's commands for messages, as the first harness's
-		// limits name them: not its whole client, which has commands that
-		// run another (dispatcher slot run, dispatcher run).
-		for _, sub := range []string{"peers", "send", "reply", "inbox", "message"} {
+		// The client's commands for messages (MessageCommands).
+		for _, sub := range MessageCommands {
 			h.prefixes = append(h.prefixes, []string{"dispatcher", sub})
 		}
 	}

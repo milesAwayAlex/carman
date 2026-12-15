@@ -80,10 +80,11 @@ for routine in "$@"; do
     name="$routine"
     [ -z "$session" ] || name="${DISPATCHER_SESSION_NAME:-$routine}"
     # The ladder as its entry wrote it (CMEM_ROUTINE_LADDER, tiers' names
-    # kept: a rung's tier names its harness, ADR 0148) is the entry's, not
-    # a routine's own.
+    # kept: a rung's tier names its harness, ADR 0148) is the entry's; a
+    # routine's own as written is CMEM_ROUTINE_LADDER_NAME (the dreamer's
+    # modelsFor, slice C7).
     ladder="${CMEM_ROUTINE_LADDER:-}"
-    [ -z "$own" ] || ladder=""
+    [ -z "$own" ] || ladder="$(printenv "CMEM_ROUTINE_LADDER_$(printf %s "$routine" | tr 'a-z-' 'A-Z_')" || true)"
     DISPATCHER_SESSION_NAME="$name" DISPATCHER_SESSION_KIND=headless \
     CMEM_ROUTINE_MODELS="${own:-${CMEM_ROUTINE_MODELS:-}}" CMEM_ROUTINE_LADDER="$ladder" AGENT_TIER="$tier" AGENT_EFFORT="$effort" cmem routine "$file" > "$pipe" 2>&1 || failed=1
     wait

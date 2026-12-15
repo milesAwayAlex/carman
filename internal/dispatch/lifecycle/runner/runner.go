@@ -470,6 +470,11 @@ func (r *Runner) freeze(ctx context.Context, class string, t Task) (Profile, err
 	asked := t.TierAsked
 	if asked == "" && t.Model == "" {
 		asked = env["AGENT_TIER"]
+		// A routine with a ladder of its own asks for that ladder's tier
+		// (the dreamer's modelsFor), as its record says below.
+		if t.Routine != "" && env["CMEM_ROUTINE_MODELS_"+RoutineEnv(t.Routine)] != "" {
+			asked = env["AGENT_TIER_"+RoutineEnv(t.Routine)]
+		}
 	}
 	p.HarnessName = cmp.Or(t.HarnessName, string(tiers.Harness(asked)))
 	if err := seam.Refused(seam.Kind(p.HarnessName), seam.TaskSession); err != nil {
