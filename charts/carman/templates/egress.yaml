@@ -10,6 +10,8 @@ the meter's, and not the proxy's own. */}}
 {{- range $creds }}{{- if hasKey . "for" }}{{- $kept = append $kept (dict "key" .key "host" .host "header" (.header | default "Authorization") "for" .for) }}{{- $keptKeys = append $keptKeys .key }}{{- else if not (has .key $renewed) }}{{- $own = append $own .key }}{{- end }}{{- end }}
 {{- range $creds }}{{- if not (has .host $hosts) }}{{- $hosts = append $hosts .host }}{{- end }}{{- if not (has .key $renewed) }}{{- $keys = append $keys .key }}{{- end }}{{- end }}
 {{- $model := include "egress.model" . }}
+{{- /* egress.codex on: its renewal, key codex, is then the only one of that key. */}}
+{{- $codexOn := (.Values.egress.codex | default dict).enabled | default false }}
 {{- if $model }}{{- $hosts = append $hosts .Values.egress.model.host }}{{- end }}
 {{- $trials := and $model .Values.egress.model.trials.enabled }}
 {{- if and .Values.egress.model.trials.enabled (not $model) }}{{ fail "egress.model.trials needs the model's credential at the proxy (agent.modelCredential: proxy or both)" }}{{ end }}
@@ -257,6 +259,24 @@ spec:
             {{- range $name, $value := .env }}
             - name: {{ $name }}
               value: {{ $value | quote }}
+            {{- end }}
+            {{- if and $codexOn (eq .key "codex") $.Values.dispatcher.enabled }}
+            # Where Codex's renewal tells of a renewal that failed
+            # (renewal.failed, ADR 0148), which the dispatcher's notices
+            # tell the owner: with the agent role's shared token, the one
+            # dispatched jobs and the dreamer carry to record their use. Not
+            # "events and nothing more": the role reaches other routes, most
+            # acting only for a pod's own token, and a holder may record any
+            # event the dispatcher does not keep to itself (any notice composed
+            # from one, as those jobs may). The meter's identity of this pod
+            # would be wider still (the meter's bindings).
+            - name: DISPATCHER_URL
+              value: http://dispatcher.{{ $.Release.Namespace }}.svc:{{ $.Values.dispatcher.service.port }}
+            - name: DISPATCHER_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $.Values.dispatcher.tokensSecret }}
+                  key: agent
             {{- end }}
           resources:
             requests: {cpu: 10m, memory: 32Mi}
@@ -692,10 +712,10 @@ spec:
       ports:
         - {protocol: UDP, port: 53}
         - {protocol: TCP, port: 53}
-    {{- if $model }}
-    # The meter (ADR 0050): the dispatcher, where it records model use, and
-    # the cluster's API, where it reads which pod has which address.
-    {{- if .Values.dispatcher.enabled }}
+    {{- if and (or $model $codexOn) .Values.dispatcher.enabled }}
+    # The dispatcher: the meter's (ADR 0050), where it records model use,
+    # and Codex's renewal's, where it tells of a renewal that failed (ADR
+    # 0148).
     - to:
         - podSelector:
             matchLabels:
@@ -703,6 +723,9 @@ spec:
       ports:
         - {protocol: TCP, port: {{ .Values.dispatcher.service.port }}}
     {{- end }}
+    {{- if $model }}
+    # The meter: the cluster's API, where it reads which pod has which
+    # address.
     {{- with .Values.agent.sandbox.api.addresses }}
     - to:
         {{- range . }}

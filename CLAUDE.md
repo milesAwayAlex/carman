@@ -648,7 +648,13 @@ Built so far:
   refused; the plan's kind taken off, `strip`); a pod holds the image's
   placeholder and fetches the pinned release (`codex-fetch`); `codex-check`
   on a schedule is the alarm, and `scripts/check-codex.sh CONTEXT` runs it
-  against the installation with the proxy's side;
+  against the installation with the proxy's side; a renewal that fails is
+  told to the owner by the renewal itself, through the dispatcher's log
+  (`renewal.failed`, as the agent role; the notice composed there): once
+  for each kind in a row of failures, a refusal of the sign-in at once
+  as one that needs a new sign-in, the others once they have kept on six
+  hours or half the margin is left, each with the time the token has left
+  and nothing of the token or account;
   `scripts/check-codex-credential.sh` and `scripts/check-codex-pod.sh` try
   the renewal and the alarm against stand-ins, with no cluster.
   The agent image carries the release and Codex's managed configuration
