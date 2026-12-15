@@ -33,6 +33,13 @@ Built so far:
   tidied) through a stream of tasks in a trial of its own. Its harness is
   piloted and the stream's forty tasks are fixed; the run that answers is
   not done.
+- `bench/tiers` and `scripts/bench-tiers.sh`: which model and effort a
+  tier gets (ADR 0148, E2): the cases drawn from the dispatcher's records
+  by rule (`select`), an arm run in a trial closed to the world, each case
+  on a mirror and a library cut at its time (`run`), scored by the case's
+  own check and two blind judges (`score`), and the rule's report
+  (`report`). Its four kinds tried end to end once on the first harness;
+  the stages are E3's.
 - `bench/clbench`: arms for Continual Learning Bench. Its first pilot was
   inconclusive; `bench/transfer` is the benchmark to trust for now.
 - `adapters/claude-code` and `adapters/codex`: how to install the hook.

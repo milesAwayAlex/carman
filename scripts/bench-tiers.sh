@@ -168,10 +168,13 @@ for id in "${idlist[@]}"; do
         # The modules the commit builds with, as a module proxy serves them.
         tree="$(mktemp -d)"
         git -C "$clone" archive "$(field "$c" commit)" | tar -C "$tree" -xf -
-        (cd "$tree" && GOFLAGS=-mod=mod GOMODCACHE="$tree.mod" GOTOOLCHAIN=local go mod download all >/dev/null 2>&1 ||
-            GOFLAGS=-mod=mod GOMODCACHE="$tree.mod" GOTOOLCHAIN=local go mod download >/dev/null) || die "$id: its Go modules did not come"
-        mkdir -p "$g/gomod" && cp -R "$tree.mod/cache/download/." "$g/gomod/"
-        chmod -R u+w "$tree.mod" && rm -rf "$tree" "$tree.mod"
+        # A cache of the runner's own, kept between cases: what it serves is
+        # dependencies only, of this commit and others.
+        mods="$PWD/$work/gomod"
+        (cd "$tree" && GOFLAGS="-mod=mod -modcacherw" GOMODCACHE="$mods" GOTOOLCHAIN=local go mod download all >/dev/null 2>&1 ||
+            GOFLAGS="-mod=mod -modcacherw" GOMODCACHE="$mods" GOTOOLCHAIN=local go mod download >/dev/null) || die "$id: its Go modules did not come"
+        mkdir -p "$g/gomod" && cp -R "$mods/cache/download/." "$g/gomod/"
+        rm -rf "$tree"
     fi
     say "$id ($kind): mirror at $(field "$c" commit | cut -c1-12), $(cat "$g/library.txt")"
 done
