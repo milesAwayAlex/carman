@@ -230,16 +230,22 @@ told token >/dev/null 2>&1 && die "a refused renewal asked again handed on a tok
 rm -rf "$dir/store" "$dir/emitted" "$dir/emit-tries"; seed 300 refresh-gone -3300; touch "$dir/dispatcher-down"
 out="$(told token 2>&1)" && die "a refused renewal handed on a token: $out"
 grep -q "could not be told" <<<"$out" && [ "$(emitted)" = 0 ] && [ "$(tries)" = 1 ] || die "a dispatcher that did not take it was said as: $out"
-# Where the kept token serves, it is said all the same: on standard error (renew-credential's log) and in status.
-out="$(told token 2>&1)" && grep -q "could not be told" <<<"$out" || true
 grep -q '"tell_failed": "20[^"]* ended: dispatcher: connection refused"' <<<"$(told status)" || die "status does not say the owner was not told: $(told status)"
-rm "$dir/dispatcher-down"
 told token >/dev/null 2>&1 || true
 [ "$(tries)" = 1 ] || die "the dispatcher was asked again at once"
+# Where the kept token serves, a tell that fails is said all the same: marked
+# for renew-credential's log (checked below), and in status.
+shift_state tell_after 601
+out="$(told token 2>&1)" || die "the kept token was not handed on while the owner could not be told: $out"
+grep -q '^log: codex-credential: the owner could not be told of the failed renewal (ended)' <<<"$out" && [ "$(tries)" = 2 ] ||
+    die "a tell that failed where the token serves was said as: $out"
+rm "$dir/dispatcher-down"
+told token >/dev/null 2>&1 || true
+[ "$(tries)" = 2 ] || die "the dispatcher was asked again at once"
 shift_state tell_after 601
 told token >/dev/null 2>&1 || true
 told token >/dev/null 2>&1 || true
-[ "$(emitted)" = 1 ] && [ "$(tries)" = 2 ] || die "after the wait it was not told, or told twice: $(tries) tries"
+[ "$(emitted)" = 1 ] && [ "$(tries)" = 3 ] || die "after the wait it was not told, or told twice: $(tries) tries"
 grep -q '"tell_failed": ""' <<<"$(told status)" || die "status still says the owner was not told: $(told status)"
 
 # A 401 that says no more is told at once, as most likely the sign-in (denied).
@@ -279,5 +285,21 @@ rm -rf "$dir/store" "$dir/emitted"; seed 200 "$(good)" -3400
 URL=http://127.0.0.1:1/oauth/token told token >/dev/null 2>&1 && die "a renewal that did not get through handed on a token"
 [ "$(emitted)" = 1 ] && grep -q '\\"kind\\": \\"unreachable\\", \\"said\\": \\"URLError\\"' "$dir/emitted" ||
     die "a service not reached was told as: $(cat "$dir/emitted" 2>/dev/null)"
+# renew-credential logs, beside a value, the lines a command marks `log: `, once
+# while they are the same, and none of its other words; on a failure, all it said.
+command -v jq >/dev/null || die "jq is needed (renew-credential writes the proxy's file with it)"
+mkdir -p "$dir/renewed"
+sed "s#/renewed#$dir/renewed#g; s#/tmp/renew.err#$dir/renew.err#g" deploy/agent/renew-credential > "$dir/renew-copy"
+printf '#!/bin/sh\necho "Bearer v1"\necho "log: codex-credential: the owner could not be told" >&2\necho "verbose: a tool says more" >&2\n' > "$dir/works"
+printf '#!/bin/sh\necho "log: codex-credential: the owner could not be told" >&2\necho "the renewal did not get through" >&2\nexit 1\n' > "$dir/fails"
+chmod +x "$dir/works" "$dir/fails"
+for cmd in works fails; do
+    sh "$dir/renew-copy" k 1 -- "$dir/$cmd" > "$dir/$cmd.log" 2>&1 & rc=$!
+    sleep 2.5; kill "$rc"; wait "$rc" 2>/dev/null || true
+done
+[ "$(grep -c 'renew-credential: k: codex-credential: the owner could not be told' "$dir/works.log")" = 1 ] && ! grep -q 'verbose' "$dir/works.log" &&
+    grep -q '"inline_string": *"Bearer v1"' "$dir/renewed/k.yaml" || die "renew-credential beside a value logged: $(cat "$dir/works.log")"
+[ "$(grep -c 'renew-credential: k: not renewed: codex-credential: the owner could not be told the renewal did not get through' "$dir/fails.log")" = 1 ] ||
+    die "renew-credential on a failure logged: $(cat "$dir/fails.log")"
 harness_part refusal pass
 echo "ok: Codex's renewal takes a sign-in once, renews when due and when asked, keeps what comes back, and says a refusal without a token"

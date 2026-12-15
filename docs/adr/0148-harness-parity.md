@@ -203,40 +203,42 @@ kind.
   do any of it; a sign-in that has stood in a trial may be rotated by a
   new one made straight into the installation's secret.
 - Added 2026-12-15: **a renewal that fails is told to the owner** before
-  the token runs out, through what the platform has for notices (ADRs
-  0043 and 0096), not a new way: the renewal's container (Codex's alone,
-  where the dispatcher is on) has the dispatcher's address and the agent
-  role's shared token, the one dispatched jobs and the dreamer carry to
-  record their use; the proxy's pod may reach the dispatcher. That token
-  adds events of any type the dispatcher does not keep to itself, and
-  reaches the agent role's other routes, most of which act only for a
-  pod's own token: a container that holds the sign-in now holds it too,
-  which a review of either should know. The pod's own identity, which
-  the meter's container has, was not taken: to the dispatcher it is the
-  meter, whose role moves sessions among accounts. `codex-credential` keeps a row of failures in its state
-  (since when, each kind, those told), ended by a renewal that gets
-  through or a new sign-in, and records `renewal.failed` for each kind
-  once: a refusal of the sign-in itself (`ended`: 401 or 400 with
-  `invalid_grant` or `refresh_token_*`) at once, as gone for good and
-  needing a person's new sign-in; a 401 that says no more (`denied`) at
-  once, as most likely that, an edge or a proxy between answering so
-  too, with the ask to try once more; a refusal of the renewal that is not of
-  the token (`refused`, another 4xx), a service that did not answer
-  (`unanswered`) and one not reached (`unreachable`) once that kind has
-  kept on six hours in the row or half the margin is all that is left, so
-  a busy service is not told. The event carries the kind, the service's
-  status and its code where that is lowercase words, as OAuth's are, since when, and when the token runs out; nothing of the token or
-  account. Its ID is the row's and the kind's, so a kind sent twice is
-  one event; a dispatcher that does not take it is asked again after the
-  renewal's wait, and that it was not is said in the renewal's log
-  (`renew-credential` now logs what a command says beside a value) and
-  by `codex-credential status`. The dispatcher's notices compose it (the time left from
-  the telling, the command for the renewal's standing, and for `ended`
-  how to sign in again). Before, as for every renewal of ADR 0035, a
-  failure was a line of the container's log. The event is the
-  renewal's word: any holder of the agent role could record one, as it
-  could call `notify-owner`. `check-codex-credential.sh`'s part
-  `refusal` tries it against the stand-ins.
+  the token runs out, through what the platform has for notices (ADRs 0043
+  and 0096), not a new way: the renewal's container (Codex's alone, where
+  the dispatcher is on) has the dispatcher's address and the agent role's
+  shared token, the one dispatched jobs and the dreamer carry to record
+  their use; the proxy's pod may reach the dispatcher. That token adds
+  events of any type the dispatcher does not keep to itself, and reaches
+  the agent role's other routes, most of which act only for a pod's own
+  token: a container that holds the sign-in now holds it too, which a
+  review of either should know. The pod's own identity, which the meter's
+  container has, was not taken: to the dispatcher it is the meter, whose
+  role moves sessions among accounts. `codex-credential` keeps a row of
+  failures in its state (since when, each kind, those told), ended by a
+  renewal that gets through or a new sign-in, and records `renewal.failed`
+  for each kind once: a refusal of the sign-in itself (`ended`: a 401 with
+  a code, or a 400 with `invalid_grant` or `refresh_token_*`) at once, as
+  gone for good and needing a person's new sign-in; a 401 that says no
+  more (`denied`) at once, as most likely that, an edge or a proxy between
+  answering so too, with the ask to try once more; a refusal of the
+  renewal that is not of the token (`refused`, another 4xx), a service
+  that did not answer (`unanswered`) and one not reached (`unreachable`)
+  once that kind has kept on six hours in the row or half the margin is
+  all that is left, so a busy service is not told. The event carries the
+  kind, the service's status and its code where that is lowercase words,
+  as OAuth's are, since when, and when the token runs out; nothing of the
+  token or account. Its ID is the row's and the kind's, so a kind sent
+  twice is one event; a dispatcher that does not take it is asked again
+  after the renewal's wait, and that it was not is said in the renewal's
+  log (`renew-credential` now logs the lines a command marks `log: `
+  beside a value, and no other of its words while it works) and by
+  `codex-credential status`. The dispatcher's notices compose it (the time
+  left from the telling, the command for the renewal's standing, and for
+  `ended` how to sign in again). Before, as for every renewal of ADR 0035,
+  a failure was a line of the container's log. The event is the renewal's
+  word: any holder of the agent role could record one, as it could call
+  `notify-owner`. `check-codex-credential.sh`'s part `refusal` tries it
+  against the stand-ins.
 - The trial's live sign-in is taken over without a new one, by ADR
   0147's four steps (the kept file piped into the installation's secret,
   the trial taken down at once, the installation's renewal taking it

@@ -52,7 +52,9 @@ change every hour, and be renewed by something that keeps a sign-in.
   where one exists.
 - When the sign-in ends, or the command fails, the proxy keeps the last
   value until it expires and agents then get the service's refusal. The
-  container says so in its log; nothing tells the owner yet. (Codex's
+  container says so in its log (and, while it works, what the command
+  marks `log: ` on its standard error, added 2026-12-15); nothing tells
+  the owner yet. (Codex's
   renewal tells the owner itself, through the dispatcher's notices: ADR
   0148, decision 2, added 2026-12-15.)
 - The renewal uses the agent image because the tool that renews is
