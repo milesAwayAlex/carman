@@ -14,6 +14,11 @@
 # CARMAN_BENCH_TOKEN_REF, in that order; the last two are set in
 # .local/bench.env. It is never printed or written to disk.
 set -euo pipefail
+. "$(dirname "$0")/harness.sh"
+case "${1:-}" in
+consolidate) harness_side claude 'consolidate on Codex, once restricted routines hold (C7)' ;;
+*) harness_side claude '--harness codex, run from an agent'\''s pod (E1)' ;;
+esac
 
 cd "$(dirname "$0")/.."
 die() { echo "bench-transfer: $*" >&2; exit 1; }

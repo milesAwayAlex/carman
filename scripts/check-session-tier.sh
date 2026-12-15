@@ -18,9 +18,12 @@
 # it is restored or archived; the Job's time counted from its start; and a failure's
 # reason said, with no credential. Needs restic, python3 and git.
 set -euo pipefail
+. "$(dirname "$0")/harness.sh"
+harness_side claude \
+    'the session volume'\''s layout with Codex'\''s home beside the first harness'\''s (B3b)'
 cd "$(dirname "$0")/.."
 for c in restic python3 git; do
-    command -v "$c" >/dev/null || { echo "check-session-tier: $c is not here; skipped" >&2; exit 0; }
+    command -v "$c" >/dev/null || harness_skip "$c is not here"
 done
 t="$(mktemp -d)"
 trap 'rm -rf "$t"' EXIT

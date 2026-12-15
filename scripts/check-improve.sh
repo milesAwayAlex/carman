@@ -11,6 +11,9 @@
 # TRIAL_NAME and TRIAL_NAMESPACE as scripts/trial.sh takes them; the trial's
 # objects carry its name as a prefix.
 set -euo pipefail
+. "$(dirname "$0")/harness.sh"
+harness_side claude \
+    'what a restricted routine'\''s start is given: the managed rules made from its tools (C4)'
 
 cd "$(dirname "$0")/.."
 die() { echo "check-improve: $*" >&2; exit 1; }

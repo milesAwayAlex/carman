@@ -67,6 +67,11 @@
 # --verdict reads a kept result.txt alone (scripts/test.sh tries each way).
 # A failure of the script itself says its line.
 set -eEuo pipefail
+. "$(dirname "$0")/harness.sh"
+case " $* " in
+*" model "* | *" model-dry "* | *" model-dry-auto "*) harness_side claude 'its auto-mode parts (A7)' ;;
+*) harness_side claude 'the directing conversation on a Codex tier (C3)' ;;
+esac
 cd "$(dirname "$0")/.."
 die() { echo "check-attended-director: $*" >&2; exit 1; }
 # A failure of the script itself, not of a check, says where.

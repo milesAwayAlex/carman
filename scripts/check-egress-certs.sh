@@ -10,11 +10,13 @@
 # so only one that does not (LibreSSL, macOS's) shows that the scripts name
 # them. On a Mac: nix develop -c scripts/check-egress-certs.sh
 set -euo pipefail
+. "$(dirname "$0")/harness.sh"
+harness_none
 cd "$(dirname "$0")/.."
 . scripts/egress-certs.sh
-command -v openssl >/dev/null || { echo "check-egress-certs: openssl is not here; skipped" >&2; exit 0; }
+command -v openssl >/dev/null || harness_skip "openssl is not here"
 command -v "${EGRESS_OPENSSL:-openssl}" >/dev/null || { echo "check-egress-certs: EGRESS_OPENSSL=$EGRESS_OPENSSL is not here" >&2; exit 1; }
-command -v python3 >/dev/null || { echo "check-egress-certs: python3 is not here; skipped" >&2; exit 0; }
+command -v python3 >/dev/null || harness_skip "python3 is not here"
 
 t="$(mktemp -d)"
 trap 'rm -rf "$t"' EXIT

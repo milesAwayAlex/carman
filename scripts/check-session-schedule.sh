@@ -22,6 +22,10 @@
 # end unless --keep. As check-session-life.sh does, it says the trial's
 # volumes are made elsewhere and makes each volume the dispatcher names.
 set -euo pipefail
+. "$(dirname "$0")/harness.sh"
+harness_side claude \
+    'a scheduled routine as a session (B3a, B4)' \
+    'the dreamer'\''s part (C7)'
 cd "$(dirname "$0")/.."
 context="${1:-}" keep="${2:-}"
 die() { echo "check-session-schedule: $*" >&2; exit 1; }

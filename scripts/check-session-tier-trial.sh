@@ -14,6 +14,9 @@
 # IMAGE is an agent image (restic, python3 and git in it); the checkout's
 # scripts are laid over it. The trial is taken down at the end unless --keep.
 set -euo pipefail
+. "$(dirname "$0")/harness.sh"
+harness_side claude \
+    'the session volume'\''s layout with Codex'\''s home beside the first harness'\''s (B3b)'
 cd "$(dirname "$0")/.."
 context="${1:-}" keep="${2:-}"
 die() { echo "check-session-tier-trial: $*" >&2; exit 1; }

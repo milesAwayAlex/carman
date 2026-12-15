@@ -25,6 +25,8 @@
 # TRIAL_AGENT_BASE is an image with the harness (a session has to be in a
 # turn). No model is asked and nothing is spent.
 set -euo pipefail
+. "$(dirname "$0")/harness.sh"
+harness_only claude
 
 cd "$(dirname "$0")/.."
 die() { echo "check-account: $*" >&2; exit 1; }

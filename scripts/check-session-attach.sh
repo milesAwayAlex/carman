@@ -27,6 +27,9 @@
 # names. Needs tmux here: carman go runs in a tmux server of its own, as the
 # owner's terminal.
 set -euo pipefail
+. "$(dirname "$0")/harness.sh"
+harness_side claude \
+    'carman go to a task'\''s session at the owner'\''s terminal (C3)'
 cd "$(dirname "$0")/.."
 context="${1:-}" keep="${2:-}"
 die() { echo "check-session-attach: $*" >&2; exit 1; }

@@ -15,6 +15,9 @@
 # TRIAL_AGENT_BASE is an image with the harness, the installation's warm
 # image for one. Nothing is asked of a model and nothing is spent.
 set -euo pipefail
+. "$(dirname "$0")/harness.sh"
+harness_side claude \
+    'a timed message waking an idle standing session (C2)'
 
 cd "$(dirname "$0")/.."
 die() { echo "check-timed: $*" >&2; exit 1; }

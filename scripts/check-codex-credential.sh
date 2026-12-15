@@ -9,6 +9,8 @@
 # newer than the one kept, and keeps the one it replaces aside; as shipped it
 # renews two days before the token runs out.
 set -euo pipefail
+. "$(dirname "$0")/harness.sh"
+harness_only codex
 
 cd "$(dirname "$0")/.."
 die() { echo "check-codex-credential: $*" >&2; exit 1; }

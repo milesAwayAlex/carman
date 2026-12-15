@@ -8,6 +8,8 @@
 #   scripts/check-triggers.sh CONTEXT          stands the trial up, checks, and leaves it up
 #   scripts/trial.sh CONTEXT down              afterwards
 set -euo pipefail
+. "$(dirname "$0")/harness.sh"
+harness_none
 
 cd "$(dirname "$0")/.."
 die() { echo "check-triggers: $*" >&2; exit 1; }

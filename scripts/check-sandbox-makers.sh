@@ -27,6 +27,8 @@
 # object made before the policies is left in the namespace, the update of
 # one is not tried, and said so.
 set -euo pipefail
+. "$(dirname "$0")/harness.sh"
+harness_none
 
 die() { echo "check-sandbox-makers: $*" >&2; exit 1; }
 context="${1:-}"

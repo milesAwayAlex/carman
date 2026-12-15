@@ -21,6 +21,9 @@
 # TRIAL_AGENT_BASE is an image with the harness, the installation's warm
 # image for one. Nothing is asked of a model and nothing is spent.
 set -euo pipefail
+. "$(dirname "$0")/harness.sh"
+harness_side claude \
+    'a run'\''s own report set against the meter'\''s record: plain, a subagent, left running, cut short (B4)'
 
 cd "$(dirname "$0")/.."
 die() { echo "check-run-report: $*" >&2; exit 1; }

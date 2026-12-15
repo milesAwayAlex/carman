@@ -17,6 +17,9 @@
 # owner's own delete of a refused object goes through. Everything it made
 # is removed at the end, failed or not.
 set -euo pipefail
+. "$(dirname "$0")/harness.sh"
+harness_side claude \
+    'the policies'\'' paths for Codex'\''s home on a session'\''s volume (B3b)'
 
 die() { echo "check-dispatcher-admission: $*" >&2; exit 1; }
 context="${1:-}"

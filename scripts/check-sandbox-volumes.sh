@@ -18,6 +18,8 @@
 # context's own unless said. Where the context may read cluster-scoped
 # objects, the cluster's type check of each policy must have no warning.
 set -euo pipefail
+. "$(dirname "$0")/harness.sh"
+harness_none
 
 die() { echo "check-sandbox-volumes: $*" >&2; exit 1; }
 context="${1:-}"

@@ -12,6 +12,9 @@
 #   scripts/check-trial-proxy.sh CONTEXT       stands the trial up, checks, and leaves it up
 #   scripts/trial.sh CONTEXT down              afterwards
 set -euo pipefail
+. "$(dirname "$0")/harness.sh"
+harness_side claude \
+    'the meter'\''s second provider: the credential, a stray pod, the standing, a limit, the renewal, the model that answered, another pod'\''s session (A5)'
 
 cd "$(dirname "$0")/.."
 die() { echo "check-trial-proxy: $*" >&2; exit 1; }

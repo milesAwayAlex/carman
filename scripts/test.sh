@@ -34,6 +34,9 @@ left="$(compgen -e | grep -E '^(DISPATCHER_|CMEM_|CARMAN_|AGENT_|TASK_|METER_|KU
 [ -z "$left" ] || { echo "scripts/clean-env.sh left these in the environment: $left" >&2; exit 1; }
 [ "$(command -v notify-owner)" = "$(dirname "$CHECK_NOTIFIED")/notify-owner" ] ||
     { echo "notify-owner is not the checks' stand-in: $(command -v notify-owner)" >&2; exit 1; }
+# The harness a check tries (scripts/harness.sh) is the first, for the
+# checks this runs, whatever the shell it is run from says.
+unset HARNESS PARITY_REPORT PARITY_PROBE PARITY_ONLY PARITY_MATRIX PARITY_CHECKS PARITY_OUT
 stubs="$(dirname "$CHECK_NOTIFIED")"
 trap 'rm -rf "$stubs"' EXIT
 strict=""
@@ -1504,6 +1507,156 @@ if command -v python3 >/dev/null; then
 else
     skip "a trial's clean-up (scripts/check-trial-cleanup.sh): no python3"
 fi
+# M8: the check matrix of ADR 0148 (scripts/check-parity.sh, and
+# scripts/harness.sh, which every check of it sources). Every check is a row
+# of the matrix and says the kind its row says; on Codex, a check whose side
+# is not built stops at once, not yet, with its parts named, and the run
+# touches nothing where no input is given; and the runner turns each way a check ends into its
+# cell, against made-up checks.
+pt="$(mktemp -d)"
+ptfail() { echo "the check matrix (scripts/check-parity.sh): $1" >&2; rm -rf "$pt"; exit 1; }
+mkdir -p "$pt/bin" "$pt/checks"
+for c in kubectl helm buildctl; do printf '#!/bin/sh\necho "%s $*" >> "%s/touched"\nexit 1\n' "$c" "$pt" > "$pt/bin/$c"; done
+chmod +x "$pt/bin/"*
+listed="$(scripts/check-parity.sh --list)" || ptfail "--list did not list the matrix"
+for f in scripts/check-*.sh scripts/bench-transfer.sh scripts/stream.sh scripts/consolidate.sh scripts/bench-stream.sh; do
+    s="$(basename "$f")"
+    [ "$s" != check-parity.sh ] || continue
+    kind="$(awk -F '\t' -v s="$s" '{split($2, w, " ")} w[1] == s {print $1}' <<<"$listed" | sort -u)"
+    [ -n "$kind" ] || ptfail "$s is no row of the matrix: put it in, with its kind (ADR 0148, The check matrix)"
+    [ "$(wc -l <<<"$kind")" = 1 ] || ptfail "$s has rows of more than one kind: $kind"
+    probe() { env -u HARNESS PATH="$pt/bin:$PATH" PARITY_PROBE=1 ${1:+HARNESS=$1} "$f" none >/dev/null 2>&1 < /dev/null; echo $?; }
+    got="$(probe claude) $(probe codex) $(probe "")"
+    # A check whose side of Codex's is built says 0 for codex, 3 otherwise.
+    case "${kind%% *}" in
+    both) want="0 3 0"; [ "$got" != "0 0 0" ] || want="$got" ;;
+    claude) want="0 4 0" ;;
+    codex) want="4 3 0"; [ "$got" != "4 0 0" ] || want="$got" ;;
+    once) want="0 0 0" ;;
+    esac
+    [ "$got" = "$want" ] || ptfail "$s, asked first (PARITY_PROBE) as claude, codex and unsaid, ended $got; its row's kind, ${kind%% *}, wants $want"
+done
+[ ! -e "$pt/touched" ] || ptfail "a check asked first touched something: $(cat "$pt/touched")"
+code=0
+table="$(PATH="$pt/bin:$PATH" PARITY_OUT="$pt/out" scripts/check-parity.sh none codex 2>"$pt/err")" || code=$?
+[ "$code" = 3 ] || ptfail "check-parity.sh none codex ended $code, not 3 (not yet): $(tail -5 "$pt/err")"
+[ ! -e "$pt/touched" ] || ptfail "check-parity.sh none codex touched something: $(cat "$pt/touched")"
+cells="$(awk '/^check +codex/ {on = 1; next} on && /^$/ {exit} on && !/^    / {print $NF}' <<<"$table" | sort -u | tr '\n' ' ')"
+# A check whose side of Codex's is built wants its inputs, which are not
+# given here: skipped, and nothing run. (Or passed: those with no cluster.)
+case "$cells" in "n/a yet " | "n/a skipped yet " | "n/a pass skipped yet " | "n/a pass yet ") ;; *) ptfail "on codex every cell is not yet or n/a, or skipped for want of an input; the cells were: $cells" ;; esac
+grep -qF '    codex: not yet  the files and a headless job (B1)' <<<"$table" || ptfail "check-skills.sh's parts are not named under its row"
+grep -qF 'check-account.sh on codex: the choice between several accounts' <<<"$table" || ptfail "an n/a cell's reason is not said"
+code=0; HARNESS=other scripts/check-queue.sh none >/dev/null 2>&1 || code=$?
+[ "$code" = 2 ] || ptfail "a check run with HARNESS=other ended $code, not 2"
+code=0; TRIAL_CODEX=1 PATH="$pt/bin:$PATH" scripts/trial.sh none name >/dev/null 2>"$pt/err" || code=$?
+[ "$code" = 1 ] && grep -qF 'TRIAL_HARNESS=codex' "$pt/err" || ptfail "trial.sh took TRIAL_CODEX, which TRIAL_HARNESS replaces"
+code=0; TRIAL_HARNESS=other PATH="$pt/bin:$PATH" scripts/trial.sh none name >/dev/null 2>"$pt/err" || code=$?
+[ "$code" = 1 ] && grep -qF 'TRIAL_HARNESS=other' "$pt/err" || ptfail "trial.sh took TRIAL_HARNESS=other"
+# A trial's default name is its session's own, whole: two sessions of tasks
+# made in the same minute do not share one.
+tname() { env -u TRIAL_NAME -u DISPATCHER_SESSION -u CLAUDE_CODE_SESSION_ID AGENT_NAME=agent DISPATCHER_SESSION_NAME="$1" TRIAL_NAMESPACE=ns PATH="$pt/bin:$PATH" scripts/trial.sh none name; }
+n1="$(tname t0101-0000-aaaa1111)" && n2="$(tname t0101-0000-bbbb2222)" && n3="$(tname t0101-0000-aaaa1111)" || ptfail "trial.sh name failed"
+[ "$n1" != "$n2" ] && [ "$n1" = "$n3" ] && [ ${#n1} -le 24 ] && [ ${#n2} -le 24 ] || ptfail "trial.sh named two sessions' trials $n1 and $n2 (and the first again $n3)"
+[ "$(tname s1)" = agent-s1 ] || ptfail "trial.sh changed a short name: $(tname s1)"
+# A trial that is only on Codex never reads, labels or mounts a person's
+# sign-in (ADR 0147's secret): only TRIAL_CODEX_SIGNIN does. Its `up` is
+# stopped at the first build, by a go that fails.
+printf '#!/bin/sh\nexit 1\n' > "$pt/bin/go" && chmod +x "$pt/bin/go"
+up() { env -u TRIAL_CODEX_SIGNIN TRIAL_NAME=a2-test-codex TRIAL_NAMESPACE=ns TRIAL_AGENT_BASE=base TRIAL_PROXY=1 TRIAL_HARNESS=codex PATH="$pt/bin:$PATH" "$@" scripts/trial.sh none up >/dev/null 2>&1 || true; rm -rf .local/trial/a2-test-codex; }
+rm -f "$pt/touched"; up
+! grep -q secret "$pt/touched" 2>/dev/null || ptfail "a trial on Codex alone asked for the sign-in's secret: $(cat "$pt/touched")"
+rm -f "$pt/touched"; up env TRIAL_CODEX_SIGNIN=1
+grep -q 'get secret codex-trial-auth' "$pt/touched" || ptfail "TRIAL_CODEX_SIGNIN did not look for the sign-in's secret"
+rm -f "$pt/touched" "$pt/bin/go"
+# Made-up checks, each ending one way, and a made-up trial.sh that keeps
+# what it was asked.
+cp scripts/harness.sh "$pt/checks/"
+mk() {  # NAME, then the body after the source line
+    local n="$1"; shift
+    { printf '#!/usr/bin/env bash\nset -euo pipefail\n. "$(dirname "$0")/harness.sh"\n'; printf '%s\n' "$@"; } > "$pt/checks/$n"
+    chmod +x "$pt/checks/$n"
+}
+mk pass.sh 'harness_side claude codex' 'echo "$HARNESS $TRIAL_HARNESS ${TRIAL_NAME:-} ${TRIAL_AGENT_BASE:-}" >> "'"$pt"'/ran"'
+mk fail.sh 'harness_side claude codex' 'exit 1'
+mk inconclusive.sh 'harness_side claude codex' 'exit 3'
+mk parts.sh 'harness_side claude codex' 'harness_part one pass' 'harness_part two "not yet" "B9"' 'harness_end'
+mk parts-pass.sh 'harness_side claude codex' 'harness_part one pass' 'harness_part two n/a "why"' 'harness_end'
+mk claude-built.sh "harness_side claude 'its Codex part (B9)'" 'touch "'"$pt"'/claude-built.$HARNESS"'
+mk first.sh 'harness_only claude'
+mk once.sh 'harness_none' '{ harness_asked && echo "$HARNESS" || echo unsaid; } >> "'"$pt"'/once"'
+mk bench.sh 'harness_side claude codex' 'touch "'"$pt"'/bench-ran"'
+mk unsaid.sh 'exit 0'
+mk skips.sh 'harness_side claude codex' 'harness_skip "a tool is not here"'
+mk slow.sh 'harness_side claude codex' 'sleep 30'
+mk given.sh 'harness_side claude codex' '[ -e "'"$pt"'/given" ]'
+printf '#!/bin/sh\necho "$* ${TRIAL_NAME:-}" >> "%s/trial"\n[ "$2" != name ] || echo "${TRIAL_NAME:-sess}"\n' "$pt" > "$pt/checks/trial.sh"
+chmod +x "$pt/checks/trial.sh"
+cat > "$pt/matrix" <<'MATRIX'
+both   | pass.sh CONTEXT        | |
+both   | fail.sh                | |
+both   | inconclusive.sh        | |
+both   | parts.sh               | |
+both   | parts-pass.sh          | |
+both   | claude-built.sh        | |
+both   | pass.sh CONTEXT again  | PARITY_TEST_UNSET |
+claude | first.sh               | | the reason the record gives
+once   | once.sh                | |
+both bench | bench.sh           | |
+both   | unsaid.sh              | |
+both   | skips.sh               | |
+both   | slow.sh                | |
+MATRIX
+echo "both   | given.sh CONTEXT       | | before: touch $pt/given" >> "$pt/matrix"
+parity() { env -u TRIAL_NAME PARITY_TIMEOUT=2s PARITY_CHECKS="$pt/checks" PARITY_MATRIX="$pt/matrix" PARITY_OUT="$pt/out" TRIAL_AGENT_BASE=base "$@"; }
+code=0; table="$(parity scripts/check-parity.sh ctx both 2>"$pt/err")" || code=$?
+[ "$code" = 1 ] || ptfail "a matrix with a failed check ended $code, not 1: $(tail -3 "$pt/err")"
+cell() {  # ROW, the cells wanted
+    local row="$1"; shift
+    local got
+    got="$(awk -v r="$row" 'index($0, r) == 1 && substr($0, length(r) + 1, 2) == "  " {sub(/ +$/, ""); sub(/^[^ ]+( [^ ]+)* {2,}/, ""); gsub(/ {2,}/, "|"); sub(/\|$/, ""); print; exit}' <<<"$table")"
+    [ "$got" = "$*" ] || ptfail "the row $row says '$got', not '$*':
+$table"
+}
+cell pass.sh 'pass|pass'
+cell fail.sh 'fail|fail'
+cell inconclusive.sh 'inconclusive|inconclusive'
+cell parts.sh 'part|part'
+cell parts-pass.sh 'pass|pass'
+cell claude-built.sh 'pass|not yet'
+cell 'pass.sh again' 'skipped|skipped'
+cell first.sh 'pass|n/a'
+cell bench.sh 'skipped|skipped'
+cell unsaid.sh 'fail|fail'
+cell skips.sh 'skipped|skipped'
+cell slow.sh 'fail|fail'
+cell given.sh 'pass|pass'
+grep -qF 'slow.sh on claude: fail, it ran past 2s' <<<"$table" || ptfail "a check past its time is not said so"
+grep -qF '    codex: not yet  two (B9)' <<<"$table" || ptfail "a part not yet is not said under its row"
+grep -qF '    codex: not yet  its Codex part (B9)' <<<"$table" || ptfail "the part of a side not built is not said under its row"
+grep -qF 'first.sh on codex: the reason the record gives' <<<"$table" || ptfail "the reason of an n/a is not said"
+[ "$(cat "$pt/once")" = unsaid ] || ptfail "the check of no harness was not run once, with HARNESS unsaid: $(cat "$pt/once" 2>/dev/null)"
+[ ! -e "$pt/claude-built.codex" ] && [ -e "$pt/claude-built.claude" ] || ptfail "a check was run on a harness its side is not built for"
+[ ! -e "$pt/bench-ran" ] || ptfail "a benchmark ran without --bench"
+[ "$(cat "$pt/ran")" = "claude claude sess-p base
+codex codex sess-p base" ] || ptfail "a check was not given its harness, the trial's name and the matrix's environment: $(cat "$pt/ran")"
+[ "$(grep -c '^ctx down sess-p$' "$pt/trial")" = 4 ] && ! grep -q 'down sess$' "$pt/trial" || ptfail "the runner's trial was not taken down after each check that had one, or another was: $(cat "$pt/trial")"
+rm -f "$pt/trial" "$pt/ran"
+PARITY_ONLY='pass.sh' parity env TRIAL_NAME=mine scripts/check-parity.sh ctx claude >/dev/null 2>&1 || ptfail "a matrix of one pass, its trial named, did not end well"
+grep -q '^claude claude mine-p base$' "$pt/ran" && grep -q '^ctx down mine-p$' "$pt/trial" && ! grep -q 'down mine$' "$pt/trial" || ptfail "a trial named by the caller was the runner's: $(cat "$pt/ran" "$pt/trial")"
+code=0; PARITY_ONLY='pass.sh fail.sh' parity scripts/check-parity.sh ctx claude --keep >/dev/null 2>&1 || code=$?
+[ "$code" = 2 ] || ptfail "--keep with more than one row ended $code, not 2"
+code=0; PARITY_ONLY='pass.sh parts-pass.sh first.sh' parity scripts/check-parity.sh ctx >/dev/null 2>&1 || code=$?
+[ "$code" = 0 ] || ptfail "a matrix of passes and an n/a ended $code, not 0"
+code=0; PARITY_ONLY='pass.sh claude-built.sh' parity scripts/check-parity.sh ctx both >/dev/null 2>&1 || code=$?
+[ "$code" = 3 ] || ptfail "a matrix with a side not built ended $code, not 3"
+code=0; PARITY_ONLY='parts.sh' parity scripts/check-parity.sh ctx claude >/dev/null 2>&1 || code=$?
+[ "$code" = 3 ] || ptfail "a matrix with a part not yet ended $code, not 3"
+code=0; PARITY_ONLY='bench.sh pass.sh' parity scripts/check-parity.sh ctx claude --strict >/dev/null 2>&1 || code=$?
+[ "$code" = 1 ] || ptfail "--strict with a skip ended $code, not 1"
+code=0; PARITY_ONLY='bench.sh' parity scripts/check-parity.sh ctx claude --bench >/dev/null 2>&1 || code=$?
+[ "$code" = 0 ] && [ -e "$pt/bench-ran" ] || ptfail "--bench did not run the benchmark (exit $code)"
+rm -rf "$pt"
 # M8: Codex's renewal beside the egress proxy (ADR 0147, ADR 0148),
 # against a stand-in for the sign-in service.
 if command -v python3 >/dev/null; then

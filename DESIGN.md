@@ -529,7 +529,8 @@ comparison with the backend waits on the meter's second provider (A5).
 
 Whether OpenAI's Codex CLI can run as an agent's harness under a ChatGPT
 plan, with the credential at the proxy, is tried in a trial and switched
-on nowhere else (`TRIAL_CODEX` with `TRIAL_PROXY`; `scripts/check-codex.sh
+on nowhere else (`TRIAL_HARNESS=codex` with `TRIAL_CODEX_SIGNIN` and
+`TRIAL_PROXY`; `scripts/check-codex.sh
 CONTEXT`). The trial's agent image gets one pinned release of the CLI,
 held to its digests (`deploy/agent/codex-release`). A person signs in on
 their own machine and puts the sign-in into a secret; only the renewal
@@ -578,7 +579,8 @@ before the token runs out.
 
 ### Two harnesses at parity (ADR 0148, proposed)
 
-A design and a plan of slices; slice A1 is built (below). The harness is a property
+A design and a plan of slices; slices A1 and A2 (the matrix's runner)
+are built (below). The harness is a property
 of a tier (`tiers.NAME.harness`: `claude` where unset, or `codex`), so
 that every place that takes a tier's name (an agent's model, a ladder's
 rung, a queue item, `dispatcher task create --tier`) takes Codex with no
@@ -610,6 +612,30 @@ Equal is a test: every `scripts/check-*.sh` that tries a real harness
 takes `HARNESS` from its environment, `scripts/check-parity.sh CONTEXT
 both` runs the matrix, and the record lists each check, what its Codex
 column needs, and the few that stay the first harness's with the reason.
+The runner (slice A2) holds the matrix as a table of rows, each a
+check's command, its kind (a column for each harness, one harness's
+alone with the record's reason, or no harness: run once) and the inputs
+it needs; a row whose inputs are not given is `skipped`, and the
+benchmarks among the rows (`bench-transfer.sh`, `stream.sh`,
+`consolidate.sh`, `bench-stream.sh`) run only with `--bench`. Every row's
+script sources `scripts/harness.sh` and says, before it touches
+anything, which harnesses its side is built for, naming on the others
+each of its parts with the slice that builds it; the runner asks each
+that first, so a side not built costs nothing and is `not yet` with its
+parts. A check's own exit 3 with no part said is `inconclusive`, not
+`not yet`. Each check runs in a trial of the runner's own name, taken
+down after it, so that it starts as it would alone (the trial's name
+always ends `-p`, so it is never one a caller works in); the runner ends 0,
+3 when nothing failed and something is not yet, or 1. `scripts/trial.sh`
+takes the harness as `TRIAL_HARNESS` (a check passes on its `HARNESS`),
+which replaces ADR 0147's `TRIAL_CODEX`; a person's sign-in is read only
+under `TRIAL_CODEX_SIGNIN`, so that a trial on Codex alone never claims
+or takes down the one a person put there. A check that skips for want of
+a tool says so (`harness_skip`) and is `skipped`, not `pass`. The checks
+that need the owner's rights (`check-dispatcher-admission.sh`,
+`check-ingress.sh`) are given a context of their own
+(`PARITY_OWNER_CONTEXT`), and those of the sandbox's policies the
+trials' namespace.
 The slices are in the record, in four groups (A, B, C and E); groups A
 and B give a fallback switched by hand for headless work. After parity, two
 evaluations set each tier's Codex model and effort: `bench/transfer`

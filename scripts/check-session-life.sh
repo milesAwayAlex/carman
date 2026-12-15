@@ -25,6 +25,10 @@
 # installation gives it the right. The store is the restic REST stand-in
 # (scripts/restic-store-stand-in.py), in the trial.
 set -euo pipefail
+. "$(dirname "$0")/harness.sh"
+harness_side claude \
+    'suspend, timed wake, a child, compaction counted, cold and restore, a hand-over (B3b)' \
+    'a task moved across harnesses, both ways (C1)'
 cd "$(dirname "$0")/.."
 context="${1:-}" keep="${2:-}"
 die() { echo "check-session-life: $*" >&2; exit 1; }

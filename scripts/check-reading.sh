@@ -21,6 +21,9 @@
 #
 # No model is asked and nothing is spent.
 set -euo pipefail
+. "$(dirname "$0")/harness.sh"
+harness_side claude \
+    'the reading job'\''s pod reads the plan'\''s usage path through the meter, and another pod is refused it (C6)'
 
 cd "$(dirname "$0")/.."
 die() { echo "check-reading: $*" >&2; exit 1; }

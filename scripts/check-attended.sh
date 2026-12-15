@@ -59,6 +59,15 @@
 # The transcripts, what the stand-in saw and the result are kept in
 # .local/trial-keep/NAME-attended-TIME.
 set -euo pipefail
+. "$(dirname "$0")/harness.sh"
+case " $* " in
+*" model "*) harness_side claude 'auto mode'\''s classifier on the model, at his terminal and in a headless turn (A7)' ;;
+*)
+    harness_side claude \
+        'the owner'\''s conversations on a Codex tier (C3)' \
+        'the plugin part, with a plugin'\''s skills and MCP servers (C5)'
+    ;;
+esac
 cd "$(dirname "$0")/.."
 die() { echo "check-attended: $*" >&2; exit 1; }
 context="${1:-}" part=stand-in keep=""
