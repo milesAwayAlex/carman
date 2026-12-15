@@ -31,7 +31,8 @@ sha() { if command -v sha256sum >/dev/null; then sha256sum "$1" | cut -d' ' -f1;
 tag="$(awk '$1 == "tag" {print $2}' "$release")"
 [ -n "$tag" ] || die "$release names no tag"
 want="$tag $(awk -v arch="$arch" '$2 == arch {print $1 "=" $4}' "$release" | sort | tr '\n' ' ')"
-if [ -x "$to/codex" ] && [ "$(cat "$to/.release" 2>/dev/null)" = "$want" ]; then
+if [ -x "$to/codex" ] && [ -x "$to/codex-code-mode-host" ] && [ -x "$to/codex-resources/bwrap" ] &&
+    [ "$(cat "$to/.release" 2>/dev/null)" = "$want" ]; then
     echo "$to/codex"
     exit 0
 fi
@@ -41,17 +42,18 @@ trap 'rm -rf "$work"' EXIT
 for what in codex codex-code-mode-host bwrap; do
     read -r target digest < <(awk -v what="$what" -v arch="$arch" '$1 == what && $2 == arch {print $3, $4}' "$release") || true
     [ -n "${digest:-}" ] || die "$release names no $what for $arch"
-    kept="${CODEX_FETCH_CACHE:+$CODEX_FETCH_CACHE/$what-$digest}"
-    if [ -n "$kept" ] && [ -s "$kept" ]; then
-        cp "$kept" "$work/$what"
+    # The cache keeps the archive, whose digest is checked each time it is used.
+    kept="${CODEX_FETCH_CACHE:+$CODEX_FETCH_CACHE/$what-$digest.tar.gz}"
+    if [ -n "$kept" ] && [ -s "$kept" ] && [ "$(sha "$kept")" = "$digest" ]; then
+        cp "$kept" "$work/$what.tar.gz"
     else
         curl -fsSL --retry 2 -o "$work/$what.tar.gz" "https://github.com/openai/codex/releases/download/$tag/$what-$target.tar.gz" ||
             die "the release's $what-$target.tar.gz did not come"
         [ "$(sha "$work/$what.tar.gz")" = "$digest" ] ||
             die "$what-$target.tar.gz of $tag is not the archive $release names (its digest differs)"
-        tar -xzf "$work/$what.tar.gz" -C "$work" "$what-$target" && mv "$work/$what-$target" "$work/$what"
-        [ -z "$kept" ] || { mkdir -p "$CODEX_FETCH_CACHE" && cp "$work/$what" "$kept.new" && mv "$kept.new" "$kept"; }
+        [ -z "$kept" ] || { mkdir -p "$CODEX_FETCH_CACHE" && cp "$work/$what.tar.gz" "$kept.new" && mv "$kept.new" "$kept"; }
     fi
+    tar -xzf "$work/$what.tar.gz" -C "$work" "$what-$target" && mv "$work/$what-$target" "$work/$what"
     chmod 0755 "$work/$what"
 done
 mv "$work/codex-code-mode-host" "$to/codex-code-mode-host"

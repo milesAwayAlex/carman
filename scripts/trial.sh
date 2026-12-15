@@ -78,7 +78,8 @@
 # is that one trial's from then on (the label codex-trial=NAME; `up` refuses
 # one that is another's, and mounts only one it has labelled, so a sign-in
 # put there after `up` is taken by the next `up`), and goes with it.
-# scripts/check-codex.sh CONTEXT says the rest.
+# ADR 0147 records what the trial showed; scripts/check-codex.sh is the
+# check of the installation's side (ADR 0148), not of a trial.
 #
 # TRIAL_VALUES=FILE: values on top of the trial's own (deploy/values/trial.yaml),
 # for a trial of something they leave off.

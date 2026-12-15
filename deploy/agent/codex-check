@@ -83,13 +83,14 @@ def ask(path, method="GET"):
 # Words that would name whose plan it is. The model list names the plans a
 # model is offered in (available_in_plans), which is the catalogue's and not
 # the account's.
-NAMING = {"email", "user_id", "account_id", "chatgpt_account_id", "chatgpt_user_id", "plan_type",
-          "workspace_id", "workspace_name", "organization_id", "org_id"}
+# Compared without case, underscores or dashes (accountId, account-id).
+NAMING = {"email", "userid", "accountid", "chatgptaccountid", "chatgptuserid", "plantype",
+          "workspaceid", "workspacename", "organizationid", "orgid"}
 EMAIL = re.compile(rb"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")
 def names(value, path="$"):
     if isinstance(value, dict):
         for k, v in value.items():
-            if k in NAMING and v not in (None, "", [], {}):
+            if re.sub(r"[_-]", "", str(k).lower()) in NAMING and v not in (None, "", [], {}):
                 yield "%s.%s" % (path, k)
             yield from names(v, "%s.%s" % (path, k))
     elif isinstance(value, list):
@@ -167,7 +168,7 @@ TOML
     -o "$dir/last.txt" "Answer with the one word: ok" < /dev/null > "$dir/events.jsonl" 2> "$dir/stderr.txt")
 code=$?
 python3 -I - "$dir" "$code" "$placeholder" <<'PY'
-import json, os, sys
+import json, os, re, sys
 d, code, placeholder = sys.argv[1], sys.argv[2], sys.argv[3]
 completed, usage, failed = 0, {}, ""
 for line in open(os.path.join(d, "events.jsonl"), errors="replace"):
@@ -180,10 +181,15 @@ for line in open(os.path.join(d, "events.jsonl"), errors="replace"):
         usage = e.get("usage") or {}
     if e.get("type") in ("turn.failed", "error"):
         failed = json.dumps(e.get("error") or e.get("message") or e)[:300]
+# What Codex says of a failure may repeat what the host said of the
+# account: addresses and the values of naming keys are not printed.
+def redact(text):
+    text = re.sub(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}", "<email>", text)
+    return re.sub(r"(?i)(\\?[\"']?(?:email|user_?id|account_?id|plan_?type|plan|workspace\w*|org\w*)\\?[\"']?\s*[:=]\s*)(\\?[\"']?)[^\s,;}\"'\\]+", r"\1\2<redacted>", text)
 def fail(text):
     for line in open(os.path.join(d, "stderr.txt"), errors="replace").read().splitlines()[-5:]:
-        print("codex-check: stderr " + line[:300])
-    print("codex-check: failed: " + text)
+        print("codex-check: stderr " + redact(line[:300]))
+    print("codex-check: failed: " + redact(text))
     sys.exit(1)
 now = json.load(open(os.path.join(d, "home", "auth.json"))).get("tokens") or {}
 was = json.load(open(placeholder))["tokens"]

@@ -47,7 +47,7 @@ class H(http.server.BaseHTTPRequestHandler):
             body = json.dumps({"error": {"code": "refresh_token_reused", "message": "was " + str(asked.get("refresh_token"))}}).encode()
             self.send_response(401); self.end_headers(); self.wfile.write(body); return
         state["n"] += 1; state["good"] = "refresh-%d" % state["n"]
-        body = json.dumps({"access_token": jwt({"exp": int(time.time()) + 3600, "iat": int(time.time()), "n": state["n"]}), "refresh_token": state["good"]}).encode()
+        body = json.dumps({"access_token": jwt({"exp": int(time.time()) + 3600, "iat": int(time.time()) - 7200, "n": state["n"]}), "refresh_token": state["good"]}).encode()
         self.send_response(200); self.end_headers(); self.wfile.write(body)
 srv = http.server.HTTPServer(("127.0.0.1", 0), H)
 print(srv.server_address[1], flush=True)
@@ -122,7 +122,7 @@ grep -q '"refresh_token": "refresh-2"' "$dir/store/auth.json" || die "the kept r
 # A new sign-in in the secret replaces the kept one, which is kept aside;
 # one whose refresh token the service refuses says so, with the code and no
 # token, and hands on nothing. (the new sign-in's own token has n 0 again)
-seed 60 refresh-stale 5
+seed 60 refresh-stale -1000
 out="$(run token 2>&1)" && die "a refused renewal handed on a token"
 grep -q "status 401 refresh_token_reused" <<<"$out" || die "a refused renewal said: $out"
 ! grep -q "refresh-stale" <<<"$out" || die "the refusal repeats the refresh token: $out"
@@ -139,9 +139,38 @@ out="$(run token 2>&1)" && die "a refused renewal asked again handed on a token:
 [ "$(asked)" = $((was + 1)) ] || die "asked to renew after a refusal, it did not offer the token once more"
 run token >/dev/null 2>&1
 [ "$(asked)" = $((was + 1)) ] || die "a refusal after a person's ask was offered again without one"
-# As shipped, a renewal is two days before the token runs out: an hour left renews.
-rm -rf "$dir/store"; seed 3600 "$(python3 -I -c 'import json,sys,urllib.request; print(json.load(urllib.request.urlopen("http://127.0.0.1:%s/" % sys.argv[1]))["good"])' "$port")" 10
+good() { python3 -I -c 'import json,sys,urllib.request; print(json.load(urllib.request.urlopen("http://127.0.0.1:%s/" % sys.argv[1]))["good"])' "$port"; }
+# As shipped, a renewal is two days before a ten-day token runs out: an hour left renews.
+rm -rf "$dir/store"; seed 3600 "$(good)" -860400
 was="$(asked)"
 MARGIN=172800 run token >/dev/null || die "with the shipped margin, a token with an hour left was not handed on"
 [ "$(asked)" = $((was + 1)) ] || die "with the shipped margin, a token with an hour left was not renewed"
+# A token living less than the margin is renewed with a fifth of its life
+# left, not every round: an hour's token with 50 minutes left is not.
+rm -rf "$dir/store"; seed 3000 "$(good)" -600
+was="$(asked)"
+MARGIN=172800 run token >/dev/null && [ "$(asked)" = "$was" ] || die "a short-lived token was renewed with most of its life left"
+
+# A renewal that does not get through is not tried again for a while: the
+# kept token serves; once the wait is over it is tried again.
+rm -rf "$dir/store"; seed 60 "$(good)" -3540
+next_answer '[502, {}]'
+was="$(asked)"
+out="$(run token 2>&1)" && die "a renewal that did not get through handed on a token: $out"
+grep -q "not answered: status 502" <<<"$out" && [ "$(asked)" = $((was + 1)) ] || die "a failed renewal said: $out"
+out="$(run token 2>&1)" && [ "$(n_of "$out")" = 0 ] && [ "$(asked)" = $((was + 1)) ] || die "a renewal was tried again at once, or the kept token not handed on: $out"
+grep -q '"retry_after": "20' <<<"$(run status)" || die "status does not say when it tries again: $(run status)"
+python3 -I -c 'import json, sys; p = sys.argv[1]; s = json.load(open(p)); s["retry_after"] -= 601; json.dump(s, open(p, "w"))' "$dir/store/state.json"
+[ "$(n_of "$(run token)")" -ge 1 ] && [ "$(asked)" = $((was + 2)) ] || die "after the wait the renewal was not tried again"
+
+# A secret that is not a sign-in is said once and passed by: the kept sign-in serves.
+echo '{"not": "a sign-in"}' > "$dir/seed/auth.json"
+out="$(run token 2>&1)" && grep -q "it is not taken" <<<"$out" && [ "${out##*Bearer }" != "$out" ] || die "a bad secret stopped the kept sign-in: $out"
+out="$(run token 2>&1)" && ! grep -q "not taken" <<<"$out" || die "a bad secret was said again: $out"
+
+# Only the latest few sign-ins put aside are kept.
+for i in 1 2 3 4 5; do touch "$dir/store/auth.json.replaced-2026010${i}T000000Z"; done
+seed 3600 "$(good)" 100
+run token >/dev/null
+[ "$(ls "$dir/store" | grep -c '^auth.json.replaced-')" = 3 ] && ! ls "$dir/store" | grep -q 'replaced-20260101' || die "the sign-ins put aside were not trimmed: $(ls "$dir/store")"
 echo "ok: Codex's renewal takes a sign-in once, renews when due and when asked, keeps what comes back, and says a refusal without a token"

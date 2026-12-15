@@ -29,16 +29,21 @@ A5); until then the proxy holds and bounds it as egress.watched does. */}}
 {{- define "egress.codex" -}}
 {{- $c := .Values.egress.codex | default dict }}
 {{- $out := dict "credentials" list "renewals" list "watched" list }}
+{{- if and (hasKey $c "enabled") (not (kindIs "bool" $c.enabled)) }}{{ fail (printf "egress.codex.enabled is true or false, not %q" (toString $c.enabled)) }}{{ end }}
 {{- if $c.enabled }}
 {{- range $word, $_ := $c }}{{- if not (has $word (list "enabled" "secret" "account" "every" "atMost" "atMostEvery")) }}{{ fail (printf "egress.codex: %q is not one of enabled, secret, account, every, atMost, atMostEvery" $word) }}{{ end }}{{- end }}
 {{- if not .Values.egress.enabled }}{{ fail "egress.codex needs egress.enabled: the proxy holds the sign-in" }}{{ end }}
 {{- $secret := $c.secret | default "codex-sign-in" }}
 {{- if not (regexMatch "^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$" (toString $secret)) }}{{ fail (printf "egress.codex.secret: %q is not a secret's name" $secret) }}{{ end }}
+{{- /* Mounted whole in the renewal's container: never a secret of the
+chart's own, whose other keys it would be given. */}}
+{{- if has $secret (list .Values.egress.credentialsSecret .Values.agent.modelSecret "egress-tls") }}{{ fail (printf "egress.codex.secret: %s is the chart's own secret; the sign-in has one of its own" $secret) }}{{ end }}
+{{- range .Values.egress.renewals }}{{- if eq (toString .seed) $secret }}{{ fail (printf "egress.codex.secret: %s is the renewal %s's seed too; the sign-in has a secret of its own" $secret (toString .key)) }}{{ end }}{{- end }}
 {{- if not (regexMatch "^([a-z0-9][a-z0-9-]{0,62})?$" (toString ($c.account | default ""))) }}{{ fail (printf "egress.codex.account: %q is a label: lowercase letters, digits and dashes" $c.account) }}{{ end }}
 {{- range (list "every" "atMost" "atMostEvery") }}{{- if and (hasKey $c .) (lt (int (index $c .)) 1) }}{{ fail (printf "egress.codex.%s is a number of 1 or more" .) }}{{ end }}{{- end }}
-{{- range .Values.egress.credentials }}{{- if eq .host "chatgpt.com" }}{{ fail (printf "egress.credentials: %s is for chatgpt.com, which egress.codex holds; take the entry out" .key) }}{{ end }}{{- end }}
+{{- range .Values.egress.credentials }}{{- if eq (lower (toString .host)) "chatgpt.com" }}{{ fail (printf "egress.credentials: %s is for chatgpt.com, which egress.codex holds; take the entry out" .key) }}{{ end }}{{- end }}
 {{- range .Values.egress.renewals }}{{- if or (has .key (list "codex" "codex-account")) (has "codex" (.also | default list)) (has "codex-account" (.also | default list)) }}{{ fail (printf "egress.renewals: %s: the keys codex and codex-account are egress.codex's" .key) }}{{ end }}{{- end }}
-{{- range .Values.egress.watched }}{{- if eq .host "chatgpt.com" }}{{ fail "egress.watched: chatgpt.com is egress.codex's; take the entry out" }}{{ end }}{{- end }}
+{{- range .Values.egress.watched }}{{- if eq (lower (toString .host)) "chatgpt.com" }}{{ fail "egress.watched: chatgpt.com is egress.codex's; take the entry out" }}{{ end }}{{- end }}
 {{- $_ := set $out "credentials" (list (dict "host" "chatgpt.com" "key" "codex") (dict "host" "chatgpt.com" "key" "codex-account" "header" "ChatGPT-Account-ID")) }}
 {{- /* The one refresher (ADR 0147): the sign-in taken once from the secret,
 kept and renewed on the renewals' volume; it hands the proxy the account's

@@ -824,12 +824,12 @@ if command -v helm >/dev/null; then
     ! "${codex[@]}" --show-only templates/egress.yaml | grep -q 'chatgpt\|codex' || { echo "egress.codex off renders something of Codex's" >&2; exit 1; }
     [ "$("${codex[@]}" --set egress.codex.enabled=true --set egress.codex.secret=other --show-only templates/egress.yaml | grep -c 'secretName: other')" = 1 ] ||
         { echo "egress.codex.secret does not name the secret the renewal takes the sign-in from" >&2; exit 1; }
-    for bad in 'egress.codex.secret=Not_A_Name' 'egress.codex.account=Team A' 'egress.codex.atMost=0' 'egress.codex.every=0' 'egress.codex.typo=1' 'egress.enabled=false'; do
+    for bad in 'egress.codex.secret=egress-credentials' 'egress.codex.secret=model-credential' 'egress.codex.secret=egress-tls' 'egress.codex.enabled=yes' 'egress.codex.secret=Not_A_Name' 'egress.codex.account=Team A' 'egress.codex.atMost=0' 'egress.codex.every=0' 'egress.codex.typo=1' 'egress.enabled=false'; do
         if "${codex[@]}" --set egress.codex.enabled=true --set "$bad" >/dev/null 2>&1; then
             echo "the chart renders egress.codex with $bad" >&2; exit 1
         fi
     done
-    for bad in 'egress.credentials=[{"host":"chatgpt.com","key":"x"}]' 'egress.renewals=[{"key":"codex","command":["x"]}]' \
+    for bad in 'egress.credentials=[{"host":"chatgpt.com","key":"x"}]' 'egress.credentials=[{"host":"ChatGPT.com","key":"x"}]' 'egress.renewals=[{"key":"k","every":60,"command":["x"],"seed":"codex-sign-in"}]' 'egress.renewals=[{"key":"codex","command":["x"]}]' \
         'egress.renewals=[{"key":"x","command":["x"],"also":["codex-account"]}]' 'egress.watched=[{"host":"chatgpt.com","path":"/x","atMost":1}]'; do
         if "${codex[@]}" --set egress.codex.enabled=true --set-json "$bad" >/dev/null 2>&1; then
             echo "the chart renders egress.codex beside $bad" >&2; exit 1

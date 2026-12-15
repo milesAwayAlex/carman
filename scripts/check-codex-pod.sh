@@ -50,6 +50,8 @@ class H(http.server.BaseHTTPRequestHandler):
             models = {"models": [{"slug": "m-1", "available_in_plans": ["plus", "team"], "base_instructions": "mail someone@example.com"}]}
             if c == "models-name":
                 models["account_id"] = "3a673081-e3ea-4168-b23f-00af3c4d0e2b"
+            if c == "models-camel":
+                models["models"][0]["accountId"] = "3a673081-e3ea-4168-b23f-00af3c4d0e2b"
             return answer(self, 200, models, extra)
         if path == "/backend-api/wham/settings/user":
             if c == "settings-pass":
@@ -92,6 +94,9 @@ echo '{"type":"thread.started","thread_id":"t-1"}'
 echo '{"type":"turn.started"}'
 case "${CODEX_FAKE:-good}" in
     failed) echo '{"type":"turn.failed","error":{"message":"refused"}}'; exit 1 ;;
+    failed-naming)
+        echo 'error: usage limit for {"email":"person@example.com","plan_type":"team","user_id":"user-x__acct"}' >&2
+        echo '{"type":"turn.failed","error":{"message":"limit for person@example.com, plan_type: team"}}'; exit 1 ;;
     rewrites-sign-in) printf '{"tokens": {"access_token": "real", "refresh_token": "real"}}' > "$CODEX_HOME/auth.json" ;;
 esac
 [ "${CODEX_FAKE:-good}" = wrong-answer ] && printf 'look' > "$last" || printf 'ok' > "$last"
@@ -141,6 +146,10 @@ fails no-plain-paths "names whose plan it is"
 fails any-method "POST /backend-api/codex/models was answered 200, not refused by the proxy"
 fails good "the plan's host could not be asked GET /backend-api/codex/models through the proxy" CODEX_CHECK_BASE=http://127.0.0.1:9
 fails good "the turn was not answered" CODEX_FAKE=failed
+fails models-camel "names whose plan it is: \$.models[0].accountId"
+# What Codex says of a failed turn is printed without the account's words.
+fails good "the turn was not answered" CODEX_FAKE=failed-naming
+! grep -q '"team"\|plan_type: team' <<<"$(set_case good; check CODEX_FAKE=failed-naming)" || die "a failed turn's words say the plan"
 fails good "not the word asked for" CODEX_FAKE=wrong-answer
 fails good "no longer the placeholder" CODEX_FAKE=rewrites-sign-in
 echo "ok: the pod's side of Codex's credential: the alarm passes with no credential in the pod and the proxy's answers, and fails, saying why, on each thing it is there to catch"
