@@ -60,14 +60,16 @@ not told to give the default to such pods, runs with none.
 3. **`/proc` is where the pod's user namespace counts.** In a pod whose
    `/proc` is masked, as every pod's is, the sandbox cannot mount one of
    its own and goes on with the pod's: the command sees the pod's
-   processes, and what a process of the same user may read of them.
+   processes (what it may read of them was not tried).
    Kubernetes unmasks `/proc` only for a pod with a user namespace of its
    own; there the sandbox has its own and sees only itself.
 4. **The least is five calls.** In a pod with no profile, the default
    profile's rules were laid by hand as a filter
    (`deploy/codex-trial/codex-seccomp`, from the names in
-   `deploy/codex-trial/seccomp-default`), and gave the pod's own failure
-   word for word. With five calls more the sandbox starts: `unshare`,
+   `deploy/codex-trial/seccomp-default`, which allows `socket` and
+   `personality` whatever is asked where the profile holds them to some
+   arguments, and is otherwise the profile), and gave the pod's own
+   failure in the same words, which the check compares. With five calls more the sandbox starts: `unshare`,
    `clone` with the flags that make a namespace, `mount`, `umount2` and
    `pivot_root`. With any one of them left out it does not. What
    `CAP_SYS_ADMIN` would add to the profile is not enough: `pivot_root`
@@ -83,9 +85,9 @@ not told to give the default to such pods, runs with none.
 1. **Decision 9's refusal stands.** A pod as the platform makes it does
    not start the sandbox, so an entry whose effective mode is `auto` does
    not start on a Codex tier unless its owner releases that tier
-   (`permissionModeFor`). The owner's word on the day of this record, as
-   the directing session relayed it, is that bypass is fine on Codex for
-   now; the release is his to set in his installation's definition.
+   (`permissionModeFor`). The owner's word of 2026-12-14, as it was
+   passed to this slice, is that bypass is fine on Codex for now; the
+   release is his to set in his installation's definition.
 2. **No pod gives up its seccomp profile.** A pod with no profile is the
    one setting found that a namespace at `baseline` admits and that
    starts the sandbox. It is not offered: every process of the pod, the

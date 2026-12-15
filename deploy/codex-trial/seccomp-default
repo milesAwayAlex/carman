@@ -1,7 +1,10 @@
 # The system calls the container runtime's default seccomp profile lets a
 # container with no capabilities make, for arm64 and amd64, one a line: the
 # names of containerd 2.2.0's contrib/seccomp/seccomp_default.go that carry
-# no condition on a capability. Three rules of it are not in this list and
+# no condition on a capability. Two of them, `socket` and `personality`,
+# the profile holds to some arguments and this list allows whatever is
+# asked: the filter made from it allows a little more than the profile and
+# nothing less. Three rules of it are not in this list and
 # are deploy/codex-trial/codex-seccomp's own: `clone` only without the flags
 # that make a namespace, `clone3` answered as a call that does not exist,
 # and every call not named refused. A name one architecture lacks is passed

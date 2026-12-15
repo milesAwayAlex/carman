@@ -166,7 +166,9 @@ for case in $cases; do
         sleep 3
     done
     case "$phase" in
-        Succeeded|Failed) out[$case]="$("${kube[@]}" logs "pod/${pre}sandbox-$case" --tail=-1 | grep '^codex-trial: ' || true)" ;;
+        Succeeded|Failed)
+            out[$case]="$("${kube[@]}" logs "pod/${pre}sandbox-$case" --tail=-1 | grep '^codex-trial: ' || true)"
+            [ -n "${out[$case]}" ] || refused[$case]="the pod ended ($phase) and said nothing: $("${kube[@]}" logs "pod/${pre}sandbox-$case" --tail=3 2>&1 | tr '\n' ' ' | cut -c1-200)" ;;
         *) refused[$case]="the pod did not run ($phase): $("${kube[@]}" get events --field-selector "involvedObject.name=${pre}sandbox-$case" -o 'jsonpath={range .items[*]}{.reason}: {.message}{"\n"}{end}' | tail -1 | cut -c1-240)" ;;
     esac
     "${kube[@]}" delete "pod/${pre}sandbox-$case" --ignore-not-found --wait=true --timeout=120s >/dev/null
@@ -180,29 +182,35 @@ for case in $cases; do
     if [ -n "${refused[$case]:-}" ]; then
         printf '    %-32s %s\n' "$case" "not tried here: ${refused[$case]}"
     else
-        printf '    %-32s %-57s %s\n' "$case" "$(said "$case" sandbox | sed -n 's/^pod \(.*\) capabilities=.*/\1/p')" \
+        printf '    %-32s %-57s %s\n' "$case" "$(said "$case" sandbox | sed -n 's/^pod \(.*\) unshare-nothing=.*/\1/p')" \
             "$(said "$case" sandbox | sed -n 's/^exit=[0-9]* //p') $(said "$case" sandbox | sed -n 's/^holds .*\(proc=.*\)/\1/p')"
     fi
 done
 
 # As the platform makes it: the pod runs, and the sandbox does not start.
 [ -z "${refused[as-made]:-}" ] || die "the agent's pod as the platform makes it did not run: ${refused[as-made]}"
-has "$(said as-made sandbox)" "seccomp=filtered capabilities=none no-new-privileges=1"
+has "$(said as-made sandbox)" "seccomp=filtered unshare-nothing=refused capabilities=none no-new-privileges=1"
 grep -q "started=no" <<<"$(said as-made sandbox)" ||
     die "Codex's sandbox starts in a pod as the platform makes it; the record (ADR new-sandbox-in-pod) says it does not, and decision 9 of ADR 0148 refuses auto mode on that ground"
 step "in an agent's pod as the platform makes it the sandbox does not start: $(said as-made sandbox | sed -n 's/^said //p' | cut -c1-110)"
 
 # A user namespace of the pod's own, with /proc unmasked or not, changes nothing.
+tried=""
 for case in user-namespace user-namespace-proc; do
     if [ -n "${refused[$case]:-}" ]; then
         echo "    $case: not tried here: ${refused[$case]}"
         continue
     fi
+    tried="$tried $case"
     has "$(said "$case" sandbox)" "user-namespace=its-own"
-    has "$(said "$case" sandbox)" "seccomp=filtered"
+    has "$(said "$case" sandbox)" "seccomp=filtered unshare-nothing=refused"
     has "$(said "$case" sandbox)" "started=no"
 done
-step "a user namespace of the pod's own is not what it lacks: under the runtime's default profile it does not start there either, /proc unmasked or not"
+if [ -z "$tried" ]; then
+    echo "    a user namespace of the pod's own: this cluster let none be tried, so whether one would start the sandbox is not said here"
+else
+    step "a user namespace of the pod's own is not what it lacks: under the runtime's default profile, which refuses even an unshare that changes nothing, it does not start there either ($tried)"
+fi
 
 # With no profile it starts, whichever user namespace, and holds.
 tried=""
@@ -216,7 +224,7 @@ for case in no-profile user-namespace-no-profile user-namespace-proc-no-profile;
         continue
     fi
     tried="$tried $case"
-    has "$(said "$case" sandbox)" "capabilities=none no-new-privileges=1"
+    has "$(said "$case" sandbox)" "unshare-nothing=answered capabilities=none no-new-privileges=1"
     has "$(said "$case" sandbox)" "started=yes"
     holds="$(said "$case" sandbox | grep '^holds ')"
     has "$holds" "read-only-write=refused workspace-write-inside=done workspace-write-outside=refused socket=refused socket-in-the-pod=done"
@@ -238,7 +246,8 @@ else
     if grep -q "^not-tried" <<<"$least"; then
         echo "    the least it needs: $least"
     else
-        has "$least" "default started=no"
+        # The filter laid by hand refuses as the pod's own profile did, in the same words.
+        has "$least" "default started=no said $(said as-made sandbox | sed -n 's/^said //p' | cut -c1-60)"
         has "$least" "default-and-sys-admin started=no"
         has "$least" "default-and-five started=yes"
         for one in unshare clone-ns mount umount2 pivot_root; do

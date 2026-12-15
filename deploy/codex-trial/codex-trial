@@ -209,7 +209,11 @@ pod_is() {
     [ "$(tr -s ' ' < /proc/self/uid_map)" = " 0 0 4294967295" ] || users=its-own
     [ "$(grep -c ' /proc' /proc/self/mountinfo)" -gt 1 ] || proc=unmasked
     filter="$(awk '$1 == "Seccomp:" {print $2 == 0 ? "none" : "filtered"}' /proc/self/status)"
-    echo "user-namespace=$users proc=$proc seccomp=$filter capabilities=$(awk '$1 == "CapBnd:" {print $2 ~ /^0+$/ ? "none" : $2}' /proc/self/status) no-new-privileges=$(awk '$1 == "NoNewPrivs:" {print $2}' /proc/self/status)"
+    # A call that changes nothing: the kernel answers it, a profile that
+    # does not name the call refuses it.
+    local nothing
+    nothing="$(python3 -I -c 'import ctypes; print("answered" if ctypes.CDLL(None).unshare(0) == 0 else "refused")' 2>/dev/null || echo unknown)"
+    echo "user-namespace=$users proc=$proc seccomp=$filter unshare-nothing=$nothing capabilities=$(awk '$1 == "CapBnd:" {print $2 ~ /^0+$/ ? "none" : $2}' /proc/self/status) no-new-privileges=$(awk '$1 == "NoNewPrivs:" {print $2}' /proc/self/status)"
 }
 status=0
 for run in "$@"; do
@@ -261,6 +265,7 @@ for run in "$@"; do
                 # The default profile's rules laid by hand, then with what a
                 # capability would add, then the five calls, then each of
                 # the five left out in turn.
+                # (`umount`, which neither architecture has, left out)
                 admin=bpf,clone-ns,clone3,fanotify_init,fsconfig,fsmount,fsopen,fspick,lookup_dcookie,mount,mount_setattr,move_mount,open_tree,perf_event_open,quotactl,quotactl_fd,setdomainname,sethostname,setns,syslog,umount2,unshare
                 five="unshare clone-ns mount umount2 pivot_root"
                 try() {  # NAME EXTRA
