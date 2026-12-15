@@ -65,13 +65,28 @@ func PodFromEnv(getenv func(string) string) Pod {
 // restricted pod until C4, auto until A7, a mode that asks a person until
 // a later record. A pod that does not say its mode is refused.
 func ChildMode(k Kind, tier string, p Pod) (string, error) {
+	return podMode(k, ChildHarness, tier, p, "child")
+}
+
+// SessionMode is the mode a standing session of the pod's entry
+// (agent-open) runs in on harness k, started on the tier named, or why it
+// is refused (decision 9): as ChildMode, for the kind of start Standing.
+// Codex runs in bypass where the entry's effective mode is bypass, or auto
+// and the entry releases that tier; under a deny rule it is refused until
+// B5; a mode that asks a person, until a later record.
+func SessionMode(k Kind, tier string, p Pod) (string, error) {
+	return podMode(k, Standing, tier, p, "standing session")
+}
+
+// podMode is a start of the kind given from the pod, on harness k.
+func podMode(k Kind, start Start, tier string, p Pod, what string) (string, error) {
 	if k == Claude {
 		return p.Effective, nil
 	}
-	if err := Refused(k, ChildHarness); err != nil {
+	if err := Refused(k, start); err != nil {
 		return "", err
 	}
-	return startMode(k, tier, p, "child")
+	return startMode(k, tier, p, what)
 }
 
 // JobMode is the mode a job's own run on the tier named runs in on
@@ -100,7 +115,7 @@ func JobMode(k Kind, tier string, p Pod, routine bool) (string, error) {
 }
 
 // startMode is the mode a start of its own of a pod's (what: a child, a
-// run) on Codex runs in, or why it is refused.
+// run, a standing session) on Codex runs in, or why it is refused.
 func startMode(k Kind, tier string, p Pod, what string) (string, error) {
 	if p.Effective == "" {
 		return "", fmt.Errorf("harness %s: this pod does not say its entry's effective mode (AGENT_EFFECTIVE_MODE; ADR 0148, decision 9), so no Codex %s is started from it", k, what)

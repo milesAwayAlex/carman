@@ -51,7 +51,9 @@ func TestM8AnEffortIsCheckedAgainstItsHarness(t *testing.T) {
 // with its reason and the slice that takes it off; nothing is refused on
 // the first harness.
 func TestM8EachKindOfStartNotBuiltIsRefusedWithItsReason(t *testing.T) {
-	want := []Start{TaskSession, DenyRule, Restricted, RestrictedRoutine, Across, Standing, Attended, Plugins, Auto, AsksPerson}
+	// Slice C2 took standing sessions off: such a start is held by its
+	// mode alone (SessionMode).
+	want := []Start{TaskSession, DenyRule, Restricted, RestrictedRoutine, Across, Attended, Plugins, Auto, AsksPerson}
 	l := List()
 	if len(l) != len(want) {
 		t.Fatalf("the list has %d rows, the ADR's table %d", len(l), len(want))
@@ -73,7 +75,7 @@ func TestM8EachKindOfStartNotBuiltIsRefusedWithItsReason(t *testing.T) {
 		}
 	}
 	// Several kinds: the list's order says which is said.
-	if err := Refused(Codex, Plugins, Standing); !strings.Contains(err.Error(), "standing sessions are not built yet") {
+	if err := Refused(Codex, Plugins, Attended); !strings.Contains(err.Error(), "attended conversations are not built yet") {
 		t.Fatalf("the first of the list is not said first: %v", err)
 	}
 	if err := Refused(Codex); err != nil {

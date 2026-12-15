@@ -1479,7 +1479,15 @@ if command -v helm >/dev/null; then
     refused 'harness "openai" is not one of claude, codex' --set tiers.work.harness=openai
     refused 'effort "ultra" is not one the claude harness takes' --set tiers.work.effort=ultra
     refused 'effort "minimal" is not one the codex harness takes' "${cx[@]}" --set tiers.work-codex.effort=minimal
-    refused "standing sessions are not built yet (until slice C2" "${cx[@]}" --set-json 'agents=[{"name":"s","interactive":true,"model":"work-codex"}]'
+    # A standing agent on a Codex tier (slice C2): held by its mode alone,
+    # auto (a standing agent's default) refused until the sandbox or the
+    # entry's release of the tier, bypass rendered.
+    refused "auto mode needs Codex's sandbox" "${cx[@]}" --set-json 'agents=[{"name":"s","interactive":true,"model":"work-codex"}]'
+    for ok in '{"name":"s","interactive":true,"model":"work-codex","permissionModeFor":{"work-codex":"bypassPermissions"}}' '{"name":"s","interactive":true,"model":"work-codex","permissionMode":"bypassPermissions"}'; do
+        "${all[@]}" --set dispatcher.enabled=true "${cx[@]}" --set-json "agents=[$ok]" | grep -A1 'name: AGENT_EFFORT$' | grep -q 'value: "ultra"' ||
+            { echo "the chart refuses a standing agent on a Codex tier in bypass, or does not give it the tier's effort in Codex's words: $ok" >&2; exit 1; }
+    done
+    refused 'effort "ultra" is not one of low, medium, high, xhigh, max' --set-json 'agents=[{"name":"s","interactive":true,"effort":"ultra"}]'
     refused "sessions of tasks, and queue items' tasks, are not built yet" "${cx[@]}" --set-json 'agents=[{"name":"l","lifecycle":"sessions","tools":"all","models":["work-codex"]}]'
     refused "sessions of tasks, and queue items' tasks, are not built yet" "${cx[@]}" --set-json 'agents=[{"name":"a","lifecycle":"attended","tools":"all","models":["work-codex"]}]'
     # A trial of a slice tries a kind of start the list refuses
@@ -1516,7 +1524,7 @@ if command -v helm >/dev/null; then
     refused "dispatcher.queue: work-codex is a tier of harness codex" "${cx[@]}" --set dispatcher.queue.model=work-codex
     refused "the strongest (dispatcher.queue.strongest, else the tier hard): hard is a tier of harness codex" "${cx[@]}" --set tiers.hard.harness=codex --set tiers.hard.model=gpt-6.3-astra
     refused "the model of work-codex" "${cx[@]}" --set tiers.hard=null --set dispatcher.queue.strongest=gpt-6.3-astra
-    refused "standing sessions are not built yet" "${cx[@]}" --set-json 'agents=[{"name":"s","interactive":true,"models":["work-codex"]}]'
+    refused "auto mode needs Codex's sandbox" "${cx[@]}" --set-json 'agents=[{"name":"s","interactive":true,"models":["work-codex"]}]'
     "${all[@]}" "${cx[@]}" --set-json 'egress.model.trials.models=["work-codex"]' >/dev/null || { echo "the trials' models do not take a Codex tier" >&2; exit 1; }
     refused 'permissionModeFor names "nope", which is no tier' --set-json 'agents=[{"name":"s","interactive":true,"permissionModeFor":{"nope":"bypassPermissions"}}]'
     refused "its only value is bypassPermissions" "${cx[@]}" --set-json 'agents=[{"name":"s","interactive":true,"permissionModeFor":{"work-codex":"auto"}}]'
@@ -2245,12 +2253,29 @@ printf '%s\n' "$line" > "$1"
 sleep 300
 SH
         chmod +x "$wake/harness"
+        # What an empty prompt looks like is the seam's (dispatcher harness
+        # empty-prompt, ADR 0148): Codex's is a bold › with its placeholder
+        # dim (0.177.4), and its process is known by its name.
+        mkdir -p "$wake/bin" && CGO_ENABLED=0 go build -o "$wake/bin/dispatcher" ./cmd/dispatcher
+        export PATH="$wake/bin:$PATH"
+        cat > "$wake/codex" <<'SH'
+#!/bin/bash
+bash -c 'exec -a codex sleep 300' &
+echo $! > "$1.pid"
+printf '\033[1m\342\200\272\033[0m %s\r\033[2C' "$2"
+IFS= read -r line
+printf '%s\n' "$line" > "$1"
+sleep 300
+SH
+        chmod +x "$wake/codex"
         pod new-session -d -s main -n free -x 100 -y 24 "$wake/harness $wake/free"
+        pod new-window -d -t main: -n cx "$wake/codex $wake/cx '$(printf '\033[2mAsk Codex to do anything\033[0m')'"
+        pod new-window -d -t main: -n cxhalf "$wake/codex $wake/cxhalf 'half typed'"
         pod new-window -d -t main: -n half "$wake/harness $wake/half"
         pod new-window -d -t main: -n seen "$wake/harness $wake/seen"
         pod select-window -t main:=seen
         mine new-session -d -s o -x 100 -y 24 "tmux -S $wake/pod -f /dev/null attach -t main"
-        for _ in $(seq 100); do [ -s "$wake/free.pid" ] && [ -s "$wake/half.pid" ] && [ -s "$wake/seen.pid" ] && [ -n "$(pod list-clients)" ] && break; sleep 0.1; done
+        for _ in $(seq 100); do [ -s "$wake/free.pid" ] && [ -s "$wake/half.pid" ] && [ -s "$wake/seen.pid" ] && [ -s "$wake/cx.pid" ] && [ -s "$wake/cxhalf.pid" ] && [ -n "$(pod list-clients)" ] && break; sleep 0.1; done
         [ -n "$(pod list-clients)" ] || { echo "agent-wake: the check's client did not attach" >&2; exit 1; }
         sleep 0.3
         run() { AGENT_TMUX="$(command -v tmux)" AGENT_TMUX_SOCKET="$wake/pod" sh deploy/agent/agent-wake "$@" >/dev/null 2>&1; echo $?; }
@@ -2266,6 +2291,14 @@ SH
         for _ in $(seq 50); do [ -s "$wake/free" ] && break; sleep 0.1; done
         [ "$code" = 0 ] && [ "$(cat "$wake/free" 2>/dev/null)" = 'the line the watcher types' ] ||
             { echo "agent-wake did not type its line into a free window at its prompt: exit $code, got '$(cat "$wake/free" 2>/dev/null)'" >&2; exit 1; }
+        # Codex's TUI: typed into at its empty prompt, not over a line half
+        # typed.
+        code="$(run "$(cat "$wake/cxhalf.pid")" 'the line')"
+        [ "$code" = 5 ] && [ ! -e "$wake/cxhalf" ] || { echo "agent-wake typed over a line half typed in Codex's TUI, or ended with $code, not 5" >&2; exit 1; }
+        code="$(run "$(cat "$wake/cx.pid")" 'the line the watcher types')"
+        for _ in $(seq 50); do [ -s "$wake/cx" ] && break; sleep 0.1; done
+        [ "$code" = 0 ] && [ "$(cat "$wake/cx" 2>/dev/null)" = 'the line the watcher types' ] ||
+            { echo "agent-wake did not type its line into Codex's TUI at its empty prompt: exit $code, got '$(cat "$wake/cx" 2>/dev/null)'" >&2; exit 1; }
         # Once the person has left, their window is typed into too.
         mine kill-server
         for _ in $(seq 50); do [ -z "$(pod list-clients)" ] && break; sleep 0.1; done
@@ -2314,6 +2347,11 @@ cat > "$fake/dispatcher" <<'SH'
 echo "dispatcher $*${DISPATCHER_SESSION:+ [session $DISPATCHER_SESSION]}" >> "$FAKE/calls"
 # The note a session opened again is told first (ADR 0136), where one is given.
 [ "$1 $2" != "reopen --note" ] || [ -z "${FAKE_NOTE:-}" ] || echo "$FAKE_NOTE"
+# Which harness a session starts on (ADR 0148): what the check says.
+if [ "$1 $2" = "harness session" ]; then
+    [ -z "${FAKE_PLAN_EXIT:-}" ] || { echo "harness codex: refused, for the check" >&2; exit "$FAKE_PLAN_EXIT"; }
+    printf '%b' "${FAKE_PLAN:-}"
+fi
 SH
 chmod +x "$fake/tmux" "$fake/claude" "$fake/dispatcher"
 mkfifo "$fake/fifo"
@@ -2480,6 +2518,44 @@ AGENT_REOPEN_AT_START=off open --start && ! grep -q -e '^dispatcher' -e new-wind
     { echo "agent-open --start with AGENT_REOPEN_AT_START=off opens something: $(cat "$fake/calls")" >&2; rm -rf "$fake"; exit 1; }
 AGENT_REOPEN_AT_ONCE=2 open --start && grep -q "^dispatcher reopen --at-once 2 --list $fake/list --open .*agent-open --start-one\$" "$fake/calls" ||
     { echo "agent-open --start does not ask dispatcher reopen, with how many at once: $(cat "$fake/calls")" >&2; rm -rf "$fake"; exit 1; }
+# On a tier of Codex's (ADR 0148, slice C2): the seam is asked which
+# harness, with this start's model word (the session's own, else the
+# entry's tier) and its conversation; on Codex, its TUI in bypass in this
+# directory, trusted, on the seam's model and effort, its first prompt a
+# line that says what it is (Codex runs its hooks once a turn begins), or
+# the note where it is opened again on a conversation from before; given
+# up at once, a new one. On the first harness, the seam's model and
+# effort. Refused, neither harness.
+printf '#!/bin/sh\nfor a; do printf "[%%s]" "$a"; done >> "$FAKE/harness"; echo >> "$FAKE/harness"\n' > "$fake/claude"
+printf '#!/bin/sh\nfor a; do printf "[%%s]" "$a"; done >> "$FAKE/codex"; echo >> "$FAKE/codex"\n[ -z "${FAKE_CODEX_EXIT:-}" ] || exit "$FAKE_CODEX_EXIT"\n' > "$fake/codex"
+chmod +x "$fake/codex"
+runcx() { (cd "$fake" && AGENT_TIERS='{"work-codex":{"model":"gpt-6.3-astra","harness":"codex"}}' AGENT_TIER=work-codex AGENT_EFFORT=high AGENT_SESSION_MODEL=gpt-6.3-astra \
+    FAKE="$fake" FAKE_NOTE="${note:-}" FAKE_PLAN="${plan:-}" FAKE_PLAN_EXIT="${planexit:-}" PATH="$fake:$PATH" SHELL=/bin/true AGENT_ENV_FILE=/dev/null AGENT_TMUX="$fake/tmux" \
+    AGENT_SESSIONS_FILE="$fake/list" HOME="$fake/home" sh "$OLDPWD/deploy/agent/agent-open" --run cx "$@" >/dev/null 2>&1); }
+trusted="[-c][projects={\"$fake\"={trust_level=\"trusted\"}}]"
+bypass="[--dangerously-bypass-approvals-and-sandbox][-C][$fake]$trusted[-m][gpt-6.3-astra][-c][model_reasoning_effort=\"ultra\"]"
+: > "$fake/codex"; : > "$fake/harness"; : > "$fake/calls"
+plan='codex\ngpt-6.3-astra\nultra\n\n\n' runcx - - -
+grep -qxF "dispatcher harness session work-codex --name cx" "$fake/calls" && [ ! -s "$fake/harness" ] &&
+    grep -q "^$(printf '%s' "$bypass" | sed 's/[][\.*^$]/\\&/g')\[agent-open opened this session (cx) in its window\. This line was typed by the platform, not by a person" "$fake/codex" ||
+    { echo "agent-open does not start Codex's TUI as the seam says, with a first prompt: $(cat "$fake/calls" "$fake/codex" "$fake/harness")" >&2; rm -rf "$fake"; exit 1; }
+: > "$fake/codex"; : > "$fake/calls"
+note="The dispatcher: this pod restarted." plan="codex\ngpt-6.3-astra\nultra\nconv-9\n$fake/rollout-conv-9.jsonl\n" runcx conv-9 gpt-6.3-astra start
+grep -qxF "dispatcher harness session gpt-6.3-astra --name cx --id conv-9" "$fake/calls" && grep -qxF "dispatcher reopen --note $fake/rollout-conv-9.jsonl --ran $fake/ran/cx" "$fake/calls" &&
+    grep -qxF "$bypass[resume][conv-9][The dispatcher: this pod restarted.]" "$fake/codex" ||
+    { echo "agent-open does not resume Codex's conversation with the note: $(cat "$fake/calls" "$fake/codex")" >&2; rm -rf "$fake"; exit 1; }
+: > "$fake/codex"
+FAKE_CODEX_EXIT=1 plan="codex\ngpt-6.3-astra\nultra\nconv-9\n$fake/rollout-conv-9.jsonl\n" runcx conv-9 - reopen
+[ "$(sed 's/\]\[agent-open opened this session.*/]/' "$fake/codex" | tr '\n' ' ')" = "$bypass[resume][conv-9] $bypass " ] ||
+    { echo "Codex that gives the conversation up at once is not started new: $(cat "$fake/codex")" >&2; rm -rf "$fake"; exit 1; }
+: > "$fake/codex"; : > "$fake/harness"
+plan='claude\nclaude-opus-5-5\nmax\n\n\n' runcx - - -
+grep -qxF "[--name][cx][--model][claude-opus-5-5][--effort][max]" "$fake/harness" && [ ! -s "$fake/codex" ] ||
+    { echo "agent-open does not start the first harness on the seam's model and effort: $(cat "$fake/harness" "$fake/codex")" >&2; rm -rf "$fake"; exit 1; }
+: > "$fake/codex"; : > "$fake/harness"
+planexit=2 runcx - - -
+[ ! -s "$fake/codex" ] && [ ! -s "$fake/harness" ] ||
+    { echo "agent-open starts a harness the seam refused: $(cat "$fake/harness" "$fake/codex")" >&2; rm -rf "$fake"; exit 1; }
 unset AGENT_ATTACH_DIR
 rm -rf "$fake"
 # The same in the two starts of agent-resume: read, as it needs a pod to run.

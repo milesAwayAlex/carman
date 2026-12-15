@@ -7,7 +7,9 @@
 #   agent-open NAME [DIR] [ID]   open one in DIR (here, if not given) and remember it;
 #                                with ID, on that conversation (one brought from elsewhere)
 #   agent-open --model MODEL NAME [DIR] [ID]
-#                                the same, on MODEL rather than the pod's default; it is
+#                                the same, on MODEL rather than the pod's default (a
+#                                model, or a tier of the installation's, which says its
+#                                harness, model and effort: ADR 0148); it is
 #                                remembered with the session, and kept when it is opened
 #                                again without --model (--model default: the pod's again).
 #                                The pod's default is the model the definition gives this
@@ -41,7 +43,11 @@
 #
 # A session is opened as `claude --name NAME`, so sessions in the pod can
 # find and message each other, and so that a session finds its own
-# conversation again among those of its directory.
+# conversation again among those of its directory. On a tier of Codex's
+# (ADR 0148, slice C2), as Codex's TUI in bypass, where the pod's entry
+# allows it (dispatcher harness session); Codex has no name for a
+# conversation, and the pod keeps which one each named session is in
+# (~/.config/agent/codex-sessions/NAME, written by its hook).
 #
 # Who opens, opens again, closes or forgets a session is said to the
 # dispatcher before it is done (ADR 0091), and what
@@ -278,41 +284,108 @@ case "${1:-}" in
     # The installation's skills as they are now: a session opened after a
     # deploy has what the deploy published.
     agent_skills
-    kept="$HOME/.claude/projects/$(pwd | sed 's/[^A-Za-z0-9]/-/g')"
-    if [ -z "$id" ]; then
-        mine="$(grep -l -F "\"customTitle\":\"$name\"" "$kept"/*.jsonl 2>/dev/null | xargs -r ls -t 2>/dev/null | head -1)"
-        [ -z "$mine" ] || id="$(basename "$mine" .jsonl)"
+    # Which harness it starts on, and on what (ADR 0148, decision 4): the
+    # seam's word, where the installation names tiers, from this start's
+    # model word: the one for this start, else the session's own, else the
+    # entry's tier or model. A conversation's id given, the harness whose
+    # home holds it. Refused (decision 9): the reason, and no harness.
+    kind=claude file=""
+    if [ -n "${AGENT_TIERS:-}" ] && command -v dispatcher >/dev/null 2>&1; then
+        word="${once:-$(model_of "$name")}"
+        [ -n "$word" ] || word="${AGENT_TIER:-${AGENT_SESSION_MODEL:-}}"
+        if plan="$(dispatcher harness session "$word" --name "$name" ${id:+--id "$id"})"; then
+            line() { printf '%s\n' "$plan" | sed -n "${1}p"; }
+            if [ -n "$(line 1)" ]; then
+                kind="$(line 1)" model="$(line 2)" effort="$(line 3)"
+                [ "$kind" != codex ] || { id="$(line 4)"; file="$(line 5)"; }
+            fi
+        else
+            kind=refused
+        fi
     fi
-    # Opened again by the pod's start or the watcher (ADR 0136), on a
-    # conversation last written before this container started: its first
-    # prompt says that the pod restarted, and that what it ran beside it
-    # there is gone. Nothing where its harness ran in this container, which
-    # the file touched here as each harness starts says where the
-    # conversation does not (a harness that resumed it and wrote nothing).
-    ran="$(dirname "$list")/ran/$name"
-    note=""
-    if [ -n "$how" ] && [ -n "$id" ] && command -v dispatcher >/dev/null 2>&1; then
-        note="$(dispatcher reopen --note "$kept/$id.jsonl" --ran "$ran" 2>/dev/null || true)"
-    fi
-    mkdir -p "$(dirname "$ran")" && touch "$ran"
-    if [ -n "$id" ]; then
-        # If the harness gives the conversation up at once, start new; with
-        # a note, first again on the conversation without it, so that a
-        # harness that refused the note does not lose the conversation.
-        began="$(date +%s)"
-        claude --name "$name" ${model:+--model "$model"} ${effort:+--effort "$effort"} --resume "$id" ${note:+"$note"} || {
-            [ $(( $(date +%s) - began )) -gt 10 ] || {
-                if [ -n "$note" ]; then
-                    began="$(date +%s)"
-                    claude --name "$name" ${model:+--model "$model"} ${effort:+--effort "$effort"} --resume "$id" ||
-                        { [ $(( $(date +%s) - began )) -gt 10 ] || claude --name "$name" ${model:+--model "$model"} ${effort:+--effort "$effort"} || true; }
-                else
-                    claude --name "$name" ${model:+--model "$model"} ${effort:+--effort "$effort"} || true
-                fi
+    if [ "$kind" = refused ]; then
+        echo "agent-open: $name is not started here: the reason is above" >&2
+    elif [ "$kind" = codex ]; then
+        # Codex's home laid out for this start: its configuration, the
+        # placeholder sign-in, the instructions. The session is Codex's own
+        # id: nothing names it for the hook (ADR 0148, decision 7).
+        unset DISPATCHER_HOOK_SESSION
+        agent_codex_home >/dev/null || true
+        # Opened again (ADR 0136): the note, where its conversation is from
+        # before this container, as for the first harness.
+        ran="$(dirname "$list")/ran/$name"
+        note=""
+        if [ -n "$how" ] && [ -n "$file" ] && command -v dispatcher >/dev/null 2>&1; then
+            note="$(dispatcher reopen --note "$file" --ran "$ran" 2>/dev/null || true)"
+        fi
+        mkdir -p "$(dirname "$ran")" && touch "$ran"
+        # Codex runs its hooks once a turn begins, not at its start (seen on
+        # 0.177.4): its start is a turn, so that it is registered for its
+        # messages, and those that wait come with it.
+        opened="agent-open opened this session ($name) in its window${AGENT_OPEN_HOW:+: $AGENT_OPEN_HOW}. This line was typed by the platform, not by a person, so that the session's first turn registers it for its messages (Codex runs its hooks only once a turn begins). What waits for it comes with this line; with nothing, there is nothing to do yet, and a word in answer is enough."
+        # In bypass (decision 9, which the seam allowed); this directory
+        # trusted, as being asked to open it here is (Codex asks of a
+        # repository's otherwise, whatever the bypass); its directory this
+        # one (resumed elsewhere, Codex asks which to use).
+        here="$(pwd)"
+        set -- --dangerously-bypass-approvals-and-sandbox -C "$here" \
+            -c "projects={\"$(printf '%s' "$here" | sed 's/[\\"]/\\&/g')\"={trust_level=\"trusted\"}}" \
+            ${model:+-m "$model"} ${effort:+-c "model_reasoning_effort=\"$effort\""}
+        if [ -n "$id" ]; then
+            # Given up at once: with a note, on the conversation without
+            # it; then a new one.
+            began="$(date +%s)"
+            codex "$@" resume "$id" "${note:-$opened}" || {
+                [ $(( $(date +%s) - began )) -gt 10 ] || {
+                    if [ -n "$note" ]; then
+                        began="$(date +%s)"
+                        codex "$@" resume "$id" "$opened" ||
+                            { [ $(( $(date +%s) - began )) -gt 10 ] || codex "$@" "$opened" || true; }
+                    else
+                        codex "$@" "$opened" || true
+                    fi
+                }
             }
-        }
+        else
+            codex "$@" "$opened" || true
+        fi
     else
-        claude --name "$name" ${model:+--model "$model"} ${effort:+--effort "$effort"} || true
+        kept="$HOME/.claude/projects/$(pwd | sed 's/[^A-Za-z0-9]/-/g')"
+        if [ -z "$id" ]; then
+            mine="$(grep -l -F "\"customTitle\":\"$name\"" "$kept"/*.jsonl 2>/dev/null | xargs -r ls -t 2>/dev/null | head -1)"
+            [ -z "$mine" ] || id="$(basename "$mine" .jsonl)"
+        fi
+        # Opened again by the pod's start or the watcher (ADR 0136), on a
+        # conversation last written before this container started: its first
+        # prompt says that the pod restarted, and that what it ran beside it
+        # there is gone. Nothing where its harness ran in this container, which
+        # the file touched here as each harness starts says where the
+        # conversation does not (a harness that resumed it and wrote nothing).
+        ran="$(dirname "$list")/ran/$name"
+        note=""
+        if [ -n "$how" ] && [ -n "$id" ] && command -v dispatcher >/dev/null 2>&1; then
+            note="$(dispatcher reopen --note "$kept/$id.jsonl" --ran "$ran" 2>/dev/null || true)"
+        fi
+        mkdir -p "$(dirname "$ran")" && touch "$ran"
+        if [ -n "$id" ]; then
+            # If the harness gives the conversation up at once, start new; with
+            # a note, first again on the conversation without it, so that a
+            # harness that refused the note does not lose the conversation.
+            began="$(date +%s)"
+            claude --name "$name" ${model:+--model "$model"} ${effort:+--effort "$effort"} --resume "$id" ${note:+"$note"} || {
+                [ $(( $(date +%s) - began )) -gt 10 ] || {
+                    if [ -n "$note" ]; then
+                        began="$(date +%s)"
+                        claude --name "$name" ${model:+--model "$model"} ${effort:+--effort "$effort"} --resume "$id" ||
+                            { [ $(( $(date +%s) - began )) -gt 10 ] || claude --name "$name" ${model:+--model "$model"} ${effort:+--effort "$effort"} || true; }
+                    else
+                        claude --name "$name" ${model:+--model "$model"} ${effort:+--effort "$effort"} || true
+                    fi
+                }
+            }
+        else
+            claude --name "$name" ${model:+--model "$model"} ${effort:+--effort "$effort"} || true
+        fi
     fi
     # The window outlives the harness: a shell is left in the directory.
     # Leaving that shell as well says the session is done with, and it is
