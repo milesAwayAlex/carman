@@ -8,8 +8,9 @@
 #
 # This mirrors adapters/codex/dispatcher.hooks.json, with the hook called by
 # its store path so that it does not depend on PATH and stays at the same pin
-# as the binary. Change one, change the other (scripts/test.sh and the
-# test of cmd/dispatcher compare them). Codex asks a person to trust a hook
+# as the binary. Change one, change the other (a test of
+# cmd/dispatcher checks the example against the image's hooks and this
+# file's parts against the example's). Codex asks a person to trust a hook
 # the first time it sees it, and again when its command changes: a new store
 # path after an update is asked about again (`/hooks`).
 {

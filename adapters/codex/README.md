@@ -87,9 +87,24 @@ What differs on Codex:
   left for its first prompt. Without it the hook takes the session for a
   headless one (`codex exec`): busy from its start, handed what waits at once.
   Leave it unset for `codex exec`.
-- **Its own name is Codex's.** There is no `DISPATCHER_HOOK_SESSION`: the
-  session is Codex's conversation id, which `dispatcher` commands in it find
-  in `CODEX_THREAD_ID`. `DISPATCHER_SESSION_NAME` names it otherwise.
+- **Its name is Codex's.** The session is Codex's conversation id, which
+  `dispatcher` commands in it find in `CODEX_THREAD_ID`, unless the shell
+  Codex was started from has `DISPATCHER_SESSION` or
+  `CLAUDE_CODE_SESSION_ID` set (a Codex started from inside a Claude Code
+  session): those win, and its commands would act as that session. Start
+  Codex from a shell with neither, and without `DISPATCHER_HOOK_SESSION`
+  (a pod's start sets it; the hook would take it for the session).
+  `DISPATCHER_SESSION_NAME` names it otherwise.
+- **The model's commands may not see the token.** Codex's
+  `shell_environment_policy` can leave variables with `TOKEN` in their name
+  out of what the model's commands run with; the hook has the whole
+  environment either way. If `dispatcher whoami` fails when the model runs
+  it, set `[shell_environment_policy] include_only` or
+  `ignore_default_excludes = true` in `config.toml` (or have Codex ask).
+- **Its own words promise a wake.** What the session is told says a timed
+  message "wakes" it and `dispatcher watch` says when another session goes
+  idle: on Codex at an idle prompt neither wakes anything; the message waits
+  for the next prompt.
 - **No allow list.** Codex's own approvals decide whether the model may run
   `dispatcher send` and the rest; and its sandbox shuts the network off for
   the model's commands unless told otherwise, as for `cmem` above.

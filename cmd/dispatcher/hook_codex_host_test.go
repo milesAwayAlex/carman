@@ -106,6 +106,12 @@ func TestR2CodexHostNixLaysTheHostsHooks(t *testing.T) {
 			t.Errorf("the Nix package lacks %q", want)
 		}
 	}
+	// The limit is on the three events that add context, and not on Stop or
+	// SessionEnd; the 3 seconds are SessionEnd's alone.
+	if strings.Count(src, "additionalContextLimit = 0;") != 1 || strings.Count(src, `removeAttrs hook [ "additionalContextLimit" ]`) != 2 ||
+		strings.Count(src, "timeout = 3;") != 1 || !regexp.MustCompile(`(?s)SessionEnd = \[.*timeout = 3;`).MatchString(src) {
+		t.Errorf("the Nix package's limits and timeouts are not the example's")
+	}
 	if strings.Contains(src, "matcher") {
 		t.Errorf("the Nix package puts a matcher on the dispatcher's hook")
 	}
@@ -132,6 +138,7 @@ func TestR2CodexHostOnAPersonsMachineIsASessionOfTheirPlace(t *testing.T) {
 		t.Setenv("DISPATCHER_TOKEN", "host-token")
 		t.Setenv("DISPATCHER_PLACE", "host")
 		t.Setenv("AGENT_NAME", "")
+		t.Setenv(codexHookSession, "")
 		t.Setenv("DISPATCHER_SESSION_KIND", kind)
 		n := d.count()
 		out := runCodexHook(t, turn[0])
@@ -169,7 +176,8 @@ func TestR2CodexHostOnAPersonsMachineIsASessionOfTheirPlace(t *testing.T) {
 		t.Errorf("what the session at a terminal is told: %s", said)
 	}
 
-	// Its first prompt hands what waits.
+	// Its first prompt hands what waits (that the start left it is the
+	// empty takes above).
 	d := &codexDispatcher{hand: map[string]string{"prompt": "WAITED-word"}}
 	d.serve(t)
 	t.Setenv("DISPATCHER_IDENTITY", t.TempDir()+"/none")
