@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -43,6 +44,13 @@ import (
 // installation's meter for trials (ADR 0065). STAND_IN_TOKEN, if set, is
 // the credential shown to the stand-in. COMPARE_HARNESS is the harness's
 // command (claude).
+//
+// With --harness codex (ADR 0148, slice A4) the harness is Codex (CODEX_BIN),
+// with a placeholder sign-in, and the API's address one that answers the
+// plan's backend's paths for this pod with no credential of its own: the
+// installation's meter for trials once it knows the second provider (slice
+// A5). The shapes compared are those of a turn's stream and the x-codex-*
+// headers.
 
 // shape is an answer with the values taken out.
 type shape struct {
@@ -96,7 +104,7 @@ func fieldPaths(raw []byte) []string {
 func shapeOf(resp *http.Response, raw []byte) shape {
 	s := shape{status: resp.StatusCode, fields: map[string][]string{}}
 	for name := range resp.Header {
-		if n := strings.ToLower(name); strings.HasPrefix(n, "anthropic-ratelimit-unified-") {
+		if n := strings.ToLower(name); strings.HasPrefix(n, "anthropic-ratelimit-unified-") || strings.HasPrefix(n, "x-codex-") {
 			s.headers = append(s.headers, n)
 		}
 	}
@@ -254,7 +262,7 @@ func (r *recorder) serve(ctx context.Context, upstream *url.URL, credential stri
 		},
 		FlushInterval: -1,
 		ModifyResponse: func(resp *http.Response) error {
-			if resp.Request.Method != http.MethodPost || !strings.HasPrefix(resp.Request.URL.Path, "/v1/messages") || strings.Contains(resp.Request.URL.Path, "count_tokens") {
+			if !standInAnswerToRecord(resp.Request) {
 				return nil
 			}
 			var kept bytes.Buffer
@@ -283,6 +291,16 @@ func (r *recorder) serve(ctx context.Context, upstream *url.URL, credential stri
 	return "http://" + l.Addr().String(), nil
 }
 
+// standInAnswerToRecord says whether a request's answer is one whose shape
+// is compared: a message of the first API, a turn's request of the second.
+func standInAnswerToRecord(r *http.Request) bool {
+	if r.Method != http.MethodPost {
+		return false
+	}
+	p := r.URL.Path
+	return strings.HasPrefix(p, "/v1/messages") && !strings.Contains(p, "count_tokens") || strings.HasSuffix(strings.TrimSuffix(p, "/"), "/codex/responses")
+}
+
 type closer func() error
 
 func (c closer) Close() error { return c() }
@@ -292,7 +310,11 @@ func standInCompare(ctx context.Context, flags map[string][]string) error {
 	if api == "" || stand == "" {
 		return errors.New("say: dispatcher stand-in compare --api URL --stand-in URL [--model M]")
 	}
-	model := one(flags, "model", "claude-haiku-5-5")
+	harness := one(flags, "harness", "claude")
+	if harness != "claude" && harness != "codex" {
+		return errors.New("--harness is claude or codex")
+	}
+	model := one(flags, "model", map[string]string{"claude": "claude-haiku-5-5", "codex": standInCodexModel}[harness])
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	// One run of the harness against each, through a door that keeps the shapes.
@@ -317,6 +339,16 @@ func standInCompare(ctx context.Context, flags map[string][]string) error {
 		cmd.Dir = home
 		cmd.Env = append(os.Environ(), "ANTHROPIC_BASE_URL="+door, "CLAUDE_CONFIG_DIR="+home, "NO_PROXY=127.0.0.1", "no_proxy=127.0.0.1",
 			"DISABLE_AUTOUPDATER=1", "CLAUDE_CODE_OAUTH_TOKEN="+envOr("CLAUDE_CODE_OAUTH_TOKEN", "a-placeholder"))
+		if harness == "codex" {
+			// Codex with a placeholder sign-in, its backend the door.
+			codexHome := filepath.Join(home, "codex")
+			if err := codexHomeFor(codexHome, door, model); err != nil {
+				return nil, err
+			}
+			cmd = exec.CommandContext(run, envOr("CODEX_BIN", "codex"), codexExecArgs(model, "Reply with the single word ok.")...)
+			cmd.Dir = home
+			cmd.Env = append(os.Environ(), "CODEX_HOME="+codexHome, "NO_PROXY=127.0.0.1", "no_proxy=127.0.0.1")
+		}
 		out, err := cmd.CombinedOutput()
 		if rec.asked == 0 {
 			return nil, fmt.Errorf("the harness got no answer to a message from %s: %v: %s", to, err, strings.TrimSpace(string(out[:min(len(out), 300)])))

@@ -15,14 +15,35 @@
 # or two of the cheapest model, counted there as trial/NAME/compare. To run when the API or the
 # harness has changed, and before trusting a check that passed on the
 # stand-in alone.
+#
+# HARNESS=codex (ADR 0148, slice A4): the same for the second harness and
+# the stand-in's second API, in two parts, each printed with its state:
+#
+#   turn      a real Codex completes a scripted turn against the stand-in:
+#             the command the script asks for runs, its output comes back
+#             in the answer, and Codex's count of the turn's use is the
+#             stand-in's (no model; TRIAL_MODEL not needed)
+#   compare   Codex asks the plan's backend through the installation's meter
+#             for trials and the stand-in, and their shapes are set side by
+#             side: not yet, until the meter for trials knows the second
+#             provider (slice A5)
+#
+# It ends 0 when every part passes, 1 when one fails, and 3 (not yet) when
+# none fails and one is not built.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 die() { echo "check-stand-in: $*" >&2; exit 1; }
 context="${1:-}"
 [ -n "$context" ] || die "say: TRIAL_MODEL=URL scripts/check-stand-in.sh CONTEXT"
+harness="${HARNESS:-claude}"
+case "$harness" in claude|codex) ;; *) die "HARNESS is claude or codex, not $harness" ;; esac
 api="${TRIAL_MODEL:-}"
-[ -n "$api" ] && [ -n "${TRIAL_AGENT_BASE:-}" ] || die "set TRIAL_MODEL, the installation's listener for trials, and TRIAL_AGENT_BASE, an image with the harness"
+if [ "$harness" = claude ]; then
+    [ -n "$api" ] && [ -n "${TRIAL_AGENT_BASE:-}" ] || die "set TRIAL_MODEL, the installation's listener for trials, and TRIAL_AGENT_BASE, an image with the harness"
+else
+    [ -n "${TRIAL_AGENT_BASE:-}" ] || die "set TRIAL_AGENT_BASE, an image the trial lays Codex over"
+fi
 name="$(scripts/trial.sh "$context" name)"
 pre="$name-"
 namespace="${TRIAL_NAMESPACE:-$(kubectl config view --minify --context "$context" -o 'jsonpath={..namespace}')}"
@@ -32,7 +53,12 @@ kube=(kubectl --context "$context" --namespace "$namespace")
 # here. One agent, so that the trial makes the image with the harness.
 values="$(mktemp)"
 printf 'agents:\n  - name: compare\n    takesMessages: true\n    tools: all\n    models: [claude-haiku-5-5]\n' > "$values"
-TRIAL_PROXY=1 TRIAL_MODEL="" TRIAL_VALUES="$values" scripts/trial.sh "$context" up | tail -1
+# The second harness is laid into the trial's agent image by the switch of
+# ADR 0147's trial (TRIAL_CODEX; with no sign-in in the namespace it holds
+# none), until scripts/trial.sh takes TRIAL_HARNESS (slice A2).
+codex=()
+[ "$harness" = claude ] || codex=(TRIAL_CODEX=1 TRIAL_HARNESS=codex)
+env ${codex[@]+"${codex[@]}"} TRIAL_PROXY=1 TRIAL_MODEL="" TRIAL_VALUES="$values" scripts/trial.sh "$context" up | tail -1
 rm -f "$values"
 "${kube[@]}" rollout status "deployment/${pre}model" --timeout=180s >/dev/null
 image="$("${kube[@]}" get cronjob "${pre}agent-compare" -o 'jsonpath={.spec.jobTemplate.spec.template.spec.containers[0].image}')"
@@ -56,6 +82,17 @@ spec:
           valueFrom: {secretKeyRef: {name: ${pre}model-credential, key: token}}
 YAML
 "${kube[@]}" wait --for=condition=ready "pod/${pre}compare" --timeout=120s >/dev/null
+if [ "$harness" = codex ]; then
+    # The parts, each with its state; the pod goes whatever they come to.
+    turn=pass
+    "${kube[@]}" exec "${pre}compare" -- dispatcher ready -- dispatcher stand-in try --harness codex --stand-in "http://${pre}model:8080" || turn=fail
+    "${kube[@]}" delete pod "${pre}compare" --wait=false >/dev/null
+    echo "part turn: $turn"
+    echo "part compare: not yet (the meter for trials does not know the second provider: slice A5)"
+    [ "$turn" = pass ] || die "a real Codex did not complete a scripted turn against the stand-in (above); the trial $name is left up: scripts/trial.sh $context down"
+    echo "a real Codex completed a scripted turn against the stand-in, in the trial $name; its comparison with the backend is not yet. Take it down with: scripts/trial.sh $context down"
+    exit 3
+fi
 status=0
 "${kube[@]}" exec "${pre}compare" -- dispatcher ready -- dispatcher stand-in compare --api "$api" --stand-in "http://${pre}model:8080" || status=$?
 "${kube[@]}" delete pod "${pre}compare" --wait=false >/dev/null

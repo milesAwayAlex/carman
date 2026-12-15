@@ -23,6 +23,10 @@ func TestMain(m *testing.M) {
 	}
 	// A test that needs this program as a command of its own (the build
 	// slots' wrapper inside a command it runs) runs the test binary so.
+	// A made-up Codex (standin_responses_test.go).
+	if os.Getenv("DISPATCHER_TEST_AS_CODEX") == "1" {
+		os.Exit(fakeCodex())
+	}
 	if os.Getenv("DISPATCHER_TEST_AS_MAIN") == "1" {
 		os.Unsetenv("DISPATCHER_TEST_AS_MAIN")
 		main()

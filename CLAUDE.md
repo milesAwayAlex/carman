@@ -610,7 +610,13 @@ Built so far:
   standing read from headers, a limit at the proxy and a credential's
   reload there. `scripts/check-stand-in.sh CONTEXT` sets the stand-in's
   answers beside the API's, a real harness asking both, and fails where
-  the stand-in says what the API does not.
+  the stand-in says what the API does not. The stand-in also answers as
+  the plan's backend Codex asks (ADR 0148, slice A4: the Responses API's
+  stream, use, standing headers, model list and refusals, the script's
+  tools turned into Codex's); with `HARNESS=codex` the check has a real
+  Codex complete a scripted turn against it (`dispatcher stand-in try`),
+  its comparison with the backend `not yet` until the meter knows the
+  second provider (A5).
 
 - Codex under a ChatGPT plan, in a trial only (ADR 0147,
   proposed): `TRIAL_CODEX=1` with `TRIAL_PROXY=1` lays one pinned release of
