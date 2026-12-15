@@ -348,7 +348,6 @@ func (e *Exec) codexTerminal(b *strings.Builder, t Turn) error {
 	return nil
 }
 
-
 // Wake types line into the harness's window with agent-wake, which types
 // only where no client is at the window and it is at an empty prompt; a
 // client there is told tell on its status line, where tell is not empty
