@@ -24,6 +24,9 @@
 #   WARM_KEEP        builds kept beside the current one; older ones are
 #                    deleted where the registry allows it
 #   HARNESS_CHANNEL  the channel agents install from (stable)
+#   AGENT_HARNESS_INSTALL_SECONDS  0: agents do not install the harness, nor
+#                    does this; with a channel the installer refuses, the
+#                    same (agent_harness_uninstalled in agent-env)
 #
 # No build daemon and no privilege: crane (go-containerregistry) adds the
 # layer to the image in the registry, uploading only the layer and a new
@@ -50,8 +53,8 @@ fail() {
 }
 
 # The proxy's trust, where an agent's pod has it, and the PATH.
-# shellcheck disable=SC1091
-. /usr/local/lib/agent-env
+# shellcheck disable=SC1090,SC1091
+. "${AGENT_ENV:-/usr/local/lib/agent-env}"
 # A pod just made is refused by the proxy for a moment, until the cluster
 # has put it among those the proxy admits (ADR 0066): wait for the proxy
 # once, here, before the first fetch. Seen 2026-11-27: this job failed at
@@ -80,6 +83,36 @@ if [ "${WARM_CREDENTIAL:-}" = basic ]; then
         fail "the registry's user and password could not be set for ${repo%%/*}"
 fi
 
+# The agent image as its registry has it now, and what the tag holds: a
+# tag that does not exist, or that a deploy has pointed at the agent image
+# itself, has no version.
+tag_state() {
+    base_digest="$("${crane[@]}" digest "$base" 2>/dev/null)" || fail "the agent image $base could not be read from its registry"
+    current="$("${crane[@]}" digest "$repo:$tag" 2>/dev/null)" || current=""
+    config="$("${crane[@]}" config "$repo:$tag" 2>/dev/null)" || config='{}'
+    had="$(jq -r '.config.Labels["harness.version"] // empty' <<<"$config" 2>/dev/null)"
+    had_base="$(jq -r '.config.Labels["harness.base"] // empty' <<<"$config" 2>/dev/null)"
+}
+
+# Where the installer is not to be tried (the same answer a pod's start
+# takes: AGENT_HARNESS_INSTALL_SECONDS=0, or a channel the installer
+# refuses), no harness is added, and nothing failed: pods start on the
+# image's copy. A warm build on this agent image stays (its harness was
+# installed when that could be done); one on another agent image, or none,
+# gives way to the agent image itself, as until a build. Seen 2026-12-15:
+# with HARNESS_CHANNEL=image-copy this job failed at every run.
+if why="$(agent_harness_uninstalled)"; then
+    echo "warm: the harness is not installed ($why); pods start on the image's copy" >&2
+    tag_state
+    version="$had"
+    if [ "$had_base" != "$base_digest" ] && [ "$current" != "$base_digest" ]; then
+        "${crane[@]}" copy "$base" "$repo:$tag" >/dev/null 2>&1 || fail "could not point $repo:$tag at $base"
+        version="" note="tag=base"
+    fi
+    line no "install=off"
+    exit 0
+fi
+
 # What the channel has now: the file its installer reads.
 case "$channel" in
 stable | latest) version="$(curl -fsS --max-time 30 "$releases/$channel" 2>/dev/null)" ;;
@@ -87,13 +120,7 @@ stable | latest) version="$(curl -fsS --max-time 30 "$releases/$channel" 2>/dev/
 esac
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]] || { version=""; fail "the $channel channel's version could not be read from $releases"; }
 
-base_digest="$("${crane[@]}" digest "$base" 2>/dev/null)" || fail "the agent image $base could not be read from its registry"
-# What the tag holds now. A tag that does not exist, or that a deploy has
-# pointed at the agent image itself, has no version.
-current="$("${crane[@]}" digest "$repo:$tag" 2>/dev/null)" || current=""
-config="$("${crane[@]}" config "$repo:$tag" 2>/dev/null)" || config='{}'
-had="$(jq -r '.config.Labels["harness.version"] // empty' <<<"$config" 2>/dev/null)"
-had_base="$(jq -r '.config.Labels["harness.base"] // empty' <<<"$config" 2>/dev/null)"
+tag_state
 
 if [ "$had" = "$version" ] && [ "$had_base" = "$base_digest" ]; then
     line no
