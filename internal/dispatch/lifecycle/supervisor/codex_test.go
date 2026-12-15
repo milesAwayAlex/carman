@@ -276,6 +276,13 @@ exit "${FAKE_EXIT:-0}"
 		t.Fatalf("a first turn that ended before its file: %+v %v, told %q", res, err, told)
 	}
 	t.Setenv("FAKE_EXIT", "0")
+	// One that answers with no file where the session looks: not kept, and
+	// said.
+	res, err = e.Turn(context.Background(), Turn{Session: sid, Harness: harness.Codex, Mode: harness.Bypass, Prompt: "Build it.", Cwd: work,
+		Learned: func(id string) { told = append(told, id) }})
+	if err != nil || !res.Failed || len(told) != 0 || !strings.Contains(res.Result, "Codex named conversation "+conv+", and its file is not under CODEX_HOME") {
+		t.Fatalf("a first turn with no file: %+v %v, told %q", res, err, told)
+	}
 
 	t.Setenv("FAKE_ROLLOUT", data("codex-session-rollout-two-turns.jsonl"))
 	t.Setenv("FAKE_ID", conv)

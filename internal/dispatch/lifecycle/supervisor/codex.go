@@ -158,6 +158,12 @@ func (e *Exec) codexTurn(ctx context.Context, t Turn) (TurnResult, error) {
 	said := harness.ReadCodexExec(b, time.Now())
 	res := TurnResult{Result: said.Result}
 	switch {
+	case said.Completed > 0 && t.Conversation == "" && named != "" && !told:
+		// It answered in a conversation whose file is not where the session
+		// looks (CODEX_HOME): no later turn could go on in it, so not kept,
+		// and said.
+		res.Failed = true
+		res.Result = strings.TrimSpace(fmt.Sprintf("(The turn failed: Codex named conversation %s, and its file is not under CODEX_HOME %s, so no later turn can go on in it; ADR 0148, decision 8)", named, home) + "\n\n" + res.Result)
 	case said.Failed && slices.Contains(said.Kinds, "turn.failed"):
 		res.Failed = true
 		id := said.Thread
