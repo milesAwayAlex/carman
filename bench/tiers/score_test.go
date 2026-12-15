@@ -29,7 +29,7 @@ func newScoreWorld(t *testing.T) *scoreWorld {
 	lookup := withResult(task("t2030-0101-0000eeee", "check", "The limit", "What limit?", 2, 2), "The limit is `42`, in config.yaml", "")
 	tasks := []Task{review, build, decision, lookup,
 		task("t2030-0101-0000dddd", "work", "x", "as t2030-0101-0000cccc said", 3, 3),
-		task("t2030-0101-0000ffff", "work", "x", "as t2030-0101-0000eeee said, 42", 3, 3)}
+		task("t2030-0101-0000ffff", "work", "x", "as t2030-0101-0000eeee said, 42 in config.yaml", 3, 3)}
 	sel, runs, scores, verdicts := selectCases(tasks, w.cfg())
 	dir := t.TempDir()
 	sw := &scoreWorld{w: w, runDir: filepath.Join(dir, "runs"), scoreDir: filepath.Join(dir, "score"), runs: runs,
@@ -64,7 +64,7 @@ func judges(t *testing.T, a, b string) ([]Judge, []string) {
 func (sw *scoreWorld) score(t *testing.T, r Run, js []Judge) Score {
 	t.Helper()
 	dir := filepath.Join(sw.runDir, r.Arm, r.Case)
-	s, err := scoreRun(r, dir, scoreConfig{ScoreDir: sw.scoreDir, Judges: js, Work: t.TempDir(),
+	s, err := scoreRun(r, dir, scoreConfig{ScoreDir: sw.scoreDir, Judges: js, Work: t.TempDir(), RunChecksHere: true,
 		Repos: map[string]string{"code.example/team/app": sw.w.f.dir}, Readings: map[string]Reading{}})
 	if err != nil {
 		t.Fatal(err)

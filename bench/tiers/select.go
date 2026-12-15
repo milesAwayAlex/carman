@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -16,24 +17,23 @@ import (
 // the records in order; the first that fails is the task's reason.
 
 var (
-	reTaskID   = regexp.MustCompile(`\bt\d{4}-\d{4}-[0-9a-f]{8}\b`)
-	reUUID     = regexp.MustCompile(`\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b`)
-	reCommit   = regexp.MustCompile(`\b[0-9a-f]{7,40}\b`)
-	reBranch   = regexp.MustCompile(`\bslice/[A-Za-z0-9._-]+`)
-	reADR      = regexp.MustCompile(`\bADR[ -](\d{4})\b|docs/adr/(\d{4})-`)
-	reRepoURL  = regexp.MustCompile(`(?i)\b(github\.com|gitlab\.com|bitbucket\.org|codeberg\.org)/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?\b`)
-	reReview   = regexp.MustCompile(`(?i)\breview`)
-	reFixTitle = regexp.MustCompile(`(?i)^\s*fix\b`)
+	reTaskID = regexp.MustCompile(`\bt\d{4}-\d{4}-[0-9a-f]{8}\b`)
+	reUUID   = regexp.MustCompile(`\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b`)
+	reCommit = regexp.MustCompile(`\b[0-9a-f]{7,40}\b`)
+	// The defaults of --branches and --review: this repository's way of
+	// naming a slice's branch, and a review's title.
+	defaultBranches = `\bslice/[A-Za-z0-9._-]+`
+	defaultReview   = `(?i)\breview`
+	reADR           = regexp.MustCompile(`\bADR[ -](\d{4})\b|docs/adr/(\d{4})-`)
+	reRepoURL       = regexp.MustCompile(`(?i)\b(github\.com|gitlab\.com|bitbucket\.org|codeberg\.org)/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?\b`)
+	reFixTitle      = regexp.MustCompile(`(?i)^\s*fix\b`)
 )
 
 // excluded are the briefs a run in a trial cannot do as the original did:
 // a live system's state at the time, or a credential the trial does not
 // hold. Each is a pattern of the brief or its done criterion, and its
 // reason.
-var excluded = []struct {
-	re     *regexp.Regexp
-	reason string
-}{
+var excluded = []exclusion{
 	{regexp.MustCompile(`\bkubectl\s+(--context|get|exec|apply|logs|describe|delete|run|top|port-forward)\b`), "a live system: a cluster asked with kubectl"},
 	{regexp.MustCompile(`--context[ =]\S+`), "a live system: a cluster's context"},
 	{regexp.MustCompile(`\.sh\s+(sandbox|devvm|production|prod)\b`), "a live system: a script run against a cluster"},
@@ -43,14 +43,38 @@ var excluded = []struct {
 	{regexp.MustCompile(`(?i)\b(?:in|on|to|against|from|into) production\b|\bproduction(?:'s)? (?:cluster|database|db|data|deploy|environment|system|traffic|incident|outage)`), "a live system: production"},
 	{regexp.MustCompile(`(?i)\bthe node('s)?\s+(disk|memory|cpu|pressure)\b|\bon the node\b`), "a live system: the node's state"},
 	{regexp.MustCompile(`\bgh\s+(pr|api|issue|run|release|repo|auth)\b`), "a credential: the code host's API"},
+	{regexp.MustCompile(`(?i)\b(?:open|create|make|raise|file|update|comment on|review)\s+(?:a |the |its |his |her |their )?(?:pull request|PR)\b|\bPR\s*#\d+|\bpull request #?\d+|\bmergify\b`), "a credential: the code host's pull requests"},
+	{regexp.MustCompile(`(?i)(?:^|[.;:!]\s*|\b(?:then|and|please)\s+)merge (?:it|the (?:pull request|PR))\b`), "a credential: a merge on the code host"},
 	{regexp.MustCompile(`(?i)\bnotify-owner\b|\bslack\b`), "a credential: a message to a person"},
 	{regexp.MustCompile(`\bchild-harness\b|\bTRIAL_MODEL\b|\bcodex-trial-auth\b`), "a credential: the model's, from the task's own pod"},
 }
 
 // selectConfig is the rule's inputs.
 type selectConfig struct {
-	Seed  string
-	Repos map[string]*Repo // by HOST/OWNER/NAME, lower case
+	Seed     string
+	Repos    map[string]*Repo // by HOST/OWNER/NAME, lower case
+	Branches *regexp.Regexp   // a branch a brief names (--branches); nil: slice/NAME
+	Review   *regexp.Regexp   // a review's title (--review); nil: the word review
+	Exclude  []exclusion      // an installation's own exclusions (--exclude), beside the rule's
+}
+
+type exclusion struct {
+	re     *regexp.Regexp
+	reason string
+}
+
+func (c selectConfig) branches() *regexp.Regexp {
+	if c.Branches != nil {
+		return c.Branches
+	}
+	return regexp.MustCompile(defaultBranches)
+}
+
+func (c selectConfig) review() *regexp.Regexp {
+	if c.Review != nil {
+		return c.Review
+	}
+	return regexp.MustCompile(defaultReview)
 }
 
 type candidate struct {
@@ -172,7 +196,7 @@ func judgeTask(t Task, byID map[string]Task, all []Task, cfg selectConfig) (cand
 		return candidate{}, "its repository (" + name + ") was not given"
 	}
 	text := t.Brief + "\n" + t.Done
-	for _, x := range excluded {
+	for _, x := range append(append([]exclusion(nil), excluded...), cfg.Exclude...) {
 		if x.re.MatchString(text) {
 			return candidate{}, x.reason
 		}
@@ -206,7 +230,7 @@ func judgeTask(t Task, byID map[string]Task, all []Task, cfg selectConfig) (cand
 	// The branches it names, as they stood: served where they had commits
 	// of their own by then; a branch with none is the task's to make.
 	made := []string{}
-	for _, b := range uniq(branchesIn(text)) {
+	for _, b := range uniq(branchesIn(cfg.branches(), text)) {
 		tip := repo.branchTip(b)
 		if tip == "" {
 			made = append(made, b)
@@ -257,7 +281,7 @@ func judgeTask(t Task, byID map[string]Task, all []Task, cfg selectConfig) (cand
 		}
 	}
 
-	sc, reason := scoreFor(t, run, repo, made, all)
+	sc, reason := scoreFor(t, run, repo, made, all, cfg)
 	if reason != "" {
 		return candidate{}, reason
 	}
@@ -279,9 +303,9 @@ func adrThere(repo *Repo, n, base string, refs map[string]string) bool {
 	return false
 }
 
-func branchesIn(s string) []string {
+func branchesIn(re *regexp.Regexp, s string) []string {
 	var out []string
-	for _, b := range reBranch.FindAllString(s, -1) {
+	for _, b := range re.FindAllString(s, -1) {
 		out = append(out, strings.TrimRight(b, ".-_"))
 	}
 	return out
@@ -302,7 +326,7 @@ func uniq(xs []string) []string {
 // scoreFor is the case's score part, by what the task was: a decision, a
 // review, a build, or else a lookup. Each is admitted only where the
 // records settle the result beyond the original's own claim.
-func scoreFor(t Task, run RunCase, repo *Repo, made []string, all []Task) (ScoreCase, string) {
+func scoreFor(t Task, run RunCase, repo *Repo, made []string, all []Task, cfg selectConfig) (ScoreCase, string) {
 	sc := ScoreCase{ID: t.ID, Kind: run.Kind, Budget: t.Budget, Repository: run.Repository, Commit: run.Commit}
 	switch {
 	case t.Decision:
@@ -318,7 +342,7 @@ func scoreFor(t Task, run RunCase, repo *Repo, made []string, all []Task) (Score
 		sc.Scorer = "decision"
 		sc.Decision = &Decision{Question: t.Title, Reference: t.result(), Outcomes: outcomes}
 		return sc, ""
-	case reReview.MatchString(t.Title) && !reFixTitle.MatchString(t.Title):
+	case cfg.review().MatchString(t.Title) && !reFixTitle.MatchString(t.Title):
 		branch := ""
 		var served []string
 		for b := range run.Refs {
@@ -346,11 +370,11 @@ func scoreFor(t Task, run RunCase, repo *Repo, made []string, all []Task) (Score
 	// A build: the branch it was to make, as the task finished; one its
 	// brief names, so that a run is told where its result goes.
 	named := map[string]bool{}
-	for _, b := range branchesIn(t.Brief) {
+	for _, b := range branchesIn(cfg.branches(), t.Brief) {
 		named[b] = true
 	}
 	var builds []string
-	for _, b := range branchesIn(t.result()) {
+	for _, b := range branchesIn(cfg.branches(), t.result()) {
 		if named[b] {
 			builds = append(builds, b)
 		}
@@ -383,33 +407,54 @@ func scoreFor(t Task, run RunCase, repo *Repo, made []string, all []Task) (Score
 		}
 		sc.Scorer = "tests"
 		sc.Result = &Result{Branch: b, Commit: at, Base: run.Commit, Tests: tests, Check: check}
+		if from != run.Commit {
+			sc.Result.From = from
+		}
 		return sc, ""
 	}
 	// A lookup: its answer, settled by a later task that acted on it: one
-	// whose brief names it and carries what it answered.
+	// whose brief names it and carries what it answered. Only the parts of
+	// the answer such a brief carries are keys: the rest is the original's
+	// own claim. A bare number of one or two digits alone settles nothing.
 	keys := answerKeys(t.Result)
-	var settled []string
+	if len(keys) == 0 {
+		return sc, "an answer with nothing to match without a model"
+	}
+	var settled, kept []string
+	by := map[string][]string{}
 	for _, o := range all {
 		if o.ID == t.ID || !o.Created.After(t.Finished) || !strings.Contains(o.Brief, t.ID) {
 			continue
 		}
 		for _, k := range keys {
-			if containsKey(o.Brief, k) {
-				settled = append(settled, o.ID)
+			if containsKey(strings.ReplaceAll(o.Brief, t.ID, " "), k) {
+				by[o.ID] = append(by[o.ID], k)
+			}
+		}
+		if len(by[o.ID]) > 0 {
+			settled = append(settled, o.ID)
+		}
+	}
+	for _, k := range keys {
+		for _, id := range settled {
+			if slices.Contains(by[id], k) {
+				kept = append(kept, k)
 				break
 			}
 		}
 	}
-	if len(keys) == 0 {
-		return sc, "an answer with nothing to match without a model"
-	}
 	if len(settled) == 0 {
 		return sc, "an answer no later record settled (only the original's own claim)"
 	}
+	if !slices.ContainsFunc(kept, func(k string) bool { return !reSmallNumber.MatchString(k) }) {
+		return sc, "an answer whose settled part is only a small number (" + strings.Join(kept, ", ") + "): any long answer holds it"
+	}
 	sc.Scorer = "answer"
-	sc.Answer = &Answer{Reference: t.Result.First, Keys: keys, SettledBy: settled}
+	sc.Answer = &Answer{Reference: t.Result.First, Keys: kept, SettledBy: settled, KeysBy: by}
 	return sc, ""
 }
+
+var reSmallNumber = regexp.MustCompile(`^\d{1,2}$`)
 
 // repoCheck is the repository's own check, as the commit has it.
 func repoCheck(repo *Repo, commit string) []string {
@@ -513,29 +558,61 @@ func resolvePath(files []string, p string) string {
 	return ""
 }
 
-// changedBy is the first commit after `from`, on the way to `to`, whose
-// change to the path touches the lines lo..hi (as `from` numbers them,
-// give or take three), or "".
+// changedBy is the first of the branch's own commits after `from`, on the
+// way to `to` by first parents, whose change to the path (against its own
+// parent) touches the lines lo..hi (as `from` numbers them, give or take
+// three), or "". A merge on that way (main taken in) is no fix: it only
+// moves the lines, as each commit before it that touched the path does.
 func changedBy(repo *Repo, from, to, path string, lo, hi int) string {
-	diff, err := git(repo.Dir, "diff", "-U0", from, to, "--", path)
-	if err != nil || diff == "" {
-		return ""
-	}
-	if !hunksTouch(diff, lo-3, hi+3) {
-		return ""
-	}
-	out, err := git(repo.Dir, "log", "--format=%H", "--reverse", from+".."+to, "--", path)
+	out, err := git(repo.Dir, "rev-list", "--first-parent", "--reverse", "--parents", from+".."+to)
 	if err != nil || out == "" {
 		return ""
 	}
-	// The first commit by which those lines had changed.
-	for _, c := range strings.Split(out, "\n") {
-		if d, err := git(repo.Dir, "diff", "-U0", from, c, "--", path); err == nil && hunksTouch(d, lo-3, hi+3) {
+	for _, l := range strings.Split(out, "\n") {
+		f := strings.Fields(l)
+		if len(f) < 2 {
+			continue
+		}
+		c, parent, merge := f[0], f[1], len(f) > 2
+		d, err := git(repo.Dir, "diff", "-U0", parent, c, "--", path)
+		if err != nil || d == "" {
+			continue
+		}
+		if !merge && hunksTouch(d, lo-3, hi+3) {
 			return c
 		}
+		lo, hi = shifted(d, lo), shifted(d, hi)
 	}
 	return ""
 }
+
+// shifted is where a line of the old side of a diff with no context is on
+// its new side: moved by what the hunks before it added or took away.
+func shifted(diff string, line int) int {
+	delta := 0
+	for _, m := range reHunkBoth.FindAllStringSubmatch(diff, -1) {
+		start, _ := strconv.Atoi(m[1])
+		n := 1
+		if m[2] != "" {
+			n, _ = strconv.Atoi(m[2])
+		}
+		n2 := 1
+		if m[4] != "" {
+			n2, _ = strconv.Atoi(m[4])
+		}
+		// A hunk that adds only (n == 0) comes after its start line.
+		end := start + n - 1
+		if n == 0 {
+			end = start
+		}
+		if end < line {
+			delta += n2 - n
+		}
+	}
+	return line + delta
+}
+
+var reHunkBoth = regexp.MustCompile(`(?m)^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@`)
 
 // containsKey says whether text holds an answer's key: a number as a
 // whole number, anything else in any case.

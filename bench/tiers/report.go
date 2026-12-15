@@ -19,7 +19,42 @@ type Arm struct {
 	Model     string   `json:"model"`
 	Effort    string   `json:"effort"`
 	Size      int      `json:"size"`                // the model's place by size, smallest first, for the tie rule
+	Models    []string `json:"models,omitempty"`    // every model the arm's tiers give (all four tiers); Model is the case's kind's
 	Reference []string `json:"reference,omitempty"` // the kinds it is the reference of
+}
+
+// checkArms refuses an arm compared on a kind it is not the reference of
+// without a known effort and size: the tie rule reads both, and one left
+// out would win every tie (review N1).
+func checkArms(arms []Arm, scores []Score) error {
+	byName := map[string]Arm{}
+	for _, a := range arms {
+		byName[a.Name] = a
+	}
+	for _, s := range scores {
+		a, ok := byName[s.Arm]
+		if !ok {
+			return fmt.Errorf("a score of arm %q, which the arms file does not have", s.Arm)
+		}
+		if slices.Contains(a.Reference, s.Kind) {
+			continue
+		}
+		if _, known := effortOrder[a.Effort]; !known || a.Size <= 0 {
+			return fmt.Errorf("arm %q is compared on %s with effort %q and size %d: give its effort (minimal, low, medium, high, xhigh, max) and its size (1 the smallest), which the tie rule reads", a.Name, s.Kind, a.Effort, a.Size)
+		}
+	}
+	return nil
+}
+
+// ownModel says whether a model is one the arm's tiers give.
+func (a Arm) ownModel(m string) bool {
+	for _, o := range append([]string{a.Model}, a.Models...) {
+		// A dated name of the same model is the same model.
+		if o != "" && (m == o || strings.HasPrefix(m, o+"-")) {
+			return true
+		}
+	}
+	return false
 }
 
 // Factor is what a point of an arm's windows costs in list-price dollars,
@@ -31,6 +66,7 @@ type Factor struct {
 }
 
 type reportConfig struct {
+	Set       map[string][]string // the selection's set by kind (--selection); nil: the cases scored
 	Arms      []Arm
 	Margin    map[string]float64 // points, by kind
 	Factors   map[string]Factor  // by arm
@@ -93,9 +129,12 @@ type KindReport struct {
 	Tied          []string `json:"tied,omitempty"`
 	Verdict       string   `json:"verdict"`
 	Disagreements []string `json:"disagreements,omitempty"`
-	Open          []string `json:"open,omitempty"`    // runs a probe did not find closed
-	Unknown       int      `json:"unknown,omitempty"` // runs whose score is not known (judges not given or split, no reading)
-	Notes         []string `json:"notes,omitempty"`   // what the runner said of an arm's runs
+	Open          []string `json:"open,omitempty"`         // runs a probe did not find closed
+	Unknown       int      `json:"unknown,omitempty"`      // runs whose score is not known (judges not given or split, no reading)
+	Notes         []string `json:"notes,omitempty"`        // what the runner said of an arm's runs
+	Missing       []string `json:"missing,omitempty"`      // by arm, the set's cases it has no known score of
+	Unscorable    []string `json:"unscorable,omitempty"`   // cases whose check cannot tell a result apart, left out
+	OtherModels   []string `json:"other_models,omitempty"` // runs whose usage names a model not the arm's
 	RankedBy      string   `json:"ranked_by,omitempty"`
 }
 
@@ -117,15 +156,30 @@ func report(scores []Score, cfg reportConfig) []KindReport {
 	var out []KindReport
 	for _, k := range kinds {
 		var ks []Score
+		unscorable := map[string]bool{}
+		outside := 0
 		for _, s := range scores {
-			if s.Kind == k {
+			switch {
+			case s.Kind != k:
+			case cfg.Set != nil && !slices.Contains(cfg.Set[k], s.Case):
+				outside++
+			case s.Unscorable != "":
+				unscorable[s.Case] = true
+			default:
 				ks = append(ks, s)
 			}
 		}
-		if len(ks) == 0 {
+		if len(ks) == 0 && len(unscorable) == 0 {
 			continue
 		}
 		kr := KindReport{Kind: k, Margin: cfg.Margin[k], Decided: k == "check" || k == "scoped"}
+		for c := range unscorable {
+			kr.Unscorable = append(kr.Unscorable, c)
+		}
+		sort.Strings(kr.Unscorable)
+		if outside > 0 {
+			kr.Notes = append(kr.Notes, fmt.Sprintf("%d runs of cases not in the set (the reserve's, or another selection's) left out", outside))
+		}
 		for _, a := range cfg.Arms {
 			for _, r := range a.Reference {
 				if r == k {
@@ -134,11 +188,17 @@ func report(scores []Score, cfg reportConfig) []KindReport {
 			}
 		}
 		for _, s := range ks {
-			if n := s.Arm + ": " + s.Run.Note; s.Run.Note != "" && !slices.Contains(kr.Notes, n) {
+			if n := "Arm " + s.Arm + ": " + s.Run.Note; s.Run.Note != "" && !slices.Contains(kr.Notes, n) {
 				kr.Notes = append(kr.Notes, n)
 			}
 			if s.Run.Closed != closedAll {
 				kr.Open = append(kr.Open, fmt.Sprintf("%s by %s: %s", s.Case, s.Arm, or(s.Run.Closed, "not probed")))
+			}
+			if len(s.Run.ServerTools) > 0 {
+				kr.Open = append(kr.Open, fmt.Sprintf("%s by %s: its answers used the model provider's server tools (%s)", s.Case, s.Arm, toolList(s.Run.ServerTools)))
+			}
+			if len(s.Run.OtherModels) > 0 {
+				kr.OtherModels = append(kr.OtherModels, fmt.Sprintf("%s by %s: %s", s.Case, s.Arm, strings.Join(s.Run.OtherModels, ", ")))
 			}
 			if s.Success == nil {
 				kr.Disagreements = append(kr.Disagreements, fmt.Sprintf("%s by %s: the judges differ on %s (a reading of it: %q in --readings)", s.Case, s.Arm, strings.Join(s.Disagreements, "; "), readingKey(s.Run)))
@@ -149,14 +209,50 @@ func report(scores []Score, cfg reportConfig) []KindReport {
 			}
 		}
 		// A run that may have read the world decides nothing; nor does a
-		// kind with runs whose score is not known.
+		// kind with runs whose score is not known, nor one where an arm
+		// compared, or the reference, has no known score of a case of the
+		// set (review S11).
 		unknown := 0
+		known := map[string]map[string]bool{}
 		for _, s := range ks {
 			if s.Success == nil {
 				unknown++
+				continue
+			}
+			if known[s.Arm] == nil {
+				known[s.Arm] = map[string]bool{}
+			}
+			known[s.Arm][s.Case] = true
+		}
+		set := cfg.Set[k]
+		if cfg.Set == nil {
+			seen := map[string]bool{}
+			for _, s := range ks {
+				if !seen[s.Case] {
+					seen[s.Case] = true
+					set = append(set, s.Case)
+				}
+			}
+			sort.Strings(set)
+		}
+		var armsHere []string
+		for _, a := range cfg.Arms {
+			if a.Name == kr.Reference || known[a.Name] != nil || slices.ContainsFunc(ks, func(s Score) bool { return s.Arm == a.Name }) {
+				armsHere = append(armsHere, a.Name)
 			}
 		}
-		if len(kr.Open) > 0 || unknown > 0 {
+		for _, a := range armsHere {
+			var miss []string
+			for _, c := range set {
+				if !unscorable[c] && !known[a][c] {
+					miss = append(miss, c)
+				}
+			}
+			if len(miss) > 0 {
+				kr.Missing = append(kr.Missing, fmt.Sprintf("%s: %s", a, strings.Join(miss, ", ")))
+			}
+		}
+		if len(kr.Open) > 0 || unknown > 0 || len(kr.Missing) > 0 {
 			kr.Decided = false
 		}
 		kr.Unknown = unknown
@@ -391,6 +487,15 @@ func decide(kr *KindReport, cfg reportConfig) {
 	}
 }
 
+func toolList(m map[string]int64) string {
+	var ks []string
+	for k, v := range m {
+		ks = append(ks, fmt.Sprintf("%s %d", k, v))
+	}
+	sort.Strings(ks)
+	return strings.Join(ks, ", ")
+}
+
 func seeded(seed, what string) *rand.Rand {
 	h := sha256.Sum256([]byte(seed + "\x00" + what))
 	return rand.New(rand.NewPCG(binary.BigEndian.Uint64(h[:8]), binary.BigEndian.Uint64(h[8:16])))
@@ -438,6 +543,8 @@ func markdown(krs []KindReport) string {
 			how = "Runs a probe did not find closed (below): reported with a recommendation, not decided."
 		case kr.Unknown > 0:
 			how = fmt.Sprintf("%d runs whose score is not known (below): reported with a recommendation, not decided.", kr.Unknown)
+		case len(kr.Missing) > 0:
+			how = "Not every arm has a known score of every case of the set (below): reported with a recommendation, not decided."
 		case !kr.Decided:
 			how = "Too few cases for the rule to decide: reported with a recommendation."
 		}
@@ -460,10 +567,25 @@ func markdown(krs []KindReport) string {
 		}
 		fmt.Fprintf(&b, "\n%s\n", kr.Verdict)
 		for _, n := range kr.Notes {
-			fmt.Fprintf(&b, "\nArm %s\n", n)
+			fmt.Fprintf(&b, "\n%s\n", n)
+		}
+		if len(kr.Missing) > 0 {
+			b.WriteString("\nCases of the set an arm has no known score of:\n\n")
+			for _, m := range kr.Missing {
+				fmt.Fprintf(&b, "- %s\n", m)
+			}
+		}
+		if len(kr.Unscorable) > 0 {
+			fmt.Fprintf(&b, "\nCases left out, their check telling no result apart (the reference fails it, or the starting commit passes it): %s\n", strings.Join(kr.Unscorable, ", "))
+		}
+		if len(kr.OtherModels) > 0 {
+			b.WriteString("\nRuns whose usage names a model that is not the arm's (a child on another tier, or the harness's own):\n\n")
+			for _, o := range kr.OtherModels {
+				fmt.Fprintf(&b, "- %s\n", o)
+			}
 		}
 		if len(kr.Open) > 0 {
-			b.WriteString("\nRuns whose trial a probe did not find closed to the world (what they read may not be what the case held):\n\n")
+			b.WriteString("\nRuns that may have read the world: a probe did not find their trial closed, or their answers used the provider's server tools (what they read may not be what the case held):\n\n")
 			for _, o := range kr.Open {
 				fmt.Fprintf(&b, "- %s\n", o)
 			}

@@ -7,6 +7,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
+	"sort"
 	"strings"
 	"time"
 
@@ -199,12 +201,26 @@ func collectRun(arm Arm, c RunCase, taskPath, logPath, transcripts string, waite
 					one[k] = int64(f)
 				}
 			}
+			if !arm.ownModel(model) && !slices.Contains(r.OtherModels, model) {
+				r.OtherModels = append(r.OtherModels, model)
+			}
+			if tools, _ := e.Data["server_tool_use"].(map[string]any); tools != nil {
+				for k, v := range tools {
+					if f, ok := v.(float64); ok && f > 0 {
+						if r.ServerTools == nil {
+							r.ServerTools = map[string]int64{}
+						}
+						r.ServerTools[k] += int64(f)
+					}
+				}
+			}
 			r.Dollars += limits.DollarsOf(provider, model, one, prices)
 			for k, d := range dollarsByKind(provider, model, one, prices) {
 				r.DollarsByKind[k] += d
 			}
 		}
 	}
+	sort.Strings(r.OtherModels)
 	if r.Weighted == 0 {
 		for _, toks := range r.Tokens {
 			r.Weighted += meter.Weighted(toks)
