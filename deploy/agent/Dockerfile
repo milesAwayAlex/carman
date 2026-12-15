@@ -61,7 +61,12 @@ ARG TARGETARCH
 COPY cmem-${TARGETARCH} /usr/local/bin/cmem
 # The dispatcher's client: how an agent records its usage (ADR 0043).
 COPY dispatcher-${TARGETARCH} /usr/local/bin/dispatcher
-COPY run-routine usage-reading backup-state warm-harness agent-session agent-attach agent-resume agent-open agent-definition agent-view agent-wake agent-share child-harness renew-credential oauth-credential /usr/local/bin/
+COPY run-routine usage-reading backup-state warm-harness agent-session agent-attach agent-resume agent-open agent-definition agent-view agent-wake agent-share child-harness renew-credential oauth-credential codex-credential codex-fetch codex-check /usr/local/bin/
+# Codex (ADR 0148): the pinned release codex-fetch fetches and holds to its
+# digests, and the sign-in a pod holds in place of one, which names no
+# account; the egress proxy puts the real one on (egress.codex).
+COPY codex-release /usr/local/lib/codex/release
+COPY codex-placeholder.json /usr/local/lib/codex/auth.json
 COPY agent-env /usr/local/lib/agent-env
 # The wrapper of a tool of the tool cache (ADR 0123), linked by
 # each tool's name at start (agent-env).
@@ -88,7 +93,7 @@ RUN ln -s /usr/local/lib/agent-env /etc/profile.d/agent-env.sh
 COPY routines /routines
 # What moves a session's volume to the store and back (ADR 0099).
 COPY session-tier /usr/local/bin/
-RUN chmod 0755 /usr/local/lib/agent-tool /usr/local/lib/agent-slot/build-slot /usr/local/lib/agent-notify/notify-owner /usr/local/bin/cmem /usr/local/bin/dispatcher /usr/local/bin/run-routine /usr/local/bin/usage-reading /usr/local/bin/backup-state /usr/local/bin/warm-harness /usr/local/bin/agent-session /usr/local/bin/agent-attach /usr/local/bin/agent-resume /usr/local/bin/agent-open /usr/local/bin/agent-definition /usr/local/bin/agent-view /usr/local/bin/agent-wake /usr/local/bin/child-harness /usr/local/bin/renew-credential /usr/local/bin/oauth-credential && cmem help > /dev/null
+RUN chmod 0755 /usr/local/lib/agent-tool /usr/local/lib/agent-slot/build-slot /usr/local/lib/agent-notify/notify-owner /usr/local/bin/cmem /usr/local/bin/dispatcher /usr/local/bin/run-routine /usr/local/bin/usage-reading /usr/local/bin/backup-state /usr/local/bin/warm-harness /usr/local/bin/agent-session /usr/local/bin/agent-attach /usr/local/bin/agent-resume /usr/local/bin/agent-open /usr/local/bin/agent-definition /usr/local/bin/agent-view /usr/local/bin/agent-wake /usr/local/bin/child-harness /usr/local/bin/renew-credential /usr/local/bin/oauth-credential /usr/local/bin/codex-credential /usr/local/bin/codex-fetch /usr/local/bin/codex-check && chmod 0644 /usr/local/lib/codex/release /usr/local/lib/codex/auth.json && cmem help > /dev/null
 USER 10001
 # OpenTofu switches Go's post-quantum key exchange off in its go.mod; this
 # switches it on again, for it and every other Go program here, after what

@@ -1,0 +1,11 @@
+{
+  "auth_mode": "chatgpt",
+  "OPENAI_API_KEY": null,
+  "tokens": {
+    "id_token": "eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJleHAiOjQxMDI0NDQ4MDAsInN1YiI6ImhlbGQtYnktdGhlLWVncmVzcy1wcm94eSIsImh0dHBzOi8vYXBpLm9wZW5haS5jb20vYXV0aCI6eyJjaGF0Z3B0X3VzZXJfaWQiOiJoZWxkLWJ5LXRoZS1lZ3Jlc3MtcHJveHkifX0.ImhlbGQtYnktdGhlLWVncmVzcy1wcm94eSI",
+    "access_token": "eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJleHAiOjQxMDI0NDQ4MDAsInN1YiI6ImhlbGQtYnktdGhlLWVncmVzcy1wcm94eSIsImh0dHBzOi8vYXBpLm9wZW5haS5jb20vYXV0aCI6eyJjaGF0Z3B0X3VzZXJfaWQiOiJoZWxkLWJ5LXRoZS1lZ3Jlc3MtcHJveHkifX0.ImhlbGQtYnktdGhlLWVncmVzcy1wcm94eSI",
+    "refresh_token": "held-by-the-egress-proxy",
+    "account_id": null
+  },
+  "last_refresh": "2026-12-14T00:00:00Z"
+}
