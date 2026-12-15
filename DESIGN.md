@@ -587,7 +587,8 @@ before the token runs out.
 
 ### Two harnesses at parity (ADR 0148, proposed)
 
-A design and a plan of slices; slice A1 is built (below). The harness is a property
+A design and a plan of slices; slice A1 is built (below), and `cmem
+hook codex` (A6, beside cmem's Claude Code hook). The harness is a property
 of a tier (`tiers.NAME.harness`: `claude` where unset, or `codex`), so
 that every place that takes a tier's name (an agent's model, a ladder's
 rung, a queue item, `dispatcher task create --tier`) takes Codex with no
@@ -2123,6 +2124,23 @@ that gap (ADR 0016):
 | `PostToolUseFailure` | Flashback on the command and its error |
 | `Stop` | Flashback on the agent's own reply. If memory has something close, the turn continues once so the agent can revise before the user reads it |
 
+`cmem hook codex` does the same on Codex's events (ADR 0148, decision 6;
+`adapters/codex`). Codex hands a hook the same fields, and differs in
+three places: it keeps all of what a hook adds when the hook's entry says
+`"additionalContextLimit": 0`, so the index is one text, as long as the
+parts would be together; it has no event for a failed tool call and hands
+`PostToolUse` the shell's output with no exit code, so a failure is told
+from the words programs print for one and searched with the command and
+those lines; and it takes no added context at `Stop`, so the reply is
+held by a blocked `Stop`, whose reason Codex makes the next prompt of the
+same turn, headless too, once (`stop_hook_active`). The binary builds
+that output itself, as it does every hook's, and never blocks a `Stop` a
+second time whatever the service answers. The fields of the input and
+the shape of each event's output are the harness seam's
+(`internal/harness`, `hook.go`). A real turn of the pinned
+release has each moment in the conversation Codex keeps
+(`deploy/codex-trial`'s `cmem-hook` run, `scripts/check-codex-hook.sh`).
+
 The `Stop` trigger exists because of a real case: an agent recommended a
 practice that had already failed for its user, and only the user remembered.
 The user's question shared almost no words with the lesson; the agent's
@@ -2160,7 +2178,8 @@ which are the weakest parts. Three things are meant to keep that manageable:
 
 - Listing episodes for the dreamer.
 - Picking up hand-added notes without a restart.
-- Adapters for a second harness (M8).
+- The second harness's adapter on a person's own machine as a place (ADR
+  0148, slice C9); its hook is built (`adapters/codex`).
 
 ### Roles around the store
 

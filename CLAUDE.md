@@ -11,7 +11,8 @@ Built so far:
   consolidation runs (merge, retire, a cap, revert as a unit).
 - `internal/server`: the HTTP API, with a bearer token per role.
 - `internal/cli` and `cmd/cmem`: the `cmem` binary, both service and client,
-  including the Claude Code hook (`cmem hook claude-code`) and the import of
+  including the Claude Code hook (`cmem hook claude-code`), the Codex hook
+  (`cmem hook codex`; ADR 0148, proposed) and the import of
   Claude Code's built-in memories (`cmem import`).
 - `routines/consolidate.md`: the prompt a harness runs, with the consolidation
   credential, to tidy memory. `scripts/consolidate.sh` runs it in Claude Code.
@@ -30,7 +31,7 @@ Built so far:
   not done.
 - `bench/clbench`: arms for Continual Learning Bench. Its first pilot was
   inconclusive; `bench/transfer` is the benchmark to trust for now.
-- `adapters/claude-code`: how to install the hook.
+- `adapters/claude-code` and `adapters/codex`: how to install the hook.
 
 - `charts/carman` and `deploy/`: the Helm chart for the memory service and
   the agents beside it, deployed with `scripts/deploy.sh CONTEXT`. It runs on
@@ -632,7 +633,10 @@ Built so far:
   upgrade to a WebSocket there is refused, so Codex falls back to HTTP; the
   answer's headers and the use in its stream on each line of the log); a job of
   the trial (`deploy/codex-trial`) runs a `codex exec` turn with memory by
-  `AGENTS.md` and one with today's two hooks.
+  `AGENTS.md` and one with today's two hooks, and one with `cmem hook
+  codex` that `scripts/check-codex-hook.sh CONTEXT` runs alone (recall
+  before a command and after a failed one, and a blocked `Stop`, each in
+  the conversation Codex kept; ADR 0148, slice A6).
   In an installation (ADR 0148, slice A3): `egress.codex` gives its proxy
   that renewal (the sign-in's secret in its container alone, a renewal's
   `seed`), the token and the account's id on the plan's host, and the host

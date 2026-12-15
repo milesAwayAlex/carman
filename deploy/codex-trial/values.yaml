@@ -1,5 +1,5 @@
 # A trial of Codex under a ChatGPT plan (ADR 0147), on top of the
-# trial's own values: scripts/check-codex.sh CONTEXT.
+# trial's own values: scripts/check-codex-hook.sh CONTEXT runs its cmem-hook alone.
 egress:
   # The plan's backend: the proxy answers in its name and puts on the token
   # of the sign-in and the account's id, both from the one renewal.
