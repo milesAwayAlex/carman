@@ -209,11 +209,14 @@ func TestM8CodexMarksOfSessions(t *testing.T) {
 func TestM8ReleasedTierSaysWhyCodexRunsInBypass(t *testing.T) {
 	t.Setenv(TryingEnv, "")
 	auto := Pod{Effective: AutoMode, Released: []string{"work-codex"}}
-	// Under a deny rule, refused while the list says so (until B5).
-	underDeny := "work-codex"
-	if Refused(Codex, DenyRule) != nil {
-		underDeny = ""
+	// Under a deny rule (slice B5): released where the managed hook holds
+	// the session, root's file of the pod's rules read; none where it is
+	// not there.
+	held := filepath.Join(t.TempDir(), "permit.json")
+	if err := os.WriteFile(held, []byte(`{"deny":["Bash(git push *)"]}`), 0o600); err != nil {
+		t.Fatal(err)
 	}
+	missing := filepath.Join(t.TempDir(), "none.json")
 	for _, c := range []struct {
 		k    Kind
 		tier string
@@ -225,7 +228,8 @@ func TestM8ReleasedTierSaysWhyCodexRunsInBypass(t *testing.T) {
 		{Codex, "", auto, ""},
 		{Codex, "work-codex", Pod{Effective: Bypass, Released: []string{"work-codex"}}, ""},
 		{Claude, "work-codex", auto, ""},
-		{Codex, "work-codex", Pod{Effective: AutoMode, Released: []string{"work-codex"}, DenyRules: true}, underDeny},
+		{Codex, "work-codex", Pod{Effective: AutoMode, Released: []string{"work-codex"}, DenyRules: true, Rules: held}, "work-codex"},
+		{Codex, "work-codex", Pod{Effective: AutoMode, Released: []string{"work-codex"}, DenyRules: true, Rules: missing}, ""},
 	} {
 		if got := ReleasedTier(c.k, c.tier, c.p); got != c.want {
 			t.Errorf("%s %q %+v: %q, want %q", c.k, c.tier, c.p, got, c.want)
