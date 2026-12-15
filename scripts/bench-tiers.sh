@@ -6,7 +6,7 @@
 #   scripts/bench-tiers.sh select --records FILE|dispatcher --repo HOST/OWNER/NAME=CLONE... --run DIR --score DIR [--seed S]
 #       the set and its reserve: the run part to DIR of --run, the score part to DIR of --score, apart
 #   scripts/bench-tiers.sh run CONTEXT --cases DIR --case ID[,ID...] --arm NAME --tier KIND=MODEL[:EFFORT][@HARNESS]...
-#           --library DIR --repo HOST/OWNER/NAME=CLONE [--out DIR] [--bound TOKENS] [--deadline 4h] [--prices FILE] [--open] [--keep] [--dry-run]
+#           --library DIR --repo HOST/OWNER/NAME=CLONE [--out DIR] [--bound TOKENS] [--deadline 4h] [--prices FILE] [--note TEXT] [--open] [--keep] [--dry-run]
 #       one arm through the cases named, one at a time, each in a trial of its own
 #   scripts/bench-tiers.sh score --runs DIR --score DIR [--repo ...] [--judge FAMILY=COMMAND --judge FAMILY=COMMAND]
 #           [--readings FILE] --out FILE
@@ -55,6 +55,9 @@
 # sessions' conversations and what it was given are in
 # OUT/ARM/CASE (OUT: $CARMAN_BENCH_ROOT/tiers/TIME-ARM, ~/carman-bench
 # unless set), never in this repository.
+#
+# --note TEXT: said in each run's record and in the report (what the arm
+# stood in for, where it did).
 #
 # --prices FILE: list prices by model (limits.Price's fields), for models
 # the installation's table does not hold (the second provider's), as the
@@ -105,7 +108,7 @@ context="${2:-}"
 [ -n "$context" ] || die "say: scripts/bench-tiers.sh run CONTEXT --cases DIR --case ID ..."
 shift 2
 all_args=("$@")
-cases="" ids="" arm="" library="" repo="" out="" bound="" deadline=4h keep="" dry="" open="" prices=""
+cases="" ids="" arm="" library="" repo="" out="" bound="" deadline=4h keep="" dry="" open="" prices="" note=""
 tiers_given=()
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -120,6 +123,7 @@ while [ $# -gt 0 ]; do
     --deadline) deadline="$2"; shift 2 ;;
     --keep) keep=1; shift ;;
     --open) open=1; shift ;;
+    --note) note="$2"; shift 2 ;;
     --prices) prices="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"; shift 2 ;;
     --dry-run) dry=1; shift ;;
     --score) die "a run is never told where the score part is" ;;
@@ -513,7 +517,7 @@ EOF
     done
     # The mirror after the run: what it pushed is its result.
     "${kube[@]}" exec "${pre}mirror" -- sh -c 'git -C /srv/repo bundle create -q /tmp/mirror.bundle --all >/dev/null 2>&1; cat /tmp/mirror.bundle' > "$d/mirror.bundle"
-    python3 - "$d/run.json" "$probe" "$d/mirror.bundle" <<'PY'
+    python3 - "$d/run.json" "$probe" "$d/mirror.bundle" "$note" <<'PY'
 import json, subprocess, sys
 refs = {}
 out = subprocess.run(["git", "bundle", "list-heads", sys.argv[3]], capture_output=True, text=True).stdout
@@ -521,7 +525,7 @@ for line in out.splitlines():
     oid, _, ref = line.partition(" ")
     if ref.startswith("refs/"):
         refs[ref] = oid
-json.dump({"closed": sys.argv[2], "refs": refs, "bundle": "mirror.bundle", "transcript": "transcripts"}, open(sys.argv[1], "w"))
+json.dump({"closed": sys.argv[2], "refs": refs, "bundle": "mirror.bundle", "transcript": "transcripts", "note": sys.argv[4]}, open(sys.argv[1], "w"))
 PY
     "$tiers" collect --case "$c" --arm-json "$(arm_of "$(field "$c" kind)")" --task "$d/task.json" --log "$d/log.txt" --transcripts "$d/transcripts" \
         --limit-stops "$stops" ${prices:+--prices "$prices"} --out "$d/run.json"

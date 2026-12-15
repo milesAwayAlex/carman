@@ -169,6 +169,7 @@ func TestM8ReportPointsScreenAndOpenRuns(t *testing.T) {
 		scores[i].Run.Closed = closedAll
 	}
 	scores[len(scores)-1].Run.Closed = "proxy closed, direct egress open"
+	scores[len(scores)-1].Run.Note = "a stand-in model"
 	arms := []Arm{{Name: "ref", Reference: []string{"scoped"}}, {Name: "cheap", Effort: "low"}, {Name: "dear", Effort: "low"}, {Name: "weak"}}
 	cfg := reportConfig{Arms: arms, Margin: map[string]float64{"scoped": 15}, Seed: "s", Resamples: 500}
 	kr := report(scores, cfg)[0]
@@ -192,7 +193,7 @@ func TestM8ReportPointsScreenAndOpenRuns(t *testing.T) {
 	if rowOf(kr, "cheap").Screen != "" {
 		t.Errorf("an arm as good as the reference dropped at the screen")
 	}
-	if len(kr.Open) != 1 || !strings.Contains(kr.Open[0], "c11 by weak") || !strings.Contains(markdown([]KindReport{kr}), "not find closed") || kr.Decided {
+	if len(kr.Open) != 1 || !strings.Contains(kr.Open[0], "c11 by weak") || !strings.Contains(markdown([]KindReport{kr}), "not find closed") || kr.Decided || !strings.Contains(markdown([]KindReport{kr}), "Arm weak: a stand-in model") {
 		t.Errorf("open runs: %v, decided %v", kr.Open, kr.Decided)
 	}
 }
