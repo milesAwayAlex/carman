@@ -272,7 +272,12 @@ others() {  # the other bench trials up in the namespace; "unknown" where the li
 }
 until [ -z "$(others)" ] && TRIAL_PROXY=1 TRIAL_CLOSED=1 TRIAL_PROXY_CLOSED='["0.0.0.0/0","::/0"]' TRIAL_HARNESS="$harness" TRIAL_NO_SEARCH=1 \
     TRIAL_VALUES="$values" scripts/trial.sh "$context" up > "$up_log" 2>&1; do
-    [ -n "$(others)" ] || grep -q 'quota has no room' "$up_log" || { tail -20 "$up_log" >&2; die "the trial did not come up"; }
+    if grep -q 'timed out waiting' "$up_log"; then
+        # Room taken between the quota's check and the pods: down, and wait.
+        TRIAL_NAME="$name" scripts/trial.sh "$context" down >/dev/null 2>&1 || true
+    elif [ -z "$(others)" ] && ! grep -q 'quota has no room' "$up_log"; then
+        tail -20 "$up_log" >&2; die "the trial did not come up"
+    fi
     [ "$waited_room" -lt "$(seconds "$deadline")" ] || die "the namespace had no room for the trial within $deadline"
     [ "$waited_room" -gt 0 ] || say "no room for the trial yet (the namespace's quota, or another bench trial: $(others | tr '\n' ' ')); waiting"
     sleep 120; waited_room=$((waited_room + 120))
