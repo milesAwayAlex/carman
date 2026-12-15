@@ -1160,10 +1160,10 @@ if command -v helm >/dev/null; then
     if "${all[@]}" --set agent.deniedTools=Publish >/dev/null 2>&1; then echo "the chart takes agent.deniedTools that is not a list" >&2; exit 1; fi
     # The queue (ADR 0079): off unless said; on, the
     # dispatcher is told its agent and models, and an agent that takes no
-    # messages is refused.
+    # messages is refused. Its strongest is a tier or a tier's model (ADR 0148).
     ! "${render[@]}" | grep -q DISPATCHER_QUEUE || { echo "the chart turns the queue on by itself" >&2; exit 1; }
-    "${render[@]}" --set-json 'agents=[{"name":"b","takesMessages":true}]' --set-json 'dispatcher.queue={"enabled":true,"agent":"b","model":"plain","strongest":"strong"}' |
-        grep -F '{\"agent\":\"b\",\"agents\":[\"b\"],\"model\":\"plain\",\"running\":1,\"strongest\":\"strong\",\"strongestEffort\":\"\"}' >/dev/null || { echo "the chart does not hand the dispatcher the queue's settings" >&2; exit 1; }
+    "${render[@]}" --set-json 'agents=[{"name":"b","takesMessages":true}]' --set-json 'dispatcher.queue={"enabled":true,"agent":"b","model":"plain","strongest":"claude-fable-5-2"}' |
+        grep -F '{\"agent\":\"b\",\"agents\":[\"b\"],\"model\":\"plain\",\"running\":1,\"strongest\":\"claude-fable-5-2\",\"strongestEffort\":\"\"}' >/dev/null || { echo "the chart does not hand the dispatcher the queue's settings" >&2; exit 1; }
     if "${render[@]}" --set-json 'agents=[{"name":"b","routines":["x"]}]' --set-json 'dispatcher.queue={"enabled":true,"agent":"b"}' >/dev/null 2>&1; then
         echo "the chart gives the queue an agent that takes no messages" >&2; exit 1
     fi
