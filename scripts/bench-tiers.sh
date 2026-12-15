@@ -414,15 +414,23 @@ for id in "${idlist[@]}"; do
             --budget "$(field "$c" budget)" --deadline "$deadline" --scope "repo:$repo_name" --brief-file "$d/given/prompt.md")"
         task="$(awk '{print $1}' <<<"$line")"
         say "$id: task $task in the trial"
-        limited="" state=""
+        limited="" state="" refused=""
         for _ in $(seq $(($(seconds "$deadline") / 15 + 40))); do
             state="$(owner task show "$task" --json 2>/dev/null | python3 -c 'import json, sys; print(json.load(sys.stdin)["state"])' 2>/dev/null || true)"
             case "$state" in done | failed | cancelled) break ;; esac
-            limited="$(events lifecycle.session.idle | grep -F "\"task\":\"$task\"" | grep -F '"limited":true' | tail -1 || true)"
+            idle="$(events lifecycle.session.idle | grep -F "\"task\":\"$task\"" || true)"
+            limited="$(grep -F '"limited":true' <<<"$idle" | tail -1 || true)"
             [ -z "$limited" ] || break
+            # The trial's meter refuses the arm's model: nothing the run
+            # does will change that.
+            refused="$(grep -o 'the egress proxy refuses this call to the model: [^"]*' <<<"$idle" | tail -1 || true)"
+            [ -z "$refused" ] || break
             sleep 15
         done
-        if [ -z "$limited" ]; then
+        if [ -n "$refused" ]; then
+            owner task cancel "$task" "the trial's meter refuses the model" >/dev/null || true
+            state="refused: ${refused#the egress proxy refuses this call to the model: }"
+        elif [ -z "$limited" ]; then
             case "$state" in done | failed | cancelled) ;; *)
                 owner task cancel "$task" "the bench's wait ran out" >/dev/null || true
                 state="cancelled: the wait ran out ($state)" ;;
