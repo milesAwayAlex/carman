@@ -184,7 +184,11 @@ Built so far:
   every request goes out as held; live sends a session's requests out on
   its account, keeps the sessions at work where they are, sends a refused
   request again on the account the session moves to, and a hold still
-  brings everybody to one account. `dispatcher account` shows it,
+  brings everybody to one account. An account's rest, or its line, is
+  told to the owner only when no account has room for a new session of
+  its model, once until one has, saying when the first has room again;
+  else it is `notice.withheld` with why (a rest on extra usage told as
+  before; ADR new-account-rest-notice, proposed). `dispatcher account` shows it,
   `dispatcher account replay` checks the rule on the log's refusals
   (`scripts/check-binding.sh CONTEXT`). `extraUsage` says what is done
   about an account answered past a limit on paid extra usage: `avoid`
