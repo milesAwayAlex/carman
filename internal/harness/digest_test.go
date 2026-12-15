@@ -41,8 +41,8 @@ func TestM8LastSaidReadsEitherHarnesssConversation(t *testing.T) {
 }
 
 // M8: what is not the session's own text is left out (a subagent's of the
-// first harness, its thinking and tool calls, the user's, a line that is
-// no JSON); a long text is cut in the middle, its start and end kept,
+// first harness, its thinking and tool calls, the user's, the harness's
+// own words of an API error or a limit, a line that is no JSON); a long text is cut in the middle, its start and end kept,
 // whole runes; the last n are kept; a compressed file is said, not read.
 func TestM8LastSaidKeepsTheSessionsOwnTexts(t *testing.T) {
 	dir := t.TempDir()
@@ -52,6 +52,8 @@ func TestM8LastSaidKeepsTheSessionsOwnTexts(t *testing.T) {
 		`{"type":"assistant","isSidechain":true,"message":{"role":"assistant","content":[{"type":"text","text":"a subagent's"}]}}`,
 		`{"type":"assistant","message":{"role":"assistant","content":[{"type":"thinking","thinking":"hm"},{"type":"tool_use","name":"Bash","input":{}}]}}`,
 		`{"type":"user","message":{"role":"user","content":"the assistant said nothing here"}}`,
+		`{"type":"assistant","message":{"role":"assistant","model":"<synthetic>","content":[{"type":"text","text":"API Error: 529 overloaded"}]},"isApiErrorMessage":true}`,
+		`{"type":"assistant","message":{"role":"assistant","model":"<synthetic>","content":[{"type":"text","text":"You've hit your limit"}]}}`,
 		`not json "assistant"`,
 		`{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"second"},{"type":"text","text":"and more"}]}}`,
 		`{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"` + long + `"}]}}`,

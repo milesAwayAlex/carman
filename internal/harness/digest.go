@@ -31,7 +31,8 @@ var ErrCompressed = errors.New("the conversation's file is compressed, and is no
 // last n texts its main conversation's assistant wrote (oldest first),
 // each cut to at most max bytes (its start and its end kept). What a
 // subagent of the first harness said (isSidechain) is not the session's
-// own; Codex's subagents keep files of their own. Tool calls, their
+// own, nor what the harness wrote in its place of an error of the API or
+// a limit (model <synthetic>); Codex's subagents keep files of their own. Tool calls, their
 // results, reasoning and the user's messages are not texts it wrote.
 func LastSaid(file string, n, max int) ([]Said, error) {
 	if strings.HasSuffix(file, ".zst") {
@@ -82,10 +83,13 @@ func saidIn(line []byte) []string {
 		return nil
 	}
 	var rec struct {
-		Type      string `json:"type"`
-		Sidechain bool   `json:"isSidechain"`
+		Type      string          `json:"type"`
+		Sidechain bool            `json:"isSidechain"`
+		APIError  bool            `json:"isApiErrorMessage"`
+		Error     json.RawMessage `json:"error"`
 		Message   struct {
 			Role    string          `json:"role"`
+			Model   string          `json:"model"`
 			Content json.RawMessage `json:"content"`
 		} `json:"message"`
 		Payload struct {
@@ -99,7 +103,9 @@ func saidIn(line []byte) []string {
 	}
 	var content json.RawMessage
 	switch {
-	case rec.Type == "assistant" && !rec.Sidechain:
+	case rec.Type == "assistant" && !rec.Sidechain && !rec.APIError && len(rec.Error) == 0 && rec.Message.Model != "<synthetic>":
+		// The harness's own words of an error (a model that did not answer,
+		// a limit) are not the session's: a move is made for those.
 		content = rec.Message.Content
 	case rec.Type == "response_item" && rec.Payload.Type == "message" && rec.Payload.Role == "assistant":
 		content = rec.Payload.Content

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"carman/internal/dispatch/message"
+	"carman/internal/harness"
 	"carman/internal/modeltier"
 )
 
@@ -19,7 +20,7 @@ type admitting struct {
 	refuse map[string]error
 }
 
-func (a *admitting) AdmitsTier(_ context.Context, agent, tier string) error {
+func (a *admitting) AdmitsTier(_ context.Context, agent, tier string, _ harness.Kind) error {
 	return a.refuse[agent+"/"+tier]
 }
 
@@ -174,6 +175,7 @@ func TestM8AMoveStartsTheNextSessionOnTheTierNamed(t *testing.T) {
 		"The platform moved this task from session " + second + " (harness claude, tier work, model opus) to a session on tier work-codex (harness codex, model gpt-6.3-astra), at the word of agent/platform: the first provider refuses every account",
 		"did not write this hand-over", "What was only in that session's context is lost",
 		"Its last turn failed: API Error: 429 rate_limit_error",
+		"The task was escalated when it was moved: its turns failed",
 		"The task's progress lines, oldest first:\n- 2026-12-05T08:00:00Z begun\n- 2026-12-05T08:00:00Z half way",
 		"The task's last hand-over, from session " + first.ID + " (own, by agent/platform", "Done: the start. Left: the rest.",
 	} {
@@ -278,5 +280,46 @@ func TestATaskKeepsItsLatestProgressLines(t *testing.T) {
 	}
 	if n := len(tk.ProgressLines); n != ProgressKept || tk.ProgressLines[0].Line != "line 5" || tk.ProgressLines[n-1].Line != tk.Progress {
 		t.Fatalf("progress lines: %+v", tk.ProgressLines)
+	}
+}
+
+// M8, R7: a session's moves count toward the cap of hand-overs and are
+// held at it, as hand-overs are; the owner's are not; a decision child is
+// moved by the owner alone.
+func TestM8ASessionsMovesAreCapped(t *testing.T) {
+	s, _, _, _, _ := acrossService(t)
+	s.MaxHandovers = 2
+	s.Strongest = "fable"
+	ctx := context.Background()
+	pa := agent("platform")
+	root := must[Task](t)(s.Create(ctx, owner, NewTask{Title: "root", Done: "d", Agent: "platform", Tier: "work", Budget: 100_000}))
+	rs := running(t, s, root, "vol-r")
+	k := must[Task](t)(child(t, s, root, "moved about", NewTask{Tier: "work"}))
+	tiers := []string{"work-codex", "work"}
+	for i := range 2 {
+		running(t, s, k, "vol-k")
+		k = must[Task](t)(s.Move(ctx, pa, rs.ID, k.ID, tiers[i%2], "again"))
+		if k.State != Open || len(k.Sessions) != i+2 {
+			t.Fatalf("move %d: %+v", i+1, k)
+		}
+	}
+	running(t, s, k, "vol-k")
+	k = must[Task](t)(s.Move(ctx, pa, rs.ID, k.ID, "work-codex", "once more"))
+	if k.State == Open || len(k.Sessions) != 3 || k.Handovers[2].To != "" {
+		t.Fatalf("a session's third move past a cap of two: %+v", k)
+	}
+	// The owner's move is not held.
+	o := top(t, s, owner, "the owner's")
+	for range 3 {
+		running(t, s, o, "vol-o")
+		o = must[Task](t)(s.Move(ctx, owner, "", o.ID, "work-codex", "his word"))
+	}
+	if o.State != Open || len(o.Sessions) != 4 {
+		t.Fatalf("the owner's moves: %+v", o)
+	}
+	d := must[Task](t)(child(t, s, root, "DECIDE: x", NewTask{Decide: true, Brief: "data"}))
+	running(t, s, d, "vol-d")
+	if _, err := s.Move(ctx, pa, rs.ID, d.ID, "work", "cheaper"); !errors.Is(err, ErrForbidden) || !strings.Contains(err.Error(), "decision child") {
+		t.Fatalf("a decision child moved by its parent's session: %v", err)
 	}
 }

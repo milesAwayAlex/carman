@@ -508,10 +508,10 @@ func modeRefused(env map[string]string, k seam.Kind, asked string) error {
 	return err
 }
 
-// AdmitsTier says why a session of the agent would not start on the tier,
-// as its entry's job template has its mode (records.Admitter): a hand-over
+// AdmitsTier says why a session of the agent would not start on the tier
+// on harness k, as its entry's job template has its mode (records.Admitter): a hand-over
 // or a move to it is refused before the session it ends has ended.
-func (r *Runner) AdmitsTier(ctx context.Context, agent, tier string) error {
+func (r *Runner) AdmitsTier(ctx context.Context, agent, tier string, k seam.Kind) error {
 	if r.Starter == nil {
 		return nil
 	}
@@ -523,8 +523,9 @@ func (r *Runner) AdmitsTier(ctx context.Context, agent, tier string) error {
 	if err != nil {
 		return err
 	}
-	tiers, _ := modeltier.Parse(env["AGENT_TIERS"])
-	return modeRefused(env, tiers.Harness(tier), tier)
+	// The harness is the one the dispatcher's tiers give, which the
+	// session starts on; the entry's template says its mode.
+	return modeRefused(env, k, tier)
 }
 
 var _ records.Admitter = (*Runner)(nil)

@@ -47,7 +47,17 @@ func movedVolume(t *testing.T, dir, old string) {
 	must0(t, os.WriteFile(filepath.Join(repo, "UNCOMMITTED-MARK"), []byte("x"), 0o644))
 	// A hook that would run on git's commands, which the reader sets off.
 	must0(t, os.WriteFile(filepath.Join(repo, ".git", "hooks", "post-index-change"), []byte("#!/bin/sh\ntouch "+filepath.Join(dir, "HOOK-RAN")+"\n"), 0o755))
-	gitIn(t, repo, "config", "core.fsmonitor", "touch "+filepath.Join(dir, "FSMONITOR-RAN")+"; false")
+	// Another, whose own configuration names a program git would run (a
+	// clean filter, which status runs on a changed file): not read.
+	risky := filepath.Join(dir, "work", "risky")
+	must0(t, os.MkdirAll(risky, 0o755))
+	gitIn(t, risky, "init", "-q")
+	must0(t, os.WriteFile(filepath.Join(risky, ".gitattributes"), []byte("* filter=x\n"), 0o644))
+	must0(t, os.WriteFile(filepath.Join(risky, "f"), []byte("one\n"), 0o644))
+	gitIn(t, risky, "add", ".")
+	gitIn(t, risky, "commit", "-qm", "f")
+	must0(t, os.WriteFile(filepath.Join(risky, "f"), []byte("two\n"), 0o644))
+	gitIn(t, risky, "config", "filter.x.clean", "touch "+filepath.Join(dir, "FILTER-RAN")+"; cat")
 	must0(t, os.WriteFile(filepath.Join(dir, "work", "notes.md"), []byte("x"), 0o644))
 
 	const id = "01a2784c-1e6a-7dc0-8351-3607ab0fadef"
@@ -74,8 +84,8 @@ func must0(t *testing.T, err error) {
 // no commit does (git's status, the stash, the commits no remote has, what
 // is in no repository) and the last texts of the session before's
 // conversation, a Codex one here; written beside the hand-over and given
-// again the same to a first turn tried again. git runs nothing of the
-// repository's own configuration.
+// again the same to a first turn tried again. git runs no hook, and a
+// repository whose own configuration names a program is not read.
 func TestR6_AMovedTasksSessionIsGivenWhatItsVolumeHolds(t *testing.T) {
 	s, d, h := newSupervisor(t, runner.Start)
 	old := "6f1e0a52-0000-4000-8000-000000000001"
@@ -100,6 +110,7 @@ func TestR6_AMovedTasksSessionIsGivenWhatItsVolumeHolds(t *testing.T) {
 		" M a.go", "?? UNCOMMITTED-MARK", "1 stashed", "commits on its branches no remote has:",
 		"the first",
 		"- in no repository: notes.md",
+		"- /session/work/risky: not read: its own configuration sets filter.x.clean, which could make git run a program",
 		"What session " + old + " said last: the last 2 texts of its conversation (/session/codex/sessions/2026/12/14/rollout-",
 		"--- 2 ---\nresult 1: Script completed Wall time 0.1 seconds Output:",
 		"Change the thing.",
@@ -108,7 +119,7 @@ func TestR6_AMovedTasksSessionIsGivenWhatItsVolumeHolds(t *testing.T) {
 			t.Errorf("the first prompt lacks %q:\n%s", want, p)
 		}
 	}
-	for _, ran := range []string{"HOOK-RAN", "FSMONITOR-RAN"} {
+	for _, ran := range []string{"HOOK-RAN", "FILTER-RAN"} {
 		if _, err := os.Stat(filepath.Join(s.Dir, ran)); err == nil {
 			t.Errorf("the repository's own configuration ran a program (%s)", ran)
 		}

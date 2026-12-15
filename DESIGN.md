@@ -2100,13 +2100,15 @@ last hand-over; how its last turn failed); the brief is given beside it as
 to every session. The next session's pod adds, with no model, what the
 volume it took over holds: the working tree's state that no commit has
 (git's status, stashes and commits no remote has, in each repository a
-few levels down, git run with nothing of the repositories' configuration
-that runs a program; what is in no repository), and a digest of the last
+few levels down whose own configuration names no program git could
+run, git given nothing of the pod's environment and bounded in time;
+what is in no repository), and a digest of the last
 texts the session before wrote, read from its conversation's file by the
 seam (`harness.LastSaid`), whichever harness wrote it; written once beside
 the hand-over (`/session/handovers/N-FROM.made.md`). A move at a limit
-holds the task as a hand-over there does; it is not held by the cap of
-hand-overs; a task with no live session is not moved; an owner's
+holds the task as a hand-over there does; a session's moves count toward
+the cap of hand-overs; a task with no live session is not moved, a
+decision child only by the owner; an owner's
 conversation is never moved. Either is refused before the session ends
 where the tier is unknown, its harness's kind of start is not built, the
 agent's pods would not run it (decision 9, asked of the runner), or it is

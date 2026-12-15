@@ -1431,41 +1431,61 @@ reversible):
   built on its harness (decision 1's list, `task-session` and, for an
   attended agent, `attended`); a tier the agent's pods would not run
   (decision 9's modes, asked of the runner from the entry's job
-  template, `records.Admitter`); and the strongest model's tier, named by
+  template, `records.Admitter`, on the harness the dispatcher's tiers
+  give); and the strongest model's tier, named by
   anyone but the owner or his machine for a task not on it already: a
   session does not raise its own task there, as a child would need a
-  grant to be, and its way to the strongest is a decision child.
+  grant to be, and its way to the strongest is a decision child. One
+  check stays the pod's: whether its file of the entry's deny rules
+  reads (B5), which the render already holds to a rule the seam can
+  translate; where it does not, the next session fails at its start and
+  is moved back.
 - **Who moves.** The owner, his machine, the session of the task's
   parent (the session that made a child) and the session that made an
   agent's top-level task, as for a cancel; the task's own session is
-  told to hand over instead. A move says why, in one line, which the
-  next session and the record are given.
+  told to hand over instead. A decision child is moved by the owner
+  alone. A move says why, in one line, which the next session and the
+  record are given.
 - **What a move does with the task.** Its live session ends (its pod
   stopped, which ends a turn that runs), and the next starts on the volume
   as a hand-over's does. The task goes on open: an escalation after its
   turns failed, or a wait for a limit's reset, was that session's. A task
   its budget or deadline holds is held, as a hand-over at the limit is,
-  the tier kept for when it is given more. A move is not held by the cap
-  of hand-overs (it is the owner's or a maker's act, not a loop of the
-  session's). A task whose last session has handed over and whose next
-  has not started has no session to move, and is refused.
+  the tier kept for when it is given more. A move by a session counts
+  with the hand-overs toward their cap and is held at it, as they are;
+  the owner's is not held. A task whose last session has handed over and
+  whose next has not started has no session to move, and is refused. The
+  next pod takes the volume once the old pod is stopped, as after a turn
+  cut at a limit.
 - **What the platform's hand-over carries.** Its records: the task's
   latest progress lines (the record now keeps twenty, `progress_lines`;
-  only the last was kept before), the last hand-over, and how the
-  session's last turn failed; the brief is given beside it, as to every
+  only the last was kept before), the state and wait the task had (it
+  goes on open, so what it waited on is said), the last hand-over (cut
+  at 16 KiB: moves one after another nest), and how the session's last
+  turn failed; 32 KiB at most; the brief is given beside it, as to every
   session of the task. What the volume holds is read by the next
-  session's pod, which has the volume: in each git repository under
-  `/session/work` (three levels down at most, twelve at most) git's
-  status, its stashes and the commits on its branches no remote has,
-  git run with hooks, fsmonitor, a pager and credential helpers set off
-  on its command line and no user's or system's configuration; the
-  entries in no repository; and the digest, the last five texts the
-  session before wrote in its main conversation (two kilobytes each at
-  most, cut in the middle), read from its file by `harness.LastSaid`,
-  which reads either harness's (not a subagent's; a compressed Codex file
-  is named, not read). It is written once beside the hand-over
-  (`/session/handovers/N-FROM.made.md`), so that a first turn tried again
-  is given the same.
+  session's pod, which has the volume, the session before having left
+  it: so git is not let run anything that volume names. A repository
+  whose own configuration (local and worktree files, with what they
+  include) has a key under which git may run a program (filters, gpg,
+  drivers, includes, submodules, any program, command, helper, editor or
+  pager) is named and not read; in the others, three levels down at
+  most, six at most, git's status, its stashes and the commits on its
+  branches no remote has, git run with hooks, fsmonitor, signatures and
+  attributes files set off on its command line, no user's or system's
+  configuration and an environment of its own (not the pod's tokens),
+  each command killed with its process group after ten seconds and the
+  whole read after thirty; the entries in no repository; each line cut
+  at 200 bytes and the whole at 16 KiB. And the digest, the last five
+  texts the session before wrote in its main conversation (two
+  kilobytes each at most, cut in the middle), read from its file by
+  `harness.LastSaid`, which reads either harness's (not a subagent's,
+  nor the harness's own words of an API error or a limit, which fill a
+  conversation whose model does not answer; a compressed Codex file is
+  named, not read). It is written once beside the hand-over
+  (`/session/handovers/N-FROM.made.md`), so that a first turn tried
+  again is given the same; the session before could have written one
+  there, which is the trust its hand-over has.
 - **The next session is told** it was moved and on which harness it runs,
   the tier the hand-over named, and that the session before ran on the
   other harness, whose conversation it does not continue; the history

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"carman/internal/dispatch/message"
 	"carman/internal/harness"
@@ -31,7 +32,7 @@ const ByMove = "move"
 // hand-over or a move to a tier its pods would refuse is refused before
 // the session it would end has ended.
 type Admitter interface {
-	AdmitsTier(ctx context.Context, agent, tier string) error
+	AdmitsTier(ctx context.Context, agent, tier string, k harness.Kind) error
 }
 
 // onward is the tier a hand-over or a move names for the next session,
@@ -81,7 +82,7 @@ func (s *Service) onward(ctx context.Context, a actor, t Task, cur Profile, tier
 		return nil, fmt.Errorf("%w: tier %s is the strongest model's, which only the owner moves a task to; a session hands over on a tier below it, or makes a decision child (dispatcher task create --decide)", ErrForbidden, tier)
 	}
 	if ad, ok := s.Starter.(Admitter); ok {
-		if err := ad.AdmitsTier(ctx, t.Agent, tier); err != nil {
+		if err := ad.AdmitsTier(ctx, t.Agent, tier, o.harness); err != nil {
 			return nil, fmt.Errorf("%w: agent %s's sessions do not start on tier %s: %v", ErrInvalid, t.Agent, tier, err)
 		}
 	}
@@ -114,6 +115,11 @@ func (s *Service) Move(ctx context.Context, c message.Caller, session, id, tier,
 	if err := a.mayMove(t); err != nil {
 		return Task{}, err
 	}
+	if t.Decision && !a.owns {
+		// Put on the strongest model to decide what its parent could not:
+		// only the owner moves it to a model that may not.
+		return Task{}, fmt.Errorf("%w: task %s is a decision child; only the owner moves it", ErrForbidden, t.ID)
+	}
 	from := latest(t)
 	ss, ok, err := s.Store.Session(ctx, from)
 	if err != nil {
@@ -127,7 +133,7 @@ func (s *Service) Move(ctx context.Context, c message.Caller, session, id, tier,
 		return Task{}, err
 	}
 	var next string
-	var pod, held bool
+	var pod, held, capped bool
 	var heldWords string
 	out, err := s.act(ctx, id, func(tx Tx, t *Task) (string, map[string]any, error) {
 		if Finished(t.State) {
@@ -153,7 +159,7 @@ func (s *Service) Move(ctx context.Context, c message.Caller, session, id, tier,
 		if ss.Activity == Turn {
 			data["in_turn"] = true
 		}
-		a.intervene(t, now, fmt.Sprintf("moved to tier %s (harness %s): %s", on.tier, on.harness, why))
+		a.intervene(t, now, fmt.Sprintf("moved to tier %s (harness %s), from %s%s: %s", on.tier, on.harness, t.State, prefixedWords(": ", t.Waits), why))
 		// What it waited on (an escalation after its turns failed, a wait
 		// for the reset of a limit) was the session's; the next starts
 		// open, or is held at a limit as a hand-over is.
@@ -168,6 +174,14 @@ func (s *Service) Move(ctx context.Context, c message.Caller, session, id, tier,
 			}
 			held, heldWords = over == t.ID, lwords
 			data["held"] = lwords
+		case !a.owns && s.capped(*t):
+			// A session's moves are hand-overs as the cap counts them: one
+			// that moves a task again and again is held as one that hands
+			// over again and again is. The owner's word is not held.
+			n := len(t.Handovers) - t.HandoverBase + 1
+			s.holdCapped(t, n)
+			data["capped"] = true
+			held, capped, heldWords = true, true, fmt.Sprintf("has been handed over or moved %d times since it was last let go on (sessions.handover.max: %d)", n, s.maxHandovers())
 		default:
 			t.State, t.Waits = Open, ""
 			n, err := s.continueIn(tx, t, &ss, &h)
@@ -200,7 +214,10 @@ func (s *Service) Move(ctx context.Context, c message.Caller, session, id, tier,
 		s.stop(ctx, []string{from})
 	}
 	if held {
-		s.tellHeld(ctx, out, limitWords(heldWords), out.Handovers[len(out.Handovers)-1], false)
+		if !capped {
+			heldWords = limitWords(heldWords)
+		}
+		s.tellHeld(ctx, out, heldWords, out.Handovers[len(out.Handovers)-1], capped)
 	}
 	return s.beginNext(ctx, out, next), nil
 }
@@ -232,8 +249,13 @@ func madeText(t Task, ss Session, by, why string, on *onward) string {
 	fmt.Fprintf(&b, "Session %s did not write this hand-over: the platform made it from the task's records, with no model. "+
 		"What was only in that session's context is lost; what it said last, and what its working tree holds that no commit does, follow below where its volume came with the task. "+
 		"The task's brief is given to you as to every session of it.\n", ss.ID)
+	if t.State != Open {
+		// What the task waited on is not carried as its state (it goes on
+		// open): it is said here, for the session that takes it.
+		fmt.Fprintf(&b, "\nThe task was %s when it was moved: %s\n", t.State, clipText(cmp.Or(t.Waits, "(nothing said)"), 2<<10))
+	}
 	if ss.TurnError != "" {
-		fmt.Fprintf(&b, "\nIts last turn failed: %s\n", ss.TurnError)
+		fmt.Fprintf(&b, "\nIts last turn failed: %s\n", clipText(ss.TurnError, 2<<10))
 	}
 	if len(t.ProgressLines) > 0 {
 		b.WriteString("\nThe task's progress lines, oldest first:\n")
@@ -251,5 +273,23 @@ func madeText(t Task, ss Session, by, why string, on *onward) string {
 		}
 		fmt.Fprintf(&b, "\nThe task's last hand-over, from session %s (%s, by %s, at %s):\n\n%s\n", h.From, h.Why, h.By, h.At.UTC().Format(time.RFC3339), strings.TrimSpace(text))
 	}
-	return strings.TrimSpace(b.String())
+	return clipText(strings.TrimSpace(b.String()), 32<<10)
+}
+
+// clipText cuts a text to n bytes at most, whole runes, saying so.
+func clipText(t string, n int) string {
+	if len(t) <= n {
+		return t
+	}
+	for n > 0 && !utf8.RuneStart(t[n]) {
+		n--
+	}
+	return t[:n] + "\n[... cut here ...]"
+}
+
+func prefixedWords(p, s string) string {
+	if s == "" {
+		return ""
+	}
+	return p + s
 }

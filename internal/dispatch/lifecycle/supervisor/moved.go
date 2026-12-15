@@ -9,9 +9,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"carman/internal/dispatch/lifecycle/records"
 	"carman/internal/dispatch/lifecycle/runner"
@@ -33,10 +36,13 @@ import (
 const (
 	digestTexts   = 5
 	digestTextMax = 2000
-	treeRepos     = 12
+	treeRepos     = 6
 	treeDepth     = 3
 	treeLines     = 40
-	gitTime       = 20 * time.Second
+	lineMax       = 200
+	treeMax       = 16 << 10
+	gitTime       = 10 * time.Second
+	treeTime      = 30 * time.Second
 )
 
 // madeFile is where what a move's next session found on its volume is
@@ -105,6 +111,9 @@ func digestWords(dir, session string) string {
 // commits on branches no remote has; and the entries of work that are in
 // no repository.
 func treeWords(ctx context.Context, work string) string {
+	// One deadline for the whole read: the session's first turn waits on it.
+	ctx, cancel := context.WithTimeout(ctx, treeTime)
+	defer cancel()
 	repos, loose := findRepos(work)
 	var b strings.Builder
 	if len(repos) == 0 && len(loose) == 0 {
@@ -117,21 +126,44 @@ func treeWords(ctx context.Context, work string) string {
 		if rel == "." {
 			name = "/session/work"
 		}
-		if i == treeRepos {
-			fmt.Fprintf(&b, "- and %d repositories more, not looked at\n", len(repos)-treeRepos)
+		if i == treeRepos || ctx.Err() != nil || b.Len() > treeMax {
+			fmt.Fprintf(&b, "- and %d repositories more, not looked at\n", len(repos)-i)
 			break
 		}
 		fmt.Fprintf(&b, "- %s: %s\n", name, repoWords(ctx, r))
 	}
 	if len(loose) > 0 {
-		shown := loose[:min(len(loose), treeLines)]
+		shown := clipAll(loose[:min(len(loose), treeLines)])
 		fmt.Fprintf(&b, "- in no repository: %s", strings.Join(shown, ", "))
 		if len(loose) > len(shown) {
 			fmt.Fprintf(&b, " and %d more", len(loose)-len(shown))
 		}
 		b.WriteString("\n")
 	}
-	return b.String()
+	out := b.String()
+	if len(out) > treeMax {
+		out = clip(out, treeMax) + "\n[... cut here: more than the hand-over carries ...]\n"
+	}
+	return out
+}
+
+// clip cuts a line to n bytes at most, whole runes.
+func clip(line string, n int) string {
+	if len(line) <= n {
+		return line
+	}
+	for n > 0 && !utf8.RuneStart(line[n]) {
+		n--
+	}
+	return line[:n] + "..."
+}
+
+func clipAll(lines []string) []string {
+	out := make([]string, len(lines))
+	for i, l := range lines {
+		out[i] = clip(l, lineMax)
+	}
+	return out
 }
 
 // findRepos are the git repositories under work, its own first, a
@@ -189,13 +221,18 @@ func isRepo(dir string) bool {
 // a few: git run with nothing of its configuration that runs a program
 // (no hooks, no fsmonitor) and no lock taken, bounded in time and lines.
 func repoWords(ctx context.Context, repo string) string {
+	if key, err := runsAProgram(ctx, repo); err != nil {
+		return "git could not read its configuration: " + clip(err.Error(), lineMax)
+	} else if key != "" {
+		return fmt.Sprintf("not read: its own configuration sets %s, which could make git run a program; look at it yourself", clip(key, lineMax))
+	}
 	status, err := git(ctx, repo, "status", "--porcelain=v1", "--branch", "--untracked-files=normal")
 	if err != nil {
 		return "git could not read it: " + err.Error()
 	}
 	lines := strings.Split(strings.TrimRight(status, "\n"), "\n")
-	branch := strings.TrimPrefix(lines[0], "## ")
-	changes := lines[1:]
+	branch := clip(strings.TrimPrefix(lines[0], "## "), lineMax)
+	changes := clipAll(lines[1:])
 	if len(changes) == 1 && changes[0] == "" {
 		changes = nil
 	}
@@ -215,7 +252,7 @@ func repoWords(ctx context.Context, repo string) string {
 		parts = append(parts, fmt.Sprintf("%d stashed", len(strings.Split(strings.TrimSpace(st), "\n"))))
 	}
 	if lg, err := git(ctx, repo, "log", "--branches", "--not", "--remotes", "--oneline", "--no-decorate", "-n", fmt.Sprint(treeLines+1)); err == nil && strings.TrimSpace(lg) != "" {
-		commits := strings.Split(strings.TrimSpace(lg), "\n")
+		commits := clipAll(strings.Split(strings.TrimSpace(lg), "\n"))
 		more := ""
 		if len(commits) > treeLines {
 			commits, more = commits[:treeLines], "\n    and more"
@@ -225,26 +262,71 @@ func repoWords(ctx context.Context, repo string) string {
 	return strings.Join(parts, "; ")
 }
 
+// programKey is a key of a repository's own configuration under which
+// git may run a program, on the commands read here or on any other: a
+// filter (status runs a clean filter), gpg (log may check a signature),
+// a diff or merge driver, an include (which brings keys from elsewhere),
+// and any key that names a program, a command, a helper, an editor or a
+// pager. A repository whose configuration has one is not read.
+var programKey = regexp.MustCompile(`^(filter|gpg|diff|merge|include|includeif|credential|uploadpack|receive|sequence|submodule)\.|\.(program|command|cmd|helper|textconv|clean|smudge|process|sshcommand|fsmonitor|editor|pager|askpass|external|hookspath|alternaterefscommand|driver)$`)
+
+// runsAProgram is the first key of a repository's own configuration (its
+// local and worktree files, with what they include) that could make git
+// run a program, "" for none. Reading the configuration runs nothing.
+func runsAProgram(ctx context.Context, repo string) (string, error) {
+	out, err := gitBare(ctx, repo, "config", "--list", "--includes", "--name-only", "--show-scope")
+	if err != nil {
+		if strings.TrimSpace(out) == "" && strings.Contains(err.Error(), "exit status 1") {
+			return "", nil // no configuration at all
+		}
+		return "", err
+	}
+	for _, line := range strings.Split(out, "\n") {
+		scope, key, ok := strings.Cut(strings.TrimSpace(line), "\t")
+		if !ok || scope == "command" {
+			continue
+		}
+		if programKey.MatchString(strings.ToLower(key)) {
+			return key, nil
+		}
+	}
+	return "", nil
+}
+
 // git runs git in a repository the session before left, as this
-// session's user: what the repository's own configuration would run
-// (hooks, fsmonitor, a pager, a credential helper) is set off on the
-// command line, which outranks it, and the user's and the system's
-// configuration are not read.
+// session's user, once its own configuration has been read and holds no
+// key that runs a program (runsAProgram): what it could run besides is
+// set off on the command line, which outranks it; the user's and the
+// system's configuration and attributes are not read; and git is given an
+// environment of its own, not the pod's (its tokens).
 func git(ctx context.Context, repo string, args ...string) (string, error) {
+	base := []string{"--no-pager", "--no-optional-locks",
+		"-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "core.untrackedCache=false",
+		"-c", "credential.helper=", "-c", "core.pager=cat", "-c", "log.showSignature=false",
+		"-c", "gpg.program=/bin/false", "-c", "status.submoduleSummary=false", "-c", "core.attributesFile=/dev/null"}
+	return gitBare(ctx, repo, append(base, args...)...)
+}
+
+// gitBare runs git in repo with its own small environment, bounded in
+// time: at the deadline its whole process group is killed, and its output
+// is not waited for past a moment, so that nothing it started holds the
+// pod's start.
+func gitBare(ctx context.Context, repo string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, gitTime)
 	defer cancel()
-	base := []string{"-C", repo, "--no-pager", "--no-optional-locks",
-		"-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "core.untrackedCache=false",
-		"-c", "safe.directory=*", "-c", "credential.helper=", "-c", "core.pager=cat"}
-	cmd := exec.CommandContext(ctx, "git", append(base, args...)...)
-	cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0", "LC_ALL=C")
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", repo, "-c", "safe.directory=*"}, args...)...)
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=/nonexistent", "LC_ALL=C", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null",
+		"GIT_ATTR_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0"}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	cmd.WaitDelay = 2 * time.Second
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &limited{w: &out, n: 256 << 10}, &limited{w: &errb, n: 4 << 10}
 	if err := cmd.Run(); err != nil {
 		if msg := strings.TrimSpace(errb.String()); msg != "" {
-			return "", errors.New(msg)
+			return out.String(), fmt.Errorf("%w: %s", err, msg)
 		}
-		return "", err
+		return out.String(), err
 	}
 	return out.String(), nil
 }

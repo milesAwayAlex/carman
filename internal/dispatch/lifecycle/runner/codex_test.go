@@ -1,6 +1,7 @@
 package runner
 
 import (
+	seam "carman/internal/harness"
 	"context"
 	"strings"
 	"testing"
@@ -279,11 +280,11 @@ func TestM8ACodexSessionsModeIsRefusedAtItsMaking(t *testing.T) {
 		// C1: a hand-over or a move to the tier is asked the same before
 		// the session it would end has ended (records.Admitter); a tier of
 		// the first harness is admitted whatever the mode.
-		aerr := h.runner.AdmitsTier(ctx, "builder", "work-codex")
+		aerr := h.runner.AdmitsTier(ctx, "builder", "work-codex", seam.Codex)
 		if (c.want == "") != (aerr == nil) || (aerr != nil && !strings.Contains(aerr.Error(), c.want)) {
 			t.Errorf("%v: a hand-over to work-codex admitted: %v, want %q", c.env, aerr, c.want)
 		}
-		if err := h.runner.AdmitsTier(ctx, "builder", "work"); err != nil {
+		if err := h.runner.AdmitsTier(ctx, "builder", "work", seam.Claude); err != nil {
 			t.Errorf("%v: a hand-over to the first harness's tier: %v", c.env, err)
 		}
 	}
