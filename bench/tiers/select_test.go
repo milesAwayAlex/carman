@@ -280,28 +280,41 @@ func TestM8AnswerKeysAndSettling(t *testing.T) {
 // that take main in: a slice's commits are not main before main reached
 // them, whatever their dates.
 func TestM8MainAsItStoodAcrossFastForwards(t *testing.T) {
-	f := newRepo(t)
-	m0 := f.commit(at(0), "m0", map[string]string{"a": "0\n"})
-	f.git(at(1), "checkout", "-q", "-b", "slice/merge-x")
-	s1 := f.commit(at(1), "s1", map[string]string{"s": "1\n"})
-	f.git(at(2), "checkout", "-q", "main")
-	m1 := f.commit(at(2), "m1", map[string]string{"a": "1\n"})
-	f.git(at(3), "checkout", "-q", "slice/merge-x")
-	f.git(at(3), "merge", "-q", "--no-ff", "-m", "Merge origin/main into slice/merge-x", "main")
-	s2 := f.commit(at(4), "s2", map[string]string{"s": "2\n"})
-	// Main fast-forwarded to the merge branch at hour 6.
-	f.git(at(6), "checkout", "-q", "main")
-	f.git(at(6), "merge", "-q", "--ff-only", "slice/merge-x")
-	r, err := openRepo("code.example/team/app", f.dir)
-	if err != nil {
-		t.Fatal(err)
+	// The shapes of subject a merge that takes main in has had.
+	for _, subject := range []string{
+		"Merge origin/main into slice/merge-x",
+		"Merge remote-tracking branch 'origin/main' into slice/merge-x",
+		"Merge branch 'main' into slice/merge-x",
+		"Merge origin/main (C2) into slice/merge-x",
+		"Merge origin/main (ADR 0102 limits landing) into slice/merge-x; a routine's task lands as any task",
+		"Merge main (ADR 0085, a kept credential; ADR 0086) into the proxy that takes nobody to itself: one directory",
+	} {
+		t.Run(subject, func(t *testing.T) {
+			f := newRepo(t)
+			m0 := f.commit(at(0), "m0", map[string]string{"a": "0\n"})
+			f.git(at(1), "checkout", "-q", "-b", "slice/merge-x")
+			s1 := f.commit(at(1), "s1", map[string]string{"s": "1\n"})
+			f.git(at(2), "checkout", "-q", "main")
+			m1 := f.commit(at(2), "m1", map[string]string{"a": "1\n"})
+			f.git(at(3), "checkout", "-q", "slice/merge-x")
+			f.git(at(3), "merge", "-q", "--no-ff", "-m", subject, "main")
+			s2 := f.commit(at(4), "s2", map[string]string{"s": "2\n"})
+			// Main fast-forwarded to the merge branch at hour 6.
+			f.git(at(6), "checkout", "-q", "main")
+			f.git(at(6), "merge", "-q", "--ff-only", "slice/merge-x")
+			r, err := openRepo("code.example/team/app", f.dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for h, want := range map[int]string{0: m0, 2: m1, 3: m1, 5: m1} {
+				if got := r.mainAt(at(h).Add(30 * time.Minute)); got != want {
+					t.Errorf("main at %d:30 is %.8s, want %.8s (s1 %.8s, s2 %.8s)", h, got, want, s1, s2)
+				}
+			}
+		})
 	}
-	for h, want := range map[int]string{0: m0, 2: m1, 3: m1, 5: m1} {
-		if got := r.mainAt(at(h).Add(30 * time.Minute)); got != want {
-			t.Errorf("main at %d:30 is %.8s, want %.8s (s1 %.8s, s2 %.8s)", h, got, want, s1, s2)
-		}
-	}
-	if got := r.lastBefore(r.main, at(5)); got != s2 {
-		t.Logf("the first-parent rule would give %.8s", got)
+	// A slice whose name holds the word main is not main taken in.
+	if reMainInto.MatchString("Merge slice/main-fix into main") || reMainInto.MatchString("Merge branch 'slice/main' into slice/merge-x") {
+		t.Error("a slice named for main is taken for main")
 	}
 }
