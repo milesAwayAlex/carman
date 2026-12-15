@@ -63,10 +63,12 @@ kube=(kubectl --context "$context" --namespace "$namespace")
 values="$(mktemp)"
 printf 'agents:\n  - name: compare\n    takesMessages: true\n    tools: all\n    models: [claude-haiku-5-5]\n' > "$values"
 # The second harness is laid into the trial's agent image by the switch of
-# ADR 0147's trial (TRIAL_CODEX; with no sign-in in the namespace it holds
-# none), until scripts/trial.sh takes TRIAL_HARNESS (slice A2).
+# ADR 0147's trial (TRIAL_CODEX), until scripts/trial.sh takes
+# TRIAL_HARNESS (slice A2). The stand-in needs no sign-in: the trial is
+# pointed at a secret of its own that is not there, so that it takes none,
+# and never one another trial holds.
 codex=()
-[ "$harness" = claude ] || codex=(TRIAL_CODEX=1 TRIAL_HARNESS=codex)
+[ "$harness" = claude ] || codex=(TRIAL_CODEX=1 TRIAL_HARNESS=codex "TRIAL_CODEX_AUTH=$name-no-sign-in")
 env ${codex[@]+"${codex[@]}"} TRIAL_PROXY=1 TRIAL_MODEL="" TRIAL_VALUES="$values" scripts/trial.sh "$context" up | tail -1
 rm -f "$values"
 "${kube[@]}" rollout status "deployment/${pre}model" --timeout=180s >/dev/null
