@@ -296,11 +296,12 @@ await 300 lifecycle.task.finished "$child" 'CHILD-FINISHED' >/dev/null
 await 240 lifecycle.task.settled "$child" '"collected"' >/dev/null
 step "the child's own session finished it; its end woke the parent, which collected it"
 if [ "$HARNESS" = codex ]; then
+    # The child names no tier: its harness is its agent's own, which its
+    # session's start says (the task's record names none).
     owner task show "$child" --json | python3 -c 'import json, sys
 t = json.load(sys.stdin)
-task = t.get("task", t)
-assert task.get("harness_name") == "codex", "the child says harness %r" % task.get("harness_name")
-assert (t["sessions"][0].get("profile") or {}).get("harness_name") == "codex", t["sessions"][0]' || die "the child did not run on Codex"
+p = t["sessions"][0].get("profile") or {}
+assert p.get("harness_name") == "codex", "the child session says harness %r" % p.get("harness_name")' || die "the child did not run on Codex"
     step "the child ran on Codex too"
 fi
 
