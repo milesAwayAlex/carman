@@ -8,10 +8,9 @@
   "notBuilt": [
     {"harness": "codex", "start": "restricted-routine", "reason": "restricted routines and the dreamer are not built yet", "until": "C7"},
     {"harness": "codex", "start": "across", "reason": "a hand-over or a move to another harness is not built yet", "until": "C1"},
-    {"harness": "codex", "start": "attended", "reason": "sessions at the owner's terminal and attended conversations are not built yet", "until": "C3"},
     {"harness": "codex", "start": "plugins", "reason": "an entry's plugins are not carried yet", "until": "C5"},
     {"harness": "codex", "start": "auto", "reason": "auto mode needs Codex's sandbox, which does not start in a pod yet; an entry may release the tier with permissionModeFor: {TIER: bypassPermissions}", "until": "A7"},
-    {"harness": "codex", "start": "asks-person", "reason": "a mode that asks a person has no counterpart yet", "until": "C3 and a later record"}
+    {"harness": "codex", "start": "asks-person", "reason": "a mode that asks a person has no counterpart yet (ADR 0148, decision 9, says what slice C3 found and what each would become)", "until": "a later record"}
   ],
   "permit": {
     "_": "Decision 9's managed hook (slice B5). rules: how a deny rule about a tool of the first harness is held on Codex (shell, read, write, fetch, agent; absent: Codex has nothing like the tool); a tool not named here cannot be translated, and the chart fails the render of an entry that names a Codex tier under such a rule. codexTools: every tool the pinned release can call, by the name the model is given; kind none does not run PreToolUse (why says why that is no way round the hook, off the requirement that switches it off in a pod under deny rules). A test asks the release for its tools and fails on one not named here.",

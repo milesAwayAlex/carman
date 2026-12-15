@@ -54,8 +54,9 @@ func TestM8AnEffortIsCheckedAgainstItsHarness(t *testing.T) {
 // the first harness.
 func TestM8EachKindOfStartNotBuiltIsRefusedWithItsReason(t *testing.T) {
 	// Slice C2 took standing sessions off: such a start is held by its
-	// mode alone (StandingMode).
-	want := []Start{RestrictedRoutine, Across, Attended, Plugins, Auto, AsksPerson}
+	// mode alone (StandingMode); slice C3 a session at the owner's
+	// terminal and his conversations, held the same way (SessionMode).
+	want := []Start{RestrictedRoutine, Across, Plugins, Auto, AsksPerson}
 	l := List()
 	if len(l) != len(want) {
 		t.Fatalf("the list has %d rows, the ADR's table %d", len(l), len(want))
@@ -77,8 +78,11 @@ func TestM8EachKindOfStartNotBuiltIsRefusedWithItsReason(t *testing.T) {
 		}
 	}
 	// Several kinds: the list's order says which is said.
-	if err := Refused(Codex, Plugins, Attended); !strings.Contains(err.Error(), "attended conversations are not built yet") {
+	if err := Refused(Codex, AsksPerson, Auto); !strings.Contains(err.Error(), "auto mode needs Codex's sandbox") {
 		t.Fatalf("the first of the list is not said first: %v", err)
+	}
+	if err := Refused(Codex, Attended); err != nil {
+		t.Fatalf("C3: a session at the owner's terminal is refused: %v", err)
 	}
 	if err := Refused(Codex); err != nil {
 		t.Fatalf("no kind is refused: %v", err)
@@ -192,7 +196,7 @@ func TestM8ATrialTriesAKindOfStartNotBuilt(t *testing.T) {
 		t.Fatalf("a kind tried is refused: %v", err)
 	}
 	var r *Refusal
-	if err := Refused(Codex, Plugins, Attended); !errors.As(err, &r) || r.Start != Attended {
+	if err := Refused(Codex, Plugins, Auto); !errors.As(err, &r) || r.Start != Auto {
 		t.Fatalf("the kinds not tried: %v", err)
 	}
 	t.Setenv(TryingEnv, "")

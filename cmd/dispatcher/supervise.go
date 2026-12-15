@@ -297,6 +297,32 @@ func (p *podDispatcher) Present(ctx context.Context, state string) error {
 		Task: os.Getenv("TASK_ID"), Attempt: os.Getenv("TASK_ATTEMPT")}, nil)
 }
 
+// Unheard says whether messages wait for the pod's session that no
+// listener of its harness takes (the dispatcher's look for the pod, as a
+// standing pod's watcher asks it): for Codex at a person's terminal, which
+// has none (ADR 0148, slice C3; supervisor.Unheard).
+func (p *podDispatcher) Unheard(ctx context.Context) (bool, error) {
+	var at message.Attend
+	if err := p.quick().Do(ctx, http.MethodGet, "/v1/attend", nil, nil, &at); err != nil {
+		return false, err
+	}
+	for _, u := range append(at.Unheard, at.IfRunning...) {
+		if u.Session == p.session && len(u.Messages) > 0 {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// PresentCut says the session at a person's terminal is idle, its turn cut
+// by an error of the model's API (supervisor.CutTeller): the dispatcher
+// records it and tells it to go on, as for the first harness's StopFailure
+// (ADR 0080).
+func (p *podDispatcher) PresentCut(ctx context.Context, words string) error {
+	return p.quick().Do(ctx, http.MethodPost, "/v1/sessions", nil, message.Presence{Session: p.session, State: message.Idle,
+		Kind: "interactive", Name: os.Getenv("DISPATCHER_SESSION_NAME"), Cwd: p.cwd, Cut: words}, nil)
+}
+
 func (p *podDispatcher) Take(ctx context.Context, how string, ids []string, wait time.Duration) (message.Taken, error) {
 	var t message.Taken
 	req := api.TakeRequest{Session: p.session, How: how, IDs: ids}
@@ -445,12 +471,16 @@ func supervisorEnded(session string) {
 // harness at a person's terminal began or ended a turn (ADR
 // 0104): it is not ended in a turn when he leaves. Only an
 // interactive harness's hooks say it.
-func supervisorTurn(session, kind, state string) {
+func supervisorTurn(session, kind, state string) { supervisorTurnIn(session, kind, state, "") }
+
+// supervisorTurnIn is supervisorTurn saying the conversation the turn is
+// in, where its harness chooses its id (Codex; ADR 0148, slice C3).
+func supervisorTurnIn(session, kind, state, conversation string) {
 	sock := os.Getenv("SESSION_SUPERVISOR")
 	if sock == "" || kind != "interactive" {
 		return
 	}
-	_, _ = supervisor.Ask(sock, supervisor.Request{Op: "turn", Session: session, State: state})
+	_, _ = supervisor.Ask(sock, supervisor.Request{Op: "turn", Session: session, State: state, Conversation: conversation})
 }
 
 // gateAsk is the Stop hook's question to the supervisor: may the turn end.

@@ -93,3 +93,34 @@ func TestM8AnEmptyPromptIsTheHarnesss(t *testing.T) {
 		}
 	}
 }
+
+// M8 (ADR 0148, slice C3): Codex's TUI for a person at a session's
+// terminal: in bypass, its directory given and trusted on the command
+// line, the tier's model and effort, the conversation resumed by its id;
+// no prompt. A model that reads as a flag, an effort Codex does not take,
+// an id that is not Codex's and a directory not from / are refused.
+func TestM8CodexsTUIForAPerson(t *testing.T) {
+	const id = "01a278b9-90d1-7f72-981f-c6d44f599056"
+	args, err := CodexTUI{Model: "gpt-5.6-luna", Effort: "xhigh", Dir: `/session/work/a "b"`, Resume: id}.Args()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"--dangerously-bypass-approvals-and-sandbox", "-C", `/session/work/a "b"`,
+		"-c", `projects={"/session/work/a \"b\""={trust_level="trusted"}}`, "-m", "gpt-5.6-luna",
+		"-c", `model_reasoning_effort="xhigh"`, "resume", id}
+	if strings.Join(args, "\x00") != strings.Join(want, "\x00") {
+		t.Fatalf("args %q", args)
+	}
+	if k, terminal, ok := Process(append([]string{"/usr/local/bin/codex"}, args...)); !ok || k != Codex || !terminal {
+		t.Fatalf("the start is not Codex's TUI to the watcher: %s %v %v", k, terminal, ok)
+	}
+	args, err = CodexTUI{Dir: "/session/work"}.Args()
+	if err != nil || len(args) != 5 || args[len(args)-1] == "resume" {
+		t.Fatalf("a new conversation, Codex's own model: %q %v", args, err)
+	}
+	for _, bad := range []CodexTUI{{Dir: "work"}, {Dir: "/w", Model: "-x"}, {Dir: "/w", Effort: "huge"}, {Dir: "/w", Resume: "../x"}} {
+		if _, err := bad.Args(); err == nil {
+			t.Fatalf("%+v taken", bad)
+		}
+	}
+}
