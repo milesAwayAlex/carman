@@ -97,7 +97,7 @@ func (a Records) Change(ctx context.Context, id, kind string, detail any, change
 func view(s records.Session, t *records.Task) Session {
 	v := Session{ID: s.ID, Agent: s.Agent, Task: s.Task, Tier: s.Tier, Activity: s.Activity, Volume: s.Volume,
 		LastRequest: s.LastRequest, PromptTokens: s.PromptTokens, HarnessCompacted: s.CompactedAt, LastWake: s.LastWake, Created: s.Created, Ended: !s.Ended.IsZero(),
-		Cold: copyOf(s.Cold), Archive: copyOf(s.Archive), From: s.VolumeFrom, VolumeBytes: s.VolumeBytes}
+		Cold: copyOf(s.Cold), Archive: copyOf(s.Archive), From: s.VolumeFrom, VolumeBytes: s.VolumeBytes, HarnessConversation: s.Conversation}
 	if s.Tiering != nil {
 		v.Tiering = &Tiering{Op: s.Tiering.Op, Ref: s.Tiering.Ref, Started: s.Tiering.Started, Tries: s.Tiering.Tries,
 			LastError: s.Tiering.LastError, CompactedFor: s.Tiering.CompactedFor, CompactAsked: s.Tiering.CompactAsked, Archive: s.Tiering.Archive, Copy: s.Tiering.Copy,
@@ -136,6 +136,10 @@ func apply(v Session, rs *records.Session) {
 		rs.Tiering = &records.Tiering{Op: v.Tiering.Op, Ref: v.Tiering.Ref, Started: v.Tiering.Started, Tries: v.Tiering.Tries,
 			LastError: v.Tiering.LastError, CompactedFor: v.Tiering.CompactedFor, CompactAsked: v.Tiering.CompactAsked, Archive: v.Tiering.Archive, Copy: v.Tiering.Copy,
 			Wait: v.Tiering.Wait, Waiting: v.Tiering.Waiting}
+	}
+	if v.HarnessConversation == "" && rs.Conversation != "" {
+		// Cleared (fresh), and what was the lost conversation's with it.
+		rs.Conversation, rs.LastRequest, rs.PromptTokens = "", v.LastRequest, v.PromptTokens
 	}
 	if v.RestoredFrom != "" {
 		// Where its storage came back from, for its next pod to tell it.

@@ -923,9 +923,11 @@ the subagents ending with `codex exec`. The cold copy keeps Codex's home
 with the volume, and `sessions.coldExclude` may not name a directory
 that holds a harness's conversations; the archive keeps, of a Codex home
 on the volume (`codex/`, a home's `.codex`), its conversations and the
-sessions' marks only, from which Codex resumes. A follow-up from
-`forgotten` clears the session's conversation, and its first turn begins
-another. An earlier Codex session's conversation, in a task's history,
+sessions' marks only, from which Codex resumes. A session given a new
+volume after its archive was forgotten has its conversation cleared in
+that change (`conversation_cleared` in `lifecycle.session.fresh`),
+whether its follow-up came before the forget ended or after, and its
+first turn begins another. An earlier Codex session's conversation, in a task's history,
 is the file its mark under `codex/` names. A routine run as a Codex
 session's first turn is the session's one conversation (`cmem routine`
 marks it, the supervisor learns it after the run). A session whose
@@ -936,7 +938,10 @@ standing agent's Codex conversations at
 columns of `check-session-life.sh`, `check-session-runner.sh` (a
 background process at a turn's end), `check-session-schedule.sh`,
 `check-session-tier.sh` and `check-session-tier-trial.sh`; a task moved
-across harnesses is C1's.
+across harnesses is C1's, and until then a session that would take a
+task over on another harness than the one before's is refused (`across`),
+as is, at the render, an agent of sessions whose ladder is on two
+harnesses.
 
 ### Triggers (ADR 0063, proposed)
 

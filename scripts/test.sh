@@ -1484,6 +1484,12 @@ if command -v helm >/dev/null; then
     # sessions renders; an attended one is still refused (C3).
     "${all[@]}" --set dispatcher.enabled=true "${cx[@]}" --set tiers.work-codex.effort=high --set-json 'agents=[{"name":"l","lifecycle":"sessions","tools":"all","models":["work-codex"]}]' >/dev/null ||
         { echo "an agent of sessions on a Codex tier is refused" >&2; exit 1; }
+    # M8: an agent of sessions runs each routine as a session's first turn,
+    # whose conversation is on the session's harness: a ladder (its model
+    # and models) on two harnesses is refused at the render, either way
+    # round (a job's ladder crosses freely, B4 below).
+    refused "lifecycle: sessions, and its ladder is on two harnesses (claude: claude-haiku-5-5; codex: work-codex)" "${cx[@]}" --set tiers.work-codex.effort=high --set-json 'agents=[{"name":"l","lifecycle":"sessions","tools":"all","models":["work-codex","claude-haiku-5-5"]}]'
+    refused "lifecycle: sessions, and its ladder is on two harnesses (claude: work; codex: work-codex)" "${cx[@]}" --set tiers.work-codex.effort=high --set-json 'agents=[{"name":"l","lifecycle":"sessions","tools":"all","model":"work","models":["work-codex"]}]'
     refused "sessions at the owner's terminal and attended conversations are not built yet" "${cx[@]}" --set-json 'agents=[{"name":"a","lifecycle":"attended","tools":"all","models":["work-codex"]}]'
     # A trial of a slice tries a kind of start the list refuses
     # (harness.trying): passed at the render, the dispatcher told; every

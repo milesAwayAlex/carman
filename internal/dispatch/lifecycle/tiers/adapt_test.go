@@ -345,3 +345,95 @@ func TestR6_ResumedThroughTheRecords(t *testing.T) {
 		t.Fatalf("a held session's volume is due for %q", got)
 	}
 }
+
+// R6, M8 (ADR 0148, decision 8; review S3): a session woken on a new
+// volume after its archive was forgotten has the conversation its harness
+// chose (Codex's, which was on the lost volume) cleared, with its last
+// request and prompt, in the change that gives it the volume, and the
+// fresh event says so; whichever came first, the follow-up that wakes it
+// or the forget (a follow-up recorded while the forget was in flight
+// found the tier archive). Its first turn then begins another.
+func TestR6_AForgottenSessionsConversationIsClearedOnItsNewVolume(t *testing.T) {
+	const conv = "01a2784f-413c-7e72-8d58-2623d407f099"
+	for _, order := range []string{"follow-up after the forget", "follow-up during the forget"} {
+		t.Run(order, func(t *testing.T) {
+			ctx := context.Background()
+			base := time.Now().UTC().Truncate(time.Second)
+			c := &clock{t: base}
+			mem := records.NewMemory()
+			mem.Now = c.now
+			svc := &records.Service{Store: mem, Now: c.now}
+			p := Defaults()
+			p.Repository, p.Poll = "s3:https://store.example/b", time.Millisecond
+			rn := newFakeRunner()
+			r := &Reconciler{Store: Records{Service: svc}, Runner: rn, Params: p, Now: c.now}
+			task, err := svc.CreateAs(ctx, "owner", "", records.NewTask{Title: "a task", Done: "it is done", Agent: "worker"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			s, err := svc.StartSession(ctx, task.ID, records.Profile{Model: "m", HarnessName: "codex"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := svc.FinishAs(ctx, "dispatcher", task.ID, records.Done, records.Result{First: "done"}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := svc.SessionEvent(ctx, s.ID, "archived", nil, func(rs *records.Session) error {
+				rs.Tier, rs.Volume = records.TierArchive, ""
+				rs.Conversation, rs.LastRequest, rs.PromptTokens = conv, base, 150_000
+				rs.Archive = &records.Copy{Repository: p.Repository, Snapshot: "a4a4a4a4", At: base, Kept: "work/x(commits)"}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			c.add(181 * 24 * time.Hour)
+			tick(t, r)
+			name := rn.last(t, "forget-")
+			if order == "follow-up during the forget" {
+				// Its Job runs; the follow-up finds the archive.
+				if _, ok, err := svc.FollowUpFor(ctx, s.ID, "owner", true, false, "m1"); err != nil || !ok {
+					t.Fatalf("a follow-up while the archive is forgotten: %v %v", ok, err)
+				}
+				if got, _, _ := svc.Session(ctx, s.ID); got.Tier != records.TierArchive || got.Conversation != conv {
+					t.Fatalf("the follow-up during the forget: tier %s, conversation %q", got.Tier, got.Conversation)
+				}
+				rn.finish(name, 0, saidJSON("", "a4a4a4a4", `,"forgot":"a4a4a4a4"`))
+			} else {
+				rn.finish(name, 0, saidJSON("", "a4a4a4a4", `,"forgot":"a4a4a4a4"`))
+				tick(t, r)
+				if got, _, _ := svc.Session(ctx, s.ID); got.Tier != records.TierForgotten {
+					t.Fatalf("not forgotten: %+v", got)
+				}
+				if _, ok, err := svc.FollowUpFor(ctx, s.ID, "owner", true, false, "m1"); err != nil || !ok {
+					t.Fatalf("a follow-up of a forgotten session: %v %v", ok, err)
+				}
+			}
+			vol, err := r.Ensure(ctx, s.ID)
+			if err != nil || vol == "" {
+				t.Fatalf("woken: %q %v", vol, err)
+			}
+			got, _, _ := svc.Session(ctx, s.ID)
+			if got.Tier != records.TierHot || got.Volume != vol || got.Resumed == nil || got.Resumed.From != records.TierForgotten {
+				t.Fatalf("woken after it was forgotten: %+v %+v", got, got.Resumed)
+			}
+			if got.Conversation != "" || !got.LastRequest.IsZero() || got.PromptTokens != 0 {
+				t.Fatalf("on its new volume, the record keeps the conversation %q, its last request %v and prompt %d", got.Conversation, got.LastRequest, got.PromptTokens)
+			}
+			fresh := 0
+			for _, e := range mem.Events() {
+				if e.Type == records.SessionPrefix+KindFresh {
+					fresh++
+					if !strings.Contains(string(e.Data), `"conversation_cleared":"`+conv+`"`) {
+						t.Errorf("the fresh event does not say the conversation was cleared: %s", e.Data)
+					}
+				}
+				if e.Type == records.TaskFollowUp && strings.Contains(string(e.Data), "conversation_cleared") {
+					t.Errorf("the follow-up's event says a clear: %s", e.Data)
+				}
+			}
+			if fresh != 1 {
+				t.Fatalf("%d fresh events", fresh)
+			}
+		})
+	}
+}
