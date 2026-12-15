@@ -1,12 +1,9 @@
 package harness
 
 import (
-	"bufio"
 	"bytes"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"os"
 	"strings"
 	"unicode/utf8"
 )
@@ -39,26 +36,19 @@ func LastSaid(file string, n, max int) ([]Said, error) {
 	if strings.HasSuffix(file, ".zst") {
 		return nil, ErrCompressed
 	}
-	f, err := os.Open(file)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
 	if n <= 0 {
 		n = 5
 	}
 	var ring []string
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 1<<20), 64<<20)
-	for sc.Scan() {
-		for _, t := range saidIn(sc.Bytes()) {
+	err := lines(file, func(line []byte) {
+		for _, t := range saidIn(line) {
 			if ring = append(ring, t); len(ring) > n {
 				ring = ring[1:]
 			}
 		}
-	}
-	if err := sc.Err(); err != nil {
-		return nil, fmt.Errorf("%s: %w", file, err)
+	})
+	if err != nil {
+		return nil, err
 	}
 	out := make([]Said, 0, len(ring))
 	for _, t := range ring {
@@ -148,21 +138,14 @@ func LastAsked(file string, max int) (Said, error) {
 	if strings.HasSuffix(file, ".zst") {
 		return Said{}, ErrCompressed
 	}
-	f, err := os.Open(file)
-	if err != nil {
-		return Said{}, err
-	}
-	defer f.Close()
 	var last string
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 1<<20), 64<<20)
-	for sc.Scan() {
-		if t := askedIn(sc.Bytes()); t != "" {
+	err := lines(file, func(line []byte) {
+		if t := askedIn(line); t != "" {
 			last = t
 		}
-	}
-	if err := sc.Err(); err != nil {
-		return Said{}, fmt.Errorf("%s: %w", file, err)
+	})
+	if err != nil {
+		return Said{}, err
 	}
 	out := Said{Text: last}
 	if max > 0 && len(last) > max {
