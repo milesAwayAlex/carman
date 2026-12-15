@@ -79,8 +79,9 @@ func noticeToMaker(ctx context.Context, c *api.Client, req api.NoticeCall) error
 }
 
 // noticesCmd lists the records of notices to the owner, the latest last:
-// those the dispatcher sent or withheld, with who raised each and why, and
-// the calls of notify-owner agents and jobs made themselves.
+// those the dispatcher sent or withheld, with who raised each and why, those
+// it sent that did not go out (failed), and the calls of notify-owner
+// agents and jobs made themselves.
 func noticesCmd(ctx context.Context, c *api.Client, flags map[string][]string, w io.Writer) error {
 	last := one(flags, "last", "20")
 	var all []api.Record
@@ -140,11 +141,15 @@ func noticeLine(r api.Record) string {
 		_ = json.Unmarshal(r.Data, &m)
 		return fmt.Sprintf("%s  replaced  the notice of %s: its words held %s", when, m["event"], m["why"])
 	}
-	var g notice.Given
-	_ = json.Unmarshal(r.Data, &g)
+	var f notice.Failed
+	_ = json.Unmarshal(r.Data, &f)
+	g := f.Given
 	word := "sent    "
-	if r.Type == notice.TypeWithheld {
+	switch r.Type {
+	case notice.TypeWithheld:
 		word = "withheld"
+	case notice.TypeFailed:
+		word = "failed  "
 	}
 	why := g.About
 	if b := g.Because; b != nil {
@@ -165,6 +170,22 @@ func noticeLine(r api.Record) string {
 	}
 	if len(g.Sessions) > 1 {
 		line += fmt.Sprintf(" (%d sessions)", len(g.Sessions))
+	}
+	if len(g.Carries) > 0 {
+		line += fmt.Sprintf(" (naming %d earlier that did not go out)", len(g.Carries))
+	}
+	if r.Type == notice.TypeFailed {
+		how := fmt.Sprintf("did not go out after %d attempts", f.Attempts)
+		if f.Attempts == 1 {
+			how = "did not go out after 1 attempt"
+		}
+		if f.Why != "" {
+			how += ": " + oneLine(f.Why, 160)
+		}
+		if f.MayHaveGone {
+			how += "; it may have gone, killed while it ran"
+		}
+		line += " (" + how + ")"
 	}
 	return line
 }

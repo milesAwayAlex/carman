@@ -201,7 +201,7 @@ func (w *wtx) finished(r dispatch.Record) error {
 		}
 		if retried < spec.Retries {
 			spec.ID = id
-			wait := dispatch.RetryWait(spec, w.now)
+			wait := dispatch.RetryWait(spec, w.now, retried)
 			tr.Wait = &wait
 			_, err = w.exec(`UPDATE tasks SET state = 'waiting', attempt = $2, starting_by = NULL, wake = NULL,
 				wait = $3, wait_type = $4, wait_subject = $5, wait_deadline = $6, wait_after = $7,

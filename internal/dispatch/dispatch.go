@@ -95,6 +95,11 @@ type TaskSpec struct {
 	// RetryAfter is how long the task waits before it is tried again:
 	// required, positive, with Retries.
 	RetryAfter time.Duration `json:"retry_after,omitempty"`
+	// RetryDoubles doubles the wait at each retry: RetryAfter before the
+	// second attempt, twice that before the third, and so on, so that a
+	// few retries outlast an outage of an hour (a notice: ADR
+	// new-lost-notice) without trying every few minutes.
+	RetryDoubles bool `json:"retry_doubles,omitempty"`
 }
 
 // MaxRetries bounds TaskSpec.Retries.
@@ -447,9 +452,14 @@ const (
 // it, or such an event sooner.
 const TypeRetry = "task.retry"
 
-// RetryWait is what a task whose attempt failed waits for, from now.
-func RetryWait(t TaskSpec, now time.Time) Wait {
-	return Wait{Type: TypeRetry, Subject: t.ID, Deadline: now.Add(t.RetryAfter)}
+// RetryWait is what a task whose attempt failed waits for, from now,
+// retried times already tried again.
+func RetryWait(t TaskSpec, now time.Time, retried int) Wait {
+	wait := t.RetryAfter
+	if t.RetryDoubles {
+		wait <<= min(max(retried, 0), MaxRetries)
+	}
+	return Wait{Type: TypeRetry, Subject: t.ID, Deadline: now.Add(wait)}
 }
 
 // Source is the source of the dispatcher's own events.

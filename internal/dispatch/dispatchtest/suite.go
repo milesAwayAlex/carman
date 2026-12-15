@@ -617,8 +617,8 @@ func testAfterLapses(t *testing.T, f Factory) {
 }
 
 // testRetry: a task given retries is tried again after a failed attempt,
-// RetryAfter later, as a woken attempt, until they are spent; one that then
-// succeeds is done. An overrun is not tried again, nor an attempt whose
+// RetryAfter later (twice as long at each retry, where it doubles), as a
+// woken attempt, until they are spent; one that then succeeds is done. An overrun is not tried again, nor an attempt whose
 // work may be done though it failed; a spec that asks for retries without a
 // wait, or too many, is refused.
 func testRetry(t *testing.T, f Factory) {
@@ -678,6 +678,31 @@ func testRetry(t *testing.T, f Factory) {
 	e.waitEvent(d, tid(dispatch.TypeStarted, "again", attempt("again", 2)), react)
 	e.finish(d, attempt("again", 2), dispatch.OutcomeDone, nil)
 	e.waitState(d, "again", dispatch.Done)
+
+	// One whose wait doubles (a notice, ADR new-lost-notice) waits
+	// RetryAfter before its second attempt and twice that before its third.
+	s = spec("doubling", 0)
+	s.Retries, s.RetryAfter, s.RetryDoubles = 2, time.Second, true
+	e.submit(d, s)
+	for n := 1; n <= 2; n++ {
+		e.waitEvent(d, tid(dispatch.TypeStarted, "doubling", attempt("doubling", n)), react)
+		e.finish(d, attempt("doubling", n), dispatch.OutcomeFailed, nil)
+		r := e.waitEvent(d, tid(dispatch.TypeRetrying, "doubling", attempt("doubling", n)), react)
+		var tr dispatch.Transition
+		if err := json.Unmarshal(r.Data, &tr); err != nil || tr.Wait == nil {
+			t.Fatalf("task.retrying %s: %s", attempt("doubling", n), r.Data)
+		}
+		want := time.Duration(n) * time.Second
+		if got := tr.Wait.Deadline.Sub(r.Time); got < want-clockSkew || got > want+clockSkew {
+			t.Errorf("retry %d waits %s, want %s", n, got, want)
+		}
+		next := e.waitEvent(d, tid(dispatch.TypeStarted, "doubling", attempt("doubling", n+1)), react)
+		if gap := next.Time.Sub(r.Time); gap < want-clockSkew {
+			t.Errorf("attempt %d started %s after attempt %d failed, before its doubled wait %s", n+1, gap, n, want)
+		}
+	}
+	e.finish(d, attempt("doubling", 3), dispatch.OutcomeDone, nil)
+	e.waitState(d, "doubling", dispatch.Done)
 
 	// A failed attempt whose work may be done all the same (its command
 	// exited 0 past its Job's deadline: a notice that went out) is not

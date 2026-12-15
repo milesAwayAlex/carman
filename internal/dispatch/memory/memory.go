@@ -343,7 +343,7 @@ func (d *Dispatcher) finished(r dispatch.Record) {
 		d.transition(dispatch.TypeWaiting, t.spec.ID, name, dispatch.Transition{Attempt: name, Event: r.ID, Wait: &w})
 	default:
 		if t.retried < t.spec.Retries && !f.MayHaveWorked && !f.Refused {
-			w := dispatch.RetryWait(t.spec, time.Now())
+			w := dispatch.RetryWait(t.spec, time.Now(), t.retried)
 			t.retried++
 			t.state = dispatch.Waiting
 			t.wait = &w

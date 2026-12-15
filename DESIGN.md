@@ -75,7 +75,7 @@ clock ─────────────┘       │                      
 | Component | Responsibility | State |
 |---|---|---|
 | **Memory service** | Section 6 | Built |
-| **Dispatcher** | Keeps a durable log of events; turns events into tasks; starts work, routes later events to the task waiting for them, and records what did not happen (an overrun, a missed deadline or tick); decides what runs now. Its state is in tables of its own in a Postgres database it owns (ADR 0039). It runs as a service on the cluster: it starts a task as a Job made from the job template of the CronJob its class names, and records the end of every Job in its namespace, whoever started it (ADR 0042). It starts work on schedules by time of day from the values, expects a Job at each tick of the CronJobs it does not start and records a tick without one, tells the owner of what failed or did not happen through a task of class `notify` (withheld until switched on; a failed attempt of it is tried again three times, two minutes apart, so that a notice outlasts the egress proxy's restart: a task's `retries`, ADR 0125), and keeps readings of the account's usage, for each model its agents use, and each routine run's cost (ADR 0043, 0052). It carries messages between sessions, agents and the owner as events in its log, delivered into a running session by the harness's hooks and starting a session that is not running again as its agent (ADR 0045) | Built and running on the local cluster (`cmd/dispatcher`, `internal/dispatch`); schedules the usage reading, and the dreamer, the backup, the warm job and agents where their values say (ADR 0059); notices withheld; admission rule built, off |
+| **Dispatcher** | Keeps a durable log of events; turns events into tasks; starts work, routes later events to the task waiting for them, and records what did not happen (an overrun, a missed deadline or tick); decides what runs now. Its state is in tables of its own in a Postgres database it owns (ADR 0039). It runs as a service on the cluster: it starts a task as a Job made from the job template of the CronJob its class names, and records the end of every Job in its namespace, whoever started it (ADR 0042). It starts work on schedules by time of day from the values, expects a Job at each tick of the CronJobs it does not start and records a tick without one, tells the owner of what failed or did not happen through a task of class `notify` (withheld until switched on; a failed attempt of it is tried again five times, two minutes after and each wait twice the last, so that a notice outlasts an outage of an hour of the way to the owner: a task's `retries` and `retry_doubles`, ADR 0125, new-lost-notice; one that still fails is recorded as `notice.failed` and named in the next notice that goes), and keeps readings of the account's usage, for each model its agents use, and each routine run's cost (ADR 0043, 0052). It carries messages between sessions, agents and the owner as events in its log, delivered into a running session by the harness's hooks and starting a session that is not running again as its agent (ADR 0045) | Built and running on the local cluster (`cmd/dispatcher`, `internal/dispatch`); schedules the usage reading, and the dreamer, the backup, the warm job and agents where their values say (ADR 0059); notices withheld; admission rule built, off |
 | **Task ledger** | One row per task: trigger, state, what it is waiting for, session ID, branch, cost, verifier result, handoff note. State, waits and attempts are the dispatcher's tasks table; the rest is to come | Partly built, in the dispatcher |
 | **Worker** | One pod per task. Runs the agent, then the verifier, then records the episode | Proposed |
 | **Verifier** | A check separate from the agent's own claim. On failure the task continues with the result | Proposed |
@@ -167,6 +167,20 @@ for a session of a task another session made (the session the pod
 token's labels name), the notice goes to that maker as a message, and
 nothing to the owner; otherwise, or where the dispatcher cannot say, the
 command runs as before. `notice.*` is the dispatcher's to write.
+A notice the dispatcher hands on that does not go out is not lost
+silently (ADR new-lost-notice, proposed): its task's command bounds the
+pod's setup and the installation's command within its Job's deadline,
+the wrapper saying of a command it cut whether the notice went (a way
+written: exit 0) or not (75), so an attempt that hangs ends on its own
+and is tried again (one the deadline kills may have sent, and is not);
+its task is tried for about an hour, the wait doubling from two minutes.
+One that still fails is recorded as `notice.failed`, with the notice,
+its attempts and why, listed as `failed` by `dispatcher notices`, and
+named once, at the end of the next notice the dispatcher hands on (its
+`notice.sent` says which, `carries_unsent`), or, where none comes within
+15 minutes, of a notice of its own; only one notice at a time carries
+them, and they are forgotten once its task is done. The notice itself is
+never handed on again.
 A failed Job of a schedule (a CronJob's, or a scheduled task of the
 dispatcher's) is told only when the same schedule's or CronJob's run
 before failed too, or started more than six hours before (and a quarter
