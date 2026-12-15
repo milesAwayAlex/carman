@@ -21,8 +21,13 @@
 # stand-in); an item on that tier is started by the queue on its model,
 # runs on Codex and is done with the first line of its answer, one whose
 # run runs a command too, and one whose run is cut short is failed and
-# not taken again. An item held on its own provider's windows is slice
-# C6's: not yet.
+# not taken again. An item is held on its own provider's windows, each
+# way (slice C6; the stand-in keeps Codex's standing apart): with the
+# first provider refusing the queue's model, an item on it waits, said so,
+# and one on the Codex tier runs and is done; with Codex's plan at its
+# limit (read by the usage reading's pod at the plan's usage path) and the
+# first provider answering again, a Codex item waits, said so, and the
+# first provider's runs and is done.
 set -euo pipefail
 . "$(dirname "$0")/harness.sh"
 harness_side claude codex
@@ -40,7 +45,12 @@ step() { echo "ok: $*"; }
 
 tiers=''
 [ "$HARNESS" != codex ] || tiers='tiers:
-  work-codex: {model: gpt-5.6-luna, effort: low, harness: codex}'
+  work-codex: {model: gpt-5.6-luna, effort: low, harness: codex}
+usage:
+  enabled: true
+  schedule: "0 0 1 1 *"
+  model: claude-haiku-5-5
+  skipModels: [claude-sonnet-5-5, claude-opus-5-5, claude-fable-5-2]'
 values="$(mktemp)"
 cat > "$values" <<YAML
 $tiers
@@ -128,7 +138,63 @@ stand-in: use Bash {"command":"kill -9 $PPID"}' --tier work-codex >/dev/null
     [ "$(owner log --type queue.started --last 20 | grep -c '"item":"work-3"')" = 1 ] || die "a failed item was started again"
     step "an item on Codex whose run was cut short is failed and was not taken again: $(list | grep -E 'work-3 +failed' | sed 's/^ *//' | cut -c1-140)"
     harness_part "$part" pass
-    harness_part 'an item held on its own provider'\''s windows, each way (C6)' 'not yet'
+
+    part='an item held on its own provider'\''s windows, each way (C6)'
+    # The usage reading's pod, which alone is answered the plan's standing.
+    "${kube[@]}" apply -f - >/dev/null <<YAML
+apiVersion: v1
+kind: Pod
+metadata:
+  name: ${pre}reader
+  labels: {made-by/place: "${DISPATCHER_PLACE:-host}", trial: "$name", app: "${pre}reader", agent: "usage"}
+spec:
+  containers:
+    - name: main
+      image: $image
+      command: ["sleep", "3600"]
+      resources: {requests: {cpu: 10m, memory: 16Mi}, limits: {memory: 64Mi}}
+      env:
+        - {name: HTTPS_PROXY, value: "http://${pre}egress:3128"}
+        - {name: EGRESS_CA, value: /etc/agent/egress/ca.crt}
+      volumeMounts: [{name: ca, mountPath: /etc/agent/egress, readOnly: true}]
+  volumes:
+    - name: ca
+      configMap: {name: ${pre}egress-ca}
+YAML
+    "${kube[@]}" wait --for=condition=ready "pod/${pre}reader" --timeout=120s >/dev/null
+    sleep 2
+    readings() { owner log --type usage.observed --last 30 2>/dev/null || true; }
+    # One way: the first provider refuses the queue's model; Codex's plan,
+    # its standing apart from then on, has room.
+    standing '{"provider":"codex","status":"allowed","windows":{"5h":{"utilization":0.1,"reset_in":9000},"7d":{"utilization":0.1,"reset_in":300000}}}'
+    standing '{"status":"rejected","windows":{"7d":{"utilization":1,"reset_in":86400,"status":"rejected"}}}'
+    "${kube[@]}" exec "${pre}caller" -- dispatcher ready -- dispatcher stand-in ask --model claude-haiku-5-5 >/dev/null 2>&1 || true
+    for _ in $(seq 30); do readings | grep -v '"provider"' | grepq '"model":"claude-haiku-5-5".*rejected' && break; sleep 2; done
+    owner priority add work 'Say what four and four make.' >/dev/null
+    owner priority add work 'Say what five and five make.' --tier work-codex >/dev/null
+    await 'work-5 +done .*by the queue: ok' 80
+    out="$(list)"
+    grep -qE 'work-4 +waiting' <<<"$out" && grep -q 'held: claude-haiku-5-5 is refused' <<<"$out" || die "the first provider's item is not held for its model, with the reason:
+$out"
+    step "with the first provider refusing the queue's model, its item waits ($(grep -A1 -E 'work-4 +waiting' <<<"$out" | tail -1 | sed 's/^ *//' | cut -c1-110)) and the Codex item ran and is done"
+
+    # The other: Codex's plan at its limit, read at its usage path; the
+    # first provider answers again.
+    standing '{"provider":"codex","status":"rejected","windows":{"5h":{"utilization":1,"reset_in":3600,"status":"rejected"}}}'
+    said="$("${kube[@]}" exec "${pre}reader" -- dispatcher reading --codex 2>&1 || true)"
+    grep -qF 'LIMIT REACHED' <<<"$said" || die "the reading pod did not read Codex's plan at its limit: $said"
+    for _ in $(seq 30); do readings | grep -F '"provider":"codex"' | tail -1 | grepq -F '"refused"' && break; sleep 2; done
+    owner priority add work 'Say what six and six make.' --tier work-codex >/dev/null
+    standing '{"status":"allowed","windows":{"7d":{"utilization":0.2,"reset_in":86400,"status":"allowed"}}}'
+    "${kube[@]}" exec "${pre}caller" -- dispatcher stand-in ask --model claude-haiku-5-5 >/dev/null
+    await 'work-4 +done .*by the queue: ok' 80
+    out="$(list)"
+    grep -qE 'work-6 +waiting' <<<"$out" && grep -q "held: on Codex's plan, the plan's limit (five_hour) is reached" <<<"$out" || die "the Codex item is not held on Codex's plan, with the reason:
+$out"
+    models="$(owner log --type queue.started --last 20 | sed -n 's/.*"item":"\([^"]*\)".*"model":"\([^"]*\)".*/\1=\2/p' | grep -E '^work-[456]=' | tr '\n' ' ')"
+    [ "$models" = "work-5=gpt-5.6-luna work-4=claude-haiku-5-5 " ] || die "the queue started: $models"
+    step "with Codex's plan at its limit and the first provider answering, the Codex item waits ($(grep -A1 -E 'work-6 +waiting' <<<"$out" | tail -1 | sed 's/^ *//' | cut -c1-110)) and the first provider's ran and is done"
+    harness_part "$part" pass
     list
     echo "the queue runs Codex items in the trial $name. Take it down with: scripts/trial.sh $context down"
     harness_end

@@ -859,3 +859,68 @@ func TestR10M8CodexHeadRoomEach(t *testing.T) {
 		t.Errorf("the pod's turn after: %d %s", code, body)
 	}
 }
+
+// TestR7M8CodexPlanUsageIsAReading: the plan's standing the reading job
+// asks is recorded as a reading of the plan, of no model and of the
+// account's label (ADR 0148, slice C6); a limit reached is a refusal of the
+// plan's until the fullest window's reset; nothing is recorded of an
+// answer that says no window.
+func TestR7M8CodexPlanUsageIsAReading(t *testing.T) {
+	got := make(chan codexSeen, 8)
+	ledger := &Ledger{Idle: time.Minute, Longest: time.Hour}
+	obs := &Observer{Every: time.Hour}
+	front := codexFor(t, plan(t, got), ledger, func(c *Codex) {
+		c.ReadingAgent = "usage-reading"
+		c.Sure = func(ctx context.Context, ip string) (message.Caller, bool) { return c.Identify(ctx, ip) }
+		c.Observer = obs
+	})
+	for i := 0; i < 2; i++ {
+		code, _, _ := codexAsk(t, front, http.MethodGet, "/backend-api/wham/usage", "10.0.0.3", nil, "")
+		<-got
+		if code != 200 {
+			t.Fatalf("the plan's standing: %d", code)
+		}
+	}
+	rs := obs.Take()
+	if len(rs) != 2 {
+		t.Fatalf("each reading of the plan's standing is recorded: %+v", rs)
+	}
+	r := rs[0]
+	if r.Model != "" || r.Provider != ProviderCodex || r.Account != "plan" || r.Agent != "usage-reading" || r.Refused != nil || r.Code != 0 ||
+		r.Info.Status != "allowed" || r.Info.Windows["five_hour"].Utilization != 0.12 || r.Info.Windows["five_hour"].ResetsAt != 1765000000 {
+		t.Errorf("the reading: %+v", r)
+	}
+	// Another pod is refused it, and nothing is read.
+	code, _, _ := codexAsk(t, front, http.MethodGet, "/backend-api/wham/usage", "10.0.0.1", nil, "")
+	if code != 403 || len(obs.Take()) != 0 {
+		t.Errorf("another pod asked the plan's standing: %d", code)
+	}
+
+	li, refusal, ok := CodexUsageStanding(json.RawMessage(`{"allowed":false,"limit_reached":true,
+		"primary_window":{"used_percent":100,"limit_window_seconds":18000,"reset_at":1765000000},
+		"secondary_window":{"used_percent":64,"limit_window_seconds":604800,"reset_at":1765500000}}`))
+	if !ok || li.Status != "rejected" || refusal == nil || refusal.Limit != "five_hour" || refusal.ResetsAt != 1765000000 ||
+		li.Windows["seven_day"].Utilization != 0.64 {
+		t.Errorf("a limit reached: %+v %+v", li, refusal)
+	}
+	// A week spent leaves its five hours full too: held until the later reset.
+	li, refusal, ok = CodexUsageStanding(json.RawMessage(`{"allowed":false,"limit_reached":true,
+		"primary_window":{"used_percent":100,"limit_window_seconds":18000,"reset_at":1765000000},
+		"secondary_window":{"used_percent":100,"limit_window_seconds":604800,"reset_at":1765500000}}`))
+	if !ok || refusal == nil || refusal.Limit != "seven_day" || refusal.ResetsAt != 1765500000 {
+		t.Errorf("both windows full: %+v", refusal)
+	}
+	// A reset said only in seconds from now.
+	at := time.Unix(1765000000, 0)
+	li, _, _ = codexUsageStanding(json.RawMessage(`{"allowed":true,"limit_reached":false,"primary_window":{"used_percent":5,"limit_window_seconds":18000,"reset_after_seconds":600}}`), func() time.Time { return at })
+	if li.Windows["five_hour"].ResetsAt != 1765000600 {
+		t.Errorf("a reset in seconds from now: %+v", li)
+	}
+	li, refusal, ok = CodexUsageStanding(json.RawMessage(`{"allowed":true,"limit_reached":false,"secondary_window":{"used_percent":7,"limit_window_seconds":2592000,"reset_at":1}}`))
+	if !ok || refusal != nil || li.Windows["43200_minutes"].Utilization != 0.07 {
+		t.Errorf("a window of another length: %+v", li)
+	}
+	if _, _, ok := CodexUsageStanding(json.RawMessage(`{"allowed":true,"limit_reached":false}`)); ok {
+		t.Error("a standing with no window was taken")
+	}
+}

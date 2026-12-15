@@ -22,14 +22,27 @@
 # hooks, no memory, no tools, no MCP servers, no skills, in an empty
 # directory, keeping no session. The chart gives the pod no memory either.
 #
+# With USAGE_CODEX (egress.codex on; ADR 0148, slice C6), Codex's plan
+# is read too, each run: its usage path asked through the proxy, whose
+# meter answers this job's pods alone and records the answer as a reading
+# of the plan (provider codex), with no harness and no model.
+#
 # From the environment: the harness's model credential, DISPATCHER_URL, the
 # pod's token for the dispatcher, and USAGE_MODELS (MODEL=HOURS,...: each
 # model and how many hours apart it is read).
 set -eu
 . /usr/local/lib/agent-env
 agent_setup || exit 1
+codex=""
+if [ -n "${USAGE_CODEX:-}" ]; then
+    if dispatcher reading --codex; then codex=read; else codex=failed; fi
+fi
 due="$(dispatcher reading --due --accounts)"
-[ -n "$due" ] || { echo "no model is due for a reading this hour"; exit 0; }
+if [ -z "$due" ]; then
+    echo "no model is due for a reading this hour"
+    [ "$codex" != failed ] || { echo "no reading of: Codex's plan" >&2; exit 1; }
+    exit 0
+fi
 bare="$(mktemp -d)"
 trap 'rm -rf "$bare"' EXIT
 harness() {
@@ -55,5 +68,7 @@ for entry in $due; do
         failed="$failed $model${account:+@$account}"
     fi
 done
+[ "$codex" != failed ] || failed="$failed Codex's-plan"
+[ "$codex" != read ] || taken=$((taken + 1))
 [ -z "$failed" ] || echo "no reading of:$failed" >&2
 [ "$taken" -gt 0 ]

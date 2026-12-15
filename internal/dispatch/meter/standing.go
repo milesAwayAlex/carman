@@ -36,9 +36,9 @@ type Reading struct {
 	Code int  `json:"code,omitempty"`
 	Over bool `json:"over,omitempty"`
 	// Provider is the provider whose plan it is a reading of, where it is
-	// not the first one (ProviderCodex). The first provider's say none, and
-	// what plans for the first provider reads none of the others' (ADR
-	// 0148: planning per provider is a later slice).
+	// not the first one (ProviderCodex). The first provider's say none;
+	// what plans reads each provider's readings for its own work alone
+	// (ADR 0148, slice C6).
 	Provider string `json:"provider,omitempty"`
 }
 
@@ -297,6 +297,28 @@ func (o *Observer) ObserveCodex(account, model, agent string, code int, li Limit
 	return true
 }
 
+// ObserveCodexPlan is a reading of the plan's standing from its usage path
+// (CodexUsageStanding), which the reading job asks and no model answers:
+// of no model, and recorded each time it is asked (the job asks it once an
+// hour). A limit reached is a refusal of the plan's, not an answer past
+// it: Code is none, as no answer of a model was read.
+func (o *Observer) ObserveCodexPlan(account, agent string, li LimitInfo, refusal *Refusal) bool {
+	if o == nil {
+		return false
+	}
+	now := o.now()
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.pending = append(o.pending, Reading{Info: li, Agent: agent, Account: account, Seen: now, Refused: refusal, Provider: ProviderCodex})
+	if o.wake != nil {
+		select {
+		case o.wake <- struct{}{}:
+		default:
+		}
+	}
+	return true
+}
+
 // Take returns the readings kept since the last Take.
 func (o *Observer) Take() []Reading {
 	if o == nil {
@@ -376,10 +398,9 @@ func modelIn(b []byte) string {
 }
 
 // OfProvider is the provider a usage.observed or model.usage record's data
-// names: none for the first provider's. What plans for the first provider
-// reads only records that name none (ADR 0148: planning per provider is
-// slice C6, and until then the second provider's standing moves nothing
-// of the first's).
+// names: none for the first provider's. What plans reads each provider's
+// records for its own work alone (ADR 0148, slice C6): the first
+// provider's standing holds no work on another, and the reverse.
 func OfProvider(data []byte) string {
 	if !bytes.Contains(data, []byte(`"provider"`)) {
 		return ""
@@ -391,26 +412,31 @@ func OfProvider(data []byte) string {
 	return d.Provider
 }
 
-// LastOfFirst is the last n of the first provider's records, read by
-// fetch (the last so many of a type, oldest first), with data their data:
-// where the second provider's records take places among the last n, more
-// are read, up to eight times as many, so that they do not push the first
+// LastOfFirst is LastOf the first provider.
+func LastOfFirst[R any](n int, fetch func(int) ([]R, error), data func(R) []byte) ([]R, error) {
+	return LastOf("", n, fetch, data)
+}
+
+// LastOf is the last n of one provider's records ("" the first's), read
+// by fetch (the last so many of a type, oldest first), with data their
+// data: where another provider's records take places among the last n,
+// more are read, up to eight times as many, so that they do not push this
 // provider's out of what is looked back over. Where there are none, it
 // reads what fetch(n) reads, once.
-func LastOfFirst[R any](n int, fetch func(int) ([]R, error), data func(R) []byte) ([]R, error) {
+func LastOf[R any](provider string, n int, fetch func(int) ([]R, error), data func(R) []byte) ([]R, error) {
 	for asked := n; ; asked *= 2 {
 		rs, err := fetch(asked)
 		if err != nil {
 			return nil, err
 		}
-		first := make([]R, 0, len(rs))
+		mine := make([]R, 0, len(rs))
 		for _, r := range rs {
-			if OfProvider(data(r)) == "" {
-				first = append(first, r)
+			if OfProvider(data(r)) == provider {
+				mine = append(mine, r)
 			}
 		}
-		if len(first) >= n || len(rs) < asked || asked >= 8*n {
-			return first[max(0, len(first)-n):], nil
+		if len(mine) >= n || len(rs) < asked || asked >= 8*n {
+			return mine[max(0, len(mine)-n):], nil
 		}
 	}
 }

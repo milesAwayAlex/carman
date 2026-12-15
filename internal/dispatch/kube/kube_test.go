@@ -519,6 +519,54 @@ func TestR7ClassModels(t *testing.T) {
 	}
 }
 
+// TestR7M8ClassTier: the tier a task's first attempt is asked for, by
+// which what plans knows whose windows hold it (ADR 0148, slice C6): its
+// payload's TASK_TIER, none for a TASK_MODEL, a routine's own ladder's
+// tier, else its class's ladder as written, else its class's tier.
+func TestR7M8ClassTier(t *testing.T) {
+	f, c := newFakeAPI(t)
+	cj := cronJob("job")
+	ct := dig(cj, "spec", "jobTemplate", "spec", "template", "spec", "containers").([]any)[0].(map[string]any)
+	ct["args"] = []any{"tidy-up"}
+	ct["env"] = append(ct["env"].([]any), map[string]any{"name": "CMEM_ROUTINE_MODELS", "value": "gpt-5.6-luna,claude-haiku-5-5"},
+		map[string]any{"name": "CMEM_ROUTINE_LADDER", "value": "work-codex,claude-haiku-5-5"},
+		map[string]any{"name": "AGENT_TIER", "value": "work-codex"},
+		map[string]any{"name": "CMEM_ROUTINE_MODELS_DISTILL", "value": "claude-haiku-5-5"},
+		map[string]any{"name": "AGENT_TIER_DISTILL", "value": "work"})
+	f.cronjobs["job"] = cj
+	plain := cronJob("plain")
+	ct = dig(plain, "spec", "jobTemplate", "spec", "template", "spec", "containers").([]any)[0].(map[string]any)
+	ct["env"] = append(ct["env"].([]any), map[string]any{"name": "AGENT_TIER", "value": "work"})
+	f.cronjobs["plain"] = plain
+	s := &Starter{Client: c}
+	ctx := context.Background()
+	for _, tc := range []struct{ class, payload, want string }{
+		{"job", "", "work-codex"},
+		{"job", `{"args":["distill"]}`, "work-codex"},
+		{"job", `{"env":{"TASK_TIER":"hard"}}`, "hard"},
+		{"job", `{"env":{"TASK_MODEL":"claude-opus-5-5"}}`, ""},
+		{"job", `{"env":{"TASK_MESSAGE":"m1"}}`, "work-codex"},
+		{"plain", "", "work"},
+	} {
+		got, err := s.Tier(ctx, dispatch.TaskSpec{Class: tc.class, Payload: json.RawMessage(tc.payload)})
+		if err != nil || got != tc.want {
+			t.Errorf("%s %s: %q, %v; want %q", tc.class, tc.payload, got, err, tc.want)
+		}
+	}
+	own := cronJob("own")
+	ct = dig(own, "spec", "jobTemplate", "spec", "template", "spec", "containers").([]any)[0].(map[string]any)
+	ct["args"] = []any{"distill"}
+	ct["env"] = append(ct["env"].([]any), map[string]any{"name": "CMEM_ROUTINE_LADDER", "value": "work-codex"},
+		map[string]any{"name": "CMEM_ROUTINE_MODELS_DISTILL", "value": "claude-haiku-5-5"}, map[string]any{"name": "AGENT_TIER_DISTILL", "value": "work"})
+	f.cronjobs["own"] = own
+	if got, err := s.Tier(ctx, dispatch.TaskSpec{Class: "own"}); err != nil || got != "work" {
+		t.Errorf("a routine with a ladder of its own: %q, %v", got, err)
+	}
+	if _, err := s.Tier(ctx, dispatch.TaskSpec{Class: "nothing"}); err == nil {
+		t.Error("a class with no CronJob has a tier")
+	}
+}
+
 // TestR6SelectorKeepsTrialsApart: with a selector, a dispatcher records the
 // ends of its own Jobs only, and starts nothing from another's CronJob.
 func TestR6SelectorKeepsTrialsApart(t *testing.T) {

@@ -379,7 +379,11 @@ func (r Rate) Line() string {
 	if r.PerPoint > 0 {
 		price = fmt.Sprintf("$%.2f a point, a whole window $%.0f", r.PerPoint, 100*r.PerPoint)
 	}
-	s := fmt.Sprintf("  %s %s: %s (%.0f points over %d pieces since %s, confidence %s", r.Account, w, price, r.Points, r.Pieces,
+	account := r.Account
+	if r.Provider != "" {
+		account = r.Provider + " account " + r.Account
+	}
+	s := fmt.Sprintf("  %s %s: %s (%.0f points over %d pieces since %s, confidence %s", account, w, price, r.Points, r.Pieces,
 		r.Since.UTC().Format("01-02"), r.Confidence)
 	if r.Spread > 0 {
 		s += fmt.Sprintf(", pieces within %.0f%%", r.Spread*100)

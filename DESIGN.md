@@ -652,21 +652,51 @@ answered and with `provider: codex` on the `model.usage` record. The
 standing headers (`x-codex-primary-*`, `x-codex-secondary-*`: used percent,
 window's minutes, reset) are `usage.observed` readings with the provider
 and the account's label, a window named by its length (300 minutes
-`five_hour`, 10 080 `seven_day`, another `N_minutes`). What plans for the
-first provider (the plan, the limits, the accounts, the bindings, the
-standing `dispatch status` prints) reads none of the second's records until
-planning per provider (slice C6), and reads further back where they take
-places among the last it reads (`meter.LastOfFirst`); budgets, task budgets and the meter for
-trials count both. The meter for trials hands requests under
+`five_hour`, 10 080 `seven_day`, another `N_minutes`). What plans reckons
+per provider (slice C6, below), each reading only its own provider's
+records and further back where the other's take places among the last it
+reads (`meter.LastOf`); what places sessions on accounts and switches
+them, the room a window leaves (`usage.room`) and the standing `dispatch
+status` prints read the first provider's alone; budgets, task budgets and
+the meter for trials count both. The meter for trials hands requests under
 `/backend-api/` to the second provider, under the same trial limits. A
 model of the second provider is priced by the installation's own price
 table, else as the dearest it names of that provider, else the dearest
 known (`limits.PriceOfProvider`).
 
+### Planning per provider (ADR 0148, slice C6)
+
+Codex's plan is read with no model: with `egress.codex` the usage
+reading's job (`USAGE_CODEX`) asks the plan's usage path through the
+proxy each run (`dispatcher reading --codex`), which the meter answers to
+that job's pods alone (`METER_READING_AGENT`, now given wherever the usage
+reading and Codex are both on) and records as a reading of the plan
+(`usage.observed`, `provider: codex`, the account's label, no model; a
+limit reached is the plan's refusal until the fullest window's reset).
+What plans reckons each provider on its own readings: work whose first
+attempt is on a tier of the second harness (an item's tier, a task's
+`TASK_TIER`, else its class's ladder as written, `CMEM_ROUTINE_LADDER`,
+else its entry's tier) is held by the queue (`holdSecond`) and the
+admission rule (`providerRule`) on Codex's account alone, and every other
+item and task on the first provider's alone, so that one provider's week
+spent holds nothing of the other's. The rules are the same arithmetic (the
+week against its line, the five-hour window at the plan's ceiling, a
+refusal); Codex's refusals are its plan's, of every model, and its one
+account (named `codex` where the installation gives no label) is always
+the one held, so nothing is chosen or switched. `dispatcher plan` adds
+Codex's account below the first provider's (its standing, room, the days
+ahead and what a reset leaves; the priorities' shares divide its room
+too; `budget.plan` stays the first provider's advice), and `dispatcher
+limits` prices a point of Codex's windows on its own readings and use
+(`limits.rate` with `provider`); the strongest model's pace is the first
+provider's. The stand-in keeps Codex's standing apart once one is set for
+it (`"provider": "codex"`), so a trial can hold each provider's work alone
+(`check-queue.sh`, `check-reading.sh`, Codex columns).
+
 ### Two harnesses at parity (ADR 0148, proposed)
 
 A design and a plan of slices; slices A1, A2 (the matrix's runner), B1,
-B2, B3a and B4 are built (below), and `cmem hook codex` (A6, beside cmem's Claude Code
+B2, B3a, B4 and C6 (above) are built (below), and `cmem hook codex` (A6, beside cmem's Claude Code
 hook). The harness is a property
 of a tier (`tiers.NAME.harness`: `claude` where unset, or `codex`), so
 that every place that takes a tier's name (an agent's model, a ladder's

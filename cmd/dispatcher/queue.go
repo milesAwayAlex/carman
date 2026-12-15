@@ -68,6 +68,9 @@ type queueConfig struct {
 	// is then its tier's model, and its tier and effort are kept here.
 	modelTier, modelEffort         string
 	strongestTier, strongestEffort string
+	// tiers are the installation's, each naming its harness, by which an
+	// item is held on its provider's windows.
+	tiers modeltier.Set
 }
 
 func parseQueue(raw string, tiers modeltier.Set) (queueConfig, bool, error) {
@@ -96,6 +99,7 @@ func parseQueue(raw string, tiers modeltier.Set) (queueConfig, bool, error) {
 	if !budget.Efforts[c.StrongestEffort] {
 		return c, false, errors.New("DISPATCHER_QUEUE: strongestEffort is low, medium, high, xhigh or max")
 	}
+	c.tiers = tiers
 	c.Model, c.modelEffort, c.modelTier = tiers.Resolve(c.Model)
 	c.Strongest, c.strongestEffort, c.strongestTier = tiers.Resolve(c.Strongest)
 	if c.Model != "" && c.Model == c.Strongest {
@@ -129,8 +133,12 @@ type queueRunner struct {
 	// is what became of a message.
 	send   func(ctx context.Context, id, to, body string, o message.SendOptions) error
 	status func(ctx context.Context, id string) (message.Status, error)
-	// hold says whether work on a model waits for usage, and why.
-	hold func(ctx context.Context, model string) (bool, string)
+	// hold says whether work on a model of the first provider waits for
+	// usage, and why; holdSecond the same of work on a tier of the second
+	// (Codex's), judged on that provider's windows alone (ADR 0148, slice
+	// C6). With no holdSecond, such work waits for nothing of usage.
+	hold       func(ctx context.Context, model string) (bool, string)
+	holdSecond func(ctx context.Context, model string) (bool, string)
 	// task is the lifecycle task made of an item's message, where the
 	// agent it was sent to runs sessions (ADR 0099), and whether it is
 	// stalled; nil where no agent does. cancel cancels such a task.
@@ -396,7 +404,7 @@ func (q *queueRunner) Pass(ctx context.Context) error {
 				continue
 			}
 			model := q.model(it)
-			if held, _ := q.hold(ctx, model); held {
+			if held, _ := q.held(ctx, it); held {
 				continue // the next may not need what this one waits for
 			}
 			if err := q.start(ctx, it, model); err != nil {
@@ -463,10 +471,32 @@ func (q *queueRunner) Held(ctx context.Context, it budget.Item) string {
 	if why := q.unsent(it); why != "" {
 		return why
 	}
-	if held, why := q.hold(ctx, q.model(it)); held {
+	if held, why := q.held(ctx, it); held {
 		return why
 	}
 	return ""
+}
+
+// provider is the provider whose windows hold an item: its tier's
+// harness's (ADR 0148, slice C6).
+func (q *queueRunner) provider(it budget.Item) string {
+	return providerOfTier(q.cfg.tiers, q.tier(it))
+}
+
+// held says whether an item waits for usage, and why: on its own
+// provider's windows, and on no other's.
+func (q *queueRunner) held(ctx context.Context, it budget.Item) (bool, string) {
+	if q.provider(it) == "" {
+		return q.hold(ctx, q.model(it))
+	}
+	if q.holdSecond == nil {
+		return false, ""
+	}
+	held, why := q.holdSecond(ctx, q.model(it))
+	if held {
+		why = "on " + providerName(q.provider(it)) + ", " + why
+	}
+	return held, why
 }
 
 // Run looks every ten seconds until the context ends.
@@ -502,12 +532,13 @@ func (q *queueRunner) Run(ctx context.Context) {
 //     the plan keeps for the owner (ADR 0077): under it a week is spent,
 //     not saved.
 func queueHold(readings func(context.Context) ([]dispatch.Record, error), accounts func(context.Context) (meter.Logged, error), pacing paceConfig, ceiling float64, now func() time.Time) func(context.Context, string) (bool, string) {
-	return queueHoldOf(func(ctx context.Context, _ string) ([]dispatch.Record, error) { return readings(ctx) }, accounts, pacing, ceiling, now)
+	return queueHoldOf(func(ctx context.Context, _ string) ([]dispatch.Record, error) { return readings(ctx) }, accounts, pacing, ceiling, now, false)
 }
 
 // queueHoldOf is queueHold with each account's own readings: readingsOn
 // of an account's name, and of "" for the one held where nothing is bound.
-func queueHoldOf(readingsOn func(context.Context, string) ([]dispatch.Record, error), accounts func(context.Context) (meter.Logged, error), pacing paceConfig, ceiling float64, now func() time.Time) func(context.Context, string) (bool, string) {
+// planWide: a refusal is the plan's, of every model (budgetRule.PlanWide).
+func queueHoldOf(readingsOn func(context.Context, string) ([]dispatch.Record, error), accounts func(context.Context) (meter.Logged, error), pacing paceConfig, ceiling float64, now func() time.Time, planWide bool) func(context.Context, string) (bool, string) {
 	return func(ctx context.Context, model string) (bool, string) {
 		l, err := accounts(ctx)
 		judged, bound := judgedAccounts(l, model)
@@ -516,7 +547,7 @@ func queueHoldOf(readingsOn func(context.Context, string) ([]dispatch.Record, er
 			// same, to the one they fall back to. Held, by their rule
 			// whatever the queue's own says of that account.
 			why := fmt.Sprintf("no account has room for a new session by the bindings' rule (a five-hour window at their ceiling, a week or a model's own limit nearly spent, or a rest); the one a session would go to is account %s", judged[0])
-			if held, own := queueHoldOn(ctx, readingsOn, judged[0], judged[0], true, l, err, model, pacing, ceiling, now()); held {
+			if held, own := queueHoldOn(ctx, readingsOn, judged[0], judged[0], true, l, err, model, pacing, ceiling, now(), planWide); held {
 				why += ": " + own
 			}
 			return true, why
@@ -526,7 +557,7 @@ func queueHoldOf(readingsOn func(context.Context, string) ([]dispatch.Record, er
 			if !bound {
 				read = "" // the one held: its readings since it was
 			}
-			return queueHoldOn(ctx, readingsOn, read, judged[0], len(l.Accounts) > 1, l, err, model, pacing, ceiling, now())
+			return queueHoldOn(ctx, readingsOn, read, judged[0], len(l.Accounts) > 1, l, err, model, pacing, ceiling, now(), planWide)
 		}
 		// An account never read admits only where none is known: one
 		// whose credential never works must not end the pacing.
@@ -538,7 +569,7 @@ func queueHoldOf(readingsOn func(context.Context, string) ([]dispatch.Record, er
 				whys = append(whys, "account "+n+" has never been read, and is not counted while another's standing is known")
 				continue
 			}
-			held, why := queueHoldOn(ctx, readingsOn, n, n, true, l, err, model, pacing, ceiling, now())
+			held, why := queueHoldOn(ctx, readingsOn, n, n, true, l, err, model, pacing, ceiling, now(), planWide)
 			if !held {
 				return false, ""
 			}
@@ -560,7 +591,7 @@ func judgedAccounts(l meter.Logged, model string) ([]string, bool) {
 
 // queueHoldOn is the rule on one account: read names the readings asked
 // for, account the standing judged, and named whether the reason names it.
-func queueHoldOn(ctx context.Context, readingsOn func(context.Context, string) ([]dispatch.Record, error), read, account string, named bool, l meter.Logged, err error, model string, pacing paceConfig, ceiling float64, at time.Time) (bool, string) {
+func queueHoldOn(ctx context.Context, readingsOn func(context.Context, string) ([]dispatch.Record, error), read, account string, named bool, l meter.Logged, err error, model string, pacing paceConfig, ceiling float64, at time.Time, planWide bool) (bool, string) {
 	const week = 7 * 24 * time.Hour
 	of := ""
 	if named {
@@ -569,7 +600,7 @@ func queueHoldOn(ctx context.Context, readingsOn func(context.Context, string) (
 	if model != "" {
 		// Only the refusal: no priority is below nothing.
 		rs := func(ctx context.Context) ([]dispatch.Record, error) { return readingsOn(ctx, read) }
-		rule := budgetRule{Readings: rs, Now: func() time.Time { return at }, Models: func(context.Context, dispatch.TaskSpec) ([]string, error) { return []string{model}, nil }}
+		rule := budgetRule{Readings: rs, Now: func() time.Time { return at }, Models: func(context.Context, dispatch.TaskSpec) ([]string, error) { return []string{model}, nil }, PlanWide: planWide}
 		if ok, why := rule.admit(ctx, dispatch.TaskSpec{}, nil); !ok {
 			why = strings.NewReplacer(", the first model of this task's ladder,", "", "; this task waits for it", "").Replace(why)
 			if named {
