@@ -201,7 +201,7 @@ step "the tick $tick is done"
 usage="$(await 60 run.usage '"routine":"trial-tick"' "\"session\":\"$session\"")"
 step "run.usage names the routine and the session: $(cut -c1-200 <<<"$usage")"
 if [ "$HARNESS" = codex ]; then
-    grep -qF '"harness":"codex"' <<<"$usage" || die "the routine's run was not on Codex: $usage"
+    grep -qF '"harness_name":"codex"' <<<"$usage" || die "the routine's run was not on Codex: $usage"
     # The conversation the routine's run began is the session's, on its
     # record before the follow-up (ADR 0148, decision 8).
     learned="$(await 60 lifecycle.session.conversation "$session")"
