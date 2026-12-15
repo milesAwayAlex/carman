@@ -11,6 +11,7 @@
 //	dispatcher dump > FILE                the database, as SQL that psql restores
 //	HARNESS | dispatcher reading [--model M] [--every HOURS]   record a model's standing from a harness's stream-json
 //	dispatcher reading --due              the models of USAGE_MODELS (MODEL=HOURS,...) to read this hour
+//	dispatcher reading --codex            ask Codex's plan its standing through the egress proxy, which the meter records
 //	dispatcher account [hold NAME 'WHY' [--now]]   which account the proxy holds; tell it to hold another
 //	dispatcher maintenance [show [ID]|open 'REASON' --expected 10m|close ['SAID']]   a planned stop's window: notices it explains held, one at its end
 //	dispatcher plan [--json]              the plan of the model's budget: which account the proxy should hold
@@ -127,6 +128,8 @@ git log --oneline PREVIOUS..COMMIT | dispatcher deployed COMMIT [--previous PREV
 HARNESS --output-format stream-json --verbose | dispatcher reading [--model M] [--every HOURS]
 dispatcher reading --due                  the models of USAGE_MODELS (MODEL=HOURS,...) to read this hour, but
                                           for one whose standing was read lately (by the proxy, from answers)
+dispatcher reading --codex                ask Codex's plan its standing at its usage path, through the egress
+                                          proxy (the reading job's pod alone is answered); the meter records it
 dispatcher limit [AGENT [--day N] [--pod N] | AGENT off | AGENT definition]
                                           the owner's: agents' limits at the proxy, in weighted tokens, and
                                           their standing; set, lift, or go back to the definition's
@@ -314,6 +317,11 @@ func run(ctx context.Context, args []string) error {
 	}
 	if args[0] == "meter" {
 		return meterCmd(ctx)
+	}
+	if args[0] == "reading" && slices.Contains(args[1:], "--codex") {
+		// The plan's standing of Codex, which the meter records as it
+		// passes: no harness, no model, no token of the dispatcher's.
+		return readCodex(ctx, sourceClient(), "", os.Stdout)
 	}
 	if args[0] == "reading" && slices.Contains(args[1:], "--due") {
 		due, err := dueModels(os.Getenv("USAGE_MODELS"), time.Now().UTC().Hour())
@@ -970,6 +978,9 @@ func serve(ctx context.Context) error {
 	var readings func(context.Context) ([]dispatch.Record, error)
 	var readingsOf, readingsOn func(context.Context, string) ([]dispatch.Record, error)
 	var judgedOf func(context.Context, string) ([]accountReadings, error)
+	// The second provider's readings, of its one account (ADR 0148, slice
+	// C6): what holds work on its tiers, and nothing else.
+	var secondReadings func(context.Context) ([]dispatch.Record, error)
 	var admission dispatch.Admission
 	pacing, err := paceSettings()
 	if err != nil {
@@ -1005,7 +1016,21 @@ func serve(ctx context.Context) error {
 			return errors.New("DISPATCHER_ADMISSION_MODE is threshold or curve")
 		}
 		rule.Target, rule.Soon = pacing.target, pacing.soon
-		admission = rule.admit
+		// Work on a tier of the second harness is held on its provider's
+		// windows alone, and other work on none of them (ADR 0148, slice C6).
+		second := budgetRule{Below: rule.Below, Above: rule.Above, Mode: rule.Mode, Target: rule.Target, Soon: rule.Soon, MaxAge: rule.MaxAge,
+			Readings: func(ctx context.Context) ([]dispatch.Record, error) { return secondReadings(ctx) }, Models: rule.Models, PlanWide: true}
+		byProvider := providerRule{first: rule, second: second}
+		if set, err := modeltier.Parse(os.Getenv("DISPATCHER_TIERS")); err == nil && kubeStarter != nil {
+			byProvider.Provider = func(ctx context.Context, task dispatch.TaskSpec) string {
+				tier, err := kubeStarter.Tier(ctx, task)
+				if err != nil {
+					return ""
+				}
+				return providerOfTier(set, tier)
+			}
+		}
+		admission = byProvider.admit
 	}
 
 	reserve := reserveRule{From: 60, MaxRunning: maxRunning}
@@ -1112,6 +1137,14 @@ func serve(ctx context.Context) error {
 		return readingsOn(ctx, account)
 	}
 	readings = func(ctx context.Context) ([]dispatch.Record, error) { return readingsOf(ctx, "") }
+	secondReadings = func(ctx context.Context) ([]dispatch.Record, error) {
+		rs, err := lastOf(ctx, d.Last, TypeUsageObserved, meter.ProviderCodex, readingsKept)
+		if err != nil {
+			return nil, err
+		}
+		_, mine := secondAccount(rs)
+		return mine, nil
+	}
 	judgedOf = func(ctx context.Context, model string) ([]accountReadings, error) {
 		names, live := placeable(model)
 		if !live || len(names) < 2 {
@@ -1349,7 +1382,17 @@ func serve(ctx context.Context) error {
 		logger.Warn("the queue is not run: this dispatcher is not in a cluster, so no message starts a run")
 	} else if on {
 		q := &queueRunner{cfg: qc, list: priorities, store: d, now: time.Now, log: logger,
-			hold: queueHoldOf(readingsOn, modelAccounts, pacing, planCeiling, time.Now),
+			hold: queueHoldOf(readingsOn, modelAccounts, pacing, planCeiling, time.Now, false),
+			// An item on a tier of the second harness: on that provider's
+			// one account, its refusals the plan's (ADR 0148, slice C6).
+			holdSecond: queueHoldOf(func(ctx context.Context, _ string) ([]dispatch.Record, error) { return secondReadings(ctx) },
+				func(ctx context.Context) (meter.Logged, error) {
+					rs, err := lastOf(ctx, d.Last, TypeUsageObserved, meter.ProviderCodex, planReadings)
+					if err != nil {
+						return meter.Logged{}, err
+					}
+					return secondLogged(secondPlanOf(rs, time.Now(), defaultPlan(), false)), nil
+				}, pacing, planCeiling, time.Now, true),
 			send: func(ctx context.Context, id, to, body string, o message.SendOptions) error {
 				res, err := messages.SendQueued(ctx, id, to, body, o)
 				if err == nil && res.State == "refused" {

@@ -221,6 +221,64 @@ func (s *Starter) Models(ctx context.Context, task dispatch.TaskSpec) ([]string,
 	return class, nil
 }
 
+// Tier is the tier a task's first attempt is asked for, where a tier is
+// named, by which what plans knows whose windows hold it (ADR 0148, slice
+// C6): its payload's TASK_TIER (a message's, a queue item's); none where
+// its payload names a model (TASK_MODEL); else, for a routine with a
+// ladder of its own, that ladder's tier (AGENT_TIER_ROUTINE); else the
+// first rung of its class's ladder as written (CMEM_ROUTINE_LADDER, which
+// the chart gives where a rung is a tier of the second harness), else its
+// class's own tier (AGENT_TIER). "" where none is named: a model alone,
+// the first harness's.
+func (s *Starter) Tier(ctx context.Context, task dispatch.TaskSpec) (string, error) {
+	var p Payload
+	_ = json.Unmarshal(task.Payload, &p)
+	switch {
+	case p.Env["TASK_TIER"] != "":
+		return p.Env["TASK_TIER"], nil
+	case p.Env["TASK_MODEL"] != "":
+		return "", nil
+	}
+	tmpl, _, err := s.template(ctx, task.Class)
+	if err != nil {
+		return "", err
+	}
+	containers, _ := dig(tmpl, "spec", "template", "spec", "containers").([]any)
+	if len(containers) == 0 {
+		return "", nil
+	}
+	c, _ := containers[0].(map[string]any)
+	routine := ""
+	if args, _ := c["args"].([]any); len(args) > 0 {
+		routine = fmt.Sprint(args[0])
+	} else if len(p.Args) > 0 {
+		routine = p.Args[0]
+	}
+	if p.Env["TASK_MESSAGE"] != "" {
+		routine = ""
+	}
+	env := map[string]string{}
+	list, _ := c["env"].([]any)
+	for _, e := range list {
+		m, _ := e.(map[string]any)
+		if n, ok := m["name"].(string); ok {
+			if v, ok := m["value"]; ok {
+				env[n] = fmt.Sprint(v)
+			}
+		}
+	}
+	if routine != "" {
+		key := strings.ToUpper(strings.ReplaceAll(routine, "-", "_"))
+		if len(splitModels(env["CMEM_ROUTINE_MODELS_"+key])) > 0 {
+			return env["AGENT_TIER_"+key], nil
+		}
+	}
+	if written := splitModels(env["CMEM_ROUTINE_LADDER"]); len(written) > 0 {
+		return written[0], nil
+	}
+	return env["AGENT_TIER"], nil
+}
+
 func splitModels(v string) []string {
 	var out []string
 	for _, model := range strings.Split(v, ",") {

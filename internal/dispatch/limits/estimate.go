@@ -31,9 +31,13 @@ type Spend struct {
 
 // Rate is the measured price of a point (1% of a window) on one account.
 type Rate struct {
-	Account string `json:"account"`
-	Window  string `json:"window"`
-	Model   string `json:"model,omitempty"`
+	// Provider is the account's provider where it is not the first
+	// (ADR 0148, slice C6): each provider's windows are priced on its own
+	// readings and spending.
+	Provider string `json:"provider,omitempty"`
+	Account  string `json:"account"`
+	Window   string `json:"window"`
+	Model    string `json:"model,omitempty"`
 	// PerPoint is dollars a point, pooled over the pieces (zero when no
 	// point was seen move).
 	PerPoint float64 `json:"per_point"`
@@ -55,13 +59,14 @@ type Rate struct {
 // Reset is a window's utilization falling with its reset time unchanged:
 // the account's plan or usage was changed outside the installation.
 type Reset struct {
-	Account string    `json:"account"`
-	Window  string    `json:"window"`
-	Model   string    `json:"model,omitempty"`
-	At      time.Time `json:"at"`
-	From    float64   `json:"from"`
-	To      float64   `json:"to"`
-	Resets  time.Time `json:"resets"`
+	Provider string    `json:"provider,omitempty"`
+	Account  string    `json:"account"`
+	Window   string    `json:"window"`
+	Model    string    `json:"model,omitempty"`
+	At       time.Time `json:"at"`
+	From     float64   `json:"from"`
+	To       float64   `json:"to"`
+	Resets   time.Time `json:"resets"`
 }
 
 // Settings of the estimate.

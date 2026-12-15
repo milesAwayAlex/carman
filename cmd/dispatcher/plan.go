@@ -520,7 +520,49 @@ type budgetPlan struct {
 	Shares []share `json:"shares,omitempty"`
 	Lost   []lost  `json:"lost,omitempty"`
 	Blocks []block `json:"blocks"`
-	Config planConfig
+	// Providers are the plans of the providers other than the first (ADR
+	// 0148, slice C6), each by the same arithmetic on its own readings.
+	Providers []providerPlan `json:"providers,omitempty"`
+	Config    planConfig
+}
+
+// providerPlan is the plan of a provider other than the first: its
+// account's standing and the days ahead by the same rules, on its own
+// readings. It has one account (Codex's, as yet), always the one its
+// requests go out on: nothing is chosen or switched, and nothing is lost
+// by its being elsewhere.
+type providerPlan struct {
+	Provider string        `json:"provider"`
+	Accounts []accountPlan `json:"accounts"`
+	Lost     []lost        `json:"lost,omitempty"`
+	Blocks   []block       `json:"blocks,omitempty"`
+}
+
+// secondPlanOf is the second provider's plan from its readings (oldest
+// first), at now: its standing, and with ahead the days ahead.
+func secondPlanOf(readings []dispatch.Record, now time.Time, c planConfig, ahead bool) providerPlan {
+	name, rs := secondAccount(readings)
+	p := providerPlan{Provider: meter.ProviderCodex}
+	if len(rs) == 0 {
+		return p
+	}
+	a := standingOf(name, rs, now, c)
+	a.Held = true
+	p.Accounts = []accountPlan{a}
+	if ahead {
+		p.Blocks, p.Lost = simulate(p.Accounts, name, now, c)
+	}
+	return p
+}
+
+// secondLogged is the second provider's account in the form the queue's
+// rule reads (loggedAccounts): held, as the one there is.
+func secondLogged(p providerPlan) meter.Logged {
+	l := loggedAccounts(budgetPlan{Accounts: p.Accounts})
+	if len(p.Accounts) > 0 {
+		l.Held = p.Accounts[0].Name
+	}
+	return l
 }
 
 // planOf computes the plan from the readings and the changes of account.
@@ -675,54 +717,18 @@ func simulate(start []accountPlan, held string, now time.Time, c planConfig) ([]
 func planLines(p budgetPlan) []string {
 	now := p.At
 	var out []string
-	if len(p.Accounts) == 0 {
-		return []string{"the plan of the model's budget: no usage has been read yet"}
-	}
 	c := p.Config
+	if len(p.Accounts) == 0 {
+		out = append(out, "the plan of the model's budget: no usage has been read yet")
+		for _, pp := range p.Providers {
+			out = append(out, providerLines(pp, now, c)...)
+		}
+		return out
+	}
 	out = append(out, fmt.Sprintf("the plan of the model's budget, %s (kept for the owner: %s of each week, the last %s of each five-hour window)",
 		now.UTC().Format("2006-01-02 15:04 UTC"), pct(c.Reserve), pct(1-c.Ceiling)))
 	for _, a := range p.Accounts {
-		state := "not held"
-		if a.Held {
-			state = "held by the proxy"
-		}
-		if !a.Known {
-			out = append(out, fmt.Sprintf("  %s (%s): its weekly window has not been read", label(a.Name), state))
-			continue
-		}
-		five := "five-hour " + pct(a.Five.Used)
-		switch {
-		case a.NoFive:
-			five = "no five-hour window (its answers carry none)"
-		case a.Five.Rolled:
-			five = "five-hour empty (it has reset since it was read)"
-		case !a.Five.Reset.IsZero():
-			five += ", resets " + a.Five.Reset.UTC().Format("15:04")
-		}
-		l := fmt.Sprintf("  %s (%s, read %s): %s; seven-day %s, resets %s", label(a.Name), state, a.Week.ReadAt.UTC().Format("01-02 15:04"),
-			five, pct(a.Week.Used), a.Week.Reset.UTC().Format("Mon 01-02 15:04"))
-		for _, m := range sortedKeys(a.Own) {
-			l += fmt.Sprintf("; %s's own week %s", m, pct(a.Own[m].Used))
-		}
-		switch {
-		case len(a.Past) > 0:
-			l += "; EXTRA USAGE IN USE (paid for apart from the plan): past " + pastLimits(a.Past)
-		case a.Extra == "allowed" || a.Extra == "allowed_warning":
-			l += "; extra usage allowed (past a limit it is answered, and paid for)"
-		}
-		if len(a.Refused) > 0 {
-			l += "; REFUSED at " + pastLimits(a.Refused)
-		}
-		out = append(out, l)
-		cost := fmt.Sprintf("a full five-hour window costs %s of its week and %s of a model's own (measured over %.1f windows)", pct(a.Cost), pct(a.CostOwn), a.Measured)
-		if a.Measured == 0 {
-			cost = fmt.Sprintf("a full five-hour window is taken to cost %s of its week and %s of a model's own (too little read to measure)", pct(a.Cost), pct(a.CostOwn))
-		}
-		own := ""
-		if a.OwnModel != "" {
-			own = fmt.Sprintf(", %.1f of them on %s", a.WindowsO, a.OwnModel)
-		}
-		out = append(out, fmt.Sprintf("    %s; room for the agents: %s of the week, %.1f windows%s; %.3f windows an hour to its reset", cost, points(a.Room), a.Windows, own, a.Urgency))
+		out = append(out, standingLines(a)...)
 	}
 	verb := "hold"
 	if p.Advice.Switch {
@@ -771,6 +777,78 @@ func planLines(p budgetPlan) []string {
 		}
 		out = append(out, s)
 	}
+	for _, pp := range p.Providers {
+		out = append(out, providerLines(pp, now, c)...)
+	}
+	return out
+}
+
+// providerLines is another provider's plan as a person reads it.
+func providerLines(p providerPlan, now time.Time, c planConfig) []string {
+	if len(p.Accounts) == 0 {
+		return []string{fmt.Sprintf("the plan of %s: no usage of it has been read yet", providerName(p.Provider))}
+	}
+	out := []string{fmt.Sprintf("the plan of %s (its own windows: work on its tiers is held on them alone, and other work on none of them; kept for the owner as above):", providerName(p.Provider))}
+	for _, a := range p.Accounts {
+		out = append(out, standingLines(a)...)
+	}
+	out = append(out, fmt.Sprintf("  the next %d days by the rules, work always waiting (UTC):", c.Days))
+	for _, b := range p.Blocks {
+		var parts []string
+		for _, n := range sortedKeys(b.Held) {
+			parts = append(parts, fmt.Sprintf("%s %.1f windows", label(n), b.Windows[n]))
+		}
+		out = append(out, fmt.Sprintf("    %s to %s: %s", b.From.UTC().Format("Mon 01-02 15:04"), b.To.UTC().Format("Mon 01-02 15:04"), strings.Join(parts, "; ")))
+	}
+	for _, l := range p.Lost {
+		out = append(out, fmt.Sprintf("  left at the reset of %s, %s: %s of its week", label(l.Account), l.At.UTC().Format("Mon 01-02 15:04"), points(l.Week)))
+	}
+	return out
+}
+
+// standingLines is one account's standing and room as a person reads it.
+func standingLines(a accountPlan) []string {
+	var out []string
+	state := "not held"
+	if a.Held {
+		state = "held by the proxy"
+	}
+	if !a.Known {
+		return append(out, fmt.Sprintf("  %s (%s): its weekly window has not been read", label(a.Name), state))
+	}
+	five := "five-hour " + pct(a.Five.Used)
+	switch {
+	case a.NoFive:
+		five = "no five-hour window (its answers carry none)"
+	case a.Five.Rolled:
+		five = "five-hour empty (it has reset since it was read)"
+	case !a.Five.Reset.IsZero():
+		five += ", resets " + a.Five.Reset.UTC().Format("15:04")
+	}
+	l := fmt.Sprintf("  %s (%s, read %s): %s; seven-day %s, resets %s", label(a.Name), state, a.Week.ReadAt.UTC().Format("01-02 15:04"),
+		five, pct(a.Week.Used), a.Week.Reset.UTC().Format("Mon 01-02 15:04"))
+	for _, m := range sortedKeys(a.Own) {
+		l += fmt.Sprintf("; %s's own week %s", m, pct(a.Own[m].Used))
+	}
+	switch {
+	case len(a.Past) > 0:
+		l += "; EXTRA USAGE IN USE (paid for apart from the plan): past " + pastLimits(a.Past)
+	case a.Extra == "allowed" || a.Extra == "allowed_warning":
+		l += "; extra usage allowed (past a limit it is answered, and paid for)"
+	}
+	if len(a.Refused) > 0 {
+		l += "; REFUSED at " + pastLimits(a.Refused)
+	}
+	out = append(out, l)
+	cost := fmt.Sprintf("a full five-hour window costs %s of its week and %s of a model's own (measured over %.1f windows)", pct(a.Cost), pct(a.CostOwn), a.Measured)
+	if a.Measured == 0 {
+		cost = fmt.Sprintf("a full five-hour window is taken to cost %s of its week and %s of a model's own (too little read to measure)", pct(a.Cost), pct(a.CostOwn))
+	}
+	own := ""
+	if a.OwnModel != "" {
+		own = fmt.Sprintf(", %.1f of them on %s", a.WindowsO, a.OwnModel)
+	}
+	out = append(out, fmt.Sprintf("    %s; room for the agents: %s of the week, %.1f windows%s; %.3f windows an hour to its reset", cost, points(a.Room), a.Windows, own, a.Urgency))
 	return out
 }
 
@@ -794,6 +872,16 @@ func (p *budgetPlan) divide(v budget.View) {
 		for _, a := range p.Accounts {
 			if a.Known {
 				sh.Windows[a.Name], sh.WindowsO[a.Name] = st.Part*a.Windows, st.Part*a.WindowsO
+			}
+		}
+		// Another provider's room is divided the same way, under its
+		// provider's name (an account's name is its installation's label,
+		// and may be another provider's too).
+		for _, pp := range p.Providers {
+			for _, a := range pp.Accounts {
+				if a.Known {
+					sh.Windows[pp.Provider+":"+a.Name] = st.Part * a.Windows
+				}
 			}
 		}
 		for i, it := range st.Items {
@@ -836,6 +924,13 @@ func shareLines(p budgetPlan) []string {
 				s += fmt.Sprintf(" (%.1f on %s)", sh.WindowsO[a.Name], a.OwnModel)
 			}
 			parts = append(parts, s)
+		}
+		for _, pp := range p.Providers {
+			for _, a := range pp.Accounts {
+				if a.Known {
+					parts = append(parts, fmt.Sprintf("%.1f on %s (%s)", sh.Windows[pp.Provider+":"+a.Name], providerName(pp.Provider), label(a.Name)))
+				}
+			}
 		}
 		out = append(out, fmt.Sprintf("    %s, %s: %s; %d waiting", sh.Priority, pct(sh.Part), strings.Join(parts, ", "), sh.Waiting))
 		for _, n := range sh.Next {
@@ -902,6 +997,14 @@ func planCmd(ctx context.Context, c *api.Client, flags map[string][]string) erro
 		return err
 	}
 	p := planOf(rs, changes, time.Now(), cfg)
+	// The second provider's, where it has been read (ADR 0148, slice C6).
+	second, err := meter.LastOf(meter.ProviderCodex, planReadings, func(n int) ([]dispatch.Record, error) { return get(TypeUsageObserved, n) }, func(r dispatch.Record) []byte { return r.Data })
+	if err != nil {
+		return err
+	}
+	if len(second) > 0 {
+		p.Providers = append(p.Providers, secondPlanOf(second, p.At, cfg, true))
+	}
 	// One model's requests sent on another account than the one held.
 	if aside, err := get(meter.TypeModelAccountFor, 5); err == nil {
 		for _, r := range aside {

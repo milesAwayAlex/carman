@@ -425,7 +425,9 @@ func (c *Codex) build() {
 						t.SideErrors++
 					}
 				})
-				return codexOnlyWindows(resp)
+				return codexOnlyWindows(resp, func(li LimitInfo, refusal *Refusal) {
+					c.Observer.ObserveCodexPlan(c.Account, rq.who.Agent, li, refusal)
+				})
 			}
 			if !rq.metered {
 				c.Ledger.addFor(ProviderCodex, rq.who, "", "", func(t *Record) {
@@ -593,8 +595,10 @@ func codexCleanError(resp *http.Response) *Refusal {
 
 // codexOnlyWindows cuts the plan's standing to its windows: what the
 // reading job needs, and nothing that names the person, the account or the
-// plan (the answer names all three).
-func codexOnlyWindows(resp *http.Response) error {
+// plan (the answer names all three). The windows it says are the plan's
+// standing, given to observe (ADR 0148, slice C6: the reading of an account
+// that no model is asked of).
+func codexOnlyWindows(resp *http.Response, observe func(LimitInfo, *Refusal)) error {
 	if resp.StatusCode/100 != 2 || resp.Body == nil {
 		return nil
 	}
@@ -606,12 +610,64 @@ func codexOnlyWindows(resp *http.Response) error {
 	out := []byte("{}")
 	if err == nil && json.Unmarshal(raw, &body) == nil && len(body.RateLimit) > 0 {
 		out, _ = json.Marshal(map[string]json.RawMessage{"rate_limit": body.RateLimit})
+		if li, refusal, ok := CodexUsageStanding(body.RateLimit); ok && observe != nil {
+			observe(li, refusal)
+		}
 	}
 	resp.Body = io.NopCloser(bytes.NewReader(out))
 	resp.ContentLength = int64(len(out))
 	resp.Header.Set("Content-Length", strconv.Itoa(len(out)))
 	resp.Header.Set("Content-Type", "application/json")
 	return nil
+}
+
+// CodexUsageStanding is the plan's standing as its usage path says it
+// (rate_limit: allowed, limit_reached, and a primary and a secondary
+// window, each its used percent, its length in seconds and its reset in
+// Unix seconds), in the form the answers' headers give it (CodexStanding),
+// and whether it says any window. A limit reached is a refusal until the
+// reset of the fullest window: the plan's, of every model.
+func CodexUsageStanding(raw json.RawMessage) (LimitInfo, *Refusal, bool) {
+	type window struct {
+		Used    *float64 `json:"used_percent"`
+		Seconds int64    `json:"limit_window_seconds"`
+		ResetAt int64    `json:"reset_at"`
+	}
+	var rl struct {
+		Allowed   *bool   `json:"allowed"`
+		Reached   bool    `json:"limit_reached"`
+		Primary   *window `json:"primary_window"`
+		Secondary *window `json:"secondary_window"`
+	}
+	if json.Unmarshal(raw, &rl) != nil {
+		return LimitInfo{}, nil, false
+	}
+	var li LimitInfo
+	fullest := -1.0
+	for _, w := range []*window{rl.Primary, rl.Secondary} {
+		if w == nil || w.Used == nil || w.Seconds < 60 || math.IsNaN(*w.Used) || math.IsInf(*w.Used, 0) {
+			continue
+		}
+		if li.Windows == nil {
+			li.Windows = map[string]Window{}
+		}
+		name := CodexWindowName(w.Seconds / 60)
+		li.Windows[name] = Window{Utilization: *w.Used / 100, ResetsAt: w.ResetAt}
+		if *w.Used/100 > fullest {
+			fullest = *w.Used / 100
+			li.RateLimitType, li.ResetsAt = name, w.ResetAt
+		}
+	}
+	if len(li.Windows) == 0 {
+		return LimitInfo{}, nil, false
+	}
+	u := fullest
+	li.Utilization, li.Status = &u, "allowed"
+	if rl.Reached || (rl.Allowed != nil && !*rl.Allowed) {
+		li.Status = "rejected"
+		return li, &Refusal{Limit: li.RateLimitType, ResetsAt: li.ResetsAt, Message: "the plan's usage says its limit is reached, as read at the egress proxy"}, true
+	}
+	return li, nil, true
 }
 
 // CodexWindowName names a window of the plan by its length: 300 minutes is

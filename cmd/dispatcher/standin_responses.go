@@ -58,7 +58,9 @@ var codexWindows = []struct {
 func (s *standIn) codexHeaders(h http.Header, account string) (refused bool, minutes, reset int64) {
 	now := s.now()
 	status, windows := s.status, s.windows
-	if account != "" {
+	if s.codexWindows != nil {
+		status, windows = s.codexStatus, s.codexWindows
+	} else if account != "" {
 		a := s.account(account)
 		status, windows = a.status, a.windows
 	}

@@ -272,6 +272,36 @@ type budgetRule struct {
 	// one of them would admit it. Otherwise ReadingsOf or Readings.
 	Judged func(ctx context.Context, model string) ([]accountReadings, error)
 	Now    func() time.Time
+	// PlanWide: a refusal is the plan's, of every model, as the second
+	// provider's are (Codex's limits are its plan's windows; ADR 0148,
+	// slice C6): the latest reading of any model says whether the first
+	// model of a ladder is refused.
+	PlanWide bool
+}
+
+// providerRule is the admission rule per provider (ADR 0148, slice C6): a
+// task whose first attempt is on a tier of the second harness is judged by
+// second, on that provider's readings alone (its refusals the plan's, of
+// every model), and every other task by first, on none of them.
+type providerRule struct {
+	first, second budgetRule
+	// Provider is the provider of a task's first attempt: "" the first's.
+	Provider func(ctx context.Context, task dispatch.TaskSpec) string
+}
+
+func (p providerRule) admit(ctx context.Context, task dispatch.TaskSpec, running []dispatch.TaskSpec) (bool, string) {
+	provider := ""
+	if p.Provider != nil {
+		provider = p.Provider(ctx, task)
+	}
+	if provider == "" {
+		return p.first.admit(ctx, task, running)
+	}
+	ok, why := p.second.admit(ctx, task, running)
+	if !ok {
+		why = "on " + providerName(provider) + ", " + why
+	}
+	return ok, why
 }
 
 // accountReadings is one account's readings, by its name.
@@ -356,10 +386,16 @@ func (b budgetRule) admitOn(task dispatch.TaskSpec, ladder []string, rs []dispat
 		return true, ""
 	}
 	if len(ladder) > 0 {
-		if r, ok := latestByModel(rs)[ladder[0]]; ok {
+		r, ok := latestByModel(rs)[ladder[0]]
+		if b.PlanWide {
+			r, ok = rs[len(rs)-1], true
+		}
+		if ok {
 			var rd reading
 			_ = json.Unmarshal(r.Data, &rd)
-			if until, refused := rd.refusedUntil(); refused && until.After(now) {
+			if until, refused := rd.refusedUntil(); refused && until.After(now) && b.PlanWide {
+				return false, fmt.Sprintf("the plan's limit (%s) is reached until %s; this task waits for it", rd.refusedLimit(), until.Format("2006-01-02 15:04 UTC"))
+			} else if refused && until.After(now) {
 				if rd.answeredOver(r.Source) {
 					// Not refused: answered, and paid for apart from the plan.
 					return false, fmt.Sprintf("%s, the first model of this task's ladder, is past its limit (%s) and answered only on extra usage until %s; this task waits for it",
