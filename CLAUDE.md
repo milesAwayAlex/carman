@@ -685,7 +685,10 @@ Built so far:
   limits told at `SessionStart`; a change that lets the hook allow more
   (a reading program, a flag, a message command) is a change to what
   such an entry can do, and its refused tables in `restricted_test.go`
-  grow with it.
+  grow with it. Its routines (the dreamer's too, whose allowance the
+  chart lays as `_dreamer.json`) run on a Codex rung under that hold
+  (slice C7), and the first harness gives a restricted routine the same
+  memory commands (`harness.MemoryCommands`), not `cmem *`.
   Beside the memory's, the managed hooks run `dispatcher hook codex`
   (slice B2): a headless session on Codex is registered, busy and idle,
   and handed its messages after each tool call and, at its turn's end, as

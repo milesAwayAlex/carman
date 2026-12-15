@@ -885,6 +885,18 @@ way past the hook a free shell has (the environment of a Codex it
 starts) is not within those commands. `scripts/check-codex-permit.sh`
 tries it with a restricted job against the stand-in.
 
+Built (slice C7): a restricted routine on a Codex rung (the dreamer, a
+surveyor) runs the same way, its attempt in an empty directory of its
+own. The dreamer, which is no entry, has its allowance and requirements
+under keys of the chart's own (`_dreamer.json`, `_dreamer.toml`), its
+effective mode and its ladders as written in its pods; a dreamer of
+sessions keeps its ladders on one harness. On the first harness a
+restricted routine's memory rule is the same commands the hook allows
+(`harness.MemoryCommands`), no longer `cmem *`.
+`scripts/check-session-schedule.sh` tries the dreamer on Codex against
+the stand-in, a follow-up to its session refused a read outside what it
+may read; `scripts/check-trial-agents.sh` the surveyor on the model.
+
 Built (slice B2): `dispatcher hook codex`, the dispatcher's hook on
 Codex, in the image's managed hooks beside the memory's: at
 `SessionStart` it registers the session and hands it what waits, at
