@@ -17,9 +17,10 @@
 #                                it since the pod's own start; where it gives none, the
 #                                harness's own
 #   agent-open --forget NAME     stop opening it at start; its window and conversation stay
-#                                (leaving a session's window with `exit` does the same)
+#                                (leaving a session's window with `exit` does the same); on
+#                                Codex, a session of that name opened later starts a new one
 #   agent-open --close NAME      forget it and close its window: its harness ends, its
-#                                conversation stays
+#                                conversation stays (on Codex, as --forget says)
 #   agent-open --who             the remembered sessions, each with who opened it here
 #                                first and when, as was said in this pod
 #   agent-open --all             open every remembered session, all at once
@@ -47,7 +48,9 @@
 # (ADR 0148, slice C2), as Codex's TUI in bypass, where the pod's entry
 # allows it (dispatcher harness session); Codex has no name for a
 # conversation, and the pod keeps which one each named session is in
-# (~/.config/agent/codex-sessions/NAME, written by its hook).
+# (~/.config/agent/codex-sessions/NAME, written by its hook; one name's, the
+# newest; gone on with only in the directory it was held in; no longer kept
+# when the name is forgotten or closed).
 #
 # Who opens, opens again, closes or forgets a session is said to the
 # dispatcher before it is done (ADR 0091), and what
@@ -78,6 +81,13 @@ self="$(command -v "$0")"
 model_of() { awk -F '\t' -v n="$1" '$1 == n {print $3; exit}' "$list"; }
 
 forget() { awk -F '\t' -v n="$1" '$1 != n' "$list" > "$list.new" && mv "$list.new" "$list"; }
+
+# The conversation the pod keeps for a name on Codex, no longer kept: a
+# session of that name opened later starts a new one (ADR 0148, slice C2).
+forget_codex() {
+    echo "$1" | grep -qE '^[A-Za-z0-9][A-Za-z0-9._-]*$' || return 0
+    rm -f "$HOME/.config/agent/codex-sessions/$1"
+}
 
 # Who does this, in words, for the pod's own entry: as said here.
 opener() {
@@ -126,11 +136,13 @@ case "${1:-}" in
     [ $# -eq 2 ] || { echo "usage: agent-open --forget NAME" >&2; exit 1; }
     tell closing "$2" "forgotten (agent-open --forget): its window and conversation stay"
     forget "$2"
+    forget_codex "$2"
     ;;
 --close)
     [ $# -eq 2 ] || { echo "usage: agent-open --close NAME" >&2; exit 1; }
     tell closing "$2" "closed (agent-open --close)"
     forget "$2"
+    forget_codex "$2"
     if t list-windows -t main -F '#{window_name}' 2>/dev/null | grep -qxF "$2"; then
         t kill-window -t "main:=$2"
         echo "agent-open: $2 is closed and forgotten; its conversation stays"
@@ -293,7 +305,7 @@ case "${1:-}" in
     if [ -n "${AGENT_TIERS:-}" ] && command -v dispatcher >/dev/null 2>&1; then
         word="${once:-$(model_of "$name")}"
         [ -n "$word" ] || word="${AGENT_TIER:-${AGENT_SESSION_MODEL:-}}"
-        if plan="$(dispatcher harness session "$word" --name "$name" ${id:+--id "$id"})"; then
+        if plan="$(dispatcher harness session "$word" --name "$name" ${id:+--id "$id"} --dir "$(pwd)")"; then
             line() { printf '%s\n' "$plan" | sed -n "${1}p"; }
             if [ -n "$(line 1)" ]; then
                 kind="$(line 1)" model="$(line 2)" effort="$(line 3)"

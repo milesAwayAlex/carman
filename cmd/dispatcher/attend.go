@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -366,17 +367,26 @@ func (a *attender) pass(ctx context.Context) error {
 	// Sessions that are open and idle, have no listener, and are waited
 	// for: each is given a turn by a line typed into its window.
 	unheard := map[string]bool{}
-	for _, u := range at.Unheard {
-		// A session on Codex never has a listener (no hook of Codex's can
-		// wait for a message): the typed line is its only wake, not the
-		// fallback, and is not held back for one. It is typed for a
-		// message that never waits too (ADR 0117), which a listener would
-		// have taken; the first harness's session is left to its listener
-		// for those.
-		codex := harnessKind(u.Session) == harness.Codex
-		if codex {
-			u.Messages = append(append([]string{}, u.Messages...), u.IfRunning...)
+	// A session on Codex never has a listener (no hook of Codex's can wait
+	// for a message): the typed line is its only wake, not the fallback,
+	// and is not held back for one. It is typed for a message that never
+	// waits too (ADR 0117, told apart: at.IfRunning), which a listener
+	// would have taken; the first harness's session is left to its
+	// listener for those.
+	sessions := append([]message.Unheard{}, at.Unheard...)
+	for _, r := range at.IfRunning {
+		if harnessKind(r.Session) != harness.Codex {
+			continue
 		}
+		i := slices.IndexFunc(sessions, func(u message.Unheard) bool { return u.Session == r.Session })
+		if i < 0 {
+			sessions = append(sessions, r)
+			continue
+		}
+		sessions[i].Messages = append(append([]string{}, sessions[i].Messages...), r.Messages...)
+	}
+	for _, u := range sessions {
+		codex := harnessKind(u.Session) == harness.Codex
 		if len(u.Messages) == 0 {
 			continue
 		}
@@ -827,8 +837,9 @@ func limitStop(file string) (key, words string, ok bool) {
 // the turn in its conversation with the error (harness.CodexCut). The
 // session is said idle with the error, as the first harness's StopFailure
 // says it, and the dispatcher tells it to go on (ADR 0080); the turn told
-// is kept beside the harness's record, so that a watcher started again
-// does not tell it twice.
+// is kept in the home (harness.CodexCutMark), so that a watcher started
+// again, in this pod or the next on the conversation resumed, does not tell
+// it twice.
 func (a *attender) cutCodex(ctx context.Context, session, name string) {
 	file := harness.CodexFile(codexHome(os.Getenv), session)
 	if file == "" || strings.ContainsAny(session, "/.") {
@@ -838,7 +849,11 @@ func (a *attender) cutCodex(ctx context.Context, session, name string) {
 	if !ok {
 		return
 	}
-	told := filepath.Join(harnessDir(), session+".codex-cut")
+	home, _ := os.UserHomeDir()
+	told := harness.CodexCutMark(home, session)
+	if told == "" {
+		return
+	}
 	if b, err := os.ReadFile(told); err == nil && strings.TrimSpace(string(b)) == key {
 		return
 	}
@@ -846,7 +861,13 @@ func (a *attender) cutCodex(ctx context.Context, session, name string) {
 		a.logf("could not say session %s (%s) had its turn cut: %v", session, name, err)
 		return
 	}
-	_ = os.WriteFile(told, []byte(key+"\n"), 0o600)
+	err := os.MkdirAll(filepath.Dir(told), 0o700)
+	if err == nil {
+		err = os.WriteFile(told, []byte(key+"\n"), 0o600)
+	}
+	if err != nil {
+		a.logf("which cut turn of session %s (%s) was told could not be kept: %v", session, name, err)
+	}
 	a.logf("session %s (%s): its turn %s was cut by an error (%s); the dispatcher is told", session, name, key, words)
 }
 

@@ -26,6 +26,11 @@ type Attend struct {
 	// Unheard are the sessions that run in the caller's pod, idle with no
 	// listener, that messages wait for.
 	Unheard []Unheard `json:"unheard"`
+	// IfRunning are the same sessions for the messages that never wait
+	// (ADR 0117), apart from Unheard, where a watcher from before them
+	// would take them for messages that wait: only a session that never
+	// has a listener (Codex's at a terminal, ADR 0148) is woken for them.
+	IfRunning []Unheard `json:"ifRunning,omitempty"`
 	// Compact are the sessions that run in the caller's pod whose harness
 	// is to be asked to compact (ADR 0088).
 	Compact []CompactAsk `json:"compact,omitempty"`
@@ -117,7 +122,7 @@ func (s *Service) Attending(ctx context.Context, c Caller) (Attend, error) {
 		}
 		out.Waiting = append(out.Waiting, a)
 	}
-	if out.Unheard, err = s.unheard(ctx, c, out.Running); err != nil {
+	if out.Unheard, out.IfRunning, err = s.unheard(ctx, c, out.Running); err != nil {
 		return out, err
 	}
 	return out, nil

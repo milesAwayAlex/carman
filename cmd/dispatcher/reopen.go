@@ -122,12 +122,20 @@ func planReopen(from *message.Reopen, list []remembered, look reopenLook, by str
 			if onCodex {
 				// Codex keeps the directory in the conversation itself,
 				// and no folder is named for it: opened there, and
-				// agent-open --run resumes it on Codex.
-				if codexDir == "" {
-					not = append(not, notOpened{x.Name, fmt.Sprintf("Codex's conversation %s does not say which directory it was held in", x.ID)})
+				// agent-open --run resumes it on Codex. Where it does not
+				// say one (compressed after a week, .jsonl.zst, which is
+				// not read here), the directory remembered here, else the
+				// one last reported.
+				o.Dir = codexDir
+				if o.Dir == "" {
+					if ds := nonEmpty(r.Dir, x.Cwd); len(ds) > 0 {
+						o.Dir = ds[0]
+					}
+				}
+				if o.Dir == "" {
+					not = append(not, notOpened{x.Name, fmt.Sprintf("Codex's conversation %s does not say which directory it was held in, and none is remembered here or was reported", x.ID)})
 					continue
 				}
-				o.Dir = codexDir
 			} else if !ok {
 				if !isMine {
 					not = append(not, notOpened{x.Name, fmt.Sprintf("this pod's home has no conversation %s (it was held in %s)", x.ID, orNoDir(x.Cwd))})

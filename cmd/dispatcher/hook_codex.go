@@ -175,6 +175,18 @@ func hookCodex(ctx context.Context, stdin io.Reader, stdout io.Writer) error {
 	if found && proc.terminal && strings.TrimSpace(in.TranscriptPath) == "" {
 		return nil
 	}
+	// A thread it runs beside the session with a conversation of its own
+	// (Codex 0.177.4): a /review (a sub-agent's, which runs no
+	// SessionStart, but runs UserPromptSubmit and PostToolUse with the
+	// session's id and no agent_id), or a side chat kept beside the
+	// conversation (its own id, and a SessionStart of its own). Its
+	// conversation's session_meta says so: it is no session either, and
+	// takes neither the window's name nor what waits for the session. A
+	// thread spawned as a sub-agent runs SubagentStart, not SessionStart,
+	// and has an agent_id (above).
+	if found && proc.terminal && harness.CodexAside(in.TranscriptPath) != "" {
+		return nil
+	}
 	headless := found && !proc.terminal
 	if nested || headless {
 		kind = "headless"

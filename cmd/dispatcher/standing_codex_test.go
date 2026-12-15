@@ -49,8 +49,10 @@ func c2Homes(t *testing.T) (home, codexHome string) {
 // model named directly the entry's effort, as the first harness has always
 // been started, and a model named directly the first harness; with a
 // conversation's id, the harness whose home holds it, a plain model then
-// run on Codex; on Codex with no id, the conversation the pod keeps for
-// the name; and Codex refused as decision 9 says for the pod.
+// run on Codex; on Codex with an id neither home has, refused; on Codex
+// with no id, the conversation the pod keeps for the name where it was
+// held in the start's directory; and Codex refused as decision 9 says for
+// the pod.
 func TestM8AStandingSessionsHarnessIsTheSeams(t *testing.T) {
 	home, codexHome := c2Homes(t)
 	base := map[string]string{"AGENT_TIERS": c2Tiers, "HOME": home, "CODEX_HOME": codexHome,
@@ -88,10 +90,11 @@ func TestM8AStandingSessionsHarnessIsTheSeams(t *testing.T) {
 		{"Codex's conversation, in auto not released", "gpt-6.3-astra", c2Conv, []string{"AGENT_TIER", "work", "AGENT_EFFECTIVE_MODE", "auto"}, sessionAt{}, "auto mode"},
 		{"the first harness's conversation, a Codex tier asked", "work-codex", "c-1", nil, sessionAt{Kind: "claude", Effort: "xhigh", ID: "c-1"}, ""},
 		{"a conversation in neither home", "claude-opus-5-5", "c-none", nil, sessionAt{Kind: "claude", Model: "claude-opus-5-5", Effort: "xhigh", ID: "c-none"}, ""},
+		{"a conversation in neither home, on Codex", "work-codex", "c-none", nil, sessionAt{}, "no conversation c-none in this home"},
 		{"tiers that do not read", "work", "", []string{"AGENT_TIERS", "{"}, sessionAt{}, "no session starts while the tiers cannot be read"},
 	}
 	for _, c := range cases {
-		got, err := sessionStart(c.word, "notes", c.id, env(c.env...))
+		got, err := sessionStart(c.word, "notes", c.id, "/work/project", env(c.env...))
 		if c.refused != "" {
 			if err == nil || !strings.Contains(err.Error(), c.refused) {
 				t.Errorf("%s: not refused with %q: %+v %v", c.name, c.refused, got, err)
@@ -106,16 +109,25 @@ func TestM8AStandingSessionsHarnessIsTheSeams(t *testing.T) {
 	// On Codex with no id: the conversation the pod keeps for the name.
 	os.MkdirAll(filepath.Join(home, ".config", "agent", "codex-sessions"), 0o700)
 	os.WriteFile(filepath.Join(home, ".config", "agent", "codex-sessions", "notes"), []byte(c2Conv+"\n"), 0o600)
-	got, err := sessionStart("work-codex", "notes", "", env())
+	got, err := sessionStart("work-codex", "notes", "", "/work/project", env())
 	if err != nil || got.ID != c2Conv || !strings.HasSuffix(got.File, "-"+c2Conv+".jsonl") {
 		t.Errorf("the named session's conversation: %+v %v", got, err)
 	}
-	if got, _ := sessionStart("work-codex", "other", "", env()); got.ID != "" || got.File != "" {
+	if got, _ := sessionStart("work-codex", "other", "", "/work/project", env()); got.ID != "" || got.File != "" {
 		t.Errorf("another name's: %+v", got)
+	}
+	// The name opened in another directory: a new conversation, not the
+	// one it had there (held in /work/project).
+	if got, err := sessionStart("work-codex", "notes", "", "/work/elsewhere", env()); err != nil || got.ID != "" || got.File != "" {
+		t.Errorf("the name's conversation of another directory: %+v %v", got, err)
+	}
+	// An id given that no home has is refused, not the name's in its place.
+	if got, err := sessionStart("work-codex", "notes", "01a278a3-0000-0000-0000-000000000000", "/work/project", env()); err == nil {
+		t.Errorf("an id no home has, on Codex: %+v", got)
 	}
 	// What shell reads: one value a line; refused, exit 2 and the reason.
 	var out, errs bytes.Buffer
-	if err := harnessCmd([]string{"session", "work-codex", "--name", "notes"}, env(), nil, &out, &errs); err != nil {
+	if err := harnessCmd([]string{"session", "work-codex", "--name", "notes", "--dir", "/work/project"}, env(), nil, &out, &errs); err != nil {
 		t.Fatal(err)
 	}
 	if lines := strings.Split(out.String(), "\n"); len(lines) != 6 || lines[0] != "codex" || lines[1] != "gpt-6.3-astra" || lines[2] != "ultra" || lines[3] != c2Conv || !strings.HasSuffix(lines[4], ".jsonl") {
@@ -130,6 +142,11 @@ func TestM8AStandingSessionsHarnessIsTheSeams(t *testing.T) {
 	var x *exitError
 	if !errors.As(err, &x) || x.code != 2 {
 		t.Errorf("refused with %v", err)
+	}
+	out.Reset()
+	err = harnessCmd([]string{"session", "work-codex", "--name", "notes", "--id", "c-none", "--dir", "/work/project"}, env(), nil, &out, &errs)
+	if !errors.As(err, &x) || x.code != 2 || !strings.Contains(err.Error(), "no conversation c-none") || out.Len() != 0 {
+		t.Errorf("an id no home has, on Codex: %q %v", out.String(), err)
 	}
 }
 
@@ -167,7 +184,7 @@ func TestM8TheSeamSaysWhatAnEmptyPromptIs(t *testing.T) {
 
 // M8: either harness's conversation is read through the seam (`dispatcher
 // harness conversation ID`), for the checks: its harness, its file, its
-// directory, the model of its last turn, its name.
+// directory, the model of its last turn, its name; Codex's compressed, said.
 func TestM8TheSeamReadsAConversation(t *testing.T) {
 	home, codexHome := c2Homes(t)
 	os.WriteFile(filepath.Join(codexHome, "session_index.jsonl"), []byte(`{"id":"`+c2Conv+`","thread_name":"Cut this turn.","updated_at":"2026-12-15T07:38:15Z"}`+"\n"), 0o600)
@@ -187,6 +204,17 @@ func TestM8TheSeamReadsAConversation(t *testing.T) {
 	var x *exitError
 	if err := harnessCmd([]string{"conversation", "none"}, env, nil, &out, &bytes.Buffer{}); !errors.As(err, &x) || x.code != 1 {
 		t.Errorf("none: %v", err)
+	}
+	// One compressed after a week: found, and said to be compressed, its
+	// directory and model not read.
+	old := filepath.Join(codexHome, "sessions", "2026", "12", "01")
+	os.MkdirAll(old, 0o700)
+	os.WriteFile(filepath.Join(old, "rollout-2026-12-01T00-00-00-old-1.jsonl.zst"), []byte{0x28, 0xb5}, 0o600)
+	out.Reset()
+	var said bytes.Buffer
+	if err := harnessCmd([]string{"conversation", "old-1"}, env, nil, &out, &said); err != nil || !strings.HasPrefix(out.String(), "codex\n") ||
+		!strings.Contains(said.String(), "is compressed (.jsonl.zst)") {
+		t.Errorf("a compressed one: %q %q %v", out.String(), said.String(), err)
 	}
 }
 
@@ -324,14 +352,15 @@ func TestR2ACodexInAStandingWindowThatIsNotItsSession(t *testing.T) {
 // moment; and a turn cut by an error, which Codex says to no hook, is
 // read from its conversation and told the dispatcher once, as the first
 // harness's StopFailure tells it (idle, with the error), even by a watcher
-// started again.
+// started again in a new pod, the mark of what it told being in the home.
 func TestR2TheWatcherAndACodexSession(t *testing.T) {
 	dir := t.TempDir()
 	procRoot = filepath.Join(dir, "proc")
 	t.Cleanup(func() { procRoot = "/proc" })
 	t.Setenv("DISPATCHER_HARNESS_DIR", filepath.Join(dir, "harness"))
 	os.MkdirAll(harnessDir(), 0o700)
-	_, codexHome := c2Homes(t)
+	home, codexHome := c2Homes(t)
+	t.Setenv("HOME", home)
 	t.Setenv("CODEX_HOME", codexHome)
 	fakeProc(t, procRoot, 200, 1, "777", "codex --dangerously-bypass-approvals-and-sandbox -m gpt-5.6-luna resume "+c2Conv)
 	os.WriteFile(filepath.Join(harnessDir(), c2Conv), []byte("200 777 codex\n"), 0o600)
@@ -355,7 +384,12 @@ func TestR2TheWatcherAndACodexSession(t *testing.T) {
 		t.Fatalf("the cut turn is told as %+v", ps)
 	}
 	a.pass(context.Background())
-	b := newAttender(t, f, []string{"true"}, filepath.Join(dir, "attend.json"), &now)
+	// The pod started again: its /tmp (the harnesses' records) new, its
+	// home kept, the conversation resumed with its old cut last.
+	t.Setenv("DISPATCHER_HARNESS_DIR", filepath.Join(dir, "harness-2"))
+	os.MkdirAll(harnessDir(), 0o700)
+	os.WriteFile(filepath.Join(harnessDir(), c2Conv), []byte("200 777 codex\n"), 0o600)
+	b := newAttender(t, f, []string{"true"}, filepath.Join(dir, "attend-2.json"), &now)
 	b.wake = wake
 	b.pass(context.Background())
 	f.mu.Lock()
@@ -385,9 +419,9 @@ func TestR2ACodexSessionIsWokenForAMessageThatNeverWaits(t *testing.T) {
 	wake, calls, _ := fakeWake(t, dir)
 	f := &fakeAttend{attend: message.Attend{
 		Running: []message.Session{{ID: "cx-told", Name: "told"}, {ID: "cl-told", Name: "other"}},
-		Unheard: []message.Unheard{
-			{Session: "cx-told", Name: "told", IfRunning: []string{"m-ended"}},
-			{Session: "cl-told", Name: "other", IfRunning: []string{"m-ended-2"}},
+		IfRunning: []message.Unheard{
+			{Session: "cx-told", Name: "told", Messages: []string{"m-ended"}},
+			{Session: "cl-told", Name: "other", Messages: []string{"m-ended-2"}},
 		}}}
 	now := time.Now()
 	a := newAttender(t, f, []string{"true"}, filepath.Join(dir, "attend.json"), &now)
@@ -407,18 +441,24 @@ func TestR2ACodexSessionIsWokenForAMessageThatNeverWaits(t *testing.T) {
 // Codex conversation is opened in the directory Codex's conversation says
 // (its session_meta; no folder is named for it), on that conversation and
 // the model it last started on, for agent-open --run to resume on Codex;
-// one whose conversation says no directory is not, and says why.
+// one whose conversation says no directory (compressed after a week,
+// which is not read) is opened in the directory remembered here, else the
+// one last reported; with neither, it is not, and says why.
 func TestR2ReopenOpensACodexConversation(t *testing.T) {
 	look := fakeLook{
-		dirs:  map[string]bool{"/w/project": true},
-		codex: map[string]string{"cx-1": "/w/project", "cx-2": ""},
+		dirs:  map[string]bool{"/w/project": true, "/w/kept": true},
+		codex: map[string]string{"cx-1": "/w/project", "cx-2": "", "cx-3": "", "cx-4": ""},
 	}
 	from := &message.Reopen{Sessions: []message.ToReopen{
 		{ID: "cx-1", Name: "notes", Cwd: "/w/elsewhere", Model: "gpt-6.3-astra", Was: message.Idle},
-		{ID: "cx-2", Name: "odd", Cwd: "/w/project", Was: message.Idle},
+		{ID: "cx-2", Name: "odd", Was: message.Idle},
+		{ID: "cx-3", Name: "packed", Cwd: "/w/elsewhere", Was: message.Idle},
+		{ID: "cx-4", Name: "told", Cwd: "/w/project", Was: message.Idle},
 	}}
-	open, not := planReopen(from, []remembered{{Name: "notes", Dir: "/w/old", Model: "work-codex"}}, look, "the pod's start")
-	if len(open) != 1 || open[0].Name != "notes" || open[0].ID != "cx-1" || open[0].Dir != "/w/project" || open[0].Model != "work-codex" {
+	open, not := planReopen(from, []remembered{{Name: "notes", Dir: "/w/old", Model: "work-codex"}, {Name: "packed", Dir: "/w/kept"}}, look, "the pod's start")
+	if len(open) != 3 || open[0].Name != "notes" || open[0].ID != "cx-1" || open[0].Dir != "/w/project" || open[0].Model != "work-codex" ||
+		open[1].Name != "packed" || open[1].ID != "cx-3" || open[1].Dir != "/w/kept" ||
+		open[2].Name != "told" || open[2].ID != "cx-4" || open[2].Dir != "/w/project" {
 		t.Errorf("opened %+v", open)
 	}
 	if len(not) != 1 || not[0].Name != "odd" || !strings.Contains(not[0].Why, "does not say which directory") {
@@ -461,5 +501,76 @@ func TestR2CodexsTitleThreadIsNoSession(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(home, ".config", "agent", "codex-sessions", "notes")); err == nil {
 		t.Errorf("the title's thread was kept as the named session's conversation")
+	}
+}
+
+// R2: a thread Codex's TUI runs beside the session with a conversation of
+// its own (Codex 0.177.4): a /review, a sub-agent's (whose prompt and tool
+// calls carry the session's id and no agent_id), a thread of Codex's own,
+// or a side chat kept beside the conversation (its own id and its own
+// SessionStart), as the session_meta of its conversation says. None is the
+// session: the hook registers nothing, takes nothing for it, and neither
+// records a harness nor keeps it as the named session's conversation. A
+// /fork, which the TUI goes on in, is the session's.
+func TestR2ACodexThreadBesideTheSessionIsNoSession(t *testing.T) {
+	d := &codexDispatcher{hand: map[string]string{}}
+	d.serve(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("DISPATCHER_SESSION_KIND", "interactive")
+	t.Setenv("DISPATCHER_SESSION_NAME", "notes")
+	t.Setenv("AGENT_INTERACTIVE", "1")
+	t.Setenv(codexHookSession, "")
+	c2Harness(t, "codex --dangerously-bypass-approvals-and-sandbox -C /work/project -m gpt-5.6-luna the first prompt")
+	const id = "01a278b9-9170-7aaa-8000-000000000002"
+	meta := func(fields string) string {
+		f := filepath.Join(t.TempDir(), "rollout-2026-12-15T08-02-36-"+id+".jsonl")
+		os.WriteFile(f, []byte(`{"timestamp":"2026-12-15T08:02:36.000Z","type":"session_meta","payload":{"session_id":"01a278b9-90d1-7f72-981f-c6d44f599056","id":"`+id+
+			`","timestamp":"2026-12-15T08:02:36.000Z","cwd":"/work/project","originator":"codex-tui","cli_version":"0.177.4",`+fields+`,"base_instructions":{"text":"..."}}}`+"\n"), 0o600)
+		return f
+	}
+	run := func(file string) []hookCall {
+		t.Setenv("DISPATCHER_HARNESS_DIR", t.TempDir())
+		os.RemoveAll(filepath.Join(home, ".config"))
+		n := d.count()
+		for _, line := range codexTUITurn(t) {
+			var in map[string]any
+			if err := json.Unmarshal(line, &in); err != nil {
+				t.Fatal(err)
+			}
+			in["session_id"] = id
+			in["transcript_path"] = file
+			b, _ := json.Marshal(in)
+			runCodexHook(t, b)
+		}
+		return d.since(n)
+	}
+	for what, fields := range map[string]string{
+		"a review":                  `"source":{"subagent":"review"},"parent_thread_id":"01a278b9-90d1-7f72-981f-c6d44f599056"`,
+		"a spawned sub-agent":       `"source":{"subagent":{"thread_spawn":{"parent_thread_id":"01a278b9-90d1-7f72-981f-c6d44f599056","depth":1}}}`,
+		"Codex's memory's thread":   `"source":{"internal":"memory_consolidation"}`,
+		"a side chat kept attached": `"source":"cli","forked_from_id":"01a278b9-90d1-7f72-981f-c6d44f599056","attached_thread":true,"thread_source":"tui_side_chat"`,
+	} {
+		if calls := run(meta(fields)); len(calls) != 0 {
+			t.Errorf("%s: the hook called %v", what, calls)
+		}
+		if entries, _ := os.ReadDir(harnessDir()); len(entries) != 0 {
+			t.Errorf("%s: a record of a harness: %v", what, entries)
+		}
+		if _, err := os.Stat(filepath.Join(home, ".config", "agent", "codex-sessions", "notes")); err == nil {
+			t.Errorf("%s: kept as the named session's conversation", what)
+		}
+	}
+	// A /fork the TUI goes on in, and the session itself, are the session.
+	for what, fields := range map[string]string{
+		"a fork":      `"source":"cli","forked_from_id":"01a278b9-90d1-7f72-981f-c6d44f599056"`,
+		"the session": `"source":"cli"`,
+	} {
+		if calls := run(meta(fields)); len(calls) == 0 {
+			t.Errorf("%s: the hook did nothing", what)
+		}
+		if b, _ := os.ReadFile(filepath.Join(home, ".config", "agent", "codex-sessions", "notes")); strings.TrimSpace(string(b)) != id {
+			t.Errorf("%s: not kept as the named session's conversation: %q", what, b)
+		}
 	}
 }

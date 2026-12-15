@@ -106,8 +106,19 @@ func visible(line string) (all, bright string) {
 	for i := 0; i < len(line); i++ {
 		c := line[i]
 		if c == 0x1b {
-			// CSI: ESC [ params final; anything else: ESC and one byte.
-			if i+1 < len(line) && line[i+1] == '[' {
+			// CSI: ESC [ params final; OSC (a title, a link): ESC ] text,
+			// ended by BEL or ESC \ (or the line's end); anything else:
+			// ESC and one byte.
+			if i+1 < len(line) && line[i+1] == ']' {
+				j := i + 2
+				for j < len(line) && line[j] != 0x07 && !(line[j] == 0x1b && j+1 < len(line) && line[j+1] == '\\') {
+					j++
+				}
+				if j < len(line) && line[j] == 0x1b {
+					j++
+				}
+				i = j
+			} else if i+1 < len(line) && line[i+1] == '[' {
 				j := i + 2
 				for j < len(line) && (line[j] < 0x40 || line[j] > 0x7e) {
 					j++

@@ -79,6 +79,12 @@ func TestM8AnEmptyPromptIsTheHarnesss(t *testing.T) {
 		{Claude, "\x1b[1m❯\x1b[0m ", true},
 		{Claude, "❯ half", false},
 		{Claude, "\x1b[1m›\x1b[0m \x1b[2mAsk Codex to do anything\x1b[0m", false},
+		// OSC (a link, a title), ended by BEL or by ESC \, is no text.
+		{Claude, "\x1b]8;;file:///w\x07❯\x1b]8;;\x07 ", true},
+		{Claude, "\x1b]0;notes\x1b\\❯", true},
+		{Codex, "\x1b]8;;https://example.com/\x1b\\\x1b[1m›\x1b[0m\x1b]8;;\x1b\\ \x1b[2mAsk Codex to do anything\x1b[0m", true},
+		{Claude, "\x1b]8;;file:///w\x07❯ half\x1b]8;;\x07", false},
+		{Codex, "\x1b[1m›\x1b[0m \x1b]8;;https://example.com/\x07link\x1b]8;;\x07", false},
 		{"", "❯", false},
 	}
 	for _, c := range cases {

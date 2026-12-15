@@ -47,6 +47,9 @@ type Conversation struct {
 	// Name is its name or title, where known: Codex's thread_name, the
 	// first harness's customTitle (its --name).
 	Name string
+	// Compressed: Codex's file is compressed (.jsonl.zst), which is not
+	// read here: its directory, model and effort are not known.
+	Compressed bool
 }
 
 // An id is a file's name: no path, no pattern.
@@ -140,6 +143,10 @@ type codexRecord struct {
 // its session_meta, the model and effort of its last turn_context.
 func ReadCodex(file string) Conversation {
 	c := Conversation{Harness: Codex, File: file}
+	if strings.HasSuffix(file, ".zst") {
+		c.Compressed = true
+		return c
+	}
 	_ = lines(file, func(b []byte) {
 		// The session_meta holds the instructions, whole: only its fields
 		// are read, and only records that can be of use are parsed.
@@ -162,6 +169,53 @@ func ReadCodex(file string) Conversation {
 		}
 	})
 	return c
+}
+
+// CodexAside says why the thread whose conversation is file is not the
+// one a person works in at Codex's TUI, but one it runs beside it, or ""
+// where it is that one (or its file does not say). Read from the file's
+// session_meta, as Codex 0.177.4 writes it (codex-rs/protocol, SessionMeta):
+// its source a sub-agent's ({"subagent": "review" | {"thread_spawn": ...} |
+// ...}) or Codex's own ({"internal": "memory_consolidation" | "guardian"}),
+// or attached_thread (a side chat kept beside its conversation). A /fork,
+// whose thread the TUI goes on in, is the person's.
+func CodexAside(file string) string {
+	if strings.TrimSpace(file) == "" || strings.HasSuffix(file, ".zst") {
+		return ""
+	}
+	f, err := os.Open(file)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	// The first record; it holds the instructions whole.
+	b, err := bufio.NewReaderSize(f, 64<<10).ReadBytes('\n')
+	if err != nil && err != io.EOF {
+		return ""
+	}
+	var r struct {
+		Type    string `json:"type"`
+		Payload struct {
+			Source   json.RawMessage `json:"source"`
+			Attached bool            `json:"attached_thread"`
+		} `json:"payload"`
+	}
+	if json.Unmarshal(b, &r) != nil || r.Type != "session_meta" {
+		return ""
+	}
+	var source map[string]json.RawMessage
+	if json.Unmarshal(r.Payload.Source, &source) == nil {
+		if kind, ok := source["subagent"]; ok {
+			return "a sub-agent's thread (" + errorKind(kind) + ")"
+		}
+		if kind, ok := source["internal"]; ok {
+			return "Codex's own thread (" + errorKind(kind) + ")"
+		}
+	}
+	if r.Payload.Attached {
+		return "a side chat"
+	}
+	return ""
 }
 
 // CodexName is the name Codex's index gives a conversation: its last
@@ -224,7 +278,9 @@ func ReadClaude(file string) Conversation {
 // begun since. key is the turn's id, so that each cut is told once; words
 // are Codex's, with its kind of error. A refusal for the plan's usage
 // limit (usage_limit_exceeded) is no cut: going on does not help until the
-// limit's reset (decision 8). Only the end of a long file is read.
+// limit's reset (decision 8). Only the end of a long file is read. A last
+// line that does not read whole (being written) may be a turn's start:
+// no cut is said until it does.
 func CodexCut(file string) (key, words string, ok bool) {
 	f, err := os.Open(file)
 	if err != nil {
@@ -237,6 +293,16 @@ func CodexCut(file string) (key, words string, ok bool) {
 	}
 	b, _ := io.ReadAll(f)
 	ls := bytes.Split(b, []byte("\n"))
+	for i := len(ls) - 1; i >= 0; i-- {
+		if len(bytes.TrimSpace(ls[i])) == 0 {
+			continue
+		}
+		if !json.Valid(ls[i]) {
+			return "", "", false
+		}
+		ls = ls[:i+1]
+		break
+	}
 	for i := len(ls) - 1; i >= 0; i-- {
 		if !bytes.Contains(ls[i], []byte(`"event_msg"`)) {
 			continue
@@ -295,9 +361,13 @@ func CodexSessionsDir(home string) string {
 }
 
 // CodexSessionOf is the conversation a named session is in, where the pod
-// keeps one and Codex's home has it.
-func CodexSessionOf(home, codexHome, name string) (id, file string) {
-	if !safeID.MatchString(name) {
+// keeps one, Codex's home has it, and it was held in dir (its
+// session_meta's directory): a name opened in another directory starts a
+// new conversation, as the first harness's finds its own by the name among
+// that directory's alone. One compressed (its directory not read) is not
+// gone on with by its name; by its id it is.
+func CodexSessionOf(home, codexHome, name, dir string) (id, file string) {
+	if !safeID.MatchString(name) || dir == "" {
 		return "", ""
 	}
 	b, err := os.ReadFile(filepath.Join(CodexSessionsDir(home), name))
@@ -308,10 +378,17 @@ func CodexSessionOf(home, codexHome, name string) (id, file string) {
 	if file = CodexFile(codexHome, id); file == "" {
 		return "", ""
 	}
+	if c := ReadCodex(file); c.Dir == "" || filepath.Clean(c.Dir) != filepath.Clean(dir) {
+		return "", ""
+	}
 	return id, file
 }
 
-// KeepCodexSession writes which conversation a named session is in.
+// KeepCodexSession writes which conversation a named session is in. A
+// conversation is one name's: another name kept for the same one (a
+// session opened on another's id, or a /resume in Codex's TUI) is no
+// longer kept, the newest name winning, so that a pod's start does not
+// open two windows on one conversation.
 func KeepCodexSession(home, name, id string) error {
 	if !safeID.MatchString(name) || !safeID.MatchString(id) {
 		return os.ErrInvalid
@@ -320,5 +397,28 @@ func KeepCodexSession(home, name, id string) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	return writeWhole(filepath.Join(dir, name), []byte(id+"\n"), 0o600)
+	if err := writeWhole(filepath.Join(dir, name), []byte(id+"\n"), 0o600); err != nil {
+		return err
+	}
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		if e.Name() == name || !e.Type().IsRegular() || !safeID.MatchString(e.Name()) {
+			continue
+		}
+		if b, err := os.ReadFile(filepath.Join(dir, e.Name())); err == nil && strings.TrimSpace(string(b)) == id {
+			_ = os.Remove(filepath.Join(dir, e.Name()))
+		}
+	}
+	return nil
+}
+
+// CodexCutMark is where the pod's watcher keeps the cut turn of Codex's
+// conversation id it last told (ADR 0148, decision 7): in the home, beside
+// which conversation each name is in, so that a pod started again (whose
+// /tmp is new) does not tell a resumed conversation's old cut again.
+func CodexCutMark(home, id string) string {
+	if home == "" || !safeID.MatchString(id) {
+		return ""
+	}
+	return filepath.Join(CodexSessionsDir(home), ".cut", id)
 }

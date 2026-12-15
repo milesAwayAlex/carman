@@ -183,9 +183,27 @@ func TestR10AMessageThatNeverWaits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(at.Waiting) != 0 || len(at.Unheard) != 1 || at.Unheard[0].Session != "sess-d" ||
-		len(at.Unheard[0].Messages) != 0 || len(at.Unheard[0].IfRunning) != 1 {
-		t.Errorf("the pod is told to attend to messages that never wait, or not told of them apart: waiting %+v, unheard %+v", at.Waiting, at.Unheard)
+	if len(at.Waiting) != 0 || len(at.Unheard) != 0 || len(at.IfRunning) != 1 || at.IfRunning[0].Session != "sess-d" ||
+		len(at.IfRunning[0].Messages) != 1 {
+		t.Errorf("the pod is told to attend to messages that never wait, or not told of them apart: waiting %+v, unheard %+v, apart %+v", at.Waiting, at.Unheard, at.IfRunning)
+	}
+	// A watcher from before they were told apart (the image a pod started
+	// on, against this dispatcher) reads the answer as it did: no session
+	// is unheard for a message that never waits, so it types nothing into
+	// a window whose listener takes it.
+	wire, err := json.Marshal(at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var old struct {
+		Unheard []struct {
+			Session  string   `json:"session"`
+			Name     string   `json:"name,omitempty"`
+			Messages []string `json:"messages"`
+		} `json:"unheard"`
+	}
+	if err := json.Unmarshal(wire, &old); err != nil || len(old.Unheard) != 0 {
+		t.Errorf("an older watcher is told a session is unheard for a message that never waits: %s (%v)", wire, err)
 	}
 	// An ordinary message for the session that went is waited for.
 	if _, err := s.Send(ctx, message.Caller{Owner: true}, "", "session/sess-f", "are you there?", ""); err != nil {

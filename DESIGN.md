@@ -931,21 +931,27 @@ attended where its process is Codex's TUI, and hands it nothing at
 `SessionStart`; it writes the pod's record of the harness's process
 (`/tmp/agent-harness/ID`: its pid, its start and, a third field the older
 reader passes over, the harness), and which conversation the named
-session is (`~/.config/agent/codex-sessions/NAME`, in the backup). A
-`codex exec` typed in the window, and a Codex one of the session's
-commands starts, are headless and take no name. No hook of Codex's waits,
+session is (`~/.config/agent/codex-sessions/NAME`, in the backup: one
+name's, the newest; gone on with only in the directory it was held in;
+removed by `agent-open --forget` and `--close`). A `codex exec` typed in
+the window, a Codex one of the session's commands starts, and the threads
+Codex's TUI runs beside the session (its title, a `/review`, a side chat:
+by their `session_meta`) are headless or nothing, and take no name. No hook of Codex's waits,
 so a session on Codex never listens (`peers`: idle, not listening): the
 pod's watcher types its line (`agent-wake`) at its first pass, its only
 wake, for a message that never waits too (ADR 0117: a listener takes
-that one; `/v1/attend` lists it apart), after asking the seam whether the window's prompt is empty
+that one; `/v1/attend` lists it apart, in `ifRunning`, which an older
+watcher does not read), after asking the seam whether the window's prompt is empty
 (`dispatcher harness empty-prompt PID`, the cursor's line on its input:
 Codex's composer with only its dim placeholder; the first harness's
 still `❯`). Codex calls no hook for a turn cut by an error of the API: the
 watcher reads it from the conversation (the turn's end, with the error)
-and says the session idle and cut, once a turn, and ADR 0080's rule tells
-it to go on. The pod's start opens Codex's conversations again as it does
-the first harness's (`dispatcher reopen` finds them under `CODEX_HOME`,
-the directory from the conversation's first record). `dispatcher harness
+and says the session idle and cut, once a turn (the turn told kept in the
+home, beside the names' records), and ADR 0080's rule tells it to go on.
+The pod's start opens Codex's conversations again as it does the first
+harness's (`dispatcher reopen` finds them under `CODEX_HOME`, the
+directory from the conversation's first record, else, for one compressed
+after a week, the one remembered for its name). `dispatcher harness
 conversation ID` reads either harness's conversation for the checks: the
 harness, the file, the directory, the model of its last turn and its
 title. The stop at the plan's limit and a typed `/compact` stay the first

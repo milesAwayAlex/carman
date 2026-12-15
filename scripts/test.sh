@@ -2442,13 +2442,19 @@ DISPATCHER_SESSION=s-2 open made "$fake"; : > "$fake/calls"; open --all
 # An entry from before openers were kept says so.
 printf '%s\t%s\t%s\n' before "$fake" "" >> "$fake/list"
 who | grep -q '^before  *opened by nobody on record (before openers were kept)$' || { echo "agent-open --who: an entry from before: $(who)" >&2; rm -rf "$fake"; exit 1; }
-# Forgetting and closing say who, and --close ends the window.
+# Forgetting and closing say who, and --close ends the window; on Codex
+# (ADR 0148, slice C2), the conversation kept for the name is no longer
+# kept, so that a session of that name opened later starts a new one.
 : > "$fake/calls"
+mkdir -p "$fake/home/.config/agent/codex-sessions"
+for n in plain made theirs; do echo "cx-$n" > "$fake/home/.config/agent/codex-sessions/$n"; done
 DISPATCHER_SESSION=s-1 open --forget plain
 FAKE_WINDOWS=made DISPATCHER_SESSION=s-1 open --close made
 grep -q '^dispatcher closing plain --how forgotten (agent-open --forget).* \[session s-1\]$' "$fake/calls" && grep -q '^dispatcher closing made --how closed (agent-open --close) \[session s-1\]$' "$fake/calls" &&
     grep -q '^kill-window -t main:=made$' "$fake/calls" && ! who | grep -q -e '^made ' -e '^plain ' && who | grep -q '^theirs ' ||
     { echo "agent-open does not say who forgets or closes a session, or --close does not end its window and forget it: $(cat "$fake/calls"; who)" >&2; rm -rf "$fake"; exit 1; }
+[ "$(ls "$fake/home/.config/agent/codex-sessions" | tr '\n' ' ')" = "theirs " ] ||
+    { echo "agent-open --forget or --close leaves the Codex conversation kept for the name, or takes another's: $(ls "$fake/home/.config/agent/codex-sessions")" >&2; rm -rf "$fake"; exit 1; }
 # The pod's start (ADR 0129): agent-open --start-one opens a
 # session the dispatcher says was open when the last pod went, on its
 # conversation and the model it last started on (for that start alone),
@@ -2542,12 +2548,12 @@ trusted="[-c][projects={\"$fake\"={trust_level=\"trusted\"}}]"
 bypass="[--dangerously-bypass-approvals-and-sandbox][-C][$fake]$trusted[-m][gpt-6.3-astra][-c][model_reasoning_effort=\"ultra\"]"
 : > "$fake/codex.args"; : > "$fake/harness"; : > "$fake/calls"
 plan='codex\ngpt-6.3-astra\nultra\n\n\n' runcx - - -
-grep -qxF "dispatcher harness session work-codex --name cx" "$fake/calls" && [ ! -s "$fake/harness" ] &&
+grep -qxF "dispatcher harness session work-codex --name cx --dir $fake" "$fake/calls" && [ ! -s "$fake/harness" ] &&
     grep -q "^$(printf '%s' "$bypass" | sed 's/[][\.*^$]/\\&/g')\[agent-open opened this session (cx) in its window\. This line was typed by the platform, not by a person" "$fake/codex.args" ||
     { echo "agent-open does not start Codex's TUI as the seam says, with a first prompt: $(cat "$fake/calls" "$fake/codex.args" "$fake/harness")" >&2; rm -rf "$fake"; exit 1; }
 : > "$fake/codex.args"; : > "$fake/calls"
 note="The dispatcher: this pod restarted." plan="codex\ngpt-6.3-astra\nultra\nconv-9\n$fake/rollout-conv-9.jsonl\n" runcx conv-9 gpt-6.3-astra start
-grep -qxF "dispatcher harness session gpt-6.3-astra --name cx --id conv-9" "$fake/calls" && grep -qxF "dispatcher reopen --note $fake/rollout-conv-9.jsonl --ran $fake/ran/cx" "$fake/calls" &&
+grep -qxF "dispatcher harness session gpt-6.3-astra --name cx --id conv-9 --dir $fake" "$fake/calls" && grep -qxF "dispatcher reopen --note $fake/rollout-conv-9.jsonl --ran $fake/ran/cx" "$fake/calls" &&
     grep -qxF "$bypass[resume][conv-9][The dispatcher: this pod restarted.]" "$fake/codex.args" ||
     { echo "agent-open does not resume Codex's conversation with the note: $(cat "$fake/calls" "$fake/codex.args")" >&2; rm -rf "$fake"; exit 1; }
 : > "$fake/codex.args"

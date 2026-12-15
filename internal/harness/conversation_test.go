@@ -74,12 +74,18 @@ func TestM8TheConversationIsReadThroughTheSeam(t *testing.T) {
 	if c, _ := Find(home2, "", cutID); c.Model != "gpt-5.6-sol" || c.Effort != "high" || c.Name != "" {
 		t.Errorf("the last turn: %+v", c)
 	}
-	// A compressed conversation is found, and not read.
+	// A compressed conversation is found, not read, and said to be so.
 	dir := filepath.Join(home2, "sessions", "2026", "12", "01")
 	os.MkdirAll(dir, 0o700)
 	os.WriteFile(filepath.Join(dir, "rollout-2026-12-01T00-00-00-old-1.jsonl.zst"), []byte{0x28, 0xb5}, 0o600)
 	if f := CodexFile(home2, "old-1"); !strings.HasSuffix(f, "old-1.jsonl.zst") {
 		t.Errorf("a compressed conversation: %q", f)
+	}
+	if c, ok := Find(home2, "", "old-1"); !ok || !c.Compressed || c.Dir != "" || c.Harness != Codex {
+		t.Errorf("a compressed conversation read as %+v %v", c, ok)
+	}
+	if c, _ := Find(home2, "", cutID); c.Compressed {
+		t.Errorf("a conversation not compressed said to be")
 	}
 }
 
@@ -126,15 +132,28 @@ func TestM8ACutTurnIsReadFromCodexsConversation(t *testing.T) {
 	if _, _, ok := CodexCut(filepath.Join(t.TempDir(), "none.jsonl")); ok {
 		t.Error("no file, a cut")
 	}
+	// A last line being written may be a turn's start: no cut until it
+	// reads whole; whole, as it says.
+	if _, _, ok := CodexCut(end(`{"timestamp":"2026-12-15T07:40:00Z","type":"event_msg","payload":{"type":"task_star`)); ok {
+		t.Error("an earlier cut is told while the last line is being written")
+	}
+	if _, _, ok := CodexCut(end(`{"timestamp":"2026-12-15T07:40:00Z","type":"respon`)); ok {
+		t.Error("an earlier cut is told while a last line of another kind is being written")
+	}
+	if _, _, ok := CodexCut(end(`{"type":"event_msg","payload":{"type":"token_count","info":null}}`)); !ok {
+		t.Error("a whole last line with no newline yet hides the cut")
+	}
 }
 
 // M8: which conversation a named standing session is in is the pod's to
 // keep (Codex has no --name), and it is given only where Codex's home
-// has that conversation.
+// has that conversation and it was held in the start's directory (one
+// compressed, whose directory is not read, is not); a conversation is one
+// name's, the newest; the watcher's mark of a cut it told is kept beside.
 func TestM8ANamedCodexSessionsConversationIsKept(t *testing.T) {
 	home := t.TempDir()
 	codexHome, file := codexHomeWith(t, cutID, recordedCut(t), "")
-	if id, _ := CodexSessionOf(home, codexHome, "notes"); id != "" {
+	if id, _ := CodexSessionOf(home, codexHome, "notes", "/work/project"); id != "" {
 		t.Fatalf("a name never kept: %s", id)
 	}
 	if err := KeepCodexSession(home, "notes", cutID); err != nil {
@@ -143,12 +162,40 @@ func TestM8ANamedCodexSessionsConversationIsKept(t *testing.T) {
 	if b, _ := os.ReadFile(filepath.Join(home, ".config", "agent", "codex-sessions", "notes")); string(b) != cutID+"\n" {
 		t.Errorf("kept as: %q", b)
 	}
-	if id, f := CodexSessionOf(home, codexHome, "notes"); id != cutID || f != file {
+	if id, f := CodexSessionOf(home, codexHome, "notes", "/work/project/"); id != cutID || f != file {
 		t.Errorf("found: %s %s", id, f)
 	}
+	for _, dir := range []string{"/work/other", ""} {
+		if id, _ := CodexSessionOf(home, codexHome, "notes", dir); id != "" {
+			t.Errorf("the name's conversation, held in /work/project, given for a start in %q", dir)
+		}
+	}
 	KeepCodexSession(home, "gone", "01aaaaaa-0000")
-	if id, _ := CodexSessionOf(home, codexHome, "gone"); id != "" {
+	if id, _ := CodexSessionOf(home, codexHome, "gone", "/work/project"); id != "" {
 		t.Errorf("a conversation Codex's home has not: %s", id)
+	}
+	zst := filepath.Join(codexHome, "sessions", "2026", "12", "01")
+	os.MkdirAll(zst, 0o700)
+	os.WriteFile(filepath.Join(zst, "rollout-2026-12-01T00-00-00-old-1.jsonl.zst"), []byte{0x28, 0xb5}, 0o600)
+	KeepCodexSession(home, "packed", "old-1")
+	if id, _ := CodexSessionOf(home, codexHome, "packed", "/work/project"); id != "" {
+		t.Errorf("a compressed conversation, whose directory is not read, given by its name: %s", id)
+	}
+	// Another name kept for the same conversation: the newest only.
+	if err := KeepCodexSession(home, "second", cutID); err != nil {
+		t.Fatal(err)
+	}
+	if id, _ := CodexSessionOf(home, codexHome, "second", "/work/project"); id != cutID {
+		t.Errorf("the newest name's: %q", id)
+	}
+	if _, err := os.Stat(filepath.Join(CodexSessionsDir(home), "notes")); err == nil {
+		t.Error("two names kept for one conversation")
+	}
+	if b, _ := os.ReadFile(filepath.Join(CodexSessionsDir(home), "gone")); string(b) != "01aaaaaa-0000\n" {
+		t.Errorf("a name kept for another conversation is gone: %q", b)
+	}
+	if m := CodexCutMark(home, cutID); m != filepath.Join(CodexSessionsDir(home), ".cut", cutID) || CodexCutMark(home, "../x") != "" {
+		t.Errorf("the cut's mark: %q", m)
 	}
 	for _, bad := range [][2]string{{"../x", cutID}, {"notes", "a/b"}, {"", cutID}} {
 		if KeepCodexSession(home, bad[0], bad[1]) == nil {

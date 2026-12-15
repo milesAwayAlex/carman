@@ -539,13 +539,27 @@ and took `standing` off the list. What it settled on the way:
   of the harness or the record of which conversation the name is in
   (`~/.config/agent/codex-sessions/NAME`, which the hook of the named
   session writes, since Codex has no name for a conversation).
+- **The name's conversation.** A conversation is one name's: when the
+  hook keeps a name for it, any other name kept for the same one (a
+  session opened on another's id, or a `/resume` in the TUI) is no longer
+  kept, the newest name winning, so that a pod's start does not open two
+  windows on one conversation. A start with no id goes on with the name's
+  conversation only where its `session_meta` says it was held in the
+  start's directory (else a new one; a compressed one, whose directory is
+  not read, is gone on with by its id only); `agent-open --forget` and
+  `--close` remove the name's record; an id given that no home holds is
+  refused on Codex (`dispatcher harness session` exits 2 with the
+  reason), not replaced by the name's conversation.
 - **A cut turn** is told by the pod's watcher alone (`dispatcher attend`,
   each pass, for a live Codex session; the hook has no event for it): a
   turn whose end in the conversation carries an error is said as the
   session's cut, idle with the error's words (and its `codex_error_info`),
-  once a turn (the turn told is kept beside the record, so a watcher
-  started again does not tell it twice), and ADR 0080's rule tells it to go
-  on. A turn ended at the plan's limit (`usage_limit_exceeded` in the
+  once a turn (the turn told is kept in the home,
+  `~/.config/agent/codex-sessions/.cut/ID`, so a watcher started again, in
+  the next pod on the conversation resumed too, does not tell it twice),
+  and ADR 0080's rule tells it to go on. A last line that does not read
+  whole (being written) may be a turn's start: no cut is said until it
+  does. A turn ended at the plan's limit (`usage_limit_exceeded` in the
   conversation) is not a cut; the limit at a terminal is B3b's.
 - **The model and effort a start gets.** A tier's word gives the tier's
   model and effort; the entry's own tier, a model named directly or the
@@ -567,6 +581,24 @@ and took `standing` off the list. What it settled on the way:
   of the window's name and took its record of the name. A hook whose
   Codex is a TUI and whose input has no `transcript_path` now does
   nothing: that thread is no session, and is handed no message.
+- **Codex's other threads**, from its source (0.177.4). Every hook's
+  `session_id` is the root thread's, shared by the threads under it. A
+  sub-agent spawned by the multi-agent tool runs `SubagentStart` and
+  `SubagentStop`, not `SessionStart` or `Stop`, and its prompts and tool
+  calls carry an `agent_id` (which the hook already skipped). A `/review`
+  is a sub-agent's thread (`source: {"subagent": "review"}`) with a
+  conversation of its own: it runs no `SessionStart`, `Stop` or
+  `SessionEnd`, but runs `UserPromptSubmit` and `PostToolUse` with the
+  session's id, no `agent_id` and its own `transcript_path`, so it took the
+  session's messages into the review. Codex's memory thread is ephemeral
+  (no `transcript_path`) and the title's and a temporary side chat too;
+  a side chat kept beside the conversation (`attached_thread: true` in its
+  `session_meta`) is a root thread of its own, whose `SessionStart`
+  (`source: fork`) took the window's name and record. The hook at a
+  terminal now reads the `session_meta` of the conversation it is handed
+  and does nothing for a thread whose source is a sub-agent's
+  (`{"subagent": ...}`) or Codex's own (`{"internal": ...}`), or that is
+  attached; a `/fork`, which the TUI goes on in, is the session's.
 - **The watcher's wake.** No `deafAfter` wait for a Codex session: it
   never has a listener, so the line is typed at the first pass that finds
   a message waiting for it idle. `agent-wake`'s timing is unchanged (a
@@ -576,9 +608,16 @@ and took `standing` off the list. What it settled on the way:
 - **A message that never waits** (ADR 0117: a task's end, told to the
   session that made it), found in the trials: the watcher was not asked
   to type for it, as a listener takes it, so a Codex session was told
-  only at its next turn. The dispatcher's look for the pod lists it apart
-  (`ifRunning`), and the watcher types for it where the session is on
-  Codex; on the first harness nothing changes.
+  only at its next turn. The dispatcher's look for the pod lists it apart,
+  in a list of its own (`ifRunning`, beside `unheard`, which has a session
+  only for messages that wait), and the watcher types for it where the
+  session is on Codex; on the first harness nothing changes, and a watcher
+  from before (the image a pod started on) reads the answer as it did.
+- **A compressed conversation** (`.jsonl.zst`, after a week) is found and
+  resumed by its id, but not read (no reader of zstd in the module's
+  dependencies): the pod's start opens it in the directory remembered
+  for the name, else the one last reported, and `dispatcher harness
+  conversation` says it is compressed.
 
 The gate's knowledge of what still runs (the harness's shells by a path
 of its home, its subagents by records of its conversation) is the

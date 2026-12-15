@@ -25,11 +25,12 @@ import (
 //	    lays a start on Codex's files in its CODEX_HOME (decision 5); the
 //	    placeholder sign-in is CODEX_PLACEHOLDER, else the image's
 //	    /usr/local/lib/codex/auth.json
-//	dispatcher harness session WORD [--name NAME] [--id ID]
+//	dispatcher harness session WORD [--name NAME] [--id ID] [--dir DIR]
 //	    for agent-open --run: which harness a standing session starts on
-//	    (sessionStart), one value a line: the harness, the model, the
-//	    effort, the conversation to go on with and its file (each empty
-//	    where none); exit 2 with the reason where this pod may not start it
+//	    (sessionStart), in DIR (here where not given), one value a line:
+//	    the harness, the model, the effort, the conversation to go on with
+//	    and its file (each empty where none); exit 2 with the reason where
+//	    this pod may not start it
 //	dispatcher harness empty-prompt PID
 //	    for agent-wake: whether the line on standard input (the cursor's
 //	    line of the window of harness process PID, captured with its
@@ -38,10 +39,12 @@ import (
 //	dispatcher harness conversation ID
 //	    either harness's conversation ID in this home, one a line: the
 //	    harness, its file, its directory, the model of its last turn, its
-//	    name where known; exit 1 where neither home has it
+//	    name where known; exit 1 where neither home has it. Codex's file
+//	    compressed (.jsonl.zst), which is not read, is said on standard
+//	    error, its directory and model empty
 func harnessCmd(args []string, getenv func(string) string, stdin io.Reader, stdout, stderr io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("say: dispatcher harness child NAME | codex-home [--home DIR] [--model M] [--effort E] [--mcp FILE] | session WORD [--name NAME] [--id ID] | empty-prompt PID | conversation ID")
+		return errors.New("say: dispatcher harness child NAME | codex-home [--home DIR] [--model M] [--effort E] [--mcp FILE] | session WORD [--name NAME] [--id ID] [--dir DIR] | empty-prompt PID | conversation ID")
 	}
 	pos, flags, err := parse(args[1:])
 	if err != nil {
@@ -96,13 +99,17 @@ func harnessCmd(args []string, getenv func(string) string, stdin io.Reader, stdo
 		return nil
 	case "session":
 		if len(pos) > 1 {
-			return errors.New("say: dispatcher harness session WORD [--name NAME] [--id ID]")
+			return errors.New("say: dispatcher harness session WORD [--name NAME] [--id ID] [--dir DIR]")
 		}
 		word := ""
 		if len(pos) == 1 {
 			word = pos[0]
 		}
-		st, err := sessionStart(word, one(flags, "name", ""), one(flags, "id", ""), getenv)
+		dir := one(flags, "dir", "")
+		if dir == "" {
+			dir, _ = os.Getwd()
+		}
+		st, err := sessionStart(word, one(flags, "name", ""), one(flags, "id", ""), dir, getenv)
 		if err != nil {
 			return &exitError{code: 2, err: err}
 		}
@@ -128,6 +135,9 @@ func harnessCmd(args []string, getenv func(string) string, stdin io.Reader, stdo
 		c, ok := harness.Find(codexHome(getenv), projectsDir(), pos[0])
 		if !ok {
 			return &exitError{code: 1, err: fmt.Errorf("no conversation %s in this home (%s, %s)", pos[0], codexHome(getenv), projectsDir())}
+		}
+		if c.Compressed {
+			fmt.Fprintf(stderr, "dispatcher harness conversation: %s is compressed (.jsonl.zst), which is not read here: its directory and model are not said\n", c.File)
 		}
 		fmt.Fprintf(stdout, "%s\n%s\n%s\n%s\n%s\n", c.Harness, c.File, c.Dir, c.Model, c.Name)
 		return nil
@@ -171,10 +181,13 @@ type sessionAt struct {
 //     conversation is resumed on Codex. The word may then be the plain
 //     model it last started on, which the pod's start passes: Codex is run
 //     with it, at the entry's effort where the entry's tier is Codex's.
+//   - On Codex with an id neither home has: refused, not started on
+//     another conversation.
 //   - On Codex with no id, the conversation the pod keeps for the name
-//     (harness.CodexSessionOf), if Codex's home has it.
+//     (harness.CodexSessionOf), if Codex's home has it and it was held in
+//     dir, the start's directory; else a new one.
 //   - Codex is refused as decision 9 says for this pod (harness.StandingMode).
-func sessionStart(word, name, id string, getenv func(string) string) (sessionAt, error) {
+func sessionStart(word, name, id, dir string, getenv func(string) string) (sessionAt, error) {
 	set, err := modeltier.Parse(getenv("AGENT_TIERS"))
 	if err != nil {
 		return sessionAt{}, fmt.Errorf("AGENT_TIERS: %v; no session starts while the tiers cannot be read", err)
@@ -193,12 +206,15 @@ func sessionStart(word, name, id string, getenv func(string) string) (sessionAt,
 	if id != "" {
 		c, found := harness.Find(cxHome, projectsDir(), id)
 		switch {
+		case !found && k == harness.Codex:
+			// Neither home has it (a mistyped id, or one from another
+			// home): not another conversation in its place.
+			return sessionAt{}, fmt.Errorf("no conversation %s in this home (Codex's %s, the first harness's %s): the session is not started on another; "+
+				"without an id it starts on the one kept for its name in this directory, else a new one", id, cxHome, projectsDir())
 		case !found:
-			// Neither home has it: the harness the word says, which looks
-			// for it as it does (Codex by the name the pod keeps).
-			if k == harness.Claude {
-				at.ID = id
-			}
+			// Neither home has it: the first harness, which looks for it
+			// itself, and starts a new one where it does not find it.
+			at.ID = id
 		case c.Harness == harness.Codex:
 			at.ID, at.File = id, c.File
 			if k != harness.Codex {
@@ -234,7 +250,7 @@ func sessionStart(word, name, id string, getenv func(string) string) (sessionAt,
 		return at, nil
 	}
 	if at.ID == "" {
-		at.ID, at.File = harness.CodexSessionOf(getenv("HOME"), cxHome, name)
+		at.ID, at.File = harness.CodexSessionOf(getenv("HOME"), cxHome, name, dir)
 	}
 	if _, err := harness.StandingMode(harness.Codex, tier, harness.PodFromEnv(getenv)); err != nil {
 		return sessionAt{}, err
