@@ -942,6 +942,10 @@ def main() -> int:
             print(f"  {row['arm']} {row['case']} run{row['run']}: written={row['written']} same={row['same']} "
                   f"other={row['other']} kept={row.get('kept')} errors={row['errors']}", flush=True)
     report(run_dir)
+    calls = [c for line in (run_dir / "results.jsonl").read_text().splitlines() for c in json.loads(line)["calls"]]
+    if calls and all(c["error"] for c in calls):
+        print("every session failed: the run says nothing of memory (its first error is in the rows' stderr)", file=sys.stderr)
+        return 1
     return 0
 
 

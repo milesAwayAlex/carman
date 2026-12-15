@@ -72,7 +72,9 @@ spec["activeDeadlineSeconds"] = 43200
 spec["automountServiceAccountToken"] = False
 spec["enableServiceLinks"] = False
 for c in spec.get("containers", []) + spec.get("initContainers", []):
-    c["env"] = [e for e in c.get("env", []) if not e["name"].startswith(("CMEM_", "DISPATCHER_", "AGENT_", "KUBE"))]
+    # AGENT_NAME stays: it is how the meter of the trial knows the pod is the
+    # agent (internal/dispatch/kube, podObject.agent), and it is no secret.
+    c["env"] = [e for e in c.get("env", []) if e["name"] == "AGENT_NAME" or not e["name"].startswith(("CMEM_", "DISPATCHER_", "AGENT_", "KUBE"))]
     c.pop("envFrom", None)
     c["volumeMounts"] = [m for m in c.get("volumeMounts", []) if not m["mountPath"].startswith(("/var/run/secrets/dispatcher", "/var/run/secrets/agent"))]
 used = {m["name"] for c in spec.get("containers", []) + spec.get("initContainers", []) for m in c.get("volumeMounts", [])}
