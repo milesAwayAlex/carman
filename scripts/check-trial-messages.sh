@@ -221,8 +221,9 @@ stand-in: tell results" >/dev/null
 await message.sent '"agent":"pusher"' "ran-$run-42" >/dev/null
 step "the same job ran a line no rule is about"
 if [ "$HARNESS" = codex ]; then
-    # Each run was on Codex: its record says so.
-    runs="$(events run.usage | grep -F '"routine":"message"' || true)"
+    # Each run was on Codex: its record says so (this run's, after the
+    # mark: the trial may keep the records of a run on the first harness).
+    runs="$(events run.usage | awk -v n="$mark" '$1 > n' | grep -F '"routine":"message"' || true)"
     [ -n "$runs" ] && ! grep -vqF '"harness_name":"codex"' <<<"$runs" ||
         die "a message run of the trial's was not on Codex: $(grep -vF '"harness_name":"codex"' <<<"$runs" | head -2 | cut -c1-300)"
     step "every message run recorded its use as Codex's ($(grep -c . <<<"$runs") runs)"
