@@ -293,7 +293,9 @@ Built so far:
   and why: the dispatcher's as `notice.sent` (or `notice.withheld`), with
   the event behind a message it sent of its own, and each call of
   `notify-owner` as `notice.called`, by the image's wrapper of that
-  command, failing open, the caller's claim; readers list them with
+  command, failing open, the caller's claim, with the way the command
+  says it went and why its first way failed (`NOTIFY_OWNER_RESULT`),
+  the dispatcher's own notice task's call too; readers list them with
   `dispatcher notices`, without the words of others' notices (ADR
   0096, proposed), unless the owner names them in
   `dispatcher.noticeReaders` (empty as shipped): those read the words of

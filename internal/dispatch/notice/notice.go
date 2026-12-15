@@ -167,6 +167,12 @@ type Called struct {
 	Task string `json:"task,omitempty"`
 	// Exit is the command's exit code; nil where it was not said.
 	Exit *int `json:"exit,omitempty"`
+	// Way is the way the installation's command says it sent the notice
+	// (its first, or the one it fell back to; none where neither did),
+	// and FirstFailed why its first way did not, where it said so: a
+	// fallback is seen in the log, not only in a Job's output.
+	Way         string `json:"way,omitempty"`
+	FirstFailed string `json:"first_failed,omitempty"`
 	// Withheld says what of its words the log does not keep, if anything.
 	Withheld string    `json:"withheld,omitempty"`
 	At       time.Time `json:"at"`

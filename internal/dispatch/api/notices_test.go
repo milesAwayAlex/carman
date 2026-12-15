@@ -66,10 +66,10 @@ func TestR10ACallOfNotifyOwnerIsRecorded(t *testing.T) {
 		return out
 	}
 	if code, body := call("builder.pod.token", "POST", "/v1/notices",
-		`{"title":"A pull request waits","text":"It needs a review.","urgency":"today","importance":"normal","session":"s-of-somebody","task":"message/m-1","exit":0}`); code != 200 {
+		`{"title":"A pull request waits","text":"It needs a review.","urgency":"today","importance":"normal","session":"s-of-somebody","task":"message/m-1","exit":0,"way":"sightline","first_failed":"HTTP 503 from slack.com or the proxy: upstream connect error"}`); code != 200 {
 		t.Fatalf("a call from an agent's pod: %d %s", code, body)
 	}
-	if code, body := call("b", "POST", "/v1/notices", `{"title":"The nightly backup failed","text":"key ghp_abcdefghijklmnopqrstuvwxyz0123456789 in the log","exit":1}`); code != 200 {
+	if code, body := call("b", "POST", "/v1/notices", `{"title":"The nightly backup failed","text":"key ghp_abcdefghijklmnopqrstuvwxyz0123456789 in the log","exit":1,"way":"none","first_failed":"refused ghp_abcdefghijklmnopqrstuvwxyz0123456789"}`); code != 200 {
 		t.Fatalf("a call from the backup job: %d %s", code, body)
 	}
 	got := called()
@@ -77,10 +77,12 @@ func TestR10ACallOfNotifyOwnerIsRecorded(t *testing.T) {
 		t.Fatalf("recorded %d calls, want 2: %+v", len(got), got)
 	}
 	if c := got[0]; c.By != "agent/builder" || c.Pod != "agent-builder-1" || c.Title != "A pull request waits" || c.Task != "message/m-1" ||
-		c.Exit == nil || *c.Exit != 0 || c.Session != "" || c.Claimed != "s-of-somebody" {
+		c.Exit == nil || *c.Exit != 0 || c.Session != "" || c.Claimed != "s-of-somebody" ||
+		c.Way != "sightline" || c.FirstFailed != "HTTP 503 from slack.com or the proxy: upstream connect error" {
 		t.Errorf("an agent's call: %+v", c)
 	}
-	if c := got[1]; c.By != "backup" || c.Exit == nil || *c.Exit != 1 || strings.Contains(c.Text, "ghp_") || c.Withheld == "" {
+	if c := got[1]; c.By != "backup" || c.Exit == nil || *c.Exit != 1 || strings.Contains(c.Text, "ghp_") || c.Withheld == "" ||
+		c.Way != "none" || strings.Contains(c.FirstFailed, "ghp_") {
 		t.Errorf("the backup job's call: %+v", c)
 	}
 	if code, _ := call("builder.pod.token", "POST", "/v1/notices", `{}`); code != 400 {

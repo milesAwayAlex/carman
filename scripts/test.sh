@@ -146,8 +146,10 @@ grep -q 'dispatcher send --kind routine-questions owner -' deploy/agent/run-rout
 # notify-owner as the image hands it on (R10): the installation's command
 # runs, and its exit code is the one returned; the call is then recorded
 # through the dispatcher's client, with that exit code, the backup job by
-# its role's token. A record that fails holds back nothing; the
-# dispatcher's own notice task, a dry run and help record nothing.
+# its role's token. A record that fails holds back nothing; a dry run
+# and help record nothing. The dispatcher's own notice task is recorded
+# too, never taken to a maker, and the way the command says it sent a
+# notice, and why its first way failed, are in the record.
 fake="$(mktemp -d)"
 printf '#!/bin/sh\necho "$@" > "%s/real"\nexit 3\n' "$fake" > "$fake/real-notify" && chmod +x "$fake/real-notify"
 # The stand-in of the dispatcher's client: asked first whether a maker
@@ -164,7 +166,14 @@ rm -f "$fake/recorded" "$fake/real"; rc=0; wrap FAKE_DISPATCHER_EXIT=1 || rc=$?
 [ "$rc" = 3 ] && [ -s "$fake/real" ] && grep -q "not recorded" "$fake/err" ||
     { echo "deploy/agent/notify-owner: a record that fails changes the outcome (exit $rc) or is not said" >&2; rm -rf "$fake"; exit 1; }
 rm -f "$fake/recorded" "$fake/asked"; wrap TASK_ID=notice/message.sent/m1 || true
-[ ! -e "$fake/recorded" ] && [ ! -e "$fake/asked" ] || { echo "deploy/agent/notify-owner: the dispatcher's own notice task is recorded twice, or taken to a maker" >&2; rm -rf "$fake"; exit 1; }
+[ "$(cat "$fake/recorded" 2>/dev/null)" = " notice --exit 3 --urgency today --importance high A title Some words" ] && [ ! -e "$fake/asked" ] ||
+    { echo "deploy/agent/notify-owner: the dispatcher's own notice task is not recorded, or is taken to a maker: '$(cat "$fake/recorded" 2>/dev/null)'" >&2; rm -rf "$fake"; exit 1; }
+printf '#!/bin/sh\n[ -n "$NOTIFY_OWNER_RESULT" ] && printf "way=sightline\\nfirst_failed=HTTP 503 from slack.com: --upstream connect error\\n" > "$NOTIFY_OWNER_RESULT"\necho sent\n' > "$fake/fellback" && chmod +x "$fake/fellback"
+rm -f "$fake/recorded"; rc=0
+out="$(env -u DISPATCHER_TOKEN PATH="$fake:$PATH" NOTIFY_OWNER_COMMAND="$fake/fellback" DISPATCHER_URL=http://dispatcher.invalid TASK_ID=notice/job.ended/j1 deploy/agent/notify-owner --urgency now "A title" "Some words" 2>/dev/null)" || rc=$?
+[ "$rc" = 0 ] && [ "$out" = sent ] &&
+    [ "$(cat "$fake/recorded" 2>/dev/null)" = " notice --exit 0 --way=sightline --first-failed=HTTP 503 from slack.com: --upstream connect error --urgency now A title Some words" ] ||
+    { echo "deploy/agent/notify-owner: the way a notice went is not recorded: exit $rc, printed '$out', recorded '$(cat "$fake/recorded" 2>/dev/null)'" >&2; rm -rf "$fake"; exit 1; }
 # A session of a task another session made (ADR 0138): the
 # dispatcher, asked first with the words as given, sends the notice to the
 # maker; the wrapper says so, exits 0, and neither runs the installation's
