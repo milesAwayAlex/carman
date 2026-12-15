@@ -73,12 +73,16 @@ type attachState struct {
 	// note is what the pod's first turn is to be told, for a person.
 	note string
 	// Of Codex at the terminal (ADR 0148, slice C3), which calls no hook
-	// for a turn an error cut: cutTold is the cut turn last told (or there
-	// when it was opened); lookedAt when its conversation, and what waits
-	// for it, were last looked at; toldAt when a person at its window was
-	// last told that a message waits.
-	cutTold          string
-	lookedAt, toldAt time.Time
+	// for a turn an error cut or a person interrupted: ended is the end of
+	// a turn last taken (or there when it was opened, or when a turn last
+	// began); busyGen counts the turns begun, so that an end read before
+	// one began does not end it; said is the conversation the hooks last
+	// named; lookedAt when its conversation, and what waits for it, were
+	// last looked at; toldAt when a person at its window was last told
+	// that a message waits, typedAt when a line was last typed for one.
+	ended, said               string
+	busyGen                   int
+	lookedAt, toldAt, typedAt time.Time
 	// missing are the plugins this pod's set-up could not install.
 	missing []string
 }
@@ -158,14 +162,37 @@ func (s *Supervisor) keepNote(resumed, waited string) {
 // chooses its id, at the first line typed in a new one): kept as the
 // session's, as a headless turn's is, once its file is there.
 func (s *Supervisor) turnSaid(state, conversation string) {
+	busy := state == message.Busy
+	end := ""
 	if conversation != "" && s.kind() == harness.Codex {
+		s.mu.Lock()
+		known := s.conversation
+		if known == "" {
+			s.attach.said = conversation
+		}
+		s.mu.Unlock()
+		if known != "" && known != conversation {
+			// A /new or /resume typed in the TUI: not the session's
+			// conversation, whose turns alone hold the pod (decision 8:
+			// a session has one conversation).
+			s.logf("a turn in Codex's conversation %s, not the session's %s (a /new or /resume at the terminal): not the session's turn", conversation, known)
+			return
+		}
 		s.learnAtTerminal(conversation, "named by Codex's hook at a person's terminal")
+		if busy {
+			end = s.codexEnd()
+		}
 	}
 	s.mu.Lock()
-	busy := state == message.Busy
 	changed := s.attach.open && s.attach.busy != busy
 	if s.attach.open {
 		s.attach.busy = busy
+		if changed && busy {
+			// A turn begins: an end already in the conversation is the
+			// turn's before.
+			s.attach.busyGen++
+			s.attach.ended = end
+		}
 	}
 	s.mu.Unlock()
 	switch {
@@ -232,17 +259,12 @@ func (s *Supervisor) attend(ctx context.Context) (bool, error) {
 		// terminal's.
 		s.mu.Lock()
 		t.Harness, t.Conversation, t.Mode = harness.Codex, s.conversation, s.mode
-		s.attach.cutTold, s.attach.lookedAt, s.attach.toldAt = "", time.Time{}, time.Time{}
+		s.attach.said, s.attach.lookedAt, s.attach.toldAt, s.attach.typedAt = "", time.Time{}, time.Time{}, time.Time{}
 		s.mu.Unlock()
-		if t.Conversation != "" {
-			if f, err := harness.FindCodexConversation(s.codexHome(), t.Conversation); err == nil && f.File != "" {
-				if key, _, ok := harness.CodexCut(f.File); ok {
-					s.mu.Lock()
-					s.attach.cutTold = key
-					s.mu.Unlock()
-				}
-			}
-		}
+		end := s.codexEnd()
+		s.mu.Lock()
+		s.attach.ended = end
+		s.mu.Unlock()
 	}
 	s.gate.reset()
 	pid, err := ih.Open(ctx, t)
@@ -381,41 +403,70 @@ func (s *Supervisor) learnAtTerminal(id, how string) {
 	s.learnConversation(context.Background(), id, how)
 }
 
+// codexEnd is the key of the end of the last turn of the session's
+// conversation (harness.CodexTurnEnd), where it has one and no turn has
+// begun since.
+func (s *Supervisor) codexEnd() string {
+	key, _, _ := s.codexTurnEnd()
+	return key
+}
+
+func (s *Supervisor) codexTurnEnd() (key, cut string, ended bool) {
+	s.mu.Lock()
+	id := s.conversation
+	s.mu.Unlock()
+	if id == "" {
+		return "", "", false
+	}
+	f, err := harness.FindCodexConversation(s.codexHome(), id)
+	if err != nil || f.File == "" {
+		return "", "", false
+	}
+	return harness.CodexTurnEnd(f.File)
+}
+
 // codexAtTerminal looks, every codexLook, at the session on Codex open at
-// a person's terminal: a busy turn whose end in the conversation carries
-// an error was cut (told once, the session idle); an idle one that
-// messages wait for is given a turn by a line typed into its window, or
-// the person at it told.
+// a person's terminal: a busy turn whose end is in the conversation ended
+// with no Stop hook (an error cut it: told once; or he interrupted it), so
+// the session is idle; an idle one that messages wait for is given a turn
+// by a line typed into its window (at most once a codexTell), or the
+// person at it told.
 func (s *Supervisor) codexAtTerminal(ctx context.Context, ih Interactive, now time.Time) {
 	s.mu.Lock()
 	due := now.Sub(s.attach.lookedAt) >= codexLook
 	if due {
 		s.attach.lookedAt = now
 	}
-	busy, id, told, toldAt := s.attach.busy, s.conversation, s.attach.cutTold, s.attach.toldAt
+	busy, gen, said, toldAt, typedAt := s.attach.busy, s.attach.busyGen, s.attach.said, s.attach.toldAt, s.attach.typedAt
 	s.mu.Unlock()
 	if !due {
 		return
 	}
 	if busy {
-		if id == "" {
-			return
+		if said != "" && !s.begun() {
+			// Its file came after the hook that named it: kept now, so
+			// that the turn's end is read.
+			s.learnAtTerminal(said, "named by Codex's hook at a person's terminal")
 		}
-		f, err := harness.FindCodexConversation(s.codexHome(), id)
-		if err != nil || f.File == "" {
-			return
-		}
-		key, words, ok := harness.CodexCut(f.File)
-		if !ok || key == told {
+		key, cut, ended := s.codexTurnEnd()
+		if !ended {
 			return
 		}
 		s.mu.Lock()
-		s.attach.cutTold = key
+		if !s.attach.busy || s.attach.busyGen != gen || key == s.attach.ended {
+			s.mu.Unlock()
+			return
+		}
+		s.attach.ended = key
 		s.mu.Unlock()
-		s.logf("the turn %s at the terminal was cut by an error (%s): the session is idle, and the dispatcher is told", key, words)
+		if cut == "" {
+			s.logf("the turn %s at the terminal ended with no Stop (interrupted): the session is idle", key)
+		} else {
+			s.logf("the turn %s at the terminal was cut by an error (%s): the session is idle, and the dispatcher is told", key, cut)
+		}
 		s.turnSaid(message.Idle, "")
-		if ct, ok := s.D.(CutTeller); ok {
-			if err := ct.PresentCut(context.WithoutCancel(ctx), words); err != nil {
+		if ct, ok := s.D.(CutTeller); ok && cut != "" {
+			if err := ct.PresentCut(context.WithoutCancel(ctx), cut); err != nil {
 				s.logf("the cut turn could not be told: %v", err)
 			}
 		}
@@ -430,13 +481,21 @@ func (s *Supervisor) codexAtTerminal(ctx context.Context, ih Interactive, now ti
 	if err != nil || !waits {
 		return
 	}
+	if now.Sub(typedAt) < codexTell {
+		// A line typed lately whose turn did not take what waits (its
+		// hook out of time): not one every look.
+		return
+	}
 	tell := codexWakeTell
 	if now.Sub(toldAt) < codexTell {
 		tell = ""
 	}
-	code, said := w.Wake(codexWakeLine, tell)
+	code, out := w.Wake(codexWakeLine, tell)
 	switch code {
 	case 0:
+		s.mu.Lock()
+		s.attach.typedAt = now
+		s.mu.Unlock()
 		s.logf("a message waits for the session, idle at the terminal: a line was typed into its window")
 	case 4:
 		if tell != "" {
@@ -451,7 +510,7 @@ func (s *Supervisor) codexAtTerminal(ctx context.Context, ih Interactive, now ti
 			s.mu.Lock()
 			s.attach.toldAt = now
 			s.mu.Unlock()
-			s.logf("a message waits for the session, idle at the terminal, and nothing was typed (%d): %s", code, said)
+			s.logf("a message waits for the session, idle at the terminal, and nothing was typed (%d): %s", code, out)
 		}
 	}
 }

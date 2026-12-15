@@ -326,3 +326,84 @@ func TestM8TheCodexTerminalsScript(t *testing.T) {
 		t.Fatalf("auto: %v", err)
 	}
 }
+
+// appendLine adds a record to a conversation's file, as Codex writes one.
+func appendLine(t *testing.T, p, line string) {
+	t.Helper()
+	f, err := os.OpenFile(p, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.WriteString(line + "\n")
+	f.Close()
+}
+
+// M8, R6 (slice C3, review): a turn the person interrupts (Esc) ends with
+// turn_aborted and no Stop hook: the supervisor reads its end and the
+// session is idle (his leaving no longer held off), nothing told as cut.
+// A turn in another conversation of Codex's (a /new at the terminal) is
+// not the session's: it neither holds the pod nor ends its turn. A first
+// turn whose file came after the hook that named it is learned while it
+// runs.
+func TestM8AnInterruptedTurnAtTheTerminalEnds(t *testing.T) {
+	quickAttach(t, 100*time.Millisecond, 5*time.Second)
+	codexLook = 10 * time.Millisecond
+	t.Cleanup(func() { codexLook = 5 * time.Second })
+	s, d, h := codexTermSupervisor(t, runner.Attach)
+	done := run(t, s)
+	askUntilOpen(t, s)
+	h.set(1, true)
+	Ask(s.Socket, Request{Op: "turn", Session: sid, State: message.Busy, Conversation: conv})
+	p := putRollout(t, s, "codex-session-rollout-two-turns.jsonl", conv)
+	appendLine(t, p, `{"timestamp":"2026-12-15T08:00:00.000Z","type":"event_msg","payload":{"type":"task_started","turn_id":"t-new"}}`)
+	until(t, "learned while busy", 3*time.Second, func() bool { return s.begun() })
+	time.Sleep(50 * time.Millisecond)
+	if !s.isBusy() {
+		t.Fatal("idle while its turn runs")
+	}
+	// Another conversation's idle is not the session's.
+	Ask(s.Socket, Request{Op: "turn", Session: sid, State: message.Idle, Conversation: cutConv})
+	if !s.isBusy() {
+		t.Fatal("another conversation's Stop ended the session's turn")
+	}
+	appendLine(t, p, `{"timestamp":"2026-12-15T08:00:05.000Z","type":"event_msg","payload":{"type":"turn_aborted","reason":"interrupted"}}`)
+	until(t, "idle after the interrupt", 3*time.Second, func() bool { return !s.isBusy() })
+	if len(d.said()) != 0 {
+		t.Fatalf("an interrupt told as a cut: %v", d.said())
+	}
+	// A new turn: the interrupt before it does not end it.
+	Ask(s.Socket, Request{Op: "turn", Session: sid, State: message.Busy, Conversation: conv})
+	time.Sleep(100 * time.Millisecond)
+	if !s.isBusy() {
+		t.Fatal("the end of the turn before ended the new one")
+	}
+	h.set(0, true)
+	time.Sleep(300 * time.Millisecond)
+	if _, closed := h.state(); closed != 0 {
+		t.Fatal("closed while its turn runs")
+	}
+	s.sessionEnded("test")
+	wait(t, done, 5*time.Second)
+}
+
+// M8 (slice C3, review): a line typed for a message that waits, whose turn
+// did not take it, is not typed again at every look: once a codexTell.
+func TestM8ALineIsTypedForAWaitingMessageOnceAWhile(t *testing.T) {
+	quickAttach(t, time.Second, 5*time.Second)
+	codexLook = 10 * time.Millisecond
+	t.Cleanup(func() { codexLook = 5 * time.Second })
+	s, d, h := codexTermSupervisor(t, runner.Attach)
+	d.reply.HarnessConversation = conv
+	putRollout(t, s, "codex-session-rollout-two-turns.jsonl", conv)
+	d.waiting = true
+	done := run(t, s)
+	askUntilOpen(t, s)
+	h.set(1, true)
+	until(t, "typed", 3*time.Second, func() bool { return len(h.wakes()) == 1 })
+	time.Sleep(200 * time.Millisecond)
+	if w := h.wakes(); len(w) != 1 {
+		t.Fatalf("typed at every look: %v", w)
+	}
+	s.sessionEnded("test")
+	wait(t, done, 5*time.Second)
+}

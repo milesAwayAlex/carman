@@ -963,18 +963,23 @@ owner's conversations (ADR 0104, 0118) on a Codex tier, and took
   and idle (`Request.Conversation`), and the supervisor keeps it as a
   headless turn's (the mark on the volume, then on record) once its file
   is under `CODEX_HOME`; one no hook said (a turn cut before its end) is
-  found again as a pod's start finds it, after the harness is closed. A
+  found again as a pod's start finds it, after the harness is closed (or
+  while its first turn runs, where its file came after the hook). A
   `/new` or `/resume` typed in the TUI is not followed: the session keeps
-  its one conversation, and the supervisor's log says so.
+  its one conversation, the other's turns neither hold the pod nor end
+  the session's turn, and the supervisor's log says so.
 - **Whether a person is at it** (decision 7's question for C3): as on the
   first harness. The hook says Codex's TUI is attended, as the first
   harness's `cli` entrypoint is; who typed a line is the lifecycle's to
   know in a session's pod (his attach, ADR 0127's typist), and the
   watcher's look at the window in a standing pod (C2).
-- **The supervisor is the watcher** in a session's pod: a turn whose end
-  in the conversation carries an error (`CodexCut`) makes the session idle
-  and is told once (`session.cut`, ADR 0080), a cut already at the end
-  when it was opened not being this terminal's; an idle Codex that
+- **The supervisor is the watcher** in a session's pod: a turn that ends
+  with no `Stop` hook is read from the conversation's end
+  (`CodexTurnEnd`): one an error cut (`CodexCut`) makes the session idle
+  and is told once (`session.cut`, ADR 0080), and one the person
+  interrupted (`turn_aborted`, Esc) makes it idle, an end already there
+  when it was opened or when the turn began not being this turn's; a line
+  typed for a message is typed again at most once a minute; an idle Codex that
   messages wait for (`/v1/attend`, which lists it once its hook has
   registered it at a terminal) is given a turn by `agent-wake`'s line
   where nobody is at its window, and a person who is there is told on its

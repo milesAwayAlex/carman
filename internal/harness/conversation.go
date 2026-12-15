@@ -124,7 +124,8 @@ func lines(file string, each func([]byte)) error {
 
 // codexRecord is a line of a Codex conversation, in the part read.
 type codexRecord struct {
-	Type    string `json:"type"`
+	Timestamp string `json:"timestamp"`
+	Type      string `json:"type"`
 	Payload struct {
 		Type   string `json:"type"`
 		ID     string `json:"id"`
@@ -282,6 +283,22 @@ func ReadClaude(file string) Conversation {
 // line that does not read whole (being written) may be a turn's start:
 // no cut is said until it does.
 func CodexCut(file string) (key, words string, ok bool) {
+	key, words, ended := CodexTurnEnd(file)
+	if !ended || words == "" {
+		return "", "", false
+	}
+	return key, words, true
+}
+
+// CodexTurnEnd says how a Codex conversation's last turn ended, where no
+// turn has begun since (ADR 0148, slice C3): ended, with key its turn's
+// id (else the time of the record that ended it), and cut the error's
+// words where an error cut it (as CodexCut says them; a turn the plan's
+// limit refused is ended and not cut). A turn a person interrupted
+// (turn_aborted) is ended too: Codex calls no Stop hook for it at a
+// terminal. Only the end of a long file is read; a last line that does
+// not read whole may be a turn's start, and nothing is said.
+func CodexTurnEnd(file string) (key, cut string, ended bool) {
 	f, err := os.Open(file)
 	if err != nil {
 		return "", "", false
@@ -311,26 +328,32 @@ func CodexCut(file string) (key, words string, ok bool) {
 		if json.Unmarshal(ls[i], &r) != nil || r.Type != "event_msg" {
 			continue
 		}
+		key := r.Payload.TurnID
+		if key == "" {
+			key = r.Payload.Type + "@" + r.Timestamp
+		}
 		switch r.Payload.Type {
-		case "task_started", "turn_started", "turn_aborted":
+		case "task_started", "turn_started":
 			return "", "", false
+		case "turn_aborted":
+			return key, "", true
 		case "task_complete", "turn_complete":
 			e := r.Payload.Error
 			if e == nil || r.Payload.TurnID == "" {
-				return "", "", false
+				return key, "", true
 			}
 			info := errorKind(e.Info)
 			if info == "usage_limit_exceeded" {
-				return "", "", false
+				return key, "", true
 			}
-			words = strings.TrimSpace(e.Message)
+			words := strings.TrimSpace(e.Message)
 			if words == "" {
 				words = "an error of the model's API"
 			}
 			if info != "" {
 				words += " (" + info + ")"
 			}
-			return r.Payload.TurnID, words, true
+			return key, words, true
 		}
 	}
 	return "", "", false
