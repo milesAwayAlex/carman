@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"unicode"
 )
 
 // The managed hook's rules (ADR 0148, decision 9, slice B5): the deny
@@ -276,7 +277,7 @@ func (p *Permit) Decide(tool string, input json.RawMessage, dir, home string) st
 		var in struct {
 			Path string `json:"path"`
 		}
-		if err := json.Unmarshal(input, &in); err != nil || in.Path == "" {
+		if err := json.Unmarshal(input, &in); err != nil || in.Path == "" || unclearPath(in.Path) {
 			if len(p.read) > 0 {
 				return "the path this tool reads cannot be told, and the pod is under deny rules on reading"
 			}
@@ -382,15 +383,43 @@ var patchFile = regexp.MustCompile(`^\*\*\* (?:Add File|Update File|Delete File|
 
 // patchPaths are the files a patch of Codex's names. Codex takes the
 // blanks off each line before it reads it, any blank Unicode knows; so
-// does this.
+// does this. None where a name is unclear (unclearPath): which file
+// Codex makes of it is not told (and a caller that reads more than one
+// text asks patchUnclear of each).
 func patchPaths(patch string) []string {
 	var out []string
 	for _, line := range strings.Split(patch, "\n") {
 		if m := patchFile.FindStringSubmatch(strings.TrimSpace(line)); m != nil {
-			out = append(out, strings.TrimSpace(m[1]))
+			if unclearPath(m[1]) {
+				return nil
+			}
+			out = append(out, m[1])
 		}
 	}
 	return out
+}
+
+// patchUnclear: a patch names a file by an unclear path.
+func patchUnclear(patch string) bool {
+	for _, line := range strings.Split(patch, "\n") {
+		if m := patchFile.FindStringSubmatch(strings.TrimSpace(line)); m != nil && unclearPath(m[1]) {
+			return true
+		}
+	}
+	return false
+}
+
+// unclearPath: a path a tool of Codex's is given that holds a control
+// character, or begins with a blank. Codex takes tabs out of a relative
+// path before it joins it to the directory (he<TAB>ld/x is held/x to it,
+// .<TAB>./x is ../x; seen with 0.177.4's apply_patch; an absolute path
+// keeps them), and keeps the blanks after a patch line's colon as part of
+// the name, where a reader of the line would not.
+func unclearPath(p string) bool {
+	if strings.TrimLeftFunc(p, unicode.IsSpace) != p {
+		return true
+	}
+	return strings.IndexFunc(p, unicode.IsControl) >= 0
 }
 
 // permitDirs bounds the directories a line's paths are held from (the
@@ -506,6 +535,9 @@ func (p *Permit) shellDenied(input json.RawMessage, dir, home string) string {
 				}
 				var files []string
 				for _, t := range texts {
+					if patchUnclear(t) {
+						return "the patch a line of the shell gives apply_patch names a file Codex reads otherwise than it is written, and the pod is under deny rules on writing"
+					}
 					files = append(files, patchPaths(t)...)
 				}
 				if len(files) == 0 {

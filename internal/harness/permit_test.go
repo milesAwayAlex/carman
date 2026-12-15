@@ -529,3 +529,35 @@ func TestM8TheTableOfCodexsToolsSaysHowEachIsHeld(t *testing.T) {
 		}
 	}
 }
+
+// M8: a patch or the viewer given a path Codex reads otherwise than it is
+// written (a tab, which Codex takes out of a relative path before it joins
+// it; a blank after the patch line's colon, which it keeps) is refused
+// under a rule on files, by the patch tool and on a line of the shell
+// (ADR 0148, decision 9, slice B5; found in slice C4's review).
+func TestM8APathCodexReadsOtherwiseIsRefusedUnderARuleOnFiles(t *testing.T) {
+	p := permitOf(t, `{"deny":["Edit(/held/**)","Read(/held/**)"]}`)
+	patch := func(f string) json.RawMessage {
+		raw, _ := json.Marshal(map[string]string{"command": "*** Begin Patch\n*** Add File: " + f + "\n+x\n*** End Patch"})
+		return raw
+	}
+	view, _ := json.Marshal(map[string]string{"path": "he\tld/x"})
+	for _, f := range []string{"he\tld/x", ".\t./held/x", " /held/x", "/he\tld/x"} {
+		if why := p.Decide("apply_patch", patch(f), "/", "/home/a"); why == "" {
+			t.Errorf("a patch to %q was let through", f)
+		}
+	}
+	if why := p.Decide("view_image", view, "/", "/home/a"); why == "" {
+		t.Error("the viewer on he<TAB>ld/x from / was let through")
+	}
+	// On a line of the shell, the unclear patch beside a clear one (Codex's
+	// apply_patch takes its argument, and not the here document).
+	line := "apply_patch \"*** Begin Patch\n*** Add File: he\tld/x\n+x\n*** End Patch\" <<'EOF'\n*** Begin Patch\n*** Add File: /free/y\n+x\n*** End Patch\nEOF"
+	shell, _ := json.Marshal(map[string]any{"command": []string{"bash", "-lc", line}})
+	if why := p.Decide("Bash", shell, "/", "/home/a"); why == "" {
+		t.Error("a line giving apply_patch an unclear patch beside a clear one was let through")
+	}
+	if why := p.Decide("apply_patch", patch("/free/x"), "/", "/home/a"); why != "" {
+		t.Errorf("a patch beside the rule was refused: %s", why)
+	}
+}

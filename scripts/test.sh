@@ -1372,6 +1372,16 @@ if command -v helm >/dev/null; then
     [ "$(awk '/^---/ { name = "" } /^  name: / { name = $2 } /mountPath: \/etc\/codex\/requirements.toml$/ { print name }' <<<"$codexed" | sort | tr '\n' ' ')" = "agent-desk agent-jobdont agent-lead " ] &&
         grep -A8 'name: agent-codex-requirements$' <<<"$codexed" | grepq -x '    allow_local = false' ||
         { echo "the chart does not refuse Codex in the pods of entries not in bypass (and only there): $(awk '/^---/ { name = "" } /^  name: / { name = $2 } /requirements.toml$/ { print name }' <<<"$codexed")" >&2; exit 1; }
+    # Every requirements file a pod mounts is one the chart lays, under an
+    # installation's deny rules too: a key not there and the pod does not
+    # start.
+    for reqs in "$codexed" "$("${known[@]}" --set-json 'agent.deniedTools=["WebFetch"]' --set-json 'agents=[{"name":"plain","routines":["x"],"tools":"all"},{"name":"held","routines":["x"]}]')"; do
+        keys="$(grep -A2 'name: codex-requirements$' <<<"$reqs" | sed -n 's/^ *subPath: //p' | sort -u)"
+        [ -n "$keys" ] || { echo "no pod mounts Codex's requirements, so the check of their keys checks nothing" >&2; exit 1; }
+        for key in $keys; do
+            grep -qx "  $key: |" <<<"$reqs" || { echo "a pod mounts Codex's requirements $key, which the chart does not lay" >&2; exit 1; }
+        done
+    done
     # The value of a variable in an entry's pods, the first after its name
     # (one program reading the whole render: a reader that ends early
     # would fail the one writing to it).
