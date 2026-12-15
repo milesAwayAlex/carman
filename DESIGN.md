@@ -2122,7 +2122,9 @@ those lines; and it takes no added context at `Stop`, so the reply is
 held by a blocked `Stop`, whose reason Codex makes the next prompt of the
 same turn, headless too, once (`stop_hook_active`). The binary builds
 that output itself, as it does every hook's, and never blocks a `Stop` a
-second time whatever the service answers. A real turn of the pinned
+second time whatever the service answers. The fields of the input and
+the shape of each event's output are the harness seam's
+(`internal/harness`, `hook.go`). A real turn of the pinned
 release has each moment in the conversation Codex keeps
 (`deploy/codex-trial`'s `cmem-hook` run, `scripts/check-codex-hook.sh`).
 

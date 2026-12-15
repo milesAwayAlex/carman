@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"carman/internal/harness"
 	"carman/internal/memory"
 	"carman/internal/server"
 )
@@ -34,8 +35,8 @@ func (c *command) hook(args []string) error {
 		return err
 	}
 	c.indexPart = *part
-	harness := c.flags.Arg(0)
-	if harness != hookClaudeCode && harness != hookCodex {
+	kind, known := hookHarnesses[c.flags.Arg(0)]
+	if !known {
 		return errors.New("name the harness: claude-code or codex")
 	}
 	// A session that is not doing ordinary work, such as a consolidation
@@ -46,44 +47,24 @@ func (c *command) hook(args []string) error {
 	c.timeout = 3 * time.Second
 	input, err := io.ReadAll(c.stdin)
 	if err == nil {
-		c.harnessHook(harness, input)
+		c.harnessHook(kind, input)
 	}
 	return nil
 }
 
-// The harnesses whose hooks cmem answers. Both hand a hook the same fields
-// under the same names; they differ in a few events and shapes, each said
-// where it is handled: how much of the index one hook may add, the event
-// after a failed command, and how a turn is made to go on.
-const (
-	hookClaudeCode = "claude-code"
-	hookCodex      = "codex"
-)
-
-// hookInput is the part of a harness's hook input that cmem uses.
-// Claude Code: https://code.claude.com/docs/en/hooks. Codex hands the same
-// fields (ADR 0147), and on PostToolUse the command's output as
-// tool_response.
-type hookInput struct {
-	SessionID string `json:"session_id"`
-	Cwd       string `json:"cwd"`
-	Event     string `json:"hook_event_name"`
-
-	Source string `json:"source"` // SessionStart: startup, resume, clear, compact or fork
-	Prompt string `json:"prompt"` // UserPromptSubmit
-
-	ToolName     string          `json:"tool_name"`     // PreToolUse, PostToolUse, PostToolUseFailure
-	ToolInput    json.RawMessage `json:"tool_input"`    // PreToolUse, PostToolUse, PostToolUseFailure
-	ToolResponse json.RawMessage `json:"tool_response"` // PostToolUse
-	Error        string          `json:"error"`         // PostToolUseFailure
-	IsInterrupt  bool            `json:"is_interrupt"`  // PostToolUseFailure
-
-	StopHookActive       bool   `json:"stop_hook_active"`       // Stop
-	LastAssistantMessage string `json:"last_assistant_message"` // Stop
+// The harnesses whose hooks cmem answers, by the word that names each on
+// the command line. Both hand a hook the same fields under the same names
+// (harness.HookInput), and each takes the text in its own shape
+// (harness.HookOutput); what cmem does differently on each is said where it
+// is done: how much of the index one hook may add, the event after a failed
+// command, and how a turn is made to go on.
+var hookHarnesses = map[string]harness.Kind{
+	"claude-code": harness.Claude,
+	"codex":       harness.Codex,
 }
 
-func (c *command) harnessHook(harness string, raw []byte) {
-	var in hookInput
+func (c *command) harnessHook(kind harness.Kind, raw []byte) {
+	var in harness.HookInput
 	if json.Unmarshal(raw, &in) != nil {
 		return
 	}
@@ -117,7 +98,7 @@ func (c *command) harnessHook(harness string, raw []byte) {
 		parts, _ := strconv.Atoi(c.getenv("CMEM_INDEX_PARTS"))
 		parts = max(parts, 1)
 		limit := claudeCodeHookLimit
-		if harness == hookCodex {
+		if kind == harness.Codex {
 			// Codex keeps all of what a hook adds when that hook's entry
 			// says `"additionalContextLimit": 0` (adapters/codex); without
 			// it, past some 10,000 characters it keeps a preview and puts
@@ -189,7 +170,7 @@ func (c *command) harnessHook(harness string, raw []byte) {
 		// Codex has no event for a failed tool call: a command that failed
 		// is told from what it printed (codexFailure). Claude Code has
 		// PostToolUseFailure, and this hook is not listed here for it.
-		if harness != hookCodex || in.ToolName != "Bash" {
+		if kind != harness.Codex || in.ToolName != "Bash" {
 			return
 		}
 		key, failed := codexFailure(in.ToolInput, in.ToolResponse)
@@ -211,7 +192,8 @@ func (c *command) harnessHook(harness string, raw []byte) {
 		// The agent has just said what it concluded or recommends. That text
 		// is the best key there is for "we have been here before". When
 		// memory has something close, the turn continues so the agent can
-		// weigh it before the user reads the answer. One round only.
+		// weigh it before the user reads the answer (on Codex, a blocked Stop:
+		// harness.Kind.GoesOn). One round only.
 		if in.StopHookActive {
 			return
 		}
@@ -221,7 +203,7 @@ func (c *command) harnessHook(harness string, raw []byte) {
 	if context == "" {
 		return
 	}
-	writeHookOutput(c.stdout, harness, in.Event, context)
+	c.stdout.Write(kind.HookOutput(in.Event, context))
 }
 
 // failureWords are what programs print when a command fails; failureNone
@@ -388,7 +370,7 @@ const briefLimit = 5
 //
 // asked is false when no model was consulted (no command, nothing unseen, or
 // the command failed), and the caller should fall back to matching by words.
-func (c *command) brief(in hookInput, scope []string) (text string, asked bool) {
+func (c *command) brief(in harness.HookInput, scope []string) (text string, asked bool) {
 	run := c.getenv("CMEM_BRIEF_CMD")
 	if run == "" || strings.TrimSpace(in.Prompt) == "" {
 		return "", false
