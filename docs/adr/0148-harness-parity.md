@@ -195,6 +195,13 @@ kind.
   nothing and two refreshers are never both armed. The renewal takes a
   sign-in from its secret only when it is newer than the one it keeps, and
   renews two days before the token runs out.
+  The review also found what ADR 0147 called a convention: every agent's
+  account may read secrets, exec into pods and read volumes in the
+  sandbox namespace, so a trial that holds a real credential holds it
+  where any agent session could copy it. That is a limit of trials with
+  real credentials, not of the installation, where no agent's account may
+  do any of it; a sign-in that has stood in a trial may be rotated by a
+  new one made straight into the installation's secret.
 - The trial's live sign-in is taken over without a new one, by ADR
   0147's four steps (the kept file piped into the installation's secret,
   the trial taken down at once, the installation's renewal taking it
