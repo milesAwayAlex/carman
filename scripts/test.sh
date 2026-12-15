@@ -75,6 +75,13 @@ for first in run-routine usage-reading agent-session agent-resume backup-state w
         { echo "deploy/agent/$first is a pod's first command and does not wait for the network to know the pod (agent_setup, or dispatcher ready)" >&2; exit 1; }
 done
 grep -q 'dispatcher ready' deploy/agent/agent-env || { echo "agent_setup does not wait for the network to know the pod" >&2; exit 1; }
+# A job's Codex conversations are linked into its kept store before a
+# home's own sessions directory is made, which would stop the link (ADR
+# 0148, slice B3b's re-check).
+link_at="$(grep -nF 'ln -s "$conversations/codex/sessions" "$CODEX_HOME/sessions"' deploy/agent/agent-env | cut -d: -f1)"
+made_at="$(grep -nF 'mkdir -p "$CODEX_HOME/sessions"' deploy/agent/agent-env | cut -d: -f1)"
+[ -n "$link_at" ] && [ -n "$made_at" ] && [ "$(wc -l <<<"$made_at")" = 1 ] && [ "$made_at" -gt "$link_at" ] ||
+    { echo "agent-env makes CODEX_HOME/sessions before it links a job's Codex conversations into the kept store" >&2; exit 1; }
 # An ADR is headed with its own number; one waiting for it
 # (docs/adr/new-SLUG.md) with "new-SLUG", which scripts/adr-number.sh
 # rewrites at the merge, not a placeholder it leaves as it is.
@@ -1522,9 +1529,12 @@ if command -v helm >/dev/null; then
     refused "is not held yet (until slice B5" "${cx[@]}" --set-json 'agent.deniedTools=["WebFetch"]' --set-json 'agents=[{"name":"j","routines":["x"],"tools":"all","models":["work","work-codex"]}]'
     refused 'effort "ultra" is not one of low, medium, high, xhigh, max' "${cx[@]}" --set-json 'agents=[{"name":"j","routines":["x"],"tools":"all","effort":"ultra","models":["work","work-codex"]}]'
     refused "dreamer: work-codex is a tier of harness codex" "${cx[@]}" --set-json 'dreamer.modelsFor={"consolidate":["work-codex"]}'
-    refused "dispatcher.queue: work-codex is a tier of harness codex" "${cx[@]}" --set dispatcher.queue.model=work-codex
-    refused "the strongest (dispatcher.queue.strongest, else the tier hard): hard is a tier of harness codex" "${cx[@]}" --set tiers.hard.harness=codex --set tiers.hard.model=gpt-6.3-astra
-    refused "the model of work-codex" "${cx[@]}" --set tiers.hard=null --set dispatcher.queue.strongest=gpt-6.3-astra
+    # The queue's model and the strongest on a Codex tier: its tasks'
+    # sessions and jobs are built (B3b, B4).
+    for q in "--set dispatcher.queue.model=work-codex" "--set tiers.hard.harness=codex --set tiers.hard.model=gpt-6.3-astra" "--set tiers.hard=null --set dispatcher.queue.strongest=gpt-6.3-astra"; do
+        # shellcheck disable=SC2086 # the words of each, on purpose
+        "${all[@]}" "${cx[@]}" $q >/dev/null || { echo "the queue on a Codex tier does not render ($q)" >&2; exit 1; }
+    done
     refused "standing sessions are not built yet" "${cx[@]}" --set-json 'agents=[{"name":"s","interactive":true,"models":["work-codex"]}]'
     "${all[@]}" "${cx[@]}" --set-json 'egress.model.trials.models=["work-codex"]' >/dev/null || { echo "the trials' models do not take a Codex tier" >&2; exit 1; }
     refused 'permissionModeFor names "nope", which is no tier' --set-json 'agents=[{"name":"s","interactive":true,"permissionModeFor":{"nope":"bypassPermissions"}}]'
