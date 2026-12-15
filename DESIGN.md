@@ -1585,7 +1585,7 @@ The session is the one the caller's pod was made for, by its labels, not
 the id a request names: a child harness in the pod is charged to the
 session, and no other pod's request is (ADR 0113,
 proposed).
-`dispatcher task create|list|show|cancel|settle|finish|progress|state|handover|extend|ask` is
+`dispatcher task create|list|show|cancel|settle|finish|progress|state|handover|move|extend|ask` is
 the client; `carman queue` shows the tasks as trees, what needs the owner
 (escalated, failed, stalled) first, then his list. A task the dispatcher
 makes of a message has the message's id, so it is made once however often
@@ -2081,6 +2081,37 @@ its task over goes to the session that took it, quoted by the dispatcher
 task is held its latest session's volume is kept, and a next session
 whose predecessor's volume went cold anyway is restored from that copy.
 `sessions.handover` (compactions, wait) in the chart.
+
+Across harnesses (ADR 0148, decision 12, slice C1): a hand-over may name
+the tier the next session starts on (`dispatcher task handover ID --tier T
+--file F`), whose model, effort and harness it takes as they are when
+named (kept on the hand-over, so that a task held at a limit goes on on
+it); the task runs on that tier from then, its next session's profile made
+afresh on the tier's harness, with the volume. The conversation is not
+continued: the next session is told the harness the one before ran on,
+and the path of its conversation's file. A session whose model does not
+answer cannot write one, so its task is moved: `dispatcher task move ID
+--tier T 'WHY'`, by the owner, his machine, its parent's session or the
+session that made it (its own session hands over instead). The platform
+ends the session, its pod stopped if one runs, and starts the next on the
+tier with a hand-over it makes from its records and says it made (the
+task's latest progress lines, which its record keeps, twenty at most; the
+last hand-over; how its last turn failed); the brief is given beside it as
+to every session. The next session's pod adds, with no model, what the
+volume it took over holds: the working tree's state that no commit has
+(git's status, stashes and commits no remote has, in each repository a
+few levels down, git run with nothing of the repositories' configuration
+that runs a program; what is in no repository), and a digest of the last
+texts the session before wrote, read from its conversation's file by the
+seam (`harness.LastSaid`), whichever harness wrote it; written once beside
+the hand-over (`/session/handovers/N-FROM.made.md`). A move at a limit
+holds the task as a hand-over there does; it is not held by the cap of
+hand-overs; a task with no live session is not moved; an owner's
+conversation is never moved. Either is refused before the session ends
+where the tier is unknown, its harness's kind of start is not built, the
+agent's pods would not run it (decision 9, asked of the runner), or it is
+the strongest model's and the task is not on it already, unless the owner
+names it.
 
 ### The owner's conversations (ADR 0118, proposed)
 

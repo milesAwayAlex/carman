@@ -1410,6 +1410,76 @@ and so do the caches. What crosses is what already crosses a hand-over.
 - **The owner's conversations** are not moved. He may open a new one on
   a Codex tier.
 
+Slice C1 built it and took the list's `across` row off. It tried it on
+Codex 0.177.4 and the first harness against the stand-in (the part
+`across` of `check-session-life.sh`, Codex column; the digest's reader
+on a conversation recorded from each harness, in
+`internal/harness/testdata`). What it settled on the way (each
+reversible):
+
+- **The tier is resolved as it is named.** The hand-over keeps the
+  tier's model, effort and harness as they are when named, and the
+  harness of the session before (`tier`, `model`, `effort`, `harness`,
+  `before` on the hand-over and its event, `across` where they differ):
+  a task held at a limit goes on on that tier when it is given more, as
+  ADR 0106 has a tier redefined later change no work already made. The
+  task's own model, effort, tier and harness become the tier's, so that
+  a child that inherits, and a session started again from the record,
+  take them.
+- **Refused before the session ends**, so that nothing is left between
+  two sessions: a tier the installation has not; a kind of start not
+  built on its harness (decision 1's list, `task-session` and, for an
+  attended agent, `attended`); a tier the agent's pods would not run
+  (decision 9's modes, asked of the runner from the entry's job
+  template, `records.Admitter`); and the strongest model's tier, named by
+  anyone but the owner or his machine for a task not on it already: a
+  session does not raise its own task there, as a child would need a
+  grant to be, and its way to the strongest is a decision child.
+- **Who moves.** The owner, his machine, the session of the task's
+  parent (the session that made a child) and the session that made an
+  agent's top-level task, as for a cancel; the task's own session is
+  told to hand over instead. A move says why, in one line, which the
+  next session and the record are given.
+- **What a move does with the task.** Its live session ends (its pod
+  stopped, which ends a turn that runs), and the next starts on the volume
+  as a hand-over's does. The task goes on open: an escalation after its
+  turns failed, or a wait for a limit's reset, was that session's. A task
+  its budget or deadline holds is held, as a hand-over at the limit is,
+  the tier kept for when it is given more. A move is not held by the cap
+  of hand-overs (it is the owner's or a maker's act, not a loop of the
+  session's). A task whose last session has handed over and whose next
+  has not started has no session to move, and is refused.
+- **What the platform's hand-over carries.** Its records: the task's
+  latest progress lines (the record now keeps twenty, `progress_lines`;
+  only the last was kept before), the last hand-over, and how the
+  session's last turn failed; the brief is given beside it, as to every
+  session of the task. What the volume holds is read by the next
+  session's pod, which has the volume: in each git repository under
+  `/session/work` (three levels down at most, twelve at most) git's
+  status, its stashes and the commits on its branches no remote has,
+  git run with hooks, fsmonitor, a pager and credential helpers set off
+  on its command line and no user's or system's configuration; the
+  entries in no repository; and the digest, the last five texts the
+  session before wrote in its main conversation (two kilobytes each at
+  most, cut in the middle), read from its file by `harness.LastSaid`,
+  which reads either harness's (not a subagent's; a compressed Codex file
+  is named, not read). It is written once beside the hand-over
+  (`/session/handovers/N-FROM.made.md`), so that a first turn tried again
+  is given the same.
+- **The next session is told** it was moved and on which harness it runs,
+  the tier the hand-over named, and that the session before ran on the
+  other harness, whose conversation it does not continue; the history
+  (ADR 0101) names that conversation's file.
+- **The check's part runs in the Codex column only**: it needs both
+  harnesses in one trial, which `TRIAL_HARNESS=codex` gives, and it is
+  the same part for both; the first harness's column is as it was.
+  `LIFE_PARTS=across` runs it alone. The first provider's refusal is the
+  stand-in's own weekly limit of the model (`7d_haiku`), Codex's the
+  plan's five-hour window: each refuses one harness alone.
+- **Not built here:** the rule that moves a task by itself (C8); a
+  session in an owner's terminal (C3) is moved as any other, its person
+  left at a pod that has ended.
+
 ### 13. Equal is a matrix of checks
 
 Parity is the matrix below passing for both harnesses, by one command,
@@ -1665,7 +1735,7 @@ What decision 1's list refuses, and the slice that takes each off it:
 | An entry under a deny rule (`agent.deniedTools`, `agent.permissions`, its own), whatever its mode; `child-harness` from its pod | B5 (done: held by the managed hook; a rule the seam cannot translate fails the render) |
 | A restricted agent, and `child-harness` from its pod | C4 |
 | A restricted routine on a ladder's rung; the dreamer | C7 |
-| A hand-over or a move that names another harness | C1 |
+| A hand-over or a move that names another harness | C1 (done: the row is gone) |
 | A standing agent's session | C2 |
 | A task's session at the owner's terminal; an attended conversation | C3 |
 | An entry with plugins (started without them, said, from B1; with their parts from C5) | C5 |

@@ -752,6 +752,15 @@ Built so far:
   `CMEM_ROUTINE_SESSION_HARNESS`). `scripts/check-session-life.sh`,
   `check-session-tier.sh`, `check-session-tier-trial.sh` and
   `check-session-schedule.sh` with `HARNESS=codex`.
+  Across harnesses (slice C1): `dispatcher task handover ID --tier T`
+  starts the next session on another tier and its harness, the task with
+  it; `dispatcher task move ID --tier T 'WHY'` (the owner, a parent's
+  session or the task's maker) ends a session that cannot hand over and
+  starts the next with a hand-over the platform makes from the records,
+  to which the next pod adds the working tree's state no commit holds and
+  a digest of the last texts of the old conversation, either harness's
+  (`harness.LastSaid`); the list's `across` row is gone
+  (`check-session-life.sh` with `HARNESS=codex`, its part `across`).
 - Codex's sandbox in a pod (ADR 0149, proposed): an
   experiment with a written answer, and no setting of the chart.
   `scripts/check-codex-sandbox.sh CONTEXT` makes a trial's agent pod again
