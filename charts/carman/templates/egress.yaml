@@ -474,6 +474,18 @@ spec:
             - name: DISPATCHER_TOKEN_FILE
               value: /var/run/secrets/dispatcher/token
             {{- end }}
+            {{- if $codex.enabled }}
+            {{- $lim := toString (dig "limits" "memory" "" .Values.egress.model.resources) }}
+            {{- $mib := 0 }}
+            {{- if regexMatch "^[0-9]+Mi$" $lim }}{{ $mib = trimSuffix "Mi" $lim | atoi }}{{ else if regexMatch "^[0-9]+Gi$" $lim }}{{ $mib = mul (trimSuffix "Gi" $lim | atoi) 1024 }}{{ end }}
+            {{- if $mib }}
+            # The second provider's turns are read as they pass, their heads
+            # held a moment each: Go collects before the container's limit
+            # (at four fifths of it), not only when the heap has doubled.
+            - name: GOMEMLIMIT
+              value: "{{ div (mul $mib 4) 5 }}MiB"
+            {{- end }}
+            {{- end }}
           {{- if $trials }}
           ports:
             - name: model-trials

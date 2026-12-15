@@ -91,10 +91,20 @@ type Codex struct {
 	// Sessions keeps each session a request names to the agent that named
 	// it first; nil keeps none.
 	Sessions *CodexSessions
+	// Heads is the room turns' heads take while their model is read,
+	// shared by the meter's listeners; nil: one of this Codex's own.
+	Heads *CodexHeads
 
 	once sync.Once
 	rp   *httputil.ReverseProxy
-	held codexHeld // the room turns' heads take while their model is read
+	own  CodexHeads
+}
+
+func (c *Codex) heads() *CodexHeads {
+	if c.Heads != nil {
+		return c.Heads
+	}
+	return &c.own
 }
 
 type codexRequest struct {
@@ -228,7 +238,7 @@ func (c *Codex) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			codexRefuse(w, refusalPrefix+string(errTooLarge))
 			return
 		}
-		model, body, err := codexTurnBody(r.Body, &c.held)
+		model, body, err := codexTurnBody(r.Body, r.ContentLength, c.heads(), codexHolder(who))
 		if err == errNoRoom {
 			c.Ledger.addFor(ProviderCodex, who, "", "", func(t *Record) { t.Requests++; t.Errors++ })
 			c.log().Warn("asked again later: no room to read a turn", "provider", ProviderCodex, "agent", who.Agent, "pod", who.Pod)
@@ -1108,4 +1118,13 @@ func (rq *codexRequest) cutInput() (int64, int64) {
 	sent := rq.body.sent.Load()
 	cached := min(rq.before, sent)
 	return (sent - cached + 3) / 4, cached / 4
+}
+
+// codexHolder is whose share of the room for heads a caller's turn takes:
+// its pod's, or its agent's where the pod is not named.
+func codexHolder(who message.Caller) string {
+	if who.Pod != "" {
+		return "pod/" + who.Pod
+	}
+	return "agent/" + who.Agent
 }

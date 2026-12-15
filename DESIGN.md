@@ -600,14 +600,17 @@ job's pod alone, cut to its windows. Everything else, a path in another
 spelling, a request compressed (the image's Codex sends plain), a turn
 that is not one JSON object naming its model once, plainly, or is over 64
 MiB (the body is not held: its model is read from its head, which Codex
-writes first, and the rest scanned on its way, a body found wrong cut
-before its end, so that the meter's memory is a few bytes a turn), an agent
+writes first and must be in its first 64 KiB, and the rest scanned on its
+way, a body found wrong cut before its last bytes, so that the meter's
+memory is a few bytes a turn; the heads being read take at most 8 MiB
+over both listeners and 1 MiB of one pod's), an agent
 over its limit at the proxy (ADR 0064) and a request that names a session
 another agent named first are refused with a 403 whose code
 (`inference_hook_denied`) Codex takes as final, showing the meter's words
 (so is a sign-in the backend refuses, which Codex would otherwise try to
 renew); what passes in a moment (no sign-in read yet, the backend not
-reached, no room to read a turn's head) is a 503, which Codex asks again;
+reached, no room to read a turn's head, of all pods or of the caller's) is
+a 503, which Codex asks again;
 an upgrade to a WebSocket is refused with 426, on which Codex asks over
 HTTP at once (no setting of Codex's skips the WebSocket on the plan's
 built-in provider): the proxy's route for the plan's host (an internal

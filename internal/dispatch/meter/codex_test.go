@@ -496,7 +496,7 @@ func TestR10M8CodexTurnBody(t *testing.T) {
 		t.Errorf("a refused turn reached the backend: %+v", s)
 	default:
 	}
-	_, b, err := codexTurnBody(io.NopCloser(io.MultiReader(strings.NewReader(`{"model":"m","input":"`), io.LimitReader(zeros{}, codexMostTurn))), &codexHeld{})
+	_, b, err := codexTurnBody(io.NopCloser(io.MultiReader(strings.NewReader(`{"model":"m","input":"`), io.LimitReader(zeros{}, codexMostTurn))), -1, &CodexHeads{}, "p")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -579,25 +579,25 @@ func TestR10M8LastOfFirst(t *testing.T) {
 // for heads is asked again later (503), and the room comes back.
 func TestR10M8CodexBodyNotHeld(t *testing.T) {
 	big := `{"model":"gpt-5.5","input":"` + strings.Repeat("x", 8<<20) + `"}`
-	held := &codexHeld{}
-	model, b, err := codexTurnBody(io.NopCloser(strings.NewReader(big)), held)
+	held := &CodexHeads{}
+	model, b, err := codexTurnBody(io.NopCloser(strings.NewReader(big)), -1, held, "p")
 	if err != nil || model != "gpt-5.5" || len(b.head) > 32<<10 {
 		t.Fatalf("%q %v head=%d", model, err, len(b.head))
 	}
 	n, err := io.Copy(io.Discard, b)
-	if err != nil || n != int64(len(big)) || b.sent.Load() != n || held.now.Load() != 0 {
-		t.Errorf("passed %d of %d, %v, held %d", n, len(big), err, held.now.Load())
+	if err != nil || n != int64(len(big)) || b.sent.Load() != n || held.held() != 0 {
+		t.Errorf("passed %d of %d, %v, held %d", n, len(big), err, held.held())
 	}
 	late := `{"input":"` + strings.Repeat("x", 64<<10) + `","model":"gpt-5.5"}`
-	small := &codexHeld{Most: 48 << 10}
-	if _, _, err := codexTurnBody(io.NopCloser(strings.NewReader(late)), small); err != errNoRoom || small.now.Load() != 0 {
-		t.Errorf("a head beyond the room: %v, held %d", err, small.now.Load())
+	small := &CodexHeads{Most: 48 << 10}
+	if _, _, err := codexTurnBody(io.NopCloser(strings.NewReader(late)), -1, small, "p"); err != errNoRoom || small.held() != 0 {
+		t.Errorf("a head beyond the room: %v, held %d", err, small.held())
 	}
 	whole := `{"model":"gpt-5.5"}`
-	if _, b, err := codexTurnBody(io.NopCloser(strings.NewReader(whole)), held); err != nil {
+	if _, b, err := codexTurnBody(io.NopCloser(strings.NewReader(whole)), -1, held, "p"); err != nil {
 		t.Error(err)
-	} else if got, _ := io.ReadAll(b); string(got) != whole || held.now.Load() != 0 {
-		t.Errorf("%q held %d", got, held.now.Load())
+	} else if got, _ := io.ReadAll(b); string(got) != whole || held.held() != 0 {
+		t.Errorf("%q held %d", got, held.held())
 	}
 }
 
@@ -663,12 +663,152 @@ func TestR10M8CodexScan(t *testing.T) {
 		`{"model":"a"`:                                      "",
 		`{"model":"a\"b"}`:                                  "",
 	} {
-		model, b, err := codexTurnBody(io.NopCloser(strings.NewReader(body)), &codexHeld{})
+		model, b, err := codexTurnBody(io.NopCloser(strings.NewReader(body)), -1, &CodexHeads{}, "p")
 		if err == nil {
 			_, err = io.Copy(io.Discard, b)
 		}
 		if got := map[bool]string{true: model, false: ""}[err == nil]; got != want {
 			t.Errorf("%s: %q %v, want %q", body, model, err, want)
 		}
+	}
+}
+
+// TestR10M8CodexBodyEndBeforeSent: a body that only its end shows to be
+// one the meter does not pass (an object not closed), or that names an
+// empty model, never reaches the backend whole, whether the request
+// declares its length (where the transport stops reading at that length
+// and never asks for the end) or not (the hard-tier re-review of slice
+// A5, R1).
+func TestR10M8CodexBodyEndBeforeSent(t *testing.T) {
+	big := strings.Repeat("x", 200<<10)
+	bodies := map[string]string{
+		"not closed, small":  `{"model":"gpt-5.5","input":[]`,
+		"not closed, large":  `{"model":"gpt-5.5","input":"` + big + `"`,
+		"empty model, small": `{"model":"","input":[]}`,
+		"empty model, large": `{"model":"","input":"` + big + `"}`,
+	}
+	got := make(chan codexSeen, 8)
+	front := codexFor(t, plan(t, got), &Ledger{Idle: time.Minute, Longest: time.Hour}, nil)
+	for name, body := range bodies {
+		for _, sized := range []bool{true, false} {
+			var r io.Reader = strings.NewReader(body)
+			if !sized {
+				r = io.MultiReader(r) // no length known: sent chunked
+			}
+			req, _ := http.NewRequest(http.MethodPost, front.URL+CodexTurnPath, r)
+			req.Header.Set("X-Egress-Caller", "10.0.0.1")
+			if sized != (req.ContentLength == int64(len(body))) {
+				t.Fatalf("%s: length %d", name, req.ContentLength)
+			}
+			resp, err := http.DefaultTransport.RoundTrip(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			answer, _ := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			if resp.StatusCode != http.StatusForbidden {
+				t.Errorf("%s (length declared %v): %d %s", name, sized, resp.StatusCode, answer)
+			}
+			select {
+			case s := <-got:
+				t.Errorf("%s (length declared %v): the backend read the whole body: %+v", name, sized, s)
+			case <-time.After(200 * time.Millisecond):
+			}
+		}
+	}
+	// A whole body still passes, declared or not, in its head or past it.
+	for _, body := range []string{codexTurnJSON, `{"model":"gpt-5.5","input":"` + big + `"}`} {
+		for _, sized := range []bool{true, false} {
+			var r io.Reader = strings.NewReader(body)
+			if !sized {
+				r = io.MultiReader(r)
+			}
+			req, _ := http.NewRequest(http.MethodPost, front.URL+CodexTurnPath, r)
+			req.Header.Set("X-Egress-Caller", "10.0.0.1")
+			resp, err := http.DefaultTransport.RoundTrip(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			io.Copy(io.Discard, resp.Body)
+			resp.Body.Close()
+			if resp.StatusCode != 200 {
+				t.Errorf("a whole body of %d bytes (length declared %v): %d", len(body), sized, resp.StatusCode)
+				continue
+			}
+			<-got
+		}
+	}
+}
+
+// TestR10M8CodexHeadRoomEach: one caller's heads take no more than its
+// share of the room for heads, so that a pod holding heads it never
+// finishes has its own turns asked again later and not another agent's
+// (the hard-tier re-review of slice A5, R2); its room comes back when the
+// heads go.
+func TestR10M8CodexHeadRoomEach(t *testing.T) {
+	h := &CodexHeads{}
+	for i := 0; i < codexHeadRoomEach/(16<<10); i++ {
+		if !h.take("a", 16<<10) {
+			t.Fatalf("a's share ran out at %d", i)
+		}
+	}
+	if h.take("a", 1) || !h.take("b", 16<<10) {
+		t.Errorf("past a's share: a took more, or b none")
+	}
+	h.give("b", 16<<10)
+	for i := 1; i < codexHeadRoom/codexHeadRoomEach; i++ {
+		if !h.take(fmt.Sprint(i), codexHeadRoomEach) {
+			t.Fatalf("the room ran out at %d callers", i)
+		}
+	}
+	if h.take("b", 1) || h.held() != codexHeadRoom {
+		t.Errorf("past the room: held %d", h.held())
+	}
+
+	got := make(chan codexSeen, 8)
+	heads := &CodexHeads{Each: 64 << 10}
+	front := codexFor(t, plan(t, got), &Ledger{Idle: time.Minute, Longest: time.Hour}, func(c *Codex) { c.Heads = heads })
+	pr, pw := io.Pipe()
+	stalled := make(chan int, 1)
+	go func() {
+		req, _ := http.NewRequest(http.MethodPost, front.URL+CodexTurnPath, pr)
+		req.Header.Set("X-Egress-Caller", "10.0.0.1")
+		resp, err := http.DefaultTransport.RoundTrip(req)
+		if err != nil {
+			stalled <- 0
+			return
+		}
+		resp.Body.Close()
+		stalled <- resp.StatusCode
+	}()
+	go func() {
+		io.WriteString(pw, `{"input":"`+strings.Repeat("x", 40<<10))
+	}()
+	// The head's first 16 KiB taken before it is read, and what is read:
+	// another 16 KiB is past the pod's share.
+	deadline := time.Now().Add(10 * time.Second)
+	for heads.held() < 56<<10 {
+		if time.Now().After(deadline) {
+			t.Fatalf("the stalled head holds %d", heads.held())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if code, _, body := codexAsk(t, front, http.MethodPost, CodexTurnPath, "10.0.0.1", nil, codexTurnJSON); code != http.StatusServiceUnavailable || !strings.Contains(body, CodexUnavailableCode) {
+		t.Errorf("the pod past its share: %d %s", code, body)
+	}
+	if code, _, body := codexAsk(t, front, http.MethodPost, CodexTurnPath, "10.0.0.2", nil, codexTurnJSON); code != 200 {
+		t.Errorf("another agent's turn: %d %s", code, body)
+	} else {
+		<-got
+	}
+	pw.CloseWithError(io.ErrUnexpectedEOF)
+	<-stalled
+	for deadline = time.Now().Add(10 * time.Second); heads.held() != 0; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the room after the stalled head went: %d", heads.held())
+		}
+	}
+	if code, _, body := codexAsk(t, front, http.MethodPost, CodexTurnPath, "10.0.0.1", nil, codexTurnJSON); code != 200 {
+		t.Errorf("the pod's turn after: %d %s", code, body)
 	}
 }

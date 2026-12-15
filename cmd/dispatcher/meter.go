@@ -988,7 +988,7 @@ func serveTrials(ctx context.Context, tl string, proxy *meter.Proxy, codex *mete
 		// trials' requests of the first provider.
 		ct := &meter.Codex{Upstream: codex.Upstream, Transport: codex.Transport, Credential: codex.Credential, Account: codex.Account,
 			Identify: taddrs.Lookup, Direct: true, Admit: limits.Admit, Spent: limits.Spent, Ledger: ledger, Log: log, Shapes: codex.Shapes,
-			Observer: codex.Observer, Sessions: &meter.CodexSessions{}}
+			Observer: codex.Observer, Sessions: &meter.CodexSessions{}, Heads: codex.Heads}
 		handler = meter.Trials(trials, ct)
 		log.Info("trials reach the plan's backend at the same listener", "provider", meter.ProviderCodex)
 	}
@@ -1099,5 +1099,6 @@ func codexProvider(proxy *meter.Proxy, observer *meter.Observer, budget *meter.B
 	}
 	return &meter.Codex{Upstream: up, Transport: proxy.Transport, Credential: cred.Get, Account: os.Getenv("METER_CODEX_ACCOUNT"),
 		Identify: proxy.Identify, CallerHeader: proxy.CallerHeader, Ledger: ledger, Log: log, Shapes: proxy.Shapes,
-		Observer: observer, Budget: budget, ReadingAgent: proxy.ReadingAgent, Sure: addrs.Sure, Sessions: &meter.CodexSessions{}}, nil
+		Observer: observer, Budget: budget, ReadingAgent: proxy.ReadingAgent, Sure: addrs.Sure, Sessions: &meter.CodexSessions{},
+		Heads: &meter.CodexHeads{}}, nil
 }

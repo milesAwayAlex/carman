@@ -840,6 +840,14 @@ if command -v helm >/dev/null; then
         grep -B1 -A1 'mountPath: /etc/meter/renewed$' <<<"$meter" | grep -q 'name: renewed' && grep -A1 'mountPath: /etc/meter/renewed$' <<<"$meter" | grep -q 'readOnly: true' &&
         ! grep -q 'name: renewed$' <<<"$envoy" ||
         { echo "egress.codex does not give the meter its second provider with the renewal's files, read-only, in its container alone" >&2; exit 1; }
+    # Go collects the meter's heap before its container's limit, with the
+    # second provider on (the hard-tier re-review of slice A5, R2); without
+    # it, the meter's container is as it was.
+    gi="$("${codex[@]}" --set egress.codex.enabled=true --set egress.model.resources.limits.memory=1Gi --show-only templates/egress.yaml)"
+    off="$("${codex[@]}" --show-only templates/egress.yaml)"
+    grep -A1 'name: GOMEMLIMIT$' <<<"$meter" | grep -q 'value: "204MiB"' && grep -A1 'name: GOMEMLIMIT$' <<<"$gi" | grep -q 'value: "819MiB"' &&
+        ! grep -q GOMEMLIMIT <<<"$off" ||
+        { echo "the meter's GOMEMLIMIT is not four fifths of its container's limit with egress.codex on, or is set with it off" >&2; exit 1; }
     ! "${codex[@]}" --show-only templates/egress.yaml | grep -q 'chatgpt\|codex' || { echo "egress.codex off renders something of Codex's" >&2; exit 1; }
     [ "$("${codex[@]}" --set egress.codex.enabled=true --set egress.codex.secret=other --show-only templates/egress.yaml | grep -c 'secretName: other')" = 1 ] ||
         { echo "egress.codex.secret does not name the secret the renewal takes the sign-in from" >&2; exit 1; }
