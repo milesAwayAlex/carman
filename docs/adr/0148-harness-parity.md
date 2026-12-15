@@ -648,7 +648,9 @@ What it found and settled on the way:
 - **Not built here:** a nested Codex's commands still speak as the
   parent (decision 7): the learned id is now on the session's record,
   which is where they could be told apart, and nothing tells them apart
-  yet. A routine's run as a session is B4's (`cmem routine`); a pod only
+  yet. A routine's run as a session's first turn goes through `cmem
+  routine` (B4's), and its Codex conversation is not the session's: not
+  tried here (B3b, with the list's row); a pod only
   to compact, for a Codex session, ends with nothing done (B3b); a
   person's terminal at the session is C3's. The supervisor wakes a
   session by its own listening between turns, not by the hook's idle, so

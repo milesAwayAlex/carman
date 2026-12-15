@@ -898,7 +898,8 @@ is named to the dispatcher's hook and its commands in Codex's process
 alone. Not yet, each its slice's: the gate on background work and
 compaction counted, a pod only to compact (none for a Codex session:
 its pod ends), `CODEX_HOME` through an archive's reduction and a
-hand-over (B3b); a routine's run as a session (B4); a person's terminal
+hand-over, and a routine's run as a session's first turn, which goes
+through B4's `cmem routine` untried (B3b); a person's terminal
 at the session (C3). Until B3b the list still refuses a task's session
 on Codex; a trial's release tries it before then with `harness.trying`.
 `scripts/check-session-runner.sh CONTEXT` with `HARNESS=codex` tries it
