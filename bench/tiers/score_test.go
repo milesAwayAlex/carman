@@ -28,7 +28,7 @@ func newScoreWorld(t *testing.T) *scoreWorld {
 	lookup := withResult(task("t2030-0101-0000eeee", "check", "The limit", "What limit?", 2, 2), "The limit is `42`, in config.yaml", "")
 	tasks := []Task{review, build, decision, lookup,
 		task("t2030-0101-0000dddd", "work", "x", "as t2030-0101-0000cccc said", 3, 3),
-		task("t2030-0101-0000ffff", "work", "x", "as t2030-0101-0000eeee said", 3, 3)}
+		task("t2030-0101-0000ffff", "work", "x", "as t2030-0101-0000eeee said, 42", 3, 3)}
 	sel, runs, scores, verdicts := selectCases(tasks, w.cfg())
 	dir := t.TempDir()
 	sw := &scoreWorld{w: w, runDir: filepath.Join(dir, "runs"), scoreDir: filepath.Join(dir, "score"), runs: runs,

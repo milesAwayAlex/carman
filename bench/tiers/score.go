@@ -194,9 +194,8 @@ func scoreRun(r Run, runDir string, cfg scoreConfig) (Score, error) {
 	var ok *bool
 	switch sc.Scorer {
 	case "answer":
-		low := strings.ToLower(r.Result)
 		for _, k := range sc.Answer.Keys {
-			if !strings.Contains(low, strings.ToLower(k)) {
+			if !containsKey(r.Result, k) {
 				s.Missing = append(s.Missing, k)
 			}
 		}

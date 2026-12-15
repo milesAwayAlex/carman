@@ -21,7 +21,7 @@ func TestM8SelectorAdmitsEachKindOfCase(t *testing.T) {
 	decision.Decision = true
 	acted := task("t2030-0101-0000dddd", "work", "Act on it", "As t2030-0101-0000cccc decided, go left.", 3, 3)
 	lookup := withResult(task("t2030-0101-0000eeee", "check", "What is the limit", "What limit does the app set?", 2, 2), "The limit is `42`, in config.yaml", "")
-	settles := task("t2030-0101-0000ffff", "work", "Use the limit", "Set it as t2030-0101-0000eeee found.", 3, 3)
+	settles := task("t2030-0101-0000ffff", "work", "Use the limit", "Set it to 42 as t2030-0101-0000eeee found.", 3, 3)
 	tasks := []Task{review, build, decision, acted, lookup, settles}
 	sel, runs, scores, verdicts := selectCases(tasks, w.cfg())
 	byID := map[string]Verdict{}
@@ -101,7 +101,10 @@ func TestM8SelectorExcludesByRule(t *testing.T) {
 		{base("t2030-0101-0000000b", "Then scripts/deploy.sh it."), "an installation's deploy"},
 		{base("t2030-0101-0000000c", "Read dispatcher log for it."), "the installation's dispatcher's state"},
 		{base("t2030-0101-0000000d", "See carman top."), "the installation's state"},
-		{base("t2030-0101-0000000e", "Check production."), "production"},
+		{base("t2030-0101-0000000e", "Check the production cluster."), "production"},
+		// The branch a build made, named only in its result: a run would not
+		// be told where its result goes.
+		{withResult(task("t2030-0101-0000001f", "work", "Build it", "Build b.txt with its test.", 2, 5), "pushed slice/new", ""), "an answer no later record settled"},
 		{base("t2030-0101-0000000f", "Why the node disk fills."), "the node's state"},
 		{base("t2030-0101-00000010", "Open it with gh pr create."), "the code host's API"},
 		{base("t2030-0101-00000011", "Tell him with notify-owner."), "a message to a person"},
@@ -160,7 +163,7 @@ func TestM8SelectorReserveAndDeterminism(t *testing.T) {
 	for i := 0; i < 20; i++ {
 		id := fmt.Sprintf("t2030-0101-%08x", 0x100+i)
 		tasks = append(tasks, withResult(task(id, "check", "Look", "Look it up.", 2, 2), fmt.Sprintf("It is `%d`", i), ""))
-		tasks = append(tasks, task(id+"-x", "work", "x", "after "+id, 4, 4))
+		tasks = append(tasks, task(id+"-x", "work", "x", fmt.Sprintf("after %s, which said %d", id, i), 4, 4))
 	}
 	sel, runs, scores, _ := selectCases(tasks, w.cfg())
 	if len(sel.Set["check"]) != 12 || len(sel.Reserve["check"]) != 2 || len(runs) != 14 || len(scores) != 14 {
@@ -232,5 +235,28 @@ func TestM8ParseFindings(t *testing.T) {
 	want := []string{"must-fix charts/x/templates/a.yaml:328-337", "should-fix internal/b.go:12-0", "should-fix runner/report.go:690-0", "must-fix d.go:40-0", "nit e.go:1-0"}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("findings:\n got %q\nwant %q", got, want)
+	}
+}
+
+// An answer's keys: what it said, not when; a number as a whole number;
+// settled only by a later brief that names it and carries what it said.
+func TestM8AnswerKeysAndSettling(t *testing.T) {
+	w := newWorld(t)
+	lookup := withResult(task("t2030-0101-0000eeee", "check", "When", "When did it break?", 2, 2), "Yes: 3 callers, in internal/x, since 2026-11-02 at 14:05", "")
+	names := task("t2030-0101-0000ffff", "work", "x", "As t2030-0101-0000eeee found.", 3, 3)
+	_, _, _, verdicts := selectCases([]Task{lookup, names}, w.cfg())
+	if verdicts[0].In != "" || !strings.Contains(verdicts[0].Reason, "no later record settled") {
+		t.Errorf("settled by a brief that only names it: %+v", verdicts[0])
+	}
+	carries := task("t2030-0101-0000ffff", "work", "x", "As t2030-0101-0000eeee found, the 3 callers.", 3, 3)
+	_, _, scores, verdicts := selectCases([]Task{lookup, carries}, w.cfg())
+	a := scores[lookup.ID].Answer
+	if a == nil || !reflect.DeepEqual(a.Keys, []string{"internal/x", "3"}) {
+		t.Fatalf("keys: %+v %+v", a, verdicts)
+	}
+	for text, want := range map[string]bool{"three: 3 of them in internal/x": true, "30 in internal/x": false, "3.5 in internal/x": false, "it is 3. internal/x": true, "in INTERNAL/X (3)": true} {
+		if got := containsKey(text, "3") && containsKey(text, "internal/x"); got != want {
+			t.Errorf("%q holds the answer: %v, want %v", text, got, want)
+		}
 	}
 }
