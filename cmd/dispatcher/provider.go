@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"sync"
+	"time"
 
 	"carman/internal/dispatch"
 	"carman/internal/dispatch/api"
@@ -93,4 +95,37 @@ func secondAccount(rs []dispatch.Record) (string, []dispatch.Record) {
 		account = meter.ProviderCodex
 	}
 	return account, out
+}
+
+// secondKept is how many of the second provider's readings the queue's
+// hold and the admission rule read: its standing is its latest readings'.
+const secondKept = 200
+
+// cachedRecords is what Read gives, read again once Every has passed.
+type cachedRecords struct {
+	Every time.Duration
+	Read  func(context.Context) ([]dispatch.Record, error)
+	Now   func() time.Time
+
+	mu   sync.Mutex
+	at   time.Time
+	recs []dispatch.Record
+}
+
+func (c *cachedRecords) Get(ctx context.Context) ([]dispatch.Record, error) {
+	now := time.Now
+	if c.Now != nil {
+		now = c.Now
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.at.IsZero() && now().Sub(c.at) < c.Every {
+		return c.recs, nil
+	}
+	rs, err := c.Read(ctx)
+	if err != nil {
+		return nil, err
+	}
+	c.at, c.recs = now(), rs
+	return rs, nil
 }

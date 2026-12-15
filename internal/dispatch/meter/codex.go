@@ -628,10 +628,15 @@ func codexOnlyWindows(resp *http.Response, observe func(LimitInfo, *Refusal)) er
 // and whether it says any window. A limit reached is a refusal until the
 // reset of the fullest window: the plan's, of every model.
 func CodexUsageStanding(raw json.RawMessage) (LimitInfo, *Refusal, bool) {
+	return codexUsageStanding(raw, time.Now)
+}
+
+func codexUsageStanding(raw json.RawMessage, now func() time.Time) (LimitInfo, *Refusal, bool) {
 	type window struct {
 		Used    *float64 `json:"used_percent"`
 		Seconds int64    `json:"limit_window_seconds"`
 		ResetAt int64    `json:"reset_at"`
+		After   int64    `json:"reset_after_seconds"`
 	}
 	var rl struct {
 		Allowed   *bool   `json:"allowed"`
@@ -652,10 +657,17 @@ func CodexUsageStanding(raw json.RawMessage) (LimitInfo, *Refusal, bool) {
 			li.Windows = map[string]Window{}
 		}
 		name := CodexWindowName(w.Seconds / 60)
-		li.Windows[name] = Window{Utilization: *w.Used / 100, ResetsAt: w.ResetAt}
-		if *w.Used/100 > fullest {
-			fullest = *w.Used / 100
-			li.RateLimitType, li.ResetsAt = name, w.ResetAt
+		reset := w.ResetAt
+		if reset <= 0 && w.After > 0 {
+			reset = now().Unix() + w.After // the reset said only as seconds from now
+		}
+		li.Windows[name] = Window{Utilization: *w.Used / 100, ResetsAt: reset}
+		// The fullest window names the limit; of windows equally full (a
+		// week spent leaves its five hours full too) the one that resets
+		// last, so that a limit reached holds until it is lifted.
+		if u := *w.Used / 100; u > fullest || (u == fullest && reset > li.ResetsAt) {
+			fullest = u
+			li.RateLimitType, li.ResetsAt = name, reset
 		}
 	}
 	if len(li.Windows) == 0 {

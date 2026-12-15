@@ -178,6 +178,31 @@ func TestR7M8TheAdmissionRuleJudgesEachProvider(t *testing.T) {
 	if ok, why := rule.admit(ctx, low("job"), nil); !ok {
 		t.Errorf("Codex's refusal holds a first-provider task: %s", why)
 	}
+	// A class with no ladder (an agent whose entry names one model): the
+	// plan's refusal holds it all the same.
+	noLadder := b
+	noLadder.Models = nil
+	if ok, _ := noLadder.admit(ctx, dispatch.TaskSpec{Class: "codex", Priority: 90}, nil); ok {
+		t.Error("a Codex task whose class has no ladder is admitted while the plan refuses")
+	}
+}
+
+// TestR7M8CodexReadingsAreReadOnceInAWhile: the queue's hold and the
+// admission rule read the second provider's readings once in a while,
+// not at each item.
+func TestR7M8CodexReadingsAreReadOnceInAWhile(t *testing.T) {
+	at := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	reads := 0
+	c := &cachedRecords{Every: 10 * time.Second, Now: func() time.Time { return at },
+		Read: func(context.Context) ([]dispatch.Record, error) { reads++; return nil, nil }}
+	for i := 0; i < 5; i++ {
+		_, _ = c.Get(context.Background())
+	}
+	at = at.Add(11 * time.Second)
+	_, _ = c.Get(context.Background())
+	if reads != 2 {
+		t.Errorf("read %d times, want 2", reads)
+	}
 }
 
 // TestR7M8ThePlanOfEachProvider: dispatcher plan reckons Codex's account

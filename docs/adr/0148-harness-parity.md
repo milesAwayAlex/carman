@@ -352,7 +352,8 @@ source has it (the table after decision 14 says which is which):
     provider and the account's label, of no model. So the reading needs no
     token of the dispatcher's and names the account the job does not know.
     `limit_reached` is a refusal of the plan's until the fullest window's
-    reset, with no HTTP status, so that it is not taken for an answer past
+    reset (of windows equally full, the later; a reset said only in
+    seconds from now taken so), with no HTTP status, so that it is not taken for an answer past
     a limit. The meter is given the reading agent (`METER_READING_AGENT`)
     wherever the usage reading and Codex are both on; before, only with
     several accounts of the first provider, so that the path was refused
@@ -382,6 +383,17 @@ source has it (the table after decision 14 says which is which):
     accounts or are not planning: the bindings and the account rules,
     `usage.room` and what reads it (the improvement loop's room), the
     standing `dispatch status` prints.
+  - **Known limits** (the scoped review's): a message that goes on with a
+    conversation kept on the other harness (`cmem turn` keeps a kept
+    thread's harness where the message names no tier) is held on the
+    windows of its entry's tier, not its conversation's; a refusal of one
+    Codex model (a model with a limit of its own) holds every Codex tier
+    until its reset or the next answer that is not refused; and a refusal
+    is judged from the last 200 readings of Codex's among up to 1,600 of
+    the log's, so that one with no later reading can fall out of sight
+    before its reset (the reading job reads the plan each hour). The
+    second provider's readings are read at most every ten seconds for the
+    queue's hold and the admission rule.
   - **The stand-in** keeps the second API's standing apart once one is
     set for it (`"provider": "codex"` at `/stand-in/standing`), so that a
     trial can hold each provider's work alone; until then it answers with

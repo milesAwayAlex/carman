@@ -856,6 +856,19 @@ func TestR7M8CodexPlanUsageIsAReading(t *testing.T) {
 		li.Windows["seven_day"].Utilization != 0.64 {
 		t.Errorf("a limit reached: %+v %+v", li, refusal)
 	}
+	// A week spent leaves its five hours full too: held until the later reset.
+	li, refusal, ok = CodexUsageStanding(json.RawMessage(`{"allowed":false,"limit_reached":true,
+		"primary_window":{"used_percent":100,"limit_window_seconds":18000,"reset_at":1765000000},
+		"secondary_window":{"used_percent":100,"limit_window_seconds":604800,"reset_at":1765500000}}`))
+	if !ok || refusal == nil || refusal.Limit != "seven_day" || refusal.ResetsAt != 1765500000 {
+		t.Errorf("both windows full: %+v", refusal)
+	}
+	// A reset said only in seconds from now.
+	at := time.Unix(1765000000, 0)
+	li, _, _ = codexUsageStanding(json.RawMessage(`{"allowed":true,"limit_reached":false,"primary_window":{"used_percent":5,"limit_window_seconds":18000,"reset_after_seconds":600}}`), func() time.Time { return at })
+	if li.Windows["five_hour"].ResetsAt != 1765000600 {
+		t.Errorf("a reset in seconds from now: %+v", li)
+	}
 	li, refusal, ok = CodexUsageStanding(json.RawMessage(`{"allowed":true,"limit_reached":false,"secondary_window":{"used_percent":7,"limit_window_seconds":2592000,"reset_at":1}}`))
 	if !ok || refusal != nil || li.Windows["43200_minutes"].Utilization != 0.07 {
 		t.Errorf("a window of another length: %+v", li)

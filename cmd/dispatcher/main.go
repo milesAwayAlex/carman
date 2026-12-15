@@ -1030,6 +1030,9 @@ func serve(ctx context.Context) error {
 				return providerOfTier(set, tier)
 			}
 		}
+		if byProvider.Provider == nil {
+			logger.Warn("the admission rule judges every task on the first provider's readings: the tiers cannot be read or no class's template can be, so no task is known to be on Codex")
+		}
 		admission = byProvider.admit
 	}
 
@@ -1137,8 +1140,13 @@ func serve(ctx context.Context) error {
 		return readingsOn(ctx, account)
 	}
 	readings = func(ctx context.Context) ([]dispatch.Record, error) { return readingsOf(ctx, "") }
+	// Read once in a while, not for each item of each queue pass and each
+	// task: the second provider's readings are few among the log's.
+	secondCached := &cachedRecords{Every: 10 * time.Second, Read: func(ctx context.Context) ([]dispatch.Record, error) {
+		return lastOf(ctx, d.Last, TypeUsageObserved, meter.ProviderCodex, secondKept)
+	}}
 	secondReadings = func(ctx context.Context) ([]dispatch.Record, error) {
-		rs, err := lastOf(ctx, d.Last, TypeUsageObserved, meter.ProviderCodex, readingsKept)
+		rs, err := secondCached.Get(ctx)
 		if err != nil {
 			return nil, err
 		}
@@ -1387,7 +1395,7 @@ func serve(ctx context.Context) error {
 			// one account, its refusals the plan's (ADR 0148, slice C6).
 			holdSecond: queueHoldOf(func(ctx context.Context, _ string) ([]dispatch.Record, error) { return secondReadings(ctx) },
 				func(ctx context.Context) (meter.Logged, error) {
-					rs, err := lastOf(ctx, d.Last, TypeUsageObserved, meter.ProviderCodex, planReadings)
+					rs, err := secondReadings(ctx)
 					if err != nil {
 						return meter.Logged{}, err
 					}
