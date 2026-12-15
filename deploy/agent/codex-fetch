@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# The pinned release of the Codex CLI (ADR 0147, ADR 0148), fetched and held
+# to its digests: the binary, its host for the model's commands
+# (codex-code-mode-host, which it looks for beside itself and runs no command
+# without) and its sandbox's bwrap (codex-resources/bwrap).
+#
+#   codex-fetch DIR      lays the three in DIR for this machine and prints DIR/codex
+#
+# CODEX_RELEASE names the release file (the image's
+# /usr/local/lib/codex/release, else codex-release beside this script);
+# CODEX_FETCH_ARCH an architecture other than this machine's (arm64, amd64);
+# CODEX_FETCH_CACHE a directory where the unpacked files are kept by digest
+# between fetches. An archive whose digest is not the release file's is
+# refused, and nothing of it is laid in DIR. A DIR that already holds the
+# release named is left as it is.
+set -euo pipefail
+
+die() { echo "codex-fetch: $*" >&2; exit 1; }
+to="${1:-}"
+[ -n "$to" ] && [ $# -eq 1 ] || die "say: codex-fetch DIR"
+release="${CODEX_RELEASE:-}"
+if [ -z "$release" ]; then
+    release=/usr/local/lib/codex/release
+    [ -f "$release" ] || release="$(dirname "$0")/codex-release"
+fi
+[ -f "$release" ] || die "no release file at $release (CODEX_RELEASE)"
+arch="${CODEX_FETCH_ARCH:-$(uname -m)}"
+case "$arch" in aarch64 | arm64) arch=arm64 ;; x86_64 | amd64) arch=amd64 ;; *) die "no release for the architecture $arch" ;; esac
+sha() { if command -v sha256sum >/dev/null; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
+
+tag="$(awk '$1 == "tag" {print $2}' "$release")"
+[ -n "$tag" ] || die "$release names no tag"
+want="$tag $(awk -v arch="$arch" '$2 == arch {print $1 "=" $4}' "$release" | sort | tr '\n' ' ')"
+if [ -x "$to/codex" ] && [ -x "$to/codex-code-mode-host" ] && [ -x "$to/codex-resources/bwrap" ] &&
+    [ "$(cat "$to/.release" 2>/dev/null)" = "$want" ]; then
+    echo "$to/codex"
+    exit 0
+fi
+mkdir -p "$to/codex-resources"
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+for what in codex codex-code-mode-host bwrap; do
+    read -r target digest < <(awk -v what="$what" -v arch="$arch" '$1 == what && $2 == arch {print $3, $4}' "$release") || true
+    [ -n "${digest:-}" ] || die "$release names no $what for $arch"
+    # The cache keeps the archive, whose digest is checked each time it is used.
+    kept="${CODEX_FETCH_CACHE:+$CODEX_FETCH_CACHE/$what-$digest.tar.gz}"
+    if [ -n "$kept" ] && [ -s "$kept" ] && [ "$(sha "$kept")" = "$digest" ]; then
+        cp "$kept" "$work/$what.tar.gz"
+    else
+        curl -fsSL --retry 2 -o "$work/$what.tar.gz" "https://github.com/openai/codex/releases/download/$tag/$what-$target.tar.gz" ||
+            die "the release's $what-$target.tar.gz did not come"
+        [ "$(sha "$work/$what.tar.gz")" = "$digest" ] ||
+            die "$what-$target.tar.gz of $tag is not the archive $release names (its digest differs)"
+        [ -z "$kept" ] || { mkdir -p "$CODEX_FETCH_CACHE" && cp "$work/$what.tar.gz" "$kept.new" && mv "$kept.new" "$kept"; }
+    fi
+    tar -xzf "$work/$what.tar.gz" -C "$work" "$what-$target" && mv "$work/$what-$target" "$work/$what"
+    chmod 0755 "$work/$what"
+done
+mv "$work/codex-code-mode-host" "$to/codex-code-mode-host"
+mv "$work/bwrap" "$to/codex-resources/bwrap"
+mv "$work/codex" "$to/codex"
+echo "$want" > "$to/.release"
+echo "$to/codex"
