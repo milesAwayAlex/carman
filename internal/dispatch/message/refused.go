@@ -355,11 +355,18 @@ type Unheard struct {
 }
 
 // unheard are the sessions of a pod that messages wait for and that do not
-// hear: idle, no listener, the message older than UnheardGrace.
-func (s *Service) unheard(ctx context.Context, c Caller, running []Session) ([]Unheard, error) {
-	out := []Unheard{}
+// hear: idle, no listener, the message older than UnheardGrace. ifRunning
+// are the same sessions for the messages that never wait (ADR 0117), apart:
+// they give no turn where a listener takes them, and nobody is told they
+// wait; a session that never has a listener (Codex's at a terminal, ADR
+// 0148) is given its turn for them too, which only the pod's watcher knows.
+// They are a list of their own (Attend.IfRunning), which a watcher from
+// before it does not read: one that read them in Unheard would type a line
+// for them into a window whose listener takes them.
+func (s *Service) unheard(ctx context.Context, c Caller, running []Session) (out, ifRunning []Unheard, err error) {
+	out = []Unheard{}
 	if c.PodUID == "" {
-		return out, nil // only a pod has windows of its own to type into
+		return out, nil, nil // only a pod has windows of its own to type into
 	}
 	for _, x := range running {
 		if x.State != Idle || x.Kind != "interactive" || listening.listening(x.ID) {
@@ -368,25 +375,35 @@ func (s *Service) unheard(ctx context.Context, c Caller, running []Session) ([]U
 		to := []string{SessionAddress(x.ID)}
 		heirs, err := s.heirs(ctx, c, x.ID)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		recs, err := s.Store.Unmarked(ctx, append(to, heirs...), "delivered", 50)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		u := Unheard{Session: x.ID, Name: x.Name}
+		apart := Unheard{Session: x.ID, Name: x.Name}
 		for _, r := range recs {
 			var m Message
-			// One that never waits is nobody's to give a turn for (ADR 0117).
-			if json.Unmarshal(r.Data, &m) == nil && !m.IfRunning && s.now().Sub(m.Sent) >= UnheardGrace {
+			if json.Unmarshal(r.Data, &m) != nil || s.now().Sub(m.Sent) < UnheardGrace {
+				continue
+			}
+			// One that never waits is apart: the watcher types a line for
+			// it only where the session never has a listener.
+			if m.IfRunning {
+				apart.Messages = append(apart.Messages, m.ID)
+			} else {
 				u.Messages = append(u.Messages, m.ID)
 			}
 		}
 		if len(u.Messages) > 0 {
 			out = append(out, u)
 		}
+		if len(apart.Messages) > 0 {
+			ifRunning = append(ifRunning, apart)
+		}
 	}
-	return out, nil
+	return out, ifRunning, nil
 }
 
 // TellWaiting tells the sender of each message that has waited WaitNotice

@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -18,6 +19,7 @@ import (
 
 	"carman/internal/dispatch/api"
 	"carman/internal/dispatch/message"
+	"carman/internal/harness"
 )
 
 // `dispatcher attend` (ADR 0053) runs beside a standing agent's sessions,
@@ -63,25 +65,31 @@ func procStat(pid int) (ppid int, start string, err error) {
 	return ppid, f[19], nil
 }
 
-// isHarness says whether a command line is the harness's.
+// isHarness says whether a command line is a harness's (either's: the
+// seam knows them, internal/harness Process).
 func isHarness(cmdline []byte) bool {
-	args := strings.Split(strings.TrimRight(string(cmdline), "\x00"), "\x00")
-	if filepath.Base(args[0]) == "claude" || strings.Contains(args[0], "/claude/versions/") {
-		return true
-	}
-	if filepath.Base(args[0]) == "node" {
-		for _, a := range args[1:] {
-			if strings.Contains(a, "claude") {
-				return true
-			}
-		}
-	}
-	return false
+	_, _, ok := harness.Process(strings.Split(strings.TrimRight(string(cmdline), "\x00"), "\x00"))
+	return ok
 }
 
 // findHarness is the harness that runs a hook: the nearest ancestor of
 // pid whose command is the harness's.
 func findHarness(pid int) (int, string, bool) {
+	h, ok := findHarnessProc(pid)
+	return h.pid, h.start, ok
+}
+
+// harnessProc is a harness's process: its id, its start, which harness,
+// and whether it runs at a terminal (not `codex exec`).
+type harnessProc struct {
+	pid      int
+	start    string
+	kind     harness.Kind
+	terminal bool
+}
+
+// findHarnessProc is findHarness, with which harness it is.
+func findHarnessProc(pid int) (harnessProc, bool) {
 	for range 8 {
 		if pid <= 1 {
 			break
@@ -100,19 +108,27 @@ func findHarness(pid int) (int, string, bool) {
 		if err != nil {
 			break
 		}
-		if isHarness(cmd) {
-			return pid, start, true
+		if k, terminal, ok := harness.Process(strings.Split(strings.TrimRight(string(cmd), "\x00"), "\x00")); ok {
+			return harnessProc{pid: pid, start: start, kind: k, terminal: terminal}, true
 		}
 		pid = ppid
 	}
-	return 0, "", false
+	return harnessProc{}, false
 }
 
 // recordHarness writes which process is the session's harness, for
 // attend to find out when it has gone. Best effort: no record, no verdict.
 func recordHarness(session string) {
-	pid, start, ok := findHarness(os.Getppid())
-	if !ok || session == "" || strings.ContainsAny(session, "/.") {
+	if h, ok := findHarnessProc(os.Getppid()); ok {
+		writeHarnessRecord(session, h)
+	}
+}
+
+// writeHarnessRecord writes a harness's record: "PID START KIND", which a
+// reader of the first two words alone (a watcher from before the kind was
+// kept) reads as it did.
+func writeHarnessRecord(session string, h harnessProc) {
+	if session == "" || strings.ContainsAny(session, "/.") {
 		return
 	}
 	dir := harnessDir()
@@ -120,9 +136,28 @@ func recordHarness(session string) {
 		return
 	}
 	tmp := filepath.Join(dir, "."+session)
-	if os.WriteFile(tmp, fmt.Appendf(nil, "%d %s\n", pid, start), 0o600) == nil {
+	if os.WriteFile(tmp, fmt.Appendf(nil, "%d %s %s\n", h.pid, h.start, or(string(h.kind), string(harness.Claude))), 0o600) == nil {
 		os.Rename(tmp, filepath.Join(dir, session))
 	}
+}
+
+// harnessKind is the harness a session's record says it runs on: the
+// first harness where the record says none (one written before the kind
+// was kept) or there is no record.
+func harnessKind(session string) harness.Kind {
+	if strings.ContainsAny(session, "/") {
+		return harness.Claude
+	}
+	b, err := os.ReadFile(filepath.Join(harnessDir(), session))
+	if err != nil {
+		return harness.Claude
+	}
+	if f := strings.Fields(string(b)); len(f) >= 3 {
+		if k, err := harness.Of(f[2]); err == nil {
+			return k
+		}
+	}
+	return harness.Claude
 }
 
 // harnessGoneFunc says, each time it is asked, whether the harness that is
@@ -284,7 +319,14 @@ func (a *attender) pass(ctx context.Context) error {
 		believed[x.ID] = true
 		known, alive := harnessAlive(x.ID)
 		if alive && !a.host {
-			a.limit(ctx, x.ID, or(x.Name, "no name"))
+			// The plan's limit is read from the first harness's files
+			// only (Codex's is slice B3b's); a Codex turn cut at a
+			// terminal, from Codex's.
+			if harnessKind(x.ID) == harness.Codex {
+				a.cutCodex(ctx, x.ID, or(x.Name, "no name"))
+			} else {
+				a.limit(ctx, x.ID, or(x.Name, "no name"))
+			}
 		}
 		if !known || alive {
 			// No record (a harness started before this, or not by the
@@ -325,11 +367,33 @@ func (a *attender) pass(ctx context.Context) error {
 	// Sessions that are open and idle, have no listener, and are waited
 	// for: each is given a turn by a line typed into its window.
 	unheard := map[string]bool{}
-	for _, u := range at.Unheard {
+	// A session on Codex never has a listener (no hook of Codex's can wait
+	// for a message): the typed line is its only wake, not the fallback,
+	// and is not held back for one. It is typed for a message that never
+	// waits too (ADR 0117, told apart: at.IfRunning), which a listener
+	// would have taken; the first harness's session is left to its
+	// listener for those.
+	sessions := append([]message.Unheard{}, at.Unheard...)
+	for _, r := range at.IfRunning {
+		if harnessKind(r.Session) != harness.Codex {
+			continue
+		}
+		i := slices.IndexFunc(sessions, func(u message.Unheard) bool { return u.Session == r.Session })
+		if i < 0 {
+			sessions = append(sessions, r)
+			continue
+		}
+		sessions[i].Messages = append(append([]string{}, sessions[i].Messages...), r.Messages...)
+	}
+	for _, u := range sessions {
+		codex := harnessKind(u.Session) == harness.Codex
+		if len(u.Messages) == 0 {
+			continue
+		}
 		unheard[u.Session] = true
 		waiting[wakeKey(u.Session)] = true
 		a.deaf[u.Session]++
-		if a.deaf[u.Session] >= deafAfter {
+		if a.deaf[u.Session] >= deafAfter || codex {
 			a.wakeUp(ctx, u)
 		}
 	}
@@ -765,6 +829,46 @@ func limitStop(file string) (key, words string, ok bool) {
 		return e.UUID, words, true
 	}
 	return "", "", false
+}
+
+// cutCodex tells the dispatcher, once for each, that a turn of a session
+// on Codex at a terminal was cut by an error of the model's API: Codex
+// calls no hook then (it has no StopFailure, and no Stop runs), and ends
+// the turn in its conversation with the error (harness.CodexCut). The
+// session is said idle with the error, as the first harness's StopFailure
+// says it, and the dispatcher tells it to go on (ADR 0080); the turn told
+// is kept in the home (harness.CodexCutMark), so that a watcher started
+// again, in this pod or the next on the conversation resumed, does not tell
+// it twice.
+func (a *attender) cutCodex(ctx context.Context, session, name string) {
+	file := harness.CodexFile(codexHome(os.Getenv), session)
+	if file == "" || strings.ContainsAny(session, "/.") {
+		return
+	}
+	key, words, ok := harness.CodexCut(file)
+	if !ok {
+		return
+	}
+	home, _ := os.UserHomeDir()
+	told := harness.CodexCutMark(home, session)
+	if told == "" {
+		return
+	}
+	if b, err := os.ReadFile(told); err == nil && strings.TrimSpace(string(b)) == key {
+		return
+	}
+	if err := a.c.Do(ctx, http.MethodPost, "/v1/sessions", nil, message.Presence{Session: session, State: message.Idle, Cut: words}, nil); err != nil {
+		a.logf("could not say session %s (%s) had its turn cut: %v", session, name, err)
+		return
+	}
+	err := os.MkdirAll(filepath.Dir(told), 0o700)
+	if err == nil {
+		err = os.WriteFile(told, []byte(key+"\n"), 0o600)
+	}
+	if err != nil {
+		a.logf("which cut turn of session %s (%s) was told could not be kept: %v", session, name, err)
+	}
+	a.logf("session %s (%s): its turn %s was cut by an error (%s); the dispatcher is told", session, name, key, words)
 }
 
 // limit tells the dispatcher, once, that a running session stopped at the

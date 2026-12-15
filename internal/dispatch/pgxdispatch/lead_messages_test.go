@@ -148,7 +148,9 @@ func TestR2AnotherAgentsMessageStartsATaskUnderItsGrant(t *testing.T) {
 // TestR10AMessageThatNeverWaits (ADR 0117): the dispatcher's message that
 // a task ended, to the session that made it, is delivered to a session
 // that runs, and to one that does not, recorded as not told; nothing
-// opens a standing session for it, nor tells its pod it is unheard.
+// opens a standing session for it, and its pod is told of it apart from
+// the messages that wait (for a session that never has a listener, ADR
+// 0148: the watcher types a line for it only there).
 func TestR10AMessageThatNeverWaits(t *testing.T) {
 	s, cl, _ := messaging(t)
 	ctx := context.Background()
@@ -181,8 +183,27 @@ func TestR10AMessageThatNeverWaits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(at.Waiting) != 0 || len(at.Unheard) != 0 {
-		t.Errorf("the pod is told to attend to messages that never wait: waiting %+v, unheard %+v", at.Waiting, at.Unheard)
+	if len(at.Waiting) != 0 || len(at.Unheard) != 0 || len(at.IfRunning) != 1 || at.IfRunning[0].Session != "sess-d" ||
+		len(at.IfRunning[0].Messages) != 1 {
+		t.Errorf("the pod is told to attend to messages that never wait, or not told of them apart: waiting %+v, unheard %+v, apart %+v", at.Waiting, at.Unheard, at.IfRunning)
+	}
+	// A watcher from before they were told apart (the image a pod started
+	// on, against this dispatcher) reads the answer as it did: no session
+	// is unheard for a message that never waits, so it types nothing into
+	// a window whose listener takes it.
+	wire, err := json.Marshal(at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var old struct {
+		Unheard []struct {
+			Session  string   `json:"session"`
+			Name     string   `json:"name,omitempty"`
+			Messages []string `json:"messages"`
+		} `json:"unheard"`
+	}
+	if err := json.Unmarshal(wire, &old); err != nil || len(old.Unheard) != 0 {
+		t.Errorf("an older watcher is told a session is unheard for a message that never waits: %s (%v)", wire, err)
 	}
 	// An ordinary message for the session that went is waited for.
 	if _, err := s.Send(ctx, message.Caller{Owner: true}, "", "session/sess-f", "are you there?", ""); err != nil {

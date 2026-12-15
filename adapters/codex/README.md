@@ -83,8 +83,9 @@ What differs on Codex:
   that is not running.
 - **Whether it is at a terminal is told, not found.** Start Codex with
   `DISPATCHER_SESSION_KIND=interactive` in its environment (an alias or a
-  wrapper for `codex`) and the session is registered idle, with what waits
-  left for its first prompt. Without it the hook takes the session for a
+  wrapper for `codex`) and the session is registered at its first prompt
+  (Codex runs its hooks only once a turn begins), with what waits handed
+  then. Without it the hook takes the session for a
   headless one (`codex exec`): busy from its start, handed what waits at once.
   Leave it unset for `codex exec`.
 - **Its name is Codex's.** The session is Codex's conversation id, which
