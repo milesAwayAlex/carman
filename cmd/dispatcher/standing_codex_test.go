@@ -365,6 +365,44 @@ func TestR2TheWatcherAndACodexSession(t *testing.T) {
 	}
 }
 
+// R2: a message that never waits (ADR 0117, a task's end told to the
+// session that made it) is taken by an idle session's listener on the
+// first harness, and nothing is typed for it there; a session on Codex
+// never has a listener, so the watcher types its line for that message
+// too, at the first look.
+func TestR2ACodexSessionIsWokenForAMessageThatNeverWaits(t *testing.T) {
+	dir := t.TempDir()
+	procRoot = filepath.Join(dir, "proc")
+	t.Cleanup(func() { procRoot = "/proc" })
+	t.Setenv("DISPATCHER_HARNESS_DIR", filepath.Join(dir, "harness"))
+	os.MkdirAll(harnessDir(), 0o700)
+	_, codexHome := c2Homes(t)
+	t.Setenv("CODEX_HOME", codexHome)
+	fakeProc(t, procRoot, 200, 1, "777", "codex --dangerously-bypass-approvals-and-sandbox -m gpt-5.6-luna")
+	os.WriteFile(filepath.Join(harnessDir(), "cx-told"), []byte("200 777 codex\n"), 0o600)
+	fakeProc(t, procRoot, 300, 1, "888", "claude --name told")
+	os.WriteFile(filepath.Join(harnessDir(), "cl-told"), []byte("300 888\n"), 0o600)
+	wake, calls, _ := fakeWake(t, dir)
+	f := &fakeAttend{attend: message.Attend{
+		Running: []message.Session{{ID: "cx-told", Name: "told"}, {ID: "cl-told", Name: "other"}},
+		Unheard: []message.Unheard{
+			{Session: "cx-told", Name: "told", IfRunning: []string{"m-ended"}},
+			{Session: "cl-told", Name: "other", IfRunning: []string{"m-ended-2"}},
+		}}}
+	now := time.Now()
+	a := newAttender(t, f, []string{"true"}, filepath.Join(dir, "attend.json"), &now)
+	a.wake = wake
+	for range 3 {
+		if err := a.pass(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		now = now.Add(time.Second)
+	}
+	if got := calls(); len(got) != 1 || !strings.HasPrefix(got[0], "200 tell=1 ") {
+		t.Errorf("a line is typed for a message that never waits into the Codex window only, once: %v", got)
+	}
+}
+
 // R2: at the pod's start a session the dispatcher says was open on a
 // Codex conversation is opened in the directory Codex's conversation says
 // (its session_meta; no folder is named for it), on that conversation and

@@ -367,13 +367,23 @@ func (a *attender) pass(ctx context.Context) error {
 	// for: each is given a turn by a line typed into its window.
 	unheard := map[string]bool{}
 	for _, u := range at.Unheard {
+		// A session on Codex never has a listener (no hook of Codex's can
+		// wait for a message): the typed line is its only wake, not the
+		// fallback, and is not held back for one. It is typed for a
+		// message that never waits too (ADR 0117), which a listener would
+		// have taken; the first harness's session is left to its listener
+		// for those.
+		codex := harnessKind(u.Session) == harness.Codex
+		if codex {
+			u.Messages = append(append([]string{}, u.Messages...), u.IfRunning...)
+		}
+		if len(u.Messages) == 0 {
+			continue
+		}
 		unheard[u.Session] = true
 		waiting[wakeKey(u.Session)] = true
 		a.deaf[u.Session]++
-		// A session on Codex never has a listener (no hook of Codex's can
-		// wait for a message): the typed line is its only wake, not the
-		// fallback, and is not held back for one.
-		if a.deaf[u.Session] >= deafAfter || harnessKind(u.Session) == harness.Codex {
+		if a.deaf[u.Session] >= deafAfter || codex {
 			a.wakeUp(ctx, u)
 		}
 	}

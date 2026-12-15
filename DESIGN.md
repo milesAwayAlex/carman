@@ -936,7 +936,8 @@ session is (`~/.config/agent/codex-sessions/NAME`, in the backup). A
 commands starts, are headless and take no name. No hook of Codex's waits,
 so a session on Codex never listens (`peers`: idle, not listening): the
 pod's watcher types its line (`agent-wake`) at its first pass, its only
-wake, after asking the seam whether the window's prompt is empty
+wake, for a message that never waits too (ADR 0117: a listener takes
+that one; `/v1/attend` lists it apart), after asking the seam whether the window's prompt is empty
 (`dispatcher harness empty-prompt PID`, the cursor's line on its input:
 Codex's composer with only its dim placeholder; the first harness's
 still `❯`). Codex calls no hook for a turn cut by an error of the API: the

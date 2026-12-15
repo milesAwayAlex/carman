@@ -573,6 +573,12 @@ and took `standing` off the list. What it settled on the way:
   line sent whole, Enter after 0.3 seconds, is submitted, not taken for
   a paste). The limit's reader (`limit()`) reads the first harness's
   files only.
+- **A message that never waits** (ADR 0117: a task's end, told to the
+  session that made it), found in the trials: the watcher was not asked
+  to type for it, as a listener takes it, so a Codex session was told
+  only at its next turn. The dispatcher's look for the pod lists it apart
+  (`ifRunning`), and the watcher types for it where the session is on
+  Codex; on the first harness nothing changes.
 
 The gate's knowledge of what still runs (the harness's shells by a path
 of its home, its subagents by records of its conversation) is the
