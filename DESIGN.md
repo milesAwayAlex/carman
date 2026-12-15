@@ -760,9 +760,12 @@ another; each later pod is given it and resumes it. Whether a turn
 resumes is whether the record has that id, not whether a file exists. A
 pod that ended before the id was kept finds it again under the session's
 `CODEX_HOME`, which the runner puts on the session's volume
-(`/session/codex`): the conversation file that began first, as its own
-first line names it (a Codex the session's commands started begins its
-own later). A turn that failed (`turn.failed`) says how by Codex's code
+(`/session/codex`): by the mark the supervisor writes there as Codex
+names the id (`carman-session-SESSION`), else the conversation file that
+began first, as its own first line names it, of those no other session's
+mark names and begun after the hand-over the session took its task with
+(a Codex the session's commands started begins its own later; a volume
+passed on holds the session before's). A turn that failed (`turn.failed`) says how by Codex's code
 in the conversation's file, not by its words: refused for the plan's
 usage limit (`usage_limit_exceeded`), with the reset of the window the
 standing it last read shows full, which Revive holds the wake until

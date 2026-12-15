@@ -135,8 +135,10 @@ func (e *Exec) codexTurn(ctx context.Context, t Turn) (TurnResult, error) {
 }
 
 // learnConversation keeps the id Codex chose for the session's
-// conversation: on record (the report goes before the turn's end), and
-// for every later turn of this pod, which resumes it.
+// conversation: first on the volume, beside Codex's home (a mark of the
+// session's, written at once, which a later pod reads first), then on
+// record (the report queued ahead of the turn's end), and for every later
+// turn of this pod, which resumes it.
 func (s *Supervisor) learnConversation(ctx context.Context, id, how string) {
 	s.mu.Lock()
 	known := s.conversation
@@ -146,6 +148,9 @@ func (s *Supervisor) learnConversation(ctx context.Context, id, how string) {
 	s.mu.Unlock()
 	switch {
 	case known == "":
+		if err := writeMark(s.codexHome(), s.Session, id); err != nil {
+			s.logf("the session's conversation %s is not marked on the volume: %v", id, err)
+		}
 		s.logf("the session's conversation is %s (%s)", id, how)
 		s.report(ctx, runner.Report{Kind: runner.KindConversation, Conversation: id})
 	case known != id:
@@ -154,16 +159,90 @@ func (s *Supervisor) learnConversation(ctx context.Context, id, how string) {
 	}
 }
 
+// codexHome is the session's CODEX_HOME, as its harness has it.
+func (s *Supervisor) codexHome() string {
+	if e, ok := s.Harness.(*Exec); ok {
+		return e.codexHome()
+	}
+	if h := os.Getenv("CODEX_HOME"); h != "" {
+		return h
+	}
+	return filepath.Join(s.Dir, "codex")
+}
+
+// markPrefix names the marks of the sessions whose conversations a CODEX_HOME
+// holds: a volume that passed to the session that took a task over holds the
+// conversation of the session before it too.
+const markPrefix = "carman-session-"
+
+func writeMark(home, session, id string) error {
+	if err := os.MkdirAll(home, 0o750); err != nil {
+		return err
+	}
+	p := filepath.Join(home, markPrefix+session)
+	tmp := p + ".new"
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o640)
+	if err != nil {
+		return err
+	}
+	_, err = f.WriteString(id + "\n")
+	if err == nil {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return err
+	}
+	return os.Rename(tmp, p)
+}
+
+// marks are the conversations the CODEX_HOME's marks name, by session.
+func marks(home string) map[string]string {
+	out := map[string]string{}
+	found, _ := filepath.Glob(filepath.Join(home, markPrefix+"*"))
+	for _, p := range found {
+		name := strings.TrimPrefix(filepath.Base(p), markPrefix)
+		if strings.HasSuffix(name, ".new") {
+			continue
+		}
+		if b, err := os.ReadFile(p); err == nil {
+			if id := strings.TrimSpace(string(b)); id != "" {
+				out[name] = id
+			}
+		}
+	}
+	return out
+}
+
 // recoverConversation finds, for a session on Codex whose record keeps no
 // conversation, the one a pod before this one began and ended before it
-// was kept (decision 8).
+// was kept (decision 8): the session's mark on the volume; else the
+// conversation under its CODEX_HOME that began first of those no other
+// session's mark names and that began after the hand-over this session
+// took its task with, if it did (the volume that passed to it holds the
+// conversations of the session before it).
 func (s *Supervisor) recoverConversation(ctx context.Context) {
-	e, ok := s.Harness.(*Exec)
-	home := filepath.Join(s.Dir, "codex")
-	if ok {
-		home = e.codexHome()
+	home := s.codexHome()
+	ms := marks(home)
+	if id := ms[s.Session]; id != "" {
+		s.learnConversation(ctx, id, "found again by its mark under "+home)
+		return
 	}
-	id, err := harness.CodexRecover(home)
+	others := map[string]bool{}
+	for sess, id := range ms {
+		if sess != s.Session {
+			others[id] = true
+		}
+	}
+	var after time.Time
+	if h, ok := handoverTo(s.reply.Task, s.Session); ok {
+		after = h.At
+	}
+	id, err := harness.CodexRecover(home, func(id string, began time.Time) bool {
+		return !others[id] && (after.IsZero() || began.After(after))
+	})
 	if err != nil {
 		s.logf("the session's conversation could not be looked for under %s: %v", home, err)
 		return

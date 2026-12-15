@@ -237,15 +237,19 @@ func readCodexMeta(path string) (codexMeta, error) {
 // its CODEX_HOME, for a pod that ended between a first turn's start and the
 // keeping of the id it learned (decision 8). Codex started by the session's
 // own commands may have begun conversations there too, each after the
-// session's own began: the one that began first is the session's. The id
-// is the one its first line names; "" where there is none.
-func CodexRecover(home string) (string, error) {
+// session's own began: of those take accepts (by the id and when it began;
+// nil takes all), the one that began first is the session's. The id is the
+// one its first line names; "" where there is none.
+func CodexRecover(home string, take func(id string, began time.Time) bool) (string, error) {
 	var best codexMeta
 	var bad []string
 	for _, p := range CodexConversations(home) {
 		m, err := readCodexMeta(p)
 		if err != nil {
 			bad = append(bad, filepath.Base(p)+": "+err.Error())
+			continue
+		}
+		if take != nil && !take(m.ID, m.Timestamp) {
 			continue
 		}
 		if best.ID == "" || m.Timestamp.Before(best.Timestamp) {
