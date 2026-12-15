@@ -98,10 +98,11 @@ resume_flags() {  # sets mode, tools and flags
         [ "${CMEM_ROUTINE_TOOLS:-}" != named ] || tools="only what its entry names (ADR 0061)"
     fi
     if ! flags="$(cmem routine --flags 2>/dev/null)"; then
-        # An image whose cmem is older than --flags: the rule it had then,
-        # in the job's own mode where it has one (ADR 0117).
+        # An image whose cmem is older than --flags: the job's own mode
+        # where it has one (ADR 0117); restricted, the memory's commands
+        # alone (harness.MemoryCommands, slice C7), not all of cmem.
         flags="--permission-mode $mode"
-        [ "${CMEM_ROUTINE_TOOLS:-}" = all ] || flags="--permission-mode dontAsk --allowedTools 'Bash(cmem *)'"
+        [ "${CMEM_ROUTINE_TOOLS:-}" = all ] || flags="--permission-mode dontAsk --allowedTools 'Bash(cmem recall)' 'Bash(cmem recall *)' 'Bash(cmem get)' 'Bash(cmem get *)' 'Bash(cmem note)' 'Bash(cmem note *)' 'Bash(cmem flag)' 'Bash(cmem flag *)' 'Bash(cmem record)' 'Bash(cmem record *)' 'Bash(cmem consolidate)' 'Bash(cmem consolidate *)' 'Bash(cmem add)' 'Bash(cmem add *)' 'Bash(cmem supersede)' 'Bash(cmem supersede *)' 'Bash(cmem retire)' 'Bash(cmem retire *)' 'Bash(cmem relabel)' 'Bash(cmem relabel *)'"
         [ -z "${CMEM_ROUTINE_MCP_CONFIG:-}" ] || flags="$flags --mcp-config $CMEM_ROUTINE_MCP_CONFIG"
     fi
 }

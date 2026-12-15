@@ -54,8 +54,8 @@ func TestM8AnEffortIsCheckedAgainstItsHarness(t *testing.T) {
 // the first harness.
 func TestM8EachKindOfStartNotBuiltIsRefusedWithItsReason(t *testing.T) {
 	// Slice C2 took standing sessions off: such a start is held by its
-	// mode alone (StandingMode).
-	want := []Start{RestrictedRoutine, Attended, Plugins, Auto, AsksPerson}
+	// mode alone (StandingMode). Slice C7 took restricted routines off.
+	want := []Start{Attended, Plugins, Auto, AsksPerson}
 	l := List()
 	if len(l) != len(want) {
 		t.Fatalf("the list has %d rows, the ADR's table %d", len(l), len(want))

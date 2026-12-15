@@ -16,7 +16,9 @@ Built so far:
   (`cmem turn`) and the import of
   Claude Code's built-in memories (`cmem import`).
 - `routines/consolidate.md`: the prompt a harness runs, with the consolidation
-  credential, to tidy memory. `scripts/consolidate.sh` runs it in Claude Code.
+  credential, to tidy memory. `scripts/consolidate.sh [--harness claude|codex]`
+  runs it in a session held as the dreamer is (`cmem routine --flags`; on
+  Codex the dispatcher's managed hook given as the session's own hooks).
 - `routines/import-claude-code.md`: the prompt for moving Claude Code's
   built-in memories into cmem, deciding per file what applies everywhere.
 - `bench/retrieval`: the retrieval set, the first tier of the memory benchmark.
@@ -685,7 +687,10 @@ Built so far:
   limits told at `SessionStart`; a change that lets the hook allow more
   (a reading program, a flag, a message command) is a change to what
   such an entry can do, and its refused tables in `restricted_test.go`
-  grow with it.
+  grow with it. Its routines (the dreamer's too, whose allowance the
+  chart lays as `_dreamer.json`) run on a Codex rung under that hold
+  (slice C7), and the first harness gives a restricted routine the same
+  memory commands (`harness.MemoryCommands`), not `cmem *`.
   Beside the memory's, the managed hooks run `dispatcher hook codex`
   (slice B2): a headless session on Codex is registered, busy and idle,
   and handed its messages after each tool call and, at its turn's end, as
@@ -905,7 +910,9 @@ Go and git come from the Nix flake; nothing needs installing.
   on Codex (ADR 0148, E1; the plan's use, from a trial's agent pod):
   `TRIAL_AGENT_BASE=IMAGE TRIAL_MODEL=URL scripts/bench-transfer.sh run --harness codex --context CONTEXT --arms none,cmem --cases kubectl-context`
   (the first harness the same way, from a trial's agent pod with no docker, with the same two variables: leave out `--harness codex`)
-- The consolidation test (calls a model): `scripts/bench-transfer.sh consolidate`
+- The consolidation test (calls a model): `scripts/bench-transfer.sh consolidate`;
+  on Codex (ADR 0148, C7; the plan's use, from a trial's agent pod, as `run`):
+  `TRIAL_AGENT_BASE=IMAGE TRIAL_MODEL=URL scripts/bench-transfer.sh consolidate --harness codex --context CONTEXT --no-probes`
 - Format: `nix develop -c gofmt -w .`
 - The Nix package: `nix build .#cmem`. When `go.sum` changes, its
   `vendorHash` in `nix/packages/cmem.nix` has to change with it.

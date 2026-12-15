@@ -118,6 +118,11 @@ MANAGED_COMMANDS = {"cmem hook codex": "CMEM_HOOK", "dispatcher hook codex": "DI
 HELD_COMMANDS = {"/usr/local/bin/dispatcher hook codex --permit"}
 
 
+# The first words the managed hook tells a restricted session at its start
+# (internal/harness, Permit.LimitsText): a session held as the dreamer is.
+HELD_TOLD = "You are working with limited tools, set when you were started"
+
+
 def managed_hook() -> bool:
     """Whether the image's managed hooks run `cmem hook codex`."""
     try:
@@ -186,12 +191,15 @@ def environment(base: dict[str, str], ws) -> dict[str, str]:
     return env
 
 
-def args(model: str, effort: str, resume: str | None) -> list[str]:
+def args(model: str, effort: str, resume: str | None, held: list[str] | None = None) -> list[str]:
     """`codex exec`'s arguments, the prompt to come on standard input, as
-    the platform starts a headless turn (internal/harness CodexExec)."""
+    the platform starts a headless turn (internal/harness CodexExec); held,
+    the flags that hold a restricted routine's session where no pod's
+    managed hook does (`cmem routine --flags --harness codex`)."""
     out = [BIN, "exec", "--json", "--skip-git-repo-check", "--dangerously-bypass-approvals-and-sandbox", "-m", model]
     if effort:
         out += ["-c", f"model_reasoning_effort={json.dumps(effort)}"]
+    out += held or []
     if resume:
         if not re.fullmatch(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}", resume):
             raise ValueError(f"{resume!r} is not a conversation's id of Codex's")

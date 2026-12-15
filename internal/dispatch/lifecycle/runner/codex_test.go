@@ -290,6 +290,27 @@ func TestM8ACodexSessionsModeIsRefusedAtItsMaking(t *testing.T) {
 	}
 }
 
+// M8 (ADR 0148, slice C7): a routine with a ladder of its own (the
+// dreamer's modelsFor) runs on that ladder's harness, named by its tier
+// (AGENT_TIER_NAME), not by the entry's first tier; a restricted entry's
+// session (the dreamer's: dontAsk, its tools not all) on a Codex tier is
+// made, its hold the pod's to say.
+func TestM8ARoutinesOwnLadderNamesItsSessionsHarness(t *testing.T) {
+	ctx := context.Background()
+	h := newHarness(t)
+	ct := asList(kube.Dig(h.api.cronjobs["agent-builder"], "spec", "jobTemplate", "spec", "template", "spec", "containers"))[0].(map[string]any)
+	ct["env"] = append(asList(ct["env"]),
+		map[string]any{"name": "AGENT_TIERS", "value": `{"work":{"model":"claude-opus-5-5"},"work-codex":{"model":"gpt-6.3-astra","harness":"codex"}}`},
+		map[string]any{"name": "AGENT_TIER", "value": "work"}, map[string]any{"name": "AGENT_EFFECTIVE_MODE", "value": "dontAsk"},
+		map[string]any{"name": "CMEM_ROUTINE_MODELS_TIDY", "value": "gpt-6.3-astra"}, map[string]any{"name": "AGENT_TIER_TIDY", "value": "work-codex"})
+	for routine, want := range map[string]string{"tidy": "codex", "look": "claude", "": "claude"} {
+		p, err := h.runner.freeze(ctx, "agent-builder", Task{Routine: routine})
+		if err != nil || p.HarnessName != want {
+			t.Errorf("routine %q: %+v %v, want on %s", routine, p, err, want)
+		}
+	}
+}
+
 // M8 (ADR 0148, decisions 8 and 9): a pod that says its session's bypass
 // came by its entry's release of the session's tier has it on the
 // session's record and in its pod's event, beside the flag; a release of

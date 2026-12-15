@@ -1261,8 +1261,8 @@ flag. What it names:
   service (`recall`, `get`, `note`, `flag`, `record`, and the
   consolidation's `consolidate`, `add`, `supersede`, `retire`, `relabel`;
   not those that read a file or directory they are named, run a harness
-  or are a hook's; the first harness's `cmem *` is wider, and is C7's to
-  narrow with the routines that use it), `cmem routine-result` always,
+  or are a hook's; the first harness's `cmem *` was wider, and C7
+  narrowed it to these), `cmem routine-result` always,
   a map's `run` and `commands` by their first words, and for messages
   `dispatcher peers`, `send`, `reply`, `inbox` and `message` (not the
   whole client, whose `run` and `slot run` start other commands; the
@@ -1334,7 +1334,8 @@ the hooks switched off held alike; `child-harness` refusing `-c` and
 its child held. `check-improve.sh`'s Codex column asks the hook of the surveyor's
 allowance as a trial's chart lays it. The restricted part of
 `check-skills.sh` runs on the real model with that column's other
-parts, and `check-trial-agents.sh`'s first part, a routine, is C7's.
+parts, and `check-trial-agents.sh`'s first part, a routine, is C7's
+(decision 11).
 
 **How each kind of rule is translated.** Codex has a shell and a patch
 tool where the first harness has tools of its own for reading,
@@ -1477,6 +1478,103 @@ reversible:
   by the dispatcher's reading of a limit (ADR 0067).
 - **A queue item** on a Codex tier runs, for an agent whose runs are
   jobs (B4) or tasks (B3b).
+
+Slice C7 took the restricted routine off decision 1's list: a restricted
+routine's rung on a Codex tier (the dreamer's, a surveyor's, any entry's
+held to named tools) is a `codex exec` attempt in bypass under the
+managed hook, held to its allowance as a restricted agent is (C4), and
+refused where the pod's rules say nothing of one. What it settled, each
+reversible:
+
+- **The dreamer's pods.** The dreamer is no entry of `agents`, so the
+  chart lays its allowance under a key of its own: `_dreamer.json` of the
+  rules' ConfigMap (the installation's deny rules, and what `cmem
+  routine` gives its first harness from the dreamer's pod: the memory's
+  commands, messages where it is a party to them, `dreamer.commands`,
+  `dreamer.mcpTools`, the definitions where `dreamer.definitions`, the
+  skills), and `_dreamer.toml` of the requirements' (as a restricted
+  entry's: the typed shell, the hosted search and the session's own hooks
+  off), both mounted root's in its pods, a session's pods too (its
+  template is the dreamer's CronJob). Its pods say its effective mode
+  (`dontAsk`), and its ladders as written where a rung is a Codex tier
+  (`CMEM_ROUTINE_LADDER`, and `CMEM_ROUTINE_LADDER_NAME` for a routine's
+  own, which `run-routine` hands on); its effort is checked in the words
+  of its first tier's harness. A dreamer with `lifecycle: sessions` whose
+  ladders (`models`, `modelsFor`) are on two harnesses fails the render,
+  named, as an entry's does (decision 8), and a routine with a ladder of
+  its own runs its session on that ladder's tier's harness, not the
+  entry's first tier's.
+- **The first harness's memory rule** is narrowed with it: `cmem
+  routine` gives a restricted routine `Bash(cmem SUB)` and `Bash(cmem SUB
+  *)` for the memory's commands the hook allows on Codex
+  (`harness.MemoryCommands`: `recall`, `get`, `note`, `flag`, `record`,
+  `consolidate`, `add`, `supersede`, `retire`, `relabel`), and `cmem
+  routine-result` in a routine's run, in place of `Bash(cmem *)`, and
+  tells it so; the commands that read a file or directory they are
+  named, run a harness or are a hook's are refused on both. A test holds
+  the first harness's rules to what the hook lets through.
+- **Its directory.** A restricted attempt on Codex begins in an empty
+  directory of its own, as on the first harness, so that it reads no
+  project's instructions and a relative path is outside what it may read;
+  a session's attempt in the session's directory, which its later turns
+  resume in.
+- **Where no pod holds Codex** (C7's `consolidate.sh` and the transfer
+  benchmark's `consolidate`): a person's machine and the benchmark's
+  trial pod, whose entry has every tool, have no managed hold. `cmem
+  routine --flags --harness codex --rules FILE` holds a `codex exec` in
+  bypass as the dreamer is held in its pod: it writes the allowance to
+  FILE from the same environment and the same reckoning as the first
+  harness's flags (`restrictedLimits`; M8's test holds that what one
+  allows the other does), and prints the flags that give the session
+  `dispatcher hook codex --permit --rules FILE`, by its whole path, as
+  its own `SessionStart` and `PreToolUse` hooks (`-c hooks.*`, blocking
+  where it fails), with `--dangerously-bypass-hook-trust` (Codex 0.177.4
+  runs a hook given on its command line no other way), and what passes
+  no hook off: `web_search="disabled"`, and
+  `features.unified_exec_tty=false` in place of `unified_exec=false`,
+  which 0.177.4 turns back on in any layer but managed requirements
+  (seen: `write_stdin` still offered); with no terminal, `write_stdin`
+  is refused all but an interrupt (seen: `exec_command` offered without
+  `tty`). What it does not have of a held pod:
+  `allow_managed_hooks_only`, a requirement, so a home's own hooks run
+  beside the hold, and on a person's machine they are that person's.
+  `consolidate.sh` on the first harness gives the restricted flags (the
+  memory's commands alone, where it gave `Bash(cmem *)`), in an empty
+  directory and with only the project's settings (`--setting-sources
+  project`), so that the user's own allow rules do not widen them. The
+  benchmark's probes on Codex are sessions of the arm `cmem_hook` on the
+  same harness; the row is run with `--no-probes`, since it is about the
+  consolidating session, and the probes are about retrieval. Tried
+  against the pinned release in a trial's pod, against the stand-in
+  (`consolidate.sh --harness codex`): told its limits at its start;
+  `cmem consolidate entries` and a definition read; `/etc/passwd`, `sh
+  -c`, `cmem import` and a redirection outside refused by the hook. The
+  benchmark's real-model run (gpt-6-luna, `--no-probes`) started held
+  (told its limits) but its one request was refused by the
+  installation's meter for trials (4.0M of 4.0M weighted tokens in 24h):
+  the row's real-model result is still to run.
+- **What the reviews found, settled:** where root's requirements run the
+  managed hooks alone (`allow_managed_hooks_only`, any held pod's), Codex
+  drops a hook given by `-c` with no word, so `cmem routine --flags
+  --harness codex` refuses there rather than give flags that hold
+  nothing; `consolidate.sh` asks the hook about a line it must refuse
+  before Codex starts, so a `dispatcher` with no permit hook is found
+  out. A dreamer on a Codex tier under an installation's deny rule the
+  seam cannot translate fails the render, as an entry does. A job's
+  questions for the owner go from this run's conversation of the first
+  harness, and from none where the run ended on Codex (a job's run on
+  Codex keeps no conversation to resume), which the message says.
+  `agent-resume`'s rule for an older `cmem` is the memory's commands, not
+  `Bash(cmem *)`.
+- **Tried:** `check-session-schedule.sh`'s dreamer part, Codex column,
+  against the stand-in: the dreamer on a Codex tier of the trial runs
+  consolidate and then distill as sessions, its runs on Codex, and a
+  follow-up to its session, scripted, is refused a line that reads a file
+  outside what it may read and runs the memory's command and a message
+  after it; the same follow-up is the part's on the first harness too.
+  `check-trial-agents.sh`'s first part, the surveyor held to one command
+  started by a rule, on the real model on Codex, is still to run: the
+  installation's meter for trials was spent when C7 was built.
 
 ### 12. Across harnesses: the hand-over, and a move the platform makes
 
@@ -1677,11 +1775,10 @@ otherwise changes the slice, and this record if a decision rested on it.
   Codex is not known to. The meter's record stands in.
 - **Auto mode**, until the sandbox starts in a pod, and **the other modes
   decision 9 refuses**, until a record says what each becomes.
-- **Restricted routines** (the dreamer, a surveyor, an answerer) on a
-  ladder's rung, until slice C7. Restricted jobs and agents start on
-  Codex from slice C4: what decision 9's hook cannot hold (a session that
-  sets the environment of a Codex it starts) is not within what their
-  commands allow. Entries with a free shell under deny rules start on
+- Restricted jobs, agents and routines (the dreamer, a surveyor, an
+  answerer) start on Codex from slices C4 and C7: what decision 9's hook
+  cannot hold (a session that sets the environment of a Codex it starts)
+  is not within what their commands allow. Entries with a free shell under deny rules start on
   Codex from slice B5, held as far as the first harness holds them.
 - **A plugin's hooks, commands and agents** (decision 10).
 - **The import of the first harness's own memories** (`cmem import`),
@@ -1882,7 +1979,7 @@ What decision 1's list refuses, and the slice that takes each off it:
 | `child-harness` from a pod in bypass under no deny rule | B1 |
 | An entry under a deny rule (`agent.deniedTools`, `agent.permissions`, its own), whatever its mode; `child-harness` from its pod | B5 (done: held by the managed hook; a rule the seam cannot translate fails the render) |
 | A restricted agent, and `child-harness` from its pod | C4 |
-| A restricted routine on a ladder's rung; the dreamer | C7 |
+| A restricted routine on a ladder's rung; the dreamer | C7 (done: held by the managed hook to its allowance, the dreamer's laid by the chart) |
 | A hand-over or a move that names another harness | C1 (done: the row is gone) |
 | A standing agent's session | C2 |
 | A task's session at the owner's terminal; an attended conversation | C3 |

@@ -564,11 +564,12 @@ func TestR7OnlyTheHarnessOwnWordIsARefusedSwitch(t *testing.T) {
 // TestM8ARungOnCodexIsAskedOfTheSeamFirst (ADR 0148, decisions 1, 9 and
 // 11): every rung of a routine's ladder on a Codex tier is asked of the
 // seam before any attempt starts: from a job in bypass it runs; under a
-// deny rule where the platform's hook has no file of the pod's rules (as
-// here: B5 holds one that has), a restricted routine (C7), a job in auto
-// not releasing the tier (A7) the run is refused with the reason, naming
-// the rung; a ladder of the
-// first harness's alone is not; tiers that do not read start nothing.
+// deny rule or restricted where the platform's hook has no file of the
+// pod's rules (as here: B5 and C4 hold one that has; a restricted
+// routine whose file says what it may do runs, C7), a job in auto not
+// releasing the tier (A7) the run is refused with the reason, naming the
+// rung; a ladder of the first harness's alone is not; tiers that do not
+// read start nothing.
 func TestM8ARungOnCodexIsAskedOfTheSeamFirst(t *testing.T) {
 	tiers := `{"work":{"model":"claude-opus-5-5","effort":"high"},"work-codex":{"model":"gpt-6.3-astra","effort":"high","harness":"codex"}}`
 	base := map[string]string{"AGENT_TIERS": tiers, "CMEM_ROUTINE_TOOLS": "all", "AGENT_EFFECTIVE_MODE": "bypassPermissions"}
@@ -581,7 +582,9 @@ func TestM8ARungOnCodexIsAskedOfTheSeamFirst(t *testing.T) {
 		{"work,claude-opus-5-5", nil, ""},
 		{"work,work-codex", map[string]string{"AGENT_DENIED_TOOLS": "WebFetch"}, "work-codex: harness codex: this pod is under a deny rule that Codex cannot be held to"},
 		{"work,work-codex", map[string]string{"AGENT_DENIED_TOOLS": "WebFetch", "AGENT_TIERS": `{"work":{"model":"claude-opus-5-5"}}`}, ""},
-		{"work-codex", map[string]string{"CMEM_ROUTINE_TOOLS": "memory", "AGENT_EFFECTIVE_MODE": "dontAsk"}, "harness codex: restricted routines and the dreamer are not built yet"},
+		{"work-codex", map[string]string{"CMEM_ROUTINE_TOOLS": "memory", "AGENT_EFFECTIVE_MODE": "dontAsk"}, "work-codex: harness codex: this pod's entry is held to what its tools name, and Codex cannot be held to its rules"},
+		{"work-codex", map[string]string{"CMEM_ROUTINE_TOOLS": "memory", "AGENT_EFFECTIVE_MODE": "dontAsk", "rules": `{"restricted":{"memory":true}}`}, ""},
+		{"work-codex", map[string]string{"CMEM_ROUTINE_TOOLS": "memory", "AGENT_EFFECTIVE_MODE": "dontAsk", "rules": `{"deny":[]}`}, "do not say what that is"},
 		{"work-codex", map[string]string{"AGENT_EFFECTIVE_MODE": "auto"}, "harness codex: auto mode needs Codex's sandbox"},
 		{"work-codex", map[string]string{"AGENT_EFFECTIVE_MODE": "auto", "AGENT_MODE_RELEASED": "work-codex"}, ""},
 		{"work-codex", map[string]string{"CMEM_ROUTINE_SESSION": "3f2b8c1a-0000-4000-8000-000000000000"}, ""},
@@ -594,11 +597,22 @@ func TestM8ARungOnCodexIsAskedOfTheSeamFirst(t *testing.T) {
 		for k, v := range c.env {
 			env[k] = v
 		}
+		// The pod's rules for Codex, root's file in a pod (harness.PermitFile).
+		if rules, ok := env["rules"]; ok {
+			file := filepath.Join(t.TempDir(), "permit.json")
+			if err := os.WriteFile(file, []byte(rules), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			was := harness.PermitFile
+			harness.PermitFile = file
+			t.Cleanup(func() { harness.PermitFile = was })
+		}
 		cmd := &command{getenv: func(k string) string { return env[k] }}
 		ladder, err := cmd.rungs(c.models, true)
 		if err == nil {
 			err = cmd.harnessRefused(ladder)
 		}
+		harness.NoPermitFileInTests()
 		if (c.want == "") != (err == nil) || (err != nil && !strings.Contains(err.Error(), c.want)) {
 			t.Errorf("%s %v: %v, want %q", c.models, c.env, err, c.want)
 		}
