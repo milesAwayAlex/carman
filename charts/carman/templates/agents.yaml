@@ -761,7 +761,8 @@ data:
 ---
 # Each entry's deny rules as Codex's managed hook reads them (ADR 0148,
 # decision 9, slice B5; agent.denyRules): the rules the first harness is
-# given, here in a file that is root's in the pod. _platform.json is the
+# given, here in a file that is root's in the pod; and a restricted
+# entry's allowance (slice C4; agent.restrictedRules). _platform.json is the
 # installation's alone, for the platform's own jobs (dispatched.yaml),
 # which are no entry's; no entry's name begins so.
 apiVersion: v1
@@ -775,7 +776,11 @@ data:
   {{- range .Values.agents }}
   {{- if hasPrefix "_" (toString .name) }}{{ fail (printf "agents: %q: an agent's name does not begin with _ (the chart's own keys do)" (toString .name)) }}{{ end }}
   {{- $r := include "agent.denyRules" (dict "root" $ "agent" .) | fromJson }}
-  {{ .name }}.json: {{ dict "deniedTools" $r.deniedTools "deny" $r.deny | toJson | quote }}
+  {{- $file := dict "deniedTools" $r.deniedTools "deny" $r.deny }}
+  {{- /* A restricted entry's allowance (slice C4): the hook refuses what
+  it does not name. */}}
+  {{- with include "agent.restrictedRules" (dict "root" $ "agent" .) }}{{ $_ := set $file "restricted" (fromJson .) }}{{ end }}
+  {{ .name }}.json: {{ $file | toJson | quote }}
   {{- end }}
 {{- end }}
 ---

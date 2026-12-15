@@ -10,8 +10,10 @@
 # `codex exec` in bypass, its ARGS Codex's, the pod's CODEX_HOME laid out
 # first, and it is refused (exit 2, with the reason; decision 9) from a
 # pod whose entry's effective mode is not bypass (auto, unless its
-# permissionModeFor releases that tier; a restricted job; a mode that asks
-# a person) or that is under a deny rule. A model named directly runs on
+# permissionModeFor releases that tier; a mode that asks a person). From
+# a pod under a deny rule, or a restricted job's, the managed hook holds
+# it to the pod's rules; from a restricted one, it is given no flags but
+# --json, --ephemeral, --skip-git-repo-check and --color=WHEN. A model named directly runs on
 # the first harness. Otherwise an effort is one of the ARGS, as the
 # harness takes it: child-harness MODEL 'PROMPT' --effort high; none is
 # passed unless said: the agent's own (AGENT_EFFORT) is for its own
@@ -40,12 +42,13 @@ shift 2
 # What a tier names, asked of the harness seam (which refuses, exit 2, what
 # this pod may not start); a model named directly, or where the
 # installation names no tiers, is the first harness's as it was.
-kind=claude effort=""
+kind=claude effort="" held=""
 if [ "$model" != default ] && command -v dispatcher >/dev/null 2>&1 && [ -n "${AGENT_TIERS:-}" ]; then
     plan="$(dispatcher harness child "$model")" || exit 2
     kind="$(printf '%s\n' "$plan" | sed -n 1p)"
     model="$(printf '%s\n' "$plan" | sed -n 2p)"
     effort="$(printf '%s\n' "$plan" | sed -n 3p)"
+    held="$(printf '%s\n' "$plan" | sed -n 4p)"
 fi
 # What makes it a session of its parent's, or of the agent's.
 unset CLAUDECODE CLAUDE_CODE_ENTRYPOINT CLAUDE_CODE_SESSION_ID CLAUDE_CODE_CHILD_SESSION CLAUDE_CODE_SESSION_ATTENDED \
@@ -65,6 +68,18 @@ if [ "$kind" = codex ]; then
     # the platform's own start never silences the managed hook (ADR 0148,
     # decision 9, "The limit, seen").
     unset BASH_ENV ENV LD_PRELOAD LD_AUDIT
+    # From a pod held to what its entry's tools name (slice C4), the
+    # child is held by the managed hook to the same; what it is given
+    # beyond the prompt is held to flags that change nothing Codex reads
+    # or starts (no -c, profile, image, output file or directory).
+    if [ "$held" = restricted ]; then
+        for arg in "$@"; do
+            case "$arg" in
+            --json | --ephemeral | --skip-git-repo-check | --color=always | --color=never | --color=auto) ;;
+            *) echo "child-harness: this pod's entry is held to what its tools name (ADR 0148, decision 9); a Codex child may not be given $arg" >&2; exit 2 ;;
+            esac
+        done
+    fi
     exec codex exec --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox -m "$model" \
         ${effort:+-c "model_reasoning_effort=\"$effort\""} "$@" -- "$prompt"
 fi

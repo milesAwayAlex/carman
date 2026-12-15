@@ -1,6 +1,7 @@
 {
   "hooks": {
     "SessionStart": [
+      { "hooks": [{ "type": "command", "command": "/usr/local/bin/dispatcher hook codex --permit", "timeout": 10 }] },
       { "hooks": [{ "type": "command", "command": "cmem hook codex", "timeout": 5, "additionalContextLimit": 0 }] },
       { "hooks": [{ "type": "command", "command": "dispatcher hook codex", "timeout": 5, "additionalContextLimit": 0 }] }
     ],

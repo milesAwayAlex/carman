@@ -45,7 +45,10 @@ func TestM8AMessageRunsHarnessIsItsTiersOrItsConversations(t *testing.T) {
 		{claudeSession, map[string]string{"AGENT_TIER": "work-codex"}, "claude", ""},
 		{claudeSession, map[string]string{"TASK_TIER": "work-codex"}, "codex", ""},
 		{"", map[string]string{"AGENT_TIER": "work-codex", "AGENT_DENIED_TOOLS": "WebFetch"}, "refused", "under a deny rule that Codex cannot be held to"},
-		{"", map[string]string{"AGENT_TIER": "work-codex", "CMEM_ROUTINE_TOOLS": "memory", "AGENT_EFFECTIVE_MODE": "dontAsk"}, "refused", "a restricted agent"},
+		// A restricted agent (slice C4): held by the managed hook, where
+		// root's file of the pod's rules says what it may do; here there is
+		// none.
+		{"", map[string]string{"AGENT_TIER": "work-codex", "CMEM_ROUTINE_TOOLS": "memory", "AGENT_EFFECTIVE_MODE": "dontAsk"}, "refused", "held to what its tools name"},
 		{"", map[string]string{"AGENT_TIER": "work-codex", "AGENT_EFFECTIVE_MODE": "auto"}, "refused", "auto mode needs"},
 		{"", map[string]string{"AGENT_TIER": "work-codex", "AGENT_TIERS": ""}, "claude", ""},
 	} {

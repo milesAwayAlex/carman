@@ -20,7 +20,9 @@ import (
 //	dispatcher harness child [--rules FILE] NAME
 //	    for child-harness: the harness, the model and the effort a child
 //	    started on NAME (a tier, or a model named directly, which runs on
-//	    the first harness) runs with, one a line; exit 2 with the reason
+//	    the first harness) runs with, one a line, and a fourth,
+//	    "restricted", for a Codex child of a pod held to what its tools
+//	    name (slice C4); exit 2 with the reason
 //	    where this pod may not start it (decision 9). --rules: the pod's
 //	    rules for Codex read from FILE and not root's, for a test: it
 //	    changes what this command says, not what the managed hook holds
@@ -45,11 +47,17 @@ func harnessCmd(args []string, getenv func(string) string, stdout, stderr io.Wri
 			return errors.New("say: dispatcher harness child [--rules FILE] NAME")
 		}
 		rules := one(flags, "rules", harness.PermitFile)
-		k, model, effort, err := childStart(pos[0], rules, getenv)
+		k, model, effort, held, err := childStart(pos[0], rules, getenv)
 		if err != nil {
 			return &exitError{code: 2, err: err}
 		}
 		fmt.Fprintf(stdout, "%s\n%s\n%s\n", k, model, effort)
+		// A Codex child of a pod held to what its tools name (slice C4):
+		// child-harness refuses it the flags that would change what
+		// Codex reads or starts, beyond the managed hook's reach.
+		if held {
+			fmt.Fprintln(stdout, "restricted")
+		}
 		// Where the pod's deny rules are held less far on Codex than they
 		// read, the child's start says so (decision 9).
 		if k == harness.Codex {
@@ -146,20 +154,20 @@ func harnessCmd(args []string, getenv func(string) string, stdout, stderr io.Wri
 // installation's (AGENT_TIERS), else NAME as a model on the first harness
 // with no effort; refused where the tier's harness may not be started
 // from this pod (harness.ChildMode).
-func childStart(name, rules string, getenv func(string) string) (harness.Kind, string, string, error) {
+func childStart(name, rules string, getenv func(string) string) (harness.Kind, string, string, bool, error) {
 	set, err := modeltier.Parse(getenv("AGENT_TIERS"))
 	if err != nil {
 		// Which harness a tier is cannot be told: nothing starts.
-		return "", "", "", fmt.Errorf("AGENT_TIERS: %v; no child starts while the tiers cannot be read", err)
+		return "", "", "", false, fmt.Errorf("AGENT_TIERS: %v; no child starts while the tiers cannot be read", err)
 	}
 	k := set.Harness(name)
 	model, effort, tier := set.Resolve(name)
 	pod := harness.PodFromEnv(getenv)
 	pod.Rules = rules
 	if _, err := harness.ChildMode(k, tier, pod); err != nil {
-		return "", "", "", err
+		return "", "", "", false, err
 	}
-	return k, model, effort, nil
+	return k, model, effort, k == harness.Codex && pod.Restricted, nil
 }
 
 // exitError ends the command with its code.

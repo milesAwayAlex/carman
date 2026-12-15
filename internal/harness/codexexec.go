@@ -104,7 +104,7 @@ next:
 // that are held less far on Codex than they read (Permit.Notes): nothing
 // where the pod is under none.
 func (p Pod) CodexNotes() []string {
-	if !p.DenyRules {
+	if !p.DenyRules && !p.Restricted {
 		return nil
 	}
 	file := p.Rules

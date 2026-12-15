@@ -190,6 +190,10 @@ func TestM8AJobsRunOnCodexIsHeldAsAChildIs(t *testing.T) {
 	if err := os.WriteFile(held, []byte(`{"deniedTools":["WebFetch"],"deny":["Bash(git push *)"]}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	allowance := filepath.Join(dir, "restricted.json")
+	if err := os.WriteFile(allowance, []byte(`{"restricted":{"run":["dispatcher improve"]}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	cases := []struct {
 		name    string
 		pod     Pod
@@ -202,8 +206,11 @@ func TestM8AJobsRunOnCodexIsHeldAsAChildIs(t *testing.T) {
 		{name: "a message run under a deny rule the hook holds", pod: Pod{Effective: Bypass, DenyRules: true, Rules: held}},
 		{name: "under a deny rule, its rules' file missing", pod: Pod{Effective: Bypass, DenyRules: true, Rules: filepath.Join(dir, "none.json")}, routine: true, other: true},
 		{name: "a message run in bypass", pod: Pod{Effective: Bypass}},
-		{name: "a restricted routine", pod: Pod{Effective: DontAsk, Restricted: true}, routine: true, start: RestrictedRoutine},
-		{name: "a restricted agent's message run", pod: Pod{Effective: DontAsk, Restricted: true}, start: Restricted},
+		{name: "a restricted routine", pod: Pod{Effective: DontAsk, Restricted: true, Rules: allowance}, routine: true, start: RestrictedRoutine},
+		// A restricted agent's message run (slice C4): held by the managed
+		// hook, where root's file says what it may do.
+		{name: "a restricted agent's message run", pod: Pod{Effective: DontAsk, Restricted: true, Rules: allowance}},
+		{name: "a restricted agent's message run, its rules saying nothing of it", pod: Pod{Effective: DontAsk, Restricted: true, Rules: held}, other: true},
 		{name: "auto, not released", pod: Pod{Effective: AutoMode}, routine: true, start: Auto},
 		{name: "auto, released", pod: Pod{Effective: AutoMode, Released: []string{"work-codex"}}, routine: true},
 		{name: "acceptEdits", pod: Pod{Effective: AcceptEdits}, start: AsksPerson},

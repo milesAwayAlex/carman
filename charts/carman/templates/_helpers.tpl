@@ -273,7 +273,10 @@ on one harness, said once here (ADR 0148, decision 8). */}}
 {{- else if eq $life "sessions" }}{{ $starts = append $starts "task-session" }}
 {{- else }}{{ $starts = append $starts "job" }}{{ end }}
 {{- $restricted := and (not $a.interactive) (ne (toString ($a.tools | default "memory")) "all") }}
-{{- if $restricted }}{{ $starts = append $starts "restricted" }}{{ if not $life }}{{ $starts = append $starts "restricted-routine" }}{{ end }}{{ end }}
+{{- /* A restricted entry is held by the managed hook to what its tools
+name (slice C4); its routines, which run on a rung, wait on C7. An entry
+with no routine (one that takes messages only) runs none. */}}
+{{- if $restricted }}{{ $starts = append $starts "restricted" }}{{ if and (not $life) $a.routines }}{{ $starts = append $starts "restricted-routine" }}{{ end }}{{ end }}
 {{- /* Under a deny rule (decision 9, slice B5): Codex's managed hook holds
 the rules the seam can translate; one it cannot fails the render here. */}}
 {{- range $rule := (include "agent.denyRules" (dict "root" $ "agent" $a) | fromJson).all }}
@@ -388,7 +391,31 @@ NAME.toml for an entry with a free shell under a deny rule
 (agent.codexHeld); nothing where the image's own stand. */ -}}
 {{- define "agent.codexRequirements" -}}
 {{- if include "agent.codexRefused" . }}_refused.toml
-{{- else if and (include "agent.denyRules" . | fromJson).all (not (include "agent.restricted" .agent)) }}{{ .agent.name }}.toml
+{{- else if or (include "agent.denyRules" . | fromJson).all (include "agent.restricted" .agent) }}{{ .agent.name }}.toml
+{{- end }}
+{{- end -}}
+
+{{- /* A restricted entry's allowance as Codex's managed hook reads it (ADR
+0148, decision 9, slice C4; internal/harness PermitRestricted), given the
+root and the entry: JSON of what its tools name, as cmem routine reads
+them for the first harness (agent.namedTools, or tools: memory with the
+dispatcher's client where the pod can message), and the installation's
+skills (laid out at /tmp/agent-skills from /etc/agent/skills: the
+first harness reads them as the Skill tool's files). Nothing for an entry
+that is not restricted. */ -}}
+{{- define "agent.restrictedRules" -}}
+{{- $a := .agent }}
+{{- if include "agent.restricted" $a }}
+{{- $skills := list "/etc/agent/skills" "/tmp/agent-skills" }}
+{{- if kindIs "map" $a.tools }}{{ $t := $a.tools }}
+{{- $mcp := list }}
+{{- range $server, $names := ($t.mcp | default dict) }}{{ range $names }}{{ $mcp = append $mcp (printf "mcp__%s__%s" $server .) }}{{ end }}{{ end }}
+{{- $read := $t.read | default list }}
+{{- if $a.definition }}{{ $read = append $read "/etc/agent/installation" | uniq }}{{ end }}
+{{- dict "memory" (default false $t.memory) "messages" false "run" ($t.run | default list) "commands" ($t.commands | default list) "mcp" $mcp "read" (concat $read $skills) "write" list | toJson }}
+{{- else }}
+{{- dict "memory" true "messages" (not (not .root.Values.dispatcher.enabled)) "run" list "commands" list "mcp" list "read" $skills "write" list | toJson }}
+{{- end }}
 {{- end }}
 {{- end -}}
 
@@ -403,7 +430,9 @@ forbidden prefix there, which Codex holds on a line's commands by its own
 parser, approvals bypassed or not. */ -}}
 {{- define "agent.codexHeld" -}}
 {{- $rules := (include "agent.denyRules" . | fromJson).all }}
-{{- $web := false }}{{ $forbidden := list }}
+{{- $restricted := include "agent.restricted" .agent }}
+{{- /* A restricted entry fetches nothing (slice C4). */ -}}
+{{- $web := not (not $restricted) }}{{ $forbidden := list }}
 {{- range $rules }}
 {{- if has (regexFind "^[^(]+" (toString .)) (list "WebFetch" "WebSearch") }}{{ $web = true }}{{ end }}
 {{- if regexMatch "^Bash\\([A-Za-z0-9_./=-]+( [A-Za-z0-9_./=-]+)*( \\*|:\\*)\\)$" (toString .) }}
@@ -412,8 +441,14 @@ parser, approvals bypassed or not. */ -}}
 {{- $forbidden = append $forbidden (printf "  { pattern = [%s], decision = \"forbidden\", justification = %s }," (join ", " $tokens) (toJson (printf "the installation's rule %s denies it" (toString .)))) }}
 {{- end }}
 {{- end -}}
+{{- if $restricted }}
+# Laid by the chart (ADR 0148, decision 9, slice C4): this entry is held
+# to what its tools name, which the managed hook holds on each call of a
+# tool, as it holds any deny rule of it. What is
+{{- else }}
 # Laid by the chart (ADR 0148, decision 9, slice B5): this entry is under a
 # deny rule, which the managed hook holds on each call of a tool. What is
+{{- end }}
 # typed into a command already running passes no hook, so the shell that
 # takes it is off: each command is a call. And only the managed hooks run:
 # Codex takes a hook's rewriting of a call with no second look by the
@@ -421,8 +456,8 @@ parser, approvals bypassed or not. */ -}}
 # managed one let it through.
 allow_managed_hooks_only = true
 {{- if $web }}
-# A rule denies fetching or searching: Codex's hosted search, which runs at
-# the provider and passes no hook, is off.
+# A rule denies fetching or searching, or the entry is restricted: Codex's
+# hosted search, which runs at the provider and passes no hook, is off.
 allowed_web_search_modes = ["disabled"]
 {{- end }}
 

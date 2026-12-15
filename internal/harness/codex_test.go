@@ -25,6 +25,10 @@ func TestM8ChildHarnessOnCodexOnlyFromAPodInBypass(t *testing.T) {
 	if err := os.WriteFile(untranslated, []byte(`{"deny":["Skill(deploy)"]}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	allowance := filepath.Join(dir, "restricted.json")
+	if err := os.WriteFile(allowance, []byte(`{"deny":[],"restricted":{"memory":true}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	cases := []struct {
 		name  string
 		pod   Pod
@@ -36,7 +40,11 @@ func TestM8ChildHarnessOnCodexOnlyFromAPodInBypass(t *testing.T) {
 		{name: "a standing pod in auto", pod: Pod{Effective: AutoMode}, tier: "work-codex", start: Auto},
 		{name: "a standing pod in auto releasing the tier", pod: Pod{Effective: AutoMode, Released: []string{"work-codex"}}, tier: "work-codex"},
 		{name: "a standing pod in auto releasing another tier", pod: Pod{Effective: AutoMode, Released: []string{"hard-codex"}}, tier: "work-codex", start: Auto},
-		{name: "a restricted job", pod: Pod{Effective: DontAsk, Restricted: true}, tier: "work-codex", start: Restricted},
+		// A restricted job (slice C4): held by the managed hook to what its
+		// tools name, where root's file says what that is.
+		{name: "a restricted job", pod: Pod{Effective: DontAsk, Restricted: true, Rules: allowance}, tier: "work-codex"},
+		{name: "a restricted job whose rules do not say what it may do", pod: Pod{Effective: DontAsk, Restricted: true, Rules: held}, tier: "work-codex", other: true},
+		{name: "a restricted job with no file of its rules", pod: Pod{Effective: DontAsk, Restricted: true, Rules: filepath.Join(dir, "none.json")}, tier: "work-codex", other: true},
 		{name: "dontAsk, not restricted", pod: Pod{Effective: DontAsk}, tier: "work-codex", start: AsksPerson},
 		{name: "a job in acceptEdits", pod: Pod{Effective: AcceptEdits}, tier: "work-codex", start: AsksPerson},
 		// Under a deny rule (slice B5): held by the managed hook, so started
@@ -290,8 +298,10 @@ func TestM8TheImagesCodexHooksAreCmemsAdapter(t *testing.T) {
 			}
 			json.Unmarshal(g, &group)
 			for _, h := range group.Hooks {
-				// The managed hook of decision 9 (slice B5), before a tool.
-				if h.Command == "/usr/local/bin/dispatcher hook codex --permit" && event == "PreToolUse" {
+				// The managed hook of decision 9 (slice B5), before a tool,
+				// and at a start, where it tells a restricted entry its
+				// limits (slice C4).
+				if h.Command == "/usr/local/bin/dispatcher hook codex --permit" && (event == "PreToolUse" || event == "SessionStart") {
 					continue
 				}
 				if h.Command != "dispatcher hook codex" {

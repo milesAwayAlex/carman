@@ -53,7 +53,7 @@ func TestM8AnEffortIsCheckedAgainstItsHarness(t *testing.T) {
 // with its reason and the slice that takes it off; nothing is refused on
 // the first harness.
 func TestM8EachKindOfStartNotBuiltIsRefusedWithItsReason(t *testing.T) {
-	want := []Start{Restricted, RestrictedRoutine, Across, Standing, Attended, Plugins, Auto, AsksPerson}
+	want := []Start{RestrictedRoutine, Across, Standing, Attended, Plugins, Auto, AsksPerson}
 	l := List()
 	if len(l) != len(want) {
 		t.Fatalf("the list has %d rows, the ADR's table %d", len(l), len(want))
@@ -131,7 +131,7 @@ func TestM8EachRowOfTheModesTable(t *testing.T) {
 	}
 	rows := []row{
 		{"bypassPermissions: bypass, equal", Bypass, false, false, Bypass, ""},
-		{"dontAsk on a restricted job: refused until C4", DontAsk, true, false, "", "a restricted agent"},
+		{"dontAsk on a restricted job: bypass, held by the managed hook (C4)", DontAsk, true, false, Bypass, ""},
 		{"auto: refused until A7", AutoMode, false, false, "", "auto mode needs Codex's sandbox"},
 		{"auto released for the tier: bypass", AutoMode, false, true, Bypass, ""},
 		{"acceptEdits: refused", AcceptEdits, false, false, "", "asks a person"},

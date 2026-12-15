@@ -45,6 +45,10 @@ type ShellCommand struct {
 	Redirs []ShellRedir
 	// input is what the line itself gives the command on standard input.
 	input *shellInput
+	// Assigned: NAME=value stands before the command's words, or is the
+	// whole of it (a restricted entry's hold refuses it: ADR 0148, slice
+	// C4).
+	Assigned bool
 }
 
 // shellInput is the text of a command's here documents and here strings,
@@ -53,6 +57,9 @@ type shellInput struct {
 	texts []string
 	// unknown: a here string whose word the shell works out.
 	unknown bool
+	// expands: a here document whose end word is not quoted has a $ or a
+	// backquote in its body, which the shell works out.
+	expands bool
 }
 
 // Input is what the line itself gives the command on standard input: the
@@ -756,6 +763,9 @@ func (p *shellParser) heredocBodies() error {
 		}
 		if d.into != nil {
 			d.into.texts = append(d.into.texts, body.String())
+			if !d.quoted && strings.ContainsAny(body.String(), "$`") {
+				d.into.expands = true
+			}
 		}
 		if d.quoted {
 			continue
@@ -1274,6 +1284,7 @@ func (p *shellParser) simple(t shellTok) error {
 		switch {
 		case t.kind == tokWord:
 			if t.assign && !named {
+				cmd.Assigned = true
 				break
 			}
 			named = true
@@ -1313,6 +1324,7 @@ func (p *shellParser) simple(t shellTok) error {
 				case number:
 				case strings.HasPrefix(w.Text, "-") && !named && shellAssign.MatchString(strings.TrimPrefix(w.raw, "-")):
 					// >&-NAME=value before the command's name: an assignment.
+					cmd.Assigned = true
 				case strings.HasPrefix(w.Text, "-"):
 					named = true
 					cmd.Words = append(cmd.Words, ShellWord{Text: w.Text[1:], Dynamic: w.Dynamic, raw: strings.TrimPrefix(w.raw, "-")})
@@ -1331,7 +1343,7 @@ func (p *shellParser) simple(t shellTok) error {
 			p.peeked = &t
 			// A here document alone (after a group's closing bracket, say)
 			// is kept: a shell inside the group may read it.
-			if len(cmd.Words) > 0 || len(cmd.Redirs) > 0 || cmd.input != nil {
+			if len(cmd.Words) > 0 || len(cmd.Redirs) > 0 || cmd.input != nil || cmd.Assigned {
 				p.cmds = append(p.cmds, cmd)
 			}
 			return nil

@@ -501,6 +501,8 @@ func (r *Runner) freeze(ctx context.Context, class string, t Task) (Profile, err
 		// entry's rules (slice B5), which is in its pods and not here:
 		// whether it reads is the pod's to say.
 		pod.DenyRules = false
+		// So is a restricted entry's allowance (slice C4).
+		pod.RulesElsewhere = true
 		if _, err := seam.SessionMode(k, asked, pod); err != nil {
 			return p, err
 		}

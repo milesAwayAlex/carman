@@ -18,6 +18,10 @@ func TestM8CodexSessionMode(t *testing.T) {
 	if err := os.WriteFile(held, []byte(`{"deniedTools":["WebFetch"],"deny":["Bash(git push *)"]}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	allowance := filepath.Join(t.TempDir(), "restricted.json")
+	if err := os.WriteFile(allowance, []byte(`{"restricted":{"memory":true}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	cases := []struct {
 		name  string
 		pod   Pod
@@ -31,7 +35,12 @@ func TestM8CodexSessionMode(t *testing.T) {
 		// started where root's file of the pod's rules reads.
 		{name: "under a deny rule the hook holds", pod: Pod{Effective: Bypass, DenyRules: true, Rules: held}},
 		{name: "under a deny rule, its rules' file missing", pod: Pod{Effective: Bypass, DenyRules: true, Rules: filepath.Join(t.TempDir(), "none.json")}, other: true},
-		{name: "restricted", pod: Pod{Effective: DontAsk, Restricted: true}, start: Restricted},
+		// Restricted (slice C4): held by the managed hook where root's
+		// file says what it may do; where the file is elsewhere (the
+		// dispatcher's reckoning at a session's making), the pod says.
+		{name: "restricted", pod: Pod{Effective: DontAsk, Restricted: true, Rules: allowance}},
+		{name: "restricted, its rules saying nothing of it", pod: Pod{Effective: DontAsk, Restricted: true, Rules: held}, other: true},
+		{name: "restricted, its rules elsewhere", pod: Pod{Effective: DontAsk, Restricted: true, RulesElsewhere: true}},
 		{name: "a mode that asks a person", pod: Pod{Effective: AcceptEdits}, start: AsksPerson},
 		{name: "no mode said", pod: Pod{}, other: true},
 	}

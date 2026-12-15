@@ -28,7 +28,8 @@ import (
 // killed or runs out of time blocks as well.
 //
 // It says nothing where the call is allowed, and nothing at any other
-// event.
+// event but SessionStart, where a restricted entry's Codex is told what it
+// may do (slice C4).
 func hookCodexPermit(stdin io.Reader, stdout, stderr io.Writer, rules string) int {
 	refuse := func(why string) int {
 		fmt.Fprintf(stderr, "refused by the platform's hook: %s\n", why)
@@ -44,6 +45,17 @@ func hookCodexPermit(stdin io.Reader, stdout, stderr io.Writer, rules string) in
 	}
 	if err := oneOfEachKey(raw); err != nil {
 		return refuse("the hook's input does not read as one thing: " + err.Error())
+	}
+	if in.Event == "SessionStart" {
+		// A restricted entry's Codex is told its limits at its start, as
+		// the first harness is by its flags (slice C4); nothing else is
+		// said here, and a start is never refused for it.
+		if permit, err := harness.LoadPermit(rules); err == nil {
+			if text := permit.LimitsText(); text != "" {
+				_, _ = stdout.Write(harness.Codex.HookOutput("SessionStart", text))
+			}
+		}
+		return 0
 	}
 	if in.Event != "PreToolUse" {
 		if in.Event == "" {

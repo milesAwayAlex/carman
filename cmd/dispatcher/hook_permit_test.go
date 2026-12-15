@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"carman/internal/harness"
 )
 
 // M8: decision 9's managed hook (ADR 0148, slice B5): `dispatcher hook
@@ -97,6 +99,47 @@ func TestM8TheManagedHookRefusesWhatTheRulesDenyAndFailsClosed(t *testing.T) {
 	}
 }
 
+// M8: ADR 0148, slice C4: a restricted entry's Codex is told its limits at
+// its start, in the shape Codex takes at SessionStart; a pod that is not
+// restricted, or whose rules do not read, is told nothing, and a start is
+// never refused for it. Under the allowance, what it names runs.
+func TestM8TheManagedHookTellsARestrictedEntryItsLimitsAndHoldsItToThem(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, text string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	held := write("held.json", `{"deniedTools":[],"deny":[],"restricted":{"run":["dispatcher improve"],"read":["`+dir+`"]}}`)
+	free := write("free.json", `{"deniedTools":[],"deny":["Bash(git push *)"]}`)
+	start := `{"session_id":"s","cwd":"/","hook_event_name":"SessionStart","source":"startup"}`
+	for _, c := range []struct {
+		rules string
+		said  bool
+	}{{held, true}, {free, false}, {filepath.Join(dir, "missing.json"), false}} {
+		var out, errs bytes.Buffer
+		if code := hookCodexPermit(strings.NewReader(start), &out, &errs, c.rules); code != 0 {
+			t.Fatalf("%s: a start ended %d (%s)", c.rules, code, errs.String())
+		}
+		text := harness.Codex.HookText("SessionStart", out.Bytes())
+		if c.said != (text != "") || (c.said && !strings.Contains(text, "`dispatcher improve`")) {
+			t.Errorf("%s: told %q", c.rules, out.String())
+		}
+	}
+	for line, denied := range map[string]bool{
+		"dispatcher improve list": false, "cat " + held: false, "dispatcher send owner hi": true, "cat /etc/passwd": true,
+		"dispatcher improve list; ls /": true,
+	} {
+		raw, _ := json.Marshal(map[string]any{"session_id": "s", "cwd": dir, "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": map[string]string{"command": line}})
+		var out, errs bytes.Buffer
+		if code := hookCodexPermit(bytes.NewReader(raw), &out, &errs, held); code != 0 || denied != strings.Contains(out.String(), `"deny"`) {
+			t.Errorf("%q: exit %d, said %q, want denied %v", line, code, out.String(), denied)
+		}
+	}
+}
+
 // M8: the image runs the managed hook before every tool of Codex's, by its
 // whole path (Codex runs a hook with the session's PATH), blocking where
 // the hook fails, first among the hooks there; and its requirements, in
@@ -132,7 +175,9 @@ func TestM8TheImageRunsTheManagedHookBeforeEveryToolAndBlocksWhereItFails(t *tes
 	for event, groups := range doc.Hooks {
 		for _, g := range groups {
 			for _, h := range g.Hooks {
-				if strings.Contains(h.Command, "--permit") && event != "PreToolUse" {
+				// Before a tool; and at a start, where a restricted entry is
+				// told its limits (slice C4).
+				if strings.Contains(h.Command, "--permit") && event != "PreToolUse" && event != "SessionStart" {
 					t.Errorf("the managed hook is asked at %s", event)
 				}
 			}

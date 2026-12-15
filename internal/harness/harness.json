@@ -6,7 +6,6 @@
     "codex": ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"]
   },
   "notBuilt": [
-    {"harness": "codex", "start": "restricted", "reason": "a restricted agent (tools: memory or a map) is not held yet", "until": "C4"},
     {"harness": "codex", "start": "restricted-routine", "reason": "restricted routines and the dreamer are not built yet", "until": "C7"},
     {"harness": "codex", "start": "across", "reason": "a hand-over or a move to another harness is not built yet", "until": "C1"},
     {"harness": "codex", "start": "standing", "reason": "standing sessions are not built yet", "until": "C2"},

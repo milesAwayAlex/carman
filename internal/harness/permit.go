@@ -60,6 +60,9 @@ func NoPermitFileInTests() { PermitFile = "/nonexistent/codex/permit.json" }
 type PermitRules struct {
 	DeniedTools []string `json:"deniedTools"`
 	Deny        []string `json:"deny"`
+	// Restricted: the entry is held to what its tools name (slice C4;
+	// restricted.go), and everything else is refused.
+	Restricted *PermitRestricted `json:"restricted,omitempty"`
 }
 
 // Permit is a pod's rules as they are held on Codex.
@@ -70,6 +73,9 @@ type Permit struct {
 	write []permitRule      // Edit(PATH), Write(PATH) and the like
 	mcp   []permitRule      // mcp__SERVER__TOOL, mcp__SERVER__*, mcp__SERVER
 	rules int
+	// held: a restricted entry's allowance (slice C4), held before the
+	// deny rules.
+	held *restrictedHold
 }
 
 type permitRule struct {
@@ -99,6 +105,14 @@ func ReadPermit(raw []byte) (*Permit, error) {
 		return nil, fmt.Errorf("the rules do not read: %v", err)
 	}
 	p := &Permit{whole: map[string]string{}}
+	if given.Restricted != nil {
+		h, err := readRestricted(*given.Restricted)
+		if err != nil {
+			return nil, err
+		}
+		p.held = h
+		p.rules++
+	}
 	for _, r := range append(append([]string(nil), given.DeniedTools...), given.Deny...) {
 		m := permitRuleShape.FindStringSubmatch(r)
 		if m == nil {
@@ -162,6 +176,9 @@ func (p *Permit) Fetch() bool { return p.whole["fetch"] != "" }
 // far on Codex than they read.
 func (p *Permit) Notes() []string {
 	var out []string
+	if p.held != nil {
+		out = append(out, "on Codex this entry is held to what its tools name by the managed hook: each command of a line, as bash and as sh read it, is one of its commands or a reading program of a short list with every path inside the directories it may read, with no word the shell works out; what an allowed command does with its arguments is held no further, as on the first harness")
+	}
 	if len(p.read)+len(p.write) > 0 || p.whole["read"] != "" || p.whole["write"] != "" {
 		out = append(out, "on Codex, with a free shell, the deny rules on files are held on the patch tool's paths, the image viewer, and in a line of the shell on redirections and the arguments of the common reading and writing programs, as the paths are written (from the call's directory and each a cd of the line names, with ~, $HOME or $PWD at a path's beginning, also after a = as in of=PATH), and no further: not a path that begins with anything else the shell works out (another variable, a pattern), not a directory above the one a rule names, not what another program reads; a free shell reads what the pod can read")
 	}
@@ -237,6 +254,11 @@ func codexToolKind(hookName string) string {
 func (p *Permit) Decide(tool string, input json.RawMessage, dir, home string) string {
 	if p.Empty() {
 		return ""
+	}
+	if p.held != nil {
+		if why := p.heldDecide(tool, input, dir, home); why != "" {
+			return why
+		}
 	}
 	kind := codexToolKind(tool)
 	denied := func(k string) string {

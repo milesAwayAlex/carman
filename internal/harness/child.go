@@ -34,6 +34,10 @@ type Pod struct {
 	// Rules is root's file of the pod's rules for Codex (PermitFile where
 	// empty), which the managed hook holds a Codex child to (slice B5).
 	Rules string
+	// RulesElsewhere: the file is in the entry's pods and not where this
+	// is reckoned (the dispatcher's, making a task's session): whether it
+	// reads, and holds a restricted entry, is the pod's to say.
+	RulesElsewhere bool
 }
 
 // PodFromEnv reads a pod's word on its entry from its environment.
@@ -67,7 +71,7 @@ func PodFromEnv(getenv func(string) string) Pod {
 // pod whose effective mode is bypass, Codex in bypass, under the managed
 // hook where the pod is under a deny rule; from a pod in auto that
 // releases the tier, the same; from anything else refused, with the
-// reason the list gives: a restricted pod until C4, auto until A7, a mode that asks a person until
+// reason the list gives: auto until A7, a mode that asks a person until
 // a later record. A pod that does not say its mode is refused.
 func ChildMode(k Kind, tier string, p Pod) (string, error) {
 	if k == Claude {
@@ -83,8 +87,8 @@ func ChildMode(k Kind, tier string, p Pod) (string, error) {
 // harness k from its pod (a routine's attempt, a ladder's rung, a message
 // run; decision 11), or why it is refused: on Codex, refused while a job
 // is not built there, then as ChildMode reckons it (under a deny rule
-// only where the managed hook has the pod's rules, a restricted job
-// until C4, and its routine until C7, auto not
+// only where the managed hook has the pod's rules, a restricted job only
+// where they say what it may do, its routine until C7, auto not
 // released until A7, a mode that asks a person until a later record);
 // bypass otherwise. routine says it is a routine's run (cmem routine),
 // not a message run.
@@ -96,7 +100,7 @@ func JobMode(k Kind, tier string, p Pod, routine bool) (string, error) {
 		return "", err
 	}
 	if p.Restricted && routine {
-		// A restricted routine, on a rung or the dreamer's (C7), after
+		// A restricted routine, on a rung or the dreamer's (C7), beside
 		// the hold of a restricted agent (C4).
 		if err := Refused(k, RestrictedRoutine); err != nil {
 			return "", err
@@ -115,13 +119,22 @@ func startMode(k Kind, tier string, p Pod, what string) (string, error) {
 	// reads root's file of the pod's rules, and where that is not there or
 	// holds a rule the seam cannot translate, the hook would refuse every
 	// call, so the child is not started and the reason is said here.
-	if p.DenyRules {
+	if (p.DenyRules || p.Restricted) && !p.RulesElsewhere {
 		file := p.Rules
 		if file == "" {
 			file = PermitFile
 		}
-		if _, err := LoadPermit(file); err != nil {
+		permit, err := LoadPermit(file)
+		if err != nil && !p.Restricted {
 			return "", fmt.Errorf("harness %s: this pod is under a deny rule that Codex cannot be held to: %v (ADR 0148, decision 9)", k, err)
+		}
+		if err != nil {
+			return "", fmt.Errorf("harness %s: this pod's entry is held to what its tools name, and Codex cannot be held to its rules: %v (ADR 0148, decision 9)", k, err)
+		}
+		// A restricted entry's Codex is held to what its tools name only
+		// where root's file says what that is (slice C4).
+		if p.Restricted && !permit.Restricted() {
+			return "", fmt.Errorf("harness %s: this pod's entry is held to what its tools name, and the pod's rules for Codex (%s) do not say what that is, so no Codex %s is started from it (ADR 0148, decision 9)", k, file, what)
 		}
 	}
 	released := false

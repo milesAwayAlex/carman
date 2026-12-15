@@ -1574,8 +1574,8 @@ if command -v helm >/dev/null; then
         { echo "scripts/deploy.sh does not hold an installation's release to no trial, or scripts/trial.sh does not mark a trial's" >&2; exit 1; }
     # A job's rung on a Codex tier runs there (slice B4): the ladder as
     # written beside its models, its effort in Codex's words; a
-    # restricted job's is refused still, and one under a deny rule runs
-    # there held by the platform's hook (slice B5).
+    # restricted job's routine is refused still (C7), and one under a deny
+    # rule runs there held by the platform's hook (slice B5).
     job="$("${all[@]}" "${cx[@]}" --set-json 'agents=[{"name":"j","routines":["x"],"tools":"all","models":["work-codex","work"]}]')" &&
         grep -A1 'name: CMEM_ROUTINE_LADDER$' <<<"$job" | grepq 'value: "work-codex,work"' &&
         grep -A1 'name: CMEM_ROUTINE_MODELS$' <<<"$job" | grepq 'value: "gpt-6.3-astra,' &&
@@ -1583,7 +1583,19 @@ if command -v helm >/dev/null; then
         { echo "a job whose ladder has a Codex tier does not render with its ladder as written and its tier's effort" >&2; exit 1; }
     ! "${all[@]}" "${cx[@]}" --set-json 'agents=[{"name":"j","routines":["x"],"tools":"all","models":["work"]}]' | grepq 'name: CMEM_ROUTINE_LADDER$' ||
         { echo "a job with no Codex rung is given its ladder as written" >&2; exit 1; }
-    refused "a restricted agent (tools: memory or a map) is not held yet (until slice C4" "${cx[@]}" --set-json 'agents=[{"name":"j","routines":["x"],"models":["work","work-codex"]}]'
+    # A restricted entry (slice C4): held by the platform's hook to what its
+    # tools name, its allowance in its rules' file and Codex's requirements
+    # of its own (no typed shell, no hosted search, the managed hooks
+    # alone); its routines wait on C7, and one that runs none renders.
+    refused "restricted routines and the dreamer are not built yet (until slice C7" "${cx[@]}" --set-json 'agents=[{"name":"j","routines":["x"],"models":["work","work-codex"]}]'
+    held="$("${all[@]}" --set dispatcher.enabled=true "${cx[@]}" --set-json 'agents=[{"name":"m","takesMessages":true,"models":["work-codex"]},{"name":"n","takesMessages":true,"models":["work-codex"],"tools":{"run":["dispatcher improve"],"commands":["gh pr view"],"read":["/srv/notes"],"mcp":{"tracker":["get_issue"]}},"mcp":{"tracker":"https://tracker.example/mcp"}}]')" &&
+        grep -qF 'm.json: "{\"deniedTools\":[],\"deny\":[],\"restricted\":{\"commands\":[],\"mcp\":[],\"memory\":true,\"messages\":true,\"read\":[\"/etc/agent/skills\",\"/tmp/agent-skills\"],\"run\":[],\"write\":[]}}"' <<<"$held" &&
+        grep -qF 'n.json: "{\"deniedTools\":[],\"deny\":[],\"restricted\":{\"commands\":[\"gh pr view\"],\"mcp\":[\"mcp__tracker__get_issue\"],\"memory\":false,\"messages\":false,\"read\":[\"/srv/notes\",\"/etc/agent/skills\",\"/tmp/agent-skills\"],\"run\":[\"dispatcher improve\"],\"write\":[]}}"' <<<"$held" &&
+        grep -q '^  m.toml: |' <<<"$held" && grep -q '^  n.toml: |' <<<"$held" && [ "$(grep -cx '    allowed_web_search_modes = \["disabled"\]' <<<"$held")" = 2 ] &&
+        [ "$(grep -cx '    unified_exec = false' <<<"$held")" = 2 ] && [ "$(grep -cx '    allow_managed_hooks_only = true' <<<"$held")" = 2 ] ||
+        { echo "a restricted entry on a Codex tier does not render with its allowance for the hook and Codex's requirements of its own" >&2; exit 1; }
+    all_json="$("${all[@]}" --set-json 'agents=[{"name":"a","routines":["x"],"tools":"all"}]')" &&
+        grep -qF 'a.json: "{\"deniedTools\":[],\"deny\":[]}"' <<<"$all_json" || { echo "an entry with every tool is given a restricted allowance" >&2; exit 1; }
     job="$("${all[@]}" --set dispatcher.enabled=true "${cx[@]}" --set-json 'agent.deniedTools=["WebFetch"]' --set-json 'agents=[{"name":"j","routines":["x"],"tools":"all","models":["work","work-codex"]}]')" &&
         grep -qF 'j.json: "{\"deniedTools\":[\"WebFetch\"],\"deny\":[]}"' <<<"$job" && grep -q '^  j.toml: |' <<<"$job" &&
         grep -qx '    allowed_web_search_modes = \["disabled"\]' <<<"$job" && grep -qx '    allow_managed_hooks_only = true' <<<"$job" ||

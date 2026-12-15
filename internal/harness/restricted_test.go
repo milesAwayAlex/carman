@@ -1,0 +1,302 @@
+package harness
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// restrictedTree lays out a read directory (with a file, a directory, a
+// link out of it and a link within it), a write directory and a
+// directory outside both, and gives the rules of an entry held to them.
+func restrictedTree(t *testing.T) (read, write, outside string, p *Permit) {
+	t.Helper()
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	read, write, outside = filepath.Join(base, "read"), filepath.Join(base, "write"), filepath.Join(base, "outside")
+	for _, d := range []string{read + "/sub", write, outside} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, f := range []string{read + "/a.md", read + "/sub/b.md", outside + "/secret"} {
+		if err := os.WriteFile(f, []byte("x\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(outside, read+"/out"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(read+"/sub", read+"/in"); err != nil {
+		t.Fatal(err)
+	}
+	// A link that leads down into the read directory, whose .. is
+	// outside it as the kernel takes it.
+	if err := os.Symlink(read+"/sub", outside+"/down"); err != nil {
+		t.Fatal(err)
+	}
+	rules, _ := json.Marshal(map[string]any{
+		"deny": []string{"Bash(git push *)"},
+		"restricted": map[string]any{"memory": true, "run": []string{"dispatcher improve"}, "commands": []string{"gh pr view"},
+			"mcp": []string{"mcp__tracker__get_issue"}, "read": []string{read}, "write": []string{write}},
+	})
+	return read, write, outside, permitOf(t, string(rules))
+}
+
+// M8: ADR 0148, decision 9, slice C4: a restricted entry (tools: a map of
+// ADR 0061, or memory) on Codex is held by the managed hook to what its
+// tools name. The lines that must be refused under a map: a read of a
+// path outside its directories (cat of a path outside, ls ../.., an
+// allowed command followed by a read outside, a search outside), and
+// every other way a line could reach past what it names.
+func TestM8ARestrictedEntryIsRefusedWhatItsToolsDoNotName(t *testing.T) {
+	read, write, outside, p := restrictedTree(t)
+	home := filepath.Join(outside, "home")
+	refused := map[string][]string{
+		"a read outside": {
+			`cat /etc/passwd`, `cat ` + outside + `/secret`, `ls ../..`, `ls ..`, `ls /`, `ls -la ` + outside, `cat ../outside/secret`,
+			`cat a.md /etc/passwd`, `cat -- /etc/passwd`, `head -c 10 /etc/shadow`, `tail -f /etc/passwd`, `wc -l /etc/passwd`,
+			`cat out/secret`, `cat in/../../outside/secret`, `ls out`, `stat /`,
+			`cat /proc/self/cwd/a.md`, `cat /proc/self/root/etc/passwd`, `cat /dev/fd/3`, `cat /dev/stdin`,
+			`cat ~/x`, `cat $HOME/.profile`, `cat ~root/x`, `cat < /etc/passwd`, `cmem note < ` + outside + `/secret`,
+			`grep -f /etc/passwd x a.md`, `grep --file=/etc/passwd a.md`, `rg --ignore-file /etc/passwd x .`,
+		},
+		"an allowed command followed by a read outside": {
+			`cmem recall x; cat /etc/passwd`, `cmem recall x && cat /etc/hostname`, "cmem recall x\nls /", `cmem recall x | cat /etc/passwd`,
+			`dispatcher improve list || head /etc/passwd`, `(cmem recall x; cat /etc/passwd)`, `{ cat /etc/passwd; }`,
+			`if cmem recall x; then cat /etc/passwd; fi`, `cat a.md; cd /; cat etc/passwd`, `cd /etc && cat passwd`, `cd .. && ls`,
+			`cd ` + outside + ` && cat secret`, `cd out && cat secret`,
+		},
+		"a search outside": {
+			`grep -r root /etc`, `grep root /etc/passwd`, `rg root /`, `rg -n x ` + outside, `find / -name passwd`,
+			`find ` + outside, `grep -rn x ..`, `rg --files /`, `find . -samefile /etc/passwd`, `find . -newer /etc/passwd`,
+			`grep -R x .`, `rg -L x .`, `find -L .`, `find . -follow`, `ls -RL`,
+		},
+		"a command it may not run": {
+			`dispatcher send owner hi`, `dispatcher improvement list`, `dispatcher`, `gh pr edit 1`, `gh api user`, `gh pr`, `git log`,
+			`git push`, `curl http://x`, `python3 -c 1`, `rm a.md`, `tee x`, `touch ` + write + `/x`, `cp a.md ` + write,
+			`bash -c 'cmem recall x'`, `sh -c 'cmem recall x'`, `env cmem recall x`, `nohup cmem recall x`, `timeout 5 cmem recall x`,
+			`xargs cmem`, `cmem recall x | sh`, `cmem recall x | xargs cat`, `eval cmem recall x`, `exec cmem recall x`,
+			`command cmem recall x`, `source a.md`, `. a.md`, `alias c=cmem`, `export X=1`, `declare X=1`, `test -f /etc/shadow`,
+			`[ -f /etc/shadow ]`, `[[ -f /etc/shadow ]]`, `(( 1 ))`, `exec 3</etc/passwd`, `f() { cat /etc/passwd; }; f`,
+			`cmem() { cat /etc/passwd; }; cmem`, `printf -v X hi`, `printf -vX hi`, `jq . a.md`, `less a.md`, `vi a.md`, `awk 1 a.md`,
+			`tar cf - .`, `od a.md`, `diff a.md sub/b.md`,
+		},
+		"a command named by a path": {
+			`/usr/bin/cat a.md`, `./cmem recall x`, `../bin/cmem`, `/usr/local/bin/cmem recall x`, `sub/cmem`,
+		},
+		"a word the shell works out": {
+			`cat "$X"`, `cat $X`, `cat $(echo /etc/passwd)`, "cat `echo a.md`", `cat *.md`, `cat ?.md`, `cat {a,b}.md`, `cat a.md{,}`,
+			`cmem recall "$CMEM_TOKEN"`, `cmem note $PATH`, `cmem recall $(cat /etc/passwd)`, `dispatcher improve note "$(id)"`,
+			`echo $PATH`, `echo ${HOME:-/}`, `cat ${HOME%/}/x`, `cmem recall $'\x41'`, `cmem recall <(cat a.md)`, `cmem recall $((1+1))`,
+			`$CMD recall`, `"$@"`, `cat ~+/../outside/secret`,
+		},
+		"an assignment": {
+			`X=1 cmem recall x`, `PATH=/tmp cmem recall x`, `X=1`, `PATH=` + write + `; cmem recall x`, `X=$(cat /etc/passwd)`,
+			`GIT_DIR=x gh pr view 1`, `a[1]=x`, `X+=1 cmem`,
+		},
+		"a here document or string the shell works out": {
+			"cmem note <<EOF\n$HOME\nEOF", "cmem note <<EOF\n`id`\nEOF", "dispatcher improve brief x - <<B\n$(cat /etc/passwd)\nB",
+			`cmem note <<< "$X"`, `cmem note <<< $(id)`,
+		},
+		"a redirection outside": {
+			`cmem recall x > /tmp/out`, `cmem recall x >> ../out`, `cmem recall x > a.md`, `echo x > ` + outside + `/f`,
+			`echo x >& ` + outside + `/f`, `echo x &> /tmp/f`, `cmem recall x 2> /tmp/err`, `echo x > ` + write + `/../outside`,
+			`cmem recall x > "$F"`, `cmem recall x > ~/f`, `echo x <> /etc/passwd`,
+		},
+		"a reading program given what it would run or write": {
+			`sed -n '1p;w /tmp/x' a.md`, `sed 's/a/b/e' a.md`, `sed -i '1p' a.md`, `sed -n 1e a.md`, `sed -n -e '1p' -e 'w x' a.md`,
+			`sed -f script a.md`, `sed --expression='1p;e id' a.md`, `sort -o /tmp/x a.md`, `sort --output=x a.md`,
+			`sort --compress-program=sh a.md`, `sort -T /tmp a.md`, `uniq a.md /tmp/out`, `rg --pre cat x .`, `rg -z x .`,
+			`rg --search-zip x .`, `rg --hostname-bin=id x .`, `wc --files0-from=/etc/x`, `find . -exec cat {} ;`,
+			`find . -delete`, `find . -fprint /tmp/x`, `find . -execdir id ;`, `find . -ok id ;`, `ls --dereference`,
+			`tail --pid`, `head --lines`, `cat --unknown a.md`, `grep -Z -x foo /etc`, `sed`, `find . -L`, `find . -fls x`, `sort --random-source=/etc/passwd a.md`,
+		},
+		"a line that cannot be read, or is read otherwise by sh": {
+			`cat 'a.md`, `cmem recall x <<`, `[[ x ]] && cat a.md`,
+		},
+	}
+	for group, lines := range refused {
+		for _, line := range lines {
+			if why := p.Decide("Bash", bash(line), read, home); why == "" {
+				t.Errorf("%s: %q was let through under a map", group, line)
+			}
+		}
+	}
+	allowed := []string{
+		`cmem recall x`, `cmem note --kind fact "a b c"`, `cmem recall x | head -5`, `cmem recall x | grep -i y | wc -l`,
+		`cmem recall x 2>/dev/null`, `cmem recall x 2>&1 | tail -n 3`, `cmem recall x > ` + write + `/out.txt`, `cat a.md >> ` + write + `/copy`,
+		`dispatcher improve list`, `dispatcher improve`, "dispatcher improve brief x --to agent/b - <<'BRIEF'\nhello $x `y`\nBRIEF",
+		`gh pr view 12 --json title`, `gh pr view`, `cmem routine-result ok`,
+		`cat a.md`, `cat ` + read + `/a.md`, `cat "` + read + `/sub/b.md"`, `sed -n '1,20p' a.md`, `sed -n 5p a.md`, `sed -n '$p' a.md`,
+		`nl -ba a.md | sed -n '1,5p'`, `head -n 50 a.md`, `head -20 a.md sub/b.md`, `tail -20 a.md`, `wc -l a.md sub/b.md`,
+		`ls`, `ls -la ` + read, `ls sub`, `ls -R`, `ls in`, `cat in/b.md`, `grep -rn foo .`, `grep -n foo a.md`, `grep -e foo -e bar a.md`,
+		`grep -rn --include='*.md' foo ` + read, `rg -n foo ` + read, `rg --files ` + read, `rg -n -g '*.md' foo`, `find ` + read + ` -name '*.md'`,
+		`find . -type f -maxdepth 2 -print`, `find sub -name 'b*' -o -name 'c*'`, `sort a.md | uniq -c`, `cut -d: -f1 a.md`, `stat a.md`,
+		`tr a-z A-Z < a.md`, `cd ` + read + ` && ls sub`, `pwd`, `echo done`, `printf '%s\n' a b`, `true && echo ok`, `basename a.md`,
+		`cmem recall x | sort | uniq -c | sort -rn | head`, `cat a.md | wc -l`, `cat - < a.md`, `cmem note -- -x`,
+	}
+	for _, line := range allowed {
+		if why := p.Decide("Bash", bash(line), read, home); why != "" {
+			t.Errorf("%q was refused under a map that allows it: %s", line, why)
+		}
+	}
+	// A deny rule of the entry's is held beside it.
+	if why := p.Decide("Bash", bash(`git push`), read, home); !strings.Contains(why, "") || why == "" {
+		t.Error("git push was let through")
+	}
+	// The words a refusal says: what it may do.
+	why := p.Decide("Bash", bash(`cat /etc/passwd`), read, home)
+	for _, want := range []string{"/etc/passwd is outside " + read, "it may run cmem routine-result, cmem, dispatcher improve, gh pr view with any arguments", "read the files under " + read} {
+		if !strings.Contains(why, want) {
+			t.Errorf("the refusal does not say %q: %s", want, why)
+		}
+	}
+	// From a call's directory outside, a relative path is outside.
+	if why := p.Decide("Bash", bash(`cat a.md`), outside, home); why == "" {
+		t.Error("a relative path from a directory outside was let through")
+	}
+	// Codex's command given as its words.
+	argv := func(a ...string) json.RawMessage { raw, _ := json.Marshal(map[string]any{"command": a}); return raw }
+	if why := p.Decide("Bash", argv("bash", "-lc", "cmem recall x | head"), read, home); why != "" {
+		t.Errorf("a line given to bash -lc as words was refused: %s", why)
+	}
+	for _, a := range [][]string{{"bash", "-lc", "cat /etc/passwd"}, {"cat", "/etc/passwd"}, {"bash", "-c", "x", "y"}, {"python3", "-c", "1"}} {
+		if why := p.Decide("Bash", argv(a...), read, home); why == "" {
+			t.Errorf("the words %q were let through", a)
+		}
+	}
+}
+
+// M8: slice C4: Codex's other tools under a map: the patch tool only
+// inside the directories it may write, the viewer inside those it may
+// read, an MCP tool only by name, and Codex's subagents, fetching, MCP
+// resources and image generation refused.
+func TestM8ARestrictedEntrysOtherToolsAreHeldToWhatItNames(t *testing.T) {
+	read, write, outside, p := restrictedTree(t)
+	patch := func(files ...string) json.RawMessage {
+		var b strings.Builder
+		b.WriteString("*** Begin Patch\n")
+		for _, f := range files {
+			fmt.Fprintf(&b, "*** Add File: %s\n+x\n", f)
+		}
+		b.WriteString("*** End Patch")
+		raw, _ := json.Marshal(map[string]string{"command": b.String()})
+		return raw
+	}
+	view := func(f string) json.RawMessage { raw, _ := json.Marshal(map[string]string{"path": f}); return raw }
+	home := outside
+	for _, c := range []struct {
+		tool    string
+		input   json.RawMessage
+		dir     string
+		allowed bool
+	}{
+		{"apply_patch", patch(write + "/x.md"), read, true},
+		{"apply_patch", patch("x.md"), write, true},
+		{"apply_patch", patch(write+"/x.md", outside+"/y"), read, false},
+		{"apply_patch", patch("x.md"), read, false},
+		{"apply_patch", patch(write + "/../outside/y"), read, false},
+		{"apply_patch", json.RawMessage(`{"command":"nothing"}`), write, false},
+		{"view_image", view(read + "/a.md"), outside, true},
+		{"view_image", view(outside + "/secret"), read, false},
+		{"view_image", view("out/secret"), read, false},
+		{"mcp__tracker__get_issue", json.RawMessage(`{}`), read, true},
+		{"mcp__tracker__create_issue", json.RawMessage(`{}`), read, false},
+		{"mcp__other__get_issue", json.RawMessage(`{}`), read, false},
+		{"mcp__tracker_0123456789ab__get_issue", json.RawMessage(`{}`), read, false},
+		{"multi_agent_v1__spawn_agent", json.RawMessage(`{}`), read, false},
+		{"list_mcp_resources", json.RawMessage(`{}`), read, false},
+		{"read_mcp_resource", json.RawMessage(`{"server":"tracker","uri":"x"}`), read, false},
+		{"image_gen__imagegen", json.RawMessage(`{}`), read, false},
+		{"web_fetch", json.RawMessage(`{}`), read, false},
+		{"update_plan", json.RawMessage(`{}`), read, true},
+		{"goals__get_goal", json.RawMessage(`{}`), read, true},
+		{"list_agent_models", json.RawMessage(`{}`), read, true},
+		{"no_such_tool", json.RawMessage(`{}`), read, false},
+	} {
+		why := p.Decide(c.tool, c.input, c.dir, home)
+		if (why == "") != c.allowed {
+			t.Errorf("%s %s from %s: allowed %v, said %q", c.tool, c.input, c.dir, c.allowed, why)
+		}
+	}
+	// With no directory to write, the patch tool is refused whole.
+	none := permitOf(t, `{"restricted":{"memory":true}}`)
+	if why := none.Decide("apply_patch", patch(read+"/x"), read, home); why == "" {
+		t.Error("a patch was let through for an entry that may write nothing")
+	}
+}
+
+// M8: slice C4: tools: memory (not a map): the memory command, and the
+// dispatcher's client only where the pod can message; nothing to read.
+func TestM8ToolsMemoryOnCodexIsTheMemoryCommandAndMessagesAlone(t *testing.T) {
+	read, _, _, _ := restrictedTree(t)
+	quiet := permitOf(t, `{"restricted":{"memory":true}}`)
+	talks := permitOf(t, `{"restricted":{"memory":true,"messages":true}}`)
+	for _, c := range []struct {
+		p    *Permit
+		line string
+		ok   bool
+	}{
+		{quiet, `cmem recall x`, true}, {quiet, `dispatcher send owner hi`, false}, {quiet, `cat a.md`, false},
+		{talks, `dispatcher send owner hi`, true}, {talks, `dispatcher peers | head -3`, true}, {talks, `ls`, false},
+		{talks, `dispatcher slot run -- id`, false}, {talks, `dispatcher run --detach -- id`, false}, {talks, `dispatcher`, false},
+		{quiet, `cat "~/x"`, false}, {quiet, `cmem note ~ "~"`, true},
+	} {
+		if why := c.p.Decide("Bash", bash(c.line), read, "/home/x"); (why == "") != c.ok {
+			t.Errorf("%q: allowed %v, said %q", c.line, c.ok, why)
+		}
+	}
+	if !strings.Contains(talks.LimitsText(), "`cmem routine-result`, `cmem`, `dispatcher peers`, `dispatcher send`") || quiet.LimitsText() == "" {
+		t.Errorf("the limits do not say what it may run: %s", talks.LimitsText())
+	}
+	if (&Permit{}).LimitsText() != "" || permitOf(t, `{"deny":["WebFetch"]}`).LimitsText() != "" {
+		t.Error("a pod that is not restricted is told limits")
+	}
+}
+
+// M8: slice C4: an allowance the hook cannot hold is refused, so that the
+// hook refuses every call and the chart's slip is seen.
+func TestM8AnAllowanceTheHookCannotHoldIsRefused(t *testing.T) {
+	for _, rules := range []string{
+		`{"restricted":{"run":["bash x"]}}`, `{"restricted":{"run":["rm"]}}`, `{"restricted":{"commands":["gh pr view --web"]}}`,
+		`{"restricted":{"run":["Dispatcher improve"]}}`, `{"restricted":{"read":["etc/agent"]}}`, `{"restricted":{"write":["w"]}}`,
+		`{"restricted":{"mcp":["mcp__s__*"]}}`, `{"restricted":{"mcp":["get_issue"]}}`, `{"restricted":{"mcp":["mcp__s"]}}`,
+		`{"restricted":{"memory":true,"other":1}}`,
+	} {
+		if _, err := ReadPermit([]byte(rules)); err == nil {
+			t.Errorf("the allowance %s was read", rules)
+		}
+	}
+}
+
+// M8: slice C4: a path is followed as the kernel follows it: a link where
+// it stands, .. after it, and not through /proc.
+func TestM8APathIsFollowedAsTheKernelFollowsIt(t *testing.T) {
+	read, _, outside, _ := restrictedTree(t)
+	for _, c := range []struct {
+		in, want string
+		ok       bool
+	}{
+		{read + "/a.md", read + "/a.md", true},
+		{read + "/in/b.md", read + "/sub/b.md", true},
+		{read + "/in/../a.md", read + "/a.md", true},
+		{outside + "/down/../a.md", read + "/a.md", true},
+		{read + "/out/../read/a.md", filepath.Dir(read) + "/read/a.md", true},
+		{read + "/none/x", read + "/none/x", true},
+		{read + "/none/../x", "", false},
+		{"/proc/self/root/etc", "", false},
+		{"/dev/fd/0", "", false},
+		{"rel", "", false},
+	} {
+		got, ok := physicalPath(c.in)
+		if ok != c.ok || (ok && got != c.want) {
+			t.Errorf("%s: %q %v, want %q %v", c.in, got, ok, c.want, c.ok)
+		}
+	}
+}
