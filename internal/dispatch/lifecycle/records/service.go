@@ -1862,6 +1862,44 @@ type Seen struct {
 	Last     time.Time `json:"last"`
 	Prompt   int64     `json:"prompt,omitempty"`
 	Weighted int64     `json:"weighted,omitempty"`
+	// Conversations are, by a conversation the harness chose its id for
+	// (Codex's), its last request and that request's prompt: the one that
+	// is the session's record's Conversation is its main conversation,
+	// taken as Last and Prompt are (ADR 0148, decision 8); the others (a
+	// subagent's, a nested Codex's) are not.
+	Conversations map[string]SeenAt `json:"conversations,omitempty"`
+}
+
+// latest is the last answer the meter saw of the session in the record,
+// of whatever conversation: when the use it weighs was spent, near enough
+// to tell a follow-up's from before it.
+func (v Seen) latest() time.Time {
+	last := v.Last
+	for _, c := range v.Conversations {
+		if c.Last.After(last) {
+			last = c.Last
+		}
+	}
+	return last
+}
+
+// SeenAt is a conversation's last request in a meter record, and its
+// prompt.
+type SeenAt struct {
+	Last   time.Time `json:"last"`
+	Prompt int64     `json:"prompt,omitempty"`
+}
+
+// main is the last request of the session's main conversation the
+// meter saw and its prompt: the session's own id's (the first harness's),
+// or the conversation's on its record (Codex's), whichever is later. A
+// conversation not yet on record is not main.
+func (v Seen) main(conversation string) (time.Time, int64) {
+	last, prompt := v.Last, v.Prompt
+	if c, ok := v.Conversations[conversation]; ok && conversation != "" && c.Last.After(last) {
+		last, prompt = c.Last, c.Prompt
+	}
+	return last, prompt
 }
 
 // Observe takes what the meter saw of sessions into their records and
@@ -1895,8 +1933,8 @@ func (s *Service) Observe(ctx context.Context, seen map[string]Seen) error {
 				}
 				ss.ObservedSeq = v.Seq
 			}
-			if v.Last.After(ss.LastRequest) {
-				ss.LastRequest, ss.PromptTokens = v.Last.UTC(), v.Prompt
+			if last, prompt := v.main(ss.Conversation); last.After(ss.LastRequest) {
+				ss.LastRequest, ss.PromptTokens = last.UTC(), prompt
 			}
 			ss.Usage += v.Weighted
 			ss.Changed = tx.Now()
@@ -1909,7 +1947,7 @@ func (s *Service) Observe(ctx context.Context, seen map[string]Seen) error {
 				// asker's task, or to no open tree (ADR 0101).
 				followUp := false
 				if ok && Finished(t.State) {
-					if followUp, err = chargeFollowUp(tx, &ss, &t, v.Last, v.Weighted); err != nil {
+					if followUp, err = chargeFollowUp(tx, &ss, &t, v.latest(), v.Weighted); err != nil {
 						return err
 					}
 				}

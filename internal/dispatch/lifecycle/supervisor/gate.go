@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"carman/internal/dispatch/lifecycle/runner"
+	"carman/internal/harness"
 )
 
 func contextBackground() context.Context { return context.Background() }
@@ -115,41 +116,79 @@ func short(cmd string) string {
 	return cmd
 }
 
-// whatRuns finds what runs, the harness being pid harness and the
-// supervisor self; registered are the registered commands' groups.
-func whatRuns(procs map[int]Proc, self, harness int, registered map[int]bool, transcript string) Running {
+// procEnviron is a process's environment as /proc says it (NUL-separated),
+// under procRoot.
+func procEnviron(pid int) []byte {
+	b, _ := os.ReadFile(filepath.Join(procRoot, strconv.Itoa(pid), "environ"))
+	return b
+}
+
+// whatRuns finds what runs, the harness (of kind k) being pid harness and
+// the supervisor self; registered are the registered commands' groups.
+func whatRuns(procs map[int]Proc, self, harnessPID int, registered map[int]bool, transcript string, k harness.Kind) Running {
 	var r Running
 	children := map[int][]int{}
 	for pid, p := range procs {
 		children[p.PPID] = append(children[p.PPID], pid)
 	}
+	// A shell of the harness's: on the first harness, by the snapshot its
+	// command line sources; on Codex, by the variable Codex gives the
+	// commands of its tool calls alone (ADR 0148, decision 7), its hooks
+	// and its code-mode host being its children too.
+	shell := func(p Proc) bool { return strings.Contains(p.Cmd, shellMark) }
+	if k == harness.Codex {
+		shell = func(p Proc) bool { return harness.CodexShell(procEnviron(p.PID)) }
+	}
 	// Background shells: the harness's shells still there once its turn
 	// has ended; the top of each.
-	if harness > 0 {
+	if harnessPID > 0 {
 		var walk func(pid int)
 		walk = func(pid int) {
 			for _, c := range children[pid] {
-				if strings.Contains(procs[c].Cmd, shellMark) {
+				if shell(procs[c]) {
 					r.Shells = append(r.Shells, procs[c])
 					continue
 				}
 				walk(c)
 			}
 		}
-		walk(harness)
+		walk(harnessPID)
 	}
 	// Strays: the supervisor's children it did not start.
 	for _, c := range children[self] {
 		p := procs[c]
-		if c == harness || registered[p.PGID] || registered[c] {
+		if c == harnessPID || registered[p.PGID] || registered[c] {
 			continue
 		}
 		r.Strays = append(r.Strays, p)
 	}
 	sort.Slice(r.Shells, func(i, j int) bool { return r.Shells[i].PID < r.Shells[j].PID })
 	sort.Slice(r.Strays, func(i, j int) bool { return r.Strays[i].PID < r.Strays[j].PID })
-	r.Subagents = inFlight(transcript)
+	if k == harness.Codex {
+		r.Subagents = codexInFlight(transcript)
+	} else {
+		r.Subagents = inFlight(transcript)
+	}
 	return r
+}
+
+// codexInFlight are the subagents a Codex conversation's file says began
+// and does not say ended (the seam's reading), each in words.
+func codexInFlight(transcript string) []string {
+	if transcript == "" {
+		return nil
+	}
+	f, err := os.Open(transcript)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	as, _ := harness.CodexSubagentsInFlight(f)
+	var out []string
+	for _, a := range as {
+		out = append(out, a.Words())
+	}
+	return out
 }
 
 var taskID = regexp.MustCompile(`<task-id>([^<]+)</task-id>`)
@@ -214,14 +253,15 @@ func inFlight(transcript string) []string {
 // and is ended the second.
 func (s *Supervisor) check(transcript string) Response {
 	s.mu.Lock()
-	harness := s.harness
+	pid := s.harness
 	s.mu.Unlock()
 	procs := listProcs()
 	own := s.cmds.pids()
 	for _, pid := range s.ownProcs() {
 		own[pid] = true // the tmux of the harness at a person's terminal
 	}
-	run := whatRuns(procs, os.Getpid(), harness, own, transcript)
+	kind := s.kind()
+	run := whatRuns(procs, os.Getpid(), pid, own, transcript, kind)
 	s.gate.mu.Lock()
 	defer s.gate.mu.Unlock()
 	if run.empty() {
@@ -244,7 +284,12 @@ func (s *Supervisor) check(transcript string) Response {
 	s.logf("ended at the second refusal: %s", strings.Join(what, "; "))
 	reason := "Ended at the second refusal: " + strings.Join(what, "; ") + "."
 	if len(run.Subagents) > 0 {
-		reason += " The subagents end with the harness, when the turn is over."
+		if kind == harness.Codex {
+			// They run inside the codex process, which ends them as it exits.
+			reason += " The subagents end with `codex exec`, when the turn is over."
+		} else {
+			reason += " The subagents end with the harness, when the turn is over."
+		}
 	}
 	return Response{Reason: reason}
 }

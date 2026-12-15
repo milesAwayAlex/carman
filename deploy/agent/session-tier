@@ -13,7 +13,8 @@
 #   session-tier archive-reduce             its second, in a pod with no credential or network:
 #                                           reduce what was fetched to the transcripts and
 #                                           the work not pushed (not the files a repository
-#                                           ignores: ignored.tsv lists them)
+#                                           ignores: ignored.tsv lists them); of a Codex
+#                                           home, its conversations and the sessions' marks
 #   session-tier archive SESSION FROM TO    its last: add the record, keep what was reduced
 #                                           as the copy TO, read it back, and forget the
 #                                           session's other copies
@@ -87,7 +88,7 @@
 # process on the same host gone), and says so when it removed any.
 set -eu
 started="$(date +%s)"
-usage() { sed -n '5,23p' "$0" >&2; exit 2; }
+usage() { sed -n '5,24p' "$0" >&2; exit 2; }
 case "${1:-}" in
 copy | restore | archive | archive-fetch) [ $# -eq 4 ] || usage ;;
 forget) [ $# -eq 3 ] || usage ;;
@@ -189,6 +190,11 @@ done
 exclude=""
 for n in ${SESSION_COLD_EXCLUDE:-}; do
     case "$n" in . | .. | *[!A-Za-z0-9._@+-]*) fail "SESSION_COLD_EXCLUDE names other than directory names: $n" ;; esac
+    # Not a directory that holds a harness's conversations, at any depth:
+    # the transcripts (projects, .claude), a Codex home (codex, .codex) and
+    # its conversations (sessions, archived_sessions).
+    case "$n" in projects | .claude | codex | .codex | sessions | archived_sessions)
+        fail "SESSION_COLD_EXCLUDE names $n, which holds a harness's conversations: a cold copy keeps them" ;; esac
     exclude="${exclude:+$exclude }$n"
 done
 lock_wait="${BACKUP_RETRY_LOCK:-20m}"
@@ -618,7 +624,8 @@ cut_forgot() {  # LIST
 }
 
 # Reduces a whole copy (WHOLE, as the volume was) to its archive (ARCHIVE):
-# the transcripts, and all the session's own work that is on no remote. A
+# the transcripts (of a Codex home, its conversations and the sessions'
+# marks only), and all the session's own work that is on no remote. A
 # repository with commits on no remote (on any branch, tag or a detached
 # HEAD), changes, untracked files or a stash is kept as a bundle of all its
 # refs and HEAD, a patch of its changes and a tar of its untracked files; a
@@ -728,15 +735,26 @@ for d, dirs, files in os.walk(whole):
         tame_dir(d)
         if "commondir" in files and common_dir(d):
             tame_dir(common_dir(d))
-transcripts, repos, loose = [], [], []
+transcripts, repos, loose, codex_homes = [], [], [], []
 for d, dirs, files in os.walk(whole):
     rel = os.path.relpath(d, whole)
     if rel == "projects" or rel.endswith("/.claude/projects"):
         transcripts.append(rel)
         dirs[:] = []
         continue
+    # A repository first: one cloned as codex/ (or .codex) is work, not
+    # Codex's home.
     if ".git" in dirs or ".git" in files:
         repos.append(rel)
+        dirs[:] = []
+        continue
+    # A Codex home: the platform's codex/ at the top, or a .codex that has
+    # what a home has (its conversations, a session's mark, a sign-in); a
+    # project's own .codex (its config, skills) is loose files.
+    if rel == "codex" or (os.path.basename(rel) == ".codex" and (
+            {"sessions", "archived_sessions"} & set(dirs) or "auth.json" in files
+            or any(f.startswith("carman-session-") for f in files))):
+        codex_homes.append(rel)
         dirs[:] = []
         continue
     for n in files + [x for x in dirs if os.path.islink(os.path.join(d, x))]:
@@ -745,6 +763,27 @@ for d, dirs, files in os.walk(whole):
 for t in transcripts:
     copy(t)
 said, kept_tsv, ignored_tsv, pushed_tsv = [], [], [], []
+# A Codex home (ADR 0148, decision 5): a session's CODEX_HOME, codex/ at
+# the volume's top, or a home's .codex. Its conversations (sessions/, and
+# archived_sessions/ where Codex moved one) and the marks that name each
+# session's (carman-session-SESSION) are kept; not its sign-in (a
+# placeholder), the configuration a start lays out again, its state
+# databases (rebuilt from the conversations: a conversation is resumed
+# from its file alone), logs, caches or temporary files.
+for h in codex_homes:
+    conversations = marks = 0
+    for name in sorted(os.listdir(os.path.join(whole, h))):
+        p = os.path.join(whole, h, name)
+        if os.path.islink(p):
+            continue
+        if name in ("sessions", "archived_sessions") and os.path.isdir(p):
+            copy(os.path.join(h, name))
+            conversations += sum(1 for _, _, fs in os.walk(p) for f in fs if f.startswith("rollout-"))
+        elif name.startswith("carman-session-") and not name.endswith(".new") and os.path.isfile(p):
+            copy(os.path.join(h, name))
+            marks += 1
+    kept_tsv.append("%s\tCodex's conversations (%d) and session marks (%d); not its sign-in, configuration, state, logs or caches" % (h, conversations, marks))
+    said.append("%s(codex: %d conversations, %d marks)" % (h, conversations, marks))
 def nested(top):
     """The repositories under a directory, not looking inside one found."""
     found = []

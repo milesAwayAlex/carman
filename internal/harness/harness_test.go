@@ -51,7 +51,7 @@ func TestM8AnEffortIsCheckedAgainstItsHarness(t *testing.T) {
 // with its reason and the slice that takes it off; nothing is refused on
 // the first harness.
 func TestM8EachKindOfStartNotBuiltIsRefusedWithItsReason(t *testing.T) {
-	want := []Start{TaskSession, DenyRule, Restricted, RestrictedRoutine, Across, Standing, Attended, Plugins, Auto, AsksPerson}
+	want := []Start{DenyRule, Restricted, RestrictedRoutine, Across, Standing, Attended, Plugins, Auto, AsksPerson}
 	l := List()
 	if len(l) != len(want) {
 		t.Fatalf("the list has %d rows, the ADR's table %d", len(l), len(want))
@@ -183,16 +183,16 @@ func TestM8TheModesStartIsWhatModeRefusesBy(t *testing.T) {
 // (harness.trying, DISPATCHER_HARNESS_TRYING) starts it; every other row
 // still refuses, and nothing else is told so.
 func TestM8ATrialTriesAKindOfStartNotBuilt(t *testing.T) {
-	t.Setenv(TryingEnv, " task-session ,")
-	if err := Refused(Codex, TaskSession); err != nil {
+	t.Setenv(TryingEnv, " standing ,")
+	if err := Refused(Codex, Standing); err != nil {
 		t.Fatalf("a kind tried is refused: %v", err)
 	}
 	var r *Refusal
-	if err := Refused(Codex, TaskSession, Attended); !errors.As(err, &r) || r.Start != Attended {
+	if err := Refused(Codex, Standing, Attended); !errors.As(err, &r) || r.Start != Attended {
 		t.Fatalf("the kinds not tried: %v", err)
 	}
 	t.Setenv(TryingEnv, "")
-	if err := Refused(Codex, TaskSession); err == nil {
+	if err := Refused(Codex, Standing); err == nil {
 		t.Fatal("refused no more once nothing is tried")
 	}
 }

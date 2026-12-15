@@ -280,9 +280,15 @@ type Session struct {
 	Profile  Profile `json:"profile"`
 	// Conversation is its harness's id for its conversation where the
 	// harness chose it (Codex: ADR 0148, decision 8), kept as first seen
-	// and never changed; empty where it is the session's own id (the first
-	// harness's) or not yet known.
+	// and never changed but in one case: a follow-up that resumes the
+	// session from forgotten (nothing of its volume kept) clears it, and
+	// the follow-up begins another. Empty where it is the session's own id
+	// (the first harness's) or not yet known.
 	Conversation string `json:"conversation,omitempty"`
+	// FirstPod is when its first pod started: a conversation its harness
+	// began is no older (a pod's recovery of one it did not keep looks
+	// no further back, ADR 0148, decision 8).
+	FirstPod time.Time `json:"first_pod,omitzero"`
 	Volume       string `json:"volume,omitempty"`
 	// Pod is the pod that runs it now, as its runner last heard; empty
 	// when none does. Only that pod reports on it.
@@ -291,6 +297,11 @@ type Session struct {
 	// which it went on without (ADR 0118): plugins (or their
 	// marketplaces), and settings files of the harness's that did not load.
 	Missing []string `json:"missing,omitempty"`
+	// ReleasedTier is, where its latest pod's harness runs in bypass by
+	// its entry's release of the session's tier (permissionModeFor,
+	// on Codex for an entry in auto; ADR 0148, decision 9), that tier, as
+	// the pod said at its start; empty where the mode is the entry's own.
+	ReleasedTier string `json:"released_tier,omitempty"`
 	// PodKind is what that pod was started for (start, a wake, attach,
 	// compact), as it said.
 	PodKind string `json:"pod_kind,omitempty"`

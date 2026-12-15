@@ -170,6 +170,53 @@ func TestR10M8CodexTurn(t *testing.T) {
 	}
 }
 
+// TestR10M8CodexTurnSaysItsConversation (ADR 0148, decision 8): a Codex
+// session's requests name Codex's own ids, never the dispatcher's
+// session: Session-Id the root thread's, which its subagents' requests
+// name too, and Thread-Id each thread's own. The record counts their use
+// to the pod's session and says, by thread (by Session-Id where a request
+// names no thread), each one's last answer and prompt, its main one's and
+// a subagent's apart, and none as the session's own main answer.
+func TestR10M8CodexTurnSaysItsConversation(t *testing.T) {
+	got := make(chan codexSeen, 8)
+	ledger := &Ledger{Idle: time.Minute, Longest: time.Hour}
+	front := codexFor(t, plan(t, got), ledger, nil)
+	const main, sub, other = "019b2c3d-0000-7000-8000-0000000000aa", "019b2c3d-0000-7000-8000-0000000000bb", "019b2c3d-0000-7000-8000-0000000000cc"
+	for _, h := range []map[string]string{
+		{"Session-Id": main, "Thread-Id": main},
+		{"Session-Id": main, "Thread-Id": sub, "X-Openai-Subagent": "collab_spawn"},
+		{"Session-Id": other},
+	} {
+		if code, _, body := codexAsk(t, front, http.MethodPost, "/backend-api/codex/responses", "10.0.0.1", h, codexTurnJSON); code != 200 {
+			t.Fatalf("the turn: %d %s", code, body)
+		}
+		<-got
+	}
+	var mine *Record
+	for _, r := range ledger.Due(true) {
+		if r.Agent == "worker" && r.Model == "gpt-5.5" {
+			mine = &r
+		}
+	}
+	if mine == nil {
+		t.Fatal("no record")
+	}
+	seen := mine.Seen["0193b0a0-0000-7000-8000-000000000001"]
+	if seen == nil || !seen.Last.IsZero() || seen.Weighted != 1500 || len(seen.Conversations) != 3 {
+		t.Fatalf("the session's seen: %+v", seen)
+	}
+	for _, conv := range []string{main, sub, other} {
+		if c := seen.Conversations[conv]; c == nil || c.Last.IsZero() || c.Prompt != 1200 {
+			t.Errorf("%s: %+v", conv, c)
+		}
+	}
+	// The record as the log carries it.
+	b, _ := json.Marshal(mine)
+	if !strings.Contains(string(b), `"conversations":{"`+main) && !strings.Contains(string(b), `"conversations":{"`+sub) {
+		t.Errorf("the record's JSON: %s", b)
+	}
+}
+
 // TestR10M8CodexRefusals: what the meter refuses at the plan's host, each
 // with a 403 whose code Codex takes as final and whose message it shows:
 // a pod that is no agent's, a path not passed (and a path's other

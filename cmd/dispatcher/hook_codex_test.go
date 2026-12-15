@@ -399,8 +399,8 @@ func TestR2ACommandOfACodexSessionKnowsItsSession(t *testing.T) {
 }
 
 // TestR2TheImageRunsTheDispatchersHookOnCodex: the image's managed hooks
-// (deploy/agent/codex-hooks.json) run `dispatcher hook codex` at the five
-// events it answers: after every tool call (no matcher), with nothing it
+// (deploy/agent/codex-hooks.json) run `dispatcher hook codex` at the six
+// events it answers (PostCompact since slice B3b): after every tool call (no matcher), with nothing it
 // adds cut (additionalContextLimit 0: a message is never shortened), and
 // at SessionEnd within the three seconds Codex allows there; and the
 // image's managed settings keep the start's variable out of the commands
@@ -447,13 +447,13 @@ func TestR2TheImageRunsTheDispatchersHookOnCodex(t *testing.T) {
 				if limit := map[bool]int{true: 3, false: 5}[event == "SessionEnd"]; h.Timeout < limit {
 					t.Errorf("%s: a timeout of %ds, under the %ds the hook's own deadline needs", event, h.Timeout, limit)
 				}
-				if event != "Stop" && event != "SessionEnd" && (h.Limit == nil || *h.Limit != 0) {
+				if event != "Stop" && event != "SessionEnd" && event != "PostCompact" && (h.Limit == nil || *h.Limit != 0) {
 					t.Errorf("%s: what the hook adds may be cut (additionalContextLimit not 0)", event)
 				}
 			}
 		}
 	}
-	for _, event := range []string{"SessionStart", "UserPromptSubmit", "PostToolUse", "Stop", "SessionEnd"} {
+	for _, event := range []string{"SessionStart", "UserPromptSubmit", "PostToolUse", "Stop", "PostCompact", "SessionEnd"} {
 		if !found[event] {
 			t.Errorf("the image's hooks do not run the dispatcher's at %s", event)
 		}

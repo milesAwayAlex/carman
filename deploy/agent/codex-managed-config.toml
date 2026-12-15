@@ -41,6 +41,12 @@ tool_suggest = false
 # platform's.
 daemon_auto_start = false
 daemon_updates = false
+# Subagents of the first form (multi_agent v1), whose begin and end the
+# gate at a turn's Stop reads from the conversation's file (slice B3b):
+# the second form is not switched on by a home or a command line. A
+# model's catalog entry may still name it, which the gate does not read
+# (its second refusal lets the turn end).
+multi_agent_v2 = false
 # Requests sent whole, not compressed with zstd, so that the proxy's meter
 # and the stand-in read them as they read the first API's.
 enable_request_compression = false

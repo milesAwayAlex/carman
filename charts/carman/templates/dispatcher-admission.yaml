@@ -352,8 +352,8 @@ spec:
         variables.containers.all(c, (!has(c.volumeDevices) || c.volumeDevices.all(d, !(d.name in variables.workVolumes))) &&
           (!has(c.volumeMounts) || c.volumeMounts.all(m,
           !(m.name in variables.workVolumes) || (!has(m.subPathExpr) && has(m.subPath) &&
-            (m.subPath == "work" || (m.subPath == ".claude/projects" && has(m.readOnly) && m.readOnly))))))
-      messageExpression: '"the dispatcher''s session Job " + object.metadata.name + " mounts a standing agent''s home other than as its work tree, or its transcripts read-only"'
+            (m.subPath == "work" || ((m.subPath == ".claude/projects" || m.subPath == ".codex/sessions") && has(m.readOnly) && m.readOnly))))))
+      messageExpression: '"the dispatcher''s session Job " + object.metadata.name + " mounts a standing agent''s home other than as its work tree, or its transcripts and Codex''s conversations read-only"'
     - expression: >-
         variables.kind == "session" || variables.homeVolumes.size() == 0 ||
         variables.containers.all(c, (!has(c.volumeDevices) || c.volumeDevices.all(d, !(d.name in variables.homeVolumes))) &&

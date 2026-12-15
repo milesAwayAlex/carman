@@ -100,8 +100,7 @@ func (e *Exec) codexTurn(ctx context.Context, t Turn) (TurnResult, error) {
 	// its commands, so that a Codex one of them starts is a session of its
 	// own (ADR 0148, decision 7). Codex says a limit's reset in its zone:
 	// UTC (harness.CodexEnv).
-	c.Env = append(append(os.Environ(), harness.CodexEnv...), "DISPATCHER_SESSION_NAME="+t.Name, "CODEX_HOME="+home,
-		"DISPATCHER_HOOK_SESSION="+t.Session, "DISPATCHER_SESSION="+t.Session)
+	c.Env = e.codexEnv(t)
 	c.Stdin = strings.NewReader(t.Prompt)
 	pr, pw := io.Pipe()
 	c.Stdout, c.Stderr = io.MultiWriter(out, pw), errs
@@ -225,7 +224,7 @@ func (s *Supervisor) learnConversation(ctx context.Context, id, how string) {
 	s.mu.Unlock()
 	switch {
 	case known == "":
-		if err := writeMark(s.codexHome(), s.Session, id); err != nil {
+		if err := harness.WriteCodexMark(s.codexHome(), s.Session, id); err != nil {
 			s.logf("the session's conversation %s is not marked on the volume: %v", id, err)
 		}
 		s.logf("the session's conversation is %s (%s)", id, how)
@@ -247,50 +246,22 @@ func (s *Supervisor) codexHome() string {
 	return filepath.Join(s.Dir, "codex")
 }
 
-// markPrefix names the marks of the sessions whose conversations a CODEX_HOME
-// holds: a volume that passed to the session that took a task over holds the
-// conversation of the session before it too.
-const markPrefix = "carman-session-"
-
-func writeMark(home, session, id string) error {
-	if err := os.MkdirAll(home, 0o750); err != nil {
-		return err
+// learnRoutineConversation keeps, after a routine run as the session's
+// first turn, the conversation cmem routine marked the session's under its
+// CODEX_HOME (the last attempt's), where its file is there; none where no
+// attempt began one.
+func (s *Supervisor) learnRoutineConversation(ctx context.Context) {
+	home := s.codexHome()
+	id := harness.CodexMarks(home)[s.Session]
+	if id == "" {
+		s.logf("the routine's run marked no conversation under %s: the session's next turn begins one", home)
+		return
 	}
-	p := filepath.Join(home, markPrefix+session)
-	tmp := p + ".new"
-	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o640)
-	if err != nil {
-		return err
+	if f, err := harness.FindCodexConversation(home, id); err != nil || f.File == "" {
+		s.logf("the routine's run marked %s under %s, which has no conversation file: not taken", id, home)
+		return
 	}
-	_, err = f.WriteString(id + "\n")
-	if err == nil {
-		err = f.Sync()
-	}
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	if err != nil {
-		return err
-	}
-	return os.Rename(tmp, p)
-}
-
-// marks are the conversations the CODEX_HOME's marks name, by session.
-func marks(home string) map[string]string {
-	out := map[string]string{}
-	found, _ := filepath.Glob(filepath.Join(home, markPrefix+"*"))
-	for _, p := range found {
-		name := strings.TrimPrefix(filepath.Base(p), markPrefix)
-		if strings.HasSuffix(name, ".new") {
-			continue
-		}
-		if b, err := os.ReadFile(p); err == nil {
-			if id := strings.TrimSpace(string(b)); id != "" {
-				out[name] = id
-			}
-		}
-	}
-	return out
+	s.learnConversation(ctx, id, "begun by the routine's run (cmem routine)")
 }
 
 // recoverConversation finds, for a session on Codex whose record keeps no
@@ -302,7 +273,7 @@ func marks(home string) map[string]string {
 // conversations of the session before it).
 func (s *Supervisor) recoverConversation(ctx context.Context) {
 	home := s.codexHome()
-	ms := marks(home)
+	ms := harness.CodexMarks(home)
 	if id := ms[s.Session]; id != "" {
 		if f, err := harness.FindCodexConversation(home, id); err == nil && f.File != "" {
 			s.learnConversation(ctx, id, "found again by its mark under "+home)
@@ -317,8 +288,11 @@ func (s *Supervisor) recoverConversation(ctx context.Context) {
 			others[id] = true
 		}
 	}
-	var after time.Time
-	if h, ok := handoverTo(s.reply.Task, s.Session); ok {
+	// Begun in a pod of this session: after its first pod started (by
+	// then the pod of the session before had ended, the volume's lock),
+	// else, on a record from before that was kept, after the hand-over.
+	after := s.reply.FirstPod
+	if h, ok := handoverTo(s.reply.Task, s.Session); ok && h.At.After(after) {
 		after = h.At
 	}
 	id, err := harness.CodexRecover(home, func(id string, began time.Time) bool {

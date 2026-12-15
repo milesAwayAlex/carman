@@ -32,6 +32,9 @@ type Exec struct {
 	// Kind is the harness the session is on (its profile's, as the Job
 	// carried it): the first harness where empty (ADR 0148).
 	Kind harness.Kind
+	// CompactWithin bounds a compaction without a turn (Codex's, through
+	// its app-server); the seam's bound where zero.
+	CompactWithin time.Duration
 
 	// term is the harness it has open at a person's terminal.
 	term tmuxState
@@ -256,6 +259,15 @@ func (e *Exec) Routine(ctx context.Context, t Turn, routine string) (TurnResult,
 	}
 	c.Env = append(env, "DISPATCHER_SESSION_NAME="+t.Name, "DISPATCHER_SESSION="+t.Session,
 		"CMEM_ROUTINE_SESSION="+t.Session, "CMEM_ROUTINE_REPORT="+report)
+	if t.Harness != "" {
+		// The session's harness, whose conversation the routine's is: a
+		// rung on another is refused (cmem routine). On Codex, its home is
+		// the session's, where cmem routine marks the conversation it began.
+		c.Env = append(c.Env, "CMEM_ROUTINE_SESSION_HARNESS="+string(t.Harness))
+		if t.Harness == harness.Codex {
+			c.Env = append(c.Env, "CODEX_HOME="+e.codexHome())
+		}
+	}
 	carry := filepath.Join(e.Dir, "routine-carry.md")
 	_ = os.Remove(carry)
 	if strings.TrimSpace(t.Prompt) != "" {

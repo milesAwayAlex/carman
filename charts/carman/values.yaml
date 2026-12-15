@@ -523,7 +523,7 @@ tiers:
   hard: {model: claude-fable-5-2, effort: high}
 
 # Kinds of start the list in files/harness.json refuses that a trial
-# starts anyway, by their names in that list (task-session, ...): for a
+# starts anyway, by their names in that list (standing, ...): for a
 # trial of the slice of ADR 0148 that builds them, which may try what the
 # slices after it have not finished (a check's TRIAL_VALUES). The render
 # passes them and the dispatcher is told them, and says so at its start.
@@ -1224,7 +1224,9 @@ sessions:
   # out: installed dependencies, which an install puts back. A session
   # restored from the copy finds them gone, named in
   # cold-copy-left-out.txt at its volume's root, and its first turn is told
-  # to run its install again. Empty: copied whole.
+  # to run its install again. Empty: copied whole. Not a name that holds a
+  # harness's conversations (projects, .claude, codex, .codex, sessions,
+  # archived_sessions), which the chart refuses.
   coldExclude: [node_modules, .pnpm-store]
   # The hand-over: a session at its compactions-th compaction, or whose
   # task's budget is spent or deadline passed, is asked for a hand-over
@@ -1593,7 +1595,9 @@ egress:
 #       afterWithin: 1h               # waiting at most this (that schedule's timeout unless said)
 #       catchUpSeconds: 172800        # how late a missed run may still start (a day, unless said)
 #       waitForLimitMinutes: 600      # wait this long for the plan's usage limit to reset; needs deadlineSeconds to match
-#       models: [claude-sonnet-5-5]   # the ladder
+#       models: [claude-sonnet-5-5]   # the ladder; with lifecycle: sessions, all on one harness
+#                                     # (each routine is a session's first turn, on its
+#                                     # harness: ADR 0148), or the render fails
 #       budgetUSD: 2
 #       proxyLimit: {day: 40000000}   # held at the egress proxy, in weighted tokens: day (from 00:00
 #                                     # UTC, all its pods), pod (one pod: a job's run); off unless set
@@ -1617,7 +1621,9 @@ egress:
 #       workFrom: platform            # attended only: its pods, its children's too, share that
 #                                     # interactive agent's ~/work at /home/agent/work, and read its
 #                                     # transcripts at /var/lib/agent/standing/projects (ADR
-#                                     # 0119); --dir may name the tree
+#                                     # 0119) and its conversations on Codex at
+#                                     # /var/lib/agent/standing/codex-sessions (ADR 0148);
+#                                     # --dir may name the tree
 #                                     # (with env GOCACHE, GOMODCACHE under
 #                                     # /home/agent/work/.cache its children
 #                                     # build warm: ADR 0128)
