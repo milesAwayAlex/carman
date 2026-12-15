@@ -778,6 +778,7 @@ and no harness; **none**, no harness and no provider.
 | Check | Why |
 |---|---|
 | `check-codex.sh` | The alarm against the real backend, now against the installation's proxy: interception, the placeholder, the renewal, the use held to what Codex said. Run on a schedule and after every change of the pinned release (A3) |
+| `check-codex-config.sh` | The image's configuration of Codex in a trial's agent pods, against the stand-in, no sign-in: the managed hooks and settings above a home's and a command line's, the home written from the entry, a turn by `child-harness` on a Codex tier, and Codex refused where decision 9 refuses it, by `child-harness` and by root's `requirements.toml` (B1) |
 | `check-codex-credential.sh` | The renewal against a stand-in for the sign-in service, no cluster (A3) |
 | `check-codex-sandbox.sh` | Codex's sandbox in a trial's agent pod made again with each security setting tried, no model and no sign-in: it fails where the sandbox starts in a pod as the platform makes it, which is when auto mode on Codex is to be decided again (A7, ADR 0149) |
 

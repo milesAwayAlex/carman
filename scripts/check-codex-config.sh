@@ -22,6 +22,9 @@
 # refuses it by the pod's own word.
 set -euo pipefail
 
+. "$(dirname "$0")/harness.sh"
+harness_only codex
+
 cd "$(dirname "$0")/.."
 die() { echo "check-codex-config: $*" >&2; exit 1; }
 
@@ -33,9 +36,8 @@ pre="$name-"
 namespace="${TRIAL_NAMESPACE:-$(kubectl config view --minify --context "$context" -o 'jsonpath={..namespace}')}"
 kube=(kubectl --context "$context" --namespace "$namespace")
 
-# The trial names a secret that is not there: it is given no sign-in, and
-# takes none that another trial holds.
-TRIAL_CODEX=1 TRIAL_PROXY=1 TRIAL_MODEL="" TRIAL_CODEX_AUTH="${pre}no-sign-in" TRIAL_VALUES=deploy/codex-trial/config-values.yaml \
+# The trial takes no sign-in (no TRIAL_CODEX_SIGNIN): the stand-in answers.
+TRIAL_HARNESS=codex TRIAL_PROXY=1 TRIAL_MODEL="" TRIAL_VALUES=deploy/codex-trial/config-values.yaml \
     scripts/trial.sh "$context" up | tail -1
 
 # Each job's pod, as the platform makes it, run once.

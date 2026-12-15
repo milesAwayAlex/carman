@@ -122,6 +122,7 @@ both bench | bench-transfer.sh consolidate        |                             
 both bench | stream.sh CONTEXT run none           | TRIAL_AGENT_BASE TRIAL_MODEL |
 both bench | consolidate.sh                       | PARITY_CMEM_URL PARITY_CMEM_DREAMER_TOKEN |
 codex | check-codex.sh OWNER                      | PARITY_OWNER_CONTEXT         | Codex only: the alarm against the real backend through the installation'"'"'s proxy (interception, the placeholder, the renewal, the use held to what Codex said)
+codex | check-codex-config.sh CONTEXT             | TRIAL_AGENT_BASE             | Codex only: the image'"'"'s configuration of Codex and its refusals in pods as the platform makes them, against the stand-in (B1)
 codex | check-codex-credential.sh                 |                              | Codex only: the renewal of the sign-in against a stand-in for its service
 codex | check-codex-hook.sh CONTEXT               | TRIAL_AGENT_BASE             | Codex only: cmem'"'"'s hook on Codex in a real turn under a person'"'"'s sign-in (A6)
 codex | check-codex-pod.sh                        |                              | Codex only: the pod'"'"'s side of the sign-in against a stand-in for the proxy and the plan'"'"'s host
