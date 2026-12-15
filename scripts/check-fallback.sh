@@ -62,7 +62,7 @@ sessions:
   volume: {size: 1Gi, madeElsewhere: true}
   resources:
     requests: {memory: 256Mi, cpu: 50m}
-    limits: {memory: 1Gi}
+    limits: {memory: 768Mi}
   maxRunning: 4
 tiers:
   work: {model: claude-haiku-5-5, effort: low, else: work-codex}
