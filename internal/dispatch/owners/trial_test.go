@@ -227,7 +227,7 @@ func TestR10_ALeftoverIsToldToItsMakerFirst(t *testing.T) {
 	}
 	body := makers.calls[0].body
 	for _, want := range []string{
-		"Left over in the sandbox (namespace sb): 1 object made by a session of lead for task t2 (s2)",
+		"Left over in the sandbox (namespace sb): 1 object of a session of lead for task t2 (s2)",
 		"which ended at 2026-12-10 06:00 UTC, more than 2h0m0s ago. Nothing was deleted.",
 		"At 2026-12-10 10:00 UTC (in 1h0m0s) the owner is told of what is still there",
 		"- Deployment/left: nothing running",
@@ -355,22 +355,36 @@ func TestR10_ALeftoverIsToldToItsMakerFirst(t *testing.T) {
 // while the trial is up, and says it is down otherwise.
 func TestR10_ATrialsLeftoverSaysHowToTakeItDown(t *testing.T) {
 	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
-	g := Group{Namespace: "sb", Sandbox: true, Owner: Owner{Kind: KindSession, Session: "s1", Agent: "lead", Task: "t1", Trial: "tx", Ended: now.Add(-3 * time.Hour)},
-		Entries: []Entry{{Kind: "Job", Name: "lifecycle-start-a"}, {Kind: "PersistentVolumeClaim", Name: "session-a", Storage: 1 << 30, Keep: "the owner is to look"}}}
+	maker := Owner{Kind: KindSession, Session: "s1", Agent: "lead", Task: "t1", Pod: "lifecycle-start-s1-x", Ended: now.Add(-3 * time.Hour)}
+	trials := maker
+	trials.Trial, trials.Via = "tx", "tx-dispatcher-1-old"
+	g := Group{Namespace: "sb", Sandbox: true, Owner: trials,
+		Entries: []Entry{{Kind: "Deployment", Name: "tx-dispatcher", Owner: maker}, {Kind: "Job", Name: "lifecycle-start-a", Owner: trials},
+			{Kind: "PersistentVolumeClaim", Name: "session-a", Storage: 1 << 30, Keep: "the owner is to look", Owner: trials}}}
 	up := LeftoverWords(g, now, 2*time.Hour, time.Hour)
-	for _, want := range []string{"2 objects made by a session of lead for task t1 (s1), through its trial tx", "scripts/trial.sh sandbox down tx",
-		"delete job/lifecycle-start-a persistentvolumeclaim/session-a", "- PersistentVolumeClaim/session-a: a claim of 1.0 GiB; kept, its sandbox/keep says: \"the owner is to look\""} {
+	for _, want := range []string{"3 objects of a session of lead for task t1 (s1), which ended at 2026-12-15 09:00 UTC", "Trial tx is up;",
+		"scripts/trial.sh sandbox down tx", "delete deployment/tx-dispatcher job/lifecycle-start-a persistentvolumeclaim/session-a",
+		"- Job/lifecycle-start-a: nothing running; made by trial tx's pod tx-dispatcher-1-old\n",
+		"- PersistentVolumeClaim/session-a: a claim of 1.0 GiB; made by trial tx's pod tx-dispatcher-1-old; kept, its sandbox/keep says: \"the owner is to look\"",
+		"- Deployment/tx-dispatcher: nothing running\n"} {
 		if !strings.Contains(up, want) {
 			t.Errorf("up, the message lacks %q:\n%s", want, up)
 		}
 	}
-	g.Owner.TrialDown = true
+	if strings.Contains(up, "through pod") {
+		t.Errorf("the group's owner is said with one object's pod:\n%s", up)
+	}
+	for i := range g.Entries {
+		if g.Entries[i].Owner.Trial != "" {
+			g.Entries[i].Owner.TrialDown = true
+		}
+	}
 	down := LeftoverWords(g, now, 2*time.Hour, time.Hour)
-	if strings.Contains(down, "trial.sh") || !strings.Contains(down, "the trial is down, and these are what its `down` did not take") {
+	if strings.Contains(down, "trial.sh") || !strings.Contains(down, "Trial tx is down; what its workload made below is what its `down` did not take.") {
 		t.Errorf("down, the message:\n%s", down)
 	}
 	var many Group
-	many.Namespace, many.Owner = "sb", g.Owner
+	many.Namespace, many.Owner = "sb", maker
 	for i := range mostListed + 5 {
 		many.Entries = append(many.Entries, Entry{Kind: "Job", Name: "j" + string(rune('a'+i%26)) + strings.Repeat("x", i)})
 	}
