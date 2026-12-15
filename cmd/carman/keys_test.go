@@ -98,6 +98,20 @@ func TestR9KeysAreSaidBesideWhatIsTyped(t *testing.T) {
 	k = sayingKeys(func(context.Context, time.Duration) error { all <- struct{}{}; return errors.New("403 not yours") })
 	k.pressed()
 	<-all
+	// The call has begun, not ended: its error is counted once it returns,
+	// and a key still being said when the attach ends is dropped, so end
+	// only after the failure is counted.
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(time.Millisecond) {
+		k.mu.Lock()
+		failed := k.failed
+		k.mu.Unlock()
+		if failed == 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the key said with an error was never counted as failed")
+		}
+	}
 	if words := k.end(); !strings.Contains(words, "1 of your keys") || !strings.Contains(words, "403 not yours") || !strings.Contains(words, "not recorded as yours") {
 		t.Errorf("a key not said: %q", words)
 	}

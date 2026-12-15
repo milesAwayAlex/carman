@@ -37,7 +37,7 @@ parts="deletes volumes jobs"
 held_only="sessions templates"
 
 echo "server: $("${k[@]}" version -o json | sed -n 's/.*"gitVersion": "\(.*\)".*/\1/p' | tail -1)"
-"${k[@]}" api-resources --api-group=admissionregistration.k8s.io -o name | grep -qx validatingadmissionpolicies.admissionregistration.k8s.io ||
+"${k[@]}" api-resources --api-group=admissionregistration.k8s.io -o name | grepq -x validatingadmissionpolicies.admissionregistration.k8s.io ||
     die "this cluster serves no ValidatingAdmissionPolicy (Kubernetes 1.30 or later)"
 
 cleanup() {
@@ -188,7 +188,7 @@ try() {  # WANT(allowed|refused|refused=WORDS) WHAT KUBECTL-ARGS...: WORDS, of t
     shift 2
     total=$((total + 1))
     got="$(outcome "$@")"
-    if [ "${got%%:*}" = "$want" ] && { [ -z "$words" ] || grep -qF -- "$words" <<<"$got"; }; then echo "ok    $what: ${got%%:*}${words:+ (\"$words\")}"
+    if [ "${got%%:*}" = "$want" ] && { [ -z "$words" ] || grepq -F -- "$words" <<<"$got"; }; then echo "ok    $what: ${got%%:*}${words:+ (\"$words\")}"
     else echo "FAIL  $what: ${got%%:*}, want $want${words:+ by the rule that says \"$words\"}"; fails=$((fails + 1)); fi
     [ "$got" = allowed ] || printf '      %s\n' "$(printf %s "${got#*: }" | tr '\n' ' ' | cut -c1-400)"
     return 0

@@ -309,7 +309,7 @@ make_volumes &
 maker=$!
 gone() {  # SESSION: its pods have all ended
     for _ in $(seq 40); do
-        "${kube[@]}" get pods -l "session=$1,$lbl" -o 'jsonpath={range .items[*]}{.status.phase}{"\n"}{end}' | grep -qE '^(Pending|Running)$' || return 0
+        "${kube[@]}" get pods -l "session=$1,$lbl" -o 'jsonpath={range .items[*]}{.status.phase}{"\n"}{end}' | grepq -E '^(Pending|Running)$' || return 0
         sleep 3
     done
     return 1
@@ -366,7 +366,7 @@ go_in() {  # WINDOW ARGS...: carman go ARGS at his terminal of that name
 }
 leave() { t kill-session -t "$1"; }
 on_screen() {  # WINDOW SECONDS WORD: waits for the word on his screen
-    for _ in $(seq $(($2 / 2))); do screen "$1" 80 | grep -qF -- "$3" && return 0; sleep 2; done
+    for _ in $(seq $(($2 / 2))); do screen "$1" 80 | grepq -F -- "$3" && return 0; sleep 2; done
     die "his screen $1 did not show $3 within $2s; it shows:
 $(screen "$1" 30)"
 }
@@ -523,7 +523,7 @@ cv="$(conversation plan)"
 read -r task session <<<"$cv"
 attached="$(await 300 lifecycle.session.attached "$session")"
 step "carman go --new plan opened task $task and attached him to session $session, $(apart "$opened" "$(at "$attached")")s after he asked: $(breakdown "$session" "$opened" "$attached")"
-events task.submitted | grep -F "$session" | grep -qF '"pool":"attended"' || die "its wake is not in the pool attended: $(events task.submitted | grep -F "$session")"
+events task.submitted | grep -F "$session" | grepq -F '"pool":"attended"' || die "its wake is not in the pool attended: $(events task.submitted | grep -F "$session")"
 pod="$(pod_of "$session")"
 grace="$("${kube[@]}" get pod "$pod" -o json | json '[e.get("value") for c in j["spec"]["containers"] for e in c.get("env", []) if e["name"] == "SESSION_GRACE"][0]')"
 [ "$grace" = 45s ] || die "its pod's grace is $grace, not the attended one"
@@ -640,7 +640,7 @@ early="$(apart "$oneclosed" "$(at "$onehot")")"
 [ "$(count lifecycle.session.hot "$two")" = 0 ] && [ "$(count lifecycle.session.left "$two")" = 0 ] || die "two, which he is at, was suspended or left"
 back="$(after 300 lifecycle.session.attached "$session" "$n")"
 on_screen a 120 "LEAD-CHILD-DONE"  # its latest turn: the conversation resumed
-"${kube[@]}" get pod "$(pod_of "$two")" -o 'jsonpath={.status.phase}' | grep -qx Running || die "two's pod is not running"
+"${kube[@]}" get pod "$(pod_of "$two")" -o 'jsonpath={.status.phase}' | grepq -x Running || die "two's pod is not running"
 [ "$(count lifecycle.session.left "$two")" = 0 ] || die "two's pod says he left it"
 step "one's pod ended for it ${early}s after he left it, before its grace; he was at plan $(apart "$asked" "$(at "$back")")s after he asked, on its conversation: $(breakdown "$session" "$asked" "$back")"
 leave a

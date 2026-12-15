@@ -124,7 +124,7 @@ files="$("${kube[@]}" exec "deployment/${pre}egress" -c envoy -- ls /etc/envoy/c
 log="$("${kube[@]}" logs "deployment/${pre}egress" -c meter --tail=200)"
 has "$log" "a kept credential was put on a request"; has "$log" "agent=named"; has "$log" "a kept credential was refused"; hasnot "$log" "made-up"
 # The proxy writes its own log every few seconds.
-for _ in $(seq 15); do "${kube[@]}" logs "deployment/${pre}egress" -c envoy --tail=200 | grep -q "asked=kept-one" && break; sleep 2; done
+for _ in $(seq 15); do "${kube[@]}" logs "deployment/${pre}egress" -c envoy --tail=200 | grepq "asked=kept-one" && break; sleep 2; done
 has "$("${kube[@]}" logs "deployment/${pre}egress" -c envoy --tail=200)" "asked=kept-one"
 step "the proxy's container has only what every agent has ($files); the meter's log says who was given the kept one and who was refused, and holds no value"
 # A host whose only credential is kept (as a service only the owner's own

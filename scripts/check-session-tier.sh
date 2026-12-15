@@ -232,7 +232,7 @@ rm -f "$t"/ran-*
 out="$(tier copy "$s" "$s-c1" "$v")" || fail "a copy was not kept"
 snap="$(echo "$out" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["copy"]=="'"$s-c1"'" and d["files"]>5 and d["bytes"]>100000, d; print(d["snapshot"])')" ||
     fail "a copy's line does not say what was kept: $out"
-restic -r "$t/repo" snapshots --json --tag "session=$s,copy=$s-c1,tier=cold" --host sessions | grep -q "\"$snap" || fail "the copy is not tagged with its session, name and tier"
+restic -r "$t/repo" snapshots --json --tag "session=$s,copy=$s-c1,tier=cold" --host sessions | grepq "\"$snap" || fail "the copy is not tagged with its session, name and tier"
 # Tried again (a Job's pod retried, or a try whose read-back failed): the
 # same snapshot, read back again, not copied again.
 again="$(tier copy "$s" "$s-c1" "$v" 2> "$t/again.err")" && [ "$(echo "$again" | python3 -c 'import json,sys; print(json.load(sys.stdin)["snapshot"])')" = "$snap" ] &&
@@ -241,8 +241,8 @@ again="$(tier copy "$s" "$s-c1" "$v" 2> "$t/again.err")" && [ "$(echo "$again" |
 # forgotten: the next try makes it anew rather than fail on it for ever.
 echo changed >> "$v/supervisor.log"
 if tier copy "$s" "$s-c1" "$v" >/dev/null 2> "$t/differs.err"; then fail "a copy that differs from its directory was taken as good"; fi
-tail -n 1 "$t/differs.err" | grep -q "^session-tier: the copy $snap does not hold what .* holds; forgotten" &&
-    ! restic -r "$t/repo" snapshots --json | grep -q "\"$snap" || fail "a copy that differs from its directory was not forgotten: $(tail -n 1 "$t/differs.err")"
+tail -n 1 "$t/differs.err" | grepq "^session-tier: the copy $snap does not hold what .* holds; forgotten" &&
+    ! restic -r "$t/repo" snapshots --json | grepq "\"$snap" || fail "a copy that differs from its directory was not forgotten: $(tail -n 1 "$t/differs.err")"
 echo started > "$v/supervisor.log"
 snap="$(tier copy "$s" "$s-c1" "$v" | python3 -c 'import json,sys; print(json.load(sys.stdin)["snapshot"])')" || fail "a copy forgotten as not what its directory holds was not made anew"
 # Two tries' snapshots under one copy's name (a try ended at its deadline
@@ -251,7 +251,7 @@ snap="$(tier copy "$s" "$s-c1" "$v" | python3 -c 'import json,sys; print(json.lo
 (cd "$v" && restic -r "$t/repo" backup --quiet --host sessions --tag "session=$s,copy=$s-c1,tier=cold" .) || fail "a second snapshot of one copy was not made"
 twin="$(restic -r "$t/repo" snapshots --json --tag "copy=$s-c1" | python3 -c 'import json,sys; print(max(json.load(sys.stdin), key=lambda x: x["time"])["id"])')"
 [ "$twin" != "$snap" ] || fail "the check made no second snapshot of the copy"
-out="$(tier copy "$s" "$s-c1" "$v" 2> "$t/twin.err")" && echo "$out" | grep -q "\"snapshot\":\"$twin\"" &&
+out="$(tier copy "$s" "$s-c1" "$v" 2> "$t/twin.err")" && echo "$out" | grepq "\"snapshot\":\"$twin\"" &&
     grep -q "more than one snapshot is tagged copy=$s-c1; the newest, $twin, is the copy, and $snap go once it reads back" "$t/twin.err" &&
     [ "$(restic -r "$t/repo" snapshots --json --tag "copy=$s-c1" | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))')" = 1 ] ||
     fail "a copy with two tries' snapshots did not keep the newest and forget the other: $out $(tail -n 2 "$t/twin.err")"
@@ -273,10 +273,10 @@ SESSION_SCRATCH="$t/sc" tier restore "$ro" "$ro-c1" "$t/ro" >/dev/null && [ ! -e
 # fails saying so, kept for the next try to read back only.
 echo more > "$rv/f"
 if SESSION_SCRATCH="$t/sc" SESSION_SCRATCH_RESERVE=100000Ti tier copy "$ro" "$ro-c2" "$rv" >/dev/null 2> "$t/room.err"; then fail "a read-back with no room passed"; fi
-tail -n 1 "$t/room.err" | grep -q "^session-tier: [0-9a-f]* is not read back: restored it takes .* GiB free, of which .* is to stay free (SESSION_SCRATCH_RESERVE); tried again later$" &&
+tail -n 1 "$t/room.err" | grepq "^session-tier: [0-9a-f]* is not read back: restored it takes .* GiB free, of which .* is to stay free (SESSION_SCRATCH_RESERVE); tried again later$" &&
     [ -z "$(ls -A "$t/sc")" ] || fail "a read-back with no room did not say so, or left the scratch with $(ls -A "$t/sc"): $(tail -n 1 "$t/room.err")"
 if SESSION_SCRATCH="$t/sc" SESSION_SCRATCH_LIMIT=1Ki tier copy "$ro" "$ro-c2" "$rv" >/dev/null 2> "$t/room.err"; then fail "a read-back past the scratch's limit passed"; fi
-tail -n 1 "$t/room.err" | grep -q "is not read back: restored it takes .*, more than the scratch may hold (0.0 GiB, SESSION_SCRATCH_LIMIT)" &&
+tail -n 1 "$t/room.err" | grepq "is not read back: restored it takes .*, more than the scratch may hold (0.0 GiB, SESSION_SCRATCH_LIMIT)" &&
     grep -q "is kept already, as [0-9a-f]*: read back only" "$t/room.err" || fail "a read-back past the scratch's limit did not say so, or the copy was made again: $(tail -n 2 "$t/room.err")"
 if SESSION_SCRATCH_RESERVE=lots quiet tier copy "$ro" "$ro-c2" "$rv"; then fail "a SESSION_SCRATCH_RESERVE that is no size was taken"; fi
 SESSION_SCRATCH="$t/sc" SESSION_SCRATCH_LIMIT=1Gi SESSION_SCRATCH_RESERVE=1Mi tier copy "$ro" "$ro-c2" "$rv" >/dev/null 2> "$t/room.err" ||
@@ -292,7 +292,7 @@ mkdir -p "$hv/.pnpm-store/files" "$hv/work/app/node_modules/dep" &&
     head -c 2097152 /dev/urandom > "$hv/.pnpm-store/files/one" && cp "$hv/.pnpm-store/files/one" "$hv/work/app/copied" &&
     for i in $(seq 1 15); do ln "$hv/.pnpm-store/files/one" "$hv/work/app/node_modules/dep/f$i"; done
 if SESSION_SCRATCH="$t/sc" SESSION_SCRATCH_LIMIT=4Mi tier copy "$h" "$h-c1" "$hv" >/dev/null 2> "$t/h.err"; then fail "a read-back past the scratch's limit, two files of 2 MiB, passed"; fi
-tail -n 1 "$t/h.err" | grep -q "more than the scratch may hold" || fail "a read-back of two files of 2 MiB in 4 MiB was not refused for room: $(tail -n 1 "$t/h.err")"
+tail -n 1 "$t/h.err" | grepq "more than the scratch may hold" || fail "a read-back of two files of 2 MiB in 4 MiB was not refused for room: $(tail -n 1 "$t/h.err")"
 SESSION_SCRATCH="$t/sc" SESSION_SCRATCH_LIMIT=5Mi tier copy "$h" "$h-c1" "$hv" > "$t/h.out" 2> "$t/h.err" ||
     fail "a read-back of a file under 16 hard links was counted once a name: $(tail -n 1 "$t/h.err")"
 grep -q '"files":17,"bytes":35651584' "$t/h.out" || fail "the copy of hard links does not say every name: $(cat "$t/h.out")"
@@ -347,7 +347,7 @@ xout="$(SESSION_COLD_EXCLUDE='node_modules .pnpm-store' tier copy "$x" "$x-c1" "
 grep -q '^session-tier: the cold copy leaves out what 3 directories named .pnpm-store or node_modules hold: 5 files, 10 bytes$' "$t/xc.err" ||
     fail "the copy does not say what it leaves out: $(cat "$t/xc.err")"
 xsnap="$(echo "$xout" | python3 -c 'import json,sys; print(json.load(sys.stdin)["snapshot"])')"
-restic -r "$t/repo" snapshots --json --tag "excluded=node_modules:.pnpm-store" | grep -q "\"$xsnap" ||
+restic -r "$t/repo" snapshots --json --tag "excluded=node_modules:.pnpm-store" | grepq "\"$xsnap" ||
     fail "the copy is not tagged with what it left out"
 xls="$(restic -r "$t/repo" ls "$xsnap")"
 for p in /work/app/node_modules /work/lib/node_modules /.pnpm-store /work/file-named/node_modules /work/lib/linked /work/lib/vendor/node_modules /work/app/src/index.js \
@@ -397,10 +397,10 @@ if SESSION_SCRATCH="$t/sc" SESSION_SCRATCH_LIMIT=1Ki SESSION_COLD_EXCLUDE='node_
     fail "a read-back past the scratch's limit passed"
 fi
 grep -q "^session-tier: $x-c2 is kept already, as $old, which leaves out nothing, not node_modules .pnpm-store: taken again; $old goes once the new copy reads back$" "$t/x2.err" &&
-    ! grep -q "read back only" "$t/x2.err" && tail -n 1 "$t/x2.err" | grep -q "more than the scratch may hold" ||
+    ! grep -q "read back only" "$t/x2.err" && tail -n 1 "$t/x2.err" | grepq "more than the scratch may hold" ||
     fail "a copy kept before with other directories left out was read back as it was: $(cat "$t/x2.err")"
 new="$(restic -r "$t/repo" snapshots --json --tag "excluded=node_modules:.pnpm-store,copy=$x-c2" | python3 -c 'import json,sys; s=json.load(sys.stdin); print(s[0]["id"] if len(s) == 1 else "")')"
-[ -n "$new" ] && [ "$new" != "$old" ] && restic -r "$t/repo" snapshots --json | grep -q "\"$old" ||
+[ -n "$new" ] && [ "$new" != "$old" ] && restic -r "$t/repo" snapshots --json | grepq "\"$old" ||
     fail "a copy taken again whose read-back failed was not kept beside the old one, tagged with what it leaves out"
 x2out="$(SESSION_SCRATCH="$t/sc" SESSION_SCRATCH_LIMIT=1Gi SESSION_COLD_EXCLUDE='.pnpm-store node_modules' tier copy "$x" "$x-c2" "$xv2" 2> "$t/x2.err")" ||
     fail "a copy taken again was not read back when tried again: $(tail -n 2 "$t/x2.err")"
@@ -454,7 +454,7 @@ echo again >> "$v/supervisor.log"
 out3="$(SESSION_FROM="$p1" tier copy "$s" "$s-c3" "$v")" || fail "a cold copy with SESSION_FROM was not kept"
 snap="$(echo "$out3" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert sorted(d["forgot"].split(","))==sorted(["'"$snap2"'","'"$psnap1"'"]), d; print(d["snapshot"])')" ||
     fail "the cold copy did not forget its earlier one and its predecessor's: $out3"
-restic -r "$t/repo" snapshots --json --tag "session=$p2" | grep -q "\"$psnap2" || fail "a copy of a session SESSION_FROM did not name was forgotten"
+restic -r "$t/repo" snapshots --json --tag "session=$p2" | grepq "\"$psnap2" || fail "a copy of a session SESSION_FROM did not name was forgotten"
 # The archive Job has no volume: the pod's paths are not there.
 mv "$v" "$t/volume-gone" && v="$t/volume-gone"
 # Archived: the transcripts, the record, and what was not pushed.
@@ -482,7 +482,7 @@ for w in ("ahead(commits)", "dirty(changes untracked)", "hostile(changes)", "loc
           "codex(codex: 3 conversations, 2 marks)", "home/.codex(codex: 1 conversations, 0 marks)"):
     assert w in d["kept"], (w, d["kept"])
 assert "pushed(" not in d["kept"] and "work/main(" not in d["kept"], d["kept"]' || fail "the archive's line does not say what it kept and forgot: $out"
-restic -r "$t/repo" snapshots --json --tag "tier=cold" | grep -q '"id"' && fail "a cold copy was not forgotten once archived"
+restic -r "$t/repo" snapshots --json --tag "tier=cold" | grepq '"id"' && fail "a cold copy was not forgotten once archived"
 tier restore "$s" "$s-a1" "$t/arch" >/dev/null || fail "the archive cannot be restored"
 [ "$(cd "$t/arch" && find . -type f -not -path './work/shared/*' | LC_ALL=C sort | tr '\n' ' ')" = "./codex/archived_sessions/2026/12/01/rollout-2026-12-01T09-00-00-01a279c0-0000-7000-8000-000000000000.jsonl ./codex/carman-session-$pred ./codex/carman-session-$s ./codex/sessions/2026/12/14/rollout-2026-12-14T09-00-00-$cpred.jsonl ./codex/sessions/2026/12/15/rollout-2026-12-15T13-03-30-$cid.jsonl ./commands/1.exit ./commands/1.log ./handovers/1-$pred.md ./home/.codex/sessions/2026/12/10/rollout-2026-12-10T08-00-00-01a279c1-0000-7000-8000-000000000000.jsonl ./ignored.tsv ./kept.tsv ./projects/-session-work/$pred.jsonl ./projects/-session-work/$s.jsonl ./pushed.tsv ./record.json ./supervisor.log ./turns/$pred.jsonl ./turns/$s.jsonl ./work/ahead/head ./work/ahead/remotes ./work/ahead/repo.bundle ./work/detached/head ./work/detached/remotes ./work/detached/repo.bundle ./work/dirty/changes.patch ./work/dirty/head ./work/dirty/remotes ./work/dirty/repo.bundle ./work/dirty/untracked.tar ./work/headlink/changes.patch ./work/headlink/head ./work/headlink/remotes ./work/headlink/repo.bundle ./work/hostile/changes.patch ./work/hostile/head ./work/hostile/remotes ./work/hostile/repo.bundle ./work/local/head ./work/local/repo.bundle ./work/main-wt/changes.patch ./work/main-wt/head ./work/main-wt/remotes ./work/main-wt/repo.bundle ./work/main-wt/untracked.tar ./work/nospace/changes.patch ./work/nospace/head ./work/nospace/remotes ./work/nospace/repo.bundle ./work/report.md ./work/shared-wt/changes.patch ./work/shared-wt/head ./work/shared-wt/remotes ./work/shared-wt/repo.bundle ./work/stashed/head ./work/stashed/remotes ./work/stashed/repo.bundle " ] ||
     fail "the archive holds other than the transcript, the record and the work not pushed: $(cd "$t/arch" && find . -type f | LC_ALL=C sort | tr '\n' ' ')"
@@ -495,15 +495,15 @@ git clone -q "$t/arch/work/ahead/repo.bundle" "$t/ahead" && [ "$(git -C "$t/ahea
 git clone -q "$t/arch/work/dirty/repo.bundle" "$t/dirty" && git -C "$t/dirty" apply "$t/arch/work/dirty/changes.patch" &&
     tar -C "$t/dirty" -xf "$t/arch/work/dirty/untracked.tar" && diff -r -x .git "$v/work/dirty" "$t/dirty" >/dev/null ||
     fail "the working directory with changes does not come back from its bundle, patch and untracked files"
-git clone -q "$t/arch/work/detached/repo.bundle" "$t/detached" 2>/dev/null; git -C "$t/detached" log --format=%s -1 HEAD 2>/dev/null | grep -qx "on no branch" ||
+git clone -q "$t/arch/work/detached/repo.bundle" "$t/detached" 2>/dev/null; git -C "$t/detached" log --format=%s -1 HEAD 2>/dev/null | grepq -x "on no branch" ||
     fail "the bundle does not hold the commit on a detached HEAD"
 [ "$(tar -xOf "$t/arch/work/main-wt/untracked.tar" new.txt)" = new ] && grep -q '^+wip' "$t/arch/work/main-wt/changes.patch" ||
     fail "the worktree's change and new file are not kept"
 grep -qx 'my report' "$t/arch/work/report.md" || fail "a file in no repository is not kept"
 grep -q '^work/pushed/\.local/\?	' "$t/arch/ignored.tsv" && grep -q '^work/pushed/build/\?	' "$t/arch/ignored.tsv" ||
     fail "the ignored paths are not listed: $(cat "$t/arch/ignored.tsv")"
-git -C "$t/arch/work/stashed/repo.bundle" bundle list-heads 2>/dev/null | grep -q refs/stash ||
-    git bundle list-heads "$t/arch/work/stashed/repo.bundle" | grep -q refs/stash || fail "the stash is not in the bundle"
+git -C "$t/arch/work/stashed/repo.bundle" bundle list-heads 2>/dev/null | grepq refs/stash ||
+    git bundle list-heads "$t/arch/work/stashed/repo.bundle" | grepq refs/stash || fail "the stash is not in the bundle"
 grep -q '^+again' "$t/arch/work/hostile/changes.patch" || fail "the hostile repository's change is not kept as a plain patch"
 # What puts a repository back needs (ADR 0100): where HEAD
 # was and the remotes; and the repositories dropped as all pushed, named.
@@ -529,13 +529,13 @@ archive_steps "$s" "$snap" "$s-a1" >/dev/null || fail "an archive tried again fa
 # archive, as the record names it; not a cold copy, not another session's.
 asnap="$(restic -r "$t/repo" snapshots --json --tag "session=$s,tier=archive" | python3 -c 'import json,sys; print(json.load(sys.stdin)[0]["id"])')"
 if quiet tier forget 99999999-2222-4333-8444-555555555555 "$asnap"; then :; fi
-restic -r "$t/repo" snapshots --json | grep -q "\"$asnap" || fail "another session's forget took this session's archive"
+restic -r "$t/repo" snapshots --json | grepq "\"$asnap" || fail "another session's forget took this session's archive"
 tier copy "$s" "$s-c3" "$t/arch" > "$t/copy3.out" || fail "a cold copy for the forget's check was not kept"
 csnap="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["snapshot"])' "$t/copy3.out")"
 if quiet tier forget "$s" "$csnap"; then fail "forget took a cold copy, not an archive"; fi
-out="$(tier forget "$s" "$asnap")" && echo "$out" | grep -q "\"forgot\":\"$asnap" || fail "the archive was not forgotten: $out"
-restic -r "$t/repo" snapshots --json | grep -q "\"$asnap" && fail "the archive is still in the store after forget"
-restic -r "$t/repo" snapshots --json | grep -q "\"$csnap" || fail "forget took more than the archive"
+out="$(tier forget "$s" "$asnap")" && echo "$out" | grepq "\"forgot\":\"$asnap" || fail "the archive was not forgotten: $out"
+restic -r "$t/repo" snapshots --json | grepq "\"$asnap" && fail "the archive is still in the store after forget"
+restic -r "$t/repo" snapshots --json | grepq "\"$csnap" || fail "forget took more than the archive"
 tier forget "$s" "$asnap" >/dev/null || fail "a forget tried again, the archive gone, failed"
 # A session with many checkouts of work not pushed: the archive's line
 # still fits a termination message (4096 bytes), or the dispatcher reads a
@@ -595,7 +595,7 @@ if SESSION_TIER_SECONDS=45 tier copy "$k" "$k-c3" "$kv" >/dev/null 2> "$t/k3.err
 took=$(($(date +%s) - began))
 release
 [ "$took" -lt 45 ] && ! grep -q '^session-tier: stale locks' "$t/k3.err" &&
-    tail -n 1 "$t/k3.err" | grep -q '^session-tier: the cold copies this one replaces were not forgotten; restic said: .*already locked by PID.*waited [1-9][0-9]*s for a lock, and the repository is still locked' ||
+    tail -n 1 "$t/k3.err" | grepq '^session-tier: the cold copies this one replaces were not forgotten; restic said: .*already locked by PID.*waited [1-9][0-9]*s for a lock, and the repository is still locked' ||
     fail "a copy kept from a live lock did not wait for it within the Job's 45s ($took s) and fail saying so, or took the lock: $(tail -n 2 "$t/k3.err")"
 if BACKUP_RETRY_LOCK='5 minutes' quiet tier list "$k"; then fail "a BACKUP_RETRY_LOCK that is no duration was taken"; fi
 # Any duration restic takes (review N4).
@@ -632,7 +632,7 @@ echo g > "$kv/g"
 echo four > "$kv/f"
 before="$(count)"
 if PATH="$t/bin:$PATH" STUCK=fails tier copy "$k" "$k-c4" "$kv" >/dev/null 2> "$t/k4.err"; then fail "a copy whose read-back failed passed"; fi
-tail -n 1 "$t/k4.err" | grep -q "^session-tier: the copy [0-9a-f]* cannot be read back; restic said: .*connection reset by peer" ||
+tail -n 1 "$t/k4.err" | grepq "^session-tier: the copy [0-9a-f]* cannot be read back; restic said: .*connection reset by peer" ||
     fail "a copy whose read-back failed did not say so: $(tail -n 1 "$t/k4.err")"
 [ "$(count)" = $((before + 1)) ] || fail "a copy whose read-back failed was not kept"
 kept4="$(restic -r "$t/repo" snapshots --json --tag "copy=$k-c4" | python3 -c 'import json,sys; print(json.load(sys.stdin)[0]["id"])')"
@@ -658,21 +658,21 @@ for how in 'fails|connection reset by peer' 'short|what restic restored of [0-9a
     if PATH="$t/bin:$PATH" STUCK="${how%%|*}" SESSION_SCRATCH="$t/scratch" tier archive "$m" "$msnap2" "$m-a1" > "$t/m.out" 2> "$t/m.err"; then
         fail "an archive whose read-back went wrong (${how%%|*}) was taken as read whole: $(cat "$t/m.out")"
     fi
-    restic -r "$t/repo" snapshots --json --tag "session=$m" | grep -q "\"$msnap2" ||
+    restic -r "$t/repo" snapshots --json --tag "session=$m" | grepq "\"$msnap2" ||
         fail "an archive whose read-back went wrong (${how%%|*}) forgot the session's other copy"
-    tail -n 1 "$t/m.err" | grep -q "^session-tier: the archive [0-9a-f]* cannot be read back; restic said: .*${how#*|}" ||
+    tail -n 1 "$t/m.err" | grepq "^session-tier: the archive [0-9a-f]* cannot be read back; restic said: .*${how#*|}" ||
         fail "an archive whose read-back went wrong (${how%%|*}) did not say so: $(tail -n 1 "$t/m.err")"
 done
-out="$(SESSION_SCRATCH="$t/scratch" tier archive "$m" "$msnap2" "$m-a1")" && echo "$out" | grep -q "\"forgot\":\"$msnap2\"" ||
+out="$(SESSION_SCRATCH="$t/scratch" tier archive "$m" "$msnap2" "$m-a1")" && echo "$out" | grepq "\"forgot\":\"$msnap2\"" ||
     fail "the cut check's archive, read whole, did not forget the other copy: $out"
 # A restore restored in part, restic saying it is done, fails.
 if PATH="$t/bin:$PATH" STUCK=short tier restore "$m" "$m-a1" "$t/short" >/dev/null 2> "$t/short.err"; then fail "a restore in part was taken as whole"; fi
-tail -n 1 "$t/short.err" | grep -q "what was restored into $t/short is not the copy" || fail "a restore in part did not say so: $(tail -n 1 "$t/short.err")"
+tail -n 1 "$t/short.err" | grepq "what was restored into $t/short is not the copy" || fail "a restore in part did not say so: $(tail -n 1 "$t/short.err")"
 echo five > "$kv/f"
 began="$(date +%s)"
 if PATH="$t/bin:$PATH" STUCK=always SESSION_TIER_SECONDS=20 tier copy "$k" "$k-c5" "$kv" >/dev/null 2> "$t/k5.err"; then fail "a copy whose read-back never ended passed"; fi
 took=$(($(date +%s) - began))
-[ "$took" -lt 20 ] && tail -n 1 "$t/k5.err" | grep -q "^session-tier: the copy [0-9a-f]* cannot be read back; restic said: .*restic restore was ended at nine tenths of the Job's 20s" ||
+[ "$took" -lt 20 ] && tail -n 1 "$t/k5.err" | grepq "^session-tier: the copy [0-9a-f]* cannot be read back; restic said: .*restic restore was ended at nine tenths of the Job's 20s" ||
     fail "a read-back that never ended did not fail within the Job's 20s ($took s) saying so: $(tail -n 2 "$t/k5.err")"
 # The Job's deadline counts from the Job's start, which the dispatcher
 # says (review S2): a pod that started 20s into a Job of 40s has 16s.
@@ -681,7 +681,7 @@ if PATH="$t/bin:$PATH" STUCK=always SESSION_TIER_SECONDS=40 JOB_STARTED_AT=$((be
     fail "a copy whose read-back never ended passed"
 fi
 took=$(($(date +%s) - began))
-[ "$took" -lt 22 ] && tail -n 1 "$t/k8.err" | grep -q "restic restore was ended at nine tenths of the Job's 40s" ||
+[ "$took" -lt 22 ] && tail -n 1 "$t/k8.err" | grepq "restic restore was ended at nine tenths of the Job's 40s" ||
     fail "a copy that started 20s into its Job of 40s did not fail by its nine tenths ($took s) saying so: $(tail -n 2 "$t/k8.err")"
 if JOB_STARTED_AT=soon quiet tier list "$k"; then fail "a JOB_STARTED_AT that is no time was taken"; fi
 # What restic said, with no credential in the reason: the store's own
@@ -696,18 +696,18 @@ restic_said() {  # SAY [VAR=VALUE...]: the last line of a copy whose restic fail
     tail -n 1 "$t/said.err"
 }
 r="$(restic_said "Fatal: rest:https://someone:$RESTIC_PASSWORD@store.invalid/ said password $RESTIC_PASSWORD")"
-echo "$r" | grep -q 'restic said: Fatal: rest:https://\*\*\*@store.invalid/ said password \*\*\*' && ! echo "$r" | grep -q "someone\|$RESTIC_PASSWORD" ||
+echo "$r" | grepq 'restic said: Fatal: rest:https://\*\*\*@store.invalid/ said password \*\*\*' && ! echo "$r" | grepq "someone\|$RESTIC_PASSWORD" ||
     fail "a failure's reason holds a credential, or not what restic said: $r"
 pad="$(printf '%0280d' 0)"
 r="$(restic_said "$pad key Sup3rSecretAccessKey
 $pad https://someone:n0tInTheEnvironment@store.invalid/r
 password: two  spaces  in it" AWS_SECRET_ACCESS_KEY=Sup3rSecretAccessKey OS_PASSWORD='two  spaces  in it')"
-! echo "$r" | grep -q 'Sup3r\|someone\|two  *spaces' ||
+! echo "$r" | grepq 'Sup3r\|someone\|two  *spaces' ||
     fail "a credential cut at a line's end or with spaces in it was left in part in the reason: $r"
 r="$(restic_said "Fatal: GET https://store.invalid/b/k?X-Amz-Signature=abcdef123456&X-Amz-Credential=AKIAQQQ failed
 rest: wrong password restpw-123456; sas sv=2026&sig=sasvalue777
 token=tok-998877 access_token=at-556677" RESTIC_REST_PASSWORD=restpw-123456 AZURE_ACCOUNT_SAS='sv=2026&sig=sasvalue777')"
-! echo "$r" | grep -q 'abcdef123456\|AKIAQQQ\|restpw-123456\|sasvalue777\|tok-998877\|at-556677' && echo "$r" | grep -q 'https://store.invalid/b/k?\*\*\* failed' ||
+! echo "$r" | grepq 'abcdef123456\|AKIAQQQ\|restpw-123456\|sasvalue777\|tok-998877\|at-556677' && echo "$r" | grepq 'https://store.invalid/b/k?\*\*\* failed' ||
     fail "a token in an address's query or a variable the store takes was left in the reason: $r"
 # Few connections to the store (backup.connections): a copy to a store
 # restic reaches over the network opens at most BACKUP_CONNECTIONS (2 if not
@@ -768,7 +768,7 @@ if PATH="$t/argv:$PATH" BACKUP_REPOSITORY=s3:https://store.invalid/b BACKUP_CONN
     fail "a copy whose restic failed passed"
 fi
 grep -q -- '-o s3.connections=3 --stuck-request-timeout 30s ' "$t/argv.log" &&
-    ! grep -v -- '-o s3.connections=3 --stuck-request-timeout 30s ' "$t/argv.log" | grep -q . ||
+    ! grep -v -- '-o s3.connections=3 --stuck-request-timeout 30s ' "$t/argv.log" | grepq . ||
     fail "not every restic of a copy to S3 was given s3.connections and a short --stuck-request-timeout: $(head -n 3 "$t/argv.log")"
 : > "$t/argv.log"
 PATH="$t/argv:$PATH" BACKUP_REPOSITORY=s3:https://store.invalid/b BACKUP_STUCK_REQUEST=1m30s quiet tier copy "$k" "$k-n3" "$t/many" || true
@@ -776,7 +776,7 @@ grep -q -- '--stuck-request-timeout 90s ' "$t/argv.log" || fail "BACKUP_STUCK_RE
 : > "$t/argv.log"
 env -i PATH="$t/argv:$t/nobody:$PATH" HOME="$t" TMPDIR="$t" RESTIC_PASSWORD="$RESTIC_PASSWORD" BACKUP_REPOSITORY=s3:https://store.invalid/b \
     sh "$t/backup-state" > /dev/null 2>&1 || true
-grep -q . "$t/argv.log" && ! grep -v -- '-o s3.connections=2 --stuck-request-timeout 30s ' "$t/argv.log" | grep -q . ||
+grep -q . "$t/argv.log" && ! grep -v -- '-o s3.connections=2 --stuck-request-timeout 30s ' "$t/argv.log" | grepq . ||
     fail "not every restic of the nightly backup to S3 was given s3.connections and a short --stuck-request-timeout: $(head -n 3 "$t/argv.log")"
 : > "$t/argv.log"
 PATH="$t/argv:$PATH" BACKUP_REPOSITORY="$t/repo" quiet tier copy "$k" "$k-n4" "$t/many" || true

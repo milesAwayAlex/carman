@@ -87,7 +87,7 @@ print(json.dumps({"apiVersion": "v1", "kind": "Pod", "metadata": meta, "spec": s
     log="$(owner log --last 400 2>&1)" || fail_part "the trial's dispatcher log could not be read: $(tail -3 <<<"$log")"
     records="$(grep -F "$session" <<<"$log" || true)"
     for want in '"how":"tool"' '"how":"stop"'; do
-        grep -F message.delivered <<<"$records" | grep -qF "$want" ||
+        grep -F message.delivered <<<"$records" | grepq -F "$want" ||
             fail_part "the dispatcher has no delivery to session/$session with $want: $(grep -F message.delivered <<<"$records" | cut -c1-300)"
     done
     step "the dispatcher delivered to session/$session one message after a tool call (how tool) and one at the turn's end (how stop)"
@@ -183,7 +183,7 @@ step "the answer reached asker: $(sed -n 's/.*\("how":"[a-z]*"\).*/\1/p' <<<"$ba
 # With the stand-in every run's last word is an answer to the one before,
 # so the two would answer each other for ever: the dispatcher ends an
 # exchange at its sixth answer.
-for _ in $(seq 60); do owner status | grep -q '^running: 0' && break; sleep 3; done
+for _ in $(seq 60); do owner status | grepq '^running: 0' && break; sleep 3; done
 between="$(events message.sent | awk -v n="$mark" '$1 > n' | grep '"to":"session/' | grep -cE '"agent":"(asker|answerer)"' || true)"
 [ "$between" -le 6 ] || die "the two agents' exchange went on to $between answers"
 step "left to answer each other, the two stopped after $between answers: the dispatcher ends an exchange at six"
@@ -194,7 +194,7 @@ stand-in: tell results
 stand-in: use Bash {"command":"dispatcher send answerer from-a-stranger"}' >/dev/null
 refused="$(await message.refused '"agent":"stranger"')"
 grep -qF 'answerer' <<<"$refused" || die "the refusal is not of the message to answerer: $refused"
-! events message.sent | grep -F '"agent":"stranger"' | grep -qF '"to":"agent/answerer"' || die "stranger's message to answerer was sent"
+! events message.sent | grep -F '"agent":"stranger"' | grepq -F '"to":"agent/answerer"' || die "stranger's message to answerer was sent"
 step "stranger's message to answerer was refused: $(field reason "$refused" | cut -c1-140)"
 
 # A job with every tool is refused a command its entry denies, written in

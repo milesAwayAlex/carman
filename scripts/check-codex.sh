@@ -78,7 +78,7 @@ credential() { "${kube[@]}" exec deployment/egress -c renew-codex -- codex-crede
 status=""
 for _ in $(seq 40); do
     status="$(credential status 2>/dev/null || true)"
-    [ "$(field "${status:-{\}}" account_known 2>/dev/null)" = True ] && "${kube[@]}" logs deployment/egress -c renew-codex --tail=50 2>/dev/null | grep -q "renewed at" && break
+    [ "$(field "${status:-{\}}" account_known 2>/dev/null)" = True ] && "${kube[@]}" logs deployment/egress -c renew-codex --tail=50 2>/dev/null | grepq "renewed at" && break
     sleep 5
 done
 [ "$(field "${status:-{\}}" account_known 2>/dev/null)" = True ] ||
