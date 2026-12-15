@@ -496,7 +496,7 @@ func TestM8ARestrictedRoutineIsHeldAlikeWhereNoPodHoldsCodex(t *testing.T) {
 	codex := words("--harness", "codex", "--rules", rules)
 	hook := shellQuote(filepath.Join(bin, "dispatcher")) + " hook codex --permit --rules " + shellQuote(rules)
 	quoted, _ := json.Marshal(hook)
-	want := []string{"--dangerously-bypass-hook-trust", "-c", "features.hooks=true", "-c", "features.unified_exec=false", "-c", `web_search="disabled"`,
+	want := []string{"--dangerously-bypass-hook-trust", "-c", "features.hooks=true", "-c", "features.unified_exec_tty=false", "-c", `web_search="disabled"`,
 		"-c", `hooks.SessionStart=[{hooks=[{type="command",command=` + string(quoted) + `,timeout=10}]}]`,
 		"-c", `hooks.PreToolUse=[{hooks=[{type="command",command=` + string(quoted) + `,timeout=10,onFailure="block"}]}]`}
 	if !slices.Equal(codex, want) {

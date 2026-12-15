@@ -906,9 +906,11 @@ the first harness's flags (`restrictedLimits`), and prints the flags that
 give the session `dispatcher hook codex --permit --rules FILE` as its own
 `SessionStart` and `PreToolUse` hooks (by its whole path, blocking where
 it fails), their trust bypassed (Codex runs a hook given on its command
-line no other way), with the typed shell and the hosted search off. A
-home's own hooks still run beside them, as no requirement leaves the
-managed ones alone there. `scripts/consolidate.sh --harness codex` and
+line no other way), with the hosted search off and no terminal for its
+commands (`features.unified_exec_tty`), so that typing into a running
+command (`write_stdin`, which passes no hook and which only a held pod's
+requirements can take away) is refused. A home's own hooks still run
+beside them, as no requirement leaves the managed ones alone there. `scripts/consolidate.sh --harness codex` and
 the benchmark's `consolidate` on Codex start the consolidating session
 so; on the first harness `consolidate.sh` gives the restricted flags,
 the memory's commands alone where it gave `Bash(cmem *)`, in an empty

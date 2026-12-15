@@ -795,11 +795,15 @@ func (c *command) restrictedLimits() limits {
 // it its limits, and before every call of a tool, refusing what is not
 // named and blocking where it fails. Codex runs a hook given on its
 // command line only with the hook's trust bypassed (0.177.4). What passes
-// no hook is off, as the chart's requirements switch it off in a held
-// pod: the shell that is typed into and the hosted search. Unlike a held
-// pod's, a home's own hooks still run beside these, and are trusted with
-// them: on a person's machine, that person's. With every tool there is
-// nothing to hold: no flags, and no file.
+// no hook is off: the hosted search, as in a held pod; and typing into a
+// command already running (write_stdin), which a held pod's requirements
+// take away with unified_exec and nothing but requirements can (0.177.4
+// turns unified_exec back on for any other layer): here its commands get
+// no terminal (unified_exec_tty off), so that write_stdin is refused all
+// but an interrupt, and each command is still a call the hook sees.
+// Unlike a held pod's, a home's own hooks still run beside these, and are
+// trusted with them: on a person's machine, that person's. With every
+// tool there is nothing to hold: no flags, and no file.
 func (c *command) codexHeldFlags(rules string) ([]string, error) {
 	if c.getenv("CMEM_ROUTINE_TOOLS") == "all" {
 		return nil, nil
@@ -846,7 +850,7 @@ func (c *command) codexHeldFlags(rules string) ([]string, error) {
 	return []string{
 		"--dangerously-bypass-hook-trust",
 		"-c", "features.hooks=true",
-		"-c", "features.unified_exec=false",
+		"-c", "features.unified_exec_tty=false",
 		"-c", `web_search="disabled"`,
 		"-c", fmt.Sprintf(`hooks.SessionStart=[{hooks=[{type="command",command=%s,timeout=10}]}]`, hook),
 		"-c", fmt.Sprintf(`hooks.PreToolUse=[{hooks=[{type="command",command=%s,timeout=10,onFailure="block"}]}]`, hook),

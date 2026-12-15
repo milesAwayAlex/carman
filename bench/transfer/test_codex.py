@@ -231,7 +231,7 @@ def main() -> int:
         check(summary.get("entries_before") == summary.get("entries_after") and summary.get("use", {}).get("input") == 5000,
               f"consolidate on Codex read its session's use as {summary.get('use')}")
         held = json.loads((tmp / "held.json").read_text()) if (tmp / "held.json").is_file() else {}
-        check(held.get("trust") is True and held.get("block") is True and "features.unified_exec" in held.get("overrides", [])
+        check(held.get("trust") is True and held.get("block") is True and "features.unified_exec_tty" in held.get("overrides", [])
               and "web_search" in held.get("overrides", []), f"the consolidating session's flags: {held}")
         check("You are working with limited tools" in held.get("start", "") and "cmem consolidate" in held.get("start", ""),
               f"the consolidating session was not told its limits at its start: {held.get('start', '')[:300]}")

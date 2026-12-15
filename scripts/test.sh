@@ -2153,7 +2153,7 @@ csrun() {
 csargs=(--harness codex --model gpt-x)
 csrun -u HARNESS CMEM_ROUTINE_READ=/defs
 grep -qx 'exec' "$cs/codex.args" && grep -qx -- --dangerously-bypass-approvals-and-sandbox "$cs/codex.args" &&
-    grep -qx -- --dangerously-bypass-hook-trust "$cs/codex.args" && grep -qx 'features.unified_exec=false' "$cs/codex.args" &&
+    grep -qx -- --dangerously-bypass-hook-trust "$cs/codex.args" && grep -qx 'features.unified_exec_tty=false' "$cs/codex.args" &&
     grep -qx 'web_search="disabled"' "$cs/codex.args" && grep -qx 'gpt-x' "$cs/codex.args" && [ "$(tail -n 1 "$cs/codex.args")" = - ] ||
     csfail "codex was started as: $(tr '\n' ' ' < "$cs/codex.args")"
 grep -qF "hooks.SessionStart=[{hooks=[{type=\"command\",command=\"'$cs/bin/dispatcher' hook codex --permit --rules '" "$cs/codex.args" &&
