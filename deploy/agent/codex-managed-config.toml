@@ -22,7 +22,11 @@ enabled = false
 
 [features]
 # The hooks run, whatever a home or a command line says (-c features.hooks
-# = false does not switch them off).
+# = false does not switch them off). codex_hooks, the old name of the same
+# feature, is not pinned too: in this release it would put a notice in every
+# session, and Codex applies the keys of a layer in name order, so this one,
+# after it, is what holds. A new release is tried for it again
+# (scripts/check-codex-config.sh).
 hooks = true
 # Codex's own memory.
 memories = false
