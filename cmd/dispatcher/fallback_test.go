@@ -40,6 +40,7 @@ func TestM8AAnAccountRefusesAModelByItsReadings(t *testing.T) {
 		{"a shared window refused on another model", []dispatch.Record{rd("opus", "", time.Time{}, "usage"), rd("haiku", "five_hour", later, "usage")}, true},
 		{"a shared window refused, then another model answered", []dispatch.Record{rd("haiku", "five_hour", later, "usage"), rd("sonnet", "", time.Time{}, "usage")}, false},
 		{"a refusal past its time", []dispatch.Record{rd("opus", "seven_day_opus", now.Add(-time.Minute), "usage")}, false},
+		{"a shared window refused, then another model refused with no time", []dispatch.Record{rd("haiku", "five_hour", later, "usage"), {Event: dispatch.Event{Source: "usage", Data: []byte(`{"model":"sonnet","rate_limit_info":{"status":"rejected"}}`)}}}, true},
 		{"a dated name of the model", []dispatch.Record{rd("opus-20261201", "seven_day_opus", later, "usage")}, true},
 	} {
 		if until, _, got := refusedIn(c.rs, "opus", now); got != c.want || (got && !until.Equal(later)) {
@@ -56,8 +57,9 @@ func TestM8ATiersProviderRefusesOnEveryAccount(t *testing.T) {
 	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
 	set := modeltier.Set{"work": {Model: "opus", Harness: "claude", Else: "work-codex"}, "work-codex": {Model: "gpt", Harness: "codex"}}
 	byAccount := map[string][]dispatch.Record{}
+	var placeable []string
 	accounts := func(context.Context) (meter.Logged, error) {
-		l := meter.Logged{Accounts: map[string]meter.LoggedAccount{}}
+		l := meter.Logged{Accounts: map[string]meter.LoggedAccount{}, Placeable: placeable}
 		for n := range byAccount {
 			if n != "" {
 				l.Accounts[n] = meter.LoggedAccount{}
@@ -86,6 +88,14 @@ func TestM8ATiersProviderRefusesOnEveryAccount(t *testing.T) {
 	if _, ok := refuses(ctx, "work"); ok {
 		t.Fatal("refused while one account has no reading")
 	}
+	// An account the log does not know, that the bindings may place work
+	// on, answers (review R1).
+	delete(byAccount, "second")
+	placeable = []string{"first", "third"}
+	if _, ok := refuses(ctx, "work"); ok {
+		t.Fatal("refused while an account the bindings may place work on has no reading")
+	}
+	placeable = nil
 	byAccount["second"] = []dispatch.Record{rd("haiku", "seven_day", now.Add(time.Hour), "usage")}
 	if x, ok := refuses(ctx, "work"); !ok || !x.Until.Equal(now.Add(time.Hour)) || !strings.Contains(x.Why, "account first: seven_day_opus until") || !strings.Contains(x.Why, "account second: seven_day until") {
 		t.Fatalf("every account refusing: %v %+v", ok, x)

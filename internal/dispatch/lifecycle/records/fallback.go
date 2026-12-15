@@ -23,8 +23,10 @@ const TaskFallback = "lifecycle.task.fallback"
 // made again from the record take them. The checks are a move's (a tier
 // of the installation's, built on its harness, one the agent's pods run;
 // not an owner's conversation nor a routine's task). why is said on the
-// record and the event.
-func (s *Service) StartOnElse(ctx context.Context, id, tier, why string) (Task, error) {
+// record and the event. asked is the tier the task asked as the caller
+// read it, and from the tier whose else tier is: refused where either is
+// no longer so (review of slice C8, A2).
+func (s *Service) StartOnElse(ctx context.Context, id, asked, from, tier, why string) (Task, error) {
 	a := actor{who: ByRule, rule: true}
 	why = strings.TrimSpace(why)
 	t, ok, err := s.Store.Task(ctx, id)
@@ -41,6 +43,9 @@ func (s *Service) StartOnElse(ctx context.Context, id, tier, why string) (Task, 
 	return s.act(ctx, id, func(tx Tx, t *Task) (string, map[string]any, error) {
 		if Finished(t.State) {
 			return "", nil, fmt.Errorf("%w: task %s is %s", ErrInvalid, t.ID, t.State)
+		}
+		if t.TierAsked != asked || s.Tiers.Else(from) != tier {
+			return "", nil, fmt.Errorf("%w: task %s's tier is no longer %s, or its else no longer %s", ErrInvalid, t.ID, from, tier)
 		}
 		if len(t.Sessions) > 0 {
 			return "", nil, fmt.Errorf("%w: task %s has a session already: a move is for it", ErrInvalid, t.ID)

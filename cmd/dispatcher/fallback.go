@@ -49,11 +49,19 @@ func firstRefusal(accounts func(context.Context) (meter.Logged, error), readings
 		if err != nil {
 			return runner.Refusal{}, false
 		}
-		names := make([]string, 0, len(l.Accounts))
+		// Every account work of the model may go out on: those the log
+		// knows, the one held, and those the bindings may place it on
+		// (review of slice C8, R1); one with no reading of it answers.
+		names := make([]string, 0, len(l.Accounts)+len(l.Placeable)+1)
 		for n := range l.Accounts {
 			names = append(names, n)
 		}
+		names = append(names, l.Held)
+		names = append(names, l.Placeable...)
+		names = append(names, l.PlaceableOf[model]...)
+		names = slices.DeleteFunc(names, func(n string) bool { return n == "" })
 		slices.Sort(names)
+		names = slices.Compact(names)
 		if len(names) < 2 {
 			names = []string{""}
 		}
@@ -106,7 +114,8 @@ func secondRefusal(readings func(context.Context) ([]dispatch.Record, error), no
 // itself or a refusal of a window every model shares (five-hour, seven-day)
 // with no answer of the account after it. A refusal stands until the time
 // it gave, and one with none, or one answered on extra usage, refuses
-// nothing, as the admission rule has it.
+// nothing, as the admission rule has it; only an answer of another model
+// says the shared windows have room.
 func refusedIn(rs []dispatch.Record, model string, at time.Time) (time.Time, string, bool) {
 	answered := false // an answer of another model came after: the shared windows have room
 	for i := len(rs) - 1; i >= 0; i-- {
@@ -125,7 +134,10 @@ func refusedIn(rs []dispatch.Record, model string, at time.Time) (time.Time, str
 			return time.Time{}, "", false
 		case refused && shared && !answered:
 			return until, rd.refusedLimit(), true
-		case !refused:
+		case rd.Info.Status != "rejected" && rd.Refused == nil, rd.answeredOver(rs[i].Source):
+			// An answer (on extra usage too): the shared windows had room
+			// then. A refusal past its time, or with none said, is no
+			// answer (review of slice C8, R2).
 			answered = true
 		}
 	}

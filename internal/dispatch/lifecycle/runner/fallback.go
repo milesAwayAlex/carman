@@ -6,7 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
+	"strings"
 	"time"
+	"unicode"
 
 	"carman/internal/dispatch"
 	"carman/internal/dispatch/lifecycle/records"
@@ -37,8 +40,8 @@ type Refusal struct {
 // fallbackRecords is what the rule asks of the records beyond Records:
 // the move it makes, and the first start on the else.
 type fallbackRecords interface {
-	MoveByRule(ctx context.Context, id, tier, why string) (Task, error)
-	StartOnElse(ctx context.Context, id, tier, why string) (Task, error)
+	MoveByRule(ctx context.Context, id, from, tier, why string) (Task, error)
+	StartOnElse(ctx context.Context, id, asked, from, tier, why string) (Task, error)
 }
 
 // refusals reads each tier's provider once in a pass.
@@ -111,7 +114,7 @@ func (r *Runner) startOnElse(ctx context.Context, class string, t Task) Task {
 		return t
 	}
 	why := fmt.Sprintf("tier %s's provider refuses: %s", tier, ref.Why)
-	u, err := fr.StartOnElse(ctx, t.ID, other, why)
+	u, err := fr.StartOnElse(ctx, t.ID, t.TierAsked, tier, other, why)
 	if err != nil {
 		r.fallbackHeld(ctx, t.ID, tier, other, err)
 		return t
@@ -170,7 +173,7 @@ func (r *Runner) FallBack(ctx context.Context) (int, error) {
 		default:
 			continue
 		}
-		moved, err := fr.MoveByRule(ctx, t.ID, other, why)
+		moved, err := fr.MoveByRule(ctx, t.ID, tier, other, why)
 		if err != nil {
 			r.fallbackHeld(ctx, t.ID, tier, other, err)
 			continue
@@ -201,8 +204,16 @@ func cutOut(s Session) bool {
 	if _, limited := message.LimitReset(s.TurnError, s.TurnFailed); limited {
 		return false
 	}
-	return s.TurnCut
+	return s.TurnCut && providerSide.MatchString(s.TurnError)
 }
+
+// providerSide are the words of a failed turn whose error was the
+// provider's not answering (a server's error, overload, a connection or
+// stream cut, a rate refused), not the task's own (a prompt too long, a
+// request the API found bad, a credential refused): the first harness's
+// "API Error: STATUS" and Codex's code, as the supervisor puts it in
+// brackets after its words (review of slice C8, A1).
+var providerSide = regexp.MustCompile(`^\s*API Error(: (5[0-9][0-9]|408|429)\b|: (Connection error|Request timed out|terminated|Overloaded))|\((http_connection_failed|response_stream_connection_failed|response_stream_disconnected|internal_server_error|server_overloaded|response_too_many_failed_attempts)\)`)
 
 // fallbackHeld records, once for a task and its else, that the rule could
 // not send it there, and why: the records refused (the agent's pods do not
@@ -223,6 +234,13 @@ const TypeFallbackHeld = "fallback.held"
 // tellOwner tells the owner a line from the dispatcher.
 func (r *Runner) tellOwner(ctx context.Context, line string) {
 	if r.Tell != nil {
+		// One line: nothing a title or an error says starts another.
+		line = strings.Map(func(c rune) rune {
+			if unicode.IsControl(c) {
+				return ' '
+			}
+			return c
+		}, line)
 		_ = r.Tell(ctx, message.Owner, line)
 	}
 }

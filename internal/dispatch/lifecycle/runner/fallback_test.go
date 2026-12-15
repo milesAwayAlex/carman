@@ -162,3 +162,23 @@ func TestM8ANewWorkStartsOnTheElseWhileRefused(t *testing.T) {
 		t.Fatalf("the owner was not told: %v", h.told)
 	}
 }
+
+// M8 (slice C8, review A1): a cut that moves work is the provider's not
+// answering, not the task's own error.
+func TestM8AACutIsTheProvidersNotTheTasks(t *testing.T) {
+	for words, want := range map[string]bool{
+		"API Error: 529 overloaded":                                             true,
+		"API Error: 500 Internal server error":                                  true,
+		"API Error: Connection error.":                                          true,
+		"(The turn failed: stream disconnected) (response_stream_disconnected)": true,
+		"API Error: 400 prompt is too long":                                     false,
+		"API Error: 401 authentication_error":                                   false,
+		"API Error":                                                             false,
+		"(The turn failed: too long) (context_window_exceeded)":                 false,
+	} {
+		s := Session{TurnCut: true, Retries: Retries, TurnFailed: time.Unix(10, 0), RetriedAt: time.Unix(5, 0), TurnError: words}
+		if got := cutOut(s); got != want {
+			t.Errorf("%q: cut %v, want %v", words, got, want)
+		}
+	}
+}

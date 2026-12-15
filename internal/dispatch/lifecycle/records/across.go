@@ -114,11 +114,23 @@ func (s *Service) Move(ctx context.Context, c message.Caller, session, id, tier,
 // moves as he may (the strongest model's tier, a decision child), and its
 // moves count toward the hand-overs' cap as a session's do, so that work
 // moved back and forth is held as a session's is.
-func (s *Service) MoveByRule(ctx context.Context, id, tier, why string) (Task, error) {
-	return s.move(ctx, actor{who: ByRule, rule: true}, id, tier, why)
+// from is the tier whose else tier is: the move is refused unless, in its
+// transaction, the session is still of that tier, its last turn still
+// failed, not in a turn again, nobody at its terminal and no follow-up on
+// (review of slice C8, A2).
+func (s *Service) MoveByRule(ctx context.Context, id, from, tier, why string) (Task, error) {
+	return s.move(ctx, actor{who: ByRule, rule: true}, id, tier, why, func(t Task, ss Session) error {
+		switch {
+		case s.Tiers.Else(cmp.Or(ss.Profile.TierAsked, t.TierAsked)) != tier || cmp.Or(ss.Profile.TierAsked, t.TierAsked) != from:
+			return fmt.Errorf("%w: session %s is no longer of tier %s, whose else is %s", ErrInvalid, short(ss.ID), from, tier)
+		case ss.TurnFailed.IsZero() || ss.Activity == Turn || ss.Attached != nil || ss.FollowUp != nil:
+			return fmt.Errorf("%w: session %s's turn no longer stands failed", ErrInvalid, short(ss.ID))
+		}
+		return nil
+	})
 }
 
-func (s *Service) move(ctx context.Context, a actor, id, tier, why string) (Task, error) {
+func (s *Service) move(ctx context.Context, a actor, id, tier, why string, guards ...func(Task, Session) error) (Task, error) {
 	why = strings.TrimSpace(strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) {
 			return ' '
@@ -178,6 +190,11 @@ func (s *Service) move(ctx context.Context, a actor, id, tier, why string) (Task
 		}
 		if !ok || !ss.Ended.IsZero() {
 			return "", nil, fmt.Errorf("%w: session %s has ended", ErrInvalid, short(from))
+		}
+		for _, g := range guards {
+			if err := g(*t, ss); err != nil {
+				return "", nil, err
+			}
 		}
 		now := tx.Now()
 		pod = ss.Tier == TierPod || ss.Tier == TierHeld
