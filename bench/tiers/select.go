@@ -177,7 +177,7 @@ func judgeTask(t Task, byID map[string]Task, all []Task, cfg selectConfig) (cand
 			return candidate{}, x.reason
 		}
 	}
-	base := repo.lastBefore(repo.main, t.Created)
+	base := repo.mainAt(t.Created)
 	if base == "" {
 		return candidate{}, "no commit of the default branch before the task was made"
 	}

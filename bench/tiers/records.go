@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -145,9 +147,10 @@ func git(dir string, args ...string) (string, error) {
 // Repo is a clone of a case's repository, which the selector and the cuts
 // read and never write.
 type Repo struct {
-	Name string // HOST/OWNER/NAME
-	Dir  string
-	main string // the default branch's ref in the clone
+	Name    string // HOST/OWNER/NAME
+	Dir     string
+	main    string // the default branch's ref in the clone
+	commits map[string]commitInfo
 }
 
 func openRepo(name, dir string) (*Repo, error) {
@@ -174,6 +177,135 @@ func (r *Repo) DefaultBranch() string {
 		return "main"
 	}
 	return s
+}
+
+// mainAt is the default branch as it stood at t: the latest state it is
+// known to have had by then. Main moves by its own merges of slices
+// ("Merge slice/NAME: ...") and by fast-forwards to merge branches, which
+// take main in ("Merge origin/main into slice/merge-NAME"); a slice's own
+// commits above such a merge were main only once fast-forwarded to, which
+// the history does not date, so they are never taken. Known states: a
+// merge of main's own, a direct commit below it, the main a merge branch
+// took in (by the time of that merge), and where the clone keeps one, its
+// record of where it saw the remote's main (the reflog of a
+// remote-tracking ref: the time of each fetch).
+func (r *Repo) mainAt(t time.Time) string {
+	walked := r.walkMain(t)
+	seen := r.seenAt(t)
+	switch {
+	case seen == "":
+		return walked
+	case walked == "" || r.isAncestor(walked, seen):
+		return seen
+	default:
+		return walked
+	}
+}
+
+var (
+	reMainInto   = regexp.MustCompile(`^Merge (?:remote-tracking branch '|branch ')?(?:origin/)?(?:main|master)'? into `)
+	reMainsMerge = regexp.MustCompile(`^Merge (?:remote-tracking branch '|branch ')?(?:origin/)?slice/[^ ':]+'?(?:$|:| (?:into (?:main|master)\b)?)`)
+)
+
+type commitInfo struct {
+	parents []string
+	when    time.Time
+	subject string
+}
+
+// walkMain walks main's line back from its tip as mainAt says.
+func (r *Repo) walkMain(t time.Time) string {
+	if r.commits == nil {
+		r.commits = map[string]commitInfo{}
+		out, err := git(r.Dir, "log", "--format=%H%x00%P%x00%cI%x00%s", r.main)
+		if err != nil {
+			return ""
+		}
+		for _, l := range strings.Split(out, "\n") {
+			f := strings.SplitN(l, "\x00", 4)
+			if len(f) < 4 {
+				continue
+			}
+			when, _ := time.Parse(time.RFC3339, f[2])
+			r.commits[f[0]] = commitInfo{strings.Fields(f[1]), when, f[3]}
+		}
+	}
+	c := r.commit(r.main)
+	var segment []string // plain commits since the last known state of main
+	for n := 0; c != "" && n < 1_000_000; n++ {
+		ci, ok := r.commits[c]
+		if !ok {
+			return ""
+		}
+		switch {
+		case len(ci.parents) > 1 && reMainInto.MatchString(ci.subject):
+			// A merge branch took main in: what lies above it on this line
+			// is the slice's.
+			segment = nil
+			if !ci.when.After(t) {
+				return ci.parents[1]
+			}
+			c = ci.parents[1]
+			continue
+		case len(ci.parents) > 1 && reMainsMerge.MatchString(ci.subject):
+			// Main's own merge: the direct commits above it were main's.
+			for _, s := range segment {
+				if !r.commits[s].when.After(t) {
+					return s
+				}
+			}
+			segment = nil
+			if !ci.when.After(t) {
+				return c
+			}
+		default:
+			segment = append(segment, c)
+		}
+		if len(ci.parents) == 0 {
+			break
+		}
+		c = ci.parents[0]
+	}
+	// The root reached: what is left was main's from the start.
+	for _, s := range segment {
+		if !r.commits[s].when.After(t) {
+			return s
+		}
+	}
+	return ""
+}
+
+// seenAt is the last state of main the clone saw by t, from the reflog of
+// a remote-tracking ref (a local branch's reflog dates its own commits,
+// not main's moves), or "".
+func (r *Repo) seenAt(t time.Time) string {
+	if !strings.HasPrefix(r.main, "refs/remotes/") {
+		return ""
+	}
+	ref := r.main
+	if strings.HasSuffix(ref, "/HEAD") {
+		full, err := git(r.Dir, "symbolic-ref", "--quiet", ref)
+		if err != nil {
+			return ""
+		}
+		ref = full
+	}
+	out, err := git(r.Dir, "log", "-g", "--format=%H %gd", "--date=unix", ref)
+	if err != nil {
+		return ""
+	}
+	for _, l := range strings.Split(out, "\n") {
+		h, sel, _ := strings.Cut(l, " ")
+		i, j := strings.LastIndex(sel, "{"), strings.LastIndex(sel, "}")
+		if i < 0 || j < i {
+			continue
+		}
+		sec, err := strconv.ParseInt(sel[i+1:j], 10, 64)
+		if err == nil && !time.Unix(sec, 0).After(t) {
+			return h
+		}
+	}
+	return ""
 }
 
 // lastBefore is the last commit on a line of first parents from tip whose
