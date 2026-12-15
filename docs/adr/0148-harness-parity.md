@@ -701,7 +701,10 @@ columns of `check-session-life.sh`, `check-session-runner.sh`,
   environment has `CODEX_TOOL_CALL_ID`; its hooks and code-mode host are
   not. Its subagents (multi_agent v1) run inside the process; the
   conversation's file says one began (spawn_agent's
-  `CollabAgentToolCall`) and ended (`<subagent_notification>`). The Stop
+  `CollabAgentToolCall`) and ended (`<subagent_notification>`); only
+  those of the last turn a `codex exec` began (its `task_started`,
+  trigger `exec`) are read, since one in flight when an earlier process
+  ended is told ended nowhere. The image pins `multi_agent_v2` off. The Stop
   hook asks the session's supervisor as on the first harness, bounded by
   the hook's own time: refused once (a blocked `Stop`), ended at the
   second; the subagents end with `codex exec`, which kills every
@@ -720,12 +723,22 @@ columns of `check-session-life.sh`, `check-session-runner.sh`,
   that alone (seen: the same thread and request, its databases made
   again; it finds a thread by its file when its database has none, and
   its database holds absolute paths, which a home moved elsewhere would
-  follow). A follow-up that resumes a session from `forgotten` clears its
-  `conversation` in the same change of the record
-  (`conversation_cleared` in `lifecycle.task.followup`), and its first
-  turn begins and keeps another; from any other tier the conversation
-  comes back with the volume. An archive made before B3b kept the home
-  whole, so nothing is cleared for one.
+  follow). A session given a new volume after its archive was forgotten
+  has its `conversation` (and its last request and prompt) cleared in the
+  change that gives it the volume (`conversation_cleared` in
+  `lifecycle.session.fresh`), whether its follow-up came after the forget
+  or while it was in flight; its first turn begins and keeps another.
+  From any other tier the conversation comes back with the volume. An
+  archive made before B3b kept the home whole, so nothing is cleared for
+  one. A restored archive's Codex home is put back as it was (no
+  repository), and the session told so; a project's own `.codex` (no
+  conversations, marks or sign-in) is kept as files.
+- **A conversation found again** (B3a's recovery) is only one a pod of
+  the session began: a session's first pod looks for none, so a volume
+  passed at a hand-over, which holds the session before's conversations
+  and those its commands began after the hand-over, gives it none; a
+  later pod takes none begun before the session's first pod started
+  (`first_pod` on its record). Found in the hard review.
 - **The policies' paths.** An attended agent's session with `workFrom`
   reads the standing agent's Codex conversations at
   `/var/lib/agent/standing/codex-sessions` (`.codex/sessions`,
@@ -744,7 +757,14 @@ columns of `check-session-life.sh`, `check-session-runner.sh`,
   routine's Codex names the session to the hook, and the supervisor
   learns the conversation after the run, as a pod's recovery does; the
   supervisor says the session's harness to the run
-  (`CMEM_ROUTINE_SESSION_HARNESS`), and a rung on another is refused.
+  (`CMEM_ROUTINE_SESSION_HARNESS`), and a rung on another is refused; an
+  entry with `lifecycle: sessions` whose ladder is on two harnesses
+  fails the render, named.
+- **A take-over on another harness.** Until C1, a session that would take
+  a task over on another harness than the one before's (its tier changed
+  harness while the task was open) is refused at its making by the
+  list's `across` row, in either direction; a hand-over's next session
+  keeps the one before's harness.
 - **The release on record.** A session on Codex whose bypass came by its
   entry's release of its tier (`permissionModeFor`) says so:
   `released_tier` on its record and in its pod's event, beside the flag.
