@@ -144,7 +144,15 @@ dispatcher:
   # summary every `every`, and the owner is told through the notices when
   # the lowest falls under each of `below` (node.disk.low), once per
   # crossing: again only after it has come back above the line by a tenth
-  # of it (a GiB at least). A watch that cannot read for fifteen minutes is
+  # of it (a GiB at least). Every line but the last is told only once the
+  # lowest has stayed under it for `after` (1h; "0s" tells at once): the
+  # kubelet's image collection starts at its high threshold (85% used by
+  # default) and frees what no container uses, and a filesystem it brings
+  # back above the line within that time is recorded (node.disk.low with
+  # withheld, and notice.withheld) and not told. The last line is told at
+  # once. A hold (below) that does not begin with a crossing told is told
+  # after `after` too, or not at all if it ends sooner; it acts at once.
+  # A watch that cannot read for fifteen minutes is
   # told too (node.disk.unread). It needs a ClusterRole the chart then
   # makes, bound to the dispatcher's account: nodes (get, list) and
   # nodes/stats (get), which the kubelet asks the API server about; and the
@@ -187,7 +195,8 @@ dispatcher:
   # 188.7 GiB is 14.8%, past the point where the sessions running can use
   # up the rest. With a work tree shared by the lead's sessions both are
   # lower (15Gi, 13%). `below` keeps ADR 0124's lines, at which the owner
-  # is told: the hold at 28Gi is told on its own (disk.held).
+  # is told: the hold at 28Gi is told on its own (disk.held), once it has
+  # held for `after` (disk.held.after).
   #
   # `filesystems` gives a filesystem lines of its own, by the name the
   # kubelet's summary gives it: node (the kubelet's own: pods' emptyDirs,
@@ -209,6 +218,7 @@ dispatcher:
     enabled: false
     below: [25Gi, 15Gi]
     every: 5m
+    after: 1h
     admitBelow: 28Gi
     admitOn: image
     admitInodesBelow: 20

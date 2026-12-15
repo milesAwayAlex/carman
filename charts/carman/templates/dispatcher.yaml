@@ -272,6 +272,12 @@ spec:
               value: {{ join "," .below | quote }}
             - name: DISPATCHER_DISK_EVERY
               value: {{ .every | default "5m" | quote }}
+            {{- $after := .after | default "1h" | toString }}
+            {{- if not (regexMatch "^([0-9]+(\\.[0-9]+)?(ns|us|ms|s|m|h))+$|^0$" $after) }}{{ fail (printf "dispatcher.disk.after: %q is not a duration (1h; 0s tells at once)" $after) }}{{ end }}
+            # How long free space stays under a line that is not the
+            # last before it is told (ADR 0124).
+            - name: DISPATCHER_DISK_AFTER
+              value: {{ $after | quote }}
             {{- with .filesystems }}
             {{- $fs := list }}
             {{- range $name, $f := . }}

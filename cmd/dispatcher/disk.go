@@ -23,7 +23,10 @@ import (
 // 0124): lines as DISPATCHER_DISK_BELOW names them (25Gi,15Gi),
 // read every DISPATCHER_DISK_EVERY (5m) from the kubelets, as the
 // dispatcher's account; filesystems with lines of their own as
-// DISPATCHER_DISK_FILESYSTEMS names them. Its Log is the caller's to set.
+// DISPATCHER_DISK_FILESYSTEMS names them. A line that is not the last is
+// told only after free space has stayed under it for DISPATCHER_DISK_AFTER
+// (dispatcher.disk.after, 1h as the chart ships it; unset or 0s: at
+// once). Its Log is the caller's to set.
 //
 // With DISPATCHER_DISK_ADMIT_BELOW (a size; the chart's
 // dispatcher.disk.admitBelow, 28Gi as shipped) it also keeps the hold
@@ -63,6 +66,11 @@ func diskWatch(getenv func(string) string, client *kube.Client, logger *slog.Log
 	if every := getenv("DISPATCHER_DISK_EVERY"); every != "" {
 		if w.Every, err = time.ParseDuration(every); err != nil || w.Every <= 0 {
 			return nil, fmt.Errorf("DISPATCHER_DISK_EVERY: %q is not a duration", every)
+		}
+	}
+	if after := getenv("DISPATCHER_DISK_AFTER"); after != "" {
+		if w.After, err = time.ParseDuration(after); err != nil || w.After < 0 {
+			return nil, fmt.Errorf("DISPATCHER_DISK_AFTER: %q is not a duration (1h)", after)
 		}
 	}
 	if w.Filesystems, err = diskFilesystems(getenv("DISPATCHER_DISK_FILESYSTEMS")); err != nil {

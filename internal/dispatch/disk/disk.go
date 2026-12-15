@@ -10,7 +10,11 @@
 // line is crossed again only after free space has come back above it by a
 // margin (a tenth of the line, a GiB at least), recorded as
 // node.disk.recovered, so that space that wavers about a line is told
-// once. A watch that cannot read for a while is recorded as
+// once. Every line but the last is told only once the measure has stayed
+// under it for After (dispatcher.disk.after): a filesystem that the
+// kubelet's image collection, or a volume leaving, brings back above the
+// line within that time is recorded (node.disk.low with Withheld) and not
+// told. The last line is told at once. A watch that cannot read for a while is recorded as
 // node.disk.unread and told once, until it reads again: a watch that has
 // stopped seeing is itself a disk that may fill unseen.
 //
@@ -162,6 +166,16 @@ type Low struct {
 	Lines      []uint64 `json:"lines"`
 	Last       bool     `json:"last"` // the lowest line
 	Holders    []Holder `json:"holders,omitempty"`
+	// Since is when it fell under the line, on a crossing told only once
+	// it had stayed under it for After (dispatcher.disk.after, in
+	// After); the figures are then those of the reading that told it.
+	Since time.Time `json:"since,omitempty"`
+	After string    `json:"after,omitempty"`
+	// Withheld: it came back above the line within After, and is not
+	// told; the figures are the lowest it read meanwhile, and Back what
+	// it had free when it came back.
+	Withheld string `json:"withheld,omitempty"`
+	Back     uint64 `json:"back,omitempty"`
 	// Inodes: it is the filesystem's inodes that fell under the line,
 	// taken as a share of its size; Free and Capacity are then its bytes.
 	Inodes *InodeFigures `json:"inodes,omitempty"`
@@ -262,9 +276,15 @@ type Watch struct {
 	// the hold holds too (dispatcher.disk.admitInodesBelow); zero:
 	// AdmitBelow taken as a share of the filesystem's size.
 	AdmitInodes float64
-	Gate        *Gate
-	Logger      *slog.Logger
-	Now         func() time.Time
+	// After is how long the measure must stay under a line that is not
+	// the last before it is told (dispatcher.disk.after; an hour as the
+	// chart ships it): one that comes back above the line within it is
+	// recorded and not told. The notice of a hold that does not begin
+	// with a crossing told waits as long (TypeHeldAfter). Zero: at once.
+	After  time.Duration
+	Gate   *Gate
+	Logger *slog.Logger
+	Now    func() time.Time
 
 	watched bool
 }
@@ -313,10 +333,30 @@ func (w *Watch) shared(r Reading) Reading {
 
 // fsState is a filesystem with lines of its own, as nodeState is the rest.
 type fsState struct {
-	Under          []uint64 `json:"under,omitempty"`
-	Crossings      int      `json:"crossings"`
-	InodesUnder    []uint64 `json:"inodes_under,omitempty"`
-	InodeCrossings int      `json:"inode_crossings,omitempty"`
+	Under          []uint64  `json:"under,omitempty"`
+	Crossings      int       `json:"crossings"`
+	Waiting        []Waiting `json:"waiting,omitempty"`
+	InodesUnder    []uint64  `json:"inodes_under,omitempty"`
+	InodeCrossings int       `json:"inode_crossings,omitempty"`
+	InodesWaiting  []Waiting `json:"inodes_waiting,omitempty"`
+}
+
+// Waiting is a line crossed that waits for After before it is told.
+type Waiting struct {
+	Line  uint64    `json:"line"`
+	Since time.Time `json:"since"`
+	// Lowest is the lowest reading since, as a crossing would tell it,
+	// and Value its measure: free space, or inodes as bytes.
+	Lowest Low    `json:"lowest"`
+	Value  uint64 `json:"value"`
+}
+
+// marks are what the watch keeps of one measure: the lines it was told
+// to be under, the crossings, and the lines that wait.
+type marks struct {
+	under     *[]uint64
+	crossings *int
+	waiting   *[]Waiting
 }
 
 type nodeState struct {
@@ -328,9 +368,13 @@ type nodeState struct {
 	Crossings int       `json:"crossings"`
 	Free      uint64    `json:"free"`
 	At        time.Time `json:"at"`
-	// InodesUnder and InodeCrossings are the same of its inodes.
-	InodesUnder    []uint64 `json:"inodes_under,omitempty"`
-	InodeCrossings int      `json:"inode_crossings,omitempty"`
+	// Waiting are the lines it fell under that wait for After.
+	Waiting []Waiting `json:"waiting,omitempty"`
+	// InodesUnder, InodeCrossings and InodesWaiting are the same of its
+	// inodes.
+	InodesUnder    []uint64  `json:"inodes_under,omitempty"`
+	InodeCrossings int       `json:"inode_crossings,omitempty"`
+	InodesWaiting  []Waiting `json:"inodes_waiting,omitempty"`
 	// Own are its filesystems with lines of their own, by name.
 	Own map[string]*fsState `json:"own,omitempty"`
 }
@@ -362,8 +406,13 @@ func (st *state) last(read map[string]bool) *LastReading {
 		}
 		if out == nil || ns.Free < out.Free {
 			l := &LastReading{Node: name, Free: ns.Free, At: ns.At}
-			if len(ns.Under) > 0 {
-				l.Under = slices.Min(ns.Under)
+			// A line that waits is one it was under too.
+			under := slices.Clone(ns.Under)
+			for _, wt := range ns.Waiting {
+				under = append(under, wt.Line)
+			}
+			if len(under) > 0 {
+				l.Under = slices.Min(under)
 			}
 			out = l
 		}
@@ -486,6 +535,12 @@ func (w *Watch) Pass(ctx context.Context) error {
 		st.HoldBlindSince = &now
 	}
 	start, release := w.hold(&st, ms, whole, now)
+	// The hold told with a crossing of this pass, if one is told: one
+	// that begins, or one in force whose notice waits.
+	telling := start
+	if telling == nil && release == nil && st.Hold != nil && st.Hold.Waiting {
+		telling = st.Hold
+	}
 	// The nodes read whole, and the last reading of the others as it was
 	// before this pass, for a notice that it cannot read.
 	var wholeNodes []string
@@ -510,7 +565,8 @@ func (w *Watch) Pass(ctx context.Context) error {
 		// of them), as ADR 0124 told them; then each with its own.
 		var id string
 		if sh := w.shared(r); len(sh.FS) > 0 {
-			ids, err := w.measure(sh, w.Below, "", "", &ns.Under, &ns.Crossings, &ns.InodesUnder, &ns.InodeCrossings, start, now, emit)
+			ids, err := w.measure(sh, w.Below, "", "", marks{&ns.Under, &ns.Crossings, &ns.Waiting},
+				marks{&ns.InodesUnder, &ns.InodeCrossings, &ns.InodesWaiting}, telling, now, emit)
 			if err != nil {
 				return err
 			}
@@ -537,17 +593,17 @@ func (w *Watch) Pass(ctx context.Context) error {
 			one := r
 			one.FS = []FS{f}
 			ids, err := w.measure(one, l.Below, "fs/"+f.Name+"/", "dispatcher.disk.filesystems."+f.Name+".below",
-				&fs.Under, &fs.Crossings, &fs.InodesUnder, &fs.InodeCrossings, start, now, emit)
+				marks{&fs.Under, &fs.Crossings, &fs.Waiting}, marks{&fs.InodesUnder, &fs.InodeCrossings, &fs.InodesWaiting}, telling, now, emit)
 			if err != nil {
 				return err
 			}
 			id = cmp.Or(id, ids)
 		}
-		if start != nil && r.Node == start.Node && id != "" {
-			start.Low = id
+		if telling != nil && r.Node == telling.Node && id != "" && telling.Low == "" {
+			telling.Low = id
 		}
 	}
-	if err := w.holdEvents(&st, start, release, now, emit); err != nil {
+	if err := w.holdEvents(&st, start, release, ms, now, emit); err != nil {
 		return err
 	}
 	if rerr != nil {
@@ -598,18 +654,18 @@ func (w *Watch) Pass(ctx context.Context) error {
 // measure tracks a reading's filesystems (the lowest of them) past
 // lines, by free space and by inodes. It gives the ID of a low event
 // that tells the hold start, if one.
-func (w *Watch) measure(r Reading, lines []uint64, group, setting string, under *[]uint64, crossings *int, inodesUnder *[]uint64, inodeCrossings *int,
+func (w *Watch) measure(r Reading, lines []uint64, group, setting string, bytes, inodes marks,
 	start *Held, now time.Time, emit func(id, typ, subject string, data any) error) (string, error) {
 	// The hold is told with a crossing of the filesystems it read.
 	holds := start != nil && start.Node == r.Node && slices.ContainsFunc(r.FS, func(f FS) bool { return f.Name == start.Filesystem })
 	low := r.Lowest()
-	id, err := w.track(r, low, low.Available, false, lines, group, setting, under, crossings, holds, start, now, emit)
+	id, err := w.track(r, low, low.Available, false, lines, group, setting, bytes, holds, start, now, emit)
 	if err != nil {
 		return "", err
 	}
 	if f, ok := r.LowestInodes(); ok {
 		eq, _ := f.InodesAsBytes()
-		iid, err := w.track(r, f, eq, true, lines, group, setting, inodesUnder, inodeCrossings, holds, start, now, emit)
+		iid, err := w.track(r, f, eq, true, lines, group, setting, inodes, holds, start, now, emit)
 		if err != nil {
 			return "", err
 		}
@@ -624,26 +680,24 @@ func (w *Watch) measure(r Reading, lines []uint64, group, setting string, under 
 // track takes one measure of a node (its lowest free space, or its
 // inodes free as bytes at their share) past the lines: a crossing told
 // once, the lowest line crossed since the last pass; a line told again
-// only once the measure came back above it by the margin. It gives the
-// ID of the low event it emitted, if one.
-func (w *Watch) track(r Reading, f FS, free uint64, inodes bool, lines []uint64, group, setting string, under *[]uint64, crossings *int, holds bool, start *Held, now time.Time,
+// only once the measure came back above it by the margin. A line that is
+// not the last waits for After before it is told, and is recorded
+// withheld if the measure comes back above it first. It gives the ID of
+// the low event it emitted to be told, if one.
+func (w *Watch) track(r Reading, f FS, free uint64, inodes bool, lines []uint64, group, setting string, m marks, holds bool, start *Held, now time.Time,
 	emit func(id, typ, subject string, data any) error) (string, error) {
-	// What it was told of that is no line now is forgotten.
-	*under = slices.DeleteFunc(*under, func(l uint64) bool { return !slices.Contains(lines, l) })
+	// What it was told of, or waits on, that is no line now is forgotten.
+	*m.under = slices.DeleteFunc(*m.under, func(l uint64) bool { return !slices.Contains(lines, l) })
+	*m.waiting = slices.DeleteFunc(*m.waiting, func(wt Waiting) bool { return !slices.Contains(lines, wt.Line) || slices.Contains(*m.under, wt.Line) })
 	kind := group
 	if inodes {
 		kind += "inodes/"
 	}
-	var fresh []uint64
-	for _, l := range lines {
-		if free < l && !slices.Contains(*under, l) {
-			fresh = append(fresh, l)
-		}
+	waits := func(l uint64) bool {
+		return slices.ContainsFunc(*m.waiting, func(wt Waiting) bool { return wt.Line == l })
 	}
-	var told string
-	if len(fresh) > 0 {
-		// One event for the lowest line crossed since the last pass.
-		line := fresh[len(fresh)-1]
+	// low is the crossing of a line as this reading has it.
+	low := func(line uint64) Low {
 		k := slices.Index(lines, line)
 		d := Low{Node: r.Node, Filesystem: f.Name, Free: f.Available, Capacity: f.Capacity,
 			Below: line, Line: k + 1, Lines: lines, Last: k == len(lines)-1, Holders: r.Holders, Setting: setting, At: now}
@@ -651,27 +705,112 @@ func (w *Watch) track(r Reading, f FS, free uint64, inodes bool, lines []uint64,
 			d.Inodes = &InodeFigures{Free: f.InodesFree, Total: f.Inodes, Share: f.InodeShare(), Line: f.Share(line)}
 		}
 		d.Volumes = w.AdmitBelow > 0 && w.AdmitOn != "" && f.Name == w.AdmitOn
+		return d
+	}
+	emitLow := func(d Low) (string, error) {
+		id := fmt.Sprintf("%s/%s/%s%d/%d", TypeLow, r.Node, kind, d.Below, *m.crossings+1)
+		if err := emit(id, TypeLow, r.Node, d); err != nil {
+			return "", err
+		}
+		*m.crossings++
+		return id, nil
+	}
+	tell := func(d Low) (string, error) {
 		if holds {
 			d.Holds, d.HoldAbove = true, start.AboveWords()
 		}
-		told = fmt.Sprintf("%s/%s/%s%d/%d", TypeLow, r.Node, kind, line, *crossings+1)
-		if err := emit(told, TypeLow, r.Node, d); err != nil {
-			return "", err
-		}
-		*crossings++
-		*under = append(*under, fresh...)
+		return emitLow(d)
 	}
 	// A reading without some of its filesystems (Missing) may tell a
 	// crossing, for what it has is under the line, but it is no
 	// recovery: the filesystem it lacks may be the one still under the
 	// line, and the kubelet's own is the one it evicts on.
-	if len(r.Missing) > 0 {
+	whole := len(r.Missing) == 0
+	// A line that waits, which the measure came back above: recorded, not
+	// told; one record, for the lowest such line.
+	if whole {
+		var back []Waiting
+		*m.waiting = slices.DeleteFunc(*m.waiting, func(wt Waiting) bool {
+			if free >= wt.Line {
+				back = append(back, wt)
+				return true
+			}
+			return false
+		})
+		if len(back) > 0 {
+			b := slices.MinFunc(back, func(a, b Waiting) int { return cmp.Compare(a.Line, b.Line) })
+			d := b.Lowest
+			d.Since, d.After, d.Back, d.At = b.Since, w.After.String(), f.Available, now
+			d.Withheld = fmt.Sprintf("it came back above the line within %s (dispatcher.disk.after): under it from %s, back at %s",
+				w.After, b.Since.UTC().Format("15:04"), now.UTC().Format("15:04 UTC"))
+			if _, err := emitLow(d); err != nil {
+				return "", err
+			}
+		}
+	}
+	for i := range *m.waiting {
+		if wt := &(*m.waiting)[i]; free < wt.Value {
+			wt.Lowest, wt.Value = low(wt.Line), free
+		}
+	}
+	var fresh []uint64
+	for _, l := range lines {
+		if free < l && !slices.Contains(*m.under, l) && !waits(l) {
+			fresh = append(fresh, l)
+		}
+	}
+	var told string
+	if len(fresh) > 0 {
+		line := fresh[len(fresh)-1]
+		if w.After <= 0 || line == lines[len(lines)-1] {
+			// One event, at once, for the lowest line crossed since the
+			// last pass; the lines that waited go with it.
+			id, err := tell(low(line))
+			if err != nil {
+				return "", err
+			}
+			told = id
+			*m.under = append(*m.under, fresh...)
+			for _, wt := range *m.waiting {
+				*m.under = append(*m.under, wt.Line)
+			}
+			*m.waiting = nil
+		} else {
+			for _, l := range fresh {
+				*m.waiting = append(*m.waiting, Waiting{Line: l, Since: now, Lowest: low(l), Value: free})
+			}
+		}
+	}
+	// The lines it has stayed under for After: told now, one event for
+	// the lowest.
+	var ripe []Waiting
+	*m.waiting = slices.DeleteFunc(*m.waiting, func(wt Waiting) bool {
+		if free < wt.Line && now.Sub(wt.Since) >= w.After {
+			ripe = append(ripe, wt)
+			return true
+		}
+		return false
+	})
+	if len(ripe) > 0 {
+		b := slices.MinFunc(ripe, func(a, b Waiting) int { return cmp.Compare(a.Line, b.Line) })
+		d := low(b.Line)
+		d.Since, d.After = b.Since, w.After.String()
+		id, err := tell(d)
+		if err != nil {
+			return "", err
+		}
+		told = id
+		for _, wt := range ripe {
+			*m.under = append(*m.under, wt.Line)
+		}
+	}
+	if !whole {
 		return told, nil
 	}
 	// A line told is told again only once free space came back above
 	// it by the margin.
 	var back []uint64
-	for _, l := range *under {
+	for _, l := range *m.under {
 		if free >= l+Margin(l) {
 			back = append(back, l)
 		}
@@ -679,10 +818,10 @@ func (w *Watch) track(r Reading, f FS, free uint64, inodes bool, lines []uint64,
 	if len(back) > 0 {
 		above := slices.Min(back)
 		d := Recovered{Node: r.Node, Free: f.Available, Above: above, Inodes: inodes, Filesystem: f.Name, At: now}
-		if err := emit(fmt.Sprintf("%s/%s/%s%d/%d", TypeRecovered, r.Node, kind, above, *crossings), TypeRecovered, r.Node, d); err != nil {
+		if err := emit(fmt.Sprintf("%s/%s/%s%d/%d", TypeRecovered, r.Node, kind, above, *m.crossings), TypeRecovered, r.Node, d); err != nil {
 			return "", err
 		}
-		*under = slices.DeleteFunc(*under, func(l uint64) bool { return slices.Contains(back, l) })
+		*m.under = slices.DeleteFunc(*m.under, func(l uint64) bool { return slices.Contains(back, l) })
 	}
 	return told, nil
 }

@@ -107,8 +107,8 @@ func TestR10_TheDiskWatchIsGivenReadingAndNoMore(t *testing.T) {
 			}
 		}
 	}
-	if env["DISPATCHER_DISK_BELOW"] != "25Gi,15Gi" || env["DISPATCHER_DISK_EVERY"] != "5m" {
-		t.Errorf("the dispatcher's settings: %q %q", env["DISPATCHER_DISK_BELOW"], env["DISPATCHER_DISK_EVERY"])
+	if env["DISPATCHER_DISK_BELOW"] != "25Gi,15Gi" || env["DISPATCHER_DISK_EVERY"] != "5m" || env["DISPATCHER_DISK_AFTER"] != "1h" {
+		t.Errorf("the dispatcher's settings: %q %q %q", env["DISPATCHER_DISK_BELOW"], env["DISPATCHER_DISK_EVERY"], env["DISPATCHER_DISK_AFTER"])
 	}
 	if role == nil || binding == nil {
 		t.Fatalf("role %v binding %v", role != nil, binding != nil)
@@ -130,5 +130,29 @@ func TestR10_TheDiskWatchIsGivenReadingAndNoMore(t *testing.T) {
 	}
 	if _, err := helmTemplate(t, "--set", "dispatcher.disk.enabled=true", "--set", "dispatcher.disk.every=0s"); err == nil || !strings.Contains(err.Error(), "dispatcher.disk.every") {
 		t.Errorf("every 0s rendered: %v", err)
+	}
+	// The first line told after dispatcher.disk.after (ADR 0124): 0s
+	// tells at once; what is no duration is refused.
+	if docs, err := helmTemplate(t, "--set", "dispatcher.disk.enabled=true", "--set", "dispatcher.disk.after=0s"); err != nil {
+		t.Errorf("after 0s: %v", err)
+	} else {
+		found := false
+		for _, d := range docs {
+			if d["kind"] != "Deployment" || dig(d, "metadata", "name") != "dispatcher" {
+				continue
+			}
+			for _, c := range dig(d, "spec", "template", "spec", "containers").([]any) {
+				for _, e := range dig(c.(map[string]any), "env").([]any) {
+					m := e.(map[string]any)
+					found = found || (m["name"] == "DISPATCHER_DISK_AFTER" && m["value"] == "0s")
+				}
+			}
+		}
+		if !found {
+			t.Errorf("after 0s is not given to the dispatcher")
+		}
+	}
+	if _, err := helmTemplate(t, "--set", "dispatcher.disk.enabled=true", "--set", "dispatcher.disk.after=an hour"); err == nil || !strings.Contains(err.Error(), "dispatcher.disk.after") {
+		t.Errorf("after 'an hour' rendered: %v", err)
 	}
 }
