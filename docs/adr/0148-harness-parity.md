@@ -1045,12 +1045,19 @@ exec` in bypass against the stand-in):
    command is then a call; `allowed_web_search_modes = ["disabled"]`
    where a rule denies fetching or searching), and a home or a command
    line that asks for them back does not get them (seen). The table is
-   `permit.codexTools` in the seam's file; `scripts/test.sh` asks the
-   release for its tools and fails on one the table does not name (run
-   in a pod whose requirements let Codex start no session, it holds the
-   table to the record of what the pinned release offered,
-   `internal/harness/testdata/codex-release-tools`, which it holds to
-   the release wherever it can ask), and
+   `permit.codexTools` in the seam's file, whose column `off` names the
+   requirement that switches a tool off; `scripts/test.sh` asks the
+   release for its tools and fails on one the table does not name. It
+   holds the table to the record of what the pinned release offers where
+   root's requirements switch nothing off,
+   `internal/harness/testdata/codex-release-tools`, and holds the record
+   to the release wherever it can ask, less the tools the requirements
+   it runs under switch off by that column (`dispatcher harness
+   codex-off`): the set varies by them, and a home or a command line
+   asking `unified_exec = false` does not take `write_stdin` away (seen
+   against 0.177.4), so only root's can. Run in a pod whose requirements
+   let Codex start no session, it holds the table to the record alone,
+   and
    the hook refuses a tool it does not know in a pod under rules.
 3. *Read as the shell reads it*: `internal/harness/shell.go`, with the
    table of lines in its tests. A line that cannot be parsed, and a

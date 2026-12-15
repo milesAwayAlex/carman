@@ -866,8 +866,11 @@ honest path, as the first harness's rules in the home's settings are.
 `scripts/check-codex-permit.sh CONTEXT` tries the five conditions in a
 trial's pods against the stand-in, and `scripts/test.sh` asks the pinned
 release for its tools and holds them to the seam's table
-(`dispatcher harness codex-tools`; where the pod it runs in may start
-no Codex session, by the record of them in `internal/harness/testdata`).
+(`dispatcher harness codex-tools`), by the record of them in
+`internal/harness/testdata`: the turn less what root's requirements
+where it runs switch off (the table's column `off`, `dispatcher harness
+codex-off`), and the record alone where the pod may start no Codex
+session.
 
 Built (slice C4): a restricted entry (`tools: memory`, or a map) on a
 Codex tier runs in bypass under the same hook, held to an allowance the
