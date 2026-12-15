@@ -171,18 +171,23 @@ func TestR10M8CodexTurn(t *testing.T) {
 }
 
 // TestR10M8CodexTurnSaysItsConversation (ADR 0148, decision 8): a Codex
-// session's requests name Codex's own conversation id, never the
-// dispatcher's session: the record counts their use to the pod's session
-// and says, by conversation, each one's last answer and prompt (its main
-// one's and a subagent's alike), and none as the session's own main
-// answer.
+// session's requests name Codex's own ids, never the dispatcher's
+// session: Session-Id the root thread's, which its subagents' requests
+// name too, and Thread-Id each thread's own. The record counts their use
+// to the pod's session and says, by thread (by Session-Id where a request
+// names no thread), each one's last answer and prompt, its main one's and
+// a subagent's apart, and none as the session's own main answer.
 func TestR10M8CodexTurnSaysItsConversation(t *testing.T) {
 	got := make(chan codexSeen, 8)
 	ledger := &Ledger{Idle: time.Minute, Longest: time.Hour}
 	front := codexFor(t, plan(t, got), ledger, nil)
-	const main, sub = "019b2c3d-0000-7000-8000-0000000000aa", "019b2c3d-0000-7000-8000-0000000000bb"
-	for _, conv := range []string{main, sub} {
-		if code, _, body := codexAsk(t, front, http.MethodPost, "/backend-api/codex/responses", "10.0.0.1", map[string]string{"Session-Id": conv}, codexTurnJSON); code != 200 {
+	const main, sub, other = "019b2c3d-0000-7000-8000-0000000000aa", "019b2c3d-0000-7000-8000-0000000000bb", "019b2c3d-0000-7000-8000-0000000000cc"
+	for _, h := range []map[string]string{
+		{"Session-Id": main, "Thread-Id": main},
+		{"Session-Id": main, "Thread-Id": sub, "X-Openai-Subagent": "collab_spawn"},
+		{"Session-Id": other},
+	} {
+		if code, _, body := codexAsk(t, front, http.MethodPost, "/backend-api/codex/responses", "10.0.0.1", h, codexTurnJSON); code != 200 {
 			t.Fatalf("the turn: %d %s", code, body)
 		}
 		<-got
@@ -197,10 +202,10 @@ func TestR10M8CodexTurnSaysItsConversation(t *testing.T) {
 		t.Fatal("no record")
 	}
 	seen := mine.Seen["0193b0a0-0000-7000-8000-000000000001"]
-	if seen == nil || !seen.Last.IsZero() || seen.Weighted != 1000 || len(seen.Conversations) != 2 {
+	if seen == nil || !seen.Last.IsZero() || seen.Weighted != 1500 || len(seen.Conversations) != 3 {
 		t.Fatalf("the session's seen: %+v", seen)
 	}
-	for _, conv := range []string{main, sub} {
+	for _, conv := range []string{main, sub, other} {
 		if c := seen.Conversations[conv]; c == nil || c.Last.IsZero() || c.Prompt != 1200 {
 			t.Errorf("%s: %+v", conv, c)
 		}
