@@ -149,6 +149,11 @@ const Retries = 3
 // refusal holds for longer than the retries' minutes.
 const LimitUnsaid = time.Hour
 
+// LimitHeldAtMost is the longest a wake is held for a reset a pod said
+// (Codex's), past a weekly window: then it is woken, and escalated as any
+// failed turn, so that a wrong word parks no session unseen.
+const LimitHeldAtMost = 8 * 24 * time.Hour
+
 // RetryWait is how long after a failure (or the last retry) the retry
 // after n others comes: 2, 8 and 32 minutes; the task is escalated 32
 // minutes after the last.
@@ -299,6 +304,9 @@ func (r *Runner) revive(ctx context.Context, t Task) (bool, error) {
 			// Refused for the limit by its code, with no reset said: an
 			// hour after it each time, not the retries' minutes.
 			reset = s.TurnFailed.Add(LimitUnsaid)
+		} else if most := s.TurnFailed.Add(LimitHeldAtMost); reset.After(most) {
+			// A reset said further off than any window is held no longer.
+			reset = most
 		}
 		if limited && !reset.IsZero() && now.Before(reset.Add(time.Minute)) {
 			return false, nil
