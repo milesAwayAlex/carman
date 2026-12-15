@@ -2894,13 +2894,31 @@ if [ -n "$codex_bin" ] && command -v python3 >/dev/null; then
         'Do what the stand-in asks.
 stand-in: tell results' >"$tools/events.jsonl" 2>"$tools/stderr.txt" </dev/null) || true
     kill "$stand_pid" "$door_pid" 2>/dev/null || true
+    # The record of what the pinned release offers: held to the release
+    # where this turn ran. In a pod whose requirements (root's: decision
+    # 9, an entry not in bypass) let Codex start no session, the turn
+    # cannot be had, and the record stands for the release: the table is
+    # held to it, and a pin with no record of its own fails.
+    record=internal/harness/testdata/codex-release-tools
+    [ "$(awk '$1 == "tag" { sub(/^rust-v/, "", $2); print $2 }' "$record")" = "$codex_pin" ] ||
+        { echo "$record is not of the pinned Codex ($codex_pin): write it anew, from a turn where a session of Codex's may start (dispatcher harness codex-tools)" >&2; rm -rf "$child"; exit 1; }
+    recorded="$(grep -v -e '^#' -e '^tag ' "$record" | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
+    asked=1
+    if grep -q 'Local sessions are not allowed' "$tools/stderr.txt"; then
+        asked=""
+        python3 -I -c 'import json, sys
+print(json.dumps({"method": "POST", "path": "/backend-api/codex/responses", "body": json.dumps({"tools": [{"type": "function", "name": n} for n in sys.argv[1].split()]})}))' "$recorded" > "$tools/requests.jsonl"
+        echo "the pinned Codex starts no session in this pod (root's requirements): its tools are held by their record, $record" >&2
+    fi
     offered="$("$child/dispatcher" harness codex-tools "$tools/requests.jsonl" 2>"$tools/unnamed")" ||
         { echo "the pinned Codex ($codex_pin) and the seam's table of its tools: $(cat "$tools/unnamed") (its turn: $(tail -c 300 "$tools/stderr.txt" | tr '\n' ' '))" >&2; rm -rf "$child"; exit 1; }
+    [ -z "$asked" ] || [ "$offered" = "$recorded" ] ||
+        { echo "$record is not what the pinned Codex ($codex_pin) offers here, which is: $offered" >&2; rm -rf "$child"; exit 1; }
     for need in exec_command apply_patch write_stdin; do
         grep -qw "$need" <<<"$offered" || { echo "the pinned Codex was asked for its tools and offered no $need: $offered" >&2; rm -rf "$child"; exit 1; }
     done
     # And a tool it does not name is said: the table is what is held to.
-    sed 's/exec_command(/made_up_tool(/g' "$tools/requests.jsonl" > "$tools/more.jsonl"
+    sed 's/exec_command/made_up_tool/g' "$tools/requests.jsonl" > "$tools/more.jsonl"
     if "$child/dispatcher" harness codex-tools "$tools/more.jsonl" >/dev/null 2>"$tools/unnamed" || ! grep -q 'made_up_tool' "$tools/unnamed"; then
         echo "a tool of Codex's the seam's table does not name is not said: $(cat "$tools/unnamed")" >&2; rm -rf "$child"; exit 1
     fi

@@ -1,0 +1,28 @@
+# The tools the pinned release of Codex offers the model in a home with
+# nothing set (ADR 0148, decision 9, condition 2), as `dispatcher harness
+# codex-tools` printed them from a turn against the stand-in.
+# scripts/test.sh holds this record to the release wherever a session of
+# Codex's may start, and holds the seam's table to the record in a pod
+# whose requirements (root's, decision 9) let none start. It is written
+# anew at a change of the pin, from where a session may start.
+tag rust-v0.177.4
+apply_patch
+exec
+exec_command
+goals__create_goal
+goals__get_goal
+goals__update_goal
+image_gen__imagegen
+list_agent_models
+list_mcp_resource_templates
+list_mcp_resources
+multi_agent_v1__close_agent
+multi_agent_v1__resume_agent
+multi_agent_v1__send_input
+multi_agent_v1__spawn_agent
+multi_agent_v1__wait_agent
+read_mcp_resource
+view_image
+wait
+web_search
+write_stdin

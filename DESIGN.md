@@ -834,7 +834,8 @@ honest path, as the first harness's rules in the home's settings are.
 `scripts/check-codex-permit.sh CONTEXT` tries the five conditions in a
 trial's pods against the stand-in, and `scripts/test.sh` asks the pinned
 release for its tools and holds them to the seam's table
-(`dispatcher harness codex-tools`).
+(`dispatcher harness codex-tools`; where the pod it runs in may start
+no Codex session, by the record of them in `internal/harness/testdata`).
 
 Built (slice B2): `dispatcher hook codex`, the dispatcher's hook on
 Codex, in the image's managed hooks beside the memory's: at
