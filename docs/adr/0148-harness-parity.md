@@ -559,11 +559,20 @@ and the tiers it releases, `AGENT_EFFECTIVE_MODE` and
 `AGENT_MODE_RELEASED`. A session can set those in its own shell, as it
 can the first harness's variable, so they refuse the honest path with
 the reason. The hold is root's: the pods of an entry with a free shell
-whose effective mode is not bypass and that releases no tier get
-`/etc/codex/requirements.toml` with `allow_local = false`, under which
-Codex starts no session at all, as `disableBypassPermissionsMode` holds
-the first harness in a job not in bypass. A deny rule is held on Codex
-only from B5.)
+(not restricted) that is under a deny rule, the installation's or its
+own, or whose effective mode is not bypass and that releases no tier,
+get `/etc/codex/requirements.toml` with `allow_local = false`, under
+which Codex starts no session at all, as `disableBypassPermissionsMode`
+holds the first harness in a job not in bypass. Until B5 keeps the deny
+rules on Codex, an installation with any deny rule so has Codex in no
+pod with a free shell. The release is the entry's, not a session's: an
+entry in auto releasing one tier has no hold, and a session of its on
+another tier can run Codex in bypass from its shell; a standing pod
+cannot differ by session, and a session's Job could be held by its tier
+later. The hold is Codex's own check, on the client: it assumes the
+workspace's cloud requirements, which are read above this file, set no
+`allow_local`, and it does not stop another client, or a Codex built
+without the check, speaking to the backend through the proxy.)
 `check-lead-tasks.sh` part 8 gets the case of a lead on the first
 harness starting a Codex child.
 

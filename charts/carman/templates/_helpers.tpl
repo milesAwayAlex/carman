@@ -307,24 +307,33 @@ for a restricted job (whose own mode the chart refuses), bypass for a job
 with tools: all. The render's check and the pod's AGENT_EFFECTIVE_MODE
 are this one reckoning. */ -}}
 {{- define "agent.effectiveMode" -}}
-{{- $restricted := and (not .interactive) (ne (toString (.tools | default "memory")) "all") }}
 {{- if or .interactive (eq (toString (.lifecycle | default "")) "attended") }}{{ toString (.permissionMode | default "auto") }}
-{{- else if $restricted }}dontAsk
+{{- else if include "agent.restricted" . }}dontAsk
 {{- else }}{{ toString (.permissionMode | default "bypassPermissions") }}{{ end }}
 {{- end -}}
 
+{{- /* "1" for a restricted entry (ADR 0061): a job, not standing or
+attended, whose tools are not all; its harness holds it to the commands
+it names, so its pods have no free shell. The effective mode and Codex's
+hold read this one test. */ -}}
+{{- define "agent.restricted" -}}
+{{- if and (not .interactive) (ne (toString (.lifecycle | default "")) "attended") (ne (toString (.tools | default "memory")) "all") }}1{{ end }}
+{{- end -}}
+
 {{- /* Whether an entry's pods refuse every session of Codex's (ADR 0148,
-decision 9, slice B1): "1" where its pods have a free shell and its
-effective mode is not bypass, and it releases no tier to bypass
-(permissionModeFor). There Codex, which runs only in bypass here, may not
-run at all: /etc/codex/requirements.toml, root's, says allow_local =
-false, which Codex reads above every home and command line. A restricted
-job (dontAsk, held by its harness to the commands it names) and an entry
-in bypass are not held so. */ -}}
+decision 9, slice B1), given the root and the entry: "1" where its pods
+have a free shell (it is not restricted) and either a deny rule holds it
+(agent.deniedTools, or a deny in agent.permissions or its own
+permissions), which Codex does not keep, or its effective mode is not
+bypass and it releases no tier to bypass (permissionModeFor). There Codex,
+which runs only in bypass here, may not run at all:
+/etc/codex/requirements.toml, root's, says allow_local = false, which
+Codex reads above every home and command line. */ -}}
 {{- define "agent.codexRefused" -}}
-{{- $mode := include "agent.effectiveMode" . }}
-{{- $restrictedJob := and (eq $mode "dontAsk") (not .interactive) (ne (toString (.lifecycle | default "")) "attended") }}
-{{- if and (ne $mode "bypassPermissions") (not $restrictedJob) (empty (.permissionModeFor | default dict)) }}1{{ end }}
+{{- $a := .agent }}
+{{- $denied := or .root.Values.agent.deniedTools (get (.root.Values.agent.permissions | default dict) "deny") (get ($a.permissions | default dict) "deny") }}
+{{- $held := ne (include "agent.effectiveMode" $a) "bypassPermissions" }}
+{{- if and (not (include "agent.restricted" $a)) (or $denied (and $held (empty ($a.permissionModeFor | default dict)))) }}1{{ end }}
 {{- end -}}
 
 {{- /* The refusal of a start (dict "seam" SEAM "starts" LIST "who"

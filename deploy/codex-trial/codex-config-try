@@ -69,6 +69,14 @@ for f in /etc/codex/managed_config.toml /etc/codex/hooks.json; do
 done
 grep -q '"command": "cmem hook codex"' /etc/codex/hooks.json || fail "the image's hooks do not call cmem hook codex"
 say "managed configuration: /etc/codex/managed_config.toml and hooks.json, root's, read-only here"
+# The hooks stay on whatever a command line says, under the feature's name
+# and its old one (codex_hooks): the managed layer is above -c.
+for off in "-c features.hooks=false" "-c features.codex_hooks=false" "--disable hooks"; do
+    # shellcheck disable=SC2086
+    state="$(codex features list $off 2>&1 | awk '$1 == "hooks" { print $3 }')"
+    [ "$state" = true ] || fail "the hooks are not on under $off (codex features list says: ${state:-nothing})"
+done
+say "the hooks stay on under -c features.hooks=false, -c features.codex_hooks=false and --disable hooks"
 
 # What an entry gives.
 home="$base/home" work="$base/work" bin="$base/bin" skills="$base/skills-from"

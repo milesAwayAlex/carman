@@ -658,7 +658,8 @@ Built so far:
   `child-harness TIER` starts a Codex tier's `codex exec` in bypass, only
   from a pod whose entry's effective mode is bypass (or auto with the tier
   released) under no deny rule, and the pods of an entry with a free
-  shell not in bypass refuse every Codex session by a root-owned
+  shell not in bypass, or under a deny rule, refuse every Codex session
+  by a root-owned
   `/etc/codex/requirements.toml` (slice B1;
   `scripts/check-codex-config.sh CONTEXT`, a turn against the stand-in).
 - Codex's sandbox in a pod (ADR 0149, proposed): an

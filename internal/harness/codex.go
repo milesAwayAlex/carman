@@ -257,7 +257,9 @@ func (h CodexHome) Write() (CodexWritten, error) {
 
 // linkInstructions makes AGENTS.md in CODEX_HOME a link to the home's own
 // instruction file, where it has one; a link of ours to a file that is
-// gone is taken away; a file of the home's own there is left.
+// gone is taken away; a file of the home's own there is left. With no
+// instruction file named (no HOME), any link there is left as it is: it
+// cannot be told for ours.
 func (h CodexHome) linkInstructions() (bool, error) {
 	at := filepath.Join(h.Dir, "AGENTS.md")
 	fi, err := os.Lstat(at)
