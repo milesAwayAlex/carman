@@ -52,7 +52,10 @@ work=".local/trial/$name/life"
 mkdir -p "$work"
 lbl="trial=$name"
 
-# The lifecycle's times, shortened: a pod ends 20 s after a turn; a hot
+# The lifecycle's times, shortened (on Codex, whose child takes some five
+# minutes against the stand-in, the compaction's and the lapse's are
+# longer, so that the first compaction comes after the child, as here): a
+# pod ends 20 s after a turn; a hot
 # session with a prompt of 1000 tokens or more is compacted 3 minutes after
 # its last request (longer than its child takes), its cache taken as lapsed
 # at 4; it goes cold once lapsed and not woken for a minute; the hand-over
@@ -72,9 +75,9 @@ sessions:
   resources:
     requests: {memory: 256Mi, cpu: 50m}
     limits: {memory: 1Gi}
-  compactAfter: 3m
+  compactAfter: $([ "$HARNESS" = codex ] && echo 7m || echo 3m)
   compactAt: 1000
-  bindingLapse: 4m
+  bindingLapse: $([ "$HARNESS" = codex ] && echo 8m || echo 4m)
   coldAfter: 1m
   archiveAfter: 72h
   handover: {compactions: 2, wait: 10m}
@@ -307,13 +310,13 @@ fi
 
 # 3. Compaction before the lapse, on the hot session.
 await 120 lifecycle.session.hot "$session" >/dev/null
-await 360 lifecycle.session.compact.due "$session" >/dev/null
+await 600 lifecycle.session.compact.due "$session" >/dev/null
 await 240 lifecycle.session.harness.compacted "$session" >/dev/null
 await 240 lifecycle.session.compacted "$session" >/dev/null
 step "compacted before the lapse in a pod woken only for it (its PostCompact hook counted)"
 
 # 4. Cold: copied to the store and its volume left; a message restores it.
-cold="$(await 420 lifecycle.session.cold "$session")"
+cold="$(await 600 lifecycle.session.cold "$session")"
 grep -qF '"snapshot"' <<<"$cold" || die "the cold copy names no snapshot: $cold"
 await 120 lifecycle.session.volume.deleted "$session" >/dev/null
 step "cold: its volume copied to the store and read back, the volume gone"
@@ -331,7 +334,7 @@ if [ "$HARNESS" = codex ]; then
 fi
 
 # 5. The second compaction; the hand-over; the next session takes the volume.
-await 420 lifecycle.session.handover.asked "$session" '"compactions"' >/dev/null
+await 720 lifecycle.session.handover.asked "$session" '"compactions"' >/dev/null
 step "at its second compaction it was asked for a hand-over"
 await 300 lifecycle.task.handover "$task" "\"from\":\"$session\"" >/dev/null
 shown="$(owner task show "$task" --json)"
