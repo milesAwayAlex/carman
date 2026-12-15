@@ -43,7 +43,7 @@ func TestR6AConversationIsNotHandedOver(t *testing.T) {
 	if a, h, err := s.Handovers(ctx); err != nil || a+h != 0 {
 		t.Errorf("after three compactions: asked %d, handed %d, %v", a, h, err)
 	}
-	_, err := s.Handover(ctx, agent("aide"), ss.ID, tk.ID, "Done: x. Left: y.")
+	_, err := s.Handover(ctx, agent("aide"), ss.ID, tk.ID, "Done: x. Left: y.", "")
 	if !errors.Is(err, ErrForbidden) || !strings.Contains(err.Error(), "not handed over") {
 		t.Errorf("its session handing it over: %v", err)
 	}

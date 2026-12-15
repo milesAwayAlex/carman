@@ -437,7 +437,8 @@ no refusal. A session of a standing pod that is idle with no listener,
 and has a message waiting, is given a turn by the watcher: `agent-wake`
 types one line into its window, only when no client looks at the window
 and its prompt is empty, and the turn's hooks take the message and start
-a listener; otherwise the message says why and the watcher looks again.
+a listener (on Codex, which has none, the line is its only wake: ADR
+0148); otherwise the message says why and the watcher looks again.
 A message not delivered after `dispatcher.messages.waitNotice` (ten
 minutes) is told to its sender once, with the latest reason
 (`message.waited`); on the owner's machine, where nothing types into a
@@ -448,7 +449,8 @@ A turn cut by an error is not left hanging (ADR
 API fails for longer than the harness tries again (some minutes), the turn
 ends with no `Stop` hook; the harness's `StopFailure` hook runs, and the
 dispatcher's client there says the session is idle and cut, and starts its
-listener. `session.cut` is recorded, and a minute later the dispatcher
+listener. (Codex calls no hook then: at a terminal the pod's watcher reads
+the cut from its conversation and says it; ADR 0148.) `session.cut` is recorded, and a minute later the dispatcher
 sends the session a message to go on, with a wait that doubles for each
 cut in a row and no more after the fifth; the owner is then told, once
 for the row, that the session waits, with the error as its harness said
@@ -696,7 +698,7 @@ it (`"provider": "codex"`), so a trial can hold each provider's work alone
 ### Two harnesses at parity (ADR 0148, proposed)
 
 A design and a plan of slices; slices A1, A2 (the matrix's runner), B1,
-B2, B3a, B4 and C6 (above) are built (below), and `cmem hook codex` (A6, beside cmem's Claude Code
+B2, B3a, B4, C2 and C6 (above) are built (below), and `cmem hook codex` (A6, beside cmem's Claude Code
 hook). The harness is a property
 of a tier (`tiers.NAME.harness`: `claude` where unset, or `codex`), so
 that every place that takes a tier's name (an agent's model, a ladder's
@@ -1071,6 +1073,54 @@ across harnesses is C1's, and until then a session that would take a
 task over on another harness than the one before's is refused (`across`),
 as is, at the render, an agent of sessions whose ladder is on two
 harnesses.
+
+Built (slice C2): standing sessions on Codex. `agent-open --model` takes
+a tier as well as a model, and which harness, model, effort and
+conversation a start gets is the seam's (`dispatcher harness session
+WORD [--name NAME] [--id ID]`: the start's word, else the one the session
+was opened with, else the entry's tier or model; with an id, the harness
+whose home holds that conversation; refused, with the reason, where the
+pod's mode is not one decision 9 lets that tier start in). On a Codex tier
+`agent-open --run` lays out Codex's home and starts Codex's TUI in its
+window in bypass, its directory trusted on the command line, on the
+session's conversation (`codex resume ID`) where it has one. Codex runs
+its hooks only once a turn begins, so every start on Codex is a turn: its
+first prompt is the reopening note, or a line saying the platform opened
+it (one small turn each open). At a terminal
+(`DISPATCHER_SESSION_KIND=interactive`) `dispatcher hook codex`
+registers the session under Codex's own id, busy in its first turn,
+attended where its process is Codex's TUI, and hands it nothing at
+`SessionStart`; it writes the pod's record of the harness's process
+(`/tmp/agent-harness/ID`: its pid, its start and, a third field the older
+reader passes over, the harness), and which conversation the named
+session is (`~/.config/agent/codex-sessions/NAME`, in the backup: one
+name's, the newest; gone on with only in the directory it was held in;
+removed by `agent-open --forget` and `--close`). A `codex exec` typed in
+the window, a Codex one of the session's commands starts, and the threads
+Codex's TUI runs beside the session (its title, a `/review`, a side chat:
+by their `session_meta`) are headless or nothing, and take no name. No hook of Codex's waits,
+so a session on Codex never listens (`peers`: idle, not listening): the
+pod's watcher types its line (`agent-wake`) at its first pass, its only
+wake, for a message that never waits too (ADR 0117: a listener takes
+that one; `/v1/attend` lists it apart, in `ifRunning`, which an older
+watcher does not read), after asking the seam whether the window's prompt is empty
+(`dispatcher harness empty-prompt PID`, the cursor's line on its input:
+Codex's composer with only its dim placeholder; the first harness's
+still `❯`). Codex calls no hook for a turn cut by an error of the API: the
+watcher reads it from the conversation (the turn's end, with the error)
+and says the session idle and cut, once a turn (the turn told kept in the
+home, beside the names' records), and ADR 0080's rule tells it to go on.
+The pod's start opens Codex's conversations again as it does the first
+harness's (`dispatcher reopen` finds them under `CODEX_HOME`, the
+directory from the conversation's first record, else, for one compressed
+after a week, the one remembered for its name). `dispatcher harness
+conversation ID` reads either harness's conversation for the checks: the
+harness, the file, the directory, the model of its last turn and its
+title. The stop at the plan's limit and a typed `/compact` stay the first
+harness's (B3b). `check-unheard.sh`, `check-timed.sh`, `check-cut.sh`,
+`check-session-model.sh` and the standing parts of `check-skills.sh` and
+`check-lead-tasks.sh` try it with `HARNESS=codex` in trials against the
+stand-in.
 
 ### Triggers (ADR 0063, proposed)
 
@@ -1616,7 +1666,7 @@ The session is the one the caller's pod was made for, by its labels, not
 the id a request names: a child harness in the pod is charged to the
 session, and no other pod's request is (ADR 0113,
 proposed).
-`dispatcher task create|list|show|cancel|settle|finish|progress|state|handover|extend|ask` is
+`dispatcher task create|list|show|cancel|settle|finish|progress|state|handover|move|extend|ask` is
 the client; `carman queue` shows the tasks as trees, what needs the owner
 (escalated, failed, stalled) first, then his list. A task the dispatcher
 makes of a message has the message's id, so it is made once however often
@@ -2112,6 +2162,45 @@ its task over goes to the session that took it, quoted by the dispatcher
 task is held its latest session's volume is kept, and a next session
 whose predecessor's volume went cold anyway is restored from that copy.
 `sessions.handover` (compactions, wait) in the chart.
+
+Across harnesses (ADR 0148, decision 12, slice C1): a hand-over may name
+the tier the next session starts on (`dispatcher task handover ID --tier T
+--file F`), whose model, effort and harness it takes as they are when
+named (kept on the hand-over, so that a task held at a limit goes on on
+it); the task runs on that tier from then, its next session's profile made
+afresh on the tier's harness, with the volume. The conversation is not
+continued: the next session is told the harness the one before ran on,
+and the path of its conversation's file. A session whose model does not
+answer cannot write one, so its task is moved: `dispatcher task move ID
+--tier T 'WHY'`, by the owner, his machine, its parent's session or the
+session that made it (its own session hands over instead). The platform
+ends the session, its pod stopped if one runs, and starts the next on the
+tier with a hand-over it makes from its records and says it made (the
+task's latest progress lines, which its record keeps, twenty at most; the
+last hand-over; how its last turn failed); the brief is given beside it as
+to every session. The next session's pod adds, with no model, what the
+volume it took over holds: the working tree's state that no commit has
+(git's status, stashes and commits no remote has, in each repository a
+few levels down whose own configuration names no program git could
+run, git given nothing of the pod's environment and bounded in time;
+what is in no repository), and a digest of the last
+texts the session before wrote and the prompt it was given last, read
+from its conversation's file by the seam (`harness.LastSaid`,
+`harness.LastAsked`), whichever harness wrote it (the session before it,
+where that one said nothing); written once beside the hand-over
+(`/session/handovers/N-FROM.made.md`); and the task's children. A move
+at a limit holds the task as a hand-over there does (`held_at`); a move
+of a session in no pod waits for room as a held hand-over does; a
+session's moves count toward the cap of hand-overs, and the owner's
+starts it again; a task with no live session is not moved, a decision
+child only by the owner; an owner's conversation and a routine's task
+are never moved or handed over to a tier. Either is refused before the
+session ends where the tier is unknown, its harness's kind of start is
+not built, the agent's pods would not run it (decision 9, asked of the
+runner), or it is the strongest model's and the task is not on it
+already, unless the owner names it. A task that ran on the strongest
+model keeps `ran_strong` when it goes below it, and the counts of work
+on that model count it still.
 
 ### The owner's conversations (ADR 0118, proposed)
 

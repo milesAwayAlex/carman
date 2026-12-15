@@ -18,6 +18,7 @@ import (
 
 	"carman/internal/dispatch/api"
 	"carman/internal/dispatch/message"
+	"carman/internal/harness"
 )
 
 // `dispatcher reopen` (ADR 0129) is run once by a standing
@@ -78,6 +79,10 @@ type reopenLook interface {
 	// conversation is the file the harness keeps a conversation in, and
 	// the directories its records say they were written in, in order.
 	conversation(id string) (file string, cwds []string, ok bool)
+	// codexConversation is the file Codex keeps a conversation in, and
+	// the directory its session_meta says it was held in (ADR 0148,
+	// slice C2).
+	codexConversation(id string) (file, dir string, ok bool)
 }
 
 // folderOf is the name the harness gives the folder of a directory's
@@ -113,7 +118,25 @@ func planReopen(from *message.Reopen, list []remembered, look reopenLook, by str
 				o.Model = r.Model // opened with a model of its own, which stays
 			}
 			file, cwds, ok := look.conversation(x.ID)
-			if !ok {
+			_, codexDir, onCodex := look.codexConversation(x.ID)
+			if onCodex {
+				// Codex keeps the directory in the conversation itself,
+				// and no folder is named for it: opened there, and
+				// agent-open --run resumes it on Codex. Where it does not
+				// say one (compressed after a week, .jsonl.zst, which is
+				// not read here), the directory remembered here, else the
+				// one last reported.
+				o.Dir = codexDir
+				if o.Dir == "" {
+					if ds := nonEmpty(r.Dir, x.Cwd); len(ds) > 0 {
+						o.Dir = ds[0]
+					}
+				}
+				if o.Dir == "" {
+					not = append(not, notOpened{x.Name, fmt.Sprintf("Codex's conversation %s does not say which directory it was held in, and none is remembered here or was reported", x.ID)})
+					continue
+				}
+			} else if !ok {
 				if !isMine {
 					not = append(not, notOpened{x.Name, fmt.Sprintf("this pod's home has no conversation %s (it was held in %s)", x.ID, orNoDir(x.Cwd))})
 					continue
@@ -185,8 +208,17 @@ func nonEmpty(xs ...string) []string {
 	return out
 }
 
-// podLook is the pod as it is.
-type podLook struct{ projects string }
+// podLook is the pod as it is: the first harness's conversations under
+// projects, Codex's under its home.
+type podLook struct{ projects, codexHome string }
+
+func (p podLook) codexConversation(id string) (string, string, bool) {
+	file := harness.CodexFile(p.codexHome, id)
+	if file == "" {
+		return "", "", false
+	}
+	return file, harness.ReadCodex(file).Dir, true
+}
 
 func (podLook) dirThere(dir string) bool {
 	st, err := os.Stat(dir)
@@ -351,7 +383,7 @@ func reopenCmd(ctx context.Context, flags map[string][]string, out io.Writer) er
 	if os.Getenv("DISPATCHER_SESSION") != "" {
 		by = "agent-open --start, run in a session"
 	}
-	open, not := planReopen(from, list, podLook{projectsDir()}, by)
+	open, not := planReopen(from, list, podLook{projectsDir(), codexHome(os.Getenv)}, by)
 	logf("%d session(s) to open, %d at a time", len(open), atOnce)
 	do := func(ctx context.Context, o toOpen) (string, error) {
 		args := append(append([]string{}, openCmd[1:]...), o.Name, o.Dir, or(o.ID, "-"), or(o.Model, "-"))

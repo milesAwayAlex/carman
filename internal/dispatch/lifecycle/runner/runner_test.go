@@ -924,7 +924,7 @@ func TestR6_HandOverPassesTheVolume(t *testing.T) {
 	s, _, _ := h.records.Session(ctx, old)
 	vol := s.Volume
 	claims := len(h.api.claims)
-	task, err := h.records.Handover(ctx, message.Caller{Agent: "builder", Pod: "p1"}, old, task.ID, "Done: A. Left: B.")
+	task, err := h.records.Handover(ctx, message.Caller{Agent: "builder", Pod: "p1"}, old, task.ID, "Done: A. Left: B.", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1083,7 +1083,7 @@ func TestR6_AWakeRacingAHandOverStartsNoPod(t *testing.T) {
 	h.runner.Tiers = tiersFunc(func(ctx context.Context, id string) (string, error) {
 		x, _, _ := h.records.Session(ctx, id)
 		if id == old && x.Ended.IsZero() {
-			if _, err := h.records.Handover(ctx, message.Caller{Agent: "builder", Pod: "p1"}, old, task.ID, "Done: A. Left: B."); err != nil {
+			if _, err := h.records.Handover(ctx, message.Caller{Agent: "builder", Pod: "p1"}, old, task.ID, "Done: A. Left: B.", ""); err != nil {
 				t.Errorf("the hand-over: %v", err)
 			}
 			return vol, nil

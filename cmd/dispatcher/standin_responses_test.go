@@ -449,3 +449,31 @@ func TestM8_TheStandInScriptsACodexConversation(t *testing.T) {
 		t.Errorf("the plan's usage: %+v", usage)
 	}
 }
+
+// M8, ADR 0148 (C2): `stand-in: cut N` is read from every message from the
+// user, not the first alone: a standing session on Codex begins with the
+// platform's line, and the message that scripts the cut comes later (as a
+// hook's context, a developer message). The first N answers to such a
+// conversation are cut under way; one without the line is not.
+func TestM8_TheStandInCutsALaterMessagesTurn(t *testing.T) {
+	srv := httptest.NewServer(newStandIn(""))
+	t.Cleanup(srv.Close)
+	ask := func(input ...any) codexTurnRead {
+		_, raw := codexAsk(t, srv.URL, "", map[string]any{"model": "m", "stream": true, "input": input})
+		return codexRead(t, strings.NewReader(string(raw)))
+	}
+	opened := codexUser("agent-open opened this session in its window.")
+	answer := map[string]any{"type": "message", "role": "assistant", "content": []map[string]any{{"type": "output_text", "text": "ok"}}}
+	if got := ask(opened); !got.completed {
+		t.Fatalf("a turn with no cut line was cut: %+v", got)
+	}
+	later := map[string]any{"type": "message", "role": "developer", "content": []map[string]any{{"type": "input_text", "text": "<message>\nSay ok.\nstand-in: cut 2\n</message>"}}}
+	for i := 1; i <= 2; i++ {
+		if got := ask(opened, answer, codexUser("You have a message."), later); got.completed {
+			t.Fatalf("answer %d of the conversation whose later message says cut 2 was not cut", i)
+		}
+	}
+	if got := ask(opened, answer, codexUser("You have a message."), later); !got.completed {
+		t.Errorf("the third answer was cut too: %+v", got)
+	}
+}

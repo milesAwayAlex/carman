@@ -142,7 +142,7 @@ func TestR9ASessionThatTookATaskOverCarriesWhatTheOneBeforeDid(t *testing.T) {
 	tk := top(t, s, owner, "a long task")
 	first := running(t, s, tk, "vol-1")
 	tn[first.ID] = message.Session{Took: []message.Came{{Message: "m1", Request: message.Request{Root: "message:agent/assistant"}}}}
-	tk = must[Task](t)(s.Handover(ctx, agent("platform"), first.ID, tk.ID, "Done: half. Left: half."))
+	tk = must[Task](t)(s.Handover(ctx, agent("platform"), first.ID, tk.ID, "Done: half. Left: half.", ""))
 	next := tk.Sessions[1]
 	tn[next] = message.Session{Turn: &message.Turn{Open: true}}
 	if r := s.RequestOf(ctx, agent("platform"), next); r.Root != "message:agent/assistant" {

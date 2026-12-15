@@ -5,10 +5,15 @@
 # volume, copies them with backup-state and the commands the chart gives it,
 # into a restic repository in a directory, restores the copies elsewhere and
 # compares. Needs restic and python3; with helm, the commands are the chart's own.
+#
+# With HARNESS=codex (ADR 0148, slice C2) the home has Codex's beside the
+# first harness's (CODEX_HOME, ~/.codex): its conversations, their index,
+# its history and the pod's record of which conversation each named
+# session is come back; its placeholder sign-in, its config.toml (written
+# at each start), its log and its caches do not.
 set -euo pipefail
 . "$(dirname "$0")/harness.sh"
-harness_side claude \
-    'a made-up Codex home: its conversations copied and restored, its sign-in and caches not (C2)'
+harness_side claude codex
 cd "$(dirname "$0")/.."
 command -v restic >/dev/null || harness_skip "restic is not here"
 
@@ -37,6 +42,25 @@ printf 'repo\t/home/agent/work/repo\n' > "$home/.config/agent/sessions"
 echo 'uncommitted' > "$home/work/repo/notes.txt"
 echo cache > "$home/.cache/big/blob"
 echo '{"pid":1}' > "$home/.claude/sessions/1.json"
+# Codex's home, made up as its release lays it out.
+if [ "$HARNESS" = codex ]; then
+    cid=019b0000-1111-7222-8333-444455556666
+    rollout=".codex/sessions/2026/12/15/rollout-2026-12-15T10-00-00-$cid.jsonl"
+    mkdir -p "$home/$(dirname "$rollout")" "$home/.codex/log" "$home/.codex/.tmp/plugins" "$home/.codex/cache" "$home/.config/agent/codex-sessions"
+    python3 -c 'import hashlib, json, sys
+print(json.dumps({"type": "session_meta", "payload": {"id": sys.argv[1], "cwd": "/home/agent/work/repo"}}))
+for i in range(1, 1001):
+    print(json.dumps({"type": "response_item", "payload": {"type": "message", "role": "user", "n": i, "text": hashlib.sha512(str(i).encode()).hexdigest() * 32}}))' "$cid" > "$home/$rollout"
+    printf '{"type":"response_item","payload":{"half' >> "$home/$rollout"
+    printf '{"id":"%s","thread_name":"notes"}\n' "$cid" > "$home/.codex/session_index.jsonl"
+    printf '{"session_id":"%s","text":"say ok"}\n' "$cid" > "$home/.codex/history.jsonl"
+    printf '%s\n' "$cid" > "$home/.config/agent/codex-sessions/notes"
+    echo '{"auth_mode":"chatgpt","tokens":{"access_token":"placeholder"}}' > "$home/.codex/auth.json"
+    echo 'model = "written at each start"' > "$home/.codex/config.toml"
+    echo log > "$home/.codex/log/codex-tui.log"
+    echo cache > "$home/.codex/cache/blob"
+    echo cache > "$home/.codex/.tmp/plugins/blob"
+fi
 # The conversations' volume: by agent, then directory, then conversation.
 mkdir -p "$kept/dreamer/-work" && cp "$home/.claude/projects/$slug/$id.jsonl" "$kept/dreamer/-work/$id.jsonl"
 : > "$kept/dreamer/-work/$id.lock"
@@ -98,9 +122,11 @@ backup-state dump conversations | tar -x -C "$t/back/kept"
 want="$t/want"
 mkdir -p "$want"
 (cd "$home" && cp -a --parents .claude/projects .claude/todos .claude/settings.json .claude.json .config/agent/sessions "$want/")
+[ "$HARNESS" != codex ] ||
+    (cd "$home" && cp -a --parents .codex/sessions .codex/session_index.jsonl .codex/history.jsonl .config/agent/codex-sessions "$want/")
 cp -a "$kept" "$want/kept"
 find "$want" -name '*.lock' -delete
-for f in "$want/.claude/projects/$slug/$id.jsonl" "$want/kept/dreamer/-work/$id.jsonl"; do
+for f in "$want/.claude/projects/$slug/$id.jsonl" "$want/kept/dreamer/-work/$id.jsonl" ${rollout:+"$want/$rollout"}; do
     python3 - "$f" <<'PY'
 import sys
 data = open(sys.argv[1], "rb").read()
@@ -113,6 +139,14 @@ diff -r "$want" "$t/back/home" || fail "the agent's sessions did not come back a
 python3 -c 'import json,sys; [json.loads(l) for l in open(sys.argv[1])]' "$t/back/home/.claude/projects/$slug/$id.jsonl" ||
     fail "a restored transcript has a line that is not whole"
 [ "$(wc -l < "$t/back/home/.claude/projects/$slug/$id.jsonl")" -eq 2000 ] || fail "the restored transcript lost whole lines"
+if [ "$HARNESS" = codex ]; then
+    python3 -c 'import json,sys; [json.loads(l) for l in open(sys.argv[1])]' "$t/back/home/$rollout" ||
+        fail "a restored conversation of Codex's has a line that is not whole"
+    [ "$(wc -l < "$t/back/home/$rollout")" -eq 1001 ] || fail "the restored conversation of Codex's lost whole lines"
+    for f in .codex/auth.json .codex/config.toml .codex/log .codex/cache .codex/.tmp; do
+        [ ! -e "$t/back/home/$f" ] || fail "Codex's $f was copied; it is not a session's"
+    done
+fi
 
 # The next night, with a line added: the stream is in the same order, so
 # restic stores the new end, not the transcript again.
@@ -165,4 +199,4 @@ if ! BACKUP_KEEP="--keep-last 3" BACKUP_RETRY_LOCK=0s BACKUP_ALSO="$also" backup
 fi
 grep -q "removed the stale lock .*process $holder," "$t/log" || fail "the night did not say which stale lock it removed: $(cat "$t/log")"
 [ -z "$(restic -r "$BACKUP_REPOSITORY" --no-lock list locks)" ] || fail "a lock is left after the night"
-echo "check-backup-copy: sessions and kept conversations copied, restored and compared; the next night stored ${grew} kB for a ${size} kB transcript; forget, prune and check wait for a lock, and a killed copy's stale lock is removed"
+echo "check-backup-copy: sessions${rollout:+ (with a home of Codex too)} and kept conversations copied, restored and compared; the next night stored ${grew} kB for a ${size} kB transcript; forget, prune and check wait for a lock, and a killed copy's stale lock is removed"

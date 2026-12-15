@@ -333,7 +333,7 @@ func TestR6_ResumedThroughTheRecords(t *testing.T) {
 	if _, _, err := svc.Handovers(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.Handover(ctx, message.Caller{Agent: "worker", Pod: "p"}, hs.ID, task.ID, "Done: some."); err != nil {
+	if _, err := svc.Handover(ctx, message.Caller{Agent: "worker", Pod: "p"}, hs.ID, task.ID, "Done: some.", ""); err != nil {
 		t.Fatal(err)
 	}
 	view, err := r.Store.Session(ctx, hs.ID)

@@ -91,8 +91,6 @@ const (
 	// RestrictedRoutine: a restricted routine on a ladder's rung; the
 	// dreamer.
 	RestrictedRoutine Start = "restricted-routine"
-	// Across: a hand-over or a move that names another harness.
-	Across Start = "across"
 	// Standing: a standing agent's session.
 	Standing Start = "standing"
 	// Attended: a task's session at the owner's terminal; an attended

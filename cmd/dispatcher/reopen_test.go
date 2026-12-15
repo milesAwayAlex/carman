@@ -24,6 +24,12 @@ type fakeLook struct {
 	dirs  map[string]bool
 	convs map[string]string // id: the folder its file is in
 	cwds  map[string][]string
+	codex map[string]string // id: the directory Codex's conversation says
+}
+
+func (f fakeLook) codexConversation(id string) (string, string, bool) {
+	dir, ok := f.codex[id]
+	return "/codex-home/sessions/2026/12/15/rollout-2026-12-15T00-00-00-" + id + ".jsonl", dir, ok
 }
 
 func (f fakeLook) dirThere(d string) bool { return f.dirs[d] }

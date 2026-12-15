@@ -757,6 +757,30 @@ Built so far:
   `CMEM_ROUTINE_SESSION_HARNESS`). `scripts/check-session-life.sh`,
   `check-session-tier.sh`, `check-session-tier-trial.sh` and
   `check-session-schedule.sh` with `HARNESS=codex`.
+  A standing agent's session runs on a Codex tier (slice C2): `agent-open
+  --model` takes a tier, and the seam says which harness, model and
+  conversation a start gets (`dispatcher harness session`); on Codex it is
+  Codex's TUI in bypass in the window, every open a turn (Codex runs its
+  hooks only once one begins). Its hook at a terminal writes the pod's
+  record of the process (a third field, the harness) and which
+  conversation the named session is (`~/.config/agent/codex-sessions/NAME`).
+  It never listens: the watcher's typed line is its only wake, the empty
+  prompt asked of the seam (`dispatcher harness empty-prompt`), and a turn
+  cut by an error, which Codex tells no hook, the watcher reads from the
+  conversation and says, once. `dispatcher harness conversation ID` reads
+  either harness's conversation (`scripts/check-unheard.sh`,
+  `check-timed.sh`, `check-cut.sh`, `check-session-model.sh` and the
+  standing parts of `check-skills.sh` and `check-lead-tasks.sh`, with
+  `HARNESS=codex`).
+  Across harnesses (slice C1): `dispatcher task handover ID --tier T`
+  starts the next session on another tier and its harness, the task with
+  it; `dispatcher task move ID --tier T 'WHY'` (the owner, a parent's
+  session or the task's maker) ends a session that cannot hand over and
+  starts the next with a hand-over the platform makes from the records,
+  to which the next pod adds the working tree's state no commit holds and
+  a digest of the last texts of the old conversation, either harness's
+  (`harness.LastSaid`); the list's `across` row is gone
+  (`check-session-life.sh` with `HARNESS=codex`, its part `across`).
 - Codex's sandbox in a pod (ADR 0149, proposed): an
   experiment with a written answer, and no setting of the chart.
   `scripts/check-codex-sandbox.sh CONTEXT` makes a trial's agent pod again

@@ -31,6 +31,9 @@ type fakeAttend struct {
 	// compacts is what the watcher said became of asking a session's
 	// harness to compact; a session it spoke of is asked for no more.
 	compacts []api.CompactRequest
+	// presences is what the watcher said of a session (a turn cut on
+	// Codex).
+	presences []message.Presence
 }
 
 func (f *fakeAttend) server(t *testing.T) *httptest.Server {
@@ -55,6 +58,10 @@ func (f *fakeAttend) server(t *testing.T) *httptest.Server {
 			var h api.HoldRequest
 			json.Unmarshal(b, &h)
 			f.holds = append(f.holds, h)
+		case "/v1/sessions":
+			var p message.Presence
+			json.Unmarshal(b, &p)
+			f.presences = append(f.presences, p)
 		case "/v1/attend/compact":
 			var c api.CompactRequest
 			json.Unmarshal(b, &c)

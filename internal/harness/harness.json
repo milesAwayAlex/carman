@@ -6,8 +6,6 @@
     "codex": ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"]
   },
   "notBuilt": [
-    {"harness": "codex", "start": "across", "reason": "a hand-over or a move to another harness is not built yet", "until": "C1"},
-    {"harness": "codex", "start": "standing", "reason": "standing sessions are not built yet", "until": "C2"},
     {"harness": "codex", "start": "attended", "reason": "sessions at the owner's terminal and attended conversations are not built yet", "until": "C3"},
     {"harness": "codex", "start": "plugins", "reason": "an entry's plugins are not carried yet", "until": "C5"},
     {"harness": "codex", "start": "auto", "reason": "auto mode needs Codex's sandbox, which does not start in a pod yet; an entry may release the tier with permissionModeFor: {TIER: bypassPermissions}", "until": "A7"},

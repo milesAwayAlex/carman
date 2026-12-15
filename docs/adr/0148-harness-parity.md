@@ -121,7 +121,7 @@ with no model (decision 3).
   render that its `strongest` is no tier and no tier's model.
 - While the slices are being built, a start on a Codex tier of a kind not
   yet built is refused at its making, with the reason (`harness codex:
-  standing sessions are not built yet`), from one list in the seam that
+  sessions of tasks, and queue items' tasks, are not built yet`), from one list in the seam that
   each slice shortens (the list is with the slices). Nothing falls back
   to the first harness silently.
 
@@ -569,9 +569,111 @@ the end of `codex exec`. What it settled on the way:
   `adapters/codex/dispatcher.hooks.json`, and the Nix package that lays it)
   the same hook runs as a session of the place, and the person says that
   Codex is at a terminal by `DISPATCHER_SESSION_KIND=interactive`: it
-  registers idle. Nothing wakes it there, as no Codex hook waits and
+  registers at its first prompt (busy since C2, below). Nothing wakes it there, as no Codex hook waits and
   rewakes: what waits is handed at the next prompt, tool call or Stop.
   Reversible: C2 may make the hook infer it.
+
+Slice C2 built the rows at a terminal for a standing agent's sessions,
+on Codex 0.177.4's TUI (the table after decision 14 says what was seen),
+and took `standing` off the list. What it settled on the way:
+
+- **Every start is a turn.** Codex runs `SessionStart` inside the first
+  turn, just before `UserPromptSubmit` (on a resume too), and writes the
+  conversation's file then: a TUI with no prompt is not registered,
+  recorded or wakeable. `agent-open` gives every start on Codex a first
+  prompt, the reopening note (ADR 0136) or a line saying the platform
+  opened it and that a word in answer is enough: one small turn an open.
+  `SessionStart` at a terminal says busy (on a person's machine too), not
+  idle, as it runs inside that turn.
+- **Attended** is a session of kind `interactive` whose hook's process is
+  Codex's TUI (not `codex exec`): the counterpart of the first harness's
+  `cli` entrypoint. Whether a person is in fact at it is C3's.
+- **The window's other Codexes.** A `codex exec` typed in the window is
+  headless, and takes the window's name only where its start names the
+  session (`DISPATCHER_HOOK_SESSION`, as B2's and B3a's starts do); a
+  nested Codex is headless with no name. Neither writes the pod's record
+  of the harness or the record of which conversation the name is in
+  (`~/.config/agent/codex-sessions/NAME`, which the hook of the named
+  session writes, since Codex has no name for a conversation).
+- **The name's conversation.** A conversation is one name's: when the
+  hook keeps a name for it, any other name kept for the same one (a
+  session opened on another's id, or a `/resume` in the TUI) is no longer
+  kept, the newest name winning, so that a pod's start does not open two
+  windows on one conversation. A start with no id goes on with the name's
+  conversation only where its `session_meta` says it was held in the
+  start's directory (else a new one; a compressed one, whose directory is
+  not read, is gone on with by its id only); `agent-open --forget` and
+  `--close` remove the name's record; an id given that no home holds is
+  refused on Codex (`dispatcher harness session` exits 2 with the
+  reason), not replaced by the name's conversation.
+- **A cut turn** is told by the pod's watcher alone (`dispatcher attend`,
+  each pass, for a live Codex session; the hook has no event for it): a
+  turn whose end in the conversation carries an error is said as the
+  session's cut, idle with the error's words (and its `codex_error_info`),
+  once a turn (the turn told is kept in the home,
+  `~/.config/agent/codex-sessions/.cut/ID`, so a watcher started again, in
+  the next pod on the conversation resumed too, does not tell it twice),
+  and ADR 0080's rule tells it to go on. A last line that does not read
+  whole (being written) may be a turn's start: no cut is said until it
+  does. A turn ended at the plan's limit (`usage_limit_exceeded` in the
+  conversation) is not a cut; the limit at a terminal is B3b's.
+- **The model and effort a start gets.** A tier's word gives the tier's
+  model and effort; the entry's own tier, a model named directly or the
+  plain model a reopening passes give the entry's effort, on Codex only
+  where the entry's tier is Codex's. Where the conversation's harness and
+  the word's differ, the conversation wins: a Codex conversation goes on
+  on Codex with the word as its model (or the entry's Codex tier's), one
+  of the first harness's on the first harness with its default model.
+- **The first-start screens.** A repository's directory is trusted by
+  `-c projects=...` on the command line, not in `config.toml`, which is
+  written whole at each start and is the pod's for every session; the
+  directory is given (`-C`), since a resume from another asks which to
+  use. The model-migration notice Codex's catalogue may name for a tier's
+  model is not answered beforehand.
+- **Codex's title thread** (found in the trials): at the first prompt the
+  TUI runs a turn on a thread of its own to make the session's title,
+  which keeps no conversation and asks for no hooks; the image's managed
+  settings keep hooks on, so they ran there, registered a second session
+  of the window's name and took its record of the name. A hook whose
+  Codex is a TUI and whose input has no `transcript_path` now does
+  nothing: that thread is no session, and is handed no message.
+- **Codex's other threads**, from its source (0.177.4). Every hook's
+  `session_id` is the root thread's, shared by the threads under it. A
+  sub-agent spawned by the multi-agent tool runs `SubagentStart` and
+  `SubagentStop`, not `SessionStart` or `Stop`, and its prompts and tool
+  calls carry an `agent_id` (which the hook already skipped). A `/review`
+  is a sub-agent's thread (`source: {"subagent": "review"}`) with a
+  conversation of its own: it runs no `SessionStart`, `Stop` or
+  `SessionEnd`, but runs `UserPromptSubmit` and `PostToolUse` with the
+  session's id, no `agent_id` and its own `transcript_path`, so it took the
+  session's messages into the review. Codex's memory thread is ephemeral
+  (no `transcript_path`) and the title's and a temporary side chat too;
+  a side chat kept beside the conversation (`attached_thread: true` in its
+  `session_meta`) is a root thread of its own, whose `SessionStart`
+  (`source: fork`) took the window's name and record. The hook at a
+  terminal now reads the `session_meta` of the conversation it is handed
+  and does nothing for a thread whose source is a sub-agent's
+  (`{"subagent": ...}`) or Codex's own (`{"internal": ...}`), or that is
+  attached; a `/fork`, which the TUI goes on in, is the session's.
+- **The watcher's wake.** No `deafAfter` wait for a Codex session: it
+  never has a listener, so the line is typed at the first pass that finds
+  a message waiting for it idle. `agent-wake`'s timing is unchanged (a
+  line sent whole, Enter after 0.3 seconds, is submitted, not taken for
+  a paste). The limit's reader (`limit()`) reads the first harness's
+  files only.
+- **A message that never waits** (ADR 0117: a task's end, told to the
+  session that made it), found in the trials: the watcher was not asked
+  to type for it, as a listener takes it, so a Codex session was told
+  only at its next turn. The dispatcher's look for the pod lists it apart,
+  in a list of its own (`ifRunning`, beside `unheard`, which has a session
+  only for messages that wait), and the watcher types for it where the
+  session is on Codex; on the first harness nothing changes, and a watcher
+  from before (the image a pod started on) reads the answer as it did.
+- **A compressed conversation** (`.jsonl.zst`, after a week) is found and
+  resumed by its id, but not read (no reader of zstd in the module's
+  dependencies): the pod's start opens it in the directory remembered
+  for the name, else the one last reported, and `dispatcher harness
+  conversation` says it is compressed.
 
 The gate's knowledge of what still runs (the harness's shells by a path
 of its home, its subagents by records of its conversation) is the
@@ -1495,6 +1597,120 @@ and so do the caches. What crosses is what already crosses a hand-over.
 - **The owner's conversations** are not moved. He may open a new one on
   a Codex tier.
 
+Slice C1 built it and took the list's `across` row off. It tried it on
+Codex 0.177.4 and the first harness against the stand-in (the part
+`across` of `check-session-life.sh`, Codex column; the digest's reader
+on a conversation recorded from each harness, in
+`internal/harness/testdata`). What it settled on the way (each
+reversible):
+
+- **The tier is resolved as it is named.** The hand-over keeps the
+  tier's model, effort and harness as they are when named, and the
+  harness of the session before (`tier`, `model`, `effort`,
+  `harness_name`, `before` on the hand-over and its event, `across`
+  where they differ):
+  a task held at a limit goes on on that tier when it is given more, as
+  ADR 0106 has a tier redefined later change no work already made. The
+  task's own model, effort, tier and harness become the tier's, so that
+  a child that inherits, and a session started again from the record,
+  take them. A task that ran on the strongest model and goes on below it
+  keeps `ran_strong`, which the counts of work made on the strongest
+  model (a task's children, the grants' daily counts) read with its
+  model: a move down does not give a maker its place back.
+- **Refused before the session ends**, so that nothing is left between
+  two sessions: a tier the installation has not; a kind of start not
+  built on its harness (decision 1's list, `task-session` and, for an
+  attended agent, `attended`); a tier the agent's pods would not run
+  (decision 9's modes, asked of the runner from the entry's job
+  template, `records.Admitter`, on the harness the dispatcher's tiers
+  give); and the strongest model's tier, named by
+  anyone but the owner or his machine for a task not on it already: a
+  session does not raise its own task there, as a child would need a
+  grant to be, and its way to the strongest is a decision child. A
+  routine's task is refused a tier: its session's first turn runs the
+  routine on the entry's own ladder of models, whose rungs cross
+  providers by themselves. Two checks stay the pod's, where the
+  dispatcher cannot know: whether its file of the entry's deny rules
+  reads (B5), which the render already holds to a rule the seam can
+  translate, and a job template whose tiers differ from the
+  dispatcher's; where either refuses, the next session fails at its
+  start, its task is escalated, and it is moved back.
+- **Who moves.** The owner, his machine, the session of the task's
+  parent (the session that made a child) and the session that made an
+  agent's top-level task, as for a cancel; the task's own session is
+  told to hand over instead. A decision child is moved by the owner
+  alone. A move says why, in one line, which the next session and the
+  record are given.
+- **What a move does with the task.** Its live session ends (its pod
+  stopped, which ends a turn that runs), and the next starts on the volume
+  as a hand-over's does. The task goes on open: an escalation after its
+  turns failed, or a wait for a limit's reset, was that session's. A task
+  its budget or deadline holds is held, as a hand-over at the limit is,
+  the tier kept for when it is given more (`held_at` on the hand-over
+  says which limit, so that an ancestor's extension lets it go on as it
+  does a hand-over at that limit, whose `why` is the limit). A move of a
+  session in no pod (its turns failed and its pod ended, or it is
+  suspended) is not one pod swapped for another: with no room for the
+  agent, the next waits for room, the hand-over open, in its agent's
+  order (ADR 0145). A move by a session counts with the hand-overs
+  toward their cap and is held at it, as they are; the owner's is not
+  held, and his word starts the count again, as his extension does. A
+  task with no live session (its first not started, or its last handed
+  over and the next not started) is refused. The next pod takes the
+  volume once the old pod is stopped, as after a turn cut at a limit.
+- **What the platform's hand-over carries.** Its records: the task's
+  latest progress lines (the record now keeps twenty, `progress_lines`;
+  only the last was kept before), the state and wait the task had (it
+  goes on open, so what it waited on is said), the last hand-over (cut
+  at 16 KiB: moves one after another nest), and how the session's last
+  turn failed; 32 KiB at most; the brief is given beside it, as to every
+  session of the task. What the volume holds is read by the next
+  session's pod, which has the volume, the session before having left
+  it: so git is not let run anything that volume names. A repository
+  whose own configuration (local and worktree files, with what they
+  include) has a key under which git may run a program (filters, gpg,
+  drivers, includes, submodules, any program, command, helper, editor or
+  pager) is named and not read; in the others, three levels down at
+  most, six at most, git's status, its stashes and the commits on its
+  branches no remote has, git run with hooks, fsmonitor, signatures and
+  attributes files set off on its command line, no user's or system's
+  configuration and an environment of its own (not the pod's tokens),
+  each command killed with its process group after ten seconds and the
+  whole read after thirty; the entries in no repository; each line cut
+  at 200 bytes and the whole at 16 KiB. And the digest, the last five
+  texts the session before wrote in its main conversation (two
+  kilobytes each at most, cut in the middle), read from its file by
+  `harness.LastSaid`, which reads either harness's (not a subagent's,
+  nor the harness's own words of an API error or a limit, which fill a
+  conversation whose model does not answer; a compressed Codex file is
+  named, not read), and the prompt it was given last (for a session
+  whose turns failed, the message or the child's end that no turn acted
+  on); where the session moved from said nothing (moved again before
+  its provider answered), the last session before it that did is read
+  too. The children of the task, as the dispatcher has them, follow it
+  in the first prompt, as a session's own hand-over lists them. It is
+  written once beside the hand-over
+  (`/session/handovers/N-FROM.made.md`), so that a first turn tried
+  again is given the same; the session before could have written one
+  there, which is the trust its hand-over has.
+- **The next session is told** it was moved and on which harness it runs,
+  the tier the hand-over named, and that the session before ran on the
+  other harness, whose conversation it does not continue; the history
+  (ADR 0101) names that conversation's file.
+- **The check's part runs in the Codex column only**: it needs both
+  harnesses in one trial, which `TRIAL_HARNESS=codex` gives, and it is
+  the same part for both; the first harness's column is as it was.
+  `LIFE_PARTS=across` runs it alone. The first provider's refusal is the
+  stand-in's own weekly limit of the model (`7d_haiku`), Codex's the
+  plan's five-hour window: each refuses one harness alone.
+- **Not built here:** the rule that moves a task by itself (C8); naming
+  another tier for a task with no live session (one held after a
+  hand-over, or whose first session has not started), which C8 will
+  want; a session in an owner's terminal (C3) is moved as any other, its
+  person left at a pod that has ended. The check moves idle sessions
+  only: a move in a turn, at a limit, of a suspended session or during a
+  storage step are tried by the records' and the runner's tests.
+
 ### 13. Equal is a matrix of checks
 
 Parity is the matrix below passing for both harnesses, by one command,
@@ -1528,9 +1744,11 @@ otherwise changes the slice, and this record if a decision rested on it.
 | Managed hooks run with no trust asked (from `/etc/codex/hooks.json`, the system layer's; `managed_config.toml` above `-c` and a home's settings); skills read from `$CODEX_HOME/skills`; `[mcp_servers]`; a repository's `CLAUDE.md` by the fallback file names; `allow_local = false` in `/etc/codex/requirements.toml` refusing every session, bypass included | Seen (B1: `scripts/check-codex-config.sh`, against the stand-in) | |
 | A message delivered at `PostToolUse`, and at a blocked `Stop` headless; `SessionEnd` at the end of `codex exec`; a hook given Codex's environment, and `shell_environment_policy` keeping a variable from its commands | Seen (B2: `check-trial-messages.sh`, Codex column, against the stand-in) | |
 | `codex exec resume ID -` with the prompt on standard input; `turn.failed` for an error of the API and for the plan's limit, in words with no code; `turn.completed`'s use the conversation's whole; the conversation's file under `sessions/` by its id, with its directory, model and totals; a subagent's use in its own file | Seen (B4: the three checks above, Codex columns, against the stand-in) | |
-| `PostCompact`, and `SessionStart` with `source: compact`; a failed request reported to a hook | Source | B3b, C2 |
+| `PostCompact`, and `SessionStart` with `source: compact`; a failed request reported to a hook headless | Source | B3b |
 | `codex exec resume ID -` with the prompt on standard input; the id recoverable from the conversation file; `turn.failed` for an error of the API, its code and the limit's reset in the conversation's file and not the stream | Seen (B3a: `check-session-runner.sh`, Codex column, against the stand-in) | |
-| A way to compact headless; `codex resume ID` at a terminal, and Codex's own asking there with no sandbox | Source | B3b, C3 |
+| Codex's TUI in bypass as a standing session: `SessionStart` inside the first turn and not before; the hooks at a terminal; the empty prompt (`›` and a dim placeholder); a cut turn calling no hook, its end in the conversation carrying the error; the title thread's hooks with no `transcript_path`; a typed line (`agent-wake`) submitted as a prompt; `-m` and `-c model_reasoning_effort` above a home's saved default; skills listed and read at a typed prompt | Seen (C2: `check-session-model.sh`, `check-timed.sh`, `check-cut.sh`, `check-unheard.sh` at 72ea8a43, `check-skills.sh`'s standing part at 4d883642, `check-timed.sh`, `check-unheard.sh` and `check-lead-tasks.sh` (parts 5 and 6) again at 2939a277, Codex columns, against the stand-in; the first harness's columns pass at 72ea8a43, `check-unheard.sh` and `check-lead-tasks.sh` again at 2939a277) | |
+| `codex resume ID PROMPT` at a terminal (the reopening at a pod's start) | Source; no check starts a standing pod again | C2 |
+| A way to compact headless; Codex's own asking at a terminal with no sandbox | Source | B3b, C3 |
 | The five conditions of decision 9's hook: a deny honoured in bypass; the tools that pass `PreToolUse` and the five that do not; `onFailure: block` for a hook that fails; the hooks pinned on by requirements; a nested Codex under the managed layer. A hook run through the user's shell with the session's environment, which a session can use to silence it. `execpolicy` (requirements' `[rules]`) held with approvals bypassed on a command alone and in a list, not on a line with a redirection | Seen (B5: `scripts/check-codex-permit.sh`, against the stand-in; decision 9 has the answer) | |
 | The sandbox in a pod with a user namespace of its own: it does not start there either; what it lacks is five calls the runtime's default seccomp profile refuses | Seen (ADR 0149) | |
 
@@ -1749,7 +1967,7 @@ What decision 1's list refuses, and the slice that takes each off it:
 | An entry under a deny rule (`agent.deniedTools`, `agent.permissions`, its own), whatever its mode; `child-harness` from its pod | B5 (done: held by the managed hook; a rule the seam cannot translate fails the render) |
 | A restricted agent, and `child-harness` from its pod | C4 |
 | A restricted routine on a ladder's rung; the dreamer | C7 (done: held by the managed hook to its allowance, the dreamer's laid by the chart) |
-| A hand-over or a move that names another harness | C1 |
+| A hand-over or a move that names another harness | C1 (done: the row is gone) |
 | A standing agent's session | C2 |
 | A task's session at the owner's terminal; an attended conversation | C3 |
 | An entry with plugins (started without them, said, from B1; with their parts from C5) | C5 |

@@ -172,7 +172,7 @@ func TestR7AStorageWaitHoldsNoPlaceInTheOrder(t *testing.T) {
 		ss.Tier, ss.Tiering = TierHot, &Tiering{Op: "copy", Ref: "copy-1", Started: time.Now()}
 		return nil
 	}))
-	x = must[Task](t)(s.Handover(ctx, agent("platform"), first.ID, x.ID, "Done: A."))
+	x = must[Task](t)(s.Handover(ctx, agent("platform"), first.ID, x.ID, "Done: A.", ""))
 	if !waitsForStorage(x) || waitsForRoom(x) {
 		t.Fatalf("handed over during a copy: %s %q", x.State, x.Waits)
 	}
@@ -227,7 +227,7 @@ func TestR7AHeldTaskContinuedLaterWaitsInTheOrder(t *testing.T) {
 	first := running(t, s, h, "session-vol-1")
 	must0(t, s.Observe(ctx, map[string]Seen{first.ID: {Seq: 1, Agent: "platform", Last: time.Now(), Prompt: 10, Weighted: 1200}}))
 	must[int](t)(func() (int, error) { n, _, err := s.Handovers(ctx); return n, err }())
-	h = must[Task](t)(s.Handover(ctx, agent("platform"), first.ID, h.ID, "Done: half. Left: half."))
+	h = must[Task](t)(s.Handover(ctx, agent("platform"), first.ID, h.ID, "Done: half. Left: half.", ""))
 	if !heldOver(h) || waitsForRoom(h) {
 		t.Fatalf("held at its budget: %s %q", h.State, h.Waits)
 	}
