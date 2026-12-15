@@ -816,7 +816,7 @@ if command -v helm >/dev/null; then
     grep -q 'envoy.filters.listener.original_dst' <<<"$listener" && grep -q 'filename: /etc/envoy/tls/tls.crt' <<<"$listener" &&
         grep -q 'use_remote_address: true' <<<"$listener" && grep -q 'skip_xff_append: true' <<<"$listener" && grep -q 'stream_idle_timeout: 900s' <<<"$listener" &&
         grep -A1 'upgrade_configs:' <<<"$listener" | grep -q 'upgrade_type: websocket' &&
-        grep -q 'inline_string: "%START_TIME% egress codex from=%DOWNSTREAM_REMOTE_ADDRESS_WITHOUT_PORT% %REQ(:METHOD)% %REQ(:AUTHORITY)%%REQ(:PATH):160% status=%RESPONSE_CODE%' <<<"$listener" &&
+        grep -q 'inline_string: "%START_TIME% egress codex from=%DOWNSTREAM_REMOTE_ADDRESS_WITHOUT_PORT% %REQ(:METHOD)% %REQ(:AUTHORITY)%%REQ(:PATH):160% status=%RESPONSE_CODE% flags=%RESPONSE_FLAGS% ms=%DURATION% x-codex-plan-type=%RESP(x-codex-plan-type)%\\n"' <<<"$listener" &&
         grep -q 'domains: \["chatgpt.com", "chatgpt.com:443"\]' <<<"$listener" ||
         { echo "the plan's host's listener does not take the caller from the tunnel, keep a long answer, let a WebSocket reach its route, or log its requests" >&2; exit 1; }
     # The WebSocket's route first: 426 in Codex's shape, said by the proxy;

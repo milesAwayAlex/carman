@@ -576,13 +576,16 @@ static_resources:
                 # it in a shape Codex does not take for "ask over HTTP".
                 upgrade_configs:
                   - upgrade_type: websocket
+                # Each request on record, and whether its answer reached the
+                # pod saying the plan's kind, which the meter takes off
+                # ("-": it did not; scripts/check-codex.sh reads it).
                 access_log:
                   - name: envoy.access_loggers.stdout
                     typed_config:
                       "@type": type.googleapis.com/envoy.extensions.access_loggers.stream.v3.StdoutAccessLog
                       log_format:
                         text_format_source:
-                          inline_string: "%START_TIME% egress codex from=%DOWNSTREAM_REMOTE_ADDRESS_WITHOUT_PORT% %REQ(:METHOD)% %REQ(:AUTHORITY)%%REQ(:PATH):160% status=%RESPONSE_CODE% flags=%RESPONSE_FLAGS% ms=%DURATION%\n"
+                          inline_string: "%START_TIME% egress codex from=%DOWNSTREAM_REMOTE_ADDRESS_WITHOUT_PORT% %REQ(:METHOD)% %REQ(:AUTHORITY)%%REQ(:PATH):160% status=%RESPONSE_CODE% flags=%RESPONSE_FLAGS% ms=%DURATION% x-codex-plan-type=%RESP(x-codex-plan-type)%\n"
                 route_config:
                   name: codex
                   virtual_hosts:

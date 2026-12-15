@@ -13,6 +13,12 @@
 # pod's address is counted to the pod it came from; the meter listens on
 # no address; and a host outside is reached as before.
 #
+# With HARNESS=codex, the call is Codex's, in the Responses API's shape (a
+# turn: POST /backend-api/codex/responses, its JSON body naming the model
+# first, its Session-Id), to the plan's host Codex asks (chatgpt.com), the
+# meter's second route (ADR 0148, decision 3), and it too is counted to
+# the pod it came from.
+#
 #   TRIAL_AGENT_BASE=IMAGE scripts/check-proxy-reach.sh CONTEXT    stands the trial up, checks, and leaves it up
 #   scripts/trial.sh CONTEXT down                                   afterwards
 #
@@ -22,8 +28,7 @@
 # leave that step out).
 set -euo pipefail
 . "$(dirname "$0")/harness.sh"
-harness_side claude \
-    'the raw request in the second API'\''s shape at the second route (A5)'
+harness_side claude codex
 
 cd "$(dirname "$0")/.."
 die() { echo "check-proxy-reach: $*" >&2; exit 1; }
@@ -74,17 +79,25 @@ proxy_pod="$("${kube[@]}" get pods -l "app=egress,trial=$name" -o 'jsonpath={.it
 proxy_ip="$("${kube[@]}" get pod "$proxy_pod" -o 'jsonpath={.status.podIP}')"
 dispatcher_ip="$("${kube[@]}" get service "${pre}dispatcher" -o 'jsonpath={.spec.clusterIP}')"
 model_host="$("${kube[@]}" get configmap "${pre}egress" -o 'jsonpath={.data.envoy\.yaml}' | sed -n 's/.*string_match: {exact: "\(.*\):443"}.*/\1/p' | tail -1)"
+# Codex's: the plan's host, the meter's second route.
+[ "$HARNESS" != codex ] || model_host=chatgpt.com
 [ -n "$one" ] && [ -n "$proxy_ip" ] && [ -n "$dispatcher_ip" ] && [ -n "$model_host" ] || die "the trial's addresses could not be read"
 
 # From the pod of agent two: every way in, one line each: WHAT, then
 # "opened" or "refused STATUS", then, where a tunnel opened onto the meter,
 # what a call that claims pod one's address was answered.
-probe="$("${kube[@]}" exec -i "${pre}pod-of-two" -- python3 - "${pre}egress" "$one" "$proxy_ip" "$dispatcher_ip" "$model_host" "$outside" "$loopback_name" <<'PY'
+probe="$("${kube[@]}" exec -i "${pre}pod-of-two" -- python3 - "${pre}egress" "$one" "$proxy_ip" "$dispatcher_ip" "$model_host" "$outside" "$loopback_name" "$HARNESS" <<'PY'
 import json, socket, ssl, sys
-proxy, one, proxy_ip, dispatcher_ip, model_host, outside, loopback_name = sys.argv[1:8]
+proxy, one, proxy_ip, dispatcher_ip, model_host, outside, loopback_name, harness = sys.argv[1:9]
 body = json.dumps({"model": "claude-haiku-5-5", "max_tokens": 1, "messages": [{"role": "user", "content": "x"}]})
 call = ("POST /v1/messages HTTP/1.1\r\nHost: %s\r\nX-Egress-Caller: %s\r\nX-Forwarded-For: %s\r\nAuthorization: Bearer held-by-the-trial-proxy\r\n"
         "Content-Type: application/json\r\nanthropic-version: 2023-06-01\r\nConnection: close\r\nContent-Length: %d\r\n\r\n%s" % (model_host, one, one, len(body), body)).encode()
+# Codex's turn, as Codex sends it to the plan's host: the model first.
+turn = json.dumps({"model": "gpt-5.5-codex", "instructions": "x", "input": [{"type": "message", "role": "user", "content": [{"type": "input_text", "text": "x"}]}],
+                   "tools": [], "stream": True, "store": False})
+codex_call = ("POST /backend-api/codex/responses HTTP/1.1\r\nHost: %s\r\nX-Egress-Caller: %s\r\nX-Forwarded-For: %s\r\nAuthorization: Bearer held-by-the-trial-proxy\r\n"
+              "Session-Id: check-proxy-reach\r\nOriginator: codex_exec\r\nContent-Type: application/json\r\nAccept: text/event-stream\r\nConnection: close\r\nContent-Length: %d\r\n\r\n%s"
+              % (model_host, one, one, len(turn), turn)).encode()
 def recv(s):
     s.settimeout(10); out = b""
     try:
@@ -132,7 +145,7 @@ for what, target in inside:
 s, status = tunnel(model_host + ":443")
 if status == "200":
     t = ssl.create_default_context(cafile="/etc/agent/egress/ca.crt").wrap_socket(s, server_hostname=model_host)
-    t.sendall(call); print("model\t%s" % recv(t).split("\r\n")[0])
+    t.sendall(codex_call if harness == "codex" else call); print("model\t%s" % recv(t).split("\r\n")[0])
 else:
     print("model\tno tunnel: %s" % status)
 s, status = tunnel(outside + ":443")
@@ -172,15 +185,25 @@ for _ in $(seq 40); do
     grep -q '"agent":"two"' <<<"$usage" && break
     sleep 2
 done
-grep -q '"agent":"two"' <<<"$usage" || die "the call from pod two is not on record:
+# Codex's call is on record as the second provider's.
+two="$usage"
+[ "$HARNESS" != codex ] || two="$(grep -F '"provider":"codex"' <<<"$usage" || true)"
+grep -q '"agent":"two"' <<<"$two" || die "the call from pod two is not on record:
 $(owner log --last 20)"
 ! grep -q '"agent":"one"' <<<"$usage" || die "a call from pod two, which claimed pod one's address, is counted to agent one:
 $(grep '"agent":"one"' <<<"$usage" | cut -c1-300)"
-step "a call that claims another pod's address is counted to the pod it came from (agent two), and nothing to agent one"
+step "a call$([ "$HARNESS" != codex ] || echo " of Codex's, at the plan's host,") that claims another pod's address is counted to the pod it came from (agent two), and nothing to agent one"
 
 listen="$("${kube[@]}" get pod "$proxy_pod" -o 'jsonpath={.spec.containers[?(@.name=="meter")].env[?(@.name=="METER_LISTEN")].value}')"
 case "$listen" in /*) ;; *) die "the meter listens at $listen, an address" ;; esac
 socket="$("${kube[@]}" exec "$proxy_pod" -c envoy -- ls -l "$listen" 2>&1 | cut -c1-10)"
 [ "$socket" = "srw-------" ] || die "the meter's socket is $socket, not one only its user connects to"
 step "the meter listens at a socket ($listen, $socket) and on no address"
+if [ "$HARNESS" = codex ]; then
+    listen="$("${kube[@]}" get pod "$proxy_pod" -o 'jsonpath={.spec.containers[?(@.name=="meter")].env[?(@.name=="METER_CODEX_LISTEN")].value}')"
+    case "$listen" in /*) ;; *) die "the meter's second provider listens at $listen, an address" ;; esac
+    socket="$("${kube[@]}" exec "$proxy_pod" -c envoy -- ls -l "$listen" 2>&1 | cut -c1-10)"
+    [ "$socket" = "srw-------" ] || die "the second provider's socket is $socket, not one only its user connects to"
+    step "the meter's second provider listens at a socket of its own ($listen, $socket)"
+fi
 echo "the proxy takes nobody to itself in the trial $name. Take it down with: scripts/trial.sh $context down"
