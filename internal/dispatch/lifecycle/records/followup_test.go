@@ -410,13 +410,14 @@ func TestR7AFollowUpIsChargedToWhoAskedIt(t *testing.T) {
 	}
 }
 
-// R6, M8 (ADR 0148, decision 8): a follow-up that resumes a session from
-// forgotten, where nothing of its volume was kept, clears the conversation
-// its harness chose (Codex's), in the same change of the record, and says
-// so in the follow-up's event: the follow-up begins another, the one case
-// where a session has a second conversation. From any other tier the
-// conversation comes back with the volume, and stays.
-func TestR6AFollowUpFromForgottenClearsTheHarnesssConversation(t *testing.T) {
+// R6, M8 (ADR 0148, decision 8; review S3): a follow-up keeps the
+// conversation its harness chose (Codex's) on the record, from every
+// tier, and its event says no clear: from any tier but forgotten the
+// conversation comes back with the volume; from forgotten it is cleared
+// where the session is given its new volume (the tiers' fresh, tested
+// there in both orders), since a follow-up recorded while the archive is
+// being forgotten finds the tier archive and could not know.
+func TestR6AFollowUpLeavesTheHarnesssConversationToTheTiers(t *testing.T) {
 	const conv = "01a2784f-413c-7e72-8d58-2623d407f099"
 	for _, tier := range []string{TierForgotten, TierArchive, TierCold, TierHot} {
 		t.Run(tier, func(t *testing.T) {
@@ -441,16 +442,10 @@ func TestR6AFollowUpFromForgottenClearsTheHarnesssConversation(t *testing.T) {
 					data = string(e.Data)
 				}
 			}
-			if tier == TierForgotten {
-				if ss.Conversation != "" || !ss.LastRequest.IsZero() || ss.PromptTokens != 0 || ss.Resumed == nil || ss.Resumed.From != TierForgotten {
-					t.Fatalf("resumed from forgotten, the record keeps the conversation %q, its last request %v and prompt %d (%+v)", ss.Conversation, ss.LastRequest, ss.PromptTokens, ss.Resumed)
-				}
-				if !strings.Contains(data, `"conversation_cleared":"`+conv+`"`) {
-					t.Fatalf("the follow-up's event does not say the conversation was cleared: %s", data)
-				}
-				return
+			if ss.Resumed == nil || ss.Resumed.From != tier {
+				t.Fatalf("resumed from %s: %+v", tier, ss.Resumed)
 			}
-			if ss.Conversation != conv || ss.PromptTokens != 150_000 || strings.Contains(data, "conversation_cleared") {
+			if ss.Conversation != conv || ss.PromptTokens != 150_000 || ss.LastRequest.IsZero() || data == "" || strings.Contains(data, "conversation_cleared") {
 				t.Fatalf("resumed from %s, the conversation is %q; event %s", tier, ss.Conversation, data)
 			}
 		})

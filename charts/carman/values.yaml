@@ -1595,7 +1595,9 @@ egress:
 #       afterWithin: 1h               # waiting at most this (that schedule's timeout unless said)
 #       catchUpSeconds: 172800        # how late a missed run may still start (a day, unless said)
 #       waitForLimitMinutes: 600      # wait this long for the plan's usage limit to reset; needs deadlineSeconds to match
-#       models: [claude-sonnet-5-5]   # the ladder
+#       models: [claude-sonnet-5-5]   # the ladder; with lifecycle: sessions, all on one harness
+#                                     # (each routine is a session's first turn, on its
+#                                     # harness: ADR 0148), or the render fails
 #       budgetUSD: 2
 #       proxyLimit: {day: 40000000}   # held at the egress proxy, in weighted tokens: day (from 00:00
 #                                     # UTC, all its pods), pod (one pod: a job's run); off unless set

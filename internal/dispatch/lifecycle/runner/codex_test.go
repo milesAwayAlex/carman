@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -9,6 +10,7 @@ import (
 	"carman/internal/dispatch/kube"
 	"carman/internal/dispatch/lifecycle/records"
 	"carman/internal/dispatch/message"
+	seam "carman/internal/harness"
 )
 
 // M8: the id Codex chose for a session's conversation (ADR 0148,
@@ -61,8 +63,9 @@ func TestM8TheConversationIsKeptOnceAndGivenToTheNextPod(t *testing.T) {
 }
 
 // M8, R6: a session on Codex resumed for a follow-up from forgotten
-// (nothing of its volume kept) has its conversation cleared by the
-// follow-up (ADR 0148, decision 8): its pod is given none, so its first
+// (nothing of its volume kept) has its conversation cleared where it is
+// given its new volume (the tiers' fresh; ADR 0148, decision 8, review
+// S3): its pod is given none, so its first
 // turn begins one, and the conversation that turn's pod reports is kept,
 // once, as a first one would be.
 func TestM8AFollowUpFromForgottenKeepsTheNewConversation(t *testing.T) {
@@ -88,9 +91,11 @@ func TestM8AFollowUpFromForgottenKeepsTheNewConversation(t *testing.T) {
 	if _, ok, err := h.records.FollowUpFor(ctx, sid, message.Owner, true, false, "m1"); err != nil || !ok {
 		t.Fatalf("a follow-up: %v %v", ok, err)
 	}
-	// Woken on a new volume, as the tiers' Ensure does for forgotten.
+	// Woken on a new volume, as the tiers' Ensure does for forgotten
+	// (fresh), which clears the lost conversation in the same change.
 	if _, err := h.records.SessionEvent(ctx, sid, "fresh", nil, func(x *records.Session) error {
 		x.Tier, x.Volume = records.TierHot, "session-"+sid+"-2"
+		x.Conversation, x.LastRequest, x.PromptTokens = "", time.Time{}, 0
 		return nil
 	}); err != nil {
 		t.Fatal(err)
@@ -315,5 +320,62 @@ func TestM8TheReleaseOfTheTierIsOnRecord(t *testing.T) {
 	}
 	if strings.Contains(ev, "hard-codex") {
 		t.Fatalf("the pod's event: %s", ev)
+	}
+}
+
+// M8, C1 (ADR 0148, decisions 1 and 12; review S4): a session that takes a
+// task over on another harness than the session before's (its tier changed
+// harness since that one started) is a move across harnesses, refused while
+// the list has the row "across", in both directions, before any session is
+// made; on the same harness it starts, the first harness's own path as it
+// was.
+func TestM8ATakeOverOnAnotherHarnessIsRefused(t *testing.T) {
+	ctx := context.Background()
+	tierOf := map[string]string{"claude": "work", "codex": "work-codex"}
+	for _, c := range []struct{ was, now string }{{"claude", "claude"}, {"codex", "codex"}, {"claude", "codex"}, {"codex", "claude"}} {
+		t.Run(c.was+" to "+c.now, func(t *testing.T) {
+			h := newHarness(t)
+			ct := asList(kube.Dig(h.api.cronjobs["agent-builder"], "spec", "jobTemplate", "spec", "template", "spec", "containers"))[0].(map[string]any)
+			setTier := func(tier string) {
+				env := []any{}
+				for _, e := range asList(ct["env"]) {
+					if e.(map[string]any)["name"] != "AGENT_TIER" {
+						env = append(env, e)
+					}
+				}
+				ct["env"] = append(env, map[string]any{"name": "AGENT_TIER", "value": tier})
+			}
+			ct["env"] = append(asList(ct["env"]),
+				map[string]any{"name": "AGENT_TIERS", "value": `{"work":{"model":"claude-opus-5-5","effort":"high"},"work-codex":{"model":"gpt-6.3-astra","harness":"codex"}}`})
+			setTier(tierOf[c.was])
+			task := h.task("a change")
+			first, _, _ := h.records.Session(ctx, task.Sessions[0])
+			if first.Profile.HarnessName != c.was {
+				t.Fatalf("the first session's harness: %+v", first.Profile)
+			}
+			if _, err := h.records.SessionEvent(ctx, first.ID, "ended", nil, func(x *records.Session) error {
+				x.Ended, x.EndReason, x.Tier = h.now, "handed over", records.TierHot
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			// The entry's tier changed harness while the task was open.
+			setTier(tierOf[c.now])
+			next, err := h.runner.Begin(ctx, task.ID)
+			after, _, _ := h.records.Task(ctx, task.ID)
+			if c.was == c.now {
+				if err != nil || next.ID == first.ID || next.Profile.HarnessName != c.now || len(after.Sessions) != 2 {
+					t.Fatalf("taken over on %s: %+v %v", c.now, next.Profile, err)
+				}
+				return
+			}
+			var refusal *seam.Refusal
+			if !errors.As(err, &refusal) || refusal.Start != seam.Across || !strings.Contains(err.Error(), "ran on "+c.was+", and the next would on "+c.now) {
+				t.Fatalf("taken over from %s on %s: %v, want refused as across", c.was, c.now, err)
+			}
+			if len(after.Sessions) != 1 {
+				t.Fatalf("a session was made: %v", after.Sessions)
+			}
+		})
 	}
 }
