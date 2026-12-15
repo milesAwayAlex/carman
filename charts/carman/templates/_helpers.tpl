@@ -231,7 +231,8 @@ else the tier hard) is a tier or a tier's model. */ -}}
 {{- $tiers := .Values.tiers | default dict }}
 {{- $codex := list }}
 {{- range $name, $t := $tiers }}{{ if and (kindIs "map" $t) (eq (toString ($t.harness | default "")) "codex") }}{{ $codex = append $codex $name }}{{ end }}{{ end }}
-{{- $deny := or (.Values.agent.deniedTools | default list) (dig "deny" list (.Values.agent.permissions | default dict)) }}
+{{- $deny := .Values.agent.deniedTools | default list }}
+{{- with .Values.agent.permissions }}{{ if kindIs "map" . }}{{ $deny = or $deny (.deny | default list) }}{{ end }}{{ end }}
 {{- range $a := (.Values.agents | default list) }}
 {{- if kindIs "map" $a }}
 {{- $who := printf "agent %s" (toString $a.name) }}
@@ -252,7 +253,7 @@ else the tier hard) is a tier or a tier's model. */ -}}
 {{- else }}{{ $starts = append $starts "job" }}{{ end }}
 {{- $restricted := and (not $a.interactive) (ne (toString ($a.tools | default "memory")) "all") }}
 {{- if $restricted }}{{ $starts = append $starts "restricted" }}{{ if not $life }}{{ $starts = append $starts "restricted-routine" }}{{ end }}{{ end }}
-{{- if or $deny (dig "deny" list ($a.permissions | default dict)) }}{{ $starts = append $starts "deny-rule" }}{{ end }}
+{{- if or $deny (and (kindIs "map" $a.permissions) $a.permissions.deny) }}{{ $starts = append $starts "deny-rule" }}{{ end }}
 {{- if $a.plugins }}{{ $starts = append $starts "plugins" }}{{ end }}
 {{- /* The effective mode (decision 9): its own, else auto for a standing
 or attended agent, bypass for a job with tools: all, dontAsk for a
