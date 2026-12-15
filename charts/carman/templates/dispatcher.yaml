@@ -388,6 +388,13 @@ spec:
                   key: {{ $name }}
             {{- end }}
             {{- end }}
+            {{- with ((.Values.harness | default dict).trying) }}
+            # Kinds of start the harness seam's list refuses that this
+            # installation starts anyway: a trial of the slice that builds
+            # them (ADR 0148; harness.trying). Empty in an installation.
+            - name: DISPATCHER_HARNESS_TRYING
+              value: {{ join "," . | quote }}
+            {{- end }}
             {{- with (include "tiers.json" .) }}
             # The tiers (ADR 0106): what a tier's name given for a
             # task, a child or an item stands for.

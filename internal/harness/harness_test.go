@@ -178,3 +178,21 @@ func TestM8TheModesStartIsWhatModeRefusesBy(t *testing.T) {
 		}
 	}
 }
+
+// M8: a trial's dispatcher told to try a kind of start of the list
+// (harness.trying, DISPATCHER_HARNESS_TRYING) starts it; every other row
+// still refuses, and nothing else is told so.
+func TestM8ATrialTriesAKindOfStartNotBuilt(t *testing.T) {
+	t.Setenv(TryingEnv, " task-session ,")
+	if err := Refused(Codex, TaskSession); err != nil {
+		t.Fatalf("a kind tried is refused: %v", err)
+	}
+	var r *Refusal
+	if err := Refused(Codex, TaskSession, Attended); !errors.As(err, &r) || r.Start != Attended {
+		t.Fatalf("the kinds not tried: %v", err)
+	}
+	t.Setenv(TryingEnv, "")
+	if err := Refused(Codex, TaskSession); err == nil {
+		t.Fatal("refused no more once nothing is tried")
+	}
+}

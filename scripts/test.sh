@@ -1253,6 +1253,23 @@ if command -v helm >/dev/null; then
     refused "sessions of tasks, and queue items' tasks, are not built yet" "${cx[@]}" --set-json 'agents=[{"name":"l","lifecycle":"sessions","tools":"all","models":["work-codex"]}]'
     refused "sessions of tasks, and queue items' tasks, are not built yet" "${cx[@]}" --set-json 'agents=[{"name":"a","lifecycle":"attended","tools":"all","models":["work-codex"]}]'
     refused "jobs' runs, message runs and ladders' rungs are not built yet (until slice B4" "${cx[@]}" --set-json 'agents=[{"name":"j","routines":["x"],"tools":"all","models":["work","work-codex"]}]'
+    # A trial of a slice tries a kind of start the list refuses
+    # (harness.trying): passed at the render, the dispatcher told; every
+    # other kind still refused; a word that is no kind of the list refused;
+    # and only a trial's release tries (trial, which scripts/trial.sh sets):
+    # an installation's values with it, rendered as scripts/deploy.sh
+    # renders them (trial=false over its values), are refused.
+    tried=("${cx[@]}" --set tiers.work-codex.effort=high --set trial=true --set-json 'harness.trying=["task-session"]')
+    trying="$("${all[@]}" --set dispatcher.enabled=true "${tried[@]}" --set-json 'agents=[{"name":"l","lifecycle":"sessions","tools":"all","models":["work-codex"]}]')" ||
+        { echo "harness.trying does not pass the kind it names at a trial's render" >&2; exit 1; }
+    grep -A1 'name: DISPATCHER_HARNESS_TRYING$' <<<"$trying" | grep -q 'value: "task-session"' || { echo "the dispatcher is not told what harness.trying names" >&2; exit 1; }
+    ! grep -q 'name: DISPATCHER_HARNESS_TRYING$' <<<"$plain" || { echo "an installation that tries nothing tells the dispatcher it does" >&2; exit 1; }
+    refused "standing sessions are not built yet" "${tried[@]}" --set-json 'agents=[{"name":"s","interactive":true,"models":["work-codex"]}]'
+    refused 'harness.trying: "everything" is no kind of start' --set trial=true --set-json 'harness.trying=["everything"]'
+    refused "harness.trying (task-session) is for a trial's release only" "${cx[@]}" --set-json 'harness.trying=["task-session"]'
+    refused "harness.trying (task-session) is for a trial's release only" -f deploy/values/local.yaml --set-json 'harness.trying=["task-session"]' --set trial=true --set trial=false
+    grep -qxF 'chart_values+=(--set trial=false)' scripts/deploy.sh && grep -qF -- '--set trial=true' scripts/trial.sh ||
+        { echo "scripts/deploy.sh does not hold an installation's release to no trial, or scripts/trial.sh does not mark a trial's" >&2; exit 1; }
     refused "dreamer: work-codex is a tier of harness codex" "${cx[@]}" --set-json 'dreamer.modelsFor={"consolidate":["work-codex"]}'
     refused "dispatcher.queue: work-codex is a tier of harness codex" "${cx[@]}" --set dispatcher.queue.model=work-codex
     refused "the strongest (dispatcher.queue.strongest, else the tier hard): hard is a tier of harness codex" "${cx[@]}" --set tiers.hard.harness=codex --set tiers.hard.model=gpt-6.3-astra

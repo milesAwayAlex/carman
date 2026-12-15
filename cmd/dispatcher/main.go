@@ -1332,6 +1332,11 @@ func serve(ctx context.Context) error {
 		return err
 	}
 	priorities.Tiers = tiers
+	// A trial trying a kind of start the harness seam's list refuses
+	// (harness.trying, ADR 0148): said, since such a start is not built.
+	if tried := os.Getenv(harness.TryingEnv); tried != "" {
+		fmt.Fprintf(os.Stderr, "dispatcher: harness.trying: starting what the list refuses as not built: %s\n", tried)
+	}
 	qc, on, err := parseQueue(os.Getenv("DISPATCHER_QUEUE"), tiers)
 	if err != nil {
 		return err

@@ -966,6 +966,16 @@ What decision 1's list refuses, and the slice that takes each off it:
 | An entry whose effective mode is `auto` | A7, or the entry's release |
 | A mode that asks a person | A later record, after C3's answer |
 
+A trial of a slice may try a kind of start the list still refuses
+because a later slice finishes it (B3a's task session before B3b's
+compaction and background processes): `harness.trying: [START, ...]` in
+the check's `TRIAL_VALUES` skips those rows at the render and in the
+dispatcher (`DISPATCHER_HARNESS_TRYING`, said in its log at its start),
+and only in a trial's release. The chart refuses it unless `trial: true`,
+which `scripts/trial.sh` sets on its command line and `scripts/deploy.sh`
+sets false over any values, so no installation starts what is not built.
+This is reversible: the switch goes once the list is empty.
+
 ### Group E: the evaluations
 
 | | Slice | What | Check | After | Size |

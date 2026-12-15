@@ -522,6 +522,21 @@ tiers:
   work: {model: claude-opus-5-5, effort: high}
   hard: {model: claude-fable-5-2, effort: high}
 
+# Kinds of start the list in files/harness.json refuses that a trial
+# starts anyway, by their names in that list (task-session, ...): for a
+# trial of the slice of ADR 0148 that builds them, which may try what the
+# slices after it have not finished (a check's TRIAL_VALUES). The render
+# passes them and the dispatcher is told them, and says so at its start.
+# A trial's only (trial below): what an installation's list refuses is not
+# built.
+harness:
+  trying: []
+
+# This release is a trial (scripts/trial.sh sets it on its command line;
+# scripts/deploy.sh sets it false on its own, over any values). Only a
+# trial may try what the harness seam's list refuses (harness.trying).
+trial: false
+
 agent:
   # The agent image: the harness, the memory client and the routines. Required.
   image: ""
