@@ -120,7 +120,7 @@ func TestR2_WorkFromAndTheDefaultAreRefusedAmiss(t *testing.T) {
 // TestR6_AStandingHomeIsMountedOnlyByItsWorkFromAgent: the Job policy
 // admits a standing agent's home claim to a session's Job only where the
 // Job's agent is one whose workFrom names it, and only as the work tree or
-// the transcripts read-only, never as a device; to a Job of another kind,
+// the transcripts and Codex's conversations read-only, never as a device; to a Job of another kind,
 // a home only for the backup's account, and read-only (reviews of ADR
 // 0119's slice 1). The map it holds is exactly what the
 // templates mount.
@@ -173,7 +173,7 @@ func TestR6_AStandingHomeIsMountedOnlyByItsWorkFromAgent(t *testing.T) {
 		if strings.Contains(e, `variables.kind != "session" || variables.workVolumes.size() == 0`) &&
 			strings.Contains(e, `c.volumeDevices.all(d, !(d.name in variables.workVolumes))`) &&
 			strings.Contains(e, `!has(m.subPathExpr) && has(m.subPath)`) &&
-			strings.Contains(e, `m.subPath == "work" || (m.subPath == ".claude/projects" && has(m.readOnly) && m.readOnly)`) {
+			strings.Contains(e, `m.subPath == "work" || ((m.subPath == ".claude/projects" || m.subPath == ".codex/sessions") && has(m.readOnly) && m.readOnly)`) {
 			mountRule = true
 		}
 		if strings.Contains(e, `variables.kind == "session" || variables.homeVolumes.size() == 0`) &&
