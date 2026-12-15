@@ -517,7 +517,7 @@ Whether OpenAI's Codex CLI can run as an agent's harness under a ChatGPT
 plan, with the credential at the proxy, is tried in a trial and switched
 on nowhere else (`TRIAL_CODEX` with `TRIAL_PROXY`; `scripts/check-codex.sh
 CONTEXT`). The trial's agent image gets one pinned release of the CLI,
-held to its digests (`deploy/codex-trial/release`). A person signs in on
+held to its digests (`deploy/agent/codex-release`). A person signs in on
 their own machine and puts the sign-in into a secret; only the renewal
 beside the trial's proxy mounts it (`codex-credential`: it takes the
 sign-in once, renews with the grant Codex makes, keeps the refresh token
@@ -534,6 +534,33 @@ carried. A job runs `codex exec` with memory by `AGENTS.md`, then
 with today's two hooks unchanged, each call recorded. What this answered,
 with a sign-in under a team plan, is in the ADR; the meter's second provider and Codex as a session's
 harness are later slices.
+
+### Codex's sign-in at the installation's proxy (ADR 0148, slice A3)
+
+`egress.codex` gives an installation's proxy what the trial's had: the
+renewal `codex` (`deploy/agent/codex-credential`, in the agent image), the
+one refresher, which takes a person's sign-in once from a secret mounted in
+its container alone (a renewal's `seed`, optional so that the proxy starts
+first) and keeps and renews it on the renewals' volume; the token and the
+account's id on every request to the plan's host; and the host watched
+until the meter knows the provider: the model counted against a bucket,
+the model list open, the account's settings answered by the proxy itself
+with `{}` (a watched host's `answered`: the real answer names the person),
+the plan's usage and every other path refused (it names the person, the
+account and the plan), and the plan's kind taken off every answer
+(`strip`). `account` is a label of the installation's for the records. A
+pod holds the image's placeholder (`/usr/local/lib/codex/auth.json`),
+which names no account, and fetches the pinned release with `codex-fetch`
+until the image carries it (slice B1). `codex-check`, an agent's job on a
+schedule, is the alarm that each of these still holds, with a short turn;
+`scripts/check-codex.sh CONTEXT` runs it and checks the proxy's side (the
+renewal's standing, the secret held to its container, the turn's use in
+the proxy's log equal to what Codex said); `scripts/check-codex-pod.sh`
+tries the alarm against a stand-in, with no cluster. The trial's live
+sign-in is taken over once, by ADR 0147's steps with the trial disarmed
+rather than taken down until the installation has renewed it; the
+renewal takes a seed only newer than what it keeps, and renews two days
+before the token runs out.
 
 ### Two harnesses at parity (ADR 0148, proposed)
 

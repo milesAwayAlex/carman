@@ -167,6 +167,41 @@ kind.
   plan's kind is taken off an answer before a pod gets it, if Codex
   runs without it. Until A3 has tried this it is among what this record
   does not settle.
+  A3 looked (2026-12-14, through the trial's proxy, with the sign-in of
+  ADR 0147): the plan's usage path answers the person's address of mail,
+  their user id, the account's id and the plan's kind beside the windows;
+  the account's settings answer the user's id (which carries the
+  account's) beside preferences of the plan's own cloud features, none set;
+  the model list names no account (its `available_in_plans` is the
+  catalogue's). So in A3 the settings are answered by the proxy itself
+  with `{}`, which Codex 0.177.4 takes and goes on to the model with (as
+  it does with a refusal), the usage path is refused to every pod (the
+  reading job's and the meter's own calls come with C6 and A5), the header
+  that says the plan's kind (`x-codex-plan-type`) is taken off every
+  answer, the passed paths pass by their one method and at a segment's
+  end, and `codex-check` in an agent's pod is the scheduled alarm that
+  each of these still holds (`egress.watched`'s `answered` and `strip`).
+  Left to A5, whose meter answers the plan's host itself: the plan's
+  standing (its windows' percent and resets) reaches a pod on every model
+  answer's headers, the plan's kind is in the body of the plan's own 429
+  (`error.plan_type`), and the other headers of a model answer were not
+  inventoried.
+- The take-over is ADR 0147's four steps with one change, after A3's
+  hard-tier review: the trial is not taken down at once but disarmed (its
+  renewal's kept file moved aside, which it cannot renew without and does
+  not take its seed again), and taken down only once the installation's
+  renewal holds the sign-in and has renewed it once
+  (`scripts/check-codex.sh CONTEXT renew`), so that a failed pipe loses
+  nothing and two refreshers are never both armed. The renewal takes a
+  sign-in from its secret only when it is newer than the one it keeps, and
+  renews two days before the token runs out.
+  The review also found what ADR 0147 called a convention: every agent's
+  account may read secrets, exec into pods and read volumes in the
+  sandbox namespace, so a trial that holds a real credential holds it
+  where any agent session could copy it. That is a limit of trials with
+  real credentials, not of the installation, where no agent's account may
+  do any of it; a sign-in that has stood in a trial may be rotated by a
+  new one made straight into the installation's secret.
 - The trial's live sign-in is taken over without a new one, by ADR
   0147's four steps (the kept file piped into the installation's secret,
   the trial taken down at once, the installation's renewal taking it
@@ -624,7 +659,7 @@ otherwise changes the slice, and this record if a decision rested on it.
 | What | Standing | Tried in |
 |---|---|---|
 | Interception by the proxy; the placeholder that names no account; the renewal's grant; a WebSocket refused, then HTTP; the six hook events and their fields; `SessionStart`'s context taken; memory by `AGENTS.md` and the CLI; no sandbox in an unprivileged pod; `codex exec --json` with a prompt as its argument, its thread's id and each turn's use; the use in the stream's last `usage`; the standing headers on every answer | Seen (ADR 0147) | |
-| What the open paths answer under a real sign-in (the account's settings, the plan's standing) | Not looked at | A3 |
+| What the open paths answer under a real sign-in (the account's settings, the plan's standing) | Seen (A3): both name the person; closed as decision 2 says | A3 |
 | The standing headers' window minutes and resets; whether output counts reasoning; the `session-id` header; the shape of a refusal Codex takes as final; `usage_limit_reached` as the plan's refusal; a setting that skips the WebSocket under a plan's sign-in | Source | A5 |
 | `additionalContext` taken on the events after `SessionStart`; a blocked `Stop` made a new prompt, headless too; Codex's cut of long context turned off for a hook | Source | A6 |
 | Managed hooks run with no trust asked; skills read from `$CODEX_HOME/skills`; `[mcp_servers]`; a repository's `CLAUDE.md` by the fallback file names; Codex's own memory off | Source | B1 |
@@ -1121,8 +1156,12 @@ requests and weighted tokens a day.
   skills and task protocol were written for one family of models. The
   matrix proves the mechanics on the stand-in; the evaluation's first
   stage is where wording is found wanting.
-- **What a pod can learn of the account** from the paths left open and
-  from an answer's headers, until slice A3 has looked (decision 2).
+- **What a pod can learn of the account** from a model answer until A5:
+  the plan's standing in its headers, the plan's kind in the body of the
+  plan's own refusal, and headers not inventoried (decision 2).
+- **A renewal refused or unanswered** is seen by `codex-check` only when
+  the token has run out (the renewal tries for two days first), and by
+  `check-codex.sh` run by hand; nothing tells the owner sooner.
 - **A sign-in that lapses.** ADR 0147 did not see how long a refresh
   token that is not used stays good, and its renewal renewed only when
   asked. The installation's renewal renews by itself about every ten
