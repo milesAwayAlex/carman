@@ -460,3 +460,117 @@ func TestM8ARestrictedRoutineRunsTheSameCommandsOnEitherHarness(t *testing.T) {
 		}
 	}
 }
+
+// M8: ADR 0148, slice C7: where no image's managed hook holds Codex (a
+// person's machine, the transfer benchmark's trial pod), `cmem routine
+// --flags --harness codex --rules FILE` gives a codex exec the managed
+// hook as its own hooks, reading an allowance written to FILE, made from
+// the same environment and the same reckoning as the first harness's
+// flags: what one harness may run and read, the other may, and the rest
+// of the program is refused on both.
+func TestM8ARestrictedRoutineIsHeldAlikeWhereNoPodHoldsCodex(t *testing.T) {
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "bin")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bin, "dispatcher"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	defs := filepath.Join(dir, "my defs")
+	env := map[string]string{"CMEM_ROUTINE_READ": defs, "CMEM_ROUTINE_COMMANDS": "gh pr view", "PATH": "/nowhere:" + bin}
+	getenv := func(k string) string { return env[k] }
+	words := func(args ...string) []string {
+		t.Helper()
+		var out, errOut strings.Builder
+		if code := Run(context.Background(), append([]string{"routine", "--flags"}, args...), getenv, nil, &out, &errOut); code != 0 {
+			t.Fatalf("cmem routine --flags %q: exit %d: %s", args, code, errOut.String())
+		}
+		said, err := exec.Command("sh", "-c", `eval "set -- $0"; printf '%s\0' "$@"`, out.String()).Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Split(strings.TrimSuffix(string(said), "\x00"), "\x00")
+	}
+	rules := filepath.Join(dir, "allowance.json")
+	codex := words("--harness", "codex", "--rules", rules)
+	hook := shellQuote(filepath.Join(bin, "dispatcher")) + " hook codex --permit --rules " + shellQuote(rules)
+	quoted, _ := json.Marshal(hook)
+	want := []string{"--dangerously-bypass-hook-trust", "-c", "features.hooks=true", "-c", "features.unified_exec=false", "-c", `web_search="disabled"`,
+		"-c", `hooks.SessionStart=[{hooks=[{type="command",command=` + string(quoted) + `,timeout=10}]}]`,
+		"-c", `hooks.PreToolUse=[{hooks=[{type="command",command=` + string(quoted) + `,timeout=10,onFailure="block"}]}]`}
+	if !slices.Equal(codex, want) {
+		t.Fatalf("the flags on Codex:\n got %q\nwant %q", codex, want)
+	}
+	raw, err := os.ReadFile(rules)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info, _ := os.Stat(rules); info.Mode().Perm() != 0o600 {
+		t.Errorf("the allowance's file is %v, want 0600", info.Mode().Perm())
+	}
+	var file struct {
+		Restricted harness.PermitRestricted `json:"restricted"`
+	}
+	if err := json.Unmarshal(raw, &file); err != nil {
+		t.Fatal(err)
+	}
+	if !file.Restricted.Memory || file.Restricted.Messages || !slices.Equal(file.Restricted.Read, []string{defs}) ||
+		!slices.Equal(file.Restricted.Commands, []string{"gh pr view"}) || len(file.Restricted.Write) != 0 {
+		t.Errorf("the allowance: %s", raw)
+	}
+	permit, err := harness.LoadPermit(rules)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(permit.LimitsText(), "cmem consolidate") {
+		t.Errorf("the session is not told the memory's commands at its start: %s", permit.LimitsText())
+	}
+	decide := func(line string) string {
+		input, _ := json.Marshal(map[string]string{"command": line})
+		return permit.Decide("Bash", input, dir, "/home/agent")
+	}
+	// What the first harness's rules allow, the hook lets through: each
+	// command, and reading the directories it may read.
+	claude := words()
+	for _, rule := range claude {
+		switch {
+		case strings.HasPrefix(rule, "Bash("):
+			line := strings.TrimSuffix(strings.TrimSuffix(strings.TrimPrefix(rule, "Bash("), ")"), " *") + " x"
+			if why := decide(line); why != "" {
+				t.Errorf("the first harness allows %s, and the hook refuses %q: %s", rule, line, why)
+			}
+		case strings.HasPrefix(rule, "Read(/"):
+			path := strings.TrimSuffix(strings.TrimPrefix(rule, "Read(/"), "/**)")
+			if why := decide("cat " + shellQuote(path+"/agents.yaml")); why != "" {
+				t.Errorf("the first harness allows %s, and the hook refuses reading under it: %s", rule, why)
+			}
+		}
+	}
+	for _, line := range []string{"cmem import claude-code /tmp", "cmem routine /tmp/x.md", "cmem serve", "cat /etc/passwd", "gh pr merge 1", "dispatcher send owner hi"} {
+		if decide(line) == "" {
+			t.Errorf("the hook lets %q through", line)
+		}
+	}
+	// Asked wrongly, it says so and writes nothing.
+	for _, args := range [][]string{{"--harness", "codex"}, {"--harness", "other"}} {
+		var out, errOut strings.Builder
+		if code := Run(context.Background(), append([]string{"routine", "--flags"}, args...), getenv, nil, &out, &errOut); code == 0 {
+			t.Errorf("cmem routine --flags %q ended well: %s", args, out.String())
+		}
+	}
+	env["PATH"] = "/nowhere"
+	var out, errOut strings.Builder
+	if code := Run(context.Background(), []string{"routine", "--flags", "--harness", "codex", "--rules", rules}, getenv, nil, &out, &errOut); code == 0 ||
+		!strings.Contains(errOut.String(), "no dispatcher on PATH") {
+		t.Errorf("with no dispatcher on PATH: exit %d, %s", code, errOut.String())
+	}
+	// With every tool there is nothing to hold.
+	env["CMEM_ROUTINE_TOOLS"] = "all"
+	if got := words("--harness", "codex", "--rules", filepath.Join(dir, "none.json")); len(got) != 1 || got[0] != "" {
+		t.Errorf("with every tool: %q", got)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "none.json")); err == nil {
+		t.Error("with every tool an allowance was written")
+	}
+}

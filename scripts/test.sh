@@ -2107,17 +2107,78 @@ code=0; PARITY_ONLY='bench.sh' parity scripts/check-parity.sh ctx claude --bench
 rm -rf "$pt"
 # M8: the transfer benchmark on Codex (ADR 0148, slice E1), with a
 # made-up codex and no model: the arms as Codex's own files, what a session
-# is given and not given, its own use and the plan's standing, the refusals.
+# is given and not given, its own use and the plan's standing, the refusals;
+# and consolidate's session held as the dreamer is (slice C7).
 if command -v python3 >/dev/null; then
     e1="$(mktemp -d)"
     CGO_ENABLED=0 go build -o "$e1/cmem" ./cmd/cmem
-    CARMAN_CMEM_BIN="$e1/cmem" python3 -B bench/transfer/test_codex.py || { rm -rf "$e1"; exit 1; }
+    CGO_ENABLED=0 go build -o "$e1/dispatcher" ./cmd/dispatcher
+    CARMAN_CMEM_BIN="$e1/cmem" CARMAN_DISPATCHER_BIN="$e1/dispatcher" python3 -B bench/transfer/test_codex.py || { rm -rf "$e1"; exit 1; }
     # The first harness the same way, in a trial's pod with no container.
     CARMAN_CMEM_BIN="$e1/cmem" python3 -B bench/transfer/test_trial_claude.py || { rm -rf "$e1"; exit 1; }
     rm -rf "$e1"
 else
     skip "the transfer benchmark on Codex and in a trial's pod (bench/transfer/test_codex.py, test_trial_claude.py): no python3"
 fi
+# M8: scripts/consolidate.sh on either harness (ADR 0148, slice C7), with a
+# made-up codex and claude on PATH: the session holds the consolidation
+# credential with the hooks off, starts in an empty directory, and is held
+# to the dreamer's allowance by cmem routine's one reckoning: on Codex the
+# managed hook (dispatcher hook codex --permit) given as its own hooks,
+# reading the allowance written for the run, in bypass, with what passes no
+# hook off; on the first harness the restricted flags. Whatever the shell
+# says of a routine's tools or the dispatcher.
+cs="$(mktemp -d)"
+mkdir -p "$cs/bin"
+CGO_ENABLED=0 go build -o "$cs/bin/cmem" ./cmd/cmem
+CGO_ENABLED=0 go build -o "$cs/bin/dispatcher" ./cmd/dispatcher
+for h in codex claude; do
+    # Each records what it was given, and the allowance its hook would read.
+    cat > "$cs/bin/$h" <<FAKE
+#!/bin/sh
+printf '%s\n' "\$@" > "$cs/$h.args"
+pwd > "$cs/$h.cwd"; ls -A > "$cs/$h.ls"; env > "$cs/$h.env"
+[ "$h" = claude ] || head -n 1 > "$cs/$h.stdin"
+rules="\$(sed -n "s|.*hook codex --permit --rules '\\([^']*\\)'.*|\\1|p" "$cs/$h.args" | head -n 1)"
+[ -z "\$rules" ] || cp "\$rules" "$cs/$h.allowance"
+FAKE
+    chmod +x "$cs/bin/$h"
+done
+csfail() { echo "scripts/consolidate.sh: $*" >&2; rm -rf "$cs"; exit 1; }
+csrun() {
+    env "$@" PATH="$cs/bin:$PATH" CMEM_URL=http://127.0.0.1:9 CMEM_DREAMER_TOKEN=the-dreamers CMEM_TOKEN=the-owners \
+        CMEM_ROUTINE_TOOLS=all DISPATCHER_URL=http://dispatcher.invalid scripts/consolidate.sh ${csargs[@]+"${csargs[@]}"} >/dev/null 2>"$cs/err" ||
+        csfail "${csargs[*]-} ended badly: $(tail -c 400 "$cs/err")"
+}
+csargs=(--harness codex --model gpt-x)
+csrun -u HARNESS CMEM_ROUTINE_READ=/defs
+grep -qx 'exec' "$cs/codex.args" && grep -qx -- --dangerously-bypass-approvals-and-sandbox "$cs/codex.args" &&
+    grep -qx -- --dangerously-bypass-hook-trust "$cs/codex.args" && grep -qx 'features.unified_exec=false' "$cs/codex.args" &&
+    grep -qx 'web_search="disabled"' "$cs/codex.args" && grep -qx 'gpt-x' "$cs/codex.args" && [ "$(tail -n 1 "$cs/codex.args")" = - ] ||
+    csfail "codex was started as: $(tr '\n' ' ' < "$cs/codex.args")"
+grep -qF "hooks.SessionStart=[{hooks=[{type=\"command\",command=\"'$cs/bin/dispatcher' hook codex --permit --rules '" "$cs/codex.args" &&
+    grep -q "^hooks.PreToolUse=.*'$cs/bin/dispatcher' hook codex --permit --rules '.*onFailure=\"block\"" "$cs/codex.args" ||
+    csfail "codex was not given the managed hook as its own: $(grep '^hooks' "$cs/codex.args")"
+python3 -I -c 'import json, sys
+r = json.load(open(sys.argv[1]))["restricted"]
+sys.exit(not (r["memory"] and not r["messages"] and r["read"] == ["/defs"] and not r["run"] and not r["write"] and not r["mcp"]))' "$cs/codex.allowance" ||
+    csfail "the allowance on Codex is $(cat "$cs/codex.allowance" 2>/dev/null)"
+grep -qx 'CMEM_TOKEN=the-dreamers' "$cs/codex.env" && grep -qx 'CMEM_HOOK=off' "$cs/codex.env" && grep -qx 'DISPATCHER_HOOK=off' "$cs/codex.env" &&
+    ! grep -q '^DISPATCHER_URL=' "$cs/codex.env" || csfail "codex's session was given: $(grep -E '^(CMEM|DISPATCHER)_' "$cs/codex.env" | tr '\n' ' ')"
+[ ! -s "$cs/codex.ls" ] && [ "$(cat "$cs/codex.cwd")" != "$PWD" ] && grep -qx '# Consolidate the long-term memory' "$cs/codex.stdin" ||
+    csfail "codex's session did not start in an empty directory of its own on the routine"
+csargs=()
+csrun HARNESS=claude
+grep -qx 'Bash(cmem consolidate \*)' "$cs/claude.args" && ! grep -qx 'Bash(cmem \*)' "$cs/claude.args" && grep -qx dontAsk "$cs/claude.args" &&
+    grep -qx -- '--setting-sources' "$cs/claude.args" && grep -qx project "$cs/claude.args" && grep -qx sonnet "$cs/claude.args" &&
+    ! grep -q '^Bash(dispatcher' "$cs/claude.args" && grep -q '^You are tidying a long-term memory' "$cs/claude.args" ||
+    csfail "claude was started as: $(tr '\n' ' ' < "$cs/claude.args" | tail -c 600)"
+grep -qx 'CMEM_TOKEN=the-dreamers' "$cs/claude.env" && grep -qx 'CMEM_HOOK=off' "$cs/claude.env" && [ ! -s "$cs/claude.ls" ] ||
+    csfail "claude's session was given the wrong credential or directory"
+code=0
+env PATH="$cs/bin:$PATH" HARNESS=claude CMEM_URL=x CMEM_DREAMER_TOKEN=y scripts/consolidate.sh --harness codex >/dev/null 2>&1 || code=$?
+[ "$code" != 0 ] || csfail "--harness codex with HARNESS=claude was taken"
+rm -rf "$cs"
 # M8: Codex's renewal beside the egress proxy (ADR 0147, ADR 0148),
 # against a stand-in for the sign-in service.
 if command -v python3 >/dev/null; then

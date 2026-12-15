@@ -4,7 +4,7 @@
 # runs): scripts/bench-transfer.sh run --context CONTEXT calls this, with
 # HARNESS, TRIAL_AGENT_BASE and TRIAL_MODEL set.
 #
-#   bench/transfer/trial-run.sh CONTEXT KEEP RUN-ARGS...
+#   bench/transfer/trial-run.sh CONTEXT KEEP run|consolidate ARGS...
 #
 # A trial on the run's harness (TRIAL_HARNESS, TRIAL_PROXY) whose meter
 # sends the model's host (on Codex, the plan's) to the installation's meter
@@ -13,7 +13,8 @@
 # (trial-values.yaml), is a job with every tool, so in bypass, the one mode
 # Codex runs in here and the mode the first harness's benchmark has always
 # run in. A pod of that agent is made, the benchmark copied into it and
-# started there detached (run.py run --harness HARNESS), its log followed;
+# started there detached (run.py run --harness HARNESS, or consolidate:
+# slice C7), its log followed;
 # at its end its run directory is copied back under
 # CARMAN_BENCH_ROOT/transfer, beside the meter's records of the pod's use
 # (meter.json: the trial's own meter's model.usage). The trial is taken
@@ -21,8 +22,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 die() { echo "bench-transfer: $*" >&2; exit 1; }
-context="${1:?}" keep="${2:-}"
-shift 2
+context="${1:?}" keep="${2:-}" command="${3:-}"
+shift 3 || die "say: trial-run.sh CONTEXT KEEP run|consolidate ARGS..."
+case "$command" in run | consolidate) ;; *) die "$command: run.py's run or consolidate is made in a trial" ;; esac
 harness="${HARNESS:-claude}"
 case "$harness" in claude | codex) ;; *) die "HARNESS=$harness: say claude or codex" ;; esac
 
@@ -52,8 +54,12 @@ finish() {
 trap finish EXIT
 
 # What it will spend, said first (ADR 0148, row E1).
-sessions="$(python3 bench/transfer/run.py run --harness "$harness" --count "$@")" || die "the run's arguments are not right: $sessions"
-if [ "$harness" = codex ]; then
+sessions="$(python3 bench/transfer/run.py "$command" --harness "$harness" --count "$@")" || die "the run's arguments are not right: $sessions"
+if [ "$harness" = codex ] && [ "$command" = consolidate ]; then
+    # Its one session reads every entry and runs a command for each change,
+    # each request carrying the conversation so far.
+    echo "bench-transfer: $sessions on the plan; a consolidating session is some 40 to 80 requests, of up to 60k input tokens each, most of them cached" >&2
+elif [ "$harness" = codex ]; then
     echo "bench-transfer: $sessions on the plan; the pilot's (2026-12-15, gpt-6-luna) were some 55k input tokens each, 95% of them cached, and 0.6k output" >&2
 else
     echo "bench-transfer: $sessions on the subscription, through the installation's meter for trials (its models and its requests a day); a session is some ten requests" >&2
@@ -109,7 +115,11 @@ done
 stage="$(mktemp -d)"
 mkdir -p "$stage/bench/transfer" "$stage/bench/retrieval"
 mkdir -p "$stage/adapters/claude-code"
-cp bench/transfer/run.py bench/transfer/cmem_arm.py bench/transfer/codex_arm.py bench/transfer/cases.json bench/transfer/crowd.json "$stage/bench/transfer/"
+cp bench/transfer/run.py bench/transfer/cmem_arm.py bench/transfer/codex_arm.py bench/transfer/cases.json bench/transfer/crowd.json \
+    bench/transfer/mess.json "$stage/bench/transfer/"
+# The routine `consolidate` runs, where run.py looks for it.
+mkdir -p "$stage/routines"
+cp routines/consolidate.md "$stage/routines/"
 cp bench/retrieval/set.json "$stage/bench/retrieval/"
 # The cmem hook as a user of the first harness installs it (cmem_arm.py).
 cp adapters/claude-code/settings.example.json "$stage/adapters/claude-code/"
@@ -119,7 +129,7 @@ cp adapters/claude-code/settings.example.json "$stage/adapters/claude-code/"
     echo '. /usr/local/lib/agent-env || exit 1'
     echo 'cd "$HOME/bench" || exit 1'
     echo 'export CARMAN_BENCH_TRIAL_POD=1'
-    printf 'CARMAN_BENCH_ROOT="$HOME/bench/out" CARMAN_CMEM_BIN="$(command -v cmem)" python3 bench/transfer/run.py run --harness %q' "$harness"
+    printf 'CARMAN_BENCH_ROOT="$HOME/bench/out" CARMAN_CMEM_BIN="$(command -v cmem)" python3 bench/transfer/run.py %q --harness %q' "$command" "$harness"
     printf ' %q' "$@"
     echo ' > run.log 2>&1'
     echo 'echo $? > exit'
@@ -151,7 +161,7 @@ done
 # where sessions ran in bypass, so its name is checked and the archive is
 # refused if it holds a link or a path out of it.
 run="$("${kube[@]}" exec "$pod" -- sh -c 'sed -n "s|^run directory: .*/||p" "$HOME/bench/run.log" | head -1')" || run=""
-[[ "$run" =~ ^[0-9]{8}T[0-9]{6}$ ]] || die "the run said no run directory it may have (exit $code): ${run:0:80}; its log is above"
+[[ "$run" =~ ^[0-9]{8}T[0-9]{6}(-consolidate)?$ ]] || die "the run said no run directory it may have (exit $code): ${run:0:80}; its log is above"
 [ ! -e "$root/$run" ] || die "$root/$run is there already"
 take="$(mktemp -d)"
 "${kube[@]}" exec "$pod" -- sh -c "tar -C \"\$HOME/bench/out/transfer\" --exclude=workspace -cf - $run" > "$take/run.tar" || die "the run's directory did not come back"

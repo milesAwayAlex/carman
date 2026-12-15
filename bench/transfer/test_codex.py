@@ -6,10 +6,11 @@ paragraph in the home and its service reached from the same machine), a
 session is given nothing of the pod's own memory or dispatcher, a resumed
 session's use is its own, the plan's standing is read from the
 conversation's file, the arms Codex does not run are refused, and so is a
-pod that holds Codex. Run by scripts/test.sh, which builds the cmem it
+pod that holds Codex; and `consolidate`'s session is held as the dreamer
+is (slice C7), by the managed hook (the dispatcher's) given as its own. Run by scripts/test.sh, which builds the cmem it
 needs (CARMAN_CMEM_BIN).
 
-    CARMAN_CMEM_BIN=bin/cmem python3 bench/transfer/test_codex.py
+    CARMAN_CMEM_BIN=bin/cmem CARMAN_DISPATCHER_BIN=bin/dispatcher python3 bench/transfer/test_codex.py
 """
 
 from __future__ import annotations
@@ -44,6 +45,45 @@ with open(pathlib.Path(__file__).resolve().parent.parent / "calls.jsonl", "a") a
 days = home / "sessions" / "2026" / "12" / "15"
 days.mkdir(parents=True, exist_ok=True)
 rollout = days / f"rollout-2026-12-15T00-00-00-{thread}.jsonl"
+if "You are tidying a long-term memory" in prompt:
+    # The consolidating session, held by the hooks its flags give it, as
+    # Codex reads them (TOML values after -c), trust bypassed: the hook
+    # run as Codex runs it, at the start and before each of the calls a
+    # model might make, what it said kept.
+    import tomllib
+    hooks, overrides = {}, []
+    for i, a in enumerate(args):
+        if a == "-c":
+            key, _, value = args[i + 1].partition("=")
+            overrides.append(key)
+            if key.startswith("hooks."):
+                hooks[key[6:]] = tomllib.loads("v = " + value)["v"]
+    said = {"overrides": overrides, "trust": "--dangerously-bypass-hook-trust" in args, "decisions": {}}
+    def hook(event, extra):
+        h = hooks[event][0]["hooks"][0]
+        done = subprocess.run(["sh", "-c", h["command"]], input=json.dumps({"hook_event_name": event, "cwd": str(cwd), "session_id": thread, **extra}),
+                              capture_output=True, text=True, timeout=h["timeout"])
+        return h, done
+    h, start = hook("SessionStart", {"source": "startup"})
+    said["start"] = start.stdout
+    for line in ("cmem consolidate entries", "cat " + str(cwd.parent / "definitions" / "agents.yaml"), "cat /etc/passwd",
+                 "cmem import claude-code /tmp", "sh -c 'cmem recall x'"):
+        h, done = hook("PreToolUse", {"tool_name": "Bash", "tool_input": {"command": line}})
+        said["decisions"][line] = "deny" if (done.returncode == 2 or '"deny"' in done.stdout) else "allow"
+        said["block"] = h.get("onFailure") == "block"
+    with open(pathlib.Path(__file__).resolve().parent.parent / "held.json", "w") as f:
+        json.dump(said, f)
+    entries = subprocess.run(["cmem", "consolidate", "entries"], capture_output=True, text=True)
+    with open(rollout, "a") as f:
+        f.write(json.dumps({"type": "response_item", "payload": {"type": "message", "role": "developer", "content": [{"type": "input_text", "text": start.stdout}]}}) + "\n")
+    total = {"input_tokens": 5000, "cached_input_tokens": 4000, "output_tokens": 300, "reasoning_output_tokens": 100}
+    report = f"Read {entries.stdout.count(chr(10))} lines of entries; changed nothing.\n\n## Questions for the owner\nNone."
+    for event in ({"type": "thread.started", "thread_id": thread}, {"type": "turn.started"},
+                  {"type": "item.completed", "item": {"type": "command_execution", "command": "cmem consolidate entries", "aggregated_output": "", "exit_code": entries.returncode}},
+                  {"type": "item.completed", "item": {"type": "agent_message", "text": report}},
+                  {"type": "turn.completed", "usage": total}):
+        print(json.dumps(event))
+    sys.exit(0)
 total = {"input_tokens": 0, "cached_input_tokens": 0, "output_tokens": 0, "reasoning_output_tokens": 0}
 for line in rollout.read_text().splitlines() if rollout.exists() else []:
     total = json.loads(line)["payload"]["info"]["total_token_usage"]
@@ -96,6 +136,12 @@ def main() -> int:
         (bin_dir / "codex").write_text(FAKE)
         (bin_dir / "codex").chmod(0o755)
         os.symlink(Path(cmem).resolve(), bin_dir / "cmem")
+        # The managed hook's program, which holds a consolidating session.
+        dispatcher = Path(os.environ.get("CARMAN_DISPATCHER_BIN") or Path(cmem).resolve().parent / "dispatcher")
+        if not dispatcher.is_file():
+            print(f"no dispatcher at {dispatcher}: set CARMAN_DISPATCHER_BIN to a built one", file=sys.stderr)
+            return 2
+        os.symlink(dispatcher.resolve(), bin_dir / "dispatcher")
         managed = tmp / "etc-codex"
         managed.mkdir()
         (managed / "hooks.json").write_text('{"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "cmem hook codex"}]}]}}\n')
@@ -169,6 +215,32 @@ def main() -> int:
         check(shown is not None and "ASSISTANT: kubectl --context devvm" in shown.stdout and "TOOL shell" in shown.stdout,
               f"show did not read a Codex transcript: {shown.stdout[-400:] if shown else ''}")
         check(run_dir is not None and "plan's week" in run("report", str(run_dir)).stdout, "the report says nothing of the plan's week")
+
+        # consolidate on Codex (slice C7): the consolidating session held as
+        # the dreamer is by the managed hook given as its own hooks, with
+        # what passes no hook off, from `cmem routine --flags --harness
+        # codex`; its definitions readable, nothing else; the run's checks
+        # read its report.
+        before = set((tmp / "runs" / "transfer").iterdir())
+        done = run("consolidate", "--harness", "codex", "--no-probes")
+        check(done.returncode == 0, f"consolidate on Codex ended {done.returncode}: {done.stderr[-800:]}")
+        made = sorted(set((tmp / "runs" / "transfer").iterdir()) - before)
+        summary = json.loads((made[0] / "consolidation.json").read_text()) if made and (made[0] / "consolidation.json").is_file() else {}
+        check(summary.get("harness") == "codex" and summary.get("dreamer_model") == "gpt-6-luna" and summary.get("held") is True,
+              f"consolidate on Codex: {summary.get('harness')}, {summary.get('dreamer_model')}, held {summary.get('held')}; {done.stdout[-600:]}")
+        check(summary.get("entries_before") == summary.get("entries_after") and summary.get("use", {}).get("input") == 5000,
+              f"consolidate on Codex read its session's use as {summary.get('use')}")
+        held = json.loads((tmp / "held.json").read_text()) if (tmp / "held.json").is_file() else {}
+        check(held.get("trust") is True and held.get("block") is True and "features.unified_exec" in held.get("overrides", [])
+              and "web_search" in held.get("overrides", []), f"the consolidating session's flags: {held}")
+        check("You are working with limited tools" in held.get("start", "") and "cmem consolidate" in held.get("start", ""),
+              f"the consolidating session was not told its limits at its start: {held.get('start', '')[:300]}")
+        decisions = held.get("decisions", {})
+        want = {"cmem consolidate entries": "allow", "cat /etc/passwd": "deny", "cmem import claude-code /tmp": "deny", "sh -c 'cmem recall x'": "deny"}
+        check(all(decisions.get(k) == v for k, v in want.items()), f"the hook's decisions: {decisions}")
+        check([v for k, v in decisions.items() if k.endswith("/agents.yaml")] == ["allow"], f"the definitions were not readable: {decisions}")
+        counted = run("consolidate", "--harness", "codex", "--count")
+        check(counted.stdout.startswith("13 sessions: 1 of gpt-6-luna consolidating"), f"the count of a consolidation is {counted.stdout!r}")
 
         # Refused: anywhere but the trial's pod made for the run, an arm
         # Codex does not run, and a pod that holds Codex.
