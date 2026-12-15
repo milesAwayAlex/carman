@@ -104,7 +104,7 @@ YAML
     await_reading() {  # WORDS: a reading of the plan with them, newer than the count given
         local before="$1" words="$2"
         for _ in $(seq 30); do
-            [ "$(codex_readings | wc -l)" -gt "$before" ] && codex_readings | tail -n +"$((before + 1))" | grep -qF -- "$words" && return 0
+            [ "$(codex_readings | wc -l)" -gt "$before" ] && codex_readings | tail -n +"$((before + 1))" | grepq -F -- "$words" && return 0
             sleep 2
         done
         die "no new reading of Codex's plan saying $words; the last: $(codex_readings | tail -2 | cut -c1-400)

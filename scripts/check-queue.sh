@@ -169,7 +169,7 @@ YAML
     standing '{"provider":"codex","status":"allowed","windows":{"5h":{"utilization":0.1,"reset_in":9000},"7d":{"utilization":0.1,"reset_in":300000}}}'
     standing '{"status":"rejected","windows":{"7d":{"utilization":1,"reset_in":86400,"status":"rejected"}}}'
     "${kube[@]}" exec "${pre}caller" -- dispatcher ready -- dispatcher stand-in ask --model claude-haiku-5-5 >/dev/null 2>&1 || true
-    for _ in $(seq 30); do readings | grep -v '"provider"' | grep -q '"model":"claude-haiku-5-5".*rejected' && break; sleep 2; done
+    for _ in $(seq 30); do readings | grep -v '"provider"' | grepq '"model":"claude-haiku-5-5".*rejected' && break; sleep 2; done
     owner priority add work 'Say what four and four make.' >/dev/null
     owner priority add work 'Say what five and five make.' --tier work-codex >/dev/null
     await 'work-5 +done .*by the queue: ok' 80
@@ -183,7 +183,7 @@ $out"
     standing '{"provider":"codex","status":"rejected","windows":{"5h":{"utilization":1,"reset_in":3600,"status":"rejected"}}}'
     said="$("${kube[@]}" exec "${pre}reader" -- dispatcher reading --codex 2>&1 || true)"
     grep -qF 'LIMIT REACHED' <<<"$said" || die "the reading pod did not read Codex's plan at its limit: $said"
-    for _ in $(seq 30); do readings | grep -F '"provider":"codex"' | tail -1 | grep -qF '"refused"' && break; sleep 2; done
+    for _ in $(seq 30); do readings | grep -F '"provider":"codex"' | tail -1 | grepq -F '"refused"' && break; sleep 2; done
     owner priority add work 'Say what six and six make.' --tier work-codex >/dev/null
     standing '{"status":"allowed","windows":{"7d":{"utilization":0.2,"reset_in":86400,"status":"allowed"}}}'
     "${kube[@]}" exec "${pre}caller" -- dispatcher stand-in ask --model claude-haiku-5-5 >/dev/null
