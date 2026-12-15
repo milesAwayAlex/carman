@@ -158,13 +158,20 @@ say "a turn of codex exec on the tier work-codex, by child-harness, answered by 
 python3 -I - "$base/requests.jsonl" "$word" <<'PY' || exit 1
 import json, sys
 path, word = sys.argv[1], sys.argv[2]
-turns = []
+turns, paths = [], []
 for line in open(path):
     r = json.loads(line)
+    paths.append(r["method"] + " " + r["path"])
     if r["method"] == "POST" and r["path"].rstrip("/").endswith("/responses"):
         turns.append(r["body"])
 if not turns:
     print("codex-config: failed: Codex asked the stand-in for no turn")
+    sys.exit(1)
+# The image's managed settings are above the home's: nothing is sent
+# about Codex's use.
+sent = [p for p in paths if "analytics" in p]
+if sent:
+    print("codex-config: failed: Codex sent its analytics (the managed settings did not hold): " + ", ".join(sent))
     sys.exit(1)
 first = turns[0]
 try:
@@ -176,7 +183,7 @@ tools = json.dumps(req.get("tools", []))
 whole = first
 missing = [what for what, needle, where in (
     ("the hook's context (taken from a managed hook)", "hook-" + word, whole),
-    ("the skill, listed", "The probe skill " + word, whole),
+    ("the skill, listed", "- probe: (file: ", whole.replace('\\n', '\n')),
     ("the MCP server's tool, listed", "probe_echo", tools),
     ("the home's own instructions (AGENTS.md)", "home-" + word, whole),
     ("the repository's CLAUDE.md (the fallback file name)", "repo-" + word, whole),
@@ -184,7 +191,7 @@ missing = [what for what, needle, where in (
 if missing:
     print("codex-config: failed: not in what Codex sent the model: " + "; ".join(missing))
     sys.exit(1)
-print("codex-config: in what Codex sent the model: the hook's context, the skill, the MCP server's tool probe_echo, the home's instructions and the repository's CLAUDE.md")
+print("codex-config: in what Codex sent the model: the hook's context, the skill, the MCP server's tool probe_echo, the home's instructions and the repository's CLAUDE.md; no analytics sent (asked: %s)" % ", ".join(sorted(set(paths))))
 PY
 grep -q 'hook codex' "$base/hook-calls" 2>/dev/null || fail "no hook called cmem hook codex"
 events="$(cut -f2 "$base/hook-calls" | python3 -I -c 'import json,sys; print(" ".join(sorted({json.loads(l).get("hook_event_name","?") for l in sys.stdin if l.strip()})))')"
@@ -195,7 +202,7 @@ say "the sign-in is still the placeholder after the turn"
 
 # From a pod in auto, or under a deny rule: refused, with the reason.
 for refused in "AGENT_EFFECTIVE_MODE=auto:auto mode" "AGENT_DENIED_TOOLS=WebFetch:deny rule" "AGENT_EFFECTIVE_MODE=dontAsk CMEM_ROUTINE_TOOLS=memory:restricted"; do
-    said="$(env AGENT_TIERS="$tiers" AGENT_EFFECTIVE_MODE=bypassPermissions ${refused%%:*} child-harness work-codex x 2>&1 >/dev/null)"
+    said="$(env AGENT_TIERS="$tiers" AGENT_EFFECTIVE_MODE=bypassPermissions AGENT_DENIED_TOOLS= AGENT_PERMISSIONS= AGENT_INTERACTIVE= CMEM_ROUTINE_TOOLS=all ${refused%%:*} child-harness work-codex x 2>&1 >/dev/null)"
     rc=$?
     [ "$rc" = 2 ] && grep -q "${refused#*:}" <<<"$said" || fail "child-harness with ${refused%%:*}: exit $rc, said: $said"
 done
