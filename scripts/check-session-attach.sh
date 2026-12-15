@@ -202,10 +202,19 @@ on_screen() {  # SECONDS WORD: waits for the word on his screen
 $(screen 30)"
 }
 
-# 1. A task, its first turn, suspended.
+# 1. A task, its first turn, suspended. The typed turn's command takes a
+# while, so that a message comes during it: on Codex, whose shell gives a
+# command that runs past ten seconds back to the model still running, it
+# waits instead (at most nine) for the check's mark that the message is
+# sent.
+if [ "$HARNESS" = codex ]; then
+    during='for _ in 1 2 3 4 5 6 7 8 9; do [ -e /session/work/mid-sent ] && break; sleep 1; done'
+else
+    during='sleep 25'
+fi
 brief="The trial of going into a session, scripted for the stand-in.
 $(printf '%s\n' 'set -e' 'echo "begun in $DISPATCHER_SESSION_KIND" > /session/work/mark' | use "given a task by the dispatcher")
-$(printf '%s\n' 'set -e' 'sleep 25' 'echo "ATTACHED-TURN-RAN as ${DISPATCHER_SESSION_KIND:-?}" >> /session/work/mark' 'cat /session/work/mark' | use "ATTACH-TURN")"
+$(printf '%s\n' 'set -e' "$during" 'echo "ATTACHED-TURN-RAN as ${DISPATCHER_SESSION_KIND:-?}" >> /session/work/mark' 'cat /session/work/mark' | use "ATTACH-TURN")"
 owner send news "$brief" >/dev/null
 started="$(await 120 lifecycle.session.started)"
 session="$(awk '{print $4}' <<<"$started")"
@@ -242,10 +251,11 @@ owners_start() {
 # 3. A turn typed through the attachment; a message between its tool calls.
 typed "ATTACH-TURN: add a line to the mark."
 await 60 lifecycle.session.turn "$session" '"resume":true' >/dev/null
-[ "$HARNESS" != codex ] || owners_start
-sleep 5
+[ "$HARNESS" = codex ] || sleep 5
 mid="$(owner send "session/$session" 'MID-ATTACH: written while the owner is at the session' | sed -n 's/^\([^ ]*\) .*/\1/p' | head -1)"
+[ "$HARNESS" != codex ] || in_pod "$pod" 'touch /session/work/mid-sent'
 await 90 message.delivered "$mid" '"how":"tool"' >/dev/null
+[ "$HARNESS" != codex ] || owners_start
 for _ in $(seq 30); do in_pod "$pod" 'grep -q ATTACHED-TURN-RAN /session/work/mark' 2>/dev/null && break; sleep 2; done
 mark="$(in_pod "$pod" 'cat /session/work/mark')"
 grep -qF "begun in" <<<"$mark" && grep -qF "ATTACHED-TURN-RAN as interactive" <<<"$mark" || die "the typed turn did not run on the session's volume: $mark"
