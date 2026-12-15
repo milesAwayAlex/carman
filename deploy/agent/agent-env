@@ -456,11 +456,21 @@ agent_setup() {
             echo "agent: the image's harness $v does not run; installing it" >&2
         fi
     fi
+    # The install is bounded (AGENT_HARNESS_INSTALL_SECONDS, 120 by
+    # default): on a line too slow for it, the installer would hold the
+    # pod's start for as long as its download takes, and a standing pod
+    # would open no session until then. Seen 2026-12-15, at a few KB/s: a
+    # new home's install never finished. Past the bound, the image's copy.
     if [ ! -x "$HOME/.local/bin/claude" ]; then
-        if curl -fsSL https://claude.ai/install.sh | bash -s "${HARNESS_CHANNEL:-stable}" >/tmp/harness-install.log 2>&1; then
+        harness_bound="${AGENT_HARNESS_INSTALL_SECONDS:-120}"
+        # shellcheck disable=SC2016 # $1 is the inner shell's
+        if timeout -k 10 "$harness_bound" sh -c 'curl -fsSL https://claude.ai/install.sh | bash -s "$1"' sh "${HARNESS_CHANNEL:-stable}" >/tmp/harness-install.log 2>&1 &&
+            [ -x "$HOME/.local/bin/claude" ]; then
             echo "agent: harness $("$HOME/.local/bin/claude" --version 2>/dev/null | cut -d' ' -f1), ${HARNESS_CHANNEL:-stable} channel"
         elif command -v claude >/dev/null; then
-            echo "agent: the harness's installer could not be reached; using the image's copy, $(claude --version | cut -d' ' -f1)" >&2
+            # What a download cut short left, in a home that may outlive the pod.
+            rm -rf "$HOME/.claude/downloads"
+            echo "agent: the harness's installer could not be reached or did not finish within ${harness_bound}s; using the image's copy, $(claude --version | cut -d' ' -f1)" >&2
         else
             echo "agent: the harness could not be installed: $(tail -c 300 /tmp/harness-install.log | tr '\n' ' ')" >&2
             return 1
