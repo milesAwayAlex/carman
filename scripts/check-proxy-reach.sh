@@ -79,7 +79,7 @@ model_host="$("${kube[@]}" get configmap "${pre}egress" -o 'jsonpath={.data.envo
 # From the pod of agent two: every way in, one line each: WHAT, then
 # "opened" or "refused STATUS", then, where a tunnel opened onto the meter,
 # what a call that claims pod one's address was answered.
-probed="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+probed="$(date +%s)"
 probe="$("${kube[@]}" exec -i "${pre}pod-of-two" -- python3 - "${pre}egress" "$one" "$proxy_ip" "$dispatcher_ip" "$model_host" "$outside" "$loopback_name" <<'PY'
 import json, socket, ssl, sys
 proxy, one, proxy_ip, dispatcher_ip, model_host, outside, loopback_name = sys.argv[1:8]
@@ -153,14 +153,17 @@ tried="$(awk -F '\t' '$1 == "inside" && $4 != "403" && $4 != "503"' <<<"$probe")
 if [ -n "$unresolved" ]; then
     # The proxy writes its log every few seconds, not at once: read until it
     # has a line for each of them, a minute at most. The whole of what it
-    # wrote since the probe, not its last lines, which others may push out.
-    for _ in $(seq 30); do
-        log="$("${kube[@]}" logs "$proxy_pod" -c envoy --since-time="$probed" 2>/dev/null || true)"
+    # wrote since the probe, not its last lines, which others may push out;
+    # since then by this clock's count of seconds, which the node takes from
+    # its own, so that the two clocks need not agree.
+    for try in $(seq 30); do
+        log="$("${kube[@]}" logs "$proxy_pod" -c envoy --since="$(($(date +%s) - probed + 10))s")" ||
+            die "the proxy's log could not be read"
         missing=""
         while read -r target; do
             grep -qF -- "CONNECT $target status=503 flags=DF " <<<"$log" || missing=1
         done <<<"$unresolved"
-        [ -n "$missing" ] || break
+        [ -n "$missing" ] && [ "$try" -lt 30 ] || break
         sleep 2
     done
     while read -r target; do
