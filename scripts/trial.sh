@@ -97,6 +97,18 @@
 # sign-in. ADR 0147 records what the trial showed; scripts/check-codex.sh is
 # the check of the installation's side (ADR 0148), not of a trial.
 #
+# TRIAL_CLOSED=1: every pod of the trial is labelled closed-to-world, which
+# the sandbox's policy (to-the-world) lets reach nothing outside the cluster
+# directly: with TRIAL_PROXY and TRIAL_PROXY_CLOSED='["0.0.0.0/0","::/0"]'
+# the trial reaches the model and its own services and nothing else (ADR
+# 0148, E2; scripts/bench-tiers.sh). An installation whose sandbox predates
+# that policy lets the pods out all the same.
+#
+# TRIAL_NO_SEARCH=1, with TRIAL_HARNESS=codex: Codex's web search off in
+# the image's managed settings (the first harness's is a deny rule of the
+# values, agent.deniedTools: WebSearch); its search runs at the model's
+# host, which a closed proxy still passes.
+#
 # TRIAL_VALUES=FILE: values on top of the trial's own (deploy/values/trial.yaml),
 # for a trial of something they leave off.
 #
@@ -277,7 +289,9 @@ build_agent_image() {
         for f in codex-trial codex-hook-record codex-seccomp codex-config-try codex-hook-try; do cp "deploy/codex-trial/$f" "$dir/bin/" && chmod 0755 "$dir/bin/$f"; done
         # The image's managed configuration of Codex (ADR 0148, slice B1),
         # as the agent image lays it, for a base that has none yet.
-        mkdir -p "$dir/etc/codex" && cp deploy/agent/codex-managed-config.toml "$dir/etc/codex/managed_config.toml" &&
+        # TRIAL_NO_SEARCH: Codex's web search off, above a home's settings
+        # (a top-level key, so before the file's tables; ADR 0148, E2).
+        mkdir -p "$dir/etc/codex" && { [ -z "${TRIAL_NO_SEARCH:-}" ] || echo 'web_search = "disabled"'; cat deploy/agent/codex-managed-config.toml; } > "$dir/etc/codex/managed_config.toml" &&
             cp deploy/agent/codex-hooks.json "$dir/etc/codex/hooks.json" && chmod 0644 "$dir/etc/codex/"*
         cp deploy/codex-trial/config.toml deploy/codex-trial/AGENTS.md deploy/codex-trial/seccomp-default adapters/codex/hooks.json "$dir/lib/codex-trial/"
     fi
@@ -316,7 +330,7 @@ render() {
     helm template "$name" "$src/charts/carman" --namespace "$namespace" -f deploy/values/trial.yaml ${TRIAL_VALUES:+-f "$TRIAL_VALUES"} \
         --set trial=true --set "memory.image=$memory_image" --set "dispatcher.image=$dispatcher_image" --set "agent.image=${agent_image:-$dispatcher_image}" "${tick[@]}" "${proxy[@]}" |
         kubectl --context "$context" create --dry-run=client -o json -f - | python3 -I scripts/kube-list.py |
-        TRIAL_PROXY="${TRIAL_PROXY:-}" TRIAL_MODEL="${TRIAL_MODEL:-}" TRIAL_FORWARD="${TRIAL_FORWARD:-}" TRIAL_FORWARD_MODELS="${TRIAL_FORWARD_MODELS:-}" TRIAL_REFUSED="$refused" TRIAL_LABEL="$name" TRIAL_PREFIX="$pre" TRIAL_OWNER="$holder" TRIAL_ACCOUNT="$account" TRIAL_ACCOUNTS="${TRIAL_ACCOUNTS:-}" TRIAL_REFUSE_READINGS="${TRIAL_REFUSE_READINGS:-}" TRIAL_IMAGE="$dispatcher_image" TRIAL_CODEX_SEED="${codex_seed:-}" python3 -c '
+        TRIAL_CLOSED="${TRIAL_CLOSED:-}" TRIAL_PROXY="${TRIAL_PROXY:-}" TRIAL_MODEL="${TRIAL_MODEL:-}" TRIAL_FORWARD="${TRIAL_FORWARD:-}" TRIAL_FORWARD_MODELS="${TRIAL_FORWARD_MODELS:-}" TRIAL_REFUSED="$refused" TRIAL_LABEL="$name" TRIAL_PREFIX="$pre" TRIAL_OWNER="$holder" TRIAL_ACCOUNT="$account" TRIAL_ACCOUNTS="${TRIAL_ACCOUNTS:-}" TRIAL_REFUSE_READINGS="${TRIAL_REFUSE_READINGS:-}" TRIAL_IMAGE="$dispatcher_image" TRIAL_CODEX_SEED="${codex_seed:-}" python3 -c '
 import json, os, re, sys
 refused = os.environ["TRIAL_REFUSED"].split()
 name, account, pre = os.environ["TRIAL_LABEL"], os.environ["TRIAL_ACCOUNT"], os.environ["TRIAL_PREFIX"]
@@ -431,6 +445,10 @@ for o in out:
         spec["jobTemplate"].setdefault("metadata", {}).setdefault("labels", {})["trial"] = name
     if pod is not None:
         pod.setdefault("metadata", {}).setdefault("labels", {})["trial"] = name
+        if os.environ.get("TRIAL_CLOSED"):
+            # The sandbox lets this pod reach nothing outside the cluster
+            # but through the proxy of the trial (to-the-world, ADR 0148 E2).
+            pod["metadata"]["labels"]["closed-to-world"] = "true"
         pod["spec"]["serviceAccountName"] = "default"
         if o["kind"] == "Deployment" and o["metadata"]["name"] == pre + "dispatcher" and account != "default":
             pod["spec"]["serviceAccountName"] = account
