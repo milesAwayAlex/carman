@@ -279,7 +279,7 @@ if [ "$HARNESS" = codex ]; then
     claim "${pre}sv-3"
     tier_job "${pre}restore-2" "${pre}sv-3" false restore "$sid" "archive-$sid-1" /session >/dev/null
     run_pod "${pre}sv-read-2" "${pre}sv-3" "python3 -c '$manifest'" > "$work/archived"
-    [ "$(grep ' codex/' "$work/archived" | awk '{print $2}' | sed 's|/[0-9][0-9/]*/rollout-.*|/DATE/rollout|' | LC_ALL=C sort | tr '\n' ' ')" = "codex/carman-session-$sid codex/sessions/DATE/rollout " ] ||
+    [ "$(grep '^f codex/' "$work/archived" | awk '{print $2}' | sed 's|/[0-9][0-9/]*/rollout-.*|/DATE/rollout|' | LC_ALL=C sort | tr '\n' ' ')" = "codex/carman-session-$sid codex/sessions/DATE/rollout " ] ||
         die "the archive kept of Codex's home other than its conversation and mark: $(grep ' codex/' "$work/archived")"
     run_pod "${pre}sv-resume" "${pre}sv-3" "$(pod_script "set -e" "id=\$(cat /session/codex/carman-session-$sid)" "$codex_start" "$(cat <<'SH'
 echo 'Go on.' | codex_exec resume "$id" - > /scratch/turn.jsonl 2> /scratch/turn.err || { tail -3 /scratch/turn.err >&2; exit 1; }
