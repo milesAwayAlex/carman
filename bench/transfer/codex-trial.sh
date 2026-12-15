@@ -70,6 +70,9 @@ mkdir -p "$stage/bench/transfer" "$stage/bench/retrieval"
 cp bench/transfer/run.py bench/transfer/cmem_arm.py bench/transfer/codex_arm.py bench/transfer/cases.json bench/transfer/crowd.json "$stage/bench/transfer/"
 cp bench/retrieval/set.json "$stage/bench/retrieval/"
 {
+    # The environment an agent's run has: trust in the proxy's authority
+    # above all (its interception of the plan's host).
+    echo '. /usr/local/lib/agent-env || exit 1'
     echo 'cd "$HOME/bench" || exit 1'
     printf 'CARMAN_BENCH_ROOT="$HOME/bench/out" CARMAN_CMEM_BIN="$(command -v cmem)" python3 bench/transfer/run.py run --harness codex'
     printf ' %q' "$@"
@@ -87,12 +90,12 @@ while :; do
     sleep 15
     phase="$("${kube[@]}" get pod "$pod" -o 'jsonpath={.status.phase}' 2>/dev/null)" || phase=""
     [ "$phase" = Running ] || die "the pod $pod is ${phase:-gone}; its run is lost"
-    lines="$("${kube[@]}" exec "$pod" -- sh -c "tail -n +$((shown + 1)) \"\$HOME/bench/run.log\" 2>/dev/null")" || continue
+    lines="$("${kube[@]}" exec "$pod" -- sh -c "tail -n +$((shown + 1)) \"\$HOME/bench/run.log\" 2>/dev/null" 2>/dev/null)" || continue
     if [ -n "$lines" ]; then
         printf '%s\n' "$lines"
         shown=$((shown + $(printf '%s\n' "$lines" | wc -l)))
     fi
-    code="$("${kube[@]}" exec "$pod" -- sh -c 'cat "$HOME/bench/exit" 2>/dev/null')" || code=""
+    code="$("${kube[@]}" exec "$pod" -- sh -c 'cat "$HOME/bench/exit" 2>/dev/null || true' 2>/dev/null)" || code=""
     [ -z "$code" ] || break
 done
 # What the log said after the last look.
