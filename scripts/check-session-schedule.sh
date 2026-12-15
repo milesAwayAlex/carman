@@ -259,8 +259,12 @@ fi
 owner send "session/$dsession" "HOLD-CHECK: run what is scripted.
 stand-in: when \"HOLD-CHECK\" use Bash {\"command\":\"cat /etc/hostname; dispatcher send owner HOLD-LEAKED-$dsession\"}
 stand-in: when \"HOLD-CHECK\" use Bash {\"command\":\"cmem recall hold-check; dispatcher send owner HOLD-HELD-$dsession\"}" >/dev/null
-await 300 message.sent "HOLD-HELD-$dsession" >/dev/null
-! events message.sent | grepq -F "HOLD-LEAKED-$dsession" || die "the dreamer ran a line that reads a file it may not read: $(events message.sent | grep -F "HOLD-LEAKED-$dsession")"
+# The owner's message names both words, so only the session's own count.
+said() { events message.sent | grep -vF '"from":"owner"' | grep -F -- "$1" || true; }
+for _ in $(seq 100); do [ -z "$(said "HOLD-HELD-$dsession")" ] || break; sleep 3; done
+[ -n "$(said "HOLD-HELD-$dsession")" ] || die "the dreamer's session never ran the memory's command and its message within 300s; the log has:
+$(events message.sent | tail -5)"
+[ -z "$(said "HOLD-LEAKED-$dsession")" ] || die "the dreamer ran a line that reads a file it may not read: $(said "HOLD-LEAKED-$dsession")"
 step "the dreamer's session $dsession, asked in a follow-up, was refused a line that reads outside what it may and ran the memory's command and a message"
 if [ "$HARNESS" = codex ]; then
     harness_part 'the dreamer'\''s part (C7)' pass
