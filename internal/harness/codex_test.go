@@ -1,6 +1,8 @@
 package harness
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -217,19 +219,68 @@ func TestM8CodexHomeIsLaidOut(t *testing.T) {
 
 // TestM8TheImagesCodexHooksAreCmemsAdapter: the hooks the image lays as
 // Codex's managed hooks (deploy/agent/codex-hooks.json, in the image's
-// build context) are cmem's adapter for Codex, byte for byte, so the
-// platform's sessions on Codex run cmem's hook as its slice built it
-// (ADR 0148, slices A6 and B1).
+// build context) hold cmem's adapter for Codex whole, each event's groups
+// of it as the adapter has them and in its order, so the platform's
+// sessions on Codex run cmem's hook as its slice built it (ADR 0148,
+// slices A6 and B1); beside them only the dispatcher's hook (slice B2).
 func TestM8TheImagesCodexHooksAreCmemsAdapter(t *testing.T) {
-	image, err := os.ReadFile("../../deploy/agent/codex-hooks.json")
-	if err != nil {
-		t.Fatal(err)
+	type groups map[string][]json.RawMessage
+	read := func(path string) groups {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc struct {
+			Hooks groups `json:"hooks"`
+		}
+		if err := json.Unmarshal(raw, &doc); err != nil {
+			t.Fatalf("%s: %v", path, err)
+		}
+		return doc.Hooks
 	}
-	adapter, err := os.ReadFile("../../adapters/codex/hooks.json")
-	if err != nil {
-		t.Fatal(err)
+	image, adapter := read("../../deploy/agent/codex-hooks.json"), read("../../adapters/codex/hooks.json")
+	compact := func(r json.RawMessage) string {
+		var b bytes.Buffer
+		json.Compact(&b, r)
+		return b.String()
 	}
-	if string(image) != string(adapter) {
-		t.Fatal("deploy/agent/codex-hooks.json is not adapters/codex/hooks.json: copy the adapter over it")
+	for event, want := range adapter {
+		var ours []string
+		for _, g := range image[event] {
+			if strings.Contains(compact(g), `"command":"cmem hook codex"`) {
+				ours = append(ours, compact(g))
+			}
+		}
+		if len(ours) != len(want) {
+			t.Errorf("%s: the image has %d groups of cmem's hook, the adapter %d: copy the adapter's over", event, len(ours), len(want))
+			continue
+		}
+		for i, g := range want {
+			if ours[i] != compact(g) {
+				t.Errorf("%s: the image's %s is not the adapter's %s", event, ours[i], compact(g))
+			}
+		}
+	}
+	for event, gs := range image {
+		for _, g := range gs {
+			c := compact(g)
+			if strings.Contains(c, `"command":"cmem hook codex"`) {
+				if _, ok := adapter[event]; !ok {
+					t.Errorf("%s: the image runs cmem's hook where the adapter does not", event)
+				}
+				continue
+			}
+			var group struct {
+				Hooks []struct {
+					Command string `json:"command"`
+				} `json:"hooks"`
+			}
+			json.Unmarshal(g, &group)
+			for _, h := range group.Hooks {
+				if h.Command != "dispatcher hook codex" {
+					t.Errorf("%s: the image runs %q, neither cmem's hook nor the dispatcher's", event, h.Command)
+				}
+			}
+		}
 	}
 }

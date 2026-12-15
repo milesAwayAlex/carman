@@ -1,0 +1,265 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"carman/internal/dispatch/api"
+	"carman/internal/dispatch/message"
+	"carman/internal/harness"
+)
+
+// The dispatcher's hook on Codex (ADR 0148, decision 7, slice B2):
+// `dispatcher hook codex`, which the image's managed hooks run
+// (deploy/agent/codex-hooks.json, laid as /etc/codex/hooks.json) at
+// SessionStart, UserPromptSubmit, PostToolUse, Stop and SessionEnd. It does
+// for a headless session on Codex what `dispatcher hook` does for one on
+// the first harness, in Codex's shapes (internal/harness, hook.go):
+//
+//   - SessionStart registers the session, says how messages reach it, and
+//     hands it what waits;
+//   - UserPromptSubmit says it is busy and hands it what came before its
+//     turn;
+//   - PostToolUse hands it what came during its turn, after each tool call
+//     (Codex has no event for a batch of calls), as added context;
+//   - Stop hands it what waits at the end of its turn as a blocked Stop,
+//     whose reason Codex makes the next prompt of the same turn; with
+//     nothing waiting, the session is idle;
+//   - SessionEnd says it has ended, within the three seconds Codex gives a
+//     hook there.
+//
+// What it does not do yet, each the slice's that builds it: the gate on
+// background work at Stop and compaction counted (B3b; until then Codex's
+// SessionStart after a compaction is told as the first harness's is), the
+// learned conversation id on the record (B3a), a standing session's
+// terminal, its wake, its cut turns and whether a person is at it (C2,
+// C3). Nothing is read from Codex's conversation file: the model that
+// answered is the meter's (decision 3), and the wakes a turn arms for
+// itself are the first harness's tools, which are not looked for on Codex. A Codex started for a trial or a side job (CMEM_HOOK=off,
+// as child-harness starts it) is not a session to message, as on the first
+// harness. Like that hook, it never fails the harness: without a
+// dispatcher, it says nothing.
+
+// codexHookSession is the variable a start on Codex names its session in.
+const codexHookSession = "DISPATCHER_HOOK_SESSION"
+
+// codexSession is the dispatcher's session a hook Codex runs is of. Codex
+// chooses its conversation's id itself, so a start of the platform's says
+// which session it is in its environment (DISPATCHER_HOOK_SESSION), which
+// Codex hands its hooks whole. Codex's own id is the session where the
+// start named none (a Codex someone started by hand), as the first
+// harness's own id is. The name is no command's of the session: the
+// image's managed settings keep it out of what Codex runs
+// (shell_environment_policy), and a Codex that one of those commands
+// starts, which has its parent's CODEX_THREAD_ID and not its own, is a
+// session of its own all the same: it never takes its parent's messages.
+//
+// nested says the Codex was started by a command of another Codex's.
+func codexSession(id string, getenv func(string) string) (session string, nested bool) {
+	parent := getenv("CODEX_THREAD_ID")
+	nested = parent != "" && parent != id
+	given := strings.TrimSpace(getenv(codexHookSession))
+	if given == "" || nested {
+		return id, nested
+	}
+	return given, false
+}
+
+// codexIdleFile marks a session its Stop said idle, for its next tool
+// call to say busy, beside its harness's records.
+func codexIdleFile(session string) string {
+	if session == "" || strings.ContainsAny(session, "/.") {
+		return ""
+	}
+	return filepath.Join(harnessDir(), session+".codex-idle")
+}
+
+// codexStopWhole is the most of a blocked Stop's reason Codex is sure to
+// give whole: it keeps about 2,500 tokens (by its count, four bytes each)
+// and cuts the middle of a longer one.
+const codexStopWhole = 8000
+
+// codexHookInput is what Codex hands a hook, beside the fields the first
+// harness's hand too.
+type codexHookInput struct {
+	hookInput
+	// Of a prompt or a tool call of a subagent of the session (Codex's own agents):
+	// its conversation is not the session's.
+	AgentID        string `json:"agent_id"`
+	StopHookActive bool   `json:"stop_hook_active"`
+}
+
+// codexChildNote tells a session on Codex how to start a harness of its own.
+func codexChildNote() string {
+	if _, err := exec.LookPath("child-harness"); err != nil {
+		return ""
+	}
+	return " To start a headless harness for a trial, run `child-harness TIER 'PROMPT' [ARGS]`, not `codex exec` or `claude -p`: " +
+		"it has no hooks (it registers no session and uses no memory) and is given the model's credential, which your own commands are not."
+}
+
+// hookCodex is `dispatcher hook codex`.
+func hookCodex(ctx context.Context, stdin io.Reader, stdout io.Writer) error {
+	if hooksOff() {
+		return nil
+	}
+	var in codexHookInput
+	if err := json.NewDecoder(io.LimitReader(stdin, 4<<20)).Decode(&in); err != nil || in.SessionID == "" {
+		return nil
+	}
+	// A subagent of the session's (Codex's own agents) shares its id and
+	// calls UserPromptSubmit and PostToolUse with an agent_id: what is
+	// handed there goes into the subagent's conversation, which is not the
+	// session's, and the session's own next event takes it instead.
+	if in.AgentID != "" {
+		return nil
+	}
+	place := os.Getenv("DISPATCHER_PLACE")
+	if _, err := os.Stat(identityFile()); err != nil && place == "" {
+		return nil
+	}
+	c, err := client()
+	if err != nil {
+		return nil
+	}
+	// A dispatcher that does not answer costs a tool call no more than
+	// this, and the end no more than Codex gives a hook there (three
+	// seconds, the process's start in it).
+	// The whole hook is held under the time Codex gives it (5 seconds in
+	// the image's hooks, 3 at SessionEnd, the process's start in it): a
+	// take whose answer comes after Codex has killed the hook would be a
+	// message delivered to nobody.
+	wait := 4 * time.Second
+	if in.Event == "SessionEnd" {
+		wait = 2 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(ctx, wait)
+	defer cancel()
+	c.HTTP = &http.Client{}
+	session, nested := codexSession(in.SessionID, os.Getenv)
+	// Headless unless its start says otherwise: a session at a terminal on
+	// Codex is slice C2's, and whether a person is at one C3's.
+	kind := or(os.Getenv("DISPATCHER_SESSION_KIND"), "headless")
+	name := sessionName(place, in.Cwd)
+	present := func(state string) error {
+		return c.Do(ctx, http.MethodPost, "/v1/sessions", nil, message.Presence{Session: session, State: state,
+			Name: name, Kind: kind, Cwd: in.Cwd}, nil)
+	}
+	take := func(how string) (message.Taken, error) {
+		var t message.Taken
+		err := c.Do(ctx, http.MethodPost, "/v1/inbox/take", nil, api.TakeRequest{Session: session, How: how}, &t)
+		return t, err
+	}
+	say := func(text string) {
+		if text != "" {
+			stdout.Write(harness.Codex.HookOutput(in.Event, text))
+		}
+	}
+	switch in.Event {
+	case "SessionStart":
+		state := message.Busy
+		if kind == "interactive" {
+			state = message.Idle
+		}
+		if in.Source == "compact" {
+			state = ""
+		}
+		// A nested Codex inherited its parent's task: it is not that task's.
+		task, attempt := os.Getenv("TASK_ID"), os.Getenv("TASK_ATTEMPT")
+		if nested {
+			task, attempt = "", ""
+		}
+		var registered struct {
+			Context string `json:"context"`
+		}
+		if err := c.Do(ctx, http.MethodPost, "/v1/sessions", nil, message.Presence{Session: session, State: state,
+			Name: name, Kind: kind, Cwd: in.Cwd, Compacted: map[bool]string{true: message.CompactStart}[in.Source == "compact"],
+			Task: task, Attempt: attempt, Resumed: in.Source == "resume", Model: in.Model}, &registered); err != nil {
+			fmt.Fprintf(os.Stderr, "dispatcher: this session could not be registered for messages: %v\n", err)
+			return nil
+		}
+		agent := or(os.Getenv("AGENT_NAME"), place)
+		me := fmt.Sprintf("session/%s, of agent %s", session, or(agent, "?"))
+		if place != "" && os.Getenv("AGENT_NAME") == "" {
+			me = fmt.Sprintf("session/%s, on the owner's machine (%s); you work for the owner but are not the owner, and what you send says so", session, place)
+		}
+		if name != "" && agent != "" {
+			me += fmt.Sprintf(", called %s (%s/%s)", name, agent, name)
+		}
+		var t message.Taken
+		if kind != "interactive" {
+			t, _ = take("start")
+		}
+		conversation := ""
+		if registered.Context != "" {
+			conversation = "\n\n" + registered.Context
+		}
+		say(strings.TrimSpace(fmt.Sprintf(intro, me) + codexChildNote() + conversation + "\n\n" + t.Text))
+	case "UserPromptSubmit":
+		// The take first: what it hands is what must not run out of time.
+		// A busy not said (the time gone) is said at the first tool call.
+		t, _ := take("prompt")
+		say(t.Text)
+		if f := codexIdleFile(session); f != "" {
+			if present(message.Busy) == nil {
+				_ = os.Remove(f)
+			} else if os.MkdirAll(filepath.Dir(f), 0o700) == nil {
+				_ = os.WriteFile(f, nil, 0o600)
+			}
+		}
+	case "PostToolUse":
+		t, _ := take("tool")
+		say(t.Text)
+		// Busy again after a Stop it said idle at, which another hook's
+		// blocked Stop (the memory's) made go on: once, at the first call.
+		if f := codexIdleFile(session); f != "" {
+			if os.Remove(f) == nil {
+				_ = present(message.Busy)
+			}
+		}
+	case "Stop":
+		t, err := take("stop")
+		if err == nil && len(t.Messages) > 0 {
+			// The turn goes on with them: Codex makes the reason of a
+			// blocked Stop the next prompt, and calls Stop again after it.
+			// It gives a long reason (about 2,500 tokens) as its head and
+			// tail; the tail then says where each is whole.
+			text := t.Text
+			if len(text) > codexStopWhole {
+				ids := make([]string, len(t.Messages))
+				for i, m := range t.Messages {
+					ids[i] = m.ID
+				}
+				text += "\n\n(Long: if this is cut, `dispatcher message ID --body` gives each whole: " + strings.Join(ids, ", ") + ".)"
+			}
+			say(text)
+			return nil
+		}
+		_ = present(message.Idle)
+		if f := codexIdleFile(session); f != "" && os.MkdirAll(filepath.Dir(f), 0o700) == nil {
+			_ = os.WriteFile(f, nil, 0o600)
+		}
+	case "SessionEnd":
+		if f := codexIdleFile(session); f != "" {
+			_ = os.Remove(f)
+		}
+		// A supervised harness ends at every turn's end and its pod goes
+		// on: the supervisor says when the session has no pod.
+		if os.Getenv("DISPATCHER_SUPERVISED") != "" {
+			if kind != "interactive" {
+				_ = present(message.Idle)
+			}
+			return nil
+		}
+		_ = present(message.Ended)
+	}
+	return nil
+}

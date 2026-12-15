@@ -44,3 +44,11 @@ daemon_updates = false
 # Requests sent whole, not compressed with zstd, so that the proxy's meter
 # and the stand-in read them as they read the first API's.
 enable_request_compression = false
+
+[shell_environment_policy]
+# The session a start on Codex names for the dispatcher's hook (ADR 0148,
+# decision 7): Codex hands its own environment to its hooks, and this keeps
+# the name out of the commands it runs, so that a Codex one of them starts is
+# a session of its own and never takes this one's messages. A command knows
+# its session by DISPATCHER_SESSION, which the start gives as well.
+exclude = ["DISPATCHER_HOOK_SESSION"]

@@ -662,6 +662,12 @@ Built so far:
   by a root-owned
   `/etc/codex/requirements.toml` (slice B1;
   `scripts/check-codex-config.sh CONTEXT`, a turn against the stand-in).
+  Beside the memory's, the managed hooks run `dispatcher hook codex`
+  (slice B2): a headless session on Codex is registered, busy and idle,
+  and handed its messages after each tool call and, at its turn's end, as
+  a blocked `Stop`; a start names the session in
+  `DISPATCHER_HOOK_SESSION`, which Codex's commands are not given
+  (`scripts/check-trial-messages.sh CONTEXT` with `HARNESS=codex`).
 - Codex's sandbox in a pod (ADR 0149, proposed): an
   experiment with a written answer, and no setting of the chart.
   `scripts/check-codex-sandbox.sh CONTEXT` makes a trial's agent pod again
