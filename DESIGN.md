@@ -726,10 +726,13 @@ which Codex hands its hooks and, by the managed
 `shell_environment_policy`, not its commands; a Codex one of them starts
 (its parent's `CODEX_THREAD_ID`, not its own) is a session of its own.
 A start that names none is a session under Codex's id, which its
-commands read from `CODEX_THREAD_ID`. A subagent's tool call is handed
-nothing. What the hook adds is never cut (`additionalContextLimit: 0`),
-but for a blocked `Stop`'s reason past about 2,500 tokens, which Codex
-gives as its head and tail and a file with the whole. The gate on
+commands read from `CODEX_THREAD_ID`. Codex's own subagents (their
+prompts and tool calls) are handed nothing. What the hook adds is never
+cut (`additionalContextLimit: 0`), but for a blocked `Stop`'s reason past
+about 2,500 tokens, which Codex gives as its head and tail and a file
+with the whole; such a reason ends saying how each message is read whole
+(`dispatcher message ID --body`). The hook keeps within the time Codex
+gives it, so that it is not killed after it has taken. The gate on
 background work, compaction counted and a session at a terminal are
 later slices'. `scripts/check-trial-messages.sh CONTEXT` with
 `HARNESS=codex` tries it in a trial: a turn against the stand-in in

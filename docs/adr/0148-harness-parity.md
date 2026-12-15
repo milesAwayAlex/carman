@@ -410,14 +410,29 @@ the end of `codex exec`. What it settled on the way:
   first harness never did. A start that names none is a session under
   Codex's own id, as the first harness's own id is, and its commands find
   it in `CODEX_THREAD_ID`. Reversible: the variable is the hook's and the
-  starts' (B3a, B4) alone.
-- **A subagent's tool call** (Codex's own agents, `agent_id` on
-  `PostToolUse`) is handed nothing: its conversation is not the session's.
+  starts' (B3a, B4) alone. Those starts give it to Codex's process only,
+  never to the pod or a shell: a Codex started by hand where it is set
+  would take that session's messages. Only the hook is a nested Codex's
+  own: its commands inherit the parent's `DISPATCHER_SESSION` and act as
+  the parent (`dispatcher inbox --read` marks the parent's messages), as
+  a nested first harness's do; the learned id (B3a) is where that can be
+  told apart. A nested Codex does not claim its parent's task.
+- **A subagent** (Codex's own agents share the session's id and come to
+  `UserPromptSubmit` and `PostToolUse` with an `agent_id`) is handed
+  nothing and makes the session neither busy nor idle: its conversation
+  is not the session's.
 - **Long messages.** What the hook adds at `SessionStart`,
   `UserPromptSubmit` and `PostToolUse` is not cut
   (`additionalContextLimit: 0`). A blocked `Stop`'s reason has no such
   setting: past about 2,500 tokens Codex gives the model its head and tail
-  and the path of a file with the whole, which the session can read.
+  and the path of a file with the whole, under the pod's temporary
+  directory; such a reason ends saying that `dispatcher message ID --body`
+  gives each message whole.
+- **Time.** The whole hook is held under the time Codex gives it (4 of the
+  image's 5 seconds, 2 of 3 at `SessionEnd`), so that Codex does not kill a
+  hook that has taken. A take whose answer does not come in that time is
+  marked delivered and handed to nobody, as on the first harness: a
+  take that can be asked again is not built for either.
 - **Not yet, each its slice's:** the gate on background work at `Stop`
   and compaction counted (B3b), the learned id (B3a), the rest of the
   table at a terminal (C2).

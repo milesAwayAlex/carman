@@ -61,22 +61,28 @@ const codexHookSession = "DISPATCHER_HOOK_SESSION"
 // (shell_environment_policy), and a Codex that one of those commands
 // starts, which has its parent's CODEX_THREAD_ID and not its own, is a
 // session of its own all the same: it never takes its parent's messages.
-func codexSession(id string, getenv func(string) string) string {
+//
+// nested says the Codex was started by a command of another Codex's.
+func codexSession(id string, getenv func(string) string) (session string, nested bool) {
+	parent := getenv("CODEX_THREAD_ID")
+	nested = parent != "" && parent != id
 	given := strings.TrimSpace(getenv(codexHookSession))
-	if given == "" {
-		return id
+	if given == "" || nested {
+		return id, nested
 	}
-	if parent := getenv("CODEX_THREAD_ID"); parent != "" && parent != id {
-		return id
-	}
-	return given
+	return given, false
 }
+
+// codexStopWhole is the most of a blocked Stop's reason Codex is sure to
+// give whole: it keeps about 2,500 tokens (by its count, four bytes each)
+// and cuts the middle of a longer one.
+const codexStopWhole = 8000
 
 // codexHookInput is what Codex hands a hook, beside the fields the first
 // harness's hand too.
 type codexHookInput struct {
 	hookInput
-	// Of a tool call a subagent of the session made (Codex's own agents):
+	// Of a prompt or a tool call of a subagent of the session (Codex's own agents):
 	// its conversation is not the session's.
 	AgentID        string `json:"agent_id"`
 	StopHookActive bool   `json:"stop_hook_active"`
@@ -100,6 +106,13 @@ func hookCodex(ctx context.Context, stdin io.Reader, stdout io.Writer) error {
 	if err := json.NewDecoder(io.LimitReader(stdin, 4<<20)).Decode(&in); err != nil || in.SessionID == "" {
 		return nil
 	}
+	// A subagent of the session's (Codex's own agents) shares its id and
+	// calls UserPromptSubmit and PostToolUse with an agent_id: what is
+	// handed there goes into the subagent's conversation, which is not the
+	// session's, and the session's own next event takes it instead.
+	if in.AgentID != "" {
+		return nil
+	}
 	place := os.Getenv("DISPATCHER_PLACE")
 	if _, err := os.Stat(identityFile()); err != nil && place == "" {
 		return nil
@@ -111,12 +124,18 @@ func hookCodex(ctx context.Context, stdin io.Reader, stdout io.Writer) error {
 	// A dispatcher that does not answer costs a tool call no more than
 	// this, and the end no more than Codex gives a hook there (three
 	// seconds, the process's start in it).
-	wait := 3 * time.Second
+	// The whole hook is held under the time Codex gives it (5 seconds in
+	// the image's hooks, 3 at SessionEnd, the process's start in it): a
+	// take whose answer comes after Codex has killed the hook would be a
+	// message delivered to nobody.
+	wait := 4 * time.Second
 	if in.Event == "SessionEnd" {
 		wait = 2 * time.Second
 	}
-	c.HTTP = &http.Client{Timeout: wait}
-	session := codexSession(in.SessionID, os.Getenv)
+	ctx, cancel := context.WithTimeout(ctx, wait)
+	defer cancel()
+	c.HTTP = &http.Client{}
+	session, nested := codexSession(in.SessionID, os.Getenv)
 	// Headless unless its start says otherwise: a session at a terminal on
 	// Codex is slice C2's, and whether a person is at one C3's.
 	kind := or(os.Getenv("DISPATCHER_SESSION_KIND"), "headless")
@@ -144,12 +163,17 @@ func hookCodex(ctx context.Context, stdin io.Reader, stdout io.Writer) error {
 		if in.Source == "compact" {
 			state = ""
 		}
+		// A nested Codex inherited its parent's task: it is not that task's.
+		task, attempt := os.Getenv("TASK_ID"), os.Getenv("TASK_ATTEMPT")
+		if nested {
+			task, attempt = "", ""
+		}
 		var registered struct {
 			Context string `json:"context"`
 		}
 		if err := c.Do(ctx, http.MethodPost, "/v1/sessions", nil, message.Presence{Session: session, State: state,
 			Name: name, Kind: kind, Cwd: in.Cwd, Compacted: map[bool]string{true: message.CompactStart}[in.Source == "compact"],
-			Task: os.Getenv("TASK_ID"), Attempt: os.Getenv("TASK_ATTEMPT"), Resumed: in.Source == "resume", Model: in.Model}, &registered); err != nil {
+			Task: task, Attempt: attempt, Resumed: in.Source == "resume", Model: in.Model}, &registered); err != nil {
 			fmt.Fprintf(os.Stderr, "dispatcher: this session could not be registered for messages: %v\n", err)
 			return nil
 		}
@@ -171,15 +195,11 @@ func hookCodex(ctx context.Context, stdin io.Reader, stdout io.Writer) error {
 		}
 		say(strings.TrimSpace(fmt.Sprintf(intro, me) + codexChildNote() + conversation + "\n\n" + t.Text))
 	case "UserPromptSubmit":
-		_ = present(message.Busy)
+		// The take first: what it hands is what must not run out of time.
 		t, _ := take("prompt")
 		say(t.Text)
+		_ = present(message.Busy)
 	case "PostToolUse":
-		// A subagent's call: what it is handed stays in its conversation,
-		// which is not the session's. The session's own next call takes it.
-		if in.AgentID != "" {
-			return nil
-		}
 		t, _ := take("tool")
 		say(t.Text)
 	case "Stop":
@@ -187,7 +207,17 @@ func hookCodex(ctx context.Context, stdin io.Reader, stdout io.Writer) error {
 		if err == nil && len(t.Messages) > 0 {
 			// The turn goes on with them: Codex makes the reason of a
 			// blocked Stop the next prompt, and calls Stop again after it.
-			say(t.Text)
+			// It gives a long reason (about 2,500 tokens) as its head and
+			// tail; the tail then says where each is whole.
+			text := t.Text
+			if len(text) > codexStopWhole {
+				ids := make([]string, len(t.Messages))
+				for i, m := range t.Messages {
+					ids[i] = m.ID
+				}
+				text += "\n\n(Long: if this is cut, `dispatcher message ID --body` gives each whole: " + strings.Join(ids, ", ") + ".)"
+			}
+			say(text)
 			return nil
 		}
 		_ = present(message.Idle)

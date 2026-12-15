@@ -165,7 +165,7 @@ func TestR2TheCodexHookCarriesMessagesThroughATurn(t *testing.T) {
 	n = d.count()
 	out = runCodexHook(t, turn[1])
 	calls = d.since(n)
-	if len(calls) != 2 || calls[0].Body["state"] != message.Busy || calls[1].Body["how"] != "prompt" {
+	if len(calls) != 2 || calls[0].Body["how"] != "prompt" || calls[1].Body["state"] != message.Busy {
 		t.Errorf("UserPromptSubmit called %v", calls)
 	}
 	if out != "" {
@@ -242,7 +242,7 @@ func TestR2TheCodexHookSessionIsTheStartsAndNoParentsOfANestedCodex(t *testing.T
 		{"", "codex-parent", "codex-own"},
 	} {
 		env := map[string]string{codexHookSession: c.given, "CODEX_THREAD_ID": c.thread}
-		if got := codexSession("codex-own", func(k string) string { return env[k] }); got != c.want {
+		if got, _ := codexSession("codex-own", func(k string) string { return env[k] }); got != c.want {
 			t.Errorf("given %q, CODEX_THREAD_ID %q: session %q, not %q", c.given, c.thread, got, c.want)
 		}
 	}
@@ -263,20 +263,23 @@ func TestR2TheCodexHookSessionIsTheStartsAndNoParentsOfANestedCodex(t *testing.T
 	}
 }
 
-// TestR2TheCodexHookLeavesASubagentsCallAlone: Codex's own subagents' tool
-// calls come to PostToolUse with an agent_id; what waits is not handed into
-// their conversation, which is not the session's.
+// TestR2TheCodexHookLeavesASubagentsCallAlone: Codex's own subagents share
+// the session's id and come to UserPromptSubmit and PostToolUse with an
+// agent_id; what waits is not handed into their conversation, which is not
+// the session's, nor is the session said busy for them.
 func TestR2TheCodexHookLeavesASubagentsCallAlone(t *testing.T) {
-	d := &codexDispatcher{hand: map[string]string{"tool": "FOR-THE-SESSION"}}
+	d := &codexDispatcher{hand: map[string]string{"tool": "FOR-THE-SESSION", "prompt": "FOR-THE-SESSION"}}
 	d.serve(t)
 	t.Setenv(codexHookSession, "sess-1")
-	var in map[string]any
-	json.Unmarshal(codexTurn(t)[2], &in)
-	in["agent_id"] = "agent-7"
-	in["agent_type"] = "worker"
-	b, _ := json.Marshal(in)
-	if out := runCodexHook(t, b); out != "" || d.count() != 0 {
-		t.Errorf("a subagent's call: said %q, called %v", out, d.since(0))
+	for _, i := range []int{1, 2} {
+		var in map[string]any
+		json.Unmarshal(codexTurn(t)[i], &in)
+		in["agent_id"] = "agent-7"
+		in["agent_type"] = "worker"
+		b, _ := json.Marshal(in)
+		if out := runCodexHook(t, b); out != "" || d.count() != 0 {
+			t.Errorf("a subagent's %v: said %q, called %v", in["hook_event_name"], out, d.since(0))
+		}
 	}
 	// The session's own next call takes it.
 	if out := runCodexHook(t, codexTurn(t)[2]); !strings.Contains(out, "FOR-THE-SESSION") {
@@ -453,5 +456,26 @@ func TestR2TheImageRunsTheDispatchersHookOnCodex(t *testing.T) {
 	policy := regexp.MustCompile(`(?m)^\[shell_environment_policy\]\n(?:#.*\n|\s*\n)*exclude = \["` + codexHookSession + `"\]$`)
 	if !policy.Match(managed) {
 		t.Errorf("the managed settings do not keep %s out of Codex's commands ([shell_environment_policy] exclude)", codexHookSession)
+	}
+}
+
+// TestR2ALongMessageAtCodexsStopSaysWhereItIsWhole: Codex gives a blocked
+// Stop's reason past about 2,500 tokens as its head and tail; a long one
+// ends saying how each message is read whole, which the tail keeps.
+func TestR2ALongMessageAtCodexsStopSaysWhereItIsWhole(t *testing.T) {
+	d := &codexDispatcher{hand: map[string]string{"stop": strings.Repeat("long ", 3000)}}
+	d.serve(t)
+	t.Setenv(codexHookSession, "sess-1")
+	var block struct {
+		Reason string `json:"reason"`
+	}
+	json.Unmarshal([]byte(runCodexHook(t, codexTurn(t)[3])), &block)
+	if !strings.HasSuffix(block.Reason, "`dispatcher message ID --body` gives each whole: m-"+strings.Repeat("long ", 3000)+".)") {
+		t.Errorf("a long reason ends %q", block.Reason[max(0, len(block.Reason)-200):])
+	}
+	d.hand["stop"] = "short"
+	json.Unmarshal([]byte(runCodexHook(t, codexTurn(t)[3])), &block)
+	if strings.Contains(block.Reason, "--body") {
+		t.Errorf("a short reason says how to read it whole: %q", block.Reason)
 	}
 }
