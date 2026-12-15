@@ -650,7 +650,9 @@ Built so far:
   the placeholder, the home's instructions as `AGENTS.md`, the skills);
   `child-harness TIER` starts a Codex tier's `codex exec` in bypass, only
   from a pod whose entry's effective mode is bypass (or auto with the tier
-  released) under no deny rule (slice B1;
+  released) under no deny rule, and the pods of an entry with a free
+  shell not in bypass refuse every Codex session by a root-owned
+  `/etc/codex/requirements.toml` (slice B1;
   `scripts/check-codex-config.sh CONTEXT`, a turn against the stand-in).
 - Codex's sandbox in a pod (ADR 0149, proposed): an
   experiment with a written answer, and no setting of the chart.

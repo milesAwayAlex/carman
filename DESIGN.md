@@ -663,12 +663,16 @@ model and effort; a Codex tier starts `codex exec` in bypass, from a pod
 whose entry's effective mode (`AGENT_EFFECTIVE_MODE`, the chart's
 reckoning, which the render's check uses too) is bypass, or auto with
 the tier released (`AGENT_MODE_RELEASED`), and under no deny rule;
-from any other pod it is refused with the list's reason. A model named
-directly is the first harness's, as before.
+from any other pod it is refused with the list's reason. Those variables
+refuse the honest path; the hold is the chart's: the pods of an entry
+with a free shell whose effective mode is not bypass and that releases
+no tier mount `/etc/codex/requirements.toml` (`allow_local = false`),
+under which Codex starts no session at all. A model named directly is
+the first harness's, as before.
 `scripts/check-codex-config.sh CONTEXT` runs a turn in a trial's agent
 pod against the stand-in: the managed hooks run with no trust asked, a
 skill is listed and its script run, the MCP server's tool is offered,
-both instruction files are sent.
+both instruction files are sent; and in a job in auto Codex is refused.
 
 ### Triggers (ADR 0063, proposed)
 
