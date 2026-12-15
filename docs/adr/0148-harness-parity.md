@@ -513,7 +513,7 @@ the end of `codex exec`. What it settled on the way:
   `adapters/codex/dispatcher.hooks.json`, and the Nix package that lays it)
   the same hook runs as a session of the place, and the person says that
   Codex is at a terminal by `DISPATCHER_SESSION_KIND=interactive`: it
-  registers idle. Nothing wakes it there, as no Codex hook waits and
+  registers at its first prompt (busy since C2, below). Nothing wakes it there, as no Codex hook waits and
   rewakes: what waits is handed at the next prompt, tool call or Stop.
   Reversible: C2 may make the hook infer it.
 
@@ -560,6 +560,13 @@ and took `standing` off the list. What it settled on the way:
   directory is given (`-C`), since a resume from another asks which to
   use. The model-migration notice Codex's catalogue may name for a tier's
   model is not answered beforehand.
+- **Codex's title thread** (found in the trials): at the first prompt the
+  TUI runs a turn on a thread of its own to make the session's title,
+  which keeps no conversation and asks for no hooks; the image's managed
+  settings keep hooks on, so they ran there, registered a second session
+  of the window's name and took its record of the name. A hook whose
+  Codex is a TUI and whose input has no `transcript_path` now does
+  nothing: that thread is no session, and is handed no message.
 - **The watcher's wake.** No `deafAfter` wait for a Codex session: it
   never has a listener, so the line is typed at the first pass that finds
   a message waiting for it idle. `agent-wake`'s timing is unchanged (a

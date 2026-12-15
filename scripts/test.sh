@@ -1501,7 +1501,7 @@ if command -v helm >/dev/null; then
         { echo "harness.trying does not pass the kind it names at a trial's render" >&2; exit 1; }
     grep -A1 'name: DISPATCHER_HARNESS_TRYING$' <<<"$trying" | grep -q 'value: "task-session"' || { echo "the dispatcher is not told what harness.trying names" >&2; exit 1; }
     ! grep -q 'name: DISPATCHER_HARNESS_TRYING$' <<<"$plain" || { echo "an installation that tries nothing tells the dispatcher it does" >&2; exit 1; }
-    refused "standing sessions are not built yet" "${tried[@]}" --set-json 'agents=[{"name":"s","interactive":true,"models":["work-codex"]}]'
+    refused "jobs' runs, message runs and ladders' rungs are not built yet" "${tried[@]}" --set-json 'agents=[{"name":"j","routines":["x"],"tools":"all","models":["work","work-codex"]}]'
     refused 'harness.trying: "everything" is no kind of start' --set trial=true --set-json 'harness.trying=["everything"]'
     refused "harness.trying (task-session) is for a trial's release only" "${cx[@]}" --set-json 'harness.trying=["task-session"]'
     refused "harness.trying (task-session) is for a trial's release only" -f deploy/values/local.yaml --set-json 'harness.trying=["task-session"]' --set trial=true --set trial=false

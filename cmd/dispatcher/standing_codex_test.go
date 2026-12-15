@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -384,5 +385,43 @@ func TestR2ReopenOpensACodexConversation(t *testing.T) {
 	}
 	if len(not) != 1 || not[0].Name != "odd" || !strings.Contains(not[0].Why, "does not say which directory") {
 		t.Errorf("not opened %+v", not)
+	}
+}
+
+// R2: a thread Codex's TUI runs for itself to make the session's title
+// (its own id, no conversation file, so no transcript_path), whose hooks
+// the image's managed settings keep on, is no session: the hook registers
+// nothing, takes nothing for it, and neither records a harness nor keeps
+// it as the named session's conversation.
+func TestR2CodexsTitleThreadIsNoSession(t *testing.T) {
+	d := &codexDispatcher{hand: map[string]string{}}
+	d.serve(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("DISPATCHER_SESSION_KIND", "interactive")
+	t.Setenv("DISPATCHER_SESSION_NAME", "notes")
+	t.Setenv("AGENT_INTERACTIVE", "1")
+	t.Setenv(codexHookSession, "")
+	t.Setenv("DISPATCHER_HARNESS_DIR", t.TempDir())
+	c2Harness(t, "codex --dangerously-bypass-approvals-and-sandbox -C /work/project -m gpt-5.6-luna the first prompt")
+	n := d.count()
+	for _, line := range codexTUITurn(t) {
+		var in map[string]any
+		if err := json.Unmarshal(line, &in); err != nil {
+			t.Fatal(err)
+		}
+		in["session_id"] = "01a278b9-9170-7aaa-8000-000000000001"
+		in["transcript_path"] = nil
+		b, _ := json.Marshal(in)
+		runCodexHook(t, b)
+	}
+	if calls := d.since(n); len(calls) != 0 {
+		t.Errorf("the title's thread called %v", calls)
+	}
+	if entries, _ := os.ReadDir(harnessDir()); len(entries) != 0 {
+		t.Errorf("a record of a harness for the title's thread: %v", entries)
+	}
+	if _, err := os.Stat(filepath.Join(home, ".config", "agent", "codex-sessions", "notes")); err == nil {
+		t.Errorf("the title's thread was kept as the named session's conversation")
 	}
 }

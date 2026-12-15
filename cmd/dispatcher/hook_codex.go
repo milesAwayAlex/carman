@@ -165,6 +165,16 @@ func hookCodex(ctx context.Context, stdin io.Reader, stdout io.Writer) error {
 	name := sessionName(place, in.Cwd)
 	proc, found := findHarnessProc(os.Getppid())
 	found = found && proc.kind == harness.Codex
+	// A thread Codex's TUI runs for itself beside the session, to make its
+	// title (seen on 0.177.4: a turn on a thread of its own, made as the
+	// session's first prompt is, which keeps no conversation and so has
+	// no transcript_path): it asks for no hooks, but the image's managed
+	// settings keep them on. It is no session: nothing is registered,
+	// recorded or handed to it, so that it takes neither the window's
+	// name nor a message.
+	if found && proc.terminal && strings.TrimSpace(in.TranscriptPath) == "" {
+		return nil
+	}
 	headless := found && !proc.terminal
 	if nested || headless {
 		kind = "headless"
