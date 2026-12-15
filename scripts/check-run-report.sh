@@ -20,10 +20,18 @@
 #
 # TRIAL_AGENT_BASE is an image with the harness, the installation's warm
 # image for one. Nothing is asked of a model and nothing is spent.
+#
+# With HARNESS=codex (ADR 0148, slice B4) the agent is on a Codex tier of
+# the trial's (its plan's host the trial meter's, in front of the stand-in)
+# and each run is in the form Codex has it: a subagent is one of Codex's
+# own (spawned and waited for), whose conversation the run counts from its
+# file; a command left running is one Codex leaves when its turn ends,
+# which ends the run (Codex does not go on after its result); cut short,
+# Codex is killed by its own command, and the run counts what the
+# conversation's file had counted. The same agreement is asked.
 set -euo pipefail
 . "$(dirname "$0")/harness.sh"
-harness_side claude \
-    'a run'\''s own report set against the meter'\''s record: plain, a subagent, left running, cut short (B4)'
+harness_side claude codex
 
 cd "$(dirname "$0")/.."
 die() { echo "check-run-report: $*" >&2; exit 1; }
@@ -34,13 +42,20 @@ step() { echo "ok: $*"; }
 
 # One agent that a message starts, and tallies that close soon, so that a
 # pod's record is in seconds after its last call.
+models='[claude-haiku-5-5]' tiers=''
+if [ "$HARNESS" = codex ]; then
+    models='[work-codex]'
+    tiers='tiers:
+  work-codex: {model: gpt-5.6-luna, effort: low, harness: codex}'
+fi
 values="$(mktemp)"
-cat > "$values" <<'YAML'
+cat > "$values" <<YAML
+$tiers
 agents:
   - name: worker
     takesMessages: true
     tools: all
-    models: [claude-haiku-5-5]
+    models: $models
     budgetUSD: 0.3
     deadlineSeconds: 300
 dispatcher:
@@ -56,10 +71,17 @@ rm -f "$values"
 owner() { scripts/trial.sh "$context" deploy dispatch "$@"; }
 send() { owner send worker "$1" | sed -n 's/^\([0-9a-f-]*\) \(delivered\|waiting\).*/\1/p'; }
 plain="$(send 'Say ok.')"
-subagent="$(send 'Do it.
+if [ "$HARNESS" = codex ]; then
+    subagent="$(send 'Do it.
+stand-in: use exec {"input":"const a = await tools.multi_agent_v1__spawn_agent({message: \"say ok\"}); text(JSON.stringify(await tools.multi_agent_v1__wait_agent({targets: [a.agent_id], timeout_ms: 60000})))"}')"
+    left="$(send 'Do it.
+stand-in: use exec {"input":"text(JSON.stringify(await tools.exec_command({cmd: \"sleep 8; echo done\", yield_time_ms: 500})))"}')"
+else
+    subagent="$(send 'Do it.
 stand-in: use Agent {"description":"a part","prompt":"say ok","subagent_type":"general-purpose"}')"
-left="$(send 'Do it.
+    left="$(send 'Do it.
 stand-in: use Bash {"command":"sleep 8; echo done","run_in_background":true}')"
+fi
 cut="$(send 'Do it.
 stand-in: use Bash {"command":"echo one"}
 stand-in: use Bash {"command":"kill -9 $PPID"}')"
@@ -101,4 +123,11 @@ grep -qF "the run was cut short: it counted what its stream had shown" <<<"$(of 
 $said"
 step "the plain run, the one with a subagent and the one that went on after its result agree with the proxy's record to the token"
 step "the run cut short is said to differ as one: $(of "$cut" | tr -s ' ' | tr '\n' ';')"
+if [ "$HARNESS" = codex ]; then
+    for m in "$plain" "$subagent" "$left" "$cut"; do
+        grep -qF '"harness_name":"codex"' <<<"$(report "$m")" || die "the run for $m is not recorded as Codex's: $(report "$m")"
+    done
+    grep -qE '"input_tokens":[1-9]' <<<"$(report "$subagent")" || die "the run with a subagent counted nothing"
+    step "each run was on Codex, and says so in its record"
+fi
 echo "a run's count is the whole of what its process used, in the trial $(scripts/trial.sh "$context" name). Take it down with: scripts/trial.sh $context down"

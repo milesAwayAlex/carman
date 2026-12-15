@@ -578,6 +578,14 @@ agent_setup() {
     if [ -d "$conversations" ] && [ ! -e "$HOME/.claude/projects" ]; then
         ln -s "$conversations" "$HOME/.claude/projects"
     fi
+    # A job's runs on Codex keep their conversations there too (ADR 0148,
+    # decision 11), in codex/: Codex's own files, by this link from its
+    # home, and which conversation is each session's (cmem turn). A
+    # lifecycle session's Codex home is its slice's (B3b).
+    if [ -z "${AGENT_CONVERSATIONS:-}" ] && [ -d "$conversations" ] && [ ! -e "$CODEX_HOME/sessions" ] && command -v codex >/dev/null 2>&1; then
+        mkdir -p "$conversations/codex/sessions" "$CODEX_HOME" && ln -s "$conversations/codex/sessions" "$CODEX_HOME/sessions" ||
+            echo "agent: Codex's conversations are not kept beside the harness's ($conversations/codex)" >&2
+    fi
     # What harnesses of a pod that is gone left in a home that outlived it.
     agent_harness_records
     agent_harness_settings "$harness_from_image"

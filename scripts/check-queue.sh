@@ -14,11 +14,18 @@
 #
 #   TRIAL_AGENT_BASE=IMAGE scripts/check-queue.sh CONTEXT    stands the trial up, checks, and leaves it up
 #   scripts/trial.sh CONTEXT down                            afterwards
+#
+# With HARNESS=codex (ADR 0148), in parts. An item on a Codex tier runs and
+# ends (slice B4): the worker, whose runs are message runs, with a Codex
+# tier of the trial's (its plan's host the trial meter's, in front of the
+# stand-in); an item on that tier is started by the queue on its model,
+# runs on Codex and is done with the first line of its answer, one whose
+# run runs a command too, and one whose run is cut short is failed and
+# not taken again. An item held on its own provider's windows is slice
+# C6's: not yet.
 set -euo pipefail
 . "$(dirname "$0")/harness.sh"
-harness_side claude \
-    'an item on a Codex tier runs and ends (B4)' \
-    'an item held on its own provider'\''s windows, each way (C6)'
+harness_side claude codex
 
 cd "$(dirname "$0")/.."
 die() { echo "check-queue: $*" >&2; exit 1; }
@@ -31,8 +38,12 @@ namespace="${TRIAL_NAMESPACE:-$(kubectl config view --minify --context "$context
 kube=(kubectl --context "$context" --namespace "$namespace")
 step() { echo "ok: $*"; }
 
+tiers=''
+[ "$HARNESS" != codex ] || tiers='tiers:
+  work-codex: {model: gpt-5.6-luna, effort: low, harness: codex}'
 values="$(mktemp)"
-cat > "$values" <<'YAML'
+cat > "$values" <<YAML
+$tiers
 agents:
   - name: worker
     takesMessages: true
@@ -94,6 +105,35 @@ $(list)
 and the log:
 $(owner log --last 25 | cut -c1-260)"
 }
+
+if [ "$HARNESS" = codex ]; then
+    part='an item on a Codex tier runs and ends (B4)'
+    die() { harness_part "$part" fail "$*"; echo "check-queue: $*" >&2; exit 1; }
+    owner priority set work --share 1 --default >/dev/null
+    owner priority add work 'Say what one and one make.' --tier work-codex >/dev/null
+    owner priority add work 'Say what three and three make.
+stand-in: use Bash {"command":"echo six"}' --tier work-codex >/dev/null
+    await 'work-1 +done .*by the queue: ok' 80
+    await 'work-2 +done .*by the queue: ' 80
+    models="$(owner log --type queue.started --last 10 | sed -n 's/.*"item":"\([^"]*\)".*"model":"\([^"]*\)".*/\1=\2/p' | tr '\n' ' ')"
+    [ "$models" = "work-1=gpt-5.6-luna work-2=gpt-5.6-luna " ] || die "the queue started: $models"
+    runs="$(owner log --type run.usage --last 20 | grep -F '"routine":"message"' || true)"
+    [ "$(grep -cF '"harness_name":"codex"' <<<"$runs")" -ge 2 ] && grep -qF '"tier_asked":"work-codex"' <<<"$runs" ||
+        die "the items' runs are not recorded as Codex's on their tier: $(cut -c1-300 <<<"$runs")"
+    step "the queue started both items on the Codex tier's model, each ran on Codex and is done with the first line of its answer"
+    owner priority add work 'This one is cut short.
+stand-in: use Bash {"command":"kill -9 $PPID"}' --tier work-codex >/dev/null
+    await 'work-3 +failed'
+    sleep 25
+    [ "$(owner log --type queue.started --last 20 | grep -c '"item":"work-3"')" = 1 ] || die "a failed item was started again"
+    step "an item on Codex whose run was cut short is failed and was not taken again: $(list | grep -E 'work-3 +failed' | sed 's/^ *//' | cut -c1-140)"
+    harness_part "$part" pass
+    harness_part 'an item held on its own provider'\''s windows, each way (C6)' 'not yet'
+    list
+    echo "the queue runs Codex items in the trial $name. Take it down with: scripts/trial.sh $context down"
+    harness_end
+    exit 0
+fi
 
 # The strongest model is refused for the plan's limit: one call of it is
 # refused, which the meter records as a reading of that model.

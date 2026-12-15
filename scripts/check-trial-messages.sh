@@ -28,7 +28,12 @@
 # (deploy/codex-trial/codex-hook-try): a message sent during the turn must
 # be handed after a tool call and one waiting at its end as a blocked Stop,
 # both in the conversation Codex kept, and the dispatcher must have them
-# delivered so (how tool, how stop) and the session registered and ended. Message runs on Codex (agent-resume) are slice B4's: not yet.
+# delivered so (how tool, how stop) and the session registered and ended.
+# Message runs (slice B4): then the same three agents as on the first
+# harness, on a Codex tier of the trial's (its plan's host the trial
+# meter's, in front of the stand-in, as TRIAL_HARNESS=codex with
+# TRIAL_PROXY gives it), each run `cmem turn` through agent-resume; the
+# same steps must hold.
 set -euo pipefail
 . "$(dirname "$0")/harness.sh"
 harness_side claude codex
@@ -41,7 +46,6 @@ context="${1:-}"
 step() { echo "ok: $*"; }
 
 if [ "$HARNESS" = codex ]; then
-    harness_part 'message runs (B4)' 'not yet'
     part='delivery between tool calls and at the end of a turn (B2)'
     fail_part() { harness_part "$part" fail "$1"; die "$1"; }
     name="$(scripts/trial.sh "$context" name)"
@@ -88,29 +92,39 @@ print(json.dumps({"apiVersion": "v1", "kind": "Pod", "metadata": meta, "spec": s
     done
     step "the session was registered by its start's name for it, not Codex's id, and ended at SessionEnd"
     harness_part "$part" pass
-    echo "a turn on Codex in the trial $name had a message handed between tool calls and one at its end. Take it down with: scripts/trial.sh $context down"
-    harness_end
-    exit 0
+    echo "a turn on Codex in the trial $name had a message handed between tool calls and one at its end"
+    part='message runs (B4)'
+    die() { harness_part "$part" fail "$*"; echo "check-trial-messages: $*" >&2; exit 1; }
 fi
 
+# The agents' tier: on Codex, one of the trial's naming that harness, with
+# the model the stand-in answers as Codex's.
+models='[claude-haiku-5-5]'
+tiers=''
+if [ "$HARNESS" = codex ]; then
+    models='[work-codex]'
+    tiers='tiers:
+  work-codex: {model: gpt-5.6-luna, effort: low, harness: codex}'
+fi
 values="$(mktemp)"
-cat > "$values" <<'YAML'
+cat > "$values" <<YAML
+$tiers
 agents:
   - name: asker
     takesMessages: true
     tools: all
-    models: [claude-haiku-5-5]
+    models: $models
     deadlineSeconds: 300
   - name: answerer
     takesMessages: true
     tools: all
     writtenBy: [asker]
-    models: [claude-haiku-5-5]
+    models: $models
     deadlineSeconds: 300
   - name: stranger
     takesMessages: true
     tools: all
-    models: [claude-haiku-5-5]
+    models: $models
     deadlineSeconds: 300
 dispatcher:
   maxRunning: 3
@@ -167,4 +181,13 @@ refused="$(await message.refused '"agent":"stranger"')"
 grep -qF 'answerer' <<<"$refused" || die "the refusal is not of the message to answerer: $refused"
 ! events message.sent | grep -F '"agent":"stranger"' | grep -qF '"to":"agent/answerer"' || die "stranger's message to answerer was sent"
 step "stranger's message to answerer was refused: $(field reason "$refused" | cut -c1-140)"
+if [ "$HARNESS" = codex ]; then
+    # Each run was on Codex: its record says so.
+    runs="$(events run.usage | grep -F '"routine":"message"' || true)"
+    [ -n "$runs" ] && ! grep -vqF '"harness_name":"codex"' <<<"$runs" ||
+        die "a message run of the trial's was not on Codex: $(grep -vF '"harness_name":"codex"' <<<"$runs" | head -2 | cut -c1-300)"
+    step "every message run recorded its use as Codex's ($(grep -c . <<<"$runs") runs)"
+    harness_part "$part" pass
+fi
 echo "a trial's agents write to each other, in the trial $(scripts/trial.sh "$context" name). Take it down with: scripts/trial.sh $context down"
+harness_end

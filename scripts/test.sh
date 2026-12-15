@@ -1456,7 +1456,6 @@ if command -v helm >/dev/null; then
     refused "standing sessions are not built yet (until slice C2" "${cx[@]}" --set-json 'agents=[{"name":"s","interactive":true,"model":"work-codex"}]'
     refused "sessions of tasks, and queue items' tasks, are not built yet" "${cx[@]}" --set-json 'agents=[{"name":"l","lifecycle":"sessions","tools":"all","models":["work-codex"]}]'
     refused "sessions of tasks, and queue items' tasks, are not built yet" "${cx[@]}" --set-json 'agents=[{"name":"a","lifecycle":"attended","tools":"all","models":["work-codex"]}]'
-    refused "jobs' runs, message runs and ladders' rungs are not built yet (until slice B4" "${cx[@]}" --set-json 'agents=[{"name":"j","routines":["x"],"tools":"all","models":["work","work-codex"]}]'
     # A trial of a slice tries a kind of start the list refuses
     # (harness.trying): passed at the render, the dispatcher told; every
     # other kind still refused; a word that is no kind of the list refused;
@@ -1474,6 +1473,19 @@ if command -v helm >/dev/null; then
     refused "harness.trying (task-session) is for a trial's release only" -f deploy/values/local.yaml --set-json 'harness.trying=["task-session"]' --set trial=true --set trial=false
     grep -qxF 'chart_values+=(--set trial=false)' scripts/deploy.sh && grep -qF -- '--set trial=true' scripts/trial.sh ||
         { echo "scripts/deploy.sh does not hold an installation's release to no trial, or scripts/trial.sh does not mark a trial's" >&2; exit 1; }
+    # A job's rung on a Codex tier runs there (slice B4): the ladder as
+    # written beside its models, its effort in Codex's words; a
+    # restricted job's, or one under a deny rule, is refused still.
+    job="$("${all[@]}" "${cx[@]}" --set-json 'agents=[{"name":"j","routines":["x"],"tools":"all","models":["work-codex","work"]}]')" &&
+        grep -A1 'name: CMEM_ROUTINE_LADDER$' <<<"$job" | grep -q 'value: "work-codex,work"' &&
+        grep -A1 'name: CMEM_ROUTINE_MODELS$' <<<"$job" | grep -q 'value: "gpt-6.3-astra,' &&
+        grep -A1 'name: AGENT_EFFORT$' <<<"$job" | grep -q 'value: "ultra"' ||
+        { echo "a job whose ladder has a Codex tier does not render with its ladder as written and its tier's effort" >&2; exit 1; }
+    ! "${all[@]}" "${cx[@]}" --set-json 'agents=[{"name":"j","routines":["x"],"tools":"all","models":["work"]}]' | grep -q 'name: CMEM_ROUTINE_LADDER$' ||
+        { echo "a job with no Codex rung is given its ladder as written" >&2; exit 1; }
+    refused "a restricted agent (tools: memory or a map) is not held yet (until slice C4" "${cx[@]}" --set-json 'agents=[{"name":"j","routines":["x"],"models":["work","work-codex"]}]'
+    refused "is not held yet (until slice B5" "${cx[@]}" --set-json 'agent.deniedTools=["WebFetch"]' --set-json 'agents=[{"name":"j","routines":["x"],"tools":"all","models":["work","work-codex"]}]'
+    refused 'effort "ultra" is not one of low, medium, high, xhigh, max' "${cx[@]}" --set-json 'agents=[{"name":"j","routines":["x"],"tools":"all","effort":"ultra","models":["work","work-codex"]}]'
     refused "dreamer: work-codex is a tier of harness codex" "${cx[@]}" --set-json 'dreamer.modelsFor={"consolidate":["work-codex"]}'
     refused "dispatcher.queue: work-codex is a tier of harness codex" "${cx[@]}" --set dispatcher.queue.model=work-codex
     refused "the strongest (dispatcher.queue.strongest, else the tier hard): hard is a tier of harness codex" "${cx[@]}" --set tiers.hard.harness=codex --set tiers.hard.model=gpt-6.3-astra
@@ -2513,6 +2525,31 @@ EOF
 else
     skip "agent-resume's scope, run (no python3)"
 fi
+# A run for a message on Codex, or refused there, is cmem turn's (ADR 0148,
+# decision 11; M8): agent-resume asks which harness first and hands the
+# run over, set up, with its message and session; the first harness is not
+# started and no message is taken here. On the first harness it goes on.
+fake="$(mktemp -d)"
+mkdir -p "$fake/bin"
+sed -e "s|/usr/local/lib/agent-env|$fake/agent-env|g" -e "s|/var/lib/agent/conversations|$fake/conv|g" deploy/agent/agent-resume > "$fake/agent-resume"
+printf 'agent_setup() { echo setup >> "%s/seen"; }\n' "$fake" > "$fake/agent-env"
+printf '#!/bin/sh\necho "cmem $*" >> "%s/seen"\ncase "$1 $2" in "turn --which") cat "%s/which" ;; esac\n' "$fake" "$fake" > "$fake/bin/cmem"
+printf '#!/bin/sh\necho "claude $*" >> "%s/seen"\n' "$fake" > "$fake/bin/claude"
+printf '#!/bin/sh\necho "dispatcher $*" >> "%s/seen"\n' "$fake" > "$fake/bin/dispatcher"
+chmod +x "$fake/bin/cmem" "$fake/bin/claude" "$fake/bin/dispatcher"
+for which in codex refused; do
+    echo "$which" > "$fake/which" && rm -f "$fake/seen"
+    (cd "$fake" && PATH="$fake/bin:$PATH" sh "$fake/agent-resume" --message m1 11111111-0000-4000-8000-000000000000 >/dev/null 2>&1) || true
+    [ "$(cat "$fake/seen")" = "cmem turn --which --session 11111111-0000-4000-8000-000000000000
+setup
+cmem turn --message m1 --session 11111111-0000-4000-8000-000000000000" ] ||
+        { echo "agent-resume does not hand a run on Codex ($which) to cmem turn: $(tr '\n' ';' < "$fake/seen")" >&2; rm -rf "$fake"; exit 1; }
+done
+echo claude > "$fake/which" && rm -f "$fake/seen"
+(cd "$fake" && PATH="$fake/bin:$PATH" sh "$fake/agent-resume" --message m2 >/dev/null 2>&1) || true
+grep -q '^cmem turn --which$' "$fake/seen" && grep -q '^dispatcher take --message m2' "$fake/seen" && ! grep -q '^cmem turn --message' "$fake/seen" ||
+    { echo "agent-resume does not run a message on the first harness itself: $(tr '\n' ';' < "$fake/seen")" >&2; rm -rf "$fake"; exit 1; }
+rm -rf "$fake"
 # A deploy publishes the definition's routines and commands (ADR
 # 0086) and its skills (ADR 0089): the deploy
 # script's own step, against a stand-in for kubectl that keeps a config map

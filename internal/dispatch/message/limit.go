@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"carman/internal/dispatch"
+	"carman/internal/harness"
 )
 
 // A run started for a message that stopped at the plan's usage limit is an
@@ -37,14 +38,18 @@ var (
 // LimitReset says whether words are a harness stopping at the plan's usage
 // limit, and when the limit resets: zero when the words do not say so in a
 // way that can be read. "resets 10:40am (UTC)" is the next such time;
-// "resets Nov 28, 10am (UTC)" is that day's.
+// "resets Nov 28, 10am (UTC)" is that day's; Codex's "try again at 7:04
+// AM." and "try again at Dec 15th, 2026 12:04 AM." the same.
 func LimitReset(words string, now time.Time) (time.Time, bool) {
 	if !limitWords.MatchString(words) {
 		return time.Time{}, false
 	}
 	m := limitReset.FindStringSubmatch(words)
 	if m == nil {
-		return time.Time{}, true
+		// Codex's words, its reset said in UTC by a start's TZ (ADR 0148,
+		// decision 8): "try again at 7:04 AM."
+		_, at := harness.CodexLimit(words, now)
+		return at, true
 	}
 	hour, _ := strconv.Atoi(m[3])
 	minute, _ := strconv.Atoi(m[4])

@@ -16,7 +16,7 @@
 set -euo pipefail
 . "$(dirname "$0")/harness.sh"
 harness_side claude \
-    'two agents writing to each other, the meter for trials refusing strays and models not allowed (A5, B4)' \
+    'two agents writing to each other, the meter for trials refusing strays and models not allowed (A5: the meter for trials knowing Codex, deployed)' \
     'a routine of an agent held to one command, started by a rule (C4)' \
     'a job with every tool refused a command its installation denies (B5)'
 
