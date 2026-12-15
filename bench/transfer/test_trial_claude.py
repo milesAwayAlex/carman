@@ -63,6 +63,16 @@ for event in ({"type": "system", "subtype": "init", "session_id": session, "mode
 '''
 
 
+# A made-up docker: it records its arguments and streams as a session that
+# answered nothing would.
+DOCKER = r'''#!/usr/bin/env python3
+import json, pathlib, sys
+with open(pathlib.Path(__file__).resolve().parent / "calls.jsonl", "a") as log:
+    log.write(json.dumps(sys.argv[1:]) + "\n")
+print(json.dumps({"type": "result", "session_id": "s", "num_turns": 1, "total_cost_usd": 0, "is_error": False, "result": "", "usage": {}}))
+'''
+
+
 def main() -> int:
     cmem = os.environ.get("CARMAN_CMEM_BIN")
     if not cmem or not Path(cmem).is_file():
@@ -147,6 +157,31 @@ def main() -> int:
                 check((url or "").startswith("http://127.0.0.1:") == (arm != "none"), f"{arm}: the memory's address is {url}")
                 check((c["claude_md"] is not None and "cmem recall" in c["claude_md"]) == (arm == "cmem"),
                       f"{arm}: the config's CLAUDE.md is {'missing' if arm == 'cmem' else 'there'}")
+
+        # Outside a trial's pod the sessions run in containers, as before.
+        docker = tmp / "docker-bin"
+        docker.mkdir()
+        (docker / "docker").write_text(DOCKER)
+        (docker / "docker").chmod(0o755)
+        boxed = run("run", "--arms", "cmem_hook", "--cases", "kubectl-context",
+                    extra={"CARMAN_BENCH_TRIAL_POD": "", "PATH": f"{docker}:{env['PATH']}", "CARMAN_BENCH_ROOT": str(tmp / "boxed")})
+        check(boxed.returncode == 0, f"the container run ended {boxed.returncode}: {boxed.stderr[-400:]}")
+        seen = [json.loads(line) for line in (docker / "calls.jsonl").read_text().splitlines()] if (docker / "calls.jsonl").is_file() else []
+        check(len(seen) == 4, f"{len(seen)} container sessions, not 4")
+        for argv in seen[:1]:
+            check(argv[:3] == ["run", "--rm", "-v"] and argv[3].endswith("/workspace:/workspace") and argv[4:6] == ["-w", "/workspace/repo-a"]
+                  and "CLAUDE_CONFIG_DIR=/workspace/.claude" in argv and argv[-3:-1] == ["sh", "-c"]
+                  and argv[-1] == 'claude -p "$(cat /workspace/.prompt)" --output-format stream-json --verbose '
+                                  '--permission-mode bypassPermissions --model claude-haiku-5-5',
+                  f"a container session was started as {argv}")
+        settings = next((tmp / "boxed").glob("transfer/*/cmem_hook/kubectl-context/run0/workspace/.claude/settings.json"), None)
+        check(settings is not None and "host.lima.internal" in json.loads(settings.read_text())["env"]["CMEM_URL"],
+              "a container session's hook does not reach the memory on the host")
+        # A pod whose path has no claude is refused before any session.
+        (tmp / "empty").mkdir()
+        no_claude = run("run", "--arms", "none", "--cases", "kubectl-context", extra={"PATH": str(tmp / "empty")})
+        check(no_claude.returncode != 0 and "no claude on the path" in no_claude.stderr,
+              f"a pod with no claude was not refused: {no_claude.stderr[-300:]}")
 
         refused = run("run", "--arms", "cmem_hook_brief", "--cases", "kubectl-context")
         check(refused.returncode != 0 and "not run in a trial's pod" in refused.stderr,

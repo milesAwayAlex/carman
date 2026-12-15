@@ -104,7 +104,8 @@ done
 "${kube[@]}" wait --for=condition=Ready "pod/$pod" --timeout=300s >/dev/null || die "the pod $pod did not start: $("${kube[@]}" describe pod "$pod" | tail -5)"
 
 # The benchmark, and how it is started there: the arguments written as
-# words for bash, the cmem of the trial's image (this checkout's).
+# words for bash, the cmem on the pod's path (the trial lays this
+# checkout's binaries over its image).
 stage="$(mktemp -d)"
 mkdir -p "$stage/bench/transfer" "$stage/bench/retrieval"
 mkdir -p "$stage/adapters/claude-code"

@@ -141,7 +141,9 @@ class Workspace:
         # On the first harness: a session here (the trial's pod made for
         # the run) or in a container, which sees the workspace at /workspace.
         self.here = harness == "claude" and os.environ.get(codex_arm.TRIAL_POD) == "1"
-        self.root = str(self.dir) if self.here else "/workspace"
+        # The harness keys its project directories by the real path of the
+        # checkout it runs in.
+        self.root = str(self.dir.resolve()) if self.here else "/workspace"
         self.host = "127.0.0.1" if self.here else cmem_arm.CONTAINER_HOST
         self.env: dict[str, str] = {}
         self.calls: list[dict] = []
@@ -940,6 +942,9 @@ def main() -> int:
     for arm in arms:
         if arm not in ARMS and arm not in codex_arm.REFUSED:
             print(f"unknown arm {arm!r}; known: {', '.join(ARMS)}", file=sys.stderr)
+            return 1
+        if harness == "claude" and os.environ.get(codex_arm.TRIAL_POD) == "1" and not shutil.which("claude"):
+            print("the first harness cannot run a session here: no claude on the path", file=sys.stderr)
             return 1
         if harness == "claude" and arm == "cmem_hook_brief" and os.environ.get(codex_arm.TRIAL_POD) == "1":
             print("the arm 'cmem_hook_brief' is not run in a trial's pod: its brief hands a credential to a hook, "
