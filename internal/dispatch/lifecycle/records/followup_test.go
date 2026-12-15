@@ -409,3 +409,47 @@ func TestR7AFollowUpIsChargedToWhoAskedIt(t *testing.T) {
 		t.Fatalf("a follow-up for a spent tree: %v %v", ok, err)
 	}
 }
+
+// R6, M8 (ADR 0148, decision 8): a follow-up that resumes a session from
+// forgotten, where nothing of its volume was kept, clears the conversation
+// its harness chose (Codex's), in the same change of the record, and says
+// so in the follow-up's event: the follow-up begins another, the one case
+// where a session has a second conversation. From any other tier the
+// conversation comes back with the volume, and stays.
+func TestR6AFollowUpFromForgottenClearsTheHarnesssConversation(t *testing.T) {
+	const conv = "01a2784f-413c-7e72-8d58-2623d407f099"
+	for _, tier := range []string{TierForgotten, TierArchive, TierCold, TierHot} {
+		t.Run(tier, func(t *testing.T) {
+			s, m, c, _ := newService(t)
+			ctx := context.Background()
+			tk := must[Task](t)(s.Create(ctx, owner, NewTask{Title: "fix it", Done: "d", Agent: "platform", Budget: 1000, Deadline: c.now().Add(time.Hour)}))
+			first := running(t, s, tk, "session-vol-1")
+			must[Session](t)(s.SessionEvent(ctx, first.ID, "conversation", nil, func(x *Session) error { x.Conversation = conv; return nil }))
+			finishOwn(t, s, tk, "fixed")
+			must[Session](t)(s.SessionEvent(ctx, first.ID, "tier", nil, func(x *Session) error { x.Tier, x.Pod = tier, ""; return nil }))
+			c.add(2 * time.Hour)
+			if _, ok, err := s.FollowUpFor(ctx, first.ID, message.Owner, true, false, "m1"); err != nil || !ok {
+				t.Fatalf("a follow-up: %v %v", ok, err)
+			}
+			ss, _, _ := s.Session(ctx, first.ID)
+			var data string
+			for _, e := range m.Events() {
+				if e.Type == TaskFollowUp {
+					data = string(e.Data)
+				}
+			}
+			if tier == TierForgotten {
+				if ss.Conversation != "" || ss.Resumed == nil || ss.Resumed.From != TierForgotten {
+					t.Fatalf("resumed from forgotten, the record keeps the conversation %q (%+v)", ss.Conversation, ss.Resumed)
+				}
+				if !strings.Contains(data, `"conversation_cleared":"`+conv+`"`) {
+					t.Fatalf("the follow-up's event does not say the conversation was cleared: %s", data)
+				}
+				return
+			}
+			if ss.Conversation != conv || strings.Contains(data, "conversation_cleared") {
+				t.Fatalf("resumed from %s, the conversation is %q; event %s", tier, ss.Conversation, data)
+			}
+		})
+	}
+}

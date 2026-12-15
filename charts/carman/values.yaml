@@ -1224,7 +1224,9 @@ sessions:
   # out: installed dependencies, which an install puts back. A session
   # restored from the copy finds them gone, named in
   # cold-copy-left-out.txt at its volume's root, and its first turn is told
-  # to run its install again. Empty: copied whole.
+  # to run its install again. Empty: copied whole. Not a name that holds a
+  # harness's conversations (projects, .claude, codex, .codex, sessions,
+  # archived_sessions), which the chart refuses.
   coldExclude: [node_modules, .pnpm-store]
   # The hand-over: a session at its compactions-th compaction, or whose
   # task's budget is spent or deadline passed, is asked for a hand-over
@@ -1617,7 +1619,9 @@ egress:
 #       workFrom: platform            # attended only: its pods, its children's too, share that
 #                                     # interactive agent's ~/work at /home/agent/work, and read its
 #                                     # transcripts at /var/lib/agent/standing/projects (ADR
-#                                     # 0119); --dir may name the tree
+#                                     # 0119) and its conversations on Codex at
+#                                     # /var/lib/agent/standing/codex-sessions (ADR 0148);
+#                                     # --dir may name the tree
 #                                     # (with env GOCACHE, GOMODCACHE under
 #                                     # /home/agent/work/.cache its children
 #                                     # build warm: ADR 0128)

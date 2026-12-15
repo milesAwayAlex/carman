@@ -280,8 +280,10 @@ type Session struct {
 	Profile  Profile `json:"profile"`
 	// Conversation is its harness's id for its conversation where the
 	// harness chose it (Codex: ADR 0148, decision 8), kept as first seen
-	// and never changed; empty where it is the session's own id (the first
-	// harness's) or not yet known.
+	// and never changed but in one case: a follow-up that resumes the
+	// session from forgotten (nothing of its volume kept) clears it, and
+	// the follow-up begins another. Empty where it is the session's own id
+	// (the first harness's) or not yet known.
 	Conversation string `json:"conversation,omitempty"`
 	Volume       string `json:"volume,omitempty"`
 	// Pod is the pod that runs it now, as its runner last heard; empty

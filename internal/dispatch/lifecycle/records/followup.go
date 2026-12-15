@@ -187,11 +187,21 @@ func (s *Service) followUp(ctx context.Context, task, by, msg string, charge boo
 		ss.TurnLimited, ss.TurnResets = false, time.Time{}
 		ss.FollowUp = fu
 		ss.Resumed = &Resumed{At: now, By: by, Was: t.State, First: first, Budget: fu.Budget, From: ss.Tier}
+		// From forgotten nothing of the volume was kept: the conversation
+		// the harness chose (Codex's) is not on the new volume, and the
+		// follow-up begins another, the one case where a session has a
+		// second conversation (ADR 0148, decision 8). On any other tier
+		// the conversation comes back with the volume, and stays.
+		data := map[string]any{"by": by, "message": msg, "session": l, "tier": ss.Tier, "budget": fu.Budget, "charged": fu.Charged}
+		if ss.Tier == TierForgotten && ss.Conversation != "" {
+			data["conversation_cleared"] = ss.Conversation
+			ss.Conversation = ""
+		}
 		ss.Changed = now
 		if err := tx.PutSession(ss); err != nil {
 			return err
 		}
-		return taskEvent(tx, TaskFollowUp, t, map[string]any{"by": by, "message": msg, "session": l, "tier": ss.Tier, "budget": fu.Budget, "charged": fu.Charged})
+		return taskEvent(tx, TaskFollowUp, t, data)
 	})
 	if err != nil {
 		return "", false, err

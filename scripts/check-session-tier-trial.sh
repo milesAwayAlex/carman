@@ -9,14 +9,22 @@
 # stand-in for restic's REST server (scripts/restic-store-stand-in.py) in the
 # trial; nothing leaves the namespace and no model is asked.
 #
+# With HARNESS=codex (ADR 0148, decision 5), the volume is a Codex
+# session's: a real Codex (the image's) has a conversation in its home at
+# /session/codex, against the dispatcher's stand-in in the pod, marked as
+# the supervisor marks it; the cold copy keeps the home whole, and the
+# archive its conversation and mark alone (not its sign-in, configuration,
+# state databases or logs), restored onto a new volume, where Codex, given
+# only what a start lays out (config.toml, the placeholder sign-in), goes
+# on in that conversation.
+#
 #   TRIAL_AGENT_BASE=IMAGE scripts/check-session-tier-trial.sh CONTEXT [--keep]
 #
 # IMAGE is an agent image (restic, python3 and git in it); the checkout's
 # scripts are laid over it. The trial is taken down at the end unless --keep.
 set -euo pipefail
 . "$(dirname "$0")/harness.sh"
-harness_side claude \
-    'the session volume'\''s layout with Codex'\''s home beside the first harness'\''s (B3b)'
+harness_side claude codex
 cd "$(dirname "$0")/.."
 context="${1:-}" keep="${2:-}"
 die() { echo "check-session-tier-trial: $*" >&2; exit 1; }
@@ -64,7 +72,7 @@ if claim:
 print(json.dumps({"apiVersion": "v1", "kind": "Pod", "metadata": {"name": name, "labels": {"trial": trial}},
     "spec": {"restartPolicy": "Never", "securityContext": {"runAsNonRoot": True, "runAsUser": 10001, "runAsGroup": 10001, "fsGroup": 10001},
         "containers": [{"name": "c", "image": image, "command": ["sh", "-c", command], "env": [{"name": "HOME", "value": "/scratch"}],
-            "volumeMounts": mounts, "resources": {"requests": {"cpu": "10m", "memory": "32Mi"}, "limits": {"memory": "256Mi"}}}],
+            "volumeMounts": mounts, "resources": {"requests": {"cpu": "10m", "memory": "32Mi"}, "limits": {"memory": "1Gi" if "codex" in command else "256Mi"}}}],
         "volumes": vols}}))
 PY
 }
@@ -143,8 +151,62 @@ printf '{"apiVersion":"v1","kind":"Service","metadata":{"name":"%ssession-store"
     "${kube[@]}" apply -f - >/dev/null
 "${kube[@]}" wait --for=condition=Ready "pod/${pre}session-store" --timeout=180s >/dev/null || die "the store did not start"
 
+# On Codex, what a start lays out in the volume's CODEX_HOME (config.toml
+# for the stand-in in the pod, the placeholder sign-in), the stand-in
+# started, and the turn's command; run in a pod as a script of its own
+# (pod_script).
+codex_start="$(cat <<'SH'
+h=/session/codex
+mkdir -p "$h"
+cat > "$h/config.toml" <<'TOML'
+model = "gpt-5.6-luna"
+model_reasoning_effort = "low"
+openai_base_url = "http://127.0.0.1:18080/backend-api/codex"
+chatgpt_base_url = "http://127.0.0.1:18080/backend-api"
+check_for_update_on_startup = false
+cli_auth_credentials_store = "file"
+[features]
+enable_request_compression = false
+apps = false
+plugins = false
+[analytics]
+enabled = false
+TOML
+python3 -I - "$h/auth.json" <<'PY'
+import base64, json, sys
+part = lambda v: base64.urlsafe_b64encode(json.dumps(v).encode()).rstrip(b"=").decode()
+held = "held-by-the-egress-proxy"
+jwt = part({"alg": "none"}) + "." + part({"exp": 4102444800, "sub": held, "https://api.openai.com/auth": {"chatgpt_user_id": held}}) + "." + part(held)
+json.dump({"auth_mode": "chatgpt", "OPENAI_API_KEY": None, "last_refresh": "2026-12-15T00:00:00Z",
+           "tokens": {"id_token": jwt, "access_token": jwt, "refresh_token": held, "account_id": None}}, open(sys.argv[1], "w"))
+PY
+STAND_IN_LISTEN=127.0.0.1:18080 dispatcher stand-in > /scratch/stand-in.log 2>&1 &
+standin=$!
+sleep 2
+export CODEX_HOME="$h" TZ=UTC NO_PROXY=127.0.0.1 no_proxy=127.0.0.1 CODEX_REFRESH_TOKEN_URL_OVERRIDE=http://127.0.0.1:9/oauth/token
+codex_exec() { codex exec --json --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox -m gpt-5.6-luna "$@"; }
+SH
+)"
+# A script for a pod's command, whole: no quoting of the caller's reaches it.
+pod_script() { printf 'echo %s | base64 -d > /scratch/run.sh && bash /scratch/run.sh' "$(printf '%s\n' "$@" | base64 -w0)"; }
+codex_fill=""
+if [ "$HARNESS" = codex ]; then
+    codex_fill="$(pod_script "set -e" "$codex_start" "sid=$sid" "$(cat <<'SH'
+cd /session/work
+echo 'A turn. stand-in: use Bash {"command": "echo from-codex > /session/work/codex.txt"}' | codex_exec - > /scratch/turn.jsonl 2> /scratch/turn.err ||
+    { tail -3 /scratch/turn.err >&2; exit 1; }
+kill "$standin"
+id="$(head -1 /scratch/turn.jsonl | python3 -I -c 'import json, sys; print(json.load(sys.stdin)["thread_id"])')"
+grep -q turn.completed /scratch/turn.jsonl && ls /session/codex/sessions/*/*/*/rollout-*-"$id".jsonl > /dev/null
+echo "$id" > "/session/codex/carman-session-$sid"
+mkdir -p /session/codex/log && echo a-log > /session/codex/log/codex.log
+SH
+)")"
+fi
+
 # A session's volume: its transcript, a working directory with a commit on
-# no remote and a file not tracked, a registered command's log.
+# no remote and a file not tracked, a registered command's log; on Codex,
+# Codex's home with a conversation.
 claim "${pre}sv-1"
 run_pod "${pre}sv-fill" "${pre}sv-1" "set -e
 mkdir -p /session/projects/-session-work /session/work /session/commands
@@ -154,8 +216,15 @@ echo ran > /session/commands/1.log
 git init -q -b main /session/work/repo && cd /session/work/repo && echo one > f && git add f
 git -c user.name=a -c user.email=a@example.invalid commit -q -m 'not pushed'
 echo note > untracked.txt
+$codex_fill
 python3 -c '$manifest'" > "$work/written"
 [ "$(grep -c '^f ' "$work/written")" -ge 4 ] || die "the volume was not written: $(cat "$work/written")"
+if [ "$HARNESS" = codex ]; then
+    for f in 'codex/sessions/[0-9/]*/rollout-.*\.jsonl' "codex/carman-session-$sid" codex/auth.json codex/config.toml 'codex/state_[0-9]*\.sqlite' codex/log/codex.log; do
+        grep -q "^f $f " "$work/written" || die "Codex's home on the volume has no $f: $(grep ' codex/' "$work/written")"
+    done
+    echo "a Codex conversation on the volume: $(grep -o 'codex/sessions/[^ ]*' "$work/written")"
+fi
 
 said="$(tier_job "${pre}copy-1" "${pre}sv-1" true copy "$sid" "copy-$sid-1" /session)"
 snap="$(printf '%s' "$said" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["files"] >= 4, d; print(d["snapshot"])')" ||
@@ -199,6 +268,26 @@ echo "reduced: a pod with no token, no variable but SESSION_SCRATCH, no volume b
 said="$(SCRATCH="${pre}sv-scratch" tier_job "${pre}archive-1" "" true archive "$sid" "$snap" "archive-$sid-1")"
 printf '%s' "$said" | python3 -c 'import json,sys
 d = json.load(sys.stdin)
-assert d["forgot"] == sys.argv[1] and "work/repo(commits untracked)" in d["kept"], d' "$snap" || die "the archive's Job did not say it kept the work not pushed and forgot the copy: $said"
+assert d["forgot"] == sys.argv[1] and "work/repo(commits untracked)" in d["kept"], d
+assert sys.argv[2] != "codex" or "codex(codex: 1 conversations, 1 marks)" in d["kept"], d' "$snap" "$HARNESS" ||
+    die "the archive's Job did not say it kept the work not pushed (and Codex's conversation) and forgot the copy: $said"
 echo "archived: $said"
+if [ "$HARNESS" = codex ]; then
+    # The archive restored onto a new volume, as a wake from it does: of
+    # Codex's home, the conversation and its mark alone; and Codex, given
+    # what a start lays out, goes on in that conversation.
+    claim "${pre}sv-3"
+    tier_job "${pre}restore-2" "${pre}sv-3" false restore "$sid" "archive-$sid-1" /session >/dev/null
+    run_pod "${pre}sv-read-2" "${pre}sv-3" "python3 -c '$manifest'" > "$work/archived"
+    [ "$(grep '^f codex/' "$work/archived" | awk '{print $2}' | sed 's|/[0-9][0-9/]*/rollout-.*|/DATE/rollout|' | LC_ALL=C sort | tr '\n' ' ')" = "codex/carman-session-$sid codex/sessions/DATE/rollout " ] ||
+        die "the archive kept of Codex's home other than its conversation and mark: $(grep ' codex/' "$work/archived")"
+    run_pod "${pre}sv-resume" "${pre}sv-3" "$(pod_script "set -e" "id=\$(cat /session/codex/carman-session-$sid)" "$codex_start" "$(cat <<'SH'
+echo 'Go on.' | codex_exec resume "$id" - > /scratch/turn.jsonl 2> /scratch/turn.err || { tail -3 /scratch/turn.err >&2; exit 1; }
+kill "$standin"
+head -1 /scratch/turn.jsonl | grep -q "$id" && grep -q turn.completed /scratch/turn.jsonl && echo "RESUMED $id"
+SH
+)")" > "$work/resumed"
+    grep -q "^RESUMED " "$work/resumed" || die "Codex did not go on in the archived conversation: $(cat "$work/resumed")"
+    echo "resumed: $(cat "$work/resumed"), from an archive that kept Codex's conversation and mark alone"
+fi
 echo "check-session-tier-trial: a session's volume copied, deleted, restored whole and archived by Jobs from the trial's template"

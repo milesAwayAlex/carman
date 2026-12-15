@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"carman/internal/dispatch/kube"
+	"carman/internal/dispatch/lifecycle/records"
+	"carman/internal/dispatch/message"
 	seam "carman/internal/harness"
 )
 
@@ -56,6 +58,59 @@ func TestM8TheConversationIsKeptOnceAndGivenToTheNextPod(t *testing.T) {
 	reply = h.report(t, "p2", Report{Session: sid, Kind: KindPod, Lifecycle: Woken, Harness: "0.177.4"}).(PodReply)
 	if reply.HarnessConversation != id {
 		t.Fatalf("the next pod is not given the conversation: %+v", reply)
+	}
+}
+
+// M8, R6: a session on Codex resumed for a follow-up from forgotten
+// (nothing of its volume kept) has its conversation cleared by the
+// follow-up (ADR 0148, decision 8): its pod is given none, so its first
+// turn begins one, and the conversation that turn's pod reports is kept,
+// once, as a first one would be.
+func TestM8AFollowUpFromForgottenKeepsTheNewConversation(t *testing.T) {
+	h := newReviving(t)
+	ctx := context.Background()
+	task := h.task("a change")
+	sid := task.Sessions[0]
+	h.pod("p1", sid)
+	h.report(t, "p1", Report{Session: sid, Kind: KindPod, Lifecycle: Start, Harness: "0.177.4"})
+	const first, second = "01a2784f-413c-7e72-8d58-2623d407f099", "01a279cd-0a71-7e91-87fc-1f5e1ed70b85"
+	h.report(t, "p1", Report{Session: sid, Kind: KindTurn})
+	h.report(t, "p1", Report{Session: sid, Kind: KindConversation, Conversation: first})
+	if _, err := h.records.Finish(ctx, message.Caller{Agent: "builder", Pod: "p1"}, sid, task.ID, records.Done, records.Result{First: "changed"}); err != nil {
+		t.Fatal(err)
+	}
+	h.report(t, "p1", Report{Session: sid, Kind: KindHot})
+	if _, err := h.records.SessionEvent(ctx, sid, "forgotten", nil, func(x *records.Session) error {
+		x.Tier, x.Volume, x.Pod = records.TierForgotten, "", ""
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := h.records.FollowUpFor(ctx, sid, message.Owner, true, false, "m1"); err != nil || !ok {
+		t.Fatalf("a follow-up: %v %v", ok, err)
+	}
+	// Woken on a new volume, as the tiers' Ensure does for forgotten.
+	if _, err := h.records.SessionEvent(ctx, sid, "fresh", nil, func(x *records.Session) error {
+		x.Tier, x.Volume = records.TierHot, "session-"+sid+"-2"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.wake(sid, "m1"); err != nil {
+		t.Fatalf("the follow-up's wake: %v", err)
+	}
+	h.pod("p2", sid)
+	reply := h.report(t, "p2", Report{Session: sid, Kind: KindPod, Lifecycle: Woken, Harness: "0.177.4"}).(PodReply)
+	if reply.HarnessConversation != "" || reply.Resumed == nil || reply.Resumed.From != records.TierForgotten {
+		t.Fatalf("the follow-up's pod is given the forgotten conversation: %+v %+v", reply, reply.Resumed)
+	}
+	h.report(t, "p2", Report{Session: sid, Kind: KindTurn, Resume: true, Resumed: true})
+	h.report(t, "p2", Report{Session: sid, Kind: KindConversation, Conversation: second})
+	if s, _, _ := h.records.Session(ctx, sid); s.Conversation != second {
+		t.Fatalf("the follow-up's conversation is not kept: %q", s.Conversation)
+	}
+	if _, err := h.runner.Report(ctx, "builder", "p2", Report{Session: sid, Kind: KindConversation, Conversation: first}); err == nil {
+		t.Fatal("the new conversation was replaced by the forgotten one")
 	}
 }
 

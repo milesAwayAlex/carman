@@ -18,8 +18,9 @@ const directing = `agents=[{"name":"platform","interactive":true},` +
 	`{"name":"studio","lifecycle":"attended","tools":"all"}]`
 
 // TestR2_AnAttendedAgentSharesAStandingWorkTree: an attended entry with
-// workFrom: AGENT mounts that standing agent's home claim twice, its work
-// tree read-write at the path it has there and its transcripts read-only,
+// workFrom: AGENT mounts that standing agent's home claim, its work
+// tree read-write at the path it has there, its transcripts and its
+// conversations on Codex (ADR 0148) read-only,
 // and the dispatcher counts the tree among the agent's directories; an
 // entry without the word mounts nothing of it. The default attended agent
 // is given to the dispatcher (ADR 0119).
@@ -52,7 +53,8 @@ func TestR2_AnAttendedAgentSharesAStandingWorkTree(t *testing.T) {
 			if !slices.Equal(claims, []string{"work-from=home-agent-platform-0"}) {
 				t.Errorf("%s: claims %v", p.where, claims)
 			}
-			if !slices.Equal(mounts, []string{"/home/agent/work:work", "/var/lib/agent/standing/projects:.claude/projects:ro"}) {
+			if !slices.Equal(mounts, []string{"/home/agent/work:work", "/var/lib/agent/standing/projects:.claude/projects:ro",
+				"/var/lib/agent/standing/codex-sessions:.codex/sessions:ro"}) {
 				t.Errorf("%s: mounts of the standing home %v", p.where, mounts)
 			}
 		case strings.HasSuffix(p.where, "/agent-studio"):
@@ -118,7 +120,7 @@ func TestR2_WorkFromAndTheDefaultAreRefusedAmiss(t *testing.T) {
 // TestR6_AStandingHomeIsMountedOnlyByItsWorkFromAgent: the Job policy
 // admits a standing agent's home claim to a session's Job only where the
 // Job's agent is one whose workFrom names it, and only as the work tree or
-// the transcripts read-only, never as a device; to a Job of another kind,
+// the transcripts and Codex's conversations read-only, never as a device; to a Job of another kind,
 // a home only for the backup's account, and read-only (reviews of ADR
 // 0119's slice 1). The map it holds is exactly what the
 // templates mount.
@@ -171,7 +173,7 @@ func TestR6_AStandingHomeIsMountedOnlyByItsWorkFromAgent(t *testing.T) {
 		if strings.Contains(e, `variables.kind != "session" || variables.workVolumes.size() == 0`) &&
 			strings.Contains(e, `c.volumeDevices.all(d, !(d.name in variables.workVolumes))`) &&
 			strings.Contains(e, `!has(m.subPathExpr) && has(m.subPath)`) &&
-			strings.Contains(e, `m.subPath == "work" || (m.subPath == ".claude/projects" && has(m.readOnly) && m.readOnly)`) {
+			strings.Contains(e, `m.subPath == "work" || ((m.subPath == ".claude/projects" || m.subPath == ".codex/sessions") && has(m.readOnly) && m.readOnly)`) {
 			mountRule = true
 		}
 		if strings.Contains(e, `variables.kind == "session" || variables.homeVolumes.size() == 0`) &&
