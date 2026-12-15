@@ -150,7 +150,7 @@ func TestM8_TheStandInAnswersCodex(t *testing.T) {
 	req.Header.Set("Authorization", "Bearer the-trials-own")
 	req.Header.Set("Connection", "Upgrade")
 	req.Header.Set("Upgrade", "websocket")
-	if r, err := http.DefaultClient.Do(req); err != nil || r.StatusCode != 403 {
+	if r, err := http.DefaultClient.Do(req); err != nil || r.StatusCode != 426 {
 		t.Errorf("a WebSocket: %v %v", r, err)
 	}
 	stand.mu.Lock()

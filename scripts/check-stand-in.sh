@@ -31,6 +31,15 @@
 # It ends 0 when every part passes, 1 when one fails, and 3 (not yet) when
 # none fails and one is not built.
 set -euo pipefail
+if [ -f "$(dirname "$0")/harness.sh" ]; then
+    . "$(dirname "$0")/harness.sh"
+    harness_side claude codex
+else
+    # Until the parity runner's helper (ADR 0148, slice A2) is in: its
+    # functions this check uses, as it has them.
+    harness_part() { echo "$(basename "$0"): ${HARNESS:-claude}: part $1: $2${3:+ ($3)}"; [ "$2" != 'not yet' ] || harness_bad_part=1; }
+    harness_end() { [ -z "${harness_bad_part:-}" ] || exit 3; }
+fi
 
 cd "$(dirname "$0")/.."
 die() { echo "check-stand-in: $*" >&2; exit 1; }
@@ -87,11 +96,12 @@ if [ "$harness" = codex ]; then
     turn=pass
     "${kube[@]}" exec "${pre}compare" -- dispatcher ready -- dispatcher stand-in try --harness codex --stand-in "http://${pre}model:8080" || turn=fail
     "${kube[@]}" delete pod "${pre}compare" --wait=false >/dev/null
-    echo "part turn: $turn"
-    echo "part compare: not yet (the meter for trials does not know the second provider: slice A5)"
+    harness_part turn "$turn"
+    harness_part compare 'not yet' 'the meter for trials does not know the second provider: A5'
     [ "$turn" = pass ] || die "a real Codex did not complete a scripted turn against the stand-in (above); the trial $name is left up: scripts/trial.sh $context down"
     echo "a real Codex completed a scripted turn against the stand-in, in the trial $name; its comparison with the backend is not yet. Take it down with: scripts/trial.sh $context down"
-    exit 3
+    harness_end
+    exit 0
 fi
 status=0
 "${kube[@]}" exec "${pre}compare" -- dispatcher ready -- dispatcher stand-in compare --api "$api" --stand-in "http://${pre}model:8080" || status=$?

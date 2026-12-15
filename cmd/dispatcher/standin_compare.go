@@ -328,7 +328,13 @@ func standInCompare(ctx context.Context, flags map[string][]string) error {
 		if err != nil {
 			return nil, err
 		}
-		home, err := os.MkdirTemp("", "compare-")
+		parent := "" // Codex wants its home outside the system's temporary directory
+		if harness == "codex" {
+			if parent, err = os.UserHomeDir(); err != nil {
+				return nil, err
+			}
+		}
+		home, err := os.MkdirTemp(parent, "compare-")
 		if err != nil {
 			return nil, err
 		}
@@ -347,7 +353,7 @@ func standInCompare(ctx context.Context, flags map[string][]string) error {
 			}
 			cmd = exec.CommandContext(run, envOr("CODEX_BIN", "codex"), codexExecArgs(model, "Reply with the single word ok.")...)
 			cmd.Dir = home
-			cmd.Env = append(os.Environ(), "CODEX_HOME="+codexHome, "NO_PROXY=127.0.0.1", "no_proxy=127.0.0.1")
+			cmd.Env = append(os.Environ(), "CODEX_HOME="+codexHome, "NO_PROXY=127.0.0.1", "no_proxy=127.0.0.1", codexNoRefresh)
 		}
 		out, err := cmd.CombinedOutput()
 		if rec.asked == 0 {

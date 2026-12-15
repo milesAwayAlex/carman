@@ -9,8 +9,8 @@ package main
 //	POST /backend-api/codex/responses    a turn's request: a stream of the Responses API's
 //	                                     events, its use in response.completed, the standing
 //	                                     in x-codex-* headers on every answer
-//	GET  /backend-api/codex/responses    with Upgrade (a WebSocket): refused, 403, uncounted,
-//	                                     as the proxy refuses it, so Codex asks over HTTP
+//	GET  /backend-api/codex/responses    with Upgrade (a WebSocket): refused, 426, uncounted,
+//	                                     so Codex asks over HTTP at once
 //	GET  /backend-api/codex/models       the model list
 //	GET  /backend-api/wham/settings/user the account's settings: the least Codex takes
 //	GET  /backend-api/wham/usage         the plan's standing, as a reading asks it
@@ -102,12 +102,13 @@ func (s *standIn) serveCodex(w http.ResponseWriter, r *http.Request, account str
 	path := strings.TrimSuffix(r.URL.Path, "/")
 	switch {
 	case path == "/backend-api/codex/responses" && r.Header.Get("Upgrade") != "":
-		// A WebSocket: refused and not counted, as the proxy refuses it
-		// (ADR 0147), so that Codex asks over HTTP.
+		// A WebSocket: refused and not counted, with 426, on which Codex
+		// asks over HTTP at once (on another refusal it tries five times,
+		// some seven seconds, first).
 		s.mu.Lock()
 		s.count("websocket_refused")
 		s.mu.Unlock()
-		codexError(w, http.StatusForbidden, "websocket_refused", "the stand-in answers over HTTP only", nil)
+		codexError(w, http.StatusUpgradeRequired, "websocket_refused", "the stand-in answers over HTTP only", nil)
 	case path == "/backend-api/codex/responses" && r.Method == http.MethodPost:
 		s.codexTurn(w, r, account)
 	case path == "/backend-api/codex/models" && r.Method == http.MethodGet:
@@ -210,6 +211,14 @@ func codexResult(raw json.RawMessage) string {
 // codexTurn answers a turn's request: a stream of the Responses API's
 // events, text or a call of a tool, its use in response.completed.
 func (s *standIn) codexTurn(w http.ResponseWriter, r *http.Request, account string) {
+	if enc := r.Header.Get("Content-Encoding"); enc != "" && enc != "identity" {
+		// Codex compresses a turn's request with zstd for the plan's
+		// backend unless its feature enable_request_compression is off;
+		// the stand-in reads only plain requests, and says so.
+		codexError(w, http.StatusUnsupportedMediaType, "invalid_request_error",
+			"the stand-in reads no request in "+enc+": give Codex [features] enable_request_compression = false", nil)
+		return
+	}
 	body, _ := io.ReadAll(io.LimitReader(r.Body, 64<<20))
 	var req struct {
 		Model  string            `json:"model"`
@@ -475,6 +484,7 @@ func (s *standIn) codexModels(w http.ResponseWriter, r *http.Request) {
 			"availability_nux": nil, "upgrade": nil, "support_verbosity": false, "default_verbosity": nil,
 			"apply_patch_tool_type": "freeform", "truncation_policy": map[string]any{"mode": "tokens", "limit": 10000},
 			"context_window": 272000, "experimental_supported_tools": []string{}, "tool_mode": "code_mode_only",
+			"base_instructions": "You are Codex, answered by a stand-in that knows nothing.",
 		})
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -496,7 +506,8 @@ func (s *standIn) codexUsage(w http.ResponseWriter, account string) {
 		}
 		mins, _ := strconv.ParseInt(h.Get("x-codex-"+slot+"-window-minutes"), 10, 64)
 		at, _ := strconv.ParseInt(h.Get("x-codex-"+slot+"-reset-at"), 10, 64)
-		return map[string]any{"used_percent": used, "limit_window_seconds": mins * 60, "reset_after_seconds": max(at-s.now().Unix(), 0), "reset_at": at}
+		// Whole numbers all: Codex reads them as such.
+		return map[string]any{"used_percent": int64(used + 0.5), "limit_window_seconds": mins * 60, "reset_after_seconds": max(at-s.now().Unix(), 0), "reset_at": at}
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{"plan_type": standInCodexPlan,
@@ -518,6 +529,14 @@ openai_base_url = %q
 chatgpt_base_url = %q
 check_for_update_on_startup = false
 cli_auth_credentials_store = "file"
+
+[features]
+# A turn's request in plain JSON, which the stand-in reads (Codex sends
+# the plan's backend zstd otherwise); none of the backend's apps and
+# plugins asked for.
+enable_request_compression = false
+apps = false
+plugins = false
 
 [analytics]
 enabled = false

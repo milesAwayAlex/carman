@@ -54,7 +54,7 @@ func standInTryTurn(ctx context.Context, flags map[string][]string) ([]string, e
 	if stand == "" || one(flags, "harness", "codex") != "codex" {
 		return nil, errors.New("say: dispatcher stand-in try --harness codex --stand-in URL [--model M]")
 	}
-	model := one(flags, "model", "gpt-5.5")
+	model := one(flags, "model", standInCodexModel)
 	up, err := url.Parse(stand)
 	if err != nil {
 		return nil, err
@@ -66,7 +66,12 @@ func standInTryTurn(ctx context.Context, flags map[string][]string) ([]string, e
 	if err != nil {
 		return nil, err
 	}
-	dir, err := os.MkdirTemp("", "stand-in-try-")
+	// Codex wants its home outside the system's temporary directory.
+	parent, err := os.UserHomeDir()
+	if err != nil {
+		return nil, err
+	}
+	dir, err := os.MkdirTemp(parent, "stand-in-try-")
 	if err != nil {
 		return nil, err
 	}
@@ -93,7 +98,7 @@ func standInTryTurn(ctx context.Context, flags map[string][]string) ([]string, e
 	defer stop()
 	cmd := exec.CommandContext(run, envOr("CODEX_BIN", "codex"), codexExecArgs(model, prompt)...)
 	cmd.Dir = work
-	cmd.Env = append(os.Environ(), "CODEX_HOME="+home, "NO_PROXY=127.0.0.1", "no_proxy=127.0.0.1")
+	cmd.Env = append(os.Environ(), "CODEX_HOME="+home, "NO_PROXY=127.0.0.1", "no_proxy=127.0.0.1", codexNoRefresh)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, runErr := cmd.Output()
@@ -122,8 +127,8 @@ func standInTryTurn(ctx context.Context, flags map[string][]string) ([]string, e
 	if turn.input != after-before || turn.input == 0 {
 		fail("codex counted %d tokens in, the stand-in answered %d", turn.input, after-before)
 	}
-	fmt.Printf("codex asked the stand-in %d time(s); commands run: %d; tokens in, codex's count %d, the stand-in's %d; last answer %q\n",
-		rec.asked, turn.commands, turn.input, after-before, oneLine(turn.last, 200))
+	fmt.Printf("codex asked the stand-in %d time(s) (%s); commands run: %d; errors said on the way: %d; tokens in, codex's count %d, the stand-in's %d; last answer %q\n",
+		rec.asked, model, turn.commands, turn.errors, turn.input, after-before, oneLine(turn.last, 200))
 	return failed, nil
 }
 
@@ -143,6 +148,10 @@ func codexPlaceholder() []byte {
 		"last_refresh": time.Now().UTC().Format(time.RFC3339)})
 	return b
 }
+
+// codexNoRefresh points Codex's renewal of its sign-in at a closed
+// address: it renews on a 401, and the placeholder is no sign-in.
+const codexNoRefresh = "CODEX_REFRESH_TOKEN_URL_OVERRIDE=http://127.0.0.1:9/oauth/token"
 
 // standInSeenTokens is how many tokens in the stand-in says it has
 // answered for a model.
@@ -173,6 +182,7 @@ type codexExecRead struct {
 	failed    string
 	input     int // tokens in, over the turns completed
 	commands  int
+	errors    int    // errors said on the way
 	last      string // the last answer's text
 }
 
@@ -202,8 +212,12 @@ func readCodexExec(out []byte) codexExecRead {
 		case "turn.completed":
 			r.completed++
 			r.input += e.Usage["input_tokens"]
-		case "turn.failed", "error":
+		case "turn.failed":
 			r.failed = oneLine(string(e.Error)+" "+e.Message, 400)
+		case "error":
+			// Said on the way and not the turn's end: the refused
+			// WebSocket's attempts, for one.
+			r.errors++
 		case "item.completed":
 			switch e.Item.Type {
 			case "command_execution":
