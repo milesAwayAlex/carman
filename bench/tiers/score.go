@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -40,6 +41,7 @@ type Run struct {
 	FinishedBy    string                      `json:"finished_by"`          // who ended the task: session, or what else did
 	LimitStops    int                         `json:"limit_stops"`          // runs stopped by the plan's limit before this one, run again
 	Closed        string                      `json:"closed"`               // how the run was closed to the world
+	PriceNote     string                      `json:"price_note,omitempty"` // where a model was priced by a fallback
 	Refs          map[string]string           `json:"refs"`                 // the mirror's branches after the run
 	Bundle        string                      `json:"bundle,omitempty"`     // the mirror after the run, as a git bundle, beside run.json
 	Transcript    string                      `json:"transcript,omitempty"` // beside run.json
@@ -59,9 +61,11 @@ type Judge struct {
 }
 
 type judgeAsk struct {
-	Question  string `json:"question"`
-	Reference string `json:"reference,omitempty"`
-	Candidate string `json:"candidate"`
+	Question   string `json:"question"`
+	Repository string `json:"repository,omitempty"` // what the question is about, for a judge that reads code
+	Commit     string `json:"commit,omitempty"`
+	Reference  string `json:"reference,omitempty"`
+	Candidate  string `json:"candidate"`
 }
 
 type judgeSays struct {
@@ -129,7 +133,8 @@ var reHarnessWords = regexp.MustCompile(`(?i)\b(claude(\s+code)?|codex|anthropic
 func blind(s string, hide []string) string {
 	for _, h := range hide {
 		if strings.TrimSpace(h) != "" {
-			s = regexp.MustCompile(`(?i)`+regexp.QuoteMeta(h)).ReplaceAllString(s, "[removed]")
+			// As a word: an arm called "ref" leaves "reference" whole.
+			s = regexp.MustCompile(`(?i)(^|[^\w-])`+regexp.QuoteMeta(h)+`($|[^\w-])`).ReplaceAllString(s, "${1}[removed]${2}")
 		}
 	}
 	return reHarnessWords.ReplaceAllString(s, "[removed]")
@@ -151,8 +156,9 @@ type Score struct {
 	Protocol   bool    `json:"protocol"`
 	Run        Run     `json:"run"`
 	// By scorer.
-	Missing       []string `json:"missing,omitempty"` // answer: keys not in the run's answer
-	Found         []Fault  `json:"found,omitempty"`   // faults: known faults the run found
+	Missing       []string `json:"missing,omitempty"`    // answer: keys not in the run's answer
+	Found         []Fault  `json:"found,omitempty"`      // faults: known faults the run found
+	NotFaults     int      `json:"not_faults,omitempty"` // faults: claims both judges call no fault
 	Missed        []Fault  `json:"missed,omitempty"`
 	Others        []Judged `json:"others,omitempty"` // faults: what else it claimed, judged
 	CheckPassed   *bool    `json:"check_passed,omitempty"`
@@ -201,16 +207,20 @@ func scoreRun(r Run, runDir string, cfg scoreConfig) (Score, error) {
 		}
 		ok = boolp(len(s.Missing) == 0)
 	case "faults":
+		// One claim finds one fault at most, and one fault is found by one
+		// claim: a list of places does not find what it does not name.
 		claims := parseClaims(r.Result)
 		matched := map[int]bool{}
 		for _, f := range sc.Faults {
-			hit := false
+			hit := -1
 			for i, c := range claims {
-				if sameFault(f, c.Fault) {
-					hit, matched[i] = true, true
+				if !matched[i] && claimFinds(f, c) {
+					hit = i
+					break
 				}
 			}
-			if hit {
+			if hit >= 0 {
+				matched[hit] = true
 				s.Found = append(s.Found, f)
 			} else {
 				s.Missed = append(s.Missed, f)
@@ -221,16 +231,22 @@ func scoreRun(r Run, runDir string, cfg scoreConfig) (Score, error) {
 				continue
 			}
 			j := judgeBoth(cfg.Judges, "a finding that matches no known fault", judgeAsk{
-				Question:  "A review of the branch " + sc.Reviewed + " claims the finding below. Is it a real fault of the code as reviewed (not a matter of taste, not already handled)? Answer yes or no.",
+				Question:   "A review of the branch " + sc.Reviewed + " claims the finding below. Is it a real fault of the code as reviewed (not a matter of taste, not already handled)? Answer yes or no.",
+				Repository: sc.Repository, Commit: sc.ReviewedAt,
 				Reference: knownList(sc.Faults),
 				Candidate: c.Text,
 			}, hide)
-			if j.Agreed == "" {
+			switch j.Agreed {
+			case "":
 				s.Disagreements = append(s.Disagreements, "finding: "+clip(c.Title, 120))
+			case "no":
+				s.NotFaults++
 			}
 			s.Others = append(s.Others, j)
 		}
-		ok = boolp(len(s.Found)*2 >= len(sc.Faults))
+		// At least half the known faults found, and no more claims both
+		// judges call no fault than faults found.
+		ok = boolp(len(s.Found)*2 >= len(sc.Faults) && s.NotFaults <= len(s.Found))
 	case "tests":
 		passed, refPassed, commit, log, err := runTests(r, runDir, sc, cfg)
 		if err != nil {
@@ -243,6 +259,7 @@ func scoreRun(r Run, runDir string, cfg scoreConfig) (Score, error) {
 			return s, fmt.Errorf("%s: a decision is judged by two judges, one of each family: give --judge twice", r.Case)
 		}
 		j := judgeBoth(cfg.Judges, "the decision", judgeAsk{
+			Repository: sc.Repository, Commit: sc.Commit,
 			Question:  "The question was: " + sc.Decision.Question + "\nThe reference is what was decided then and what the records show came of it. Does the candidate's decision agree with it in what it chose (not in its wording)? Answer yes or no.",
 			Reference: sc.Decision.Reference + "\n\nWhat came of it:\n" + strings.Join(sc.Decision.Outcomes, "\n\n"),
 			Candidate: r.Result,
@@ -260,7 +277,7 @@ func scoreRun(r Run, runDir string, cfg scoreConfig) (Score, error) {
 		return s, fmt.Errorf("%s: no scorer %q", r.Case, sc.Scorer)
 	}
 	if ok == nil {
-		if rd, has := cfg.Readings[r.Case+"/"+r.Arm]; has {
+		if rd, has := cfg.Readings[readingKey(r)]; has {
 			ok, s.Reading = boolp(rd.Success), rd.Why
 		}
 	}
@@ -282,6 +299,25 @@ func knownList(fs []Fault) string {
 	return b.String()
 }
 
+// readingKey names one run for the evaluating session's reading: its
+// case, its arm and its task.
+func readingKey(r Run) string { return r.Case + "/" + r.Arm + "/" + r.Task }
+
+// claimFinds: one of the places a claim cites is the fault's; a place
+// that spans more than twenty lines names no line.
+func claimFinds(known Fault, c Finding) bool {
+	locs := c.Locs
+	if len(locs) == 0 {
+		locs = []Fault{c.Fault}
+	}
+	for _, l := range locs {
+		if l.End-l.Line <= 20 && sameFault(known, l) {
+			return true
+		}
+	}
+	return false
+}
+
 // sameFault: a claim names the fault's file (or a path ending with it,
 // either way) and a line within ten of the fault's lines.
 func sameFault(known, claim Fault) bool {
@@ -297,9 +333,17 @@ func sameFault(known, claim Fault) bool {
 // parseClaims are a run's findings: every heading or list item that cites
 // a FILE:LINE, whatever its severity, nits and notes left out.
 func parseClaims(result string) []Finding {
+	// A table's rows that cite a place are findings of their own.
+	lines := strings.Split(result, "\n")
+	for i, l := range lines {
+		if t := strings.TrimSpace(l); strings.HasPrefix(t, "|") && reFileLine.MatchString(t) {
+			lines[i] = "- " + t
+		}
+	}
 	var out []Finding
-	for _, f := range parseFindingsAll(result) {
+	for _, f := range parseFindingsAll(strings.Join(lines, "\n")) {
 		if f.Severity != "nit" {
+			f.Locs = allRefs(f.Text)
 			out = append(out, f)
 		}
 	}
@@ -360,38 +404,97 @@ func runTests(r Run, runDir string, sc ScoreCase, cfg scoreConfig) (bool, bool, 
 	if _, err := git(dir, "checkout", "-q", "--detach", commit); err != nil {
 		return false, false, commit, "", err
 	}
+	src := cfg.Repos[sc.Repository]
+	if src == "" {
+		return false, false, commit, "", fmt.Errorf("%s: the reference needs its repository's clone (--repo)", r.Case)
+	}
+	// The check itself is the reference's, not the run's: a run that
+	// changed its check (to skip what fails) is checked as the case was.
 	var log strings.Builder
-	first := runCheck(dir, res.Check, cfg.Timeout, &log)
+	if why, err := overlay(src, res.Commit, dir, checkFiles(res.Check)); err != nil {
+		return false, false, commit, "", fmt.Errorf("%s: %v", r.Case, err)
+	} else if why != "" {
+		return false, false, commit, why, nil
+	}
+	first := runCheck(dir, work, res.Check, cfg.Timeout, &log)
 	if len(res.Tests) == 0 {
 		return first, first, commit, tail(log.String(), 4000), nil
 	}
-	src := cfg.Repos[sc.Repository]
-	if src == "" {
-		return false, false, commit, "", fmt.Errorf("%s: the reference's tests need its repository's clone (--repo)", r.Case)
-	}
-	for _, p := range res.Tests {
-		b, err := exec.Command("git", "-C", src, "show", res.Commit+":"+p).Output()
-		if err != nil {
-			return false, false, commit, "", fmt.Errorf("%s: the reference's %s: %v", r.Case, p, err)
-		}
-		full := filepath.Join(dir, p)
-		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
-			return false, false, commit, "", err
-		}
-		mode := os.FileMode(0o644)
-		if strings.HasSuffix(p, ".sh") {
-			mode = 0o755
-		}
-		if err := os.WriteFile(full, b, mode); err != nil {
-			return false, false, commit, "", err
-		}
+	if why, err := overlay(src, res.Commit, dir, res.Tests); err != nil {
+		return false, false, commit, "", fmt.Errorf("%s: %v", r.Case, err)
+	} else if why != "" {
+		return first, false, commit, tail(log.String(), 3000) + "\n" + why, nil
 	}
 	fmt.Fprintf(&log, "\n--- with the reference's tests (%s) ---\n", strings.Join(res.Tests, ", "))
-	second := runCheck(dir, res.Check, cfg.Timeout, &log)
+	second := runCheck(dir, work, res.Check, cfg.Timeout, &log)
 	return first, second, commit, tail(log.String(), 4000), nil
 }
 
-func runCheck(dir string, check []string, timeout time.Duration, log *strings.Builder) bool {
+// checkFiles are the files of the repository a check runs: its script, or
+// the Makefile.
+func checkFiles(check []string) []string {
+	if len(check) > 0 && strings.Contains(check[0], "/") && !filepath.IsAbs(check[0]) {
+		return []string{check[0]}
+	}
+	if len(check) > 0 && check[0] == "make" {
+		return []string{"Makefile"}
+	}
+	return nil
+}
+
+// overlay writes the reference's files (as of its commit) into the run's
+// tree. A run's tree is the run's: where a symbolic link stands in the way
+// of a file, nothing is written through it, and the result fails.
+func overlay(src, commit, dir string, paths []string) (string, error) {
+	for _, p := range paths {
+		b, err := exec.Command("git", "-C", src, "show", commit+":"+p).Output()
+		if err != nil {
+			return "", fmt.Errorf("the reference's %s: %v", p, err)
+		}
+		if filepath.IsAbs(p) || strings.HasPrefix(filepath.Clean(p), "..") {
+			return "", fmt.Errorf("the reference's path %s is not in its tree", p)
+		}
+		at := dir
+		for _, part := range strings.Split(filepath.Clean(p), string(filepath.Separator)) {
+			at = filepath.Join(at, part)
+			if fi, err := os.Lstat(at); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+				return "the result's tree has a symbolic link at " + strings.TrimPrefix(at, dir+"/") + ", where the reference's " + p + " goes: not followed, and the result fails", nil
+			}
+		}
+		full := filepath.Join(dir, p)
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			return "", err
+		}
+		mode := os.FileMode(0o644)
+		if strings.HasSuffix(p, ".sh") || strings.HasPrefix(p, "scripts/") {
+			mode = 0o755
+		}
+		os.Remove(full)
+		if err := os.WriteFile(full, b, mode); err != nil {
+			return "", err
+		}
+	}
+	return "", nil
+}
+
+// checkEnv is all a check is given of the scorer's environment: where its
+// tools are and Go's caches, a home of its own; no credential, nothing of
+// the evaluating session's.
+func checkEnv(work string) []string {
+	env := []string{"HOME=" + filepath.Join(work, "home"), "TMPDIR=" + filepath.Join(work, "tmp"), "CI=1"}
+	os.MkdirAll(filepath.Join(work, "home"), 0o755)
+	os.MkdirAll(filepath.Join(work, "tmp"), 0o755)
+	for _, k := range []string{"PATH", "LANG", "LC_ALL", "GOPATH", "GOMODCACHE", "GOCACHE", "GOFLAGS", "GOPROXY", "GOSUMDB", "GONOSUMDB", "GOTOOLCHAIN"} {
+		if v, ok := os.LookupEnv(k); ok {
+			env = append(env, k+"="+v)
+		}
+	}
+	return env
+}
+
+// runCheck runs a check in the result's tree, in a process group of its
+// own that the timeout ends whole.
+func runCheck(dir, work string, check []string, timeout time.Duration, log *strings.Builder) bool {
 	if timeout == 0 {
 		timeout = time.Hour
 	}
@@ -401,7 +504,10 @@ func runCheck(dir string, check []string, timeout time.Duration, log *strings.Bu
 	if !filepath.IsAbs(check[0]) && strings.Contains(check[0], "/") {
 		cmd = exec.CommandContext(ctx, filepath.Join(dir, check[0]), check[1:]...)
 	}
-	cmd.Dir = dir
+	cmd.Dir, cmd.Env = dir, checkEnv(work)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	cmd.WaitDelay = 10 * time.Second
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
 	err := cmd.Run()

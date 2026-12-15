@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"encoding/json"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -79,6 +80,7 @@ func readEvents(path string) ([]event, error) {
 // trialTask is the run's task in the trial, as `task show --json` prints it.
 type trialTask struct {
 	ID        string    `json:"id"`
+	Agent     string    `json:"agent"`
 	State     string    `json:"state"`
 	Usage     int64     `json:"usage"`
 	TreeUsage int64     `json:"tree_usage"`
@@ -103,7 +105,7 @@ func (t trialTask) all() []trialTask {
 // collectRun makes a run's record from what the trial said of it: its
 // task, its dispatcher's log over the run, the conversations of its
 // sessions, and the mirror's refs after it.
-func collectRun(arm Arm, c RunCase, taskPath, logPath, transcripts string, waited time.Duration, limitStops int) (Run, error) {
+func collectRun(arm Arm, c RunCase, taskPath, logPath, transcripts string, waited time.Duration, limitStops int, prices map[string]limits.Price) (Run, error) {
 	var t trialTask
 	if err := readJSON(taskPath, &t); err != nil {
 		return Run{}, err
@@ -159,9 +161,13 @@ func collectRun(arm Arm, c RunCase, taskPath, logPath, transcripts string, waite
 			}
 		case "model.usage":
 			model, _ := e.Data["model"].(string)
+			provider, _ := e.Data["provider"].(string)
 			toks, _ := e.Data["tokens"].(map[string]any)
-			if model == "" || toks == nil || !usageOf(e, sessions) {
+			if model == "" || toks == nil || !usageOf(e, sessions, t.Agent) {
 				continue
+			}
+			if _, own := prices[model]; provider != "" && !own && !strings.Contains(r.PriceNote, model) {
+				r.PriceNote += fmt.Sprintf("%s (%s) has no price of its own given (--prices): priced as the dearest known; ", model, provider)
 			}
 			if r.Tokens[model] == nil {
 				r.Tokens[model] = map[string]int64{}
@@ -173,8 +179,8 @@ func collectRun(arm Arm, c RunCase, taskPath, logPath, transcripts string, waite
 					one[k] = int64(f)
 				}
 			}
-			r.Dollars += limits.Dollars(model, one, nil)
-			for k, d := range dollarsByKind(model, one) {
+			r.Dollars += limits.DollarsOf(provider, model, one, prices)
+			for k, d := range dollarsByKind(provider, model, one, prices) {
 				r.DollarsByKind[k] += d
 			}
 		}
@@ -194,12 +200,19 @@ func collectRun(arm Arm, c RunCase, taskPath, logPath, transcripts string, waite
 }
 
 // usageOf says whether a record of the meter is the run's: one of its
-// sessions', where the record names its sessions; otherwise any agent's
-// record in the trial, which runs one case at a time.
-func usageOf(e event, sessions map[string]bool) bool {
+// sessions', or its agent's (the trial is the case's alone, and the
+// second harness's records name its own conversations, not the
+// dispatcher's sessions); a record that names neither, any.
+func usageOf(e event, sessions map[string]bool, agent string) bool {
+	if a, _ := e.Data["agent"].(string); agent != "" && a != "" {
+		if a == agent {
+			return true
+		}
+	}
 	ss, ok := e.Data["sessions"].([]any)
 	if !ok || len(ss) == 0 {
-		return true
+		a, _ := e.Data["agent"].(string)
+		return agent == "" || a == ""
 	}
 	for _, s := range ss {
 		if id, _ := s.(string); sessions[id] {
@@ -210,10 +223,13 @@ func usageOf(e event, sessions map[string]bool) bool {
 }
 
 // dollarsByKind is an answer's list price split by the kind of token.
-func dollarsByKind(model string, toks map[string]int64) map[string]float64 {
+func dollarsByKind(provider, model string, toks map[string]int64, prices map[string]limits.Price) map[string]float64 {
 	out := map[string]float64{}
 	for _, k := range []string{"input_tokens", "output_tokens", "cache_read_input_tokens"} {
-		out[k] = limits.Dollars(model, map[string]int64{k: toks[k]}, nil)
+		out[k] = limits.DollarsOf(provider, model, map[string]int64{k: toks[k]}, prices)
+	}
+	if provider != "" {
+		return out
 	}
 	w := map[string]int64{"cache_creation_input_tokens": toks["cache_creation_input_tokens"]}
 	if v, ok := toks["cache_creation.ephemeral_1h_input_tokens"]; ok {
@@ -222,7 +238,7 @@ func dollarsByKind(model string, toks map[string]int64) map[string]float64 {
 	if v, ok := toks["cache_creation.ephemeral_5m_input_tokens"]; ok {
 		w["cache_creation.ephemeral_5m_input_tokens"] = v
 	}
-	out["cache_creation_input_tokens"] = limits.Dollars(model, w, nil)
+	out["cache_creation_input_tokens"] = limits.Dollars(model, w, prices)
 	return out
 }
 

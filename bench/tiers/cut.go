@@ -103,8 +103,19 @@ func cutLibrary(library string, at time.Time, out string) (string, []string, err
 		if _, err := git(out, args...); err != nil {
 			return "", nil, err
 		}
-		if _, err := git(out, "-c", "user.name=bench", "-c", "user.email=bench@localhost", "commit", "-q", "-m",
-			"cut at "+at.UTC().Format(time.RFC3339)+": notes written after it taken out"); err != nil {
+	}
+	// One commit of what was there, with no history: a note taken out is
+	// not in the copy's past either.
+	for _, step := range [][]string{
+		{"checkout", "-q", "--orphan", "cut-at"},
+		{"-c", "user.name=bench", "-c", "user.email=bench@localhost", "commit", "-q", "--allow-empty", "-m",
+			"the library as it stood at " + at.UTC().Format(time.RFC3339)},
+		{"branch", "-q", "-D", "main"},
+		{"branch", "-q", "-m", "main"},
+		{"reflog", "expire", "--expire=now", "--all"},
+		{"gc", "-q", "--prune=now"},
+	} {
+		if _, err := git(out, step...); err != nil {
 			return "", nil, err
 		}
 	}
@@ -154,10 +165,15 @@ func createdOf(path string) (time.Time, bool) {
 		}
 		if v, ok := strings.CutPrefix(l, "created:"); ok {
 			v = strings.Trim(strings.TrimSpace(v), `"'`)
-			for _, layout := range []string{time.RFC3339Nano, time.RFC3339, "2006-01-02 15:04:05.999999999 -0700 MST", "2006-01-02"} {
+			for _, layout := range []string{time.RFC3339Nano, time.RFC3339, "2006-01-02 15:04:05.999999999 -0700 MST"} {
 				if t, err := time.Parse(layout, v); err == nil {
 					return t, true
 				}
+			}
+			// A day alone: as late as it may be, so a note of the cut's
+			// own day is not taken for earlier.
+			if t, err := time.Parse("2006-01-02", v); err == nil {
+				return t.Add(24*time.Hour - time.Second), true
 			}
 			return time.Time{}, false
 		}

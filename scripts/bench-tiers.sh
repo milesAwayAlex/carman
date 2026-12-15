@@ -6,7 +6,7 @@
 #   scripts/bench-tiers.sh select --records FILE|dispatcher --repo HOST/OWNER/NAME=CLONE... --run DIR --score DIR [--seed S]
 #       the set and its reserve: the run part to DIR of --run, the score part to DIR of --score, apart
 #   scripts/bench-tiers.sh run CONTEXT --cases DIR --case ID[,ID...] --arm NAME --tier KIND=MODEL[:EFFORT][@HARNESS]...
-#           --library DIR --repo HOST/OWNER/NAME=CLONE [--out DIR] [--bound TOKENS] [--deadline 4h] [--open] [--keep] [--dry-run]
+#           --library DIR --repo HOST/OWNER/NAME=CLONE [--out DIR] [--bound TOKENS] [--deadline 4h] [--prices FILE] [--open] [--keep] [--dry-run]
 #       one arm through the cases named, one at a time, each in a trial of its own
 #   scripts/bench-tiers.sh score --runs DIR --score DIR [--repo ...] [--judge FAMILY=COMMAND --judge FAMILY=COMMAND]
 #           [--readings FILE] --out FILE
@@ -56,6 +56,10 @@
 # OUT/ARM/CASE (OUT: $CARMAN_BENCH_ROOT/tiers/TIME-ARM, ~/carman-bench
 # unless set), never in this repository.
 #
+# --prices FILE: list prices by model (limits.Price's fields), for models
+# the installation's table does not hold (the second provider's), as the
+# installation's own prices give them; a run priced without one says so.
+#
 # Needs TRIAL_MODEL (the installation's meter for trials) and
 # TRIAL_AGENT_BASE (an image with the harness), as scripts/trial.sh does.
 # --dry-run cuts and frames what each case would be given, and stops
@@ -101,7 +105,7 @@ context="${2:-}"
 [ -n "$context" ] || die "say: scripts/bench-tiers.sh run CONTEXT --cases DIR --case ID ..."
 shift 2
 all_args=("$@")
-cases="" ids="" arm="" library="" repo="" out="" bound="" deadline=4h keep="" dry="" open=""
+cases="" ids="" arm="" library="" repo="" out="" bound="" deadline=4h keep="" dry="" open="" prices=""
 tiers_given=()
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -116,6 +120,7 @@ while [ $# -gt 0 ]; do
     --deadline) deadline="$2"; shift 2 ;;
     --keep) keep=1; shift ;;
     --open) open=1; shift ;;
+    --prices) prices="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"; shift 2 ;;
     --dry-run) dry=1; shift ;;
     --score) die "a run is never told where the score part is" ;;
     *) die "unknown option $1" ;;
@@ -337,10 +342,11 @@ apiVersion: v1
 kind: Pod
 metadata: {name: ${pre}mirror, labels: {made-by/place: "${DISPATCHER_PLACE:-host}", trial: "$name", app: ${pre}mirror, closed-to-world: "true"}}
 spec:
-  securityContext: {runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001, fsGroup: 10001}
+  securityContext: {runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001, fsGroup: 10001, seccompProfile: {type: RuntimeDefault}}
   containers:
     - name: mirror
       image: $image
+      securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
       command: [sh, -c, 'mkdir -p /srv/gomod; (cd /srv/gomod && python3 -m http.server 8001 >/dev/null 2>&1 &); exec python3 -I /etc/mirror/serve.py /srv 8000 --push']
       env: [{name: HOME, value: /tmp}]
       resources: {requests: {cpu: 20m, memory: 64Mi}, limits: {memory: 512Mi}}
@@ -470,9 +476,9 @@ apiVersion: v1
 kind: Pod
 metadata: {name: ${pre}reader, labels: {made-by/place: "${DISPATCHER_PLACE:-host}", trial: "$name", closed-to-world: "true"}}
 spec:
-  securityContext: {runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001, fsGroup: 10001}
+  securityContext: {runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001, fsGroup: 10001, seccompProfile: {type: RuntimeDefault}}
   containers:
-    - {name: reader, image: $image, command: [sleep, "600"], resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 256Mi}},
+    - {name: reader, image: $image, command: [sleep, "600"], securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}, resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 256Mi}},
        volumeMounts: [{name: session, mountPath: /session}]}
   volumes: [{name: session, persistentVolumeClaim: {claimName: $vol}}]
 EOF
@@ -495,7 +501,7 @@ for line in out.splitlines():
 json.dump({"closed": sys.argv[2], "refs": refs, "bundle": "mirror.bundle", "transcript": "transcripts"}, open(sys.argv[1], "w"))
 PY
     "$tiers" collect --case "$c" --arm-json "$(arm_of "$(field "$c" kind)")" --task "$d/task.json" --log "$d/log.txt" --transcripts "$d/transcripts" \
-        --limit-stops "$stops" --out "$d/run.json"
+        --limit-stops "$stops" ${prices:+--prices "$prices"} --out "$d/run.json"
     say "$id: $(python3 -c 'import json, sys; r = json.load(open(sys.argv[1])); print("%s, %d weighted tokens of %s, $%.2f, %d turns, %ds, finished by %s" % (r["state"], r["weighted"], sys.argv[2], r["dollars"], r["turns"], r["wall_seconds"], r["finished_by"] or "nobody"))' "$d/run.json" "$(field "$c" budget)")"
 done
 say "results in $out/$arm"

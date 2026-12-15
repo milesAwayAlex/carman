@@ -156,3 +156,43 @@ func TestM8ReportListsDisagreements(t *testing.T) {
 		t.Errorf("a run the judges differed on was counted: %+v", rowOf(kr, "x"))
 	}
 }
+
+// Ranked by points where every eligible arm has its own factor; the
+// screen's drop rule; runs a probe did not find closed are listed.
+func TestM8ReportPointsScreenAndOpenRuns(t *testing.T) {
+	var scores []Score
+	scores = append(scores, runs("scoped", "ref", 12, all, dollar, never)...)
+	scores = append(scores, runs("scoped", "cheap", 12, all, func(int) float64 { return 1 }, never)...)
+	scores = append(scores, runs("scoped", "dear", 12, all, func(int) float64 { return 2 }, never)...)
+	scores = append(scores, runs("scoped", "weak", 12, func(i int) bool { return i < 5 }, dollar, never)...)
+	for i := range scores {
+		scores[i].Run.Closed = closedAll
+	}
+	scores[len(scores)-1].Run.Closed = "proxy closed, direct egress open"
+	arms := []Arm{{Name: "ref", Reference: []string{"scoped"}}, {Name: "cheap", Effort: "low"}, {Name: "dear", Effort: "low"}, {Name: "weak"}}
+	cfg := reportConfig{Arms: arms, Margin: map[string]float64{"scoped": 15}, Seed: "s", Resamples: 500}
+	kr := report(scores, cfg)[0]
+	if kr.Chosen != "cheap" || !strings.Contains(kr.RankedBy, "dollars") {
+		t.Errorf("by dollars: %q, %s", kr.Chosen, kr.Verdict)
+	}
+	// A point of cheap's window costs a fifth of dear's: by points, dear.
+	cfg.Factors = map[string]Factor{"cheap": {FiveHour: 0.2, Confidence: "high"}, "dear": {FiveHour: 1, Confidence: "medium"}}
+	kr = report(scores, cfg)[0]
+	if kr.Chosen != "dear" || !strings.Contains(kr.RankedBy, "points") {
+		t.Errorf("by points: %q, %s", kr.Chosen, kr.Verdict)
+	}
+	// One without a usable factor: dollars again.
+	cfg.Factors["dear"] = Factor{FiveHour: 1, Confidence: "low"}
+	if kr = report(scores, cfg)[0]; kr.Chosen != "cheap" {
+		t.Errorf("a low factor ranks by points: %q", kr.Chosen)
+	}
+	if w := rowOf(kr, "weak"); w.Successes != 5 || w.RefSucc != 12 || !strings.Contains(w.Screen, "dropped at the screen") {
+		t.Errorf("the screen: %+v", w)
+	}
+	if rowOf(kr, "cheap").Screen != "" {
+		t.Errorf("an arm as good as the reference dropped at the screen")
+	}
+	if len(kr.Open) != 1 || !strings.Contains(kr.Open[0], "c11 by weak") || !strings.Contains(markdown([]KindReport{kr}), "not find closed") {
+		t.Errorf("open runs: %v", kr.Open)
+	}
+}

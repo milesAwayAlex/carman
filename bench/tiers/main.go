@@ -5,6 +5,7 @@
 package main
 
 import (
+	"carman/internal/dispatch/limits"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -26,7 +27,7 @@ const usage = `tiers select --records FILE --repo HOST/OWNER/NAME=CLONE... --run
 tiers cut-mirror --case FILE --source CLONE --out DIR
 tiers cut-library --library DIR --at TIME --out DIR
 tiers prompt --case FILE --mirror URL
-tiers collect --case FILE --arm-json JSON --task FILE --log FILE [--transcripts DIR] [--waited SECONDS] [--limit-stops N] --out FILE
+tiers collect --case FILE --arm-json JSON --task FILE --log FILE [--transcripts DIR] [--waited SECONDS] [--limit-stops N] [--prices FILE] --out FILE
 tiers score --runs DIR --score DIR [--repo HOST/OWNER/NAME=CLONE]... [--judge FAMILY=COMMAND]... [--readings FILE] [--timeout 1h] --out FILE
 tiers report --scores FILE --arms FILE [--margin KIND=POINTS]... [--factors FILE] [--seed S] --out DIR`
 
@@ -55,6 +56,7 @@ func run(args []string) error {
 	var (
 		records, runDir, scoreDir, seed, casePath, source, out, library, at, mirror string
 		armJSON, taskPath, logPath, transcripts, runsDir, readings, scoresPath      string
+		pricesPath                                                                  string
 		armsPath, factorsPath                                                       string
 		waited, limitStops                                                          int
 		timeout                                                                     time.Duration
@@ -76,6 +78,7 @@ func run(args []string) error {
 	fs.StringVar(&transcripts, "transcripts", "", "")
 	fs.StringVar(&runsDir, "runs", "", "")
 	fs.StringVar(&readings, "readings", "", "")
+	fs.StringVar(&pricesPath, "prices", "", "")
 	fs.StringVar(&scoresPath, "scores", "", "")
 	fs.StringVar(&armsPath, "arms", "", "")
 	fs.StringVar(&factorsPath, "factors", "", "")
@@ -156,7 +159,13 @@ func run(args []string) error {
 		if err := json.Unmarshal([]byte(armJSON), &a); err != nil {
 			return fmt.Errorf("--arm-json: %v", err)
 		}
-		r, err := collectRun(a, c, taskPath, logPath, transcripts, time.Duration(waited)*time.Second, limitStops)
+		var prices map[string]limits.Price
+		if pricesPath != "" {
+			if err := readJSON(pricesPath, &prices); err != nil {
+				return fmt.Errorf("--prices: %v", err)
+			}
+		}
+		r, err := collectRun(a, c, taskPath, logPath, transcripts, time.Duration(waited)*time.Second, limitStops, prices)
 		if err != nil {
 			return err
 		}
@@ -197,16 +206,27 @@ func run(args []string) error {
 		if err != nil {
 			return err
 		}
+		// One run that cannot be scored does not stop the others; it is
+		// said, and the command fails at the end.
 		var scores []Score
+		var failed []string
 		for i, r := range rs {
 			s, err := scoreRun(r, dirs[i], cfg)
 			if err != nil {
-				return err
+				failed = append(failed, fmt.Sprintf("%s by %s: %v", r.Case, r.Arm, err))
+				fmt.Fprintf(os.Stderr, "tiers: %s by %s: not scored: %v\n", r.Case, r.Arm, err)
+				continue
 			}
 			scores = append(scores, s)
 			fmt.Printf("%s by %s: %s\n", r.Case, r.Arm, verdictWord(s))
 		}
-		return writeJSON(out, scores)
+		if err := writeJSON(out, scores); err != nil {
+			return err
+		}
+		if len(failed) > 0 {
+			return fmt.Errorf("%d runs not scored: %s", len(failed), strings.Join(failed, "; "))
+		}
+		return nil
 	case "report":
 		var scores []Score
 		if err := readJSON(scoresPath, &scores); err != nil {
@@ -230,6 +250,15 @@ func run(args []string) error {
 		if factorsPath != "" {
 			if err := readJSON(factorsPath, &cfg.Factors); err != nil {
 				return err
+			}
+		}
+		known := map[string]bool{}
+		for _, a := range cfg.Arms {
+			known[a.Name] = true
+		}
+		for _, sc := range scores {
+			if !known[sc.Arm] {
+				return fmt.Errorf("a score of arm %q, which the arms file does not have", sc.Arm)
 			}
 		}
 		krs := report(scores, cfg)

@@ -57,7 +57,9 @@ type ScoreCase struct {
 	Budget     int64     `json:"budget"`
 	Answer     *Answer   `json:"answer,omitempty"`
 	Faults     []Fault   `json:"faults,omitempty"`
-	Reviewed   string    `json:"reviewed,omitempty"` // the branch a review was of
+	Reviewed   string    `json:"reviewed,omitempty"`    // the branch a review was of
+	ReviewedAt string    `json:"reviewed_at,omitempty"` // and its commit, as served
+	Commit     string    `json:"commit,omitempty"`      // the case's starting commit
 	Result     *Result   `json:"result,omitempty"`
 	Decision   *Decision `json:"decision,omitempty"`
 }
