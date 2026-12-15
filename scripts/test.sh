@@ -505,7 +505,7 @@ $bad /w/.claude/settings.json › hooks: Expected object" ] ||
         { echo "agent_harness_check does not say each settings file the harness's doctor says did not load: $said" >&2; rm -rf "$home"; exit 1; }
     printf '%s\n' 'Claude Code doctor' '' 'Remote Control' '- Not signed in to claude.ai' > "$home/doctor"
     [ -z "$(PATH="$home/bin:$PATH" sh -c '. deploy/agent/agent-env && agent_harness_check' 2>&1)" ] &&
-        [ -z "$(PATH="/usr/bin:/bin" sh -c '. deploy/agent/agent-env && agent_harness_check' 2>&1)" ] ||
+        { PATH="/usr/bin:/bin" command -v claude >/dev/null || [ -z "$(PATH="/usr/bin:/bin" sh -c '. deploy/agent/agent-env && agent_harness_check' 2>&1)" ]; } ||
         { echo "agent_harness_check speaks where the doctor names no settings file, or where there is no harness" >&2; rm -rf "$home"; exit 1; }
     [ "$(grep -n -e '^    agent_harness_settings ' -e '^    agent_harness_check$' deploy/agent/agent-env | cut -d: -f2 | tr -d ' \n')" = 'agent_harness_settings"$harness_from_image"agent_harness_check' ] ||
         { echo "agent_setup does not ask whether the harness loads its settings once they are written" >&2; rm -rf "$home"; exit 1; }
@@ -552,7 +552,7 @@ while [ "\${1#-}" != "\$1" ]; do case "\$1" in --platform) shift 2 ;; *) shift ;
 echo "\$*" >> "$home/calls"
 case "\$1 \$2" in
 "digest base:1") echo sha256:base ;;
-"digest repo:warm") cat "$home/current" ;;
+"digest repo:warm") if [ -e "$home/tagerr" ]; then cat "$home/tagerr" >&2; exit 1; fi; cat "$home/current" ;;
 "config repo:warm") cat "$home/config" ;;
 copy*) ;;
 *) exit 1 ;;
@@ -570,6 +570,16 @@ CRANE
         said="$(warm env HARNESS_CHANNEL=image-copy)" && [[ "$said" =~ \ version=unknown\ had=2\.1\.323\ rebuilt=no\ seconds=[0-9]+\ install=off\ tag=base$ ]] &&
             grep -qx "copy base:1 repo:warm" "$home/calls" && ! grep -q curl "$home/calls" ||
             { echo "warm-harness with a channel the installer refuses does not point the tag at the agent image and succeed: $said; $(cat "$home/calls" "$home/err")" >&2; rm -rf "$home"; exit 1; }
+        # A tag that is not there gives way to the agent image; one that
+        # could not be read for another reason is left, and the run fails.
+        echo 'GET https://repo/v2/manifests/warm: MANIFEST_UNKNOWN: manifest unknown' > "$home/tagerr"; echo '{}' > "$home/config"
+        said="$(warm env AGENT_HARNESS_INSTALL_SECONDS=0)" && grep -qx "copy base:1 repo:warm" "$home/calls" ||
+            { echo "warm-harness with install off does not point a tag that is not there at the agent image: $said; $(cat "$home/calls" "$home/err")" >&2; rm -rf "$home"; exit 1; }
+        echo 'GET https://repo/v2/manifests/warm: unexpected status code 502 Bad Gateway' > "$home/tagerr"
+        warm env AGENT_HARNESS_INSTALL_SECONDS=0 >/dev/null && { echo "warm-harness with install off succeeds where the tag could not be read" >&2; rm -rf "$home"; exit 1; }
+        ! grep -q copy "$home/calls" && grep -q "could not be read, and it is left as it is" "$home/err" ||
+            { echo "warm-harness with install off overwrites a tag it could not read, or does not say why it failed: $(cat "$home/calls" "$home/err")" >&2; rm -rf "$home"; exit 1; }
+        rm "$home/tagerr"
         warm env HARNESS_CHANNEL=stable >/dev/null && { echo "warm-harness on the stable channel succeeds with a channel that cannot be read" >&2; rm -rf "$home"; exit 1; }
         grep -qx curl "$home/calls" || { echo "warm-harness on the stable channel does not ask the channel" >&2; rm -rf "$home"; exit 1; }
         rm -rf "$home"
@@ -586,6 +596,10 @@ CRANE
         echo '{"autoUpdatesChannel":"image-copy"}' > "$home/.claude/settings.json"
         [ -n "$(doctor)" ] ||
             { echo "the harness's doctor ($(claude --version)) no longer lists a settings file it refuses under 'Invalid settings': agent_harness_check and this test read it so" >&2; rm -rf "$home"; exit 1; }
+        said="$(env="$PWD/deploy/agent/agent-env" && cd "$home/cwd" && HOME="$home" sh -c '. "$0" && agent_harness_check' "$env" 2>&1)"
+        [ "$said" = "agent: the harness's settings did not load, so it runs without their hooks and permission rules: $home/.claude/settings.json › autoUpdatesChannel: Invalid value. Expected one of: \"latest\", \"stable\", \"rc\"" ] ||
+            [[ "$said" == "agent: the harness's settings did not load, so it runs without their hooks and permission rules: $home/.claude/settings.json › autoUpdatesChannel: "* ]] ||
+            { echo "agent_harness_check does not say, from the image's harness's doctor, the settings file it refuses: $said" >&2; rm -rf "$home"; exit 1; }
         rm -rf "$home" && home="$(mktemp -d)" && mkdir -p "$home/.claude" "$home/cwd"
         for case in "image-copy|||" "stable|1||" "latest|memory|Artifact|" "rc|all|Artifact|{\"allow\":[\"Bash(ls *)\"],\"deny\":[\"WebFetch\"]}" "2.1.345||WebSearch,Artifact|"; do
             IFS='|' read -r channel tools denied given <<<"$case"

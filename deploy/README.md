@@ -974,7 +974,8 @@ asks the channel for its version (`HARNESS_CHANNEL`, stable by default) and
 rebuilds only when that or the agent image changed. Where agents do not
 install the harness (`AGENT_HARNESS_INSTALL_SECONDS` 0, or a channel the
 installer refuses: the same answer as a pod's start, agent-env's
-`agent_harness_uninstalled`), it installs nothing either and succeeds: a
+`agent_harness_uninstalled`; set in `agent.env`, since this job does not
+see an agent's own `env`), it installs nothing either and succeeds: a
 warm build on the current agent image stays, and a tag on another gives way
 to the agent image itself, whose copy pods then start on. It adds the layer with
 `crane`, under the same pod security as every agent, and deletes builds

@@ -61,7 +61,7 @@ func TestR6AttachWaitsForTheSupervisor(t *testing.T) {
 		t.Fatalf("status %d: %s", code, out.String())
 	}
 	if strings.Count(out.String(), "a turn of the session runs") != 1 || !strings.Contains(out.String(), "You were resumed for a follow-up.") ||
-		!strings.Contains(out.String(), "could not install tracker@example") {
+		!strings.Contains(out.String(), "could not put in place tracker@example") {
 		t.Errorf("said:\n%s", out.String())
 	}
 	out.Reset()

@@ -39,8 +39,9 @@ type AttachInfo struct {
 	Ready   bool   `json:"ready"`
 	Waiting string `json:"waiting,omitempty"`
 	Note    string `json:"note,omitempty"`
-	// Missing are the plugins this pod's set-up could not install, which
-	// the session goes on without (ADR 0118).
+	// Missing are what this pod's set-up could not put in place, which
+	// the session goes on without (ADR 0118): plugins, and settings files
+	// of the harness's that did not load.
 	Missing []string `json:"missing,omitempty"`
 }
 

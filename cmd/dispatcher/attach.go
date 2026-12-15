@@ -55,7 +55,7 @@ func attachWait(sock, session string, out io.Writer, every, within time.Duration
 			}
 		case resp.Attach != nil && resp.Attach.Ready:
 			if len(resp.Attach.Missing) > 0 {
-				fmt.Fprintf(out, "dispatcher attach: this pod's set-up could not install %s; the session goes on without it (the pod's log says why)\n", strings.Join(resp.Attach.Missing, ", "))
+				fmt.Fprintf(out, "dispatcher attach: this pod's set-up could not put in place %s; the session goes on without it (the pod's log says why)\n", strings.Join(resp.Attach.Missing, ", "))
 			}
 			if resp.Attach.Note != "" {
 				fmt.Fprintf(out, "dispatcher attach: what the session's next turn would be told:\n%s\n", resp.Attach.Note)

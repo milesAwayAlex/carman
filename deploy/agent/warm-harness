@@ -26,7 +26,9 @@
 #   HARNESS_CHANNEL  the channel agents install from (stable)
 #   AGENT_HARNESS_INSTALL_SECONDS  0: agents do not install the harness, nor
 #                    does this; with a channel the installer refuses, the
-#                    same (agent_harness_uninstalled in agent-env)
+#                    same (agent_harness_uninstalled in agent-env). This job
+#                    has the installation's agent.env, not an agent's own
+#                    env: a value set for one agent alone is not seen here
 #
 # No build daemon and no privilege: crane (go-containerregistry) adds the
 # layer to the image in the registry, uploading only the layer and a new
@@ -86,9 +88,12 @@ fi
 # The agent image as its registry has it now, and what the tag holds: a
 # tag that does not exist, or that a deploy has pointed at the agent image
 # itself, has no version.
+tag_errs="$(mktemp)"
+trap 'rm -f "$tag_errs"' EXIT
 tag_state() {
     base_digest="$("${crane[@]}" digest "$base" 2>/dev/null)" || fail "the agent image $base could not be read from its registry"
-    current="$("${crane[@]}" digest "$repo:$tag" 2>/dev/null)" || current=""
+    tag_err=""
+    current="$("${crane[@]}" digest "$repo:$tag" 2>"$tag_errs")" || { current=""; tag_err="$(tr '\n' ' ' <"$tag_errs")"; }
     config="$("${crane[@]}" config "$repo:$tag" 2>/dev/null)" || config='{}'
     had="$(jq -r '.config.Labels["harness.version"] // empty' <<<"$config" 2>/dev/null)"
     had_base="$(jq -r '.config.Labels["harness.base"] // empty' <<<"$config" 2>/dev/null)"
@@ -105,6 +110,12 @@ if why="$(agent_harness_uninstalled)"; then
     echo "warm: the harness is not installed ($why); pods start on the image's copy" >&2
     tag_state
     version="$had"
+    # Not read for another reason than that it is not there (the
+    # registry's MANIFEST_UNKNOWN, NAME_UNKNOWN or a 404): what the tag
+    # holds may be a good warm build, which nothing would make again.
+    if [ -n "$tag_err" ] && ! grep -qiE 'MANIFEST_UNKNOWN|NAME_UNKNOWN|not found|404' <<<"$tag_err"; then
+        fail "what $repo:$tag holds could not be read, and it is left as it is: $tag_err"
+    fi
     if [ "$had_base" != "$base_digest" ] && [ "$current" != "$base_digest" ]; then
         "${crane[@]}" copy "$base" "$repo:$tag" >/dev/null 2>&1 || fail "could not point $repo:$tag at $base"
         version="" note="tag=base"
@@ -137,7 +148,7 @@ if [ "$current" != "$base_digest" ] && [ "$had_base" != "$base_digest" ]; then
 fi
 
 work="$(mktemp -d)"
-trap 'rm -rf "$work"' EXIT
+trap 'rm -rf "$work" "$tag_errs"' EXIT
 # What a pod's start runs, in a home of its own.
 mkdir -p "$work/home"
 if ! curl -fsSL --max-time 120 https://claude.ai/install.sh 2>"$work/install.log" |

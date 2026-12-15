@@ -83,8 +83,9 @@ type Harness interface {
 }
 
 // SetUp is what a pod's set-up says: the harness's version, the flags its
-// runs take, its MCP servers' names, and the plugins (or their
-// marketplaces) it could not install, which the agent goes on without.
+// runs take, its MCP servers' names, and what it could not put in place,
+// which the agent goes on without: plugins (or their marketplaces) not
+// installed, and settings files of the harness's that did not load.
 type SetUp struct {
 	Version string
 	Flags   []string

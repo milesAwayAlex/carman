@@ -177,7 +177,8 @@ ours = json.load(open(os.environ.get("AGENT_SETTINGS", "/usr/local/lib/agent-set
 # at all: no hooks, no permission rules, and claude -p says nothing of it
 # (seen 2026-12-15 on 2.1.323 with HARNESS_CHANNEL=image-copy: no session
 # in an agent's pod heard a message between its tool calls). The installer
-# takes more (a version), which stays the installer's alone.
+# takes more (a version): a version it is given is what it installs, but a
+# home whose harness updates itself follows stable from there, not the pin.
 channel = os.environ.get("HARNESS_CHANNEL") or "stable"
 if channel not in ("stable", "latest"):
     print("agent: HARNESS_CHANNEL=%s is not a channel the harness's settings take (stable, latest); they say stable" % channel, file=sys.stderr)
@@ -454,7 +455,8 @@ agent_codex_home() {
 # installer refuses (it takes stable, latest or a version, and refuses
 # anything else at once, before any download). One answer for a pod's
 # start (agent_harness_install) and the warm image's job (warm-harness),
-# so that one value of the installation's holds both to the image's copy.
+# so that one value in the installation's agent.env holds both to the
+# image's copy (the warm job does not see an agent's own env).
 agent_harness_uninstalled() {
     if [ "${AGENT_HARNESS_INSTALL_SECONDS:-}" = 0 ]; then
         echo "AGENT_HARNESS_INSTALL_SECONDS=0"
