@@ -2839,10 +2839,15 @@ which are the weakest parts. Three things are meant to keep that manageable:
   alone (as it knows them, by address) and takes off every request; such
   a request binds no session, and its answer is recorded as that
   account's standing, a resting account's too. The owner is told when an
-  account begins to rest, with what found it (a session's request or
-  the reading) and how many sessions were bound to it; a refusal the
-  reading found with no session bound is recorded and not told (ADR
-  0096).
+  account begins to rest, or is at its line, only when no account has
+  room for a new session of its model by the bindings' rule, and once
+  until one has (a stretch the meter keeps): the line says what found
+  it, how many sessions were bound to it, and which account has room
+  again first and when. While another account has room, or in a stretch
+  already told, it is recorded as `notice.withheld` with why; a rest on
+  extra usage is told as before (ADR new-account-rest-notice, amending
+  ADR 0096). Codex's plan is not in the bindings, and its refusal is
+  told as before.
   Which account it should hold is computed by the dispatcher from the
   readings, with no model (`dispatcher plan`; ADR
   0077, proposed): each account's room after
