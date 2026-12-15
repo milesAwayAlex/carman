@@ -162,6 +162,9 @@ func TestM8ACodexConversationBegunAtTheTerminalIsKept(t *testing.T) {
 	}
 	putRollout(t, s, "codex-session-rollout-two-turns.jsonl", conv)
 	Ask(s.Socket, Request{Op: "turn", Session: sid, State: message.Idle, Conversation: conv})
+	// Kept by the hook's idle or by the supervisor's look while the turn
+	// ran (its file there now), whichever comes first: reported once.
+	until(t, "the conversation reported", 3*time.Second, func() bool { return len(d.reportsOf(runner.KindConversation)) > 0 })
 	if rs := d.reportsOf(runner.KindConversation); len(rs) != 1 || rs[0].Conversation != conv {
 		t.Fatalf("reported %+v", rs)
 	}
