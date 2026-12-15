@@ -13,7 +13,9 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"carman/internal/dispatch/message"
 	"carman/internal/harness"
@@ -439,6 +441,12 @@ func TestR2TheImageRunsTheDispatchersHookOnCodex(t *testing.T) {
 				if event == "SessionEnd" && h.Timeout > 3 {
 					t.Errorf("SessionEnd: a timeout of %ds, above the three Codex allows", h.Timeout)
 				}
+				// The hook keeps within 4 seconds (2 at SessionEnd), and Codex
+				// kills it at its timeout: it must leave the process's start
+				// a second.
+				if limit := map[bool]int{true: 3, false: 5}[event == "SessionEnd"]; h.Timeout < limit {
+					t.Errorf("%s: a timeout of %ds, under the %ds the hook's own deadline needs", event, h.Timeout, limit)
+				}
 				if event != "Stop" && event != "SessionEnd" && (h.Limit == nil || *h.Limit != 0) {
 					t.Errorf("%s: what the hook adds may be cut (additionalContextLimit not 0)", event)
 				}
@@ -530,5 +538,72 @@ func TestR2ACodexSessionStartAfterACompactionKeepsItsState(t *testing.T) {
 	reg := d.since(0)[0].Body
 	if _, has := reg["state"]; (has && reg["state"] != "") || reg["compacted"] != message.CompactStart {
 		t.Errorf("after a compaction registered %v", reg)
+	}
+}
+
+// TestR2ACodexHookKeepsWithinItsTime: a dispatcher that answers after the
+// hook's deadline costs the hook no more than it (under Codex's 5 seconds),
+// and it says nothing; a busy it could not say at the prompt is said at
+// the first tool call.
+func TestR2ACodexHookKeepsWithinItsTime(t *testing.T) {
+	var slow atomic.Bool
+	slow.Store(true)
+	var mu sync.Mutex
+	var states []any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		json.NewDecoder(r.Body).Decode(&body)
+		wasSlow := slow.Load()
+		switch {
+		case r.URL.Path == "/v1/sessions" && wasSlow:
+			time.Sleep(time.Second)
+		case r.URL.Path == "/v1/sessions":
+			mu.Lock()
+			states = append(states, body["state"])
+			mu.Unlock()
+		case wasSlow:
+			time.Sleep(3500 * time.Millisecond)
+		}
+		w.Write([]byte(`{"messages":[]}`))
+	}))
+	defer srv.Close()
+	(&codexDispatcher{}).serve(t)
+	t.Setenv("DISPATCHER_URL", srv.URL)
+	t.Setenv(codexHookSession, "sess-1")
+	turn := codexTurn(t)
+	began := time.Now()
+	if out := runCodexHook(t, turn[1]); out != "" {
+		t.Errorf("said %q", out)
+	}
+	if took := time.Since(began); took > 4500*time.Millisecond {
+		t.Errorf("the hook took %s against a slow dispatcher", took)
+	}
+	slow.Store(false)
+	runCodexHook(t, turn[2])
+	runCodexHook(t, turn[2])
+	mu.Lock()
+	defer mu.Unlock()
+	if len(states) != 1 || states[0] != message.Busy {
+		t.Errorf("after a busy not said at the prompt, the tool calls said %v", states)
+	}
+}
+
+// TestR2ANestedCodexClaimsNoTask: a Codex a command of another Codex's
+// started inherits its parent's TASK_ID; its session is not that task's.
+func TestR2ANestedCodexClaimsNoTask(t *testing.T) {
+	d := &codexDispatcher{hand: map[string]string{}}
+	d.serve(t)
+	t.Setenv("TASK_ID", "t1")
+	t.Setenv("TASK_ATTEMPT", "2")
+	t.Setenv(codexHookSession, "sess-1")
+	runCodexHook(t, codexTurn(t)[0])
+	if reg := d.since(0)[0].Body; reg["task"] != "t1" || reg["attempt"] != "2" {
+		t.Errorf("a start's own task not said: %v", reg)
+	}
+	t.Setenv("CODEX_THREAD_ID", "the-parents-codex-id")
+	n := d.count()
+	runCodexHook(t, codexTurn(t)[0])
+	if reg := d.since(n)[0].Body; reg["task"] != nil || reg["attempt"] != nil {
+		t.Errorf("a nested Codex claimed its parent's task: %v", reg)
 	}
 }

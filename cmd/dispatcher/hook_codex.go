@@ -204,13 +204,17 @@ func hookCodex(ctx context.Context, stdin io.Reader, stdout io.Writer) error {
 		}
 		say(strings.TrimSpace(fmt.Sprintf(intro, me) + codexChildNote() + conversation + "\n\n" + t.Text))
 	case "UserPromptSubmit":
-		if f := codexIdleFile(session); f != "" {
-			_ = os.Remove(f)
-		}
 		// The take first: what it hands is what must not run out of time.
+		// A busy not said (the time gone) is said at the first tool call.
 		t, _ := take("prompt")
 		say(t.Text)
-		_ = present(message.Busy)
+		if f := codexIdleFile(session); f != "" {
+			if present(message.Busy) == nil {
+				_ = os.Remove(f)
+			} else if os.MkdirAll(filepath.Dir(f), 0o700) == nil {
+				_ = os.WriteFile(f, nil, 0o600)
+			}
+		}
 	case "PostToolUse":
 		t, _ := take("tool")
 		say(t.Text)
@@ -244,6 +248,9 @@ func hookCodex(ctx context.Context, stdin io.Reader, stdout io.Writer) error {
 			_ = os.WriteFile(f, nil, 0o600)
 		}
 	case "SessionEnd":
+		if f := codexIdleFile(session); f != "" {
+			_ = os.Remove(f)
+		}
 		// A supervised harness ends at every turn's end and its pod goes
 		// on: the supervisor says when the session has no pod.
 		if os.Getenv("DISPATCHER_SUPERVISED") != "" {

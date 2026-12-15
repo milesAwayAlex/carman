@@ -393,7 +393,9 @@ the learned id to the record.
 
 Slice B2 built the headless rows (register, busy, the two deliveries,
 idle, the end; busy at `PostToolUse` once, at the first tool call after
-a `Stop` that said idle, which another hook's blocked `Stop` made go on) and tried them on Codex 0.177.4 against the stand-in
+a `Stop` that said idle, which another hook's blocked `Stop` made go on;
+a turn that goes on so with no tool call stays idle until its next
+`Stop`, which B3a's waking of idle sessions is to know) and tried them on Codex 0.177.4 against the stand-in
 (`check-trial-messages.sh`, Codex column): a message handed at
 `PostToolUse` is in the conversation as a developer message, and one
 handed by a blocked `Stop` as a user message of the same turn (Codex
