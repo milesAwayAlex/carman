@@ -692,7 +692,12 @@ func (c *command) harnessFlags() []string {
 		// A named agent has only the part of it its entry names.
 		l.messages = !named && c.getenv("DISPATCHER_URL") != "" && hasIdentity(c.getenv("DISPATCHER_IDENTITY"))
 		if l.messages {
-			allowed = append(allowed, "Bash(dispatcher *)")
+			// Its message commands alone, not the whole client: its run
+			// and slot run start other commands (as the managed hook holds
+			// it on Codex: ADR 0148, slice C4).
+			for _, sub := range []string{"peers", "send", "reply", "inbox", "message"} {
+				allowed = append(allowed, "Bash(dispatcher "+sub+")", "Bash(dispatcher "+sub+" *)")
+			}
 		}
 		for _, prefix := range l.commands {
 			allowed = append(allowed, "Bash("+prefix+" *)")

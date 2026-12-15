@@ -1159,7 +1159,8 @@ flag. What it names:
   a map's `run` and `commands` by their first words, and for messages
   `dispatcher peers`, `send`, `reply`, `inbox` and `message` (not the
   whole client, whose `run` and `slot run` start other commands; the
-  first harness allows `dispatcher *`, which is wider). A line is read
+  first harness, which allowed `dispatcher *` as ADR 0061 has it, is
+  narrowed to the same five here, in `cmem routine`'s allowed tools). A line is read
   both as bash and as dash (the model may name either as the shell), and
   every simple command in it must be named; a line with anything the
   shell works out (a variable but the home at a path's beginning, a

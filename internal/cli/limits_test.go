@@ -312,7 +312,7 @@ func TestAnAgentCanBeHeldToNamedToolsAndCommands(t *testing.T) {
 
 	// The dreamer's kind keeps the memory command and messages, as before.
 	flags, _ = flagsFor(map[string]string{"DISPATCHER_URL": "http://dispatcher:8379", "DISPATCHER_IDENTITY": identity})
-	if got := between(flags, "--allowedTools", "--append-system-prompt"); !slices.Equal(got, []string{"Bash(cmem *)", "Bash(dispatcher *)"}) {
+	if got := between(flags, "--allowedTools", "--append-system-prompt"); !slices.Equal(got, []string{"Bash(cmem *)", "Bash(dispatcher peers)", "Bash(dispatcher peers *)", "Bash(dispatcher send)", "Bash(dispatcher send *)", "Bash(dispatcher reply)", "Bash(dispatcher reply *)", "Bash(dispatcher inbox)", "Bash(dispatcher inbox *)", "Bash(dispatcher message)", "Bash(dispatcher message *)"}) {
 		t.Errorf("memory: allowed %q", got)
 	}
 	// It may write to agents that name it, and is told to cite entries by ID
