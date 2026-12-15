@@ -17,15 +17,19 @@ import (
 // its use was input 15281, of it 11392 cached, output 5; the meter
 // recorded unread=1 cut=1 input 19518 output 2551, its estimate.
 // testdata/codex-turn-closed.sse is that answer's stream: the events, in
-// the order and spacing the backend sends them, with the answer's words
-// and ids replaced.
+// the kinds and order of the Responses API over HTTP (codex-api
+// sse/responses.rs), with the turn's figures. The shapes log gives the
+// answer's headers and that it had no Content-Type; it does not keep
+// bytes, so the events' JSON is written as the API's, compact.
 const (
 	closedInput  = 15281
 	closedCached = 11392
 	closedOutput = 5
 	// recordedContentType is the answer's Content-Type as the meter's
-	// shapes log showed it.
-	recordedContentType = "text/event-stream"
+	// shapes log showed it (egress.model.shapes on devvm, 2026-12-15
+	// 12:12Z, the same turn again): none at all, so the meter held the
+	// stream as one JSON (stream=false, no events).
+	recordedContentType = ""
 )
 
 // closedPlan is the plan's backend answering a turn with the recorded
@@ -111,7 +115,7 @@ func TestR10M8CodexClosedAfterCompleted(t *testing.T) {
 		t.Fatal(err)
 	}
 	stream := string(recorded)
-	for _, ct := range []string{recordedContentType, "text/event-stream; charset=utf-8", "", "application/json"} {
+	for _, ct := range []string{recordedContentType, "text/event-stream; charset=utf-8", "application/json"} {
 		t.Run("content-type "+ct, func(t *testing.T) {
 			ledger := &Ledger{Idle: time.Minute, Longest: time.Hour}
 			front := codexFor(t, closedPlan(t, ct, stream), ledger, nil)
