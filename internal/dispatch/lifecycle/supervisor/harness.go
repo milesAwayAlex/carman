@@ -76,11 +76,17 @@ func (e *Exec) Setup(ctx context.Context) (SetUp, error) {
 }
 
 // notInstalled are the plugins, and the marketplaces, that agent_setup
-// said it could not install (agent-env), in the words it said them.
+// said it could not install (agent-env), in the words it said them; and
+// each settings file of the harness's it said did not load, without which
+// the harness runs with none of its hooks (agent_harness_check).
 func notInstalled(said string) []string {
 	var out []string
 	for _, line := range strings.Split(said, "\n") {
 		line = strings.TrimSpace(line)
+		if p, ok := strings.CutPrefix(line, "agent: the harness's settings did not load, so it runs without their hooks and permission rules: "); ok {
+			out = append(out, "the harness's settings, "+p+" (it runs without their hooks)")
+			continue
+		}
 		if p, ok := strings.CutPrefix(line, "agent: the plugin marketplace "); ok {
 			if m, ok := strings.CutSuffix(p, " could not be added"); ok {
 				out = append(out, "marketplace "+m)

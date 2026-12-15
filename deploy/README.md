@@ -133,7 +133,17 @@ setting in the values:
   installs the harness when it starts, with its vendor's installer and from
   its stable channel (`HARNESS_CHANNEL` in an agent's `env` names another),
   and the published agent image carries no copy of it, which is not this
-  project's to hand out.
+  project's to hand out. The harness's own settings are told the channel
+  only where it is one they take (stable, latest; else stable): a settings
+  file with any other does not load, and the harness then runs with none
+  of its hooks or permission rules, saying so nowhere in a headless run
+  (2026-12-15). An image that carries a copy bounds the install
+  (`AGENT_HARNESS_INSTALL_SECONDS`, 120 by default) and falls back on the
+  copy; 0 is no install tried, the copy at once, for a line out too slow
+  to install on. Each start asks the harness's doctor whether its settings
+  loaded and says each file that did not (`agent: the harness's settings
+  did not load ...`), which a session's pod puts on its record with what
+  set-up could not install.
 - **The warm image in a cloud registry** (ADR 0041). The job pushes to a
   repository of the cloud's private artifact registry with the pod's own
   identity, through the proxy, and the nodes pull from it with theirs. For

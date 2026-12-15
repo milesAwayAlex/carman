@@ -267,6 +267,30 @@ func TestR6_ExecSaysWhatSetUpCouldNotInstall(t *testing.T) {
 	}
 }
 
+// R2 (ADR 0045), R10: a settings file of the harness's that agent_setup
+// said did not load is on what set-up could not put in place, so that the
+// pod's record says its session runs without its hooks: no message
+// between its tool calls, shown idle while its turn runs (2026-12-15).
+func TestR2_ExecSaysTheHarnessSettingsDidNotLoad(t *testing.T) {
+	bin := t.TempDir()
+	os.WriteFile(filepath.Join(bin, "claude"), []byte("#!/bin/sh\necho '2.1.323 (Claude Code)'\n"), 0o755)
+	os.WriteFile(filepath.Join(bin, "cmem"), []byte("#!/bin/sh\necho \"--permission-mode auto\"\n"), 0o755)
+	agentEnv := filepath.Join(bin, "agent-env")
+	os.WriteFile(agentEnv, []byte("PATH="+bin+":$PATH\nagent_setup() {\n"+
+		"  echo \"agent: the harness's settings did not load, so it runs without their hooks and permission rules: /home/agent/.claude/settings.json › autoUpdatesChannel: Invalid value\" >&2\n"+
+		"  echo 'agent: the plugin tracker@example could not be installed; the agent goes on without it' >&2\n}\n"), 0o644)
+	var out lockedBuilder
+	e := &Exec{AgentEnv: agentEnv, Dir: t.TempDir(), Out: &out}
+	set, err := e.Setup(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"the harness's settings, /home/agent/.claude/settings.json › autoUpdatesChannel: Invalid value (it runs without their hooks)", "tracker@example"}
+	if !slices.Equal(set.Missing, want) {
+		t.Errorf("missing %q, want %q", set.Missing, want)
+	}
+}
+
 // R6 (ADR 0118, review C6): with no log, set-up's output is discarded.
 func TestR6_ExecSetupWithNoLog(t *testing.T) {
 	bin := t.TempDir()

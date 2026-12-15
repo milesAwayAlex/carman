@@ -133,6 +133,23 @@ if json.dumps(state, sort_keys=True) != before:
 PY
 }
 
+# Whether the harness loads its settings: a file it does not load is not
+# in effect at all, hooks and permission rules alike, and a headless run
+# (claude -p) passes over it in silence; its sessions in an agent's pod then
+# hear no message between their tool calls and are shown idle while their
+# turn runs (seen 2026-12-15). The harness's doctor names each such file and
+# why, in a moment and with no model; said here, set-up's words carry it to
+# the session's record (a supervised pod's set-up reads them). A doctor that
+# says it otherwise, or not at all, makes this say nothing.
+agent_harness_check() {
+    command -v claude >/dev/null 2>&1 || return 0
+    timeout -k 5 15 claude doctor </dev/null 2>/dev/null |
+        awk '/^Invalid settings/ {on = 1; next} on && /^- / {sub(/^- /, ""); print; next} on && !/^ / {on = 0}' |
+        while IFS= read -r bad; do
+            echo "agent: the harness's settings did not load, so it runs without their hooks and permission rules: $bad" >&2
+        done
+}
+
 # The harness's settings in the home: the image's hooks and allow rules
 # beside what the user has set. ARG: the harness was linked from the image.
 agent_harness_settings() {  # [FROM-IMAGE]
@@ -155,7 +172,17 @@ try:
 except Exception:
     settings = {}
 ours = json.load(open(os.environ.get("AGENT_SETTINGS", "/usr/local/lib/agent-settings.json")))
-settings["autoUpdatesChannel"] = os.environ.get("HARNESS_CHANNEL") or "stable"
+# The channel the harness's own updater follows. Its settings take only
+# its own channels, and a settings file with any other value does not load
+# at all: no hooks, no permission rules, and claude -p says nothing of it
+# (seen 2026-12-15 on 2.1.323 with HARNESS_CHANNEL=image-copy: no session
+# in an agent's pod heard a message between its tool calls). The installer
+# takes more (a version), which stays the installer's alone.
+channel = os.environ.get("HARNESS_CHANNEL") or "stable"
+if channel not in ("stable", "latest"):
+    print("agent: HARNESS_CHANNEL=%s is not a channel the harness's settings take (stable, latest); they say stable" % channel, file=sys.stderr)
+    channel = "stable"
+settings["autoUpdatesChannel"] = channel
 settings.setdefault("env", {}).update(ours.get("env", {}))
 # The installation's permission rules (AGENT_PERMISSIONS, JSON: allow and
 # deny, each a list of the harness's rules; ADR 0126), beside
@@ -421,6 +448,43 @@ agent_codex_home() {
         { echo "agent: Codex's home could not be laid out; a start on Codex goes without its configuration" >&2; return 1; }
 }
 
+# The harness installed in the home by its vendor's installer, where there
+# is none there yet (agent_setup says why it is installed so). Where the
+# image carries a copy to fall back on, the install is bounded
+# (AGENT_HARNESS_INSTALL_SECONDS, 120 by default): on a line too slow
+# for it, the installer would hold the pod's start for as long as its
+# download takes, and a standing pod would open no session until then.
+# Seen 2026-12-15, at a few KB/s: a new home's install never finished.
+# Past the bound, the image's copy. With no copy, it is waited for.
+# A bound of 0 is no try at all: the image's copy at once, where there
+# is one (the way to say "the line out is too slow", not a channel the
+# installer refuses, which the harness's settings would refuse too).
+agent_harness_install() {
+    [ ! -x "$HOME/.local/bin/claude" ] || return 0
+    harness_channel="${HARNESS_CHANNEL:-stable}"
+    harness_copy="$(command -v claude || true)"
+    harness_bound=""
+    [ -z "$harness_copy" ] || harness_bound="${AGENT_HARNESS_INSTALL_SECONDS:-120}"
+    # shellcheck disable=SC2016 # $1 is the inner shell's
+    if [ "$harness_bound" = 0 ]; then
+        echo "agent: the harness is not installed here (AGENT_HARNESS_INSTALL_SECONDS=0); using the image's copy, $("$harness_copy" --version | cut -d' ' -f1)" >&2
+    elif ${harness_bound:+timeout -k 10 "$harness_bound"} sh -c 'curl -fsSL https://claude.ai/install.sh | bash -s "$1"' sh "$harness_channel" >/tmp/harness-install.log 2>&1 &&
+        harness_version="$("$HOME/.local/bin/claude" --version 2>/dev/null | cut -d' ' -f1)" && [ -n "$harness_version" ]; then
+        echo "agent: harness $harness_version, $harness_channel channel"
+    elif [ -n "$harness_copy" ]; then
+        # What an install cut short left, in a home that may outlive the
+        # pod: its download, and a harness that does not run, which the
+        # PATH would put before the image's and the next start would
+        # take for installed.
+        rm -rf "$HOME/.claude/downloads"
+        "$HOME/.local/bin/claude" --version >/dev/null 2>&1 || rm -f "$HOME/.local/bin/claude"
+        echo "agent: the harness's installer could not be reached or did not finish within ${harness_bound}s; using the image's copy, $("$harness_copy" --version | cut -d' ' -f1)" >&2
+    else
+        echo "agent: the harness could not be installed: $(tail -c 300 /tmp/harness-install.log | tr '\n' ' ')" >&2
+        return 1
+    fi
+}
+
 agent_setup() {
     # A pod just made is not known to the cluster's network at once, and
     # what it asks first is refused: wait here, once, until the dispatcher,
@@ -480,34 +544,7 @@ agent_setup() {
             echo "agent: the image's harness $v does not run; installing it" >&2
         fi
     fi
-    # Where the image carries a copy to fall back on, the install is bounded
-    # (AGENT_HARNESS_INSTALL_SECONDS, 120 by default): on a line too slow
-    # for it, the installer would hold the pod's start for as long as its
-    # download takes, and a standing pod would open no session until then.
-    # Seen 2026-12-15, at a few KB/s: a new home's install never finished.
-    # Past the bound, the image's copy. With no copy, it is waited for.
-    if [ ! -x "$HOME/.local/bin/claude" ]; then
-        harness_channel="${HARNESS_CHANNEL:-stable}"
-        harness_copy="$(command -v claude || true)"
-        harness_bound=""
-        [ -z "$harness_copy" ] || harness_bound="${AGENT_HARNESS_INSTALL_SECONDS:-120}"
-        # shellcheck disable=SC2016 # $1 is the inner shell's
-        if ${harness_bound:+timeout -k 10 "$harness_bound"} sh -c 'curl -fsSL https://claude.ai/install.sh | bash -s "$1"' sh "$harness_channel" >/tmp/harness-install.log 2>&1 &&
-            harness_version="$("$HOME/.local/bin/claude" --version 2>/dev/null | cut -d' ' -f1)" && [ -n "$harness_version" ]; then
-            echo "agent: harness $harness_version, $harness_channel channel"
-        elif [ -n "$harness_copy" ]; then
-            # What an install cut short left, in a home that may outlive the
-            # pod: its download, and a harness that does not run, which the
-            # PATH would put before the image's and the next start would
-            # take for installed.
-            rm -rf "$HOME/.claude/downloads"
-            "$HOME/.local/bin/claude" --version >/dev/null 2>&1 || rm -f "$HOME/.local/bin/claude"
-            echo "agent: the harness's installer could not be reached or did not finish within ${harness_bound}s; using the image's copy, $("$harness_copy" --version | cut -d' ' -f1)" >&2
-        else
-            echo "agent: the harness could not be installed: $(tail -c 300 /tmp/harness-install.log | tr '\n' ' ')" >&2
-            return 1
-        fi
-    fi
+    agent_harness_install || return 1
     # The harness's settings for whoever starts it here: the memory hook (the
     # index when a session starts, a flashback where a memory is likely to
     # matter), and how it treats what it is about to do. They go in the user's
@@ -526,6 +563,7 @@ agent_setup() {
     agent_harness_records
     agent_harness_settings "$harness_from_image"
     agent_harness_state
+    agent_harness_check
     # The installation's skills, where it gives this agent any.
     agent_skills
     # Codex's home, for a start on a Codex tier (ADR 0148).

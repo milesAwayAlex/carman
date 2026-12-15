@@ -468,6 +468,63 @@ the user's" ] && [ "$(readlink "$home/.claude/skills/telling")" = "$home/tree/te
             { echo "agent_harness_records does not leave the record of a harness that runs, or does not remove another's that names its process id: $said; left: $(ls "$home/.claude/sessions")" >&2; rm -rf "$home"; exit 1; }
     fi
     rm -rf "$home"
+    # R2 (ADR 0045): the harness's settings name only a channel they take:
+    # with any other, the whole file does not load, hooks and permission
+    # rules alike, and claude -p says nothing of it (2026-12-15, 2.1.323:
+    # HARNESS_CHANNEL=image-copy, and no session in an agent's pod heard a
+    # message between its tool calls or was shown busy). The installer's
+    # channel stays as given.
+    for case in ":stable" "stable:stable" "latest:latest" "image-copy:stable" "2.1.345:stable"; do
+        given="${case%%:*}" want="${case#*:}"
+        home="$(mktemp -d)" && mkdir "$home/.claude"
+        HOME="$home" HARNESS_CHANNEL="$given" AGENT_SETTINGS=deploy/agent/settings.json sh -c '. deploy/agent/agent-env && agent_harness_settings' </dev/null 2>"$home/err"
+        got="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["autoUpdatesChannel"])' "$home/.claude/settings.json")"
+        said=""
+        [ -z "$given" ] || [ "$given" = "$want" ] || said="agent: HARNESS_CHANNEL=$given is not a channel the harness's settings take (stable, latest); they say stable"
+        [ "$got" = "$want" ] && [ "$(cat "$home/err")" = "$said" ] ||
+            { echo "agent_harness_settings: with HARNESS_CHANNEL=$given the settings' channel is '$got', not '$want', and it said '$(cat "$home/err")'" >&2; rm -rf "$home"; exit 1; }
+        rm -rf "$home"
+    done
+    # R2, R10: a settings file the harness does not load is said at the
+    # start, each with why, as the harness's doctor names it; a doctor that
+    # names none, or no harness, says nothing. agent_setup asks once the
+    # settings are written.
+    home="$(mktemp -d)" && mkdir "$home/bin"
+    printf '#!/bin/sh\n[ "$1" = doctor ] || exit 1\ncat "%s/doctor"\n' "$home" > "$home/bin/claude" && chmod +x "$home/bin/claude"
+    printf '%s\n' 'Claude Code doctor' '' 'Invalid settings' \
+        '- /h/.claude/settings.json › autoUpdatesChannel: Invalid value. Expected one of: "latest", "stable", "rc"' \
+        '  Suggested fix: Valid values: "latest", "stable", "rc"' '- /w/.claude/settings.json › hooks: Expected object' '' \
+        'Remote Control' '- Not signed in to claude.ai' > "$home/doctor"
+    said="$(PATH="$home/bin:$PATH" sh -c '. deploy/agent/agent-env && agent_harness_check' 2>&1)"
+    bad="agent: the harness's settings did not load, so it runs without their hooks and permission rules:"
+    [ "$said" = "$bad /h/.claude/settings.json › autoUpdatesChannel: Invalid value. Expected one of: \"latest\", \"stable\", \"rc\"
+$bad /w/.claude/settings.json › hooks: Expected object" ] ||
+        { echo "agent_harness_check does not say each settings file the harness's doctor says did not load: $said" >&2; rm -rf "$home"; exit 1; }
+    printf '%s\n' 'Claude Code doctor' '' 'Remote Control' '- Not signed in to claude.ai' > "$home/doctor"
+    [ -z "$(PATH="$home/bin:$PATH" sh -c '. deploy/agent/agent-env && agent_harness_check' 2>&1)" ] &&
+        [ -z "$(PATH="/usr/bin:/bin" sh -c '. deploy/agent/agent-env && agent_harness_check' 2>&1)" ] ||
+        { echo "agent_harness_check speaks where the doctor names no settings file, or where there is no harness" >&2; rm -rf "$home"; exit 1; }
+    [ "$(grep -n -e '^    agent_harness_settings ' -e '^    agent_harness_check$' deploy/agent/agent-env | cut -d: -f2 | tr -d ' \n')" = 'agent_harness_settings"$harness_from_image"agent_harness_check' ] ||
+        { echo "agent_setup does not ask whether the harness loads its settings once they are written" >&2; rm -rf "$home"; exit 1; }
+    rm -rf "$home"
+    # R2: AGENT_HARNESS_INSTALL_SECONDS=0 where the image has a copy is no
+    # install tried, that copy at once (the way to say the line out is too
+    # slow; a channel the installer refuses, the settings refuse too). A
+    # bound otherwise is tried, then the copy; with no copy, 0 is no bound.
+    home="$(mktemp -d)" && mkdir "$home/bin" "$home/none"
+    printf '#!/bin/sh\necho "2.1.323 (Claude Code)"\n' > "$home/bin/claude"
+    printf '#!/bin/sh\necho tried >> "%s/tried"; exit 7\n' "$home" > "$home/bin/curl"; cp "$home/bin/curl" "$home/none/curl"; chmod +x "$home/bin/"* "$home/none/curl"
+    said="$(HOME="$home" PATH="$home/bin:/usr/bin:/bin" AGENT_HARNESS_INSTALL_SECONDS=0 sh -c '. deploy/agent/agent-env && agent_harness_install' 2>&1)"
+    [ "$said" = "agent: the harness is not installed here (AGENT_HARNESS_INSTALL_SECONDS=0); using the image's copy, 2.1.323" ] && [ ! -e "$home/tried" ] ||
+        { echo "with AGENT_HARNESS_INSTALL_SECONDS=0 and a copy in the image, agent_harness_install tries the installer or does not say the copy: $said" >&2; rm -rf "$home"; exit 1; }
+    said="$(HOME="$home" PATH="$home/bin:/usr/bin:/bin" AGENT_HARNESS_INSTALL_SECONDS=5 sh -c '. deploy/agent/agent-env && agent_harness_install' 2>&1)"
+    [ "$said" = "agent: the harness's installer could not be reached or did not finish within 5s; using the image's copy, 2.1.323" ] && [ "$(cat "$home/tried")" = tried ] ||
+        { echo "with a bound, agent_harness_install does not try the installer before the image's copy: $said" >&2; rm -rf "$home"; exit 1; }
+    rm "$home/tried"
+    HOME="$home" PATH="$home/none:/usr/bin:/bin" AGENT_HARNESS_INSTALL_SECONDS=0 sh -c '. deploy/agent/agent-env && agent_harness_install' >/dev/null 2>&1 &&
+        { echo "with no copy in the image and nothing installed, agent_harness_install succeeds" >&2; rm -rf "$home"; exit 1; }
+    [ "$(cat "$home/tried")" = tried ] || { echo "with no copy in the image, AGENT_HARNESS_INSTALL_SECONDS=0 keeps the installer from being tried" >&2; rm -rf "$home"; exit 1; }
+    rm -rf "$home"
 else
     skip "the harness's first start and settings (agent_harness_state, agent_harness_settings): no python3"
 fi
