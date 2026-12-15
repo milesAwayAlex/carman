@@ -1717,8 +1717,11 @@ harnesses in one trial). What it settled on the way, each reversible:
   sending work to an else that is itself broken but not refusing; any
   refusal past the next wake moves, however near its reset; the first
   provider's refusal is read from the latest readings the log keeps per
-  account; and a session's start judged on the first provider is judged
-  on its class's ladder's model.
+  account; a session's start judged on the first provider is judged on
+  its class's ladder's model; Revive's tries count wakes for lost
+  messages too, so a session so woken may be escalated before its fourth
+  cut; and a move to an else with no room ends the live session for a
+  hand-over that waits for room there (the owner is told so).
 - **Back** is by hand, as decision 12 says: when the refusal ends, a moved
   task stays on the else and new work goes to its own tier again.
 

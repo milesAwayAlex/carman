@@ -182,6 +182,12 @@ func (r *Runner) FallBack(ctx context.Context) (int, error) {
 		// storage, or none (its start failed and the task was escalated).
 		outcome := ""
 		switch k := len(moved.Sessions); {
+		case moved.State != records.Open && moved.State != records.Waiting:
+			// Its next session did not start: escalated (review of slice
+			// C8, F2).
+			r.tellOwner(ctx, fmt.Sprintf("The dispatcher moved task %s (%s) from tier %s to %s, its else (ADR 0148), and no session started there: the task is %s%s. Why it moved: %s.",
+				t.ID, clip(t.Title, 80), tier, other, moved.State, waitsOf(moved), why))
+			continue
 		case k > 0 && moved.Sessions[k-1] != s.ID:
 			n++
 			outcome = ", session " + short(moved.Sessions[k-1])
@@ -223,11 +229,16 @@ func cutOut(s Session) bool {
 // long, a request the API found bad, a credential refused: a 4xx), not a
 // rate or limit refused (429: the meter's switch and the owner's are for
 // those, and the refusal reading), and not the platform's own refusal (the
-// egress proxy's words, its 402, Codex's inference_hook_denied): the
+// egress proxy's words, its 402 and its 502 for a credential it has not,
+// Codex's inference_hook_denied; its 502 for an API it could not reach is
+// a cut): the
 // first harness's "API Error: STATUS" and Codex's code, as the supervisor
 // puts it in brackets after its words (review of slice C8, A1 and M2).
 func providerCut(words string) bool {
-	return !strings.Contains(words, "the egress proxy refuses") && providerSide.MatchString(words)
+	if strings.Contains(words, "the egress proxy ") && !strings.Contains(words, "the egress proxy could not reach the model's API") {
+		return false
+	}
+	return providerSide.MatchString(words)
 }
 
 var providerSide = regexp.MustCompile(`^\s*API Error(: (5[0-9][0-9]|408)\b|: (Connection error|Request timed out|terminated|Overloaded))|\((http_connection_failed|response_stream_connection_failed|response_stream_disconnected|internal_server_error|server_overloaded|response_too_many_failed_attempts)\)`)

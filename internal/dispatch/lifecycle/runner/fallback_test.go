@@ -184,6 +184,8 @@ func TestM8AACutIsTheProvidersNotTheTasks(t *testing.T) {
 		"API Error: 402 the egress proxy refuses this call to the model: budget": false,
 		"API Error: 503 the egress proxy refuses this call to the model: down":   false,
 		"(The turn failed: denied) (inference_hook_denied)":                      false,
+		"API Error: 502 the egress proxy has no credential for the model":        false,
+		"API Error: 502 the egress proxy could not reach the model's API":        true,
 		"(The turn failed: too long) (context_window_exceeded)":                  false,
 	} {
 		s := Session{TurnCut: true, TurnCuts: Retries + 1, Retries: Retries, TurnFailed: time.Unix(10, 0), RetriedAt: time.Unix(5, 0), TurnError: words}
@@ -193,5 +195,36 @@ func TestM8AACutIsTheProvidersNotTheTasks(t *testing.T) {
 		if s.TurnCuts = Retries; cutOut(s) {
 			t.Errorf("%q: cut out after %d cuts", words, Retries)
 		}
+	}
+}
+
+// M8 (slice C8, review F1): a task Revive escalated after four cuts, its
+// else refusing then, starts its count of cuts again: the owner who sets it
+// open gives it its tries again, and one more cut does not move it.
+func TestM8AnEscalationStartsTheCutsAgain(t *testing.T) {
+	h := newFalling(t)
+	ctx := context.Background()
+	h.refused["work-codex"] = Refusal{Until: h.now.Add(time.Hour), Why: "Codex's plan refuses"}
+	cut := h.task(t, "cut").Sessions[0]
+	h.failed(t, cut, "p1", "API Error: 529 overloaded", true)
+	for _, wait := range []time.Duration{2 * time.Minute, 8 * time.Minute, 32 * time.Minute} {
+		h.revive(t, wait)
+		h.pod("p1", cut)
+		h.report(t, "p1", Report{Session: cut, Kind: KindTurn})
+		h.report(t, "p1", Report{Session: cut, Kind: KindIdle, Failed: true, Reason: "API Error: 529 overloaded", Cut: true})
+		h.report(t, "p1", Report{Session: cut, Kind: KindHot})
+	}
+	if s, _, _ := h.records.Session(ctx, cut); s.TurnCuts != Retries+1 {
+		t.Fatalf("cuts %d; want %d", s.TurnCuts, Retries+1)
+	}
+	if n := h.fallBack(t, time.Minute); n != 0 {
+		t.Fatal("moved to an else that refuses")
+	}
+	h.revive(t, 32*time.Minute)
+	if len(h.escalated) != 1 {
+		t.Fatalf("escalated %v", h.escalated)
+	}
+	if s, _, _ := h.records.Session(ctx, cut); s.TurnCuts != 0 {
+		t.Fatalf("an escalation left %d cuts", s.TurnCuts)
 	}
 }

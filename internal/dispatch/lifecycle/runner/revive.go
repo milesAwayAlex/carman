@@ -517,9 +517,10 @@ func (r *Runner) escalate(ctx context.Context, t Task, s Session, why string) er
 		return errors.New("the runner has no way to escalate a task")
 	}
 	if s.ID != "" {
-		// The owner who sets it open again gives it its tries again.
+		// The owner who sets it open again gives it its tries again, and
+		// the fallback by rule its count of cuts (review of slice C8, F1).
 		if _, err := r.Records.SessionEvent(ctx, s.ID, "revive.escalated", map[string]any{"why": why},
-			func(x *Session) error { x.Retries, x.RetriedAt = 0, r.now(); return nil }); err != nil {
+			func(x *Session) error { x.Retries, x.RetriedAt, x.TurnCuts = 0, r.now(), 0; return nil }); err != nil {
 			return err
 		}
 	}
