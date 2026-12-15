@@ -431,7 +431,7 @@ func TestN2_ATurnCutByThePodsEndIsResumed(t *testing.T) {
 	h.pod("p2", old)
 	h.report(t, "p2", Report{Session: old, Kind: KindPod, Lifecycle: Start, Harness: "2.1.332"})
 	h.report(t, "p2", Report{Session: old, Kind: KindTurn})
-	if _, err := h.records.Handover(ctx, message.Caller{Agent: "builder", Pod: "p2"}, old, other.ID, "Done: A. Left: B."); err != nil {
+	if _, err := h.records.Handover(ctx, message.Caller{Agent: "builder", Pod: "p2"}, old, other.ID, "Done: A. Left: B.", ""); err != nil {
 		t.Fatal(err)
 	}
 	h.report(t, "p2", Report{Session: old, Kind: KindIdle, Failed: true, Reason: "its pod was ended during the turn"})
@@ -501,7 +501,7 @@ func TestN3_AHandedOverSessionsPodIsEnded(t *testing.T) {
 		h.pod(pod, old)
 		h.report(t, pod, Report{Session: old, Kind: KindPod, Lifecycle: Start, Harness: "2.1.332"})
 		h.report(t, pod, Report{Session: old, Kind: KindTurn})
-		task, err := h.records.Handover(ctx, message.Caller{Agent: "builder", Pod: pod}, old, task.ID, "Done: A. Left: B.")
+		task, err := h.records.Handover(ctx, message.Caller{Agent: "builder", Pod: pod}, old, task.ID, "Done: A. Left: B.", "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -548,7 +548,7 @@ func TestN3_AFinishByItsOwnSessionEndsItsPredecessorsPod(t *testing.T) {
 	h.pod("p1", old)
 	h.report(t, "p1", Report{Session: old, Kind: KindPod, Lifecycle: Start, Harness: "2.1.332"})
 	h.report(t, "p1", Report{Session: old, Kind: KindTurn})
-	task, err := h.records.Handover(ctx, message.Caller{Agent: "builder", Pod: "p1"}, old, task.ID, "Done: A. Left: B.")
+	task, err := h.records.Handover(ctx, message.Caller{Agent: "builder", Pod: "p1"}, old, task.ID, "Done: A. Left: B.", "")
 	if err != nil {
 		t.Fatal(err)
 	}

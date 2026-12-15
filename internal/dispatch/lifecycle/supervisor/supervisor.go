@@ -13,6 +13,7 @@
 package supervisor
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"io"
@@ -940,6 +941,8 @@ func (s *Supervisor) prompt(first bool, msgs message.Taken) string {
 				fmt.Fprintf(&b, "You are a session of agent %s, continuing task %s after the session before you handed it over.\n\n", os.Getenv("AGENT_NAME"), t.ID)
 			}
 			fmt.Fprintf(&b, "%s\n\n", records.ConversationWords(t))
+		case handed && h.Why == records.ByMove:
+			fmt.Fprintf(&b, "You are a session of agent %s, continuing task %s: the platform moved it to this session, on harness %s, from the session before, which could not hand it over.\n\n", os.Getenv("AGENT_NAME"), t.ID, s.kind())
 		case handed:
 			fmt.Fprintf(&b, "You are a session of agent %s, continuing task %s after the session before you handed it over.\n\n", os.Getenv("AGENT_NAME"), t.ID)
 		default:
@@ -985,6 +988,9 @@ func (s *Supervisor) prompt(first bool, msgs message.Taken) string {
 		}
 		if handed && !followUp {
 			fmt.Fprintf(&b, "\n%s", handoverWords(t, h))
+			if w := madeWords(context.Background(), s.Dir, t, h); w != "" {
+				fmt.Fprintf(&b, "\n%s", w)
+			}
 			if w := historyWords(s.Dir, t, s.Session); w != "" {
 				fmt.Fprintf(&b, "\n%s", w)
 			}
@@ -1042,8 +1048,20 @@ func handoverTo(t runner.Task, session string) (records.Handover, bool) {
 // handoverWords is how a session is given the hand-over it starts with.
 func handoverWords(t runner.Task, h records.Handover) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "You take this task over from session %s, which handed it over (%s); you are session %d of it. Its hand-over, written by %s at %s:\n\n%s\n\n",
-		h.From, h.Why, slices.Index(t.Sessions, h.To)+1, h.By, h.At.UTC().Format(time.RFC3339), strings.TrimSpace(h.Text))
+	if h.Why == records.ByMove {
+		fmt.Fprintf(&b, "You take this task over from session %s, which the platform moved it from; you are session %d of it. The hand-over is the platform's, made at the word of %s at %s:\n\n%s\n\n",
+			h.From, slices.Index(t.Sessions, h.To)+1, h.By, h.At.UTC().Format(time.RFC3339), strings.TrimSpace(h.Text))
+	} else {
+		fmt.Fprintf(&b, "You take this task over from session %s, which handed it over (%s); you are session %d of it. Its hand-over, written by %s at %s:\n\n%s\n\n",
+			h.From, h.Why, slices.Index(t.Sessions, h.To)+1, h.By, h.At.UTC().Format(time.RFC3339), strings.TrimSpace(h.Text))
+	}
+	if h.Tier != "" {
+		fmt.Fprintf(&b, "You run on tier %s (harness %s, model %s), which the hand-over named.", h.Tier, cmp.Or(h.Harness, string(harness.Claude)), h.Model)
+		if h.Before != "" && h.Before != cmp.Or(h.Harness, string(harness.Claude)) {
+			fmt.Fprintf(&b, " The session before ran on harness %s: its conversation is not continued here, and what it knew is what the hand-over says and what its files hold.", h.Before)
+		}
+		b.WriteString("\n")
+	}
 	if h.Volume != "" {
 		b.WriteString("Its volume is yours: /session/work is as it left it, and its conversation is on it (where, below).\n")
 	} else if h.FromCopy != "" {

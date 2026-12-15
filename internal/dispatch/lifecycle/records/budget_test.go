@@ -155,7 +155,7 @@ func TestR7AnAncestorsBudgetHoldsItsWholeTree(t *testing.T) {
 		if ss.HandoverAsked == nil || ss.HandoverAsked.Over != root.ID {
 			t.Fatalf("task %s's session was asked %+v", id, ss.HandoverAsked)
 		}
-		tk = must[Task](t)(s.Handover(ctx, pa, ss.ID, tk.ID, "Done: some. Left: the rest."))
+		tk = must[Task](t)(s.Handover(ctx, pa, ss.ID, tk.ID, "Done: some. Left: the rest.", ""))
 		if tk.State != Escalated || !strings.Contains(tk.Waits, "dispatcher task extend "+root.ID+" ") {
 			t.Fatalf("task %s after its hand-over: %s %q", id, tk.State, tk.Waits)
 		}
@@ -296,7 +296,7 @@ func TestR7HandOversOfATaskAreCapped(t *testing.T) {
 	tk := top(t, s, owner, "endless")
 	handover := func() Task {
 		t.Helper()
-		return must[Task](t)(s.Handover(ctx, pa, latest(tk), tk.ID, "Done: a part. Left: more."))
+		return must[Task](t)(s.Handover(ctx, pa, latest(tk), tk.ID, "Done: a part. Left: more.", ""))
 	}
 	for i := 0; i < 2; i++ {
 		if tk = handover(); tk.State != Open || len(tk.Sessions) != i+2 {
@@ -334,7 +334,7 @@ func handAll(t *testing.T, s *Service, ids ...string) {
 	t.Helper()
 	for _, id := range ids {
 		tk, ss := latestOf(t, s, id)
-		must[Task](t)(s.Handover(context.Background(), agent("platform"), ss.ID, tk.ID, "Done: some. Left: the rest."))
+		must[Task](t)(s.Handover(context.Background(), agent("platform"), ss.ID, tk.ID, "Done: some. Left: the rest.", ""))
 	}
 }
 
@@ -477,7 +477,7 @@ func TestR7AHandOverReadsTheLimitAgain(t *testing.T) {
 	if x, _, _ := s.Session(ctx, as.ID); x.HandoverAsked != nil || !x.Ended.IsZero() {
 		t.Fatalf("a: asked %+v ended %v", x.HandoverAsked, x.Ended)
 	}
-	b = must[Task](t)(s.Handover(ctx, agent("platform"), bs.ID, b.ID, "Done: all I could."))
+	b = must[Task](t)(s.Handover(ctx, agent("platform"), bs.ID, b.ID, "Done: all I could.", ""))
 	if b.State != Open || len(b.Sessions) != 2 || b.Handovers[0].Why != ByOwn {
 		t.Fatalf("b: %s, sessions %d, %+v", b.State, len(b.Sessions), b.Handovers)
 	}

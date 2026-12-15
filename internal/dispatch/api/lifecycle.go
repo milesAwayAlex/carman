@@ -30,8 +30,8 @@ func lifecycleErr(err error) error {
 
 // TaskChange is an act on a lifecycle task.
 type TaskChange struct {
-	// Action: finish, cancel, settle, progress, state, handover, extend
-	// or ask.
+	// Action: finish, cancel, settle, progress, state, handover, move,
+	// extend or ask.
 	Action  string `json:"action"`
 	Session string `json:"session,omitempty"`
 	// State: of finish, done or failed; of state, open, waiting or
@@ -40,8 +40,12 @@ type TaskChange struct {
 	// How a child is settled: collect, cancel or hand.
 	How string `json:"how,omitempty"`
 	// Words: why it is cancelled, what it waits on, its
-	// progress line, a note on settling, a hand-over.
-	Words  string          `json:"words,omitempty"`
+	// progress line, a note on settling, a hand-over, why it is moved.
+	Words string `json:"words,omitempty"`
+	// Tier: of handover, the tier the next session starts on (empty: the
+	// one before's); of move, the tier it is moved to (ADR 0148,
+	// decision 12).
+	Tier   string          `json:"tier,omitempty"`
 	Result *records.Result `json:"result,omitempty"`
 	// Of extend and ask: the new budget (weighted tokens) and deadline.
 	Budget   int64     `json:"budget,omitempty"`
@@ -197,7 +201,9 @@ func (s *Server) lifecycleChange(_ http.ResponseWriter, r *http.Request, _ Role)
 	case "state":
 		out, err = l.SetState(ctx, c, ch.Session, id, ch.State, ch.Words)
 	case "handover":
-		out, err = l.Handover(ctx, c, ch.Session, id, ch.Words)
+		out, err = l.Handover(ctx, c, ch.Session, id, ch.Words, ch.Tier)
+	case "move":
+		out, err = l.Move(ctx, c, ch.Session, id, ch.Tier, ch.Words)
 	case "extend":
 		out, err = l.Grant(ctx, c, ch.Session, id, records.More{Budget: ch.Budget, Deadline: ch.Deadline, Children: ch.Children, Hard: ch.Hard})
 		if h := (*records.Held)(nil); errors.As(err, &h) {
@@ -212,7 +218,7 @@ func (s *Server) lifecycleChange(_ http.ResponseWriter, r *http.Request, _ Role)
 	case "reopen":
 		return nil, fmt.Errorf("%w: a finished task is not reopened (ADR 0101): a message to its session is a follow-up, answered with the task left finished; new work is a new task that follows it (task create --follows %s)", errBadRequest, id)
 	default:
-		return nil, fmt.Errorf("%w: an action on a task is finish, cancel, settle, progress, state, handover, extend or ask", errBadRequest)
+		return nil, fmt.Errorf("%w: an action on a task is finish, cancel, settle, progress, state, handover, move, extend or ask", errBadRequest)
 	}
 	return out, lifecycleErr(err)
 }

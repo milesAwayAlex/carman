@@ -1470,7 +1470,7 @@ func (s *Service) FinishOwn(ctx context.Context, session, state string, r Result
 			text = text[:30<<10] + "\n\n(cut here: the rest is in the session's /session/routine.log)"
 		}
 		text = "The routine's run ended after it was asked to hand over at its task's limit, without a hand-over of its own; what it said:\n\n" + text
-		held, err := s.handOver(ctx, actor{who: "dispatcher", owns: true}, ss.Task, session, text, false)
+		held, err := s.handOver(ctx, actor{who: "dispatcher", owns: true}, ss.Task, session, text, false, nil)
 		if !errors.Is(err, errWithdrawn) {
 			return held, err
 		}
@@ -1571,6 +1571,10 @@ func (s *Service) Progress(ctx context.Context, c message.Caller, session, id, l
 			return "", nil, fmt.Errorf("%w: task %s is %s", ErrInvalid, t.ID, t.State)
 		}
 		t.Progress = line
+		t.ProgressLines = append(t.ProgressLines, ProgressLine{At: tx.Now(), Line: line})
+		if n := len(t.ProgressLines); n > ProgressKept {
+			t.ProgressLines = slices.Clone(t.ProgressLines[n-ProgressKept:])
+		}
 		return TaskProgress, map[string]any{"progress": line}, nil
 	})
 }

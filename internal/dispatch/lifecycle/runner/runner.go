@@ -425,24 +425,11 @@ func (r *Runner) freeze(ctx context.Context, class string, t Task) (Profile, err
 	if r.Starter == nil {
 		return p, nil
 	}
-	tmpl, _, err := r.Starter.Template(ctx, class)
+	env, err := r.templateEnv(ctx, class)
 	if err != nil {
 		return p, err
 	}
-	containers, _ := kube.Dig(tmpl, "spec", "template", "spec", "containers").([]any)
-	if len(containers) == 0 {
-		return p, fmt.Errorf("the CronJob %s's job template has no container", class)
-	}
-	c, _ := containers[0].(map[string]any)
-	p.Image, _ = c["image"].(string)
-	env := map[string]string{}
-	for _, e := range asList(c["env"]) {
-		if m, ok := e.(map[string]any); ok {
-			if v, ok := m["value"].(string); ok {
-				env[fmt.Sprint(m["name"])] = v
-			}
-		}
-	}
+	p.Image = env[templateImage]
 	if p.Scope == "" {
 		p.Scope = env["CMEM_SCOPE"]
 	}
@@ -475,37 +462,15 @@ func (r *Runner) freeze(ctx context.Context, class string, t Task) (Profile, err
 	if err := seam.Refused(seam.Kind(p.HarnessName), seam.TaskSession); err != nil {
 		return p, err
 	}
-	// One that takes the task over from a session before (whose volume it
-	// may have) on another harness is a move across harnesses, refused
-	// while the list has that row on either (C1): its tier may have
-	// changed harness since the one before started.
-	if n := len(t.Sessions); n > 0 {
-		before, ok, err := r.Records.Session(ctx, t.Sessions[n-1])
-		if err != nil {
-			return p, err
-		}
-		was := seam.Kind(cmp.Or(before.Profile.HarnessName, string(seam.Claude)))
-		if now := seam.Kind(cmp.Or(p.HarnessName, string(seam.Claude))); ok && was != now {
-			if err := cmp.Or(seam.Refused(now, seam.Across), seam.Refused(was, seam.Across)); err != nil {
-				return p, fmt.Errorf("task %s's session %s ran on %s, and the next would on %s: %w", t.ID, before.ID, was, now, err)
-			}
-		}
-	}
+	// One that takes the task over from a session before on another
+	// harness (its tier changed harness since) starts afresh on its own,
+	// as a hand-over to another tier does (ADR 0148, decision 12).
+	//
 	// The mode its entry's pods would run Codex in (decision 9), refused at
 	// its making with the reason, rather than in each pod it would start
-	// (the pod holds it too). A template that does not say its entry's
-	// mode is left to the pod.
-	if k := seam.Kind(p.HarnessName); k == seam.Codex && env["AGENT_EFFECTIVE_MODE"] != "" {
-		pod := seam.PodFromEnv(func(name string) string { return env[name] })
-		// A deny rule is held by the managed hook from root's file of the
-		// entry's rules (slice B5), which is in its pods and not here:
-		// whether it reads is the pod's to say.
-		pod.DenyRules = false
-		// So is a restricted entry's allowance (slice C4).
-		pod.RulesElsewhere = true
-		if _, err := seam.SessionMode(k, asked, pod); err != nil {
-			return p, err
-		}
+	// (the pod holds it too).
+	if err := modeRefused(env, seam.Kind(p.HarnessName), asked); err != nil {
+		return p, err
 	}
 	// The tier asked and the tier that answered (ADR 0106).
 	if len(tiers) > 0 {
@@ -522,6 +487,74 @@ func (r *Runner) freeze(ctx context.Context, class string, t Task) (Profile, err
 		}
 	}
 	return p, nil
+}
+
+// modeRefused says why the pods of an entry, whose job template's
+// environment env is, would not run a session on harness k for the tier
+// asked (ADR 0148, decision 9); nil where they would, or where the
+// template does not say its entry's mode (left to the pod).
+func modeRefused(env map[string]string, k seam.Kind, asked string) error {
+	if k != seam.Codex || env["AGENT_EFFECTIVE_MODE"] == "" {
+		return nil
+	}
+	pod := seam.PodFromEnv(func(name string) string { return env[name] })
+	// A deny rule is held by the managed hook from root's file of the
+	// entry's rules (slice B5), which is in its pods and not here:
+	// whether it reads is the pod's to say.
+	pod.DenyRules = false
+	// So is a restricted entry's allowance (slice C4).
+	pod.RulesElsewhere = true
+	_, err := seam.SessionMode(k, asked, pod)
+	return err
+}
+
+// AdmitsTier says why a session of the agent would not start on the tier,
+// as its entry's job template has its mode (records.Admitter): a hand-over
+// or a move to it is refused before the session it ends has ended.
+func (r *Runner) AdmitsTier(ctx context.Context, agent, tier string) error {
+	if r.Starter == nil {
+		return nil
+	}
+	class, err := r.class(ctx, agent)
+	if err != nil {
+		return err
+	}
+	env, err := r.templateEnv(ctx, class)
+	if err != nil {
+		return err
+	}
+	tiers, _ := modeltier.Parse(env["AGENT_TIERS"])
+	return modeRefused(env, tiers.Harness(tier), tier)
+}
+
+var _ records.Admitter = (*Runner)(nil)
+
+// templateImage is where templateEnv gives the container's image, under
+// a name no variable has.
+const templateImage = "=image"
+
+// templateEnv is the plain environment of the first container of the
+// job template of the CronJob class names, and its image (templateImage).
+func (r *Runner) templateEnv(ctx context.Context, class string) (map[string]string, error) {
+	tmpl, _, err := r.Starter.Template(ctx, class)
+	if err != nil {
+		return nil, err
+	}
+	containers, _ := kube.Dig(tmpl, "spec", "template", "spec", "containers").([]any)
+	if len(containers) == 0 {
+		return nil, fmt.Errorf("the CronJob %s's job template has no container", class)
+	}
+	c, _ := containers[0].(map[string]any)
+	env := map[string]string{}
+	env[templateImage], _ = c["image"].(string)
+	for _, e := range asList(c["env"]) {
+		if m, ok := e.(map[string]any); ok {
+			if v, ok := m["value"].(string); ok {
+				env[fmt.Sprint(m["name"])] = v
+			}
+		}
+	}
+	return env, nil
 }
 
 // Wake starts a pod for a session that has none, for a reason other than

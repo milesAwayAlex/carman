@@ -107,7 +107,7 @@ func TestN5_ASuccessorFromAColdCopyMakesNoVolume(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.pod("p1", old)
-	if _, err := h.records.Handover(ctx, message.Caller{Agent: "builder", Pod: "p1"}, old, task.ID, "Done: most."); err != nil {
+	if _, err := h.records.Handover(ctx, message.Caller{Agent: "builder", Pod: "p1"}, old, task.ID, "Done: most.", ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := h.records.SessionEvent(ctx, old, "cold", nil, func(x *records.Session) error {
