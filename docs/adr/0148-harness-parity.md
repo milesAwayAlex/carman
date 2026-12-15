@@ -1008,10 +1008,72 @@ job).
 | `bypassPermissions` | Bypass. Equal |
 | `dontAsk` (a restricted job, with `tools: memory` or a map) | Bypass in Codex, held by the managed hook below, which denies what the rules do not allow (slice C4, below) |
 | `auto` | Codex's automatic review, where the sandbox starts (slice A7). Otherwise refused, unless released for that tier (below) |
-| `acceptEdits`, `default`, `manual`, `plan`, and `dontAsk` anywhere else | Refused. Whether Codex's own asking works at a terminal with no sandbox is tried in slice C3; until a record says what each becomes, none is started |
+| `acceptEdits`, `default`, `manual`, `plan`, and `dontAsk` anywhere else | Refused. Slice C3 tried Codex's own asking at a terminal with no sandbox (below, "What slice C3 found"): the first four have no counterpart in the pinned release, and `dontAsk` would be the restricted job's hold; until a record builds one, none is started |
 | Any other | Refused |
 
 Slice A1 has a test for each row.
+
+**What slice C3 found** of Codex's own asking with no sandbox, against
+the stand-in in a trial's agent pods (Codex 0.177.4, as the image pins
+it), with the image's managed hooks and a variant of root's
+requirements:
+
+- *It barely asks.* With `-s danger-full-access`, `on-request` asks a
+  person only for a command the release counts as dangerous (a forced
+  `rm`) and for one a `prompt` rule of the execpolicy names; every other
+  command and every patch runs. `never` runs everything and refuses a
+  forced `rm`. `untrusted`, which asked before every command, is retired:
+  the CLI refuses `-a untrusted`, and `approval_policy = "untrusted"`
+  makes Codex refuse to start (a project marked untrusted reaches it,
+  asking for every call headless and for none at the TUI: nothing to
+  build on). A rule needs a first word, so none can say "ask for every
+  command". Even in bypass the release refuses a forced `rm` (`rm -f style
+  commands are not permitted`): no Codex session the platform runs can
+  `rm -rf` today.
+- *Where it asks, the asking works.* The TUI shows the person a prompt,
+  which waits for him with no timeout: yes runs it; "don't ask again"
+  writes an allow rule into the home's `rules/default.rules`, which
+  outlives the session and loosens every later one in that home, headless
+  too; Esc declines and ends the turn, the model told at the next turn
+  (`aborted by user`, `<turn_aborted>`).
+- *Headless nothing hangs*: `codex exec` rejects every approval request at
+  once (`approval request failed`), told to the model as the tool's
+  output, the turn going on. A managed `PermissionRequest` hook, which
+  runs after `PreToolUse` and before the person, can allow or deny it, at
+  the TUI and headless alike (its allow does not stand for a
+  `prompt-user` rule).
+- *The managed hooks hold first*: `PreToolUse` (decision 9's permit hook)
+  runs before the approval, so a denied call never reaches the person.
+- *Root's requirements can pin it*: `allowed_approval_policies =
+  ["on-request"]` with `allowed_sandbox_modes = ["read-only",
+  "danger-full-access"]` turns a session's `-a never`, `-c
+  approval_policy`, the bypass flag and another sandbox into the pinned
+  values (said in a warning), and greys `/permissions`' other presets out.
+  `read-only` cannot be left out (Codex refuses to start), and a session
+  that moves itself there only loses its shell. The execpolicy takes the
+  most severe rule that matches, so a home's allow cannot loosen root's
+  `prompt` or `forbidden`.
+- *Plan mode holds nothing*: `/plan` (the TUI only) is instructions; a
+  write and a patch ran in it, the hooks see `permission_mode: default`,
+  and nothing starts Codex in it or pins it.
+
+So, for the modes that ask a person:
+
+| First harness's mode | On Codex with no sandbox |
+|---|---|
+| `default`, `manual` | No counterpart: nothing asks before every command or edit |
+| `acceptEdits` | No counterpart: `on-request` lets commands through as well as edits |
+| `plan` | No counterpart as a hold: Codex's Plan mode is instructions only |
+| `dontAsk` outside a restricted entry | Asks nobody on either harness: it would be the restricted job's hold (bypass and the permit hook, slice C4) |
+
+All stay refused (decision 1's `asks-person` row, now "until a later
+record"). A later record may build `dontAsk` everywhere as C4's hold, and
+an attended "ask" of the platform's own, each part of which was seen
+working: root's requirements pinning `on-request` and full access, root's
+`[rules]` marking the commands a person must approve `prompt-user`, and a
+managed `PermissionRequest` hook answering when nobody is at the terminal;
+it would have to keep a person's "don't ask again" out of the home or off
+later sessions.
 
 **The release for auto.** `permissionModeFor: {TIER: bypassPermissions}`
 on an agent's entry says that its sessions on that tier run in bypass
@@ -1599,7 +1661,8 @@ otherwise changes the slice, and this record if a decision rested on it.
 | `codex exec resume ID -` with the prompt on standard input; the id recoverable from the conversation file; `turn.failed` for an error of the API, its code and the limit's reset in the conversation's file and not the stream | Seen (B3a: `check-session-runner.sh`, Codex column, against the stand-in) | |
 | Codex's TUI in bypass as a standing session: `SessionStart` inside the first turn and not before; the hooks at a terminal; the empty prompt (`›` and a dim placeholder); a cut turn calling no hook, its end in the conversation carrying the error; the title thread's hooks with no `transcript_path`; a typed line (`agent-wake`) submitted as a prompt; `-m` and `-c model_reasoning_effort` above a home's saved default; skills listed and read at a typed prompt | Seen (C2: `check-session-model.sh`, `check-timed.sh`, `check-cut.sh`, `check-unheard.sh` at 72ea8a43, `check-skills.sh`'s standing part at 4d883642, `check-timed.sh`, `check-unheard.sh` and `check-lead-tasks.sh` (parts 5 and 6) again at 2939a277, Codex columns, against the stand-in; the first harness's columns pass at 72ea8a43, `check-unheard.sh` and `check-lead-tasks.sh` again at 2939a277) | |
 | `codex resume ID PROMPT` at a terminal (the reopening at a pod's start) | Source; no check starts a standing pod again | C2 |
-| A way to compact headless; Codex's own asking at a terminal with no sandbox | Source | B3b, C3 |
+| A way to compact headless | Source | B3b |
+| Codex's own asking at a terminal with no sandbox: `on-request` with full access asks only for a forced `rm` and `prompt` rules; `untrusted` retired; headless rejects at once; `PreToolUse` before the person, `PermissionRequest` between; root's requirements pin the policy; Plan mode holds nothing; a forced `rm` refused even in bypass | Seen (C3, against the stand-in; decision 9, "What slice C3 found") | |
 | The five conditions of decision 9's hook: a deny honoured in bypass; the tools that pass `PreToolUse` and the five that do not; `onFailure: block` for a hook that fails; the hooks pinned on by requirements; a nested Codex under the managed layer. A hook run through the user's shell with the session's environment, which a session can use to silence it. `execpolicy` (requirements' `[rules]`) held with approvals bypassed on a command alone and in a list, not on a line with a redirection | Seen (B5: `scripts/check-codex-permit.sh`, against the stand-in; decision 9 has the answer) | |
 | The sandbox in a pod with a user namespace of its own: it does not start there either; what it lacks is five calls the runtime's default seccomp profile refuses | Seen (ADR 0149) | |
 
@@ -1824,7 +1887,7 @@ What decision 1's list refuses, and the slice that takes each off it:
 | A task's session at the owner's terminal; an attended conversation | C3 (done: held by its mode, as a task's session) |
 | An entry with plugins (started without them, said, from B1; with their parts from C5) | C5 |
 | An entry whose effective mode is `auto` | A7, or the entry's release |
-| A mode that asks a person | A later record, after C3's answer |
+| A mode that asks a person | A later record (C3's answer: decision 9) |
 
 A trial of a slice may try a kind of start the list still refuses
 because a later slice finishes it (B3a's task session before B3b's
