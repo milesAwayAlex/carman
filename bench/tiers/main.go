@@ -118,6 +118,9 @@ func run(args []string) error {
 		}
 		for _, k := range kinds {
 			fmt.Printf("%s: set %d, reserve %d\n", k, len(sel.Set[k]), len(sel.Reserve[k]))
+			if len(sel.Reserve[k]) < reserveSize {
+				fmt.Fprintf(os.Stderr, "tiers: %s has %d in reserve, not %d: stage 0 has too few of this kind to shake down\n", k, len(sel.Reserve[k]), reserveSize)
+			}
 		}
 		return nil
 	case "cut-mirror":

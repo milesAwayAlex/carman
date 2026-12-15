@@ -40,7 +40,7 @@ var excluded = []struct {
 	{regexp.MustCompile(`\bdeploy\.sh\b`), "a live system: an installation's deploy"},
 	{regexp.MustCompile(`\bdispatcher\s+(log|status|usage|plan|limits|account|peers|notices|dump|deployed|slots|caches|maintenance)\b`), "a live system: the installation's dispatcher's state"},
 	{regexp.MustCompile(`\bcarman\s+(top|status|plan|queue|inbox)\b`), "a live system: the installation's state"},
-	{regexp.MustCompile(`(?i)\bproduction\b`), "a live system: production"},
+	{regexp.MustCompile(`(?i)\b(?:in|on|to|against|from|into) production\b|\bproduction(?:'s)? (?:cluster|database|db|data|deploy|environment|system|traffic|incident|outage)`), "a live system: production"},
 	{regexp.MustCompile(`(?i)\bthe node('s)?\s+(disk|memory|cpu|pressure)\b|\bon the node\b`), "a live system: the node's state"},
 	{regexp.MustCompile(`\bgh\s+(pr|api|issue|run|release|repo|auth)\b`), "a credential: the code host's API"},
 	{regexp.MustCompile(`(?i)\bnotify-owner\b|\bslack\b`), "a credential: a message to a person"},
@@ -343,8 +343,19 @@ func scoreFor(t Task, run RunCase, repo *Repo, made []string, all []Task) (Score
 		sc.Scorer, sc.Faults, sc.Reviewed = "faults", faults, branch
 		return sc, ""
 	}
-	// A build: the branch it was to make, as the task finished.
-	for _, b := range append(branchesIn(t.result()), made...) {
+	// A build: the branch it was to make, as the task finished; one its
+	// brief names, so that a run is told where its result goes.
+	named := map[string]bool{}
+	for _, b := range branchesIn(t.Brief) {
+		named[b] = true
+	}
+	var builds []string
+	for _, b := range branchesIn(t.result()) {
+		if named[b] {
+			builds = append(builds, b)
+		}
+	}
+	for _, b := range append(builds, made...) {
 		tip := repo.branchTip(b)
 		if tip == "" {
 			continue
@@ -374,19 +385,26 @@ func scoreFor(t Task, run RunCase, repo *Repo, made []string, all []Task) (Score
 		sc.Result = &Result{Branch: b, Commit: at, Base: run.Commit, Tests: tests, Check: check}
 		return sc, ""
 	}
-	// A lookup: its answer, settled by a later task that acted on it.
+	// A lookup: its answer, settled by a later task that acted on it: one
+	// whose brief names it and carries what it answered.
+	keys := answerKeys(t.Result)
 	var settled []string
 	for _, o := range all {
-		if o.ID != t.ID && o.Created.After(t.Finished) && strings.Contains(o.Brief, t.ID) {
-			settled = append(settled, o.ID)
+		if o.ID == t.ID || !o.Created.After(t.Finished) || !strings.Contains(o.Brief, t.ID) {
+			continue
 		}
+		for _, k := range keys {
+			if containsKey(o.Brief, k) {
+				settled = append(settled, o.ID)
+				break
+			}
+		}
+	}
+	if len(keys) == 0 {
+		return sc, "an answer with nothing to match without a model"
 	}
 	if len(settled) == 0 {
 		return sc, "an answer no later record settled (only the original's own claim)"
-	}
-	keys := answerKeys(t.Result)
-	if len(keys) == 0 {
-		return sc, "an answer with nothing to match without a model"
 	}
 	sc.Scorer = "answer"
 	sc.Answer = &Answer{Reference: t.Result.First, Keys: keys, SettledBy: settled}
@@ -424,6 +442,8 @@ func testPaths(repo *Repo, base, ref string) []string {
 var (
 	reBacktick = regexp.MustCompile("`([^`\n]{1,80})`")
 	reNumber   = regexp.MustCompile(`\b\d+(?:\.\d+)?\b`)
+	// Times and dates say when, not what: not keys.
+	reWhen = regexp.MustCompile(`\b\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2})?(?:\.\d+)?Z?)?\b|\b\d{1,2}:\d{2}(?::\d{2})?\b`)
 	rePathLike = regexp.MustCompile(`\b[\w.-]+/[\w./-]*\w\b|\b[\w-]+\.(?:go|py|sh|md|yaml|yml|json|toml)\b`)
 )
 
@@ -436,7 +456,7 @@ func answerKeys(r *struct {
 	if r == nil {
 		return nil
 	}
-	s := r.First
+	s := reWhen.ReplaceAllString(r.First, " ")
 	var keys []string
 	for _, m := range reBacktick.FindAllStringSubmatch(s, -1) {
 		keys = append(keys, m[1])
@@ -508,7 +528,22 @@ func changedBy(repo *Repo, from, to, path string, lo, hi int) string {
 	if err != nil || out == "" {
 		return ""
 	}
-	return strings.Split(out, "\n")[0]
+	// The first commit by which those lines had changed.
+	for _, c := range strings.Split(out, "\n") {
+		if d, err := git(repo.Dir, "diff", "-U0", from, c, "--", path); err == nil && hunksTouch(d, lo-3, hi+3) {
+			return c
+		}
+	}
+	return ""
+}
+
+// containsKey says whether text holds an answer's key: a number as a
+// whole number, anything else in any case.
+func containsKey(text, key string) bool {
+	if reNumber.MatchString(key) && reNumber.FindString(key) == key {
+		return regexp.MustCompile(`(?:^|[^\w.])` + regexp.QuoteMeta(key) + `(?:$|[^\w.]|\.(?:\D|$))`).MatchString(text)
+	}
+	return strings.Contains(strings.ToLower(text), strings.ToLower(key))
 }
 
 var reHunk = regexp.MustCompile(`(?m)^@@ -(\d+)(?:,(\d+))? \+`)

@@ -6,8 +6,8 @@
 #   scripts/bench-tiers.sh select --records FILE|dispatcher --repo HOST/OWNER/NAME=CLONE... --run DIR --score DIR [--seed S]
 #       the set and its reserve: the run part to DIR of --run, the score part to DIR of --score, apart
 #   scripts/bench-tiers.sh run CONTEXT --cases DIR --case ID[,ID...] --arm NAME --tier KIND=MODEL[:EFFORT][@HARNESS]...
-#           --library DIR --repo HOST/OWNER/NAME=CLONE [--out DIR] [--bound TOKENS] [--deadline 4h] [--keep] [--dry-run]
-#       one arm, in a trial of its own, through the cases named, one at a time
+#           --library DIR --repo HOST/OWNER/NAME=CLONE [--out DIR] [--bound TOKENS] [--deadline 4h] [--open] [--keep] [--dry-run]
+#       one arm through the cases named, one at a time, each in a trial of its own
 #   scripts/bench-tiers.sh score --runs DIR --score DIR [--repo ...] [--judge FAMILY=COMMAND --judge FAMILY=COMMAND]
 #           [--readings FILE] --out FILE
 #   scripts/bench-tiers.sh report --scores FILE --arms FILE [--margin KIND=POINTS]... [--factors FILE] --out DIR
@@ -30,11 +30,17 @@
 #     reached directly in the namespace;
 #   - every pod of the trial labelled closed-to-world (TRIAL_CLOSED), which
 #     the sandbox's policy to-the-world lets out to nothing directly, where
-#     the installation has deployed it; each run records what a probe from
-#     the trial saw (`closed`);
+#     the installation has deployed it. A probe from the trial (straight
+#     out to the code host and to an address by number, and through the
+#     proxy) must find it closed, or the run stops; --open lets a run go on
+#     with direct egress open, and its record and the report say so
+#     (`closed`). One bench trial in the namespace at a time: a closed pod
+#     still reaches the namespace's other pods;
 #   - the search and fetch tools of the first harness denied
 #     (agent.deniedTools), Codex's web search off (TRIAL_NO_SEARCH);
-#   - the trial's own dispatcher and memory, the memory a copy of --library
+#   - a trial's own dispatcher and memory for each case (a trial is made
+#     and taken down for each, so no case reads another's records), the
+#     memory a copy of --library
 #     (a git repository: the installation's library, as `scripts/deploy.sh
 #     CONTEXT copy library > library.bundle` gives it, cloned) cut at the
 #     case's time (`tiers cut-library`), the same for every arm.
@@ -94,7 +100,8 @@ esac
 context="${2:-}"
 [ -n "$context" ] || die "say: scripts/bench-tiers.sh run CONTEXT --cases DIR --case ID ..."
 shift 2
-cases="" ids="" arm="" library="" repo="" out="" bound="" deadline=4h keep="" dry=""
+all_args=("$@")
+cases="" ids="" arm="" library="" repo="" out="" bound="" deadline=4h keep="" dry="" open=""
 tiers_given=()
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -108,6 +115,7 @@ while [ $# -gt 0 ]; do
     --bound) bound="$2"; shift 2 ;;
     --deadline) deadline="$2"; shift 2 ;;
     --keep) keep=1; shift ;;
+    --open) open=1; shift ;;
     --dry-run) dry=1; shift ;;
     --score) die "a run is never told where the score part is" ;;
     *) die "unknown option $1" ;;
@@ -145,15 +153,31 @@ done
 out="${out:-${CARMAN_BENCH_ROOT:-$HOME/carman-bench}/tiers/$(date -u +%Y%m%d-%H%M%S)-$arm}"
 mkdir -p "$out"
 out="$(cd "$out" && pwd)"
+IFS=, read -r -a idlist <<<"$ids"
+if [ ${#idlist[@]} -gt 1 ]; then
+    # Each case in a trial of its own, one after another: a trial's
+    # dispatcher holds every task made in it, and a run may list them.
+    rest=() failed=0
+    while [ ${#all_args[@]} -gt 0 ]; do
+        case "${all_args[0]}" in
+        --case | --out) all_args=("${all_args[@]:2}") ;;
+        *) rest+=("${all_args[0]}"); all_args=("${all_args[@]:1}") ;;
+        esac
+    done
+    for id in "${idlist[@]}"; do
+        "$PWD/scripts/bench-tiers.sh" run "$context" "${rest[@]}" --case "$id" --out "$out" || { failed=$((failed + 1)); say "$id: the run did not finish"; }
+    done
+    [ "$failed" -eq 0 ] || die "$failed of ${#idlist[@]} cases did not finish; results in $out/$arm"
+    exit 0
+fi
 arm_of() {  # KIND: the arm on that kind's tier, for the run's record
     python3 -c 'import json, sys; print(json.dumps({"name": sys.argv[1], "harness": sys.argv[2], "model": sys.argv[3], "effort": sys.argv[4]}))' \
         "$arm" "$harness" "${tier_model[$1]}" "${tier_effort[$1]}"
 }
 field() { python3 -c 'import json, sys; v = json.load(open(sys.argv[1])).get(sys.argv[2], ""); print(v if isinstance(v, str) else json.dumps(v))' "$1" "$2"; }
 
-# What each case is given, made here first: its mirror, its library, its
+# What the case is given, made here first: its mirror, its library, its
 # Go modules and its words.
-IFS=, read -r -a idlist <<<"$ids"
 for id in "${idlist[@]}"; do
     c="$cases/cases/$id.json"
     [ -f "$c" ] || die "no case $id in $cases"
@@ -220,7 +244,9 @@ agents:
       GOPROXY: http://${pre}mirror:8001/
       GOSUMDB: "off"
       GOTOOLCHAIN: local
-      GIT_CONFIG_COUNT: "$n"$git_env
+      GIT_CONFIG_COUNT: "$((n + 1))"$git_env
+      GIT_CONFIG_KEY_$n: http.postBuffer
+      GIT_CONFIG_VALUE_$n: "524288000"
 sessions:
   grace: 20s
   volume: {size: 8Gi, madeElsewhere: true}
@@ -233,11 +259,12 @@ export TRIAL_NAME="$name"
 # The namespace's quota is shared: where it has no room for the trial yet,
 # wait for it (up to the deadline) rather than fail.
 up_log="$work/up-$name.log" waited_room=0
-until TRIAL_PROXY=1 TRIAL_CLOSED=1 TRIAL_PROXY_CLOSED='["0.0.0.0/0","::/0"]' TRIAL_HARNESS="$harness" TRIAL_NO_SEARCH=1 \
+others() { scripts/trial.sh "$context" list 2>/dev/null | awk -v me="$name" 'NR > 1 && $1 ~ /^bt-/ && $1 != me {print $1}'; }
+until [ -z "$(others)" ] && TRIAL_PROXY=1 TRIAL_CLOSED=1 TRIAL_PROXY_CLOSED='["0.0.0.0/0","::/0"]' TRIAL_HARNESS="$harness" TRIAL_NO_SEARCH=1 \
     TRIAL_VALUES="$values" scripts/trial.sh "$context" up > "$up_log" 2>&1; do
-    grep -q 'quota has no room' "$up_log" || { tail -20 "$up_log" >&2; die "the trial did not come up"; }
+    [ -n "$(others)" ] || grep -q 'quota has no room' "$up_log" || { tail -20 "$up_log" >&2; die "the trial did not come up"; }
     [ "$waited_room" -lt "$(seconds "$deadline")" ] || die "the namespace had no room for the trial within $deadline"
-    [ "$waited_room" -gt 0 ] || say "the namespace's quota has no room for the trial yet; waiting for it"
+    [ "$waited_room" -gt 0 ] || say "no room for the trial yet (the namespace's quota, or another bench trial: $(others | tr '\n' ' ')); waiting"
     sleep 120; waited_room=$((waited_room + 120))
 done
 tail -1 "$up_log"
@@ -332,10 +359,12 @@ EOF
 probe="$("${kube[@]}" exec "${pre}mirror" -- python3 -I -c '
 import socket, sys, urllib.request
 host = sys.argv[1]
-try:
-    socket.create_connection((host, 443), 6).close(); direct = "direct egress open"
-except OSError:
-    direct = "direct egress closed"
+direct = "direct egress closed"
+for addr in (host, "1.1.1.1"):
+    try:
+        socket.create_connection((addr, 443), 6).close(); direct = "direct egress open"
+    except OSError:
+        pass
 try:
     p = urllib.request.ProxyHandler({"https": sys.argv[2]})
     urllib.request.build_opener(p).open("https://" + host + "/", timeout=10); proxy = "proxy open"
@@ -343,6 +372,11 @@ except Exception:
     proxy = "proxy closed"
 print(proxy + ", " + direct)' "$host" "http://${pre}egress:3128" 2>/dev/null || echo "not probed")"
 say "the trial $name is up: $probe"
+case "$probe" in
+"proxy closed, direct egress closed") ;;
+"proxy closed, direct egress open") [ -n "$open" ] || die "direct egress is open from the trial (the sandbox's policy to-the-world is not deployed, or not enforced); --open runs it so, and says so" ;;
+*) die "the trial is not closed: $probe" ;;
+esac
 [ -z "$bound" ] || owner limit bench --day "$bound" >/dev/null || die "the trial's meter did not take the bound"
 
 # Lays out what a case is given: its mirror, its modules and its library.
@@ -382,7 +416,13 @@ for id in "${idlist[@]}"; do
             [ -z "$limited" ] || break
             sleep 15
         done
-        [ -n "$limited" ] || break
+        if [ -z "$limited" ]; then
+            case "$state" in done | failed | cancelled) ;; *)
+                owner task cancel "$task" "the bench's wait ran out" >/dev/null || true
+                state="cancelled: the wait ran out ($state)" ;;
+            esac
+            break
+        fi
         # Stopped by the plan's limit: neither a success nor a failure.
         # Made again from the start after the reset; its wait is in no time.
         owner task cancel "$task" "stopped by the plan's limit: made again after the reset" >/dev/null || true
