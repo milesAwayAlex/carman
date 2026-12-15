@@ -30,6 +30,9 @@ import (
 //	dispatcher harness codex-tools FILE
 //	    the tools Codex offered in the requests FILE keeps, held against
 //	    the seam's table of them (decision 9, condition 2)
+//	dispatcher harness codex-off FILE
+//	    the tools of the seam's table that the requirements in FILE
+//	    (Codex's requirements.toml) switch off, by their column off
 //	dispatcher harness codex-home [--home DIR] [--model M] [--effort E] [--mcp FILE] [--placeholder FILE|none]
 //	    lays a start on Codex's files in its CODEX_HOME (decision 5); the
 //	    placeholder sign-in is CODEX_PLACEHOLDER, else the image's
@@ -127,6 +130,19 @@ func harnessCmd(args []string, getenv func(string) string, stdin io.Reader, stdo
 			return &exitError{code: 1, err: fmt.Errorf("Codex offers tools the seam's table (internal/harness/harness.json, permit.codexTools) does not name: %s; say for each how the managed hook holds it, or how it is switched off (ADR 0148, decision 9, condition 2)", strings.Join(unnamed, ", "))}
 		}
 		return nil
+	case "codex-off":
+		// The tools of the table that Codex's requirements in FILE switch
+		// off (decision 9, condition 2): a check that asks the release
+		// for its tools under them does not see these offered.
+		if len(pos) != 1 {
+			return errors.New("say: dispatcher harness codex-off FILE")
+		}
+		raw, err := os.ReadFile(pos[0])
+		if err != nil {
+			return err
+		}
+		fmt.Fprintln(stdout, strings.Join(harness.CodexSwitchedOff(raw), " "))
+		return nil
 	case "codex-home":
 		home := one(flags, "home", getenv("CODEX_HOME"))
 		if home == "" {
@@ -208,7 +224,7 @@ func harnessCmd(args []string, getenv func(string) string, stdin io.Reader, stdo
 		fmt.Fprintf(stdout, "%s\n%s\n%s\n%s\n%s\n", c.Harness, c.File, c.Dir, c.Model, c.Name)
 		return nil
 	}
-	return fmt.Errorf("dispatcher harness: no %q (child, codex-home, codex-tools, session, empty-prompt, conversation)", args[0])
+	return fmt.Errorf("dispatcher harness: no %q (child, codex-home, codex-tools, codex-off, session, empty-prompt, conversation)", args[0])
 }
 
 // codexHome is Codex's home here: CODEX_HOME, else ~/.codex.

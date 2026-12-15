@@ -3145,29 +3145,47 @@ if [ -n "$codex_bin" ] && command -v python3 >/dev/null; then
         'Do what the stand-in asks.
 stand-in: tell results' >"$tools/events.jsonl" 2>"$tools/stderr.txt" </dev/null) || true
     kill "$stand_pid" "$door_pid" 2>/dev/null || true
-    # The record of what the pinned release offers: held to the release
-    # where this turn ran. In a pod whose requirements (root's: decision
-    # 9, an entry not in bypass) let Codex start no session, the turn
-    # cannot be had, and the record stands for the release: the table is
-    # held to it, and a pin with no record of its own fails.
+    # The record of what the pinned release offers where root's
+    # requirements switch none of its tools off: held to the release
+    # where this turn ran. The tools vary by those requirements, and by
+    # nothing else a check here could set: a pod of an entry under a deny
+    # rule is given ones that switch off what passes no hook (the table's
+    # column off: features.unified_exec = false takes write_stdin, the
+    # disabled search web_search), which a home or a command line asking
+    # the same does not (seen). So the turn is held to the record less
+    # what the requirements it ran under switch off, and the table to the
+    # whole record, which holds every tool any of them offers. In a pod
+    # whose requirements (root's: decision 9, an entry not in bypass) let
+    # Codex start no session, the turn cannot be had, and the record
+    # stands for the release; a pin with no record of its own fails.
     record=internal/harness/testdata/codex-release-tools
     [ "$(awk '$1 == "tag" { sub(/^rust-v/, "", $2); print $2 }' "$record")" = "$codex_pin" ] ||
-        { echo "$record is not of the pinned Codex ($codex_pin): write it anew, from a turn where a session of Codex's may start (dispatcher harness codex-tools)" >&2; rm -rf "$child"; exit 1; }
+        { echo "$record is not of the pinned Codex ($codex_pin): write it anew, from a turn where root's requirements switch none of its tools off (dispatcher harness codex-tools)" >&2; rm -rf "$child"; exit 1; }
     recorded="$(grep -v -e '^#' -e '^tag ' "$record" | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
+    python3 -I -c 'import json, sys
+print(json.dumps({"method": "POST", "path": "/backend-api/codex/responses", "body": json.dumps({"tools": [{"type": "function", "name": n} for n in sys.argv[1].split()]})}))' "$recorded" > "$tools/recorded.jsonl"
+    "$child/dispatcher" harness codex-tools "$tools/recorded.jsonl" >/dev/null 2>"$tools/unnamed" ||
+        { echo "the seam's table of Codex's tools and the record of the pinned release's ($record): $(cat "$tools/unnamed")" >&2; rm -rf "$child"; exit 1; }
+    off=""
+    if [ -e /etc/codex/requirements.toml ]; then
+        off="$("$child/dispatcher" harness codex-off /etc/codex/requirements.toml 2>&1)" ||
+            { echo "root's requirements for Codex here (/etc/codex/requirements.toml) do not read: $off" >&2; rm -rf "$child"; exit 1; }
+    fi
+    expected="$(tr ' ' '\n' <<<"$recorded" | grep -vxF -f <(tr ' ' '\n' <<<"$off" | grep .) | tr '\n' ' ' | sed 's/ $//')"
     asked=1
     if grep -q 'Local sessions are not allowed' "$tools/stderr.txt"; then
         asked=""
-        python3 -I -c 'import json, sys
-print(json.dumps({"method": "POST", "path": "/backend-api/codex/responses", "body": json.dumps({"tools": [{"type": "function", "name": n} for n in sys.argv[1].split()]})}))' "$recorded" > "$tools/requests.jsonl"
+        cp "$tools/recorded.jsonl" "$tools/requests.jsonl"
         echo "the pinned Codex starts no session in this pod (root's requirements): its tools are held by their record, $record" >&2
     fi
     offered="$("$child/dispatcher" harness codex-tools "$tools/requests.jsonl" 2>"$tools/unnamed")" ||
         { echo "the pinned Codex ($codex_pin) and the seam's table of its tools: $(cat "$tools/unnamed") (its turn: $(tail -c 300 "$tools/stderr.txt" | tr '\n' ' '))" >&2; rm -rf "$child"; exit 1; }
-    [ -z "$asked" ] || [ "$offered" = "$recorded" ] ||
-        { echo "$record is not what the pinned Codex ($codex_pin) offers here, which is: $offered" >&2; rm -rf "$child"; exit 1; }
-    for need in exec_command apply_patch write_stdin; do
+    [ -z "$asked" ] || [ "$offered" = "$expected" ] ||
+        { echo "$record, less what root's requirements here switch off (${off:-nothing}), is not what the pinned Codex ($codex_pin) offers here, which is: $offered" >&2; rm -rf "$child"; exit 1; }
+    for need in exec_command apply_patch; do
         grep -qw "$need" <<<"$offered" || { echo "the pinned Codex was asked for its tools and offered no $need: $offered" >&2; rm -rf "$child"; exit 1; }
     done
+    grep -qw write_stdin <<<"$recorded" || { echo "$record has no write_stdin, the tool the requirements of an entry under a deny rule switch off: $recorded" >&2; rm -rf "$child"; exit 1; }
     # And a tool it does not name is said: the table is what is held to.
     sed 's/exec_command/made_up_tool/g' "$tools/requests.jsonl" > "$tools/more.jsonl"
     if "$child/dispatcher" harness codex-tools "$tools/more.jsonl" >/dev/null 2>"$tools/unnamed" || ! grep -q 'made_up_tool' "$tools/unnamed"; then
