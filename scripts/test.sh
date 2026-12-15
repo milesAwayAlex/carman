@@ -237,6 +237,7 @@ for c in hanging:75 hanging-after:0; do
     [ "$rc" = "${c#*:}" ] && grep -q "^notify-owner: cut after 1s" "$fake/err" && grep -q "^ notice --exit ${c#*:} " "$fake/recorded" ||
         { echo "deploy/agent/notify-owner: a command ${c%:*} cut at NOTIFY_OWNER_TIMEOUT gave exit $rc (want ${c#*:}), said '$(cat "$fake/err")', recorded '$(cat "$fake/recorded" 2>/dev/null)'" >&2; rm -rf "$fake"; exit 1; }
 done
+rm -f "$fake/recorded"
 # Its help says, where the pod shares a folder with the owner's machine,
 # that a document for the owner goes there and is named as the owner sees
 # it (R9, ADR 0098); agent-share says what is wrong with the
