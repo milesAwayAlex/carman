@@ -45,8 +45,15 @@ import (
 // names a Codex tier.
 
 // PermitFile is where the chart lays a pod's rules: root's, read-only, on
-// no volume of the session.
-const PermitFile = "/etc/codex/permit.json"
+// no volume of the session. A variable only so that tests, run in an
+// agent's pod where the file is the pod's own, read none
+// (NoPermitFileInTests); nothing at run time sets it.
+var PermitFile = "/etc/codex/permit.json"
+
+// NoPermitFileInTests points PermitFile at no file: a package's tests
+// call it in TestMain, so that what they find does not depend on the pod
+// they run in.
+func NoPermitFileInTests() { PermitFile = "/nonexistent/codex/permit.json" }
 
 // PermitRules is the file: the names agent.deniedTools gives and the deny
 // rules of agent.permissions and the entry.

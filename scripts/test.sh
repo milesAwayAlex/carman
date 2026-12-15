@@ -2914,7 +2914,9 @@ done
 # releasing the tier; refused (exit 2, with the reason) from a standing pod
 # in auto, a restricted pod, one under a deny rule, and one that does not
 # say its mode; a model named directly is the first harness's as before.
-CGO_ENABLED=0 go build -o "$child/dispatcher" ./cmd/dispatcher
+# Built to read no rules' file but one named (--rules): in an agent's pod
+# /etc/codex/permit.json is the pod's own, not the tests'.
+CGO_ENABLED=0 go build -ldflags "-X carman/internal/harness.PermitFile=/nonexistent/codex/permit.json" -o "$child/dispatcher" ./cmd/dispatcher
 # M8: decision 9, condition 2 (ADR 0148, slice B5): the pinned release of
 # Codex is asked for its tools, in a turn against the stand-in here, and one
 # the seam's table does not name fails, so that a release that adds a tool

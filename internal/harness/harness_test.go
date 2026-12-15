@@ -12,6 +12,8 @@ import (
 
 func TestMain(m *testing.M) {
 	testenv.Clear()
+	// The pod's own rules for Codex are not the tests'.
+	NoPermitFileInTests()
 	os.Exit(m.Run())
 }
 

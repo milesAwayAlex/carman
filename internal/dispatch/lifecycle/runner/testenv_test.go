@@ -4,6 +4,7 @@ import (
 	"os"
 	"testing"
 
+	seam "carman/internal/harness"
 	"carman/internal/testenv"
 )
 
@@ -11,5 +12,7 @@ import (
 // cleared, so that none reaches the installation they are run beside.
 func TestMain(m *testing.M) {
 	testenv.Clear()
+	// The pod's own rules for Codex are not the tests'.
+	seam.NoPermitFileInTests()
 	os.Exit(m.Run())
 }
