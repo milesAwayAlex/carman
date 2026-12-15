@@ -747,6 +747,15 @@ if command -v helm >/dev/null; then
     # watched, none of it; what the chart refuses.
     watch=(helm template t charts/carman --set memory.image=m:0 --set agent.image=a:0 --set dispatcher.image=d:0 --set backup.repository=r
         --set-json 'egress.credentials=[{"host":"a.example.com","key":"app"},{"host":"b.example.com","key":"b"}]')
+    # A slow way out is waited out (a connect, a lookup), not refused at
+    # Envoy's 5s, and a host outside is looked up by its own name alone,
+    # not first under each of the pod's search domains: each cluster to a
+    # host outside, and both of the filter's and the cluster's DNS cache.
+    slowway="$("${watch[@]}" --show-only templates/egress.yaml)"
+    [ "$(grep -c '^ *connect_timeout: 30s$' <<<"$slowway")" = 3 ] && [ "$(grep -c '^ *dns_query_timeout: 30s$' <<<"$slowway")" = 2 ] &&
+        [ "$(grep -c 'dns_resolver_options: {no_default_search_domain: true}' <<<"$slowway")" = 4 ] &&
+        ! grep -q 'dns_cache_config: {' <<<"$slowway" ||
+        { echo "the proxy gives up on a slow way out at Envoy's defaults, or looks a host up under the pod's search domains" >&2; exit 1; }
     one="$("${watch[@]}" --set-json 'egress.watched=[{"host":"a.example.com","path":"/v1/answers","open":["/v1/models"],"atMost":40,"every":3600,"headers":["x-used-percent"],"usage":["input_tokens","output_tokens"]}]')"
     grep -q 'token_bucket: {max_tokens: 40, tokens_per_fill: 40, fill_interval: 3600s}' <<<"$one" && grep -q 'match: {prefix: "/v1/answers"}' <<<"$one" &&
         [ "$(grep -c 'request_headers_to_remove: \["accept-encoding"\]' <<<"$one")" = 1 ] ||
